@@ -1,0 +1,15 @@
+// Bedürfnisse der Bewohner (Projektplan, Kapitel „Bedürfnisse“).
+// Werte 0 (kritisch) bis 100 (erfüllt), Abbau pro Spielstunde (Startwerte).
+// Dringlichkeitskurven, Schlaf-Regeneration und situativer Komfort folgen in Phase 1.
+NeedsFile(
+    needs: [
+        NeedDef(id: "hunger",  name: "Hunger",   decay_per_hour: 6.0),
+        NeedDef(id: "thirst",  name: "Durst",    decay_per_hour: 10.0),
+        NeedDef(id: "energy",  name: "Energie",  decay_per_hour: 4.0),
+        NeedDef(id: "hygiene", name: "Hygiene",  decay_per_hour: 3.0),
+        NeedDef(id: "bladder", name: "Blase",    decay_per_hour: 8.0),
+        NeedDef(id: "comfort", name: "Komfort",  decay_per_hour: 0.0, start: 70.0),
+        NeedDef(id: "social",  name: "Soziales", decay_per_hour: 3.0),
+        NeedDef(id: "fun",     name: "Spaß",     decay_per_hour: 4.0),
+    ],
+)

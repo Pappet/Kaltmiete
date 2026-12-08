@@ -1,0 +1,15 @@
+[package]
+name = "city_view"
+description = "Bevy-App: Brücke zur Simulation, Rendering, First-Person, HUD"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bevy.workspace = true
+city_physics.workspace = true
+
+[lints]
+workspace = true

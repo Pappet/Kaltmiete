@@ -1,0 +1,23 @@
+/target
+**/*.rs.bk
+*.pdb
+
+# Lokale Artefakte
+/saves/
+/replays/
+/reports/
+*.tracy
+.DS_Store
+Thumbs.db
+
+# Editoren
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Blender-Backups
+*.blend1
+*.blend2
+
+# Navmesh-Caches werden von city_import erzeugt
+/assets/cache/

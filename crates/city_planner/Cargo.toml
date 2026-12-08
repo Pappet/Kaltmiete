@@ -1,0 +1,15 @@
+[package]
+name = "city_planner"
+description = "Viertelplaner: Blöcke, Parzellen, Gebäude und Bewohner anlegen (ab Phase 5)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+city_tools_common.workspace = true
+eframe.workspace = true
+
+[lints]
+workspace = true

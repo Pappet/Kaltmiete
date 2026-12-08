@@ -1,0 +1,39 @@
+# CLAUDE.md
+
+Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
+`docs/projektplan.md`; bei Widersprüchen gilt der Plan.
+
+## Befehle
+
+- Tests: `cargo test --workspace` (schnell, nur Simulation: `cargo test -p city_sim`)
+- Lint: `cargo clippy --workspace --all-targets -- -D warnings`
+- Format: `cargo fmt --all`
+- Abhängigkeitsregel: `./scripts/check-sim-deps.sh`
+- Determinismus: `cargo run -p city_headless -- --check-determinism --days 3`
+
+## Harte Regeln
+
+- `city_core`, `city_content`, `city_nav`, `city_sim`, `city_save` hängen **nie** von
+  `bevy` (Gesamt-Crate), `bevy_render`, `egui`, `winit`, `wgpu` oder Avian ab. Nur `bevy_ecs`.
+- RON-Dateien liest ausschließlich `city_content`.
+- Tools verändern den Simulationszustand nur über dieselben Intents wie das Spiel.
+- Drittcrates, die Bevy-Typen berühren, nur über Adapter-Crates (`city_physics`, `city_nav_<backend>`).
+- Bevy-Versionen sind exakt gepinnt; Upgrades nur als eigene Aufgabe zwischen Phasen.
+
+## Determinismus
+
+- Ein Tick = 0,5 Spielsekunden (`SimTime`). Keine Wanduhr in der Simulation.
+- Zufall nur über `city_sim::determinism::agent_rng` (pro Agent/Objekt aus Seed + ID).
+- Keine `HashMap`-Iteration in entscheidungsrelevanter Logik: `BTreeMap` oder nach ID sortieren.
+- Query-Ergebnisse, deren Verarbeitung reihenfolgeabhängig ist, nach stabiler ID sortieren
+  (zweiphasig: parallel lesen, sequentiell nach ID zusammenführen).
+- Periodische Systeme richten sich an absoluten Ticks aus (`SimTime::is_aligned`).
+- Debug-Daten (`DecisionLog`, Monitor-Statistiken) gehen nicht in Hash oder Speicherstand.
+
+## Konventionen
+
+- Code-Kommentare, Doku und Content auf Deutsch; Bezeichner auf Englisch.
+- Content-Dauern immer in Spielzeit. Stabile String-IDs, nie ohne Migration umbenennen.
+- Enum-Varianten in `city_core::rules` nur anhängen, nie umbenennen.
+- Neue Architekturentscheidungen als Notiz in `docs/decisions/` (Vorlage `0000-vorlage.md`).
+- Tools im SPECTRUM-Look über `city_tools_common`.

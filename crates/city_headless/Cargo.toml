@@ -1,0 +1,18 @@
+[package]
+name = "city_headless"
+description = "Szenario-Runner: Spieltage headless simulieren, Kennzahlen, Determinismus-Prüfung"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+city_core.workspace = true
+city_content.workspace = true
+city_sim.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

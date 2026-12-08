@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  sim-deps:
+    name: Abhängigkeits-Check city_sim
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: ./scripts/check-sim-deps.sh
+
+  sim:
+    name: Simulation (headless, ohne Bevy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: sim
+      - name: Clippy
+        run: >-
+          cargo clippy --all-targets
+          -p city_core -p city_content -p city_nav -p city_sim -p city_save -p city_headless
+          -- -D warnings
+      - name: Tests
+        run: >-
+          cargo test
+          -p city_core -p city_content -p city_nav -p city_sim -p city_save -p city_headless
+      - name: Determinismus-Prüfung
+        run: cargo run --release -p city_headless -- --check-determinism --days 3 --agents 150
+
+  workspace:
+    name: Workspace (inkl. Bevy und Tools)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Systembibliotheken für Bevy und eframe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: workspace
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace

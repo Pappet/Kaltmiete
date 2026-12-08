@@ -1,0 +1,28 @@
+[package]
+name = "city_sim"
+description = "Die Simulation: ECS-Welt mit bevy_ecs, headless lauffähig"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# WICHTIG: Niemals `bevy`, `bevy_render`, `egui`, `winit` oder `wgpu` hier
+# eintragen. scripts/check-sim-deps.sh prüft das in CI.
+[dependencies]
+city_core.workspace = true
+city_content.workspace = true
+bevy_ecs.workspace = true
+rand_chacha.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "tick"
+harness = false
+
+[lints]
+workspace = true

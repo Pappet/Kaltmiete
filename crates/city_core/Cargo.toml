@@ -1,0 +1,18 @@
+[package]
+name = "city_core"
+description = "Gemeinsame Grundtypen: IDs, SimTime, Kalender, Bedingungen, Effekte, Fehler"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

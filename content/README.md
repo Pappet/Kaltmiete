@@ -1,0 +1,19 @@
+# Content
+
+Alle datengetriebenen Inhalte als RON-Dateien (Leitprinzip 3: neue Inhalte
+erfordern keinen neuen Rust-Code). Gelesen werden sie **ausschließlich** über
+`city_content`.
+
+| Datei | Inhalt | Ab Phase |
+| --- | --- | --- |
+| `needs.ron` | Bedürfnisse mit Abbauraten und Startwerten | 0 |
+| `calendar.ron` | Wochentage, Feiertage, Jahreszeiten | 1 |
+| `roles/` | Rollen und Tagespläne | 1 |
+| `objects/` | Objekttypen mit Slots und Verschleißprofil | 2a |
+| `interactions/` | Interaktionen (Vertrag für Spieler und NPCs) | 2a |
+| `tasks/` | Zusammengesetzte Aktionen mit Kompensationen | 2a |
+| `status_effects/` | Status-Effekte | 2b |
+| `balancing.ron` | Balancing-Profil | 2a |
+
+Regeln: Dauern immer in Spielzeit, stabile String-IDs (werden in
+Speicherständen referenziert), IDs nie umbenennen ohne Migration.
