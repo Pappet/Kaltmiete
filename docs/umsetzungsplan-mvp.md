@@ -179,16 +179,15 @@ Ziel: Phase-0-Gate in der MVP-Fassung.
 
 | Nr. | Aufgabe | Art |
 | --- | --- | --- |
-| 0.0 | GitHub für Claude Code neu verbinden (claude.ai/connect-github), damit Cloud-Sitzungen CI-Läufe lesen sowie Issues und Pull Requests anlegen können; bis dahin kann eine Sitzung nur pushen | Peter |
-| 0.1 | CI auf GitHub grün sehen; Laufzeit des Bevy-Jobs messen, ggf. Cache-Strategie anpassen | Peter, danach [H] |
+| 0.1 | ~~CI auf GitHub grün sehen~~ – erledigt: erster Lauf auf `main` (a07a559) grün; offen: Laufzeit des Bevy-Jobs prüfen, ggf. Cache-Strategie anpassen | [H] |
 | 0.2 | `city_view` und `city_monitor` lokal starten (Windows), Ergebnis in `docs/compat.md` | [P] |
 | 0.3 | Entscheidung 0003 (dieser Schnitt) annehmen | – |
 | 0.4 | Entscheidung 0004: Navigation im MVP über `city_nav_grid` (Rückfallebene des Plans) | – |
 | 0.5 | Entscheidung 0005: Grafikstil im MVP = Graubox; endgültiger Stil nach MVP | – |
 | 0.6 | Intent-Typen in `city_core` anlegen (`PlayerPose`, `SetFocus`, `ChooseInteraction`, `SetTimeScale`) und Intent-Puffer mit Tick-Stempel in `city_sim` | [H] |
 
-**Gate:** GitHub-Zugang für Claude Code steht, CI grün, beide Programme laufen
-auf dem Windows-PC, Entscheidungen 0003 bis 0005 angenommen.
+**Gate:** CI grün, beide Programme laufen auf dem Windows-PC, Entscheidungen
+0003 bis 0005 angenommen.
 
 ---
 
@@ -336,8 +335,8 @@ Ziel: Der Schritt vom Mieter zum Eigentümer ist einmal vollständig spielbar.
 ## 5. Arbeitsweise mit Claude Code
 
 1. Pro Meilenstein wird die Aufgabenliste als GitHub-Issues angelegt (ein Issue
-   pro Aufgabe, Label `M1` … `M5`, `[H]`/`[P]`). Voraussetzung ist Aufgabe 0.0;
-   bis dahin bleibt dieser Plan die Aufgabenliste.
+   pro Aufgabe, Label `M1` … `M5`, `[H]`/`[P]`). Cloud-Sitzungen erreichen
+   GitHub über die REST-API (`gh api`), nicht über GraphQL.
 2. Eine Aufgabe = ein Branch = ein Pull Request mit grüner CI.
 3. [H]-Aufgaben setzt Claude Code vollständig in der Cloud um; [P]-Aufgaben
    werden in der Cloud implementiert und kompiliert und von Peter lokal abgenommen.
