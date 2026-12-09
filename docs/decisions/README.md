@@ -6,5 +6,5 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 
 | Nr. | Titel | Status |
 | --- | --- | --- |
-| 0001 | Workspace-Schnitt und Arbeitstitel | angenommen |
+| 0001 | Workspace-Schnitt und Projektname | angenommen |
 | 0002 | Repository privat bis Phase 3b | angenommen |

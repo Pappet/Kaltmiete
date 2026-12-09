@@ -1,11 +1,12 @@
-# Viertel
+# Kaltmiete
 
 Lebenssimulation eines dichten, vollständig begehbaren Stadtviertels mit 150
 bis 300 Bewohnern in Rust und Bevy. Der Spieler arbeitet sich vom mittellosen
 Mieter zum Vermieter mehrerer Häuser hoch. **Die Simulation ist das Produkt;
 die First-Person-Darstellung ist ihr Fenster.**
 
-> „Viertel“ ist ein Arbeitstitel (siehe `docs/decisions/0001`).
+> Projekt und Repository heißen „Kaltmiete“; das Crate-Präfix bleibt `city_`
+> (siehe `docs/decisions/0001`).
 
 Der vollständige Plan liegt in [`docs/projektplan.md`](docs/projektplan.md).
 

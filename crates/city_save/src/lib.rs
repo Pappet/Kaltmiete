@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use thiserror::Error;
 
 /// Dateikennung am Anfang jedes Speicherstands.
-pub const MAGIC: [u8; 4] = *b"VRTL";
+pub const MAGIC: [u8; 4] = *b"KALT";
 /// Aktuelle Version des Speicherformats.
 pub const SAVE_VERSION: u32 = 1;
 

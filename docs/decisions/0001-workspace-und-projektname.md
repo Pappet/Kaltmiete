@@ -1,4 +1,4 @@
-# 0001 – Workspace-Schnitt und Arbeitstitel
+# 0001 – Workspace-Schnitt und Projektname
 
 - **Status:** angenommen
 - **Datum:** 2026-12-08
@@ -7,12 +7,13 @@
 ## Kontext
 
 Der Projektplan beschreibt 13 Crates und eine Adapter-Crate pro
-Navigations-Backend. Projektname und Crate-Präfix sind noch offen.
+Navigations-Backend. Projektname und Crate-Präfix waren offen.
 
 ## Entscheidung
 
 - Cargo-Workspace mit allen Crates unter `crates/`, Präfix `city_`
-  (Empfehlung aus „Offene Entscheidungen“), Repository-Arbeitstitel `viertel`.
+  (Empfehlung aus „Offene Entscheidungen“), Projekt- und Repository-Name
+  „Kaltmiete“ (`github.com/Pappet/Kaltmiete`, privat).
 - `city_nav_<backend>` wird erst angelegt, wenn der Navigations-Spike
   entschieden ist.
 - Abhängigkeiten werden erst eingetragen, wenn sie im Code genutzt werden
@@ -29,5 +30,5 @@ Navigations-Backend. Projektname und Crate-Präfix sind noch offen.
 
 ## Folgen
 
-Ein späterer Projektname betrifft Repository-Name und ggf. Präfix; das
-Umbenennen der Crates ist eine mechanische Aufgabe und vor Phase 1 billig.
+Das neutrale Präfix `city_` bleibt unabhängig vom Projektnamen. Ein
+Umbenennen der Crates wäre eine mechanische Aufgabe und vor Phase 1 billig.
