@@ -1,0 +1,367 @@
+# Umsetzungsplan bis zum MVP
+
+- **Stand:** 2026-12-09, Entwurf zur Freigabe
+- **Grundlage:** `docs/projektplan.md` (Projektplan 2.0); der Schnitt ist in
+  `docs/decisions/0003-mvp-schnitt.md` festgehalten
+- **Regel:** Wo dieser Plan nichts sagt, gilt der Projektplan. Wo er bewusst
+  abweicht, steht es in der Schnitt-Tabelle unten.
+
+## 1. Was das MVP ist
+
+> **Der Spieler lebt in First-Person als Mieter in einem kleinen Graubox-Viertel
+> mit rund 30 Bewohnern mit eigenem Alltag, verdient Geld, zahlt Miete, übersteht
+> Verfall und Mahnungen – und kann am Ende ein heruntergekommenes Haus kaufen,
+> eine Wohnung instand setzen und an einen simulierten Bewohner vermieten.**
+
+Das MVP soll die Kernfrage des Projekts beantworten: *Trägt der Loop
+„Alltag mit Reibung → Geld → Eigentum“ in einer lebendigen Simulation?* Dafür
+braucht es Breite im Loop, aber wenig Breite im Inhalt.
+
+Das MVP hat **zwei Stufen**, damit der Umfang nicht ausufert:
+
+| Stufe | Gate | Inhalt |
+| --- | --- | --- |
+| **MVP-Mieter** | Ende Meilenstein M4 | Überleben als Mieter: Job, Miete, Bedürfnisse, Verfall, Schlaf im Zeitraffer, Speichern |
+| **MVP-Vermieter** | Ende Meilenstein M5 | Erstes Haus kaufen, eine Wohnung reparieren und vermieten |
+
+Läuft der Aufwand aus dem Ruder, wird das MVP bei **MVP-Mieter** erklärt und
+M5 wird regulärer Teil von Phase 5.
+
+### Abnahmekriterien MVP-Mieter
+
+- [ ] Ein neues Spiel startet in der Bruchbude; der Spieler kann in First-Person
+      durch Wohnung, Treppenhaus, Straße, Bäckerei und Kiosk gehen.
+- [ ] Bewohner gehen sichtbar (als Kapseln mit Tätigkeitsbeschriftung) ihrem
+      Tagesplan nach; jede ihrer Entscheidungen ist im Viertel-Monitor mit
+      Kandidaten und Teilscores erklärbar.
+- [ ] „Einkaufen mit Kasse“ funktioniert für NPCs und den Spieler; ein Abbruch
+      in jedem Schritt gibt die Ware genau einmal zurück.
+- [ ] Der Spieler hat eine feste Stelle (Aushilfe in der Bäckerei), deren Schicht
+      aktiv (Kassieren) oder im Autopilot gespielt werden kann.
+- [ ] Schlafen läuft im Zeitraffer bis zur Weckzeit und endet bei Ereignissen.
+- [ ] Ein automatisierter Testspieler (Autopilot, headless) überlebt 14 Spieltage
+      nur durch eigene Arbeit und zahlt jede Miete.
+- [ ] Wer die Miete nicht zahlt, durchläuft Mahnung, Kündigung und Räumung und
+      landet in der Notunterkunft; Tafel und Gelegenheitsjobs ermöglichen den
+      Wiedereinstieg.
+- [ ] Die kaputte Heizung der Startwohnung führt zu Auskühlung und Erkältung;
+      der Vermieter-NPC lässt sie (langsam) reparieren.
+- [ ] Speichern und Laden ergeben denselben Zustands-Hash wie ein Lauf ohne
+      Speichern; Autosave jeden Spieltag.
+- [ ] Ein manueller Spieltest über 3 Spieltage (verteilt auf mehrere Sitzungen)
+      ist ohne Absturz oder Sackgasse möglich.
+- [ ] 60 FPS im Graubox-Viertel auf dem Windows-PC (RTX 3060).
+
+### Abnahmekriterien MVP-Vermieter
+
+- [ ] Ein Makler-Angebot für ein heruntergekommenes Haus mit 3 Wohnungen
+      erscheint, sobald der Spieler genug Eigenkapital hat.
+- [ ] Mit dem beschleunigten Balancing-Profil (`balance_mvp.ron`) führt ein
+      Testdurchlauf vom Mieter zum Eigentümer dieses Hauses mit mindestens einer
+      vermieteten Wohnung.
+- [ ] Defekte in der eigenen Wohnung bzw. im eigenen Haus lassen sich selbst
+      reparieren (automatisch) oder per Handwerker-Auftrag beheben.
+- [ ] Inserat → Bewerber → Mietvertrag → wöchentliche Mieteinnahme läuft ohne
+      manuelle Eingriffe; der Mieter ist ein normaler Bewohner mit Job.
+- [ ] Ein vernachlässigter Mangel senkt die Zufriedenheit des Mieters bis zum
+      Auszug; ein behobener nicht.
+- [ ] Geld-Erhaltung über ein Spieljahr (56 Spieltage) headless bestätigt.
+
+### Ausdrücklich nicht im MVP
+
+Echte Grafik aus Blender und Figuren mit Animation · Content-Editor ·
+Viertelplaner und Generator · Replay-Viewer und Live-Kopplung des Monitors ·
+LOD 1 und weiche LOD-Übergänge · ORCA-Ausweichen · freier Platzierungsmodus ·
+Renovierung mit Materialstufen · Wetter, Schnee, Jahreszeitenwechsel (feste
+Jahreszeit Spätherbst) · alle
+Status-Effekte außer Erkältung und Erschöpfung · Bankkredit (das erste Haus wird
+über ein festes Makler-Angebot mit vorgegebener Finanzierung gekauft, siehe
+Abbruchkriterien im Projektplan) · Handel und Trödelladen · Pendeljob für den
+Spieler · Einbruch und Diebstahl · Audio · Telefon als eigenes Gerät (im MVP ein
+einfaches Overlay mit Nachrichtenliste).
+
+## 2. Schnitt über die Phasen des Projektplans
+
+Grundsatz: **Breite schneiden, Verträge nicht.** Der Interaktionsvertrag, die
+Intent-Schnittstelle, die Determinismus-Regeln und der Trait `NavBackend`
+bleiben exakt wie im Projektplan. Vereinfachungen leben hinter diesen
+Schnittstellen, damit MVP-Code nicht weggeworfen werden muss.
+
+| Phase | Punkt | MVP | Anmerkung |
+| --- | --- | --- | --- |
+| 0 | Workspace, CI, Pinning | **ja** | erledigt bis auf grüne CI auf GitHub |
+| 0 | Spike Raum-Zeit-Skala | **ja** | in M3 am Graubox-Gehweg; bis dahin gilt 1:12 |
+| 0 | Spike Navigation | **ersetzt** | MVP nutzt die Rückfallebene des Plans: eigenes Raster-Backend `city_nav_grid` für rechtwinklige Räume; der Backend-Vergleich folgt nach dem MVP |
+| 0 | Spike Blender-Import | **verschoben** | MVP-Gebäude sind Graubox aus RON-Grundrissen |
+| 0 | Spike First-Person | **ja** | in M3 |
+| 0 | Spike NPC-Animation | **verschoben** | Kapseln im MVP |
+| 0 | Spike Query-Determinismus | **ja** | erledigt (`city_sim::determinism`) |
+| 1 | Bedürfnisse, Tagesplan, Utility-AI, Reservierungen, Haushalte | **ja** | |
+| 1 | Mini-Viertel | **geändert** | 30 NPCs in 3 Mietshäusern wie im Plan, aber ohne Eckkneipe; dafür Gemeindezentrum (Tafel, Notunterkunft) und Maklerbüro als Ladenfläche |
+| 1 | Monitor v1 | **ja** | eingebettet |
+| 1 | Lasttest 300 Agenten | **ja** | Messung, kein Optimieren |
+| 2a | Tasks mit Kompensation, Mehrpersonen-Interaktion (Kasse) | **ja** | |
+| 2a | Konten, Löhne, Bestände, Lieferungen, Außenwelt | **ja** | |
+| 2a | Raumklima und Heizung | **reduziert** | eine Temperatur pro Raum; das MVP spielt in einer festen Jahreszeit (Spätherbst) mit fester Tageskurve der Außentemperatur aus `balance.ron` |
+| 2a | Wetter, Schnee | **nein** | |
+| 2a | Verschleiß und Defekte, Handwerker | **reduziert** | nur Heizung, Wasserhahn, Herd, Bett |
+| 2a | Randfall-Regeln 1–3 | **ja** | Ladenschluss, Haushalt, Tafel/Sozialleistung |
+| – | Randfall-Regel 4 (Spieler als Störfaktor) | **reduziert** | Reservierungen des Spielers verfallen nach 30 Echtsekunden Inaktivität; NPCs gleiten am Spieler vorbei (keine Agent-Kollision im MVP); Diebstahl ist nicht möglich, fremde Gegenstände sind nicht nehmbar |
+| – | Randfall-Regel 5 (Türen, Innenraumlicht) | **reduziert** | Türblätter ohne Kollision, öffnen beim Betreten des Portals; abgeschlossene Wohnungstüren über den Portal-Zustand; Licht an bei Belegung und Dunkelheit, ohne Energiekosten; keine Engstellen-Reservierung |
+| 2a | Gebäude-Validator | **reduziert** | Regeln für RON-Grundrisse (erreichbar, Slots frei) |
+| 2b | Mietverträge, Miete, Mahnwesen, Räumung | **ja** | |
+| 2b | Marktmiete, Mietminderung, Zufriedenheit | **reduziert** | Zufriedenheit aus Defekten und Temperatur |
+| 2b | Status-Effekte | **reduziert** | Erkältung, Erschöpfung |
+| 2b | Zuzug und Bewerber | **reduziert** | einfacher Bewerber-Generator aus der Außenwelt (M5) |
+| 2b | Content-Editor | **nein** | |
+| 3a | Graubox-Viertel, Brücke, Kapseln, First-Person, Türen | **ja** | Graubox statt Baukasten |
+| 3a | Navmesh, Engstellen, Festhänger-Erkennung | **reduziert** | Raster-Backend, Festhänger-Stufen 1 und 4 |
+| 3a | Laufzeit-Kachelaktualisierung | **nein** | keine Möbelverschiebung im MVP |
+| 3b | Figuren, Animation, Materialstufen | **nein** | |
+| 4 | Spieler-Agent, HUD, Bedürfnisse, Konto, Mietvertrag | **ja** | |
+| 4 | Aktive Ausführung | **reduziert** | nur Kassieren aktiv, alles andere automatisch |
+| 4 | Wege zum Geld | **reduziert** | feste Stelle Bäckerei, Gelegenheitsjobs am Schwarzen Brett |
+| 4 | Zeitraffer, Autopilot | **ja** | |
+| 4 | LOD 0/1/2 | **reduziert** | zwei Stufen ohne LOD 1, siehe Abschnitt 2.1 |
+| 4 | Speichern und Laden | **reduziert** | Version 1, Ladebericht nur für fehlende Objekte |
+| 4 | Replays | **reduziert** | Intent-Log und Hash-Abgleich, kein Viewer |
+| 5 | Immobilienmarkt, Kauf | **reduziert** | ein festes Angebot |
+| 5 | Kredit | **reduziert** | feste Makler-Finanzierung |
+| 5 | Vermietung | **ja** | eine Wohnung reicht fürs Gate |
+| 5 | Renovierung, Platzierungsmodus | **nein** | nur Reparatur von Defekten |
+| 5 | Zielgröße, Viertelplaner | **nein** | |
+
+### 2.1 LOD und Zeitfaktor im MVP
+
+Ohne LOD 1 gilt im MVP diese vereinfachte Fassung der Tabelle „LOD-Fokus und
+Zeitfaktor“ aus dem Projektplan. Die LOD-Zuweisung hängt weiterhin nur von
+Intents ab (`PlayerPose`, `SetFocus`, `SetTimeScale`).
+
+| Zeitfaktor | LOD-Regel im MVP | Darstellung |
+| --- | --- | --- |
+| 1× | LOD 0 im Gebäude des Fokuspunkts plus Straßenabschnitt (35 m), sonst LOD 2 | volle Darstellung mit Kapseln |
+| 5× und 20× (Warten, automatische Interaktion, Autopilot) | alle Agenten LOD 2, auch der Spieler-Agent | Zeitraffer-Ansicht: Kapseln stehen im aktuellen Raum, Uhr läuft sichtbar |
+| 120× (Schlafen) | alle Agenten LOD 2 | Schlafblende mit Uhr |
+
+Nur so greift beim Schlafen der Ereignissprung: Er setzt voraus, dass kein
+Agent in LOD 0 ist. Ab 5× steuert ohnehin die Simulation den Spieler-Agenten,
+deshalb darf auch er abstrakt laufen. Beim Zurückschalten auf 1× wird nach den
+Aufstufungs-Regeln des Projektplans aufgestuft.
+
+## 3. Meilensteine
+
+Größen relativ wie im Projektplan (klein, mittel, groß); Termine erst nach den
+Messungen aus M1. Jede Aufgabe ist einzeln testbar und endet mit grüner CI.
+
+**Kennzeichnung der Aufgaben:**
+
+- **[H]** headless prüfbar: Tests, Szenarien, Monitor-Logik; kann vollständig
+  mit Claude Code in der Cloud-Sitzung umgesetzt und in CI geprüft werden.
+- **[P]** braucht Peters Rechner: Fenster, Eingabe, Spielgefühl, FPS-Messung.
+  Code entsteht in der Cloud, Abnahme lokal.
+- **[B]** Blender- oder Asset-Arbeit (im MVP kaum).
+
+```
+M0 Fundament ─► M1 Headless-Viertel ─┬─► M2 Wirtschaft & Verfall ─┬─► M4 Spieler als Mieter ─► M5 Vermieter-Schnitt
+                                     └─► M3 Begehbares Viertel ───┘   (MVP-Mieter)              (MVP-Vermieter)
+```
+
+M3 kann parallel zu M2 beginnen, sobald M1 steht: Es braucht Orte, Agenten und
+Intents, aber noch keine Wirtschaft. Deshalb prüft das M3-Gate nur
+Ein-Schritt-Interaktionen aus M1; „Einkaufen mit Kasse“ in 3D (braucht 2.1–2.3)
+wird erst am M4-Gate abgenommen.
+
+---
+
+### M0 – Fundament abschließen (klein)
+
+Ziel: Phase-0-Gate in der MVP-Fassung.
+
+| Nr. | Aufgabe | Art |
+| --- | --- | --- |
+| 0.0 | GitHub für Claude Code neu verbinden (claude.ai/connect-github), damit Cloud-Sitzungen CI-Läufe lesen sowie Issues und Pull Requests anlegen können; bis dahin kann eine Sitzung nur pushen | Peter |
+| 0.1 | CI auf GitHub grün sehen; Laufzeit des Bevy-Jobs messen, ggf. Cache-Strategie anpassen | Peter, danach [H] |
+| 0.2 | `city_view` und `city_monitor` lokal starten (Windows), Ergebnis in `docs/compat.md` | [P] |
+| 0.3 | Entscheidung 0003 (dieser Schnitt) annehmen | – |
+| 0.4 | Entscheidung 0004: Navigation im MVP über `city_nav_grid` (Rückfallebene des Plans) | – |
+| 0.5 | Entscheidung 0005: Grafikstil im MVP = Graubox; endgültiger Stil nach MVP | – |
+| 0.6 | Intent-Typen in `city_core` anlegen (`PlayerPose`, `SetFocus`, `ChooseInteraction`, `SetTimeScale`) und Intent-Puffer mit Tick-Stempel in `city_sim` | [H] |
+
+**Gate:** GitHub-Zugang für Claude Code steht, CI grün, beide Programme laufen
+auf dem Windows-PC, Entscheidungen 0003 bis 0005 angenommen.
+
+---
+
+### M1 – Headless-Viertel (mittel)
+
+Ziel: 30 Bewohner leben headless eine Woche lang plausibel; der Monitor erklärt
+jede Entscheidung. Entspricht Phase 1 des Projektplans.
+
+| Nr. | Aufgabe | Art |
+| --- | --- | --- |
+| 1.1 | Orts-Hierarchie (Viertel, Gebäude, Einheit, Raum, Außenwelt) als RON-Schema in `city_content`; Laden in `PlaceGraph` | [H] |
+| 1.2 | Mini-Viertel `content/districts/mini.ron`: Haus A (6 Wohnungen, darunter die Bruchbude des Spielers), Haus B (6 Wohnungen, Maklerbüro im Erdgeschoss), Haus C (3 Wohnungen, eine leer; wird in M5 verkauft), Bäckerei, Kiosk (auch Werkzeug und Ersatzteile), Gemeindezentrum mit Tafel und Notunterkunft, Straße, Tram, Außenwelt. 13 NPC-Haushalte mit zusammen 30 Personen | [H] |
+| 1.3 | Objekttypen und Ein-Schritt-Interaktionen in RON (Bett, Toilette, Dusche, Herd, Kühlschrank, Wasserhahn, Sofa, Theke) nach dem Vertragsschema des Plans | [H] |
+| 1.4 | Dringlichkeitskurven der Bedürfnisse als Stützpunkte in RON; Schlaf regeneriert Energie | [H] |
+| 1.5 | Rollen und Tagespläne: Bäcker, Verkäufer, Pendler, Rentner, arbeitslos; Wochentage | [H] |
+| 1.6 | Ereignisgetriebener Scheduler (LOD-2-Heap mit `next_wake`) und Ereignissprung auf dieser Basis | [H] |
+| 1.7 | Utility-AI: Kandidaten aus Smart-Object-Werbung, Teilscores, Persönlichkeit; `DecisionLog` außerhalb des Hash | [H] |
+| 1.8 | Ausführung abstrakter Bewegung über den Ortsgraph (Reisedauer aus Kantenkosten) | [H] |
+| 1.9 | Reservierungen von Slots, sequentiell nach ID aufgelöst; proptest „kein Slot doppelt belegt“ | [H] |
+| 1.10 | Haushalte und Bewohner-Generierung aus Seed (Namen, Persönlichkeit, Rolle, Wohnung) | [H] |
+| 1.11 | `city_headless`: Kennzahlen-Report (JSON/CSV), Szenario-Erwartungen als Prüfungen, `--scenario` | [H] |
+| 1.12 | Snapshot-Tests (`insta`) für die Tagesabläufe von drei NPCs | [H] |
+| 1.13 | Monitor v1: Zeitleiste, Agentenliste, Gantt-Tagesablauf, Bedürfnisverläufe, Entscheidungsprotokoll | [H] Logik / [P] Abnahme |
+| 1.14 | Lasttest 300 Agenten × 14 Spieltage, Ergebnis in `docs/perf/m1.md` | [H] |
+
+**Gate:** 7 Spieltage ohne steckende Agenten · Szenario-Erwartungen der
+Phase-1-Systeme grün · Determinismus-Test grün · Monitor zeigt Kandidaten und
+Teilscores · Lasttest dokumentiert.
+
+---
+
+### M2 – Wirtschaft und Verfall (mittel bis groß)
+
+Ziel: Geld fließt, Dinge gehen kaputt, Miete ist fällig. Reduzierte Fassung von
+Phase 2a und 2b.
+
+| Nr. | Aufgabe | Art |
+| --- | --- | --- |
+| 2.1 | Task-Schicht: Schritte, Bindings, Kompensationen, Kosten- und Dauerschätzung | [H] |
+| 2.2 | Mehrpersonen-Interaktion und Warteschlange an der Kasse; Unterbrechungen mit Priorität | [H] |
+| 2.3 | Inventar mit Eigentümern; Ware im Laden, Bezahlen, Rückgabe bei Abbruch | [H] |
+| 2.4 | Konten (Person, Haushalt, Betrieb, Außenwelt), Löhne wöchentlich, Lieferungen; proptest Geld-Erhaltung | [H] |
+| 2.5 | Betriebe mit Öffnungszeiten, Personal, Beständen; Randfall-Regel 1 (Ladenschluss) | [H] |
+| 2.6 | Randfall-Regeln 2 (Haushalts-Koordination) und 3 (Sozialleistung, Tafel, Notunterkunft) | [H] |
+| 2.7 | Raumklima: Temperatur pro Raum, Heizung als Smart Object, Auskühlung gegen die feste Außentemperatur-Kurve aus `balance.ron` | [H] |
+| 2.8 | Verschleiß und Defekte (Heizung, Wasserhahn, Herd, Bett); Rolle Handwerker mit Aufträgen | [H] |
+| 2.9 | Mietverträge, wöchentliche Miete, Mahnwesen bis Räumung, NPC-Eigentümer als Vermieter | [H] |
+| 2.10 | Zufriedenheit (Defekte, Temperatur), Mietminderung ab Tag 3, Auszug | [H] |
+| 2.11 | Status-Effekte Erkältung (aus Kälte) und Erschöpfung; Wirkung auf Abbauraten und Arbeitsfähigkeit | [H] |
+| 2.12 | Balancing-Profil `content/balance.ron`; Wirtschafts-Jahreslauf (56 Tage) in CI | [H] |
+| 2.13 | Validator für RON-Grundrisse und Content (Erreichbarkeit, Slots, Referenzen) in CI | [H] |
+| 2.14 | Monitor: Wirtschaft, Gebäude mit Zuständen und Defekten, Mietverträge, Warnungen | [H] / [P] |
+
+**Gate:** „Einkaufen mit Kasse“ mit Abbruch in jedem Schritt · Heizungsausfall
+bis zur Reparatur kausal korrekt, inklusive Erkältung · zahlungsunfähiger
+NPC-Mieter durchläuft Mahnwesen und Räumung · Geld-Erhaltung über 56 Spieltage ·
+alle Szenario-Erwartungen der vorhandenen Systeme grün.
+
+---
+
+### M3 – Begehbares Graubox-Viertel (mittel)
+
+Ziel: Das Mini-Viertel aus M1 ist in 3D begehbar, die NPCs bewegen sich darin.
+Reduzierte Fassung von Phase 3a.
+
+| Nr. | Aufgabe | Art |
+| --- | --- | --- |
+| 3.1 | Graubox-Generator: Wände, Böden, Türöffnungen, Treppen aus den RON-Grundrissen (Rastermaß 0,5 m); erzeugt Render-Meshes und Kollider | [H] Geometrie-Tests / [P] Ansicht |
+| 3.2 | `city_nav_grid`: Raster-Navigation pro Raum hinter `NavBackend`, deterministisch; Portale = Türen | [H] |
+| 3.3 | Brücke in `city_view`: Simulation als Bevy-Ressource, feste Ticks pro Frame nach Zeitfaktor, Interpolation, Events → Render-Entities | [P] |
+| 3.4 | NPCs als Kapseln mit Blickrichtung und Tätigkeitsbeschriftung; Bewegung in LOD 0 über `city_nav_grid` | [H] Bewegung / [P] Ansicht |
+| 3.5 | Zwei LOD-Stufen nach Abschnitt 2.1 mit Auf- und Abstufen; Wechsel nur aus Intents (`PlayerPose`, `SetFocus`, `SetTimeScale`); Hash-Test über einen Zeitfaktor-Wechsel | [H] |
+| 3.6 | Festhänger-Erkennung Stufen 1 (Ausweichpunkt) und 4 (Neuplanung/Abbruch); Stufe 3 (Durchgleiten) ist im MVP der Normalfall, weil Agenten nicht miteinander kollidieren | [H] |
+| 3.7 | First-Person-Controller mit Avian in `city_physics` (Treppen, Türrahmen); Pose → `PlayerPose`-Intent | [P] |
+| 3.8 | Raycast-Interaktion mit Fadenkreuz und Kontexthinweis; Türen öffnen | [P] |
+| 3.9 | Beobachterkamera (Bevy-Flugkamera) und Debug-Overlay (Ticks, LOD, Agent unter Fadenkreuz) | [P] |
+| 3.10 | Spike Raum-Zeit-Skala am Graubox-Gehweg: 1:10, 1:12, 1:15; Entscheidung 0006 | [P] |
+| 3.11 | Tageslicht: Sonnenstand nach Uhrzeit, Innenräume abgedunkelt | [P] |
+
+**Gate:** Der Morgen eines Bäckers (aufstehen, Bad, Weg zur Bäckerei, Arbeit
+an der Theke) ist mit Kapseln in 3D nachvollziehbar und in First-Person
+begehbar · 3 Spieltage ohne Abbruch wegen „Ziel unerreichbar“ · Determinismus
+mit aufgezeichneter Kamerafahrt und Zeitfaktor-Wechsel grün · 60 FPS ·
+Zeitfaktor entschieden.
+
+---
+
+### M4 – Spieler als Mieter → **MVP-Mieter** (groß)
+
+Ziel: Das Spiel ist als Mieter spielbar. Reduzierte Fassung von Phase 4.
+
+| Nr. | Aufgabe | Art |
+| --- | --- | --- |
+| 4.1 | Spieler-Agent in der Simulation: Bedürfnisse, Status-Effekte, Inventar, Konto, Mietvertrag der Bruchbude; Startausstattung aus `balance.ron` | [H] |
+| 4.2 | Spieler-Interaktionen über denselben Vertrag; automatischer Modus für alle | [H] |
+| 4.3 | HUD: Uhrzeit, Geld, Bedürfnisse, aktive Interaktion mit Fortschritt; Overlay mit Nachrichten (Mahnung, Lohn, Defekt) | [P] |
+| 4.4 | Zeitraffer: Warten (bis 20×), Schlafen (bis 120× mit Ereignissprung), automatisches Ende bei Ereignissen | [H] Regeln / [P] Gefühl |
+| 4.5 | Autopilot: NPC-AI steuert den Spieler-Agenten; Testspieler headless | [H] |
+| 4.6 | Feste Stelle als Aushilfe in der Bäckerei: Bewerbung, Schichtplan, Lohn, Verwarnung bei Fehlzeit | [H] |
+| 4.7 | Aktives Kassieren: Artikel scannen, Wechselgeld; Ergebnis innerhalb der Vertragsgrenzen | [P] |
+| 4.8 | Gelegenheitsjobs am Schwarzen Brett (Kisten schleppen, kleine Reparatur) | [H] |
+| 4.9 | Spieler-Mahnwesen, Räumung, Notunterkunft, Tafel – „keine Sackgassen“ | [H] |
+| 4.10 | Speichern/Laden (`city_save`, Version 1), Autosave pro Spieltag, Rundreise-Test | [H] |
+| 4.11 | Intent-Log und Replay-Abgleich über Zustands-Hashes (ohne Viewer) | [H] |
+| 4.12 | Tagesrückblick nach dem Schlafen (Einnahmen, Ausgaben, Ereignisse) | [P] |
+| 4.13 | Szenario-Start „Tag 5, 18:00“ zum schnellen Testen einzelner Situationen | [H] |
+| 4.14 | Spieltest-Protokoll (3 Spieltage), Befunde in `docs/playtests/` | [P] |
+
+**Gate:** alle Abnahmekriterien **MVP-Mieter** (Abschnitt 1).
+
+---
+
+### M5 – Vermieter-Schnitt → **MVP-Vermieter** (mittel)
+
+Ziel: Der Schritt vom Mieter zum Eigentümer ist einmal vollständig spielbar.
+
+| Nr. | Aufgabe | Art |
+| --- | --- | --- |
+| 5.1 | Maklerbüro (aus M1) mit festem Angebot für Haus C: Kaufpreis und vorgegebene Finanzierung (feste Wochenrate) | [H] |
+| 5.2 | Eigentumsübergang: bestehende Mietverträge, Konten, Grundsteuer | [H] |
+| 5.3 | Reparatur in eigenen Gebäuden: selbst (automatisch, Werkzeug und Ersatzteil aus dem Kiosk) oder Handwerker-Auftrag | [H] |
+| 5.4 | Inserat, Bewerber-Generator aus der Außenwelt, Auswahl im Nachrichten-Overlay, Mietvertrag, Einzug | [H] / [P] |
+| 5.5 | Mängelmeldungen der Mieter an den Spieler; Mietminderung und Auszug bei Vernachlässigung | [H] |
+| 5.6 | Beschleunigtes Profil `content/balance_mvp.ron` (erstes Haus in rund 7 Spieltagen) | [H] |
+| 5.7 | Szenario „Vom Mieter zum Vermieter“ headless mit Autopilot und beschleunigtem Profil | [H] |
+| 5.8 | Szenario „Vernachlässigtes Haus“ und „Gepflegtes Haus“ | [H] |
+| 5.9 | Spieltest der Kauf- und Vermietungsstrecke ab Szenario-Start | [P] |
+
+**Gate:** alle Abnahmekriterien **MVP-Vermieter** (Abschnitt 1).
+
+## 4. Querschnitt in allen Meilensteinen
+
+- **Determinismus:** Jede neue Mechanik kommt mit Hash-Test; Systeme mit
+  reihenfolgeabhängigen Ergebnissen arbeiten zweiphasig und sortiert nach ID.
+- **Szenario-Erwartungen:** Die festen Erwartungen des Projektplans werden in
+  `city_headless` als Prüfungen umgesetzt, sobald das betroffene System existiert.
+- **Monitor zuerst:** Jede neue Mechanik bekommt eine Ansicht oder Kennzahl im
+  Monitor, bevor sie in 3D sichtbar wird.
+- **Benchmarks:** `cargo bench -p city_sim` ab M1 bei jedem Meilenstein,
+  Ergebnisse in `docs/perf/`.
+- **Spieltage sind teuer:** Ein Spieltag dauert 2 Echtstunden. Abnahmen in
+  Spielzeit laufen deshalb headless mit Autopilot; manuelle Spieltests nutzen
+  Szenario-Starts (4.13) und Speicherstände.
+
+## 5. Arbeitsweise mit Claude Code
+
+1. Pro Meilenstein wird die Aufgabenliste als GitHub-Issues angelegt (ein Issue
+   pro Aufgabe, Label `M1` … `M5`, `[H]`/`[P]`). Voraussetzung ist Aufgabe 0.0;
+   bis dahin bleibt dieser Plan die Aufgabenliste.
+2. Eine Aufgabe = ein Branch = ein Pull Request mit grüner CI.
+3. [H]-Aufgaben setzt Claude Code vollständig in der Cloud um; [P]-Aufgaben
+   werden in der Cloud implementiert und kompiliert und von Peter lokal abgenommen.
+4. Architekturentscheidungen als Notiz in `docs/decisions/`.
+5. Am Gate: Abnahmekriterien abhaken, Profiling, `docs/compat.md` und diesen
+   Plan aktualisieren.
+
+## 6. Risiken mit Blick auf das MVP
+
+| Risiko | Gegenmaßnahme im MVP |
+| --- | --- |
+| Umfang wächst | Nicht-Ziel-Liste oben; zweistufiges Gate; neue Ideen in `docs/ideen.md` |
+| Wirtschaft kippt | Geld-Erhaltung als proptest ab M2; Jahreslauf in CI; Tafel und Sozialleistung als Netz |
+| Raster-Navigation reicht nicht für 3D | Nur rechtwinklige Graubox-Räume im MVP; `NavBackend` erlaubt späteren Tausch |
+| Spielgefühl erst spät prüfbar | M3 parallel zu M2 starten; Kassieren als erste aktive Interaktion früh prototypen |
+| Abnahmen kosten Echtzeit | Autopilot-Testspieler, Szenario-Starts, beschleunigtes Balancing-Profil |
+| Fensterprogramme nur lokal prüfbar | [P]-Aufgaben klein halten, Logik dahinter headless testbar machen |
+
+## 7. Offene Entscheidungen vor dem Start
+
+| Entscheidung | Vorschlag |
+| --- | --- |
+| MVP-Schnitt wie oben | annehmen (Entscheidung 0003) |
+| Navigation im MVP | `city_nav_grid` als eigene Rasterlösung (0004) |
+| Grafikstil im MVP | Graubox; endgültiger Stil nach dem MVP (0005) |
+| Kauf des ersten Hauses | festes Makler-Angebot mit vorgegebener Finanzierung statt Bankkredit |
+| Einstieg in M3 | parallel zu M2, sobald M1 abgenommen ist |
