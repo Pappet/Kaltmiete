@@ -8,3 +8,6 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | --- | --- | --- |
 | 0001 | Workspace-Schnitt und Projektname | angenommen |
 | 0002 | Repository privat bis Phase 3b | angenommen |
+| 0003 | MVP-Schnitt | angenommen |
+| 0004 | Navigation im MVP über ein eigenes Raster-Backend | angenommen |
+| 0005 | Grafikstil im MVP: Graubox | angenommen |
