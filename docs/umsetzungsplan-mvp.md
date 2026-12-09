@@ -1,6 +1,6 @@
 # Umsetzungsplan bis zum MVP
 
-- **Stand:** 2026-12-09, Entwurf zur Freigabe
+- **Stand:** 2026-12-09, freigegeben
 - **Grundlage:** `docs/projektplan.md` (Projektplan 2.0); der Schnitt ist in
   `docs/decisions/0003-mvp-schnitt.md` festgehalten
 - **Regel:** Wo dieser Plan nichts sagt, gilt der Projektplan. Wo er bewusst
@@ -179,11 +179,11 @@ Ziel: Phase-0-Gate in der MVP-Fassung.
 
 | Nr. | Aufgabe | Art |
 | --- | --- | --- |
-| 0.1 | ~~CI auf GitHub grün sehen~~ – erledigt: erster Lauf auf `main` (a07a559) grün; offen: Laufzeit des Bevy-Jobs prüfen, ggf. Cache-Strategie anpassen | [H] |
+| 0.1 | ~~CI auf GitHub grün sehen~~ – erledigt: `main` (a07a559) grün, Workspace-Job mit Cache unter 2 Minuten | [H] |
 | 0.2 | `city_view` und `city_monitor` lokal starten (Windows), Ergebnis in `docs/compat.md` | [P] |
-| 0.3 | Entscheidung 0003 (dieser Schnitt) annehmen | – |
-| 0.4 | Entscheidung 0004: Navigation im MVP über `city_nav_grid` (Rückfallebene des Plans) | – |
-| 0.5 | Entscheidung 0005: Grafikstil im MVP = Graubox; endgültiger Stil nach MVP | – |
+| 0.3 | ~~Entscheidung 0003 (dieser Schnitt) annehmen~~ – erledigt | – |
+| 0.4 | ~~Entscheidung 0004: Navigation im MVP über `city_nav_grid`~~ – erledigt | – |
+| 0.5 | ~~Entscheidung 0005: Grafikstil im MVP = Graubox~~ – erledigt | – |
 | 0.6 | Intent-Typen in `city_core` anlegen (`PlayerPose`, `SetFocus`, `ChooseInteraction`, `SetTimeScale`) und Intent-Puffer mit Tick-Stempel in `city_sim` | [H] |
 
 **Gate:** CI grün, beide Programme laufen auf dem Windows-PC, Entscheidungen
@@ -355,12 +355,14 @@ Ziel: Der Schritt vom Mieter zum Eigentümer ist einmal vollständig spielbar.
 | Abnahmen kosten Echtzeit | Autopilot-Testspieler, Szenario-Starts, beschleunigtes Balancing-Profil |
 | Fensterprogramme nur lokal prüfbar | [P]-Aufgaben klein halten, Logik dahinter headless testbar machen |
 
-## 7. Offene Entscheidungen vor dem Start
+## 7. Getroffene Entscheidungen
 
-| Entscheidung | Vorschlag |
+Am 2026-12-09 freigegeben:
+
+| Entscheidung | Ergebnis |
 | --- | --- |
-| MVP-Schnitt wie oben | annehmen (Entscheidung 0003) |
+| MVP-Schnitt wie oben | angenommen (Entscheidung 0003) |
 | Navigation im MVP | `city_nav_grid` als eigene Rasterlösung (0004) |
 | Grafikstil im MVP | Graubox; endgültiger Stil nach dem MVP (0005) |
-| Kauf des ersten Hauses | festes Makler-Angebot mit vorgegebener Finanzierung statt Bankkredit |
+| Kauf des ersten Hauses | festes Makler-Angebot mit vorgegebener Finanzierung statt Bankkredit (Teil von 0003) |
 | Einstieg in M3 | parallel zu M2, sobald M1 abgenommen ist |

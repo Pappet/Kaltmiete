@@ -1,6 +1,6 @@
 # 0003 – MVP-Schnitt
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-09
 - **Phase:** 0
 
