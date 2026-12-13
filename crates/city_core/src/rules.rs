@@ -18,6 +18,8 @@ pub enum Condition {
     /// Akteur darf das Objekt verändern (Eigentümer, beauftragter Handwerker,
     /// Mieter bei Kleinreparaturen in der eigenen Wohnung).
     MayModify,
+    /// Zustandsflag des Objekts ist **nicht** gesetzt (z. B. `"broken"` für normale Nutzung).
+    NotObjectFlag(String),
 }
 
 /// Wirkung einer abgeschlossenen (oder anteilig abgebrochenen) Interaktion.
@@ -32,4 +34,6 @@ pub enum Effect {
     SetCondition { min: u8, max: u8, by_quality: bool },
     /// Ändert ein Bedürfnis des Akteurs.
     ChangeNeed(String, i32),
+    /// Ändert ein Bedürfnis kontinuierlich während der Interaktion (Punkte pro Spielstunde).
+    ChangeNeedOverTime(String, f32),
 }

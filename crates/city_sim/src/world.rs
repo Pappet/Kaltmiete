@@ -2,13 +2,19 @@ use crate::components::{Agent, Needs};
 use crate::determinism::{StateHasher, agent_rng};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::needs::{NeedRates, decay_needs};
+use crate::objects::{
+    ActiveInteraction, InteractionError, InteractionSchedule, ObjectCatalog, ObjectIndex,
+    ObjectState, SmartObject, advance_interactions, dispatch_player_interaction_intents,
+};
+#[cfg(test)]
+use crate::objects::{InteractionContext, start_interaction_in_world};
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, SimLod, WakeCounter, WakeQueue, WakeStats, hash_agent,
     idle_until_next_wake, initial_wake, next_periodic_tick, wake_agents,
 };
 use bevy_ecs::prelude::*;
 use city_content::Registry;
-use city_core::{AgentId, Intent, SimTime};
+use city_core::{AgentId, Intent, ObjectId, PlaceId, SimTime};
 use std::collections::BTreeMap;
 
 /// Aktuelle Spielzeit. Nur `SimWorld` verändert sie.
@@ -60,6 +66,9 @@ impl SimWorld {
         world.insert_resource(AgentIndex::default());
         world.insert_resource(DueAgents::default());
         world.insert_resource(WakeCounter::default());
+        world.insert_resource(ObjectCatalog::from_registry(registry));
+        world.insert_resource(ObjectIndex::default());
+        world.insert_resource(InteractionSchedule::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -83,6 +92,11 @@ impl SimWorld {
         schedule.add_systems(apply_intents.in_set(SimSet::Intents));
         schedule.add_systems(wake_agents.in_set(SimSet::Wake));
         schedule.add_systems(idle_until_next_wake.in_set(SimSet::Decide));
+        schedule.add_systems(
+            (dispatch_player_interaction_intents, advance_interactions)
+                .chain()
+                .in_set(SimSet::Execute),
+        );
         schedule.add_systems(decay_needs.in_set(SimSet::Periodic));
 
         let start_needs = registry
@@ -111,6 +125,11 @@ impl SimWorld {
 
     pub fn world(&self) -> &World {
         &self.world
+    }
+
+    #[cfg(test)]
+    pub(crate) fn world_mut(&mut self) -> &mut World {
+        &mut self.world
     }
 
     /// Zustand, der aus den bisher angewendeten Intents entstanden ist.
@@ -163,6 +182,76 @@ impl SimWorld {
         entity
     }
 
+    /// Erzeugt eine Instanz eines Smart Objects aus dem Katalog der `Registry`
+    /// und trägt sie in [`ObjectIndex`] ein. Doppelte `ObjectId`s werden abgelehnt.
+    pub fn spawn_object(
+        &mut self,
+        id: ObjectId,
+        type_id: &str,
+        place: PlaceId,
+    ) -> Result<Entity, InteractionError> {
+        if self.world.resource::<ObjectIndex>().0.contains_key(&id) {
+            return Err(InteractionError::DuplicateObjectId(id));
+        }
+        let def = self
+            .world
+            .resource::<ObjectCatalog>()
+            .objects
+            .get(type_id)
+            .cloned()
+            .ok_or_else(|| InteractionError::UnknownObjectType(type_id.to_owned()))?;
+        let state = ObjectState::from_type(&def);
+        let entity = self
+            .world
+            .spawn((
+                SmartObject {
+                    id,
+                    type_id: def.id,
+                    place,
+                },
+                state,
+            ))
+            .id();
+        self.world
+            .resource_mut::<ObjectIndex>()
+            .0
+            .insert(id, entity);
+        Ok(entity)
+    }
+
+    /// Startet intern eine Ein-Schritt-Interaktion nach dem Vertragsschema.
+    /// Eingaben von außen laufen ausschließlich über `Intent::ChooseInteraction`.
+    #[cfg(test)]
+    pub(crate) fn start_interaction(
+        &mut self,
+        agent: Entity,
+        object: Entity,
+        interaction_id: &str,
+        ctx: InteractionContext,
+    ) -> Result<SimTime, InteractionError> {
+        start_interaction_in_world(&mut self.world, agent, object, interaction_id, ctx, None)
+    }
+
+    /// Startet intern eine Interaktion mit expliziter Dauer (für deterministische Tests).
+    #[cfg(test)]
+    pub(crate) fn start_interaction_with_duration(
+        &mut self,
+        agent: Entity,
+        object: Entity,
+        interaction_id: &str,
+        ctx: InteractionContext,
+        duration_ticks: Option<u64>,
+    ) -> Result<SimTime, InteractionError> {
+        start_interaction_in_world(
+            &mut self.world,
+            agent,
+            object,
+            interaction_id,
+            ctx,
+            duration_ticks,
+        )
+    }
+
     /// Einen Tick simulieren: Systeme laufen für `now`, danach rückt die Uhr vor.
     pub fn step(&mut self) {
         self.schedule.run(&mut self.world);
@@ -175,9 +264,9 @@ impl SimWorld {
     /// Mit `fast_path` werden Ticks übersprungen, in denen nachweislich nichts
     /// passiert (Ereignissprung). Sprungziel ist der früheste der Ticks: nächster
     /// Weckzeitpunkt eines Agenten, nächster periodischer Takt, nächster Intent,
-    /// `target`. Das Ergebnis ist identisch zum Lauf ohne Sprung. (Agenten in
-    /// LOD 0 gibt es noch nicht; sobald es sie gibt, wird während ihrer
-    /// Anwesenheit nicht gesprungen.)
+    /// nächster Interaktionsabschluss, `target`. Das Ergebnis ist identisch zum
+    /// Lauf ohne Sprung. (Agenten in LOD 0 gibt es noch nicht; sobald es sie
+    /// gibt, wird während ihrer Anwesenheit nicht gesprungen.)
     pub fn run_until(&mut self, target: SimTime, fast_path: bool) {
         while self.now() < target {
             let now = self.now();
@@ -196,7 +285,8 @@ impl SimWorld {
     fn next_event_tick(&self, now: SimTime) -> SimTime {
         let wake = self.world.resource::<WakeQueue>().next_wake();
         let intent = self.world.resource::<IntentQueue>().next_tick();
-        [wake, intent]
+        let interaction_end = self.world.resource::<InteractionSchedule>().next_end();
+        [wake, intent, interaction_end]
             .into_iter()
             .flatten()
             .map(|t| t.max(now))
@@ -227,7 +317,7 @@ impl SimWorld {
             .collect()
     }
 
-    /// Hash über den deterministischen Zustand, nach `AgentId` sortiert.
+    /// Hash über den deterministischen Zustand, nach stabiler ID sortiert.
     /// Debug-Daten (`DecisionLog`, Monitor-Statistiken) gehen nicht ein.
     pub fn state_hash(&mut self) -> u64 {
         let mut h = StateHasher::default();
@@ -237,19 +327,47 @@ impl SimWorld {
 
         h.write_u64(self.world.resource::<WakeCounter>().0);
 
-        let mut query = self
-            .world
-            .query::<(&Agent, &Needs, &SimLod, &AgentRng, &WakeStats)>();
+        let mut query = self.world.query::<(
+            &Agent,
+            &Needs,
+            &SimLod,
+            &AgentRng,
+            &WakeStats,
+            Option<&ActiveInteraction>,
+        )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
         rows.sort_by_key(|(a, ..)| a.id);
-        for (agent, needs, lod, rng, stats) in rows {
+        for (agent, needs, lod, rng, stats, active) in rows {
             h.write_u64(u64::from(agent.id.raw()));
             for (id, value) in &needs.values {
                 h.write_str(id);
                 h.write_f32(*value);
             }
             hash_agent(&mut h, lod, rng, stats);
+            match active {
+                Some(act) => {
+                    h.write_u64(1);
+                    h.write_u64(u64::from(act.object_id.raw()));
+                    h.write_str(&act.interaction_id);
+                    h.write_str(&act.slot);
+                    h.write_u64(act.ends_at.ticks());
+                    h.write_u64(act.last_applied_at.ticks());
+                }
+                None => h.write_u64(0),
+            }
         }
+
+        let mut obj_query = self.world.query::<(&SmartObject, &ObjectState)>();
+        let mut obj_rows: Vec<(&SmartObject, &ObjectState)> = obj_query.iter(&self.world).collect();
+        obj_rows.sort_by_key(|(o, _)| o.id);
+        h.write_u64(obj_rows.len() as u64);
+        for (obj, state) in obj_rows {
+            h.write_u64(u64::from(obj.id.raw()));
+            h.write_str(&obj.type_id);
+            h.write_u64(u64::from(obj.place.raw()));
+            state.hash_into(&mut h);
+        }
+
         h.finish()
     }
 }
