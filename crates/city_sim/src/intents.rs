@@ -1,0 +1,187 @@
+//! Intent-Puffer: Eingaben mit Tick-Stempel, verarbeitet zu Beginn ihres Ticks.
+//!
+//! Reihenfolge innerhalb eines Ticks ist die Eingangsreihenfolge. Der
+//! Ereignissprung überspringt nie einen Tick, für den ein Intent vorliegt.
+
+use crate::determinism::StateHasher;
+use crate::world::Clock;
+use bevy_ecs::prelude::*;
+use city_core::{Intent, ObjectId, SimTime, TimeScale, Vec3};
+use std::collections::BTreeMap;
+use thiserror::Error;
+
+#[derive(Debug, Error, PartialEq)]
+pub enum IntentError {
+    #[error("Intent für {tick:?} liegt vor der aktuellen Spielzeit {now:?}")]
+    TickInPast { tick: SimTime, now: SimTime },
+}
+
+/// Noch nicht verarbeitete Intents, sortiert nach (Tick, Eingangsnummer).
+#[derive(Resource, Debug, Default)]
+pub struct IntentQueue {
+    pending: BTreeMap<(SimTime, u64), Intent>,
+    next_seq: u64,
+}
+
+impl IntentQueue {
+    /// Reiht einen Intent ein. `now` ist die aktuelle Spielzeit; Intents für
+    /// den aktuellen Tick sind erlaubt, für vergangene nicht.
+    pub fn push(&mut self, now: SimTime, tick: SimTime, intent: Intent) -> Result<(), IntentError> {
+        if tick < now {
+            return Err(IntentError::TickInPast { tick, now });
+        }
+        self.pending.insert((tick, self.next_seq), intent);
+        self.next_seq += 1;
+        Ok(())
+    }
+
+    /// Frühester Tick mit ausstehendem Intent.
+    pub fn next_tick(&self) -> Option<SimTime> {
+        self.pending.keys().next().map(|(tick, _)| *tick)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    /// Entnimmt alle Intents bis einschließlich `tick` in fester Reihenfolge.
+    fn drain_until(&mut self, tick: SimTime) -> Vec<Intent> {
+        let rest = self.pending.split_off(&(tick + 1, 0));
+        std::mem::replace(&mut self.pending, rest)
+            .into_values()
+            .collect()
+    }
+}
+
+/// Pose des Spieler-Agenten, wie sie der First-Person-Controller meldet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayerPose {
+    pub position: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+/// Zustand, der aus Intents entsteht. Gehört zum deterministischen Zustand
+/// (geht in den Hash), weil LOD-Zuweisung und Spieler-Aktionen davon abhängen.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct SimInputs {
+    pub time_scale: TimeScale,
+    pub player_pose: Option<PlayerPose>,
+    pub focus: Option<Vec3>,
+    /// Gewählte Interaktionen des Spielers. Platzhalter, bis der Spieler-Agent
+    /// existiert (Umsetzungsplan, Aufgabe 4.2); bis dahin nur gesammelt.
+    pub pending_choices: Vec<(ObjectId, String)>,
+    /// Tick, zu dem zuletzt ein Intent angewendet wurde.
+    pub last_intent_tick: Option<SimTime>,
+}
+
+impl SimInputs {
+    /// Schreibt den Zustand in den Zustands-Hash.
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.time_scale as u64);
+        match &self.player_pose {
+            Some(p) => {
+                h.write_u64(1);
+                write_vec3(h, p.position);
+                h.write_f32(p.yaw);
+                h.write_f32(p.pitch);
+            }
+            None => h.write_u64(0),
+        }
+        match self.focus {
+            Some(f) => {
+                h.write_u64(1);
+                write_vec3(h, f);
+            }
+            None => h.write_u64(0),
+        }
+        h.write_u64(self.pending_choices.len() as u64);
+        for (object, interaction) in &self.pending_choices {
+            h.write_u64(u64::from(object.raw()));
+            h.write_str(interaction);
+        }
+        h.write_u64(self.last_intent_tick.map_or(u64::MAX, SimTime::ticks));
+    }
+}
+
+fn write_vec3(h: &mut StateHasher, v: Vec3) {
+    h.write_f32(v.x);
+    h.write_f32(v.y);
+    h.write_f32(v.z);
+}
+
+/// Erstes System jedes Ticks: wendet alle fälligen Intents an.
+pub fn apply_intents(
+    clock: Res<Clock>,
+    mut queue: ResMut<IntentQueue>,
+    mut inputs: ResMut<SimInputs>,
+) {
+    let due = queue.drain_until(clock.now);
+    if due.is_empty() {
+        return;
+    }
+    for intent in due {
+        match intent {
+            Intent::PlayerPose {
+                position,
+                yaw,
+                pitch,
+            } => {
+                inputs.player_pose = Some(PlayerPose {
+                    position,
+                    yaw,
+                    pitch,
+                })
+            }
+            Intent::SetFocus { position } => inputs.focus = Some(position),
+            Intent::ChooseInteraction {
+                object,
+                interaction,
+            } => inputs.pending_choices.push((object, interaction)),
+            Intent::SetTimeScale(scale) => inputs.time_scale = scale,
+        }
+    }
+    inputs.last_intent_tick = Some(clock.now);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queue_orders_by_tick_then_arrival() {
+        let mut q = IntentQueue::default();
+        let now = SimTime(10);
+        q.push(now, SimTime(20), Intent::SetTimeScale(TimeScale::X5))
+            .unwrap();
+        q.push(now, SimTime(15), Intent::SetTimeScale(TimeScale::X20))
+            .unwrap();
+        q.push(now, SimTime(15), Intent::SetTimeScale(TimeScale::X120))
+            .unwrap();
+        assert_eq!(q.next_tick(), Some(SimTime(15)));
+        assert_eq!(
+            q.drain_until(SimTime(15)),
+            vec![
+                Intent::SetTimeScale(TimeScale::X20),
+                Intent::SetTimeScale(TimeScale::X120)
+            ]
+        );
+        assert_eq!(q.next_tick(), Some(SimTime(20)));
+    }
+
+    #[test]
+    fn past_tick_is_rejected() {
+        let mut q = IntentQueue::default();
+        let err = q
+            .push(SimTime(10), SimTime(9), Intent::SetTimeScale(TimeScale::X5))
+            .unwrap_err();
+        assert_eq!(
+            err,
+            IntentError::TickInPast {
+                tick: SimTime(9),
+                now: SimTime(10)
+            }
+        );
+        assert!(q.is_empty());
+    }
+}

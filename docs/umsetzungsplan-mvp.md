@@ -184,7 +184,7 @@ Ziel: Phase-0-Gate in der MVP-Fassung.
 | 0.3 | ~~Entscheidung 0003 (dieser Schnitt) annehmen~~ – erledigt | – |
 | 0.4 | ~~Entscheidung 0004: Navigation im MVP über `city_nav_grid`~~ – erledigt | – |
 | 0.5 | ~~Entscheidung 0005: Grafikstil im MVP = Graubox~~ – erledigt | – |
-| 0.6 | Intent-Typen in `city_core` anlegen (`PlayerPose`, `SetFocus`, `ChooseInteraction`, `SetTimeScale`) und Intent-Puffer mit Tick-Stempel in `city_sim` | [H] |
+| 0.6 | ~~Intent-Typen in `city_core` und Intent-Puffer mit Tick-Stempel in `city_sim`~~ – erledigt (#3) | [H] |
 
 **Gate:** CI grün, beide Programme laufen auf dem Windows-PC, Entscheidungen
 0003 bis 0005 angenommen.

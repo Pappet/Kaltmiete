@@ -3,7 +3,9 @@
 
 pub mod components;
 pub mod determinism;
+pub mod intents;
 pub mod needs;
 pub mod world;
 
-pub use world::{Clock, SimWorld, WorldSeed};
+pub use intents::{IntentError, SimInputs};
+pub use world::{Clock, SimSet, SimWorld, WorldSeed};
