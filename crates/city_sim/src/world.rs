@@ -1,6 +1,6 @@
 use crate::components::{Agent, Needs};
 use crate::day_plan::{
-    DayPlan, DayPlanTracker, Role, RoleCatalog, RoleError, day_plan_generation_tick,
+    DayPlanTracker, DayPlans, Role, RoleCatalog, RoleError, day_plan_generation_tick,
     generate_day_plan, generate_day_plans_system, next_day_plan_window_tick,
 };
 use crate::determinism::{StateHasher, agent_rng};
@@ -195,9 +195,9 @@ impl SimWorld {
     /// Erzeugt einen Agenten mit Rolle und optionalem Arbeitsort (baut auf
     /// [`Self::spawn_agent`] auf, inklusive `AgentIndex`, `AgentRng` und Weckzeit).
     ///
-    /// Lehnt unbekannte Rollen-IDs mit [`RoleError::UnknownRole`] ab. Liegt der
-    /// 04:00-Erzeugungs-Tick für den laufenden Tag bereits in der Vergangenheit,
-    /// wird der Tagesplan für heute sofort erzeugt.
+    /// Lehnt unbekannte Rollen-IDs mit [`RoleError::UnknownRole`] ab. Der Plan
+    /// für heute wird sofort erzeugt; liegt der 04:00-Slot des Agenten schon in
+    /// der Vergangenheit, zusätzlich der für morgen.
     pub fn spawn_agent_with_role(
         &mut self,
         id: AgentId,
@@ -215,16 +215,19 @@ impl SimWorld {
 
         let now = self.now();
         let seed = self.world.resource::<WorldSeed>().0;
-        let initial_plan = if now >= day_plan_generation_tick(now.day(), id) {
-            generate_day_plan(seed, id, now.day(), &role_def)
-        } else {
-            DayPlan::default()
-        };
+        // Der Plan für heute entsteht sofort. Ist der 04:00-Slot des Agenten
+        // heute schon vorbei, auch der für morgen (sonst erzeugt ihn der Slot).
+        let today = now.day();
+        let mut plans = DayPlans::default();
+        plans.insert(generate_day_plan(seed, id, today, &role_def));
+        if now > day_plan_generation_tick(today, id) {
+            plans.insert(generate_day_plan(seed, id, today + 1, &role_def));
+        }
 
         let entity = self.spawn_agent(id);
         self.world
             .entity_mut(entity)
-            .insert((Role { role_id, workplace }, initial_plan));
+            .insert((Role { role_id, workplace }, plans));
         self.world.resource_mut::<DayPlanTracker>().role_agents += 1;
         Ok(entity)
     }
@@ -384,7 +387,7 @@ impl SimWorld {
             &AgentRng,
             &WakeStats,
             Option<&Role>,
-            Option<&DayPlan>,
+            Option<&DayPlans>,
             Option<&ActiveInteraction>,
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();

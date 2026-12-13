@@ -138,7 +138,9 @@ impl PlaceGraph {
                 if !allowed(place, edge) {
                     continue;
                 }
-                let next = cost + edge.cost_ticks;
+                // Sättigend: extreme Kantenkosten dürfen weder überlaufen noch
+                // (im Release-Build) zu einem billigen Weg umschlagen.
+                let next = cost.saturating_add(edge.cost_ticks);
                 let better = dist.get(&edge.to).is_none_or(|&d| next < d);
                 if better {
                     dist.insert(edge.to, next);
@@ -174,6 +176,20 @@ mod tests {
         let r = g.find_route(p(1), p(3), |_, e| e.to != p(2)).unwrap();
         assert_eq!(r.places, vec![p(1), p(3)]);
         assert_eq!(r.cost_ticks, 50);
+    }
+
+    #[test]
+    fn huge_edge_costs_saturate_instead_of_overflowing() {
+        let mut g = PlaceGraph::new();
+        g.add_edge(p(1), p(2), EdgeKind::Door, u64::MAX);
+        g.add_edge(p(2), p(3), EdgeKind::Door, 5);
+        g.add_edge(p(1), p(4), EdgeKind::Door, u64::MAX - 1);
+        g.add_edge(p(4), p(3), EdgeKind::Door, 0);
+        let r = g.find_route(p(1), p(3), |_, _| true).unwrap();
+        assert_eq!(r.places, vec![p(1), p(4), p(3)]);
+        assert_eq!(r.cost_ticks, u64::MAX - 1);
+        let r = g.find_route(p(1), p(2), |_, _| true).unwrap();
+        assert_eq!(r.cost_ticks, u64::MAX);
     }
 
     #[test]

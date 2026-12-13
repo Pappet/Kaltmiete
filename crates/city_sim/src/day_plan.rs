@@ -1,9 +1,12 @@
 //! Rollen und tägliche Tagespläne – Ebene 1 des NPC-Modells
 //! (Umsetzungsplan M1, Aufgabe 1.5; Projektplan „Rollen“, „Ebene 1: Tagesplan“).
 //!
-//! Tagespläne werden täglich ab 04:00 erzeugt, deterministisch über
+//! Tagespläne werden täglich ab 04:00 für den **folgenden** Tag erzeugt
+//! (Projektplan, „Ebene 1: Tagesplan“), deterministisch über
 //! `DAY_PLAN_SPREAD_TICKS` aufeinanderfolgende Ticks verteilt (nach `AgentId`),
-//! damit bei vielen Agenten keine Tick-Spitze entsteht.
+//! damit bei vielen Agenten keine Tick-Spitze entsteht. Jeder Agent hält in
+//! [`DayPlans`] den Plan für heute und – ab seinem Erzeugungs-Slot – für morgen,
+//! hat also auch zwischen 00:00 und 04:00 einen gültigen Planblock.
 
 use crate::components::Agent;
 use crate::determinism::{StateHasher, agent_rng, splitmix64};
@@ -146,8 +149,8 @@ pub struct PlanBlock {
     pub allowed_tags: Vec<String>,
 }
 
-/// Aktueller Tagesplan eines Agenten.
-#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Tagesplan eines Agenten für genau einen Spieltag.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DayPlan {
     /// Spieltag, für den dieser Plan gilt (`None`, bevor der erste Plan erzeugt wurde).
     pub day: Option<u64>,
@@ -158,11 +161,8 @@ pub struct DayPlan {
 
 impl DayPlan {
     /// Liefert den aktiven Planblock zur Uhrzeit `time`, sofern der Plan für
-    /// genau diesen Spieltag gilt (`self.day == Some(time.day())`).
-    ///
-    /// Zwischen 00:00 und dem 04:00-Erzeugungs-Slot gilt noch der Vortagsplan;
-    /// in diesem Fenster liefert `block_at` ausdrücklich `None` (statt stillschweigend
-    /// veraltete Vortagsblöcke auszugeben).
+    /// genau diesen Spieltag gilt (`self.day == Some(time.day())`), sonst `None`.
+    /// Für die Abfrage über Tagesgrenzen hinweg [`DayPlans::block_at`] verwenden.
     pub fn block_at(&self, time: SimTime) -> Option<&PlanBlock> {
         if self.day != Some(time.day()) {
             return None;
@@ -219,7 +219,55 @@ impl DayPlan {
     }
 }
 
-/// Absoluter Tick, an dem `agent_id` an Spieltag `day` seinen Tagesplan erzeugt.
+/// Die Tagespläne eines Agenten: höchstens zwei aufeinanderfolgende Spieltage
+/// (heute und, sobald erzeugt, morgen).
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayPlans {
+    /// Plan des früheren der beiden Tage (in der Regel heute).
+    pub current: DayPlan,
+    /// Plan des späteren Tages (morgen) oder leer, solange er noch nicht erzeugt ist.
+    pub next: DayPlan,
+}
+
+impl DayPlans {
+    /// Plan für Spieltag `day`, falls vorhanden.
+    pub fn for_day(&self, day: u64) -> Option<&DayPlan> {
+        [&self.current, &self.next]
+            .into_iter()
+            .find(|p| p.day == Some(day))
+    }
+
+    /// Aktiver Planblock zur Uhrzeit `time` aus dem Plan dieses Spieltags.
+    pub fn block_at(&self, time: SimTime) -> Option<&PlanBlock> {
+        self.for_day(time.day())?.block_at(time)
+    }
+
+    /// Nimmt einen neu erzeugten Plan auf. Ein Plan für denselben Tag wird
+    /// ersetzt; behalten werden die beiden spätesten Tage.
+    pub fn insert(&mut self, plan: DayPlan) {
+        let mut plans: Vec<DayPlan> = [
+            std::mem::take(&mut self.current),
+            std::mem::take(&mut self.next),
+        ]
+        .into_iter()
+        .filter(|p| p.day.is_some() && p.day != plan.day)
+        .collect();
+        plans.push(plan);
+        plans.sort_by_key(|p| p.day);
+        let skip = plans.len().saturating_sub(2);
+        let mut latest = plans.into_iter().skip(skip);
+        self.current = latest.next().unwrap_or_default();
+        self.next = latest.next().unwrap_or_default();
+    }
+
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        self.current.hash_into(h);
+        self.next.hash_into(h);
+    }
+}
+
+/// Absoluter Tick, an dem `agent_id` an Spieltag `day` den Tagesplan für
+/// `day + 1` erzeugt.
 pub const fn day_plan_generation_tick(day: u64, agent_id: AgentId) -> SimTime {
     SimTime(
         day * SimTime::TICKS_PER_DAY
@@ -466,12 +514,12 @@ pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &Ro
 
 /// Periodisches System (`SimSet::Periodic`, absolut ausgerichtet ab 04:00):
 /// erzeugt für alle Agenten, deren deterministischer Tick-Versatz erreicht ist,
-/// den Tagesplan des laufenden Tages.
+/// den Tagesplan des folgenden Tages.
 pub fn generate_day_plans_system(
     clock: Res<Clock>,
     seed: Res<WorldSeed>,
     catalog: Res<RoleCatalog>,
-    mut query: Query<(&Agent, &Role, &mut DayPlan)>,
+    mut query: Query<(&Agent, &Role, &mut DayPlans)>,
 ) {
     let tod = clock.now.tick_of_day();
     if !(DAY_PLAN_START_TICK_OF_DAY..DAY_PLAN_START_TICK_OF_DAY + DAY_PLAN_SPREAD_TICKS)
@@ -480,15 +528,15 @@ pub fn generate_day_plans_system(
         return;
     }
     let slot = tod - DAY_PLAN_START_TICK_OF_DAY;
-    let day = clock.now.day();
+    let tomorrow = clock.now.day() + 1;
     let world_seed = seed.0;
 
-    query.par_iter_mut().for_each(|(agent, role, mut plan)| {
+    query.par_iter_mut().for_each(|(agent, role, mut plans)| {
         if u64::from(agent.id.raw()) % DAY_PLAN_SPREAD_TICKS != slot {
             return;
         }
         if let Some(role_def) = catalog.roles.get(&role.role_id) {
-            *plan = generate_day_plan(world_seed, agent.id, day, role_def);
+            plans.insert(generate_day_plan(world_seed, agent.id, tomorrow, role_def));
         }
     });
 }
@@ -640,29 +688,38 @@ Tag 7 (Sunday): 00:00-07:16 Schlaf(hart) | 07:16-08:16 Morgen(weich) | 08:16-18:
             .spawn_agent_with_role(AgentId(5), "commuter", None)
             .unwrap();
 
-        // Direkt vor 04:00 noch kein Tagesplan erzeugt.
+        let plans = |sim: &SimWorld, e: Entity| sim.world().get::<DayPlans>(e).unwrap().clone();
+
+        // Ab dem Spawn gibt es den Plan für heute, aber noch keinen für morgen.
         sim.run_until(SimTime::at(0, 4, 0), true);
-        assert!(sim.world().get::<DayPlan>(a0).unwrap().day.is_none());
-        assert!(sim.world().get::<DayPlan>(a5).unwrap().day.is_none());
+        for e in [a0, a5] {
+            assert!(plans(&sim, e).for_day(0).is_some());
+            assert!(plans(&sim, e).for_day(1).is_none());
+        }
 
-        // Nach genau 1 Tick (04:00 + 0 verarbeitet): a0 hat Plan für Tag 0, a5 noch nicht.
+        // Nach genau 1 Tick (04:00 + 0 verarbeitet): a0 hat den Plan für Tag 1, a5 noch nicht.
         sim.step();
-        assert_eq!(sim.world().get::<DayPlan>(a0).unwrap().day, Some(0));
-        assert!(sim.world().get::<DayPlan>(a5).unwrap().day.is_none());
+        assert!(plans(&sim, a0).for_day(1).is_some());
+        assert!(plans(&sim, a5).for_day(1).is_none());
 
-        // Nach dem 04:00-Fenster haben beide den Plan für Tag 0; an Tag 1 nach 04:00 für Tag 1.
+        // Nach dem 04:00-Fenster haben beide den Plan für morgen.
         sim.run_until(SimTime::at(0, 4, 1), true);
-        assert_eq!(sim.world().get::<DayPlan>(a5).unwrap().day, Some(0));
+        assert!(plans(&sim, a5).for_day(1).is_some());
 
-        // block_at prüft den Spieltag: für Tag 1 um 02:00 (vor 04:00-Erzeugung) liefert
-        // der Vortagsplan (Tag 0) ausdrücklich `None`.
-        let plan_day0 = sim.world().get::<DayPlan>(a0).unwrap().clone();
-        assert!(plan_day0.block_at(SimTime::at(0, 8, 0)).is_some());
-        assert!(plan_day0.block_at(SimTime::at(1, 2, 0)).is_none());
+        // Keine Nachtlücke: Tag 1 um 02:00 liefert den Schlafblock aus dem Plan für Tag 1.
+        let night = plans(&sim, a0)
+            .block_at(SimTime::at(1, 2, 0))
+            .cloned()
+            .expect("um 02:00 muss ein Planblock gelten");
+        assert_eq!(night.kind, BlockKind::Sleep);
 
+        // Am Folgetag nach 04:00: Pläne für Tag 1 und 2, Tag 0 ist verworfen.
         sim.run_until(SimTime::at(1, 4, 1), true);
-        assert_eq!(sim.world().get::<DayPlan>(a0).unwrap().day, Some(1));
-        assert_eq!(sim.world().get::<DayPlan>(a5).unwrap().day, Some(1));
+        for e in [a0, a5] {
+            let p = plans(&sim, e);
+            assert_eq!(p.current.day, Some(1));
+            assert_eq!(p.next.day, Some(2));
+        }
 
         // Voller Lauf vs. Ereignissprung über 2 Spieltage inkl. zweimal 04:00-Erzeugung:
         let run = |fast: bool| {
@@ -683,7 +740,7 @@ Tag 7 (Sunday): 00:00-07:16 Schlaf(hart) | 07:16-08:16 Morgen(weich) | 08:16-18:
     }
 
     #[test]
-    fn agent_spawned_after_04_00_receives_todays_plan_immediately() {
+    fn agent_spawned_after_04_00_receives_todays_and_tomorrows_plan() {
         let reg = repo_registry();
         let mut sim = SimWorld::new(55, &reg);
         sim.run_until(SimTime::at(0, 8, 0), true);
@@ -691,12 +748,63 @@ Tag 7 (Sunday): 00:00-07:16 Schlaf(hart) | 07:16-08:16 Morgen(weich) | 08:16-18:
         let late_baker = sim
             .spawn_agent_with_role(AgentId(1), "baker", None)
             .unwrap();
-        let plan = sim.world().get::<DayPlan>(late_baker).unwrap();
-        assert_eq!(plan.day, Some(0));
-        let block = plan
+        let plans = sim.world().get::<DayPlans>(late_baker).unwrap();
+        let block = plans
             .block_at(SimTime::at(0, 8, 0))
             .expect("Bäcker um 08:00 muss sofort einen gültigen Block haben");
         assert_eq!(block.kind, BlockKind::Work);
+        // Der 04:00-Slot ist vorbei, also gibt es auch schon den Plan für morgen.
+        assert!(plans.for_day(1).is_some());
+    }
+
+    /// Jeder Rollen-Agent hat zu jeder Zeit einen Planblock, auch nachts
+    /// zwischen 00:00 und dem 04:00-Slot.
+    #[test]
+    fn every_role_agent_has_a_block_at_all_times() {
+        let reg = repo_registry();
+        let mut sim = SimWorld::new(9, &reg);
+        let roles = ["baker", "shopkeeper", "commuter", "retiree", "unemployed"];
+        let agents: Vec<Entity> = (0..20u32)
+            .map(|i| {
+                sim.spawn_agent_with_role(AgentId(i), roles[i as usize % roles.len()], None)
+                    .unwrap()
+            })
+            .collect();
+        let end = SimTime::at(4, 0, 0);
+        let mut t = SimTime(0);
+        while t < end {
+            sim.run_until(t + 1, true);
+            for &e in &agents {
+                assert!(
+                    sim.world()
+                        .get::<DayPlans>(e)
+                        .unwrap()
+                        .block_at(t)
+                        .is_some(),
+                    "kein Planblock um {t:?}"
+                );
+            }
+            t = t + 5 * SimTime::TICKS_PER_MINUTE;
+        }
+    }
+
+    #[test]
+    fn insert_keeps_the_two_latest_days() {
+        let plan = |day| DayPlan {
+            day: Some(day),
+            weekday: None,
+            blocks: vec![],
+        };
+        let mut p = DayPlans::default();
+        p.insert(plan(3));
+        assert_eq!((p.current.day, p.next.day), (Some(3), None));
+        p.insert(plan(4));
+        assert_eq!((p.current.day, p.next.day), (Some(3), Some(4)));
+        p.insert(plan(5));
+        assert_eq!((p.current.day, p.next.day), (Some(4), Some(5)));
+        // Gleicher Tag ersetzt.
+        p.insert(plan(5));
+        assert_eq!((p.current.day, p.next.day), (Some(4), Some(5)));
     }
 
     #[test]
