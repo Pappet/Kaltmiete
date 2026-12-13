@@ -16,6 +16,15 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 /// Kantenlänge einer Rasterzelle im Grundriss (in Metern).
 pub const GRID_CELL_METERS: f64 = 0.5;
 
+/// Maximale erlaubte Grundriss-Koordinate in Rasterzellen (±10 km bei 0,5 m/Zelle).
+pub const MAX_GRID_COORD: i32 = 20_000;
+
+/// Maximale erlaubte Rechteck-Ausdehnung in Rasterzellen (10 km).
+pub const MAX_GRID_EXTENT: u32 = 20_000;
+
+/// Maximale erlaubte Portal-Koordinate in Metern (±10 km).
+pub const MAX_PORTAL_COORD_METERS: f32 = 10_000.0;
+
 /// Rechteck im Grundriss-Raster (Einheit: 0,5 m).
 ///
 /// Ganzzahlige Koordinaten ermöglichen eine exakte Überlappungsprüfung ohne
@@ -62,9 +71,9 @@ pub enum AccessRule {
     /// Frei zugänglich (sofern innerhalb eventueller Öffnungszeiten).
     #[default]
     Public,
-    /// Nur Personal der zugehörigen Einheit bzw. des Gebäudes.
+    /// Nur Personal der zugehörigen Einheit, des Gebäudes oder des Orts selbst.
     StaffOnly,
-    /// Nur Mitglieder des Haushalts dieser Einheit.
+    /// Nur Mitglieder des Haushalts dieser Einheit bzw. des Orts selbst.
     HouseholdOnly,
     /// Verschlossen; nur mit expliziter Freigabe (z. B. Schlüssel) betretbar.
     Locked,
@@ -84,16 +93,21 @@ pub struct OpeningHours {
 
 impl OpeningHours {
     /// Prüft, ob der Ort zum Zeitpunkt `time` geöffnet ist.
+    ///
+    /// Bei Öffnungszeiten über Mitternacht (`open_minute > close_minute`) gehört
+    /// der Abschnitt nach Mitternacht (`minute < close_minute`) zum Vortag.
     pub fn is_open(&self, time: SimTime) -> bool {
-        if !self.days.is_empty() && !self.days.contains(&time.weekday()) {
-            return false;
-        }
         let minute = (time.hour() * 60 + time.minute()) as u16;
+        let matches_day = |wd: Weekday| self.days.is_empty() || self.days.contains(&wd);
+
         if self.open_minute < self.close_minute {
-            minute >= self.open_minute && minute < self.close_minute
+            matches_day(time.weekday()) && minute >= self.open_minute && minute < self.close_minute
+        } else if minute >= self.open_minute {
+            matches_day(time.weekday())
+        } else if minute < self.close_minute {
+            matches_day(previous_weekday(time.weekday()))
         } else {
-            // Öffnungszeit über Mitternacht hinweg (z. B. 20:00–02:00).
-            minute >= self.open_minute || minute < self.close_minute
+            false
         }
     }
 
@@ -114,6 +128,18 @@ impl OpeningHours {
             });
         }
         Ok(())
+    }
+}
+
+const fn previous_weekday(weekday: Weekday) -> Weekday {
+    match weekday {
+        Weekday::Monday => Weekday::Sunday,
+        Weekday::Tuesday => Weekday::Monday,
+        Weekday::Wednesday => Weekday::Tuesday,
+        Weekday::Thursday => Weekday::Wednesday,
+        Weekday::Friday => Weekday::Thursday,
+        Weekday::Saturday => Weekday::Friday,
+        Weekday::Sunday => Weekday::Saturday,
     }
 }
 
@@ -299,9 +325,10 @@ pub struct PlaceMeta {
 pub struct AccessContext {
     /// Aktuelle Spielzeit zur Prüfung von Öffnungszeiten (`None` = Öffnungszeiten ignorieren).
     pub time: Option<SimTime>,
-    /// Einheits-IDs, zu deren Haushalt der Agent gehört.
+    /// Einheits- oder Orts-IDs, zu deren Haushalt der Agent gehört.
     pub household_units: BTreeSet<String>,
-    /// Einheits- oder Gebäude-IDs, in denen der Agent Personal ist.
+    /// Orts-, Einheits- oder Gebäude-IDs, in denen der Agent Personal ist.
+    /// (Gebäude-, Einheits- und Orts-IDs sind innerhalb eines Viertels disjunkt.)
     pub staff_places: BTreeSet<String>,
     /// Explizit entsperrte Orte (z. B. durch Schlüssel).
     pub unlocked_places: BTreeSet<PlaceId>,
@@ -311,6 +338,11 @@ pub struct AccessContext {
 
 /// Kompilierter Zustand eines Viertels: deterministische `PlaceId`-Zuordnung,
 /// Raum-Metadaten und fertiger [`PlaceGraph`].
+///
+/// Hinweis zu Speicherständen: `PlaceId`s werden deterministisch aus den sortierten
+/// String-IDs ab einem von der `Registry` vergebenen Basisversatz erzeugt.
+/// Speicherstände (`city_save`) sichern die stabile String-ID-Zuordnung, damit
+/// spätere Ergänzungen am Viertel bestehende Spielstände nicht umnummerieren.
 #[derive(Clone, Debug)]
 pub struct DistrictLayout {
     pub district_id: String,
@@ -322,8 +354,18 @@ pub struct DistrictLayout {
 
 impl DistrictLayout {
     /// Validiert eine [`DistrictDef`] und baut die deterministische ID-Tabelle
-    /// sowie den [`PlaceGraph`] auf.
+    /// ab `PlaceId(0)` sowie den [`PlaceGraph`] auf.
     pub fn compile(def: &DistrictDef) -> Result<Self, ContentError> {
+        Self::compile_with_offset(def, 0)
+    }
+
+    /// Validiert eine [`DistrictDef`] und vergibt deterministische [`PlaceId`]s
+    /// ab `start_place_id` (genutzt von [`crate::Registry`] für eindeutige IDs
+    /// über mehrere geladene Viertel hinweg).
+    pub fn compile_with_offset(
+        def: &DistrictDef,
+        start_place_id: u32,
+    ) -> Result<Self, ContentError> {
         if def.id.trim().is_empty() {
             return Err(ContentError::Invalid {
                 id: String::new(),
@@ -331,15 +373,21 @@ impl DistrictLayout {
             });
         }
 
-        // 1. Eindeutigkeit aller IDs prüfen und Orte einsammeln.
-        let mut building_ids = BTreeSet::new();
-        let mut unit_ids = BTreeSet::new();
+        // 1. Eindeutigkeit aller IDs (auch über Gebäude, Einheiten und Orte hinweg
+        //    disjunkt) prüfen und Orte einsammeln.
+        let mut all_scope_ids = BTreeSet::new();
         let mut raw_places: BTreeMap<String, RawPlace> = BTreeMap::new();
         let mut street_keys = Vec::new();
 
         for building in &def.buildings {
             ensure_non_empty(&building.id, "building")?;
-            if !building_ids.insert(building.id.clone()) {
+            if building.floors == 0 {
+                return Err(ContentError::Invalid {
+                    id: building.id.clone(),
+                    reason: "Gebäude muss mindestens 1 Stockwerk (floors >= 1) haben".into(),
+                });
+            }
+            if !all_scope_ids.insert(building.id.clone()) {
                 return Err(ContentError::DuplicateId {
                     kind: "building",
                     id: building.id.clone(),
@@ -347,7 +395,7 @@ impl DistrictLayout {
             }
             for unit in &building.units {
                 ensure_non_empty(&unit.id, "unit")?;
-                if !unit_ids.insert(unit.id.clone()) {
+                if !all_scope_ids.insert(unit.id.clone()) {
                     return Err(ContentError::DuplicateId {
                         kind: "unit",
                         id: unit.id.clone(),
@@ -355,11 +403,20 @@ impl DistrictLayout {
                 }
                 for room in &unit.rooms {
                     ensure_non_empty(&room.id, "place")?;
+                    if i32::from(room.floor) >= i32::from(building.floors) {
+                        return Err(ContentError::Invalid {
+                            id: room.id.clone(),
+                            reason: format!(
+                                "Stockwerk {} liegt außerhalb von Gebäude `{}` (floors: {})",
+                                room.floor, building.id, building.floors
+                            ),
+                        });
+                    }
                     validate_rect(&room.id, &room.rect)?;
                     if let Some(hours) = &room.opening_hours {
                         hours.validate(&room.id)?;
                     }
-                    if raw_places.contains_key(&room.id) {
+                    if !all_scope_ids.insert(room.id.clone()) {
                         return Err(ContentError::DuplicateId {
                             kind: "place",
                             id: room.id.clone(),
@@ -390,7 +447,7 @@ impl DistrictLayout {
             if let Some(hours) = &zone.opening_hours {
                 hours.validate(&zone.id)?;
             }
-            if raw_places.contains_key(&zone.id) {
+            if !all_scope_ids.insert(zone.id.clone()) {
                 return Err(ContentError::DuplicateId {
                     kind: "place",
                     id: zone.id.clone(),
@@ -426,7 +483,7 @@ impl DistrictLayout {
             if let Some(hours) = &place.opening_hours {
                 hours.validate(&place.id)?;
             }
-            if raw_places.contains_key(&place.id) {
+            if !all_scope_ids.insert(place.id.clone()) {
                 return Err(ContentError::DuplicateId {
                     kind: "place",
                     id: place.id.clone(),
@@ -457,10 +514,18 @@ impl DistrictLayout {
         let mut graph = PlaceGraph::new();
 
         for (index, (key, raw)) in raw_places.into_iter().enumerate() {
-            let id = PlaceId(u32::try_from(index).map_err(|_| ContentError::Invalid {
+            let local = u32::try_from(index).map_err(|_| ContentError::Invalid {
                 id: def.id.clone(),
                 reason: "zu viele Orte im Viertel".into(),
-            })?);
+            })?;
+            let raw_id =
+                start_place_id
+                    .checked_add(local)
+                    .ok_or_else(|| ContentError::Invalid {
+                        id: def.id.clone(),
+                        reason: "PlaceId-Bereich erschöpft".into(),
+                    })?;
+            let id = PlaceId(raw_id);
             place_ids.insert(key.clone(), id);
             place_keys.insert(id, key.clone());
             places.insert(
@@ -514,6 +579,17 @@ impl DistrictLayout {
                 return Err(ContentError::Invalid {
                     id: portal.a.clone(),
                     reason: "Portal verbindet einen Ort mit sich selbst".into(),
+                });
+            }
+            if let Some((px, py)) = portal.position
+                && (!px.is_finite()
+                    || !py.is_finite()
+                    || px.abs() > MAX_PORTAL_COORD_METERS
+                    || py.abs() > MAX_PORTAL_COORD_METERS)
+            {
+                return Err(ContentError::Invalid {
+                    id: portal.a.clone(),
+                    reason: format!("ungültige Portal-Position ({px}, {py}) nach `{}`", portal.b),
                 });
             }
             let id_a = place_ids
@@ -577,6 +653,10 @@ impl DistrictLayout {
         })
     }
 
+    pub fn place_count(&self) -> usize {
+        self.places.len()
+    }
+
     pub fn place_id(&self, key: &str) -> Option<PlaceId> {
         self.place_ids.get(key).copied()
     }
@@ -609,10 +689,11 @@ impl DistrictLayout {
         if ctx.locked_places.contains(&place) {
             return false;
         }
-        let is_staff = meta
-            .unit_id
-            .as_ref()
-            .is_some_and(|u| ctx.staff_places.contains(u))
+        let is_staff = ctx.staff_places.contains(&meta.key)
+            || meta
+                .unit_id
+                .as_ref()
+                .is_some_and(|u| ctx.staff_places.contains(u))
             || meta
                 .building_id
                 .as_ref()
@@ -624,10 +705,13 @@ impl DistrictLayout {
                 _ => true,
             },
             AccessRule::StaffOnly => is_staff,
-            AccessRule::HouseholdOnly => meta
-                .unit_id
-                .as_ref()
-                .is_some_and(|u| ctx.household_units.contains(u)),
+            AccessRule::HouseholdOnly => {
+                ctx.household_units.contains(&meta.key)
+                    || meta
+                        .unit_id
+                        .as_ref()
+                        .is_some_and(|u| ctx.household_units.contains(u))
+            }
             AccessRule::Locked => false,
         }
     }
@@ -675,6 +759,19 @@ fn validate_rect(id: &str, rect: &GridRect) -> Result<(), ContentError> {
             ),
         });
     }
+    if rect.x.abs() > MAX_GRID_COORD
+        || rect.y.abs() > MAX_GRID_COORD
+        || rect.w > MAX_GRID_EXTENT
+        || rect.h > MAX_GRID_EXTENT
+    {
+        return Err(ContentError::Invalid {
+            id: id.to_owned(),
+            reason: format!(
+                "Rechteck liegt außerhalb der erlaubten Grenzen ({}, {}, {}×{})",
+                rect.x, rect.y, rect.w, rect.h
+            ),
+        });
+    }
     Ok(())
 }
 
@@ -697,10 +794,28 @@ fn compute_portal_cost(
             Ok(tram_cost_ticks(minutes))
         }
         PortalKind::Door { .. } | PortalKind::Passage | PortalKind::Sidewalk => {
+            if a.floor != b.floor {
+                return Err(ContentError::Invalid {
+                    id: portal.a.clone(),
+                    reason: format!(
+                        "Portal `{}` ↔ `{}` verbindet verschiedene Stockwerke ({} ≠ {}) ohne Treppe",
+                        portal.a, portal.b, a.floor, b.floor
+                    ),
+                });
+            }
             let dist = horizontal_distance(portal, a, b)?;
             Ok(walk_cost_ticks(dist))
         }
         PortalKind::Stairs => {
+            if a.floor == b.floor {
+                return Err(ContentError::Invalid {
+                    id: portal.a.clone(),
+                    reason: format!(
+                        "Treppen-Portal `{}` ↔ `{}` verbindet Orte im selben Stockwerk ({})",
+                        portal.a, portal.b, a.floor
+                    ),
+                });
+            }
             let horiz = horizontal_distance(portal, a, b)?;
             let floor_diff = f64::from(a.floor.abs_diff(b.floor));
             let vert = floor_diff * FLOOR_HEIGHT_METERS;
@@ -735,8 +850,12 @@ fn horizontal_distance(
     Ok(dist)
 }
 
+/// Euklidischer Abstand über IEEE-754-`sqrt` (plattformübergreifend korrekt gerundet,
+/// im Gegensatz zu `f64::hypot`, das von der System-libm abhängt).
 fn euclid(a: (f64, f64), b: (f64, f64)) -> f64 {
-    (a.0 - b.0).hypot(a.1 - b.1)
+    let dx = a.0 - b.0;
+    let dy = a.1 - b.1;
+    (dx * dx + dy * dy).sqrt()
 }
 
 #[cfg(test)]
@@ -883,6 +1002,28 @@ DistrictDef(
     }
 
     #[test]
+    fn multiple_districts_get_disjoint_place_ids_in_registry() {
+        let mut reg = load_fixture();
+        let mut second = base_district();
+        second.id = "second_district".into();
+        reg.insert_district(second).unwrap();
+
+        // Erstes Viertel belegt PlaceId(0..5), zweites Viertel beginnt bei PlaceId(5).
+        assert_eq!(
+            reg.place_id("test_district", "street_main"),
+            Some(PlaceId(4))
+        );
+        assert_eq!(
+            reg.place_id("second_district", "bakery_floor"),
+            Some(PlaceId(5))
+        );
+        assert_eq!(
+            reg.place_id("second_district", "street_main"),
+            Some(PlaceId(9))
+        );
+    }
+
+    #[test]
     fn route_costs_match_door_stairs_and_tram() {
         let reg = load_fixture();
         let layout = reg.district_layout("test_district").unwrap();
@@ -902,7 +1043,7 @@ DistrictDef(
         assert_eq!(stairs_route.cost_ticks, 80);
 
         // Tür: room_ground Zentrum (2, 2) -> Tür (2, 4) = 2,0 m,
-        // Tür (2, 4) -> street_main Zentrum (4, 6) = hypot(2, 2) = sqrt(8) m.
+        // Tür (2, 4) -> street_main Zentrum (4, 6) = sqrt(8) m.
         // Gesamt: (2 + sqrt(8)) * 16 = 77,25 -> 77 Ticks.
         let door_route = layout.find_route(room_ground, street, &ctx).unwrap();
         assert_eq!(door_route.places, vec![room_ground, street]);
@@ -962,6 +1103,60 @@ DistrictDef(
         assert!(layout.find_route(street, bakery, &locked).is_some());
     }
 
+    #[test]
+    fn overnight_opening_hours_check_previous_weekday_after_midnight() {
+        // Kneipe nur freitags 20:00–02:00 geöffnet (Tag 4 = Freitag, Tag 5 = Samstag).
+        let bar_hours = OpeningHours {
+            days: vec![Weekday::Friday],
+            open_minute: 20 * 60,
+            close_minute: 2 * 60,
+        };
+        // Freitag 01:00 gehört zu Donnerstag -> geschlossen.
+        assert!(!bar_hours.is_open(SimTime::at(4, 1, 0)));
+        // Freitag 20:00 und 23:30 -> geöffnet.
+        assert!(bar_hours.is_open(SimTime::at(4, 20, 0)));
+        assert!(bar_hours.is_open(SimTime::at(4, 23, 30)));
+        // Samstag 01:00 gehört zur Freitagsöffnung -> geöffnet.
+        assert!(bar_hours.is_open(SimTime::at(5, 1, 0)));
+        // Samstag 02:00 -> geschlossen.
+        assert!(!bar_hours.is_open(SimTime::at(5, 2, 0)));
+    }
+
+    #[test]
+    fn staff_and_household_access_work_on_places_without_unit() {
+        let mut def = base_district();
+        def.outside_world[0].access = AccessRule::StaffOnly;
+        def.outdoor.push(OutdoorZoneDef {
+            id: "private_courtyard".into(),
+            kind: OutdoorZoneKind::Courtyard,
+            rect: GridRect::new(16, 0, 8, 8),
+            access: AccessRule::HouseholdOnly,
+            opening_hours: None,
+            capacity: 8,
+        });
+        def.portals.push(PortalDef {
+            a: "street_main".into(),
+            b: "private_courtyard".into(),
+            kind: PortalKind::Passage,
+            position: Some((8.0, 4.0)),
+        });
+
+        let layout = DistrictLayout::compile(&def).unwrap();
+        let street = layout.place_id("street_main").unwrap();
+        let outside = layout.place_id("outside_work").unwrap();
+        let courtyard = layout.place_id("private_courtyard").unwrap();
+
+        let empty = AccessContext::default();
+        assert!(layout.find_route(street, outside, &empty).is_none());
+        assert!(layout.find_route(street, courtyard, &empty).is_none());
+
+        let mut allowed = AccessContext::default();
+        allowed.staff_places.insert("outside_work".into());
+        allowed.household_units.insert("private_courtyard".into());
+        assert!(layout.find_route(street, outside, &allowed).is_some());
+        assert!(layout.find_route(street, courtyard, &allowed).is_some());
+    }
+
     fn base_district() -> DistrictDef {
         ron::from_str(FIXTURE_DISTRICT_RON).unwrap()
     }
@@ -985,7 +1180,7 @@ DistrictDef(
     }
 
     #[test]
-    fn rejects_duplicate_building_and_unit_ids() {
+    fn rejects_duplicate_building_and_unit_ids_and_cross_scope_collision() {
         let mut def = base_district();
         def.buildings.push(BuildingDef {
             id: "house_a".into(),
@@ -1012,6 +1207,20 @@ DistrictDef(
         assert!(matches!(
             err2,
             ContentError::DuplicateId { kind: "unit", ref id } if id == "apt_1"
+        ));
+
+        // Einheit mit derselben ID wie ein Gebäude wird abgelehnt (disjunkte Namensräume).
+        let mut def3 = base_district();
+        def3.buildings[0].units.push(UnitDef {
+            id: "house_a".into(),
+            kind: UnitKind::Common,
+            name: String::new(),
+            rooms: vec![],
+        });
+        let err3 = DistrictLayout::compile(&def3).unwrap_err();
+        assert!(matches!(
+            err3,
+            ContentError::DuplicateId { kind: "unit", ref id } if id == "house_a"
         ));
     }
 
@@ -1041,9 +1250,44 @@ DistrictDef(
     }
 
     #[test]
+    fn rejects_invalid_portal_positions() {
+        for bad_pos in [(f32::INFINITY, 0.0), (f32::NAN, 1.0), (1e30, 0.0)] {
+            let mut def = base_district();
+            def.portals[1].position = Some(bad_pos);
+            assert!(
+                DistrictLayout::compile(&def).is_err(),
+                "Portal-Position {bad_pos:?} muss abgelehnt werden"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_building_floors_and_portal_floor_mismatches() {
+        // floors == 0
+        let mut def_zero = base_district();
+        def_zero.buildings[0].floors = 0;
+        assert!(DistrictLayout::compile(&def_zero).is_err());
+
+        // Raum auf Etage 7 in einem 2-geschossigen Gebäude
+        let mut def_high = base_district();
+        def_high.buildings[0].units[0].rooms[1].floor = 7;
+        assert!(DistrictLayout::compile(&def_high).is_err());
+
+        // Tür zwischen verschiedenen Stockwerken
+        let mut def_door = base_district();
+        def_door.portals[0].kind = PortalKind::Door { lockable: false };
+        assert!(DistrictLayout::compile(&def_door).is_err());
+
+        // Treppe innerhalb desselben Stockwerks
+        let mut def_stairs = base_district();
+        def_stairs.portals[1].kind = PortalKind::Stairs;
+        assert!(DistrictLayout::compile(&def_stairs).is_err());
+    }
+
+    #[test]
     fn rejects_overlapping_rects_on_same_floor() {
         let mut def = base_district();
-        // bakery_floor beginnt bei x=8; x=6, w=4 überlappt mit room_ground (0..8) und bakery_floor (8..16).
+        // bakery_floor (bisher x=8..16) auf x=6..14 verschoben -> überlappt mit room_ground (0..8).
         def.buildings[0].units[1].rooms[0].rect = GridRect::new(6, 0, 8, 8);
         let err = DistrictLayout::compile(&def).unwrap_err();
         assert!(

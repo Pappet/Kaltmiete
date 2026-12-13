@@ -31,8 +31,9 @@ pub enum ContentError {
 #[derive(Debug, Default)]
 pub struct Registry {
     pub needs: BTreeMap<String, NeedDef>,
-    pub districts: BTreeMap<String, DistrictDef>,
+    districts: BTreeMap<String, DistrictDef>,
     district_layouts: BTreeMap<String, DistrictLayout>,
+    next_place_id: u32,
 }
 
 impl Registry {
@@ -66,7 +67,8 @@ impl Registry {
         Ok(())
     }
 
-    /// Validiert ein Viertel, vergibt deterministische [`PlaceId`]s und baut den Ortsgraphen.
+    /// Validiert ein Viertel, vergibt registry-weit eindeutige, deterministische
+    /// [`PlaceId`]s und baut den Ortsgraphen.
     pub fn insert_district(&mut self, district: DistrictDef) -> Result<(), ContentError> {
         if self.districts.contains_key(&district.id) {
             return Err(ContentError::DuplicateId {
@@ -74,7 +76,18 @@ impl Registry {
                 id: district.id,
             });
         }
-        let layout = DistrictLayout::compile(&district)?;
+        let layout = DistrictLayout::compile_with_offset(&district, self.next_place_id)?;
+        let count = u32::try_from(layout.place_count()).map_err(|_| ContentError::Invalid {
+            id: district.id.clone(),
+            reason: "zu viele Orte im Viertel".into(),
+        })?;
+        self.next_place_id =
+            self.next_place_id
+                .checked_add(count)
+                .ok_or_else(|| ContentError::Invalid {
+                    id: district.id.clone(),
+                    reason: "PlaceId-Bereich in Registry erschöpft".into(),
+                })?;
         let id = district.id.clone();
         self.districts.insert(id.clone(), district);
         self.district_layouts.insert(id, layout);
@@ -88,6 +101,16 @@ impl Registry {
             source: Box::new(source),
         })?;
         self.insert_district(district)
+    }
+
+    /// Alle geladenen Viertel-Definitionen, schreibgeschützt.
+    pub fn districts(&self) -> &BTreeMap<String, DistrictDef> {
+        &self.districts
+    }
+
+    /// Einzelne Viertel-Definition nach ID.
+    pub fn district(&self, district_id: &str) -> Option<&DistrictDef> {
+        self.districts.get(district_id)
     }
 
     /// Kompiliertes Viertel-Layout inkl. [`PlaceId`]-Zuordnung und [`city_nav::PlaceGraph`].
