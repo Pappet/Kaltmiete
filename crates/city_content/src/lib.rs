@@ -5,6 +5,8 @@
 
 mod defs;
 mod registry;
+mod roles;
 
 pub use defs::{NeedDef, NeedsFile};
 pub use registry::{ContentError, Registry};
+pub use roles::{MAX_SHIFT_JITTER_MINUTES, RoleDef, RolesFile, ShiftDef};

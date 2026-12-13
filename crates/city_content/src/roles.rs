@@ -1,0 +1,110 @@
+//! Rollen-Definitionen und Schichtmuster in RON (`content/roles.ron`)
+//! (Umsetzungsplan M1, Aufgabe 1.5; Projektplan „Rollen“).
+
+use crate::registry::ContentError;
+use city_core::Weekday;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+/// Maximale erlaubte zufällige Startzeit-Abweichung in Minuten.
+pub const MAX_SHIFT_JITTER_MINUTES: u16 = 60;
+
+/// Schichtmuster einer Rolle für bestimmte Wochentage (in Spielminuten seit Mitternacht).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShiftDef {
+    /// Wochentage, an denen diese Schicht stattfindet.
+    pub days: Vec<Weekday>,
+    /// Schichtbeginn in Spielminuten seit Mitternacht (0..1440), z. B. 300 für 05:00.
+    pub start_minute: u16,
+    /// Schichtende in Spielminuten seit Mitternacht (1..=1440), z. B. 780 für 13:00.
+    pub end_minute: u16,
+    /// Maximale zufällige Abweichung der Startzeit in Minuten (±jitter).
+    #[serde(default = "default_shift_jitter")]
+    pub jitter_minutes: u16,
+}
+
+fn default_shift_jitter() -> u16 {
+    10
+}
+
+/// Datendefinition einer Bewohner-Rolle.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleDef {
+    /// Stabile String-ID (z. B. `"baker"`, `"shopkeeper"`, `"commuter"`, `"retiree"`, `"unemployed"`).
+    pub id: String,
+    /// Anzeigename auf Deutsch.
+    pub name: String,
+    /// Arbeitsort-Typ (z. B. `"bakery"`, `"kiosk"`, `"outside_world"`), falls vorhanden.
+    #[serde(default)]
+    pub workplace_kind: Option<String>,
+    /// Schichtmuster je Wochentag.
+    #[serde(default)]
+    pub shifts: Vec<ShiftDef>,
+    /// Pflichtaufgaben als Interaktions-Tags (z. B. `["oven.bake", "counter.serve"]`).
+    #[serde(default)]
+    pub duty_tags: Vec<String>,
+    /// Zugangsrechte für Personalräume (z. B. `["bakery"]`).
+    #[serde(default)]
+    pub staff_access: Vec<String>,
+    /// Wöchentlicher Grundlohn (wird ab M2 ausgewertet).
+    #[serde(default)]
+    pub weekly_wage: u32,
+}
+
+impl RoleDef {
+    /// Liefert das Schichtmuster für `weekday`, falls an diesem Tag gearbeitet wird.
+    pub fn shift_for(&self, weekday: Weekday) -> Option<&ShiftDef> {
+        self.shifts.iter().find(|s| s.days.contains(&weekday))
+    }
+
+    pub fn validate(&self) -> Result<(), ContentError> {
+        if self.id.trim().is_empty() {
+            return Err(ContentError::Invalid {
+                id: String::new(),
+                reason: "Rollen-ID darf nicht leer sein".into(),
+            });
+        }
+        let mut seen_days = BTreeSet::new();
+        for shift in &self.shifts {
+            if shift.days.is_empty() {
+                return Err(ContentError::Invalid {
+                    id: self.id.clone(),
+                    reason: "Schichtmuster muss mindestens einen Wochentag enthalten".into(),
+                });
+            }
+            for &day in &shift.days {
+                if !seen_days.insert(day) {
+                    return Err(ContentError::Invalid {
+                        id: self.id.clone(),
+                        reason: format!("doppelte Schicht am Wochentag {day:?}"),
+                    });
+                }
+            }
+            if shift.start_minute >= shift.end_minute || shift.end_minute > 1440 {
+                return Err(ContentError::Invalid {
+                    id: self.id.clone(),
+                    reason: format!(
+                        "ungültige Schichtzeit ({}..{} Minuten)",
+                        shift.start_minute, shift.end_minute
+                    ),
+                });
+            }
+            if shift.jitter_minutes > MAX_SHIFT_JITTER_MINUTES {
+                return Err(ContentError::Invalid {
+                    id: self.id.clone(),
+                    reason: format!(
+                        "Schicht-Abweichung {} min überschreitet Maximum {MAX_SHIFT_JITTER_MINUTES} min",
+                        shift.jitter_minutes
+                    ),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Inhalt von `content/roles.ron`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RolesFile {
+    pub roles: Vec<RoleDef>,
+}

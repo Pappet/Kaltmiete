@@ -1,9 +1,12 @@
 use crate::components::{Agent, Needs};
+use crate::day_plan::{
+    DayPlan, Role, RoleCatalog, generate_day_plans_system, next_day_plan_window_tick,
+};
 use crate::determinism::StateHasher;
 use crate::needs::{NeedRates, decay_needs};
 use bevy_ecs::prelude::*;
 use city_content::Registry;
-use city_core::{AgentId, SimTime};
+use city_core::{AgentId, PlaceId, SimTime};
 use std::collections::BTreeMap;
 
 /// Aktuelle Spielzeit. Nur `SimWorld` verändert sie.
@@ -29,6 +32,7 @@ impl SimWorld {
         let mut world = World::new();
         world.insert_resource(Clock::default());
         world.insert_resource(WorldSeed(seed));
+        world.insert_resource(RoleCatalog::from_registry(registry));
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -38,7 +42,7 @@ impl SimWorld {
         ));
 
         let mut schedule = Schedule::default();
-        schedule.add_systems(decay_needs);
+        schedule.add_systems((generate_day_plans_system, decay_needs).chain());
 
         let start_needs = registry
             .needs
@@ -67,6 +71,28 @@ impl SimWorld {
         self.world.spawn((Agent { id }, Needs { values })).id()
     }
 
+    /// Erzeugt einen Agenten mit Rolle, optionalem Arbeitsort und leerem `DayPlan`
+    /// (wird täglich ab 04:00 deterministisch erzeugt).
+    pub fn spawn_agent_with_role(
+        &mut self,
+        id: AgentId,
+        role_id: impl Into<String>,
+        workplace: Option<PlaceId>,
+    ) -> Entity {
+        let values = self.start_needs.iter().cloned().collect();
+        self.world
+            .spawn((
+                Agent { id },
+                Needs { values },
+                Role {
+                    role_id: role_id.into(),
+                    workplace,
+                },
+                DayPlan::default(),
+            ))
+            .id()
+    }
+
     /// Einen Tick simulieren: Systeme laufen für `now`, danach rückt die Uhr vor.
     pub fn step(&mut self) {
         self.schedule.run(&mut self.world);
@@ -76,18 +102,30 @@ impl SimWorld {
     /// Bis `target` (exklusive) simulieren.
     ///
     /// Mit `fast_path` werden Ticks übersprungen, in denen nachweislich nichts
-    /// passiert (Ereignissprung). Solange kein Agent in LOD 0 ist und keine
-    /// Intents vorliegen, ist das Ergebnis identisch zum Lauf ohne Sprung.
+    /// passiert (Ereignissprung). Sprungziel ist das Minimum aus dem nächsten
+    /// periodischen Bedürfnis-Takt, dem nächsten 04:00-Tagesplan-Fenster und `target`.
     pub fn run_until(&mut self, target: SimTime, fast_path: bool) {
         while self.now() < target {
             let now = self.now();
-            if fast_path && !now.is_aligned(SimTime::NEEDS_PERIOD) {
-                let next = now.next_aligned(SimTime::NEEDS_PERIOD).min(target);
-                self.world.resource_mut::<Clock>().now = next;
-                continue;
+            if fast_path {
+                let next = self.next_event_tick(now).min(target);
+                if next > now {
+                    self.world.resource_mut::<Clock>().now = next;
+                    continue;
+                }
             }
             self.step();
         }
+    }
+
+    fn next_event_tick(&self, now: SimTime) -> SimTime {
+        let needs_tick = if now.is_aligned(SimTime::NEEDS_PERIOD) {
+            now
+        } else {
+            now.next_aligned(SimTime::NEEDS_PERIOD)
+        };
+        let plan_tick = next_day_plan_window_tick(now);
+        needs_tick.min(plan_tick)
     }
 
     /// Anzahl der Agenten.
@@ -121,14 +159,38 @@ impl SimWorld {
         h.write_u64(self.now().ticks());
         h.write_u64(self.world.resource::<WorldSeed>().0);
 
-        let mut query = self.world.query::<(&Agent, &Needs)>();
-        let mut rows: Vec<(&Agent, &Needs)> = query.iter(&self.world).collect();
-        rows.sort_by_key(|(a, _)| a.id);
-        for (agent, needs) in rows {
+        let mut query = self
+            .world
+            .query::<(&Agent, &Needs, Option<&Role>, Option<&DayPlan>)>();
+        let mut rows: Vec<(&Agent, &Needs, Option<&Role>, Option<&DayPlan>)> =
+            query.iter(&self.world).collect();
+        rows.sort_by_key(|(a, _, _, _)| a.id);
+        for (agent, needs, role, plan) in rows {
             h.write_u64(u64::from(agent.id.raw()));
             for (id, value) in &needs.values {
                 h.write_str(id);
                 h.write_f32(*value);
+            }
+            match role {
+                Some(r) => {
+                    h.write_u64(1);
+                    h.write_str(&r.role_id);
+                    match r.workplace {
+                        Some(p) => {
+                            h.write_u64(1);
+                            h.write_u64(u64::from(p.raw()));
+                        }
+                        None => h.write_u64(0),
+                    }
+                }
+                None => h.write_u64(0),
+            }
+            match plan {
+                Some(p) => {
+                    h.write_u64(1);
+                    p.hash_into(&mut h);
+                }
+                None => h.write_u64(0),
             }
         }
         h.finish()
