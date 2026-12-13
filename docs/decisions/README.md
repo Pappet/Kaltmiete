@@ -11,3 +11,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0003 | MVP-Schnitt | angenommen |
 | 0004 | Navigation im MVP über ein eigenes Raster-Backend | angenommen |
 | 0005 | Grafikstil im MVP: Graubox | angenommen |
+| 0006 | Aufbau des Ortsgraphen in `city_content` | vorgeschlagen |
