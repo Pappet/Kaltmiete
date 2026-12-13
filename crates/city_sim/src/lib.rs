@@ -12,7 +12,7 @@ pub mod world;
 
 pub use day_plan::{
     BlockHardness, BlockKind, DAY_PLAN_HOUR, DAY_PLAN_SPREAD_TICKS, DayPlan, DayPlanTracker,
-    PlanBlock, Role, RoleCatalog, RoleError,
+    DayPlans, PlanBlock, Role, RoleCatalog, RoleError,
 };
 pub use intents::{IntentError, SimInputs};
 pub use objects::{
