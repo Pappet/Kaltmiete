@@ -38,3 +38,5 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 - Eingaben an die Simulation nur als `Intent` mit Tick-Stempel (`SimWorld::push_intent`).
 - Neue Architekturentscheidungen als Notiz in `docs/decisions/` (Vorlage `0000-vorlage.md`).
 - Tools im SPECTRUM-Look über `city_tools_common`.
+- Git-Autor immer mit der GitHub-noreply-Adresse `23141484+Pappet@users.noreply.github.com`,
+  nie mit einer privaten E-Mail-Adresse.
