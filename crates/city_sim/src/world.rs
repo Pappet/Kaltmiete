@@ -1,15 +1,26 @@
 use crate::components::{Agent, Needs};
 use crate::determinism::StateHasher;
+use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::needs::{NeedRates, decay_needs};
 use bevy_ecs::prelude::*;
 use city_content::Registry;
-use city_core::{AgentId, SimTime};
+use city_core::{AgentId, Intent, SimTime};
 use std::collections::BTreeMap;
 
 /// Aktuelle Spielzeit. Nur `SimWorld` verändert sie.
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct Clock {
     pub now: SimTime,
+}
+
+/// Feste Reihenfolge der Systemgruppen innerhalb eines Ticks
+/// (Projektplan, „Regeln für Determinismus“, Punkt 6).
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SimSet {
+    /// Fällige Intents anwenden – immer zuerst.
+    Intents,
+    /// An absolute Ticks ausgerichtete periodische Systeme.
+    Periodic,
 }
 
 /// Welt-Seed, aus dem alle RNGs abgeleitet werden.
@@ -29,6 +40,8 @@ impl SimWorld {
         let mut world = World::new();
         world.insert_resource(Clock::default());
         world.insert_resource(WorldSeed(seed));
+        world.insert_resource(IntentQueue::default());
+        world.insert_resource(SimInputs::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -38,7 +51,9 @@ impl SimWorld {
         ));
 
         let mut schedule = Schedule::default();
-        schedule.add_systems(decay_needs);
+        schedule.configure_sets((SimSet::Intents, SimSet::Periodic).chain());
+        schedule.add_systems(apply_intents.in_set(SimSet::Intents));
+        schedule.add_systems(decay_needs.in_set(SimSet::Periodic));
 
         let start_needs = registry
             .needs
@@ -61,6 +76,20 @@ impl SimWorld {
         &self.world
     }
 
+    /// Zustand, der aus den bisher angewendeten Intents entstanden ist.
+    pub fn inputs(&self) -> &SimInputs {
+        self.world.resource::<SimInputs>()
+    }
+
+    /// Reiht einen Intent für `tick` ein. Erlaubt sind der aktuelle und
+    /// spätere Ticks; der Intent wird zu Beginn seines Ticks angewendet.
+    pub fn push_intent(&mut self, tick: SimTime, intent: Intent) -> Result<(), IntentError> {
+        let now = self.now();
+        self.world
+            .resource_mut::<IntentQueue>()
+            .push(now, tick, intent)
+    }
+
     /// Erzeugt einen Agenten mit den Startwerten aller Bedürfnisse.
     pub fn spawn_agent(&mut self, id: AgentId) -> Entity {
         let values = self.start_needs.iter().cloned().collect();
@@ -76,17 +105,34 @@ impl SimWorld {
     /// Bis `target` (exklusive) simulieren.
     ///
     /// Mit `fast_path` werden Ticks übersprungen, in denen nachweislich nichts
-    /// passiert (Ereignissprung). Solange kein Agent in LOD 0 ist und keine
-    /// Intents vorliegen, ist das Ergebnis identisch zum Lauf ohne Sprung.
+    /// passiert (Ereignissprung). Sprungziel ist der früheste der Ticks: nächster
+    /// periodischer Takt, nächster Intent, `target`. Das Ergebnis ist identisch
+    /// zum Lauf ohne Sprung. (Agenten in LOD 0 gibt es noch nicht; sobald es sie
+    /// gibt, wird an ihren Ticks nicht gesprungen.)
     pub fn run_until(&mut self, target: SimTime, fast_path: bool) {
         while self.now() < target {
             let now = self.now();
-            if fast_path && !now.is_aligned(SimTime::NEEDS_PERIOD) {
-                let next = now.next_aligned(SimTime::NEEDS_PERIOD).min(target);
-                self.world.resource_mut::<Clock>().now = next;
-                continue;
+            if fast_path {
+                let next = self.next_event_tick(now).min(target);
+                if next > now {
+                    self.world.resource_mut::<Clock>().now = next;
+                    continue;
+                }
             }
             self.step();
+        }
+    }
+
+    /// Frühester Tick ab `now` (einschließlich), an dem etwas passiert.
+    fn next_event_tick(&self, now: SimTime) -> SimTime {
+        let periodic = if now.is_aligned(SimTime::NEEDS_PERIOD) {
+            now
+        } else {
+            now.next_aligned(SimTime::NEEDS_PERIOD)
+        };
+        match self.world.resource::<IntentQueue>().next_tick() {
+            Some(intent_tick) => periodic.min(intent_tick.max(now)),
+            None => periodic,
         }
     }
 
@@ -120,6 +166,7 @@ impl SimWorld {
         let mut h = StateHasher::default();
         h.write_u64(self.now().ticks());
         h.write_u64(self.world.resource::<WorldSeed>().0);
+        self.world.resource::<SimInputs>().hash_into(&mut h);
 
         let mut query = self.world.query::<(&Agent, &Needs)>();
         let mut rows: Vec<(&Agent, &Needs)> = query.iter(&self.world).collect();
@@ -138,6 +185,7 @@ impl SimWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use city_core::{ObjectId, TimeScale, Vec3};
     use std::path::Path;
 
     fn registry() -> Registry {
@@ -170,6 +218,85 @@ mod tests {
         fast.run_until(target, true);
         assert_eq!(full.now(), fast.now());
         assert_eq!(full.state_hash(), fast.state_hash());
+    }
+
+    #[test]
+    fn fast_path_stops_exactly_at_intent_tick() {
+        let mut s = sim(1);
+        // Absichtlich nicht an einem periodischen Takt ausgerichtet.
+        let tick = SimTime::at(0, 0, 7) + 1;
+        assert!(!tick.is_aligned(SimTime::NEEDS_PERIOD));
+        s.push_intent(tick, Intent::SetTimeScale(TimeScale::X20))
+            .unwrap();
+        s.run_until(SimTime::at(0, 1, 0), true);
+        assert_eq!(s.inputs().time_scale, TimeScale::X20);
+        assert_eq!(s.inputs().last_intent_tick, Some(tick));
+    }
+
+    #[test]
+    fn intents_with_fast_path_match_full_run() {
+        let intents = [
+            (
+                SimTime(37),
+                Intent::SetFocus {
+                    position: Vec3::new(1.0, 0.0, 2.0),
+                },
+            ),
+            (
+                SimTime(601),
+                Intent::PlayerPose {
+                    position: Vec3::new(3.0, 1.7, -4.0),
+                    yaw: 90.0,
+                    pitch: -5.0,
+                },
+            ),
+            (SimTime(601), Intent::SetTimeScale(TimeScale::X5)),
+            (
+                SimTime(5_000),
+                Intent::ChooseInteraction {
+                    object: ObjectId(3),
+                    interaction: "bed.sleep".into(),
+                },
+            ),
+        ];
+        let run = |fast: bool| {
+            let mut s = sim(4);
+            for (tick, intent) in intents.clone() {
+                s.push_intent(tick, intent).unwrap();
+            }
+            s.run_until(SimTime::at(0, 2, 0), fast);
+            s
+        };
+        let mut full = run(false);
+        let mut fast = run(true);
+        assert_eq!(full.inputs(), fast.inputs());
+        assert_eq!(full.state_hash(), fast.state_hash());
+        assert_eq!(fast.inputs().pending_choices.len(), 1);
+    }
+
+    #[test]
+    fn intents_change_the_hash() {
+        let mut with = sim(1);
+        let mut without = sim(1);
+        with.push_intent(SimTime(10), Intent::SetTimeScale(TimeScale::X5))
+            .unwrap();
+        with.run_until(SimTime(100), true);
+        without.run_until(SimTime(100), true);
+        assert_ne!(with.state_hash(), without.state_hash());
+    }
+
+    #[test]
+    fn intent_for_past_tick_is_an_error() {
+        let mut s = sim(1);
+        s.run_until(SimTime(100), true);
+        assert!(
+            s.push_intent(SimTime(99), Intent::SetTimeScale(TimeScale::X5))
+                .is_err()
+        );
+        assert!(
+            s.push_intent(SimTime(100), Intent::SetTimeScale(TimeScale::X5))
+                .is_ok()
+        );
     }
 
     #[test]

@@ -4,19 +4,8 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// Eigener Vektortyp, damit `city_nav` nicht von Bevy/glam abhängt.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Vec3 {
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-}
-
-impl Vec3 {
-    pub const fn new(x: f32, y: f32, z: f32) -> Self {
-        Self { x, y, z }
-    }
-}
+/// Vektortyp aus `city_core`, damit `city_nav` nicht von Bevy/glam abhängt.
+pub use city_core::Vec3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct TileId(pub u32);

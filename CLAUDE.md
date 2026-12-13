@@ -34,6 +34,7 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 
 - Code-Kommentare, Doku und Content auf Deutsch; Bezeichner auf Englisch.
 - Content-Dauern immer in Spielzeit. Stabile String-IDs, nie ohne Migration umbenennen.
-- Enum-Varianten in `city_core::rules` nur anhängen, nie umbenennen.
+- Enum-Varianten in `city_core::rules` und `city_core::intent` nur anhängen, nie umbenennen.
+- Eingaben an die Simulation nur als `Intent` mit Tick-Stempel (`SimWorld::push_intent`).
 - Neue Architekturentscheidungen als Notiz in `docs/decisions/` (Vorlage `0000-vorlage.md`).
 - Tools im SPECTRUM-Look über `city_tools_common`.
