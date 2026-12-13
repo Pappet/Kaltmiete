@@ -8,6 +8,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+city_core.workspace = true
+city_nav.workspace = true
 serde.workspace = true
 ron.workspace = true
 thiserror.workspace = true

@@ -1,7 +1,37 @@
-use city_core::PlaceId;
+use city_core::{PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
+
+/// Gehgeschwindigkeit in Spielzeit: 0,125 m/s bei 2 Ticks/s = 16 Ticks pro Meter
+/// (Projektplan, „Raum-Zeit-Skala“).
+pub const WALK_TICKS_PER_METER: f64 = 16.0;
+
+/// Treppen werden mit 60 % der normalen Gehgeschwindigkeit begangen.
+pub const STAIRS_SPEED_FACTOR: f64 = 0.6;
+
+/// Standard-Stockwerkshöhe in Metern für die Treppen-Wegkostenberechnung.
+pub const FLOOR_HEIGHT_METERS: f64 = 3.0;
+
+/// Kantenkosten in Ticks für ebenerdiges Gehen über `distance_meters`.
+pub fn walk_cost_ticks(distance_meters: f64) -> u64 {
+    (distance_meters.max(0.0) * WALK_TICKS_PER_METER)
+        .round()
+        .max(1.0) as u64
+}
+
+/// Kantenkosten in Ticks für Treppen (60 % Gehgeschwindigkeit).
+pub fn stairs_cost_ticks(distance_meters: f64) -> u64 {
+    (distance_meters.max(0.0) * (WALK_TICKS_PER_METER / STAIRS_SPEED_FACTOR))
+        .round()
+        .max(1.0) as u64
+}
+
+/// Kantenkosten in Ticks für eine Tram-Verbindung mit fester Fahrzeit in Spielminuten.
+pub const fn tram_cost_ticks(minutes: u32) -> u64 {
+    let ticks = (minutes as u64) * SimTime::TICKS_PER_MINUTE;
+    if ticks == 0 { 1 } else { ticks }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EdgeKind {
@@ -38,6 +68,11 @@ impl PlaceGraph {
         Self::default()
     }
 
+    /// Stellt sicher, dass `place` als Knoten existiert, auch ohne ausgehende Kanten.
+    pub fn add_node(&mut self, place: PlaceId) {
+        self.edges.entry(place).or_default();
+    }
+
     pub fn add_edge(&mut self, from: PlaceId, to: PlaceId, kind: EdgeKind, cost_ticks: u64) {
         self.edges.entry(from).or_default().push(PlaceEdge {
             to,
@@ -55,6 +90,15 @@ impl PlaceGraph {
 
     pub fn neighbors(&self, place: PlaceId) -> &[PlaceEdge] {
         self.edges.get(&place).map(Vec::as_slice).unwrap_or(&[])
+    }
+
+    /// Alle bekannten Knoten des Graphen, sortiert nach `PlaceId`.
+    pub fn nodes(&self) -> impl Iterator<Item = PlaceId> + '_ {
+        self.edges.keys().copied()
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.edges.len()
     }
 
     /// Kürzester Weg (Dijkstra; A* mit Heuristik folgt, sobald Orte Koordinaten haben).

@@ -1,0 +1,1112 @@
+//! Orts-Hierarchie (Viertel, Gebäude, Einheiten, Räume, Außenzonen, Außenwelt)
+//! als RON-Schema inklusive Validierung und Aufbau des [`PlaceGraph`].
+//!
+//! Die Raum-Rechtecke im Rastermaß 0,5 m dienen gleichzeitig als Geometriequelle
+//! für den Graubox-Generator in M3 (Entscheidung 0005).
+
+use crate::registry::ContentError;
+use city_core::{PlaceId, SimTime, Weekday};
+use city_nav::{
+    EdgeKind, FLOOR_HEIGHT_METERS, PlaceEdge, PlaceGraph, Route, stairs_cost_ticks,
+    tram_cost_ticks, walk_cost_ticks,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// Kantenlänge einer Rasterzelle im Grundriss (in Metern).
+pub const GRID_CELL_METERS: f64 = 0.5;
+
+/// Rechteck im Grundriss-Raster (Einheit: 0,5 m).
+///
+/// Ganzzahlige Koordinaten ermöglichen eine exakte Überlappungsprüfung ohne
+/// Fließkomma-Ungenauigkeit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct GridRect {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl GridRect {
+    pub const fn new(x: i32, y: i32, w: u32, h: u32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    /// Mittelpunkt des Rechtecks in Metern.
+    pub fn center_meters(&self) -> (f64, f64) {
+        let cx = (f64::from(self.x) + f64::from(self.w) * 0.5) * GRID_CELL_METERS;
+        let cy = (f64::from(self.y) + f64::from(self.h) * 0.5) * GRID_CELL_METERS;
+        (cx, cy)
+    }
+
+    /// Prüft echte Flächenüberlappung; gemeinsame Kanten zählen nicht als Überlappung.
+    pub fn overlaps(&self, other: &Self) -> bool {
+        let a_x0 = i64::from(self.x);
+        let a_x1 = a_x0 + i64::from(self.w);
+        let a_y0 = i64::from(self.y);
+        let a_y1 = a_y0 + i64::from(self.h);
+
+        let b_x0 = i64::from(other.x);
+        let b_x1 = b_x0 + i64::from(other.w);
+        let b_y0 = i64::from(other.y);
+        let b_y1 = b_y0 + i64::from(other.h);
+
+        a_x0 < b_x1 && b_x0 < a_x1 && a_y0 < b_y1 && b_y0 < a_y1
+    }
+}
+
+/// Zugangsregel eines Raums oder Orts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AccessRule {
+    /// Frei zugänglich (sofern innerhalb eventueller Öffnungszeiten).
+    #[default]
+    Public,
+    /// Nur Personal der zugehörigen Einheit bzw. des Gebäudes.
+    StaffOnly,
+    /// Nur Mitglieder des Haushalts dieser Einheit.
+    HouseholdOnly,
+    /// Verschlossen; nur mit expliziter Freigabe (z. B. Schlüssel) betretbar.
+    Locked,
+}
+
+/// Öffnungszeiten eines Orts in Spielminuten seit Mitternacht.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpeningHours {
+    /// Wochentage, an denen geöffnet ist; leer bedeutet jeden Tag.
+    #[serde(default)]
+    pub days: Vec<Weekday>,
+    /// Öffnungszeit in Minuten seit Mitternacht (0..1440), z. B. 420 für 07:00.
+    pub open_minute: u16,
+    /// Schließzeit in Minuten seit Mitternacht (1..=1440), z. B. 1140 für 19:00.
+    pub close_minute: u16,
+}
+
+impl OpeningHours {
+    /// Prüft, ob der Ort zum Zeitpunkt `time` geöffnet ist.
+    pub fn is_open(&self, time: SimTime) -> bool {
+        if !self.days.is_empty() && !self.days.contains(&time.weekday()) {
+            return false;
+        }
+        let minute = (time.hour() * 60 + time.minute()) as u16;
+        if self.open_minute < self.close_minute {
+            minute >= self.open_minute && minute < self.close_minute
+        } else {
+            // Öffnungszeit über Mitternacht hinweg (z. B. 20:00–02:00).
+            minute >= self.open_minute || minute < self.close_minute
+        }
+    }
+
+    fn validate(&self, owner_id: &str) -> Result<(), ContentError> {
+        if self.open_minute >= 1440 || self.close_minute > 1440 {
+            return Err(ContentError::Invalid {
+                id: owner_id.to_owned(),
+                reason: format!(
+                    "Öffnungszeiten außerhalb 0..=1440 Minuten ({}..{})",
+                    self.open_minute, self.close_minute
+                ),
+            });
+        }
+        if self.open_minute == self.close_minute {
+            return Err(ContentError::Invalid {
+                id: owner_id.to_owned(),
+                reason: "Öffnungs- und Schließzeit dürfen nicht identisch sein".into(),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Art einer Nutzungseinheit innerhalb eines Gebäudes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UnitKind {
+    Apartment,
+    Shop,
+    Common,
+    Staff,
+}
+
+/// Art einer Außenzone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OutdoorZoneKind {
+    Sidewalk,
+    Street,
+    Courtyard,
+}
+
+/// Art einer Verbindung zwischen zwei Orten.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PortalKind {
+    Door {
+        #[serde(default)]
+        lockable: bool,
+    },
+    Stairs,
+    Passage,
+    Sidewalk,
+    Tram {
+        minutes: u32,
+    },
+}
+
+impl PortalKind {
+    pub const fn edge_kind(self) -> EdgeKind {
+        match self {
+            PortalKind::Door { .. } => EdgeKind::Door,
+            PortalKind::Stairs => EdgeKind::Stairs,
+            PortalKind::Passage => EdgeKind::Passage,
+            PortalKind::Sidewalk => EdgeKind::Sidewalk,
+            PortalKind::Tram { .. } => EdgeKind::Tram,
+        }
+    }
+}
+
+/// Definition eines Viertels in RON (`content/districts/*.ron`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DistrictDef {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub buildings: Vec<BuildingDef>,
+    #[serde(default)]
+    pub outdoor: Vec<OutdoorZoneDef>,
+    #[serde(default)]
+    pub outside_world: Vec<AbstractPlaceDef>,
+    #[serde(default)]
+    pub portals: Vec<PortalDef>,
+}
+
+/// Definition eines Gebäudes innerhalb eines Viertels.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BuildingDef {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default = "default_floors")]
+    pub floors: u8,
+    #[serde(default)]
+    pub units: Vec<UnitDef>,
+}
+
+fn default_floors() -> u8 {
+    1
+}
+
+/// Definition einer Nutzungseinheit (Wohnung, Laden, Gemeinschafts- oder Personalbereich).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnitDef {
+    pub id: String,
+    pub kind: UnitKind,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub rooms: Vec<RoomDef>,
+}
+
+/// Definition eines Innenraums mit Grundriss-Rechteck und Zugangsregeln.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RoomDef {
+    pub id: String,
+    pub kind: String,
+    #[serde(default)]
+    pub floor: i8,
+    pub rect: GridRect,
+    #[serde(default)]
+    pub access: AccessRule,
+    #[serde(default)]
+    pub opening_hours: Option<OpeningHours>,
+    #[serde(default = "default_room_capacity")]
+    pub capacity: u16,
+}
+
+fn default_room_capacity() -> u16 {
+    8
+}
+
+/// Definition einer Außenzone (Gehweg, Straße, Hinterhof) auf Stockwerk 0.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OutdoorZoneDef {
+    pub id: String,
+    pub kind: OutdoorZoneKind,
+    pub rect: GridRect,
+    #[serde(default)]
+    pub access: AccessRule,
+    #[serde(default)]
+    pub opening_hours: Option<OpeningHours>,
+    #[serde(default = "default_outdoor_capacity")]
+    pub capacity: u16,
+}
+
+fn default_outdoor_capacity() -> u16 {
+    64
+}
+
+/// Abstrakter Ort in der Außenwelt (Arbeitsplätze für Pendler, Großhandel),
+/// immer in LOD 2 und per Tram angebunden.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AbstractPlaceDef {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub access: AccessRule,
+    #[serde(default)]
+    pub opening_hours: Option<OpeningHours>,
+}
+
+/// Verbindung (Kante) zwischen zwei Orten im Ortsgraphen.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PortalDef {
+    pub a: String,
+    pub b: String,
+    pub kind: PortalKind,
+    /// Position des Portals im Grundriss in Metern (optional, z. B. `None` bei Tram).
+    #[serde(default)]
+    pub position: Option<(f32, f32)>,
+}
+
+/// Kategorie eines kompilierten Orts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceCategory {
+    Room,
+    Outdoor(OutdoorZoneKind),
+    OutsideWorld,
+}
+
+/// Kompilierte Metadaten zu einem Ort im Viertel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaceMeta {
+    pub id: PlaceId,
+    pub key: String,
+    pub category: PlaceCategory,
+    pub kind: String,
+    pub building_id: Option<String>,
+    pub unit_id: Option<String>,
+    pub unit_kind: Option<UnitKind>,
+    pub floor: i8,
+    pub rect: Option<GridRect>,
+    pub access: AccessRule,
+    pub opening_hours: Option<OpeningHours>,
+    pub capacity: u16,
+}
+
+/// Kontext eines Agenten zur Auswertung von Zugangsregeln bei der Wegsuche.
+#[derive(Clone, Debug, Default)]
+pub struct AccessContext {
+    /// Aktuelle Spielzeit zur Prüfung von Öffnungszeiten (`None` = Öffnungszeiten ignorieren).
+    pub time: Option<SimTime>,
+    /// Einheits-IDs, zu deren Haushalt der Agent gehört.
+    pub household_units: BTreeSet<String>,
+    /// Einheits- oder Gebäude-IDs, in denen der Agent Personal ist.
+    pub staff_places: BTreeSet<String>,
+    /// Explizit entsperrte Orte (z. B. durch Schlüssel).
+    pub unlocked_places: BTreeSet<PlaceId>,
+    /// Dynamisch abgeschlossene Orte (überschreiben regulären Zugang, sofern nicht entsperrt).
+    pub locked_places: BTreeSet<PlaceId>,
+}
+
+/// Kompilierter Zustand eines Viertels: deterministische `PlaceId`-Zuordnung,
+/// Raum-Metadaten und fertiger [`PlaceGraph`].
+#[derive(Clone, Debug)]
+pub struct DistrictLayout {
+    pub district_id: String,
+    place_ids: BTreeMap<String, PlaceId>,
+    place_keys: BTreeMap<PlaceId, String>,
+    places: BTreeMap<PlaceId, PlaceMeta>,
+    graph: PlaceGraph,
+}
+
+impl DistrictLayout {
+    /// Validiert eine [`DistrictDef`] und baut die deterministische ID-Tabelle
+    /// sowie den [`PlaceGraph`] auf.
+    pub fn compile(def: &DistrictDef) -> Result<Self, ContentError> {
+        if def.id.trim().is_empty() {
+            return Err(ContentError::Invalid {
+                id: String::new(),
+                reason: "Viertel-ID darf nicht leer sein".into(),
+            });
+        }
+
+        // 1. Eindeutigkeit aller IDs prüfen und Orte einsammeln.
+        let mut building_ids = BTreeSet::new();
+        let mut unit_ids = BTreeSet::new();
+        let mut raw_places: BTreeMap<String, RawPlace> = BTreeMap::new();
+        let mut street_keys = Vec::new();
+
+        for building in &def.buildings {
+            ensure_non_empty(&building.id, "building")?;
+            if !building_ids.insert(building.id.clone()) {
+                return Err(ContentError::DuplicateId {
+                    kind: "building",
+                    id: building.id.clone(),
+                });
+            }
+            for unit in &building.units {
+                ensure_non_empty(&unit.id, "unit")?;
+                if !unit_ids.insert(unit.id.clone()) {
+                    return Err(ContentError::DuplicateId {
+                        kind: "unit",
+                        id: unit.id.clone(),
+                    });
+                }
+                for room in &unit.rooms {
+                    ensure_non_empty(&room.id, "place")?;
+                    validate_rect(&room.id, &room.rect)?;
+                    if let Some(hours) = &room.opening_hours {
+                        hours.validate(&room.id)?;
+                    }
+                    if raw_places.contains_key(&room.id) {
+                        return Err(ContentError::DuplicateId {
+                            kind: "place",
+                            id: room.id.clone(),
+                        });
+                    }
+                    raw_places.insert(
+                        room.id.clone(),
+                        RawPlace {
+                            category: PlaceCategory::Room,
+                            kind: room.kind.clone(),
+                            building_id: Some(building.id.clone()),
+                            unit_id: Some(unit.id.clone()),
+                            unit_kind: Some(unit.kind),
+                            floor: room.floor,
+                            rect: Some(room.rect),
+                            access: room.access.clone(),
+                            opening_hours: room.opening_hours.clone(),
+                            capacity: room.capacity,
+                        },
+                    );
+                }
+            }
+        }
+
+        for zone in &def.outdoor {
+            ensure_non_empty(&zone.id, "place")?;
+            validate_rect(&zone.id, &zone.rect)?;
+            if let Some(hours) = &zone.opening_hours {
+                hours.validate(&zone.id)?;
+            }
+            if raw_places.contains_key(&zone.id) {
+                return Err(ContentError::DuplicateId {
+                    kind: "place",
+                    id: zone.id.clone(),
+                });
+            }
+            if zone.kind == OutdoorZoneKind::Street {
+                street_keys.push(zone.id.clone());
+            }
+            let kind_str = match zone.kind {
+                OutdoorZoneKind::Sidewalk => "sidewalk",
+                OutdoorZoneKind::Street => "street",
+                OutdoorZoneKind::Courtyard => "courtyard",
+            };
+            raw_places.insert(
+                zone.id.clone(),
+                RawPlace {
+                    category: PlaceCategory::Outdoor(zone.kind),
+                    kind: kind_str.to_owned(),
+                    building_id: None,
+                    unit_id: None,
+                    unit_kind: None,
+                    floor: 0,
+                    rect: Some(zone.rect),
+                    access: zone.access.clone(),
+                    opening_hours: zone.opening_hours.clone(),
+                    capacity: zone.capacity,
+                },
+            );
+        }
+
+        for place in &def.outside_world {
+            ensure_non_empty(&place.id, "place")?;
+            if let Some(hours) = &place.opening_hours {
+                hours.validate(&place.id)?;
+            }
+            if raw_places.contains_key(&place.id) {
+                return Err(ContentError::DuplicateId {
+                    kind: "place",
+                    id: place.id.clone(),
+                });
+            }
+            raw_places.insert(
+                place.id.clone(),
+                RawPlace {
+                    category: PlaceCategory::OutsideWorld,
+                    kind: place.kind.clone(),
+                    building_id: None,
+                    unit_id: None,
+                    unit_kind: None,
+                    floor: 0,
+                    rect: None,
+                    access: place.access.clone(),
+                    opening_hours: place.opening_hours.clone(),
+                    capacity: u16::MAX,
+                },
+            );
+        }
+
+        // 2. Deterministische PlaceId-Vergabe: `raw_places` ist bereits eine BTreeMap
+        //    und damit lexikographisch nach String-ID sortiert.
+        let mut place_ids = BTreeMap::new();
+        let mut place_keys = BTreeMap::new();
+        let mut places = BTreeMap::new();
+        let mut graph = PlaceGraph::new();
+
+        for (index, (key, raw)) in raw_places.into_iter().enumerate() {
+            let id = PlaceId(u32::try_from(index).map_err(|_| ContentError::Invalid {
+                id: def.id.clone(),
+                reason: "zu viele Orte im Viertel".into(),
+            })?);
+            place_ids.insert(key.clone(), id);
+            place_keys.insert(id, key.clone());
+            places.insert(
+                id,
+                PlaceMeta {
+                    id,
+                    key,
+                    category: raw.category,
+                    kind: raw.kind,
+                    building_id: raw.building_id,
+                    unit_id: raw.unit_id,
+                    unit_kind: raw.unit_kind,
+                    floor: raw.floor,
+                    rect: raw.rect,
+                    access: raw.access,
+                    opening_hours: raw.opening_hours,
+                    capacity: raw.capacity,
+                },
+            );
+            graph.add_node(id);
+        }
+
+        // 3. Überlappungsprüfung pro Stockwerk (Räume + Außenzonen auf Stockwerk 0).
+        let mut by_floor: BTreeMap<i8, Vec<(&str, GridRect)>> = BTreeMap::new();
+        for meta in places.values() {
+            if let Some(rect) = meta.rect {
+                by_floor
+                    .entry(meta.floor)
+                    .or_default()
+                    .push((meta.key.as_str(), rect));
+            }
+        }
+        for (floor, rects) in &by_floor {
+            for (i, (id_a, rect_a)) in rects.iter().enumerate() {
+                for (id_b, rect_b) in &rects[i + 1..] {
+                    if rect_a.overlaps(rect_b) {
+                        return Err(ContentError::Invalid {
+                            id: (*id_a).to_owned(),
+                            reason: format!(
+                                "Rechteck überlappt mit `{id_b}` auf Stockwerk {floor}"
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+
+        // 4. Portale validieren und als Kanten in den Ortsgraphen eintragen.
+        for portal in &def.portals {
+            if portal.a == portal.b {
+                return Err(ContentError::Invalid {
+                    id: portal.a.clone(),
+                    reason: "Portal verbindet einen Ort mit sich selbst".into(),
+                });
+            }
+            let id_a = place_ids
+                .get(&portal.a)
+                .copied()
+                .ok_or_else(|| ContentError::Invalid {
+                    id: portal.a.clone(),
+                    reason: format!("unbekannter Portal-Endpunkt `{}`", portal.a),
+                })?;
+            let id_b = place_ids
+                .get(&portal.b)
+                .copied()
+                .ok_or_else(|| ContentError::Invalid {
+                    id: portal.b.clone(),
+                    reason: format!("unbekannter Portal-Endpunkt `{}`", portal.b),
+                })?;
+
+            let meta_a = &places[&id_a];
+            let meta_b = &places[&id_b];
+            let cost_ticks = compute_portal_cost(portal, meta_a, meta_b)?;
+            graph.connect(id_a, id_b, portal.kind.edge_kind(), cost_ticks);
+        }
+
+        // 5. Erreichbarkeit von der Straße prüfen.
+        if street_keys.is_empty() {
+            return Err(ContentError::Invalid {
+                id: def.id.clone(),
+                reason: "Viertel enthält keine Straße (OutdoorZoneKind::Street)".into(),
+            });
+        }
+        let mut visited = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        for key in &street_keys {
+            let id = place_ids[key];
+            if visited.insert(id) {
+                queue.push_back(id);
+            }
+        }
+        while let Some(cur) = queue.pop_front() {
+            for edge in graph.neighbors(cur) {
+                if visited.insert(edge.to) {
+                    queue.push_back(edge.to);
+                }
+            }
+        }
+        for (id, meta) in &places {
+            if !visited.contains(id) {
+                return Err(ContentError::Invalid {
+                    id: meta.key.clone(),
+                    reason: "Ort ist von der Straße nicht erreichbar".into(),
+                });
+            }
+        }
+
+        Ok(Self {
+            district_id: def.id.clone(),
+            place_ids,
+            place_keys,
+            places,
+            graph,
+        })
+    }
+
+    pub fn place_id(&self, key: &str) -> Option<PlaceId> {
+        self.place_ids.get(key).copied()
+    }
+
+    pub fn place_key(&self, id: PlaceId) -> Option<&str> {
+        self.place_keys.get(&id).map(String::as_str)
+    }
+
+    pub fn place_meta(&self, id: PlaceId) -> Option<&PlaceMeta> {
+        self.places.get(&id)
+    }
+
+    pub fn place_ids(&self) -> &BTreeMap<String, PlaceId> {
+        &self.place_ids
+    }
+
+    pub fn graph(&self) -> &PlaceGraph {
+        &self.graph
+    }
+
+    /// Prüft, ob ein Agent mit dem gegebenen [`AccessContext`] den Ort `place`
+    /// betreten darf.
+    pub fn can_enter(&self, place: PlaceId, ctx: &AccessContext) -> bool {
+        let Some(meta) = self.places.get(&place) else {
+            return false;
+        };
+        if ctx.unlocked_places.contains(&place) {
+            return true;
+        }
+        if ctx.locked_places.contains(&place) {
+            return false;
+        }
+        let is_staff = meta
+            .unit_id
+            .as_ref()
+            .is_some_and(|u| ctx.staff_places.contains(u))
+            || meta
+                .building_id
+                .as_ref()
+                .is_some_and(|b| ctx.staff_places.contains(b));
+
+        match meta.access {
+            AccessRule::Public => match (&meta.opening_hours, ctx.time) {
+                (Some(hours), Some(time)) => is_staff || hours.is_open(time),
+                _ => true,
+            },
+            AccessRule::StaffOnly => is_staff,
+            AccessRule::HouseholdOnly => meta
+                .unit_id
+                .as_ref()
+                .is_some_and(|u| ctx.household_units.contains(u)),
+            AccessRule::Locked => false,
+        }
+    }
+
+    /// Wegsuche über den [`PlaceGraph`] unter Berücksichtigung der Zugangsregeln
+    /// über das `allowed`-Callback.
+    pub fn find_route(&self, from: PlaceId, to: PlaceId, ctx: &AccessContext) -> Option<Route> {
+        self.graph
+            .find_route(from, to, |_from: PlaceId, edge: &PlaceEdge| {
+                self.can_enter(edge.to, ctx)
+            })
+    }
+}
+
+struct RawPlace {
+    category: PlaceCategory,
+    kind: String,
+    building_id: Option<String>,
+    unit_id: Option<String>,
+    unit_kind: Option<UnitKind>,
+    floor: i8,
+    rect: Option<GridRect>,
+    access: AccessRule,
+    opening_hours: Option<OpeningHours>,
+    capacity: u16,
+}
+
+fn ensure_non_empty(id: &str, kind: &'static str) -> Result<(), ContentError> {
+    if id.trim().is_empty() {
+        return Err(ContentError::Invalid {
+            id: String::new(),
+            reason: format!("leere ID in {kind}"),
+        });
+    }
+    Ok(())
+}
+
+fn validate_rect(id: &str, rect: &GridRect) -> Result<(), ContentError> {
+    if rect.w == 0 || rect.h == 0 {
+        return Err(ContentError::Invalid {
+            id: id.to_owned(),
+            reason: format!(
+                "Rechteck muss positive Ausdehnung haben ({}×{})",
+                rect.w, rect.h
+            ),
+        });
+    }
+    Ok(())
+}
+
+fn compute_portal_cost(
+    portal: &PortalDef,
+    a: &PlaceMeta,
+    b: &PlaceMeta,
+) -> Result<u64, ContentError> {
+    match portal.kind {
+        PortalKind::Tram { minutes } => {
+            if minutes == 0 {
+                return Err(ContentError::Invalid {
+                    id: portal.a.clone(),
+                    reason: format!(
+                        "Tram-Portal nach `{}` braucht eine Fahrzeit > 0 Minuten",
+                        portal.b
+                    ),
+                });
+            }
+            Ok(tram_cost_ticks(minutes))
+        }
+        PortalKind::Door { .. } | PortalKind::Passage | PortalKind::Sidewalk => {
+            let dist = horizontal_distance(portal, a, b)?;
+            Ok(walk_cost_ticks(dist))
+        }
+        PortalKind::Stairs => {
+            let horiz = horizontal_distance(portal, a, b)?;
+            let floor_diff = f64::from(a.floor.abs_diff(b.floor));
+            let vert = floor_diff * FLOOR_HEIGHT_METERS;
+            Ok(stairs_cost_ticks(horiz + vert))
+        }
+    }
+}
+
+fn horizontal_distance(
+    portal: &PortalDef,
+    a: &PlaceMeta,
+    b: &PlaceMeta,
+) -> Result<f64, ContentError> {
+    let (Some(rect_a), Some(rect_b)) = (a.rect, b.rect) else {
+        return Err(ContentError::Invalid {
+            id: portal.a.clone(),
+            reason: format!(
+                "Verbindung zu abstraktem Ort (`{}` ↔ `{}`) ist nur per Tram erlaubt",
+                portal.a, portal.b
+            ),
+        });
+    };
+    let ca = rect_a.center_meters();
+    let cb = rect_b.center_meters();
+    let dist = match portal.position {
+        Some((px, py)) => {
+            let p = (f64::from(px), f64::from(py));
+            euclid(ca, p) + euclid(p, cb)
+        }
+        None => euclid(ca, cb),
+    };
+    Ok(dist)
+}
+
+fn euclid(a: (f64, f64), b: (f64, f64)) -> f64 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::Registry;
+
+    /// Fixture-Viertel laut Abnahme (#4): 2 Räume (EG + OG per Treppe), Tür zur Straße,
+    /// Außenwelt per Tram.
+    const FIXTURE_DISTRICT_RON: &str = r#"
+DistrictDef(
+    id: "test_district",
+    name: "Testviertel",
+    buildings: [
+        BuildingDef(
+            id: "house_a",
+            name: "Haus A",
+            address: "Teststraße 1",
+            owner: "landlord_a",
+            floors: 2,
+            units: [
+                UnitDef(
+                    id: "apt_1",
+                    kind: Apartment,
+                    name: "Wohnung 1",
+                    rooms: [
+                        RoomDef(
+                            id: "room_ground",
+                            kind: "living",
+                            floor: 0,
+                            rect: GridRect(x: 0, y: 0, w: 8, h: 8),
+                            access: HouseholdOnly,
+                            capacity: 4,
+                        ),
+                        RoomDef(
+                            id: "room_upper",
+                            kind: "bedroom",
+                            floor: 1,
+                            rect: GridRect(x: 0, y: 0, w: 8, h: 8),
+                            access: HouseholdOnly,
+                            capacity: 2,
+                        ),
+                    ],
+                ),
+                UnitDef(
+                    id: "shop_bakery",
+                    kind: Shop,
+                    name: "Bäckerei",
+                    rooms: [
+                        RoomDef(
+                            id: "bakery_floor",
+                            kind: "shop_floor",
+                            floor: 0,
+                            rect: GridRect(x: 8, y: 0, w: 8, h: 8),
+                            access: Public,
+                            opening_hours: Some(OpeningHours(
+                                days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday],
+                                open_minute: 420,
+                                close_minute: 1080,
+                            )),
+                            capacity: 10,
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    ],
+    outdoor: [
+        OutdoorZoneDef(
+            id: "street_main",
+            kind: Street,
+            rect: GridRect(x: 0, y: 8, w: 16, h: 8),
+        ),
+    ],
+    outside_world: [
+        AbstractPlaceDef(
+            id: "outside_work",
+            name: "Gewerbegebiet",
+            kind: "workplace",
+        ),
+    ],
+    portals: [
+        PortalDef(
+            a: "room_ground",
+            b: "room_upper",
+            kind: Stairs,
+            position: Some((2.0, 2.0)),
+        ),
+        PortalDef(
+            a: "room_ground",
+            b: "street_main",
+            kind: Door(lockable: true),
+            position: Some((2.0, 4.0)),
+        ),
+        PortalDef(
+            a: "bakery_floor",
+            b: "street_main",
+            kind: Door(lockable: true),
+            position: Some((6.0, 4.0)),
+        ),
+        PortalDef(
+            a: "street_main",
+            b: "outside_work",
+            kind: Tram(minutes: 20),
+        ),
+    ],
+)
+"#;
+
+    fn load_fixture() -> Registry {
+        let mut reg = Registry::default();
+        reg.load_district_str(FIXTURE_DISTRICT_RON)
+            .expect("Fixture-Viertel muss gültig sein");
+        reg
+    }
+
+    #[test]
+    fn fixture_loads_and_assigns_deterministic_place_ids() {
+        let reg = load_fixture();
+        let layout = reg.district_layout("test_district").unwrap();
+        assert_eq!(layout.graph().node_count(), 5);
+
+        // Alphabetische Reihenfolge bestimmt die PlaceId.
+        assert_eq!(
+            reg.place_id("test_district", "bakery_floor"),
+            Some(PlaceId(0))
+        );
+        assert_eq!(
+            reg.place_id("test_district", "outside_work"),
+            Some(PlaceId(1))
+        );
+        assert_eq!(
+            reg.place_id("test_district", "room_ground"),
+            Some(PlaceId(2))
+        );
+        assert_eq!(
+            reg.place_id("test_district", "room_upper"),
+            Some(PlaceId(3))
+        );
+        assert_eq!(
+            reg.place_id("test_district", "street_main"),
+            Some(PlaceId(4))
+        );
+    }
+
+    #[test]
+    fn route_costs_match_door_stairs_and_tram() {
+        let reg = load_fixture();
+        let layout = reg.district_layout("test_district").unwrap();
+
+        let room_ground = layout.place_id("room_ground").unwrap();
+        let room_upper = layout.place_id("room_upper").unwrap();
+        let street = layout.place_id("street_main").unwrap();
+        let outside = layout.place_id("outside_work").unwrap();
+
+        let mut ctx = AccessContext::default();
+        ctx.household_units.insert("apt_1".into());
+
+        // Treppe: gleicher Mittelpunkt (2, 2), 1 Stockwerk = 3,0 m bei 60 % Tempo
+        // 3,0 * (16 / 0,6) = 80 Ticks.
+        let stairs_route = layout.find_route(room_ground, room_upper, &ctx).unwrap();
+        assert_eq!(stairs_route.places, vec![room_ground, room_upper]);
+        assert_eq!(stairs_route.cost_ticks, 80);
+
+        // Tür: room_ground Zentrum (2, 2) -> Tür (2, 4) = 2,0 m,
+        // Tür (2, 4) -> street_main Zentrum (4, 6) = hypot(2, 2) = sqrt(8) m.
+        // Gesamt: (2 + sqrt(8)) * 16 = 77,25 -> 77 Ticks.
+        let door_route = layout.find_route(room_ground, street, &ctx).unwrap();
+        assert_eq!(door_route.places, vec![room_ground, street]);
+        assert_eq!(door_route.cost_ticks, walk_cost_ticks(2.0 + 8.0_f64.sqrt()));
+
+        // Tram: 20 Spielminuten = 20 * 120 = 2400 Ticks.
+        let tram_route = layout.find_route(street, outside, &ctx).unwrap();
+        assert_eq!(tram_route.places, vec![street, outside]);
+        assert_eq!(tram_route.cost_ticks, 2400);
+
+        // Kombinierte Route: OG -> EG (80) -> Straße (77) -> Außenwelt (2400).
+        let full = layout.find_route(room_upper, outside, &ctx).unwrap();
+        assert_eq!(full.places, vec![room_upper, room_ground, street, outside]);
+        assert_eq!(full.cost_ticks, 80 + door_route.cost_ticks + 2400);
+    }
+
+    #[test]
+    fn access_rules_and_opening_hours_filter_routes() {
+        let reg = load_fixture();
+        let layout = reg.district_layout("test_district").unwrap();
+        let street = layout.place_id("street_main").unwrap();
+        let room_ground = layout.place_id("room_ground").unwrap();
+        let bakery = layout.place_id("bakery_floor").unwrap();
+
+        // Fremder Agent darf nicht in fremde Wohnung (HouseholdOnly).
+        let stranger = AccessContext {
+            time: Some(SimTime::at(0, 10, 0)), // Montag 10:00
+            ..Default::default()
+        };
+        assert!(layout.find_route(street, room_ground, &stranger).is_none());
+
+        // Bäckerei am Montag um 10:00 offen, um 20:00 geschlossen, am Sonntag geschlossen.
+        assert!(layout.find_route(street, bakery, &stranger).is_some());
+
+        let evening = AccessContext {
+            time: Some(SimTime::at(0, 20, 0)), // Montag 20:00
+            ..Default::default()
+        };
+        assert!(layout.find_route(street, bakery, &evening).is_none());
+
+        let sunday = AccessContext {
+            time: Some(SimTime::at(6, 10, 0)), // Sonntag 10:00
+            ..Default::default()
+        };
+        assert!(layout.find_route(street, bakery, &sunday).is_none());
+
+        // Bäckerei-Personal darf auch außerhalb der Öffnungszeiten hinein.
+        let mut baker = evening;
+        baker.staff_places.insert("shop_bakery".into());
+        assert!(layout.find_route(street, bakery, &baker).is_some());
+
+        // Dynamisch abgeschlossener Raum sperrt Zugang, Schlüssel hebt Sperre auf.
+        let mut locked = stranger.clone();
+        locked.locked_places.insert(bakery);
+        assert!(layout.find_route(street, bakery, &locked).is_none());
+        locked.unlocked_places.insert(bakery);
+        assert!(layout.find_route(street, bakery, &locked).is_some());
+    }
+
+    fn base_district() -> DistrictDef {
+        ron::from_str(FIXTURE_DISTRICT_RON).unwrap()
+    }
+
+    #[test]
+    fn rejects_duplicate_place_id() {
+        let mut def = base_district();
+        def.outdoor.push(OutdoorZoneDef {
+            id: "room_ground".into(),
+            kind: OutdoorZoneKind::Sidewalk,
+            rect: GridRect::new(20, 0, 4, 4),
+            access: AccessRule::Public,
+            opening_hours: None,
+            capacity: 10,
+        });
+        let err = DistrictLayout::compile(&def).unwrap_err();
+        assert!(matches!(
+            err,
+            ContentError::DuplicateId { kind: "place", ref id } if id == "room_ground"
+        ));
+    }
+
+    #[test]
+    fn rejects_duplicate_building_and_unit_ids() {
+        let mut def = base_district();
+        def.buildings.push(BuildingDef {
+            id: "house_a".into(),
+            name: "Duplikat".into(),
+            address: String::new(),
+            owner: String::new(),
+            floors: 1,
+            units: vec![],
+        });
+        let err = DistrictLayout::compile(&def).unwrap_err();
+        assert!(matches!(
+            err,
+            ContentError::DuplicateId { kind: "building", ref id } if id == "house_a"
+        ));
+
+        let mut def2 = base_district();
+        def2.buildings[0].units.push(UnitDef {
+            id: "apt_1".into(),
+            kind: UnitKind::Apartment,
+            name: String::new(),
+            rooms: vec![],
+        });
+        let err2 = DistrictLayout::compile(&def2).unwrap_err();
+        assert!(matches!(
+            err2,
+            ContentError::DuplicateId { kind: "unit", ref id } if id == "apt_1"
+        ));
+    }
+
+    #[test]
+    fn rejects_unknown_portal_endpoint() {
+        let mut def = base_district();
+        def.portals.push(PortalDef {
+            a: "street_main".into(),
+            b: "does_not_exist".into(),
+            kind: PortalKind::Passage,
+            position: None,
+        });
+        let err = DistrictLayout::compile(&def).unwrap_err();
+        assert!(matches!(err, ContentError::Invalid { ref id, .. } if id == "does_not_exist"));
+    }
+
+    #[test]
+    fn rejects_self_loop_portal() {
+        let mut def = base_district();
+        def.portals.push(PortalDef {
+            a: "street_main".into(),
+            b: "street_main".into(),
+            kind: PortalKind::Passage,
+            position: None,
+        });
+        assert!(DistrictLayout::compile(&def).is_err());
+    }
+
+    #[test]
+    fn rejects_overlapping_rects_on_same_floor() {
+        let mut def = base_district();
+        // bakery_floor beginnt bei x=8; x=6, w=4 überlappt mit room_ground (0..8) und bakery_floor (8..16).
+        def.buildings[0].units[1].rooms[0].rect = GridRect::new(6, 0, 8, 8);
+        let err = DistrictLayout::compile(&def).unwrap_err();
+        assert!(
+            matches!(err, ContentError::Invalid { ref reason, .. } if reason.contains("überlappt"))
+        );
+    }
+
+    #[test]
+    fn rejects_zero_size_rect() {
+        let mut def = base_district();
+        def.buildings[0].units[0].rooms[0].rect = GridRect::new(0, 0, 0, 8);
+        assert!(DistrictLayout::compile(&def).is_err());
+    }
+
+    #[test]
+    fn rejects_unreachable_room_from_street() {
+        let mut def = base_district();
+        def.buildings[0].units[0].rooms.push(RoomDef {
+            id: "isolated_room".into(),
+            kind: "cellar".into(),
+            floor: -1,
+            rect: GridRect::new(0, 0, 8, 8),
+            access: AccessRule::Public,
+            opening_hours: None,
+            capacity: 2,
+        });
+        let err = DistrictLayout::compile(&def).unwrap_err();
+        assert!(matches!(
+            err,
+            ContentError::Invalid { ref id, ref reason }
+                if id == "isolated_room" && reason.contains("nicht erreichbar")
+        ));
+    }
+
+    #[test]
+    fn rejects_district_without_street() {
+        let mut def = base_district();
+        def.outdoor[0].kind = OutdoorZoneKind::Sidewalk;
+        let err = DistrictLayout::compile(&def).unwrap_err();
+        assert!(
+            matches!(err, ContentError::Invalid { ref reason, .. } if reason.contains("keine Straße"))
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_opening_hours_and_zero_tram_minutes() {
+        let mut def = base_district();
+        def.buildings[0].units[1].rooms[0].opening_hours = Some(OpeningHours {
+            days: vec![],
+            open_minute: 600,
+            close_minute: 600,
+        });
+        assert!(DistrictLayout::compile(&def).is_err());
+
+        let mut def2 = base_district();
+        def2.portals[3].kind = PortalKind::Tram { minutes: 0 };
+        assert!(DistrictLayout::compile(&def2).is_err());
+    }
+
+    #[test]
+    fn rejects_non_tram_portal_to_outside_world() {
+        let mut def = base_district();
+        def.portals[3].kind = PortalKind::Sidewalk;
+        assert!(DistrictLayout::compile(&def).is_err());
+    }
+}
