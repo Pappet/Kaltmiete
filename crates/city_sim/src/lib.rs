@@ -3,9 +3,16 @@
 
 pub mod components;
 pub mod determinism;
+pub mod intents;
 pub mod needs;
 pub mod objects;
+pub mod scheduler;
 pub mod world;
 
-pub use objects::{ActiveInteraction, InteractionError, ObjectCatalog, ObjectState, SmartObject};
-pub use world::{Clock, SimWorld, WorldSeed};
+pub use intents::{IntentError, SimInputs};
+pub use objects::{
+    ActiveInteraction, InteractionContext, InteractionError, InteractionSchedule, ObjectCatalog,
+    ObjectIndex, ObjectState, SmartObject,
+};
+pub use scheduler::{LodLevel, SimLod};
+pub use world::{Clock, SimSet, SimWorld, WorldSeed};

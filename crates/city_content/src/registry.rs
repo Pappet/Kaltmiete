@@ -124,11 +124,29 @@ impl Registry {
                     ),
                 });
             }
+            if interaction.actors.is_empty() {
+                return Err(ContentError::Invalid {
+                    id: interaction.id.clone(),
+                    reason: "Interaktion muss mindestens einen Akteur-Slot definieren".into(),
+                });
+            }
             if interaction.modes.is_empty() {
                 return Err(ContentError::Invalid {
                     id: interaction.id.clone(),
                     reason: "Interaktion muss mindestens einen Ausführungsmodus erlauben".into(),
                 });
+            }
+            for effect in &interaction.effects {
+                if let Effect::SetCondition { min, max, .. } = effect
+                    && (min > max || *max > 100)
+                {
+                    return Err(ContentError::Invalid {
+                        id: interaction.id.clone(),
+                        reason: format!(
+                            "ungültiger SetCondition-Bereich ({min}..={max}; erwartet min <= max <= 100)"
+                        ),
+                    });
+                }
             }
             if !self.needs.is_empty() {
                 for effect in &interaction.effects {
@@ -295,5 +313,47 @@ mod tests {
             ContentError::Invalid { ref id, ref reason }
                 if id == "slotless_obj" && reason.contains("missing_slot")
         ));
+    }
+
+    #[test]
+    fn rejects_interaction_without_actors_and_invalid_set_condition() {
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        reg.insert_interaction(Interaction {
+            id: "bad.no_actors".into(),
+            name: String::new(),
+            tags: vec![],
+            actors: vec![],
+            conditions: vec![],
+            duration: DurationSpec::Fixed(GameDuration::Minutes(5)),
+            modes: vec![crate::objects::ExecutionMode::Npc],
+            interruptible: crate::objects::Interruptibility::Always,
+            effects: vec![],
+            advertises: BTreeMap::new(),
+        })
+        .unwrap();
+        assert!(reg.validate().is_err());
+
+        let mut reg2 = Registry::load_dir(content_dir()).unwrap();
+        reg2.insert_interaction(Interaction {
+            id: "bad.condition_range".into(),
+            name: String::new(),
+            tags: vec![],
+            actors: vec![Actor {
+                slot: "use".into(),
+                animation: String::new(),
+            }],
+            conditions: vec![],
+            duration: DurationSpec::Fixed(GameDuration::Minutes(5)),
+            modes: vec![crate::objects::ExecutionMode::Npc],
+            interruptible: crate::objects::Interruptibility::Always,
+            effects: vec![Effect::SetCondition {
+                min: 90,
+                max: 50,
+                by_quality: true,
+            }],
+            advertises: BTreeMap::new(),
+        })
+        .unwrap();
+        assert!(reg2.validate().is_err());
     }
 }

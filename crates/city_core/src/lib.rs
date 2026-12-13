@@ -5,11 +5,15 @@
 
 pub mod calendar;
 pub mod error;
+pub mod geom;
 pub mod ids;
+pub mod intent;
 pub mod rules;
 pub mod time;
 
 pub use calendar::{Season, Weekday};
 pub use error::CoreError;
+pub use geom::Vec3;
 pub use ids::{AgentId, ContractId, HouseholdId, ObjectId, PlaceId};
+pub use intent::{Intent, TimeScale};
 pub use time::SimTime;

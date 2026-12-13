@@ -108,6 +108,48 @@ mod tests {
         assert_eq!(s, state);
     }
 
+    /// Intents gehen später ins Replay-Log; sie müssen das Speicherformat
+    /// (MessagePack mit Feldnamen) verlustfrei überstehen.
+    #[test]
+    fn intents_roundtrip() {
+        use city_core::{Intent, ObjectId, TimeScale, Vec3};
+        let log: Vec<(SimTime, Intent)> = vec![
+            (
+                SimTime(1),
+                Intent::PlayerPose {
+                    position: Vec3::new(1.5, 1.7, -3.25),
+                    yaw: 12.5,
+                    pitch: -3.0,
+                },
+            ),
+            (
+                SimTime(2),
+                Intent::SetFocus {
+                    position: Vec3::ZERO,
+                },
+            ),
+            (
+                SimTime(3),
+                Intent::ChooseInteraction {
+                    object: ObjectId(42),
+                    interaction: "repair.radiator".into(),
+                },
+            ),
+            (SimTime(4), Intent::SetTimeScale(TimeScale::X120)),
+        ];
+        let header = SaveHeader {
+            save_version: SAVE_VERSION,
+            game_version: "test".into(),
+            seed: 1,
+            sim_time: SimTime(5),
+            content_checksum: 0,
+        };
+        let mut buf = Vec::new();
+        write_save(&mut buf, &header, &log).unwrap();
+        let (_, back): (SaveHeader, Vec<(SimTime, Intent)>) = read_save(buf.as_slice()).unwrap();
+        assert_eq!(back, log);
+    }
+
     #[test]
     fn rejects_foreign_files() {
         let err = read_save::<Dummy>(&b"PNG\x00rest"[..]).unwrap_err();
