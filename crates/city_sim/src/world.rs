@@ -1,7 +1,11 @@
 use crate::components::{Agent, Needs};
-use crate::determinism::StateHasher;
+use crate::determinism::{StateHasher, agent_rng};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::needs::{NeedRates, decay_needs};
+use crate::scheduler::{
+    AgentIndex, AgentRng, DueAgents, SimLod, WakeCounter, WakeQueue, WakeStats, hash_agent,
+    idle_until_next_wake, initial_wake, next_periodic_tick, wake_agents,
+};
 use bevy_ecs::prelude::*;
 use city_content::Registry;
 use city_core::{AgentId, Intent, SimTime};
@@ -19,8 +23,16 @@ pub struct Clock {
 pub enum SimSet {
     /// Fällige Intents anwenden – immer zuerst.
     Intents,
+    /// Fällige Agenten aus der Weckwarteschlange holen.
+    Wake,
+    /// Geweckte Agenten entscheiden (Utility-AI ab Issue #10).
+    Decide,
+    /// Laufende Tasks ausführen, Reservierungen auflösen (ab Issue #11).
+    Execute,
     /// An absolute Ticks ausgerichtete periodische Systeme.
     Periodic,
+    /// Ereignisse des Ticks verteilen (Weltereignisse, Logs).
+    Events,
 }
 
 /// Welt-Seed, aus dem alle RNGs abgeleitet werden.
@@ -33,6 +45,8 @@ pub struct SimWorld {
     schedule: Schedule,
     /// Startwerte der Bedürfnisse für neue Agenten (aus der Registry).
     start_needs: Vec<(String, f32)>,
+    /// Wie oft der Schedule bisher lief. Nur Statistik, geht nicht in den Hash.
+    schedule_runs: u64,
 }
 
 impl SimWorld {
@@ -42,6 +56,10 @@ impl SimWorld {
         world.insert_resource(WorldSeed(seed));
         world.insert_resource(IntentQueue::default());
         world.insert_resource(SimInputs::default());
+        world.insert_resource(WakeQueue::default());
+        world.insert_resource(AgentIndex::default());
+        world.insert_resource(DueAgents::default());
+        world.insert_resource(WakeCounter::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -51,8 +69,20 @@ impl SimWorld {
         ));
 
         let mut schedule = Schedule::default();
-        schedule.configure_sets((SimSet::Intents, SimSet::Periodic).chain());
+        schedule.configure_sets(
+            (
+                SimSet::Intents,
+                SimSet::Wake,
+                SimSet::Decide,
+                SimSet::Execute,
+                SimSet::Periodic,
+                SimSet::Events,
+            )
+                .chain(),
+        );
         schedule.add_systems(apply_intents.in_set(SimSet::Intents));
+        schedule.add_systems(wake_agents.in_set(SimSet::Wake));
+        schedule.add_systems(idle_until_next_wake.in_set(SimSet::Decide));
         schedule.add_systems(decay_needs.in_set(SimSet::Periodic));
 
         let start_needs = registry
@@ -65,7 +95,14 @@ impl SimWorld {
             world,
             schedule,
             start_needs,
+            schedule_runs: 0,
         }
+    }
+
+    /// Wie oft der Schedule seit dem Start lief (Statistik für Benchmarks und
+    /// Reports; mit Ereignissprung deutlich weniger als Ticks).
+    pub fn schedule_runs(&self) -> u64 {
+        self.schedule_runs
     }
 
     pub fn now(&self) -> SimTime {
@@ -90,15 +127,46 @@ impl SimWorld {
             .push(now, tick, intent)
     }
 
-    /// Erzeugt einen Agenten mit den Startwerten aller Bedürfnisse.
+    /// Erzeugt einen Agenten mit den Startwerten aller Bedürfnisse und trägt
+    /// ihn in die Weckwarteschlange ein. Alles hängt nur von Seed und `id` ab,
+    /// nicht von der Spawn-Reihenfolge.
+    ///
+    /// # Panics
+    /// Wenn es bereits einen Agenten mit dieser `id` gibt.
     pub fn spawn_agent(&mut self, id: AgentId) -> Entity {
+        assert!(
+            !self.world.resource::<AgentIndex>().0.contains_key(&id),
+            "Agent {id:?} existiert bereits"
+        );
+        let now = self.now();
+        let seed = self.world.resource::<WorldSeed>().0;
+        let mut rng = agent_rng(seed, id);
+        let lod = SimLod {
+            level: Default::default(),
+            next_wake: initial_wake(now, &mut rng),
+        };
         let values = self.start_needs.iter().cloned().collect();
-        self.world.spawn((Agent { id }, Needs { values })).id()
+        let entity = self
+            .world
+            .spawn((
+                Agent { id },
+                Needs { values },
+                lod,
+                AgentRng(rng),
+                WakeStats::default(),
+            ))
+            .id();
+        self.world.resource_mut::<AgentIndex>().0.insert(id, entity);
+        self.world
+            .resource_mut::<WakeQueue>()
+            .schedule(id, lod.next_wake);
+        entity
     }
 
     /// Einen Tick simulieren: Systeme laufen für `now`, danach rückt die Uhr vor.
     pub fn step(&mut self) {
         self.schedule.run(&mut self.world);
+        self.schedule_runs += 1;
         self.world.resource_mut::<Clock>().now = self.now() + 1;
     }
 
@@ -106,9 +174,10 @@ impl SimWorld {
     ///
     /// Mit `fast_path` werden Ticks übersprungen, in denen nachweislich nichts
     /// passiert (Ereignissprung). Sprungziel ist der früheste der Ticks: nächster
-    /// periodischer Takt, nächster Intent, `target`. Das Ergebnis ist identisch
-    /// zum Lauf ohne Sprung. (Agenten in LOD 0 gibt es noch nicht; sobald es sie
-    /// gibt, wird an ihren Ticks nicht gesprungen.)
+    /// Weckzeitpunkt eines Agenten, nächster periodischer Takt, nächster Intent,
+    /// `target`. Das Ergebnis ist identisch zum Lauf ohne Sprung. (Agenten in
+    /// LOD 0 gibt es noch nicht; sobald es sie gibt, wird während ihrer
+    /// Anwesenheit nicht gesprungen.)
     pub fn run_until(&mut self, target: SimTime, fast_path: bool) {
         while self.now() < target {
             let now = self.now();
@@ -125,15 +194,13 @@ impl SimWorld {
 
     /// Frühester Tick ab `now` (einschließlich), an dem etwas passiert.
     fn next_event_tick(&self, now: SimTime) -> SimTime {
-        let periodic = if now.is_aligned(SimTime::NEEDS_PERIOD) {
-            now
-        } else {
-            now.next_aligned(SimTime::NEEDS_PERIOD)
-        };
-        match self.world.resource::<IntentQueue>().next_tick() {
-            Some(intent_tick) => periodic.min(intent_tick.max(now)),
-            None => periodic,
-        }
+        let wake = self.world.resource::<WakeQueue>().next_wake();
+        let intent = self.world.resource::<IntentQueue>().next_tick();
+        [wake, intent]
+            .into_iter()
+            .flatten()
+            .map(|t| t.max(now))
+            .fold(next_periodic_tick(now), SimTime::min)
     }
 
     /// Anzahl der Agenten.
@@ -168,15 +235,20 @@ impl SimWorld {
         h.write_u64(self.world.resource::<WorldSeed>().0);
         self.world.resource::<SimInputs>().hash_into(&mut h);
 
-        let mut query = self.world.query::<(&Agent, &Needs)>();
-        let mut rows: Vec<(&Agent, &Needs)> = query.iter(&self.world).collect();
-        rows.sort_by_key(|(a, _)| a.id);
-        for (agent, needs) in rows {
+        h.write_u64(self.world.resource::<WakeCounter>().0);
+
+        let mut query = self
+            .world
+            .query::<(&Agent, &Needs, &SimLod, &AgentRng, &WakeStats)>();
+        let mut rows: Vec<_> = query.iter(&self.world).collect();
+        rows.sort_by_key(|(a, ..)| a.id);
+        for (agent, needs, lod, rng, stats) in rows {
             h.write_u64(u64::from(agent.id.raw()));
             for (id, value) in &needs.values {
                 h.write_str(id);
                 h.write_f32(*value);
             }
+            hash_agent(&mut h, lod, rng, stats);
         }
         h.finish()
     }
@@ -305,5 +377,90 @@ mod tests {
         let before = s.state_hash();
         s.run_until(SimTime::at(0, 1, 0), true);
         assert_ne!(before, s.state_hash());
+    }
+
+    fn spawn_all(seed: u64, ids: impl IntoIterator<Item = u32>) -> SimWorld {
+        let mut sim = SimWorld::new(seed, &registry());
+        for i in ids {
+            sim.spawn_agent(AgentId(i));
+        }
+        sim
+    }
+
+    /// Abnahme #9: Lauf mit und ohne Ereignissprung über 3 Spieltage identisch.
+    #[test]
+    fn fast_path_matches_full_run_over_three_days() {
+        let target = SimTime::at(3, 0, 0);
+        let mut full = spawn_all(11, 0..30);
+        let mut fast = spawn_all(11, 0..30);
+        for day in 1..=3 {
+            let t = SimTime::at(day, 0, 0);
+            full.run_until(t, false);
+            fast.run_until(t, true);
+            assert_eq!(full.state_hash(), fast.state_hash(), "Tag {day}");
+        }
+        assert_eq!(full.now(), target);
+        assert_eq!(full.schedule_runs(), target.ticks());
+        // Der Sprung spart den Großteil der Schedule-Läufe.
+        assert!(fast.schedule_runs() * 10 < full.schedule_runs());
+    }
+
+    /// Abnahme #9: Spawn-Reihenfolge (und damit Entity-IDs) ändert nichts.
+    #[test]
+    fn spawn_order_does_not_matter() {
+        let mut forward = spawn_all(3, 0..50);
+        let mut backward = spawn_all(3, (0..50).rev());
+        let target = SimTime::at(0, 12, 0);
+        forward.run_until(target, true);
+        backward.run_until(target, true);
+        assert_eq!(forward.state_hash(), backward.state_hash());
+    }
+
+    /// Abnahme #9: Agenten mit gleichem Weckzeitpunkt laufen in `AgentId`-Reihenfolge.
+    #[test]
+    fn same_wake_tick_runs_in_id_order() {
+        let ids = [7, 2, 9, 4];
+        let mut s = spawn_all(1, ids);
+        let wake = SimTime(100);
+        for id in ids {
+            let entity = s.world.resource::<AgentIndex>().0[&AgentId(id)];
+            s.world.get_mut::<SimLod>(entity).unwrap().next_wake = wake;
+            s.world
+                .resource_mut::<WakeQueue>()
+                .schedule(AgentId(id), wake);
+        }
+        s.run_until(wake + 1, true);
+
+        let mut query = s.world.query::<(&Agent, &WakeStats)>();
+        let mut rows: Vec<_> = query
+            .iter(&s.world)
+            .map(|(a, st)| (st.last_order, a.id))
+            .collect();
+        rows.sort();
+        let order: Vec<u32> = rows.iter().map(|(_, id)| id.raw()).collect();
+        assert_eq!(order, vec![2, 4, 7, 9]);
+        let stats: Vec<_> = query.iter(&s.world).map(|(_, st)| st.wakes).collect();
+        assert!(
+            stats.iter().all(|&w| w == 1),
+            "jeder genau einmal: {stats:?}"
+        );
+    }
+
+    #[test]
+    fn agents_wake_repeatedly() {
+        let mut s = spawn_all(5, 0..10);
+        s.run_until(SimTime::at(0, 6, 0), true);
+        let mut query = s.world.query::<(&WakeStats, &SimLod)>();
+        for (stats, lod) in query.iter(&s.world) {
+            // 6 Stunden bei 10–60 Minuten Wartezeit: mindestens 5 Weckungen.
+            assert!(stats.wakes >= 5, "{stats:?}");
+            assert!(lod.next_wake >= s.now(), "{lod:?}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "existiert bereits")]
+    fn duplicate_agent_id_panics() {
+        spawn_all(1, [1, 1]);
     }
 }

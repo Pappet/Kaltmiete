@@ -46,7 +46,12 @@ impl IntentQueue {
 
     /// Entnimmt alle Intents bis einschließlich `tick` in fester Reihenfolge.
     fn drain_until(&mut self, tick: SimTime) -> Vec<Intent> {
-        let rest = self.pending.split_off(&(tick + 1, 0));
+        // Alles ab `(tick + 1, 0)` bleibt liegen; bei `u64::MAX` gibt es keinen
+        // späteren Tick, dann wird alles entnommen.
+        let rest = match tick.ticks().checked_add(1) {
+            Some(next) => self.pending.split_off(&(SimTime(next), 0)),
+            None => BTreeMap::new(),
+        };
         std::mem::replace(&mut self.pending, rest)
             .into_values()
             .collect()
@@ -100,7 +105,13 @@ impl SimInputs {
             h.write_u64(u64::from(object.raw()));
             h.write_str(interaction);
         }
-        h.write_u64(self.last_intent_tick.map_or(u64::MAX, SimTime::ticks));
+        match self.last_intent_tick {
+            Some(t) => {
+                h.write_u64(1);
+                h.write_u64(t.ticks());
+            }
+            None => h.write_u64(0),
+        }
     }
 }
 
@@ -167,6 +178,19 @@ mod tests {
             ]
         );
         assert_eq!(q.next_tick(), Some(SimTime(20)));
+    }
+
+    #[test]
+    fn drain_at_last_tick_takes_everything() {
+        let mut q = IntentQueue::default();
+        let last = SimTime(u64::MAX);
+        q.push(SimTime(0), last, Intent::SetTimeScale(TimeScale::X5))
+            .unwrap();
+        assert_eq!(
+            q.drain_until(last),
+            vec![Intent::SetTimeScale(TimeScale::X5)]
+        );
+        assert!(q.is_empty());
     }
 
     #[test]
