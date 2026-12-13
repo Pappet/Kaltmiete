@@ -964,7 +964,8 @@ fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) 
                 trigger_for(next, DecisionTrigger::IdleTimeout),
             )
         }
-        Some(c) if c.route_ticks == 0 => {
+        // Nur der aktuelle Raum startet sofort (nicht „Wegzeit 0“ in einen anderen Raum).
+        Some(c) if c.tier == CandidateTier::CurrentRoom => {
             let started = start_interaction_in_world(
                 world,
                 entity,
