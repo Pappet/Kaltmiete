@@ -5,6 +5,7 @@
 
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::determinism::StateHasher;
+use crate::needs::{NeedGains, NeedRates, advance_needs};
 use crate::scheduler::AgentRng;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
@@ -137,7 +138,6 @@ pub struct ActiveInteraction {
     pub slot: String,
     pub started_at: SimTime,
     pub ends_at: SimTime,
-    pub last_applied_at: SimTime,
 }
 
 /// Kontext eines Akteurs für die Vertragsprüfung beim Start einer Interaktion.
@@ -259,18 +259,25 @@ pub fn draw_duration_ticks(rng: &mut ChaCha8Rng, interaction: &Interaction) -> u
     min + (rng.next_u64() % span)
 }
 
-/// Wendet kontinuierliche Effekte (`ChangeNeedOverTime`) für `elapsed_ticks` an.
-pub fn apply_over_time_effects(interaction: &Interaction, needs: &mut Needs, elapsed_ticks: u64) {
-    if elapsed_ticks == 0 {
-        return;
-    }
-    let hours = elapsed_ticks as f32 / SimTime::TICKS_PER_HOUR as f32;
+/// Kontinuierliche Effekte (`ChangeNeedOverTime`) einer Interaktion als
+/// Änderungsraten pro Spielstunde.
+pub fn over_time_gains(interaction: &Interaction) -> NeedGains {
+    let mut gains = NeedGains::new();
     for effect in &interaction.effects {
         if let Effect::ChangeNeedOverTime(need_id, rate_per_hour) = effect {
-            let entry = needs.values.entry(need_id.clone()).or_insert(0.0);
-            *entry = (*entry + rate_per_hour * hours).clamp(0.0, 100.0);
+            *gains.entry(need_id.clone()).or_insert(0.0) += rate_per_hour;
         }
     }
+    gains
+}
+
+/// Laufende Bedürfnis-Gewinne eines Agenten (leer, wenn er nichts tut oder die
+/// Interaktion nicht mehr im Katalog steht).
+pub fn active_gains(catalog: &ObjectCatalog, active: Option<&ActiveInteraction>) -> NeedGains {
+    active
+        .and_then(|a| catalog.interactions.get(&a.interaction_id))
+        .map(over_time_gains)
+        .unwrap_or_default()
 }
 
 /// Wendet Abschlusseffekte einer Interaktion genau einmal an.
@@ -306,76 +313,56 @@ pub fn apply_completion_effects(
     }
 }
 
-/// Verarbeitet laufende Interaktionen in `SimSet::Execute` in fester `AgentId`-Reihenfolge:
-/// - `ChangeNeedOverTime` wird an `NEEDS_PERIOD`-ausgerichteten Ticks und beim Abschluss
-///   angewendet (bit-identisch mit und ohne Ereignissprung).
-/// - Bei `now >= ends_at` werden Abschlusseffekte genau einmal angewendet, der Slot
-///   freigegeben und `ActiveInteraction` immer bereinigt (auch wenn Katalogeintrag
-///   oder Objekt zwischenzeitlich fehlen).
+/// Verarbeitet laufende Interaktionen in `SimSet::Execute` in fester `AgentId`-Reihenfolge.
+///
+/// Während einer Interaktion passiert nichts: Die Bedürfnisse werden analytisch
+/// fortgeschrieben (`needs`). Bei `now >= ends_at` werden die Bedürfnisse mit
+/// den `ChangeNeedOverTime`-Gewinnen bis `ends_at` fortgeschrieben, danach die
+/// Abschlusseffekte genau einmal angewendet, der Slot freigegeben und
+/// `ActiveInteraction` immer bereinigt (auch wenn Katalogeintrag oder Objekt
+/// zwischenzeitlich fehlen).
 pub fn advance_interactions(world: &mut World) {
     let now = world.resource::<Clock>().now;
-    let is_aligned = now.is_aligned(SimTime::NEEDS_PERIOD);
 
-    let mut active_rows: Vec<(AgentId, Entity, ActiveInteraction)> = {
+    let mut finished_rows: Vec<(AgentId, Entity, ActiveInteraction)> = {
         let mut q = world.query::<(Entity, &Agent, &ActiveInteraction)>();
         q.iter(world)
+            .filter(|(_, _, act)| now >= act.ends_at)
             .map(|(e, a, act)| (a.id, e, act.clone()))
             .collect()
     };
-    active_rows.sort_by_key(|(id, _, _)| *id);
+    finished_rows.sort_by_key(|(id, _, _)| *id);
 
-    for (agent_id, agent_entity, mut active) in active_rows {
-        let finished = now >= active.ends_at;
-        if !finished && !is_aligned {
-            continue;
-        }
+    for (agent_id, agent_entity, active) in finished_rows {
         let interaction = world
             .resource::<ObjectCatalog>()
             .interactions
             .get(&active.interaction_id)
             .cloned();
+        let gains = interaction
+            .as_ref()
+            .map(over_time_gains)
+            .unwrap_or_default();
+        let rates = world.resource::<NeedRates>().clone();
 
-        let target_tick = now.min(active.ends_at);
-        let elapsed = target_tick
-            .ticks()
-            .saturating_sub(active.last_applied_at.ticks());
-
-        if let Some(ref interaction) = interaction
-            && elapsed > 0
-            && let Some(mut needs) = world.get_mut::<Needs>(agent_entity)
-        {
-            apply_over_time_effects(interaction, &mut needs, elapsed);
+        let mut needs = world.get::<Needs>(agent_entity).cloned();
+        if let Some(needs) = needs.as_mut() {
+            advance_needs(needs, active.ends_at, &rates, &gains);
         }
-        active.last_applied_at = target_tick;
 
-        if finished {
-            if let Some(ref interaction) = interaction {
-                let mut needs_snapshot = world
-                    .get::<Needs>(agent_entity)
-                    .cloned()
-                    .unwrap_or_default();
-                if let Some(mut obj_state) = world.get_mut::<ObjectState>(active.object_entity) {
-                    apply_completion_effects(
-                        interaction,
-                        &mut needs_snapshot,
-                        Some(&mut obj_state),
-                    );
-                    obj_state.occupied_slots.remove(&active.slot);
-                } else {
-                    apply_completion_effects(interaction, &mut needs_snapshot, None);
-                }
-                if let Some(mut needs) = world.get_mut::<Needs>(agent_entity) {
-                    *needs = needs_snapshot;
-                }
-            } else if let Some(mut obj_state) = world.get_mut::<ObjectState>(active.object_entity) {
-                // Katalogeintrag fehlt: Slot dennoch freigeben, damit kein Dauerblock entsteht.
-                obj_state.occupied_slots.remove(&active.slot);
-            }
-            world.entity_mut(agent_entity).remove::<ActiveInteraction>();
-            world.resource_mut::<InteractionSchedule>().remove(agent_id);
-        } else if let Some(mut act) = world.get_mut::<ActiveInteraction>(agent_entity) {
-            act.last_applied_at = active.last_applied_at;
+        let mut obj_state = world.get_mut::<ObjectState>(active.object_entity);
+        if let (Some(interaction), Some(needs)) = (interaction.as_ref(), needs.as_mut()) {
+            apply_completion_effects(interaction, needs, obj_state.as_deref_mut());
         }
+        if let Some(state) = obj_state.as_deref_mut() {
+            state.occupied_slots.remove(&active.slot);
+        }
+
+        if let Some(needs) = needs {
+            *world.get_mut::<Needs>(agent_entity).expect("eben gelesen") = needs;
+        }
+        world.entity_mut(agent_entity).remove::<ActiveInteraction>();
+        world.resource_mut::<InteractionSchedule>().remove(agent_id);
     }
 }
 
@@ -484,6 +471,12 @@ pub(crate) fn start_interaction_in_world(
         state.occupied_slots.insert(slot_id.clone(), agent_id);
     }
 
+    // Ab jetzt gelten andere Raten: Bedürfnisse bis zum Start fortschreiben.
+    let rates = world.resource::<NeedRates>().clone();
+    if let Some(mut needs) = world.get_mut::<Needs>(agent_entity) {
+        advance_needs(&mut needs, now, &rates, &NeedGains::new());
+    }
+
     world.entity_mut(agent_entity).insert(ActiveInteraction {
         object_id,
         object_entity,
@@ -491,7 +484,6 @@ pub(crate) fn start_interaction_in_world(
         slot: slot_id,
         started_at: now,
         ends_at,
-        last_applied_at: now,
     });
     world
         .resource_mut::<InteractionSchedule>()
@@ -580,7 +572,8 @@ mod tests {
         // Nach 3,5 Stunden: Energie ist gestiegen (+12/h minus 4/h regulärer Abbau = +8/h -> ~+28),
         // aber der Abschlusseffekt (+10 Komfort) wurde noch NICHT angewendet.
         sim.run_until(SimTime(sleep_ticks / 2), true);
-        let mid_needs = sim.world().get::<Needs>(agent).unwrap().clone();
+        // Gespeichert ist der Stand vom Start; der aktuelle Wert wird fortgeschrieben.
+        let mid_needs = sim.needs_now(agent).unwrap();
         assert!(
             mid_needs.values["energy"] > 45.0 && mid_needs.values["energy"] < 51.0,
             "Energie zur Halbzeit unerwartet: {}",
@@ -601,7 +594,7 @@ mod tests {
         // Bis über das Ende hinaus laufen lassen (weitere 30 Minuten danach):
         // Abschlusseffekt (+10 Komfort) muss genau einmal greifen (40 -> 50) und der Slot frei sein.
         sim.run_until(ends_at + 30 * SimTime::TICKS_PER_MINUTE, true);
-        let end_needs = sim.world().get::<Needs>(agent).unwrap().clone();
+        let end_needs = sim.needs_now(agent).unwrap();
         assert!(
             (end_needs.values["comfort"] - 50.0).abs() < 0.01,
             "Abschlusseffekt (+10 Komfort) muss genau einmal greifen, ist {}",

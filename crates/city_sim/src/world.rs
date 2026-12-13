@@ -5,10 +5,11 @@ use crate::day_plan::{
 };
 use crate::determinism::{StateHasher, agent_rng};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
-use crate::needs::{NeedRates, decay_needs};
+use crate::needs::{NeedRates, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionError, InteractionSchedule, ObjectCatalog, ObjectIndex,
-    ObjectState, SmartObject, advance_interactions, dispatch_player_interaction_intents,
+    ObjectState, SmartObject, active_gains, advance_interactions,
+    dispatch_player_interaction_intents,
 };
 #[cfg(test)]
 use crate::objects::{InteractionContext, start_interaction_in_world};
@@ -103,11 +104,7 @@ impl SimWorld {
                 .chain()
                 .in_set(SimSet::Execute),
         );
-        schedule.add_systems(
-            (generate_day_plans_system, decay_needs)
-                .chain()
-                .in_set(SimSet::Periodic),
-        );
+        schedule.add_systems(generate_day_plans_system.in_set(SimSet::Periodic));
 
         let start_needs = registry
             .needs
@@ -179,7 +176,10 @@ impl SimWorld {
             .world
             .spawn((
                 Agent { id },
-                Needs { values },
+                Needs {
+                    values,
+                    updated_at: now,
+                },
                 lod,
                 AgentRng(rng),
                 WakeStats::default(),
@@ -351,14 +351,35 @@ impl SimWorld {
         self.world.query::<&Agent>().iter(&self.world).count()
     }
 
-    /// Mittelwert jedes Bedürfnisses über alle Agenten (für Monitor und Reports).
+    /// Bedürfnisse eines Agenten zum aktuellen Zeitpunkt (analytisch
+    /// fortgeschrieben, inklusive laufender Interaktion).
+    pub fn needs_now(&self, agent: Entity) -> Option<Needs> {
+        let needs = self.world.get::<Needs>(agent)?;
+        let gains = active_gains(
+            self.world.resource::<ObjectCatalog>(),
+            self.world.get::<ActiveInteraction>(agent),
+        );
+        Some(needs_at(
+            needs,
+            self.now(),
+            self.world.resource::<NeedRates>(),
+            &gains,
+        ))
+    }
+
+    /// Mittelwert jedes Bedürfnisses über alle Agenten zum aktuellen Zeitpunkt
+    /// (für Monitor und Reports).
     pub fn need_averages(&mut self) -> BTreeMap<String, f32> {
-        let mut sums: BTreeMap<String, (f32, u32)> = BTreeMap::new();
-        let mut query = self.world.query::<(&Agent, &Needs)>();
-        let mut rows: Vec<(&Agent, &Needs)> = query.iter(&self.world).collect();
+        let mut query = self.world.query::<(Entity, &Agent)>();
+        let mut agents: Vec<(AgentId, Entity)> =
+            query.iter(&self.world).map(|(e, a)| (a.id, e)).collect();
         // Fließkomma-Akkumulation in fester Reihenfolge.
-        rows.sort_by_key(|(a, _)| a.id);
-        for (_, needs) in rows {
+        agents.sort_by_key(|(id, _)| *id);
+        let mut sums: BTreeMap<String, (f32, u32)> = BTreeMap::new();
+        for (_, entity) in agents {
+            let Some(needs) = self.needs_now(entity) else {
+                continue;
+            };
             for (id, value) in &needs.values {
                 let entry = sums.entry(id.clone()).or_default();
                 entry.0 += value;
@@ -398,6 +419,7 @@ impl SimWorld {
                 h.write_str(id);
                 h.write_f32(*value);
             }
+            h.write_u64(needs.updated_at.ticks());
             hash_agent(&mut h, lod, rng, stats);
             match role {
                 Some(r) => {
@@ -427,7 +449,6 @@ impl SimWorld {
                     h.write_str(&act.interaction_id);
                     h.write_str(&act.slot);
                     h.write_u64(act.ends_at.ticks());
-                    h.write_u64(act.last_applied_at.ticks());
                 }
                 None => h.write_u64(0),
             }
@@ -568,9 +589,14 @@ mod tests {
     #[test]
     fn needs_decay_over_time() {
         let mut s = sim(1);
-        let before = s.state_hash();
+        let agent = s.world.resource::<AgentIndex>().0[&AgentId(0)];
+        let before = s.needs_now(agent).unwrap();
         s.run_until(SimTime::at(0, 1, 0), true);
-        assert_ne!(before, s.state_hash());
+        let after = s.needs_now(agent).unwrap();
+        // Durst baut 10 Punkte pro Stunde ab (content/needs.ron).
+        assert!((before.values["thirst"] - after.values["thirst"] - 10.0).abs() < 1e-3);
+        // Ohne Interaktion bleibt der gespeicherte Stand unverändert.
+        assert_eq!(s.world.get::<Needs>(agent).unwrap(), &before);
     }
 
     fn spawn_all(seed: u64, ids: impl IntoIterator<Item = u32>) -> SimWorld {

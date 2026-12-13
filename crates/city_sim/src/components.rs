@@ -1,7 +1,7 @@
 //! Zentrale ECS-Komponenten (Auszug; siehe Projektplan, „Zentrale ECS-Komponenten“).
 
 use bevy_ecs::prelude::*;
-use city_core::AgentId;
+use city_core::{AgentId, SimTime};
 use std::collections::BTreeMap;
 
 /// Person mit stabiler ID.
@@ -10,10 +10,13 @@ pub struct Agent {
     pub id: AgentId,
 }
 
-/// Bedürfniswerte 0–100, nach Bedürfnis-ID sortiert.
-#[derive(Component, Clone, Debug, Default)]
+/// Bedürfniswerte 0–100, nach Bedürfnis-ID sortiert, gültig zum Zeitpunkt
+/// `updated_at`. Spätere Werte liefert `needs::needs_at` (analytische
+/// Fortschreibung, siehe `needs`).
+#[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct Needs {
     pub values: BTreeMap<String, f32>,
+    pub updated_at: SimTime,
 }
 
 /// Markiert den Spieler-Agenten. Bewegung und aktive Interaktionen kommen als Intents.

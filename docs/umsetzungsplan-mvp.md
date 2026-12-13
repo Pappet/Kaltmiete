@@ -198,11 +198,11 @@ jede Entscheidung. Entspricht Phase 1 des Projektplans.
 
 | Nr. | Aufgabe | Art |
 | --- | --- | --- |
-| 1.1 | Orts-Hierarchie (Viertel, Gebäude, Einheit, Raum, Außenwelt) als RON-Schema in `city_content`; Laden in `PlaceGraph` | [H] |
+| 1.1 | ~~Orts-Hierarchie (Viertel, Gebäude, Einheit, Raum, Außenwelt) als RON-Schema in `city_content`; Laden in `PlaceGraph`~~ – erledigt (#4) | [H] |
 | 1.2 | Mini-Viertel `content/districts/mini.ron`: Haus A (6 Wohnungen, darunter die Bruchbude des Spielers), Haus B (6 Wohnungen, Maklerbüro im Erdgeschoss), Haus C (3 Wohnungen, eine leer; wird in M5 verkauft), Bäckerei, Kiosk (auch Werkzeug und Ersatzteile), Gemeindezentrum mit Tafel und Notunterkunft, Straße, Tram, Außenwelt. 13 NPC-Haushalte mit zusammen 30 Personen | [H] |
-| 1.3 | Objekttypen und Ein-Schritt-Interaktionen in RON (Bett, Toilette, Dusche, Herd, Kühlschrank, Wasserhahn, Sofa, Theke) nach dem Vertragsschema des Plans | [H] |
-| 1.4 | Dringlichkeitskurven der Bedürfnisse als Stützpunkte in RON; Schlaf regeneriert Energie | [H] |
-| 1.5 | Rollen und Tagespläne: Bäcker, Verkäufer, Pendler, Rentner, arbeitslos; Wochentage | [H] |
+| 1.3 | ~~Objekttypen und Ein-Schritt-Interaktionen in RON (Bett, Toilette, Dusche, Herd, Kühlschrank, Wasserhahn, Sofa, Theke) nach dem Vertragsschema des Plans~~ – erledigt (#6) | [H] |
+| 1.4 | ~~Dringlichkeitskurven der Bedürfnisse als Stützpunkte in RON; Schlaf regeneriert Energie~~ – erledigt (#7) | [H] |
+| 1.5 | ~~Rollen und Tagespläne: Bäcker, Verkäufer, Pendler, Rentner, arbeitslos; Wochentage~~ – erledigt (#8) | [H] |
 | 1.6 | ~~Ereignisgetriebener Scheduler (LOD-2-Heap mit `next_wake`) und Ereignissprung auf dieser Basis~~ – erledigt (#9) | [H] |
 | 1.7 | Utility-AI: Kandidaten aus Smart-Object-Werbung, Teilscores, Persönlichkeit; `DecisionLog` außerhalb des Hash | [H] |
 | 1.8 | Ausführung abstrakter Bewegung über den Ortsgraph (Reisedauer aus Kantenkosten) | [H] |
