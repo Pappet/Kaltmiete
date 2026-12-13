@@ -4,6 +4,8 @@
 pub mod components;
 pub mod determinism;
 pub mod needs;
+pub mod objects;
 pub mod world;
 
+pub use objects::{ActiveInteraction, InteractionError, ObjectCatalog, ObjectState, SmartObject};
 pub use world::{Clock, SimWorld, WorldSeed};

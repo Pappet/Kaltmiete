@@ -2604,6 +2604,7 @@ dependencies = [
 name = "city_content"
 version = "0.0.1"
 dependencies = [
+ "city_core",
  "ron",
  "serde",
  "thiserror 2.0.21",
@@ -2703,6 +2704,7 @@ dependencies = [
  "proptest",
  "rand_chacha",
  "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
