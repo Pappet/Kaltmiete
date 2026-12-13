@@ -46,6 +46,8 @@ impl TimeScale {
 pub enum Intent {
     /// Pose des Spielers aus dem First-Person-Controller (pro Tick).
     /// Spielerbewegung ist Eingabe; die Simulation rechnet sie nicht nach.
+    /// `position` in Metern (Augenhöhe), `yaw` und `pitch` in Grad
+    /// (`yaw` 0° = Blick entlang −Z, positiv nach links; `pitch` positiv nach oben).
     PlayerPose {
         position: Vec3,
         yaw: f32,
