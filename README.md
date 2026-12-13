@@ -12,7 +12,8 @@ Der vollständige Plan liegt in [`docs/projektplan.md`](docs/projektplan.md).
 
 ## Stand
 
-**Phase 0 – Fundament und Spikes.** Der Workspace mit allen Crates steht als
+**Phase 0 – Fundament und Spikes.** Der Weg zum MVP steht in
+[`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md). Der Workspace mit allen Crates steht als
 Gerüst, CI ist eingerichtet. Offen sind die Spikes (siehe [`spikes/`](spikes/README.md)).
 
 ## Aufbau
