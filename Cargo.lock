@@ -2605,6 +2605,7 @@ name = "city_content"
 version = "0.0.1"
 dependencies = [
  "city_core",
+ "city_nav",
  "ron",
  "serde",
  "thiserror 2.0.21",
