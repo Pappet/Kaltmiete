@@ -15,6 +15,7 @@ use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use thiserror::Error;
 
 /// Stunde des Tages, ab der die Tagespläne erzeugt werden (04:00).
 pub const DAY_PLAN_HOUR: u64 = 4;
@@ -33,6 +34,13 @@ pub const DINNER_JITTER_MINUTES: u16 = 15;
 /// Maximale zufällige Abweichung des Nachtbeginns (±Minuten).
 pub const NIGHT_JITTER_MINUTES: u16 = 20;
 
+/// Fehler beim Zuweisen einer Rolle.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum RoleError {
+    #[error("unbekannte Rollen-ID `{0}`")]
+    UnknownRole(String),
+}
+
 /// Katalog aller geladenen Rollen aus der `Registry`.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct RoleCatalog {
@@ -45,6 +53,13 @@ impl RoleCatalog {
             roles: registry.roles.clone(),
         }
     }
+}
+
+/// Zählt Agenten mit Rolle, damit `SimWorld::next_event_tick` das 04:00-Fenster
+/// nur berücksichtigt, wenn tatsächlich Rollen-Agenten vorhanden sind.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub struct DayPlanTracker {
+    pub role_agents: usize,
 }
 
 /// Zugewiesene Rolle und optionaler Arbeitsort eines Agenten.
@@ -142,8 +157,16 @@ pub struct DayPlan {
 }
 
 impl DayPlan {
-    /// Liefert den aktiven Planblock zur Uhrzeit `time`.
+    /// Liefert den aktiven Planblock zur Uhrzeit `time`, sofern der Plan für
+    /// genau diesen Spieltag gilt (`self.day == Some(time.day())`).
+    ///
+    /// Zwischen 00:00 und dem 04:00-Erzeugungs-Slot gilt noch der Vortagsplan;
+    /// in diesem Fenster liefert `block_at` ausdrücklich `None` (statt stillschweigend
+    /// veraltete Vortagsblöcke auszugeben).
     pub fn block_at(&self, time: SimTime) -> Option<&PlanBlock> {
+        if self.day != Some(time.day()) {
+            return None;
+        }
         let minute = (time.hour() * 60 + time.minute()) as u16;
         self.blocks
             .iter()
@@ -222,6 +245,10 @@ pub const fn next_day_plan_window_tick(now: SimTime) -> SimTime {
 
 /// Erzeugt den Tagesplan eines Agenten für `day` rein deterministisch aus
 /// `world_seed`, `agent_id`, `day` und `role`.
+///
+/// Garantiert für alle von [`RoleDef::validate`] akzeptierten Schichten eine
+/// lückenlose, streng aufsteigende Zerlegung von `0..1440` Spielminuten mit
+/// unveränderter Schichtdauer.
 pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &RoleDef) -> DayPlan {
     let weekday = Weekday::from_day_index(day);
     let mut rng = agent_rng(world_seed ^ splitmix64(day.wrapping_add(1)), agent_id);
@@ -239,26 +266,8 @@ pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &Ro
         let night_jitter = draw_signed_jitter(&mut rng, NIGHT_JITTER_MINUTES);
 
         let work_start = (i32::from(shift.start_minute) + shift_jitter).clamp(270, 1380) as u16;
-        let work_end = (i32::from(shift.end_minute) + shift_jitter)
-            .clamp(i32::from(work_start) + 30, 1410) as u16;
-
-        let morning_duration: u16 = if shift.start_minute <= 360 { 45 } else { 60 };
-        let wake_min = work_start.saturating_sub(morning_duration).max(240);
-
-        let dinner_start = (1110 + dinner_jitter)
-            .max(i32::from(work_end) + 30)
-            .min(1260) as u16;
-        let dinner_end = (dinner_start + 60).min(1320);
-
-        // Frühschichtler gehen etwas früher ins Bett.
-        let night_base: i32 = if shift.start_minute <= 360 {
-            1290
-        } else {
-            1350
-        };
-        let night_start = (night_base + night_jitter)
-            .max(i32::from(dinner_end) + 30)
-            .min(1410) as u16;
+        let shift_len = shift.end_minute.saturating_sub(shift.start_minute).max(30);
+        let work_end = work_start.saturating_add(shift_len).min(1410);
 
         let mut work_tags = vec!["work".to_owned()];
         for tag in &role.duty_tags {
@@ -267,57 +276,130 @@ pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &Ro
             }
         }
 
-        vec![
-            PlanBlock {
+        let mut out = Vec::with_capacity(8);
+
+        // Blöcke vor der Schicht (Früh-/Tagschicht vs. Spätschicht ab > 10:00).
+        if work_start <= 600 {
+            let morning_duration: u16 = if shift.start_minute <= 360 { 45 } else { 60 };
+            let wake_min = work_start.saturating_sub(morning_duration).max(240);
+            out.push(PlanBlock {
                 kind: BlockKind::Sleep,
                 hardness: BlockHardness::Hard,
                 start_minute: 0,
                 end_minute: wake_min,
                 allowed_tags: sleep_tags,
-            },
-            PlanBlock {
+            });
+            out.push(PlanBlock {
                 kind: BlockKind::MorningRoutine,
                 hardness: BlockHardness::Soft,
                 start_minute: wake_min,
                 end_minute: work_start,
                 allowed_tags: morning_tags,
-            },
-            PlanBlock {
-                kind: BlockKind::Work,
+            });
+        } else {
+            let wake_jitter = draw_signed_jitter(&mut rng, OFF_DAY_WAKE_JITTER_MINUTES);
+            let wake_min = (450 + wake_jitter) as u16;
+            let morning_end = wake_min + 60;
+            out.push(PlanBlock {
+                kind: BlockKind::Sleep,
                 hardness: BlockHardness::Hard,
-                start_minute: work_start,
-                end_minute: work_end,
-                allowed_tags: work_tags,
-            },
-            PlanBlock {
+                start_minute: 0,
+                end_minute: wake_min,
+                allowed_tags: sleep_tags,
+            });
+            out.push(PlanBlock {
+                kind: BlockKind::MorningRoutine,
+                hardness: BlockHardness::Soft,
+                start_minute: wake_min,
+                end_minute: morning_end,
+                allowed_tags: morning_tags,
+            });
+            out.push(PlanBlock {
+                kind: BlockKind::Leisure,
+                hardness: BlockHardness::Open,
+                start_minute: morning_end,
+                end_minute: work_start,
+                allowed_tags: leisure_tags.clone(),
+            });
+        }
+
+        out.push(PlanBlock {
+            kind: BlockKind::Work,
+            hardness: BlockHardness::Hard,
+            start_minute: work_start,
+            end_minute: work_end,
+            allowed_tags: work_tags,
+        });
+
+        // Blöcke nach der Schicht: regulärer Feierabend, Spätschicht oder sehr späte Schicht.
+        let dinner_start = ((1110 + dinner_jitter) as u16).max(work_end.saturating_add(30));
+        if dinner_start + 90 <= 1410 {
+            let dinner_end = dinner_start + 60;
+            // Frühschichtler gehen etwas früher ins Bett.
+            let night_base: i32 = if shift.start_minute <= 360 {
+                1290
+            } else {
+                1350
+            };
+            let night_start = (night_base + night_jitter)
+                .max(i32::from(dinner_end) + 30)
+                .min(1410) as u16;
+
+            out.push(PlanBlock {
                 kind: BlockKind::Leisure,
                 hardness: BlockHardness::Open,
                 start_minute: work_end,
                 end_minute: dinner_start,
                 allowed_tags: leisure_tags,
-            },
-            PlanBlock {
+            });
+            out.push(PlanBlock {
                 kind: BlockKind::Dinner,
                 hardness: BlockHardness::Soft,
                 start_minute: dinner_start,
                 end_minute: dinner_end,
                 allowed_tags: dinner_tags,
-            },
-            PlanBlock {
+            });
+            out.push(PlanBlock {
                 kind: BlockKind::Leisure,
                 hardness: BlockHardness::Open,
                 start_minute: dinner_end,
                 end_minute: night_start,
                 allowed_tags: evening_tags,
-            },
-            PlanBlock {
+            });
+            out.push(PlanBlock {
                 kind: BlockKind::Night,
                 hardness: BlockHardness::Hard,
                 start_minute: night_start,
                 end_minute: 1440,
                 allowed_tags: night_tags,
-            },
-        ]
+            });
+        } else if work_end + 45 <= 1410 {
+            let dinner_end = work_end + 45;
+            out.push(PlanBlock {
+                kind: BlockKind::Dinner,
+                hardness: BlockHardness::Soft,
+                start_minute: work_end,
+                end_minute: dinner_end,
+                allowed_tags: dinner_tags,
+            });
+            out.push(PlanBlock {
+                kind: BlockKind::Night,
+                hardness: BlockHardness::Hard,
+                start_minute: dinner_end,
+                end_minute: 1440,
+                allowed_tags: night_tags,
+            });
+        } else {
+            out.push(PlanBlock {
+                kind: BlockKind::Night,
+                hardness: BlockHardness::Hard,
+                start_minute: work_end,
+                end_minute: 1440,
+                allowed_tags: night_tags,
+            });
+        }
+
+        out
     } else {
         let wake_jitter = draw_signed_jitter(&mut rng, OFF_DAY_WAKE_JITTER_MINUTES);
         let dinner_jitter = draw_signed_jitter(&mut rng, DINNER_JITTER_MINUTES);
@@ -382,8 +464,9 @@ pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &Ro
     }
 }
 
-/// Periodisches System (absolut ausgerichtet ab 04:00): erzeugt für alle Agenten,
-/// deren deterministischer Tick-Versatz erreicht ist, den Tagesplan des laufenden Tages.
+/// Periodisches System (`SimSet::Periodic`, absolut ausgerichtet ab 04:00):
+/// erzeugt für alle Agenten, deren deterministischer Tick-Versatz erreicht ist,
+/// den Tagesplan des laufenden Tages.
 pub fn generate_day_plans_system(
     clock: Res<Clock>,
     seed: Res<WorldSeed>,
@@ -427,10 +510,30 @@ fn vec_strings(items: &[&str]) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::world::SimWorld;
+    use city_content::{
+        MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_EFFECTIVE_SHIFT_START_MINUTE,
+        MIN_SHIFT_DURATION_MINUTES, ShiftDef,
+    };
+    use proptest::prelude::*;
     use std::path::Path;
 
     fn repo_registry() -> Registry {
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap()
+    }
+
+    fn assert_plan_is_contiguous_and_monotonic(plan: &DayPlan) {
+        assert!(!plan.blocks.is_empty());
+        assert_eq!(plan.blocks.first().unwrap().start_minute, 0);
+        assert_eq!(plan.blocks.last().unwrap().end_minute, 1440);
+        for pair in plan.blocks.windows(2) {
+            assert_eq!(pair[0].end_minute, pair[1].start_minute);
+        }
+        for block in &plan.blocks {
+            assert!(
+                block.start_minute < block.end_minute,
+                "ungültiger Block: {block:?}"
+            );
+        }
     }
 
     /// Snapshot-Test (Abnahme #8): Tagespläne von drei Agenten (Bäcker, Pendler, Rentner)
@@ -451,13 +554,7 @@ mod tests {
             lines.push(format!("=== {id} ({role_id}) ==="));
             for day in 0..7 {
                 let plan = generate_day_plan(seed, id, day, role);
-                // Invariante: jeder Plan deckt 0..1440 lückenlos und monoton ab.
-                assert_eq!(plan.blocks.first().unwrap().start_minute, 0);
-                assert_eq!(plan.blocks.last().unwrap().end_minute, 1440);
-                for pair in plan.blocks.windows(2) {
-                    assert_eq!(pair[0].end_minute, pair[1].start_minute);
-                    assert!(pair[0].start_minute < pair[0].end_minute);
-                }
+                assert_plan_is_contiguous_and_monotonic(&plan);
                 lines.push(plan.format_summary());
             }
         }
@@ -518,6 +615,10 @@ Tag 7 (Sunday): 00:00-07:16 Schlaf(hart) | 07:16-08:16 Morgen(weich) | 08:16-18:
                 "Abweichung {diff} min überschreitet ±{} min",
                 shift.jitter_minutes
             );
+            assert_eq!(
+                work.end_minute - work.start_minute,
+                shift.end_minute - shift.start_minute
+            );
             seen_work_starts.insert(work.start_minute);
         }
         assert!(
@@ -530,10 +631,14 @@ Tag 7 (Sunday): 00:00-07:16 Schlaf(hart) | 07:16-08:16 Morgen(weich) | 08:16-18:
     fn generation_at_04_00_is_staggered_aligned_and_fast_path_equivalent() {
         let reg = repo_registry();
 
-        // Staggered generation check: Agent 0 erzeugt bei 04:00+0, Agent 5 bei 04:00+5.
+        // Gestaffelte Erzeugung prüfen: Agent 0 erzeugt bei 04:00+0, Agent 5 bei 04:00+5.
         let mut sim = SimWorld::new(77, &reg);
-        let a0 = sim.spawn_agent_with_role(AgentId(0), "baker", None);
-        let a5 = sim.spawn_agent_with_role(AgentId(5), "commuter", None);
+        let a0 = sim
+            .spawn_agent_with_role(AgentId(0), "baker", None)
+            .unwrap();
+        let a5 = sim
+            .spawn_agent_with_role(AgentId(5), "commuter", None)
+            .unwrap();
 
         // Direkt vor 04:00 noch kein Tagesplan erzeugt.
         sim.run_until(SimTime::at(0, 4, 0), true);
@@ -549,6 +654,12 @@ Tag 7 (Sunday): 00:00-07:16 Schlaf(hart) | 07:16-08:16 Morgen(weich) | 08:16-18:
         sim.run_until(SimTime::at(0, 4, 1), true);
         assert_eq!(sim.world().get::<DayPlan>(a5).unwrap().day, Some(0));
 
+        // block_at prüft den Spieltag: für Tag 1 um 02:00 (vor 04:00-Erzeugung) liefert
+        // der Vortagsplan (Tag 0) ausdrücklich `None`.
+        let plan_day0 = sim.world().get::<DayPlan>(a0).unwrap().clone();
+        assert!(plan_day0.block_at(SimTime::at(0, 8, 0)).is_some());
+        assert!(plan_day0.block_at(SimTime::at(1, 2, 0)).is_none());
+
         sim.run_until(SimTime::at(1, 4, 1), true);
         assert_eq!(sim.world().get::<DayPlan>(a0).unwrap().day, Some(1));
         assert_eq!(sim.world().get::<DayPlan>(a5).unwrap().day, Some(1));
@@ -556,14 +667,92 @@ Tag 7 (Sunday): 00:00-07:16 Schlaf(hart) | 07:16-08:16 Morgen(weich) | 08:16-18:
         // Voller Lauf vs. Ereignissprung über 2 Spieltage inkl. zweimal 04:00-Erzeugung:
         let run = |fast: bool| {
             let mut s = SimWorld::new(123, &reg);
-            s.spawn_agent_with_role(AgentId(1), "baker", None);
-            s.spawn_agent_with_role(AgentId(2), "shopkeeper", None);
-            s.spawn_agent_with_role(AgentId(3), "commuter", None);
-            s.spawn_agent_with_role(AgentId(4), "retiree", None);
-            s.spawn_agent_with_role(AgentId(5), "unemployed", None);
+            s.spawn_agent_with_role(AgentId(1), "baker", None).unwrap();
+            s.spawn_agent_with_role(AgentId(2), "shopkeeper", None)
+                .unwrap();
+            s.spawn_agent_with_role(AgentId(3), "commuter", None)
+                .unwrap();
+            s.spawn_agent_with_role(AgentId(4), "retiree", None)
+                .unwrap();
+            s.spawn_agent_with_role(AgentId(5), "unemployed", None)
+                .unwrap();
             s.run_until(SimTime::at(2, 6, 0), fast);
             s.state_hash()
         };
         assert_eq!(run(false), run(true));
+    }
+
+    #[test]
+    fn agent_spawned_after_04_00_receives_todays_plan_immediately() {
+        let reg = repo_registry();
+        let mut sim = SimWorld::new(55, &reg);
+        sim.run_until(SimTime::at(0, 8, 0), true);
+
+        let late_baker = sim
+            .spawn_agent_with_role(AgentId(1), "baker", None)
+            .unwrap();
+        let plan = sim.world().get::<DayPlan>(late_baker).unwrap();
+        assert_eq!(plan.day, Some(0));
+        let block = plan
+            .block_at(SimTime::at(0, 8, 0))
+            .expect("Bäcker um 08:00 muss sofort einen gültigen Block haben");
+        assert_eq!(block.kind, BlockKind::Work);
+    }
+
+    #[test]
+    fn unknown_role_is_rejected_without_spawning_agent() {
+        let reg = repo_registry();
+        let mut sim = SimWorld::new(1, &reg);
+        let err = sim
+            .spawn_agent_with_role(AgentId(1), "bakery", None)
+            .unwrap_err();
+        assert_eq!(err, RoleError::UnknownRole("bakery".into()));
+        assert_eq!(sim.agent_count(), 0);
+    }
+
+    proptest! {
+        /// Property-Test (Review #22): Jede von `RoleDef::validate` akzeptierte Schicht
+        /// (inkl. Spätschichten bis 23:30) ergibt einen lückenlosen, streng aufsteigenden
+        /// Tagesplan mit exakter Schichtdauer.
+        #[test]
+        fn every_valid_shift_produces_contiguous_monotonic_plan(
+            jitter in 0u16..=MAX_SHIFT_JITTER_MINUTES,
+            start in MIN_EFFECTIVE_SHIFT_START_MINUTE..=MAX_EFFECTIVE_SHIFT_END_MINUTE,
+            duration in MIN_SHIFT_DURATION_MINUTES..=720u16,
+            seed in any::<u64>(),
+            agent in 0u32..1000,
+            day in 0u64..14,
+        ) {
+            let end = start.saturating_add(duration);
+            let role = RoleDef {
+                id: "custom".into(),
+                name: "Test".into(),
+                workplace_kind: Some("shop".into()),
+                shifts: vec![ShiftDef {
+                    days: Weekday::ALL.to_vec(),
+                    start_minute: start,
+                    end_minute: end,
+                    jitter_minutes: jitter,
+                }],
+                duty_tags: vec!["work.test".into()],
+                staff_access: vec![],
+                weekly_wage: 0,
+            };
+            prop_assume!(role.validate().is_ok());
+
+            let plan = generate_day_plan(seed, AgentId(agent), day, &role);
+            prop_assert!(!plan.blocks.is_empty());
+            prop_assert_eq!(plan.blocks.first().unwrap().start_minute, 0);
+            prop_assert_eq!(plan.blocks.last().unwrap().end_minute, 1440);
+            for pair in plan.blocks.windows(2) {
+                prop_assert_eq!(pair[0].end_minute, pair[1].start_minute);
+            }
+            for block in &plan.blocks {
+                prop_assert!(block.start_minute < block.end_minute);
+            }
+            let work = plan.blocks.iter().find(|b| b.kind == BlockKind::Work).unwrap();
+            prop_assert_eq!(work.end_minute - work.start_minute, end - start);
+            prop_assert!(work.start_minute.abs_diff(start) <= jitter);
+        }
     }
 }

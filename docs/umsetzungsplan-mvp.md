@@ -184,7 +184,7 @@ Ziel: Phase-0-Gate in der MVP-Fassung.
 | 0.3 | ~~Entscheidung 0003 (dieser Schnitt) annehmen~~ – erledigt | – |
 | 0.4 | ~~Entscheidung 0004: Navigation im MVP über `city_nav_grid`~~ – erledigt | – |
 | 0.5 | ~~Entscheidung 0005: Grafikstil im MVP = Graubox~~ – erledigt | – |
-| 0.6 | Intent-Typen in `city_core` anlegen (`PlayerPose`, `SetFocus`, `ChooseInteraction`, `SetTimeScale`) und Intent-Puffer mit Tick-Stempel in `city_sim` | [H] |
+| 0.6 | ~~Intent-Typen in `city_core` und Intent-Puffer mit Tick-Stempel in `city_sim`~~ – erledigt (#3) | [H] |
 
 **Gate:** CI grün, beide Programme laufen auf dem Windows-PC, Entscheidungen
 0003 bis 0005 angenommen.
@@ -203,7 +203,7 @@ jede Entscheidung. Entspricht Phase 1 des Projektplans.
 | 1.3 | Objekttypen und Ein-Schritt-Interaktionen in RON (Bett, Toilette, Dusche, Herd, Kühlschrank, Wasserhahn, Sofa, Theke) nach dem Vertragsschema des Plans | [H] |
 | 1.4 | Dringlichkeitskurven der Bedürfnisse als Stützpunkte in RON; Schlaf regeneriert Energie | [H] |
 | 1.5 | Rollen und Tagespläne: Bäcker, Verkäufer, Pendler, Rentner, arbeitslos; Wochentage | [H] |
-| 1.6 | Ereignisgetriebener Scheduler (LOD-2-Heap mit `next_wake`) und Ereignissprung auf dieser Basis | [H] |
+| 1.6 | ~~Ereignisgetriebener Scheduler (LOD-2-Heap mit `next_wake`) und Ereignissprung auf dieser Basis~~ – erledigt (#9) | [H] |
 | 1.7 | Utility-AI: Kandidaten aus Smart-Object-Werbung, Teilscores, Persönlichkeit; `DecisionLog` außerhalb des Hash | [H] |
 | 1.8 | Ausführung abstrakter Bewegung über den Ortsgraph (Reisedauer aus Kantenkosten) | [H] |
 | 1.9 | Reservierungen von Slots, sequentiell nach ID aufgelöst; proptest „kein Slot doppelt belegt“ | [H] |

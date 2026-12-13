@@ -5,7 +5,8 @@
 //! cargo run -p city_headless -- --check-determinism --days 3
 //! ```
 //!
-//! Gibt pro Spieltag eine JSON-Zeile mit Zustands-Hash aus.
+//! Gibt pro Spieltag eine JSON-Zeile mit Zustands-Hash und Anzahl der
+//! Schedule-Läufe aus.
 
 use city_content::Registry;
 use city_core::{AgentId, SimTime};
@@ -66,6 +67,8 @@ fn parse_args() -> Result<Args, String> {
 struct DayReport {
     day: u64,
     hash: String,
+    /// Schedule-Läufe an diesem Tag (Statistik, nicht Teil des Hashes).
+    schedule_runs: u64,
 }
 
 fn run(args: &Args, registry: &Registry) -> Vec<DayReport> {
@@ -75,10 +78,12 @@ fn run(args: &Args, registry: &Registry) -> Vec<DayReport> {
     }
     (1..=args.days)
         .map(|day| {
+            let runs_before = sim.schedule_runs();
             sim.run_until(SimTime::at(day, 0, 0), true);
             DayReport {
                 day,
                 hash: format!("{:016x}", sim.state_hash()),
+                schedule_runs: sim.schedule_runs() - runs_before,
             }
         })
         .collect()

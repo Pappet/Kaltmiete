@@ -51,6 +51,17 @@ pub struct RoleDef {
     pub weekly_wage: u32,
 }
 
+/// Frühester zulässiger effektiver Schichtbeginn (04:30 = 270 min), damit nach
+/// der 04:00-Planerzeugung mindestens 30 Minuten Morgenroutine bleiben.
+pub const MIN_EFFECTIVE_SHIFT_START_MINUTE: u16 = 270;
+
+/// Spätestes zulässiges effektives Schichtende (23:30 = 1410 min), damit noch
+/// mindestens 30 Minuten Nachtblock vor Mitternacht bleiben.
+pub const MAX_EFFECTIVE_SHIFT_END_MINUTE: u16 = 1410;
+
+/// Mindestdauer einer Schicht in Spielminuten.
+pub const MIN_SHIFT_DURATION_MINUTES: u16 = 30;
+
 impl RoleDef {
     /// Liefert das Schichtmuster für `weekday`, falls an diesem Tag gearbeitet wird.
     pub fn shift_for(&self, weekday: Weekday) -> Option<&ShiftDef> {
@@ -89,12 +100,38 @@ impl RoleDef {
                     ),
                 });
             }
+            if shift.end_minute - shift.start_minute < MIN_SHIFT_DURATION_MINUTES {
+                return Err(ContentError::Invalid {
+                    id: self.id.clone(),
+                    reason: format!(
+                        "Schichtdauer unter Minimum ({MIN_SHIFT_DURATION_MINUTES} min)"
+                    ),
+                });
+            }
             if shift.jitter_minutes > MAX_SHIFT_JITTER_MINUTES {
                 return Err(ContentError::Invalid {
                     id: self.id.clone(),
                     reason: format!(
                         "Schicht-Abweichung {} min überschreitet Maximum {MAX_SHIFT_JITTER_MINUTES} min",
                         shift.jitter_minutes
+                    ),
+                });
+            }
+            if shift.start_minute < MIN_EFFECTIVE_SHIFT_START_MINUTE + shift.jitter_minutes {
+                return Err(ContentError::Invalid {
+                    id: self.id.clone(),
+                    reason: format!(
+                        "Schichtbeginn {} min minus ±{} min Jitter unterschreitet 04:30 ({MIN_EFFECTIVE_SHIFT_START_MINUTE} min)",
+                        shift.start_minute, shift.jitter_minutes
+                    ),
+                });
+            }
+            if shift.end_minute + shift.jitter_minutes > MAX_EFFECTIVE_SHIFT_END_MINUTE {
+                return Err(ContentError::Invalid {
+                    id: self.id.clone(),
+                    reason: format!(
+                        "Schichtende {} min plus ±{} min Jitter überschreitet 23:30 ({MAX_EFFECTIVE_SHIFT_END_MINUTE} min)",
+                        shift.end_minute, shift.jitter_minutes
                     ),
                 });
             }

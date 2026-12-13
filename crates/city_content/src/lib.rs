@@ -9,4 +9,7 @@ mod roles;
 
 pub use defs::{NeedDef, NeedsFile};
 pub use registry::{ContentError, Registry};
-pub use roles::{MAX_SHIFT_JITTER_MINUTES, RoleDef, RolesFile, ShiftDef};
+pub use roles::{
+    MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_EFFECTIVE_SHIFT_START_MINUTE,
+    MIN_SHIFT_DURATION_MINUTES, RoleDef, RolesFile, ShiftDef,
+};

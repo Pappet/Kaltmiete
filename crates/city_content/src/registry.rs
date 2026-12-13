@@ -42,12 +42,9 @@ impl Registry {
         for need in needs.needs {
             registry.insert_need(need)?;
         }
-        let roles_path = root.join("roles.ron");
-        if roles_path.is_file() {
-            let roles: RolesFile = read_ron(&roles_path)?;
-            for role in roles.roles {
-                registry.insert_role(role)?;
-            }
+        let roles: RolesFile = read_ron(&root.join("roles.ron"))?;
+        for role in roles.roles {
+            registry.insert_role(role)?;
         }
         registry.validate()?;
         Ok(registry)

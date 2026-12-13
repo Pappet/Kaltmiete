@@ -15,6 +15,7 @@ city_content.workspace = true
 bevy_ecs.workspace = true
 rand_chacha.workspace = true
 serde.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
