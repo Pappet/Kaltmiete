@@ -1,3 +1,7 @@
+use crate::ai::{
+    ChosenTask, DecisionLog, DecisionLogging, KnownPlaces, Location, NeedCurves, Personality,
+    PlaceIndex, decide_actions, hash_ai_state,
+};
 use crate::components::{Agent, Needs};
 use crate::day_plan::{
     DayPlanTracker, DayPlans, Role, RoleCatalog, RoleError, day_plan_generation_tick,
@@ -15,7 +19,7 @@ use crate::objects::{
 use crate::objects::{InteractionContext, start_interaction_in_world};
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, SimLod, WakeCounter, WakeQueue, WakeStats, hash_agent,
-    idle_until_next_wake, initial_wake, next_periodic_tick, wake_agents,
+    initial_wake, next_periodic_tick, wake_agents,
 };
 use bevy_ecs::prelude::*;
 use city_content::Registry;
@@ -36,7 +40,7 @@ pub enum SimSet {
     Intents,
     /// Fällige Agenten aus der Weckwarteschlange holen.
     Wake,
-    /// Geweckte Agenten entscheiden (Utility-AI ab Issue #10).
+    /// Geweckte Agenten entscheiden (Utility-AI, `ai::decide_actions`).
     Decide,
     /// Laufende Tasks ausführen, Reservierungen auflösen (ab Issue #11).
     Execute,
@@ -76,6 +80,9 @@ impl SimWorld {
         world.insert_resource(ObjectCatalog::from_registry(registry));
         world.insert_resource(ObjectIndex::default());
         world.insert_resource(InteractionSchedule::default());
+        world.insert_resource(NeedCurves::from_registry(registry));
+        world.insert_resource(PlaceIndex::from_registry(registry));
+        world.insert_resource(DecisionLogging::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -98,7 +105,7 @@ impl SimWorld {
         );
         schedule.add_systems(apply_intents.in_set(SimSet::Intents));
         schedule.add_systems(wake_agents.in_set(SimSet::Wake));
-        schedule.add_systems(idle_until_next_wake.in_set(SimSet::Decide));
+        schedule.add_systems(decide_actions.in_set(SimSet::Decide));
         schedule.add_systems(
             (dispatch_player_interaction_intents, advance_interactions)
                 .chain()
@@ -183,6 +190,8 @@ impl SimWorld {
                 lod,
                 AgentRng(rng),
                 WakeStats::default(),
+                Personality::generate(seed, id),
+                DecisionLog::default(),
             ))
             .id();
         self.world.resource_mut::<AgentIndex>().0.insert(id, entity);
@@ -230,6 +239,26 @@ impl SimWorld {
             .insert((Role { role_id, workplace }, plans));
         self.world.resource_mut::<DayPlanTracker>().role_agents += 1;
         Ok(entity)
+    }
+
+    /// Setzt Aufenthaltsort und Ortswissen eines Agenten. Ohne Ort findet die
+    /// Aktionswahl keine Kandidaten. (Bewegung folgt mit #11, Bewohner-Generierung
+    /// mit 1.10.)
+    pub fn place_agent(&mut self, agent: Entity, location: PlaceId, known: KnownPlaces) {
+        self.world
+            .entity_mut(agent)
+            .insert((Location { place: location }, known));
+    }
+
+    /// Schaltet das Protokoll der Aktionswahl ein oder aus. Ändert weder
+    /// Entscheidungen noch den Zustands-Hash.
+    pub fn set_decision_logging(&mut self, enabled: bool) {
+        self.world.resource_mut::<DecisionLogging>().0 = enabled;
+    }
+
+    /// Protokoll der letzten Entscheidungen eines Agenten.
+    pub fn decision_log(&self, agent: Entity) -> Option<&DecisionLog> {
+        self.world.get::<DecisionLog>(agent)
     }
 
     /// Erzeugt eine Instanz eines Smart Objects aus dem Katalog der `Registry`
@@ -410,10 +439,16 @@ impl SimWorld {
             Option<&Role>,
             Option<&DayPlans>,
             Option<&ActiveInteraction>,
+            (
+                Option<&Personality>,
+                Option<&Location>,
+                Option<&KnownPlaces>,
+                Option<&ChosenTask>,
+            ),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
         rows.sort_by_key(|(a, ..)| a.id);
-        for (agent, needs, lod, rng, stats, role, plan, active) in rows {
+        for (agent, needs, lod, rng, stats, role, plan, active, ai) in rows {
             h.write_u64(u64::from(agent.id.raw()));
             for (id, value) in &needs.values {
                 h.write_str(id);
@@ -452,6 +487,8 @@ impl SimWorld {
                 }
                 None => h.write_u64(0),
             }
+            let (personality, location, known, chosen) = ai;
+            hash_ai_state(&mut h, personality, location, known, chosen);
         }
 
         let mut obj_query = self.world.query::<(&SmartObject, &ObjectState)>();

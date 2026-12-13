@@ -244,7 +244,11 @@ impl DayPlans {
 
     /// Nimmt einen neu erzeugten Plan auf. Ein Plan für denselben Tag wird
     /// ersetzt; behalten werden die beiden spätesten Tage.
+    /// Ein Plan ohne Tag (`day == None`) wird ignoriert.
     pub fn insert(&mut self, plan: DayPlan) {
+        if plan.day.is_none() {
+            return;
+        }
         let mut plans: Vec<DayPlan> = [
             std::mem::take(&mut self.current),
             std::mem::take(&mut self.next),
@@ -804,6 +808,9 @@ Tag 7 (Sunday): 00:00-07:16 Schlaf(hart) | 07:16-08:16 Morgen(weich) | 08:16-18:
         assert_eq!((p.current.day, p.next.day), (Some(4), Some(5)));
         // Gleicher Tag ersetzt.
         p.insert(plan(5));
+        assert_eq!((p.current.day, p.next.day), (Some(4), Some(5)));
+        // Review #23: Ein Plan ohne Tag verdrängt keinen gültigen Plan.
+        p.insert(DayPlan::default());
         assert_eq!((p.current.day, p.next.day), (Some(4), Some(5)));
     }
 

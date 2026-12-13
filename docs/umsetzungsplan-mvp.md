@@ -204,7 +204,7 @@ jede Entscheidung. Entspricht Phase 1 des Projektplans.
 | 1.4 | ~~Dringlichkeitskurven der Bedürfnisse als Stützpunkte in RON; Schlaf regeneriert Energie~~ – erledigt (#7) | [H] |
 | 1.5 | ~~Rollen und Tagespläne: Bäcker, Verkäufer, Pendler, Rentner, arbeitslos; Wochentage~~ – erledigt (#8) | [H] |
 | 1.6 | ~~Ereignisgetriebener Scheduler (LOD-2-Heap mit `next_wake`) und Ereignissprung auf dieser Basis~~ – erledigt (#9) | [H] |
-| 1.7 | Utility-AI: Kandidaten aus Smart-Object-Werbung, Teilscores, Persönlichkeit; `DecisionLog` außerhalb des Hash | [H] |
+| 1.7 | ~~Utility-AI: Kandidaten aus Smart-Object-Werbung, Teilscores, Persönlichkeit; `DecisionLog` außerhalb des Hash~~ – erledigt (#10) | [H] |
 | 1.8 | Ausführung abstrakter Bewegung über den Ortsgraph (Reisedauer aus Kantenkosten) | [H] |
 | 1.9 | Reservierungen von Slots, sequentiell nach ID aufgelöst; proptest „kein Slot doppelt belegt“ | [H] |
 | 1.10 | Haushalte und Bewohner-Generierung aus Seed (Namen, Persönlichkeit, Rolle, Wohnung) | [H] |

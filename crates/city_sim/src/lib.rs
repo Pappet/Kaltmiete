@@ -1,6 +1,7 @@
 //! Die Simulation. Kennt weder Fenster noch Meshes noch Kamera
 //! (Leitprinzip 1) und läuft headless schneller als Echtzeit.
 
+pub mod ai;
 pub mod components;
 pub mod day_plan;
 pub mod determinism;
@@ -10,6 +11,10 @@ pub mod objects;
 pub mod scheduler;
 pub mod world;
 
+pub use ai::{
+    CandidateScore, CandidateTier, ChosenTask, Decision, DecisionLog, DecisionLogging,
+    DecisionOutcome, DecisionTrigger, KnownPlaces, Location, NeedTerm, Personality, PlaceIndex,
+};
 pub use day_plan::{
     BlockHardness, BlockKind, DAY_PLAN_HOUR, DAY_PLAN_SPREAD_TICKS, DayPlan, DayPlanTracker,
     DayPlans, PlanBlock, Role, RoleCatalog, RoleError,
