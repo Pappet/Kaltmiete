@@ -1,0 +1,79 @@
+// Rollen für das MVP (Umsetzungsplan M1, Aufgabe 1.5; Projektplan „Rollen“).
+// Schichtzeiten in Spielminuten seit Mitternacht (z. B. 300 = 05:00, 780 = 13:00).
+// Sonntag ist für alle Rollen schichtfrei außer der Bäckerei.
+RolesFile(
+    roles: [
+        RoleDef(
+            id: "baker",
+            name: "Bäcker",
+            workplace_kind: Some("bakery"),
+            shifts: [
+                ShiftDef(
+                    days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday],
+                    start_minute: 300, // 05:00
+                    end_minute: 780,   // 13:00
+                    jitter_minutes: 10,
+                ),
+                ShiftDef(
+                    days: [Sunday],
+                    start_minute: 360, // 06:00
+                    end_minute: 660,   // 11:00
+                    jitter_minutes: 10,
+                ),
+            ],
+            duty_tags: ["oven.bake", "counter.serve"],
+            staff_access: ["bakery"],
+            weekly_wage: 560,
+        ),
+        RoleDef(
+            id: "shopkeeper",
+            name: "Verkäufer",
+            workplace_kind: Some("kiosk"),
+            shifts: [
+                ShiftDef(
+                    days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday],
+                    start_minute: 480,  // 08:00
+                    end_minute: 1080,   // 18:00
+                    jitter_minutes: 10,
+                ),
+            ],
+            duty_tags: ["counter.serve"],
+            staff_access: ["kiosk"],
+            weekly_wage: 520,
+        ),
+        RoleDef(
+            id: "commuter",
+            name: "Pendler",
+            workplace_kind: Some("outside_world"),
+            shifts: [
+                ShiftDef(
+                    days: [Monday, Tuesday, Wednesday, Thursday, Friday],
+                    start_minute: 480, // 08:00
+                    end_minute: 990,   // 16:30
+                    jitter_minutes: 15,
+                ),
+            ],
+            duty_tags: ["tram", "commute.work"],
+            staff_access: [],
+            weekly_wage: 640,
+        ),
+        RoleDef(
+            id: "retiree",
+            name: "Rentner",
+            workplace_kind: None,
+            shifts: [],
+            duty_tags: [],
+            staff_access: [],
+            weekly_wage: 320,
+        ),
+        RoleDef(
+            id: "unemployed",
+            name: "Arbeitslos",
+            workplace_kind: None,
+            shifts: [],
+            duty_tags: [],
+            staff_access: [],
+            weekly_wage: 0,
+        ),
+    ],
+)

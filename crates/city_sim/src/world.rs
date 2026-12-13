@@ -1,4 +1,8 @@
 use crate::components::{Agent, Needs};
+use crate::day_plan::{
+    DayPlan, DayPlanTracker, Role, RoleCatalog, RoleError, day_plan_generation_tick,
+    generate_day_plan, generate_day_plans_system, next_day_plan_window_tick,
+};
 use crate::determinism::{StateHasher, agent_rng};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::needs::{NeedRates, decay_needs};
@@ -66,6 +70,8 @@ impl SimWorld {
         world.insert_resource(AgentIndex::default());
         world.insert_resource(DueAgents::default());
         world.insert_resource(WakeCounter::default());
+        world.insert_resource(RoleCatalog::from_registry(registry));
+        world.insert_resource(DayPlanTracker::default());
         world.insert_resource(ObjectCatalog::from_registry(registry));
         world.insert_resource(ObjectIndex::default());
         world.insert_resource(InteractionSchedule::default());
@@ -97,7 +103,11 @@ impl SimWorld {
                 .chain()
                 .in_set(SimSet::Execute),
         );
-        schedule.add_systems(decay_needs.in_set(SimSet::Periodic));
+        schedule.add_systems(
+            (generate_day_plans_system, decay_needs)
+                .chain()
+                .in_set(SimSet::Periodic),
+        );
 
         let start_needs = registry
             .needs
@@ -182,6 +192,43 @@ impl SimWorld {
         entity
     }
 
+    /// Erzeugt einen Agenten mit Rolle und optionalem Arbeitsort (baut auf
+    /// [`Self::spawn_agent`] auf, inklusive `AgentIndex`, `AgentRng` und Weckzeit).
+    ///
+    /// Lehnt unbekannte Rollen-IDs mit [`RoleError::UnknownRole`] ab. Liegt der
+    /// 04:00-Erzeugungs-Tick für den laufenden Tag bereits in der Vergangenheit,
+    /// wird der Tagesplan für heute sofort erzeugt.
+    pub fn spawn_agent_with_role(
+        &mut self,
+        id: AgentId,
+        role_id: impl Into<String>,
+        workplace: Option<PlaceId>,
+    ) -> Result<Entity, RoleError> {
+        let role_id = role_id.into();
+        let role_def = self
+            .world
+            .resource::<RoleCatalog>()
+            .roles
+            .get(&role_id)
+            .cloned()
+            .ok_or_else(|| RoleError::UnknownRole(role_id.clone()))?;
+
+        let now = self.now();
+        let seed = self.world.resource::<WorldSeed>().0;
+        let initial_plan = if now >= day_plan_generation_tick(now.day(), id) {
+            generate_day_plan(seed, id, now.day(), &role_def)
+        } else {
+            DayPlan::default()
+        };
+
+        let entity = self.spawn_agent(id);
+        self.world
+            .entity_mut(entity)
+            .insert((Role { role_id, workplace }, initial_plan));
+        self.world.resource_mut::<DayPlanTracker>().role_agents += 1;
+        Ok(entity)
+    }
+
     /// Erzeugt eine Instanz eines Smart Objects aus dem Katalog der `Registry`
     /// und trägt sie in [`ObjectIndex`] ein. Doppelte `ObjectId`s werden abgelehnt.
     pub fn spawn_object(
@@ -264,9 +311,10 @@ impl SimWorld {
     /// Mit `fast_path` werden Ticks übersprungen, in denen nachweislich nichts
     /// passiert (Ereignissprung). Sprungziel ist der früheste der Ticks: nächster
     /// Weckzeitpunkt eines Agenten, nächster periodischer Takt, nächster Intent,
-    /// nächster Interaktionsabschluss, `target`. Das Ergebnis ist identisch zum
-    /// Lauf ohne Sprung. (Agenten in LOD 0 gibt es noch nicht; sobald es sie
-    /// gibt, wird während ihrer Anwesenheit nicht gesprungen.)
+    /// nächster Interaktionsabschluss, nächstes 04:00-Tagesplan-Fenster (falls
+    /// Rollen-Agenten vorhanden), `target`. Das Ergebnis ist identisch zum Lauf
+    /// ohne Sprung. (Agenten in LOD 0 gibt es noch nicht; sobald es sie gibt,
+    /// wird während ihrer Anwesenheit nicht gesprungen.)
     pub fn run_until(&mut self, target: SimTime, fast_path: bool) {
         while self.now() < target {
             let now = self.now();
@@ -286,7 +334,9 @@ impl SimWorld {
         let wake = self.world.resource::<WakeQueue>().next_wake();
         let intent = self.world.resource::<IntentQueue>().next_tick();
         let interaction_end = self.world.resource::<InteractionSchedule>().next_end();
-        [wake, intent, interaction_end]
+        let plan_window = (self.world.resource::<DayPlanTracker>().role_agents > 0)
+            .then(|| next_day_plan_window_tick(now));
+        [wake, intent, interaction_end, plan_window]
             .into_iter()
             .flatten()
             .map(|t| t.max(now))
@@ -333,17 +383,40 @@ impl SimWorld {
             &SimLod,
             &AgentRng,
             &WakeStats,
+            Option<&Role>,
+            Option<&DayPlan>,
             Option<&ActiveInteraction>,
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
         rows.sort_by_key(|(a, ..)| a.id);
-        for (agent, needs, lod, rng, stats, active) in rows {
+        for (agent, needs, lod, rng, stats, role, plan, active) in rows {
             h.write_u64(u64::from(agent.id.raw()));
             for (id, value) in &needs.values {
                 h.write_str(id);
                 h.write_f32(*value);
             }
             hash_agent(&mut h, lod, rng, stats);
+            match role {
+                Some(r) => {
+                    h.write_u64(1);
+                    h.write_str(&r.role_id);
+                    match r.workplace {
+                        Some(p) => {
+                            h.write_u64(1);
+                            h.write_u64(u64::from(p.raw()));
+                        }
+                        None => h.write_u64(0),
+                    }
+                }
+                None => h.write_u64(0),
+            }
+            match plan {
+                Some(p) => {
+                    h.write_u64(1);
+                    p.hash_into(&mut h);
+                }
+                None => h.write_u64(0),
+            }
             match active {
                 Some(act) => {
                     h.write_u64(1);
@@ -580,5 +653,65 @@ mod tests {
     #[should_panic(expected = "existiert bereits")]
     fn duplicate_agent_id_panics() {
         spawn_all(1, [1, 1]);
+    }
+
+    /// Interaktionen und Tagespläne zusammen: Interaktionsenden mitten im
+    /// 04:00-Fenster und außerhalb des 5-Minuten-Takts, Rollen-Agenten neben
+    /// Agenten ohne Rolle. Lauf mit und ohne Ereignissprung muss identisch sein.
+    #[test]
+    fn interactions_and_day_plans_with_fast_path_match_full_run() {
+        let run = |fast: bool| {
+            let mut s = SimWorld::new(21, &registry());
+            let roles = ["baker", "shopkeeper", "commuter", "retiree", "unemployed"];
+            for (i, role) in roles.iter().enumerate() {
+                s.spawn_agent_with_role(AgentId(i as u32), *role, None)
+                    .unwrap();
+            }
+            let plain = s.spawn_agent(AgentId(40));
+            let sleeper = s.world.resource::<AgentIndex>().0[&AgentId(1)];
+            let bed = s.spawn_object(ObjectId(1), "bed", PlaceId(0)).unwrap();
+            let toilet = s.spawn_object(ObjectId(2), "toilet", PlaceId(0)).unwrap();
+            // Endet bei 04:00 + 5 Ticks, also mitten im Erzeugungsfenster.
+            let in_window = SimTime::at(0, 4, 0).ticks() + 5;
+            s.start_interaction_with_duration(
+                sleeper,
+                bed,
+                "bed.sleep",
+                InteractionContext::npc(true, false),
+                Some(in_window),
+            )
+            .unwrap();
+            // Endet bei Tick 1337, nicht auf einem periodischen Takt.
+            s.start_interaction_with_duration(
+                plain,
+                toilet,
+                "toilet.use",
+                InteractionContext::npc(true, false),
+                Some(1337),
+            )
+            .unwrap();
+            // Hash direkt nach jedem Ereignis vergleichen, nicht nur am Ende:
+            // Ein verspäteter Abschluss gleicht sich sonst bis zum Ziel wieder an.
+            let checkpoints = [
+                SimTime(1338),
+                SimTime(in_window + 1),
+                SimTime::at(0, 4, 0) + 16,
+                SimTime::at(1, 4, 0) + 3,
+                SimTime::at(1, 6, 0),
+            ];
+            let hashes: Vec<u64> = checkpoints
+                .iter()
+                .map(|&t| {
+                    s.run_until(t, fast);
+                    s.state_hash()
+                })
+                .collect();
+            (s, hashes)
+        };
+        let (full, full_hashes) = run(false);
+        let (fast, fast_hashes) = run(true);
+        assert_eq!(full.now(), fast.now());
+        assert_eq!(full_hashes, fast_hashes);
+        assert!(fast.schedule_runs() * 10 < full.schedule_runs());
     }
 }

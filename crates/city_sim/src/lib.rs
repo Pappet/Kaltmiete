@@ -2,6 +2,7 @@
 //! (Leitprinzip 1) und läuft headless schneller als Echtzeit.
 
 pub mod components;
+pub mod day_plan;
 pub mod determinism;
 pub mod intents;
 pub mod needs;
@@ -9,6 +10,10 @@ pub mod objects;
 pub mod scheduler;
 pub mod world;
 
+pub use day_plan::{
+    BlockHardness, BlockKind, DAY_PLAN_HOUR, DAY_PLAN_SPREAD_TICKS, DayPlan, DayPlanTracker,
+    PlanBlock, Role, RoleCatalog, RoleError,
+};
 pub use intents::{IntentError, SimInputs};
 pub use objects::{
     ActiveInteraction, InteractionContext, InteractionError, InteractionSchedule, ObjectCatalog,

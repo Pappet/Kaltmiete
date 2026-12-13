@@ -1,6 +1,7 @@
 use crate::defs::{NeedDef, NeedsFile};
 use crate::district::{DistrictDef, DistrictLayout};
 use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile};
+use crate::roles::{RoleDef, RolesFile};
 use city_core::PlaceId;
 use city_core::rules::Effect;
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +34,7 @@ pub enum ContentError {
 #[derive(Debug, Default)]
 pub struct Registry {
     pub needs: BTreeMap<String, NeedDef>,
+    pub roles: BTreeMap<String, RoleDef>,
     pub objects: BTreeMap<String, ObjectType>,
     pub interactions: BTreeMap<String, Interaction>,
     districts: BTreeMap<String, DistrictDef>,
@@ -48,6 +50,10 @@ impl Registry {
         let needs: NeedsFile = read_ron(&root.join("needs.ron"))?;
         for need in needs.needs {
             registry.insert_need(need)?;
+        }
+        let roles: RolesFile = read_ron(&root.join("roles.ron"))?;
+        for role in roles.roles {
+            registry.insert_role(role)?;
         }
         let interactions_path = root.join("interactions.ron");
         if interactions_path.is_file() {
@@ -82,6 +88,17 @@ impl Registry {
             });
         }
         self.needs.insert(need.id.clone(), need);
+        Ok(())
+    }
+
+    pub fn insert_role(&mut self, role: RoleDef) -> Result<(), ContentError> {
+        if self.roles.contains_key(&role.id) {
+            return Err(ContentError::DuplicateId {
+                kind: "roles",
+                id: role.id,
+            });
+        }
+        self.roles.insert(role.id.clone(), role);
         Ok(())
     }
 
@@ -188,6 +205,9 @@ impl Registry {
                     reason: "negativer Abbau".into(),
                 });
             }
+        }
+        for role in self.roles.values() {
+            role.validate()?;
         }
 
         for interaction in self.interactions.values() {
@@ -312,9 +332,56 @@ fn read_ron<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ContentErr
 mod tests {
     use super::*;
     use crate::objects::{Actor, DurationSpec, GameDuration, Slot};
+    use crate::roles::ShiftDef;
+    use city_core::Weekday;
 
     fn content_dir() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")
+    }
+
+    #[test]
+    fn loads_repository_content_with_all_mvp_roles() {
+        let registry = Registry::load_dir(content_dir()).expect("Content muss gültig sein");
+        assert!(registry.needs.contains_key("hunger"));
+        for role_id in ["baker", "shopkeeper", "commuter", "retiree", "unemployed"] {
+            assert!(
+                registry.roles.contains_key(role_id),
+                "erwartete Rolle `{role_id}` fehlt"
+            );
+        }
+        // Sonntag: nur Bäcker hat Schicht.
+        assert!(registry.roles["baker"].shift_for(Weekday::Sunday).is_some());
+        assert!(
+            registry.roles["shopkeeper"]
+                .shift_for(Weekday::Sunday)
+                .is_none()
+        );
+        assert!(
+            registry.roles["commuter"]
+                .shift_for(Weekday::Sunday)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_role_shift() {
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        reg.insert_role(RoleDef {
+            id: "broken_role".into(),
+            name: "Fehler".into(),
+            workplace_kind: None,
+            shifts: vec![ShiftDef {
+                days: vec![Weekday::Monday, Weekday::Monday],
+                start_minute: 480,
+                end_minute: 960,
+                jitter_minutes: 10,
+            }],
+            duty_tags: vec![],
+            staff_access: vec![],
+            weekly_wage: 0,
+        })
+        .unwrap();
+        assert!(reg.validate().is_err());
     }
 
     #[test]
