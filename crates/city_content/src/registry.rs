@@ -1,6 +1,10 @@
 use crate::defs::{NeedDef, NeedsFile};
+use crate::district::{DistrictDef, DistrictLayout};
+use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile};
 use crate::roles::{RoleDef, RolesFile};
-use std::collections::BTreeMap;
+use city_core::PlaceId;
+use city_core::rules::Effect;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -31,6 +35,11 @@ pub enum ContentError {
 pub struct Registry {
     pub needs: BTreeMap<String, NeedDef>,
     pub roles: BTreeMap<String, RoleDef>,
+    pub objects: BTreeMap<String, ObjectType>,
+    pub interactions: BTreeMap<String, Interaction>,
+    districts: BTreeMap<String, DistrictDef>,
+    district_layouts: BTreeMap<String, DistrictLayout>,
+    next_place_id: u32,
 }
 
 impl Registry {
@@ -45,6 +54,27 @@ impl Registry {
         let roles: RolesFile = read_ron(&root.join("roles.ron"))?;
         for role in roles.roles {
             registry.insert_role(role)?;
+        }
+        let interactions_path = root.join("interactions.ron");
+        if interactions_path.is_file() {
+            let file: InteractionsFile = read_ron(&interactions_path)?;
+            for interaction in file.interactions {
+                registry.insert_interaction(interaction)?;
+            }
+        }
+        let objects_path = root.join("objects.ron");
+        if objects_path.is_file() {
+            let file: ObjectsFile = read_ron(&objects_path)?;
+            for object in file.objects {
+                registry.insert_object(object)?;
+            }
+        }
+        let districts_dir = root.join("districts");
+        if districts_dir.is_dir() {
+            for path in sorted_ron_files(&districts_dir)? {
+                let district: DistrictDef = read_ron(&path)?;
+                registry.insert_district(district)?;
+            }
         }
         registry.validate()?;
         Ok(registry)
@@ -72,6 +102,94 @@ impl Registry {
         Ok(())
     }
 
+    pub fn insert_object(&mut self, object: ObjectType) -> Result<(), ContentError> {
+        if self.objects.contains_key(&object.id) {
+            return Err(ContentError::DuplicateId {
+                kind: "objects",
+                id: object.id,
+            });
+        }
+        self.objects.insert(object.id.clone(), object);
+        Ok(())
+    }
+
+    pub fn insert_interaction(&mut self, interaction: Interaction) -> Result<(), ContentError> {
+        if self.interactions.contains_key(&interaction.id) {
+            return Err(ContentError::DuplicateId {
+                kind: "interactions",
+                id: interaction.id,
+            });
+        }
+        self.interactions
+            .insert(interaction.id.clone(), interaction);
+        Ok(())
+    }
+
+    /// Validiert ein Viertel, vergibt registry-weit eindeutige, deterministische
+    /// [`PlaceId`]s und baut den Ortsgraphen.
+    pub fn insert_district(&mut self, district: DistrictDef) -> Result<(), ContentError> {
+        if self.districts.contains_key(&district.id) {
+            return Err(ContentError::DuplicateId {
+                kind: "districts",
+                id: district.id,
+            });
+        }
+        let layout = DistrictLayout::compile_with_offset(&district, self.next_place_id)?;
+        let count = u32::try_from(layout.place_count()).map_err(|_| ContentError::Invalid {
+            id: district.id.clone(),
+            reason: "zu viele Orte im Viertel".into(),
+        })?;
+        self.next_place_id =
+            self.next_place_id
+                .checked_add(count)
+                .ok_or_else(|| ContentError::Invalid {
+                    id: district.id.clone(),
+                    reason: "PlaceId-Bereich in Registry erschöpft".into(),
+                })?;
+        let id = district.id.clone();
+        self.districts.insert(id.clone(), district);
+        self.district_layouts.insert(id, layout);
+        Ok(())
+    }
+
+    /// Lädt ein einzelnes Viertel direkt aus einem RON-String (z. B. für Fixtures in Tests).
+    pub fn load_district_str(&mut self, ron_str: &str) -> Result<(), ContentError> {
+        let district: DistrictDef = ron::from_str(ron_str).map_err(|source| ContentError::Ron {
+            path: PathBuf::from("<inline>"),
+            source: Box::new(source),
+        })?;
+        self.insert_district(district)
+    }
+
+    /// Alle geladenen Viertel-Definitionen, schreibgeschützt.
+    pub fn districts(&self) -> &BTreeMap<String, DistrictDef> {
+        &self.districts
+    }
+
+    /// Einzelne Viertel-Definition nach ID.
+    pub fn district(&self, district_id: &str) -> Option<&DistrictDef> {
+        self.districts.get(district_id)
+    }
+
+    /// Kompiliertes Viertel-Layout inkl. [`PlaceId`]-Zuordnung und [`city_nav::PlaceGraph`].
+    pub fn district_layout(&self, district_id: &str) -> Option<&DistrictLayout> {
+        self.district_layouts.get(district_id)
+    }
+
+    /// Schlägt die deterministische [`PlaceId`] zu einer stabilen Orts-String-ID nach.
+    pub fn place_id(&self, district_id: &str, place_key: &str) -> Option<PlaceId> {
+        self.district_layouts
+            .get(district_id)
+            .and_then(|layout| layout.place_id(place_key))
+    }
+
+    /// Schlägt die stabile String-ID zu einer [`PlaceId`] nach.
+    pub fn place_key(&self, district_id: &str, id: PlaceId) -> Option<&str> {
+        self.district_layouts
+            .get(district_id)
+            .and_then(|layout| layout.place_key(id))
+    }
+
     /// Grundlegende Validierung. Der vollständige Gebäude-Validator folgt in Phase 2a.
     pub fn validate(&self) -> Result<(), ContentError> {
         for need in self.needs.values() {
@@ -91,8 +209,112 @@ impl Registry {
         for role in self.roles.values() {
             role.validate()?;
         }
+
+        for interaction in self.interactions.values() {
+            let min_ticks = interaction.duration.min_ticks();
+            let max_ticks = interaction.duration.max_ticks();
+            if min_ticks == 0 || min_ticks > max_ticks {
+                return Err(ContentError::Invalid {
+                    id: interaction.id.clone(),
+                    reason: format!(
+                        "ungültige Dauer ({min_ticks}..={max_ticks} Ticks; erwartet > 0 und min <= max)"
+                    ),
+                });
+            }
+            if interaction.actors.is_empty() {
+                return Err(ContentError::Invalid {
+                    id: interaction.id.clone(),
+                    reason: "Interaktion muss mindestens einen Akteur-Slot definieren".into(),
+                });
+            }
+            if interaction.modes.is_empty() {
+                return Err(ContentError::Invalid {
+                    id: interaction.id.clone(),
+                    reason: "Interaktion muss mindestens einen Ausführungsmodus erlauben".into(),
+                });
+            }
+            for effect in &interaction.effects {
+                if let Effect::SetCondition { min, max, .. } = effect
+                    && (min > max || *max > 100)
+                {
+                    return Err(ContentError::Invalid {
+                        id: interaction.id.clone(),
+                        reason: format!(
+                            "ungültiger SetCondition-Bereich ({min}..={max}; erwartet min <= max <= 100)"
+                        ),
+                    });
+                }
+            }
+            if !self.needs.is_empty() {
+                for effect in &interaction.effects {
+                    let need_id = match effect {
+                        Effect::ChangeNeed(id, _) | Effect::ChangeNeedOverTime(id, _) => Some(id),
+                        _ => None,
+                    };
+                    if let Some(need_id) = need_id
+                        && !self.needs.contains_key(need_id)
+                    {
+                        return Err(ContentError::Invalid {
+                            id: interaction.id.clone(),
+                            reason: format!("unbekanntes Bedürfnis `{need_id}` in Effekt"),
+                        });
+                    }
+                }
+            }
+        }
+
+        for object in self.objects.values() {
+            let mut slot_ids = BTreeSet::new();
+            for slot in &object.slots {
+                if !slot_ids.insert(slot.id.as_str()) {
+                    return Err(ContentError::DuplicateId {
+                        kind: "slot",
+                        id: format!("{}.{}", object.id, slot.id),
+                    });
+                }
+            }
+            for interaction_id in &object.interactions {
+                let Some(interaction) = self.interactions.get(interaction_id) else {
+                    return Err(ContentError::Invalid {
+                        id: object.id.clone(),
+                        reason: format!("unbekannte Interaktions-ID `{interaction_id}`"),
+                    });
+                };
+                for actor in &interaction.actors {
+                    if !slot_ids.contains(actor.slot.as_str()) {
+                        return Err(ContentError::Invalid {
+                            id: object.id.clone(),
+                            reason: format!(
+                                "fehlender Slot `{}` für Interaktion `{}`",
+                                actor.slot, interaction.id
+                            ),
+                        });
+                    }
+                }
+            }
+        }
         Ok(())
     }
+}
+
+fn sorted_ron_files(dir: &Path) -> Result<Vec<PathBuf>, ContentError> {
+    let entries = std::fs::read_dir(dir).map_err(|source| ContentError::Io {
+        path: dir.to_owned(),
+        source,
+    })?;
+    let mut paths = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|source| ContentError::Io {
+            path: dir.to_owned(),
+            source,
+        })?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) == Some("ron") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(paths)
 }
 
 fn read_ron<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ContentError> {
@@ -109,6 +331,7 @@ fn read_ron<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ContentErr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::objects::{Actor, DurationSpec, GameDuration, Slot};
     use crate::roles::ShiftDef;
     use city_core::Weekday;
 
@@ -159,5 +382,142 @@ mod tests {
         })
         .unwrap();
         assert!(reg.validate().is_err());
+    }
+
+    #[test]
+    fn loads_repository_content_with_all_mvp_objects() {
+        let registry = Registry::load_dir(content_dir()).expect("Content muss gültig sein");
+        assert!(registry.needs.contains_key("hunger"));
+        let expected_objects = [
+            "bed",
+            "toilet",
+            "shower",
+            "stove",
+            "faucet",
+            "sofa",
+            "tv",
+            "bakery_counter",
+            "bakery_oven",
+            "kiosk_counter",
+            "outside_workplace",
+            "tram_stop",
+        ];
+        for id in expected_objects {
+            assert!(
+                registry.objects.contains_key(id),
+                "erwarteter Objekttyp `{id}` fehlt"
+            );
+        }
+        let bakery_counter = &registry.objects["bakery_counter"];
+        assert!(bakery_counter.slot("staff").is_some());
+        assert!(bakery_counter.slot("customer").is_some());
+    }
+
+    #[test]
+    fn rejects_unknown_interaction_id_on_object() {
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        reg.insert_object(ObjectType {
+            id: "broken_ref_obj".into(),
+            name: String::new(),
+            model: String::new(),
+            state: BTreeMap::new(),
+            wear: Default::default(),
+            slots: vec![Slot {
+                id: "use".into(),
+                offset: (0.0, 0.0, 0.0),
+                facing: 0.0,
+                pose: Default::default(),
+                binding: Default::default(),
+            }],
+            interactions: vec!["does.not.exist".into()],
+            price: 0,
+        })
+        .unwrap();
+        let err = reg.validate().unwrap_err();
+        assert!(matches!(
+            err,
+            ContentError::Invalid { ref id, ref reason }
+                if id == "broken_ref_obj" && reason.contains("does.not.exist")
+        ));
+    }
+
+    #[test]
+    fn rejects_missing_slot_required_by_interaction() {
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        reg.insert_interaction(Interaction {
+            id: "custom.needs_special_slot".into(),
+            name: String::new(),
+            tags: vec![],
+            actors: vec![Actor {
+                slot: "missing_slot".into(),
+                animation: String::new(),
+            }],
+            conditions: vec![],
+            duration: DurationSpec::Fixed(GameDuration::Minutes(5)),
+            modes: vec![crate::objects::ExecutionMode::Npc],
+            interruptible: crate::objects::Interruptibility::Always,
+            effects: vec![],
+            advertises: BTreeMap::new(),
+        })
+        .unwrap();
+        reg.insert_object(ObjectType {
+            id: "slotless_obj".into(),
+            name: String::new(),
+            model: String::new(),
+            state: BTreeMap::new(),
+            wear: Default::default(),
+            slots: vec![],
+            interactions: vec!["custom.needs_special_slot".into()],
+            price: 0,
+        })
+        .unwrap();
+        let err = reg.validate().unwrap_err();
+        assert!(matches!(
+            err,
+            ContentError::Invalid { ref id, ref reason }
+                if id == "slotless_obj" && reason.contains("missing_slot")
+        ));
+    }
+
+    #[test]
+    fn rejects_interaction_without_actors_and_invalid_set_condition() {
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        reg.insert_interaction(Interaction {
+            id: "bad.no_actors".into(),
+            name: String::new(),
+            tags: vec![],
+            actors: vec![],
+            conditions: vec![],
+            duration: DurationSpec::Fixed(GameDuration::Minutes(5)),
+            modes: vec![crate::objects::ExecutionMode::Npc],
+            interruptible: crate::objects::Interruptibility::Always,
+            effects: vec![],
+            advertises: BTreeMap::new(),
+        })
+        .unwrap();
+        assert!(reg.validate().is_err());
+
+        let mut reg2 = Registry::load_dir(content_dir()).unwrap();
+        reg2.insert_interaction(Interaction {
+            id: "bad.condition_range".into(),
+            name: String::new(),
+            tags: vec![],
+            actors: vec![Actor {
+                slot: "use".into(),
+                animation: String::new(),
+            }],
+            conditions: vec![],
+            duration: DurationSpec::Fixed(GameDuration::Minutes(5)),
+            modes: vec![crate::objects::ExecutionMode::Npc],
+            interruptible: crate::objects::Interruptibility::Always,
+            effects: vec![Effect::SetCondition {
+                min: 90,
+                max: 50,
+                by_quality: true,
+            }],
+            advertises: BTreeMap::new(),
+        })
+        .unwrap();
+        assert!(reg2.validate().is_err());
     }
 }

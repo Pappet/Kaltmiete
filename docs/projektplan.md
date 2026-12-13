@@ -207,7 +207,7 @@ Die Simulation hängt von keiner Crate rechts oder links von ihr ab; sie kennt n
 | Crate | Art | Verantwortung | Hängt ab von |
 | --- | --- | --- | --- |
 | `city_core` | Bibliothek | IDs (`AgentId`, `PlaceId`, `ObjectId`, `ContractId`), `SimTime`, Kalender, `Condition`- und `Effect`-Enums, gemeinsame Fehlertypen | serde |
-| `city_content` | Bibliothek | RON-Definitionen laden, Schemas, Registry für Rollen, Objekttypen, Bauelemente, Interaktionen, Tasks, Status-Effekte, Verschleißprofile, Bedürfnisse, Kalender, Balancing-Profil; Validierungsregeln | `city_core` |
+| `city_content` | Bibliothek | RON-Definitionen laden, Schemas, Registry für Rollen, Objekttypen, Bauelemente, Interaktionen, Tasks, Status-Effekte, Verschleißprofile, Bedürfnisse, Kalender, Balancing-Profil; Validierungsregeln | `city_core`, `city_nav` |
 | `city_nav` | Bibliothek | Ortsgraph, A\*, Trait `NavBackend`, Navmesh-Datenformat, Laufzeit-Kachelaktualisierung | `city_core` |
 | `city_nav_<backend>` | Bibliothek | Adapter für das gewählte Navmesh-Backend | `city_nav`, Backend-Crate |
 | `city_sim` | Bibliothek | ECS-Welt mit `bevy_ecs`. Module: Zeit und Kalender, Raumtemperatur und Wetter, Bedürfnisse, Status-Effekte, Tagespläne, Utility-AI, Tasks, Ausführung, Reservierungen, Verschleiß und Defekte, Wirtschaft, Mietverträge und Immobilien, Haushalte, LOD-Scheduler, Events | `city_core`, `city_content`, `city_nav`, `bevy_ecs` |

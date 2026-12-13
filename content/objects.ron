@@ -1,0 +1,147 @@
+// Objekttypen für das MVP (Umsetzungsplan M1, Aufgabe 1.3).
+// Alle 12 Kernobjekte mit Slots, Ausgangszustand und Interaktions-Verweisen.
+// Felder für spätere Meilensteine (`wear`, `price`) werden geparst, aber in M1 noch nicht ausgewertet.
+ObjectsFile(
+    objects: [
+        ObjectType(
+            id: "bed",
+            name: "Bett",
+            model: "props/furniture/bed.glb",
+            state: { "broken": Bool(false) },
+            wear: WearProfile(per_use: 0.1, per_day: 0.05, failure_below: 25, failure_scale: 500.0),
+            slots: [
+                Slot(id: "sleep", offset: (0.0, 0.0, 0.0), facing: 0.0, pose: Lie, binding: Any),
+            ],
+            interactions: ["bed.sleep"],
+            price: 220,
+        ),
+        ObjectType(
+            id: "toilet",
+            name: "Toilette",
+            model: "props/sanitary/toilet.glb",
+            state: { "broken": Bool(false) },
+            wear: WearProfile(per_use: 0.2, per_day: 0.1, failure_below: 30, failure_scale: 400.0),
+            slots: [
+                Slot(id: "use", offset: (0.0, 0.0, 0.5), facing: 0.0, pose: Sit, binding: Any),
+            ],
+            interactions: ["toilet.use"],
+            price: 160,
+        ),
+        ObjectType(
+            id: "shower",
+            name: "Dusche",
+            model: "props/sanitary/shower.glb",
+            state: { "broken": Bool(false) },
+            wear: WearProfile(per_use: 0.15, per_day: 0.1, failure_below: 30, failure_scale: 450.0),
+            slots: [
+                Slot(id: "use", offset: (0.0, 0.0, 0.0), facing: 0.0, pose: Stand, binding: Any),
+            ],
+            interactions: ["shower.use"],
+            price: 280,
+        ),
+        ObjectType(
+            id: "stove",
+            name: "Herd",
+            model: "props/kitchen/stove.glb",
+            state: { "broken": Bool(false) },
+            wear: WearProfile(per_use: 0.25, per_day: 0.05, failure_below: 35, failure_scale: 350.0),
+            slots: [
+                Slot(id: "cook", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
+            ],
+            interactions: ["stove.cook"],
+            price: 340,
+        ),
+        ObjectType(
+            id: "faucet",
+            name: "Wasserhahn",
+            model: "props/sanitary/faucet.glb",
+            state: { "broken": Bool(false) },
+            wear: WearProfile(per_use: 0.15, per_day: 0.1, failure_below: 35, failure_scale: 400.0),
+            slots: [
+                Slot(id: "use", offset: (0.0, 0.0, 0.6), facing: 180.0, pose: Stand, binding: Any),
+            ],
+            interactions: ["faucet.drink", "faucet.wash_hands"],
+            price: 90,
+        ),
+        ObjectType(
+            id: "sofa",
+            name: "Sofa",
+            model: "props/furniture/sofa.glb",
+            state: { "broken": Bool(false) },
+            slots: [
+                Slot(id: "sit", offset: (0.0, 0.0, 0.3), facing: 0.0, pose: Sit, binding: Any),
+            ],
+            interactions: ["sofa.relax"],
+            price: 260,
+        ),
+        ObjectType(
+            id: "tv",
+            name: "Fernseher",
+            model: "props/furniture/tv.glb",
+            state: { "broken": Bool(false) },
+            slots: [
+                Slot(id: "watch", offset: (0.0, 0.0, 1.8), facing: 180.0, pose: Sit, binding: Any),
+            ],
+            interactions: ["tv.watch"],
+            price: 290,
+        ),
+        ObjectType(
+            id: "bakery_counter",
+            name: "Bäckerei-Theke",
+            model: "props/shop/bakery_counter.glb",
+            state: { "broken": Bool(false) },
+            slots: [
+                Slot(id: "staff", offset: (0.0, 0.0, -0.7), facing: 0.0, pose: Stand, binding: Staff),
+                Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: ["counter.serve", "bakery.breakfast"],
+            price: 450,
+        ),
+        ObjectType(
+            id: "bakery_oven",
+            name: "Backofen",
+            model: "props/shop/bakery_oven.glb",
+            state: { "broken": Bool(false) },
+            wear: WearProfile(per_use: 0.2, per_day: 0.2, failure_below: 35, failure_scale: 400.0),
+            slots: [
+                Slot(id: "bake", offset: (0.0, 0.0, 0.8), facing: 180.0, pose: Stand, binding: Staff),
+            ],
+            interactions: ["oven.bake"],
+            price: 900,
+        ),
+        ObjectType(
+            id: "kiosk_counter",
+            name: "Kiosk-Theke",
+            model: "props/shop/kiosk_counter.glb",
+            state: { "broken": Bool(false) },
+            slots: [
+                Slot(id: "staff", offset: (0.0, 0.0, -0.7), facing: 0.0, pose: Stand, binding: Staff),
+                Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: ["counter.serve", "kiosk.snack"],
+            price: 400,
+        ),
+        ObjectType(
+            id: "outside_workplace",
+            name: "Arbeitsplatz (Außenwelt)",
+            model: "",
+            state: {},
+            slots: [
+                Slot(id: "work", offset: (0.0, 0.0, 0.0), facing: 0.0, pose: Stand, binding: Any),
+            ],
+            interactions: ["work.commuter_shift"],
+            price: 0,
+        ),
+        ObjectType(
+            id: "tram_stop",
+            name: "Tram-Haltestelle",
+            model: "props/street/tram_stop.glb",
+            state: {},
+            slots: [
+                Slot(id: "wait", offset: (0.0, 0.0, 0.0), facing: 0.0, pose: Stand, binding: Any),
+            ],
+            interactions: ["tram.board"],
+            price: 0,
+        ),
+    ],
+)

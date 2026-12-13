@@ -1,0 +1,930 @@
+//! Smart Objects, Slot-Belegung und Auswertung von Ein-Schritt-Interaktionen
+//! (Umsetzungsplan M1, Aufgabe 1.3; Projektplan „Smart Objects und Interaktionsvertrag“).
+//!
+//! Der Vertrag gilt identisch für NPCs und den Spieler (Leitprinzip 2).
+
+use crate::components::{Agent, Needs, PlayerControlled};
+use crate::determinism::StateHasher;
+use crate::scheduler::AgentRng;
+use crate::world::Clock;
+use bevy_ecs::prelude::*;
+use city_content::{ExecutionMode, Interaction, ObjectType, Registry, SlotBinding, StateValue};
+use city_core::rules::{Condition, Effect};
+use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use rand_chacha::ChaCha8Rng;
+use rand_chacha::rand_core::Rng;
+use std::collections::BTreeMap;
+use thiserror::Error;
+
+/// Katalog aller Objekttypen und Interaktionen aus der `Registry`.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct ObjectCatalog {
+    pub objects: BTreeMap<String, ObjectType>,
+    pub interactions: BTreeMap<String, Interaction>,
+}
+
+impl ObjectCatalog {
+    pub fn from_registry(registry: &Registry) -> Self {
+        Self {
+            objects: registry.objects.clone(),
+            interactions: registry.interactions.clone(),
+        }
+    }
+}
+
+/// Zuordnung stabile `ObjectId` → Entity (verhindert doppelte IDs und
+/// garantiert deterministische Sortierung analog zu `AgentIndex`).
+#[derive(Resource, Debug, Default)]
+pub struct ObjectIndex(pub BTreeMap<ObjectId, Entity>);
+
+/// Endzeiten aller laufenden Interaktionen, damit `SimWorld::next_event_tick(&self)`
+/// den nächsten Abschluss-Tick ohne `&mut self` bestimmen kann.
+#[derive(Resource, Debug, Default)]
+pub struct InteractionSchedule {
+    active_ends: BTreeMap<AgentId, SimTime>,
+}
+
+impl InteractionSchedule {
+    pub fn record(&mut self, agent: AgentId, ends_at: SimTime) {
+        self.active_ends.insert(agent, ends_at);
+    }
+
+    pub fn remove(&mut self, agent: AgentId) {
+        self.active_ends.remove(&agent);
+    }
+
+    /// Frühester Abschlusszeitpunkt einer laufenden Interaktion.
+    pub fn next_end(&self) -> Option<SimTime> {
+        self.active_ends.values().copied().min()
+    }
+}
+
+/// Instanz eines Smart Objects in der Simulationswelt.
+#[derive(Component, Clone, Debug)]
+pub struct SmartObject {
+    pub id: ObjectId,
+    pub type_id: String,
+    pub place: PlaceId,
+}
+
+/// Dynamischer Zustand eines Smart Objects (Flags, Zustandswert, belegte Slots).
+#[derive(Component, Clone, Debug, Default)]
+pub struct ObjectState {
+    pub values: BTreeMap<String, StateValue>,
+    pub occupied_slots: BTreeMap<String, AgentId>,
+    pub condition: u8,
+}
+
+impl ObjectState {
+    pub fn from_type(def: &ObjectType) -> Self {
+        Self {
+            values: def.state.clone(),
+            occupied_slots: BTreeMap::new(),
+            condition: 100,
+        }
+    }
+
+    pub fn flag(&self, key: &str) -> bool {
+        matches!(self.values.get(key), Some(StateValue::Bool(true)))
+    }
+
+    pub fn set_flag(&mut self, key: impl Into<String>, value: bool) {
+        self.values.insert(key.into(), StateValue::Bool(value));
+    }
+
+    pub fn is_slot_free(&self, slot: &str) -> bool {
+        !self.occupied_slots.contains_key(slot)
+    }
+
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(u64::from(self.condition));
+        h.write_u64(self.values.len() as u64);
+        for (k, v) in &self.values {
+            h.write_str(k);
+            match v {
+                StateValue::Bool(b) => {
+                    h.write_u64(1);
+                    h.write_u64(u64::from(*b));
+                }
+                StateValue::Int(i) => {
+                    h.write_u64(2);
+                    h.write_u64(*i as u64);
+                }
+                StateValue::Float(f) => {
+                    h.write_u64(3);
+                    h.write_f32(*f);
+                }
+                StateValue::Text(s) => {
+                    h.write_u64(4);
+                    h.write_str(s);
+                }
+            }
+        }
+        h.write_u64(self.occupied_slots.len() as u64);
+        for (slot, agent) in &self.occupied_slots {
+            h.write_str(slot);
+            h.write_u64(u64::from(agent.raw()));
+        }
+    }
+}
+
+/// Laufende Ein-Schritt-Interaktion eines Agenten.
+#[derive(Component, Clone, Debug)]
+pub struct ActiveInteraction {
+    pub object_id: ObjectId,
+    pub object_entity: Entity,
+    pub interaction_id: String,
+    pub slot: String,
+    pub started_at: SimTime,
+    pub ends_at: SimTime,
+    pub last_applied_at: SimTime,
+}
+
+/// Kontext eines Akteurs für die Vertragsprüfung beim Start einer Interaktion.
+///
+/// Hinweis: Die automatische Ableitung von `is_staff` aus `Role` und Arbeitsort
+/// erfolgt ab #8/#10; der Vertrag prüft `SlotBinding` bereits hier verbindlich.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InteractionContext {
+    pub mode: ExecutionMode,
+    pub room_accessible: bool,
+    pub is_staff: bool,
+}
+
+impl InteractionContext {
+    pub const fn npc(room_accessible: bool, is_staff: bool) -> Self {
+        Self {
+            mode: ExecutionMode::Npc,
+            room_accessible,
+            is_staff,
+        }
+    }
+}
+
+/// Grund, warum eine Interaktion nicht gestartet werden darf.
+#[derive(Debug, Error, PartialEq)]
+pub enum InteractionError {
+    #[error("Objekt {0} existiert bereits")]
+    DuplicateObjectId(ObjectId),
+    #[error("unbekannter Objekttyp `{0}`")]
+    UnknownObjectType(String),
+    #[error("unbekannte Interaktion `{0}`")]
+    UnknownInteraction(String),
+    #[error("Objekttyp `{object_type}` bietet Interaktion `{interaction}` nicht an")]
+    InteractionNotOffered {
+        object_type: String,
+        interaction: String,
+    },
+    #[error("Slot `{slot}` existiert nicht an Objekttyp `{object_type}`")]
+    MissingSlot { object_type: String, slot: String },
+    #[error("Ausführungsmodus {mode:?} ist für Interaktion `{interaction}` nicht erlaubt")]
+    ModeNotAllowed {
+        interaction: String,
+        mode: ExecutionMode,
+    },
+    #[error("Slot `{slot}` erfordert Bindung {binding:?}")]
+    SlotBindingMismatch { slot: String, binding: SlotBinding },
+    #[error("Raum des Objekts ist nicht zugänglich")]
+    RoomInaccessible,
+    #[error("Slot `{slot}` ist bereits von {by} belegt")]
+    SlotOccupied { slot: String, by: AgentId },
+    #[error("Bedingung nicht erfüllt: {0:?}")]
+    ConditionFailed(Condition),
+    #[error("Agent {0} führt bereits eine Interaktion aus")]
+    AgentBusy(AgentId),
+    #[error("Agent-Entity nicht gefunden")]
+    AgentNotFound,
+    #[error("Objekt-Entity nicht gefunden")]
+    ObjectNotFound,
+}
+
+/// Prüft die in M1 relevanten Vertragsbedingungen einer Interaktion:
+/// Ausführungsmodus, Raumzugang, Slot-Bindung, freier Slot sowie Objekt-Flags.
+pub fn check_interaction_conditions(
+    interaction: &Interaction,
+    state: &ObjectState,
+    slot: &str,
+    slot_binding: SlotBinding,
+    ctx: InteractionContext,
+) -> Result<(), InteractionError> {
+    if !interaction.modes.contains(&ctx.mode) {
+        return Err(InteractionError::ModeNotAllowed {
+            interaction: interaction.id.clone(),
+            mode: ctx.mode,
+        });
+    }
+    if !ctx.room_accessible {
+        return Err(InteractionError::RoomInaccessible);
+    }
+    if slot_binding == SlotBinding::Staff && !ctx.is_staff {
+        return Err(InteractionError::SlotBindingMismatch {
+            slot: slot.to_owned(),
+            binding: slot_binding,
+        });
+    }
+    if let Some(&occupant) = state.occupied_slots.get(slot) {
+        return Err(InteractionError::SlotOccupied {
+            slot: slot.to_owned(),
+            by: occupant,
+        });
+    }
+    for cond in &interaction.conditions {
+        match cond {
+            Condition::ObjectFlag(flag) => {
+                if !state.flag(flag) {
+                    return Err(InteractionError::ConditionFailed(cond.clone()));
+                }
+            }
+            Condition::NotObjectFlag(flag) => {
+                if state.flag(flag) {
+                    return Err(InteractionError::ConditionFailed(cond.clone()));
+                }
+            }
+            // M2-Bedingungen (Inventar, Eigentum/Rechte) werden ab M2 ausgewertet.
+            Condition::InventoryHasTag(_) | Condition::MayModify => {}
+        }
+    }
+    Ok(())
+}
+
+/// Zieht eine deterministische Dauer in Ticks innerhalb `[min, max]` aus dem
+/// persistenten Zufallsgenerator des Agenten (`AgentRng`).
+pub fn draw_duration_ticks(rng: &mut ChaCha8Rng, interaction: &Interaction) -> u64 {
+    let min = interaction.duration.min_ticks();
+    let max = interaction.duration.max_ticks();
+    if min >= max {
+        return min;
+    }
+    let span = max - min + 1;
+    min + (rng.next_u64() % span)
+}
+
+/// Wendet kontinuierliche Effekte (`ChangeNeedOverTime`) für `elapsed_ticks` an.
+pub fn apply_over_time_effects(interaction: &Interaction, needs: &mut Needs, elapsed_ticks: u64) {
+    if elapsed_ticks == 0 {
+        return;
+    }
+    let hours = elapsed_ticks as f32 / SimTime::TICKS_PER_HOUR as f32;
+    for effect in &interaction.effects {
+        if let Effect::ChangeNeedOverTime(need_id, rate_per_hour) = effect {
+            let entry = needs.values.entry(need_id.clone()).or_insert(0.0);
+            *entry = (*entry + rate_per_hour * hours).clamp(0.0, 100.0);
+        }
+    }
+}
+
+/// Wendet Abschlusseffekte einer Interaktion genau einmal an.
+///
+/// Agenten-Effekte (`ChangeNeed`) wirken auch dann, wenn das Objekt inzwischen
+/// entfernt wurde (`state == None`). Bei `Effect::SetCondition` wird in M1
+/// vereinfachend `max` gesetzt; Qualitätsskalierung zwischen `min` und `max`
+/// folgt ab M2/M4.
+pub fn apply_completion_effects(
+    interaction: &Interaction,
+    needs: &mut Needs,
+    state: Option<&mut ObjectState>,
+) {
+    let mut state = state;
+    for effect in &interaction.effects {
+        match effect {
+            Effect::ChangeNeed(need_id, delta) => {
+                let entry = needs.values.entry(need_id.clone()).or_insert(0.0);
+                *entry = (*entry + *delta as f32).clamp(0.0, 100.0);
+            }
+            Effect::SetFlag(flag, value) => {
+                if let Some(obj_state) = state.as_deref_mut() {
+                    obj_state.set_flag(flag.clone(), *value);
+                }
+            }
+            Effect::SetCondition { max, .. } => {
+                if let Some(obj_state) = state.as_deref_mut() {
+                    obj_state.condition = (*max).min(100);
+                }
+            }
+            Effect::ChangeNeedOverTime(_, _) | Effect::ConsumeTag(_) => {}
+        }
+    }
+}
+
+/// Verarbeitet laufende Interaktionen in `SimSet::Execute` in fester `AgentId`-Reihenfolge:
+/// - `ChangeNeedOverTime` wird an `NEEDS_PERIOD`-ausgerichteten Ticks und beim Abschluss
+///   angewendet (bit-identisch mit und ohne Ereignissprung).
+/// - Bei `now >= ends_at` werden Abschlusseffekte genau einmal angewendet, der Slot
+///   freigegeben und `ActiveInteraction` immer bereinigt (auch wenn Katalogeintrag
+///   oder Objekt zwischenzeitlich fehlen).
+pub fn advance_interactions(world: &mut World) {
+    let now = world.resource::<Clock>().now;
+    let is_aligned = now.is_aligned(SimTime::NEEDS_PERIOD);
+
+    let mut active_rows: Vec<(AgentId, Entity, ActiveInteraction)> = {
+        let mut q = world.query::<(Entity, &Agent, &ActiveInteraction)>();
+        q.iter(world)
+            .map(|(e, a, act)| (a.id, e, act.clone()))
+            .collect()
+    };
+    active_rows.sort_by_key(|(id, _, _)| *id);
+
+    for (agent_id, agent_entity, mut active) in active_rows {
+        let finished = now >= active.ends_at;
+        if !finished && !is_aligned {
+            continue;
+        }
+        let interaction = world
+            .resource::<ObjectCatalog>()
+            .interactions
+            .get(&active.interaction_id)
+            .cloned();
+
+        let target_tick = now.min(active.ends_at);
+        let elapsed = target_tick
+            .ticks()
+            .saturating_sub(active.last_applied_at.ticks());
+
+        if let Some(ref interaction) = interaction
+            && elapsed > 0
+            && let Some(mut needs) = world.get_mut::<Needs>(agent_entity)
+        {
+            apply_over_time_effects(interaction, &mut needs, elapsed);
+        }
+        active.last_applied_at = target_tick;
+
+        if finished {
+            if let Some(ref interaction) = interaction {
+                let mut needs_snapshot = world
+                    .get::<Needs>(agent_entity)
+                    .cloned()
+                    .unwrap_or_default();
+                if let Some(mut obj_state) = world.get_mut::<ObjectState>(active.object_entity) {
+                    apply_completion_effects(
+                        interaction,
+                        &mut needs_snapshot,
+                        Some(&mut obj_state),
+                    );
+                    obj_state.occupied_slots.remove(&active.slot);
+                } else {
+                    apply_completion_effects(interaction, &mut needs_snapshot, None);
+                }
+                if let Some(mut needs) = world.get_mut::<Needs>(agent_entity) {
+                    *needs = needs_snapshot;
+                }
+            } else if let Some(mut obj_state) = world.get_mut::<ObjectState>(active.object_entity) {
+                // Katalogeintrag fehlt: Slot dennoch freigeben, damit kein Dauerblock entsteht.
+                obj_state.occupied_slots.remove(&active.slot);
+            }
+            world.entity_mut(agent_entity).remove::<ActiveInteraction>();
+            world.resource_mut::<InteractionSchedule>().remove(agent_id);
+        } else if let Some(mut act) = world.get_mut::<ActiveInteraction>(agent_entity) {
+            act.last_applied_at = active.last_applied_at;
+        }
+    }
+}
+
+/// Startet eine Ein-Schritt-Interaktion intern für `agent_entity` an `object_entity`,
+/// nachdem alle Vertragsbedingungen (Modus, Raumzugang, Slot-Bindung, Flags) geprüft wurden.
+///
+/// Interne API für Simulationssysteme und Tests; Spiel- und Tool-Eingaben laufen
+/// ausschließlich über `Intent::ChooseInteraction` (`CLAUDE.md`).
+pub(crate) fn start_interaction_in_world(
+    world: &mut World,
+    agent_entity: Entity,
+    object_entity: Entity,
+    interaction_id: &str,
+    ctx: InteractionContext,
+    override_duration_ticks: Option<u64>,
+) -> Result<SimTime, InteractionError> {
+    let agent_id = world
+        .get::<Agent>(agent_entity)
+        .ok_or(InteractionError::AgentNotFound)?
+        .id;
+    let is_player = world.get::<PlayerControlled>(agent_entity).is_some();
+    if is_player && ctx.mode == ExecutionMode::Npc {
+        return Err(InteractionError::ModeNotAllowed {
+            interaction: interaction_id.to_owned(),
+            mode: ctx.mode,
+        });
+    }
+    if !is_player && ctx.mode != ExecutionMode::Npc {
+        return Err(InteractionError::ModeNotAllowed {
+            interaction: interaction_id.to_owned(),
+            mode: ctx.mode,
+        });
+    }
+    if world.get::<ActiveInteraction>(agent_entity).is_some() {
+        return Err(InteractionError::AgentBusy(agent_id));
+    }
+
+    let (object_id, object_type_id) = {
+        let obj = world
+            .get::<SmartObject>(object_entity)
+            .ok_or(InteractionError::ObjectNotFound)?;
+        (obj.id, obj.type_id.clone())
+    };
+
+    let (object_def, interaction) = {
+        let catalog = world.resource::<ObjectCatalog>();
+        let object_def = catalog
+            .objects
+            .get(&object_type_id)
+            .cloned()
+            .ok_or_else(|| InteractionError::UnknownObjectType(object_type_id.clone()))?;
+        if !object_def
+            .interactions
+            .iter()
+            .any(|id| id == interaction_id)
+        {
+            return Err(InteractionError::InteractionNotOffered {
+                object_type: object_type_id,
+                interaction: interaction_id.to_owned(),
+            });
+        }
+        let interaction = catalog
+            .interactions
+            .get(interaction_id)
+            .cloned()
+            .ok_or_else(|| InteractionError::UnknownInteraction(interaction_id.to_owned()))?;
+        (object_def, interaction)
+    };
+
+    let slot_id = interaction
+        .actors
+        .first()
+        .map(|a| a.slot.clone())
+        .ok_or_else(|| InteractionError::MissingSlot {
+            object_type: object_def.id.clone(),
+            slot: String::new(),
+        })?;
+    let slot_def = object_def
+        .slot(&slot_id)
+        .ok_or_else(|| InteractionError::MissingSlot {
+            object_type: object_def.id.clone(),
+            slot: slot_id.clone(),
+        })?;
+
+    let now = world.resource::<Clock>().now;
+
+    {
+        let state = world
+            .get::<ObjectState>(object_entity)
+            .ok_or(InteractionError::ObjectNotFound)?;
+        check_interaction_conditions(&interaction, state, &slot_id, slot_def.binding, ctx)?;
+    }
+
+    let duration_ticks = match override_duration_ticks {
+        Some(ticks) => ticks,
+        None => {
+            let mut rng = world
+                .get_mut::<AgentRng>(agent_entity)
+                .ok_or(InteractionError::AgentNotFound)?;
+            draw_duration_ticks(&mut rng.0, &interaction)
+        }
+    };
+    let ends_at = now + duration_ticks;
+
+    if let Some(mut state) = world.get_mut::<ObjectState>(object_entity) {
+        state.occupied_slots.insert(slot_id.clone(), agent_id);
+    }
+
+    world.entity_mut(agent_entity).insert(ActiveInteraction {
+        object_id,
+        object_entity,
+        interaction_id: interaction.id,
+        slot: slot_id,
+        started_at: now,
+        ends_at,
+        last_applied_at: now,
+    });
+    world
+        .resource_mut::<InteractionSchedule>()
+        .record(agent_id, ends_at);
+
+    Ok(ends_at)
+}
+
+/// Verarbeitet eingegangene `Intent::ChooseInteraction`-Einträge für einen
+/// `PlayerControlled`-Agenten über den regulären Interaktionsvertrag.
+///
+/// Existiert noch kein `PlayerControlled`-Agent (z. B. in reinen NPC-Läufen
+/// oder Intent-Puffer-Tests), bleiben `pending_choices` unverändert erhalten.
+pub fn dispatch_player_interaction_intents(world: &mut World) {
+    let player_entity = {
+        let mut q = world.query_filtered::<Entity, (With<Agent>, With<PlayerControlled>)>();
+        q.iter(world).next()
+    };
+    let Some(player_entity) = player_entity else {
+        return;
+    };
+
+    let choices = std::mem::take(
+        &mut world
+            .resource_mut::<crate::intents::SimInputs>()
+            .pending_choices,
+    );
+    for (object_id, interaction_id) in choices {
+        let Some(&object_entity) = world.resource::<ObjectIndex>().0.get(&object_id) else {
+            continue;
+        };
+        let ctx = InteractionContext {
+            mode: ExecutionMode::PlayerAuto,
+            room_accessible: true,
+            is_staff: false,
+        };
+        let _ = start_interaction_in_world(
+            world,
+            player_entity,
+            object_entity,
+            &interaction_id,
+            ctx,
+            None,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::SimWorld;
+    use city_content::{Actor, DurationSpec, GameDuration, Interruptibility};
+    use std::path::Path;
+
+    fn repo_registry() -> Registry {
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap()
+    }
+
+    #[test]
+    fn sleeping_raises_energy_over_time_and_applies_completion_once() {
+        let reg = repo_registry();
+        let mut sim = SimWorld::new(42, &reg);
+        let agent = sim.spawn_agent(AgentId(1));
+        let bed = sim.spawn_object(ObjectId(1), "bed", PlaceId(0)).unwrap();
+
+        // Startwerte senken, damit Energie- und Komfortgewinn nicht am Deckel (100) abgeschnitten werden.
+        {
+            let mut needs = sim.world_mut().get_mut::<Needs>(agent).unwrap();
+            needs.values.insert("energy".into(), 20.0);
+            needs.values.insert("comfort".into(), 40.0);
+        }
+
+        // Exakt 7 Spielstunden schlafen.
+        let sleep_ticks = 7 * SimTime::TICKS_PER_HOUR;
+        let ends_at = sim
+            .start_interaction_with_duration(
+                agent,
+                bed,
+                "bed.sleep",
+                InteractionContext::npc(true, false),
+                Some(sleep_ticks),
+            )
+            .unwrap();
+        assert_eq!(ends_at, SimTime(sleep_ticks));
+
+        // Nach 3,5 Stunden: Energie ist gestiegen (+12/h minus 4/h regulärer Abbau = +8/h -> ~+28),
+        // aber der Abschlusseffekt (+10 Komfort) wurde noch NICHT angewendet.
+        sim.run_until(SimTime(sleep_ticks / 2), true);
+        let mid_needs = sim.world().get::<Needs>(agent).unwrap().clone();
+        assert!(
+            mid_needs.values["energy"] > 45.0 && mid_needs.values["energy"] < 51.0,
+            "Energie zur Halbzeit unerwartet: {}",
+            mid_needs.values["energy"]
+        );
+        assert!(
+            (mid_needs.values["comfort"] - 40.0).abs() < 0.01,
+            "Abschlusseffekt darf vor Ende nicht greifen: {}",
+            mid_needs.values["comfort"]
+        );
+        assert!(
+            !sim.world()
+                .get::<ObjectState>(bed)
+                .unwrap()
+                .is_slot_free("sleep")
+        );
+
+        // Bis über das Ende hinaus laufen lassen (weitere 30 Minuten danach):
+        // Abschlusseffekt (+10 Komfort) muss genau einmal greifen (40 -> 50) und der Slot frei sein.
+        sim.run_until(ends_at + 30 * SimTime::TICKS_PER_MINUTE, true);
+        let end_needs = sim.world().get::<Needs>(agent).unwrap().clone();
+        assert!(
+            (end_needs.values["comfort"] - 50.0).abs() < 0.01,
+            "Abschlusseffekt (+10 Komfort) muss genau einmal greifen, ist {}",
+            end_needs.values["comfort"]
+        );
+        assert!(
+            end_needs.values["energy"] > 70.0,
+            "Energie nach 7 h Schlaf muss deutlich gestiegen sein, ist {}",
+            end_needs.values["energy"]
+        );
+        assert!(sim.world().get::<ActiveInteraction>(agent).is_none());
+        assert!(
+            sim.world()
+                .get::<ObjectState>(bed)
+                .unwrap()
+                .is_slot_free("sleep")
+        );
+    }
+
+    #[test]
+    fn object_flag_broken_blocks_interactions() {
+        let mut reg = repo_registry();
+        // Reparatur-Interaktion mit Condition::ObjectFlag("broken") registrieren.
+        reg.insert_interaction(Interaction {
+            id: "bed.repair".into(),
+            name: "Bett reparieren".into(),
+            tags: vec!["repair".into()],
+            actors: vec![Actor {
+                slot: "sleep".into(),
+                animation: "repair".into(),
+            }],
+            conditions: vec![Condition::ObjectFlag("broken".into())],
+            duration: DurationSpec::Fixed(GameDuration::Minutes(20)),
+            modes: vec![ExecutionMode::Npc, ExecutionMode::PlayerAuto],
+            interruptible: Interruptibility::Priority(50),
+            effects: vec![Effect::SetFlag("broken".into(), false)],
+            advertises: BTreeMap::new(),
+        })
+        .unwrap();
+        reg.objects
+            .get_mut("bed")
+            .unwrap()
+            .interactions
+            .push("bed.repair".into());
+        reg.validate().unwrap();
+
+        let mut sim = SimWorld::new(7, &reg);
+        let agent = sim.spawn_agent(AgentId(1));
+        let bed = sim.spawn_object(ObjectId(1), "bed", PlaceId(0)).unwrap();
+        let ctx = InteractionContext::npc(true, false);
+
+        // 1. Intaktes Bett (broken == false): ObjectFlag("broken") sperrt `bed.repair`.
+        let err = sim
+            .start_interaction(agent, bed, "bed.repair", ctx)
+            .unwrap_err();
+        assert_eq!(
+            err,
+            InteractionError::ConditionFailed(Condition::ObjectFlag("broken".into()))
+        );
+
+        // 2. Defektes Bett (broken == true): NotObjectFlag("broken") sperrt `bed.sleep`,
+        //    während `bed.repair` nun erlaubt ist und das Flag nach Abschluss wieder löscht.
+        sim.world_mut()
+            .get_mut::<ObjectState>(bed)
+            .unwrap()
+            .set_flag("broken", true);
+        let err_sleep = sim
+            .start_interaction(agent, bed, "bed.sleep", ctx)
+            .unwrap_err();
+        assert_eq!(
+            err_sleep,
+            InteractionError::ConditionFailed(Condition::NotObjectFlag("broken".into()))
+        );
+
+        let repair_end = sim
+            .start_interaction(agent, bed, "bed.repair", ctx)
+            .unwrap();
+        sim.run_until(repair_end + 1, true);
+        assert!(
+            !sim.world().get::<ObjectState>(bed).unwrap().flag("broken"),
+            "SetFlag(\"broken\", false) muss nach Abschluss greifen"
+        );
+    }
+
+    #[test]
+    fn duplicate_object_id_is_rejected() {
+        let reg = repo_registry();
+        let mut sim = SimWorld::new(1, &reg);
+        sim.spawn_object(ObjectId(5), "bed", PlaceId(0)).unwrap();
+        assert_eq!(
+            sim.spawn_object(ObjectId(5), "toilet", PlaceId(0)),
+            Err(InteractionError::DuplicateObjectId(ObjectId(5)))
+        );
+    }
+
+    #[test]
+    fn execution_mode_and_slot_binding_are_enforced() {
+        let reg = repo_registry();
+        let mut sim = SimWorld::new(3, &reg);
+        let npc = sim.spawn_agent(AgentId(1));
+        let player = sim.spawn_agent(AgentId(2));
+        sim.world_mut().entity_mut(player).insert(PlayerControlled);
+
+        let oven = sim
+            .spawn_object(ObjectId(1), "bakery_oven", PlaceId(0))
+            .unwrap();
+        let bed = sim.spawn_object(ObjectId(2), "bed", PlaceId(0)).unwrap();
+        let workplace = sim
+            .spawn_object(ObjectId(3), "outside_workplace", PlaceId(1))
+            .unwrap();
+
+        // Nicht-Personal darf keinen Staff-Slot (Backofen) belegen.
+        assert_eq!(
+            sim.start_interaction(npc, oven, "oven.bake", InteractionContext::npc(true, false)),
+            Err(InteractionError::SlotBindingMismatch {
+                slot: "bake".into(),
+                binding: SlotBinding::Staff,
+            })
+        );
+        // Personal darf den Backofen nutzen.
+        sim.start_interaction(npc, oven, "oven.bake", InteractionContext::npc(true, true))
+            .unwrap();
+
+        // Spieler-Agent darf `bed.sleep` nicht im Modus `PlayerActive` starten.
+        assert_eq!(
+            sim.start_interaction(
+                player,
+                bed,
+                "bed.sleep",
+                InteractionContext {
+                    mode: ExecutionMode::PlayerActive,
+                    room_accessible: true,
+                    is_staff: false,
+                }
+            ),
+            Err(InteractionError::ModeNotAllowed {
+                interaction: "bed.sleep".into(),
+                mode: ExecutionMode::PlayerActive,
+            })
+        );
+        // Spieler-Agent darf `work.commuter_shift` (nur `Npc`) nicht im Modus `PlayerAuto` starten.
+        assert_eq!(
+            sim.start_interaction(
+                player,
+                workplace,
+                "work.commuter_shift",
+                InteractionContext {
+                    mode: ExecutionMode::PlayerAuto,
+                    room_accessible: true,
+                    is_staff: false,
+                }
+            ),
+            Err(InteractionError::ModeNotAllowed {
+                interaction: "work.commuter_shift".into(),
+                mode: ExecutionMode::PlayerAuto,
+            })
+        );
+    }
+
+    #[test]
+    fn slot_occupied_and_inaccessible_room_block_interaction() {
+        let reg = repo_registry();
+        let mut sim = SimWorld::new(11, &reg);
+        let a1 = sim.spawn_agent(AgentId(1));
+        let a2 = sim.spawn_agent(AgentId(2));
+        let toilet = sim.spawn_object(ObjectId(1), "toilet", PlaceId(0)).unwrap();
+
+        assert_eq!(
+            sim.start_interaction(
+                a1,
+                toilet,
+                "toilet.use",
+                InteractionContext::npc(false, false)
+            ),
+            Err(InteractionError::RoomInaccessible)
+        );
+        sim.start_interaction(
+            a1,
+            toilet,
+            "toilet.use",
+            InteractionContext::npc(true, false),
+        )
+        .unwrap();
+        assert_eq!(
+            sim.start_interaction(
+                a2,
+                toilet,
+                "toilet.use",
+                InteractionContext::npc(true, false)
+            ),
+            Err(InteractionError::SlotOccupied {
+                slot: "use".into(),
+                by: AgentId(1),
+            })
+        );
+    }
+
+    #[test]
+    fn advance_cleans_up_even_if_object_or_catalog_entry_disappears() {
+        let reg = repo_registry();
+        // Fall 1: Objekt wird während laufender Interaktion entfernt -> Agent-Effekte
+        // greifen trotzdem, ActiveInteraction und Schedule werden bereinigt.
+        let mut sim = SimWorld::new(5, &reg);
+        let agent = sim.spawn_agent(AgentId(1));
+        let toilet = sim.spawn_object(ObjectId(1), "toilet", PlaceId(0)).unwrap();
+        sim.world_mut()
+            .get_mut::<Needs>(agent)
+            .unwrap()
+            .values
+            .insert("bladder".into(), 10.0);
+        let end = sim
+            .start_interaction_with_duration(
+                agent,
+                toilet,
+                "toilet.use",
+                InteractionContext::npc(true, false),
+                Some(120),
+            )
+            .unwrap();
+        sim.world_mut().despawn(toilet);
+        sim.run_until(end + 1, true);
+        assert!(sim.world().get::<ActiveInteraction>(agent).is_none());
+        assert!(
+            sim.world().get::<Needs>(agent).unwrap().values["bladder"] > 80.0,
+            "Agent-Effekt (+80 Blase) muss auch ohne ObjectState greifen"
+        );
+        assert!(
+            sim.world()
+                .resource::<InteractionSchedule>()
+                .next_end()
+                .is_none()
+        );
+
+        // Fall 2: Katalog-Eintrag fehlt -> Slot wird freigegeben, Agent hängt nicht fest.
+        let mut sim2 = SimWorld::new(6, &reg);
+        let a2 = sim2.spawn_agent(AgentId(2));
+        let bed = sim2.spawn_object(ObjectId(2), "bed", PlaceId(0)).unwrap();
+        let end2 = sim2
+            .start_interaction_with_duration(
+                a2,
+                bed,
+                "bed.sleep",
+                InteractionContext::npc(true, false),
+                Some(100),
+            )
+            .unwrap();
+        sim2.world_mut()
+            .resource_mut::<ObjectCatalog>()
+            .interactions
+            .remove("bed.sleep");
+        sim2.run_until(end2 + 1, true);
+        assert!(sim2.world().get::<ActiveInteraction>(a2).is_none());
+        assert!(
+            sim2.world()
+                .get::<ObjectState>(bed)
+                .unwrap()
+                .is_slot_free("sleep")
+        );
+        assert!(
+            sim2.world()
+                .resource::<InteractionSchedule>()
+                .next_end()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn interaction_fast_path_matches_full_run() {
+        let reg = repo_registry();
+        let run = |fast: bool| {
+            let mut sim = SimWorld::new(99, &reg);
+            let agent = sim.spawn_agent(AgentId(1));
+            let bed = sim.spawn_object(ObjectId(1), "bed", PlaceId(0)).unwrap();
+            sim.world_mut()
+                .get_mut::<Needs>(agent)
+                .unwrap()
+                .values
+                .insert("energy".into(), 25.0);
+            // Absichtlich ungerade Dauer (nicht an NEEDS_PERIOD ausgerichtet).
+            sim.start_interaction_with_duration(
+                agent,
+                bed,
+                "bed.sleep",
+                InteractionContext::npc(true, false),
+                Some(1_337),
+            )
+            .unwrap();
+            sim.run_until(SimTime(2_500), fast);
+            sim.state_hash()
+        };
+        assert_eq!(run(false), run(true));
+    }
+
+    #[test]
+    fn choose_interaction_intent_starts_player_interaction() {
+        let reg = repo_registry();
+        let mut sim = SimWorld::new(13, &reg);
+        let player = sim.spawn_agent(AgentId(1));
+        sim.world_mut().entity_mut(player).insert(PlayerControlled);
+        let bed = sim.spawn_object(ObjectId(7), "bed", PlaceId(0)).unwrap();
+
+        sim.push_intent(
+            SimTime(10),
+            city_core::Intent::ChooseInteraction {
+                object: ObjectId(7),
+                interaction: "bed.sleep".into(),
+            },
+        )
+        .unwrap();
+        sim.run_until(SimTime(11), true);
+
+        let active = sim
+            .world()
+            .get::<ActiveInteraction>(player)
+            .expect("Intent muss Spieler-Interaktion gestartet haben");
+        assert_eq!(active.object_id, ObjectId(7));
+        assert_eq!(active.interaction_id, "bed.sleep");
+        assert!(sim.inputs().pending_choices.is_empty());
+        assert!(
+            !sim.world()
+                .get::<ObjectState>(bed)
+                .unwrap()
+                .is_slot_free("sleep")
+        );
+    }
+}
