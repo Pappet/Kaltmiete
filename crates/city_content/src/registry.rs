@@ -205,6 +205,7 @@ impl Registry {
                     reason: "negativer Abbau".into(),
                 });
             }
+            validate_urgency_curve(need)?;
         }
         for role in self.roles.values() {
             role.validate()?;
@@ -317,6 +318,37 @@ fn sorted_ron_files(dir: &Path) -> Result<Vec<PathBuf>, ContentError> {
     Ok(paths)
 }
 
+/// Dringlichkeitskurve: mindestens zwei Stützpunkte, Werte streng aufsteigend
+/// in 0–100, Dringlichkeiten in 0–1, alles endlich.
+fn validate_urgency_curve(need: &NeedDef) -> Result<(), ContentError> {
+    let invalid = |reason: String| ContentError::Invalid {
+        id: need.id.clone(),
+        reason,
+    };
+    if need.urgency.len() < 2 {
+        return Err(invalid(
+            "Dringlichkeitskurve braucht mindestens zwei Stützpunkte".into(),
+        ));
+    }
+    for &(v, u) in &need.urgency {
+        if !v.is_finite()
+            || !u.is_finite()
+            || !(0.0..=100.0).contains(&v)
+            || !(0.0..=1.0).contains(&u)
+        {
+            return Err(invalid(format!(
+                "Stützpunkt ({v}, {u}) außerhalb von Wert 0–100 / Dringlichkeit 0–1"
+            )));
+        }
+    }
+    if need.urgency.windows(2).any(|w| w[0].0 >= w[1].0) {
+        return Err(invalid(
+            "Stützpunkte der Dringlichkeitskurve müssen streng aufsteigend sein".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn read_ron<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ContentError> {
     let text = std::fs::read_to_string(path).map_err(|source| ContentError::Io {
         path: path.to_owned(),
@@ -337,6 +369,68 @@ mod tests {
 
     fn content_dir() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")
+    }
+
+    /// Abnahme #7: Interpolation an den Stützpunkten, dazwischen und außerhalb.
+    #[test]
+    fn urgency_curve_interpolates_linearly() {
+        let need = NeedDef {
+            id: "x".into(),
+            name: String::new(),
+            decay_per_hour: 1.0,
+            start: 80.0,
+            urgency: vec![(10.0, 1.0), (50.0, 0.2), (100.0, 0.0)],
+        };
+        assert_eq!(need.urgency_at(10.0), 1.0);
+        assert_eq!(need.urgency_at(50.0), 0.2);
+        assert_eq!(need.urgency_at(100.0), 0.0);
+        assert!((need.urgency_at(30.0) - 0.6).abs() < 1e-6);
+        assert!((need.urgency_at(75.0) - 0.1).abs() < 1e-6);
+        // Außerhalb: nächster Stützpunkt.
+        assert_eq!(need.urgency_at(0.0), 1.0);
+    }
+
+    #[test]
+    fn every_repository_need_has_a_falling_curve() {
+        let registry = Registry::load_dir(content_dir()).unwrap();
+        assert_eq!(registry.needs.len(), 8);
+        for need in registry.needs.values() {
+            assert!(
+                need.urgency_at(0.0) > need.urgency_at(100.0),
+                "{}: kritisch muss dringlicher sein als erfüllt",
+                need.id
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_urgency_curves() {
+        let base = || NeedDef {
+            id: "x".into(),
+            name: String::new(),
+            decay_per_hour: 1.0,
+            start: 80.0,
+            urgency: vec![(0.0, 1.0), (100.0, 0.0)],
+        };
+        for urgency in [
+            vec![(0.0, 1.0)],
+            vec![(50.0, 1.0), (50.0, 0.0)],
+            vec![(60.0, 1.0), (20.0, 0.0)],
+            vec![(0.0, 1.5), (100.0, 0.0)],
+            vec![(-5.0, 1.0), (100.0, 0.0)],
+            vec![(0.0, f32::NAN), (100.0, 0.0)],
+        ] {
+            let mut reg = Registry::default();
+            reg.insert_need(NeedDef {
+                urgency: urgency.clone(),
+                ..base()
+            })
+            .unwrap();
+            assert!(reg.validate().is_err(), "{urgency:?} muss abgelehnt werden");
+        }
+        let mut ok = Registry::default();
+        ok.insert_need(base()).unwrap();
+        assert!(ok.validate().is_ok());
     }
 
     #[test]
