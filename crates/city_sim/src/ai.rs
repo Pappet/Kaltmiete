@@ -712,15 +712,18 @@ fn score_agent(
         let is_staff = view.is_staff(places, place);
         let ctx = InteractionContext::npc(room_accessible, is_staff);
         // Weckzeit für Interaktionen mit Wecker an diesem Ort (Notiz 0012).
-        let alarm = view
-            .next_shift
-            .zip(view.role.and_then(|(r, _)| r.workplace))
-            .and_then(|(shift, work)| {
+        // Erst berechnet, wenn ein Objekt hier eine solche Interaktion anbietet.
+        let mut alarm: Option<Option<SimTime>> = None;
+        let mut alarm_here = || {
+            *alarm.get_or_insert_with(|| {
+                let shift = view.next_shift?;
+                let work = view.role.and_then(|(r, _)| r.workplace)?;
                 let route = places.route_ticks(place, work, &view.access)?;
                 Some(SimTime::from_ticks(
                     shift.ticks().saturating_sub(route + WAKE_BUFFER_TICKS),
                 ))
-            });
+            })
+        };
         for &(object_id, object_entity) in objects {
             let (Some(object), Some(state)) = (
                 world.get::<SmartObject>(object_entity),
@@ -735,6 +738,16 @@ fn score_agent(
                 let Some(interaction) = catalog.interactions.get(interaction_id) else {
                     continue;
                 };
+                let alarm = if interaction.ends_before_work {
+                    alarm_here()
+                } else {
+                    None
+                };
+                // Bei Ankunft nach der Weckzeit gäbe es nur einen Schlaf von
+                // einem Tick, immer wieder bis Schichtbeginn: nicht anbieten.
+                if alarm.is_some_and(|alarm| view.now + route_ticks >= alarm) {
+                    continue;
+                }
                 let Some(slot) = interaction
                     .actors
                     .first()

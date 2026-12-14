@@ -73,8 +73,17 @@ Schichtbeginn`. Ausgenommen sind:
   weniger als `MIN_ALARM_WINDOW_TICKS` (60 min) bis zum Wecken blieben. So
   legt sich niemand für 15 Minuten ins Bett.
 
+Wer erst nach der Weckzeit ankäme, bekommt eine Interaktion mit Wecker gar
+nicht angeboten. Die Strafe allein reichte nicht: Bei Energie nahe 0 bringt
+`bed.sleep` rund 100 Punkte, also auch nach Abzug von 60 noch genug. Ohne
+Ausschluss würde ein erschöpfter NPC bis Schichtbeginn jeden zweiten Tick für
+einen Tick schlafen (`now + 1`). Der Test `no_sleep_offered_after_the_alarm`
+sichert das ab; die Klemme auf `now + 1` bleibt nur als Absicherung.
+
 Die Weckzeit in der Bewertung rechnet mit demselben Weg vom Ort des Objekts zum
-Arbeitsplatz wie der Start der Interaktion.
+Arbeitsplatz wie der Start der Interaktion. Sie wird je Ort nur berechnet, wenn
+dort ein Objekt eine Interaktion mit Wecker anbietet; so kostet die Bewertung
+keine zusätzlichen Wegsuchen für Läden, Bäder und Wohnzimmer.
 
 ## Alternativen
 
@@ -115,11 +124,6 @@ Arbeitsplatz wie der Start der Interaktion.
 - **Offen: Bäcker-Energie.** `oven.bake` kostet so viel Energie, dass Bäcker
   gegen Schichtende jeden Tag bei 0 ankommen, auch ausgeschlafen. Das ist eine
   Balance-Frage für den Content, kein Schlafproblem.
-- Das Mindestfenster ist eine Strafe, kein Ausschluss. Ist der Schlafdruck
-  hoch genug, kann ein NPC sich trotzdem nach der Weckzeit hinlegen und wacht
-  dann nach einem Tick wieder auf (`now + 1`). Der Abnahmetest schließt das für
-  seine Seeds aus; ein harter Ausschluss kommt mit der allgemeinen
-  Unterbrechung.
 - Die Schichtgrenze kann Beschäftigte kurz vor der Schicht untätig lassen, wenn
   nichts Kurzes mehr passt. Das ist gewollt.
 - Der Wecker gilt nur für NPCs. Für den Spieler entscheidet später die

@@ -396,3 +396,45 @@ fn staff_access_does_not_match_room_kind() {
         decision.candidates
     );
 }
+
+/// Notiz 0012: Nach der Weckzeit bietet die Bewertung keinen Schlaf mehr an,
+/// sonst schliefe ein erschöpfter NPC bis Schichtbeginn immer wieder einen
+/// Tick lang. Vorher ist Schlaf im Angebot.
+#[test]
+fn no_sleep_offered_after_the_alarm() {
+    use crate::day_plan::{DayPlans, Role};
+    use crate::objects::WAKE_BUFFER_TICKS;
+    let reg = registry();
+    let mut sim = SimWorld::new(1, &reg);
+    sim.populate_district(&reg, "mini").unwrap();
+    let (id, commuter) = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .map(|(&id, &e)| (id, e))
+        .find(|&(_, e)| sim.world().get::<Role>(e).unwrap().role_id == "commuter")
+        .unwrap();
+    let shift = sim
+        .world()
+        .get::<DayPlans>(commuter)
+        .unwrap()
+        .next_shift_start(sim.now())
+        .unwrap();
+    for (now, offered) in [
+        (SimTime(shift.ticks() - 3 * SimTime::TICKS_PER_HOUR), true),
+        (SimTime(shift.ticks() - WAKE_BUFFER_TICKS), false),
+    ] {
+        sim.world_mut().resource_mut::<Clock>().now = now;
+        set_needs(&mut sim, commuter, &[("energy", 0.0)]);
+        let world = sim.world();
+        let eval = evaluate(world, id, commuter, &objects_by_place(world));
+        assert_eq!(
+            eval.candidates
+                .iter()
+                .any(|c| c.interaction_id == "bed.sleep"),
+            offered,
+            "um {now}"
+        );
+    }
+}
