@@ -52,3 +52,11 @@ definierter Abbruch.
 - Monitor (#16) und Report (#14) lesen `TaskEvents`.
 - Öffnungszeiten von Durchgangsorten gelten beim Betreten. Ein Laden als
   Abkürzung wird nach Ladenschluss umgangen oder führt zum Abbruch.
+- **Bekannte Einschränkung:** Die Bewertung routet nur mit statischem Zugang,
+  Öffnungszeiten prüft sie nur am Ziel. Führt der einzige Weg durch einen
+  geschlossenen Durchgangsort, wählt der Agent das Ziel, bricht nach einer
+  Kante ab und wählt es erneut. Die Testviertel haben keine solche
+  Topologie. Spätestens mit dem Mini-Viertel (1.2) prüfen; dann bekommt
+  `PlaceIndex::route` die Zeit für Zwischenorte.
+- Nach einem Umweg folgen erwartetes Ende und geplante Wegzeit dem neuen Weg.
+  Ist die übernächste Kante gesperrt, wird ebenfalls ein Umweg gesucht.

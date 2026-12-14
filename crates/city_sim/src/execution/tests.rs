@@ -1,6 +1,7 @@
 use super::*;
 use crate::ai::DecisionOutcome;
 use crate::objects::{ActiveInteraction, ObjectCatalog};
+use crate::scheduler::SimLod;
 use crate::test_support::*;
 use crate::world::SimWorld;
 use std::collections::BTreeMap;
@@ -265,4 +266,153 @@ fn travel_with_fast_path_matches_full_run() {
     assert_eq!(full_hashes, fast_hashes);
     assert_eq!(full_events, fast_events);
     assert!(full_events.len() >= 3, "{full_events:?}");
+}
+
+/// Zwei Wege von der Wohnung zum Laden: über die Vorderstraße oder den Hof.
+const TWO_WAYS: &str = r#"
+DistrictDef(
+    id: "two_ways",
+    name: "Zwei Wege",
+    buildings: [
+        BuildingDef(
+            id: "house",
+            name: "Haus",
+            address: "Weg 1",
+            owner: "owner",
+            floors: 1,
+            units: [
+                UnitDef(id: "flat", kind: Apartment, name: "Wohnung", rooms: [
+                    RoomDef(id: "flat_room", kind: "living", floor: 0,
+                        rect: GridRect(x: 0, y: 0, w: 8, h: 8), access: HouseholdOnly, capacity: 2),
+                ]),
+                UnitDef(id: "shop", kind: Shop, name: "Laden", rooms: [
+                    RoomDef(id: "shop_room", kind: "shop_floor", floor: 0,
+                        rect: GridRect(x: 30, y: 0, w: 8, h: 8), access: Public, capacity: 5),
+                ]),
+            ],
+        ),
+    ],
+    outdoor: [
+        OutdoorZoneDef(id: "front_street", kind: Street, rect: GridRect(x: 0, y: 8, w: 38, h: 4)),
+        OutdoorZoneDef(id: "back_yard", kind: Street, rect: GridRect(x: 0, y: -10, w: 38, h: 10)),
+    ],
+    portals: [
+        PortalDef(a: "flat_room", b: "front_street", kind: Door(lockable: true), position: Some((2.0, 4.0))),
+        PortalDef(a: "front_street", b: "shop_room", kind: Door(lockable: true), position: Some((17.0, 4.0))),
+        PortalDef(a: "flat_room", b: "back_yard", kind: Door(lockable: true), position: Some((2.0, -3.0))),
+        PortalDef(a: "back_yard", b: "shop_room", kind: Door(lockable: true), position: Some((17.0, -3.0))),
+    ],
+)
+"#;
+
+/// Gesperrter Ort auf dem Weg: Der Agent nimmt den Umweg; Ankunft und
+/// erwartetes Ende folgen den tatsächlich gegangenen Kanten.
+#[test]
+fn locked_place_on_the_way_leads_to_detour() {
+    let mut reg = registry();
+    reg.load_district_str(TWO_WAYS).unwrap();
+    let mut sim = SimWorld::new(12, &reg);
+    sim.set_decision_logging(true);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    let flat = place(&sim, "flat_room");
+    let shop = place(&sim, "shop_room");
+    sim.spawn_object(ObjectId(1), "kiosk_counter", shop)
+        .unwrap();
+    let agent = sim.spawn_agent(AgentId(1));
+    sim.place_agent(
+        agent,
+        flat,
+        KnownPlaces {
+            home: Some(flat),
+            recent: vec![shop],
+        },
+    );
+    set_needs(&mut sim, agent, &[("hunger", 10.0)]);
+
+    let departure = sim.now();
+    decide_now(&mut sim, agent);
+    let task = sim.world().get::<CurrentTask>(agent).unwrap().clone();
+    let TaskPhase::Travelling {
+        next: first,
+        leg_arrival,
+        ..
+    } = task.phase
+    else {
+        panic!("unterwegs erwartet: {task:?}");
+    };
+    let access = crate::ai::agent_access(sim.world(), agent);
+    let other = [place(&sim, "front_street"), place(&sim, "back_yard")]
+        .into_iter()
+        .find(|&p| p != first)
+        .unwrap();
+    let leg = |a, b| {
+        sim.world()
+            .resource::<PlaceIndex>()
+            .leg_ticks(a, b, &access)
+            .unwrap()
+    };
+    let detour_end = leg_arrival + leg(flat, other) + leg(other, shop);
+
+    // Der erste Ort wird gesperrt, bevor der Agent ihn erreicht.
+    sim.set_place_locked(first, true);
+    sim.run_until(leg_arrival + 1, true);
+    assert_eq!(location(&sim, agent), flat, "nicht hineingekommen");
+    let task = sim.world().get::<CurrentTask>(agent).unwrap().clone();
+    assert!(
+        matches!(task.phase, TaskPhase::Travelling { next, .. } if next == other),
+        "{task:?}"
+    );
+    assert_eq!(task.expected_end, detour_end);
+    assert_eq!(task.planned_route_ticks, detour_end - departure);
+
+    sim.run_until(detour_end + 1, true);
+    assert_eq!(location(&sim, agent), shop);
+    let active = sim.world().get::<ActiveInteraction>(agent).unwrap();
+    assert_eq!(active.started_at, detour_end);
+    assert!(
+        sim.drain_task_events()
+            .iter()
+            .all(|e| !matches!(e.kind, TaskEventKind::Aborted(_)))
+    );
+}
+
+/// Zwei Agenten erreichen im selben Tick denselben Slot: Die kleinere
+/// `AgentId` bekommt ihn, der andere bricht mit „Slot belegt“ ab und wählt im
+/// Folgetick neu (bis #12 Reservierungen bringt).
+#[test]
+fn slot_taken_on_arrival_aborts_the_later_agent() {
+    let (mut sim, first) = hungry_neighbour(14);
+    let living = place(&sim, "apt_1_living");
+    let bakery = place(&sim, "bakery_floor");
+    let second = sim.spawn_agent(AgentId(2));
+    let mut known = home_known(&sim);
+    known.remember(bakery);
+    sim.place_agent(second, living, known);
+    set_needs(&mut sim, second, &[("hunger", 15.0)]);
+    let now = sim.now();
+    for (id, e) in [(AgentId(1), first), (AgentId(2), second)] {
+        sim.world_mut().get_mut::<SimLod>(e).unwrap().next_wake = now;
+        sim.world_mut()
+            .resource_mut::<crate::scheduler::WakeQueue>()
+            .schedule(id, now);
+    }
+    sim.step();
+    let arrival = sim.world().get::<CurrentTask>(first).unwrap().expected_end;
+    assert_eq!(
+        sim.world().get::<CurrentTask>(second).unwrap().expected_end,
+        arrival
+    );
+
+    sim.run_until(arrival + 2, true);
+    assert!(sim.world().get::<ActiveInteraction>(first).is_some());
+    let events = sim.drain_task_events();
+    assert!(
+        events.iter().any(|e| e.agent == AgentId(2)
+            && e.at == arrival
+            && e.kind == TaskEventKind::Aborted(AbortReason::SlotTaken)),
+        "{events:?}"
+    );
+    let decision = sim.decision_log(second).unwrap().latest().unwrap();
+    assert_eq!(decision.trigger, DecisionTrigger::TaskAborted);
+    assert_eq!(decision.at, arrival + 1);
 }

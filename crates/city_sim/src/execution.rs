@@ -379,6 +379,8 @@ pub fn advance_travel(world: &mut World) {
             continue;
         };
         if now < leg_arrival {
+            // Zu früh geweckt: Ankunft bleibt das nächste Ereignis.
+            schedule_wake(world, id, entity, leg_arrival);
             continue;
         }
         let access = crate::ai::agent_access(world, entity);
@@ -433,23 +435,64 @@ fn arrive_at(
         }
         let mut route = vec![next];
         route.extend(remaining);
-        continue_from(world, id, entity, task, &route, access);
+        continue_or_reroute(world, id, entity, task, &route, access);
         return;
     }
-    // Nicht hineingekommen: vom aktuellen Ort aus neu routen, ohne `next`.
+    // Nicht hineingekommen: vom aktuellen Ort aus Umweg ohne `next`.
+    reroute(world, id, entity, task, next, access);
+}
+
+/// Sucht vom aktuellen Ort einen Weg zum Ziel, der `avoid` meidet, und setzt
+/// die Reise fort; ohne Weg bricht der Task mit „Ziel unerreichbar“ ab.
+/// Erwartetes Ende und geplante Wegzeit folgen dem neuen Weg.
+fn reroute(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    mut task: CurrentTask,
+    avoid: PlaceId,
+    access: &AccessContext,
+) {
+    let now = world.resource::<Clock>().now;
     let here = world.get::<Location>(entity).map(|l| l.place);
-    let mut avoid = access.clone();
-    avoid.locked_places.insert(next);
-    let route = here.and_then(|h| world.resource::<PlaceIndex>().route(h, task.place, &avoid));
+    let mut avoiding = access.clone();
+    avoiding.locked_places.insert(avoid);
+    let route = here.and_then(|h| {
+        world
+            .resource::<PlaceIndex>()
+            .route(h, task.place, &avoiding)
+    });
     match route {
         Some(route) if route.places.len() > 1 => {
-            continue_from(world, id, entity, task, &route.places, &avoid);
+            task.expected_end = now + route.cost_ticks;
+            task.planned_route_ticks = (now - task.started_at) + route.cost_ticks;
+            if !continue_from(world, id, entity, task.clone(), &route.places, &avoiding) {
+                abort(world, id, entity, &task, AbortReason::Unreachable);
+            }
         }
         _ => abort(world, id, entity, &task, AbortReason::Unreachable),
     }
 }
 
 /// Setzt die Reise ab `route[0]` (aktueller Ort) mit der nächsten Kante fort.
+/// Ist die nächste Kante gesperrt, wird einmal ein Umweg gesucht.
+fn continue_or_reroute(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    task: CurrentTask,
+    route: &[PlaceId],
+    access: &AccessContext,
+) {
+    if !continue_from(world, id, entity, task.clone(), route, access) {
+        match route.get(1) {
+            Some(&blocked) => reroute(world, id, entity, task, blocked, access),
+            None => abort(world, id, entity, &task, AbortReason::Unreachable),
+        }
+    }
+}
+
+/// Plant die nächste Kante ab `route[0]`; `false`, wenn sie nicht begehbar ist.
 fn continue_from(
     world: &mut World,
     id: AgentId,
@@ -457,12 +500,11 @@ fn continue_from(
     mut task: CurrentTask,
     route: &[PlaceId],
     access: &AccessContext,
-) {
+) -> bool {
     let now = world.resource::<Clock>().now;
     let leg = first_leg(world.resource::<PlaceIndex>(), route, access);
     let Some((next, leg_ticks, remaining)) = leg else {
-        abort(world, id, entity, &task, AbortReason::Unreachable);
-        return;
+        return false;
     };
     let leg_arrival = now + leg_ticks.max(1);
     task.phase = TaskPhase::Travelling {
@@ -472,6 +514,7 @@ fn continue_from(
     };
     world.entity_mut(entity).insert(task);
     schedule_wake(world, id, entity, leg_arrival);
+    true
 }
 
 /// Abschluss einer Interaktion (aus `advance_interactions`): Ereignis, Task
