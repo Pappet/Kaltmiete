@@ -496,6 +496,8 @@ struct Evaluation {
     entity: Entity,
     /// Läuft gerade eine Interaktion, entscheidet der Agent nicht.
     busy_until: Option<SimTime>,
+    /// Spieler wählen selbst (Intents); die Aktionswahl lässt sie unberührt.
+    is_player: bool,
     /// Alle gültigen Kandidaten, absteigend nach Score (stabil sortiert).
     candidates: Vec<CandidateScore>,
     block: Option<(BlockKind, BlockHardness)>,
@@ -537,10 +539,10 @@ impl AgentView<'_> {
         }
         meta.is_some_and(|m| {
             def.staff_access.iter().any(|s| {
-                *s == m.key
-                    || *s == m.kind
-                    || m.unit_id.as_ref() == Some(s)
-                    || m.building_id.as_ref() == Some(s)
+                // Wie `DistrictLayout::can_enter`: nur stabile IDs, nie der
+                // Raumtyp, sonst hätte Personal Rechte in fremden Betrieben
+                // desselben Typs.
+                *s == m.key || m.unit_id.as_ref() == Some(s) || m.building_id.as_ref() == Some(s)
             })
         })
     }
@@ -671,7 +673,7 @@ fn score_agent(
                 {
                     continue;
                 }
-                out.push(score_interaction(
+                let scored = score_interaction(
                     view,
                     curves,
                     interaction,
@@ -690,7 +692,11 @@ fn score_agent(
                         preference: 0.0,
                         total: 0.0,
                     },
-                ));
+                );
+                // Nicht endliche Scores würden `total_cmp` nach vorn sortieren.
+                if scored.total.is_finite() {
+                    out.push(scored);
+                }
             }
         }
     }
@@ -797,12 +803,13 @@ fn evaluate(
         id,
         entity,
         busy_until: world.get::<ActiveInteraction>(entity).map(|a| a.ends_at),
+        is_player: world.get::<PlayerControlled>(entity).is_some(),
         candidates: Vec::new(),
         block: block.map(|(b, ..)| (b.kind, b.hardness)),
         block_end: block.map(|(.., end)| end),
     };
-    if eval.busy_until.is_some() || world.get::<PlayerControlled>(entity).is_some() {
-        return eval; // Spieler wählen selbst (Intents).
+    if eval.busy_until.is_some() || eval.is_player {
+        return eval;
     }
     let Some(needs) = world.get::<Needs>(entity) else {
         return eval;
@@ -907,6 +914,7 @@ fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) 
         id,
         entity,
         busy_until,
+        is_player,
         candidates,
         block,
         block_end,
@@ -922,6 +930,11 @@ fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) 
             stats.wakes += 1;
             stats.last_order = counter;
         }
+    }
+
+    // Spieler: kein Zufallswurf, keine neue Weckung, kein Protokolleintrag.
+    if is_player {
+        return;
     }
 
     // Läuft eine Interaktion, weckt ihr Abschluss den Agenten (TaskEnded).

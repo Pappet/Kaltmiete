@@ -47,7 +47,7 @@ DistrictDef(
                     rooms: [
                         RoomDef(
                             id: "bakery_floor",
-                            kind: "shop_floor",
+                            kind: "bakery",
                             floor: 0,
                             rect: GridRect(x: 12, y: 0, w: 8, h: 8),
                             access: Public,
@@ -490,4 +490,68 @@ fn known_places_remember_without_duplicates() {
     assert_eq!(k.recent.len(), RECENT_PLACES);
     assert_eq!(k.recent.last(), Some(&PlaceId(5)));
     assert_eq!(k.recent.iter().filter(|&&p| p == PlaceId(5)).count(), 1);
+}
+
+/// Review #25: Spieler wählen selbst; die Aktionswahl verbraucht keinen Zufall,
+/// plant keine Weckung und protokolliert nichts.
+#[test]
+fn player_is_left_alone() {
+    let mut sim = SimWorld::new(4, &registry());
+    sim.set_decision_logging(true);
+    let living = place(&sim, "apt_1_living");
+    sim.spawn_object(ObjectId(1), "stove", living).unwrap();
+    let player = sim.spawn_agent(AgentId(1));
+    let known = home_known(&sim);
+    sim.place_agent(player, living, known);
+    sim.world_mut().entity_mut(player).insert(PlayerControlled);
+    set_needs(&mut sim, player, &[("hunger", 5.0)]);
+    let rng_before = sim
+        .world()
+        .get::<AgentRng>(player)
+        .unwrap()
+        .0
+        .get_word_pos();
+    let now = sim.now();
+
+    decide_now(&mut sim, player);
+
+    assert_eq!(
+        sim.world()
+            .get::<AgentRng>(player)
+            .unwrap()
+            .0
+            .get_word_pos(),
+        rng_before
+    );
+    assert_eq!(sim.world().get::<SimLod>(player).unwrap().next_wake, now);
+    assert!(sim.decision_log(player).unwrap().entries.is_empty());
+    assert!(sim.world().get::<ActiveInteraction>(player).is_none());
+    assert!(chosen(&sim, player).is_none());
+}
+
+/// Review #25: `staff_access` gilt wie bei `can_enter` nur für stabile IDs,
+/// nicht für den Raumtyp. Ein Bäcker ohne diesen Arbeitsplatz ist in einer
+/// fremden Bäckerei (Raumtyp „bakery“) Kunde, kein Personal.
+#[test]
+fn staff_access_does_not_match_room_kind() {
+    let mut sim = SimWorld::new(6, &registry());
+    sim.set_decision_logging(true);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    let bakery = place(&sim, "bakery_floor");
+    sim.spawn_object(ObjectId(1), "bakery_oven", bakery)
+        .unwrap();
+    sim.spawn_object(ObjectId(2), "bakery_counter", bakery)
+        .unwrap();
+    let baker = spawn_role_agent(&mut sim, 1, "baker", None, bakery);
+    set_needs(&mut sim, baker, &[("hunger", 30.0)]);
+    decide_now(&mut sim, baker);
+    let decision = sim.decision_log(baker).unwrap().latest().unwrap();
+    assert!(
+        decision
+            .candidates
+            .iter()
+            .all(|c| !c.is_staff && c.interaction_id == "bakery.breakfast"),
+        "{:?}",
+        decision.candidates
+    );
 }
