@@ -24,6 +24,7 @@ RolesFile(
             duty_tags: ["oven.bake", "counter.serve"],
             staff_access: ["bakery"],
             weekly_wage: 560,
+            age_range: (20, 60),
         ),
         RoleDef(
             id: "shopkeeper",
@@ -40,6 +41,7 @@ RolesFile(
             duty_tags: ["counter.serve"],
             staff_access: ["kiosk"],
             weekly_wage: 520,
+            age_range: (20, 64),
         ),
         RoleDef(
             id: "commuter",
@@ -56,6 +58,7 @@ RolesFile(
             duty_tags: ["tram", "commute.work"],
             staff_access: [],
             weekly_wage: 640,
+            age_range: (21, 64),
         ),
         RoleDef(
             id: "retiree",
@@ -65,6 +68,7 @@ RolesFile(
             duty_tags: [],
             staff_access: [],
             weekly_wage: 320,
+            age_range: (66, 88),
         ),
         RoleDef(
             id: "unemployed",
@@ -74,6 +78,7 @@ RolesFile(
             duty_tags: [],
             staff_access: [],
             weekly_wage: 0,
+            age_range: (18, 63),
         ),
     ],
 )

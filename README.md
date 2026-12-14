@@ -50,7 +50,7 @@ Voraussetzungen: Rust stable (≥ 1.97.1). Unter Linux zusätzlich
 
 ```bash
 cargo test --workspace                       # alle Tests
-cargo run -p city_headless -- --days 7       # 7 Spieltage headless, Hash pro Tag
+cargo run -p city_headless -- --days 7       # Mini-Viertel 7 Spieltage headless, Hash pro Tag
 cargo run -p city_headless -- --check-determinism --days 3
 cargo run -p city_monitor                    # Viertel-Monitor mit eingebetteter Simulation
 cargo run -p city_view                       # 3D-Testszene (Gehweg + Theke)

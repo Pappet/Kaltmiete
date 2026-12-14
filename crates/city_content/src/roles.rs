@@ -49,7 +49,18 @@ pub struct RoleDef {
     /// Wöchentlicher Grundlohn (wird ab M2 ausgewertet).
     #[serde(default)]
     pub weekly_wage: u32,
+    /// Altersspanne in Jahren `(min, max)` für die Bewohner-Generierung.
+    #[serde(default = "default_age_range")]
+    pub age_range: (u8, u8),
 }
+
+fn default_age_range() -> (u8, u8) {
+    (18, 64)
+}
+
+/// Kleinste und größte erlaubte Altersgrenze einer Rolle in Jahren.
+pub const MIN_AGE: u8 = 16;
+pub const MAX_AGE: u8 = 100;
 
 /// Frühester zulässiger effektiver Schichtbeginn (04:30 = 270 min), damit nach
 /// der 04:00-Planerzeugung mindestens 30 Minuten Morgenroutine bleiben.
@@ -73,6 +84,15 @@ impl RoleDef {
             return Err(ContentError::Invalid {
                 id: String::new(),
                 reason: "Rollen-ID darf nicht leer sein".into(),
+            });
+        }
+        let (min_age, max_age) = self.age_range;
+        if min_age > max_age || min_age < MIN_AGE || max_age > MAX_AGE {
+            return Err(ContentError::Invalid {
+                id: self.id.clone(),
+                reason: format!(
+                    "ungültige Altersspanne ({min_age}..={max_age}; erlaubt {MIN_AGE}..={MAX_AGE})"
+                ),
             });
         }
         let mut seen_days = BTreeSet::new();

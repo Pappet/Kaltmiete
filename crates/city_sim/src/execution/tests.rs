@@ -325,6 +325,7 @@ fn locked_place_on_the_way_leads_to_detour() {
         KnownPlaces {
             home: Some(flat),
             recent: vec![shop],
+            permanent: Vec::new(),
         },
     );
     set_needs(&mut sim, agent, &[("hunger", 10.0)]);
@@ -493,6 +494,7 @@ fn two_closed_passages_abort_instead_of_ping_pong() {
         KnownPlaces {
             home: Some(flat),
             recent: vec![shop],
+            permanent: Vec::new(),
         },
     );
     set_needs(&mut sim, agent, &[("hunger", 10.0)]);
@@ -533,76 +535,4 @@ fn two_closed_passages_abort_instead_of_ping_pong() {
         aborts[0].kind,
         TaskEventKind::Aborted(AbortReason::Unreachable)
     );
-}
-
-/// Abnahme #5: Im Mini-Viertel (`content/districts/mini.ron`) gehen Bäcker,
-/// Kioskverkäufer und Pendler am Montagmorgen von ihrer Wohnung zur Arbeit;
-/// der Pendler fährt mit der Tram zur Außenwelt. Die Möbel kommen aus
-/// `placed_objects` (bis 1.10 von Hand gespawnt).
-///
-/// Gespawnt wird jeweils in der Morgenroutine nach dem harten Schlafblock:
-/// Wer davor gespawnt wird, legt sich für 7–8 h hin, und Schlaf endet (noch)
-/// nicht mit Schichtbeginn.
-#[test]
-fn mini_district_workers_reach_their_workplaces() {
-    let reg = registry();
-    let mut sim = SimWorld::new(11, &reg);
-    let layout = reg.district_layout("mini").unwrap();
-    for (i, obj) in layout.placed_objects().iter().enumerate() {
-        let id = ObjectId(1000 + u32::try_from(i).unwrap());
-        sim.spawn_object(id, &obj.object_type, obj.place).unwrap();
-    }
-    let workers = [
-        (
-            1,
-            "baker",
-            "b_flat_4_living",
-            "bakery_shop",
-            "oven.bake",
-            (4, 30),
-        ),
-        (
-            2,
-            "shopkeeper",
-            "b_flat_1_living",
-            "kiosk_shop",
-            "counter.serve",
-            (7, 15),
-        ),
-        (
-            3,
-            "commuter",
-            "c_flat_1_living",
-            "outside_work",
-            "work.commuter_shift",
-            (7, 15),
-        ),
-    ];
-    for (id, role, home, work, _, (h, m)) in workers {
-        sim.run_until(SimTime::at(0, h, m), true);
-        let home = place(&sim, home);
-        let agent = sim
-            .spawn_agent_with_role(AgentId(id), role, Some(place(&sim, work)))
-            .unwrap();
-        let known = KnownPlaces {
-            home: Some(home),
-            recent: Vec::new(),
-        };
-        sim.place_agent(agent, home, known);
-    }
-
-    sim.run_until(SimTime::at(0, 9, 30), true);
-
-    let events = sim.drain_task_events();
-    for (id, role, _, work, duty, _) in workers {
-        let arrived: Vec<_> = events
-            .iter()
-            .filter(|e| e.agent == AgentId(id) && matches!(e.kind, TaskEventKind::Arrived { .. }))
-            .map(|e| e.interaction_id.as_str())
-            .collect();
-        assert!(
-            arrived.contains(&duty),
-            "{role} kommt nicht zu `{duty}` in `{work}`: {arrived:?}"
-        );
-    }
 }

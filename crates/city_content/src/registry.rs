@@ -1,5 +1,6 @@
 use crate::defs::{NeedDef, NeedsFile};
 use crate::district::{DistrictDef, DistrictLayout, Occupancy};
+use crate::names::NameLists;
 use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile};
 use crate::roles::{RoleDef, RolesFile};
 use city_core::PlaceId;
@@ -37,6 +38,8 @@ pub struct Registry {
     pub roles: BTreeMap<String, RoleDef>,
     pub objects: BTreeMap<String, ObjectType>,
     pub interactions: BTreeMap<String, Interaction>,
+    /// Namenslisten (`names.ron`), optional wie Objekte und Interaktionen.
+    pub names: Option<NameLists>,
     districts: BTreeMap<String, DistrictDef>,
     district_layouts: BTreeMap<String, DistrictLayout>,
     next_place_id: u32,
@@ -68,6 +71,10 @@ impl Registry {
             for object in file.objects {
                 registry.insert_object(object)?;
             }
+        }
+        let names_path = root.join("names.ron");
+        if names_path.is_file() {
+            registry.names = Some(read_ron(&names_path)?);
         }
         let districts_dir = root.join("districts");
         if districts_dir.is_dir() {
@@ -276,6 +283,9 @@ impl Registry {
         }
 
         self.validate_district_references()?;
+        if let Some(names) = &self.names {
+            names.validate()?;
+        }
 
         for object in self.objects.values() {
             let mut slot_ids = BTreeSet::new();
@@ -518,6 +528,9 @@ mod tests {
                 "erwartete Rolle `{role_id}` fehlt"
             );
         }
+        assert_eq!(registry.roles["retiree"].age_range, (66, 88));
+        let names = registry.names.as_ref().expect("names.ron fehlt");
+        assert!(names.female.len() >= 30 && names.male.len() >= 30);
         // Sonntag: nur Bäcker hat Schicht.
         assert!(registry.roles["baker"].shift_for(Weekday::Sunday).is_some());
         assert!(
@@ -548,8 +561,16 @@ mod tests {
             duty_tags: vec![],
             staff_access: vec![],
             weekly_wage: 0,
+            age_range: (18, 64),
         })
         .unwrap();
+        assert!(reg.validate().is_err());
+
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        let mut role = reg.roles["retiree"].clone();
+        role.id = "too_old".into();
+        role.age_range = (90, 120);
+        reg.insert_role(role).unwrap();
         assert!(reg.validate().is_err());
     }
 
