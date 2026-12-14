@@ -416,3 +416,98 @@ fn slot_taken_on_arrival_aborts_the_later_agent() {
     assert_eq!(decision.trigger, DecisionTrigger::TaskAborted);
     assert_eq!(decision.at, arrival + 1);
 }
+
+/// Wer im aktuellen Raum eine Interaktion beginnt, merkt sich den Ort genauso
+/// wie nach einer Reise.
+#[test]
+fn starting_in_the_current_room_remembers_the_place() {
+    let mut sim = SimWorld::new(21, &registry());
+    sim.set_decision_logging(true);
+    sim.run_until(SimTime::at(0, 7, 30), true);
+    let bakery = place(&sim, "bakery_floor");
+    sim.spawn_object(ObjectId(1), "bakery_counter", bakery)
+        .unwrap();
+    let agent = sim.spawn_agent(AgentId(1));
+    let known = home_known(&sim);
+    assert!(!known.recent.contains(&bakery));
+    sim.place_agent(agent, bakery, known);
+    set_needs(&mut sim, agent, &[("hunger", 15.0)]);
+
+    decide_now(&mut sim, agent);
+    let task = sim.world().get::<CurrentTask>(agent).unwrap();
+    assert!(
+        matches!(task.phase, TaskPhase::Interacting { .. }),
+        "{task:?}"
+    );
+    let known = sim.world().get::<KnownPlaces>(agent).unwrap();
+    assert_eq!(known.recent.last(), Some(&bakery));
+}
+
+/// Beide Durchgangsorte zum Laden sind geschlossen (Öffnungszeiten, keine
+/// Sperre). Die Bewertung sieht das nicht (bekannte Einschränkung, ADR 0008);
+/// die Reise darf aber nicht zwischen beiden pendeln, sondern bricht nach dem
+/// zweiten blockierten Ort mit „Ziel unerreichbar“ ab.
+#[test]
+fn two_closed_passages_abort_instead_of_ping_pong() {
+    let closed = TWO_WAYS.replace(
+        "kind: Street, rect",
+        "kind: Street, opening_hours: Some(OpeningHours(open_minute: 1200, close_minute: 1260)), rect",
+    );
+    assert_ne!(closed, TWO_WAYS);
+    let mut reg = registry();
+    reg.load_district_str(&closed).unwrap();
+    let mut sim = SimWorld::new(12, &reg);
+    sim.set_decision_logging(true);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    let flat = place(&sim, "flat_room");
+    let shop = place(&sim, "shop_room");
+    sim.spawn_object(ObjectId(1), "kiosk_counter", shop)
+        .unwrap();
+    let agent = sim.spawn_agent(AgentId(1));
+    sim.place_agent(
+        agent,
+        flat,
+        KnownPlaces {
+            home: Some(flat),
+            recent: vec![shop],
+        },
+    );
+    set_needs(&mut sim, agent, &[("hunger", 10.0)]);
+
+    decide_now(&mut sim, agent);
+    let task = sim.world().get::<CurrentTask>(agent).unwrap().clone();
+    let TaskPhase::Travelling {
+        next: first,
+        leg_arrival,
+        ..
+    } = task.phase
+    else {
+        panic!("unterwegs erwartet: {task:?}");
+    };
+    let other = [place(&sim, "front_street"), place(&sim, "back_yard")]
+        .into_iter()
+        .find(|&p| p != first)
+        .unwrap();
+    let access = crate::ai::agent_access(sim.world(), agent);
+    let back_leg = sim
+        .world()
+        .resource::<PlaceIndex>()
+        .leg_ticks(flat, other, &access)
+        .unwrap();
+    let second_block = leg_arrival + back_leg.max(1);
+    sim.drain_task_events();
+
+    sim.run_until(second_block + 1, true);
+    assert_eq!(location(&sim, agent), flat, "nie hineingekommen");
+    let events = sim.drain_task_events();
+    let aborts: Vec<_> = events
+        .iter()
+        .filter(|e| e.agent == AgentId(1) && matches!(e.kind, TaskEventKind::Aborted(_)))
+        .collect();
+    assert_eq!(aborts.len(), 1, "{events:?}");
+    assert_eq!(aborts[0].at, second_block);
+    assert_eq!(
+        aborts[0].kind,
+        TaskEventKind::Aborted(AbortReason::Unreachable)
+    );
+}

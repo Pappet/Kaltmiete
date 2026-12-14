@@ -60,3 +60,8 @@ definierter Abbruch.
   `PlaceIndex::route` die Zeit für Zwischenorte.
 - Nach einem Umweg folgen erwartetes Ende und geplante Wegzeit dem neuen Weg.
   Ist die übernächste Kante gesperrt, wird ebenfalls ein Umweg gesucht.
+- Jeder Ort, der auf einer Reise nicht betreten werden konnte, bleibt für den
+  Rest dieser Reise gemieden (`CurrentTask::avoided`, im Hash). So pendelt ein
+  Agent nicht zwischen zwei geschlossenen Durchgangsorten, sondern bricht nach
+  endlich vielen Umwegen mit „Ziel unerreichbar“ ab. Öffnet ein gemiedener Ort
+  während der Reise wieder, nutzt erst der nächste Task ihn.

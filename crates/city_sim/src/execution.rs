@@ -62,6 +62,10 @@ pub struct CurrentTask {
     /// Reisezeit bei Abfahrt (für die Erwartung „Task nicht zu lang“).
     pub planned_route_ticks: u64,
     pub is_staff: bool,
+    /// Orte, die auf dieser Reise nicht betreten werden konnten. Sie bleiben
+    /// für den Rest der Reise gemieden, damit Umwege nicht zwischen zwei
+    /// geschlossenen Durchgangsorten hin und her pendeln.
+    pub avoided: BTreeSet<PlaceId>,
 }
 
 impl CurrentTask {
@@ -97,6 +101,10 @@ impl CurrentTask {
         h.write_u64(self.expected_end.ticks());
         h.write_u64(self.planned_route_ticks);
         h.write_u64(u64::from(self.is_staff));
+        h.write_u64(self.avoided.len() as u64);
+        for p in &self.avoided {
+            h.write_u64(u64::from(p.raw()));
+        }
     }
 }
 
@@ -253,7 +261,9 @@ pub(crate) fn begin_task(
                     expected_end: ends_at,
                     planned_route_ticks: 0,
                     is_staff: choice.is_staff,
+                    avoided: BTreeSet::new(),
                 };
+                remember_place(world, entity, choice.place);
                 emit(world, id, &task, TaskEventKind::Started { route_ticks: 0 });
                 emit(world, id, &task, TaskEventKind::Arrived { ends_at });
                 world.entity_mut(entity).insert(task);
@@ -297,6 +307,7 @@ pub(crate) fn begin_task(
         expected_end: arrival,
         planned_route_ticks: route.cost_ticks,
         is_staff: choice.is_staff,
+        avoided: BTreeSet::new(),
     };
     emit(
         world,
@@ -324,6 +335,13 @@ fn first_leg(
     let (&next, remaining) = rest.split_first()?;
     let cost = places.leg_ticks(from, next, access)?;
     Some((next, cost, remaining.to_vec()))
+}
+
+/// Merkt sich den Ort einer begonnenen Interaktion in [`KnownPlaces`].
+fn remember_place(world: &mut World, entity: Entity, place: PlaceId) {
+    if let Some(mut known) = world.get_mut::<KnownPlaces>(entity) {
+        known.remember(place);
+    }
 }
 
 /// Startet die Interaktion am Ziel über den Vertrag.
@@ -383,7 +401,8 @@ pub fn advance_travel(world: &mut World) {
             schedule_wake(world, id, entity, leg_arrival);
             continue;
         }
-        let access = crate::ai::agent_access(world, entity);
+        let mut access = crate::ai::agent_access(world, entity);
+        access.locked_places.extend(task.avoided.iter().copied());
         arrive_at(world, id, entity, task, next, remaining, &access);
     }
 }
@@ -417,9 +436,7 @@ fn arrive_at(
             };
             match start_at_target(world, entity, &choice) {
                 Ok(ends_at) => {
-                    if let Some(mut known) = world.get_mut::<KnownPlaces>(entity) {
-                        known.remember(task.place);
-                    }
+                    remember_place(world, entity, task.place);
                     task.phase = TaskPhase::Interacting { ends_at };
                     task.expected_end = ends_at;
                     emit(world, id, &task, TaskEventKind::Arrived { ends_at });
@@ -442,8 +459,10 @@ fn arrive_at(
     reroute(world, id, entity, task, next, access);
 }
 
-/// Sucht vom aktuellen Ort einen Weg zum Ziel, der `avoid` meidet, und setzt
-/// die Reise fort; ohne Weg bricht der Task mit „Ziel unerreichbar“ ab.
+/// Sucht vom aktuellen Ort einen Weg zum Ziel, der `avoid` und alle zuvor auf
+/// dieser Reise blockierten Orte meidet, und setzt die Reise fort; ohne Weg
+/// bricht der Task mit „Ziel unerreichbar“ ab. Weil jeder blockierte Ort nur
+/// einmal verworfen wird, endet jede Reise nach endlich vielen Umwegen.
 /// Erwartetes Ende und geplante Wegzeit folgen dem neuen Weg.
 fn reroute(
     world: &mut World,
@@ -455,8 +474,9 @@ fn reroute(
 ) {
     let now = world.resource::<Clock>().now;
     let here = world.get::<Location>(entity).map(|l| l.place);
+    task.avoided.insert(avoid);
     let mut avoiding = access.clone();
-    avoiding.locked_places.insert(avoid);
+    avoiding.locked_places.extend(task.avoided.iter().copied());
     let route = here.and_then(|h| {
         world
             .resource::<PlaceIndex>()
