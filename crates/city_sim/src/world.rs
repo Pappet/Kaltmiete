@@ -1,6 +1,6 @@
 use crate::ai::{
-    ChosenTask, DecisionLog, DecisionLogging, KnownPlaces, Location, NeedCurves, Personality,
-    PlaceIndex, decide_actions, hash_ai_state,
+    DecisionLog, DecisionLogging, KnownPlaces, Location, NeedCurves, Personality, PlaceIndex,
+    decide_actions, hash_ai_state,
 };
 use crate::components::{Agent, Needs};
 use crate::day_plan::{
@@ -8,6 +8,7 @@ use crate::day_plan::{
     generate_day_plan, generate_day_plans_system, next_day_plan_window_tick,
 };
 use crate::determinism::{StateHasher, agent_rng};
+use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_travel};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::needs::{NeedRates, needs_at};
 use crate::objects::{
@@ -83,6 +84,8 @@ impl SimWorld {
         world.insert_resource(NeedCurves::from_registry(registry));
         world.insert_resource(PlaceIndex::from_registry(registry));
         world.insert_resource(DecisionLogging::default());
+        world.insert_resource(PlaceLocks::default());
+        world.insert_resource(TaskEvents::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -107,7 +110,11 @@ impl SimWorld {
         schedule.add_systems(wake_agents.in_set(SimSet::Wake));
         schedule.add_systems(decide_actions.in_set(SimSet::Decide));
         schedule.add_systems(
-            (dispatch_player_interaction_intents, advance_interactions)
+            (
+                advance_travel,
+                dispatch_player_interaction_intents,
+                advance_interactions,
+            )
                 .chain()
                 .in_set(SimSet::Execute),
         );
@@ -259,6 +266,24 @@ impl SimWorld {
     /// Protokoll der letzten Entscheidungen eines Agenten.
     pub fn decision_log(&self, agent: Entity) -> Option<&DecisionLog> {
         self.world.get::<DecisionLog>(agent)
+    }
+
+    /// Entnimmt alle seit dem letzten Aufruf gepufferten Task-Ereignisse
+    /// (Monitor, Report). Ändert den Zustands-Hash nicht.
+    pub fn drain_task_events(&mut self) -> Vec<TaskEvent> {
+        self.world.resource_mut::<TaskEvents>().drain()
+    }
+
+    /// Sperrt einen Ort oder hebt die Sperre auf. Nur für Tests, bis es einen
+    /// Intent zum Auf- und Abschließen gibt.
+    #[cfg(test)]
+    pub(crate) fn set_place_locked(&mut self, place: PlaceId, locked: bool) {
+        let mut locks = self.world.resource_mut::<PlaceLocks>();
+        if locked {
+            locks.0.insert(place);
+        } else {
+            locks.0.remove(&place);
+        }
     }
 
     /// Erzeugt eine Instanz eines Smart Objects aus dem Katalog der `Registry`
@@ -429,6 +454,7 @@ impl SimWorld {
         self.world.resource::<SimInputs>().hash_into(&mut h);
 
         h.write_u64(self.world.resource::<WakeCounter>().0);
+        self.world.resource::<PlaceLocks>().hash_into(&mut h);
 
         let mut query = self.world.query::<(
             &Agent,
@@ -443,7 +469,7 @@ impl SimWorld {
                 Option<&Personality>,
                 Option<&Location>,
                 Option<&KnownPlaces>,
-                Option<&ChosenTask>,
+                Option<&CurrentTask>,
             ),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
