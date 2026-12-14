@@ -27,7 +27,10 @@ kleinste `AgentId`.
     (`ObjectState::occupied_slots`) über.
   - Jedes Taskende läuft über `drop_task` und gibt sie frei: Abbruch,
     Abschluss, gescheiterter Beginn, Leerlauf, verlorener Konflikt.
-  - `SimWorld::despawn_agent` gibt Reservierung und Belegung frei.
+  - `SimWorld::despawn_agent` gibt Reservierung und Belegung frei. Es ist wie
+    `spawn_agent` öffentlich, für den Besitzer der Simulation (Spiel, später
+    Bewohner-Generierung 1.10); Tools ändern den Zustand weiter nur über
+    Intents. Ein so beendeter Task erzeugt kein `TaskEvent`.
 - **Zeitlimit:** Verfall bei geschätzter Ankunft plus
   `RESERVATION_TOLERANCE` (5 Spielminuten).
   - Ein Umweg verschiebt Ankunft und Verfall (`renew`).

@@ -3,6 +3,8 @@
 //!
 //! Ein gewählter Task ([`CurrentTask`]) läuft in zwei Phasen:
 //!
+//! 0. **Reservieren** des Slots vor dem Losgehen (`reservations`); bei Ankunft
+//!    geht die Reservierung in die Belegung über.
 //! 1. **Reisen** über den Ortsgraph, Kante für Kante. Jede Ankunft ist ein
 //!    Ereignis (`next_wake`); erst dann wechselt [`Location`]. Die Ankunftszeit
 //!    ist Abfahrt plus Summe der Kantenkosten, genau wie bei der Bewertung.
@@ -430,7 +432,7 @@ fn expire_reservations(world: &mut World, now: SimTime) {
 
 /// Reisen in `SimSet::Execute`: zuerst verfallene Reservierungen, dann für
 /// alle in diesem Tick geweckten Agenten mit fälliger Ankunft, sequentiell
-/// nach `AgentId`. (Ein Systemaufruf statt zwei: jedes System kostet pro Tick.)
+/// nach `AgentId`.
 pub fn advance_travel(world: &mut World) {
     let now = world.resource::<Clock>().now;
     expire_reservations(world, now);

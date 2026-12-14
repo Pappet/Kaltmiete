@@ -22,10 +22,12 @@
 //! 5. **Protokollieren** im [`DecisionLog`]. Das Protokoll geht weder in den
 //!    Zustands-Hash noch in den Speicherstand und ändert keine Entscheidung.
 //!
-//! Die Bewertung liest nur (Phase 1, parallelisierbar); Auswahl und Start
-//! laufen sequentiell in `AgentId`-Reihenfolge (Phase 2). Belegt ein Agent mit
-//! kleinerer ID einen Slot zuerst, sieht der nächste ihn belegt und wählt im
-//! Folgetick neu.
+//! Die Bewertung liest nur (Phase 1, parallelisierbar). Die Auswahl läuft
+//! sequentiell in `AgentId`-Reihenfolge (Phase 2). Wollen mehrere Agenten
+//! denselben Slot, gewinnt die früheste geschätzte Ankunft, bei Gleichstand die
+//! kleinere `AgentId` (Phase 3, `reservations`, Entscheidungsnotiz 0009). Der
+//! Start folgt wieder nach `AgentId` (Phase 4); Verlierer wählen im Folgetick
+//! neu.
 //!
 //! Die gewählte Aufgabe führt `execution` aus: im aktuellen Raum sofort, sonst
 //! nach einer Reise über den Ortsgraph (`execution::CurrentTask`). Während der
@@ -899,7 +901,7 @@ fn evaluate(
 }
 
 // ---------------------------------------------------------------------------
-// Phase 2: Auswahl und Start (sequentiell nach AgentId)
+// Phasen 2 bis 4: Auswahl, Auflösung der Slot-Konflikte, Start
 // ---------------------------------------------------------------------------
 
 /// Indizes der Auswahl: höchstens [`TOP_CANDIDATES`] mit positivem Score und

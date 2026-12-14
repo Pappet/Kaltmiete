@@ -31,7 +31,8 @@ Aktionswahl vor der abstrakten Bewegung (#11) und vor den Reservierungen (#12).
   die Wahl fest; der Agent entscheidet nach der geschätzten Wegzeit neu.
   Belegt ein Agent mit kleinerer ID im selben Tick den Slot, wählt der andere
   im Folgetick neu.
-  *Nachtrag:* Den Reiseteil ersetzt #11 (Notiz 0008).
+  *Nachtrag:* Den Reiseteil ersetzt #11 (Notiz 0008). Seit #12 gewinnt im
+  selben Tick die früheste Ankunft, die ID nur bei Gleichstand (Notiz 0009).
 - **`DecisionLog`** ist eine Komponente an jedem Agenten, wird nur bei
   `DecisionLogging(true)` gefüllt und geht weder in den Hash noch in den
   Speicherstand. `Personality`, `Location`, `KnownPlaces` und `ChosenTask`

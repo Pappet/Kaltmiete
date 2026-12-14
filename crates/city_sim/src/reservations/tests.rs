@@ -521,3 +521,25 @@ proptest! {
         prop_assert_eq!(run_checked(&mut sim, SimTime::at(3, 0, 0)), Ok(()));
     }
 }
+
+/// Auch unter Konkurrenz um Slots ergibt der Ereignissprung denselben Zustand
+/// und dieselben Task-Ereignisse wie der Lauf Tick für Tick.
+#[test]
+fn contention_with_fast_path_matches_full_run() {
+    let agents = [(false, 5), (true, 8), (false, 12), (false, 3), (true, 20)];
+    let run = |fast: bool| {
+        let mut sim = crowded(3, &agents, 1);
+        let target = sim.now() + 2 * SimTime::TICKS_PER_HOUR;
+        sim.run_until(target, fast);
+        let conflicts = slot_taken_decisions(&sim);
+        let events = sim.drain_task_events();
+        (sim, events, conflicts)
+    };
+    let (mut full, full_events, conflicts) = run(false);
+    let (mut fast, fast_events, fast_conflicts) = run(true);
+    assert!(conflicts >= 3, "zu wenig Konflikte: {conflicts}");
+    assert_eq!(conflicts, fast_conflicts);
+    assert_eq!(full_events, fast_events);
+    assert_eq!(full.state_hash(), fast.state_hash());
+    assert!(fast.schedule_runs() * 10 < full.schedule_runs());
+}
