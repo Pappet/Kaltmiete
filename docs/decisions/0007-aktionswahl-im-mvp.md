@@ -55,3 +55,5 @@ Aktionswahl vor der abstrakten Bewegung (#11) und vor den Reservierungen (#12).
   den Szenario-Erwartungen nachjustiert.
 - #11 ersetzt den Zweig „entferntes Ziel“ durch echte Reisen und setzt
   `Location` bei Ankunft; #12 ersetzt die Konfliktauflösung durch Reservierungen.
+- Notiz 0012 ergänzt die Planstrafe um die Schichtgrenze: Was über den
+  nächsten Schichtbeginn hinaus laufen könnte, kostet die harte Strafe.

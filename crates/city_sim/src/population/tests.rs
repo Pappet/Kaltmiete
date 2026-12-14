@@ -405,10 +405,11 @@ fn residents_know_home_workplace_and_street_shops() {
 fn populated_world_fast_path_matches_full_run() {
     let (_, mut fast) = populated(9);
     let (_, mut full) = populated(9);
-    let target = SimTime::at(0, 12, 0);
-    fast.run_until(target, true);
-    full.run_until(target, false);
-    assert_eq!(fast.state_hash(), full.state_hash());
+    for target in [SimTime::at(0, 12, 0), SimTime::at(1, 9, 0)] {
+        fast.run_until(target, true);
+        full.run_until(target, false);
+        assert_eq!(fast.state_hash(), full.state_hash(), "bis {target}");
+    }
 }
 
 /// Bevölkert: Bäcker, Verkäufer und Pendler arbeiten am ersten Tag.
