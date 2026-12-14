@@ -41,10 +41,13 @@ Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
   Wasserhahn, dazu ein Bad mit Toilette, aber ohne Dusche.
 - **Leere Wohnung** (`c_flat_3`): Küche und Bad sind eingerichtet, Betten und
   Wohnmöbel fehlen. Sie wird in M5 verkauft.
-- **Bäckerei** (Mo–Sa 07:00–18:00): Der Laden hat die Theke. Backstube und
-  Pausenraum sind `StaffOnly`; die Backstube hat eine eigene Tür zum Gehweg,
-  damit Personal vor Ladenöffnung hineinkommt.
-- **Kiosk** (Mo–Sa 08:00–18:00) mit `StaffOnly`-Lager.
+- **Bäckerei** (Mo–Sa 07:00–18:00): Der Laden hat die Theke. Backstube (zwei
+  Öfen) und Pausenraum sind `StaffOnly`; die Backstube hat eine eigene Tür zum
+  Gehweg, damit Personal vor Ladenöffnung und sonntags hineinkommt. Beide
+  Bäcker können so vor 07:00 und am Sonntag (06:00–11:00, Laden zu)
+  gleichzeitig backen.
+- **Kiosk** (Mo–Sa 08:00–18:00) mit zwei Theken, eine für jeden der beiden
+  Verkäufer, und `StaffOnly`-Lager.
 - **Gemeindezentrum:** Saal, Tafel (Di/Do/Sa 10:00–14:00), Notunterkunft mit
   vier Betten und Bad.
 - **Außenwelt:** `outside_work` mit zwölf abstrakten Arbeitsplätzen für die
@@ -69,6 +72,9 @@ Siehe `crates/city_content/tests/mini_district.rs`:
 - Türen liegen auf der gemeinsamen Kante beider Räume, kein Portal steht doppelt.
 - Betten reichen für alle Bewohner.
 - Personalräume sind nur für das Personal zugänglich.
+- Jeder Betrieb hat einen Pflicht-Slot je Beschäftigtem. Beginnt eine Schicht
+  vor Ladenöffnung oder an einem Ruhetag, zählen nur Slots in Räumen ohne
+  Öffnungszeiten.
 
 `crates/city_sim/src/execution/tests.rs`
 (`mini_district_workers_reach_their_workplaces`) prüft, dass Bäcker,

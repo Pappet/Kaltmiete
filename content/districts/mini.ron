@@ -857,6 +857,7 @@ DistrictDef(
                             capacity: 4,
                             objects: [
                                 PlacedObjectDef(id: "bakery_oven_1", object_type: "bakery_oven"),
+                                PlacedObjectDef(id: "bakery_oven_2", object_type: "bakery_oven"),
                             ],
                         ),
                         RoomDef(
@@ -898,6 +899,7 @@ DistrictDef(
                             capacity: 6,
                             objects: [
                                 PlacedObjectDef(id: "kiosk_counter_1", object_type: "kiosk_counter"),
+                                PlacedObjectDef(id: "kiosk_counter_2", object_type: "kiosk_counter"),
                             ],
                         ),
                         RoomDef(

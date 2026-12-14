@@ -328,3 +328,62 @@ fn portals_lie_on_shared_edges() {
         assert!(ok, "Portal {} ↔ {} bei {p:?}", portal.a, portal.b);
     }
 }
+
+/// Jede Rolle mit Arbeitsort findet genug Pflicht-Slots für alle Bewohner
+/// dieser Rolle gleichzeitig. Beginnt eine Schicht vor Ladenöffnung oder an
+/// einem Ruhetag, zählen nur Slots in Räumen ohne Öffnungszeiten (Backstube).
+#[test]
+fn workplaces_have_a_duty_slot_for_every_worker() {
+    let reg = registry();
+    let (def, layout) = mini(&reg);
+    let mut workers: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, unit) in apartments(def) {
+        if let Some(Occupancy::Household { members }) = &unit.occupancy {
+            for m in members {
+                *workers.entry(m.as_str()).or_default() += 1;
+            }
+        }
+    }
+    for role in reg.roles.values() {
+        let Some(kind) = role.workplace_kind.as_deref() else {
+            continue;
+        };
+        let count = workers.get(role.id.as_str()).copied().unwrap_or(0);
+        let workplace = layout
+            .place_ids()
+            .values()
+            .filter_map(|&p| layout.place_meta(p))
+            .find(|m| m.kind == kind)
+            .unwrap();
+        let outside_hours = workplace.opening_hours.as_ref().is_some_and(|h| {
+            role.shifts.iter().any(|s| {
+                s.start_minute < h.open_minute || s.days.iter().any(|d| !h.days.contains(d))
+            })
+        });
+        let mut slots = 0;
+        for obj in layout.placed_objects() {
+            let meta = layout.place_meta(obj.place).unwrap();
+            let same_unit = match &workplace.unit_id {
+                Some(u) => meta.unit_id.as_ref() == Some(u),
+                None => meta.key == workplace.key,
+            };
+            if !same_unit || (outside_hours && meta.opening_hours.is_some()) {
+                continue;
+            }
+            let ty = &reg.objects[&obj.object_type];
+            let mut duty_slots = std::collections::BTreeSet::new();
+            for id in &ty.interactions {
+                let interaction = &reg.interactions[id];
+                if interaction.tags.iter().any(|t| role.duty_tags.contains(t)) {
+                    duty_slots.extend(interaction.actors.iter().map(|a| a.slot.as_str()));
+                }
+            }
+            slots += duty_slots.len();
+        }
+        assert!(
+            slots >= count,
+            "{}: {count} Bewohner, aber nur {slots} Pflicht-Slots",
+            role.id
+        );
+    }
+}
