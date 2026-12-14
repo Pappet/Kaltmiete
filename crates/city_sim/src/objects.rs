@@ -320,7 +320,8 @@ pub fn apply_completion_effects(
 /// den `ChangeNeedOverTime`-Gewinnen bis `ends_at` fortgeschrieben, danach die
 /// Abschlusseffekte genau einmal angewendet, der Slot freigegeben und
 /// `ActiveInteraction` immer bereinigt (auch wenn Katalogeintrag oder Objekt
-/// zwischenzeitlich fehlen).
+/// zwischenzeitlich fehlen). Der Agent wird im Folgetick geweckt und wählt neu
+/// (nicht im selben Tick: `Decide` läuft vor `Execute`).
 pub fn advance_interactions(world: &mut World) {
     let now = world.resource::<Clock>().now;
 
@@ -363,6 +364,8 @@ pub fn advance_interactions(world: &mut World) {
         }
         world.entity_mut(agent_entity).remove::<ActiveInteraction>();
         world.resource_mut::<InteractionSchedule>().remove(agent_id);
+        // Auslöser „Task beendet“: im nächsten Tick neu entscheiden.
+        crate::ai::wake_after_task(world, agent_id, agent_entity, now);
     }
 }
 

@@ -5,10 +5,9 @@
 //! in einer Prioritätswarteschlange, sortiert nach `(next_wake, AgentId)`. Pro
 //! Tick werden nur fällige Agenten geweckt, immer in `AgentId`-Reihenfolge.
 //!
-//! In M1 laufen alle Agenten in LOD 2. Bis die Aktionswahl (Issue #10) steht,
-//! „wartet“ ein geweckter Agent nur eine zufällige Zeit und legt sich wieder
-//! schlafen (`idle_until_next_wake`). Das reicht, um Reihenfolge, Zufall und
-//! Ereignissprung zu prüfen.
+//! In M1 laufen alle Agenten in LOD 2. Geweckte Agenten entscheiden in
+//! `ai::decide_actions`; ohne passenden Kandidaten warten sie eine zufällige
+//! Zeit ([`IDLE_MINUTES`]).
 
 use crate::determinism::StateHasher;
 use crate::world::Clock;
@@ -42,8 +41,8 @@ pub struct SimLod {
 pub struct AgentRng(pub ChaCha8Rng);
 
 /// Wie oft der Agent bisher geweckt wurde und an welcher Stelle der globalen
-/// Weckreihenfolge zuletzt. Platzhalter-Zustand, bis echte Tasks existieren;
-/// macht die Verarbeitungsreihenfolge im Zustands-Hash sichtbar.
+/// Weckreihenfolge zuletzt. Macht die Verarbeitungsreihenfolge im
+/// Zustands-Hash sichtbar.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WakeStats {
     pub wakes: u64,
@@ -129,32 +128,9 @@ pub fn wake_agents(
     due.0.dedup();
 }
 
-/// Kürzeste und längste Wartezeit des Platzhalter-Verhaltens in Spielminuten.
-const IDLE_MINUTES: (u64, u64) = (10, 60);
-
-/// Platzhalter für die Aktionswahl (Issue #10): Der Agent wartet eine zufällige
-/// Zeit und wird dann erneut geweckt. Läuft sequentiell in `AgentId`-Reihenfolge.
-pub fn idle_until_next_wake(
-    clock: Res<Clock>,
-    due: Res<DueAgents>,
-    index: Res<AgentIndex>,
-    mut queue: ResMut<WakeQueue>,
-    mut counter: ResMut<WakeCounter>,
-    mut agents: Query<(&mut SimLod, &mut AgentRng, &mut WakeStats)>,
-) {
-    for id in &due.0 {
-        let Ok((mut lod, mut rng, mut stats)) = agents.get_mut(index.0[id]) else {
-            continue;
-        };
-        counter.0 += 1;
-        stats.wakes += 1;
-        stats.last_order = counter.0;
-
-        let wait = random_minutes(&mut rng.0, IDLE_MINUTES) * SimTime::TICKS_PER_MINUTE;
-        lod.next_wake = clock.now + wait;
-        queue.schedule(*id, lod.next_wake);
-    }
-}
+/// Kürzeste und längste Wartezeit in Spielminuten, wenn ein Agent keinen
+/// passenden Kandidaten findet.
+pub const IDLE_MINUTES: (u64, u64) = (10, 60);
 
 /// Gleichverteilte ganze Spielminuten in `[min, max]`.
 pub fn random_minutes(rng: &mut ChaCha8Rng, (min, max): (u64, u64)) -> u64 {

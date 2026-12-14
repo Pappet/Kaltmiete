@@ -199,10 +199,13 @@ impl Registry {
                     reason: format!("Startwert {} liegt nicht in 0–100", need.start),
                 });
             }
-            if need.decay_per_hour < 0.0 {
+            if !need.decay_per_hour.is_finite() || need.decay_per_hour < 0.0 {
                 return Err(ContentError::Invalid {
                     id: need.id.clone(),
-                    reason: "negativer Abbau".into(),
+                    reason: format!(
+                        "Abbau {} pro Stunde ist negativ oder nicht endlich",
+                        need.decay_per_hour
+                    ),
                 });
             }
             validate_urgency_curve(need)?;
@@ -235,6 +238,14 @@ impl Registry {
                 });
             }
             for effect in &interaction.effects {
+                if let Effect::ChangeNeedOverTime(need_id, rate) = effect
+                    && !rate.is_finite()
+                {
+                    return Err(ContentError::Invalid {
+                        id: interaction.id.clone(),
+                        reason: format!("nicht endliche Rate {rate} für `{need_id}`"),
+                    });
+                }
                 if let Effect::SetCondition { min, max, .. } = effect
                     && (min > max || *max > 100)
                 {
@@ -400,6 +411,28 @@ mod tests {
                 "{}: kritisch muss dringlicher sein als erfüllt",
                 need.id
             );
+        }
+    }
+
+    /// Review #24: Nicht endliche Raten würden die analytische Fortschreibung vergiften.
+    #[test]
+    fn rejects_non_finite_rates() {
+        for decay in [f32::NAN, f32::INFINITY] {
+            let mut reg = Registry::load_dir(content_dir()).unwrap();
+            reg.needs.get_mut("hunger").unwrap().decay_per_hour = decay;
+            assert!(
+                reg.validate().is_err(),
+                "Abbau {decay} muss abgelehnt werden"
+            );
+        }
+        for rate in [f32::NAN, f32::NEG_INFINITY] {
+            let mut reg = Registry::load_dir(content_dir()).unwrap();
+            reg.interactions
+                .get_mut("bed.sleep")
+                .unwrap()
+                .effects
+                .push(Effect::ChangeNeedOverTime("energy".into(), rate));
+            assert!(reg.validate().is_err(), "Rate {rate} muss abgelehnt werden");
         }
     }
 
