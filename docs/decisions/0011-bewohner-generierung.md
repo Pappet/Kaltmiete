@@ -44,8 +44,9 @@ falsche Objekte zeigen.
     bekannte Regel „IDs nie ohne Migration umbenennen“.
 - **Identität aus eigenen RNG-Strömen:**
   - Je Haushalt ein Strom für den Familiennamen. Familiennamen sind im Viertel
-    eindeutig, solange die Liste reicht; dafür wird in Dateireihenfolge neu
-    gezogen.
+    garantiert eindeutig, solange die Liste reicht: Ist der gezogene Name
+    vergeben, nimmt der Haushalt den nächsten freien in der Liste
+    (Haushalte in Dateireihenfolge).
   - Je Bewohner ein Strom für Geschlecht, Vorname (im Haushalt möglichst
     eindeutig) und Alter aus `RoleDef::age_range`.
   - Der `AgentRng` wird nicht berührt.

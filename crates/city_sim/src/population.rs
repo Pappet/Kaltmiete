@@ -292,15 +292,16 @@ fn plan_household(
     let hh_id = household_id(district_id, &unit.id);
     // Eigener Strom je Haushalt (die HouseholdId dient nur als Schlüssel).
     let mut hh_rng = agent_rng(seed ^ HOUSEHOLD_STREAM, AgentId(hh_id.raw()));
-    // Familiennamen sind im Viertel eindeutig, solange die Liste reicht
-    // (Haushalte in Dateireihenfolge, also stabil).
-    let mut last_name = names.family[pick(&mut hh_rng, names.family.len())].clone();
-    for _ in 0..names.family.len() {
-        if !family_names.contains(&last_name) {
-            break;
-        }
-        last_name = names.family[pick(&mut hh_rng, names.family.len())].clone();
-    }
+    // Familiennamen sind im Viertel eindeutig, solange die Liste reicht:
+    // ab dem Wurf linear zum nächsten freien Namen (Haushalte in
+    // Dateireihenfolge, also stabil). Ist die Liste erschöpft, bleibt der Wurf.
+    let len = names.family.len();
+    let start = pick(&mut hh_rng, len);
+    let free = (0..len)
+        .map(|step| (start + step) % len)
+        .find(|&i| !family_names.contains(&names.family[i]))
+        .unwrap_or(start);
+    let last_name = names.family[free].clone();
     family_names.insert(last_name.clone());
 
     let mut residents = Vec::with_capacity(members.len());
@@ -338,7 +339,8 @@ fn plan_household(
             first_name = given[pick(&mut rng, given.len())].clone();
         }
         let (min_age, max_age) = role.age_range;
-        let age = min_age + pick(&mut rng, usize::from(max_age - min_age) + 1) as u8;
+        // `saturating_sub`: auch bei einer nicht validierten Registry kein Überlauf.
+        let age = min_age + pick(&mut rng, usize::from(max_age.saturating_sub(min_age)) + 1) as u8;
         residents.push(ResidentPlan {
             id,
             role: role_id.clone(),

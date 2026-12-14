@@ -59,11 +59,11 @@ fn residents(sim: &SimWorld) -> Vec<String> {
 #[test]
 fn same_seed_gives_the_snapshot_resident_list() {
     let expected = [
-        "2362577990 c_flat_1 commuter Frank Kowalski Male 29",
-        "2362576181 c_flat_1 commuter Magdalena Kowalski Female 25",
-        "2362576864 c_flat_1 unemployed Sandra Kowalski Female 31",
-        "2559572979 c_flat_2 retiree Helga Nowak Female 79",
-        "2559572228 c_flat_2 unemployed Emre Nowak Male 62",
+        "2362577990 c_flat_1 commuter Frank Krüger Male 29",
+        "2362576181 c_flat_1 commuter Magdalena Krüger Female 25",
+        "2362576864 c_flat_1 unemployed Sandra Krüger Female 31",
+        "2559572979 c_flat_2 retiree Helga Jovanović Female 79",
+        "2559572228 c_flat_2 unemployed Emre Jovanović Male 62",
         "3070908836 a_flat_5 baker Peter Schwarz Male 42",
         "3070909275 a_flat_5 commuter Elif Schwarz Female 41",
         "3070896962 a_flat_5 unemployed Florian Schwarz Male 25",
@@ -571,4 +571,28 @@ fn despawn_removes_the_resident_from_the_household() {
     assert!(sim.despawn_agent(members[1]));
     assert!(!sim.world().resource::<Households>().0.contains_key(&hh));
     assert_eq!(sim.world().resource::<Households>().0.len(), 12);
+}
+
+/// Review #29: Familiennamen sind garantiert eindeutig, solange die Liste
+/// reicht, auch wenn sie genau so lang ist wie die Zahl der Haushalte.
+#[test]
+fn family_names_are_unique_while_the_list_suffices() {
+    let mut reg = registry_with_mini(|_| {});
+    let names = reg.names.as_mut().unwrap();
+    names.family.truncate(13);
+    for seed in 0..20 {
+        let mut sim = SimWorld::new(seed, &reg);
+        sim.populate_district(&reg, "mini").unwrap();
+        let last_names: BTreeSet<String> = sim
+            .world()
+            .resource::<Households>()
+            .0
+            .values()
+            .map(|h| {
+                let e = entity(&sim, h.members[0]);
+                sim.world().get::<Identity>(e).unwrap().last_name.clone()
+            })
+            .collect();
+        assert_eq!(last_names.len(), 13, "Seed {seed}");
+    }
 }
