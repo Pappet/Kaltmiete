@@ -22,10 +22,12 @@
 //! 5. **Protokollieren** im [`DecisionLog`]. Das Protokoll geht weder in den
 //!    Zustands-Hash noch in den Speicherstand und ändert keine Entscheidung.
 //!
-//! Die Bewertung liest nur (Phase 1, parallelisierbar); Auswahl und Start
-//! laufen sequentiell in `AgentId`-Reihenfolge (Phase 2). Belegt ein Agent mit
-//! kleinerer ID einen Slot zuerst, sieht der nächste ihn belegt und wählt im
-//! Folgetick neu.
+//! Die Bewertung liest nur (Phase 1, parallelisierbar). Die Auswahl läuft
+//! sequentiell in `AgentId`-Reihenfolge (Phase 2). Wollen mehrere Agenten
+//! denselben Slot, gewinnt die früheste geschätzte Ankunft, bei Gleichstand die
+//! kleinere `AgentId` (Phase 3, `reservations`, Entscheidungsnotiz 0009). Der
+//! Start folgt wieder nach `AgentId` (Phase 4); Verlierer wählen im Folgetick
+//! neu.
 //!
 //! Die gewählte Aufgabe führt `execution` aus: im aktuellen Raum sofort, sonst
 //! nach einer Reise über den Ortsgraph (`execution::CurrentTask`). Während der
@@ -35,13 +37,14 @@ use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{BlockHardness, BlockKind, DayPlans, PlanBlock, Role, RoleCatalog};
 use crate::determinism::{StateHasher, agent_rng};
 use crate::execution::{
-    BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, schedule_wake,
+    BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task, schedule_wake,
 };
 use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, duty_urgency, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, SmartObject,
     check_interaction_conditions,
 };
+use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, IDLE_MINUTES, WakeCounter, WakeStats, random_minutes,
 };
@@ -251,7 +254,7 @@ pub enum DecisionTrigger {
     IdleTimeout,
     /// Der laufende Task wurde abgebrochen (z. B. Ziel unerreichbar).
     TaskAborted,
-    /// Der gewählte Slot war beim Start schon belegt.
+    /// Der gewählte Slot ging an einen anderen Agenten.
     SlotTaken,
 }
 
@@ -280,6 +283,8 @@ pub struct CandidateScore {
     pub object_id: ObjectId,
     pub object_entity: Entity,
     pub interaction_id: String,
+    /// Slot der Interaktion (erster Akteur); Schlüssel der Reservierung.
+    pub slot: String,
     pub place: PlaceId,
     pub tier: CandidateTier,
     pub route_ticks: u64,
@@ -302,7 +307,8 @@ pub enum DecisionOutcome {
     Travelling { arrival: SimTime },
     /// Kein Weg zum Ziel (die Bewertung schließt das normalerweise aus).
     Unreachable,
-    /// Slot wurde im selben Tick von einem Agenten mit kleinerer ID belegt.
+    /// Slot ging im selben Tick an einen anderen Agenten (frühere Ankunft oder
+    /// bei Gleichstand kleinere `AgentId`), oder der Start scheiterte.
     SlotTaken,
     /// Kein Kandidat mit positivem Score.
     Idle,
@@ -521,6 +527,7 @@ struct Evaluation {
 
 /// Was die Bewertung über den Agenten wissen muss.
 struct AgentView<'a> {
+    id: AgentId,
     now: SimTime,
     needs: Needs,
     personality: Personality,
@@ -666,6 +673,7 @@ fn score_agent(
 ) -> Vec<CandidateScore> {
     let catalog = world.resource::<ObjectCatalog>();
     let curves = world.resource::<NeedCurves>();
+    let reservations = world.resource::<Reservations>();
     let mut out = Vec::new();
     let Some(here) = view.location else {
         return out;
@@ -713,8 +721,11 @@ fn score_agent(
                 };
                 if check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx)
                     .is_err()
+                    || reservations
+                        .check(&SlotKey::new(object_id, slot.id.clone()), view.id)
+                        .is_err()
                 {
-                    continue;
+                    continue; // Vertrag nicht erfüllt oder von anderen reserviert
                 }
                 let scored = score_interaction(
                     view,
@@ -724,6 +735,7 @@ fn score_agent(
                         object_id,
                         object_entity,
                         interaction_id: interaction.id.clone(),
+                        slot: slot.id.clone(),
                         place,
                         tier,
                         route_ticks,
@@ -870,6 +882,7 @@ fn evaluate(
     });
     let known = world.get::<KnownPlaces>(entity);
     let view = AgentView {
+        id,
         now,
         needs: needs_at(needs, now, world.resource::<NeedRates>(), &NeedGains::new()),
         personality: world
@@ -888,7 +901,7 @@ fn evaluate(
 }
 
 // ---------------------------------------------------------------------------
-// Phase 2: Auswahl und Start (sequentiell nach AgentId)
+// Phasen 2 bis 4: Auswahl, Auflösung der Slot-Konflikte, Start
 // ---------------------------------------------------------------------------
 
 /// Indizes der Auswahl: höchstens [`TOP_CANDIDATES`] mit positivem Score und
@@ -951,13 +964,43 @@ pub fn decide_actions(world: &mut World) {
             .collect()
     };
 
-    // Phase 2: sequentiell nach AgentId.
-    for eval in evaluations {
-        decide_one(world, now, eval, logging);
+    // Phase 2: Auswahl sequentiell nach AgentId.
+    let picks: Vec<Pick> = evaluations
+        .into_iter()
+        .filter_map(|eval| pick_one(world, now, eval))
+        .collect();
+
+    // Phase 3: Auflösung der Konflikte um denselben Slot.
+    let winners = resolve_claims(now, &picks);
+
+    // Phase 4: Anwenden sequentiell nach AgentId.
+    for pick in picks {
+        let won = winners.contains(&pick.id);
+        apply_pick(world, now, pick, won, logging);
     }
 }
 
-fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) {
+/// Auswahl eines Agenten, bevor Konflikte aufgelöst sind.
+struct Pick {
+    id: AgentId,
+    entity: Entity,
+    access: AccessContext,
+    candidates: Vec<CandidateScore>,
+    block: Option<(BlockKind, BlockHardness)>,
+    block_end: Option<SimTime>,
+    chosen: Option<usize>,
+    roll: Option<f64>,
+}
+
+impl Pick {
+    fn claim(&self) -> Option<&CandidateScore> {
+        self.chosen.map(|i| &self.candidates[i])
+    }
+}
+
+/// Zählt die Weckung und wählt gewichtet einen Kandidaten. Spieler, Reisende
+/// und Beschäftigte wählen nicht (`None`).
+fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
     let Evaluation {
         id,
         entity,
@@ -985,13 +1028,13 @@ fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) 
     // Spieler: kein Zufallswurf, keine neue Weckung, kein Protokolleintrag.
     // Unterwegs: Die Ankunft verarbeitet `execution::advance_travel`.
     if is_player || travelling {
-        return;
+        return None;
     }
 
     // Läuft eine Interaktion, weckt ihr Abschluss den Agenten (TaskEnded).
     if let Some(ends_at) = busy_until {
         schedule_wake(world, id, entity, (ends_at + 1).max(now + 1));
-        return;
+        return None;
     }
 
     let pool = selection_pool(&candidates);
@@ -1004,6 +1047,45 @@ fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) 
         let roll = unit_f64(&mut rng.0);
         (Some(weighted_pick(&candidates, &pool, roll)), Some(roll))
     };
+    Some(Pick {
+        id,
+        entity,
+        access,
+        candidates,
+        block,
+        block_end,
+        chosen,
+        roll,
+    })
+}
+
+/// Je Slot gewinnt die früheste geschätzte Ankunft, bei Gleichstand die
+/// kleinere `AgentId` (Projektplan „Reservierung und Warteschlangen“).
+fn resolve_claims(now: SimTime, picks: &[Pick]) -> BTreeSet<AgentId> {
+    let mut best: BTreeMap<SlotKey, (SimTime, AgentId)> = BTreeMap::new();
+    for pick in picks {
+        let Some(c) = pick.claim() else {
+            continue;
+        };
+        let bid = (now + c.route_ticks, pick.id);
+        best.entry(SlotKey::new(c.object_id, c.slot.clone()))
+            .and_modify(|b| *b = (*b).min(bid))
+            .or_insert(bid);
+    }
+    best.into_values().map(|(_, id)| id).collect()
+}
+
+fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: bool) {
+    let Pick {
+        id,
+        entity,
+        access,
+        candidates,
+        block,
+        block_end,
+        chosen,
+        roll,
+    } = pick;
 
     let until_block_end = |t: SimTime| block_end.map_or(t, |end| t.min(end)).max(now + 1);
     let trigger_for = |t: SimTime, otherwise: DecisionTrigger| {
@@ -1014,9 +1096,11 @@ fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) 
         }
     };
 
+    // `begin_task` plant die nächste Weckung selbst; sonst geschieht es hier.
+    let mut began = false;
     let (outcome, next_wake, next_trigger) = match chosen.map(|i| &candidates[i]) {
         None => {
-            world.entity_mut(entity).remove::<CurrentTask>();
+            drop_task(world, id, entity);
             let mut rng = world
                 .get_mut::<AgentRng>(entity)
                 .expect("Agent hat AgentRng");
@@ -1028,15 +1112,26 @@ fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) 
                 trigger_for(next, DecisionTrigger::IdleTimeout),
             )
         }
+        Some(_) if !won => {
+            // Verloren: im Folgetick neu wählen; der Slot ist dann reserviert
+            // oder belegt und fällt aus der Bewertung.
+            drop_task(world, id, entity);
+            (
+                DecisionOutcome::SlotTaken,
+                now + 1,
+                DecisionTrigger::SlotTaken,
+            )
+        }
         Some(c) => {
+            began = true;
             let choice = TaskChoice {
                 object_id: c.object_id,
                 object_entity: c.object_entity,
                 interaction_id: c.interaction_id.clone(),
+                slot: c.slot.clone(),
                 place: c.place,
                 is_staff: c.is_staff,
             };
-            // `begin_task` plant die nächste Weckung selbst.
             match begin_task(world, id, entity, choice, &access) {
                 BeginOutcome::Interacting { ends_at } => (
                     DecisionOutcome::Started { ends_at },
@@ -1065,7 +1160,7 @@ fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) 
         }
     };
 
-    if chosen.is_none() {
+    if !began {
         schedule_wake(world, id, entity, next_wake);
     }
 

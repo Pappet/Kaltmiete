@@ -47,8 +47,9 @@ definierter Abbruch.
 
 ## Folgen
 
-- #12 (Reservierungen) ersetzt die Konfliktauflösung bei Ankunft („Slot
-  belegt“) durch Reservierungen vor dem Losgehen.
+- #12 ersetzt die Konfliktauflösung bei Ankunft („Slot belegt“) durch
+  Reservierungen vor dem Losgehen (siehe 0009). „Slot belegt“ bei Ankunft
+  bleibt nur als Sicherheitsnetz.
 - Monitor (#16) und Report (#14) lesen `TaskEvents`.
 - Öffnungszeiten von Durchgangsorten gelten beim Betreten. Ein Laden als
   Abkürzung wird nach Ladenschluss umgangen oder führt zum Abbruch.

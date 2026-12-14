@@ -14,3 +14,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0006 | Aufbau des Ortsgraphen in `city_content` | vorgeschlagen |
 | 0007 | Aktionswahl (Utility-AI) im MVP | vorgeschlagen |
 | 0008 | Abstrakte Ausführung: Reisen und Abbruch | vorgeschlagen |
+| 0009 | Slot-Reservierungen und Konfliktauflösung | vorgeschlagen |

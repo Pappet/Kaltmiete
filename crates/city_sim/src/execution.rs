@@ -3,6 +3,8 @@
 //!
 //! Ein gewählter Task ([`CurrentTask`]) läuft in zwei Phasen:
 //!
+//! 0. **Reservieren** des Slots vor dem Losgehen (`reservations`); bei Ankunft
+//!    geht die Reservierung in die Belegung über.
 //! 1. **Reisen** über den Ortsgraph, Kante für Kante. Jede Ankunft ist ein
 //!    Ereignis (`next_wake`); erst dann wechselt [`Location`]. Die Ankunftszeit
 //!    ist Abfahrt plus Summe der Kantenkosten, genau wie bei der Bewertung.
@@ -21,6 +23,7 @@
 use crate::ai::{DecisionLog, DecisionTrigger, KnownPlaces, Location, PlaceIndex};
 use crate::determinism::StateHasher;
 use crate::objects::{InteractionContext, InteractionError, start_interaction_in_world};
+use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{AgentIndex, DueAgents, SimLod, WakeQueue};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
@@ -51,6 +54,8 @@ pub struct CurrentTask {
     pub object_id: ObjectId,
     pub object_entity: Entity,
     pub interaction_id: String,
+    /// Slot der Interaktion; während der Reise reserviert.
+    pub slot: String,
     /// Ort des Objekts.
     pub place: PlaceId,
     /// Schritt innerhalb des Tasks (in M1 immer 0: Ein-Schritt-Interaktionen).
@@ -76,6 +81,7 @@ impl CurrentTask {
     pub fn hash_into(&self, h: &mut StateHasher) {
         h.write_u64(u64::from(self.object_id.raw()));
         h.write_str(&self.interaction_id);
+        h.write_str(&self.slot);
         h.write_u64(u64::from(self.place.raw()));
         h.write_u64(u64::from(self.step));
         match &self.phase {
@@ -132,6 +138,8 @@ pub enum AbortReason {
     SlotTaken,
     /// Der Interaktionsvertrag ist bei Ankunft nicht mehr erfüllt (z. B. `broken`).
     ContractFailed,
+    /// Die Reservierung ist vor der Ankunft verfallen.
+    ReservationExpired,
 }
 
 impl AbortReason {
@@ -140,6 +148,7 @@ impl AbortReason {
             AbortReason::Unreachable => "Ziel unerreichbar",
             AbortReason::SlotTaken => "Slot belegt",
             AbortReason::ContractFailed => "Bedingung nicht erfüllt",
+            AbortReason::ReservationExpired => "Reservierung verfallen",
         }
     }
 }
@@ -217,6 +226,8 @@ pub(crate) struct TaskChoice {
     pub object_id: ObjectId,
     pub object_entity: Entity,
     pub interaction_id: String,
+    /// Slot der Interaktion (erster Akteur).
+    pub slot: String,
     pub place: PlaceId,
     pub is_staff: bool,
 }
@@ -230,14 +241,15 @@ pub(crate) enum BeginOutcome {
         leg_arrival: SimTime,
         arrival: SimTime,
     },
-    /// Start im aktuellen Raum scheiterte (Slot im selben Tick vergeben).
+    /// Slot belegt oder von einem anderen Agenten reserviert.
     SlotTaken,
     /// Kein Weg zum Ziel (sollte die Bewertung bereits ausgeschlossen haben).
     Unreachable,
 }
 
 /// Beginnt einen gewählten Task: im aktuellen Raum sofort die Interaktion,
-/// sonst die erste Kante der Reise. Plant die nächste Weckung.
+/// sonst Reservierung des Slots und die erste Kante der Reise. Plant die
+/// nächste Weckung.
 pub(crate) fn begin_task(
     world: &mut World,
     id: AgentId,
@@ -254,6 +266,7 @@ pub(crate) fn begin_task(
                     object_id: choice.object_id,
                     object_entity: choice.object_entity,
                     interaction_id: choice.interaction_id,
+                    slot: choice.slot,
                     place: choice.place,
                     step: 0,
                     phase: TaskPhase::Interacting { ends_at },
@@ -271,7 +284,7 @@ pub(crate) fn begin_task(
                 BeginOutcome::Interacting { ends_at }
             }
             Err(_) => {
-                world.entity_mut(entity).remove::<CurrentTask>();
+                drop_task(world, id, entity);
                 schedule_wake(world, id, entity, now + 1);
                 BeginOutcome::SlotTaken
             }
@@ -281,21 +294,32 @@ pub(crate) fn begin_task(
     let places = world.resource::<PlaceIndex>();
     let route = here.and_then(|h| places.route(h, choice.place, access));
     let Some(route) = route else {
-        world.entity_mut(entity).remove::<CurrentTask>();
+        drop_task(world, id, entity);
         schedule_wake(world, id, entity, now + 1);
         return BeginOutcome::Unreachable;
     };
     let Some((next, leg_ticks, remaining)) = first_leg(places, &route.places, access) else {
-        world.entity_mut(entity).remove::<CurrentTask>();
+        drop_task(world, id, entity);
         schedule_wake(world, id, entity, now + 1);
         return BeginOutcome::Unreachable;
     };
     let leg_arrival = now + leg_ticks.max(1);
     let arrival = now + route.cost_ticks.max(1);
+    let key = SlotKey::new(choice.object_id, choice.slot.clone());
+    if world
+        .resource_mut::<Reservations>()
+        .reserve(id, key, arrival)
+        .is_err()
+    {
+        drop_task(world, id, entity);
+        schedule_wake(world, id, entity, now + 1);
+        return BeginOutcome::SlotTaken;
+    }
     let task = CurrentTask {
         object_id: choice.object_id,
         object_entity: choice.object_entity,
         interaction_id: choice.interaction_id,
+        slot: choice.slot,
         place: choice.place,
         step: 0,
         phase: TaskPhase::Travelling {
@@ -337,6 +361,13 @@ fn first_leg(
     Some((next, cost, remaining.to_vec()))
 }
 
+/// Entfernt den Task und gibt die Reservierung frei (einziger Weg, auf dem ein
+/// Task endet, damit keine Reservierung zurückbleibt).
+pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
+    world.entity_mut(entity).remove::<CurrentTask>();
+    world.resource_mut::<Reservations>().release(id);
+}
+
 /// Merkt sich den Ort einer begonnenen Interaktion in [`KnownPlaces`].
 fn remember_place(world: &mut World, entity: Entity, place: PlaceId) {
     if let Some(mut known) = world.get_mut::<KnownPlaces>(entity) {
@@ -350,6 +381,7 @@ fn start_at_target(
     entity: Entity,
     task: &TaskChoice,
 ) -> Result<SimTime, InteractionError> {
+    // Prüft auch die Reservierung; die eigene geht dabei in die Belegung über.
     start_interaction_in_world(
         world,
         entity,
@@ -364,17 +396,46 @@ fn start_at_target(
 fn abort(world: &mut World, id: AgentId, entity: Entity, task: &CurrentTask, reason: AbortReason) {
     let now = world.resource::<Clock>().now;
     emit(world, id, task, TaskEventKind::Aborted(reason));
-    world.entity_mut(entity).remove::<CurrentTask>();
+    drop_task(world, id, entity);
     if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
         log.next_trigger = DecisionTrigger::TaskAborted;
     }
     schedule_wake(world, id, entity, now + 1);
 }
 
-/// Reisen in `SimSet::Execute`: für alle in diesem Tick geweckten Agenten mit
-/// fälliger Ankunft, sequentiell nach `AgentId`.
+/// Verfall von Reservierungen (zu Beginn von [`advance_travel`]), nach
+/// `AgentId`. Ein noch reisender Inhaber bricht mit „Reservierung verfallen“ ab
+/// und wählt im Folgetick neu. Der Verfallszeitpunkt ist ein Ereignis für den
+/// Ereignissprung (`Reservations::next_expiry`).
+fn expire_reservations(world: &mut World, now: SimTime) {
+    if world
+        .resource::<Reservations>()
+        .next_expiry()
+        .is_none_or(|t| t > now)
+    {
+        return;
+    }
+    let expired = world.resource::<Reservations>().expired(now);
+    for id in expired {
+        let entity = world.resource::<AgentIndex>().0.get(&id).copied();
+        let task = entity.and_then(|e| world.get::<CurrentTask>(e).cloned());
+        match (entity, task) {
+            (Some(entity), Some(task)) if task.is_travelling() => {
+                abort(world, id, entity, &task, AbortReason::ReservationExpired);
+            }
+            _ => {
+                world.resource_mut::<Reservations>().release(id);
+            }
+        }
+    }
+}
+
+/// Reisen in `SimSet::Execute`: zuerst verfallene Reservierungen, dann für
+/// alle in diesem Tick geweckten Agenten mit fälliger Ankunft, sequentiell
+/// nach `AgentId`.
 pub fn advance_travel(world: &mut World) {
     let now = world.resource::<Clock>().now;
+    expire_reservations(world, now);
     let due: Vec<(AgentId, Entity)> = {
         let index = &world.resource::<AgentIndex>().0;
         world
@@ -431,6 +492,7 @@ fn arrive_at(
                 object_id: task.object_id,
                 object_entity: task.object_entity,
                 interaction_id: task.interaction_id.clone(),
+                slot: task.slot.clone(),
                 place: task.place,
                 is_staff: task.is_staff,
             };
@@ -443,7 +505,9 @@ fn arrive_at(
                     world.entity_mut(entity).insert(task);
                     schedule_wake(world, id, entity, (ends_at + 1).max(now + 1));
                 }
-                Err(InteractionError::SlotOccupied { .. }) => {
+                Err(
+                    InteractionError::SlotOccupied { .. } | InteractionError::SlotReserved { .. },
+                ) => {
                     abort(world, id, entity, &task, AbortReason::SlotTaken);
                 }
                 Err(_) => abort(world, id, entity, &task, AbortReason::ContractFailed),
@@ -486,6 +550,9 @@ fn reroute(
         Some(route) if route.places.len() > 1 => {
             task.expected_end = now + route.cost_ticks;
             task.planned_route_ticks = (now - task.started_at) + route.cost_ticks;
+            world
+                .resource_mut::<Reservations>()
+                .renew(id, task.expected_end);
             if !continue_from(world, id, entity, task.clone(), &route.places, &avoiding) {
                 abort(world, id, entity, &task, AbortReason::Unreachable);
             }
@@ -542,8 +609,8 @@ fn continue_from(
 pub(crate) fn finish_task(world: &mut World, id: AgentId, entity: Entity, now: SimTime) {
     if let Some(task) = world.get::<CurrentTask>(entity).cloned() {
         emit(world, id, &task, TaskEventKind::Finished);
-        world.entity_mut(entity).remove::<CurrentTask>();
     }
+    drop_task(world, id, entity);
     if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
         log.next_trigger = DecisionTrigger::TaskEnded;
     }

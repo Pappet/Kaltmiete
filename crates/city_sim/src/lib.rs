@@ -9,6 +9,7 @@ pub mod execution;
 pub mod intents;
 pub mod needs;
 pub mod objects;
+pub mod reservations;
 pub mod scheduler;
 pub mod world;
 
@@ -31,5 +32,6 @@ pub use objects::{
     ActiveInteraction, InteractionContext, InteractionError, InteractionSchedule, ObjectCatalog,
     ObjectIndex, ObjectState, SmartObject,
 };
+pub use reservations::{RESERVATION_TOLERANCE, Reservation, Reservations, SlotKey};
 pub use scheduler::{LodLevel, SimLod};
 pub use world::{Clock, SimSet, SimWorld, WorldSeed};
