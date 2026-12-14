@@ -1,0 +1,330 @@
+//! Abnahme #5 (Umsetzungsplan 1.2): Mini-Viertel `content/districts/mini.ron`.
+
+use city_content::{
+    AccessContext, DistrictDef, DistrictLayout, GRID_CELL_METERS, GridRect, Occupancy, PortalKind,
+    Registry, UnitDef, UnitKind,
+};
+use city_core::{PlaceId, SimTime};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// Wegzeit-Obergrenze im Viertel: 250 m entsprechen knapp 34 Spielminuten.
+const MAX_TICKS: u64 = 34 * SimTime::TICKS_PER_MINUTE;
+
+/// Ziele, die von jeder Wohnung aus erreichbar sein müssen.
+const AMENITIES: [&str; 6] = [
+    "bakery_shop",
+    "kiosk_shop",
+    "community_hall",
+    "food_bank",
+    "shelter_dorm",
+    "tram_stop",
+];
+
+fn registry() -> Registry {
+    Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"))
+        .expect("Content muss laden und die Validierung bestehen")
+}
+
+fn mini(reg: &Registry) -> (&DistrictDef, &DistrictLayout) {
+    (
+        reg.district("mini").expect("Viertel `mini` fehlt"),
+        reg.district_layout("mini").expect("Layout `mini` fehlt"),
+    )
+}
+
+fn apartments(def: &DistrictDef) -> Vec<(&str, &UnitDef)> {
+    def.buildings
+        .iter()
+        .flat_map(|b| b.units.iter().map(move |u| (b.id.as_str(), u)))
+        .filter(|(_, u)| u.kind == UnitKind::Apartment)
+        .collect()
+}
+
+fn id(layout: &DistrictLayout, key: &str) -> PlaceId {
+    layout
+        .place_id(key)
+        .unwrap_or_else(|| panic!("Ort `{key}` fehlt"))
+}
+
+fn household(unit: &str) -> AccessContext {
+    AccessContext {
+        household_units: [unit.to_owned()].into(),
+        ..AccessContext::default()
+    }
+}
+
+#[test]
+fn mini_district_has_houses_shops_and_thirty_residents() {
+    let reg = registry();
+    let (def, _) = mini(&reg);
+    let buildings: Vec<&str> = def.buildings.iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(
+        buildings,
+        [
+            "house_a",
+            "house_b",
+            "house_c",
+            "bakery_house",
+            "kiosk_house",
+            "community_center"
+        ]
+    );
+
+    let flats = apartments(def);
+    let per_house = |house: &str| flats.iter().filter(|(b, _)| *b == house).count();
+    assert_eq!(
+        (
+            per_house("house_a"),
+            per_house("house_b"),
+            per_house("house_c")
+        ),
+        (6, 6, 3)
+    );
+
+    let mut households = 0;
+    let mut residents = 0;
+    let mut player = Vec::new();
+    let mut vacant = Vec::new();
+    let mut roles: BTreeMap<&str, usize> = BTreeMap::new();
+    for (house, unit) in &flats {
+        match unit.occupancy.as_ref() {
+            Some(Occupancy::Household { members }) => {
+                households += 1;
+                residents += members.len();
+                for m in members {
+                    *roles.entry(m.as_str()).or_default() += 1;
+                }
+            }
+            Some(Occupancy::Player) => player.push((*house, unit.id.as_str())),
+            Some(Occupancy::Vacant) => vacant.push((*house, unit.id.as_str())),
+            None => panic!("Wohnung `{}` ohne Belegung", unit.id),
+        }
+    }
+    assert_eq!((households, residents), (13, 30));
+    assert_eq!(player, [("house_a", "a_flat_2")]);
+    assert_eq!(vacant, [("house_c", "c_flat_3")]);
+    // Betriebe brauchen Personal: zwei Bäcker, zwei Verkäufer.
+    assert_eq!(roles["baker"], 2);
+    assert_eq!(roles["shopkeeper"], 2);
+    for role in roles.keys() {
+        assert!(reg.roles.contains_key(*role), "Rolle `{role}` fehlt");
+    }
+
+    // Maklerbüro im Erdgeschoss von Haus B.
+    let house_b = def.buildings.iter().find(|b| b.id == "house_b").unwrap();
+    let agency = house_b
+        .units
+        .iter()
+        .find(|u| u.id == "estate_agency")
+        .unwrap();
+    assert_eq!(agency.kind, UnitKind::Shop);
+    assert!(agency.rooms.iter().all(|r| r.floor == 0));
+}
+
+/// Abnahme: Von jeder Wohnung (jedem ihrer Räume) sind Bäckerei, Kiosk,
+/// Gemeindezentrum und Tram erreichbar, hin und zurück, in unter 34 Minuten.
+/// Kein Weg führt durch einen Ort mit Öffnungszeiten (Notiz 0008).
+#[test]
+fn every_flat_reaches_the_amenities_within_34_minutes() {
+    let reg = registry();
+    let (def, layout) = mini(&reg);
+    for (_, unit) in apartments(def) {
+        let ctx = household(&unit.id);
+        for room in &unit.rooms {
+            let home = id(layout, &room.id);
+            for target in AMENITIES {
+                let to = id(layout, target);
+                for (a, b) in [(home, to), (to, home)] {
+                    let route = layout.find_route(a, b, &ctx).unwrap_or_else(|| {
+                        panic!("kein Weg {} ↔ {target}", room.id);
+                    });
+                    assert!(
+                        route.cost_ticks < MAX_TICKS,
+                        "{} ↔ {target}: {} Ticks",
+                        room.id,
+                        route.cost_ticks
+                    );
+                    let inner = &route.places[1..route.places.len() - 1];
+                    for p in inner {
+                        let meta = layout.place_meta(*p).unwrap();
+                        assert!(
+                            meta.opening_hours.is_none(),
+                            "Weg {} ↔ {target} führt durch `{}` mit Öffnungszeiten",
+                            room.id,
+                            meta.key
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Die Außenwelt ist nur per Tram angebunden und von jeder Wohnung erreichbar.
+#[test]
+fn outside_world_is_reached_by_tram() {
+    let reg = registry();
+    let (def, layout) = mini(&reg);
+    for (_, unit) in apartments(def) {
+        let ctx = AccessContext {
+            staff_places: ["outside_work".to_owned()].into(),
+            ..household(&unit.id)
+        };
+        let from = id(layout, &unit.rooms[0].id);
+        for target in ["outside_work", "wholesale"] {
+            let route = layout.find_route(from, id(layout, target), &ctx);
+            assert!(route.is_some(), "{} → {target}", unit.id);
+        }
+    }
+    let stop = id(layout, "tram_stop");
+    for target in ["outside_work", "wholesale"] {
+        let to = id(layout, target);
+        let edges = layout.graph().neighbors(to);
+        assert_eq!(edges.len(), 1, "{target}");
+        assert_eq!(edges[0].to, stop);
+    }
+}
+
+/// Jede bewohnte Wohnung hat mindestens so viele Betten wie Bewohner und eine
+/// Toilette; die leere Wohnung hat keine Betten.
+#[test]
+fn flats_are_furnished_for_their_households() {
+    let reg = registry();
+    let (def, layout) = mini(&reg);
+    let mut by_place: BTreeMap<PlaceId, Vec<&str>> = BTreeMap::new();
+    for obj in layout.placed_objects() {
+        by_place
+            .entry(obj.place)
+            .or_default()
+            .push(obj.object_type.as_str());
+    }
+    for (_, unit) in apartments(def) {
+        let count = |ty: &str| {
+            unit.rooms
+                .iter()
+                .flat_map(|r| by_place.get(&id(layout, &r.id)).into_iter().flatten())
+                .filter(|t| **t == ty)
+                .count()
+        };
+        let residents = match unit.occupancy.as_ref().unwrap() {
+            Occupancy::Household { members } => members.len(),
+            Occupancy::Player => 1,
+            Occupancy::Vacant => 0,
+        };
+        assert!(count("bed") >= residents, "{}: zu wenig Betten", unit.id);
+        assert!(count("toilet") >= 1, "{}: keine Toilette", unit.id);
+        if residents == 0 {
+            assert_eq!(count("bed"), 0, "{}: leere Wohnung möbliert", unit.id);
+        }
+    }
+    // Arbeitsplätze in der Außenwelt für alle Pendler.
+    let commuters = apartments(def)
+        .iter()
+        .filter_map(|(_, u)| match u.occupancy.as_ref() {
+            Some(Occupancy::Household { members }) => Some(members),
+            _ => None,
+        })
+        .flatten()
+        .filter(|m| *m == "commuter")
+        .count();
+    let workplaces = layout
+        .placed_objects()
+        .iter()
+        .filter(|o| o.object_type == "outside_workplace")
+        .count();
+    assert!(workplaces >= commuters, "{workplaces} < {commuters}");
+}
+
+/// Personal der Bäckerei und des Kiosks kommt in die Personalräume, andere
+/// nicht. Arbeitsorte sind über den Raumtyp eindeutig auffindbar.
+#[test]
+fn staff_rooms_and_workplaces() {
+    let reg = registry();
+    let (_, layout) = mini(&reg);
+    let outsider = AccessContext::default();
+    for (staff, rooms) in [
+        ("bakery", ["bakehouse", "bakery_staff_room"].as_slice()),
+        ("kiosk", ["kiosk_storage"].as_slice()),
+    ] {
+        let ctx = AccessContext {
+            staff_places: [staff.to_owned()].into(),
+            ..AccessContext::default()
+        };
+        for room in rooms {
+            let p = id(layout, room);
+            assert!(layout.can_enter(p, &ctx), "{staff} → {room}");
+            assert!(!layout.can_enter(p, &outsider), "Fremde → {room}");
+        }
+    }
+    for role in reg.roles.values() {
+        let Some(kind) = role.workplace_kind.as_deref() else {
+            continue;
+        };
+        let places: Vec<&str> = layout
+            .place_ids()
+            .values()
+            .filter_map(|&p| layout.place_meta(p))
+            .filter(|m| m.kind == kind)
+            .map(|m| m.key.as_str())
+            .collect();
+        assert_eq!(
+            places.len(),
+            1,
+            "Arbeitsort `{kind}` von `{}`: {places:?}",
+            role.id
+        );
+    }
+}
+
+fn rect_of(layout: &DistrictLayout, key: &str) -> GridRect {
+    layout.place_meta(id(layout, key)).unwrap().rect.unwrap()
+}
+
+/// `(x0, y0, x1, y1)` in Metern.
+fn bounds(r: GridRect) -> (f64, f64, f64, f64) {
+    let m = |v: i32| f64::from(v) * GRID_CELL_METERS;
+    (
+        m(r.x),
+        m(r.y),
+        m(r.x) + f64::from(r.w) * GRID_CELL_METERS,
+        m(r.y) + f64::from(r.h) * GRID_CELL_METERS,
+    )
+}
+
+fn inside(r: GridRect, (x, y): (f64, f64)) -> bool {
+    let (x0, y0, x1, y1) = bounds(r);
+    (x0..=x1).contains(&x) && (y0..=y1).contains(&y)
+}
+
+fn on_edge(r: GridRect, (x, y): (f64, f64)) -> bool {
+    let (x0, y0, x1, y1) = bounds(r);
+    inside(r, (x, y)) && (x == x0 || x == x1 || y == y0 || y == y1)
+}
+
+/// Türen, Durchgänge und Gehweg-Übergänge liegen auf der gemeinsamen Kante
+/// beider Orte, Treppen innerhalb beider Grundrisse. (Die Validierung prüft
+/// das nicht; eine falsche Position verfälscht nur die Wegkosten.)
+#[test]
+fn portals_lie_on_shared_edges() {
+    let reg = registry();
+    let (def, layout) = mini(&reg);
+    let mut seen = std::collections::BTreeSet::new();
+    for portal in &def.portals {
+        let mut pair = [portal.a.as_str(), portal.b.as_str()];
+        pair.sort_unstable();
+        let pos = portal.position.map(|(x, y)| (x.to_bits(), y.to_bits()));
+        assert!(seen.insert((pair, pos)), "Portal doppelt: {portal:?}");
+        let Some((px, py)) = portal.position else {
+            assert!(matches!(portal.kind, PortalKind::Tram { .. }), "{portal:?}");
+            continue;
+        };
+        let p = (f64::from(px), f64::from(py));
+        let (a, b) = (rect_of(layout, &portal.a), rect_of(layout, &portal.b));
+        let ok = match portal.kind {
+            PortalKind::Stairs => inside(a, p) && inside(b, p),
+            _ => on_edge(a, p) && on_edge(b, p),
+        };
+        assert!(ok, "Portal {} ↔ {} bei {p:?}", portal.a, portal.b);
+    }
+}

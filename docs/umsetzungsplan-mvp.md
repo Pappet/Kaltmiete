@@ -199,7 +199,7 @@ jede Entscheidung. Entspricht Phase 1 des Projektplans.
 | Nr. | Aufgabe | Art |
 | --- | --- | --- |
 | 1.1 | ~~Orts-Hierarchie (Viertel, Gebäude, Einheit, Raum, Außenwelt) als RON-Schema in `city_content`; Laden in `PlaceGraph`~~ – erledigt (#4) | [H] |
-| 1.2 | Mini-Viertel `content/districts/mini.ron`: Haus A (6 Wohnungen, darunter die Bruchbude des Spielers), Haus B (6 Wohnungen, Maklerbüro im Erdgeschoss), Haus C (3 Wohnungen, eine leer; wird in M5 verkauft), Bäckerei, Kiosk (auch Werkzeug und Ersatzteile), Gemeindezentrum mit Tafel und Notunterkunft, Straße, Tram, Außenwelt. 13 NPC-Haushalte mit zusammen 30 Personen | [H] |
+| 1.2 | ~~Mini-Viertel `content/districts/mini.ron`: Haus A (6 Wohnungen, darunter die Bruchbude des Spielers), Haus B (6 Wohnungen, Maklerbüro im Erdgeschoss), Haus C (3 Wohnungen, eine leer; wird in M5 verkauft), Bäckerei, Kiosk (auch Werkzeug und Ersatzteile), Gemeindezentrum mit Tafel und Notunterkunft, Straße, Tram, Außenwelt. 13 NPC-Haushalte mit zusammen 30 Personen~~ – erledigt (#5); Werkzeug und Ersatzteile im Kiosk folgen mit M2 (Notiz 0010) | [H] |
 | 1.3 | ~~Objekttypen und Ein-Schritt-Interaktionen in RON (Bett, Toilette, Dusche, Herd, Kühlschrank, Wasserhahn, Sofa, Theke) nach dem Vertragsschema des Plans~~ – erledigt (#6) | [H] |
 | 1.4 | ~~Dringlichkeitskurven der Bedürfnisse als Stützpunkte in RON; Schlaf regeneriert Energie~~ – erledigt (#7) | [H] |
 | 1.5 | ~~Rollen und Tagespläne: Bäcker, Verkäufer, Pendler, Rentner, arbeitslos; Wochentage~~ – erledigt (#8) | [H] |

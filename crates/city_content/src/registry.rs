@@ -1,5 +1,5 @@
 use crate::defs::{NeedDef, NeedsFile};
-use crate::district::{DistrictDef, DistrictLayout};
+use crate::district::{DistrictDef, DistrictLayout, Occupancy};
 use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile};
 use crate::roles::{RoleDef, RolesFile};
 use city_core::PlaceId;
@@ -275,6 +275,8 @@ impl Registry {
             }
         }
 
+        self.validate_district_references()?;
+
         for object in self.objects.values() {
             let mut slot_ids = BTreeSet::new();
             for slot in &object.slots {
@@ -302,6 +304,46 @@ impl Registry {
                             ),
                         });
                     }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Registry {
+    /// Querverweise der Viertel: Objekttypen der Möblierung und Rollen der
+    /// Haushalte müssen existieren (geprüft, sobald Objekte bzw. Rollen geladen
+    /// sind).
+    fn validate_district_references(&self) -> Result<(), ContentError> {
+        for (district_id, layout) in &self.district_layouts {
+            if !self.objects.is_empty() {
+                for obj in layout.placed_objects() {
+                    if !self.objects.contains_key(&obj.object_type) {
+                        return Err(ContentError::Invalid {
+                            id: obj.key.clone(),
+                            reason: format!(
+                                "unbekannter Objekttyp `{}` in Viertel `{district_id}`",
+                                obj.object_type
+                            ),
+                        });
+                    }
+                }
+            }
+            if self.roles.is_empty() {
+                continue;
+            }
+            let Some(def) = self.districts.get(district_id) else {
+                continue;
+            };
+            for unit in def.buildings.iter().flat_map(|b| &b.units) {
+                if let Some(Occupancy::Household { members }) = &unit.occupancy
+                    && let Some(unknown) = members.iter().find(|m| !self.roles.contains_key(*m))
+                {
+                    return Err(ContentError::Invalid {
+                        id: unit.id.clone(),
+                        reason: format!("unbekannte Rolle `{unknown}` im Haushalt"),
+                    });
                 }
             }
         }
@@ -646,5 +688,50 @@ mod tests {
         })
         .unwrap();
         assert!(reg2.validate().is_err());
+    }
+
+    /// Möblierung und Haushalte der Viertel verweisen nur auf bekannte
+    /// Objekttypen und Rollen.
+    #[test]
+    fn rejects_unknown_object_type_and_role_in_district() {
+        let reg = Registry::load_dir(content_dir()).unwrap();
+        let mut def = reg.district("mini").unwrap().clone();
+        def.id = "mini_copy".into();
+
+        let mut objects = Registry::load_dir(content_dir()).unwrap();
+        let mut bad = def.clone();
+        bad.outdoor[0]
+            .objects
+            .push(crate::district::PlacedObjectDef {
+                id: "ghost_obj".into(),
+                object_type: "does_not_exist".into(),
+            });
+        objects.insert_district(bad).unwrap();
+        let err = objects.validate().unwrap_err();
+        assert!(matches!(
+            err,
+            ContentError::Invalid { ref id, ref reason }
+                if id == "ghost_obj" && reason.contains("does_not_exist")
+        ));
+
+        let mut roles = Registry::load_dir(content_dir()).unwrap();
+        let mut bad = def;
+        let unit = bad
+            .buildings
+            .iter_mut()
+            .flat_map(|b| &mut b.units)
+            .find(|u| matches!(u.occupancy, Some(Occupancy::Household { .. })))
+            .unwrap();
+        let unit_id = unit.id.clone();
+        unit.occupancy = Some(Occupancy::Household {
+            members: vec!["astronaut".into()],
+        });
+        roles.insert_district(bad).unwrap();
+        let err = roles.validate().unwrap_err();
+        assert!(matches!(
+            err,
+            ContentError::Invalid { ref id, ref reason }
+                if *id == unit_id && reason.contains("astronaut")
+        ));
     }
 }

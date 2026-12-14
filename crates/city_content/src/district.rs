@@ -230,6 +230,38 @@ pub struct UnitDef {
     pub name: String,
     #[serde(default)]
     pub rooms: Vec<RoomDef>,
+    /// Belegung einer Wohnung als Vorgabe für die Bewohner-Generierung (1.10).
+    /// Nur bei [`UnitKind::Apartment`] erlaubt.
+    #[serde(default)]
+    pub occupancy: Option<Occupancy>,
+}
+
+/// Belegung einer Wohnung.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Occupancy {
+    /// Steht leer.
+    Vacant,
+    /// Startwohnung des Spielers.
+    Player,
+    /// NPC-Haushalt; je Mitglied die Rollen-ID (Haushaltsgröße = Anzahl).
+    Household { members: Vec<String> },
+}
+
+/// Ein Smart Object der Möblierung an einem Ort.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlacedObjectDef {
+    /// Stabile ID, eindeutig im Viertel.
+    pub id: String,
+    /// Objekttyp aus `objects.ron`.
+    pub object_type: String,
+}
+
+/// Kompiliertes Objekt der Möblierung mit seinem Ort.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlacedObject {
+    pub key: String,
+    pub object_type: String,
+    pub place: PlaceId,
 }
 
 /// Definition eines Innenraums mit Grundriss-Rechteck und Zugangsregeln.
@@ -246,6 +278,8 @@ pub struct RoomDef {
     pub opening_hours: Option<OpeningHours>,
     #[serde(default = "default_room_capacity")]
     pub capacity: u16,
+    #[serde(default)]
+    pub objects: Vec<PlacedObjectDef>,
 }
 
 fn default_room_capacity() -> u16 {
@@ -264,6 +298,8 @@ pub struct OutdoorZoneDef {
     pub opening_hours: Option<OpeningHours>,
     #[serde(default = "default_outdoor_capacity")]
     pub capacity: u16,
+    #[serde(default)]
+    pub objects: Vec<PlacedObjectDef>,
 }
 
 fn default_outdoor_capacity() -> u16 {
@@ -282,6 +318,8 @@ pub struct AbstractPlaceDef {
     pub access: AccessRule,
     #[serde(default)]
     pub opening_hours: Option<OpeningHours>,
+    #[serde(default)]
+    pub objects: Vec<PlacedObjectDef>,
 }
 
 /// Verbindung (Kante) zwischen zwei Orten im Ortsgraphen.
@@ -350,6 +388,8 @@ pub struct DistrictLayout {
     place_keys: BTreeMap<PlaceId, String>,
     places: BTreeMap<PlaceId, PlaceMeta>,
     graph: PlaceGraph,
+    /// Möblierung, nach stabiler Objekt-ID sortiert.
+    objects: Vec<PlacedObject>,
 }
 
 impl DistrictLayout {
@@ -378,6 +418,25 @@ impl DistrictLayout {
         let mut all_scope_ids = BTreeSet::new();
         let mut raw_places: BTreeMap<String, RawPlace> = BTreeMap::new();
         let mut street_keys = Vec::new();
+        // Objekt-ID → (Objekttyp, Ort); eigener Namensraum neben den Orten.
+        let mut raw_objects: BTreeMap<String, (String, String)> = BTreeMap::new();
+        let mut add_objects =
+            |place: &str, objects: &[PlacedObjectDef]| -> Result<(), ContentError> {
+                for obj in objects {
+                    ensure_non_empty(&obj.id, "object")?;
+                    ensure_non_empty(&obj.object_type, "object_type")?;
+                    if raw_objects
+                        .insert(obj.id.clone(), (obj.object_type.clone(), place.to_owned()))
+                        .is_some()
+                    {
+                        return Err(ContentError::DuplicateId {
+                            kind: "object",
+                            id: obj.id.clone(),
+                        });
+                    }
+                }
+                Ok(())
+            };
 
         for building in &def.buildings {
             ensure_non_empty(&building.id, "building")?;
@@ -401,6 +460,7 @@ impl DistrictLayout {
                         id: unit.id.clone(),
                     });
                 }
+                validate_occupancy(unit)?;
                 for room in &unit.rooms {
                     ensure_non_empty(&room.id, "place")?;
                     if i32::from(room.floor) >= i32::from(building.floors) {
@@ -422,6 +482,7 @@ impl DistrictLayout {
                             id: room.id.clone(),
                         });
                     }
+                    add_objects(&room.id, &room.objects)?;
                     raw_places.insert(
                         room.id.clone(),
                         RawPlace {
@@ -456,6 +517,7 @@ impl DistrictLayout {
             if zone.kind == OutdoorZoneKind::Street {
                 street_keys.push(zone.id.clone());
             }
+            add_objects(&zone.id, &zone.objects)?;
             let kind_str = match zone.kind {
                 OutdoorZoneKind::Sidewalk => "sidewalk",
                 OutdoorZoneKind::Street => "street",
@@ -489,6 +551,7 @@ impl DistrictLayout {
                     id: place.id.clone(),
                 });
             }
+            add_objects(&place.id, &place.objects)?;
             raw_places.insert(
                 place.id.clone(),
                 RawPlace {
@@ -644,13 +707,28 @@ impl DistrictLayout {
             }
         }
 
+        let objects = raw_objects
+            .into_iter()
+            .map(|(key, (object_type, place))| PlacedObject {
+                key,
+                object_type,
+                place: place_ids[&place],
+            })
+            .collect();
+
         Ok(Self {
             district_id: def.id.clone(),
             place_ids,
             place_keys,
             places,
             graph,
+            objects,
         })
+    }
+
+    /// Möblierung des Viertels, nach stabiler Objekt-ID sortiert.
+    pub fn placed_objects(&self) -> &[PlacedObject] {
+        &self.objects
     }
 
     pub fn place_count(&self) -> usize {
@@ -737,6 +815,37 @@ struct RawPlace {
     access: AccessRule,
     opening_hours: Option<OpeningHours>,
     capacity: u16,
+}
+
+/// Belegung nur bei Wohnungen; ein Haushalt hat mindestens ein Mitglied.
+fn validate_occupancy(unit: &UnitDef) -> Result<(), ContentError> {
+    let Some(occupancy) = &unit.occupancy else {
+        return Ok(());
+    };
+    if unit.kind != UnitKind::Apartment {
+        return Err(ContentError::Invalid {
+            id: unit.id.clone(),
+            reason: format!(
+                "Belegung ist nur bei Wohnungen erlaubt, nicht bei {:?}",
+                unit.kind
+            ),
+        });
+    }
+    if let Occupancy::Household { members } = occupancy {
+        if members.is_empty() {
+            return Err(ContentError::Invalid {
+                id: unit.id.clone(),
+                reason: "Haushalt ohne Mitglieder".into(),
+            });
+        }
+        if let Some(empty) = members.iter().find(|m| m.trim().is_empty()) {
+            return Err(ContentError::Invalid {
+                id: unit.id.clone(),
+                reason: format!("leere Rollen-ID `{empty}` im Haushalt"),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn ensure_non_empty(id: &str, kind: &'static str) -> Result<(), ContentError> {
@@ -1133,6 +1242,7 @@ DistrictDef(
             access: AccessRule::HouseholdOnly,
             opening_hours: None,
             capacity: 8,
+            objects: Vec::new(),
         });
         def.portals.push(PortalDef {
             a: "street_main".into(),
@@ -1171,6 +1281,7 @@ DistrictDef(
             access: AccessRule::Public,
             opening_hours: None,
             capacity: 10,
+            objects: Vec::new(),
         });
         let err = DistrictLayout::compile(&def).unwrap_err();
         assert!(matches!(
@@ -1202,6 +1313,7 @@ DistrictDef(
             kind: UnitKind::Apartment,
             name: String::new(),
             rooms: vec![],
+            occupancy: None,
         });
         let err2 = DistrictLayout::compile(&def2).unwrap_err();
         assert!(matches!(
@@ -1216,6 +1328,7 @@ DistrictDef(
             kind: UnitKind::Common,
             name: String::new(),
             rooms: vec![],
+            occupancy: None,
         });
         let err3 = DistrictLayout::compile(&def3).unwrap_err();
         assert!(matches!(
@@ -1313,6 +1426,7 @@ DistrictDef(
             access: AccessRule::Public,
             opening_hours: None,
             capacity: 2,
+            objects: Vec::new(),
         });
         let err = DistrictLayout::compile(&def).unwrap_err();
         assert!(matches!(
@@ -1352,5 +1466,77 @@ DistrictDef(
         let mut def = base_district();
         def.portals[3].kind = PortalKind::Sidewalk;
         assert!(DistrictLayout::compile(&def).is_err());
+    }
+
+    #[test]
+    fn placed_objects_are_compiled_with_their_place() {
+        let mut def = base_district();
+        def.buildings[0].units[0].rooms[0].objects = vec![
+            PlacedObjectDef {
+                id: "obj_stove".into(),
+                object_type: "stove".into(),
+            },
+            PlacedObjectDef {
+                id: "obj_bed".into(),
+                object_type: "bed".into(),
+            },
+        ];
+        def.outdoor[0].objects = vec![PlacedObjectDef {
+            id: "obj_bench".into(),
+            object_type: "sofa".into(),
+        }];
+        let layout = DistrictLayout::compile(&def).unwrap();
+        let room = layout.place_id("room_ground").unwrap();
+        let street = layout.place_id("street_main").unwrap();
+        let got: Vec<_> = layout
+            .placed_objects()
+            .iter()
+            .map(|o| (o.key.as_str(), o.object_type.as_str(), o.place))
+            .collect();
+        // Nach Schlüssel sortiert, unabhängig von der Reihenfolge in der Datei.
+        assert_eq!(
+            got,
+            [
+                ("obj_bed", "bed", room),
+                ("obj_bench", "sofa", street),
+                ("obj_stove", "stove", room),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_object_id() {
+        let mut def = base_district();
+        let obj = PlacedObjectDef {
+            id: "obj_x".into(),
+            object_type: "bed".into(),
+        };
+        def.buildings[0].units[0].rooms[0].objects = vec![obj.clone()];
+        def.buildings[0].units[0].rooms[1].objects = vec![obj];
+        let err = DistrictLayout::compile(&def).unwrap_err();
+        assert!(matches!(
+            err,
+            ContentError::DuplicateId { kind: "object", ref id } if id == "obj_x"
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_occupancy() {
+        let mut def = base_district();
+        def.buildings[0].units[0].occupancy = Some(Occupancy::Household {
+            members: vec!["baker".into()],
+        });
+        assert!(DistrictLayout::compile(&def).is_ok());
+
+        // Nur Wohnungen haben eine Belegung.
+        let mut shop = base_district();
+        shop.buildings[0].units[1].occupancy = Some(Occupancy::Vacant);
+        assert!(DistrictLayout::compile(&shop).is_err());
+
+        for members in [vec![], vec![" ".to_owned()]] {
+            let mut bad = base_district();
+            bad.buildings[0].units[0].occupancy = Some(Occupancy::Household { members });
+            assert!(DistrictLayout::compile(&bad).is_err());
+        }
     }
 }

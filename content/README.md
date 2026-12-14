@@ -9,6 +9,7 @@ erfordern keinen neuen Rust-Code). Gelesen werden sie **ausschließlich** über
 | `needs.ron` | Bedürfnisse mit Abbauraten und Startwerten | 0 |
 | `calendar.ron` | Wochentage, Feiertage, Jahreszeiten | 1 |
 | `roles/` | Rollen und Tagespläne | 1 |
+| `districts/` | Viertel: Gebäude, Räume, Portale, Möblierung, Belegung (siehe `districts/README.md`) | 1 |
 | `objects/` | Objekttypen mit Slots und Verschleißprofil | 2a |
 | `interactions/` | Interaktionen (Vertrag für Spieler und NPCs) | 2a |
 | `tasks/` | Zusammengesetzte Aktionen mit Kompensationen | 2a |
