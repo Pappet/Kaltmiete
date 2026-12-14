@@ -42,7 +42,7 @@ use crate::execution::{
 use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, duty_urgency, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, SmartObject,
-    check_interaction_conditions,
+    WAKE_BUFFER_TICKS, check_interaction_conditions,
 };
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{
@@ -63,6 +63,9 @@ pub const ROUTE_COST_PER_MINUTE: f32 = 0.2;
 pub const PLAN_PENALTY_HARD: f32 = 60.0;
 pub const PLAN_PENALTY_SOFT: f32 = 20.0;
 pub const PLAN_PENALTY_OPEN: f32 = 5.0;
+/// Kürzeste sinnvolle Interaktion mit Wecker (Schlaf vor der Schicht, Notiz
+/// 0012); bleibt bis zum Wecken weniger, gilt sie als Verstoß gegen die Schicht.
+pub const MIN_ALARM_WINDOW_TICKS: u64 = 60 * SimTime::TICKS_PER_MINUTE;
 /// Größe der Auswahl für die gewichtete Zufallswahl.
 pub const TOP_CANDIDATES: usize = 3;
 /// Kandidaten unter diesem Anteil des besten Scores fallen aus der Auswahl,
@@ -542,6 +545,8 @@ struct AgentView<'a> {
     known: Option<&'a KnownPlaces>,
     role: Option<(&'a Role, &'a RoleDef)>,
     block: Option<(&'a PlanBlock, SimTime)>,
+    /// Nächster Schichtbeginn ([`DayPlans::next_shift_start`]).
+    next_shift: Option<SimTime>,
     access: AccessContext,
 }
 
@@ -706,6 +711,16 @@ fn score_agent(
         }
         let is_staff = view.is_staff(places, place);
         let ctx = InteractionContext::npc(room_accessible, is_staff);
+        // Weckzeit für Interaktionen mit Wecker an diesem Ort (Notiz 0012).
+        let alarm = view
+            .next_shift
+            .zip(view.role.and_then(|(r, _)| r.workplace))
+            .and_then(|(shift, work)| {
+                let route = places.route_ticks(place, work, &view.access)?;
+                Some(SimTime::from_ticks(
+                    shift.ticks().saturating_sub(route + WAKE_BUFFER_TICKS),
+                ))
+            });
         for &(object_id, object_entity) in objects {
             let (Some(object), Some(state)) = (
                 world.get::<SmartObject>(object_entity),
@@ -739,6 +754,7 @@ fn score_agent(
                     view,
                     curves,
                     interaction,
+                    alarm,
                     CandidateScore {
                         object_id,
                         object_entity,
@@ -778,13 +794,14 @@ fn score_interaction(
     view: &AgentView,
     curves: &NeedCurves,
     interaction: &city_content::Interaction,
+    alarm: Option<SimTime>,
     mut c: CandidateScore,
 ) -> CandidateScore {
+    let is_duty = view
+        .role
+        .is_some_and(|(_, def)| interaction.tags.iter().any(|t| def.duty_tags.contains(t)));
     for (need, &advertised) in &interaction.advertises {
         if need == DUTY_PRESSURE {
-            let is_duty = view
-                .role
-                .is_some_and(|(_, def)| interaction.tags.iter().any(|t| def.duty_tags.contains(t)));
             if is_duty && c.is_staff {
                 let minutes = view.block.and_then(|(block, start)| {
                     (block.kind == BlockKind::Work && block.hardness == BlockHardness::Hard)
@@ -829,6 +846,20 @@ fn score_interaction(
         }
         _ => 0.0,
     };
+    // Was über den nächsten Schichtbeginn hinaus laufen könnte, verstößt
+    // gegen den harten Arbeitsblock (Notiz 0012). Pflichten sind ausgenommen.
+    // Interaktionen mit Wecker enden rechtzeitig; sie gelten erst als
+    // Verstoß, wenn bis zum Wecken weniger als `MIN_ALARM_WINDOW_TICKS` blieben.
+    let arrival = view.now + c.route_ticks;
+    let straddles = if interaction.ends_before_work {
+        alarm.is_some_and(|alarm| arrival + MIN_ALARM_WINDOW_TICKS > alarm)
+    } else {
+        view.next_shift
+            .is_some_and(|shift| arrival + interaction.duration.max_ticks() > shift)
+    };
+    if !is_duty && straddles {
+        c.plan_penalty = c.plan_penalty.max(PLAN_PENALTY_HARD);
+    }
     c.preference = view.personality.preference(&interaction.tags);
     c.total =
         c.need_terms.iter().map(|t| t.score).sum::<f32>() + c.duty - c.route_cost - c.plan_penalty
@@ -901,6 +932,7 @@ fn evaluate(
         known,
         role,
         block: block.map(|(b, start, _)| (b, start)),
+        next_shift: plans.and_then(|p| p.next_shift_start(now)),
         access: access_context(places, world.resource::<PlaceLocks>(), known, role),
     };
     eval.candidates = score_agent(&view, places, objects, world);

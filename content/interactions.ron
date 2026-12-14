@@ -18,6 +18,8 @@ InteractionsFile(
                 ChangeNeed("comfort", 10),
             ],
             advertises: { "energy": 85, "comfort": 10 },
+            // Wecker: endet rechtzeitig vor der nächsten Schicht (Notiz 0012).
+            ends_before_work: true,
         ),
         Interaction(
             id: "toilet.use",

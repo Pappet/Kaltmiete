@@ -88,10 +88,11 @@ falsche Objekte zeigen.
   wiederfinden, solange niemand Schlüssel umbenennt.
 - `city_headless` und `city_monitor` erzeugen die Welt aus `mini.ron`.
   `--agents N` fügt nur noch anonyme Last-Agenten hinzu.
-- **Offen, eigenes Issue:** Im bevölkerten Viertel legen sich Beschäftigte
+- **Gelöst in #30 (Notiz 0012):** Im bevölkerten Viertel legen sich Beschäftigte
   direkt nach der Schicht für 7–8 h schlafen, wachen nachts auf und schlafen
   im Nachtblock noch einmal 7–8 h. Ab dem zweiten Tag kommen die Verkäufer
   deshalb gegen 10:10 statt 08:00, ein Bäcker gegen 07:55 statt 05:00.
   `bed.sleep` trägt den Tag `rest`, den auch Freizeit- und Abendblöcke
   erlauben, und Schlaf wird vom Arbeitsblock nicht unterbrochen. Das gehört
-  zur Aktionswahl bzw. zu den Tagesplänen, nicht zur Generierung.
+  zur Aktionswahl bzw. zu den Tagesplänen, nicht zur Generierung. Seit Notiz
+  0012 endet Schlaf rechtzeitig vor der nächsten Schicht.

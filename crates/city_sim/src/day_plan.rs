@@ -242,6 +242,37 @@ impl DayPlans {
         self.for_day(time.day())?.block_at(time)
     }
 
+    /// Beginn der nächsten Schicht nach `now`: frühester Start eines harten
+    /// Arbeitsblocks in den vorhandenen Plänen. Ein Arbeitsblock, der direkt an
+    /// einen harten Arbeitsblock anschließt (Schicht über Mitternacht), ist
+    /// kein neuer Schichtbeginn. `None`, wenn die bekannten Pläne keine
+    /// kommende Schicht enthalten.
+    pub fn next_shift_start(&self, now: SimTime) -> Option<SimTime> {
+        let minute = SimTime::TICKS_PER_MINUTE;
+        let mut work: Vec<(u64, u64)> = [&self.current, &self.next]
+            .into_iter()
+            .filter_map(|p| p.day.map(|d| (d * SimTime::TICKS_PER_DAY, p)))
+            .flat_map(|(base, plan)| {
+                plan.blocks
+                    .iter()
+                    .filter(|b| b.kind == BlockKind::Work && b.hardness == BlockHardness::Hard)
+                    .map(move |b| {
+                        (
+                            base + u64::from(b.start_minute) * minute,
+                            base + u64::from(b.end_minute) * minute,
+                        )
+                    })
+            })
+            .collect();
+        work.sort_unstable();
+        work.iter()
+            .enumerate()
+            .filter(|&(i, &(start, _))| i == 0 || work[i - 1].1 != start)
+            .map(|(_, &(start, _))| start)
+            .find(|&start| start > now.ticks())
+            .map(SimTime::from_ticks)
+    }
+
     /// Nimmt einen neu erzeugten Plan auf. Ein Plan für denselben Tag wird
     /// ersetzt; behalten werden die beiden spätesten Tage.
     /// Ein Plan ohne Tag (`day == None`) wird ignoriert.
@@ -568,6 +599,72 @@ mod tests {
     };
     use proptest::prelude::*;
     use std::path::Path;
+
+    fn plan(day: u64, blocks: &[(BlockKind, BlockHardness, u16, u16)]) -> DayPlan {
+        DayPlan {
+            day: Some(day),
+            weekday: Some(Weekday::from_day_index(day)),
+            blocks: blocks
+                .iter()
+                .map(|&(kind, hardness, start_minute, end_minute)| PlanBlock {
+                    kind,
+                    hardness,
+                    start_minute,
+                    end_minute,
+                    allowed_tags: Vec::new(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Nächster Schichtbeginn über die Tagesgrenze; eine Schicht über
+    /// Mitternacht beginnt nicht um 00:00 neu, ein weicher Arbeitsblock zählt
+    /// nicht (Notiz 0012).
+    #[test]
+    fn next_shift_start_spans_days_and_skips_continuations() {
+        use BlockHardness::{Hard, Open, Soft};
+        use BlockKind::{Leisure, Night, Sleep, Work};
+        let plans = DayPlans {
+            current: plan(
+                3,
+                &[
+                    (Sleep, Hard, 0, 360),
+                    (Work, Hard, 480, 960),
+                    (Leisure, Open, 960, 1320),
+                    (Work, Hard, 1320, 1440),
+                ],
+            ),
+            next: plan(
+                4,
+                &[
+                    (Work, Hard, 0, 120),
+                    (Sleep, Hard, 120, 600),
+                    (Work, Soft, 600, 700),
+                    (Work, Hard, 700, 1440),
+                ],
+            ),
+        };
+        assert_eq!(
+            plans.next_shift_start(SimTime::at(3, 2, 0)),
+            Some(SimTime::at(3, 8, 0))
+        );
+        assert_eq!(
+            plans.next_shift_start(SimTime::at(3, 8, 0)),
+            Some(SimTime::at(3, 22, 0)),
+            "genau zu Schichtbeginn zählt die nächste Schicht"
+        );
+        assert_eq!(
+            plans.next_shift_start(SimTime::at(3, 23, 0)),
+            Some(SimTime::at(4, 11, 40)),
+            "00:00 setzt die Nachtschicht fort, 10:00 ist nur weich"
+        );
+        assert_eq!(plans.next_shift_start(SimTime::at(4, 12, 0)), None);
+        let free = DayPlans {
+            current: plan(3, &[(Sleep, Hard, 0, 600), (Night, Hard, 600, 1440)]),
+            next: DayPlan::default(),
+        };
+        assert_eq!(free.next_shift_start(SimTime::at(3, 0, 0)), None);
+    }
 
     fn repo_registry() -> Registry {
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap()

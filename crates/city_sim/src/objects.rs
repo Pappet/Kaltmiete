@@ -4,6 +4,7 @@
 //! Der Vertrag gilt identisch für NPCs und den Spieler (Leitprinzip 2).
 
 use crate::components::{Agent, Needs, PlayerControlled};
+use crate::day_plan::{DayPlans, Role};
 use crate::determinism::StateHasher;
 use crate::needs::{NeedGains, NeedRates, advance_needs};
 use crate::reservations::{Reservations, SlotKey};
@@ -372,6 +373,32 @@ pub fn advance_interactions(world: &mut World) {
     }
 }
 
+/// Puffer zwischen Weckzeit und Aufbruch zur Schicht (Notiz 0012).
+pub const WAKE_BUFFER_TICKS: u64 = 30 * SimTime::TICKS_PER_MINUTE;
+
+/// Weckzeit eines NPCs, der an `from` liegt: nächster Schichtbeginn nach `now`
+/// ([`DayPlans::next_shift_start`]), abzüglich des Wegs zum Arbeitsplatz und
+/// [`WAKE_BUFFER_TICKS`]. `None` ohne Rolle, Arbeitsplatz, Weg oder kommende
+/// Schicht in den bekannten Plänen; dann gibt es keinen Wecker.
+pub(crate) fn wake_time_before_work(
+    world: &World,
+    agent_entity: Entity,
+    from: PlaceId,
+    now: SimTime,
+) -> Option<SimTime> {
+    let workplace = world.get::<Role>(agent_entity)?.workplace?;
+    let shift_start = world.get::<DayPlans>(agent_entity)?.next_shift_start(now)?;
+    let ctx = crate::ai::agent_access(world, agent_entity);
+    let route = world
+        .resource::<crate::ai::PlaceIndex>()
+        .route_ticks(from, workplace, &ctx)?;
+    Some(SimTime::from_ticks(
+        shift_start
+            .ticks()
+            .saturating_sub(route + WAKE_BUFFER_TICKS),
+    ))
+}
+
 /// Startet eine Ein-Schritt-Interaktion intern für `agent_entity` an `object_entity`,
 /// nachdem alle Vertragsbedingungen (Modus, Raumzugang, Slot-Bindung, Flags,
 /// Reservierung durch andere) geprüft wurden. Eine eigene Reservierung geht in
@@ -477,7 +504,18 @@ pub(crate) fn start_interaction_in_world(
             draw_duration_ticks(&mut rng.0, &interaction)
         }
     };
-    let ends_at = now + duration_ticks;
+    let mut ends_at = now + duration_ticks;
+    if interaction.ends_before_work && !is_player {
+        let place = world
+            .get::<SmartObject>(object_entity)
+            .ok_or(InteractionError::ObjectNotFound)?
+            .place;
+        if let Some(alarm) = wake_time_before_work(world, agent_entity, place, now) {
+            // Weckzeit (Notiz 0012): mindestens ein Tick, damit die Interaktion
+            // wie jede andere über den Zeitplan endet.
+            ends_at = ends_at.min(alarm.max(now + 1));
+        }
+    }
 
     if let Some(mut state) = world.get_mut::<ObjectState>(object_entity) {
         state.occupied_slots.insert(slot_id.clone(), agent_id);
@@ -646,6 +684,7 @@ mod tests {
             interruptible: Interruptibility::Priority(50),
             effects: vec![Effect::SetFlag("broken".into(), false)],
             advertises: BTreeMap::new(),
+            ends_before_work: false,
         })
         .unwrap();
         reg.objects

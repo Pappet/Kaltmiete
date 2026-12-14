@@ -596,3 +596,239 @@ fn family_names_are_unique_while_the_list_suffices() {
         assert_eq!(last_names.len(), 13, "Seed {seed}");
     }
 }
+
+/// Tagesablauf der Beschäftigten im bevölkerten Mini-Viertel (Issue #30).
+struct Routine {
+    /// Je Arbeitstag und Beschäftigtem: Aufbruch zur ersten Pflicht-Interaktion
+    /// in Minuten relativ zum Beginn des Arbeitsblocks (`None`: nie
+    /// aufgebrochen) und die Wegzeit in Minuten.
+    shifts: Vec<(u64, String, AgentId, Option<i64>, u64)>,
+    /// Höchste Energie je (Tag, Agent), alle 30 Minuten gemessen.
+    day_max_energy: BTreeMap<(u64, AgentId), f32>,
+    /// Je (Tag, Agent): Interaktion, die zu Schichtbeginn lief.
+    running: BTreeMap<(u64, AgentId), String>,
+    /// Schlaf kürzer als 30 Minuten (Ankunftszeit, Agent).
+    short_sleeps: Vec<(SimTime, AgentId)>,
+}
+
+fn routine(seed: u64, last_day: u64) -> Routine {
+    use crate::day_plan::{BlockKind, RoleCatalog, generate_day_plan};
+    let (_, mut sim) = populated(seed);
+    let catalog = sim.world().resource::<RoleCatalog>().roles.clone();
+    let duty_interactions: BTreeMap<String, BTreeSet<String>> = catalog
+        .values()
+        .map(|role| {
+            let ids = sim
+                .world()
+                .resource::<crate::objects::ObjectCatalog>()
+                .interactions
+                .values()
+                .filter(|i| i.tags.iter().any(|t| role.duty_tags.contains(t)))
+                .map(|i| i.id.clone())
+                .collect();
+            (role.id.clone(), ids)
+        })
+        .collect();
+    let agents: Vec<(AgentId, Entity, String)> = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .map(|(&id, &e)| (id, e, sim.world().get::<Role>(e).unwrap().role_id.clone()))
+        .collect();
+    let role_of: BTreeMap<AgentId, String> =
+        agents.iter().map(|(id, _, r)| (*id, r.clone())).collect();
+
+    let mut departures: BTreeMap<(u64, AgentId), (SimTime, u64)> = BTreeMap::new();
+    let mut day_max_energy: BTreeMap<(u64, AgentId), f32> = BTreeMap::new();
+    let mut started: BTreeMap<AgentId, Vec<(SimTime, String)>> = BTreeMap::new();
+    let mut short_sleeps = Vec::new();
+    let end = SimTime::at(last_day + 1, 0, 0);
+    while sim.now() < end {
+        sim.run_until(sim.now() + 30 * SimTime::TICKS_PER_MINUTE, true);
+        for (id, e, _) in &agents {
+            let energy = sim.needs_now(*e).unwrap().values["energy"];
+            let d = day_max_energy
+                .entry((SimTime(sim.now().ticks() - 1).day(), *id))
+                .or_insert(0.0);
+            *d = d.max(energy);
+        }
+        for ev in sim.drain_task_events() {
+            if let TaskEventKind::Arrived { ends_at } = ev.kind
+                && ev.interaction_id == "bed.sleep"
+                && ends_at.ticks() - ev.at.ticks() < 30 * SimTime::TICKS_PER_MINUTE
+            {
+                short_sleeps.push((ev.at, ev.agent));
+            }
+            if matches!(ev.kind, TaskEventKind::Started { .. }) {
+                started
+                    .entry(ev.agent)
+                    .or_default()
+                    .push((ev.at, ev.interaction_id.clone()));
+            }
+            if let TaskEventKind::Started { route_ticks } = ev.kind
+                && duty_interactions[&role_of[&ev.agent]].contains(&ev.interaction_id)
+            {
+                departures
+                    .entry((ev.at.day(), ev.agent))
+                    .or_insert((ev.at, route_ticks));
+            }
+        }
+    }
+
+    let mut shifts = Vec::new();
+    let mut running = BTreeMap::new();
+    for day in 0..=last_day {
+        for (id, _, role) in &agents {
+            let plan = generate_day_plan(seed, *id, day, &catalog[role]);
+            let Some(work) = plan.blocks.iter().find(|b| b.kind == BlockKind::Work) else {
+                continue;
+            };
+            let start = SimTime::at(day, 0, 0).ticks()
+                + u64::from(work.start_minute) * SimTime::TICKS_PER_MINUTE;
+            let minute = SimTime::TICKS_PER_MINUTE as i64;
+            if let Some((_, i)) = started
+                .get(id)
+                .and_then(|v| v.iter().rev().find(|(at, _)| at.ticks() <= start))
+            {
+                running.insert((day, *id), i.clone());
+            }
+            let dep = departures.get(&(day, *id));
+            shifts.push((
+                day,
+                role.clone(),
+                *id,
+                dep.map(|(at, _)| (at.ticks() as i64 - start as i64) / minute),
+                dep.map_or(0, |(_, r)| r / SimTime::TICKS_PER_MINUTE),
+            ));
+        }
+    }
+    Routine {
+        shifts,
+        day_max_energy,
+        running,
+        short_sleeps,
+    }
+}
+
+/// Issue #30: Schlaf und lange Freizeit fressen den Schichtbeginn nicht. Über
+/// acht Tage (Montag bis Montag, mit dem kurzen Sonntagsdienst der Bäcker)
+/// brechen alle Beschäftigten spätestens 30 Spielminuten nach Beginn ihres
+/// Arbeitsblocks zur Pflicht auf; Schlaf bleibt erhalten.
+#[test]
+fn employees_reach_their_shift_and_still_sleep() {
+    for seed in [1, 2, 3] {
+        let r = routine(seed, 7);
+        assert!(r.shifts.len() > 80, "Seed {seed}: zu wenige Schichten");
+        for (day, role, id, dep, _) in &r.shifts {
+            let running = r.running.get(&(*day, *id)).map_or("-", String::as_str);
+            let dep = dep.unwrap_or_else(|| {
+                panic!("Seed {seed}, Tag {day}: {role} {id} nie aufgebrochen ({running})")
+            });
+            assert!(
+                dep <= 30,
+                "Seed {seed}, Tag {day}: {role} {id} bricht {dep} min nach Schichtbeginn auf \
+                 (lief zu Schichtbeginn: {running})"
+            );
+        }
+        // „Nicht dauerhaft erschöpft“: an jedem Tag ist jeder Bewohner einmal
+        // ausgeschlafen. Bäcker fallen gegen Schichtende auf 0 (`oven.bake`),
+        // das prüft dieser Test bewusst nicht.
+        for ((day, id), max) in &r.day_max_energy {
+            assert!(
+                *max >= 60.0,
+                "Seed {seed}, Tag {day}: {id} erreicht höchstens Energie {max:.1}"
+            );
+        }
+        assert_eq!(
+            r.short_sleeps,
+            Vec::new(),
+            "Seed {seed}: Schlaf kürzer als 30 Minuten (Wecker zu knapp)"
+        );
+    }
+}
+
+/// Weckzeit (Notiz 0012): Schlaf vor einer Schicht endet um Schichtbeginn
+/// minus Weg und Puffer, auch bei vorgegebener Dauer; ohne Arbeitsplatz gibt
+/// es keinen Wecker.
+#[test]
+fn sleep_before_a_shift_ends_at_the_alarm() {
+    use crate::ai::{KnownPlaces, PlaceIndex, agent_access};
+    use crate::day_plan::DayPlans;
+    use crate::objects::{InteractionContext, WAKE_BUFFER_TICKS};
+    let (_, mut sim) = populated(1);
+    let now = sim.now();
+    let long = 10 * SimTime::TICKS_PER_HOUR;
+    // Nächstes erreichbares Bett von zu Hause aus (Schlafzimmer der Wohnung).
+    let bed_of = |sim: &SimWorld, agent: Entity| {
+        let world = sim.world();
+        let home = world.get::<KnownPlaces>(agent).unwrap().home.unwrap();
+        let ctx = agent_access(world, agent);
+        let places = world.resource::<PlaceIndex>();
+        world
+            .resource::<ObjectIndex>()
+            .0
+            .values()
+            .copied()
+            .filter_map(|e| {
+                let o = world.get::<SmartObject>(e).unwrap();
+                let route = places.route_ticks(home, o.place, &ctx)?;
+                (o.type_id == "bed").then_some((route, e, o.place))
+            })
+            .min()
+            .map(|(_, e, place)| (e, place))
+            .unwrap()
+    };
+    let agents: Vec<Entity> = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .values()
+        .copied()
+        .collect();
+    let with_role = |role_id: &str| {
+        agents
+            .iter()
+            .copied()
+            .find(|&e| sim.world().get::<Role>(e).unwrap().role_id == role_id)
+            .unwrap()
+    };
+    let (commuter, idle) = (with_role("commuter"), with_role("retiree"));
+
+    let (bed, bedroom) = bed_of(&sim, commuter);
+    let world = sim.world();
+    let workplace = world.get::<Role>(commuter).unwrap().workplace.unwrap();
+    let shift = world
+        .get::<DayPlans>(commuter)
+        .unwrap()
+        .next_shift_start(now)
+        .unwrap();
+    let route = world
+        .resource::<PlaceIndex>()
+        .route_ticks(bedroom, workplace, &agent_access(world, commuter))
+        .unwrap();
+    let ends_at = sim
+        .start_interaction_with_duration(
+            commuter,
+            bed,
+            "bed.sleep",
+            InteractionContext::npc(true, false),
+            Some(long),
+        )
+        .unwrap();
+    assert_eq!(ends_at, SimTime(shift.ticks() - route - WAKE_BUFFER_TICKS));
+    assert!(ends_at > now && ends_at < now + long);
+
+    let (idle_bed, _) = bed_of(&sim, idle);
+    assert_ne!(idle_bed, bed, "eigenes Bett");
+    let ends_at = sim
+        .start_interaction_with_duration(
+            idle,
+            idle_bed,
+            "bed.sleep",
+            InteractionContext::npc(true, false),
+            Some(long),
+        )
+        .unwrap();
+    assert_eq!(ends_at, now + long, "ohne Schicht kein Wecker");
+}

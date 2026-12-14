@@ -17,3 +17,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0009 | Slot-Reservierungen und Konfliktauflösung | vorgeschlagen |
 | 0010 | Möblierung und Belegung im Viertel-Format | vorgeschlagen |
 | 0011 | Bewohner-Generierung und stabile IDs | vorgeschlagen |
+| 0012 | Wecker vor der Schicht | vorgeschlagen |
