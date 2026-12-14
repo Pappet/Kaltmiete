@@ -1,0 +1,89 @@
+# Viertel
+
+Ein `DistrictDef` je Datei. `city_content` lädt alle `*.ron` dieses Ordners
+(`Registry::load_dir`), baut daraus den Ortsgraphen (Notiz 0006) und prüft
+Verweise auf Objekttypen und Rollen (Notiz 0010).
+
+| Datei | Inhalt |
+| --- | --- |
+| `mini.ron` | Mini-Viertel „Ackerstraße“ für M1–M5 (Umsetzungsplan 1.2) |
+
+## Mini-Viertel „Ackerstraße“
+
+Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
+0,5 m groß; die Häuser sind 20 × 12 m groß, die Straße ist 66 m lang.
+
+```text
+ y (Zellen)
+ -40 ┌──────────────────── Hinterhof (backyard) ──────────────────┐
+ -24 ├──────── Haus A ───────┐ ├──────── Haus B ───────┐ ┌──────── Haus C ───────┐
+     │ 3 Etagen + Keller     │ │ 4 Etagen              │ │ 2 Etagen              │
+     │ EG: a_flat_1, a_flat_2│ │ EG: Maklerbüro        │ │ EG: c_flat_1, c_flat_2│
+     │     (Bruchbude)       │ │ 1.–3.: b_flat_1..6    │ │ 1.: c_flat_3 (leer)   │
+     │ 1.–2.: a_flat_3..6    │ │                       │ │                       │
+   0 ├──── sidewalk_a ───────┴─┴──── sidewalk_b ───────┴─┴──── sidewalk_c ───────┤
+   6 │                         Hauptstraße (main_street)                         │
+  20 ├──── sidewalk_d ──────────────┬──── sidewalk_e ─────────┬──── tram_stop ───┤
+  26 │ Bäckerei │Backstube│ │ Kiosk │ │ Saal      │ Tafel     │    Tram 15/20 min
+     │ (Laden)  │         │ │       │ │ (Gemeinde-│ (Di/Do/Sa)│    → outside_work
+  40 │          │Pausen-  │ │Lager  │ │  zentrum) │           │    → wholesale
+     │          │raum     │ │       │ ├ Notunter- ┼ Bad ──────┘
+  52 │          └─────────┘ └───────┘ │ kunft     │
+     └─────────                       └───────────┘
+```
+
+- **Häuser A–C** haben je ein Treppenhaus pro Etage (`{h}_stairs_{n}`,
+  öffentlich). Es hat eine Tür zum Gehweg und, bei A und B, eine zum Hinterhof.
+  Wohnungen öffnen ins Treppenhaus. Normale Wohnungen haben Wohnraum (Herd,
+  Wasserhahn, Sofa, Fernseher), Schlafzimmer (ein Bett je Bewohner) und Bad
+  (Toilette, Dusche). Alle Räume sind `HouseholdOnly`.
+- **Bruchbude des Spielers** (`a_flat_2`): ein Zimmer mit Bett, Herd und
+  Wasserhahn, dazu ein Bad mit Toilette, aber ohne Dusche.
+- **Leere Wohnung** (`c_flat_3`): Küche und Bad sind eingerichtet, Betten und
+  Wohnmöbel fehlen. Sie wird in M5 verkauft.
+- **Bäckerei** (Mo–Sa 07:00–18:00): Der Laden hat die Theke. Backstube (zwei
+  Öfen) und Pausenraum sind `StaffOnly`; die Backstube hat eine eigene Tür zum
+  Gehweg, damit Personal vor Ladenöffnung und sonntags hineinkommt. Beide
+  Bäcker können so vor 07:00 und am Sonntag (06:00–11:00, Laden zu)
+  gleichzeitig backen.
+- **Kiosk** (Mo–Sa 08:00–18:00) mit zwei Theken, eine für jeden der beiden
+  Verkäufer, und `StaffOnly`-Lager.
+- **Gemeindezentrum:** Saal, Tafel (Di/Do/Sa 10:00–14:00), Notunterkunft mit
+  vier Betten und Bad.
+- **Außenwelt:** `outside_work` mit zwölf abstrakten Arbeitsplätzen für die
+  elf Pendler und `wholesale` (Großhandel, ab M2). Beide sind nur per Tram von
+  `tram_stop` aus erreichbar.
+
+### Belegung
+
+13 Haushalte mit zusammen 30 Personen: 2 Bäcker, 2 Verkäufer, 11 Pendler,
+7 Rentner, 8 Arbeitslose. Jede Wohnung trägt ihre Belegung
+(`occupancy: Some(Household(members: [...]))`, `Player` oder `Vacant`). Die
+Bewohner selbst entstehen erst mit 1.10 (#13).
+
+### Prüfungen
+
+Siehe `crates/city_content/tests/mini_district.rs`:
+
+- Von jedem Raum jeder Wohnung sind Bäckerei, Kiosk, Gemeindezentrum, Tafel,
+  Notunterkunft und Tram erreichbar, hin und zurück, in unter 34 Spielminuten.
+  Der längste Weg dauert etwa 12 Minuten.
+- Kein Weg führt durch einen Ort mit Öffnungszeiten.
+- Türen liegen auf der gemeinsamen Kante beider Räume, kein Portal steht doppelt.
+- Betten reichen für alle Bewohner.
+- Personalräume sind nur für das Personal zugänglich.
+- Jeder Betrieb hat einen Pflicht-Slot je Beschäftigtem. Beginnt eine Schicht
+  vor Ladenöffnung oder an einem Ruhetag, zählen nur Slots in Räumen ohne
+  Öffnungszeiten.
+
+`crates/city_sim/src/execution/tests.rs`
+(`mini_district_workers_reach_their_workplaces`) prüft, dass Bäcker,
+Verkäufer und Pendler am Montagmorgen zur Arbeit gehen.
+
+### Pflege
+
+`mini.ron` wurde einmal mit einem Skript erzeugt und wird seitdem von Hand
+gepflegt (das Skript liegt nicht im Repository). Neue Räume brauchen ein freies Rechteck,
+mindestens ein Portal mit Position auf der gemeinsamen Kante und eindeutige IDs
+für Räume und Objekte. Keine ID darf mit einem anderen Viertel kollidieren:
+Orte werden über ihren Schlüssel gefunden.
