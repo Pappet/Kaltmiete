@@ -1,0 +1,491 @@
+//! Abstrakte Ausführung, Ebene 3 des NPC-Modells in LOD 2 (Umsetzungsplan M1,
+//! Aufgabe 1.8; Projektplan „Ebene 3: Ausführung“, „Ebene A: Ortsgraph“).
+//!
+//! Ein gewählter Task ([`CurrentTask`]) läuft in zwei Phasen:
+//!
+//! 1. **Reisen** über den Ortsgraph, Kante für Kante. Jede Ankunft ist ein
+//!    Ereignis (`next_wake`); erst dann wechselt [`Location`]. Die Ankunftszeit
+//!    ist Abfahrt plus Summe der Kantenkosten, genau wie bei der Bewertung.
+//!    Zugang (inklusive Sperren und Öffnungszeiten) wird beim Betreten jedes
+//!    Orts zur Ankunftszeit geprüft. Ist der nächste Ort gesperrt, wird ab dem
+//!    aktuellen Ort neu geroutet; gibt es keinen Weg mehr, bricht der Task mit
+//!    „Ziel unerreichbar“ ab und der Agent wählt im Folgetick neu.
+//! 2. **Interagieren** am Ziel über den Interaktionsvertrag
+//!    (`objects::start_interaction_in_world`). Dauer aus dem `Range` des
+//!    Vertrags (Zufall über `AgentRng`), Effekte über die Zeit bzw. bei
+//!    Abschluss (`objects::advance_interactions`).
+//!
+//! [`TaskEvents`] protokolliert Beginn, Abschluss und Abbruch für Monitor und
+//! Report; die Ereignisse gehen nicht in Hash und Speicherstand.
+
+use crate::ai::{DecisionLog, DecisionTrigger, KnownPlaces, Location, PlaceIndex};
+use crate::determinism::StateHasher;
+use crate::objects::{InteractionContext, InteractionError, start_interaction_in_world};
+use crate::scheduler::{AgentIndex, DueAgents, SimLod, WakeQueue};
+use crate::world::Clock;
+use bevy_ecs::prelude::*;
+use city_content::AccessContext;
+use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use std::collections::{BTreeSet, VecDeque};
+
+/// Höchstzahl gepufferter [`TaskEvent`]s; ältere fallen heraus.
+pub const TASK_EVENT_CAPACITY: usize = 4096;
+
+/// Phase des laufenden Tasks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskPhase {
+    /// Unterwegs: `next` wird bei `leg_arrival` erreicht, danach folgen die
+    /// Orte in `remaining` bis zum Ziel.
+    Travelling {
+        next: PlaceId,
+        leg_arrival: SimTime,
+        remaining: Vec<PlaceId>,
+    },
+    /// Am Ziel; die Interaktion endet bei `ends_at`.
+    Interacting { ends_at: SimTime },
+}
+
+/// Gewählter Task eines Agenten. Gehört zum Zustand und geht in den Hash.
+#[derive(Component, Clone, Debug, PartialEq, Eq)]
+pub struct CurrentTask {
+    pub object_id: ObjectId,
+    pub object_entity: Entity,
+    pub interaction_id: String,
+    /// Ort des Objekts.
+    pub place: PlaceId,
+    /// Schritt innerhalb des Tasks (in M1 immer 0: Ein-Schritt-Interaktionen).
+    pub step: u16,
+    pub phase: TaskPhase,
+    pub started_at: SimTime,
+    /// Erwartetes Ende: Ankunft während der Reise, danach Ende der Interaktion.
+    pub expected_end: SimTime,
+    /// Reisezeit bei Abfahrt (für die Erwartung „Task nicht zu lang“).
+    pub planned_route_ticks: u64,
+    pub is_staff: bool,
+}
+
+impl CurrentTask {
+    pub fn is_travelling(&self) -> bool {
+        matches!(self.phase, TaskPhase::Travelling { .. })
+    }
+
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(u64::from(self.object_id.raw()));
+        h.write_str(&self.interaction_id);
+        h.write_u64(u64::from(self.place.raw()));
+        h.write_u64(u64::from(self.step));
+        match &self.phase {
+            TaskPhase::Travelling {
+                next,
+                leg_arrival,
+                remaining,
+            } => {
+                h.write_u64(0);
+                h.write_u64(u64::from(next.raw()));
+                h.write_u64(leg_arrival.ticks());
+                h.write_u64(remaining.len() as u64);
+                for p in remaining {
+                    h.write_u64(u64::from(p.raw()));
+                }
+            }
+            TaskPhase::Interacting { ends_at } => {
+                h.write_u64(1);
+                h.write_u64(ends_at.ticks());
+            }
+        }
+        h.write_u64(self.started_at.ticks());
+        h.write_u64(self.expected_end.ticks());
+        h.write_u64(self.planned_route_ticks);
+        h.write_u64(u64::from(self.is_staff));
+    }
+}
+
+/// Dynamisch gesperrte Orte (z. B. abgeschlossene Türen). Gehört zum Zustand.
+/// Einen Intent zum Auf- und Abschließen gibt es noch nicht; bis dahin setzen
+/// nur Tests Sperren.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlaceLocks(pub BTreeSet<PlaceId>);
+
+impl PlaceLocks {
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.0.len() as u64);
+        for p in &self.0 {
+            h.write_u64(u64::from(p.raw()));
+        }
+    }
+}
+
+/// Grund eines Abbruchs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbortReason {
+    /// Kein Weg mehr zum Ziel (z. B. Tür verschlossen, Laden geschlossen).
+    Unreachable,
+    /// Der Slot war bei Ankunft belegt.
+    SlotTaken,
+    /// Der Interaktionsvertrag ist bei Ankunft nicht mehr erfüllt (z. B. `broken`).
+    ContractFailed,
+}
+
+impl AbortReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            AbortReason::Unreachable => "Ziel unerreichbar",
+            AbortReason::SlotTaken => "Slot belegt",
+            AbortReason::ContractFailed => "Bedingung nicht erfüllt",
+        }
+    }
+}
+
+/// Art eines [`TaskEvent`]s.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskEventKind {
+    /// Task gewählt und begonnen (Reise oder direkt Interaktion).
+    Started {
+        route_ticks: u64,
+    },
+    /// Ziel erreicht, Interaktion läuft bis `ends_at`.
+    Arrived {
+        ends_at: SimTime,
+    },
+    /// Interaktion abgeschlossen.
+    Finished,
+    Aborted(AbortReason),
+}
+
+/// Ereignis eines Tasks (Grundlage für Monitor und Report).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskEvent {
+    pub at: SimTime,
+    pub agent: AgentId,
+    pub object_id: ObjectId,
+    pub interaction_id: String,
+    pub kind: TaskEventKind,
+}
+
+/// Ringpuffer der Task-Ereignisse. Debug-Daten: nicht im Hash, nicht im
+/// Speicherstand. Abnehmer leeren ihn mit `SimWorld::drain_task_events`.
+#[derive(Resource, Debug, Default)]
+pub struct TaskEvents {
+    events: VecDeque<TaskEvent>,
+}
+
+impl TaskEvents {
+    pub fn push(&mut self, event: TaskEvent) {
+        if self.events.len() == TASK_EVENT_CAPACITY {
+            self.events.pop_front();
+        }
+        self.events.push_back(event);
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &TaskEvent> {
+        self.events.iter()
+    }
+
+    pub fn drain(&mut self) -> Vec<TaskEvent> {
+        self.events.drain(..).collect()
+    }
+}
+
+fn emit(world: &mut World, agent: AgentId, task: &CurrentTask, kind: TaskEventKind) {
+    let at = world.resource::<Clock>().now;
+    world.resource_mut::<TaskEvents>().push(TaskEvent {
+        at,
+        agent,
+        object_id: task.object_id,
+        interaction_id: task.interaction_id.clone(),
+        kind,
+    });
+}
+
+pub(crate) fn schedule_wake(world: &mut World, id: AgentId, entity: Entity, at: SimTime) {
+    if let Some(mut lod) = world.get_mut::<SimLod>(entity) {
+        lod.next_wake = at;
+    }
+    world.resource_mut::<WakeQueue>().schedule(id, at);
+}
+
+/// Was ein neuer Task braucht (aus dem gewählten Kandidaten).
+pub(crate) struct TaskChoice {
+    pub object_id: ObjectId,
+    pub object_entity: Entity,
+    pub interaction_id: String,
+    pub place: PlaceId,
+    pub is_staff: bool,
+}
+
+/// Ergebnis von [`begin_task`].
+pub(crate) enum BeginOutcome {
+    /// Interaktion läuft bis `ends_at` (Ziel im aktuellen Raum).
+    Interacting { ends_at: SimTime },
+    /// Unterwegs; erste Ankunft bei `leg_arrival`, Ziel bei `arrival`.
+    Travelling {
+        leg_arrival: SimTime,
+        arrival: SimTime,
+    },
+    /// Start im aktuellen Raum scheiterte (Slot im selben Tick vergeben).
+    SlotTaken,
+    /// Kein Weg zum Ziel (sollte die Bewertung bereits ausgeschlossen haben).
+    Unreachable,
+}
+
+/// Beginnt einen gewählten Task: im aktuellen Raum sofort die Interaktion,
+/// sonst die erste Kante der Reise. Plant die nächste Weckung.
+pub(crate) fn begin_task(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    choice: TaskChoice,
+    access: &AccessContext,
+) -> BeginOutcome {
+    let now = world.resource::<Clock>().now;
+    let here = world.get::<Location>(entity).map(|l| l.place);
+    if here == Some(choice.place) {
+        return match start_at_target(world, entity, &choice) {
+            Ok(ends_at) => {
+                let task = CurrentTask {
+                    object_id: choice.object_id,
+                    object_entity: choice.object_entity,
+                    interaction_id: choice.interaction_id,
+                    place: choice.place,
+                    step: 0,
+                    phase: TaskPhase::Interacting { ends_at },
+                    started_at: now,
+                    expected_end: ends_at,
+                    planned_route_ticks: 0,
+                    is_staff: choice.is_staff,
+                };
+                emit(world, id, &task, TaskEventKind::Started { route_ticks: 0 });
+                emit(world, id, &task, TaskEventKind::Arrived { ends_at });
+                world.entity_mut(entity).insert(task);
+                schedule_wake(world, id, entity, (ends_at + 1).max(now + 1));
+                BeginOutcome::Interacting { ends_at }
+            }
+            Err(_) => {
+                world.entity_mut(entity).remove::<CurrentTask>();
+                schedule_wake(world, id, entity, now + 1);
+                BeginOutcome::SlotTaken
+            }
+        };
+    }
+
+    let places = world.resource::<PlaceIndex>();
+    let route = here.and_then(|h| places.route(h, choice.place, access));
+    let Some(route) = route else {
+        world.entity_mut(entity).remove::<CurrentTask>();
+        schedule_wake(world, id, entity, now + 1);
+        return BeginOutcome::Unreachable;
+    };
+    let Some((next, leg_ticks, remaining)) = first_leg(places, &route.places, access) else {
+        world.entity_mut(entity).remove::<CurrentTask>();
+        schedule_wake(world, id, entity, now + 1);
+        return BeginOutcome::Unreachable;
+    };
+    let leg_arrival = now + leg_ticks.max(1);
+    let arrival = now + route.cost_ticks.max(1);
+    let task = CurrentTask {
+        object_id: choice.object_id,
+        object_entity: choice.object_entity,
+        interaction_id: choice.interaction_id,
+        place: choice.place,
+        step: 0,
+        phase: TaskPhase::Travelling {
+            next,
+            leg_arrival,
+            remaining,
+        },
+        started_at: now,
+        expected_end: arrival,
+        planned_route_ticks: route.cost_ticks,
+        is_staff: choice.is_staff,
+    };
+    emit(
+        world,
+        id,
+        &task,
+        TaskEventKind::Started {
+            route_ticks: route.cost_ticks,
+        },
+    );
+    world.entity_mut(entity).insert(task);
+    schedule_wake(world, id, entity, leg_arrival);
+    BeginOutcome::Travelling {
+        leg_arrival,
+        arrival,
+    }
+}
+
+/// Erste Kante einer Route `[here, a, b, …, ziel]`: `(a, kosten, [b, …, ziel])`.
+fn first_leg(
+    places: &PlaceIndex,
+    route: &[PlaceId],
+    access: &AccessContext,
+) -> Option<(PlaceId, u64, Vec<PlaceId>)> {
+    let (&from, rest) = route.split_first()?;
+    let (&next, remaining) = rest.split_first()?;
+    let cost = places.leg_ticks(from, next, access)?;
+    Some((next, cost, remaining.to_vec()))
+}
+
+/// Startet die Interaktion am Ziel über den Vertrag.
+fn start_at_target(
+    world: &mut World,
+    entity: Entity,
+    task: &TaskChoice,
+) -> Result<SimTime, InteractionError> {
+    start_interaction_in_world(
+        world,
+        entity,
+        task.object_entity,
+        &task.interaction_id,
+        InteractionContext::npc(true, task.is_staff),
+        None,
+    )
+}
+
+/// Bricht den Task ab und lässt den Agenten im Folgetick neu wählen.
+fn abort(world: &mut World, id: AgentId, entity: Entity, task: &CurrentTask, reason: AbortReason) {
+    let now = world.resource::<Clock>().now;
+    emit(world, id, task, TaskEventKind::Aborted(reason));
+    world.entity_mut(entity).remove::<CurrentTask>();
+    if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
+        log.next_trigger = DecisionTrigger::TaskAborted;
+    }
+    schedule_wake(world, id, entity, now + 1);
+}
+
+/// Reisen in `SimSet::Execute`: für alle in diesem Tick geweckten Agenten mit
+/// fälliger Ankunft, sequentiell nach `AgentId`.
+pub fn advance_travel(world: &mut World) {
+    let now = world.resource::<Clock>().now;
+    let due: Vec<(AgentId, Entity)> = {
+        let index = &world.resource::<AgentIndex>().0;
+        world
+            .resource::<DueAgents>()
+            .0
+            .iter()
+            .filter_map(|id| index.get(id).map(|&e| (*id, e)))
+            .collect()
+    };
+    for (id, entity) in due {
+        let Some(task) = world.get::<CurrentTask>(entity).cloned() else {
+            continue;
+        };
+        let TaskPhase::Travelling {
+            next,
+            leg_arrival,
+            remaining,
+        } = task.phase.clone()
+        else {
+            continue;
+        };
+        if now < leg_arrival {
+            continue;
+        }
+        let access = crate::ai::agent_access(world, entity);
+        arrive_at(world, id, entity, task, next, remaining, &access);
+    }
+}
+
+/// Der Agent erreicht `next` (oder steht vor der Tür, wenn er nicht hinein darf).
+fn arrive_at(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    mut task: CurrentTask,
+    next: PlaceId,
+    remaining: Vec<PlaceId>,
+    access: &AccessContext,
+) {
+    let now = world.resource::<Clock>().now;
+    let at_now = AccessContext {
+        time: Some(now),
+        ..access.clone()
+    };
+    let places = world.resource::<PlaceIndex>();
+    if places.can_enter(next, &at_now) {
+        world.entity_mut(entity).insert(Location { place: next });
+        if remaining.is_empty() {
+            // Am Ziel: Interaktion über den Vertrag starten.
+            let choice = TaskChoice {
+                object_id: task.object_id,
+                object_entity: task.object_entity,
+                interaction_id: task.interaction_id.clone(),
+                place: task.place,
+                is_staff: task.is_staff,
+            };
+            match start_at_target(world, entity, &choice) {
+                Ok(ends_at) => {
+                    if let Some(mut known) = world.get_mut::<KnownPlaces>(entity) {
+                        known.remember(task.place);
+                    }
+                    task.phase = TaskPhase::Interacting { ends_at };
+                    task.expected_end = ends_at;
+                    emit(world, id, &task, TaskEventKind::Arrived { ends_at });
+                    world.entity_mut(entity).insert(task);
+                    schedule_wake(world, id, entity, (ends_at + 1).max(now + 1));
+                }
+                Err(InteractionError::SlotOccupied { .. }) => {
+                    abort(world, id, entity, &task, AbortReason::SlotTaken);
+                }
+                Err(_) => abort(world, id, entity, &task, AbortReason::ContractFailed),
+            }
+            return;
+        }
+        let mut route = vec![next];
+        route.extend(remaining);
+        continue_from(world, id, entity, task, &route, access);
+        return;
+    }
+    // Nicht hineingekommen: vom aktuellen Ort aus neu routen, ohne `next`.
+    let here = world.get::<Location>(entity).map(|l| l.place);
+    let mut avoid = access.clone();
+    avoid.locked_places.insert(next);
+    let route = here.and_then(|h| world.resource::<PlaceIndex>().route(h, task.place, &avoid));
+    match route {
+        Some(route) if route.places.len() > 1 => {
+            continue_from(world, id, entity, task, &route.places, &avoid);
+        }
+        _ => abort(world, id, entity, &task, AbortReason::Unreachable),
+    }
+}
+
+/// Setzt die Reise ab `route[0]` (aktueller Ort) mit der nächsten Kante fort.
+fn continue_from(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    mut task: CurrentTask,
+    route: &[PlaceId],
+    access: &AccessContext,
+) {
+    let now = world.resource::<Clock>().now;
+    let leg = first_leg(world.resource::<PlaceIndex>(), route, access);
+    let Some((next, leg_ticks, remaining)) = leg else {
+        abort(world, id, entity, &task, AbortReason::Unreachable);
+        return;
+    };
+    let leg_arrival = now + leg_ticks.max(1);
+    task.phase = TaskPhase::Travelling {
+        next,
+        leg_arrival,
+        remaining,
+    };
+    world.entity_mut(entity).insert(task);
+    schedule_wake(world, id, entity, leg_arrival);
+}
+
+/// Abschluss einer Interaktion (aus `advance_interactions`): Ereignis, Task
+/// entfernen, im Folgetick neu wählen.
+pub(crate) fn finish_task(world: &mut World, id: AgentId, entity: Entity, now: SimTime) {
+    if let Some(task) = world.get::<CurrentTask>(entity).cloned() {
+        emit(world, id, &task, TaskEventKind::Finished);
+        world.entity_mut(entity).remove::<CurrentTask>();
+    }
+    if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
+        log.next_trigger = DecisionTrigger::TaskEnded;
+    }
+    schedule_wake(world, id, entity, now + 1);
+}
+
+#[cfg(test)]
+mod tests;

@@ -365,7 +365,7 @@ pub fn advance_interactions(world: &mut World) {
         world.entity_mut(agent_entity).remove::<ActiveInteraction>();
         world.resource_mut::<InteractionSchedule>().remove(agent_id);
         // Auslöser „Task beendet“: im nächsten Tick neu entscheiden.
-        crate::ai::wake_after_task(world, agent_id, agent_entity, now);
+        crate::execution::finish_task(world, agent_id, agent_entity, now);
     }
 }
 

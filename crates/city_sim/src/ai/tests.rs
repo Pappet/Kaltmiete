@@ -1,133 +1,9 @@
 use super::*;
+use crate::execution::TaskPhase;
+use crate::scheduler::{SimLod, WakeQueue};
+use crate::test_support::*;
 use crate::world::SimWorld;
 use city_core::Weekday;
-use std::path::Path;
-
-/// Kleines Testviertel: Wohnung (Wohnraum, Bad) und Bäckerei (Mo–Sa 07:00–18:00)
-/// im selben Haus, verbunden über die Straße.
-const DISTRICT: &str = r#"
-DistrictDef(
-    id: "ai_test",
-    name: "KI-Testviertel",
-    buildings: [
-        BuildingDef(
-            id: "house_a",
-            name: "Haus A",
-            address: "Teststraße 1",
-            owner: "landlord_a",
-            floors: 1,
-            units: [
-                UnitDef(
-                    id: "apt_1",
-                    kind: Apartment,
-                    name: "Wohnung 1",
-                    rooms: [
-                        RoomDef(
-                            id: "apt_1_living",
-                            kind: "living",
-                            floor: 0,
-                            rect: GridRect(x: 0, y: 0, w: 8, h: 8),
-                            access: HouseholdOnly,
-                            capacity: 4,
-                        ),
-                        RoomDef(
-                            id: "apt_1_bath",
-                            kind: "bath",
-                            floor: 0,
-                            rect: GridRect(x: 8, y: 0, w: 4, h: 8),
-                            access: HouseholdOnly,
-                            capacity: 1,
-                        ),
-                    ],
-                ),
-                UnitDef(
-                    id: "shop_bakery",
-                    kind: Shop,
-                    name: "Bäckerei",
-                    rooms: [
-                        RoomDef(
-                            id: "bakery_floor",
-                            kind: "bakery",
-                            floor: 0,
-                            rect: GridRect(x: 12, y: 0, w: 8, h: 8),
-                            access: Public,
-                            opening_hours: Some(OpeningHours(
-                                days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday],
-                                open_minute: 420,
-                                close_minute: 1080,
-                            )),
-                            capacity: 10,
-                        ),
-                    ],
-                ),
-            ],
-        ),
-    ],
-    outdoor: [
-        OutdoorZoneDef(
-            id: "street_main",
-            kind: Street,
-            rect: GridRect(x: 0, y: 8, w: 20, h: 6),
-        ),
-    ],
-    portals: [
-        PortalDef(a: "apt_1_living", b: "apt_1_bath", kind: Passage, position: Some((4.0, 2.0))),
-        PortalDef(a: "apt_1_living", b: "street_main", kind: Door(lockable: true), position: Some((2.0, 4.0))),
-        PortalDef(a: "bakery_floor", b: "street_main", kind: Door(lockable: true), position: Some((8.0, 4.0))),
-    ],
-)
-"#;
-
-fn registry() -> Registry {
-    let mut reg =
-        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
-    reg.load_district_str(DISTRICT).unwrap();
-    reg
-}
-
-fn place(sim: &SimWorld, key: &str) -> PlaceId {
-    let places = sim.world().resource::<PlaceIndex>();
-    places
-        .layouts
-        .get("ai_test")
-        .and_then(|l| l.place_id(key))
-        .unwrap_or_else(|| panic!("Ort `{key}` fehlt"))
-}
-
-/// Setzt alle Bedürfnisse auf 90 (keine Ablenkung) und dann die angegebenen Werte.
-fn set_needs(sim: &mut SimWorld, agent: Entity, values: &[(&str, f32)]) {
-    let now = sim.now();
-    let mut needs = sim.world_mut().get_mut::<Needs>(agent).unwrap();
-    for v in needs.values.values_mut() {
-        *v = 90.0;
-    }
-    for (k, v) in values {
-        needs.values.insert((*k).to_owned(), *v);
-    }
-    needs.updated_at = now;
-}
-
-/// Weckt den Agenten im aktuellen Tick und lässt genau diesen Tick laufen.
-fn decide_now(sim: &mut SimWorld, agent: Entity) {
-    let now = sim.now();
-    let id = sim.world().get::<Agent>(agent).unwrap().id;
-    sim.world_mut().get_mut::<SimLod>(agent).unwrap().next_wake = now;
-    sim.world_mut()
-        .resource_mut::<WakeQueue>()
-        .schedule(id, now);
-    sim.step();
-}
-
-fn chosen(sim: &SimWorld, agent: Entity) -> Option<ChosenTask> {
-    sim.world().get::<ChosenTask>(agent).cloned()
-}
-
-fn home_known(sim: &SimWorld) -> KnownPlaces {
-    KnownPlaces {
-        home: Some(place(sim, "apt_1_living")),
-        recent: Vec::new(),
-    }
-}
 
 /// Abnahme #10: Hungriger Agent wählt Essen vor Fernsehen (und umgekehrt,
 /// wenn Spaß fehlt, nicht Hunger).
@@ -151,7 +27,10 @@ fn hungry_agent_prefers_food_over_tv() {
 
         let task = chosen(&sim, agent).expect("Agent muss wählen");
         assert_eq!(task.interaction_id, expected, "Bedürfnisse {needs:?}");
-        assert!(task.started, "Ziel im selben Raum startet sofort");
+        assert!(
+            matches!(task.phase, TaskPhase::Interacting { .. }),
+            "Ziel im selben Raum startet sofort"
+        );
         let active = sim.world().get::<ActiveInteraction>(agent).unwrap();
         assert_eq!(active.interaction_id, expected);
         let decision = sim.decision_log(agent).unwrap().latest().unwrap();
@@ -159,21 +38,6 @@ fn hungry_agent_prefers_food_over_tv() {
         assert!(decision.roll.is_some());
         assert_eq!(decision.considered, 2);
     }
-}
-
-fn spawn_role_agent(
-    sim: &mut SimWorld,
-    id: u32,
-    role: &str,
-    workplace: Option<PlaceId>,
-    at: PlaceId,
-) -> Entity {
-    let agent = sim
-        .spawn_agent_with_role(AgentId(id), role, workplace)
-        .unwrap();
-    let known = home_known(sim);
-    sim.place_agent(agent, at, known);
-    agent
 }
 
 /// Abnahme #10: Während eines harten Arbeitsblocks gewinnt die Pflichtaufgabe
@@ -270,12 +134,12 @@ fn closed_bakery_is_not_chosen() {
         assert_eq!(decision.outcome, DecisionOutcome::Idle);
     }
 
-    // Montag 07:30: offen; das Ziel liegt woanders, Bewegung folgt mit #11.
+    // Montag 07:30: offen; das Ziel liegt woanders, der Agent macht sich auf den Weg.
     let (task, decision, bakery) = run(SimTime::at(0, 7, 30));
     let task = task.expect("offene Bäckerei wird gewählt");
     assert_eq!(task.interaction_id, "bakery.breakfast");
     assert_eq!(task.place, bakery);
-    assert!(!task.started);
+    assert!(task.is_travelling(), "{task:?}");
     let c = decision.chosen_candidate().unwrap();
     assert!(c.route_ticks > 0 && c.route_cost > 0.0, "{c:?}");
     assert_eq!(c.tier, CandidateTier::Building);
@@ -283,40 +147,6 @@ fn closed_bakery_is_not_chosen() {
     // Einen Tick vor Öffnung losgehen: bei Ankunft ist offen.
     let (task, ..) = run(SimTime(SimTime::at(0, 7, 0).ticks() - 1));
     assert_eq!(task.unwrap().interaction_id, "bakery.breakfast");
-}
-
-/// Kleine Welt mit Wohnungen, Bäckerei, Bäcker, Arbeitslosen und Rentnern.
-fn busy_world(seed: u64, logging: bool) -> SimWorld {
-    let mut sim = SimWorld::new(seed, &registry());
-    sim.set_decision_logging(logging);
-    let living = place(&sim, "apt_1_living");
-    let bath = place(&sim, "apt_1_bath");
-    let bakery = place(&sim, "bakery_floor");
-    for (id, (ty, at)) in [
-        ("bed", living),
-        ("stove", living),
-        ("tv", living),
-        ("sofa", living),
-        ("faucet", living),
-        ("toilet", bath),
-        ("shower", bath),
-        ("bakery_counter", bakery),
-        ("bakery_oven", bakery),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        sim.spawn_object(ObjectId(id as u32 + 1), ty, at).unwrap();
-    }
-    spawn_role_agent(&mut sim, 1, "baker", Some(bakery), living);
-    for (i, role) in ["unemployed", "retiree", "unemployed", "retiree"]
-        .into_iter()
-        .enumerate()
-    {
-        spawn_role_agent(&mut sim, i as u32 + 2, role, None, living);
-    }
-    sim.spawn_agent(AgentId(40)); // ohne Ort: wartet nur
-    sim
 }
 
 fn checkpoints() -> [SimTime; 5] {

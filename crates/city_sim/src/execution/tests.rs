@@ -1,0 +1,268 @@
+use super::*;
+use crate::ai::DecisionOutcome;
+use crate::objects::{ActiveInteraction, ObjectCatalog};
+use crate::test_support::*;
+use crate::world::SimWorld;
+use std::collections::BTreeMap;
+
+/// Hungriger Agent ohne Tagesplan in der Wohnung, die Bäckerei ist bekannt.
+/// Montag 07:30, Bäckerei offen: Er macht sich auf den Weg zum Frühstück.
+fn hungry_neighbour(seed: u64) -> (SimWorld, Entity) {
+    let mut sim = SimWorld::new(seed, &registry());
+    sim.set_decision_logging(true);
+    sim.run_until(SimTime::at(0, 7, 30), true);
+    let living = place(&sim, "apt_1_living");
+    let bakery = place(&sim, "bakery_floor");
+    sim.spawn_object(ObjectId(1), "bakery_counter", bakery)
+        .unwrap();
+    let agent = sim.spawn_agent(AgentId(1));
+    let mut known = home_known(&sim);
+    known.remember(bakery);
+    sim.place_agent(agent, living, known);
+    set_needs(&mut sim, agent, &[("hunger", 15.0)]);
+    (sim, agent)
+}
+
+fn location(sim: &SimWorld, agent: Entity) -> PlaceId {
+    sim.world().get::<Location>(agent).unwrap().place
+}
+
+/// Abnahme #11: Agent geht von der Wohnung zur Bäckerei; die Ankunftszeit
+/// entspricht den Kantenkosten.
+#[test]
+fn walks_from_home_to_bakery_in_edge_cost_time() {
+    let (mut sim, agent) = hungry_neighbour(3);
+    let living = place(&sim, "apt_1_living");
+    let street = place(&sim, "street_main");
+    let bakery = place(&sim, "bakery_floor");
+    let route = {
+        let access = crate::ai::agent_access(sim.world(), agent);
+        sim.world()
+            .resource::<PlaceIndex>()
+            .route(living, bakery, &access)
+            .unwrap()
+    };
+    assert_eq!(route.places, vec![living, street, bakery]);
+    let graph_cost = |a, b| {
+        let access = crate::ai::agent_access(sim.world(), agent);
+        sim.world()
+            .resource::<PlaceIndex>()
+            .leg_ticks(a, b, &access)
+            .unwrap()
+    };
+    let (leg1, leg2) = (graph_cost(living, street), graph_cost(street, bakery));
+    assert_eq!(leg1 + leg2, route.cost_ticks);
+    assert!(leg1 > 1 && leg2 > 1);
+
+    let departure = sim.now();
+    decide_now(&mut sim, agent);
+    let task = sim.world().get::<CurrentTask>(agent).unwrap().clone();
+    assert_eq!(task.interaction_id, "bakery.breakfast");
+    assert_eq!(
+        task.phase,
+        TaskPhase::Travelling {
+            next: street,
+            leg_arrival: departure + leg1,
+            remaining: vec![bakery],
+        }
+    );
+    assert_eq!(task.expected_end, departure + route.cost_ticks);
+
+    // Kurz vor der ersten Ankunft noch in der Wohnung, danach auf der Straße.
+    sim.run_until(departure + leg1, true);
+    assert_eq!(location(&sim, agent), living);
+    sim.step();
+    assert_eq!(location(&sim, agent), street);
+
+    // Ankunft in der Bäckerei genau nach der Summe der Kantenkosten.
+    let arrival = departure + route.cost_ticks;
+    sim.run_until(arrival, true);
+    assert_eq!(location(&sim, agent), street);
+    assert!(sim.world().get::<ActiveInteraction>(agent).is_none());
+    sim.step();
+    assert_eq!(location(&sim, agent), bakery);
+    let active = sim.world().get::<ActiveInteraction>(agent).unwrap().clone();
+    assert_eq!(active.started_at, arrival);
+    assert_eq!(active.interaction_id, "bakery.breakfast");
+
+    let events: Vec<_> = sim.drain_task_events();
+    let kinds: Vec<_> = events.iter().map(|e| (e.at, e.kind.clone())).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            (
+                departure,
+                TaskEventKind::Started {
+                    route_ticks: route.cost_ticks
+                }
+            ),
+            (
+                arrival,
+                TaskEventKind::Arrived {
+                    ends_at: active.ends_at
+                }
+            ),
+        ]
+    );
+
+    // Abschluss: Ereignis, Task weg, Neuwahl im Folgetick.
+    let ends_at = active.ends_at;
+    sim.run_until(ends_at + 1, true);
+    assert!(sim.world().get::<CurrentTask>(agent).is_none());
+    let events = sim.drain_task_events();
+    assert_eq!(events[0].kind, TaskEventKind::Finished);
+    assert_eq!(events[0].at, ends_at);
+    let known = sim.world().get::<KnownPlaces>(agent).unwrap();
+    assert_eq!(known.recent.last(), Some(&bakery));
+}
+
+/// Abnahme #11: Eine verschlossene Tür führt zu Abbruch und Neuwahl statt
+/// Steckenbleiben.
+#[test]
+fn locked_door_aborts_and_redecides() {
+    let (mut sim, agent) = hungry_neighbour(5);
+    let street = place(&sim, "street_main");
+    let bakery = place(&sim, "bakery_floor");
+    decide_now(&mut sim, agent);
+    let TaskPhase::Travelling { leg_arrival, .. } =
+        sim.world().get::<CurrentTask>(agent).unwrap().phase
+    else {
+        panic!("Agent muss unterwegs sein");
+    };
+    // Auf der Straße angekommen, dann schließt jemand die Bäckerei ab.
+    sim.run_until(leg_arrival + 1, true);
+    assert_eq!(location(&sim, agent), street);
+    sim.set_place_locked(bakery, true);
+
+    let before = sim.decision_log(agent).unwrap().entries.len();
+    sim.run_until(sim.now() + SimTime::TICKS_PER_HOUR, true);
+
+    let events = sim.drain_task_events();
+    let aborted = events
+        .iter()
+        .find(|e| e.kind == TaskEventKind::Aborted(AbortReason::Unreachable))
+        .expect("Abbruch „Ziel unerreichbar“");
+    assert_eq!(AbortReason::Unreachable.as_str(), "Ziel unerreichbar");
+    assert_eq!(aborted.interaction_id, "bakery.breakfast");
+    // Nicht hineingekommen: Der Agent steht weiter auf der Straße …
+    assert_eq!(location(&sim, agent), street);
+    // … und hat neu gewählt, ohne die gesperrte Bäckerei erneut anzusteuern.
+    let log = sim.decision_log(agent).unwrap();
+    let after: Vec<_> = log.entries.iter().skip(before).collect();
+    assert_eq!(after[0].trigger, DecisionTrigger::TaskAborted);
+    assert_eq!(after[0].at, aborted.at + 1);
+    assert!(
+        after
+            .iter()
+            .all(|d| d.candidates.iter().all(|c| c.place != bakery)),
+        "{after:#?}"
+    );
+    assert!(
+        after.len() <= 7,
+        "{} Entscheidungen in einer Stunde",
+        after.len()
+    );
+    assert!(
+        sim.world()
+            .get::<CurrentTask>(agent)
+            .is_none_or(|t| t.place != bakery)
+    );
+    // Nicht stecken geblieben: Es gibt eine nächste Weckung in der Zukunft.
+    assert!(sim.world().get::<SimLod>(agent).unwrap().next_wake >= sim.now());
+
+    // Vor Abfahrt gesperrt: Die Bäckerei ist gar kein Kandidat.
+    let (mut sim, agent) = hungry_neighbour(5);
+    sim.set_place_locked(bakery, true);
+    decide_now(&mut sim, agent);
+    let decision = sim.decision_log(agent).unwrap().latest().unwrap();
+    assert!(decision.candidates.is_empty());
+    assert_eq!(decision.outcome, DecisionOutcome::Idle);
+}
+
+/// Abnahme #11 (Szenario-Erwartung): Kein Agent verbringt mehr als eine
+/// Spielstunde im selben Task, ohne dass der Task das erlaubt (Weg plus
+/// längste Dauer der Interaktion).
+#[test]
+fn no_task_runs_longer_than_it_allows() {
+    let mut sim = busy_world(31, false);
+    let catalog = sim.world().resource::<ObjectCatalog>().clone();
+    let allowed = |interaction: &str, route_ticks: u64| {
+        let max = catalog.interactions[interaction].duration.max_ticks();
+        (route_ticks + max).max(SimTime::TICKS_PER_HOUR)
+    };
+    let mut open: BTreeMap<AgentId, (SimTime, u64)> = BTreeMap::new();
+    let (mut finished, mut travelled) = (0, 0);
+    let end = SimTime::at(1, 12, 0);
+    let mut t = sim.now();
+    while t < end {
+        t = (t + SimTime::TICKS_PER_HOUR).min(end);
+        sim.run_until(t, true);
+        for e in sim.drain_task_events() {
+            match e.kind {
+                TaskEventKind::Started { route_ticks } => {
+                    if route_ticks > 0 {
+                        travelled += 1;
+                    }
+                    assert!(open.insert(e.agent, (e.at, route_ticks)).is_none(), "{e:?}");
+                }
+                TaskEventKind::Arrived { .. } => {}
+                TaskEventKind::Finished | TaskEventKind::Aborted(_) => {
+                    let (start, route) = open.remove(&e.agent).expect("Start fehlt");
+                    let took = e.at - start;
+                    assert!(
+                        took <= allowed(&e.interaction_id, route),
+                        "{e:?} dauerte {took} Ticks"
+                    );
+                    finished += 1;
+                }
+            }
+        }
+    }
+    // Laufende Tasks am Ende ebenfalls im Rahmen.
+    let mut q = sim
+        .world_mut()
+        .query::<(&crate::components::Agent, &CurrentTask)>();
+    for (agent, task) in q.iter(sim.world()) {
+        assert!(
+            sim.now() - task.started_at <= allowed(&task.interaction_id, task.planned_route_ticks),
+            "{:?}: {task:?}",
+            agent.id
+        );
+    }
+    assert!(
+        finished > 20 && travelled > 0,
+        "{finished} beendet, {travelled} mit Weg"
+    );
+}
+
+/// Reisen mit Ereignissprung: Hash und Ereignisfolge identisch zum vollen Lauf,
+/// Prüfpunkte direkt nach den Ankünften.
+#[test]
+fn travel_with_fast_path_matches_full_run() {
+    let run = |fast: bool| {
+        let (mut sim, agent) = hungry_neighbour(8);
+        decide_now(&mut sim, agent);
+        let task = sim.world().get::<CurrentTask>(agent).unwrap().clone();
+        let TaskPhase::Travelling { leg_arrival, .. } = task.phase else {
+            panic!("unterwegs erwartet");
+        };
+        let checkpoints = [
+            leg_arrival + 1,
+            task.expected_end + 1,
+            task.expected_end + SimTime::TICKS_PER_HOUR,
+        ];
+        let hashes: Vec<u64> = checkpoints
+            .iter()
+            .map(|&t| {
+                sim.run_until(t, fast);
+                sim.state_hash()
+            })
+            .collect();
+        (hashes, sim.drain_task_events())
+    };
+    let (full_hashes, full_events) = run(false);
+    let (fast_hashes, fast_events) = run(true);
+    assert_eq!(full_hashes, fast_hashes);
+    assert_eq!(full_events, fast_events);
+    assert!(full_events.len() >= 3, "{full_events:?}");
+}

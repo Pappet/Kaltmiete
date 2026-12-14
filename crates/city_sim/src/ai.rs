@@ -27,26 +27,29 @@
 //! kleinerer ID einen Slot zuerst, sieht der nächste ihn belegt und wählt im
 //! Folgetick neu.
 //!
-//! Bis zur abstrakten Bewegung (#11) startet der Agent nur Interaktionen im
-//! aktuellen Raum sofort. Liegt das Ziel woanders, hält [`ChosenTask`] die Wahl
-//! fest, und der Agent entscheidet nach der geschätzten Wegzeit neu.
+//! Die gewählte Aufgabe führt `execution` aus: im aktuellen Raum sofort, sonst
+//! nach einer Reise über den Ortsgraph (`execution::CurrentTask`). Während der
+//! Reise und der Interaktion entscheidet der Agent nicht neu.
 
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{BlockHardness, BlockKind, DayPlans, PlanBlock, Role, RoleCatalog};
 use crate::determinism::{StateHasher, agent_rng};
+use crate::execution::{
+    BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, schedule_wake,
+};
 use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, duty_urgency, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, SmartObject,
-    check_interaction_conditions, start_interaction_in_world,
+    check_interaction_conditions,
 };
 use crate::scheduler::{
-    AgentIndex, AgentRng, DueAgents, IDLE_MINUTES, SimLod, WakeCounter, WakeQueue, WakeStats,
-    random_minutes,
+    AgentIndex, AgentRng, DueAgents, IDLE_MINUTES, WakeCounter, WakeStats, random_minutes,
 };
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, DistrictLayout, NeedDef, PlaceMeta, Registry, RoleDef};
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_nav::Route;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -188,34 +191,13 @@ impl KnownPlaces {
     }
 }
 
-/// Zuletzt gewählter Task. `started` ist `false`, solange das Ziel woanders
-/// liegt und die Bewegung (#11) noch aussteht.
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
-pub struct ChosenTask {
-    pub object_id: ObjectId,
-    pub interaction_id: String,
-    pub place: PlaceId,
-    pub decided_at: SimTime,
-    pub started: bool,
-}
-
-impl ChosenTask {
-    pub fn hash_into(&self, h: &mut StateHasher) {
-        h.write_u64(u64::from(self.object_id.raw()));
-        h.write_str(&self.interaction_id);
-        h.write_u64(u64::from(self.place.raw()));
-        h.write_u64(self.decided_at.ticks());
-        h.write_u64(u64::from(self.started));
-    }
-}
-
 /// Schreibt den KI-Zustand eines Agenten in den Hash (ohne [`DecisionLog`]).
 pub fn hash_ai_state(
     h: &mut StateHasher,
     personality: Option<&Personality>,
     location: Option<&Location>,
     known: Option<&KnownPlaces>,
-    chosen: Option<&ChosenTask>,
+    task: Option<&CurrentTask>,
 ) {
     match personality {
         Some(p) => {
@@ -232,10 +214,10 @@ pub fn hash_ai_state(
         }
         None => h.write_u64(0),
     }
-    match chosen {
-        Some(c) => {
+    match task {
+        Some(t) => {
             h.write_u64(1);
-            c.hash_into(h);
+            t.hash_into(h);
         }
         None => h.write_u64(0),
     }
@@ -267,8 +249,8 @@ pub enum DecisionTrigger {
     PlanBlockChanged,
     /// Die Leerlaufzeit ohne passenden Kandidaten ist abgelaufen.
     IdleTimeout,
-    /// Die geschätzte Wegzeit zu einem entfernten Ziel ist abgelaufen.
-    ArrivalEstimate,
+    /// Der laufende Task wurde abgebrochen (z. B. Ziel unerreichbar).
+    TaskAborted,
     /// Der gewählte Slot war beim Start schon belegt.
     SlotTaken,
 }
@@ -316,8 +298,10 @@ pub struct CandidateScore {
 pub enum DecisionOutcome {
     /// Interaktion im aktuellen Raum gestartet, endet bei `ends_at`.
     Started { ends_at: SimTime },
-    /// Ziel liegt woanders; Bewegung folgt mit #11.
-    Remote { arrival: SimTime },
+    /// Unterwegs zum Ziel, Ankunft bei `arrival`.
+    Travelling { arrival: SimTime },
+    /// Kein Weg zum Ziel (die Bewertung schließt das normalerweise aus).
+    Unreachable,
     /// Slot wurde im selben Tick von einem Agenten mit kleinerer ID belegt.
     SlotTaken,
     /// Kein Kandidat mit positivem Score.
@@ -418,6 +402,11 @@ impl PlaceIndex {
         self.layouts.get(self.district_of.get(&place)?)
     }
 
+    /// `PlaceId` zu einer stabilen Orts-ID (erstes Viertel, das sie kennt).
+    pub fn place_id(&self, key: &str) -> Option<PlaceId> {
+        self.layouts.values().find_map(|l| l.place_id(key))
+    }
+
     pub fn meta(&self, place: PlaceId) -> Option<&PlaceMeta> {
         self.layout_of(place)?.place_meta(place)
     }
@@ -434,21 +423,42 @@ impl PlaceIndex {
     /// erreichbar ist. Öffnungszeiten unterwegs werden nicht geprüft (nur am
     /// Ziel bei Ankunft, siehe `score_agent`).
     pub fn route_ticks(&self, from: PlaceId, to: PlaceId, ctx: &AccessContext) -> Option<u64> {
+        self.route(from, to, ctx).map(|r| r.cost_ticks)
+    }
+
+    /// Weg von `from` nach `to` (einschließlich beider) unter den statischen
+    /// Zugangsregeln und Sperren aus `ctx`. Dieselbe Funktion nutzen Bewertung
+    /// und Ausführung, damit die geschätzte und die tatsächliche Ankunft
+    /// übereinstimmen.
+    pub fn route(&self, from: PlaceId, to: PlaceId, ctx: &AccessContext) -> Option<Route> {
         if from == to {
-            return Some(0);
+            return Some(Route {
+                places: vec![from],
+                cost_ticks: 0,
+            });
         }
         let a = self.district_of.get(&from)?;
         let b = self.district_of.get(&to)?;
         if a != b {
             return None;
         }
-        let static_ctx = AccessContext {
-            time: None,
-            ..ctx.clone()
-        };
-        self.layouts[a]
-            .find_route(from, to, &static_ctx)
-            .map(|r| r.cost_ticks)
+        self.layouts[a].find_route(from, to, &static_access(ctx))
+    }
+
+    /// Kosten der günstigsten erlaubten Kante `from → to`. Entlang einer
+    /// Route aus [`Self::route`] ergibt die Summe genau `Route::cost_ticks`.
+    pub fn leg_ticks(&self, from: PlaceId, to: PlaceId, ctx: &AccessContext) -> Option<u64> {
+        let layout = self.layout_of(from)?;
+        if !layout.can_enter(to, &static_access(ctx)) {
+            return None;
+        }
+        layout
+            .graph()
+            .neighbors(from)
+            .iter()
+            .filter(|e| e.to == to)
+            .map(|e| e.cost_ticks)
+            .min()
     }
 
     /// Alle Orte, die `select` für die Metadaten liefert, im selben Viertel wie
@@ -496,6 +506,10 @@ struct Evaluation {
     entity: Entity,
     /// Läuft gerade eine Interaktion, entscheidet der Agent nicht.
     busy_until: Option<SimTime>,
+    /// Unterwegs: Die Ankunft verarbeitet `execution::advance_travel`.
+    travelling: bool,
+    /// Zugangskontext für den Start des gewählten Tasks.
+    access: AccessContext,
     /// Spieler wählen selbst (Intents); die Aktionswahl lässt sie unberührt.
     is_player: bool,
     /// Alle gültigen Kandidaten, absteigend nach Score (stabil sortiert).
@@ -548,14 +562,43 @@ impl AgentView<'_> {
     }
 }
 
+/// Zugang ohne Öffnungszeiten (für Wege; Öffnungszeiten zählen erst beim Betreten).
+fn static_access(ctx: &AccessContext) -> AccessContext {
+    AccessContext {
+        time: None,
+        ..ctx.clone()
+    }
+}
+
+/// Zugangskontext eines Agenten aus der Welt (ohne Zeit).
+pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
+    let role = world.get::<Role>(entity).and_then(|r| {
+        world
+            .resource::<RoleCatalog>()
+            .roles
+            .get(&r.role_id)
+            .map(|def| (r, def))
+    });
+    access_context(
+        world.resource::<PlaceIndex>(),
+        world.resource::<PlaceLocks>(),
+        world.get::<KnownPlaces>(entity),
+        role,
+    )
+}
+
 /// Zugangskontext eines Agenten (ohne Zeit): Haushalt aus der Wohnung,
-/// Personalrechte aus Arbeitsplatz und Rolle.
+/// Personalrechte aus Arbeitsplatz und Rolle, dynamische Sperren.
 fn access_context(
     places: &PlaceIndex,
+    locks: &PlaceLocks,
     known: Option<&KnownPlaces>,
     role: Option<(&Role, &RoleDef)>,
 ) -> AccessContext {
-    let mut ctx = AccessContext::default();
+    let mut ctx = AccessContext {
+        locked_places: locks.0.clone(),
+        ..AccessContext::default()
+    };
     if let Some(home) = known.and_then(|k| k.home) {
         match places.meta(home) {
             Some(m) => {
@@ -804,11 +847,15 @@ fn evaluate(
         entity,
         busy_until: world.get::<ActiveInteraction>(entity).map(|a| a.ends_at),
         is_player: world.get::<PlayerControlled>(entity).is_some(),
+        travelling: world
+            .get::<CurrentTask>(entity)
+            .is_some_and(CurrentTask::is_travelling),
+        access: AccessContext::default(),
         candidates: Vec::new(),
         block: block.map(|(b, ..)| (b.kind, b.hardness)),
         block_end: block.map(|(.., end)| end),
     };
-    if eval.busy_until.is_some() || eval.is_player {
+    if eval.busy_until.is_some() || eval.is_player || eval.travelling {
         return eval;
     }
     let Some(needs) = world.get::<Needs>(entity) else {
@@ -833,9 +880,10 @@ fn evaluate(
         known,
         role,
         block: block.map(|(b, start, _)| (b, start)),
-        access: access_context(places, known, role),
+        access: access_context(places, world.resource::<PlaceLocks>(), known, role),
     };
     eval.candidates = score_agent(&view, places, objects, world);
+    eval.access = view.access;
     eval
 }
 
@@ -914,6 +962,8 @@ fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) 
         id,
         entity,
         busy_until,
+        travelling,
+        access,
         is_player,
         candidates,
         block,
@@ -933,7 +983,8 @@ fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) 
     }
 
     // Spieler: kein Zufallswurf, keine neue Weckung, kein Protokolleintrag.
-    if is_player {
+    // Unterwegs: Die Ankunft verarbeitet `execution::advance_travel`.
+    if is_player || travelling {
         return;
     }
 
@@ -965,7 +1016,7 @@ fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) 
 
     let (outcome, next_wake, next_trigger) = match chosen.map(|i| &candidates[i]) {
         None => {
-            world.entity_mut(entity).remove::<ChosenTask>();
+            world.entity_mut(entity).remove::<CurrentTask>();
             let mut rng = world
                 .get_mut::<AgentRng>(entity)
                 .expect("Agent hat AgentRng");
@@ -977,63 +1028,46 @@ fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) 
                 trigger_for(next, DecisionTrigger::IdleTimeout),
             )
         }
-        // Nur der aktuelle Raum startet sofort (nicht „Wegzeit 0“ in einen anderen Raum).
-        Some(c) if c.tier == CandidateTier::CurrentRoom => {
-            let started = start_interaction_in_world(
-                world,
-                entity,
-                c.object_entity,
-                &c.interaction_id,
-                InteractionContext::npc(true, c.is_staff),
-                None,
-            );
-            match started {
-                Ok(ends_at) => {
-                    world.entity_mut(entity).insert(ChosenTask {
-                        object_id: c.object_id,
-                        interaction_id: c.interaction_id.clone(),
-                        place: c.place,
-                        decided_at: now,
-                        started: true,
-                    });
-                    if let Some(mut known) = world.get_mut::<KnownPlaces>(entity) {
-                        known.remember(c.place);
-                    }
-                    (
-                        DecisionOutcome::Started { ends_at },
-                        (ends_at + 1).max(now + 1),
-                        DecisionTrigger::TaskEnded,
-                    )
-                }
-                Err(_) => {
-                    world.entity_mut(entity).remove::<ChosenTask>();
-                    (
-                        DecisionOutcome::SlotTaken,
-                        now + 1,
-                        DecisionTrigger::SlotTaken,
-                    )
-                }
-            }
-        }
         Some(c) => {
-            world.entity_mut(entity).insert(ChosenTask {
+            let choice = TaskChoice {
                 object_id: c.object_id,
+                object_entity: c.object_entity,
                 interaction_id: c.interaction_id.clone(),
                 place: c.place,
-                decided_at: now,
-                started: false,
-            });
-            let arrival = now + c.route_ticks;
-            let next = until_block_end(arrival);
-            (
-                DecisionOutcome::Remote { arrival },
-                next,
-                trigger_for(next, DecisionTrigger::ArrivalEstimate),
-            )
+                is_staff: c.is_staff,
+            };
+            // `begin_task` plant die nächste Weckung selbst.
+            match begin_task(world, id, entity, choice, &access) {
+                BeginOutcome::Interacting { ends_at } => (
+                    DecisionOutcome::Started { ends_at },
+                    (ends_at + 1).max(now + 1),
+                    DecisionTrigger::TaskEnded,
+                ),
+                BeginOutcome::Travelling {
+                    leg_arrival,
+                    arrival,
+                } => (
+                    DecisionOutcome::Travelling { arrival },
+                    leg_arrival,
+                    DecisionTrigger::TaskEnded,
+                ),
+                BeginOutcome::SlotTaken => (
+                    DecisionOutcome::SlotTaken,
+                    now + 1,
+                    DecisionTrigger::SlotTaken,
+                ),
+                BeginOutcome::Unreachable => (
+                    DecisionOutcome::Unreachable,
+                    now + 1,
+                    DecisionTrigger::TaskAborted,
+                ),
+            }
         }
     };
 
-    schedule_wake(world, id, entity, next_wake);
+    if chosen.is_none() {
+        schedule_wake(world, id, entity, next_wake);
+    }
 
     if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
         let trigger = std::mem::replace(&mut log.next_trigger, next_trigger);
@@ -1054,23 +1088,6 @@ fn decide_one(world: &mut World, now: SimTime, eval: Evaluation, logging: bool) 
             });
         }
     }
-}
-
-fn schedule_wake(world: &mut World, id: AgentId, entity: Entity, at: SimTime) {
-    if let Some(mut lod) = world.get_mut::<SimLod>(entity) {
-        lod.next_wake = at;
-    }
-    world.resource_mut::<WakeQueue>().schedule(id, at);
-}
-
-/// Weckt einen Agenten nach dem Abschluss seiner Interaktion im nächsten Tick
-/// (aufgerufen aus `advance_interactions`).
-pub(crate) fn wake_after_task(world: &mut World, id: AgentId, entity: Entity, now: SimTime) {
-    world.entity_mut(entity).remove::<ChosenTask>();
-    if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
-        log.next_trigger = DecisionTrigger::TaskEnded;
-    }
-    schedule_wake(world, id, entity, now + 1);
 }
 
 #[cfg(test)]
