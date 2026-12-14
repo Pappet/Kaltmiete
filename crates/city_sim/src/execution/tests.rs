@@ -364,6 +364,14 @@ fn locked_place_on_the_way_leads_to_detour() {
     );
     assert_eq!(task.expected_end, detour_end);
     assert_eq!(task.planned_route_ticks, detour_end - departure);
+    // Die Reservierung folgt dem Umweg.
+    let reservation = sim
+        .world()
+        .resource::<crate::reservations::Reservations>()
+        .of(AgentId(1))
+        .unwrap()
+        .clone();
+    assert_eq!(reservation.eta, detour_end);
 
     sim.run_until(detour_end + 1, true);
     assert_eq!(location(&sim, agent), shop);
@@ -376,11 +384,11 @@ fn locked_place_on_the_way_leads_to_detour() {
     );
 }
 
-/// Zwei Agenten erreichen im selben Tick denselben Slot: Die kleinere
-/// `AgentId` bekommt ihn, der andere bricht mit „Slot belegt“ ab und wählt im
-/// Folgetick neu (bis #12 Reservierungen bringt).
+/// Zwei Agenten wählen im selben Tick denselben Slot mit gleicher Ankunft:
+/// Die kleinere `AgentId` reserviert ihn, der andere verliert schon bei der
+/// Wahl (nicht erst bei Ankunft) und wählt im Folgetick ohne diesen Slot neu.
 #[test]
-fn slot_taken_on_arrival_aborts_the_later_agent() {
+fn same_slot_same_arrival_goes_to_the_smaller_id_at_decision_time() {
     let (mut sim, first) = hungry_neighbour(14);
     let living = place(&sim, "apt_1_living");
     let bakery = place(&sim, "bakery_floor");
@@ -397,24 +405,39 @@ fn slot_taken_on_arrival_aborts_the_later_agent() {
             .schedule(id, now);
     }
     sim.step();
-    let arrival = sim.world().get::<CurrentTask>(first).unwrap().expected_end;
-    assert_eq!(
-        sim.world().get::<CurrentTask>(second).unwrap().expected_end,
-        arrival
+    let task = sim.world().get::<CurrentTask>(first).unwrap().clone();
+    assert!(task.is_travelling());
+    let key = crate::reservations::SlotKey::new(task.object_id, task.slot.clone());
+    let reservations = sim.world().resource::<crate::reservations::Reservations>();
+    assert_eq!(reservations.holder(&key), Some(AgentId(1)));
+    assert!(sim.world().get::<CurrentTask>(second).is_none());
+    let lost = sim.decision_log(second).unwrap().latest().unwrap();
+    assert_eq!(lost.outcome, DecisionOutcome::SlotTaken);
+    assert_eq!(lost.next_wake, now + 1);
+
+    // Im Folgetick ist der reservierte Slot kein Kandidat mehr.
+    sim.step();
+    let retry = sim.decision_log(second).unwrap().latest().unwrap();
+    assert_eq!(retry.at, now + 1);
+    assert_eq!(retry.trigger, DecisionTrigger::SlotTaken);
+    assert!(
+        retry
+            .candidates
+            .iter()
+            .all(|c| c.object_id != task.object_id || c.slot != task.slot),
+        "{retry:?}"
     );
 
+    let arrival = task.expected_end;
     sim.run_until(arrival + 2, true);
     assert!(sim.world().get::<ActiveInteraction>(first).is_some());
     let events = sim.drain_task_events();
     assert!(
-        events.iter().any(|e| e.agent == AgentId(2)
-            && e.at == arrival
-            && e.kind == TaskEventKind::Aborted(AbortReason::SlotTaken)),
+        events
+            .iter()
+            .all(|e| !matches!(e.kind, TaskEventKind::Aborted(_))),
         "{events:?}"
     );
-    let decision = sim.decision_log(second).unwrap().latest().unwrap();
-    assert_eq!(decision.trigger, DecisionTrigger::TaskAborted);
-    assert_eq!(decision.at, arrival + 1);
 }
 
 /// Wer im aktuellen Raum eine Interaktion beginnt, merkt sich den Ort genauso

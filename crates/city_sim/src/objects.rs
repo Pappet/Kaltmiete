@@ -6,6 +6,7 @@
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::determinism::StateHasher;
 use crate::needs::{NeedGains, NeedRates, advance_needs};
+use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::AgentRng;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
@@ -188,6 +189,8 @@ pub enum InteractionError {
     RoomInaccessible,
     #[error("Slot `{slot}` ist bereits von {by} belegt")]
     SlotOccupied { slot: String, by: AgentId },
+    #[error("Slot `{slot}` ist von {by} reserviert")]
+    SlotReserved { slot: String, by: AgentId },
     #[error("Bedingung nicht erfüllt: {0:?}")]
     ConditionFailed(Condition),
     #[error("Agent {0} führt bereits eine Interaktion aus")]
@@ -370,7 +373,9 @@ pub fn advance_interactions(world: &mut World) {
 }
 
 /// Startet eine Ein-Schritt-Interaktion intern für `agent_entity` an `object_entity`,
-/// nachdem alle Vertragsbedingungen (Modus, Raumzugang, Slot-Bindung, Flags) geprüft wurden.
+/// nachdem alle Vertragsbedingungen (Modus, Raumzugang, Slot-Bindung, Flags,
+/// Reservierung durch andere) geprüft wurden. Eine eigene Reservierung geht in
+/// die Belegung über.
 ///
 /// Interne API für Simulationssysteme und Tests; Spiel- und Tool-Eingaben laufen
 /// ausschließlich über `Intent::ChooseInteraction` (`CLAUDE.md`).
@@ -457,6 +462,10 @@ pub(crate) fn start_interaction_in_world(
             .get::<ObjectState>(object_entity)
             .ok_or(InteractionError::ObjectNotFound)?;
         check_interaction_conditions(&interaction, state, &slot_id, slot_def.binding, ctx)?;
+        // Reservierungen gelten für alle Akteure, auch für den Spieler.
+        world
+            .resource::<Reservations>()
+            .check(&SlotKey::new(object_id, slot_id.clone()), agent_id)?;
     }
 
     let duration_ticks = match override_duration_ticks {
@@ -473,6 +482,8 @@ pub(crate) fn start_interaction_in_world(
     if let Some(mut state) = world.get_mut::<ObjectState>(object_entity) {
         state.occupied_slots.insert(slot_id.clone(), agent_id);
     }
+    // Die Reservierung geht in die Belegung über.
+    world.resource_mut::<Reservations>().release(agent_id);
 
     // Ab jetzt gelten andere Raten: Bedürfnisse bis zum Start fortschreiben.
     let rates = world.resource::<NeedRates>().clone();

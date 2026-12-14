@@ -18,6 +18,7 @@ use crate::objects::{
 };
 #[cfg(test)]
 use crate::objects::{InteractionContext, start_interaction_in_world};
+use crate::reservations::Reservations;
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, SimLod, WakeCounter, WakeQueue, WakeStats, hash_agent,
     initial_wake, next_periodic_tick, wake_agents,
@@ -43,7 +44,7 @@ pub enum SimSet {
     Wake,
     /// Geweckte Agenten entscheiden (Utility-AI, `ai::decide_actions`).
     Decide,
-    /// Laufende Tasks ausführen, Reservierungen auflösen (ab Issue #11).
+    /// Reservierungen verfallen lassen, laufende Tasks ausführen.
     Execute,
     /// An absolute Ticks ausgerichtete periodische Systeme.
     Periodic,
@@ -86,6 +87,7 @@ impl SimWorld {
         world.insert_resource(DecisionLogging::default());
         world.insert_resource(PlaceLocks::default());
         world.insert_resource(TaskEvents::default());
+        world.insert_resource(Reservations::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -248,6 +250,28 @@ impl SimWorld {
         Ok(entity)
     }
 
+    /// Entfernt einen Agenten: gibt Reservierung und belegten Slot frei und
+    /// trägt ihn aus allen Indizes aus. `false`, wenn es ihn nicht gibt.
+    pub fn despawn_agent(&mut self, id: AgentId) -> bool {
+        let Some(entity) = self.world.resource_mut::<AgentIndex>().0.remove(&id) else {
+            return false;
+        };
+        self.world.resource_mut::<Reservations>().release(id);
+        if let Some(active) = self.world.get::<ActiveInteraction>(entity).cloned()
+            && let Some(mut state) = self.world.get_mut::<ObjectState>(active.object_entity)
+            && state.occupied_slots.get(&active.slot) == Some(&id)
+        {
+            state.occupied_slots.remove(&active.slot);
+        }
+        self.world.resource_mut::<InteractionSchedule>().remove(id);
+        if self.world.get::<Role>(entity).is_some() {
+            self.world.resource_mut::<DayPlanTracker>().role_agents -= 1;
+        }
+        // Verwaiste Einträge der Weckwarteschlange überspringt `wake_agents`.
+        self.world.despawn(entity);
+        true
+    }
+
     /// Setzt Aufenthaltsort und Ortswissen eines Agenten. Ohne Ort findet die
     /// Aktionswahl keine Kandidaten. (Bewegung folgt mit #11, Bewohner-Generierung
     /// mit 1.10.)
@@ -368,7 +392,8 @@ impl SimWorld {
     /// Mit `fast_path` werden Ticks übersprungen, in denen nachweislich nichts
     /// passiert (Ereignissprung). Sprungziel ist der früheste der Ticks: nächster
     /// Weckzeitpunkt eines Agenten, nächster periodischer Takt, nächster Intent,
-    /// nächster Interaktionsabschluss, nächstes 04:00-Tagesplan-Fenster (falls
+    /// nächster Interaktionsabschluss, nächster Verfall einer Reservierung,
+    /// nächstes 04:00-Tagesplan-Fenster (falls
     /// Rollen-Agenten vorhanden), `target`. Das Ergebnis ist identisch zum Lauf
     /// ohne Sprung. (Agenten in LOD 0 gibt es noch nicht; sobald es sie gibt,
     /// wird während ihrer Anwesenheit nicht gesprungen.)
@@ -387,13 +412,14 @@ impl SimWorld {
     }
 
     /// Frühester Tick ab `now` (einschließlich), an dem etwas passiert.
-    fn next_event_tick(&self, now: SimTime) -> SimTime {
+    pub(crate) fn next_event_tick(&self, now: SimTime) -> SimTime {
         let wake = self.world.resource::<WakeQueue>().next_wake();
+        let expiry = self.world.resource::<Reservations>().next_expiry();
         let intent = self.world.resource::<IntentQueue>().next_tick();
         let interaction_end = self.world.resource::<InteractionSchedule>().next_end();
         let plan_window = (self.world.resource::<DayPlanTracker>().role_agents > 0)
             .then(|| next_day_plan_window_tick(now));
-        [wake, intent, interaction_end, plan_window]
+        [wake, intent, interaction_end, expiry, plan_window]
             .into_iter()
             .flatten()
             .map(|t| t.max(now))
@@ -455,6 +481,7 @@ impl SimWorld {
 
         h.write_u64(self.world.resource::<WakeCounter>().0);
         self.world.resource::<PlaceLocks>().hash_into(&mut h);
+        self.world.resource::<Reservations>().hash_into(&mut h);
 
         let mut query = self.world.query::<(
             &Agent,
