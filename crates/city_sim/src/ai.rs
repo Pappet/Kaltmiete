@@ -170,12 +170,15 @@ pub struct KnownPlaces {
     pub home: Option<PlaceId>,
     /// Zuletzt besuchte Orte, der neueste zuletzt.
     pub recent: Vec<PlaceId>,
+    /// Dauerhaft bekannte Orte, die nicht aus `recent` verdrängt werden
+    /// (Läden der eigenen Straße, 1.10). Nach `PlaceId` sortiert.
+    pub permanent: Vec<PlaceId>,
 }
 
 impl KnownPlaces {
     /// Merkt sich einen besuchten Ort (ohne Duplikate, höchstens [`RECENT_PLACES`]).
     pub fn remember(&mut self, place: PlaceId) {
-        if self.home == Some(place) {
+        if self.home == Some(place) || self.permanent.contains(&place) {
             return;
         }
         self.recent.retain(|&p| p != place);
@@ -189,6 +192,10 @@ impl KnownPlaces {
         hash_option_place(h, self.home);
         h.write_u64(self.recent.len() as u64);
         for p in &self.recent {
+            h.write_u64(u64::from(p.raw()));
+        }
+        h.write_u64(self.permanent.len() as u64);
+        for p in &self.permanent {
             h.write_u64(u64::from(p.raw()));
         }
     }
@@ -653,6 +660,7 @@ fn candidate_places(places: &PlaceIndex, view: &AgentView) -> Vec<(PlaceId, Cand
         known.extend(role.workplace);
     }
     if let Some(k) = view.known {
+        known.extend(k.permanent.iter().copied());
         known.extend(k.recent.iter().rev());
     }
     for place in known {

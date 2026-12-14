@@ -5,6 +5,7 @@
 
 mod defs;
 mod district;
+mod names;
 mod objects;
 mod registry;
 mod roles;
@@ -16,6 +17,7 @@ pub use district::{
     PlaceCategory, PlaceMeta, PlacedObject, PlacedObjectDef, PortalDef, PortalKind, RoomDef,
     UnitDef, UnitKind,
 };
+pub use names::{Gender, NameLists};
 pub use objects::{
     Actor, DurationSpec, ExecutionMode, GameDuration, Interaction, InteractionsFile,
     Interruptibility, ObjectType, ObjectsFile, Slot, SlotBinding, SlotPose, StateValue,
@@ -23,6 +25,6 @@ pub use objects::{
 };
 pub use registry::{ContentError, Registry};
 pub use roles::{
-    MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_EFFECTIVE_SHIFT_START_MINUTE,
-    MIN_SHIFT_DURATION_MINUTES, RoleDef, RolesFile, ShiftDef,
+    MAX_AGE, MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_AGE,
+    MIN_EFFECTIVE_SHIFT_START_MINUTE, MIN_SHIFT_DURATION_MINUTES, RoleDef, RolesFile, ShiftDef,
 };

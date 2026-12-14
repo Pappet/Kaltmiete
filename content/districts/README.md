@@ -58,8 +58,9 @@ Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
 
 13 Haushalte mit zusammen 30 Personen: 2 Bäcker, 2 Verkäufer, 11 Pendler,
 7 Rentner, 8 Arbeitslose. Jede Wohnung trägt ihre Belegung
-(`occupancy: Some(Household(members: [...]))`, `Player` oder `Vacant`). Die
-Bewohner selbst entstehen erst mit 1.10 (#13).
+(`occupancy: Some(Household(members: [...]))`, `Player` oder `Vacant`).
+`SimWorld::populate_district` erzeugt daraus Möbel, Haushalte und Bewohner mit
+Namen aus `content/names.ron` (Notiz 0011).
 
 ### Prüfungen
 
@@ -76,9 +77,9 @@ Siehe `crates/city_content/tests/mini_district.rs`:
   vor Ladenöffnung oder an einem Ruhetag, zählen nur Slots in Räumen ohne
   Öffnungszeiten.
 
-`crates/city_sim/src/execution/tests.rs`
-(`mini_district_workers_reach_their_workplaces`) prüft, dass Bäcker,
-Verkäufer und Pendler am Montagmorgen zur Arbeit gehen.
+`crates/city_sim/src/population/tests.rs` prüft die Bewohner-Generierung
+(Snapshot, Haushaltsgrößen, Arbeitsorte, stabile IDs) und dass Bäcker,
+Verkäufer und Pendler am ersten Tag zur Arbeit gehen.
 
 ### Pflege
 

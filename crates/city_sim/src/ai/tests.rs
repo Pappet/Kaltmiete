@@ -311,6 +311,7 @@ fn known_places_remember_without_duplicates() {
     let mut k = KnownPlaces {
         home: Some(PlaceId(0)),
         recent: Vec::new(),
+        permanent: Vec::new(),
     };
     k.remember(PlaceId(0));
     assert!(k.recent.is_empty(), "Wohnung zählt nicht als besucht");
@@ -321,6 +322,15 @@ fn known_places_remember_without_duplicates() {
     assert_eq!(k.recent.len(), RECENT_PLACES);
     assert_eq!(k.recent.last(), Some(&PlaceId(5)));
     assert_eq!(k.recent.iter().filter(|&&p| p == PlaceId(5)).count(), 1);
+
+    // Dauerhaft bekannte Orte landen nicht in `recent` und werden nie verdrängt.
+    k.permanent = vec![PlaceId(99)];
+    k.remember(PlaceId(99));
+    assert!(!k.recent.contains(&PlaceId(99)));
+    for p in 20..40 {
+        k.remember(PlaceId(p));
+    }
+    assert_eq!(k.permanent, [PlaceId(99)]);
 }
 
 /// Review #25: Spieler wählen selbst; die Aktionswahl verbraucht keinen Zufall,

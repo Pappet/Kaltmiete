@@ -18,6 +18,9 @@ use crate::objects::{
 };
 #[cfg(test)]
 use crate::objects::{InteractionContext, start_interaction_in_world};
+use crate::population::{
+    HouseholdMember, Households, Identity, PopulationError, PopulationSummary, plan_population,
+};
 use crate::reservations::Reservations;
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, SimLod, WakeCounter, WakeQueue, WakeStats, hash_agent,
@@ -88,6 +91,7 @@ impl SimWorld {
         world.insert_resource(PlaceLocks::default());
         world.insert_resource(TaskEvents::default());
         world.insert_resource(Reservations::default());
+        world.insert_resource(Households::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -251,7 +255,8 @@ impl SimWorld {
     }
 
     /// Entfernt einen Agenten: gibt Reservierung und belegten Slot frei und
-    /// trägt ihn aus allen Indizes aus. `false`, wenn es ihn nicht gibt.
+    /// trägt ihn aus allen Indizes und seinem Haushalt aus. `false`, wenn es
+    /// ihn nicht gibt.
     pub fn despawn_agent(&mut self, id: AgentId) -> bool {
         let Some(entity) = self.world.resource_mut::<AgentIndex>().0.remove(&id) else {
             return false;
@@ -264,6 +269,16 @@ impl SimWorld {
             state.occupied_slots.remove(&active.slot);
         }
         self.world.resource_mut::<InteractionSchedule>().remove(id);
+        if let Some(&HouseholdMember(hh)) = self.world.get::<HouseholdMember>(entity) {
+            let mut households = self.world.resource_mut::<Households>();
+            if let Some(household) = households.0.get_mut(&hh) {
+                household.members.retain(|&m| m != id);
+                // Ein Haushalt besteht, solange er Mitglieder hat.
+                if household.members.is_empty() {
+                    households.0.remove(&hh);
+                }
+            }
+        }
         if self.world.get::<Role>(entity).is_some() {
             self.world.resource_mut::<DayPlanTracker>().role_agents -= 1;
         }
@@ -345,6 +360,104 @@ impl SimWorld {
             .0
             .insert(id, entity);
         Ok(entity)
+    }
+
+    /// Stellt die Möbel des Viertels `district` auf und erzeugt aus der
+    /// Belegung seiner Wohnungen Haushalte und Bewohner (1.10, Notiz 0011).
+    ///
+    /// Bewohner starten im ersten Raum ihrer Wohnung, kennen Wohnung,
+    /// Arbeitsort und die Läden der eigenen Straße. Wohnungen mit `Player`
+    /// oder `Vacant` bekommen Möbel, aber keine Bewohner. Bei einem Fehler
+    /// bleibt die Welt unverändert.
+    pub fn populate_district(
+        &mut self,
+        registry: &Registry,
+        district: &str,
+    ) -> Result<PopulationSummary, PopulationError> {
+        if self
+            .world
+            .resource::<Households>()
+            .0
+            .values()
+            .any(|h| h.district == district)
+        {
+            return Err(PopulationError::AlreadyPopulated(district.to_owned()));
+        }
+        let taken_objects = self
+            .world
+            .resource::<ObjectIndex>()
+            .0
+            .keys()
+            .copied()
+            .collect();
+        let taken_agents = self
+            .world
+            .resource::<AgentIndex>()
+            .0
+            .keys()
+            .copied()
+            .collect();
+        let taken_households = self
+            .world
+            .resource::<Households>()
+            .0
+            .keys()
+            .copied()
+            .collect();
+        let plan = plan_population(
+            registry,
+            district,
+            self.world.resource::<WorldSeed>().0,
+            &taken_objects,
+            &taken_agents,
+            &taken_households,
+        )?;
+        // Rollen vorab prüfen, damit `spawn_agent_with_role` nicht mittendrin scheitert.
+        let catalog = &self.world.resource::<RoleCatalog>().roles;
+        if let Some(r) = plan
+            .households
+            .iter()
+            .flat_map(|h| &h.residents)
+            .find(|r| !catalog.contains_key(&r.role))
+        {
+            return Err(PopulationError::Role(RoleError::UnknownRole(
+                r.role.clone(),
+            )));
+        }
+        let object_types = &self.world.resource::<ObjectCatalog>().objects;
+        if let Some((_, ty, _)) = plan
+            .objects
+            .iter()
+            .find(|(_, ty, _)| !object_types.contains_key(ty))
+        {
+            return Err(PopulationError::Object(
+                InteractionError::UnknownObjectType(ty.clone()),
+            ));
+        }
+
+        let mut summary = PopulationSummary {
+            objects: plan.objects.len(),
+            households: plan.households.len(),
+            residents: 0,
+        };
+        for (id, ty, place) in plan.objects {
+            self.spawn_object(id, &ty, place)?;
+        }
+        for hh in plan.households {
+            for r in hh.residents {
+                let entity = self.spawn_agent_with_role(r.id, r.role, r.workplace)?;
+                self.place_agent(entity, hh.household.home, hh.known.clone());
+                self.world
+                    .entity_mut(entity)
+                    .insert((r.identity, HouseholdMember(hh.household.id)));
+                summary.residents += 1;
+            }
+            self.world
+                .resource_mut::<Households>()
+                .0
+                .insert(hh.household.id, hh.household);
+        }
+        Ok(summary)
     }
 
     /// Startet intern eine Ein-Schritt-Interaktion nach dem Vertragsschema.
@@ -482,6 +595,7 @@ impl SimWorld {
         h.write_u64(self.world.resource::<WakeCounter>().0);
         self.world.resource::<PlaceLocks>().hash_into(&mut h);
         self.world.resource::<Reservations>().hash_into(&mut h);
+        self.world.resource::<Households>().hash_into(&mut h);
 
         let mut query = self.world.query::<(
             &Agent,
@@ -498,10 +612,11 @@ impl SimWorld {
                 Option<&KnownPlaces>,
                 Option<&CurrentTask>,
             ),
+            (Option<&Identity>, Option<&HouseholdMember>),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
         rows.sort_by_key(|(a, ..)| a.id);
-        for (agent, needs, lod, rng, stats, role, plan, active, ai) in rows {
+        for (agent, needs, lod, rng, stats, role, plan, active, ai, (identity, member)) in rows {
             h.write_u64(u64::from(agent.id.raw()));
             for (id, value) in &needs.values {
                 h.write_str(id);
@@ -542,6 +657,20 @@ impl SimWorld {
             }
             let (personality, location, known, chosen) = ai;
             hash_ai_state(&mut h, personality, location, known, chosen);
+            match identity {
+                Some(i) => {
+                    h.write_u64(1);
+                    i.hash_into(&mut h);
+                }
+                None => h.write_u64(0),
+            }
+            match member {
+                Some(m) => {
+                    h.write_u64(1);
+                    h.write_u64(u64::from(m.0.raw()));
+                }
+                None => h.write_u64(0),
+            }
         }
 
         let mut obj_query = self.world.query::<(&SmartObject, &ObjectState)>();

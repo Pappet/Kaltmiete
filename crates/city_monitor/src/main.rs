@@ -6,13 +6,13 @@
 //! docs/projektplan.md, Kapitel „Viertel-Monitor im Detail“).
 
 use city_content::Registry;
-use city_core::{AgentId, SimTime};
+use city_core::SimTime;
 use city_sim::SimWorld;
 use city_tools_common::{apply_spectrum, section_label, status_pill, studio_header, tokens};
 use eframe::egui::{self, RichText};
 
 const TITLE: &str = "Viertel-Monitor";
-const AGENTS: u32 = 150;
+const DISTRICT: &str = "mini";
 const SEED: u64 = 1;
 
 struct App {
@@ -25,8 +25,9 @@ struct App {
 impl App {
     fn new(registry: &Registry) -> Self {
         let mut sim = SimWorld::new(SEED, registry);
-        for i in 0..AGENTS {
-            sim.spawn_agent(AgentId(i));
+        if let Err(e) = sim.populate_district(registry, DISTRICT) {
+            eprintln!("Viertel `{DISTRICT}`: {e}");
+            std::process::exit(2);
         }
         Self {
             sim,

@@ -131,6 +131,7 @@ pub(crate) fn home_known(sim: &SimWorld) -> KnownPlaces {
     KnownPlaces {
         home: Some(place(sim, "apt_1_living")),
         recent: Vec::new(),
+        permanent: Vec::new(),
     }
 }
 

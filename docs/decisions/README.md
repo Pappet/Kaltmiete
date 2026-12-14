@@ -16,3 +16,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0008 | Abstrakte Ausführung: Reisen und Abbruch | vorgeschlagen |
 | 0009 | Slot-Reservierungen und Konfliktauflösung | vorgeschlagen |
 | 0010 | Möblierung und Belegung im Viertel-Format | vorgeschlagen |
+| 0011 | Bewohner-Generierung und stabile IDs | vorgeschlagen |

@@ -1,0 +1,27 @@
+// Namenslisten für die Bewohner-Generierung (Umsetzungsplan 1.10).
+// Ein Haushalt teilt einen Familiennamen; Vornamen je Geschlecht.
+// Achtung: Reihenfolge und Länge der Listen bestimmen, wer bei welchem Seed
+// wie heißt. Änderungen verschieben die Namen aller Bewohner.
+NameLists(
+    female: [
+        "Anna", "Monika", "Sabine", "Petra", "Ursula", "Renate", "Karin", "Heike",
+        "Julia", "Lena", "Sarah", "Laura", "Katharina", "Nicole", "Sandra", "Claudia",
+        "Ayşe", "Elif", "Fatma", "Zeynep", "Agnieszka", "Magdalena", "Olena", "Irina",
+        "Mai", "Linh", "Amira", "Leila", "Fatima", "Sofia", "Marta", "Giulia",
+        "Gisela", "Ingrid", "Helga", "Brigitte", "Jasmin", "Mia", "Emma", "Hannah",
+    ],
+    male: [
+        "Thomas", "Michael", "Andreas", "Stefan", "Frank", "Jürgen", "Klaus", "Peter",
+        "Jan", "Lukas", "Tobias", "Florian", "Daniel", "Markus", "Sebastian", "Dennis",
+        "Mehmet", "Mustafa", "Emre", "Can", "Piotr", "Tomasz", "Oleksandr", "Dmitri",
+        "Minh", "Duc", "Karim", "Omar", "Yusuf", "Marco", "Luca", "Nikola",
+        "Horst", "Werner", "Günter", "Dieter", "Kevin", "Paul", "Felix", "Jonas",
+    ],
+    family: [
+        "Müller", "Schmidt", "Schneider", "Fischer", "Weber", "Meyer", "Wagner", "Becker",
+        "Schulz", "Hoffmann", "Koch", "Richter", "Klein", "Wolf", "Schröder", "Neumann",
+        "Schwarz", "Zimmermann", "Braun", "Krüger", "Hartmann", "Lange", "Werner", "Krause",
+        "Yılmaz", "Kaya", "Demir", "Şahin", "Kowalski", "Nowak", "Wiśniewski", "Kovalenko",
+        "Nguyen", "Tran", "Haddad", "Khoury", "Rossi", "Ferrari", "Petrović", "Jovanović",
+    ],
+)

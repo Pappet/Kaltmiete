@@ -49,7 +49,7 @@ jobs:
           cargo test
           -p city_core -p city_content -p city_nav -p city_sim -p city_save -p city_headless
       - name: Determinismus-Prüfung
-        run: cargo run --release -p city_headless -- --check-determinism --days 3 --agents 150
+        run: cargo run --release -p city_headless -- --check-determinism --days 3
 
   workspace:
     name: Workspace (inkl. Bevy und Tools)

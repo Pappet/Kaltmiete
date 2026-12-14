@@ -55,20 +55,16 @@ dass neue Viertel keinen neuen Rust-Code brauchen.
 
 ## Folgen
 
-- 1.10 kann Möbel und Bewohner direkt aus der Registry erzeugen. Bis dahin
-  spawnen Tests die Möbel von Hand (`mini_district_workers_reach_their_workplaces`).
-- Offen für 1.10: wie aus der String-ID eines Objekts eine `ObjectId` wird.
-  Eine fortlaufende Nummer nach der sortierten Reihenfolge von
-  `placed_objects` wäre nicht stabil, denn ein neues Objekt verschiebt alle
-  folgenden Nummern, und Speicherstände würden auf falsche Objekte zeigen. Der
-  Test oben nummeriert nur deshalb so, weil er keinen Speicherstand schreibt.
+- 1.10 erzeugt Möbel und Bewohner direkt aus der Registry. Wie aus den
+  String-IDs stabile `ObjectId`s, `HouseholdId`s und `AgentId`s werden, regelt
+  Notiz 0011.
 - Abweichungen vom Umsetzungsplan 1.2:
   - Der Kiosk hat noch keine Objekte für Werkzeug und Ersatzteile. Die kommen
     mit dem Handel in M2.
   - Tafel und Maklerbüro sind Räume ohne eigene Objekttypen. Ihre Interaktionen
     folgen mit den Meilensteinen, die sie brauchen.
   - Bäckerei und Kiosk stehen in eigenen Gebäuden südlich der Straße.
-- Eine Beobachtung aus dem Sim-Test, die zu 1.10/1.11 gehört: Wer vor dem Ende
-  seines harten Schlafblocks schlafen geht, schläft 7–8 h am Stück. Schlaf
-  endet nicht mit dem Schichtbeginn. Bewohner aus 1.10 sollten daher schon
-  „im Bett“ starten, oder der Schlaf muss vom Arbeitsblock unterbrochen werden.
+- Eine Beobachtung aus dem Sim-Test: Wer vor dem Ende seines harten
+  Schlafblocks schlafen geht, schläft 7–8 h am Stück, auch über den
+  Schichtbeginn hinaus. Messwerte im bevölkerten Viertel und weiteres Vorgehen
+  stehen in Notiz 0011.

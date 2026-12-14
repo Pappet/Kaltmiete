@@ -9,6 +9,7 @@ pub mod execution;
 pub mod intents;
 pub mod needs;
 pub mod objects;
+pub mod population;
 pub mod reservations;
 pub mod scheduler;
 pub mod world;
@@ -31,6 +32,10 @@ pub use intents::{IntentError, SimInputs};
 pub use objects::{
     ActiveInteraction, InteractionContext, InteractionError, InteractionSchedule, ObjectCatalog,
     ObjectIndex, ObjectState, SmartObject,
+};
+pub use population::{
+    GENERATED_ID_BIT, Household, HouseholdMember, Households, Identity, PopulationError,
+    PopulationSummary, household_id, object_id, resident_id,
 };
 pub use reservations::{RESERVATION_TOLERANCE, Reservation, Reservations, SlotKey};
 pub use scheduler::{LodLevel, SimLod};
