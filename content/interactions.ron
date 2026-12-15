@@ -15,11 +15,17 @@ InteractionsFile(
             interruptible: Priority(70),
             effects: [
                 ChangeNeedOverTime("energy", 12.0),
+                ChangeNeedOverTime("thirst", 7.0),
+                ChangeNeedOverTime("hunger", 4.0),
+                ChangeNeedOverTime("bladder", 5.0),
                 ChangeNeed("comfort", 10),
             ],
             advertises: { "energy": 85, "comfort": 10 },
             // Wecker: endet rechtzeitig vor der nächsten Schicht (Notiz 0012).
             ends_before_work: true,
+            // Weckreiz: endet, bevor Hunger, Durst oder Blase kritisch werden
+            // (Notiz 0016).
+            wake_below: { "hunger": 15.0, "thirst": 15.0, "bladder": 15.0 },
         ),
         Interaction(
             id: "toilet.use",
@@ -200,8 +206,11 @@ InteractionsFile(
             interruptible: Priority(60),
             effects: [
                 ChangeNeedOverTime("energy", -3.0),
-                // Mittagspause in der Außenwelt (#37, Notiz 0015).
-                ChangeNeedOverTime("hunger", 3.0),
+                // Pausen in der Außenwelt (Notizen 0015, 0016): Essen, Trinken
+                // und Toilette halten diese Bedürfnisse etwa auf ihrem Stand.
+                ChangeNeedOverTime("hunger", 6.0),
+                ChangeNeedOverTime("thirst", 10.0),
+                ChangeNeedOverTime("bladder", 8.0),
             ],
             advertises: { "duty": 50 },
         ),

@@ -182,6 +182,11 @@ pub struct Interaction {
     /// Schlaf.
     #[serde(default)]
     pub ends_before_work: bool,
+    /// Weckreiz (Notiz 0016): Bei NPCs endet die Interaktion spätestens, wenn
+    /// eines dieser Bedürfnisse unter den angegebenen Wert fiele. Für Schlaf,
+    /// der sich sonst nicht unterbrechen lässt.
+    #[serde(default)]
+    pub wake_below: BTreeMap<String, f32>,
 }
 
 fn default_modes() -> Vec<ExecutionMode> {

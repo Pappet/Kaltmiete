@@ -505,8 +505,137 @@ fn rested_resident_goes_back_to_bed_at_night() {
     assert_eq!(ends_at, wake);
 }
 
+/// Notiz 0016: Wer durstig ist, trinkt vor dem Schlafen (Wasser ist nachts
+/// erlaubt); ein Schlaf endet, bevor der Durst kritisch wird.
+#[test]
+fn thirst_wakes_the_sleeper() {
+    use crate::day_plan::Role;
+    use crate::needs::{NeedRates, needs_at};
+    use crate::objects::{
+        InteractionContext, ObjectCatalog, need_wake_time, start_interaction_in_world,
+    };
+    let reg = registry();
+    let mut sim = SimWorld::new(1, &reg);
+    sim.populate_district(&reg, "mini").unwrap();
+    let (id, retiree) = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .map(|(&id, &e)| (id, e))
+        .find(|&(_, e)| sim.world().get::<Role>(e).unwrap().role_id == "retiree")
+        .unwrap();
+    // Schlafblock bis etwa 07:30.
+    let now = SimTime::at(0, 2, 0);
+    sim.world_mut().resource_mut::<Clock>().now = now;
+
+    // Fast verdurstet: kein Schlaf, aber Wasser ohne Planstrafe.
+    set_needs(&mut sim, retiree, &[("energy", 20.0), ("thirst", 12.0)]);
+    let world = sim.world();
+    let eval = evaluate(world, id, retiree, &objects_by_place(world));
+    assert!(
+        !eval
+            .candidates
+            .iter()
+            .any(|c| c.interaction_id == "bed.sleep"),
+        "Schlaf trotz Durst angeboten"
+    );
+    let drink = eval
+        .candidates
+        .iter()
+        .find(|c| c.interaction_id == "faucet.drink")
+        .expect("Wasser angeboten");
+    assert_eq!(drink.plan_penalty, 0.0);
+
+    // Mit Durst 25 endet der Schlaf, wenn der Durst 15 erreicht: Netto
+    // verliert ein Schlafender 10 − 7 = 3 pro Stunde.
+    set_needs(&mut sim, retiree, &[("energy", 20.0), ("thirst", 25.0)]);
+    let world = sim.world();
+    let eval = evaluate(world, id, retiree, &objects_by_place(world));
+    let bed = eval
+        .candidates
+        .iter()
+        .find(|c| c.interaction_id == "bed.sleep")
+        .expect("Schlaf angeboten")
+        .object_entity;
+    let interaction = world.resource::<ObjectCatalog>().interactions["bed.sleep"].clone();
+    let rates = world.resource::<NeedRates>();
+    let needs = needs_at(
+        world.get::<Needs>(retiree).unwrap(),
+        now,
+        rates,
+        &Default::default(),
+    );
+    let wake = need_wake_time(&interaction, &needs, rates, now).unwrap();
+    let expected = now + (10.0 / 3.0 * SimTime::TICKS_PER_HOUR as f64) as u64;
+    assert!(
+        wake.ticks().abs_diff(expected.ticks()) <= 1,
+        "{wake} statt {expected}"
+    );
+    let ends_at = start_interaction_in_world(
+        sim.world_mut(),
+        retiree,
+        bed,
+        "bed.sleep",
+        InteractionContext::npc(true, false),
+        None,
+    )
+    .unwrap();
+    assert_eq!(ends_at, wake);
+}
+
+/// Notiz 0016: Eine Pflicht im Arbeitsblock endet mit dem Block, auch wenn
+/// die gezogene Dauer länger wäre (Pendelschicht in Abschnitten von 2–4 h).
+#[test]
+fn duty_ends_with_the_shift() {
+    use crate::day_plan::{DayPlans, Role};
+    use crate::objects::{
+        InteractionContext, ObjectIndex, SmartObject, start_interaction_in_world,
+    };
+    let reg = registry();
+    let mut sim = SimWorld::new(1, &reg);
+    sim.populate_district(&reg, "mini").unwrap();
+    let commuter = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .values()
+        .copied()
+        .find(|&e| sim.world().get::<Role>(e).unwrap().role_id == "commuter")
+        .unwrap();
+    let now = SimTime::at(0, 15, 0);
+    sim.world_mut().resource_mut::<Clock>().now = now;
+    let block = sim
+        .world()
+        .get::<DayPlans>(commuter)
+        .unwrap()
+        .block_at(now)
+        .unwrap()
+        .clone();
+    assert_eq!(block.kind, BlockKind::Work);
+    let shift_end = SimTime::at(0, 0, 0) + u64::from(block.end_minute) * SimTime::TICKS_PER_MINUTE;
+    let work = sim
+        .world()
+        .resource::<ObjectIndex>()
+        .0
+        .values()
+        .copied()
+        .find(|&e| sim.world().get::<SmartObject>(e).unwrap().type_id == "outside_workplace")
+        .unwrap();
+    let ends_at = start_interaction_in_world(
+        sim.world_mut(),
+        commuter,
+        work,
+        "work.commuter_shift",
+        InteractionContext::npc(true, true),
+        Some(4 * SimTime::TICKS_PER_HOUR),
+    )
+    .unwrap();
+    assert_eq!(ends_at, shift_end);
+}
+
 /// Notiz 0015: Der Wecker vor der Schicht beendet den Schlafblock; ab der
-/// Weckzeit gilt die Morgenroutine, und Frühstück kostet keine Planstrafe.
+/// Weckzeit gilt die Morgenroutine, und das Bad kostet keine Planstrafe.
 #[test]
 fn alarm_starts_the_morning_routine() {
     use crate::day_plan::{DayPlans, Role};
@@ -544,16 +673,16 @@ fn alarm_starts_the_morning_routine() {
         (alarm, BlockKind::MorningRoutine, 0.0),
     ] {
         sim.world_mut().resource_mut::<Clock>().now = now;
-        set_needs(&mut sim, commuter, &[("hunger", 20.0)]);
+        set_needs(&mut sim, commuter, &[("hygiene", 20.0)]);
         let world = sim.world();
         let eval = evaluate(world, id, commuter, &objects_by_place(world));
         assert_eq!(eval.block.map(|b| b.0), Some(kind), "um {now}");
-        let cook = eval
+        let shower = eval
             .candidates
             .iter()
-            .find(|c| c.interaction_id == "stove.cook")
-            .unwrap_or_else(|| panic!("um {now} kein Herd angeboten"));
-        assert_eq!(cook.plan_penalty, penalty, "um {now}");
+            .find(|c| c.interaction_id == "shower.use")
+            .unwrap_or_else(|| panic!("um {now} keine Dusche angeboten"));
+        assert_eq!(shower.plan_penalty, penalty, "um {now}");
     }
 }
 

@@ -64,3 +64,5 @@ Aktionswahl vor der abstrakten Bewegung (#11) und vor den Reservierungen (#12).
   und lässt ihn am Ende der Schlafenszeit enden.
 - Notiz 0015 lässt die Morgenroutine mit dem Wecker beginnen, auch wenn der
   Schlafblock im Plan noch läuft.
+- Notiz 0016 ergänzt den Weckreiz (`wake_below`), erlaubt nachts und bei der
+  Arbeit Toilette und Wasser und lässt Pflichten mit dem Arbeitsblock enden.

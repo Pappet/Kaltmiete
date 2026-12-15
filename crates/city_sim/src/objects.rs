@@ -4,9 +4,9 @@
 //! Der Vertrag gilt identisch für NPCs und den Spieler (Leitprinzip 2).
 
 use crate::components::{Agent, Needs, PlayerControlled};
-use crate::day_plan::{DayPlans, Role};
+use crate::day_plan::{BlockHardness, BlockKind, DayPlans, Role, RoleCatalog};
 use crate::determinism::StateHasher;
-use crate::needs::{NeedGains, NeedRates, advance_needs};
+use crate::needs::{NeedGains, NeedRates, advance_needs, needs_at};
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::AgentRng;
 use crate::world::Clock;
@@ -379,6 +379,56 @@ pub fn advance_interactions(world: &mut World) {
 /// auch wenn der Schlafblock im Plan noch läuft.
 pub const WAKE_BUFFER_TICKS: u64 = 65 * SimTime::TICKS_PER_MINUTE;
 
+/// Weckreiz (Notiz 0016): frühester Zeitpunkt ab `now`, an dem eines der
+/// Bedürfnisse aus `interaction.wake_below` während der Interaktion unter
+/// seinen Wert fiele. `needs` gilt zum Zeitpunkt `now`. Liegt ein Bedürfnis
+/// schon darunter, ist das `now`. `None`, wenn keines je darunter fällt.
+pub(crate) fn need_wake_time(
+    interaction: &Interaction,
+    needs: &Needs,
+    rates: &NeedRates,
+    now: SimTime,
+) -> Option<SimTime> {
+    let gains = over_time_gains(interaction);
+    interaction
+        .wake_below
+        .iter()
+        .filter_map(|(need, &level)| {
+            let value = *needs.values.get(need)?;
+            if value <= level {
+                return Some(now);
+            }
+            let decay = rates.0.get(need).copied().unwrap_or(0.0);
+            let net = gains.get(need).copied().unwrap_or(0.0) - decay;
+            if net >= 0.0 {
+                return None;
+            }
+            let hours = f64::from(value - level) / f64::from(-net);
+            Some(now + (hours * SimTime::TICKS_PER_HOUR as f64) as u64)
+        })
+        .min()
+}
+
+/// Ende des harten Arbeitsblocks, in dem `now` liegt, wenn `interaction` eine
+/// Pflicht der Rolle des Agenten ist (Notiz 0016). Sonst `None`.
+fn duty_block_end(
+    world: &World,
+    agent_entity: Entity,
+    interaction: &Interaction,
+    now: SimTime,
+) -> Option<SimTime> {
+    let role = world.get::<Role>(agent_entity)?;
+    let def = world.resource::<RoleCatalog>().roles.get(&role.role_id)?;
+    if !interaction.tags.iter().any(|t| def.duty_tags.contains(t)) {
+        return None;
+    }
+    let block = world.get::<DayPlans>(agent_entity)?.block_at(now)?;
+    (block.kind == BlockKind::Work && block.hardness == BlockHardness::Hard).then(|| {
+        SimTime(now.day() * SimTime::TICKS_PER_DAY)
+            + u64::from(block.end_minute) * SimTime::TICKS_PER_MINUTE
+    })
+}
+
 /// Weckzeit eines NPCs, der an `from` liegt: nächster Schichtbeginn nach `now`
 /// ([`DayPlans::next_shift_start`]), abzüglich des Wegs zum Arbeitsplatz und
 /// [`WAKE_BUFFER_TICKS`]. `None` ohne Rolle, Arbeitsplatz, Weg oder kommende
@@ -508,27 +558,43 @@ pub(crate) fn start_interaction_in_world(
         }
     };
     let mut ends_at = now + duration_ticks;
-    if interaction.ends_before_work && !is_player {
+    if (interaction.ends_before_work || !interaction.wake_below.is_empty()) && !is_player {
         let place = world
             .get::<SmartObject>(object_entity)
             .ok_or(InteractionError::ObjectNotFound)?
             .place;
-        // Wecker vor der Schicht (Notiz 0012) oder planmäßige Weckzeit am Ende
-        // der Schlafenszeit (Notiz 0014), je nachdem, was früher kommt.
-        let alarm = [
-            wake_time_before_work(world, agent_entity, place, now),
-            world
-                .get::<DayPlans>(agent_entity)
-                .and_then(|p| p.bedtime_end(now)),
-        ]
-        .into_iter()
-        .flatten()
-        .min();
+        // Wecker vor der Schicht (Notiz 0012), planmäßige Weckzeit am Ende
+        // der Schlafenszeit (Notiz 0014) oder Weckreiz (Notiz 0016), je
+        // nachdem, was früher kommt.
+        let rates = world.resource::<NeedRates>();
+        let need_wake = world
+            .get::<Needs>(agent_entity)
+            .map(|n| needs_at(n, now, rates, &NeedGains::new()))
+            .and_then(|n| need_wake_time(&interaction, &n, rates, now));
+        let before_work = interaction.ends_before_work.then(|| {
+            [
+                wake_time_before_work(world, agent_entity, place, now),
+                world
+                    .get::<DayPlans>(agent_entity)
+                    .and_then(|p| p.bedtime_end(now)),
+            ]
+        });
+        let alarm = before_work
+            .into_iter()
+            .flatten()
+            .chain([need_wake])
+            .flatten()
+            .min();
         if let Some(alarm) = alarm {
             // Mindestens ein Tick, damit die Interaktion wie jede andere über
             // den Zeitplan endet.
             ends_at = ends_at.min(alarm.max(now + 1));
         }
+    }
+    // Feierabend (Notiz 0016): Eine Pflicht im Arbeitsblock endet mit ihm,
+    // sonst überzieht z. B. ein Abschnitt der Pendelschicht um Stunden.
+    if !is_player && let Some(end) = duty_block_end(world, agent_entity, &interaction, now) {
+        ends_at = ends_at.min(end.max(now + 1));
     }
 
     if let Some(mut state) = world.get_mut::<ObjectState>(object_entity) {
@@ -699,6 +765,7 @@ mod tests {
             effects: vec![Effect::SetFlag("broken".into(), false)],
             advertises: BTreeMap::new(),
             ends_before_work: false,
+            wake_below: BTreeMap::new(),
         })
         .unwrap();
         reg.objects

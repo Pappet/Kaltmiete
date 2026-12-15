@@ -649,6 +649,7 @@ mod tests {
             effects: vec![],
             advertises: BTreeMap::new(),
             ends_before_work: false,
+            wake_below: BTreeMap::new(),
         })
         .unwrap();
         reg.insert_object(ObjectType {
@@ -685,6 +686,7 @@ mod tests {
             effects: vec![],
             advertises: BTreeMap::new(),
             ends_before_work: false,
+            wake_below: BTreeMap::new(),
         })
         .unwrap();
         assert!(reg.validate().is_err());
@@ -709,6 +711,7 @@ mod tests {
             }],
             advertises: BTreeMap::new(),
             ends_before_work: false,
+            wake_below: BTreeMap::new(),
         })
         .unwrap();
         assert!(reg2.validate().is_err());

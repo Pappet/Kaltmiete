@@ -385,8 +385,9 @@ pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &Ro
     let leisure_tags = vec_strings(&["leisure", "fun", "rest", "social", "shop", "eat", "drink"]);
     let dinner_tags = vec_strings(&["eat", "cook", "dinner", "drink", "social"]);
     let evening_tags = vec_strings(&["leisure", "fun", "rest", "social", "hygiene"]);
-    let sleep_tags = vec_strings(&[SLEEP_TAG]);
-    let night_tags = vec_strings(&[SLEEP_TAG, "rest", "bladder", "hygiene"]);
+    // Nachts aufs Klo, Wasser trinken oder etwas essen (Notiz 0016).
+    let sleep_tags = vec_strings(&[SLEEP_TAG, "bladder", "thirst", "eat"]);
+    let night_tags = vec_strings(&[SLEEP_TAG, "rest", "bladder", "hygiene", "thirst", "eat"]);
 
     let blocks = if let Some(shift) = role.shift_for(weekday) {
         let shift_jitter = draw_signed_jitter(&mut rng, shift.jitter_minutes);
@@ -397,7 +398,8 @@ pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &Ro
         let shift_len = shift.end_minute.saturating_sub(shift.start_minute).max(30);
         let work_end = work_start.saturating_add(shift_len).min(1410);
 
-        let mut work_tags = vec!["work".to_owned()];
+        // Toilette und Wasser gehören zur Arbeitszeit (Notiz 0016); Essen nicht.
+        let mut work_tags = vec_strings(&["work", "bladder", "thirst"]);
         for tag in &role.duty_tags {
             if !work_tags.contains(tag) {
                 work_tags.push(tag.clone());
