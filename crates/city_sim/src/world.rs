@@ -13,7 +13,7 @@ use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::needs::{NeedRates, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionError, InteractionSchedule, ObjectCatalog, ObjectIndex,
-    ObjectState, SmartObject, active_gains, advance_interactions,
+    ObjectState, ObjectsByPlace, SmartObject, active_gains, advance_interactions,
     dispatch_player_interaction_intents,
 };
 #[cfg(test)]
@@ -84,6 +84,7 @@ impl SimWorld {
         world.insert_resource(DayPlanTracker::default());
         world.insert_resource(ObjectCatalog::from_registry(registry));
         world.insert_resource(ObjectIndex::default());
+        world.insert_resource(ObjectsByPlace::default());
         world.insert_resource(InteractionSchedule::default());
         world.insert_resource(NeedCurves::from_registry(registry));
         world.insert_resource(PlaceIndex::from_registry(registry));
@@ -359,6 +360,9 @@ impl SimWorld {
             .resource_mut::<ObjectIndex>()
             .0
             .insert(id, entity);
+        self.world
+            .resource_mut::<ObjectsByPlace>()
+            .insert(place, id, entity);
         Ok(entity)
     }
 
@@ -526,6 +530,7 @@ impl SimWorld {
 
     /// Frühester Tick ab `now` (einschließlich), an dem etwas passiert.
     pub(crate) fn next_event_tick(&self, now: SimTime) -> SimTime {
+        crate::trace_span!("next_event_tick");
         let wake = self.world.resource::<WakeQueue>().next_wake();
         let expiry = self.world.resource::<Reservations>().next_expiry();
         let intent = self.world.resource::<IntentQueue>().next_tick();
@@ -587,6 +592,7 @@ impl SimWorld {
     /// Hash über den deterministischen Zustand, nach stabiler ID sortiert.
     /// Debug-Daten (`DecisionLog`, Monitor-Statistiken) gehen nicht ein.
     pub fn state_hash(&mut self) -> u64 {
+        crate::trace_span!("state_hash");
         let mut h = StateHasher::default();
         h.write_u64(self.now().ticks());
         h.write_u64(self.world.resource::<WorldSeed>().0);
