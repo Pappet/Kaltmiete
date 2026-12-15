@@ -404,7 +404,8 @@ pub fn next_occurrence(now: SimTime, hour: u64, minute: u64) -> SimTime {
     }
 }
 
-/// Lesbarer Name eines Objekts: Typ und ID (z. B. `stove #12`).
+/// Lesbarer Name eines Objekts: sein Typ (z. B. `stove`); ohne gefundenes
+/// Objekt die ID.
 pub fn object_name(sim: &SimWorld, object: ObjectId) -> String {
     let world = sim.world();
     world
