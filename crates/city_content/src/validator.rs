@@ -295,29 +295,13 @@ impl ContentValidator {
             .extend(issues.0.into_iter().map(Issue::into_finding));
     }
 
-    /// Wie [`Self::add_district`], aus einem RON-String.
-    pub fn add_district_str(&mut self, ron_str: &str) {
-        match ron::from_str::<DistrictDef>(ron_str) {
-            Ok(def) => self.add_district(def),
-            Err(source) => self.load_findings.push(
-                Issue {
-                    rule: Rule::Load,
-                    scope: "<inline>".into(),
-                    error: ContentError::Ron {
-                        path: "<inline>".into(),
-                        source: Box::new(source),
-                    },
-                }
-                .into_finding(),
-            ),
-        }
-    }
-
     pub fn registry(&self) -> &Registry {
         &self.registry
     }
 
-    /// Für Tests: Definitionen gezielt verändern.
+    /// Für Tests: Definitionen gezielt verändern. Nicht Teil der stabilen
+    /// Schnittstelle.
+    #[doc(hidden)]
     pub fn registry_mut(&mut self) -> &mut Registry {
         &mut self.registry
     }
@@ -352,6 +336,7 @@ fn check_rules(registry: &Registry, out: &mut Vec<Finding>) {
             None
         }
     };
+    check_object_tags(registry, out);
     check_slot_bindings(registry, out);
     check_references(registry, rules, out);
     for (district_id, def) in registry.districts() {
@@ -399,22 +384,60 @@ fn check_validation_rules(rules: &ValidationRules, out: &mut Vec<Finding>) {
             ),
         ));
     }
+    check_string_list(
+        rules.apartment_required_tags.iter().map(|r| r.tag.as_str()),
+        SCOPE,
+        "apartment_required_tags",
+        "Pflicht-Tag",
+        out,
+    );
+    check_string_list(
+        rules.advertise_keys.iter().map(String::as_str),
+        SCOPE,
+        "advertise_keys",
+        "Sonderschlüssel",
+        out,
+    );
+}
+
+/// Meldet leere und doppelte Einträge einer Liste: leere unter `list_id`,
+/// doppelte unter dem Eintrag selbst.
+fn check_string_list<'a>(
+    items: impl Iterator<Item = &'a str>,
+    scope: &str,
+    list_id: &str,
+    what: &str,
+    out: &mut Vec<Finding>,
+) {
     let mut seen = BTreeSet::new();
-    for required in &rules.apartment_required_tags {
-        if required.tag.trim().is_empty() {
+    for item in items {
+        if item.trim().is_empty() {
             out.push(error(
                 Rule::Schema,
-                SCOPE,
-                "apartment_required_tags",
-                "leerer Pflicht-Tag".into(),
+                scope,
+                list_id,
+                format!("leerer {what}"),
             ));
-        } else if !seen.insert(required.tag.as_str()) {
-            out.push(error(
-                Rule::Schema,
-                SCOPE,
-                &required.tag,
-                "Pflicht-Tag doppelt".into(),
-            ));
+        } else if !seen.insert(item) {
+            out.push(error(Rule::Schema, scope, item, format!("{what} doppelt")));
+        }
+    }
+}
+
+/// Tags der Objekttypen (`objects.ron`) sind nicht leer und je Typ eindeutig.
+/// Nur der Validator prüft das; Laden bleibt unverändert (Notiz 0020).
+fn check_object_tags(registry: &Registry, out: &mut Vec<Finding>) {
+    for object in registry.objects.values() {
+        let mut seen = BTreeSet::new();
+        for tag in &object.tags {
+            let message = if tag.trim().is_empty() {
+                "leerer Objekt-Tag".to_owned()
+            } else if !seen.insert(tag.as_str()) {
+                format!("Objekt-Tag `{tag}` doppelt")
+            } else {
+                continue;
+            };
+            out.push(error(Rule::Schema, "objects.ron", &object.id, message));
         }
     }
 }
@@ -527,7 +550,6 @@ fn check_references(registry: &Registry, rules: Option<&ValidationRules>, out: &
         .flat_map(|i| i.tags.iter().map(String::as_str))
         .collect();
     let mut district_ids = BTreeSet::new();
-    let mut place_kinds = BTreeSet::new();
     for def in registry.districts().values() {
         for building in &def.buildings {
             district_ids.insert(building.id.as_str());
@@ -535,7 +557,6 @@ fn check_references(registry: &Registry, rules: Option<&ValidationRules>, out: &
                 district_ids.insert(unit.id.as_str());
                 for room in &unit.rooms {
                     district_ids.insert(room.id.as_str());
-                    place_kinds.insert(room.kind.as_str());
                 }
             }
         }
@@ -544,9 +565,23 @@ fn check_references(registry: &Registry, rules: Option<&ValidationRules>, out: &
         }
         for place in &def.outside_world {
             district_ids.insert(place.id.as_str());
-            place_kinds.insert(place.kind.as_str());
         }
     }
+    // Arten aller kompilierten Orte, auch der Außenzonen (`street`,
+    // `sidewalk`, `courtyard`): dieselbe Quelle, aus der die Simulation den
+    // Arbeitsort wählt (`city_sim::population::workplace_of`).
+    let place_kinds: BTreeSet<&str> = registry
+        .districts()
+        .keys()
+        .filter_map(|id| registry.district_layout(id))
+        .flat_map(|layout| {
+            layout
+                .place_ids()
+                .values()
+                .filter_map(|&p| layout.place_meta(p))
+                .map(|m| m.kind.as_str())
+        })
+        .collect();
     for role in registry.roles.values() {
         if !registry.interactions.is_empty() {
             for tag in &role.duty_tags {
@@ -601,12 +636,13 @@ impl DistrictCheck<'_> {
         error(rule, &self.scope, id, message)
     }
 
-    /// Portale mit zwei bekannten Endpunkten als Schlüsselpaare.
+    /// Gültige Portale als Schlüsselpaare. Portale, die Regel 2 ablehnt,
+    /// fehlen im Graphen und zählen auch hier nicht (sonst Folgebefunde).
     fn portals(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.def.portals.iter().filter_map(|p| {
-            (self.layout.place_id(&p.a).is_some() && self.layout.place_id(&p.b).is_some())
-                .then_some((p.a.as_str(), p.b.as_str()))
-        })
+        self.layout
+            .connected_portals()
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
     }
 
     fn meta(&self, key: &str) -> Option<&crate::district::PlaceMeta> {
@@ -623,11 +659,16 @@ impl DistrictCheck<'_> {
             if unit.kind != UnitKind::Apartment {
                 continue;
             }
+            // Nur Räume, die im Layout zu dieser Wohnung gehören: Nach einer
+            // doppelten ID (Schema-Befund) gehört der Ort der anderen Einheit.
             let rooms: BTreeSet<&str> = unit
                 .rooms
                 .iter()
                 .map(|r| r.id.as_str())
-                .filter(|id| self.meta(id).is_some())
+                .filter(|id| {
+                    self.meta(id)
+                        .is_some_and(|m| m.unit_id.as_deref() == Some(unit.id.as_str()))
+                })
                 .collect();
             let Some(&first) = rooms.iter().next() else {
                 out.push(self.error(Rule::Units, &unit.id, "Wohnung ohne Räume".into()));

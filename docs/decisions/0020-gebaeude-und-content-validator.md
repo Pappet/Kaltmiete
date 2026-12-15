@@ -36,9 +36,17 @@ der Editor und die Simulation.
   schreiben jetzt in eine Befundliste, mit der Regel am Prüfort.
   `compile_with_offset`, `validate` und `load_dir` geben wie bisher den
   **ersten** Befund als `ContentError` zurück. Der Validator nimmt alle.
-- **Laden bleibt so streng wie bisher, nicht strenger.** Die Regeln 3, 4, 5
-  (Bindung), 7 (Ergänzungen), 8, 9 und 12 prüft nur der Validator. Test-Fixtures
-  der Simulation dürfen unvollständige Wohnungen haben.
+- **Laden prüft keine der neuen Regeln.** Die Regeln 3, 4, 5 (Bindung), 7
+  (Ergänzungen), 8, 9 und 12 sowie leere oder doppelte Objekt-Tags und
+  Sonderschlüssel prüft nur der Validator. Test-Fixtures der Simulation dürfen
+  unvollständige Wohnungen haben. Strenger wird `load_dir` nur um eine Datei:
+  Ist `validation.ron` vorhanden, aber kein gültiges RON, bricht das Laden ab,
+  wie bei `names.ron`.
+- **Folgebefunde vermeiden:** Die Regeln 3, 4 und 8 sehen nur Portale, die im
+  Ortsgraphen verbunden sind. Ein Portal, das Regel 2 ablehnt, zählt weder als
+  Wohnungszugang noch als Straßenzugang eines Ladens. Regel 3 nimmt nur Räume,
+  die im Layout zur geprüften Wohnung gehören; nach einer doppelten Raum-ID
+  bleibt es beim Schema-Befund.
 - **Regeln im MVP und ihre Auslegung:**
   - **Regel 1:** Jeder Ort ist von einer Straße aus über Portale erreichbar
     (Prüfung aus `compile`, ohne Zugangsregeln).
@@ -76,7 +84,9 @@ der Editor und die Simulation.
     - Haushalte nennen nur bekannte Rollen.
     - Die `duty_tags` einer Rolle sind Tags einer Interaktion.
     - `staff_access` nennt einen Ort, eine Einheit oder ein Gebäude.
-    - `workplace_kind` ist die Art eines Orts.
+    - `workplace_kind` ist die Art eines Orts im kompilierten Layout, auch
+      einer Außenzone (`street`, `sidewalk`, `courtyard`). Das ist dieselbe
+      Quelle, aus der die Simulation den Arbeitsort wählt.
     - Gegenstands-Tags (`InventoryHasTag`, `ConsumeTag`) bleiben ungeprüft,
       bis 2.3 (#49) die Warentypen bringt. Tasks (#47) und Status-Effekte
       (#57) ergänzen ihre Verweise selbst.
@@ -97,8 +107,10 @@ der Editor und die Simulation.
 - **Eigene Datei `content/validation.ron`** statt eines Abschnitts in
   `balance.ron`: `balance.ron` legt 2.4 (#50) parallel an (Festlegung 23), und
   die Validator-Regeln sind kein Balancing. Spätere Issues ergänzen dort nur
-  ihre eigenen Einträge, etwa Pflicht-Tags oder Sonderschlüssel. Die Datei ist
-  für `load_dir` optional. Fehlt sie, warnt der Validator, dass die Regeln 4
+  ihre eigenen Einträge, etwa Pflicht-Tags oder Sonderschlüssel. Die Liste der
+  Pflicht-Tags ist nicht die Liste der Pflichtobjekte für Mietminderung
+  (Festlegung 16 nimmt dort das Bett aus); #56 legt diese selbst fest. Die
+  Datei ist für `load_dir` optional. Fehlt sie, warnt der Validator, dass die Regeln 4
   und 12 ungeprüft bleiben.
 - **Kommandozeile und CI:** `city_headless --validate [--content DIR]` gibt alle
   Befunde auf stdout aus. Exit-Code 1 bei mindestens einem Fehler; Warnungen

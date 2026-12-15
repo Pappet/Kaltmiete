@@ -391,6 +391,10 @@ pub struct DistrictLayout {
     graph: PlaceGraph,
     /// Möblierung, nach stabiler Objekt-ID sortiert.
     objects: Vec<PlacedObject>,
+    /// Gültige, im Graphen verbundene Portale als Schlüsselpaare in
+    /// Definitionsreihenfolge (Validator, Notiz 0020). Abgelehnte Portale
+    /// (Regel 2) fehlen.
+    connected_portals: Vec<(String, String)>,
 }
 
 impl DistrictLayout {
@@ -639,6 +643,7 @@ impl DistrictLayout {
         let mut place_keys = BTreeMap::new();
         let mut places = BTreeMap::new();
         let mut graph = PlaceGraph::new();
+        let mut connected_portals = Vec::new();
 
         for (index, (key, raw)) in raw_places.into_iter().enumerate() {
             let raw_id = u32::try_from(index)
@@ -763,6 +768,7 @@ impl DistrictLayout {
             match compute_portal_cost(portal, meta_a, meta_b) {
                 Ok(cost_ticks) => {
                     graph.connect(id_a, id_b, portal.kind.edge_kind(), cost_ticks);
+                    connected_portals.push((portal.a.clone(), portal.b.clone()));
                 }
                 Err(error) => issues.push(Rule::Portals, scope, error),
             }
@@ -828,12 +834,19 @@ impl DistrictLayout {
             places,
             graph,
             objects,
+            connected_portals,
         }
     }
 
     /// Möblierung des Viertels, nach stabiler Objekt-ID sortiert.
     pub fn placed_objects(&self) -> &[PlacedObject] {
         &self.objects
+    }
+
+    /// Gültige Portale des Viertels als Schlüsselpaare `(a, b)` in
+    /// Definitionsreihenfolge; abgelehnte Portale fehlen (Validator, Notiz 0020).
+    pub(crate) fn connected_portals(&self) -> &[(String, String)] {
+        &self.connected_portals
     }
 
     pub fn place_count(&self) -> usize {

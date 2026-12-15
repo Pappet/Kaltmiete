@@ -217,6 +217,41 @@ fn rule_2_broken_portals() {
     assert_eq!(report.findings.len(), 2, "{report}");
 }
 
+/// Regel 2: Ein abgelehntes Portal zählt für die übrigen Regeln nicht. Eine
+/// Treppe im selben Stockwerk ist kein zweiter Wohnungszugang (Regel 3), und
+/// ein ungültiges Ladenportal ist kein Straßenzugang (Regel 4).
+#[test]
+fn rule_2_rejected_portals_have_no_effect_on_other_rules() {
+    let mut def = fixture();
+    def.portals.push(PortalDef {
+        kind: PortalKind::Stairs,
+        ..portal("fx_flat_bath", "fx_street")
+    });
+    let report = report_for(def);
+    assert_only(&report, Rule::Portals, &["fx_flat_bath"]);
+    assert!(report.findings[0].message.contains("Stockwerk"), "{report}");
+
+    let mut def = fixture();
+    for p in &mut def.portals {
+        if p.a == "fx_bakery_shop" && p.b == "fx_street" {
+            p.kind = PortalKind::Stairs;
+        }
+    }
+    let report = report_for(def);
+    assert_eq!(
+        report.rules(),
+        BTreeSet::from([Rule::Reachability, Rule::Portals, Rule::RequiredObjects]),
+        "{report}"
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.rule == Rule::RequiredObjects && f.id == "fx_bakery"),
+        "{report}"
+    );
+}
+
 /// Regel 3: zweiter Zugang direkt von der Straße.
 #[test]
 fn rule_3_apartment_with_two_accesses() {
@@ -250,6 +285,34 @@ fn rule_3_detached_rooms_and_access_through_shop() {
     let report = report_for(def);
     assert_only(&report, Rule::Units, &["fx_flat"]);
     assert!(report.findings[0].message.contains("weder ins Treppenhaus"));
+}
+
+/// Regel 3 nach einer doppelten Raum-ID: Der Ort gehört der ersten Wohnung,
+/// die zweite wird nur mit ihren eigenen Räumen geprüft. Es bleibt beim
+/// Schema-Befund, ohne Folgebefunde aus den Portalen der ersten Wohnung.
+#[test]
+fn rule_3_duplicate_room_id_has_no_follow_ups() {
+    let mut def = fixture();
+    let mut flat = def.buildings[0].units[1].clone();
+    flat.id = "fx_flat_2".into();
+    flat.occupancy = None;
+    flat.rooms[0].id = "fx_flat_2_living".into();
+    flat.rooms[0].rect = city_content::GridRect::new(48, 0, 8, 8);
+    for (i, obj) in flat
+        .rooms
+        .iter_mut()
+        .flat_map(|r| &mut r.objects)
+        .enumerate()
+    {
+        obj.id = format!("fx_flat_2_obj_{i}");
+    }
+    // `fx_flat_bath` bleibt: doppelte ID.
+    def.buildings[0].units.push(flat);
+    def.outdoor[0].rect.w = 64;
+    def.portals.push(portal("fx_flat_2_living", "fx_street"));
+    let report = report_for(def);
+    assert_only(&report, Rule::Schema, &["fx_flat_bath"]);
+    assert_eq!(report.findings.len(), 1, "{report}");
 }
 
 /// Festlegung 22: Treppenhäuser (Gemeinschaftseinheiten) dürfen mehrere
@@ -417,6 +480,31 @@ fn rule_7_unknown_references() {
     }
 }
 
+/// Regel 7, `workplace_kind`: Jede Art eines Orts im Layout ist erlaubt, auch
+/// die einer Außenzone (so wählt die Simulation den Arbeitsort); eine
+/// unbekannte Art ist ein Befund.
+#[test]
+fn rule_7_workplace_kind() {
+    let mut v = validator();
+    v.add_district(fixture());
+    v.registry_mut()
+        .roles
+        .get_mut("retiree")
+        .unwrap()
+        .workplace_kind = Some("street".into());
+    let report = v.report();
+    assert!(report.findings.is_empty(), "{report}");
+
+    v.registry_mut()
+        .roles
+        .get_mut("retiree")
+        .unwrap()
+        .workplace_kind = Some("moon_base".into());
+    let report = v.report();
+    assert_only(&report, Rule::References, &["retiree"]);
+    assert!(report.findings[0].message.contains("moon_base"), "{report}");
+}
+
 /// Regel 8: Personalraum der Bäckerei mit Tür ins fremde Treppenhaus.
 #[test]
 fn rule_8_staff_room_reachable_through_other_unit() {
@@ -452,6 +540,23 @@ fn rule_12_capacity_exceeds_area() {
     let report = report_for(def);
     assert_only(&report, Rule::Capacity, &["fx_flat_bath"]);
     assert!(report.findings[0].message.contains("8.0 m²"), "{report}");
+}
+
+/// Schema der neuen Listen: Objekt-Tags und Sonderschlüssel ohne leere oder
+/// doppelte Einträge.
+#[test]
+fn empty_and_duplicate_tags_and_advertise_keys() {
+    let mut v = validator();
+    let reg = v.registry_mut();
+    let tags = &mut reg.objects.get_mut("toilet").unwrap().tags;
+    tags.push(String::new());
+    tags.push("toilet".into());
+    let keys = &mut reg.validation.as_mut().unwrap().advertise_keys;
+    keys.push(String::new());
+    keys.push("duty".into());
+    let report = v.report();
+    assert_only(&report, Rule::Schema, &["toilet", "advertise_keys", "duty"]);
+    assert_eq!(report.findings.len(), 4, "{report}");
 }
 
 /// Mehrere Verstöße in einer Datei werden alle gemeldet, auch solche, bei
