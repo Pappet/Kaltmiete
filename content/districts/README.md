@@ -50,7 +50,8 @@ Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
 - **Kiosk** (Mo–Sa 08:00–18:00) mit zwei Theken, eine für jeden der beiden
   Verkäufer, und `StaffOnly`-Lager.
 - **Gemeindezentrum:** Saal, Tafel (Di/Do/Sa 10:00–14:00), Notunterkunft mit
-  vier Betten und Bad.
+  vier Betten und Bad. Schlafsaal und Bad der Notunterkunft sind
+  `HomelessOnly`: nur für Wohnungslose und Personal (Notiz 0017).
 - **Außenwelt:** `outside_work` mit zwölf abstrakten Arbeitsplätzen für die
   elf Pendler und `wholesale` (Großhandel, ab M2). Beide sind nur per Tram von
   `tram_stop` aus erreichbar.

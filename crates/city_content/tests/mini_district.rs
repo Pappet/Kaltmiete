@@ -125,18 +125,31 @@ fn mini_district_has_houses_shops_and_thirty_residents() {
 /// Abnahme: Von jeder Wohnung (jedem ihrer Räume) sind Bäckerei, Kiosk,
 /// Gemeindezentrum und Tram erreichbar, hin und zurück, in unter 34 Minuten.
 /// Kein Weg führt durch einen Ort mit Öffnungszeiten (Notiz 0008).
+///
+/// Die Notunterkunft ist `HomelessOnly` (Notiz 0017): Bewohner mit Wohnung
+/// kommen nicht hinein, Personal (z. B. Sozialarbeit) schon. Ihre Lage prüft
+/// der Test deshalb mit Personalrechten.
 #[test]
 fn every_flat_reaches_the_amenities_within_34_minutes() {
     let reg = registry();
     let (def, layout) = mini(&reg);
+    let shelter = id(layout, "shelter_dorm");
     for (_, unit) in apartments(def) {
-        let ctx = household(&unit.id);
+        let resident = household(&unit.id);
+        assert!(
+            !layout.can_enter(shelter, &resident),
+            "Haushalt `{}` darf nicht in die Notunterkunft",
+            unit.id
+        );
+        let mut staff = resident.clone();
+        staff.staff_places.insert("shelter_dorm".into());
         for room in &unit.rooms {
             let home = id(layout, &room.id);
             for target in AMENITIES {
                 let to = id(layout, target);
+                let ctx = if to == shelter { &staff } else { &resident };
                 for (a, b) in [(home, to), (to, home)] {
-                    let route = layout.find_route(a, b, &ctx).unwrap_or_else(|| {
+                    let route = layout.find_route(a, b, ctx).unwrap_or_else(|| {
                         panic!("kein Weg {} ↔ {target}", room.id);
                     });
                     assert!(

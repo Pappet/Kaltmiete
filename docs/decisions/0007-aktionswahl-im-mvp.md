@@ -66,3 +66,5 @@ Aktionswahl vor der abstrakten Bewegung (#11) und vor den Reservierungen (#12).
   Schlafblock im Plan noch läuft.
 - Notiz 0016 ergänzt den Weckreiz (`wake_below`), erlaubt nachts und bei der
   Arbeit Toilette und Wasser und lässt Pflichten mit dem Arbeitsblock enden.
+- Notiz 0017 bietet nur Interaktionen mit Anlass an: Ein Hauptbedürfnis der
+  Interaktion muss spürbar sein (Dringlichkeit mindestens 0,1).

@@ -78,6 +78,11 @@ pub enum AccessRule {
     HouseholdOnly,
     /// Verschlossen; nur mit expliziter Freigabe (z. B. Schlüssel) betretbar.
     Locked,
+    /// Nur für Wohnungslose und Personal, z. B. die Notunterkunft
+    /// (Randfall-Regel 3, Notiz 0017). Wohnungslos ist, wer keinem Haushalt
+    /// angehört ([`AccessContext::is_homeless`]). Öffnungszeiten gelten wie
+    /// bei `Public`.
+    HomelessOnly,
 }
 
 /// Öffnungszeiten eines Orts in Spielminuten seit Mitternacht.
@@ -373,6 +378,14 @@ pub struct AccessContext {
     pub unlocked_places: BTreeSet<PlaceId>,
     /// Dynamisch abgeschlossene Orte (überschreiben regulären Zugang, sofern nicht entsperrt).
     pub locked_places: BTreeSet<PlaceId>,
+}
+
+impl AccessContext {
+    /// Ohne Haushalt gilt ein Agent als wohnungslos und darf in Orte mit
+    /// [`AccessRule::HomelessOnly`] (Notiz 0017).
+    pub fn is_homeless(&self) -> bool {
+        self.household_units.is_empty()
+    }
 }
 
 /// Kompilierter Zustand eines Viertels: deterministische `PlaceId`-Zuordnung,
@@ -895,11 +908,13 @@ impl DistrictLayout {
                 .as_ref()
                 .is_some_and(|b| ctx.staff_places.contains(b));
 
+        let open = || match (&meta.opening_hours, ctx.time) {
+            (Some(hours), Some(time)) => is_staff || hours.is_open(time),
+            _ => true,
+        };
         match meta.access {
-            AccessRule::Public => match (&meta.opening_hours, ctx.time) {
-                (Some(hours), Some(time)) => is_staff || hours.is_open(time),
-                _ => true,
-            },
+            AccessRule::Public => open(),
+            AccessRule::HomelessOnly => (is_staff || ctx.is_homeless()) && open(),
             AccessRule::StaffOnly => is_staff,
             AccessRule::HouseholdOnly => {
                 ctx.household_units.contains(&meta.key)
@@ -1383,6 +1398,46 @@ DistrictDef(
         allowed.household_units.insert("private_courtyard".into());
         assert!(layout.find_route(street, outside, &allowed).is_some());
         assert!(layout.find_route(street, courtyard, &allowed).is_some());
+    }
+
+    #[test]
+    fn homeless_only_admits_homeless_and_staff_but_not_households() {
+        let mut def = base_district();
+        def.outdoor.push(OutdoorZoneDef {
+            id: "shelter_yard".into(),
+            kind: OutdoorZoneKind::Courtyard,
+            rect: GridRect::new(16, 0, 8, 8),
+            access: AccessRule::HomelessOnly,
+            opening_hours: None,
+            capacity: 8,
+            objects: Vec::new(),
+        });
+        def.portals.push(PortalDef {
+            a: "street_main".into(),
+            b: "shelter_yard".into(),
+            kind: PortalKind::Passage,
+            position: Some((8.0, 4.0)),
+        });
+        let layout = DistrictLayout::compile(&def).unwrap();
+        let street = layout.place_id("street_main").unwrap();
+        let shelter = layout.place_id("shelter_yard").unwrap();
+
+        // Ohne Haushalt: wohnungslos, darf hinein.
+        let homeless = AccessContext::default();
+        assert!(homeless.is_homeless());
+        assert!(layout.find_route(street, shelter, &homeless).is_some());
+
+        // Mit eigener Wohnung nicht.
+        let mut housed = AccessContext::default();
+        housed.household_units.insert("flat_1".into());
+        assert!(!housed.is_homeless());
+        assert!(!layout.can_enter(shelter, &housed));
+        assert!(layout.find_route(street, shelter, &housed).is_none());
+
+        // Personal (z. B. Sozialarbeit) auch mit Wohnung.
+        let mut staff = housed.clone();
+        staff.staff_places.insert("shelter_yard".into());
+        assert!(layout.find_route(street, shelter, &staff).is_some());
     }
 
     fn base_district() -> DistrictDef {

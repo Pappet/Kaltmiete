@@ -10,7 +10,8 @@
 //!    die ganze Einheit). Unbekannte Läden werden nicht gefunden.
 //! 2. **Filtern**: Interaktionsvertrag (Modus, Slot-Bindung, freier Slot,
 //!    Objekt-Flags wie `broken`), Erreichbarkeit über den Ortsgraph, Zugang und
-//!    Öffnungszeiten **bei Ankunft**.
+//!    Öffnungszeiten **bei Ankunft**, Anlass (ein Hauptbedürfnis der
+//!    Interaktion muss spürbar sein, Notiz 0017).
 //! 3. **Bewerten**: `Σ w_b · s_b · u_b(Wert_b) · Δ_b − Wegkosten − Planabweichung
 //!    + Vorlieben`. `w` kommt aus der Persönlichkeit, `s` (Status-Effekte) ist in
 //!    M1 immer 1, `u` ist die Dringlichkeitskurve, `Δ` der beworbene Gewinn
@@ -81,6 +82,16 @@ pub const TOP_CANDIDATES: usize = 3;
 pub const MIN_SHARE_OF_BEST: f32 = 0.5;
 /// Vorlieben-Zuschlag bei voller Ausprägung einer Persönlichkeitsachse.
 pub const PREFERENCE_POINTS: f32 = 5.0;
+/// Hauptbedürfnisse einer Interaktion (Notiz 0017): beworbener Gewinn
+/// mindestens dieser Anteil des größten beworbenen Gewinns. Kleinere
+/// Nebengewinne (z. B. `social` und `thirst` beim Frühstück) ordnen Kandidaten
+/// nur, sie geben keinen Anlass.
+pub const PRIMARY_NEED_SHARE: f32 = 0.5;
+/// Anlass (Notiz 0017): Ein Kandidat wird nur angeboten, wenn mindestens ein
+/// Hauptbedürfnis diese Dringlichkeit erreicht. Sonst würden ein Rest
+/// (z. B. `social` beim Frühstück) oder eine Vorliebe allein dieselbe Mahlzeit
+/// immer wieder wählen lassen.
+pub const MIN_OCCASION_URGENCY: f32 = 0.1;
 /// Kandidaten pro Eintrag im [`DecisionLog`].
 pub const LOG_TOP: usize = 5;
 /// Einträge im Ringpuffer des [`DecisionLog`].
@@ -860,7 +871,7 @@ fn score_agent(
                     },
                 );
                 // Nicht endliche Scores würden `total_cmp` nach vorn sortieren.
-                if scored.total.is_finite() {
+                if scored.total.is_finite() && has_occasion(&scored, interaction) {
                     out.push(scored);
                 }
             }
@@ -973,6 +984,25 @@ fn score_interaction(
             + c.plan_bonus
             + c.preference;
     c
+}
+
+/// Anlass (Notiz 0017): Angeboten wird nur, was ein spürbares Hauptbedürfnis
+/// bedient (Dringlichkeit mindestens [`MIN_OCCASION_URGENCY`], Hauptbedürfnis
+/// nach [`PRIMARY_NEED_SHARE`]). Ausgenommen sind Pflichten, Interaktionen ohne
+/// bewertetes Bedürfnis (z. B. Reisen) und Schlaf in der Schlafenszeit
+/// (Planbonus, Notiz 0014).
+fn has_occasion(c: &CandidateScore, interaction: &city_content::Interaction) -> bool {
+    if c.duty > 0.0 || c.plan_bonus > 0.0 {
+        return true;
+    }
+    let advertised = |t: &NeedTerm| interaction.advertises.get(&t.need).map_or(0, |&a| a);
+    let Some(largest) = c.need_terms.iter().map(advertised).max().filter(|&a| a > 0) else {
+        return true;
+    };
+    c.need_terms.iter().any(|t| {
+        advertised(t) as f32 >= PRIMARY_NEED_SHARE * largest as f32
+            && t.urgency >= MIN_OCCASION_URGENCY
+    })
 }
 
 /// Objekte nach Ort, je Ort aufsteigend nach `ObjectId` (gepflegter Index,
