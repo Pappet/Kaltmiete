@@ -13,6 +13,16 @@ city_content.workspace = true
 city_sim.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tracing = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+tracing-tracy = { workspace = true, optional = true }
+
+[features]
+# Profil ohne Tracy-GUI: misst Summe, Anzahl und Maximum je Span und gibt am
+# Ende eine Tabelle auf stderr aus (docs/perf/m1.md, „Profil“).
+profile = ["city_sim/trace", "dep:tracing", "dep:tracing-subscriber"]
+# Verbindet sich mit dem Tracy-Profiler (GUI vor dem Start öffnen).
+tracy = ["city_sim/trace", "dep:tracing", "dep:tracing-subscriber", "dep:tracing-tracy"]
 
 [lints]
 workspace = true

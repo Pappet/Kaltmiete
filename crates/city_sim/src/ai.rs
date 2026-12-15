@@ -1062,7 +1062,10 @@ fn evaluate(
         bedtime_end: plans.and_then(|p| p.bedtime_end(now)),
         access,
     };
-    eval.candidates = score_agent(&view, places, objects, world);
+    eval.candidates = {
+        crate::trace_span!("decide_score_candidates");
+        score_agent(&view, places, objects, world)
+    };
     eval.access = view.access;
     eval.departure = departure.filter(|&d| d > now);
     eval
@@ -1122,26 +1125,37 @@ pub fn decide_actions(world: &mut World) {
 
     // Phase 1: nur lesend; `due` ist bereits nach AgentId sortiert.
     let evaluations: Vec<Evaluation> = {
+        crate::trace_span!("decide_evaluate");
         let world_ref: &World = world;
-        let objects = objects_by_place(world_ref);
+        let objects = {
+            crate::trace_span!("decide_objects_by_place");
+            objects_by_place(world_ref)
+        };
         let index = &world_ref.resource::<AgentIndex>().0;
         due.iter()
             .filter_map(|id| index.get(id).map(|&e| (*id, e)))
             .filter(|&(_, e)| world_ref.get::<Agent>(e).is_some())
-            .map(|(id, e)| evaluate(world_ref, id, e, &objects))
+            .map(|(id, e)| {
+                crate::trace_span!("decide_evaluate_agent");
+                evaluate(world_ref, id, e, &objects)
+            })
             .collect()
     };
 
     // Phase 2: Auswahl sequentiell nach AgentId.
-    let picks: Vec<Pick> = evaluations
-        .into_iter()
-        .filter_map(|eval| pick_one(world, now, eval))
-        .collect();
+    let picks: Vec<Pick> = {
+        crate::trace_span!("decide_pick");
+        evaluations
+            .into_iter()
+            .filter_map(|eval| pick_one(world, now, eval))
+            .collect()
+    };
 
     // Phase 3: Auflösung der Konflikte um denselben Slot.
     let winners = resolve_claims(now, &picks);
 
     // Phase 4: Anwenden sequentiell nach AgentId.
+    crate::trace_span!("decide_apply");
     for pick in picks {
         let won = winners.contains(&pick.id);
         apply_pick(world, now, pick, won, logging);

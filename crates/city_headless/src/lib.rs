@@ -18,6 +18,8 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod perf;
+#[cfg(feature = "profile")]
+pub mod profile;
 
 /// Messraster für Bedürfnisse und steckende Agenten.
 pub const SAMPLE_MINUTES: u64 = 10;

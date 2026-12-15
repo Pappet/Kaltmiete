@@ -11,6 +11,8 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 - Abhängigkeitsregel: `./scripts/check-sim-deps.sh`
 - Determinismus: `cargo run -p city_headless -- --check-determinism --days 3`
 - Szenario mit Kennzahlen: `cargo run -p city_headless -- --scenario scenarios/mini_7_tage.ron --report json`
+- Profil (Tabelle der Spans auf stderr; `--features tracy` für den Tracy-Profiler):
+  `cargo run --release -p city_headless --features profile -- --scenario scenarios/last_300.ron --days 2 --perf days`
 
 ## Harte Regeln
 

@@ -330,6 +330,7 @@ pub fn advance_interactions(world: &mut World) {
     let now = world.resource::<Clock>().now;
 
     let mut finished_rows: Vec<(AgentId, Entity, ActiveInteraction)> = {
+        crate::trace_span!("interactions_scan");
         let mut q = world.query::<(Entity, &Agent, &ActiveInteraction)>();
         q.iter(world)
             .filter(|(_, _, act)| now >= act.ends_at)

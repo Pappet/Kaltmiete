@@ -526,6 +526,7 @@ impl SimWorld {
 
     /// Frühester Tick ab `now` (einschließlich), an dem etwas passiert.
     pub(crate) fn next_event_tick(&self, now: SimTime) -> SimTime {
+        crate::trace_span!("next_event_tick");
         let wake = self.world.resource::<WakeQueue>().next_wake();
         let expiry = self.world.resource::<Reservations>().next_expiry();
         let intent = self.world.resource::<IntentQueue>().next_tick();
@@ -587,6 +588,7 @@ impl SimWorld {
     /// Hash über den deterministischen Zustand, nach stabiler ID sortiert.
     /// Debug-Daten (`DecisionLog`, Monitor-Statistiken) gehen nicht ein.
     pub fn state_hash(&mut self) -> u64 {
+        crate::trace_span!("state_hash");
         let mut h = StateHasher::default();
         h.write_u64(self.now().ticks());
         h.write_u64(self.world.resource::<WorldSeed>().0);
