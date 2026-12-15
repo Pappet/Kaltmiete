@@ -40,3 +40,13 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 - Tools im SPECTRUM-Look über `city_tools_common`.
 - Git-Autor immer mit der GitHub-noreply-Adresse `23141484+Pappet@users.noreply.github.com`,
   nie mit einer privaten E-Mail-Adresse.
+
+## Snapshot-Tests
+
+- Tagesabläufe von Bäcker, Pendler und Rentner liegen als `insta`-Snapshots in
+  `crates/city_sim/tests/snapshots/` (Test `crates/city_sim/tests/tagesablauf.rs`).
+- Ändert sich Verhalten, schlägt der Test mit Diff fehl. Aktualisieren mit
+  `cargo insta review` (Werkzeug: `cargo install cargo-insta`) oder
+  `INSTA_UPDATE=always cargo test -p city_sim --test tagesablauf`.
+- Jede Snapshot-Änderung im Pull Request begründen: welches Verhalten sich warum
+  ändert. Unerklärte Diffs sind ein Fehler, kein neuer Sollzustand.
