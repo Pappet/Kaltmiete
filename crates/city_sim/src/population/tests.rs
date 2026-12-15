@@ -798,8 +798,8 @@ fn employees_reach_their_shift_and_still_sleep() {
             }
         }
         // „Nicht dauerhaft erschöpft“: an jedem Tag ist jeder Bewohner einmal
-        // ausgeschlafen. Bäcker fallen gegen Schichtende auf 0 (`oven.bake`),
-        // das prüft dieser Test bewusst nicht.
+        // ausgeschlafen. Erschöpfung während der Schicht prüft die Zusicherung
+        // oben für ausgeruht begonnene Schichten; der Rest gehört zu #36.
         for ((day, id), max) in &r.day_max_energy {
             assert!(
                 *max >= 60.0,
