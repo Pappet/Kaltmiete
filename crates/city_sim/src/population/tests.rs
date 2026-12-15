@@ -620,7 +620,13 @@ struct Shift {
     departure: Option<i64>,
     /// Ankunft an der ersten Pflicht-Interaktion des Tages.
     arrival: Option<i64>,
+    /// Längste Zeit am Stück in Minuten, in der die Energie während des
+    /// Arbeitsblocks unter [`EXHAUSTED`] lag (alle 10 Minuten gemessen).
+    exhausted_minutes: u64,
 }
+
+/// Energie, unter der ein Beschäftigter als erschöpft gilt (Issue #33).
+const EXHAUSTED: f32 = 10.0;
 
 fn routine(seed: u64, last_day: u64) -> Routine {
     use crate::day_plan::{BlockKind, RoleCatalog, generate_day_plan};
@@ -655,11 +661,16 @@ fn routine(seed: u64, last_day: u64) -> Routine {
     let mut day_max_energy: BTreeMap<(u64, AgentId), f32> = BTreeMap::new();
     let mut started: BTreeMap<AgentId, Vec<(SimTime, String)>> = BTreeMap::new();
     let mut short_sleeps = Vec::new();
+    let mut energy_samples: BTreeMap<AgentId, Vec<(SimTime, f32)>> = BTreeMap::new();
     let end = SimTime::at(last_day + 1, 0, 0);
     while sim.now() < end {
-        sim.run_until(sim.now() + 30 * SimTime::TICKS_PER_MINUTE, true);
+        sim.run_until(sim.now() + 10 * SimTime::TICKS_PER_MINUTE, true);
         for (id, e, _) in &agents {
             let energy = sim.needs_now(*e).unwrap().values["energy"];
+            energy_samples
+                .entry(*id)
+                .or_default()
+                .push((sim.now(), energy));
             let d = day_max_energy
                 .entry((SimTime(sim.now().ticks() - 1).day(), *id))
                 .or_insert(0.0);
@@ -706,6 +717,17 @@ fn routine(seed: u64, last_day: u64) -> Routine {
             {
                 running.insert((day, *id), i.clone());
             }
+            let end = SimTime::at(day, 0, 0).ticks()
+                + u64::from(work.end_minute) * SimTime::TICKS_PER_MINUTE;
+            let mut streak = 0;
+            let mut exhausted_minutes = 0;
+            for &(at, energy) in &energy_samples[id] {
+                if at.ticks() < start || at.ticks() >= end {
+                    continue;
+                }
+                streak = if energy < EXHAUSTED { streak + 10 } else { 0 };
+                exhausted_minutes = exhausted_minutes.max(streak);
+            }
             let rel = |t: Option<&SimTime>| t.map(|at| (at.ticks() as i64 - start as i64) / minute);
             shifts.push(Shift {
                 day,
@@ -713,6 +735,7 @@ fn routine(seed: u64, last_day: u64) -> Routine {
                 id: *id,
                 departure: rel(departures.get(&(day, *id))),
                 arrival: rel(arrivals.get(&(day, *id))),
+                exhausted_minutes,
             });
         }
     }
@@ -740,6 +763,7 @@ fn employees_reach_their_shift_and_still_sleep() {
             id,
             departure,
             arrival,
+            ..
         } in &r.shifts
         {
             let running = r.running.get(&(*day, *id)).map_or("-", String::as_str);
@@ -852,4 +876,61 @@ fn sleep_before_a_shift_ends_at_the_alarm() {
         )
         .unwrap();
     assert_eq!(ends_at, now + long, "ohne Schicht kein Wecker");
+}
+
+#[test]
+fn probe_exhausted() {
+    for seed in [1, 2, 3] {
+        let r = routine(seed, 8);
+        for s in &r.shifts {
+            println!("EXH s{seed} d{} {} {} {} {:?}", s.day, s.role, s.id, s.exhausted_minutes, s.arrival);
+        }
+    }
+}
+
+#[test]
+fn probe_trace33() {
+    for (seed, raw, from, to) in [
+        (1u64, 2262010141u32, SimTime::at(4, 14, 0), SimTime::at(5, 18, 0)),
+    ] {
+        let (_, mut sim) = populated(seed);
+        let id = AgentId(raw);
+        let e = entity(&sim, id);
+        println!("TRACE s{seed} {id}");
+        while sim.now() < to {
+            sim.run_until(sim.now() + 5 * SimTime::TICKS_PER_MINUTE, true);
+            for ev in sim.drain_task_events() {
+                if ev.agent == id && ev.at >= from && !matches!(ev.kind, TaskEventKind::Started { .. }) {
+                    let en = sim.needs_now(e).unwrap().values["energy"];
+                    println!("  {} {} {:?} energy~{en:.0}", ev.at, ev.interaction_id, ev.kind);
+                }
+            }
+        }
+        for p in [&sim.world().get::<crate::day_plan::DayPlans>(e).unwrap().current] {
+            for b in &p.blocks { println!("  plan {:?} {:?} {:?} {}-{}", p.day, b.kind, b.hardness, b.start_minute, b.end_minute); }
+        }
+    }
+}
+
+#[test]
+fn probe_night33() {
+    let (_, mut sim) = populated(1);
+    sim.set_decision_logging(true);
+    let id = AgentId(2262010141);
+    let e = entity(&sim, id);
+    let mut last = SimTime(0);
+    while sim.now() < SimTime::at(5, 4, 0) {
+        sim.run_until(sim.now() + SimTime::TICKS_PER_MINUTE, true);
+        if sim.now() < SimTime::at(5, 2, 20) { continue; }
+        let log = sim.world().get::<crate::ai::DecisionLog>(e).unwrap();
+        for d in &log.entries {
+            if d.at <= last || d.at < SimTime::at(5, 2, 20) { continue; }
+            last = d.at;
+            let en = sim.needs_now(e).unwrap().values["energy"];
+            println!("{} {:?} {:?} {:?} next={} energy~{en:.0} considered={}", d.at, d.block, d.trigger, d.outcome, d.next_wake, d.considered);
+            for c in d.candidates.iter().take(5) {
+                println!("    {} {:.2} pen={:.0} route={} terms={:?}", c.interaction_id, c.total, c.plan_penalty, c.route_ticks, c.need_terms.iter().map(|t| (t.need.as_str(), (t.score * 100.0).round() / 100.0)).collect::<Vec<_>>());
+            }
+        }
+    }
 }

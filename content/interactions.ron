@@ -135,7 +135,7 @@ InteractionsFile(
             modes: [Npc, PlayerActive, PlayerAuto],
             interruptible: Priority(50),
             effects: [
-                ChangeNeed("energy", -4),
+                ChangeNeed("energy", -1),
                 ChangeNeed("social", 5),
             ],
             advertises: { "duty": 40 },
@@ -166,7 +166,7 @@ InteractionsFile(
             modes: [Npc, PlayerAuto],
             interruptible: Priority(60),
             effects: [
-                ChangeNeed("energy", -6),
+                ChangeNeed("energy", -3),
             ],
             advertises: { "duty": 45 },
         ),
