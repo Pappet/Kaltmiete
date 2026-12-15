@@ -523,11 +523,16 @@ fn handle_event(
     }
 }
 
+/// Tags einer Interaktion oder, für einen zusammengesetzten Task ohne
+/// bekannte Interaktion, seine Planblock-Tags (`allowed_in`).
 fn tags_of<'a>(registry: &'a Registry, interaction: &str) -> &'a [String] {
-    registry
-        .interactions
-        .get(interaction)
-        .map_or(&[], |i| i.tags.as_slice())
+    match registry.interactions.get(interaction) {
+        Some(i) => i.tags.as_slice(),
+        None => registry
+            .tasks
+            .get(interaction)
+            .map_or(&[], |t| t.allowed_in.as_slice()),
+    }
 }
 
 /// Überlappung zweier halboffener Zeitintervalle in Ticks.

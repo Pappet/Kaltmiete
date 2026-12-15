@@ -104,6 +104,10 @@ Randbedingungen:
     `(min + max) / 2`, bei `Wait` 0, wenn die Bedingung schon gilt, sonst das
     Zeitlimit. Die Wartezeit ist 0 bis 2.2.
   - **Geldkosten:** 0 bis 2.4.
+  - Die Dauer ist **kein Score-Term**. Auch der Projektplan („Kosten- und
+    Dauerschätzung“) nennt nur Wegkosten und Geld als Malus. Die Dauer
+    begrenzt, was angeboten wird (Höchstdauer, Aufbruch zur Schicht), und
+    steht im `DecisionLog` (`CandidateScore::duration_ticks`).
 - Ein zusammengesetzter Task ist nur dann Kandidat, wenn
   - alle Ziele erreichbar und bei der geschätzten Ankunft zugänglich sind,
   - die Verträge gelten,
@@ -187,6 +191,18 @@ Die Ereignisse sind Debug-Daten und gehen nicht in den Hash.
   statt fester Dauern.
 - Der Report zählt einen mehrschrittigen Task als eine Zeile von Beginn bis
   Ende, mit Objekt und Ankunft des ersten `Interact`-Schritts.
+- Auch Ein-Schritt-Tasks ändern sich auf Abbruchpfaden. `mini_7_tage` hat
+  keine Abbrüche, deshalb bleibt dort alles gleich.
+  - Der Malus hängt an der Task-ID, bei Ein-Schritt-Tasks also an der
+    Interaktions-ID. Ein abgebrochenes `bed.sleep` oder eine abgebrochene
+    Pflicht sperrt diese Interaktion zwei Stunden lang an allen Objekten.
+    Für Pflichten kann das zu hart sein; das prüfen 2.6 und 2.13 mit echten
+    Abbrüchen.
+  - Ein bei Ankunft defektes Objekt meldet jetzt „Objekt defekt geworden“
+    statt „Bedingung nicht erfüllt“.
+- Ein Task, dessen letzter Schritt genau zur Höchstdauer endet, ist fertig
+  und nicht abgebrochen. Die Höchstdauer bricht nur ab, wenn noch ein Schritt
+  offen ist.
 - Offene Punkte für später:
   - Interrupts durch äußere Ereignisse (F25) kommen mit den Systemen, die sie
     auslösen.

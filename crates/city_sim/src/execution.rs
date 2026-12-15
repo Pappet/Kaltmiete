@@ -44,8 +44,7 @@ use crate::ai::{
 };
 use crate::determinism::StateHasher;
 use crate::objects::{
-    InteractionContext, InteractionError, ObjectState, cancel_interaction,
-    start_interaction_in_world,
+    InteractionContext, InteractionError, cancel_interaction, start_interaction_in_world,
 };
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{AgentIndex, DueAgents, SimLod, WakeQueue};
@@ -57,8 +56,12 @@ use crate::tasks::{
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, StepDef};
+use city_core::rules::Condition;
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// Objekt-Flag „defekt“ (Abbruchgrund [`AbortReason::ObjectBroken`]).
+const BROKEN_FLAG: &str = "broken";
 
 /// Höchstzahl gepufferter [`TaskEvent`]s; ältere fallen heraus.
 pub const TASK_EVENT_CAPACITY: usize = 4096;
@@ -616,14 +619,13 @@ fn resolve_target(
 }
 
 /// Grund, wenn der Start einer Interaktion am Ziel scheitert.
-fn start_failure(world: &World, target: &StepTarget, err: &InteractionError) -> AbortReason {
+fn start_failure(err: &InteractionError) -> AbortReason {
     match err {
         InteractionError::SlotOccupied { .. } | InteractionError::SlotReserved { .. } => {
             AbortReason::SlotTaken
         }
-        _ if world
-            .get::<ObjectState>(target.object_entity)
-            .is_some_and(|s| s.flag("broken")) =>
+        InteractionError::ConditionFailed(Condition::NotObjectFlag(flag))
+            if flag == BROKEN_FLAG =>
         {
             AbortReason::ObjectBroken
         }
@@ -645,18 +647,20 @@ fn run_steps(
 ) -> StepRun {
     let now = world.resource::<Clock>().now;
     loop {
-        if begun && task.deadline.is_some_and(|d| now >= d) {
-            abort_task(world, id, entity, &task, AbortReason::TimeLimit);
-            return StepRun::Aborted(AbortReason::TimeLimit);
-        }
         let step = match descend(world, entity, &mut task, access) {
             Ok(Some(step)) => step,
+            // Fertig, auch wenn der letzte Schritt genau zur Höchstdauer endet.
             Ok(None) => {
                 finish_task(world, id, entity, &task, now);
                 return StepRun::Finished;
             }
             Err(reason) => return fail(world, id, entity, &task, reason, begun),
         };
+        // Höchstdauer erreicht und noch ein Schritt offen.
+        if begun && task.deadline.is_some_and(|d| now >= d) {
+            abort_task(world, id, entity, &task, AbortReason::TimeLimit);
+            return StepRun::Aborted(AbortReason::TimeLimit);
+        }
         if begun {
             task.step += 1;
         }
@@ -712,7 +716,7 @@ fn run_steps(
                             return StepRun::Interacting { ends_at };
                         }
                         Err(err) => {
-                            let reason = start_failure(world, task.target.as_ref().unwrap(), &err);
+                            let reason = start_failure(&err);
                             // Beim ersten Schritt zählt jeder gescheiterte
                             // Start als „Slot belegt“ (wie vor Notiz 0021).
                             return fail(world, id, entity, &task, reason, begun);
@@ -1156,7 +1160,7 @@ fn arrive_at(
                     schedule_wake(world, id, entity, wake);
                 }
                 Err(err) => {
-                    let reason = start_failure(world, task.target.as_ref().unwrap(), &err);
+                    let reason = start_failure(&err);
                     abort_task(world, id, entity, &task, reason);
                 }
             }
@@ -1196,8 +1200,12 @@ fn reroute(
     });
     match route {
         Some(route) if route.places.len() > 1 => {
+            // Abfahrt dieses Schritts: Ankunft minus geplante Wegzeit (bleibt
+            // über Umwege gleich, bei Ein-Schritt-Tasks der Task-Beginn).
+            let departed =
+                SimTime::from_ticks(task.expected_end.ticks() - task.planned_route_ticks);
             task.expected_end = now + route.cost_ticks;
-            task.planned_route_ticks = (now - task.started_at) + route.cost_ticks;
+            task.planned_route_ticks = (now - departed) + route.cost_ticks;
             world
                 .resource_mut::<Reservations>()
                 .renew(id, task.expected_end);

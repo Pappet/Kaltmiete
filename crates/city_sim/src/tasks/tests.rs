@@ -256,6 +256,13 @@ fn three_step_task_runs_in_order_and_keeps_bound_targets() {
     assert_eq!(task.bindings().unwrap()["tap"], Binding::Object(TAP));
     assert_eq!(task.compensations.len(), 1);
     assert!(task.is_travelling());
+    // Vor dem Aufbruch reserviert: genau der Slot des nächsten Schritts.
+    let reservations = sim.world().resource::<Reservations>();
+    assert_eq!(
+        reservations.of(AGENT).map(|r| r.key.clone()),
+        Some(SlotKey::new(COUNTER, "customer"))
+    );
+    assert_eq!(reservations.iter().count(), 1);
 
     // Ein Wasserhahn direkt in der Bäckerei wäre für Schritt 3 näher.
     sim.spawn_object(ObjectId(3), "faucet", bakery).unwrap();
@@ -331,45 +338,68 @@ fn estimated_arrival_at_last_step_matches_real_arrival() {
     assert_eq!(candidate.route_ticks, there + back);
 }
 
+/// Führt `test.compensations` mit der Höchstdauer `max_ticks` aus. Liefert
+/// Beginn, Ereignisse und ob der Agent danach nichts mehr hält.
+fn run_compensation_task(
+    reg: &Registry,
+    seed: u64,
+    max_ticks: u64,
+) -> (SimTime, Vec<TaskEvent>, bool) {
+    let (mut sim, agent) = world(reg, seed);
+    {
+        let mut catalog = sim.world_mut().resource_mut::<TaskCatalog>();
+        let spec = catalog.tasks["test.compensations"].as_ref().clone();
+        catalog.tasks.insert(
+            spec.def.id.clone(),
+            Arc::new(TaskSpec {
+                max_ticks: Some(max_ticks),
+                ..spec
+            }),
+        );
+    }
+    let start = sim.now();
+    let choice = choice(&sim, "test.compensations");
+    let access = agent_access(sim.world(), agent);
+    begin_task(sim.world_mut(), AGENT, agent, choice, &access);
+    let events = run_task(&mut sim, agent, 4);
+    let clean = holds_nothing(&sim, agent);
+    (start, events, clean)
+}
+
+/// Offene Kompensationen nach den beendeten Schritten von
+/// `test.compensations`, in Reihenfolge der Registrierung.
+fn open_compensations(events: &[TaskEvent]) -> Vec<(Binding, u16)> {
+    let mut open = Vec::new();
+    for e in events
+        .iter()
+        .filter(|e| e.kind == TaskEventKind::StepFinished)
+    {
+        match e.step {
+            0 => open.push((Binding::Object(TAP), 0)),
+            1 => open.push((Binding::Object(COUNTER), 1)),
+            2 => open.retain(|&(b, _)| b != Binding::Object(TAP)),
+            _ => {}
+        }
+    }
+    open
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(ProptestConfig::with_cases(32))]
 
     /// Abnahme #47 „Kompensation genau einmal“: Bei einem Abbruch zu einem
     /// zufälligen Tick läuft jede offene Kompensation genau einmal, in
     /// umgekehrter Reihenfolge ihrer Registrierung; erledigte laufen nie; danach
-    /// hält der Agent keine Reservierung und keinen Slot.
+    /// hält der Agent keine Reservierung und keinen Slot. Der Bereich deckt die
+    /// Laufzeit des Tasks ab (etwa 14 bis 24 Minuten).
     #[test]
     fn compensation_runs_exactly_once(
         seed in 0u64..1000,
-        abort_after in 1u64..(45 * SimTime::TICKS_PER_MINUTE),
+        abort_after in 1u64..(25 * SimTime::TICKS_PER_MINUTE),
     ) {
         let reg = task_registry(false);
-        let (mut sim, agent) = world(&reg, seed);
-        // Die Höchstdauer setzt den Abbruchtick.
-        {
-            let mut catalog = sim.world_mut().resource_mut::<TaskCatalog>();
-            let spec = catalog.tasks["test.compensations"].as_ref().clone();
-            catalog.tasks.insert(
-                spec.def.id.clone(),
-                Arc::new(TaskSpec { max_ticks: Some(abort_after), ..spec }),
-            );
-        }
-        let start = sim.now();
-        let choice = choice(&sim, "test.compensations");
-        let access = agent_access(sim.world(), agent);
-        begin_task(sim.world_mut(), AGENT, agent, choice, &access);
-        let events = run_task(&mut sim, agent, 4);
-
-        // Erwartung aus den beendeten Schritten.
-        let mut open: Vec<(Binding, u16)> = Vec::new();
-        for e in events.iter().filter(|e| e.kind == TaskEventKind::StepFinished) {
-            match e.step {
-                0 => open.push((Binding::Object(TAP), 0)),
-                1 => open.push((Binding::Object(COUNTER), 1)),
-                2 => open.retain(|&(b, _)| b != Binding::Object(TAP)),
-                _ => {}
-            }
-        }
+        let (start, events, clean) = run_compensation_task(&reg, seed, abort_after);
+        let open = open_compensations(&events);
         let expected: Vec<_> = match aborted(&events) {
             Some((at, reason)) => {
                 prop_assert_eq!(reason, AbortReason::TimeLimit);
@@ -382,8 +412,64 @@ proptest! {
             }
         };
         prop_assert_eq!(compensations_ran(&events), expected);
-        prop_assert!(holds_nothing(&sim, agent));
+        prop_assert!(clean);
     }
+}
+
+/// Gegenstück zum Proptest mit festen Dauern: Abbruch in jedem Abschnitt des
+/// Tasks, und ein Task, der genau zur Höchstdauer fertig wird, ist fertig und
+/// nicht abgebrochen.
+#[test]
+fn compensations_at_fixed_abort_points() {
+    let reg = task_registry(true);
+    // Zeitplan ohne Abbruch.
+    let (start, events, _) = run_compensation_task(&reg, 31, 3 * SimTime::TICKS_PER_HOUR);
+    let finished = |step: u16| {
+        events
+            .iter()
+            .find(|e| e.step == step && e.kind == TaskEventKind::StepFinished)
+            .map(|e| e.at - start)
+            .unwrap()
+    };
+    let (drunk, breakfast, washed) = (finished(0), finished(1), finished(2));
+    let end = events.last().unwrap();
+    assert_eq!(end.kind, TaskEventKind::Finished);
+    let length = end.at - start;
+
+    let tap = (Binding::Object(TAP), 0);
+    let counter = (Binding::Object(COUNTER), 1);
+    for (abort_after, expected) in [
+        (drunk / 2, vec![]),
+        ((drunk + breakfast) / 2, vec![tap]),
+        ((breakfast + washed) / 2, vec![counter, tap]),
+        (washed + 10, vec![counter]),
+    ] {
+        let (start, events, clean) = run_compensation_task(&reg, 31, abort_after);
+        assert_eq!(
+            aborted(&events),
+            Some((start + abort_after, AbortReason::TimeLimit)),
+            "Abbruch nach {abort_after} Ticks"
+        );
+        assert_eq!(
+            compensations_ran(&events),
+            expected,
+            "Abbruch nach {abort_after} Ticks"
+        );
+        assert!(clean);
+    }
+
+    // Letzter Schritt endet genau zur Höchstdauer: fertig, keine Kompensation.
+    let (_, events, clean) = run_compensation_task(&reg, 31, length);
+    assert_eq!(aborted(&events), None, "{events:?}");
+    assert_eq!(events.last().unwrap().kind, TaskEventKind::Finished);
+    assert!(compensations_ran(&events).is_empty());
+    assert!(clean);
+    // Einen Tick kürzer: Abbruch mitten im letzten Schritt.
+    let (_, events, _) = run_compensation_task(&reg, 31, length - 1);
+    assert_eq!(
+        aborted(&events).map(|(_, r)| r),
+        Some(AbortReason::TimeLimit)
+    );
 }
 
 /// Abnahme #47: Nach einem Abbruch wird derselbe Task zwei Spielstunden lang

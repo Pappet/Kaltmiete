@@ -5,6 +5,10 @@
 //! Ein geweckter Agent (Auslöser: Start, Task beendet, Planblock wechselt,
 //! Leerlauf abgelaufen) wählt seinen nächsten Task:
 //!
+//! Kandidaten sind Tasks (Umsetzungsplan M2, Aufgabe 2.1, Notiz 0021): jede
+//! Interaktion als impliziter Ein-Schritt-Task und die zusammengesetzten Tasks
+//! aus `tasks.ron`. Für Ein-Schritt-Tasks gilt:
+//!
 //! 1. **Sammeln**, stufenweise: Smart Objects im aktuellen Raum → im Gebäude →
 //!    an bekannten Orten (Wohnung, Arbeitsplatz, zuletzt besuchte Orte; jeweils
 //!    die ganze Einheit). Unbekannte Läden werden nicht gefunden.
@@ -30,9 +34,16 @@
 //! Start folgt wieder nach `AgentId` (Phase 4); Verlierer wählen im Folgetick
 //! neu.
 //!
-//! Die gewählte Aufgabe führt `execution` aus: im aktuellen Raum sofort, sonst
+//! Zusammengesetzte Tasks werden über ihre Schritte geschätzt (Wegsumme über
+//! alle Schrittorte, erwartete Dauer, Zugang bei geschätzter Ankunft) und mit
+//! derselben Formel bewertet; Werbung und Tags kommen aus dem Task-Kopf.
+//! Die Dauer ist kein Score-Term: Sie begrenzt nur, was angeboten wird
+//! (Höchstdauer, Aufbruch zur Schicht). Ein abgebrochener Task trägt zwei
+//! Spielstunden lang den Malus [`ABORT_PENALTY`].
+//!
+//! Den gewählten Task führt `execution` aus: im aktuellen Raum sofort, sonst
 //! nach einer Reise über den Ortsgraph (`execution::CurrentTask`). Während der
-//! Reise und der Interaktion entscheidet der Agent nicht neu.
+//! Reise, des Wartens und der Interaktion entscheidet der Agent nicht neu.
 
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{
