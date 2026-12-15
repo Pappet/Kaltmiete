@@ -33,6 +33,9 @@ pub const DAY_PLAN_SPREAD_TICKS: u64 = 16;
 /// Tag der Schlaf-Interaktionen; in Schlaf- und Nachtblöcken ihre
 /// Hauptaufgabe (Notiz 0014).
 pub const SLEEP_TAG: &str = "sleep";
+/// Tag der Körperpflege am Morgen (z. B. Duschen); in der Morgenroutine ihre
+/// Hauptaufgabe (Notiz 0022).
+pub const MORNING_TAG: &str = "morning";
 
 /// Maximale zufällige Abweichung der Weckzeit an freien Tagen (±Minuten).
 pub const OFF_DAY_WAKE_JITTER_MINUTES: u16 = 15;
@@ -381,7 +384,7 @@ pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &Ro
     let weekday = Weekday::from_day_index(day);
     let mut rng = agent_rng(world_seed ^ splitmix64(day.wrapping_add(1)), agent_id);
 
-    let morning_tags = vec_strings(&["bladder", "hygiene", "eat", "drink", "morning"]);
+    let morning_tags = vec_strings(&["bladder", "hygiene", "eat", "drink", MORNING_TAG]);
     let leisure_tags = vec_strings(&["leisure", "fun", "rest", "social", "shop", "eat", "drink"]);
     let dinner_tags = vec_strings(&["eat", "cook", "dinner", "drink", "social"]);
     let evening_tags = vec_strings(&["leisure", "fun", "rest", "social", "hygiene"]);

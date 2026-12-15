@@ -1,0 +1,165 @@
+# 0022 – Körperpflege am Morgen
+
+- **Status:** vorgeschlagen
+- **Datum:** 2026-12-15
+- **Phase:** 1 (M1, Issue #64, Folge von #46)
+
+## Kontext
+
+Seit der Anlass-Regel (Notiz 0017) wird nur noch geduscht, wenn die Hygiene
+bei 60 oder darunter liegt. Seitdem fallen Beschäftigte nachts auf Hygiene 0.
+
+Gemessen über die Seeds 1–12, je sieben Tage, alle 5 Minuten: 155 Strähnen
+länger als zwei Stunden unter Hygiene 10, je Seed 2–7 Bewohner, die längste
+545 Minuten. Die Kandidatentabellen im `DecisionLog` zeigen drei Ursachen.
+
+1. **Eine Dusche reicht nicht über den Tag (111 von 155).**
+   - Der Bewohner duscht am Morgen, meist aus Hygiene 0 heraus. `shower.use`
+     bringt +75, also steht er danach bei 70–89.
+   - Ein Tag kostet 72 Punkte Abbau (3 je Stunde) und 5 je Toilettengang.
+     Nach etwa 20 Stunden, gegen 02:00–04:00, liegt er unter 10.
+   - Eine zweite Dusche am Abend gewinnt nicht:
+     - Im Arbeitsblock gilt die harte Planstrafe.
+     - Im Freizeitblock nach der Arbeit trägt `hygiene` keinen erlaubten Tag
+       (Planstrafe 5). Die Dusche liegt dort unter der Hälfte des Schlafs
+       (Beispiel Verkäufer, Seed 1, 18:31: `bed.sleep` 42,2, `shower.use` 19,7)
+       und fällt aus der Auswahl.
+     - Nach dem langen Schlaf ab 17:00–18:30 wacht er im Schlafblock auf.
+       Dort gilt wieder die harte Planstrafe.
+2. **Am ersten Morgen gibt es keinen Anlass (15).** Hygiene startet bei 80 und
+   liegt beim Aufwachen noch um 60. Die Dusche wird nicht angeboten, und in
+   der Nacht zum zweiten Tag fällt die Hygiene unter 10.
+3. **Dusche zur falschen Zeit oder belegt (29).**
+   - Wer abends oder nachts duscht, liegt am Morgen über 60. Er duscht dann erst
+     wieder, wenn der Anlass in einen passenden Block fällt.
+   - Ist die Dusche der Wohnung morgens belegt, wäscht er dreimal die Hände
+     (+15 je Mal) bis über 60. Danach wartet er ohne Anlass 10–60 Minuten,
+     meist bis zum Aufbruch. Beispiel Seed 12, Pendler, Tag 2: 06:21 belegt,
+     06:33 noch belegt, Leerlauf bis 07:22.
+
+Die Morgenroutine kannte bisher keinen Vorzug für die Dusche, obwohl
+`shower.use` den Tag `morning` trägt.
+
+## Entscheidung
+
+- **Duschen macht ganz sauber.** `shower.use` setzt die Hygiene um 100 statt
+  um 75 hinauf und wirbt mit 100.
+  - Eine Dusche am Morgen trägt dann über 24 Stunden: Am nächsten Morgen
+    liegt die Hygiene bei etwa 13–25.
+- **Planbonus der Morgenroutine.** In der Morgenroutine bekommt jede
+  Interaktion mit dem Tag `morning` (`MORNING_TAG`) den Bonus
+  `PLAN_BONUS_MORNING` = 20, wie Schlaf in der Schlafenszeit (Notiz 0014).
+  - Er steht als `plan_bonus` im Entscheidungsprotokoll und gibt einen Anlass
+    (Notiz 0017).
+  - Die Morgenroutine beginnt bei Beschäftigten mit dem Wecker (Notiz 0015).
+- **Nur einmal je Morgen.** Der Bonus gilt nur, solange ein Hauptbedürfnis
+  noch mindestens `MORNING_MIN_GAIN_SHARE` = 15 % seines beworbenen Gewinns
+  aufnehmen kann. Für die Dusche heißt das Hygiene bis 85.
+  - Nach der Dusche (100) bleibt die Hygiene im Rest der Morgenroutine über 85,
+    auch mit Toilettengang.
+  - Wer am Vorabend geduscht hat, liegt am Morgen bei höchstens 80 und
+    duscht wieder.
+  - Ohne Anlass und ohne Bonus gibt es keine Dusche. Das schließt Wiederholungen
+    wie beim Frühstück in #46 aus.
+- **Auf die belegte Dusche warten.** Ist eine Interaktion mit Morgenbonus
+  belegt, merkt sich die Bewertung, wann der andere Agent fertig ist. Bleibt der
+  Agent untätig, wacht er spätestens dann auf statt nach 10–60 Minuten.
+  - Das gilt nur für diesen Fall. Alle anderen Leerlaufzeiten bleiben
+    unverändert.
+  - Die Weckzeit ist das Ende der laufenden Interaktion, also vorab bekannt
+    und deterministisch. Das passt zu #61, Frage 25: Wecker und Weckreiz
+    bleiben vorab berechnet.
+- **Szenario-Erwartung.** `mini_7_tage.ron` prüft Hygiene jetzt mit unter
+  `CriticalNeeds`: nicht länger als 120 Minuten unter 10.
+
+Festlegungen aus #61, Abschnitt 3, die hier gelten:
+
+- **Frage 23:** Die neuen Konstanten (`PLAN_BONUS_MORNING`,
+  `MORNING_MIN_GAIN_SHARE`) und der Abbau aus `needs.ron` gehören mit dem
+  Balancing-Profil nach `balance.ron`. Diese Notiz legt die Datei nicht an.
+- **Frage 25:** Wie oben: Wecker und Weckreiz bleiben vorab berechnet.
+
+## Alternativen
+
+Gemessen über die Seeds 1–12, je sieben Tage. Strähnen meint Strähnen länger
+als zwei Stunden unter Hygiene 10.
+
+| Variante | Strähnen | Duschen in Seed 1 | Abstand zweier Duschen |
+| --- | --- | --- | --- |
+| vorher | 155 | 282 | – |
+| nur Dusche auf 100 | 43 | 273 | – |
+| nur Morgenbonus | 6 | 333 | – |
+| Morgenbonus und Warten, Dusche +75 | 0 | 337 | ab 8 Minuten |
+| Dusche auf 100 und Morgenbonus | 3 | 314 | – |
+| **Entscheidung (alle drei Teile)** | **0** | **315** | **ab 230 Minuten** |
+
+- **Nur Planbonus, Dusche bei +75:** Die Lücke schließt sich nur über eine
+  zweite Dusche direkt nach der ersten. Wer aus 0 duscht, steht danach bei 75
+  und bekommt den Bonus erneut. In jedem Seed duscht jemand zweimal im Abstand
+  von 8–11 Minuten, also dieselbe Wiederholung wie beim Frühstück in #46.
+  Mit einer höheren Schwelle für den Bonus bliebe der Fehlbetrag (+75 gegen
+  77–87 Verlust am Tag). Verworfen.
+- **Nur Dusche auf 100:** Bleiben 43 Strähnen: der erste Morgen ohne Anlass
+  und alle, die abends duschen und morgens deshalb nicht. Allein zu wenig.
+- **Hygiene-Kurve in `needs.ron` steiler:** Damit die Dusche abends gegen den
+  Schlaf in die Auswahl kommt, bräuchte Hygiene 30 eine Dringlichkeit um 0,6
+  statt 0,4, also ähnlich wie Hunger 30. Dann wäre die Abenddusche ein
+  Zufallswurf unter den besten drei. Der lange Schlaf nach der Arbeit und die
+  Planstrafen der Blöcke blieben. Verworfen.
+- **Abbau senken oder Toilette ohne Hygieneverlust:** Wirkt auf alle Bewohner
+  und Räume. Mit +75 reicht erst ein Abbau von etwa 2 je Stunde. Verworfen
+  zugunsten der Dusche selbst.
+- **`hygiene` im Freizeitblock nach der Arbeit erlauben:** Nimmt nur die
+  Planstrafe 5. Die Dusche bleibt unter der Hälfte des Schlafs. Wirkungslos.
+- **Weckreiz für Hygiene im Schlaf (`wake_below`):** Der Schläfer wacht nach
+  Mitternacht im Schlafblock auf. Dort ist die Dusche nicht erlaubt, und
+  Schlaf wird unter der Weckschwelle nicht angeboten. Er läge bis zum Morgen
+  wach. Verworfen.
+- **Kurze Leerlaufzeit in der Morgenroutine:** Würde alle Untätigen am Morgen
+  öfter wecken, nicht nur die, die auf das Bad warten. Das gezielte Warten
+  auf das Ende der belegten Dusche ist kleiner. Verworfen.
+
+## Folgen
+
+- Seeds 1–12, je sieben Tage: keine Strähne länger als zwei Stunden unter
+  Hygiene 10. Die längste Zeit unter 10 sind 35 Minuten, die niedrigste
+  Hygiene liegt bei 8,4.
+- Szenario „Mini-Viertel, 7 Tage“ mit Hygiene erfüllt für die Seeds 1–12.
+- Duschen je Seed in sieben Tagen: 277–288 → 306–324. Duschen in der
+  Morgenroutine: 139–157 → 204–212, bei 210 Bewohner-Morgen. Zwei Duschen
+  eines Bewohners liegen mindestens 230 Minuten auseinander.
+- Seed 1, Mittel über die Tage bzw. Minimum:
+
+  | Kennzahl | vorher | nachher |
+  | --- | --- | --- |
+  | Schlafstunden je Bewohner und Tag | 14,71 | 14,76 |
+  | Mahlzeiten je Bewohner und Tag | 2,07 | 2,03 |
+  | Wegminuten je Bewohner und Tag | 44,7 | 44,4 |
+  | niedrigste Hygiene | 0,0 | 11,7 |
+  | niedrigster Hunger | 12,4 | 9,8 |
+
+  Der Hunger fällt kurz unter 10, aber nicht länger als zwei Stunden. Die
+  Szenario-Erwartung bleibt grün.
+- Neue Tests:
+  - `everyone_showers_daily_but_not_twice_in_a_row` (Seeds 1–12, parallel):
+    Hygiene nie länger als zwei Stunden unter 10, und zwei Duschen eines
+    Bewohners mindestens zwei Stunden auseinander.
+    - Ohne diese Notiz fällt der Test an Hygiene.
+    - Mit Dusche +75 fällt er an Duschen im Abstand von 9–43 Minuten.
+  - `morning_routine_showers_once_without_occasion`: Bonus bei Hygiene 75,
+    keine Dusche bei 95 oder außerhalb der Morgenroutine.
+  - `occupied_morning_shower_is_awaited`: Der Agent wacht auf, sobald die
+    belegte Dusche frei ist, und duscht.
+- Die Tests aus #46 bleiben grün, ebenso Pünktlichkeit, Erschöpfung und
+  „Pendler bleiben satt“.
+- **Snapshots:** Bäcker, Pendler und Rentner duschen jetzt zu Beginn der
+  Morgenroutine, vor Frühstück und Toilette. Weil sie danach bei 100 stehen,
+  fallen manche Abendduschen weg oder verschieben sich. Die übrigen
+  Verschiebungen folgen aus dem geänderten Zufallsstrom.
+- Wohnungen mit mehreren Beschäftigten teilen sich morgens das Bad. Wer
+  wartet, wacht zum Ende der fremden Dusche auf. Läuft das in den Aufbruch,
+  bleibt die Dusche aus (Notiz 0013). Am nächsten Morgen duscht er wieder mit
+  Bonus.
+- Der lange Schlaf direkt nach der Arbeit bleibt (Notiz 0014). Er verdrängt
+  weiterhin die Abenddusche. Mit der vollen Morgendusche hängt die Hygiene
+  daran aber nicht mehr.

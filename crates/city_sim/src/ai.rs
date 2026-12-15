@@ -36,7 +36,7 @@
 
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{
-    BlockHardness, BlockKind, DayPlans, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
+    BlockHardness, BlockKind, DayPlans, MORNING_TAG, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
 };
 use crate::determinism::{StateHasher, agent_rng};
 use crate::execution::{
@@ -44,8 +44,8 @@ use crate::execution::{
 };
 use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, duty_urgency, needs_at};
 use crate::objects::{
-    ActiveInteraction, InteractionContext, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject,
-    WAKE_BUFFER_TICKS, check_interaction_conditions, need_wake_time,
+    ActiveInteraction, InteractionContext, InteractionError, ObjectCatalog, ObjectState,
+    ObjectsByPlace, SmartObject, WAKE_BUFFER_TICKS, check_interaction_conditions, need_wake_time,
 };
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{
@@ -69,6 +69,13 @@ pub const PLAN_PENALTY_OPEN: f32 = 5.0;
 /// Bonus für Schlaf in der Schlafenszeit (harter Schlaf- oder Nachtblock),
 /// auch bei voller Energie (Notiz 0014).
 pub const PLAN_BONUS_BEDTIME: f32 = 20.0;
+/// Bonus für Körperpflege (Tag `morning`) in der Morgenroutine, auch ohne
+/// spürbares Bedürfnis (Notiz 0022).
+pub const PLAN_BONUS_MORNING: f32 = 20.0;
+/// Der Morgenbonus gilt nur, solange ein Hauptbedürfnis noch mindestens
+/// diesen Anteil des beworbenen Gewinns aufnehmen kann. Wer an diesem Morgen
+/// schon geduscht hat, duscht nicht noch einmal (Notiz 0022).
+pub const MORNING_MIN_GAIN_SHARE: f32 = 0.15;
 /// Kürzeste sinnvolle Interaktion mit Wecker (Schlaf vor der Schicht, Notiz
 /// 0012); bleibt bis zum Wecken weniger, gilt sie als Verstoß gegen die Schicht.
 pub const MIN_ALARM_WINDOW_TICKS: u64 = 60 * SimTime::TICKS_PER_MINUTE;
@@ -558,6 +565,8 @@ struct Evaluation {
     block_end: Option<SimTime>,
     /// Kommender Aufbruch zur Schicht (nächster Auslöser „Aufbruch“).
     departure: Option<SimTime>,
+    /// Eine belegte Körperpflege der Morgenroutine wird frei (Notiz 0022).
+    slot_free_at: Option<SimTime>,
 }
 
 /// Was die Bewertung über den Agenten wissen muss.
@@ -722,20 +731,22 @@ fn candidate_places(places: &PlaceIndex, view: &AgentView) -> Vec<(PlaceId, Cand
 }
 
 /// Bewertet alle Kandidaten eines Agenten. Rein lesend und unabhängig von
-/// anderen Agenten.
+/// anderen Agenten. Liefert dazu, wann die früheste belegte Körperpflege der
+/// Morgenroutine frei wird, die sonst Kandidat wäre (Notiz 0022).
 fn score_agent(
     view: &AgentView,
     places: &PlaceIndex,
     objects_by_place: &BTreeMap<PlaceId, Vec<(ObjectId, Entity)>>,
     world: &World,
-) -> Vec<CandidateScore> {
+) -> (Vec<CandidateScore>, Option<SimTime>) {
     let catalog = world.resource::<ObjectCatalog>();
     let curves = world.resource::<NeedCurves>();
     let reservations = world.resource::<Reservations>();
     let rates = world.resource::<NeedRates>();
     let mut out = Vec::new();
+    let mut slot_free_at: Option<SimTime> = None;
     let Some(here) = view.location else {
-        return out;
+        return (out, slot_free_at);
     };
     for (place, tier) in candidate_places(places, view) {
         let Some(objects) = objects_by_place.get(&place) else {
@@ -819,8 +830,20 @@ fn score_agent(
                 else {
                     continue;
                 };
-                if check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx)
-                    .is_err()
+                let check =
+                    check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx);
+                // Belegt: Ende der laufenden Interaktion des anderen Agenten.
+                let occupied_until = match &check {
+                    Err(InteractionError::SlotOccupied { by, .. }) => world
+                        .resource::<AgentIndex>()
+                        .0
+                        .get(by)
+                        .and_then(|&e| world.get::<ActiveInteraction>(e))
+                        .map(|a| a.ends_at + 1)
+                        .filter(|&free| free > view.now),
+                    _ => None,
+                };
+                if (check.is_err() && occupied_until.is_none())
                     || reservations
                         .check(&SlotKey::new(object_id, slot.id.clone()), view.id)
                         .is_err()
@@ -850,6 +873,17 @@ fn score_agent(
                         total: 0.0,
                     },
                 );
+                if let Some(free) = occupied_until {
+                    // Morgenroutine (Notiz 0022): Ist die Dusche gerade belegt,
+                    // wartet der Agent höchstens, bis sie frei wird.
+                    if scored.plan_bonus > 0.0
+                        && scored.total > 0.0
+                        && interaction.tags.iter().any(|t| t == MORNING_TAG)
+                    {
+                        slot_free_at = Some(slot_free_at.map_or(free, |f| f.min(free)));
+                    }
+                    continue;
+                }
                 // Nicht endliche Scores würden `total_cmp` nach vorn sortieren.
                 if scored.total.is_finite() && has_occasion(&scored, interaction) {
                     out.push(scored);
@@ -864,7 +898,7 @@ fn score_agent(
             .then(a.object_id.cmp(&b.object_id))
             .then_with(|| a.interaction_id.cmp(&b.interaction_id))
     });
-    out
+    (out, slot_free_at)
 }
 
 /// Score-Formel aus dem Projektplan für einen Kandidaten.
@@ -956,6 +990,17 @@ fn score_interaction(
         {
             PLAN_BONUS_BEDTIME
         }
+        // Morgenroutine (Notiz 0022): Die tägliche Dusche gehört an den
+        // Morgen, auch wenn die Hygiene noch nicht spürbar fehlt.
+        Some((block, _))
+            if block.kind == BlockKind::MorningRoutine
+                && interaction.tags.iter().any(|t| t == MORNING_TAG)
+                && primary_terms(&c, interaction).any(|(t, advertised)| {
+                    t.gain >= MORNING_MIN_GAIN_SHARE * advertised as f32
+                }) =>
+        {
+            PLAN_BONUS_MORNING
+        }
         _ => 0.0,
     };
     c.preference = view.personality.preference(&interaction.tags);
@@ -969,8 +1014,9 @@ fn score_interaction(
 /// Anlass (Notiz 0017): Angeboten wird nur, was ein spürbares Hauptbedürfnis
 /// bedient (Dringlichkeit mindestens [`MIN_OCCASION_URGENCY`], Hauptbedürfnis
 /// nach [`PRIMARY_NEED_SHARE`]). Ausgenommen sind Pflichten, Interaktionen ohne
-/// bewertetes Bedürfnis (z. B. Reisen) und Schlaf in der Schlafenszeit
-/// (Planbonus, Notiz 0014).
+/// bewertetes Bedürfnis (z. B. Reisen) und Interaktionen mit Planbonus: Schlaf
+/// in der Schlafenszeit (Notiz 0014), Körperpflege in der Morgenroutine
+/// (Notiz 0022).
 fn has_occasion(c: &CandidateScore, interaction: &city_content::Interaction) -> bool {
     if c.duty > 0.0 || c.plan_bonus > 0.0 {
         return true;
@@ -983,6 +1029,21 @@ fn has_occasion(c: &CandidateScore, interaction: &city_content::Interaction) -> 
         advertised(t) as f32 >= PRIMARY_NEED_SHARE * largest as f32
             && t.urgency >= MIN_OCCASION_URGENCY
     })
+}
+
+/// Bewertete Hauptbedürfnisse eines Kandidaten mit ihrem beworbenen Gewinn:
+/// mindestens [`PRIMARY_NEED_SHARE`] des größten beworbenen Gewinns (Notiz
+/// 0017).
+fn primary_terms<'a>(
+    c: &'a CandidateScore,
+    interaction: &'a city_content::Interaction,
+) -> impl Iterator<Item = (&'a NeedTerm, i32)> + 'a {
+    let advertised = |t: &NeedTerm| interaction.advertises.get(&t.need).map_or(0, |&a| a);
+    let largest = c.need_terms.iter().map(advertised).max().unwrap_or(0);
+    c.need_terms
+        .iter()
+        .map(move |t| (t, advertised(t)))
+        .filter(move |&(_, a)| largest > 0 && a as f32 >= PRIMARY_NEED_SHARE * largest as f32)
 }
 
 /// Objekte nach Ort, je Ort aufsteigend nach `ObjectId` (gepflegter Index,
@@ -1023,6 +1084,7 @@ fn evaluate(
         block: block.map(|(b, ..)| (b.kind, b.hardness)),
         block_end: block.map(|(.., end)| end),
         departure: None,
+        slot_free_at: None,
     };
     if eval.busy_until.is_some() || eval.is_player || eval.travelling {
         return eval;
@@ -1087,7 +1149,7 @@ fn evaluate(
         bedtime_end: plans.and_then(|p| p.bedtime_end(now)),
         access,
     };
-    eval.candidates = {
+    (eval.candidates, eval.slot_free_at) = {
         crate::trace_span!("decide_score_candidates");
         score_agent(&view, places, objects, world)
     };
@@ -1199,6 +1261,7 @@ struct Pick {
     block: Option<(BlockKind, BlockHardness)>,
     block_end: Option<SimTime>,
     departure: Option<SimTime>,
+    slot_free_at: Option<SimTime>,
     chosen: Option<usize>,
     roll: Option<f64>,
 }
@@ -1223,6 +1286,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         block,
         block_end,
         departure,
+        slot_free_at,
     } = eval;
 
     {
@@ -1267,6 +1331,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         block,
         block_end,
         departure,
+        slot_free_at,
         chosen,
         roll,
     })
@@ -1297,6 +1362,7 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
         block,
         block_end,
         departure,
+        slot_free_at,
         chosen,
         roll,
     } = pick;
@@ -1328,7 +1394,9 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
                 .get_mut::<AgentRng>(entity)
                 .expect("Agent hat AgentRng");
             let wait = random_minutes(&mut rng.0, IDLE_MINUTES) * SimTime::TICKS_PER_MINUTE;
-            let next = until_block_end(now + wait);
+            // Wird die belegte Dusche der Morgenroutine früher frei, wacht der
+            // Agent dann auf (Notiz 0022).
+            let next = until_block_end(slot_free_at.map_or(now + wait, |f| f.min(now + wait)));
             (
                 DecisionOutcome::Idle,
                 next,
