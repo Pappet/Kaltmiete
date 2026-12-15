@@ -8,7 +8,7 @@ use crate::day_plan::{
     generate_day_plan, generate_day_plans_system, next_day_plan_window_tick,
 };
 use crate::determinism::{StateHasher, agent_rng};
-use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_travel};
+use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_tasks};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::needs::{NeedRates, needs_at};
 use crate::objects::{
@@ -26,6 +26,7 @@ use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, SimLod, WakeCounter, WakeQueue, WakeStats, hash_agent,
     initial_wake, next_periodic_tick, wake_agents,
 };
+use crate::tasks::{TaskCatalog, TaskPenalties};
 use bevy_ecs::prelude::*;
 use city_content::Registry;
 use city_core::{AgentId, Intent, ObjectId, PlaceId, SimTime};
@@ -83,6 +84,7 @@ impl SimWorld {
         world.insert_resource(RoleCatalog::from_registry(registry));
         world.insert_resource(DayPlanTracker::default());
         world.insert_resource(ObjectCatalog::from_registry(registry));
+        world.insert_resource(TaskCatalog::from_registry(registry));
         world.insert_resource(ObjectIndex::default());
         world.insert_resource(ObjectsByPlace::default());
         world.insert_resource(InteractionSchedule::default());
@@ -118,7 +120,7 @@ impl SimWorld {
         schedule.add_systems(decide_actions.in_set(SimSet::Decide));
         schedule.add_systems(
             (
-                advance_travel,
+                advance_tasks,
                 dispatch_player_interaction_intents,
                 advance_interactions,
             )
@@ -618,11 +620,27 @@ impl SimWorld {
                 Option<&KnownPlaces>,
                 Option<&CurrentTask>,
             ),
-            (Option<&Identity>, Option<&HouseholdMember>),
+            (
+                Option<&Identity>,
+                Option<&HouseholdMember>,
+                Option<&TaskPenalties>,
+            ),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
         rows.sort_by_key(|(a, ..)| a.id);
-        for (agent, needs, lod, rng, stats, role, plan, active, ai, (identity, member)) in rows {
+        for (
+            agent,
+            needs,
+            lod,
+            rng,
+            stats,
+            role,
+            plan,
+            active,
+            ai,
+            (identity, member, penalties),
+        ) in rows
+        {
             h.write_u64(u64::from(agent.id.raw()));
             for (id, value) in &needs.values {
                 h.write_str(id);
@@ -674,6 +692,14 @@ impl SimWorld {
                 Some(m) => {
                     h.write_u64(1);
                     h.write_u64(u64::from(m.0.raw()));
+                }
+                None => h.write_u64(0),
+            }
+            // Malus nach Abbrüchen (Notiz 0021).
+            match penalties {
+                Some(p) => {
+                    h.write_u64(1);
+                    p.hash_into(&mut h);
                 }
                 None => h.write_u64(0),
             }

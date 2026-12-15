@@ -1,40 +1,69 @@
 //! Abstrakte Ausführung, Ebene 3 des NPC-Modells in LOD 2 (Umsetzungsplan M1,
-//! Aufgabe 1.8; Projektplan „Ebene 3: Ausführung“, „Ebene A: Ortsgraph“).
+//! Aufgabe 1.8, und M2, Aufgabe 2.1; Projektplan „Ebene 3: Ausführung“,
+//! „Zusammengesetzte Aktionen (Tasks)“, „Ebene A: Ortsgraph“).
 //!
-//! Ein gewählter Task ([`CurrentTask`]) läuft in zwei Phasen:
+//! Ein gewählter Task ([`CurrentTask`]) wird Schritt für Schritt abgearbeitet
+//! (Notiz 0021). Ein-Schritt-Interaktionen sind Tasks mit einem Schritt und
+//! laufen über denselben Weg.
 //!
-//! 0. **Reservieren** des Slots vor dem Losgehen (`reservations`); bei Ankunft
-//!    geht die Reservierung in die Belegung über.
-//! 1. **Reisen** über den Ortsgraph, Kante für Kante. Jede Ankunft ist ein
-//!    Ereignis (`next_wake`); erst dann wechselt [`Location`]. Die Ankunftszeit
-//!    ist Abfahrt plus Summe der Kantenkosten, genau wie bei der Bewertung.
-//!    Zugang (inklusive Sperren und Öffnungszeiten) wird beim Betreten jedes
-//!    Orts zur Ankunftszeit geprüft. Ist der nächste Ort gesperrt, wird ab dem
-//!    aktuellen Ort neu geroutet; gibt es keinen Weg mehr, bricht der Task mit
-//!    „Ziel unerreichbar“ ab und der Agent wählt im Folgetick neu.
-//! 2. **Interagieren** am Ziel über den Interaktionsvertrag
-//!    (`objects::start_interaction_in_world`). Dauer aus dem `Range` des
-//!    Vertrags (Zufall über `AgentRng`), Effekte über die Zeit bzw. bei
-//!    Abschluss (`objects::advance_interactions`).
+//! - **`Interact`:** Ziel bestimmen (gebundenes Objekt oder Objektwahl am
+//!   gebundenen Ort), den Slot vor dem Losgehen reservieren, reisen, am Ziel
+//!   die Interaktion über den Vertrag starten
+//!   (`objects::start_interaction_in_world`). Die Reservierung geht dabei in
+//!   die Belegung über; die Invariante aus Notiz 0009 gilt je Schritt.
+//! - **`GoTo`:** zum gebundenen Ort reisen, ohne Reservierung.
+//! - **`Wait`:** die Bedingung an ausgerichteten Ticks prüfen
+//!   ([`WAIT_POLL_TICKS`]); nach dem Zeitlimit Abbruch.
+//! - **`FirstOf`** und **`SubTask`** werden beim Erreichen aufgelöst und sind
+//!   keine eigenen Schritte im Zähler `CurrentTask::step`.
 //!
-//! [`TaskEvents`] protokolliert Beginn, Abschluss und Abbruch für Monitor und
-//! Report; die Ereignisse gehen nicht in Hash und Speicherstand.
+//! **Reisen** laufen Kante für Kante über den Ortsgraph. Jede Ankunft ist ein
+//! Ereignis (`next_wake`); erst dann wechselt [`Location`]. Die Ankunftszeit
+//! ist Abfahrt plus Summe der Kantenkosten, genau wie bei der Bewertung.
+//! Zugang (inklusive Sperren und Öffnungszeiten) wird beim Betreten jedes
+//! Orts zur Ankunftszeit geprüft. Ist der nächste Ort gesperrt, wird ab dem
+//! aktuellen Ort neu geroutet; gibt es keinen Weg mehr, bricht der Task mit
+//! „Ziel unerreichbar“ ab und der Agent wählt im Folgetick neu.
+//!
+//! **Abschluss eines Schritts:** Bindings (`bind`) setzen, Kompensationen
+//! registrieren (`compensate`) oder erledigen (`discharges`), dann im selben
+//! Tick den nächsten Schritt beginnen. Nach dem letzten Schritt endet der Task.
+//!
+//! **Abbruch** ([`abort_task`]): Alle registrierten, nicht erledigten
+//! Kompensationen laufen genau einmal in umgekehrter Reihenfolge, die
+//! Reservierung wird immer freigegeben (`drop_task`), und der Task bekommt für
+//! zwei Spielstunden einen Malus ([`TaskPenalties`]).
+//!
+//! [`TaskEvents`] protokolliert Beginn, Schritte, Abschluss, Abbruch und
+//! Kompensationen für Monitor und Report; die Ereignisse gehen nicht in Hash
+//! und Speicherstand.
 
-use crate::ai::{DecisionLog, DecisionTrigger, KnownPlaces, Location, PlaceIndex};
+use crate::ai::{
+    DecisionLog, DecisionTrigger, KnownPlaces, Location, PlaceIndex, agent_access,
+    agent_is_staff_at, resolve_binding_source_in_world, task_conditions_hold_in_world,
+};
 use crate::determinism::StateHasher;
-use crate::objects::{InteractionContext, InteractionError, start_interaction_in_world};
+use crate::objects::{
+    InteractionContext, InteractionError, ObjectState, cancel_interaction,
+    start_interaction_in_world,
+};
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{AgentIndex, DueAgents, SimLod, WakeQueue};
+use crate::tasks::{
+    Binding, CompensationKind, InteractionMatch, RegisteredCompensation, StepTarget, TaskFrame,
+    TaskPenalties, WAIT_POLL_TICKS, binding_place, select_object, target_at_object,
+    target_startable, task_spec, wait_condition_holds,
+};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::AccessContext;
+use city_content::{AccessContext, StepDef};
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Höchstzahl gepufferter [`TaskEvent`]s; ältere fallen heraus.
 pub const TASK_EVENT_CAPACITY: usize = 4096;
 
-/// Phase des laufenden Tasks.
+/// Phase des laufenden Schritts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskPhase {
     /// Unterwegs: `next` wird bei `leg_arrival` erreicht, danach folgen die
@@ -46,31 +75,47 @@ pub enum TaskPhase {
     },
     /// Am Ziel; die Interaktion endet bei `ends_at`.
     Interacting { ends_at: SimTime },
+    /// `Wait`-Schritt: Die Bedingung wird im Takt [`WAIT_POLL_TICKS`] geprüft,
+    /// spätestens bei `until` bricht der Task ab.
+    Waiting { until: SimTime },
 }
 
-/// Gewählter Task eines Agenten. Gehört zum Zustand und geht in den Hash.
+/// Gewählter Task eines Agenten. Gehört zum Zustand und geht vollständig in
+/// den Hash (Schritt, Rahmen mit Bindings, Kompensationen, Höchstdauer).
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct CurrentTask {
-    pub object_id: ObjectId,
-    pub object_entity: Entity,
-    pub interaction_id: String,
-    /// Slot der Interaktion; während der Reise reserviert.
-    pub slot: String,
-    /// Ort des Objekts.
+    /// Task-ID; bei Ein-Schritt-Tasks die Interaktions-ID.
+    pub task_id: String,
+    /// Ziel des laufenden `Interact`-Schritts (bei `GoTo` und `Wait` keins).
+    pub target: Option<StepTarget>,
+    /// Ort, zu dem der laufende Schritt führt (bei `Interact` der Ort des
+    /// Objekts, bei `Wait` der aktuelle Ort).
     pub place: PlaceId,
-    /// Schritt innerhalb des Tasks (in M1 immer 0: Ein-Schritt-Interaktionen).
+    /// Laufender Schritt, gezählt ab 0 über alle ausgeführten Schritte des
+    /// Tasks (`Interact`, `GoTo`, `Wait`; auch in Untertasks).
     pub step: u16,
     pub phase: TaskPhase,
+    /// Beginn des Tasks.
     pub started_at: SimTime,
-    /// Erwartetes Ende: Ankunft während der Reise, danach Ende der Interaktion.
+    /// Erwartetes Ende des laufenden Schritts: Ankunft während der Reise,
+    /// danach Ende der Interaktion, beim Warten das Zeitlimit.
     pub expected_end: SimTime,
-    /// Reisezeit bei Abfahrt (für die Erwartung „Task nicht zu lang“).
+    /// Reisezeit des laufenden Schritts bei Abfahrt.
     pub planned_route_ticks: u64,
+    /// Personal am Ort des laufenden Schritts.
     pub is_staff: bool,
     /// Orte, die auf dieser Reise nicht betreten werden konnten. Sie bleiben
     /// für den Rest der Reise gemieden, damit Umwege nicht zwischen zwei
     /// geschlossenen Durchgangsorten hin und her pendeln.
     pub avoided: BTreeSet<PlaceId>,
+    /// Rahmen: der Task selbst und darüber laufende Untertasks; der letzte
+    /// ist der aktuelle.
+    pub frames: Vec<TaskFrame>,
+    /// Registrierte Kompensationen in Reihenfolge der Registrierung.
+    pub compensations: Vec<RegisteredCompensation>,
+    /// Ende der Höchstdauer (Abbruch „Zeitlimit überschritten“); `None` bei
+    /// Ein-Schritt-Tasks.
+    pub deadline: Option<SimTime>,
 }
 
 impl CurrentTask {
@@ -78,10 +123,42 @@ impl CurrentTask {
         matches!(self.phase, TaskPhase::Travelling { .. })
     }
 
+    /// Unterwegs oder beim Warten: Die Ausführung (`advance_tasks`) ist am
+    /// Zug, nicht die Aktionswahl.
+    pub fn awaits_execution(&self) -> bool {
+        !matches!(self.phase, TaskPhase::Interacting { .. })
+    }
+
+    pub fn object_id(&self) -> Option<ObjectId> {
+        self.target.as_ref().map(|t| t.object_id)
+    }
+
+    pub fn interaction_id(&self) -> Option<&str> {
+        self.target.as_ref().map(|t| t.interaction_id.as_str())
+    }
+
+    pub fn slot(&self) -> Option<&str> {
+        self.target.as_ref().map(|t| t.slot.as_str())
+    }
+
+    /// Bindings des aktuellen Rahmens.
+    pub fn bindings(&self) -> Option<&BTreeMap<String, Binding>> {
+        self.frames.last().map(|f| &f.bindings)
+    }
+
     pub fn hash_into(&self, h: &mut StateHasher) {
-        h.write_u64(u64::from(self.object_id.raw()));
-        h.write_str(&self.interaction_id);
-        h.write_str(&self.slot);
+        match &self.target {
+            Some(t) => {
+                h.write_u64(u64::from(t.object_id.raw()));
+                h.write_str(&t.interaction_id);
+                h.write_str(&t.slot);
+            }
+            None => {
+                h.write_u64(u64::MAX);
+                h.write_str("");
+                h.write_str("");
+            }
+        }
         h.write_u64(u64::from(self.place.raw()));
         h.write_u64(u64::from(self.step));
         match &self.phase {
@@ -102,6 +179,10 @@ impl CurrentTask {
                 h.write_u64(1);
                 h.write_u64(ends_at.ticks());
             }
+            TaskPhase::Waiting { until } => {
+                h.write_u64(2);
+                h.write_u64(until.ticks());
+            }
         }
         h.write_u64(self.started_at.ticks());
         h.write_u64(self.expected_end.ticks());
@@ -110,6 +191,23 @@ impl CurrentTask {
         h.write_u64(self.avoided.len() as u64);
         for p in &self.avoided {
             h.write_u64(u64::from(p.raw()));
+        }
+        // Task-Schicht (Notiz 0021).
+        h.write_str(&self.task_id);
+        h.write_u64(self.frames.len() as u64);
+        for frame in &self.frames {
+            frame.hash_into(h);
+        }
+        h.write_u64(self.compensations.len() as u64);
+        for c in &self.compensations {
+            c.hash_into(h);
+        }
+        match self.deadline {
+            Some(d) => {
+                h.write_u64(1);
+                h.write_u64(d.ticks());
+            }
+            None => h.write_u64(0),
         }
     }
 }
@@ -129,17 +227,22 @@ impl PlaceLocks {
     }
 }
 
-/// Grund eines Abbruchs.
+/// Grund eines Abbruchs. Varianten nur anhängen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AbortReason {
     /// Kein Weg mehr zum Ziel (z. B. Tür verschlossen, Laden geschlossen).
     Unreachable,
     /// Der Slot war bei Ankunft belegt.
     SlotTaken,
-    /// Der Interaktionsvertrag ist bei Ankunft nicht mehr erfüllt (z. B. `broken`).
+    /// Der Interaktionsvertrag ist bei Ankunft nicht mehr erfüllt, oder kein
+    /// Objekt bzw. keine Alternative passt.
     ContractFailed,
     /// Die Reservierung ist vor der Ankunft verfallen.
     ReservationExpired,
+    /// Höchstdauer des Tasks oder Zeitlimit eines `Wait`-Schritts erreicht.
+    TimeLimit,
+    /// Das Zielobjekt ist inzwischen defekt (`broken`).
+    ObjectBroken,
 }
 
 impl AbortReason {
@@ -149,6 +252,8 @@ impl AbortReason {
             AbortReason::SlotTaken => "Slot belegt",
             AbortReason::ContractFailed => "Bedingung nicht erfüllt",
             AbortReason::ReservationExpired => "Reservierung verfallen",
+            AbortReason::TimeLimit => "Zeitlimit überschritten",
+            AbortReason::ObjectBroken => "Objekt defekt geworden",
         }
     }
 }
@@ -156,17 +261,30 @@ impl AbortReason {
 /// Art eines [`TaskEvent`]s.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskEventKind {
-    /// Task gewählt und begonnen (Reise oder direkt Interaktion).
+    /// Task gewählt und begonnen (Weg des ersten Schritts).
     Started {
         route_ticks: u64,
     },
-    /// Ziel erreicht, Interaktion läuft bis `ends_at`.
+    /// Ziel eines `Interact`-Schritts erreicht, Interaktion läuft bis `ends_at`.
     Arrived {
         ends_at: SimTime,
     },
-    /// Interaktion abgeschlossen.
+    /// Task abgeschlossen (letzter Schritt beendet).
     Finished,
     Aborted(AbortReason),
+    /// Schritt `TaskEvent::step` begonnen (mit seinem Weg).
+    StepStarted {
+        route_ticks: u64,
+    },
+    /// Schritt `TaskEvent::step` beendet.
+    StepFinished,
+    /// Kompensation nach einem Abbruch ausgeführt.
+    CompensationRan {
+        kind: CompensationKind,
+        target: Binding,
+        /// Schritt, der sie registriert hat.
+        registered_at: u16,
+    },
 }
 
 /// Ereignis eines Tasks (Grundlage für Monitor und Report).
@@ -174,8 +292,13 @@ pub enum TaskEventKind {
 pub struct TaskEvent {
     pub at: SimTime,
     pub agent: AgentId,
-    pub object_id: ObjectId,
-    pub interaction_id: String,
+    /// Task-ID; bei Ein-Schritt-Tasks die Interaktions-ID.
+    pub task_id: String,
+    /// Schritt zum Zeitpunkt des Ereignisses.
+    pub step: u16,
+    /// Ziel des laufenden `Interact`-Schritts, sonst `None`.
+    pub object_id: Option<ObjectId>,
+    pub interaction_id: Option<String>,
     pub kind: TaskEventKind,
 }
 
@@ -208,8 +331,10 @@ fn emit(world: &mut World, agent: AgentId, task: &CurrentTask, kind: TaskEventKi
     world.resource_mut::<TaskEvents>().push(TaskEvent {
         at,
         agent,
-        object_id: task.object_id,
-        interaction_id: task.interaction_id.clone(),
+        task_id: task.task_id.clone(),
+        step: task.step,
+        object_id: task.object_id(),
+        interaction_id: task.interaction_id().map(str::to_owned),
         kind,
     });
 }
@@ -221,15 +346,34 @@ pub(crate) fn schedule_wake(world: &mut World, id: AgentId, entity: Entity, at: 
     world.resource_mut::<WakeQueue>().schedule(id, at);
 }
 
+/// Weckzeit während einer Interaktion: nach ihrem Ende, spätestens zur
+/// Höchstdauer des Tasks (Ein-Schritt-Tasks haben keine).
+pub(crate) fn interaction_wake(
+    task: Option<&CurrentTask>,
+    ends_at: SimTime,
+    now: SimTime,
+) -> SimTime {
+    let wake = (ends_at + 1).max(now + 1);
+    match task.and_then(|t| t.deadline).filter(|&d| d > now) {
+        Some(deadline) => wake.min(deadline),
+        None => wake,
+    }
+}
+
+/// `at`, aber nicht später als die Höchstdauer des Tasks.
+fn capped(task: &CurrentTask, at: SimTime) -> SimTime {
+    task.deadline.map_or(at, |d| at.min(d))
+}
+
 /// Was ein neuer Task braucht (aus dem gewählten Kandidaten).
 pub(crate) struct TaskChoice {
-    pub object_id: ObjectId,
-    pub object_entity: Entity,
-    pub interaction_id: String,
-    /// Slot der Interaktion (erster Akteur).
-    pub slot: String,
-    pub place: PlaceId,
-    pub is_staff: bool,
+    pub task_id: String,
+    /// Bindings zum Start (`bind_at_start`, bei Ein-Schritt-Tasks das Objekt).
+    pub bindings: BTreeMap<String, Binding>,
+    /// Ziel des ersten Schritts aus der Bewertung, wenn dieser ein `Interact`
+    /// an einem gebundenen Ort ist. Es ist der Slot, um den in der
+    /// Aktionswahl konkurriert wurde; die Ausführung sucht ihn nicht neu.
+    pub first_target: Option<StepTarget>,
 }
 
 /// Ergebnis von [`begin_task`].
@@ -241,15 +385,22 @@ pub(crate) enum BeginOutcome {
         leg_arrival: SimTime,
         arrival: SimTime,
     },
-    /// Slot belegt oder von einem anderen Agenten reserviert.
+    /// Wartet (`Wait`) höchstens bis `until`.
+    Waiting { until: SimTime },
+    /// Alle Schritte waren sofort erledigt.
+    Finished,
+    /// Nach sofort erledigten Schritten abgebrochen.
+    Aborted(AbortReason),
+    /// Slot belegt oder von einem anderen Agenten reserviert, oder der erste
+    /// Schritt passt nicht mehr.
     SlotTaken,
     /// Kein Weg zum Ziel (sollte die Bewertung bereits ausgeschlossen haben).
     Unreachable,
 }
 
-/// Beginnt einen gewählten Task: im aktuellen Raum sofort die Interaktion,
-/// sonst Reservierung des Slots und die erste Kante der Reise. Plant die
-/// nächste Weckung.
+/// Beginnt einen gewählten Task mit seinem ersten Schritt und plant die
+/// nächste Weckung. Scheitert schon der erste Schritt, gilt der Task als nicht
+/// begonnen: kein Ereignis, kein Malus.
 pub(crate) fn begin_task(
     world: &mut World,
     id: AgentId,
@@ -258,95 +409,526 @@ pub(crate) fn begin_task(
     access: &AccessContext,
 ) -> BeginOutcome {
     let now = world.resource::<Clock>().now;
+    let deadline = task_spec(world, &choice.task_id)
+        .and_then(|spec| spec.max_ticks)
+        .map(|max| now + max);
     let here = world.get::<Location>(entity).map(|l| l.place);
-    if here == Some(choice.place) {
-        return match start_at_target(world, entity, &choice) {
-            Ok(ends_at) => {
-                let task = CurrentTask {
-                    object_id: choice.object_id,
-                    object_entity: choice.object_entity,
-                    interaction_id: choice.interaction_id,
-                    slot: choice.slot,
-                    place: choice.place,
-                    step: 0,
-                    phase: TaskPhase::Interacting { ends_at },
-                    started_at: now,
-                    expected_end: ends_at,
-                    planned_route_ticks: 0,
-                    is_staff: choice.is_staff,
-                    avoided: BTreeSet::new(),
-                };
-                remember_place(world, entity, choice.place);
-                emit(world, id, &task, TaskEventKind::Started { route_ticks: 0 });
-                emit(world, id, &task, TaskEventKind::Arrived { ends_at });
-                world.entity_mut(entity).insert(task);
-                schedule_wake(world, id, entity, (ends_at + 1).max(now + 1));
-                BeginOutcome::Interacting { ends_at }
-            }
-            Err(_) => {
-                drop_task(world, id, entity);
-                schedule_wake(world, id, entity, now + 1);
-                BeginOutcome::SlotTaken
-            }
-        };
+    let task = CurrentTask {
+        task_id: choice.task_id.clone(),
+        target: None,
+        place: here.unwrap_or(PlaceId(u32::MAX)),
+        step: 0,
+        phase: TaskPhase::Interacting { ends_at: now },
+        started_at: now,
+        expected_end: now,
+        planned_route_ticks: 0,
+        is_staff: false,
+        avoided: BTreeSet::new(),
+        frames: vec![TaskFrame::new(choice.task_id, choice.bindings)],
+        compensations: Vec::new(),
+        deadline,
+    };
+    match run_steps(world, id, entity, task, choice.first_target, false, access) {
+        StepRun::Interacting { ends_at } => BeginOutcome::Interacting { ends_at },
+        StepRun::Travelling {
+            leg_arrival,
+            arrival,
+        } => BeginOutcome::Travelling {
+            leg_arrival,
+            arrival,
+        },
+        StepRun::Waiting { until } => BeginOutcome::Waiting { until },
+        StepRun::Finished => BeginOutcome::Finished,
+        StepRun::Aborted(reason) => BeginOutcome::Aborted(reason),
+        StepRun::NotBegun(AbortReason::Unreachable) => BeginOutcome::Unreachable,
+        StepRun::NotBegun(_) => BeginOutcome::SlotTaken,
     }
+}
 
+/// Ergebnis von [`run_steps`].
+enum StepRun {
+    Interacting {
+        ends_at: SimTime,
+    },
+    Travelling {
+        leg_arrival: SimTime,
+        arrival: SimTime,
+    },
+    Waiting {
+        until: SimTime,
+    },
+    Finished,
+    Aborted(AbortReason),
+    /// Der erste Schritt ist gescheitert, bevor der Task begonnen hat.
+    NotBegun(AbortReason),
+}
+
+/// Geht durch `FirstOf` und `SubTask` bis zum nächsten ausführbaren Schritt
+/// (`Interact`, `GoTo`, `Wait`). Beendete Rahmen werden entfernt; `Ok(None)`,
+/// wenn der Task fertig ist.
+fn descend(
+    world: &World,
+    entity: Entity,
+    task: &mut CurrentTask,
+    access: &AccessContext,
+) -> Result<Option<StepDef>, AbortReason> {
+    loop {
+        let Some(frame) = task.frames.last() else {
+            return Ok(None);
+        };
+        let spec = task_spec(world, &frame.task_id).ok_or(AbortReason::ContractFailed)?;
+        let Some(mut step) = spec.def.steps.get(usize::from(frame.index)) else {
+            task.frames.pop();
+            if let Some(parent) = task.frames.last_mut() {
+                parent.index += 1;
+                parent.alternatives.clear();
+            }
+            continue;
+        };
+        for &alt in &frame.alternatives {
+            step = match step {
+                StepDef::FirstOf(alternatives) => alternatives
+                    .get(usize::from(alt))
+                    .ok_or(AbortReason::ContractFailed)?,
+                _ => return Err(AbortReason::ContractFailed),
+            };
+        }
+        match step {
+            StepDef::FirstOf(alternatives) => {
+                let frame = task.frames.last().expect("Rahmen vorhanden");
+                let chosen = alternatives
+                    .iter()
+                    .position(|alt| applicable(world, entity, frame, alt, access))
+                    .ok_or(AbortReason::ContractFailed)?;
+                task.frames
+                    .last_mut()
+                    .expect("Rahmen vorhanden")
+                    .alternatives
+                    .push(chosen as u16);
+            }
+            StepDef::SubTask { task: sub, pass } => {
+                let frame = task.frames.last().expect("Rahmen vorhanden");
+                let bindings = subtask_bindings(world, entity, frame, sub, pass, access)
+                    .ok_or(AbortReason::ContractFailed)?;
+                task.frames.push(TaskFrame::new(sub.clone(), bindings));
+            }
+            leaf => return Ok(Some(leaf.clone())),
+        }
+    }
+}
+
+/// Bindings eines Untertasks: übergebene Werte plus seine eigenen
+/// `bind_at_start`, aufgelöst vom aktuellen Ort. `None`, wenn etwas fehlt oder
+/// seine Bedingungen nicht gelten.
+fn subtask_bindings(
+    world: &World,
+    entity: Entity,
+    frame: &TaskFrame,
+    sub: &str,
+    pass: &BTreeMap<String, String>,
+    access: &AccessContext,
+) -> Option<BTreeMap<String, Binding>> {
+    let spec = task_spec(world, sub)?;
+    if !task_conditions_hold_in_world(world, entity, &spec.def.conditions) {
+        return None;
+    }
+    let mut bindings = BTreeMap::new();
+    for (name, reference) in pass {
+        bindings.insert(name.clone(), frame.resolve(reference)?);
+    }
+    let here = world.get::<Location>(entity)?.place;
+    for (name, source) in &spec.def.bind_at_start {
+        let value = resolve_binding_source_in_world(world, entity, source, here, access)?;
+        bindings.insert(name.clone(), value);
+    }
+    Some(bindings)
+}
+
+/// Ist eine Alternative von `FirstOf` jetzt ausführbar? `Interact`: Ziel
+/// gefunden und erreichbar; `GoTo`: Ort erreichbar; `Wait`: immer;
+/// `SubTask`: Bindings und Bedingungen erfüllt.
+fn applicable(
+    world: &World,
+    entity: Entity,
+    frame: &TaskFrame,
+    step: &StepDef,
+    access: &AccessContext,
+) -> bool {
+    let Some(here) = world.get::<Location>(entity).map(|l| l.place) else {
+        return false;
+    };
     let places = world.resource::<PlaceIndex>();
-    let route = here.and_then(|h| places.route(h, choice.place, access));
-    let Some(route) = route else {
+    match step {
+        StepDef::Interact { id, tag, at, .. } => resolve_target(
+            world, entity, frame, id, tag, at, here, access,
+        )
+        .is_some_and(|(target, place)| {
+            places.route(here, place, access).is_some()
+                && world
+                    .get::<crate::components::Agent>(entity)
+                    .is_some_and(|a| {
+                        target_startable(
+                            world,
+                            a.id,
+                            &target,
+                            agent_is_staff_at(world, entity, place),
+                        )
+                    })
+        }),
+        StepDef::GoTo(target) => frame
+            .resolve(target)
+            .and_then(|b| binding_place(world, b))
+            .is_some_and(|p| places.route(here, p, access).is_some()),
+        StepDef::Wait { .. } => true,
+        StepDef::SubTask { task, pass } => {
+            subtask_bindings(world, entity, frame, task, pass, access).is_some()
+        }
+        StepDef::FirstOf(alternatives) => alternatives
+            .iter()
+            .any(|alt| applicable(world, entity, frame, alt, access)),
+    }
+}
+
+/// Ziel eines `Interact`-Schritts: am gebundenen Objekt (nie neu gesucht)
+/// oder per Objektwahl in der Einheit des gebundenen Orts.
+#[allow(clippy::too_many_arguments)]
+fn resolve_target(
+    world: &World,
+    entity: Entity,
+    frame: &TaskFrame,
+    id: &Option<String>,
+    tag: &Option<String>,
+    at: &str,
+    here: PlaceId,
+    access: &AccessContext,
+) -> Option<(StepTarget, PlaceId)> {
+    let matcher = InteractionMatch::of(id, tag)?;
+    match frame.resolve(at)? {
+        Binding::Object(object) => target_at_object(world, object, matcher),
+        Binding::Place(place) => {
+            let agent = world.get::<crate::components::Agent>(entity)?.id;
+            let now = world.resource::<Clock>().now;
+            let staff = |p: PlaceId| agent_is_staff_at(world, entity, p);
+            select_object(world, agent, here, now, place, matcher, access, &staff)
+                .map(|s| (s.target, s.place))
+        }
+    }
+}
+
+/// Grund, wenn der Start einer Interaktion am Ziel scheitert.
+fn start_failure(world: &World, target: &StepTarget, err: &InteractionError) -> AbortReason {
+    match err {
+        InteractionError::SlotOccupied { .. } | InteractionError::SlotReserved { .. } => {
+            AbortReason::SlotTaken
+        }
+        _ if world
+            .get::<ObjectState>(target.object_entity)
+            .is_some_and(|s| s.flag("broken")) =>
+        {
+            AbortReason::ObjectBroken
+        }
+        _ => AbortReason::ContractFailed,
+    }
+}
+
+/// Führt Schritte aus, bis einer Zeit braucht (Reise, Interaktion, Warten),
+/// der Task endet oder abbricht. `begun` ist `false` nur beim allerersten
+/// Schritt: Scheitert er, gilt der Task als nicht begonnen.
+fn run_steps(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    mut task: CurrentTask,
+    mut first_target: Option<StepTarget>,
+    mut begun: bool,
+    access: &AccessContext,
+) -> StepRun {
+    let now = world.resource::<Clock>().now;
+    loop {
+        if begun && task.deadline.is_some_and(|d| now >= d) {
+            abort_task(world, id, entity, &task, AbortReason::TimeLimit);
+            return StepRun::Aborted(AbortReason::TimeLimit);
+        }
+        let step = match descend(world, entity, &mut task, access) {
+            Ok(Some(step)) => step,
+            Ok(None) => {
+                finish_task(world, id, entity, &task, now);
+                return StepRun::Finished;
+            }
+            Err(reason) => return fail(world, id, entity, &task, reason, begun),
+        };
+        if begun {
+            task.step += 1;
+        }
+        let here = world.get::<Location>(entity).map(|l| l.place);
+        let frame = task.frames.last().expect("Rahmen vorhanden").clone();
+        task.avoided.clear();
+        match &step {
+            StepDef::Interact {
+                id: iid, tag, at, ..
+            } => {
+                let resolved = match (first_target.take(), here) {
+                    // Nur der erste Schritt auf oberster Ebene nutzt das Ziel
+                    // aus der Bewertung (Notiz 0021).
+                    (Some(target), _)
+                        if !begun
+                            && task.frames.len() == 1
+                            && frame.index == 0
+                            && frame.alternatives.is_empty() =>
+                    {
+                        binding_place(world, Binding::Object(target.object_id)).map(|p| (target, p))
+                    }
+                    (_, Some(here)) => {
+                        resolve_target(world, entity, &frame, iid, tag, at, here, access)
+                    }
+                    (_, None) => None,
+                };
+                let Some((target, place)) = resolved else {
+                    return fail(world, id, entity, &task, AbortReason::ContractFailed, begun);
+                };
+                task.is_staff = agent_is_staff_at(world, entity, place);
+                task.place = place;
+                task.target = Some(target);
+                if here == Some(place) {
+                    match start_at_target(world, entity, &task) {
+                        Ok(ends_at) => {
+                            remember_place(world, entity, place);
+                            task.phase = TaskPhase::Interacting { ends_at };
+                            task.expected_end = ends_at;
+                            task.planned_route_ticks = 0;
+                            if !begun {
+                                emit(world, id, &task, TaskEventKind::Started { route_ticks: 0 });
+                            }
+                            emit(
+                                world,
+                                id,
+                                &task,
+                                TaskEventKind::StepStarted { route_ticks: 0 },
+                            );
+                            emit(world, id, &task, TaskEventKind::Arrived { ends_at });
+                            let wake = interaction_wake(Some(&task), ends_at, now);
+                            world.entity_mut(entity).insert(task);
+                            schedule_wake(world, id, entity, wake);
+                            return StepRun::Interacting { ends_at };
+                        }
+                        Err(err) => {
+                            let reason = start_failure(world, task.target.as_ref().unwrap(), &err);
+                            // Beim ersten Schritt zählt jeder gescheiterte
+                            // Start als „Slot belegt“ (wie vor Notiz 0021).
+                            return fail(world, id, entity, &task, reason, begun);
+                        }
+                    }
+                }
+                return depart(world, id, entity, task, here, place, true, begun, access);
+            }
+            StepDef::GoTo(target) => {
+                let Some(place) = frame.resolve(target).and_then(|b| binding_place(world, b))
+                else {
+                    return fail(world, id, entity, &task, AbortReason::ContractFailed, begun);
+                };
+                task.target = None;
+                task.place = place;
+                task.is_staff = agent_is_staff_at(world, entity, place);
+                if here == Some(place) {
+                    task.planned_route_ticks = 0;
+                    task.expected_end = now;
+                    if !begun {
+                        emit(world, id, &task, TaskEventKind::Started { route_ticks: 0 });
+                        begun = true;
+                    }
+                    emit(
+                        world,
+                        id,
+                        &task,
+                        TaskEventKind::StepStarted { route_ticks: 0 },
+                    );
+                    complete_step(world, id, &mut task, &step);
+                    continue;
+                }
+                return depart(world, id, entity, task, here, place, false, begun, access);
+            }
+            StepDef::Wait { until, timeout } => {
+                task.target = None;
+                if let Some(here) = here {
+                    task.place = here;
+                }
+                task.planned_route_ticks = 0;
+                if !begun {
+                    emit(world, id, &task, TaskEventKind::Started { route_ticks: 0 });
+                    begun = true;
+                }
+                emit(
+                    world,
+                    id,
+                    &task,
+                    TaskEventKind::StepStarted { route_ticks: 0 },
+                );
+                if wait_condition_holds(world, &frame.bindings, until) {
+                    task.expected_end = now;
+                    complete_step(world, id, &mut task, &step);
+                    continue;
+                }
+                let until = now + timeout.to_ticks();
+                task.phase = TaskPhase::Waiting { until };
+                task.expected_end = until;
+                let wake = capped(&task, next_poll(now).min(until));
+                world.entity_mut(entity).insert(task);
+                schedule_wake(world, id, entity, wake);
+                return StepRun::Waiting { until };
+            }
+            StepDef::FirstOf(_) | StepDef::SubTask { .. } => {
+                unreachable!("`descend` liefert nur ausführbare Schritte")
+            }
+        }
+    }
+}
+
+/// Bricht ab (`begun`) oder verwirft den nicht begonnenen Task.
+fn fail(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    task: &CurrentTask,
+    reason: AbortReason,
+    begun: bool,
+) -> StepRun {
+    if begun {
+        abort_task(world, id, entity, task, reason);
+        StepRun::Aborted(reason)
+    } else {
+        let now = world.resource::<Clock>().now;
         drop_task(world, id, entity);
         schedule_wake(world, id, entity, now + 1);
-        return BeginOutcome::Unreachable;
+        StepRun::NotBegun(reason)
+    }
+}
+
+/// Bricht zum Ort `place` auf: Weg, erste Kante und bei `reserve` die
+/// Reservierung des Slots vor dem Losgehen.
+#[allow(clippy::too_many_arguments)]
+fn depart(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    mut task: CurrentTask,
+    here: Option<PlaceId>,
+    place: PlaceId,
+    reserve: bool,
+    begun: bool,
+    access: &AccessContext,
+) -> StepRun {
+    let now = world.resource::<Clock>().now;
+    let places = world.resource::<PlaceIndex>();
+    let Some(route) = here.and_then(|h| places.route(h, place, access)) else {
+        return fail(world, id, entity, &task, AbortReason::Unreachable, begun);
     };
     let Some((next, leg_ticks, remaining)) = first_leg(places, &route.places, access) else {
-        drop_task(world, id, entity);
-        schedule_wake(world, id, entity, now + 1);
-        return BeginOutcome::Unreachable;
+        return fail(world, id, entity, &task, AbortReason::Unreachable, begun);
     };
     let leg_arrival = now + leg_ticks.max(1);
     let arrival = now + route.cost_ticks.max(1);
-    let key = SlotKey::new(choice.object_id, choice.slot.clone());
-    if world
-        .resource_mut::<Reservations>()
-        .reserve(id, key, arrival)
-        .is_err()
-    {
-        drop_task(world, id, entity);
-        schedule_wake(world, id, entity, now + 1);
-        return BeginOutcome::SlotTaken;
+    if reserve {
+        let target = task.target.as_ref().expect("Interact hat ein Ziel");
+        let key = SlotKey::new(target.object_id, target.slot.clone());
+        if world
+            .resource_mut::<Reservations>()
+            .reserve(id, key, arrival)
+            .is_err()
+        {
+            return fail(world, id, entity, &task, AbortReason::SlotTaken, begun);
+        }
     }
-    let task = CurrentTask {
-        object_id: choice.object_id,
-        object_entity: choice.object_entity,
-        interaction_id: choice.interaction_id,
-        slot: choice.slot,
-        place: choice.place,
-        step: 0,
-        phase: TaskPhase::Travelling {
-            next,
-            leg_arrival,
-            remaining,
-        },
-        started_at: now,
-        expected_end: arrival,
-        planned_route_ticks: route.cost_ticks,
-        is_staff: choice.is_staff,
-        avoided: BTreeSet::new(),
+    task.phase = TaskPhase::Travelling {
+        next,
+        leg_arrival,
+        remaining,
     };
+    task.expected_end = arrival;
+    task.planned_route_ticks = route.cost_ticks;
+    if !begun {
+        emit(
+            world,
+            id,
+            &task,
+            TaskEventKind::Started {
+                route_ticks: route.cost_ticks,
+            },
+        );
+    }
     emit(
         world,
         id,
         &task,
-        TaskEventKind::Started {
+        TaskEventKind::StepStarted {
             route_ticks: route.cost_ticks,
         },
     );
+    let wake = capped(&task, leg_arrival);
     world.entity_mut(entity).insert(task);
-    schedule_wake(world, id, entity, leg_arrival);
-    BeginOutcome::Travelling {
+    schedule_wake(world, id, entity, wake);
+    StepRun::Travelling {
         leg_arrival,
         arrival,
     }
+}
+
+/// Nächster Prüftick eines `Wait`-Schritts nach `now`.
+fn next_poll(now: SimTime) -> SimTime {
+    SimTime((now.ticks() / WAIT_POLL_TICKS + 1) * WAIT_POLL_TICKS)
+}
+
+/// Der aktuelle Schritt ohne Seiteneffekte (für den Abschluss).
+fn current_step(world: &World, task: &CurrentTask) -> Option<StepDef> {
+    let frame = task.frames.last()?;
+    let spec = task_spec(world, &frame.task_id)?;
+    let mut step = spec.def.steps.get(usize::from(frame.index))?;
+    for &alt in &frame.alternatives {
+        let StepDef::FirstOf(alternatives) = step else {
+            return None;
+        };
+        step = alternatives.get(usize::from(alt))?;
+    }
+    Some(step.clone())
+}
+
+/// Abschluss eines Schritts: Ereignis, Bindings, Kompensationen, weiter zum
+/// nächsten Schritt im selben Rahmen.
+fn complete_step(world: &mut World, id: AgentId, task: &mut CurrentTask, step: &StepDef) {
+    emit(world, id, task, TaskEventKind::StepFinished);
+    if let StepDef::Interact {
+        bind,
+        compensate,
+        discharges,
+        ..
+    } = step
+        && let Some(object) = task.object_id()
+    {
+        let frame = task.frames.last_mut().expect("Rahmen vorhanden");
+        if let Some(name) = bind {
+            frame.bindings.insert(name.clone(), Binding::Object(object));
+        }
+        let frame = task.frames.last().expect("Rahmen vorhanden");
+        let registered = compensate.as_ref().and_then(|c| {
+            frame
+                .resolve(c.target())
+                .map(|target| RegisteredCompensation {
+                    kind: CompensationKind::of(c),
+                    target,
+                    step: task.step,
+                    discharged: false,
+                })
+        });
+        let done: Vec<Binding> = discharges.iter().filter_map(|d| frame.resolve(d)).collect();
+        for c in &mut task.compensations {
+            if done.contains(&c.target) {
+                c.discharged = true;
+            }
+        }
+        task.compensations.extend(registered);
+    }
+    let frame = task.frames.last_mut().expect("Rahmen vorhanden");
+    frame.index += 1;
+    frame.alternatives.clear();
 }
 
 /// Erste Kante einer Route `[here, a, b, …, ziel]`: `(a, kosten, [b, …, ziel])`.
@@ -375,27 +957,56 @@ fn remember_place(world: &mut World, entity: Entity, place: PlaceId) {
     }
 }
 
-/// Startet die Interaktion am Ziel über den Vertrag.
+/// Startet die Interaktion des laufenden Schritts am Ziel über den Vertrag.
 fn start_at_target(
     world: &mut World,
     entity: Entity,
-    task: &TaskChoice,
+    task: &CurrentTask,
 ) -> Result<SimTime, InteractionError> {
+    let target = task.target.as_ref().expect("Interact hat ein Ziel");
     // Prüft auch die Reservierung; die eigene geht dabei in die Belegung über.
     start_interaction_in_world(
         world,
         entity,
-        task.object_entity,
-        &task.interaction_id,
+        target.object_entity,
+        &target.interaction_id,
         InteractionContext::npc(true, task.is_staff),
         None,
     )
 }
 
-/// Bricht den Task ab und lässt den Agenten im Folgetick neu wählen.
-fn abort(world: &mut World, id: AgentId, entity: Entity, task: &CurrentTask, reason: AbortReason) {
+/// Bricht den Task ab: Ereignis, offene Kompensationen genau einmal in
+/// umgekehrter Reihenfolge ihrer Registrierung, Malus, Reservierung frei. Eine
+/// laufende Interaktion endet ohne Abschlusseffekte. Der Agent wählt im
+/// Folgetick neu.
+pub(crate) fn abort_task(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    task: &CurrentTask,
+    reason: AbortReason,
+) {
     let now = world.resource::<Clock>().now;
     emit(world, id, task, TaskEventKind::Aborted(reason));
+    cancel_interaction(world, id, entity);
+    for c in task.compensations.iter().rev().filter(|c| !c.discharged) {
+        // Die Test-Kompensation wirkt nicht auf die Welt (2.3 und 2.8 bringen
+        // `ReturnGoods` und `CancelOrder`).
+        let kind = TaskEventKind::CompensationRan {
+            kind: c.kind,
+            target: c.target,
+            registered_at: c.step,
+        };
+        emit(world, id, task, kind);
+    }
+    match world.get_mut::<TaskPenalties>(entity) {
+        Some(mut penalties) => penalties.penalize(&task.task_id, now),
+        None => {
+            let mut penalties = TaskPenalties::default();
+            penalties.penalize(&task.task_id, now);
+            world.entity_mut(entity).insert(penalties);
+        }
+    }
     drop_task(world, id, entity);
     if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
         log.next_trigger = DecisionTrigger::TaskAborted;
@@ -403,7 +1014,7 @@ fn abort(world: &mut World, id: AgentId, entity: Entity, task: &CurrentTask, rea
     schedule_wake(world, id, entity, now + 1);
 }
 
-/// Verfall von Reservierungen (zu Beginn von [`advance_travel`]), nach
+/// Verfall von Reservierungen (zu Beginn von [`advance_tasks`]), nach
 /// `AgentId`. Ein noch reisender Inhaber bricht mit „Reservierung verfallen“ ab
 /// und wählt im Folgetick neu. Der Verfallszeitpunkt ist ein Ereignis für den
 /// Ereignissprung (`Reservations::next_expiry`).
@@ -421,7 +1032,7 @@ fn expire_reservations(world: &mut World, now: SimTime) {
         let task = entity.and_then(|e| world.get::<CurrentTask>(e).cloned());
         match (entity, task) {
             (Some(entity), Some(task)) if task.is_travelling() => {
-                abort(world, id, entity, &task, AbortReason::ReservationExpired);
+                abort_task(world, id, entity, &task, AbortReason::ReservationExpired);
             }
             _ => {
                 world.resource_mut::<Reservations>().release(id);
@@ -430,10 +1041,10 @@ fn expire_reservations(world: &mut World, now: SimTime) {
     }
 }
 
-/// Reisen in `SimSet::Execute`: zuerst verfallene Reservierungen, dann für
-/// alle in diesem Tick geweckten Agenten mit fälliger Ankunft, sequentiell
-/// nach `AgentId`.
-pub fn advance_travel(world: &mut World) {
+/// Ausführung in `SimSet::Execute`: zuerst verfallene Reservierungen, dann für
+/// alle in diesem Tick geweckten Agenten mit laufendem Task, sequentiell nach
+/// `AgentId`: Höchstdauer, Ankünfte, Prüfung wartender Schritte.
+pub fn advance_tasks(world: &mut World) {
     let now = world.resource::<Clock>().now;
     {
         crate::trace_span!("travel_expire_reservations");
@@ -453,22 +1064,53 @@ pub fn advance_travel(world: &mut World) {
         let Some(task) = world.get::<CurrentTask>(entity).cloned() else {
             continue;
         };
-        let TaskPhase::Travelling {
-            next,
-            leg_arrival,
-            remaining,
-        } = task.phase.clone()
-        else {
-            continue;
-        };
-        if now < leg_arrival {
-            // Zu früh geweckt: Ankunft bleibt das nächste Ereignis.
-            schedule_wake(world, id, entity, leg_arrival);
+        // Höchstdauer: eine Interaktion, die genau jetzt endet, darf fertig
+        // werden (`advance_interactions` prüft danach den nächsten Schritt).
+        let finishing = matches!(task.phase, TaskPhase::Interacting { ends_at } if ends_at <= now);
+        if task.deadline.is_some_and(|d| now >= d) && !finishing {
+            abort_task(world, id, entity, &task, AbortReason::TimeLimit);
             continue;
         }
-        let mut access = crate::ai::agent_access(world, entity);
-        access.locked_places.extend(task.avoided.iter().copied());
-        arrive_at(world, id, entity, task, next, remaining, &access);
+        match task.phase.clone() {
+            TaskPhase::Travelling {
+                next,
+                leg_arrival,
+                remaining,
+            } => {
+                if now < leg_arrival {
+                    // Zu früh geweckt: Ankunft bleibt das nächste Ereignis.
+                    let wake = capped(&task, leg_arrival);
+                    schedule_wake(world, id, entity, wake);
+                    continue;
+                }
+                let mut access = agent_access(world, entity);
+                access.locked_places.extend(task.avoided.iter().copied());
+                arrive_at(world, id, entity, task, next, remaining, &access);
+            }
+            TaskPhase::Waiting { until } => {
+                let frame = task.frames.last().expect("Rahmen vorhanden").clone();
+                let Some(step) = current_step(world, &task) else {
+                    abort_task(world, id, entity, &task, AbortReason::ContractFailed);
+                    continue;
+                };
+                let StepDef::Wait { until: cond, .. } = &step else {
+                    abort_task(world, id, entity, &task, AbortReason::ContractFailed);
+                    continue;
+                };
+                if wait_condition_holds(world, &frame.bindings, cond) {
+                    let mut task = task;
+                    complete_step(world, id, &mut task, &step);
+                    let access = agent_access(world, entity);
+                    run_steps(world, id, entity, task, None, true, &access);
+                } else if now >= until {
+                    abort_task(world, id, entity, &task, AbortReason::TimeLimit);
+                } else {
+                    let wake = capped(&task, next_poll(now).min(until));
+                    schedule_wake(world, id, entity, wake);
+                }
+            }
+            TaskPhase::Interacting { .. } => {}
+        }
     }
 }
 
@@ -491,30 +1133,32 @@ fn arrive_at(
     if places.can_enter(next, &at_now) {
         world.entity_mut(entity).insert(Location { place: next });
         if remaining.is_empty() {
+            if task.target.is_none() {
+                // `GoTo` am Ziel: nächster Schritt im selben Tick.
+                let Some(step) = current_step(world, &task) else {
+                    abort_task(world, id, entity, &task, AbortReason::ContractFailed);
+                    return;
+                };
+                complete_step(world, id, &mut task, &step);
+                let access = agent_access(world, entity);
+                run_steps(world, id, entity, task, None, true, &access);
+                return;
+            }
             // Am Ziel: Interaktion über den Vertrag starten.
-            let choice = TaskChoice {
-                object_id: task.object_id,
-                object_entity: task.object_entity,
-                interaction_id: task.interaction_id.clone(),
-                slot: task.slot.clone(),
-                place: task.place,
-                is_staff: task.is_staff,
-            };
-            match start_at_target(world, entity, &choice) {
+            match start_at_target(world, entity, &task) {
                 Ok(ends_at) => {
                     remember_place(world, entity, task.place);
                     task.phase = TaskPhase::Interacting { ends_at };
                     task.expected_end = ends_at;
                     emit(world, id, &task, TaskEventKind::Arrived { ends_at });
+                    let wake = interaction_wake(Some(&task), ends_at, now);
                     world.entity_mut(entity).insert(task);
-                    schedule_wake(world, id, entity, (ends_at + 1).max(now + 1));
+                    schedule_wake(world, id, entity, wake);
                 }
-                Err(
-                    InteractionError::SlotOccupied { .. } | InteractionError::SlotReserved { .. },
-                ) => {
-                    abort(world, id, entity, &task, AbortReason::SlotTaken);
+                Err(err) => {
+                    let reason = start_failure(world, task.target.as_ref().unwrap(), &err);
+                    abort_task(world, id, entity, &task, reason);
                 }
-                Err(_) => abort(world, id, entity, &task, AbortReason::ContractFailed),
             }
             return;
         }
@@ -558,10 +1202,10 @@ fn reroute(
                 .resource_mut::<Reservations>()
                 .renew(id, task.expected_end);
             if !continue_from(world, id, entity, task.clone(), &route.places, &avoiding) {
-                abort(world, id, entity, &task, AbortReason::Unreachable);
+                abort_task(world, id, entity, &task, AbortReason::Unreachable);
             }
         }
-        _ => abort(world, id, entity, &task, AbortReason::Unreachable),
+        _ => abort_task(world, id, entity, &task, AbortReason::Unreachable),
     }
 }
 
@@ -578,7 +1222,7 @@ fn continue_or_reroute(
     if !continue_from(world, id, entity, task.clone(), route, access) {
         match route.get(1) {
             Some(&blocked) => reroute(world, id, entity, task, blocked, access),
-            None => abort(world, id, entity, &task, AbortReason::Unreachable),
+            None => abort_task(world, id, entity, &task, AbortReason::Unreachable),
         }
     }
 }
@@ -603,17 +1247,36 @@ fn continue_from(
         leg_arrival,
         remaining,
     };
+    let wake = capped(&task, leg_arrival);
     world.entity_mut(entity).insert(task);
-    schedule_wake(world, id, entity, leg_arrival);
+    schedule_wake(world, id, entity, wake);
     true
 }
 
-/// Abschluss einer Interaktion (aus `advance_interactions`): Ereignis, Task
-/// entfernen, im Folgetick neu wählen.
-pub(crate) fn finish_task(world: &mut World, id: AgentId, entity: Entity, now: SimTime) {
-    if let Some(task) = world.get::<CurrentTask>(entity).cloned() {
-        emit(world, id, &task, TaskEventKind::Finished);
-    }
+/// Abschluss einer Interaktion (aus `advance_interactions`): Schritt beenden
+/// und im selben Tick den nächsten beginnen; nach dem letzten Schritt endet
+/// der Task. Ohne Task (Spieler) nur Neuwahl im Folgetick.
+pub(crate) fn finish_interaction(world: &mut World, id: AgentId, entity: Entity, now: SimTime) {
+    let Some(mut task) = world.get::<CurrentTask>(entity).cloned() else {
+        drop_task(world, id, entity);
+        if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
+            log.next_trigger = DecisionTrigger::TaskEnded;
+        }
+        schedule_wake(world, id, entity, now + 1);
+        return;
+    };
+    let Some(step) = current_step(world, &task) else {
+        finish_task(world, id, entity, &task, now);
+        return;
+    };
+    complete_step(world, id, &mut task, &step);
+    let access = agent_access(world, entity);
+    run_steps(world, id, entity, task, None, true, &access);
+}
+
+/// Task fertig: Ereignis, Task entfernen, im Folgetick neu wählen.
+fn finish_task(world: &mut World, id: AgentId, entity: Entity, task: &CurrentTask, now: SimTime) {
+    emit(world, id, task, TaskEventKind::Finished);
     drop_task(world, id, entity);
     if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
         log.next_trigger = DecisionTrigger::TaskEnded;

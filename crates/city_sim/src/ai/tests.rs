@@ -26,7 +26,11 @@ fn hungry_agent_prefers_food_over_tv() {
         decide_now(&mut sim, agent);
 
         let task = chosen(&sim, agent).expect("Agent muss wählen");
-        assert_eq!(task.interaction_id, expected, "Bedürfnisse {needs:?}");
+        assert_eq!(
+            task.interaction_id(),
+            Some(expected),
+            "Bedürfnisse {needs:?}"
+        );
         assert!(
             matches!(task.phase, TaskPhase::Interacting { .. }),
             "Ziel im selben Raum startet sofort"
@@ -119,7 +123,7 @@ fn duty_wins_during_hard_work_block() {
 
     let task = chosen(&sim, baker).unwrap();
     assert!(
-        ["oven.bake", "counter.serve"].contains(&task.interaction_id.as_str()),
+        ["oven.bake", "counter.serve"].contains(&task.interaction_id().unwrap()),
         "{task:?}"
     );
     let decision = sim.decision_log(baker).unwrap().latest().unwrap();
@@ -145,8 +149,8 @@ fn duty_wins_during_hard_work_block() {
     set_needs(&mut sim, guest, &[("hunger", 40.0)]);
     decide_now(&mut sim, guest);
     assert_eq!(
-        chosen(&sim, guest).unwrap().interaction_id,
-        "bakery.breakfast"
+        chosen(&sim, guest).unwrap().interaction_id(),
+        Some("bakery.breakfast")
     );
 }
 
@@ -184,7 +188,7 @@ fn closed_bakery_is_not_chosen() {
     // Montag 07:30: offen; das Ziel liegt woanders, der Agent macht sich auf den Weg.
     let (task, decision, bakery) = run(SimTime::at(0, 7, 30));
     let task = task.expect("offene Bäckerei wird gewählt");
-    assert_eq!(task.interaction_id, "bakery.breakfast");
+    assert_eq!(task.interaction_id(), Some("bakery.breakfast"));
     assert_eq!(task.place, bakery);
     assert!(task.is_travelling(), "{task:?}");
     let c = decision.chosen_candidate().unwrap();
@@ -193,7 +197,7 @@ fn closed_bakery_is_not_chosen() {
 
     // Einen Tick vor Öffnung losgehen: bei Ankunft ist offen.
     let (task, ..) = run(SimTime(SimTime::at(0, 7, 0).ticks() - 1));
-    assert_eq!(task.unwrap().interaction_id, "bakery.breakfast");
+    assert_eq!(task.unwrap().interaction_id(), Some("bakery.breakfast"));
 }
 
 fn checkpoints() -> [SimTime; 5] {
@@ -333,6 +337,13 @@ fn candidate(total: f32) -> CandidateScore {
         plan_bonus: 0.0,
         preference: 0.0,
         total,
+        task_id: String::new(),
+        bindings: Default::default(),
+        claim_route_ticks: Some(0),
+        last_arrival: SimTime(0),
+        duration_ticks: 0,
+        money_cost: 0.0,
+        abort_penalty: 0.0,
     }
 }
 

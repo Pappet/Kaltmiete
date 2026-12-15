@@ -1,0 +1,478 @@
+//! Task-Schicht im Simulationszustand (Umsetzungsplan M2, Aufgabe 2.1;
+//! Projektplan „Zusammengesetzte Aktionen (Tasks)“; Entscheidungsnotiz 0021).
+//!
+//! Zwischen Aktionswahl (`ai`) und Ausführung (`execution`) liegt die
+//! Task-Schicht: Ein Task ist eine Folge von Schritten aus `content/tasks.ron`
+//! ([`TaskDef`]). Jede Interaktion ist zugleich ein impliziter Task mit einem
+//! Schritt `Interact(id: <Interaktion>, at: "$object")`; das Objekt bindet die
+//! Aktionswahl beim Start. Es gibt keinen Sonderweg für Ein-Schritt-Tasks.
+//!
+//! Hier liegen die Bausteine, die beide Seiten teilen: Bindings, der
+//! Task-Katalog, Rahmen und Kompensationen des laufenden Tasks, der Malus nach
+//! einem Abbruch und die Objektwahl eines `Interact`-Schritts.
+
+use crate::determinism::StateHasher;
+use crate::objects::{
+    InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace, SmartObject,
+    check_interaction_conditions,
+};
+use crate::reservations::{Reservations, SlotKey};
+use bevy_ecs::prelude::*;
+use city_content::{
+    AccessContext, CompensationDef, Interaction, Registry, StepDef, TaskDef, WaitCondition,
+    binding_name,
+};
+use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// Binding des impliziten Ein-Schritt-Tasks: das Objekt der Interaktion.
+pub const OBJECT_BINDING: &str = "object";
+/// Malus nach einem Abbruch (Projektplan „Abbruch und Kompensationen“). Größer
+/// als jeder erreichbare Score: Der Task wird in dieser Zeit nicht gewählt,
+/// bleibt aber als Kandidat mit Teilscore im Protokoll sichtbar.
+pub const ABORT_PENALTY: f32 = 1000.0;
+/// Dauer des Malus nach einem Abbruch (2 Spielstunden).
+pub const ABORT_PENALTY_TICKS: u64 = 2 * SimTime::TICKS_PER_HOUR;
+/// Takt, in dem ein `Wait`-Schritt seine Bedingung prüft (an absoluten Ticks
+/// ausgerichtet, damit Lauf mit und ohne Ereignissprung gleich bleiben).
+pub const WAIT_POLL_TICKS: u64 = SimTime::TICKS_PER_MINUTE;
+
+/// Wert eines Bindings: ein Ort oder ein Smart Object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Binding {
+    Place(PlaceId),
+    Object(ObjectId),
+}
+
+impl Binding {
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        match self {
+            Binding::Place(p) => {
+                h.write_u64(0);
+                h.write_u64(u64::from(p.raw()));
+            }
+            Binding::Object(o) => {
+                h.write_u64(1);
+                h.write_u64(u64::from(o.raw()));
+            }
+        }
+    }
+}
+
+/// Ein Task, wie die Simulation ihn ausführt.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaskSpec {
+    pub def: TaskDef,
+    /// Höchstdauer in Ticks; implizite Ein-Schritt-Tasks haben keine (ihre
+    /// Grenzen setzt der Interaktionsvertrag).
+    pub max_ticks: Option<u64>,
+}
+
+impl TaskSpec {
+    /// Impliziter Task einer Interaktion: ein Schritt am gebundenen Objekt,
+    /// Werbung und Tags der Interaktion.
+    pub fn implicit(interaction: &Interaction) -> Self {
+        Self {
+            def: TaskDef {
+                id: interaction.id.clone(),
+                name: interaction.name.clone(),
+                bind_at_start: BTreeMap::new(),
+                inputs: Vec::new(),
+                conditions: Vec::new(),
+                advertises: interaction.advertises.clone(),
+                allowed_in: interaction.tags.clone(),
+                steps: vec![StepDef::Interact {
+                    id: Some(interaction.id.clone()),
+                    tag: None,
+                    at: format!("${OBJECT_BINDING}"),
+                    bind: None,
+                    compensate: None,
+                    discharges: Vec::new(),
+                }],
+                max_duration: city_content::GameDuration::Seconds(0),
+            },
+            max_ticks: None,
+        }
+    }
+}
+
+/// Zusammengesetzte Tasks aus der Registry, nach ID sortiert. Die impliziten
+/// Ein-Schritt-Tasks entstehen bei Bedarf aus dem [`ObjectCatalog`].
+#[derive(Resource, Clone, Debug, Default)]
+pub struct TaskCatalog {
+    pub tasks: BTreeMap<String, Arc<TaskSpec>>,
+}
+
+impl TaskCatalog {
+    pub fn from_registry(registry: &Registry) -> Self {
+        Self {
+            tasks: registry
+                .tasks
+                .values()
+                .map(|def| {
+                    let spec = TaskSpec {
+                        def: def.clone(),
+                        max_ticks: Some(def.max_duration.to_ticks()),
+                    };
+                    (def.id.clone(), Arc::new(spec))
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Task nach ID: zusammengesetzt aus dem Katalog oder implizit aus der
+/// gleichnamigen Interaktion.
+pub(crate) fn task_spec(world: &World, id: &str) -> Option<Arc<TaskSpec>> {
+    if let Some(spec) = world.resource::<TaskCatalog>().tasks.get(id) {
+        return Some(spec.clone());
+    }
+    world
+        .resource::<ObjectCatalog>()
+        .interactions
+        .get(id)
+        .map(|i| Arc::new(TaskSpec::implicit(i)))
+}
+
+/// Rahmen eines laufenden Tasks oder Untertasks: Position und Bindings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskFrame {
+    pub task_id: String,
+    /// Index des aktuellen Schritts in `TaskDef::steps`.
+    pub index: u16,
+    /// Gewählte Alternativen verschachtelter `FirstOf` im aktuellen Schritt.
+    pub alternatives: Vec<u16>,
+    /// Benannte Ziele dieses Rahmens.
+    pub bindings: BTreeMap<String, Binding>,
+}
+
+impl TaskFrame {
+    pub fn new(task_id: impl Into<String>, bindings: BTreeMap<String, Binding>) -> Self {
+        Self {
+            task_id: task_id.into(),
+            index: 0,
+            alternatives: Vec::new(),
+            bindings,
+        }
+    }
+
+    /// Wert eines Verweises `"$name"` in diesem Rahmen.
+    pub fn resolve(&self, reference: &str) -> Option<Binding> {
+        self.bindings.get(binding_name(reference)?).copied()
+    }
+
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_str(&self.task_id);
+        h.write_u64(u64::from(self.index));
+        h.write_u64(self.alternatives.len() as u64);
+        for &a in &self.alternatives {
+            h.write_u64(u64::from(a));
+        }
+        h.write_u64(self.bindings.len() as u64);
+        for (name, value) in &self.bindings {
+            h.write_str(name);
+            value.hash_into(h);
+        }
+    }
+}
+
+/// Art einer Kompensation (Spiegel von [`CompensationDef`] ohne Verweis).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompensationKind {
+    /// Test-Kompensation: wirkt nicht auf die Welt, nur ein Task-Ereignis.
+    Test,
+}
+
+impl CompensationKind {
+    pub fn of(def: &CompensationDef) -> Self {
+        match def {
+            CompensationDef::Test(_) => CompensationKind::Test,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            CompensationKind::Test => "Test",
+        }
+    }
+}
+
+/// Von einem abgeschlossenen Schritt registrierte Kompensation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegisteredCompensation {
+    pub kind: CompensationKind,
+    /// Wert des Bindings, auf das sie sich bezieht.
+    pub target: Binding,
+    /// Schritt (`CurrentTask::step`), der sie registriert hat.
+    pub step: u16,
+    /// Von einem späteren Schritt erledigt (`discharges`); läuft dann nie.
+    pub discharged: bool,
+}
+
+impl RegisteredCompensation {
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_str(self.kind.as_str());
+        self.target.hash_into(h);
+        h.write_u64(u64::from(self.step));
+        h.write_u64(u64::from(self.discharged));
+    }
+}
+
+/// Malus nach Abbrüchen: Task-ID → Ende des Malus. Gehört zum Zustand und
+/// geht in den Hash. Abgelaufene Einträge fallen beim nächsten Abbruch
+/// desselben Agenten heraus (nie in einem eigenen System, damit Lauf mit und
+/// ohne Ereignissprung gleich bleiben).
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskPenalties(pub BTreeMap<String, SimTime>);
+
+impl TaskPenalties {
+    /// Gilt für `task` zum Zeitpunkt `now` ein Malus?
+    pub fn active(&self, task: &str, now: SimTime) -> bool {
+        self.0.get(task).is_some_and(|&until| now < until)
+    }
+
+    /// Malus für `task` bis `now + ABORT_PENALTY_TICKS`.
+    pub(crate) fn penalize(&mut self, task: &str, now: SimTime) {
+        self.0.retain(|_, until| *until > now);
+        self.0.insert(task.to_owned(), now + ABORT_PENALTY_TICKS);
+    }
+
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.0.len() as u64);
+        for (task, until) in &self.0 {
+            h.write_str(task);
+            h.write_u64(until.ticks());
+        }
+    }
+}
+
+/// Ziel eines `Interact`-Schritts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepTarget {
+    pub object_id: ObjectId,
+    pub object_entity: Entity,
+    pub interaction_id: String,
+    /// Slot der Interaktion (erster Akteur); während der Reise reserviert.
+    pub slot: String,
+}
+
+/// Welche Interaktion ein `Interact`-Schritt sucht.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum InteractionMatch<'a> {
+    Id(&'a str),
+    Tag(&'a str),
+}
+
+impl<'a> InteractionMatch<'a> {
+    pub(crate) fn of(id: &'a Option<String>, tag: &'a Option<String>) -> Option<Self> {
+        match (id, tag) {
+            (Some(id), _) => Some(Self::Id(id)),
+            (None, Some(tag)) => Some(Self::Tag(tag)),
+            (None, None) => None,
+        }
+    }
+
+    fn matches(self, interaction: &Interaction) -> bool {
+        match self {
+            Self::Id(id) => interaction.id == id,
+            Self::Tag(tag) => interaction.tags.iter().any(|t| t == tag),
+        }
+    }
+}
+
+/// Ziel am gebundenen Objekt: die passende Interaktion, die sein Typ anbietet
+/// (bei einem Tag die mit der kleinsten ID). Ohne Vertragsprüfung; die folgt
+/// beim Start. Liefert auch den Ort des Objekts.
+pub(crate) fn target_at_object(
+    world: &World,
+    object: ObjectId,
+    matcher: InteractionMatch,
+) -> Option<(StepTarget, PlaceId)> {
+    let &entity = world.resource::<ObjectIndex>().0.get(&object)?;
+    let smart = world.get::<SmartObject>(entity)?;
+    let catalog = world.resource::<ObjectCatalog>();
+    let def = catalog.objects.get(&smart.type_id)?;
+    let interaction = def
+        .interactions
+        .iter()
+        .filter_map(|id| catalog.interactions.get(id))
+        .filter(|i| matcher.matches(i))
+        .min_by(|a, b| a.id.cmp(&b.id))?;
+    let slot = interaction.actors.first()?.slot.clone();
+    def.slot(&slot)?;
+    Some((
+        StepTarget {
+            object_id: object,
+            object_entity: entity,
+            interaction_id: interaction.id.clone(),
+            slot,
+        },
+        smart.place,
+    ))
+}
+
+/// Ergebnis der Objektwahl eines `Interact`-Schritts an einem Ort.
+#[derive(Clone, Debug)]
+pub(crate) struct SelectedObject {
+    pub target: StepTarget,
+    pub place: PlaceId,
+    pub route_ticks: u64,
+}
+
+/// Objektwahl eines `Interact`-Schritts an einem gebundenen Ort: unter den
+/// Objekten der Einheit von `at` das nächstgelegene, dessen Interaktion den
+/// Vertrag erfüllt (Modus, Slot-Bindung, freier und nicht von anderen
+/// reservierter Slot, Objekt-Flags) und dessen Raum bei Ankunft zugänglich
+/// ist. Gleichstand nach `ObjectId`, dann Interaktions-ID. Bewertung und
+/// Ausführung nutzen dieselbe Funktion, damit die geschätzte Wahl der echten
+/// entspricht.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn select_object(
+    world: &World,
+    agent: AgentId,
+    from: PlaceId,
+    depart: SimTime,
+    at: PlaceId,
+    matcher: InteractionMatch,
+    access: &AccessContext,
+    is_staff: &dyn Fn(PlaceId) -> bool,
+) -> Option<SelectedObject> {
+    let places = world.resource::<crate::ai::PlaceIndex>();
+    let catalog = world.resource::<ObjectCatalog>();
+    let reservations = world.resource::<Reservations>();
+    let by_place = &world.resource::<ObjectsByPlace>().0;
+    let mut best: Option<(u64, ObjectId, String, SelectedObject)> = None;
+    for place in places.places_in_unit(at) {
+        let Some(objects) = by_place.get(&place) else {
+            continue;
+        };
+        let Some(route_ticks) = places.route_ticks(from, place, access) else {
+            continue;
+        };
+        let at_arrival = AccessContext {
+            time: Some(depart + route_ticks),
+            ..access.clone()
+        };
+        if !places.can_enter(place, &at_arrival) {
+            continue;
+        }
+        let ctx = InteractionContext::npc(true, is_staff(place));
+        for &(object_id, entity) in objects {
+            let (Some(smart), Some(state)) = (
+                world.get::<SmartObject>(entity),
+                world.get::<ObjectState>(entity),
+            ) else {
+                continue;
+            };
+            let Some(def) = catalog.objects.get(&smart.type_id) else {
+                continue;
+            };
+            for interaction in def
+                .interactions
+                .iter()
+                .filter_map(|id| catalog.interactions.get(id))
+                .filter(|i| matcher.matches(i))
+            {
+                let Some(slot) = interaction.actors.first().and_then(|a| def.slot(&a.slot)) else {
+                    continue;
+                };
+                if check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx)
+                    .is_err()
+                    || reservations
+                        .check(&SlotKey::new(object_id, slot.id.clone()), agent)
+                        .is_err()
+                {
+                    continue;
+                }
+                let key = (route_ticks, object_id, interaction.id.clone());
+                if best
+                    .as_ref()
+                    .is_some_and(|(r, o, i, _)| (*r, *o, i) <= (key.0, key.1, &key.2))
+                {
+                    continue;
+                }
+                let selected = SelectedObject {
+                    target: StepTarget {
+                        object_id,
+                        object_entity: entity,
+                        interaction_id: interaction.id.clone(),
+                        slot: slot.id.clone(),
+                    },
+                    place,
+                    route_ticks,
+                };
+                best = Some((key.0, key.1, key.2, selected));
+            }
+        }
+    }
+    best.map(|(.., s)| s)
+}
+
+/// Ort eines Bindings (bei einem Objekt dessen Ort).
+pub(crate) fn binding_place(world: &World, binding: Binding) -> Option<PlaceId> {
+    match binding {
+        Binding::Place(p) => Some(p),
+        Binding::Object(o) => {
+            let &e = world.resource::<ObjectIndex>().0.get(&o)?;
+            world.get::<SmartObject>(e).map(|obj| obj.place)
+        }
+    }
+}
+
+/// Gilt die Bedingung eines `Wait`-Schritts mit diesen Bindings jetzt?
+pub(crate) fn wait_condition_holds(
+    world: &World,
+    bindings: &BTreeMap<String, Binding>,
+    until: &WaitCondition,
+) -> bool {
+    match until {
+        WaitCondition::ObjectFlag(target, flag, value) => {
+            let Some(Binding::Object(object)) =
+                binding_name(target).and_then(|n| bindings.get(n).copied())
+            else {
+                return false;
+            };
+            world
+                .resource::<ObjectIndex>()
+                .0
+                .get(&object)
+                .and_then(|&e| world.get::<ObjectState>(e))
+                .is_some_and(|s| s.flag(flag) == *value)
+        }
+    }
+}
+
+/// Vertragsprüfung ohne Start: Slot frei und nicht von anderen reserviert,
+/// Objekt-Flags und Slot-Bindung erfüllt.
+pub(crate) fn target_startable(
+    world: &World,
+    agent: AgentId,
+    target: &StepTarget,
+    is_staff: bool,
+) -> bool {
+    let catalog = world.resource::<ObjectCatalog>();
+    let (Some(interaction), Some(state), Some(smart)) = (
+        catalog.interactions.get(&target.interaction_id),
+        world.get::<ObjectState>(target.object_entity),
+        world.get::<SmartObject>(target.object_entity),
+    ) else {
+        return false;
+    };
+    let Some(slot) = catalog
+        .objects
+        .get(&smart.type_id)
+        .and_then(|d| d.slot(&target.slot))
+    else {
+        return false;
+    };
+    let ctx = InteractionContext::npc(true, is_staff);
+    check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx).is_ok()
+        && world
+            .resource::<Reservations>()
+            .check(&SlotKey::new(target.object_id, target.slot.clone()), agent)
+            .is_ok()
+}
+
+#[cfg(test)]
+mod tests;
