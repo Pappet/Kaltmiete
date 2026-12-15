@@ -358,6 +358,26 @@ impl Decision {
     pub fn chosen_candidate(&self) -> Option<&CandidateScore> {
         self.chosen.and_then(|i| self.candidates.get(i))
     }
+
+    /// Anteil jedes protokollierten Kandidaten an der gewichteten Auswahl
+    /// (gleiche Reihenfolge wie `candidates`): Score geteilt durch die Summe
+    /// des Auswahlpools, außerhalb des Pools `0`. Für Monitor und Tests.
+    pub fn selection_shares(&self) -> Vec<f64> {
+        let pool = selection_pool(&self.candidates);
+        let sum: f64 = pool
+            .iter()
+            .map(|&i| f64::from(self.candidates[i].total))
+            .sum();
+        (0..self.candidates.len())
+            .map(|i| {
+                if sum > 0.0 && pool.contains(&i) {
+                    f64::from(self.candidates[i].total) / sum
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    }
 }
 
 /// Ringpuffer der letzten Entscheidungen eines Agenten. Debug-Daten: gehen
