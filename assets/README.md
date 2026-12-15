@@ -20,11 +20,9 @@ Eine visuelle Übersicht aller 34 Modelle findet sich in
 
 Die zugehörigen `.glb`-Dateien werden bewusst **nicht** als Binärdateien im
 Git-Repository mitgeführt, solange kein Asset-Release nötig ist, sondern lokal
-aus den textbasierten Quellen erzeugt:
-
-Die erzeugten Dateien unter `assets/props/**/*.glb` stehen in `.gitignore`.
-Das Skript benutzt fest Sculta 0.4.7; nur damit sind die GLBs bitgleich
-reproduzierbar.
+aus den textbasierten Quellen erzeugt; `assets/props/**/*.glb` steht deshalb
+in `.gitignore`. Das Skript benutzt fest Sculta 0.4.7, nur damit sind GLBs und
+Vorschauen bitgleich reproduzierbar:
 
 ```bash
 # Voraussetzung: Node.js (für `npx -y sculta-3d@0.4.7`) oder ein natives
