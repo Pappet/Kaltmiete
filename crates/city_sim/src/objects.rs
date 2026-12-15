@@ -40,6 +40,27 @@ impl ObjectCatalog {
 #[derive(Resource, Debug, Default)]
 pub struct ObjectIndex(pub BTreeMap<ObjectId, Entity>);
 
+/// Objekte nach Ort, je Ort aufsteigend nach `ObjectId`. Für die
+/// Kandidatensuche der Aktionswahl (`ai::score_agent`).
+///
+/// Wird in [`crate::SimWorld::spawn_object`] zusammen mit [`ObjectIndex`]
+/// gepflegt, statt in jedem Tick über alle Objekte der Welt neu aufgebaut zu
+/// werden (Profil in `docs/perf/m1.md`, Issue #42). Objekte wechseln ihren
+/// Ort nie. Entfernte Objekte können als Eintrag stehen bleiben; die
+/// Bewertung überspringt Entities ohne `SmartObject`. Kein Teil des Hashes:
+/// Der Index folgt vollständig aus den Objekten.
+#[derive(Resource, Debug, Default)]
+pub struct ObjectsByPlace(pub BTreeMap<PlaceId, Vec<(ObjectId, Entity)>>);
+
+impl ObjectsByPlace {
+    /// Trägt ein Objekt ein und hält die Reihenfolge nach `ObjectId`.
+    pub fn insert(&mut self, place: PlaceId, id: ObjectId, entity: Entity) {
+        let objects = self.0.entry(place).or_default();
+        let at = objects.partition_point(|&(other, _)| other < id);
+        objects.insert(at, (id, entity));
+    }
+}
+
 /// Endzeiten aller laufenden Interaktionen, damit `SimWorld::next_event_tick(&self)`
 /// den nächsten Abschluss-Tick ohne `&mut self` bestimmen kann.
 #[derive(Resource, Debug, Default)]

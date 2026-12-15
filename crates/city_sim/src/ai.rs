@@ -43,7 +43,7 @@ use crate::execution::{
 };
 use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, duty_urgency, needs_at};
 use crate::objects::{
-    ActiveInteraction, InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, SmartObject,
+    ActiveInteraction, InteractionContext, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject,
     WAKE_BUFFER_TICKS, check_interaction_conditions, need_wake_time,
 };
 use crate::reservations::{Reservations, SlotKey};
@@ -955,15 +955,10 @@ fn score_interaction(
     c
 }
 
-/// Objekte nach Ort, je Ort aufsteigend nach `ObjectId`.
-fn objects_by_place(world: &World) -> BTreeMap<PlaceId, Vec<(ObjectId, Entity)>> {
-    let mut map: BTreeMap<PlaceId, Vec<(ObjectId, Entity)>> = BTreeMap::new();
-    for (&id, &entity) in &world.resource::<ObjectIndex>().0 {
-        if let Some(obj) = world.get::<SmartObject>(entity) {
-            map.entry(obj.place).or_default().push((id, entity));
-        }
-    }
-    map
+/// Objekte nach Ort, je Ort aufsteigend nach `ObjectId` (gepflegter Index,
+/// siehe [`ObjectsByPlace`]).
+fn objects_by_place(world: &World) -> &BTreeMap<PlaceId, Vec<(ObjectId, Entity)>> {
+    &world.resource::<ObjectsByPlace>().0
 }
 
 fn evaluate(
@@ -1137,7 +1132,7 @@ pub fn decide_actions(world: &mut World) {
             .filter(|&(_, e)| world_ref.get::<Agent>(e).is_some())
             .map(|(id, e)| {
                 crate::trace_span!("decide_evaluate_agent");
-                evaluate(world_ref, id, e, &objects)
+                evaluate(world_ref, id, e, objects)
             })
             .collect()
     };
