@@ -283,6 +283,7 @@ fn candidate(total: f32) -> CandidateScore {
         duty: 0.0,
         route_cost: 0.0,
         plan_penalty: 0.0,
+        plan_bonus: 0.0,
         preference: 0.0,
         total,
     }
@@ -437,6 +438,71 @@ fn no_sleep_offered_after_the_alarm() {
             "um {now}"
         );
     }
+}
+
+/// Notiz 0014: In der Schlafenszeit legt sich auch ein ausgeruhter Bewohner
+/// wieder hin; der Schlaf endet zur planmäßigen Weckzeit. Tagsüber gibt es
+/// keinen Bonus.
+#[test]
+fn rested_resident_goes_back_to_bed_at_night() {
+    use crate::day_plan::{DayPlans, Role};
+    let reg = registry();
+    let mut sim = SimWorld::new(1, &reg);
+    sim.populate_district(&reg, "mini").unwrap();
+    let (id, retiree) = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .map(|(&id, &e)| (id, e))
+        .find(|&(_, e)| sim.world().get::<Role>(e).unwrap().role_id == "retiree")
+        .unwrap();
+    for (now, bonus) in [
+        (SimTime::at(0, 3, 0), PLAN_BONUS_BEDTIME),
+        (SimTime::at(0, 14, 0), 0.0),
+    ] {
+        sim.world_mut().resource_mut::<Clock>().now = now;
+        set_needs(&mut sim, retiree, &[("energy", 100.0)]);
+        let world = sim.world();
+        let eval = evaluate(world, id, retiree, &objects_by_place(world));
+        let sleep = eval
+            .candidates
+            .iter()
+            .find(|c| c.interaction_id == "bed.sleep")
+            .unwrap_or_else(|| panic!("um {now} kein Bett angeboten"));
+        assert_eq!(sleep.plan_bonus, bonus, "um {now}");
+        if bonus > 0.0 {
+            assert_eq!(
+                eval.candidates[0].interaction_id, "bed.sleep",
+                "um {now}: {:?}",
+                eval.candidates[0]
+            );
+        }
+    }
+    // Startet der Schlaf um 03:00, endet er zur Weckzeit des Plans, nicht
+    // erst nach 7–8 Stunden.
+    let now = SimTime::at(0, 3, 0);
+    sim.world_mut().resource_mut::<Clock>().now = now;
+    let wake = sim
+        .world()
+        .get::<DayPlans>(retiree)
+        .unwrap()
+        .bedtime_end(now)
+        .unwrap();
+    assert!(wake < now + 7 * SimTime::TICKS_PER_HOUR, "Weckzeit {wake}");
+    let world = sim.world();
+    let eval = evaluate(world, id, retiree, &objects_by_place(world));
+    let bed = &eval.candidates[0];
+    let ends_at = crate::objects::start_interaction_in_world(
+        sim.world_mut(),
+        retiree,
+        bed.object_entity,
+        "bed.sleep",
+        crate::objects::InteractionContext::npc(true, false),
+        None,
+    )
+    .unwrap();
+    assert_eq!(ends_at, wake);
 }
 
 /// Notiz 0013: Zum Aufbruch (Schichtbeginn minus Weg und Vorlauf) zählt der

@@ -177,7 +177,9 @@ pub struct Interaction {
     pub advertises: BTreeMap<String, i32>,
     /// Bei NPCs endet die Interaktion spätestens zur Weckzeit vor dem nächsten
     /// harten Arbeitsblock (Wegzeit und Morgenpuffer abgezogen), auch wenn die
-    /// gezogene Dauer länger wäre (Notiz 0012). Für Schlaf.
+    /// gezogene Dauer länger wäre (Notiz 0012). Beginnt sie in der
+    /// Schlafenszeit, endet sie spätestens an deren Ende (Notiz 0014). Für
+    /// Schlaf.
     #[serde(default)]
     pub ends_before_work: bool,
 }

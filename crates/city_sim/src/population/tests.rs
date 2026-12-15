@@ -630,9 +630,6 @@ struct Shift {
 /// Energie, unter der ein Beschäftigter als erschöpft gilt (Issue #33).
 const EXHAUSTED: f32 = 10.0;
 
-/// Energie zu Schichtbeginn, ab der ein Beschäftigter als ausgeruht gilt.
-const RESTED: f32 = 80.0;
-
 fn routine(seed: u64, last_day: u64) -> Routine {
     use crate::day_plan::{BlockKind, RoleCatalog, generate_day_plan};
     let (_, mut sim) = populated(seed);
@@ -759,7 +756,8 @@ fn routine(seed: u64, last_day: u64) -> Routine {
 /// nicht, und der Weg ist eingeplant. Über acht Tage (Montag bis Montag, mit
 /// dem kurzen Sonntagsdienst der Bäcker) kommen alle Beschäftigten spätestens
 /// 15 Spielminuten nach Beginn ihres Arbeitsblocks an ihrer Pflicht an; Schlaf
-/// bleibt erhalten.
+/// bleibt erhalten. Issues #33 und #36: Die Schicht erschöpft niemanden länger
+/// als 30 Minuten am Stück.
 #[test]
 fn employees_reach_their_shift_and_still_sleep() {
     for seed in [1, 2, 3] {
@@ -784,22 +782,18 @@ fn employees_reach_their_shift_and_still_sleep() {
                 "Seed {seed}, Tag {day}: {role} {id} kommt {arr} min nach Schichtbeginn an \
                  (Aufbruch {departure:?} min, lief zu Schichtbeginn: {running})"
             );
-            // Issue #33, nur der Anteil der Arbeit: Wer ausgeruht anfängt,
-            // ist während der Schicht höchstens 30 min am Stück erschöpft.
-            // Das Kriterium des Issues gilt für alle Schichten; wer nach
-            // schlechter Nacht mit weniger Energie anfängt, kann es noch
-            // reißen (Schlafrhythmus, siehe PR zu #33).
-            if *start_energy >= RESTED {
-                assert!(
-                    *exhausted_minutes <= 30,
-                    "Seed {seed}, Tag {day}: {role} {id} beginnt mit Energie \
-                     {start_energy:.0} und ist {exhausted_minutes} min am Stück erschöpft"
-                );
-            }
+            // Issues #33 und #36: Niemand ist während der Schicht länger als
+            // 30 min am Stück erschöpft, unabhängig von der Energie zu
+            // Schichtbeginn.
+            assert!(
+                *exhausted_minutes <= 30,
+                "Seed {seed}, Tag {day}: {role} {id} beginnt mit Energie \
+                 {start_energy:.0} und ist {exhausted_minutes} min am Stück erschöpft"
+            );
         }
         // „Nicht dauerhaft erschöpft“: an jedem Tag ist jeder Bewohner einmal
         // ausgeschlafen. Erschöpfung während der Schicht prüft die Zusicherung
-        // oben für ausgeruht begonnene Schichten; der Rest gehört zu #36.
+        // oben.
         for ((day, id), max) in &r.day_max_energy {
             assert!(
                 *max >= 60.0,
@@ -815,8 +809,8 @@ fn employees_reach_their_shift_and_still_sleep() {
 }
 
 /// Weckzeit (Notiz 0012): Schlaf vor einer Schicht endet um Schichtbeginn
-/// minus Weg und Puffer, auch bei vorgegebener Dauer; ohne Arbeitsplatz gibt
-/// es keinen Wecker.
+/// minus Weg und Puffer, auch bei vorgegebener Dauer; ohne Arbeitsplatz endet
+/// er am Ende der Schlafenszeit (Notiz 0014).
 #[test]
 fn sleep_before_a_shift_ends_at_the_alarm() {
     use crate::ai::{KnownPlaces, PlaceIndex, agent_access};
@@ -896,5 +890,14 @@ fn sleep_before_a_shift_ends_at_the_alarm() {
             Some(long),
         )
         .unwrap();
-    assert_eq!(ends_at, now + long, "ohne Schicht kein Wecker");
+    // Ohne Schicht gibt es keinen Wecker vor der Arbeit, aber die Weckzeit
+    // am Ende der Schlafenszeit (Notiz 0014).
+    let wake = sim
+        .world()
+        .get::<DayPlans>(idle)
+        .unwrap()
+        .bedtime_end(now)
+        .unwrap();
+    assert!(wake < now + long);
+    assert_eq!(ends_at, wake, "ohne Schicht weckt der Plan");
 }

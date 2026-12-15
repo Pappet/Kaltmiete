@@ -513,9 +513,20 @@ pub(crate) fn start_interaction_in_world(
             .get::<SmartObject>(object_entity)
             .ok_or(InteractionError::ObjectNotFound)?
             .place;
-        if let Some(alarm) = wake_time_before_work(world, agent_entity, place, now) {
-            // Weckzeit (Notiz 0012): mindestens ein Tick, damit die Interaktion
-            // wie jede andere über den Zeitplan endet.
+        // Wecker vor der Schicht (Notiz 0012) oder planmäßige Weckzeit am Ende
+        // der Schlafenszeit (Notiz 0014), je nachdem, was früher kommt.
+        let alarm = [
+            wake_time_before_work(world, agent_entity, place, now),
+            world
+                .get::<DayPlans>(agent_entity)
+                .and_then(|p| p.bedtime_end(now)),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        if let Some(alarm) = alarm {
+            // Mindestens ein Tick, damit die Interaktion wie jede andere über
+            // den Zeitplan endet.
             ends_at = ends_at.min(alarm.max(now + 1));
         }
     }
