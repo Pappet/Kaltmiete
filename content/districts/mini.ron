@@ -951,7 +951,7 @@ DistrictDef(
                             kind: "shelter",
                             floor: 0,
                             rect: GridRect(x: 48, y: 40, w: 20, h: 12),
-                            access: Public,
+                            access: HomelessOnly,
                             capacity: 6,
                             objects: [
                                 PlacedObjectDef(id: "shelter_bed_1", object_type: "bed"),
@@ -965,7 +965,7 @@ DistrictDef(
                             kind: "bath",
                             floor: 0,
                             rect: GridRect(x: 68, y: 40, w: 8, h: 12),
-                            access: Public,
+                            access: HomelessOnly,
                             capacity: 2,
                             objects: [
                                 PlacedObjectDef(id: "shelter_toilet", object_type: "toilet"),

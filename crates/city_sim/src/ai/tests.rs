@@ -36,8 +36,55 @@ fn hungry_agent_prefers_food_over_tv() {
         let decision = sim.decision_log(agent).unwrap().latest().unwrap();
         assert_eq!(decision.trigger, DecisionTrigger::Start);
         assert!(decision.roll.is_some());
-        assert_eq!(decision.considered, 2);
+        // Das jeweils andere Bedürfnis ist fast gedeckt: kein Anlass (Notiz 0017).
+        assert_eq!(decision.considered, 1);
     }
+}
+
+/// Notiz 0017 (Issue #46): Ohne Anlass wird nichts angeboten. Ein Rest wie
+/// `social` beim Frühstück oder eine Vorliebe (Kochen bei Sparsamen) trägt
+/// keine Mahlzeit, solange Hunger und Durst gedeckt sind.
+#[test]
+fn nothing_is_offered_without_occasion() {
+    let mut sim = SimWorld::new(3, &registry());
+    sim.set_decision_logging(true);
+    let living = place(&sim, "apt_1_living");
+    sim.spawn_object(ObjectId(1), "stove", living).unwrap();
+    sim.spawn_object(ObjectId(2), "bakery_counter", living)
+        .unwrap();
+    let agent = sim.spawn_agent(AgentId(1));
+    let known = home_known(&sim);
+    sim.place_agent(agent, living, known);
+    sim.world_mut().entity_mut(agent).insert(Personality {
+        thrift: 1.0,
+        sociability: 1.0,
+        ..Personality::default()
+    });
+
+    // Satt, aber einsam: Weder Frühstück (nur `social` fehlt) noch Kochen
+    // (nur die Vorliebe) wird angeboten; der Agent wartet.
+    set_needs(
+        &mut sim,
+        agent,
+        &[("hunger", 100.0), ("thirst", 100.0), ("social", 0.0)],
+    );
+    decide_now(&mut sim, agent);
+    let decision = sim.decision_log(agent).unwrap().latest().unwrap();
+    assert_eq!(decision.considered, 0, "{:?}", decision.candidates);
+    assert_eq!(decision.outcome, DecisionOutcome::Idle);
+
+    // Hungrig: beides wird wieder angeboten.
+    set_needs(&mut sim, agent, &[("hunger", 30.0)]);
+    let world = sim.world();
+    let id = AgentId(1);
+    let eval = evaluate(world, id, agent, objects_by_place(world));
+    let offered: BTreeSet<&str> = eval
+        .candidates
+        .iter()
+        .map(|c| c.interaction_id.as_str())
+        .collect();
+    assert!(offered.contains("stove.cook"), "{offered:?}");
+    assert!(offered.contains("bakery.breakfast"), "{offered:?}");
 }
 
 /// Abnahme #10: Während eines harten Arbeitsblocks gewinnt die Pflichtaufgabe
@@ -492,12 +539,13 @@ fn rested_resident_goes_back_to_bed_at_night() {
         .map(|(&id, &e)| (id, e))
         .find(|&(_, e)| sim.world().get::<Role>(e).unwrap().role_id == "retiree")
         .unwrap();
-    for (now, bonus) in [
-        (SimTime::at(0, 3, 0), PLAN_BONUS_BEDTIME),
-        (SimTime::at(0, 14, 0), 0.0),
+    // Tagsüber braucht Schlaf einen Anlass (Notiz 0017), also wenig Energie.
+    for (now, energy, bonus) in [
+        (SimTime::at(0, 3, 0), 100.0, PLAN_BONUS_BEDTIME),
+        (SimTime::at(0, 14, 0), 40.0, 0.0),
     ] {
         sim.world_mut().resource_mut::<Clock>().now = now;
-        set_needs(&mut sim, retiree, &[("energy", 100.0)]);
+        set_needs(&mut sim, retiree, &[("energy", energy)]);
         let world = sim.world();
         let eval = evaluate(world, id, retiree, objects_by_place(world));
         let sleep = eval
@@ -506,6 +554,18 @@ fn rested_resident_goes_back_to_bed_at_night() {
             .find(|c| c.interaction_id == "bed.sleep")
             .unwrap_or_else(|| panic!("um {now} kein Bett angeboten"));
         assert_eq!(sleep.plan_bonus, bonus, "um {now}");
+        if bonus == 0.0 {
+            // Ausgeruht und ohne Schlafenszeit: kein Anlass, kein Bett.
+            set_needs(&mut sim, retiree, &[("energy", 100.0)]);
+            let world = sim.world();
+            let eval = evaluate(world, id, retiree, objects_by_place(world));
+            assert!(
+                eval.candidates
+                    .iter()
+                    .all(|c| c.interaction_id != "bed.sleep"),
+                "um {now}: ausgeruht kein Bett"
+            );
+        }
         if bonus > 0.0 {
             assert_eq!(
                 eval.candidates[0].interaction_id, "bed.sleep",
@@ -846,6 +906,8 @@ fn money_cost_and_money_condition_shape_candidates() {
         .map(|(&id, &e)| (id, e))
         .find(|&(_, e)| sim.world().get::<Role>(e).unwrap().role_id == "retiree")
         .unwrap();
+    // Ohne Hunger fehlt dem Kochen seit #46 der Anlass, dann gäbe es keine Kandidaten.
+    set_needs(&mut sim, retiree, &[("hunger", 10.0)]);
     let world = sim.world();
     let balance = crate::economy::household_balance(world, retiree).unwrap();
     assert!(balance > price);
