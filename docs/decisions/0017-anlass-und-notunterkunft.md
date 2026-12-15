@@ -72,11 +72,24 @@ Daraus ergeben sich diese Schwellen:
 | Toilette | Blase | Blase unter etwa 63 |
 | Duschen, Hände waschen | Hygiene | Hygiene unter 60 |
 | Fernsehen | Spaß | Spaß unter etwa 63 |
+| Ausruhen auf dem Sofa | Komfort, Spaß | Spaß unter etwa 63 (Komfort unter etwa 67) |
 | Schlafen außerhalb der Schlafenszeit | Energie | Energie unter etwa 72 |
 
 Ein zweites Frühstück direkt nach dem ersten gibt es damit nur, wenn der
 Hunger danach noch unter etwa 73 liegt, also nach einem Frühstück aus großem
 Hunger heraus.
+
+- **Sofa.** `sofa.relax` warb bisher mit Komfort 25 und Spaß 10. Damit war
+  Komfort das einzige Hauptbedürfnis. Komfort baut in M1 nicht ab und startet
+  bei 70 (Dringlichkeit 0,09). Mit der Anlass-Regel allein hatte das Sofa
+  nie einen Anlass und startete in sieben Tagen kein einziges Mal
+  (Seeds 1–3; ohne Anlass-Regel 129/120/119).
+  - Die Werbung folgt jetzt der Wirkung: 20 Komfort je Stunde über höchstens
+    45 Minuten ergeben 15. Mit `{ "comfort": 15, "fun": 10 }` ist Spaß ein
+    Hauptbedürfnis und gibt den Anlass.
+  - Keine Lösung war ein Abbau oder eine flachere Kurve für Komfort. Komfort
+    erreicht ohne Senke nach drei Tagen 100 (Seed 1). Danach wäre das Sofa wieder tot.
+    Situativer Komfort kommt erst mit dem Raumklima.
 
 ## Alternativen
 
@@ -113,13 +126,13 @@ die Tage):
 
 | Kennzahl | vorher | nachher |
 | --- | --- | --- |
-| Schlafstunden je Bewohner und Tag | 15,96 | 14,79 |
-| Mahlzeiten je Bewohner und Tag | 7,24 | 2,07 |
-| Wegminuten je Bewohner und Tag | 49,0 | 43,3 |
+| Schlafstunden je Bewohner und Tag | 15,96 | 14,76 |
+| Mahlzeiten je Bewohner und Tag | 7,24 | 2,06 |
+| Wegminuten je Bewohner und Tag | 49,0 | 44,3 |
 | niedrigster Hunger | 9,4 | 11,5 |
-| niedrigster Durst | 16,8 | 17,5 |
-| niedrigste Blase | 13,5 | 10,7 |
-| niedrigste Energie | 11,9 | 13,4 |
+| niedrigster Durst | 16,8 | 13,9 |
+| niedrigste Blase | 13,5 | 10,9 |
+| niedrigste Energie | 11,9 | 11,3 |
 | niedrigste Hygiene | 3,4 | 0,0 |
 
 - Alle vier Szenario-Erwartungen bleiben erfüllt.
@@ -129,18 +142,30 @@ die Tage):
   - `housed_residents_never_use_the_shelter`
   - `nobody_repeats_a_meal_while_fed`: Satt heißt dort Hunger und Durst ab 80.
   - Beide schlagen ohne diese Änderung fehl.
+  - `every_placed_npc_interaction_starts_within_a_week`: Jede NPC-Interaktion
+    eines platzierten Objekts startet mindestens einmal. Er meldete das tote
+    Sofa. Ausgenommen ist `tram.board`; Reisen bewertet M1 nicht, die Tram
+    startet auch vorher nie.
 - Bewohner sind öfter untätig. Das ist gewollt: Wer nichts braucht, wartet,
   statt Reste abzuarbeiten. Im Determinismus-Lauf sinkt `schedule_runs` um
-  gut ein Drittel (Tag 1: 3173 → 2059).
+  gut ein Drittel (Tag 1: 3173 → 2091).
 - **Hygiene:** Duschen ohne Anlass fallen weg, die bisher die Hygiene
   nebenbei hoch hielten. Pendler und Verkäufer, die morgens die Dusche
-  auslassen, kommen nachts auf Hygiene 0. Die Morgenroutine kennt keinen
+  auslassen, kommen nachts auf Hygiene 0.
+  - Seeds 1–12, sieben Tage, Abtastung alle 10 Minuten: Je Seed fallen 2–6
+    Bewohner unter Hygiene 1, einzelne bis zu 450 Minuten lang. Vorher waren
+    es 0–3 Bewohner mit höchstens 80 Minuten.
+  - `shower.use` startet in Seed 1 nur noch 282-mal statt 532-mal. Die Morgenroutine kennt keinen
   Vorzug für die Dusche, obwohl `shower.use` den Tag `morning` trägt. Hygiene
   ist keine Szenario-Erwartung; ein Planbonus für die Morgenroutine gehört in
   ein eigenes Issue.
+- **Sofa:** `sofa.relax` startet in sieben Tagen 94/107/99-mal (Seeds 1–3,
+  vorher 129/120/119). Davon folgen 34/32/31 direkt auf ein Ausruhen, wenn der
+  Spaß danach noch unter etwa 63 liegt. In Seed 1 liegt Komfort ab Tag 3 bei
+  allen Bewohnern bei 100; der Anlass kommt dann nur noch vom Spaß.
 - **Imbiss:** `kiosk.snack` folgt noch direkt auf sich selbst, wenn danach
-  der Durst noch bei 75 oder darunter liegt (Seeds 1–3: 47-mal, Durst meist
-  um 70). Durst ist dort ein Hauptbedürfnis; das ist eine Wiederholung mit
+  der Durst noch bei 75 oder darunter liegt (Seeds 1–3: 16 + 18 + 13 = 47-mal,
+  Durst meist um 70). Durst ist dort ein Hauptbedürfnis; das ist eine Wiederholung mit
   Anlass.
 - **Einsame Bewohner:** Wer `social` 0 hat, holt sich Soziales nur über
   Frühstück und Imbiss. Abhilfe schaffen soziale Interaktionen (Projektplan:

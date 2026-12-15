@@ -1093,3 +1093,48 @@ fn nobody_repeats_a_meal_while_fed() {
         );
     }
 }
+
+/// Issue #46 (Notiz 0017): Jede NPC-Interaktion eines im Mini-Viertel
+/// platzierten Objekts startet in sieben Tagen mindestens einmal (je Seed 1–3).
+/// Fängt Interaktionen, die die Anlass-Regel nie anbietet, etwa weil ihr
+/// Hauptbedürfnis nie spürbar wird.
+#[test]
+fn every_placed_npc_interaction_starts_within_a_week() {
+    for seed in [1, 2, 3] {
+        let (reg, mut sim) = populated(seed);
+        let placed: BTreeSet<&str> = reg
+            .district_layout("mini")
+            .unwrap()
+            .placed_objects()
+            .iter()
+            .map(|o| o.object_type.as_str())
+            .collect();
+        let expected: BTreeSet<String> = placed
+            .iter()
+            .flat_map(|t| reg.objects[*t].interactions.iter())
+            .filter(|id| {
+                reg.interactions[id.as_str()]
+                    .modes
+                    .contains(&city_content::ExecutionMode::Npc)
+            })
+            // Reisen bewertet M1 nicht (kein Bedürfnis „travel“, Score nie
+            // positiv); die Tram startet schon vor Notiz 0017 nie.
+            .filter(|id| id.as_str() != "tram.board")
+            .cloned()
+            .collect();
+        let mut started: BTreeSet<String> = BTreeSet::new();
+        for day in 1..=7 {
+            sim.run_until(SimTime::at(day, 0, 0), true);
+            for ev in sim.drain_task_events() {
+                if matches!(ev.kind, TaskEventKind::Started { .. }) {
+                    started.insert(ev.interaction_id.clone());
+                }
+            }
+        }
+        let missing: Vec<&String> = expected.difference(&started).collect();
+        assert!(
+            missing.is_empty(),
+            "Seed {seed}: nie gestartet: {missing:?}"
+        );
+    }
+}
