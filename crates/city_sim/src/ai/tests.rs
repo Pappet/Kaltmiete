@@ -438,3 +438,85 @@ fn no_sleep_offered_after_the_alarm() {
         );
     }
 }
+
+/// Notiz 0013: Zum Aufbruch (Schichtbeginn minus Weg und Vorlauf) zählt der
+/// Pflichtdruck ohne Planstrafe, Untätige werden genau dann geweckt, und was
+/// über den Aufbruch hinaus liefe, wird nicht angeboten.
+#[test]
+fn commuter_leaves_in_time_for_the_shift() {
+    use crate::day_plan::{DayPlans, Role};
+    let reg = registry();
+    let mut sim = SimWorld::new(1, &reg);
+    sim.populate_district(&reg, "mini").unwrap();
+    let (id, commuter) = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .map(|(&id, &e)| (id, e))
+        .find(|&(_, e)| sim.world().get::<Role>(e).unwrap().role_id == "commuter")
+        .unwrap();
+    let world = sim.world();
+    let shift = world
+        .get::<DayPlans>(commuter)
+        .unwrap()
+        .next_shift_start(sim.now())
+        .unwrap();
+    let here = world.get::<Location>(commuter).unwrap().place;
+    let work = world.get::<Role>(commuter).unwrap().workplace.unwrap();
+    let route = world
+        .resource::<PlaceIndex>()
+        .route_ticks(here, work, &agent_access(world, commuter))
+        .unwrap();
+    let departure = SimTime(shift.ticks() - route - DUTY_LEAD_TICKS);
+    let minute = SimTime::TICKS_PER_MINUTE;
+
+    let evaluate_at = |sim: &mut SimWorld, now: SimTime| {
+        sim.world_mut().resource_mut::<Clock>().now = now;
+        set_needs(sim, commuter, &[("hunger", 10.0)]);
+        let world = sim.world();
+        evaluate(world, id, commuter, &objects_by_place(world))
+    };
+    let duty = |eval: &Evaluation| {
+        eval.candidates
+            .iter()
+            .find(|c| c.interaction_id == "work.commuter_shift")
+            .map(|c| (c.duty, c.plan_penalty))
+            .unwrap()
+    };
+
+    let before = evaluate_at(&mut sim, SimTime(departure.ticks() - minute));
+    assert_eq!(before.departure, Some(departure), "Weckung zum Aufbruch");
+    assert_eq!(duty(&before).0, 0.0, "vor dem Aufbruch kein Pflichtdruck");
+    let catalog = sim.world().resource::<ObjectCatalog>();
+    for c in &before.candidates {
+        let max = catalog.interactions[&c.interaction_id].duration.max_ticks();
+        assert!(
+            c.interaction_id == "work.commuter_shift"
+                || before_end(departure, minute, c.route_ticks, max),
+            "{} liefe über den Aufbruch hinaus",
+            c.interaction_id
+        );
+    }
+    assert!(
+        !before
+            .candidates
+            .iter()
+            .any(|c| c.interaction_id == "stove.cook"),
+        "Kochen dauert zu lange"
+    );
+
+    let at = evaluate_at(&mut sim, departure);
+    let (pressure, penalty) = duty(&at);
+    assert!(pressure > 0.0, "zum Aufbruch zählt der Pflichtdruck");
+    assert_eq!(penalty, 0.0, "der Weg beginnt noch in der Morgenroutine");
+    assert_eq!(
+        at.departure, None,
+        "Aufbruch liegt nicht mehr in der Zukunft"
+    );
+}
+
+/// Endet eine Interaktion, die eine Minute vor `departure` beginnt, rechtzeitig?
+fn before_end(departure: SimTime, minute: u64, route: u64, max: u64) -> bool {
+    departure.ticks() - minute + route + max <= departure.ticks()
+}

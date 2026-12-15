@@ -3,6 +3,8 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-14
 - **Phase:** 1 (M1, Issue #30)
+- **Ergänzt durch:** 0013 (Aufbruch zur Schicht: Puffer 50 min, Schichtgrenze
+  am Aufbruch als Ausschluss statt Strafe)
 
 ## Kontext
 
@@ -117,10 +119,10 @@ keine zusätzlichen Wegsuchen für Läden, Bäder und Wohnzimmer.
   Tage 0–7 ab (Montag bis Montag, mit dem Sonntagsdienst der Bäcker). Er prüft
   „Aufbruch höchstens 30 min nach Schichtbeginn“, „Tagesmaximum der Energie
   mindestens 60“ und „kein Schlaf unter 30 min“.
-- **Offen: Vorlaufzeit.** Pflichtdruck zählt erst im Arbeitsblock (Notiz 0007).
-  Wer einen Weg hat, bricht deshalb frühestens zu Schichtbeginn auf und kommt
-  um die Wegzeit zu spät; bei Pendlern sind das etwa 25 Minuten. Das ist älter
-  als #30 und bleibt so, bis Pflichtdruck die Wegzeit vorwegnimmt.
+- **Gelöst in #32 (Notiz 0013): Vorlaufzeit.** Pflichtdruck zählte erst im
+  Arbeitsblock (Notiz 0007). Wer einen Weg hatte, brach deshalb frühestens zu
+  Schichtbeginn auf und kam um die Wegzeit zu spät; bei Pendlern waren das etwa
+  25 Minuten.
 - **Offen: Bäcker-Energie.** `oven.bake` kostet so viel Energie, dass Bäcker
   gegen Schichtende jeden Tag bei 0 ankommen, auch ausgeschlafen. Das ist eine
   Balance-Frage für den Content, kein Schlafproblem.
