@@ -135,6 +135,8 @@ InteractionsFile(
             modes: [Npc, PlayerActive, PlayerAuto],
             interruptible: Priority(50),
             effects: [
+                // Klein gehalten: Eine 10-Stunden-Schicht muss mit dem
+                // Verfall (4/h) aus einer Nacht Schlaf reichen (#33).
                 ChangeNeed("energy", -1),
                 ChangeNeed("social", 5),
             ],
@@ -166,6 +168,7 @@ InteractionsFile(
             modes: [Npc, PlayerAuto],
             interruptible: Priority(60),
             effects: [
+                // Mit dem Verfall etwa 10 Energie je Stunde Backen (#33).
                 ChangeNeed("energy", -3),
             ],
             advertises: { "duty": 45 },
