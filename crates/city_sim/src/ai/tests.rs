@@ -77,7 +77,7 @@ fn nothing_is_offered_without_occasion() {
     set_needs(&mut sim, agent, &[("hunger", 30.0)]);
     let world = sim.world();
     let id = AgentId(1);
-    let eval = evaluate(world, id, agent, &objects_by_place(world));
+    let eval = evaluate(world, id, agent, objects_by_place(world));
     let offered: BTreeSet<&str> = eval
         .candidates
         .iter()
@@ -476,7 +476,7 @@ fn no_sleep_offered_after_the_alarm() {
         sim.world_mut().resource_mut::<Clock>().now = now;
         set_needs(&mut sim, commuter, &[("energy", 0.0)]);
         let world = sim.world();
-        let eval = evaluate(world, id, commuter, &objects_by_place(world));
+        let eval = evaluate(world, id, commuter, objects_by_place(world));
         assert_eq!(
             eval.candidates
                 .iter()
@@ -512,7 +512,7 @@ fn rested_resident_goes_back_to_bed_at_night() {
         sim.world_mut().resource_mut::<Clock>().now = now;
         set_needs(&mut sim, retiree, &[("energy", energy)]);
         let world = sim.world();
-        let eval = evaluate(world, id, retiree, &objects_by_place(world));
+        let eval = evaluate(world, id, retiree, objects_by_place(world));
         let sleep = eval
             .candidates
             .iter()
@@ -523,7 +523,7 @@ fn rested_resident_goes_back_to_bed_at_night() {
             // Ausgeruht und ohne Schlafenszeit: kein Anlass, kein Bett.
             set_needs(&mut sim, retiree, &[("energy", 100.0)]);
             let world = sim.world();
-            let eval = evaluate(world, id, retiree, &objects_by_place(world));
+            let eval = evaluate(world, id, retiree, objects_by_place(world));
             assert!(
                 eval.candidates
                     .iter()
@@ -551,7 +551,7 @@ fn rested_resident_goes_back_to_bed_at_night() {
         .unwrap();
     assert!(wake < now + 7 * SimTime::TICKS_PER_HOUR, "Weckzeit {wake}");
     let world = sim.world();
-    let eval = evaluate(world, id, retiree, &objects_by_place(world));
+    let eval = evaluate(world, id, retiree, objects_by_place(world));
     let bed = &eval.candidates[0];
     let ends_at = crate::objects::start_interaction_in_world(
         sim.world_mut(),
@@ -592,7 +592,7 @@ fn thirst_wakes_the_sleeper() {
     // Fast verdurstet: kein Schlaf, aber Wasser ohne Planstrafe.
     set_needs(&mut sim, retiree, &[("energy", 20.0), ("thirst", 12.0)]);
     let world = sim.world();
-    let eval = evaluate(world, id, retiree, &objects_by_place(world));
+    let eval = evaluate(world, id, retiree, objects_by_place(world));
     assert!(
         !eval
             .candidates
@@ -611,7 +611,7 @@ fn thirst_wakes_the_sleeper() {
     // verliert ein Schlafender 10 − 7 = 3 pro Stunde.
     set_needs(&mut sim, retiree, &[("energy", 20.0), ("thirst", 25.0)]);
     let world = sim.world();
-    let eval = evaluate(world, id, retiree, &objects_by_place(world));
+    let eval = evaluate(world, id, retiree, objects_by_place(world));
     let bed = eval
         .candidates
         .iter()
@@ -735,7 +735,7 @@ fn alarm_starts_the_morning_routine() {
         sim.world_mut().resource_mut::<Clock>().now = now;
         set_needs(&mut sim, commuter, &[("hygiene", 20.0)]);
         let world = sim.world();
-        let eval = evaluate(world, id, commuter, &objects_by_place(world));
+        let eval = evaluate(world, id, commuter, objects_by_place(world));
         assert_eq!(eval.block.map(|b| b.0), Some(kind), "um {now}");
         let shower = eval
             .candidates
@@ -782,7 +782,7 @@ fn commuter_leaves_in_time_for_the_shift() {
         sim.world_mut().resource_mut::<Clock>().now = now;
         set_needs(sim, commuter, &[("hunger", 10.0)]);
         let world = sim.world();
-        evaluate(world, id, commuter, &objects_by_place(world))
+        evaluate(world, id, commuter, objects_by_place(world))
     };
     let duty = |eval: &Evaluation| {
         eval.candidates

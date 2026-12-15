@@ -2,7 +2,7 @@ use super::*;
 use crate::ai::{DecisionOutcome, Location, Personality};
 use crate::day_plan::Role;
 use crate::execution::TaskEventKind;
-use crate::objects::{ObjectIndex, SmartObject};
+use crate::objects::{ObjectIndex, ObjectsByPlace, SmartObject};
 use crate::scheduler::AgentIndex;
 use crate::test_support::registry;
 use crate::world::SimWorld;
@@ -1137,4 +1137,27 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             "Seed {seed}: nie gestartet: {missing:?}"
         );
     }
+}
+
+/// Profil #42: Der gepflegte Index „Objekte nach Ort“ entspricht genau dem
+/// früheren Neuaufbau aus `ObjectIndex` (je Ort aufsteigend nach
+/// `ObjectId`), auch über mehrere Viertel hinweg.
+#[test]
+fn objects_by_place_matches_a_rebuild() {
+    let mut reg = registry();
+    let ids = reg.copy_district("mini", 3).unwrap();
+    // Seed abseits von 1, damit nicht nur der Standardlauf abgedeckt ist.
+    let mut sim = SimWorld::new(7, &reg);
+    // Umgekehrte Reihenfolge: Die IDs der Viertel kommen nicht aufsteigend.
+    for id in ids.iter().rev() {
+        sim.populate_district(&reg, id).unwrap();
+    }
+    let world = sim.world();
+    let mut rebuilt: BTreeMap<PlaceId, Vec<(ObjectId, Entity)>> = BTreeMap::new();
+    for (&id, &entity) in &world.resource::<ObjectIndex>().0 {
+        let place = world.get::<SmartObject>(entity).unwrap().place;
+        rebuilt.entry(place).or_default().push((id, entity));
+    }
+    assert!(rebuilt.len() > 10);
+    assert_eq!(world.resource::<ObjectsByPlace>().0, rebuilt);
 }

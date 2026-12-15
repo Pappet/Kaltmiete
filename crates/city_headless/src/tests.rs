@@ -211,3 +211,77 @@ fn copies_and_measurement_keep_the_simulation() {
         assert_eq!(perf.days[0].ticks.is_some(), mode == perf::TickMode::Ticks);
     }
 }
+
+/// Profil #42 (Feature `profile`): Die Profil-Layer zählt Betreten und
+/// Verlassen je Span, liest den Namen aus dem Feld `name` wie bei
+/// `bevy_ecs`-Systemen und trennt die Eigenzeit von inneren Spans.
+#[cfg(feature = "profile")]
+#[test]
+fn profile_layer_counts_spans() {
+    use crate::profile::ProfileLayer;
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    let layer = ProfileLayer::default();
+    let subscriber = tracing_subscriber::registry().with(layer.clone());
+    tracing::subscriber::with_default(subscriber, || {
+        for _ in 0..3 {
+            let _outer = tracing::info_span!("outer").entered();
+            let _inner = tracing::info_span!("system", name = "modul::innen").entered();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // Einmal erzeugt, zweimal betreten (wie die System-Spans).
+        let span = tracing::info_span!("again");
+        span.in_scope(|| {});
+        span.in_scope(|| {});
+    });
+    let stats = layer.snapshot();
+    assert_eq!(stats.len(), 3, "{stats:?}");
+    assert_eq!(stats["outer"].count, 3);
+    assert_eq!(stats["system innen"].count, 3);
+    assert_eq!(stats["again"].count, 2);
+    let (outer, inner) = (stats["outer"], stats["system innen"]);
+    assert!(inner.total >= std::time::Duration::from_millis(3));
+    assert!(outer.total >= inner.total);
+    assert!(outer.self_time <= outer.total - inner.total);
+    assert_eq!(inner.self_time, inner.total);
+    assert!(inner.max <= inner.total);
+    let table = layer.table(outer.total);
+    assert!(table.contains("system innen"), "{table}");
+}
+
+/// Profil #42 (Feature `profile`): Mit Profil-Layer simuliert der Runner
+/// bitgleich, und jedes System der Simulation erscheint einmal je
+/// Schedule-Lauf im Profil.
+#[cfg(feature = "profile")]
+#[test]
+fn profile_keeps_the_simulation() {
+    use crate::profile::ProfileLayer;
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    let registry = registry();
+    let config = config(2, Vec::new());
+    let plain = run(&config, &registry).unwrap();
+    let layer = ProfileLayer::default();
+    let subscriber = tracing_subscriber::registry().with(layer.clone());
+    // Die Welt entsteht im Gültigkeitsbereich des Subscribers, sonst blieben
+    // die System-Spans stumm (`bevy_ecs` legt sie beim Hinzufügen der Systeme
+    // an).
+    let profiled =
+        tracing::subscriber::with_default(subscriber, || run(&config, &registry).unwrap());
+    assert_eq!(profiled, plain);
+    let runs: u64 = plain.days.iter().map(|d| d.schedule_runs).sum();
+    let stats = layer.snapshot();
+    for key in [
+        "schedule DefaultSchedule",
+        "system apply_intents",
+        "system wake_agents",
+        "system decide_actions",
+        "system advance_travel",
+        "system advance_interactions",
+        "system generate_day_plans_system",
+    ] {
+        assert_eq!(stats.get(key).map(|s| s.count), Some(runs), "{key}");
+    }
+    assert!(stats["decide_evaluate_agent"].count > 0);
+    assert!(stats["decide_evaluate"].count <= runs);
+}
