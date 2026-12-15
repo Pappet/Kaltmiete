@@ -17,6 +17,8 @@ use city_sim::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod perf;
+
 /// Messraster für Bedürfnisse und steckende Agenten.
 pub const SAMPLE_MINUTES: u64 = 10;
 
@@ -75,6 +77,8 @@ impl std::fmt::Display for Violation {
 pub struct Report {
     pub scenario: String,
     pub district: String,
+    /// Exemplare des Viertels (Original eingeschlossen).
+    pub copies: usize,
     pub seed: u64,
     pub residents: usize,
     pub days: Vec<DayMetrics>,
@@ -118,7 +122,9 @@ impl Report {
 #[derive(Clone, Debug)]
 pub struct RunConfig {
     pub name: String,
-    pub district: String,
+    /// Viertel in Bevölkerungsreihenfolge; das erste ist das Original, die
+    /// übrigen sind Kopien aus [`ScenarioDef::districts`].
+    pub districts: Vec<String>,
     pub seed: u64,
     pub days: u64,
     /// Zusätzliche anonyme Last-Agenten ohne Ort.
@@ -130,7 +136,7 @@ impl RunConfig {
     pub fn from_scenario(scenario: &ScenarioDef) -> Self {
         Self {
             name: scenario.name.clone(),
-            district: scenario.district.clone(),
+            districts: scenario.districts(),
             seed: scenario.seed,
             days: scenario.days,
             load_agents: 0,
@@ -171,9 +177,13 @@ struct Resident {
 /// Aufbau (z. B. unbekanntes Viertel), nie verletzte Erwartungen.
 pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
     let mut sim = SimWorld::new(config.seed, registry);
-    let summary = sim
-        .populate_district(registry, &config.district)
-        .map_err(|e| format!("Viertel `{}`: {e}", config.district))?;
+    let mut resident_count = 0;
+    for district in &config.districts {
+        resident_count += sim
+            .populate_district(registry, district)
+            .map_err(|e| format!("Viertel `{district}`: {e}"))?
+            .residents;
+    }
     // Anonyme Last-Agenten; kleine IDs kollidieren nie mit generierten.
     for i in 0..config.load_agents {
         sim.spawn_agent(AgentId(i));
@@ -430,9 +440,10 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
 
     Ok(Report {
         scenario: config.name.clone(),
-        district: config.district.clone(),
+        district: config.districts.first().cloned().unwrap_or_default(),
+        copies: config.districts.len(),
         seed: config.seed,
-        residents: summary.residents,
+        residents: resident_count,
         days,
         violations,
     })
@@ -589,12 +600,6 @@ fn check_opening(
     max_delay: u64,
     violations: &mut Vec<Violation>,
 ) {
-    let Some(def) = registry.district(&config.district) else {
-        return;
-    };
-    let Some(layout) = registry.district_layout(&config.district) else {
-        return;
-    };
     let world = sim.world();
     let places = world.resource::<PlaceIndex>();
     let objects = world.resource::<ObjectIndex>();
@@ -611,58 +616,72 @@ fn check_opening(
         .values()
         .filter_map(|r| r.workplace_kind.as_deref())
         .collect();
-    for unit in def.buildings.iter().flat_map(|b| &b.units) {
-        for room in &unit.rooms {
-            let Some(hours) = &room.opening_hours else {
-                continue;
-            };
-            if !workplace_kinds.contains(room.kind.as_str()) {
-                continue; // Betrieb ohne Personal-Rolle (z. B. Tafel)
-            }
-            let Some(unit_id) = layout.place_id(&room.id).and_then(unit_of) else {
-                continue;
-            };
-            for day in 0..config.days {
-                let weekday = Weekday::from_day_index(day);
-                if !hours.days.contains(&weekday) {
+    let copies = config.districts.len() > 1;
+    for district in &config.districts {
+        let (Some(def), Some(layout)) = (
+            registry.district(district),
+            registry.district_layout(district),
+        ) else {
+            continue;
+        };
+        for unit in def.buildings.iter().flat_map(|b| &b.units) {
+            for room in &unit.rooms {
+                let Some(hours) = &room.opening_hours else {
                     continue;
-                }
-                let open_at = SimTime::at(day, 0, 0)
-                    + u64::from(hours.open_minute) * SimTime::TICKS_PER_MINUTE;
-                let first = tasks
-                    .iter()
-                    .filter(|t| t.duty)
-                    .filter_map(|t| t.arrived.map(|a| (a, t.object)))
-                    .filter(|&(a, _)| a.day() == day)
-                    .filter(|&(_, o)| place_of(o).and_then(unit_of).as_ref() == Some(&unit_id))
-                    .map(|(a, _)| a)
-                    .min();
-                let deadline = open_at + max_delay * SimTime::TICKS_PER_MINUTE;
-                let opens = format!(
-                    "{} ({}) öffnet am {} um {:02}:{:02}",
-                    unit.name,
-                    room.id,
-                    weekday_name(weekday),
-                    hours.open_minute / 60,
-                    hours.open_minute % 60
-                );
-                let message = match first {
-                    None => Some(format!("{opens}, aber den ganzen Tag kommt kein Personal")),
-                    Some(at) if at > deadline => Some(format!(
-                        "{opens}, Personal kommt erst {:02}:{:02}",
-                        at.hour(),
-                        at.minute()
-                    )),
-                    Some(_) => None,
                 };
-                if let Some(message) = message {
-                    violations.push(Violation {
-                        day: day + 1,
-                        at: deadline,
-                        agent: None,
-                        rule: "Öffnungszeit".into(),
-                        message,
-                    });
+                if !workplace_kinds.contains(room.kind.as_str()) {
+                    continue; // Betrieb ohne Personal-Rolle (z. B. Tafel)
+                }
+                let Some(unit_id) = layout.place_id(&room.id).and_then(unit_of) else {
+                    continue;
+                };
+                for day in 0..config.days {
+                    let weekday = Weekday::from_day_index(day);
+                    if !hours.days.contains(&weekday) {
+                        continue;
+                    }
+                    let open_at = SimTime::at(day, 0, 0)
+                        + u64::from(hours.open_minute) * SimTime::TICKS_PER_MINUTE;
+                    let first = tasks
+                        .iter()
+                        .filter(|t| t.duty)
+                        .filter_map(|t| t.arrived.map(|a| (a, t.object)))
+                        .filter(|&(a, _)| a.day() == day)
+                        .filter(|&(_, o)| place_of(o).and_then(unit_of).as_ref() == Some(&unit_id))
+                        .map(|(a, _)| a)
+                        .min();
+                    let deadline = open_at + max_delay * SimTime::TICKS_PER_MINUTE;
+                    let opens = format!(
+                        "{}{} ({}) öffnet am {} um {:02}:{:02}",
+                        if copies {
+                            format!("{district}: ")
+                        } else {
+                            String::new()
+                        },
+                        unit.name,
+                        room.id,
+                        weekday_name(weekday),
+                        hours.open_minute / 60,
+                        hours.open_minute % 60
+                    );
+                    let message = match first {
+                        None => Some(format!("{opens}, aber den ganzen Tag kommt kein Personal")),
+                        Some(at) if at > deadline => Some(format!(
+                            "{opens}, Personal kommt erst {:02}:{:02}",
+                            at.hour(),
+                            at.minute()
+                        )),
+                        Some(_) => None,
+                    };
+                    if let Some(message) = message {
+                        violations.push(Violation {
+                            day: day + 1,
+                            at: deadline,
+                            agent: None,
+                            rule: "Öffnungszeit".into(),
+                            message,
+                        });
+                    }
                 }
             }
         }

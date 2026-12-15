@@ -5,6 +5,7 @@
 //! cargo run -p city_headless -- --check-determinism --days 3
 //! cargo run -p city_headless -- --district mini --agents 150   # plus Last-Agenten
 //! cargo run -p city_headless -- --scenario scenarios/mini_7_tage.ron --report json
+//! cargo run --release -p city_headless -- --scenario scenarios/last_300.ron --perf ticks
 //! ```
 //!
 //! Die Welt entsteht aus dem Viertel `--district` (Standard `mini`):
@@ -16,8 +17,14 @@
 //! `--scenario <datei>` legt Viertel, Seed, Tage und Erwartungen fest (Issue
 //! #14). Exit-Code 1, wenn eine Erwartung verletzt ist; der erste Verstoß
 //! steht auf stderr. Exit-Code 2 bei Bedien- oder Content-Fehlern.
+//!
+//! `--copies N` simuliert N unabhängige Exemplare des Viertels (Lasttest).
+//! `--perf days|ticks` misst statt des Reports die Laufzeit (Issue #17):
+//! pro Spieltag eine JSON-Zeile mit Echtzeit, mit `ticks` zusätzlich
+//! Tick-Dauern gegen das Budget `--tick-budget-ms` (Standard 8).
 
 use city_content::{Registry, ScenarioDef};
+use city_headless::perf::{TickMode, measure};
 use city_headless::{Report, RunConfig, run};
 use serde::Serialize;
 use std::process::ExitCode;
@@ -36,6 +43,9 @@ struct Args {
     content: String,
     scenario: Option<String>,
     report: Option<ReportFormat>,
+    copies: Option<u32>,
+    perf: Option<TickMode>,
+    tick_budget_ms: f64,
     check_determinism: bool,
 }
 
@@ -48,6 +58,9 @@ fn parse_args() -> Result<Args, String> {
         content: "content".into(),
         scenario: None,
         report: None,
+        copies: None,
+        perf: None,
+        tick_budget_ms: 8.0,
         check_determinism: false,
     };
     let mut it = std::env::args().skip(1);
@@ -83,11 +96,31 @@ fn parse_args() -> Result<Args, String> {
                     other => return Err(format!("--report: unbekanntes Format `{other}`")),
                 })
             }
+            "--copies" => {
+                args.copies = Some(
+                    value("--copies")?
+                        .parse()
+                        .map_err(|e| format!("--copies: {e}"))?,
+                )
+            }
+            "--perf" => {
+                args.perf = Some(match value("--perf")?.as_str() {
+                    "days" => TickMode::Days,
+                    "ticks" => TickMode::Ticks,
+                    other => return Err(format!("--perf: unbekannter Modus `{other}`")),
+                })
+            }
+            "--tick-budget-ms" => {
+                args.tick_budget_ms = value("--tick-budget-ms")?
+                    .parse()
+                    .map_err(|e| format!("--tick-budget-ms: {e}"))?
+            }
             "--check-determinism" => args.check_determinism = true,
             "-h" | "--help" => {
                 println!(
                     "city_headless [--scenario DATEI] [--report json|csv] [--days N] [--district ID] \
-                     [--agents N] [--seed N] [--content DIR] [--check-determinism]"
+                     [--copies N] [--agents N] [--seed N] [--content DIR] [--check-determinism] \
+                     [--perf days|ticks] [--tick-budget-ms MS]"
                 );
                 std::process::exit(0);
             }
@@ -120,32 +153,31 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let mut config = RunConfig {
-        name: "ad hoc".into(),
-        district: "mini".into(),
-        seed: 1,
-        days: 1,
-        load_agents: 0,
-        expectations: Vec::new(),
-    };
-    if let Some(path) = &args.scenario {
-        let scenario = match ScenarioDef::load(path).and_then(|s| {
-            s.apply(&mut registry)?;
-            Ok(s)
-        }) {
+    let mut scenario = match &args.scenario {
+        Some(path) => match ScenarioDef::load(path) {
             Ok(s) => s,
             Err(e) => {
                 eprintln!("Szenario-Fehler: {e}");
                 return ExitCode::from(2);
             }
-        };
-        config = RunConfig::from_scenario(&scenario);
-    }
+        },
+        None => ScenarioDef::ad_hoc("mini", 1, 1),
+    };
     // Kommandozeile vor Szenario.
-    config.days = args.days.unwrap_or(config.days);
-    config.seed = args.seed.unwrap_or(config.seed);
-    config.district = args.district.clone().unwrap_or(config.district);
+    scenario.days = args.days.unwrap_or(scenario.days);
+    scenario.seed = args.seed.unwrap_or(scenario.seed);
+    scenario.district = args.district.clone().unwrap_or(scenario.district);
+    scenario.copies = args.copies.unwrap_or(scenario.copies);
+    if let Err(e) = scenario.apply(&mut registry) {
+        eprintln!("Szenario-Fehler: {e}");
+        return ExitCode::from(2);
+    }
+    let mut config = RunConfig::from_scenario(&scenario);
     config.load_agents = args.agents;
+
+    if let Some(mode) = args.perf {
+        return run_perf(&config, &registry, mode, args.tick_budget_ms);
+    }
 
     let run_checked = || {
         let report = run(&config, &registry).map_err(|e| {
@@ -211,4 +243,65 @@ fn main() -> ExitCode {
         );
     }
     ExitCode::SUCCESS
+}
+
+/// Laufzeitmessung statt Report (Issue #17): eine JSON-Zeile je Spieltag auf
+/// stdout, Zusammenfassung auf stderr.
+fn run_perf(config: &RunConfig, registry: &Registry, mode: TickMode, budget_ms: f64) -> ExitCode {
+    let budget = std::time::Duration::from_secs_f64(budget_ms / 1000.0);
+    let report = match measure(config, registry, mode, budget) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("Fehler: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    for day in &report.days {
+        println!("{}", serde_json::to_string(day).expect("serialisierbar"));
+    }
+    let walls: Vec<f64> = report.days.iter().map(|d| d.wall_ms).collect();
+    let total: f64 = walls.iter().sum();
+    let max = walls.iter().copied().fold(0.0, f64::max);
+    eprintln!(
+        "{} Bewohner in {} Viertel(n), {} Spieltage, Seed {}: Aufbau {:.0} ms, \
+         gesamt {:.2} s, im Mittel {:.0} ms je Spieltag, langsamster Tag {:.0} ms",
+        report.residents,
+        config.districts.len(),
+        report.days.len(),
+        config.seed,
+        report.setup_ms,
+        total / 1000.0,
+        total / walls.len().max(1) as f64,
+        max
+    );
+    if mode == TickMode::Ticks {
+        let worst = report
+            .days
+            .iter()
+            .filter_map(|d| d.ticks.as_ref().map(|t| (d.day, t)))
+            .max_by(|a, b| a.1.tick_max_us.total_cmp(&b.1.tick_max_us));
+        let over: usize = report
+            .days
+            .iter()
+            .filter_map(|d| d.ticks.as_ref())
+            .map(|t| t.ticks_over_budget)
+            .sum();
+        if let Some((day, t)) = worst {
+            eprintln!(
+                "längster Tick {:.0} µs (Tag {day}, {}), {over} Ticks über {budget_ms} ms",
+                t.tick_max_us, t.tick_max_at
+            );
+        }
+    }
+    if let Some(hwm) = peak_memory_kib() {
+        eprintln!("Spitzen-Speicher (VmHWM) {:.1} MiB", hwm as f64 / 1024.0);
+    }
+    ExitCode::SUCCESS
+}
+
+/// Höchster Arbeitsspeicher des Prozesses (nur Linux, sonst `None`).
+fn peak_memory_kib() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+    line.split_whitespace().nth(1)?.parse().ok()
 }
