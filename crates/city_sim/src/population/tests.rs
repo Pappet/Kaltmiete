@@ -1015,12 +1015,12 @@ fn housed_residents_never_use_the_shelter() {
 }
 
 /// Issue #46 (Notiz 0017): Niemand nimmt dieselbe Mahlzeit (Tag `eat`) direkt
-/// noch einmal, solange Hunger und Durst gedeckt sind (beide mindestens 85,
+/// noch einmal, solange Hunger und Durst gedeckt sind (beide mindestens 80,
 /// soweit die Mahlzeit sie bewirbt; Werte aus dem Entscheidungsprotokoll zum
 /// Zeitpunkt der Wahl). Seeds 1–3, sieben Tage, alle Bewohner.
 #[test]
 fn nobody_repeats_a_meal_while_fed() {
-    const FED: f32 = 85.0;
+    const FED: f32 = 80.0;
     for seed in [1, 2, 3] {
         let (reg, mut sim) = populated(seed);
         let meals: BTreeSet<&str> = reg

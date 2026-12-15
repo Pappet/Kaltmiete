@@ -48,27 +48,35 @@ Die Kandidatentabellen im `DecisionLog` zeigen jeweils die Ursache.
     (Leitprinzip 2). Bewohner mit Wohnung finden dort keine Kandidaten mehr.
   - Das entspricht Randfall-Regel 3: Die Notunterkunft bietet Mittellosen
     Schlafplatz und Dusche, und ein geräumter Spieler zieht dorthin.
-- **Anlass.** Die Aktionswahl bietet eine Interaktion nur an, wenn mindestens
-  die Hälfte ihres beworbenen Bedürfnisgewinns tatsächlich fehlt
-  (`MIN_USABLE_GAIN_SHARE` = 0,5). Gezählt wird Σ Δ_b gegen Σ beworben, nur
-  über die bewerteten Bedürfnisse.
+- **Anlass.** Die Aktionswahl bietet eine Interaktion nur an, wenn eines
+  ihrer Hauptbedürfnisse spürbar ist.
+  - Hauptbedürfnisse sind die bewerteten Bedürfnisse, deren beworbener Gewinn
+    mindestens halb so groß ist wie der größte (`PRIMARY_NEED_SHARE` = 0,5).
+  - Spürbar heißt: Dringlichkeit laut Kurve aus `needs.ron` mindestens
+    `MIN_OCCASION_URGENCY` = 0,1.
+  - Nebengewinne wie `social` und `thirst` beim Frühstück oder `comfort` bei
+    Schlaf, Fernsehen und Dusche ordnen die Kandidaten weiter, geben aber
+    keinen Anlass. Dasselbe gilt für Vorlieben.
   - Ausgenommen sind Pflichten, Interaktionen ohne bewertetes Bedürfnis wie
     Reisen, und Schlaf mit Planbonus in der Schlafenszeit (Notiz 0014).
-  - Ohne Anlass wartet der Agent wie bisher 10–60 Minuten bzw. bis zum
+  - Ohne Anlass wartet der Agent wie bisher 10–60 Minuten, längstens bis zum
     nächsten Blockwechsel oder Aufbruch.
-  - Vorlieben und Nebengewinne wie `social` beim Frühstück ordnen nur noch
-    Kandidaten, die einen Anlass haben. Allein reichen sie nicht mehr, eine
-    Interaktion zu wählen.
 
-Beispiele für die Schwelle bei vollen Nebenbedürfnissen:
+Daraus ergeben sich diese Schwellen:
 
-| Interaktion | Wird angeboten, wenn |
-| --- | --- |
-| Frühstück beim Bäcker | Gewinn aus Hunger und Durst zusammen mindestens 33,5 (`social` bringt 8) |
-| Kochen | Hunger unter 67,5 |
-| Wasser trinken | Durst unter 72,5 |
-| Toilette | Blase unter 60 |
-| Schlafen außerhalb der Schlafenszeit | Energie unter etwa 52 (Komfort voll) |
+| Interaktion | Hauptbedürfnis | Wird angeboten bei |
+| --- | --- | --- |
+| Frühstück beim Bäcker, Kochen | Hunger | Hunger unter etwa 73 |
+| Imbiss am Kiosk | Hunger, Durst | Hunger unter etwa 73 oder Durst bis 75 |
+| Wasser trinken | Durst | Durst bis 75 |
+| Toilette | Blase | Blase unter etwa 63 |
+| Duschen, Hände waschen | Hygiene | Hygiene unter 60 |
+| Fernsehen | Spaß | Spaß unter etwa 63 |
+| Schlafen außerhalb der Schlafenszeit | Energie | Energie unter etwa 72 |
+
+Ein zweites Frühstück direkt nach dem ersten gibt es damit nur, wenn der
+Hunger danach noch unter etwa 73 liegt, also nach einem Frühstück aus großem
+Hunger heraus.
 
 ## Alternativen
 
@@ -88,39 +96,58 @@ Beispiele für die Schwelle bei vollen Nebenbedürfnissen:
   werden und lässt die Vorlieben-Schleifen beim Kochen und das Pendeln
   zwischen Wasserhahn und Händewaschen bestehen. Verworfen zugunsten der
   allgemeinen Regel.
-- **Anteil 1/3 statt 1/2:** Das behebt die beobachteten Fälle ebenfalls.
-  Bei Hunger 90 und Durst 90 erlaubt es aber noch ein zweites Frühstück direkt
-  nach dem ersten (28 von 83). Mit 1/2 ist das ausgeschlossen, solange Hunger
-  und Durst über 85 liegen. Verworfen.
+- **Anteil des beworbenen Gewinns** (Σ fehlender Gewinn gegen Σ beworben,
+  mindestens 1/3 bzw. 1/2): Damit wurde das Frühstück zuerst behoben. Nebengewinne
+  zählen dabei aber mit. Ein einsamer Bewohner (`social` 0) mit Hunger 84 und
+  Durst 73 bekam so ein zweites Frühstück direkt nach dem ersten
+  (16 + 20 + 8 = 44 von 83). Über die Seeds 1–3 gab es mit 1/2 noch über 40
+  solche direkten Wiederholungen von Frühstück und Imbiss. Außerdem hängt
+  die Schwelle von der Größe der Werbung ab: Kleine Werbung wird schon bei fast
+  gedecktem Bedürfnis angeboten. Verworfen zugunsten der Dringlichkeit, die
+  je Bedürfnis in `needs.ron` festgelegt ist.
 
 ## Folgen
 
-Mini-Viertel, Seed 1, sieben Tage (`--report csv`, Mittel über die Tage):
+Mini-Viertel, Seed 1, sieben Tage (`--report csv`, Mittel bzw. Minimum über
+die Tage):
 
 | Kennzahl | vorher | nachher |
 | --- | --- | --- |
-| Schlafstunden je Bewohner und Tag | 15,96 | 12,42 |
-| Mahlzeiten je Bewohner und Tag | 7,24 | 2,90 |
-| Wegminuten je Bewohner und Tag | 49,0 | 52,0 |
-| niedrigster Durst | 16,8 | 6,7 |
-| niedrigste Hygiene | 3,4 | 9,9 |
+| Schlafstunden je Bewohner und Tag | 15,96 | 14,79 |
+| Mahlzeiten je Bewohner und Tag | 7,24 | 2,07 |
+| Wegminuten je Bewohner und Tag | 49,0 | 43,3 |
+| niedrigster Hunger | 9,4 | 11,5 |
+| niedrigster Durst | 16,8 | 17,5 |
+| niedrigste Blase | 13,5 | 10,7 |
+| niedrigste Energie | 11,9 | 13,4 |
+| niedrigste Hygiene | 3,4 | 0,0 |
 
-- Alle vier Szenario-Erwartungen bleiben erfüllt. Pünktlichkeit, Erschöpfung,
-  „Pendler bleiben satt“ und „niemand zwei Stunden kritisch“ bleiben grün.
-- Weniger Schlaf: Nickerchen bei fast voller Energie fallen weg. Das trifft
-  vor allem Rentner und Arbeitslose (offener Punkt aus Notiz 0014).
+- Alle vier Szenario-Erwartungen bleiben erfüllt.
+  - Pünktlichkeit, Erschöpfung und „Pendler bleiben satt“ bleiben grün.
+  - „Niemand zwei Stunden kritisch“ gilt weiter für die Seeds 1–12.
 - Neue Regressionstests in `city_sim`, je Seeds 1–3 über sieben Tage:
-  `housed_residents_never_use_the_shelter` und
-  `nobody_repeats_a_meal_while_fed`. Satt heißt dort: Hunger und Durst ab 85.
+  - `housed_residents_never_use_the_shelter`
+  - `nobody_repeats_a_meal_while_fed`: Satt heißt dort Hunger und Durst ab 80.
+  - Beide schlagen ohne diese Änderung fehl.
 - Bewohner sind öfter untätig. Das ist gewollt: Wer nichts braucht, wartet,
-  statt Reste abzuarbeiten.
-- Kleine Interaktionen wie `faucet.wash_hands` (+15 Hygiene) können noch
-  zwei- bis dreimal hintereinander laufen, solange jede genug Gewinn bringt.
-  Das ist keine Schleife ohne Anlass mehr, wirkt aber kleinteilig.
-- Einsame Rentner (`social` 0) holen sich ihr Soziales über Frühstück und
-  Imbiss und gehen dafür auch zum Kiosk, wenn sie nur Durst haben. Abhilfe
-  schaffen soziale Interaktionen (Projektplan: NPCs als Smart Objects).
-- Wohnungslose Agenten (Last-Agenten in `city_headless` ohne Wohnung) dürfen
-  weiter in die Notunterkunft.
-- Der Anteil ist ein Startwert. Mit dem Balancing-Profil gehört er nach
+  statt Reste abzuarbeiten. Im Determinismus-Lauf sinkt `schedule_runs` um
+  gut ein Drittel (Tag 1: 3173 → 2059).
+- **Hygiene:** Duschen ohne Anlass fallen weg, die bisher die Hygiene
+  nebenbei hoch hielten. Pendler und Verkäufer, die morgens die Dusche
+  auslassen, kommen nachts auf Hygiene 0. Die Morgenroutine kennt keinen
+  Vorzug für die Dusche, obwohl `shower.use` den Tag `morning` trägt. Hygiene
+  ist keine Szenario-Erwartung; ein Planbonus für die Morgenroutine gehört in
+  ein eigenes Issue.
+- **Imbiss:** `kiosk.snack` folgt noch direkt auf sich selbst, wenn danach
+  der Durst noch bei 75 oder darunter liegt (Seeds 1–3: 47-mal, Durst meist
+  um 70). Durst ist dort ein Hauptbedürfnis; das ist eine Wiederholung mit
+  Anlass.
+- **Einsame Bewohner:** Wer `social` 0 hat, holt sich Soziales nur über
+  Frühstück und Imbiss. Abhilfe schaffen soziale Interaktionen (Projektplan:
+  NPCs als Smart Objects).
+- **Gleichstand gleicher Objekte:** N gleiche Objekte bekommen weiter N Lose
+  in der Auswahl der besten drei. Das löst diese Notiz nur für die
+  Notunterkunft. Zwei Kiosk-Theken können etwa den Wasserhahn im eigenen
+  Zimmer übertrumpfen.
+- Die Schwellen sind Startwerte. Mit dem Balancing-Profil gehören sie nach
   `balance.ron`.
