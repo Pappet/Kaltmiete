@@ -1,0 +1,51 @@
+---
+source: crates/city_sim/tests/tagesablauf.rs
+expression: log
+---
+Mustafa Ferrari (Rentner), agent#2384681782, Seed 1
+
+Tag 1 (Monday)
+  00:21–07:35  bed.sleep              a_flat_6_bedroom
+  07:35–07:37  faucet.drink           a_flat_6_living
+  07:37–07:58  stove.cook             a_flat_6_living
+  07:58–08:08  shower.use             a_flat_6_bath
+  08:08–08:12  toilet.use             a_flat_6_bath
+  08:12–08:31  stove.cook             a_flat_6_living
+  08:31–08:54  stove.cook             a_flat_6_living
+  08:54–09:32  tv.watch               a_flat_6_living
+  09:32–09:48  bakery.breakfast       bakery_shop  Weg 11 min
+  09:48–09:59  bakery.breakfast       bakery_shop
+  09:59–10:08  bakery.breakfast       bakery_shop
+  10:08–10:19  bakery.breakfast       bakery_shop
+  10:19–10:27  bakery.breakfast       bakery_shop
+  10:27–10:33  bakery.breakfast       bakery_shop
+  10:33–18:18  bed.sleep              shelter_dorm  Weg 6 min
+  18:18–18:58  tv.watch               a_flat_6_living  Weg 9 min
+  18:58–18:59  faucet.drink           a_flat_6_living
+  19:00–19:21  stove.cook             a_flat_6_living
+  19:21–19:43  stove.cook             a_flat_6_living
+  19:43–19:58  toilet.use             shelter_bath  Weg 10 min
+  19:58–20:22  shower.use             a_flat_6_bath  Weg 10 min
+  20:22–04:01  bed.sleep              a_flat_6_bedroom  Weg 1 min
+
+Tag 2 (Tuesday)
+  04:01–07:45  bed.sleep              a_flat_6_bedroom
+  07:45–07:56  faucet.drink           shelter_bath  Weg 10 min
+  07:56–08:10  shower.use             shelter_bath
+  08:10–08:40  stove.cook             a_flat_6_living  Weg 10 min
+  08:40–08:55  toilet.use             shelter_bath  Weg 10 min
+  08:55–09:38  tv.watch               a_flat_6_living  Weg 10 min
+  09:38–09:55  stove.cook             a_flat_6_living
+  09:55–09:56  faucet.drink           a_flat_6_living
+  09:56–10:17  stove.cook             a_flat_6_living
+  10:17–10:32  stove.cook             a_flat_6_living
+  10:33–11:02  stove.cook             a_flat_6_living
+  11:02–18:14  bed.sleep              a_flat_6_bedroom
+  18:14–18:17  faucet.drink           a_flat_6_living
+  18:17–19:16  tv.watch               a_flat_6_living
+  19:16–19:38  stove.cook             a_flat_6_living
+  19:38–20:02  stove.cook             a_flat_6_living
+  20:02–20:05  toilet.use             a_flat_6_bath
+  20:05–20:14  shower.use             a_flat_6_bath
+  20:14–20:49  tv.watch               a_flat_6_living
+  20:49–läuft  bed.sleep              a_flat_6_bedroom
