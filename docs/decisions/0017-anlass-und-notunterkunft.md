@@ -87,9 +87,11 @@ Hunger heraus.
   - Die Werbung folgt jetzt der Wirkung: 20 Komfort je Stunde über höchstens
     45 Minuten ergeben 15. Mit `{ "comfort": 15, "fun": 10 }` ist Spaß ein
     Hauptbedürfnis und gibt den Anlass.
-  - Keine Lösung war ein Abbau oder eine flachere Kurve für Komfort. Komfort
-    erreicht ohne Senke nach drei Tagen 100 (Seed 1). Danach wäre das Sofa wieder tot.
-    Situativer Komfort kommt erst mit dem Raumklima.
+  - Eine flachere Kurve oder niedrigere Schwelle für Komfort hilft nicht
+    dauerhaft: Ohne Abbau erreicht Komfort nach drei Tagen 100 (Seed 1), dann
+    wäre das Sofa wieder tot.
+  - Ein Abbau für Komfort gehört zum Raumklima (`needs.ron`). Er würde auch
+    Bett, Dusche und Fernsehen anders bewerten.
 
 ## Alternativen
 
@@ -153,12 +155,12 @@ die Tage):
   nebenbei hoch hielten. Pendler und Verkäufer, die morgens die Dusche
   auslassen, kommen nachts auf Hygiene 0.
   - Seeds 1–12, sieben Tage, Abtastung alle 10 Minuten: Je Seed fallen 2–6
-    Bewohner unter Hygiene 1, einzelne bis zu 450 Minuten lang. Vorher waren
-    es 0–3 Bewohner mit höchstens 80 Minuten.
-  - `shower.use` startet in Seed 1 nur noch 282-mal statt 532-mal. Die Morgenroutine kennt keinen
-  Vorzug für die Dusche, obwohl `shower.use` den Tag `morning` trägt. Hygiene
-  ist keine Szenario-Erwartung; ein Planbonus für die Morgenroutine gehört in
-  ein eigenes Issue.
+    Bewohner unter Hygiene 1, einzelne bis zu 990 Minuten lang. Vorher waren
+    es 0–3 Bewohner mit höchstens 740 Minuten.
+  - `shower.use` startet in Seed 1 nur noch 282-mal statt 532-mal.
+  - Die Morgenroutine kennt keinen Vorzug für die Dusche, obwohl `shower.use`
+    den Tag `morning` trägt. Hygiene ist keine Szenario-Erwartung; ein
+    Planbonus für die Morgenroutine gehört in ein eigenes Issue.
 - **Sofa:** `sofa.relax` startet in sieben Tagen 94/107/99-mal (Seeds 1–3,
   vorher 129/120/119). Davon folgen 34/32/31 direkt auf ein Ausruhen, wenn der
   Spaß danach noch unter etwa 63 liegt. In Seed 1 liegt Komfort ab Tag 3 bei
