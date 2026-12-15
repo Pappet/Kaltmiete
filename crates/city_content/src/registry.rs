@@ -168,6 +168,40 @@ impl Registry {
         self.insert_district(district)
     }
 
+    /// Ersetzt in allen Haushalten des Viertels `district_id` die Rolle `from`
+    /// durch `to` (Szenarien, z. B. Bäckerei ohne Personal). Gibt die Anzahl
+    /// der ersetzten Mitglieder zurück; die Orte des Viertels bleiben gleich.
+    pub fn replace_household_role(
+        &mut self,
+        district_id: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<usize, ContentError> {
+        if !self.roles.contains_key(to) {
+            return Err(ContentError::Invalid {
+                id: to.to_owned(),
+                reason: format!("unbekannte Ersatzrolle für `{from}`"),
+            });
+        }
+        let district =
+            self.districts
+                .get_mut(district_id)
+                .ok_or_else(|| ContentError::Invalid {
+                    id: district_id.to_owned(),
+                    reason: "unbekanntes Viertel".into(),
+                })?;
+        let mut replaced = 0;
+        for unit in district.buildings.iter_mut().flat_map(|b| &mut b.units) {
+            if let Some(Occupancy::Household { members }) = &mut unit.occupancy {
+                for member in members.iter_mut().filter(|m| *m == from) {
+                    *member = to.to_owned();
+                    replaced += 1;
+                }
+            }
+        }
+        Ok(replaced)
+    }
+
     /// Alle geladenen Viertel-Definitionen, schreibgeschützt.
     pub fn districts(&self) -> &BTreeMap<String, DistrictDef> {
         &self.districts
@@ -412,7 +446,7 @@ fn validate_urgency_curve(need: &NeedDef) -> Result<(), ContentError> {
     Ok(())
 }
 
-fn read_ron<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ContentError> {
+pub(crate) fn read_ron<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, ContentError> {
     let text = std::fs::read_to_string(path).map_err(|source| ContentError::Io {
         path: path.to_owned(),
         source,

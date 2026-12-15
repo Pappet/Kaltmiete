@@ -50,6 +50,8 @@ jobs:
           -p city_core -p city_content -p city_nav -p city_sim -p city_save -p city_headless
       - name: Determinismus-Prüfung
         run: cargo run --release -p city_headless -- --check-determinism --days 3
+      - name: Szenario „Mini-Viertel, 7 Tage“
+        run: cargo run --release -p city_headless -- --scenario scenarios/mini_7_tage.ron --report csv
 
   workspace:
     name: Workspace (inkl. Bevy und Tools)

@@ -1,0 +1,667 @@
+//! Szenario-Runner als Bibliothek: Kennzahlen-Report und feste
+//! Szenario-Erwartungen (Umsetzungsplan M1, Aufgabe 1.11; Issue #14).
+//!
+//! [`run`] simuliert ein Viertel Tag für Tag, liest dabei die Task-Ereignisse
+//! (Debug-Daten, nicht im Hash) und misst alle 10 Spielminuten die
+//! Bedürfnisse. Daraus entstehen Kennzahlen je Tag und die Verstöße gegen die
+//! Erwartungen des Szenarios. Die Simulation selbst wird nur gelesen.
+
+use city_content::{Expectation, Registry, ScenarioDef};
+use city_core::{AgentId, ObjectId, PlaceId, SimTime, Weekday};
+use city_sim::day_plan::generate_day_plan;
+use city_sim::scheduler::AgentIndex;
+use city_sim::{
+    BlockHardness, BlockKind, CurrentTask, DayPlans, ObjectIndex, PlaceIndex, Role, SimWorld,
+    SmartObject, TaskEvent, TaskEventKind,
+};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Messraster für Bedürfnisse und steckende Agenten.
+pub const SAMPLE_MINUTES: u64 = 10;
+
+/// Kennzahlen eines Spieltags.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DayMetrics {
+    /// Spieltag, 1-basiert wie in der Anzeige („Tag 1“).
+    pub day: u64,
+    /// Zustands-Hash am Ende des Tages.
+    pub hash: String,
+    /// Schedule-Läufe an diesem Tag (Statistik, nicht Teil des Hashes).
+    pub schedule_runs: u64,
+    /// Schlafstunden je Bewohner (Mittel).
+    pub sleep_hours: f64,
+    /// Mahlzeiten je Bewohner (Mittel).
+    pub meals: f64,
+    /// Arbeitsstunden je Erwerbstätigem, nach Rolle (Mittel, Weg zur Pflicht
+    /// eingeschlossen).
+    pub work_hours: BTreeMap<String, f64>,
+    /// Wegzeit je Bewohner in Minuten (Mittel).
+    pub travel_minutes: f64,
+    /// Niedrigster gemessener Wert je Bedürfnis über alle Bewohner.
+    pub min_needs: BTreeMap<String, f32>,
+    /// Abgebrochene Tasks nach Grund.
+    pub aborts: BTreeMap<String, u32>,
+    /// Agenten, deren Task mindestens einmal überfällig war.
+    pub stuck_agents: u32,
+}
+
+/// Ein Verstoß gegen eine Szenario-Erwartung.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Violation {
+    /// Spieltag, 1-basiert.
+    pub day: u64,
+    /// Zeitpunkt des Verstoßes (zum Sortieren).
+    #[serde(skip)]
+    pub at: SimTime,
+    /// Betroffener Agent mit Rolle, falls die Regel einen Agenten betrifft.
+    pub agent: Option<String>,
+    pub rule: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for Violation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Tag {}", self.day)?;
+        if let Some(agent) = &self.agent {
+            write!(f, ", {agent}")?;
+        }
+        write!(f, ", Regel „{}“: {}", self.rule, self.message)
+    }
+}
+
+/// Ergebnis eines Laufs.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Report {
+    pub scenario: String,
+    pub district: String,
+    pub seed: u64,
+    pub residents: usize,
+    pub days: Vec<DayMetrics>,
+    /// Alle Verstöße, nach Tag sortiert; der erste ist der früheste.
+    pub violations: Vec<Violation>,
+}
+
+impl Report {
+    /// Kennzahlen als CSV im Langformat: `tag,kennzahl,schluessel,wert`.
+    pub fn to_csv(&self) -> String {
+        let mut out = String::from("tag,kennzahl,schluessel,wert\n");
+        let mut row = |day: u64, metric: &str, key: &str, value: String| {
+            out.push_str(&format!("{day},{metric},{key},{value}\n"));
+        };
+        for d in &self.days {
+            row(d.day, "hash", "", d.hash.clone());
+            row(d.day, "schedule_runs", "", d.schedule_runs.to_string());
+            row(d.day, "schlafstunden", "", format!("{:.2}", d.sleep_hours));
+            row(d.day, "mahlzeiten", "", format!("{:.2}", d.meals));
+            for (role, hours) in &d.work_hours {
+                row(d.day, "arbeitsstunden", role, format!("{hours:.2}"));
+            }
+            row(d.day, "wegminuten", "", format!("{:.1}", d.travel_minutes));
+            for (need, value) in &d.min_needs {
+                row(d.day, "min_bedarf", need, format!("{value:.1}"));
+            }
+            for (reason, count) in &d.aborts {
+                row(d.day, "abbrueche", reason, count.to_string());
+            }
+            row(d.day, "steckend", "", d.stuck_agents.to_string());
+        }
+        for v in &self.violations {
+            let key = v.agent.clone().unwrap_or_default().replace(',', ";");
+            row(v.day, "verstoss", &key, v.rule.clone());
+        }
+        out
+    }
+}
+
+/// Was simuliert wird: Viertel, Seed, Dauer und Erwartungen.
+#[derive(Clone, Debug)]
+pub struct RunConfig {
+    pub name: String,
+    pub district: String,
+    pub seed: u64,
+    pub days: u64,
+    /// Zusätzliche anonyme Last-Agenten ohne Ort.
+    pub load_agents: u32,
+    pub expectations: Vec<Expectation>,
+}
+
+impl RunConfig {
+    pub fn from_scenario(scenario: &ScenarioDef) -> Self {
+        Self {
+            name: scenario.name.clone(),
+            district: scenario.district.clone(),
+            seed: scenario.seed,
+            days: scenario.days,
+            load_agents: 0,
+            expectations: scenario.expectations.clone(),
+        }
+    }
+}
+
+/// Ein abgeschlossener (oder am Laufende noch offener) Task eines Agenten.
+#[derive(Clone, Debug)]
+struct Task {
+    agent: AgentId,
+    interaction: String,
+    object: ObjectId,
+    start: SimTime,
+    /// Geplante Reisezeit bei Abfahrt.
+    route: u64,
+    arrived: Option<SimTime>,
+    end: SimTime,
+    duty: bool,
+}
+
+impl Task {
+    /// Dauer ohne die geplante Reisezeit: Interaktion plus Verzögerungen
+    /// unterwegs (Erwartung „Task-Dauer“).
+    fn duration_without_route(&self) -> u64 {
+        (self.end - self.start).saturating_sub(self.route)
+    }
+}
+
+/// Agent mit Rolle und Pflicht-Tags.
+struct Resident {
+    role: Option<String>,
+    duty_tags: Vec<String>,
+}
+
+/// Simuliert das Viertel und erstellt den Report. Ein Fehler betrifft nur den
+/// Aufbau (z. B. unbekanntes Viertel), nie verletzte Erwartungen.
+pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
+    let mut sim = SimWorld::new(config.seed, registry);
+    let summary = sim
+        .populate_district(registry, &config.district)
+        .map_err(|e| format!("Viertel `{}`: {e}", config.district))?;
+    // Anonyme Last-Agenten; kleine IDs kollidieren nie mit generierten.
+    for i in 0..config.load_agents {
+        sim.spawn_agent(AgentId(i));
+    }
+    let residents: BTreeMap<AgentId, Resident> = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .filter_map(|(&id, &e)| {
+            sim.world().get::<city_sim::Location>(e)?;
+            let role = sim.world().get::<Role>(e).map(|r| r.role_id.clone());
+            let duty_tags = role
+                .as_ref()
+                .and_then(|r| registry.roles.get(r))
+                .map(|def| def.duty_tags.clone())
+                .unwrap_or_default();
+            Some((id, Resident { role, duty_tags }))
+        })
+        .collect();
+
+    let mut tasks: Vec<Task> = Vec::new();
+    let mut open: BTreeMap<AgentId, Task> = BTreeMap::new();
+    let mut meals: BTreeMap<u64, u32> = BTreeMap::new();
+    let mut aborts: BTreeMap<u64, BTreeMap<String, u32>> = BTreeMap::new();
+    let mut min_needs: BTreeMap<u64, BTreeMap<String, f32>> = BTreeMap::new();
+    let mut stuck: BTreeMap<u64, BTreeSet<AgentId>> = BTreeMap::new();
+    let mut need_streaks: BTreeMap<(AgentId, String), u64> = BTreeMap::new();
+    let mut violations: Vec<Violation> = Vec::new();
+    let mut hashes = Vec::new();
+
+    let critical = config.expectations.iter().find_map(|e| match e {
+        Expectation::CriticalNeeds {
+            needs,
+            below,
+            max_minutes,
+        } => Some((needs.clone(), *below, u64::from(*max_minutes))),
+        _ => None,
+    });
+    let label = |id: AgentId| -> String {
+        let role = residents.get(&id).and_then(|r| r.role.as_deref());
+        match role.and_then(|r| registry.roles.get(r)) {
+            Some(def) => format!("{id} ({})", def.name),
+            None => id.to_string(),
+        }
+    };
+
+    let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
+    let end = SimTime::at(config.days, 0, 0);
+    let mut runs_before = sim.schedule_runs();
+    while sim.now() < end {
+        let target = SimTime::from_ticks((sim.now().ticks() + step).min(end.ticks()));
+        sim.run_until(target, true);
+        let now = sim.now();
+        // Ereignisse liegen im abgelaufenen Abschnitt.
+        for ev in sim.drain_task_events() {
+            let Some(resident) = residents.get(&ev.agent) else {
+                continue;
+            };
+            handle_event(
+                registry,
+                resident,
+                &ev,
+                &mut open,
+                &mut tasks,
+                &mut meals,
+                &mut aborts,
+            );
+        }
+        // Messung zum Ende des Abschnitts; sie zählt zum Tag davor.
+        let day = SimTime::from_ticks(now.ticks() - 1).day();
+        let world = sim.world();
+        for (&id, &entity) in &world.resource::<AgentIndex>().0 {
+            if !residents.contains_key(&id) {
+                continue;
+            }
+            if let Some(task) = world.get::<CurrentTask>(entity)
+                && task.expected_end < now
+            {
+                stuck.entry(day).or_default().insert(id);
+            }
+            let Some(needs) = sim.needs_now(entity) else {
+                continue;
+            };
+            let mins = min_needs.entry(day).or_default();
+            for (need, &value) in &needs.values {
+                let m = mins.entry(need.clone()).or_insert(value);
+                *m = m.min(value);
+            }
+            if let Some((watched, below, max)) = &critical {
+                for need in watched {
+                    let Some(&value) = needs.values.get(need) else {
+                        continue;
+                    };
+                    let streak = need_streaks.entry((id, need.clone())).or_insert(0);
+                    if value >= *below {
+                        *streak = 0;
+                        continue;
+                    }
+                    *streak += SAMPLE_MINUTES;
+                    // Genau einmal je Strähne melden.
+                    if *streak > *max && *streak - SAMPLE_MINUTES <= *max {
+                        let doing = world
+                            .get::<CurrentTask>(entity)
+                            .map_or("untätig", |t| t.interaction_id.as_str());
+                        let block = world
+                            .get::<DayPlans>(entity)
+                            .and_then(|p| p.block_at(now))
+                            .map_or("-", |b| b.kind.as_str());
+                        violations.push(Violation {
+                            day: day + 1,
+                            at: now,
+                            agent: Some(label(id)),
+                            rule: "kritische Bedürfnisse".into(),
+                            message: format!(
+                                "{need} seit mehr als {max} min unter {below} (bis {:02}:{:02}, \
+                                 zuletzt `{doing}` im Block {block})",
+                                now.hour(),
+                                now.minute()
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        if now.tick_of_day() == 0 {
+            let runs = sim.schedule_runs();
+            hashes.push((format!("{:016x}", sim.state_hash()), runs - runs_before));
+            runs_before = runs;
+        }
+    }
+    // Am Laufende offene Tasks zählen bis zum Ende.
+    for (_, mut task) in std::mem::take(&mut open) {
+        task.end = end;
+        tasks.push(task);
+    }
+
+    let mut days = Vec::new();
+    let residents_n = residents.len().max(1) as f64;
+    let mut role_counts: BTreeMap<String, usize> = BTreeMap::new();
+    for r in residents.values() {
+        if let Some(role) = &r.role
+            && registry
+                .roles
+                .get(role)
+                .is_some_and(|d| !d.shifts.is_empty())
+        {
+            *role_counts.entry(role.clone()).or_default() += 1;
+        }
+    }
+    for (day, (hash, schedule_runs)) in hashes.into_iter().enumerate() {
+        let day = day as u64;
+        let window = (SimTime::at(day, 0, 0), SimTime::at(day + 1, 0, 0));
+        let mut sleep = 0;
+        let mut travel = 0;
+        let mut work: BTreeMap<String, u64> = BTreeMap::new();
+        for t in &tasks {
+            let tags = tags_of(registry, &t.interaction);
+            if tags.iter().any(|tag| tag == "sleep")
+                && let Some(arrived) = t.arrived
+            {
+                sleep += overlap((arrived, t.end), window);
+            }
+            if let Some(arrived) = t.arrived {
+                travel += overlap((t.start, arrived), window);
+            }
+            if t.duty
+                && let Some(role) = residents.get(&t.agent).and_then(|r| r.role.clone())
+            {
+                *work.entry(role).or_default() += overlap((t.start, t.end), window);
+            }
+        }
+        let hours = |ticks: u64| ticks as f64 / SimTime::TICKS_PER_HOUR as f64;
+        days.push(DayMetrics {
+            day: day + 1,
+            hash,
+            schedule_runs,
+            sleep_hours: hours(sleep) / residents_n,
+            meals: f64::from(meals.get(&day).copied().unwrap_or(0)) / residents_n,
+            work_hours: role_counts
+                .iter()
+                .map(|(role, &n)| {
+                    let w = work.get(role).copied().unwrap_or(0);
+                    (role.clone(), hours(w) / n as f64)
+                })
+                .collect(),
+            travel_minutes: travel as f64 / SimTime::TICKS_PER_MINUTE as f64 / residents_n,
+            min_needs: min_needs.remove(&day).unwrap_or_default(),
+            aborts: aborts.remove(&day).unwrap_or_default(),
+            stuck_agents: stuck.get(&day).map_or(0, |s| s.len() as u32),
+        });
+    }
+
+    for expectation in &config.expectations {
+        match expectation {
+            Expectation::TaskDuration {
+                max_minutes,
+                allowed_tags,
+            } => {
+                let max = u64::from(*max_minutes) * SimTime::TICKS_PER_MINUTE;
+                for t in &tasks {
+                    let tags = tags_of(registry, &t.interaction);
+                    let duration = t.duration_without_route();
+                    if duration > max && !tags.iter().any(|tag| allowed_tags.contains(tag)) {
+                        violations.push(Violation {
+                            day: t.start.day() + 1,
+                            at: t.start,
+                            agent: Some(label(t.agent)),
+                            rule: expectation.rule().into(),
+                            message: format!(
+                                "`{}` dauert ohne Weg {} min (ab {:02}:{:02}, erlaubt \
+                                 {max_minutes} min)",
+                                t.interaction,
+                                duration / SimTime::TICKS_PER_MINUTE,
+                                t.start.hour(),
+                                t.start.minute()
+                            ),
+                        });
+                    }
+                }
+            }
+            Expectation::ShiftAttendance { min_share } => {
+                check_attendance(
+                    config,
+                    registry,
+                    &residents,
+                    &tasks,
+                    *min_share,
+                    &label,
+                    &mut violations,
+                );
+            }
+            Expectation::CriticalNeeds { .. } => {} // während des Laufs geprüft
+            Expectation::OpeningTime { max_delay_minutes } => {
+                check_opening(
+                    config,
+                    registry,
+                    &sim,
+                    &tasks,
+                    u64::from(*max_delay_minutes),
+                    &mut violations,
+                );
+            }
+        }
+    }
+    // Stabil nach Zeitpunkt: Der erste Verstoß ist der früheste.
+    violations.sort_by_key(|v| v.at);
+
+    Ok(Report {
+        scenario: config.name.clone(),
+        district: config.district.clone(),
+        seed: config.seed,
+        residents: summary.residents,
+        days,
+        violations,
+    })
+}
+
+fn handle_event(
+    registry: &Registry,
+    resident: &Resident,
+    ev: &TaskEvent,
+    open: &mut BTreeMap<AgentId, Task>,
+    tasks: &mut Vec<Task>,
+    meals: &mut BTreeMap<u64, u32>,
+    aborts: &mut BTreeMap<u64, BTreeMap<String, u32>>,
+) {
+    let tags = tags_of(registry, &ev.interaction_id);
+    match &ev.kind {
+        TaskEventKind::Started { route_ticks } => {
+            if let Some(mut previous) = open.remove(&ev.agent) {
+                previous.end = ev.at;
+                tasks.push(previous);
+            }
+            open.insert(
+                ev.agent,
+                Task {
+                    agent: ev.agent,
+                    interaction: ev.interaction_id.clone(),
+                    object: ev.object_id,
+                    start: ev.at,
+                    route: *route_ticks,
+                    arrived: None,
+                    end: ev.at,
+                    duty: tags.iter().any(|t| resident.duty_tags.contains(t)),
+                },
+            );
+        }
+        TaskEventKind::Arrived { .. } => {
+            if let Some(task) = open.get_mut(&ev.agent) {
+                task.arrived = Some(ev.at);
+            }
+            if tags.iter().any(|t| t == "eat") {
+                *meals.entry(ev.at.day()).or_default() += 1;
+            }
+        }
+        TaskEventKind::Finished | TaskEventKind::Aborted(_) => {
+            if let TaskEventKind::Aborted(reason) = ev.kind {
+                *aborts
+                    .entry(ev.at.day())
+                    .or_default()
+                    .entry(reason.as_str().to_owned())
+                    .or_default() += 1;
+            }
+            if let Some(mut task) = open.remove(&ev.agent) {
+                task.end = ev.at;
+                tasks.push(task);
+            }
+        }
+    }
+}
+
+fn tags_of<'a>(registry: &'a Registry, interaction: &str) -> &'a [String] {
+    registry
+        .interactions
+        .get(interaction)
+        .map_or(&[], |i| i.tags.as_slice())
+}
+
+/// Überlappung zweier halboffener Zeitintervalle in Ticks.
+fn overlap((a0, a1): (SimTime, SimTime), (b0, b1): (SimTime, SimTime)) -> u64 {
+    let start = a0.max(b0);
+    let end = a1.min(b1);
+    end.ticks().saturating_sub(start.ticks())
+}
+
+const fn weekday_name(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Monday => "Montag",
+        Weekday::Tuesday => "Dienstag",
+        Weekday::Wednesday => "Mittwoch",
+        Weekday::Thursday => "Donnerstag",
+        Weekday::Friday => "Freitag",
+        Weekday::Saturday => "Samstag",
+        Weekday::Sunday => "Sonntag",
+    }
+}
+
+/// Schichtzeit: Anteil des harten Arbeitsblocks, in dem der Agent einen
+/// Pflicht-Task hatte (Weg dorthin eingeschlossen).
+fn check_attendance(
+    config: &RunConfig,
+    registry: &Registry,
+    residents: &BTreeMap<AgentId, Resident>,
+    tasks: &[Task],
+    min_share: f32,
+    label: &dyn Fn(AgentId) -> String,
+    violations: &mut Vec<Violation>,
+) {
+    for (&id, resident) in residents {
+        let Some(def) = resident.role.as_ref().and_then(|r| registry.roles.get(r)) else {
+            continue;
+        };
+        for day in 0..config.days {
+            let plan = generate_day_plan(config.seed, id, day, def);
+            let minute = SimTime::TICKS_PER_MINUTE;
+            let base = SimTime::at(day, 0, 0).ticks();
+            for block in plan
+                .blocks
+                .iter()
+                .filter(|b| b.kind == BlockKind::Work && b.hardness == BlockHardness::Hard)
+            {
+                let window = (
+                    SimTime::from_ticks(base + u64::from(block.start_minute) * minute),
+                    SimTime::from_ticks(base + u64::from(block.end_minute) * minute),
+                );
+                let worked: u64 = tasks
+                    .iter()
+                    .filter(|t| t.agent == id && t.duty)
+                    .map(|t| overlap((t.start, t.end), window))
+                    .sum();
+                let length = window.1 - window.0;
+                let share = worked as f64 / length as f64;
+                if share < f64::from(min_share) {
+                    violations.push(Violation {
+                        day: day + 1,
+                        at: window.0,
+                        agent: Some(label(id)),
+                        rule: "Schichtzeit".into(),
+                        message: format!(
+                            "{}: {:.0} % der Schicht {:02}:{:02}–{:02}:{:02} gearbeitet, \
+                             verlangt {:.0} %",
+                            weekday_name(Weekday::from_day_index(day)),
+                            share * 100.0,
+                            block.start_minute / 60,
+                            block.start_minute % 60,
+                            block.end_minute / 60,
+                            block.end_minute % 60,
+                            f64::from(min_share) * 100.0
+                        ),
+                    });
+                }
+            }
+        }
+    }
+}
+
+/// Öffnungszeit: Jeder Raum mit Öffnungszeiten, dessen Art Arbeitsplatz einer
+/// Rolle ist, hat an jedem Öffnungstag spätestens `max_delay` Minuten nach
+/// Öffnung Personal im Dienst (erste Ankunft an einer Pflicht in derselben
+/// Einheit).
+fn check_opening(
+    config: &RunConfig,
+    registry: &Registry,
+    sim: &SimWorld,
+    tasks: &[Task],
+    max_delay: u64,
+    violations: &mut Vec<Violation>,
+) {
+    let Some(def) = registry.district(&config.district) else {
+        return;
+    };
+    let Some(layout) = registry.district_layout(&config.district) else {
+        return;
+    };
+    let world = sim.world();
+    let places = world.resource::<PlaceIndex>();
+    let objects = world.resource::<ObjectIndex>();
+    let unit_of = |place: PlaceId| places.meta(place).and_then(|m| m.unit_id.clone());
+    let place_of = |object: ObjectId| {
+        objects
+            .0
+            .get(&object)
+            .and_then(|&e| world.get::<SmartObject>(e))
+            .map(|o| o.place)
+    };
+    let workplace_kinds: BTreeSet<&str> = registry
+        .roles
+        .values()
+        .filter_map(|r| r.workplace_kind.as_deref())
+        .collect();
+    for unit in def.buildings.iter().flat_map(|b| &b.units) {
+        for room in &unit.rooms {
+            let Some(hours) = &room.opening_hours else {
+                continue;
+            };
+            if !workplace_kinds.contains(room.kind.as_str()) {
+                continue; // Betrieb ohne Personal-Rolle (z. B. Tafel)
+            }
+            let Some(unit_id) = layout.place_id(&room.id).and_then(unit_of) else {
+                continue;
+            };
+            for day in 0..config.days {
+                let weekday = Weekday::from_day_index(day);
+                if !hours.days.contains(&weekday) {
+                    continue;
+                }
+                let open_at = SimTime::at(day, 0, 0)
+                    + u64::from(hours.open_minute) * SimTime::TICKS_PER_MINUTE;
+                let first = tasks
+                    .iter()
+                    .filter(|t| t.duty)
+                    .filter_map(|t| t.arrived.map(|a| (a, t.object)))
+                    .filter(|&(a, _)| a.day() == day)
+                    .filter(|&(_, o)| place_of(o).and_then(unit_of).as_ref() == Some(&unit_id))
+                    .map(|(a, _)| a)
+                    .min();
+                let deadline = open_at + max_delay * SimTime::TICKS_PER_MINUTE;
+                let opens = format!(
+                    "{} ({}) öffnet am {} um {:02}:{:02}",
+                    unit.name,
+                    room.id,
+                    weekday_name(weekday),
+                    hours.open_minute / 60,
+                    hours.open_minute % 60
+                );
+                let message = match first {
+                    None => Some(format!("{opens}, aber den ganzen Tag kommt kein Personal")),
+                    Some(at) if at > deadline => Some(format!(
+                        "{opens}, Personal kommt erst {:02}:{:02}",
+                        at.hour(),
+                        at.minute()
+                    )),
+                    Some(_) => None,
+                };
+                if let Some(message) = message {
+                    violations.push(Violation {
+                        day: day + 1,
+                        at: deadline,
+                        agent: None,
+                        rule: "Öffnungszeit".into(),
+                        message,
+                    });
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
