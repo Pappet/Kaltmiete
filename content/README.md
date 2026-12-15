@@ -13,7 +13,7 @@ erfordern keinen neuen Rust-Code). Gelesen werden sie **ausschließlich** über
 | `districts/` | Viertel: Gebäude, Räume, Portale, Möblierung, Belegung (siehe `districts/README.md`) | 1 |
 | `objects/` | Objekttypen mit Slots und Verschleißprofil | 2a |
 | `interactions/` | Interaktionen (Vertrag für Spieler und NPCs) | 2a |
-| `tasks/` | Zusammengesetzte Aktionen mit Kompensationen | 2a |
+| `tasks.ron` | Zusammengesetzte Aktionen mit Bindings und Kompensationen (Notiz 0021) | 2a |
 | `status_effects/` | Status-Effekte | 2b |
 | `balancing.ron` | Balancing-Profil | 2a |
 

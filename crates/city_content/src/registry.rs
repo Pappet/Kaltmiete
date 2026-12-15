@@ -3,6 +3,7 @@ use crate::district::{DistrictDef, DistrictLayout, Occupancy};
 use crate::names::NameLists;
 use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile};
 use crate::roles::{RoleDef, RolesFile};
+use crate::tasks::{TaskDef, TasksFile, validate_tasks};
 use city_core::PlaceId;
 use city_core::rules::Effect;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,6 +39,9 @@ pub struct Registry {
     pub roles: BTreeMap<String, RoleDef>,
     pub objects: BTreeMap<String, ObjectType>,
     pub interactions: BTreeMap<String, Interaction>,
+    /// Zusammengesetzte Tasks (`tasks.ron`, optional). Jede Interaktion ist
+    /// zusätzlich ein impliziter Task mit einem Schritt (Notiz 0021).
+    pub tasks: BTreeMap<String, TaskDef>,
     /// Namenslisten (`names.ron`), optional wie Objekte und Interaktionen.
     pub names: Option<NameLists>,
     districts: BTreeMap<String, DistrictDef>,
@@ -70,6 +74,13 @@ impl Registry {
             let file: ObjectsFile = read_ron(&objects_path)?;
             for object in file.objects {
                 registry.insert_object(object)?;
+            }
+        }
+        let tasks_path = root.join("tasks.ron");
+        if tasks_path.is_file() {
+            let file: TasksFile = read_ron(&tasks_path)?;
+            for task in file.tasks {
+                registry.insert_task(task)?;
             }
         }
         let names_path = root.join("names.ron");
@@ -129,6 +140,30 @@ impl Registry {
         }
         self.interactions
             .insert(interaction.id.clone(), interaction);
+        Ok(())
+    }
+
+    pub fn insert_task(&mut self, task: TaskDef) -> Result<(), ContentError> {
+        if self.tasks.contains_key(&task.id) {
+            return Err(ContentError::DuplicateId {
+                kind: "tasks",
+                id: task.id,
+            });
+        }
+        self.tasks.insert(task.id.clone(), task);
+        Ok(())
+    }
+
+    /// Lädt Tasks im Format von `tasks.ron` aus einem RON-String (z. B. für
+    /// Tests). Geprüft wird erst mit [`Self::validate`].
+    pub fn load_tasks_str(&mut self, ron_str: &str) -> Result<(), ContentError> {
+        let file: TasksFile = ron::from_str(ron_str).map_err(|source| ContentError::Ron {
+            path: PathBuf::from("<inline>"),
+            source: Box::new(source),
+        })?;
+        for task in file.tasks {
+            self.insert_task(task)?;
+        }
         Ok(())
     }
 
@@ -367,6 +402,7 @@ impl Registry {
             }
         }
 
+        validate_tasks(self)?;
         self.validate_district_references()?;
         if let Some(names) = &self.names {
             names.validate()?;
