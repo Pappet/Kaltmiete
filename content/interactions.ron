@@ -114,7 +114,10 @@ InteractionsFile(
                 ChangeNeedOverTime("energy", 4.0),
                 ChangeNeed("fun", 10),
             ],
-            advertises: { "comfort": 25, "fun": 10 },
+            // Komfort wie die Wirkung: 20/h über höchstens 45 Minuten = 15.
+            // So bleibt Spaß ein Hauptbedürfnis und gibt den Anlass (Notiz 0017);
+            // Komfort baut in M1 nicht ab und wird nie spürbar.
+            advertises: { "comfort": 15, "fun": 10 },
         ),
         Interaction(
             id: "tv.watch",

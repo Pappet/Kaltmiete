@@ -7,36 +7,22 @@ Markus Petrović (Pendler), agent#2262005354, Seed 1
 Tag 1 (Monday)
   00:00–06:26  bed.sleep              b_flat_1_bedroom
   06:26–06:28  faucet.drink           b_flat_1_living
-  06:28–06:41  shower.use             b_flat_1_bath
-  06:41–06:43  toilet.use             b_flat_1_bath
-  06:43–07:07  stove.cook             b_flat_1_living
-  07:07–07:09  faucet.drink           b_flat_1_living
-  07:09–07:10  faucet.wash_hands      b_flat_1_living
-  07:10–07:12  faucet.drink           b_flat_1_living
-  07:12–07:13  faucet.wash_hands      b_flat_1_living
-  07:13–07:15  faucet.drink           b_flat_1_living
-  07:15–07:16  faucet.wash_hands      b_flat_1_living
-  07:16–07:17  faucet.drink           b_flat_1_living
-  07:17–07:18  faucet.wash_hands      b_flat_1_living
-  07:18–07:20  faucet.drink           b_flat_1_living
-  07:20–07:21  faucet.wash_hands      b_flat_1_living
-  07:21–07:23  faucet.drink           b_flat_1_living
-  07:23–07:24  faucet.wash_hands      b_flat_1_living
-  07:24–07:26  faucet.drink           b_flat_1_living
-  07:27–09:55  work.commuter_shift    outside_work  Weg 21 min
-  09:55–13:07  work.commuter_shift    outside_work
-  13:07–15:29  work.commuter_shift    outside_work
-  15:29–16:24  work.commuter_shift    outside_work
-  16:24–00:41  bed.sleep              b_flat_1_bedroom  Weg 22 min
+  06:28–06:48  stove.cook             b_flat_1_living
+  06:48–06:51  toilet.use             b_flat_1_bath
+  06:51–07:05  shower.use             b_flat_1_bath
+  07:26–11:35  work.commuter_shift    outside_work  Weg 22 min
+  11:35–14:25  work.commuter_shift    outside_work
+  14:25–16:24  work.commuter_shift    outside_work
+  16:24–00:23  bed.sleep              b_flat_1_bedroom  Weg 22 min
 
 Tag 2 (Tuesday)
-  00:41–06:27  bed.sleep              b_flat_1_bedroom
-  06:27–06:37  shower.use             b_flat_1_bath  Weg 1 min
-  06:37–06:40  faucet.drink           b_flat_1_living
-  06:40–06:50  toilet.use             shelter_bath  Weg 6 min
-  06:50–07:12  stove.cook             b_flat_1_living  Weg 6 min
-  07:28–10:47  work.commuter_shift    outside_work  Weg 21 min
-  10:47–14:25  work.commuter_shift    outside_work
-  14:25–16:25  work.commuter_shift    outside_work
-  16:25–17:26  tv.watch               b_flat_1_living  Weg 21 min
-  17:26–läuft  bed.sleep              shelter_dorm  Weg 5 min
+  00:23–06:27  bed.sleep              b_flat_1_bedroom
+  06:27–06:39  shower.use             b_flat_1_bath  Weg 1 min
+  06:39–06:41  faucet.drink           b_flat_1_living
+  06:41–07:09  stove.cook             b_flat_1_living
+  07:09–07:12  toilet.use             b_flat_1_bath
+  07:27–09:59  work.commuter_shift    outside_work  Weg 22 min
+  09:59–12:52  work.commuter_shift    outside_work
+  12:52–15:07  work.commuter_shift    outside_work
+  15:07–16:25  work.commuter_shift    outside_work
+  16:25–läuft  bed.sleep              b_flat_1_bedroom  Weg 22 min
