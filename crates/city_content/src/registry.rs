@@ -333,6 +333,22 @@ impl Registry {
                     });
                 }
             }
+            for (need_id, threshold) in &interaction.wake_below {
+                if !(0.0..=100.0).contains(threshold) {
+                    return Err(ContentError::Invalid {
+                        id: interaction.id.clone(),
+                        reason: format!(
+                            "Weckschwelle {threshold} für `{need_id}` liegt nicht in 0–100"
+                        ),
+                    });
+                }
+                if !self.needs.is_empty() && !self.needs.contains_key(need_id) {
+                    return Err(ContentError::Invalid {
+                        id: interaction.id.clone(),
+                        reason: format!("unbekanntes Bedürfnis `{need_id}` in `wake_below`"),
+                    });
+                }
+            }
             if !self.needs.is_empty() {
                 for effect in &interaction.effects {
                     let need_id = match effect {
@@ -580,6 +596,33 @@ mod tests {
                 .effects
                 .push(Effect::ChangeNeedOverTime("energy".into(), rate));
             assert!(reg.validate().is_err(), "Rate {rate} muss abgelehnt werden");
+        }
+    }
+
+    /// Review #40: Weckschwellen müssen auf bekannte Bedürfnisse zeigen und
+    /// im Wertebereich 0–100 liegen (NaN fällt dabei mit heraus).
+    #[test]
+    fn rejects_invalid_wake_thresholds() {
+        let ok = Registry::load_dir(content_dir()).unwrap();
+        assert!(!ok.interactions["bed.sleep"].wake_below.is_empty());
+        assert!(ok.validate().is_ok());
+        for (need_id, threshold) in [
+            ("hunger", f32::NAN),
+            ("hunger", -1.0),
+            ("hunger", 100.5),
+            ("hunger", f32::INFINITY),
+            ("appetite", 15.0),
+        ] {
+            let mut reg = Registry::load_dir(content_dir()).unwrap();
+            reg.interactions
+                .get_mut("bed.sleep")
+                .unwrap()
+                .wake_below
+                .insert(need_id.into(), threshold);
+            assert!(
+                reg.validate().is_err(),
+                "Weckschwelle {threshold} für `{need_id}` muss abgelehnt werden"
+            );
         }
     }
 

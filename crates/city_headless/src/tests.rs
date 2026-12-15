@@ -121,6 +121,26 @@ fn every_rule_can_fail() {
     assert!(report.violations.windows(2).all(|w| w[0].at <= w[1].at));
 }
 
+/// Review #41: Alle Erwartungen „kritische Bedürfnisse“ zählen, nicht nur die
+/// erste. Die erste ist hier unerreichbar harmlos, erst die zweite schlägt an.
+#[test]
+fn every_critical_needs_expectation_counts() {
+    let registry = registry();
+    let critical = |below| Expectation::CriticalNeeds {
+        needs: vec!["fun".into()],
+        below,
+        max_minutes: 60,
+    };
+    let report = run(&config(1, vec![critical(0.0), critical(101.0)]), &registry).unwrap();
+    assert!(!report.violations.is_empty());
+    assert!(
+        report
+            .violations
+            .iter()
+            .all(|v| v.rule == "kritische Bedürfnisse" && v.message.contains("unter 101"))
+    );
+}
+
 /// Die Messung ändert die Simulation nicht: dieselben Hashes wie ein Lauf in
 /// ganzen Tagen.
 #[test]

@@ -209,7 +209,7 @@ jede Entscheidung. Entspricht Phase 1 des Projektplans.
 | 1.9 | ~~Reservierungen von Slots, sequentiell nach ID aufgelöst; proptest „kein Slot doppelt belegt“~~ – erledigt (#12) | [H] |
 | 1.10 | ~~Haushalte und Bewohner-Generierung aus Seed (Namen, Persönlichkeit, Rolle, Wohnung)~~ – erledigt (#13) | [H] |
 | 1.11 | ~~`city_headless`: Kennzahlen-Report (JSON/CSV), Szenario-Erwartungen als Prüfungen, `--scenario`~~ – erledigt (#14) | [H] |
-| 1.12 | Snapshot-Tests (`insta`) für die Tagesabläufe von drei NPCs | [H] |
+| 1.12 | ~~Snapshot-Tests (`insta`) für die Tagesabläufe von drei NPCs~~ – erledigt (#15) | [H] |
 | 1.13 | Monitor v1: Zeitleiste, Agentenliste, Gantt-Tagesablauf, Bedürfnisverläufe, Entscheidungsprotokoll – [H] erledigt (#16), lokale Abnahme offen | [H] Logik / [P] Abnahme |
 | 1.14 | ~~Lasttest 300 Agenten × 14 Spieltage, Ergebnis in `docs/perf/m1.md`~~ – erledigt (#17), Windows-Messung offen | [H] |
 
