@@ -972,8 +972,10 @@ fn nobody_stays_critical_for_two_hours() {
 
 /// Issue #64 (Notiz 0022): Niemand liegt länger als zwei Spielstunden am Stück
 /// unter Hygiene 10, und niemand duscht zweimal kurz hintereinander (höchstens
-/// eine Dusche je Morgenroutine). Seeds 1–12, sieben Tage, alle 10 Minuten
-/// gemessen; die Seeds laufen parallel.
+/// eine Dusche je Morgenroutine). Jeder Bewohner duscht in sieben Tagen
+/// mindestens sechsmal. Seeds 1–12, sieben Tage, alle 10 Minuten gemessen; die
+/// Seeds laufen parallel. Gezählt wird die Ankunft an der Dusche, also der
+/// Beginn der Interaktion, nicht der Aufbruch dorthin.
 #[test]
 fn everyone_showers_daily_but_not_twice_in_a_row() {
     /// Kürzester erlaubter Abstand zweier Duschen eines Bewohners.
@@ -989,16 +991,16 @@ fn everyone_showers_daily_but_not_twice_in_a_row() {
             .collect();
         let mut streaks: BTreeMap<AgentId, u64> = BTreeMap::new();
         let mut last_shower: BTreeMap<AgentId, SimTime> = BTreeMap::new();
-        let mut showers = 0;
+        let mut showers: BTreeMap<AgentId, usize> = agents.iter().map(|&(id, _)| (id, 0)).collect();
         while sim.now() < SimTime::at(7, 0, 0) {
             sim.run_until(sim.now() + 10 * SimTime::TICKS_PER_MINUTE, true);
             for ev in sim.drain_task_events() {
-                if !matches!(ev.kind, TaskEventKind::Started { .. })
+                if !matches!(ev.kind, TaskEventKind::Arrived { .. })
                     || ev.interaction_id != "shower.use"
                 {
                     continue;
                 }
-                showers += 1;
+                *showers.entry(ev.agent).or_insert(0) += 1;
                 if let Some(last) = last_shower.insert(ev.agent, ev.at) {
                     assert!(
                         ev.at.ticks() - last.ticks() >= MIN_GAP_TICKS,
@@ -1019,11 +1021,14 @@ fn everyone_showers_daily_but_not_twice_in_a_row() {
                 );
             }
         }
-        // Mindestens eine Dusche je Bewohner und Tag.
-        assert!(
-            showers >= 7 * agents.len(),
-            "Seed {seed}: nur {showers} Duschen"
-        );
+        // Fast täglich eine Dusche je Bewohner; ein ausgefallener Morgen
+        // (Notiz 0013) ist erlaubt.
+        for (id, &n) in &showers {
+            assert!(
+                n >= 6,
+                "Seed {seed}: {id} duscht nur {n}-mal in sieben Tagen"
+            );
+        }
     };
     std::thread::scope(|s| {
         let runs: Vec<_> = (1..=12).map(|seed| s.spawn(move || check(seed))).collect();

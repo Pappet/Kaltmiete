@@ -57,8 +57,9 @@ Die Morgenroutine kannte bisher keinen Vorzug für die Dusche, obwohl
   aufnehmen kann. Für die Dusche heißt das Hygiene bis 85.
   - Nach der Dusche (100) bleibt die Hygiene im Rest der Morgenroutine über 85,
     auch mit Toilettengang.
-  - Wer am Vorabend geduscht hat, liegt am Morgen bei höchstens 80 und
-    duscht wieder.
+  - Wer am Vorabend geduscht hat, liegt am Morgen meist unter 85 und duscht
+    wieder. Im knappsten gemessenen Fall liegen Nacht- und Morgendusche 230
+    Minuten auseinander; die Morgendusche beginnt dann knapp unter 85.
   - Ohne Anlass und ohne Bonus gibt es keine Dusche. Das schließt Wiederholungen
     wie beim Frühstück in #46 aus.
 - **Auf die belegte Dusche warten.** Ist eine Interaktion mit Morgenbonus
@@ -93,9 +94,14 @@ als zwei Stunden unter Hygiene 10.
 | Dusche auf 100 und Morgenbonus | 3 | 314 | – |
 | **Entscheidung (alle drei Teile)** | **0** | **315** | **ab 230 Minuten** |
 
-Die Zeilen der Tabelle sind gemessen. Die übrigen Varianten (steilere Kurve,
-weniger Abbau, Hygiene im Freizeitblock, Weckreiz, kürzerer Leerlauf) sind
-aus den Kandidatentabellen abgeschätzt, nicht gemessen.
+Die erste und die letzte Zeile sind im Review unabhängig nachgemessen; die
+Bedingungen der letzten Zeile prüft der Test
+`everyone_showers_daily_but_not_twice_in_a_row`. Die mittleren Zeilen sind einmalige Messungen während der
+Entwicklung: Der jeweils nicht genannte Teil war dafür vorübergehend
+abgeschaltet. Ein Skript oder eine Testvariante dafür gibt es im Repository
+nicht. Die übrigen Varianten (steilere Kurve, weniger Abbau, Hygiene im
+Freizeitblock, Weckreiz, kürzerer Leerlauf) sind aus den Kandidatentabellen
+abgeschätzt, nicht gemessen.
 
 - **Nur Planbonus, Dusche bei +75:** Die Lücke schließt sich nur über eine
   zweite Dusche direkt nach der ersten. Wer aus 0 duscht, steht danach bei 75
@@ -149,8 +155,10 @@ aus den Kandidatentabellen abgeschätzt, nicht gemessen.
   Szenario-Erwartung bleibt grün.
 - Neue Tests:
   - `everyone_showers_daily_but_not_twice_in_a_row` (Seeds 1–12, parallel):
-    Hygiene nie länger als zwei Stunden unter 10, und zwei Duschen eines
-    Bewohners mindestens zwei Stunden auseinander.
+    Hygiene nie länger als zwei Stunden unter 10, zwei Duschen eines
+    Bewohners mindestens zwei Stunden auseinander und jeder Bewohner
+    mindestens sechsmal unter der Dusche (gemessen: mindestens siebenmal).
+    Gezählt wird die Ankunft an der Dusche, nicht der Aufbruch dorthin.
     - Ohne diese Notiz fällt der Test an Hygiene.
     - Mit Dusche +75 fällt er an Duschen im Abstand von 9–43 Minuten.
   - `morning_routine_showers_once_without_occasion`: Bonus bei Hygiene 75,
@@ -159,15 +167,45 @@ aus den Kandidatentabellen abgeschätzt, nicht gemessen.
     belegte Dusche frei ist, und duscht.
 - Die Tests aus #46 bleiben grün, ebenso Pünktlichkeit, Erschöpfung und
   „Pendler bleiben satt“.
+- **Frühstück fällt öfter aus.** Die Dusche mit Morgenbonus (Score gut 20)
+  schlägt am Anfang der Morgenroutine eine Mahlzeit, für die wenig Hunger
+  besteht. Danach reicht die Zeit bis zum Aufbruch öfter nicht mehr für das
+  Essen (Notiz 0013).
+  - Gemessen über die Seeds 1–12, je sieben Tage, Entscheidungsprotokoll alle
+    5 Minuten gelesen: 972 Arbeitstage mit Entscheidungen in der
+    Morgenroutine. Ohne Mahlzeit dort (`stove.cook`, `bakery.breakfast`,
+    `kiosk.snack`) bleiben vorher 245 (25,2 %), nachher 289 (29,7 %). In 10
+    Seeds sind es mehr, in einem gleich viele, in einem weniger.
+  - Der Zuwachs liegt fast ganz bei Tagen, an denen eine Mahlzeit unter den
+    fünf protokollierten besten Kandidaten stand und nicht gewählt wurde: 102
+    → 142. Tage ganz ohne angebotene Mahlzeit: 143 → 147.
+  - Gewählt in der Morgenroutine: `stove.cook` 1144 → 1056, `shower.use`
+    1764 → 2506.
+  - Die Hunger-Erwartung von `mini_7_tage.ron` bleibt in allen zwölf Seeds
+    grün; gegessen wird dann später am Tag, beim Bäcker im Beispiel unten
+    erst nach der Schicht.
+  - **Offener Punkt:** Notiz 0015 sieht die Morgenstunde für Bad und
+    Frühstück vor. Ob der Morgenbonus nur gelten soll, solange danach noch
+    eine Mahlzeit vor den Aufbruch passt, entscheidet eine Folgearbeit.
 - **Snapshots:** Bäcker, Pendler und Rentner duschen jetzt zu Beginn der
   Morgenroutine, vor Frühstück und Toilette. Weil sie danach bei 100 stehen,
   fallen manche Abendduschen weg oder verschieben sich.
+  - Der Bäcker frühstückt am Tag 2 nicht mehr vor der Schicht. Am Tag 1
+    duscht er morgens zuerst; daraus folgt ein anderer Nachmittag: Er wacht
+    um 18:49 statt 20:56 auf und kocht (`stove.cook`) statt beim Bäcker zu
+    frühstücken. Um 03:40 am Tag 2 liegt sein Hunger deshalb bei 76,8 statt
+    69,3, die Dringlichkeit unter dem Anlass (Notiz 0017). Das Frühstück wird
+    nicht angeboten; er duscht, trinkt und geht auf die Toilette. Ab etwa
+    04:15 gäbe es einen Anlass, doch er ist von 03:59 bis 04:33 untätig, und
+    um 04:33 passt das Frühstück (8 Minuten Weg) nicht mehr vor den Aufbruch
+    um 04:40. Er isst erst um 15:51.
   - Der Pendler geht am Tag 2 morgens nicht mehr auf die Toilette. Nach der
     Dusche steht sie nicht mehr unter seinen Kandidaten. Um 14:24 gewinnt sie
     in der Schicht den Zufallswurf gegen die Pendelschicht (Notiz 0016 erlaubt
     das), mit 22 Minuten Weg nach Hause. Die Arbeitsstunden der Pendler bleiben
     im Mittel bei 6,4.
-  - Die übrigen Verschiebungen folgen aus dem geänderten Zufallsstrom.
+  - Die übrigen Verschiebungen folgen aus der geänderten Reihenfolge am
+    Morgen und dem damit geänderten Zufallsstrom.
 - Wohnungen mit mehreren Beschäftigten teilen sich morgens das Bad. Wer
   wartet, wacht zum Ende der fremden Dusche auf. Läuft das in den Aufbruch,
   bleibt die Dusche aus (Notiz 0013). Am nächsten Morgen duscht er wieder mit

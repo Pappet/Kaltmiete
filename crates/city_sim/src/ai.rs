@@ -833,8 +833,14 @@ fn score_agent(
                 let check =
                     check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx);
                 // Belegt: Ende der laufenden Interaktion des anderen Agenten.
+                // Nur für Körperpflege in der Morgenroutine gebraucht (Notiz
+                // 0022); alles andere fällt wie bisher gleich heraus.
+                let awaitable = view
+                    .block
+                    .is_some_and(|(block, _)| block.kind == BlockKind::MorningRoutine)
+                    && interaction.tags.iter().any(|t| t == MORNING_TAG);
                 let occupied_until = match &check {
-                    Err(InteractionError::SlotOccupied { by, .. }) => world
+                    Err(InteractionError::SlotOccupied { by, .. }) if awaitable => world
                         .resource::<AgentIndex>()
                         .0
                         .get(by)
@@ -876,10 +882,7 @@ fn score_agent(
                 if let Some(free) = occupied_until {
                     // Morgenroutine (Notiz 0022): Ist die Dusche gerade belegt,
                     // wartet der Agent höchstens, bis sie frei wird.
-                    if scored.plan_bonus > 0.0
-                        && scored.total > 0.0
-                        && interaction.tags.iter().any(|t| t == MORNING_TAG)
-                    {
+                    if scored.plan_bonus > 0.0 && scored.total > 0.0 {
                         slot_free_at = Some(slot_free_at.map_or(free, |f| f.min(free)));
                     }
                     continue;
@@ -1021,14 +1024,12 @@ fn has_occasion(c: &CandidateScore, interaction: &city_content::Interaction) -> 
     if c.duty > 0.0 || c.plan_bonus > 0.0 {
         return true;
     }
-    let advertised = |t: &NeedTerm| interaction.advertises.get(&t.need).map_or(0, |&a| a);
-    let Some(largest) = c.need_terms.iter().map(advertised).max().filter(|&a| a > 0) else {
+    let mut primary = primary_terms(c, interaction).peekable();
+    // Kein bewertetes Bedürfnis mit beworbenem Gewinn: kein Anlass nötig.
+    if primary.peek().is_none() {
         return true;
-    };
-    c.need_terms.iter().any(|t| {
-        advertised(t) as f32 >= PRIMARY_NEED_SHARE * largest as f32
-            && t.urgency >= MIN_OCCASION_URGENCY
-    })
+    }
+    primary.any(|(t, _)| t.urgency >= MIN_OCCASION_URGENCY)
 }
 
 /// Bewertete Hauptbedürfnisse eines Kandidaten mit ihrem beworbenen Gewinn:
