@@ -3,6 +3,7 @@ use crate::district::{DistrictDef, DistrictLayout, Occupancy};
 use crate::names::NameLists;
 use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile};
 use crate::roles::{RoleDef, RolesFile};
+use crate::validator::{Issues, Rule, ValidationRules, district_scope};
 use city_core::PlaceId;
 use city_core::rules::Effect;
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,51 +41,74 @@ pub struct Registry {
     pub interactions: BTreeMap<String, Interaction>,
     /// Namenslisten (`names.ron`), optional wie Objekte und Interaktionen.
     pub names: Option<NameLists>,
+    /// Regeln des Content-Validators (`validation.ron`, optional; Notiz 0020).
+    pub validation: Option<ValidationRules>,
     districts: BTreeMap<String, DistrictDef>,
     district_layouts: BTreeMap<String, DistrictLayout>,
     next_place_id: u32,
 }
 
 impl Registry {
-    /// Lädt alle bekannten Content-Dateien aus `root` (üblicherweise `content/`).
+    /// Lädt alle bekannten Content-Dateien aus `root` (üblicherweise `content/`)
+    /// und bricht beim ersten Befund ab (Laden oder [`Self::validate`]).
     pub fn load_dir(root: impl AsRef<Path>) -> Result<Self, ContentError> {
-        let root = root.as_ref();
-        let mut registry = Registry::default();
-        let needs: NeedsFile = read_ron(&root.join("needs.ron"))?;
-        for need in needs.needs {
-            registry.insert_need(need)?;
-        }
-        let roles: RolesFile = read_ron(&root.join("roles.ron"))?;
-        for role in roles.roles {
-            registry.insert_role(role)?;
-        }
-        let interactions_path = root.join("interactions.ron");
-        if interactions_path.is_file() {
-            let file: InteractionsFile = read_ron(&interactions_path)?;
-            for interaction in file.interactions {
-                registry.insert_interaction(interaction)?;
-            }
-        }
-        let objects_path = root.join("objects.ron");
-        if objects_path.is_file() {
-            let file: ObjectsFile = read_ron(&objects_path)?;
-            for object in file.objects {
-                registry.insert_object(object)?;
-            }
-        }
-        let names_path = root.join("names.ron");
-        if names_path.is_file() {
-            registry.names = Some(read_ron(&names_path)?);
-        }
-        let districts_dir = root.join("districts");
-        if districts_dir.is_dir() {
-            for path in sorted_ron_files(&districts_dir)? {
-                let district: DistrictDef = read_ron(&path)?;
-                registry.insert_district(district)?;
-            }
-        }
+        let mut issues = Issues::default();
+        let registry = Self::load_dir_collecting(root.as_ref(), &mut issues);
+        issues.into_result()?;
         registry.validate()?;
         Ok(registry)
+    }
+
+    /// Lädt so viel wie möglich und meldet alle Ladefehler in `issues`
+    /// (Validator, Notiz 0020). Fehlerhafte Viertel werden trotzdem
+    /// aufgenommen, damit die übrigen Regeln sie prüfen können.
+    pub(crate) fn load_dir_collecting(root: &Path, issues: &mut Issues) -> Self {
+        let mut registry = Registry::default();
+        if let Some(needs) = read_collecting::<NeedsFile>(root, "needs.ron", true, issues) {
+            for need in needs.needs {
+                issues.check(Rule::Schema, "needs.ron", registry.insert_need(need));
+            }
+        }
+        if let Some(roles) = read_collecting::<RolesFile>(root, "roles.ron", true, issues) {
+            for role in roles.roles {
+                issues.check(Rule::Schema, "roles.ron", registry.insert_role(role));
+            }
+        }
+        if let Some(file) =
+            read_collecting::<InteractionsFile>(root, "interactions.ron", false, issues)
+        {
+            for interaction in file.interactions {
+                issues.check(
+                    Rule::Schema,
+                    "interactions.ron",
+                    registry.insert_interaction(interaction),
+                );
+            }
+        }
+        if let Some(file) = read_collecting::<ObjectsFile>(root, "objects.ron", false, issues) {
+            for object in file.objects {
+                issues.check(Rule::Schema, "objects.ron", registry.insert_object(object));
+            }
+        }
+        registry.names = read_collecting(root, "names.ron", false, issues);
+        registry.validation = read_collecting(root, "validation.ron", false, issues);
+        let districts_dir = root.join("districts");
+        if districts_dir.is_dir() {
+            match sorted_ron_files(&districts_dir) {
+                Ok(paths) => {
+                    for path in paths {
+                        match read_ron::<DistrictDef>(&path) {
+                            Ok(district) => registry.insert_district_collecting(district, issues),
+                            Err(error) => {
+                                issues.push(Rule::Load, &display_path(root, &path), error)
+                            }
+                        }
+                    }
+                }
+                Err(error) => issues.push(Rule::Load, "districts", error),
+            }
+        }
+        registry
     }
 
     pub fn insert_need(&mut self, need: NeedDef) -> Result<(), ContentError> {
@@ -157,6 +181,44 @@ impl Registry {
         self.districts.insert(id.clone(), district);
         self.district_layouts.insert(id, layout);
         Ok(())
+    }
+
+    /// Wie [`Self::insert_district`], meldet aber alle Befunde in `issues` und
+    /// nimmt das Viertel auch mit Strukturfehlern auf (nur für den Validator).
+    pub(crate) fn insert_district_collecting(
+        &mut self,
+        district: DistrictDef,
+        issues: &mut Issues,
+    ) {
+        let scope = district_scope(&district.id);
+        if self.districts.contains_key(&district.id) {
+            issues.push(
+                Rule::Schema,
+                &scope,
+                ContentError::DuplicateId {
+                    kind: "districts",
+                    id: district.id,
+                },
+            );
+            return;
+        }
+        let layout = DistrictLayout::compile_checked(&district, self.next_place_id, issues);
+        let count = u32::try_from(layout.place_count()).unwrap_or(u32::MAX);
+        let Some(next) = self.next_place_id.checked_add(count) else {
+            issues.push(
+                Rule::Schema,
+                &scope,
+                ContentError::Invalid {
+                    id: district.id.clone(),
+                    reason: "PlaceId-Bereich in Registry erschöpft".into(),
+                },
+            );
+            return;
+        };
+        self.next_place_id = next;
+        let id = district.id.clone();
+        self.districts.insert(id.clone(), district);
+        self.district_layouts.insert(id, layout);
     }
 
     /// Lädt ein einzelnes Viertel direkt aus einem RON-String (z. B. für Fixtures in Tests).
@@ -266,87 +328,115 @@ impl Registry {
             .and_then(|layout| layout.place_key(id))
     }
 
-    /// Grundlegende Validierung. Der vollständige Gebäude-Validator folgt in Phase 2a.
+    /// Grundlegende Validierung: liefert den ersten Befund von
+    /// [`Self::check`] als Fehler. Alle Befunde und die weiteren Regeln
+    /// liefert [`crate::validate_registry`].
     pub fn validate(&self) -> Result<(), ContentError> {
+        let mut issues = Issues::default();
+        self.check(&mut issues);
+        issues.into_result()
+    }
+
+    /// Gemeinsame Prüfungen von [`Self::validate`] und Validator; meldet alle
+    /// Befunde mit ihrer Regel.
+    pub(crate) fn check(&self, issues: &mut Issues) {
         for need in self.needs.values() {
+            let invalid = |reason: String| ContentError::Invalid {
+                id: need.id.clone(),
+                reason,
+            };
             if !(0.0..=100.0).contains(&need.start) {
-                return Err(ContentError::Invalid {
-                    id: need.id.clone(),
-                    reason: format!("Startwert {} liegt nicht in 0–100", need.start),
-                });
+                issues.push(
+                    Rule::Schema,
+                    "needs.ron",
+                    invalid(format!("Startwert {} liegt nicht in 0–100", need.start)),
+                );
             }
             if !need.decay_per_hour.is_finite() || need.decay_per_hour < 0.0 {
-                return Err(ContentError::Invalid {
-                    id: need.id.clone(),
-                    reason: format!(
+                issues.push(
+                    Rule::Schema,
+                    "needs.ron",
+                    invalid(format!(
                         "Abbau {} pro Stunde ist negativ oder nicht endlich",
                         need.decay_per_hour
-                    ),
-                });
+                    )),
+                );
             }
-            validate_urgency_curve(need)?;
+            issues.check(Rule::Schema, "needs.ron", validate_urgency_curve(need));
         }
         for role in self.roles.values() {
-            role.validate()?;
+            issues.check(Rule::Schema, "roles.ron", role.validate());
         }
 
+        const INTERACTIONS: &str = "interactions.ron";
         for interaction in self.interactions.values() {
+            let invalid = |reason: String| ContentError::Invalid {
+                id: interaction.id.clone(),
+                reason,
+            };
             let min_ticks = interaction.duration.min_ticks();
             let max_ticks = interaction.duration.max_ticks();
             if min_ticks == 0 || min_ticks > max_ticks {
-                return Err(ContentError::Invalid {
-                    id: interaction.id.clone(),
-                    reason: format!(
+                issues.push(
+                    Rule::Schema,
+                    INTERACTIONS,
+                    invalid(format!(
                         "ungültige Dauer ({min_ticks}..={max_ticks} Ticks; erwartet > 0 und min <= max)"
-                    ),
-                });
+                    )),
+                );
             }
             if interaction.actors.is_empty() {
-                return Err(ContentError::Invalid {
-                    id: interaction.id.clone(),
-                    reason: "Interaktion muss mindestens einen Akteur-Slot definieren".into(),
-                });
+                issues.push(
+                    Rule::Slots,
+                    INTERACTIONS,
+                    invalid("Interaktion muss mindestens einen Akteur-Slot definieren".into()),
+                );
             }
             if interaction.modes.is_empty() {
-                return Err(ContentError::Invalid {
-                    id: interaction.id.clone(),
-                    reason: "Interaktion muss mindestens einen Ausführungsmodus erlauben".into(),
-                });
+                issues.push(
+                    Rule::Schema,
+                    INTERACTIONS,
+                    invalid("Interaktion muss mindestens einen Ausführungsmodus erlauben".into()),
+                );
             }
             for effect in &interaction.effects {
                 if let Effect::ChangeNeedOverTime(need_id, rate) = effect
                     && !rate.is_finite()
                 {
-                    return Err(ContentError::Invalid {
-                        id: interaction.id.clone(),
-                        reason: format!("nicht endliche Rate {rate} für `{need_id}`"),
-                    });
+                    issues.push(
+                        Rule::Schema,
+                        INTERACTIONS,
+                        invalid(format!("nicht endliche Rate {rate} für `{need_id}`")),
+                    );
                 }
                 if let Effect::SetCondition { min, max, .. } = effect
                     && (min > max || *max > 100)
                 {
-                    return Err(ContentError::Invalid {
-                        id: interaction.id.clone(),
-                        reason: format!(
+                    issues.push(
+                        Rule::Schema,
+                        INTERACTIONS,
+                        invalid(format!(
                             "ungültiger SetCondition-Bereich ({min}..={max}; erwartet min <= max <= 100)"
-                        ),
-                    });
+                        )),
+                    );
                 }
             }
             for (need_id, threshold) in &interaction.wake_below {
                 if !(0.0..=100.0).contains(threshold) {
-                    return Err(ContentError::Invalid {
-                        id: interaction.id.clone(),
-                        reason: format!(
+                    issues.push(
+                        Rule::Schema,
+                        INTERACTIONS,
+                        invalid(format!(
                             "Weckschwelle {threshold} für `{need_id}` liegt nicht in 0–100"
-                        ),
-                    });
+                        )),
+                    );
                 }
                 if !self.needs.is_empty() && !self.needs.contains_key(need_id) {
-                    return Err(ContentError::Invalid {
-                        id: interaction.id.clone(),
-                        reason: format!("unbekanntes Bedürfnis `{need_id}` in `wake_below`"),
-                    });
+                    issues.push(
+                        Rule::References,
+                        INTERACTIONS,
+                        invalid(format!("unbekanntes Bedürfnis `{need_id}` in `wake_below`")),
+                    );
                 }
             }
             if !self.needs.is_empty() {
@@ -358,70 +448,89 @@ impl Registry {
                     if let Some(need_id) = need_id
                         && !self.needs.contains_key(need_id)
                     {
-                        return Err(ContentError::Invalid {
-                            id: interaction.id.clone(),
-                            reason: format!("unbekanntes Bedürfnis `{need_id}` in Effekt"),
-                        });
+                        issues.push(
+                            Rule::References,
+                            INTERACTIONS,
+                            invalid(format!("unbekanntes Bedürfnis `{need_id}` in Effekt")),
+                        );
                     }
                 }
             }
         }
 
-        self.validate_district_references()?;
+        self.check_district_references(issues);
         if let Some(names) = &self.names {
-            names.validate()?;
+            issues.check(Rule::Schema, "names.ron", names.validate());
         }
 
+        const OBJECTS: &str = "objects.ron";
         for object in self.objects.values() {
             let mut slot_ids = BTreeSet::new();
             for slot in &object.slots {
                 if !slot_ids.insert(slot.id.as_str()) {
-                    return Err(ContentError::DuplicateId {
-                        kind: "slot",
-                        id: format!("{}.{}", object.id, slot.id),
-                    });
+                    issues.push(
+                        Rule::Slots,
+                        OBJECTS,
+                        ContentError::DuplicateId {
+                            kind: "slot",
+                            id: format!("{}.{}", object.id, slot.id),
+                        },
+                    );
                 }
             }
             for interaction_id in &object.interactions {
                 let Some(interaction) = self.interactions.get(interaction_id) else {
-                    return Err(ContentError::Invalid {
-                        id: object.id.clone(),
-                        reason: format!("unbekannte Interaktions-ID `{interaction_id}`"),
-                    });
+                    issues.push(
+                        Rule::References,
+                        OBJECTS,
+                        ContentError::Invalid {
+                            id: object.id.clone(),
+                            reason: format!("unbekannte Interaktions-ID `{interaction_id}`"),
+                        },
+                    );
+                    continue;
                 };
                 for actor in &interaction.actors {
                     if !slot_ids.contains(actor.slot.as_str()) {
-                        return Err(ContentError::Invalid {
-                            id: object.id.clone(),
-                            reason: format!(
-                                "fehlender Slot `{}` für Interaktion `{}`",
-                                actor.slot, interaction.id
-                            ),
-                        });
+                        issues.push(
+                            Rule::Slots,
+                            OBJECTS,
+                            ContentError::Invalid {
+                                id: object.id.clone(),
+                                reason: format!(
+                                    "fehlender Slot `{}` für Interaktion `{}`",
+                                    actor.slot, interaction.id
+                                ),
+                            },
+                        );
                     }
                 }
             }
         }
-        Ok(())
     }
 }
 
 impl Registry {
-    /// Querverweise der Viertel: Objekttypen der Möblierung und Rollen der
-    /// Haushalte müssen existieren (geprüft, sobald Objekte bzw. Rollen geladen
-    /// sind).
-    fn validate_district_references(&self) -> Result<(), ContentError> {
+    /// Querverweise der Viertel: Objekttypen der Möblierung (Regel 6) und
+    /// Rollen der Haushalte (Regel 7) müssen existieren (geprüft, sobald
+    /// Objekte bzw. Rollen geladen sind).
+    fn check_district_references(&self, issues: &mut Issues) {
         for (district_id, layout) in &self.district_layouts {
+            let scope = district_scope(district_id);
             if !self.objects.is_empty() {
                 for obj in layout.placed_objects() {
                     if !self.objects.contains_key(&obj.object_type) {
-                        return Err(ContentError::Invalid {
-                            id: obj.key.clone(),
-                            reason: format!(
-                                "unbekannter Objekttyp `{}` in Viertel `{district_id}`",
-                                obj.object_type
-                            ),
-                        });
+                        issues.push(
+                            Rule::ObjectTypes,
+                            &scope,
+                            ContentError::Invalid {
+                                id: obj.key.clone(),
+                                reason: format!(
+                                    "unbekannter Objekttyp `{}` in Viertel `{district_id}`",
+                                    obj.object_type
+                                ),
+                            },
+                        );
                     }
                 }
             }
@@ -432,18 +541,50 @@ impl Registry {
                 continue;
             };
             for unit in def.buildings.iter().flat_map(|b| &b.units) {
-                if let Some(Occupancy::Household { members }) = &unit.occupancy
-                    && let Some(unknown) = members.iter().find(|m| !self.roles.contains_key(*m))
-                {
-                    return Err(ContentError::Invalid {
-                        id: unit.id.clone(),
-                        reason: format!("unbekannte Rolle `{unknown}` im Haushalt"),
-                    });
+                let Some(Occupancy::Household { members }) = &unit.occupancy else {
+                    continue;
+                };
+                for unknown in members.iter().filter(|m| !self.roles.contains_key(*m)) {
+                    issues.push(
+                        Rule::References,
+                        &scope,
+                        ContentError::Invalid {
+                            id: unit.id.clone(),
+                            reason: format!("unbekannte Rolle `{unknown}` im Haushalt"),
+                        },
+                    );
                 }
             }
         }
-        Ok(())
     }
+}
+
+/// Liest `root/name`. Fehlt eine optionale Datei, ist das kein Befund.
+fn read_collecting<T: serde::de::DeserializeOwned>(
+    root: &Path,
+    name: &str,
+    required: bool,
+    issues: &mut Issues,
+) -> Option<T> {
+    let path = root.join(name);
+    if !required && !path.is_file() {
+        return None;
+    }
+    match read_ron(&path) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            issues.push(Rule::Load, name, error);
+            None
+        }
+    }
+}
+
+/// Pfad relativ zum Content-Verzeichnis für Befunde.
+fn display_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string()
 }
 
 fn sorted_ron_files(dir: &Path) -> Result<Vec<PathBuf>, ContentError> {
@@ -748,6 +889,7 @@ mod tests {
             id: "broken_ref_obj".into(),
             name: String::new(),
             model: String::new(),
+            tags: vec![],
             state: BTreeMap::new(),
             wear: Default::default(),
             slots: vec![Slot {
@@ -794,6 +936,7 @@ mod tests {
             id: "slotless_obj".into(),
             name: String::new(),
             model: String::new(),
+            tags: vec![],
             state: BTreeMap::new(),
             wear: Default::default(),
             slots: vec![],
