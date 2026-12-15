@@ -10,7 +10,8 @@
 //!    die ganze Einheit). Unbekannte Läden werden nicht gefunden.
 //! 2. **Filtern**: Interaktionsvertrag (Modus, Slot-Bindung, freier Slot,
 //!    Objekt-Flags wie `broken`), Erreichbarkeit über den Ortsgraph, Zugang und
-//!    Öffnungszeiten **bei Ankunft**.
+//!    Öffnungszeiten **bei Ankunft**, Anlass (ein nennenswerter Teil des
+//!    beworbenen Gewinns muss fehlen, Notiz 0017).
 //! 3. **Bewerten**: `Σ w_b · s_b · u_b(Wert_b) · Δ_b − Wegkosten − Planabweichung
 //!    + Vorlieben`. `w` kommt aus der Persönlichkeit, `s` (Status-Effekte) ist in
 //!    M1 immer 1, `u` ist die Dringlichkeitskurve, `Δ` der beworbene Gewinn
@@ -81,6 +82,11 @@ pub const TOP_CANDIDATES: usize = 3;
 pub const MIN_SHARE_OF_BEST: f32 = 0.5;
 /// Vorlieben-Zuschlag bei voller Ausprägung einer Persönlichkeitsachse.
 pub const PREFERENCE_POINTS: f32 = 5.0;
+/// Anlass (Notiz 0017): Ein Kandidat wird nur angeboten, wenn mindestens dieser
+/// Anteil seines beworbenen Bedürfnisgewinns tatsächlich fehlt. Sonst würde ein
+/// Rest (z. B. `social` beim Frühstück) oder eine Vorliebe allein dieselbe
+/// Mahlzeit immer wieder wählen lassen.
+pub const MIN_USABLE_GAIN_SHARE: f32 = 0.5;
 /// Kandidaten pro Eintrag im [`DecisionLog`].
 pub const LOG_TOP: usize = 5;
 /// Einträge im Ringpuffer des [`DecisionLog`].
@@ -840,7 +846,7 @@ fn score_agent(
                     },
                 );
                 // Nicht endliche Scores würden `total_cmp` nach vorn sortieren.
-                if scored.total.is_finite() {
+                if scored.total.is_finite() && has_occasion(&scored, interaction) {
                     out.push(scored);
                 }
             }
@@ -953,6 +959,28 @@ fn score_interaction(
             + c.plan_bonus
             + c.preference;
     c
+}
+
+/// Anlass (Notiz 0017): Fehlt dem Agenten weniger als
+/// [`MIN_USABLE_GAIN_SHARE`] dessen, was die Interaktion an bewerteten
+/// Bedürfnissen bewirbt, wird sie nicht angeboten. Ausgenommen sind Pflichten,
+/// Interaktionen ohne bewertetes Bedürfnis (z. B. Reisen) und Schlaf in der
+/// Schlafenszeit (Planbonus, Notiz 0014).
+fn has_occasion(c: &CandidateScore, interaction: &city_content::Interaction) -> bool {
+    if c.duty > 0.0 || c.plan_bonus > 0.0 {
+        return true;
+    }
+    let advertised: f32 = c
+        .need_terms
+        .iter()
+        .filter_map(|t| interaction.advertises.get(&t.need))
+        .map(|&a| (a as f32).clamp(0.0, 100.0))
+        .sum();
+    if advertised <= 0.0 {
+        return true;
+    }
+    let gain: f32 = c.need_terms.iter().map(|t| t.gain).sum();
+    gain >= MIN_USABLE_GAIN_SHARE * advertised
 }
 
 /// Objekte nach Ort, je Ort aufsteigend nach `ObjectId`.

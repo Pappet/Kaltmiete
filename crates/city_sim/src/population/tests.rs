@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::{Location, Personality};
+use crate::ai::{DecisionOutcome, Location, Personality};
 use crate::day_plan::Role;
 use crate::execution::TaskEventKind;
 use crate::objects::{ObjectIndex, SmartObject};
@@ -967,5 +967,129 @@ fn nobody_stays_critical_for_two_hours() {
                 }
             }
         }
+    }
+}
+
+/// Issue #46 (Notiz 0017): Wer eine Wohnung hat, schläft und wäscht sich nicht
+/// in der Notunterkunft (Seeds 1–3, sieben Tage, alle Bewohner).
+#[test]
+fn housed_residents_never_use_the_shelter() {
+    for seed in [1, 2, 3] {
+        let (_, mut sim) = populated(seed);
+        let shelter: Vec<PlaceId> = ["shelter_dorm", "shelter_bath"]
+            .map(|key| {
+                sim.world()
+                    .resource::<crate::ai::PlaceIndex>()
+                    .place_id(key)
+                    .unwrap()
+            })
+            .to_vec();
+        let mut starts = 0;
+        for hour in 1..=7 * 24 {
+            sim.run_until(SimTime::at(0, hour, 0), true);
+            for ev in sim.drain_task_events() {
+                if !matches!(ev.kind, TaskEventKind::Started { .. }) {
+                    continue;
+                }
+                starts += 1;
+                let world = sim.world();
+                let agent = entity(&sim, ev.agent);
+                let has_home = world
+                    .get::<KnownPlaces>(agent)
+                    .is_some_and(|k| k.home.is_some());
+                let place = world
+                    .get::<SmartObject>(world.resource::<ObjectIndex>().0[&ev.object_id])
+                    .unwrap()
+                    .place;
+                assert!(
+                    !(has_home && shelter.contains(&place)),
+                    "Seed {seed}: {} mit Wohnung nutzt {} in der Notunterkunft um {}",
+                    ev.agent,
+                    ev.interaction_id,
+                    ev.at
+                );
+            }
+        }
+        assert!(starts > 1000, "Seed {seed}: nur {starts} Tasks");
+    }
+}
+
+/// Issue #46 (Notiz 0017): Niemand nimmt dieselbe Mahlzeit (Tag `eat`) direkt
+/// noch einmal, solange Hunger und Durst gedeckt sind (beide mindestens 85,
+/// soweit die Mahlzeit sie bewirbt; Werte aus dem Entscheidungsprotokoll zum
+/// Zeitpunkt der Wahl). Seeds 1–3, sieben Tage, alle Bewohner.
+#[test]
+fn nobody_repeats_a_meal_while_fed() {
+    const FED: f32 = 85.0;
+    for seed in [1, 2, 3] {
+        let (reg, mut sim) = populated(seed);
+        let meals: BTreeSet<&str> = reg
+            .interactions
+            .values()
+            .filter(|i| i.tags.iter().any(|t| t == "eat"))
+            .map(|i| i.id.as_str())
+            .collect();
+        assert!(meals.contains("bakery.breakfast") && meals.contains("stove.cook"));
+        sim.set_decision_logging(true);
+        let agents: Vec<(AgentId, Entity)> = sim
+            .world()
+            .resource::<AgentIndex>()
+            .0
+            .iter()
+            .map(|(&id, &e)| (id, e))
+            .collect();
+        let mut seen: BTreeMap<AgentId, SimTime> = BTreeMap::new();
+        let mut last: BTreeMap<AgentId, String> = BTreeMap::new();
+        let mut meals_taken = 0;
+        while sim.now() < SimTime::at(7, 0, 0) {
+            sim.run_until(sim.now() + 5 * SimTime::TICKS_PER_MINUTE, true);
+            for &(id, e) in &agents {
+                let log = sim.decision_log(e).unwrap();
+                let since = seen.get(&id).copied();
+                // Kein Eintrag darf verloren gehen, sonst fehlt ein Glied der Kette.
+                if let (Some(since), Some(first)) = (since, log.entries.front()) {
+                    assert!(
+                        first.at <= since || log.entries.len() < crate::ai::LOG_CAPACITY,
+                        "Seed {seed}: Protokoll von {id} übergelaufen"
+                    );
+                }
+                for d in log
+                    .entries
+                    .iter()
+                    .filter(|d| since.is_none_or(|s| d.at > s))
+                {
+                    seen.insert(id, d.at);
+                    if !matches!(
+                        d.outcome,
+                        DecisionOutcome::Started { .. } | DecisionOutcome::Travelling { .. }
+                    ) {
+                        continue;
+                    }
+                    let Some(c) = d.chosen_candidate() else {
+                        continue;
+                    };
+                    let fed = c
+                        .need_terms
+                        .iter()
+                        .filter(|t| t.need == "hunger" || t.need == "thirst")
+                        .all(|t| t.value >= FED);
+                    if meals.contains(c.interaction_id.as_str()) {
+                        meals_taken += 1;
+                        assert!(
+                            !(fed && last.get(&id) == Some(&c.interaction_id)),
+                            "Seed {seed}: {id} nimmt {} um {} erneut, satt: {:?}",
+                            c.interaction_id,
+                            d.at,
+                            c.need_terms
+                        );
+                    }
+                    last.insert(id, c.interaction_id.clone());
+                }
+            }
+        }
+        assert!(
+            meals_taken > 100,
+            "Seed {seed}: nur {meals_taken} Mahlzeiten"
+        );
     }
 }
