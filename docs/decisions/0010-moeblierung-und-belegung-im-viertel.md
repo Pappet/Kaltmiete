@@ -66,5 +66,5 @@ dass neue Viertel keinen neuen Rust-Code brauchen.
   - Bäckerei und Kiosk stehen in eigenen Gebäuden südlich der Straße.
 - Eine Beobachtung aus dem Sim-Test: Wer vor dem Ende seines harten
   Schlafblocks schlafen geht, schläft 7–8 h am Stück, auch über den
-  Schichtbeginn hinaus. Messwerte im bevölkerten Viertel und weiteres Vorgehen
-  stehen in Notiz 0011.
+  Schichtbeginn hinaus. Messwerte im bevölkerten Viertel stehen in Notiz 0011;
+  gelöst mit dem Wecker aus Notiz 0012 (#30).

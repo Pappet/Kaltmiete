@@ -648,6 +648,7 @@ mod tests {
             interruptible: crate::objects::Interruptibility::Always,
             effects: vec![],
             advertises: BTreeMap::new(),
+            ends_before_work: false,
         })
         .unwrap();
         reg.insert_object(ObjectType {
@@ -683,6 +684,7 @@ mod tests {
             interruptible: crate::objects::Interruptibility::Always,
             effects: vec![],
             advertises: BTreeMap::new(),
+            ends_before_work: false,
         })
         .unwrap();
         assert!(reg.validate().is_err());
@@ -706,6 +708,7 @@ mod tests {
                 by_quality: true,
             }],
             advertises: BTreeMap::new(),
+            ends_before_work: false,
         })
         .unwrap();
         assert!(reg2.validate().is_err());
