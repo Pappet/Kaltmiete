@@ -66,6 +66,9 @@ pub const PLAN_PENALTY_OPEN: f32 = 5.0;
 /// Kürzeste sinnvolle Interaktion mit Wecker (Schlaf vor der Schicht, Notiz
 /// 0012); bleibt bis zum Wecken weniger, gilt sie als Verstoß gegen die Schicht.
 pub const MIN_ALARM_WINDOW_TICKS: u64 = 60 * SimTime::TICKS_PER_MINUTE;
+/// Vorlauf vor dem Schichtbeginn zusätzlich zur Wegzeit: So früh bricht ein
+/// Beschäftigter zur Pflicht auf (Notiz 0013).
+pub const DUTY_LEAD_TICKS: u64 = 5 * SimTime::TICKS_PER_MINUTE;
 /// Größe der Auswahl für die gewichtete Zufallswahl.
 pub const TOP_CANDIDATES: usize = 3;
 /// Kandidaten unter diesem Anteil des besten Scores fallen aus der Auswahl,
@@ -266,6 +269,8 @@ pub enum DecisionTrigger {
     TaskAborted,
     /// Der gewählte Slot ging an einen anderen Agenten.
     SlotTaken,
+    /// Zeit, zur nächsten Schicht aufzubrechen (Notiz 0013).
+    ShiftDeparture,
 }
 
 /// Stufe, auf der ein Kandidat gefunden wurde.
@@ -533,6 +538,8 @@ struct Evaluation {
     block: Option<(BlockKind, BlockHardness)>,
     /// Ende des aktiven Planblocks (nächster Auslöser „Planblock wechselt“).
     block_end: Option<SimTime>,
+    /// Kommender Aufbruch zur Schicht (nächster Auslöser „Aufbruch“).
+    departure: Option<SimTime>,
 }
 
 /// Was die Bewertung über den Agenten wissen muss.
@@ -547,10 +554,27 @@ struct AgentView<'a> {
     block: Option<(&'a PlanBlock, SimTime)>,
     /// Nächster Schichtbeginn ([`DayPlans::next_shift_start`]).
     next_shift: Option<SimTime>,
+    /// Aufbruch zur nächsten Schicht von hier: Schichtbeginn minus Weg zum
+    /// Arbeitsplatz und [`DUTY_LEAD_TICKS`] (Notiz 0013).
+    departure: Option<SimTime>,
     access: AccessContext,
 }
 
 impl AgentView<'_> {
+    /// Pflicht-Interaktion der eigenen Rolle (Tag aus `duty_tags`).
+    fn is_duty(&self, interaction: &city_content::Interaction) -> bool {
+        self.role
+            .is_some_and(|(_, def)| interaction.tags.iter().any(|t| def.duty_tags.contains(t)))
+    }
+
+    /// Endet etwas erst bei `end`, verpasst der Agent den Aufbruch zur
+    /// nächsten Schicht. Ohne bekannten Weg zählt der Schichtbeginn.
+    fn must_leave_before(&self, end: SimTime) -> bool {
+        self.departure
+            .or(self.next_shift)
+            .is_some_and(|leave| end > leave)
+    }
+
     /// Personal an `place`: am eigenen Arbeitsplatz (dieselbe Einheit) oder
     /// über die Personalrechte der Rolle.
     fn is_staff(&self, places: &PlaceIndex, place: PlaceId) -> bool {
@@ -748,6 +772,17 @@ fn score_agent(
                 if alarm.is_some_and(|alarm| view.now + route_ticks >= alarm) {
                     continue;
                 }
+                // Was über den Aufbruch zur nächsten Schicht hinaus laufen
+                // könnte, wird nicht angeboten (Notiz 0013). Ausgenommen sind
+                // Pflichten und Interaktionen mit Wecker.
+                if !interaction.ends_before_work
+                    && !view.is_duty(interaction)
+                    && view.must_leave_before(
+                        view.now + route_ticks + interaction.duration.max_ticks(),
+                    )
+                {
+                    continue;
+                }
                 let Some(slot) = interaction
                     .actors
                     .first()
@@ -810,16 +845,26 @@ fn score_interaction(
     alarm: Option<SimTime>,
     mut c: CandidateScore,
 ) -> CandidateScore {
-    let is_duty = view
-        .role
-        .is_some_and(|(_, def)| interaction.tags.iter().any(|t| def.duty_tags.contains(t)));
+    let is_duty = view.is_duty(interaction);
+    // Minuten im harten Arbeitsblock; vor der Schicht 0, sobald es Zeit ist
+    // aufzubrechen (Weg plus Vorlauf, Notiz 0013).
+    let in_shift = view.block.and_then(|(block, start)| {
+        (block.kind == BlockKind::Work && block.hardness == BlockHardness::Hard)
+            .then(|| ((view.now - start) / SimTime::TICKS_PER_MINUTE) as u16)
+    });
+    // Dieselbe Aufbruchszeit, zu der Untätige geweckt werden; ohne bekannten
+    // Weg zum Arbeitsplatz der Weg zu diesem Kandidaten.
+    let leaving_for_shift = in_shift.is_none()
+        && match (view.departure, view.next_shift) {
+            (Some(departure), _) => view.now >= departure,
+            (None, Some(shift)) => view.now + c.route_ticks + DUTY_LEAD_TICKS >= shift,
+            (None, None) => false,
+        };
+    let duty_minutes = in_shift.or(leaving_for_shift.then_some(0));
     for (need, &advertised) in &interaction.advertises {
         if need == DUTY_PRESSURE {
             if is_duty && c.is_staff {
-                let minutes = view.block.and_then(|(block, start)| {
-                    (block.kind == BlockKind::Work && block.hardness == BlockHardness::Hard)
-                        .then(|| ((view.now - start) / SimTime::TICKS_PER_MINUTE) as u16)
-                });
+                let minutes = duty_minutes;
                 c.duty = view.personality.need_weight(DUTY_PRESSURE)
                     * duty_urgency(minutes, false)
                     * advertised as f32;
@@ -852,6 +897,8 @@ fn score_interaction(
                 .any(|t| block.allowed_tags.contains(t)) =>
         {
             match block.hardness {
+                // Der Weg zur Schicht beginnt noch im Block davor.
+                _ if is_duty && c.is_staff && leaving_for_shift => 0.0,
                 BlockHardness::Hard => PLAN_PENALTY_HARD,
                 BlockHardness::Soft => PLAN_PENALTY_SOFT,
                 BlockHardness::Open => PLAN_PENALTY_OPEN,
@@ -859,18 +906,14 @@ fn score_interaction(
         }
         _ => 0.0,
     };
-    // Was über den nächsten Schichtbeginn hinaus laufen könnte, verstößt
-    // gegen den harten Arbeitsblock (Notiz 0012). Pflichten sind ausgenommen.
-    // Interaktionen mit Wecker enden rechtzeitig; sie gelten erst als
-    // Verstoß, wenn bis zum Wecken weniger als `MIN_ALARM_WINDOW_TICKS` blieben.
-    let arrival = view.now + c.route_ticks;
-    let straddles = if interaction.ends_before_work {
-        alarm.is_some_and(|alarm| arrival + MIN_ALARM_WINDOW_TICKS > alarm)
-    } else {
-        view.next_shift
-            .is_some_and(|shift| arrival + interaction.duration.max_ticks() > shift)
-    };
-    if !is_duty && straddles {
+    // Interaktionen mit Wecker enden rechtzeitig vor der Schicht; sie gelten
+    // als Verstoß gegen den harten Arbeitsblock, wenn bis zum Wecken weniger
+    // als `MIN_ALARM_WINDOW_TICKS` blieben (Notiz 0012). Alles andere, was
+    // über den Aufbruch hinaus liefe, bietet `score_agent` gar nicht erst an
+    // (Notiz 0013).
+    let too_short = interaction.ends_before_work
+        && alarm.is_some_and(|alarm| view.now + c.route_ticks + MIN_ALARM_WINDOW_TICKS > alarm);
+    if !is_duty && too_short {
         c.plan_penalty = c.plan_penalty.max(PLAN_PENALTY_HARD);
     }
     c.preference = view.personality.preference(&interaction.tags);
@@ -918,6 +961,7 @@ fn evaluate(
         candidates: Vec::new(),
         block: block.map(|(b, ..)| (b.kind, b.hardness)),
         block_end: block.map(|(.., end)| end),
+        departure: None,
     };
     if eval.busy_until.is_some() || eval.is_player || eval.travelling {
         return eval;
@@ -933,6 +977,18 @@ fn evaluate(
             .map(|def| (r, def))
     });
     let known = world.get::<KnownPlaces>(entity);
+    let access = access_context(places, world.resource::<PlaceLocks>(), known, role);
+    let location = world.get::<Location>(entity).map(|l| l.place);
+    let next_shift = plans.and_then(|p| p.next_shift_start(now));
+    let departure = next_shift
+        .zip(role.and_then(|(r, _)| r.workplace))
+        .zip(location)
+        .and_then(|((shift, work), here)| {
+            let route = places.route_ticks(here, work, &access)?;
+            Some(SimTime::from_ticks(
+                shift.ticks().saturating_sub(route + DUTY_LEAD_TICKS),
+            ))
+        });
     let view = AgentView {
         id,
         now,
@@ -941,15 +997,17 @@ fn evaluate(
             .get::<Personality>(entity)
             .copied()
             .unwrap_or_default(),
-        location: world.get::<Location>(entity).map(|l| l.place),
+        location,
         known,
         role,
         block: block.map(|(b, start, _)| (b, start)),
-        next_shift: plans.and_then(|p| p.next_shift_start(now)),
-        access: access_context(places, world.resource::<PlaceLocks>(), known, role),
+        next_shift,
+        departure,
+        access,
     };
     eval.candidates = score_agent(&view, places, objects, world);
     eval.access = view.access;
+    eval.departure = departure.filter(|&d| d > now);
     eval
 }
 
@@ -1041,6 +1099,7 @@ struct Pick {
     candidates: Vec<CandidateScore>,
     block: Option<(BlockKind, BlockHardness)>,
     block_end: Option<SimTime>,
+    departure: Option<SimTime>,
     chosen: Option<usize>,
     roll: Option<f64>,
 }
@@ -1064,6 +1123,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         candidates,
         block,
         block_end,
+        departure,
     } = eval;
 
     {
@@ -1107,6 +1167,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         candidates,
         block,
         block_end,
+        departure,
         chosen,
         roll,
     })
@@ -1136,14 +1197,24 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
         candidates,
         block,
         block_end,
+        departure,
         chosen,
         roll,
     } = pick;
 
-    let until_block_end = |t: SimTime| block_end.map_or(t, |end| t.min(end)).max(now + 1);
+    // Untätige wachen spätestens zum Blockwechsel oder zum Aufbruch auf.
+    let until_block_end = |t: SimTime| {
+        [block_end, departure]
+            .into_iter()
+            .flatten()
+            .fold(t, SimTime::min)
+            .max(now + 1)
+    };
     let trigger_for = |t: SimTime, otherwise: DecisionTrigger| {
         if block_end == Some(t) {
             DecisionTrigger::PlanBlockChanged
+        } else if departure == Some(t) {
+            DecisionTrigger::ShiftDeparture
         } else {
             otherwise
         }

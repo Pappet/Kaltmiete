@@ -600,16 +600,26 @@ fn family_names_are_unique_while_the_list_suffices() {
 
 /// Tagesablauf der Beschäftigten im bevölkerten Mini-Viertel (Issue #30).
 struct Routine {
-    /// Je Arbeitstag und Beschäftigtem: Aufbruch zur ersten Pflicht-Interaktion
-    /// in Minuten relativ zum Beginn des Arbeitsblocks (`None`: nie
-    /// aufgebrochen) und die Wegzeit in Minuten.
-    shifts: Vec<(u64, String, AgentId, Option<i64>, u64)>,
+    shifts: Vec<Shift>,
     /// Höchste Energie je (Tag, Agent), alle 30 Minuten gemessen.
     day_max_energy: BTreeMap<(u64, AgentId), f32>,
     /// Je (Tag, Agent): Interaktion, die zu Schichtbeginn lief.
     running: BTreeMap<(u64, AgentId), String>,
     /// Schlaf kürzer als 30 Minuten (Ankunftszeit, Agent).
     short_sleeps: Vec<(SimTime, AgentId)>,
+}
+
+/// Ein Arbeitstag eines Beschäftigten. Zeiten in Minuten relativ zum Beginn
+/// des Arbeitsblocks; `None`, wenn es nicht dazu kam.
+#[derive(Debug)]
+struct Shift {
+    day: u64,
+    role: String,
+    id: AgentId,
+    /// Aufbruch zur ersten Pflicht-Interaktion des Tages.
+    departure: Option<i64>,
+    /// Ankunft an der ersten Pflicht-Interaktion des Tages.
+    arrival: Option<i64>,
 }
 
 fn routine(seed: u64, last_day: u64) -> Routine {
@@ -640,7 +650,8 @@ fn routine(seed: u64, last_day: u64) -> Routine {
     let role_of: BTreeMap<AgentId, String> =
         agents.iter().map(|(id, _, r)| (*id, r.clone())).collect();
 
-    let mut departures: BTreeMap<(u64, AgentId), (SimTime, u64)> = BTreeMap::new();
+    let mut departures: BTreeMap<(u64, AgentId), SimTime> = BTreeMap::new();
+    let mut arrivals: BTreeMap<(u64, AgentId), SimTime> = BTreeMap::new();
     let mut day_max_energy: BTreeMap<(u64, AgentId), f32> = BTreeMap::new();
     let mut started: BTreeMap<AgentId, Vec<(SimTime, String)>> = BTreeMap::new();
     let mut short_sleeps = Vec::new();
@@ -667,12 +678,13 @@ fn routine(seed: u64, last_day: u64) -> Routine {
                     .or_default()
                     .push((ev.at, ev.interaction_id.clone()));
             }
-            if let TaskEventKind::Started { route_ticks } = ev.kind
-                && duty_interactions[&role_of[&ev.agent]].contains(&ev.interaction_id)
-            {
-                departures
-                    .entry((ev.at.day(), ev.agent))
-                    .or_insert((ev.at, route_ticks));
+            if duty_interactions[&role_of[&ev.agent]].contains(&ev.interaction_id) {
+                let first = match ev.kind {
+                    TaskEventKind::Started { .. } => &mut departures,
+                    TaskEventKind::Arrived { .. } => &mut arrivals,
+                    _ => continue,
+                };
+                first.entry((ev.at.day(), ev.agent)).or_insert(ev.at);
             }
         }
     }
@@ -694,14 +706,14 @@ fn routine(seed: u64, last_day: u64) -> Routine {
             {
                 running.insert((day, *id), i.clone());
             }
-            let dep = departures.get(&(day, *id));
-            shifts.push((
+            let rel = |t: Option<&SimTime>| t.map(|at| (at.ticks() as i64 - start as i64) / minute);
+            shifts.push(Shift {
                 day,
-                role.clone(),
-                *id,
-                dep.map(|(at, _)| (at.ticks() as i64 - start as i64) / minute),
-                dep.map_or(0, |(_, r)| r / SimTime::TICKS_PER_MINUTE),
-            ));
+                role: role.clone(),
+                id: *id,
+                departure: rel(departures.get(&(day, *id))),
+                arrival: rel(arrivals.get(&(day, *id))),
+            });
         }
     }
     Routine {
@@ -712,24 +724,32 @@ fn routine(seed: u64, last_day: u64) -> Routine {
     }
 }
 
-/// Issue #30: Schlaf und lange Freizeit fressen den Schichtbeginn nicht. Über
-/// acht Tage (Montag bis Montag, mit dem kurzen Sonntagsdienst der Bäcker)
-/// brechen alle Beschäftigten spätestens 30 Spielminuten nach Beginn ihres
-/// Arbeitsblocks zur Pflicht auf; Schlaf bleibt erhalten.
+/// Issues #30 und #32: Schlaf und lange Freizeit fressen den Schichtbeginn
+/// nicht, und der Weg ist eingeplant. Über acht Tage (Montag bis Montag, mit
+/// dem kurzen Sonntagsdienst der Bäcker) kommen alle Beschäftigten spätestens
+/// 15 Spielminuten nach Beginn ihres Arbeitsblocks an ihrer Pflicht an; Schlaf
+/// bleibt erhalten.
 #[test]
 fn employees_reach_their_shift_and_still_sleep() {
     for seed in [1, 2, 3] {
         let r = routine(seed, 7);
         assert!(r.shifts.len() > 80, "Seed {seed}: zu wenige Schichten");
-        for (day, role, id, dep, _) in &r.shifts {
+        for Shift {
+            day,
+            role,
+            id,
+            departure,
+            arrival,
+        } in &r.shifts
+        {
             let running = r.running.get(&(*day, *id)).map_or("-", String::as_str);
-            let dep = dep.unwrap_or_else(|| {
-                panic!("Seed {seed}, Tag {day}: {role} {id} nie aufgebrochen ({running})")
+            let arr = arrival.unwrap_or_else(|| {
+                panic!("Seed {seed}, Tag {day}: {role} {id} nie angekommen ({running})")
             });
             assert!(
-                dep <= 30,
-                "Seed {seed}, Tag {day}: {role} {id} bricht {dep} min nach Schichtbeginn auf \
-                 (lief zu Schichtbeginn: {running})"
+                arr <= 15,
+                "Seed {seed}, Tag {day}: {role} {id} kommt {arr} min nach Schichtbeginn an \
+                 (Aufbruch {departure:?} min, lief zu Schichtbeginn: {running})"
             );
         }
         // „Nicht dauerhaft erschöpft“: an jedem Tag ist jeder Bewohner einmal

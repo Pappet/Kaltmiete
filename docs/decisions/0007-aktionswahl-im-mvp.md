@@ -57,3 +57,6 @@ Aktionswahl vor der abstrakten Bewegung (#11) und vor den Reservierungen (#12).
   `Location` bei Ankunft; #12 ersetzt die Konfliktauflösung durch Reservierungen.
 - Notiz 0012 ergänzt die Planstrafe um die Schichtgrenze: Was über den
   nächsten Schichtbeginn hinaus laufen könnte, kostet die harte Strafe.
+- Notiz 0013 lässt den Pflichtdruck schon zum Aufbruch zählen (Schichtbeginn
+  minus Weg und 5 min) und bietet nichts an, was über den Aufbruch hinaus
+  liefe.
