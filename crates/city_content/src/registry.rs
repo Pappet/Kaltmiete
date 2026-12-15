@@ -1,3 +1,4 @@
+use crate::balance::BalanceDef;
 use crate::defs::{NeedDef, NeedsFile};
 use crate::district::{DistrictDef, DistrictLayout, Occupancy};
 use crate::names::NameLists;
@@ -5,7 +6,7 @@ use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile};
 use crate::roles::{RoleDef, RolesFile};
 use crate::validator::{Issues, Rule, ValidationRules, district_scope};
 use city_core::PlaceId;
-use city_core::rules::Effect;
+use city_core::rules::{Condition, Effect, MoneyParty};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -41,6 +42,9 @@ pub struct Registry {
     pub interactions: BTreeMap<String, Interaction>,
     /// Namenslisten (`names.ron`), optional wie Objekte und Interaktionen.
     pub names: Option<NameLists>,
+    /// Balancing-Profil (`balance.ron`); fehlt die Datei, gelten die
+    /// Standardwerte von [`BalanceDef`].
+    pub balance: BalanceDef,
     /// Regeln des Content-Validators (`validation.ron`, optional; Notiz 0020).
     pub validation: Option<ValidationRules>,
     districts: BTreeMap<String, DistrictDef>,
@@ -92,6 +96,9 @@ impl Registry {
         }
         registry.names = read_collecting(root, "names.ron", false, issues);
         registry.validation = read_collecting(root, "validation.ron", false, issues);
+        if let Some(balance) = read_collecting(root, "balance.ron", false, issues) {
+            registry.balance = balance;
+        }
         let districts_dir = root.join("districts");
         if districts_dir.is_dir() {
             match sorted_ron_files(&districts_dir) {
@@ -367,6 +374,7 @@ impl Registry {
         for role in self.roles.values() {
             issues.check(Rule::Schema, "roles.ron", role.validate());
         }
+        issues.check(Rule::Schema, "balance.ron", self.balance.validate());
 
         const INTERACTIONS: &str = "interactions.ron";
         for interaction in self.interactions.values() {
@@ -399,6 +407,17 @@ impl Registry {
                     invalid("Interaktion muss mindestens einen Ausführungsmodus erlauben".into()),
                 );
             }
+            for condition in &interaction.conditions {
+                if let Condition::MoneyAtLeast(min) = condition
+                    && min.is_negative()
+                {
+                    issues.push(
+                        Rule::Schema,
+                        INTERACTIONS,
+                        invalid(format!("MoneyAtLeast mit negativem Betrag {min}")),
+                    );
+                }
+            }
             for effect in &interaction.effects {
                 if let Effect::ChangeNeedOverTime(need_id, rate) = effect
                     && !rate.is_finite()
@@ -407,6 +426,26 @@ impl Registry {
                         Rule::Schema,
                         INTERACTIONS,
                         invalid(format!("nicht endliche Rate {rate} für `{need_id}`")),
+                    );
+                }
+                // Außenwelt an Außenwelt lehnt `Ledger::transfer` zur Laufzeit
+                // immer ab (`OutsideToOutside`); das fällt schon hier auf.
+                if let Effect::TransferMoney { from, to, amount } = effect
+                    && (!amount.is_positive()
+                        || from == to
+                        || matches!(
+                            (from, to),
+                            (MoneyParty::OutsideWorld(_), MoneyParty::OutsideWorld(_))
+                        ))
+                {
+                    issues.push(
+                        Rule::Schema,
+                        INTERACTIONS,
+                        invalid(format!(
+                            "ungültiger Geldtransfer {amount} von {from:?} an {to:?} \
+                             (Betrag muss positiv sein, Parteien verschieden, höchstens \
+                             eine davon Außenwelt)"
+                        )),
                     );
                 }
                 if let Effect::SetCondition { min, max, .. } = effect
@@ -824,6 +863,43 @@ mod tests {
         );
     }
 
+    /// Abnahme #50: `balance.ron` wird über die Registry geladen und
+    /// validiert; ein negatives Startguthaben wird abgelehnt.
+    #[test]
+    fn loads_and_validates_balance_profile() {
+        use city_core::Money;
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        let money = &reg.balance.money;
+        assert_eq!(money.start_balance.household, Money::from_euros(500));
+        assert_eq!(money.start_balance.business, Money::from_euros(5_000));
+        assert_eq!(money.start_balance.owner, Money::from_euros(10_000));
+        assert_eq!(money.social_benefit.basic_need_per_member, Money(15_000));
+        assert_eq!(money.wages.first_payment_week, 1);
+        // Löhne bleiben in roles.ron (ganze Euro) und werden in Cent umgerechnet.
+        assert_eq!(reg.roles["baker"].weekly_income(), Money(56_000));
+        assert_eq!(
+            reg.roles["retiree"].income,
+            crate::roles::IncomeKind::Pension
+        );
+
+        reg.balance.money.start_balance.household = Money(-1);
+        let err = reg.validate().unwrap_err().to_string();
+        assert!(err.contains("start_balance.household"), "{err}");
+    }
+
+    /// Ein Lohn ohne Arbeitsort hätte keinen Zahler.
+    #[test]
+    fn rejects_wage_without_workplace() {
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        let mut role = reg.roles["unemployed"].clone();
+        role.id = "paid_idler".into();
+        role.weekly_wage = 100;
+        reg.insert_role(role.clone()).unwrap();
+        assert!(reg.validate().is_err());
+        reg.roles.get_mut("paid_idler").unwrap().income = crate::roles::IncomeKind::Pension;
+        reg.validate().unwrap();
+    }
+
     #[test]
     fn rejects_invalid_role_shift() {
         let mut reg = Registry::load_dir(content_dir()).unwrap();
@@ -840,6 +916,7 @@ mod tests {
             duty_tags: vec![],
             staff_access: vec![],
             weekly_wage: 0,
+            income: Default::default(),
             age_range: (18, 64),
         })
         .unwrap();
@@ -996,6 +1073,60 @@ mod tests {
         })
         .unwrap();
         assert!(reg2.validate().is_err());
+    }
+
+    /// Ein Geldtransfer im Vertrag braucht einen positiven Betrag und zwei
+    /// verschiedene Parteien, von denen höchstens eine die Außenwelt ist; eine
+    /// Geldbedingung darf nicht negativ sein.
+    #[test]
+    fn rejects_invalid_money_transfer() {
+        use city_core::{FlowCategory, Money};
+        let transfer = |min: i64, from: MoneyParty, to: MoneyParty, amount: i64| Interaction {
+            id: "test.pay".into(),
+            name: String::new(),
+            tags: vec![],
+            actors: vec![Actor {
+                slot: "use".into(),
+                animation: String::new(),
+            }],
+            conditions: vec![Condition::MoneyAtLeast(Money(min))],
+            duration: DurationSpec::Fixed(GameDuration::Minutes(5)),
+            modes: vec![crate::objects::ExecutionMode::Npc],
+            interruptible: crate::objects::Interruptibility::Always,
+            effects: vec![Effect::TransferMoney {
+                from,
+                to,
+                amount: Money(amount),
+            }],
+            advertises: BTreeMap::new(),
+            ends_before_work: false,
+            wake_below: BTreeMap::new(),
+        };
+        let household = MoneyParty::ActorHousehold;
+        let business = MoneyParty::ObjectBusiness;
+        let pension = MoneyParty::OutsideWorld(FlowCategory::Pension);
+        let utilities = MoneyParty::OutsideWorld(FlowCategory::Utilities);
+        for (min, from, to, amount, ok) in [
+            (250, household, business, 250, true),
+            (0, household, business, 250, true),
+            (250, household, business, 0, false),
+            (250, household, business, -5, false),
+            (250, household, household, 250, false),
+            // Außenwelt an Außenwelt, auch zwischen verschiedenen Kategorien.
+            (0, pension, utilities, 250, false),
+            (0, pension, household, 250, true),
+            // Negative Geldbedingung bei sonst gültigem Transfer.
+            (-1, household, business, 250, false),
+        ] {
+            let mut reg = Registry::load_dir(content_dir()).unwrap();
+            reg.insert_interaction(transfer(min, from, to, amount))
+                .unwrap();
+            assert_eq!(
+                reg.validate().is_ok(),
+                ok,
+                "ab {min}: {amount} von {from:?} an {to:?}"
+            );
+        }
     }
 
     /// Möblierung und Haushalte der Viertel verweisen nur auf bekannte

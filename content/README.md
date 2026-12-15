@@ -15,7 +15,7 @@ erfordern keinen neuen Rust-Code). Gelesen werden sie **ausschließlich** über
 | `interactions/` | Interaktionen (Vertrag für Spieler und NPCs) | 2a |
 | `tasks/` | Zusammengesetzte Aktionen mit Kompensationen | 2a |
 | `status_effects/` | Status-Effekte | 2b |
-| `balancing.ron` | Balancing-Profil | 2a |
+| `balance.ron` | Balancing-Profil: Startguthaben, Sozialleistung, Lohntakt; weitere Abschnitte je Issue (Notiz 0019) | 2a |
 | `validation.ron` | Regeln des Content-Validators: Pflicht-Tags je Wohnung, Fläche je Person (Notiz 0020) | 2a |
 
 Regeln: Dauern immer in Spielzeit, stabile String-IDs (werden in

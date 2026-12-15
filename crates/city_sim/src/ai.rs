@@ -39,6 +39,7 @@ use crate::day_plan::{
     BlockHardness, BlockKind, DayPlans, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
 };
 use crate::determinism::{StateHasher, agent_rng};
+use crate::economy::{household_balance, interaction_price, money_cost};
 use crate::execution::{
     BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task, schedule_wake,
 };
@@ -54,7 +55,7 @@ use crate::scheduler::{
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, DistrictLayout, NeedDef, PlaceMeta, Registry, RoleDef};
-use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::Route;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
@@ -324,6 +325,9 @@ pub struct CandidateScore {
     /// Beitrag des Pflichtdrucks (nur Pflichtaufgaben der eigenen Rolle).
     pub duty: f32,
     pub route_cost: f32,
+    /// Geldkosten: Preis im Verhältnis zur Haushaltskasse, gewichtet mit
+    /// Sparsamkeit (`economy::money_cost`). Ohne Preis 0.
+    pub money_cost: f32,
     pub plan_penalty: f32,
     /// Bonus für die Hauptaufgabe des Planblocks (Schlaf in der Schlafenszeit).
     pub plan_bonus: f32,
@@ -599,6 +603,8 @@ struct AgentView<'a> {
     /// ([`DayPlans::bedtime_end`], Notiz 0014).
     bedtime_end: Option<SimTime>,
     access: AccessContext,
+    /// Stand der Haushaltskasse (Geldkosten, `MoneyAtLeast`).
+    money: Option<Money>,
 }
 
 impl AgentView<'_> {
@@ -839,8 +845,15 @@ fn score_agent(
                 else {
                     continue;
                 };
-                if check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx)
-                    .is_err()
+                if check_interaction_conditions(
+                    interaction,
+                    state,
+                    &slot.id,
+                    slot.binding,
+                    ctx,
+                    view.money,
+                )
+                .is_err()
                     || reservations
                         .check(&SlotKey::new(object_id, slot.id.clone()), view.id)
                         .is_err()
@@ -864,6 +877,7 @@ fn score_agent(
                         need_terms: Vec::new(),
                         duty: 0.0,
                         route_cost: 0.0,
+                        money_cost: 0.0,
                         plan_penalty: 0.0,
                         plan_bonus: 0.0,
                         preference: 0.0,
@@ -979,10 +993,16 @@ fn score_interaction(
         _ => 0.0,
     };
     c.preference = view.personality.preference(&interaction.tags);
+    c.money_cost = money_cost(
+        interaction_price(&interaction.effects),
+        view.money,
+        view.personality.thrift,
+    );
     c.total =
         c.need_terms.iter().map(|t| t.score).sum::<f32>() + c.duty - c.route_cost - c.plan_penalty
             + c.plan_bonus
-            + c.preference;
+            + c.preference
+            - c.money_cost;
     c
 }
 
@@ -1106,6 +1126,7 @@ fn evaluate(
         departure,
         bedtime_end: plans.and_then(|p| p.bedtime_end(now)),
         access,
+        money: household_balance(world, entity),
     };
     eval.candidates = {
         crate::trace_span!("decide_score_candidates");

@@ -8,6 +8,10 @@ use crate::day_plan::{
     generate_day_plan, generate_day_plans_system, next_day_plan_window_tick,
 };
 use crate::determinism::{StateHasher, agent_rng};
+use crate::economy::{
+    AccountDirectory, AccountId, BookingPurpose, Bookings, Ledger, MoneyRules, Party,
+    StandingOrders, plan_accounts, post, weekly_payments,
+};
 use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_travel};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::needs::{NeedRates, needs_at};
@@ -28,7 +32,7 @@ use crate::scheduler::{
 };
 use bevy_ecs::prelude::*;
 use city_content::Registry;
-use city_core::{AgentId, Intent, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, FlowCategory, HouseholdId, Intent, ObjectId, PlaceId, SimTime};
 use std::collections::BTreeMap;
 
 /// Aktuelle Spielzeit. Nur `SimWorld` verändert sie.
@@ -93,6 +97,11 @@ impl SimWorld {
         world.insert_resource(TaskEvents::default());
         world.insert_resource(Reservations::default());
         world.insert_resource(Households::default());
+        world.insert_resource(Ledger::default());
+        world.insert_resource(Bookings::default());
+        world.insert_resource(AccountDirectory::default());
+        world.insert_resource(StandingOrders::default());
+        world.insert_resource(MoneyRules::from_registry(registry));
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -125,7 +134,13 @@ impl SimWorld {
                 .chain()
                 .in_set(SimSet::Execute),
         );
-        schedule.add_systems(generate_day_plans_system.in_set(SimSet::Periodic));
+        // Tagesplanung (04:00) und Wochentakt (Montag 08:00) fallen nie auf
+        // denselben Tick; die Kette legt die Reihenfolge trotzdem fest.
+        schedule.add_systems(
+            (generate_day_plans_system, weekly_payments)
+                .chain()
+                .in_set(SimSet::Periodic),
+        );
 
         let start_needs = registry
             .needs
@@ -272,12 +287,17 @@ impl SimWorld {
         self.world.resource_mut::<InteractionSchedule>().remove(id);
         if let Some(&HouseholdMember(hh)) = self.world.get::<HouseholdMember>(entity) {
             let mut households = self.world.resource_mut::<Households>();
+            let mut moved_away = false;
             if let Some(household) = households.0.get_mut(&hh) {
                 household.members.retain(|&m| m != id);
                 // Ein Haushalt besteht, solange er Mitglieder hat.
                 if household.members.is_empty() {
                     households.0.remove(&hh);
+                    moved_away = true;
                 }
+            }
+            if moved_away {
+                self.close_household_account(hh);
             }
         }
         if self.world.get::<Role>(entity).is_some() {
@@ -286,6 +306,29 @@ impl SimWorld {
         // Verwaiste Einträge der Weckwarteschlange überspringt `wake_agents`.
         self.world.despawn(entity);
         true
+    }
+
+    /// Der letzte Bewohner ist fort: Das Restguthaben der Haushaltskasse geht
+    /// als protokollierter Abfluss „Wegzug“ in die Außenwelt. Das Konto
+    /// bleibt mit Stand null stehen (Erhaltung, Entscheidungsnotiz 0019).
+    fn close_household_account(&mut self, hh: HouseholdId) {
+        let now = self.now();
+        let account = AccountId::Household(hh);
+        self.world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+            let Some(rest) = ledger.balance(&account).filter(|b| b.is_positive()) else {
+                return;
+            };
+            let mut log = world.resource_mut::<Bookings>();
+            let _ = post(
+                &mut ledger,
+                &mut log,
+                now,
+                Party::Account(account.clone()),
+                Party::OutsideWorld(FlowCategory::MovingAway),
+                rest,
+                BookingPurpose::MovingAway,
+            );
+        });
     }
 
     /// Setzt Aufenthaltsort und Ortswissen eines Agenten. Ohne Ort findet die
@@ -312,6 +355,35 @@ impl SimWorld {
     /// (Monitor, Report). Ändert den Zustands-Hash nicht.
     pub fn drain_task_events(&mut self) -> Vec<TaskEvent> {
         self.world.resource_mut::<TaskEvents>().drain()
+    }
+
+    /// Kontenbuch mit Kontoständen und Außenwelt-Summen (Zustand).
+    pub fn ledger(&self) -> &Ledger {
+        self.world.resource::<Ledger>()
+    }
+
+    /// Ringpuffer der letzten Buchungen (Debug-Daten, nicht im Hash).
+    pub fn bookings(&self) -> &Bookings {
+        self.world.resource::<Bookings>()
+    }
+
+    /// Entnimmt alle gepufferten Buchungen. Ändert den Zustands-Hash nicht.
+    pub fn drain_bookings(&mut self) -> Vec<crate::economy::Booking> {
+        self.world.resource_mut::<Bookings>().drain()
+    }
+
+    /// Bucht `amount` ohne Gegenbuchung auf `account` und bricht damit
+    /// absichtlich die Geld-Erhaltung. Nur für Tests der Erhaltungsprüfung
+    /// (Feature `test-hooks`); das Spiel kennt diesen Weg nicht.
+    #[cfg(feature = "test-hooks")]
+    pub fn inject_unbalanced_booking(
+        &mut self,
+        account: &AccountId,
+        amount: city_core::Money,
+    ) -> Result<(), crate::economy::BookingError> {
+        self.world
+            .resource_mut::<Ledger>()
+            .credit_without_counter_booking(account, amount)
     }
 
     /// Sperrt einen Ort oder hebt die Sperre auf. Nur für Tests, bis es einen
@@ -439,6 +511,23 @@ impl SimWorld {
             ));
         }
 
+        // Konten vorab planen und prüfen, damit ein Fehler die Welt nicht
+        // halb verändert.
+        let accounts = plan_accounts(
+            registry,
+            district,
+            plan.households.iter().map(|h| h.household.id),
+        );
+        if let Some(taken) = accounts
+            .iter()
+            .find(|a| self.world.resource::<Ledger>().get(&a.id).is_some())
+        {
+            return Err(PopulationError::IdCollision {
+                kind: "Konto",
+                key: taken.id.to_string(),
+            });
+        }
+
         let mut summary = PopulationSummary {
             objects: plan.objects.len(),
             households: plan.households.len(),
@@ -460,6 +549,18 @@ impl SimWorld {
                 .resource_mut::<Households>()
                 .0
                 .insert(hh.household.id, hh.household);
+        }
+        for account in accounts {
+            let mut directory = self.world.resource_mut::<AccountDirectory>();
+            for place in &account.places {
+                directory
+                    .business_by_place
+                    .insert(*place, account.id.clone());
+            }
+            self.world
+                .resource_mut::<Ledger>()
+                .open_account(account.id, account.opening, account.overdraft)
+                .expect("Konten wurden vorab geprüft");
         }
         Ok(summary)
     }
@@ -602,6 +703,9 @@ impl SimWorld {
         self.world.resource::<PlaceLocks>().hash_into(&mut h);
         self.world.resource::<Reservations>().hash_into(&mut h);
         self.world.resource::<Households>().hash_into(&mut h);
+        // Kontenbuch und Daueraufträge; das Buchungsprotokoll nicht.
+        self.world.resource::<Ledger>().hash_into(&mut h);
+        self.world.resource::<StandingOrders>().hash_into(&mut h);
 
         let mut query = self.world.query::<(
             &Agent,

@@ -179,6 +179,21 @@ fn candidate_table_explains_every_decision() {
         }
     }
     assert!(decisions > 100, "{decisions}");
+
+    // Der Geldkosten-Term ist eine eigene Spalte und geht in die Summe ein
+    // (heute hat keine Interaktion einen Preis, daher hier gesetzt).
+    let mut priced = history
+        .agents
+        .values()
+        .flat_map(|a| a.decisions.iter())
+        .find(|d| !d.candidates.is_empty())
+        .unwrap()
+        .clone();
+    priced.candidates[0].money_cost = 7.5;
+    priced.candidates[0].total -= 7.5;
+    let row = &candidate_rows(&priced, |o| object_name(&sim, o), |p| place_name(&sim, p))[0];
+    assert_eq!(row.money_cost, 7.5);
+    assert!((row.sum_of_parts() - row.total).abs() < 1e-3, "{row:?}");
 }
 
 /// Die Historie ist vollständig, auch über den Ringpuffer der Simulation

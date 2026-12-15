@@ -1013,7 +1013,7 @@ fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow], roll: Option<f64>) 
     };
     egui::ScrollArea::horizontal().id_salt("candidates").show(ui, |ui| {
         egui::Grid::new("candidate_table")
-            .num_columns(10 + need_ids.len())
+            .num_columns(12 + need_ids.len())
             .spacing([14.0, 4.0])
             .show(ui, |ui| {
                 let head = |ui: &mut egui::Ui, t: &str| {
@@ -1030,7 +1030,7 @@ fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow], roll: Option<f64>) 
                     head(ui, need);
                 }
                 for h in [
-                    "Pflicht", "Weg", "Plan −", "Plan +", "Vorliebe", "Summe", "Anteil",
+                    "Pflicht", "Weg", "Plan −", "Plan +", "Vorliebe", "Geld −", "Summe", "Anteil",
                 ] {
                     head(ui, h);
                 }
@@ -1076,6 +1076,7 @@ fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow], roll: Option<f64>) 
                     num(ui, -row.plan_penalty);
                     num(ui, row.plan_bonus);
                     num(ui, row.preference);
+                    num(ui, -row.money_cost);
                     ui.label(
                         RichText::new(format!("{:7.1}", row.total))
                             .monospace()

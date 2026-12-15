@@ -24,5 +24,9 @@ profile = ["city_sim/trace", "dep:tracing", "dep:tracing-subscriber"]
 # Verbindet sich mit dem Tracy-Profiler (GUI vor dem Start öffnen).
 tracy = ["city_sim/trace", "dep:tracing", "dep:tracing-subscriber", "dep:tracing-tracy"]
 
+[dev-dependencies]
+# Testhilfe: absichtlich unausgeglichene Buchung für die Geld-Erhaltung.
+city_sim = { workspace = true, features = ["test-hooks"] }
+
 [lints]
 workspace = true

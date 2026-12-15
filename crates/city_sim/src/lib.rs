@@ -26,6 +26,7 @@ pub mod ai;
 pub mod components;
 pub mod day_plan;
 pub mod determinism;
+pub mod economy;
 pub mod execution;
 pub mod intents;
 pub mod needs;
@@ -45,6 +46,10 @@ pub use ai::{
 pub use day_plan::{
     BlockHardness, BlockKind, DAY_PLAN_HOUR, DAY_PLAN_SPREAD_TICKS, DayPlan, DayPlanTracker,
     DayPlans, PlanBlock, Role, RoleCatalog, RoleError,
+};
+pub use economy::{
+    Account, AccountId, Booking, BookingError, BookingPurpose, Bookings, Ledger, Party,
+    StandingOrder, StandingOrders,
 };
 pub use execution::{
     AbortReason, CurrentTask, PlaceLocks, TaskEvent, TaskEventKind, TaskEvents, TaskPhase,
