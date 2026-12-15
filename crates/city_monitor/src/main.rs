@@ -650,7 +650,9 @@ fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow]) {
                 for need in &need_ids {
                     head(ui, need);
                 }
-                for h in ["Pflicht", "Weg", "Plan −", "Plan +", "Vorliebe", "Summe", "Anteil"] {
+                for h in [
+                    "Pflicht", "Weg", "Plan −", "Plan +", "Vorliebe", "Geld −", "Summe", "Anteil",
+                ] {
                     head(ui, h);
                 }
                 ui.end_row();
@@ -687,6 +689,7 @@ fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow]) {
                     num(ui, -row.plan_penalty);
                     num(ui, row.plan_bonus);
                     num(ui, row.preference);
+                    num(ui, -row.money_cost);
                     ui.label(
                         RichText::new(format!("{:7.1}", row.total))
                             .monospace()

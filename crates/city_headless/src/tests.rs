@@ -220,6 +220,41 @@ fn report_does_not_change_the_simulation() {
     }
 }
 
+/// Minimum und Median der Haushaltskassen zählen weggezogene Haushalte nicht
+/// mit, obwohl deren Konto mit Stand null im Kontenbuch stehen bleibt.
+#[test]
+fn money_metrics_skip_households_that_moved_away() {
+    let registry = registry();
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let start = registry.balance.money.start_balance.household;
+    let before = sim.ledger().clone();
+    let metrics = money_metrics(&before, &before, sim.world().resource::<Households>());
+    assert_eq!(metrics.household_min, start);
+
+    let (&gone, household) = sim
+        .world()
+        .resource::<Households>()
+        .0
+        .iter()
+        .next()
+        .unwrap();
+    for id in household.members.clone() {
+        assert!(sim.despawn_agent(id));
+    }
+    let after = sim.ledger().clone();
+    assert_eq!(
+        after.balance(&AccountId::Household(gone)),
+        Some(Money::ZERO)
+    );
+    assert!(!sim.world().resource::<Households>().0.contains_key(&gone));
+    let metrics = money_metrics(&before, &after, sim.world().resource::<Households>());
+    assert_eq!(metrics.household_min, start);
+    assert_eq!(metrics.household_median, start);
+    // Das Restguthaben ging als Wegzug an die Außenwelt.
+    assert_eq!(metrics.outflows["wegzug"], start);
+}
+
 #[test]
 fn scenario_with_unknown_district_is_rejected() {
     let mut registry = registry();

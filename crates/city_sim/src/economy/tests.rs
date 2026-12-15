@@ -90,12 +90,10 @@ proptest! {
             let Party::Account(id) = party(i) else { unreachable!() };
             ledger.open_account(id, Money(opening), i >= 3).unwrap();
         }
-        let mut accepted = 0;
         for (from, to, cents) in ops {
             let before = ledger.clone();
-            match ledger.transfer(&party(from), &party(to), Money(cents)) {
-                Ok(()) => accepted += 1,
-                Err(_) => prop_assert_eq!(&ledger, &before),
+            if ledger.transfer(&party(from), &party(to), Money(cents)).is_err() {
+                prop_assert_eq!(&ledger, &before);
             }
             prop_assert_eq!(
                 ledger.total_balance() - ledger.total_opening(),
@@ -106,8 +104,43 @@ proptest! {
                 prop_assert!(account.overdraft || !account.balance.is_negative());
             }
         }
-        prop_assert!(accepted <= 80);
     }
+}
+
+/// Ergänzung zum proptest: Jede Buchungsart (Konto an Konto, Zufluss,
+/// Abfluss) wird angenommen, bewegt genau ihren Betrag und hält die Erhaltung.
+#[test]
+fn every_booking_kind_is_accepted_and_conserved() {
+    let mut ledger = Ledger::default();
+    let a = AccountId::Business("a".into());
+    let b = AccountId::Business("b".into());
+    ledger.open_account(a.clone(), Money(1_000), false).unwrap();
+    ledger.open_account(b.clone(), Money(0), false).unwrap();
+    let (pa, pb) = (Party::Account(a.clone()), Party::Account(b.clone()));
+    let pension = Party::OutsideWorld(FlowCategory::Pension);
+    let utilities = Party::OutsideWorld(FlowCategory::Utilities);
+
+    ledger.transfer(&pa, &pb, Money(300)).unwrap();
+    assert_eq!(ledger.balance(&a), Some(Money(700)));
+    assert_eq!(ledger.balance(&b), Some(Money(300)));
+    assert_eq!(ledger.total_balance(), Money(1_000));
+
+    ledger.transfer(&pension, &pb, Money(50)).unwrap();
+    assert_eq!(ledger.balance(&b), Some(Money(350)));
+    assert_eq!(ledger.inflow(FlowCategory::Pension), Money(50));
+    assert_eq!(ledger.total_inflow(), Money(50));
+
+    ledger.transfer(&pa, &utilities, Money(20)).unwrap();
+    assert_eq!(ledger.balance(&a), Some(Money(680)));
+    assert_eq!(ledger.outflow(FlowCategory::Utilities), Money(20));
+    assert_eq!(ledger.total_outflow(), Money(20));
+
+    assert_eq!(ledger.total_balance(), Money(1_030));
+    assert_eq!(
+        ledger.total_balance() - ledger.total_opening(),
+        ledger.total_inflow() - ledger.total_outflow()
+    );
+    assert_eq!(ledger.conservation_gap(), Money::ZERO);
 }
 
 #[test]
@@ -200,11 +233,10 @@ fn money_cost_follows_price_balance_and_thrift() {
         ]),
         Money(250)
     );
-    let cond = [Condition::MoneyAtLeast(Money(250))];
-    assert!(failed_money_condition(&cond, Some(Money(250))).is_none());
-    assert!(failed_money_condition(&cond, Some(Money(249))).is_some());
-    assert!(failed_money_condition(&cond, None).is_some());
-    assert!(failed_money_condition(&[Condition::MoneyAtLeast(Money::ZERO)], None).is_none());
+    assert!(money_condition_met(Money(250), Some(Money(250))));
+    assert!(!money_condition_met(Money(250), Some(Money(249))));
+    assert!(!money_condition_met(Money(250), None));
+    assert!(money_condition_met(Money::ZERO, None));
 }
 
 // ---------------------------------------------------------------------------
@@ -436,20 +468,23 @@ fn inflows_are_booked_before_debits() {
     assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
 }
 
-/// Abnahme #50: Lohnbuchungen liegen auf absoluten Ticks
-/// (`SimTime::is_aligned`) und sind im Lauf mit Ereignissprung identisch zum
-/// Lauf ohne. Mit `first_payment_week: 0` fällt der Zahltag auf Tag 0.
-#[test]
-fn wage_bookings_are_aligned_and_fast_path_equivalent() {
-    let mut reg = registry();
-    reg.balance.money.wages.first_payment_week = 0;
+/// Prüft den Zahltag `payday` (Tag) im Viertel: Lohnbuchungen liegen auf
+/// absoluten Ticks (`SimTime::is_aligned`) und sind im Lauf mit
+/// Ereignissprung identisch zum Lauf ohne. Für einen späten Zahltag laufen
+/// beide Welten bis 07:00 des Zahltags mit Ereignissprung vor; verglichen
+/// wird ab dort.
+fn assert_payday_aligned_and_fast_path_equivalent(reg: &Registry, payday: u64) {
     let run = |fast: bool| {
-        let mut sim = mini(&reg);
+        let mut sim = mini(reg);
+        if payday > 0 {
+            sim.run_until(SimTime::at(payday, 7, 0), true);
+        }
+        let runs_before = sim.schedule_runs();
         let mut hashes = Vec::new();
         for t in [
-            SimTime::at(0, 8, 0),
-            SimTime::at(0, 8, 0) + 1,
-            SimTime::at(0, 9, 0),
+            SimTime::at(payday, 8, 0),
+            SimTime::at(payday, 8, 0) + 1,
+            SimTime::at(payday, 9, 0),
         ] {
             sim.run_until(t, fast);
             hashes.push(sim.state_hash());
@@ -459,22 +494,40 @@ fn wage_bookings_are_aligned_and_fast_path_equivalent() {
             .into_iter()
             .map(|b| (b.at, b.from, b.to, b.amount, b.result))
             .collect();
-        (hashes, bookings, sim.schedule_runs())
+        (hashes, bookings, sim.schedule_runs() - runs_before)
     };
     let (full_hashes, full, full_runs) = run(false);
     let (fast_hashes, fast, fast_runs) = run(true);
     assert_eq!(full_hashes, fast_hashes);
     assert_eq!(full, fast);
-    assert!(fast_runs * 10 < full_runs);
+    assert!(fast_runs * 10 < full_runs, "{fast_runs} / {full_runs}");
     assert!(!full.is_empty());
     for (at, ..) in &full {
         let since = SimTime::from_ticks(at.ticks() - PAYDAY_OFFSET_TICKS);
         assert!(since.is_aligned(SimTime::TICKS_PER_WEEK), "{at}");
         assert!(at.is_aligned(SimTime::NEEDS_PERIOD), "{at}");
-        assert_eq!(*at, SimTime::at(0, 8, 0));
+        assert_eq!(*at, SimTime::at(payday, 8, 0));
     }
     // Zustand vor dem Zahltag ≠ danach: Die Buchungen gehen in den Hash.
     assert_ne!(full_hashes[0], full_hashes[1]);
+}
+
+/// Abnahme #50: Mit `first_payment_week: 0` fällt der Zahltag auf Tag 0;
+/// beide Läufe starten am Tick 0.
+#[test]
+fn wage_bookings_are_aligned_and_fast_path_equivalent() {
+    let mut reg = registry();
+    reg.balance.money.wages.first_payment_week = 0;
+    assert_payday_aligned_and_fast_path_equivalent(&reg, 0);
+}
+
+/// Abnahme #50 mit dem Standardprofil: erster Zahltag Montag, Tag 7, 08:00
+/// (außerhalb von `--check-determinism --days 3` und `mini_7_tage`).
+#[test]
+fn default_payday_is_aligned_and_fast_path_equivalent() {
+    let reg = registry();
+    assert_eq!(reg.balance.money.wages.first_payment_week, 1);
+    assert_payday_aligned_and_fast_path_equivalent(&reg, 7);
 }
 
 /// Abnahme #50, Hash-Test: Kontostände und Außenwelt-Summen gehen in den

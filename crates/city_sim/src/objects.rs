@@ -13,7 +13,7 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{ExecutionMode, Interaction, ObjectType, Registry, SlotBinding, StateValue};
 use city_core::rules::{Condition, Effect};
-use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 use std::collections::BTreeMap;
@@ -202,14 +202,16 @@ pub enum InteractionError {
     ObjectNotFound,
 }
 
-/// Prüft die in M1 relevanten Vertragsbedingungen einer Interaktion:
-/// Ausführungsmodus, Raumzugang, Slot-Bindung, freier Slot sowie Objekt-Flags.
+/// Prüft die Vertragsbedingungen einer Interaktion: Ausführungsmodus,
+/// Raumzugang, Slot-Bindung, freier Slot, Objekt-Flags und Geldbedingungen
+/// (`balance`: Stand der Haushaltskasse des Akteurs, `None` ohne Kasse).
 pub fn check_interaction_conditions(
     interaction: &Interaction,
     state: &ObjectState,
     slot: &str,
     slot_binding: SlotBinding,
     ctx: InteractionContext,
+    balance: Option<Money>,
 ) -> Result<(), InteractionError> {
     if !interaction.modes.contains(&ctx.mode) {
         return Err(InteractionError::ModeNotAllowed {
@@ -246,8 +248,11 @@ pub fn check_interaction_conditions(
             }
             // M2-Bedingungen (Inventar, Eigentum/Rechte) werden ab M2 ausgewertet.
             Condition::InventoryHasTag(_) | Condition::MayModify => {}
-            // Braucht die Haushaltskasse: `economy::failed_money_condition`.
-            Condition::MoneyAtLeast(_) => {}
+            Condition::MoneyAtLeast(min) => {
+                if !crate::economy::money_condition_met(*min, balance) {
+                    return Err(InteractionError::ConditionFailed(cond.clone()));
+                }
+            }
         }
     }
     Ok(())
@@ -554,12 +559,15 @@ pub(crate) fn start_interaction_in_world(
         let state = world
             .get::<ObjectState>(object_entity)
             .ok_or(InteractionError::ObjectNotFound)?;
-        check_interaction_conditions(&interaction, state, &slot_id, slot_def.binding, ctx)?;
         let balance = crate::economy::household_balance(world, agent_entity);
-        if let Some(cond) = crate::economy::failed_money_condition(&interaction.conditions, balance)
-        {
-            return Err(InteractionError::ConditionFailed(cond.clone()));
-        }
+        check_interaction_conditions(
+            &interaction,
+            state,
+            &slot_id,
+            slot_def.binding,
+            ctx,
+            balance,
+        )?;
         // Reservierungen gelten für alle Akteure, auch für den Spieler.
         world
             .resource::<Reservations>()

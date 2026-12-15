@@ -8,6 +8,11 @@
 //! Abschnitte umzubauen. Vorgesehen sind u. a. Außentemperatur (2.7),
 //! Verschleiß und Handwerker (2.8) und Miete (2.9).
 //!
+//! Auch die Strukturen innerhalb eines Abschnitts tragen `#[serde(default)]`
+//! auf Containerebene: Fehlende Felder bekommen ihren Standardwert, ein
+//! teilweise angegebener Abschnitt lädt also. Ein neues Feld in einem
+//! bestehenden Abschnitt braucht deshalb nur einen passenden `Default`.
+//!
 //! Geldbeträge stehen in ganzen Cent ([`Money`]); Wochenlöhne bleiben als
 //! ganze Euro in `roles.ron` (`RoleDef::weekly_wage`).
 
@@ -37,6 +42,7 @@ pub struct MoneyBalance {
 
 /// Startguthaben je Kontoart in Cent. Negative Werte sind ungültig.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StartBalances {
     /// Haushaltskasse eines Haushalts.
     pub household: Money,
@@ -54,6 +60,7 @@ pub struct StartBalances {
 /// bekommt die Differenz zum Grundbedarf (`basic_need_per_member` mal
 /// Mitgliederzahl) – eine Aufstockung, keine Pauschale.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SocialBenefitDef {
     /// Wöchentlicher Grundbedarf je Haushaltsmitglied in Cent.
     pub basic_need_per_member: Money,
@@ -64,6 +71,7 @@ pub struct SocialBenefitDef {
 /// Lohntakt. Die Beträge stehen in `roles.ron`, der Zahltag ist der
 /// Wochentakt Montag 08:00 (`PERIODIC_TICKS` in `city_sim`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct WagesDef {
     /// Erste Spielwoche mit Zahltag: `0` heißt Tag 0 (Montag 08:00 des
     /// Starttags), `1` heißt Tag 7. Das Startguthaben deckt die Wochen davor.
@@ -125,6 +133,26 @@ mod tests {
         let def = parse("Balance()");
         assert_eq!(def, BalanceDef::default());
         assert_eq!(def.money.wages.first_payment_week, 1);
+        def.validate().unwrap();
+    }
+
+    /// Teilweise angegebene Abschnitte laden; fehlende Felder bekommen den
+    /// Standardwert.
+    #[test]
+    fn missing_fields_take_defaults() {
+        let def = parse("Balance(money: (start_balance: (household: 100)))");
+        assert_eq!(def.money.start_balance.household, Money(100));
+        assert_eq!(def.money.start_balance.business, Money::ZERO);
+        assert_eq!(def.money.start_balance.owner, Money::ZERO);
+        let def = parse("Balance(money: (wages: ()))");
+        assert_eq!(def.money.wages, WagesDef::default());
+        assert_eq!(def.money.wages.first_payment_week, 1);
+        let def = parse("Balance(money: (social_benefit: (basic_need_per_member: 5)))");
+        assert_eq!(def.money.social_benefit.basic_need_per_member, Money(5));
+        assert_eq!(
+            def.money.social_benefit.income_threshold_per_member,
+            Money::ZERO
+        );
         def.validate().unwrap();
     }
 

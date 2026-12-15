@@ -38,7 +38,7 @@ use crate::day_plan::{
     BlockHardness, BlockKind, DayPlans, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
 };
 use crate::determinism::{StateHasher, agent_rng};
-use crate::economy::{failed_money_condition, household_balance, interaction_price, money_cost};
+use crate::economy::{household_balance, interaction_price, money_cost};
 use crate::execution::{
     BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task, schedule_wake,
 };
@@ -834,9 +834,15 @@ fn score_agent(
                 else {
                     continue;
                 };
-                if check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx)
-                    .is_err()
-                    || failed_money_condition(&interaction.conditions, view.money).is_some()
+                if check_interaction_conditions(
+                    interaction,
+                    state,
+                    &slot.id,
+                    slot.binding,
+                    ctx,
+                    view.money,
+                )
+                .is_err()
                     || reservations
                         .check(&SlotKey::new(object_id, slot.id.clone()), view.id)
                         .is_err()

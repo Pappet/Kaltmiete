@@ -29,7 +29,7 @@ use crate::scheduler::AgentIndex;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{IncomeKind, MoneyBalance, Registry, UnitKind};
-use city_core::rules::{Condition, Effect, MoneyParty};
+use city_core::rules::{Effect, MoneyParty};
 use city_core::{AgentId, FlowCategory, HouseholdId, Money, PlaceId, SimTime};
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -616,16 +616,11 @@ pub fn interaction_price(effects: &[Effect]) -> Money {
         .sum()
 }
 
-/// Erste nicht erfüllte Geldbedingung (`MoneyAtLeast`) bei Kassenstand
-/// `balance` (`None`: der Akteur hat keine Haushaltskasse).
-pub fn failed_money_condition(
-    conditions: &[Condition],
-    balance: Option<Money>,
-) -> Option<&Condition> {
-    conditions.iter().find(|c| match c {
-        Condition::MoneyAtLeast(min) => balance.unwrap_or_default() < *min,
-        _ => false,
-    })
+/// Geldbedingung `MoneyAtLeast(min)` bei Kassenstand `balance` (`None`: der
+/// Akteur hat keine Haushaltskasse und zählt als mittellos). Ausgewertet in
+/// `objects::check_interaction_conditions`.
+pub fn money_condition_met(min: Money, balance: Option<Money>) -> bool {
+    balance.unwrap_or_default() >= min
 }
 
 /// Haushaltskasse eines Agenten, falls er zu einem Haushalt gehört.

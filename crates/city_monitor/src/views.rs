@@ -149,6 +149,9 @@ pub struct CandidateRow {
     pub plan_penalty: f32,
     pub plan_bonus: f32,
     pub preference: f32,
+    /// Geldkosten-Term (Preis gegen Kassenstand und Sparsamkeit); wird
+    /// abgezogen.
+    pub money_cost: f32,
     pub total: f32,
     /// Anteil an der gewichteten Auswahl (0 außerhalb des Pools).
     pub share: f64,
@@ -174,6 +177,7 @@ impl CandidateRow {
             - self.plan_penalty
             + self.plan_bonus
             + self.preference
+            - self.money_cost
     }
 }
 
@@ -213,6 +217,7 @@ pub fn candidate_rows(
             plan_penalty: c.plan_penalty,
             plan_bonus: c.plan_bonus,
             preference: c.preference,
+            money_cost: c.money_cost,
             total: c.total,
             share: shares.get(i).copied().unwrap_or(0.0),
             chosen: decision.chosen == Some(i),

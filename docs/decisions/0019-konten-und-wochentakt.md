@@ -58,7 +58,8 @@ Issue sind das die Fragen 2 (Haushalt oder Person), 3 (Geldtyp und Rundung),
   Hash und Speicherstand. Kennzahlen und Erhaltungsprüfung lesen die Summen im
   Kontenbuch, nicht den Puffer.
 - Zieht der letzte Bewohner eines Haushalts aus, geht das Restguthaben als
-  Abfluss „Wegzug“ hinaus; das Konto bleibt mit Stand null stehen.
+  Abfluss „Wegzug“ hinaus; das Konto bleibt mit Stand null stehen. Minimum
+  und Median der Haushaltskassen im Report zählen nur bestehende Haushalte.
 
 **Vertrag** (`city_core::rules`, angehängt)
 - `Condition::MoneyAtLeast(Money)` prüft die Haushaltskasse des Akteurs (ohne
@@ -92,7 +93,9 @@ Issue sind das die Fragen 2 (Haushalt oder Person), 3 (Geldtyp und Rundung),
 - Legt Schema und Loader in `city_content` an (`BalanceDef`). Jedes spätere
   Issue ergänzt einen eigenen Abschnitt als Feld mit `#[serde(default)]`
   (Außentemperatur 2.7, Verschleiß 2.8, Miete 2.9 …). Fehlt die Datei, gelten
-  die Standardwerte, wie bei `objects.ron`.
+  die Standardwerte, wie bei `objects.ron`. Auch die Strukturen innerhalb
+  eines Abschnitts tragen `#[serde(default)]` auf Containerebene, damit ein
+  teilweise angegebener Abschnitt lädt.
 
 **Szenario-Erwartung** `MoneyConservation`
 - Am Ende jedes Spieltags: Die Geldmenge darf sich nur um die Außenwelt-Ströme
@@ -105,9 +108,11 @@ Issue sind das die Fragen 2 (Haushalt oder Person), 3 (Geldtyp und Rundung),
   unmöglich machen. Verworfen.
 - **Außenwelt als Konto:** Ein Konto mit unbegrenztem Minus verschleiert die
   Ströme; die Summen je Kategorie braucht der Report ohnehin. Verworfen.
-- **Erhaltungsprüfung über den Ringpuffer:** Bei 300 Bewohnern kann ein
-  Wochentakt den Puffer überlaufen lassen. Verworfen; geprüft wird über die
-  gehashten Summen.
+- **Erhaltungsprüfung über den Ringpuffer:** Der Puffer ist ein Debug-Datum
+  außerhalb des Zustands und verdrängt bei voller Kapazität die ältesten
+  Einträge. Ob er zwischen zwei Prüfungen überläuft, hängt von Viertelgröße
+  und Buchungsaufkommen ab (Einkäufe ab 2.3); eine Prüfung auf den Cent darf
+  davon nicht abhängen. Verworfen; geprüft wird über die gehashten Summen.
 - **Rente aus „kein Arbeitsort, aber Lohn“ ableiten:** implizit und
   fehleranfällig. Stattdessen `RoleDef::income` (`Wage` oder `Pension`).
 - **Sozialleistung als Pauschale ab Schwelle:** erzeugt eine Kante, an der ein

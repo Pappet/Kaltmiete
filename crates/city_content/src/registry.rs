@@ -5,7 +5,7 @@ use crate::names::NameLists;
 use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile};
 use crate::roles::{RoleDef, RolesFile};
 use city_core::PlaceId;
-use city_core::rules::Effect;
+use city_core::rules::{Condition, Effect, MoneyParty};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -322,6 +322,16 @@ impl Registry {
                     reason: "Interaktion muss mindestens einen Ausführungsmodus erlauben".into(),
                 });
             }
+            for condition in &interaction.conditions {
+                if let Condition::MoneyAtLeast(min) = condition
+                    && min.is_negative()
+                {
+                    return Err(ContentError::Invalid {
+                        id: interaction.id.clone(),
+                        reason: format!("MoneyAtLeast mit negativem Betrag {min}"),
+                    });
+                }
+            }
             for effect in &interaction.effects {
                 if let Effect::ChangeNeedOverTime(need_id, rate) = effect
                     && !rate.is_finite()
@@ -331,14 +341,22 @@ impl Registry {
                         reason: format!("nicht endliche Rate {rate} für `{need_id}`"),
                     });
                 }
+                // Außenwelt an Außenwelt lehnt `Ledger::transfer` zur Laufzeit
+                // immer ab (`OutsideToOutside`); das fällt schon hier auf.
                 if let Effect::TransferMoney { from, to, amount } = effect
-                    && (!amount.is_positive() || from == to)
+                    && (!amount.is_positive()
+                        || from == to
+                        || matches!(
+                            (from, to),
+                            (MoneyParty::OutsideWorld(_), MoneyParty::OutsideWorld(_))
+                        ))
                 {
                     return Err(ContentError::Invalid {
                         id: interaction.id.clone(),
                         reason: format!(
                             "ungültiger Geldtransfer {amount} von {from:?} an {to:?} \
-                             (Betrag muss positiv sein, Parteien verschieden)"
+                             (Betrag muss positiv sein, Parteien verschieden, höchstens \
+                             eine davon Außenwelt)"
                         ),
                     });
                 }
@@ -914,12 +932,12 @@ mod tests {
     }
 
     /// Ein Geldtransfer im Vertrag braucht einen positiven Betrag und zwei
-    /// verschiedene Parteien.
+    /// verschiedene Parteien, von denen höchstens eine die Außenwelt ist; eine
+    /// Geldbedingung darf nicht negativ sein.
     #[test]
     fn rejects_invalid_money_transfer() {
-        use city_core::Money;
-        use city_core::rules::MoneyParty;
-        let transfer = |amount: i64, to: MoneyParty| Interaction {
+        use city_core::{FlowCategory, Money};
+        let transfer = |min: i64, from: MoneyParty, to: MoneyParty, amount: i64| Interaction {
             id: "test.pay".into(),
             name: String::new(),
             tags: vec![],
@@ -927,12 +945,12 @@ mod tests {
                 slot: "use".into(),
                 animation: String::new(),
             }],
-            conditions: vec![city_core::rules::Condition::MoneyAtLeast(Money(amount))],
+            conditions: vec![Condition::MoneyAtLeast(Money(min))],
             duration: DurationSpec::Fixed(GameDuration::Minutes(5)),
             modes: vec![crate::objects::ExecutionMode::Npc],
             interruptible: crate::objects::Interruptibility::Always,
             effects: vec![Effect::TransferMoney {
-                from: MoneyParty::ActorHousehold,
+                from,
                 to,
                 amount: Money(amount),
             }],
@@ -940,15 +958,30 @@ mod tests {
             ends_before_work: false,
             wake_below: BTreeMap::new(),
         };
-        for (amount, to, ok) in [
-            (250, MoneyParty::ObjectBusiness, true),
-            (0, MoneyParty::ObjectBusiness, false),
-            (-5, MoneyParty::ObjectBusiness, false),
-            (250, MoneyParty::ActorHousehold, false),
+        let household = MoneyParty::ActorHousehold;
+        let business = MoneyParty::ObjectBusiness;
+        let pension = MoneyParty::OutsideWorld(FlowCategory::Pension);
+        let utilities = MoneyParty::OutsideWorld(FlowCategory::Utilities);
+        for (min, from, to, amount, ok) in [
+            (250, household, business, 250, true),
+            (0, household, business, 250, true),
+            (250, household, business, 0, false),
+            (250, household, business, -5, false),
+            (250, household, household, 250, false),
+            // Außenwelt an Außenwelt, auch zwischen verschiedenen Kategorien.
+            (0, pension, utilities, 250, false),
+            (0, pension, household, 250, true),
+            // Negative Geldbedingung bei sonst gültigem Transfer.
+            (-1, household, business, 250, false),
         ] {
             let mut reg = Registry::load_dir(content_dir()).unwrap();
-            reg.insert_interaction(transfer(amount, to)).unwrap();
-            assert_eq!(reg.validate().is_ok(), ok, "{amount} an {to:?}");
+            reg.insert_interaction(transfer(min, from, to, amount))
+                .unwrap();
+            assert_eq!(
+                reg.validate().is_ok(),
+                ok,
+                "ab {min}: {amount} von {from:?} an {to:?}"
+            );
         }
     }
 

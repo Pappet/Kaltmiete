@@ -14,8 +14,8 @@ use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime, Weekda
 use city_sim::day_plan::generate_day_plan;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    AccountId, BlockHardness, BlockKind, CurrentTask, DayPlans, Ledger, ObjectIndex, PlaceIndex,
-    Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
+    AccountId, BlockHardness, BlockKind, CurrentTask, DayPlans, Households, Ledger, ObjectIndex,
+    PlaceIndex, Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -388,7 +388,11 @@ pub(crate) fn run_with_hook(
             if conserve && let Some(v) = check_money_conservation(&money_before, &ledger, day) {
                 violations.push(Violation { at: now, ..v });
             }
-            money_days.push(money_metrics(&money_before, &ledger));
+            money_days.push(money_metrics(
+                &money_before,
+                &ledger,
+                sim.world().resource::<Households>(),
+            ));
             money_before = ledger;
         }
     }
@@ -544,7 +548,10 @@ pub fn check_money_conservation(before: &Ledger, after: &Ledger, day: u64) -> Op
 }
 
 /// Geld-Kennzahlen am Ende eines Tages; Ströme als Differenz zum Vortag.
-fn money_metrics(before: &Ledger, after: &Ledger) -> MoneyMetrics {
+/// Minimum und Median zählen nur Kassen bestehender Haushalte: Die Kasse
+/// eines weggezogenen Haushalts bleibt mit Stand null im Kontenbuch stehen
+/// (Entscheidungsnotiz 0019).
+fn money_metrics(before: &Ledger, after: &Ledger, current: &Households) -> MoneyMetrics {
     let diff = |now: &BTreeMap<FlowCategory, Money>, then: &BTreeMap<FlowCategory, Money>| {
         now.iter()
             .map(|(cat, sum)| {
@@ -558,7 +565,9 @@ fn money_metrics(before: &Ledger, after: &Ledger) -> MoneyMetrics {
     let mut businesses = BTreeMap::new();
     for (id, account) in after.accounts() {
         match id {
-            AccountId::Household(_) => households.push(account.balance),
+            AccountId::Household(hh) if current.0.contains_key(hh) => {
+                households.push(account.balance);
+            }
             AccountId::Business(key) => {
                 businesses.insert(key.clone(), account.balance);
             }
