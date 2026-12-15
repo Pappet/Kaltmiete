@@ -1,38 +1,53 @@
-//! Szenario-Runner (Gerüst).
+//! Szenario-Runner.
 //!
 //! ```text
 //! cargo run -p city_headless -- --days 7 --seed 42
 //! cargo run -p city_headless -- --check-determinism --days 3
 //! cargo run -p city_headless -- --district mini --agents 150   # plus Last-Agenten
+//! cargo run -p city_headless -- --scenario scenarios/mini_7_tage.ron --report json
 //! ```
 //!
 //! Die Welt entsteht aus dem Viertel `--district` (Standard `mini`):
 //! Möbel, Haushalte und Bewohner aus der Belegung (1.10). `--agents N` fügt
-//! N anonyme Agenten ohne Ort hinzu (Last). Gibt pro Spieltag eine JSON-Zeile
-//! mit Zustands-Hash und Anzahl der Schedule-Läufe aus.
+//! N anonyme Agenten ohne Ort hinzu (Last). Ohne `--report` gibt der Runner
+//! pro Spieltag eine JSON-Zeile mit Zustands-Hash und Anzahl der
+//! Schedule-Läufe aus; `--report json|csv` gibt den Kennzahlen-Report aus.
+//!
+//! `--scenario <datei>` legt Viertel, Seed, Tage und Erwartungen fest (Issue
+//! #14). Exit-Code 1, wenn eine Erwartung verletzt ist; der erste Verstoß
+//! steht auf stderr. Exit-Code 2 bei Bedien- oder Content-Fehlern.
 
-use city_content::Registry;
-use city_core::{AgentId, SimTime};
-use city_sim::SimWorld;
+use city_content::{Registry, ScenarioDef};
+use city_headless::{Report, RunConfig, run};
 use serde::Serialize;
 use std::process::ExitCode;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReportFormat {
+    Json,
+    Csv,
+}
+
 struct Args {
-    days: u64,
+    days: Option<u64>,
     agents: u32,
-    district: String,
-    seed: u64,
+    district: Option<String>,
+    seed: Option<u64>,
     content: String,
+    scenario: Option<String>,
+    report: Option<ReportFormat>,
     check_determinism: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
-        days: 1,
+        days: None,
         agents: 0,
-        district: "mini".into(),
-        seed: 1,
+        district: None,
+        seed: None,
         content: "content".into(),
+        scenario: None,
+        report: None,
         check_determinism: false,
     };
     let mut it = std::env::args().skip(1);
@@ -40,9 +55,11 @@ fn parse_args() -> Result<Args, String> {
         let mut value = |name: &str| it.next().ok_or(format!("{name} erwartet einen Wert"));
         match flag.as_str() {
             "--days" => {
-                args.days = value("--days")?
-                    .parse()
-                    .map_err(|e| format!("--days: {e}"))?
+                args.days = Some(
+                    value("--days")?
+                        .parse()
+                        .map_err(|e| format!("--days: {e}"))?,
+                )
             }
             "--agents" => {
                 args.agents = value("--agents")?
@@ -50,16 +67,27 @@ fn parse_args() -> Result<Args, String> {
                     .map_err(|e| format!("--agents: {e}"))?
             }
             "--seed" => {
-                args.seed = value("--seed")?
-                    .parse()
-                    .map_err(|e| format!("--seed: {e}"))?
+                args.seed = Some(
+                    value("--seed")?
+                        .parse()
+                        .map_err(|e| format!("--seed: {e}"))?,
+                )
             }
             "--content" => args.content = value("--content")?,
-            "--district" => args.district = value("--district")?,
+            "--district" => args.district = Some(value("--district")?),
+            "--scenario" => args.scenario = Some(value("--scenario")?),
+            "--report" => {
+                args.report = Some(match value("--report")?.as_str() {
+                    "json" => ReportFormat::Json,
+                    "csv" => ReportFormat::Csv,
+                    other => return Err(format!("--report: unbekanntes Format `{other}`")),
+                })
+            }
             "--check-determinism" => args.check_determinism = true,
             "-h" | "--help" => {
                 println!(
-                    "city_headless [--days N] [--district ID] [--agents N] [--seed N] [--content DIR] [--check-determinism]"
+                    "city_headless [--scenario DATEI] [--report json|csv] [--days N] [--district ID] \
+                     [--agents N] [--seed N] [--content DIR] [--check-determinism]"
                 );
                 std::process::exit(0);
             }
@@ -70,37 +98,11 @@ fn parse_args() -> Result<Args, String> {
 }
 
 #[derive(Serialize)]
-struct DayReport {
+struct DayLine<'a> {
     day: u64,
-    hash: String,
+    hash: &'a str,
     /// Schedule-Läufe an diesem Tag (Statistik, nicht Teil des Hashes).
     schedule_runs: u64,
-}
-
-fn run(args: &Args, registry: &Registry) -> Result<Vec<DayReport>, String> {
-    let mut sim = SimWorld::new(args.seed, registry);
-    let summary = sim
-        .populate_district(registry, &args.district)
-        .map_err(|e| format!("Viertel `{}`: {e}", args.district))?;
-    eprintln!(
-        "Viertel `{}`: {} Haushalte, {} Bewohner, {} Objekte",
-        args.district, summary.households, summary.residents, summary.objects
-    );
-    // Anonyme Last-Agenten; kleine IDs kollidieren nie mit generierten.
-    for i in 0..args.agents {
-        sim.spawn_agent(AgentId(i));
-    }
-    Ok((1..=args.days)
-        .map(|day| {
-            let runs_before = sim.schedule_runs();
-            sim.run_until(SimTime::at(day, 0, 0), true);
-            DayReport {
-                day,
-                hash: format!("{:016x}", sim.state_hash()),
-                schedule_runs: sim.schedule_runs() - runs_before,
-            }
-        })
-        .collect())
 }
 
 fn main() -> ExitCode {
@@ -111,19 +113,53 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let registry = match Registry::load_dir(&args.content) {
+    let mut registry = match Registry::load_dir(&args.content) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("Content-Fehler: {e}");
             return ExitCode::from(2);
         }
     };
+    let mut config = RunConfig {
+        name: "ad hoc".into(),
+        district: "mini".into(),
+        seed: 1,
+        days: 1,
+        load_agents: 0,
+        expectations: Vec::new(),
+    };
+    if let Some(path) = &args.scenario {
+        let scenario = match ScenarioDef::load(path).and_then(|s| {
+            s.apply(&mut registry)?;
+            Ok(s)
+        }) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("Szenario-Fehler: {e}");
+                return ExitCode::from(2);
+            }
+        };
+        config = RunConfig::from_scenario(&scenario);
+    }
+    // Kommandozeile vor Szenario.
+    config.days = args.days.unwrap_or(config.days);
+    config.seed = args.seed.unwrap_or(config.seed);
+    config.district = args.district.clone().unwrap_or(config.district);
+    config.load_agents = args.agents;
 
     let run_checked = || {
-        run(&args, &registry).map_err(|e| {
+        let report = run(&config, &registry).map_err(|e| {
             eprintln!("Fehler: {e}");
             ExitCode::from(2)
-        })
+        })?;
+        eprintln!(
+            "Viertel `{}`: {} Bewohner, {} Spieltage, Seed {}",
+            report.district,
+            report.residents,
+            report.days.len(),
+            report.seed
+        );
+        Ok::<Report, ExitCode>(report)
     };
     let first = match run_checked() {
         Ok(r) => r,
@@ -134,16 +170,45 @@ fn main() -> ExitCode {
             Ok(r) => r,
             Err(code) => return code,
         };
-        for (a, b) in first.iter().zip(&second) {
+        for (a, b) in first.days.iter().zip(&second.days) {
             if a.hash != b.hash {
                 eprintln!("Determinismus verletzt: erster abweichender Tag {}", a.day);
                 return ExitCode::FAILURE;
             }
         }
-        eprintln!("Determinismus ok über {} Spieltage", args.days);
+        eprintln!("Determinismus ok über {} Spieltage", config.days);
     }
-    for report in &first {
-        println!("{}", serde_json::to_string(report).expect("serialisierbar"));
+    match args.report {
+        Some(ReportFormat::Json) => println!(
+            "{}",
+            serde_json::to_string_pretty(&first).expect("serialisierbar")
+        ),
+        Some(ReportFormat::Csv) => print!("{}", first.to_csv()),
+        None => {
+            for d in &first.days {
+                let line = DayLine {
+                    day: d.day,
+                    hash: &d.hash,
+                    schedule_runs: d.schedule_runs,
+                };
+                println!("{}", serde_json::to_string(&line).expect("serialisierbar"));
+            }
+        }
+    }
+    if let Some(v) = first.violations.first() {
+        eprintln!(
+            "Szenario „{}“: Erwartung verletzt – {v} ({} Verstöße insgesamt)",
+            first.scenario,
+            first.violations.len()
+        );
+        return ExitCode::FAILURE;
+    }
+    if !config.expectations.is_empty() {
+        eprintln!(
+            "Szenario „{}“: alle {} Erwartungen erfüllt",
+            first.scenario,
+            config.expectations.len()
+        );
     }
     ExitCode::SUCCESS
 }

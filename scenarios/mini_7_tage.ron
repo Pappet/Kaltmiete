@@ -1,0 +1,17 @@
+// Szenario „Mini-Viertel, 7 Tage“ (Issue #14): feste Szenario-Erwartungen der
+// Phase-1-Systeme (Projektplan, „Feste Szenario-Erwartungen“). Läuft in CI im
+// Job „Simulation“:
+//   cargo run --release -p city_headless -- --scenario scenarios/mini_7_tage.ron
+Scenario(
+    name: "Mini-Viertel, 7 Tage",
+    district: "mini",
+    seed: 1,
+    days: 7,
+    expectations: [
+        // Schlaf und Arbeit (auch die Pendelschicht) dürfen länger dauern.
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+    ],
+)

@@ -10,6 +10,7 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 - Format: `cargo fmt --all`
 - Abhängigkeitsregel: `./scripts/check-sim-deps.sh`
 - Determinismus: `cargo run -p city_headless -- --check-determinism --days 3`
+- Szenario mit Kennzahlen: `cargo run -p city_headless -- --scenario scenarios/mini_7_tage.ron --report json`
 
 ## Harte Regeln
 

@@ -1,0 +1,13 @@
+// Absichtlich kaputtes Szenario (Issue #14): Alle Bäcker des Viertels sind
+// arbeitslos. Die Bäckerei öffnet nicht; der Runner muss mit lesbarer Meldung
+// und Exit-Code 1 abbrechen.
+Scenario(
+    name: "Bäckerei ohne Personal",
+    district: "mini",
+    seed: 1,
+    days: 2,
+    role_replacements: { "baker": "unemployed" },
+    expectations: [
+        OpeningTime(max_delay_minutes: 5),
+    ],
+)
