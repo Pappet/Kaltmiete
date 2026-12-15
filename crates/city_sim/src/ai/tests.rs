@@ -241,6 +241,40 @@ fn decision_log_does_not_change_the_hash() {
     );
 }
 
+/// Monitor #16: Die Anteile der Auswahl ergeben 1, und der Zufallswurf
+/// trifft mit ihnen genau den gewählten Kandidaten.
+#[test]
+fn selection_shares_explain_the_roll() {
+    let mut sim = busy_world(17, true);
+    sim.run_until(checkpoints().last().copied().unwrap(), true);
+    let mut checked = 0;
+    for &entity in sim.world().resource::<AgentIndex>().0.values() {
+        for d in &sim.decision_log(entity).unwrap().entries {
+            let shares = d.selection_shares();
+            assert_eq!(shares.len(), d.candidates.len());
+            let (Some(chosen), Some(roll)) = (d.chosen, d.roll) else {
+                assert!(shares.iter().all(|&s| s == 0.0), "{d:?}");
+                continue;
+            };
+            assert!(
+                (shares.iter().sum::<f64>() - 1.0).abs() < 1e-9,
+                "{shares:?}"
+            );
+            let mut acc = 0.0;
+            let hit = shares
+                .iter()
+                .position(|&s| {
+                    acc += s;
+                    s > 0.0 && roll < acc
+                })
+                .unwrap_or(chosen);
+            assert_eq!(hit, chosen, "Wurf {roll} bei {shares:?}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 10, "{checked}");
+}
+
 fn without_log_entity(sim: &SimWorld, id: AgentId) -> Entity {
     sim.world().resource::<AgentIndex>().0[&id]
 }
