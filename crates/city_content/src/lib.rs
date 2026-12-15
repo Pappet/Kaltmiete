@@ -11,6 +11,7 @@ mod objects;
 mod registry;
 mod roles;
 mod scenario;
+mod validator;
 
 pub use balance::{BalanceDef, MoneyBalance, SocialBenefitDef, StartBalances, WagesDef};
 pub use defs::{NeedDef, NeedsFile};
@@ -32,3 +33,7 @@ pub use roles::{
     MIN_EFFECTIVE_SHIFT_START_MINUTE, MIN_SHIFT_DURATION_MINUTES, RoleDef, RolesFile, ShiftDef,
 };
 pub use scenario::{Expectation, ScenarioDef};
+pub use validator::{
+    ContentValidator, Finding, RequiredTag, Rule, Severity, ValidationReport, ValidationRules,
+    validate_dir, validate_registry,
+};

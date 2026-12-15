@@ -24,3 +24,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0016 | Bedürfnisse im Tagesablauf | vorgeschlagen |
 | 0017 | Anlass in der Aktionswahl und Notunterkunft nur für Wohnungslose | vorgeschlagen |
 | 0019 | Konten, Geld und Wochentakt | vorgeschlagen |
+| 0020 | Gebäude- und Content-Validator | vorgeschlagen |

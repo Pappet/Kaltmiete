@@ -238,7 +238,7 @@ Phase 2a und 2b.
 | 2.10 | Zufriedenheit (Defekte, Temperatur), Mietminderung ab Tag 3, Auszug | [H] |
 | 2.11 | Status-Effekte Erkältung (aus Kälte) und Erschöpfung; Wirkung auf Abbauraten und Arbeitsfähigkeit | [H] |
 | 2.12 | Balancing-Profil `content/balance.ron`; Wirtschafts-Jahreslauf (56 Tage) in CI | [H] |
-| 2.13 | Validator für RON-Grundrisse und Content (Erreichbarkeit, Slots, Referenzen) in CI | [H] |
+| 2.13 | ~~Validator für RON-Grundrisse und Content (Erreichbarkeit, Slots, Referenzen) in CI~~ – erledigt (#59, Notiz 0020) | [H] |
 | 2.14 | Monitor: Wirtschaft, Gebäude mit Zuständen und Defekten, Mietverträge, Warnungen | [H] / [P] |
 
 **Gate:** „Einkaufen mit Kasse“ mit Abbruch in jedem Schritt · Heizungsausfall
