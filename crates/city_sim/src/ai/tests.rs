@@ -850,7 +850,7 @@ fn money_cost_and_money_condition_shape_candidates() {
     let balance = crate::economy::household_balance(world, retiree).unwrap();
     assert!(balance > price);
     let thrift = world.get::<Personality>(retiree).unwrap().thrift;
-    let eval = evaluate(world, id, retiree, &objects_by_place(world));
+    let eval = evaluate(world, id, retiree, objects_by_place(world));
     let find = |interaction: &str| {
         eval.candidates
             .iter()
