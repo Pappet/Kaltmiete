@@ -15,6 +15,8 @@ Render-Assets für `city_view` (glTF/GLB aus Blender oder Sculta, Texturen, Audi
 Unter `assets/sources/props/` liegen parametrische `.sculta`-Quellen für
 Grundmöbel, Sanitär, Küche, Läden, Straße und Alltags-Props (Maßstab 1:1 in
 Metern, Boden bei `Y = 0`, Vorderseite `+Z` im glTF passend zu `content/objects.ron`).
+Eine visuelle Übersicht aller 34 Modelle findet sich in
+[`assets/sources/README.md`](sources/README.md).
 
 Die zugehörigen `.glb`-Dateien werden bewusst **nicht** als Binärdateien im
 Git-Repository mitgeführt, solange kein Asset-Release nötig ist, sondern lokal
@@ -29,8 +31,8 @@ reproduzierbar.
 # `sculta` 0.4.7 im PATH (andere Versionen werden übergangen)
 ./scripts/build-assets.sh
 
-# Optional zusätzlich 4-Ansichten-PNG-Vorschauen erzeugen:
-./scripts/build-assets.sh --render /tmp/kaltmiete-previews
+# Optional zusätzlich die 4-Ansichten-PNG-Vorschauen neu rendern:
+./scripts/build-assets.sh --render assets/sources/previews
 ```
 
 Die Geometrie prüft Sculta beim Bauen (`--strict`: wasserdicht, mannigfaltig,
