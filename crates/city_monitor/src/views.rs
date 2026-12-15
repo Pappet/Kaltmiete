@@ -1,14 +1,15 @@
 //! Datenaufbereitung der Monitor-Ansichten, ohne Fenster testbar:
 //! Gantt-Zeilen, Kandidatentabelle, Agentenliste mit Filter,
-//! Bedürfnisverläufe und Sprung zu Uhrzeit.
+//! Bedürfnisverläufe, Bewohner-Steckbrief und Sprung zu Uhrzeit.
 
-use crate::history::{NeedSample, TaskBar};
+use crate::history::{AgentHistory, NeedSample, TaskBar};
 use city_content::Registry;
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     BlockHardness, BlockKind, CandidateTier, CurrentTask, DayPlan, Decision, DecisionOutcome,
-    DecisionTrigger, Identity, Location, ObjectIndex, PlaceIndex, Role, SimWorld, SmartObject,
+    DecisionTrigger, HouseholdMember, Households, Identity, KnownPlaces, Location, ObjectIndex,
+    Personality, PlaceIndex, Role, SimLod, SimWorld, SmartObject, TaskPhase,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -72,13 +73,16 @@ pub fn gantt_day(plan: Option<&DayPlan>, tasks: &[TaskBar], day: u64, now: SimTi
             .collect();
     }
     let day_start = SimTime::at(day, 0, 0);
+    let day_end = SimTime::at(day + 1, 0, 0);
     let minute = |t: SimTime| -> f32 {
         let rel = t.ticks() as f64 - day_start.ticks() as f64;
         (rel / SimTime::TICKS_PER_MINUTE as f64).clamp(0.0, f64::from(MINUTES_PER_DAY)) as f32
     };
     for (index, task) in tasks.iter().enumerate() {
         let end = task.end.unwrap_or(now);
-        if end <= day_start || task.start >= SimTime::at(day + 1, 0, 0) {
+        let zero_tick_abort =
+            task.aborted.is_some() && end == task.start && end >= day_start && end < day_end;
+        if !zero_tick_abort && (end <= day_start || task.start >= day_end) {
             continue;
         }
         let mut push = |from: SimTime, to: SimTime, kind: BarKind, label: String| {
@@ -94,7 +98,12 @@ pub fn gantt_day(plan: Option<&DayPlan>, tasks: &[TaskBar], day: u64, now: SimTi
             }
         };
         let body_start = task.arrived.unwrap_or(end).min(end);
-        push(task.start, body_start, BarKind::Travel, "Weg".into());
+        push(
+            task.start,
+            body_start,
+            BarKind::Travel,
+            format!("Weg → {}", task.interaction),
+        );
         let (kind, label) = match (task.aborted, task.end) {
             (Some(reason), _) => (
                 BarKind::Aborted,
@@ -103,6 +112,17 @@ pub fn gantt_day(plan: Option<&DayPlan>, tasks: &[TaskBar], day: u64, now: SimTi
             (None, None) => (BarKind::Running, task.interaction.clone()),
             (None, Some(_)) => (BarKind::Interaction, task.interaction.clone()),
         };
+        if zero_tick_abort {
+            let to = (end + SimTime::TICKS_PER_MINUTE).min(day_end);
+            let from = if to > end {
+                end
+            } else {
+                SimTime::from_ticks(end.ticks().saturating_sub(SimTime::TICKS_PER_MINUTE))
+                    .max(day_start)
+            };
+            push(from, to, kind, label);
+            continue;
+        }
         // Ein abgebrochener Task ohne Ankunft ist ganz Weg, der Abbruch
         // bekommt trotzdem eine sichtbare Marke am Ende.
         let from = if task.aborted.is_some() && task.arrived.is_none() {
@@ -114,6 +134,102 @@ pub fn gantt_day(plan: Option<&DayPlan>, tasks: &[TaskBar], day: u64, now: SimTi
         push(from, end, kind, label);
     }
     out
+}
+
+/// Findet die Entscheidung in `decisions`, die `task` gestartet hat.
+///
+/// Bevorzugt die exakte Übereinstimmung am Starttick des Tasks (`at == start`,
+/// gewählte Interaktion und Objekt passen); fällt sonst auf die letzte
+/// passende Entscheidung bis einschließlich `task.start` zurück.
+pub fn decision_for_task(decisions: &[Decision], task: &TaskBar) -> Option<usize> {
+    let matches_target = |d: &Decision| {
+        d.chosen_candidate()
+            .is_some_and(|c| c.interaction_id == task.interaction && c.object_id == task.object)
+    };
+    let is_started = |d: &Decision| {
+        matches!(
+            d.outcome,
+            DecisionOutcome::Started { .. } | DecisionOutcome::Travelling { .. }
+        )
+    };
+    if let Some(i) = decisions
+        .iter()
+        .rposition(|d| d.at == task.start && is_started(d) && matches_target(d))
+    {
+        return Some(i);
+    }
+    decisions
+        .iter()
+        .rposition(|d| d.at <= task.start && is_started(d) && matches_target(d))
+}
+
+/// Findet den Task in `tasks`, der aus `decision` hervorging (für Hervorhebung
+/// im Gantt).
+pub fn task_for_decision(tasks: &[TaskBar], decision: &Decision) -> Option<usize> {
+    if !matches!(
+        decision.outcome,
+        DecisionOutcome::Started { .. } | DecisionOutcome::Travelling { .. }
+    ) {
+        return None;
+    }
+    let chosen = decision.chosen_candidate()?;
+    tasks.iter().rposition(|t| {
+        t.start == decision.at
+            && t.interaction == chosen.interaction_id
+            && t.object == chosen.object_id
+    })
+}
+
+/// Detail-Tooltip für einen Task im Gantt (Interaktion, Objekt, Ort, Dauer,
+/// Abbruchgrund).
+pub fn task_tooltip(task: &TaskBar, sim: &SimWorld) -> String {
+    let obj = object_name(sim, task.object);
+    let place = object_place_name(sim, task.object);
+    let mut lines = Vec::new();
+    match place {
+        Some(p) => lines.push(format!(
+            "{} · {} ({}) @ {}",
+            task.interaction, obj, task.object, p
+        )),
+        None => lines.push(format!("{} · {} ({})", task.interaction, obj, task.object)),
+    }
+    let end = task.end.unwrap_or_else(|| sim.now());
+    let body_start = task.arrived.unwrap_or(end).min(end);
+    let travel_min =
+        body_start.ticks().saturating_sub(task.start.ticks()) / SimTime::TICKS_PER_MINUTE;
+    if travel_min > 0 {
+        lines.push(format!(
+            "Weg: {}–{} ({} min)",
+            clock(task.start),
+            clock(body_start),
+            travel_min
+        ));
+    }
+    if let Some(arrived) = task.arrived {
+        let dur_min = end.ticks().saturating_sub(arrived.ticks()) / SimTime::TICKS_PER_MINUTE;
+        let state = if task.end.is_none() {
+            "läuft"
+        } else {
+            "Interaktion"
+        };
+        lines.push(format!(
+            "{state}: {}–{} ({} min)",
+            clock(arrived),
+            clock(end),
+            dur_min
+        ));
+    } else if task.end.is_none() {
+        lines.push(format!("unterwegs seit {}", clock(task.start)));
+    }
+    if let Some(reason) = task.aborted {
+        lines.push(format!(
+            "Abgebrochen um {}: {}",
+            clock(end),
+            reason.as_str()
+        ));
+    }
+    lines.push("Klick: zugehörige Entscheidung anzeigen".into());
+    lines.join("\n")
 }
 
 pub fn block_name(kind: BlockKind) -> &'static str {
@@ -139,6 +255,7 @@ pub struct CandidateRow {
     pub rank: usize,
     pub interaction: String,
     pub object: String,
+    pub object_id: ObjectId,
     pub place: String,
     pub tier: &'static str,
     /// Teilscore je Bedürfnis: `Gewicht · Dringlichkeit · Gewinn`.
@@ -155,6 +272,10 @@ pub struct CandidateRow {
     pub total: f32,
     /// Anteil an der gewichteten Auswahl (0 außerhalb des Pools).
     pub share: f64,
+    /// Kumuliertes Intervall `[share_start, share_end)` für den Zufallswurf
+    /// (beide `0.0` außerhalb des Pools).
+    pub share_start: f64,
+    pub share_end: f64,
     pub chosen: bool,
 }
 
@@ -179,6 +300,25 @@ impl CandidateRow {
             + self.preference
             - self.money_cost
     }
+
+    /// Liegt der Kandidat im Auswahlpool der gewichteten Zufallswahl?
+    pub fn in_pool(&self) -> bool {
+        self.share > 0.0
+    }
+
+    /// Prüft, ob der Zufallswurf `roll` in `[0, 1)` in das kumulierte Intervall
+    /// dieses Kandidaten fällt.
+    pub fn contains_roll(&self, roll: f64) -> bool {
+        if !self.in_pool() {
+            return false;
+        }
+        let end = if (self.share_end - 1.0).abs() < 1e-9 {
+            1.0 + 1e-9
+        } else {
+            self.share_end
+        };
+        roll >= self.share_start - 1e-12 && roll < end
+    }
 }
 
 /// Kandidatentabelle einer Entscheidung (die protokollierten besten
@@ -189,38 +329,52 @@ pub fn candidate_rows(
     place_name: impl Fn(PlaceId) -> String,
 ) -> Vec<CandidateRow> {
     let shares = decision.selection_shares();
+    let mut cursor = 0.0_f64;
     decision
         .candidates
         .iter()
         .enumerate()
-        .map(|(i, c)| CandidateRow {
-            rank: i + 1,
-            interaction: c.interaction_id.clone(),
-            object: object_name(c.object_id),
-            place: place_name(c.place),
-            tier: tier_name(c.tier),
-            needs: c
-                .need_terms
-                .iter()
-                .map(|t| NeedCell {
-                    need: t.need.clone(),
-                    value: t.value,
-                    weight: t.weight,
-                    urgency: t.urgency,
-                    gain: t.gain,
-                    score: t.score,
-                })
-                .collect(),
-            duty: c.duty,
-            route_cost: c.route_cost,
-            route_minutes: c.route_ticks / SimTime::TICKS_PER_MINUTE,
-            plan_penalty: c.plan_penalty,
-            plan_bonus: c.plan_bonus,
-            preference: c.preference,
-            money_cost: c.money_cost,
-            total: c.total,
-            share: shares.get(i).copied().unwrap_or(0.0),
-            chosen: decision.chosen == Some(i),
+        .map(|(i, c)| {
+            let share = shares.get(i).copied().unwrap_or(0.0);
+            let (share_start, share_end) = if share > 0.0 {
+                let start = cursor;
+                cursor = (cursor + share).min(1.0);
+                (start, cursor)
+            } else {
+                (0.0, 0.0)
+            };
+            CandidateRow {
+                rank: i + 1,
+                interaction: c.interaction_id.clone(),
+                object: object_name(c.object_id),
+                object_id: c.object_id,
+                place: place_name(c.place),
+                tier: tier_name(c.tier),
+                needs: c
+                    .need_terms
+                    .iter()
+                    .map(|t| NeedCell {
+                        need: t.need.clone(),
+                        value: t.value,
+                        weight: t.weight,
+                        urgency: t.urgency,
+                        gain: t.gain,
+                        score: t.score,
+                    })
+                    .collect(),
+                duty: c.duty,
+                route_cost: c.route_cost,
+                route_minutes: c.route_ticks / SimTime::TICKS_PER_MINUTE,
+                plan_penalty: c.plan_penalty,
+                plan_bonus: c.plan_bonus,
+                preference: c.preference,
+                money_cost: c.money_cost,
+                total: c.total,
+                share,
+                share_start,
+                share_end,
+                chosen: decision.chosen == Some(i),
+            }
         })
         .collect()
 }
@@ -270,7 +424,7 @@ pub fn clock(t: SimTime) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Agentenliste
+// Agentenliste und Bewohner-Steckbrief
 // ---------------------------------------------------------------------------
 
 /// Eine Zeile der Agentenliste.
@@ -285,6 +439,8 @@ pub struct AgentRow {
     pub building: Option<String>,
     pub place: String,
     pub task: String,
+    /// Ist der Bewohner gerade unterwegs zum Ziel seines Tasks?
+    pub travelling: bool,
     /// Bedürfnisse unter [`CRITICAL_NEED`].
     pub critical: Vec<String>,
 }
@@ -305,10 +461,11 @@ pub fn agent_rows(sim: &SimWorld, registry: &Registry) -> Vec<AgentRow> {
                 .unwrap_or_else(|| "ohne Rolle".into());
             let place = world.get::<Location>(e).map(|l| l.place);
             let meta = place.and_then(|p| places.meta(p));
-            let task = world
-                .get::<CurrentTask>(e)
+            let current_task = world.get::<CurrentTask>(e);
+            let task = current_task
                 .map(|t| t.interaction_id.clone())
                 .unwrap_or_else(|| "–".into());
+            let travelling = current_task.is_some_and(CurrentTask::is_travelling);
             let critical = sim
                 .needs_now(e)
                 .map(|n| {
@@ -329,10 +486,152 @@ pub fn agent_rows(sim: &SimWorld, registry: &Registry) -> Vec<AgentRow> {
                 building: meta.and_then(|m| m.building_id.clone()),
                 place: meta.map_or_else(|| "–".into(), |m| m.key.clone()),
                 task,
+                travelling,
                 critical,
             }
         })
         .collect()
+}
+
+/// Steckbrief und Live-Zustand des ausgewählten Bewohners (rein lesend aus
+/// `SimWorld`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentDetail {
+    pub id: AgentId,
+    pub name: String,
+    pub age: Option<u8>,
+    pub role_name: String,
+    pub place: String,
+    pub home: Option<String>,
+    pub workplace: Option<String>,
+    pub household_unit: Option<String>,
+    pub household_size: usize,
+    pub task_status: String,
+    pub next_wake: Option<SimTime>,
+    pub personality: Option<Personality>,
+    pub known_permanent: Vec<String>,
+    pub known_recent: Vec<String>,
+}
+
+/// Liest den Steckbrief eines Bewohners aus der Simulation.
+pub fn agent_detail(sim: &SimWorld, registry: &Registry, id: AgentId) -> Option<AgentDetail> {
+    let world = sim.world();
+    let &entity = world.resource::<AgentIndex>().0.get(&id)?;
+    let identity = world.get::<Identity>(entity);
+    let role = world.get::<Role>(entity);
+    let role_name = role
+        .map(|r| {
+            registry
+                .roles
+                .get(&r.role_id)
+                .map_or_else(|| r.role_id.clone(), |d| d.name.clone())
+        })
+        .unwrap_or_else(|| "ohne Rolle".into());
+    let place = world
+        .get::<Location>(entity)
+        .map_or_else(|| "–".into(), |l| place_name(sim, l.place));
+    let known = world.get::<KnownPlaces>(entity);
+    let home = known.and_then(|k| k.home).map(|p| place_name(sim, p));
+    let workplace = role.and_then(|r| r.workplace).map(|p| place_name(sim, p));
+    let (household_unit, household_size) = world
+        .get::<HouseholdMember>(entity)
+        .and_then(|m| world.resource::<Households>().0.get(&m.0))
+        .map_or((None, 0), |h| (Some(h.unit.clone()), h.members.len()));
+    let task_status = match world.get::<CurrentTask>(entity) {
+        Some(t) => {
+            let target = place_name(sim, t.place);
+            match t.phase {
+                TaskPhase::Travelling { .. } => format!(
+                    "unterwegs zu {} @ {} (an {})",
+                    t.interaction_id,
+                    target,
+                    clock(t.expected_end)
+                ),
+                TaskPhase::Interacting { ends_at } => {
+                    format!("{} @ {} (bis {})", t.interaction_id, target, clock(ends_at))
+                }
+            }
+        }
+        None => "Leerlauf".into(),
+    };
+    let next_wake = world.get::<SimLod>(entity).map(|l| l.next_wake);
+    let personality = world.get::<Personality>(entity).copied();
+    let known_permanent = known
+        .map(|k| k.permanent.iter().map(|&p| place_name(sim, p)).collect())
+        .unwrap_or_default();
+    let known_recent = known
+        .map(|k| k.recent.iter().map(|&p| place_name(sim, p)).collect())
+        .unwrap_or_default();
+
+    Some(AgentDetail {
+        id,
+        name: identity.map_or_else(|| id.to_string(), Identity::full_name),
+        age: identity.map(|i| i.age),
+        role_name,
+        place,
+        home,
+        workplace,
+        household_unit,
+        household_size,
+        task_status,
+        next_wake,
+        personality,
+        known_permanent,
+        known_recent,
+    })
+}
+
+/// Kennzahlen eines Bewohners für einen Spieltag (aus der Historie).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DaySummary {
+    pub decisions: usize,
+    pub aborts: usize,
+    pub travel_minutes: f32,
+    pub interaction_minutes: f32,
+    pub sleep_minutes: f32,
+    /// Bedürfnisse, die an diesem Tag unter [`CRITICAL_NEED`] fielen.
+    pub critical_needs: Vec<String>,
+}
+
+/// Fasst Tasks, Entscheidungen und kritische Bedürfnisse eines Spieltags zusammen.
+pub fn day_summary(agent: &AgentHistory, day: u64, now: SimTime) -> DaySummary {
+    let from = SimTime::at(day, 0, 0);
+    let to = SimTime::at(day + 1, 0, 0);
+    let decisions = agent
+        .decisions
+        .iter()
+        .filter(|d| (from..to).contains(&d.at))
+        .count();
+    let gantt = gantt_day(agent.plans.get(&day), &agent.tasks, day, now);
+    let mut summary = DaySummary {
+        decisions,
+        ..DaySummary::default()
+    };
+    for bar in &gantt.tasks {
+        let mins = (bar.end_minute - bar.start_minute).max(0.0);
+        match bar.kind {
+            BarKind::Travel => summary.travel_minutes += mins,
+            BarKind::Interaction | BarKind::Running => {
+                summary.interaction_minutes += mins;
+                if bar
+                    .task
+                    .and_then(|idx| agent.tasks.get(idx))
+                    .is_some_and(|t| t.interaction.contains("sleep"))
+                {
+                    summary.sleep_minutes += mins;
+                }
+            }
+            BarKind::Aborted => summary.aborts += 1,
+            BarKind::Plan(_, _) => {}
+        }
+    }
+    let series = need_series(&agent.needs, day);
+    summary.critical_needs = series
+        .into_iter()
+        .filter(|(_, pts)| pts.iter().any(|&(_, v)| v < CRITICAL_NEED))
+        .map(|(need, _)| need)
+        .collect();
+    summary
 }
 
 /// Filter der Agentenliste; leere Felder filtern nicht.
@@ -340,12 +639,19 @@ pub fn agent_rows(sim: &SimWorld, registry: &Registry) -> Vec<AgentRow> {
 pub struct AgentFilter {
     pub role: Option<String>,
     pub building: Option<String>,
-    /// Teiltext in Name, Rolle oder aktuellem Task (ohne Groß/Klein).
+    /// Teiltext in Name, Rolle, Ort oder aktuellem Task (ohne Groß/Klein).
     pub text: String,
     pub critical_only: bool,
 }
 
 impl AgentFilter {
+    pub fn is_active(&self) -> bool {
+        self.role.is_some()
+            || self.building.is_some()
+            || self.critical_only
+            || !self.text.trim().is_empty()
+    }
+
     pub fn matches(&self, row: &AgentRow) -> bool {
         let text = self.text.trim().to_lowercase();
         self.role
@@ -359,6 +665,7 @@ impl AgentFilter {
             && (text.is_empty()
                 || row.name.to_lowercase().contains(&text)
                 || row.role_name.to_lowercase().contains(&text)
+                || row.place.to_lowercase().contains(&text)
                 || row.task.to_lowercase().contains(&text))
     }
 }
@@ -384,12 +691,63 @@ pub fn need_series(samples: &[NeedSample], day: u64) -> BTreeMap<String, Vec<(f3
     let to = SimTime::at(day + 1, 0, 0);
     let mut out: BTreeMap<String, Vec<(f32, f32)>> = BTreeMap::new();
     for s in samples.iter().filter(|s| s.at >= from && s.at <= to) {
-        let minute = ((s.at - from) / SimTime::TICKS_PER_MINUTE) as f32;
+        let minute = (s.at - from) as f32 / SimTime::TICKS_PER_MINUTE as f32;
         for (need, &value) in &s.values {
             out.entry(need.clone()).or_default().push((minute, value));
         }
     }
     out
+}
+
+/// Wie [`need_series`], ergänzt für den laufenden Spieltag aber den aktuellen
+/// Live-Wert bei `now`, falls `now` zwischen zwei 10-Minuten-Abtastungen liegt.
+pub fn need_series_with_live(
+    samples: &[NeedSample],
+    day: u64,
+    now: SimTime,
+    live: Option<&BTreeMap<String, f32>>,
+) -> BTreeMap<String, Vec<(f32, f32)>> {
+    let mut out = need_series(samples, day);
+    if day == now.day()
+        && let Some(values) = live
+    {
+        let from = SimTime::at(day, 0, 0);
+        let now_minute = (now - from) as f32 / SimTime::TICKS_PER_MINUTE as f32;
+        for (need, &value) in values {
+            let entry = out.entry(need.clone()).or_default();
+            if entry.last().is_none_or(|&(m, _)| now_minute > m + 1e-4) {
+                entry.push((now_minute, value));
+            }
+        }
+    }
+    out
+}
+
+/// Liest den (linear interpolierten) Bedürfniswert zu `minute` aus einer
+/// sortierten Punktreihe; `None`, wenn `minute` außerhalb des aufgezeichneten
+/// Bereichs liegt.
+pub fn interpolate_need(points: &[(f32, f32)], minute: f32) -> Option<(f32, f32)> {
+    let &(first_m, first_v) = points.first()?;
+    let &(last_m, last_v) = points.last()?;
+    if points.len() == 1 {
+        return ((minute - first_m).abs() <= 5.0).then_some((first_m, first_v));
+    }
+    if minute < first_m || minute > last_m {
+        return None;
+    }
+    for pair in points.windows(2) {
+        let [(m0, v0), (m1, v1)] = [pair[0], pair[1]];
+        if minute >= m0 && minute <= m1 {
+            let span = m1 - m0;
+            let t = if span > 0.0 {
+                (minute - m0) / span
+            } else {
+                0.0
+            };
+            return Some((minute, v0 + (v1 - v0) * t));
+        }
+    }
+    Some((last_m, last_v))
 }
 
 /// Liest `HH:MM` (Stunde 0–23, Minute 0–59).
@@ -409,6 +767,33 @@ pub fn next_occurrence(now: SimTime, hour: u64, minute: u64) -> SimTime {
     }
 }
 
+/// Liest ein Sprungziel: entweder `HH:MM` (nächstes Vorkommen nach `now`) oder
+/// `<Tag> HH:MM` bzw. `T<Tag> HH:MM` / `Tag <Tag> HH:MM` (1-basierter Spieltag,
+/// muss strikt nach `now` liegen).
+pub fn parse_jump(text: &str, now: SimTime) -> Option<SimTime> {
+    let trimmed = text.trim();
+    if let Some((h, m)) = parse_clock(trimmed) {
+        return Some(next_occurrence(now, h, m));
+    }
+    let parts: Vec<&str> = trimmed.split_whitespace().collect();
+    let (day_part, clock_part) = match parts.as_slice() {
+        [day, clock] => (*day, *clock),
+        [prefix, day, clock] if prefix.eq_ignore_ascii_case("tag") => (*day, *clock),
+        _ => return None,
+    };
+    let day_digits = day_part
+        .strip_prefix('T')
+        .or_else(|| day_part.strip_prefix('t'))
+        .unwrap_or(day_part);
+    let day: u64 = day_digits.parse().ok()?;
+    if day == 0 {
+        return None;
+    }
+    let (h, m) = parse_clock(clock_part)?;
+    let target = SimTime::at(day - 1, h, m);
+    (target > now).then_some(target)
+}
+
 /// Lesbarer Name eines Objekts: sein Typ (z. B. `stove`); ohne gefundenes
 /// Objekt die ID.
 pub fn object_name(sim: &SimWorld, object: ObjectId) -> String {
@@ -419,6 +804,14 @@ pub fn object_name(sim: &SimWorld, object: ObjectId) -> String {
         .get(&object)
         .and_then(|&e| world.get::<SmartObject>(e))
         .map_or_else(|| object.to_string(), |o| o.type_id.clone())
+}
+
+/// Lesbarer Ortsname eines Objekts, falls das Objekt existiert.
+pub fn object_place_name(sim: &SimWorld, object: ObjectId) -> Option<String> {
+    let world = sim.world();
+    let entity = *world.resource::<ObjectIndex>().0.get(&object)?;
+    let obj = world.get::<SmartObject>(entity)?;
+    Some(place_name(sim, obj.place))
 }
 
 /// Lesbarer Name eines Orts (Schlüssel aus dem Viertel).
