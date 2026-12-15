@@ -228,7 +228,7 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
 /// [`SAMPLE_MINUTES`] Spielminuten, vor der Messung) `hook` auf. Für Tests,
 /// die absichtlich in die Simulation eingreifen (z. B. eine Buchung ohne
 /// Gegenbuchung für die Geld-Erhaltung).
-pub fn run_with_hook(
+pub(crate) fn run_with_hook(
     config: &RunConfig,
     registry: &Registry,
     mut hook: impl FnMut(&mut SimWorld),

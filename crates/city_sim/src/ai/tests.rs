@@ -802,3 +802,71 @@ fn commuter_leaves_in_time_for_the_shift() {
 fn before_end(departure: SimTime, minute: u64, route: u64, max: u64) -> bool {
     departure.ticks() - minute + route + max <= departure.ticks()
 }
+
+/// Notiz 0019: Der Geldkosten-Term hängt an der Haushaltskasse und an der
+/// Sparsamkeit; `MoneyAtLeast` über dem Kassenstand nimmt den Kandidaten aus
+/// der Wahl.
+#[test]
+fn money_cost_and_money_condition_shape_candidates() {
+    use crate::day_plan::Role;
+    use crate::economy::money_cost;
+    use city_core::FlowCategory;
+    use city_core::rules::{Condition, Effect, MoneyParty};
+    let price = Money::from_euros(50);
+    let mut reg = registry();
+    let cook = reg.interactions["stove.cook"].clone();
+    let mut paid = cook.clone();
+    paid.id = "test.cook_paid".into();
+    paid.effects.push(Effect::TransferMoney {
+        from: MoneyParty::ActorHousehold,
+        to: MoneyParty::OutsideWorld(FlowCategory::Wholesale),
+        amount: price,
+    });
+    let mut locked = cook.clone();
+    locked.id = "test.cook_locked".into();
+    locked
+        .conditions
+        .push(Condition::MoneyAtLeast(Money::from_euros(1_000_000)));
+    for interaction in [paid, locked] {
+        reg.objects
+            .get_mut("stove")
+            .unwrap()
+            .interactions
+            .push(interaction.id.clone());
+        reg.insert_interaction(interaction).unwrap();
+    }
+    reg.validate().unwrap();
+    let mut sim = SimWorld::new(1, &reg);
+    sim.populate_district(&reg, "mini").unwrap();
+    let (id, retiree) = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .map(|(&id, &e)| (id, e))
+        .find(|&(_, e)| sim.world().get::<Role>(e).unwrap().role_id == "retiree")
+        .unwrap();
+    let world = sim.world();
+    let balance = crate::economy::household_balance(world, retiree).unwrap();
+    assert!(balance > price);
+    let thrift = world.get::<Personality>(retiree).unwrap().thrift;
+    let eval = evaluate(world, id, retiree, &objects_by_place(world));
+    let find = |interaction: &str| {
+        eval.candidates
+            .iter()
+            .filter(|c| c.interaction_id == interaction)
+            .min_by_key(|c| c.route_ticks)
+    };
+    let (free, paid) = (find("stove.cook").unwrap(), find("test.cook_paid").unwrap());
+    assert_eq!(free.object_id, paid.object_id);
+    assert_eq!(free.money_cost, 0.0);
+    assert_eq!(paid.money_cost, money_cost(price, Some(balance), thrift));
+    assert!(paid.money_cost > 0.0);
+    assert!(
+        (free.total - paid.total - paid.money_cost).abs() < 1e-4,
+        "{} vs {}",
+        free.total,
+        paid.total
+    );
+    assert!(find("test.cook_locked").is_none());
+}
