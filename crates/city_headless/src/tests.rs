@@ -264,7 +264,8 @@ fn profile_keeps_the_simulation() {
     let layer = ProfileLayer::default();
     let subscriber = tracing_subscriber::registry().with(layer.clone());
     // Die Welt entsteht im Gültigkeitsbereich des Subscribers, sonst blieben
-    // die System-Spans stumm.
+    // die System-Spans stumm (`bevy_ecs` legt sie beim Hinzufügen der Systeme
+    // an).
     let profiled =
         tracing::subscriber::with_default(subscriber, || run(&config, &registry).unwrap());
     assert_eq!(profiled, plain);

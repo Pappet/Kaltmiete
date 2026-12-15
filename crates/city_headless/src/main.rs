@@ -157,8 +157,9 @@ fn main() -> ExitCode {
 }
 
 /// Richtet die `tracing`-Layer der Profiling-Features ein. Muss vor dem Aufbau
-/// der Welt laufen: `bevy_ecs` legt die System-Spans beim ersten
-/// Schedule-Lauf an, ohne Subscriber blieben sie dauerhaft stumm. Die
+/// der Welt laufen: `bevy_ecs` legt die System-Spans schon beim Hinzufügen
+/// der Systeme an (`SimWorld::new`), ohne Subscriber blieben sie dauerhaft
+/// stumm. Die
 /// zurückgegebene Funktion gibt am Ende das Profil aus (nur `profile`).
 #[cfg(any(feature = "profile", feature = "tracy"))]
 fn install_tracing() -> impl FnOnce() {
