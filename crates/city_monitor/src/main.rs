@@ -4,7 +4,8 @@
 //! ```text
 //! cargo run -p city_monitor                                   # Mini-Viertel, Seed 1
 //! cargo run -p city_monitor -- --scenario scenarios/mini_7_tage.ron
-//! cargo run -p city_monitor -- --at 07:30 --search bäcker   # vorspulen, Bewohner wählen
+//! cargo run -p city_monitor -- --at 07:30 --search bäcker     # vorspulen, Bewohner wählen
+//! cargo run -p city_monitor -- --day 2 --at 09:30 --search rentner
 //! ```
 //!
 //! Die Simulation läuft eingebettet; die Live-Kopplung an das Spiel folgt ab
@@ -16,12 +17,15 @@ use city_content::{Registry, ScenarioDef};
 use city_core::{AgentId, SimTime};
 use city_monitor::history::{AgentHistory, History};
 use city_monitor::views::{
-    self, AgentFilter, AgentRow, BarKind, CRITICAL_NEED, CandidateRow, GanttBar, clock,
+    self, AgentDetail, AgentFilter, AgentRow, BarKind, CRITICAL_NEED, CandidateRow, DaySummary,
+    GanttBar, clock,
 };
+use city_sim::scheduler::AgentIndex;
 use city_sim::{BlockHardness, SimWorld};
 use city_tools_common::{apply_spectrum, section_label, status_pill, studio_header, tokens};
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Vec2, pos2, vec2,
+    self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
+    pos2, vec2,
 };
 
 const TITLE: &str = "Viertel-Monitor";
@@ -29,6 +33,8 @@ const TITLE: &str = "Viertel-Monitor";
 /// Startzustand von der Kommandozeile: vorspulen und Bewohner wählen.
 #[derive(Default)]
 struct Start {
+    /// Optionaler 1-basierter Zieltag (`--day`).
+    day: Option<u64>,
     at: Option<(u64, u64)>,
     search: Option<String>,
 }
@@ -79,8 +85,16 @@ impl App {
             day: None,
             decision: None,
         };
-        if let Some((h, m)) = start.at {
-            app.advance_to(views::next_occurrence(app.sim.now(), h, m));
+        let target = match (start.day, start.at) {
+            (Some(day), Some((h, m))) => Some(SimTime::at(day.saturating_sub(1), h, m)),
+            (Some(day), None) => Some(SimTime::at(day.saturating_sub(1), 0, 0)),
+            (None, Some((h, m))) => Some(views::next_occurrence(app.sim.now(), h, m)),
+            (None, None) => None,
+        };
+        if let Some(target) = target
+            && target > app.sim.now()
+        {
+            app.advance_to(target);
         }
         if let Some(text) = start.search {
             app.filter.text = text;
@@ -99,6 +113,23 @@ impl App {
         self.rows = views::agent_rows(&self.sim, &self.registry);
     }
 
+    fn step_minutes(&mut self, minutes: u64) {
+        self.running = false;
+        let target = self.sim.now() + minutes * SimTime::TICKS_PER_MINUTE;
+        self.advance_to(target);
+    }
+
+    fn trigger_jump(&mut self) {
+        match views::parse_jump(&self.jump_text, self.sim.now()) {
+            Some(target) => {
+                self.jump_error = false;
+                self.running = false;
+                self.advance_to(target);
+            }
+            None => self.jump_error = true,
+        }
+    }
+
     fn shown_day(&self) -> u64 {
         self.day.unwrap_or_else(|| self.sim.now().day())
     }
@@ -106,6 +137,15 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if !ui.ctx().egui_wants_keyboard_input() {
+            if ui.input(|i| i.key_pressed(egui::Key::Space)) {
+                self.running = !self.running;
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Period)) {
+                self.step_minutes(1);
+            }
+        }
+
         if self.running {
             let target = self.sim.now() + self.minutes_per_frame * SimTime::TICKS_PER_MINUTE;
             self.advance_to(target);
@@ -147,7 +187,7 @@ impl App {
                     .monospace()
                     .size(15.0),
             );
-            // Aktionen: Ghost-Buttons links, Start/Pause ganz rechts.
+            // Aktionen: Tempo und Sprung links, Einzelschritte und Start/Pause rechts.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = if self.running { "PAUSE" } else { "START" };
                 if ui
@@ -155,37 +195,53 @@ impl App {
                         egui::Button::new(RichText::new(label).strong())
                             .fill(tokens::PRIMARY_CONTAINER),
                     )
+                    .on_hover_text("Leertaste: Start / Pause")
                     .clicked()
                 {
                     self.running = !self.running;
                 }
-                if ui.button("+1 MIN").clicked() {
-                    self.running = false;
-                    let target = self.sim.now() + SimTime::TICKS_PER_MINUTE;
-                    self.advance_to(target);
+                if ui
+                    .button("+1 STD")
+                    .on_hover_text("Eine Spielstunde vorrücken")
+                    .clicked()
+                {
+                    self.step_minutes(60);
+                }
+                if ui
+                    .button("+10 MIN")
+                    .on_hover_text("Zehn Spielminuten vorrücken")
+                    .clicked()
+                {
+                    self.step_minutes(10);
+                }
+                if ui
+                    .button("+1 MIN")
+                    .on_hover_text("Taste „.“: Eine Spielminute vorrücken")
+                    .clicked()
+                {
+                    self.step_minutes(1);
                 }
                 if ui.button("SPRINGEN").clicked() {
-                    match views::parse_clock(&self.jump_text) {
-                        Some((h, m)) => {
-                            self.jump_error = false;
-                            self.running = false;
-                            let target = views::next_occurrence(self.sim.now(), h, m);
-                            self.advance_to(target);
-                        }
-                        None => self.jump_error = true,
-                    }
+                    self.trigger_jump();
                 }
                 let edit = egui::TextEdit::singleline(&mut self.jump_text)
-                    .desired_width(64.0)
+                    .desired_width(84.0)
+                    .hint_text("HH:MM")
                     .font(egui::TextStyle::Monospace);
-                ui.add(edit)
-                    .on_hover_text("Uhrzeit HH:MM, nächstes Vorkommen");
-                if self.jump_error {
-                    ui.label(RichText::new("HH:MM?").color(tokens::ERROR).size(11.0));
-                }
-                ui.add(
-                    egui::Slider::new(&mut self.minutes_per_frame, 1..=120).text("SPIELMIN./FRAME"),
+                let resp = ui.add(edit).on_hover_text(
+                    "Uhrzeit HH:MM (nächstes Vorkommen) oder Tag HH:MM (z. B. 2 09:30) · Enter",
                 );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    self.trigger_jump();
+                }
+                if self.jump_error {
+                    ui.label(
+                        RichText::new("Ziel > jetzt?")
+                            .color(tokens::ERROR)
+                            .size(11.0),
+                    );
+                }
+                ui.add(egui::Slider::new(&mut self.minutes_per_frame, 1..=120).text("MIN/FRAME"));
             });
         });
         ui.add_space(6.0);
@@ -222,7 +278,7 @@ impl App {
             ui.label("Suche");
             ui.add(
                 egui::TextEdit::singleline(&mut self.filter.text)
-                    .hint_text("Name, Rolle oder Task")
+                    .hint_text("Name, Rolle, Ort oder Task")
                     .desired_width(160.0),
             );
             ui.end_row();
@@ -237,11 +293,20 @@ impl App {
             .iter()
             .filter(|r| self.filter.matches(r))
             .collect();
-        ui.label(
-            RichText::new(format!("{} von {}", shown.len(), self.rows.len()))
-                .monospace()
-                .color(tokens::ON_SURFACE_VARIANT),
-        );
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("{} von {}", shown.len(), self.rows.len()))
+                    .monospace()
+                    .color(tokens::ON_SURFACE_VARIANT),
+            );
+            if self.filter.is_active() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("ZURÜCKSETZEN").clicked() {
+                        self.filter = AgentFilter::default();
+                    }
+                });
+            }
+        });
         ui.add_space(4.0);
         let mut clicked = None;
         egui::ScrollArea::vertical()
@@ -267,7 +332,25 @@ impl App {
                                         .color(tokens::ON_SURFACE_VARIANT),
                                 );
                             });
-                            ui.label(RichText::new(&row.task).monospace().size(11.0));
+                            ui.horizontal(|ui| {
+                                let prefix = if row.travelling { "→ " } else { "" };
+                                ui.label(
+                                    RichText::new(format!("{prefix}{}", row.task))
+                                        .monospace()
+                                        .size(11.0),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(&row.place)
+                                                .monospace()
+                                                .size(10.0)
+                                                .color(tokens::ON_SURFACE_VARIANT),
+                                        );
+                                    },
+                                );
+                            });
                             if !row.critical.is_empty() {
                                 ui.label(
                                     RichText::new(format!(
@@ -294,7 +377,7 @@ impl App {
     }
 
     // -----------------------------------------------------------------------
-    // Detail: Gantt, Bedürfnisse, Entscheidungen
+    // Detail: Steckbrief, Gantt, Bedürfnisse, Entscheidungen
     // -----------------------------------------------------------------------
 
     fn detail(&mut self, ui: &mut egui::Ui) {
@@ -302,16 +385,20 @@ impl App {
             ui.label("Kein Bewohner ausgewählt.");
             return;
         };
-        let Some(row) = self.rows.iter().find(|r| r.id == id).cloned() else {
+        let Some(detail) = views::agent_detail(&self.sim, &self.registry, id) else {
             return;
         };
         let day = self.shown_day();
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&row.name).size(20.0).strong());
+            ui.label(RichText::new(&detail.name).size(20.0).strong());
+            let age = detail.age.map(|a| format!("{a} J. · ")).unwrap_or_default();
             ui.label(
-                RichText::new(format!("{} · {} · {}", row.role_name, row.place, id))
-                    .color(tokens::ON_SURFACE_VARIANT),
+                RichText::new(format!(
+                    "{age}{} · {} · {}",
+                    detail.role_name, detail.place, id
+                ))
+                .color(tokens::ON_SURFACE_VARIANT),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let following = self.day.is_none();
@@ -319,23 +406,33 @@ impl App {
                     self.day = None;
                     self.decision = None;
                 }
-                if ui.button("▶").clicked() && day < self.sim.now().day() {
+                if ui
+                    .add_enabled(day < self.sim.now().day(), egui::Button::new("▶"))
+                    .clicked()
+                {
                     self.day = Some(day + 1);
                     self.decision = None;
                 }
                 ui.label(RichText::new(format!("TAG {}", day + 1)).monospace());
-                if ui.button("◀").clicked() && day > 0 {
+                if ui.add_enabled(day > 0, egui::Button::new("◀")).clicked() {
                     self.day = Some(day - 1);
                     self.decision = None;
                 }
             });
         });
-        ui.add_space(10.0);
+        ui.add_space(6.0);
 
         let Some(agent) = self.history.agents.get(&id) else {
             return;
         };
-        section_label(ui, "Tagesablauf · Plan oben, Tasks unten");
+        let summary = views::day_summary(agent, day, self.sim.now());
+        draw_profile(ui, &detail, &summary);
+        ui.add_space(10.0);
+
+        section_label(
+            ui,
+            "Tagesablauf · Plan oben, Tasks unten · Klick wählt Entscheidung",
+        );
         let gantt = views::gantt_day(agent.plans.get(&day), &agent.tasks, day, self.sim.now());
         let from = SimTime::at(day, 0, 0);
         let to = SimTime::at(day + 1, 0, 0);
@@ -343,33 +440,83 @@ impl App {
             .filter(|&i| (from..to).contains(&agent.decisions[i].at))
             .collect();
         // Ohne Auswahl zeigt die Tabelle die letzte Entscheidung des Tages.
-        let shown = self
+        let mut shown = self
             .decision
             .filter(|i| today.contains(i))
             .or(today.last().copied());
+        let selected_task =
+            shown.and_then(|i| views::task_for_decision(&agent.tasks, &agent.decisions[i]));
         let highlight = shown.map(|i| agent.decisions[i].at);
-        draw_gantt(
+        if let Some(clicked_task) = draw_gantt(
             ui,
+            &self.sim,
             &gantt.plan,
             &gantt.tasks,
+            &agent.tasks,
             day,
             self.sim.now(),
+            highlight,
+            selected_task,
+        ) && let Some(dec_idx) =
+            views::decision_for_task(&agent.decisions, &agent.tasks[clicked_task])
+        {
+            self.decision = Some(dec_idx);
+            shown = Some(dec_idx);
+        }
+        let highlight = shown.map(|i| agent.decisions[i].at);
+        ui.add_space(12.0);
+
+        section_label(
+            ui,
+            &format!("Bedürfnisse · kritische Schwelle bei {CRITICAL_NEED:.0}"),
+        );
+        let live_needs = self
+            .sim
+            .world()
+            .resource::<AgentIndex>()
+            .0
+            .get(&id)
+            .and_then(|&e| self.sim.needs_now(e))
+            .map(|n| n.values);
+        draw_needs(
+            ui,
+            agent,
+            day,
+            self.sim.now(),
+            live_needs.as_ref(),
             highlight,
         );
         ui.add_space(12.0);
 
-        section_label(ui, "Bedürfnisse");
-        draw_needs(ui, agent, day);
-        ui.add_space(12.0);
-
-        section_label(ui, "Entscheidungsprotokoll");
+        let mut picked = None;
+        let current_pos = shown.and_then(|s| today.iter().position(|&i| i == s));
+        ui.horizontal(|ui| {
+            section_label(ui, &format!("Entscheidungsprotokoll · {}", today.len()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let can_next = current_pos.is_some_and(|p| p + 1 < today.len());
+                if ui
+                    .add_enabled(can_next, egui::Button::new("NÄCHSTE ▶"))
+                    .clicked()
+                    && let Some(p) = current_pos
+                {
+                    picked = Some(today[p + 1]);
+                }
+                let can_prev = current_pos.is_some_and(|p| p > 0);
+                if ui
+                    .add_enabled(can_prev, egui::Button::new("◀ VORHERIGE"))
+                    .clicked()
+                    && let Some(p) = current_pos
+                {
+                    picked = Some(today[p - 1]);
+                }
+            });
+        });
         if agent.lost_decisions {
             ui.label(
                 RichText::new("⚠ Lücke: Ringpuffer übergelaufen, Tempo verringern")
                     .color(tokens::TERTIARY),
             );
         }
-        let mut picked = None;
         egui::ScrollArea::vertical()
             .id_salt("decisions")
             .max_height(220.0)
@@ -381,25 +528,24 @@ impl App {
                         for &i in today.iter().rev() {
                             let d = &agent.decisions[i];
                             let selected = shown == Some(i);
-                            if ui
-                                .selectable_label(selected, RichText::new(clock(d.at)).monospace())
-                                .clicked()
-                            {
+                            let block_text = d
+                                .block
+                                .map(|(k, h)| {
+                                    format!(
+                                        "{} · {}",
+                                        views::block_name(k),
+                                        views::hardness_name(h)
+                                    )
+                                })
+                                .unwrap_or_else(|| "kein Plan".into());
+                            let r1 = ui
+                                .selectable_label(selected, RichText::new(clock(d.at)).monospace());
+                            let r2 = ui.selectable_label(selected, views::trigger_name(d.trigger));
+                            let r3 = ui.selectable_label(selected, block_text);
+                            let r4 = ui.selectable_label(selected, views::outcome_text(d));
+                            if r1.clicked() || r2.clicked() || r3.clicked() || r4.clicked() {
                                 picked = Some(i);
                             }
-                            ui.label(views::trigger_name(d.trigger));
-                            ui.label(
-                                d.block
-                                    .map(|(k, h)| {
-                                        format!(
-                                            "{} · {}",
-                                            views::block_name(k),
-                                            views::hardness_name(h)
-                                        )
-                                    })
-                                    .unwrap_or_else(|| "kein Plan".into()),
-                            );
-                            ui.label(views::outcome_text(d));
                             ui.end_row();
                         }
                     });
@@ -412,10 +558,11 @@ impl App {
             section_label(
                 ui,
                 &format!(
-                    "Kandidaten um {} · {} bewertet · Zufallswurf {}",
+                    "Kandidaten um {} · {} bewertet · Zufallswurf {} · nächster Weckpunkt {}",
                     clock(d.at),
                     d.considered,
-                    d.roll.map_or("–".into(), |r| format!("{r:.3}"))
+                    d.roll.map_or("–".into(), |r| format!("{r:.3}")),
+                    clock(d.next_wake),
                 ),
             );
             let rows = views::candidate_rows(
@@ -423,7 +570,7 @@ impl App {
                 |o| views::object_name(&self.sim, o),
                 |p| views::place_name(&self.sim, p),
             );
-            draw_candidates(ui, &rows);
+            draw_candidates(ui, &rows, d.roll);
         } else {
             ui.label(
                 RichText::new("An diesem Tag noch keine Entscheidung.")
@@ -431,6 +578,120 @@ impl App {
             );
         }
     }
+}
+
+fn draw_profile(ui: &mut egui::Ui, detail: &AgentDetail, summary: &DaySummary) {
+    egui::Frame::new()
+        .fill(tokens::SURFACE_LOW)
+        .inner_margin(egui::Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("STATUS").size(10.0).color(tokens::ON_SURFACE_VARIANT));
+                ui.label(RichText::new(&detail.task_status).monospace().size(11.0));
+                if let Some(wake) = detail.next_wake {
+                    ui.label(
+                        RichText::new(format!("· WECK {}", clock(wake)))
+                            .monospace()
+                            .size(11.0)
+                            .color(tokens::ON_SURFACE_VARIANT),
+                    );
+                }
+                if let Some(home) = &detail.home {
+                    let hh = detail
+                        .household_unit
+                        .as_deref()
+                        .map(|u| format!(" ({u}, {} Pers.)", detail.household_size))
+                        .unwrap_or_default();
+                    ui.label(
+                        RichText::new(format!("· WOHNUNG {home}{hh}"))
+                            .size(11.0)
+                            .color(tokens::ON_SURFACE_VARIANT),
+                    );
+                }
+                if let Some(work) = &detail.workplace {
+                    ui.label(
+                        RichText::new(format!("· ARBEIT {work}"))
+                            .size(11.0)
+                            .color(tokens::ON_SURFACE_VARIANT),
+                    );
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "TAG: {} Entsch. · Weg {:.0} min · Schlaf {:.1} h",
+                        summary.decisions,
+                        summary.travel_minutes,
+                        summary.sleep_minutes / 60.0
+                    ))
+                    .monospace()
+                    .size(11.0)
+                    .color(tokens::ON_SURFACE_VARIANT),
+                );
+                if summary.aborts > 0 {
+                    ui.label(
+                        RichText::new(format!("· ⚠ {} ABBR.", summary.aborts))
+                            .monospace()
+                            .size(11.0)
+                            .color(tokens::ERROR),
+                    );
+                }
+                if !summary.critical_needs.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "· ⚠ KRITISCH: {}",
+                            summary.critical_needs.join(", ")
+                        ))
+                        .size(11.0)
+                        .color(tokens::ERROR),
+                    );
+                }
+            });
+            egui::CollapsingHeader::new(
+                RichText::new("Persönlichkeit & bekannte Orte")
+                    .size(11.0)
+                    .color(tokens::ON_SURFACE_VARIANT),
+            )
+            .id_salt("agent_profile_extra")
+            .default_open(false)
+            .show(ui, |ui| {
+                if let Some(p) = detail.personality {
+                    ui.label(
+                        RichText::new(format!(
+                            "Geselligkeit {:+.2} · Gewissenhaftigkeit {:+.2} · Aktivität {:+.2} · Sparsamkeit {:+.2} · Neugier {:+.2}",
+                            p.sociability,
+                            p.conscientiousness,
+                            p.activity,
+                            p.thrift,
+                            p.curiosity
+                        ))
+                        .monospace()
+                        .size(11.0),
+                    );
+                }
+                if !detail.known_permanent.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "Dauerhaft bekannt: {}",
+                            detail.known_permanent.join(", ")
+                        ))
+                        .size(11.0)
+                        .color(tokens::ON_SURFACE_VARIANT),
+                    );
+                }
+                if !detail.known_recent.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "Zuletzt besucht: {}",
+                            detail.known_recent.join(", ")
+                        ))
+                        .size(11.0)
+                        .color(tokens::ON_SURFACE_VARIANT),
+                    );
+                }
+            });
+        });
 }
 
 fn combo(
@@ -462,17 +723,28 @@ fn minute_x(rect: Rect, minute: f32) -> f32 {
     rect.left() + rect.width() * minute / 1440.0
 }
 
+fn x_to_minute(rect: Rect, x: f32) -> f32 {
+    if rect.width() <= 0.0 {
+        return 0.0;
+    }
+    ((x - rect.left()) / rect.width() * 1440.0).clamp(0.0, 1440.0)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_gantt(
     ui: &mut egui::Ui,
+    sim: &SimWorld,
     plan: &[GanttBar],
     tasks: &[GanttBar],
+    task_history: &[city_monitor::history::TaskBar],
     day: u64,
     now: SimTime,
     highlight: Option<SimTime>,
-) {
+    selected_task: Option<usize>,
+) -> Option<usize> {
     let width = ui.available_width();
     let (response, painter) =
-        ui.allocate_painter(vec2(width, ROW_HEIGHT * 2.0 + 22.0), Sense::hover());
+        ui.allocate_painter(vec2(width, ROW_HEIGHT * 2.0 + 22.0), Sense::click());
     let rect = response.rect;
     painter.rect_filled(rect, CornerRadius::ZERO, tokens::SURFACE_LOWEST);
     let plan_row = Rect::from_min_size(rect.min, vec2(width, ROW_HEIGHT));
@@ -488,10 +760,18 @@ fn draw_gantt(
         for bar in bars {
             let (fill, text, thin) = bar_style(bar.kind);
             let x0 = minute_x(row, bar.start_minute);
-            let x1 = minute_x(row, bar.end_minute).max(x0 + 1.0);
+            let x1 = minute_x(row, bar.end_minute).max(x0 + 1.5);
             let inset = if thin { ROW_HEIGHT * 0.35 } else { 1.0 };
             let r = Rect::from_min_max(pos2(x0, row.top() + inset), pos2(x1, row.bottom() - inset));
             painter.rect_filled(r, CornerRadius::same(1), fill);
+            if bar.task.is_some() && bar.task == selected_task {
+                painter.rect_stroke(
+                    r,
+                    CornerRadius::same(1),
+                    Stroke::new(1.5, tokens::PRIMARY),
+                    StrokeKind::Inside,
+                );
+            }
             if r.width() > 40.0 && !thin {
                 painter.with_clip_rect(r).text(
                     r.left_center() + vec2(4.0, 0.0),
@@ -530,16 +810,26 @@ fn draw_gantt(
     if let Some(at) = highlight {
         mark(at, tokens::PRIMARY);
     }
+    let clicked_task = if response.clicked() {
+        hovered.and_then(|bar| bar.task)
+    } else {
+        None
+    };
     if let Some(bar) = hovered {
-        response.on_hover_text(format!(
-            "{}  {:02}:{:02}–{:02}:{:02}",
-            bar.label,
-            bar.start_minute as u32 / 60,
-            bar.start_minute as u32 % 60,
-            bar.end_minute as u32 / 60,
-            bar.end_minute as u32 % 60
-        ));
+        let tip = match bar.task.and_then(|idx| task_history.get(idx)) {
+            Some(task) => views::task_tooltip(task, sim),
+            None => format!(
+                "{}  {:02}:{:02}–{:02}:{:02}",
+                bar.label,
+                bar.start_minute as u32 / 60,
+                bar.start_minute as u32 % 60,
+                bar.end_minute as u32 / 60,
+                bar.end_minute as u32 % 60
+            ),
+        };
+        response.on_hover_text(tip);
     }
+    clicked_task
 }
 
 /// Füllung, Textfarbe und „dünn“ je Balkenart. Akzente nur mit Bedeutung:
@@ -560,37 +850,95 @@ fn bar_style(kind: BarKind) -> (Color32, Color32, bool) {
     }
 }
 
-/// Bedürfnisse als schmale Linien auf derselben Zeitachse wie der Gantt.
-/// Abschnitte unter der kritischen Schwelle sind rot, ein kritischer
-/// aktueller Wert trägt zusätzlich ein Warnzeichen.
-fn draw_needs(ui: &mut egui::Ui, agent: &AgentHistory, day: u64) {
-    let series = views::need_series(&agent.needs, day);
+/// Bedürfnisse als schmale Linien auf derselben Zeitachse wie der Gantt:
+/// Hilfslinie bei der kritischen Schwelle, Zeitmarken für `now` und gewählte
+/// Entscheidung sowie Hover-Ablesung.
+fn draw_needs(
+    ui: &mut egui::Ui,
+    agent: &AgentHistory,
+    day: u64,
+    now: SimTime,
+    live: Option<&std::collections::BTreeMap<String, f32>>,
+    highlight: Option<SimTime>,
+) {
+    let series = views::need_series_with_live(&agent.needs, day, now, live);
     if series.is_empty() {
         ui.label(RichText::new("noch keine Werte").color(tokens::ON_SURFACE_VARIANT));
         return;
     }
     let width = ui.available_width();
     let font = FontId::monospace(10.0);
+    let threshold_band = Color32::from_rgba_unmultiplied(
+        tokens::ERROR.r(),
+        tokens::ERROR.g(),
+        tokens::ERROR.b(),
+        22,
+    );
+    let threshold_line = Color32::from_rgba_unmultiplied(
+        tokens::ERROR.r(),
+        tokens::ERROR.g(),
+        tokens::ERROR.b(),
+        120,
+    );
     for (need, points) in series {
         let last = points.last().map_or(0.0, |p| p.1);
         let min = points.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
-        let (response, painter) = ui.allocate_painter(vec2(width, 26.0), Sense::hover());
+        let (response, painter) = ui.allocate_painter(vec2(width, 28.0), Sense::hover());
         let rect = response.rect;
+        painter.rect_filled(rect, CornerRadius::ZERO, tokens::SURFACE_LOWEST);
         let y = |v: f32| rect.bottom() - rect.height() * v.clamp(0.0, 100.0) / 100.0;
-        for pair in points.windows(2) {
-            let [(m0, v0), (m1, v1)] = [pair[0], pair[1]];
-            let color = if v0.min(v1) < CRITICAL_NEED {
+
+        // Kritische Zone und Hilfslinie bei `CRITICAL_NEED` (Spec #16).
+        let y_crit = y(CRITICAL_NEED);
+        painter.rect_filled(
+            Rect::from_min_max(pos2(rect.left(), y_crit), rect.right_bottom()),
+            CornerRadius::ZERO,
+            threshold_band,
+        );
+        painter.line_segment(
+            [pos2(rect.left(), y_crit), pos2(rect.right(), y_crit)],
+            Stroke::new(1.0, threshold_line),
+        );
+
+        // Zeitmarken synchron zum Gantt.
+        let mark = |t: SimTime, color: Color32| {
+            if t.day() == day {
+                let x = minute_x(rect, (t.tick_of_day() / SimTime::TICKS_PER_MINUTE) as f32);
+                painter.line_segment(
+                    [pos2(x, rect.top()), pos2(x, rect.bottom())],
+                    Stroke::new(1.0, color),
+                );
+            }
+        };
+        mark(now, tokens::SECONDARY);
+        if let Some(at) = highlight {
+            mark(at, tokens::PRIMARY);
+        }
+
+        if points.len() == 1 {
+            let (m, v) = points[0];
+            let color = if v < CRITICAL_NEED {
                 tokens::ERROR
             } else {
                 tokens::SECONDARY
             };
-            painter.line_segment(
-                [
-                    pos2(minute_x(rect, m0), y(v0)),
-                    pos2(minute_x(rect, m1), y(v1)),
-                ],
-                Stroke::new(1.5, color),
-            );
+            painter.circle_filled(pos2(minute_x(rect, m), y(v)), 2.5, color);
+        } else {
+            for pair in points.windows(2) {
+                let [(m0, v0), (m1, v1)] = [pair[0], pair[1]];
+                let color = if v0.min(v1) < CRITICAL_NEED {
+                    tokens::ERROR
+                } else {
+                    tokens::SECONDARY
+                };
+                painter.line_segment(
+                    [
+                        pos2(minute_x(rect, m0), y(v0)),
+                        pos2(minute_x(rect, m1), y(v1)),
+                    ],
+                    Stroke::new(1.5, color),
+                );
+            }
         }
         // Beschriftung auf eigener Fläche, damit die Linie sie nicht kreuzt.
         let galley = painter.layout_no_wrap(
@@ -618,11 +966,42 @@ fn draw_needs(ui: &mut egui::Ui, agent: &AgentHistory, day: u64) {
             font.clone(),
             color,
         );
+        if let Some(pos) = response.hover_pos() {
+            let minute = x_to_minute(rect, pos.x);
+            if let Some((m, v)) = views::interpolate_need(&points, minute) {
+                let cx = minute_x(rect, m);
+                painter.line_segment(
+                    [pos2(cx, rect.top()), pos2(cx, rect.bottom())],
+                    Stroke::new(1.0, tokens::ON_SURFACE_VARIANT),
+                );
+                painter.circle_filled(pos2(cx, y(v)), 2.5, tokens::ON_SURFACE);
+                let total_min = m.round() as u32;
+                let warn = if v < CRITICAL_NEED {
+                    " · ⚠ KRITISCH"
+                } else {
+                    ""
+                };
+                response.on_hover_text(format!(
+                    "{} um {:02}:{:02}: {:.1}{warn}",
+                    need,
+                    total_min / 60,
+                    total_min % 60,
+                    v
+                ));
+            }
+        }
         ui.add_space(3.0);
     }
 }
 
-fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow]) {
+fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow], roll: Option<f64>) {
+    if rows.is_empty() {
+        ui.label(
+            RichText::new("Keine Kandidaten bewertet (Leerlauf).")
+                .color(tokens::ON_SURFACE_VARIANT),
+        );
+        return;
+    }
     let need_ids: Vec<String> = {
         let mut ids: Vec<String> = rows
             .iter()
@@ -650,7 +1029,9 @@ fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow]) {
                 for need in &need_ids {
                     head(ui, need);
                 }
-                for h in ["Pflicht", "Weg", "Plan −", "Plan +", "Vorliebe", "Summe", "Anteil"] {
+                for h in [
+                    "Pflicht", "Weg", "Plan −", "Plan +", "Vorliebe", "Summe", "Anteil",
+                ] {
                     head(ui, h);
                 }
                 ui.end_row();
@@ -661,9 +1042,14 @@ fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow]) {
                         tokens::ON_SURFACE
                     };
                     let mark = if row.chosen { "▶" } else { " " };
-                    ui.label(RichText::new(format!("{mark}{}", row.rank)).monospace().color(color));
+                    ui.label(
+                        RichText::new(format!("{mark}{}", row.rank))
+                            .monospace()
+                            .color(color),
+                    );
                     ui.label(RichText::new(&row.interaction).color(color));
-                    ui.label(RichText::new(&row.object).monospace());
+                    ui.label(RichText::new(&row.object).monospace())
+                        .on_hover_text(format!("{} · {}", row.object, row.object_id));
                     ui.label(format!("{} ({})", row.place, row.tier));
                     for need in &need_ids {
                         match row.needs.iter().find(|n| &n.need == need) {
@@ -681,8 +1067,11 @@ fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow]) {
                     }
                     num(ui, row.duty);
                     ui.label(
-                        RichText::new(format!("−{:.1} ({} min)", row.route_cost, row.route_minutes))
-                            .monospace(),
+                        RichText::new(format!(
+                            "−{:.1} ({} min)",
+                            row.route_cost, row.route_minutes
+                        ))
+                        .monospace(),
                     );
                     num(ui, -row.plan_penalty);
                     num(ui, row.plan_bonus);
@@ -693,7 +1082,35 @@ fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow]) {
                             .strong()
                             .color(color),
                     );
-                    ui.label(RichText::new(format!("{:5.1} %", row.share * 100.0)).monospace());
+                    if row.in_pool() {
+                        let share_text = format!("{:5.1} %", row.share * 100.0);
+                        let tip = match roll {
+                            Some(r) => {
+                                let hit = if row.contains_roll(r) {
+                                    " · Treffer ✓"
+                                } else {
+                                    ""
+                                };
+                                format!(
+                                    "Auswahlbereich [{:.3}, {:.3}) · Wurf {:.3}{hit}",
+                                    row.share_start, row.share_end, r
+                                )
+                            }
+                            None => format!(
+                                "Auswahlbereich [{:.3}, {:.3})",
+                                row.share_start, row.share_end
+                            ),
+                        };
+                        ui.label(RichText::new(share_text).monospace().color(color))
+                            .on_hover_text(tip);
+                    } else {
+                        ui.label(
+                            RichText::new("  ·")
+                                .monospace()
+                                .color(tokens::ON_SURFACE_VARIANT),
+                        )
+                        .on_hover_text("außerhalb des gewichteten Auswahlpools");
+                    }
                     ui.end_row();
                 }
             });
@@ -709,23 +1126,44 @@ fn num(ui: &mut egui::Ui, value: f32) {
     ui.label(RichText::new(text).monospace());
 }
 
+fn next_arg(args: &mut impl Iterator<Item = String>, flag: &str) -> String {
+    args.next().unwrap_or_else(|| {
+        eprintln!("{flag} erwartet einen Wert");
+        std::process::exit(2);
+    })
+}
+
 fn main() -> eframe::Result {
     let mut args = std::env::args().skip(1);
     let mut scenario_path = None;
     let mut start = Start::default();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--scenario" => scenario_path = args.next(),
+            "--scenario" => scenario_path = Some(next_arg(&mut args, "--scenario")),
+            "--day" => {
+                let text = next_arg(&mut args, "--day");
+                let day: u64 = text.parse().unwrap_or_else(|_| {
+                    eprintln!("--day erwartet eine positive Ganzzahl, nicht `{text}`");
+                    std::process::exit(2);
+                });
+                if day == 0 {
+                    eprintln!("--day ist 1-basiert (>= 1)");
+                    std::process::exit(2);
+                }
+                start.day = Some(day);
+            }
             "--at" => {
-                let text = args.next().unwrap_or_default();
+                let text = next_arg(&mut args, "--at");
                 start.at = Some(views::parse_clock(&text).unwrap_or_else(|| {
                     eprintln!("--at erwartet HH:MM, nicht `{text}`");
                     std::process::exit(2);
                 }));
             }
-            "--search" => start.search = args.next(),
+            "--search" => start.search = Some(next_arg(&mut args, "--search")),
             "-h" | "--help" => {
-                println!("city_monitor [--scenario DATEI] [--at HH:MM] [--search NAME]");
+                println!(
+                    "city_monitor [--scenario DATEI] [--day TAG] [--at HH:MM] [--search NAME]"
+                );
                 return Ok(());
             }
             other => {
