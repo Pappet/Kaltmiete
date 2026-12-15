@@ -6,6 +6,7 @@
 //! Phase 2a erweitert. Neue Varianten nur anhängen, nie umbenennen –
 //! Content-Dateien und Speicherstände referenzieren sie über ihren Namen.
 
+use crate::money::{FlowCategory, Money};
 use serde::{Deserialize, Serialize};
 
 /// Bedingung, die vor oder während einer Interaktion erfüllt sein muss.
@@ -20,6 +21,10 @@ pub enum Condition {
     MayModify,
     /// Zustandsflag des Objekts ist **nicht** gesetzt (z. B. `"broken"` für normale Nutzung).
     NotObjectFlag(String),
+    /// Die Haushaltskasse des Akteurs hält mindestens diesen Betrag
+    /// (Entscheidungsnotiz 0019). Ohne Haushaltskasse ist sie nie erfüllt,
+    /// außer der Betrag ist null oder kleiner.
+    MoneyAtLeast(Money),
 }
 
 /// Wirkung einer abgeschlossenen (oder anteilig abgebrochenen) Interaktion.
@@ -36,4 +41,24 @@ pub enum Effect {
     ChangeNeed(String, i32),
     /// Ändert ein Bedürfnis kontinuierlich während der Interaktion (Punkte pro Spielstunde).
     ChangeNeedOverTime(String, f32),
+    /// Überweist `amount` von `from` an `to`, sobald die Interaktion
+    /// abgeschlossen ist (Entscheidungsnotiz 0019). Reicht das Guthaben nicht,
+    /// wird die Buchung abgelehnt und nichts ändert sich.
+    TransferMoney {
+        from: MoneyParty,
+        to: MoneyParty,
+        amount: Money,
+    },
+}
+
+/// Partei eines Geldtransfers im Interaktionsvertrag, relativ zu Akteur und
+/// Objekt. Varianten nur anhängen, nie umbenennen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MoneyParty {
+    /// Haushaltskasse des Akteurs.
+    ActorHousehold,
+    /// Konto des Betriebs, in dessen Ladeneinheit das Objekt steht.
+    ObjectBusiness,
+    /// Protokollierter Strom von oder zur Außenwelt.
+    OutsideWorld(FlowCategory),
 }

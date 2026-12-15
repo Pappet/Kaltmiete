@@ -39,7 +39,12 @@ fn rules(report: &Report) -> BTreeSet<&str> {
 #[test]
 fn mini_district_meets_all_expectations() {
     let (config, registry) = scenario("mini_7_tage.ron");
-    assert_eq!(config.expectations.len(), 4);
+    assert_eq!(config.expectations.len(), 5);
+    assert!(
+        config
+            .expectations
+            .contains(&Expectation::MoneyConservation)
+    );
     let report = run(&config, &registry).unwrap();
     assert_eq!(report.violations, Vec::new());
     assert_eq!(report.days.len(), 7);
@@ -57,6 +62,61 @@ fn mini_district_meets_all_expectations() {
     let csv = report.to_csv();
     assert!(csv.starts_with("tag,kennzahl,schluessel,wert\n"));
     assert!(csv.contains("\n1,arbeitsstunden,baker,"));
+    // Geld-Kennzahlen: vor dem ersten Zahltag (Tag 7 08:00) bleibt das
+    // Startguthaben stehen.
+    let start = &registry.balance.money.start_balance;
+    for d in &report.days {
+        assert!(d.money.total.is_positive());
+        assert_eq!(d.money.household_min, start.household, "Tag {}", d.day);
+        assert_eq!(d.money.businesses["mini/bakery"], start.business);
+    }
+    assert!(csv.contains("\n1,geldmenge_cent,,"));
+    assert!(csv.contains("\n1,betrieb_cent,mini/bakery,500000\n"));
+}
+
+/// Abnahme #50: Über den ersten Zahltag (Tag 8, Montag 08:00) bleibt die
+/// Geld-Erhaltung grün, und die Ströme stehen im Report. Eine absichtliche
+/// Buchung ohne Gegenbuchung an Tag 3 wird mit Tag und Betrag gemeldet –
+/// genau einmal, am Tag, an dem sie geschah.
+#[test]
+fn money_conservation_reports_day_and_amount() {
+    let registry = registry();
+    let config = config(8, vec![Expectation::MoneyConservation]);
+    let account = AccountId::business("mini", "kiosk");
+    let injected_at = SimTime::at(2, 12, 0);
+    let mut injected = 0;
+    let report = run_with_hook(&config, &registry, |sim| {
+        if sim.now() == injected_at {
+            sim.inject_unbalanced_booking(&account, Money(1_234))
+                .unwrap();
+            injected += 1;
+        }
+    })
+    .unwrap();
+    assert_eq!(injected, 1);
+    assert_eq!(report.violations.len(), 1, "{:?}", report.violations);
+    let v = &report.violations[0];
+    assert_eq!(
+        v.to_string(),
+        "Tag 3, Regel „Geld-Erhaltung“: Geldmenge änderte sich um 12,34 €, protokollierte \
+         Außenwelt-Ströme um 0,00 €: 12,34 € ohne Gegenbuchung"
+    );
+
+    // Tag 8 ist der erste Zahltag: Löhne, Renten, Sozialleistung fließen.
+    let payday = &report.days[7].money;
+    for cat in ["lohn_pendeljob", "rente", "sozialleistung"] {
+        assert!(payday.inflows[cat].is_positive(), "{cat}: {payday:?}");
+    }
+    assert!(payday.outflows.is_empty());
+    let before = &report.days[6].money;
+    let net_in: Money = payday.inflows.values().sum();
+    assert_eq!(payday.total - before.total, net_in);
+    let baker_wage = registry.roles["baker"].weekly_income();
+    assert_eq!(
+        before.businesses["mini/bakery"] - payday.businesses["mini/bakery"],
+        Money(baker_wage.cents() * 2)
+    );
+    assert!(payday.household_median > before.household_median);
 }
 
 /// Abnahme #14: Bäckerei ohne Personal schlägt mit lesbarer Meldung fehl.

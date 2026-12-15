@@ -1,0 +1,36 @@
+// Balancing-Profil (Projektplan, „Balancing-Ziele (Startwerte)“;
+// Entscheidungsnotiz 0019). Gelesen über `city_content` (`BalanceDef`).
+//
+// Jedes Issue ergänzt hier einen eigenen Abschnitt (z. B. Außentemperatur in
+// 2.7, Verschleiß und Handwerker in 2.8, Miete in 2.9); bestehende Abschnitte
+// bleiben unverändert. Fehlende Abschnitte und Felder bekommen Standardwerte.
+//
+// Geld: Beträge in ganzen Cent (z. B. 50_000 = 500,00 €). Prozentbeträge
+// (Säumnisgebühr, Mietminderung) werden kaufmännisch auf den Cent gerundet
+// (ab einem halben Cent vom Nullpunkt weg; `Money::percent`).
+Balance(
+    // Abschnitt Geld (2.4): Konten, Sozialleistung, Lohntakt.
+    money: (
+        // Startguthaben je Kontoart. Das Haushaltsguthaben deckt die erste
+        // Woche bis zum ersten Zahltag (Grundbedarf eines Mitglieds plus
+        // Reserve); Betriebe zahlen davon die Löhne, bis sie Einnahmen haben
+        // (Einkäufe ab 2.3, Laufkundschaft ab 2.5).
+        start_balance: (
+            household: 50_000,  // 500,00 €
+            business: 500_000,  // 5.000,00 €
+            owner: 1_000_000,   // 10.000,00 €
+        ),
+        // Sozialleistung, Teil Grundbedarf: Liegt das Wocheneinkommen eines
+        // Haushalts unter Schwelle × Mitglieder, stockt die Stadt bis
+        // Grundbedarf × Mitglieder auf. Den Wohnkostenanteil ergänzt 2.9.
+        social_benefit: (
+            basic_need_per_member: 15_000,       // 150,00 € pro Woche
+            income_threshold_per_member: 15_000, // 150,00 € pro Woche
+        ),
+        // Lohntakt: Zahltag ist Montag 08:00. Woche 1 heißt erster Zahltag an
+        // Tag 7; Tag 0 (auch ein Montag) deckt das Startguthaben.
+        wages: (
+            first_payment_week: 1,
+        ),
+    ),
+)

@@ -3,6 +3,7 @@
 //! **Einzige Stelle im Projekt, die RON-Dateien liest.** Andere Crates
 //! erhalten Inhalte ausschließlich über die [`Registry`].
 
+mod balance;
 mod defs;
 mod district;
 mod names;
@@ -11,6 +12,7 @@ mod registry;
 mod roles;
 mod scenario;
 
+pub use balance::{BalanceDef, MoneyBalance, SocialBenefitDef, StartBalances, WagesDef};
 pub use defs::{NeedDef, NeedsFile};
 pub use district::{
     AbstractPlaceDef, AccessContext, AccessRule, BuildingDef, DistrictDef, DistrictLayout,
@@ -26,7 +28,7 @@ pub use objects::{
 };
 pub use registry::{ContentError, Registry};
 pub use roles::{
-    MAX_AGE, MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_AGE,
+    IncomeKind, MAX_AGE, MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_AGE,
     MIN_EFFECTIVE_SHIFT_START_MINUTE, MIN_SHIFT_DURATION_MINUTES, RoleDef, RolesFile, ShiftDef,
 };
 pub use scenario::{Expectation, ScenarioDef};

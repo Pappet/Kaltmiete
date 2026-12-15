@@ -14,5 +14,9 @@ city_sim.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+# Testhilfe: absichtlich unausgeglichene Buchung für die Geld-Erhaltung.
+city_sim = { workspace = true, features = ["test-hooks"] }
+
 [lints]
 workspace = true

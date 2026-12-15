@@ -1,0 +1,787 @@
+//! Konten, Buchungen und Wochentakt (Umsetzungsplan M2, Aufgabe 2.4;
+//! Projektplan „Wirtschaft, Mieten und Immobilien“; Entscheidungsnotiz 0019).
+//!
+//! Geld fließt nur zwischen Konten im Viertel ([`Ledger`]) oder über
+//! protokollierte Ströme zur Außenwelt ([`FlowCategory`]). Die Außenwelt hat
+//! kein Konto; ihre Zu- und Abflüsse werden je Kategorie summiert. Damit gilt
+//! jederzeit, auf den Cent genau:
+//!
+//! ```text
+//! Σ Konten − Σ Startguthaben = Σ Zuflüsse − Σ Abflüsse
+//! ```
+//!
+//! Kontostände und Außenwelt-Summen gehören zum Zustand (Hash). Der
+//! Ringpuffer der Buchungen ([`Bookings`]) ist Debug-Datum für Monitor und
+//! Report und geht weder in den Hash noch in den Speicherstand.
+//!
+//! **Wochentakt** Montag 08:00 ([`weekly_payments`]): erst alle Zuflüsse
+//! (Löhne, Renten, Sozialleistung) nach Haushalt und Mitglied sortiert, dann
+//! alle Abbuchungen ([`StandingOrders`]) nach ID. Der erste Zahltag ist
+//! `balance.ron` → `money.wages.first_payment_week` (Standard: Tag 7).
+//!
+//! Kein Teil dieses Moduls zieht Zufall.
+
+use crate::day_plan::{Role, RoleCatalog};
+use crate::determinism::StateHasher;
+use crate::objects::SmartObject;
+use crate::population::{HouseholdMember, Households};
+use crate::scheduler::AgentIndex;
+use crate::world::Clock;
+use bevy_ecs::prelude::*;
+use city_content::{IncomeKind, MoneyBalance, Registry, UnitKind};
+use city_core::rules::{Condition, Effect, MoneyParty};
+use city_core::{AgentId, FlowCategory, HouseholdId, Money, PlaceId, SimTime};
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
+use thiserror::Error;
+
+/// Einträge im Ringpuffer [`Bookings`].
+pub const BOOKING_LOG_CAPACITY: usize = 4096;
+
+/// Geldkosten-Term der Aktionswahl bei voller Ausprägung: So viele Punkte
+/// kostet ein Kandidat, dessen Preis die ganze Haushaltskasse verbraucht.
+pub const MONEY_COST_POINTS: f32 = 40.0;
+
+/// Versatz des Wochentakts: Montag 08:00 (Tag 0 ist ein Montag), wie in
+/// [`crate::scheduler::PERIODIC_TICKS`].
+pub const PAYDAY_OFFSET_TICKS: u64 = 8 * SimTime::TICKS_PER_HOUR;
+
+// ---------------------------------------------------------------------------
+// Konten
+// ---------------------------------------------------------------------------
+
+/// Stabiler Schlüssel eines Kontos im Viertel. Die Reihenfolge der Varianten
+/// bestimmt die Sortierung im Kontenbuch; nur anhängen.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AccountId {
+    /// Haushaltskasse. Löhne, Renten und Sozialleistung gehen hierher.
+    Household(HouseholdId),
+    /// Betrieb: `<viertel>/<einheit>` der Ladeneinheit (z. B. `mini/bakery`).
+    Business(String),
+    /// NPC-Eigentümer: `<viertel>/<owner>` aus `BuildingDef::owner`.
+    Owner(String),
+    /// Personenkonto. Angelegt wird es in M2 nicht (Geld liegt in der
+    /// Haushaltskasse); der Spieler bekommt es in M4.
+    Person(AgentId),
+}
+
+impl AccountId {
+    /// Betriebskonto der Ladeneinheit `unit` im Viertel `district`.
+    pub fn business(district: &str, unit: &str) -> Self {
+        Self::Business(format!("{district}/{unit}"))
+    }
+
+    /// Konto des Eigentümers `owner` im Viertel `district`. Kopien eines
+    /// Viertels haben eigene, unabhängige Eigentümer.
+    pub fn owner(district: &str, owner: &str) -> Self {
+        Self::Owner(format!("{district}/{owner}"))
+    }
+
+    fn hash_into(&self, h: &mut StateHasher) {
+        match self {
+            AccountId::Household(id) => {
+                h.write_u64(0);
+                h.write_u64(u64::from(id.raw()));
+            }
+            AccountId::Business(key) => {
+                h.write_u64(1);
+                h.write_str(key);
+            }
+            AccountId::Owner(key) => {
+                h.write_u64(2);
+                h.write_str(key);
+            }
+            AccountId::Person(id) => {
+                h.write_u64(3);
+                h.write_u64(u64::from(id.raw()));
+            }
+        }
+    }
+}
+
+impl fmt::Display for AccountId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AccountId::Household(id) => write!(f, "Haushalt {id}"),
+            AccountId::Business(key) => write!(f, "Betrieb {key}"),
+            AccountId::Owner(key) => write!(f, "Eigentümer {key}"),
+            AccountId::Person(id) => write!(f, "Person {id}"),
+        }
+    }
+}
+
+/// Ein Konto: Stand, Startguthaben und ob es ins Minus darf.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Account {
+    pub balance: Money,
+    /// Startguthaben beim Anlegen; Basis der Erhaltungsprüfung.
+    pub opening: Money,
+    /// Darf der Stand negativ werden? Nur für ausdrücklich erlaubte Fälle
+    /// (Betriebe, Entscheidungsnotiz 0019).
+    pub overdraft: bool,
+}
+
+/// Seite einer Buchung: ein Konto im Viertel oder die Außenwelt mit
+/// Kategorie des Stroms.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Party {
+    Account(AccountId),
+    OutsideWorld(FlowCategory),
+}
+
+impl fmt::Display for Party {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Party::Account(id) => id.fmt(f),
+            Party::OutsideWorld(cat) => write!(f, "Außenwelt ({})", cat.as_str()),
+        }
+    }
+}
+
+/// Warum eine Buchung abgelehnt wurde. Eine abgelehnte Buchung ändert nichts.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum BookingError {
+    #[error("Betrag {0} ist nicht positiv")]
+    NonPositiveAmount(Money),
+    #[error("unbekanntes Konto {0}")]
+    UnknownAccount(AccountId),
+    #[error("Konto {0} existiert bereits")]
+    DuplicateAccount(AccountId),
+    #[error("Buchung von {0} an sich selbst")]
+    SameParty(Party),
+    #[error("Buchung zwischen zwei Außenwelt-Strömen")]
+    OutsideToOutside,
+    #[error("{account}: Stand {balance} reicht nicht für {amount}")]
+    InsufficientFunds {
+        account: AccountId,
+        balance: Money,
+        amount: Money,
+    },
+    #[error("Überlauf bei der Buchung von {0}")]
+    Overflow(Money),
+}
+
+/// Das Kontenbuch: alle Konten nach stabiler ID sortiert plus die
+/// Außenwelt-Summen. Gehört zum Zustand.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ledger {
+    accounts: BTreeMap<AccountId, Account>,
+    /// Zuflüsse aus der Außenwelt ins Viertel, je Kategorie.
+    inflows: BTreeMap<FlowCategory, Money>,
+    /// Abflüsse aus dem Viertel in die Außenwelt, je Kategorie.
+    outflows: BTreeMap<FlowCategory, Money>,
+}
+
+impl Ledger {
+    /// Legt ein Konto mit Startguthaben an.
+    pub fn open_account(
+        &mut self,
+        id: AccountId,
+        opening: Money,
+        overdraft: bool,
+    ) -> Result<(), BookingError> {
+        if self.accounts.contains_key(&id) {
+            return Err(BookingError::DuplicateAccount(id));
+        }
+        self.accounts.insert(
+            id,
+            Account {
+                balance: opening,
+                opening,
+                overdraft,
+            },
+        );
+        Ok(())
+    }
+
+    /// **Die einzige Buchungsfunktion**: überweist `amount` von `from` an
+    /// `to`. Konto → Konto, Außenwelt → Konto (Zufluss) oder Konto →
+    /// Außenwelt (Abfluss). Bei einem Fehler ändert sich nichts; ein Konto
+    /// ohne Überziehungsrecht wird nie negativ.
+    pub fn transfer(
+        &mut self,
+        from: &Party,
+        to: &Party,
+        amount: Money,
+    ) -> Result<(), BookingError> {
+        if !amount.is_positive() {
+            return Err(BookingError::NonPositiveAmount(amount));
+        }
+        if from == to {
+            return Err(BookingError::SameParty(from.clone()));
+        }
+        let overflow = || BookingError::Overflow(amount);
+        // Erst alles prüfen und neu berechnen, dann übernehmen.
+        let debit = match from {
+            Party::Account(id) => {
+                let account = self.account(id)?;
+                let balance = account.balance.checked_sub(amount).ok_or_else(overflow)?;
+                if balance.is_negative() && !account.overdraft {
+                    return Err(BookingError::InsufficientFunds {
+                        account: id.clone(),
+                        balance: account.balance,
+                        amount,
+                    });
+                }
+                Some((id, balance))
+            }
+            Party::OutsideWorld(_) => None,
+        };
+        let credit = match to {
+            Party::Account(id) => {
+                let account = self.account(id)?;
+                Some((
+                    id,
+                    account.balance.checked_add(amount).ok_or_else(overflow)?,
+                ))
+            }
+            Party::OutsideWorld(_) => None,
+        };
+        let inflow = match from {
+            Party::OutsideWorld(cat) => Some((
+                *cat,
+                self.inflow(*cat).checked_add(amount).ok_or_else(overflow)?,
+            )),
+            Party::Account(_) => None,
+        };
+        let outflow = match to {
+            Party::OutsideWorld(cat) => Some((
+                *cat,
+                self.outflow(*cat)
+                    .checked_add(amount)
+                    .ok_or_else(overflow)?,
+            )),
+            Party::Account(_) => None,
+        };
+        if inflow.is_some() && outflow.is_some() {
+            return Err(BookingError::OutsideToOutside);
+        }
+        if let Some((id, balance)) = debit {
+            self.accounts.get_mut(id).expect("geprüft").balance = balance;
+        }
+        if let Some((id, balance)) = credit {
+            self.accounts.get_mut(id).expect("geprüft").balance = balance;
+        }
+        if let Some((cat, sum)) = inflow {
+            self.inflows.insert(cat, sum);
+        }
+        if let Some((cat, sum)) = outflow {
+            self.outflows.insert(cat, sum);
+        }
+        Ok(())
+    }
+
+    fn account(&self, id: &AccountId) -> Result<&Account, BookingError> {
+        self.accounts
+            .get(id)
+            .ok_or_else(|| BookingError::UnknownAccount(id.clone()))
+    }
+
+    pub fn get(&self, id: &AccountId) -> Option<&Account> {
+        self.accounts.get(id)
+    }
+
+    pub fn balance(&self, id: &AccountId) -> Option<Money> {
+        self.accounts.get(id).map(|a| a.balance)
+    }
+
+    /// Alle Konten, nach ID sortiert.
+    pub fn accounts(&self) -> impl Iterator<Item = (&AccountId, &Account)> {
+        self.accounts.iter()
+    }
+
+    pub fn inflow(&self, category: FlowCategory) -> Money {
+        self.inflows.get(&category).copied().unwrap_or_default()
+    }
+
+    pub fn outflow(&self, category: FlowCategory) -> Money {
+        self.outflows.get(&category).copied().unwrap_or_default()
+    }
+
+    /// Zuflüsse je Kategorie (nur Kategorien mit Buchungen).
+    pub fn inflows(&self) -> &BTreeMap<FlowCategory, Money> {
+        &self.inflows
+    }
+
+    /// Abflüsse je Kategorie (nur Kategorien mit Buchungen).
+    pub fn outflows(&self) -> &BTreeMap<FlowCategory, Money> {
+        &self.outflows
+    }
+
+    /// Geldmenge im Viertel: Summe aller Kontostände.
+    pub fn total_balance(&self) -> Money {
+        self.accounts.values().map(|a| a.balance).sum()
+    }
+
+    pub fn total_opening(&self) -> Money {
+        self.accounts.values().map(|a| a.opening).sum()
+    }
+
+    pub fn total_inflow(&self) -> Money {
+        self.inflows.values().sum()
+    }
+
+    pub fn total_outflow(&self) -> Money {
+        self.outflows.values().sum()
+    }
+
+    /// `(Σ Konten − Σ Startguthaben) − (Σ Zuflüsse − Σ Abflüsse)`. Null,
+    /// solange das Geld erhalten bleibt.
+    pub fn conservation_gap(&self) -> Money {
+        (self.total_balance() - self.total_opening()) - (self.total_inflow() - self.total_outflow())
+    }
+
+    /// Bucht `amount` auf `account`, **ohne** Gegenbuchung. Bricht absichtlich
+    /// die Geld-Erhaltung, nur für Tests der Erhaltungsprüfung.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn credit_without_counter_booking(
+        &mut self,
+        account: &AccountId,
+        amount: Money,
+    ) -> Result<(), BookingError> {
+        let entry = self
+            .accounts
+            .get_mut(account)
+            .ok_or_else(|| BookingError::UnknownAccount(account.clone()))?;
+        entry.balance += amount;
+        Ok(())
+    }
+
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.accounts.len() as u64);
+        for (id, account) in &self.accounts {
+            id.hash_into(h);
+            h.write_u64(account.balance.cents() as u64);
+            h.write_u64(account.opening.cents() as u64);
+            h.write_u64(u64::from(account.overdraft));
+        }
+        for flows in [&self.inflows, &self.outflows] {
+            h.write_u64(flows.len() as u64);
+            for (cat, sum) in flows {
+                h.write_u64(*cat as u64);
+                h.write_u64(sum.cents() as u64);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Buchungsprotokoll (Debug-Daten, nicht im Hash)
+// ---------------------------------------------------------------------------
+
+/// Anlass einer Buchung.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BookingPurpose {
+    /// Wochenlohn eines Haushaltsmitglieds.
+    Wage(AgentId),
+    /// Rente eines Haushaltsmitglieds.
+    Pension(AgentId),
+    /// Sozialleistung (Grundbedarf) eines Haushalts.
+    SocialBenefit,
+    /// Wöchentliche Abbuchung aus [`StandingOrders`].
+    StandingOrder(String),
+    /// Effekt `TransferMoney` einer Interaktion.
+    Interaction(String),
+    /// Restguthaben eines Haushalts, der das Viertel verlässt.
+    MovingAway,
+}
+
+/// Eine Buchung im Protokoll, auch abgelehnte.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Booking {
+    pub at: SimTime,
+    pub from: Party,
+    pub to: Party,
+    pub amount: Money,
+    pub purpose: BookingPurpose,
+    pub result: Result<(), BookingError>,
+}
+
+/// Ringpuffer der letzten Buchungen für Monitor und Report. Wie
+/// `TaskEvents` außerhalb von Hash und Speicherstand; Kennzahlen und die
+/// Erhaltungsprüfung lesen die Summen im [`Ledger`], nicht diesen Puffer.
+#[derive(Resource, Debug, Default)]
+pub struct Bookings {
+    entries: VecDeque<Booking>,
+    /// Verdrängte Einträge seit dem Start (Statistik).
+    pub dropped: u64,
+}
+
+impl Bookings {
+    pub fn push(&mut self, booking: Booking) {
+        if self.entries.len() == BOOKING_LOG_CAPACITY {
+            self.entries.pop_front();
+            self.dropped += 1;
+        }
+        self.entries.push_back(booking);
+    }
+
+    /// Gepufferte Buchungen, älteste zuerst.
+    pub fn iter(&self) -> impl Iterator<Item = &Booking> {
+        self.entries.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn drain(&mut self) -> Vec<Booking> {
+        self.entries.drain(..).collect()
+    }
+}
+
+/// Bucht über [`Ledger::transfer`] und protokolliert das Ergebnis.
+pub fn post(
+    ledger: &mut Ledger,
+    log: &mut Bookings,
+    at: SimTime,
+    from: Party,
+    to: Party,
+    amount: Money,
+    purpose: BookingPurpose,
+) -> Result<(), BookingError> {
+    let result = ledger.transfer(&from, &to, amount);
+    log.push(Booking {
+        at,
+        from,
+        to,
+        amount,
+        purpose,
+        result: result.clone(),
+    });
+    result
+}
+
+// ---------------------------------------------------------------------------
+// Verzeichnis, Daueraufträge, Regeln
+// ---------------------------------------------------------------------------
+
+/// Welche Orte zu welchem Betriebskonto gehören (alle Räume einer
+/// Ladeneinheit). Aus dem Content abgeleitet, daher nicht im Hash.
+#[derive(Resource, Debug, Default)]
+pub struct AccountDirectory {
+    pub business_by_place: BTreeMap<PlaceId, AccountId>,
+}
+
+/// Wöchentliche Abbuchung (Dauerauftrag), gebucht im Wochentakt nach allen
+/// Zuflüssen. Miete (2.9) und Nebenkosten bauen darauf auf.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StandingOrder {
+    pub from: AccountId,
+    pub to: Party,
+    pub amount: Money,
+}
+
+/// Alle Daueraufträge nach stabiler String-ID. Gehört zum Zustand.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct StandingOrders(pub BTreeMap<String, StandingOrder>);
+
+impl StandingOrders {
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.0.len() as u64);
+        for (id, order) in &self.0 {
+            h.write_str(id);
+            order.from.hash_into(h);
+            match &order.to {
+                Party::Account(to) => {
+                    h.write_u64(0);
+                    to.hash_into(h);
+                }
+                Party::OutsideWorld(cat) => {
+                    h.write_u64(1);
+                    h.write_u64(*cat as u64);
+                }
+            }
+            h.write_u64(order.amount.cents() as u64);
+        }
+    }
+}
+
+/// Geldregeln aus `balance.ron` (Abschnitt `money`).
+#[derive(Resource, Clone, Debug, Default)]
+pub struct MoneyRules(pub MoneyBalance);
+
+impl MoneyRules {
+    pub fn from_registry(registry: &Registry) -> Self {
+        Self(registry.balance.money.clone())
+    }
+}
+
+/// Eigentümer-Kennung der Stadt: Ihre Gebäude gehören zur Außenwelt und
+/// bekommen kein Konto.
+pub const CITY_OWNER: &str = "city";
+
+/// Ein Konto, das `populate_district` anlegt.
+pub(crate) struct AccountPlan {
+    pub id: AccountId,
+    pub opening: Money,
+    pub overdraft: bool,
+    /// Orte, die zu diesem Betriebskonto gehören (leer für andere Konten).
+    pub places: Vec<PlaceId>,
+}
+
+/// Konten eines Viertels: je Haushalt eine Kasse, je Ladeneinheit ein
+/// Betrieb (darf ins Minus), je Eigentümer außer der Stadt ein Konto.
+/// Startguthaben aus `balance.ron`. Nach `AccountId` sortiert.
+pub(crate) fn plan_accounts(
+    registry: &Registry,
+    district_id: &str,
+    households: impl IntoIterator<Item = HouseholdId>,
+) -> Vec<AccountPlan> {
+    let start = registry.balance.money.start_balance;
+    let mut plans: BTreeMap<AccountId, AccountPlan> = BTreeMap::new();
+    let mut add = |id: AccountId, opening, overdraft, places| {
+        plans.entry(id.clone()).or_insert(AccountPlan {
+            id,
+            opening,
+            overdraft,
+            places,
+        });
+    };
+    for hh in households {
+        add(AccountId::Household(hh), start.household, false, Vec::new());
+    }
+    let (Some(def), Some(layout)) = (
+        registry.district(district_id),
+        registry.district_layout(district_id),
+    ) else {
+        return plans.into_values().collect();
+    };
+    for building in &def.buildings {
+        if building.owner != CITY_OWNER {
+            add(
+                AccountId::owner(district_id, &building.owner),
+                start.owner,
+                false,
+                Vec::new(),
+            );
+        }
+        for unit in building.units.iter().filter(|u| u.kind == UnitKind::Shop) {
+            let places = unit
+                .rooms
+                .iter()
+                .filter_map(|r| layout.place_id(&r.id))
+                .collect();
+            add(
+                AccountId::business(district_id, &unit.id),
+                start.business,
+                true,
+                places,
+            );
+        }
+    }
+    plans.into_values().collect()
+}
+
+/// Spielwoche, wenn `now` ein Zahltag (Montag 08:00) ist, sonst `None`. Der
+/// Zahltag liegt auf einem absoluten Takt (`SimTime::is_aligned`).
+pub fn payday_week(now: SimTime) -> Option<u64> {
+    let since = now.ticks().checked_sub(PAYDAY_OFFSET_TICKS)?;
+    SimTime(since)
+        .is_aligned(SimTime::TICKS_PER_WEEK)
+        .then_some(since / SimTime::TICKS_PER_WEEK)
+}
+
+/// Geldkosten-Term der Aktionswahl: Anteil des Preises an der Haushaltskasse
+/// (höchstens 1), gewichtet mit Sparsamkeit (−1 → halb, +1 → anderthalbfach).
+/// Ohne Preis immer 0; ohne Kasse oder bei leerer Kasse zählt der volle Term.
+pub fn money_cost(price: Money, balance: Option<Money>, thrift: f32) -> f32 {
+    if !price.is_positive() {
+        return 0.0;
+    }
+    let share = match balance {
+        Some(b) if b.is_positive() => (price.cents() as f64 / b.cents() as f64).min(1.0) as f32,
+        _ => 1.0,
+    };
+    MONEY_COST_POINTS * (1.0 + 0.5 * thrift).max(0.0) * share
+}
+
+/// Was die Haushaltskasse des Akteurs für eine Interaktion zahlt
+/// (`TransferMoney` mit `from: ActorHousehold`).
+pub fn interaction_price(effects: &[Effect]) -> Money {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::TransferMoney {
+                from: MoneyParty::ActorHousehold,
+                amount,
+                ..
+            } => Some(*amount),
+            _ => None,
+        })
+        .sum()
+}
+
+/// Erste nicht erfüllte Geldbedingung (`MoneyAtLeast`) bei Kassenstand
+/// `balance` (`None`: der Akteur hat keine Haushaltskasse).
+pub fn failed_money_condition(
+    conditions: &[Condition],
+    balance: Option<Money>,
+) -> Option<&Condition> {
+    conditions.iter().find(|c| match c {
+        Condition::MoneyAtLeast(min) => balance.unwrap_or_default() < *min,
+        _ => false,
+    })
+}
+
+/// Haushaltskasse eines Agenten, falls er zu einem Haushalt gehört.
+pub fn household_account(world: &World, agent: Entity) -> Option<AccountId> {
+    world
+        .get::<HouseholdMember>(agent)
+        .map(|m| AccountId::Household(m.0))
+}
+
+/// Kassenstand der Haushaltskasse eines Agenten.
+pub fn household_balance(world: &World, agent: Entity) -> Option<Money> {
+    household_account(world, agent).and_then(|id| world.resource::<Ledger>().balance(&id))
+}
+
+/// Bucht die `TransferMoney`-Effekte einer abgeschlossenen Interaktion.
+/// Parteien, die sich nicht auflösen lassen (kein Haushalt, Objekt nicht in
+/// einem Betrieb), werden übersprungen.
+pub(crate) fn apply_money_effects(
+    world: &mut World,
+    agent: Entity,
+    object: Entity,
+    interaction: &city_content::Interaction,
+    now: SimTime,
+) {
+    let place = world.get::<SmartObject>(object).map(|o| o.place);
+    let resolve = |world: &World, party: MoneyParty| -> Option<Party> {
+        match party {
+            MoneyParty::ActorHousehold => household_account(world, agent).map(Party::Account),
+            MoneyParty::ObjectBusiness => place
+                .and_then(|p| {
+                    world
+                        .resource::<AccountDirectory>()
+                        .business_by_place
+                        .get(&p)
+                        .cloned()
+                })
+                .map(Party::Account),
+            MoneyParty::OutsideWorld(cat) => Some(Party::OutsideWorld(cat)),
+        }
+    };
+    for effect in &interaction.effects {
+        let Effect::TransferMoney { from, to, amount } = effect else {
+            continue;
+        };
+        let (Some(from), Some(to)) = (resolve(world, *from), resolve(world, *to)) else {
+            continue;
+        };
+        world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+            let mut log = world.resource_mut::<Bookings>();
+            let _ = post(
+                &mut ledger,
+                &mut log,
+                now,
+                from,
+                to,
+                *amount,
+                BookingPurpose::Interaction(interaction.id.clone()),
+            );
+        });
+    }
+}
+
+/// Wochentakt (Montag 08:00, `SimSet::Periodic`): Zuflüsse vor Abbuchungen.
+///
+/// 1. Für jeden Haushalt nach `HouseholdId`, darin je Mitglied nach
+///    `AgentId`: Lohn vom Betrieb des Arbeitsorts oder aus der Außenwelt
+///    (Pendler), Rente aus der Außenwelt. Danach die Sozialleistung des
+///    Haushalts, falls sein Einkommen unter der Schwelle liegt.
+/// 2. Alle Daueraufträge nach ID.
+///
+/// Abgelehnte Buchungen (z. B. Dauerauftrag ohne Deckung) ändern nichts und
+/// stehen im Protokoll.
+pub fn weekly_payments(world: &mut World) {
+    let now = world.resource::<Clock>().now;
+    let Some(week) = payday_week(now) else {
+        return;
+    };
+    let rules = world.resource::<MoneyRules>().0.clone();
+    if week < rules.wages.first_payment_week {
+        return;
+    }
+    let mut inflows: Vec<(Party, Party, Money, BookingPurpose)> = Vec::new();
+    {
+        let households = world.resource::<Households>();
+        let index = world.resource::<AgentIndex>();
+        let catalog = world.resource::<RoleCatalog>();
+        let directory = world.resource::<AccountDirectory>();
+        for (&hh_id, household) in &households.0 {
+            let account = Party::Account(AccountId::Household(hh_id));
+            let mut members = household.members.clone();
+            members.sort_unstable();
+            let mut income = Money::ZERO;
+            for member in &members {
+                let Some(role) = index.0.get(member).and_then(|&e| world.get::<Role>(e)) else {
+                    continue;
+                };
+                let Some(def) = catalog.roles.get(&role.role_id) else {
+                    continue;
+                };
+                let amount = def.weekly_income();
+                if !amount.is_positive() {
+                    continue;
+                }
+                let (payer, purpose) = match def.income {
+                    IncomeKind::Pension => (
+                        Party::OutsideWorld(FlowCategory::Pension),
+                        BookingPurpose::Pension(*member),
+                    ),
+                    IncomeKind::Wage => (
+                        role.workplace
+                            .and_then(|w| directory.business_by_place.get(&w).cloned())
+                            .map_or(
+                                Party::OutsideWorld(FlowCategory::CommuterWage),
+                                Party::Account,
+                            ),
+                        BookingPurpose::Wage(*member),
+                    ),
+                };
+                income += amount;
+                inflows.push((payer, account.clone(), amount, purpose));
+            }
+            let n = members.len() as i64;
+            let benefit = &rules.social_benefit;
+            if income < Money(benefit.income_threshold_per_member.cents() * n) {
+                let top_up = Money(benefit.basic_need_per_member.cents() * n) - income;
+                if top_up.is_positive() {
+                    inflows.push((
+                        Party::OutsideWorld(FlowCategory::SocialBenefit),
+                        account,
+                        top_up,
+                        BookingPurpose::SocialBenefit,
+                    ));
+                }
+            }
+        }
+    }
+    let debits: Vec<(Party, Party, Money, BookingPurpose)> = world
+        .resource::<StandingOrders>()
+        .0
+        .iter()
+        .map(|(id, order)| {
+            (
+                Party::Account(order.from.clone()),
+                order.to.clone(),
+                order.amount,
+                BookingPurpose::StandingOrder(id.clone()),
+            )
+        })
+        .collect();
+    world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+        let mut log = world.resource_mut::<Bookings>();
+        for (from, to, amount, purpose) in inflows.into_iter().chain(debits) {
+            let _ = post(&mut ledger, &mut log, now, from, to, amount, purpose);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests;

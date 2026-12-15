@@ -22,3 +22,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0014 | Schlafenszeit | vorgeschlagen |
 | 0015 | Frühstück vor der Schicht | vorgeschlagen |
 | 0016 | Bedürfnisse im Tagesablauf | vorgeschlagen |
+| 0019 | Konten, Geld und Wochentakt | vorgeschlagen |

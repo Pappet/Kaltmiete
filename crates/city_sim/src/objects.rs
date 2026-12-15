@@ -246,6 +246,8 @@ pub fn check_interaction_conditions(
             }
             // M2-Bedingungen (Inventar, Eigentum/Rechte) werden ab M2 ausgewertet.
             Condition::InventoryHasTag(_) | Condition::MayModify => {}
+            // Braucht die Haushaltskasse: `economy::failed_money_condition`.
+            Condition::MoneyAtLeast(_) => {}
         }
     }
     Ok(())
@@ -313,6 +315,8 @@ pub fn apply_completion_effects(
                 }
             }
             Effect::ChangeNeedOverTime(_, _) | Effect::ConsumeTag(_) => {}
+            // Bucht `economy::apply_money_effects` über das Kontenbuch.
+            Effect::TransferMoney { .. } => {}
         }
     }
 }
@@ -365,6 +369,15 @@ pub fn advance_interactions(world: &mut World) {
 
         if let Some(needs) = needs {
             *world.get_mut::<Needs>(agent_entity).expect("eben gelesen") = needs;
+        }
+        if let Some(interaction) = interaction.as_ref() {
+            crate::economy::apply_money_effects(
+                world,
+                agent_entity,
+                active.object_entity,
+                interaction,
+                active.ends_at,
+            );
         }
         world.entity_mut(agent_entity).remove::<ActiveInteraction>();
         world.resource_mut::<InteractionSchedule>().remove(agent_id);
@@ -542,6 +555,11 @@ pub(crate) fn start_interaction_in_world(
             .get::<ObjectState>(object_entity)
             .ok_or(InteractionError::ObjectNotFound)?;
         check_interaction_conditions(&interaction, state, &slot_id, slot_def.binding, ctx)?;
+        let balance = crate::economy::household_balance(world, agent_entity);
+        if let Some(cond) = crate::economy::failed_money_condition(&interaction.conditions, balance)
+        {
+            return Err(InteractionError::ConditionFailed(cond.clone()));
+        }
         // Reservierungen gelten für alle Akteure, auch für den Spieler.
         world
             .resource::<Reservations>()

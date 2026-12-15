@@ -18,6 +18,11 @@ rand_chacha.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
+[features]
+# Testhilfen für andere Crates (z. B. eine absichtlich unausgeglichene Buchung
+# für die Erhaltungsprüfung in city_headless). Nie in normalen Builds.
+test-hooks = []
+
 [dev-dependencies]
 criterion.workspace = true
 proptest.workspace = true

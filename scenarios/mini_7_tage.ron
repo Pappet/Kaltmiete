@@ -13,5 +13,9 @@ Scenario(
         ShiftAttendance(min_share: 0.9),
         CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder"], below: 10.0, max_minutes: 120),
         OpeningTime(max_delay_minutes: 5),
+        // Geld ändert sich nur um protokollierte Außenwelt-Ströme (2.4). Der
+        // erste Zahltag ist Tag 7 08:00, also nach diesem Szenario; den
+        // Zahltag prüft der Test `money_conservation_reports_day_and_amount`.
+        MoneyConservation,
     ],
 )

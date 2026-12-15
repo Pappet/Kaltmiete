@@ -316,6 +316,7 @@ fn candidate(total: f32) -> CandidateScore {
         need_terms: Vec::new(),
         duty: 0.0,
         route_cost: 0.0,
+        money_cost: 0.0,
         plan_penalty: 0.0,
         plan_bonus: 0.0,
         preference: 0.0,

@@ -1,3 +1,4 @@
+use crate::balance::BalanceDef;
 use crate::defs::{NeedDef, NeedsFile};
 use crate::district::{DistrictDef, DistrictLayout, Occupancy};
 use crate::names::NameLists;
@@ -40,6 +41,9 @@ pub struct Registry {
     pub interactions: BTreeMap<String, Interaction>,
     /// Namenslisten (`names.ron`), optional wie Objekte und Interaktionen.
     pub names: Option<NameLists>,
+    /// Balancing-Profil (`balance.ron`); fehlt die Datei, gelten die
+    /// Standardwerte von [`BalanceDef`].
+    pub balance: BalanceDef,
     districts: BTreeMap<String, DistrictDef>,
     district_layouts: BTreeMap<String, DistrictLayout>,
     next_place_id: u32,
@@ -75,6 +79,10 @@ impl Registry {
         let names_path = root.join("names.ron");
         if names_path.is_file() {
             registry.names = Some(read_ron(&names_path)?);
+        }
+        let balance_path = root.join("balance.ron");
+        if balance_path.is_file() {
+            registry.balance = read_ron(&balance_path)?;
         }
         let districts_dir = root.join("districts");
         if districts_dir.is_dir() {
@@ -289,6 +297,7 @@ impl Registry {
         for role in self.roles.values() {
             role.validate()?;
         }
+        self.balance.validate()?;
 
         for interaction in self.interactions.values() {
             let min_ticks = interaction.duration.min_ticks();
@@ -320,6 +329,17 @@ impl Registry {
                     return Err(ContentError::Invalid {
                         id: interaction.id.clone(),
                         reason: format!("nicht endliche Rate {rate} für `{need_id}`"),
+                    });
+                }
+                if let Effect::TransferMoney { from, to, amount } = effect
+                    && (!amount.is_positive() || from == to)
+                {
+                    return Err(ContentError::Invalid {
+                        id: interaction.id.clone(),
+                        reason: format!(
+                            "ungültiger Geldtransfer {amount} von {from:?} an {to:?} \
+                             (Betrag muss positiv sein, Parteien verschieden)"
+                        ),
                     });
                 }
                 if let Effect::SetCondition { min, max, .. } = effect
@@ -683,6 +703,43 @@ mod tests {
         );
     }
 
+    /// Abnahme #50: `balance.ron` wird über die Registry geladen und
+    /// validiert; ein negatives Startguthaben wird abgelehnt.
+    #[test]
+    fn loads_and_validates_balance_profile() {
+        use city_core::Money;
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        let money = &reg.balance.money;
+        assert_eq!(money.start_balance.household, Money::from_euros(500));
+        assert_eq!(money.start_balance.business, Money::from_euros(5_000));
+        assert_eq!(money.start_balance.owner, Money::from_euros(10_000));
+        assert_eq!(money.social_benefit.basic_need_per_member, Money(15_000));
+        assert_eq!(money.wages.first_payment_week, 1);
+        // Löhne bleiben in roles.ron (ganze Euro) und werden in Cent umgerechnet.
+        assert_eq!(reg.roles["baker"].weekly_income(), Money(56_000));
+        assert_eq!(
+            reg.roles["retiree"].income,
+            crate::roles::IncomeKind::Pension
+        );
+
+        reg.balance.money.start_balance.household = Money(-1);
+        let err = reg.validate().unwrap_err().to_string();
+        assert!(err.contains("start_balance.household"), "{err}");
+    }
+
+    /// Ein Lohn ohne Arbeitsort hätte keinen Zahler.
+    #[test]
+    fn rejects_wage_without_workplace() {
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        let mut role = reg.roles["unemployed"].clone();
+        role.id = "paid_idler".into();
+        role.weekly_wage = 100;
+        reg.insert_role(role.clone()).unwrap();
+        assert!(reg.validate().is_err());
+        reg.roles.get_mut("paid_idler").unwrap().income = crate::roles::IncomeKind::Pension;
+        reg.validate().unwrap();
+    }
+
     #[test]
     fn rejects_invalid_role_shift() {
         let mut reg = Registry::load_dir(content_dir()).unwrap();
@@ -699,6 +756,7 @@ mod tests {
             duty_tags: vec![],
             staff_access: vec![],
             weekly_wage: 0,
+            income: Default::default(),
             age_range: (18, 64),
         })
         .unwrap();
@@ -853,6 +911,45 @@ mod tests {
         })
         .unwrap();
         assert!(reg2.validate().is_err());
+    }
+
+    /// Ein Geldtransfer im Vertrag braucht einen positiven Betrag und zwei
+    /// verschiedene Parteien.
+    #[test]
+    fn rejects_invalid_money_transfer() {
+        use city_core::Money;
+        use city_core::rules::MoneyParty;
+        let transfer = |amount: i64, to: MoneyParty| Interaction {
+            id: "test.pay".into(),
+            name: String::new(),
+            tags: vec![],
+            actors: vec![Actor {
+                slot: "use".into(),
+                animation: String::new(),
+            }],
+            conditions: vec![city_core::rules::Condition::MoneyAtLeast(Money(amount))],
+            duration: DurationSpec::Fixed(GameDuration::Minutes(5)),
+            modes: vec![crate::objects::ExecutionMode::Npc],
+            interruptible: crate::objects::Interruptibility::Always,
+            effects: vec![Effect::TransferMoney {
+                from: MoneyParty::ActorHousehold,
+                to,
+                amount: Money(amount),
+            }],
+            advertises: BTreeMap::new(),
+            ends_before_work: false,
+            wake_below: BTreeMap::new(),
+        };
+        for (amount, to, ok) in [
+            (250, MoneyParty::ObjectBusiness, true),
+            (0, MoneyParty::ObjectBusiness, false),
+            (-5, MoneyParty::ObjectBusiness, false),
+            (250, MoneyParty::ActorHousehold, false),
+        ] {
+            let mut reg = Registry::load_dir(content_dir()).unwrap();
+            reg.insert_interaction(transfer(amount, to)).unwrap();
+            assert_eq!(reg.validate().is_ok(), ok, "{amount} an {to:?}");
+        }
     }
 
     /// Möblierung und Haushalte der Viertel verweisen nur auf bekannte
