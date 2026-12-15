@@ -22,7 +22,7 @@ fn scenario(file: &str) -> (RunConfig, Registry) {
 fn config(days: u64, expectations: Vec<Expectation>) -> RunConfig {
     RunConfig {
         name: "Test".into(),
-        district: "mini".into(),
+        districts: vec!["mini".into()],
         seed: 1,
         days,
         load_agents: 0,
@@ -146,4 +146,48 @@ fn scenario_with_unknown_district_is_rejected() {
     let mut scenario = ScenarioDef::load(repo("scenarios/mini_7_tage.ron")).unwrap();
     scenario.district = "nirgendwo".into();
     assert!(scenario.apply(&mut registry).is_err());
+}
+
+/// Lasttest #17: Das Szenario legt zehn Exemplare des Mini-Viertels an
+/// (300 Bewohner, 14 Tage).
+#[test]
+fn load_scenario_has_ten_districts() {
+    let (config, registry) = scenario("last_300.ron");
+    assert_eq!(config.days, 14);
+    assert_eq!(config.districts.len(), 10);
+    assert_eq!(config.districts[9], "mini_10");
+    for id in &config.districts {
+        assert!(registry.district(id).is_some(), "{id}");
+    }
+}
+
+/// Lasttest #17: Kopien verdoppeln die Bewohner, und beide Messmodi
+/// simulieren genau das, was der Report-Lauf simuliert.
+#[test]
+fn copies_and_measurement_keep_the_simulation() {
+    let mut registry = registry();
+    let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+    scenario.copies = 2;
+    scenario.apply(&mut registry).unwrap();
+    let config = RunConfig::from_scenario(&scenario);
+    let report = run(&config, &registry).unwrap();
+    assert_eq!(report.residents, 60);
+    assert_eq!(report.copies, 2);
+    let budget = std::time::Duration::from_millis(8);
+    for mode in [perf::TickMode::Days, perf::TickMode::Ticks] {
+        let perf = perf::measure(&config, &registry, mode, budget).unwrap();
+        assert_eq!(perf.residents, 60);
+        let hashes: Vec<_> = perf
+            .days
+            .iter()
+            .map(|d| (&d.hash, d.schedule_runs))
+            .collect();
+        let expected: Vec<_> = report
+            .days
+            .iter()
+            .map(|d| (&d.hash, d.schedule_runs))
+            .collect();
+        assert_eq!(hashes, expected, "{mode:?}");
+        assert_eq!(perf.days[0].ticks.is_some(), mode == perf::TickMode::Ticks);
+    }
 }

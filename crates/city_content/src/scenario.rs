@@ -25,6 +25,11 @@ pub struct ScenarioDef {
     /// Personal).
     #[serde(default)]
     pub role_replacements: BTreeMap<String, String>,
+    /// Anzahl der Exemplare des Viertels (Original eingeschlossen), z. B.
+    /// `10` für den Lasttest mit 300 Bewohnern. Die Kopien heißen `<id>_2` …
+    /// und sind voneinander unabhängig.
+    #[serde(default = "one")]
+    pub copies: u32,
     #[serde(default)]
     pub expectations: Vec<Expectation>,
 }
@@ -85,6 +90,33 @@ impl ScenarioDef {
         for (from, to) in &self.role_replacements {
             registry.replace_household_role(&self.district, from, to)?;
         }
+        // Kopien nach den Ersetzungen, damit sie für alle Exemplare gelten.
+        registry.copy_district(&self.district, self.copies)?;
         registry.validate()
     }
+
+    /// IDs aller Exemplare des Viertels in Reihenfolge (Original zuerst),
+    /// wie sie [`ScenarioDef::apply`] anlegt.
+    pub fn districts(&self) -> Vec<String> {
+        std::iter::once(self.district.clone())
+            .chain((2..=self.copies).map(|k| format!("{}_{k}", self.district)))
+            .collect()
+    }
+
+    /// Szenario ohne Erwartungen für Läufe von der Kommandozeile.
+    pub fn ad_hoc(district: impl Into<String>, seed: u64, days: u64) -> Self {
+        Self {
+            name: "ad hoc".into(),
+            district: district.into(),
+            seed,
+            days,
+            role_replacements: BTreeMap::new(),
+            copies: 1,
+            expectations: Vec::new(),
+        }
+    }
+}
+
+fn one() -> u32 {
+    1
 }

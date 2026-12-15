@@ -1,0 +1,13 @@
+// Lasttest M1 (Umsetzungsplan 1.14, Issue #17): zehn unabhängige Exemplare
+// des Mini-Viertels mit je 30 Bewohnern, 14 Spieltage. Gemessen wird mit
+//   cargo run --release -p city_headless -- --scenario scenarios/last_300.ron --perf days
+//   cargo run --release -p city_headless -- --scenario scenarios/last_300.ron --perf ticks
+// Ergebnisse in docs/perf/m1.md. Ohne Erwartungen: Der Lasttest misst nur,
+// das Verhalten prüft das Szenario „Mini-Viertel, 7 Tage“.
+Scenario(
+    name: "Lasttest 300 Bewohner, 14 Tage",
+    district: "mini",
+    seed: 1,
+    days: 14,
+    copies: 10,
+)

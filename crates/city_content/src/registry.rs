@@ -202,6 +202,41 @@ impl Registry {
         Ok(replaced)
     }
 
+    /// Legt das Viertel `district_id` als eigenständige Kopien
+    /// `<id>_2` … `<id>_<copies>` an (Lasttests, Issue #17) und gibt die IDs
+    /// aller Exemplare einschließlich des Originals zurück. Jede Kopie hat
+    /// eigene Orte, Betriebe und Außenwelt; zwischen den Kopien gibt es keine
+    /// Wege. `copies` zählt das Original mit, `1` ändert nichts.
+    pub fn copy_district(
+        &mut self,
+        district_id: &str,
+        copies: u32,
+    ) -> Result<Vec<String>, ContentError> {
+        let source =
+            self.districts
+                .get(district_id)
+                .cloned()
+                .ok_or_else(|| ContentError::Invalid {
+                    id: district_id.to_owned(),
+                    reason: "unbekanntes Viertel".into(),
+                })?;
+        if copies == 0 {
+            return Err(ContentError::Invalid {
+                id: district_id.to_owned(),
+                reason: "mindestens ein Exemplar des Viertels nötig".into(),
+            });
+        }
+        let mut ids = vec![district_id.to_owned()];
+        for k in 2..=copies {
+            let mut copy = source.clone();
+            copy.id = format!("{district_id}_{k}");
+            copy.name = format!("{} ({k})", source.name);
+            ids.push(copy.id.clone());
+            self.insert_district(copy)?;
+        }
+        Ok(ids)
+    }
+
     /// Alle geladenen Viertel-Definitionen, schreibgeschützt.
     pub fn districts(&self) -> &BTreeMap<String, DistrictDef> {
         &self.districts
@@ -466,6 +501,32 @@ mod tests {
 
     fn content_dir() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")
+    }
+
+    /// Lasttest #17: Kopien sind eigene Viertel mit eigenen, nicht
+    /// überlappenden PlaceIds und derselben Belegung.
+    #[test]
+    fn copied_districts_get_their_own_places() {
+        let mut registry = Registry::load_dir(content_dir()).unwrap();
+        let ids = registry.copy_district("mini", 3).unwrap();
+        assert_eq!(ids, ["mini", "mini_2", "mini_3"]);
+        registry.validate().unwrap();
+        let places = |id: &str| -> BTreeSet<PlaceId> {
+            let layout = registry.district_layout(id).unwrap();
+            layout.place_ids().values().copied().collect()
+        };
+        let (a, b, c) = (places("mini"), places("mini_2"), places("mini_3"));
+        assert_eq!(a.len(), b.len());
+        assert!(a.is_disjoint(&b) && b.is_disjoint(&c) && a.is_disjoint(&c));
+        assert_eq!(
+            registry.district("mini_3").unwrap().buildings,
+            registry.district("mini").unwrap().buildings
+        );
+        assert_eq!(registry.district("mini_2").unwrap().name, "Ackerstraße (2)");
+        // Ein Exemplar ändert nichts, null ist ein Fehler.
+        assert_eq!(registry.copy_district("mini", 1).unwrap(), ["mini"]);
+        assert!(registry.copy_district("mini", 0).is_err());
+        assert!(registry.copy_district("nirgends", 2).is_err());
     }
 
     /// Abnahme #7: Interpolation an den Stützpunkten, dazwischen und außerhalb.
