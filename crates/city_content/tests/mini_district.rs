@@ -187,7 +187,8 @@ fn outside_world_is_reached_by_tram() {
 }
 
 /// Jede bewohnte Wohnung hat mindestens so viele Betten wie Bewohner und eine
-/// Toilette; die leere Wohnung hat keine Betten.
+/// Toilette; die leere Wohnung hat genau das Pflicht-Bett (Validator-Regel 4)
+/// und keine Wohnmöbel.
 #[test]
 fn flats_are_furnished_for_their_households() {
     let reg = registry();
@@ -215,7 +216,18 @@ fn flats_are_furnished_for_their_households() {
         assert!(count("bed") >= residents, "{}: zu wenig Betten", unit.id);
         assert!(count("toilet") >= 1, "{}: keine Toilette", unit.id);
         if residents == 0 {
-            assert_eq!(count("bed"), 0, "{}: leere Wohnung möbliert", unit.id);
+            assert_eq!(
+                count("bed"),
+                1,
+                "{}: leere Wohnung ohne Pflicht-Bett",
+                unit.id
+            );
+            assert_eq!(
+                count("sofa") + count("tv"),
+                0,
+                "{}: leere Wohnung möbliert",
+                unit.id
+            );
         }
     }
     // Arbeitsplätze in der Außenwelt für alle Pendler.

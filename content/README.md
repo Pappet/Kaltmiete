@@ -16,6 +16,10 @@ erfordern keinen neuen Rust-Code). Gelesen werden sie **ausschließlich** über
 | `tasks/` | Zusammengesetzte Aktionen mit Kompensationen | 2a |
 | `status_effects/` | Status-Effekte | 2b |
 | `balancing.ron` | Balancing-Profil | 2a |
+| `validation.ron` | Regeln des Content-Validators: Pflicht-Tags je Wohnung, Fläche je Person (Notiz 0020) | 2a |
 
 Regeln: Dauern immer in Spielzeit, stabile String-IDs (werden in
 Speicherständen referenziert), IDs nie umbenennen ohne Migration.
+
+Prüfen: `cargo run -p city_headless -- --validate` meldet alle Verstöße
+gegen die Regeln des Gebäude-Validators (Notiz 0020), auch in CI.

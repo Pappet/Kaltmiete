@@ -39,8 +39,9 @@ Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
   (Toilette, Dusche). Alle Räume sind `HouseholdOnly`.
 - **Bruchbude des Spielers** (`a_flat_2`): ein Zimmer mit Bett, Herd und
   Wasserhahn, dazu ein Bad mit Toilette, aber ohne Dusche.
-- **Leere Wohnung** (`c_flat_3`): Küche und Bad sind eingerichtet, Betten und
-  Wohnmöbel fehlen. Sie wird in M5 verkauft.
+- **Leere Wohnung** (`c_flat_3`): Küche und Bad sind eingerichtet, dazu ein
+  Bett als Pflicht-Schlafplatz (Validator-Regel 4, Notiz 0020); Wohnmöbel
+  fehlen. Sie wird in M5 verkauft.
 - **Bäckerei** (Mo–Sa 07:00–18:00): Der Laden hat die Theke. Backstube (zwei
   Öfen) und Pausenraum sind `StaffOnly`; die Backstube hat eine eigene Tür zum
   Gehweg, damit Personal vor Ladenöffnung und sonntags hineinkommt. Beide
@@ -64,7 +65,13 @@ Namen aus `content/names.ron` (Notiz 0011).
 
 ### Prüfungen
 
-Siehe `crates/city_content/tests/mini_district.rs`:
+Der Content-Validator (`cargo run -p city_headless -- --validate`, Notiz 0020)
+prüft jedes Viertel auf die Regeln des Projektplans: Erreichbarkeit, Portale,
+genau ein Zugang je Wohnung, Pflichtobjekte (Tags in `objects.ron`, Liste in
+`content/validation.ron`), Personalräume, Pflichtaufgaben der Betriebe und
+Kapazität je Fläche. Er läuft in CI.
+
+Darüber hinaus `crates/city_content/tests/mini_district.rs`:
 
 - Von jedem Raum jeder Wohnung sind Bäckerei, Kiosk, Gemeindezentrum, Tafel,
   Notunterkunft und Tram erreichbar, hin und zurück, in unter 34 Spielminuten.

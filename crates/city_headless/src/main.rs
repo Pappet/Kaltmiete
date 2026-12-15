@@ -6,6 +6,7 @@
 //! cargo run -p city_headless -- --district mini --agents 150   # plus Last-Agenten
 //! cargo run -p city_headless -- --scenario scenarios/mini_7_tage.ron --report json
 //! cargo run --release -p city_headless -- --scenario scenarios/last_300.ron --perf ticks
+//! cargo run -p city_headless -- --validate [--content DIR]
 //! ```
 //!
 //! Die Welt entsteht aus dem Viertel `--district` (Standard `mini`):
@@ -22,6 +23,11 @@
 //! `--perf days|ticks` misst statt des Reports die Laufzeit (Issue #17):
 //! pro Spieltag eine JSON-Zeile mit Echtzeit, mit `ticks` zusätzlich
 //! Tick-Dauern gegen das Budget `--tick-budget-ms` (Standard 8).
+//!
+//! `--validate` prüft den Content (`--content`, Standard `content`) mit dem
+//! Gebäude- und Content-Validator (Issue #59, Notiz 0020) und simuliert
+//! nicht. Alle Befunde stehen auf stdout; Exit-Code 1 bei mindestens einem
+//! Fehler, Warnungen allein ergeben 0.
 
 use city_content::{Registry, ScenarioDef};
 use city_headless::perf::{TickMode, measure};
@@ -47,6 +53,7 @@ struct Args {
     perf: Option<TickMode>,
     tick_budget_ms: f64,
     check_determinism: bool,
+    validate: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -62,6 +69,7 @@ fn parse_args() -> Result<Args, String> {
         perf: None,
         tick_budget_ms: 8.0,
         check_determinism: false,
+        validate: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -116,11 +124,12 @@ fn parse_args() -> Result<Args, String> {
                     .map_err(|e| format!("--tick-budget-ms: {e}"))?
             }
             "--check-determinism" => args.check_determinism = true,
+            "--validate" => args.validate = true,
             "-h" | "--help" => {
                 println!(
                     "city_headless [--scenario DATEI] [--report json|csv] [--days N] [--district ID] \
                      [--copies N] [--agents N] [--seed N] [--content DIR] [--check-determinism] \
-                     [--perf days|ticks] [--tick-budget-ms MS]"
+                     [--perf days|ticks] [--tick-budget-ms MS] [--validate]"
                 );
                 std::process::exit(0);
             }
@@ -128,6 +137,19 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     Ok(args)
+}
+
+/// Content-Validierung: alle Befunde, Exit-Code 1 bei Fehlern.
+fn run_validate(content: &str) -> ExitCode {
+    let report = city_content::validate_dir(content);
+    println!("{report}");
+    if report.has_errors() {
+        eprintln!("Content-Validierung fehlgeschlagen: {content}");
+        ExitCode::from(1)
+    } else {
+        eprintln!("Content-Validierung ok: {content}");
+        ExitCode::SUCCESS
+    }
 }
 
 #[derive(Serialize)]
@@ -146,6 +168,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if args.validate {
+        return run_validate(&args.content);
+    }
     let mut registry = match Registry::load_dir(&args.content) {
         Ok(r) => r,
         Err(e) => {
