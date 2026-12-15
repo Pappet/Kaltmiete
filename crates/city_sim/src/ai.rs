@@ -970,10 +970,14 @@ fn evaluate(
     let now = world.resource::<Clock>().now;
     let places = world.resource::<PlaceIndex>();
     let plans = world.get::<DayPlans>(entity);
-    let block = plans.and_then(|p| p.block_at(now)).map(|b| {
-        let day_start = SimTime(now.day() * SimTime::TICKS_PER_DAY);
+    let block_with_times = |b: &'_ PlanBlock, at: SimTime| {
+        let day_start = SimTime(at.day() * SimTime::TICKS_PER_DAY);
         let start = day_start + u64::from(b.start_minute) * SimTime::TICKS_PER_MINUTE;
         let end = day_start + u64::from(b.end_minute) * SimTime::TICKS_PER_MINUTE;
+        (start, end)
+    };
+    let mut block = plans.and_then(|p| p.block_at(now)).map(|b| {
+        let (start, end) = block_with_times(b, now);
         (b, start, end)
     });
     let mut eval = Evaluation {
@@ -1016,6 +1020,26 @@ fn evaluate(
                 shift.ticks().saturating_sub(route + DUTY_LEAD_TICKS),
             ))
         });
+    // Der Wecker vor der Schicht beendet den Schlafblock: Ab der Weckzeit von
+    // hier aus gilt schon die anschließende Morgenroutine (Notiz 0015).
+    let alarm = departure.map(|d| {
+        SimTime::from_ticks(
+            d.ticks()
+                .saturating_sub(WAKE_BUFFER_TICKS - DUTY_LEAD_TICKS),
+        )
+    });
+    if let Some((b, _, end)) = block
+        && b.kind == BlockKind::Sleep
+        && alarm.is_some_and(|alarm| now >= alarm)
+        && let Some(morning) = plans
+            .and_then(|p| p.block_at(end))
+            .filter(|m| m.kind == BlockKind::MorningRoutine)
+    {
+        let (start, end) = block_with_times(morning, end);
+        block = Some((morning, start, end));
+        eval.block = Some((morning.kind, morning.hardness));
+        eval.block_end = Some(end);
+    }
     let view = AgentView {
         id,
         now,

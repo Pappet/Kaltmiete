@@ -3,6 +3,8 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-15
 - **Phase:** 1 (M1, Issue #32)
+- **Ergänzt durch:** 0015 (Puffer 65 min, mit dem Wecker beginnt die
+  Morgenroutine)
 
 ## Kontext
 
@@ -98,7 +100,8 @@ bestimmt aber der Tagesplan (siehe Folgen).
     Morgenroutine, und Kochen (bis 30 min) passt kaum. Vorher kochten Pendler
     oft noch und brachen verspätet auf. Ein größerer Puffer (65 min) ändert
     daran nichts. Abhilfe wäre eine Morgenroutine, die bei langem Weg früher
-    beginnt; dafür müsste der Tagesplan den Weg kennen.
+    beginnt; dafür müsste der Tagesplan den Weg kennen. **Gelöst in #37
+    (Notiz 0015)** ohne den Plan: Mit dem Wecker beginnt die Morgenroutine.
 - Der Ausschluss rechnet mit dem Aufbruch vom aktuellen Ort, nicht vom Ort des
   Kandidaten. Wer kurz vor dem Aufbruch an einen Ort geht, der weiter vom
   Arbeitsplatz entfernt ist, kann deshalb noch zu spät kommen. Im

@@ -505,6 +505,58 @@ fn rested_resident_goes_back_to_bed_at_night() {
     assert_eq!(ends_at, wake);
 }
 
+/// Notiz 0015: Der Wecker vor der Schicht beendet den Schlafblock; ab der
+/// Weckzeit gilt die Morgenroutine, und Frühstück kostet keine Planstrafe.
+#[test]
+fn alarm_starts_the_morning_routine() {
+    use crate::day_plan::{DayPlans, Role};
+    use crate::objects::WAKE_BUFFER_TICKS;
+    let reg = registry();
+    let mut sim = SimWorld::new(1, &reg);
+    sim.populate_district(&reg, "mini").unwrap();
+    let (id, commuter) = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .map(|(&id, &e)| (id, e))
+        .find(|&(_, e)| sim.world().get::<Role>(e).unwrap().role_id == "commuter")
+        .unwrap();
+    let world = sim.world();
+    let shift = world
+        .get::<DayPlans>(commuter)
+        .unwrap()
+        .next_shift_start(sim.now())
+        .unwrap();
+    let here = world.get::<Location>(commuter).unwrap().place;
+    let work = world.get::<Role>(commuter).unwrap().workplace.unwrap();
+    let route = world
+        .resource::<PlaceIndex>()
+        .route_ticks(here, work, &agent_access(world, commuter))
+        .unwrap();
+    let alarm = SimTime(shift.ticks() - route - WAKE_BUFFER_TICKS);
+    for (now, kind, penalty) in [
+        (
+            SimTime(alarm.ticks() - SimTime::TICKS_PER_MINUTE),
+            BlockKind::Sleep,
+            PLAN_PENALTY_HARD,
+        ),
+        (alarm, BlockKind::MorningRoutine, 0.0),
+    ] {
+        sim.world_mut().resource_mut::<Clock>().now = now;
+        set_needs(&mut sim, commuter, &[("hunger", 20.0)]);
+        let world = sim.world();
+        let eval = evaluate(world, id, commuter, &objects_by_place(world));
+        assert_eq!(eval.block.map(|b| b.0), Some(kind), "um {now}");
+        let cook = eval
+            .candidates
+            .iter()
+            .find(|c| c.interaction_id == "stove.cook")
+            .unwrap_or_else(|| panic!("um {now} kein Herd angeboten"));
+        assert_eq!(cook.plan_penalty, penalty, "um {now}");
+    }
+}
+
 /// Notiz 0013: Zum Aufbruch (Schichtbeginn minus Weg und Vorlauf) zählt der
 /// Pflichtdruck ohne Planstrafe, Untätige werden genau dann geweckt, und was
 /// über den Aufbruch hinaus liefe, wird nicht angeboten.

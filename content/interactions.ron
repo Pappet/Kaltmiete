@@ -200,6 +200,8 @@ InteractionsFile(
             interruptible: Priority(60),
             effects: [
                 ChangeNeedOverTime("energy", -3.0),
+                // Mittagspause in der Außenwelt (#37, Notiz 0015).
+                ChangeNeedOverTime("hunger", 3.0),
             ],
             advertises: { "duty": 50 },
         ),
