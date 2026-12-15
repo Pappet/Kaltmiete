@@ -5,7 +5,8 @@
 - **Phase:** 1 (M1, Issue #30)
 - **Ergänzt durch:** 0013 (Aufbruch zur Schicht: Puffer 50 min, Schichtgrenze
   am Aufbruch als Ausschluss statt Strafe), 0014 (Schlafenszeit: Weckzeit des
-  Plans als zweiter Wecker)
+  Plans als zweiter Wecker), 0015 (Puffer 65 min, mit dem Wecker beginnt die
+  Morgenroutine)
 
 ## Kontext
 
