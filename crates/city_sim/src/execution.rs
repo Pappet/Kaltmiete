@@ -435,7 +435,11 @@ fn expire_reservations(world: &mut World, now: SimTime) {
 /// nach `AgentId`.
 pub fn advance_travel(world: &mut World) {
     let now = world.resource::<Clock>().now;
-    expire_reservations(world, now);
+    {
+        crate::trace_span!("travel_expire_reservations");
+        expire_reservations(world, now);
+    }
+    crate::trace_span!("travel_arrivals");
     let due: Vec<(AgentId, Entity)> = {
         let index = &world.resource::<AgentIndex>().0;
         world

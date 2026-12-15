@@ -1,5 +1,26 @@
 //! Die Simulation. Kennt weder Fenster noch Meshes noch Kamera
 //! (Leitprinzip 1) und läuft headless schneller als Echtzeit.
+//!
+//! Feature `trace` (Profiling, Issue #42): Spans pro System über
+//! `bevy_ecs/trace` und [`trace_span!`] für Abschnitte großer Systeme. Ohne
+//! das Feature entfällt beides vollständig, ohne Abhängigkeit und ohne
+//! Laufzeitkosten.
+
+/// Öffnet einen Profiling-Span bis zum Ende des umgebenden Blocks. Nur mit
+/// Feature `trace`; sonst wird das Makro zu nichts.
+#[cfg(feature = "trace")]
+macro_rules! trace_span {
+    ($name:literal) => {
+        let _trace_span = ::tracing::info_span!($name).entered();
+    };
+}
+
+#[cfg(not(feature = "trace"))]
+macro_rules! trace_span {
+    ($name:literal) => {};
+}
+
+pub(crate) use trace_span;
 
 pub mod ai;
 pub mod components;
