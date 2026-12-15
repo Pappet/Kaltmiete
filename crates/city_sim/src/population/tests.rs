@@ -902,56 +902,70 @@ fn sleep_before_a_shift_ends_at_the_alarm() {
     assert_eq!(ends_at, wake, "ohne Schicht weckt der Plan");
 }
 
-/// Issue #37: Pendler frühstücken wieder vor dem Aufbruch und bleiben über den
-/// Tag satt. Über acht Tage (Seeds 1–3, alle 30 Minuten gemessen) liegt ihr
-/// mittlerer Hunger mindestens auf dem Stand vor #32 (41,9; Notizen 0013, 0015),
-/// und an mindestens drei von vier Arbeitstagen essen sie zwischen 04:00 und
-/// 09:00.
+/// Issue #37: Pendler bleiben über den Tag satt. Über acht Tage (Seeds 1–3,
+/// alle 30 Minuten gemessen) liegt ihr mittlerer Hunger mindestens auf dem
+/// Stand vor #32 (41,9; Notizen 0013, 0015). Seit Notiz 0016 wachen sie satter
+/// auf und lassen das Frühstück öfter aus; ob die Morgenroutine mit dem Wecker
+/// beginnt, prüft `alarm_starts_the_morning_routine`.
 #[test]
-fn commuters_have_breakfast_and_stay_fed() {
-    let mut workdays = 0;
-    let mut breakfasts = 0;
+fn commuters_stay_fed() {
     let (mut hunger, mut samples) = (0.0, 0.0);
     for seed in [1, 2, 3] {
         let (_, mut sim) = populated(seed);
-        let commuters: BTreeMap<AgentId, Entity> = sim
+        let commuters: Vec<Entity> = sim
             .world()
             .resource::<AgentIndex>()
             .0
-            .iter()
-            .map(|(&id, &e)| (id, e))
-            .filter(|&(_, e)| sim.world().get::<Role>(e).unwrap().role_id == "commuter")
+            .values()
+            .copied()
+            .filter(|&e| sim.world().get::<Role>(e).unwrap().role_id == "commuter")
             .collect();
-        let mut ate: BTreeSet<(u64, AgentId)> = BTreeSet::new();
         while sim.now() < SimTime::at(8, 0, 0) {
             sim.run_until(sim.now() + 30 * SimTime::TICKS_PER_MINUTE, true);
-            for &e in commuters.values() {
+            for &e in &commuters {
                 hunger += f64::from(sim.needs_now(e).unwrap().values["hunger"]);
                 samples += 1.0;
-            }
-            for ev in sim.drain_task_events() {
-                if commuters.contains_key(&ev.agent)
-                    && matches!(ev.kind, TaskEventKind::Arrived { .. })
-                    && ["stove.cook", "bakery.breakfast", "kiosk.snack"]
-                        .contains(&ev.interaction_id.as_str())
-                    && (4..9).contains(&ev.at.hour())
-                {
-                    ate.insert((ev.at.day(), ev.agent));
-                }
-            }
-        }
-        // Arbeitstage der Pendler: Montag bis Freitag und der zweite Montag.
-        for day in [0, 1, 2, 3, 4, 7] {
-            for &id in commuters.keys() {
-                workdays += 1;
-                breakfasts += usize::from(ate.contains(&(day, id)));
             }
         }
     }
     let mean = hunger / samples;
     assert!(mean >= 41.9, "mittlerer Hunger der Pendler {mean:.1}");
-    assert!(
-        breakfasts * 4 >= workdays * 3,
-        "Frühstück an {breakfasts} von {workdays} Arbeitstagen"
-    );
+}
+
+/// Notiz 0016, feste Szenario-Erwartung: Niemand liegt länger als zwei
+/// Spielstunden am Stück unter 10 bei Hunger, Durst, Energie oder Blase
+/// (Seeds 1–3, sieben Tage, alle 10 Minuten gemessen).
+#[test]
+fn nobody_stays_critical_for_two_hours() {
+    const NEEDS: [&str; 4] = ["hunger", "thirst", "energy", "bladder"];
+    for seed in [1, 2, 3] {
+        let (_, mut sim) = populated(seed);
+        let agents: Vec<(AgentId, Entity)> = sim
+            .world()
+            .resource::<AgentIndex>()
+            .0
+            .iter()
+            .map(|(&id, &e)| (id, e))
+            .collect();
+        let mut streaks: BTreeMap<(AgentId, &str), u64> = BTreeMap::new();
+        while sim.now() < SimTime::at(7, 0, 0) {
+            sim.run_until(sim.now() + 10 * SimTime::TICKS_PER_MINUTE, true);
+            for &(id, e) in &agents {
+                let needs = sim.needs_now(e).unwrap();
+                for need in NEEDS {
+                    let streak = streaks.entry((id, need)).or_insert(0);
+                    *streak = if needs.values[need] < 10.0 {
+                        *streak + 10
+                    } else {
+                        0
+                    };
+                    assert!(
+                        *streak <= 120,
+                        "Seed {seed}: {id} seit {streak} min mit {need} unter 10 (bis {})",
+                        sim.now()
+                    );
+                }
+            }
+        }
+    }
 }

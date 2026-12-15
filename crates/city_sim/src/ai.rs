@@ -44,7 +44,7 @@ use crate::execution::{
 use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, duty_urgency, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, SmartObject,
-    WAKE_BUFFER_TICKS, check_interaction_conditions,
+    WAKE_BUFFER_TICKS, check_interaction_conditions, need_wake_time,
 };
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{
@@ -721,6 +721,7 @@ fn score_agent(
     let catalog = world.resource::<ObjectCatalog>();
     let curves = world.resource::<NeedCurves>();
     let reservations = world.resource::<Reservations>();
+    let rates = world.resource::<NeedRates>();
     let mut out = Vec::new();
     let Some(here) = view.location else {
         return out;
@@ -775,11 +776,15 @@ fn score_agent(
                 let Some(interaction) = catalog.interactions.get(interaction_id) else {
                     continue;
                 };
+                // Weckreiz (Notiz 0016): Wer ein Bedürfnis schon fast
+                // ausgeschöpft hat, wird bald wieder geweckt.
+                let need_wake = need_wake_time(interaction, &view.needs, rates, view.now);
                 let alarm = if interaction.ends_before_work {
                     alarm_here()
                 } else {
                     None
                 };
+                let alarm = alarm.into_iter().chain(need_wake).min();
                 // Bei Ankunft nach der Weckzeit gäbe es nur einen Schlaf von
                 // einem Tick, immer wieder bis Schichtbeginn: nicht anbieten.
                 if alarm.is_some_and(|alarm| view.now + route_ticks >= alarm) {
@@ -925,8 +930,8 @@ fn score_interaction(
     // als `MIN_ALARM_WINDOW_TICKS` blieben (Notiz 0012). Alles andere, was
     // über den Aufbruch hinaus liefe, bietet `score_agent` gar nicht erst an
     // (Notiz 0013).
-    let too_short = interaction.ends_before_work
-        && alarm.is_some_and(|alarm| view.now + c.route_ticks + MIN_ALARM_WINDOW_TICKS > alarm);
+    let too_short =
+        alarm.is_some_and(|alarm| view.now + c.route_ticks + MIN_ALARM_WINDOW_TICKS > alarm);
     if !is_duty && too_short {
         c.plan_penalty = c.plan_penalty.max(PLAN_PENALTY_HARD);
     }

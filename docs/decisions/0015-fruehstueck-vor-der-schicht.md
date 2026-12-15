@@ -3,6 +3,7 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-15
 - **Phase:** 1 (M1, Issue #37)
+- **Ergänzt durch:** 0016 (Pausen in der Außenwelt ersetzen die Mittagspause)
 
 ## Kontext
 
