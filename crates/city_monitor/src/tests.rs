@@ -149,6 +149,28 @@ fn candidate_table_explains_every_decision() {
                 assert!(chosen[0].share > 0.0);
                 let sum: f64 = rows.iter().map(|r| r.share).sum();
                 assert!((sum - 1.0).abs() < 1e-9, "{sum}");
+                let mut prev_end = 0.0_f64;
+                for row in &rows {
+                    if row.in_pool() {
+                        assert!((row.share_start - prev_end).abs() < 1e-9, "{row:?}");
+                        assert!(
+                            ((row.share_end - row.share_start) - row.share).abs() < 1e-9,
+                            "{row:?}"
+                        );
+                        prev_end = row.share_end;
+                    } else {
+                        assert_eq!((row.share_start, row.share_end), (0.0, 0.0));
+                    }
+                }
+                assert!((prev_end - 1.0).abs() < 1e-9, "{prev_end}");
+                if let Some(roll) = d.roll {
+                    assert!(
+                        chosen[0].contains_roll(roll),
+                        "roll {roll} nicht in {:?} ({:?})",
+                        (chosen[0].share_start, chosen[0].share_end),
+                        rows
+                    );
+                }
             } else {
                 assert!(chosen.is_empty());
             }
@@ -231,11 +253,13 @@ fn agent_list_filters() {
     assert!(rows.windows(2).all(|w| w[0].id < w[1].id));
     let count = |f: &AgentFilter| rows.iter().filter(|r| f.matches(r)).count();
     assert_eq!(count(&AgentFilter::default()), 30);
+    assert!(!AgentFilter::default().is_active());
 
     let bakers = AgentFilter {
         role: Some("baker".into()),
         ..AgentFilter::default()
     };
+    assert!(bakers.is_active());
     let n = count(&bakers);
     assert!(n > 0 && n < 30);
     assert!(
@@ -264,6 +288,12 @@ fn agent_list_filters() {
     };
     assert!(by_name.matches(first));
 
+    let by_place = AgentFilter {
+        text: first.place.clone(),
+        ..AgentFilter::default()
+    };
+    assert!(by_place.matches(first));
+
     let mut hungry = first.clone();
     hungry.critical = vec!["hunger".into()];
     let critical = AgentFilter {
@@ -286,4 +316,103 @@ fn jump_to_clock_time() {
     assert_eq!(next_occurrence(now, 9, 0), SimTime::at(2, 9, 0));
     assert_eq!(next_occurrence(now, 8, 0), SimTime::at(3, 8, 0));
     assert_eq!(next_occurrence(now, 6, 0), SimTime::at(3, 6, 0));
+
+    // Sprung mit optionalem Spieltag (1-basiert).
+    assert_eq!(parse_jump("09:30", now), Some(SimTime::at(2, 9, 30)));
+    assert_eq!(parse_jump("4 06:15", now), Some(SimTime::at(3, 6, 15)));
+    assert_eq!(parse_jump("T4 06:15", now), Some(SimTime::at(3, 6, 15)));
+    assert_eq!(parse_jump("Tag 4 06:15", now), Some(SimTime::at(3, 6, 15)));
+    assert_eq!(parse_jump("3 08:00", now), None); // nicht strikt nach `now`
+    assert_eq!(parse_jump("1 10:00", now), None); // Vergangenheit
+    assert_eq!(parse_jump("0 10:00", now), None); // Tag 0 ungültig
+}
+
+/// Gantt-Balken und Entscheidungen sind in beiden Richtungen verknüpft;
+/// auch ein Abbruch ohne Dauer bleibt im Gantt sichtbar.
+#[test]
+fn gantt_links_tasks_and_decisions() {
+    let registry = registry();
+    let mut sim = mini(&registry);
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, SimTime::at(1, 0, 0));
+
+    let mut linked = 0;
+    for agent in history.agents.values() {
+        for (task_idx, t) in agent.tasks.iter().enumerate() {
+            let dec_idx = decision_for_task(&agent.decisions, t).expect("Entscheidung zum Task");
+            let dec = &agent.decisions[dec_idx];
+            let chosen = dec.chosen_candidate().expect("gewählter Kandidat");
+            assert_eq!(chosen.interaction_id, t.interaction);
+            assert_eq!(chosen.object_id, t.object);
+            assert_eq!(task_for_decision(&agent.tasks, dec), Some(task_idx));
+            let tip = task_tooltip(t, &sim);
+            assert!(tip.contains(&t.interaction), "{tip}");
+            linked += 1;
+        }
+    }
+    assert!(linked > 50, "{linked}");
+
+    // Sofortiger Abbruch (Dauer 0) bekommt trotzdem eine 1-Minuten-Marke.
+    let mut instant_abort = task(SimTime::at(0, 10, 0), None, Some(SimTime::at(0, 10, 0)));
+    instant_abort.aborted = Some(AbortReason::Unreachable);
+    let bars = gantt_day(None, &[instant_abort], 0, SimTime::at(0, 12, 0));
+    assert_eq!(spans(&bars.tasks), [(600.0, 601.0, BarKind::Aborted)]);
+}
+
+/// Bedürfnisverläufe hängen auf dem laufenden Tag den Live-Wert an und lassen
+/// sich punktgenau interpolieren.
+#[test]
+fn need_series_live_and_interpolation() {
+    let registry = registry();
+    let mut sim = mini(&registry);
+    let mut history = History::start(&mut sim);
+    let at = SimTime::at(0, 7, 3);
+    history.advance(&mut sim, at);
+
+    let (&id, agent) = history.agents.iter().next().unwrap();
+    let entity = sim.world().resource::<city_sim::scheduler::AgentIndex>().0[&id];
+    let live = sim.needs_now(entity).unwrap();
+
+    let series = need_series_with_live(&agent.needs, 0, at, Some(&live.values));
+    let hunger = &series["hunger"];
+    let last = hunger.last().copied().unwrap();
+    assert!((last.0 - 423.0).abs() < 1e-3, "{last:?}");
+    assert!((last.1 - live.values["hunger"]).abs() < 1e-4);
+
+    // Vergangene Tage bekommen keinen Live-Punkt angehängt.
+    let past = need_series_with_live(&agent.needs, 0, SimTime::at(1, 7, 3), Some(&live.values));
+    assert_eq!(past["hunger"].last().unwrap().0, 420.0);
+
+    // Interpolation zwischen Stützpunkten und außerhalb des Bereichs.
+    let pts = [(0.0, 100.0), (10.0, 80.0), (20.0, 90.0)];
+    let (_, mid) = interpolate_need(&pts, 5.0).unwrap();
+    assert!((mid - 90.0).abs() < 1e-4);
+    assert!(interpolate_need(&pts, 25.0).is_none());
+    assert!(interpolate_need(&[(0.0, 50.0)], 2.0).is_some());
+    assert!(interpolate_need(&[(0.0, 50.0)], 20.0).is_none());
+}
+
+/// Steckbrief und Tages-Zusammenfassung liefern konsistente Daten und lassen
+/// den Simulations-Hash unverändert.
+#[test]
+fn agent_detail_and_day_summary() {
+    let registry = registry();
+    let mut sim = mini(&registry);
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, SimTime::at(1, 0, 0));
+    let hash_before = sim.state_hash();
+
+    for (&id, agent) in &history.agents {
+        let detail = agent_detail(&sim, &registry, id).expect("Bewohner-Steckbrief");
+        assert_eq!(detail.id, id);
+        assert!(!detail.name.is_empty());
+        assert!(detail.home.is_some(), "{detail:?}");
+        assert!(detail.personality.is_some());
+        assert!(detail.next_wake.is_some());
+
+        let summary = day_summary(agent, 0, sim.now());
+        assert!(summary.decisions > 0, "{id}");
+        assert!(summary.interaction_minutes > 0.0, "{id}");
+    }
+    assert_eq!(sim.state_hash(), hash_before);
 }
