@@ -52,7 +52,7 @@ pub use execution::{
 pub use intents::{IntentError, SimInputs};
 pub use objects::{
     ActiveInteraction, InteractionContext, InteractionError, InteractionSchedule, ObjectCatalog,
-    ObjectIndex, ObjectState, ObjectsByPlace, SmartObject,
+    ObjectIndex, ObjectState, SmartObject,
 };
 pub use population::{
     GENERATED_ID_BIT, Household, HouseholdMember, Households, Identity, PopulationError,

@@ -1123,6 +1123,9 @@ pub fn decide_actions(world: &mut World) {
         crate::trace_span!("decide_evaluate");
         let world_ref: &World = world;
         let objects = {
+            // Seit dem gepflegten Index nur noch ein Ressourcenzugriff; der
+            // Span bleibt allein für den Vergleich mit dem Vorher-Profil in
+            // `docs/perf/m1.md` (Issue #42).
             crate::trace_span!("decide_objects_by_place");
             objects_by_place(world_ref)
         };
