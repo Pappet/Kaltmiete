@@ -22,6 +22,15 @@
 //! `--perf days|ticks` misst statt des Reports die Laufzeit (Issue #17):
 //! pro Spieltag eine JSON-Zeile mit Echtzeit, mit `ticks` zusätzlich
 //! Tick-Dauern gegen das Budget `--tick-budget-ms` (Standard 8).
+//!
+//! Profiling (Issue #42, `docs/perf/m1.md`, „Profil“): Mit Feature `profile`
+//! steht am Ende eine Tabelle der Spans auf stderr, mit Feature `tracy`
+//! verbindet sich der Runner mit dem Tracy-Profiler.
+//!
+//! ```text
+//! cargo run --release -p city_headless --features profile -- --scenario scenarios/last_300.ron --days 2 --perf days
+//! cargo run --release -p city_headless --features tracy -- --scenario scenarios/last_300.ron --days 2 --perf days
+//! ```
 
 use city_content::{Registry, ScenarioDef};
 use city_headless::perf::{TickMode, measure};
@@ -139,6 +148,40 @@ struct DayLine<'a> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(any(feature = "profile", feature = "tracy"))]
+    let finish = install_tracing();
+    let code = run_main();
+    #[cfg(any(feature = "profile", feature = "tracy"))]
+    finish();
+    code
+}
+
+/// Richtet die `tracing`-Layer der Profiling-Features ein. Muss vor dem Aufbau
+/// der Welt laufen: `bevy_ecs` legt die System-Spans schon beim Hinzufügen
+/// der Systeme an (`SimWorld::new`), ohne Subscriber blieben sie dauerhaft
+/// stumm. Die
+/// zurückgegebene Funktion gibt am Ende das Profil aus (nur `profile`).
+#[cfg(any(feature = "profile", feature = "tracy"))]
+fn install_tracing() -> impl FnOnce() {
+    use tracing_subscriber::layer::SubscriberExt as _;
+    let subscriber = tracing_subscriber::registry();
+    #[cfg(feature = "profile")]
+    let profile = city_headless::profile::ProfileLayer::default();
+    #[cfg(feature = "profile")]
+    let subscriber = subscriber.with(profile.clone());
+    #[cfg(feature = "tracy")]
+    let subscriber = subscriber.with(tracing_tracy::TracyLayer::default());
+    tracing::subscriber::set_global_default(subscriber).expect("nur ein globaler Subscriber");
+    let start = std::time::Instant::now();
+    move || {
+        #[cfg(feature = "profile")]
+        eprint!("{}", profile.table(start.elapsed()));
+        #[cfg(not(feature = "profile"))]
+        let _ = start;
+    }
+}
+
+fn run_main() -> ExitCode {
     let args = match parse_args() {
         Ok(a) => a,
         Err(e) => {

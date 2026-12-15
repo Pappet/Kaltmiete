@@ -37,8 +37,39 @@ impl ObjectCatalog {
 
 /// Zuordnung stabile `ObjectId` → Entity (verhindert doppelte IDs und
 /// garantiert deterministische Sortierung analog zu `AgentIndex`).
+///
+/// Invariante: Objekte nur über [`crate::SimWorld::spawn_object`] anlegen,
+/// das auch den internen Index „Objekte nach Ort“ pflegt. Ein Eintrag hier
+/// darf nicht entfernt werden, solange die Entity noch ein `SmartObject`
+/// trägt; sonst bietet die Aktionswahl das Objekt weiter an.
 #[derive(Resource, Debug, Default)]
 pub struct ObjectIndex(pub BTreeMap<ObjectId, Entity>);
+
+/// Objekte nach Ort, je Ort aufsteigend nach `ObjectId`. Für die
+/// Kandidatensuche der Aktionswahl (`ai::score_agent`).
+///
+/// Wird in [`crate::SimWorld::spawn_object`] zusammen mit [`ObjectIndex`]
+/// gepflegt, statt in jedem Tick über alle Objekte der Welt neu aufgebaut zu
+/// werden (Profil in `docs/perf/m1.md`, Issue #42). Objekte wechseln ihren
+/// Ort nie. Kein Teil des Hashes.
+///
+/// Invariante: Der Index enthält dieselben Objekte wie [`ObjectIndex`],
+/// soweit ihre Entities noch ein `SmartObject` tragen. Einträge von
+/// despawnten Objekten dürfen stehen bleiben; die Bewertung überspringt
+/// Entities ohne `SmartObject`. Deshalb nur crate-intern und nur über
+/// `spawn_object` beschrieben; einen Pfad, der Objekte entfernt, gibt es
+/// derzeit nicht. Kommt einer hinzu, muss er beide Indizes pflegen.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct ObjectsByPlace(pub(crate) BTreeMap<PlaceId, Vec<(ObjectId, Entity)>>);
+
+impl ObjectsByPlace {
+    /// Trägt ein Objekt ein und hält die Reihenfolge nach `ObjectId`.
+    pub(crate) fn insert(&mut self, place: PlaceId, id: ObjectId, entity: Entity) {
+        let objects = self.0.entry(place).or_default();
+        let at = objects.partition_point(|&(other, _)| other < id);
+        objects.insert(at, (id, entity));
+    }
+}
 
 /// Endzeiten aller laufenden Interaktionen, damit `SimWorld::next_event_tick(&self)`
 /// den nächsten Abschluss-Tick ohne `&mut self` bestimmen kann.
@@ -330,6 +361,7 @@ pub fn advance_interactions(world: &mut World) {
     let now = world.resource::<Clock>().now;
 
     let mut finished_rows: Vec<(AgentId, Entity, ActiveInteraction)> = {
+        crate::trace_span!("interactions_scan");
         let mut q = world.query::<(Entity, &Agent, &ActiveInteraction)>();
         q.iter(world)
             .filter(|(_, _, act)| now >= act.ends_at)
