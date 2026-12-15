@@ -168,9 +168,10 @@ abgeschätzt, nicht gemessen.
 - Die Tests aus #46 bleiben grün, ebenso Pünktlichkeit, Erschöpfung und
   „Pendler bleiben satt“.
 - **Frühstück fällt öfter aus.** Die Dusche mit Morgenbonus (Score gut 20)
-  schlägt am Anfang der Morgenroutine eine Mahlzeit, für die wenig Hunger
-  besteht. Danach reicht die Zeit bis zum Aufbruch öfter nicht mehr für das
-  Essen (Notiz 0013).
+  liegt am Anfang der Morgenroutine vor einer Mahlzeit, für die wenig Hunger
+  besteht. Öfter als vorher wird die Mahlzeit dann bis zum Aufbruch
+  nicht mehr gewählt, obwohl sie unter den Kandidaten steht. Warum sie danach
+  nicht mehr gewinnt, ist nicht einzeln nachverfolgt.
   - Gemessen über die Seeds 1–12, je sieben Tage, Entscheidungsprotokoll alle
     5 Minuten gelesen: 972 Arbeitstage mit Entscheidungen in der
     Morgenroutine. Ohne Mahlzeit dort (`stove.cook`, `bakery.breakfast`,
@@ -190,8 +191,9 @@ abgeschätzt, nicht gemessen.
 - **Snapshots:** Bäcker, Pendler und Rentner duschen jetzt zu Beginn der
   Morgenroutine, vor Frühstück und Toilette. Weil sie danach bei 100 stehen,
   fallen manche Abendduschen weg oder verschieben sich.
-  - Der Bäcker frühstückt am Tag 2 nicht mehr vor der Schicht. Am Tag 1
-    duscht er morgens zuerst; daraus folgt ein anderer Nachmittag: Er wacht
+  - Der Bäcker frühstückt am Tag 2 nicht mehr vor der Schicht. Das ist ein
+    Tag ohne angebotene Mahlzeit, nicht die Verdrängung oben. Am Tag 1 duscht
+    er morgens zuerst; daraus folgt ein anderer Nachmittag: Er wacht
     um 18:49 statt 20:56 auf und kocht (`stove.cook`) statt beim Bäcker zu
     frühstücken. Um 03:40 am Tag 2 liegt sein Hunger deshalb bei 76,8 statt
     69,3, die Dringlichkeit unter dem Anlass (Notiz 0017). Das Frühstück wird
