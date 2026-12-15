@@ -20,15 +20,28 @@ Die zugehörigen `.glb`-Dateien werden bewusst **nicht** als Binärdateien im
 Git-Repository mitgeführt, solange kein Asset-Release nötig ist, sondern lokal
 aus den textbasierten Quellen erzeugt:
 
+Die erzeugten Dateien unter `assets/props/**/*.glb` stehen in `.gitignore`.
+Das Skript benutzt fest Sculta 0.4.7; nur damit sind die GLBs bitgleich
+reproduzierbar.
+
 ```bash
-# Voraussetzung: Node.js (für `npx -y sculta-3d`) oder natives `sculta`-Binary im PATH
+# Voraussetzung: Node.js (für `npx -y sculta-3d@0.4.7`) oder ein natives
+# `sculta` 0.4.7 im PATH (andere Versionen werden übergangen)
 ./scripts/build-assets.sh
 
 # Optional zusätzlich 4-Ansichten-PNG-Vorschauen erzeugen:
 ./scripts/build-assets.sh --render /tmp/kaltmiete-previews
 ```
 
-Ein einzelnes erzeugtes Modell lässt sich anschließend z. B. mit `city_import` prüfen:
+Die Geometrie prüft Sculta beim Bauen (`--strict`: wasserdicht, mannigfaltig,
+keine entarteten Flächen); den Bericht je Teil zeigt z. B.:
+
+```bash
+npx -y sculta-3d@0.4.7 eval --strict --scene assets/sources/props/kitchen/stove.sculta
+```
+
+`city_import` listet nur die Knoten einer GLB-Datei mit ihren `extras`
+(Knotenpräfixe nach den Blender-Konventionen):
 
 ```bash
 cargo run -p city_import -- assets/props/shop/bakery_counter.glb
