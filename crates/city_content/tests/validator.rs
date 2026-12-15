@@ -317,8 +317,9 @@ fn rule_5_slots_and_bindings() {
     let report = v.report();
     assert_only(&report, Rule::Slots, &["bakery_counter"]);
     assert_eq!(report.findings.len(), 2, "{report}");
-    assert!(report.to_string().contains("counter.serve"));
-    assert!(report.to_string().contains("bakery.breakfast"));
+    let text = report.to_string();
+    assert!(text.contains("Pflichtaufgabe nur auf Kunden-Slots: Interaktion `counter.serve`"));
+    assert!(text.contains("nur auf Personal-Slots: Interaktion `bakery.breakfast`"));
 
     let mut v = validator();
     let reg = v.registry_mut();
@@ -335,6 +336,38 @@ fn rule_5_slots_and_bindings() {
         report.to_string().contains("fehlender Slot `sit`"),
         "{report}"
     );
+}
+
+/// Regel 5: Personal und Kunde gemeinsam an der Theke (Mehrpersonen-
+/// Interaktion wie die Kasse aus 2.2) passt zur Bindung, als Pflichtaufgabe
+/// und als Kunden-Interaktion.
+#[test]
+fn rule_5_staff_and_customer_together_are_fine() {
+    for tags in [vec!["counter.serve"], vec!["eat"]] {
+        let mut v = validator();
+        let reg = v.registry_mut();
+        let mut checkout = reg.interactions["bakery.breakfast"].clone();
+        checkout.id = "counter.checkout".into();
+        checkout.tags = tags.iter().map(|t| (*t).into()).collect();
+        checkout.actors = vec![
+            city_content::Actor {
+                slot: "staff".into(),
+                animation: String::new(),
+            },
+            city_content::Actor {
+                slot: "customer".into(),
+                animation: String::new(),
+            },
+        ];
+        reg.insert_interaction(checkout).unwrap();
+        reg.objects
+            .get_mut("bakery_counter")
+            .unwrap()
+            .interactions
+            .push("counter.checkout".into());
+        let report = v.report();
+        assert!(report.findings.is_empty(), "{tags:?}:\n{report}");
+    }
 }
 
 /// Regel 6: Objekttyp der Möblierung existiert nicht.
@@ -477,11 +510,16 @@ fn reports_all_violations_not_only_the_first() {
 fn shipped_content_has_no_errors() {
     let report = validate_dir(content_dir());
     assert!(!report.has_errors(), "{report}");
+    // Höchstens eine Warnung je Wohnung, und nur für die Heizquelle; mit
+    // 2.7 (#53) verschwinden sie, ohne dass dieser Test angepasst wird.
     let warnings: Vec<&Finding> = report.warnings().collect();
-    assert_eq!(warnings.len(), 15, "eine Warnung je Wohnung:\n{report}");
-    assert!(warnings.iter().all(|f| f.rule == Rule::RequiredObjects
-        && f.message.contains("`heating`")
-        && f.scope == "Viertel `mini`"));
+    assert!(warnings.len() <= 15, "{report}");
+    assert!(
+        warnings.iter().all(|f| f.rule == Rule::RequiredObjects
+            && f.message.contains("`heating`")
+            && f.scope == "Viertel `mini`"),
+        "{report}"
+    );
 }
 
 fn copy_dir(from: &Path, to: &Path) {

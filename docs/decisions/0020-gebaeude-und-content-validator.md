@@ -64,8 +64,10 @@ der Editor und die Simulation.
   - **Regel 5 (reduziert):** Jeder Akteur-Slot einer Interaktion existiert am
     anbietenden Objekttyp (Prüfung aus `validate`). Zwei Akteure nutzen nie
     denselben Slot. Zur Bindung (`SlotBinding`): Eine Pflichtaufgabe
-    (Interaktions-Tag in `duty_tags` einer Rolle) nutzt keinen Kunden-Slot, und
-    ein Personal-Slot dient nur Pflichtaufgaben.
+    (Interaktions-Tag in `duty_tags` einer Rolle) steht nicht nur auf
+    Kunden-Slots, und eine Interaktion ohne Pflichtaufgabe nicht nur auf
+    Personal-Slots. Personal und Kunde gemeinsam, etwa an der Kasse aus 2.2
+    (#48), sind damit erlaubt.
   - **Regel 6:** Jeder Objekttyp der Möblierung existiert (aus `validate`).
   - **Regel 7:** Interaktionen nennen nur bekannte Bedürfnisse in Effekten und
     `wake_below` (aus `validate`). In `advertises` stehen Bedürfnisse oder die
@@ -125,6 +127,9 @@ der Editor und die Simulation.
   Bett in `c_flat_3`. Es steht in einem `HouseholdOnly`-Raum einer leeren
   Wohnung und wird nie benutzt.
 - Die `insta`-Snapshots der Tagesabläufe ändern sich nicht.
+- Neue Lader und Prüfungen gehören in `Registry::load_dir_collecting` bzw.
+  `Registry::check`, nicht in die dünnen Hüllen `load_dir` und `validate`.
+  Sonst sieht der Validator sie nicht.
 - Was später geprüft werden muss:
   - **2.7 (#53):** Heizquelle mit Tag `heating` in jede Wohnung; `severity`
     entfernen.

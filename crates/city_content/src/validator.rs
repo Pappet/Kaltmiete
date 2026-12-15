@@ -429,8 +429,10 @@ fn duty_tags(registry: &Registry) -> BTreeSet<&str> {
 }
 
 /// Regel 5 (reduziert, Notiz 0020): Akteure einer Interaktion nutzen
-/// verschiedene Slots; Pflichtaufgaben nutzen keine Kunden-Slots, und
-/// Personal-Slots dienen nur Pflichtaufgaben. Dass jeder Slot am Objekttyp
+/// verschiedene Slots. Eine Pflichtaufgabe hat mindestens einen Akteur, der
+/// nicht auf einem Kunden-Slot steht, und eine Interaktion ohne Pflichtaufgabe
+/// mindestens einen, der nicht auf einem Personal-Slot steht (Personal und
+/// Kunde gemeinsam an der Kasse sind erlaubt). Dass jeder Slot am Objekttyp
 /// existiert, prüft schon [`Registry::check`].
 fn check_slot_bindings(registry: &Registry, out: &mut Vec<Finding>) {
     use crate::objects::SlotBinding;
@@ -458,28 +460,37 @@ fn check_slot_bindings(registry: &Registry, out: &mut Vec<Finding>) {
             .filter_map(|id| registry.interactions.get(id))
         {
             let is_duty = interaction.tags.iter().any(|t| duties.contains(t.as_str()));
-            for actor in &interaction.actors {
-                let Some(slot) = object.slot(&actor.slot) else {
-                    continue; // fehlender Slot: Befund aus Registry::check
-                };
-                let mismatch = match slot.binding {
-                    SlotBinding::Customer if is_duty => Some("Pflichtaufgabe auf Kunden-Slot"),
-                    SlotBinding::Staff if !is_duty => {
-                        Some("Personal-Slot für eine Interaktion, die keine Pflichtaufgabe ist")
-                    }
-                    _ => None,
-                };
-                if let Some(what) = mismatch {
-                    out.push(error(
-                        Rule::Slots,
-                        "objects.ron",
-                        &object.id,
-                        format!(
-                            "{what}: Interaktion `{}` nutzt Slot `{}` ({:?})",
-                            interaction.id, slot.id, slot.binding
-                        ),
-                    ));
-                }
+            // Fehlende Slots meldet schon Registry::check.
+            let slots: Vec<_> = interaction
+                .actors
+                .iter()
+                .filter_map(|a| object.slot(&a.slot))
+                .collect();
+            let all = |binding: SlotBinding| {
+                !slots.is_empty() && slots.iter().all(|s| s.binding == binding)
+            };
+            let mismatch = if is_duty && all(SlotBinding::Customer) {
+                Some("Pflichtaufgabe nur auf Kunden-Slots")
+            } else if !is_duty && all(SlotBinding::Staff) {
+                Some("Interaktion ohne Pflichtaufgabe nur auf Personal-Slots")
+            } else {
+                None
+            };
+            if let Some(what) = mismatch {
+                let list: Vec<String> = slots
+                    .iter()
+                    .map(|s| format!("`{}` ({:?})", s.id, s.binding))
+                    .collect();
+                out.push(error(
+                    Rule::Slots,
+                    "objects.ron",
+                    &object.id,
+                    format!(
+                        "{what}: Interaktion `{}` nutzt {}",
+                        interaction.id,
+                        list.join(", ")
+                    ),
+                ));
             }
         }
     }
