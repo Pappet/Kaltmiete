@@ -93,6 +93,10 @@ als zwei Stunden unter Hygiene 10.
 | Dusche auf 100 und Morgenbonus | 3 | 314 | – |
 | **Entscheidung (alle drei Teile)** | **0** | **315** | **ab 230 Minuten** |
 
+Die Zeilen der Tabelle sind gemessen. Die übrigen Varianten (steilere Kurve,
+weniger Abbau, Hygiene im Freizeitblock, Weckreiz, kürzerer Leerlauf) sind
+aus den Kandidatentabellen abgeschätzt, nicht gemessen.
+
 - **Nur Planbonus, Dusche bei +75:** Die Lücke schließt sich nur über eine
   zweite Dusche direkt nach der ersten. Wer aus 0 duscht, steht danach bei 75
   und bekommt den Bonus erneut. In jedem Seed duscht jemand zweimal im Abstand
@@ -125,18 +129,21 @@ als zwei Stunden unter Hygiene 10.
   Hygiene 10. Die längste Zeit unter 10 sind 35 Minuten, die niedrigste
   Hygiene liegt bei 8,4.
 - Szenario „Mini-Viertel, 7 Tage“ mit Hygiene erfüllt für die Seeds 1–12.
-- Duschen je Seed in sieben Tagen: 277–288 → 306–324. Duschen in der
-  Morgenroutine: 139–157 → 204–212, bei 210 Bewohner-Morgen. Zwei Duschen
-  eines Bewohners liegen mindestens 230 Minuten auseinander.
+- Begonnene Duschen je Seed in sieben Tagen: 277–288 → 310–324. Zwei
+  Duschen eines Bewohners liegen mindestens 230 Minuten auseinander.
 - Seed 1, Mittel über die Tage bzw. Minimum:
 
   | Kennzahl | vorher | nachher |
   | --- | --- | --- |
-  | Schlafstunden je Bewohner und Tag | 14,71 | 14,76 |
-  | Mahlzeiten je Bewohner und Tag | 2,07 | 2,03 |
-  | Wegminuten je Bewohner und Tag | 44,7 | 44,4 |
+  | Schlafstunden je Bewohner und Tag | 14,76 | 14,76 |
+  | Mahlzeiten je Bewohner und Tag | 2,06 | 2,03 |
+  | Wegminuten je Bewohner und Tag | 44,3 | 44,4 |
+  | Arbeitsstunden Bäcker / Pendler / Verkäufer | 7,69 / 6,41 / 8,33 | 7,74 / 6,40 / 8,40 |
   | niedrigste Hygiene | 0,0 | 11,7 |
-  | niedrigster Hunger | 12,4 | 9,8 |
+  | niedrigster Hunger | 11,5 | 9,8 |
+  | niedrigster Durst | 13,9 | 12,3 |
+  | niedrigste Blase | 10,9 | 14,0 |
+  | niedrigste Energie | 11,3 | 15,7 |
 
   Der Hunger fällt kurz unter 10, aber nicht länger als zwei Stunden. Die
   Szenario-Erwartung bleibt grün.
@@ -154,8 +161,13 @@ als zwei Stunden unter Hygiene 10.
   „Pendler bleiben satt“.
 - **Snapshots:** Bäcker, Pendler und Rentner duschen jetzt zu Beginn der
   Morgenroutine, vor Frühstück und Toilette. Weil sie danach bei 100 stehen,
-  fallen manche Abendduschen weg oder verschieben sich. Die übrigen
-  Verschiebungen folgen aus dem geänderten Zufallsstrom.
+  fallen manche Abendduschen weg oder verschieben sich.
+  - Der Pendler geht am Tag 2 morgens nicht mehr auf die Toilette. Nach der
+    Dusche steht sie nicht mehr unter seinen Kandidaten. Um 14:24 gewinnt sie
+    in der Schicht den Zufallswurf gegen die Pendelschicht (Notiz 0016 erlaubt
+    das), mit 22 Minuten Weg nach Hause. Die Arbeitsstunden der Pendler bleiben
+    im Mittel bei 6,4.
+  - Die übrigen Verschiebungen folgen aus dem geänderten Zufallsstrom.
 - Wohnungen mit mehreren Beschäftigten teilen sich morgens das Bad. Wer
   wartet, wacht zum Ende der fremden Dusche auf. Läuft das in den Aufbruch,
   bleibt die Dusche aus (Notiz 0013). Am nächsten Morgen duscht er wieder mit
