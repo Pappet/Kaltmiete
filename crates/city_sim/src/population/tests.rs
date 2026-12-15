@@ -620,7 +620,18 @@ struct Shift {
     departure: Option<i64>,
     /// Ankunft an der ersten Pflicht-Interaktion des Tages.
     arrival: Option<i64>,
+    /// Längste Zeit am Stück in Minuten, in der die Energie während des
+    /// Arbeitsblocks unter [`EXHAUSTED`] lag (alle 10 Minuten gemessen).
+    exhausted_minutes: u64,
+    /// Energie zu Beginn des Arbeitsblocks (erste Messung im Block).
+    start_energy: f32,
 }
+
+/// Energie, unter der ein Beschäftigter als erschöpft gilt (Issue #33).
+const EXHAUSTED: f32 = 10.0;
+
+/// Energie zu Schichtbeginn, ab der ein Beschäftigter als ausgeruht gilt.
+const RESTED: f32 = 80.0;
 
 fn routine(seed: u64, last_day: u64) -> Routine {
     use crate::day_plan::{BlockKind, RoleCatalog, generate_day_plan};
@@ -655,11 +666,16 @@ fn routine(seed: u64, last_day: u64) -> Routine {
     let mut day_max_energy: BTreeMap<(u64, AgentId), f32> = BTreeMap::new();
     let mut started: BTreeMap<AgentId, Vec<(SimTime, String)>> = BTreeMap::new();
     let mut short_sleeps = Vec::new();
+    let mut energy_samples: BTreeMap<AgentId, Vec<(SimTime, f32)>> = BTreeMap::new();
     let end = SimTime::at(last_day + 1, 0, 0);
     while sim.now() < end {
-        sim.run_until(sim.now() + 30 * SimTime::TICKS_PER_MINUTE, true);
+        sim.run_until(sim.now() + 10 * SimTime::TICKS_PER_MINUTE, true);
         for (id, e, _) in &agents {
             let energy = sim.needs_now(*e).unwrap().values["energy"];
+            energy_samples
+                .entry(*id)
+                .or_default()
+                .push((sim.now(), energy));
             let d = day_max_energy
                 .entry((SimTime(sim.now().ticks() - 1).day(), *id))
                 .or_insert(0.0);
@@ -706,6 +722,19 @@ fn routine(seed: u64, last_day: u64) -> Routine {
             {
                 running.insert((day, *id), i.clone());
             }
+            let end = SimTime::at(day, 0, 0).ticks()
+                + u64::from(work.end_minute) * SimTime::TICKS_PER_MINUTE;
+            let mut streak = 0;
+            let mut exhausted_minutes = 0;
+            let mut start_energy = None;
+            for &(at, energy) in &energy_samples[id] {
+                if at.ticks() < start || at.ticks() >= end {
+                    continue;
+                }
+                start_energy.get_or_insert(energy);
+                streak = if energy < EXHAUSTED { streak + 10 } else { 0 };
+                exhausted_minutes = exhausted_minutes.max(streak);
+            }
             let rel = |t: Option<&SimTime>| t.map(|at| (at.ticks() as i64 - start as i64) / minute);
             shifts.push(Shift {
                 day,
@@ -713,6 +742,8 @@ fn routine(seed: u64, last_day: u64) -> Routine {
                 id: *id,
                 departure: rel(departures.get(&(day, *id))),
                 arrival: rel(arrivals.get(&(day, *id))),
+                exhausted_minutes,
+                start_energy: start_energy.unwrap_or(f32::NAN),
             });
         }
     }
@@ -740,6 +771,8 @@ fn employees_reach_their_shift_and_still_sleep() {
             id,
             departure,
             arrival,
+            exhausted_minutes,
+            start_energy,
         } in &r.shifts
         {
             let running = r.running.get(&(*day, *id)).map_or("-", String::as_str);
@@ -751,10 +784,22 @@ fn employees_reach_their_shift_and_still_sleep() {
                 "Seed {seed}, Tag {day}: {role} {id} kommt {arr} min nach Schichtbeginn an \
                  (Aufbruch {departure:?} min, lief zu Schichtbeginn: {running})"
             );
+            // Issue #33, nur der Anteil der Arbeit: Wer ausgeruht anfängt,
+            // ist während der Schicht höchstens 30 min am Stück erschöpft.
+            // Das Kriterium des Issues gilt für alle Schichten; wer nach
+            // schlechter Nacht mit weniger Energie anfängt, kann es noch
+            // reißen (Schlafrhythmus, siehe PR zu #33).
+            if *start_energy >= RESTED {
+                assert!(
+                    *exhausted_minutes <= 30,
+                    "Seed {seed}, Tag {day}: {role} {id} beginnt mit Energie \
+                     {start_energy:.0} und ist {exhausted_minutes} min am Stück erschöpft"
+                );
+            }
         }
         // „Nicht dauerhaft erschöpft“: an jedem Tag ist jeder Bewohner einmal
-        // ausgeschlafen. Bäcker fallen gegen Schichtende auf 0 (`oven.bake`),
-        // das prüft dieser Test bewusst nicht.
+        // ausgeschlafen. Erschöpfung während der Schicht prüft die Zusicherung
+        // oben für ausgeruht begonnene Schichten; der Rest gehört zu #36.
         for ((day, id), max) in &r.day_max_energy {
             assert!(
                 *max >= 60.0,

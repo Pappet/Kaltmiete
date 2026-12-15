@@ -123,9 +123,12 @@ keine zusätzlichen Wegsuchen für Läden, Bäder und Wohnzimmer.
   Arbeitsblock (Notiz 0007). Wer einen Weg hatte, brach deshalb frühestens zu
   Schichtbeginn auf und kam um die Wegzeit zu spät; bei Pendlern waren das etwa
   25 Minuten.
-- **Offen: Bäcker-Energie.** `oven.bake` kostet so viel Energie, dass Bäcker
-  gegen Schichtende jeden Tag bei 0 ankommen, auch ausgeschlafen. Das ist eine
-  Balance-Frage für den Content, kein Schlafproblem.
+- **Bäcker-Energie (#33):** `oven.bake` kostete so viel Energie, dass Bäcker
+  gegen Schichtende jeden Tag bei 0 ankamen, auch ausgeschlafen; Verkäufer mit
+  `counter.serve` ebenso. Seit #33 kosten beide weniger (−3 und −1). Wer nach
+  schlechter Nacht mit wenig Energie anfängt, kann noch erschöpft ankommen:
+  Wer früh schläft, wacht nachts auf und legt sich im Schlafblock nicht
+  wieder hin, weil Schlaf bei hoher Energie kaum Punkte bringt.
 - Die Schichtgrenze kann Beschäftigte kurz vor der Schicht untätig lassen, wenn
   nichts Kurzes mehr passt. Das ist gewollt.
 - Der Wecker gilt nur für NPCs. Für den Spieler entscheidet später die
