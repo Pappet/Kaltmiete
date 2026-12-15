@@ -1,0 +1,64 @@
+# Bücherregal (props/furniture/bookshelf.glb)
+# Kaltmiete Basic Asset – Hohes Regal (84×32×182 cm) mit Büchern und Aktenordnern.
+# Ausrichtung: -Y ist offene Vorderseite (+Z in glTF), +Y ist Rückwand (-Z in glTF), Boden bei z = 0.
+
+w = 0.84
+d = 0.32
+h = 1.82
+t = 0.024
+
+# Korpus (Seitenwände, Rückwand, Sockel, 6 Böden)
+_side_l = box(t, d, h, z0=0) | move(-w/2 + t/2, 0, 0)
+_side_r = box(t, d, h, z0=0) | move( w/2 - t/2, 0, 0)
+_back = box(w - 0.01, 0.014, h - 0.01, z0=0.005) | move(0, d/2 - 0.008, 0)
+_plinth = box(w - 2*t + 0.01, d - 0.04, 0.07, at=(0, 0.01, 0.035))
+_shelves = [
+    box(w - 2*t + 0.01, d - 0.01, t, z0=0.065 + i * 0.345)
+    for i in range(6)
+]
+
+shelf_frame = union([_side_l, _side_r, _back, _plinth] + _shelves)
+  | mat("wood_birch", color=(0.76, 0.64, 0.48), roughness=0.64)
+
+# Aktenordner (Fach 1 unten – klassisches deutsches Miet- und Steuerchaos!)
+folders_dark = [
+    box(0.062, 0.24, 0.30, z0=0.09) | move(-0.32 + i * 0.072, 0.0, 0)
+    for i in range(4)
+] | mat("folder_slate", color=(0.24, 0.27, 0.31), roughness=0.55)
+
+folder_spines = [
+    box(0.046, 0.008, 0.08, at=(-0.32 + i * 0.072, -0.122, 0.29))
+    for i in range(4)
+] | mat("label_white", color=(0.92, 0.90, 0.85), roughness=0.70)
+
+# Bücher-Gruppen in Fach 2, 3 und 4 (verschiedene Höhen & Farben)
+books_red = [
+    box(0.036, 0.20, 0.23, z0=0.435) | move(-0.34 + i * 0.042, 0.01, 0) for i in range(4)
+] + [
+    box(0.034, 0.19, 0.22, z0=1.125) | move( 0.14 + i * 0.040, 0.01, 0) for i in range(4)
+] | mat("book_red", color=(0.66, 0.22, 0.19), roughness=0.72)
+
+books_blue = [
+    box(0.040, 0.21, 0.25, z0=0.435) | move(-0.15 + i * 0.045, 0.01, 0) for i in range(5)
+] + [
+    box(0.036, 0.20, 0.24, z0=0.780) | move(-0.32 + i * 0.042, 0.01, 0) for i in range(5)
+] | mat("book_blue", color=(0.22, 0.36, 0.52), roughness=0.72)
+
+books_ochre = [
+    box(0.038, 0.19, 0.21, z0=0.780) | move(-0.08 + i * 0.044, 0.01, 0) for i in range(4)
+] + [
+    box(0.038, 0.20, 0.24, z0=1.125) | move(-0.32 + i * 0.044, 0.01, 0) for i in range(5)
+] | mat("book_ochre", color=(0.78, 0.58, 0.22), roughness=0.72)
+
+books_green = [
+    box(0.034, 0.20, 0.23, z0=1.470) | move(-0.33 + i * 0.040, 0.01, 0) for i in range(6)
+] + [
+    # Ein leicht schräg angelehntes Buch
+    box(0.036, 0.20, 0.22, at=(0, 0, 0)) | rot(0, -18, 0) | move(-0.06, 0.01, 1.575)
+] | mat("book_green", color=(0.24, 0.44, 0.32), roughness=0.72)
+
+# Dekorative Aufbewahrungsbox im obersten Fach rechts
+storage_box = box(0.28, 0.24, 0.20, z0=1.470)
+  | bevel(vertical, 0.008, segs=1)
+  | move(0.19, 0.0, 0)
+  | mat("linen_box", color=(0.82, 0.78, 0.71), roughness=0.86)

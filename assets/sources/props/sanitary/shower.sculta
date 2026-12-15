@@ -1,0 +1,55 @@
+# Dusche (props/sanitary/shower.glb)
+# Kaltmiete Basic Asset – 90×90 cm Duschkabine mit Duschwanne, Glaswand und Armatur.
+# Ausrichtung: -Y ist offener Einstieg (+Z in glTF), +Y ist Rückwand mit Armatur (-Z in glTF).
+# Slot `use`: offset (0, 0, 0), facing 0° (Blick nach -Y).
+
+size = 0.90
+tray_h = 0.11
+wall_h = 2.02
+
+# Keramik-Duschwanne mit vertieftem Boden
+_tray_outer = box(size, size, tray_h, z0=0) | bevel(vertical, 0.02, segs=2)
+_tray_inner = box(size - 0.11, size - 0.11, 0.06, at=(0, 0, tray_h - 0.01))
+  | bevel(vertical, 0.03, segs=2)
+tray = (_tray_outer | cut(_tray_inner))
+  | mat("ceramic_white", color=(0.93, 0.92, 0.90), roughness=0.20)
+
+# Bodenablauf (Chrom)
+drain = cyl(0.042, 0.008, segs=20, z0=tray_h - 0.042)
+  | move(0, 0.18, 0)
+  | mat("chrome", color=(0.80, 0.82, 0.85), metallic=0.92, roughness=0.20)
+
+# Rückwand (+Y) und linke Seitenwand (-X) in hellem Fliesen-Offwhite
+_back_wall = box(size, 0.035, wall_h, at=(0, size/2 - 0.018, tray_h + wall_h/2 - 0.01))
+_left_wall = box(0.035, size, wall_h, at=(-size/2 + 0.018, 0, tray_h + wall_h/2 - 0.01))
+walls = union([_back_wall, _left_wall])
+  | mat("tile_light", color=(0.86, 0.87, 0.85), roughness=0.35)
+
+# Chrom-Rahmen für die rechte Glaswand (+X) und obere Querstange
+_post_back = box(0.026, 0.026, wall_h, at=(size/2 - 0.018, size/2 - 0.022, tray_h + wall_h/2 - 0.01))
+_post_front = box(0.026, 0.026, wall_h, at=(size/2 - 0.018, -size/2 + 0.022, tray_h + wall_h/2 - 0.01))
+_rail_top = box(0.026, size - 0.02, 0.026, at=(size/2 - 0.018, 0, tray_h + wall_h - 0.02))
+_rail_bot = box(0.026, size - 0.02, 0.026, at=(size/2 - 0.018, 0, tray_h + 0.008))
+_brace = cyl(0.010, size - 0.04, segs=12, axis=x, at=(0, -size/2 + 0.022, tray_h + wall_h - 0.02))
+glass_frame = union([_post_back, _post_front, _rail_top, _rail_bot, _brace])
+  | mat("chrome", color=(0.80, 0.82, 0.85), metallic=0.92, roughness=0.20)
+
+# Rechte Sicherheitsglas-Scheibe (halbtransparent)
+glass_panel = box(0.010, size - 0.07, wall_h - 0.06, at=(size/2 - 0.018, 0, tray_h + wall_h/2 - 0.01))
+  | mat("shower_glass", color=(0.78, 0.88, 0.91), alpha=0.32, roughness=0.08, metallic=0.05)
+
+# Duscharmatur an der Rückwand: Mischbatterie, Steigrohr und Duschkopf
+_mixer_bar = cyl(0.020, 0.22, segs=18, axis=x, at=(0, size/2 - 0.075, 1.12))
+_rosette_l = cyl(0.028, 0.045, segs=16, axis=y, at=(-0.08, size/2 - 0.05, 1.12))
+_rosette_r = cyl(0.028, 0.045, segs=16, axis=y, at=( 0.08, size/2 - 0.05, 1.12))
+_riser = cyl(0.012, 0.92, segs=16, z0=1.12) | move(0, size/2 - 0.075, 0)
+_arm = arc_tube(center=(0, 0, 0), rx=0.12, rz=0.10, start=0, end=180, r=0.011)
+  | rot(0, 0, 90)
+  | move(0, size/2 - 0.195, 2.02)
+_head_cone = cone(0.085, 0.022, 0.036, segs=24, at=(0, size/2 - 0.315, 2.00))
+_knob_l = cyl(0.024, 0.036, segs=16, axis=x, at=(-0.12, size/2 - 0.075, 1.12))
+_knob_r = cyl(0.024, 0.036, segs=16, axis=x, at=( 0.12, size/2 - 0.075, 1.12))
+
+fixtures = union([_mixer_bar, _rosette_l, _rosette_r, _riser, _arm, _head_cone, _knob_l, _knob_r])
+  | smooth(35)
+  | mat("chrome", color=(0.82, 0.84, 0.87), metallic=0.94, roughness=0.16)

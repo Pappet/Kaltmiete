@@ -1,0 +1,39 @@
+# PET-Wasserflasche (props/clutter/water_bottle.glb)
+# Kaltmiete Basic Asset – 1,0-l-PET-Mineralwasserflasche (Ø 82 mm, H 285 mm), Boden bei z = 0.
+
+# Halbtransparenter PET-Flaschenkörper mit typischen Griff-Rillen
+bottle_body = revolve([
+    (0.035, 0.000),
+    (0.041, 0.012),
+    (0.041, 0.062),
+    (0.038, 0.070),
+    (0.041, 0.078),
+    (0.041, 0.142),
+    (0.037, 0.150),
+    (0.041, 0.158),
+    (0.041, 0.188),
+    (0.035, 0.215),
+    (0.020, 0.246),
+    (0.015, 0.262),
+    (0.015, 0.278),
+    (0.000, 0.278),
+], segs=28)
+  | smooth(45)
+  | mat("pet_clear_blue", color=(0.76, 0.89, 0.96), alpha=0.45, roughness=0.08, metallic=0.04)
+
+# Blaues Etikett rund um die Mitte (hohle Banderole außen auf der Flasche)
+label = pipe(0.0417, 0.0411, 0.056)
+  | move(0, 0, 0.110)
+  | smooth(40)
+  | mat("water_label", color=(0.16, 0.46, 0.78), roughness=0.42)
+
+label_wave = pipe(0.0420, 0.0416, 0.014)
+  | move(0, 0, 0.110)
+  | smooth(40)
+  | mat("water_label_white", color=(0.94, 0.96, 0.98), roughness=0.42)
+
+# Blauer Schraubverschluss + Sicherheitsring
+cap = union([
+    cyl(0.0168, 0.018, segs=24, z0=0.270) | bevel(top_rim, 0.002, segs=1),
+    cyl(0.0175, 0.005, segs=24, z0=0.264),
+]) | mat("cap_blue", color=(0.12, 0.40, 0.76), roughness=0.38)

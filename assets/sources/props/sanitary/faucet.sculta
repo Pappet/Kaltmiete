@@ -1,0 +1,59 @@
+# Waschbecken mit Wasserhahn (props/sanitary/faucet.glb)
+# Kaltmiete Basic Asset – Waschtisch mit Keramikbecken, Unterschrank und Einhebel-Mischer.
+# Ausrichtung: -Y ist vorn (+Z in glTF), +Y ist Wandseite (-Z in glTF).
+# Slot `use`: offset (0, 0, 0.6) -> in Sculta y = -0.6, facing 180° (Blick zum Waschbecken).
+
+w = 0.64
+d = 0.48
+cab_h = 0.76
+basin_h = 0.12
+rim_z = cab_h + basin_h
+
+# Unterschrank (mattes Altbau-Weiß mit zwei Türen)
+_cab_base = box(w - 0.04, d - 0.04, cab_h - 0.06, z0=0.06)
+  | bevel(vertical, 0.008, segs=1)
+_plinth = box(w - 0.08, d - 0.08, 0.065, z0=0)
+cabinet = union([_cab_base, _plinth])
+  | mat("cabinet_white", color=(0.88, 0.87, 0.84), roughness=0.58)
+
+# Zwei Schranktüren vorn (-Y)
+_door = box((w - 0.07) / 2, 0.018, cab_h - 0.11, z0=0.085) | bevel(all, 0.004, segs=1)
+door_l = _door | move(-(w - 0.05)/4, -d/2 + 0.012, 0)
+  | mat("cabinet_door", color=(0.91, 0.90, 0.87), roughness=0.52)
+door_r = _door | move( (w - 0.05)/4, -d/2 + 0.012, 0)
+  | mat("cabinet_door", color=(0.91, 0.90, 0.87), roughness=0.52)
+
+# Zwei Türgriffe (Chrom)
+handles = [
+    cyl(0.007, 0.11, segs=12, at=(-0.035, -d/2 - 0.006, 0.56)),
+    cyl(0.007, 0.11, segs=12, at=( 0.035, -d/2 - 0.006, 0.56)),
+] | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# Keramik-Waschbecken oben drauf mit ausgehöhlter Mulde
+_basin_outer = box(w, d, basin_h, z0=cab_h - 0.005)
+  | bevel(vertical, 0.025, segs=2)
+  | bevel(top_rim, 0.010, segs=2)
+_basin_bowl = box(w - 0.12, d - 0.15, 0.10, at=(0, -0.025, rim_z - 0.025))
+  | bevel(vertical, 0.04, segs=2)
+  | bevel(bottom_rim, 0.025, segs=2)
+basin = (_basin_outer | cut(_basin_bowl))
+  | mat("ceramic_white", color=(0.94, 0.93, 0.91), roughness=0.16)
+
+# Abfluss-Stöpsel (Chrom)
+drain = cyl(0.024, 0.008, segs=18, z0=rim_z - 0.076)
+  | move(0, -0.02, 0)
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# Wasserhahn (Chrom-Armatur mit geschwungenem Auslauf und Bedienhebel)
+_tap_base = cyl(0.024, 0.075, segs=20, z0=rim_z - 0.005) | move(0, d/2 - 0.065, 0)
+_tap_neck = cyl(0.014, 0.11, segs=18, z0=rim_z + 0.06) | move(0, d/2 - 0.065, 0)
+_tap_spout = arc_tube(center=(0, 0, 0), rx=0.06, rz=0.065, start=0, end=180, r=0.010)
+  | rot(0, 0, 90)
+  | move(0, d/2 - 0.125, rim_z + 0.16)
+_tap_tip = cyl(0.012, 0.022, segs=16, at=(0, d/2 - 0.185, rim_z + 0.15))
+_tap_lever = box(0.016, 0.065, 0.010, at=(0, d/2 - 0.09, rim_z + 0.072))
+  | bevel(all, 0.003, segs=1)
+
+faucet = union([_tap_base, _tap_neck, _tap_spout, _tap_tip, _tap_lever])
+  | smooth(35)
+  | mat("chrome", color=(0.84, 0.86, 0.88), metallic=0.95, roughness=0.14)

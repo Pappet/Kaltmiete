@@ -1,0 +1,41 @@
+# Getränke-/Bierkasten (props/clutter/beer_crate.glb)
+# Kaltmiete Basic Asset – Deutscher 20er-Bierkasten (40×30×29 cm) mit Flaschen, Boden bei z = 0.
+
+w = 0.40
+d = 0.30
+h = 0.26
+
+# Kunststoff-Kasten (klassisch Flaschengrün) mit offenem Innenraum und seitlichen Tragegriffen
+_outer = box(w, d, h, z0=0)
+  | bevel(vertical, 0.016, segs=2)
+  | bevel(top_rim, 0.006, segs=1)
+_inner = box(w - 0.036, d - 0.036, h, z0=0.018)
+_handle_l = box(0.08, 0.11, 0.034, at=(-w/2, 0, h - 0.055))
+_handle_r = box(0.08, 0.11, 0.034, at=( w/2, 0, h - 0.055))
+_win_f = box(0.26, 0.08, 0.055, at=(0, -d/2, h - 0.07))
+_win_b = box(0.26, 0.08, 0.055, at=(0,  d/2, h - 0.07))
+
+crate = (_outer | cut(_inner) | cut(_handle_l) | cut(_handle_r) | cut(_win_f) | cut(_win_b))
+  | mat("crate_green", color=(0.14, 0.38, 0.22), roughness=0.52)
+
+# Flaschen-Raster (5 × 4 = 20 Braunglasflaschen, 2 Fächer absichtlich leer für Realismus!)
+_bottle = revolve([
+    (0.031, 0.020),
+    (0.032, 0.150),
+    (0.020, 0.195),
+    (0.013, 0.235),
+    (0.014, 0.278),
+    (0.000, 0.278),
+], segs=14)
+
+_cap = cyl(0.0145, 0.007, segs=12, z0=0.275)
+
+bottles = [
+    _bottle | move(-0.140 + (i % 5) * 0.070, -0.098 + floor(i / 5) * 0.065, 0)
+    for i in range(18)
+] | smooth(40) | mat("amber_glass", color=(0.34, 0.16, 0.05), alpha=0.84, roughness=0.12)
+
+caps = [
+    _cap | move(-0.140 + (i % 5) * 0.070, -0.098 + floor(i / 5) * 0.065, 0)
+    for i in range(18)
+] | mat("cap_gold", color=(0.82, 0.65, 0.24), metallic=0.85, roughness=0.28)

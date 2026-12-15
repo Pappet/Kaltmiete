@@ -1,0 +1,41 @@
+# Stehlampe (props/furniture/floor_lamp.glb)
+# Kaltmiete Basic Asset – Altbau-Stehlampe mit Messingfuß und warm leuchtendem Stoffschirm.
+# Ausrichtung: symmetrisch, Boden bei z = 0.
+
+# Schwerer runder Messingsockel + schlanker Ständer + Fassung
+_base = revolve([
+    (0.165, 0.000),
+    (0.165, 0.018),
+    (0.145, 0.028),
+    (0.060, 0.042),
+    (0.022, 0.070),
+    (0.014, 0.085),
+], segs=28)
+_pole = cyl(0.013, 1.32, segs=18, z0=0.07)
+_collar = cyl(0.024, 0.055, segs=18, z0=1.36)
+_pull_chain = cyl(0.003, 0.14, segs=8, at=(0.045, 0, 1.31))
+_pull_knob = sphere(0.009, segs=12, rings=8) | move(0.045, 0, 1.24)
+_spider = union([
+    cyl(0.004, 0.28, segs=8, axis=x, at=(0, 0, 1.40)),
+    cyl(0.004, 0.28, segs=8, axis=y, at=(0, 0, 1.40)),
+])
+
+stand = union([_base, _pole, _collar, _pull_chain, _pull_knob, _spider])
+  | smooth(35)
+  | mat("lamp_brass", color=(0.76, 0.60, 0.28), metallic=0.86, roughness=0.28)
+
+# Warm leuchtende Glühbirne im Schirm
+bulb = sphere(0.042, segs=18, rings=12)
+  | move(0, 0, 1.46)
+  | mat("bulb_warm", color=(1.0, 0.92, 0.72), emissive=(1.0, 0.85, 0.55), emissive_strength=2.2, roughness=0.2)
+
+# Konischer Stoff-Lampenschirm (hohl über revolve als geschlossener Ring)
+shade = revolve([
+    (0.220, 1.35),
+    (0.145, 1.66),
+    (0.135, 1.66),
+    (0.210, 1.35),
+    (0.220, 1.35),
+], segs=32)
+  | smooth(40)
+  | mat("shade_linen", color=(0.94, 0.88, 0.74), emissive=(0.88, 0.74, 0.46), emissive_strength=0.45, roughness=0.82)
