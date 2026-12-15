@@ -19,3 +19,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0011 | Bewohner-Generierung und stabile IDs | vorgeschlagen |
 | 0012 | Wecker vor der Schicht | vorgeschlagen |
 | 0013 | Aufbruch zur Schicht | vorgeschlagen |
+| 0014 | Schlafenszeit | vorgeschlagen |

@@ -34,7 +34,9 @@
 //! Reise und der Interaktion entscheidet der Agent nicht neu.
 
 use crate::components::{Agent, Needs, PlayerControlled};
-use crate::day_plan::{BlockHardness, BlockKind, DayPlans, PlanBlock, Role, RoleCatalog};
+use crate::day_plan::{
+    BlockHardness, BlockKind, DayPlans, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
+};
 use crate::determinism::{StateHasher, agent_rng};
 use crate::execution::{
     BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task, schedule_wake,
@@ -63,6 +65,9 @@ pub const ROUTE_COST_PER_MINUTE: f32 = 0.2;
 pub const PLAN_PENALTY_HARD: f32 = 60.0;
 pub const PLAN_PENALTY_SOFT: f32 = 20.0;
 pub const PLAN_PENALTY_OPEN: f32 = 5.0;
+/// Bonus für Schlaf in der Schlafenszeit (harter Schlaf- oder Nachtblock),
+/// auch bei voller Energie (Notiz 0014).
+pub const PLAN_BONUS_BEDTIME: f32 = 20.0;
 /// Kürzeste sinnvolle Interaktion mit Wecker (Schlaf vor der Schicht, Notiz
 /// 0012); bleibt bis zum Wecken weniger, gilt sie als Verstoß gegen die Schicht.
 pub const MIN_ALARM_WINDOW_TICKS: u64 = 60 * SimTime::TICKS_PER_MINUTE;
@@ -309,6 +314,8 @@ pub struct CandidateScore {
     pub duty: f32,
     pub route_cost: f32,
     pub plan_penalty: f32,
+    /// Bonus für die Hauptaufgabe des Planblocks (Schlaf in der Schlafenszeit).
+    pub plan_bonus: f32,
     pub preference: f32,
     pub total: f32,
 }
@@ -557,6 +564,9 @@ struct AgentView<'a> {
     /// Aufbruch zur nächsten Schicht von hier: Schichtbeginn minus Weg zum
     /// Arbeitsplatz und [`DUTY_LEAD_TICKS`] (Notiz 0013).
     departure: Option<SimTime>,
+    /// Planmäßige Weckzeit, solange Schlafenszeit ist
+    /// ([`DayPlans::bedtime_end`], Notiz 0014).
+    bedtime_end: Option<SimTime>,
     access: AccessContext,
 }
 
@@ -735,17 +745,20 @@ fn score_agent(
         }
         let is_staff = view.is_staff(places, place);
         let ctx = InteractionContext::npc(room_accessible, is_staff);
-        // Weckzeit für Interaktionen mit Wecker an diesem Ort (Notiz 0012).
+        // Weckzeit für Interaktionen mit Wecker an diesem Ort: vor der
+        // Schicht (Notiz 0012) oder am Ende der Schlafenszeit (Notiz 0014).
         // Erst berechnet, wenn ein Objekt hier eine solche Interaktion anbietet.
         let mut alarm: Option<Option<SimTime>> = None;
         let mut alarm_here = || {
             *alarm.get_or_insert_with(|| {
-                let shift = view.next_shift?;
-                let work = view.role.and_then(|(r, _)| r.workplace)?;
-                let route = places.route_ticks(place, work, &view.access)?;
-                Some(SimTime::from_ticks(
-                    shift.ticks().saturating_sub(route + WAKE_BUFFER_TICKS),
-                ))
+                let before_work = view.next_shift.and_then(|shift| {
+                    let work = view.role.and_then(|(r, _)| r.workplace)?;
+                    let route = places.route_ticks(place, work, &view.access)?;
+                    Some(SimTime::from_ticks(
+                        shift.ticks().saturating_sub(route + WAKE_BUFFER_TICKS),
+                    ))
+                });
+                [before_work, view.bedtime_end].into_iter().flatten().min()
             })
         };
         for &(object_id, object_entity) in objects {
@@ -816,6 +829,7 @@ fn score_agent(
                         duty: 0.0,
                         route_cost: 0.0,
                         plan_penalty: 0.0,
+                        plan_bonus: 0.0,
                         preference: 0.0,
                         total: 0.0,
                     },
@@ -916,9 +930,22 @@ fn score_interaction(
     if !is_duty && too_short {
         c.plan_penalty = c.plan_penalty.max(PLAN_PENALTY_HARD);
     }
+    // Schlafenszeit (Notiz 0014): Wer nachts aufwacht, legt sich wieder hin,
+    // auch wenn die Energie dafür kaum noch zählt.
+    c.plan_bonus = match view.block {
+        Some((block, _))
+            if block.kind.is_bedtime()
+                && block.hardness == BlockHardness::Hard
+                && interaction.tags.iter().any(|t| t == SLEEP_TAG) =>
+        {
+            PLAN_BONUS_BEDTIME
+        }
+        _ => 0.0,
+    };
     c.preference = view.personality.preference(&interaction.tags);
     c.total =
         c.need_terms.iter().map(|t| t.score).sum::<f32>() + c.duty - c.route_cost - c.plan_penalty
+            + c.plan_bonus
             + c.preference;
     c
 }
@@ -1003,6 +1030,7 @@ fn evaluate(
         block: block.map(|(b, start, _)| (b, start)),
         next_shift,
         departure,
+        bedtime_end: plans.and_then(|p| p.bedtime_end(now)),
         access,
     };
     eval.candidates = score_agent(&view, places, objects, world);

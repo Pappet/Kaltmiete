@@ -60,3 +60,5 @@ Aktionswahl vor der abstrakten Bewegung (#11) und vor den Reservierungen (#12).
 - Notiz 0013 lässt den Pflichtdruck schon zum Aufbruch zählen (Schichtbeginn
   minus Weg und 5 min) und bietet nichts an, was über den Aufbruch hinaus
   liefe.
+- Notiz 0014 gibt Schlaf in harten Schlaf- und Nachtblöcken einen Planbonus
+  und lässt ihn am Ende der Schlafenszeit enden.

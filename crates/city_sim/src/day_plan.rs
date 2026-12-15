@@ -30,6 +30,10 @@ pub const DAY_PLAN_START_TICK_OF_DAY: u64 = DAY_PLAN_HOUR * SimTime::TICKS_PER_H
 /// (16 Ticks = 8 Spielsekunden).
 pub const DAY_PLAN_SPREAD_TICKS: u64 = 16;
 
+/// Tag der Schlaf-Interaktionen; in Schlaf- und Nachtblöcken ihre
+/// Hauptaufgabe (Notiz 0014).
+pub const SLEEP_TAG: &str = "sleep";
+
 /// Maximale zufällige Abweichung der Weckzeit an freien Tagen (±Minuten).
 pub const OFF_DAY_WAKE_JITTER_MINUTES: u16 = 15;
 /// Maximale zufällige Abweichung des Abendessens (±Minuten).
@@ -93,6 +97,11 @@ impl BlockKind {
             BlockKind::Dinner => "Abendessen",
             BlockKind::Night => "Nacht",
         }
+    }
+
+    /// Schlafenszeit: Schlaf- und Nachtblock (Notiz 0014).
+    pub const fn is_bedtime(self) -> bool {
+        matches!(self, BlockKind::Sleep | BlockKind::Night)
     }
 
     pub const fn discriminant(self) -> u64 {
@@ -273,6 +282,42 @@ impl DayPlans {
             .map(SimTime::from_ticks)
     }
 
+    /// Planmäßige Weckzeit (Notiz 0014): Liegt `now` in einem harten Schlaf-
+    /// oder Nachtblock, das Ende der zusammenhängenden Schlafenszeit, auch über
+    /// Mitternacht in den Plan des nächsten Tages hinein. `None` außerhalb der
+    /// Schlafenszeit.
+    pub fn bedtime_end(&self, now: SimTime) -> Option<SimTime> {
+        let minute = SimTime::TICKS_PER_MINUTE;
+        let mut blocks: Vec<(u64, u64, bool)> = [&self.current, &self.next]
+            .into_iter()
+            .filter_map(|p| p.day.map(|d| (d * SimTime::TICKS_PER_DAY, p)))
+            .flat_map(|(base, plan)| {
+                plan.blocks.iter().map(move |b| {
+                    (
+                        base + u64::from(b.start_minute) * minute,
+                        base + u64::from(b.end_minute) * minute,
+                        b.kind.is_bedtime() && b.hardness == BlockHardness::Hard,
+                    )
+                })
+            })
+            .collect();
+        blocks.sort_unstable();
+        let at = blocks
+            .iter()
+            .position(|&(start, end, _)| start <= now.ticks() && now.ticks() < end)?;
+        if !blocks[at].2 {
+            return None;
+        }
+        let mut end = blocks[at].1;
+        for &(start, next_end, bedtime) in &blocks[at + 1..] {
+            if start != end || !bedtime {
+                break;
+            }
+            end = next_end;
+        }
+        Some(SimTime::from_ticks(end))
+    }
+
     /// Nimmt einen neu erzeugten Plan auf. Ein Plan für denselben Tag wird
     /// ersetzt; behalten werden die beiden spätesten Tage.
     /// Ein Plan ohne Tag (`day == None`) wird ignoriert.
@@ -340,8 +385,8 @@ pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &Ro
     let leisure_tags = vec_strings(&["leisure", "fun", "rest", "social", "shop", "eat", "drink"]);
     let dinner_tags = vec_strings(&["eat", "cook", "dinner", "drink", "social"]);
     let evening_tags = vec_strings(&["leisure", "fun", "rest", "social", "hygiene"]);
-    let sleep_tags = vec_strings(&["sleep"]);
-    let night_tags = vec_strings(&["sleep", "rest", "bladder", "hygiene"]);
+    let sleep_tags = vec_strings(&[SLEEP_TAG]);
+    let night_tags = vec_strings(&[SLEEP_TAG, "rest", "bladder", "hygiene"]);
 
     let blocks = if let Some(shift) = role.shift_for(weekday) {
         let shift_jitter = draw_signed_jitter(&mut rng, shift.jitter_minutes);
@@ -664,6 +709,51 @@ mod tests {
             next: DayPlan::default(),
         };
         assert_eq!(free.next_shift_start(SimTime::at(3, 0, 0)), None);
+    }
+
+    /// Notiz 0014: Die Schlafenszeit reicht vom Nachtblock über Mitternacht
+    /// bis zum Ende des Schlafblocks; weiche Blöcke und Tagesblöcke zählen nicht.
+    #[test]
+    fn bedtime_end_spans_midnight() {
+        use BlockHardness::{Hard, Open, Soft};
+        use BlockKind::{Leisure, MorningRoutine, Night, Sleep, Work};
+        let plans = DayPlans {
+            current: plan(
+                3,
+                &[
+                    (Sleep, Hard, 0, 420),
+                    (MorningRoutine, Soft, 420, 480),
+                    (Leisure, Open, 480, 1350),
+                    (Night, Hard, 1350, 1440),
+                ],
+            ),
+            next: plan(
+                4,
+                &[
+                    (Sleep, Hard, 0, 255),
+                    (MorningRoutine, Soft, 255, 300),
+                    (Work, Hard, 300, 780),
+                    (Night, Soft, 780, 1440),
+                ],
+            ),
+        };
+        let end = |d, h, m| plans.bedtime_end(SimTime::at(d, h, m));
+        assert_eq!(end(3, 2, 0), Some(SimTime::at(3, 7, 0)));
+        assert_eq!(end(3, 23, 0), Some(SimTime::at(4, 4, 15)));
+        assert_eq!(end(4, 1, 0), Some(SimTime::at(4, 4, 15)));
+        assert_eq!(end(3, 7, 0), None, "Morgenroutine");
+        assert_eq!(end(3, 12, 0), None, "Freizeit");
+        assert_eq!(end(4, 20, 0), None, "weicher Nachtblock");
+        assert_eq!(end(5, 1, 0), None, "kein Plan");
+        let last = DayPlans {
+            current: plan(3, &[(Leisure, Open, 0, 1350), (Night, Hard, 1350, 1440)]),
+            next: DayPlan::default(),
+        };
+        assert_eq!(
+            last.bedtime_end(SimTime::at(3, 23, 0)),
+            Some(SimTime::at(4, 0, 0)),
+            "ohne Plan für morgen endet die Schlafenszeit um Mitternacht"
+        );
     }
 
     fn repo_registry() -> Registry {

@@ -4,7 +4,8 @@
 - **Datum:** 2026-12-14
 - **Phase:** 1 (M1, Issue #30)
 - **Ergänzt durch:** 0013 (Aufbruch zur Schicht: Puffer 50 min, Schichtgrenze
-  am Aufbruch als Ausschluss statt Strafe)
+  am Aufbruch als Ausschluss statt Strafe), 0014 (Schlafenszeit: Weckzeit des
+  Plans als zweiter Wecker)
 
 ## Kontext
 
@@ -125,10 +126,9 @@ keine zusätzlichen Wegsuchen für Läden, Bäder und Wohnzimmer.
   25 Minuten.
 - **Bäcker-Energie (#33):** `oven.bake` kostete so viel Energie, dass Bäcker
   gegen Schichtende jeden Tag bei 0 ankamen, auch ausgeschlafen; Verkäufer mit
-  `counter.serve` ebenso. Seit #33 kosten beide weniger (−3 und −1). Wer nach
-  schlechter Nacht mit wenig Energie anfängt, kann noch erschöpft ankommen:
-  Wer früh schläft, wacht nachts auf und legt sich im Schlafblock nicht
-  wieder hin, weil Schlaf bei hoher Energie kaum Punkte bringt.
+  `counter.serve` ebenso. Seit #33 kosten beide weniger (−3 und −1). Wer früh
+  schlief, wachte nachts auf und legte sich nicht wieder hin, weil Schlaf bei
+  hoher Energie kaum Punkte bringt. **Gelöst in #36 (Notiz 0014).**
 - Die Schichtgrenze kann Beschäftigte kurz vor der Schicht untätig lassen, wenn
   nichts Kurzes mehr passt. Das ist gewollt.
 - Der Wecker gilt nur für NPCs. Für den Spieler entscheidet später die
