@@ -38,7 +38,7 @@ pub struct DayMetrics {
     /// Arbeitsstunden je Erwerbstätigem, nach Rolle (Mittel, Weg zur Pflicht
     /// eingeschlossen).
     pub work_hours: BTreeMap<String, f64>,
-    /// Wegzeit je Bewohner in Minuten (Mittel).
+    /// Wegzeit je Bewohner in Minuten (Mittel), abgebrochene Wege eingeschlossen.
     pub travel_minutes: f64,
     /// Niedrigster gemessener Wert je Bedürfnis über alle Bewohner.
     pub min_needs: BTreeMap<String, f32>,
@@ -211,18 +211,24 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
     let mut aborts: BTreeMap<u64, BTreeMap<String, u32>> = BTreeMap::new();
     let mut min_needs: BTreeMap<u64, BTreeMap<String, f32>> = BTreeMap::new();
     let mut stuck: BTreeMap<u64, BTreeSet<AgentId>> = BTreeMap::new();
-    let mut need_streaks: BTreeMap<(AgentId, String), u64> = BTreeMap::new();
+    // Strähne je Erwartung, Agent und Bedürfnis: mehrere Erwartungen zum
+    // selben Bedürfnis (z. B. verschiedene Schwellen) zählen unabhängig.
+    let mut need_streaks: BTreeMap<(usize, AgentId, String), u64> = BTreeMap::new();
     let mut violations: Vec<Violation> = Vec::new();
     let mut hashes = Vec::new();
 
-    let critical = config.expectations.iter().find_map(|e| match e {
-        Expectation::CriticalNeeds {
-            needs,
-            below,
-            max_minutes,
-        } => Some((needs.clone(), *below, u64::from(*max_minutes))),
-        _ => None,
-    });
+    let critical: Vec<(Vec<String>, f32, u64)> = config
+        .expectations
+        .iter()
+        .filter_map(|e| match e {
+            Expectation::CriticalNeeds {
+                needs,
+                below,
+                max_minutes,
+            } => Some((needs.clone(), *below, u64::from(*max_minutes))),
+            _ => None,
+        })
+        .collect();
     let label = |id: AgentId| -> String {
         let role = residents.get(&id).and_then(|r| r.role.as_deref());
         match role.and_then(|r| registry.roles.get(r)) {
@@ -273,12 +279,12 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
                 let m = mins.entry(need.clone()).or_insert(value);
                 *m = m.min(value);
             }
-            if let Some((watched, below, max)) = &critical {
+            for (rule, (watched, below, max)) in critical.iter().enumerate() {
                 for need in watched {
                     let Some(&value) = needs.values.get(need) else {
                         continue;
                     };
-                    let streak = need_streaks.entry((id, need.clone())).or_insert(0);
+                    let streak = need_streaks.entry((rule, id, need.clone())).or_insert(0);
                     if value >= *below {
                         *streak = 0;
                         continue;
@@ -347,9 +353,9 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
             {
                 sleep += overlap((arrived, t.end), window);
             }
-            if let Some(arrived) = t.arrived {
-                travel += overlap((t.start, arrived), window);
-            }
+            // Ohne Ankunft (abgebrochen oder ersetzt) zählt der Weg bis
+            // zum Ende des Tasks.
+            travel += overlap((t.start, t.arrived.unwrap_or(t.end)), window);
             if t.duty
                 && let Some(role) = residents.get(&t.agent).and_then(|r| r.role.clone())
             {
