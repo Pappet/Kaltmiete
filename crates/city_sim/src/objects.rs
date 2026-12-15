@@ -374,8 +374,9 @@ pub fn advance_interactions(world: &mut World) {
 }
 
 /// Weckzeit vor Schichtbeginn zusätzlich zur Wegzeit (Notizen 0012, 0013):
-/// 5 min Vorlauf zum Aufbruch ([`crate::ai::DUTY_LEAD_TICKS`]) und 45 min
-/// Zeit für Bad und Frühstück.
+/// 5 min Vorlauf zum Aufbruch ([`crate::ai::DUTY_LEAD_TICKS`]) und bis zu
+/// 45 min für Bad und Frühstück, soweit die Morgenroutine im Plan so früh
+/// beginnt.
 pub const WAKE_BUFFER_TICKS: u64 = 50 * SimTime::TICKS_PER_MINUTE;
 
 /// Weckzeit eines NPCs, der an `from` liegt: nächster Schichtbeginn nach `now`

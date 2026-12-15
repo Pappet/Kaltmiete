@@ -59,8 +59,9 @@ Ausschluss, und die Grenze liegt beim Aufbruch statt beim Schichtbeginn. Die
 Strafe bleibt nur für Schlaf mit weniger als 60 Minuten bis zum Wecken.
 
 **Wecker früher.** `WAKE_BUFFER_TICKS` steigt von 30 auf 50 Minuten: 5 Minuten
-Vorlauf und 45 Minuten für Bad und Frühstück. Mit 30 Minuten blieben nach dem
-Aufstehen nur 25 Minuten bis zum Aufbruch, und Kochen (bis 30 min) passte nie.
+Vorlauf und bis zu 45 Minuten für Bad und Frühstück. Mit 30 Minuten blieben nach
+dem Aufstehen nur 25 Minuten bis zum Aufbruch. Wie viel davon nutzbar ist,
+bestimmt aber der Tagesplan (siehe Folgen).
 
 ## Alternativen
 
@@ -89,10 +90,19 @@ Aufstehen nur 25 Minuten bis zum Aufbruch, und Kochen (bis 30 min) passte nie.
   diese Änderung:
   - Bäcker und Verkäufer: unverändert oder besser (z. B. Hunger 39,0 → 40,8 und
     41,2 → 45,4).
-  - Pendler: hungriger (Hunger 41,9 → 33,0). Sie arbeiten jetzt die volle
-    Schicht in der Außenwelt, und dort gibt es nichts zu essen. Vorher kochten
-    sie oft noch vor dem verspäteten Aufbruch. Ob die Außenwelt eine
-    Mittagspause braucht, ist eine Frage für den Content.
+  - Pendler: hungriger (Hunger 41,9 → 33,0). Ein Trace (Seed 1) zeigt den
+    Grund: Die Morgenroutine im Plan beginnt etwa 60 Minuten vor dem
+    Arbeitsblock. Der Wecker klingelt bei Pendlern schon vorher, im harten
+    Schlafblock, wo Bad und Essen die harte Strafe kosten; der Pendler wartet
+    dort etwa 13 Minuten untätig. Bis zum Aufbruch bleiben dann gut 30 Minuten
+    Morgenroutine, und Kochen (bis 30 min) passt kaum. Vorher kochten Pendler
+    oft noch und brachen verspätet auf. Ein größerer Puffer (65 min) ändert
+    daran nichts. Abhilfe wäre eine Morgenroutine, die bei langem Weg früher
+    beginnt; dafür müsste der Tagesplan den Weg kennen.
+- Der Ausschluss rechnet mit dem Aufbruch vom aktuellen Ort, nicht vom Ort des
+  Kandidaten. Wer kurz vor dem Aufbruch an einen Ort geht, der weiter vom
+  Arbeitsplatz entfernt ist, kann deshalb noch zu spät kommen. Im
+  Mini-Viertel kommt das nicht vor; der Abnahmetest würde es zeigen.
 - Der Aufbruch kostet je Entscheidung eines Beschäftigten eine zusätzliche
   Wegsuche (vom aktuellen Ort zum Arbeitsplatz).
 - Kurz vor dem Aufbruch bleiben Beschäftigte untätig, wenn nichts Kurzes mehr
