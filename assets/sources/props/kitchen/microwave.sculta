@@ -21,7 +21,7 @@ feet = [
 _body_outer = box(w, d, body_h, z0=foot_h)
   | bevel(vertical, 0.012, segs=2)
   | bevel(top_rim, 0.008, segs=1)
-_cavity_cut = box(0.28, 0.16, 0.175, at=(-0.065, -d/2 + 0.06, foot_h + body_h/2))
+_cavity_cut = box(0.28, 0.33, 0.175, at=(-0.065, -d/2 + 0.145, foot_h + body_h/2))
   | bevel(vertical, 0.010, segs=1)
 _vent_cuts = [
     box(0.006, 0.16, 0.008, at=(-w/2 + 0.002, 0.02, foot_h + 0.10 + i * 0.022))
@@ -31,10 +31,10 @@ body = (_body_outer | cut(_cavity_cut) | cut(_vent_cuts))
   | mat("appliance_white", color=(0.91, 0.90, 0.87), roughness=0.26)
 
 # Dunkler Garraum-Einsatz + Glas-Drehteller im Innenraum
-cavity_back = box(0.276, 0.02, 0.172, at=(-0.065, -d/2 + 0.135, foot_h + body_h/2))
+cavity_back = box(0.276, 0.02, 0.172, at=(-0.065, -d/2 + 0.305, foot_h + body_h/2))
   | mat("cavity_dark", color=(0.24, 0.25, 0.27), metallic=0.35, roughness=0.45)
 
-turntable = cyl(0.095, 0.010, segs=24, at=(-0.065, -d/2 + 0.08, foot_h + 0.056))
+turntable = cyl(0.125, 0.010, segs=24, at=(-0.065, -d/2 + 0.15, foot_h + 0.056))
   | mat("turntable_glass", color=(0.76, 0.86, 0.88), alpha=0.45, roughness=0.10)
 
 # Türrahmen links (-Y) mit Sichtfenster-Ausschnitt

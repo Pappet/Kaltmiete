@@ -11,7 +11,7 @@ _column = box(0.18, 0.088, 0.285, at=(0, 0.068, 0.03 + 0.285/2))
 _top_arm = box(0.18, 0.215, 0.042, at=(0, 0.004, 0.302))
   | bevel(vertical, 0.020, segs=2)
   | bevel(top_rim, 0.006, segs=1)
-_filter_cone = cone(0.064, 0.038, 0.092, segs=24, at=(0, -0.036, 0.238))
+_filter_cone = cone(0.038, 0.064, 0.092, segs=24, at=(0, -0.036, 0.238))
   | smooth(35)
 
 housing = union([_base_plate, _column, _top_arm, _filter_cone])
