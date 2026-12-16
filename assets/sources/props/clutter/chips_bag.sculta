@@ -1,0 +1,49 @@
+# Zerknüllte Snacktüte (props/clutter/chips_bag.glb)
+# Kaltmiete Basic Asset – Leere, zerknüllte Snack-/Chipstüte ohne Pfand und ohne Schriftzug (18×5×25 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+# Hilfsfunktion für abgerundete Beutel-Querschnitte (8 Punkte)
+def bag_ring(w_half, d_half, pinch=0.0, dx=0.0) = [
+    (dx - w_half,               0.0),
+    (dx - w_half * 0.70,       -d_half * (1.0 - pinch)),
+    (dx,                       -d_half),
+    (dx + w_half * 0.70,       -d_half * (1.0 + pinch * 0.5)),
+    (dx + w_half,               0.0),
+    (dx + w_half * 0.70,        d_half * (1.0 - pinch)),
+    (dx,                        d_half),
+    (dx - w_half * 0.70,        d_half * (1.0 + pinch * 0.5)),
+]
+
+# Zerknüllter Folienbeutel (gequetschte Schweißnähte oben/unten, organische Knitterfalten)
+_pouch = loft([
+    (0.000, bag_ring(0.088, 0.005,  0.00,  0.000)),
+    (0.022, bag_ring(0.089, 0.018,  0.15, -0.002)),
+    (0.078, bag_ring(0.088, 0.026, -0.18,  0.002)),
+    (0.135, bag_ring(0.080, 0.019,  0.25, -0.004)),
+    (0.190, bag_ring(0.086, 0.023, -0.16,  0.002)),
+    (0.232, bag_ring(0.089, 0.008,  0.00,  0.000)),
+    (0.250, bag_ring(0.088, 0.004,  0.00,  0.000)),
+], segs=2)
+
+# Schräg geöffnete / aufgerissene obere linke Ecke
+_tear = box(0.068, 0.040, 0.040, at=(0, 0, 0)) | rot(0, -24, 0) | move(-0.062, 0, 0.244)
+
+bag_body = (_pouch | cut(_tear))
+  | align_z0(0)
+  | smooth(40)
+  | mat("snack_red", color=(0.76, 0.20, 0.16), metallic=0.22, roughness=0.40)
+
+# Goldgelbes grafisches Farbfeld vorn & hinten (folgt exakt dem Tütenquerschnitt, ohne Text)
+decor_band = loft([
+    (0.068, bag_ring(0.072, 0.028, -0.18,  0.002)),
+    (0.135, bag_ring(0.068, 0.0225, 0.25, -0.004)),
+    (0.175, bag_ring(0.072, 0.0255, -0.16, 0.002)),
+], segs=2)
+  | smooth(35)
+  | mat("snack_yellow", color=(0.90, 0.72, 0.18), metallic=0.18, roughness=0.42)
+
+# Silberne Folien-Schweißnähte oben rechts und unten
+seams = union([
+    box(0.174, 0.007, 0.009, at=(0, 0, 0.0045)),
+    box(0.105, 0.006, 0.009, at=(0.036, 0, 0.2455)),
+]) | mat("foil_silver", color=(0.82, 0.84, 0.86), metallic=0.86, roughness=0.26)
