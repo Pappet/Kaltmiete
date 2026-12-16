@@ -709,15 +709,19 @@ impl Draft<'_> {
                     status: *status,
                     location: *to,
                 };
+                let whole = *qty == src.qty;
+                // Wandert nur ein Teil, bleibt der Rest am alten Ort und ist
+                // dort selbst ein möglicher Partner: Ein Teil zurück an den
+                // eigenen Ort ändert dann nichts und vergibt keine ID.
+                let exclude = whole.then_some(*item);
                 let partner = match *to {
                     ItemLocation::InObject { object } => {
-                        self.partner(object, &src.good, owner.as_ref(), *status, Some(*item))
+                        self.partner(object, &src.good, owner.as_ref(), *status, exclude)
                     }
                     // Getragene Posten werden nie zusammengefasst: Ein
                     // Binding auf die ID bleibt gültig.
                     ItemLocation::Carried { .. } => None,
                 };
-                let whole = *qty == src.qty;
                 if !whole {
                     let mut rest = src;
                     rest.qty -= qty;

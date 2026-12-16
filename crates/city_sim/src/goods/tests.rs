@@ -275,6 +275,42 @@ fn split_into_matching_stock_allocates_no_id() {
     assert!(items.check_invariants());
 }
 
+/// Ein Teil an denselben Ort mit gleichem Eigentümer und Status geht im
+/// Rest auf: keine neue ID, kein zweiter gleicher Posten im Objekt.
+#[test]
+fn partial_move_into_own_object_changes_nothing() {
+    let mut items = Items::default();
+    items
+        .apply(&[create("bread", 2, business(), shelf(DISPLAY))])
+        .unwrap();
+    let before = items.clone();
+    let ids = items
+        .apply(&[ItemChange::Move {
+            item: ItemId(1),
+            qty: 1,
+            to: shelf(DISPLAY),
+            owner: Some(business()),
+            status: ItemStatus::Owned,
+        }])
+        .unwrap()
+        .ids;
+    assert_eq!(ids, vec![ItemId(1)]);
+    assert_eq!(items, before);
+    // Mit anderem Eigentümer ist es ein eigener Posten (neue ID).
+    let ids = items
+        .apply(&[ItemChange::Move {
+            item: ItemId(1),
+            qty: 1,
+            to: shelf(DISPLAY),
+            owner: Some(household(1)),
+            status: ItemStatus::Owned,
+        }])
+        .unwrap()
+        .ids;
+    assert_eq!(ids, vec![ItemId(2)]);
+    assert!(items.check_invariants());
+}
+
 /// Der ID-Zähler endet vor dem für die Schätzung reservierten Wert.
 #[test]
 #[should_panic(expected = "ItemId-Zähler erschöpft")]
@@ -320,11 +356,17 @@ fn arb_change() -> impl Strategy<Value = ItemChange> {
         (1u32..3).prop_map(bag),
         prop_oneof![Just(DISPLAY), Just(FRIDGE)].prop_map(shelf),
     ];
-    let item = (0u32..12).prop_map(ItemId);
+    // Meist vorhandene IDs, selten unbekannte (0 und größer als `last_id`).
+    let item = prop_oneof![
+        6 => (1u32..7).prop_map(ItemId),
+        1 => (0u32..12).prop_map(ItemId),
+    ];
+    // Meist gültige Mengen, selten 0.
+    let qty = prop_oneof![1 => Just(0u32), 6 => 1u32..4];
     prop_oneof![
-        (
+        3 => (
             0usize..2,
-            0u32..4,
+            qty.clone(),
             owner.clone(),
             status.clone(),
             location.clone()
@@ -337,7 +379,7 @@ fn arb_change() -> impl Strategy<Value = ItemChange> {
                 at,
                 reason: CreateReason::Restock,
             }),
-        (item.clone(), 0u32..4, location, owner, status).prop_map(
+        3 => (item.clone(), qty.clone(), location, owner, status).prop_map(
             |(item, qty, to, owner, status)| ItemChange::Move {
                 item,
                 qty,
@@ -346,8 +388,8 @@ fn arb_change() -> impl Strategy<Value = ItemChange> {
                 status,
             }
         ),
-        (item.clone(), 0u32..3).prop_map(|(item, qty)| ItemChange::Consume { item, qty }),
-        item.prop_map(|item| ItemChange::Depart {
+        1 => (item.clone(), qty).prop_map(|(item, qty)| ItemChange::Consume { item, qty }),
+        1 => item.prop_map(|item| ItemChange::Depart {
             item,
             reason: DepartReason::MovingAway,
         }),
