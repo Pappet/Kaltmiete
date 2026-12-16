@@ -1,0 +1,92 @@
+# Roter Werkzeugkasten (props/tools/toolbox.glb)
+# Kaltmiete Basic Asset – Klassischer roter Stahlblech-Werkzeugkasten (46×22×22 cm, mit Griff 27 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite mit Schnallen (+Z in glTF), +Y ist Scharnierseite (-Z in glTF).
+
+w = 0.46
+d = 0.22
+body_h = 0.135
+lid_z = 0.141
+
+# Vier flache Gummipuffer an den Bodenecken (Boden bei z = 0)
+_pad = box(0.036, 0.036, 0.008, z0=0) | bevel(vertical, 0.004, segs=1)
+pads = [
+    _pad | move(-w/2 + 0.032, -d/2 + 0.030, 0),
+    _pad | move( w/2 - 0.032, -d/2 + 0.030, 0),
+    _pad | move(-w/2 + 0.032,  d/2 - 0.030, 0),
+    _pad | move( w/2 - 0.032,  d/2 - 0.030, 0),
+] | mat("rubber_dark", color=(0.13, 0.14, 0.15), roughness=0.80)
+
+# Unterer Stahlblechkasten mit umlaufenden Sicken (Verstärkungsrippen)
+_tray = box(w, d, body_h, z0=0.006)
+  | bevel(vertical, 0.010, segs=2)
+  | bevel(bottom_rim, 0.005, segs=1)
+_rib_1 = box(w + 0.008, d + 0.008, 0.010, at=(0, 0, 0.048)) | bevel(vertical, 0.010, segs=1)
+_rib_2 = box(w + 0.008, d + 0.008, 0.010, at=(0, 0, 0.098)) | bevel(vertical, 0.010, segs=1)
+
+# Abgesetzter, leicht abgeschrägter Klappdeckel oben
+_lid_rim = box(w + 0.014, d + 0.014, 0.028, z0=lid_z - 0.004)
+  | bevel(vertical, 0.012, segs=2)
+  | bevel(top_rim, 0.004, segs=1)
+_lid_crown = box(w - 0.028, d - 0.032, 0.052, z0=lid_z + 0.020)
+  | bevel(vertical, 0.012, segs=2)
+  | bevel(top_rim, 0.008, segs=2)
+_lid_ridge = box(w - 0.070, 0.088, 0.014, z0=lid_z + 0.068)
+  | bevel(all, 0.004, segs=1)
+
+toolbox_shell = union([_tray, _rib_1, _rib_2, _lid_rim, _lid_crown, _lid_ridge])
+  | mat("tool_red", color=(0.74, 0.14, 0.13), metallic=0.45, roughness=0.34)
+
+# Zwei vordere Spannverschlüsse / Schnallen (-Y) + mittlere Vorhängeschloss-Öse
+def latch_at(x_pos) = union([
+    # Untere Halteplatte + obere Gegenplatte
+    box(0.034, 0.010, 0.032, at=(x_pos, -d/2 - 0.005, lid_z - 0.022)) | bevel(all, 0.002, segs=1),
+    box(0.036, 0.012, 0.024, at=(x_pos, -d/2 - 0.008, lid_z + 0.010)) | bevel(all, 0.002, segs=1),
+    # Klappschnalle über dem Deckelspalt
+    box(0.026, 0.012, 0.046, at=(x_pos, -d/2 - 0.014, lid_z - 0.004)) | bevel(all, 0.002, segs=1),
+    # Unterer Schnallenbügel zum Aufklappen
+    box(0.030, 0.014, 0.008, at=(x_pos, -d/2 - 0.016, lid_z - 0.026)) | bevel(all, 0.002, segs=1),
+])
+
+_hasp_plate = box(0.028, 0.010, 0.036, at=(0, -d/2 - 0.008, lid_z - 0.002)) | bevel(all, 0.002, segs=1)
+_hasp_loop = torus(0.010, 0.003, segs=14, rings=8) | rot(0, 90, 0) | move(0, -d/2 - 0.018, lid_z - 0.004)
+
+# Hintere Scharniere (+Y)
+_hinges = [
+    cyl(0.006, 0.042, segs=10, axis=x, at=(-0.14, d/2 + 0.008, lid_z)),
+    cyl(0.006, 0.042, segs=10, axis=x, at=( 0.14, d/2 + 0.008, lid_z)),
+]
+
+# Seitliche Tragebügel (-X / +X) + obere Griffhalterungen
+_side_mount_l = box(0.010, 0.086, 0.018, at=(-w/2 - 0.003, 0, 0.075)) | bevel(all, 0.002, segs=1)
+_side_mount_r = box(0.010, 0.086, 0.018, at=( w/2 + 0.003, 0, 0.075)) | bevel(all, 0.002, segs=1)
+_side_grip_l = arc_tube(center=(0, 0, 0), rx=0.032, rz=0.022, start=-90, end=90, r=0.005)
+  | rot(0, 90, 0)
+  | rot(0, 0, 90)
+  | move(-w/2 - 0.006, 0, 0.073)
+_side_grip_r = arc_tube(center=(0, 0, 0), rx=0.032, rz=0.022, start=-90, end=90, r=0.005)
+  | rot(0, 90, 0)
+  | rot(0, 0, -90)
+  | move( w/2 + 0.006, 0, 0.073)
+
+_top_bracket_l = box(0.022, 0.028, 0.046, z0=lid_z + 0.076) | move(-0.095, 0, 0) | bevel(all, 0.003, segs=1)
+_top_bracket_r = box(0.022, 0.028, 0.046, z0=lid_z + 0.076) | move( 0.095, 0, 0) | bevel(all, 0.003, segs=1)
+_top_bar = cyl(0.007, 0.215, segs=14, axis=x, at=(0, 0, lid_z + 0.118))
+
+hardware = union([
+    latch_at(-0.135),
+    latch_at( 0.135),
+    _hasp_plate,
+    _hasp_loop,
+    _side_mount_l,
+    _side_mount_r,
+    _side_grip_l,
+    _side_grip_r,
+    _top_bracket_l,
+    _top_bracket_r,
+    _top_bar,
+] + _hinges) | smooth(35) | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.20)
+
+# Schwarzer geriffelter Kunststoff-Tragegriff oben auf dem Bügel
+top_grip = cyl(0.015, 0.125, segs=18, axis=x, at=(0, 0, lid_z + 0.118))
+  | bevel(all, 0.002, segs=1)
+  | mat("handle_dark", color=(0.14, 0.15, 0.16), roughness=0.68)

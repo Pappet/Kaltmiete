@@ -1,0 +1,103 @@
+# Sicherungskasten / Stromzählerkasten (props/heating/fuse_box.glb)
+# Kaltmiete Basic Asset – Aufputz-Zählerschrank & Unterverteilung für Flur & Keller (52×18×70 cm, Rohre bis 86 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Bedienfront (+Z in glTF), +Y ist Wandseite (-Z in glTF).
+
+w = 0.52
+d = 0.18
+h = 0.70
+
+# Stahlblech-Gehäuse (RAL 7035 Lichtgrau) mit Wandmontage-Laschen hinten (+Y)
+_box_outer = box(w, d, h, z0=0)
+  | bevel(vertical, 0.008, segs=1)
+  | bevel(top_rim, 0.006, segs=1)
+_meter_recess = box(0.20, 0.08, 0.28, at=(-0.10, -d/2 + 0.02, 0.45))
+_breaker_recess = box(0.38, 0.07, 0.16, at=(0.0, -d/2 + 0.02, 0.18))
+_bracket_l = box(0.035, 0.012, 0.06, at=(-w/2 + 0.05, d/2 - 0.006, h - 0.05))
+_bracket_r = box(0.035, 0.012, 0.06, at=( w/2 - 0.05, d/2 - 0.006, h - 0.05))
+
+cabinet = (union([_box_outer, _bracket_l, _bracket_r]) | cut(_meter_recess) | cut(_breaker_recess))
+  | mat("cabinet_grey", color=(0.76, 0.77, 0.75), metallic=0.22, roughness=0.44)
+
+# Schranktür-Rahmen vorn (leicht aufgesetzt, mit Sichtfenstern für Zähler und Sicherungsautomaten)
+_door_plate = box(w - 0.024, 0.018, h - 0.028, at=(0, -d/2 - 0.006, h/2))
+  | bevel(all, 0.004, segs=1)
+_win_meter = box(0.17, 0.04, 0.25, at=(-0.10, -d/2 - 0.006, 0.45))
+_win_breaker = box(0.35, 0.04, 0.13, at=(0.0, -d/2 - 0.006, 0.18))
+door = (_door_plate | cut(_win_meter) | cut(_win_breaker))
+  | mat("cabinet_door_grey", color=(0.81, 0.82, 0.80), metallic=0.20, roughness=0.40)
+
+# Scharniere links und Drehriegel-Schloss rechts
+hinges = [
+    cyl(0.007, 0.036, segs=10, at=(-w/2 + 0.016, -d/2 - 0.014, 0.14)),
+    cyl(0.007, 0.036, segs=10, at=(-w/2 + 0.016, -d/2 - 0.014, 0.56)),
+] | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+door_latch = union([
+    cyl(0.014, 0.012, segs=16, axis=y, at=(w/2 - 0.045, -d/2 - 0.016, 0.36)),
+    box(0.012, 0.018, 0.042, at=(w/2 - 0.045, -d/2 - 0.020, 0.36)) | bevel(all, 0.002, segs=1),
+]) | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# Klassischer schwarzer Ferraris-Stromzähler hinter dem oberen Sichtfenster
+_meter_body = box(0.15, 0.045, 0.22, at=(-0.10, -d/2 + 0.032, 0.45)) | bevel(all, 0.006, segs=1)
+meter_housing = _meter_body
+  | mat("meter_black", color=(0.12, 0.13, 0.14), roughness=0.42)
+
+meter_plate = box(0.11, 0.008, 0.12, at=(-0.10, -d/2 + 0.008, 0.47))
+  | mat("dial_white", color=(0.93, 0.92, 0.88), roughness=0.55)
+
+meter_counter = box(0.075, 0.010, 0.022, at=(-0.10, -d/2 + 0.006, 0.50))
+  | mat("meter_black", color=(0.12, 0.13, 0.14), roughness=0.42)
+
+meter_disc = cyl(0.026, 0.008, segs=18, at=(-0.10, -d/2 + 0.028, 0.42))
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# Glasscheibe vor dem Stromzähler (halbtransparent)
+meter_glass = box(0.175, 0.006, 0.255, at=(-0.10, -d/2 - 0.004, 0.45))
+  | mat("window_glass", color=(0.78, 0.88, 0.92), alpha=0.34, roughness=0.08, metallic=0.05)
+
+# Hutschienen-Sicherungsautomaten (Reihe Leitungsschutzschalter unten)
+breakers = [
+    box(0.024, 0.038, 0.095, at=(-0.135 + i * 0.030, -d/2 + 0.028, 0.18)) | bevel(all, 0.003, segs=1)
+    for i in range(9)
+] | mat("breaker_white", color=(0.93, 0.93, 0.91), roughness=0.35)
+
+breaker_toggles = [
+    box(0.014, 0.016, 0.012, at=(-0.135 + i * 0.030, -d/2 + 0.006, 0.185))
+    for i in range(9)
+] | mat("meter_black", color=(0.12, 0.13, 0.14), roughness=0.42)
+
+# FI-Schutzschalter / Hauptschalter rechts (rot abgesetzter Kippschalter)
+rcd_module = box(0.054, 0.038, 0.095, at=(0.138, -d/2 + 0.028, 0.18))
+  | bevel(all, 0.003, segs=1)
+  | mat("breaker_white", color=(0.93, 0.93, 0.91), roughness=0.35)
+
+rcd_toggle = box(0.026, 0.018, 0.016, at=(0.138, -d/2 + 0.006, 0.185))
+  | mat("safety_red", color=(0.78, 0.16, 0.14), roughness=0.36)
+
+# Rauchglas-Schutzklappe vor der Sicherungsreihe
+breaker_cover = box(0.355, 0.006, 0.135, at=(0.0, -d/2 - 0.004, 0.18))
+  | mat("smoke_glass", color=(0.30, 0.38, 0.44), alpha=0.38, roughness=0.10, metallic=0.05)
+
+# Gelbes Hochspannungs-Warndreieck rechts auf der Tür
+_warn_tri = extrude2d([(-0.045, -0.034), (0.045, -0.034), (0.0, 0.044)], -0.003, 0.003)
+  | rot(90, 0, 0)
+  | move(0.11, -d/2 - 0.016, 0.50)
+hazard_sign = _warn_tri
+  | mat("warning_yellow", color=(0.95, 0.78, 0.08), roughness=0.34)
+
+# Kleiner Blitz-Balken auf dem Warndreieck
+hazard_bolt = union([
+    box(0.007, 0.004, 0.026, at=(0, 0, 0)) | rot(0, -18, 0) | move(0.112, -d/2 - 0.018, 0.510),
+    box(0.007, 0.004, 0.024, at=(0, 0, 0)) | rot(0, -18, 0) | move(0.108, -d/2 - 0.018, 0.494),
+]) | mat("meter_black", color=(0.12, 0.13, 0.14), roughness=0.42)
+
+# Kabelverschraubungen und Aufputz-Leerrohre oben (+Z)
+glands = [
+    cyl(0.016, 0.026, segs=14, z0=h - 0.004) | move(-0.14 + i * 0.095, 0.02, 0)
+    for i in range(4)
+] | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.75)
+
+conduits = [
+    cyl(0.011, 0.16, segs=14, z0=h + 0.016) | move(-0.14 + i * 0.095, 0.02, 0)
+    for i in range(4)
+] | mat("conduit_grey", color=(0.48, 0.50, 0.53), roughness=0.48)

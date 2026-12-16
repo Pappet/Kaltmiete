@@ -1,6 +1,6 @@
 # Vorschau-Katalog: Prozedurale Basic-Assets (`.sculta`)
 
-Übersicht aller 67 parametrischen Basic-Assets unter `assets/sources/props/`.
+Übersicht aller 75 parametrischen Basic-Assets unter `assets/sources/props/`.
 Die zugehörigen `.glb`-Dateien werden mit `./scripts/build-assets.sh` erzeugt; die
 Vorschaubilder lassen sich mit `./scripts/build-assets.sh --render assets/sources/previews`
 jederzeit aktualisieren. Hinweise zu Maßstab, Palette, Workflow und Fallstricken
@@ -20,11 +20,12 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Schreibtisch](props/furniture/desk.sculta)<br>`props/furniture/desk.glb` | ![Schreibtisch](previews/desk.png) | [Schreibtischstuhl](props/furniture/office_chair.sculta)<br>`props/furniture/office_chair.glb` | ![Schreibtischstuhl](previews/office_chair.png) |
 | [Kommode](props/furniture/dresser.sculta)<br>`props/furniture/dresser.glb` | ![Kommode](previews/dresser.png) | [Garderobenständer](props/furniture/coat_rack.sculta)<br>`props/furniture/coat_rack.glb` | ![Garderobenständer](previews/coat_rack.png) |
 
-## Küche, Sanitär & Heizung (16)
+## Küche, Sanitär & Heizung (18)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
-| [Rippenheizkörper](props/heating/radiator_old.sculta)<br>`props/heating/radiator_old.glb` | ![Rippenheizkörper](previews/radiator_old.png) | [Küchenherd](props/kitchen/stove.sculta)<br>`props/kitchen/stove.glb` | ![Küchenherd](previews/stove.png) |
+| [Rippenheizkörper](props/heating/radiator_old.sculta)<br>`props/heating/radiator_old.glb` | ![Rippenheizkörper](previews/radiator_old.png) | [Heizkessel](props/heating/boiler.sculta)<br>`props/heating/boiler.glb` | ![Heizkessel](previews/boiler.png) |
+| [Sicherungskasten](props/heating/fuse_box.sculta)<br>`props/heating/fuse_box.glb` | ![Sicherungskasten](previews/fuse_box.png) | [Küchenherd](props/kitchen/stove.sculta)<br>`props/kitchen/stove.glb` | ![Küchenherd](previews/stove.png) |
 | [Kühlschrank](props/kitchen/fridge.sculta)<br>`props/kitchen/fridge.glb` | ![Kühlschrank](previews/fridge.png) | [Küchenspüle](props/kitchen/kitchen_sink.sculta)<br>`props/kitchen/kitchen_sink.glb` | ![Küchenspüle](previews/kitchen_sink.png) |
 | [Mikrowelle](props/kitchen/microwave.sculta)<br>`props/kitchen/microwave.glb` | ![Mikrowelle](previews/microwave.png) | [Filterkaffeemaschine](props/kitchen/coffee_maker.sculta)<br>`props/kitchen/coffee_maker.glb` | ![Filterkaffeemaschine](previews/coffee_maker.png) |
 | [Wasserkocher](props/kitchen/kettle.sculta)<br>`props/kitchen/kettle.glb` | ![Wasserkocher](previews/kettle.png) | [Küchen-Hängeschrank](props/kitchen/upper_cabinet.sculta)<br>`props/kitchen/upper_cabinet.glb` | ![Küchen-Hängeschrank](previews/upper_cabinet.png) |
@@ -32,6 +33,14 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Toilette](props/sanitary/toilet.sculta)<br>`props/sanitary/toilet.glb` | ![Toilette](previews/toilet.png) | [Dusche](props/sanitary/shower.sculta)<br>`props/sanitary/shower.glb` | ![Dusche](previews/shower.png) |
 | [Waschbecken & Hahn](props/sanitary/faucet.sculta)<br>`props/sanitary/faucet.glb` | ![Waschbecken](previews/faucet.png) | [Waschmaschine](props/sanitary/washing_machine.sculta)<br>`props/sanitary/washing_machine.glb` | ![Waschmaschine](previews/washing_machine.png) |
 | [Wäschekorb](props/sanitary/laundry_basket.sculta)<br>`props/sanitary/laundry_basket.glb` | ![Wäschekorb](previews/laundry_basket.png) | [Klopapier-Ständer](props/sanitary/toilet_paper_holder.sculta)<br>`props/sanitary/toilet_paper_holder.glb` | ![Klopapier-Ständer](previews/toilet_paper_holder.png) |
+
+## Werkzeug, Handwerk & Keller (6)
+
+| Asset | Vorschau | Asset | Vorschau |
+| --- | --- | --- | --- |
+| [Werkzeugkasten](props/tools/toolbox.sculta)<br>`props/tools/toolbox.glb` | ![Werkzeugkasten](previews/toolbox.png) | [Farbeimer & Roller](props/tools/paint_bucket.sculta)<br>`props/tools/paint_bucket.glb` | ![Farbeimer und Roller](previews/paint_bucket.png) |
+| [Klapp-Trittleiter](props/tools/stepladder.sculta)<br>`props/tools/stepladder.glb` | ![Klapp-Trittleiter](previews/stepladder.png) | [Schneeschaufel](props/tools/snow_shovel.sculta)<br>`props/tools/snow_shovel.glb` | ![Schneeschaufel](previews/snow_shovel.png) |
+| [Kehrbesen](props/tools/broom.sculta)<br>`props/tools/broom.glb` | ![Kehrbesen](previews/broom.png) | [Schwerlastregal](props/tools/shelving_rack.sculta)<br>`props/tools/shelving_rack.glb` | ![Schwerlastregal](previews/shelving_rack.png) |
 
 ## Alltag, Getränke & Verpackungen (17)
 
