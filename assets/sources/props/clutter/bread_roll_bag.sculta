@@ -1,0 +1,43 @@
+# Brötchentüte (props/clutter/bread_roll_bag.glb)
+# Kaltmiete Basic Asset – Papier-Bäckertüte mit umgeschlagenem Rand und 3 herausschauenden Brötchen (15×9×22 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+# Vorgesehen für Warentyp `breakfast`.
+
+# Konischer Kraftpapier-Beutel (rechteckiger Boden, leicht ausgestellt bis zum Umschlagrand)
+_bag_outer = loft([
+    (0.000, [(-0.070, -0.040), (0.070, -0.040), (0.070, 0.040), (-0.070, 0.040)]),
+    (0.155, [(-0.075, -0.044), (0.075, -0.044), (0.075, 0.044), (-0.075, 0.044)]),
+], segs=1) | bevel(vertical, 0.006, segs=1)
+
+# Umgeschlagener Papierkragen am oberen Rand
+_cuff = loft([
+    (0.128, [(-0.079, -0.048), (0.079, -0.048), (0.079, 0.048), (-0.079, 0.048)]),
+    (0.158, [(-0.078, -0.047), (0.078, -0.047), (0.078, 0.047), (-0.078, 0.047)]),
+], segs=1) | bevel(vertical, 0.006, segs=1)
+
+_bag_inner = loft([
+    (0.080, [(-0.064, -0.034), (0.064, -0.034), (0.064, 0.034), (-0.064, 0.034)]),
+    (0.175, [(-0.070, -0.040), (0.070, -0.040), (0.070, 0.040), (-0.070, 0.040)]),
+], segs=1)
+
+paper_bag = (union([_bag_outer, _cuff]) | cut(_bag_inner))
+  | mat("kraft_paper", color=(0.76, 0.60, 0.41), roughness=0.88)
+
+# Dezenter roter Bäcker-Zierstreifen außen (ohne Schriftzug, innen ausgeschnitten)
+_stripe_raw = box(0.146, 0.091, 0.022, at=(0, 0, 0.078))
+  | bevel(vertical, 0.004, segs=1)
+stripe_band = (_stripe_raw | cut(_bag_inner | move(0, 0, -0.02)))
+  | mat("bakery_red", color=(0.70, 0.24, 0.18), roughness=0.72)
+
+# Drei goldbraune Brötchen, die oben aus der Tüte herausschauen (bis z ≈ 0,22 m)
+def roll(rx_a, ry_a, rz_a) = (
+    sphere(0.040, segs=18, rings=12)
+    | scale(1.12, 0.92, 0.78)
+    | cut(box(0.068, 0.010, 0.018, at=(0, 0, 0.028)))
+) | rot(rx_a, ry_a, rz_a)
+
+rolls = union([
+    roll( 18, -16, -12) | move(-0.032, -0.008, 0.168),
+    roll( 14,  18,  15) | move( 0.034, -0.006, 0.166),
+    roll(-14,   4,   6) | move( 0.002,  0.010, 0.184),
+]) | smooth(35) | mat("roll_golden", color=(0.78, 0.56, 0.26), roughness=0.72)
