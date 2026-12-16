@@ -1385,8 +1385,21 @@ fn business_metrics_per_day() {
         .map(|(good, &n)| Money(shops.goods[good].purchase_price.cents() * n as i64))
         .sum();
     assert_eq!(kiosk.purchase_cost, cost);
-    // Bestand am Tagesende = Ziel minus Verkauf und Laufkundschaft plus
-    // Lieferung ist schwer zu fassen; der Bestand passt aber zu `Items`.
+    // Bestand am Tagesende = Startbestand (Ziel 20) + Lieferung − Verkauf
+    // (Laufkundschaft ist ohne Balance-Werte 0; die Auslagen werden nie leer,
+    // also greift das Nachfüllen beim Nehmen, das bis 8a noch an ist, nicht).
+    let sold = day
+        .goods
+        .purchases
+        .get(&format!("{SHOPS}/kiosk/snack"))
+        .copied()
+        .unwrap_or(0);
+    assert!(kiosk.sold_out_minutes["snack"] == 0, "{kiosk:?}");
+    assert_eq!(
+        kiosk.stock["snack"] + sold,
+        20 + kiosk.delivered["snack"],
+        "verkauft {sold}"
+    );
     let csv = report.to_csv();
     assert!(
         csv.contains(&format!("1,geoeffnet_min,{SHOPS}/kiosk,")),
@@ -1408,5 +1421,30 @@ fn business_metrics_per_day() {
         "restkunden_max_min",
     ] {
         assert!(!csv.contains(&format!(",{metric},")), "{metric}");
+    }
+}
+
+/// Entwurf 6.2, 9: Ohne Bäcker hat die Bäckerei keine Kundenfenster und ist
+/// an jedem Öffnungstag „heute geschlossen“; der Kiosk mit Personal nicht.
+/// Gelesen am Tagesende aus dem Öffnungsplan desselben Tages.
+#[test]
+fn closed_today_without_staff_in_metrics() {
+    let mut shops = business_registry();
+    shops
+        .replace_household_role(SHOPS, "baker", "unemployed")
+        .unwrap();
+    let report = run(&shops_config(2, Vec::new()), &shops).unwrap();
+    for day in &report.days {
+        let bakery = &day.businesses[&format!("{SHOPS}/bakery")];
+        let kiosk = &day.businesses[&format!("{SHOPS}/kiosk")];
+        assert!(bakery.closed_today, "Tag {}: {bakery:?}", day.day);
+        assert_eq!(bakery.open_minutes, 0, "Tag {}", day.day);
+        assert!(!kiosk.closed_today, "Tag {}: {kiosk:?}", day.day);
+        assert!(kiosk.open_minutes > 0, "Tag {}", day.day);
+    }
+    let csv = report.to_csv();
+    for day in 1..=2 {
+        assert!(csv.contains(&format!("{day},heute_geschlossen,{SHOPS}/bakery,1\n")));
+        assert!(csv.contains(&format!("{day},heute_geschlossen,{SHOPS}/kiosk,0\n")));
     }
 }

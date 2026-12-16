@@ -859,6 +859,8 @@ pub(crate) fn run_with_hook(
             closings.forget_before(now);
         }
     }
+    // Am Laufende noch nicht leer gesehene Einheiten zählen bis zum Ende.
+    closings.flush(end);
     // Am Laufende offene Tasks zählen bis zum Ende.
     for (_, mut task) in std::mem::take(&mut open) {
         task.end = end;
@@ -1297,17 +1299,32 @@ impl ClosingWatch {
             .collect();
         for (account, closes) in done {
             self.rest_open.remove(&(account.clone(), closes));
-            // Der Haltepunkt `closes + 1` zeigt den Zustand direkt nach dem
-            // Schluss-Tick: leer heißt 0 Minuten.
-            let ticks = (now.ticks() - closes.ticks()).saturating_sub(1);
-            let minutes = ticks.div_ceil(SimTime::TICKS_PER_MINUTE);
-            let m = self
-                .rest_max
-                .entry(closes.day())
-                .or_default()
-                .entry(account_key(&account))
-                .or_default();
-            *m = (*m).max(minutes);
+            self.record_rest(&account, closes, now);
+        }
+    }
+
+    /// Rest von `closes` bis zum Haltepunkt `until`. Der Haltepunkt
+    /// `closes + 1` zeigt den Zustand direkt nach dem Schluss-Tick: leer heißt
+    /// 0 Minuten.
+    fn record_rest(&mut self, account: &AccountId, closes: SimTime, until: SimTime) {
+        let ticks = (until.ticks() - closes.ticks()).saturating_sub(1);
+        let minutes = ticks.div_ceil(SimTime::TICKS_PER_MINUTE);
+        let m = self
+            .rest_max
+            .entry(closes.day())
+            .or_default()
+            .entry(account_key(account))
+            .or_default();
+        *m = (*m).max(minutes);
+    }
+
+    /// Laufende: Einheiten, die seit ihrem Schluss nie leer waren, zählen bis
+    /// `end` (sonst stünde dort 0).
+    fn flush(&mut self, end: SimTime) {
+        for (account, closes) in std::mem::take(&mut self.rest_open) {
+            if closes < end {
+                self.record_rest(&account, closes, end);
+            }
         }
     }
 
