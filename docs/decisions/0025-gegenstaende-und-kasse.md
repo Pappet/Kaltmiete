@@ -351,8 +351,15 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   sperrte die Aufbruchsregel. `nobody_stays_critical_for_two_hours_seeds_1_to_12`
   zeigt das und läuft bis zu einer Entscheidung nur mit `--ignored`.
   `nobody_stays_critical_for_two_hours` prüft neben den Seeds 1–3 auch 4,
-  8, 10 und 11 und sichert so den zweiten Tisch: Ohne ihn wird er auf genau
-  diesen vier Seeds rot (Mutationsprobe).
+  8, 10 und 11. Mutationsproben: Ohne beide zweiten Tische wird er auf genau
+  diesen vier Seeds rot, ohne den im Kiosk-Lager auf 10 und 11. Ohne den
+  zweiten Tisch in der Bäckerei allein bleibt er grün, nur der Snapshot
+  `tagesablauf_baker` ändert sich. Gegenprobe über die Seeds 1–36 mit nur
+  dem zweiten Kiosk-Tisch (Erwartungen aus `mini_7_tage`): 4 statt 6
+  Verstöße, alle Bäcker-Hunger (Seeds 15, 17, 21, 30), auf 1–12 keiner;
+  `nobody_stays_critical_for_two_hours_seeds_1_to_12` ist dann grün. Ein
+  Nutzen des zweiten Bäckerei-Tisches ist damit nicht belegt; die Bäcker-Fälle
+  hängen am Wurf, nicht an der Belegung. Ob er bleibt, ist offen.
   Gemessen, aber nicht übernommen (Seeds 1–36, Episoden über 120 min):
   Wecken bei freiem Essplatz 4, zusammen mit dem zweiten Tisch 2–3 (auf
   1–12 je nach Fassung 0 oder 1, Seed 2 genau an der Grenze); Aufbruchsregel

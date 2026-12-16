@@ -949,7 +949,8 @@ fn commuters_stay_fed() {
 /// (sieben Tage, alle 10 Minuten gemessen, Seeds parallel). Zu den Seeds 1–3
 /// kommen 4, 8, 10 und 11: Mit nur einem Personaltisch je Betrieb lag dort
 /// Personal über zwei Stunden unter Hunger 10 (Notiz 0025, Robustheit nach
-/// F7). Sie sichern den zweiten Personaltisch.
+/// F7). Sie sichern den zweiten Personaltisch im Kiosk-Lager; den zweiten in
+/// der Bäckerei sichert nur der Snapshot `tagesablauf_baker` (Notiz 0025).
 #[test]
 fn nobody_stays_critical_for_two_hours() {
     assert_nobody_stays_critical_on(&[1, 2, 3, 4, 8, 10, 11]);
