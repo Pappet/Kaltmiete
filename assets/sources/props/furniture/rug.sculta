@@ -1,0 +1,30 @@
+# Teppich (props/furniture/rug.glb)
+# Kaltmiete Basic Asset – Flacher Wohnzimmer-/Schlafzimmerteppich (200×140 cm) mit Kontrastrand, Boden bei z = 0.
+# Ausrichtung: symmetrisch, -Y ist vorn (+Z in glTF).
+
+w = 2.00
+d = 1.40
+
+# Gewebtes Grundfeld (warmes Naturcreme, Bodenkontakt exakt bei z = 0)
+rug_base = box(w, d, 0.009, z0=0)
+  | bevel(vertical, 0.014, segs=1)
+  | bevel(top_rim, 0.003, segs=1)
+  | mat("rug_cream", color=(0.84, 0.79, 0.70), roughness=0.94)
+
+# Kontrastierender umlaufender Rand (Terrakotta)
+_border_outer = box(w - 0.10, d - 0.10, 0.005, z0=0.007)
+  | bevel(vertical, 0.010, segs=1)
+  | bevel(top_rim, 0.0018, segs=1)
+_border_cut = box(w - 0.34, d - 0.34, 0.020, z0=0.002)
+  | bevel(vertical, 0.008, segs=1)
+
+rug_border = (_border_outer | cut(_border_cut))
+  | mat("rug_terracotta", color=(0.56, 0.30, 0.23), roughness=0.92)
+
+# Schmale innere Akzentlinie (gedecktes Taubenblau)
+_accent_outer = box(w - 0.40, d - 0.40, 0.0045, z0=0.007)
+  | bevel(top_rim, 0.0014, segs=1)
+_accent_cut = box(w - 0.46, d - 0.46, 0.020, z0=0.002)
+
+rug_accent = (_accent_outer | cut(_accent_cut))
+  | mat("rug_slate", color=(0.36, 0.47, 0.55), roughness=0.92)

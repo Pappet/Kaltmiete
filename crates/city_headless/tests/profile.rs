@@ -48,7 +48,7 @@ fn profile_keeps_the_simulation() {
         "system apply_intents",
         "system wake_agents",
         "system decide_actions",
-        "system advance_travel",
+        "system advance_tasks",
         "system advance_interactions",
         "system generate_day_plans_system",
     ] {
