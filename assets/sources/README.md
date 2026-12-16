@@ -1,6 +1,6 @@
 # Vorschau-Katalog: Prozedurale Basic-Assets (`.sculta`)
 
-Übersicht aller 34 parametrischen Basic-Assets unter `assets/sources/props/`.
+Übersicht aller 42 parametrischen Basic-Assets unter `assets/sources/props/`.
 Die zugehörigen `.glb`-Dateien werden mit `./scripts/build-assets.sh` erzeugt; die
 Vorschaubilder lassen sich mit `./scripts/build-assets.sh --render assets/sources/previews`
 jederzeit aktualisieren. Hinweise zu Maßstab, Palette, Workflow und Fallstricken
@@ -16,14 +16,18 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Kleiderschrank](props/furniture/wardrobe.sculta)<br>`props/furniture/wardrobe.glb` | ![Kleiderschrank](previews/wardrobe.png) | [Bücherregal](props/furniture/bookshelf.sculta)<br>`props/furniture/bookshelf.glb` | ![Bücherregal](previews/bookshelf.png) |
 | [Stehlampe](props/furniture/floor_lamp.sculta)<br>`props/furniture/floor_lamp.glb` | ![Stehlampe](previews/floor_lamp.png) | [Zimmerpflanze](props/furniture/houseplant.sculta)<br>`props/furniture/houseplant.glb` | ![Zimmerpflanze](previews/houseplant.png) |
 
-## Küche, Sanitär & Heizung (8)
+## Küche, Sanitär & Heizung (16)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
 | [Rippenheizkörper](props/heating/radiator_old.sculta)<br>`props/heating/radiator_old.glb` | ![Rippenheizkörper](previews/radiator_old.png) | [Küchenherd](props/kitchen/stove.sculta)<br>`props/kitchen/stove.glb` | ![Küchenherd](previews/stove.png) |
 | [Kühlschrank](props/kitchen/fridge.sculta)<br>`props/kitchen/fridge.glb` | ![Kühlschrank](previews/fridge.png) | [Küchenspüle](props/kitchen/kitchen_sink.sculta)<br>`props/kitchen/kitchen_sink.glb` | ![Küchenspüle](previews/kitchen_sink.png) |
+| [Mikrowelle](props/kitchen/microwave.sculta)<br>`props/kitchen/microwave.glb` | ![Mikrowelle](previews/microwave.png) | [Filterkaffeemaschine](props/kitchen/coffee_maker.sculta)<br>`props/kitchen/coffee_maker.glb` | ![Filterkaffeemaschine](previews/coffee_maker.png) |
+| [Wasserkocher](props/kitchen/kettle.sculta)<br>`props/kitchen/kettle.glb` | ![Wasserkocher](previews/kettle.png) | [Küchen-Hängeschrank](props/kitchen/upper_cabinet.sculta)<br>`props/kitchen/upper_cabinet.glb` | ![Küchen-Hängeschrank](previews/upper_cabinet.png) |
+| [Tret-Mülleimer](props/kitchen/kitchen_bin.sculta)<br>`props/kitchen/kitchen_bin.glb` | ![Tret-Mülleimer](previews/kitchen_bin.png) | [Bad-Spiegelschrank](props/sanitary/mirror_cabinet.sculta)<br>`props/sanitary/mirror_cabinet.glb` | ![Bad-Spiegelschrank](previews/mirror_cabinet.png) |
 | [Toilette](props/sanitary/toilet.sculta)<br>`props/sanitary/toilet.glb` | ![Toilette](previews/toilet.png) | [Dusche](props/sanitary/shower.sculta)<br>`props/sanitary/shower.glb` | ![Dusche](previews/shower.png) |
 | [Waschbecken & Hahn](props/sanitary/faucet.sculta)<br>`props/sanitary/faucet.glb` | ![Waschbecken](previews/faucet.png) | [Waschmaschine](props/sanitary/washing_machine.sculta)<br>`props/sanitary/washing_machine.glb` | ![Waschmaschine](previews/washing_machine.png) |
+| [Wäschekorb](props/sanitary/laundry_basket.sculta)<br>`props/sanitary/laundry_basket.glb` | ![Wäschekorb](previews/laundry_basket.png) | [Klopapier-Ständer](props/sanitary/toilet_paper_holder.sculta)<br>`props/sanitary/toilet_paper_holder.glb` | ![Klopapier-Ständer](previews/toilet_paper_holder.png) |
 
 ## Alltag, Getränke & Verpackungen (8)
 

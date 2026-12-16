@@ -1,0 +1,44 @@
+# Küchen-Hängeschrank (props/kitchen/upper_cabinet.glb)
+# Kaltmiete Basic Asset – Zweitüriger Küchen-Oberschrank (100×34×72 cm), passend zu kitchen_sink.
+# Ausrichtung: -Y ist Türfront (+Z in glTF), +Y ist Wandseite (-Z in glTF), Unterkante bei z = 0 (Wandmontage-Höhe über Transform).
+
+w = 1.00
+d = 0.34
+h = 0.72
+
+# Korpus (Creme-Weiß matt, exakt passend zum Unterschrank von kitchen_sink; Nut für Unterbauleuchte)
+_carcass = box(w, d - 0.02, h - 0.024, z0=0)
+  | move(0, 0.01, 0)
+  | bevel(vertical, 0.006, segs=1)
+_light_recess = box(0.70, 0.055, 0.022, at=(0, 0.04, 0.008))
+_top_molding = box(w + 0.02, d, 0.026, z0=h - 0.026)
+  | bevel(top_rim, 0.005, segs=1)
+cabinet = union([(_carcass | cut(_light_recess)), _top_molding])
+  | mat("cabinet_cream", color=(0.88, 0.86, 0.82), roughness=0.58)
+
+# Zwei Schranktüren vorn (-Y) mit sauberem Spalt unter der Kranzleiste
+_door = box(w/2 - 0.018, 0.020, h - 0.044, z0=0.012) | bevel(all, 0.004, segs=1)
+door_l = _door | move(-w/4, -d/2 + 0.005, 0)
+  | mat("cabinet_front", color=(0.91, 0.89, 0.85), roughness=0.52)
+door_r = _door | move( w/4, -d/2 + 0.005, 0)
+  | mat("cabinet_front", color=(0.91, 0.89, 0.85), roughness=0.52)
+
+# Zwei Chrom-Stangengriffe im unteren Griffbereich (mit Stegen zur Tür)
+def cab_handle(px) = union([
+    cyl(0.007, 0.12, segs=12, at=(px, -d/2 - 0.022, 0.14)),
+    cyl(0.005, 0.022, segs=10, axis=y, at=(px, -d/2 - 0.012, 0.095)),
+    cyl(0.005, 0.022, segs=10, axis=y, at=(px, -d/2 - 0.012, 0.185)),
+])
+
+handles = [
+    cab_handle(-0.05),
+    cab_handle( 0.05),
+] | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# Flache Unterbau-Arbeitsleuchte in der Aussparung unter dem Schrank (bündig ab z = 0)
+light_bar = box(0.68, 0.045, 0.016, at=(0, 0.04, 0.008))
+  | bevel(all, 0.003, segs=1)
+  | mat("brushed_steel", color=(0.74, 0.76, 0.78), metallic=0.85, roughness=0.30)
+
+light_diffuser = box(0.62, 0.030, 0.008, at=(0, 0.04, 0.004))
+  | mat("underlight_warm", color=(1.0, 0.94, 0.80), emissive=(1.0, 0.86, 0.56), emissive_strength=1.3, roughness=0.25)

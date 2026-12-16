@@ -1,0 +1,91 @@
+# Filterkaffeemaschine (props/kitchen/coffee_maker.glb)
+# Kaltmiete Basic Asset – Klassische Filterkaffeemaschine mit Glaskanne (21×24×33 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite mit Kanne & Griff (+Z in glTF), +Y ist Wassertank-Rückseite (-Z in glTF).
+
+# Bodenplatte + Sockel mit Aussparung für die Warmhalteplatte (Boden bei z = 0)
+_base_plate = box(0.20, 0.23, 0.036, z0=0)
+  | bevel(vertical, 0.022, segs=2)
+  | bevel(top_rim, 0.005, segs=1)
+_column = box(0.18, 0.088, 0.285, at=(0, 0.068, 0.03 + 0.285/2))
+  | bevel(vertical, 0.018, segs=2)
+_top_arm = box(0.18, 0.215, 0.042, at=(0, 0.004, 0.302))
+  | bevel(vertical, 0.020, segs=2)
+  | bevel(top_rim, 0.006, segs=1)
+_filter_cone = cone(0.064, 0.038, 0.092, segs=24, at=(0, -0.036, 0.238))
+  | smooth(35)
+
+housing = union([_base_plate, _column, _top_arm, _filter_cone])
+  | mat("appliance_anthracite", color=(0.18, 0.19, 0.21), roughness=0.38)
+
+# Gebürstete Edelstahl-Akzente (Warmhalteplatte + Frontblende oben)
+hotplate = cyl(0.062, 0.008, segs=26, z0=0.034)
+  | move(0, -0.036, 0)
+  | mat("brushed_steel", color=(0.76, 0.78, 0.80), metallic=0.88, roughness=0.24)
+
+top_trim = box(0.14, 0.012, 0.026, at=(0, -0.102, 0.302))
+  | bevel(all, 0.003, segs=1)
+  | mat("brushed_steel", color=(0.76, 0.78, 0.80), metallic=0.88, roughness=0.24)
+
+# Wassertank-Deckel oben auf dem Brühkopf
+water_lid = box(0.15, 0.075, 0.014, z0=0.320)
+  | move(0, 0.065, 0)
+  | bevel(vertical, 0.014, segs=2)
+  | bevel(top_rim, 0.004, segs=1)
+  | mat("lid_dark", color=(0.13, 0.14, 0.16), roughness=0.42)
+
+# Transluzenter Wasserstandsanzeiger hinten seitlich (+Y / -X)
+water_gauge = box(0.014, 0.032, 0.20, at=(-0.085, 0.068, 0.165))
+  | bevel(vertical, 0.003, segs=1)
+  | mat("water_clear", color=(0.72, 0.88, 0.96), alpha=0.45, roughness=0.10)
+
+# Rot beleuchteter Netzschalter vorn rechts am Sockel
+power_switch = box(0.016, 0.014, 0.016, at=(0.070, -0.112, 0.020))
+  | bevel(all, 0.002, segs=1)
+  | mat("switch_red", color=(0.90, 0.18, 0.14), emissive=(0.88, 0.15, 0.10), emissive_strength=1.5, roughness=0.25)
+
+# Glaskanne auf der Warmhalteplatte (hohl über revolve, mit Kaffeefüllung)
+carafe_glass = revolve([
+    (0.048, 0.042),
+    (0.064, 0.056),
+    (0.066, 0.082),
+    (0.058, 0.118),
+    (0.048, 0.148),
+    (0.048, 0.162),
+    (0.044, 0.162),
+    (0.044, 0.148),
+    (0.054, 0.118),
+    (0.062, 0.082),
+    (0.060, 0.058),
+    (0.045, 0.046),
+    (0.000, 0.046),
+], segs=28)
+  | move(0, -0.036, 0)
+  | smooth(45)
+  | mat("carafe_glass", color=(0.82, 0.90, 0.92), alpha=0.38, roughness=0.07, metallic=0.05)
+
+# Gebrühter schwarzer Kaffee in der unteren Kannen-Hälfte
+coffee_liquid = revolve([
+    (0.044, 0.048),
+    (0.058, 0.059),
+    (0.060, 0.082),
+    (0.054, 0.108),
+    (0.000, 0.108),
+], segs=24)
+  | move(0, -0.036, 0)
+  | smooth(40)
+  | mat("coffee_dark", color=(0.11, 0.05, 0.02), roughness=0.14)
+
+# Schwarzer Kannen-Deckel, Haltering und Griff vorn (-Y)
+_carafe_ring = pipe(0.051, 0.046, 0.020) | move(0, -0.036, 0.154)
+_carafe_lid = cyl(0.051, 0.014, segs=26, z0=0.160)
+  | bevel(top_rim, 0.003, segs=1)
+  | move(0, -0.036, 0)
+_handle_arc = arc_tube(center=(0, 0, 0), rx=0.042, rz=0.048, start=-90, end=90, r=0.008)
+  | rot(0, 0, -90)
+  | move(0, -0.084, 0.108)
+_handle_top_join = box(0.016, 0.020, 0.014, at=(0, -0.086, 0.154))
+_handle_bot_join = box(0.016, 0.020, 0.014, at=(0, -0.088, 0.062))
+
+carafe_parts = union([_carafe_ring, _carafe_lid, _handle_arc, _handle_top_join, _handle_bot_join])
+  | smooth(35)
+  | mat("lid_dark", color=(0.13, 0.14, 0.16), roughness=0.42)

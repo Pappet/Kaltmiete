@@ -1,0 +1,65 @@
+# Klopapier-Ständer mit Ersatzrollen (props/sanitary/toilet_paper_holder.glb)
+# Kaltmiete Basic Asset – Freistehender Chrom-Toilettenpapierständer mit 3 Ersatzrollen und angebrochener Rolle (Ø 20×64 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Entnahmeseite mit abrollendem Blatt (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+# Schwerer runder Chrom-Standfuß + Stangenhalter + oberer Abrollarm
+_base = cyl(0.100, 0.016, segs=32, z0=0) | bevel(top_rim, 0.004, segs=1)
+_collar = cyl(0.024, 0.014, segs=20, z0=0.012) | move(0, 0.016, 0)
+_pole = cyl(0.009, 0.495, segs=16, z0=0.015) | move(0, 0.016, 0)
+
+# Geschwungener Übergang oben vom Standrohr zum horizontalen Rollenhalter
+_gooseneck = tube(
+    bezier([(0.000, 0.016, 0.500), (0.000, 0.016, 0.575), (-0.068, -0.022, 0.580), (-0.068, -0.022, 0.600)], segs=20),
+    r=0.009,
+    segs=14
+)
+_arm_elbow = sphere(0.009, segs=12, rings=8) | move(-0.068, -0.022, 0.600)
+_arm_bar = cyl(0.0085, 0.134, segs=16, axis=x, at=(-0.001, -0.022, 0.600))
+_arm_tip = cyl(0.0085, 0.026, segs=14, z0=0.600) | move(0.066, -0.022, 0)
+_arm_cap = sphere(0.011, segs=12, rings=8) | move(0.066, -0.022, 0.626)
+
+stand = union([_base, _collar, _pole, _gooseneck, _arm_elbow, _arm_bar, _arm_tip, _arm_cap])
+  | smooth(35)
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# Papierrolle als geschlossener Rotationskörper mit leicht abgerundeten Kanten (ohne Bevel-Warnung)
+def tp_roll(r_outer) = revolve([
+    (0.021, 0.000),
+    (r_outer - 0.003, 0.000),
+    (r_outer,         0.003),
+    (r_outer,         0.095),
+    (r_outer - 0.003, 0.098),
+    (0.021, 0.098),
+    (0.021, 0.000),
+], segs=28)
+
+_spare_paper = tp_roll(0.055)
+_spare_core = pipe(0.0212, 0.019, 0.100)
+
+# Aktive Abroll-Rolle oben auf dem Querarm + hängendes Papierblatt vorn (-Y)
+_active_paper = tp_roll(0.054)
+  | move(0, 0, -0.049)
+  | rot(0, 90, 0)
+  | move(-0.002, -0.022, 0.600)
+_active_core = pipe(0.0212, 0.019, 0.100)
+  | rot(0, 90, 0)
+  | move(-0.002, -0.022, 0.600)
+
+_paper_tail = box(0.092, 0.003, 0.092, at=(-0.002, -0.0745, 0.554))
+
+paper_rolls = union([
+    _spare_paper | move(0, 0.016, 0.024),
+    _spare_paper | move(0, 0.016, 0.125),
+    _spare_paper | move(0, 0.016, 0.226),
+    _active_paper,
+    _paper_tail,
+]) | smooth(35)
+  | mat("paper_white", color=(0.95, 0.94, 0.91), roughness=0.88)
+
+cardboard_cores = union([
+    _spare_core | align_z0(0.023) | move(0, 0.016, 0),
+    _spare_core | align_z0(0.124) | move(0, 0.016, 0),
+    _spare_core | align_z0(0.225) | move(0, 0.016, 0),
+    _active_core,
+]) | smooth(30)
+  | mat("cardboard_core", color=(0.64, 0.49, 0.32), roughness=0.84)

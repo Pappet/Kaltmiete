@@ -1,0 +1,60 @@
+# Wäschekorb (props/sanitary/laundry_basket.glb)
+# Kaltmiete Basic Asset – Stehender Kunststoff-Wäschekorb mit Griffschlitzen und Lüftungsschlitzen (45×35×56 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF), Griffschlitze links/rechts (±X).
+
+# Hilfsfunktion für glatt abgerundetes Rechteckprofil (20 Punkte)
+def rounded_rect(hx, hy, c) = [
+    (-hx + c, -hy), ( hx - c, -hy),
+    ( hx - c * 0.62, -hy + c * 0.07), ( hx - c * 0.29, -hy + c * 0.29), ( hx - c * 0.07, -hy + c * 0.62), ( hx, -hy + c),
+    ( hx,  hy - c),
+    ( hx - c * 0.07,  hy - c * 0.62), ( hx - c * 0.29,  hy - c * 0.29), ( hx - c * 0.62,  hy - c * 0.07), ( hx - c,  hy),
+    (-hx + c,  hy),
+    (-hx + c * 0.62,  hy - c * 0.07), (-hx + c * 0.29,  hy - c * 0.29), (-hx + c * 0.07,  hy - c * 0.62), (-hx,  hy - c),
+    (-hx, -hy + c),
+    (-hx + c * 0.07, -hy + c * 0.62), (-hx + c * 0.29, -hy + c * 0.29), (-hx + c * 0.62, -hy + c * 0.07),
+]
+
+# Konischer Korbkörper (unten 36×27 cm, oben 43×33 cm) mit ausgehöhltem Innenraum
+_outer = loft([
+    (0.000, rounded_rect(0.180, 0.135, 0.052)),
+    (0.540, rounded_rect(0.215, 0.165, 0.062)),
+], segs=1)
+
+_inner = loft([
+    (0.016, rounded_rect(0.168, 0.123, 0.045)),
+    (0.580, rounded_rect(0.205, 0.155, 0.055)),
+], segs=1)
+
+# Zwei abgerundete Griffschlitze (±X) oben unter dem Rand
+_grip_cuts = [
+    box(0.08, 0.115, 0.036, at=(-0.205, 0, 0.455)) | bevel(all, 0.008, segs=1),
+    box(0.08, 0.115, 0.036, at=( 0.205, 0, 0.455)) | bevel(all, 0.008, segs=1),
+]
+
+# Abgerundete Lüftungsschlitze an Vorder- und Rückseite (±Y)
+_vent_cuts = [
+    box(0.022, 0.40, 0.11, at=(-0.09 + i * 0.06, 0, 0.19)) | bevel(vertical, 0.008, segs=1)
+    for i in range(4)
+] + [
+    box(0.022, 0.40, 0.11, at=(-0.09 + i * 0.06, 0, 0.35)) | bevel(vertical, 0.008, segs=1)
+    for i in range(4)
+]
+
+basket_body = (_outer | cut(_inner) | cut(_grip_cuts) | cut(_vent_cuts))
+  | smooth(40)
+  | mat("plastic_cream", color=(0.88, 0.86, 0.82), roughness=0.52)
+
+# Kontrastierender oberer Randkragen (Taubenblau, hohl)
+_rim_outer = loft([
+    (0.515, rounded_rect(0.222, 0.172, 0.064)),
+    (0.556, rounded_rect(0.226, 0.176, 0.066)),
+    (0.562, rounded_rect(0.220, 0.170, 0.062)),
+], segs=2)
+_rim_inner = loft([
+    (0.500, rounded_rect(0.200, 0.150, 0.052)),
+    (0.580, rounded_rect(0.204, 0.154, 0.054)),
+], segs=2)
+
+rim_collar = (_rim_outer | cut(_rim_inner))
+  | smooth(40)
+  | mat("plastic_slate", color=(0.36, 0.47, 0.55), roughness=0.48)
