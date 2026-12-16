@@ -5,8 +5,8 @@
 //! braucht, ergänzt **einen eigenen Abschnitt** als weiteres Feld von
 //! [`BalanceDef`] (mit eigenem Typ, eigener Validierung und
 //! `#[serde(default)]`, damit ältere Profile weiter laden), statt bestehende
-//! Abschnitte umzubauen. Vorgesehen sind u. a. Außentemperatur (2.7),
-//! Verschleiß und Handwerker (2.8) und Miete (2.9).
+//! Abschnitte umzubauen. Vorgesehen sind u. a. Außentemperatur (2.7,
+//! Untermodul `climate`), Verschleiß und Handwerker (2.8) und Miete (2.9).
 //!
 //! Auch die Strukturen innerhalb eines Abschnitts tragen `#[serde(default)]`
 //! auf Containerebene: Fehlende Felder bekommen ihren Standardwert, ein
@@ -20,13 +20,20 @@ use crate::registry::ContentError;
 use city_core::Money;
 use serde::{Deserialize, Serialize};
 
+mod climate;
+pub(crate) use climate::check_heat_loss;
+pub use climate::{ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR};
+
 /// Inhalt von `content/balance.ron`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename = "Balance")]
 pub struct BalanceDef {
     /// Geld: Startguthaben, Sozialleistung, Lohntakt (2.4).
     #[serde(default)]
     pub money: MoneyBalance,
+    /// Raumklima: Außentemperatur-Kurve, Heizen, Wärmeverlust, Komfort (2.7).
+    #[serde(default)]
+    pub climate: ClimateBalance,
 }
 
 /// Abschnitt „Geld“ (2.4).
@@ -87,8 +94,15 @@ impl Default for WagesDef {
 }
 
 impl BalanceDef {
+    /// Erster Befund aller Abschnitte. Der Validator (`Registry::check`)
+    /// prüft die Abschnitte einzeln und meldet alle Befunde.
     pub fn validate(&self) -> Result<(), ContentError> {
-        self.money.validate()
+        self.money.validate()?;
+        self.climate
+            .findings()
+            .into_iter()
+            .next()
+            .map_or(Ok(()), Err)
     }
 }
 

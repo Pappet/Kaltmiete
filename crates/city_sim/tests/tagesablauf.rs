@@ -59,11 +59,10 @@ fn first_with_role(sim: &SimWorld, role: &str) -> AgentId {
 
 fn place_of(sim: &SimWorld, ev: &TaskEvent) -> String {
     let world = sim.world();
-    let place = world
-        .resource::<ObjectIndex>()
-        .0
-        .get(&ev.object_id)
-        .and_then(|&e| world.get::<SmartObject>(e))
+    let place = ev
+        .object_id
+        .and_then(|o| world.resource::<ObjectIndex>().0.get(&o).copied())
+        .and_then(|e| world.get::<SmartObject>(e))
         .map(|o| o.place);
     place
         .and_then(|p| world.resource::<PlaceIndex>().meta(p))
@@ -92,12 +91,18 @@ fn day_log(sim: &SimWorld, registry: &Registry, events: &[TaskEvent], id: AgentI
                     start: ev.at,
                     route_minutes: route_ticks / SimTime::TICKS_PER_MINUTE,
                     end: None,
-                    interaction: ev.interaction_id.clone(),
+                    interaction: ev
+                        .interaction_id
+                        .clone()
+                        .unwrap_or_else(|| ev.task_id.clone()),
                     place: place_of(sim, ev),
                     aborted: None,
                 });
             }
-            TaskEventKind::Arrived { .. } => {}
+            TaskEventKind::Arrived { .. }
+            | TaskEventKind::StepStarted { .. }
+            | TaskEventKind::StepFinished
+            | TaskEventKind::CompensationRan { .. } => {}
             TaskEventKind::Finished => {
                 if let Some(line) = open {
                     line.end = Some(ev.at);

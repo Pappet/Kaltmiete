@@ -1,12 +1,12 @@
 # Vorschau-Katalog: Prozedurale Basic-Assets (`.sculta`)
 
-Übersicht aller 43 parametrischen Basic-Assets unter `assets/sources/props/`.
+Übersicht aller 51 parametrischen Basic-Assets unter `assets/sources/props/`.
 Die zugehörigen `.glb`-Dateien werden mit `./scripts/build-assets.sh` erzeugt; die
 Vorschaubilder lassen sich mit `./scripts/build-assets.sh --render assets/sources/previews`
 jederzeit aktualisieren. Hinweise zu Maßstab, Palette, Workflow und Fallstricken
 für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.md).
 
-## Wohnen & Möbel (10)
+## Wohnen & Möbel (18)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
@@ -15,6 +15,10 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Esstisch](props/furniture/dining_table.sculta)<br>`props/furniture/dining_table.glb` | ![Esstisch](previews/dining_table.png) | [Holzstuhl](props/furniture/chair.sculta)<br>`props/furniture/chair.glb` | ![Holzstuhl](previews/chair.png) |
 | [Kleiderschrank](props/furniture/wardrobe.sculta)<br>`props/furniture/wardrobe.glb` | ![Kleiderschrank](previews/wardrobe.png) | [Bücherregal](props/furniture/bookshelf.sculta)<br>`props/furniture/bookshelf.glb` | ![Bücherregal](previews/bookshelf.png) |
 | [Stehlampe](props/furniture/floor_lamp.sculta)<br>`props/furniture/floor_lamp.glb` | ![Stehlampe](previews/floor_lamp.png) | [Zimmerpflanze](props/furniture/houseplant.sculta)<br>`props/furniture/houseplant.glb` | ![Zimmerpflanze](previews/houseplant.png) |
+| [Doppelbett](props/furniture/bed_double.sculta)<br>`props/furniture/bed_double.glb` | ![Doppelbett](previews/bed_double.png) | [Nachttisch](props/furniture/nightstand.sculta)<br>`props/furniture/nightstand.glb` | ![Nachttisch](previews/nightstand.png) |
+| [Couchtisch](props/furniture/coffee_table.sculta)<br>`props/furniture/coffee_table.glb` | ![Couchtisch](previews/coffee_table.png) | [Teppich](props/furniture/rug.sculta)<br>`props/furniture/rug.glb` | ![Teppich](previews/rug.png) |
+| [Schreibtisch](props/furniture/desk.sculta)<br>`props/furniture/desk.glb` | ![Schreibtisch](previews/desk.png) | [Schreibtischstuhl](props/furniture/office_chair.sculta)<br>`props/furniture/office_chair.glb` | ![Schreibtischstuhl](previews/office_chair.png) |
+| [Kommode](props/furniture/dresser.sculta)<br>`props/furniture/dresser.glb` | ![Kommode](previews/dresser.png) | [Garderobenständer](props/furniture/coat_rack.sculta)<br>`props/furniture/coat_rack.glb` | ![Garderobenständer](previews/coat_rack.png) |
 
 ## Küche, Sanitär & Heizung (8)
 

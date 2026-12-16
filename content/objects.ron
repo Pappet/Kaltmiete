@@ -1,5 +1,6 @@
 // Objekttypen für das MVP (Umsetzungsplan M1, Aufgabe 1.3).
-// Alle 12 Kernobjekte mit Slots, Ausgangszustand und Interaktions-Verweisen.
+// Alle 12 Kernobjekte mit Slots, Ausgangszustand und Interaktions-Verweisen,
+// dazu der Heizkörper (2.7).
 // Felder für spätere Meilensteine (`wear`, `price`) werden geparst, aber in M1 noch nicht ausgewertet.
 // `tags` beschreiben Eigenschaften der Objekte; der Validator prüft damit die
 // Pflichtobjekte jeder Wohnung (Regel 4, Liste in `validation.ron`).
@@ -69,6 +70,24 @@ ObjectsFile(
             ],
             interactions: ["faucet.drink", "faucet.wash_hands"],
             price: 90,
+        ),
+        // Heizquelle (Raumklima 2.7, Notiz 0023): eine je Wohnung, Laden und
+        // Gemeindezentrum; sie heizt alle Räume ihrer Einheit. Läuft sie (`on`)
+        // und ist nicht `broken`, nähern sich die Räume `target_temp` an, sonst
+        // der Außentemperatur. Interaktionen (regeln, entlüften, reparieren)
+        // und die Auswertung von `wear` folgen mit 2.8.
+        ObjectType(
+            id: "radiator",
+            name: "Heizkörper",
+            model: "props/heating/radiator.glb",
+            tags: ["heating"],
+            state: { "on": Bool(true), "target_temp": Float(21.0), "broken": Bool(false) },
+            wear: WearProfile(per_use: 0.0, per_day: 0.6, failure_below: 40, failure_scale: 400.0),
+            slots: [
+                Slot(id: "work", offset: (0.0, 0.0, 0.6), facing: 180.0, pose: Kneel, binding: Any),
+            ],
+            interactions: [],
+            price: 180,
         ),
         ObjectType(
             id: "sofa",

@@ -3,7 +3,8 @@
 // `urgency`: Dringlichkeitskurve als Stützpunkte (Wert, Dringlichkeit 0–1),
 // aufsteigend nach Wert, dazwischen linear interpoliert.
 // Schlaf-Regeneration läuft über `ChangeNeedOverTime` der Interaktion `bed.sleep`;
-// situativer Komfort folgt mit dem Raumklima.
+// Komfort baut nur situativ ab: in kühlen und kalten Innenräumen (Raumklima,
+// Abschnitt `climate` in `balance.ron`, Notiz 0023).
 NeedsFile(
     needs: [
         NeedDef(id: "hunger", name: "Hunger", decay_per_hour: 6.0,

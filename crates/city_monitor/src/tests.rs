@@ -3,7 +3,9 @@ use crate::views::*;
 use city_content::Registry;
 use city_core::{ObjectId, SimTime, Weekday};
 use city_sim::ai::LOG_CAPACITY;
-use city_sim::{AbortReason, BlockHardness, BlockKind, DayPlan, PlanBlock, SimWorld};
+use city_sim::{
+    ABORT_PENALTY, AbortReason, BlockHardness, BlockKind, DayPlan, PlanBlock, SimWorld,
+};
 use std::path::PathBuf;
 
 fn registry() -> Registry {
@@ -20,7 +22,7 @@ fn mini(registry: &Registry) -> SimWorld {
 fn task(start: SimTime, arrived: Option<SimTime>, end: Option<SimTime>) -> TaskBar {
     TaskBar {
         interaction: "x.do".into(),
-        object: ObjectId(1),
+        object: Some(ObjectId(1)),
         start,
         arrived,
         end,
@@ -194,6 +196,17 @@ fn candidate_table_explains_every_decision() {
     let row = &candidate_rows(&priced, |o| object_name(&sim, o), |p| place_name(&sim, p))[0];
     assert_eq!(row.money_cost, 7.5);
     assert!((row.sum_of_parts() - row.total).abs() < 1e-3, "{row:?}");
+
+    // Ebenso der Malus nach einem Abbruch desselben Tasks (#47): eigene
+    // Spalte, geht in die Summe ein (im Lauf oben gibt es keine Abbrüche).
+    priced.candidates[0].abort_penalty = ABORT_PENALTY;
+    priced.candidates[0].total -= ABORT_PENALTY;
+    let row = &candidate_rows(&priced, |o| object_name(&sim, o), |p| place_name(&sim, p))[0];
+    assert_eq!(row.abort_penalty, ABORT_PENALTY);
+    assert!(
+        (row.sum_of_parts() - row.total).abs() < 1e-2,
+        "MALUS: {row:?}"
+    );
 }
 
 /// Die Historie ist vollständig, auch über den Ringpuffer der Simulation
@@ -358,7 +371,7 @@ fn gantt_links_tasks_and_decisions() {
             let dec = &agent.decisions[dec_idx];
             let chosen = dec.chosen_candidate().expect("gewählter Kandidat");
             assert_eq!(chosen.interaction_id, t.interaction);
-            assert_eq!(chosen.object_id, t.object);
+            assert_eq!(Some(chosen.object_id), t.object);
             assert_eq!(task_for_decision(&agent.tasks, dec), Some(task_idx));
             let tip = task_tooltip(t, &sim);
             assert!(tip.contains(&t.interaction), "{tip}");
