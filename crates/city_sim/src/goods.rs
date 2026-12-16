@@ -415,6 +415,22 @@ impl Items {
         self.last_id
     }
 
+    /// Legt einen Posten an, ohne ihn als erzeugt zu zählen, und verletzt so
+    /// absichtlich die Erhaltung. Nur für Tests der Erhaltungsprüfung
+    /// (Feature `test-hooks`, wie `inject_unbalanced_booking`).
+    #[cfg(feature = "test-hooks")]
+    pub fn insert_unbalanced(&mut self, item: Item) -> ItemId {
+        let next = self
+            .last_id
+            .checked_add(1)
+            .expect("ItemId-Zähler erschöpft");
+        self.last_id = next;
+        let id = ItemId(next);
+        self.index(id, item.location);
+        self.posts.insert(id, item);
+        id
+    }
+
     /// Posten ohne Eigentümer (in #49 immer 0).
     pub fn ownerless_count(&self) -> usize {
         self.posts.values().filter(|i| i.owner.is_none()).count()

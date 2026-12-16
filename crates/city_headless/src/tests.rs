@@ -39,12 +39,13 @@ fn rules(report: &Report) -> BTreeSet<&str> {
 #[test]
 fn mini_district_meets_all_expectations() {
     let (config, registry) = scenario("mini_7_tage.ron");
-    assert_eq!(config.expectations.len(), 5);
-    assert!(
-        config
-            .expectations
-            .contains(&Expectation::MoneyConservation)
-    );
+    assert_eq!(config.expectations.len(), 6);
+    for e in [
+        Expectation::MoneyConservation,
+        Expectation::ItemConservation,
+    ] {
+        assert!(config.expectations.contains(&e), "{e:?}");
+    }
     let report = run(&config, &registry).unwrap();
     assert_eq!(report.violations, Vec::new());
     assert_eq!(report.days.len(), 7);
@@ -72,6 +73,17 @@ fn mini_district_meets_all_expectations() {
     }
     assert!(csv.contains("\n1,geldmenge_cent,,"));
     assert!(csv.contains("\n1,betrieb_cent,mini/bakery,500000\n"));
+    // Waren (Issue #49): Die beiden Invarianten stehen an jedem Tag im CSV.
+    for d in &report.days {
+        assert_eq!(
+            (d.goods.ownerless, d.goods.unpaid_without_task),
+            (0, 0),
+            "Tag {}",
+            d.day
+        );
+        assert!(csv.contains(&format!("\n{},ware_ohne_eigentuemer,,0\n", d.day)));
+        assert!(csv.contains(&format!("\n{},unbezahlt_ohne_task,,0\n", d.day)));
+    }
     // Bis 2.3 steht niemand an (kein wählbarer Task mit `Queue`): keine
     // Zeilen zu Warteschlangen und Unterbrechungen (Issue #48).
     for d in &report.days {
@@ -89,6 +101,139 @@ fn mini_district_meets_all_expectations() {
     ] {
         assert!(!csv.contains(&format!(",{metric},")), "{metric}");
     }
+}
+
+/// Issue #49, Entwurf 8.2: Ein Posten ohne Erzeugung (Tag 3, 12:00) wird
+/// als Lücke der Ware gemeldet, genau einmal, am Tag, an dem er entstand.
+#[test]
+fn item_conservation_reports_good_and_day() {
+    let registry = registry();
+    let config = config(4, vec![Expectation::ItemConservation]);
+    let owner = AccountId::business("mini", "bakery");
+    let counter = city_sim::object_id("mini", "bakery_counter_1");
+    let injected_at = SimTime::at(2, 12, 0);
+    let mut injected = 0;
+    let report = run_with_hook(&config, &registry, |sim| {
+        if sim.now() == injected_at {
+            sim.inject_unbalanced_item("bread", 1, owner.clone(), counter);
+            injected += 1;
+        }
+    })
+    .unwrap();
+    assert_eq!(injected, 1);
+    assert_eq!(report.violations.len(), 1, "{:?}", report.violations);
+    assert_eq!(
+        report.violations[0].to_string(),
+        "Tag 3, Regel „Waren-Erhaltung“: Ware `bread`: Lücke 1 (Tag 3)"
+    );
+    // Betriebsware zählt nicht als Vorrat der Haushalte.
+    assert!(
+        report
+            .days
+            .iter()
+            .all(|d| d.goods.stock_households.is_empty())
+    );
+}
+
+/// Sonde zum Frühstück des Personals (Issue #49, Entwurf 5.3, O3): je Rolle
+/// und Tag Mahlzeiten und Frühstücke im Morgenblock, dazu das
+/// Hunger-Minimum der Bäcker über `mini_7_tage`. Die Schwelle stand vor der
+/// Messung fest: `staff.meal` kommt als eigener Commit nur, wenn das
+/// Hunger-Minimum eines Bäckers unter 20 fällt oder `CriticalNeeds` rot ist.
+/// Die Sonde misst nur und gibt das Urteil aus; sie scheitert nicht.
+/// Läuft nur auf Wunsch:
+///   cargo test -p city_headless --release -- --ignored probe_staff_breakfast --nocapture
+#[test]
+#[ignore = "Sonde, Ergebnis in Notiz 0025"]
+fn probe_staff_breakfast() {
+    const THRESHOLD: f32 = 20.0;
+    let (config, registry) = scenario("mini_7_tage.ron");
+    let mut sim = SimWorld::new(config.seed, &registry);
+    for district in &config.districts {
+        sim.populate_district(&registry, district).unwrap();
+    }
+    let roles: BTreeMap<AgentId, String> = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .map(|(&id, &e)| {
+            let role = sim.world().get::<Role>(e);
+            (id, role.map_or("ohne Rolle".into(), |r| r.role_id.clone()))
+        })
+        .collect();
+    let mut meals: BTreeMap<(String, u64), u32> = BTreeMap::new();
+    let mut breakfasts: BTreeMap<(String, u64), u32> = BTreeMap::new();
+    let mut baker_hunger: BTreeMap<u64, f32> = BTreeMap::new();
+    let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
+    let end = SimTime::at(config.days, 0, 0);
+    while sim.now() < end {
+        sim.run_until(sim.now() + step, true);
+        for ev in sim.drain_task_events() {
+            let TaskEventKind::Arrived { .. } = ev.kind else {
+                continue;
+            };
+            let eat = ev
+                .interaction_id
+                .as_deref()
+                .is_some_and(|i| tags_of(&registry, i).iter().any(|t| t == "eat"));
+            let Some(role) = roles.get(&ev.agent) else {
+                continue;
+            };
+            if !eat {
+                continue;
+            }
+            let key = (role.clone(), ev.at.day() + 1);
+            *meals.entry(key.clone()).or_default() += 1;
+            let world = sim.world();
+            let morning = world
+                .resource::<AgentIndex>()
+                .0
+                .get(&ev.agent)
+                .and_then(|&e| world.get::<DayPlans>(e))
+                .and_then(|p| p.block_at(ev.at))
+                .is_some_and(|b| b.kind == BlockKind::MorningRoutine);
+            if morning {
+                *breakfasts.entry(key).or_default() += 1;
+            }
+        }
+        let day = SimTime::from_ticks(sim.now().ticks() - 1).day() + 1;
+        let world = sim.world();
+        for (&id, &e) in &world.resource::<AgentIndex>().0 {
+            if roles.get(&id).map(String::as_str) != Some("baker") {
+                continue;
+            }
+            if let Some(h) = sim
+                .needs_now(e)
+                .and_then(|n| n.values.get("hunger").copied())
+            {
+                let m = baker_hunger.entry(day).or_insert(h);
+                *m = m.min(h);
+            }
+        }
+    }
+    let report = run(&config, &registry).unwrap();
+    let critical: Vec<String> = report
+        .violations
+        .iter()
+        .filter(|v| v.rule == "kritische Bedürfnisse")
+        .map(ToString::to_string)
+        .collect();
+    println!("Rolle, Tag: Mahlzeiten / davon im Morgenblock");
+    for ((role, day), n) in &meals {
+        let b = breakfasts.get(&(role.clone(), *day)).copied().unwrap_or(0);
+        println!("{role}, Tag {day}: {n} / {b}");
+    }
+    println!("Hunger-Minimum der Bäcker je Tag: {baker_hunger:?}");
+    println!("CriticalNeeds: {critical:?}");
+    // Messung, kein Gate: Das Urteil steht im Protokoll und in Notiz 0025.
+    let min = baker_hunger.values().copied().fold(f32::INFINITY, f32::min);
+    let reached = min < THRESHOLD || !critical.is_empty();
+    println!(
+        "Schwelle (O3, Hunger-Minimum < {THRESHOLD} oder CriticalNeeds rot) erreicht: {} \
+         (Minimum {min:.1})",
+        if reached { "ja" } else { "nein" }
+    );
 }
 
 /// Raumklima-Kennzahlen (2.7): je Wohnung Minimum, Mittel und Stunden unter

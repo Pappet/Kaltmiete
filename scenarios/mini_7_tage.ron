@@ -18,5 +18,7 @@ Scenario(
         // erste Zahltag ist Tag 7 08:00, also nach diesem Szenario; den
         // Zahltag prüft der Test `money_conservation_reports_day_and_amount`.
         MoneyConservation,
+        // Waren entstehen und verschwinden nur über gezählte Wege (#49).
+        ItemConservation,
     ],
 )

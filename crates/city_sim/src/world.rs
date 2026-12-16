@@ -453,6 +453,29 @@ impl SimWorld {
             .credit_without_counter_booking(account, amount)
     }
 
+    /// Legt `qty` Stück `good` des Eigentümers `owner` in das Objekt
+    /// `object`, ohne sie als erzeugt zu zählen, und verletzt so absichtlich
+    /// die Waren-Erhaltung. Nur für Tests der Erhaltungsprüfung (Feature
+    /// `test-hooks`); das Spiel kennt diesen Weg nicht.
+    #[cfg(feature = "test-hooks")]
+    pub fn inject_unbalanced_item(
+        &mut self,
+        good: &str,
+        qty: u32,
+        owner: AccountId,
+        object: ObjectId,
+    ) -> city_core::ItemId {
+        self.world
+            .resource_mut::<crate::goods::Items>()
+            .insert_unbalanced(crate::goods::Item {
+                good: good.to_owned(),
+                qty,
+                owner: Some(owner),
+                status: crate::goods::ItemStatus::Owned,
+                location: crate::goods::ItemLocation::InObject { object },
+            })
+    }
+
     /// Setzt ein Flag am Objekt `object` (z. B. die Heizung auf `broken`),
     /// wie es ab 2.8 Verschleiß und Reparatur tun. `false`, wenn es das
     /// Objekt nicht gibt. Nur für Tests (Feature `test-hooks`): Eingaben von
