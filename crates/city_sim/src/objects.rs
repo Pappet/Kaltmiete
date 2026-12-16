@@ -16,7 +16,7 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{ExecutionMode, Interaction, ObjectType, Registry, SlotBinding, StateValue};
 use city_core::rules::{Condition, Effect};
-use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ItemId, ObjectId, PlaceId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 use std::collections::BTreeMap;
@@ -485,6 +485,27 @@ pub fn advance_interactions(world: &mut World) {
             .interactions
             .get(&active.interaction_id)
             .cloned();
+        // Bei mehreren Akteuren wirken Objekt-, Geld- und Wareneffekte genau
+        // einmal, beim Mitglied im ersten Slot der Akteurliste; Bedürfnisse
+        // bei jedem.
+        let applies_once = interaction
+            .as_ref()
+            .is_none_or(|i| pays_once(i, &active.slot));
+        // Waren und Geld zuerst (Issue #49, Entwurf 3.3): Plan, Trockenprüfung
+        // und Buchung, bevor sich irgendetwas ändert. Scheitert eins davon,
+        // endet die Interaktion ohne Abschlusseffekte.
+        let settled = match interaction.as_ref().filter(|_| applies_once) {
+            Some(interaction) => {
+                match settle_goods_and_money(world, agent_entity, &active, interaction) {
+                    Ok(settled) => settled,
+                    Err(reason) => {
+                        crate::execution::fail_interaction(world, agent_id, agent_entity, reason);
+                        continue;
+                    }
+                }
+            }
+            None => Settled::default(),
+        };
         let gains = interaction
             .as_ref()
             .map(over_time_gains)
@@ -496,15 +517,15 @@ pub fn advance_interactions(world: &mut World) {
             advance_needs(needs, active.ends_at, &rates, &gains);
         }
 
-        // Bei mehreren Akteuren wirken Objekt- und Geldeffekte genau einmal,
-        // beim Mitglied im ersten Slot der Akteurliste; Bedürfnisse bei jedem.
-        let applies_once = interaction
-            .as_ref()
-            .is_none_or(|i| pays_once(i, &active.slot));
         let mut obj_state = world.get_mut::<ObjectState>(active.object_entity);
         if let (Some(interaction), Some(needs)) = (interaction.as_ref(), needs.as_mut()) {
             let state = obj_state.as_deref_mut().filter(|_| applies_once);
             apply_completion_effects(interaction, needs, state);
+            // Verzehr (`ConsumeTag`): Gewinne des Warentyps wie `ChangeNeed`.
+            for (need_id, delta) in &settled.plan.gains {
+                let entry = needs.values.entry(need_id.clone()).or_insert(0.0);
+                *entry = (*entry + *delta as f32).clamp(0.0, 100.0);
+            }
         }
         if let Some(state) = obj_state.as_deref_mut() {
             state.occupied_slots.remove(&active.slot);
@@ -515,23 +536,118 @@ pub fn advance_interactions(world: &mut World) {
         if let Some(needs) = needs {
             *world.get_mut::<Needs>(agent_entity).expect("eben gelesen") = needs;
         }
-        if let Some(interaction) = interaction.as_ref().filter(|_| applies_once) {
-            crate::economy::apply_money_effects(
-                world,
-                agent_entity,
-                active.object_entity,
-                interaction,
-                active.ends_at,
-            );
-        }
         world.entity_mut(agent_entity).remove::<ActiveInteraction>();
         world.resource_mut::<InteractionSchedule>().remove(agent_id);
         // Regulär beendet: Das Mitglied verlässt seinen Joint, auch wenn der
         // Task mit dem nächsten Schritt weiterläuft.
         crate::joint::leave_joint(world, agent_id);
+        record_goods(world, agent_id, agent_entity, settled);
         // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“).
         crate::execution::finish_interaction(world, agent_id, agent_entity, now);
+    }
+}
+
+/// Ergebnis von Waren und Geld im Abschluss: der übernommene Plan und die
+/// IDs, an denen seine Änderungen enden.
+#[derive(Default)]
+struct Settled {
+    plan: goods::GoodsPlan,
+    ids: Vec<ItemId>,
+}
+
+/// Abschluss für das zahlende Mitglied, Schritte 1–3 aus Entwurf #49, 3.3:
+///
+/// 1. Waren-Plan aus der Welt und Trockenprüfung (`Items::check`). Scheitert
+///    eins, hat sich seit dem Start etwas geändert: `ContractFailed`, vor
+///    jeder Buchung.
+/// 2. Geld: Warenpreis als eine Buchung, dann `TransferMoney`. Ein
+///    Fehlbetrag heißt `InsufficientFunds`; jeder andere abgelehnte Grund
+///    hätte der Vertrag verhindert (`ContractFailed`, `debug_assert`).
+/// 3. Ware übernehmen. Das kann nach der Trockenprüfung nicht scheitern;
+///    eine Rückbuchung gibt es deshalb nicht.
+///
+/// Im Fehlerfall ist nichts geändert, weder Geld noch Ware.
+fn settle_goods_and_money(
+    world: &mut World,
+    agent_entity: Entity,
+    active: &ActiveInteraction,
+    interaction: &Interaction,
+) -> Result<Settled, crate::execution::AbortReason> {
+    use crate::execution::AbortReason;
+    let plan = if goods::has_goods_effects(interaction) {
+        let plan = goods::plan_in_world(world, agent_entity, active.object_entity, interaction)
+            .map_err(|_| AbortReason::ContractFailed)?;
+        world
+            .resource::<goods::Items>()
+            .check(&plan.changes)
+            .map_err(|_| AbortReason::ContractFailed)?;
+        plan
+    } else {
+        goods::GoodsPlan::default()
+    };
+    if let Err(err) = crate::economy::apply_money_effects(
+        world,
+        agent_entity,
+        active.object_entity,
+        interaction,
+        &plan,
+        active.ends_at,
+    ) {
+        debug_assert!(
+            matches!(err, crate::economy::BookingError::InsufficientFunds { .. }),
+            "Warenbuchung abgelehnt, die der Vertrag hätte verhindern müssen: {err}"
+        );
+        return Err(crate::economy::purchase_abort_reason(&err));
+    }
+    let ids = if plan.changes.is_empty() {
+        Vec::new()
+    } else {
+        world
+            .resource_mut::<goods::Items>()
+            .apply(&plan.changes)
+            .expect("Warenänderungen vorher geprüft")
+            .ids
+    };
+    Ok(Settled { plan, ids })
+}
+
+/// Schritt 6 aus Entwurf #49, 3.3: Verkaufszähler (Zustand) und, wenn der
+/// Agent einen Task hat, die Ereignisse `GoodsTaken` und `GoodsPaid` (nur
+/// für Monitor und Tagesablauf).
+fn record_goods(world: &mut World, agent_id: AgentId, agent_entity: Entity, settled: Settled) {
+    use crate::execution::TaskEventKind;
+    let Settled { plan, ids } = settled;
+    let mut events = Vec::new();
+    if let Some(item) = plan.bind_change.and_then(|i| ids.get(i).copied()) {
+        let good = world
+            .resource::<goods::Items>()
+            .get(item)
+            .map(|i| i.good.clone())
+            .unwrap_or_default();
+        events.push(TaskEventKind::GoodsTaken { item, good });
+    }
+    if let Some((_, business)) = plan.payment.as_ref().filter(|_| !plan.paid.is_empty()) {
+        let paid = goods::paid_by_good(&plan.paid);
+        world
+            .resource_mut::<goods::Items>()
+            .record_sale(business, &paid, plan.price);
+        events.push(TaskEventKind::GoodsPaid {
+            business: business.clone(),
+            goods: paid,
+            amount: plan.price,
+        });
+    }
+    if events.is_empty() {
+        return;
+    }
+    if let Some(task) = world
+        .get::<crate::execution::CurrentTask>(agent_entity)
+        .cloned()
+    {
+        for kind in events {
+            crate::execution::emit(world, agent_id, &task, kind);
+        }
     }
 }
 

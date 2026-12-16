@@ -221,7 +221,10 @@ fn no_task_runs_longer_than_it_allows() {
                 | TaskEventKind::QueueJoined { .. }
                 | TaskEventKind::QueueLeft { .. }
                 | TaskEventKind::InterruptedBy { .. }
-                | TaskEventKind::AwaitingPartners { .. } => {}
+                | TaskEventKind::AwaitingPartners { .. }
+                | TaskEventKind::GoodsTaken { .. }
+                | TaskEventKind::GoodsPaid { .. }
+                | TaskEventKind::GoodsReturned { .. } => {}
                 TaskEventKind::Finished | TaskEventKind::Aborted(_) => {
                     let (start, route) = open.remove(&e.agent).expect("Start fehlt");
                     let took = e.at - start;

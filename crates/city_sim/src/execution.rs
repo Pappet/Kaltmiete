@@ -48,8 +48,9 @@ use crate::ai::{
 };
 use crate::day_plan::Role;
 use crate::determinism::StateHasher;
+use crate::economy::AccountId;
 use crate::events::{self, EventKind};
-use crate::goods::ActorInWorld;
+use crate::goods::{ActorInWorld, ReturnCause};
 use crate::joint::{QueueRules, leave_joint};
 use crate::objects::{
     InteractionContext, InteractionError, JoinOutcome, cancel_interaction, start_or_join,
@@ -69,7 +70,7 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, StepDef};
 use city_core::rules::Condition;
-use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Objekt-Flag „defekt“ (Abbruchgrund [`AbortReason::ObjectBroken`]).
@@ -287,6 +288,12 @@ pub enum AbortReason {
     /// Wartefrist ist abgelaufen, oder ein Mitakteur hat die laufende
     /// Interaktion abgebrochen.
     PartnerMissing,
+    /// Die Haushaltskasse reicht für die getragene Ware nicht (mehr)
+    /// (Issue #49).
+    InsufficientFunds,
+    /// Der Laden schließt (Issue #49; ausgelöst ab #51, bis dahin nur in
+    /// Tests).
+    ShopClosing,
 }
 
 impl AbortReason {
@@ -302,6 +309,8 @@ impl AbortReason {
             AbortReason::Interrupted => 6,
             AbortReason::Impatience => 7,
             AbortReason::PartnerMissing => 8,
+            AbortReason::InsufficientFunds => 9,
+            AbortReason::ShopClosing => 10,
         }
     }
 
@@ -316,6 +325,8 @@ impl AbortReason {
             AbortReason::Interrupted => "Unterbrochen",
             AbortReason::Impatience => "Ungeduld",
             AbortReason::PartnerMissing => "Mitakteur fehlt",
+            AbortReason::InsufficientFunds => "Geld reicht nicht",
+            AbortReason::ShopClosing => "Laden schließt",
         }
     }
 
@@ -333,9 +344,13 @@ impl AbortReason {
     ///   laufende Interaktion abgebrochen): nein, der Grund liegt beim
     ///   Partner.
     /// - `Impatience` und alle bisherigen Gründe: ja.
+    /// - `InsufficientFunds`: ja; sonst stünde der Agent sofort wieder an
+    ///   (Issue #49).
+    /// - `ShopClosing`: nein, der Grund liegt beim Laden (Issue #49; #51
+    ///   entscheidet endgültig).
     pub fn penalizes(self, phase: &TaskPhase) -> bool {
         match self {
-            AbortReason::Interrupted => false,
+            AbortReason::Interrupted | AbortReason::ShopClosing => false,
             AbortReason::PartnerMissing => matches!(phase, TaskPhase::AwaitingPartners { .. }),
             AbortReason::Unreachable
             | AbortReason::SlotTaken
@@ -343,7 +358,8 @@ impl AbortReason {
             | AbortReason::ReservationExpired
             | AbortReason::TimeLimit
             | AbortReason::ObjectBroken
-            | AbortReason::Impatience => true,
+            | AbortReason::Impatience
+            | AbortReason::InsufficientFunds => true,
         }
     }
 }
@@ -398,6 +414,26 @@ pub enum TaskEventKind {
     /// `Arrived`, das erst beim gemeinsamen Start folgt.
     AwaitingPartners {
         until: SimTime,
+    },
+    /// `TakeGoods`: Posten `item` unbezahlt in die Tasche genommen (Issue
+    /// #49).
+    GoodsTaken {
+        item: ItemId,
+        good: String,
+    },
+    /// `PayForGoods`: Ware je Warentyp (Stück) in einer Buchung über `amount`
+    /// an den Betrieb `business` bezahlt (Issue #49).
+    GoodsPaid {
+        business: AccountId,
+        goods: Vec<(String, u32)>,
+        amount: Money,
+    },
+    /// Unbezahlte Ware zurück in die Auslage (Issue #49).
+    GoodsReturned {
+        item: ItemId,
+        good: String,
+        qty: u32,
+        cause: ReturnCause,
     },
 }
 
@@ -1816,6 +1852,31 @@ pub(crate) fn finish_interaction(world: &mut World, id: AgentId, entity: Entity,
     complete_step(world, id, &mut task, &step);
     let access = agent_access(world, entity);
     run_steps(world, id, entity, task, None, true, &access, None);
+}
+
+/// Abschluss einer Interaktion gescheitert (Issue #49, Entwurf 3.3): Der
+/// Waren-Plan geht nicht mehr auf oder die Buchung wurde abgelehnt. Mit Task
+/// bricht er mit `reason` ab ([`abort_task`]: Interaktion ohne
+/// Abschlusseffekte beenden, offene Kompensationen, Malus, Joint verlassen).
+/// Ohne Task (Spieler) endet nur die Interaktion, ohne Ereignis; der Agent
+/// wählt im Folgetick neu.
+pub(crate) fn fail_interaction(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    reason: AbortReason,
+) {
+    if let Some(task) = world.get::<CurrentTask>(entity).cloned() {
+        abort_task(world, id, entity, &task, reason);
+        return;
+    }
+    let now = world.resource::<Clock>().now;
+    cancel_interaction(world, id, entity);
+    drop_task(world, id, entity);
+    if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
+        log.next_trigger = DecisionTrigger::TaskAborted;
+    }
+    schedule_wake(world, id, entity, now + 1);
 }
 
 /// Task fertig: Ereignis, Task entfernen, im Folgetick neu wählen.

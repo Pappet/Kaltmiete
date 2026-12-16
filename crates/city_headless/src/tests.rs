@@ -624,3 +624,106 @@ fn fast_path_matches_full_run_in_district_with_queues() {
         full.schedule_runs()
     );
 }
+
+/// Bezeichnung, Weg und Mahlzeiten nach Entwurf #49, 8.3, aus erfundenen
+/// Ereignissen: Ein zusammengesetzter Task aus `tasks.ron` heißt nach seiner
+/// ID und trägt die Tags aus `allowed_in`; der Weg ist die Summe aller
+/// Schrittwege; eine Mahlzeit zählt nur bei einer Ankunft an einer
+/// Interaktion mit Tag `eat`. Ein-Schritt-Tasks bleiben wie bisher.
+#[test]
+fn composite_task_rows_follow_the_task() {
+    let registry = registry();
+    let resident = Resident {
+        role: None,
+        duty_tags: vec!["hygiene".into()],
+    };
+    let ev = |at: SimTime, task: &str, interaction: Option<&str>, kind: TaskEventKind| TaskEvent {
+        at,
+        agent: AgentId(1),
+        task_id: task.into(),
+        step: 0,
+        object_id: interaction.map(|_| ObjectId(3)),
+        interaction_id: interaction.map(Into::into),
+        kind,
+    };
+    let t = |minutes: u64| SimTime::at(0, 8, 0) + minutes * SimTime::TICKS_PER_MINUTE;
+    let composite = "hygiene.wash_hands_at";
+    let events = [
+        // Zusammengesetzt: erster Schritt mit Weg 5, Ankunft an einer
+        // Mahlzeit, zweiter Schritt mit Weg 3 ohne Interaktion.
+        ev(
+            t(0),
+            composite,
+            Some("stove.cook"),
+            TaskEventKind::Started { route_ticks: 5 },
+        ),
+        ev(
+            t(0),
+            composite,
+            Some("stove.cook"),
+            TaskEventKind::StepStarted { route_ticks: 5 },
+        ),
+        ev(
+            t(5),
+            composite,
+            Some("stove.cook"),
+            TaskEventKind::Arrived { ends_at: t(20) },
+        ),
+        ev(
+            t(20),
+            composite,
+            None,
+            TaskEventKind::StepStarted { route_ticks: 3 },
+        ),
+        ev(t(23), composite, None, TaskEventKind::Finished),
+        // Ein Schritt: Weg 4.
+        ev(
+            t(30),
+            "stove.cook",
+            Some("stove.cook"),
+            TaskEventKind::Started { route_ticks: 4 },
+        ),
+        ev(
+            t(30),
+            "stove.cook",
+            Some("stove.cook"),
+            TaskEventKind::StepStarted { route_ticks: 4 },
+        ),
+        ev(
+            t(34),
+            "stove.cook",
+            Some("stove.cook"),
+            TaskEventKind::Arrived { ends_at: t(50) },
+        ),
+        ev(
+            t(50),
+            "stove.cook",
+            Some("stove.cook"),
+            TaskEventKind::Finished,
+        ),
+    ];
+    let (mut open, mut tasks, mut meals, mut aborts) = Default::default();
+    for e in &events {
+        handle_event(
+            &registry,
+            &resident,
+            e,
+            &mut open,
+            &mut tasks,
+            &mut meals,
+            &mut aborts,
+        );
+    }
+    let tasks: Vec<Task> = tasks;
+    assert!(open.is_empty());
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0].interaction, composite);
+    assert!(tasks[0].duty, "Pflicht aus `allowed_in` des Tasks");
+    assert_eq!(tasks[0].route, 8);
+    assert_eq!(tasks[0].object, Some(ObjectId(3)));
+    assert_eq!(tasks[1].interaction, "stove.cook");
+    assert!(!tasks[1].duty);
+    assert_eq!(tasks[1].route, 4);
+    let meals: BTreeMap<u64, u32> = meals;
+    assert_eq!(meals.get(&0), Some(&2));
+}

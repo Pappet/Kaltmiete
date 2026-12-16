@@ -226,6 +226,7 @@ pub fn task_tooltip(task: &TaskBar, sim: &SimWorld) -> String {
     } else if task.end.is_none() {
         lines.push(format!("unterwegs seit {}", clock(task.start)));
     }
+    lines.extend(task.goods.iter().cloned());
     if let Some(reason) = task.aborted {
         lines.push(format!(
             "Abgebrochen um {}: {}",

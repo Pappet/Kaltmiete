@@ -586,6 +586,24 @@ impl Items {
         }
     }
 
+    /// Verkauf zählen (erfolgreiches `PayForGoods`): Stück je Warentyp und
+    /// Umsatz des Betriebs `business`. Kein Erhaltungsterm.
+    pub(crate) fn record_sale(
+        &mut self,
+        business: &AccountId,
+        goods: &[(String, u32)],
+        amount: Money,
+    ) {
+        for (good, qty) in goods {
+            *self
+                .counters
+                .sold
+                .entry((business.clone(), good.clone()))
+                .or_default() += u64::from(*qty);
+        }
+        *self.counters.revenue.entry(business.clone()).or_default() += amount;
+    }
+
     /// Zugriff auf Zähler und ID-Zähler für Tests (Hash-Test).
     #[cfg(test)]
     pub(crate) fn raw_mut(&mut self) -> (&mut u32, &mut GoodsCounters) {
@@ -977,6 +995,9 @@ pub struct GoodsPlan {
     pub bind_change: Option<usize>,
     /// Die Posten, die `PayForGoods` bezahlt, so wie sie vorher waren.
     pub paid: Vec<HeldGoods>,
+    /// `PayForGoods`: zahlende Haushaltskasse und Betrieb (Empfänger von
+    /// `price`).
+    pub payment: Option<(AccountId, AccountId)>,
 }
 
 /// Warum der Waren-Plan einer Interaktion nicht aufgeht.
@@ -1170,6 +1191,7 @@ pub(crate) fn plan_effects(
                 if !any {
                     return Err(GoodsError::NothingToPay);
                 }
+                plan.payment = Some((household.clone(), business.clone()));
             }
             Effect::StoreGoods(tag) => {
                 let mut any = false;
@@ -1254,6 +1276,37 @@ pub(crate) fn plan_effects(
         }
     }
     Ok(plan)
+}
+
+/// [`plan_effects`] mit den Sichten aus der Welt (Abschluss, Entwurf 3.3).
+/// Waren-Bindings des Tasks (`from_task`) kommen mit `Binding::Item`.
+pub(crate) fn plan_in_world(
+    world: &World,
+    agent: Entity,
+    object: Entity,
+    interaction: &Interaction,
+) -> Result<GoodsPlan, GoodsError> {
+    let actor = ActorInWorld::of(world, agent, &[]).ok_or(GoodsError::NoHousehold)?;
+    let object = ObjectInWorld::of(world, object, interaction).ok_or(GoodsError::NoBusiness)?;
+    plan_effects(
+        interaction,
+        &actor.view(),
+        &object.view(),
+        world.resource::<GoodsCatalog>(),
+        world.resource::<GoodsRules>(),
+    )
+}
+
+/// Bezahlte Ware je Warentyp (Stück), nach Warentyp.
+pub(crate) fn paid_by_good(paid: &[HeldGoods]) -> Vec<(String, u32)> {
+    let mut by_good: BTreeMap<&str, u32> = BTreeMap::new();
+    for h in paid {
+        *by_good.entry(h.good.as_str()).or_default() += h.qty;
+    }
+    by_good
+        .into_iter()
+        .map(|(good, qty)| (good.to_owned(), qty))
+        .collect()
 }
 
 /// Getragene Ware eines Agenten als Sicht, nach `ItemId`. `task_items` sind

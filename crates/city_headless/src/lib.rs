@@ -396,13 +396,15 @@ impl RunConfig {
 #[derive(Clone, Debug)]
 struct Task {
     agent: AgentId,
-    /// Interaktion des ersten `Interact`-Schritts, sonst die Task-ID.
+    /// Task-ID eines zusammengesetzten Tasks aus `tasks.ron`, sonst die
+    /// Interaktion des ersten `Interact`-Schritts (Entwurf #49, 8.3).
     interaction: String,
     /// Objekt der ersten Ankunft (Tasks, die mit `GoTo` beginnen, kennen es
     /// erst dann).
     object: Option<ObjectId>,
     start: SimTime,
-    /// Geplante Reisezeit bei Abfahrt.
+    /// Geplante Reisezeit aller Schritte (Summe der `StepStarted`, auch der
+    /// Heimweg eines Einkaufs).
     route: u64,
     arrived: Option<SimTime>,
     end: SimTime,
@@ -857,32 +859,39 @@ fn handle_event(
     meals: &mut BTreeMap<u64, u32>,
     aborts: &mut BTreeMap<u64, BTreeMap<String, u32>>,
 ) {
-    let tags = tags_of(
-        registry,
-        ev.interaction_id.as_deref().unwrap_or(ev.task_id.as_str()),
-    );
     match &ev.kind {
-        TaskEventKind::Started { route_ticks } => {
+        TaskEventKind::Started { .. } => {
             if let Some(mut previous) = open.remove(&ev.agent) {
                 previous.end = ev.at;
                 tasks.push(previous);
             }
+            // Bezeichnung und Pflicht (Entwurf #49, 8.3): Ein zusammengesetzter
+            // Task aus `tasks.ron` heißt nach seiner ID und trägt die Tags aus
+            // `allowed_in`; sonst zählt die Interaktion des ersten Schritts.
+            let label = task_label(registry, ev);
+            let duty = tags_of(registry, &label)
+                .iter()
+                .any(|t| resident.duty_tags.contains(t));
             open.insert(
                 ev.agent,
                 Task {
                     agent: ev.agent,
-                    interaction: ev
-                        .interaction_id
-                        .clone()
-                        .unwrap_or_else(|| ev.task_id.clone()),
+                    interaction: label,
                     object: ev.object_id,
                     start: ev.at,
-                    route: *route_ticks,
+                    // Summe aller Schrittwege (`StepStarted`, auch der des
+                    // ersten Schritts).
+                    route: 0,
                     arrived: None,
                     end: ev.at,
-                    duty: tags.iter().any(|t| resident.duty_tags.contains(t)),
+                    duty,
                 },
             );
+        }
+        TaskEventKind::StepStarted { route_ticks } => {
+            if let Some(task) = open.get_mut(&ev.agent) {
+                task.route += route_ticks;
+            }
         }
         TaskEventKind::Arrived { .. } => {
             // Bei mehrschrittigen Tasks zählt die erste Ankunft.
@@ -892,7 +901,13 @@ fn handle_event(
                 task.arrived = Some(ev.at);
                 task.object = task.object.or(ev.object_id);
             }
-            if tags.iter().any(|t| t == "eat") {
+            // Mahlzeit: nur eine Interaktion mit Tag `eat`, nie die Tags
+            // eines Tasks (Nehmen und Bezahlen sind keine Mahlzeit).
+            if ev
+                .interaction_id
+                .as_deref()
+                .is_some_and(|i| tags_of(registry, i).iter().any(|t| t == "eat"))
+            {
                 *meals.entry(ev.at.day()).or_default() += 1;
             }
         }
@@ -911,9 +926,12 @@ fn handle_event(
         }
         // Schritt- und Kompensationsereignisse (Notiz 0021) zählt der Report
         // nicht; ein Task bleibt eine Zeile von Beginn bis Ende.
-        TaskEventKind::StepStarted { .. }
-        | TaskEventKind::StepFinished
-        | TaskEventKind::CompensationRan { .. } => {}
+        TaskEventKind::StepFinished | TaskEventKind::CompensationRan { .. } => {}
+        // Waren (Issue #49): Kennzahlen lesen die Zähler im Zustand
+        // (`GoodsCounters`), nicht diese Ereignisse.
+        TaskEventKind::GoodsTaken { .. }
+        | TaskEventKind::GoodsPaid { .. }
+        | TaskEventKind::GoodsReturned { .. } => {}
         // Warteschlangen und Unterbrechungen (Issue #48) zählt `WaitStats`;
         // eine Task-Zeile endet erst mit `Finished` oder `Aborted`.
         // `AwaitingPartners` zählt nie als Ankunft; `Arrived` kommt beim
@@ -923,6 +941,18 @@ fn handle_event(
         | TaskEventKind::InterruptedBy { .. }
         | TaskEventKind::AwaitingPartners { .. } => {}
     }
+}
+
+/// Bezeichnung einer Task-Zeile (Entwurf #49, 8.3): die Task-ID bei einem
+/// zusammengesetzten Task aus `tasks.ron`, sonst die Interaktion des ersten
+/// Schritts (bei Ein-Schritt-Tasks gleich der Task-ID).
+fn task_label(registry: &Registry, ev: &TaskEvent) -> String {
+    if registry.tasks.contains_key(&ev.task_id) {
+        return ev.task_id.clone();
+    }
+    ev.interaction_id
+        .clone()
+        .unwrap_or_else(|| ev.task_id.clone())
 }
 
 /// Tags einer Interaktion oder, für einen zusammengesetzten Task ohne
