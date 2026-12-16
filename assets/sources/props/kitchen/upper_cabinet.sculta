@@ -35,8 +35,8 @@ handles = [
     cab_handle( 0.05),
 ] | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
 
-# Flache Unterbau-Arbeitsleuchte in der Aussparung unter dem Schrank (bündig ab z = 0)
-light_bar = box(0.68, 0.045, 0.016, at=(0, 0.04, 0.008))
+# Flache Unterbau-Arbeitsleuchte in der Aussparung unter dem Schrank (Leiste oben an der Nut, Diffusor steht 3 mm nach unten vor, Unterkante z = 0)
+light_bar = box(0.68, 0.045, 0.016, at=(0, 0.04, 0.011))
   | bevel(all, 0.003, segs=1)
   | mat("brushed_steel", color=(0.74, 0.76, 0.78), metallic=0.85, roughness=0.30)
 
