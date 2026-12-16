@@ -418,9 +418,38 @@ pub fn advance_interactions(world: &mut World) {
         }
         world.entity_mut(agent_entity).remove::<ActiveInteraction>();
         world.resource_mut::<InteractionSchedule>().remove(agent_id);
-        // Auslöser „Task beendet“: im nächsten Tick neu entscheiden.
-        crate::execution::finish_task(world, agent_id, agent_entity, now);
+        // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
+        // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“).
+        crate::execution::finish_interaction(world, agent_id, agent_entity, now);
     }
+}
+
+/// Beendet eine laufende Interaktion vorzeitig (Abbruch des Tasks, z. B.
+/// Höchstdauer erreicht): Effekte über die Zeit gelten anteilig bis jetzt,
+/// Abschlusseffekte nicht; der Slot wird frei. Ohne laufende Interaktion
+/// passiert nichts.
+pub(crate) fn cancel_interaction(world: &mut World, agent_id: AgentId, agent_entity: Entity) {
+    let Some(active) = world.get::<ActiveInteraction>(agent_entity).cloned() else {
+        return;
+    };
+    let now = world.resource::<Clock>().now;
+    let gains = world
+        .resource::<ObjectCatalog>()
+        .interactions
+        .get(&active.interaction_id)
+        .map(over_time_gains)
+        .unwrap_or_default();
+    let rates = world.resource::<NeedRates>().clone();
+    if let Some(mut needs) = world.get_mut::<Needs>(agent_entity) {
+        advance_needs(&mut needs, now.min(active.ends_at), &rates, &gains);
+    }
+    if let Some(mut state) = world.get_mut::<ObjectState>(active.object_entity)
+        && state.occupied_slots.get(&active.slot) == Some(&agent_id)
+    {
+        state.occupied_slots.remove(&active.slot);
+    }
+    world.entity_mut(agent_entity).remove::<ActiveInteraction>();
+    world.resource_mut::<InteractionSchedule>().remove(agent_id);
 }
 
 /// Weckzeit vor Schichtbeginn zusätzlich zur Wegzeit (Notizen 0012, 0013,

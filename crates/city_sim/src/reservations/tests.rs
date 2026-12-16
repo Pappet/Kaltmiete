@@ -401,7 +401,10 @@ fn check_invariants(sim: &mut SimWorld) -> Result<(), String> {
             .get(&agent)
             .and_then(|&e| world.get::<CurrentTask>(e))
             .ok_or_else(|| format!("Reservierung ohne Task: {agent:?} {r:?}"))?;
-        if !task.is_travelling() || task.object_id != r.key.object || task.slot != r.key.slot {
+        if !task.is_travelling()
+            || task.object_id() != Some(r.key.object)
+            || task.slot() != Some(r.key.slot.as_str())
+        {
             return Err(format!("Reservierung passt nicht zum Task: {r:?} {task:?}"));
         }
         if occupied.contains_key(&r.key) {
@@ -415,9 +418,10 @@ fn check_invariants(sim: &mut SimWorld) -> Result<(), String> {
     }
     let mut tasks = world.query::<(&crate::components::Agent, &CurrentTask)>();
     for (agent, task) in tasks.iter(world) {
-        if task.is_travelling()
+        // Reisen zu `Interact`-Zielen reservieren, `GoTo` nicht (Notiz 0021).
+        if let Some(target) = task.target.as_ref().filter(|_| task.is_travelling())
             && reservations.of(agent.id).map(|r| &r.key)
-                != Some(&SlotKey::new(task.object_id, task.slot.clone()))
+                != Some(&SlotKey::new(target.object_id, target.slot.clone()))
         {
             return Err(format!("Reise ohne Reservierung: {:?} {task:?}", agent.id));
         }

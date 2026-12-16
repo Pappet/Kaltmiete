@@ -11,6 +11,7 @@ mod objects;
 mod registry;
 mod roles;
 mod scenario;
+mod tasks;
 mod validator;
 
 pub use balance::{
@@ -36,6 +37,10 @@ pub use roles::{
     MIN_EFFECTIVE_SHIFT_START_MINUTE, MIN_SHIFT_DURATION_MINUTES, RoleDef, RolesFile, ShiftDef,
 };
 pub use scenario::{Expectation, ScenarioDef};
+pub use tasks::{
+    BINDING_PREFIX, BindingSource, CompensationDef, StepDef, TaskCondition, TaskDef, TasksFile,
+    WaitCondition, binding_name,
+};
 pub use validator::{
     ContentValidator, Finding, RequiredTag, Rule, Severity, ValidationReport, ValidationRules,
     validate_dir, validate_registry,

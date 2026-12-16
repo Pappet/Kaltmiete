@@ -11,9 +11,9 @@ erfordern keinen neuen Rust-Code). Gelesen werden sie **ausschließlich** über
 | `roles/` | Rollen und Tagespläne | 1 |
 | `names.ron` | Vor- und Familiennamen für die Bewohner-Generierung | 1 |
 | `districts/` | Viertel: Gebäude, Räume, Portale, Möblierung, Belegung (siehe `districts/README.md`) | 1 |
-| `objects/` | Objekttypen mit Slots und Verschleißprofil | 2a |
-| `interactions/` | Interaktionen (Vertrag für Spieler und NPCs) | 2a |
-| `tasks/` | Zusammengesetzte Aktionen mit Kompensationen | 2a |
+| `objects.ron` | Objekttypen mit Slots und Verschleißprofil | 2a |
+| `interactions.ron` | Interaktionen (Vertrag für Spieler und NPCs) | 2a |
+| `tasks.ron` | Zusammengesetzte Aktionen mit Bindings und Kompensationen (Notiz 0021) | 2a |
 | `status_effects/` | Status-Effekte | 2b |
 | `balance.ron` | Balancing-Profil: Startguthaben, Sozialleistung, Lohntakt (Notiz 0019); Raumklima mit Außentemperatur-Kurve, Heizen, Wärmeverlust und Komfort (Notiz 0023); weitere Abschnitte je Issue | 2a |
 | `validation.ron` | Regeln des Content-Validators: Pflicht-Tags je Wohnung, Fläche je Person (Notiz 0020) | 2a |

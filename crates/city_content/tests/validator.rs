@@ -719,3 +719,44 @@ fn load_errors_are_findings_and_validation_continues() {
         "{report}"
     );
 }
+
+/// Task-Schicht (Notiz 0021): Fehlerhafte Tasks sind Befunde nach Regel 7 im
+/// Bereich `tasks.ron`, je Task einer, und brechen den Validator nicht nach
+/// dem ersten ab.
+#[test]
+fn broken_tasks_are_collected_per_task() {
+    let mut v = validator();
+    v.registry_mut()
+        .load_tasks_str(
+            r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.unknown_interaction",
+            name: "Unbekannte Interaktion",
+            bind_at_start: { "home": Home },
+            steps: [ Interact(id: "nowhere.dance", at: "$home") ],
+            max_duration: Minutes(30),
+        ),
+        Task(
+            id: "test.wait_without_object",
+            name: "Warten ohne Objekt-Binding",
+            bind_at_start: { "home": Home },
+            steps: [ Wait(until: ObjectFlag("$home", "broken", false), timeout: Minutes(5)) ],
+            max_duration: Minutes(30),
+        ),
+    ],
+)
+"#,
+        )
+        .unwrap();
+    let report = v.report();
+    assert_only(
+        &report,
+        Rule::References,
+        &["test.unknown_interaction", "test.wait_without_object"],
+    );
+    assert!(report.findings.iter().all(|f| f.scope == "tasks.ron"));
+    assert!(report.to_string().contains("nowhere.dance"), "{report}");
+}

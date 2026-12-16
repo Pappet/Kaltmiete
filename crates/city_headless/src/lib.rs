@@ -251,8 +251,11 @@ impl RunConfig {
 #[derive(Clone, Debug)]
 struct Task {
     agent: AgentId,
+    /// Interaktion des ersten `Interact`-Schritts, sonst die Task-ID.
     interaction: String,
-    object: ObjectId,
+    /// Objekt der ersten Ankunft (Tasks, die mit `GoTo` beginnen, kennen es
+    /// erst dann).
+    object: Option<ObjectId>,
     start: SimTime,
     /// Geplante Reisezeit bei Abfahrt.
     route: u64,
@@ -432,7 +435,7 @@ pub(crate) fn run_with_hook(
                     if *streak > *max && *streak - SAMPLE_MINUTES <= *max {
                         let doing = world
                             .get::<CurrentTask>(entity)
-                            .map_or("untätig", |t| t.interaction_id.as_str());
+                            .map_or("untätig", |t| t.interaction_id().unwrap_or(&t.task_id));
                         let block = world
                             .get::<DayPlans>(entity)
                             .and_then(|p| p.block_at(now))
@@ -691,7 +694,10 @@ fn handle_event(
     meals: &mut BTreeMap<u64, u32>,
     aborts: &mut BTreeMap<u64, BTreeMap<String, u32>>,
 ) {
-    let tags = tags_of(registry, &ev.interaction_id);
+    let tags = tags_of(
+        registry,
+        ev.interaction_id.as_deref().unwrap_or(ev.task_id.as_str()),
+    );
     match &ev.kind {
         TaskEventKind::Started { route_ticks } => {
             if let Some(mut previous) = open.remove(&ev.agent) {
@@ -702,7 +708,10 @@ fn handle_event(
                 ev.agent,
                 Task {
                     agent: ev.agent,
-                    interaction: ev.interaction_id.clone(),
+                    interaction: ev
+                        .interaction_id
+                        .clone()
+                        .unwrap_or_else(|| ev.task_id.clone()),
                     object: ev.object_id,
                     start: ev.at,
                     route: *route_ticks,
@@ -713,8 +722,12 @@ fn handle_event(
             );
         }
         TaskEventKind::Arrived { .. } => {
-            if let Some(task) = open.get_mut(&ev.agent) {
+            // Bei mehrschrittigen Tasks zählt die erste Ankunft.
+            if let Some(task) = open.get_mut(&ev.agent)
+                && task.arrived.is_none()
+            {
                 task.arrived = Some(ev.at);
+                task.object = task.object.or(ev.object_id);
             }
             if tags.iter().any(|t| t == "eat") {
                 *meals.entry(ev.at.day()).or_default() += 1;
@@ -733,14 +746,24 @@ fn handle_event(
                 tasks.push(task);
             }
         }
+        // Schritt- und Kompensationsereignisse (Notiz 0021) zählt der Report
+        // nicht; ein Task bleibt eine Zeile von Beginn bis Ende.
+        TaskEventKind::StepStarted { .. }
+        | TaskEventKind::StepFinished
+        | TaskEventKind::CompensationRan { .. } => {}
     }
 }
 
+/// Tags einer Interaktion oder, für einen zusammengesetzten Task ohne
+/// bekannte Interaktion, seine Planblock-Tags (`allowed_in`).
 fn tags_of<'a>(registry: &'a Registry, interaction: &str) -> &'a [String] {
-    registry
-        .interactions
-        .get(interaction)
-        .map_or(&[], |i| i.tags.as_slice())
+    match registry.interactions.get(interaction) {
+        Some(i) => i.tags.as_slice(),
+        None => registry
+            .tasks
+            .get(interaction)
+            .map_or(&[], |t| t.allowed_in.as_slice()),
+    }
 }
 
 /// Überlappung zweier halboffener Zeitintervalle in Ticks.
@@ -878,7 +901,7 @@ fn check_opening(
                     let first = tasks
                         .iter()
                         .filter(|t| t.duty)
-                        .filter_map(|t| t.arrived.map(|a| (a, t.object)))
+                        .filter_map(|t| t.arrived.zip(t.object))
                         .filter(|&(a, _)| a.day() == day)
                         .filter(|&(_, o)| place_of(o).and_then(unit_of).as_ref() == Some(&unit_id))
                         .map(|(a, _)| a)

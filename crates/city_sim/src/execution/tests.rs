@@ -58,7 +58,7 @@ fn walks_from_home_to_bakery_in_edge_cost_time() {
     let departure = sim.now();
     decide_now(&mut sim, agent);
     let task = sim.world().get::<CurrentTask>(agent).unwrap().clone();
-    assert_eq!(task.interaction_id, "bakery.breakfast");
+    assert_eq!(task.interaction_id(), Some("bakery.breakfast"));
     assert_eq!(
         task.phase,
         TaskPhase::Travelling {
@@ -97,6 +97,13 @@ fn walks_from_home_to_bakery_in_edge_cost_time() {
                     route_ticks: route.cost_ticks
                 }
             ),
+            // Ein-Schritt-Task: derselbe Weg wie jeder Task (Notiz 0021).
+            (
+                departure,
+                TaskEventKind::StepStarted {
+                    route_ticks: route.cost_ticks
+                }
+            ),
             (
                 arrival,
                 TaskEventKind::Arrived {
@@ -111,8 +118,9 @@ fn walks_from_home_to_bakery_in_edge_cost_time() {
     sim.run_until(ends_at + 1, true);
     assert!(sim.world().get::<CurrentTask>(agent).is_none());
     let events = sim.drain_task_events();
-    assert_eq!(events[0].kind, TaskEventKind::Finished);
-    assert_eq!(events[0].at, ends_at);
+    assert_eq!(events[0].kind, TaskEventKind::StepFinished);
+    assert_eq!(events[1].kind, TaskEventKind::Finished);
+    assert_eq!(events[1].at, ends_at);
     let known = sim.world().get::<KnownPlaces>(agent).unwrap();
     assert_eq!(known.recent.last(), Some(&bakery));
 }
@@ -144,7 +152,7 @@ fn locked_door_aborts_and_redecides() {
         .find(|e| e.kind == TaskEventKind::Aborted(AbortReason::Unreachable))
         .expect("Abbruch „Ziel unerreichbar“");
     assert_eq!(AbortReason::Unreachable.as_str(), "Ziel unerreichbar");
-    assert_eq!(aborted.interaction_id, "bakery.breakfast");
+    assert_eq!(aborted.interaction_id.as_deref(), Some("bakery.breakfast"));
     // Nicht hineingekommen: Der Agent steht weiter auf der Straße …
     assert_eq!(location(&sim, agent), street);
     // … und hat neu gewählt, ohne die gesperrte Bäckerei erneut anzusteuern.
@@ -206,12 +214,15 @@ fn no_task_runs_longer_than_it_allows() {
                     }
                     assert!(open.insert(e.agent, (e.at, route_ticks)).is_none(), "{e:?}");
                 }
-                TaskEventKind::Arrived { .. } => {}
+                TaskEventKind::Arrived { .. }
+                | TaskEventKind::StepStarted { .. }
+                | TaskEventKind::StepFinished
+                | TaskEventKind::CompensationRan { .. } => {}
                 TaskEventKind::Finished | TaskEventKind::Aborted(_) => {
                     let (start, route) = open.remove(&e.agent).expect("Start fehlt");
                     let took = e.at - start;
                     assert!(
-                        took <= allowed(&e.interaction_id, route),
+                        took <= allowed(e.interaction_id.as_deref().unwrap(), route),
                         "{e:?} dauerte {took} Ticks"
                     );
                     finished += 1;
@@ -225,7 +236,8 @@ fn no_task_runs_longer_than_it_allows() {
         .query::<(&crate::components::Agent, &CurrentTask)>();
     for (agent, task) in q.iter(sim.world()) {
         assert!(
-            sim.now() - task.started_at <= allowed(&task.interaction_id, task.planned_route_ticks),
+            sim.now() - task.started_at
+                <= allowed(task.interaction_id().unwrap(), task.planned_route_ticks),
             "{:?}: {task:?}",
             agent.id
         );
@@ -408,7 +420,10 @@ fn same_slot_same_arrival_goes_to_the_smaller_id_at_decision_time() {
     sim.step();
     let task = sim.world().get::<CurrentTask>(first).unwrap().clone();
     assert!(task.is_travelling());
-    let key = crate::reservations::SlotKey::new(task.object_id, task.slot.clone());
+    let key = crate::reservations::SlotKey::new(
+        task.object_id().unwrap(),
+        task.slot().unwrap().to_owned(),
+    );
     let reservations = sim.world().resource::<crate::reservations::Reservations>();
     assert_eq!(reservations.holder(&key), Some(AgentId(1)));
     assert!(sim.world().get::<CurrentTask>(second).is_none());
@@ -425,7 +440,7 @@ fn same_slot_same_arrival_goes_to_the_smaller_id_at_decision_time() {
         retry
             .candidates
             .iter()
-            .all(|c| c.object_id != task.object_id || c.slot != task.slot),
+            .all(|c| Some(c.object_id) != task.object_id() || Some(c.slot.as_str()) != task.slot()),
         "{retry:?}"
     );
 
