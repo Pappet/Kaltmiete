@@ -822,6 +822,11 @@ fn run_steps(
     mut admitted: Option<StepTarget>,
 ) -> StepRun {
     let now = world.resource::<Clock>().now;
+    if begun {
+        // Schrittwechsel eines laufenden Tasks (Issue #48): Eingereihte
+        // Ereignisse werden neu gegen die Unterbrechbarkeit geprüft.
+        events::step_changing(world, entity);
+    }
     loop {
         let step = match descend(world, entity, &mut task, access) {
             Ok(Some(step)) => step,

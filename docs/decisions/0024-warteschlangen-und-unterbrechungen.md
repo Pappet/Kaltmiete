@@ -139,7 +139,13 @@ Kompensationen laufen.
   - Gilt `priority > n` für die Unterbrechbarkeit `Priority(n)` der laufenden
     Phase, folgen `InterruptedBy`, dann der Abbruch „Unterbrochen“ mit
     Kompensationen und die Marke `Interrupted`.
-  - Sonst bleibt das Ereignis eingereiht.
+  - Sonst bleibt das Ereignis eingereiht. Beim nächsten Schritt desselben
+    Tasks (`events::step_changing`) wird es neu geprüft: Erlaubt der neue
+    Schritt die Unterbrechung (Beispiel: nach `Priority(90)` folgt
+    `oven.bake` mit `Priority(40)`), unterbricht `settle_queues` den
+    Empfänger im selben Tick. Der Entwurf sah nur die Umleitung an einen
+    anderen Empfänger vor; ohne diese Prüfung backte der Bäcker weiter, und
+    die Kundin ging aus Ungeduld.
 - Unterbrechbarkeit je Phase:
   - laufende Interaktion: deren Wert;
   - Weg zu einem `Interact`-Ziel und Warten auf Mitakteure: der Wert der

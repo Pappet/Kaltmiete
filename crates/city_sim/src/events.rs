@@ -635,8 +635,9 @@ fn deliver(world: &mut World, id: AgentId, entity: Entity, event: SimEvent) {
 /// Ruf einen Empfänger wählen (ohne die Abgelehnten) und zustellen; findet
 /// sich keiner, bleibt ein ruhender Eintrag stehen, sonst entsteht keiner.
 /// Hat der Empfänger das Ereignis nur eingereiht (beschäftigt, nicht
-/// unterbrechbar) und gibt es jetzt einen der Klassen 0 bis 2, wird
-/// umgeleitet.
+/// unterbrechbar) und erlaubt sein Schritt jetzt die Unterbrechung, wird er
+/// unterbrochen; sonst wird umgeleitet, wenn es jetzt einen anderen der
+/// Klassen 0 bis 2 gibt.
 pub(crate) fn ensure_call(
     world: &mut World,
     key: CallKey,
@@ -657,6 +658,13 @@ pub(crate) fn ensure_call(
         }
         let r_class = can_take_call(world, recipient, r_entity, &key, call).map(|(c, _)| c);
         if r_class.is_some_and(|c| c < 3) {
+            // Nur eingereiht, aber inzwischen unterbrechbar (neuer Schritt,
+            // `step_changing`): jetzt unterbrechen wie beim Zustellen.
+            if world.get::<CurrentTask>(r_entity).is_some()
+                && interrupts(current_interruptibility(world, r_entity), call.priority)
+            {
+                deliver(world, recipient, r_entity, call.event(&key));
+            }
             return;
         }
         if let Some((next, next_entity, class)) = choose_recipient(world, &key, call)
@@ -793,6 +801,27 @@ pub(crate) fn sources_changed(
             place
         };
         world.resource_mut::<Queues>().mark(place);
+    }
+}
+
+/// Der laufende Task von `entity` geht zum nächsten Schritt über
+/// (`execution::run_steps`): Seine Unterbrechbarkeit kann sich ändern. Die
+/// Orte der Rufe, deren Ereignis er nur eingereiht hat, werden markiert;
+/// `settle_queues` unterbricht ihn dann, wenn der neue Schritt es erlaubt
+/// ([`ensure_call`]).
+pub(crate) fn step_changing(world: &mut World, entity: Entity) {
+    let Some(inbox) = world.get::<Inbox>(entity) else {
+        return;
+    };
+    let calls = world.resource::<Calls>();
+    let places: BTreeSet<PlaceId> = inbox
+        .0
+        .iter()
+        .filter_map(|event| calls.get(&event.key()).map(|c| c.place))
+        .collect();
+    let mut queues = world.resource_mut::<Queues>();
+    for place in places {
+        queues.mark(place);
     }
 }
 

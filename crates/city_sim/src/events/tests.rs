@@ -568,6 +568,79 @@ fn customer_waiting_priority_30_does_not_interrupt() {
     assert_eq!(candidate.abort_penalty, 0.0);
 }
 
+/// Review zu Abnahme 2: Ein Ruf, der nur eingereiht wurde, weil der aktuelle
+/// Schritt nicht unterbrechbar ist (`test.touch`, `Priority(90)`), unterbricht
+/// den Empfänger, sobald dessen nächster Schritt es erlaubt (`oven.bake`,
+/// `Priority(40)`): im Tick, in dem das Backen beginnt. Die Kundin wird
+/// bedient; mit und ohne Ereignissprung gleich.
+#[test]
+fn enqueued_call_interrupts_once_the_next_step_allows_it() {
+    let reg = test_registry();
+    let run_case = |fast_path: bool| {
+        let mut sim = setup(&reg, 13);
+        let baker = spawn_baker(&mut sim, BAKER, "bakehouse");
+        set_needs(&mut sim, baker, &[("energy", 50.0)]);
+        let customer = spawn_customer(&mut sim, CUSTOMER);
+        let bakehouse = place(&sim, "bakehouse");
+        let outcome = begin_choice(
+            &mut sim,
+            BAKER,
+            baker,
+            BAKE_SHIFT,
+            &[
+                ("room", Binding::Place(bakehouse)),
+                ("oven", Binding::Object(OVEN)),
+            ],
+        );
+        assert!(matches!(outcome, BeginOutcome::Interacting { .. }));
+        settle_queues(sim.world_mut());
+        let touching = sim
+            .world()
+            .get::<ActiveInteraction>(baker)
+            .cloned()
+            .unwrap();
+        assert_eq!(touching.interaction_id, TOUCH);
+
+        // Während `test.touch` (90 ≥ 80): nur eingereiht.
+        begin_queue(&mut sim, CUSTOMER, customer);
+        settle_queues(sim.world_mut());
+        let mut events = sim.drain_task_events();
+        assert!(interrupted_by(&events, BAKER).is_empty(), "{events:?}");
+        assert_eq!(inbox(&sim, baker), vec![key()]);
+        assert_eq!(call(&sim).unwrap().recipient, Some(BAKER));
+
+        sim.run_until(sim.now() + 20 * MINUTE, fast_path);
+        events.extend(sim.drain_task_events());
+        // Das Backen beginnt mit dem zweiten Schritt und wird im selben Tick
+        // unterbrochen.
+        let bake_started = of(&events, BAKER)
+            .into_iter()
+            .filter(|(_, k)| matches!(k, TaskEventKind::StepStarted { .. }))
+            .map(|(at, _)| at)
+            .nth(1)
+            .expect("zweiter Schritt beginnt");
+        assert!(bake_started >= touching.ends_at, "{events:?}");
+        assert_eq!(
+            interrupted_by(&events, BAKER),
+            vec![(bake_started, 80)],
+            "{events:?}"
+        );
+        assert_eq!(
+            aborts(&events, BAKER).first(),
+            Some(&(bake_started, AbortReason::Interrupted))
+        );
+        let compensations = of(&events, BAKER)
+            .into_iter()
+            .filter(|(_, k)| matches!(k, TaskEventKind::CompensationRan { .. }))
+            .count();
+        assert_eq!(compensations, 1, "{events:?}");
+        assert!(served(&events, CUSTOMER), "{events:?}");
+        assert!(aborts(&events, CUSTOMER).is_empty(), "{events:?}");
+        events
+    };
+    assert_eq!(run_case(true), run_case(false));
+}
+
 /// Zu Abnahme 2: Effekte über die Zeit gelten bei einer Unterbrechung
 /// anteilig, genau wie ohne Unterbrechung bis zu diesem Tick.
 #[test]
