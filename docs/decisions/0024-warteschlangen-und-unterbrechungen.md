@@ -297,8 +297,17 @@ Die CSV-Zeilen `warten_mittel_min`, `warten_max_min`, `ungeduld` und
   (`bakery.breakfast`) teilen sich den Slot. Ein Frühstücksgast hält die
   Schlange auf; gerufen wird erst, wenn der Slot frei ist. Mit einem
   wählbaren Schlangen-Task gehen in mini deshalb auch bei anwesendem Personal
-  einzelne Kundinnen aus Ungeduld. Schlangen für Frühstück und Imbiss (F7)
-  gehören zu 2.3.
+  Kundinnen aus Ungeduld. Im Report-Test (Tag 1, Seed 1) sind es seit der
+  Morgendusche (#64, Notiz 0022) 7 von 11 Wartenden, vorher 2 von 6: Am
+  Morgen kommen mehr Kundinnen in dasselbe Fenster. Alle 7 warten hinter
+  einem Frühstücksgast, der den Slot belegt oder auf dem Weg reserviert.
+  Schlangen für Frühstück und Imbiss (F7) gehören zu 2.3.
+- **Warten auf die belegte Dusche (Notiz 0022):** Als belegt bis zu einem
+  Zeitpunkt gilt nur ein Slot mit laufender Interaktion. Ein wartendes
+  Joint-Mitglied belegt seinen Slot ohne `ActiveInteraction`, ein
+  zugelassener Vorderster einer Schlange hält eine Reservierung. In beiden
+  Fällen fällt der Kandidat wie vor #64 heraus. Körperpflege hat einen
+  Akteur und keine Schlange, ein gemeinsamer Belegt-Begriff wäre ohne Nutzen.
 - **Lücke bei Schichtbeginn:** Personal, das schon im Laden ist, wenn seine
   Schicht beginnt, wird erst bei der nächsten Änderung am Ort gerufen (kein
   Polling). Den Ruf bei Schichtbeginn ergänzt 2.5.
