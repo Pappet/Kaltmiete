@@ -1532,3 +1532,135 @@ fn awaiting_partners_aborts_at_its_deadline_with_penalty() {
     );
     assert!(holds_nothing(&sim, agent));
 }
+
+/// Alle Seiten eines Akteurs (Issue #48).
+const SIDES: [ActorSide; 4] = [
+    ActorSide::Customer,
+    ActorSide::Staff,
+    ActorSide::Auto { is_staff: true },
+    ActorSide::Auto { is_staff: false },
+];
+
+/// `actor_slot` ändert nichts für Ein-Akteur-Interaktionen (Entwurf #48,
+/// Commit 3): Für jede solche Interaktion des Contents, jeden Objekttyp, der
+/// sie anbietet, und jede Seite ist es der Slot des einzigen Akteurs.
+#[test]
+fn actor_slot_is_the_single_actor_for_all_content() {
+    let reg = registry();
+    let mut checked = 0;
+    for def in reg.objects.values() {
+        for id in &def.interactions {
+            let interaction = &reg.interactions[id];
+            if interaction.actors.len() != 1 {
+                continue;
+            }
+            let expected = def.slot(&interaction.actors[0].slot);
+            assert!(expected.is_some(), "{} / {id}", def.id);
+            for side in SIDES {
+                assert_eq!(
+                    actor_slot(def, interaction, side),
+                    expected,
+                    "{} / {id} / {side:?}",
+                    def.id
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 4 * 10, "nur {checked} Fälle geprüft");
+}
+
+/// Repository-Content plus eine Test-Interaktion mit zwei Akteuren an der
+/// Bäckerei-Theke (Kundin zuerst, dann Personal).
+fn two_actor_registry() -> Registry {
+    let mut reg = registry();
+    let mut handover = reg.interactions["counter.serve"].clone();
+    handover.id = "test.handover".into();
+    handover.actors = ["customer", "staff"]
+        .map(|slot| Actor {
+            slot: slot.into(),
+            animation: String::new(),
+        })
+        .to_vec();
+    reg.interactions.insert(handover.id.clone(), handover);
+    reg.objects
+        .get_mut("bakery_counter")
+        .unwrap()
+        .interactions
+        .push("test.handover".into());
+    reg
+}
+
+/// Bei mehreren Akteuren entscheidet die Seite: Kundschaft den ersten Slot,
+/// der nicht `Staff` ist, Personal den ersten `Staff`-Slot, unabhängig von
+/// der Reihenfolge der Akteure.
+#[test]
+fn actor_slot_follows_the_side_for_several_actors() {
+    let reg = two_actor_registry();
+    let counter = &reg.objects["bakery_counter"];
+    let mut handover = reg.interactions["test.handover"].clone();
+    let slot_of = |interaction: &Interaction, side| {
+        actor_slot(counter, interaction, side).map(|s| s.id.as_str())
+    };
+    for _ in 0..2 {
+        assert_eq!(slot_of(&handover, ActorSide::Customer), Some("customer"));
+        assert_eq!(slot_of(&handover, ActorSide::Staff), Some("staff"));
+        assert_eq!(
+            slot_of(&handover, ActorSide::Auto { is_staff: true }),
+            Some("staff")
+        );
+        assert_eq!(
+            slot_of(&handover, ActorSide::Auto { is_staff: false }),
+            Some("customer")
+        );
+        handover.actors.reverse();
+    }
+
+    // Ohne `Staff`-Slot: Personal nimmt den ersten Slot, auf ausdrücklichem
+    // Personal-Weg gibt es keinen.
+    let mut open = counter.clone();
+    for slot in &mut open.slots {
+        slot.binding = SlotBinding::Any;
+    }
+    let first = |side| actor_slot(&open, &handover, side).map(|s| s.id.as_str());
+    assert_eq!(first(ActorSide::Staff), None);
+    let leading = handover.actors[0].slot.as_str();
+    for side in [
+        ActorSide::Customer,
+        ActorSide::Auto { is_staff: true },
+        ActorSide::Auto { is_staff: false },
+    ] {
+        assert_eq!(first(side), Some(leading), "{side:?}");
+    }
+}
+
+/// `target_at_object` nimmt den Slot der übergebenen Seite; bei einem Akteur
+/// bleibt es dessen Slot.
+#[test]
+fn target_at_object_uses_the_slot_of_the_side() {
+    let reg = two_actor_registry();
+    let mut sim = SimWorld::new(3, &reg);
+    let bakery = place(&sim, "bakery_floor");
+    sim.spawn_object(COUNTER, "bakery_counter", bakery).unwrap();
+    let target = |id: &str, side| {
+        target_at_object(sim.world(), COUNTER, InteractionMatch::Id(id), side)
+            .map(|(t, p)| (t.slot, p))
+    };
+    for (side, slot) in [
+        (ActorSide::Customer, "customer"),
+        (ActorSide::Staff, "staff"),
+        (ActorSide::Auto { is_staff: true }, "staff"),
+        (ActorSide::Auto { is_staff: false }, "customer"),
+    ] {
+        assert_eq!(
+            target("test.handover", side),
+            Some((slot.to_owned(), bakery)),
+            "{side:?}"
+        );
+        assert_eq!(
+            target("counter.serve", side),
+            Some(("staff".to_owned(), bakery)),
+            "{side:?}"
+        );
+    }
+}

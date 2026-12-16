@@ -9,6 +9,7 @@ use crate::determinism::StateHasher;
 use crate::needs::{NeedGains, NeedRates, advance_needs, agent_rates, needs_at};
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::AgentRng;
+use crate::tasks::{ActorSide, actor_of};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{ExecutionMode, Interaction, ObjectType, Registry, SlotBinding, StateValue};
@@ -647,9 +648,13 @@ pub(crate) fn start_interaction_in_world(
         (object_def, interaction)
     };
 
-    let slot_id = interaction
-        .actors
-        .first()
+    // Slot des Agenten (bei einem Akteur dessen Slot, Issue #48). Die
+    // Fehler bleiben dieselben: ohne passenden Akteur `MissingSlot` mit
+    // leerem Slot, fehlt der Slot am Typ, `MissingSlot` mit seiner ID.
+    let side = ActorSide::Auto {
+        is_staff: ctx.is_staff,
+    };
+    let slot_id = actor_of(&object_def, &interaction, side)
         .map(|a| a.slot.clone())
         .ok_or_else(|| InteractionError::MissingSlot {
             object_type: object_def.id.clone(),

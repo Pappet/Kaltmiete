@@ -65,9 +65,9 @@ use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, IDLE_MINUTES, SimLod, WakeCounter, WakeStats, random_minutes,
 };
 use crate::tasks::{
-    ABORT_PENALTY, Binding, InteractionMatch, OBJECT_BINDING, StepTarget, TaskCatalog,
-    TaskPenalties, TaskSpec, binding_place, select_object, target_at_object, target_startable,
-    task_spec, wait_condition_holds,
+    ABORT_PENALTY, ActorSide, Binding, InteractionMatch, OBJECT_BINDING, StepTarget, TaskCatalog,
+    TaskPenalties, TaskSpec, actor_slot, binding_place, select_object, target_at_object,
+    target_startable, task_spec, wait_condition_holds,
 };
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
@@ -346,7 +346,8 @@ pub struct CandidateScore {
     pub object_id: ObjectId,
     pub object_entity: Entity,
     pub interaction_id: String,
-    /// Slot der Interaktion (erster Akteur); Schlüssel der Reservierung.
+    /// Slot des Agenten in der Interaktion (`tasks::actor_slot`; bei einem
+    /// Akteur dessen Slot); Schlüssel der Reservierung.
     pub slot: String,
     pub place: PlaceId,
     pub tier: CandidateTier,
@@ -1020,10 +1021,7 @@ fn score_agent(
                 {
                     continue;
                 }
-                let Some(slot) = interaction
-                    .actors
-                    .first()
-                    .and_then(|a| object_def.slot(&a.slot))
+                let Some(slot) = actor_slot(object_def, interaction, ActorSide::Auto { is_staff })
                 else {
                     continue;
                 };
@@ -1321,16 +1319,13 @@ fn estimate_step(
             let balance = view.money.map(|m| m - est.price);
             let (target, place, route) = match lookup(bindings, at)? {
                 Binding::Object(object) => {
-                    let (target, place) = target_at_object(world, object, matcher)?;
+                    let staff =
+                        view.is_staff(places, binding_place(world, Binding::Object(object))?);
+                    let side = ActorSide::Auto { is_staff: staff };
+                    let (target, place) = target_at_object(world, object, matcher, side)?;
                     let route =
                         places.route_ticks_on_arrival(est.pos, place, est.clock, &view.access)?;
-                    if !target_startable(
-                        world,
-                        view.id,
-                        &target,
-                        view.is_staff(places, place),
-                        balance,
-                    ) {
+                    if !target_startable(world, view.id, &target, staff, balance) {
                         return None;
                     }
                     (target, place, route)

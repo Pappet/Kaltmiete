@@ -53,8 +53,8 @@ use crate::objects::{
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{AgentIndex, DueAgents, SimLod, WakeQueue};
 use crate::tasks::{
-    Binding, CompensationKind, InteractionMatch, RegisteredCompensation, StepTarget, TaskFrame,
-    TaskPenalties, WAIT_POLL_TICKS, binding_place, select_object, target_at_object,
+    ActorSide, Binding, CompensationKind, InteractionMatch, RegisteredCompensation, StepTarget,
+    TaskFrame, TaskPenalties, WAIT_POLL_TICKS, binding_place, select_object, target_at_object,
     target_startable, task_spec, wait_condition_holds,
 };
 use crate::world::Clock;
@@ -724,7 +724,13 @@ fn resolve_target(
 ) -> Option<(StepTarget, PlaceId)> {
     let matcher = InteractionMatch::of(id, tag)?;
     match frame.resolve(at)? {
-        Binding::Object(object) => target_at_object(world, object, matcher),
+        Binding::Object(object) => {
+            let place = binding_place(world, Binding::Object(object))?;
+            let side = ActorSide::Auto {
+                is_staff: agent_is_staff_at(world, entity, place),
+            };
+            target_at_object(world, object, matcher, side)
+        }
         Binding::Place(place) => {
             let agent = world.get::<crate::components::Agent>(entity)?.id;
             let now = world.resource::<Clock>().now;

@@ -19,8 +19,8 @@ use crate::objects::{
 use crate::reservations::{Reservations, SlotKey};
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessContext, CompensationDef, Interaction, Registry, StepDef, TaskDef, WaitCondition,
-    binding_name,
+    AccessContext, Actor, CompensationDef, Interaction, ObjectType, Registry, Slot, SlotBinding,
+    StepDef, TaskDef, WaitCondition, binding_name,
 };
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use std::collections::BTreeMap;
@@ -255,7 +255,8 @@ pub struct StepTarget {
     pub object_id: ObjectId,
     pub object_entity: Entity,
     pub interaction_id: String,
-    /// Slot der Interaktion (erster Akteur); während der Reise reserviert.
+    /// Slot des Agenten in der Interaktion ([`actor_slot`]; bei einem Akteur
+    /// dessen Slot); während der Reise reserviert.
     pub slot: String,
 }
 
@@ -283,13 +284,68 @@ impl<'a> InteractionMatch<'a> {
     }
 }
 
+/// Seite eines Akteurs bei Mehrpersonen-Interaktionen (Issue #48). Sie folgt
+/// aus dem Weg, auf dem der Agent kommt, nicht nur aus seinem
+/// Personalstatus: Wer ansteht, ist Kundschaft, auch im eigenen Laden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActorSide {
+    /// Aus einem `Queue`-Schritt: immer der erste Slot, der nicht `Staff` ist.
+    #[allow(dead_code)] // gebaut mit den Warteschlangen (Entwurf #48, Commit 5)
+    Customer,
+    /// Aus einem Ereignis-Kandidaten: immer der erste `Staff`-Slot.
+    #[allow(dead_code)] // gebaut mit den Ereignissen (Entwurf #48, Commit 7)
+    Staff,
+    /// Sonst: Personal am Ort den ersten `Staff`-Slot (gibt es keinen, den
+    /// ersten anderen), alle anderen den ersten Slot, der nicht `Staff` ist.
+    Auto { is_staff: bool },
+}
+
+/// Akteur, dessen Rolle ein Agent in `interaction` an einem Objekt vom Typ
+/// `def` einnimmt. Bei einem Akteur immer dieser (unverändert gegenüber der
+/// Zeit vor Mehrpersonen-Interaktionen), unabhängig von `side`. Ein Akteur,
+/// dessen Slot der Typ nicht hat, zählt als „nicht `Staff`“.
+pub(crate) fn actor_of<'i>(
+    def: &ObjectType,
+    interaction: &'i Interaction,
+    side: ActorSide,
+) -> Option<&'i Actor> {
+    let actors = &interaction.actors;
+    if actors.len() <= 1 {
+        return actors.first();
+    }
+    let staff_slot = |a: &Actor| {
+        def.slot(&a.slot)
+            .is_some_and(|s| s.binding == SlotBinding::Staff)
+    };
+    let staff = || actors.iter().find(|a| staff_slot(a));
+    let other = || actors.iter().find(|a| !staff_slot(a));
+    match side {
+        ActorSide::Customer | ActorSide::Auto { is_staff: false } => other(),
+        ActorSide::Staff => staff(),
+        ActorSide::Auto { is_staff: true } => staff().or_else(other),
+    }
+}
+
+/// Slot, den ein Agent in `interaction` an einem Objekt vom Typ `def`
+/// einnimmt ([`actor_of`]); `None`, wenn es keinen passenden Akteur gibt oder
+/// der Typ dessen Slot nicht hat.
+pub(crate) fn actor_slot<'d>(
+    def: &'d ObjectType,
+    interaction: &Interaction,
+    side: ActorSide,
+) -> Option<&'d Slot> {
+    actor_of(def, interaction, side).and_then(|a| def.slot(&a.slot))
+}
+
 /// Ziel am gebundenen Objekt: die passende Interaktion, die sein Typ anbietet
-/// (bei einem Tag die mit der kleinsten ID). Ohne Vertragsprüfung; die folgt
-/// beim Start. Liefert auch den Ort des Objekts.
+/// (bei einem Tag die mit der kleinsten ID), mit dem Slot der Seite `side`
+/// ([`actor_slot`]). Ohne Vertragsprüfung; die folgt beim Start. Liefert auch
+/// den Ort des Objekts.
 pub(crate) fn target_at_object(
     world: &World,
     object: ObjectId,
     matcher: InteractionMatch,
+    side: ActorSide,
 ) -> Option<(StepTarget, PlaceId)> {
     let &entity = world.resource::<ObjectIndex>().0.get(&object)?;
     let smart = world.get::<SmartObject>(entity)?;
@@ -301,8 +357,7 @@ pub(crate) fn target_at_object(
         .filter_map(|id| catalog.interactions.get(id))
         .filter(|i| matcher.matches(i))
         .min_by(|a, b| a.id.cmp(&b.id))?;
-    let slot = interaction.actors.first()?.slot.clone();
-    def.slot(&slot)?;
+    let slot = actor_slot(def, interaction, side)?.id.clone();
     Some((
         StepTarget {
             object_id: object,
@@ -354,7 +409,8 @@ pub(crate) fn select_object(
         let Some(route_ticks) = places.route_ticks_on_arrival(from, place, depart, access) else {
             continue;
         };
-        let ctx = InteractionContext::npc(true, is_staff(place));
+        let staff_here = is_staff(place);
+        let ctx = InteractionContext::npc(true, staff_here);
         for &(object_id, entity) in objects {
             let (Some(smart), Some(state)) = (
                 world.get::<SmartObject>(entity),
@@ -371,7 +427,10 @@ pub(crate) fn select_object(
                 .filter_map(|id| catalog.interactions.get(id))
                 .filter(|i| matcher.matches(i))
             {
-                let Some(slot) = interaction.actors.first().and_then(|a| def.slot(&a.slot)) else {
+                let side = ActorSide::Auto {
+                    is_staff: staff_here,
+                };
+                let Some(slot) = actor_slot(def, interaction, side) else {
                     continue;
                 };
                 if check_interaction_conditions(
