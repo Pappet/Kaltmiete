@@ -320,6 +320,14 @@ impl SimWorld {
         // Joint verlassen: Partner einer laufenden Mehrpersonen-Interaktion
         // brechen mit „Mitakteur fehlt“ ab, ein wartender Slot wird frei.
         crate::joint::leave_joint(&mut self.world, id);
+        // Unbezahlte Ware zurück in die Auslage (Issue #49, Entwurf 4.5);
+        // der Task verschwindet mit dem Agenten, also ohne Task-Ereignis.
+        crate::goods::return_all_unpaid(
+            &mut self.world,
+            id,
+            crate::goods::ReturnCause::AgentRemoved,
+        );
+        let mut household_left = None;
         if let Some(&HouseholdMember(hh)) = self.world.get::<HouseholdMember>(entity) {
             let mut households = self.world.resource_mut::<Households>();
             let mut moved_away = false;
@@ -333,8 +341,13 @@ impl SimWorld {
             }
             if moved_away {
                 self.close_household_account(hh);
+                household_left = Some(AccountId::Household(hh));
             }
         }
+        // Was er trägt, geht mit; zieht der Haushalt weg, auch dessen Ware in
+        // Objekten (Issue #49). Vor `despawn`, damit kein Posten bei einem
+        // Agenten liegt, den es nicht mehr gibt.
+        crate::goods::depart_with(&mut self.world, id, household_left.as_ref());
         if self.world.get::<Role>(entity).is_some() {
             self.world.resource_mut::<DayPlanTracker>().role_agents -= 1;
         }

@@ -541,10 +541,11 @@ pub fn advance_interactions(world: &mut World) {
         // Regulär beendet: Das Mitglied verlässt seinen Joint, auch wenn der
         // Task mit dem nächsten Schritt weiterläuft.
         crate::joint::leave_joint(world, agent_id);
-        record_goods(world, agent_id, agent_entity, settled);
+        let outcome = record_goods(world, agent_id, agent_entity, settled);
         // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
-        // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“).
-        crate::execution::finish_interaction(world, agent_id, agent_entity, now);
+        // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“). Genommene
+        // und bezahlte Posten gehen an den Schritt (`bind`, Entlastung).
+        crate::execution::finish_interaction(world, agent_id, agent_entity, now, outcome);
     }
 }
 
@@ -614,12 +615,23 @@ fn settle_goods_and_money(
 
 /// Schritt 6 aus Entwurf #49, 3.3: Verkaufszähler (Zustand) und, wenn der
 /// Agent einen Task hat, die Ereignisse `GoodsTaken` und `GoodsPaid` (nur
-/// für Monitor und Tagesablauf).
-fn record_goods(world: &mut World, agent_id: AgentId, agent_entity: Entity, settled: Settled) {
+/// für Monitor und Tagesablauf). Liefert, was der Schritt davon braucht
+/// (Schritt 7: genommener und bezahlte Posten).
+fn record_goods(
+    world: &mut World,
+    agent_id: AgentId,
+    agent_entity: Entity,
+    settled: Settled,
+) -> crate::execution::StepOutcome {
     use crate::execution::TaskEventKind;
     let Settled { plan, ids } = settled;
+    let taken = plan.bind_change.and_then(|i| ids.get(i).copied());
+    let outcome = crate::execution::StepOutcome {
+        taken,
+        paid: plan.paid.iter().filter_map(|h| h.item).collect(),
+    };
     let mut events = Vec::new();
-    if let Some(item) = plan.bind_change.and_then(|i| ids.get(i).copied()) {
+    if let Some(item) = taken {
         let good = world
             .resource::<goods::Items>()
             .get(item)
@@ -639,7 +651,7 @@ fn record_goods(world: &mut World, agent_id: AgentId, agent_entity: Entity, sett
         });
     }
     if events.is_empty() {
-        return;
+        return outcome;
     }
     if let Some(task) = world
         .get::<crate::execution::CurrentTask>(agent_entity)
@@ -649,6 +661,7 @@ fn record_goods(world: &mut World, agent_id: AgentId, agent_entity: Entity, sett
             crate::execution::emit(world, agent_id, &task, kind);
         }
     }
+    outcome
 }
 
 /// Beendet eine laufende Interaktion vorzeitig (Abbruch des Tasks, z. B.
@@ -981,10 +994,13 @@ fn prepare_start(
     let state = world
         .get::<ObjectState>(object_entity)
         .ok_or(InteractionError::ObjectNotFound)?;
-    // Warensicht aus der Welt (Issue #49). Waren-Bindings des Tasks kennt
-    // der Start noch nicht (`from_task` folgt mit `Binding::Item`).
-    let actor =
-        goods::ActorInWorld::of(world, agent_entity, &[]).ok_or(InteractionError::AgentNotFound)?;
+    // Warensicht aus der Welt (Issue #49), mit den Waren-Bindings des Tasks
+    // in der Welt. Ist er hier veraltet (Schritt im selben Tick begonnen),
+    // ändert das nur, welcher passende Posten zuerst gilt, nicht ob einer
+    // passt.
+    let task_items = goods::task_items_in_world(world, agent_entity);
+    let actor = goods::ActorInWorld::of(world, agent_entity, &task_items)
+        .ok_or(InteractionError::AgentNotFound)?;
     let object = goods::ObjectInWorld::of(world, object_entity, interaction)
         .ok_or(InteractionError::ObjectNotFound)?;
     check_interaction_conditions(

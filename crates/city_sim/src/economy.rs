@@ -672,6 +672,9 @@ pub(crate) fn apply_money_effects(
                 },
             )
         })?;
+        // Wartende Mitglieder merken die kleinere Kasse sofort (Entwurf 6.3);
+        // `settle_queues` folgt in der Kette `SimSet::Execute`.
+        crate::goods::funds_changed(world, payer);
     }
     let place = world.get::<SmartObject>(object).map(|o| o.place);
     let resolve = |world: &World, party: MoneyParty| -> Option<Party> {
@@ -696,9 +699,13 @@ pub(crate) fn apply_money_effects(
         let (Some(from), Some(to)) = (resolve(world, *from), resolve(world, *to)) else {
             continue;
         };
-        world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+        let debited = match &from {
+            Party::Account(account) => Some(account.clone()),
+            Party::OutsideWorld(_) => None,
+        };
+        let booked = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
             let mut log = world.resource_mut::<Bookings>();
-            let _ = post(
+            post(
                 &mut ledger,
                 &mut log,
                 now,
@@ -706,8 +713,12 @@ pub(crate) fn apply_money_effects(
                 to,
                 *amount,
                 BookingPurpose::Interaction(interaction.id.clone()),
-            );
+            )
+            .is_ok()
         });
+        if booked && let Some(account) = debited {
+            crate::goods::funds_changed(world, &account);
+        }
     }
     Ok(())
 }
@@ -733,6 +744,12 @@ pub(crate) fn purchase_abort_reason(err: &BookingError) -> AbortReason {
 ///
 /// Abgelehnte Buchungen (z. B. Dauerauftrag ohne Deckung) ändern nichts und
 /// stehen im Protokoll.
+///
+/// Belastete Haushaltskassen markieren die Schlangen ihrer wartenden
+/// Mitglieder (`goods::funds_changed`, Issue #49). Weil der Wochentakt in
+/// `SimSet::Periodic` nach `settle_queues` läuft, schließt er die Schlangen
+/// danach selbst ab, wie `despawn_agent`; sonst bliebe am Tickende ein
+/// markierter Ort stehen.
 pub fn weekly_payments(world: &mut World) {
     let now = world.resource::<Clock>().now;
     let Some(week) = payday_week(now) else {
@@ -810,12 +827,26 @@ pub fn weekly_payments(world: &mut World) {
             )
         })
         .collect();
-    world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+    let debited: Vec<AccountId> = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
         let mut log = world.resource_mut::<Bookings>();
+        let mut debited = Vec::new();
         for (from, to, amount, purpose) in inflows.into_iter().chain(debits) {
-            let _ = post(&mut ledger, &mut log, now, from, to, amount, purpose);
+            let account = match &from {
+                Party::Account(account) => Some(account.clone()),
+                Party::OutsideWorld(_) => None,
+            };
+            if post(&mut ledger, &mut log, now, from, to, amount, purpose).is_ok()
+                && let Some(account) = account
+            {
+                debited.push(account);
+            }
         }
+        debited
     });
+    for account in &debited {
+        crate::goods::funds_changed(world, account);
+    }
+    crate::queues::settle_queues(world);
 }
 
 #[cfg(test)]

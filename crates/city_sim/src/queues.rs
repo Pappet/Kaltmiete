@@ -35,8 +35,8 @@ use crate::execution::{CurrentTask, TaskEventKind, emit, schedule_wake};
 use crate::goods::{ActorGoods, ActorInWorld, ObjectInWorld};
 use crate::joint::{JointKey, Joints, QueueRules};
 use crate::objects::{
-    InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace, SmartObject,
-    check_contract,
+    InteractionContext, InteractionError, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace,
+    SmartObject, check_contract,
 };
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::AgentIndex;
@@ -489,6 +489,8 @@ pub(crate) fn select_queue(
             let route = places.route_ticks_on_arrival(from, place, depart, access)?;
             Some((queue, place, route))
         }
+        // Eine Ware ist keine Schlange und kein Ort (in #49, Validator).
+        Binding::Item(_) => None,
         Binding::Place(at) => {
             let by_place = &world.resource::<ObjectsByPlace>().0;
             let mut best: Option<(u64, ObjectId, PlaceId)> = None;
@@ -672,6 +674,57 @@ fn admissible_for(world: &World, queue: ObjectId, agent: AgentId) -> Vec<StepTar
         agent_is_staff_at(world, entity, place),
         &actor.view(),
     )
+}
+
+/// Warum `agent` an der Schlange kein zulässiges Objekt hat (Issue #49,
+/// Entwurf 4.3): der Vertragsfehler der Kundenseite am ersten bedienten
+/// Objekt (nach `ObjectId`). `None`, wenn der Ort nicht zugänglich ist, es
+/// kein bedientes Objekt gibt oder es zulässig ist. Nur für den
+/// Abbruchgrund; die Zulässigkeit selbst prüft [`admissible_objects`].
+pub(crate) fn admission_failure(
+    world: &World,
+    queue: ObjectId,
+    agent: AgentId,
+) -> Option<InteractionError> {
+    let (place, serves, entity) = queue_context(world, queue, agent)?;
+    let now = world.resource::<Clock>().now;
+    let access = AccessContext {
+        time: Some(now),
+        ..agent_access(world, entity)
+    };
+    if !world.resource::<PlaceIndex>().can_enter(place, &access) {
+        return None;
+    }
+    let actor = ActorInWorld::of(world, entity, &[])?;
+    let catalog = world.resource::<ObjectCatalog>();
+    let interaction = catalog.interactions.get(&serves)?;
+    let is_staff = agent_is_staff_at(world, entity, place);
+    let ctx = InteractionContext::npc(true, is_staff);
+    let objects = world.resource::<ObjectsByPlace>().0.get(&place)?;
+    objects.iter().find_map(|&(_, object_entity)| {
+        let smart = world.get::<SmartObject>(object_entity)?;
+        let state = world.get::<ObjectState>(object_entity)?;
+        let def = catalog.objects.get(&smart.type_id)?;
+        if !def.interactions.contains(&serves) {
+            return None;
+        }
+        let slot = actor_slot(def, interaction, ActorSide::Customer)?;
+        let object = ObjectInWorld::of(world, object_entity, interaction)?;
+        Some(
+            check_contract(
+                interaction,
+                state,
+                &slot.id,
+                slot.binding,
+                ctx,
+                &actor.view(),
+                &object.view(),
+                goods_rules(world),
+                false,
+            )
+            .err(),
+        )
+    })?
 }
 
 /// Bediente Objekte im Ort der Schlange, an denen `agent` bedient werden

@@ -12,19 +12,20 @@
 //! einem Abbruch und die Objektwahl eines `Interact`-Schritts.
 
 use crate::determinism::StateHasher;
-use crate::goods::{ActorGoods, GoodsCatalog, GoodsRules, ObjectInWorld};
+use crate::goods::{ActorGoods, GoodsCatalog, GoodsRules, ItemLocation, Items, ObjectInWorld};
 use crate::objects::{
     InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace, SmartObject,
     check_contract, check_interaction_conditions,
 };
 use crate::queues::queue_ahead;
 use crate::reservations::{Reservations, SlotKey};
+use crate::scheduler::AgentIndex;
 use bevy_ecs::prelude::*;
 use city_content::{
     AccessContext, Actor, CompensationDef, Interaction, ObjectType, Registry, Slot, SlotBinding,
     StepDef, TaskDef, WaitCondition, binding_name,
 };
-use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ItemId, ObjectId, PlaceId, SimTime};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -42,11 +43,16 @@ pub const ABORT_PENALTY_TICKS: u64 = 2 * SimTime::TICKS_PER_HOUR;
 /// ausgerichtet, damit Lauf mit und ohne Ereignissprung gleich bleiben).
 pub const WAIT_POLL_TICKS: u64 = SimTime::TICKS_PER_MINUTE;
 
-/// Wert eines Bindings: ein Ort oder ein Smart Object.
+/// Wert eines Bindings: ein Ort, ein Smart Object oder ein Warenposten.
+/// Varianten nur anhängen (Hash-Kennung je Variante).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Binding {
     Place(PlaceId),
     Object(ObjectId),
+    /// Warenposten aus `TakeGoods` (Issue #49). Nie Objekt; als Ort nur über
+    /// den Ort des Postens ([`binding_place`]). Die Schätzung setzt
+    /// [`ItemId::ESTIMATED`].
+    Item(ItemId),
 }
 
 impl Binding {
@@ -59,6 +65,10 @@ impl Binding {
             Binding::Object(o) => {
                 h.write_u64(1);
                 h.write_u64(u64::from(o.raw()));
+            }
+            Binding::Item(i) => {
+                h.write_u64(2);
+                h.write_u64(u64::from(i.raw()));
             }
         }
     }
@@ -164,6 +174,14 @@ impl TaskFrame {
     /// Wert eines Verweises `"$name"` in diesem Rahmen.
     pub fn resolve(&self, reference: &str) -> Option<Binding> {
         self.bindings.get(binding_name(reference)?).copied()
+    }
+
+    /// Posten, auf die ein Waren-Binding dieses Rahmens zeigt (Issue #49).
+    pub fn items(&self) -> impl Iterator<Item = ItemId> + '_ {
+        self.bindings.values().filter_map(|b| match b {
+            Binding::Item(item) => Some(*item),
+            Binding::Place(_) | Binding::Object(_) => None,
+        })
     }
 
     pub fn hash_into(&self, h: &mut StateHasher) {
@@ -488,7 +506,10 @@ pub(crate) fn select_object(
     best.map(|(.., s)| s)
 }
 
-/// Ort eines Bindings (bei einem Objekt dessen Ort).
+/// Ort eines Bindings (bei einem Objekt dessen Ort; bei einem Warenposten
+/// der Ort, an dem er liegt: Objekt oder Träger). Der erwartete Posten der
+/// Schätzung ([`ItemId::ESTIMATED`]) hat keinen Ort. In #49 liest kein
+/// Schritt ein Waren-Binding als Ort (Validator); 2.15 braucht es so.
 pub(crate) fn binding_place(world: &World, binding: Binding) -> Option<PlaceId> {
     match binding {
         Binding::Place(p) => Some(p),
@@ -496,6 +517,13 @@ pub(crate) fn binding_place(world: &World, binding: Binding) -> Option<PlaceId> 
             let &e = world.resource::<ObjectIndex>().0.get(&o)?;
             world.get::<SmartObject>(e).map(|obj| obj.place)
         }
+        Binding::Item(item) => match world.resource::<Items>().get(item)?.location {
+            ItemLocation::InObject { object } => binding_place(world, Binding::Object(object)),
+            ItemLocation::Carried { agent, .. } => {
+                let &e = world.resource::<AgentIndex>().0.get(&agent)?;
+                world.get::<crate::ai::Location>(e).map(|l| l.place)
+            }
+        },
     }
 }
 

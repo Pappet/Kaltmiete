@@ -60,7 +60,7 @@ use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
     interaction_wake, schedule_wake,
 };
-use crate::goods::{ActorGoods, HeldGoods, ObjectInWorld, held_in_world};
+use crate::goods::{self, ActorGoods, HeldGoods, ObjectInWorld, held_in_world};
 use crate::joint::QueueRules;
 use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, agent_rates, duty_urgency, needs_at};
 use crate::objects::{
@@ -1058,6 +1058,11 @@ fn score_agent(
                 if interaction.actors.len() > 1 {
                     continue;
                 }
+                // Keine impliziten Waren-Wechsel (Issue #49, Entwurf 3.4):
+                // Unbezahlte Ware entsteht nur in Tasks mit `ReturnGoods`.
+                if goods::moves_goods(interaction) {
+                    continue;
+                }
                 // Weckreiz (Notiz 0016): Wer ein Bedürfnis schon fast
                 // ausgeschöpft hat, wird bald wieder geweckt.
                 let need_wake = need_wake_time(interaction, &view.needs, rates, view.now);
@@ -1090,16 +1095,36 @@ fn score_agent(
                 let Some(goods_view) = ObjectInWorld::of(world, object_entity, interaction) else {
                     continue;
                 };
+                let actor = view.goods(view.money);
                 let check = check_interaction_conditions(
                     interaction,
                     state,
                     &slot.id,
                     slot.binding,
                     ctx,
-                    &view.goods(view.money),
+                    &actor,
                     &goods_view.view(),
                     goods_rules(world),
                 );
+                // Verzehr (`ConsumeTag`) wirbt mit dem Gewinn der Ware, die er
+                // äße (Entwurf 3.4); Bewertung und Anlass lesen dieselbe
+                // Werbung. Ohne passende Ware scheitert schon der Vertrag.
+                let advertises = match check {
+                    Ok(()) if goods::has_goods_effects(interaction) => {
+                        let (catalog, rules) = goods_rules(world);
+                        match goods::plan_effects(
+                            interaction,
+                            &actor,
+                            &goods_view.view(),
+                            catalog,
+                            rules,
+                        ) {
+                            Ok(plan) => goods::advertised_with(interaction, &plan),
+                            Err(_) => continue,
+                        }
+                    }
+                    _ => Cow::Borrowed(&interaction.advertises),
+                };
                 // Belegt: Ende der laufenden Interaktion des anderen Agenten.
                 // Nur für Körperpflege in der Morgenroutine gebraucht (Notiz
                 // 0022); alles andere fällt wie bisher gleich heraus. Gewartet
@@ -1131,7 +1156,7 @@ fn score_agent(
                 let scored = score_task(
                     view,
                     curves,
-                    &interaction.advertises,
+                    &advertises,
                     &interaction.tags,
                     view.is_duty(&interaction.tags),
                     alarm,
@@ -1178,7 +1203,7 @@ fn score_agent(
                     continue;
                 }
                 // Nicht endliche Scores würden `total_cmp` nach vorn sortieren.
-                if scored.total.is_finite() && has_occasion(&scored, &interaction.advertises) {
+                if scored.total.is_finite() && has_occasion(&scored, &advertises) {
                     out.push(scored);
                 }
             }
@@ -1542,6 +1567,8 @@ fn estimate_step(
                     }
                     (target, place, route)
                 }
+                // Eine Ware ist kein Ort und kein Objekt (in #49, Validator).
+                Binding::Item(_) => return None,
                 Binding::Place(at) => {
                     let staff = |p: PlaceId| view.is_staff(places, p);
                     let selected = select_object(

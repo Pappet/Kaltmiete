@@ -25,7 +25,8 @@ use city_content::{
     GoodsBalance, GoodsDef, Interaction, PAID_GOODS_TAG, Registry, UNPAID_GOODS_TAG,
 };
 use city_core::rules::{Condition, Effect};
-use city_core::{AgentId, ItemId, Money, ObjectId};
+use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 // ---------------------------------------------------------------------------
@@ -604,6 +605,15 @@ impl Items {
         *self.counters.revenue.entry(business.clone()).or_default() += amount;
     }
 
+    /// Rückgabe zählen (`returned[(good, cause)]`). Kein Erhaltungsterm.
+    pub(crate) fn record_return(&mut self, good: &str, cause: ReturnCause, qty: u32) {
+        *self
+            .counters
+            .returned
+            .entry((good.to_owned(), cause))
+            .or_default() += u64::from(qty);
+    }
+
     /// Zugriff auf Zähler und ID-Zähler für Tests (Hash-Test).
     #[cfg(test)]
     pub(crate) fn raw_mut(&mut self) -> (&mut u32, &mut GoodsCounters) {
@@ -1043,6 +1053,36 @@ pub(crate) fn needs_goods_view(interaction: &Interaction) -> bool {
         })
 }
 
+/// Wechselt die Interaktion Ware zwischen Betrieb, Person und Objekt
+/// (`TakeGoods`, `PayForGoods`, `StoreGoods`; ohne den Verzehr)? Solche
+/// Interaktionen sind keine impliziten Kandidaten (Entwurf 3.4): Unbezahlte
+/// Ware entsteht nur in Tasks, die sie mit `ReturnGoods` absichern.
+pub(crate) fn moves_goods(interaction: &Interaction) -> bool {
+    interaction.effects.iter().any(|e| {
+        matches!(
+            e,
+            Effect::TakeGoods(_) | Effect::PayForGoods | Effect::StoreGoods(_)
+        )
+    })
+}
+
+/// Werbung einer Interaktion mit den Gewinnen ihres Waren-Plans
+/// (`ConsumeTag`, Entwurf 3.4): `advertises` plus `plan.gains`. Bewertung und
+/// Anlass (`has_occasion`) lesen dieselbe Werbung.
+pub(crate) fn advertised_with<'a>(
+    interaction: &'a Interaction,
+    plan: &GoodsPlan,
+) -> Cow<'a, BTreeMap<String, i32>> {
+    if plan.gains.is_empty() {
+        return Cow::Borrowed(&interaction.advertises);
+    }
+    let mut advertises = interaction.advertises.clone();
+    for (need, gain) in &plan.gains {
+        *advertises.entry(need.clone()).or_default() += gain;
+    }
+    Cow::Owned(advertises)
+}
+
 /// Preis je Stück aus dem Katalog.
 fn unit_price(catalog: &GoodsCatalog, good: &str) -> Result<Money, GoodsError> {
     catalog
@@ -1279,14 +1319,17 @@ pub(crate) fn plan_effects(
 }
 
 /// [`plan_effects`] mit den Sichten aus der Welt (Abschluss, Entwurf 3.3).
-/// Waren-Bindings des Tasks (`from_task`) kommen mit `Binding::Item`.
+/// Waren-Bindings des Tasks (`from_task`) kommen aus den `Binding::Item`
+/// aller Rahmen des `CurrentTask` in der Welt; beim Abschluss ist er
+/// aktuell (eingefügt beim Start der Interaktion).
 pub(crate) fn plan_in_world(
     world: &World,
     agent: Entity,
     object: Entity,
     interaction: &Interaction,
 ) -> Result<GoodsPlan, GoodsError> {
-    let actor = ActorInWorld::of(world, agent, &[]).ok_or(GoodsError::NoHousehold)?;
+    let task_items = task_items_in_world(world, agent);
+    let actor = ActorInWorld::of(world, agent, &task_items).ok_or(GoodsError::NoHousehold)?;
     let object = ObjectInWorld::of(world, object, interaction).ok_or(GoodsError::NoBusiness)?;
     plan_effects(
         interaction,
@@ -1295,6 +1338,15 @@ pub(crate) fn plan_in_world(
         world.resource::<GoodsCatalog>(),
         world.resource::<GoodsRules>(),
     )
+}
+
+/// Posten, auf die ein Waren-Binding des laufenden Tasks in der Welt zeigt
+/// (alle Rahmen). Leer ohne Task.
+pub(crate) fn task_items_in_world(world: &World, agent: Entity) -> Vec<ItemId> {
+    world
+        .get::<crate::execution::CurrentTask>(agent)
+        .map(|task| task.frames.iter().flat_map(|f| f.items()).collect())
+        .unwrap_or_default()
 }
 
 /// Bezahlte Ware je Warentyp (Stück), nach Warentyp.
@@ -1413,6 +1465,195 @@ impl<'w> ObjectInWorld<'w> {
             business: self.business,
             stock: &self.stock,
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rückgabe, Wegzug, Kasse (Entwurf 1.4, 4.2, 4.3, 4.5, 6.3)
+// ---------------------------------------------------------------------------
+
+/// Ergebnis einer Rückgabe (für `GoodsReturned`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Returned {
+    pub item: ItemId,
+    pub good: String,
+    pub qty: u32,
+    pub display: ObjectId,
+    pub cause: ReturnCause,
+}
+
+/// Kompensation `ReturnGoods` (Entwurf 4.2): Der unbezahlte Posten `item`
+/// geht ganz zurück in seine Auslage, Status `Owned`, Eigentümer bleibt der
+/// Betrieb; dort wird zusammengefasst (die kleinere ID bleibt). Zählt
+/// `returned[(good, cause)]`.
+///
+/// **Die Selbstprüfung ist tragend:** Nur ein Posten, der existiert, als
+/// `Carried` bei `agent` liegt und `Unpaid` ist, geht zurück; sonst `None`
+/// ohne Änderung. Abbrüche über fremde Agenten (Partnerabbruch, Zustellung
+/// eines Rufs) lesen den `CurrentTask` frisch aus der Welt, während der
+/// Abschluss eines Schritts bis zum Einfügen auf einer lokalen Kopie
+/// arbeitet; einen doppelten oder veralteten Aufruf (auch `despawn_agent`
+/// nach einem Abbruch oder das Netz in `drop_task`) fängt nur diese Prüfung.
+pub(crate) fn return_goods(
+    world: &mut World,
+    agent: AgentId,
+    item: ItemId,
+    cause: ReturnCause,
+) -> Option<Returned> {
+    let (good, qty, owner, display) = {
+        let post = world.resource::<Items>().get(item)?;
+        let ItemStatus::Unpaid { display } = post.status else {
+            return None;
+        };
+        if !matches!(post.location, ItemLocation::Carried { agent: a, .. } if a == agent) {
+            return None;
+        }
+        (post.good.clone(), post.qty, post.owner.clone(), display)
+    };
+    let display = if world
+        .resource::<crate::objects::ObjectIndex>()
+        .0
+        .contains_key(&display)
+    {
+        display
+    } else {
+        // Im MVP nie (Objekte werden nicht entfernt): die Auslage des
+        // Betriebs mit der kleinsten `ObjectId`, die den Warentyp anbietet.
+        let fallback = fallback_display(world, owner.as_ref(), &good);
+        debug_assert!(fallback.is_some(), "keine Auslage für `{good}`");
+        fallback?
+    };
+    let change = ItemChange::Move {
+        item,
+        qty,
+        to: ItemLocation::InObject { object: display },
+        owner,
+        status: ItemStatus::Owned,
+    };
+    let mut items = world.resource_mut::<Items>();
+    if let Err(err) = items.apply(&[change]) {
+        debug_assert!(false, "Rückgabe von {item} abgelehnt: {err}");
+        return None;
+    }
+    items.record_return(&good, cause, qty);
+    Some(Returned {
+        item,
+        good,
+        qty,
+        display,
+        cause,
+    })
+}
+
+/// Auslage des Betriebs `owner` mit der kleinsten `ObjectId`, deren Typ eine
+/// Interaktion mit `TakeGoods(good)` anbietet.
+fn fallback_display(world: &World, owner: Option<&AccountId>, good: &str) -> Option<ObjectId> {
+    let owner = owner?;
+    let catalog = world.resource::<crate::objects::ObjectCatalog>();
+    let directory = world.resource::<crate::economy::AccountDirectory>();
+    world
+        .resource::<crate::objects::ObjectIndex>()
+        .0
+        .iter()
+        .find(|&(_, &entity)| {
+            let Some(smart) = world.get::<crate::objects::SmartObject>(entity) else {
+                return false;
+            };
+            directory.business_by_place.get(&smart.place) == Some(owner)
+                && catalog.objects.get(&smart.type_id).is_some_and(|def| {
+                    def.interactions
+                        .iter()
+                        .filter_map(|id| catalog.interactions.get(id))
+                        .any(|i| {
+                            i.effects
+                                .iter()
+                                .any(|e| matches!(e, Effect::TakeGoods(g) if g == good))
+                        })
+                })
+        })
+        .map(|(&id, _)| id)
+}
+
+/// Alle unbezahlten Posten, die `agent` trägt, zurück in ihre Auslagen (nach
+/// `ItemId`; je Posten [`return_goods`] mit derselben Selbstprüfung).
+/// Wegzug (`AgentRemoved`) und Sicherheitsnetz in `drop_task` (`TaskEnded`).
+pub(crate) fn return_all_unpaid(
+    world: &mut World,
+    agent: AgentId,
+    cause: ReturnCause,
+) -> Vec<Returned> {
+    let unpaid: Vec<ItemId> = world
+        .resource::<Items>()
+        .carried_by(agent)
+        .filter(|(_, item)| matches!(item.status, ItemStatus::Unpaid { .. }))
+        .map(|(id, _)| id)
+        .collect();
+    unpaid
+        .into_iter()
+        .filter_map(|item| return_goods(world, agent, item, cause))
+        .collect()
+}
+
+/// Wegzug (Entwurf 4.5): Alles, was `agent` noch trägt, verlässt das
+/// Viertel (`Depart(MovingAway)`); hat sein Haushalt das Viertel verlassen
+/// (`household_left`), auch dessen Ware in Objekten (Kühlschrank). Ein
+/// Nachmieter erbt nichts. Unbezahlte Ware ist vorher zurückgegeben
+/// ([`return_all_unpaid`]). Die Erhaltung bleibt exakt.
+pub(crate) fn depart_with(world: &mut World, agent: AgentId, household_left: Option<&AccountId>) {
+    let changes: Vec<ItemChange> = {
+        let items = world.resource::<Items>();
+        let mut ids: BTreeSet<ItemId> = items.carried_by(agent).map(|(id, _)| id).collect();
+        if let Some(household) = household_left {
+            ids.extend(
+                items
+                    .iter()
+                    .filter(|(_, item)| {
+                        item.owner.as_ref() == Some(household)
+                            && matches!(item.location, ItemLocation::InObject { .. })
+                    })
+                    .map(|(id, _)| id),
+            );
+        }
+        ids.into_iter()
+            .map(|item| ItemChange::Depart {
+                item,
+                reason: DepartReason::MovingAway,
+            })
+            .collect()
+    };
+    if changes.is_empty() {
+        return;
+    }
+    let applied = world.resource_mut::<Items>().apply(&changes);
+    debug_assert!(applied.is_ok(), "Abgang beim Wegzug abgelehnt: {applied:?}");
+}
+
+/// Nach einer erfolgreichen Belastung der Haushaltskasse `household`
+/// (Entwurf 6.3): die Orte der Schlangen markieren, in denen Mitglieder des
+/// Haushalts stehen, damit `settle_queues` die Vorderste ohne Deckung im
+/// Folgetick weckt (Abbruch „Geld reicht nicht“) und kein Personal mehr
+/// vergeblich ruft. Ohne Wartende passiert nichts. Wer außerhalb der Kette
+/// `SimSet::Execute` bucht (Wochentakt), ruft danach selbst
+/// `settle_queues`.
+pub(crate) fn funds_changed(world: &mut World, household: &AccountId) {
+    let AccountId::Household(hh) = household else {
+        return;
+    };
+    let places: Vec<PlaceId> = {
+        let Some(members) = world
+            .resource::<crate::population::Households>()
+            .0
+            .get(hh)
+            .map(|h| &h.members)
+        else {
+            return;
+        };
+        let queues = world.resource::<crate::queues::Queues>();
+        members.iter().filter_map(|&m| queues.place_of(m)).collect()
+    };
+    let mut queues = world.resource_mut::<crate::queues::Queues>();
+    for place in places {
+        queues.mark(place);
     }
 }
 
