@@ -55,10 +55,14 @@ use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
     interaction_wake, schedule_wake,
 };
+use crate::joint::QueueRules;
 use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, agent_rates, duty_urgency, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionContext, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject,
     WAKE_BUFFER_TICKS, check_interaction_conditions, need_wake_time,
+};
+use crate::queues::{
+    admissible_targets, expected_wait_ticks, is_full, patience_ticks, select_queue,
 };
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{
@@ -67,7 +71,7 @@ use crate::scheduler::{
 use crate::tasks::{
     ABORT_PENALTY, ActorSide, Binding, InteractionMatch, OBJECT_BINDING, StepTarget, TaskCatalog,
     TaskPenalties, TaskSpec, actor_slot, binding_place, expected_ticks, select_object,
-    target_at_object, target_startable, task_spec, wait_condition_holds,
+    target_admissible, target_at_object, target_startable, task_spec, wait_condition_holds,
 };
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
@@ -376,8 +380,8 @@ pub struct CandidateScore {
     pub claim_route_ticks: Option<u64>,
     /// Geschätzte Ankunft am Ort des letzten Schritts mit Ort.
     pub last_arrival: SimTime,
-    /// Erwartete Dauer: Wege plus erwartete Schrittdauern plus Wartezeit in
-    /// Warteschlangen (0 bis 2.2).
+    /// Erwartete Dauer: Wege plus erwartete Schrittdauern plus geschätzte
+    /// Wartezeit in Warteschlangen (Länge mal mittlere Bediendauer).
     pub duration_ticks: u64,
     /// Malus nach einem Abbruch desselben Tasks ([`ABORT_PENALTY`]).
     pub abort_penalty: f32,
@@ -1146,6 +1150,13 @@ struct TaskEstimate {
     /// (`economy::interaction_price`): Geldkosten-Term des Tasks und
     /// erwarteter Kassenstand für `MoneyAtLeast` späterer Schritte.
     price: Money,
+    /// Ungeduldsgrenze beim Einreihen (`queues::patience_ticks`): Werbung
+    /// des obersten Tasks, Bedürfnisse zum Bewertungszeitpunkt.
+    patience: u64,
+    /// Objekte, zu denen ein `Queue`-Schritt führt: Ein `Interact` auf ihnen
+    /// prüft nur den Vertrag (`tasks::target_admissible`), denn eine besetzte
+    /// Theke ist hinter einer Schlange der Normalfall (Entwurf #48).
+    queued_objects: BTreeSet<ObjectId>,
 }
 
 /// Bewertet die zusammengesetzten Tasks aus `tasks.ron` (Notiz 0021). Tasks
@@ -1214,6 +1225,14 @@ fn score_defined_task(
         clock: view.now,
         worst: view.now,
         price: Money::ZERO,
+        patience: patience_ticks(
+            &view.personality,
+            &view.needs,
+            &def.advertises,
+            curves,
+            world.resource::<QueueRules>(),
+        ),
+        queued_objects: BTreeSet::new(),
     };
     estimate_steps(
         view,
@@ -1328,11 +1347,25 @@ fn estimate_step(
                 Binding::Object(object) => {
                     let staff =
                         view.is_staff(places, binding_place(world, Binding::Object(object))?);
-                    let side = ActorSide::Auto { is_staff: staff };
+                    // Hinter einer Schlange: Kundenseite, nur der Vertrag
+                    // (bewusste Asymmetrie, Entwurf #48 Abschnitt 3; die
+                    // Ausführung bekommt über `service_ready` einen freien
+                    // Slot).
+                    let queued = est.queued_objects.contains(&object);
+                    let side = if queued {
+                        ActorSide::Customer
+                    } else {
+                        ActorSide::Auto { is_staff: staff }
+                    };
                     let (target, place) = target_at_object(world, object, matcher, side)?;
                     let route =
                         places.route_ticks_on_arrival(est.pos, place, est.clock, &view.access)?;
-                    if !target_startable(world, view.id, &target, staff, balance) {
+                    let ok = if queued {
+                        target_admissible(world, &target, staff, balance)
+                    } else {
+                        target_startable(world, view.id, &target, staff, balance)
+                    };
+                    if !ok {
                         return None;
                     }
                     (target, place, route)
@@ -1458,9 +1491,46 @@ fn estimate_step(
                 depth + 1,
             )?;
         }
-        // Warteschlangen folgen mit Issue #48 (Entwurf, Commit 6); bis dahin
-        // ist ein Task mit `Queue` kein Kandidat.
-        StepDef::Queue { .. } => return None,
+        StepDef::Queue { at, serves, bind } => {
+            // Dieselben Funktionen wie die Ausführung (Entwurf #48,
+            // Abschnitt 3). Man reiht sich nicht ein, um zu gehen: Ist die
+            // geschätzte Wartezeit größer als die Geduld oder die Schlange
+            // voll, ist der Task kein Kandidat.
+            let (queue, place, route) = select_queue(
+                world,
+                est.pos,
+                est.clock,
+                lookup(bindings, at)?,
+                serves,
+                &view.access,
+            )?;
+            if is_full(world, queue) {
+                return None;
+            }
+            let wait = expected_wait_ticks(world, queue, serves);
+            if wait > est.patience {
+                return None;
+            }
+            let balance = view.money.map(|m| m - est.price);
+            let target =
+                admissible_targets(world, place, serves, view.is_staff(places, place), balance)
+                    .into_iter()
+                    .next()?;
+            // Kein Anspruch auf einen Slot: Die Reihenfolge regelt die
+            // Sammelstelle (`leaf_seen` gilt auch für den folgenden
+            // `Interact`).
+            let arrival = est.clock + route;
+            est.leaf_seen = true;
+            est.route_ticks += route;
+            est.last_arrival = arrival;
+            est.clock = arrival + wait;
+            est.worst = est.worst + route + est.patience;
+            est.pos = place;
+            if let Some(name) = bind {
+                bindings.insert(name.clone(), Binding::Object(target.object_id));
+            }
+            est.queued_objects.insert(target.object_id);
+        }
     }
     Some(())
 }

@@ -14,7 +14,7 @@
 use crate::determinism::StateHasher;
 use crate::objects::{
     InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace, SmartObject,
-    check_interaction_conditions,
+    check_contract, check_interaction_conditions,
 };
 use crate::queues::queue_ahead;
 use crate::reservations::{Reservations, SlotKey};
@@ -544,6 +544,45 @@ pub(crate) fn target_startable(
             .check(&SlotKey::new(target.object_id, target.slot.clone()), agent)
             .is_ok()
         && queue_ahead(world, smart.place, interaction, slot.binding, false).is_none()
+}
+
+/// Nur der Vertrag eines Ziels, **ohne** Belegung, Reservierung,
+/// Vordrängeln und fehlende Partner: Objekt-Flags, Slot-Bindung, Modus und
+/// Geld (Kassenstand `balance`). Die Schätzung prüft so ein `Interact` hinter
+/// einer Warteschlange (Entwurf #48, Abschnitt 3); dieselbe Prüfung wie
+/// `queues::admissible_targets`.
+pub(crate) fn target_admissible(
+    world: &World,
+    target: &StepTarget,
+    is_staff: bool,
+    balance: Option<Money>,
+) -> bool {
+    let catalog = world.resource::<ObjectCatalog>();
+    let (Some(interaction), Some(state), Some(smart)) = (
+        catalog.interactions.get(&target.interaction_id),
+        world.get::<ObjectState>(target.object_entity),
+        world.get::<SmartObject>(target.object_entity),
+    ) else {
+        return false;
+    };
+    let Some(slot) = catalog
+        .objects
+        .get(&smart.type_id)
+        .and_then(|d| d.slot(&target.slot))
+    else {
+        return false;
+    };
+    let ctx = InteractionContext::npc(true, is_staff);
+    check_contract(
+        interaction,
+        state,
+        &slot.id,
+        slot.binding,
+        ctx,
+        balance,
+        false,
+    )
+    .is_ok()
 }
 
 /// Erwartete Dauer einer Interaktion: Mitte ihres Bereichs (Notiz 0021).

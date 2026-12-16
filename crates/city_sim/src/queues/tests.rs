@@ -794,3 +794,116 @@ fn no_cutting_in_while_queue_is_nonempty() {
         vec![first]
     );
 }
+
+/// Wählbarer Task mit nur dem Baustein (Abnahme 5): kein `GoTo`, keine
+/// Ablage, damit die Formel der Schätzung unverstellt bleibt.
+const TASKS_PLAIN: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.buy_plain",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 40 },
+            allowed_in: ["eat"],
+            steps: [
+                SubTask(task: "shop.queue_at_counter", pass: { "shop": "$shop" }),
+            ],
+            max_duration: Hours(1),
+        ),
+    ],
+)
+"#;
+const PLAIN: &str = "test.buy_plain";
+
+fn plain_candidate(sim: &SimWorld, id: AgentId) -> Option<crate::ai::CandidateScore> {
+    crate::ai::candidates_for_test(sim.world(), id)
+        .into_iter()
+        .find(|c| c.task_id == PLAIN)
+}
+
+fn set_patience(sim: &mut SimWorld, min: u32, max: u32) {
+    let mut rules = sim.world_mut().resource_mut::<QueueRules>();
+    rules.0.patience_min_minutes = min;
+    rules.0.patience_max_minutes = max;
+}
+
+/// Abnahme 5: Die Schätzung rechnet mit Länge mal mittlerer Bediendauer,
+/// aus derselben Funktion wie das Ereignis `QueueJoined` der Ausführung:
+/// Bei drei Wartenden ist die erwartete Dauer Weg + 3·exp + exp. Ist die
+/// geschätzte Wartezeit größer als die Geduld, ist der Task kein Kandidat.
+/// Ein Task, der mit `Queue` beginnt, konkurriert um keinen Slot.
+#[test]
+fn queue_wait_estimate_matches_execution() {
+    let mut reg = test_registry();
+    reg.load_tasks_str(TASKS_PLAIN).unwrap();
+    reg.validate().unwrap();
+    let (mut sim, _) = setup(&reg, 5);
+    let exp = crate::tasks::expected_ticks(&reg.interactions[HANDOVER]);
+    assert_eq!(exp, 130, "(40 s + 90 s) / 2");
+
+    // Die Vierte: zu Hause, hungrig, kennt die Bäckerei.
+    let id = AgentId(4);
+    let entity = sim.spawn_agent(id);
+    let mut known = home_known(&sim);
+    known.remember(bakery(&sim));
+    let living = place(&sim, "apt_1_living");
+    sim.place_agent(entity, living, known);
+    set_needs(&mut sim, entity, &[("hunger", 30.0)]);
+    quiet(&mut sim, id, entity);
+
+    let enqueue = |sim: &mut SimWorld, i: u32| {
+        let entity = spawn_customer(sim, AgentId(i));
+        begin_buy(sim, AgentId(i), entity);
+        let t = sim.now() + SimTime::TICKS_PER_MINUTE + 1;
+        run(sim, t, true);
+    };
+    enqueue(&mut sim, 1);
+    enqueue(&mut sim, 2);
+    assert_eq!(queues(&sim).len(QUEUE), 2);
+    // Geduld fest 3 Minuten (360 Ticks): zwei vor ihr (260) gehen, drei
+    // (390) nicht.
+    set_patience(&mut sim, 3, 3);
+    assert!(plain_candidate(&sim, id).is_some());
+    enqueue(&mut sim, 3);
+    assert_eq!(queues(&sim).len(QUEUE), 3);
+    assert!(
+        plain_candidate(&sim, id).is_none(),
+        "Wartezeit über der Geduld"
+    );
+    set_patience(&mut sim, 2, 20);
+
+    let c = plain_candidate(&sim, id).expect("Kandidat");
+    assert!(c.route_ticks > 0);
+    assert_eq!(c.duration_ticks, c.route_ticks + 3 * exp + exp);
+    // Ankunft an der Schlange nach dem Weg, an der Theke nach der Wartezeit.
+    let at_queue = sim.now() + c.route_ticks;
+    assert_eq!(c.last_arrival, at_queue + 3 * exp);
+    assert_eq!(c.claim_route_ticks, None, "kein Anspruch auf einen Slot");
+    assert_eq!(c.object_id, COUNTER);
+    assert_eq!(c.slot, "customer");
+
+    // Ausführung: dieselbe Wartezeit im Ereignis, Ankunft wie geschätzt.
+    let (_, outcome) = crate::ai::begin_candidate_for_test(sim.world_mut(), id, PLAIN).unwrap();
+    settle_queues(sim.world_mut());
+    assert!(matches!(
+        outcome,
+        crate::ai::DecisionOutcome::Travelling { arrival } if arrival == at_queue
+    ));
+    let events = run(&mut sim, at_queue + 1, true);
+    assert!(
+        of(&events, id).contains(&(
+            at_queue,
+            TaskEventKind::QueueJoined {
+                queue: QUEUE,
+                position: 3,
+                expected_wait_ticks: 3 * exp,
+            }
+        )),
+        "{events:?}"
+    );
+    let member = queues(&sim).members(QUEUE)[3].clone();
+    assert_eq!(member.agent, id);
+    let task = sim.world().get::<CurrentTask>(entity).unwrap();
+    assert_eq!(task.expected_end, member.patience_until);
+}

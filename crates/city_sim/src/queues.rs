@@ -450,6 +450,13 @@ pub(crate) fn wait_ticks(world: &World, serves: &str, ahead: usize) -> u64 {
     ahead as u64 * per_member
 }
 
+/// Geschätzte Wartezeit an der Schlange `queue` für eine, die jetzt
+/// hinzukommt: ihre Länge (Ankünfte mitgezählt) mal mittlere Bediendauer.
+/// Die Schätzung rechnet damit, `QueueJoined` mit demselben [`wait_ticks`].
+pub(crate) fn expected_wait_ticks(world: &World, queue: ObjectId, serves: &str) -> u64 {
+    wait_ticks(world, serves, world.resource::<Queues>().len(queue))
+}
+
 /// Ungeduldsgrenze in Ticks (Entwurf #48, Abschnitt 2.3), ohne Zufall:
 ///
 /// ```text

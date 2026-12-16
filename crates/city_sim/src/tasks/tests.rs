@@ -1405,10 +1405,9 @@ TasksFile(
 )
 "#;
 
-/// Ohne Warteschlange im Laden lehnt die Ausführung `Queue` ab: als erster
-/// Schritt nicht begonnen, später Abbruch „Bedingung nicht erfüllt“; in
-/// `FirstOf` gilt die nächste Alternative. Die Schätzung lehnt `Queue` noch
-/// immer ab (bis Entwurf #48, Commit 6): kein Kandidat.
+/// Ohne Warteschlange im Laden lehnen Schätzung und Ausführung `Queue` ab:
+/// kein Kandidat, als erster Schritt nicht begonnen, später Abbruch
+/// „Bedingung nicht erfüllt“; in `FirstOf` gilt die nächste Alternative.
 #[test]
 fn queue_step_is_rejected_without_queue() {
     let reg = task_registry_with(false, &[TASKS_QUEUE]);
@@ -1463,8 +1462,9 @@ fn queue_step_is_rejected_without_queue() {
     );
 }
 
-/// Mit Warteschlange im Laden führt die Ausführung `Queue` aus (Issue #48):
-/// Weg zur Bäckerei ohne Reservierung, einreihen auf Platz 0, vorne mit
+/// Mit Warteschlange im Laden sind Tasks mit `Queue` Kandidaten (ohne
+/// Anspruch auf einen Slot), und die Ausführung führt `Queue` aus (Issue
+/// #48): Weg zur Bäckerei ohne Reservierung, einreihen auf Platz 0, vorne mit
 /// freiem Kunden-Slot bedient (das Frühstück braucht kein Personal), `bind`
 /// auf die Theke, Frühstück dort, fertig; danach hält der Agent nichts mehr.
 #[test]
@@ -1474,6 +1474,21 @@ fn queue_step_runs_with_queue() {
     let (mut sim, agent) = world(&reg, 23);
     let bakery = place(&sim, "bakery_floor");
     sim.spawn_object(QUEUE, "queue", bakery).unwrap();
+    // Jetzt Kandidaten; wer mit `Queue` beginnt, ohne Anspruch auf einen
+    // Slot, mit der Theke hinter der Schlange als Ziel.
+    let candidates = candidates_for_test(sim.world(), AGENT);
+    for id in ["test.queue_first", "test.queue_later"] {
+        assert!(
+            candidates.iter().any(|c| c.task_id == id),
+            "{id} ist Kandidat"
+        );
+    }
+    let first = candidates
+        .iter()
+        .find(|c| c.task_id == "test.queue_first")
+        .unwrap();
+    assert_eq!(first.claim_route_ticks, None);
+    assert_eq!(first.object_id, COUNTER);
     let access = agent_access(sim.world(), agent);
     sim.drain_task_events();
     let task = choice(&sim, "test.queue_first");
