@@ -12,6 +12,7 @@
 use crate::district::{AccessRule, DistrictDef, UnitDef, UnitKind};
 use crate::objects::{Interaction, ObjectType, SlotBinding};
 use crate::registry::{ContentError, Registry};
+use crate::tasks::StepDef;
 use crate::validator::{Issues, Rule, district_scope};
 use city_core::rules::Effect;
 use serde::{Deserialize, Serialize};
@@ -105,6 +106,51 @@ pub(crate) fn check_businesses(registry: &Registry, issues: &mut Issues) {
         }
     }
     check_balance(registry, issues);
+    check_shop_leave(registry, issues);
+}
+
+/// Task, den die Simulation zum Ladenschluss beim Namen startet (Issue #51,
+/// Entwurf 7.3).
+pub const SHOP_LEAVE_TASK: &str = "shop.leave";
+
+/// `shop.leave` hat genau die Eingabe `exit` und als einzigen Schritt
+/// `GoTo("$exit")` (Entwurf 2.6). Pflicht, sobald eine Einheit auf einen
+/// Betrieb verweist; die Simulation startet den Task beim Namen.
+fn check_shop_leave(registry: &Registry, issues: &mut Issues) {
+    const TASKS: &str = "tasks.ron";
+    let invalid = |reason: &str| ContentError::Invalid {
+        id: SHOP_LEAVE_TASK.to_owned(),
+        reason: reason.to_owned(),
+    };
+    match registry.tasks.get(SHOP_LEAVE_TASK) {
+        Some(task) => {
+            let exit = format!("{}exit", crate::tasks::BINDING_PREFIX);
+            let shaped = task.inputs == ["exit"]
+                && task.bind_at_start.is_empty()
+                && matches!(task.steps.as_slice(), [StepDef::GoTo(target)] if *target == exit);
+            if !shaped {
+                issues.push(
+                    Rule::Schema,
+                    TASKS,
+                    invalid("braucht genau die Eingabe `exit` und den Schritt `GoTo(\"$exit\")`"),
+                );
+            }
+        }
+        None => {
+            let referenced = registry
+                .districts()
+                .values()
+                .flat_map(|d| d.buildings.iter().flat_map(|b| &b.units))
+                .any(|u| u.business.is_some());
+            if referenced {
+                issues.push(
+                    Rule::Schema,
+                    TASKS,
+                    invalid("fehlt; ohne ihn verlässt niemand einen geschlossenen Betrieb"),
+                );
+            }
+        }
+    }
 }
 
 fn check_business_def(registry: &Registry, business: &BusinessDef, issues: &mut Issues) {
@@ -654,6 +700,39 @@ DistrictDef(
         );
         reg.businesses.get_mut("kiosk").unwrap().assortment[0].supply = Supply::Produced;
         assert_eq!(findings(&reg), Vec::<String>::new());
+    }
+
+    /// `shop.leave` (Entwurf 2.6): Form fest, Pflicht bei einem Betrieb.
+    #[test]
+    fn shop_leave_task_is_checked() {
+        let reg = with_shop(|_| {});
+        assert_eq!(findings(&reg), Vec::<String>::new());
+        let mut wrong = with_shop(|_| {});
+        let task = wrong.tasks.get_mut(SHOP_LEAVE_TASK).unwrap();
+        task.inputs = vec!["door".into()];
+        task.steps = vec![StepDef::GoTo("$door".into())];
+        assert_found(
+            &wrong,
+            "Schema tasks.ron: ungültige Definition `shop.leave`: braucht genau die Eingabe \
+             `exit` und den Schritt `GoTo(\"$exit\")`",
+        );
+        let mut two = with_shop(|_| {});
+        two.tasks
+            .get_mut(SHOP_LEAVE_TASK)
+            .unwrap()
+            .steps
+            .push(StepDef::GoTo("$exit".into()));
+        assert_found(&two, "braucht genau die Eingabe `exit`");
+        let mut missing = with_shop(|_| {});
+        missing.tasks.remove(SHOP_LEAVE_TASK);
+        assert_found(
+            &missing,
+            "`shop.leave`: fehlt; ohne ihn verlässt niemand einen geschlossenen Betrieb",
+        );
+        // Ohne Betrieb im Content ist er nicht Pflicht.
+        let mut plain = fixture();
+        plain.tasks.remove(SHOP_LEAVE_TASK);
+        assert_eq!(findings(&plain), Vec::<String>::new());
     }
 
     /// Verkaufsraum, Mitternacht, Ausgang für Kundschaft (K8).

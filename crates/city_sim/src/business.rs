@@ -23,23 +23,27 @@
 //! Halten des Personals verlängert lebende Pläne, und das Fenster soll nicht
 //! mitwachsen (Entwurf 1.3).
 
-use crate::ai::Location;
+use crate::ai::{Location, PlaceIndex, agent_access, agent_is_staff_at};
+use crate::components::PlayerControlled;
 use crate::day_plan::{
-    BlockHardness, BlockKind, DAY_PLAN_SPREAD_TICKS, DAY_PLAN_START_TICK_OF_DAY, Role, RoleCatalog,
-    generate_day_plan,
+    BlockHardness, BlockKind, DAY_PLAN_SPREAD_TICKS, DAY_PLAN_START_TICK_OF_DAY, DayPlans, Role,
+    RoleCatalog, generate_day_plan,
 };
 use crate::determinism::StateHasher;
 use crate::economy::{AccountId, BookingPurpose, Bookings, Ledger, Party, post};
+use crate::events::{EventKind, SHOP_CLOSING_PRIORITY};
+use crate::execution::{AbortReason, CurrentTask, TaskEventKind, abort_task, emit, schedule_wake};
 use crate::goods::{
     BusinessStaff, CreateReason, GoodsCatalog, ItemChange, ItemLocation, ItemStatus, Items,
 };
-use crate::objects::{ObjectCatalog, ObjectsByPlace, SmartObject};
+use crate::objects::{ObjectCatalog, ObjectIndex, ObjectsByPlace, SmartObject};
 use crate::scheduler::AgentIndex;
+use crate::tasks::CompensationKind;
 use crate::world::{Clock, WorldSeed};
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessRule, BusinessDef, CustomerHours, CustomerWindow, OpeningHours, Registry, Supply,
-    UnitKind, WalkInDef,
+    AccessPurpose, AccessRule, BusinessDef, CustomerHours, CustomerWindow, OpeningHours, Registry,
+    SHOP_LEAVE_TASK, Supply, UnitKind, WalkInDef,
 };
 use city_core::rules::Effect;
 use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime};
@@ -174,10 +178,10 @@ pub struct WindowState {
 pub enum WindowPhase {
     /// Vor dem Ladenschluss.
     Open,
-    /// Ladenschluss ist gelaufen, das Personal wird noch gehalten (ab dem
-    /// Ladenschluss-Commit).
+    /// Ladenschluss ist gelaufen; es gibt noch Kundschaft zu bedienen
+    /// (Schlange oder Kasse in der Einheit).
     Closing,
-    /// Abgeschlossen.
+    /// Abgeschlossen: niemand mehr zu bedienen.
     Done,
 }
 
@@ -218,6 +222,9 @@ pub struct BusinessCounters {
     pub walk_in_units: BTreeMap<String, u64>,
     /// Zufluss von Laufkundschaft (Außenwelt `WalkInCustomers`).
     pub walk_in_revenue: Money,
+    /// Kundschaft, die zum Ladenschluss „Laden schließt“ bekam (Entwurf
+    /// 7.2): abgebrochen oder, ohne Task, geweckt.
+    pub swept: u64,
 }
 
 impl Businesses {
@@ -320,6 +327,7 @@ impl Businesses {
             h.write_u64(c.open_minutes);
             hash_counts(h, &c.walk_in_units);
             h.write_u64(c.walk_in_revenue.cents() as u64);
+            h.write_u64(c.swept);
         }
         h.write_u64(self.pending.len() as u64);
         for p in &self.pending {
@@ -1405,6 +1413,287 @@ fn call_on_shift_start(world: &mut World, now: SimTime) {
 }
 
 // ---------------------------------------------------------------------------
+// Ladenschluss und Weg hinaus (Entwurf 7.2, 7.3)
+// ---------------------------------------------------------------------------
+
+/// Steht `entity` als Kundschaft am Betriebsort `here`, an dem jetzt nichts
+/// Neues mehr beginnen darf (Kundenfenster aus Sicht der Anwesenden zu,
+/// Entwurf 7.3)? Personal am Ort und Spieler sind ausgenommen. Hängt an der
+/// Uhr, nicht an der Phase des Fensters: `Execute` läuft vor `business_tick`.
+pub(crate) fn closed_for_customer(
+    world: &World,
+    entity: Entity,
+    here: PlaceId,
+    now: SimTime,
+) -> bool {
+    let view = &world.resource::<CustomerHoursView>().0;
+    view.admits(here, now, Some(here), AccessPurpose::Activity) == Some(false)
+        && world.get::<PlayerControlled>(entity).is_none()
+        && !agent_is_staff_at(world, entity, here)
+}
+
+/// Liegen `a` und `b` in derselben Betriebseinheit?
+pub(crate) fn same_business_unit(world: &World, a: PlaceId, b: PlaceId) -> bool {
+    let unit_of = &world.resource::<CustomerHoursView>().0.unit_of;
+    unit_of.get(&a).is_some_and(|u| unit_of.get(&b) == Some(u))
+}
+
+/// Ist `place` ein Ort eines Betriebs (Schlange ohne Uhr, Entwurf 1.3, F1)?
+pub(crate) fn is_business_place(world: &World, place: PlaceId) -> bool {
+    world
+        .resource::<CustomerHoursView>()
+        .0
+        .unit_of
+        .contains_key(&place)
+}
+
+/// Muss `entity` den Laden verlassen (Entwurf 7.3)? Kundschaft ohne Task in
+/// einer Betriebseinheit, in der jetzt nichts Neues mehr beginnen darf, nicht
+/// in einer Schlange und nicht in einem Joint. Liefert den Ausgang: unter den
+/// Ausgängen der Einheit mit Weg der nächste (Gleichstand: kleinste
+/// `PlaceId`). Ohne Ausgang mit Weg `None` (alte Untätigkeit).
+pub(crate) fn must_leave(world: &World, id: AgentId, entity: Entity) -> Option<PlaceId> {
+    let here = world.get::<Location>(entity)?.place;
+    let now = world.resource::<Clock>().now;
+    if !closed_for_customer(world, entity, here, now)
+        || world
+            .resource::<crate::queues::Queues>()
+            .queue_of(id)
+            .is_some()
+        || world.resource::<crate::joint::Joints>().contains(id)
+    {
+        return None;
+    }
+    let places = world.resource::<PlaceIndex>();
+    let access = agent_access(world, entity);
+    places
+        .unit_exits(here)
+        .into_iter()
+        .filter_map(|exit| Some((places.route(here, exit, &access)?.cost_ticks, exit)))
+        .min()
+        .map(|(_, exit)| exit)
+}
+
+/// Objekt-ID → Ort (über den Objektindex).
+fn object_place(world: &World, object: ObjectId) -> Option<PlaceId> {
+    world
+        .resource::<ObjectIndex>()
+        .0
+        .get(&object)
+        .and_then(|&e| world.get::<SmartObject>(e))
+        .map(|o| o.place)
+}
+
+/// Personal des Betriebs, das jetzt im Dienst ist: aus `duty` des Tages, mit
+/// einem harten Arbeitsblock im **lebenden** Plan, der `now` enthält
+/// (Entwurf 7.2, W3; gemessen am Plan, nicht am Ort).
+fn staffed_now(world: &World, account: &AccountId, now: SimTime) -> bool {
+    let businesses = world.resource::<Businesses>();
+    let index = &world.resource::<AgentIndex>().0;
+    let Some(plan) = businesses
+        .by_account
+        .get(account)
+        .and_then(|s| s.days.get(&now.day()))
+    else {
+        return false;
+    };
+    plan.duty.keys().any(|agent| {
+        index
+            .get(agent)
+            .and_then(|&e| world.get::<DayPlans>(e))
+            .and_then(|p| p.block_at(now))
+            .is_some_and(|b| b.kind == BlockKind::Work && b.hardness == BlockHardness::Hard)
+    })
+}
+
+/// Joint an einem Objekt der Einheit, in dem `agent` Mitglied ist?
+fn in_unit_joint(world: &World, spec: &BusinessSpec, agent: AgentId) -> bool {
+    world
+        .resource::<crate::joint::Joints>()
+        .of_agent(agent)
+        .and_then(|(key, _)| object_place(world, key.object))
+        .is_some_and(|p| spec.places.contains(&p))
+}
+
+/// Ladenschluss am Verkaufsraum `place` des Betriebs `account` (Entwurf
+/// 7.2). Kundschaft in der Einheit (nicht Personal, nicht Spieler, nach
+/// `AgentId`) bekommt „Laden schließt“: mit Task `InterruptedBy` und
+/// `Aborted(ShopClosing)` (Rückgabe unbezahlter Ware über die Kompensation,
+/// kein Malus), ohne Task eine Weckung im Folgetick (dann `shop.leave`).
+/// Ausgenommen: wer schon `shop.leave` ausführt (K3), wer auf dem Weg hinaus
+/// ist und nichts zurückzugeben hat (M4), und, solange Personal im Dienst
+/// ist, wer in einer Schlange der Einheit steht oder an einem ihrer Objekte
+/// in einem Joint ist (Kasse). Liefert die Zahl der Betroffenen.
+pub(crate) fn close_shop(world: &mut World, account: &AccountId, now: SimTime) -> u64 {
+    let Some(spec) = world.resource::<BusinessCatalog>().0.get(account).cloned() else {
+        return 0;
+    };
+    let staffed = staffed_now(world, account, now);
+    let customers: Vec<(AgentId, Entity)> = {
+        let index = &world.resource::<AgentIndex>().0;
+        index
+            .iter()
+            .filter(|&(_, &e)| {
+                world
+                    .get::<Location>(e)
+                    .is_some_and(|l| spec.places.contains(&l.place))
+                    && world.get::<PlayerControlled>(e).is_none()
+                    && !world
+                        .get::<Location>(e)
+                        .is_some_and(|l| agent_is_staff_at(world, e, l.place))
+            })
+            .map(|(&id, &e)| (id, e))
+            .collect()
+    };
+    let mut swept = 0;
+    for (id, entity) in customers {
+        let task = world.get::<CurrentTask>(entity).cloned();
+        if let Some(task) = &task {
+            if task.task_id == SHOP_LEAVE_TASK {
+                continue;
+            }
+            let returns_open = task
+                .compensations
+                .iter()
+                .any(|c| c.kind == CompensationKind::ReturnGoods && !c.discharged);
+            if task.is_travelling() && !spec.places.contains(&task.place) && !returns_open {
+                continue;
+            }
+        }
+        if staffed {
+            let queued = world
+                .resource::<crate::queues::Queues>()
+                .place_of(id)
+                .is_some_and(|p| spec.places.contains(&p));
+            if queued || in_unit_joint(world, &spec, id) {
+                continue;
+            }
+        }
+        swept += 1;
+        match task {
+            Some(task) => {
+                emit(
+                    world,
+                    id,
+                    &task,
+                    TaskEventKind::InterruptedBy {
+                        kind: EventKind::ShopClosing,
+                        priority: SHOP_CLOSING_PRIORITY,
+                    },
+                );
+                abort_task(world, id, entity, &task, AbortReason::ShopClosing);
+            }
+            None => schedule_wake(world, id, entity, now + 1),
+        }
+    }
+    swept
+}
+
+/// Schritt 4: Jedes Fenster in Phase `Open` mit `closes == now` geht in
+/// `Closing` (`closings += 1`), dann läuft [`close_shop`] für seinen
+/// Betrieb (einmal je Betrieb, auch bei zwei Verkaufsräumen im selben Tick).
+fn close_due_windows(world: &mut World, now: SimTime) -> bool {
+    let mut closing: Vec<AccountId> = Vec::new();
+    {
+        let mut businesses = world.resource_mut::<Businesses>();
+        for (account, state) in &mut businesses.by_account {
+            let mut closed = 0;
+            for w in state
+                .days
+                .values_mut()
+                .flat_map(|d| d.windows.values_mut().flatten())
+            {
+                if w.phase == WindowPhase::Open && w.window.closes == now {
+                    w.phase = WindowPhase::Closing;
+                    closed += 1;
+                }
+            }
+            if closed > 0 {
+                state.counters.closings += closed;
+                closing.push(account.clone());
+            }
+        }
+    }
+    for account in &closing {
+        let swept = close_shop(world, account, now);
+        if let Some(state) = world
+            .resource_mut::<Businesses>()
+            .by_account
+            .get_mut(account)
+        {
+            state.counters.swept += swept;
+        }
+    }
+    !closing.is_empty()
+}
+
+/// Gibt es in der Einheit noch Kundschaft zu bedienen: jemand in einer
+/// Schlange an einem ihrer Orte oder Nicht-Personal in einem Joint an einem
+/// ihrer Objekte (`checkout.pay` läuft noch)?
+fn anyone_to_serve(world: &World, spec: &BusinessSpec) -> bool {
+    let queues = world.resource::<crate::queues::Queues>();
+    if spec.places.iter().any(|&p| queues.nonempty_at(p)) {
+        return true;
+    }
+    let index = &world.resource::<AgentIndex>().0;
+    world
+        .resource::<crate::joint::Joints>()
+        .iter()
+        .filter_map(|(key, joint)| Some((object_place(world, key.object)?, joint)))
+        .filter(|(place, _)| spec.places.contains(place))
+        .any(|(place, joint)| {
+            joint.members.values().any(|m| {
+                index
+                    .get(&m.agent)
+                    .is_some_and(|&e| !agent_is_staff_at(world, e, place))
+            })
+        })
+}
+
+/// Schritt 7: Fenster in Phase `Closing` werden `Done`, sobald in der
+/// Einheit niemand mehr zu bedienen ist. Hängt nur an Schlangen und Joints,
+/// die sich nur in Ereignis-Ticks ändern; so gleich mit und ohne
+/// Ereignissprung.
+fn release_closing_windows(world: &mut World) -> bool {
+    let done: Vec<AccountId> = {
+        let catalog = &world.resource::<BusinessCatalog>().0;
+        let businesses = world.resource::<Businesses>();
+        businesses
+            .by_account
+            .iter()
+            .filter(|(_, state)| {
+                state
+                    .days
+                    .values()
+                    .flat_map(|d| d.windows.values().flatten())
+                    .any(|w| w.phase == WindowPhase::Closing)
+            })
+            .filter(|(account, _)| {
+                catalog
+                    .get(*account)
+                    .is_none_or(|spec| !anyone_to_serve(world, spec))
+            })
+            .map(|(account, _)| account.clone())
+            .collect()
+    };
+    let mut businesses = world.resource_mut::<Businesses>();
+    for account in &done {
+        if let Some(state) = businesses.by_account.get_mut(account) {
+            for w in state
+                .days
+                .values_mut()
+                .flat_map(|d| d.windows.values_mut().flatten())
+            {
+                if w.phase == WindowPhase::Closing {
+                    w.phase = WindowPhase::Done;
+                }
+            }
+        }
+    }
+    !done.is_empty()
+}
+
+// ---------------------------------------------------------------------------
 // Periodischer Takt
 // ---------------------------------------------------------------------------
 
@@ -1463,25 +1752,8 @@ pub fn business_tick(world: &mut World) {
     changed |= !arrived.is_empty();
     // Schichtbeginne: Ruf für Anwesende (Schritt 2).
     call_on_shift_start(world, now);
-    // Ladenschluss je Fenster (Schritt 4 des Entwurfs).
-    {
-        let mut businesses = world.resource_mut::<Businesses>();
-        for state in businesses.by_account.values_mut() {
-            let mut closed = 0;
-            for w in state
-                .days
-                .values_mut()
-                .flat_map(|d| d.windows.values_mut().flatten())
-            {
-                if w.phase == WindowPhase::Open && w.window.closes == now {
-                    w.phase = WindowPhase::Done;
-                    closed += 1;
-                }
-            }
-            state.counters.closings += closed;
-            changed |= closed > 0;
-        }
-    }
+    // Ladenschluss je Fenster (Schritt 4).
+    changed |= close_due_windows(world, now);
     // Bestellungen zur vollen Stunde (Schritt 5).
     if now.is_aligned(SimTime::TICKS_PER_HOUR) {
         changed |= place_orders(world, now);
@@ -1489,6 +1761,10 @@ pub fn business_tick(world: &mut World) {
     // Öffnungs- und Ausverkauft-Minuten (Schritt 6).
     if five_minutes {
         measure(world, now);
+    }
+    // Freigabe der Fenster in Phase `Closing` (Schritt 7).
+    if closing || changed {
+        changed |= release_closing_windows(world);
     }
     // Laufkundschaft um 23:00 (Schritt 8).
     if now.tick_of_day() == WALK_IN_TICK_OF_DAY {

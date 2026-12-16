@@ -21,7 +21,7 @@ pub use balance::{
     MAX_CLIMATE_RATE_PER_HOUR, MoneyBalance, QueueBalance, SocialBenefitDef, StartBalances,
     WagesDef, WalkInDef,
 };
-pub use business::{BusinessDef, BusinessesFile, OfferDef, Supply};
+pub use business::{BusinessDef, BusinessesFile, OfferDef, SHOP_LEAVE_TASK, Supply};
 pub use defs::{NeedDef, NeedsFile};
 pub use district::{
     AbstractPlaceDef, AccessContext, AccessPurpose, AccessRule, BuildingDef, CustomerHours,

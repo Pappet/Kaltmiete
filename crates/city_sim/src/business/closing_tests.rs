@@ -7,6 +7,7 @@ use crate::events::Calls;
 use crate::execution::{
     BeginOutcome, TaskChoice, TaskEvent, TaskEventKind, begin_task, schedule_wake,
 };
+use crate::goods::ItemStatus;
 use crate::population::{Household, HouseholdMember, Households};
 use crate::tasks::Binding;
 use crate::test_support::{DISTRICT, place, set_needs, spawn_role_agent};
@@ -56,9 +57,22 @@ const KIOSK_UNIT: &str = r#"
 /// Testviertel mit der Bäckerei als Betrieb `bakery` und dem Kiosk als
 /// Betrieb `kiosk`; kein Nachfüllen beim Nehmen.
 fn closing_registry() -> Registry {
+    registry_with(&closing_district())
+}
+
+/// Inhalt mit dem gegebenen Viertel und den Testaufgaben.
+fn registry_with(district: &str) -> Registry {
     let mut reg =
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
-    let district = DISTRICT
+    reg.load_district_str(district).unwrap();
+    reg.balance.goods.restock_on_demand = false;
+    reg.load_tasks_str(TEST_TASKS).unwrap();
+    reg
+}
+
+/// RON des Testviertels mit Bäckerei und Kiosk als Betrieben.
+fn closing_district() -> String {
+    DISTRICT
         .replacen(
             "name: \"Bäckerei\",",
             "name: \"Bäckerei\",\n                    business: Some(\"bakery\"),",
@@ -69,11 +83,62 @@ fn closing_registry() -> Registry {
             "    ],\n)",
             "        PortalDef(a: \"kiosk_floor\", b: \"street_main\", kind: Door(lockable: true), position: Some((4.0, 0.0))),\n    ],\n)",
             1,
-        );
-    reg.load_district_str(&district).unwrap();
-    reg.balance.goods.restock_on_demand = false;
-    reg
+        )
 }
+
+/// Testaufgaben:
+/// - `test.two_takes`: Brot und Frühstück nehmen, anstehen, bezahlen (der
+///   Ladenschluss fällt in die zweite Entnahme, Entwurf 13.1, I4);
+/// - `test.breakfast_at_table`: Frühstück kaufen und am gebundenen
+///   Stehtisch essen (`Binding::Object`, Vorabbruch W2);
+/// - `test.go_home`: nach Hause gehen (Heimweg ohne Rückgabe, M4).
+const TEST_TASKS: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.two_takes",
+            name: "Brot und Frühstück kaufen",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "goods.take_bread", at: "$shop", bind: "bread",
+                         compensate: ReturnGoods("$bread")),
+                Interact(id: "goods.take_breakfast", at: "$shop", bind: "breakfast",
+                         compensate: ReturnGoods("$breakfast")),
+                Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
+                Interact(id: "checkout.pay", at: "$counter", discharges: ["$bread", "$breakfast"]),
+            ],
+            max_duration: Minutes(60),
+        ),
+        Task(
+            id: "test.breakfast_at_table",
+            name: "Frühstück am Stehtisch",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            inputs: ["table"],
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "goods.take_breakfast", at: "$shop", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
+                Interact(id: "checkout.pay", at: "$counter", discharges: ["$goods"]),
+                Interact(id: "food.eat_out", at: "$table"),
+            ],
+            max_duration: Minutes(60),
+        ),
+        Task(
+            id: "test.go_home",
+            name: "Nach Hause",
+            bind_at_start: { "home": Home },
+            allowed_in: ["shop"],
+            steps: [
+                GoTo("$home"),
+            ],
+            max_duration: Minutes(30),
+        ),
+    ],
+)
+"#;
 
 /// Kein eigener Entscheid bis zum Abend.
 fn quiet(sim: &mut SimWorld, id: AgentId) {
@@ -156,23 +221,41 @@ fn add_customer(sim: &mut SimWorld, at: PlaceId) -> Entity {
 /// Beginnt `task_id` für die Kundin mit `shop` (und `home`) als Bindings,
 /// ohne Bewertung, und schließt die Schlangen ab.
 fn begin_customer_task(sim: &mut SimWorld, task_id: &str, shop: PlaceId) -> BeginOutcome {
-    let customer = entity(sim, CUSTOMER);
-    let bindings = BTreeMap::from([
+    begin_task_with(sim, CUSTOMER, task_id, shop, &[])
+}
+
+/// Wie [`begin_customer_task`] für `agent`, mit weiteren Bindings.
+fn begin_task_with(
+    sim: &mut SimWorld,
+    agent: AgentId,
+    task_id: &str,
+    shop: PlaceId,
+    extra: &[(&str, Binding)],
+) -> BeginOutcome {
+    let customer = entity(sim, agent);
+    let mut bindings = BTreeMap::from([
         ("shop".to_owned(), Binding::Place(shop)),
         (
             "home".to_owned(),
             Binding::Place(place(sim, "apt_1_living")),
         ),
     ]);
+    for (k, b) in extra {
+        bindings.insert((*k).to_owned(), *b);
+    }
     let access = agent_access(sim.world(), customer);
     let choice = TaskChoice {
         task_id: task_id.to_owned(),
         bindings,
         first_target: None,
     };
-    let outcome = begin_task(sim.world_mut(), CUSTOMER, customer, choice, &access);
+    let outcome = begin_task(sim.world_mut(), agent, customer, choice, &access);
     crate::queues::settle_queues(sim.world_mut());
     outcome
+}
+
+fn bakery() -> AccountId {
+    AccountId::business("ai_test", "shop_bakery")
 }
 
 fn kiosk() -> AccountId {
@@ -310,4 +393,557 @@ fn shift_start_call_matches_fast_path() {
     let (fast_hash, fast_events) = run(true);
     assert_eq!(full_events, fast_events);
     assert_eq!(full_hash, fast_hash);
+}
+
+// ---------------------------------------------------------------------------
+// Ladenschluss und Weg hinaus (Commit 5b)
+// ---------------------------------------------------------------------------
+
+/// Testhilfe: legt den Ladenschluss der offenen Fenster des Betriebs heute
+/// auf `at` (letzter Einlass höchstens `at`) und baut die abgeleiteten
+/// Sichten neu. Entkoppelt die Tests vom Schichtende.
+fn close_at(sim: &mut SimWorld, account: &AccountId, at: SimTime) {
+    let today = sim.now().day();
+    {
+        let world = sim.world_mut();
+        let mut businesses = world.resource_mut::<Businesses>();
+        let plan = businesses
+            .by_account
+            .get_mut(account)
+            .unwrap()
+            .days
+            .get_mut(&today)
+            .unwrap();
+        for w in plan.windows.values_mut().flatten() {
+            if w.phase == WindowPhase::Open {
+                w.window.closes = at;
+                w.window.last_entry = w.window.last_entry.min(at);
+                w.window.opens = w.window.opens.min(w.window.last_entry);
+            }
+        }
+    }
+    let now = sim.now();
+    refresh_derived(sim.world_mut(), now);
+}
+
+fn step_collect(sim: &mut SimWorld, events: &mut Vec<TaskEvent>) {
+    sim.step();
+    events.extend(sim.drain_task_events());
+}
+
+fn of(events: &[TaskEvent], agent: AgentId) -> Vec<&TaskEvent> {
+    events.iter().filter(|e| e.agent == agent).collect()
+}
+
+fn location(sim: &SimWorld, agent: AgentId) -> Option<PlaceId> {
+    sim.world()
+        .get::<Location>(entity(sim, agent))
+        .map(|l| l.place)
+}
+
+fn doing(sim: &SimWorld, agent: AgentId, interaction: &str) -> bool {
+    sim.world()
+        .get::<crate::objects::ActiveInteraction>(entity(sim, agent))
+        .is_some_and(|a| a.interaction_id == interaction)
+}
+
+fn penalized(sim: &SimWorld, agent: AgentId, task: &str) -> bool {
+    sim.world()
+        .get::<crate::tasks::TaskPenalties>(entity(sim, agent))
+        .is_some_and(|p| p.active(task, sim.now()))
+}
+
+/// Läuft Tick für Tick, bis `pred` gilt (höchstens eine Stunde).
+fn run_until_pred(
+    sim: &mut SimWorld,
+    events: &mut Vec<TaskEvent>,
+    what: &str,
+    pred: impl Fn(&SimWorld, &[TaskEvent]) -> bool,
+) {
+    let limit = sim.now() + SimTime::TICKS_PER_HOUR;
+    while !pred(sim, events) {
+        assert!(sim.now() < limit, "{what} bleibt aus: {events:#?}");
+        step_collect(sim, events);
+    }
+}
+
+fn started(events: &[TaskEvent], agent: AgentId, task: &str) -> bool {
+    events.iter().any(|e| {
+        e.agent == agent && e.task_id == task && matches!(e.kind, TaskEventKind::Started { .. })
+    })
+}
+
+/// Erhaltung von Ware und Geld, Welt-Invarianten.
+fn assert_conserved(sim: &SimWorld) {
+    let world = sim.world();
+    let items = world.resource::<Items>();
+    for good in world.resource::<GoodsCatalog>().goods.keys() {
+        assert_eq!(items.conservation_gap(good), 0, "{good}");
+    }
+    assert!(items.check_invariants());
+    assert_eq!(world.resource::<Ledger>().conservation_gap(), Money::ZERO);
+    assert_eq!(
+        crate::goods::world_invariant_violations(world),
+        Vec::<String>::new()
+    );
+}
+
+/// Ladenschluss mit unbezahlter Ware (Entwurf 13.1, I4): Der Schluss fällt
+/// in die zweite Entnahme. Die Kundin bekommt „Laden schließt“ (Priorität
+/// 100) und `Aborted(ShopClosing)`, das Brot geht genau einmal zurück in
+/// die Auslage, ohne Malus. Im Folgetick beginnt `shop.leave`, danach steht
+/// sie auf der Straße.
+#[test]
+fn closing_returns_goods_once_and_customer_leaves() {
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 1, SimTime::at(0, 10, 0));
+    let bakery_floor = place(&sim, "bakery_floor");
+    let street = place(&sim, "street_main");
+    add_customer(&mut sim, bakery_floor);
+    let bread_before = display_stock(
+        sim.world().resource::<Items>(),
+        BAKERY_DISPLAY,
+        &bakery(),
+        "bread",
+    );
+    begin_customer_task(&mut sim, "test.two_takes", bakery_floor);
+    let mut events = sim.drain_task_events();
+    run_until_pred(&mut sim, &mut events, "zweite Entnahme", |sim, _| {
+        doing(sim, CUSTOMER, "goods.take_breakfast")
+    });
+    let close = sim.now() + 1;
+    close_at(&mut sim, &bakery(), close);
+    while sim.now() <= close {
+        step_collect(&mut sim, &mut events);
+    }
+    let own = of(&events, CUSTOMER);
+    assert!(own.iter().any(|e| e.at == close
+        && e.kind
+            == TaskEventKind::InterruptedBy {
+                kind: EventKind::ShopClosing,
+                priority: SHOP_CLOSING_PRIORITY,
+            }));
+    assert!(
+        own.iter()
+            .any(|e| e.at == close && e.kind == TaskEventKind::Aborted(AbortReason::ShopClosing))
+    );
+    let returns: Vec<_> = own
+        .iter()
+        .filter_map(|e| match &e.kind {
+            TaskEventKind::GoodsReturned { good, cause, .. } => Some((good.clone(), *cause)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        returns,
+        vec![(
+            "bread".to_owned(),
+            crate::goods::ReturnCause::Aborted(AbortReason::ShopClosing)
+        )]
+    );
+    assert_eq!(
+        display_stock(
+            sim.world().resource::<Items>(),
+            BAKERY_DISPLAY,
+            &bakery(),
+            "bread"
+        ),
+        bread_before
+    );
+    assert_eq!(
+        sim.world().resource::<Items>().carried_by(CUSTOMER).count(),
+        0
+    );
+    assert!(!penalized(&sim, CUSTOMER, "test.two_takes"));
+    assert_eq!(state(&sim).counters.swept, 1);
+    assert_eq!(state(&sim).counters.closings, 1);
+    // Im Folgetick `shop.leave`, dann auf der Straße.
+    step_collect(&mut sim, &mut events);
+    assert!(started(&events, CUSTOMER, SHOP_LEAVE_TASK), "{events:#?}");
+    run_until_pred(&mut sim, &mut events, "Gehweg", |sim, _| {
+        location(sim, CUSTOMER) == Some(street)
+    });
+    assert!(
+        of(&events, CUSTOMER)
+            .iter()
+            .any(|e| e.task_id == SHOP_LEAVE_TASK && e.kind == TaskEventKind::Finished)
+    );
+    // Niemand zu bedienen: das Fenster ist erledigt.
+    let plan = &state(&sim).days[&0];
+    assert!(
+        plan.windows[&bakery_floor]
+            .iter()
+            .all(|w| w.phase == WindowPhase::Done)
+    );
+    assert!(sim.world().resource::<crate::queues::Queues>().is_settled());
+    assert_conserved(&sim);
+}
+
+fn state(sim: &SimWorld) -> &BusinessState {
+    &sim.world().resource::<Businesses>().by_account[&bakery()]
+}
+
+/// Untätig im Laden nach dem Schluss (Entwurf 13.1): Die nächste Wahl ist
+/// `shop.leave`, die Kundin steht nach dem Weg auf der Straße. Mit
+/// `PlaceLocks` auf dem Laden ebenso: Gesperrt ist nur das Betreten.
+#[test]
+fn agent_inside_after_close_leaves_even_when_locked() {
+    for locked in [false, true] {
+        let reg = closing_registry();
+        let mut sim = closing_world(&reg, 2, SimTime::at(0, 10, 0));
+        let bakery_floor = place(&sim, "bakery_floor");
+        let street = place(&sim, "street_main");
+        add_customer(&mut sim, bakery_floor);
+        if locked {
+            sim.set_place_locked(bakery_floor, true);
+        }
+        let close = sim.now() + 2;
+        close_at(&mut sim, &bakery(), close);
+        let mut events = Vec::new();
+        while sim.now() <= close + 1 {
+            step_collect(&mut sim, &mut events);
+        }
+        assert!(started(&events, CUSTOMER, SHOP_LEAVE_TASK), "{events:#?}");
+        let route = sim
+            .world()
+            .resource::<PlaceIndex>()
+            .route_ticks(
+                bakery_floor,
+                street,
+                &agent_access(sim.world(), entity(&sim, CUSTOMER)),
+            )
+            .unwrap();
+        let limit = close + 1 + route + 1;
+        run_until_pred(&mut sim, &mut events, "Gehweg", |sim, _| {
+            location(sim, CUSTOMER) == Some(street)
+        });
+        assert!(sim.now() <= limit + 1, "{} > {limit}", sim.now());
+        assert!(
+            !of(&events, CUSTOMER)
+                .iter()
+                .any(|e| matches!(e.kind, TaskEventKind::Aborted(_))),
+            "{events:#?}"
+        );
+        assert_eq!(state(&sim).counters.swept, 1);
+    }
+}
+
+/// Personal zieht mitten im Tag weg (Entwurf 13.1): Das Fenster endet im
+/// Folgetick, der Ladenschluss läuft ohne Personal und trifft auch die
+/// Kundin in der Schlange; genau eine Rückgabe, danach `shop.leave`. Kein
+/// Fahrplan-Term liegt vor `now` (W5).
+#[test]
+fn staff_despawn_closes_next_tick_including_queue() {
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 3, SimTime::at(0, 10, 0));
+    let bakery_floor = place(&sim, "bakery_floor");
+    add_customer(&mut sim, bakery_floor);
+    begin_customer_task(&mut sim, "shop.buy_bread", bakery_floor);
+    let mut events = sim.drain_task_events();
+    run_until_pred(&mut sim, &mut events, "Schlange", |_, events| {
+        events
+            .iter()
+            .any(|e| e.agent == CUSTOMER && matches!(e.kind, TaskEventKind::QueueJoined { .. }))
+    });
+    assert!(sim.despawn_agent(BAKER));
+    let now = sim.now();
+    let w = state(&sim).days[&0].windows[&bakery_floor]
+        .iter()
+        .find(|w| w.phase == WindowPhase::Open)
+        .copied()
+        .unwrap();
+    assert_eq!(w.window.closes, now + 1);
+    assert!(
+        sim.world()
+            .resource::<Businesses>()
+            .next_event_tick(now)
+            .is_some_and(|t| t >= now)
+    );
+    step_collect(&mut sim, &mut events);
+    step_collect(&mut sim, &mut events);
+    let own = of(&events, CUSTOMER);
+    assert!(
+        own.iter()
+            .any(|e| e.kind == TaskEventKind::Aborted(AbortReason::ShopClosing)),
+        "{events:#?}"
+    );
+    assert_eq!(
+        own.iter()
+            .filter(|e| matches!(e.kind, TaskEventKind::GoodsReturned { .. }))
+            .count(),
+        1
+    );
+    assert!(
+        sim.world()
+            .resource::<crate::queues::Queues>()
+            .queue_of(CUSTOMER)
+            .is_none()
+    );
+    run_until_pred(&mut sim, &mut events, "shop.leave", |_, events| {
+        started(events, CUSTOMER, SHOP_LEAVE_TASK)
+    });
+    assert_conserved(&sim);
+}
+
+/// Bediente Kundin mit Schritt im Laden (Entwurf 13.1, W2, M5):
+/// `checkout.pay` endet genau im Tick des Ladenschlusses (Execute vor
+/// Periodic) bzw. nach dem Schluss (Kasse lief, Personal da); der Schritt
+/// zum Stehtisch bricht vorab mit „Laden schließt“ ab, ohne Malus und ohne
+/// Essen. Das Frühstück ist bezahlt in der Tasche. Einmal über
+/// `Binding::Place` (`bakery.breakfast`), einmal über `Binding::Object`.
+#[test]
+fn served_after_close_next_step_in_shop_aborts_without_malus() {
+    for (task, at_end) in [
+        ("bakery.breakfast", true),
+        ("bakery.breakfast", false),
+        ("test.breakfast_at_table", true),
+    ] {
+        let reg = closing_registry();
+        let mut sim = closing_world(&reg, 4, SimTime::at(0, 10, 0));
+        let bakery_floor = place(&sim, "bakery_floor");
+        add_customer(&mut sim, bakery_floor);
+        begin_task_with(
+            &mut sim,
+            CUSTOMER,
+            task,
+            bakery_floor,
+            &[("table", Binding::Object(BAKERY_TABLE))],
+        );
+        let mut events = sim.drain_task_events();
+        run_until_pred(&mut sim, &mut events, "Kasse", |sim, _| {
+            doing(sim, CUSTOMER, "checkout.pay")
+        });
+        let ends_at = sim
+            .world()
+            .get::<crate::objects::ActiveInteraction>(entity(&sim, CUSTOMER))
+            .unwrap()
+            .ends_at;
+        let close = if at_end { ends_at } else { sim.now() + 1 };
+        close_at(&mut sim, &bakery(), close);
+        while sim.now() <= ends_at {
+            step_collect(&mut sim, &mut events);
+        }
+        let own = of(&events, CUSTOMER);
+        assert!(
+            own.iter()
+                .any(|e| matches!(e.kind, TaskEventKind::GoodsPaid { .. })),
+            "{task} {at_end}: {events:#?}"
+        );
+        assert!(
+            own.iter()
+                .any(|e| e.at == ends_at
+                    && e.kind == TaskEventKind::Aborted(AbortReason::ShopClosing)),
+            "{task} {at_end}: {events:#?}"
+        );
+        assert!(
+            !own.iter()
+                .any(|e| e.interaction_id.as_deref() == Some("food.eat_out"))
+        );
+        assert!(!penalized(&sim, CUSTOMER, task));
+        let bag: Vec<_> = sim
+            .world()
+            .resource::<Items>()
+            .carried_by(CUSTOMER)
+            .map(|(_, i)| (i.good.clone(), i.status))
+            .collect();
+        assert_eq!(bag, vec![("breakfast".to_owned(), ItemStatus::Owned)]);
+        run_until_pred(&mut sim, &mut events, "shop.leave", |_, events| {
+            started(events, CUSTOMER, SHOP_LEAVE_TASK)
+        });
+        assert_conserved(&sim);
+    }
+}
+
+/// Schlange ohne Uhr an Betriebsorten (Entwurf 1.3, F1, K6): Wer bei
+/// Schluss mit Personal im Dienst ansteht, bleibt zulässig und wird nach dem
+/// Schluss bedient.
+#[test]
+fn queue_admits_after_close() {
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 5, SimTime::at(0, 10, 0));
+    let bakery_floor = place(&sim, "bakery_floor");
+    add_customer(&mut sim, bakery_floor);
+    begin_customer_task(&mut sim, "shop.buy_bread", bakery_floor);
+    let mut events = sim.drain_task_events();
+    run_until_pred(&mut sim, &mut events, "Schlange", |_, events| {
+        events
+            .iter()
+            .any(|e| e.agent == CUSTOMER && matches!(e.kind, TaskEventKind::QueueJoined { .. }))
+    });
+    let close = sim.now() + 1;
+    close_at(&mut sim, &bakery(), close);
+    while sim.now() <= close {
+        step_collect(&mut sim, &mut events);
+    }
+    assert!(
+        !of(&events, CUSTOMER)
+            .iter()
+            .any(|e| matches!(e.kind, TaskEventKind::Aborted(_))),
+        "{events:#?}"
+    );
+    if sim
+        .world()
+        .resource::<crate::queues::Queues>()
+        .queue_of(CUSTOMER)
+        .is_some()
+    {
+        assert!(!crate::queues::admissible_objects(sim.world(), BAKERY_QUEUE, CUSTOMER).is_empty());
+    }
+    run_until_pred(&mut sim, &mut events, "bezahlt", |_, events| {
+        events
+            .iter()
+            .any(|e| e.agent == CUSTOMER && matches!(e.kind, TaskEventKind::GoodsPaid { .. }))
+    });
+    let paid = of(&events, CUSTOMER)
+        .into_iter()
+        .find(|e| matches!(e.kind, TaskEventKind::GoodsPaid { .. }))
+        .unwrap()
+        .at;
+    assert!(paid >= close);
+    assert_eq!(state(&sim).counters.swept, 0);
+    assert_conserved(&sim);
+}
+
+/// Ausnahmen beim Ladenschluss (Entwurf 7.2, K3, M4): Wer schon
+/// `shop.leave` ausführt, wer auf dem Heimweg ist und nichts zurückzugeben
+/// hat, und Spieler werden nicht abgebrochen und nicht gezählt.
+#[test]
+fn closing_spares_leavers_travellers_and_players() {
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 6, SimTime::at(0, 10, 0));
+    let bakery_floor = place(&sim, "bakery_floor");
+    let street = place(&sim, "street_main");
+    add_customer(&mut sim, bakery_floor);
+    let known = KnownPlaces {
+        home: Some(place(&sim, "apt_1_living")),
+        recent: Vec::new(),
+        permanent: Vec::new(),
+    };
+    let leaver = sim.spawn_agent(AgentId(8));
+    sim.place_agent(leaver, bakery_floor, known.clone());
+    let player = sim.spawn_agent(AgentId(9));
+    sim.place_agent(player, bakery_floor, known);
+    sim.world_mut()
+        .entity_mut(player)
+        .insert(crate::components::PlayerControlled);
+    quiet(&mut sim, AgentId(8));
+    quiet(&mut sim, AgentId(9));
+    assert!(matches!(
+        begin_customer_task(&mut sim, "test.go_home", bakery_floor),
+        BeginOutcome::Travelling { .. }
+    ));
+    assert!(matches!(
+        begin_task_with(
+            &mut sim,
+            AgentId(8),
+            SHOP_LEAVE_TASK,
+            bakery_floor,
+            &[("exit", Binding::Place(street))]
+        ),
+        BeginOutcome::Travelling { .. }
+    ));
+    let close = sim.now() + 1;
+    close_at(&mut sim, &bakery(), close);
+    let mut events = sim.drain_task_events();
+    while sim.now() <= close {
+        step_collect(&mut sim, &mut events);
+    }
+    assert_eq!(location(&sim, CUSTOMER), Some(bakery_floor));
+    assert!(
+        !events.iter().any(|e| matches!(
+            e.kind,
+            TaskEventKind::Aborted(_) | TaskEventKind::InterruptedBy { .. }
+        )),
+        "{events:#?}"
+    );
+    assert_eq!(state(&sim).counters.swept, 0);
+}
+
+/// `swept` geht in den Zustands-Hash.
+#[test]
+fn state_hash_covers_swept() {
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 7, SimTime::at(0, 10, 0));
+    let base = sim.state_hash();
+    sim.world_mut()
+        .resource_mut::<Businesses>()
+        .by_account
+        .get_mut(&bakery())
+        .unwrap()
+        .counters
+        .swept += 1;
+    assert_ne!(sim.state_hash(), base);
+}
+
+/// Einheit mit zwei Verkaufsräumen hintereinander (Entwurf 13.1, W7): Der
+/// Ausgang zur Straße liegt hinter `bakery_back`. Nach dem Schluss geht die
+/// Kundin aus `bakery_floor` durch den zweiten Raum hinaus, ohne
+/// „Ziel unerreichbar“.
+#[test]
+fn two_sales_rooms_do_not_trap() {
+    let district = closing_district()
+        .replacen(
+            r#"                            capacity: 10,
+                        ),
+                    ],"#,
+            r#"                            capacity: 10,
+                        ),
+                        RoomDef(
+                            id: "bakery_back",
+                            kind: "bakery",
+                            floor: 0,
+                            rect: GridRect(x: 20, y: 0, w: 4, h: 8),
+                            access: Public,
+                            opening_hours: Some(OpeningHours(
+                                days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday],
+                                open_minute: 420,
+                                close_minute: 1080,
+                            )),
+                            capacity: 10,
+                        ),
+                    ],"#,
+            1,
+        )
+        .replacen(
+            r#"PortalDef(a: "bakery_floor", b: "street_main", kind: Door(lockable: true), position: Some((8.0, 4.0))),"#,
+            r#"PortalDef(a: "bakery_floor", b: "bakery_back", kind: Passage, position: Some((8.0, 4.0))),
+        PortalDef(a: "bakery_back", b: "street_main", kind: Door(lockable: true), position: Some((2.0, 8.0))),"#,
+            1,
+        )
+        .replacen("rect: GridRect(x: 0, y: 8, w: 20, h: 6)", "rect: GridRect(x: 0, y: 8, w: 24, h: 6)", 1);
+    assert!(district.contains("bakery_back\", b: \"street_main"));
+    let reg = registry_with(&district);
+    let mut sim = closing_world(&reg, 8, SimTime::at(0, 10, 0));
+    let bakery_floor = place(&sim, "bakery_floor");
+    let back = place(&sim, "bakery_back");
+    let street = place(&sim, "street_main");
+    assert_eq!(
+        sim.world()
+            .resource::<PlaceIndex>()
+            .unit_exits(bakery_floor),
+        vec![street]
+    );
+    add_customer(&mut sim, bakery_floor);
+    let close = sim.now() + 2;
+    close_at(&mut sim, &bakery(), close);
+    let mut events = Vec::new();
+    run_until_pred(&mut sim, &mut events, "Gehweg", |sim, _| {
+        location(sim, CUSTOMER) == Some(street)
+    });
+    assert!(started(&events, CUSTOMER, SHOP_LEAVE_TASK));
+    assert!(
+        !of(&events, CUSTOMER)
+            .iter()
+            .any(|e| matches!(e.kind, TaskEventKind::Aborted(_))),
+        "{events:#?}"
+    );
+    // Beide Verkaufsräume schlossen im selben Tick.
+    let plan = &state(&sim).days[&0];
+    for room in [bakery_floor, back] {
+        assert!(
+            plan.windows[&room]
+                .iter()
+                .all(|w| w.phase == WindowPhase::Done)
+        );
+    }
 }

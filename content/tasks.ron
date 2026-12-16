@@ -163,5 +163,20 @@ TasksFile(
             ],
             max_duration: Minutes(45),
         ),
+        // Laden verlassen (Issue #51, Randfall-Regel 1): Die Simulation
+        // startet den Task beim Namen, wenn ein Laden für Anwesende
+        // geschlossen hat (Kundschaft ohne Schlange und ohne Kasse); `exit`
+        // ist der nächste Ausgang der Einheit. Mit der Eingabe ist er nie
+        // selbst Kandidat. Form fest: genau die Eingabe `exit`, genau der
+        // Schritt `GoTo("$exit")` (Ladeprüfung).
+        Task(
+            id: "shop.leave",
+            name: "Laden verlassen",
+            inputs: ["exit"],
+            steps: [
+                GoTo("$exit"),
+            ],
+            max_duration: Minutes(10),
+        ),
     ],
 )
