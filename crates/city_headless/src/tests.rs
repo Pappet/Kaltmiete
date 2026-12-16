@@ -506,6 +506,91 @@ fn every_rule_can_fail() {
     assert!(report.violations.windows(2).all(|w| w[0].at <= w[1].at));
 }
 
+/// Notiz 0025, E2: Personalessen am eigenen Arbeitsort zählt für die
+/// Schichtzeit als Anwesenheit (Pause im Laden), ab der Ankunft am Tisch.
+/// Nicht zählen: Personalessen im anderen Betrieb, anderes Essen im eigenen
+/// Laden, der Weg zum Tisch und ein Personalessen ohne Ankunft.
+#[test]
+fn staff_meal_at_own_workplace_counts_as_attendance() {
+    let registry = registry();
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let residents = residents_of(&sim, &registry);
+    let baker = residents
+        .iter()
+        .find(|(_, r)| r.role.as_deref() == Some("baker"))
+        .map(|(&id, _)| id)
+        .unwrap();
+    let def = &registry.roles["baker"];
+    let (day, start, end) = (0..7)
+        .find_map(|day| {
+            generate_day_plan(1, baker, day, def)
+                .blocks
+                .iter()
+                .find(|b| b.kind == BlockKind::Work && b.hardness == BlockHardness::Hard)
+                .map(|b| (day, b.start_minute, b.end_minute))
+        })
+        .unwrap();
+    let at = |minute: u16| SimTime::at(day, 0, 0) + u64::from(minute) * SimTime::TICKS_PER_MINUTE;
+    let length = end - start;
+    // Pflicht 85 %, danach 10 % Essen: mit dem Essen 95 %, ohne 85 %.
+    let cut = start + length * 85 / 100;
+    let meal_end = start + length * 95 / 100;
+    let own = city_sim::object_id("mini", "bakery_staff_table");
+    let other = city_sim::object_id("mini", "kiosk_staff_table");
+    let shop_table = city_sim::object_id("mini", "bakery_table_1");
+    let task = |interaction: &str, object, arrived: Option<u16>, duty| Task {
+        agent: baker,
+        interaction: interaction.into(),
+        object: Some(object),
+        start: at(if duty { start } else { cut }),
+        route: 0,
+        arrived: arrived.map(at),
+        end: at(if duty { cut } else { meal_end }),
+        duty,
+    };
+    let oven = city_sim::object_id("mini", "bakery_oven_1");
+    let shift_short = |meal: Option<Task>| -> bool {
+        let mut tasks = vec![task("oven.bake", oven, Some(start), true)];
+        tasks.extend(meal);
+        let mut violations = Vec::new();
+        check_attendance(
+            &config(day + 1, Vec::new()),
+            &registry,
+            &residents,
+            &tasks,
+            0.9,
+            &|id: AgentId| id.to_string(),
+            &|object| place_of_object(&sim, object),
+            &mut violations,
+        );
+        violations
+            .iter()
+            .any(|v| v.agent.as_deref() == Some(baker.to_string().as_str()))
+    };
+    assert!(shift_short(None), "85 % reichen nicht");
+    assert!(
+        !shift_short(Some(task("staff.meal", own, Some(cut + 1), false))),
+        "Personalessen im eigenen Personalraum zählt"
+    );
+    assert!(
+        shift_short(Some(task("staff.meal", other, Some(cut + 1), false))),
+        "Personalessen im Kiosk-Lager zählt nicht für den Bäcker"
+    );
+    assert!(
+        shift_short(Some(task("food.eat_out", shop_table, Some(cut + 1), false))),
+        "anderes Essen im eigenen Laden zählt nicht"
+    );
+    assert!(
+        shift_short(Some(task("staff.meal", own, None, false))),
+        "ohne Ankunft zählt nichts"
+    );
+    assert!(
+        shift_short(Some(task("staff.meal", own, Some(meal_end - 1), false))),
+        "der Weg zum Tisch zählt nicht"
+    );
+}
+
 /// Review #41: Alle Erwartungen „kritische Bedürfnisse“ zählen, nicht nur die
 /// erste. Die erste ist hier unerreichbar harmlos, erst die zweite schlägt an.
 #[test]
@@ -908,6 +993,7 @@ fn composite_task_rows_follow_the_task() {
     let resident = Resident {
         role: None,
         duty_tags: vec!["hygiene".into()],
+        workplace: BTreeSet::new(),
     };
     let ev = |at: SimTime, task: &str, interaction: Option<&str>, kind: TaskEventKind| TaskEvent {
         at,

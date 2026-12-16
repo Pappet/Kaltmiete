@@ -231,9 +231,10 @@ InteractionsFile(
         // Essen des Personals im Personalraum (Issue #49, Entwurf 5.3, O3):
         // Seit Frühstück und Imbiss über die Kasse laufen, isst das Personal
         // nicht mehr vor Öffnung an der eigenen Theke. Ohne Ware und ohne
-        // Preis; der Raum ist nur für Personal zugänglich. Im Arbeitsblock
-        // ist `eat` nicht erlaubt, gegessen wird also vor oder nach der
-        // Schicht.
+        // Preis; der Raum ist nur für Personal zugänglich. Im harten
+        // Arbeitsblock ist `eat` nicht erlaubt, der eigene Tag `staff.meal`
+        // aber schon (Notiz 0025, E1): Personal isst vor, nach oder in der
+        // Schicht, als Pause im Laden.
         Interaction(
             id: "staff.meal",
             name: "Essen im Personalraum",

@@ -410,12 +410,18 @@ fn residents_know_home_workplace_and_street_shops() {
     check(&sim);
 }
 
-/// Bevölkert: Fast Path und voller Lauf ergeben denselben Zustand.
+/// Bevölkert: Fast Path und voller Lauf ergeben denselben Zustand. Der
+/// letzte Abschnitt reicht über das Personalessen im harten Arbeitsblock
+/// (Notiz 0025, E1; auf Seed 9 Bäcker Tag 2 12:16, Verkäufer 17:29).
 #[test]
 fn populated_world_fast_path_matches_full_run() {
     let (_, mut fast) = populated(9);
     let (_, mut full) = populated(9);
-    for target in [SimTime::at(0, 12, 0), SimTime::at(1, 9, 0)] {
+    for target in [
+        SimTime::at(0, 12, 0),
+        SimTime::at(1, 9, 0),
+        SimTime::at(2, 0, 0),
+    ] {
         fast.run_until(target, true);
         full.run_until(target, false);
         assert_eq!(fast.state_hash(), full.state_hash(), "bis {target}");

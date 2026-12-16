@@ -40,6 +40,9 @@ pub mod profile;
 /// Messraster für Bedürfnisse und steckende Agenten.
 pub const SAMPLE_MINUTES: u64 = 10;
 
+/// Interaktion des Personalessens im Personalraum (Notiz 0025).
+const STAFF_MEAL: &str = "staff.meal";
+
 /// Kennzahlen eines Spieltags.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DayMetrics {
@@ -476,6 +479,55 @@ impl Task {
 struct Resident {
     role: Option<String>,
     duty_tags: Vec<String>,
+    /// Orte der Einheit seines Arbeitsorts (Laden mit Personalraum bzw.
+    /// Lager), leer ohne Arbeitsort im Viertel. Für die Schichtzeit: Das
+    /// Personalessen zählt nur hier (Notiz 0025, E2).
+    workplace: BTreeSet<PlaceId>,
+}
+
+/// Bewohner mit Ort (ohne Last-Agenten ohne `Location`), je mit Rolle,
+/// Pflicht-Tags und den Orten der Einheit des Arbeitsorts.
+fn residents_of(sim: &SimWorld, registry: &Registry) -> BTreeMap<AgentId, Resident> {
+    let world = sim.world();
+    let places = world.resource::<PlaceIndex>();
+    world
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .filter_map(|(&id, &e)| {
+            world.get::<city_sim::Location>(e)?;
+            let role_component = world.get::<Role>(e);
+            let role = role_component.map(|r| r.role_id.clone());
+            let duty_tags = role
+                .as_ref()
+                .and_then(|r| registry.roles.get(r))
+                .map(|def| def.duty_tags.clone())
+                .unwrap_or_default();
+            let workplace = role_component
+                .and_then(|r| r.workplace)
+                .map(|w| places.places_in_unit(w).into_iter().collect())
+                .unwrap_or_default();
+            Some((
+                id,
+                Resident {
+                    role,
+                    duty_tags,
+                    workplace,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Ort eines platzierten Objekts.
+fn place_of_object(sim: &SimWorld, object: ObjectId) -> Option<PlaceId> {
+    let world = sim.world();
+    world
+        .resource::<ObjectIndex>()
+        .0
+        .get(&object)
+        .and_then(|&e| world.get::<SmartObject>(e))
+        .map(|o| o.place)
 }
 
 /// Simuliert das Viertel und erstellt den Report. Ein Fehler betrifft nur den
@@ -505,22 +557,7 @@ pub(crate) fn run_with_hook(
     for i in 0..config.load_agents {
         sim.spawn_agent(AgentId(i));
     }
-    let residents: BTreeMap<AgentId, Resident> = sim
-        .world()
-        .resource::<AgentIndex>()
-        .0
-        .iter()
-        .filter_map(|(&id, &e)| {
-            sim.world().get::<city_sim::Location>(e)?;
-            let role = sim.world().get::<Role>(e).map(|r| r.role_id.clone());
-            let duty_tags = role
-                .as_ref()
-                .and_then(|r| registry.roles.get(r))
-                .map(|def| def.duty_tags.clone())
-                .unwrap_or_default();
-            Some((id, Resident { role, duty_tags }))
-        })
-        .collect();
+    let residents = residents_of(&sim, registry);
 
     let mut tasks: Vec<Task> = Vec::new();
     let mut open: BTreeMap<AgentId, Task> = BTreeMap::new();
@@ -823,6 +860,7 @@ pub(crate) fn run_with_hook(
                 }
             }
             Expectation::ShiftAttendance { min_share } => {
+                let place_of = |object: ObjectId| place_of_object(&sim, object);
                 check_attendance(
                     config,
                     registry,
@@ -830,6 +868,7 @@ pub(crate) fn run_with_hook(
                     &tasks,
                     *min_share,
                     &label,
+                    &place_of,
                     &mut violations,
                 );
             }
@@ -1172,7 +1211,11 @@ const fn weekday_name(day: Weekday) -> &'static str {
 }
 
 /// Schichtzeit: Anteil des harten Arbeitsblocks, in dem der Agent einen
-/// Pflicht-Task hatte (Weg dorthin eingeschlossen).
+/// Pflicht-Task hatte (Weg dorthin eingeschlossen) oder am eigenen
+/// Arbeitsort Personalessen hatte (Notiz 0025, E2: Pause im Laden). Das
+/// Personalessen zählt ab der Ankunft am Tisch und nur, wenn der Tisch in
+/// der Einheit des Arbeitsorts steht; Essen anderswo zählt nicht.
+#[allow(clippy::too_many_arguments)]
 fn check_attendance(
     config: &RunConfig,
     registry: &Registry,
@@ -1180,6 +1223,7 @@ fn check_attendance(
     tasks: &[Task],
     min_share: f32,
     label: &dyn Fn(AgentId) -> String,
+    place_of: &dyn Fn(ObjectId) -> Option<PlaceId>,
     violations: &mut Vec<Violation>,
 ) {
     for (&id, resident) in residents {
@@ -1201,8 +1245,21 @@ fn check_attendance(
                 );
                 let worked: u64 = tasks
                     .iter()
-                    .filter(|t| t.agent == id && t.duty)
-                    .map(|t| overlap((t.start, t.end), window))
+                    .filter(|t| t.agent == id)
+                    .filter_map(|t| {
+                        if t.duty {
+                            Some((t.start, t.end))
+                        } else if t.interaction == STAFF_MEAL
+                            && t.object
+                                .and_then(place_of)
+                                .is_some_and(|p| resident.workplace.contains(&p))
+                        {
+                            t.arrived.map(|a| (a, t.end))
+                        } else {
+                            None
+                        }
+                    })
+                    .map(|interval| overlap(interval, window))
                     .sum();
                 let length = window.1 - window.0;
                 let share = worked as f64 / length as f64;
