@@ -1012,6 +1012,123 @@ fn short_patience_registry() -> &'static Registry {
     REGISTRY.get_or_init(test_registry)
 }
 
+/// Ein Einkauf mit Störung `cause` am Tick `per_mille`/1000 der Dauer des
+/// ungestörten Einkaufs (gleicher Seed, also gleicher Verlauf bis zur
+/// Störung). Prüft alles, was `prop_abort_anywhere` verlangt, und gibt die
+/// Abbruchgründe der Kundin zurück.
+fn abort_anywhere(
+    seed: u64,
+    hunger: f32,
+    per_mille: u64,
+    cause: Cause,
+) -> Result<Vec<AbortReason>, TestCaseError> {
+    let duration = purchase_ticks(seed, hunger);
+    let mut shop = buy_bread_world_with(short_patience_registry(), seed, START_BALANCE);
+    let customer = shop.customer;
+    set_needs(&mut shop.sim, customer, &[("hunger", hunger)]);
+    begin_buy(&mut shop);
+    let at = shop.sim.now() + duration * per_mille / 1000;
+    while shop.sim.now() < at && shop.buying() {
+        shop.step();
+    }
+    match cause {
+        Cause::Interrupted => shop.abort(AbortReason::Interrupted),
+        Cause::ShopClosing => shop.abort(AbortReason::ShopClosing),
+        Cause::DrainMoney => {
+            let household = shop.household.clone();
+            drain_household(&mut shop.sim, &household);
+        }
+        Cause::StaffRemoved => {
+            shop.sim.despawn_agent(BAKER);
+            shop.events.extend(shop.sim.drain_task_events());
+        }
+        Cause::StaffOffDuty => {
+            let baker = shop.baker;
+            off_duty(&mut shop.sim, baker);
+        }
+        Cause::StaffAborts => {
+            let baker = shop.baker;
+            if shop.sim.world().get::<CurrentTask>(baker).is_some() {
+                abort_for_test(shop.sim.world_mut(), baker, AbortReason::Interrupted);
+                settle_queues(shop.sim.world_mut());
+                shop.events.extend(shop.sim.drain_task_events());
+            }
+        }
+    }
+    shop.run_until_done();
+    let reasons = shop.aborts(CUSTOMER);
+    // Der erste Einkauf ist vorbei: Genommenes ist bezahlt oder genau
+    // einmal zurück.
+    let taken: Vec<ItemId> = shop
+        .of(CUSTOMER)
+        .filter_map(|e| match e.kind {
+            TaskEventKind::GoodsTaken { item, .. } => Some(item),
+            _ => None,
+        })
+        .collect();
+    let paid = shop.paid();
+    let returned = shop.returned();
+    prop_assert!(taken.len() <= 1, "{:?}", taken);
+    if paid {
+        prop_assert!(returned.is_empty(), "bezahlt und zurück: {:?}", returned);
+    } else {
+        let back: Vec<ItemId> = returned.iter().map(|(i, _)| *i).collect();
+        prop_assert_eq!(back, taken.clone());
+    }
+    prop_assert!(
+        returned
+            .iter()
+            .all(|(_, c)| !matches!(c, ReturnCause::TaskEnded | ReturnCause::AgentRemoved))
+    );
+    assert_clean(&shop);
+    // 30 Minuten weiter: Die Invarianten halten auch danach.
+    let until = shop.sim.now() + 30 * SimTime::TICKS_PER_MINUTE;
+    while shop.sim.now() < until {
+        shop.step();
+    }
+    let world = shop.sim.world();
+    for good in world.resource::<GoodsCatalog>().goods.keys() {
+        prop_assert_eq!(shop.items().conservation_gap(good), 0);
+    }
+    prop_assert_eq!(world.resource::<Ledger>().conservation_gap(), Money::ZERO);
+    prop_assert_eq!(world_invariant_violations(world), Vec::<String>::new());
+    prop_assert_eq!(shop.items().ownerless_count(), 0);
+    Ok(reasons)
+}
+
+/// Die Störungen von `prop_abort_anywhere` erreichen jeden Abbruchgrund des
+/// Issues, auch Ungeduld (über die kurze Geduldsgrenze) und „Mitakteur
+/// fehlt“. Der Zufall des proptest trifft bei 24 Fällen nicht jedes Mal
+/// alle; hier läuft jede Störung an festen Ticks. Gewählt wird alles, was
+/// `abort_anywhere` prüft.
+#[test]
+fn abort_anywhere_reaches_every_reason() {
+    let mut seen: BTreeMap<AbortReason, usize> = BTreeMap::new();
+    for cause in [
+        Cause::Interrupted,
+        Cause::ShopClosing,
+        Cause::DrainMoney,
+        Cause::StaffRemoved,
+        Cause::StaffOffDuty,
+        Cause::StaffAborts,
+    ] {
+        for per_mille in [100, 300, 500, 700, 900] {
+            for reason in abort_anywhere(1, 70.0, per_mille, cause).unwrap() {
+                *seen.entry(reason).or_default() += 1;
+            }
+        }
+    }
+    for reason in [
+        AbortReason::Interrupted,
+        AbortReason::ShopClosing,
+        AbortReason::InsufficientFunds,
+        AbortReason::Impatience,
+        AbortReason::PartnerMissing,
+    ] {
+        assert!(seen.contains_key(&reason), "{reason:?} fehlt: {seen:?}");
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
@@ -1019,7 +1136,8 @@ proptest! {
     /// Grund gilt die Erhaltung der Ware je Warentyp und die
     /// Geld-Erhaltung; jedes genommene, unbezahlte Brot geht genau einmal
     /// zurück, bezahltes nie; die Welt-Invarianten halten (im Debug-Build
-    /// prüft `SimWorld::step` sie zudem nach jedem Tick).
+    /// prüft `SimWorld::step` sie zudem nach jedem Tick). Dass die Störungen
+    /// alle Abbruchgründe erreichen, sichert `abort_anywhere_reaches_every_reason`.
     #[test]
     fn prop_abort_anywhere(
         seed in 0u64..1000,
@@ -1027,75 +1145,6 @@ proptest! {
         per_mille in 0u64..1000,
         cause in cause(),
     ) {
-        // Abbruch-Tick in `0..dauer` des ungestörten Einkaufs (gleicher
-        // Seed, also gleicher Verlauf bis zur Störung).
-        let duration = purchase_ticks(seed, hunger);
-        let mut shop = buy_bread_world_with(short_patience_registry(), seed, START_BALANCE);
-        let customer = shop.customer;
-        set_needs(&mut shop.sim, customer, &[("hunger", hunger)]);
-        begin_buy(&mut shop);
-        let at = shop.sim.now() + duration * per_mille / 1000;
-        while shop.sim.now() < at && shop.buying() {
-            shop.step();
-        }
-        match cause {
-            Cause::Interrupted => shop.abort(AbortReason::Interrupted),
-            Cause::ShopClosing => shop.abort(AbortReason::ShopClosing),
-            Cause::DrainMoney => {
-                let household = shop.household.clone();
-                drain_household(&mut shop.sim, &household);
-            }
-            Cause::StaffRemoved => {
-                shop.sim.despawn_agent(BAKER);
-                shop.events.extend(shop.sim.drain_task_events());
-            }
-            Cause::StaffOffDuty => {
-                let baker = shop.baker;
-                off_duty(&mut shop.sim, baker);
-            }
-            Cause::StaffAborts => {
-                let baker = shop.baker;
-                if shop.sim.world().get::<CurrentTask>(baker).is_some() {
-                    abort_for_test(shop.sim.world_mut(), baker, AbortReason::Interrupted);
-                    settle_queues(shop.sim.world_mut());
-                    shop.events.extend(shop.sim.drain_task_events());
-                }
-            }
-        }
-        shop.run_until_done();
-        // Der erste Einkauf ist vorbei: Genommenes ist bezahlt oder genau
-        // einmal zurück.
-        let taken: Vec<ItemId> = shop
-            .of(CUSTOMER)
-            .filter_map(|e| match e.kind {
-                TaskEventKind::GoodsTaken { item, .. } => Some(item),
-                _ => None,
-            })
-            .collect();
-        let paid = shop.paid();
-        let returned = shop.returned();
-        prop_assert!(taken.len() <= 1, "{:?}", taken);
-        if paid {
-            prop_assert!(returned.is_empty(), "bezahlt und zurück: {:?}", returned);
-        } else {
-            let back: Vec<ItemId> = returned.iter().map(|(i, _)| *i).collect();
-            prop_assert_eq!(back, taken.clone());
-        }
-        prop_assert!(returned
-            .iter()
-            .all(|(_, c)| !matches!(c, ReturnCause::TaskEnded | ReturnCause::AgentRemoved)));
-        assert_clean(&shop);
-        // 30 Minuten weiter: Die Invarianten halten auch danach.
-        let until = shop.sim.now() + 30 * SimTime::TICKS_PER_MINUTE;
-        while shop.sim.now() < until {
-            shop.step();
-        }
-        let world = shop.sim.world();
-        for good in world.resource::<GoodsCatalog>().goods.keys() {
-            prop_assert_eq!(shop.items().conservation_gap(good), 0);
-        }
-        prop_assert_eq!(world.resource::<Ledger>().conservation_gap(), Money::ZERO);
-        prop_assert_eq!(world_invariant_violations(world), Vec::<String>::new());
-        prop_assert_eq!(shop.items().ownerless_count(), 0);
+        abort_anywhere(seed, hunger, per_mille, cause)?;
     }
 }
