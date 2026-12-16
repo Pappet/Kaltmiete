@@ -86,7 +86,7 @@ use city_content::{
     AccessContext, BindingSource, DistrictLayout, NeedDef, PlaceMeta, Registry, RoleDef, StepDef,
     TaskCondition, binding_name,
 };
-use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::Route;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
@@ -656,6 +656,11 @@ impl PlaceIndex {
         self.places_matching(place, |m| m.building_id.as_ref())
     }
 
+    /// Alle Orte aller Viertel, aufsteigend nach `PlaceId`.
+    pub fn places(&self) -> impl Iterator<Item = PlaceId> + '_ {
+        self.district_of.keys().copied()
+    }
+
     /// Alle Orte in derselben Einheit (Wohnung, Laden) oder nur `place` selbst.
     pub fn places_in_unit(&self, place: PlaceId) -> Vec<PlaceId> {
         let unit = self.places_matching(place, |m| m.unit_id.as_ref());
@@ -720,8 +725,8 @@ struct AgentView<'a> {
     /// Haushaltskasse (Eigentümer eigener Ware, Issue #49).
     household: Option<AccountId>,
     /// Echte Tasche zum Bewertungszeitpunkt, einmal je Bewertung gelesen
-    /// (Issue #49). Die Schätzung prüft vorerst gegen sie; die virtuelle
-    /// Tasche nach geschätzten Schritten folgt (Entwurf 6.1).
+    /// (Issue #49). Start der virtuellen Tasche der Schätzung
+    /// ([`TaskEstimate::held`], Entwurf 6.1).
     carried: Vec<HeldGoods>,
     /// Abbauraten des Agenten mit seinen Modifikatoren (Raumklima, Notiz 0023).
     rates: Cow<'a, NeedRates>,
@@ -768,7 +773,11 @@ impl AgentView<'_> {
 
 /// Personal an `place`: am eigenen Arbeitsplatz (dieselbe Einheit) oder über
 /// die Personalrechte der Rolle.
-fn is_staff_at(places: &PlaceIndex, role: Option<(&Role, &RoleDef)>, place: PlaceId) -> bool {
+pub(crate) fn is_staff_at(
+    places: &PlaceIndex,
+    role: Option<(&Role, &RoleDef)>,
+    place: PlaceId,
+) -> bool {
     let Some((role, def)) = role else {
         return false;
     };
@@ -912,6 +921,160 @@ pub(crate) fn task_conditions_hold_in_world(
     let now = world.resource::<Clock>().now;
     let needs = needs_at(needs, now, &agent_rates(world, entity), &NeedGains::new());
     task_conditions_hold(conditions, &needs, agent_role(world, entity))
+}
+
+/// Öffnung und Personal des Ladens (`AdmissionOpenOnArrival`,
+/// `StaffOnDuty`, Issue #49, Entwurf 6.4) in der Schätzung: Der Besuch ist
+/// die früheste erwartete Ankunft und das späteste erwartete Ende über alle
+/// Orte der Einheit des Ladens; ohne Besuch gilt keine der beiden.
+fn shop_conditions_hold(
+    view: &AgentView,
+    places: &PlaceIndex,
+    world: &World,
+    conditions: &[TaskCondition],
+    bindings: &BTreeMap<String, Binding>,
+    visits: &BTreeMap<PlaceId, (SimTime, SimTime)>,
+) -> bool {
+    shop_conditions_with(
+        world,
+        places,
+        &view.access,
+        view.id,
+        conditions,
+        bindings,
+        |shop| visit_in_unit(places, visits, shop),
+    )
+}
+
+/// [`shop_conditions_hold`] für die Ausführung (Untertasks): Besuch jetzt
+/// (`visit = (now, now)`, Entwurf 6.4). Abbrüche wegen Schließung während
+/// des Einkaufs bleiben #51.
+pub(crate) fn shop_conditions_hold_in_world(
+    world: &World,
+    entity: Entity,
+    conditions: &[TaskCondition],
+    bindings: &BTreeMap<String, Binding>,
+    access: &AccessContext,
+) -> bool {
+    if !conditions.iter().any(is_shop_condition) {
+        return true;
+    }
+    let Some(agent) = world.get::<Agent>(entity) else {
+        return false;
+    };
+    let now = world.resource::<Clock>().now;
+    shop_conditions_with(
+        world,
+        world.resource::<PlaceIndex>(),
+        access,
+        agent.id,
+        conditions,
+        bindings,
+        |_| Some((now, now)),
+    )
+}
+
+fn is_shop_condition(condition: &TaskCondition) -> bool {
+    matches!(
+        condition,
+        TaskCondition::AdmissionOpenOnArrival(_) | TaskCondition::StaffOnDuty(_)
+    )
+}
+
+/// Gemeinsamer Kern von Schätzung und Ausführung; `visit` liefert den
+/// Aufenthalt am Laden.
+fn shop_conditions_with(
+    world: &World,
+    places: &PlaceIndex,
+    access: &AccessContext,
+    buyer: AgentId,
+    conditions: &[TaskCondition],
+    bindings: &BTreeMap<String, Binding>,
+    visit: impl Fn(PlaceId) -> Option<(SimTime, SimTime)>,
+) -> bool {
+    conditions.iter().all(|condition| {
+        let (shop, staff) = match condition {
+            TaskCondition::AdmissionOpenOnArrival(shop) => (shop, false),
+            TaskCondition::StaffOnDuty(shop) => (shop, true),
+            TaskCondition::NeedBelow(..) | TaskCondition::HasRole(_) => return true,
+        };
+        let Some(shop) = binding_name(shop)
+            .and_then(|name| bindings.get(name))
+            .and_then(|&b| binding_place(world, b))
+        else {
+            return false;
+        };
+        let Some(visit) = visit(shop) else {
+            return false;
+        };
+        if staff {
+            staff_on_duty(world, buyer, shop, visit)
+        } else {
+            admission_open(places, access, shop, visit)
+        }
+    })
+}
+
+/// Aufenthalt in der Einheit von `shop`: früheste Ankunft, spätestes Ende
+/// über alle Orte der Einheit (`select_object` und `select_queue` wählen
+/// ebenfalls über die Einheit).
+fn visit_in_unit(
+    places: &PlaceIndex,
+    visits: &BTreeMap<PlaceId, (SimTime, SimTime)>,
+    shop: PlaceId,
+) -> Option<(SimTime, SimTime)> {
+    places
+        .places_in_unit(shop)
+        .iter()
+        .filter_map(|p| visits.get(p))
+        .fold(None, |acc, &(arrival, end)| {
+            Some(acc.map_or((arrival, end), |(a, e): (SimTime, SimTime)| {
+                (a.min(arrival), e.max(end))
+            }))
+        })
+}
+
+/// Lässt `shop` Kundschaft bei Ankunft ein und hat bis zum Ende offen?
+/// Kundensicht: Personalrechte zählen nicht (Bäcker um 04:30 kaufen nicht).
+fn admission_open(
+    places: &PlaceIndex,
+    access: &AccessContext,
+    shop: PlaceId,
+    (arrival, end): (SimTime, SimTime),
+) -> bool {
+    let customer = |time| AccessContext {
+        time: Some(time),
+        staff_places: BTreeSet::new(),
+        ..access.clone()
+    };
+    places.can_enter(shop, &customer(arrival)) && places.can_enter(shop, &customer(end))
+}
+
+/// Ist bei Ankunft und am Ende jemand aus `BusinessStaff[shop]` außer
+/// `buyer` im Dienst (harter Arbeitsblock, wie `CallSite::check`)? Die
+/// Käuferin selbst zählt nicht: Wer ansteht, wird nicht gerufen.
+fn staff_on_duty(
+    world: &World,
+    buyer: AgentId,
+    shop: PlaceId,
+    (arrival, end): (SimTime, SimTime),
+) -> bool {
+    let index = &world.resource::<AgentIndex>().0;
+    let on_duty = |plans: &DayPlans, time: SimTime| {
+        plans
+            .block_at(time)
+            .is_some_and(|b| b.kind == BlockKind::Work && b.hardness == BlockHardness::Hard)
+    };
+    world
+        .resource::<crate::goods::BusinessStaff>()
+        .at(shop)
+        .filter(|&agent| agent != buyer)
+        .any(|agent| {
+            index
+                .get(&agent)
+                .and_then(|&e| world.get::<DayPlans>(e))
+                .is_some_and(|plans| on_duty(plans, arrival) && on_duty(plans, end))
+        })
 }
 
 /// Zugangskontext eines Agenten (ohne Zeit): Haushalt aus der Wohnung,
@@ -1341,8 +1504,9 @@ struct TaskEstimate {
     /// Ungünstigste Uhr (längste Dauern, volle Zeitlimits).
     worst: SimTime,
     /// Summe der Preise der bisher geschätzten `Interact`-Schritte
-    /// (`economy::interaction_price`): Geldkosten-Term des Tasks und
-    /// erwarteter Kassenstand für `MoneyAtLeast` späterer Schritte.
+    /// (`economy::interaction_price` plus Warenpreis aus `plan_effects`,
+    /// Entwurf 6.2): Geldkosten-Term des Tasks und erwarteter Kassenstand
+    /// für `MoneyAtLeast` und `MoneyCoversGoods` späterer Schritte.
     price: Money,
     /// Ungeduldsgrenze beim Einreihen (`queues::patience_ticks`): Werbung
     /// des obersten Tasks, Bedürfnisse zum Bewertungszeitpunkt.
@@ -1351,6 +1515,34 @@ struct TaskEstimate {
     /// prüft nur den Vertrag (`tasks::target_admissible`), denn eine besetzte
     /// Theke ist hinter einer Schlange der Normalfall (Entwurf #48).
     queued_objects: BTreeSet<ObjectId>,
+    /// Erwartete Tasche nach den bisher geschätzten Schritten (Issue #49,
+    /// Entwurf 6.1). Start: die echte Tasche ([`AgentView::carried`]).
+    held: Vec<HeldGoods>,
+    /// Erste erwartete Ankunft und letztes erwartetes Ende je Ort, an dem ein
+    /// `Interact` oder `Queue` geschätzt wurde (`AdmissionOpenOnArrival`,
+    /// `StaffOnDuty`; gelesen über die Einheit des Ladens, Entwurf 6.4).
+    visits: BTreeMap<PlaceId, (SimTime, SimTime)>,
+}
+
+impl TaskEstimate {
+    /// Warensicht des Akteurs zum Stand der Schätzung: Kassenstand minus die
+    /// bisher erwarteten Preise, erwartete Tasche (Entwurf 6.1).
+    fn actor<'a>(&'a self, view: &'a AgentView) -> ActorGoods<'a> {
+        ActorGoods {
+            agent: view.id,
+            household: view.household.as_ref(),
+            balance: view.money.map(|m| m - self.price),
+            held: &self.held,
+        }
+    }
+
+    /// Trägt einen Aufenthalt an `place` von `arrival` bis `end` ein.
+    fn visit(&mut self, place: PlaceId, arrival: SimTime, end: SimTime) {
+        self.visits
+            .entry(place)
+            .and_modify(|v| *v = (v.0.min(arrival), v.1.max(end)))
+            .or_insert((arrival, end));
+    }
 }
 
 /// Bewertet die zusammengesetzten Tasks aus `tasks.ron` (Notiz 0021). Tasks
@@ -1427,6 +1619,8 @@ fn score_defined_task(
             world.resource::<QueueRules>(),
         ),
         queued_objects: BTreeSet::new(),
+        held: view.carried.clone(),
+        visits: BTreeMap::new(),
     };
     estimate_steps(
         view,
@@ -1438,6 +1632,9 @@ fn score_defined_task(
         true,
         0,
     )?;
+    if !shop_conditions_hold(view, places, world, &def.conditions, &bindings, &est.visits) {
+        return None;
+    }
     let (target, place) = est.first.clone()?;
     let duration_ticks = est.clock - view.now;
     if spec.max_ticks.is_some_and(|max| duration_ticks > max) {
@@ -1536,9 +1733,9 @@ fn estimate_step(
             id, tag, at, bind, ..
         } => {
             let matcher = InteractionMatch::of(id, tag)?;
-            // Erwarteter Kassenstand beim Start dieses Schritts: Die Preise
-            // früherer Schritte bucht deren Abschluss (Notiz 0019).
-            let balance = view.money.map(|m| m - est.price);
+            // Erwarteter Kassenstand und erwartete Tasche beim Start dieses
+            // Schritts: Preise und Ware früherer Schritte bucht deren
+            // Abschluss (Notiz 0019, Entwurf 6.1).
             let (target, place, route) = match lookup(bindings, at)? {
                 Binding::Object(object) => {
                     let staff =
@@ -1556,7 +1753,7 @@ fn estimate_step(
                     let (target, place) = target_at_object(world, object, matcher, side)?;
                     let route =
                         places.route_ticks_on_arrival(est.pos, place, est.clock, &view.access)?;
-                    let actor = view.goods(balance);
+                    let actor = est.actor(view);
                     let ok = if queued {
                         target_admissible(world, &target, staff, &actor)
                     } else {
@@ -1580,7 +1777,7 @@ fn estimate_step(
                         matcher,
                         &view.access,
                         &staff,
-                        &view.goods(balance),
+                        &est.actor(view),
                     )?;
                     (selected.target, selected.place, selected.route_ticks)
                 }
@@ -1589,6 +1786,26 @@ fn estimate_step(
                 .resource::<ObjectCatalog>()
                 .interactions
                 .get(&target.interaction_id)?;
+            // Bei mehreren Akteuren zahlt nur der Slot des ersten (Issue #48);
+            // nur er nimmt, bezahlt und isst Ware.
+            let pays = pays_once(interaction, &target.slot);
+            // Derselbe Plan wie im Abschluss, gegen die erwartete Tasche.
+            let plan = if pays && goods::has_goods_effects(interaction) {
+                let object = ObjectInWorld::of(world, target.object_entity, interaction)?;
+                let (catalog, rules) = goods_rules(world);
+                Some(
+                    goods::plan_effects(
+                        interaction,
+                        &est.actor(view),
+                        &object.view(),
+                        catalog,
+                        rules,
+                    )
+                    .ok()?,
+                )
+            } else {
+                None
+            };
             let arrival = est.clock + route;
             // Wecker und Weckreiz wie bei Ein-Schritt-Tasks: Ankunft nach der
             // Weckzeit ergäbe nur einen Tick.
@@ -1611,13 +1828,23 @@ fn estimate_step(
             est.last_arrival = arrival;
             est.clock = arrival + expected_ticks(interaction);
             est.worst = est.worst + route + interaction.duration.max_ticks();
-            // Bei mehreren Akteuren zahlt nur der Slot des ersten (Issue #48).
-            if pays_once(interaction, &target.slot) {
+            est.visit(place, arrival, est.clock);
+            if pays {
                 est.price += interaction_price(&interaction.effects);
+            }
+            // Ein genommener Posten wird gebunden; seine ID entsteht erst im
+            // Abschluss (Entwurf 6.1).
+            let mut bound = Binding::Object(target.object_id);
+            if let Some(plan) = plan {
+                est.price += plan.price;
+                if plan.bind_change.is_some() {
+                    bound = Binding::Item(ItemId::ESTIMATED);
+                }
+                est.held = plan.held_after;
             }
             est.pos = place;
             if let Some(name) = bind {
-                bindings.insert(name.clone(), Binding::Object(target.object_id));
+                bindings.insert(name.clone(), bound);
             }
             if est.first.is_none() {
                 est.first = Some((target, place));
@@ -1694,6 +1921,9 @@ fn estimate_step(
                 false,
                 depth + 1,
             )?;
+            if !shop_conditions_hold(view, places, world, &spec.def.conditions, &sub, &est.visits) {
+                return None;
+            }
         }
         StepDef::Queue { at, serves, bind } => {
             // Dieselben Funktionen wie die Ausführung (Entwurf #48,
@@ -1715,13 +1945,12 @@ fn estimate_step(
             if wait > est.patience {
                 return None;
             }
-            let balance = view.money.map(|m| m - est.price);
             let target = admissible_targets(
                 world,
                 place,
                 serves,
                 view.is_staff(places, place),
-                &view.goods(balance),
+                &est.actor(view),
             )
             .into_iter()
             .next()?;
@@ -1734,6 +1963,7 @@ fn estimate_step(
             est.last_arrival = arrival;
             est.clock = arrival + wait;
             est.worst = est.worst + route + est.patience;
+            est.visit(place, arrival, est.clock);
             est.pos = place;
             if let Some(name) = bind {
                 bindings.insert(name.clone(), Binding::Object(target.object_id));

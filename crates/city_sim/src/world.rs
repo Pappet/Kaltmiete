@@ -116,6 +116,7 @@ impl SimWorld {
         world.insert_resource(ClimateRules::from_registry(registry));
         // Waren (Issue #49): Zustand, Katalog und Regeln.
         world.insert_resource(Items::default());
+        world.insert_resource(crate::goods::BusinessStaff::default());
         world.insert_resource(GoodsCatalog::from_registry(registry));
         world.insert_resource(GoodsRules::from_registry(registry));
         world.insert_resource(RoomClimate::default());
@@ -285,9 +286,13 @@ impl SimWorld {
         }
 
         let entity = self.spawn_agent(id);
+        let role = Role { role_id, workplace };
+        // Personal je Laden (abgeleitet, Issue #49, Entwurf 6.4).
         self.world
-            .entity_mut(entity)
-            .insert((Role { role_id, workplace }, plans));
+            .resource_scope(|world, mut staff: Mut<crate::goods::BusinessStaff>| {
+                staff.insert(world.resource::<PlaceIndex>(), id, (&role, &role_def));
+            });
+        self.world.entity_mut(entity).insert((role, plans));
         self.world.resource_mut::<DayPlanTracker>().role_agents += 1;
         Ok(entity)
     }
@@ -350,6 +355,9 @@ impl SimWorld {
         crate::goods::depart_with(&mut self.world, id, household_left.as_ref());
         if self.world.get::<Role>(entity).is_some() {
             self.world.resource_mut::<DayPlanTracker>().role_agents -= 1;
+            self.world
+                .resource_mut::<crate::goods::BusinessStaff>()
+                .remove(id);
         }
         // Verwaiste Einträge der Weckwarteschlange überspringt `wake_agents`.
         self.world.despawn(entity);

@@ -1657,6 +1657,65 @@ pub(crate) fn funds_changed(world: &mut World, household: &AccountId) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Personal je Laden (Entwurf 6.4)
+// ---------------------------------------------------------------------------
+
+/// Wer an einem Ort Personal ist (`ai::is_staff_at`: Arbeitsplatz, dieselbe
+/// Einheit oder Personalrechte der Rolle), je Ort nach `AgentId`. Abgeleitet
+/// aus Rollen und Arbeitsorten, gepflegt beim Spawn mit Rolle und in
+/// `despawn_agent`; nicht im Hash (wie `ObjectsByPlace`). `BTreeSet`, damit
+/// Pflege und Neuaufbau gleich sind. Grundlage von `StaffOnDuty` und #51.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct BusinessStaff(BTreeMap<PlaceId, BTreeSet<AgentId>>);
+
+impl BusinessStaff {
+    /// Personal an `place`, aufsteigend nach `AgentId`.
+    pub fn at(&self, place: PlaceId) -> impl Iterator<Item = AgentId> + '_ {
+        self.0.get(&place).into_iter().flatten().copied()
+    }
+
+    /// Trägt `agent` an allen Orten ein, an denen er mit seiner Rolle
+    /// Personal ist.
+    pub(crate) fn insert(
+        &mut self,
+        places: &crate::ai::PlaceIndex,
+        agent: AgentId,
+        role: (&crate::day_plan::Role, &city_content::RoleDef),
+    ) {
+        for place in places.places() {
+            if crate::ai::is_staff_at(places, Some(role), place) {
+                self.0.entry(place).or_default().insert(agent);
+            }
+        }
+    }
+
+    /// Trägt `agent` überall aus.
+    pub(crate) fn remove(&mut self, agent: AgentId) {
+        self.0.retain(|_, staff| {
+            staff.remove(&agent);
+            !staff.is_empty()
+        });
+    }
+
+    /// Neuaufbau aus allen Agenten mit Rolle (Vergleich im Test).
+    #[cfg(test)]
+    pub(crate) fn rebuild(world: &World) -> Self {
+        let places = world.resource::<crate::ai::PlaceIndex>();
+        let catalog = world.resource::<crate::day_plan::RoleCatalog>();
+        let mut out = Self::default();
+        for (&id, &entity) in &world.resource::<crate::scheduler::AgentIndex>().0 {
+            let Some(role) = world.get::<crate::day_plan::Role>(entity) else {
+                continue;
+            };
+            if let Some(def) = catalog.roles.get(&role.role_id) {
+                out.insert(places, id, (role, def));
+            }
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]

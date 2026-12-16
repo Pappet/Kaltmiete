@@ -1044,3 +1044,33 @@ fn money_cost_and_money_condition_shape_candidates() {
     );
     assert!(find("test.cook_locked").is_none());
 }
+
+/// Entwurf 6.4: Der Besuch eines Ladens zählt über alle Orte seiner Einheit
+/// (früheste Ankunft, spätestes Ende); ohne Besuch keiner.
+#[test]
+fn shop_visit_counts_over_the_unit() {
+    let sim = SimWorld::new(1, &registry());
+    let places = sim.world().resource::<PlaceIndex>();
+    let living = place(&sim, "apt_1_living");
+    let bath = place(&sim, "apt_1_bath");
+    let bakery = place(&sim, "bakery_floor");
+    let t = |h, m| SimTime::at(0, h, m);
+    let visits = BTreeMap::from([
+        (living, (t(8, 0), t(8, 10))),
+        (bath, (t(7, 50), t(8, 5))),
+        (bakery, (t(9, 0), t(9, 5))),
+    ]);
+    assert_eq!(
+        visit_in_unit(places, &visits, living),
+        Some((t(7, 50), t(8, 10)))
+    );
+    assert_eq!(
+        visit_in_unit(places, &visits, bath),
+        Some((t(7, 50), t(8, 10)))
+    );
+    assert_eq!(
+        visit_in_unit(places, &visits, bakery),
+        Some((t(9, 0), t(9, 5)))
+    );
+    assert_eq!(visit_in_unit(places, &BTreeMap::new(), bakery), None);
+}

@@ -2663,3 +2663,225 @@ fn weekly_debit_reaches_the_queue() {
         .remove("customer");
     assert_returned_to_counter(&sim, &business);
 }
+
+// ---------------------------------------------------------------------------
+// Schätzung: virtuelle Tasche, Öffnung und Personal (Issue #49, Entwurf 6)
+// ---------------------------------------------------------------------------
+
+/// Einkaufs-Tasks über die Bindung `$shop` (Kandidaten der Bewertung):
+/// `test.buy_at_shop` ohne, `test.buy_open` mit Öffnung und Personal.
+const TASKS_SHOP: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.buy_at_shop",
+            name: "Brot kaufen (Laden)",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 35 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "test.take_bread", at: "$shop", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Interact(id: "test.pay_bread", at: "$shop"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.buy_open",
+            name: "Brot kaufen (offen, mit Personal)",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            conditions: [AdmissionOpenOnArrival("$shop"), StaffOnDuty("$shop")],
+            advertises: { "hunger": 35 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "test.take_bread", at: "$shop", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Interact(id: "test.pay_bread", at: "$shop"),
+            ],
+            max_duration: Hours(1),
+        ),
+    ],
+)
+"#;
+
+fn shop_registry() -> Registry {
+    let mut reg = goods_registry();
+    reg.load_tasks_str(TASKS_SHOP).unwrap();
+    reg
+}
+
+/// Ist `task` ein Kandidat von `agent`?
+fn has_candidate(sim: &SimWorld, agent: AgentId, task: &str) -> bool {
+    candidates_for_test(sim.world(), agent)
+        .iter()
+        .any(|c| c.task_id == task)
+}
+
+/// Bäcker `id` mit Arbeitsplatz Bäckerei, dort aufgestellt; mit `money`
+/// eigener Haushaltskasse (Haushalt `id`), damit er selbst kaufen kann.
+fn spawn_baker(sim: &mut SimWorld, id: u32, money: Option<Money>) -> Entity {
+    let bakery = place(sim, "bakery_floor");
+    let baker = spawn_role_agent(sim, id, "baker", Some(bakery), bakery);
+    set_needs(sim, baker, &[("hunger", 15.0)]);
+    if let Some(money) = money {
+        let household = HouseholdId(id);
+        sim.world_mut()
+            .entity_mut(baker)
+            .insert(HouseholdMember(household));
+        sim.world_mut()
+            .resource_mut::<Ledger>()
+            .open_account(AccountId::Household(household), money, false)
+            .unwrap();
+    }
+    baker
+}
+
+/// Entwurf 6.1–6.3: Erst die virtuelle Tasche macht den Kauf zum Kandidaten
+/// (`test.pay_bread` braucht unbezahlte Ware, die erst `test.take_bread`
+/// erwarten lässt); der Geldkosten-Term enthält den Warenpreis, und ohne
+/// Deckung des Preises gibt es keinen Kandidaten.
+#[test]
+fn virtual_bag_makes_the_purchase_a_candidate() {
+    use crate::economy::money_cost;
+    let reg = shop_registry();
+    let (sim, agent, _, _) = goods_world(&reg, Money::from_euros(50));
+    let candidates = candidates_for_test(sim.world(), AGENT);
+    let buy = candidates
+        .iter()
+        .find(|c| c.task_id == "test.buy_at_shop")
+        .expect("Einkauf ist Kandidat");
+    let thrift = sim
+        .world()
+        .get::<crate::ai::Personality>(agent)
+        .copied()
+        .unwrap_or_default()
+        .thrift;
+    assert_eq!(
+        buy.money_cost,
+        money_cost(BREAD_PRICE, Some(Money::from_euros(50)), thrift)
+    );
+    assert!(buy.money_cost > 0.0);
+    // Die Bewertung ändert keine Ware.
+    assert_eq!(sim.world().resource::<Items>().iter().count(), 0);
+
+    let (sim, _, _, _) = goods_world(&reg, Money::from_euros(2));
+    assert!(!has_candidate(&sim, AGENT, "test.buy_at_shop"));
+}
+
+/// Entwurf 6.4: Öffnung bei Ankunft und Personal im Dienst (Kundin).
+#[test]
+fn admission_and_staff_on_duty_gate_the_candidate() {
+    let reg = shop_registry();
+    // 07:30, Bäcker im Dienst (05–13): Kandidat.
+    let (mut sim, _, _, _) = goods_world(&reg, Money::from_euros(50));
+    spawn_baker(&mut sim, 2, None);
+    assert!(has_candidate(&sim, AGENT, "test.buy_open"));
+
+    // Ohne Personal: offen, aber niemand im Dienst.
+    let (sim, _, _, _) = goods_world(&reg, Money::from_euros(50));
+    assert!(has_candidate(&sim, AGENT, "test.buy_at_shop"));
+    assert!(!has_candidate(&sim, AGENT, "test.buy_open"));
+
+    // 14:00: offen bis 18 Uhr, die Schicht endete um 13 Uhr.
+    let (mut sim, _, _, _) = goods_world_at(&reg, Money::from_euros(50), SimTime::at(0, 14, 0));
+    spawn_baker(&mut sim, 2, None);
+    assert!(has_candidate(&sim, AGENT, "test.buy_at_shop"));
+    assert!(!has_candidate(&sim, AGENT, "test.buy_open"));
+}
+
+/// Entwurf 6.4: Die Öffnung gilt aus Kundensicht (Personalrechte zählen
+/// nicht), und die Käuferin selbst zählt nicht als Personal.
+#[test]
+fn staff_buyer_sees_opening_hours_and_does_not_count_as_staff() {
+    let reg = shop_registry();
+    let buyer = AgentId(2);
+    let world_with_bakers = |at: SimTime, colleague: bool| {
+        let (mut sim, _, _, _) = goods_world_at(&reg, Money::from_euros(50), at);
+        spawn_baker(&mut sim, 2, Some(Money::from_euros(50)));
+        if colleague {
+            spawn_baker(&mut sim, 3, None);
+        }
+        sim
+    };
+    // 07:30, einziger Bäcker im Dienst kauft selbst: kein Personal für ihn.
+    let sim = world_with_bakers(SimTime::at(0, 7, 30), false);
+    assert!(has_candidate(&sim, buyer, "test.buy_at_shop"));
+    assert!(!has_candidate(&sim, buyer, "test.buy_open"));
+    // Mit Kollege im Dienst: Kandidat.
+    let sim = world_with_bakers(SimTime::at(0, 7, 30), true);
+    assert!(has_candidate(&sim, buyer, "test.buy_open"));
+    // 06:00: Der Bäcker darf hinein, Kundschaft noch nicht.
+    let sim = world_with_bakers(SimTime::at(0, 6, 0), true);
+    assert!(has_candidate(&sim, buyer, "test.buy_at_shop"));
+    assert!(!has_candidate(&sim, buyer, "test.buy_open"));
+    // Sonntag: geschlossen, auch wenn der Kollege Sonntagsschicht hat.
+    let sunday = SimTime::at(6, 8, 0);
+    assert_eq!(sunday.weekday(), city_core::Weekday::Sunday);
+    let sim = world_with_bakers(sunday, true);
+    assert!(has_candidate(&sim, buyer, "test.buy_at_shop"));
+    assert!(!has_candidate(&sim, buyer, "test.buy_open"));
+}
+
+/// Ausführung (Untertasks): Öffnung und Personal jetzt (`visit = (now, now)`).
+#[test]
+fn shop_conditions_in_world_use_now() {
+    use city_content::TaskCondition;
+    let reg = shop_registry();
+    let conditions = [
+        TaskCondition::AdmissionOpenOnArrival("$shop".into()),
+        TaskCondition::StaffOnDuty("$shop".into()),
+    ];
+    let hold = |at: SimTime, baker: bool, conditions: &[TaskCondition]| {
+        let (mut sim, agent, _, _) = goods_world_at(&reg, Money::from_euros(50), at);
+        if baker {
+            spawn_baker(&mut sim, 2, None);
+        }
+        let bindings = choice(&sim, "test.buy_open").bindings;
+        let access = agent_access(sim.world(), agent);
+        crate::ai::shop_conditions_hold_in_world(sim.world(), agent, conditions, &bindings, &access)
+    };
+    assert!(hold(SimTime::at(0, 7, 30), true, &conditions));
+    assert!(!hold(SimTime::at(0, 7, 30), false, &conditions));
+    assert!(!hold(SimTime::at(0, 6, 30), true, &conditions));
+    assert!(!hold(SimTime::at(0, 14, 0), true, &conditions));
+    assert!(hold(SimTime::at(0, 14, 0), true, &conditions[..1]));
+    // Ohne Laden-Binding gilt keine der beiden.
+    assert!(hold(SimTime::at(0, 7, 30), true, &[]));
+    let unbound = [TaskCondition::StaffOnDuty("$nowhere".into())];
+    assert!(!hold(SimTime::at(0, 7, 30), true, &unbound));
+}
+
+/// `BusinessStaff` nach Spawn und Wegzug gleich dem Neuaufbau (Entwurf 6.4).
+#[test]
+fn business_staff_matches_rebuild() {
+    use crate::goods::BusinessStaff;
+    let reg = shop_registry();
+    let (mut sim, _, _, _) = goods_world(&reg, Money::from_euros(50));
+    spawn_baker(&mut sim, 2, None);
+    spawn_baker(&mut sim, 3, None);
+    let bakery = place(&sim, "bakery_floor");
+    let staff = |sim: &SimWorld| {
+        sim.world()
+            .resource::<BusinessStaff>()
+            .at(bakery)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(staff(&sim), vec![AgentId(2), AgentId(3)]);
+    assert_eq!(
+        *sim.world().resource::<BusinessStaff>(),
+        BusinessStaff::rebuild(sim.world())
+    );
+    assert!(sim.despawn_agent(AgentId(2)));
+    assert!(sim.despawn_agent(AGENT));
+    assert_eq!(staff(&sim), vec![AgentId(3)]);
+    assert_eq!(
+        *sim.world().resource::<BusinessStaff>(),
+        BusinessStaff::rebuild(sim.world())
+    );
+    assert!(sim.despawn_agent(AgentId(3)));
+    assert_eq!(
+        *sim.world().resource::<BusinessStaff>(),
+        BusinessStaff::default()
+    );
+}

@@ -63,8 +63,8 @@ pub use execution::{
     AbortReason, CurrentTask, PlaceLocks, TaskEvent, TaskEventKind, TaskEvents, TaskPhase,
 };
 pub use goods::{
-    Applied, CarrySlot, CreateReason, DepartReason, GoodsCatalog, GoodsCounters, GoodsRules, Item,
-    ItemChange, ItemError, ItemLocation, ItemStatus, Items, ReturnCause,
+    Applied, BusinessStaff, CarrySlot, CreateReason, DepartReason, GoodsCatalog, GoodsCounters,
+    GoodsRules, Item, ItemChange, ItemError, ItemLocation, ItemStatus, Items, ReturnCause,
 };
 pub use intents::{IntentError, SimInputs};
 pub use joint::{Joint, JointKey, JointMember, Joints, QueueRules};

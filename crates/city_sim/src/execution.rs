@@ -44,7 +44,8 @@
 
 use crate::ai::{
     DecisionLog, DecisionTrigger, KnownPlaces, Location, PlaceIndex, agent_access,
-    agent_is_staff_at, resolve_binding_source_in_world, task_conditions_hold_in_world,
+    agent_is_staff_at, resolve_binding_source_in_world, shop_conditions_hold_in_world,
+    task_conditions_hold_in_world,
 };
 use crate::day_plan::Role;
 use crate::determinism::StateHasher;
@@ -712,7 +713,7 @@ fn descend(
 
 /// Bindings eines Untertasks: übergebene Werte plus seine eigenen
 /// `bind_at_start`, aufgelöst vom aktuellen Ort. `None`, wenn etwas fehlt oder
-/// seine Bedingungen nicht gelten.
+/// seine Bedingungen nicht gelten (Öffnung und Personal jetzt).
 fn subtask_bindings(
     world: &World,
     entity: Entity,
@@ -734,7 +735,9 @@ fn subtask_bindings(
         let value = resolve_binding_source_in_world(world, entity, source, here, access)?;
         bindings.insert(name.clone(), value);
     }
-    Some(bindings)
+    // Öffnung und Personal brauchen die Bindings (Issue #49, Entwurf 6.4).
+    shop_conditions_hold_in_world(world, entity, &spec.def.conditions, &bindings, access)
+        .then_some(bindings)
 }
 
 /// Ist eine Alternative von `FirstOf` jetzt ausführbar? Zugang zählt wie in
