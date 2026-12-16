@@ -49,20 +49,20 @@ glTF 2.0 **Y-up** für Bevy:
 | `x` | `+X` | Breite, symmetrisch um `x = 0` |
 | `z` | `+Y` | Höhe; **Boden immer exakt bei `z = 0`** (`z0 = 0` → `y_min = 0.000`) |
 | `-y` | `+Z` | **Vorderseite** (Kundenseite, Bildschirm, Ofentür, offene Sitzseite) |
-| `+y` | `-Z` | **Rückseite / Wandseite** (Kopfteil, Rückenlehne, Spülkasten, Bedienseite) |
+| `+y` | `-Z` | **Rückseite / Wandseite** (Kopfteil, Rückenlehne, Spülkasten, Personalseite einer Theke) |
 
 ### Abgleich mit `content/objects.ron`
 
 Vor dem Modellieren eines Smart Objects die `Slot`-Definition in
 `content/objects.ron` prüfen:
 
-- `offset: (0.0, 0.0, 0.7), facing: 180.0` (z. B. `stove`, `faucet`, `tv`,
-  `bakery_oven`): Akteur steht vor `+Z` im glTF (`y = -0.7` in Sculta) und
-  blickt Richtung `-Z` (`+y` in Sculta) → Bedienfront/Bildschirm muss nach `-y`
-  zeigen.
-- `offset: (0.0, 0.0, 0.3), facing: 0.0` (z. B. `sofa`, `toilet`, `bed`,
-  `shower`, `tram_stop`): Akteur sitzt/steht mit Blick Richtung `+Z` (`-y` in
-  Sculta) → Lehne, Kopfteil, Spülkasten oder Rückwand liegt bei `+y`.
+- `offset: (0.0, 0.0, d)` mit `d > 0` und `facing: 180.0` (`stove` 0,7,
+  `faucet` 0,6, `bakery_oven` 0,8, `tv` 1,8): Akteur steht vor `+Z` im glTF
+  (`y = -d` in Sculta) und blickt Richtung `-Z` (`+y` in Sculta) →
+  Bedienfront/Bildschirm muss nach `-y` zeigen.
+- `facing: 0.0` (`sofa` 0,3, `toilet` 0,5, `bed`, `shower` und `tram_stop` 0):
+  Akteur sitzt, liegt oder steht mit Blick Richtung `+Z` (`-y` in Sculta) →
+  Lehne, Kopfteil, Spülkasten oder Rückwand liegt bei `+y`.
 - Theken (`bakery_counter`, `kiosk_counter`): `customer` bei `+Z` (`-y` in
   Sculta), `staff` bei `-Z` (`+y` in Sculta).
 
@@ -76,8 +76,9 @@ Lichtreflexe und matte bis seidenmatte PBR-Materialien.
 
 > **Wichtig zu Farben:** Sculta-Farben (`color=(r, g, b)`) sind **Display-sRGB
 > (`0..1`)** und werden beim GLB-Export automatisch linearisiert. Denselben
-> Materialnamen nicht mit unterschiedlichen Parametern doppelt definieren
-> (sonst warnt Sculta).
+> Materialnamen nicht mit unterschiedlichen Parametern doppelt definieren:
+> Sculta 0.4.7 warnt dabei nicht, sondern schreibt stillschweigend zwei
+> gleichnamige Materialien ins GLB.
 
 Bewährte Referenzmaterialien aus den bestehenden 34 Assets:
 
