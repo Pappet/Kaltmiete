@@ -82,6 +82,43 @@ fn mini_district_meets_all_expectations() {
         "Umsatz der Bäckerei"
     );
     assert!(csv.contains(",umsatz_cent,mini/bakery,"));
+    // Einkäufe, Rückgaben und Verzehr (Issue #49): Über die Kasse kaufen die
+    // Bewohner Frühstück beim Bäcker und Imbiss am Kiosk; zurückgegeben wird
+    // nur nach einem Abbruch, mit dessen Grund. Jeder Wert steht im CSV.
+    for key in ["mini/bakery/breakfast", "mini/kiosk/snack"] {
+        assert!(
+            report
+                .days
+                .iter()
+                .any(|d| d.goods.purchases.get(key).is_some_and(|&n| n > 0)),
+            "Einkäufe {key}"
+        );
+    }
+    assert!(
+        report.days.iter().any(|d| !d.goods.returned.is_empty()),
+        "Rückgaben"
+    );
+    assert!(
+        report.days.iter().any(|d| !d.goods.consumed.is_empty()),
+        "Verzehr"
+    );
+    for d in &report.days {
+        for (key, n) in &d.goods.purchases {
+            assert!(csv.contains(&format!("\n{},einkaeufe,{key},{n}\n", d.day)));
+        }
+        for (cause, n) in &d.goods.returned {
+            assert!(csv.contains(&format!("\n{},rueckgaben,{cause},{n}\n", d.day)));
+            assert!(
+                d.aborts.contains_key(cause),
+                "Tag {}: Rückgabe „{cause}“ ohne Abbruch {:?}",
+                d.day,
+                d.aborts
+            );
+        }
+        for (good, n) in &d.goods.consumed {
+            assert!(csv.contains(&format!("\n{},verzehr,{good},{n}\n", d.day)));
+        }
+    }
     // Waren (Issue #49): Die beiden Invarianten stehen an jedem Tag im CSV.
     for d in &report.days {
         assert_eq!(
