@@ -191,10 +191,10 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   Sonde rot zeigt. Ohne `staff.meal` war `mini_7_tage` nach F7 rot
   (Verkäuferin Tag 1 mehr als 120 min unter Hunger 10). Statt eines Tisches
   im Personalraum der Bäckerei stehen zwei Tische, einer auch im Kiosk-Lager.
-- **Kühlschränke in `mini` fehlen** (Entwurf, Commit 11). Auf den Test-Seeds
-  1–3 war der Stand damit nicht grün (siehe Folgen). Der Typ `fridge` und
-  der Task `shop.buy_bread` sind da, in `mini` ist der Brotkauf aber nie
-  Kandidat.
+- **Kühlschränke in `mini` fehlen** (Entwurf, Commit 11). Mit ihnen allein
+  werden drei Tests auf den Seeds 1–3 bzw. 1–12 rot, grün nur zusammen mit
+  zwei offenen Entscheidungen (siehe Folgen). Der Typ `fridge` und der Task
+  `shop.buy_bread` sind da, in `mini` ist der Brotkauf aber nie Kandidat.
 - Ein vorgezogener Leistungs-Commit: Die Kandidatenorte bestimmt die
   Bewertung einmal je Agent, `select_object` sucht keinen Weg zu Orten ohne
   passende Interaktion. Ohne ihn kostete der Content allein +24 %
@@ -240,46 +240,78 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   sichert F7: Kein Objekttyp mit Staff-Slot bietet eine Interaktion mit Tag
   `eat` an.
 - **Messwerte** (`mini_7_tage`, Seed 1, Release; vorher = Stand vor F7 mit
-  allen Sim-Änderungen von #49, nachher = Stand mit F7). Die Sonde
-  `probe_staff_breakfast` in `city_headless` (`#[ignore]`) misst sie:
+  allen Sim-Änderungen von #49, nachher = Stand mit F7 und einem
+  Personaltisch je Betrieb, zuletzt = mit zweitem Personaltisch, ohne
+  Kühlschränke). Die Sonde `probe_staff_breakfast` in `city_headless`
+  (`#[ignore]`) misst sie:
 
-  | Messgröße | vorher | nachher |
-  | --- | --- | --- |
-  | Hunger-Minimum der Bäcker, Tag 1–7 | 10,4 / 12,7 / 15,8 / 14,3 / 13,0 / 13,3 / 43,1 | 12,4 / 17,2 / 25,4 / 21,4 / 16,6 / 13,6 / 37,6 |
-  | `bakery.breakfast` beendet (7 Tage) | 60 | 73 |
-  | `kiosk.snack` beendet (7 Tage) | 169 | 87 |
-  | Mehrfach je Bewohner und Tag, Frühstück / Imbiss (O23) | 4 / 53 | 6 / 22 |
-  | Kundinnen bedient, Bäckerei / Kiosk, Tag 1–6 | keine Schlange | 74 / 112 |
-  | Ungeduld in 6 Tagen | – | 1 (Kiosk, Tag 1) |
-  | Unterbrechungen durch Rufe | – | 184 |
-  | Abbruch nach dem Bezahlen (O25) | – | Imbiss 25 von 113, Frühstück 1 von 74 |
-  | Umsatz in 7 Tagen, Bäckerei / Kiosk | – | 281,20 € / 336,00 € |
+  | Messgröße | vorher | nachher | zuletzt |
+  | --- | --- | --- | --- |
+  | Hunger-Minimum der Bäcker, Tag 1–7 | 10,4 / 12,7 / 15,8 / 14,3 / 13,0 / 13,3 / 43,1 | 12,4 / 17,2 / 25,4 / 21,4 / 16,6 / 13,6 / 37,6 | 30,0 / 12,1 / 14,6 / 25,1 / 22,1 / 21,3 / 36,8 |
+  | `bakery.breakfast` beendet (7 Tage) | 60 | 73 | 73 |
+  | `kiosk.snack` beendet (7 Tage) | 169 | 87 | 78 |
+  | Mehrfach je Bewohner und Tag, Frühstück / Imbiss (O23) | 4 / 53 | 6 / 22 | 5 / 21 |
+  | Kundinnen bedient, Bäckerei / Kiosk, Tag 1–6 | keine Schlange | 74 / 112 | 74 / 108 |
+  | Ungeduld in 6 Tagen | – | 1 (Kiosk, Tag 1) | 2 (Kiosk, Tag 1 und 5) |
+  | Unterbrechungen durch Rufe | – | 184 | 177 |
+  | Abbruch nach dem Bezahlen (O25) | – | Imbiss 25 von 113, Frühstück 1 von 74 | Imbiss 30 von 110, Frühstück 1 von 74 |
+  | Umsatz in 7 Tagen, Bäckerei / Kiosk | – | 281,20 € / 336,00 € | 281,20 € / 324,00 € |
 
   Zum Vergleich: Notiz 0024 maß mit einem Test-Task an Tag 1 7 von 11
   Wartenden, die aus Ungeduld gingen. Die Schwelle aus O3 (Hunger-Minimum
   eines Bäckers unter 20) war schon vor F7 erreicht; der Befund gehört zum
-  Stand vor #49. `staff.meal` wird über 7 Tage 20-mal genutzt, nie im
-  Arbeitsblock. Bäcker frühstücken nicht mehr bei der Bäckerei.
+  Stand vor #49. `staff.meal` wird über 7 Tage 20-mal genutzt (mit zweitem
+  Tisch 22-mal), nie im Arbeitsblock. Bäcker frühstücken nicht mehr bei der Bäckerei.
 - **Abbruch nach dem Bezahlen (O25):** Ist kein Stehtisch frei, bricht der
   Task mit „Bedingung nicht erfüllt“ und Malus ab. Am Kiosk mit einem Tisch
-  sind das 22 % der Imbisse. Die bezahlte Ware bleibt in der Tasche und wird
-  später gegessen: Einkäufe gleich Verzehr über 7 Tage, nichts bleibt
-  liegen. Eine Sonderregel ohne Malus folgt erst, wenn das stört.
+  sind das 22 % der Imbisse (mit dem zweiten Personaltisch 27 %). Die
+  bezahlte Ware bleibt in der Tasche und wird später gegessen: Über 7 Tage
+  ist der Verzehr gleich den Einkäufen, mit dem zweiten Personaltisch bis
+  auf einen Imbiss, der am Ende des Laufs noch bezahlt getragen wird. Eine Sonderregel ohne Malus folgt erst, wenn das stört.
 - **Brotkauf in `mini` fehlt.** Ohne Kühlschrank hat `shop.buy_bread` keinen
-  gültigen letzten Schritt. Gemessen (Release, 7 Tage, Seeds 1–12) mit
-  Kühlschränken in allen 15 Wohnungen: Auf Seed 3 startet kein Brotkauf, und
-  ein Verkäufer liegt 270 min unter Hunger 10. Auch zweite Personaltische
-  und der Brotkauf in Essensblöcken (O11-Alternative) machen die Seeds 1–3
-  nicht gemeinsam grün. Was fehlt, ist eine Entscheidung (Idle früher
-  wecken, wenn ein Essplatz frei wird; `staff.meal` im Arbeitsblock; Essen
-  am eigenen Arbeitsplatz in `must_leave_before`; O11 neu; gemessen ohne
-  Kühlschränke unter „Robustheit nach F7“). Bis dahin nimmt
+  gültigen letzten Schritt. Gemessen mit Kühlschränken in allen 15
+  Wohnungen (Stand mit zweitem Personaltisch, Release, 7 Tage, Erwartungen
+  aus `mini_7_tage`, Seeds 1–36):
+
+  | Variante | Verstöße (Seeds) | Brot gekauft: Läufe / Stück | Tests Seeds 1–3 bzw. 1–12 |
+  | --- | --- | --- | --- |
+  | ohne Kühlschränke (Stand) | 6: Bäcker-Hunger (7, 17, 21, 29, 30, 32) | 0 / 0 | grün; 1–12 rot (Seed 7) |
+  | nur Kühlschränke | 8: Bäcker-Hunger (2, 16, 17, 21, 30, 32), Pendler-Hygiene (7, zweimal) | 14 / 19 | rot: Hunger Seed 2, Duschen Seed 7, `pantry.store` startet auf Seed 1 nie |
+  | mit `staff.meal` im Arbeitsblock | 3: Bäcker-Hunger (21), Schichtzeit 89 % (2, 18) | 12 / 18 | rot: auf Seed 2 kein Brotkauf |
+  | mit `shop.buy_bread` auch in Essensblöcken (O11) | 5: Bäcker-Hunger (8, 12, 21, 24), Verkäufer-Hunger (33) | 36 / 256 | rot: 1–12 (Seeds 8, 12), `pantry.store` auf Seed 3 nie |
+  | beides | 5: Schichtzeit 89–90 % des Verkäufers (9, 25, 28, 31, 32) | 36 / 250 | alle grün, auch 1–12 |
+
+  Die Spur (Entscheidungsprotokoll, wie unter „Robustheit nach F7“) zeigt:
+  Weder Kühlschrank noch Brotkauf sind an den neuen Fällen beteiligt. Schon
+  als Kandidat verändert `shop.buy_bread` die Würfe ab Tag 1, die Fälle
+  verschieben sich. Seed 2 folgt dem Bäcker-Muster (Nickerchen 14:30–22:08
+  ohne Abendessen, morgens verliert das Essen den Wurf). Auf Seed 7
+  verpassen zwei Pendler die Morgendusche: Die Dusche ist vom Mitbewohner
+  belegt oder vor dem Aufbruch kein Kandidat mehr. Nach der Schicht legen
+  sie sich mit Hygiene 33 bzw. 48 schlafen, weil Energie die Dusche schlägt, und
+  liegen im Schlaf 210 bzw. 430 min unter Hygiene 10; im Schlafblock
+  verliert die Dusche mit der Planstrafe 60. Ohne Kühlschränke ist das auf
+  den Seeds 1–36 nicht aufgetreten. Mit beiden Änderungen bleibt die
+  Schichtzeit: Wer in der Schicht isst, arbeitet 89–90 % statt der
+  verlangten 90 %.
+
+  Offen sind drei Entscheidungen: O11 neu (`allowed_in` mit `eat`),
+  `staff.meal` im Arbeitsblock (Notiz 0016) und, damit, ob das Essen in der
+  Schicht für `ShiftAttendance` als Arbeitszeit zählt. Ob `pantry.store`
+  im Wochen-Test erwartbar ist, hängt davon ab: Wer Brot bei Hunger kauft,
+  isst es sofort. Bis dahin nimmt
   `every_placed_npc_interaction_starts_within_a_week` `goods.take_bread`
   aus.
 - **Vorrat im Kühlschrank (O28):** In `mini` ohne Kühlschrank nicht messbar
-  (`vorrat_stueck` bleibt leer). Mit Kühlschränken, Seed 1: höchstens ein
-  Stück (Tag 4), am Tag darauf gegessen. Eine Obergrenze ist vorerst nicht
-  nötig.
+  (`vorrat_stueck` bleibt leer). Mit Kühlschränken (Seeds 1–36, Summe über
+  alle Haushalte am Tagesende) höchstens 3 Stück (nur Kühlschränke), 6
+  (O11) bzw. 5 (beides), über die Seeds 1–12 höchstens 2. Der Vorrat wächst
+  nicht: Mit beiden Änderungen liegt die Summe über die 36 Läufe an den
+  Tagen 1–6 bei 9 / 10 / 9 / 10 / 7 / 5 Stück, am Sonntag (Laden zu) bei 0.
+  Auf Seed 1 bleibt an keinem Tagesende etwas liegen. Selten liegt auch ein
+  Frühstück im Kühlschrank (Seeds 8 und 21). Bei 0–1 Brotkäufen je Woche
+  ohne O11 ist das kein belastbarer Befund; eine Obergrenze ist nach den
+  Messungen mit O11 nicht nötig.
 - **Robustheit nach F7:** Die Test-Seeds 1–3 sind grün. Mit einem
   Personaltisch je Betrieb lag auf den Seeds 4, 8, 10 und 11 ein Verkäufer
   oder Bäcker 140–310 min unter Hunger 10, auf Seed 8 zweimal (Tag 4 und
@@ -319,6 +351,9 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   keine Serie über 70 min, Hunger-Minimum der Bäcker im Mittel 17,4 statt
   12,6, und `nobody_stays_critical_for_two_hours_seeds_1_to_12` grün. Die
   letzte Variante berührt Notiz 0016 und ist eine Entscheidung für Peter.
+  Gegen die Erwartungen aus `mini_7_tage` nachgemessen, verletzt sie auf
+  2 von 36 Seeds die Schichtzeit (Verkäufer, 89–90 % statt 90 %, Seeds 7
+  und 23): Das Essen in der Schicht zählt nicht als Arbeitszeit.
 - **Laufzeit:** `mini_7_tage` braucht 37 % mehr Instruktionen (callgrind)
   und rund 70 % mehr Wandzeit (Release, 3 Läufe im Wechsel: vor #49 0,86 /
   0,77 / 0,81 s, jetzt 1,53 / 1,26 / 1,28 s; Läufe um eine Sekunde, also
