@@ -80,7 +80,7 @@ ObjectsFile(
         ObjectType(
             id: "radiator",
             name: "Heizkörper",
-            model: "props/heating/radiator.glb",
+            model: "props/heating/radiator_old.glb",
             tags: ["heating"],
             state: { "on": Bool(true), "target_temp": Float(21.0), "broken": Bool(false) },
             wear: WearProfile(per_use: 0.0, per_day: 0.6, failure_below: 40, failure_scale: 400.0),
