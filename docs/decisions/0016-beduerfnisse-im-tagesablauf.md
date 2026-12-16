@@ -3,6 +3,8 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-15
 - **Phase:** 1 (M1, Voraussetzung für #14)
+- **Ergänzt durch:** 0025 (Personalessen `staff.meal` im harten Arbeitsblock,
+  zählt am Arbeitsort als Schichtzeit)
 
 ## Kontext
 
@@ -55,6 +57,9 @@ Gründe:
   (`drink`) bleibt also nachts und während der Arbeit eine Planabweichung.
 - **Pausen bei der Arbeit:** Arbeitsblöcke erlauben `bladder` und `thirst`,
   Essen weiterhin nicht.
+  *Nachtrag:* Seit Notiz 0025 (#49, Entscheidungen E1 und E2) erlauben sie
+  auch das Personalessen im Personalraum (`staff.meal`); es zählt am eigenen
+  Arbeitsort als Schichtzeit. Anderes Essen (`eat`) bleibt ausgeschlossen.
 - **Feierabend:** Eine Pflicht, die im harten Arbeitsblock beginnt, endet
   spätestens mit ihm (nur NPCs).
 - **Pausen in der Außenwelt:** `work.commuter_shift` hält Hunger, Durst und
@@ -78,6 +83,7 @@ Gründe:
   `nobody_stays_critical_for_two_hours` prüft die Erwartung für die Seeds 1–3
   in `city_sim`. Jeder Teil außer der Kiosk-Ausstattung ist nötig: Ohne Teil
   fällt der Test durch.
+  *Nachtrag:* Seit Notiz 0025 (#49) prüft er die Seeds 1–12.
 - Pünktlichkeit und Erschöpfung (#30, #32, #36) bleiben grün. Über Seeds 1–12
   und Tage 0–8 kommen 1332 Schichten pünktlich an, keine ist länger als
   30 Minuten erschöpft.
