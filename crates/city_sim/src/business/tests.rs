@@ -230,26 +230,30 @@ fn bakery_window_follows_baker_shift() {
     assert_eq!(admit(t(0, 6, 59)), Some(false));
     assert_eq!(admit(t(0, 10, 0)), Some(true));
     assert_eq!(admit(w.window.last_entry), Some(false));
-    // Fahrplan: der Ladenschluss vor dem Bau von morgen am Folgetag.
+    // Fahrplan: der letzte Einlass (Beginn des Haltens, Entwurf 6.3) vor
+    // dem Bau von morgen am Folgetag.
     assert_eq!(
         sim.world().resource::<BusinessSchedule>().next,
-        Some(build_tick(0).min(w.window.closes))
+        Some(build_tick(0).min(w.window.last_entry))
     );
     // Ab 05:00: der Dienstbeginn (Ruf, Entwurf 6.4), falls noch nicht
-    // vorbei, sonst der Ladenschluss.
+    // vorbei, sonst der letzte Einlass; danach der Ladenschluss.
     let five = t(0, 5, 0);
+    let businesses = sim.world().resource::<Businesses>();
     assert_eq!(
-        sim.world().resource::<Businesses>().next_event_tick(five),
+        businesses.next_event_tick(five),
         Some(if start >= five {
             start
         } else {
-            w.window.closes
+            w.window.last_entry
         })
     );
     assert_eq!(
-        sim.world()
-            .resource::<Businesses>()
-            .next_event_tick(start + 1),
+        businesses.next_event_tick(start + 1),
+        Some(w.window.last_entry)
+    );
+    assert_eq!(
+        businesses.next_event_tick(w.window.last_entry + 1),
         Some(w.window.closes)
     );
     // Heute offen: kein „heute geschlossen“.

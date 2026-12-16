@@ -375,7 +375,9 @@ impl SimWorld {
         }
         // Verwaiste Einträge der Weckwarteschlange überspringt `wake_agents`.
         self.world.despawn(entity);
-        // Kundenfenster der Betriebe, in deren Dienstplan er stand (Issue #51).
+        // Kundenfenster der Betriebe, in deren Dienstplan er stand, und
+        // gehaltenes Personal (Issue #51).
+        crate::business::forget_held(&mut self.world, id);
         crate::business::staff_changed(&mut self.world, id);
         // Außerhalb des Zeitplans: Was sich an Schlangen geändert hat, gleich
         // abschließen, sonst liefen voller Lauf und Ereignissprung

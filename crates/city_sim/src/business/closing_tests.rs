@@ -947,3 +947,504 @@ fn two_sales_rooms_do_not_trap() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Halten des Personals bis zur leeren Schlange (Commit 5c)
+// ---------------------------------------------------------------------------
+
+/// Zweites Mitglied (`id`) im Haushalt der Kundin, am Ort `at`; wählt nicht
+/// selbst.
+fn add_second_customer(sim: &mut SimWorld, id: AgentId, at: PlaceId) -> Entity {
+    let entity = sim.spawn_agent(id);
+    let known = KnownPlaces {
+        home: Some(place(sim, "apt_1_living")),
+        recent: Vec::new(),
+        permanent: Vec::new(),
+    };
+    sim.place_agent(entity, at, known);
+    set_needs(sim, entity, &[("hunger", 30.0)]);
+    let household = HouseholdId(1);
+    let world = sim.world_mut();
+    world.entity_mut(entity).insert(HouseholdMember(household));
+    world
+        .resource_mut::<Households>()
+        .0
+        .get_mut(&household)
+        .unwrap()
+        .members
+        .push(id);
+    quiet(sim, id);
+    entity
+}
+
+/// Setzt den Agenten an `at` (Testhilfe für „auf der Toilette“ und zurück).
+fn move_agent(sim: &mut SimWorld, id: AgentId, at: PlaceId) {
+    let e = entity(sim, id);
+    let known = sim.world().get::<KnownPlaces>(e).cloned().unwrap();
+    sim.place_agent(e, at, known);
+    crate::queues::touch_unit(sim.world_mut(), at);
+    crate::queues::settle_queues(sim.world_mut());
+}
+
+/// Das heutige (erste) Kundenfenster der Bäckerei.
+fn bakery_window(sim: &SimWorld) -> CustomerWindow {
+    let floor = place(sim, "bakery_floor");
+    state(sim).days[&sim.now().day()].windows[&floor][0].window
+}
+
+/// `t` minus `ticks`.
+fn back(t: SimTime, ticks: u64) -> SimTime {
+    SimTime::from_ticks(t.ticks() - ticks)
+}
+
+/// Minute des Tages von `t`.
+fn minute_of(t: SimTime) -> u16 {
+    u16::try_from(t.tick_of_day() / SimTime::TICKS_PER_MINUTE).unwrap()
+}
+
+/// Ende des harten Arbeitsblocks des Bäckers im lebenden Plan, der die
+/// Minute `at` enthält.
+fn live_work_end(sim: &SimWorld, at: u16) -> u16 {
+    let plans = sim.world().get::<DayPlans>(entity(sim, BAKER)).unwrap();
+    let plan = plans.for_day(sim.now().day()).unwrap();
+    let block = plan
+        .blocks
+        .iter()
+        .find(|b| at >= b.start_minute && at < b.end_minute)
+        .unwrap();
+    assert_eq!(block.kind, BlockKind::Work);
+    block.end_minute
+}
+
+/// Erzeugter (unverlängerter) Plan des Bäckers für heute.
+fn generated_baker_plan(sim: &SimWorld) -> crate::day_plan::DayPlan {
+    let world = sim.world();
+    let def = world.resource::<RoleCatalog>().roles["baker"].clone();
+    generate_day_plan(
+        world.resource::<WorldSeed>().0,
+        BAKER,
+        sim.now().day(),
+        &def,
+    )
+}
+
+fn paid_at(events: &[TaskEvent], agent: AgentId) -> Option<SimTime> {
+    events
+        .iter()
+        .find(|e| e.agent == agent && matches!(e.kind, TaskEventKind::GoodsPaid { .. }))
+        .map(|e| e.at)
+}
+
+/// Halten bis zur leeren Schlange (Entwurf 6.3, 13.1): Zwei Kundinnen sind
+/// vor dem letzten Einlass im Laden und reihen sich in den zwei Minuten vor
+/// dem Schluss ein; das Fenster endet mit dem Planende des Bäckers. Der Bäcker
+/// ist ab dem letzten Einlass auf der Toilette (außerhalb der Einheit, I2)
+/// und kommt erst 30 Sekunden nach dem Schluss zurück. Er wird trotzdem
+/// gehalten (Planende verschoben, `held`), beide bezahlen nach dem Schluss,
+/// keine `checkout.pay` wird vorab abgebrochen. Die Freigabe kommt im Tick
+/// der letzten Zahlung: Planende auf `max(Schluss, minute_ceil(jetzt))`,
+/// Folgeblöcke wie im erzeugten Plan, Weckruf im Folgetick,
+/// `extension_minutes > 0`. Danach verlassen beide den Laden.
+#[test]
+fn queue_customer_served_after_close_staff_held() {
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 11, SimTime::at(0, 10, 0));
+    let bakery_floor = place(&sim, "bakery_floor");
+    let bath = place(&sim, "apt_1_bath");
+    let w = bakery_window(&sim);
+    let close_minute = minute_of(w.closes);
+    assert_eq!(
+        live_work_end(&sim, close_minute - 1),
+        close_minute,
+        "Fenster endet mit dem Planende des Bäckers"
+    );
+    let second = AgentId(8);
+    let mut events = run_collect(
+        &mut sim,
+        back(w.last_entry, SimTime::TICKS_PER_MINUTE),
+        true,
+    );
+    add_customer(&mut sim, bakery_floor);
+    add_second_customer(&mut sim, second, bakery_floor);
+    move_agent(&mut sim, BAKER, bath);
+    events.extend(run_collect(
+        &mut sim,
+        back(w.closes, 2 * SimTime::TICKS_PER_MINUTE),
+        true,
+    ));
+    // Gehalten seit einem 5-Minuten-Takt vor dem Schluss, ohne Ortsbedingung.
+    assert_eq!(
+        state(&sim).held.get(&BAKER),
+        Some(&Hold {
+            day: 0,
+            original_end_minute: close_minute
+        })
+    );
+    assert!(live_work_end(&sim, close_minute - 1) > close_minute);
+    assert_eq!(location(&sim, BAKER), Some(bath));
+    // Nacheinander an die Auslage (ein Kundenplatz), dann in die Schlange.
+    for agent in [CUSTOMER, second] {
+        assert!(matches!(
+            begin_task_with(&mut sim, agent, "shop.buy_bread", bakery_floor, &[]),
+            BeginOutcome::Interacting { .. }
+        ));
+        events.extend(sim.drain_task_events());
+        run_until_pred(&mut sim, &mut events, "Schlange", |_, events| {
+            events
+                .iter()
+                .any(|e| e.agent == agent && matches!(e.kind, TaskEventKind::QueueJoined { .. }))
+        });
+    }
+    assert!(sim.now() < w.closes);
+    while sim.now() < w.closes + SimTime::TICKS_PER_MINUTE / 2 {
+        step_collect(&mut sim, &mut events);
+    }
+    // Beide stehen beim Schluss an; niemand wurde gekehrt.
+    assert_eq!(state(&sim).counters.swept, 0);
+    assert_eq!(state(&sim).counters.closings, 1);
+    move_agent(&mut sim, BAKER, bakery_floor);
+    events.extend(sim.drain_task_events());
+    // Bis zur Freigabe Tick für Tick; der Bäcker bleibt in der Einheit.
+    run_until_pred(&mut sim, &mut events, "Freigabe", |sim, _| {
+        state(sim).days[&0].windows[&bakery_floor][0].phase == WindowPhase::Done
+    });
+    let released = back(sim.now(), 1);
+    assert_eq!(location(&sim, BAKER), Some(bakery_floor));
+    let paid: Vec<SimTime> = [CUSTOMER, second]
+        .iter()
+        .map(|&a| paid_at(&events, a).expect("bezahlt"))
+        .collect();
+    assert!(paid.iter().all(|&t| t >= w.closes), "{paid:?}");
+    assert_eq!(Some(released), paid.iter().copied().max());
+    for agent in [CUSTOMER, second] {
+        assert!(
+            !of(&events, agent)
+                .iter()
+                .any(|e| matches!(e.kind, TaskEventKind::Aborted(_))),
+            "{events:#?}"
+        );
+    }
+    // Freigabe: Planende, Folgeblöcke, Kennzahl, Weckruf.
+    let st = state(&sim);
+    assert!(st.held.is_empty());
+    let end = close_minute.max(minute_ceil(released));
+    assert_eq!(live_work_end(&sim, close_minute - 1), end);
+    assert!(end > close_minute);
+    assert_eq!(st.counters.extension_minutes, u64::from(end - close_minute));
+    let lod = sim
+        .world()
+        .get::<crate::scheduler::SimLod>(entity(&sim, BAKER))
+        .unwrap();
+    assert_eq!(lod.next_wake, released + 1);
+    let generated = generated_baker_plan(&sim);
+    let live = sim.world().get::<DayPlans>(entity(&sim, BAKER)).unwrap();
+    let live = live.for_day(0).unwrap();
+    let after = |p: &crate::day_plan::DayPlan| -> Vec<(BlockKind, u16, u16)> {
+        p.blocks
+            .iter()
+            .filter(|b| b.end_minute > end)
+            .map(|b| (b.kind, b.start_minute.max(end), b.end_minute))
+            .collect()
+    };
+    assert_eq!(after(live), after(&generated));
+    // Beide gehen danach hinaus.
+    run_until_pred(&mut sim, &mut events, "beide draußen", |sim, _| {
+        [CUSTOMER, second].iter().all(|&a| {
+            location(sim, a).is_some_and(|p| !same_business_unit(sim.world(), p, bakery_floor))
+        })
+    });
+    assert_conserved(&sim);
+}
+
+/// Variante mit dem Bäcker im Laden (Entwurf 6.3): gehalten ab einem
+/// 5-Minuten-Takt vor dem Schluss, beim Schluss gilt die Einheit als besetzt
+/// (niemand in der Schlange wird gekehrt), er verlässt die Einheit vor der
+/// Freigabe nicht, und die Freigabe setzt das Planende auf
+/// `max(Schluss, minute_ceil(Freigabe))` zurück.
+#[test]
+fn staff_inside_is_held_and_released() {
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 12, SimTime::at(0, 10, 0));
+    let bakery_floor = place(&sim, "bakery_floor");
+    let w = bakery_window(&sim);
+    let close_minute = minute_of(w.closes);
+    let second = AgentId(8);
+    let mut events = run_collect(
+        &mut sim,
+        back(w.last_entry, SimTime::TICKS_PER_MINUTE),
+        true,
+    );
+    add_customer(&mut sim, bakery_floor);
+    add_second_customer(&mut sim, second, bakery_floor);
+    events.extend(run_collect(
+        &mut sim,
+        back(w.closes, 2 * SimTime::TICKS_PER_MINUTE),
+        true,
+    ));
+    assert!(state(&sim).held.contains_key(&BAKER));
+    for agent in [CUSTOMER, second] {
+        assert!(matches!(
+            begin_task_with(&mut sim, agent, "shop.buy_bread", bakery_floor, &[]),
+            BeginOutcome::Interacting { .. }
+        ));
+        events.extend(sim.drain_task_events());
+        run_until_pred(&mut sim, &mut events, "Schlange", |_, events| {
+            events
+                .iter()
+                .any(|e| e.agent == agent && matches!(e.kind, TaskEventKind::QueueJoined { .. }))
+        });
+    }
+    run_until_pred(&mut sim, &mut events, "Freigabe", |sim, _| {
+        assert_eq!(location(sim, BAKER), Some(bakery_floor));
+        sim.now() > w.closes
+            && state(sim).days[&0].windows[&bakery_floor][0].phase == WindowPhase::Done
+    });
+    let released = back(sim.now(), 1);
+    assert_eq!(state(&sim).counters.swept, 0);
+    assert!(state(&sim).held.is_empty());
+    let end = close_minute.max(minute_ceil(released));
+    assert_eq!(live_work_end(&sim, close_minute - 1), end);
+    assert_eq!(
+        state(&sim).counters.extension_minutes,
+        u64::from(end - close_minute)
+    );
+    for agent in [CUSTOMER, second] {
+        assert!(paid_at(&events, agent).is_some(), "{events:#?}");
+    }
+    assert_conserved(&sim);
+}
+
+/// Gegenprobe (Entwurf 13.1): Ohne Kundschaft ab dem letzten Einlass wird
+/// niemand gehalten; der Schluss gibt im selben Tick frei, das Planende des
+/// Bäckers bleibt, `extension_minutes == 0`.
+#[test]
+fn no_customers_no_hold() {
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 11, SimTime::at(0, 10, 0));
+    let w = bakery_window(&sim);
+    let close_minute = minute_of(w.closes);
+    sim.run_until(back(w.closes, SimTime::TICKS_PER_MINUTE), true);
+    assert!(state(&sim).held.is_empty());
+    assert_eq!(live_work_end(&sim, close_minute - 1), close_minute);
+    sim.run_until(w.closes + 1, false);
+    let st = state(&sim);
+    assert!(st.held.is_empty());
+    assert_eq!(st.counters.extension_minutes, 0);
+    assert!(
+        st.days[&0]
+            .windows
+            .values()
+            .flatten()
+            .all(|w| w.phase == WindowPhase::Done)
+    );
+}
+
+/// Wegzug eines gehaltenen Bäckers entfernt den `held`-Eintrag (K4).
+#[test]
+fn despawn_forgets_held_staff() {
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 11, SimTime::at(0, 10, 0));
+    let bakery_floor = place(&sim, "bakery_floor");
+    let w = bakery_window(&sim);
+    sim.run_until(back(w.last_entry, SimTime::TICKS_PER_MINUTE), true);
+    add_customer(&mut sim, bakery_floor);
+    sim.run_until(back(w.closes, SimTime::TICKS_PER_MINUTE), true);
+    assert!(state(&sim).held.contains_key(&BAKER));
+    assert!(sim.despawn_agent(BAKER));
+    assert!(state(&sim).held.is_empty());
+}
+
+/// Keine Rückkopplung (Entwurf 13.1): Ein bis 18:00 verlängerter lebender
+/// Plan ändert weder den gespeicherten `BusinessDay` noch einen Neubau, der
+/// aus `generate_day_plan` liest.
+#[test]
+fn holding_does_not_feed_back_into_windows() {
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 11, SimTime::at(0, 10, 0));
+    let w = bakery_window(&sim);
+    let before = state(&sim).days.clone();
+    let baker = entity(&sim, BAKER);
+    let old = sim
+        .world_mut()
+        .get_mut::<DayPlans>(baker)
+        .unwrap()
+        .for_day_mut(0)
+        .unwrap()
+        .set_work_end(minute_of(w.closes) - 1, 18 * 60);
+    assert_eq!(old, Some(minute_of(w.closes)));
+    for day in [0, 1] {
+        let rebuilt = plan_business_day(sim.world(), &bakery(), day);
+        assert_eq!(rebuilt.windows, before[&day].windows, "Tag {day}");
+        assert_eq!(rebuilt.duty, before[&day].duty, "Tag {day}");
+    }
+    // Neubau (wie nach einem Wegzug): das Fenster wächst nicht mit.
+    crate::business::staff_changed(sim.world_mut(), BAKER);
+    assert_eq!(state(&sim).days[&0].windows, before[&0].windows);
+}
+
+/// `held` und `extension_minutes` gehen in den Zustands-Hash.
+#[test]
+fn state_hash_covers_held_and_extension() {
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 7, SimTime::at(0, 10, 0));
+    let base = sim.state_hash();
+    let mutate = |sim: &mut SimWorld, f: &dyn Fn(&mut BusinessState)| {
+        let mut copy = sim.world().resource::<Businesses>().clone();
+        f(copy.by_account.get_mut(&bakery()).unwrap());
+        let old = std::mem::replace(&mut *sim.world_mut().resource_mut::<Businesses>(), copy);
+        let hash = sim.state_hash();
+        *sim.world_mut().resource_mut::<Businesses>() = old;
+        hash
+    };
+    let hold = Hold {
+        day: 0,
+        original_end_minute: 780,
+    };
+    let held = mutate(&mut sim, &|s| {
+        s.held.insert(BAKER, hold);
+    });
+    assert_ne!(held, base);
+    let other_day = mutate(&mut sim, &|s| {
+        s.held.insert(BAKER, Hold { day: 1, ..hold });
+    });
+    assert_ne!(other_day, held);
+    let other_end = mutate(&mut sim, &|s| {
+        s.held.insert(
+            BAKER,
+            Hold {
+                original_end_minute: 781,
+                ..hold
+            },
+        );
+    });
+    assert_ne!(other_end, held);
+    let extension = mutate(&mut sim, &|s| s.counters.extension_minutes += 1);
+    assert_ne!(extension, base);
+    assert_eq!(sim.state_hash(), base);
+}
+
+/// Ereignissprung gleich vollem Lauf (Entwurf 13.1) mit allen neuen
+/// Ereignisarten: Ruf bei Schichtbeginn am Kiosk, Halten ab dem letzten
+/// Einlass mit dem Bäcker auf der Toilette, Ladenschluss mit Kehraus und
+/// `shop.leave`, Bedienung nach dem Schluss mit Freigabe und Weckruf, Wegzug
+/// des Verkäufers mit Neubau und Schluss samt Schlange, Bau von morgen.
+/// Gleich sind alle Task-Ereignisse mit Zeit und der Hash an jedem
+/// Haltepunkt des Skripts.
+#[test]
+fn hold_and_closing_match_fast_path() {
+    let run = |fast: bool| {
+        let (mut sim, _shift) = queued_before_shift();
+        let bakery_floor = place(&sim, "bakery_floor");
+        let bath = place(&sim, "apt_1_bath");
+        let w = bakery_window(&sim);
+        let mut events = sim.drain_task_events();
+        let mut hashes = Vec::new();
+        let mut segment = |sim: &mut SimWorld, until: SimTime, events: &mut Vec<TaskEvent>| {
+            events.extend(run_collect(sim, until, fast));
+            hashes.push((until, sim.state_hash()));
+        };
+        segment(
+            &mut sim,
+            back(w.last_entry, SimTime::TICKS_PER_MINUTE),
+            &mut events,
+        );
+        add_second_customer(&mut sim, AgentId(8), bakery_floor);
+        let idle = sim.spawn_agent(AgentId(9));
+        let known = sim
+            .world()
+            .get::<KnownPlaces>(entity(&sim, AgentId(8)))
+            .cloned()
+            .unwrap();
+        sim.place_agent(idle, bakery_floor, known);
+        quiet(&mut sim, AgentId(9));
+        move_agent(&mut sim, BAKER, bath);
+        segment(
+            &mut sim,
+            back(w.closes, 2 * SimTime::TICKS_PER_MINUTE),
+            &mut events,
+        );
+        assert!(state(&sim).held.contains_key(&BAKER));
+        assert!(matches!(
+            begin_task_with(&mut sim, AgentId(8), "shop.buy_bread", bakery_floor, &[]),
+            BeginOutcome::Interacting { .. }
+        ));
+        events.extend(sim.drain_task_events());
+        segment(
+            &mut sim,
+            w.closes + SimTime::TICKS_PER_MINUTE / 2,
+            &mut events,
+        );
+        move_agent(&mut sim, BAKER, bakery_floor);
+        events.extend(sim.drain_task_events());
+        segment(&mut sim, w.closes + SimTime::TICKS_PER_HOUR, &mut events);
+        // Kehraus, Weg hinaus, Bedienung nach dem Schluss, Freigabe.
+        assert!(started(&events, AgentId(9), SHOP_LEAVE_TASK), "{events:#?}");
+        assert!(paid_at(&events, AgentId(8)).is_some_and(|t| t >= w.closes));
+        let st = state(&sim);
+        assert!(st.held.is_empty());
+        assert!(st.counters.extension_minutes > 0);
+        assert!(st.counters.swept >= 1);
+        // Niemand bleibt eingesperrt: eine Stunde nach dem Schluss ist keine
+        // Kundschaft mehr in der Einheit.
+        let spec = sim.world().resource::<BusinessCatalog>().0[&bakery()].clone();
+        assert!(unit_customers(sim.world(), &spec).is_empty());
+        // Wegzug des Verkäufers: Neubau, der Kiosk schließt.
+        assert!(sim.despawn_agent(SHOPKEEPER));
+        events.extend(sim.drain_task_events());
+        segment(&mut sim, SimTime::at(1, 5, 0), &mut events);
+        assert!(
+            sim.world().resource::<Businesses>().by_account[&kiosk()]
+                .counters
+                .closings
+                >= 1
+        );
+        (hashes, events)
+    };
+    let (full_hashes, full_events) = run(false);
+    let (fast_hashes, fast_events) = run(true);
+    assert_eq!(full_events.len(), fast_events.len());
+    for (a, b) in full_events.iter().zip(&fast_events) {
+        assert_eq!(a, b);
+    }
+    assert_eq!(full_hashes, fast_hashes);
+}
+
+/// Freigabe eines untätigen gehaltenen Bäckers (Entwurf 6.3, K4): Eine
+/// Kundin ohne Task steht ab vor dem letzten Einlass im Laden, also wird der
+/// Bäcker gehalten. Das Halten hat hier (von Hand nachgestellt) die Freizeit
+/// verschluckt. Beim Schluss wird sie gekehrt, niemand ist mehr zu
+/// bedienen: Freigabe im selben Tick, Planende zurück auf den Schluss, der
+/// Plan gleich dem erzeugten (verschluckte Blöcke zurück), Weckruf im
+/// Folgetick, keine Verlängerung.
+#[test]
+fn release_wakes_idle_staff_and_restores_plan() {
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 11, SimTime::at(0, 10, 0));
+    let bakery_floor = place(&sim, "bakery_floor");
+    let w = bakery_window(&sim);
+    let close_minute = minute_of(w.closes);
+    sim.run_until(back(w.last_entry, SimTime::TICKS_PER_MINUTE), true);
+    add_customer(&mut sim, bakery_floor);
+    sim.run_until(back(w.closes, 2 * SimTime::TICKS_PER_MINUTE), true);
+    assert!(state(&sim).held.contains_key(&BAKER));
+    let generated = generated_baker_plan(&sim);
+    let baker = entity(&sim, BAKER);
+    let mut plans = sim.world_mut().get_mut::<DayPlans>(baker).unwrap();
+    let plan = plans.for_day_mut(0).unwrap();
+    plan.set_work_end(close_minute - 1, 22 * 60);
+    assert_ne!(*plan, generated);
+    sim.run_until(w.closes + 1, false);
+    let st = state(&sim);
+    assert_eq!(st.counters.swept, 1);
+    assert!(st.held.is_empty());
+    assert_eq!(st.counters.extension_minutes, 0);
+    assert!(
+        st.days[&0].windows[&bakery_floor]
+            .iter()
+            .all(|w| w.phase == WindowPhase::Done)
+    );
+    let plans = sim.world().get::<DayPlans>(baker).unwrap();
+    assert_eq!(plans.for_day(0), Some(&generated));
+    let lod = sim.world().get::<crate::scheduler::SimLod>(baker).unwrap();
+    assert_eq!(lod.next_wake, w.closes + 1);
+}

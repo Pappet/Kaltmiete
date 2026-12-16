@@ -26,13 +26,15 @@
 use crate::ai::{Location, PlaceIndex, agent_access, agent_is_staff_at};
 use crate::components::PlayerControlled;
 use crate::day_plan::{
-    BlockHardness, BlockKind, DAY_PLAN_SPREAD_TICKS, DAY_PLAN_START_TICK_OF_DAY, DayPlans, Role,
-    RoleCatalog, generate_day_plan,
+    BlockHardness, BlockKind, DAY_PLAN_SPREAD_TICKS, DAY_PLAN_START_TICK_OF_DAY, DayPlans,
+    MAX_WORK_END_MINUTE, Role, RoleCatalog, generate_day_plan,
 };
 use crate::determinism::StateHasher;
 use crate::economy::{AccountId, BookingPurpose, Bookings, Ledger, Party, post};
 use crate::events::{EventKind, SHOP_CLOSING_PRIORITY};
-use crate::execution::{AbortReason, CurrentTask, TaskEventKind, abort_task, emit, schedule_wake};
+use crate::execution::{
+    AbortReason, CurrentTask, TaskEventKind, TaskPhase, abort_task, emit, schedule_wake,
+};
 use crate::goods::{
     BusinessStaff, CreateReason, GoodsCatalog, ItemChange, ItemLocation, ItemStatus, Items,
 };
@@ -79,6 +81,9 @@ pub struct BusinessRules {
     pub last_entry_ticks: u64,
     /// Toleranz beim Öffnen (Entwurf 1.3, M7).
     pub open_tolerance_ticks: u64,
+    /// So lange über die aufgerundete Minute hinaus gilt gehaltenes Personal
+    /// als im Dienst (Entwurf 6.3).
+    pub hold_minutes: u16,
 }
 
 impl BusinessRules {
@@ -87,6 +92,7 @@ impl BusinessRules {
         Self {
             last_entry_ticks: u64::from(b.last_entry_minutes) * SimTime::TICKS_PER_MINUTE,
             open_tolerance_ticks: u64::from(b.open_tolerance_minutes) * SimTime::TICKS_PER_MINUTE,
+            hold_minutes: b.hold_minutes,
         }
     }
 }
@@ -144,8 +150,20 @@ pub struct PendingDelivery {
 pub struct BusinessState {
     /// Öffnungsplan je Spieltag (höchstens heute und morgen).
     pub days: BTreeMap<u64, BusinessDay>,
+    /// Personal, das über sein Planende hinaus gehalten wird (Entwurf 6.3).
+    pub held: BTreeMap<AgentId, Hold>,
     /// Kennzahlen, nur hochzählend.
     pub counters: BusinessCounters,
+}
+
+/// Ein gehaltener Arbeitsblock (Entwurf 6.3): Spieltag und Ende vor dem
+/// ersten Halten, für die Freigabe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hold {
+    pub day: u64,
+    /// Ende des harten Arbeitsblocks im lebenden Plan vor dem ersten Halten
+    /// (Minute des Tages).
+    pub original_end_minute: u16,
 }
 
 /// Öffnungsplan eines Betriebs für einen Spieltag.
@@ -195,8 +213,7 @@ impl WindowPhase {
     }
 }
 
-/// Kennzahlen eines Betriebs (Zustand, nur hochzählend). Weitere Zähler
-/// kommen mit dem Ladenschluss dazu.
+/// Kennzahlen eines Betriebs (Zustand, nur hochzählend).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BusinessCounters {
     /// Abgeschlossene Kundenfenster (Ladenschlüsse).
@@ -225,12 +242,16 @@ pub struct BusinessCounters {
     /// Kundschaft, die zum Ladenschluss „Laden schließt“ bekam (Entwurf
     /// 7.2): abgebrochen oder, ohne Task, geweckt.
     pub swept: u64,
+    /// Summe der Minuten, die gehaltenes Personal über sein Planende hinaus
+    /// blieb, gemessen bei der Freigabe (Entwurf 6.3).
+    pub extension_minutes: u64,
 }
 
 impl Businesses {
     /// Frühester Tick ab `now` (einschließlich) mit Betriebsereignis:
     /// fällige Lieferung, Schichtbeginn des Personals (Ruf, Entwurf 6.4),
-    /// Ladenschluss eines Fensters in Phase `Open` und der Bau des morgigen
+    /// letzter Einlass (Beginn des Haltens, Entwurf 6.3) und Ladenschluss
+    /// eines Fensters in Phase `Open` und der Bau des morgigen
     /// Tages (letzter Tick des 04:00-Planfensters). Nur Terme `>= now` aus
     /// nicht erledigten Fristen (W5). `None` ohne Betriebe. Bestellung (volle
     /// Stunde) und Messung (5 Minuten) liegen auf absoluten Takten, die
@@ -240,10 +261,15 @@ impl Businesses {
             return None;
         }
         let days = || self.by_account.values().flat_map(|s| s.days.values());
-        let closes = days()
-            .flat_map(|d| d.windows.values().flatten())
-            .filter(|w| w.phase == WindowPhase::Open && w.window.closes >= now)
-            .map(|w| w.window.closes)
+        let open = || {
+            days()
+                .flat_map(|d| d.windows.values().flatten())
+                .filter(|w| w.phase == WindowPhase::Open)
+        };
+        let closes = open().map(|w| w.window.closes).filter(|&t| t >= now).min();
+        let last_entry = open()
+            .map(|w| w.window.last_entry)
+            .filter(|&t| t >= now)
             .min();
         let shift = days()
             .flat_map(|d| d.duty.values().flatten())
@@ -253,7 +279,7 @@ impl Businesses {
         let delivery = self.pending.iter().map(|p| p.due).find(|&due| due >= now);
         let build = next_build_tick(now);
         Some(
-            [closes, shift, delivery]
+            [closes, last_entry, shift, delivery]
                 .into_iter()
                 .flatten()
                 .fold(build, SimTime::min),
@@ -283,7 +309,8 @@ impl Businesses {
     }
 
     /// Schreibt den Zustand in den Hash: je Betrieb nach Konto die Tage
-    /// (Fenster mit Phase, Dienstzeiten, Öffnungsminuten) und die Zähler,
+    /// (Fenster mit Phase, Dienstzeiten, Öffnungsminuten), das gehaltene
+    /// Personal und die Zähler,
     /// danach die offenen Bestellungen und die ausgesetzten Lieferungen.
     pub fn hash_into(&self, h: &mut StateHasher) {
         h.write_u64(self.by_account.len() as u64);
@@ -316,6 +343,12 @@ impl Businesses {
                 h.write_u64(plan.open_minutes);
                 h.write_u64(u64::from(plan.walk_in_done));
             }
+            h.write_u64(state.held.len() as u64);
+            for (agent, hold) in &state.held {
+                h.write_u64(u64::from(agent.raw()));
+                h.write_u64(hold.day);
+                h.write_u64(u64::from(hold.original_end_minute));
+            }
             let c = &state.counters;
             h.write_u64(c.closings);
             h.write_u64(c.closed_days);
@@ -328,6 +361,7 @@ impl Businesses {
             hash_counts(h, &c.walk_in_units);
             h.write_u64(c.walk_in_revenue.cents() as u64);
             h.write_u64(c.swept);
+            h.write_u64(c.extension_minutes);
         }
         h.write_u64(self.pending.len() as u64);
         for p in &self.pending {
@@ -1413,6 +1447,182 @@ fn call_on_shift_start(world: &mut World, now: SimTime) {
 }
 
 // ---------------------------------------------------------------------------
+// Halten des Personals (Entwurf 6.3)
+// ---------------------------------------------------------------------------
+
+/// Minute des Tages, auf die `now` aufgerundet wird.
+fn minute_ceil(now: SimTime) -> u16 {
+    u16::try_from(now.tick_of_day().div_ceil(SimTime::TICKS_PER_MINUTE))
+        .expect("Minute des Tages passt in u16")
+}
+
+/// Hält dieses Fenster jetzt Personal? Im Tick des letzten Einlasses
+/// (Fahrplan) und an jedem 5-Minuten-Takt danach bis zur Freigabe.
+fn holds_now(w: &WindowState, now: SimTime, five_minutes: bool) -> bool {
+    match w.phase {
+        WindowPhase::Open => {
+            now >= w.window.last_entry && (five_minutes || now == w.window.last_entry)
+        }
+        WindowPhase::Closing => five_minutes,
+        WindowPhase::Done => false,
+    }
+}
+
+/// Schritt 3: Halten (Entwurf 6.3). Für jeden Betrieb mit einem Fenster ab
+/// dem letzten Einlass und mit Kundschaft in der Einheit (`Location`,
+/// Schlange oder Joint): Personal aus `duty`, dessen **lebender** harter
+/// Arbeitsblock jetzt läuft und vor `minute_ceil(now) + hold_minutes` endet,
+/// bekommt dieses Ende; beim ersten Mal merkt `held` das alte Ende. Keine
+/// Ortsbedingung: Wer auf der Toilette ist, wird mitgehalten. Nach einer
+/// Änderung `touch_unit`, weil Rufe nicht gepollt werden.
+fn hold_staff(world: &mut World, now: SimTime, five_minutes: bool) -> bool {
+    let rules = *world.resource::<BusinessRules>();
+    let target = (minute_ceil(now) + rules.hold_minutes).min(MAX_WORK_END_MINUTE);
+    let minute = u16::try_from(now.tick_of_day() / SimTime::TICKS_PER_MINUTE)
+        .expect("Minute des Tages passt in u16");
+    let due: Vec<(AccountId, Vec<AgentId>, PlaceId)> = {
+        let catalog = &world.resource::<BusinessCatalog>().0;
+        let businesses = world.resource::<Businesses>();
+        businesses
+            .by_account
+            .iter()
+            .filter_map(|(account, state)| {
+                let spec = catalog.get(account)?;
+                let staff: BTreeSet<AgentId> = state
+                    .days
+                    .values()
+                    .filter(|d| {
+                        d.windows
+                            .values()
+                            .flatten()
+                            .any(|w| holds_now(w, now, five_minutes))
+                    })
+                    .flat_map(|d| d.duty.keys().copied())
+                    .collect();
+                let present = !staff.is_empty()
+                    && (!unit_customers(world, spec).is_empty() || anyone_to_serve(world, spec));
+                let place = *spec.places.first()?;
+                present.then(|| (account.clone(), staff.into_iter().collect(), place))
+            })
+            .collect()
+    };
+    let mut changed = false;
+    for (account, staff, place) in due {
+        let mut touched = false;
+        for agent in staff {
+            let Some(&entity) = world.resource::<AgentIndex>().0.get(&agent) else {
+                continue;
+            };
+            let old = world.get_mut::<DayPlans>(entity).and_then(|mut plans| {
+                let plan = plans.for_day_mut(now.day())?;
+                let block = plan.block_at(now)?;
+                let held = block.kind == BlockKind::Work
+                    && block.hardness == BlockHardness::Hard
+                    && block.end_minute < target;
+                if held {
+                    plan.set_work_end(minute, target)
+                } else {
+                    None
+                }
+            });
+            let Some(old) = old else {
+                continue;
+            };
+            if let Some(state) = world
+                .resource_mut::<Businesses>()
+                .by_account
+                .get_mut(&account)
+            {
+                state.held.entry(agent).or_insert(Hold {
+                    day: now.day(),
+                    original_end_minute: old,
+                });
+            }
+            touched = true;
+        }
+        if touched {
+            crate::queues::touch_unit(world, place);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Freigabe des gehaltenen Personals eines Betriebs (Entwurf 6.3): Ende auf
+/// `max(altes Ende, minute_ceil(now))`, Folgeblöcke aus dem erzeugten Plan
+/// zurück, `extension_minutes` am tatsächlichen Ende gemessen, Eintrag
+/// entfernt. Ein Weckruf im Folgetick (K4) setzt Untätige und Wartende neu
+/// an; wer gerade in einer Interaktion steht (Kasse), wird nicht geweckt,
+/// ihr Ende weckt ohnehin.
+fn release_holds(world: &mut World, account: &AccountId, now: SimTime) {
+    let held = match world
+        .resource_mut::<Businesses>()
+        .by_account
+        .get_mut(account)
+    {
+        Some(state) => std::mem::take(&mut state.held),
+        None => return,
+    };
+    let seed = world.resource::<WorldSeed>().0;
+    let mut extension = 0u64;
+    for (agent, hold) in held {
+        let Some(&entity) = world.resource::<AgentIndex>().0.get(&agent) else {
+            continue;
+        };
+        let Some(def) = world
+            .get::<Role>(entity)
+            .and_then(|r| world.resource::<RoleCatalog>().roles.get(&r.role_id))
+            .cloned()
+        else {
+            continue;
+        };
+        let generated = generate_day_plan(seed, agent, hold.day, &def);
+        let ceil = if now.day() == hold.day {
+            minute_ceil(now)
+        } else {
+            MAX_WORK_END_MINUTE
+        };
+        let at = hold.original_end_minute.saturating_sub(1);
+        let end = world.get_mut::<DayPlans>(entity).and_then(|mut plans| {
+            let plan = plans.for_day_mut(hold.day)?;
+            plan.set_work_end(at, hold.original_end_minute.max(ceil))?;
+            let end = plan.block_at(SimTime::from_ticks(
+                hold.day * SimTime::TICKS_PER_DAY + u64::from(at) * SimTime::TICKS_PER_MINUTE,
+            ))?;
+            let end = end.end_minute;
+            plan.restore_after(&generated, end);
+            Some(end)
+        });
+        let Some(end) = end else {
+            continue;
+        };
+        extension += u64::from(end.saturating_sub(hold.original_end_minute));
+        let interacting = world
+            .get::<CurrentTask>(entity)
+            .is_some_and(|t| matches!(t.phase, TaskPhase::Interacting { .. }));
+        if !interacting {
+            schedule_wake(world, agent, entity, now + 1);
+        }
+    }
+    if let Some(state) = world
+        .resource_mut::<Businesses>()
+        .by_account
+        .get_mut(account)
+    {
+        state.counters.extension_minutes += extension;
+    }
+}
+
+/// Ein Agent ist weggezogen: Er wird nicht mehr gehalten (Entwurf 6.3, K4).
+pub(crate) fn forget_held(world: &mut World, agent: AgentId) {
+    if let Some(mut businesses) = world.get_resource_mut::<Businesses>() {
+        for state in businesses.by_account.values_mut() {
+            state.held.remove(&agent);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Ladenschluss und Weg hinaus (Entwurf 7.2, 7.3)
 // ---------------------------------------------------------------------------
 
@@ -1485,25 +1695,31 @@ fn object_place(world: &World, object: ObjectId) -> Option<PlaceId> {
 }
 
 /// Personal des Betriebs, das jetzt im Dienst ist: aus `duty` des Tages, mit
-/// einem harten Arbeitsblock im **lebenden** Plan, der `now` enthält
-/// (Entwurf 7.2, W3; gemessen am Plan, nicht am Ort).
+/// einem Eintrag in `held` oder einem harten Arbeitsblock im **lebenden**
+/// Plan, der `now` enthält (Entwurf 7.2, W3; gemessen am Plan, nicht am Ort).
 fn staffed_now(world: &World, account: &AccountId, now: SimTime) -> bool {
     let businesses = world.resource::<Businesses>();
     let index = &world.resource::<AgentIndex>().0;
-    let Some(plan) = businesses
-        .by_account
-        .get(account)
-        .and_then(|s| s.days.get(&now.day()))
-    else {
+    let Some(state) = businesses.by_account.get(account) else {
+        return false;
+    };
+    let Some(plan) = state.days.get(&now.day()) else {
         return false;
     };
     plan.duty.keys().any(|agent| {
-        index
-            .get(agent)
-            .and_then(|&e| world.get::<DayPlans>(e))
-            .and_then(|p| p.block_at(now))
-            .is_some_and(|b| b.kind == BlockKind::Work && b.hardness == BlockHardness::Hard)
+        state.held.contains_key(agent)
+            || index
+                .get(agent)
+                .and_then(|&e| world.get::<DayPlans>(e))
+                .is_some_and(|p| working_at(p, now))
     })
+}
+
+/// Liegt `now` in einem harten Arbeitsblock des lebenden Plans?
+fn working_at(plans: &DayPlans, now: SimTime) -> bool {
+    plans
+        .block_at(now)
+        .is_some_and(|b| b.kind == BlockKind::Work && b.hardness == BlockHardness::Hard)
 }
 
 /// Joint an einem Objekt der Einheit, in dem `agent` Mitglied ist?
@@ -1513,6 +1729,22 @@ fn in_unit_joint(world: &World, spec: &BusinessSpec, agent: AgentId) -> bool {
         .of_agent(agent)
         .and_then(|(key, _)| object_place(world, key.object))
         .is_some_and(|p| spec.places.contains(&p))
+}
+
+/// Kundschaft in der Einheit: Agenten mit `Location` an einem ihrer Orte,
+/// die dort nicht Personal sind, ohne Spieler; nach `AgentId`.
+fn unit_customers(world: &World, spec: &BusinessSpec) -> Vec<(AgentId, Entity)> {
+    world
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .filter(|&(_, &e)| {
+            world.get::<Location>(e).is_some_and(|l| {
+                spec.places.contains(&l.place) && !agent_is_staff_at(world, e, l.place)
+            }) && world.get::<PlayerControlled>(e).is_none()
+        })
+        .map(|(&id, &e)| (id, e))
+        .collect()
 }
 
 /// Ladenschluss am Verkaufsraum `place` des Betriebs `account` (Entwurf
@@ -1529,22 +1761,7 @@ pub(crate) fn close_shop(world: &mut World, account: &AccountId, now: SimTime) -
         return 0;
     };
     let staffed = staffed_now(world, account, now);
-    let customers: Vec<(AgentId, Entity)> = {
-        let index = &world.resource::<AgentIndex>().0;
-        index
-            .iter()
-            .filter(|&(_, &e)| {
-                world
-                    .get::<Location>(e)
-                    .is_some_and(|l| spec.places.contains(&l.place))
-                    && world.get::<PlayerControlled>(e).is_none()
-                    && !world
-                        .get::<Location>(e)
-                        .is_some_and(|l| agent_is_staff_at(world, e, l.place))
-            })
-            .map(|(&id, &e)| (id, e))
-            .collect()
-    };
+    let customers = unit_customers(world, &spec);
     let mut swept = 0;
     for (id, entity) in customers {
         let task = world.get::<CurrentTask>(entity).cloned();
@@ -1651,10 +1868,10 @@ fn anyone_to_serve(world: &World, spec: &BusinessSpec) -> bool {
 }
 
 /// Schritt 7: Fenster in Phase `Closing` werden `Done`, sobald in der
-/// Einheit niemand mehr zu bedienen ist. Hängt nur an Schlangen und Joints,
-/// die sich nur in Ereignis-Ticks ändern; so gleich mit und ohne
-/// Ereignissprung.
-fn release_closing_windows(world: &mut World) -> bool {
+/// Einheit niemand mehr zu bedienen ist; dann wird das gehaltene Personal
+/// freigegeben ([`release_holds`]). Hängt nur an Schlangen und Joints, die
+/// sich nur in Ereignis-Ticks ändern; so gleich mit und ohne Ereignissprung.
+fn release_closing_windows(world: &mut World, now: SimTime) -> bool {
     let done: Vec<AccountId> = {
         let catalog = &world.resource::<BusinessCatalog>().0;
         let businesses = world.resource::<Businesses>();
@@ -1676,9 +1893,12 @@ fn release_closing_windows(world: &mut World) -> bool {
             .map(|(account, _)| account.clone())
             .collect()
     };
-    let mut businesses = world.resource_mut::<Businesses>();
     for account in &done {
-        if let Some(state) = businesses.by_account.get_mut(account) {
+        if let Some(state) = world
+            .resource_mut::<Businesses>()
+            .by_account
+            .get_mut(account)
+        {
             for w in state
                 .days
                 .values_mut()
@@ -1689,6 +1909,7 @@ fn release_closing_windows(world: &mut World) -> bool {
                 }
             }
         }
+        release_holds(world, account, now);
     }
     !done.is_empty()
 }
@@ -1702,12 +1923,13 @@ fn release_closing_windows(world: &mut World) -> bool {
 /// ([`Businesses::next_event_tick`]) und an absoluten Takten, die immer
 /// Haltepunkte sind; so sind voller Lauf und Ereignissprung gleich.
 ///
-/// Bisher, in dieser Reihenfolge: fällige Lieferungen (nach Fälligkeit,
-/// Betrieb, Ware), der Ruf bei Schichtbeginn, Ladenschluss (Fenster `Open` → `Done` bei `closes`; mit
-/// dem Ladenschluss-Commit `Closing`), zur vollen Stunde die Bestellungen, an
-/// jedem 5-Minuten-Takt die Öffnungs- und Ausverkauft-Minuten, um 23:00 die
-/// Laufkundschaft und am letzten Tick des Planfensters der Bau von morgen. Jeder Schritt läuft über alle
-/// Betriebe nach Konto. Am Ende schließt es die Schlangen selbst ab
+/// In dieser Reihenfolge: fällige Lieferungen (nach Fälligkeit, Betrieb,
+/// Ware), der Ruf bei Schichtbeginn, das Halten des Personals ab dem letzten
+/// Einlass, der Ladenschluss (Fenster `Open` → `Closing` bei `closes`), zur
+/// vollen Stunde die Bestellungen, an jedem 5-Minuten-Takt die Öffnungs- und
+/// Ausverkauft-Minuten, die Freigabe (`Closing` → `Done`), um 23:00 die
+/// Laufkundschaft und am letzten Tick des Planfensters der Bau von morgen.
+/// Jeder Schritt läuft über alle Betriebe nach Konto. Am Ende schließt es die Schlangen selbst ab
 /// (Lieferungen markieren Orte; `step()` verlangt abgeschlossene Schlangen).
 pub fn business_tick(world: &mut World) {
     if world.resource::<BusinessCatalog>().0.is_empty() {
@@ -1752,6 +1974,8 @@ pub fn business_tick(world: &mut World) {
     changed |= !arrived.is_empty();
     // Schichtbeginne: Ruf für Anwesende (Schritt 2).
     call_on_shift_start(world, now);
+    // Halten ab dem letzten Einlass (Schritt 3).
+    changed |= hold_staff(world, now, five_minutes);
     // Ladenschluss je Fenster (Schritt 4).
     changed |= close_due_windows(world, now);
     // Bestellungen zur vollen Stunde (Schritt 5).
@@ -1764,7 +1988,7 @@ pub fn business_tick(world: &mut World) {
     }
     // Freigabe der Fenster in Phase `Closing` (Schritt 7).
     if closing || changed {
-        changed |= release_closing_windows(world);
+        changed |= release_closing_windows(world, now);
     }
     // Laufkundschaft um 23:00 (Schritt 8).
     if now.tick_of_day() == WALK_IN_TICK_OF_DAY {
