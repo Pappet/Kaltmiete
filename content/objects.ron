@@ -120,7 +120,7 @@ ObjectsFile(
                 Slot(id: "staff", offset: (0.0, 0.0, -0.7), facing: 0.0, pose: Stand, binding: Staff),
                 Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
             ],
-            interactions: ["counter.serve", "bakery.breakfast"],
+            interactions: ["counter.serve", "counter.handover", "bakery.breakfast"],
             price: 450,
         ),
         ObjectType(
@@ -144,7 +144,7 @@ ObjectsFile(
                 Slot(id: "staff", offset: (0.0, 0.0, -0.7), facing: 0.0, pose: Stand, binding: Staff),
                 Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
             ],
-            interactions: ["counter.serve", "kiosk.snack"],
+            interactions: ["counter.serve", "counter.handover", "kiosk.snack"],
             price: 400,
         ),
         ObjectType(

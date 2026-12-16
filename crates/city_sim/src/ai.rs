@@ -403,6 +403,9 @@ pub enum DecisionOutcome {
     Completed,
     /// Nach sofort erledigten Schritten abgebrochen.
     Aborted(AbortReason),
+    /// Am Slot einer Mehrpersonen-Interaktion im aktuellen Raum; gewartet
+    /// wird höchstens bis `until` auf die übrigen Akteure (Issue #48).
+    AwaitingPartners { until: SimTime },
 }
 
 /// Ein Eintrag im [`DecisionLog`].
@@ -996,6 +999,12 @@ fn score_agent(
                 let Some(interaction) = catalog.interactions.get(interaction_id) else {
                     continue;
                 };
+                // Mehrpersonen-Interaktionen sind keine impliziten Kandidaten
+                // (Issue #48): Sonst wartete z. B. Personal ohne Kundschaft an
+                // der Theke. Erreichbar sind sie über `Interact` mit ihrer ID.
+                if interaction.actors.len() > 1 {
+                    continue;
+                }
                 // Weckreiz (Notiz 0016): Wer ein Bedürfnis schon fast
                 // ausgeschöpft hat, wird bald wieder geweckt.
                 let need_wake = need_wake_time(interaction, &view.needs, rates, view.now);
@@ -2021,6 +2030,11 @@ fn start_candidate(
         ),
         BeginOutcome::Waiting { until } => (
             DecisionOutcome::Waiting { until },
+            wake(until),
+            DecisionTrigger::TaskEnded,
+        ),
+        BeginOutcome::AwaitingPartners { until } => (
+            DecisionOutcome::AwaitingPartners { until },
             wake(until),
             DecisionTrigger::TaskEnded,
         ),

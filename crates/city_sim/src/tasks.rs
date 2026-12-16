@@ -276,10 +276,15 @@ impl<'a> InteractionMatch<'a> {
         }
     }
 
+    /// Passt `interaction`? Über einen Tag nie eine Mehrpersonen-Interaktion
+    /// (Issue #48): Eine Ein-Akteur-Pflicht per Tag (`counter.serve`) findet
+    /// so nie die Variante mit Kundschaft (`counter.handover`).
     fn matches(self, interaction: &Interaction) -> bool {
         match self {
             Self::Id(id) => interaction.id == id,
-            Self::Tag(tag) => interaction.tags.iter().any(|t| t == tag),
+            Self::Tag(tag) => {
+                interaction.actors.len() <= 1 && interaction.tags.iter().any(|t| t == tag)
+            }
         }
     }
 }

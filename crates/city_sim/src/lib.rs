@@ -31,6 +31,7 @@ pub mod economy;
 pub mod events;
 pub mod execution;
 pub mod intents;
+pub mod joint;
 pub mod needs;
 pub mod objects;
 pub mod population;
@@ -60,6 +61,7 @@ pub use execution::{
     AbortReason, CurrentTask, PlaceLocks, TaskEvent, TaskEventKind, TaskEvents, TaskPhase,
 };
 pub use intents::{IntentError, SimInputs};
+pub use joint::{Joint, JointKey, JointMember, Joints, QueueRules};
 pub use needs::{ModifierSource, NeedModifiers, RateModifier};
 pub use objects::{
     ActiveInteraction, InteractionContext, InteractionError, InteractionSchedule, ObjectCatalog,

@@ -6,9 +6,10 @@
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{BlockHardness, BlockKind, DayPlans, Role, RoleCatalog};
 use crate::determinism::StateHasher;
+use crate::joint::{JointKey, JointMember, Joints};
 use crate::needs::{NeedGains, NeedRates, advance_needs, agent_rates, needs_at};
 use crate::reservations::{Reservations, SlotKey};
-use crate::scheduler::AgentRng;
+use crate::scheduler::{AgentIndex, AgentRng};
 use crate::tasks::{ActorSide, actor_of};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
@@ -381,6 +382,17 @@ pub fn advance_interactions(world: &mut World) {
     finished_rows.sort_by_key(|(id, _, _)| *id);
 
     for (agent_id, agent_entity, active) in finished_rows {
+        // Veraltete Zeile: Die Interaktion wurde in diesem Durchlauf schon
+        // beendet oder abgebrochen (Mehrpersonen-Interaktionen, Issue #48).
+        let current = world.get::<ActiveInteraction>(agent_entity);
+        if !current.is_some_and(|c| {
+            c.object_id == active.object_id
+                && c.interaction_id == active.interaction_id
+                && c.started_at == active.started_at
+                && c.ends_at == active.ends_at
+        }) {
+            continue;
+        }
         let interaction = world
             .resource::<ObjectCatalog>()
             .interactions
@@ -397,9 +409,16 @@ pub fn advance_interactions(world: &mut World) {
             advance_needs(needs, active.ends_at, &rates, &gains);
         }
 
+        // Bei mehreren Akteuren wirken Objekt- und Geldeffekte genau einmal,
+        // beim Mitglied im ersten Slot der Akteurliste; Bedürfnisse bei jedem.
+        let applies_once = interaction
+            .as_ref()
+            .and_then(|i| i.actors.first())
+            .is_none_or(|first| first.slot == active.slot);
         let mut obj_state = world.get_mut::<ObjectState>(active.object_entity);
         if let (Some(interaction), Some(needs)) = (interaction.as_ref(), needs.as_mut()) {
-            apply_completion_effects(interaction, needs, obj_state.as_deref_mut());
+            let state = obj_state.as_deref_mut().filter(|_| applies_once);
+            apply_completion_effects(interaction, needs, state);
         }
         if let Some(state) = obj_state.as_deref_mut() {
             state.occupied_slots.remove(&active.slot);
@@ -408,7 +427,7 @@ pub fn advance_interactions(world: &mut World) {
         if let Some(needs) = needs {
             *world.get_mut::<Needs>(agent_entity).expect("eben gelesen") = needs;
         }
-        if let Some(interaction) = interaction.as_ref() {
+        if let Some(interaction) = interaction.as_ref().filter(|_| applies_once) {
             crate::economy::apply_money_effects(
                 world,
                 agent_entity,
@@ -419,6 +438,9 @@ pub fn advance_interactions(world: &mut World) {
         }
         world.entity_mut(agent_entity).remove::<ActiveInteraction>();
         world.resource_mut::<InteractionSchedule>().remove(agent_id);
+        // Regulär beendet: Das Mitglied verlässt seinen Joint, auch wenn der
+        // Task mit dem nächsten Schritt weiterläuft.
+        crate::joint::leave_joint(world, agent_id);
         // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“).
         crate::execution::finish_interaction(world, agent_id, agent_entity, now);
@@ -429,7 +451,8 @@ pub fn advance_interactions(world: &mut World) {
 /// Höchstdauer erreicht): Effekte über die Zeit gelten anteilig bis jetzt,
 /// mit den Abbauraten des Agenten wie beim Abschluss, Abschlusseffekte
 /// nicht; der Slot wird frei. Ohne laufende Interaktion
-/// passiert nichts.
+/// passiert nichts. Den Joint einer Mehrpersonen-Interaktion verlässt der
+/// Agent erst in `execution::drop_task`.
 pub(crate) fn cancel_interaction(world: &mut World, agent_id: AgentId, agent_entity: Entity) {
     let Some(active) = world.get::<ActiveInteraction>(agent_entity).cloned() else {
         return;
@@ -501,6 +524,14 @@ pub(crate) fn rewake_after_rate_change(world: &mut World, agent_entity: Entity) 
     let Some(active) = world.get::<ActiveInteraction>(agent_entity).cloned() else {
         return;
     };
+    // Mehrpersonen-Interaktionen enden für alle Mitglieder gemeinsam; ein
+    // Weckreiz eines Mitglieds kürzt sie nicht (Issue #48).
+    if world
+        .get::<Agent>(agent_entity)
+        .is_some_and(|a| world.resource::<Joints>().contains(a.id))
+    {
+        return;
+    }
     let Some(interaction) = world
         .resource::<ObjectCatalog>()
         .interactions
@@ -595,6 +626,70 @@ pub(crate) fn start_interaction_in_world(
     ctx: InteractionContext,
     override_duration_ticks: Option<u64>,
 ) -> Result<SimTime, InteractionError> {
+    let prep = prepare_start(
+        world,
+        agent_entity,
+        object_entity,
+        interaction_id,
+        None,
+        ctx,
+    )?;
+    let now = world.resource::<Clock>().now;
+
+    let duration_ticks = match override_duration_ticks {
+        Some(ticks) => ticks,
+        None => {
+            let mut rng = world
+                .get_mut::<AgentRng>(agent_entity)
+                .ok_or(InteractionError::AgentNotFound)?;
+            draw_duration_ticks(&mut rng.0, &prep.interaction)
+        }
+    };
+    let ends_at = clamp_end(
+        world,
+        agent_entity,
+        &prep.interaction,
+        prep.place,
+        now,
+        now + duration_ticks,
+    );
+
+    occupy_slot(world, prep.agent_id, object_entity, &prep.slot_id);
+    activate(
+        world,
+        agent_entity,
+        prep.agent_id,
+        prep.object_id,
+        object_entity,
+        prep.interaction.id,
+        prep.slot_id,
+        ends_at,
+    );
+    Ok(ends_at)
+}
+
+/// Geprüfter Start einer Interaktion (Ergebnis von [`prepare_start`]).
+struct PreparedStart {
+    agent_id: AgentId,
+    object_id: ObjectId,
+    place: PlaceId,
+    interaction: Interaction,
+    slot_id: String,
+}
+
+/// Vertragsprüfung vor dem Start: Modus, freier Agent, angebotene
+/// Interaktion, Slot des Agenten, Bedingungen und Reservierungen. Ohne
+/// Seiteneffekte; die Reihenfolge der Prüfungen bestimmt, welcher Fehler
+/// gemeldet wird. `slot`: der Slot des Ziels (Mehrpersonen-Interaktionen);
+/// ohne ihn folgt er aus `ctx.is_staff` ([`actor_of`]).
+fn prepare_start(
+    world: &World,
+    agent_entity: Entity,
+    object_entity: Entity,
+    interaction_id: &str,
+    slot: Option<&str>,
+    ctx: InteractionContext,
+) -> Result<PreparedStart, InteractionError> {
     let agent_id = world
         .get::<Agent>(agent_entity)
         .ok_or(InteractionError::AgentNotFound)?
@@ -612,15 +707,19 @@ pub(crate) fn start_interaction_in_world(
             mode: ctx.mode,
         });
     }
-    if world.get::<ActiveInteraction>(agent_entity).is_some() {
+    // Wer am Slot einer Mehrpersonen-Interaktion wartet, ist ebenfalls
+    // beschäftigt.
+    if world.get::<ActiveInteraction>(agent_entity).is_some()
+        || world.resource::<Joints>().contains(agent_id)
+    {
         return Err(InteractionError::AgentBusy(agent_id));
     }
 
-    let (object_id, object_type_id) = {
+    let (object_id, object_type_id, place) = {
         let obj = world
             .get::<SmartObject>(object_entity)
             .ok_or(InteractionError::ObjectNotFound)?;
-        (obj.id, obj.type_id.clone())
+        (obj.id, obj.type_id.clone(), obj.place)
     };
 
     let (object_def, interaction) = {
@@ -628,7 +727,6 @@ pub(crate) fn start_interaction_in_world(
         let object_def = catalog
             .objects
             .get(&object_type_id)
-            .cloned()
             .ok_or_else(|| InteractionError::UnknownObjectType(object_type_id.clone()))?;
         if !object_def
             .interactions
@@ -643,23 +741,31 @@ pub(crate) fn start_interaction_in_world(
         let interaction = catalog
             .interactions
             .get(interaction_id)
-            .cloned()
             .ok_or_else(|| InteractionError::UnknownInteraction(interaction_id.to_owned()))?;
         (object_def, interaction)
     };
 
     // Slot des Agenten (bei einem Akteur dessen Slot, Issue #48). Die
     // Fehler bleiben dieselben: ohne passenden Akteur `MissingSlot` mit
-    // leerem Slot, fehlt der Slot am Typ, `MissingSlot` mit seiner ID.
-    let side = ActorSide::Auto {
-        is_staff: ctx.is_staff,
-    };
-    let slot_id = actor_of(&object_def, &interaction, side)
-        .map(|a| a.slot.clone())
-        .ok_or_else(|| InteractionError::MissingSlot {
-            object_type: object_def.id.clone(),
-            slot: String::new(),
-        })?;
+    // leerem Slot, fehlt der Slot am Typ, `MissingSlot` mit seiner ID. Ein
+    // vorgegebener Slot muss einem Akteur gehören.
+    let slot_id = match slot {
+        Some(slot) => interaction
+            .actors
+            .iter()
+            .find(|a| a.slot == slot)
+            .map(|a| a.slot.clone()),
+        None => {
+            let side = ActorSide::Auto {
+                is_staff: ctx.is_staff,
+            };
+            actor_of(object_def, interaction, side).map(|a| a.slot.clone())
+        }
+    }
+    .ok_or_else(|| InteractionError::MissingSlot {
+        object_type: object_def.id.clone(),
+        slot: slot.unwrap_or_default().to_owned(),
+    })?;
     let slot_def = object_def
         .slot(&slot_id)
         .ok_or_else(|| InteractionError::MissingSlot {
@@ -667,42 +773,38 @@ pub(crate) fn start_interaction_in_world(
             slot: slot_id.clone(),
         })?;
 
-    let now = world.resource::<Clock>().now;
+    let state = world
+        .get::<ObjectState>(object_entity)
+        .ok_or(InteractionError::ObjectNotFound)?;
+    let balance = crate::economy::household_balance(world, agent_entity);
+    check_interaction_conditions(interaction, state, &slot_id, slot_def.binding, ctx, balance)?;
+    // Reservierungen gelten für alle Akteure, auch für den Spieler.
+    world
+        .resource::<Reservations>()
+        .check(&SlotKey::new(object_id, slot_id.clone()), agent_id)?;
 
-    {
-        let state = world
-            .get::<ObjectState>(object_entity)
-            .ok_or(InteractionError::ObjectNotFound)?;
-        let balance = crate::economy::household_balance(world, agent_entity);
-        check_interaction_conditions(
-            &interaction,
-            state,
-            &slot_id,
-            slot_def.binding,
-            ctx,
-            balance,
-        )?;
-        // Reservierungen gelten für alle Akteure, auch für den Spieler.
-        world
-            .resource::<Reservations>()
-            .check(&SlotKey::new(object_id, slot_id.clone()), agent_id)?;
-    }
+    Ok(PreparedStart {
+        agent_id,
+        object_id,
+        place,
+        interaction: interaction.clone(),
+        slot_id,
+    })
+}
 
-    let duration_ticks = match override_duration_ticks {
-        Some(ticks) => ticks,
-        None => {
-            let mut rng = world
-                .get_mut::<AgentRng>(agent_entity)
-                .ok_or(InteractionError::AgentNotFound)?;
-            draw_duration_ticks(&mut rng.0, &interaction)
-        }
-    };
-    let mut ends_at = now + duration_ticks;
+/// Ende einer Interaktion eines Agenten: das gezogene Ende `ends_at`,
+/// gekürzt durch Wecker vor der Schicht, planmäßige Weckzeit, Weckreiz und
+/// Feierabend (nur NPCs). `place` ist der Ort des Objekts.
+fn clamp_end(
+    world: &World,
+    agent_entity: Entity,
+    interaction: &Interaction,
+    place: PlaceId,
+    now: SimTime,
+    mut ends_at: SimTime,
+) -> SimTime {
+    let is_player = world.get::<PlayerControlled>(agent_entity).is_some();
     if (interaction.ends_before_work || !interaction.wake_below.is_empty()) && !is_player {
-        let place = world
-            .get::<SmartObject>(object_entity)
-            .ok_or(InteractionError::ObjectNotFound)?
-            .place;
         // Wecker vor der Schicht (Notiz 0012), planmäßige Weckzeit am Ende
         // der Schlafenszeit (Notiz 0014) oder Weckreiz (Notiz 0016), je
         // nachdem, was früher kommt.
@@ -710,7 +812,7 @@ pub(crate) fn start_interaction_in_world(
         let need_wake = world
             .get::<Needs>(agent_entity)
             .map(|n| needs_at(n, now, &rates, &NeedGains::new()))
-            .and_then(|n| need_wake_time(&interaction, &n, &rates, now));
+            .and_then(|n| need_wake_time(interaction, &n, &rates, now));
         let before_work = interaction.ends_before_work.then(|| {
             [
                 wake_time_before_work(world, agent_entity, place, now),
@@ -733,35 +835,184 @@ pub(crate) fn start_interaction_in_world(
     }
     // Feierabend (Notiz 0016): Eine Pflicht im Arbeitsblock endet mit ihm,
     // sonst überzieht z. B. ein Abschnitt der Pendelschicht um Stunden.
-    if !is_player && let Some(end) = duty_block_end(world, agent_entity, &interaction, now) {
+    if !is_player && let Some(end) = duty_block_end(world, agent_entity, interaction, now) {
         ends_at = ends_at.min(end.max(now + 1));
     }
+    ends_at
+}
 
+/// Belegt den Slot; die eigene Reservierung geht in die Belegung über.
+fn occupy_slot(world: &mut World, agent_id: AgentId, object_entity: Entity, slot: &str) {
     if let Some(mut state) = world.get_mut::<ObjectState>(object_entity) {
-        state.occupied_slots.insert(slot_id.clone(), agent_id);
+        state.occupied_slots.insert(slot.to_owned(), agent_id);
     }
-    // Die Reservierung geht in die Belegung über.
     world.resource_mut::<Reservations>().release(agent_id);
+}
 
-    // Ab jetzt gelten andere Raten: Bedürfnisse bis zum Start fortschreiben.
+/// Lässt die Interaktion für einen Agenten bis `ends_at` laufen: Bedürfnisse
+/// bis jetzt fortschreiben (ab jetzt gelten andere Raten), dann
+/// `ActiveInteraction` und Eintrag im [`InteractionSchedule`].
+#[allow(clippy::too_many_arguments)]
+fn activate(
+    world: &mut World,
+    agent_entity: Entity,
+    agent_id: AgentId,
+    object_id: ObjectId,
+    object_entity: Entity,
+    interaction_id: String,
+    slot: String,
+    ends_at: SimTime,
+) {
+    let now = world.resource::<Clock>().now;
     let rates = agent_rates(world, agent_entity).into_owned();
     if let Some(mut needs) = world.get_mut::<Needs>(agent_entity) {
         advance_needs(&mut needs, now, &rates, &NeedGains::new());
     }
-
     world.entity_mut(agent_entity).insert(ActiveInteraction {
         object_id,
         object_entity,
-        interaction_id: interaction.id,
-        slot: slot_id,
+        interaction_id,
+        slot,
         started_at: now,
         ends_at,
     });
     world
         .resource_mut::<InteractionSchedule>()
         .record(agent_id, ends_at);
+}
 
-    Ok(ends_at)
+/// Ergebnis von [`start_or_join`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JoinOutcome {
+    /// Die Interaktion läuft bis `ends_at` (bei mehreren Akteuren für alle).
+    Started(SimTime),
+    /// Slot belegt; die übrigen Pflicht-Akteure fehlen noch.
+    Waiting,
+}
+
+/// Startet eine Interaktion oder tritt einer Mehrpersonen-Interaktion bei
+/// (Issue #48, [`crate::joint`]). Bei einem Akteur ist das
+/// [`start_interaction_in_world`] ohne Änderung, auch in Reihenfolge und Zahl
+/// der Zufallswürfe.
+///
+/// Bei mehreren Akteuren prüft der Vertrag den Slot `slot` des Agenten (ohne
+/// Vorgabe aus `ctx.is_staff`), belegt ihn und trägt den Agenten in den
+/// Joint ein. Fehlen noch Pflicht-Slots, wartet er (`Waiting`, ohne
+/// `ActiveInteraction`). Füllt er den letzten, beginnt die Interaktion für
+/// alle Mitglieder: Die Dauer zieht nur er, das gemeinsame Ende ist das
+/// Minimum der Klemmen je Mitglied, und die Wartenden wechseln in die
+/// Interaktion (`execution::joint_started`).
+pub(crate) fn start_or_join(
+    world: &mut World,
+    agent_entity: Entity,
+    object_entity: Entity,
+    interaction_id: &str,
+    slot: Option<&str>,
+    ctx: InteractionContext,
+) -> Result<JoinOutcome, InteractionError> {
+    let several = world
+        .resource::<ObjectCatalog>()
+        .interactions
+        .get(interaction_id)
+        .is_some_and(|i| i.actors.len() > 1);
+    if !several {
+        return start_interaction_in_world(
+            world,
+            agent_entity,
+            object_entity,
+            interaction_id,
+            ctx,
+            None,
+        )
+        .map(JoinOutcome::Started);
+    }
+    let prep = prepare_start(
+        world,
+        agent_entity,
+        object_entity,
+        interaction_id,
+        slot,
+        ctx,
+    )?;
+    let now = world.resource::<Clock>().now;
+    occupy_slot(world, prep.agent_id, object_entity, &prep.slot_id);
+    let key = JointKey {
+        object: prep.object_id,
+        interaction: prep.interaction.id.clone(),
+    };
+    let member = JointMember {
+        agent: prep.agent_id,
+        mode: ctx.mode,
+        joined_at: now,
+    };
+    let members: Vec<(AgentId, String)> = {
+        let mut joints = world.resource_mut::<Joints>();
+        let joint = joints.join(key.clone(), prep.slot_id.clone(), member, now);
+        if !prep
+            .interaction
+            .actors
+            .iter()
+            .all(|a| joint.members.contains_key(&a.slot))
+        {
+            return Ok(JoinOutcome::Waiting);
+        }
+        let mut members: Vec<(AgentId, String)> = joint
+            .members
+            .iter()
+            .map(|(slot, m)| (m.agent, slot.clone()))
+            .collect();
+        members.sort_unstable();
+        members
+    };
+    let members: Vec<(AgentId, Entity, String)> = {
+        let index = &world.resource::<AgentIndex>().0;
+        members
+            .into_iter()
+            .filter_map(|(id, slot)| index.get(&id).map(|&e| (id, e, slot)))
+            .collect()
+    };
+
+    // Vollständig: Dauer genau einmal aus dem eigenen Zufallsstrom.
+    let duration_ticks = {
+        let mut rng = world
+            .get_mut::<AgentRng>(agent_entity)
+            .ok_or(InteractionError::AgentNotFound)?;
+        draw_duration_ticks(&mut rng.0, &prep.interaction)
+    };
+    let ends_at = members
+        .iter()
+        .map(|&(_, entity, _)| {
+            clamp_end(
+                world,
+                entity,
+                &prep.interaction,
+                prep.place,
+                now,
+                now + duration_ticks,
+            )
+        })
+        .min()
+        .unwrap_or(now + duration_ticks);
+    world.resource_mut::<Joints>().set_ends_at(&key, ends_at);
+    for (id, entity, slot) in &members {
+        activate(
+            world,
+            *entity,
+            *id,
+            prep.object_id,
+            object_entity,
+            prep.interaction.id.clone(),
+            slot.clone(),
+            ends_at,
+        );
+    }
+    let partners: Vec<(AgentId, Entity)> = members
+        .iter()
+        .filter(|(id, ..)| *id != prep.agent_id)
+        .map(|&(id, entity, _)| (id, entity))
+        .collect();
+    crate::execution::joint_started(world, &partners, ends_at);
+    Ok(JoinOutcome::Started(ends_at))
 }
 
 /// Verarbeitet eingegangene `Intent::ChooseInteraction`-Einträge für einen
@@ -792,13 +1043,15 @@ pub fn dispatch_player_interaction_intents(world: &mut World) {
             room_accessible: true,
             is_staff: false,
         };
-        let _ = start_interaction_in_world(
+        // Mehrpersonen-Interaktionen über denselben Weg wie für NPCs
+        // (Issue #48; getestet ab M4).
+        let _ = start_or_join(
             world,
             player_entity,
             object_entity,
             &interaction_id,
-            ctx,
             None,
+            ctx,
         );
     }
 }

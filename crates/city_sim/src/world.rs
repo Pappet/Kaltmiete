@@ -15,6 +15,7 @@ use crate::economy::{
 };
 use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_tasks};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
+use crate::joint::{Joints, QueueRules};
 use crate::needs::{NeedRates, agent_rates, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionError, InteractionSchedule, ObjectCatalog, ObjectIndex,
@@ -99,6 +100,8 @@ impl SimWorld {
         world.insert_resource(PlaceLocks::default());
         world.insert_resource(TaskEvents::default());
         world.insert_resource(Reservations::default());
+        world.insert_resource(Joints::default());
+        world.insert_resource(QueueRules::from_registry(registry));
         world.insert_resource(Households::default());
         world.insert_resource(Ledger::default());
         world.insert_resource(Bookings::default());
@@ -291,6 +294,9 @@ impl SimWorld {
             state.occupied_slots.remove(&active.slot);
         }
         self.world.resource_mut::<InteractionSchedule>().remove(id);
+        // Joint verlassen: Partner einer laufenden Mehrpersonen-Interaktion
+        // brechen mit „Mitakteur fehlt“ ab, ein wartender Slot wird frei.
+        crate::joint::leave_joint(&mut self.world, id);
         if let Some(&HouseholdMember(hh)) = self.world.get::<HouseholdMember>(entity) {
             let mut households = self.world.resource_mut::<Households>();
             let mut moved_away = false;
@@ -741,6 +747,8 @@ impl SimWorld {
         h.write_u64(self.world.resource::<WakeCounter>().0);
         self.world.resource::<PlaceLocks>().hash_into(&mut h);
         self.world.resource::<Reservations>().hash_into(&mut h);
+        // Mehrpersonen-Interaktionen (Issue #48).
+        self.world.resource::<Joints>().hash_into(&mut h);
         self.world.resource::<Households>().hash_into(&mut h);
         // Kontenbuch und Daueraufträge; das Buchungsprotokoll nicht.
         self.world.resource::<Ledger>().hash_into(&mut h);

@@ -8,9 +8,11 @@
 //!
 //! - **`Interact`:** Ziel bestimmen (gebundenes Objekt oder Objektwahl am
 //!   gebundenen Ort), den Slot vor dem Losgehen reservieren, reisen, am Ziel
-//!   die Interaktion über den Vertrag starten
-//!   (`objects::start_interaction_in_world`). Die Reservierung geht dabei in
-//!   die Belegung über; die Invariante aus Notiz 0009 gilt je Schritt.
+//!   die Interaktion über den Vertrag starten (`objects::start_or_join`).
+//!   Die Reservierung geht dabei in die Belegung über; die Invariante aus
+//!   Notiz 0009 gilt je Schritt. Bei einer Mehrpersonen-Interaktion wartet
+//!   der Agent am belegten Slot auf die übrigen Akteure
+//!   ([`TaskPhase::AwaitingPartners`], `crate::joint`).
 //! - **`GoTo`:** zum gebundenen Ort reisen, ohne Reservierung.
 //! - **`Wait`:** die Bedingung an ausgerichteten Ticks prüfen
 //!   ([`WAIT_POLL_TICKS`]); nach dem Zeitlimit Abbruch.
@@ -47,8 +49,9 @@ use crate::ai::{
 use crate::determinism::StateHasher;
 use crate::economy::household_balance;
 use crate::events::EventKind;
+use crate::joint::{QueueRules, leave_joint};
 use crate::objects::{
-    InteractionContext, InteractionError, cancel_interaction, start_interaction_in_world,
+    InteractionContext, InteractionError, JoinOutcome, cancel_interaction, start_or_join,
 };
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{AgentIndex, DueAgents, SimLod, WakeQueue};
@@ -496,6 +499,9 @@ pub(crate) enum BeginOutcome {
     SlotTaken,
     /// Kein Weg zum Ziel (sollte die Bewertung bereits ausgeschlossen haben).
     Unreachable,
+    /// Am Slot einer Mehrpersonen-Interaktion (Ziel im aktuellen Raum); die
+    /// übrigen Akteure fehlen, gewartet wird höchstens bis `until`.
+    AwaitingPartners { until: SimTime },
 }
 
 /// Beginnt einen gewählten Task mit seinem ersten Schritt und plant die
@@ -538,6 +544,7 @@ pub(crate) fn begin_task(
             arrival,
         },
         StepRun::Waiting { until } => BeginOutcome::Waiting { until },
+        StepRun::AwaitingPartners { until } => BeginOutcome::AwaitingPartners { until },
         StepRun::Finished => BeginOutcome::Finished,
         StepRun::Aborted(reason) => BeginOutcome::Aborted(reason),
         StepRun::NotBegun(AbortReason::Unreachable) => BeginOutcome::Unreachable,
@@ -555,6 +562,9 @@ enum StepRun {
         arrival: SimTime,
     },
     Waiting {
+        until: SimTime,
+    },
+    AwaitingPartners {
         until: SimTime,
     },
     Finished,
@@ -821,7 +831,21 @@ fn run_steps(
                 task.target = Some(target);
                 if here == Some(place) {
                     match start_at_target(world, entity, &task) {
-                        Ok(ends_at) => {
+                        Ok(JoinOutcome::Waiting) => {
+                            task.planned_route_ticks = 0;
+                            if !begun {
+                                emit(world, id, &task, TaskEventKind::Started { route_ticks: 0 });
+                            }
+                            emit(
+                                world,
+                                id,
+                                &task,
+                                TaskEventKind::StepStarted { route_ticks: 0 },
+                            );
+                            let until = await_partners(world, id, entity, task);
+                            return StepRun::AwaitingPartners { until };
+                        }
+                        Ok(JoinOutcome::Started(ends_at)) => {
                             remember_place(world, entity, place);
                             task.phase = TaskPhase::Interacting { ends_at };
                             task.expected_end = ends_at;
@@ -1078,11 +1102,14 @@ fn first_leg(
     Some((next, cost, remaining.to_vec()))
 }
 
-/// Entfernt den Task und gibt die Reservierung frei (einziger Weg, auf dem ein
-/// Task endet, damit keine Reservierung zurückbleibt).
+/// Entfernt den Task und gibt alles frei, was an ihm hängt: Reservierung und
+/// Joint einer Mehrpersonen-Interaktion (einziger Weg, auf dem ein Task
+/// endet, damit nichts zurückbleibt). Bricht der Agent einen laufenden Joint
+/// ab, brechen die Partner mit „Mitakteur fehlt“ ab ([`leave_joint`]).
 pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
     world.entity_mut(entity).remove::<CurrentTask>();
     world.resource_mut::<Reservations>().release(id);
+    leave_joint(world, id);
 }
 
 /// Merkt sich den Ort einer begonnenen Interaktion in [`KnownPlaces`].
@@ -1092,22 +1119,64 @@ fn remember_place(world: &mut World, entity: Entity, place: PlaceId) {
     }
 }
 
-/// Startet die Interaktion des laufenden Schritts am Ziel über den Vertrag.
+/// Startet die Interaktion des laufenden Schritts am Ziel über den Vertrag
+/// oder tritt einer Mehrpersonen-Interaktion bei (auf dem Slot des Ziels).
 fn start_at_target(
     world: &mut World,
     entity: Entity,
     task: &CurrentTask,
-) -> Result<SimTime, InteractionError> {
+) -> Result<JoinOutcome, InteractionError> {
     let target = task.target.as_ref().expect("Interact hat ein Ziel");
     // Prüft auch die Reservierung; die eigene geht dabei in die Belegung über.
-    start_interaction_in_world(
+    start_or_join(
         world,
         entity,
         target.object_entity,
         &target.interaction_id,
+        Some(&target.slot),
         InteractionContext::npc(true, task.is_staff),
-        None,
     )
+}
+
+/// Am Slot einer Mehrpersonen-Interaktion, deren übrige Akteure fehlen:
+/// Phase [`TaskPhase::AwaitingPartners`] bis `jetzt + partner_wait`, Ereignis
+/// `AwaitingPartners` (kein `Arrived`, das folgt beim Start), Weckung zur
+/// Frist. Liefert die Frist.
+fn await_partners(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    mut task: CurrentTask,
+) -> SimTime {
+    let now = world.resource::<Clock>().now;
+    let until = now + world.resource::<QueueRules>().partner_wait_ticks();
+    task.phase = TaskPhase::AwaitingPartners { until };
+    task.expected_end = until;
+    emit(world, id, &task, TaskEventKind::AwaitingPartners { until });
+    let wake = capped(&task, until);
+    world.entity_mut(entity).insert(task);
+    schedule_wake(world, id, entity, wake);
+    until
+}
+
+/// Eine Mehrpersonen-Interaktion hat begonnen (`objects::start_or_join`):
+/// Die wartenden Mitglieder `partners` wechseln in die Interaktion bis
+/// `ends_at`, jedes mit genau einem `Arrived`, und werden zu ihrem Ende
+/// geweckt. Mitglieder ohne Task (Spieler) haben nur ihre `ActiveInteraction`.
+pub(crate) fn joint_started(world: &mut World, partners: &[(AgentId, Entity)], ends_at: SimTime) {
+    let now = world.resource::<Clock>().now;
+    for &(id, entity) in partners {
+        let Some(mut task) = world.get::<CurrentTask>(entity).cloned() else {
+            continue;
+        };
+        remember_place(world, entity, task.place);
+        task.phase = TaskPhase::Interacting { ends_at };
+        task.expected_end = ends_at;
+        emit(world, id, &task, TaskEventKind::Arrived { ends_at });
+        let wake = interaction_wake(Some(&task), ends_at, now);
+        world.entity_mut(entity).insert(task);
+        schedule_wake(world, id, entity, wake);
+    }
 }
 
 /// Bricht den Task ab: Ereignis, offene Kompensationen genau einmal in
@@ -1298,7 +1367,10 @@ fn arrive_at(
             }
             // Am Ziel: Interaktion über den Vertrag starten.
             match start_at_target(world, entity, &task) {
-                Ok(ends_at) => {
+                Ok(JoinOutcome::Waiting) => {
+                    await_partners(world, id, entity, task);
+                }
+                Ok(JoinOutcome::Started(ends_at)) => {
                     remember_place(world, entity, task.place);
                     task.phase = TaskPhase::Interacting { ends_at };
                     task.expected_end = ends_at;

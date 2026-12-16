@@ -430,6 +430,9 @@ pub fn outcome_text(decision: &Decision) -> String {
         DecisionOutcome::Waiting { until } => format!("{chosen}: wartet bis {}", clock(until)),
         DecisionOutcome::Completed => format!("{chosen}: sofort erledigt"),
         DecisionOutcome::Aborted(reason) => format!("{chosen}: {}", reason.as_str()),
+        DecisionOutcome::AwaitingPartners { until } => {
+            format!("{chosen}: wartet auf Mitakteur bis {}", clock(until))
+        }
     }
 }
 

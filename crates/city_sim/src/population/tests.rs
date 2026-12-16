@@ -1122,6 +1122,10 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // Reisen bewertet M1 nicht (kein Bedürfnis „travel“, Score nie
             // positiv); die Tram startet schon vor Notiz 0017 nie.
             .filter(|id| id.as_str() != "tram.board")
+            // Mehrpersonen-Interaktionen sind keine impliziten Kandidaten
+            // (Issue #48); `counter.handover` erreicht erst ein Task mit
+            // Warteschlange (ab 2.3 in mini).
+            .filter(|id| reg.interactions[id.as_str()].actors.len() <= 1)
             .cloned()
             .collect();
         let mut started: BTreeSet<String> = BTreeSet::new();

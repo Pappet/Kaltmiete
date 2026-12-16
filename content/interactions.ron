@@ -152,6 +152,29 @@ InteractionsFile(
             advertises: { "duty": 40 },
         ),
         Interaction(
+            // Zwei Akteure (Issue #48): Kundin und Personal an der Theke. Erst
+            // wenn beide da sind, beginnt die Übergabe; beide enden gemeinsam.
+            // Kein impliziter Kandidat der Aktionswahl, erreichbar nur über
+            // `Interact(id: "counter.handover")` (Kundin) und den Ruf
+            // „Kunde wartet“ (Personal). Der Tag `counter.serve` macht sie zur
+            // Pflicht von Bäckern und Verkäufern; bei der Auflösung über einen
+            // Tag wird sie übersprungen.
+            id: "counter.handover",
+            name: "Übergabe an der Theke",
+            tags: ["work", "counter.serve"],
+            // Kundin zuerst: Ihr Akteur führt die einmaligen Effekte aus.
+            actors: [
+                Actor(slot: "customer", animation: "counter_buy"),
+                Actor(slot: "staff", animation: "counter_serve"),
+            ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(40), Seconds(90)),
+            modes: [Npc, PlayerActive, PlayerAuto],
+            interruptible: Priority(90),
+            effects: [ ChangeNeed("social", 2) ],
+            advertises: { "duty": 40 },
+        ),
+        Interaction(
             id: "bakery.breakfast",
             name: "Frühstück beim Bäcker",
             tags: ["eat", "drink", "breakfast"],
