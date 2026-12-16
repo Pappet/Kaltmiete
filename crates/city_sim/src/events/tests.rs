@@ -1159,3 +1159,77 @@ fn fast_path_matches_full_run_with_queues() {
 fn partner_wait(reg: &Registry) -> u64 {
     crate::joint::QueueRules::from_registry(reg).partner_wait_ticks()
 }
+
+/// Ein Lauf von [`calls_serve_whole_queue`]: Reihenfolge der Bedienten,
+/// Abbrüche der Kundinnen, Ereignisse und Hash am Ende.
+fn whole_queue_run(
+    reg: &Registry,
+    baking: bool,
+    fast_path: bool,
+) -> (Vec<AgentId>, Vec<TaskEvent>, u64) {
+    let mut sim = setup(reg, 13);
+    let at = if baking { "bakehouse" } else { "bakery_floor" };
+    let baker = spawn_baker(&mut sim, BAKER, at);
+    if baking {
+        begin_implicit(&mut sim, BAKER, baker, OVEN, BAKE);
+    }
+    let customers: Vec<(AgentId, Entity)> = [3, 2, 1]
+        .into_iter()
+        .map(|i| (AgentId(i), spawn_customer(&mut sim, AgentId(i))))
+        .collect();
+    let mut events = Vec::new();
+    // Kundinnen 3 und 2 im selben Tick (Reihenfolge nach AgentId), Kundin 1
+    // zwei Ticks später; danach keine Ankunft mehr.
+    for &(id, entity) in &customers[..2] {
+        begin_queue(&mut sim, id, entity);
+    }
+    settle_queues(sim.world_mut());
+    sim.run_until(sim.now() + 2, fast_path);
+    events.extend(sim.drain_task_events());
+    let (id, entity) = customers[2];
+    begin_queue(&mut sim, id, entity);
+    settle_queues(sim.world_mut());
+    let end = sim.now() + 30 * MINUTE;
+    sim.run_until(end, fast_path);
+    events.extend(sim.drain_task_events());
+    assert!(sim.world().resource::<Calls>().is_empty(), "{events:?}");
+    assert!(inbox(&sim, baker).is_empty());
+    assert!(sim.world().resource::<Queues>().is_empty());
+    let order = events
+        .iter()
+        .filter(|e| {
+            e.kind
+                == TaskEventKind::QueueLeft {
+                    queue: QUEUE,
+                    served: true,
+                }
+        })
+        .map(|e| e.agent)
+        .collect();
+    (order, events, sim.state_hash())
+}
+
+/// Zu Abnahme 8 mit echten Rufen: Drei Kundinnen stehen an, ein Bäcker im
+/// Dienst (untätig im Laden oder backend im Backraum), danach keine
+/// Ankunft mehr. Nach jeder Übergabe entsteht der Ruf für die Nächste neu;
+/// alle drei werden in Einreihe-Reihenfolge bedient, ohne Abbruch, mit und
+/// ohne Ereignissprung gleich.
+#[test]
+fn calls_serve_whole_queue() {
+    let reg = test_registry();
+    for baking in [false, true] {
+        let (order, events, hash) = whole_queue_run(&reg, baking, true);
+        assert_eq!(
+            order,
+            vec![AgentId(2), AgentId(3), AgentId(1)],
+            "backend: {baking}, {events:?}"
+        );
+        for id in [1, 2, 3] {
+            assert!(aborts(&events, AgentId(id)).is_empty(), "{events:?}");
+        }
+        assert_eq!(interrupted_by(&events, BAKER).len(), usize::from(baking));
+        let (_, full_events, full_hash) = whole_queue_run(&reg, baking, false);
+        assert_eq!(events, full_events, "backend: {baking}");
+        assert_eq!(hash, full_hash, "backend: {baking}");
+    }
+}

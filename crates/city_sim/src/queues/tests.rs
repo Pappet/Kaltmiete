@@ -28,7 +28,7 @@ const HANDOVER: &str = "counter.handover";
 
 /// Kundin: zum Laden, kurz etwas anfassen (mit Kompensation), dann der
 /// Baustein `shop.queue_at_counter`. Personal: mehrere Übergaben an der
-/// Theke hintereinander (statt der Rufe aus Commit 7). Beide haben
+/// Theke hintereinander (ohne Ruf; Rufe prüft `events::tests`). Beide haben
 /// Eingaben und sind deshalb nie Kandidaten der Aktionswahl.
 const TASKS: &str = r#"
 #![enable(implicit_some)]
