@@ -1043,9 +1043,11 @@ pub fn dispatch_player_interaction_intents(world: &mut World) {
             room_accessible: true,
             is_staff: false,
         };
-        // Mehrpersonen-Interaktionen über denselben Weg wie für NPCs
-        // (Issue #48; getestet ab M4).
-        let _ = start_or_join(
+        // Mehrpersonen-Interaktionen über denselben Weg wie für NPCs (Issue
+        // #48). Warten kann der Spieler noch nicht (ohne Task gäbe es keine
+        // Frist, sein Slot bliebe belegt): Fehlen Mitakteure, gilt der Start
+        // als gescheitert (Warten am Slot folgt mit M4).
+        let outcome = start_or_join(
             world,
             player_entity,
             object_entity,
@@ -1053,6 +1055,11 @@ pub fn dispatch_player_interaction_intents(world: &mut World) {
             None,
             ctx,
         );
+        if outcome == Ok(JoinOutcome::Waiting)
+            && let Some(player) = world.get::<Agent>(player_entity).map(|a| a.id)
+        {
+            crate::joint::leave_joint(world, player);
+        }
     }
 }
 

@@ -591,3 +591,152 @@ fn travelling_customer_awaits_partners_on_arrival() {
         vec![(arrival, TaskEventKind::AwaitingPartners { until })]
     );
 }
+
+/// Ist der nächste Schritt eines Mitglieds dieselbe Interaktion am selben
+/// Objekt, tritt es nach dem regulären Ende einem neuen Joint bei, nicht dem
+/// beendeten: Der Partner wird normal fertig (mit `Finished`), das Mitglied
+/// wartet neu.
+#[test]
+fn same_interaction_again_opens_a_new_joint() {
+    let mut reg = test_registry();
+    reg.load_tasks_str(
+        r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.handover_twice",
+            name: "Zweimal übergeben",
+            inputs: ["object"],
+            advertises: { "social": 10 },
+            allowed_in: ["test"],
+            steps: [
+                Interact(id: "counter.handover", at: "$object"),
+                Interact(id: "counter.handover", at: "$object"),
+            ],
+            max_duration: Hours(1),
+        ),
+    ],
+)
+"#,
+    )
+    .unwrap();
+    let (mut sim, customer, baker) = setup(&reg, 14);
+    // Die Kundin (kleinere `AgentId`) endet im gemeinsamen Tick zuerst.
+    let outcome = begin(
+        &mut sim,
+        CUSTOMER,
+        customer,
+        COUNTER,
+        "test.handover_twice",
+        None,
+    );
+    assert!(matches!(outcome, BeginOutcome::AwaitingPartners { .. }));
+    let BeginOutcome::Interacting { ends_at } =
+        begin(&mut sim, BAKER, baker, COUNTER, HANDOVER, None)
+    else {
+        panic!("Übergabe muss starten");
+    };
+    sim.drain_task_events();
+    sim.run_until(ends_at + 1, true);
+    let events = sim.drain_task_events();
+    assert_eq!(
+        kinds(&events, BAKER),
+        vec![
+            (ends_at, TaskEventKind::StepFinished),
+            (ends_at, TaskEventKind::Finished),
+        ]
+    );
+    let until = ends_at + partner_wait(&sim);
+    assert_eq!(
+        phase(&sim, customer),
+        Some(TaskPhase::AwaitingPartners { until })
+    );
+    assert_eq!(occupant(&sim, COUNTER, "customer"), Some(CUSTOMER));
+    assert_eq!(occupant(&sim, COUNTER, "staff"), None);
+    let (_, joint) = joints(&sim).of_agent(CUSTOMER).unwrap();
+    assert_eq!(joint.agents(), vec![CUSTOMER]);
+    assert_eq!(joint.ends_at, None);
+    assert_eq!(joint.opened_at, ends_at);
+    assert!(!joints(&sim).contains(BAKER));
+}
+
+/// Der Spieler nutzt denselben Weg (`Intent::ChooseInteraction`). Warten
+/// kann er noch nicht: Fehlt der Mitakteur, bleibt nichts belegt; wartet das
+/// Personal schon am Slot, beginnt die Übergabe für beide.
+#[test]
+fn player_joins_but_does_not_wait() {
+    let reg = test_registry();
+    let (mut sim, _, baker) = setup(&reg, 15);
+    let player = AgentId(9);
+    let bakery = place(&sim, "bakery_floor");
+    let entity = sim.spawn_agent(player);
+    sim.world_mut()
+        .entity_mut(entity)
+        .insert(crate::components::PlayerControlled);
+    let known = home_known(&sim);
+    sim.place_agent(entity, bakery, known);
+    let choose = city_core::Intent::ChooseInteraction {
+        object: COUNTER,
+        interaction: HANDOVER.into(),
+    };
+
+    sim.push_intent(sim.now(), choose.clone()).unwrap();
+    sim.step();
+    assert!(sim.world().get::<ActiveInteraction>(entity).is_none());
+    assert_eq!(occupant(&sim, COUNTER, "customer"), None);
+    assert!(joints(&sim).is_empty());
+
+    let outcome = begin(&mut sim, BAKER, baker, COUNTER, HANDOVER, None);
+    assert!(matches!(outcome, BeginOutcome::AwaitingPartners { .. }));
+    sim.push_intent(sim.now(), choose).unwrap();
+    sim.step();
+    let ends_at = sim
+        .world()
+        .get::<ActiveInteraction>(entity)
+        .expect("Spieler ist beigetreten")
+        .ends_at;
+    assert_eq!(occupant(&sim, COUNTER, "customer"), Some(player));
+    assert_eq!(phase(&sim, baker), Some(TaskPhase::Interacting { ends_at }));
+}
+
+/// Das gemeinsame Ende ist das Minimum der Klemmen je Mitglied: Kurz vor
+/// Feierabend des Bäckers endet die Übergabe für beide mit seinem
+/// Arbeitsblock, obwohl die Kundin sie startet und keine Klemme hat.
+#[test]
+fn common_end_is_the_earliest_clamp_of_any_member() {
+    use crate::day_plan::{BlockKind, DayPlans};
+    let reg = test_registry();
+    let (mut sim, customer, baker) = setup(&reg, 16);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    let block = sim
+        .world()
+        .get::<DayPlans>(baker)
+        .and_then(|p| p.block_at(sim.now()))
+        .cloned()
+        .expect("Bäcker hat um 09:00 einen Planblock");
+    assert_eq!(block.kind, BlockKind::Work);
+    let block_end = SimTime::at(0, 0, 0) + u64::from(block.end_minute) * SimTime::TICKS_PER_MINUTE;
+    // Kürzer als die kürzeste Übergabe (40 s).
+    sim.run_until(SimTime(block_end.ticks() - 30), true);
+    for (id, entity) in [(CUSTOMER, customer), (BAKER, baker)] {
+        quiet(&mut sim, id, entity);
+    }
+    // Der Bäcker wartet, die Kundin vervollständigt: Auch die Klemme eines
+    // Mitglieds, das nicht zieht, zählt.
+    begin(&mut sim, BAKER, baker, COUNTER, HANDOVER, None);
+    let outcome = begin(&mut sim, CUSTOMER, customer, COUNTER, HANDOVER, None);
+    assert!(
+        matches!(outcome, BeginOutcome::Interacting { ends_at } if ends_at == block_end),
+        "Ende beim Feierabend des Bäckers"
+    );
+    for entity in [customer, baker] {
+        assert_eq!(
+            sim.world()
+                .get::<ActiveInteraction>(entity)
+                .unwrap()
+                .ends_at,
+            block_end
+        );
+    }
+}

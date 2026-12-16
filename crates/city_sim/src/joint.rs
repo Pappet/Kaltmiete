@@ -207,8 +207,12 @@ impl Joints {
 ///    ohne Malus); ihr eigenes `leave_joint` findet keinen Eintrag mehr. Ihre
 ///    Slots gibt ihr eigener `cancel_interaction` frei, Effekte über die Zeit
 ///    gelten anteilig.
-/// 2. Sonst (noch nicht gestartet oder regulär beendet) geht nur das
-///    Mitglied selbst. Bei einem nicht gestarteten Joint gibt es dabei seinen
+/// 2. Regulär beendet (`ends_at <= now`): Alle Mitglieder enden in diesem
+///    Tick; der ganze Eintrag fällt beim ersten weg. Ihre Slots gibt
+///    `advance_interactions` frei. So tritt ein Mitglied, dessen nächster
+///    Schritt dieselbe Interaktion am selben Objekt ist, einem neuen Joint
+///    bei statt dem beendeten.
+/// 3. Noch nicht gestartet: Nur das Mitglied selbst geht und gibt seinen
 ///    Slot frei (es hat keine `ActiveInteraction`); die anderen warten weiter.
 pub(crate) fn leave_joint(world: &mut World, id: AgentId) {
     let now = world.resource::<Clock>().now;
@@ -219,7 +223,11 @@ pub(crate) fn leave_joint(world: &mut World, id: AgentId) {
     else {
         return;
     };
-    if joint.ends_at.is_some_and(|end| end > now) {
+    if joint.ends_at.is_some_and(|end| end <= now) {
+        world.resource_mut::<Joints>().remove(&key);
+        return;
+    }
+    if joint.ends_at.is_some() {
         world.resource_mut::<Joints>().remove(&key);
         for partner in joint.agents().into_iter().filter(|&a| a != id) {
             let Some(&entity) = world.resource::<AgentIndex>().0.get(&partner) else {
@@ -239,13 +247,11 @@ pub(crate) fn leave_joint(world: &mut World, id: AgentId) {
     let Some((key, slot)) = world.resource_mut::<Joints>().remove_member(id) else {
         return;
     };
-    if joint.ends_at.is_none() {
-        let object = world.resource::<ObjectIndex>().0.get(&key.object).copied();
-        if let Some(mut state) = object.and_then(|e| world.get_mut::<ObjectState>(e))
-            && state.occupied_slots.get(&slot) == Some(&id)
-        {
-            state.occupied_slots.remove(&slot);
-        }
+    let object = world.resource::<ObjectIndex>().0.get(&key.object).copied();
+    if let Some(mut state) = object.and_then(|e| world.get_mut::<ObjectState>(e))
+        && state.occupied_slots.get(&slot) == Some(&id)
+    {
+        state.occupied_slots.remove(&slot);
     }
 }
 
