@@ -3,6 +3,8 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-14
 - **Phase:** 1 (M1, Aufgabe 1.8, Issue #11)
+- **Ergänzt durch:** 0026 (Zugang zu Verkaufsräumen von Betrieben über das
+  Kundenfenster, Weg hinaus nach Ladenschluss)
 
 ## Kontext
 
@@ -25,6 +27,10 @@ definierter Abbruch.
   bleibt er am letzten erreichten Ort und routet ohne diesen Ort neu. Gibt es
   keinen Weg, bricht der Task mit „Ziel unerreichbar“ ab und der Agent wählt
   im Folgetick neu.
+  *Nachtrag:* Seit Notiz 0026 (#51) gilt für Verkaufsräume von Betrieben ein
+  Prädikat mit Kundenfenster: von außen betreten bis zum letzten Einlass,
+  innerhalb der Einheit bewegen immer, Neues beginnen bis zum Ladenschluss.
+  Die Wegsuche prüft jede Kante von ihrem Startort aus.
 - **Am Ziel** startet die Interaktion direkt über den Vertrag, nicht über eine
   neue Bewertung, denn die Kandidaten stammen vom alten Ort. Scheitert der
   Start (Slot belegt, Bedingung verletzt), ist das ein Abbruch mit Grund.

@@ -3,6 +3,8 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-16
 - **Phase:** 2 (M2, Aufgabe 2.2, Issue #48)
+- **Ergänzt durch:** 0026 (Ruf bei Schichtbeginn, Schlange ohne Uhr an
+  Betriebsorten, Ladenschluss als Unterbrechung mit Priorität 100)
 
 ## Kontext
 
@@ -281,6 +283,8 @@ Die CSV-Zeilen `warten_mittel_min`, `warten_max_min`, `ungeduld` und
   fremde Initiative. Das Warten am Slot begrenzt `partner_wait`.
 - **Ruf bei Schichtbeginn ohne Ortswechsel.** Verschoben auf 2.5: Das braucht
   ein zeitgesteuertes Ereignis.
+  *Nachtrag:* umgesetzt in Notiz 0026 (#51) als Fahrplan-Term je
+  Dienstbeginn.
 - **Höchstdauer des Tasks als weitere Klemme des gemeinsamen Endes.**
   Verworfen: Bei einer Interaktion mit einem Akteur bricht die Höchstdauer ab
   statt zu kürzen (Notiz 0021), ein Joint soll sich nicht anders verhalten.
@@ -324,6 +328,9 @@ Die CSV-Zeilen `warten_mittel_min`, `warten_max_min`, `ungeduld` und
 - **Lücke bei Schichtbeginn:** Personal, das schon im Laden ist, wenn seine
   Schicht beginnt, wird erst bei der nächsten Änderung am Ort gerufen (kein
   Polling). Den Ruf bei Schichtbeginn ergänzt 2.5.
+  *Nachtrag:* Die Lücke ist mit Notiz 0026 (#51) geschlossen. Schlangen an
+  Betriebsorten lassen seitdem ohne Uhr zu: Wer ansteht, wird nach
+  Ladenschluss noch bedient, das Personal bleibt so lange.
 - **Angenommener Ruf bei leerer Schlange:** Leert sich die Schlange, nachdem
   der Ruf angenommen wurde, wartet das Personal bis zu `partner_wait` am
   Staff-Slot und bricht dann mit „Mitakteur fehlt“ ab. Der Malus wirkt nicht

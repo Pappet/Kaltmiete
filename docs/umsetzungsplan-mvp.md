@@ -239,7 +239,7 @@ Phase 2a und 2b.
 | 2.2 | Mehrpersonen-Interaktion und Warteschlange an der Kasse; Unterbrechungen mit Priorität | [H] |
 | 2.3 | Inventar mit Eigentümern; Ware im Laden, Bezahlen, Rückgabe bei Abbruch – umgesetzt (#49, Notiz 0025), mit Brotkauf und Kühlschränken im Mini-Viertel (zusammen mit O11 und dem Personalessen im Arbeitsblock, Entscheidungen E1–E3). Offen: der zweite Stehtisch im Kiosk gegen den Abbruch nach dem Bezahlen (O25, E4); er macht den Wochen-Test für `pantry.store` rot (Notiz 0025) | [H] |
 | 2.4 | Konten (Person, Haushalt, Betrieb, Außenwelt), Löhne wöchentlich, Lieferungen; proptest Geld-Erhaltung | [H] |
-| 2.5 | Betriebe mit Öffnungszeiten, Personal, Beständen; Randfall-Regel 1 (Ladenschluss) | [H] |
+| 2.5 | Betriebe mit Öffnungszeiten, Personal, Beständen; Randfall-Regel 1 (Ladenschluss) – umgesetzt (#51, Notiz 0026): Bäckerei und Kiosk als Betriebe mit Kundenfenster nach Personal, Bestand, Lieferung bzw. Backen, Laufkundschaft und Ladenschluss; `ClosingTime(15)` in `mini_7_tage` und `last_300`. Offen: Kürzen einer laufenden Pflicht-Interaktion bei der Freigabe und ob Spieler das Personal halten (Notiz 0026) | [H] |
 | 2.6 | Randfall-Regeln 2 (Haushalts-Koordination) und 3 (Sozialleistung, Tafel, Notunterkunft) | [H] |
 | 2.7 | Raumklima: Temperatur pro Raum, Heizung als Smart Object, Auskühlung gegen die feste Außentemperatur-Kurve aus `balance.ron` | [H] |
 | 2.8 | Verschleiß und Defekte (Heizung, Wasserhahn, Herd, Bett); Rolle Handwerker mit Aufträgen | [H] |

@@ -483,6 +483,8 @@ Jedes Mietverhältnis hat eine Zufriedenheit von 0 bis 100, die täglich um 04:0
 ### Betriebe
 
 - Betriebe führen Konto, Bestand, Preise, Öffnungszeiten und Personal.
+- Eine Betriebsdefinition (`content/businesses.ron`) legt Sortiment, Zielbestand, Versorgung (Lieferung im Stundentakt oder eigene Herstellung) und die Rollen des Personals fest; die Ladeneinheit verweist darauf. Preise stehen im Warenkatalog. Nur Einheiten mit Verweis sind Betriebe (Notiz 0026).
+- Für Kundschaft ist ein Betrieb nur offen, solange Personal mit passender Rolle und Arbeitsort im Dienst ist; ohne Dienst im Plan ist er „heute geschlossen“. Laufkundschaft von außerhalb bringt je Öffnungstag einen festen Betrag und nimmt pauschal Ware ab.
 - Sie zahlen Löhne, Miete, Energie und Wareneinkauf aus ihren Einnahmen.
 - Wirtschaftliche Ausfälle (Minus, Schließung, Personalausfall) regelt das Kapitel Randfälle.
 
@@ -762,7 +764,7 @@ Task(
 )
 ```
 
-`AdmissionOpenOnArrival` ist erfüllt, wenn die geschätzte Ankunft vor dem letzten Einlass liegt (Ladenschluss minus 15 Spielminuten, siehe Randfälle) und die geschätzte Gesamtdauer im Laden vor Ladenschluss endet. Bis 2.5 gibt es keinen letzten Einlass; geprüft wird die Öffnungszeit aus Sicht der Kundschaft bei Ankunft und am Ende des Besuchs. `StaffOnDuty` verlangt, dass zu beiden Zeitpunkten jemand anderes im Dienst an diesem Laden ist.
+`AdmissionOpenOnArrival` ist erfüllt, wenn die geschätzte Ankunft vor dem letzten Einlass liegt (Ladenschluss minus 15 Spielminuten, siehe Randfälle) und die geschätzte Gesamtdauer im Laden vor Ladenschluss endet. Seit 2.5 (Notiz 0026) gilt das bei Betrieben gegen das Kundenfenster (Öffnungszeit geschnitten mit dem Dienst des Personals): Ankunft von außen vor dem letzten Einlass, Ende des Besuchs vor dem Ladenschluss. An Orten ohne Betrieb (Maklerbüro, Tafel) gilt die Öffnungszeit bei Ankunft und am Ende des Besuchs. `StaffOnDuty` verlangt, dass zu beiden Zeitpunkten jemand anderes im Dienst an diesem Laden ist.
 
 Stand 2.3 (Notiz 0025, `content/tasks.ron`):
 
@@ -1002,9 +1004,10 @@ Lebenssimulationen scheitern an Randfällen, nicht am Normalfall; die Regeln 1 b
 ### 1. Öffnungszeiten und Ladenschluss
 
 - **Letzter Einlass:** 15 Spielminuten vor Ladenschluss (Startwert) schließt die Zugangsregel für neue Kunden; Tasks mit Ankunft danach werden gar nicht erst Kandidaten.
-- Wer bereits im Laden ist, darf seinen Task beenden. Das Kassenpersonal bleibt, bis die Schlange leer ist; das verlängert seine Schicht.
+- Wer bereits im Laden ist, darf seinen Task beenden. Das Kassenpersonal bleibt, bis die Schlange leer ist; das verlängert seine Schicht. Gehalten wird ab dem letzten Einlass, solange Kundschaft im Laden, in der Schlange oder an der Kasse ist; Wartende werden auch nach Ladenschluss noch bedient (Notiz 0026).
 - Zum Ladenschluss erhalten verbliebene Kunden das Abbruchereignis „Laden schließt": Ware zurücklegen (Rollback `ReturnGoods`), Laden verlassen.
 - Niemand wird eingeschlossen: Zugangsregeln gelten nur für das Betreten. Der Weg nach draußen ist für Anwesende immer offen; abgeschlossene Außentüren lassen sich von innen öffnen.
+- Stand 2.5 (Notiz 0026): Ein Abbruch durch den Ladenschluss hat keinen Malus. Wer nach Schluss ohne Task im Laden steht, verlässt ihn über den Task `shop.leave`. Die Regel gilt nur für Betriebe; „Personal nicht erschienen“ (Randfall 3) kommt mit der Aushilfe.
 
 ### 2. Haushalts-Koordination
 
