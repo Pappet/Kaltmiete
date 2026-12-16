@@ -13,8 +13,9 @@ bei 60 oder darunter liegt. Seitdem fallen Beschäftigte nachts auf Hygiene 0.
 Gemessen über die Seeds 1–12, je sieben Tage, alle 5 Minuten, auf main
 (0e7a544, mit Task-Schicht, Raumklima und Konten): 154 Strähnen länger als
 zwei Stunden unter Hygiene 10, je Seed 2–8 Bewohner, die längste 545 Minuten.
-Vor diesen Änderungen (Stand e39eef9) waren es 155 Strähnen bei 2–7 Bewohnern
-je Seed. Die Kandidatentabellen im `DecisionLog` zeigen drei Ursachen; die
+Vor diesen Änderungen (Stand e39eef9) waren es mit derselben Messung 155
+Strähnen bei 2–7 Bewohnern je Seed; von den zwölf Seeds weicht nur Seed 2 ab
+(21 Strähnen bei 7 Bewohnern gegen 20 bei 8). Die Kandidatentabellen im `DecisionLog` zeigen drei Ursachen; die
 Aufteilung unten ist auf dem Stand e39eef9 ausgezählt.
 
 1. **Eine Dusche reicht nicht über den Tag (111 von 155).**
@@ -160,7 +161,9 @@ abgeschätzt, nicht gemessen.
 - Seeds 1–12, je sieben Tage, gemessen nach dem Merge von main: keine
   Strähne länger als zwei Stunden unter Hygiene 10 (main: 154). Die längste Zeit unter 10 sind 35 Minuten, die niedrigste
   Hygiene liegt bei 8,4.
-- Szenario „Mini-Viertel, 7 Tage“ mit Hygiene erfüllt für die Seeds 1–12.
+- Szenario „Mini-Viertel, 7 Tage“ mit Hygiene erfüllt für die Seeds 1–12,
+  nach dem Merge mit allen fünf Erwartungen (auch `MoneyConservation`) neu
+  geprüft.
 - Begonnene Duschen je Seed in sieben Tagen: 277–288 → 310–324. Zwei
   Duschen eines Bewohners liegen mindestens 230 Minuten auseinander.
 - Seed 1, Mittel über die Tage bzw. Minimum (Bericht `--report csv` des
@@ -204,8 +207,9 @@ abgeschätzt, nicht gemessen.
     Morgenroutine. Ohne Mahlzeit dort (`stove.cook`, `bakery.breakfast`,
     `kiosk.snack`) bleiben vorher (main 0e7a544) 242 (24,9 %), nachher 289
     (29,7 %). In 10 Seeds sind es mehr, in einem gleich viele, in einem
-    weniger. Auf dem Stand e39eef9 waren es vorher 245 (25,2 %); die
-    Nachher-Werte sind vor und nach dem Merge gleich.
+    weniger. Auf dem Stand e39eef9 waren es vorher 245 (25,2 %); der
+    Unterschied liegt allein in Seed 2. Die Nachher-Werte sind vor und nach
+    dem Merge gleich.
   - Der Zuwachs liegt fast ganz bei Tagen, an denen eine Mahlzeit unter den
     fünf protokollierten besten Kandidaten stand und nicht gewählt wurde: 99
     → 142. Tage ganz ohne angebotene Mahlzeit: 143 → 147.
