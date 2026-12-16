@@ -1,0 +1,61 @@
+# Kochtopf mit Deckel (props/clutter/cooking_pot.glb)
+# Kaltmiete Basic Asset – Edelstahl-Kochtopf (Ø 22 cm, H 19 cm) mit Glasdeckel und zwei Seitengriffen, Boden bei z = 0.
+# Ausrichtung: Seitengriffe links/rechts (±X), passend für Kochplatten von stove.sculta.
+
+# Topfkörper (schwerer Kapselboden + Edelstahlwand + Schüttrand, innen hohl)
+pot_body = revolve([
+    (0.098, 0.000),
+    (0.104, 0.004),
+    (0.104, 0.014),
+    (0.110, 0.016),
+    (0.110, 0.132),
+    (0.115, 0.137),
+    (0.114, 0.140),
+    (0.105, 0.140),
+    (0.104, 0.132),
+    (0.104, 0.016),
+    (0.000, 0.016),
+], segs=36)
+  | smooth(45)
+  | mat("brushed_steel", color=(0.76, 0.78, 0.80), metallic=0.90, roughness=0.22)
+
+# Zwei Edelstahl-Seitengriffe (±X) mit Anschweißlaschen außen an der Topfwand
+_pad_l = box(0.008, 0.072, 0.020, at=(-0.111, 0, 0.104)) | bevel(all, 0.002, segs=1)
+_pad_r = box(0.008, 0.072, 0.020, at=( 0.111, 0, 0.104)) | bevel(all, 0.002, segs=1)
+_handle_r = arc_tube(center=(0, 0, 0), rx=0.036, rz=0.028, start=-90, end=90, r=0.0055)
+  | rot(90, 0, 0)
+  | move(0.111, 0, 0.104)
+_handle_l = arc_tube(center=(0, 0, 0), rx=0.036, rz=0.028, start=-90, end=90, r=0.0055)
+  | rot(90, 0, 180)
+  | move(-0.111, 0, 0.104)
+
+# Edelstahl-Deckelrand + Deckelknauf-Bügel
+_lid_rim = revolve([
+    (0.104, 0.138),
+    (0.114, 0.138),
+    (0.114, 0.146),
+    (0.102, 0.146),
+    (0.102, 0.138),
+], segs=36)
+_knob_plate = cyl(0.020, 0.006, segs=20, z0=0.165)
+_knob_arch = arc_tube(center=(0, 0, 0), rx=0.026, rz=0.022, start=0, end=180, r=0.0055)
+  | move(0, 0, 0.167)
+
+steel_fittings = union([_pad_l, _pad_r, _handle_r, _handle_l, _lid_rim, _knob_plate, _knob_arch])
+  | smooth(35)
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# Leicht gewölbter Glasdeckel (halbtransparent)
+lid_glass = revolve([
+    (0.104, 0.141),
+    (0.104, 0.145),
+    (0.072, 0.157),
+    (0.032, 0.165),
+    (0.000, 0.167),
+    (0.000, 0.162),
+    (0.032, 0.160),
+    (0.072, 0.152),
+    (0.104, 0.141),
+], segs=32)
+  | smooth(45)
+  | mat("lid_glass", color=(0.80, 0.89, 0.92), alpha=0.40, roughness=0.08, metallic=0.05)

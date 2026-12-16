@@ -1,6 +1,6 @@
 # Vorschau-Katalog: Prozedurale Basic-Assets (`.sculta`)
 
-Übersicht aller 34 parametrischen Basic-Assets unter `assets/sources/props/`.
+Übersicht aller 43 parametrischen Basic-Assets unter `assets/sources/props/`.
 Die zugehörigen `.glb`-Dateien werden mit `./scripts/build-assets.sh` erzeugt; die
 Vorschaubilder lassen sich mit `./scripts/build-assets.sh --render assets/sources/previews`
 jederzeit aktualisieren. Hinweise zu Maßstab, Palette, Workflow und Fallstricken
@@ -25,7 +25,7 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Toilette](props/sanitary/toilet.sculta)<br>`props/sanitary/toilet.glb` | ![Toilette](previews/toilet.png) | [Dusche](props/sanitary/shower.sculta)<br>`props/sanitary/shower.glb` | ![Dusche](previews/shower.png) |
 | [Waschbecken & Hahn](props/sanitary/faucet.sculta)<br>`props/sanitary/faucet.glb` | ![Waschbecken](previews/faucet.png) | [Waschmaschine](props/sanitary/washing_machine.sculta)<br>`props/sanitary/washing_machine.glb` | ![Waschmaschine](previews/washing_machine.png) |
 
-## Alltag, Getränke & Verpackungen (8)
+## Alltag, Getränke & Verpackungen (17)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
@@ -33,6 +33,11 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Wasserflasche](props/clutter/water_bottle.sculta)<br>`props/clutter/water_bottle.glb` | ![Wasserflasche](previews/water_bottle.png) | [Bierkasten](props/clutter/beer_crate.sculta)<br>`props/clutter/beer_crate.glb` | ![Bierkasten](previews/beer_crate.png) |
 | [Umzugskarton](props/clutter/cardboard_box.sculta)<br>`props/clutter/cardboard_box.glb` | ![Umzugskarton](previews/cardboard_box.png) | [Karton (offen)](props/clutter/cardboard_box_open.sculta)<br>`props/clutter/cardboard_box_open.glb` | ![Karton offen](previews/cardboard_box_open.png) |
 | [Pizzakarton](props/clutter/pizza_box.sculta)<br>`props/clutter/pizza_box.glb` | ![Pizzakarton](previews/pizza_box.png) | [Müllsack](props/clutter/trash_bag.sculta)<br>`props/clutter/trash_bag.glb` | ![Müllsack](previews/trash_bag.png) |
+| [Kaffeetasse](props/clutter/coffee_mug.sculta)<br>`props/clutter/coffee_mug.glb` | ![Kaffeetasse](previews/coffee_mug.png) | [Tellerstapel](props/clutter/plate_stack.sculta)<br>`props/clutter/plate_stack.glb` | ![Tellerstapel](previews/plate_stack.png) |
+| [Kochtopf](props/clutter/cooking_pot.sculta)<br>`props/clutter/cooking_pot.glb` | ![Kochtopf](previews/cooking_pot.png) | [Bratpfanne](props/clutter/frying_pan.sculta)<br>`props/clutter/frying_pan.glb` | ![Bratpfanne](previews/frying_pan.png) |
+| [Milchtüte 1 l](props/clutter/milk_carton.sculta)<br>`props/clutter/milk_carton.glb` | ![Milchtüte](previews/milk_carton.png) | [Konservendose](props/clutter/tin_can.sculta)<br>`props/clutter/tin_can.glb` | ![Konservendose](previews/tin_can.png) |
+| [4er-Pack Toilettenpapier](props/clutter/toilet_paper_pack.sculta)<br>`props/clutter/toilet_paper_pack.glb` | ![4er-Pack Toilettenpapier](previews/toilet_paper_pack.png) | [Poststapel](props/clutter/mail_stack.sculta)<br>`props/clutter/mail_stack.glb` | ![Poststapel](previews/mail_stack.png) |
+| [Kokos-Fußmatte](props/clutter/doormat.sculta)<br>`props/clutter/doormat.glb` | ![Kokos-Fußmatte](previews/doormat.png) | | |
 
 ## Gewerbe, Straße & Hof (8)
 
