@@ -318,8 +318,12 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
     Frühstück 52 → 21 (alle Frühstücksabbrüche 54 → 21). Dazu kommt mit dem
     Tisch ein Brotkauf, der nach dem Bezahlen abbricht (ohne ihn keiner):
     Seed 28, Tag 5 07:52, zu Hause ist keine Alternative des `FirstOf`
-    ausführbar („Bedingung nicht erfüllt“, Hunger 54). Das Brot wird später
-    gegessen. „Bedingung nicht erfüllt“ insgesamt 933 → 100.
+    ausführbar („Bedingung nicht erfüllt“). Am einzigen Slot des
+    Kühlschranks isst gerade ein Mitglied desselben Haushalts (`food.eat`,
+    noch knapp 6 min); `food.eat` und `pantry.store` brauchen beide diesen
+    Slot. Der Hunger (54) hätte das Essen erlaubt. Das Brot wird später
+    gegessen. „Bedingung nicht erfüllt“ insgesamt 933 → 100. Ein Brotkauf
+    kann so auch ohne den Tisch abbrechen (offen, nicht Teil von E4).
   - Nebenwirkungen: 23 % mehr Imbisse (3864 → 4732 Einkäufe), Mehrfach-Imbiss
     auf Seed 1 21 → 53 (O23, so viele wie vor F7), weniger Frühstück (2341 →
     2129) und Brot (250 → 215 Stück, weiter in allen 36 Läufen). Umsatz über
