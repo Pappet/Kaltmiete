@@ -1056,3 +1056,54 @@ fn full_queue_turns_away() {
         vec![(at_queue, AbortReason::ContractFailed)]
     );
 }
+
+/// Umfang des Issues, „Grenze aus Persönlichkeit und Bedürfnissen“: Die
+/// Dringlichkeit der beworbenen Bedürfnisse verlängert die Geduld um den
+/// Faktor `1 + 0.5·u`; nicht beworbene zählen nicht. Unter- und Obergrenze
+/// klemmen.
+#[test]
+fn patience_grows_with_urgency_and_is_clamped() {
+    use crate::ai::NeedCurves;
+    use crate::components::Needs;
+    let reg = registry();
+    let curves = NeedCurves::from_registry(&reg);
+    let rules = QueueRules::from_registry(&reg);
+    assert_eq!(rules.0.patience_base_minutes, 8);
+    let calm = Personality {
+        conscientiousness: 0.0,
+        activity: 0.0,
+        ..Personality::default()
+    };
+    let hunger = |value: f32| Needs {
+        values: BTreeMap::from([("hunger".to_owned(), value)]),
+        updated_at: SimTime(0),
+    };
+    let eat = BTreeMap::from([("hunger".to_owned(), 40)]);
+    let duty = BTreeMap::from([("duty".to_owned(), 40)]);
+    let minutes = |p: &Personality, n: &Needs, a: &BTreeMap<String, i32>, r: &QueueRules| {
+        patience_ticks(p, n, a, &curves, r) as f32 / SimTime::TICKS_PER_MINUTE as f32
+    };
+    // Hunger 100: u = 0; Hunger 40: u = 0.5; Hunger 0: u = 1.
+    assert_eq!(minutes(&calm, &hunger(100.0), &eat, &rules), 8.0);
+    assert_eq!(minutes(&calm, &hunger(40.0), &eat, &rules), 10.0);
+    assert_eq!(minutes(&calm, &hunger(0.0), &eat, &rules), 12.0);
+    // Hunger, den der Task nicht bewirbt, verlängert nichts.
+    assert_eq!(minutes(&calm, &hunger(0.0), &duty, &rules), 8.0);
+
+    // Obergrenze: 15 · 1.3 · 1.5 = 29.25 → 20.
+    let mut long = rules.clone();
+    long.0.patience_base_minutes = 15;
+    let careful = Personality {
+        conscientiousness: 1.0,
+        ..calm
+    };
+    assert_eq!(minutes(&careful, &hunger(0.0), &eat, &long), 20.0);
+    // Untergrenze: 2 · 0.7 = 1.4 → 2.
+    let mut short = rules.clone();
+    short.0.patience_base_minutes = 2;
+    let restless = Personality {
+        activity: 1.0,
+        ..calm
+    };
+    assert_eq!(minutes(&restless, &hunger(100.0), &eat, &short), 2.0);
+}

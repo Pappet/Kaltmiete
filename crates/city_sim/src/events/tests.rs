@@ -1170,6 +1170,107 @@ fn queues_and_events_change_the_hash() {
     }
 }
 
+/// Zu Abnahme 6 (a): Nicht nur das Vorhandensein, auch der Inhalt von
+/// `Inbox` und `Interrupted` geht in den Hash. Ausgang ist eine Welt mit
+/// einem Ereignis in der `Inbox` und einer Marke; jede Änderung des Inhalts
+/// ändert den Hash, und alle Hashes sind verschieden.
+#[test]
+fn inbox_and_marker_contents_change_the_hash() {
+    let reg = test_registry();
+    let event = |sim: &SimWorld, priority: u8, object: ObjectId| SimEvent {
+        kind: EventKind::CustomerWaiting,
+        priority,
+        raised_at: sim.now(),
+        object,
+        interaction: HANDOVER.into(),
+        slot: "staff".into(),
+    };
+    let marker = |task: &str, object: ObjectId| Interrupted {
+        event: key(),
+        resume_task: task.into(),
+        resume_bindings: BTreeMap::from([(OBJECT_BINDING.to_owned(), Binding::Object(object))]),
+    };
+    let base = || {
+        let mut sim = setup(&reg, 2);
+        let baker = spawn_baker(&mut sim, BAKER, "bakery_floor");
+        off_duty(&mut sim, baker);
+        let e = event(&sim, CUSTOMER_WAITING_PRIORITY, COUNTER);
+        sim.world_mut()
+            .entity_mut(baker)
+            .insert((Inbox(vec![e]), marker(BAKE, OVEN)));
+        (sim, baker)
+    };
+    let reference = base().0.state_hash();
+    assert_eq!(base().0.state_hash(), reference, "gleiche Welten");
+
+    type Change<'a> = (&'a str, Box<dyn Fn(&mut SimWorld, Entity) + 'a>);
+    let changes: Vec<Change> = vec![
+        (
+            "andere Priorität",
+            Box::new(|sim, baker| {
+                let e = event(sim, 70, COUNTER);
+                sim.world_mut().entity_mut(baker).insert(Inbox(vec![e]));
+            }),
+        ),
+        (
+            "anderes Objekt",
+            Box::new(|sim, baker| {
+                let e = event(sim, CUSTOMER_WAITING_PRIORITY, FLOOR_SPOT);
+                sim.world_mut().entity_mut(baker).insert(Inbox(vec![e]));
+            }),
+        ),
+        (
+            "zweites Ereignis",
+            Box::new(|sim, baker| {
+                let mut inbox = Inbox(vec![event(sim, CUSTOMER_WAITING_PRIORITY, COUNTER)]);
+                inbox.insert(event(sim, 30, FLOOR_SPOT));
+                sim.world_mut().entity_mut(baker).insert(inbox);
+            }),
+        ),
+        (
+            "anderer resume_task",
+            Box::new(move |sim, baker| {
+                sim.world_mut()
+                    .entity_mut(baker)
+                    .insert(marker(SERVE, OVEN));
+            }),
+        ),
+        (
+            "andere resume_bindings",
+            Box::new(move |sim, baker| {
+                sim.world_mut()
+                    .entity_mut(baker)
+                    .insert(marker(BAKE, BOARD));
+            }),
+        ),
+    ];
+    let mut seen = BTreeMap::new();
+    for (name, change) in &changes {
+        let (mut sim, baker) = base();
+        change(&mut sim, baker);
+        let hash = sim.state_hash();
+        assert_ne!(hash, reference, "{name}");
+        if let Some(other) = seen.insert(hash, *name) {
+            panic!("{name} und {other} ergeben denselben Hash");
+        }
+    }
+}
+
+/// `interrupts`: `Priority(n)` nur bei Priorität echt über `n` (Issue: „nur
+/// wenn seine Priorität über der Unterbrechbarkeit liegt“), `Never` nie,
+/// `Always` immer.
+#[test]
+fn interrupts_only_above_the_threshold() {
+    let p40 = Interruptibility::Priority(40);
+    assert!(!interrupts(p40, 39));
+    assert!(!interrupts(p40, 40));
+    assert!(interrupts(p40, 41));
+    for priority in [0, 40, u8::MAX] {
+        assert!(!interrupts(Interruptibility::Never, priority));
+        assert!(interrupts(Interruptibility::Always, priority));
+    }
+}
+
 /// Eingriff im Szenario von Abnahme 6 (b), Index in die Kundinnen.
 #[derive(Clone, Copy, Debug)]
 enum Act {
