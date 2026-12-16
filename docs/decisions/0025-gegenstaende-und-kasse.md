@@ -179,8 +179,10 @@ werden nur angehängt.
   höchstens 20 min (im Mittel 14,6). Angerechnet werden im Mittel 7 min je
   Schicht; der niedrigste Anteil mit Essen ist 92 %, entscheidend ist das
   Essen nur in den 5 Schichten mit 88,8–89,7 % Pflicht. Eine Obergrenze
-  hat die Prüfung nicht. Elfmal essen beide Verkäufer gleichzeitig; der Ruf „Kunde
-  wartet“ (Priorität 80) unterbricht das Essen (40).
+  hat die Prüfung nicht. Elfmal essen beide Verkäufer gleichzeitig (0,2–11
+  min). Der Ruf „Kunde wartet“ (Priorität 80) kann das Essen (40)
+  unterbrechen; von 445 Essen ganz im Schichtfenster enden 3 vor der
+  Mindestdauer von 10 min (Ursache nicht einzeln verfolgt).
 - **E3:** Der zweite Personaltisch in der Bäckerei bleibt.
 - **E4:** Ein zweiter Stehtisch im Kiosk gegen den Abbruch nach dem
   Bezahlen (O25). Gemessen, in #49 aber nicht geliefert: Er macht
