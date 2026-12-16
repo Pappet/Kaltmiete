@@ -837,7 +837,8 @@ fn task_conditions_hold(
     })
 }
 
-/// [`task_conditions_hold`] für die Ausführung (Untertasks), Bedürfnisse jetzt.
+/// [`task_conditions_hold`] für die Ausführung (Untertasks), Bedürfnisse jetzt,
+/// mit den Abbauraten des Agenten wie in der Schätzung (`AgentView::needs`).
 pub(crate) fn task_conditions_hold_in_world(
     world: &World,
     entity: Entity,
@@ -850,7 +851,7 @@ pub(crate) fn task_conditions_hold_in_world(
         return false;
     };
     let now = world.resource::<Clock>().now;
-    let needs = needs_at(needs, now, world.resource::<NeedRates>(), &NeedGains::new());
+    let needs = needs_at(needs, now, &agent_rates(world, entity), &NeedGains::new());
     task_conditions_hold(conditions, &needs, agent_role(world, entity))
 }
 
@@ -1353,12 +1354,7 @@ fn estimate_step(
             let arrival = est.clock + route;
             // Wecker und Weckreiz wie bei Ein-Schritt-Tasks: Ankunft nach der
             // Weckzeit ergäbe nur einen Tick.
-            let need_wake = need_wake_time(
-                interaction,
-                &view.needs,
-                world.resource::<NeedRates>(),
-                view.now,
-            );
+            let need_wake = need_wake_time(interaction, &view.needs, &view.rates, view.now);
             let alarm = interaction
                 .ends_before_work
                 .then(|| alarm_at(view, places, place))

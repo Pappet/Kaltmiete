@@ -5,12 +5,13 @@ use crate::ai::{
     DecisionOutcome, Location, PlaceIndex, agent_access, begin_candidate_for_test,
     candidates_for_test,
 };
+use crate::climate::{PlaceClimate, RoomClimate};
 use crate::components::Needs;
 use crate::economy::{AccountId, Ledger};
 use crate::execution::{
     AbortReason, CurrentTask, TaskChoice, TaskEvent, TaskEventKind, TaskPhase, begin_task,
 };
-use crate::needs::NeedRates;
+use crate::needs::{ModifierSource, NeedModifiers, NeedRates};
 use crate::objects::ActiveInteraction;
 use crate::population::HouseholdMember;
 use crate::test_support::*;
@@ -103,6 +104,42 @@ TasksFile(
 const AGENT: AgentId = AgentId(1);
 const TAP: ObjectId = ObjectId(1);
 const COUNTER: ObjectId = ObjectId(2);
+
+/// `FirstOf` mit einem Untertask, der nur bei niedrigem Komfort gilt (Notiz
+/// 0023: Komfort sinkt im kalten Raum schneller).
+const TASKS_COLD: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.cold_sub",
+            name: "Trinken, nur bei niedrigem Komfort",
+            inputs: ["place"],
+            conditions: [NeedBelow("comfort", 60.0)],
+            advertises: { "thirst": 10 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "faucet.drink", at: "$place"),
+            ],
+            max_duration: Minutes(30),
+        ),
+        Task(
+            id: "test.cold_first_of",
+            name: "Untertask bei niedrigem Komfort, sonst Hände waschen",
+            bind_at_start: { "home": Home },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                FirstOf([
+                    SubTask(task: "test.cold_sub", pass: { "place": "$home" }),
+                    Interact(id: "faucet.wash_hands", at: "$home"),
+                ]),
+            ],
+            max_duration: Hours(1),
+        ),
+    ],
+)
+"#;
 
 /// Tasks für `FirstOf`, deren erste Alternative nicht geht: kurz vor
 /// Ladenschluss (Weg zur Bäckerei beim Start offen, nach dem Trinken nicht
@@ -226,6 +263,28 @@ fn world_at(reg: &Registry, seed: u64, at: SimTime) -> (SimWorld, Entity) {
     sim.place_agent(agent, living, known);
     set_needs(&mut sim, agent, &[("hunger", 15.0)]);
     (sim, agent)
+}
+
+/// Kühlt den Wohnraum fest auf 10 °C (kein Wärmeverlust) und setzt den
+/// Komfort-Modifikator des Agenten; liefert den zusätzlichen Abbau pro Stunde.
+fn cold_living(sim: &mut SimWorld, agent: Entity) -> f32 {
+    let living = place(sim, "apt_1_living");
+    sim.world_mut()
+        .resource_mut::<RoomClimate>()
+        .set_temperature(
+            living,
+            PlaceClimate {
+                indoor: true,
+                heat_loss_per_hour: 0.0,
+                temp: 10.0,
+            },
+        );
+    crate::climate::refresh_agent(sim.world_mut(), agent);
+    let extra =
+        sim.world().get::<NeedModifiers>(agent).unwrap().0[&ModifierSource::RoomClimate]["comfort"]
+            .extra_per_hour;
+    assert!(extra > 0.0, "Kälte-Modifikator gesetzt");
+    extra
 }
 
 /// Läuft Tick für Tick, bis der Task des Agenten endet (Abschluss oder
@@ -898,6 +957,80 @@ fn abort_applies_over_time_effects_pro_rata_without_completion_effects() {
         "Spaß {fun}"
     );
     assert!(holds_nothing(&sim, agent));
+}
+
+/// Raumklima (#53): Der Abbruch schreibt die Bedürfnisse mit den Raten des
+/// Agenten fort, im kalten Raum also mit dem zusätzlichen Komfort-Abbau, wie
+/// der reguläre Abschluss (`objects::cancel_interaction`).
+#[test]
+fn abort_in_a_cold_room_uses_the_agents_rates() {
+    let reg = task_registry(false);
+    let (mut sim, agent) = world(&reg, 18);
+    let living = place(&sim, "apt_1_living");
+    sim.spawn_object(ObjectId(5), "sofa", living).unwrap();
+    set_needs(
+        &mut sim,
+        agent,
+        &[("hunger", 15.0), ("comfort", 40.0), ("fun", 40.0)],
+    );
+    let cold = cold_living(&mut sim, agent);
+    let choice = TaskChoice {
+        task_id: "test.relax".to_owned(),
+        bindings: BTreeMap::from([("home".to_owned(), Binding::Place(living))]),
+        first_target: None,
+    };
+    let access = agent_access(sim.world(), agent);
+    begin_task(sim.world_mut(), AGENT, agent, choice, &access);
+    let events = run_task(&mut sim, agent, 1);
+
+    let arrived = events
+        .iter()
+        .find(|e| matches!(e.kind, TaskEventKind::Arrived { .. }))
+        .expect("Interaktion begonnen");
+    let (at, reason) = aborted(&events).expect("Abbruch");
+    assert_eq!(reason, AbortReason::TimeLimit);
+    let needs = sim.world().get::<Needs>(agent).unwrap();
+    assert_eq!(needs.updated_at, at);
+    let hours = (at - arrived.at) as f32 / SimTime::TICKS_PER_HOUR as f32;
+    let base = sim.world().resource::<NeedRates>().0["comfort"];
+    let expected = 40.0 + (20.0 - base - cold) * hours;
+    let comfort = needs.values["comfort"];
+    assert!(
+        (comfort - expected).abs() < 1e-3,
+        "Komfort {comfort}, erwartet {expected}"
+    );
+}
+
+/// Raumklima (#53): Bedingungen eines Untertasks prüft die Ausführung mit den
+/// Raten des Agenten wie die Schätzung. Im kalten Raum ist der Komfort unter
+/// die Schwelle gefallen (mit den Grundraten nicht), also nehmen beide den
+/// Untertask.
+#[test]
+fn subtask_conditions_use_the_agents_rates_like_the_estimate() {
+    let reg = task_registry_with(true, &[TASKS_COLD]);
+    let (mut sim, agent) = world(&reg, 20);
+    cold_living(&mut sim, agent);
+    let now = sim.now();
+    set_needs(&mut sim, agent, &[("hunger", 40.0), ("comfort", 70.0)]);
+    sim.world_mut().get_mut::<Needs>(agent).unwrap().updated_at =
+        SimTime::from_ticks(now.ticks() - 2 * SimTime::TICKS_PER_HOUR);
+    let comfort = sim.needs_now(agent).unwrap().values["comfort"];
+    assert!(comfort < 60.0, "Komfort mit Agentenraten {comfort}");
+
+    let (candidate, _) = begin_candidate_for_test(sim.world_mut(), AGENT, "test.cold_first_of")
+        .expect("Task ist Kandidat");
+    // Schätzung: Untertask (Trinken, 2 min), nicht Händewaschen (1 min).
+    assert_eq!(candidate.duration_ticks, 2 * SimTime::TICKS_PER_MINUTE);
+    let events = run_task(&mut sim, agent, 1);
+    assert_eq!(aborted(&events), None, "{events:?}");
+    let interactions: Vec<_> = started_steps(&events)
+        .into_iter()
+        .map(|(_, interaction, object)| (interaction, object))
+        .collect();
+    assert_eq!(
+        interactions,
+        vec![(Some("faucet.drink".to_owned()), Some(TAP))]
+    );
 }
 
 /// Ein Untertask als Alternative von `FirstOf` gilt in der Ausführung nur,

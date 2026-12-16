@@ -81,8 +81,9 @@ Festlegungen aus dem M2-Überblick (#61, Abschnitt 3, jeweils die Empfehlung):
   je Quelle (`ModifierSource`, nur anhängen) und Bedürfnis ein Faktor und ein
   Zuschlag pro Stunde, `rate = grundrate · factor + extra_per_hour`. Komfort
   braucht den Zuschlag (Grundrate 0), Status-Effekte in 2.11 den Faktor. Alle
-  Leser der Bedürfnisse rechnen mit diesen Raten (Aktionswahl, Start und Ende
-  von Interaktionen, `SimWorld::needs_now`).
+  Leser der Bedürfnisse rechnen mit diesen Raten (Aktionswahl, Start, Ende
+  und Abbruch von Interaktionen, Weckreiz und Bedingungen von Untertasks in
+  Schätzung und Ausführung, `SimWorld::needs_now`).
 - Jede Änderung läuft über `needs::set_rate_modifier`: Bedürfnisse zuerst mit
   den alten Raten und den Gewinnen der laufenden Interaktion bis jetzt
   fortschreiben, dann die neuen setzen. So bleibt `needs_at` exakt.

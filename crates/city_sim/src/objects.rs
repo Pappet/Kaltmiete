@@ -426,7 +426,8 @@ pub fn advance_interactions(world: &mut World) {
 
 /// Beendet eine laufende Interaktion vorzeitig (Abbruch des Tasks, z. B.
 /// Höchstdauer erreicht): Effekte über die Zeit gelten anteilig bis jetzt,
-/// Abschlusseffekte nicht; der Slot wird frei. Ohne laufende Interaktion
+/// mit den Abbauraten des Agenten wie beim Abschluss, Abschlusseffekte
+/// nicht; der Slot wird frei. Ohne laufende Interaktion
 /// passiert nichts.
 pub(crate) fn cancel_interaction(world: &mut World, agent_id: AgentId, agent_entity: Entity) {
     let Some(active) = world.get::<ActiveInteraction>(agent_entity).cloned() else {
@@ -439,7 +440,7 @@ pub(crate) fn cancel_interaction(world: &mut World, agent_id: AgentId, agent_ent
         .get(&active.interaction_id)
         .map(over_time_gains)
         .unwrap_or_default();
-    let rates = world.resource::<NeedRates>().clone();
+    let rates = agent_rates(world, agent_entity).into_owned();
     if let Some(mut needs) = world.get_mut::<Needs>(agent_entity) {
         advance_needs(&mut needs, now.min(active.ends_at), &rates, &gains);
     }
