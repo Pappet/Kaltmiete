@@ -150,10 +150,10 @@ werden nur angehängt.
   Ware nehmen, anstehen, zahlen, am Stehtisch essen. Die gleichnamigen
   Interaktionen entfallen. Die Theke ist nur noch Kasse und Übergabe (F7).
 - `mini.ron`: zwei Auslagen und zwei Stehtische in der Bäckerei, zwei
-  Auslagen und ein Stehtisch im Kiosk, je zwei Personaltische im
-  Personalraum der Bäckerei und im Kiosk-Lager (einer je Bäcker bzw.
-  Verkäufer, siehe Folgen), ein Kühlschrank in jeder der 15 Wohnungen
-  (seit E1).
+  Auslagen und zwei Stehtische im Kiosk (der zweite seit E4), je zwei
+  Personaltische im Personalraum der Bäckerei und im Kiosk-Lager (einer je
+  Bäcker bzw. Verkäufer, siehe Folgen), ein Kühlschrank in jeder der 15
+  Wohnungen (seit E1).
 - `balance.ron`, Abschnitt `goods`: `restock_on_demand: true`. Nimmt jemand
   aus einer leeren Auslage, entsteht ein Stück unbezahlt in der Tasche
   (`CreateReason::Restock`). Das ist ein Platzhalter bis 2.5; einen
@@ -185,9 +185,10 @@ werden nur angehängt.
   Mindestdauer von 10 min (Ursache nicht einzeln verfolgt).
 - **E3:** Der zweite Personaltisch in der Bäckerei bleibt.
 - **E4:** Ein zweiter Stehtisch im Kiosk gegen den Abbruch nach dem
-  Bezahlen (O25). Gemessen, in #49 aber nicht geliefert: Er macht
-  `every_placed_npc_interaction_starts_within_a_week` rot (siehe Folgen,
-  „Abbruch nach dem Bezahlen“).
+  Bezahlen (O25). In #49 gemessen, aber nicht geliefert, weil er
+  `every_placed_npc_interaction_starts_within_a_week` rot machte. Peter hat
+  danach den Tisch und eine Anpassung dieses Tests entschieden; beides kam
+  als eigener PR nach #86 (siehe Folgen, „Abbruch nach dem Bezahlen“).
 
 **Kennzahlen und Szenario.** Report-Zeilen `einkaeufe`, `umsatz_cent`,
 `rueckgaben`, `verzehr`, `vorrat_stueck` (nur mit Werten) sowie
@@ -276,10 +277,10 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
 - **Messwerte** (`mini_7_tage`, Seed 1; vorher = Stand vor F7 mit allen
   Sim-Änderungen von #49, nachher = Stand mit F7 und einem Personaltisch je
   Betrieb, Tisch 2 = mit zweitem Personaltisch, ohne Kühlschränke, E1–E3 =
-  geliefert (bcb6863), E4 = dazu ein zweiter Stehtisch im Kiosk, nicht
-  geliefert). Die Sonde `probe_staff_breakfast` in `city_headless`
-  (`#[ignore]`) misst sie, Einkäufe, Umsatz und Unterbrechungen stammen aus
-  der CSV:
+  geliefert (bcb6863), E4 = dazu ein zweiter Stehtisch im Kiosk, nach #86
+  geliefert und dort nachgemessen, gleiche Werte). Die Sonde
+  `probe_staff_breakfast` in `city_headless` (`#[ignore]`) misst sie,
+  Einkäufe, Umsatz und Unterbrechungen stammen aus der CSV:
 
   | Messgröße | vorher | nachher | Tisch 2 | E1–E3 | E4 |
   | --- | --- | --- | --- | --- | --- |
@@ -308,30 +309,69 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   bezahlte Ware bleibt in der Tasche und wird später gegessen: Über 7 Tage
   ist der Verzehr gleich den Einkäufen, mit dem zweiten Personaltisch bis
   auf einen Imbiss, der am Ende des Laufs noch bezahlt getragen wird.
-  Peter hat einen zweiten Stehtisch im Kiosk entschieden (E4). Gemessen
-  (Seeds 1–36, 7 Tage, auf bcb6863 mit `kiosk_table_2`):
-  - Abbruch nach dem Bezahlen beim Imbiss 881 von 3889 (22,7 %) → 78 von
-    4769 (1,6 %), auf Seed 1 25 von 109 → 1 von 155; beim Frühstück 52 →
-    21.
+  Peter hat einen zweiten Stehtisch im Kiosk entschieden (E4), geliefert
+  nach #86 zusammen mit der Anpassung des Wochen-Tests (unten). Gemessen
+  (Release, `mini_7_tage`, Seeds 1–36, main 4099b3d gegen main mit
+  `kiosk_table_2`; dieselben Werte hatte die Messung auf bcb6863 in #49):
+  - Abbruch nach dem Bezahlen beim Imbiss 881 von 3889 begonnenen (22,7 %)
+    → 78 von 4769 (1,6 %), auf Seed 1 25 von 109 → 1 von 155; beim
+    Frühstück 52 → 21 (alle Frühstücksabbrüche 54 → 21). Dazu kommt mit dem
+    Tisch ein Brotkauf, der nach dem Bezahlen abbricht (ohne ihn keiner):
+    Seed 28, Tag 5 07:52, zu Hause ist keine Alternative des `FirstOf`
+    ausführbar („Bedingung nicht erfüllt“). Am einzigen Slot des
+    Kühlschranks isst gerade ein Mitglied desselben Haushalts (`food.eat`,
+    noch knapp 6 min); `food.eat` und `pantry.store` brauchen beide diesen
+    Slot. Der Hunger (54) hätte das Essen erlaubt. Das Brot wird später
+    gegessen. „Bedingung nicht erfüllt“ insgesamt 933 → 100. Ein Brotkauf
+    kann so auch ohne den Tisch abbrechen (offen, nicht Teil von E4).
   - Nebenwirkungen: 23 % mehr Imbisse (3864 → 4732 Einkäufe), Mehrfach-Imbiss
     auf Seed 1 21 → 53 (O23, so viele wie vor F7), weniger Frühstück (2341 →
-    2129) und Brot (250 → 215 Stück). Umsatz über 36 Läufe: Kiosk 11 592 € →
-    14 196 €, Bäckerei 9770,80 € → 8842,70 €. Ungeduld 30 → 38.
-  - `mini_7_tage`: 1 Verstoß statt 0 (Seed 27, Bäcker über 120 min unter Hygiene
-    10 im Schlaf, Tag 7).
+    2129) und Brot (250 → 215 Stück, weiter in allen 36 Läufen). Umsatz über
+    36 Läufe: Kiosk 11 592 € → 14 196 €, Bäckerei 9770,80 € → 8842,70 €.
+    Ungeduld 30 → 38. Verzehr gleich Einkäufen in allen 36 Läufen.
+  - `mini_7_tage`: 1 Verstoß statt 0 (Seed 27, Tag 7: ein Bäcker über
+    120 min unter Hygiene 10 im Schlaf, bis 03:10). Es ist das latente
+    Muster aus #87 (dort am Pendler beschrieben): Nach der Schicht schläft
+    der Bäcker bis 20:41. In den vier Entscheidungen danach ist die Dusche
+    Kandidat ohne Planstrafe (Score 34–39, Hygiene 23–19), gewählt werden
+    Fernsehen, Kochen, Wasser und um 21:58 mit Hygiene 19 das Bett
+    (Entscheidungsprotokoll, temporäre Sonde). Anders als in #87
+    beschrieben verliert die Dusche hier nicht durch die Planstrafe des
+    Schlafblocks, sondern im gewichteten Wurf (Freizeit- und Nachtblock);
+    #87 sollte um diesen Weg ergänzt werden. Der Fall wird hier nicht
+    weggeregelt, sondern gehört zu #87.
   - `pantry.store` startet auf den Seeds 1, 3, 11, 21 und 35 nie (ohne den
-    Tisch: 10, 30, 35; Einlagerungen über 36 Läufe 111 → 88). Damit wird
-    `every_placed_npc_interaction_starts_within_a_week` (Seeds 1–3) auf
-    Seed 1 rot. Der Test war schon ohne den Tisch knapp: Auf den Seeds 1 und
-    3 startet `pantry.store` genau einmal. Der Snapshot `tagesablauf_baker`
-    ändert sich; die übrigen Tests von `city_sim`, `city_headless` und
-    `city_content` bleiben grün.
+    Tisch: 10, 30, 35; Einlagerungen über 36 Läufe 111 → 88). Auf den
+    Seeds 1–3 startet es ohne den Tisch 1 / 3 / 1-mal, mit ihm 0 / 2 / 0-mal.
+  - `last_300`: Wandzeit (Release, je 3 Läufe im Wechsel, dasselbe Binary
+    mit dem Content von main bzw. mit dem Tisch) 33,6 / 29,2 / 30,4 s
+    gegen 30,5 / 27,9 / 30,0 s (Median 30,4 s gegen 30,0 s, innerhalb der
+    Streuung). Vorrat höchstens 5 Stück (vorher 4).
 
-  Ohne Abschwächen des Wochen-Tests oder eine weitere Regel wird E4 nicht
-  grün; der Tisch (eine Zeile `kiosk_table_2` in `mini.ron`) ist deshalb
-  nicht committet. Zur Entscheidung: E4 verschieben, `pantry.store` im
-  Wochen-Test anders sichern, eine Regel, die das Einlagern häufiger macht,
-  oder eine Sonderregel für O25 statt des Tisches.
+  **Testanpassung.** Mit dem Tisch wurde
+  `every_placed_npc_interaction_starts_within_a_week` auf Seed 1 rot, weil
+  `pantry.store` dort nie startet. `pantry.store` ist in `shop.buy_bread`
+  der zweite Zweig eines `FirstOf` hinter `food.eat_now` und kein
+  impliziter Kandidat (`StoreGoods`); es kommt nur, wenn jemand satt mit
+  Brot heimkommt. Ob das in einer Woche geschieht, hängt an wenigen Würfen,
+  nicht an der Anlass-Regel, die der Test sichern soll. Seitdem gilt:
+  Interaktionen, die Tasks nur als spätere Alternative eines `FirstOf`
+  erreichen und kein impliziter Kandidat sind, müssen nur auf einem der
+  Seeds 1–3 starten (Vereinigung); alle anderen weiter je Seed. Die Menge
+  wird aus der Registry ermittelt (`fallback_only_interactions`), auf dem
+  Content ist es genau `pantry.store`; das hält
+  `fallback_only_interactions_of_the_content` fest. Den Zweig selbst sichert
+  `satiated_buyer_stores_bread_hungry_buyer_eats` deterministisch im
+  Testviertel der Kasse (satt: Ankunft an `pantry.store`, Brot als Ware des
+  Haushalts im Kühlschrank; hungrig: `food.eat`, Kühlschrank leer).
+  Mutationsprobe: Ohne den Zweig in `shop.buy_bread` werden beide neuen
+  Tests rot. Grenze: Mit dem Tisch hängt die Vereinigung auf den Seeds
+  1–3 allein an Seed 2 (zwei Einlagerungen). Die Snapshots `baker`,
+  `commuter` und `retiree` sind mit dem Tisch erneuert (Begründung im
+  Commit): Die Rentnerin isst ihren Imbiss Tag 2 am Kiosk statt nach dem
+  Abbruch in der Bäckerei (am ersten Tisch, der jetzt frei ist; die
+  Commit-Nachricht nennt fälschlich den zweiten), die übrigen Abläufe
+  verschieben sich über andere Kundschaft in Bäckerei und Kiosk.
 - **Brotkauf in `mini`.** Ohne Kühlschrank hat `shop.buy_bread` keinen
   gültigen letzten Schritt; bis E1 gab es in `mini` keinen Brotkauf.
   Gemessen mit Kühlschränken in allen 15 Wohnungen (Release, 7 Tage,
@@ -372,9 +412,10 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   demselben Stand, aber ohne E2 in der Prüfung: wieder die 5 Verstöße der
   Schichtzeit (Seeds 9, 25, 28, 31, 32).
   `every_placed_npc_interaction_starts_within_a_week` nimmt
-  `goods.take_bread` nicht mehr aus; `pantry.store` startet dort auf den
-  Seeds 1 und 3 aber nur genau einmal (siehe O25). Auf Seed 1 kauft
-  `mini_7_tage` 8 Brote in 6 Tagen, `mini_purchases_with_checkout` prüft
+  `goods.take_bread` nicht mehr aus; `pantry.store` startete dort auf den
+  Seeds 1 und 3 aber nur genau einmal und muss seit E4 nur auf einem der
+  Seeds 1–3 starten (siehe O25). Auf Seed 1 kauft `mini_7_tage` vor E4 8
+  Brote in 6 Tagen, mit E4 3, `mini_purchases_with_checkout` prüft
   Brotkauf und Kühlschrank.
 - **Vorrat im Kühlschrank (O28):** Ohne Kühlschrank nicht messbar
   (`vorrat_stueck` bleibt leer). Mit Kühlschränken (Seeds 1–36, Summe über
@@ -385,7 +426,9 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   bei 0; 20 von 36 Läufen haben an einem Tagesende Vorrat. Auf Seed 1 bleibt
   an keinem Tagesende etwas liegen. Selten liegt auch ein Frühstück im
   Kühlschrank (Seeds 8 und 21). In `last_300` höchstens 4 Stück. Eine
-  Obergrenze ist nicht nötig.
+  Obergrenze ist nicht nötig. Mit E4 höchstens 3 Stück, die Summe an den
+  Tagen 1–6 bei 7 / 4 / 2 / 8 / 4 / 8, 17 von 36 Läufen mit Vorrat, in
+  `last_300` höchstens 5.
 - **Robustheit nach F7:** Die Test-Seeds 1–12 sind grün (seit E1). Mit
   einem Personaltisch je Betrieb lag auf den Seeds 4, 8, 10 und 11 ein
   Verkäufer oder Bäcker 140–310 min unter Hunger 10, auf Seed 8 zweimal (Tag 4 und
@@ -491,10 +534,16 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   13/14 `d6e28ab1475bd35c` / `e53f90a1ca34897d` (812c38f:
   `a15f8ad22a861e62` / `319af75bc4c2ebe1`). O11 allein (8ec62b0) ändert
   keinen Hash.
-- **Stand der O-Fragen nach E1–E4:** O11 umgesetzt (E1). O25 offen: E4
-  entschieden, aber nicht geliefert (siehe Abbruch nach dem Bezahlen). O27
-  unverändert (`est.worst` mit voller Wartezeit), nicht erneut gemessen.
-  O28 gemessen, keine Obergrenze.
+- **Hashes nach E4** (Release; nur Content und Tests geändert):
+  `mini_7_tage` Seed 1, Tag 1–7 `4e662cb0a7431b9a` / `65369047d45bf151` /
+  `cf86f165fec08df0` / `1e4cf38c8591e148` / `0c753611e641a87a` /
+  `8131a1f5ff299a94` / `66655fd82c3a8aee`; `last_300` Tag 13/14
+  `d1b1d9bc954fc7f3` / `2bf8f6b576f8e103`. Ohne den Tisch (main 4099b3d)
+  gelten die Hashes nach E1–E3.
+- **Stand der O-Fragen nach E1–E4:** O11 umgesetzt (E1). O25 erledigt: der
+  zweite Stehtisch im Kiosk (E4), geliefert nach #86 (siehe Abbruch nach dem
+  Bezahlen). O27 unverändert (`est.worst` mit voller Wartezeit), nicht
+  erneut gemessen. O28 gemessen, keine Obergrenze.
 - **Offene Punkte für später:**
   - `AbortReason::ShopClosing` ist angehängt, ohne Malus. Auslösen wird es
     der Ladenschluss in 2.5 (#51); bis dahin nur in Tests.
