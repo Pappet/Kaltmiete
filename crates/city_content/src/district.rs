@@ -14,6 +14,7 @@ use city_nav::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 /// Kantenlänge einer Rasterzelle im Grundriss (in Metern).
 pub const GRID_CELL_METERS: f64 = 0.5;
@@ -393,6 +394,86 @@ pub struct AccessContext {
     pub unlocked_places: BTreeSet<PlaceId>,
     /// Dynamisch abgeschlossene Orte (überschreiben regulären Zugang, sofern nicht entsperrt).
     pub locked_places: BTreeSet<PlaceId>,
+    /// Kundenfenster der Betriebe (Issue #51); `None` = nur Öffnungszeiten.
+    pub customer_hours: Option<Arc<CustomerHours>>,
+    /// Ort, von dem aus betreten wird: aktueller Ort des Agenten bzw.
+    /// Startort der Schätzung (Issue #51, Notiz 0008).
+    pub inside: Option<PlaceId>,
+    /// Weg oder neue Aktivität (Standard [`AccessPurpose::Move`]).
+    pub purpose: AccessPurpose,
+}
+
+/// Kundenfenster eines Verkaufsraums (Issue #51): die Zeit, in der Kundschaft
+/// eingelassen wird und Neues beginnen darf.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CustomerWindow {
+    pub opens: SimTime,
+    /// Letzter Einlass von außen: `closes − last_entry_minutes`, nie vor `opens`.
+    pub last_entry: SimTime,
+    /// Ladenschluss dieses Fensters.
+    pub closes: SimTime,
+}
+
+/// Wozu ein Ort betreten oder genutzt wird (Notiz 0008: Zugang gilt beim
+/// Betreten). Varianten nur anhängen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AccessPurpose {
+    /// Weg: Kante betreten (Wegsuche, Ankunft je Ort).
+    #[default]
+    Move,
+    /// Etwas Neues beginnen (Kandidat, Schätzung von Ankunft und Ende).
+    Activity,
+}
+
+/// Kundenfenster aller Betriebe (Issue #51), aus dem Zustand der Simulation
+/// abgeleitet. Für Orte von Betrieben ersetzt es die Öffnungszeiten der
+/// Räume für Kundschaft; jedes Fenster liegt in ihnen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CustomerHours {
+    /// Fenster je Verkaufsraum und Spieltag; Tage ohne Eintrag sind für
+    /// Kundschaft zu.
+    pub windows: BTreeMap<PlaceId, BTreeMap<u64, Vec<CustomerWindow>>>,
+    /// Ort → Einheit (laufende Nummer), nur für Orte von Betriebseinheiten.
+    /// Verglichen wird über die Nummer, nicht über die Einheits-ID: Die ist
+    /// in Kopien des Viertels gleich.
+    pub unit_of: BTreeMap<PlaceId, u32>,
+}
+
+impl CustomerHours {
+    /// Keine Betriebe: Es gelten überall die Öffnungszeiten.
+    pub fn is_empty(&self) -> bool {
+        self.unit_of.is_empty()
+    }
+
+    /// Zugang für Kundschaft zum Verkaufsraum `place` um `time`, betreten von
+    /// `from` aus. `None`: `place` ist kein Verkaufsraum eines Betriebs, es
+    /// gilt die alte Regel (Öffnungszeiten). Sonst:
+    /// - `from` in derselben Einheit und [`AccessPurpose::Move`]: immer
+    ///   `Some(true)`, ohne Uhr (niemand wird eingeschlossen);
+    /// - `from` in derselben Einheit und [`AccessPurpose::Activity`]:
+    ///   `opens <= time < closes`;
+    /// - sonst (von außen): `opens <= time < last_entry`.
+    ///
+    /// Ein Tag ohne Fenster (auch ein unbekannter Tag) ergibt `Some(false)`.
+    pub fn admits(
+        &self,
+        place: PlaceId,
+        time: SimTime,
+        from: Option<PlaceId>,
+        purpose: AccessPurpose,
+    ) -> Option<bool> {
+        let days = self.windows.get(&place)?;
+        let unit = self.unit_of.get(&place);
+        let inside = unit.is_some() && from.and_then(|f| self.unit_of.get(&f)) == unit;
+        if inside && purpose == AccessPurpose::Move {
+            return Some(true);
+        }
+        let windows = days.get(&time.day()).map_or(&[][..], Vec::as_slice);
+        Some(windows.iter().any(|w| {
+            let until = if inside { w.closes } else { w.last_entry };
+            w.opens <= time && time < until
+        }))
+    }
 }
 
 impl AccessContext {
@@ -922,8 +1003,23 @@ impl DistrictLayout {
     }
 
     /// Prüft, ob ein Agent mit dem gegebenen [`AccessContext`] den Ort `place`
-    /// betreten darf.
+    /// betreten darf. Betreten wird von `ctx.inside` aus.
     pub fn can_enter(&self, place: PlaceId, ctx: &AccessContext) -> bool {
+        self.can_enter_inner(place, ctx, ctx.inside)
+    }
+
+    /// Wie [`Self::can_enter`], aber betreten von `from` aus (Wegsuche je
+    /// Kante, Issue #51).
+    pub fn can_enter_from(&self, from: PlaceId, place: PlaceId, ctx: &AccessContext) -> bool {
+        self.can_enter_inner(place, ctx, Some(from))
+    }
+
+    fn can_enter_inner(
+        &self,
+        place: PlaceId,
+        ctx: &AccessContext,
+        inside: Option<PlaceId>,
+    ) -> bool {
         let Some(meta) = self.places.get(&place) else {
             return false;
         };
@@ -943,9 +1039,25 @@ impl DistrictLayout {
                 .as_ref()
                 .is_some_and(|b| ctx.staff_places.contains(b));
 
-        let open = || match (&meta.opening_hours, ctx.time) {
-            (Some(hours), Some(time)) => is_staff || hours.is_open(time),
-            _ => true,
+        // Kundschaft: an Orten von Betrieben das Kundenfenster (Issue #51),
+        // sonst die Öffnungszeiten. Personal ist von beidem ausgenommen.
+        let open = || {
+            let Some(time) = ctx.time else {
+                return true;
+            };
+            if is_staff {
+                return true;
+            }
+            if let Some(admitted) = ctx
+                .customer_hours
+                .as_ref()
+                .and_then(|c| c.admits(place, time, inside, ctx.purpose))
+            {
+                return admitted;
+            }
+            meta.opening_hours
+                .as_ref()
+                .is_none_or(|hours| hours.is_open(time))
         };
         match meta.access {
             AccessRule::Public => open(),
@@ -966,8 +1078,8 @@ impl DistrictLayout {
     /// über das `allowed`-Callback.
     pub fn find_route(&self, from: PlaceId, to: PlaceId, ctx: &AccessContext) -> Option<Route> {
         self.graph
-            .find_route(from, to, |_from: PlaceId, edge: &PlaceEdge| {
-                self.can_enter(edge.to, ctx)
+            .find_route(from, to, |edge_from: PlaceId, edge: &PlaceEdge| {
+                self.can_enter_from(edge_from, edge.to, ctx)
             })
     }
 }
@@ -1378,6 +1490,175 @@ DistrictDef(
         assert!(layout.find_route(street, bakery, &locked).is_none());
         locked.unlocked_places.insert(bakery);
         assert!(layout.find_route(street, bakery, &locked).is_some());
+    }
+
+    /// Testviertel mit einem zweiten Verkaufsraum hinter der Bäckerei (nur
+    /// über `bakery_floor` erreichbar) und Kundenfenstern am Montag
+    /// 07:00–13:00, letzter Einlass 12:45 (Issue #51).
+    fn two_room_shop() -> (Registry, CustomerHours) {
+        let text = FIXTURE_DISTRICT_RON
+            .replace(
+                r#"                            capacity: 10,
+                        ),
+                    ],"#,
+                r#"                            capacity: 10,
+                        ),
+                        RoomDef(
+                            id: "bakery_back",
+                            kind: "shop_floor",
+                            floor: 0,
+                            rect: GridRect(x: 16, y: 0, w: 8, h: 8),
+                            access: Public,
+                            opening_hours: Some(OpeningHours(open_minute: 420, close_minute: 1080)),
+                            capacity: 10,
+                        ),
+                    ],"#,
+            )
+            .replace(
+                r#"    portals: ["#,
+                r#"    portals: [
+        PortalDef(a: "bakery_floor", b: "bakery_back", kind: Passage, position: Some((8.0, 4.0))),"#,
+            );
+        let mut reg = Registry::default();
+        reg.load_district_str(&text).unwrap();
+        let layout = reg.district_layout("test_district").unwrap();
+        let window = CustomerWindow {
+            opens: SimTime::at(0, 7, 0),
+            last_entry: SimTime::at(0, 12, 45),
+            closes: SimTime::at(0, 13, 0),
+        };
+        let mut hours = CustomerHours::default();
+        for key in ["bakery_floor", "bakery_back"] {
+            let place = layout.place_id(key).unwrap();
+            hours.unit_of.insert(place, 0);
+            hours
+                .windows
+                .insert(place, BTreeMap::from([(0, vec![window])]));
+        }
+        (reg, hours)
+    }
+
+    /// Das Zugangsprädikat mit drei Fällen (Entwurf #51, 1.3): von außen bis
+    /// zum letzten Einlass, innerhalb der Einheit bewegen immer, Neues
+    /// beginnen bis Ladenschluss; Tage ohne Fenster sind zu, Orte ohne
+    /// Fenster folgen der alten Regel.
+    #[test]
+    fn customer_hours_admit_by_origin_and_purpose() {
+        use AccessPurpose::{Activity, Move};
+        let (reg, hours) = two_room_shop();
+        let layout = reg.district_layout("test_district").unwrap();
+        let street = layout.place_id("street_main").unwrap();
+        let floor = layout.place_id("bakery_floor").unwrap();
+        let back = layout.place_id("bakery_back").unwrap();
+        let at = |h, m| SimTime::at(0, h, m);
+
+        // Von außen: ab Öffnung bis vor dem letzten Einlass, egal wozu.
+        for purpose in [Move, Activity] {
+            assert_eq!(
+                hours.admits(floor, at(6, 59), Some(street), purpose),
+                Some(false)
+            );
+            assert_eq!(
+                hours.admits(floor, at(7, 0), Some(street), purpose),
+                Some(true)
+            );
+            assert_eq!(
+                hours.admits(floor, at(12, 44), Some(street), purpose),
+                Some(true)
+            );
+            assert_eq!(
+                hours.admits(floor, at(12, 45), Some(street), purpose),
+                Some(false)
+            );
+            assert_eq!(hours.admits(floor, at(12, 45), None, purpose), Some(false));
+        }
+        // Drin: Bewegen immer, auch nachts und in den zweiten Raum.
+        assert_eq!(hours.admits(back, at(20, 0), Some(floor), Move), Some(true));
+        assert_eq!(
+            hours.admits(floor, at(20, 0), Some(floor), Move),
+            Some(true)
+        );
+        assert_eq!(
+            hours.admits(back, SimTime::at(3, 2, 0), Some(floor), Move),
+            Some(true)
+        );
+        // Drin: Neues bis Ladenschluss.
+        assert_eq!(
+            hours.admits(floor, at(12, 59), Some(back), Activity),
+            Some(true)
+        );
+        assert_eq!(
+            hours.admits(floor, at(13, 0), Some(back), Activity),
+            Some(false)
+        );
+        // Tag ohne Fenster: zu (K7), von außen wie von drinnen.
+        assert_eq!(
+            hours.admits(floor, SimTime::at(1, 10, 0), Some(street), Move),
+            Some(false)
+        );
+        assert_eq!(
+            hours.admits(floor, SimTime::at(1, 10, 0), Some(floor), Activity),
+            Some(false)
+        );
+        // Kein Verkaufsraum eines Betriebs: alte Regel.
+        assert_eq!(hours.admits(street, at(10, 0), Some(floor), Activity), None);
+        assert!(!hours.is_empty());
+        assert!(CustomerHours::default().is_empty());
+    }
+
+    /// `can_enter` liest das Kundenfenster nur für Kundschaft mit Uhrzeit;
+    /// Personal, Sperren und Orte ohne Betrieb bleiben wie bisher, ohne
+    /// Kundenfenster gelten die Öffnungszeiten.
+    #[test]
+    fn can_enter_uses_customer_hours_only_for_customers() {
+        let (reg, hours) = two_room_shop();
+        let layout = reg.district_layout("test_district").unwrap();
+        let street = layout.place_id("street_main").unwrap();
+        let floor = layout.place_id("bakery_floor").unwrap();
+        let ctx = |time: SimTime, with_hours: bool| AccessContext {
+            time: Some(time),
+            customer_hours: with_hours.then(|| Arc::new(hours.clone())),
+            inside: Some(street),
+            ..Default::default()
+        };
+        let afternoon = SimTime::at(0, 15, 0);
+        // Ohne Kundenfenster: Öffnungszeiten (07–18).
+        assert!(layout.can_enter(floor, &ctx(afternoon, false)));
+        // Mit Kundenfenster: nach 13:00 zu.
+        assert!(!layout.can_enter(floor, &ctx(afternoon, true)));
+        assert!(layout.can_enter(floor, &ctx(SimTime::at(0, 10, 0), true)));
+        // Ohne Uhrzeit (Wege) gilt keine Uhr.
+        let mut static_ctx = ctx(afternoon, true);
+        static_ctx.time = None;
+        assert!(layout.can_enter(floor, &static_ctx));
+        // Personal ignoriert das Fenster, aber nicht die Sperre.
+        let mut staff = ctx(afternoon, true);
+        staff.staff_places.insert("shop_bakery".into());
+        assert!(layout.can_enter(floor, &staff));
+        staff.locked_places.insert(floor);
+        assert!(!layout.can_enter(floor, &staff));
+        // Ort ohne Fenster: unverändert.
+        assert!(layout.can_enter(street, &ctx(afternoon, true)));
+        // `can_enter_from`: drin bewegen, egal was `inside` sagt.
+        assert!(layout.can_enter_from(floor, floor, &ctx(afternoon, true)));
+    }
+
+    /// Wegsuche je Kante mit dem Startort der Kante (W7): Nach Ladenschluss
+    /// kommt man durch den zweiten Verkaufsraum hinaus, aber nicht hinein.
+    #[test]
+    fn routes_check_each_edge_from_its_start() {
+        let (reg, hours) = two_room_shop();
+        let layout = reg.district_layout("test_district").unwrap();
+        let street = layout.place_id("street_main").unwrap();
+        let back = layout.place_id("bakery_back").unwrap();
+        let night = AccessContext {
+            time: Some(SimTime::at(0, 20, 0)),
+            customer_hours: Some(Arc::new(hours)),
+            ..Default::default()
+        };
+        let out = layout.find_route(back, street, &night).unwrap();
+        assert_eq!(out.places.len(), 3, "{out:?}");
+        assert!(layout.find_route(street, back, &night).is_none());
     }
 
     #[test]

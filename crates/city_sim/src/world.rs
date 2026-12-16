@@ -101,6 +101,8 @@ impl SimWorld {
         world.insert_resource(PlaceIndex::from_registry(registry));
         world.insert_resource(DecisionLogging::default());
         world.insert_resource(PlaceLocks::default());
+        // Kundenfenster der Betriebe (Issue #51), abgeleitet.
+        world.insert_resource(crate::business::CustomerHoursView::default());
         world.insert_resource(TaskEvents::default());
         world.insert_resource(Reservations::default());
         world.insert_resource(Queues::default());

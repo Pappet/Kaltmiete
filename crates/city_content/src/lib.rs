@@ -24,10 +24,10 @@ pub use balance::{
 pub use business::{BusinessDef, BusinessesFile, OfferDef, Supply};
 pub use defs::{NeedDef, NeedsFile};
 pub use district::{
-    AbstractPlaceDef, AccessContext, AccessRule, BuildingDef, DistrictDef, DistrictLayout,
-    GRID_CELL_METERS, GridRect, Occupancy, OpeningHours, OutdoorZoneDef, OutdoorZoneKind,
-    PlaceCategory, PlaceMeta, PlacedObject, PlacedObjectDef, PortalDef, PortalKind, RoomDef,
-    UnitDef, UnitKind,
+    AbstractPlaceDef, AccessContext, AccessPurpose, AccessRule, BuildingDef, CustomerHours,
+    CustomerWindow, DistrictDef, DistrictLayout, GRID_CELL_METERS, GridRect, Occupancy,
+    OpeningHours, OutdoorZoneDef, OutdoorZoneKind, PlaceCategory, PlaceMeta, PlacedObject,
+    PlacedObjectDef, PortalDef, PortalKind, RoomDef, UnitDef, UnitKind,
 };
 pub use goods::{GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG};
 pub use names::{Gender, NameLists};

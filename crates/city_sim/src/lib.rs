@@ -23,6 +23,7 @@ macro_rules! trace_span {
 pub(crate) use trace_span;
 
 pub mod ai;
+pub mod business;
 pub mod climate;
 pub mod components;
 pub mod day_plan;
@@ -49,6 +50,7 @@ pub use ai::{
     CandidateScore, CandidateTier, Decision, DecisionLog, DecisionLogging, DecisionOutcome,
     DecisionTrigger, KnownPlaces, Location, NeedTerm, Personality, PlaceIndex,
 };
+pub use business::CustomerHoursView;
 pub use climate::{ClimateExposure, ClimateRules, PlaceClimate, RoomClimate};
 pub use day_plan::{
     BlockHardness, BlockKind, DAY_PLAN_HOUR, DAY_PLAN_SPREAD_TICKS, DayPlan, DayPlanTracker,

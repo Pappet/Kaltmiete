@@ -43,7 +43,7 @@ use crate::scheduler::AgentIndex;
 use crate::tasks::{ActorSide, Binding, StepTarget, actor_slot, expected_ticks, goods_rules};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{AccessContext, Interaction, SlotBinding};
+use city_content::{AccessContext, AccessPurpose, Interaction, SlotBinding};
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -655,8 +655,11 @@ fn admissible_for(world: &World, queue: ObjectId, agent: AgentId) -> Vec<StepTar
         return Vec::new();
     };
     let now = world.resource::<Clock>().now;
+    // Mit Uhr wie bisher (Issue #51: Die Schlange ohne Uhr kommt mit dem
+    // Ladenschluss): an Betriebsorten das Kundenfenster für Anwesende.
     let access = AccessContext {
         time: Some(now),
+        purpose: AccessPurpose::Activity,
         ..agent_access(world, entity)
     };
     if !world.resource::<PlaceIndex>().can_enter(place, &access) {
@@ -688,8 +691,11 @@ pub(crate) fn admission_failure(
 ) -> Option<InteractionError> {
     let (place, serves, entity) = queue_context(world, queue, agent)?;
     let now = world.resource::<Clock>().now;
+    // Mit Uhr wie bisher (Issue #51: Die Schlange ohne Uhr kommt mit dem
+    // Ladenschluss): an Betriebsorten das Kundenfenster für Anwesende.
     let access = AccessContext {
         time: Some(now),
+        purpose: AccessPurpose::Activity,
         ..agent_access(world, entity)
     };
     if !world.resource::<PlaceIndex>().can_enter(place, &access) {

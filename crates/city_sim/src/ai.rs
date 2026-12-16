@@ -45,6 +45,7 @@
 //! nach einer Reise über den Ortsgraph (`execution::CurrentTask`). Während der
 //! Reise, des Wartens und der Interaktion entscheidet der Agent nicht neu.
 
+use crate::business::CustomerHoursView;
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{
     BlockHardness, BlockKind, DayPlans, MORNING_TAG, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
@@ -83,8 +84,8 @@ use crate::tasks::{
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessContext, BindingSource, DistrictLayout, NeedDef, PlaceMeta, Registry, RoleDef, StepDef,
-    TaskCondition, binding_name,
+    AccessContext, AccessPurpose, BindingSource, DistrictLayout, NeedDef, PlaceMeta, Registry,
+    RoleDef, StepDef, TaskCondition, binding_name,
 };
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::Route;
@@ -586,8 +587,14 @@ impl PlaceIndex {
         ctx: &AccessContext,
     ) -> Option<u64> {
         let route = self.route_ticks(from, to, ctx)?;
+        // Betreten von `from` aus (Issue #51): Wer schon in der Einheit
+        // steht, erreicht ihre Orte als Weg ohne Uhr; von außen gilt der
+        // letzte Einlass. Ob dort etwas Neues beginnen darf, prüfen die
+        // Stellen mit `AccessPurpose::Activity`.
         let at_arrival = AccessContext {
             time: Some(depart + route),
+            inside: Some(from),
+            purpose: AccessPurpose::Move,
             ..ctx.clone()
         };
         self.can_enter(to, &at_arrival).then_some(route)
@@ -823,11 +830,14 @@ fn agent_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
     })
 }
 
-/// Zugangskontext eines Agenten aus der Welt (ohne Zeit).
+/// Zugangskontext eines Agenten aus der Welt (ohne Zeit), betreten von
+/// seinem aktuellen Ort aus.
 pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
     access_context(
         world.resource::<PlaceIndex>(),
         world.resource::<PlaceLocks>(),
+        world.resource::<CustomerHoursView>(),
+        world.get::<Location>(entity).map(|l| l.place),
         world.get::<KnownPlaces>(entity),
         agent_role(world, entity),
     )
@@ -1063,12 +1073,18 @@ fn admission_open(
     shop: PlaceId,
     (arrival, end): (SimTime, SimTime),
 ) -> bool {
-    let customer = |time| AccessContext {
+    // Ankunft vom Ort des Kontexts aus (von außen bis zum letzten Einlass,
+    // drin bis Ladenschluss), Ende im Laden (bis Ladenschluss), beides als
+    // neue Aktivität (Issue #51, Entwurf 1.3).
+    let customer = |time, inside| AccessContext {
         time: Some(time),
         staff_places: BTreeSet::new(),
+        inside,
+        purpose: AccessPurpose::Activity,
         ..access.clone()
     };
-    places.can_enter(shop, &customer(arrival)) && places.can_enter(shop, &customer(end))
+    places.can_enter(shop, &customer(arrival, access.inside))
+        && places.can_enter(shop, &customer(end, Some(shop)))
 }
 
 /// Ist bei Ankunft und am Ende jemand aus `BusinessStaff[shop]` außer
@@ -1099,15 +1115,20 @@ fn staff_on_duty(
 }
 
 /// Zugangskontext eines Agenten (ohne Zeit): Haushalt aus der Wohnung,
-/// Personalrechte aus Arbeitsplatz und Rolle, dynamische Sperren.
+/// Personalrechte aus Arbeitsplatz und Rolle, dynamische Sperren,
+/// Kundenfenster der Betriebe und der Ort, von dem aus er betritt (Issue #51).
 fn access_context(
     places: &PlaceIndex,
     locks: &PlaceLocks,
+    customer: &CustomerHoursView,
+    location: Option<PlaceId>,
     known: Option<&KnownPlaces>,
     role: Option<(&Role, &RoleDef)>,
 ) -> AccessContext {
     let mut ctx = AccessContext {
         locked_places: locks.0.clone(),
+        customer_hours: customer.for_access(),
+        inside: location,
         ..AccessContext::default()
     };
     if let Some(home) = known.and_then(|k| k.home) {
@@ -1207,10 +1228,13 @@ fn score_agent(
             continue; // unerreichbar
         };
         let arrival = view.now + route_ticks;
+        // Neues beginnen (Issue #51): von außen bis zum letzten Einlass,
+        // drin bis Ladenschluss.
         let room_accessible = places.can_enter(
             place,
             &AccessContext {
                 time: Some(arrival),
+                purpose: AccessPurpose::Activity,
                 ..view.access.clone()
             },
         );
@@ -2187,8 +2211,15 @@ fn evaluate(
     };
     let role = agent_role(world, entity);
     let known = world.get::<KnownPlaces>(entity);
-    let access = access_context(places, world.resource::<PlaceLocks>(), known, role);
     let location = world.get::<Location>(entity).map(|l| l.place);
+    let access = access_context(
+        places,
+        world.resource::<PlaceLocks>(),
+        world.resource::<CustomerHoursView>(),
+        location,
+        known,
+        role,
+    );
     let next_shift = plans.and_then(|p| p.next_shift_start(now));
     let departure = next_shift
         .zip(role.and_then(|(r, _)| r.workplace))
