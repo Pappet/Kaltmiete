@@ -239,7 +239,12 @@ Malus entsteht auch keine leere `TaskPenalties`-Komponente.
 - Wecken bei Zustellung.
 
 `next_event_tick` bleibt unverändert. Vor jedem Tick prüft ein
-`debug_assert`, dass die Sammelstelle nichts offen hat.
+`debug_assert`, dass die Sammelstelle nichts offen hat. Ob Sprung und
+voller Lauf gleich bleiben, prüfen zwei Tests: in `city_sim` mit gebauten
+Einzelobjekten, in `city_headless` im Viertel mini mit wählbarer Schlange
+und Morgendusche über zwei Tage
+(`fast_path_matches_full_run_in_district_with_queues`).
+`--check-determinism` vergleicht dagegen zwei Läufe mit Sprung.
 
 **Report.** `city_headless` zählt je Tag:
 
@@ -299,7 +304,9 @@ Die CSV-Zeilen `warten_mittel_min`, `warten_max_min`, `ungeduld` und
   wählbaren Schlangen-Task gehen in mini deshalb auch bei anwesendem Personal
   Kundinnen aus Ungeduld. Im Report-Test (Tag 1, Seed 1) sind es seit der
   Morgendusche (#64, Notiz 0022) 7 von 11 Wartenden, vorher 2 von 6: Am
-  Morgen kommen mehr Kundinnen in dasselbe Fenster. Alle 7 warten hinter
+  Morgen kommen mehr Kundinnen in dasselbe Fenster. Die Zahlen sind der
+  Stand beim Merge mit #83, gemessen mit einer Sonde; kein Test hält sie
+  fest, der Test prüft nur Mindestwerte. Alle 7 warten hinter
   einem Frühstücksgast, der den Slot belegt oder auf dem Weg reserviert.
   Schlangen für Frühstück und Imbiss (F7) gehören zu 2.3.
 - **Warten auf die belegte Dusche (Notiz 0022):** Als belegt bis zu einem
