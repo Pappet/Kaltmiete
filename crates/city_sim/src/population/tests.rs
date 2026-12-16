@@ -949,34 +949,57 @@ fn commuters_stay_fed() {
 /// (Seeds 1–3, sieben Tage, alle 10 Minuten gemessen).
 #[test]
 fn nobody_stays_critical_for_two_hours() {
-    const NEEDS: [&str; 4] = ["hunger", "thirst", "energy", "bladder"];
     for seed in [1, 2, 3] {
-        let (_, mut sim) = populated(seed);
-        let agents: Vec<(AgentId, Entity)> = sim
-            .world()
-            .resource::<AgentIndex>()
-            .0
-            .iter()
-            .map(|(&id, &e)| (id, e))
+        assert_nobody_stays_critical(seed);
+    }
+}
+
+/// Dieselbe Erwartung über die Seeds 1–12, parallel. Seit #49 noch rot:
+/// Personal isst im harten Arbeitsblock nicht (Notiz 0016) und verpasst vor
+/// der Schicht das Essen (Notiz 0025, Robustheit nach F7). Bis zur
+/// Entscheidung darüber nur auf Anforderung (`--ignored`).
+#[test]
+#[ignore = "Personal hungert in langen Schichten (Notiz 0025), Entscheidung offen"]
+fn nobody_stays_critical_for_two_hours_seeds_1_to_12() {
+    std::thread::scope(|s| {
+        let runs: Vec<_> = (1..=12)
+            .map(|seed| s.spawn(move || assert_nobody_stays_critical(seed)))
             .collect();
-        let mut streaks: BTreeMap<(AgentId, &str), u64> = BTreeMap::new();
-        while sim.now() < SimTime::at(7, 0, 0) {
-            sim.run_until(sim.now() + 10 * SimTime::TICKS_PER_MINUTE, true);
-            for &(id, e) in &agents {
-                let needs = sim.needs_now(e).unwrap();
-                for need in NEEDS {
-                    let streak = streaks.entry((id, need)).or_insert(0);
-                    *streak = if needs.values[need] < 10.0 {
-                        *streak + 10
-                    } else {
-                        0
-                    };
-                    assert!(
-                        *streak <= 120,
-                        "Seed {seed}: {id} seit {streak} min mit {need} unter 10 (bis {})",
-                        sim.now()
-                    );
-                }
+        for run in runs {
+            if let Err(panic) = run.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+    });
+}
+
+fn assert_nobody_stays_critical(seed: u64) {
+    const NEEDS: [&str; 4] = ["hunger", "thirst", "energy", "bladder"];
+    let (_, mut sim) = populated(seed);
+    let agents: Vec<(AgentId, Entity)> = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .map(|(&id, &e)| (id, e))
+        .collect();
+    let mut streaks: BTreeMap<(AgentId, &str), u64> = BTreeMap::new();
+    while sim.now() < SimTime::at(7, 0, 0) {
+        sim.run_until(sim.now() + 10 * SimTime::TICKS_PER_MINUTE, true);
+        for &(id, e) in &agents {
+            let needs = sim.needs_now(e).unwrap();
+            for need in NEEDS {
+                let streak = streaks.entry((id, need)).or_insert(0);
+                *streak = if needs.values[need] < 10.0 {
+                    *streak + 10
+                } else {
+                    0
+                };
+                assert!(
+                    *streak <= 120,
+                    "Seed {seed}: {id} seit {streak} min mit {need} unter 10 (bis {})",
+                    sim.now()
+                );
             }
         }
     }
