@@ -1,0 +1,56 @@
+# Küchenspüle mit Unterschrank (props/kitchen/kitchen_sink.glb)
+# Kaltmiete Basic Asset – Küchen-Spülenschrank (100×60×86 cm) mit Edelstahlspüle, Abtropffläche und Armatur.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Wandseite (-Z in glTF), Boden bei z = 0.
+
+w = 1.00
+d = 0.60
+h = 0.86
+
+# Unterschrank mit Sockel (mit Aussparung unter dem Spülbecken)
+_plinth = box(w - 0.02, d - 0.07, 0.08, at=(0, 0.025, 0.04))
+_body = box(w, d - 0.02, h - 0.11, z0=0.08) | move(0, 0.01, 0)
+_cab_cut = box(0.44, 0.43, 0.24, at=(-0.22, -0.02, h - 0.12))
+cabinet = (union([_plinth, _body]) | cut(_cab_cut))
+  | mat("cabinet_cream", color=(0.88, 0.86, 0.82), roughness=0.58)
+
+# Zwei Schranktüren + Griffe
+_door = box(w/2 - 0.02, 0.020, h - 0.15, z0=0.10) | bevel(all, 0.004, segs=1)
+door_l = _door | move(-w/4, -d/2 + 0.005, 0)
+  | mat("cabinet_front", color=(0.91, 0.89, 0.85), roughness=0.52)
+door_r = _door | move( w/4, -d/2 + 0.005, 0)
+  | mat("cabinet_front", color=(0.91, 0.89, 0.85), roughness=0.52)
+
+handles = [
+    cyl(0.007, 0.12, segs=12, at=(-0.05, -d/2 - 0.016, 0.68)),
+    cyl(0.007, 0.12, segs=12, at=( 0.05, -d/2 - 0.016, 0.68)),
+] | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# Holz-Arbeitsplatte mit Ausschnitt für das Spülbecken links
+_worktop_full = box(w + 0.02, d + 0.02, 0.036, z0=h - 0.036)
+  | bevel(top_rim, 0.006, segs=1)
+_sink_hole = box(0.42, 0.42, 0.08, at=(-0.22, -0.02, h - 0.02))
+worktop = (_worktop_full | cut(_sink_hole))
+  | mat("wood_oak", color=(0.58, 0.41, 0.25), roughness=0.60)
+
+# Edelstahl-Spüle (Becken links + geriffelte Abtropffläche rechts)
+_rim = box(0.88, 0.48, 0.014, z0=h) | bevel(vertical, 0.018, segs=2)
+_basin_cut = box(0.40, 0.39, 0.18, at=(-0.22, -0.02, h - 0.06)) | bevel(vertical, 0.025, segs=2)
+_basin_outer = box(0.44, 0.43, 0.17, at=(-0.22, -0.02, h - 0.08)) | bevel(vertical, 0.028, segs=2)
+_drainboard_grooves = [
+    box(0.34, 0.014, 0.012, at=(0.20, -0.15 + i * 0.06, h + 0.012))
+    for i in range(6)
+]
+sink_steel = (union([_rim, _basin_outer]) | cut(_basin_cut) | cut(_drainboard_grooves))
+  | mat("brushed_steel", color=(0.74, 0.76, 0.78), metallic=0.90, roughness=0.25)
+
+# Hohe Schwanenhals-Küchenarmatur
+_tap_base = cyl(0.024, 0.09, segs=20, z0=h + 0.01) | move(-0.22, 0.21, 0)
+_tap_neck = cyl(0.013, 0.16, segs=16, z0=h + 0.09) | move(-0.22, 0.21, 0)
+_tap_spout = arc_tube(center=(0, 0, 0), rx=0.085, rz=0.085, start=0, end=180, r=0.010)
+  | rot(0, 0, 90)
+  | move(-0.22, 0.125, h + 0.24)
+_tap_tip = cyl(0.012, 0.026, segs=14, at=(-0.22, 0.040, h + 0.23))
+_tap_lever = box(0.065, 0.014, 0.010, at=(-0.18, 0.21, h + 0.085))
+faucet = union([_tap_base, _tap_neck, _tap_spout, _tap_tip, _tap_lever])
+  | smooth(35)
+  | mat("chrome", color=(0.84, 0.86, 0.88), metallic=0.95, roughness=0.14)

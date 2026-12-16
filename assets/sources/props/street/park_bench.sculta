@@ -1,0 +1,37 @@
+# Kiez-Parkbank (props/street/park_bench.glb)
+# Kaltmiete Basic Asset – Klassische Stadtbank (170×62×84 cm) mit Gusseisen-Wangen und Holzlatten, Boden bei z = 0.
+# Ausrichtung: -Y ist offene Sitzseite (+Z in glTF), +Y ist Rückenlehne (-Z in glTF).
+
+w = 1.70
+
+# Zwei Gusseisen-Seitengestelle (Füße, Sitzträger, Armlehnen, Lehnenstütze)
+def bench_side(x_pos) = union([
+    box(0.048, 0.055, 0.44, z0=0) | move(x_pos, -0.22, 0),
+    box(0.048, 0.055, 0.44, z0=0) | move(x_pos,  0.22, 0),
+    box(0.046, 0.50, 0.048, at=(x_pos, 0.0, 0.42)),
+    box(0.042, 0.44, 0.032, at=(x_pos, 0.0, 0.16)),
+    # Armlehne
+    box(0.048, 0.44, 0.036, at=(x_pos, 0.01, 0.62)) | bevel(top_rim, 0.008, segs=1),
+    box(0.042, 0.042, 0.22, z0=0.42) | move(x_pos, -0.19, 0),
+    # Leicht nach hinten geneigte Rückenlehnen-Stütze
+    box(0.044, 0.044, 0.44, at=(0, 0, 0)) | rot(-14, 0, 0) | move(x_pos, 0.26, 0.63),
+])
+
+legs = union([bench_side(-w/2 + 0.16), bench_side(w/2 - 0.16)])
+  | mat("cast_iron", color=(0.18, 0.20, 0.22), metallic=0.75, roughness=0.44)
+
+# Vier Sitz-Holzlatten
+seat_slats = [
+    box(w, 0.095, 0.034, at=(0, -0.19 + i * 0.115, 0.455))
+    | bevel(top_rim, 0.008, segs=1)
+    for i in range(4)
+] | mat("bench_wood", color=(0.54, 0.35, 0.20), roughness=0.70)
+
+# Drei Rückenlehnen-Holzlatten (passend geneigt)
+back_slats = [
+    box(w, 0.034, 0.092, at=(0, 0, 0))
+    | bevel(all, 0.007, segs=1)
+    | rot(-14, 0, 0)
+    | move(0, 0.225 + i * 0.028, 0.58 + i * 0.112)
+    for i in range(3)
+] | mat("bench_wood", color=(0.54, 0.35, 0.20), roughness=0.70)

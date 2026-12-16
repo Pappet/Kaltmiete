@@ -1,0 +1,41 @@
+# Offener Umzugskarton (props/clutter/cardboard_box_open.glb)
+# Kaltmiete Basic Asset – Geöffneter Umzugskarton (54×36×38 cm) mit ausgeklappten Deckellaschen, Boden bei z = 0.
+
+w = 0.54
+d = 0.36
+h = 0.38
+t = 0.010
+
+# Hohler Kartonkörper mit Grifflöchern
+_outer = box(w, d, h, z0=0) | bevel(vertical, 0.005, segs=1)
+_inner = box(w - 2*t, d - 2*t, h, z0=t)
+_grip_l = box(0.05, 0.11, 0.036, at=(-w/2, 0, h - 0.10))
+_grip_r = box(0.05, 0.11, 0.036, at=( w/2, 0, h - 0.10))
+
+body = (_outer | cut(_inner) | cut(_grip_l) | cut(_grip_r))
+  | mat("cardboard", color=(0.68, 0.52, 0.34), roughness=0.88)
+
+# Vier nach oben/außen aufgeklappte Deckellaschen
+flap_f = box(w - 0.012, d/2 - 0.01, t, at=(0, -d/4, 0))
+  | rot(-52, 0, 0)
+  | move(0, -d/2, h)
+  | mat("cardboard_inner", color=(0.64, 0.48, 0.31), roughness=0.90)
+
+flap_b = box(w - 0.012, d/2 - 0.01, t, at=(0, d/4, 0))
+  | rot(56, 0, 0)
+  | move(0, d/2, h)
+  | mat("cardboard_inner", color=(0.64, 0.48, 0.31), roughness=0.90)
+
+flap_l = box(d/2 - 0.01, d - 0.02, t, at=(-d/4, 0, 0))
+  | rot(0, 62, 0)
+  | move(-w/2, 0, h)
+  | mat("cardboard_inner", color=(0.64, 0.48, 0.31), roughness=0.90)
+
+flap_r = box(d/2 - 0.01, d - 0.02, t, at=(d/4, 0, 0))
+  | rot(0, -64, 0)
+  | move(w/2, 0, h)
+  | mat("cardboard_inner", color=(0.64, 0.48, 0.31), roughness=0.90)
+
+# Adressaufkleber vorn
+label = box(0.16, 0.003, 0.10, at=(-0.10, -d/2 - 0.002, h - 0.11))
+  | mat("label_white", color=(0.93, 0.91, 0.86), roughness=0.80)
