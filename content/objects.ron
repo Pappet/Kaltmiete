@@ -1,6 +1,7 @@
 // Objekttypen für das MVP (Umsetzungsplan M1, Aufgabe 1.3).
 // Alle 12 Kernobjekte mit Slots, Ausgangszustand und Interaktions-Verweisen,
-// dazu der Heizkörper (2.7) und die Warteschlange (2.2).
+// dazu der Heizkörper (2.7), die Warteschlange (2.2) sowie Auslagen,
+// Stehtisch und Kühlschrank (2.3, Waren und Kasse).
 // Felder für spätere Meilensteine (`wear`, `price`) werden geparst, aber in M1 noch nicht ausgewertet.
 // `tags` beschreiben Eigenschaften der Objekte; der Validator prüft damit die
 // Pflichtobjekte jeder Wohnung (Regel 4, Liste in `validation.ron`).
@@ -120,7 +121,9 @@ ObjectsFile(
                 Slot(id: "staff", offset: (0.0, 0.0, -0.7), facing: 0.0, pose: Stand, binding: Staff),
                 Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
             ],
-            interactions: ["counter.serve", "counter.handover", "bakery.breakfast"],
+            // `checkout.pay`: Bezahlen an der Kasse (Issue #49), Kundin am
+            // Kunden-Slot, Personal am Staff-Slot.
+            interactions: ["counter.serve", "counter.handover", "bakery.breakfast", "checkout.pay"],
             price: 450,
         ),
         ObjectType(
@@ -144,7 +147,7 @@ ObjectsFile(
                 Slot(id: "staff", offset: (0.0, 0.0, -0.7), facing: 0.0, pose: Stand, binding: Staff),
                 Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
             ],
-            interactions: ["counter.serve", "counter.handover", "kiosk.snack"],
+            interactions: ["counter.serve", "counter.handover", "kiosk.snack", "checkout.pay"],
             price: 400,
         ),
         ObjectType(
@@ -190,6 +193,65 @@ ObjectsFile(
             ],
             interactions: [],
             price: 0,
+        ),
+        // Auslage (Issue #49): Bestand des Betriebs als Ware im Objekt. Das
+        // Sortiment folgt aus den angebotenen `goods.take_*`; deshalb zwei
+        // Typen (Bäckerei, Kiosk), die 2.5 zu einer Auslage mit
+        // Sortimentsdefinition zusammenlegen darf. Ein Kunden-Slot; mehrere
+        // Kundinnen bekommen mehrere Auslagen. Der Staff-Slot zum Auffüllen
+        // kommt mit 2.5.
+        ObjectType(
+            id: "bakery_display",
+            name: "Brotregal",
+            model: "props/shop/bread_rack.glb",
+            tags: ["goods_display"],
+            state: { "broken": Bool(false) },
+            slots: [
+                Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: ["goods.take_bread", "goods.take_breakfast"],
+            price: 350,
+        ),
+        ObjectType(
+            id: "kiosk_display",
+            name: "Kiosk-Regal",
+            model: "props/shop/shop_shelf.glb",
+            tags: ["goods_display"],
+            state: { "broken": Bool(false) },
+            slots: [
+                Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: ["goods.take_snack"],
+            price: 300,
+        ),
+        // Stehtisch (Issue #49, F7 aus Notiz 0024): Essen vor Ort, nicht am
+        // Kunden-Slot der Theke. Ein Platz je Objekt; mehrere Gäste bekommen
+        // mehrere Tische.
+        ObjectType(
+            id: "standing_table",
+            name: "Stehtisch",
+            model: "props/shop/bar_table.glb",
+            tags: ["eat_place"],
+            state: {},
+            slots: [
+                Slot(id: "guest", offset: (0.0, 0.0, 0.6), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: ["food.eat_out"],
+            price: 150,
+        ),
+        // Kühlschrank (Issue #49, F6 aus #61): Vorrat des Haushalts. Kein
+        // Pflichtobjekt einer Wohnung (`validation.ron`).
+        ObjectType(
+            id: "fridge",
+            name: "Kühlschrank",
+            model: "props/kitchen/fridge.glb",
+            tags: ["food_store"],
+            state: { "broken": Bool(false) },
+            slots: [
+                Slot(id: "use", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
+            ],
+            interactions: ["pantry.store", "food.eat"],
+            price: 400,
         ),
     ],
 )

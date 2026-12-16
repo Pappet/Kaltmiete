@@ -302,23 +302,6 @@ fn run_task(sim: &mut SimWorld, agent: Entity, hours: u64) -> Vec<TaskEvent> {
     events
 }
 
-/// Läuft Tick für Tick, bis ein Ereignis `pred` erfüllt.
-fn run_until_event(
-    sim: &mut SimWorld,
-    events: &mut Vec<TaskEvent>,
-    pred: impl Fn(&TaskEvent) -> bool,
-) -> TaskEvent {
-    let limit = sim.now() + 4 * SimTime::TICKS_PER_HOUR;
-    loop {
-        if let Some(e) = events.iter().find(|e| pred(e)) {
-            return e.clone();
-        }
-        assert!(sim.now() < limit, "Ereignis bleibt aus: {events:?}");
-        sim.step();
-        events.extend(sim.drain_task_events());
-    }
-}
-
 fn step_started(step: u16) -> impl Fn(&TaskEvent) -> bool {
     move |e| e.step == step && matches!(e.kind, TaskEventKind::StepStarted { .. })
 }
@@ -344,13 +327,6 @@ fn compensations_ran(events: &[TaskEvent]) -> Vec<(Binding, u16)> {
             _ => None,
         })
         .collect()
-}
-
-fn aborted(events: &[TaskEvent]) -> Option<(SimTime, AbortReason)> {
-    events.iter().find_map(|e| match e.kind {
-        TaskEventKind::Aborted(reason) => Some((e.at, reason)),
-        _ => None,
-    })
 }
 
 /// Keine Reservierung, keine laufende Interaktion, kein belegter Slot.
@@ -1761,15 +1737,18 @@ fn goods_registry_priced(price: Money) -> Registry {
     use city_content::{ExecutionMode, GoodsDef, Interaction, Interruptibility};
     use city_core::rules::{Condition, Effect};
     let mut reg = registry();
-    reg.insert_good(GoodsDef {
-        id: "bread".into(),
-        name: "Brot".into(),
-        tags: vec!["food".into(), "bread".into()],
-        price,
-        purchase_price: Money::from_cents(120),
-        gains: BTreeMap::from([("hunger".to_owned(), 35)]),
-    })
-    .unwrap();
+    // Der Content führt `bread` schon; der Test legt Preis und Gewinn fest.
+    reg.goods.insert(
+        "bread".into(),
+        GoodsDef {
+            id: "bread".into(),
+            name: "Brot".into(),
+            tags: vec!["food".into(), "bread".into()],
+            price,
+            purchase_price: Money::from_cents(120),
+            gains: BTreeMap::from([("hunger".to_owned(), 35)]),
+        },
+    );
     let base = Interaction {
         id: String::new(),
         name: "Ware".into(),
@@ -1927,27 +1906,6 @@ fn begin_purchase(sim: &mut SimWorld, agent: Entity, task_id: &str) {
     begin_task(sim.world_mut(), AGENT, agent, task, &access);
 }
 
-/// Bucht `amount` aus der Haushaltskasse an die Außenwelt (echter Abfluss,
-/// die Geld-Erhaltung hält), ohne die Schlangen zu benachrichtigen.
-fn debit(sim: &mut SimWorld, household: &AccountId, amount: Money) {
-    use crate::economy::{Party, post};
-    let now = sim.now();
-    sim.world_mut()
-        .resource_scope(|world, mut ledger: Mut<Ledger>| {
-            let mut log = world.resource_mut::<crate::economy::Bookings>();
-            post(
-                &mut ledger,
-                &mut log,
-                now,
-                Party::Account(household.clone()),
-                Party::OutsideWorld(city_core::FlowCategory::Utilities),
-                amount,
-                crate::economy::BookingPurpose::SocialBenefit,
-            )
-        })
-        .unwrap();
-}
-
 /// Trägt den Haushalt des Agenten (Kasse aus [`money_world`]) mit ihm als
 /// einzigem Mitglied in `Households` ein (Wegzug, `funds_changed`).
 fn register_household(sim: &mut SimWorld) {
@@ -1963,26 +1921,6 @@ fn register_household(sim: &mut SimWorld) {
             members: vec![AGENT],
         },
     );
-}
-
-/// Testhilfe `drain_household` (Entwurf 10.3): bucht den ganzen Kassenstand
-/// ab, dann `funds_changed` und `settle_queues` wie eine echte Belastung.
-fn drain_household(sim: &mut SimWorld, household: &AccountId) {
-    let balance = sim.world().resource::<Ledger>().balance(household).unwrap();
-    debit(sim, household, balance);
-    crate::goods::funds_changed(sim.world_mut(), household);
-    crate::queues::settle_queues(sim.world_mut());
-}
-
-/// Rückgaben `(Posten, Grund)` in den Ereignissen.
-fn returns(events: &[TaskEvent]) -> Vec<(ItemId, crate::goods::ReturnCause)> {
-    events
-        .iter()
-        .filter_map(|e| match &e.kind {
-            TaskEventKind::GoodsReturned { item, cause, .. } => Some((*item, *cause)),
-            _ => None,
-        })
-        .collect()
 }
 
 /// Nach jeder Rückgabe: nichts mehr in der Tasche, das Brot liegt als
@@ -2193,6 +2131,9 @@ fn failed_payment_without_task_frees_the_slot() {
     use crate::objects::InteractionContext;
     let reg = goods_registry();
     let (mut sim, agent, household, business) = goods_world(&reg, Money::from_euros(10));
+    // Unbezahlte Ware ohne Task: Die Prüfung am Tickende schlüge an.
+    sim.world_mut()
+        .insert_resource(crate::goods::CraftedGoodsForTest);
     sim.world_mut()
         .resource_mut::<Items>()
         .apply(&[ItemChange::Create {

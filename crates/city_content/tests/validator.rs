@@ -395,8 +395,9 @@ fn rule_4_pending_tags_are_warnings() {
 #[test]
 fn rule_5_slots_and_bindings() {
     let mut v = validator();
-    // Theke mit fester Liste: Pflicht, Übergabe (beide Slots) und eine
-    // Mahlzeit nur für Kundschaft (Issue #49: unabhängig vom Content).
+    // Theke mit fester Liste: Pflicht, Übergabe und Kasse (beide Slots) und
+    // eine Mahlzeit nur für Kundschaft (Issue #49: unabhängig vom Content;
+    // ohne Kasse meldete Regel 9 die Pflicht `checkout.pay` des Bäckers).
     let reg = v.registry_mut();
     let mut meal = reg.interactions["counter.serve"].clone();
     meal.id = "test.meal".into();
@@ -407,6 +408,7 @@ fn rule_5_slots_and_bindings() {
     counter.interactions = vec![
         "counter.serve".into(),
         "counter.handover".into(),
+        "checkout.pay".into(),
         "test.meal".into(),
     ];
     for slot in &mut counter.slots {
@@ -416,11 +418,13 @@ fn rule_5_slots_and_bindings() {
         };
     }
     let report = v.report();
-    assert_only(&report, Rule::Slots, &["bakery_counter"]);
-    assert_eq!(report.findings.len(), 2, "{report}");
+    assert_only(&report, Rule::Slots, &["bakery_counter", "checkout.pay"]);
+    assert_eq!(report.findings.len(), 3, "{report}");
     let text = report.to_string();
     assert!(text.contains("Pflichtaufgabe nur auf Kunden-Slots: Interaktion `counter.serve`"));
     assert!(text.contains("nur auf Personal-Slots: Interaktion `test.meal`"));
+    // Mit getauschten Slots zahlte das Personal (Issue #49).
+    assert!(text.contains("zahlender Akteur (Slot `customer`) steht an `bakery_counter`"));
 
     let mut v = validator();
     let reg = v.registry_mut();

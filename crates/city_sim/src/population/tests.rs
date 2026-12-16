@@ -252,6 +252,10 @@ fn registry_with_mini(edit: impl FnOnce(&mut DistrictDef)) -> Registry {
     for o in base.objects.values() {
         reg.insert_object(o.clone()).unwrap();
     }
+    // Warentypen (Issue #49): Ohne sie verweisen `goods.take_*` ins Leere.
+    for g in base.goods.values() {
+        reg.insert_good(g.clone()).unwrap();
+    }
     reg.names = base.names.clone();
     let mut def = base.district("mini").unwrap().clone();
     edit(&mut def);

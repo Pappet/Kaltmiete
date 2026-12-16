@@ -2,12 +2,13 @@
 
 use crate::ai::{KnownPlaces, PlaceIndex};
 use crate::components::{Agent, Needs};
-use crate::execution::CurrentTask;
+use crate::economy::{AccountId, Ledger};
+use crate::execution::{AbortReason, CurrentTask, TaskEvent, TaskEventKind};
 use crate::scheduler::{SimLod, WakeQueue};
 use crate::world::SimWorld;
 use bevy_ecs::prelude::*;
 use city_content::Registry;
-use city_core::{AgentId, PlaceId};
+use city_core::{AgentId, ItemId, Money, PlaceId, SimTime};
 use std::path::Path;
 
 /// Kleines Testviertel: Wohnung (Wohnraum, Bad) und Bäckerei (Mo–Sa 07:00–18:00)
@@ -283,4 +284,71 @@ pub(crate) fn off_duty(sim: &mut SimWorld, entity: Entity) {
             block.kind = BlockKind::Leisure;
         }
     }
+}
+
+/// Läuft Tick für Tick, bis ein Ereignis `pred` erfüllt (höchstens vier
+/// Stunden).
+pub(crate) fn run_until_event(
+    sim: &mut SimWorld,
+    events: &mut Vec<TaskEvent>,
+    pred: impl Fn(&TaskEvent) -> bool,
+) -> TaskEvent {
+    let limit = sim.now() + 4 * SimTime::TICKS_PER_HOUR;
+    loop {
+        if let Some(e) = events.iter().find(|e| pred(e)) {
+            return e.clone();
+        }
+        assert!(sim.now() < limit, "Ereignis bleibt aus: {events:?}");
+        sim.step();
+        events.extend(sim.drain_task_events());
+    }
+}
+
+/// Erster Abbruch in den Ereignissen: Zeitpunkt und Grund.
+pub(crate) fn aborted(events: &[TaskEvent]) -> Option<(SimTime, AbortReason)> {
+    events.iter().find_map(|e| match e.kind {
+        TaskEventKind::Aborted(reason) => Some((e.at, reason)),
+        _ => None,
+    })
+}
+
+/// Bucht `amount` aus der Haushaltskasse an die Außenwelt (echter Abfluss,
+/// die Geld-Erhaltung hält), ohne die Schlangen zu benachrichtigen.
+pub(crate) fn debit(sim: &mut SimWorld, household: &AccountId, amount: Money) {
+    use crate::economy::{Party, post};
+    let now = sim.now();
+    sim.world_mut()
+        .resource_scope(|world, mut ledger: Mut<Ledger>| {
+            let mut log = world.resource_mut::<crate::economy::Bookings>();
+            post(
+                &mut ledger,
+                &mut log,
+                now,
+                Party::Account(household.clone()),
+                Party::OutsideWorld(city_core::FlowCategory::Utilities),
+                amount,
+                crate::economy::BookingPurpose::SocialBenefit,
+            )
+        })
+        .unwrap();
+}
+
+/// Testhilfe `drain_household` (Entwurf 10.3): bucht den ganzen Kassenstand
+/// ab, dann `funds_changed` und `settle_queues` wie eine echte Belastung.
+pub(crate) fn drain_household(sim: &mut SimWorld, household: &AccountId) {
+    let balance = sim.world().resource::<Ledger>().balance(household).unwrap();
+    debit(sim, household, balance);
+    crate::goods::funds_changed(sim.world_mut(), household);
+    crate::queues::settle_queues(sim.world_mut());
+}
+
+/// Rückgaben `(Posten, Grund)` in den Ereignissen.
+pub(crate) fn returns(events: &[TaskEvent]) -> Vec<(ItemId, crate::goods::ReturnCause)> {
+    events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            TaskEventKind::GoodsReturned { item, cause, .. } => Some((*item, *cause)),
+            _ => None,
+        })
+        .collect()
 }

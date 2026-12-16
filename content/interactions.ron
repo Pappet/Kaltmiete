@@ -1,7 +1,10 @@
 // Ein-Schritt-Interaktionen für das MVP (Umsetzungsplan M1, Aufgabe 1.3).
 // Alle Dauern sind in Spielzeit angegeben.
-// In M1 befriedigen „Frühstück beim Bäcker“ und „Kochen“ Hunger direkt;
-// Geld, Inventar und Kassen-Tasks folgen in M2 (2.1–2.4).
+// In M1 befriedigen „Frühstück beim Bäcker“ und „Kochen“ Hunger direkt.
+// Seit 2.3 (Issue #49, Notiz 0025) gibt es Waren: `goods.take_*` nimmt
+// unbezahlte Ware aus einer Auslage, `checkout.pay` bezahlt sie an der Kasse,
+// `pantry.store` lagert eigene Ware ein, `food.eat` und `food.eat_out` essen
+// sie. Der Bedürfnisgewinn beim Essen kommt aus dem Warentyp (`goods.ron`).
 InteractionsFile(
     interactions: [
         Interaction(
@@ -255,6 +258,108 @@ InteractionsFile(
             interruptible: Priority(40),
             effects: [],
             advertises: { "travel": 10 },
+        ),
+        // Ware aus der Auslage nehmen (Issue #49): Sie liegt danach unbezahlt
+        // in der Tasche und gehört weiter dem Betrieb. Nur NPCs in Tasks:
+        // Ohne Task gäbe es kein `ReturnGoods` (Spieler-Pfad, 2.6). Kein Tag
+        // `eat`, sonst zählte der Report eine Mahlzeit.
+        Interaction(
+            id: "goods.take_bread",
+            name: "Brot aus dem Regal nehmen",
+            tags: ["goods.take_bread"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("bread") ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "goods.take_breakfast",
+            name: "Frühstück aus dem Regal nehmen",
+            tags: ["goods.take_breakfast"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("breakfast") ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "goods.take_snack",
+            name: "Imbiss aus dem Regal nehmen",
+            tags: ["goods.take_snack"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("snack") ],
+            advertises: {},
+        ),
+        // Bezahlen an der Kasse (Issue #49): zwei Akteure wie
+        // `counter.handover` (#48). Die Kundin steht zuerst; nur ihr Slot
+        // prüft die Waren-Bedingungen und zahlt (eine Buchung Haushalt →
+        // Betrieb), die Ware wird eigene Ware. Der Tag `checkout.pay` macht
+        // die Personalseite zur Pflicht von Bäckern und Verkäufern.
+        Interaction(
+            id: "checkout.pay",
+            name: "Bezahlen an der Kasse",
+            tags: ["work", "checkout.pay"],
+            actors: [
+                Actor(slot: "customer", animation: "counter_buy"),
+                Actor(slot: "staff", animation: "counter_serve"),
+            ],
+            conditions: [ NotObjectFlag("broken"), InventoryHasTag("unpaid_goods"), MoneyCoversGoods ],
+            duration: Range(Seconds(40), Seconds(90)),
+            modes: [Npc, PlayerActive, PlayerAuto],
+            interruptible: Priority(90),
+            effects: [ PayForGoods, ChangeNeed("social", 2) ],
+            advertises: { "duty": 40 },
+        ),
+        // Eigene Ware mit Tag `food` aus der Tasche in den Kühlschrank.
+        Interaction(
+            id: "pantry.store",
+            name: "Vorrat einräumen",
+            tags: ["pantry.store"],
+            actors: [ Actor(slot: "use", animation: "put_down") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(20), Seconds(60)),
+            modes: [Npc, PlayerActive, PlayerAuto],
+            interruptible: Always,
+            effects: [ StoreGoods("food") ],
+            advertises: {},
+        ),
+        // Ein Stück eigene Ware mit Tag `food` essen: zuerst die Ware des
+        // laufenden Tasks, dann andere getragene, dann eingelagerte. Ohne
+        // passende Ware ist die Interaktion nicht möglich; die Werbung kommt
+        // aus dem Warentyp.
+        Interaction(
+            id: "food.eat",
+            name: "Essen",
+            tags: ["eat", "food.eat"],
+            actors: [ Actor(slot: "use", animation: "eat_stand") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Minutes(5), Minutes(12)),
+            modes: [Npc, PlayerActive, PlayerAuto],
+            interruptible: Priority(40),
+            effects: [ ConsumeTag("food") ],
+            advertises: {},
+        ),
+        // Gekaufte Ware vor Ort am Stehtisch essen (F7: nicht an der Theke).
+        Interaction(
+            id: "food.eat_out",
+            name: "Vor Ort essen",
+            tags: ["eat", "drink", "food.eat_out"],
+            actors: [ Actor(slot: "guest", animation: "eat_stand") ],
+            conditions: [],
+            duration: Range(Minutes(3), Minutes(12)),
+            modes: [Npc, PlayerAuto],
+            interruptible: Priority(40),
+            effects: [ ConsumeTag("food"), ChangeNeed("social", 5) ],
+            advertises: { "social": 5 },
         ),
     ],
 )

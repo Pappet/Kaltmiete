@@ -704,6 +704,23 @@ impl SimWorld {
             self.now()
         );
         self.schedule.run(&mut self.world);
+        // Waren (Issue #49, Entwurf 1.2): Träger und Objekte gibt es, und
+        // niemand ohne Task trägt unbezahlte Ware.
+        #[cfg(all(debug_assertions, test))]
+        let check = !self
+            .world
+            .contains_resource::<crate::goods::CraftedGoodsForTest>();
+        #[cfg(all(debug_assertions, not(test)))]
+        let check = true;
+        #[cfg(debug_assertions)]
+        if check {
+            let violations = crate::goods::world_invariant_violations(&self.world);
+            debug_assert!(
+                violations.is_empty(),
+                "Waren-Invarianten verletzt in Tick {:?}: {violations:?}",
+                self.now()
+            );
+        }
         self.schedule_runs += 1;
         self.world.resource_mut::<Clock>().now = self.now() + 1;
     }

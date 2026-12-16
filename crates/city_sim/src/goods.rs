@@ -1469,6 +1469,69 @@ impl<'w> ObjectInWorld<'w> {
 }
 
 // ---------------------------------------------------------------------------
+// Welt-Invarianten (Entwurf 1.2)
+// ---------------------------------------------------------------------------
+
+/// Unbezahlte Posten bei Agenten ohne laufenden Task (Abnahme: immer 0).
+/// Ohne Task gäbe es kein `ReturnGoods`, die Ware bliebe liegen.
+pub fn unpaid_without_task(world: &World) -> usize {
+    let agents = world.resource::<crate::scheduler::AgentIndex>();
+    world
+        .resource::<Items>()
+        .iter()
+        .filter(|(_, item)| matches!(item.status, ItemStatus::Unpaid { .. }))
+        .filter(|(_, item)| match item.location {
+            ItemLocation::Carried { agent, .. } => agents
+                .0
+                .get(&agent)
+                .is_none_or(|&entity| world.get::<crate::execution::CurrentTask>(entity).is_none()),
+            ItemLocation::InObject { .. } => false,
+        })
+        .count()
+}
+
+/// Testmarke: Ein Test legt bewusst einen Zustand an, den es im Spiel nicht
+/// gibt (unbezahlte Ware ohne Task), und prüft, wie die Sim damit umgeht.
+/// Solange die Ressource steht, entfällt die Prüfung am Tickende.
+#[cfg(test)]
+#[derive(Resource, Default)]
+pub(crate) struct CraftedGoodsForTest;
+
+/// Welt-Invarianten der Waren, die [`Items`] allein nicht kennt (Entwurf
+/// 1.2): Jeder Träger lebt (`AgentIndex`), jedes Objekt steht
+/// (`ObjectIndex`), und niemand ohne Task trägt unbezahlte Ware. Die Verstöße
+/// als Text, leer, wenn alles stimmt. `despawn_agent` verletzt sie kurz;
+/// geprüft wird deshalb nicht in [`Items::apply`], sondern am Tickende
+/// (Debug-Builds), in Tests und am Tagesende.
+pub fn world_invariant_violations(world: &World) -> Vec<String> {
+    let agents = world.resource::<crate::scheduler::AgentIndex>();
+    let objects = world.resource::<crate::objects::ObjectIndex>();
+    let mut found = Vec::new();
+    for (id, item) in world.resource::<Items>().iter() {
+        match item.location {
+            ItemLocation::Carried { agent, .. } if !agents.0.contains_key(&agent) => {
+                found.push(format!(
+                    "{id} ({}) bei {agent}, den es nicht gibt",
+                    item.good
+                ));
+            }
+            ItemLocation::InObject { object } if !objects.0.contains_key(&object) => {
+                found.push(format!(
+                    "{id} ({}) in {object}, das es nicht gibt",
+                    item.good
+                ));
+            }
+            _ => {}
+        }
+    }
+    let unpaid = unpaid_without_task(world);
+    if unpaid > 0 {
+        found.push(format!("{unpaid} unbezahlte Posten bei Agenten ohne Task"));
+    }
+    found
+}
+
+// ---------------------------------------------------------------------------
 // Rückgabe, Wegzug, Kasse (Entwurf 1.4, 4.2, 4.3, 4.5, 6.3)
 // ---------------------------------------------------------------------------
 
@@ -1718,5 +1781,7 @@ impl BusinessStaff {
 
 #[cfg(test)]
 mod contract_tests;
+#[cfg(test)]
+mod gate_tests;
 #[cfg(test)]
 mod tests;

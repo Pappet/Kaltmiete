@@ -312,59 +312,14 @@ fn check_paying_actor(registry: &Registry, interaction: &Interaction, issues: &m
     }
 }
 
-/// Testfixture: Repository-Content mit Warentyp `bread` und den
-/// Waren-Interaktionen eines Einkaufs (Entwurf #49, 2.1–2.4), ohne Möblierung.
-/// `checkout.pay` steht an `bakery_counter` (Kundin auf dem Kunden-Slot).
+/// Testfixture: der Repository-Content mit den Warentypen und den
+/// Waren-Interaktionen eines Einkaufs (Issue #49, Entwurf 2.1–2.4).
+/// `checkout.pay` steht an `bakery_counter` und `kiosk_counter` (Kundin auf
+/// dem Kunden-Slot).
 #[cfg(test)]
 pub(crate) fn fixture() -> Registry {
-    let mut reg =
-        Registry::load_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"))
-            .unwrap();
-    let goods: GoodsFile = ron::from_str(
-        r#"GoodsFile(goods: [
-            Good(id: "bread", name: "Brot", tags: ["food", "bread"],
-                 price: 350, purchase_price: 120, gains: { "hunger": 35 }),
-        ])"#,
-    )
-    .unwrap();
-    for good in goods.goods {
-        reg.insert_good(good).unwrap();
-    }
-    let file: crate::objects::InteractionsFile = ron::from_str(
-        r#"InteractionsFile(interactions: [
-            Interaction(id: "goods.take_bread", tags: ["goods.take_bread"],
-                actors: [ Actor(slot: "customer") ],
-                duration: Range(Seconds(10), Seconds(20)), modes: [Npc],
-                effects: [ TakeGoods("bread") ]),
-            Interaction(id: "checkout.pay", tags: ["work", "checkout.pay"],
-                actors: [ Actor(slot: "customer"), Actor(slot: "staff") ],
-                conditions: [ NotObjectFlag("broken"), InventoryHasTag("unpaid_goods"),
-                              MoneyCoversGoods ],
-                duration: Range(Seconds(40), Seconds(90)),
-                modes: [Npc, PlayerActive, PlayerAuto],
-                effects: [ PayForGoods, ChangeNeed("social", 2) ],
-                advertises: { "duty": 40 }),
-            Interaction(id: "pantry.store", tags: ["pantry.store"],
-                actors: [ Actor(slot: "customer") ],
-                duration: Range(Seconds(20), Seconds(60)),
-                effects: [ StoreGoods("food") ]),
-            Interaction(id: "food.eat", tags: ["eat", "food.eat"],
-                actors: [ Actor(slot: "customer") ],
-                conditions: [ InventoryHasTag("paid_goods") ],
-                duration: Range(Minutes(5), Minutes(12)),
-                effects: [ ConsumeTag("food") ]),
-        ])"#,
-    )
-    .unwrap();
-    for interaction in file.interactions {
-        reg.insert_interaction(interaction).unwrap();
-    }
-    reg.objects
-        .get_mut("bakery_counter")
+    Registry::load_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"))
         .unwrap()
-        .interactions
-        .push("checkout.pay".into());
-    reg
 }
 
 /// Alle Befunde von `Registry::check` als „Regel Bereich: Meldung“.
@@ -535,13 +490,20 @@ mod tests {
             });
         only(&reg, "2 Geldeffekte (TransferMoney, PayForGoods)");
 
+        // Je anbietender Theke ein Befund.
         let mut reg = fixture();
         interaction(&mut reg, "checkout.pay").actors.reverse();
-        only(
-            &reg,
-            "Slots interactions.ron: ungültige Definition `checkout.pay`: zahlender Akteur \
-             (Slot `staff`) steht an `bakery_counter` auf einem Staff-Slot",
-        );
+        let found = findings(&reg);
+        let expected: Vec<String> = ["bakery_counter", "kiosk_counter"]
+            .iter()
+            .map(|object| {
+                format!(
+                    "Slots interactions.ron: ungültige Definition `checkout.pay`: zahlender \
+                     Akteur (Slot `staff`) steht an `{object}` auf einem Staff-Slot"
+                )
+            })
+            .collect();
+        assert_eq!(found, expected);
     }
 
     #[test]
