@@ -938,6 +938,28 @@ fn fast_path_matches_with_purchase_abort() {
     assert_eq!(full_hash, fast_hash);
 }
 
+/// Ereignissprung gleich vollem Lauf über einen ganzen Einkauf mit Kasse,
+/// Ruf an den Bäcker, Heimweg und Kühlschrank (Hunger 70).
+#[test]
+fn fast_path_matches_with_full_purchase() {
+    let run = |fast: bool| {
+        let mut shop = buy_bread_world(5);
+        let customer = shop.customer;
+        set_needs(&mut shop.sim, customer, &[("hunger", 70.0)]);
+        begin_buy(&mut shop);
+        let end = shop.sim.now() + SimTime::TICKS_PER_HOUR;
+        shop.sim.run_until(end, fast);
+        shop.events.extend(shop.sim.drain_task_events());
+        let hash = shop.sim.state_hash();
+        (shop, hash)
+    };
+    let (full, full_hash) = run(false);
+    let (fast, fast_hash) = run(true);
+    assert!(full.paid() && full.aborts(CUSTOMER).is_empty());
+    assert_eq!(full.events, fast.events);
+    assert_eq!(full_hash, fast_hash);
+}
+
 // ---------------------------------------------------------------------------
 // proptest: Abbruch an zufälliger Stelle aus zufälligem Grund
 // ---------------------------------------------------------------------------
@@ -972,6 +994,19 @@ fn cause() -> impl Strategy<Value = Cause> {
     ]
 }
 
+/// Dauer eines ungestörten Einkaufs mit `seed` und Hunger `hunger` in
+/// Ticks, vom Beginn bis zum Ende des Tasks.
+fn purchase_ticks(seed: u64, hunger: f32) -> u64 {
+    let mut shop = buy_bread_world_with(short_patience_registry(), seed, START_BALANCE);
+    let customer = shop.customer;
+    set_needs(&mut shop.sim, customer, &[("hunger", hunger)]);
+    begin_buy(&mut shop);
+    let start = shop.sim.now();
+    shop.run_until_done();
+    assert!(shop.paid(), "der ungestörte Einkauf bezahlt");
+    shop.sim.now() - start
+}
+
 fn short_patience_registry() -> &'static Registry {
     static REGISTRY: OnceLock<Registry> = OnceLock::new();
     REGISTRY.get_or_init(test_registry)
@@ -989,17 +1024,17 @@ proptest! {
     fn prop_abort_anywhere(
         seed in 0u64..1000,
         hunger in prop_oneof![Just(30.0f32), Just(70.0f32)],
-        after_minutes in 0u64..40,
-        after_seconds in 0u64..60,
+        per_mille in 0u64..1000,
         cause in cause(),
     ) {
+        // Abbruch-Tick in `0..dauer` des ungestörten Einkaufs (gleicher
+        // Seed, also gleicher Verlauf bis zur Störung).
+        let duration = purchase_ticks(seed, hunger);
         let mut shop = buy_bread_world_with(short_patience_registry(), seed, START_BALANCE);
         let customer = shop.customer;
         set_needs(&mut shop.sim, customer, &[("hunger", hunger)]);
         begin_buy(&mut shop);
-        let at = shop.sim.now()
-            + after_minutes * SimTime::TICKS_PER_MINUTE
-            + after_seconds * SimTime::TICKS_PER_SECOND;
+        let at = shop.sim.now() + duration * per_mille / 1000;
         while shop.sim.now() < at && shop.buying() {
             shop.step();
         }
