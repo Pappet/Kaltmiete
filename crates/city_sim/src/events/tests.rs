@@ -893,3 +893,269 @@ fn off_duty_staff_is_not_called() {
     assert!(sim.world().resource::<Calls>().is_empty());
     assert!(inbox(&sim, baker).is_empty());
 }
+
+// --- Hash und Ereignissprung (Abnahme 6) -------------------------------------
+
+/// Ein Ruf an der Theke mit Empfänger `recipient` und Abgelehnten `declined`.
+fn test_call(sim: &SimWorld, recipient: Option<AgentId>, declined: &[AgentId]) -> Call {
+    Call {
+        kind: EventKind::CustomerWaiting,
+        place: place(sim, "bakery_floor"),
+        slot: "staff".into(),
+        queue: Some(QUEUE),
+        recipient,
+        raised_at: sim.now(),
+        priority: CUSTOMER_WAITING_PRIORITY,
+        declined: declined.iter().copied().collect(),
+    }
+}
+
+/// Abnahme 6 (a): Zwei gleiche Welten (zwei Kundinnen in der Schlange,
+/// Bäcker außer Dienst, kein Ruf). Vertauschte Mitglieder, ein
+/// `Inbox`-Eintrag, eine Marke `Interrupted`, ein `Calls`-Eintrag, ein
+/// anderer Empfänger (auch `None` gegen `Some`), ein Abgelehnter oder ein
+/// offener Joint ändern jeweils den Hash.
+#[test]
+fn queues_and_events_change_the_hash() {
+    let reg = test_registry();
+    let base = || {
+        let mut sim = setup(&reg, 2);
+        let baker = spawn_baker(&mut sim, BAKER, "bakery_floor");
+        off_duty(&mut sim, baker);
+        for id in [CUSTOMER, CUSTOMER_2] {
+            let entity = spawn_customer(&mut sim, id);
+            begin_queue(&mut sim, id, entity);
+        }
+        settle_queues(sim.world_mut());
+        assert_eq!(members(&sim), vec![CUSTOMER, CUSTOMER_2]);
+        assert!(sim.world().resource::<Calls>().is_empty());
+        (sim, baker)
+    };
+    let reference = base().0.state_hash();
+    assert_eq!(base().0.state_hash(), reference, "gleiche Welten");
+
+    let event = |sim: &SimWorld| SimEvent {
+        kind: EventKind::CustomerWaiting,
+        priority: CUSTOMER_WAITING_PRIORITY,
+        raised_at: sim.now(),
+        object: COUNTER,
+        interaction: HANDOVER.into(),
+        slot: "staff".into(),
+    };
+    type Change<'a> = (&'a str, Box<dyn Fn(&mut SimWorld, Entity)>);
+    let changes: Vec<Change> = vec![
+        (
+            "Mitglieder vertauscht",
+            Box::new(|sim, _| {
+                sim.world_mut()
+                    .resource_mut::<Queues>()
+                    .swap_front_for_test(QUEUE);
+            }),
+        ),
+        (
+            "Inbox",
+            Box::new(move |sim, baker| {
+                let e = event(sim);
+                sim.world_mut().entity_mut(baker).insert(Inbox(vec![e]));
+            }),
+        ),
+        (
+            "Interrupted",
+            Box::new(|sim, baker| {
+                sim.world_mut().entity_mut(baker).insert(Interrupted {
+                    event: key(),
+                    resume_task: BAKE.into(),
+                    resume_bindings: BTreeMap::from([(
+                        OBJECT_BINDING.to_owned(),
+                        Binding::Object(OVEN),
+                    )]),
+                });
+            }),
+        ),
+        (
+            "Ruf an BAKER",
+            Box::new(|sim, _| {
+                let call = test_call(sim, Some(BAKER), &[]);
+                sim.world_mut().resource_mut::<Calls>().insert(key(), call);
+            }),
+        ),
+        (
+            "Ruf an einen anderen",
+            Box::new(|sim, _| {
+                let call = test_call(sim, Some(BAKER_2), &[]);
+                sim.world_mut().resource_mut::<Calls>().insert(key(), call);
+            }),
+        ),
+        (
+            "Ruf ohne Empfänger",
+            Box::new(|sim, _| {
+                let call = test_call(sim, None, &[]);
+                sim.world_mut().resource_mut::<Calls>().insert(key(), call);
+            }),
+        ),
+        (
+            "Ruf an BAKER, BAKER_2 abgelehnt",
+            Box::new(|sim, _| {
+                let call = test_call(sim, Some(BAKER), &[BAKER_2]);
+                sim.world_mut().resource_mut::<Calls>().insert(key(), call);
+            }),
+        ),
+        (
+            "ruhender Eintrag",
+            Box::new(|sim, _| {
+                let call = test_call(sim, None, &[BAKER]);
+                sim.world_mut().resource_mut::<Calls>().insert(key(), call);
+            }),
+        ),
+        (
+            "offener Joint",
+            Box::new(|sim, _| {
+                let now = sim.now();
+                sim.world_mut().resource_mut::<Joints>().join(
+                    JointKey {
+                        object: COUNTER,
+                        interaction: HANDOVER.into(),
+                    },
+                    "staff".into(),
+                    crate::joint::JointMember {
+                        agent: BAKER,
+                        mode: ExecutionMode::Npc,
+                        joined_at: now,
+                    },
+                    now,
+                );
+            }),
+        ),
+    ];
+    let mut seen = BTreeMap::new();
+    for (name, change) in &changes {
+        let (mut sim, baker) = base();
+        change(&mut sim, baker);
+        let hash = sim.state_hash();
+        assert_ne!(hash, reference, "{name}");
+        if let Some(other) = seen.insert(hash, *name) {
+            panic!("{name} und {other} ergeben denselben Hash");
+        }
+    }
+}
+
+/// Eingriff im Szenario von Abnahme 6 (b), Index in die Kundinnen.
+#[derive(Clone, Copy, Debug)]
+enum Act {
+    /// Der Bäcker beginnt zu backen.
+    Bake,
+    /// Kundin stellt sich an.
+    Queue(usize),
+    /// Kundin geht direkt an die Theke (ohne Schlange, ohne Personal).
+    Direct(usize),
+    /// Kundin verschwindet.
+    Despawn(usize),
+}
+
+/// Ein Spieltag ab Montag 07:30: Unterbrechung und Joint am Morgen, nach
+/// der Schicht eine Kundin, die den Mitakteur verpasst, drei Kundinnen ohne
+/// Personal (Ungeduld) und ein `despawn_agent` mitten in der Schlange.
+/// Liefert die Hashes zu jeder vollen Stunde, alle Ereignisse und die Zahl
+/// der Schedule-Läufe.
+fn day_run(reg: &Registry, fast_path: bool) -> (Vec<u64>, Vec<TaskEvent>, u64) {
+    let mut sim = setup(reg, 12);
+    let baker = spawn_baker(&mut sim, BAKER, "bakehouse");
+    let customers: Vec<(AgentId, Entity)> = (1..=5)
+        .map(|i| (AgentId(i), spawn_customer(&mut sim, AgentId(i))))
+        .collect();
+    let acts = [
+        (SimTime::at(0, 8, 0), Act::Bake),
+        (SimTime::at(0, 8, 5), Act::Queue(0)),
+        (SimTime::at(0, 14, 0), Act::Direct(1)),
+        (SimTime::at(0, 14, 30), Act::Queue(2)),
+        (SimTime::at(0, 14, 30), Act::Queue(3)),
+        (SimTime::at(0, 14, 30), Act::Queue(4)),
+        (SimTime::at(0, 14, 32), Act::Despawn(3)),
+    ];
+    let hours: Vec<SimTime> = (8..=31)
+        .map(|h| SimTime::at(0, 0, 0) + h * SimTime::TICKS_PER_HOUR)
+        .collect();
+    let mut checkpoints: Vec<SimTime> = hours.to_vec();
+    checkpoints.extend(acts.iter().map(|&(t, _)| t));
+    checkpoints.sort();
+    checkpoints.dedup();
+
+    let mut hashes = Vec::new();
+    let mut events = Vec::new();
+    for t in checkpoints {
+        sim.run_until(t, fast_path);
+        if hours.contains(&t) {
+            hashes.push(sim.state_hash());
+        }
+        for &(_, act) in acts.iter().filter(|&&(at, _)| at == t) {
+            match act {
+                Act::Bake => {
+                    begin_implicit(&mut sim, BAKER, baker, OVEN, BAKE);
+                }
+                Act::Queue(i) => {
+                    let (id, entity) = customers[i];
+                    begin_queue(&mut sim, id, entity);
+                    settle_queues(sim.world_mut());
+                }
+                Act::Direct(i) => {
+                    let (id, entity) = customers[i];
+                    begin_implicit(&mut sim, id, entity, COUNTER, HANDOVER);
+                }
+                Act::Despawn(i) => {
+                    assert!(sim.despawn_agent(customers[i].0));
+                }
+            }
+        }
+        events.extend(sim.drain_task_events());
+    }
+    (hashes, events, sim.schedule_runs())
+}
+
+/// Abnahme 6 (b): Lauf mit und ohne Ereignissprung über einen Tag mit
+/// Schlange, Ruf, Unterbrechung, Joint, verpasstem Mitakteur, Ungeduld und
+/// `despawn_agent`: gleiche Hashes zu jeder vollen Stunde, gleiche
+/// Ereignisse; der Sprung greift.
+#[test]
+fn fast_path_matches_full_run_with_queues() {
+    let reg = test_registry();
+    let (fast_hashes, fast_events, fast_runs) = day_run(&reg, true);
+    // Das Szenario deckt ab, was es soll.
+    assert_eq!(
+        interrupted_by(&fast_events, BAKER).len(),
+        1,
+        "{fast_events:?}"
+    );
+    assert!(served(&fast_events, AgentId(1)), "{fast_events:?}");
+    assert!(
+        aborts(&fast_events, AgentId(2)).contains(&(
+            SimTime::at(0, 14, 0) + partner_wait(&reg),
+            AbortReason::PartnerMissing
+        )),
+        "{fast_events:?}"
+    );
+    assert!(
+        aborts(&fast_events, AgentId(3))
+            .iter()
+            .any(|&(_, r)| r == AbortReason::Impatience),
+        "{fast_events:?}"
+    );
+    assert!(
+        of(&fast_events, AgentId(4))
+            .iter()
+            .any(|(_, k)| matches!(k, TaskEventKind::QueueJoined { position: 1, .. }))
+    );
+
+    let (full_hashes, full_events, full_runs) = day_run(&reg, false);
+    assert_eq!(fast_hashes.len(), 24);
+    for (hour, (fast, full)) in fast_hashes.iter().zip(&full_hashes).enumerate() {
+        assert_eq!(fast, full, "Stunde {}", hour + 8);
+    }
+    assert_eq!(fast_events, full_events);
+    // Ohne Sprung läuft jeder Tick (07:30 bis 07:00), mit Sprung weniger.
+    assert!(full_runs > 23 * SimTime::TICKS_PER_HOUR, "{full_runs}");
+    assert!(fast_runs < full_runs, "{fast_runs} gegen {full_runs}");
+}
+
+fn partner_wait(reg: &Registry) -> u64 {
+    crate::joint::QueueRules::from_registry(reg).partner_wait_ticks()
+}

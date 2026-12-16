@@ -276,6 +276,16 @@ impl Queues {
         }
     }
 
+    /// Testhilfe: vertauscht die beiden Vordersten von `queue`.
+    #[cfg(test)]
+    pub(crate) fn swap_front_for_test(&mut self, queue: ObjectId) {
+        self.by_queue
+            .get_mut(&queue)
+            .expect("Schlange besteht")
+            .members
+            .swap(0, 1);
+    }
+
     /// Markiert `place` für `settle_queues` (Rufe, offene Joints).
     pub(crate) fn mark(&mut self, place: PlaceId) {
         self.dirty.insert(place);
