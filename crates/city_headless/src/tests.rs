@@ -143,7 +143,7 @@ fn item_conservation_reports_good_and_day() {
 /// Für F7 (5.2) und O23/O25 zählt sie außerdem `bakery.breakfast` und
 /// `kiosk.snack` je Rolle (begonnen, beendet, Abbrüche nach Grund, davon nach
 /// dem Bezahlen), Mehrfach-Frühstück je Bewohner und Tag sowie die Schlangen
-/// (eingereiht, bedient, Ungeduld).
+/// (eingereiht, bedient, Ungeduld) und `staff.meal` je Rolle und Planblock.
 /// Die Sonde misst nur und gibt das Urteil aus; sie scheitert nicht.
 /// Läuft nur auf Wunsch:
 ///   cargo test -p city_headless --release -- --ignored probe_staff_breakfast --nocapture
@@ -174,6 +174,8 @@ fn probe_staff_breakfast() {
     let mut meal_tasks: BTreeMap<(String, String, String), u32> = BTreeMap::new();
     let mut finished_per_day: BTreeMap<(String, AgentId, u64), u32> = BTreeMap::new();
     let mut paid: BTreeSet<(AgentId, String)> = BTreeSet::new();
+    // Essen im Personalraum (O3) je (Rolle, Planblock).
+    let mut staff_meals: BTreeMap<(String, String), u32> = BTreeMap::new();
     let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
     let end = SimTime::at(config.days, 0, 0);
     while sim.now() < end {
@@ -230,14 +232,19 @@ fn probe_staff_breakfast() {
             let key = (role.clone(), ev.at.day() + 1);
             *meals.entry(key.clone()).or_default() += 1;
             let world = sim.world();
-            let morning = world
+            let block = world
                 .resource::<AgentIndex>()
                 .0
                 .get(&ev.agent)
                 .and_then(|&e| world.get::<DayPlans>(e))
                 .and_then(|p| p.block_at(ev.at))
-                .is_some_and(|b| b.kind == BlockKind::MorningRoutine);
-            if morning {
+                .map(|b| b.kind);
+            if ev.interaction_id.as_deref() == Some("staff.meal") {
+                *staff_meals
+                    .entry((role.clone(), format!("{block:?}")))
+                    .or_default() += 1;
+            }
+            if block == Some(BlockKind::MorningRoutine) {
                 *breakfasts.entry(key).or_default() += 1;
             }
         }
@@ -280,6 +287,7 @@ fn probe_staff_breakfast() {
             .count();
         println!("Mehrfach (O23): {task} mindestens zweimal je Bewohner und Tag: {multiple}");
     }
+    println!("staff.meal über 7 Tage (Rolle, Planblock: Anzahl): {staff_meals:?}");
     println!("Schlangen je Tag (eingereiht = bedient + verlassen; Ungeduld; Abbrüche):");
     for d in &report.days {
         let waits: Vec<String> = d

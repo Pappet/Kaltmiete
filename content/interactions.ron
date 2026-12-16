@@ -259,6 +259,24 @@ InteractionsFile(
             effects: [],
             advertises: { "travel": 10 },
         ),
+        // Essen des Personals im Personalraum (Issue #49, Entwurf 5.3, O3):
+        // Seit Frühstück und Imbiss über die Kasse laufen, isst das Personal
+        // nicht mehr vor Öffnung an der eigenen Theke. Ohne Ware und ohne
+        // Preis; der Raum ist nur für Personal zugänglich. Im Arbeitsblock
+        // ist `eat` nicht erlaubt, gegessen wird also vor oder nach der
+        // Schicht.
+        Interaction(
+            id: "staff.meal",
+            name: "Essen im Personalraum",
+            tags: ["eat", "staff.meal"],
+            actors: [ Actor(slot: "use", animation: "eat_stand") ],
+            conditions: [],
+            duration: Range(Minutes(10), Minutes(20)),
+            modes: [Npc, PlayerAuto],
+            interruptible: Priority(40),
+            effects: [ ChangeNeed("hunger", 45) ],
+            advertises: { "hunger": 45 },
+        ),
         // Ware aus der Auslage nehmen (Issue #49): Sie liegt danach unbezahlt
         // in der Tasche und gehört weiter dem Betrieb. Nur NPCs in Tasks:
         // Ohne Task gäbe es kein `ReturnGoods` (Spieler-Pfad, 2.6). Kein Tag

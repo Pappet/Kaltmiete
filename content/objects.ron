@@ -239,6 +239,20 @@ ObjectsFile(
             interactions: ["food.eat_out"],
             price: 150,
         ),
+        // Personaltisch (Issue #49, O3): Essplatz für `staff.meal`. Steht in
+        // einem Raum mit Zugang nur für Personal; der Slot selbst ist nicht
+        // an Personal gebunden (wie Sofa und Toilette im Personalraum).
+        ObjectType(
+            id: "staff_table",
+            name: "Personaltisch",
+            model: "props/shop/bar_table.glb",
+            state: {},
+            slots: [
+                Slot(id: "use", offset: (0.0, 0.0, 0.6), facing: 180.0, pose: Stand, binding: Any),
+            ],
+            interactions: ["staff.meal"],
+            price: 150,
+        ),
         // Kühlschrank (Issue #49, F6 aus #61): Vorrat des Haushalts. Kein
         // Pflichtobjekt einer Wohnung (`validation.ron`).
         ObjectType(
