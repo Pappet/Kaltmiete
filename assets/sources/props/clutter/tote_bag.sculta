@@ -1,0 +1,36 @@
+# Baumwoll-Stoffbeutel (props/clutter/tote_bag.glb)
+# Kaltmiete Basic Asset – Abgestellter Baumwoll-Einkaufsbeutel mit zwei langen Henkeln (38×10×65 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+# Natürlicher Baumwoll-Taschenkörper (unten voller, oben schmaler zulaufend, mit Saum und Öffnung)
+_bag_outer = loft([
+    (0.000, [(-0.182, -0.048), (0.182, -0.048), (0.182, 0.048), (-0.182, 0.048)]),
+    (0.140, [(-0.190, -0.050), (0.190, -0.050), (0.190, 0.050), (-0.190, 0.050)]),
+    (0.395, [(-0.185, -0.032), (0.185, -0.032), (0.185, 0.032), (-0.185, 0.032)]),
+    (0.415, [(-0.185, -0.034), (0.185, -0.034), (0.185, 0.034), (-0.185, 0.034)]),
+], segs=2) | bevel(vertical, 0.012, segs=2)
+
+_bag_inner = loft([
+    (0.260, [(-0.172, -0.024), (0.172, -0.024), (0.172, 0.024), (-0.172, 0.024)]),
+    (0.430, [(-0.176, -0.026), (0.176, -0.026), (0.176, 0.026), (-0.176, 0.026)]),
+], segs=2)
+
+bag_body = (_bag_outer | cut(_bag_inner))
+  | align_z0(0)
+  | smooth(30)
+  | mat("canvas_cream", color=(0.88, 0.83, 0.72), roughness=0.92)
+
+# Abgesetzter oberer Saumstreifen rundum (ohne Logo)
+hem = (box(0.374, 0.070, 0.026, at=(0, 0, 0.400))
+  | bevel(vertical, 0.010, segs=1)
+  | cut(_bag_inner))
+  | mat("canvas_sage", color=(0.38, 0.49, 0.40), roughness=0.90)
+
+# Zwei lange Baumwoll-Tragehenkel vorn (-Y) und hinten (+Y) bis z = 0,65 m
+_handle_arc = arc_tube(center=(0, 0, 0), rx=0.078, rz=0.238, start=0, end=180, r=0.0065)
+  | scale(1.0, 0.65, 1.0)
+
+handles = union([
+    _handle_arc | rot(3, 0, 0) | move(0, -0.032, 0.405),
+    _handle_arc | rot(-3, 0, 0) | move(0,  0.032, 0.405),
+]) | smooth(35) | mat("canvas_strap", color=(0.82, 0.76, 0.64), roughness=0.92)

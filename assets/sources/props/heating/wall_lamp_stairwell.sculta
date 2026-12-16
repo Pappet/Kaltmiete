@@ -1,0 +1,30 @@
+# Treppenhaus-Wandleuchte (props/heating/wall_lamp_stairwell.glb)
+# Kaltmiete Basic Asset – Runde Wandleuchte mit Gusseisen-Sockel und Milchglas-Halbkugel (25×12×25 cm), Unterkante bei z = 0.
+# Ausrichtung: -Y ist Leuchtenfront (+Z in glTF), +Y ist Wandseite (-Z in glTF), Montagehöhe über Transform.
+
+r_base = 0.125
+
+# Runder Wand-Grundträger und umlaufender Schutzring (Unterkante bei z = 0, Wandseite bei +Y)
+_backplate = cyl(r_base, 0.026, segs=28, axis=y, at=(0, 0.047, r_base))
+  | bevel(all, 0.004, segs=1)
+_bezel_outer = cyl(r_base - 0.008, 0.024, segs=28, axis=y, at=(0, 0.026, r_base))
+_bezel_cut = cyl(r_base - 0.026, 0.040, segs=28, axis=y, at=(0, 0.026, r_base))
+_lugs = [
+    cyl(0.008, 0.014, segs=10, axis=y, at=(0, 0.030, r_base)) | move(cos(i * 120 * pi / 180) * 0.112, 0, sin(i * 120 * pi / 180) * 0.112)
+    for i in range(3)
+]
+
+housing = union([_backplate, (_bezel_outer | cut(_bezel_cut))] + _lugs)
+  | align_z0(0)
+  | smooth(35)
+  | mat("cast_iron", color=(0.20, 0.22, 0.25), metallic=0.72, roughness=0.42)
+
+# Milchglas-Halbkugel vorn (-Y bis y = -0,06 m, Gesamttiefe 12 cm)
+_dome_raw = sphere(0.102, segs=28, rings=16)
+  | scale(1.0, 0.92, 1.0)
+  | move(0, 0.034, r_base)
+_dome_cut = box(0.24, 0.14, 0.24, at=(0, 0.105, r_base))
+
+milk_dome = (_dome_raw | cut(_dome_cut))
+  | smooth(45)
+  | mat("shade_milkglass", color=(0.96, 0.94, 0.88), emissive=(1.0, 0.88, 0.62), emissive_strength=0.75, roughness=0.26)

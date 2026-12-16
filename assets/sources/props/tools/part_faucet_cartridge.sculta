@@ -1,0 +1,38 @@
+# Mischer-Kartusche mit Dichtungsset (props/tools/part_faucet_cartridge.glb)
+# Kaltmiete Basic Asset – Einhebelmischer-Kartusche (35/40 mm) mit Keramikfuß und Dichtungsringen (6×6×10 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+# Flache neutrale Ablageplatte / Blister-Schale unten (6×6 cm, Boden bei z = 0)
+tray = box(0.060, 0.060, 0.005, z0=0)
+  | bevel(vertical, 0.006, segs=1)
+  | bevel(top_rim, 0.0015, segs=1)
+  | mat("tray_grey", color=(0.30, 0.32, 0.35), roughness=0.76)
+
+# Weißer Keramik-Sockel der Kartusche mit Passstiften unten
+ceramic_base = union([
+    cyl(0.0185, 0.012, segs=24, z0=0.005) | move(-0.004, -0.002, 0),
+    cyl(0.003, 0.005, segs=10, z0=0.004) | move(-0.014, -0.002, 0),
+    cyl(0.003, 0.005, segs=10, z0=0.004) | move( 0.006, -0.002, 0),
+]) | smooth(35) | mat("ceramic_white", color=(0.94, 0.93, 0.90), roughness=0.22)
+
+# Blaues Kartuschen-Kunststoffgehäuse mit Verriegelungsnasen und Oberkragen
+cartridge_body = union([
+    cyl(0.019, 0.038, segs=24, z0=0.016) | move(-0.004, -0.002, 0),
+    cyl(0.0205, 0.006, segs=24, z0=0.034) | move(-0.004, -0.002, 0),
+    cyl(0.014, 0.014, segs=20, z0=0.052) | move(-0.004, -0.002, 0),
+    box(0.042, 0.006, 0.012, at=(-0.004, -0.002, 0.034)),
+]) | smooth(35) | mat("cartridge_blue", color=(0.16, 0.44, 0.74), roughness=0.40)
+
+# Verchromter / Messing-Vierkant-Stellhebel oben (bis z = 0,10 m)
+control_stem = union([
+    cyl(0.007, 0.014, segs=16, z0=0.065) | move(-0.004, -0.002, 0),
+    box(0.009, 0.009, 0.024, z0=0.076) | bevel(top_rim, 0.0015, segs=1) | move(-0.004, -0.002, 0),
+]) | smooth(30) | mat("aged_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.28)
+
+# Beiliegendes schwarzes Gummidichtungsset daneben & auf dem Kartuschenbund
+rubber_seals = union([
+    torus(0.0185, 0.0022, segs=24, rings=10) | move(-0.004, -0.002, 0.017),
+    torus(0.0085, 0.0024, segs=18, rings=10) | move( 0.019, -0.015, 0.0074),
+    torus(0.0075, 0.0022, segs=18, rings=10) | move( 0.019,  0.012, 0.0072),
+    pipe(0.0095, 0.0045, 0.003) | move(0.019, 0.012, 0.011),
+]) | smooth(35) | mat("rubber_dark", color=(0.13, 0.14, 0.15), roughness=0.82)

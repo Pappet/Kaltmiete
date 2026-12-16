@@ -1,0 +1,66 @@
+# Zerknautschte PET-Wasserflasche (props/clutter/water_bottle_crushed.glb)
+# Kaltmiete Basic Asset – Liegende, zerknautschte leere PET-Flasche (9×29×8 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Schraubverschluss (+Z in glTF), +Y ist Flaschenboden (-Z in glTF).
+
+# Hilfsfunktion für eingedellte/zerknautschte PET-Querschnitte (12-Eck)
+def p_ring(rx, rz, dent=1.0, dx=0.0) = [
+    (dx + rx * cos(i * 30 * pi / 180), rz * (1.0 - (1.0 - dent) * abs(sin(i * 30 * pi / 180))) * sin(i * 30 * pi / 180))
+    for i in range(12)
+]
+
+# Zerknautschter PET-Flaschenkörper (entlang Z aufgebaut, nach -Y gedreht und auf z=0 gesetzt)
+bottle_body = loft([
+    (0.000, p_ring(0.038, 0.038, 0.94,  0.000)),
+    (0.022, p_ring(0.044, 0.043, 0.95,  0.000)),
+    (0.068, p_ring(0.046, 0.028, 0.62, -0.002)),
+    (0.105, p_ring(0.042, 0.032, 0.56,  0.001)),
+    (0.130, p_ring(0.043, 0.029, 0.54,  0.000)),
+    (0.155, p_ring(0.042, 0.026, 0.60, -0.001)),
+    (0.200, p_ring(0.043, 0.039, 0.90,  0.001)),
+    (0.246, p_ring(0.022, 0.022, 1.00,  0.000)),
+    (0.275, p_ring(0.015, 0.015, 1.00,  0.000)),
+], segs=1)
+  | rot(90, 0, 0)
+  | move(0, 0.145, 0)
+  | align_z0(0)
+  | smooth(45)
+  | mat("pet_clear_blue", color=(0.76, 0.89, 0.96), alpha=0.45, roughness=0.08, metallic=0.04)
+
+# Eng anliegende hohle Etikett-Banderole um die zerknautschte Mitte
+_lbl_outer = loft([
+    (0.105, p_ring(0.0426, 0.0326, 0.56,  0.001)),
+    (0.130, p_ring(0.0436, 0.0296, 0.54,  0.000)),
+    (0.155, p_ring(0.0426, 0.0266, 0.60, -0.001)),
+], segs=1)
+_lbl_inner = loft([
+    (0.103, p_ring(0.0418, 0.0318, 0.56,  0.001)),
+    (0.130, p_ring(0.0428, 0.0288, 0.54,  0.000)),
+    (0.157, p_ring(0.0418, 0.0258, 0.60, -0.001)),
+], segs=1)
+
+label = (_lbl_outer | cut(_lbl_inner))
+  | rot(90, 0, 0)
+  | move(0, 0.145, 0.04085)
+  | smooth(40)
+  | mat("water_label", color=(0.16, 0.46, 0.78), roughness=0.42)
+
+_stripe_outer = loft([
+    (0.123, p_ring(0.0438, 0.0308, 0.545,  0.0003)),
+    (0.137, p_ring(0.0436, 0.0291, 0.555, -0.0003)),
+], segs=1)
+_stripe_inner = loft([
+    (0.121, p_ring(0.0431, 0.0301, 0.545,  0.0003)),
+    (0.139, p_ring(0.0429, 0.0284, 0.555, -0.0003)),
+], segs=1)
+
+label_wave = (_stripe_outer | cut(_stripe_inner))
+  | rot(90, 0, 0)
+  | move(0, 0.145, 0.04085)
+  | smooth(40)
+  | mat("water_label_white", color=(0.94, 0.96, 0.98), roughness=0.42)
+
+# Blauer Schraubverschluss am Flaschenhals (-Y)
+cap = union([
+    cyl(0.017, 0.018, segs=20, axis=y, at=(0, -0.138, 0.04085)),
+    cyl(0.018, 0.005, segs=20, axis=y, at=(0, -0.127, 0.04085)),
+]) | smooth(30) | mat("cap_blue", color=(0.12, 0.40, 0.76), roughness=0.38)

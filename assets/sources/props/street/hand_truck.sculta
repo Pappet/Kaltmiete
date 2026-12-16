@@ -1,0 +1,57 @@
+# Sackkarre aus Stahlrohr (props/street/hand_truck.glb)
+# Kaltmiete Basic Asset – Klassische Stahlrohr-Sackkarre mit Schaufel und Vollgummirädern (50×45×120 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Lade-/Schaufelseite (+Z in glTF), +Y ist Griff-/Radseite (-Z in glTF).
+
+# Stahlrohr-Gestell in Werkzeug-Rot (2 Holme, 4 Querstreben, Radschutz, Achse)
+_rail_l = cyl(0.015, 1.12, segs=14, z0=0.008) | move(-0.165, 0.01, 0)
+_rail_r = cyl(0.015, 1.12, segs=14, z0=0.008) | move( 0.165, 0.01, 0)
+_top_arch = arc_tube(center=(0, 0, 0), rx=0.165, rz=0.065, start=0, end=180, r=0.015)
+  | move(0, 0.01, 1.12)
+
+_rungs = [
+    box(0.31, 0.022, 0.026, at=(0, 0.01, 0.22 + i * 0.24))
+    for i in range(4)
+]
+
+# Hintere Abwinkelung zu den Handgriffen (+Y) — zuerst um Ursprung drehen, dann verschieben
+_grip_arm_l = cyl(0.014, 0.16, segs=12, axis=y, at=(0, 0.08, 0))
+  | rot(-16, 0, 0)
+  | move(-0.165, 0.01, 1.12)
+_grip_arm_r = cyl(0.014, 0.16, segs=12, axis=y, at=(0, 0.08, 0))
+  | rot(-16, 0, 0)
+  | move( 0.165, 0.01, 1.12)
+
+# Radschutzbügel und Fußstreben zur Schaufel
+_guard_l = box(0.016, 0.14, 0.028, at=(-0.180, 0.075, 0.12))
+_guard_r = box(0.016, 0.14, 0.028, at=( 0.180, 0.075, 0.12))
+
+# Stahl-Ladeschaufel vorn (-Y, Boden bei z = 0)
+_shovel = box(0.38, 0.24, 0.010, z0=0)
+  | bevel(vertical, 0.012, segs=1)
+  | move(0, -0.105, 0)
+
+frame_red = union([_rail_l, _rail_r, _top_arch, _grip_arm_l, _grip_arm_r, _guard_l, _guard_r, _shovel] + _rungs)
+  | align_z0(0)
+  | smooth(35)
+  | mat("tool_red", color=(0.74, 0.16, 0.14), metallic=0.45, roughness=0.34)
+
+# Verzinkte Radachse + Radnaben
+axle_hubs = union([
+    cyl(0.012, 0.48, segs=14, axis=x, at=(0, 0.125, 0.120)),
+    cyl(0.068, 0.044, segs=18, axis=x, at=(-0.215, 0.125, 0.120)),
+    cyl(0.068, 0.044, segs=18, axis=x, at=( 0.215, 0.125, 0.120)),
+]) | smooth(30) | mat("galvanized_steel", color=(0.74, 0.76, 0.78), metallic=0.86, roughness=0.30)
+
+# Zwei große Vollgummiräder hinten (+Y, Ø 24 cm, berühren z = 0) + schwarze Sicherheitsgriffe
+_tire_l = pipe(0.120, 0.066, 0.056) | rot(0, 90, 0) | move(-0.215, 0.125, 0.120)
+_tire_r = pipe(0.120, 0.066, 0.056) | rot(0, 90, 0) | move( 0.215, 0.125, 0.120)
+
+_handle_l = cyl(0.019, 0.14, segs=16, axis=y, at=(-0.165, 0.155, 1.12))
+  | bevel(all, 0.0025, segs=1)
+_handle_r = cyl(0.019, 0.14, segs=16, axis=y, at=( 0.165, 0.155, 1.12))
+  | bevel(all, 0.0025, segs=1)
+
+rubber_parts = union([_tire_l, _tire_r, _handle_l, _handle_r])
+  | align_z0(0)
+  | smooth(35)
+  | mat("rubber_dark", color=(0.13, 0.14, 0.15), roughness=0.82)
