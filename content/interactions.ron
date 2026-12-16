@@ -51,11 +51,13 @@ InteractionsFile(
             duration: Range(Minutes(8), Minutes(15)),
             modes: [Npc, PlayerAuto],
             interruptible: Priority(60),
+            // Duschen macht ganz sauber: Eine Dusche am Morgen trägt über den
+            // Tag (Abbau 3 je Stunde plus Toilette), Notiz 0022.
             effects: [
-                ChangeNeed("hygiene", 75),
+                ChangeNeed("hygiene", 100),
                 ChangeNeed("comfort", 10),
             ],
-            advertises: { "hygiene": 75, "comfort": 10 },
+            advertises: { "hygiene": 100, "comfort": 10 },
         ),
         Interaction(
             id: "stove.cook",

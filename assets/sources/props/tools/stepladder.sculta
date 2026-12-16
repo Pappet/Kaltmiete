@@ -1,0 +1,105 @@
+# Klapp-Trittleiter (props/tools/stepladder.glb)
+# Kaltmiete Basic Asset – 4-stufige Aluminium-Haushaltsleiter mit Sicherheitsbügel (45×77×154 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Aufstiegsseite mit Stufen (+Z in glTF), +Y ist Stützseite (-Z in glTF).
+
+w = 0.44
+rail_x = w / 2 - 0.012
+ang_f = 15.5
+sin_f = sin(ang_f * pi / 180)
+cos_f = cos(ang_f * pi / 180)
+fy0 = -0.34
+fz0 = 0.016
+
+ang_r = 14.5
+sin_r = sin(ang_r * pi / 180)
+cos_r = cos(ang_r * pi / 180)
+ry0 = 0.36
+rz0 = 0.016
+
+# Vordere Holme (durchgehend bis zum Sicherheitsbügel oben)
+_stile_f_l = box(0.022, 0.044, 1.49, z0=0) | rot(-ang_f, 0, 0) | move(-rail_x, fy0, fz0)
+_stile_f_r = box(0.022, 0.044, 1.49, z0=0) | rot(-ang_f, 0, 0) | move( rail_x, fy0, fz0)
+
+# Oberer gebogener Sicherheitsbügel als Fortsetzung der Vorderholme
+_arch = tube([
+    (-rail_x, 0.00, 1.48),
+    (-rail_x, 0.00, 1.53),
+    (-rail_x + 0.045, 0.00, 1.565),
+    ( rail_x - 0.045, 0.00, 1.565),
+    ( rail_x, 0.00, 1.53),
+    ( rail_x, 0.00, 1.48),
+], r=0.014) | rot(-ang_f, 0, 0) | move(0, fy0, fz0)
+
+# Hintere Stützholme + 2 hintere Querstreben
+_stile_r_l = box(0.022, 0.038, 0.90, z0=0) | rot(ang_r, 0, 0) | move(-rail_x, ry0, rz0)
+_stile_r_r = box(0.022, 0.038, 0.90, z0=0) | rot(ang_r, 0, 0) | move( rail_x, ry0, rz0)
+_rear_tie_1 = box(w - 0.02, 0.020, 0.024, at=(0, ry0 - 0.30 * sin_r, rz0 + 0.30 * cos_r))
+_rear_tie_2 = box(w - 0.02, 0.020, 0.024, at=(0, ry0 - 0.60 * sin_r, rz0 + 0.60 * cos_r))
+
+# Seitliche Spreizsicherungs-Streben (Verbindung Vorder-/Hintergestell)
+_spreader_l = box(0.008, 0.42, 0.020, at=(-rail_x - 0.012, 0.01, 0.48))
+_spreader_r = box(0.008, 0.42, 0.020, at=( rail_x + 0.012, 0.01, 0.48))
+
+# Übergangsmuffen zwischen rechteckigem Vorderholm und rundem Bügelrohr
+_arch_sleeve_l = box(0.026, 0.048, 0.036, at=(-rail_x, 0, 1.48)) | bevel(all, 0.004, segs=1) | rot(-ang_f, 0, 0) | move(0, fy0, fz0)
+_arch_sleeve_r = box(0.026, 0.048, 0.036, at=( rail_x, 0, 1.48)) | bevel(all, 0.004, segs=1) | rot(-ang_f, 0, 0) | move(0, fy0, fz0)
+
+frame = union([
+    _stile_f_l, _stile_f_r, _arch, _arch_sleeve_l, _arch_sleeve_r,
+    _stile_r_l, _stile_r_r, _rear_tie_1, _rear_tie_2,
+    _spreader_l, _spreader_r,
+]) | smooth(35) | mat("aluminum", color=(0.80, 0.82, 0.85), metallic=0.88, roughness=0.28)
+
+# Drei untere Riffel-Stufen entlang der Vorderholme
+def step_at(s) = box(w - 0.038, 0.115, 0.022, at=(0, fy0 + s * sin_f - 0.018, fz0 + s * cos_f))
+  | bevel(top_rim, 0.003, segs=1)
+
+steps = [
+    step_at(0.22),
+    step_at(0.45),
+    step_at(0.68),
+] | mat("step_steel", color=(0.66, 0.69, 0.72), metallic=0.82, roughness=0.36)
+
+# Geriffelte Anti-Rutsch-Leisten auf den 3 unteren Stufen und der Plattform
+def rib_row(s) = union([
+    box(w - 0.06, 0.012, 0.004, at=(0, fy0 + s * sin_f - 0.045 + j * 0.026, fz0 + s * cos_f + 0.012))
+    for j in range(3)
+])
+
+step_ribs = [rib_row(s) for s in [0.22, 0.45, 0.68]] + [
+    box(w - 0.06, 0.016, 0.004, at=(0, -0.07 + j * 0.042, 0.908))
+    for j in range(5)
+] | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.82)
+
+# Breite obere Standplattform (Stufe 4) zwischen Vorder- und Hinterholmen
+plat_y0 = fy0 + 0.91 * sin_f
+plat_z0 = fz0 + 0.91 * cos_f
+platform = box(w - 0.036, 0.275, 0.026, at=(0, 0.022, plat_z0))
+  | bevel(all, 0.004, segs=1)
+  | mat("step_steel", color=(0.66, 0.69, 0.72), metallic=0.82, roughness=0.36)
+
+# Rote Kunststoff-Gelenkkappen, Stufenkappen und Werkzeugablage am Bügel
+_hinge_cap_l = box(0.030, 0.048, 0.042, at=(-rail_x, ry0 - 0.89 * sin_r, plat_z0 - 0.005)) | bevel(all, 0.004, segs=1)
+_hinge_cap_r = box(0.030, 0.048, 0.042, at=( rail_x, ry0 - 0.89 * sin_r, plat_z0 - 0.005)) | bevel(all, 0.004, segs=1)
+_step_caps = [
+    box(0.028, 0.120, 0.028, at=(-rail_x, fy0 + s * sin_f - 0.018, fz0 + s * cos_f)) | bevel(all, 0.003, segs=1)
+    for s in [0.22, 0.45, 0.68]
+] + [
+    box(0.028, 0.120, 0.028, at=( rail_x, fy0 + s * sin_f - 0.018, fz0 + s * cos_f)) | bevel(all, 0.003, segs=1)
+    for s in [0.22, 0.45, 0.68]
+]
+_tray_outer = box(0.41, 0.11, 0.028, at=(0, 0.06, 1.44)) | bevel(all, 0.005, segs=1)
+_tray_cut = box(0.31, 0.075, 0.025, at=(0, 0.06, 1.452))
+_tool_tray = _tray_outer | cut(_tray_cut)
+
+safety_plastic = union([_hinge_cap_l, _hinge_cap_r, _tool_tray] + _step_caps)
+  | mat("safety_red", color=(0.76, 0.16, 0.14), roughness=0.40)
+
+# Vier rutschfeste schwarze Gummifüße satt auf z = 0
+_foot = box(0.034, 0.064, 0.034, z0=0) | bevel(top_rim, 0.004, segs=1)
+feet = [
+    _foot | move(-rail_x, fy0 - 0.005, 0),
+    _foot | move( rail_x, fy0 - 0.005, 0),
+    _foot | move(-rail_x, ry0 + 0.005, 0),
+    _foot | move( rail_x, ry0 + 0.005, 0),
+] | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.82)

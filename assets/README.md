@@ -13,9 +13,9 @@ Render-Assets für `city_view` (glTF/GLB aus Blender oder Sculta, Texturen, Audi
 ## Prozedurale Basic-Assets (Sculta / ehemals Forma)
 
 Unter `assets/sources/props/` liegen parametrische `.sculta`-Quellen für
-Grundmöbel, Sanitär, Küche, Läden, Straße und Alltags-Props (Maßstab 1:1 in
+Grundmöbel, Sanitär, Küche, Heizung, Werkzeug, Läden, Straße und Alltags-Props (Maßstab 1:1 in
 Metern, Boden bei `Y = 0`, Vorderseite `+Z` im glTF passend zu `content/objects.ron`).
-Eine visuelle Übersicht aller 34 Modelle findet sich in
+Eine visuelle Übersicht aller Modelle mit Anzahl je Bereich findet sich in
 [`assets/sources/README.md`](sources/README.md); der Leitfaden zum Erstellen
 neuer `.sculta`-Modelle steht in [`docs/sculta-assets.md`](../docs/sculta-assets.md).
 
