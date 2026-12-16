@@ -900,8 +900,11 @@ DistrictDef(
                                 PlacedObjectDef(id: "bakery_staff_sofa", object_type: "sofa"),
                                 PlacedObjectDef(id: "bakery_staff_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "bakery_staff_toilet", object_type: "toilet"),
-                                // Essen des Personals (Issue #49, O3).
+                                // Essen des Personals (Issue #49, O3). Zwei Tische für
+                                // die zwei Bäcker: Mit einem Tisch belegte die Kollegin
+                                // ihn vor der Schicht, und das Essen fiel aus (Notiz 0025).
                                 PlacedObjectDef(id: "bakery_staff_table", object_type: "staff_table"),
+                                PlacedObjectDef(id: "bakery_staff_table_2", object_type: "staff_table"),
                             ],
                         ),
                     ],
@@ -947,8 +950,11 @@ DistrictDef(
                             access: StaffOnly,
                             capacity: 2,
                             objects: [
-                                // Essen des Personals (Issue #49, O3).
+                                // Essen des Personals (Issue #49, O3). Zwei Tische für
+                                // die zwei Verkäufer: Mit einem Tisch belegte die Kollegin
+                                // ihn vor der Schicht, und das Essen fiel aus (Notiz 0025).
                                 PlacedObjectDef(id: "kiosk_staff_table", object_type: "staff_table"),
+                                PlacedObjectDef(id: "kiosk_staff_table_2", object_type: "staff_table"),
                             ],
                         ),
                     ],
