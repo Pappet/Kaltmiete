@@ -284,10 +284,11 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   Verkäufer am eigenen, geschlossenen Kiosk, jetzt braucht der Imbiss
   Personal an der Kasse. Ist Herd und Personaltisch belegt, wacht ein
   untätiger Agent erst spät wieder auf.
-- **Laufzeit:** `mini_7_tage` braucht 37 % mehr Instruktionen (callgrind),
-  `last_300` etwa 40 % mehr Wandzeit. Die größten Posten sind
-  `estimate_step`, `select_object` und `best_place_of_type`. Gemeldet, nicht
-  optimiert.
+- **Laufzeit:** `mini_7_tage` braucht 37 % mehr Instruktionen (callgrind).
+  `last_300` (Release, 3 Läufe im Wechsel auf derselben Maschine) braucht
+  rund 60 % mehr Wandzeit: vor #49 19,5 / 20,6 / 22,8 s, jetzt 34,5 / 34,1 /
+  31,8 s. Die größten Posten sind `estimate_step`, `select_object` und
+  `best_place_of_type`. Gemeldet, nicht optimiert.
 - **Grenzen bis 2.15:** Rückgabe ohne Weg zum Regal, unbegrenzte Tasche, kein
   herrenloser Posten. `AdmissionOpenOnArrival` und `StaffOnDuty` wirken in
   der Schätzung und beim Start eines Untertasks. Die Laufzeitprüfung nutzt
