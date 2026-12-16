@@ -628,6 +628,8 @@ fn applicable(
         StepDef::FirstOf(alternatives) => alternatives
             .iter()
             .any(|alt| applicable(world, entity, frame, alt, access)),
+        // Warteschlangen folgen mit Issue #48 (Entwurf, Commit 5).
+        StepDef::Queue { .. } => false,
     }
 }
 
@@ -821,6 +823,11 @@ fn run_steps(
                 world.entity_mut(entity).insert(task);
                 schedule_wake(world, id, entity, wake);
                 return StepRun::Waiting { until };
+            }
+            // Warteschlangen folgen mit Issue #48 (Entwurf, Commit 5); bis
+            // dahin scheitert der Schritt wie ein unerfüllter Vertrag.
+            StepDef::Queue { .. } => {
+                return fail(world, id, entity, &task, AbortReason::ContractFailed, begun);
             }
             StepDef::FirstOf(_) | StepDef::SubTask { .. } => {
                 unreachable!("`descend` liefert nur ausführbare Schritte")

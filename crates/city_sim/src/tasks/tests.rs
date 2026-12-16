@@ -9,7 +9,8 @@ use crate::climate::{PlaceClimate, RoomClimate};
 use crate::components::Needs;
 use crate::economy::{AccountId, Ledger};
 use crate::execution::{
-    AbortReason, CurrentTask, TaskChoice, TaskEvent, TaskEventKind, TaskPhase, begin_task,
+    AbortReason, BeginOutcome, CurrentTask, TaskChoice, TaskEvent, TaskEventKind, TaskPhase,
+    begin_task,
 };
 use crate::needs::{ModifierSource, NeedModifiers, NeedRates};
 use crate::objects::ActiveInteraction;
@@ -1358,4 +1359,106 @@ fn composite_task_books_money_per_step_and_checks_money_at_start() {
         Some(Money::from_euros(4))
     );
     assert!(holds_nothing(&sim, agent));
+}
+
+/// Tasks mit der Schrittart `Queue` (Issue #48, Entwurf Commit 1).
+const TASKS_QUEUE: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.queue_first",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                Queue(at: "$shop", serves: "bakery.breakfast", bind: "counter"),
+                Interact(id: "bakery.breakfast", at: "$counter"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.queue_later",
+            bind_at_start: { "home": Home, "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "faucet.drink", at: "$home"),
+                Queue(at: "$shop", serves: "bakery.breakfast"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.queue_alternative",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                FirstOf([
+                    Queue(at: "$shop", serves: "bakery.breakfast"),
+                    Interact(id: "bakery.breakfast", at: "$shop"),
+                ]),
+            ],
+            max_duration: Hours(1),
+        ),
+    ],
+)
+"#;
+
+/// Bis Warteschlangen ausgeführt werden (Issue #48), lehnen Schätzung und
+/// Ausführung `Queue` ab: kein Kandidat, als erster Schritt nicht begonnen,
+/// später Abbruch „Bedingung nicht erfüllt“; in `FirstOf` gilt die nächste
+/// Alternative.
+#[test]
+fn queue_step_is_rejected_until_queues_exist() {
+    let reg = task_registry_with(false, &[TASKS_QUEUE]);
+    let (mut sim, agent) = world(&reg, 23);
+    let candidates = candidates_for_test(sim.world(), AGENT);
+    for id in ["test.queue_first", "test.queue_later"] {
+        assert!(
+            candidates.iter().all(|c| c.task_id != id),
+            "{id} darf kein Kandidat sein"
+        );
+    }
+    assert!(
+        candidates
+            .iter()
+            .any(|c| c.task_id == "test.queue_alternative"),
+        "FirstOf nimmt die zweite Alternative"
+    );
+
+    // Als erster Schritt: nicht begonnen, kein Ereignis, kein Malus.
+    let access = agent_access(sim.world(), agent);
+    sim.drain_task_events();
+    let task = choice(&sim, "test.queue_first");
+    let outcome = begin_task(sim.world_mut(), AGENT, agent, task, &access);
+    assert!(matches!(outcome, BeginOutcome::SlotTaken));
+    assert!(sim.drain_task_events().is_empty());
+    assert!(chosen(&sim, agent).is_none());
+    assert!(
+        sim.world()
+            .get::<TaskPenalties>(agent)
+            .is_none_or(|p| p.0.is_empty())
+    );
+
+    // Nach einem ersten Schritt: Abbruch mit Grund „Bedingung nicht erfüllt“.
+    let access = agent_access(sim.world(), agent);
+    let task = choice(&sim, "test.queue_later");
+    begin_task(sim.world_mut(), AGENT, agent, task, &access);
+    let events = run_task(&mut sim, agent, 1);
+    let (_, reason) = aborted(&events).expect("Abbruch");
+    assert_eq!(reason, AbortReason::ContractFailed);
+    assert!(holds_nothing(&sim, agent));
+
+    // In `FirstOf` gilt die Alternative danach.
+    let (mut sim, agent) = world(&reg, 23);
+    let access = agent_access(sim.world(), agent);
+    let task = choice(&sim, "test.queue_alternative");
+    begin_task(sim.world_mut(), AGENT, agent, task, &access);
+    let events = run_task(&mut sim, agent, 2);
+    assert_eq!(aborted(&events), None, "{events:?}");
+    assert_eq!(
+        started_steps(&events),
+        vec![(0, Some("bakery.breakfast".to_owned()), Some(COUNTER))]
+    );
 }

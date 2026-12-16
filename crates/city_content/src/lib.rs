@@ -16,7 +16,7 @@ mod validator;
 
 pub use balance::{
     BalanceDef, ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR,
-    MoneyBalance, SocialBenefitDef, StartBalances, WagesDef,
+    MoneyBalance, QueueBalance, SocialBenefitDef, StartBalances, WagesDef,
 };
 pub use defs::{NeedDef, NeedsFile};
 pub use district::{

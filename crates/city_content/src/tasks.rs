@@ -71,8 +71,7 @@ impl CompensationDef {
     }
 }
 
-/// Ein Schritt eines Tasks. `Queue` (2.2) und `Order` (2.8) kommen als
-/// weitere Varianten dazu.
+/// Ein Schritt eines Tasks. `Order` (2.8) kommt als weitere Variante dazu.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum StepDef {
     /// Interaktion per ID oder Tag (genau eines von beiden) am gebundenen
@@ -111,6 +110,18 @@ pub enum StepDef {
         #[serde(default)]
         pass: BTreeMap<String, String>,
     },
+    /// In die Warteschlange vor einem Objekt einreihen und warten, bis man
+    /// vorne ist und bedient werden kann (2.2, Issue #48). `at` ist ein
+    /// Ort-Binding (Schlange in dessen Einheit) oder ein Objekt-Binding (die
+    /// Schlange selbst); `serves` ist die Interaktion, zu der die Schlange
+    /// führt. `bind` bindet das **bediente Objekt** (z. B. die Theke), nicht
+    /// die Schlange.
+    Queue {
+        at: String,
+        serves: String,
+        #[serde(default)]
+        bind: Option<String>,
+    },
 }
 
 impl StepDef {
@@ -122,6 +133,7 @@ impl StepDef {
             StepDef::Wait { .. } => "Wait",
             StepDef::FirstOf(_) => "FirstOf",
             StepDef::SubTask { .. } => "SubTask",
+            StepDef::Queue { .. } => "Queue",
         }
     }
 }
@@ -478,6 +490,26 @@ impl StepChecker<'_> {
                     ));
                 }
                 // Bindings des Untertasks bleiben in seinem Rahmen.
+            }
+            StepDef::Queue { at, serves, bind } => {
+                if !self.registry.interactions.contains_key(serves) {
+                    return Err(invalid(
+                        self.task,
+                        format!("{place} (Queue): unbekannte Interaktion `{serves}`"),
+                    ));
+                }
+                self.read(at, place, step, bound)?;
+                // `bind` setzt das bediente Objekt, also ein Objekt-Binding
+                // (`Wait(ObjectFlag)` darf es danach lesen).
+                if let Some(name) = bind {
+                    if name.is_empty() || name.contains(BINDING_PREFIX) {
+                        return Err(invalid(
+                            self.task,
+                            format!("{place} (Queue): ungültiger Binding-Name `{name}`"),
+                        ));
+                    }
+                    bound.insert(name.clone(), BindingKind::Object);
+                }
             }
         }
         Ok(())
@@ -867,5 +899,117 @@ mod tests {
             reason.contains("SubTask-Kreis: test.a → test.b → test.a"),
             "{reason}"
         );
+    }
+
+    /// Schrittart `Queue` (Issue #48): Format, Kurzname und Art des
+    /// gebundenen Objekts. `bind` setzt ein Objekt-Binding, das `Wait`
+    /// danach lesen darf.
+    #[test]
+    fn parses_queue_step_and_binds_served_object() {
+        let reg = with_tasks(
+            r#"
+            Task(
+                id: "test.anstehen",
+                bind_at_start: { "shop": BestPlaceOfType("bakery") },
+                advertises: { "hunger": 35 },
+                allowed_in: ["eat"],
+                steps: [
+                    Queue(at: "$shop", serves: "bakery.breakfast", bind: "counter"),
+                    Wait(until: ObjectFlag("$counter", "broken", false), timeout: Minutes(5)),
+                    Interact(id: "bakery.breakfast", at: "$counter"),
+                ],
+                max_duration: Minutes(45),
+            ),
+            "#,
+        )
+        .unwrap();
+        let step = &reg.tasks["test.anstehen"].steps[0];
+        assert_eq!(
+            step,
+            &StepDef::Queue {
+                at: "$shop".into(),
+                serves: "bakery.breakfast".into(),
+                bind: Some("counter".into()),
+            }
+        );
+        assert_eq!(step.kind_name(), "Queue");
+        // `bind` ist optional.
+        with_tasks(
+            r#"Task(id: "test.ohne_bind", bind_at_start: { "shop": BestPlaceOfType("bakery") },
+                    steps: [ Queue(at: "$shop", serves: "bakery.breakfast") ],
+                    max_duration: Minutes(5))"#,
+        )
+        .unwrap();
+    }
+
+    /// Ladeprüfung von `Queue`: bekannte Interaktion, gesetztes `at`,
+    /// gültiger Binding-Name; Meldungen im Muster der anderen Schrittarten.
+    #[test]
+    fn rejects_invalid_queue_steps_with_readable_message() {
+        let task = |steps: &str| {
+            with_tasks(&format!(
+                r#"Task(id: "test.schlange", bind_at_start: {{ "shop": BestPlaceOfType("bakery") }},
+                        steps: [ {steps} ], max_duration: Minutes(30))"#
+            ))
+        };
+        let err = task(r#"Queue(at: "$shop", serves: "gibt.es_nicht")"#).unwrap_err();
+        let (id, reason) = invalid_parts(err);
+        assert_eq!(id, "test.schlange");
+        assert_eq!(
+            reason,
+            "Schritt 1 (Queue): unbekannte Interaktion `gibt.es_nicht`"
+        );
+        let err = task(r#"Queue(at: "$laden", serves: "bakery.breakfast")"#).unwrap_err();
+        assert_eq!(
+            invalid_parts(err).1,
+            "Schritt 1 (Queue) liest `$laden`, bevor es gesetzt ist"
+        );
+        let err = task(r#"Queue(at: "shop", serves: "bakery.breakfast")"#).unwrap_err();
+        assert!(invalid_parts(err).1.contains("kein Binding-Verweis"));
+        for name in ["$counter", "", "a$b"] {
+            let err = task(&format!(
+                r#"Queue(at: "$shop", serves: "bakery.breakfast", bind: "{name}")"#
+            ))
+            .unwrap_err();
+            assert_eq!(
+                invalid_parts(err).1,
+                format!("Schritt 1 (Queue): ungültiger Binding-Name `{name}`")
+            );
+        }
+        // Ohne `bind` ist nichts gebunden: Ein späterer Verweis fällt auf.
+        let err = task(
+            r#"Queue(at: "$shop", serves: "bakery.breakfast"),
+               Interact(id: "bakery.breakfast", at: "$counter")"#,
+        )
+        .unwrap_err();
+        assert_eq!(
+            invalid_parts(err).1,
+            "Schritt 2 (Interact) liest `$counter`, bevor es gesetzt ist"
+        );
+    }
+
+    /// Der Validator meldet einen fehlerhaften `Queue`-Schritt unter Regel 7
+    /// (Verweise) im Bereich `tasks.ron`, wie die anderen Task-Befunde.
+    #[test]
+    fn validator_reports_queue_findings() {
+        let mut reg = content();
+        reg.load_tasks_str(
+            r#"#![enable(implicit_some)]
+            TasksFile(tasks: [
+                Task(id: "test.schlange", bind_at_start: { "shop": BestPlaceOfType("bakery") },
+                     steps: [ Queue(at: "$shop", serves: "gibt.es_nicht") ],
+                     max_duration: Minutes(30)),
+            ])"#,
+        )
+        .unwrap();
+        let mut issues = Issues::default();
+        reg.check(&mut issues);
+        let issue = issues
+            .0
+            .iter()
+            .find(|i| i.error.to_string().contains("(Queue)"))
+            .expect("Befund zum Queue-Schritt");
+        assert_eq!(issue.rule, Rule::References);
+        assert_eq!(issue.scope, TASKS);
     }
 }

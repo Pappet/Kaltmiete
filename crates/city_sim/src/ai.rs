@@ -1452,6 +1452,9 @@ fn estimate_step(
                 depth + 1,
             )?;
         }
+        // Warteschlangen folgen mit Issue #48 (Entwurf, Commit 6); bis dahin
+        // ist ein Task mit `Queue` kein Kandidat.
+        StepDef::Queue { .. } => return None,
     }
     Some(())
 }
