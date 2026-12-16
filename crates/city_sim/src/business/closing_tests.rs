@@ -1447,3 +1447,118 @@ fn release_wakes_idle_staff_and_restores_plan() {
     let lod = sim.world().get::<crate::scheduler::SimLod>(baker).unwrap();
     assert_eq!(lod.next_wake, w.closes + 1);
 }
+
+/// Kauf-Task der Kandidaten-Tests (Abnahme #51): Brot kaufen ohne Heimweg,
+/// mit den Laden-Bedingungen der Content-Tasks. Nur in [`buy_registry`],
+/// damit die übrigen Tests dieselben Kandidaten sehen wie bisher.
+const BUY_TASK: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.buy_bread",
+            name: "Brot kaufen (ohne Heimweg)",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            conditions: [ AdmissionOpenOnArrival("$shop"), StaffOnDuty("$shop") ],
+            advertises: { "hunger": 35 },
+            allowed_in: ["shop", "eat"],
+            steps: [
+                Interact(id: "goods.take_bread", at: "$shop", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
+                Interact(id: "checkout.pay", at: "$counter", discharges: ["$goods"]),
+            ],
+            max_duration: Minutes(30),
+        ),
+    ],
+)
+"#;
+
+/// [`closing_registry`] mit [`BUY_TASK`].
+fn buy_registry() -> Registry {
+    let mut reg = closing_registry();
+    reg.load_tasks_str(BUY_TASK).unwrap();
+    reg
+}
+
+const BUY: &str = "test.buy_bread";
+
+/// Kundin auf `at`, die die Bäckerei kennt.
+fn add_customer_knowing_bakery(sim: &mut SimWorld, at: PlaceId) -> Entity {
+    let customer = add_customer(sim, at);
+    let bakery_floor = place(sim, "bakery_floor");
+    sim.world_mut()
+        .get_mut::<KnownPlaces>(customer)
+        .unwrap()
+        .remember(bakery_floor);
+    customer
+}
+
+/// Ist `task` ein Kandidat der Kundin?
+fn customer_candidate(sim: &SimWorld, task: &str) -> bool {
+    crate::ai::candidates_for_test(sim.world(), CUSTOMER)
+        .iter()
+        .any(|c| c.task_id == task)
+}
+
+/// Abnahme #51 (Entwurf 13.1): Eine Kundin auf der Straße hat den Kauf als
+/// Kandidaten, solange ihre geschätzte Ankunft vor dem letzten Einlass liegt,
+/// bei Ankunft genau zum letzten Einlass nicht mehr. Die Grenze folgt aus dem
+/// Weg von der Straße in den Laden; das Ende des Besuchs liegt an beiden
+/// Zeitpunkten vor dem Ladenschluss.
+#[test]
+fn no_candidate_after_last_entry() {
+    let reg = buy_registry();
+    let mut sim = closing_world(&reg, 4, SimTime::at(0, 10, 0));
+    let street = place(&sim, "street_main");
+    let bakery_floor = place(&sim, "bakery_floor");
+    let customer = add_customer_knowing_bakery(&mut sim, street);
+    let w = bakery_window(&sim);
+    let route = sim
+        .world()
+        .resource::<PlaceIndex>()
+        .route_ticks(street, bakery_floor, &agent_access(sim.world(), customer))
+        .unwrap();
+    assert!(route > 0);
+    assert!(customer_candidate(&sim, BUY), "10:00");
+    sim.run_until(back(w.last_entry, route + 1), true);
+    assert!(
+        customer_candidate(&sim, BUY),
+        "Ankunft einen Tick vor dem letzten Einlass"
+    );
+    sim.run_until(back(w.last_entry, route), true);
+    assert!(
+        !customer_candidate(&sim, BUY),
+        "Ankunft genau zum letzten Einlass"
+    );
+    assert_eq!(location(&sim, CUSTOMER), Some(street));
+}
+
+/// Abnahme #51 (Entwurf 13.1): Ohne Personal im Dienst ist der Laden für
+/// Kundschaft geschlossen. Nach dem Wegzug des einzigen Bäckers sind weder
+/// der Kauf noch `bakery.breakfast` Kandidaten, und von der Straße kommt
+/// niemand hinein; vorher war der Kauf Kandidat.
+#[test]
+fn no_candidate_without_staff() {
+    let reg = buy_registry();
+    let mut sim = closing_world(&reg, 4, SimTime::at(0, 10, 0));
+    let street = place(&sim, "street_main");
+    let bakery_floor = place(&sim, "bakery_floor");
+    add_customer_knowing_bakery(&mut sim, street);
+    assert!(customer_candidate(&sim, BUY));
+    assert!(customer_candidate(&sim, "bakery.breakfast"));
+    assert!(sim.despawn_agent(BAKER));
+    sim.run_until(sim.now() + 2, true);
+    assert!(!customer_candidate(&sim, BUY));
+    assert!(!customer_candidate(&sim, "bakery.breakfast"));
+    let view = sim.world().resource::<CustomerHoursView>().0.clone();
+    assert_eq!(
+        view.admits(bakery_floor, sim.now(), Some(street), AccessPurpose::Move),
+        Some(false)
+    );
+    assert!(
+        state(&sim).days[&0].windows[&bakery_floor]
+            .iter()
+            .all(|w| w.phase != WindowPhase::Open)
+    );
+}
