@@ -2,6 +2,7 @@ use crate::ai::{
     DecisionLog, DecisionLogging, KnownPlaces, Location, NeedCurves, Personality, PlaceIndex,
     decide_actions, hash_ai_state,
 };
+use crate::climate::{ClimateRules, RoomClimate, hash_climate, update_climate};
 use crate::components::{Agent, Needs};
 use crate::day_plan::{
     DayPlanTracker, DayPlans, Role, RoleCatalog, RoleError, day_plan_generation_tick,
@@ -14,7 +15,7 @@ use crate::economy::{
 };
 use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_tasks};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
-use crate::needs::{NeedRates, needs_at};
+use crate::needs::{NeedRates, agent_rates, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionError, InteractionSchedule, ObjectCatalog, ObjectIndex,
     ObjectState, ObjectsByPlace, SmartObject, active_gains, advance_interactions,
@@ -104,6 +105,8 @@ impl SimWorld {
         world.insert_resource(AccountDirectory::default());
         world.insert_resource(StandingOrders::default());
         world.insert_resource(MoneyRules::from_registry(registry));
+        world.insert_resource(ClimateRules::from_registry(registry));
+        world.insert_resource(RoomClimate::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -137,9 +140,10 @@ impl SimWorld {
                 .in_set(SimSet::Execute),
         );
         // Tagesplanung (04:00) und Wochentakt (Montag 08:00) fallen nie auf
-        // denselben Tick; die Kette legt die Reihenfolge trotzdem fest.
+        // denselben Tick; die Kette legt die Reihenfolge trotzdem fest. Das
+        // Raumklima läuft im 5-Minuten-Takt danach.
         schedule.add_systems(
-            (generate_day_plans_system, weekly_payments)
+            (generate_day_plans_system, weekly_payments, update_climate)
                 .chain()
                 .in_set(SimSet::Periodic),
         );
@@ -340,6 +344,8 @@ impl SimWorld {
         self.world
             .entity_mut(agent)
             .insert((Location { place: location }, known));
+        // Abbauraten des Raums gelten ab jetzt (Raumklima, Notiz 0023).
+        crate::climate::refresh_agent(&mut self.world, agent);
     }
 
     /// Schaltet das Protokoll der Aktionswahl ein oder aus. Ändert weder
@@ -364,6 +370,11 @@ impl SimWorld {
         self.world.resource::<Ledger>()
     }
 
+    /// Raumklima: Temperaturen je Ort und Außentemperatur (Zustand).
+    pub fn room_climate(&self) -> &RoomClimate {
+        self.world.resource::<RoomClimate>()
+    }
+
     /// Ringpuffer der letzten Buchungen (Debug-Daten, nicht im Hash).
     pub fn bookings(&self) -> &Bookings {
         self.world.resource::<Bookings>()
@@ -386,6 +397,24 @@ impl SimWorld {
         self.world
             .resource_mut::<Ledger>()
             .credit_without_counter_booking(account, amount)
+    }
+
+    /// Setzt ein Flag am Objekt `object` (z. B. die Heizung auf `broken`),
+    /// wie es ab 2.8 Verschleiß und Reparatur tun. `false`, wenn es das
+    /// Objekt nicht gibt. Nur für Tests (Feature `test-hooks`): Eingaben von
+    /// außen laufen über Intents.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn set_object_flag(&mut self, object: ObjectId, flag: &str, value: bool) -> bool {
+        let Some(&entity) = self.world.resource::<ObjectIndex>().0.get(&object) else {
+            return false;
+        };
+        match self.world.get_mut::<ObjectState>(entity) {
+            Some(mut state) => {
+                state.set_flag(flag, value);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Sperrt einen Ort oder hebt die Sperre auf. Nur für Tests, bis es einen
@@ -419,6 +448,7 @@ impl SimWorld {
             .cloned()
             .ok_or_else(|| InteractionError::UnknownObjectType(type_id.to_owned()))?;
         let state = ObjectState::from_type(&def);
+        let heating = def.tags.iter().any(|t| t == city_content::HEATING_TAG);
         let entity = self
             .world
             .spawn((
@@ -437,6 +467,11 @@ impl SimWorld {
         self.world
             .resource_mut::<ObjectsByPlace>()
             .insert(place, id, entity);
+        if heating {
+            self.world
+                .resource_mut::<RoomClimate>()
+                .register_heater(id, entity);
+        }
         Ok(entity)
     }
 
@@ -530,6 +565,8 @@ impl SimWorld {
             });
         }
 
+        // Raumklima vor Möbeln und Bewohnern: Startwerte aus `balance.ron`.
+        crate::climate::init_district(&mut self.world, registry, district);
         let mut summary = PopulationSummary {
             objects: plan.objects.len(),
             households: plan.households.len(),
@@ -663,7 +700,7 @@ impl SimWorld {
         Some(needs_at(
             needs,
             self.now(),
-            self.world.resource::<NeedRates>(),
+            &agent_rates(&self.world, agent),
             &gains,
         ))
     }
@@ -819,6 +856,8 @@ impl SimWorld {
             h.write_u64(u64::from(obj.place.raw()));
             state.hash_into(&mut h);
         }
+        // Raumtemperaturen, Abbauraten-Modifikatoren und Kälte-Exposition.
+        hash_climate(&self.world, &mut h);
 
         h.finish()
     }

@@ -13,9 +13,8 @@ ValidationRules(
         RequiredTag(tag: "washing", name: "Waschgelegenheit"),
         RequiredTag(tag: "cooking", name: "Kochstelle"),
         RequiredTag(tag: "water", name: "Wasser"),
-        // Heizquellen kommen mit dem Raumklima (2.7, #53). Bis dahin nur eine
-        // Warnung; 2.7 entfernt `severity` und stattet jede Wohnung aus.
-        RequiredTag(tag: "heating", name: "Heizquelle", severity: Warning),
+        // Heizquelle (Raumklima 2.7, Festlegung 31 aus #61): eine je Wohnung.
+        RequiredTag(tag: "heating", name: "Heizquelle"),
     ],
     // Regel 12: Kapazität × Mindestfläche je Person darf die Fläche des Raums
     // (GridRect, 0,5-m-Raster) nicht überschreiten. Gilt für Räume, nicht für

@@ -55,7 +55,7 @@ use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
     interaction_wake, schedule_wake,
 };
-use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, duty_urgency, needs_at};
+use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, agent_rates, duty_urgency, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionContext, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject,
     WAKE_BUFFER_TICKS, check_interaction_conditions, need_wake_time,
@@ -79,6 +79,7 @@ use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::Route;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Wegkosten pro Spielminute Reisezeit.
@@ -676,6 +677,8 @@ struct AgentView<'a> {
     penalties: Option<&'a TaskPenalties>,
     /// Stand der Haushaltskasse (Geldkosten, `MoneyAtLeast`).
     money: Option<Money>,
+    /// Abbauraten des Agenten mit seinen Modifikatoren (Raumklima, Notiz 0023).
+    rates: Cow<'a, NeedRates>,
 }
 
 impl AgentView<'_> {
@@ -834,7 +837,8 @@ fn task_conditions_hold(
     })
 }
 
-/// [`task_conditions_hold`] für die Ausführung (Untertasks), Bedürfnisse jetzt.
+/// [`task_conditions_hold`] für die Ausführung (Untertasks), Bedürfnisse jetzt,
+/// mit den Abbauraten des Agenten wie in der Schätzung (`AgentView::needs`).
 pub(crate) fn task_conditions_hold_in_world(
     world: &World,
     entity: Entity,
@@ -847,7 +851,7 @@ pub(crate) fn task_conditions_hold_in_world(
         return false;
     };
     let now = world.resource::<Clock>().now;
-    let needs = needs_at(needs, now, world.resource::<NeedRates>(), &NeedGains::new());
+    let needs = needs_at(needs, now, &agent_rates(world, entity), &NeedGains::new());
     task_conditions_hold(conditions, &needs, agent_role(world, entity))
 }
 
@@ -943,7 +947,7 @@ fn score_agent(
     let catalog = world.resource::<ObjectCatalog>();
     let curves = world.resource::<NeedCurves>();
     let reservations = world.resource::<Reservations>();
-    let rates = world.resource::<NeedRates>();
+    let rates = &*view.rates;
     let mut out = Vec::new();
     let Some(here) = view.location else {
         return out;
@@ -1350,12 +1354,7 @@ fn estimate_step(
             let arrival = est.clock + route;
             // Wecker und Weckreiz wie bei Ein-Schritt-Tasks: Ankunft nach der
             // Weckzeit ergäbe nur einen Tick.
-            let need_wake = need_wake_time(
-                interaction,
-                &view.needs,
-                world.resource::<NeedRates>(),
-                view.now,
-            );
+            let need_wake = need_wake_time(interaction, &view.needs, &view.rates, view.now);
             let alarm = interaction
                 .ends_before_work
                 .then(|| alarm_at(view, places, place))
@@ -1654,10 +1653,11 @@ fn evaluate(
         eval.block = Some((morning.kind, morning.hardness));
         eval.block_end = Some(end);
     }
+    let rates = agent_rates(world, entity);
     let view = AgentView {
         id,
         now,
-        needs: needs_at(needs, now, world.resource::<NeedRates>(), &NeedGains::new()),
+        needs: needs_at(needs, now, &rates, &NeedGains::new()),
         personality: world
             .get::<Personality>(entity)
             .copied()
@@ -1672,6 +1672,7 @@ fn evaluate(
         access,
         penalties: world.get::<TaskPenalties>(entity),
         money: household_balance(world, entity),
+        rates,
     };
     eval.candidates = {
         crate::trace_span!("decide_score_candidates");

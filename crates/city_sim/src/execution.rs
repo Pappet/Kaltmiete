@@ -350,6 +350,26 @@ pub(crate) fn schedule_wake(world: &mut World, id: AgentId, entity: Entity, at: 
     world.resource_mut::<WakeQueue>().schedule(id, at);
 }
 
+/// Die laufende Interaktion endet früher als geplant (Weckreiz nach einer
+/// Ratenänderung, `objects::rewake_after_rate_change`): Task und Weckzeit
+/// folgen dem neuen Ende.
+pub(crate) fn reschedule_interaction_end(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    ends_at: SimTime,
+) {
+    if let Some(mut task) = world.get_mut::<CurrentTask>(entity)
+        && matches!(task.phase, TaskPhase::Interacting { .. })
+    {
+        task.phase = TaskPhase::Interacting { ends_at };
+        task.expected_end = ends_at;
+    }
+    let now = world.resource::<Clock>().now;
+    let wake = interaction_wake(world.get::<CurrentTask>(entity), ends_at, now);
+    schedule_wake(world, id, entity, wake);
+}
+
 /// Weckzeit während einer Interaktion: nach ihrem Ende, spätestens zur
 /// Höchstdauer des Tasks (Ein-Schritt-Tasks haben keine).
 pub(crate) fn interaction_wake(
@@ -1158,6 +1178,9 @@ fn arrive_at(
     let places = world.resource::<PlaceIndex>();
     if places.can_enter(next, &at_now) {
         world.entity_mut(entity).insert(Location { place: next });
+        // Raumklima (Notiz 0023): Die Abbauraten des neuen Raums gelten ab
+        // diesem Tick.
+        crate::climate::refresh_agent(world, entity);
         if remaining.is_empty() {
             if task.target.is_none() {
                 // `GoTo` am Ziel: nächster Schritt im selben Tick.

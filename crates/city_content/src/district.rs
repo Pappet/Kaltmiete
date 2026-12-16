@@ -4,6 +4,7 @@
 //! Die Raum-Rechtecke im Rastermaß 0,5 m dienen gleichzeitig als Geometriequelle
 //! für den Graubox-Generator in M3 (Entscheidung 0005).
 
+use crate::balance::check_heat_loss;
 use crate::registry::ContentError;
 use crate::validator::{Issues, Rule, district_scope};
 use city_core::{PlaceId, SimTime, Weekday};
@@ -219,6 +220,11 @@ pub struct BuildingDef {
     pub owner: String,
     #[serde(default = "default_floors")]
     pub floors: u8,
+    /// Wärmeverlust der Räume ohne laufende Heizung: Anteil der Differenz zur
+    /// Außentemperatur pro Spielstunde (Raumklima 2.7, Notiz 0023). `None`
+    /// heißt Standardwert aus `balance.ron`; ein Raum kann ihn überschreiben.
+    #[serde(default)]
+    pub heat_loss_per_hour: Option<f32>,
     #[serde(default)]
     pub units: Vec<UnitDef>,
 }
@@ -284,6 +290,10 @@ pub struct RoomDef {
     pub opening_hours: Option<OpeningHours>,
     #[serde(default = "default_room_capacity")]
     pub capacity: u16,
+    /// Wärmeverlust nur dieses Raums; überschreibt den des Gebäudes
+    /// ([`BuildingDef::heat_loss_per_hour`]).
+    #[serde(default)]
+    pub heat_loss_per_hour: Option<f32>,
     #[serde(default)]
     pub objects: Vec<PlacedObjectDef>,
 }
@@ -500,6 +510,16 @@ impl DistrictLayout {
                     },
                 );
             }
+            if let Some(Err(reason)) = building.heat_loss_per_hour.map(check_heat_loss) {
+                issues.push(
+                    Rule::Schema,
+                    scope,
+                    ContentError::Invalid {
+                        id: building.id.clone(),
+                        reason,
+                    },
+                );
+            }
             if !all_scope_ids.insert(building.id.clone()) {
                 issues.push(
                     Rule::Schema,
@@ -539,6 +559,16 @@ impl DistrictLayout {
                         );
                     }
                     issues.check(Rule::Schema, scope, validate_rect(&room.id, &room.rect));
+                    if let Some(Err(reason)) = room.heat_loss_per_hour.map(check_heat_loss) {
+                        issues.push(
+                            Rule::Schema,
+                            scope,
+                            ContentError::Invalid {
+                                id: room.id.clone(),
+                                reason,
+                            },
+                        );
+                    }
                     if let Some(hours) = &room.opening_hours {
                         issues.check(Rule::Schema, scope, hours.validate(&room.id));
                     }
@@ -1472,6 +1502,7 @@ DistrictDef(
             address: String::new(),
             owner: String::new(),
             floors: 1,
+            heat_loss_per_hour: None,
             units: vec![],
         });
         let err = DistrictLayout::compile(&def).unwrap_err();
@@ -1599,6 +1630,7 @@ DistrictDef(
             access: AccessRule::Public,
             opening_hours: None,
             capacity: 2,
+            heat_loss_per_hour: None,
             objects: Vec::new(),
         });
         let err = DistrictLayout::compile(&def).unwrap_err();
@@ -1607,6 +1639,28 @@ DistrictDef(
             ContentError::Invalid { ref id, ref reason }
                 if id == "isolated_room" && reason.contains("nicht erreichbar")
         ));
+    }
+
+    /// Raumklima (2.7): Wärmeverlust von Gebäude und Raum liegt in
+    /// `[0, MAX_CLIMATE_RATE_PER_HOUR]`; beide Befunde werden gemeldet.
+    #[test]
+    fn rejects_invalid_heat_loss() {
+        let mut def = base_district();
+        def.buildings[0].heat_loss_per_hour = Some(0.08);
+        def.buildings[0].units[0].rooms[0].heat_loss_per_hour = Some(0.0);
+        DistrictLayout::compile(&def).unwrap();
+
+        def.buildings[0].heat_loss_per_hour = Some(-0.1);
+        def.buildings[0].units[0].rooms[0].heat_loss_per_hour = Some(f32::INFINITY);
+        let mut issues = Issues::default();
+        DistrictLayout::compile_checked(&def, 0, &mut issues);
+        let messages: Vec<String> = issues.0.iter().map(|i| i.error.to_string()).collect();
+        assert_eq!(messages.len(), 2, "{messages:#?}");
+        assert!(
+            messages.iter().all(|m| m.contains("Wärmeverlust")),
+            "{messages:#?}"
+        );
+        assert!(messages[0].contains("house_a"), "{messages:#?}");
     }
 
     #[test]
