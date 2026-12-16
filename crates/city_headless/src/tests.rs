@@ -572,3 +572,55 @@ fn wait_stats_count_events_exactly() {
     assert_eq!(stats.queued.keys().collect::<Vec<_>>(), vec![&AgentId(4)]);
     assert!(stats.queue_wait(0, &keys).is_empty(), "einmal entnommen");
 }
+
+/// Ereignissprung gleich vollem Lauf auf Viertelebene (Review #48): mini aus
+/// `mini_7_tage` mit wählbarer Schlange, also Schlangen, Rufe,
+/// Unterbrechungen, Ungeduld und die Morgendusche (#64, Weckung zum
+/// `slot_free_at`) zusammen. `--check-determinism` vergleicht zwei Läufe mit
+/// Sprung, `fast_path_matches_full_run_with_queues` (city_sim) nur gebaute
+/// Einzelobjekte. Hier: gleicher `state_hash` alle 5 Spielminuten über zwei
+/// Tage, gleiche Ereignisse, und der Sprung greift. Zwei Tage, weil die
+/// Weckung zur frei werdenden Dusche bei Seed 1 erst am zweiten Morgen
+/// greift (Stand Merge mit #83; in Ereignissen nicht sichtbar).
+#[test]
+fn fast_path_matches_full_run_in_district_with_queues() {
+    let (config, mut registry) = scenario("mini_7_tage.ron");
+    registry.load_tasks_str(QUEUE_TASK).unwrap();
+    let mut fast = SimWorld::new(config.seed, &registry);
+    let mut full = SimWorld::new(config.seed, &registry);
+    for sim in [&mut fast, &mut full] {
+        for district in &config.districts {
+            sim.populate_district(&registry, district).unwrap();
+        }
+    }
+    let step = 5 * SimTime::TICKS_PER_MINUTE;
+    let end = SimTime::at(2, 0, 0);
+    let (mut fast_events, mut full_events) = (Vec::new(), Vec::new());
+    while fast.now() < end {
+        let t = SimTime::from_ticks(fast.now().ticks() + step);
+        fast.run_until(t, true);
+        full.run_until(t, false);
+        assert_eq!(fast.state_hash(), full.state_hash(), "bei {t:?}");
+        fast_events.extend(fast.drain_task_events());
+        full_events.extend(full.drain_task_events());
+    }
+    assert_eq!(fast_events, full_events);
+    // Der Lauf deckt ab, was er soll.
+    let has = |f: &dyn Fn(&TaskEventKind) -> bool| fast_events.iter().any(|e| f(&e.kind));
+    assert!(has(&|k| matches!(k, TaskEventKind::QueueJoined { .. })));
+    assert!(has(&|k| matches!(
+        k,
+        TaskEventKind::QueueLeft { served: true, .. }
+    )));
+    assert!(has(&|k| matches!(k, TaskEventKind::InterruptedBy { .. })));
+    assert!(has(&|k| matches!(
+        k,
+        TaskEventKind::Aborted(AbortReason::Impatience)
+    )));
+    assert!(
+        fast.schedule_runs() < full.schedule_runs(),
+        "{} gegen {}",
+        fast.schedule_runs(),
+        full.schedule_runs()
+    );
+}
