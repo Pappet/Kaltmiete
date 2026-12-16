@@ -18,6 +18,7 @@
 
 use crate::objects::{GameDuration, StateValue};
 use crate::registry::{ContentError, Registry};
+use crate::validator::{Issues, Rule};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -177,13 +178,20 @@ enum BindingKind {
     Open,
 }
 
-/// Prüft alle Tasks der Registry (aus `Registry::validate`).
-pub(crate) fn validate_tasks(registry: &Registry) -> Result<(), ContentError> {
+/// Prüft alle Tasks der Registry (aus `Registry::check`) und sammelt die
+/// Befunde (Notiz 0020): je Task der erste Befund, weil spätere Schritte auf
+/// den Bindings der früheren aufbauen, dazu ein SubTask-Kreis. Task-Befunde
+/// zählen zu Regel 7: Fast alle Prüfungen betreffen Verweise auf
+/// Interaktionen, Tags, Bedürfnisse, Rollen, Bindings und Untertasks.
+pub(crate) fn check_tasks(registry: &Registry, issues: &mut Issues) {
     for task in registry.tasks.values() {
-        validate_task(registry, task)?;
+        issues.check(Rule::References, TASKS, validate_task(registry, task));
     }
-    check_subtask_cycles(registry)
+    issues.check(Rule::References, TASKS, check_subtask_cycles(registry));
 }
+
+/// Bereich der Task-Befunde.
+const TASKS: &str = "tasks.ron";
 
 fn invalid(task: &TaskDef, reason: String) -> ContentError {
     ContentError::Invalid {

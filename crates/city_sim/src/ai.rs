@@ -50,6 +50,7 @@ use crate::day_plan::{
     BlockHardness, BlockKind, DayPlans, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
 };
 use crate::determinism::{StateHasher, agent_rng};
+use crate::economy::{household_balance, interaction_price, money_cost};
 use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
     interaction_wake, schedule_wake,
@@ -74,7 +75,7 @@ use city_content::{
     AccessContext, BindingSource, DistrictLayout, NeedDef, PlaceMeta, Registry, RoleDef, StepDef,
     TaskCondition, binding_name,
 };
-use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::Route;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
@@ -351,6 +352,9 @@ pub struct CandidateScore {
     /// Beitrag des Pflichtdrucks (nur Pflichtaufgaben der eigenen Rolle).
     pub duty: f32,
     pub route_cost: f32,
+    /// Geldkosten: Preis im Verhältnis zur Haushaltskasse, gewichtet mit
+    /// Sparsamkeit (`economy::money_cost`). Ohne Preis 0.
+    pub money_cost: f32,
     pub plan_penalty: f32,
     /// Bonus für die Hauptaufgabe des Planblocks (Schlaf in der Schlafenszeit).
     pub plan_bonus: f32,
@@ -369,8 +373,6 @@ pub struct CandidateScore {
     /// Erwartete Dauer: Wege plus erwartete Schrittdauern plus Wartezeit in
     /// Warteschlangen (0 bis 2.2).
     pub duration_ticks: u64,
-    /// Geldkosten (0 bis 2.4).
-    pub money_cost: f32,
     /// Malus nach einem Abbruch desselben Tasks ([`ABORT_PENALTY`]).
     pub abort_penalty: f32,
 }
@@ -418,6 +420,26 @@ pub struct Decision {
 impl Decision {
     pub fn chosen_candidate(&self) -> Option<&CandidateScore> {
         self.chosen.and_then(|i| self.candidates.get(i))
+    }
+
+    /// Anteil jedes protokollierten Kandidaten an der gewichteten Auswahl
+    /// (gleiche Reihenfolge wie `candidates`): Score geteilt durch die Summe
+    /// des Auswahlpools, außerhalb des Pools `0`. Für Monitor und Tests.
+    pub fn selection_shares(&self) -> Vec<f64> {
+        let pool = selection_pool(&self.candidates);
+        let sum: f64 = pool
+            .iter()
+            .map(|&i| f64::from(self.candidates[i].total))
+            .sum();
+        (0..self.candidates.len())
+            .map(|i| {
+                if sum > 0.0 && pool.contains(&i) {
+                    f64::from(self.candidates[i].total) / sum
+                } else {
+                    0.0
+                }
+            })
+            .collect()
     }
 }
 
@@ -652,6 +674,8 @@ struct AgentView<'a> {
     access: AccessContext,
     /// Malus nach Abbrüchen.
     penalties: Option<&'a TaskPenalties>,
+    /// Stand der Haushaltskasse (Geldkosten, `MoneyAtLeast`).
+    money: Option<Money>,
 }
 
 impl AgentView<'_> {
@@ -995,8 +1019,15 @@ fn score_agent(
                 else {
                     continue;
                 };
-                if check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx)
-                    .is_err()
+                if check_interaction_conditions(
+                    interaction,
+                    state,
+                    &slot.id,
+                    slot.binding,
+                    ctx,
+                    view.money,
+                )
+                .is_err()
                     || reservations
                         .check(&SlotKey::new(object_id, slot.id.clone()), view.id)
                         .is_err()
@@ -1022,6 +1053,11 @@ fn score_agent(
                         need_terms: Vec::new(),
                         duty: 0.0,
                         route_cost: 0.0,
+                        money_cost: money_cost(
+                            interaction_price(&interaction.effects),
+                            view.money,
+                            view.personality.thrift,
+                        ),
                         plan_penalty: 0.0,
                         plan_bonus: 0.0,
                         preference: 0.0,
@@ -1034,7 +1070,6 @@ fn score_agent(
                         claim_route_ticks: Some(route_ticks),
                         last_arrival: view.now + route_ticks,
                         duration_ticks: route_ticks + expected_ticks(interaction),
-                        money_cost: 0.0,
                         abort_penalty: view.abort_penalty(&interaction.id),
                     },
                 );
@@ -1094,6 +1129,10 @@ struct TaskEstimate {
     clock: SimTime,
     /// Ungünstigste Uhr (längste Dauern, volle Zeitlimits).
     worst: SimTime,
+    /// Summe der Preise der bisher geschätzten `Interact`-Schritte
+    /// (`economy::interaction_price`): Geldkosten-Term des Tasks und
+    /// erwarteter Kassenstand für `MoneyAtLeast` späterer Schritte.
+    price: Money,
 }
 
 /// Bewertet die zusammengesetzten Tasks aus `tasks.ron` (Notiz 0021). Tasks
@@ -1161,6 +1200,7 @@ fn score_defined_task(
         pos: here,
         clock: view.now,
         worst: view.now,
+        price: Money::ZERO,
     };
     estimate_steps(
         view,
@@ -1203,6 +1243,7 @@ fn score_defined_task(
             need_terms: Vec::new(),
             duty: 0.0,
             route_cost: 0.0,
+            money_cost: money_cost(est.price, view.money, view.personality.thrift),
             plan_penalty: 0.0,
             plan_bonus: 0.0,
             preference: 0.0,
@@ -1212,7 +1253,6 @@ fn score_defined_task(
             claim_route_ticks: est.claim_route_ticks,
             last_arrival: est.last_arrival,
             duration_ticks,
-            money_cost: 0.0,
             abort_penalty: view.abort_penalty(&def.id),
         },
     );
@@ -1268,12 +1308,21 @@ fn estimate_step(
             id, tag, at, bind, ..
         } => {
             let matcher = InteractionMatch::of(id, tag)?;
+            // Erwarteter Kassenstand beim Start dieses Schritts: Die Preise
+            // früherer Schritte bucht deren Abschluss (Notiz 0019).
+            let balance = view.money.map(|m| m - est.price);
             let (target, place, route) = match lookup(bindings, at)? {
                 Binding::Object(object) => {
                     let (target, place) = target_at_object(world, object, matcher)?;
                     let route =
                         places.route_ticks_on_arrival(est.pos, place, est.clock, &view.access)?;
-                    if !target_startable(world, view.id, &target, view.is_staff(places, place)) {
+                    if !target_startable(
+                        world,
+                        view.id,
+                        &target,
+                        view.is_staff(places, place),
+                        balance,
+                    ) {
                         return None;
                     }
                     (target, place, route)
@@ -1289,6 +1338,7 @@ fn estimate_step(
                         matcher,
                         &view.access,
                         &staff,
+                        balance,
                     )?;
                     (selected.target, selected.place, selected.route_ticks)
                 }
@@ -1324,6 +1374,7 @@ fn estimate_step(
             est.last_arrival = arrival;
             est.clock = arrival + expected_ticks(interaction);
             est.worst = est.worst + route + interaction.duration.max_ticks();
+            est.price += interaction_price(&interaction.effects);
             est.pos = place;
             if let Some(name) = bind {
                 bindings.insert(name.clone(), Binding::Object(target.object_id));
@@ -1407,7 +1458,8 @@ fn estimate_step(
 }
 
 /// Score-Formel aus dem Projektplan für einen Task (Werbung und Tags der
-/// Interaktion bzw. des Tasks).
+/// Interaktion bzw. des Tasks). Den Geldkosten-Term setzt der Aufrufer in `c`
+/// (Preis der Interaktion bzw. Summe der `Interact`-Schritte, Notiz 0019).
 fn score_task(
     view: &AgentView,
     curves: &NeedCurves,
@@ -1619,6 +1671,7 @@ fn evaluate(
         bedtime_end: plans.and_then(|p| p.bedtime_end(now)),
         access,
         penalties: world.get::<TaskPenalties>(entity),
+        money: household_balance(world, entity),
     };
     eval.candidates = {
         crate::trace_span!("decide_score_candidates");

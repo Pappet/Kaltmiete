@@ -1,0 +1,746 @@
+//! Gebäude- und Content-Validator (Issue #59, Notiz 0020): je Regel ein
+//! absichtlich kaputtes Mini-Fixture, mehrere Verstöße auf einmal, der
+//! ausgelieferte Content und Pflicht-Tags allein aus RON.
+
+use city_content::{
+    ContentValidator, DistrictDef, Finding, PlacedObjectDef, PortalDef, PortalKind, Rule, Severity,
+    SlotBinding, ValidationReport, validate_dir,
+};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+fn content_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")
+}
+
+/// Kleines, gültiges Viertel: Treppenhaus, eine Wohnung mit allen
+/// Pflichtobjekten außer der Heizquelle, eine Bäckerei mit Backstube.
+const FIXTURE: &str = r#"
+DistrictDef(
+    id: "fx",
+    name: "Fixture",
+    buildings: [
+        BuildingDef(
+            id: "fx_house",
+            name: "Haus",
+            floors: 2,
+            units: [
+                UnitDef(
+                    id: "fx_common",
+                    kind: Common,
+                    rooms: [
+                        RoomDef(id: "fx_stairs_0", kind: "stairwell", rect: GridRect(x: 0, y: 0, w: 8, h: 8), capacity: 4),
+                    ],
+                ),
+                UnitDef(
+                    id: "fx_flat",
+                    kind: Apartment,
+                    occupancy: Some(Household(members: ["retiree"])),
+                    rooms: [
+                        RoomDef(
+                            id: "fx_flat_living",
+                            kind: "living",
+                            rect: GridRect(x: 8, y: 0, w: 8, h: 8),
+                            access: HouseholdOnly,
+                            capacity: 4,
+                            objects: [
+                                PlacedObjectDef(id: "fx_bed", object_type: "bed"),
+                                PlacedObjectDef(id: "fx_stove", object_type: "stove"),
+                                PlacedObjectDef(id: "fx_faucet", object_type: "faucet"),
+                            ],
+                        ),
+                        RoomDef(
+                            id: "fx_flat_bath",
+                            kind: "bath",
+                            rect: GridRect(x: 16, y: 0, w: 4, h: 8),
+                            access: HouseholdOnly,
+                            capacity: 1,
+                            objects: [
+                                PlacedObjectDef(id: "fx_toilet", object_type: "toilet"),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+        BuildingDef(
+            id: "fx_shop_house",
+            name: "Bäckerei",
+            units: [
+                UnitDef(
+                    id: "fx_bakery",
+                    kind: Shop,
+                    rooms: [
+                        RoomDef(
+                            id: "fx_bakery_shop",
+                            kind: "bakery",
+                            rect: GridRect(x: 24, y: 0, w: 8, h: 8),
+                            capacity: 6,
+                            objects: [
+                                PlacedObjectDef(id: "fx_counter", object_type: "bakery_counter"),
+                            ],
+                        ),
+                        RoomDef(
+                            id: "fx_bakehouse",
+                            kind: "bakehouse",
+                            rect: GridRect(x: 32, y: 0, w: 8, h: 8),
+                            access: StaffOnly,
+                            capacity: 2,
+                            objects: [
+                                PlacedObjectDef(id: "fx_oven", object_type: "bakery_oven"),
+                            ],
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    ],
+    outdoor: [
+        OutdoorZoneDef(id: "fx_street", kind: Street, rect: GridRect(x: 0, y: 8, w: 48, h: 8)),
+    ],
+    portals: [
+        PortalDef(a: "fx_stairs_0", b: "fx_street", kind: Door(lockable: true)),
+        PortalDef(a: "fx_flat_living", b: "fx_stairs_0", kind: Door(lockable: true)),
+        PortalDef(a: "fx_flat_living", b: "fx_flat_bath", kind: Door(lockable: false)),
+        PortalDef(a: "fx_bakery_shop", b: "fx_street", kind: Door(lockable: true)),
+        PortalDef(a: "fx_bakery_shop", b: "fx_bakehouse", kind: Door(lockable: false)),
+    ],
+)
+"#;
+
+fn fixture() -> DistrictDef {
+    ron::from_str(FIXTURE).expect("Fixture muss parsen")
+}
+
+/// Repository-Content ohne die Heizquellen-Warnung (die Mechanik fehlt bis
+/// 2.7): Damit ist jeder Befund einem Fixture zuzuordnen.
+fn validator() -> ContentValidator {
+    let mut v = ContentValidator::load_dir(content_dir());
+    v.registry_mut()
+        .validation
+        .as_mut()
+        .expect("validation.ron fehlt")
+        .apartment_required_tags
+        .retain(|t| t.tag != "heating");
+    v
+}
+
+fn report_for(def: DistrictDef) -> ValidationReport {
+    let mut v = validator();
+    v.add_district(def);
+    v.report()
+}
+
+fn portal(a: &str, b: &str) -> PortalDef {
+    PortalDef {
+        a: a.into(),
+        b: b.into(),
+        kind: PortalKind::Door { lockable: false },
+        position: None,
+    }
+}
+
+fn room_mut<'a>(def: &'a mut DistrictDef, id: &str) -> &'a mut city_content::RoomDef {
+    def.buildings
+        .iter_mut()
+        .flat_map(|b| &mut b.units)
+        .flat_map(|u| &mut u.rooms)
+        .find(|r| r.id == id)
+        .unwrap()
+}
+
+/// Genau diese Regel, mit Ort (ID) und lesbarer Meldung.
+#[track_caller]
+fn assert_only(report: &ValidationReport, rule: Rule, ids: &[&str]) {
+    assert_eq!(
+        report.rules(),
+        BTreeSet::from([rule]),
+        "erwartet nur {rule}:\n{report}"
+    );
+    let found: BTreeSet<&str> = report.findings.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(found, ids.iter().copied().collect(), "Orte:\n{report}");
+    for f in &report.findings {
+        assert_eq!(f.severity, Severity::Error, "{f}");
+        assert!(!f.message.is_empty() && !f.scope.is_empty(), "{f}");
+        let line = f.to_string();
+        assert!(
+            line.contains(&rule.to_string()) && line.contains(&f.id),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn fixture_and_repository_content_are_clean() {
+    let report = report_for(fixture());
+    assert!(report.findings.is_empty(), "{report}");
+}
+
+#[test]
+fn rule_numbers_follow_projektplan() {
+    assert_eq!(Rule::Reachability.number(), Some(1));
+    assert_eq!(Rule::Portals.number(), Some(2));
+    assert_eq!(Rule::Units.number(), Some(3));
+    assert_eq!(Rule::RequiredObjects.number(), Some(4));
+    assert_eq!(Rule::Slots.number(), Some(5));
+    assert_eq!(Rule::ObjectTypes.number(), Some(6));
+    assert_eq!(Rule::References.number(), Some(7));
+    assert_eq!(Rule::StaffRooms.number(), Some(8));
+    assert_eq!(Rule::Duties.number(), Some(9));
+    assert_eq!(Rule::Capacity.number(), Some(12));
+    assert_eq!(Rule::Schema.number(), None);
+    assert_eq!(Rule::Capacity.to_string(), "Regel 12");
+}
+
+/// Regel 1: Ein Keller ohne Tür ist von der Straße nicht erreichbar.
+#[test]
+fn rule_1_unreachable_room() {
+    let mut def = fixture();
+    let mut cellar = room_mut(&mut def, "fx_stairs_0").clone();
+    cellar.id = "fx_cellar".into();
+    cellar.kind = "cellar".into();
+    cellar.floor = -1;
+    def.buildings[0].units[0].rooms.push(cellar);
+    let report = report_for(def);
+    assert_only(&report, Rule::Reachability, &["fx_cellar"]);
+    assert!(report.findings[0].message.contains("nicht erreichbar"));
+}
+
+/// Regel 2: Portal zu einem unbekannten Ort und Portal auf sich selbst.
+#[test]
+fn rule_2_broken_portals() {
+    let mut def = fixture();
+    def.portals.push(portal("fx_flat_bath", "fx_nowhere"));
+    def.portals.push(portal("fx_street", "fx_street"));
+    let report = report_for(def);
+    assert_only(&report, Rule::Portals, &["fx_nowhere", "fx_street"]);
+    assert_eq!(report.findings.len(), 2, "{report}");
+}
+
+/// Regel 2: Ein abgelehntes Portal zählt für die übrigen Regeln nicht. Eine
+/// Treppe im selben Stockwerk ist kein zweiter Wohnungszugang (Regel 3), und
+/// ein ungültiges Ladenportal ist kein Straßenzugang (Regel 4).
+#[test]
+fn rule_2_rejected_portals_have_no_effect_on_other_rules() {
+    let mut def = fixture();
+    def.portals.push(PortalDef {
+        kind: PortalKind::Stairs,
+        ..portal("fx_flat_bath", "fx_street")
+    });
+    let report = report_for(def);
+    assert_only(&report, Rule::Portals, &["fx_flat_bath"]);
+    assert!(report.findings[0].message.contains("Stockwerk"), "{report}");
+
+    let mut def = fixture();
+    for p in &mut def.portals {
+        if p.a == "fx_bakery_shop" && p.b == "fx_street" {
+            p.kind = PortalKind::Stairs;
+        }
+    }
+    let report = report_for(def);
+    assert_eq!(
+        report.rules(),
+        BTreeSet::from([Rule::Reachability, Rule::Portals, Rule::RequiredObjects]),
+        "{report}"
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.rule == Rule::RequiredObjects && f.id == "fx_bakery"),
+        "{report}"
+    );
+}
+
+/// Regel 3: zweiter Zugang direkt von der Straße.
+#[test]
+fn rule_3_apartment_with_two_accesses() {
+    let mut def = fixture();
+    def.portals.push(portal("fx_flat_bath", "fx_street"));
+    let report = report_for(def);
+    assert_only(&report, Rule::Units, &["fx_flat"]);
+    assert!(report.findings[0].message.contains("2 Zugänge"), "{report}");
+}
+
+/// Regel 3: Bad nur über das Treppenhaus erreichbar (nicht zusammenhängend)
+/// und ein Zugang, der durch einen Laden führt.
+#[test]
+fn rule_3_detached_rooms_and_access_through_shop() {
+    let mut def = fixture();
+    def.portals
+        .retain(|p| !(p.a == "fx_flat_living" && p.b == "fx_flat_bath"));
+    def.portals.push(portal("fx_flat_bath", "fx_stairs_0"));
+    let report = report_for(def);
+    assert_only(&report, Rule::Units, &["fx_flat"]);
+    let text = report.to_string();
+    assert!(text.contains("hängen nicht zusammen"), "{text}");
+    assert!(text.contains("2 Zugänge"), "{text}");
+
+    let mut def = fixture();
+    for p in &mut def.portals {
+        if p.a == "fx_flat_living" && p.b == "fx_stairs_0" {
+            p.b = "fx_bakery_shop".into();
+        }
+    }
+    let report = report_for(def);
+    assert_only(&report, Rule::Units, &["fx_flat"]);
+    assert!(report.findings[0].message.contains("weder ins Treppenhaus"));
+}
+
+/// Regel 3 nach einer doppelten Raum-ID: Der Ort gehört der ersten Wohnung,
+/// die zweite wird nur mit ihren eigenen Räumen geprüft. Es bleibt beim
+/// Schema-Befund, ohne Folgebefunde aus den Portalen der ersten Wohnung.
+#[test]
+fn rule_3_duplicate_room_id_has_no_follow_ups() {
+    let mut def = fixture();
+    let mut flat = def.buildings[0].units[1].clone();
+    flat.id = "fx_flat_2".into();
+    flat.occupancy = None;
+    flat.rooms[0].id = "fx_flat_2_living".into();
+    flat.rooms[0].rect = city_content::GridRect::new(48, 0, 8, 8);
+    for (i, obj) in flat
+        .rooms
+        .iter_mut()
+        .flat_map(|r| &mut r.objects)
+        .enumerate()
+    {
+        obj.id = format!("fx_flat_2_obj_{i}");
+    }
+    // `fx_flat_bath` bleibt: doppelte ID.
+    def.buildings[0].units.push(flat);
+    def.outdoor[0].rect.w = 64;
+    def.portals.push(portal("fx_flat_2_living", "fx_street"));
+    let report = report_for(def);
+    assert_only(&report, Rule::Schema, &["fx_flat_bath"]);
+    assert_eq!(report.findings.len(), 1, "{report}");
+}
+
+/// Festlegung 22: Treppenhäuser (Gemeinschaftseinheiten) dürfen mehrere
+/// Zugänge haben.
+#[test]
+fn rule_3_does_not_apply_to_common_units() {
+    let mut def = fixture();
+    let mut yard = def.outdoor[0].clone();
+    yard.id = "fx_yard".into();
+    yard.kind = city_content::OutdoorZoneKind::Courtyard;
+    yard.rect = city_content::GridRect::new(0, -8, 8, 8);
+    def.outdoor.push(yard);
+    def.portals.push(portal("fx_stairs_0", "fx_yard"));
+    let report = report_for(def);
+    assert!(report.findings.is_empty(), "{report}");
+}
+
+/// Regel 4: Wohnung ohne Toilette; Ladenfläche ohne öffentlichen Zugang von
+/// der Straße (nur noch über die Backstube erreichbar).
+#[test]
+fn rule_4_missing_required_object_and_shop_access() {
+    let mut def = fixture();
+    room_mut(&mut def, "fx_flat_bath").objects.clear();
+    let report = report_for(def);
+    assert_only(&report, Rule::RequiredObjects, &["fx_flat"]);
+    assert!(report.findings[0].message.contains("Toilette"), "{report}");
+
+    let mut def = fixture();
+    def.portals
+        .retain(|p| !(p.a == "fx_bakery_shop" && p.b == "fx_street"));
+    def.portals.push(portal("fx_bakehouse", "fx_street"));
+    let report = report_for(def);
+    assert_only(&report, Rule::RequiredObjects, &["fx_bakery"]);
+    assert!(report.findings[0].message.contains("Ladenfläche"));
+}
+
+/// Pflicht-Tags mit Schweregrad `Warning` (Heizquelle vor 2.7) sind keine Fehler.
+#[test]
+fn rule_4_pending_tags_are_warnings() {
+    let mut v = ContentValidator::load_dir(content_dir());
+    v.add_district(fixture());
+    let report = v.report();
+    assert!(!report.has_errors(), "{report}");
+    let warned: BTreeSet<&str> = report.warnings().map(|f| f.id.as_str()).collect();
+    assert!(warned.contains("fx_flat"), "{report}");
+    assert!(
+        report
+            .warnings()
+            .all(|f| f.rule == Rule::RequiredObjects && f.message.contains("Heizquelle"))
+    );
+}
+
+/// Regel 5: Pflichtaufgabe auf einem Kunden-Slot, Kunden-Interaktion auf
+/// einem Personal-Slot, fehlender Slot und zwei Akteure auf einem Slot.
+#[test]
+fn rule_5_slots_and_bindings() {
+    let mut v = validator();
+    let counter = v.registry_mut().objects.get_mut("bakery_counter").unwrap();
+    for slot in &mut counter.slots {
+        slot.binding = match slot.binding {
+            SlotBinding::Staff => SlotBinding::Customer,
+            _ => SlotBinding::Staff,
+        };
+    }
+    let report = v.report();
+    assert_only(&report, Rule::Slots, &["bakery_counter"]);
+    assert_eq!(report.findings.len(), 2, "{report}");
+    let text = report.to_string();
+    assert!(text.contains("Pflichtaufgabe nur auf Kunden-Slots: Interaktion `counter.serve`"));
+    assert!(text.contains("nur auf Personal-Slots: Interaktion `bakery.breakfast`"));
+
+    let mut v = validator();
+    let reg = v.registry_mut();
+    reg.objects
+        .get_mut("tv")
+        .unwrap()
+        .interactions
+        .push("sofa.relax".into());
+    let actors = &mut reg.interactions.get_mut("tv.watch").unwrap().actors;
+    actors.push(actors[0].clone());
+    let report = v.report();
+    assert_only(&report, Rule::Slots, &["tv", "tv.watch"]);
+    assert!(
+        report.to_string().contains("fehlender Slot `sit`"),
+        "{report}"
+    );
+}
+
+/// Regel 5: Personal und Kunde gemeinsam an der Theke (Mehrpersonen-
+/// Interaktion wie die Kasse aus 2.2) passt zur Bindung, als Pflichtaufgabe
+/// und als Kunden-Interaktion.
+#[test]
+fn rule_5_staff_and_customer_together_are_fine() {
+    for tags in [vec!["counter.serve"], vec!["eat"]] {
+        let mut v = validator();
+        let reg = v.registry_mut();
+        let mut checkout = reg.interactions["bakery.breakfast"].clone();
+        checkout.id = "counter.checkout".into();
+        checkout.tags = tags.iter().map(|t| (*t).into()).collect();
+        checkout.actors = vec![
+            city_content::Actor {
+                slot: "staff".into(),
+                animation: String::new(),
+            },
+            city_content::Actor {
+                slot: "customer".into(),
+                animation: String::new(),
+            },
+        ];
+        reg.insert_interaction(checkout).unwrap();
+        reg.objects
+            .get_mut("bakery_counter")
+            .unwrap()
+            .interactions
+            .push("counter.checkout".into());
+        let report = v.report();
+        assert!(report.findings.is_empty(), "{tags:?}:\n{report}");
+    }
+}
+
+/// Regel 6: Objekttyp der Möblierung existiert nicht.
+#[test]
+fn rule_6_unknown_object_type() {
+    let mut def = fixture();
+    room_mut(&mut def, "fx_flat_living")
+        .objects
+        .push(PlacedObjectDef {
+            id: "fx_ghost".into(),
+            object_type: "ghost_object".into(),
+        });
+    let report = report_for(def);
+    assert_only(&report, Rule::ObjectTypes, &["fx_ghost"]);
+    assert!(report.findings[0].message.contains("ghost_object"));
+}
+
+/// Regel 7: unbekanntes Bedürfnis in Effekt und `advertises`, unbekannte
+/// Rolle im Haushalt, Pflicht-Tag ohne Interaktion, unbekanntes Personalrecht.
+#[test]
+fn rule_7_unknown_references() {
+    let mut def = fixture();
+    def.buildings[0].units[1].occupancy = Some(city_content::Occupancy::Household {
+        members: vec!["astronaut".into()],
+    });
+    let mut v = validator();
+    v.add_district(def);
+    let reg = v.registry_mut();
+    let sleep = reg.interactions.get_mut("bed.sleep").unwrap();
+    sleep
+        .effects
+        .push(city_core::rules::Effect::ChangeNeed("appetite".into(), 5));
+    sleep.advertises.insert("glamour".into(), 10);
+    // Rentner: ohne Arbeitsort, damit Regel 9 nicht mitspricht.
+    let retiree = reg.roles.get_mut("retiree").unwrap();
+    retiree.duty_tags.push("juggle".into());
+    retiree.staff_access.push("fx_moon".into());
+    let report = v.report();
+    assert_only(
+        &report,
+        Rule::References,
+        &["fx_flat", "bed.sleep", "retiree"],
+    );
+    let text = report.to_string();
+    for needle in ["astronaut", "appetite", "glamour", "juggle", "fx_moon"] {
+        assert!(text.contains(needle), "`{needle}` fehlt:\n{text}");
+    }
+}
+
+/// Regel 7, `workplace_kind`: Jede Art eines Orts im Layout ist erlaubt, auch
+/// die einer Außenzone (so wählt die Simulation den Arbeitsort); eine
+/// unbekannte Art ist ein Befund.
+#[test]
+fn rule_7_workplace_kind() {
+    let mut v = validator();
+    v.add_district(fixture());
+    v.registry_mut()
+        .roles
+        .get_mut("retiree")
+        .unwrap()
+        .workplace_kind = Some("street".into());
+    let report = v.report();
+    assert!(report.findings.is_empty(), "{report}");
+
+    v.registry_mut()
+        .roles
+        .get_mut("retiree")
+        .unwrap()
+        .workplace_kind = Some("moon_base".into());
+    let report = v.report();
+    assert_only(&report, Rule::References, &["retiree"]);
+    assert!(report.findings[0].message.contains("moon_base"), "{report}");
+}
+
+/// Regel 8: Personalraum der Bäckerei mit Tür ins fremde Treppenhaus.
+#[test]
+fn rule_8_staff_room_reachable_through_other_unit() {
+    let mut def = fixture();
+    let mut back = room_mut(&mut def, "fx_bakehouse").clone();
+    back.id = "fx_back_room".into();
+    back.kind = "storage".into();
+    back.rect = city_content::GridRect::new(40, 0, 8, 8);
+    back.objects.clear();
+    def.buildings[1].units[0].rooms.push(back);
+    def.portals.push(portal("fx_back_room", "fx_stairs_0"));
+    let report = report_for(def);
+    assert_only(&report, Rule::StaffRooms, &["fx_back_room"]);
+    assert!(report.findings[0].message.contains("fx_common"));
+}
+
+/// Regel 9: Bäckerei ohne Ofen – die Pflichtaufgabe `oven.bake` der Bäcker
+/// hat kein Objekt.
+#[test]
+fn rule_9_business_without_duty_object() {
+    let mut def = fixture();
+    room_mut(&mut def, "fx_bakehouse").objects.clear();
+    let report = report_for(def);
+    assert_only(&report, Rule::Duties, &["fx_bakery"]);
+    assert!(report.findings[0].message.contains("oven.bake"));
+}
+
+/// Regel 12: 20 Personen in einem Bad mit 8 m².
+#[test]
+fn rule_12_capacity_exceeds_area() {
+    let mut def = fixture();
+    room_mut(&mut def, "fx_flat_bath").capacity = 20;
+    let report = report_for(def);
+    assert_only(&report, Rule::Capacity, &["fx_flat_bath"]);
+    assert!(report.findings[0].message.contains("8.0 m²"), "{report}");
+}
+
+/// Schema der neuen Listen: Objekt-Tags und Sonderschlüssel ohne leere oder
+/// doppelte Einträge.
+#[test]
+fn empty_and_duplicate_tags_and_advertise_keys() {
+    let mut v = validator();
+    let reg = v.registry_mut();
+    let tags = &mut reg.objects.get_mut("toilet").unwrap().tags;
+    tags.push(String::new());
+    tags.push("toilet".into());
+    let keys = &mut reg.validation.as_mut().unwrap().advertise_keys;
+    keys.push(String::new());
+    keys.push("duty".into());
+    let report = v.report();
+    assert_only(&report, Rule::Schema, &["toilet", "advertise_keys", "duty"]);
+    assert_eq!(report.findings.len(), 4, "{report}");
+}
+
+/// Mehrere Verstöße in einer Datei werden alle gemeldet, auch solche, bei
+/// denen `DistrictLayout::compile` heute abbricht, und auch mehrere zur
+/// selben Regel.
+#[test]
+fn reports_all_violations_not_only_the_first() {
+    let mut def = fixture();
+    def.portals.push(portal("fx_flat_bath", "fx_nowhere")); // Regel 2
+    def.portals.push(portal("fx_flat_bath", "fx_street")); // Regel 3
+    room_mut(&mut def, "fx_flat_bath").objects.clear(); // Regel 4
+    room_mut(&mut def, "fx_flat_bath").capacity = 20; // Regel 12
+    room_mut(&mut def, "fx_bakery_shop").capacity = 50; // Regel 12
+    for (id, floor) in [("fx_cellar_1", -1), ("fx_attic", 1)] {
+        let mut room = room_mut(&mut def, "fx_stairs_0").clone();
+        room.id = id.into();
+        room.floor = floor;
+        def.buildings[0].units[0].rooms.push(room); // Regel 1, zweimal
+    }
+    assert!(city_content::DistrictLayout::compile(&def).is_err());
+
+    let report = report_for(def);
+    assert_eq!(
+        report.rules(),
+        BTreeSet::from([
+            Rule::Reachability,
+            Rule::Portals,
+            Rule::Units,
+            Rule::RequiredObjects,
+            Rule::Capacity,
+        ]),
+        "{report}"
+    );
+    let ids = |rule: Rule| -> BTreeSet<&str> {
+        report
+            .findings
+            .iter()
+            .filter(|f| f.rule == rule)
+            .map(|f| f.id.as_str())
+            .collect()
+    };
+    assert_eq!(
+        ids(Rule::Reachability),
+        BTreeSet::from(["fx_cellar_1", "fx_attic"])
+    );
+    assert_eq!(
+        ids(Rule::Capacity),
+        BTreeSet::from(["fx_flat_bath", "fx_bakery_shop"])
+    );
+    assert_eq!(report.errors().count(), 7, "{report}");
+}
+
+/// Abnahme: `content/` mit `districts/mini.ron` ist fehlerfrei. Einzige
+/// Warnungen: die Heizquelle je Wohnung, bis 2.7 (#53) sie liefert.
+#[test]
+fn shipped_content_has_no_errors() {
+    let report = validate_dir(content_dir());
+    assert!(!report.has_errors(), "{report}");
+    // Höchstens eine Warnung je Wohnung, und nur für die Heizquelle; mit
+    // 2.7 (#53) verschwinden sie, ohne dass dieser Test angepasst wird.
+    let warnings: Vec<&Finding> = report.warnings().collect();
+    assert!(warnings.len() <= 15, "{report}");
+    assert!(
+        warnings.iter().all(|f| f.rule == Rule::RequiredObjects
+            && f.message.contains("`heating`")
+            && f.scope == "Viertel `mini`"),
+        "{report}"
+    );
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// Abnahme: Ein neuer Pflicht-Tag nur in `validation.ron` macht jede Wohnung
+/// ohne passendes Objekt ungültig, ohne Code-Änderung; ein Objekttyp mit dem
+/// Tag in `objects.ron` behebt es für die Wohnungen, die ihn haben.
+#[test]
+fn new_required_tag_in_ron_invalidates_apartments() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("validator_new_required_tag");
+    let _ = std::fs::remove_dir_all(&dir);
+    copy_dir(&content_dir(), &dir);
+    let path = dir.join("validation.ron");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let text = text.replacen(
+        "apartment_required_tags: [",
+        "apartment_required_tags: [\n        RequiredTag(tag: \"fridge\", name: \"Kühlschrank\"),",
+        1,
+    );
+    std::fs::write(&path, text).unwrap();
+
+    let report = validate_dir(&dir);
+    let flagged: BTreeSet<&str> = report
+        .errors()
+        .filter(|f| f.rule == Rule::RequiredObjects && f.message.contains("`fridge`"))
+        .map(|f| f.id.as_str())
+        .collect();
+    assert_eq!(
+        flagged.len(),
+        15,
+        "jede Wohnung ohne Kühlschrank:\n{report}"
+    );
+    assert_eq!(report.errors().count(), 15, "{report}");
+
+    // Der Herd trägt den Tag: Alle Wohnungen haben einen Herd.
+    let objects = dir.join("objects.ron");
+    let text = std::fs::read_to_string(&objects).unwrap();
+    let text = text.replacen("tags: [\"cooking\"]", "tags: [\"cooking\", \"fridge\"]", 1);
+    std::fs::write(&objects, text).unwrap();
+    let report = validate_dir(&dir);
+    assert!(!report.has_errors(), "{report}");
+}
+
+/// Ladefehler (RON-Syntax) werden Befunde; die übrigen Dateien werden
+/// trotzdem geprüft.
+#[test]
+fn load_errors_are_findings_and_validation_continues() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("validator_load_error");
+    let _ = std::fs::remove_dir_all(&dir);
+    copy_dir(&content_dir(), &dir);
+    std::fs::write(dir.join("names.ron"), "NameLists(kaputt").unwrap();
+    std::fs::write(dir.join("districts/zz_broken.ron"), FIXTURE.replace(
+        "PortalDef(a: \"fx_flat_living\", b: \"fx_flat_bath\", kind: Door(lockable: false)),",
+        "PortalDef(a: \"fx_flat_living\", b: \"fx_flat_bath\", kind: Door(lockable: false)),\n        PortalDef(a: \"fx_flat_bath\", b: \"fx_street\", kind: Door(lockable: false)),",
+    ))
+    .unwrap();
+    let report = validate_dir(&dir);
+    let load: Vec<&Finding> = report.errors().filter(|f| f.rule == Rule::Load).collect();
+    assert_eq!(load.len(), 1, "{report}");
+    assert_eq!(load[0].scope, "names.ron");
+    assert!(
+        report
+            .errors()
+            .any(|f| f.rule == Rule::Units && f.id == "fx_flat"),
+        "{report}"
+    );
+}
+
+/// Task-Schicht (Notiz 0021): Fehlerhafte Tasks sind Befunde nach Regel 7 im
+/// Bereich `tasks.ron`, je Task einer, und brechen den Validator nicht nach
+/// dem ersten ab.
+#[test]
+fn broken_tasks_are_collected_per_task() {
+    let mut v = validator();
+    v.registry_mut()
+        .load_tasks_str(
+            r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.unknown_interaction",
+            name: "Unbekannte Interaktion",
+            bind_at_start: { "home": Home },
+            steps: [ Interact(id: "nowhere.dance", at: "$home") ],
+            max_duration: Minutes(30),
+        ),
+        Task(
+            id: "test.wait_without_object",
+            name: "Warten ohne Objekt-Binding",
+            bind_at_start: { "home": Home },
+            steps: [ Wait(until: ObjectFlag("$home", "broken", false), timeout: Minutes(5)) ],
+            max_duration: Minutes(30),
+        ),
+    ],
+)
+"#,
+        )
+        .unwrap();
+    let report = v.report();
+    assert_only(
+        &report,
+        Rule::References,
+        &["test.unknown_interaction", "test.wait_without_object"],
+    );
+    assert!(report.findings.iter().all(|f| f.scope == "tasks.ron"));
+    assert!(report.to_string().contains("nowhere.dance"), "{report}");
+}

@@ -58,6 +58,10 @@ pub enum Expectation {
     /// Öffnungstag spätestens `max_delay_minutes` nach Öffnung Personal im
     /// Dienst.
     OpeningTime { max_delay_minutes: u32 },
+    /// Die Summe aller Konten im Viertel ändert sich an jedem Spieltag nur um
+    /// die protokollierten Ströme zur und von der Außenwelt (geprüft am Ende
+    /// jedes Spieltags, auf den Cent genau; Entscheidungsnotiz 0019).
+    MoneyConservation,
 }
 
 impl Expectation {
@@ -68,6 +72,7 @@ impl Expectation {
             Expectation::ShiftAttendance { .. } => "Schichtzeit",
             Expectation::CriticalNeeds { .. } => "kritische Bedürfnisse",
             Expectation::OpeningTime { .. } => "Öffnungszeit",
+            Expectation::MoneyConservation => "Geld-Erhaltung",
         }
     }
 }

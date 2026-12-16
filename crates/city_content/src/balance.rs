@@ -1,0 +1,180 @@
+//! Balancing-Profil `content/balance.ron` (Projektplan, „Balancing-Ziele“;
+//! Umsetzungsplan M2; Entscheidungsnotiz 0019).
+//!
+//! Das Profil ist in Abschnitte gegliedert. Jedes Issue, das Balancing-Werte
+//! braucht, ergänzt **einen eigenen Abschnitt** als weiteres Feld von
+//! [`BalanceDef`] (mit eigenem Typ, eigener Validierung und
+//! `#[serde(default)]`, damit ältere Profile weiter laden), statt bestehende
+//! Abschnitte umzubauen. Vorgesehen sind u. a. Außentemperatur (2.7),
+//! Verschleiß und Handwerker (2.8) und Miete (2.9).
+//!
+//! Auch die Strukturen innerhalb eines Abschnitts tragen `#[serde(default)]`
+//! auf Containerebene: Fehlende Felder bekommen ihren Standardwert, ein
+//! teilweise angegebener Abschnitt lädt also. Ein neues Feld in einem
+//! bestehenden Abschnitt braucht deshalb nur einen passenden `Default`.
+//!
+//! Geldbeträge stehen in ganzen Cent ([`Money`]); Wochenlöhne bleiben als
+//! ganze Euro in `roles.ron` (`RoleDef::weekly_wage`).
+
+use crate::registry::ContentError;
+use city_core::Money;
+use serde::{Deserialize, Serialize};
+
+/// Inhalt von `content/balance.ron`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename = "Balance")]
+pub struct BalanceDef {
+    /// Geld: Startguthaben, Sozialleistung, Lohntakt (2.4).
+    #[serde(default)]
+    pub money: MoneyBalance,
+}
+
+/// Abschnitt „Geld“ (2.4).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoneyBalance {
+    #[serde(default)]
+    pub start_balance: StartBalances,
+    #[serde(default)]
+    pub social_benefit: SocialBenefitDef,
+    #[serde(default)]
+    pub wages: WagesDef,
+}
+
+/// Startguthaben je Kontoart in Cent. Negative Werte sind ungültig.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StartBalances {
+    /// Haushaltskasse eines Haushalts.
+    pub household: Money,
+    /// Konto eines Betriebs (Ladeneinheit).
+    pub business: Money,
+    /// Konto eines NPC-Eigentümers (`BuildingDef::owner`).
+    pub owner: Money,
+}
+
+/// Sozialleistung, Teil Grundbedarf (2.4). Der Wohnkostenanteil folgt mit
+/// den Mieten (2.9).
+///
+/// Regel: Ein Haushalt, dessen Wocheneinkommen (Löhne und Renten aller
+/// Mitglieder) unter `income_threshold_per_member` mal Mitgliederzahl liegt,
+/// bekommt die Differenz zum Grundbedarf (`basic_need_per_member` mal
+/// Mitgliederzahl) – eine Aufstockung, keine Pauschale.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SocialBenefitDef {
+    /// Wöchentlicher Grundbedarf je Haushaltsmitglied in Cent.
+    pub basic_need_per_member: Money,
+    /// Einkommensschwelle je Haushaltsmitglied in Cent pro Woche.
+    pub income_threshold_per_member: Money,
+}
+
+/// Lohntakt. Die Beträge stehen in `roles.ron`, der Zahltag ist der
+/// Wochentakt Montag 08:00 (`PERIODIC_TICKS` in `city_sim`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WagesDef {
+    /// Erste Spielwoche mit Zahltag: `0` heißt Tag 0 (Montag 08:00 des
+    /// Starttags), `1` heißt Tag 7. Das Startguthaben deckt die Wochen davor.
+    pub first_payment_week: u64,
+}
+
+impl Default for WagesDef {
+    fn default() -> Self {
+        Self {
+            first_payment_week: 1,
+        }
+    }
+}
+
+impl BalanceDef {
+    pub fn validate(&self) -> Result<(), ContentError> {
+        self.money.validate()
+    }
+}
+
+impl MoneyBalance {
+    pub fn validate(&self) -> Result<(), ContentError> {
+        let invalid = |field: &str, value: Money| ContentError::Invalid {
+            id: format!("balance.money.{field}"),
+            reason: format!("Betrag {value} darf nicht negativ sein"),
+        };
+        let start = &self.start_balance;
+        for (field, value) in [
+            ("start_balance.household", start.household),
+            ("start_balance.business", start.business),
+            ("start_balance.owner", start.owner),
+            (
+                "social_benefit.basic_need_per_member",
+                self.social_benefit.basic_need_per_member,
+            ),
+            (
+                "social_benefit.income_threshold_per_member",
+                self.social_benefit.income_threshold_per_member,
+            ),
+        ] {
+            if value.is_negative() {
+                return Err(invalid(field, value));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &str) -> BalanceDef {
+        ron::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn missing_sections_take_defaults() {
+        let def = parse("Balance()");
+        assert_eq!(def, BalanceDef::default());
+        assert_eq!(def.money.wages.first_payment_week, 1);
+        def.validate().unwrap();
+    }
+
+    /// Teilweise angegebene Abschnitte laden; fehlende Felder bekommen den
+    /// Standardwert.
+    #[test]
+    fn missing_fields_take_defaults() {
+        let def = parse("Balance(money: (start_balance: (household: 100)))");
+        assert_eq!(def.money.start_balance.household, Money(100));
+        assert_eq!(def.money.start_balance.business, Money::ZERO);
+        assert_eq!(def.money.start_balance.owner, Money::ZERO);
+        let def = parse("Balance(money: (wages: ()))");
+        assert_eq!(def.money.wages, WagesDef::default());
+        assert_eq!(def.money.wages.first_payment_week, 1);
+        let def = parse("Balance(money: (social_benefit: (basic_need_per_member: 5)))");
+        assert_eq!(def.money.social_benefit.basic_need_per_member, Money(5));
+        assert_eq!(
+            def.money.social_benefit.income_threshold_per_member,
+            Money::ZERO
+        );
+        def.validate().unwrap();
+    }
+
+    /// Abnahme #50: Ein negatives Startguthaben wird abgelehnt.
+    #[test]
+    fn negative_start_balance_is_rejected() {
+        let def =
+            parse("Balance(money: (start_balance: (household: 100, business: -1, owner: 0)))");
+        let err = def.validate().unwrap_err().to_string();
+        assert!(
+            err.contains("balance.money.start_balance.business"),
+            "{err}"
+        );
+        assert!(err.contains("-0,01 €"), "{err}");
+    }
+
+    #[test]
+    fn negative_social_benefit_is_rejected() {
+        let def = parse(
+            "Balance(money: (social_benefit: (basic_need_per_member: -5, \
+             income_threshold_per_member: 0)))",
+        );
+        assert!(def.validate().is_err());
+    }
+}

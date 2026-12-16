@@ -1,0 +1,28 @@
+// Regeln des Gebäude- und Content-Validators (Umsetzungsplan 2.13, Notiz 0020).
+// Aufruf: `cargo run -p city_headless -- --validate [--content DIR]`.
+//
+// Jede Mechanik ergänzt hier ihren eigenen Eintrag; der Validator-Code bleibt
+// unverändert. Pflichtobjekte sind Objekt-Tags (`tags` in `objects.ron`).
+ValidationRules(
+    // Regel 4: Pflichtobjekte jeder Wohnung (Projektplan „Gebäude-Validator:
+    // Regeln“). Fehlt ein Tag in einer Wohnung, meldet der Validator einen
+    // Befund mit dem angegebenen Schweregrad (Standard: Error).
+    apartment_required_tags: [
+        RequiredTag(tag: "sleep_place", name: "Bett oder Schlafplatz"),
+        RequiredTag(tag: "toilet", name: "Toilette"),
+        RequiredTag(tag: "washing", name: "Waschgelegenheit"),
+        RequiredTag(tag: "cooking", name: "Kochstelle"),
+        RequiredTag(tag: "water", name: "Wasser"),
+        // Heizquellen kommen mit dem Raumklima (2.7, #53). Bis dahin nur eine
+        // Warnung; 2.7 entfernt `severity` und stattet jede Wohnung aus.
+        RequiredTag(tag: "heating", name: "Heizquelle", severity: Warning),
+    ],
+    // Regel 12: Kapazität × Mindestfläche je Person darf die Fläche des Raums
+    // (GridRect, 0,5-m-Raster) nicht überschreiten. Gilt für Räume, nicht für
+    // Außenzonen.
+    min_area_per_person_m2: 1.0,
+    // Regel 7: Schlüssel in `advertises`, die keine Bedürfnisse aus
+    // `needs.ron` sind. `duty` steuert Pflichtaufgaben (Arbeitsdruck),
+    // `travel` bewirbt die Tram und wird im MVP nicht bewertet.
+    advertise_keys: ["duty", "travel"],
+)

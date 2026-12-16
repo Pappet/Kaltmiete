@@ -2,7 +2,7 @@
 //! (Umsetzungsplan M1, Aufgabe 1.5; Projektplan „Rollen“).
 
 use crate::registry::ContentError;
-use city_core::Weekday;
+use city_core::{Money, Weekday};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -46,12 +46,27 @@ pub struct RoleDef {
     /// Zugangsrechte für Personalräume (z. B. `["bakery"]`).
     #[serde(default)]
     pub staff_access: Vec<String>,
-    /// Wöchentlicher Grundlohn (wird ab M2 ausgewertet).
+    /// Wöchentlicher Grundlohn bzw. Rente in ganzen Euro; die Simulation
+    /// rechnet ihn beim Laden in Cent um ([`RoleDef::weekly_income`]).
     #[serde(default)]
     pub weekly_wage: u32,
+    /// Woher das Wocheneinkommen kommt (Entscheidungsnotiz 0019).
+    #[serde(default)]
+    pub income: IncomeKind,
     /// Altersspanne in Jahren `(min, max)` für die Bewohner-Generierung.
     #[serde(default = "default_age_range")]
     pub age_range: (u8, u8),
+}
+
+/// Art des wöchentlichen Einkommens einer Rolle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IncomeKind {
+    /// Lohn vom Arbeitgeber: vom Betrieb des Arbeitsorts, liegt der
+    /// Arbeitsort außerhalb eines Betriebs (Pendeljob), aus der Außenwelt.
+    #[default]
+    Wage,
+    /// Rente aus der Außenwelt.
+    Pension,
 }
 
 fn default_age_range() -> (u8, u8) {
@@ -79,6 +94,11 @@ impl RoleDef {
         self.shifts.iter().find(|s| s.days.contains(&weekday))
     }
 
+    /// Wocheneinkommen in Cent (`weekly_wage` ist in ganzen Euro).
+    pub fn weekly_income(&self) -> Money {
+        Money::from_euros(i64::from(self.weekly_wage))
+    }
+
     pub fn validate(&self) -> Result<(), ContentError> {
         if self.id.trim().is_empty() {
             return Err(ContentError::Invalid {
@@ -93,6 +113,14 @@ impl RoleDef {
                 reason: format!(
                     "ungültige Altersspanne ({min_age}..={max_age}; erlaubt {MIN_AGE}..={MAX_AGE})"
                 ),
+            });
+        }
+        if self.income == IncomeKind::Wage && self.weekly_wage > 0 && self.workplace_kind.is_none()
+        {
+            return Err(ContentError::Invalid {
+                id: self.id.clone(),
+                reason: "Lohn ohne Arbeitsort: niemand zahlt ihn (Rente als `income: Pension`)"
+                    .into(),
             });
         }
         let mut seen_days = BTreeSet::new();

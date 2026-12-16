@@ -23,4 +23,6 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0015 | Frühstück vor der Schicht | vorgeschlagen |
 | 0016 | Bedürfnisse im Tagesablauf | vorgeschlagen |
 | 0017 | Anlass in der Aktionswahl und Notunterkunft nur für Wohnungslose | vorgeschlagen |
+| 0019 | Konten, Geld und Wochentakt | vorgeschlagen |
+| 0020 | Gebäude- und Content-Validator | vorgeschlagen |
 | 0021 | Task-Schicht: Schritte, Bindings, Kompensationen | vorgeschlagen |

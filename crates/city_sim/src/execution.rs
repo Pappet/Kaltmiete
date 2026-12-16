@@ -43,6 +43,7 @@ use crate::ai::{
     agent_is_staff_at, resolve_binding_source_in_world, task_conditions_hold_in_world,
 };
 use crate::determinism::StateHasher;
+use crate::economy::household_balance;
 use crate::objects::{
     InteractionContext, InteractionError, cancel_interaction, start_interaction_in_world,
 };
@@ -587,6 +588,7 @@ fn applicable(
                             a.id,
                             &target,
                             agent_is_staff_at(world, entity, place),
+                            household_balance(world, entity),
                         )
                     })
         }),
@@ -629,8 +631,11 @@ fn resolve_target(
             let agent = world.get::<crate::components::Agent>(entity)?.id;
             let now = world.resource::<Clock>().now;
             let staff = |p: PlaceId| agent_is_staff_at(world, entity, p);
-            select_object(world, agent, here, now, place, matcher, access, &staff)
-                .map(|s| (s.target, s.place))
+            let balance = household_balance(world, entity);
+            select_object(
+                world, agent, here, now, place, matcher, access, &staff, balance,
+            )
+            .map(|s| (s.target, s.place))
         }
     }
 }

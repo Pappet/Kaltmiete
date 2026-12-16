@@ -22,7 +22,7 @@ use city_content::{
     AccessContext, CompensationDef, Interaction, Registry, StepDef, TaskDef, WaitCondition,
     binding_name,
 };
-use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -325,7 +325,8 @@ pub(crate) struct SelectedObject {
 /// Objektwahl eines `Interact`-Schritts an einem gebundenen Ort: unter den
 /// Objekten der Einheit von `at` das nächstgelegene, dessen Interaktion den
 /// Vertrag erfüllt (Modus, Slot-Bindung, freier und nicht von anderen
-/// reservierter Slot, Objekt-Flags) und dessen Raum bei Ankunft zugänglich
+/// reservierter Slot, Objekt-Flags, Geldbedingungen mit Kassenstand
+/// `balance`) und dessen Raum bei Ankunft zugänglich
 /// ist. Gleichstand nach `ObjectId`, dann Interaktions-ID. Bewertung und
 /// Ausführung nutzen dieselbe Funktion, damit die geschätzte Wahl der echten
 /// entspricht.
@@ -339,6 +340,7 @@ pub(crate) fn select_object(
     matcher: InteractionMatch,
     access: &AccessContext,
     is_staff: &dyn Fn(PlaceId) -> bool,
+    balance: Option<Money>,
 ) -> Option<SelectedObject> {
     let places = world.resource::<crate::ai::PlaceIndex>();
     let catalog = world.resource::<ObjectCatalog>();
@@ -372,8 +374,15 @@ pub(crate) fn select_object(
                 let Some(slot) = interaction.actors.first().and_then(|a| def.slot(&a.slot)) else {
                     continue;
                 };
-                if check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx)
-                    .is_err()
+                if check_interaction_conditions(
+                    interaction,
+                    state,
+                    &slot.id,
+                    slot.binding,
+                    ctx,
+                    balance,
+                )
+                .is_err()
                     || reservations
                         .check(&SlotKey::new(object_id, slot.id.clone()), agent)
                         .is_err()
@@ -439,12 +448,14 @@ pub(crate) fn wait_condition_holds(
 }
 
 /// Vertragsprüfung ohne Start: Slot frei und nicht von anderen reserviert,
-/// Objekt-Flags und Slot-Bindung erfüllt.
+/// Objekt-Flags, Slot-Bindung und Geldbedingungen (Kassenstand `balance`)
+/// erfüllt.
 pub(crate) fn target_startable(
     world: &World,
     agent: AgentId,
     target: &StepTarget,
     is_staff: bool,
+    balance: Option<Money>,
 ) -> bool {
     let catalog = world.resource::<ObjectCatalog>();
     let (Some(interaction), Some(state), Some(smart)) = (
@@ -462,7 +473,7 @@ pub(crate) fn target_startable(
         return false;
     };
     let ctx = InteractionContext::npc(true, is_staff);
-    check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx).is_ok()
+    check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx, balance).is_ok()
         && world
             .resource::<Reservations>()
             .check(&SlotKey::new(target.object_id, target.slot.clone()), agent)

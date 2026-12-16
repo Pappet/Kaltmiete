@@ -6,14 +6,17 @@ use crate::ai::{
     candidates_for_test,
 };
 use crate::components::Needs;
+use crate::economy::{AccountId, Ledger};
 use crate::execution::{
     AbortReason, CurrentTask, TaskChoice, TaskEvent, TaskEventKind, TaskPhase, begin_task,
 };
 use crate::needs::NeedRates;
 use crate::objects::ActiveInteraction;
+use crate::population::HouseholdMember;
 use crate::test_support::*;
 use crate::world::SimWorld;
 use city_content::{DurationSpec, GameDuration};
+use city_core::HouseholdId;
 use proptest::prelude::*;
 
 /// Testaufgaben im Format von `content/tasks.ron`.
@@ -1045,4 +1048,181 @@ fn multi_step_task_with_fast_path_matches_full_run() {
     assert_eq!(full_events, fast_events);
     assert_eq!(full.state_hash(), fast.state_hash());
     assert!(fast.schedule_runs() * 10 < full.schedule_runs());
+}
+
+/// Tasks mit bepreisten Schritten (Notiz 0019): zweimal bezahlt trinken, und
+/// bezahlt trinken, dann eine Interaktion mit `MoneyAtLeast`.
+const TASKS_MONEY: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.paid_twice",
+            name: "Zweimal bezahlt trinken",
+            bind_at_start: { "home": Home },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "test.drink_paid", at: "$home", bind: "tap"),
+                Interact(id: "test.drink_paid", at: "$tap"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.paid_then_rich",
+            name: "Bezahlt trinken, dann nur mit Geld",
+            bind_at_start: { "home": Home },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "test.drink_paid", at: "$home", bind: "tap"),
+                Interact(id: "test.drink_rich", at: "$tap"),
+            ],
+            max_duration: Hours(1),
+        ),
+    ],
+)
+"#;
+
+const DRINK_PRICE: Money = Money::from_euros(3);
+const RICH_MIN: Money = Money::from_euros(5);
+
+/// Content mit [`TASKS_MONEY`]: Am Wasserhahn gibt es `test.drink_paid`
+/// (kostet [`DRINK_PRICE`] aus der Haushaltskasse) und `test.drink_rich`
+/// (verlangt `MoneyAtLeast(RICH_MIN)`).
+fn money_registry() -> Registry {
+    use city_core::FlowCategory;
+    use city_core::rules::{Condition, Effect, MoneyParty};
+    let mut reg = registry();
+    let drink = reg.interactions["faucet.drink"].clone();
+    let mut paid = drink.clone();
+    paid.id = "test.drink_paid".into();
+    paid.duration = DurationSpec::Fixed(GameDuration::Minutes(2));
+    paid.effects.push(Effect::TransferMoney {
+        from: MoneyParty::ActorHousehold,
+        to: MoneyParty::OutsideWorld(FlowCategory::Wholesale),
+        amount: DRINK_PRICE,
+    });
+    let mut rich = drink;
+    rich.id = "test.drink_rich".into();
+    rich.duration = DurationSpec::Fixed(GameDuration::Minutes(2));
+    rich.conditions.push(Condition::MoneyAtLeast(RICH_MIN));
+    for interaction in [paid, rich] {
+        reg.objects
+            .get_mut("faucet")
+            .unwrap()
+            .interactions
+            .push(interaction.id.clone());
+        reg.insert_interaction(interaction).unwrap();
+    }
+    reg.load_tasks_str(TASKS_MONEY).unwrap();
+    reg.validate().unwrap();
+    reg
+}
+
+/// Wie [`world`], dazu eine Haushaltskasse mit `balance` und Durst (Anlass
+/// für die Trink-Interaktionen als Ein-Schritt-Tasks).
+fn money_world(reg: &Registry, balance: Money) -> (SimWorld, Entity, AccountId) {
+    let (mut sim, agent) = world(reg, 3);
+    set_needs(&mut sim, agent, &[("hunger", 15.0), ("thirst", 20.0)]);
+    let household = HouseholdId(1);
+    let account = AccountId::Household(household);
+    sim.world_mut()
+        .entity_mut(agent)
+        .insert(HouseholdMember(household));
+    sim.world_mut()
+        .resource_mut::<Ledger>()
+        .open_account(account.clone(), balance, false)
+        .unwrap();
+    (sim, agent, account)
+}
+
+/// Notiz 0019 für zusammengesetzte Tasks: Der Geldkosten-Term ist der der
+/// Preissumme aller `Interact`-Schritte, und `MoneyAtLeast` eines späteren
+/// Schritts gilt gegen die Kasse nach den Preisen der früheren. Bewertung
+/// und Ausführung nutzen dieselbe Prüfung (`check_interaction_conditions`
+/// über `select_object`/`target_startable`).
+#[test]
+fn money_cost_and_money_condition_in_composite_tasks() {
+    use crate::economy::money_cost;
+    let reg = money_registry();
+    let task = |candidates: &[crate::ai::CandidateScore], id: &str| {
+        candidates.iter().find(|c| c.task_id == id).cloned()
+    };
+
+    // 7 € reichen für den Einzelschritt mit `MoneyAtLeast(5 €)`, nach dem
+    // ersten bezahlten Schritt (3 €) aber nicht mehr.
+    let (sim, agent, _) = money_world(&reg, Money::from_euros(7));
+    let thrift = sim
+        .world()
+        .get::<crate::ai::Personality>(agent)
+        .copied()
+        .unwrap_or_default()
+        .thrift;
+    let candidates = candidates_for_test(sim.world(), AGENT);
+    let twice = task(&candidates, "test.paid_twice").expect("Kandidat");
+    assert_eq!(
+        twice.money_cost,
+        money_cost(
+            DRINK_PRICE + DRINK_PRICE,
+            Some(Money::from_euros(7)),
+            thrift
+        )
+    );
+    assert!(twice.money_cost > 0.0);
+    assert!(
+        candidates
+            .iter()
+            .any(|c| c.task_id == "test.drink_rich" && c.money_cost == 0.0),
+        "Einzelschritt mit genug Geld ist Kandidat"
+    );
+    assert!(task(&candidates, "test.paid_then_rich").is_none());
+
+    // Mit 9 € bleiben nach dem ersten Schritt 6 €: Kandidat.
+    let (sim, _, _) = money_world(&reg, Money::from_euros(9));
+    let candidates = candidates_for_test(sim.world(), AGENT);
+    let rich = task(&candidates, "test.paid_then_rich").expect("Kandidat");
+    assert_eq!(
+        rich.money_cost,
+        money_cost(DRINK_PRICE, Some(Money::from_euros(9)), thrift)
+    );
+}
+
+/// Ausführung: Jeder abgeschlossene Schritt bucht seine `TransferMoney`-
+/// Effekte, und ein späterer Schritt mit `MoneyAtLeast` scheitert an der
+/// Kasse nach den früheren Buchungen wie in der Schätzung.
+#[test]
+fn composite_task_books_money_per_step_and_checks_money_at_start() {
+    let reg = money_registry();
+
+    let (mut sim, agent, account) = money_world(&reg, Money::from_euros(7));
+    let access = agent_access(sim.world(), agent);
+    let task = choice(&sim, "test.paid_twice");
+    begin_task(sim.world_mut(), AGENT, agent, task, &access);
+    let mut events = sim.drain_task_events();
+    run_until_event(&mut sim, &mut events, step_started(1));
+    let balance = |sim: &SimWorld| sim.world().resource::<Ledger>().balance(&account);
+    assert_eq!(balance(&sim), Some(Money::from_euros(4)));
+    events.extend(run_task(&mut sim, agent, 1));
+    assert_eq!(events.last().unwrap().kind, TaskEventKind::Finished);
+    assert_eq!(balance(&sim), Some(Money::from_euros(1)));
+    let ledger = sim.world().resource::<Ledger>();
+    assert_eq!(
+        ledger.outflow(city_core::FlowCategory::Wholesale),
+        DRINK_PRICE + DRINK_PRICE
+    );
+    assert_eq!(ledger.conservation_gap(), Money::ZERO);
+
+    let (mut sim, agent, account) = money_world(&reg, Money::from_euros(7));
+    let access = agent_access(sim.world(), agent);
+    let task = choice(&sim, "test.paid_then_rich");
+    begin_task(sim.world_mut(), AGENT, agent, task, &access);
+    let events = run_task(&mut sim, agent, 1);
+    let (_, reason) = aborted(&events).expect("Abbruch im zweiten Schritt");
+    assert_eq!(reason, AbortReason::ContractFailed);
+    assert_eq!(
+        sim.world().resource::<Ledger>().balance(&account),
+        Some(Money::from_euros(4))
+    );
+    assert!(holds_nothing(&sim, agent));
 }

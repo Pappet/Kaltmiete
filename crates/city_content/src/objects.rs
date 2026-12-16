@@ -70,6 +70,11 @@ pub struct ObjectType {
     pub name: String,
     #[serde(default)]
     pub model: String,
+    /// Eigenschaften des Objekts als Tags, z. B. `sleep_place` oder `water`.
+    /// Der Validator prüft damit die Pflichtobjekte jeder Wohnung (Regel 4,
+    /// Liste in `validation.ron`).
+    #[serde(default)]
+    pub tags: Vec<String>,
     #[serde(default)]
     pub state: BTreeMap<String, StateValue>,
     #[serde(default)]

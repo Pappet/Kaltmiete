@@ -23,6 +23,9 @@ tracing = { workspace = true, optional = true }
 
 [features]
 trace = ["dep:tracing", "bevy_ecs/trace", "bevy_ecs/debug"]
+# Testhilfen für andere Crates (z. B. eine absichtlich unausgeglichene Buchung
+# für die Erhaltungsprüfung in city_headless). Nie in normalen Builds.
+test-hooks = []
 
 [dev-dependencies]
 criterion.workspace = true

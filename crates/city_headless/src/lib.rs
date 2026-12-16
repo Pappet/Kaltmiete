@@ -5,14 +5,17 @@
 //! (Debug-Daten, nicht im Hash) und misst alle 10 Spielminuten die
 //! Bedürfnisse. Daraus entstehen Kennzahlen je Tag und die Verstöße gegen die
 //! Erwartungen des Szenarios. Die Simulation selbst wird nur gelesen.
+//!
+//! Geld-Kennzahlen und die Geld-Erhaltung (2.4) lesen die Summen des
+//! Kontenbuchs (Zustand) am Ende jedes Tages, nicht den Buchungs-Ringpuffer.
 
 use city_content::{Expectation, Registry, ScenarioDef};
-use city_core::{AgentId, ObjectId, PlaceId, SimTime, Weekday};
+use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime, Weekday};
 use city_sim::day_plan::generate_day_plan;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    BlockHardness, BlockKind, CurrentTask, DayPlans, ObjectIndex, PlaceIndex, Role, SimWorld,
-    SmartObject, TaskEvent, TaskEventKind,
+    AccountId, BlockHardness, BlockKind, CurrentTask, DayPlans, Households, Ledger, ObjectIndex,
+    PlaceIndex, Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,6 +51,25 @@ pub struct DayMetrics {
     pub aborts: BTreeMap<String, u32>,
     /// Agenten, deren Task mindestens einmal überfällig war.
     pub stuck_agents: u32,
+    /// Geld am Ende des Tages (ganze Cent).
+    pub money: MoneyMetrics,
+}
+
+/// Geld-Kennzahlen eines Spieltags (2.4), alle Beträge in ganzen Cent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct MoneyMetrics {
+    /// Geldmenge im Viertel: Summe aller Konten am Ende des Tages.
+    pub total: Money,
+    /// Zuflüsse aus der Außenwelt an diesem Tag, je Kategorie.
+    pub inflows: BTreeMap<String, Money>,
+    /// Abflüsse in die Außenwelt an diesem Tag, je Kategorie.
+    pub outflows: BTreeMap<String, Money>,
+    /// Kleinster Kontostand einer Haushaltskasse.
+    pub household_min: Money,
+    /// Median der Haushaltskassen (bei gerader Anzahl der untere).
+    pub household_median: Money,
+    /// Kontostand je Betrieb (`<viertel>/<einheit>`).
+    pub businesses: BTreeMap<String, Money>,
 }
 
 /// Ein Verstoß gegen eine Szenario-Erwartung.
@@ -111,6 +133,29 @@ impl Report {
                 row(d.day, "abbrueche", reason, count.to_string());
             }
             row(d.day, "steckend", "", d.stuck_agents.to_string());
+            let m = &d.money;
+            row(d.day, "geldmenge_cent", "", m.total.cents().to_string());
+            for (cat, sum) in &m.inflows {
+                row(d.day, "zufluss_cent", cat, sum.cents().to_string());
+            }
+            for (cat, sum) in &m.outflows {
+                row(d.day, "abfluss_cent", cat, sum.cents().to_string());
+            }
+            row(
+                d.day,
+                "haushalt_min_cent",
+                "",
+                m.household_min.cents().to_string(),
+            );
+            row(
+                d.day,
+                "haushalt_median_cent",
+                "",
+                m.household_median.cents().to_string(),
+            );
+            for (business, balance) in &m.businesses {
+                row(d.day, "betrieb_cent", business, balance.cents().to_string());
+            }
         }
         for v in &self.violations {
             let key = v.agent.clone().unwrap_or_default().replace(',', ";");
@@ -181,6 +226,18 @@ struct Resident {
 /// Simuliert das Viertel und erstellt den Report. Ein Fehler betrifft nur den
 /// Aufbau (z. B. unbekanntes Viertel), nie verletzte Erwartungen.
 pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
+    run_with_hook(config, registry, |_| {})
+}
+
+/// Wie [`run`], ruft aber nach jedem Messabschnitt (alle
+/// [`SAMPLE_MINUTES`] Spielminuten, vor der Messung) `hook` auf. Für Tests,
+/// die absichtlich in die Simulation eingreifen (z. B. eine Buchung ohne
+/// Gegenbuchung für die Geld-Erhaltung).
+pub(crate) fn run_with_hook(
+    config: &RunConfig,
+    registry: &Registry,
+    mut hook: impl FnMut(&mut SimWorld),
+) -> Result<Report, String> {
     let mut sim = SimWorld::new(config.seed, registry);
     let mut resident_count = 0;
     for district in &config.districts {
@@ -242,12 +299,19 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
         }
     };
 
+    let conserve = config
+        .expectations
+        .contains(&Expectation::MoneyConservation);
+    let mut money_days: Vec<MoneyMetrics> = Vec::new();
+    let mut money_before = sim.ledger().clone();
+
     let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
     let end = SimTime::at(config.days, 0, 0);
     let mut runs_before = sim.schedule_runs();
     while sim.now() < end {
         let target = SimTime::from_ticks((sim.now().ticks() + step).min(end.ticks()));
         sim.run_until(target, true);
+        hook(&mut sim);
         let now = sim.now();
         // Ereignisse liegen im abgelaufenen Abschnitt.
         for ev in sim.drain_task_events() {
@@ -324,6 +388,17 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
             let runs = sim.schedule_runs();
             hashes.push((format!("{:016x}", sim.state_hash()), runs - runs_before));
             runs_before = runs;
+            let ledger = sim.ledger().clone();
+            let day = now.day();
+            if conserve && let Some(v) = check_money_conservation(&money_before, &ledger, day) {
+                violations.push(Violation { at: now, ..v });
+            }
+            money_days.push(money_metrics(
+                &money_before,
+                &ledger,
+                sim.world().resource::<Households>(),
+            ));
+            money_before = ledger;
         }
     }
     // Am Laufende offene Tasks zählen bis zum Ende.
@@ -385,6 +460,7 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
             min_needs: min_needs.remove(&day).unwrap_or_default(),
             aborts: aborts.remove(&day).unwrap_or_default(),
             stuck_agents: stuck.get(&day).map_or(0, |s| s.len() as u32),
+            money: money_days.get(day as usize).cloned().unwrap_or_default(),
         });
     }
 
@@ -427,7 +503,8 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
                     &mut violations,
                 );
             }
-            Expectation::CriticalNeeds { .. } => {} // während des Laufs geprüft
+            // während des Laufs geprüft
+            Expectation::CriticalNeeds { .. } | Expectation::MoneyConservation => {}
             Expectation::OpeningTime { max_delay_minutes } => {
                 check_opening(
                     config,
@@ -452,6 +529,68 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
         days,
         violations,
     })
+}
+
+/// Geld-Erhaltung über einen Spieltag (`day` ist der 1-basierte Tag, der
+/// gerade endete): Die Geldmenge darf sich nur um die protokollierten
+/// Außenwelt-Ströme des Tages ändern, auf den Cent genau.
+pub fn check_money_conservation(before: &Ledger, after: &Ledger, day: u64) -> Option<Violation> {
+    let change = after.total_balance() - before.total_balance();
+    let net = |l: &Ledger| l.total_inflow() - l.total_outflow();
+    let flows = net(after) - net(before);
+    let opened = after.total_opening() - before.total_opening();
+    let gap = change - flows - opened;
+    (gap != Money::ZERO).then(|| Violation {
+        day,
+        at: SimTime::at(day, 0, 0),
+        agent: None,
+        rule: Expectation::MoneyConservation.rule().into(),
+        message: format!(
+            "Geldmenge änderte sich um {change}, protokollierte Außenwelt-Ströme um {flows}: \
+             {gap} ohne Gegenbuchung"
+        ),
+    })
+}
+
+/// Geld-Kennzahlen am Ende eines Tages; Ströme als Differenz zum Vortag.
+/// Minimum und Median zählen nur Kassen bestehender Haushalte: Die Kasse
+/// eines weggezogenen Haushalts bleibt mit Stand null im Kontenbuch stehen
+/// (Entscheidungsnotiz 0019).
+fn money_metrics(before: &Ledger, after: &Ledger, current: &Households) -> MoneyMetrics {
+    let diff = |now: &BTreeMap<FlowCategory, Money>, then: &BTreeMap<FlowCategory, Money>| {
+        now.iter()
+            .map(|(cat, sum)| {
+                let previous = then.get(cat).copied().unwrap_or_default();
+                (cat.as_str().to_owned(), *sum - previous)
+            })
+            .filter(|(_, d)| *d != Money::ZERO)
+            .collect()
+    };
+    let mut households: Vec<Money> = Vec::new();
+    let mut businesses = BTreeMap::new();
+    for (id, account) in after.accounts() {
+        match id {
+            AccountId::Household(hh) if current.0.contains_key(hh) => {
+                households.push(account.balance);
+            }
+            AccountId::Business(key) => {
+                businesses.insert(key.clone(), account.balance);
+            }
+            _ => {}
+        }
+    }
+    households.sort_unstable();
+    MoneyMetrics {
+        total: after.total_balance(),
+        inflows: diff(after.inflows(), before.inflows()),
+        outflows: diff(after.outflows(), before.outflows()),
+        household_min: households.first().copied().unwrap_or_default(),
+        household_median: households
+            .get(households.len().saturating_sub(1) / 2)
+            .copied()
+            .unwrap_or_default(),
+        businesses,
+    }
 }
 
 fn handle_event(

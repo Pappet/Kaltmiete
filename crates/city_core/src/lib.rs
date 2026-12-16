@@ -8,6 +8,7 @@ pub mod error;
 pub mod geom;
 pub mod ids;
 pub mod intent;
+pub mod money;
 pub mod rules;
 pub mod time;
 
@@ -16,4 +17,5 @@ pub use error::CoreError;
 pub use geom::Vec3;
 pub use ids::{AgentId, ContractId, HouseholdId, ObjectId, PlaceId};
 pub use intent::{Intent, TimeScale};
+pub use money::{FlowCategory, Money};
 pub use time::SimTime;

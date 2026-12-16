@@ -15,7 +15,11 @@ erfordern keinen neuen Rust-Code). Gelesen werden sie **ausschließlich** über
 | `interactions.ron` | Interaktionen (Vertrag für Spieler und NPCs) | 2a |
 | `tasks.ron` | Zusammengesetzte Aktionen mit Bindings und Kompensationen (Notiz 0021) | 2a |
 | `status_effects/` | Status-Effekte | 2b |
-| `balance.ron` | Balancing-Profil (ab Aufgabe 2.4, je Issue ein Abschnitt) | 2a |
+| `balance.ron` | Balancing-Profil: Startguthaben, Sozialleistung, Lohntakt; weitere Abschnitte je Issue (Notiz 0019) | 2a |
+| `validation.ron` | Regeln des Content-Validators: Pflicht-Tags je Wohnung, Fläche je Person (Notiz 0020) | 2a |
 
 Regeln: Dauern immer in Spielzeit, stabile String-IDs (werden in
 Speicherständen referenziert), IDs nie umbenennen ohne Migration.
+
+Prüfen: `cargo run -p city_headless -- --validate` meldet alle Verstöße
+gegen die Regeln des Gebäude-Validators (Notiz 0020), auch in CI.

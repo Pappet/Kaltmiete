@@ -807,6 +807,10 @@ DistrictDef(
                             rect: GridRect(x: 88, y: -10, w: 10, h: 10),
                             access: HouseholdOnly,
                             capacity: 4,
+                            // Pflichtobjekt Schlafplatz (Validator-Regel 4, Notiz 0020).
+                            objects: [
+                                PlacedObjectDef(id: "c_flat_3_bed_1", object_type: "bed"),
+                            ],
                         ),
                         RoomDef(
                             id: "c_flat_3_bath",
