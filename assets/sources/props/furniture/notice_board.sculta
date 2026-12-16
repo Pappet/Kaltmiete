@@ -1,0 +1,78 @@
+# Schwarzes Brett (props/furniture/notice_board.glb)
+# Kaltmiete Basic Asset – Kork-Pinnwand mit Holzrahmen und farbigen Aushängen zur Wandmontage (120×4×90 cm), Unterkante bei z = 0.
+# Ausrichtung: -Y ist Pinnwand-Vorderseite (+Z in glTF), +Y ist Wandseite (-Z in glTF), Montagehöhe über Transform.
+
+w = 1.20
+d = 0.036
+h = 0.90
+frame_w = 0.045
+
+# Holzrahmen (warme Eiche) mit Innen-Ausschnitt für die Korkfläche
+_outer_frame = box(w, d, h, z0=0)
+  | move(0, 0.002, 0)
+  | bevel(vertical, 0.004, segs=1)
+_inner_cut = box(w - 2 * frame_w, d + 0.02, h - 2 * frame_w, z0=frame_w)
+  | move(0, 0.002, 0)
+
+wood_frame = (_outer_frame | cut(_inner_cut))
+  | mat("wood_oak", color=(0.58, 0.41, 0.25), roughness=0.65)
+
+# Rückwand hinten (+Y) und Korkplatte vorn (-Y)
+back_board = box(w - 0.02, 0.008, h - 0.02, at=(0, 0.015, h/2))
+  | mat("wood_walnut", color=(0.38, 0.26, 0.17), roughness=0.72)
+
+cork_panel = box(w - 2 * frame_w + 0.006, 0.014, h - 2 * frame_w + 0.006, at=(0, 0.004, h/2))
+  | mat("cork_board", color=(0.74, 0.56, 0.36), roughness=0.92)
+
+# Angepinnte Zettel in verschiedenen Farben (ohne Schriftzüge)
+notes_white = union([
+    box(0.18, 0.003, 0.24, at=(0, 0, 0)) | rot(0,  4, 0) | move(-0.38, -0.005, 0.62),
+    box(0.16, 0.003, 0.22, at=(0, 0, 0)) | rot(0, -3, 0) | move( 0.06, -0.005, 0.32),
+    box(0.20, 0.003, 0.14, at=(0, 0, 0)) | rot(0,  2, 0) | move( 0.36, -0.005, 0.64),
+]) | mat("paper_white", color=(0.95, 0.94, 0.90), roughness=0.84)
+
+notes_yellow = union([
+    box(0.14, 0.003, 0.14, at=(0, 0, 0)) | rot(0, -5, 0) | move(-0.15, -0.005, 0.66),
+    box(0.15, 0.003, 0.18, at=(0, 0, 0)) | rot(0,  3, 0) | move(-0.36, -0.005, 0.30),
+]) | mat("note_yellow", color=(0.94, 0.82, 0.34), roughness=0.80)
+
+notes_blue = union([
+    box(0.17, 0.003, 0.21, at=(0, 0, 0)) | rot(0, -2, 0) | move( 0.10, -0.005, 0.62),
+    box(0.14, 0.003, 0.13, at=(0, 0, 0)) | rot(0,  6, 0) | move( 0.34, -0.005, 0.38),
+]) | mat("note_blue", color=(0.68, 0.80, 0.92), roughness=0.78)
+
+notes_coral = union([
+    box(0.13, 0.003, 0.13, at=(0, 0, 0)) | rot(0,  5, 0) | move(-0.14, -0.005, 0.40),
+    box(0.16, 0.003, 0.15, at=(0, 0, 0)) | rot(0, -4, 0) | move( 0.36, -0.005, 0.20),
+]) | mat("note_coral", color=(0.90, 0.58, 0.50), roughness=0.78)
+
+# Abstrakte Text-Balken auf zwei größeren Aushängen (rein grafisch, ohne lesbare Schrift)
+note_lines = union([
+    box(0.12, 0.0015, 0.008, at=(-0.38, -0.0072, 0.70)),
+    box(0.13, 0.0015, 0.006, at=(-0.38, -0.0072, 0.66)),
+    box(0.11, 0.0015, 0.006, at=(-0.38, -0.0072, 0.63)),
+    box(0.12, 0.0015, 0.008, at=( 0.10, -0.0072, 0.69)),
+    box(0.11, 0.0015, 0.006, at=( 0.10, -0.0072, 0.65)),
+    box(0.14, 0.0015, 0.008, at=( 0.36, -0.0072, 0.68)),
+]) | mat("ink_grey", color=(0.28, 0.30, 0.34), roughness=0.70)
+
+# Farbige Pinnwand-Stecknadeln auf den Zetteln
+def pushpin(px, pz) = union([
+    cyl(0.002, 0.008, segs=8, axis=y, at=(px, -0.008, pz)),
+    cyl(0.006, 0.005, segs=12, axis=y, at=(px, -0.013, pz)),
+])
+
+pins_red = union([
+    pushpin(-0.38, 0.73),
+    pushpin( 0.10, 0.71),
+    pushpin(-0.36, 0.38),
+    pushpin( 0.36, 0.26),
+]) | mat("pin_red", color=(0.78, 0.18, 0.16), roughness=0.35)
+
+pins_blue = union([
+    pushpin(-0.15, 0.72),
+    pushpin( 0.36, 0.70),
+    pushpin(-0.14, 0.45),
+    pushpin( 0.06, 0.42),
+    pushpin( 0.34, 0.43),
+]) | mat("pin_blue", color=(0.18, 0.42, 0.76), roughness=0.35)
