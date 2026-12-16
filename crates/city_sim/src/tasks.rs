@@ -12,18 +12,20 @@
 //! einem Abbruch und die Objektwahl eines `Interact`-Schritts.
 
 use crate::determinism::StateHasher;
+use crate::goods::{ActorGoods, GoodsCatalog, GoodsRules, ItemLocation, Items, ObjectInWorld};
 use crate::objects::{
     InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace, SmartObject,
     check_contract, check_interaction_conditions,
 };
 use crate::queues::queue_ahead;
 use crate::reservations::{Reservations, SlotKey};
+use crate::scheduler::AgentIndex;
 use bevy_ecs::prelude::*;
 use city_content::{
     AccessContext, Actor, CompensationDef, Interaction, ObjectType, Registry, Slot, SlotBinding,
     StepDef, TaskDef, WaitCondition, binding_name,
 };
-use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ItemId, ObjectId, PlaceId, SimTime};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -41,11 +43,16 @@ pub const ABORT_PENALTY_TICKS: u64 = 2 * SimTime::TICKS_PER_HOUR;
 /// ausgerichtet, damit Lauf mit und ohne Ereignissprung gleich bleiben).
 pub const WAIT_POLL_TICKS: u64 = SimTime::TICKS_PER_MINUTE;
 
-/// Wert eines Bindings: ein Ort oder ein Smart Object.
+/// Wert eines Bindings: ein Ort, ein Smart Object oder ein Warenposten.
+/// Varianten nur anhängen (Hash-Kennung je Variante).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Binding {
     Place(PlaceId),
     Object(ObjectId),
+    /// Warenposten aus `TakeGoods` (Issue #49). Nie Objekt; als Ort nur über
+    /// den Ort des Postens ([`binding_place`]). Die Schätzung setzt
+    /// [`ItemId::ESTIMATED`].
+    Item(ItemId),
 }
 
 impl Binding {
@@ -58,6 +65,10 @@ impl Binding {
             Binding::Object(o) => {
                 h.write_u64(1);
                 h.write_u64(u64::from(o.raw()));
+            }
+            Binding::Item(i) => {
+                h.write_u64(2);
+                h.write_u64(u64::from(i.raw()));
             }
         }
     }
@@ -165,6 +176,14 @@ impl TaskFrame {
         self.bindings.get(binding_name(reference)?).copied()
     }
 
+    /// Posten, auf die ein Waren-Binding dieses Rahmens zeigt (Issue #49).
+    pub fn items(&self) -> impl Iterator<Item = ItemId> + '_ {
+        self.bindings.values().filter_map(|b| match b {
+            Binding::Item(item) => Some(*item),
+            Binding::Place(_) | Binding::Object(_) => None,
+        })
+    }
+
     pub fn hash_into(&self, h: &mut StateHasher) {
         h.write_str(&self.task_id);
         h.write_u64(u64::from(self.index));
@@ -185,18 +204,22 @@ impl TaskFrame {
 pub enum CompensationKind {
     /// Test-Kompensation: wirkt nicht auf die Welt, nur ein Task-Ereignis.
     Test,
+    /// Unbezahlte Ware zurück in die Auslage (Issue #49).
+    ReturnGoods,
 }
 
 impl CompensationKind {
     pub fn of(def: &CompensationDef) -> Self {
         match def {
             CompensationDef::Test(_) => CompensationKind::Test,
+            CompensationDef::ReturnGoods(_) => CompensationKind::ReturnGoods,
         }
     }
 
     pub const fn as_str(self) -> &'static str {
         match self {
             CompensationKind::Test => "Test",
+            CompensationKind::ReturnGoods => "ReturnGoods",
         }
     }
 }
@@ -384,8 +407,8 @@ pub(crate) struct SelectedObject {
 /// Objektwahl eines `Interact`-Schritts an einem gebundenen Ort: unter den
 /// Objekten der Einheit von `at` das nächstgelegene, dessen Interaktion den
 /// Vertrag erfüllt (Modus, Slot-Bindung, freier und nicht von anderen
-/// reservierter Slot, Objekt-Flags, Geldbedingungen mit Kassenstand
-/// `balance`) und dessen Raum bei Ankunft zugänglich
+/// reservierter Slot, Objekt-Flags, Geld- und Warenbedingungen mit der
+/// Sicht `actor` auf Kasse und Tasche) und dessen Raum bei Ankunft zugänglich
 /// ist. Gleichstand nach `ObjectId`, dann Interaktions-ID. Bewertung und
 /// Ausführung nutzen dieselbe Funktion, damit die geschätzte Wahl der echten
 /// entspricht.
@@ -399,10 +422,11 @@ pub(crate) fn select_object(
     matcher: InteractionMatch,
     access: &AccessContext,
     is_staff: &dyn Fn(PlaceId) -> bool,
-    balance: Option<Money>,
+    actor: &ActorGoods<'_>,
 ) -> Option<SelectedObject> {
     let places = world.resource::<crate::ai::PlaceIndex>();
     let catalog = world.resource::<ObjectCatalog>();
+    let goods = goods_rules(world);
     let reservations = world.resource::<Reservations>();
     let by_place = &world.resource::<ObjectsByPlace>().0;
     let mut best: Option<(u64, ObjectId, String, SelectedObject)> = None;
@@ -410,6 +434,21 @@ pub(crate) fn select_object(
         let Some(objects) = by_place.get(&place) else {
             continue;
         };
+        // Ohne passende Interaktion hier keine Wegsuche (reine Abkürzung).
+        let offers = |&(_, entity): &(ObjectId, Entity)| {
+            world
+                .get::<SmartObject>(entity)
+                .and_then(|smart| catalog.objects.get(&smart.type_id))
+                .is_some_and(|def| {
+                    def.interactions
+                        .iter()
+                        .filter_map(|id| catalog.interactions.get(id))
+                        .any(|i| matcher.matches(i))
+                })
+        };
+        if !objects.iter().any(offers) {
+            continue;
+        }
         let Some(route_ticks) = places.route_ticks_on_arrival(from, place, depart, access) else {
             continue;
         };
@@ -437,13 +476,18 @@ pub(crate) fn select_object(
                 let Some(slot) = actor_slot(def, interaction, side) else {
                     continue;
                 };
+                let Some(object) = ObjectInWorld::of(world, entity, interaction) else {
+                    continue;
+                };
                 if check_interaction_conditions(
                     interaction,
                     state,
                     &slot.id,
                     slot.binding,
                     ctx,
-                    balance,
+                    actor,
+                    &object.view(),
+                    goods,
                 )
                 .is_err()
                     || reservations
@@ -477,7 +521,10 @@ pub(crate) fn select_object(
     best.map(|(.., s)| s)
 }
 
-/// Ort eines Bindings (bei einem Objekt dessen Ort).
+/// Ort eines Bindings (bei einem Objekt dessen Ort; bei einem Warenposten
+/// der Ort, an dem er liegt: Objekt oder Träger). Der erwartete Posten der
+/// Schätzung ([`ItemId::ESTIMATED`]) hat keinen Ort. In #49 liest kein
+/// Schritt ein Waren-Binding als Ort (Validator); 2.15 braucht es so.
 pub(crate) fn binding_place(world: &World, binding: Binding) -> Option<PlaceId> {
     match binding {
         Binding::Place(p) => Some(p),
@@ -485,6 +532,13 @@ pub(crate) fn binding_place(world: &World, binding: Binding) -> Option<PlaceId> 
             let &e = world.resource::<ObjectIndex>().0.get(&o)?;
             world.get::<SmartObject>(e).map(|obj| obj.place)
         }
+        Binding::Item(item) => match world.resource::<Items>().get(item)?.location {
+            ItemLocation::InObject { object } => binding_place(world, Binding::Object(object)),
+            ItemLocation::Carried { agent, .. } => {
+                let &e = world.resource::<AgentIndex>().0.get(&agent)?;
+                world.get::<crate::ai::Location>(e).map(|l| l.place)
+            }
+        },
     }
 }
 
@@ -512,14 +566,13 @@ pub(crate) fn wait_condition_holds(
 }
 
 /// Vertragsprüfung ohne Start: Slot frei und nicht von anderen reserviert,
-/// Objekt-Flags, Slot-Bindung und Geldbedingungen (Kassenstand `balance`)
+/// Objekt-Flags, Slot-Bindung, Geld- und Warenbedingungen (Sicht `actor`)
 /// erfüllt, keine Warteschlange vor der Kundenseite (Vordrängeln).
 pub(crate) fn target_startable(
     world: &World,
-    agent: AgentId,
     target: &StepTarget,
     is_staff: bool,
-    balance: Option<Money>,
+    actor: &ActorGoods<'_>,
 ) -> bool {
     let catalog = world.resource::<ObjectCatalog>();
     let (Some(interaction), Some(state), Some(smart)) = (
@@ -536,25 +589,41 @@ pub(crate) fn target_startable(
     else {
         return false;
     };
+    let Some(object) = ObjectInWorld::of(world, target.object_entity, interaction) else {
+        return false;
+    };
     let ctx = InteractionContext::npc(true, is_staff);
-    check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx, balance).is_ok()
+    check_interaction_conditions(
+        interaction,
+        state,
+        &slot.id,
+        slot.binding,
+        ctx,
+        actor,
+        &object.view(),
+        goods_rules(world),
+    )
+    .is_ok()
         && world
             .resource::<Reservations>()
-            .check(&SlotKey::new(target.object_id, target.slot.clone()), agent)
+            .check(
+                &SlotKey::new(target.object_id, target.slot.clone()),
+                actor.agent,
+            )
             .is_ok()
         && queue_ahead(world, smart.place, interaction, slot.binding, false).is_none()
 }
 
 /// Nur der Vertrag eines Ziels, **ohne** Belegung, Reservierung,
-/// Vordrängeln und fehlende Partner: Objekt-Flags, Slot-Bindung, Modus und
-/// Geld (Kassenstand `balance`). Die Schätzung prüft so ein `Interact` hinter
-/// einer Warteschlange (Entwurf #48, Abschnitt 3); dieselbe Prüfung wie
-/// `queues::admissible_targets`.
+/// Vordrängeln und fehlende Partner: Objekt-Flags, Slot-Bindung, Modus,
+/// Geld und Waren (Sicht `actor`). Die Schätzung prüft so ein `Interact`
+/// hinter einer Warteschlange (Entwurf #48, Abschnitt 3); dieselbe Prüfung
+/// wie `queues::admissible_targets`.
 pub(crate) fn target_admissible(
     world: &World,
     target: &StepTarget,
     is_staff: bool,
-    balance: Option<Money>,
+    actor: &ActorGoods<'_>,
 ) -> bool {
     let catalog = world.resource::<ObjectCatalog>();
     let (Some(interaction), Some(state), Some(smart)) = (
@@ -569,6 +638,9 @@ pub(crate) fn target_admissible(
         .get(&smart.type_id)
         .and_then(|d| d.slot(&target.slot))
     else {
+        return false;
+    };
+    let Some(object) = ObjectInWorld::of(world, target.object_entity, interaction) else {
         return false;
     };
     let ctx = InteractionContext::npc(true, is_staff);
@@ -578,10 +650,20 @@ pub(crate) fn target_admissible(
         &slot.id,
         slot.binding,
         ctx,
-        balance,
+        actor,
+        &object.view(),
+        goods_rules(world),
         false,
     )
     .is_ok()
+}
+
+/// Warenkatalog und -regeln der Welt für die Vertragsprüfung.
+pub(crate) fn goods_rules(world: &World) -> (&GoodsCatalog, &GoodsRules) {
+    (
+        world.resource::<GoodsCatalog>(),
+        world.resource::<GoodsRules>(),
+    )
 }
 
 /// Erwartete Dauer einer Interaktion: Mitte ihres Bereichs (Notiz 0021).

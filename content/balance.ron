@@ -75,4 +75,12 @@ Balance(
         // übrigen Akteure (z. B. Personal an der Theke).
         partner_wait_minutes: 10,
     ),
+    // Abschnitt Waren (2.3, Issue #49, Notiz 0025).
+    goods: (
+        // Platzhalter bis 2.5 (Lieferung, Backen, Ausverkauf): Ist eine
+        // Auslage leer, entsteht beim Nehmen genau ein Stück, gezählt als
+        // Erzeugung „Nachfüllen“. Zurückgegebene Ware liegt danach als
+        // Bestand in der Auslage und wird zuerst genommen.
+        restock_on_demand: true,
+    ),
 )

@@ -401,8 +401,10 @@ pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &Ro
         let shift_len = shift.end_minute.saturating_sub(shift.start_minute).max(30);
         let work_end = work_start.saturating_add(shift_len).min(1410);
 
-        // Toilette und Wasser gehören zur Arbeitszeit (Notiz 0016); Essen nicht.
-        let mut work_tags = vec_strings(&["work", "bladder", "thirst"]);
+        // Toilette und Wasser gehören zur Arbeitszeit (Notiz 0016), dazu das
+        // Personalessen im Personalraum (`staff.meal`, Notiz 0025, E1). Anderes
+        // Essen (`eat`) bleibt im Arbeitsblock eine Planabweichung.
+        let mut work_tags = vec_strings(&["work", "bladder", "thirst", "staff.meal"]);
         for tag in &role.duty_tags {
             if !work_tags.contains(tag) {
                 work_tags.push(tag.clone());

@@ -1,0 +1,1803 @@
+//! Waren als Zustand (Issue #49, Umsetzungsplan 2.3; Vorgabe „Ort eines
+//! Gegenstands“ aus #79; Entwurf Abschnitt 1).
+//!
+//! Jeder Posten hat genau einen Ort ([`ItemLocation`]), einen Eigentümer und
+//! einen Status. Alle Posten liegen zentral in [`Items`], nach [`ItemId`]
+//! sortiert; das Inventar einer Person oder eines Objekts ist ein
+//! abgeleiteter Index. Orts- und Eigentumswechsel laufen ausschließlich über
+//! [`Items::apply`], das erst alle Änderungen prüft und sie dann übernimmt.
+//!
+//! **Determinismus:** IDs vergibt ein Zähler im Zustand, nie wiederverwendet.
+//! Zusammengefasst wird nur in Objekten (kleinere ID bleibt); ein abgeteilter
+//! Teil bekommt eine neue ID, der Rest behält die alte. Getragene Posten
+//! werden nie zusammengefasst. Alles läuft in sequentiellen Systemen; die
+//! Reihenfolge von Rückgaben (Bewegungen ganzer Posten in eine Auslage)
+//! ändert das Ergebnis nicht.
+//!
+//! Enum-Varianten hier nur anhängen; jede hat eine feste Hash-Kennung
+//! (`hash_tag`).
+
+use crate::determinism::StateHasher;
+use crate::economy::AccountId;
+use crate::execution::AbortReason;
+use bevy_ecs::prelude::*;
+use city_content::{
+    GoodsBalance, GoodsDef, Interaction, PAID_GOODS_TAG, Registry, UNPAID_GOODS_TAG,
+};
+use city_core::rules::{Condition, Effect};
+use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+
+// ---------------------------------------------------------------------------
+// Ort, Status, Posten
+// ---------------------------------------------------------------------------
+
+/// Tragplatz. Varianten nur anhängen (2.15: Hände).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CarrySlot {
+    /// Tasche (unbegrenzt bis 2.15).
+    Bag,
+}
+
+impl CarrySlot {
+    pub const fn hash_tag(self) -> u64 {
+        match self {
+            CarrySlot::Bag => 0,
+        }
+    }
+}
+
+/// Wo ein Posten liegt. Varianten nur anhängen (2.15: lose im Raum).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ItemLocation {
+    /// Bei einer Person, auf einem Tragplatz.
+    Carried { agent: AgentId, slot: CarrySlot },
+    /// In einem Smart Object (Auslage, Kühlschrank).
+    InObject { object: ObjectId },
+}
+
+impl ItemLocation {
+    pub const fn hash_tag(self) -> u64 {
+        match self {
+            ItemLocation::Carried { .. } => 0,
+            ItemLocation::InObject { .. } => 1,
+        }
+    }
+
+    fn hash_into(self, h: &mut StateHasher) {
+        h.write_u64(self.hash_tag());
+        match self {
+            ItemLocation::Carried { agent, slot } => {
+                h.write_u64(u64::from(agent.raw()));
+                h.write_u64(slot.hash_tag());
+            }
+            ItemLocation::InObject { object } => h.write_u64(u64::from(object.raw())),
+        }
+    }
+}
+
+/// Status eines Postens. Varianten nur anhängen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ItemStatus {
+    /// Gehört seinem Eigentümer ohne offene Zahlung (Ladenbestand, gekaufte
+    /// Ware).
+    Owned,
+    /// Aus der Auslage `display` genommen und noch nicht bezahlt. Eigentümer
+    /// ist der Betrieb; gilt nur für getragene Posten.
+    Unpaid { display: ObjectId },
+}
+
+impl ItemStatus {
+    pub const fn hash_tag(self) -> u64 {
+        match self {
+            ItemStatus::Owned => 0,
+            ItemStatus::Unpaid { .. } => 1,
+        }
+    }
+
+    fn hash_into(self, h: &mut StateHasher) {
+        h.write_u64(self.hash_tag());
+        if let ItemStatus::Unpaid { display } = self {
+            h.write_u64(u64::from(display.raw()));
+        }
+    }
+}
+
+/// Ein Posten: Menge eines Warentyps an genau einem Ort.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    /// Warentyp-ID aus `goods.ron`.
+    pub good: String,
+    /// Menge, immer mindestens 1 (ein Posten mit 0 wird entfernt).
+    pub qty: u32,
+    /// Haushalt oder Betrieb (Notiz 0019); `None` heißt herrenlos (erst 2.15,
+    /// in #49 entsteht kein solcher Posten).
+    pub owner: Option<AccountId>,
+    pub status: ItemStatus,
+    pub location: ItemLocation,
+}
+
+impl Item {
+    /// Schlüssel, unter dem gleiche Posten in einem Objekt zusammengefasst
+    /// werden.
+    fn same_kind(&self, good: &str, owner: Option<&AccountId>, status: ItemStatus) -> bool {
+        self.good == good && self.owner.as_ref() == owner && self.status == status
+    }
+
+    fn hash_into(&self, h: &mut StateHasher) {
+        h.write_str(&self.good);
+        h.write_u64(u64::from(self.qty));
+        hash_owner(self.owner.as_ref(), h);
+        self.status.hash_into(h);
+        self.location.hash_into(h);
+    }
+}
+
+fn hash_owner(owner: Option<&AccountId>, h: &mut StateHasher) {
+    match owner {
+        None => h.write_u64(0),
+        Some(account) => {
+            h.write_u64(1);
+            account.hash_into(h);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Zähler
+// ---------------------------------------------------------------------------
+
+/// Warum Ware entsteht. Nur anhängen (2.5: Lieferung, Backen; Startbestand).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CreateReason {
+    /// Eine leere Auslage füllt sich beim Nehmen selbst (Platzhalter bis 2.5).
+    Restock,
+}
+
+impl CreateReason {
+    pub const fn hash_tag(self) -> u64 {
+        match self {
+            CreateReason::Restock => 0,
+        }
+    }
+}
+
+/// Warum Ware das Viertel verlässt. Nur anhängen (2.15: Entsorgung u. a.).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DepartReason {
+    /// Mit dem Haushalt weggezogen.
+    MovingAway,
+}
+
+impl DepartReason {
+    pub const fn hash_tag(self) -> u64 {
+        match self {
+            DepartReason::MovingAway => 0,
+        }
+    }
+}
+
+/// Warum unbezahlte Ware zurück in die Auslage ging. Nur anhängen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ReturnCause {
+    /// Kompensation `ReturnGoods` beim Abbruch des Tasks.
+    Aborted(AbortReason),
+    /// Der Agent ist weggezogen.
+    AgentRemoved,
+    /// Sicherheitsnetz: Ein Task endete mit unbezahlter Ware (Content-Fehler).
+    TaskEnded,
+}
+
+impl ReturnCause {
+    pub const fn hash_tag(self) -> u64 {
+        match self {
+            ReturnCause::Aborted(_) => 0,
+            ReturnCause::AgentRemoved => 1,
+            ReturnCause::TaskEnded => 2,
+        }
+    }
+
+    fn hash_into(self, h: &mut StateHasher) {
+        h.write_u64(self.hash_tag());
+        if let ReturnCause::Aborted(reason) = self {
+            h.write_u64(reason.hash_tag());
+        }
+    }
+
+    /// Text für Report und Monitor.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            ReturnCause::Aborted(reason) => reason.as_str(),
+            ReturnCause::AgentRemoved => "Wegzug",
+            ReturnCause::TaskEnded => "Task ohne Bezahlung beendet",
+        }
+    }
+}
+
+/// Zähler je Warentyp. Erhaltungsterme (Erzeugung, Verbrauch, Abgang) und
+/// Verkaufs- und Rückgabezähler für den Report. Alles Zustand, alles im Hash;
+/// Kennzahlen lesen diese Zähler, nicht den Ereignispuffer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GoodsCounters {
+    /// Erzeugte Stück je (Warentyp, Grund).
+    pub created: BTreeMap<(String, CreateReason), u64>,
+    /// Verbrauchte Stück je Warentyp.
+    pub consumed: BTreeMap<String, u64>,
+    /// Stück, die das Viertel verlassen haben, je (Warentyp, Grund).
+    pub departed: BTreeMap<(String, DepartReason), u64>,
+    /// Verkaufte Stück je (Betrieb, Warentyp). Kein Erhaltungsterm.
+    pub sold: BTreeMap<(AccountId, String), u64>,
+    /// Umsatz je Betrieb. Kein Erhaltungsterm.
+    pub revenue: BTreeMap<AccountId, Money>,
+    /// Zurückgegebene Stück je (Warentyp, Grund). Kein Erhaltungsterm.
+    pub returned: BTreeMap<(String, ReturnCause), u64>,
+}
+
+impl GoodsCounters {
+    fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.created.len() as u64);
+        for ((good, reason), n) in &self.created {
+            h.write_str(good);
+            h.write_u64(reason.hash_tag());
+            h.write_u64(*n);
+        }
+        h.write_u64(self.consumed.len() as u64);
+        for (good, n) in &self.consumed {
+            h.write_str(good);
+            h.write_u64(*n);
+        }
+        h.write_u64(self.departed.len() as u64);
+        for ((good, reason), n) in &self.departed {
+            h.write_str(good);
+            h.write_u64(reason.hash_tag());
+            h.write_u64(*n);
+        }
+        h.write_u64(self.sold.len() as u64);
+        for ((business, good), n) in &self.sold {
+            business.hash_into(h);
+            h.write_str(good);
+            h.write_u64(*n);
+        }
+        h.write_u64(self.revenue.len() as u64);
+        for (business, amount) in &self.revenue {
+            business.hash_into(h);
+            h.write_u64(amount.cents() as u64);
+        }
+        h.write_u64(self.returned.len() as u64);
+        for ((good, cause), n) in &self.returned {
+            h.write_str(good);
+            cause.hash_into(h);
+            h.write_u64(*n);
+        }
+    }
+
+    fn add(&mut self, delta: CounterDelta) {
+        for (key, n) in delta.created {
+            *self.created.entry(key).or_default() += n;
+        }
+        for (key, n) in delta.consumed {
+            *self.consumed.entry(key).or_default() += n;
+        }
+        for (key, n) in delta.departed {
+            *self.departed.entry(key).or_default() += n;
+        }
+    }
+}
+
+/// Änderung der Erhaltungszähler durch einen Batch (erst bei Übernahme
+/// addiert).
+#[derive(Default)]
+struct CounterDelta {
+    created: BTreeMap<(String, CreateReason), u64>,
+    consumed: BTreeMap<String, u64>,
+    departed: BTreeMap<(String, DepartReason), u64>,
+}
+
+// ---------------------------------------------------------------------------
+// Änderungen
+// ---------------------------------------------------------------------------
+
+/// Eine Änderung am Warenzustand. Nur anhängen.
+///
+/// Eine Änderung verweist nur auf Posten, die es vor dem Batch gab (oder die
+/// eine frühere Änderung desselben Batches nicht entfernt hat); auf einen im
+/// selben Batch erzeugten Posten verweist keine, deshalb erzeugt `Create`
+/// direkt am Ziel und mit Status.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ItemChange {
+    /// `qty` Stück neu erzeugen, direkt am Ziel und mit Status.
+    Create {
+        good: String,
+        qty: u32,
+        owner: Option<AccountId>,
+        status: ItemStatus,
+        at: ItemLocation,
+        reason: CreateReason,
+    },
+    /// `qty` Stück von `item` nach `to` bringen; Eigentümer und Status danach
+    /// wie angegeben. `qty < item.qty` teilt ab, sonst wandert der Posten.
+    Move {
+        item: ItemId,
+        qty: u32,
+        to: ItemLocation,
+        owner: Option<AccountId>,
+        status: ItemStatus,
+    },
+    /// `qty` Stück verbrauchen.
+    Consume { item: ItemId, qty: u32 },
+    /// Der ganze Posten verlässt das Viertel.
+    Depart { item: ItemId, reason: DepartReason },
+}
+
+/// Ergebnis einer übernommenen Folge von Änderungen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Applied {
+    /// Je Änderung die ID des Postens, an dem sie endet (neu erzeugt,
+    /// abgeteilt, bewegt oder zusammengefasst); bei `Consume` und `Depart` die
+    /// ID des betroffenen Postens.
+    pub ids: Vec<ItemId>,
+}
+
+/// Warum eine Folge von Änderungen abgelehnt wurde. Abgelehnt heißt: nichts
+/// hat sich geändert.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ItemError {
+    #[error("unbekannter Posten {0}")]
+    UnknownItem(ItemId),
+    #[error("Menge null")]
+    ZeroQuantity,
+    #[error("Posten {item} hat {have} Stück, verlangt {want}")]
+    NotEnough { item: ItemId, have: u32, want: u32 },
+    #[error("unbezahlte Ware liegt nur bei einer Person")]
+    UnpaidNotCarried,
+    #[error("unbezahlte Ware gehört einem Betrieb")]
+    UnpaidWithoutBusiness,
+}
+
+// ---------------------------------------------------------------------------
+// Ablage
+// ---------------------------------------------------------------------------
+
+/// Alle Waren im Viertel. Zustand; geht in den Hash, außer den abgeleiteten
+/// Indizes.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Items {
+    posts: BTreeMap<ItemId, Item>,
+    /// Zuletzt vergebene ID; 0 heißt „noch keine“, die erste ID ist also 1.
+    last_id: u32,
+    /// Abgeleitet: Posten je Träger bzw. je Objekt.
+    by_agent: BTreeMap<AgentId, BTreeSet<ItemId>>,
+    by_object: BTreeMap<ObjectId, BTreeSet<ItemId>>,
+    counters: GoodsCounters,
+}
+
+impl Items {
+    /// Der Posten `id`, falls es ihn gibt.
+    pub fn get(&self, id: ItemId) -> Option<&Item> {
+        self.posts.get(&id)
+    }
+
+    /// Alle Posten nach `ItemId`.
+    pub fn iter(&self) -> impl Iterator<Item = (ItemId, &Item)> {
+        self.posts.iter().map(|(id, item)| (*id, item))
+    }
+
+    /// Getragene Posten des Agenten nach `ItemId`.
+    pub fn carried_by(&self, agent: AgentId) -> impl Iterator<Item = (ItemId, &Item)> {
+        self.indexed(self.by_agent.get(&agent))
+    }
+
+    /// Posten im Objekt nach `ItemId`.
+    pub fn in_object(&self, object: ObjectId) -> impl Iterator<Item = (ItemId, &Item)> {
+        self.indexed(self.by_object.get(&object))
+    }
+
+    /// Unbezahlte Posten des Betriebs `business`, die der Agent trägt.
+    pub fn unpaid_of<'a>(
+        &'a self,
+        agent: AgentId,
+        business: &'a AccountId,
+    ) -> impl Iterator<Item = (ItemId, &'a Item)> {
+        self.carried_by(agent).filter(move |(_, item)| {
+            matches!(item.status, ItemStatus::Unpaid { .. })
+                && item.owner.as_ref() == Some(business)
+        })
+    }
+
+    /// Zähler (Erhaltung, Verkauf, Rückgabe).
+    pub fn counters(&self) -> &GoodsCounters {
+        &self.counters
+    }
+
+    /// Zuletzt vergebene ID (0: noch keine).
+    pub fn last_id(&self) -> u32 {
+        self.last_id
+    }
+
+    /// Legt einen Posten an, ohne ihn als erzeugt zu zählen, und verletzt so
+    /// absichtlich die Erhaltung. Nur für Tests der Erhaltungsprüfung
+    /// (Feature `test-hooks`, wie `inject_unbalanced_booking`).
+    #[cfg(feature = "test-hooks")]
+    pub fn insert_unbalanced(&mut self, item: Item) -> ItemId {
+        let next = self
+            .last_id
+            .checked_add(1)
+            .expect("ItemId-Zähler erschöpft");
+        self.last_id = next;
+        let id = ItemId(next);
+        self.index(id, item.location);
+        self.posts.insert(id, item);
+        id
+    }
+
+    /// Posten ohne Eigentümer (in #49 immer 0).
+    pub fn ownerless_count(&self) -> usize {
+        self.posts.values().filter(|i| i.owner.is_none()).count()
+    }
+
+    /// `Σ Menge − (Σ erzeugt − verbraucht − Σ abgegangen)` des Warentyps über
+    /// alle Orte. Ist immer 0, solange Ware nur über [`Self::apply`] entsteht
+    /// und verschwindet.
+    pub fn conservation_gap(&self, good: &str) -> i64 {
+        let held: u64 = self
+            .posts
+            .values()
+            .filter(|i| i.good == good)
+            .map(|i| u64::from(i.qty))
+            .sum();
+        let c = &self.counters;
+        let created: u64 = c
+            .created
+            .iter()
+            .filter(|((g, _), _)| g == good)
+            .map(|(_, n)| n)
+            .sum();
+        let consumed = c.consumed.get(good).copied().unwrap_or(0);
+        let departed: u64 = c
+            .departed
+            .iter()
+            .filter(|((g, _), _)| g == good)
+            .map(|(_, n)| n)
+            .sum();
+        held as i64 - (created as i64 - consumed as i64 - departed as i64)
+    }
+
+    /// **Die einzige Stelle, die Posten ändert.** Prüft alle Änderungen der
+    /// Reihe nach gegen einen Zwischenstand und übernimmt sie erst, wenn alle
+    /// gelten. Eine abgelehnte Folge ändert nichts, auch nicht den
+    /// ID-Zähler.
+    pub fn apply(&mut self, changes: &[ItemChange]) -> Result<Applied, ItemError> {
+        let staged = self.stage(changes)?;
+        let ids = staged.ids.clone();
+        self.commit(staged);
+        debug_assert!(self.check_invariants(), "Warenzustand inkonsistent");
+        Ok(Applied { ids })
+    }
+
+    /// Dieselbe Prüfung wie [`Self::apply`], ohne Übernahme (Trockenlauf vor
+    /// einer Buchung).
+    pub fn check(&self, changes: &[ItemChange]) -> Result<(), ItemError> {
+        self.stage(changes).map(|_| ())
+    }
+
+    /// Innere Invarianten: Mengen ≥ 1, unbezahlte Ware getragen und im Besitz
+    /// eines Betriebs, keine ID über dem Zähler, Indizes gleich dem Neuaufbau
+    /// aus den Posten, gleiche Posten in einem Objekt zusammengefasst.
+    pub fn check_invariants(&self) -> bool {
+        let mut by_agent: BTreeMap<AgentId, BTreeSet<ItemId>> = BTreeMap::new();
+        let mut by_object: BTreeMap<ObjectId, BTreeSet<ItemId>> = BTreeMap::new();
+        for (&id, item) in &self.posts {
+            if item.qty == 0 || id.raw() == 0 || id.raw() > self.last_id {
+                return false;
+            }
+            if let ItemStatus::Unpaid { .. } = item.status
+                && (!matches!(item.location, ItemLocation::Carried { .. })
+                    || !matches!(item.owner, Some(AccountId::Business(_))))
+            {
+                return false;
+            }
+            match item.location {
+                ItemLocation::Carried { agent, .. } => {
+                    by_agent.entry(agent).or_default().insert(id);
+                }
+                ItemLocation::InObject { object } => {
+                    let same = by_object.entry(object).or_default();
+                    let merged = same.iter().all(|other| {
+                        !self.posts[other].same_kind(&item.good, item.owner.as_ref(), item.status)
+                    });
+                    if !merged {
+                        return false;
+                    }
+                    same.insert(id);
+                }
+            }
+        }
+        by_agent == self.by_agent && by_object == self.by_object
+    }
+
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(u64::from(self.last_id));
+        h.write_u64(self.posts.len() as u64);
+        for (id, item) in &self.posts {
+            h.write_u64(u64::from(id.raw()));
+            item.hash_into(h);
+        }
+        self.counters.hash_into(h);
+    }
+
+    fn indexed<'a>(
+        &'a self,
+        ids: Option<&'a BTreeSet<ItemId>>,
+    ) -> impl Iterator<Item = (ItemId, &'a Item)> {
+        ids.into_iter()
+            .flatten()
+            .map(move |id| (*id, &self.posts[id]))
+    }
+
+    /// Wendet die Änderungen auf einen Zwischenstand an (nur berührte Posten
+    /// werden kopiert).
+    fn stage(&self, changes: &[ItemChange]) -> Result<Staged, ItemError> {
+        let mut draft = Draft {
+            base: self,
+            touched: BTreeMap::new(),
+            last_id: self.last_id,
+            delta: CounterDelta::default(),
+            ids: Vec::with_capacity(changes.len()),
+        };
+        for change in changes {
+            let id = draft.change(change)?;
+            draft.ids.push(id);
+        }
+        Ok(Staged {
+            touched: draft.touched,
+            last_id: draft.last_id,
+            delta: draft.delta,
+            ids: draft.ids,
+        })
+    }
+
+    fn commit(&mut self, staged: Staged) {
+        let Staged {
+            touched,
+            last_id,
+            delta,
+            ..
+        } = staged;
+        for (id, new) in touched {
+            if let Some(old) = self.posts.remove(&id) {
+                self.unindex(id, old.location);
+            }
+            if let Some(item) = new {
+                self.index(id, item.location);
+                self.posts.insert(id, item);
+            }
+        }
+        self.last_id = last_id;
+        self.counters.add(delta);
+    }
+
+    fn index(&mut self, id: ItemId, location: ItemLocation) {
+        match location {
+            ItemLocation::Carried { agent, .. } => {
+                self.by_agent.entry(agent).or_default().insert(id);
+            }
+            ItemLocation::InObject { object } => {
+                self.by_object.entry(object).or_default().insert(id);
+            }
+        }
+    }
+
+    fn unindex(&mut self, id: ItemId, location: ItemLocation) {
+        fn remove<K: Ord>(map: &mut BTreeMap<K, BTreeSet<ItemId>>, key: K, id: ItemId) {
+            if let Some(set) = map.get_mut(&key) {
+                set.remove(&id);
+                if set.is_empty() {
+                    map.remove(&key);
+                }
+            }
+        }
+        match location {
+            ItemLocation::Carried { agent, .. } => remove(&mut self.by_agent, agent, id),
+            ItemLocation::InObject { object } => remove(&mut self.by_object, object, id),
+        }
+    }
+
+    /// Verkauf zählen (erfolgreiches `PayForGoods`): Stück je Warentyp und
+    /// Umsatz des Betriebs `business`. Kein Erhaltungsterm.
+    pub(crate) fn record_sale(
+        &mut self,
+        business: &AccountId,
+        goods: &[(String, u32)],
+        amount: Money,
+    ) {
+        for (good, qty) in goods {
+            *self
+                .counters
+                .sold
+                .entry((business.clone(), good.clone()))
+                .or_default() += u64::from(*qty);
+        }
+        *self.counters.revenue.entry(business.clone()).or_default() += amount;
+    }
+
+    /// Rückgabe zählen (`returned[(good, cause)]`). Kein Erhaltungsterm.
+    pub(crate) fn record_return(&mut self, good: &str, cause: ReturnCause, qty: u32) {
+        *self
+            .counters
+            .returned
+            .entry((good.to_owned(), cause))
+            .or_default() += u64::from(qty);
+    }
+
+    /// Zugriff auf Zähler und ID-Zähler für Tests (Hash-Test).
+    #[cfg(test)]
+    pub(crate) fn raw_mut(&mut self) -> (&mut u32, &mut GoodsCounters) {
+        (&mut self.last_id, &mut self.counters)
+    }
+}
+
+/// Geprüfter Batch, bereit zur Übernahme: berührte Posten (`None` =
+/// entfernt), neuer ID-Zähler, Zähleränderungen, Ergebnis-IDs.
+struct Staged {
+    touched: BTreeMap<ItemId, Option<Item>>,
+    last_id: u32,
+    delta: CounterDelta,
+    ids: Vec<ItemId>,
+}
+
+/// Zwischenstand eines Batches über dem unveränderten Zustand `base`.
+struct Draft<'a> {
+    base: &'a Items,
+    touched: BTreeMap<ItemId, Option<Item>>,
+    last_id: u32,
+    delta: CounterDelta,
+    ids: Vec<ItemId>,
+}
+
+impl Draft<'_> {
+    fn get(&self, id: ItemId) -> Option<&Item> {
+        match self.touched.get(&id) {
+            Some(item) => item.as_ref(),
+            None => self.base.posts.get(&id),
+        }
+    }
+
+    fn set(&mut self, id: ItemId, item: Option<Item>) {
+        self.touched.insert(id, item);
+    }
+
+    /// Nächste ID. Bricht ab, bevor der Zähler den für die Schätzung
+    /// reservierten Wert erreicht.
+    fn alloc(&mut self) -> ItemId {
+        let next = self
+            .last_id
+            .checked_add(1)
+            .filter(|n| *n != ItemId::ESTIMATED.raw())
+            .expect("ItemId-Zähler erschöpft: u32::MAX ist für die Schätzung reserviert");
+        self.last_id = next;
+        ItemId(next)
+    }
+
+    /// Gleicher Posten (Warentyp, Eigentümer, Status) im Objekt, ohne
+    /// `exclude`; bei mehreren der mit der kleinsten ID.
+    fn partner(
+        &self,
+        object: ObjectId,
+        good: &str,
+        owner: Option<&AccountId>,
+        status: ItemStatus,
+        exclude: Option<ItemId>,
+    ) -> Option<ItemId> {
+        let indexed = self.base.by_object.get(&object).into_iter().flatten();
+        indexed
+            .chain(self.touched.keys())
+            .copied()
+            .filter(|id| Some(*id) != exclude)
+            .filter(|id| {
+                self.get(*id).is_some_and(|item| {
+                    item.location == ItemLocation::InObject { object }
+                        && item.same_kind(good, owner, status)
+                })
+            })
+            .min()
+    }
+
+    fn change(&mut self, change: &ItemChange) -> Result<ItemId, ItemError> {
+        match change {
+            ItemChange::Create {
+                good,
+                qty,
+                owner,
+                status,
+                at,
+                reason,
+            } => {
+                check_target(*qty, owner.as_ref(), *status, *at)?;
+                *self
+                    .delta
+                    .created
+                    .entry((good.clone(), *reason))
+                    .or_default() += u64::from(*qty);
+                if let ItemLocation::InObject { object } = *at
+                    && let Some(p) = self.partner(object, good, owner.as_ref(), *status, None)
+                {
+                    let mut merged = self.get(p).cloned().expect("Partner existiert");
+                    merged.qty += qty;
+                    self.set(p, Some(merged));
+                    return Ok(p);
+                }
+                let id = self.alloc();
+                self.set(
+                    id,
+                    Some(Item {
+                        good: good.clone(),
+                        qty: *qty,
+                        owner: owner.clone(),
+                        status: *status,
+                        location: *at,
+                    }),
+                );
+                Ok(id)
+            }
+            ItemChange::Move {
+                item,
+                qty,
+                to,
+                owner,
+                status,
+            } => {
+                let src = self.existing(*item, *qty)?.clone();
+                check_target(*qty, owner.as_ref(), *status, *to)?;
+                let moved = Item {
+                    good: src.good.clone(),
+                    qty: *qty,
+                    owner: owner.clone(),
+                    status: *status,
+                    location: *to,
+                };
+                let whole = *qty == src.qty;
+                // Wandert nur ein Teil, bleibt der Rest am alten Ort und ist
+                // dort selbst ein möglicher Partner: Ein Teil zurück an den
+                // eigenen Ort ändert dann nichts und vergibt keine ID.
+                let exclude = whole.then_some(*item);
+                let partner = match *to {
+                    ItemLocation::InObject { object } => {
+                        self.partner(object, &src.good, owner.as_ref(), *status, exclude)
+                    }
+                    // Getragene Posten werden nie zusammengefasst: Ein
+                    // Binding auf die ID bleibt gültig.
+                    ItemLocation::Carried { .. } => None,
+                };
+                if !whole {
+                    let mut rest = src;
+                    rest.qty -= qty;
+                    self.set(*item, Some(rest));
+                }
+                match (whole, partner) {
+                    (true, None) => {
+                        self.set(*item, Some(moved));
+                        Ok(*item)
+                    }
+                    (true, Some(p)) => {
+                        let mut merged = moved;
+                        merged.qty += self.get(p).expect("Partner existiert").qty;
+                        let (keep, drop) = if p < *item { (p, *item) } else { (*item, p) };
+                        self.set(drop, None);
+                        self.set(keep, Some(merged));
+                        Ok(keep)
+                    }
+                    (false, Some(p)) => {
+                        let mut merged = self.get(p).cloned().expect("Partner existiert");
+                        merged.qty += qty;
+                        self.set(p, Some(merged));
+                        Ok(p)
+                    }
+                    (false, None) => {
+                        let id = self.alloc();
+                        self.set(id, Some(moved));
+                        Ok(id)
+                    }
+                }
+            }
+            ItemChange::Consume { item, qty } => {
+                let mut src = self.existing(*item, *qty)?.clone();
+                *self.delta.consumed.entry(src.good.clone()).or_default() += u64::from(*qty);
+                src.qty -= qty;
+                self.set(*item, (src.qty > 0).then_some(src));
+                Ok(*item)
+            }
+            ItemChange::Depart { item, reason } => {
+                let src = self.get(*item).ok_or(ItemError::UnknownItem(*item))?;
+                let key = (src.good.clone(), *reason);
+                let qty = u64::from(src.qty);
+                *self.delta.departed.entry(key).or_default() += qty;
+                self.set(*item, None);
+                Ok(*item)
+            }
+        }
+    }
+
+    /// Der Posten `item` mit mindestens `qty` (> 0) Stück.
+    fn existing(&self, item: ItemId, qty: u32) -> Result<&Item, ItemError> {
+        if qty == 0 {
+            return Err(ItemError::ZeroQuantity);
+        }
+        let src = self.get(item).ok_or(ItemError::UnknownItem(item))?;
+        if src.qty < qty {
+            return Err(ItemError::NotEnough {
+                item,
+                have: src.qty,
+                want: qty,
+            });
+        }
+        Ok(src)
+    }
+}
+
+/// Menge > 0; unbezahlte Ware nur getragen und im Besitz eines Betriebs.
+fn check_target(
+    qty: u32,
+    owner: Option<&AccountId>,
+    status: ItemStatus,
+    at: ItemLocation,
+) -> Result<(), ItemError> {
+    if qty == 0 {
+        return Err(ItemError::ZeroQuantity);
+    }
+    if let ItemStatus::Unpaid { .. } = status {
+        if !matches!(at, ItemLocation::Carried { .. }) {
+            return Err(ItemError::UnpaidNotCarried);
+        }
+        if !matches!(owner, Some(AccountId::Business(_))) {
+            return Err(ItemError::UnpaidWithoutBusiness);
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Katalog und Regeln (aus dem Content, nicht im Hash)
+// ---------------------------------------------------------------------------
+
+/// Warentypen aus `goods.ron`, nach ID. Aus dem Content abgeleitet, nicht im
+/// Hash.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct GoodsCatalog {
+    pub goods: BTreeMap<String, GoodsDef>,
+}
+
+impl GoodsCatalog {
+    pub fn from_registry(registry: &Registry) -> Self {
+        Self {
+            goods: registry.goods.clone(),
+        }
+    }
+}
+
+/// Abschnitt `goods` aus `balance.ron` (wie `QueueRules`).
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct GoodsRules(pub GoodsBalance);
+
+impl GoodsRules {
+    pub fn from_registry(registry: &Registry) -> Self {
+        Self(registry.balance.goods)
+    }
+
+    /// Eine leere Auslage füllt sich beim Nehmen selbst (Platzhalter bis 2.5).
+    pub fn restock_on_demand(&self) -> bool {
+        self.0.restock_on_demand
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Vertrag mit Warensicht (Entwurf 1.4, 3.2)
+// ---------------------------------------------------------------------------
+
+/// Ware, wie der Vertrag sie sieht: echt aus [`Items`] oder in der Schätzung
+/// erwartet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldGoods {
+    /// `None` für erwartete Ware (Schätzung) und für Ware, die erst der Plan
+    /// nimmt; die ID entsteht in [`Items::apply`].
+    pub item: Option<ItemId>,
+    pub good: String,
+    pub qty: u32,
+    pub owner: Option<AccountId>,
+    pub status: ItemStatus,
+    /// Gehört zum laufenden Task (in der Welt: ein Waren-Binding im Rahmen
+    /// des Aufrufers; in der Schätzung jeder erwartete Posten).
+    /// `ConsumeTag` nimmt solche Posten zuerst.
+    pub from_task: bool,
+}
+
+impl HeldGoods {
+    fn of(id: ItemId, item: &Item, from_task: bool) -> Self {
+        Self {
+            item: Some(id),
+            good: item.good.clone(),
+            qty: item.qty,
+            owner: item.owner.clone(),
+            status: item.status,
+            from_task,
+        }
+    }
+
+    /// Eigene Ware: Eigentümer ist die Haushaltskasse des Akteurs. Ohne
+    /// Haushalt ist keine Ware eigen, auch keine herrenlose.
+    fn is_own(&self, household: Option<&AccountId>) -> bool {
+        matches!((self.owner.as_ref(), household), (Some(o), Some(h)) if o == h)
+    }
+
+    /// Unbezahlte Ware des Betriebs `business`.
+    fn is_unpaid_of(&self, business: Option<&AccountId>) -> bool {
+        matches!(self.status, ItemStatus::Unpaid { .. })
+            && business.is_some_and(|b| self.owner.as_ref() == Some(b))
+    }
+
+    /// Trägt der Posten den Tag `tag` (Tags des Warentyps oder vom Status
+    /// abgeleitet)? `unpaid_goods`: unbezahlte Ware des Objekt-Betriebs;
+    /// `paid_goods`: eigene bezahlte Ware; ein Content-Tag: eigene bezahlte
+    /// Ware dieses Typs.
+    fn has_tag(
+        &self,
+        tag: &str,
+        household: Option<&AccountId>,
+        business: Option<&AccountId>,
+        catalog: &GoodsCatalog,
+    ) -> bool {
+        if tag == UNPAID_GOODS_TAG {
+            return self.is_unpaid_of(business);
+        }
+        let own_paid = self.status == ItemStatus::Owned && self.is_own(household);
+        if tag == PAID_GOODS_TAG {
+            return own_paid;
+        }
+        own_paid
+            && catalog
+                .goods
+                .get(&self.good)
+                .is_some_and(|g| g.tags.iter().any(|t| t == tag))
+    }
+}
+
+/// Was der Vertrag über den Akteur wissen muss (Entwurf 3.2). In der Welt
+/// aus `Ledger` und [`Items`] gebaut ([`ActorInWorld`]), in der Schätzung aus
+/// der Sicht der Bewertung.
+#[derive(Clone, Copy, Debug)]
+pub struct ActorGoods<'a> {
+    pub agent: AgentId,
+    /// Haushaltskasse (Eigentümer eigener Ware), `None` ohne Haushalt.
+    pub household: Option<&'a AccountId>,
+    /// Kassenstand der Haushaltskasse, `None` ohne Kasse.
+    pub balance: Option<Money>,
+    /// Getragene Ware (echt oder erwartet).
+    pub held: &'a [HeldGoods],
+}
+
+impl ActorGoods<'_> {
+    /// Ohne Waren und Haushalt, nur der Kassenstand. **Nur in Tests**: Ein
+    /// Produktionsaufrufer mit leerer Tasche ließe `ConsumeTag` und
+    /// `StoreGoods` in der Ausführung scheitern, während die Schätzung den
+    /// Task für gültig hält.
+    #[cfg(test)]
+    pub const fn money_only(agent: AgentId, balance: Option<Money>) -> ActorGoods<'static> {
+        ActorGoods {
+            agent,
+            household: None,
+            balance,
+            held: &[],
+        }
+    }
+}
+
+/// Was der Vertrag über das Objekt wissen muss.
+#[derive(Clone, Copy, Debug)]
+pub struct ObjectGoods<'a> {
+    pub object: ObjectId,
+    /// Betrieb des Objekt-Orts (`AccountDirectory`), `None` außerhalb von
+    /// Betrieben.
+    pub business: Option<&'a AccountId>,
+    /// Ware im Objekt, nach `ItemId`.
+    pub stock: &'a [HeldGoods],
+}
+
+/// Plan der Waren-Effekte einer Interaktion für den zahlenden Akteur.
+/// Vertrag, Abschluss und Schätzung rechnen mit demselben Plan.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GoodsPlan {
+    /// Änderungen am Warenzustand; nur für Posten mit bekannter ID (in der
+    /// Schätzung entsteht für erwartete Ware keine Änderung). Nie aus einer
+    /// Schätzung an [`Items::check`] oder [`Items::apply`] geben.
+    pub changes: Vec<ItemChange>,
+    /// Preis an den Betrieb (`PayForGoods`), sonst 0.
+    pub price: Money,
+    /// Bedürfnisgewinne des verbrauchten Postens (`ConsumeTag`).
+    pub gains: BTreeMap<String, i32>,
+    /// Sicht des Akteurs nach dem Plan.
+    pub held_after: Vec<HeldGoods>,
+    /// Index in `changes`, dessen Ergebnis-ID ein `bind` bekommt
+    /// (`TakeGoods`).
+    pub bind_change: Option<usize>,
+    /// Die Posten, die `PayForGoods` bezahlt, so wie sie vorher waren.
+    pub paid: Vec<HeldGoods>,
+    /// `PayForGoods`: zahlende Haushaltskasse und Betrieb (Empfänger von
+    /// `price`).
+    pub payment: Option<(AccountId, AccountId)>,
+}
+
+/// Warum der Waren-Plan einer Interaktion nicht aufgeht.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum GoodsError {
+    #[error("unbekannter Warentyp `{0}`")]
+    UnknownGood(String),
+    #[error("Objekt gehört zu keinem Betrieb")]
+    NoBusiness,
+    #[error("Akteur hat keine Haushaltskasse")]
+    NoHousehold,
+    #[error("`{good}` ist nicht vorrätig")]
+    OutOfStock { good: String },
+    #[error("keine unbezahlte Ware dieses Betriebs")]
+    NothingToPay,
+    #[error("keine eigene Ware mit Tag `{tag}`")]
+    NothingOwned { tag: String },
+}
+
+/// Hat die Interaktion Waren-Effekte (`TakeGoods`, `PayForGoods`,
+/// `StoreGoods`, `ConsumeTag`)?
+pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
+    interaction.effects.iter().any(|e| {
+        matches!(
+            e,
+            Effect::TakeGoods(_)
+                | Effect::PayForGoods
+                | Effect::StoreGoods(_)
+                | Effect::ConsumeTag(_)
+        )
+    })
+}
+
+/// Braucht der Vertrag der Interaktion eine Warensicht (Waren-Effekte oder
+/// die Bedingungen `InventoryHasTag`/`MoneyCoversGoods`)?
+pub(crate) fn needs_goods_view(interaction: &Interaction) -> bool {
+    has_goods_effects(interaction)
+        || interaction.conditions.iter().any(|c| {
+            matches!(
+                c,
+                Condition::InventoryHasTag(_) | Condition::MoneyCoversGoods
+            )
+        })
+}
+
+/// Wechselt die Interaktion Ware zwischen Betrieb, Person und Objekt
+/// (`TakeGoods`, `PayForGoods`, `StoreGoods`; ohne den Verzehr)? Solche
+/// Interaktionen sind keine impliziten Kandidaten (Entwurf 3.4): Unbezahlte
+/// Ware entsteht nur in Tasks, die sie mit `ReturnGoods` absichern.
+pub(crate) fn moves_goods(interaction: &Interaction) -> bool {
+    interaction.effects.iter().any(|e| {
+        matches!(
+            e,
+            Effect::TakeGoods(_) | Effect::PayForGoods | Effect::StoreGoods(_)
+        )
+    })
+}
+
+/// Werbung einer Interaktion mit den Gewinnen ihres Waren-Plans
+/// (`ConsumeTag`, Entwurf 3.4): `advertises` plus `plan.gains`. Bewertung und
+/// Anlass (`has_occasion`) lesen dieselbe Werbung.
+pub(crate) fn advertised_with<'a>(
+    interaction: &'a Interaction,
+    plan: &GoodsPlan,
+) -> Cow<'a, BTreeMap<String, i32>> {
+    if plan.gains.is_empty() {
+        return Cow::Borrowed(&interaction.advertises);
+    }
+    let mut advertises = interaction.advertises.clone();
+    for (need, gain) in &plan.gains {
+        *advertises.entry(need.clone()).or_default() += gain;
+    }
+    Cow::Owned(advertises)
+}
+
+/// Preis je Stück aus dem Katalog.
+fn unit_price(catalog: &GoodsCatalog, good: &str) -> Result<Money, GoodsError> {
+    catalog
+        .goods
+        .get(good)
+        .map(|g| g.price)
+        .ok_or_else(|| GoodsError::UnknownGood(good.to_owned()))
+}
+
+/// Preis von `qty` Stück.
+fn price_of(catalog: &GoodsCatalog, good: &str, qty: u32) -> Result<Money, GoodsError> {
+    Ok(Money::from_cents(
+        unit_price(catalog, good)?.cents() * i64::from(qty),
+    ))
+}
+
+/// `InventoryHasTag(tag)` für den zahlenden Akteur: Trägt er einen Posten mit
+/// diesem (abgeleiteten) Tag?
+pub(crate) fn inventory_has_tag(
+    actor: &ActorGoods<'_>,
+    object: &ObjectGoods<'_>,
+    tag: &str,
+    catalog: &GoodsCatalog,
+) -> bool {
+    actor
+        .held
+        .iter()
+        .any(|h| h.has_tag(tag, actor.household, object.business, catalog))
+}
+
+/// Preis der getragenen unbezahlten Ware des Objekt-Betriebs (Grundlage von
+/// `MoneyCoversGoods` und `PayForGoods`). Unbekannte Warentypen zählen nicht;
+/// sie scheitern im Plan.
+pub(crate) fn unpaid_price(
+    actor: &ActorGoods<'_>,
+    object: &ObjectGoods<'_>,
+    catalog: &GoodsCatalog,
+) -> Money {
+    actor
+        .held
+        .iter()
+        .filter(|h| h.is_unpaid_of(object.business))
+        .filter_map(|h| price_of(catalog, &h.good, h.qty).ok())
+        .sum()
+}
+
+/// Plan der Waren-Effekte einer Interaktion für den zahlenden Akteur
+/// (Entwurf 1.4). Die Effekte wirken in ihrer Reihenfolge; jeder sieht die
+/// Tasche nach dem vorigen. Rein: ändert nichts.
+pub(crate) fn plan_effects(
+    interaction: &Interaction,
+    actor: &ActorGoods<'_>,
+    object: &ObjectGoods<'_>,
+    catalog: &GoodsCatalog,
+    rules: &GoodsRules,
+) -> Result<GoodsPlan, GoodsError> {
+    let bag = ItemLocation::Carried {
+        agent: actor.agent,
+        slot: CarrySlot::Bag,
+    };
+    let mut plan = GoodsPlan {
+        held_after: actor.held.to_vec(),
+        ..GoodsPlan::default()
+    };
+    // Bestand im Objekt nach den bisherigen Effekten (Entnahmen, Verzehr).
+    let mut stock: Vec<HeldGoods> = object.stock.to_vec();
+    for effect in &interaction.effects {
+        match effect {
+            Effect::TakeGoods(good) => {
+                unit_price(catalog, good)?;
+                let business = object.business.ok_or(GoodsError::NoBusiness)?;
+                let unpaid = ItemStatus::Unpaid {
+                    display: object.object,
+                };
+                // Bestand mit der kleinsten ID (der Bestand ist nach ID
+                // sortiert).
+                let from_stock = stock.iter_mut().find(|s| {
+                    s.good == *good
+                        && s.owner.as_ref() == Some(business)
+                        && s.status == ItemStatus::Owned
+                        && s.qty > 0
+                });
+                let change = match from_stock {
+                    Some(s) => {
+                        s.qty -= 1;
+                        s.item.map(|item| ItemChange::Move {
+                            item,
+                            qty: 1,
+                            to: bag,
+                            owner: Some(business.clone()),
+                            status: unpaid,
+                        })
+                    }
+                    None if rules.restock_on_demand() => Some(ItemChange::Create {
+                        good: good.clone(),
+                        qty: 1,
+                        owner: Some(business.clone()),
+                        status: unpaid,
+                        at: bag,
+                        reason: CreateReason::Restock,
+                    }),
+                    None => {
+                        return Err(GoodsError::OutOfStock { good: good.clone() });
+                    }
+                };
+                if let Some(change) = change {
+                    plan.bind_change = Some(plan.changes.len());
+                    plan.changes.push(change);
+                }
+                stock.retain(|s| s.qty > 0);
+                plan.held_after.push(HeldGoods {
+                    item: None,
+                    good: good.clone(),
+                    qty: 1,
+                    owner: Some(business.clone()),
+                    status: unpaid,
+                    from_task: true,
+                });
+            }
+            Effect::PayForGoods => {
+                let household = actor.household.ok_or(GoodsError::NoHousehold)?;
+                let business = object.business.ok_or(GoodsError::NoBusiness)?;
+                let mut any = false;
+                for h in plan
+                    .held_after
+                    .iter_mut()
+                    .filter(|h| h.is_unpaid_of(Some(business)))
+                {
+                    any = true;
+                    plan.price += price_of(catalog, &h.good, h.qty)?;
+                    plan.paid.push(h.clone());
+                    if let Some(item) = h.item {
+                        // Gleicher Ort: Die ID bleibt (Bindings zeigen weiter
+                        // auf den Posten).
+                        plan.changes.push(ItemChange::Move {
+                            item,
+                            qty: h.qty,
+                            to: bag,
+                            owner: Some(household.clone()),
+                            status: ItemStatus::Owned,
+                        });
+                    }
+                    h.owner = Some(household.clone());
+                    h.status = ItemStatus::Owned;
+                }
+                if !any {
+                    return Err(GoodsError::NothingToPay);
+                }
+                plan.payment = Some((household.clone(), business.clone()));
+            }
+            Effect::StoreGoods(tag) => {
+                let mut any = false;
+                let mut kept = Vec::with_capacity(plan.held_after.len());
+                for h in std::mem::take(&mut plan.held_after) {
+                    if !h.has_tag(tag, actor.household, object.business, catalog) {
+                        kept.push(h);
+                        continue;
+                    }
+                    any = true;
+                    if let Some(item) = h.item {
+                        plan.changes.push(ItemChange::Move {
+                            item,
+                            qty: h.qty,
+                            to: ItemLocation::InObject {
+                                object: object.object,
+                            },
+                            owner: h.owner.clone(),
+                            status: ItemStatus::Owned,
+                        });
+                    }
+                }
+                plan.held_after = kept;
+                if !any {
+                    return Err(GoodsError::NothingOwned { tag: tag.clone() });
+                }
+            }
+            Effect::ConsumeTag(tag) => {
+                let fits =
+                    |h: &HeldGoods| h.has_tag(tag, actor.household, object.business, catalog);
+                // Reihenfolge: getragen aus dem laufenden Task, getragen
+                // (kleinste ID), im Objekt mit eigenem Haushalt (kleinste
+                // ID).
+                let held = plan
+                    .held_after
+                    .iter()
+                    .position(|h| h.from_task && fits(h))
+                    .or_else(|| {
+                        plan.held_after
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, h)| fits(h))
+                            .min_by_key(|(_, h)| h.item)
+                            .map(|(i, _)| i)
+                    });
+                let eaten = if let Some(i) = held {
+                    let h = &mut plan.held_after[i];
+                    let eaten = (h.item, h.good.clone());
+                    h.qty -= 1;
+                    if h.qty == 0 {
+                        plan.held_after.remove(i);
+                    }
+                    eaten
+                } else {
+                    let i = stock
+                        .iter()
+                        .position(|s| s.qty > 0 && fits(s))
+                        .ok_or_else(|| GoodsError::NothingOwned { tag: tag.clone() })?;
+                    let s = &mut stock[i];
+                    s.qty -= 1;
+                    let eaten = (s.item, s.good.clone());
+                    stock.retain(|s| s.qty > 0);
+                    eaten
+                };
+                let (item, good) = eaten;
+                let def = catalog
+                    .goods
+                    .get(&good)
+                    .ok_or_else(|| GoodsError::UnknownGood(good.clone()))?;
+                for (need, gain) in &def.gains {
+                    *plan.gains.entry(need.clone()).or_default() += gain;
+                }
+                if let Some(item) = item {
+                    plan.changes.push(ItemChange::Consume { item, qty: 1 });
+                }
+            }
+            Effect::SetFlag(..)
+            | Effect::SetCondition { .. }
+            | Effect::ChangeNeed(..)
+            | Effect::ChangeNeedOverTime(..)
+            | Effect::TransferMoney { .. } => {}
+        }
+    }
+    Ok(plan)
+}
+
+/// [`plan_effects`] mit den Sichten aus der Welt (Abschluss, Entwurf 3.3).
+/// Waren-Bindings des Tasks (`from_task`) kommen aus den `Binding::Item`
+/// aller Rahmen des `CurrentTask` in der Welt; beim Abschluss ist er
+/// aktuell (eingefügt beim Start der Interaktion).
+pub(crate) fn plan_in_world(
+    world: &World,
+    agent: Entity,
+    object: Entity,
+    interaction: &Interaction,
+) -> Result<GoodsPlan, GoodsError> {
+    let task_items = task_items_in_world(world, agent);
+    let actor = ActorInWorld::of(world, agent, &task_items).ok_or(GoodsError::NoHousehold)?;
+    let object = ObjectInWorld::of(world, object, interaction).ok_or(GoodsError::NoBusiness)?;
+    plan_effects(
+        interaction,
+        &actor.view(),
+        &object.view(),
+        world.resource::<GoodsCatalog>(),
+        world.resource::<GoodsRules>(),
+    )
+}
+
+/// Posten, auf die ein Waren-Binding des laufenden Tasks in der Welt zeigt
+/// (alle Rahmen). Leer ohne Task.
+pub(crate) fn task_items_in_world(world: &World, agent: Entity) -> Vec<ItemId> {
+    world
+        .get::<crate::execution::CurrentTask>(agent)
+        .map(|task| task.frames.iter().flat_map(|f| f.items()).collect())
+        .unwrap_or_default()
+}
+
+/// Bezahlte Ware je Warentyp (Stück), nach Warentyp.
+pub(crate) fn paid_by_good(paid: &[HeldGoods]) -> Vec<(String, u32)> {
+    let mut by_good: BTreeMap<&str, u32> = BTreeMap::new();
+    for h in paid {
+        *by_good.entry(h.good.as_str()).or_default() += h.qty;
+    }
+    by_good
+        .into_iter()
+        .map(|(good, qty)| (good.to_owned(), qty))
+        .collect()
+}
+
+/// Getragene Ware eines Agenten als Sicht, nach `ItemId`. `task_items` sind
+/// die Posten, auf die ein Waren-Binding des laufenden Tasks zeigt (aus dem
+/// Rahmen des Aufrufers). Ohne getragene Ware entsteht keine Allokation.
+pub(crate) fn held_in_world(
+    world: &World,
+    agent: AgentId,
+    task_items: &[ItemId],
+) -> Vec<HeldGoods> {
+    world
+        .resource::<Items>()
+        .carried_by(agent)
+        .map(|(id, item)| HeldGoods::of(id, item, task_items.contains(&id)))
+        .collect()
+}
+
+/// Ware im Objekt als Sicht, nach `ItemId`.
+fn stock_in_world(world: &World, object: ObjectId) -> Vec<HeldGoods> {
+    world
+        .resource::<Items>()
+        .in_object(object)
+        .map(|(id, item)| HeldGoods::of(id, item, false))
+        .collect()
+}
+
+/// Warensicht des Akteurs aus der Welt (Kasse, Haushalt, Tasche). Die Sicht
+/// [`ActorGoods`] leiht sich daraus.
+#[derive(Clone, Debug)]
+pub(crate) struct ActorInWorld {
+    pub agent: AgentId,
+    pub household: Option<AccountId>,
+    pub balance: Option<Money>,
+    pub held: Vec<HeldGoods>,
+}
+
+impl ActorInWorld {
+    /// Der Agent hinter `entity`; `task_items` wie bei [`held_in_world`].
+    /// `None` ohne Agent-Komponente.
+    pub(crate) fn of(world: &World, entity: Entity, task_items: &[ItemId]) -> Option<Self> {
+        let agent = world.get::<crate::components::Agent>(entity)?.id;
+        let household = crate::economy::household_account(world, entity);
+        let balance = household
+            .as_ref()
+            .and_then(|id| world.resource::<crate::economy::Ledger>().balance(id));
+        Some(Self {
+            agent,
+            household,
+            balance,
+            held: held_in_world(world, agent, task_items),
+        })
+    }
+
+    pub(crate) fn view(&self) -> ActorGoods<'_> {
+        ActorGoods {
+            agent: self.agent,
+            household: self.household.as_ref(),
+            balance: self.balance,
+            held: &self.held,
+        }
+    }
+}
+
+/// Warensicht eines Objekts aus der Welt. Den Bestand liest sie nur, wenn
+/// der Vertrag der Interaktion ihn braucht ([`needs_goods_view`]); sonst
+/// bleibt er leer und ohne Allokation (Entwurf 6.5).
+pub(crate) struct ObjectInWorld<'w> {
+    pub object: ObjectId,
+    pub business: Option<&'w AccountId>,
+    pub stock: Vec<HeldGoods>,
+}
+
+impl<'w> ObjectInWorld<'w> {
+    pub(crate) fn of(
+        world: &'w World,
+        object_entity: Entity,
+        interaction: &Interaction,
+    ) -> Option<Self> {
+        let smart = world.get::<crate::objects::SmartObject>(object_entity)?;
+        let needed = needs_goods_view(interaction);
+        let business = needed
+            .then(|| {
+                world
+                    .resource::<crate::economy::AccountDirectory>()
+                    .business_by_place
+                    .get(&smart.place)
+            })
+            .flatten();
+        let stock = if needed {
+            stock_in_world(world, smart.id)
+        } else {
+            Vec::new()
+        };
+        Some(Self {
+            object: smart.id,
+            business,
+            stock,
+        })
+    }
+
+    pub(crate) fn view(&self) -> ObjectGoods<'_> {
+        ObjectGoods {
+            object: self.object,
+            business: self.business,
+            stock: &self.stock,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Welt-Invarianten (Entwurf 1.2)
+// ---------------------------------------------------------------------------
+
+/// Unbezahlte Posten bei Agenten ohne laufenden Task (Abnahme: immer 0).
+/// Ohne Task gäbe es kein `ReturnGoods`, die Ware bliebe liegen.
+pub fn unpaid_without_task(world: &World) -> usize {
+    let agents = world.resource::<crate::scheduler::AgentIndex>();
+    world
+        .resource::<Items>()
+        .iter()
+        .filter(|(_, item)| matches!(item.status, ItemStatus::Unpaid { .. }))
+        .filter(|(_, item)| match item.location {
+            ItemLocation::Carried { agent, .. } => agents
+                .0
+                .get(&agent)
+                .is_none_or(|&entity| world.get::<crate::execution::CurrentTask>(entity).is_none()),
+            ItemLocation::InObject { .. } => false,
+        })
+        .count()
+}
+
+/// Testmarke: Ein Test legt bewusst einen Zustand an, den es im Spiel nicht
+/// gibt (unbezahlte Ware ohne Task), und prüft, wie die Sim damit umgeht.
+/// Solange die Ressource steht, entfällt die Prüfung am Tickende.
+#[cfg(test)]
+#[derive(Resource, Default)]
+pub(crate) struct CraftedGoodsForTest;
+
+/// Welt-Invarianten der Waren, die [`Items`] allein nicht kennt (Entwurf
+/// 1.2): Jeder Träger lebt (`AgentIndex`), jedes Objekt steht
+/// (`ObjectIndex`), und niemand ohne Task trägt unbezahlte Ware. Die Verstöße
+/// als Text, leer, wenn alles stimmt. `despawn_agent` verletzt sie kurz;
+/// geprüft wird deshalb nicht in [`Items::apply`], sondern am Tickende
+/// (Debug-Builds), in Tests und am Tagesende.
+pub fn world_invariant_violations(world: &World) -> Vec<String> {
+    let agents = world.resource::<crate::scheduler::AgentIndex>();
+    let objects = world.resource::<crate::objects::ObjectIndex>();
+    let mut found = Vec::new();
+    for (id, item) in world.resource::<Items>().iter() {
+        match item.location {
+            ItemLocation::Carried { agent, .. } if !agents.0.contains_key(&agent) => {
+                found.push(format!(
+                    "{id} ({}) bei {agent}, den es nicht gibt",
+                    item.good
+                ));
+            }
+            ItemLocation::InObject { object } if !objects.0.contains_key(&object) => {
+                found.push(format!(
+                    "{id} ({}) in {object}, das es nicht gibt",
+                    item.good
+                ));
+            }
+            _ => {}
+        }
+    }
+    let unpaid = unpaid_without_task(world);
+    if unpaid > 0 {
+        found.push(format!("{unpaid} unbezahlte Posten bei Agenten ohne Task"));
+    }
+    found
+}
+
+// ---------------------------------------------------------------------------
+// Rückgabe, Wegzug, Kasse (Entwurf 1.4, 4.2, 4.3, 4.5, 6.3)
+// ---------------------------------------------------------------------------
+
+/// Ergebnis einer Rückgabe (für `GoodsReturned`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Returned {
+    pub item: ItemId,
+    pub good: String,
+    pub qty: u32,
+    pub display: ObjectId,
+    pub cause: ReturnCause,
+}
+
+/// Kompensation `ReturnGoods` (Entwurf 4.2): Der unbezahlte Posten `item`
+/// geht ganz zurück in seine Auslage, Status `Owned`, Eigentümer bleibt der
+/// Betrieb; dort wird zusammengefasst (die kleinere ID bleibt). Zählt
+/// `returned[(good, cause)]`.
+///
+/// **Die Selbstprüfung ist tragend:** Nur ein Posten, der existiert, als
+/// `Carried` bei `agent` liegt und `Unpaid` ist, geht zurück; sonst `None`
+/// ohne Änderung. Abbrüche über fremde Agenten (Partnerabbruch, Zustellung
+/// eines Rufs) lesen den `CurrentTask` frisch aus der Welt, während der
+/// Abschluss eines Schritts bis zum Einfügen auf einer lokalen Kopie
+/// arbeitet; einen doppelten oder veralteten Aufruf (auch `despawn_agent`
+/// nach einem Abbruch oder das Netz in `drop_task`) fängt nur diese Prüfung.
+pub(crate) fn return_goods(
+    world: &mut World,
+    agent: AgentId,
+    item: ItemId,
+    cause: ReturnCause,
+) -> Option<Returned> {
+    let (good, qty, owner, display) = {
+        let post = world.resource::<Items>().get(item)?;
+        let ItemStatus::Unpaid { display } = post.status else {
+            return None;
+        };
+        if !matches!(post.location, ItemLocation::Carried { agent: a, .. } if a == agent) {
+            return None;
+        }
+        (post.good.clone(), post.qty, post.owner.clone(), display)
+    };
+    let display = if world
+        .resource::<crate::objects::ObjectIndex>()
+        .0
+        .contains_key(&display)
+    {
+        display
+    } else {
+        // Im MVP nie (Objekte werden nicht entfernt): die Auslage des
+        // Betriebs mit der kleinsten `ObjectId`, die den Warentyp anbietet.
+        let fallback = fallback_display(world, owner.as_ref(), &good);
+        debug_assert!(fallback.is_some(), "keine Auslage für `{good}`");
+        fallback?
+    };
+    let change = ItemChange::Move {
+        item,
+        qty,
+        to: ItemLocation::InObject { object: display },
+        owner,
+        status: ItemStatus::Owned,
+    };
+    let mut items = world.resource_mut::<Items>();
+    if let Err(err) = items.apply(&[change]) {
+        debug_assert!(false, "Rückgabe von {item} abgelehnt: {err}");
+        return None;
+    }
+    items.record_return(&good, cause, qty);
+    Some(Returned {
+        item,
+        good,
+        qty,
+        display,
+        cause,
+    })
+}
+
+/// Auslage des Betriebs `owner` mit der kleinsten `ObjectId`, deren Typ eine
+/// Interaktion mit `TakeGoods(good)` anbietet.
+fn fallback_display(world: &World, owner: Option<&AccountId>, good: &str) -> Option<ObjectId> {
+    let owner = owner?;
+    let catalog = world.resource::<crate::objects::ObjectCatalog>();
+    let directory = world.resource::<crate::economy::AccountDirectory>();
+    world
+        .resource::<crate::objects::ObjectIndex>()
+        .0
+        .iter()
+        .find(|&(_, &entity)| {
+            let Some(smart) = world.get::<crate::objects::SmartObject>(entity) else {
+                return false;
+            };
+            directory.business_by_place.get(&smart.place) == Some(owner)
+                && catalog.objects.get(&smart.type_id).is_some_and(|def| {
+                    def.interactions
+                        .iter()
+                        .filter_map(|id| catalog.interactions.get(id))
+                        .any(|i| {
+                            i.effects
+                                .iter()
+                                .any(|e| matches!(e, Effect::TakeGoods(g) if g == good))
+                        })
+                })
+        })
+        .map(|(&id, _)| id)
+}
+
+/// Alle unbezahlten Posten, die `agent` trägt, zurück in ihre Auslagen (nach
+/// `ItemId`; je Posten [`return_goods`] mit derselben Selbstprüfung).
+/// Wegzug (`AgentRemoved`) und Sicherheitsnetz in `drop_task` (`TaskEnded`).
+pub(crate) fn return_all_unpaid(
+    world: &mut World,
+    agent: AgentId,
+    cause: ReturnCause,
+) -> Vec<Returned> {
+    let unpaid: Vec<ItemId> = world
+        .resource::<Items>()
+        .carried_by(agent)
+        .filter(|(_, item)| matches!(item.status, ItemStatus::Unpaid { .. }))
+        .map(|(id, _)| id)
+        .collect();
+    unpaid
+        .into_iter()
+        .filter_map(|item| return_goods(world, agent, item, cause))
+        .collect()
+}
+
+/// Wegzug (Entwurf 4.5): Alles, was `agent` noch trägt, verlässt das
+/// Viertel (`Depart(MovingAway)`); hat sein Haushalt das Viertel verlassen
+/// (`household_left`), auch dessen Ware in Objekten (Kühlschrank). Ein
+/// Nachmieter erbt nichts. Unbezahlte Ware ist vorher zurückgegeben
+/// ([`return_all_unpaid`]). Die Erhaltung bleibt exakt.
+pub(crate) fn depart_with(world: &mut World, agent: AgentId, household_left: Option<&AccountId>) {
+    let changes: Vec<ItemChange> = {
+        let items = world.resource::<Items>();
+        let mut ids: BTreeSet<ItemId> = items.carried_by(agent).map(|(id, _)| id).collect();
+        if let Some(household) = household_left {
+            ids.extend(
+                items
+                    .iter()
+                    .filter(|(_, item)| {
+                        item.owner.as_ref() == Some(household)
+                            && matches!(item.location, ItemLocation::InObject { .. })
+                    })
+                    .map(|(id, _)| id),
+            );
+        }
+        ids.into_iter()
+            .map(|item| ItemChange::Depart {
+                item,
+                reason: DepartReason::MovingAway,
+            })
+            .collect()
+    };
+    if changes.is_empty() {
+        return;
+    }
+    let applied = world.resource_mut::<Items>().apply(&changes);
+    debug_assert!(applied.is_ok(), "Abgang beim Wegzug abgelehnt: {applied:?}");
+}
+
+/// Nach einer erfolgreichen Belastung der Haushaltskasse `household`
+/// (Entwurf 6.3): die Orte der Schlangen markieren, in denen Mitglieder des
+/// Haushalts stehen, damit `settle_queues` die Vorderste ohne Deckung im
+/// Folgetick weckt (Abbruch „Geld reicht nicht“) und kein Personal mehr
+/// vergeblich ruft. Ohne Wartende passiert nichts. Wer außerhalb der Kette
+/// `SimSet::Execute` bucht (Wochentakt), ruft danach selbst
+/// `settle_queues`.
+pub(crate) fn funds_changed(world: &mut World, household: &AccountId) {
+    let AccountId::Household(hh) = household else {
+        return;
+    };
+    let places: Vec<PlaceId> = {
+        let Some(members) = world
+            .resource::<crate::population::Households>()
+            .0
+            .get(hh)
+            .map(|h| &h.members)
+        else {
+            return;
+        };
+        let queues = world.resource::<crate::queues::Queues>();
+        members.iter().filter_map(|&m| queues.place_of(m)).collect()
+    };
+    let mut queues = world.resource_mut::<crate::queues::Queues>();
+    for place in places {
+        queues.mark(place);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Personal je Laden (Entwurf 6.4)
+// ---------------------------------------------------------------------------
+
+/// Wer an einem Ort Personal ist (`ai::is_staff_at`: Arbeitsplatz, dieselbe
+/// Einheit oder Personalrechte der Rolle), je Ort nach `AgentId`. Abgeleitet
+/// aus Rollen und Arbeitsorten, gepflegt beim Spawn mit Rolle und in
+/// `despawn_agent`; nicht im Hash (wie `ObjectsByPlace`). `BTreeSet`, damit
+/// Pflege und Neuaufbau gleich sind. Grundlage von `StaffOnDuty` und #51.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct BusinessStaff(BTreeMap<PlaceId, BTreeSet<AgentId>>);
+
+impl BusinessStaff {
+    /// Personal an `place`, aufsteigend nach `AgentId`.
+    pub fn at(&self, place: PlaceId) -> impl Iterator<Item = AgentId> + '_ {
+        self.0.get(&place).into_iter().flatten().copied()
+    }
+
+    /// Trägt `agent` an allen Orten ein, an denen er mit seiner Rolle
+    /// Personal ist.
+    pub(crate) fn insert(
+        &mut self,
+        places: &crate::ai::PlaceIndex,
+        agent: AgentId,
+        role: (&crate::day_plan::Role, &city_content::RoleDef),
+    ) {
+        for place in places.places() {
+            if crate::ai::is_staff_at(places, Some(role), place) {
+                self.0.entry(place).or_default().insert(agent);
+            }
+        }
+    }
+
+    /// Trägt `agent` überall aus.
+    pub(crate) fn remove(&mut self, agent: AgentId) {
+        self.0.retain(|_, staff| {
+            staff.remove(&agent);
+            !staff.is_empty()
+        });
+    }
+
+    /// Neuaufbau aus allen Agenten mit Rolle (Vergleich im Test).
+    #[cfg(test)]
+    pub(crate) fn rebuild(world: &World) -> Self {
+        let places = world.resource::<crate::ai::PlaceIndex>();
+        let catalog = world.resource::<crate::day_plan::RoleCatalog>();
+        let mut out = Self::default();
+        for (&id, &entity) in &world.resource::<crate::scheduler::AgentIndex>().0 {
+            let Some(role) = world.get::<crate::day_plan::Role>(entity) else {
+                continue;
+            };
+            if let Some(def) = catalog.roles.get(&role.role_id) {
+                out.insert(places, id, (role, def));
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod contract_tests;
+#[cfg(test)]
+mod gate_tests;
+#[cfg(test)]
+mod tests;

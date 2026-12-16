@@ -196,6 +196,9 @@ Randbedingungen:
 - In diesem Issue gibt es nur die Kompensation `Test`. Sie ändert die Welt
   nicht und erzeugt nur ein Ereignis. `ReturnGoods` und `CancelOrder` folgen
   mit 2.3 und 2.8.
+  *Nachtrag:* `ReturnGoods` ist seit Notiz 0025 (#49) umgesetzt, mit
+  Waren-Binding, Entlastung beim Bezahlen und einem Sicherheitsnetz in
+  `drop_task`.
 
 **Ereignisse.** Neu sind `StepStarted`, `StepFinished` und `CompensationRan`.
 `TaskEvent` trägt Task-ID und Schritt, Objekt und Interaktion sind optional.

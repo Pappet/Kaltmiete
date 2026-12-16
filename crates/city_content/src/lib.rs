@@ -6,6 +6,7 @@
 mod balance;
 mod defs;
 mod district;
+mod goods;
 mod names;
 mod objects;
 mod registry;
@@ -15,8 +16,9 @@ mod tasks;
 mod validator;
 
 pub use balance::{
-    BalanceDef, ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR,
-    MoneyBalance, QueueBalance, SocialBenefitDef, StartBalances, WagesDef,
+    BalanceDef, ClimateBalance, ComfortClimateDef, GoodsBalance, HOURS_PER_DAY,
+    MAX_CLIMATE_RATE_PER_HOUR, MoneyBalance, QueueBalance, SocialBenefitDef, StartBalances,
+    WagesDef,
 };
 pub use defs::{NeedDef, NeedsFile};
 pub use district::{
@@ -25,6 +27,7 @@ pub use district::{
     PlaceCategory, PlaceMeta, PlacedObject, PlacedObjectDef, PortalDef, PortalKind, RoomDef,
     UnitDef, UnitKind,
 };
+pub use goods::{GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG};
 pub use names::{Gender, NameLists};
 pub use objects::{
     Actor, DurationSpec, ExecutionMode, GameDuration, Interaction, InteractionsFile,

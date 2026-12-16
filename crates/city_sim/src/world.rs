@@ -15,6 +15,7 @@ use crate::economy::{
 };
 use crate::events::{Calls, Inbox, Interrupted};
 use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_tasks};
+use crate::goods::{GoodsCatalog, GoodsRules, Items};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::joint::{Joints, QueueRules};
 use crate::needs::{NeedRates, agent_rates, needs_at};
@@ -113,6 +114,11 @@ impl SimWorld {
         world.insert_resource(StandingOrders::default());
         world.insert_resource(MoneyRules::from_registry(registry));
         world.insert_resource(ClimateRules::from_registry(registry));
+        // Waren (Issue #49): Zustand, Katalog und Regeln.
+        world.insert_resource(Items::default());
+        world.insert_resource(crate::goods::BusinessStaff::default());
+        world.insert_resource(GoodsCatalog::from_registry(registry));
+        world.insert_resource(GoodsRules::from_registry(registry));
         world.insert_resource(RoomClimate::default());
         world.insert_resource(NeedRates(
             registry
@@ -280,9 +286,13 @@ impl SimWorld {
         }
 
         let entity = self.spawn_agent(id);
+        let role = Role { role_id, workplace };
+        // Personal je Laden (abgeleitet, Issue #49, Entwurf 6.4).
         self.world
-            .entity_mut(entity)
-            .insert((Role { role_id, workplace }, plans));
+            .resource_scope(|world, mut staff: Mut<crate::goods::BusinessStaff>| {
+                staff.insert(world.resource::<PlaceIndex>(), id, (&role, &role_def));
+            });
+        self.world.entity_mut(entity).insert((role, plans));
         self.world.resource_mut::<DayPlanTracker>().role_agents += 1;
         Ok(entity)
     }
@@ -315,6 +325,14 @@ impl SimWorld {
         // Joint verlassen: Partner einer laufenden Mehrpersonen-Interaktion
         // brechen mit „Mitakteur fehlt“ ab, ein wartender Slot wird frei.
         crate::joint::leave_joint(&mut self.world, id);
+        // Unbezahlte Ware zurück in die Auslage (Issue #49, Entwurf 4.5);
+        // der Task verschwindet mit dem Agenten, also ohne Task-Ereignis.
+        crate::goods::return_all_unpaid(
+            &mut self.world,
+            id,
+            crate::goods::ReturnCause::AgentRemoved,
+        );
+        let mut household_left = None;
         if let Some(&HouseholdMember(hh)) = self.world.get::<HouseholdMember>(entity) {
             let mut households = self.world.resource_mut::<Households>();
             let mut moved_away = false;
@@ -328,10 +346,18 @@ impl SimWorld {
             }
             if moved_away {
                 self.close_household_account(hh);
+                household_left = Some(AccountId::Household(hh));
             }
         }
+        // Was er trägt, geht mit; zieht der Haushalt weg, auch dessen Ware in
+        // Objekten (Issue #49). Vor `despawn`, damit kein Posten bei einem
+        // Agenten liegt, den es nicht mehr gibt.
+        crate::goods::depart_with(&mut self.world, id, household_left.as_ref());
         if self.world.get::<Role>(entity).is_some() {
             self.world.resource_mut::<DayPlanTracker>().role_agents -= 1;
+            self.world
+                .resource_mut::<crate::goods::BusinessStaff>()
+                .remove(id);
         }
         // Verwaiste Einträge der Weckwarteschlange überspringt `wake_agents`.
         self.world.despawn(entity);
@@ -425,6 +451,29 @@ impl SimWorld {
         self.world
             .resource_mut::<Ledger>()
             .credit_without_counter_booking(account, amount)
+    }
+
+    /// Legt `qty` Stück `good` des Eigentümers `owner` in das Objekt
+    /// `object`, ohne sie als erzeugt zu zählen, und verletzt so absichtlich
+    /// die Waren-Erhaltung. Nur für Tests der Erhaltungsprüfung (Feature
+    /// `test-hooks`); das Spiel kennt diesen Weg nicht.
+    #[cfg(feature = "test-hooks")]
+    pub fn inject_unbalanced_item(
+        &mut self,
+        good: &str,
+        qty: u32,
+        owner: AccountId,
+        object: ObjectId,
+    ) -> city_core::ItemId {
+        self.world
+            .resource_mut::<crate::goods::Items>()
+            .insert_unbalanced(crate::goods::Item {
+                good: good.to_owned(),
+                qty,
+                owner: Some(owner),
+                status: crate::goods::ItemStatus::Owned,
+                location: crate::goods::ItemLocation::InObject { object },
+            })
     }
 
     /// Setzt ein Flag am Objekt `object` (z. B. die Heizung auf `broken`),
@@ -678,6 +727,23 @@ impl SimWorld {
             self.now()
         );
         self.schedule.run(&mut self.world);
+        // Waren (Issue #49, Entwurf 1.2): Träger und Objekte gibt es, und
+        // niemand ohne Task trägt unbezahlte Ware.
+        #[cfg(all(debug_assertions, test))]
+        let check = !self
+            .world
+            .contains_resource::<crate::goods::CraftedGoodsForTest>();
+        #[cfg(all(debug_assertions, not(test)))]
+        let check = true;
+        #[cfg(debug_assertions)]
+        if check {
+            let violations = crate::goods::world_invariant_violations(&self.world);
+            debug_assert!(
+                violations.is_empty(),
+                "Waren-Invarianten verletzt in Tick {:?}: {violations:?}",
+                self.now()
+            );
+        }
         self.schedule_runs += 1;
         self.world.resource_mut::<Clock>().now = self.now() + 1;
     }
@@ -788,6 +854,8 @@ impl SimWorld {
         // Kontenbuch und Daueraufträge; das Buchungsprotokoll nicht.
         self.world.resource::<Ledger>().hash_into(&mut h);
         self.world.resource::<StandingOrders>().hash_into(&mut h);
+        // Waren mit Zählern (Issue #49); die Indizes nicht.
+        self.world.resource::<Items>().hash_into(&mut h);
 
         let mut query = self.world.query::<(
             &Agent,
@@ -1197,5 +1265,238 @@ mod tests {
         assert_eq!(full.now(), fast.now());
         assert_eq!(full_hashes, fast_hashes);
         assert!(fast.schedule_runs() * 10 < full.schedule_runs());
+    }
+
+    /// Issue #49: Jedes Feld eines Postens, der ID-Zähler und jeder Zähler
+    /// gehen in den Zustands-Hash; die abgeleiteten Indizes nicht.
+    #[test]
+    fn items_in_state_hash() {
+        use crate::economy::AccountId;
+        use crate::execution::AbortReason;
+        use crate::goods::{
+            CarrySlot, CreateReason, DepartReason, ItemChange, ItemLocation, ItemStatus, Items,
+            ReturnCause,
+        };
+        use city_core::{HouseholdId, ItemId, Money};
+
+        let shop = AccountId::Business("mini/bakery".into());
+        let home = AccountId::Household(HouseholdId(1));
+        let bag = |agent| ItemLocation::Carried {
+            agent: AgentId(agent),
+            slot: CarrySlot::Bag,
+        };
+        /// Ein Posten mit allen Feldern; `base()` ist der Bezugsposten.
+        struct Post {
+            good: &'static str,
+            qty: u32,
+            owner: Option<AccountId>,
+            status: ItemStatus,
+            at: ItemLocation,
+        }
+        let base = || Post {
+            good: "bread",
+            qty: 1,
+            owner: Some(shop.clone()),
+            status: ItemStatus::Owned,
+            at: bag(1),
+        };
+        let applied = |post: Post| {
+            let mut items = Items::default();
+            items
+                .apply(&[ItemChange::Create {
+                    good: post.good.into(),
+                    qty: post.qty,
+                    owner: post.owner,
+                    status: post.status,
+                    at: post.at,
+                    reason: CreateReason::Restock,
+                }])
+                .unwrap();
+            items
+        };
+        let hash_of = |items: Items| {
+            let mut s = sim(3);
+            *s.world_mut().resource_mut::<Items>() = items;
+            s.state_hash()
+        };
+        let reference = hash_of(applied(base()));
+        assert_eq!(reference, hash_of(applied(base())));
+        assert_ne!(reference, hash_of(Items::default()));
+        let unpaid = |display| ItemStatus::Unpaid {
+            display: ObjectId(display),
+        };
+
+        let variants: Vec<(&str, Items)> = vec![
+            (
+                "Warentyp",
+                applied(Post {
+                    good: "snack",
+                    ..base()
+                }),
+            ),
+            ("Menge", applied(Post { qty: 2, ..base() })),
+            (
+                "Eigentümer",
+                applied(Post {
+                    owner: Some(home.clone()),
+                    ..base()
+                }),
+            ),
+            (
+                "ohne Eigentümer",
+                applied(Post {
+                    owner: None,
+                    ..base()
+                }),
+            ),
+            (
+                "Status unbezahlt",
+                applied(Post {
+                    status: unpaid(5),
+                    ..base()
+                }),
+            ),
+            (
+                "Auslage",
+                applied(Post {
+                    status: unpaid(6),
+                    ..base()
+                }),
+            ),
+            (
+                "Träger",
+                applied(Post {
+                    at: bag(2),
+                    ..base()
+                }),
+            ),
+            (
+                "im Objekt",
+                applied(Post {
+                    at: ItemLocation::InObject {
+                        object: ObjectId(1),
+                    },
+                    ..base()
+                }),
+            ),
+            ("ID-Zähler", {
+                let mut items = applied(base());
+                *items.raw_mut().0 += 1;
+                items
+            }),
+            ("erzeugt", {
+                let mut items = applied(base());
+                *items
+                    .raw_mut()
+                    .1
+                    .created
+                    .get_mut(&("bread".to_owned(), CreateReason::Restock))
+                    .unwrap() += 1;
+                items
+            }),
+            ("verbraucht", {
+                let mut items = applied(base());
+                items.raw_mut().1.consumed.insert("bread".into(), 0);
+                items
+            }),
+            ("abgegangen", {
+                let mut items = applied(base());
+                items
+                    .raw_mut()
+                    .1
+                    .departed
+                    .insert(("bread".into(), DepartReason::MovingAway), 1);
+                items
+            }),
+            ("verkauft", {
+                let mut items = applied(base());
+                items
+                    .raw_mut()
+                    .1
+                    .sold
+                    .insert((shop.clone(), "bread".into()), 1);
+                items
+            }),
+            ("Umsatz", {
+                let mut items = applied(base());
+                items.raw_mut().1.revenue.insert(shop.clone(), Money(350));
+                items
+            }),
+            ("zurückgegeben", {
+                let mut items = applied(base());
+                items
+                    .raw_mut()
+                    .1
+                    .returned
+                    .insert(("bread".into(), ReturnCause::AgentRemoved), 1);
+                items
+            }),
+            ("Rückgabegrund", {
+                let mut items = applied(base());
+                items.raw_mut().1.returned.insert(
+                    (
+                        "bread".into(),
+                        ReturnCause::Aborted(AbortReason::Impatience),
+                    ),
+                    1,
+                );
+                let mut other = applied(base());
+                other.raw_mut().1.returned.insert(
+                    ("bread".into(), ReturnCause::Aborted(AbortReason::TimeLimit)),
+                    1,
+                );
+                assert_ne!(hash_of(items.clone()), hash_of(other));
+                items
+            }),
+        ];
+        let mut seen = vec![reference];
+        for (name, items) in variants {
+            assert!(items.check_invariants(), "{name}");
+            let h = hash_of(items);
+            assert!(!seen.contains(&h), "{name}: Hash unverändert");
+            seen.push(h);
+        }
+
+        // Die Indizes sind abgeleitet: Derselbe Zustand über verschiedene
+        // Wege (Teilen und wieder Zusammenfassen) hat denselben Hash.
+        let mut direct = Items::default();
+        direct
+            .apply(&[ItemChange::Create {
+                good: "bread".into(),
+                qty: 2,
+                owner: Some(shop.clone()),
+                status: ItemStatus::Owned,
+                at: ItemLocation::InObject {
+                    object: ObjectId(1),
+                },
+                reason: CreateReason::Restock,
+            }])
+            .unwrap();
+        let mut detour = direct.clone();
+        detour
+            .apply(&[ItemChange::Move {
+                item: ItemId(1),
+                qty: 1,
+                to: ItemLocation::InObject {
+                    object: ObjectId(2),
+                },
+                owner: Some(shop.clone()),
+                status: ItemStatus::Owned,
+            }])
+            .unwrap();
+        detour
+            .apply(&[ItemChange::Move {
+                item: ItemId(2),
+                qty: 1,
+                to: ItemLocation::InObject {
+                    object: ObjectId(1),
+                },
+                owner: Some(shop.clone()),
+                status: ItemStatus::Owned,
+            }])
+            .unwrap();
+        *detour.raw_mut().0 = direct.last_id();
+        assert_eq!(detour, direct);
+        assert_eq!(hash_of(detour), hash_of(direct));
     }
 }
