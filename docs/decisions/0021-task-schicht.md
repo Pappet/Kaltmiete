@@ -26,9 +26,13 @@ Randbedingungen:
     Ereignisse.
   - **F26:** Kein Fortsetzen. Effekte über die Zeit gelten anteilig,
     Abschlusseffekte nicht. Danach folgt eine Neuwahl mit Malus.
-  - **F28:** Bewertung und Ausführung nutzen dieselbe Wegfunktion.
-  - **F23:** `balance.ron` gehört zu 2.4. `content/README.md` nennt
-    `tasks.ron` als eine Datei.
+  - **F28:** Kein Bewegungsfaktor je Agent in M2 (Erschöpfung „Bewegung
+    10 % langsamer“ kommt später). Grund: Bewertung und Ausführung nutzen
+    dieselbe Routenfunktion (Notiz 0008), ein Faktor je Agent träfe beide.
+  - **F23:** `balance.ron` legt 2.4 an. Hier angeglichen sind nur die
+    Zeilen von `content/README.md`, die F23 nennt: `objects.ron`,
+    `interactions.ron`, `tasks.ron` als Einzeldateien und `balance.ron`
+    statt `balancing.ron`.
 
 ## Entscheidung
 
@@ -53,6 +57,11 @@ Randbedingungen:
     nur die Bindings, die alle Alternativen setzen.
   - Interaktions-IDs und Tags existieren.
   - `max_duration` ist größer als null.
+  - `Wait(until: ObjectFlag(…))` liest kein Ort-Binding und nur ein Flag,
+    das ein Objekttyp als `Bool` in `state` führt. Dafür kennt die Prüfung
+    die Art jedes Bindings: `bind_at_start` ergibt einen Ort, `bind` ein
+    Objekt, `inputs` bleiben offen, nach `FirstOf` mit verschiedenen Arten
+    ebenso.
   - Untertasks bekommen genau ihre `inputs` übergeben und bilden keine Kreise.
 - Die Meldungen nennen Task, Schritt und Binding, z. B. „Schritt 2
   (Interact) liest `$tap`, bevor es gesetzt ist“.
@@ -109,6 +118,11 @@ Randbedingungen:
     begrenzt, was angeboten wird (Höchstdauer, Aufbruch zur Schicht), und
     steht im `DecisionLog` (`CandidateScore::duration_ticks`).
 - Ein zusammengesetzter Task ist nur dann Kandidat, wenn
+  - die Schätzung mindestens einen `Interact`-Schritt erreicht (Objekt, Slot
+    und Ort des Kandidaten kommen aus dem ersten; ein Task nur aus `GoTo`,
+    `Wait` und Untertasks ohne `Interact` wird nie gewählt; die Ladeprüfung
+    lehnt ihn nicht ab, weil `FirstOf` und `SubTask` das nicht genau
+    entscheiden lassen, als Untertask bleibt er nutzbar),
   - alle Ziele erreichbar und bei der geschätzten Ankunft zugänglich sind,
   - die Verträge gelten,
   - die erwartete Dauer die Höchstdauer nicht überschreitet und
@@ -118,6 +132,13 @@ Randbedingungen:
   Task-Kopf.
 - Teilscores, Planabweichung, Wecker und Weckreiz bleiben für
   Ein-Schritt-Tasks unverändert.
+- `FirstOf` nimmt in Schätzung und Ausführung die erste Alternative, die
+  geht. Erreichbarkeit und Zugang bei Ankunft prüfen beide mit derselben
+  Funktion (`PlaceIndex::route_ticks_on_arrival`, auch in `select_object`
+  und bei den Binding-Quellen). Strenger ist nur die Schätzung: Sie schließt
+  ein `Interact` auch wegen Wecker oder Weckreiz aus und schätzt alle
+  Schritte eines Untertasks, die Ausführung prüft nur dessen ersten. Nur in
+  diesen Fällen können beide noch verschiedene Alternativen nehmen.
 - Um einen Slot konkurriert ein Task nur, wenn sein erster Schritt ein
   `Interact` auf oberster Ebene ist. Das ist der Slot aus der Bewertung; die
   Ausführung sucht ihn nicht neu. Sonst bestimmt die Ausführung das erste Ziel.
@@ -148,7 +169,9 @@ Randbedingungen:
   - wird die Reservierung immer über `drop_task` frei.
 - Der Task bekommt für zwei Spielstunden einen Malus von 1000 Punkten
   (`TaskPenalties`, Zustand, im Hash). Er bleibt im Protokoll sichtbar, wird
-  aber nicht gewählt. Abgelaufene Einträge fallen beim nächsten Abbruch
+  aber nicht gewählt. Das gilt, solange der Score unter 1000 bleibt:
+  Bedürfnisgewinne sind je Bedürfnis auf 100 begrenzt, der Pflicht-Term
+  wächst aber mit `advertises` ohne Obergrenze. Abgelaufene Einträge fallen beim nächsten Abbruch
   desselben Agenten heraus, nie in einem eigenen System.
 - Scheitert schon der erste Schritt, bevor der Task begonnen hat, gilt das
   wie bisher als „Slot belegt“: kein Ereignis, kein Malus.

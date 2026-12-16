@@ -16,7 +16,7 @@
 //! Enum-Varianten hier nur anhängen, nie umbenennen: Content und später
 //! Speicherstände referenzieren sie über ihren Namen.
 
-use crate::objects::GameDuration;
+use crate::objects::{GameDuration, StateValue};
 use crate::registry::{ContentError, Registry};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -167,6 +167,16 @@ pub fn binding_name(reference: &str) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
+/// Art eines Bindings in der Ladeprüfung: `bind_at_start` liefert einen Ort,
+/// `bind` ein Objekt; Eingaben (`inputs`) und Bindings, die nach `FirstOf`
+/// je nach Alternative verschieden sind, bleiben offen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BindingKind {
+    Place,
+    Object,
+    Open,
+}
+
 /// Prüft alle Tasks der Registry (aus `Registry::validate`).
 pub(crate) fn validate_tasks(registry: &Registry) -> Result<(), ContentError> {
     for task in registry.tasks.values() {
@@ -224,7 +234,7 @@ fn validate_task(registry: &Registry, task: &TaskDef) -> Result<(), ContentError
             }
         }
     }
-    let mut bound = BTreeSet::new();
+    let mut bound = BTreeMap::new();
     for (name, source) in &task.bind_at_start {
         if name.is_empty() || name.starts_with(BINDING_PREFIX) {
             return Err(invalid(
@@ -240,10 +250,10 @@ fn validate_task(registry: &Registry, task: &TaskDef) -> Result<(), ContentError
                 format!("BestPlaceOfType für `{name}` ohne Raumtyp"),
             ));
         }
-        bound.insert(name.clone());
+        bound.insert(name.clone(), BindingKind::Place);
     }
     for input in &task.inputs {
-        if !bound.insert(input.clone()) {
+        if bound.insert(input.clone(), BindingKind::Open).is_some() {
             return Err(invalid(
                 task,
                 format!("Eingabe `{input}` ist schon in bind_at_start gesetzt"),
@@ -269,8 +279,8 @@ impl StepChecker<'_> {
         reference: &str,
         place: &str,
         step: &StepDef,
-        bound: &BTreeSet<String>,
-    ) -> Result<(), ContentError> {
+        bound: &BTreeMap<String, BindingKind>,
+    ) -> Result<BindingKind, ContentError> {
         let Some(name) = binding_name(reference) else {
             return Err(invalid(
                 self.task,
@@ -280,8 +290,8 @@ impl StepChecker<'_> {
                 ),
             ));
         };
-        if bound.contains(name) {
-            Ok(())
+        if let Some(&kind) = bound.get(name) {
+            Ok(kind)
         } else {
             Err(invalid(
                 self.task,
@@ -297,7 +307,7 @@ impl StepChecker<'_> {
         &mut self,
         step: &StepDef,
         place: &str,
-        bound: &mut BTreeSet<String>,
+        bound: &mut BTreeMap<String, BindingKind>,
     ) -> Result<(), ContentError> {
         match step {
             StepDef::Interact {
@@ -352,17 +362,43 @@ impl StepChecker<'_> {
                             format!("{place} (Interact): ungültiger Binding-Name `{name}`"),
                         ));
                     }
-                    after.insert(name.clone());
+                    after.insert(name.clone(), BindingKind::Object);
                 }
                 if let Some(c) = compensate {
                     self.read(c.target(), place, step, &after)?;
                 }
                 *bound = after;
             }
-            StepDef::GoTo(target) => self.read(target, place, step, bound)?,
-            StepDef::Wait { until, timeout } => {
-                let WaitCondition::ObjectFlag(target, _, _) = until;
+            StepDef::GoTo(target) => {
                 self.read(target, place, step, bound)?;
+            }
+            StepDef::Wait { until, timeout } => {
+                let WaitCondition::ObjectFlag(target, flag, _) = until;
+                // An einem Ort gilt ein Objekt-Flag nie: Der Schritt liefe
+                // sicher in sein Zeitlimit.
+                if self.read(target, place, step, bound)? == BindingKind::Place {
+                    return Err(invalid(
+                        self.task,
+                        format!(
+                            "{place} (Wait): `{target}` ist ein Ort, ObjectFlag braucht ein Objekt"
+                        ),
+                    ));
+                }
+                // Unbekannte Flags sind immer `false` (`ObjectState::flag`):
+                // ein Tippfehler fiele sonst nicht auf.
+                let known_flag = self
+                    .registry
+                    .objects
+                    .values()
+                    .any(|o| matches!(o.state.get(flag), Some(StateValue::Bool(_))));
+                if !self.registry.objects.is_empty() && !known_flag {
+                    return Err(invalid(
+                        self.task,
+                        format!(
+                            "{place} (Wait): kein Objekttyp hat das Flag `{flag}` (Bool in `state`)"
+                        ),
+                    ));
+                }
                 if timeout.to_ticks() == 0 {
                     return Err(invalid(
                         self.task,
@@ -377,8 +413,9 @@ impl StepChecker<'_> {
                         format!("{place} (FirstOf): mindestens eine Alternative nötig"),
                     ));
                 }
-                // Danach gilt nur, was jede Alternative setzt.
-                let mut common: Option<BTreeSet<String>> = None;
+                // Danach gilt nur, was jede Alternative setzt; ist die Art
+                // je nach Alternative verschieden, bleibt sie offen.
+                let mut common: Option<BTreeMap<String, BindingKind>> = None;
                 for (j, alternative) in alternatives.iter().enumerate() {
                     let mut branch = bound.clone();
                     self.step(
@@ -388,7 +425,18 @@ impl StepChecker<'_> {
                     )?;
                     common = Some(match common {
                         None => branch,
-                        Some(c) => c.intersection(&branch).cloned().collect(),
+                        Some(c) => c
+                            .into_iter()
+                            .filter_map(|(name, kind)| {
+                                let other = *branch.get(&name)?;
+                                let kind = if kind == other {
+                                    kind
+                                } else {
+                                    BindingKind::Open
+                                };
+                                Some((name, kind))
+                            })
+                            .collect(),
                     });
                 }
                 *bound = common.unwrap_or_default();
@@ -674,6 +722,54 @@ mod tests {
                 max_duration: Minutes(30),
             ),
             "#,
+        )
+        .unwrap();
+    }
+
+    /// `Wait(until: ObjectFlag(…))` braucht ein Objekt-Binding und ein Flag,
+    /// das ein Objekttyp kennt; nach `FirstOf` mit verschiedenen Arten bleibt
+    /// das Binding offen und wird angenommen.
+    #[test]
+    fn wait_needs_object_binding_and_known_flag() {
+        let wait = |bind_at_start: &str, steps: &str| {
+            with_tasks(&format!(
+                r#"Task(id: "test.warten", bind_at_start: {{ {bind_at_start} }},
+                        steps: [ {steps} ], max_duration: Minutes(30))"#
+            ))
+        };
+        let err = wait(
+            r#""home": Home"#,
+            r#"Wait(until: ObjectFlag("$home", "broken", false), timeout: Minutes(5))"#,
+        )
+        .unwrap_err();
+        assert_eq!(
+            invalid_parts(err).1,
+            "Schritt 1 (Wait): `$home` ist ein Ort, ObjectFlag braucht ein Objekt"
+        );
+        let err = wait(
+            r#""home": Home"#,
+            r#"Interact(id: "faucet.drink", at: "$home", bind: "tap"),
+               Wait(until: ObjectFlag("$tap", "borken", true), timeout: Minutes(5))"#,
+        )
+        .unwrap_err();
+        assert_eq!(
+            invalid_parts(err).1,
+            "Schritt 2 (Wait): kein Objekttyp hat das Flag `borken` (Bool in `state`)"
+        );
+        wait(
+            r#""home": Home"#,
+            r#"Interact(id: "faucet.drink", at: "$home", bind: "tap"),
+               Wait(until: ObjectFlag("$tap", "broken", true), timeout: Minutes(5))"#,
+        )
+        .unwrap();
+        // Ort in einer Alternative, Objekt in der anderen: offen, angenommen.
+        wait(
+            r#""home": Home, "x": Home"#,
+            r#"FirstOf([
+                   Interact(id: "faucet.drink", at: "$home", bind: "x"),
+                   GoTo("$home"),
+               ]),
+               Wait(until: ObjectFlag("$x", "broken", false), timeout: Minutes(5))"#,
         )
         .unwrap();
     }

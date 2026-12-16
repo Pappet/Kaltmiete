@@ -24,7 +24,9 @@
 //   )
 //
 // Bindings werden als "$name" gelesen; ein gebundenes Ziel wird nie neu
-// gesucht. `Queue` (2.2) und `Order` (2.8) sowie die Kompensationen
+// gesucht. `Wait(until: ObjectFlag(…))` braucht ein Objekt-Binding (aus
+// `bind`) und ein Flag, das ein Objekttyp in `state` führt. Ein Task, den
+// Bewohner selbst wählen sollen, braucht mindestens einen `Interact`-Schritt. `Queue` (2.2) und `Order` (2.8) sowie die Kompensationen
 // `ReturnGoods` (2.3) und `CancelOrder` (2.8) folgen.
 //
 // In M1 und bis 2.3 gibt es noch keinen zusammengesetzten Task, den Bewohner
