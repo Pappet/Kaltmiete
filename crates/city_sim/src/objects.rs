@@ -302,8 +302,9 @@ pub(crate) fn check_contract(
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
             }
-            // M2-Bedingungen (Inventar, Eigentum/Rechte) werden ab M2 ausgewertet.
-            Condition::InventoryHasTag(_) | Condition::MayModify => {}
+            // M2-Bedingungen (Inventar, Eigentum/Rechte) werden ab M2 ausgewertet;
+            // die Warenbedingungen mit dem Warenvertrag (Issue #49).
+            Condition::InventoryHasTag(_) | Condition::MayModify | Condition::MoneyCoversGoods => {}
             // Nur das zahlende Mitglied (Issue #48): Bei mehreren Akteuren
             // zahlt allein der Slot des ersten (`TransferMoney`).
             Condition::MoneyAtLeast(_) if !pays_once(interaction, slot) => {}
@@ -389,6 +390,8 @@ pub fn apply_completion_effects(
                 }
             }
             Effect::ChangeNeedOverTime(_, _) | Effect::ConsumeTag(_) => {}
+            // Waren-Effekte wirken mit dem Warenzustand (Issue #49).
+            Effect::TakeGoods(_) | Effect::PayForGoods | Effect::StoreGoods(_) => {}
             // Bucht `economy::apply_money_effects` über das Kontenbuch.
             Effect::TransferMoney { .. } => {}
         }

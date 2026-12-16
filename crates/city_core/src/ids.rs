@@ -56,6 +56,18 @@ stable_id!(
     HouseholdId,
     "household"
 );
+stable_id!(
+    /// Posten im Warenzustand (Issue #49, `city_sim::goods::Items`). Wird aus
+    /// einem Zähler im Zustand vergeben und nie wiederverwendet.
+    ItemId,
+    "item"
+);
+
+impl ItemId {
+    /// Platzhalter für einen erst erwarteten Posten in der Schätzung (noch
+    /// nicht genommen). Wird nie als echte ID vergeben.
+    pub const ESTIMATED: ItemId = ItemId(u32::MAX);
+}
 
 #[cfg(test)]
 mod tests {
@@ -71,5 +83,13 @@ mod tests {
     #[test]
     fn display_has_prefix() {
         assert_eq!(PlaceId(7).to_string(), "place#7");
+    }
+
+    /// `ItemId::ESTIMATED` liegt über jeder vergebenen ID (Issue #49).
+    #[test]
+    fn estimated_item_id_is_reserved_maximum() {
+        assert_eq!(ItemId(3).to_string(), "item#3");
+        assert_eq!(ItemId::ESTIMATED.raw(), u32::MAX);
+        assert!(ItemId(u32::MAX - 1) < ItemId::ESTIMATED);
     }
 }

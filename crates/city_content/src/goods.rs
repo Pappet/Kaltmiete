@@ -1,0 +1,565 @@
+//! Warentypen in `content/goods.ron` und die Ladeprüfungen der Waren-Regeln
+//! (Issue #49, Umsetzungsplan 2.3; Entwurf Abschnitt 2.1 und 2.6).
+//!
+//! Ein Warentyp beschreibt, was im Laden liegt und gekauft, eingelagert und
+//! gegessen wird. Wo ein Posten liegt, wem er gehört und ob er bezahlt ist,
+//! ist Zustand der Simulation (`city_sim::goods`), nicht Content.
+
+use crate::objects::{ExecutionMode, Interaction, SlotBinding};
+use crate::registry::{ContentError, Registry};
+use crate::validator::{Issues, Rule};
+use city_core::Money;
+use city_core::rules::{Condition, Effect};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Vom Status abgeleiteter Tag: unbezahlte Ware des Betriebs, dem das Objekt
+/// gehört. Kein Warentyp darf ihn führen.
+pub const UNPAID_GOODS_TAG: &str = "unpaid_goods";
+/// Vom Status abgeleiteter Tag: eigene, bezahlte Ware. Kein Warentyp darf ihn
+/// führen.
+pub const PAID_GOODS_TAG: &str = "paid_goods";
+/// Die vom Status abgeleiteten Tags.
+pub const RESERVED_GOODS_TAGS: [&str; 2] = [UNPAID_GOODS_TAG, PAID_GOODS_TAG];
+
+/// Warentyp aus `content/goods.ron` (in RON `Good(...)`). Felder für 2.15
+/// (Größe, Pfand, Reste, Modell) kommen dort mit `#[serde(default)]` dazu.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename = "Good")]
+pub struct GoodsDef {
+    /// Stabile String-ID (z. B. `"bread"`).
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    /// Tags für `InventoryHasTag`, `StoreGoods` und `ConsumeTag`. Nicht
+    /// erlaubt: `unpaid_goods`, `paid_goods` (vom Status abgeleitet).
+    pub tags: Vec<String>,
+    /// Verkaufspreis je Stück (Cent, größer als null).
+    pub price: Money,
+    /// Einkaufspreis je Stück beim Großhandel (Cent; genutzt ab 2.5).
+    pub purchase_price: Money,
+    /// Bedürfnisgewinn beim Verzehr eines Stücks (`ConsumeTag`).
+    #[serde(default)]
+    pub gains: BTreeMap<String, i32>,
+}
+
+/// Inhalt von `content/goods.ron`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GoodsFile {
+    pub goods: Vec<GoodsDef>,
+}
+
+/// Bereich der Befunde zu Warentypen.
+const GOODS: &str = "goods.ron";
+/// Bereich der Befunde zu Interaktionen.
+const INTERACTIONS: &str = "interactions.ron";
+
+/// Hat die Interaktion den Effekt `TakeGoods`?
+pub(crate) fn takes_goods(interaction: &Interaction) -> bool {
+    interaction
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::TakeGoods(_)))
+}
+
+/// Hat die Interaktion den Effekt `PayForGoods`?
+pub(crate) fn pays_for_goods(interaction: &Interaction) -> bool {
+    interaction
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::PayForGoods))
+}
+
+/// Ist `tag` ein Tag eines Warentyps oder ein vom Status abgeleiteter Tag?
+fn known_goods_tag(registry: &Registry, tag: &str) -> bool {
+    RESERVED_GOODS_TAGS.contains(&tag)
+        || registry
+            .goods
+            .values()
+            .any(|g| g.tags.iter().any(|t| t == tag))
+}
+
+/// Ladeprüfungen der Warentypen und der Waren-Regeln in Interaktionen
+/// (Entwurf 2.6, aus `Registry::check`). Notiz 0020 ließ Item-Tags ungeprüft;
+/// seit #49 sind sie Verweise auf Warentypen (Regel 7).
+pub(crate) fn check_goods(registry: &Registry, issues: &mut Issues) {
+    for good in registry.goods.values() {
+        check_goods_def(registry, good, issues);
+    }
+    for interaction in registry.interactions.values() {
+        check_interaction(registry, interaction, issues);
+    }
+}
+
+fn check_goods_def(registry: &Registry, good: &GoodsDef, issues: &mut Issues) {
+    let invalid = |reason: String| ContentError::Invalid {
+        id: good.id.clone(),
+        reason,
+    };
+    if good.id.trim().is_empty() {
+        issues.push(
+            Rule::Schema,
+            GOODS,
+            invalid("Warentyp-ID darf nicht leer sein".into()),
+        );
+    }
+    if !good.price.is_positive() {
+        issues.push(
+            Rule::Schema,
+            GOODS,
+            invalid(format!(
+                "Verkaufspreis {} muss größer als null sein",
+                good.price
+            )),
+        );
+    }
+    if good.purchase_price.is_negative() {
+        issues.push(
+            Rule::Schema,
+            GOODS,
+            invalid(format!(
+                "Einkaufspreis {} darf nicht negativ sein",
+                good.purchase_price
+            )),
+        );
+    }
+    if good.tags.is_empty() {
+        issues.push(
+            Rule::Schema,
+            GOODS,
+            invalid("Warentyp braucht mindestens einen Tag".into()),
+        );
+    }
+    for tag in &good.tags {
+        if RESERVED_GOODS_TAGS.contains(&tag.as_str()) {
+            issues.push(
+                Rule::Schema,
+                GOODS,
+                invalid(format!(
+                    "Tag `{tag}` ist reserviert (folgt aus dem Status der Ware)"
+                )),
+            );
+        }
+    }
+    for (need, value) in &good.gains {
+        if !(-100..=100).contains(value) {
+            issues.push(
+                Rule::Schema,
+                GOODS,
+                invalid(format!(
+                    "Gewinn {value} für `{need}` liegt nicht in -100–100"
+                )),
+            );
+        }
+        if !registry.needs.is_empty() && !registry.needs.contains_key(need) {
+            issues.push(
+                Rule::References,
+                GOODS,
+                invalid(format!("unbekanntes Bedürfnis `{need}` in `gains`")),
+            );
+        }
+    }
+}
+
+fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mut Issues) {
+    let invalid = |reason: String| ContentError::Invalid {
+        id: interaction.id.clone(),
+        reason,
+    };
+    let mut money_effects = 0;
+    let mut goods_moves = false;
+    for effect in &interaction.effects {
+        match effect {
+            Effect::TakeGoods(good) => {
+                goods_moves = true;
+                if !registry.goods.contains_key(good) {
+                    issues.push(
+                        Rule::References,
+                        INTERACTIONS,
+                        invalid(format!("unbekannter Warentyp `{good}`")),
+                    );
+                }
+                // Der Spieler-Pfad startet Interaktionen ohne Task, also ohne
+                // `ReturnGoods`: Unbezahlte Ware bliebe beim Abbruch liegen.
+                if interaction.modes.iter().any(|m| *m != ExecutionMode::Npc) {
+                    issues.push(
+                        Rule::References,
+                        INTERACTIONS,
+                        invalid("TakeGoods erlaubt keinen Spieler-Modus (nur `Npc`)".into()),
+                    );
+                }
+            }
+            Effect::PayForGoods => {
+                goods_moves = true;
+                money_effects += 1;
+            }
+            Effect::TransferMoney { .. } => money_effects += 1,
+            Effect::StoreGoods(tag) => {
+                goods_moves = true;
+                check_goods_tag(registry, interaction, "StoreGoods", tag, issues);
+            }
+            Effect::ConsumeTag(tag) => {
+                check_goods_tag(registry, interaction, "ConsumeTag", tag, issues);
+            }
+            Effect::SetFlag(..)
+            | Effect::SetCondition { .. }
+            | Effect::ChangeNeed(..)
+            | Effect::ChangeNeedOverTime(..) => {}
+        }
+    }
+    for condition in &interaction.conditions {
+        if let Condition::InventoryHasTag(tag) = condition {
+            check_goods_tag(registry, interaction, "InventoryHasTag", tag, issues);
+        }
+    }
+    // Eine Buchung je Interaktion: sonst wäre die Zahlung nicht atomar.
+    if money_effects > 1 {
+        issues.push(
+            Rule::Schema,
+            INTERACTIONS,
+            invalid(format!(
+                "{money_effects} Geldeffekte (TransferMoney, PayForGoods); höchstens einer erlaubt"
+            )),
+        );
+    }
+    if pays_for_goods(interaction) {
+        let has = |wanted: &Condition| interaction.conditions.iter().any(|c| c == wanted);
+        if !has(&Condition::InventoryHasTag(UNPAID_GOODS_TAG.into())) {
+            issues.push(
+                Rule::References,
+                INTERACTIONS,
+                invalid(format!(
+                    "PayForGoods ohne Bedingung InventoryHasTag(\"{UNPAID_GOODS_TAG}\")"
+                )),
+            );
+        }
+        if !has(&Condition::MoneyCoversGoods) {
+            issues.push(
+                Rule::References,
+                INTERACTIONS,
+                invalid("PayForGoods ohne Bedingung MoneyCoversGoods".into()),
+            );
+        }
+        check_paying_actor(registry, interaction, issues);
+    }
+    // Waren-Wechsel werben keine Bedürfnisse: Der Gewinn kommt beim Essen
+    // (`ConsumeTag`), sonst zählte er doppelt.
+    if goods_moves {
+        for key in interaction.advertises.keys() {
+            if registry.needs.contains_key(key) {
+                issues.push(
+                    Rule::References,
+                    INTERACTIONS,
+                    invalid(format!(
+                        "Waren-Interaktion wirbt das Bedürfnis `{key}` (erlaubt sind nur \
+                         Schlüssel wie `duty`)"
+                    )),
+                );
+            }
+        }
+    }
+}
+
+/// `InventoryHasTag`, `StoreGoods`, `ConsumeTag`: Der Tag gehört zu einem
+/// Warentyp oder ist ein abgeleiteter Status-Tag.
+fn check_goods_tag(
+    registry: &Registry,
+    interaction: &Interaction,
+    rule: &str,
+    tag: &str,
+    issues: &mut Issues,
+) {
+    if !known_goods_tag(registry, tag) {
+        issues.push(
+            Rule::References,
+            INTERACTIONS,
+            ContentError::Invalid {
+                id: interaction.id.clone(),
+                reason: format!("{rule}: kein Warentyp hat den Tag `{tag}`"),
+            },
+        );
+    }
+}
+
+/// Bei mehreren Akteuren zahlt der erste (`pays_once`). Steht er an einem
+/// anbietenden Objekttyp auf einem Staff-Slot, bezahlte das Personal.
+fn check_paying_actor(registry: &Registry, interaction: &Interaction, issues: &mut Issues) {
+    if interaction.actors.len() < 2 {
+        return;
+    }
+    let payer = &interaction.actors[0].slot;
+    for object in registry.objects.values() {
+        if !object.interactions.contains(&interaction.id) {
+            continue;
+        }
+        let on_staff = object
+            .slots
+            .iter()
+            .any(|s| &s.id == payer && s.binding == SlotBinding::Staff);
+        if on_staff {
+            issues.push(
+                Rule::Slots,
+                INTERACTIONS,
+                ContentError::Invalid {
+                    id: interaction.id.clone(),
+                    reason: format!(
+                        "zahlender Akteur (Slot `{payer}`) steht an `{}` auf einem Staff-Slot",
+                        object.id
+                    ),
+                },
+            );
+        }
+    }
+}
+
+/// Testfixture: Repository-Content mit Warentyp `bread` und den
+/// Waren-Interaktionen eines Einkaufs (Entwurf #49, 2.1–2.4), ohne Möblierung.
+/// `checkout.pay` steht an `bakery_counter` (Kundin auf dem Kunden-Slot).
+#[cfg(test)]
+pub(crate) fn fixture() -> Registry {
+    let mut reg =
+        Registry::load_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"))
+            .unwrap();
+    let goods: GoodsFile = ron::from_str(
+        r#"GoodsFile(goods: [
+            Good(id: "bread", name: "Brot", tags: ["food", "bread"],
+                 price: 350, purchase_price: 120, gains: { "hunger": 35 }),
+        ])"#,
+    )
+    .unwrap();
+    for good in goods.goods {
+        reg.insert_good(good).unwrap();
+    }
+    let file: crate::objects::InteractionsFile = ron::from_str(
+        r#"InteractionsFile(interactions: [
+            Interaction(id: "goods.take_bread", tags: ["goods.take_bread"],
+                actors: [ Actor(slot: "customer") ],
+                duration: Range(Seconds(10), Seconds(20)), modes: [Npc],
+                effects: [ TakeGoods("bread") ]),
+            Interaction(id: "checkout.pay", tags: ["work", "checkout.pay"],
+                actors: [ Actor(slot: "customer"), Actor(slot: "staff") ],
+                conditions: [ NotObjectFlag("broken"), InventoryHasTag("unpaid_goods"),
+                              MoneyCoversGoods ],
+                duration: Range(Seconds(40), Seconds(90)),
+                modes: [Npc, PlayerActive, PlayerAuto],
+                effects: [ PayForGoods, ChangeNeed("social", 2) ],
+                advertises: { "duty": 40 }),
+            Interaction(id: "pantry.store", tags: ["pantry.store"],
+                actors: [ Actor(slot: "customer") ],
+                duration: Range(Seconds(20), Seconds(60)),
+                effects: [ StoreGoods("food") ]),
+            Interaction(id: "food.eat", tags: ["eat", "food.eat"],
+                actors: [ Actor(slot: "customer") ],
+                conditions: [ InventoryHasTag("paid_goods") ],
+                duration: Range(Minutes(5), Minutes(12)),
+                effects: [ ConsumeTag("food") ]),
+        ])"#,
+    )
+    .unwrap();
+    for interaction in file.interactions {
+        reg.insert_interaction(interaction).unwrap();
+    }
+    reg.objects
+        .get_mut("bakery_counter")
+        .unwrap()
+        .interactions
+        .push("checkout.pay".into());
+    reg
+}
+
+/// Alle Befunde von `Registry::check` als „Regel Bereich: Meldung“.
+#[cfg(test)]
+pub(crate) fn findings(reg: &Registry) -> Vec<String> {
+    let mut issues = Issues::default();
+    reg.check(&mut issues);
+    issues
+        .0
+        .into_iter()
+        .map(|i| format!("{:?} {}: {}", i.rule, i.scope, i.error))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use city_core::rules::MoneyParty;
+
+    /// Genau ein Befund, und er enthält `text`.
+    fn only(reg: &Registry, text: &str) {
+        let found = findings(reg);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(found[0].contains(text), "{found:#?}");
+    }
+
+    fn interaction<'a>(reg: &'a mut Registry, id: &str) -> &'a mut Interaction {
+        reg.interactions.get_mut(id).unwrap()
+    }
+
+    #[test]
+    fn fixture_is_valid() {
+        let reg = fixture();
+        assert_eq!(findings(&reg), Vec::<String>::new());
+        reg.validate().unwrap();
+    }
+
+    /// Warentypen: Preise, Tags, Gewinne, doppelte ID (Entwurf 2.6, Zeile 1).
+    #[test]
+    fn rejects_invalid_goods_types() {
+        let edit = |f: &dyn Fn(&mut GoodsDef)| {
+            let mut reg = fixture();
+            f(reg.goods.get_mut("bread").unwrap());
+            reg
+        };
+        only(
+            &edit(&|g| g.tags.push(PAID_GOODS_TAG.into())),
+            "Schema goods.ron: ungültige Definition `bread`: Tag `paid_goods` ist reserviert",
+        );
+        only(
+            &edit(&|g| g.tags.push(UNPAID_GOODS_TAG.into())),
+            "Tag `unpaid_goods` ist reserviert",
+        );
+        let found = findings(&edit(&|g| g.tags.clear()));
+        assert!(found[0].contains("mindestens einen Tag"), "{found:#?}");
+        only(
+            &edit(&|g| g.price = Money::ZERO),
+            "Verkaufspreis 0,00 € muss größer als null sein",
+        );
+        only(
+            &edit(&|g| g.purchase_price = Money(-1)),
+            "Einkaufspreis -0,01 € darf nicht negativ sein",
+        );
+        only(
+            &edit(&|g| {
+                g.gains.insert("hunger".into(), 150);
+            }),
+            "Gewinn 150 für `hunger` liegt nicht in -100–100",
+        );
+        only(
+            &edit(&|g| {
+                g.gains.insert("appetit".into(), 5);
+            }),
+            "References goods.ron: ungültige Definition `bread`: unbekanntes Bedürfnis `appetit`",
+        );
+        let mut reg = fixture();
+        let bread = reg.goods["bread"].clone();
+        assert!(matches!(
+            reg.insert_good(bread),
+            Err(ContentError::DuplicateId { kind: "goods", .. })
+        ));
+    }
+
+    /// `TakeGoods`: bekannter Warentyp, nur `Npc`, keine Bedürfnis-Werbung.
+    #[test]
+    fn take_goods_needs_known_good_npc_mode_and_no_need_advert() {
+        let mut reg = fixture();
+        interaction(&mut reg, "goods.take_bread").effects = vec![Effect::TakeGoods("brot".into())];
+        only(&reg, "`goods.take_bread`: unbekannter Warentyp `brot`");
+
+        let mut reg = fixture();
+        interaction(&mut reg, "goods.take_bread")
+            .modes
+            .push(ExecutionMode::PlayerAuto);
+        only(&reg, "TakeGoods erlaubt keinen Spieler-Modus");
+
+        let mut reg = fixture();
+        interaction(&mut reg, "goods.take_bread")
+            .advertises
+            .insert("hunger".into(), 35);
+        only(&reg, "Waren-Interaktion wirbt das Bedürfnis `hunger`");
+        // `duty` ist kein Bedürfnis und erlaubt (Kasse).
+        let mut reg = fixture();
+        interaction(&mut reg, "pantry.store")
+            .advertises
+            .insert("duty".into(), 10);
+        assert_eq!(findings(&reg), Vec::<String>::new());
+    }
+
+    /// Tags in `InventoryHasTag`, `StoreGoods`, `ConsumeTag` gehören zu einem
+    /// Warentyp oder sind Status-Tags.
+    #[test]
+    fn goods_tags_must_exist() {
+        let mut reg = fixture();
+        interaction(&mut reg, "food.eat").effects = vec![Effect::ConsumeTag("toolbox".into())];
+        only(&reg, "ConsumeTag: kein Warentyp hat den Tag `toolbox`");
+
+        let mut reg = fixture();
+        interaction(&mut reg, "pantry.store").effects = vec![Effect::StoreGoods("drinks".into())];
+        only(&reg, "StoreGoods: kein Warentyp hat den Tag `drinks`");
+
+        let mut reg = fixture();
+        interaction(&mut reg, "food.eat").conditions =
+            vec![Condition::InventoryHasTag("part_valve".into())];
+        only(
+            &reg,
+            "InventoryHasTag: kein Warentyp hat den Tag `part_valve`",
+        );
+
+        // Ohne Warentypen ist jeder Content-Tag unbekannt.
+        let mut reg = fixture();
+        reg.goods.clear();
+        let found = findings(&reg);
+        assert!(
+            found
+                .iter()
+                .any(|f| f.contains("unbekannter Warentyp `bread`"))
+        );
+        assert!(found.iter().any(|f| f.contains("den Tag `food`")));
+    }
+
+    /// `PayForGoods`: beide Bedingungen, ein Geldeffekt, Zahler nicht auf
+    /// einem Staff-Slot.
+    #[test]
+    fn pay_for_goods_rules() {
+        let mut reg = fixture();
+        interaction(&mut reg, "checkout.pay")
+            .conditions
+            .retain(|c| *c != Condition::MoneyCoversGoods);
+        only(&reg, "PayForGoods ohne Bedingung MoneyCoversGoods");
+
+        let mut reg = fixture();
+        interaction(&mut reg, "checkout.pay")
+            .conditions
+            .retain(|c| !matches!(c, Condition::InventoryHasTag(_)));
+        only(
+            &reg,
+            "PayForGoods ohne Bedingung InventoryHasTag(\"unpaid_goods\")",
+        );
+
+        let mut reg = fixture();
+        interaction(&mut reg, "checkout.pay")
+            .effects
+            .push(Effect::TransferMoney {
+                from: MoneyParty::ActorHousehold,
+                to: MoneyParty::ObjectBusiness,
+                amount: Money(50),
+            });
+        only(&reg, "2 Geldeffekte (TransferMoney, PayForGoods)");
+
+        let mut reg = fixture();
+        interaction(&mut reg, "checkout.pay").actors.reverse();
+        only(
+            &reg,
+            "Slots interactions.ron: ungültige Definition `checkout.pay`: zahlender Akteur \
+             (Slot `staff`) steht an `bakery_counter` auf einem Staff-Slot",
+        );
+    }
+
+    #[test]
+    fn parses_goods_file() {
+        let file: GoodsFile = ron::from_str(
+            r#"GoodsFile(goods: [
+                Good(id: "bread", name: "Brot", tags: ["food", "bread"],
+                     price: 350, purchase_price: 120, gains: { "hunger": 35 }),
+                Good(id: "groceries", tags: ["groceries"], price: 600, purchase_price: 350),
+            ])"#,
+        )
+        .unwrap();
+        assert_eq!(file.goods.len(), 2);
+        let bread = &file.goods[0];
+        assert_eq!(bread.price, Money(350));
+        assert_eq!(bread.purchase_price, Money(120));
+        assert_eq!(bread.gains["hunger"], 35);
+        assert!(file.goods[1].gains.is_empty());
+        assert!(file.goods[1].name.is_empty());
+    }
+}

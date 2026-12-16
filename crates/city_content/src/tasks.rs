@@ -16,7 +16,8 @@
 //! Enum-Varianten hier nur anhängen, nie umbenennen: Content und später
 //! Speicherstände referenzieren sie über ihren Namen.
 
-use crate::objects::{GameDuration, StateValue};
+use crate::goods::{pays_for_goods, takes_goods};
+use crate::objects::{GameDuration, Interaction, StateValue};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,14 @@ pub enum TaskCondition {
     NeedBelow(String, f32),
     /// Der Agent hat diese Rolle.
     HasRole(String),
+    /// Der Laden aus `bind_at_start` (`"$name"` mit `BestPlaceOfType`) lässt
+    /// Kundschaft bei der erwarteten Ankunft ein und hat bis zum erwarteten
+    /// Ende des Aufenthalts offen (Issue #49; 2.5 ergänzt den letzten
+    /// Einlass).
+    AdmissionOpenOnArrival(String),
+    /// Bei der erwarteten Ankunft und bis zum erwarteten Ende ist jemand
+    /// anderes als der Agent selbst an diesem Laden im Dienst (Issue #49).
+    StaffOnDuty(String),
 }
 
 /// Bedingung, auf die ein `Wait`-Schritt wartet.
@@ -57,16 +66,18 @@ pub enum WaitCondition {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CompensationDef {
     /// Test-Kompensation ohne Wirkung auf die Welt; sie wird nur als
-    /// Task-Ereignis protokolliert. `ReturnGoods` folgt mit 2.3,
-    /// `CancelOrder` mit 2.8.
+    /// Task-Ereignis protokolliert. `CancelOrder` folgt mit 2.8.
     Test(String),
+    /// Unbezahlte Ware des Waren-Bindings (`"$goods"`) zurück in die Auslage,
+    /// aus der sie genommen wurde (Issue #49). Bezahlte Ware bleibt.
+    ReturnGoods(String),
 }
 
 impl CompensationDef {
     /// Binding, auf das sich die Kompensation bezieht (`"$name"`).
     pub fn target(&self) -> &str {
         match self {
-            CompensationDef::Test(target) => target,
+            CompensationDef::Test(target) | CompensationDef::ReturnGoods(target) => target,
         }
     }
 }
@@ -181,13 +192,37 @@ pub fn binding_name(reference: &str) -> Option<&str> {
 }
 
 /// Art eines Bindings in der Ladeprüfung: `bind_at_start` liefert einen Ort,
-/// `bind` ein Objekt; Eingaben (`inputs`) und Bindings, die nach `FirstOf`
-/// je nach Alternative verschieden sind, bleiben offen.
+/// `bind` ein Objekt (bei `Queue` das bediente Objekt, bei einer Interaktion
+/// mit `TakeGoods` den genommenen Posten); Eingaben (`inputs`) und Bindings,
+/// die nach `FirstOf` je nach Alternative verschieden sind, bleiben offen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BindingKind {
     Place,
     Object,
     Open,
+    /// Das bediente Objekt einer Schlange (`Queue(bind)`); sonst wie
+    /// `Object`. Nur hier kann eine Kasse „Geld reicht nicht“ melden
+    /// (Issue #49).
+    QueueObject,
+    /// Ein Posten Ware (Issue #49). Kein Ort und kein Objekt.
+    Item,
+}
+
+impl BindingKind {
+    const fn is_object(self) -> bool {
+        matches!(self, BindingKind::Object | BindingKind::QueueObject)
+    }
+
+    /// Art nach zwei Alternativen eines `FirstOf`.
+    fn merge(self, other: BindingKind) -> BindingKind {
+        if self == other {
+            self
+        } else if self.is_object() && other.is_object() {
+            BindingKind::Object
+        } else {
+            BindingKind::Open
+        }
+    }
 }
 
 /// Prüft alle Tasks der Registry (aus `Registry::check`) und sammelt die
@@ -252,6 +287,12 @@ fn validate_task(registry: &Registry, task: &TaskDef) -> Result<(), ContentError
                     return Err(invalid(task, format!("unbekannte Rolle `{role}`")));
                 }
             }
+            TaskCondition::AdmissionOpenOnArrival(shop) => {
+                check_shop_binding(task, "AdmissionOpenOnArrival", shop)?;
+            }
+            TaskCondition::StaffOnDuty(shop) => {
+                check_shop_binding(task, "StaffOnDuty", shop)?;
+            }
         }
     }
     let mut bound = BTreeMap::new();
@@ -285,6 +326,25 @@ fn validate_task(registry: &Registry, task: &TaskDef) -> Result<(), ContentError
         checker.step(step, &format!("Schritt {}", i + 1), &mut bound)?;
     }
     Ok(())
+}
+
+/// Öffnungs- und Personalbedingungen lesen einen Laden aus `bind_at_start`
+/// (`BestPlaceOfType`), dessen Besuch die Schätzung kennt.
+fn check_shop_binding(task: &TaskDef, condition: &str, shop: &str) -> Result<(), ContentError> {
+    let from_start = binding_name(shop)
+        .and_then(|name| task.bind_at_start.get(name))
+        .is_some_and(|source| matches!(source, BindingSource::BestPlaceOfType(_)));
+    if from_start {
+        Ok(())
+    } else {
+        Err(invalid(
+            task,
+            format!(
+                "{condition}(\"{shop}\") braucht einen Laden aus bind_at_start \
+                 (`$name` mit BestPlaceOfType)"
+            ),
+        ))
+    }
 }
 
 /// Prüft Schritte der Reihe nach und führt die bis dahin gesetzten Bindings mit.
@@ -323,6 +383,30 @@ impl StepChecker<'_> {
         }
     }
 
+    /// Wie [`Self::read`] für Verweise, die einen Ort oder ein Objekt
+    /// brauchen (`Interact.at`, `GoTo`, `Wait`, `Queue.at`, `SubTask.pass`):
+    /// In #49 ist ein Waren-Binding dort nie zulässig (2.15 hebt das für das
+    /// Aufheben loser Gegenstände auf).
+    fn read_target(
+        &self,
+        reference: &str,
+        place: &str,
+        step: &StepDef,
+        bound: &BTreeMap<String, BindingKind>,
+    ) -> Result<BindingKind, ContentError> {
+        let kind = self.read(reference, place, step, bound)?;
+        if kind == BindingKind::Item {
+            return Err(invalid(
+                self.task,
+                format!(
+                    "{place} ({}): `{reference}` ist eine Ware, kein Ort und kein Objekt",
+                    step.kind_name()
+                ),
+            ));
+        }
+        Ok(kind)
+    }
+
     fn step(
         &mut self,
         step: &StepDef,
@@ -338,27 +422,42 @@ impl StepChecker<'_> {
                 compensate,
                 discharges,
             } => {
-                match (id, tag) {
+                let matching: Vec<&Interaction> = match (id, tag) {
                     (Some(id), None) => {
-                        if !self.registry.interactions.contains_key(id) {
+                        let Some(interaction) = self.registry.interactions.get(id) else {
                             return Err(invalid(
                                 self.task,
                                 format!("{place} (Interact): unbekannte Interaktion `{id}`"),
                             ));
-                        }
+                        };
+                        vec![interaction]
                     }
                     (None, Some(tag)) => {
-                        if !self
+                        let matching: Vec<&Interaction> = self
                             .registry
                             .interactions
                             .values()
-                            .any(|i| i.tags.contains(tag))
-                        {
+                            .filter(|i| i.tags.contains(tag))
+                            .collect();
+                        if matching.is_empty() {
                             return Err(invalid(
                                 self.task,
                                 format!("{place} (Interact): keine Interaktion mit Tag `{tag}`"),
                             ));
                         }
+                        // Sonst wäre die Art von `bind` (Ware oder Objekt)
+                        // erst zur Laufzeit bestimmt.
+                        let taking = matching.iter().filter(|i| takes_goods(i)).count();
+                        if taking > 0 && taking < matching.len() {
+                            return Err(invalid(
+                                self.task,
+                                format!(
+                                    "{place} (Interact): Tag `{tag}` gemischt mit und ohne \
+                                     TakeGoods"
+                                ),
+                            ));
+                        }
+                        matching
                     }
                     _ => {
                         return Err(invalid(
@@ -366,8 +465,21 @@ impl StepChecker<'_> {
                             format!("{place} (Interact): genau eines von `id` und `tag` angeben"),
                         ));
                     }
+                };
+                let takes = matching.iter().any(|i| takes_goods(i));
+                let at_kind = self.read_target(at, place, step, bound)?;
+                // „Geld reicht nicht“ an Schlange und Start gibt es nur mit
+                // einem Objekt aus `Queue(bind)` (Entwurf #49, 4.3).
+                if matching.iter().any(|i| pays_for_goods(i)) && at_kind != BindingKind::QueueObject
+                {
+                    return Err(invalid(
+                        self.task,
+                        format!(
+                            "{place} (Interact): PayForGoods braucht in `at` das bediente \
+                             Objekt einer Schlange (`Queue(bind)`), nicht `{at}`"
+                        ),
+                    ));
                 }
-                self.read(at, place, step, bound)?;
                 for d in discharges {
                     self.read(d, place, step, bound)?;
                 }
@@ -382,21 +494,54 @@ impl StepChecker<'_> {
                             format!("{place} (Interact): ungültiger Binding-Name `{name}`"),
                         ));
                     }
-                    after.insert(name.clone(), BindingKind::Object);
+                    let kind = if takes {
+                        BindingKind::Item
+                    } else {
+                        BindingKind::Object
+                    };
+                    after.insert(name.clone(), kind);
+                }
+                // Genommene Ware muss bei einem Abbruch zurück (genau einmal).
+                if takes {
+                    let returns = match (bind, compensate) {
+                        (Some(name), Some(CompensationDef::ReturnGoods(target))) => {
+                            binding_name(target) == Some(name.as_str())
+                        }
+                        _ => false,
+                    };
+                    if !returns {
+                        return Err(invalid(
+                            self.task,
+                            format!(
+                                "{place} (Interact): Ware genommen ohne `bind` und \
+                                 `compensate: ReturnGoods(\"$<bind>\")`"
+                            ),
+                        ));
+                    }
                 }
                 if let Some(c) = compensate {
-                    self.read(c.target(), place, step, &after)?;
+                    let kind = self.read(c.target(), place, step, &after)?;
+                    if matches!(c, CompensationDef::ReturnGoods(_)) && kind != BindingKind::Item {
+                        return Err(invalid(
+                            self.task,
+                            format!(
+                                "{place} (Interact): ReturnGoods braucht ein Waren-Binding, \
+                                 `{}` ist keins",
+                                c.target()
+                            ),
+                        ));
+                    }
                 }
                 *bound = after;
             }
             StepDef::GoTo(target) => {
-                self.read(target, place, step, bound)?;
+                self.read_target(target, place, step, bound)?;
             }
             StepDef::Wait { until, timeout } => {
                 let WaitCondition::ObjectFlag(target, flag, _) = until;
                 // An einem Ort gilt ein Objekt-Flag nie: Der Schritt liefe
                 // sicher in sein Zeitlimit.
-                if self.read(target, place, step, bound)? == BindingKind::Place {
+                if self.read_target(target, place, step, bound)? == BindingKind::Place {
                     return Err(invalid(
                         self.task,
                         format!(
@@ -449,12 +594,7 @@ impl StepChecker<'_> {
                             .into_iter()
                             .filter_map(|(name, kind)| {
                                 let other = *branch.get(&name)?;
-                                let kind = if kind == other {
-                                    kind
-                                } else {
-                                    BindingKind::Open
-                                };
-                                Some((name, kind))
+                                Some((name, kind.merge(other)))
                             })
                             .collect(),
                     });
@@ -479,7 +619,7 @@ impl StepChecker<'_> {
                             ),
                         ));
                     }
-                    self.read(reference, place, step, bound)?;
+                    self.read_target(reference, place, step, bound)?;
                 }
                 if let Some(missing) = sub.inputs.iter().find(|i| !pass.contains_key(*i)) {
                     return Err(invalid(
@@ -498,7 +638,7 @@ impl StepChecker<'_> {
                         format!("{place} (Queue): unbekannte Interaktion `{serves}`"),
                     ));
                 }
-                self.read(at, place, step, bound)?;
+                self.read_target(at, place, step, bound)?;
                 // `bind` setzt das bediente Objekt, also ein Objekt-Binding
                 // (`Wait(ObjectFlag)` darf es danach lesen).
                 if let Some(name) = bind {
@@ -508,7 +648,7 @@ impl StepChecker<'_> {
                             format!("{place} (Queue): ungültiger Binding-Name `{name}`"),
                         ));
                     }
-                    bound.insert(name.clone(), BindingKind::Object);
+                    bound.insert(name.clone(), BindingKind::QueueObject);
                 }
             }
         }
@@ -1011,5 +1151,202 @@ mod tests {
             .expect("Befund zum Queue-Schritt");
         assert_eq!(issue.rule, Rule::References);
         assert_eq!(issue.scope, TASKS);
+    }
+
+    /// Einkauf im Testfixture mit Waren (Issue #49, Entwurf 2.4).
+    const BUY: &str = r#"
+        Interact(id: "goods.take_bread", at: "$shop", bind: "goods",
+                 compensate: ReturnGoods("$goods")),
+        Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
+        Interact(id: "checkout.pay", at: "$counter", discharges: ["$goods"]),
+        GoTo("$home"),
+        FirstOf([
+            Interact(id: "food.eat", at: "$home"),
+            Interact(id: "pantry.store", at: "$home"),
+        ])"#;
+
+    /// Nimmt Brot (mit Rückgabe) als ersten Schritt.
+    const TAKE: &str = r#"Interact(id: "goods.take_bread", at: "$shop", bind: "goods",
+                                    compensate: ReturnGoods("$goods"))"#;
+
+    fn with_goods_task(conditions: &str, steps: &str) -> Result<Registry, ContentError> {
+        let mut reg = crate::goods::fixture();
+        reg.load_tasks_str(&format!(
+            "#![enable(implicit_some)]\nTasksFile(tasks: [Task(id: \"test.einkauf\", \
+             bind_at_start: {{ \"shop\": BestPlaceOfType(\"bakery\"), \"home\": Home }}, \
+             conditions: [{conditions}], steps: [{steps}], max_duration: Minutes(120))])"
+        ))?;
+        reg.validate()?;
+        Ok(reg)
+    }
+
+    fn goods_reason(conditions: &str, steps: &str) -> String {
+        let (id, reason) = invalid_parts(with_goods_task(conditions, steps).unwrap_err());
+        assert_eq!(id, "test.einkauf");
+        reason
+    }
+
+    /// Der Einkauf aus dem Entwurf lädt: Waren-Binding mit `ReturnGoods`,
+    /// Kasse am Objekt aus der Schlange, Öffnungs- und Personalbedingung.
+    #[test]
+    fn loads_purchase_task_with_goods_binding() {
+        let reg = with_goods_task(
+            r#"AdmissionOpenOnArrival("$shop"), StaffOnDuty("$shop")"#,
+            BUY,
+        )
+        .unwrap();
+        let task = &reg.tasks["test.einkauf"];
+        assert_eq!(
+            task.conditions,
+            vec![
+                TaskCondition::AdmissionOpenOnArrival("$shop".into()),
+                TaskCondition::StaffOnDuty("$shop".into()),
+            ]
+        );
+        let StepDef::Interact { compensate, .. } = &task.steps[0] else {
+            panic!("erster Schritt ist kein Interact");
+        };
+        assert_eq!(
+            compensate,
+            &Some(CompensationDef::ReturnGoods("$goods".into()))
+        );
+        assert_eq!(compensate.as_ref().unwrap().target(), "$goods");
+        // Per Tag gilt dasselbe, wenn alle Interaktionen des Tags Ware nehmen.
+        with_goods_task(
+            "",
+            r#"Interact(tag: "goods.take_bread", at: "$shop", bind: "goods",
+                        compensate: ReturnGoods("$goods"))"#,
+        )
+        .unwrap();
+    }
+
+    /// Öffnung und Personal lesen einen Laden aus `bind_at_start`.
+    #[test]
+    fn shop_conditions_need_a_shop_from_bind_at_start() {
+        assert_eq!(
+            goods_reason(r#"AdmissionOpenOnArrival("$home")"#, BUY),
+            "AdmissionOpenOnArrival(\"$home\") braucht einen Laden aus bind_at_start \
+             (`$name` mit BestPlaceOfType)"
+        );
+        assert!(goods_reason(r#"StaffOnDuty("shop")"#, BUY).starts_with("StaffOnDuty(\"shop\")"));
+        assert!(goods_reason(r#"StaffOnDuty("$laden")"#, BUY).contains("bind_at_start"));
+    }
+
+    /// Wer Ware nimmt, registriert `ReturnGoods` auf genau dieses Binding;
+    /// `ReturnGoods` braucht ein Waren-Binding.
+    #[test]
+    fn taking_goods_requires_return_goods() {
+        let expected = "Schritt 1 (Interact): Ware genommen ohne `bind` und \
+                        `compensate: ReturnGoods(\"$<bind>\")`";
+        for step in [
+            r#"Interact(id: "goods.take_bread", at: "$shop")"#,
+            r#"Interact(id: "goods.take_bread", at: "$shop", bind: "goods")"#,
+            r#"Interact(id: "goods.take_bread", at: "$shop", bind: "goods",
+                        compensate: Test("$goods"))"#,
+            r#"Interact(id: "goods.take_bread", at: "$shop", bind: "goods",
+                        compensate: ReturnGoods("$shop"))"#,
+        ] {
+            assert_eq!(goods_reason("", step), expected, "{step}");
+        }
+        assert_eq!(
+            goods_reason(
+                "",
+                r#"Interact(id: "faucet.drink", at: "$home", bind: "tap",
+                            compensate: ReturnGoods("$tap"))"#
+            ),
+            "Schritt 1 (Interact): ReturnGoods braucht ein Waren-Binding, `$tap` ist keins"
+        );
+    }
+
+    /// Ein Waren-Binding ist kein Ort und kein Objekt (in #49).
+    #[test]
+    fn goods_binding_is_no_place() {
+        for (step, kind) in [
+            (r#"GoTo("$goods")"#, "GoTo"),
+            (r#"Interact(id: "food.eat", at: "$goods")"#, "Interact"),
+            (r#"Queue(at: "$goods", serves: "checkout.pay")"#, "Queue"),
+            (
+                r#"Wait(until: ObjectFlag("$goods", "broken", false), timeout: Minutes(5))"#,
+                "Wait",
+            ),
+            (
+                r#"SubTask(task: "hygiene.wash_hands_at", pass: { "place": "$goods" })"#,
+                "SubTask",
+            ),
+        ] {
+            assert_eq!(
+                goods_reason("", &format!("{TAKE}, {step}")),
+                format!("Schritt 2 ({kind}): `$goods` ist eine Ware, kein Ort und kein Objekt"),
+                "{step}"
+            );
+        }
+    }
+
+    /// Die Kasse (`PayForGoods`) liest das bediente Objekt einer Schlange,
+    /// keinen Ort und kein anderes Objekt.
+    #[test]
+    fn checkout_needs_object_from_queue() {
+        assert_eq!(
+            goods_reason(
+                "",
+                &format!(r#"{TAKE}, Interact(id: "checkout.pay", at: "$shop")"#)
+            ),
+            "Schritt 2 (Interact): PayForGoods braucht in `at` das bediente Objekt einer \
+             Schlange (`Queue(bind)`), nicht `$shop`"
+        );
+        let reason = goods_reason(
+            "",
+            &format!(
+                r#"{TAKE}, Interact(id: "counter.handover", at: "$shop", bind: "theke"),
+                   Interact(id: "checkout.pay", at: "$theke")"#
+            ),
+        );
+        assert!(
+            reason.starts_with("Schritt 3 (Interact): PayForGoods"),
+            "{reason}"
+        );
+        // Nach `FirstOf` aus Schlange und anderem Objekt ist es ein Objekt,
+        // aber nicht mehr sicher das der Schlange.
+        let reason = goods_reason(
+            "",
+            &format!(
+                r#"{TAKE}, FirstOf([
+                       Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
+                       Interact(id: "counter.handover", at: "$shop", bind: "counter"),
+                   ]),
+                   Wait(until: ObjectFlag("$counter", "broken", false), timeout: Minutes(5)),
+                   Interact(id: "checkout.pay", at: "$counter")"#
+            ),
+        );
+        assert!(
+            reason.starts_with("Schritt 4 (Interact): PayForGoods"),
+            "{reason}"
+        );
+    }
+
+    /// Per Tag: Alle Interaktionen nehmen Ware oder keine.
+    #[test]
+    fn interaction_tag_mixed_with_and_without_take_goods_is_rejected() {
+        let mut reg = crate::goods::fixture();
+        for id in ["goods.take_bread", "food.eat"] {
+            reg.interactions
+                .get_mut(id)
+                .unwrap()
+                .tags
+                .push("einkauf".into());
+        }
+        reg.load_tasks_str(
+            r#"#![enable(implicit_some)]
+            TasksFile(tasks: [Task(id: "test.einkauf",
+                bind_at_start: { "shop": BestPlaceOfType("bakery") },
+                steps: [ Interact(tag: "einkauf", at: "$shop") ],
+                max_duration: Minutes(10))])"#,
+        )
+        .unwrap();
+        let (_, reason) = invalid_parts(reg.validate().unwrap_err());
+        assert_eq!(
+            reason,
+            "Schritt 1 (Interact): Tag `einkauf` gemischt mit und ohne TakeGoods"
+        );
     }
 }

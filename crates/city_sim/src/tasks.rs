@@ -185,18 +185,22 @@ impl TaskFrame {
 pub enum CompensationKind {
     /// Test-Kompensation: wirkt nicht auf die Welt, nur ein Task-Ereignis.
     Test,
+    /// Unbezahlte Ware zurück in die Auslage (Issue #49).
+    ReturnGoods,
 }
 
 impl CompensationKind {
     pub fn of(def: &CompensationDef) -> Self {
         match def {
             CompensationDef::Test(_) => CompensationKind::Test,
+            CompensationDef::ReturnGoods(_) => CompensationKind::ReturnGoods,
         }
     }
 
     pub const fn as_str(self) -> &'static str {
         match self {
             CompensationKind::Test => "Test",
+            CompensationKind::ReturnGoods => "ReturnGoods",
         }
     }
 }

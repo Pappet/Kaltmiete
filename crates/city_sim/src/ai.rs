@@ -871,6 +871,9 @@ fn task_conditions_hold(
     conditions.iter().all(|c| match c {
         TaskCondition::NeedBelow(need, limit) => needs.values.get(need).is_some_and(|v| v < limit),
         TaskCondition::HasRole(id) => role.is_some_and(|(r, _)| r.role_id == *id),
+        // Öffnung und Personal bei Ankunft brauchen Bindings und die Uhr der
+        // Schätzung; ausgewertet werden sie dort (Issue #49).
+        TaskCondition::AdmissionOpenOnArrival(_) | TaskCondition::StaffOnDuty(_) => true,
     })
 }
 
