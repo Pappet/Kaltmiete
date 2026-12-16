@@ -272,7 +272,8 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   und der Brotkauf in Essensblöcken (O11-Alternative) machen die Seeds 1–3
   nicht gemeinsam grün. Was fehlt, ist eine Entscheidung (Idle früher
   wecken, wenn ein Essplatz frei wird; `staff.meal` im Arbeitsblock; Essen
-  am eigenen Arbeitsplatz in `must_leave_before`; O11 neu). Bis dahin nimmt
+  am eigenen Arbeitsplatz in `must_leave_before`; O11 neu; gemessen ohne
+  Kühlschränke unter „Robustheit nach F7“). Bis dahin nimmt
   `every_placed_npc_interaction_starts_within_a_week` `goods.take_bread`
   aus.
 - **Vorrat im Kühlschrank (O28):** In `mini` ohne Kühlschrank nicht messbar
@@ -306,15 +307,18 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   1–36 (sieben Tage) sinken die Episoden über 120 min von 12 auf 6, die der
   Verkäufer von 7 auf 0; in `mini_7_tage` liegt das Hunger-Minimum bei
   12,1. Die übrigen Fälle sind Bäcker, auf den Seeds 1–12 einer (Seed 7,
-  Tag 6, 130–150 min). `nobody_stays_critical_for_two_hours_seeds_1_to_12`
+  Tag 6, 130–150 min). Alle sechs (Seeds 7, 17, 21, 29, 30, 32) folgen dem
+  Bäcker-Muster: Essen war Kandidat, nie belegt, verlor den Wurf, danach
+  sperrte die Aufbruchsregel. `nobody_stays_critical_for_two_hours_seeds_1_to_12`
   zeigt das und läuft bis zu einer Entscheidung nur mit `--ignored`.
   Gemessen, aber nicht übernommen (Seeds 1–36, Episoden über 120 min):
   Wecken bei freiem Essplatz 4, zusammen mit dem zweiten Tisch 2–3 (auf
   1–12 je nach Fassung 0 oder 1, Seed 2 genau an der Grenze); Aufbruchsregel
-  am Arbeitsort mit Schichtbeginn statt Aufbruch 3 (Seed 8: 550 min);
-  `staff.meal` im Arbeitsblock erlaubt 0, keine Serie über 90 min, Hunger-
-  Minimum der Bäcker im Mittel 17,6 statt 11,4. Die letzte Variante berührt
-  Notiz 0016 und ist eine Entscheidung für Peter.
+  am Arbeitsort mit Schichtbeginn statt Aufbruch 7 (Seed 8: 550 min);
+  `staff.meal` im Arbeitsblock erlaubt, zusammen mit dem zweiten Tisch: 0,
+  keine Serie über 70 min, Hunger-Minimum der Bäcker im Mittel 17,4 statt
+  12,6, und `nobody_stays_critical_for_two_hours_seeds_1_to_12` grün. Die
+  letzte Variante berührt Notiz 0016 und ist eine Entscheidung für Peter.
 - **Laufzeit:** `mini_7_tage` braucht 37 % mehr Instruktionen (callgrind)
   und rund 70 % mehr Wandzeit (Release, 3 Läufe im Wechsel: vor #49 0,86 /
   0,77 / 0,81 s, jetzt 1,53 / 1,26 / 1,28 s; Läufe um eine Sekunde, also
