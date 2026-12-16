@@ -2,15 +2,20 @@ use crate::ai::{
     DecisionLog, DecisionLogging, KnownPlaces, Location, NeedCurves, Personality, PlaceIndex,
     decide_actions, hash_ai_state,
 };
+use crate::climate::{ClimateRules, RoomClimate, hash_climate, update_climate};
 use crate::components::{Agent, Needs};
 use crate::day_plan::{
     DayPlanTracker, DayPlans, Role, RoleCatalog, RoleError, day_plan_generation_tick,
     generate_day_plan, generate_day_plans_system, next_day_plan_window_tick,
 };
 use crate::determinism::{StateHasher, agent_rng};
-use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_travel};
+use crate::economy::{
+    AccountDirectory, AccountId, BookingPurpose, Bookings, Ledger, MoneyRules, Party,
+    StandingOrders, plan_accounts, post, weekly_payments,
+};
+use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_tasks};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
-use crate::needs::{NeedRates, needs_at};
+use crate::needs::{NeedRates, agent_rates, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionError, InteractionSchedule, ObjectCatalog, ObjectIndex,
     ObjectState, ObjectsByPlace, SmartObject, active_gains, advance_interactions,
@@ -26,9 +31,10 @@ use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, SimLod, WakeCounter, WakeQueue, WakeStats, hash_agent,
     initial_wake, next_periodic_tick, wake_agents,
 };
+use crate::tasks::{TaskCatalog, TaskPenalties};
 use bevy_ecs::prelude::*;
 use city_content::Registry;
-use city_core::{AgentId, Intent, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, FlowCategory, HouseholdId, Intent, ObjectId, PlaceId, SimTime};
 use std::collections::BTreeMap;
 
 /// Aktuelle Spielzeit. Nur `SimWorld` verändert sie.
@@ -83,6 +89,7 @@ impl SimWorld {
         world.insert_resource(RoleCatalog::from_registry(registry));
         world.insert_resource(DayPlanTracker::default());
         world.insert_resource(ObjectCatalog::from_registry(registry));
+        world.insert_resource(TaskCatalog::from_registry(registry));
         world.insert_resource(ObjectIndex::default());
         world.insert_resource(ObjectsByPlace::default());
         world.insert_resource(InteractionSchedule::default());
@@ -93,6 +100,13 @@ impl SimWorld {
         world.insert_resource(TaskEvents::default());
         world.insert_resource(Reservations::default());
         world.insert_resource(Households::default());
+        world.insert_resource(Ledger::default());
+        world.insert_resource(Bookings::default());
+        world.insert_resource(AccountDirectory::default());
+        world.insert_resource(StandingOrders::default());
+        world.insert_resource(MoneyRules::from_registry(registry));
+        world.insert_resource(ClimateRules::from_registry(registry));
+        world.insert_resource(RoomClimate::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -118,14 +132,21 @@ impl SimWorld {
         schedule.add_systems(decide_actions.in_set(SimSet::Decide));
         schedule.add_systems(
             (
-                advance_travel,
+                advance_tasks,
                 dispatch_player_interaction_intents,
                 advance_interactions,
             )
                 .chain()
                 .in_set(SimSet::Execute),
         );
-        schedule.add_systems(generate_day_plans_system.in_set(SimSet::Periodic));
+        // Tagesplanung (04:00) und Wochentakt (Montag 08:00) fallen nie auf
+        // denselben Tick; die Kette legt die Reihenfolge trotzdem fest. Das
+        // Raumklima läuft im 5-Minuten-Takt danach.
+        schedule.add_systems(
+            (generate_day_plans_system, weekly_payments, update_climate)
+                .chain()
+                .in_set(SimSet::Periodic),
+        );
 
         let start_needs = registry
             .needs
@@ -272,12 +293,17 @@ impl SimWorld {
         self.world.resource_mut::<InteractionSchedule>().remove(id);
         if let Some(&HouseholdMember(hh)) = self.world.get::<HouseholdMember>(entity) {
             let mut households = self.world.resource_mut::<Households>();
+            let mut moved_away = false;
             if let Some(household) = households.0.get_mut(&hh) {
                 household.members.retain(|&m| m != id);
                 // Ein Haushalt besteht, solange er Mitglieder hat.
                 if household.members.is_empty() {
                     households.0.remove(&hh);
+                    moved_away = true;
                 }
+            }
+            if moved_away {
+                self.close_household_account(hh);
             }
         }
         if self.world.get::<Role>(entity).is_some() {
@@ -288,6 +314,29 @@ impl SimWorld {
         true
     }
 
+    /// Der letzte Bewohner ist fort: Das Restguthaben der Haushaltskasse geht
+    /// als protokollierter Abfluss „Wegzug“ in die Außenwelt. Das Konto
+    /// bleibt mit Stand null stehen (Erhaltung, Entscheidungsnotiz 0019).
+    fn close_household_account(&mut self, hh: HouseholdId) {
+        let now = self.now();
+        let account = AccountId::Household(hh);
+        self.world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+            let Some(rest) = ledger.balance(&account).filter(|b| b.is_positive()) else {
+                return;
+            };
+            let mut log = world.resource_mut::<Bookings>();
+            let _ = post(
+                &mut ledger,
+                &mut log,
+                now,
+                Party::Account(account.clone()),
+                Party::OutsideWorld(FlowCategory::MovingAway),
+                rest,
+                BookingPurpose::MovingAway,
+            );
+        });
+    }
+
     /// Setzt Aufenthaltsort und Ortswissen eines Agenten. Ohne Ort findet die
     /// Aktionswahl keine Kandidaten. (Bewegung folgt mit #11, Bewohner-Generierung
     /// mit 1.10.)
@@ -295,6 +344,8 @@ impl SimWorld {
         self.world
             .entity_mut(agent)
             .insert((Location { place: location }, known));
+        // Abbauraten des Raums gelten ab jetzt (Raumklima, Notiz 0023).
+        crate::climate::refresh_agent(&mut self.world, agent);
     }
 
     /// Schaltet das Protokoll der Aktionswahl ein oder aus. Ändert weder
@@ -312,6 +363,58 @@ impl SimWorld {
     /// (Monitor, Report). Ändert den Zustands-Hash nicht.
     pub fn drain_task_events(&mut self) -> Vec<TaskEvent> {
         self.world.resource_mut::<TaskEvents>().drain()
+    }
+
+    /// Kontenbuch mit Kontoständen und Außenwelt-Summen (Zustand).
+    pub fn ledger(&self) -> &Ledger {
+        self.world.resource::<Ledger>()
+    }
+
+    /// Raumklima: Temperaturen je Ort und Außentemperatur (Zustand).
+    pub fn room_climate(&self) -> &RoomClimate {
+        self.world.resource::<RoomClimate>()
+    }
+
+    /// Ringpuffer der letzten Buchungen (Debug-Daten, nicht im Hash).
+    pub fn bookings(&self) -> &Bookings {
+        self.world.resource::<Bookings>()
+    }
+
+    /// Entnimmt alle gepufferten Buchungen. Ändert den Zustands-Hash nicht.
+    pub fn drain_bookings(&mut self) -> Vec<crate::economy::Booking> {
+        self.world.resource_mut::<Bookings>().drain()
+    }
+
+    /// Bucht `amount` ohne Gegenbuchung auf `account` und bricht damit
+    /// absichtlich die Geld-Erhaltung. Nur für Tests der Erhaltungsprüfung
+    /// (Feature `test-hooks`); das Spiel kennt diesen Weg nicht.
+    #[cfg(feature = "test-hooks")]
+    pub fn inject_unbalanced_booking(
+        &mut self,
+        account: &AccountId,
+        amount: city_core::Money,
+    ) -> Result<(), crate::economy::BookingError> {
+        self.world
+            .resource_mut::<Ledger>()
+            .credit_without_counter_booking(account, amount)
+    }
+
+    /// Setzt ein Flag am Objekt `object` (z. B. die Heizung auf `broken`),
+    /// wie es ab 2.8 Verschleiß und Reparatur tun. `false`, wenn es das
+    /// Objekt nicht gibt. Nur für Tests (Feature `test-hooks`): Eingaben von
+    /// außen laufen über Intents.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn set_object_flag(&mut self, object: ObjectId, flag: &str, value: bool) -> bool {
+        let Some(&entity) = self.world.resource::<ObjectIndex>().0.get(&object) else {
+            return false;
+        };
+        match self.world.get_mut::<ObjectState>(entity) {
+            Some(mut state) => {
+                state.set_flag(flag, value);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Sperrt einen Ort oder hebt die Sperre auf. Nur für Tests, bis es einen
@@ -345,6 +448,7 @@ impl SimWorld {
             .cloned()
             .ok_or_else(|| InteractionError::UnknownObjectType(type_id.to_owned()))?;
         let state = ObjectState::from_type(&def);
+        let heating = def.tags.iter().any(|t| t == city_content::HEATING_TAG);
         let entity = self
             .world
             .spawn((
@@ -363,6 +467,11 @@ impl SimWorld {
         self.world
             .resource_mut::<ObjectsByPlace>()
             .insert(place, id, entity);
+        if heating {
+            self.world
+                .resource_mut::<RoomClimate>()
+                .register_heater(id, entity);
+        }
         Ok(entity)
     }
 
@@ -439,6 +548,25 @@ impl SimWorld {
             ));
         }
 
+        // Konten vorab planen und prüfen, damit ein Fehler die Welt nicht
+        // halb verändert.
+        let accounts = plan_accounts(
+            registry,
+            district,
+            plan.households.iter().map(|h| h.household.id),
+        );
+        if let Some(taken) = accounts
+            .iter()
+            .find(|a| self.world.resource::<Ledger>().get(&a.id).is_some())
+        {
+            return Err(PopulationError::IdCollision {
+                kind: "Konto",
+                key: taken.id.to_string(),
+            });
+        }
+
+        // Raumklima vor Möbeln und Bewohnern: Startwerte aus `balance.ron`.
+        crate::climate::init_district(&mut self.world, registry, district);
         let mut summary = PopulationSummary {
             objects: plan.objects.len(),
             households: plan.households.len(),
@@ -460,6 +588,18 @@ impl SimWorld {
                 .resource_mut::<Households>()
                 .0
                 .insert(hh.household.id, hh.household);
+        }
+        for account in accounts {
+            let mut directory = self.world.resource_mut::<AccountDirectory>();
+            for place in &account.places {
+                directory
+                    .business_by_place
+                    .insert(*place, account.id.clone());
+            }
+            self.world
+                .resource_mut::<Ledger>()
+                .open_account(account.id, account.opening, account.overdraft)
+                .expect("Konten wurden vorab geprüft");
         }
         Ok(summary)
     }
@@ -560,7 +700,7 @@ impl SimWorld {
         Some(needs_at(
             needs,
             self.now(),
-            self.world.resource::<NeedRates>(),
+            &agent_rates(&self.world, agent),
             &gains,
         ))
     }
@@ -602,6 +742,9 @@ impl SimWorld {
         self.world.resource::<PlaceLocks>().hash_into(&mut h);
         self.world.resource::<Reservations>().hash_into(&mut h);
         self.world.resource::<Households>().hash_into(&mut h);
+        // Kontenbuch und Daueraufträge; das Buchungsprotokoll nicht.
+        self.world.resource::<Ledger>().hash_into(&mut h);
+        self.world.resource::<StandingOrders>().hash_into(&mut h);
 
         let mut query = self.world.query::<(
             &Agent,
@@ -618,11 +761,27 @@ impl SimWorld {
                 Option<&KnownPlaces>,
                 Option<&CurrentTask>,
             ),
-            (Option<&Identity>, Option<&HouseholdMember>),
+            (
+                Option<&Identity>,
+                Option<&HouseholdMember>,
+                Option<&TaskPenalties>,
+            ),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
         rows.sort_by_key(|(a, ..)| a.id);
-        for (agent, needs, lod, rng, stats, role, plan, active, ai, (identity, member)) in rows {
+        for (
+            agent,
+            needs,
+            lod,
+            rng,
+            stats,
+            role,
+            plan,
+            active,
+            ai,
+            (identity, member, penalties),
+        ) in rows
+        {
             h.write_u64(u64::from(agent.id.raw()));
             for (id, value) in &needs.values {
                 h.write_str(id);
@@ -677,6 +836,14 @@ impl SimWorld {
                 }
                 None => h.write_u64(0),
             }
+            // Malus nach Abbrüchen (Notiz 0021).
+            match penalties {
+                Some(p) => {
+                    h.write_u64(1);
+                    p.hash_into(&mut h);
+                }
+                None => h.write_u64(0),
+            }
         }
 
         let mut obj_query = self.world.query::<(&SmartObject, &ObjectState)>();
@@ -689,6 +856,8 @@ impl SimWorld {
             h.write_u64(u64::from(obj.place.raw()));
             state.hash_into(&mut h);
         }
+        // Raumtemperaturen, Abbauraten-Modifikatoren und Kälte-Exposition.
+        hash_climate(&self.world, &mut h);
 
         h.finish()
     }

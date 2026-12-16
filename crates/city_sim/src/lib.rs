@@ -23,9 +23,11 @@ macro_rules! trace_span {
 pub(crate) use trace_span;
 
 pub mod ai;
+pub mod climate;
 pub mod components;
 pub mod day_plan;
 pub mod determinism;
+pub mod economy;
 pub mod execution;
 pub mod intents;
 pub mod needs;
@@ -33,6 +35,7 @@ pub mod objects;
 pub mod population;
 pub mod reservations;
 pub mod scheduler;
+pub mod tasks;
 pub mod world;
 
 #[cfg(test)]
@@ -42,14 +45,20 @@ pub use ai::{
     CandidateScore, CandidateTier, Decision, DecisionLog, DecisionLogging, DecisionOutcome,
     DecisionTrigger, KnownPlaces, Location, NeedTerm, Personality, PlaceIndex,
 };
+pub use climate::{ClimateExposure, ClimateRules, PlaceClimate, RoomClimate};
 pub use day_plan::{
     BlockHardness, BlockKind, DAY_PLAN_HOUR, DAY_PLAN_SPREAD_TICKS, DayPlan, DayPlanTracker,
     DayPlans, PlanBlock, Role, RoleCatalog, RoleError,
+};
+pub use economy::{
+    Account, AccountId, Booking, BookingError, BookingPurpose, Bookings, Ledger, Party,
+    StandingOrder, StandingOrders,
 };
 pub use execution::{
     AbortReason, CurrentTask, PlaceLocks, TaskEvent, TaskEventKind, TaskEvents, TaskPhase,
 };
 pub use intents::{IntentError, SimInputs};
+pub use needs::{ModifierSource, NeedModifiers, RateModifier};
 pub use objects::{
     ActiveInteraction, InteractionContext, InteractionError, InteractionSchedule, ObjectCatalog,
     ObjectIndex, ObjectState, SmartObject,
@@ -60,4 +69,8 @@ pub use population::{
 };
 pub use reservations::{RESERVATION_TOLERANCE, Reservation, Reservations, SlotKey};
 pub use scheduler::{LodLevel, SimLod};
+pub use tasks::{
+    ABORT_PENALTY, ABORT_PENALTY_TICKS, Binding, CompensationKind, RegisteredCompensation,
+    StepTarget, TaskCatalog, TaskFrame, TaskPenalties, TaskSpec,
+};
 pub use world::{Clock, SimSet, SimWorld, WorldSeed};

@@ -39,8 +39,9 @@ Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
   (Toilette, Dusche). Alle Räume sind `HouseholdOnly`.
 - **Bruchbude des Spielers** (`a_flat_2`): ein Zimmer mit Bett, Herd und
   Wasserhahn, dazu ein Bad mit Toilette, aber ohne Dusche.
-- **Leere Wohnung** (`c_flat_3`): Küche und Bad sind eingerichtet, Betten und
-  Wohnmöbel fehlen. Sie wird in M5 verkauft.
+- **Leere Wohnung** (`c_flat_3`): Küche und Bad sind eingerichtet, dazu ein
+  Bett als Pflicht-Schlafplatz (Validator-Regel 4, Notiz 0020); Wohnmöbel
+  fehlen. Sie wird in M5 verkauft.
 - **Bäckerei** (Mo–Sa 07:00–18:00): Der Laden hat die Theke. Backstube (zwei
   Öfen) und Pausenraum sind `StaffOnly`; die Backstube hat eine eigene Tür zum
   Gehweg, damit Personal vor Ladenöffnung und sonntags hineinkommt. Beide
@@ -51,6 +52,13 @@ Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
 - **Gemeindezentrum:** Saal, Tafel (Di/Do/Sa 10:00–14:00), Notunterkunft mit
   vier Betten und Bad. Schlafsaal und Bad der Notunterkunft sind
   `HomelessOnly`: nur für Wohnungslose und Personal (Notiz 0017).
+- **Heizung** (Raumklima 2.7, Notiz 0023): Jede Wohnung, die Bäckerei, der
+  Kiosk und das Gemeindezentrum haben einen Heizkörper (`{einheit}_radiator`,
+  Bäckerei, Kiosk und Gemeindezentrum `bakery_radiator`, `kiosk_radiator`,
+  `community_radiator`) im ersten Raum der Einheit; er heizt alle Räume der
+  Einheit. Treppenhäuser, Keller und Maklerbüro sind unbeheizt. Haus C dämmt
+  schlechter (`heat_loss_per_hour: Some(0.08)`, Standard 0,055 aus
+  `balance.ron`).
 - **Außenwelt:** `outside_work` mit zwölf abstrakten Arbeitsplätzen für die
   elf Pendler und `wholesale` (Großhandel, ab M2). Beide sind nur per Tram von
   `tram_stop` aus erreichbar.
@@ -65,7 +73,13 @@ Namen aus `content/names.ron` (Notiz 0011).
 
 ### Prüfungen
 
-Siehe `crates/city_content/tests/mini_district.rs`:
+Der Content-Validator (`cargo run -p city_headless -- --validate`, Notiz 0020)
+prüft jedes Viertel auf die Regeln des Projektplans: Erreichbarkeit, Portale,
+genau ein Zugang je Wohnung, Pflichtobjekte (Tags in `objects.ron`, Liste in
+`content/validation.ron`), Personalräume, Pflichtaufgaben der Betriebe und
+Kapazität je Fläche. Er läuft in CI.
+
+Darüber hinaus `crates/city_content/tests/mini_district.rs`:
 
 - Von jedem Raum jeder Wohnung sind Bäckerei, Kiosk, Gemeindezentrum, Tafel,
   Notunterkunft und Tram erreichbar, hin und zurück, in unter 34 Spielminuten.

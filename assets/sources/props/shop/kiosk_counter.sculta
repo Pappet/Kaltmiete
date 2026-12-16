@@ -1,0 +1,81 @@
+# Kiosk-Theke / Späti-Tresen (props/shop/kiosk_counter.glb)
+# Kaltmiete Basic Asset – Kiosk-Verkaufstresen mit Zeitschriften-Ablage, Süßwarenregal und Kasse.
+# Ausrichtung: -Y ist Kundenseite (+Z in glTF), +Y ist Bedienseite (-Z in glTF).
+# Slots: `staff` bei (0, 0, -0.7) -> Sculta y=+0.7; `customer` bei (0, 0, 0.7) -> Sculta y=-0.7.
+
+w = 1.80
+d = 0.76
+h = 0.96
+
+# Sockel
+plinth = box(w - 0.04, d - 0.06, 0.08, z0=0)
+  | mat("dark_metal", color=(0.16, 0.17, 0.19), metallic=0.6, roughness=0.48)
+
+# Korpus (Späti-Grün/Anthrazit mit offenem Verkäufer-Fach hinten)
+_body_outer = box(w, d, h - 0.08, z0=0.075)
+  | bevel(vertical, 0.012, segs=1)
+_staff_recess = box(w - 0.16, 0.34, h - 0.20, at=(0, d/2 - 0.14, 0.48))
+body = (_body_outer | cut(_staff_recess))
+  | mat("kiosk_green", color=(0.18, 0.34, 0.27), roughness=0.62)
+
+# Helle Holz-Tresenplatte
+countertop = box(w + 0.04, d + 0.06, 0.04, z0=h - 0.02)
+  | bevel(top_rim, 0.008, segs=1)
+  | bevel(vertical, 0.010, segs=1)
+  | mat("wood_oak", color=(0.62, 0.46, 0.29), roughness=0.58)
+
+# Zeitschriften- & Snack-Vorbauregal an der Kundenfront (-Y)
+_front_shelf_l = box(w - 0.20, 0.12, 0.022, at=(0, -d/2 - 0.055, 0.46))
+_front_shelf_u = box(w - 0.20, 0.12, 0.022, at=(0, -d/2 - 0.055, 0.72))
+_lip_l = box(w - 0.20, 0.014, 0.055, at=(0, -d/2 - 0.11, 0.49))
+_lip_u = box(w - 0.20, 0.014, 0.055, at=(0, -d/2 - 0.11, 0.75))
+_side_l = box(0.02, 0.12, 0.38, at=(-w/2 + 0.10, -d/2 - 0.055, 0.62))
+_side_r = box(0.02, 0.12, 0.38, at=( w/2 - 0.10, -d/2 - 0.055, 0.62))
+display_rack = union([_front_shelf_l, _front_shelf_u, _lip_l, _lip_u, _side_l, _side_r])
+  | mat("dark_metal", color=(0.18, 0.19, 0.21), metallic=0.65, roughness=0.45)
+
+# Stilisierte Zeitungen / Zeitschriften im Frontregal (verschiedene Farben)
+mags_red = [
+    box(0.20, 0.024, 0.24, at=(0, 0, 0)) | rot(-12, 0, 0) | move(-0.62 + i * 0.48, -d/2 - 0.05, 0.60)
+    for i in range(3)
+] | mat("mag_red", color=(0.74, 0.22, 0.20), roughness=0.55)
+
+mags_yellow = [
+    box(0.20, 0.024, 0.24, at=(0, 0, 0)) | rot(-12, 0, 0) | move(-0.38 + i * 0.48, -d/2 - 0.05, 0.60)
+    for i in range(3)
+] | mat("mag_yellow", color=(0.86, 0.70, 0.20), roughness=0.55)
+
+snacks_blue = [
+    box(0.14, 0.06, 0.13, z0=0.735) | move(-0.66 + i * 0.22, -d/2 - 0.055, 0)
+    for i in range(7)
+] | mat("snack_blue", color=(0.24, 0.44, 0.66), roughness=0.48)
+
+# Süßwaren-/Riegel-Aufsteller links auf dem Tresen (x = -0.52)
+_rack_base = box(0.48, 0.28, 0.03, z0=h + 0.02) | move(-0.52, -0.06, 0)
+_rack_step = box(0.48, 0.14, 0.08, z0=h + 0.04) | move(-0.52, 0.01, 0)
+_rack_wall_l = box(0.016, 0.28, 0.15, z0=h + 0.02) | move(-0.75, -0.06, 0)
+_rack_wall_r = box(0.016, 0.28, 0.15, z0=h + 0.02) | move(-0.29, -0.06, 0)
+candy_stand = union([_rack_base, _rack_step, _rack_wall_l, _rack_wall_r])
+  | mat("acrylic_clear", color=(0.82, 0.88, 0.90), alpha=0.35, roughness=0.10)
+
+candy_bars = [
+    box(0.08, 0.10, 0.035, z0=h + 0.05) | move(-0.68 + i * 0.105, -0.12, 0)
+    for i in range(4)
+] | mat("candy_orange", color=(0.84, 0.44, 0.16), roughness=0.45)
+
+# Zahlteller in der Mitte
+coin_tray = cyl(0.09, 0.016, segs=24, z0=h + 0.02)
+  | move(0.04, -0.18, 0)
+  | mat("tray_red", color=(0.72, 0.18, 0.18), roughness=0.35)
+
+# Registrierkasse rechts auf dem Tresen (x = +0.52)
+_reg_drawer = box(0.40, 0.36, 0.10, z0=h + 0.02) | bevel(top_rim, 0.008, segs=1) | move(0.52, 0.04, 0)
+_reg_body = box(0.32, 0.24, 0.14, z0=h + 0.11) | bevel(top_rim, 0.014, segs=1) | move(0.52, 0.06, 0)
+_reg_pole = cyl(0.014, 0.15, segs=12, z0=h + 0.23) | move(0.62, -0.02, 0)
+_reg_cust = box(0.16, 0.04, 0.065, at=(0.62, -0.02, h + 0.38))
+  | bevel(all, 0.006, segs=1)
+cash_register = union([_reg_drawer, _reg_body, _reg_pole, _reg_cust])
+  | mat("pos_anthracite", color=(0.18, 0.19, 0.21), metallic=0.25, roughness=0.42)
+
+cust_display = box(0.13, 0.010, 0.042, at=(0.62, -0.041, h + 0.38))
+  | mat("led_green", color=(0.20, 0.85, 0.42), emissive=(0.18, 0.80, 0.38), emissive_strength=1.4, roughness=0.2)

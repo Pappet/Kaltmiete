@@ -433,7 +433,7 @@ fn residents_go_to_work_on_the_first_day() {
         let workers: BTreeSet<AgentId> = events
             .iter()
             .filter(|e| matches!(e.kind, TaskEventKind::Arrived { .. }))
-            .filter(|e| e.interaction_id == duty && roles[&e.agent] == role)
+            .filter(|e| e.interaction_id.as_deref() == Some(duty) && roles[&e.agent] == role)
             .map(|e| e.agent)
             .collect();
         let expected = roles.values().filter(|r| *r == role).count();
@@ -680,7 +680,7 @@ fn routine(seed: u64, last_day: u64) -> Routine {
         }
         for ev in sim.drain_task_events() {
             if let TaskEventKind::Arrived { ends_at } = ev.kind
-                && ev.interaction_id == "bed.sleep"
+                && ev.interaction_id.as_deref() == Some("bed.sleep")
                 && ends_at.ticks() - ev.at.ticks() < 30 * SimTime::TICKS_PER_MINUTE
             {
                 short_sleeps.push((ev.at, ev.agent));
@@ -689,9 +689,11 @@ fn routine(seed: u64, last_day: u64) -> Routine {
                 started
                     .entry(ev.agent)
                     .or_default()
-                    .push((ev.at, ev.interaction_id.clone()));
+                    .push((ev.at, ev.interaction_id.clone().unwrap_or_default()));
             }
-            if duty_interactions[&role_of[&ev.agent]].contains(&ev.interaction_id) {
+            if duty_interactions[&role_of[&ev.agent]]
+                .contains(ev.interaction_id.as_deref().unwrap_or_default())
+            {
                 let first = match ev.kind {
                     TaskEventKind::Started { .. } => &mut departures,
                     TaskEventKind::Arrived { .. } => &mut arrivals,
@@ -996,7 +998,7 @@ fn everyone_showers_daily_but_not_twice_in_a_row() {
             sim.run_until(sim.now() + 10 * SimTime::TICKS_PER_MINUTE, true);
             for ev in sim.drain_task_events() {
                 if !matches!(ev.kind, TaskEventKind::Arrived { .. })
-                    || ev.interaction_id != "shower.use"
+                    || ev.interaction_id.as_deref() != Some("shower.use")
                 {
                     continue;
                 }
@@ -1068,14 +1070,14 @@ fn housed_residents_never_use_the_shelter() {
                     .get::<KnownPlaces>(agent)
                     .is_some_and(|k| k.home.is_some());
                 let place = world
-                    .get::<SmartObject>(world.resource::<ObjectIndex>().0[&ev.object_id])
+                    .get::<SmartObject>(world.resource::<ObjectIndex>().0[&ev.object_id.unwrap()])
                     .unwrap()
                     .place;
                 assert!(
                     !(has_home && shelter.contains(&place)),
                     "Seed {seed}: {} mit Wohnung nutzt {} in der Notunterkunft um {}",
                     ev.agent,
-                    ev.interaction_id,
+                    ev.task_id,
                     ev.at
                 );
             }
@@ -1197,7 +1199,7 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             sim.run_until(SimTime::at(day, 0, 0), true);
             for ev in sim.drain_task_events() {
                 if matches!(ev.kind, TaskEventKind::Started { .. }) {
-                    started.insert(ev.interaction_id.clone());
+                    started.insert(ev.task_id.clone());
                 }
             }
         }

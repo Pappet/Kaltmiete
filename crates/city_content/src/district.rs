@@ -4,7 +4,9 @@
 //! Die Raum-Rechtecke im Rastermaß 0,5 m dienen gleichzeitig als Geometriequelle
 //! für den Graubox-Generator in M3 (Entscheidung 0005).
 
+use crate::balance::check_heat_loss;
 use crate::registry::ContentError;
+use crate::validator::{Issues, Rule, district_scope};
 use city_core::{PlaceId, SimTime, Weekday};
 use city_nav::{
     EdgeKind, FLOOR_HEIGHT_METERS, PlaceEdge, PlaceGraph, Route, stairs_cost_ticks,
@@ -218,6 +220,11 @@ pub struct BuildingDef {
     pub owner: String,
     #[serde(default = "default_floors")]
     pub floors: u8,
+    /// Wärmeverlust der Räume ohne laufende Heizung: Anteil der Differenz zur
+    /// Außentemperatur pro Spielstunde (Raumklima 2.7, Notiz 0023). `None`
+    /// heißt Standardwert aus `balance.ron`; ein Raum kann ihn überschreiben.
+    #[serde(default)]
+    pub heat_loss_per_hour: Option<f32>,
     #[serde(default)]
     pub units: Vec<UnitDef>,
 }
@@ -283,6 +290,10 @@ pub struct RoomDef {
     pub opening_hours: Option<OpeningHours>,
     #[serde(default = "default_room_capacity")]
     pub capacity: u16,
+    /// Wärmeverlust nur dieses Raums; überschreibt den des Gebäudes
+    /// ([`BuildingDef::heat_loss_per_hour`]).
+    #[serde(default)]
+    pub heat_loss_per_hour: Option<f32>,
     #[serde(default)]
     pub objects: Vec<PlacedObjectDef>,
 }
@@ -403,6 +414,10 @@ pub struct DistrictLayout {
     graph: PlaceGraph,
     /// Möblierung, nach stabiler Objekt-ID sortiert.
     objects: Vec<PlacedObject>,
+    /// Gültige, im Graphen verbundene Portale als Schlüsselpaare in
+    /// Definitionsreihenfolge (Validator, Notiz 0020). Abgelehnte Portale
+    /// (Regel 2) fehlen.
+    connected_portals: Vec<(String, String)>,
 }
 
 impl DistrictLayout {
@@ -414,16 +429,36 @@ impl DistrictLayout {
 
     /// Validiert eine [`DistrictDef`] und vergibt deterministische [`PlaceId`]s
     /// ab `start_place_id` (genutzt von [`crate::Registry`] für eindeutige IDs
-    /// über mehrere geladene Viertel hinweg).
+    /// über mehrere geladene Viertel hinweg). Liefert den ersten Befund von
+    /// [`Self::compile_checked`] als Fehler.
     pub fn compile_with_offset(
         def: &DistrictDef,
         start_place_id: u32,
     ) -> Result<Self, ContentError> {
+        let mut issues = Issues::default();
+        let layout = Self::compile_checked(def, start_place_id, &mut issues);
+        issues.into_result().map(|()| layout)
+    }
+
+    /// Wie [`Self::compile_with_offset`], meldet aber **alle** Befunde in
+    /// `issues` (Validator, Notiz 0020) und baut das Layout aus allem, was
+    /// gültig ist: Doppelte Orte und fehlerhafte Portale fehlen darin.
+    pub(crate) fn compile_checked(
+        def: &DistrictDef,
+        start_place_id: u32,
+        issues: &mut Issues,
+    ) -> Self {
+        let scope = district_scope(&def.id);
+        let scope = scope.as_str();
         if def.id.trim().is_empty() {
-            return Err(ContentError::Invalid {
-                id: String::new(),
-                reason: "Viertel-ID darf nicht leer sein".into(),
-            });
+            issues.push(
+                Rule::Schema,
+                scope,
+                ContentError::Invalid {
+                    id: String::new(),
+                    reason: "Viertel-ID darf nicht leer sein".into(),
+                },
+            );
         }
 
         // 1. Eindeutigkeit aller IDs (auch über Gebäude, Einheiten und Orte hinweg
@@ -433,69 +468,122 @@ impl DistrictLayout {
         let mut street_keys = Vec::new();
         // Objekt-ID → (Objekttyp, Ort); eigener Namensraum neben den Orten.
         let mut raw_objects: BTreeMap<String, (String, String)> = BTreeMap::new();
-        let mut add_objects =
-            |place: &str, objects: &[PlacedObjectDef]| -> Result<(), ContentError> {
-                for obj in objects {
-                    ensure_non_empty(&obj.id, "object")?;
-                    ensure_non_empty(&obj.object_type, "object_type")?;
-                    if raw_objects
-                        .insert(obj.id.clone(), (obj.object_type.clone(), place.to_owned()))
-                        .is_some()
-                    {
-                        return Err(ContentError::DuplicateId {
+        let mut add_objects = |issues: &mut Issues, place: &str, objects: &[PlacedObjectDef]| {
+            for obj in objects {
+                let ok = issues.check(Rule::Schema, scope, ensure_non_empty(&obj.id, "object"))
+                    & issues.check(
+                        Rule::Schema,
+                        scope,
+                        ensure_non_empty(&obj.object_type, "object_type"),
+                    );
+                if !ok {
+                    continue;
+                }
+                if raw_objects.contains_key(&obj.id) {
+                    issues.push(
+                        Rule::Schema,
+                        scope,
+                        ContentError::DuplicateId {
                             kind: "object",
                             id: obj.id.clone(),
-                        });
-                    }
+                        },
+                    );
+                    continue;
                 }
-                Ok(())
-            };
+                raw_objects.insert(obj.id.clone(), (obj.object_type.clone(), place.to_owned()));
+            }
+        };
 
         for building in &def.buildings {
-            ensure_non_empty(&building.id, "building")?;
+            issues.check(
+                Rule::Schema,
+                scope,
+                ensure_non_empty(&building.id, "building"),
+            );
             if building.floors == 0 {
-                return Err(ContentError::Invalid {
-                    id: building.id.clone(),
-                    reason: "Gebäude muss mindestens 1 Stockwerk (floors >= 1) haben".into(),
-                });
+                issues.push(
+                    Rule::Schema,
+                    scope,
+                    ContentError::Invalid {
+                        id: building.id.clone(),
+                        reason: "Gebäude muss mindestens 1 Stockwerk (floors >= 1) haben".into(),
+                    },
+                );
+            }
+            if let Some(Err(reason)) = building.heat_loss_per_hour.map(check_heat_loss) {
+                issues.push(
+                    Rule::Schema,
+                    scope,
+                    ContentError::Invalid {
+                        id: building.id.clone(),
+                        reason,
+                    },
+                );
             }
             if !all_scope_ids.insert(building.id.clone()) {
-                return Err(ContentError::DuplicateId {
-                    kind: "building",
-                    id: building.id.clone(),
-                });
+                issues.push(
+                    Rule::Schema,
+                    scope,
+                    ContentError::DuplicateId {
+                        kind: "building",
+                        id: building.id.clone(),
+                    },
+                );
             }
             for unit in &building.units {
-                ensure_non_empty(&unit.id, "unit")?;
+                issues.check(Rule::Schema, scope, ensure_non_empty(&unit.id, "unit"));
                 if !all_scope_ids.insert(unit.id.clone()) {
-                    return Err(ContentError::DuplicateId {
-                        kind: "unit",
-                        id: unit.id.clone(),
-                    });
+                    issues.push(
+                        Rule::Schema,
+                        scope,
+                        ContentError::DuplicateId {
+                            kind: "unit",
+                            id: unit.id.clone(),
+                        },
+                    );
                 }
-                validate_occupancy(unit)?;
+                issues.check(Rule::Schema, scope, validate_occupancy(unit));
                 for room in &unit.rooms {
-                    ensure_non_empty(&room.id, "place")?;
+                    issues.check(Rule::Schema, scope, ensure_non_empty(&room.id, "place"));
                     if i32::from(room.floor) >= i32::from(building.floors) {
-                        return Err(ContentError::Invalid {
-                            id: room.id.clone(),
-                            reason: format!(
-                                "Stockwerk {} liegt außerhalb von Gebäude `{}` (floors: {})",
-                                room.floor, building.id, building.floors
-                            ),
-                        });
+                        issues.push(
+                            Rule::Schema,
+                            scope,
+                            ContentError::Invalid {
+                                id: room.id.clone(),
+                                reason: format!(
+                                    "Stockwerk {} liegt außerhalb von Gebäude `{}` (floors: {})",
+                                    room.floor, building.id, building.floors
+                                ),
+                            },
+                        );
                     }
-                    validate_rect(&room.id, &room.rect)?;
+                    issues.check(Rule::Schema, scope, validate_rect(&room.id, &room.rect));
+                    if let Some(Err(reason)) = room.heat_loss_per_hour.map(check_heat_loss) {
+                        issues.push(
+                            Rule::Schema,
+                            scope,
+                            ContentError::Invalid {
+                                id: room.id.clone(),
+                                reason,
+                            },
+                        );
+                    }
                     if let Some(hours) = &room.opening_hours {
-                        hours.validate(&room.id)?;
+                        issues.check(Rule::Schema, scope, hours.validate(&room.id));
                     }
                     if !all_scope_ids.insert(room.id.clone()) {
-                        return Err(ContentError::DuplicateId {
-                            kind: "place",
-                            id: room.id.clone(),
-                        });
+                        issues.push(
+                            Rule::Schema,
+                            scope,
+                            ContentError::DuplicateId {
+                                kind: "place",
+                                id: room.id.clone(),
+                            },
+                        );
+                        continue;
                     }
-                    add_objects(&room.id, &room.objects)?;
+                    add_objects(issues, &room.id, &room.objects);
                     raw_places.insert(
                         room.id.clone(),
                         RawPlace {
@@ -516,21 +604,26 @@ impl DistrictLayout {
         }
 
         for zone in &def.outdoor {
-            ensure_non_empty(&zone.id, "place")?;
-            validate_rect(&zone.id, &zone.rect)?;
+            issues.check(Rule::Schema, scope, ensure_non_empty(&zone.id, "place"));
+            issues.check(Rule::Schema, scope, validate_rect(&zone.id, &zone.rect));
             if let Some(hours) = &zone.opening_hours {
-                hours.validate(&zone.id)?;
+                issues.check(Rule::Schema, scope, hours.validate(&zone.id));
             }
             if !all_scope_ids.insert(zone.id.clone()) {
-                return Err(ContentError::DuplicateId {
-                    kind: "place",
-                    id: zone.id.clone(),
-                });
+                issues.push(
+                    Rule::Schema,
+                    scope,
+                    ContentError::DuplicateId {
+                        kind: "place",
+                        id: zone.id.clone(),
+                    },
+                );
+                continue;
             }
             if zone.kind == OutdoorZoneKind::Street {
                 street_keys.push(zone.id.clone());
             }
-            add_objects(&zone.id, &zone.objects)?;
+            add_objects(issues, &zone.id, &zone.objects);
             let kind_str = match zone.kind {
                 OutdoorZoneKind::Sidewalk => "sidewalk",
                 OutdoorZoneKind::Street => "street",
@@ -554,17 +647,22 @@ impl DistrictLayout {
         }
 
         for place in &def.outside_world {
-            ensure_non_empty(&place.id, "place")?;
+            issues.check(Rule::Schema, scope, ensure_non_empty(&place.id, "place"));
             if let Some(hours) = &place.opening_hours {
-                hours.validate(&place.id)?;
+                issues.check(Rule::Schema, scope, hours.validate(&place.id));
             }
             if !all_scope_ids.insert(place.id.clone()) {
-                return Err(ContentError::DuplicateId {
-                    kind: "place",
-                    id: place.id.clone(),
-                });
+                issues.push(
+                    Rule::Schema,
+                    scope,
+                    ContentError::DuplicateId {
+                        kind: "place",
+                        id: place.id.clone(),
+                    },
+                );
+                continue;
             }
-            add_objects(&place.id, &place.objects)?;
+            add_objects(issues, &place.id, &place.objects);
             raw_places.insert(
                 place.id.clone(),
                 RawPlace {
@@ -588,19 +686,23 @@ impl DistrictLayout {
         let mut place_keys = BTreeMap::new();
         let mut places = BTreeMap::new();
         let mut graph = PlaceGraph::new();
+        let mut connected_portals = Vec::new();
 
         for (index, (key, raw)) in raw_places.into_iter().enumerate() {
-            let local = u32::try_from(index).map_err(|_| ContentError::Invalid {
-                id: def.id.clone(),
-                reason: "zu viele Orte im Viertel".into(),
-            })?;
-            let raw_id =
-                start_place_id
-                    .checked_add(local)
-                    .ok_or_else(|| ContentError::Invalid {
+            let raw_id = u32::try_from(index)
+                .ok()
+                .and_then(|local| start_place_id.checked_add(local));
+            let Some(raw_id) = raw_id else {
+                issues.push(
+                    Rule::Schema,
+                    scope,
+                    ContentError::Invalid {
                         id: def.id.clone(),
                         reason: "PlaceId-Bereich erschöpft".into(),
-                    })?;
+                    },
+                );
+                break;
+            };
             let id = PlaceId(raw_id);
             place_ids.insert(key.clone(), id);
             place_keys.insert(id, key.clone());
@@ -638,24 +740,34 @@ impl DistrictLayout {
             for (i, (id_a, rect_a)) in rects.iter().enumerate() {
                 for (id_b, rect_b) in &rects[i + 1..] {
                     if rect_a.overlaps(rect_b) {
-                        return Err(ContentError::Invalid {
-                            id: (*id_a).to_owned(),
-                            reason: format!(
-                                "Rechteck überlappt mit `{id_b}` auf Stockwerk {floor}"
-                            ),
-                        });
+                        issues.push(
+                            Rule::Schema,
+                            scope,
+                            ContentError::Invalid {
+                                id: (*id_a).to_owned(),
+                                reason: format!(
+                                    "Rechteck überlappt mit `{id_b}` auf Stockwerk {floor}"
+                                ),
+                            },
+                        );
                     }
                 }
             }
         }
 
-        // 4. Portale validieren und als Kanten in den Ortsgraphen eintragen.
+        // 4. Portale validieren und als Kanten in den Ortsgraphen eintragen
+        //    (Regel 2). Ein fehlerhaftes Portal wird nicht verbunden.
         for portal in &def.portals {
             if portal.a == portal.b {
-                return Err(ContentError::Invalid {
-                    id: portal.a.clone(),
-                    reason: "Portal verbindet einen Ort mit sich selbst".into(),
-                });
+                issues.push(
+                    Rule::Portals,
+                    scope,
+                    ContentError::Invalid {
+                        id: portal.a.clone(),
+                        reason: "Portal verbindet einen Ort mit sich selbst".into(),
+                    },
+                );
+                continue;
             }
             if let Some((px, py)) = portal.position
                 && (!px.is_finite()
@@ -663,85 +775,121 @@ impl DistrictLayout {
                     || px.abs() > MAX_PORTAL_COORD_METERS
                     || py.abs() > MAX_PORTAL_COORD_METERS)
             {
-                return Err(ContentError::Invalid {
-                    id: portal.a.clone(),
-                    reason: format!("ungültige Portal-Position ({px}, {py}) nach `{}`", portal.b),
-                });
+                issues.push(
+                    Rule::Portals,
+                    scope,
+                    ContentError::Invalid {
+                        id: portal.a.clone(),
+                        reason: format!(
+                            "ungültige Portal-Position ({px}, {py}) nach `{}`",
+                            portal.b
+                        ),
+                    },
+                );
+                continue;
             }
-            let id_a = place_ids
-                .get(&portal.a)
-                .copied()
-                .ok_or_else(|| ContentError::Invalid {
-                    id: portal.a.clone(),
-                    reason: format!("unbekannter Portal-Endpunkt `{}`", portal.a),
-                })?;
-            let id_b = place_ids
-                .get(&portal.b)
-                .copied()
-                .ok_or_else(|| ContentError::Invalid {
-                    id: portal.b.clone(),
-                    reason: format!("unbekannter Portal-Endpunkt `{}`", portal.b),
-                })?;
+            let mut endpoint = |key: &str| {
+                let id = place_ids.get(key).copied();
+                if id.is_none() {
+                    issues.push(
+                        Rule::Portals,
+                        scope,
+                        ContentError::Invalid {
+                            id: key.to_owned(),
+                            reason: format!("unbekannter Portal-Endpunkt `{key}`"),
+                        },
+                    );
+                }
+                id
+            };
+            let (Some(id_a), Some(id_b)) = (endpoint(&portal.a), endpoint(&portal.b)) else {
+                continue;
+            };
 
             let meta_a = &places[&id_a];
             let meta_b = &places[&id_b];
-            let cost_ticks = compute_portal_cost(portal, meta_a, meta_b)?;
-            graph.connect(id_a, id_b, portal.kind.edge_kind(), cost_ticks);
+            match compute_portal_cost(portal, meta_a, meta_b) {
+                Ok(cost_ticks) => {
+                    graph.connect(id_a, id_b, portal.kind.edge_kind(), cost_ticks);
+                    connected_portals.push((portal.a.clone(), portal.b.clone()));
+                }
+                Err(error) => issues.push(Rule::Portals, scope, error),
+            }
         }
 
-        // 5. Erreichbarkeit von der Straße prüfen.
+        // 5. Erreichbarkeit von der Straße prüfen (Regel 1).
         if street_keys.is_empty() {
-            return Err(ContentError::Invalid {
-                id: def.id.clone(),
-                reason: "Viertel enthält keine Straße (OutdoorZoneKind::Street)".into(),
-            });
-        }
-        let mut visited = BTreeSet::new();
-        let mut queue = VecDeque::new();
-        for key in &street_keys {
-            let id = place_ids[key];
-            if visited.insert(id) {
-                queue.push_back(id);
-            }
-        }
-        while let Some(cur) = queue.pop_front() {
-            for edge in graph.neighbors(cur) {
-                if visited.insert(edge.to) {
-                    queue.push_back(edge.to);
+            issues.push(
+                Rule::Reachability,
+                scope,
+                ContentError::Invalid {
+                    id: def.id.clone(),
+                    reason: "Viertel enthält keine Straße (OutdoorZoneKind::Street)".into(),
+                },
+            );
+        } else {
+            let mut visited = BTreeSet::new();
+            let mut queue = VecDeque::new();
+            for key in &street_keys {
+                let Some(&id) = place_ids.get(key) else {
+                    continue;
+                };
+                if visited.insert(id) {
+                    queue.push_back(id);
                 }
             }
-        }
-        for (id, meta) in &places {
-            if !visited.contains(id) {
-                return Err(ContentError::Invalid {
-                    id: meta.key.clone(),
-                    reason: "Ort ist von der Straße nicht erreichbar".into(),
-                });
+            while let Some(cur) = queue.pop_front() {
+                for edge in graph.neighbors(cur) {
+                    if visited.insert(edge.to) {
+                        queue.push_back(edge.to);
+                    }
+                }
+            }
+            for (id, meta) in &places {
+                if !visited.contains(id) {
+                    issues.push(
+                        Rule::Reachability,
+                        scope,
+                        ContentError::Invalid {
+                            id: meta.key.clone(),
+                            reason: "Ort ist von der Straße nicht erreichbar".into(),
+                        },
+                    );
+                }
             }
         }
 
         let objects = raw_objects
             .into_iter()
-            .map(|(key, (object_type, place))| PlacedObject {
-                key,
-                object_type,
-                place: place_ids[&place],
+            .filter_map(|(key, (object_type, place))| {
+                place_ids.get(&place).map(|&place| PlacedObject {
+                    key,
+                    object_type,
+                    place,
+                })
             })
             .collect();
 
-        Ok(Self {
+        Self {
             district_id: def.id.clone(),
             place_ids,
             place_keys,
             places,
             graph,
             objects,
-        })
+            connected_portals,
+        }
     }
 
     /// Möblierung des Viertels, nach stabiler Objekt-ID sortiert.
     pub fn placed_objects(&self) -> &[PlacedObject] {
         &self.objects
+    }
+
+    /// Gültige Portale des Viertels als Schlüsselpaare `(a, b)` in
+    /// Definitionsreihenfolge; abgelehnte Portale fehlen (Validator, Notiz 0020).
+    pub(crate) fn connected_portals(&self) -> &[(String, String)] {
+        &self.connected_portals
     }
 
     pub fn place_count(&self) -> usize {
@@ -1354,6 +1502,7 @@ DistrictDef(
             address: String::new(),
             owner: String::new(),
             floors: 1,
+            heat_loss_per_hour: None,
             units: vec![],
         });
         let err = DistrictLayout::compile(&def).unwrap_err();
@@ -1481,6 +1630,7 @@ DistrictDef(
             access: AccessRule::Public,
             opening_hours: None,
             capacity: 2,
+            heat_loss_per_hour: None,
             objects: Vec::new(),
         });
         let err = DistrictLayout::compile(&def).unwrap_err();
@@ -1489,6 +1639,28 @@ DistrictDef(
             ContentError::Invalid { ref id, ref reason }
                 if id == "isolated_room" && reason.contains("nicht erreichbar")
         ));
+    }
+
+    /// Raumklima (2.7): Wärmeverlust von Gebäude und Raum liegt in
+    /// `[0, MAX_CLIMATE_RATE_PER_HOUR]`; beide Befunde werden gemeldet.
+    #[test]
+    fn rejects_invalid_heat_loss() {
+        let mut def = base_district();
+        def.buildings[0].heat_loss_per_hour = Some(0.08);
+        def.buildings[0].units[0].rooms[0].heat_loss_per_hour = Some(0.0);
+        DistrictLayout::compile(&def).unwrap();
+
+        def.buildings[0].heat_loss_per_hour = Some(-0.1);
+        def.buildings[0].units[0].rooms[0].heat_loss_per_hour = Some(f32::INFINITY);
+        let mut issues = Issues::default();
+        DistrictLayout::compile_checked(&def, 0, &mut issues);
+        let messages: Vec<String> = issues.0.iter().map(|i| i.error.to_string()).collect();
+        assert_eq!(messages.len(), 2, "{messages:#?}");
+        assert!(
+            messages.iter().all(|m| m.contains("Wärmeverlust")),
+            "{messages:#?}"
+        );
+        assert!(messages[0].contains("house_a"), "{messages:#?}");
     }
 
     #[test]

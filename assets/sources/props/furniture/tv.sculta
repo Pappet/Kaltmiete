@@ -1,0 +1,71 @@
+# Fernseher auf Lowboard (props/furniture/tv.glb)
+# Kaltmiete Basic Asset – Boden bei z = 0.
+# Ausrichtung: Bildschirm zeigt nach -Y (+Z in glTF).
+# Slot `watch`: offset (0, 0, 1.8) -> in Sculta y = -1.8, facing 180° (Blick zum Gerät).
+
+board_w = 1.18
+board_d = 0.42
+leg_h = 0.12
+cab_h = 0.34
+top_z = leg_h + cab_h
+
+# Lowboard-Füße (dunkles Metall)
+_leg = cyl(0.018, leg_h, segs=12, z0=0)
+board_legs = [
+    _leg | move(-board_w/2 + 0.08, -board_d/2 + 0.07, 0),
+    _leg | move( board_w/2 - 0.08, -board_d/2 + 0.07, 0),
+    _leg | move(-board_w/2 + 0.08,  board_d/2 - 0.07, 0),
+    _leg | move( board_w/2 - 0.08,  board_d/2 - 0.07, 0),
+] | mat("dark_metal", color=(0.18, 0.19, 0.21), metallic=0.7, roughness=0.45)
+
+# Lowboard-Korpus (warmes Holz mit offenem Gerätefach vorn)
+_cabinet_outer = box(board_w, board_d, cab_h, z0=leg_h)
+  | bevel(top_rim, 0.008, segs=1)
+  | bevel(vertical, 0.008, segs=1)
+_shelf_cut = box(board_w * 0.44, board_d, cab_h - 0.07, at=(0, -0.05, leg_h + cab_h/2))
+lowboard = _cabinet_outer | cut(_shelf_cut)
+  | mat("wood_oak", color=(0.56, 0.39, 0.24), roughness=0.65)
+
+# Zwei seitliche Schranktüren mit kleinen Metallgriffen
+door_w = board_w * 0.25
+door_l = box(door_w, 0.02, cab_h - 0.05, at=(-board_w/2 + door_w/2 + 0.025, -board_d/2 - 0.005, leg_h + cab_h/2))
+  | bevel(all, 0.004, segs=1)
+  | mat("wood_walnut", color=(0.40, 0.27, 0.17), roughness=0.62)
+door_r = box(door_w, 0.02, cab_h - 0.05, at=( board_w/2 - door_w/2 - 0.025, -board_d/2 - 0.005, leg_h + cab_h/2))
+  | bevel(all, 0.004, segs=1)
+  | mat("wood_walnut", color=(0.40, 0.27, 0.17), roughness=0.62)
+
+handles = [
+    box(0.015, 0.02, 0.07, at=(-board_w/2 + door_w - 0.01, -board_d/2 - 0.02, leg_h + cab_h/2)),
+    box(0.015, 0.02, 0.07, at=( board_w/2 - door_w + 0.01, -board_d/2 - 0.02, leg_h + cab_h/2)),
+] | mat("brushed_steel", color=(0.75, 0.77, 0.79), metallic=0.85, roughness=0.28)
+
+# Receiver / Set-Top-Box im Mittelfach
+receiver = box(0.32, 0.22, 0.055, at=(0, -0.04, leg_h + 0.06))
+  | bevel(all, 0.006, segs=1)
+  | mat("tv_plastic", color=(0.14, 0.15, 0.17), metallic=0.15, roughness=0.42)
+
+# Standfuß des Fernsehers
+_stand_plate = box(0.42, 0.22, 0.018, z0=top_z)
+  | bevel(top_rim, 0.005, segs=1)
+_stand_neck = box(0.11, 0.05, 0.12, at=(0, 0.04, top_z + 0.06))
+tv_stand = union([_stand_plate, _stand_neck])
+  | mat("dark_metal", color=(0.18, 0.19, 0.21), metallic=0.7, roughness=0.45)
+
+# Fernsehgehäuse (43-Zoll-Flachbildschirm, ca. 0,98 × 0,58 m)
+tv_w = 0.98
+tv_h = 0.58
+tv_z0 = top_z + 0.09
+_frame_outer = box(tv_w, 0.048, tv_h, at=(0, 0.02, tv_z0 + tv_h/2))
+  | bevel(all, 0.008, segs=1)
+_bezel_recess = box(tv_w - 0.05, 0.03, tv_h - 0.06, at=(0, -0.006, tv_z0 + tv_h/2 + 0.006))
+tv_frame = _frame_outer | cut(_bezel_recess)
+  | mat("tv_plastic", color=(0.14, 0.15, 0.17), metallic=0.15, roughness=0.42)
+
+# Bildschirmfläche (dunkles Glas mit leichter Reflexion)
+tv_screen = box(tv_w - 0.052, 0.012, tv_h - 0.062, at=(0, -0.001, tv_z0 + tv_h/2 + 0.006))
+  | mat("tv_glass", color=(0.06, 0.07, 0.09), metallic=0.1, roughness=0.10)
+
+# Kleine Standby-LED unten rechts
+standby_led = box(0.016, 0.008, 0.008, at=(tv_w/2 - 0.06, -0.007, tv_z0 + 0.015))
+  | mat("led_red", color=(0.9, 0.15, 0.12), emissive=(0.9, 0.12, 0.10), emissive_strength=1.5, roughness=0.3)

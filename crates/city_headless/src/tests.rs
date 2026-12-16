@@ -39,7 +39,12 @@ fn rules(report: &Report) -> BTreeSet<&str> {
 #[test]
 fn mini_district_meets_all_expectations() {
     let (config, registry) = scenario("mini_7_tage.ron");
-    assert_eq!(config.expectations.len(), 4);
+    assert_eq!(config.expectations.len(), 5);
+    assert!(
+        config
+            .expectations
+            .contains(&Expectation::MoneyConservation)
+    );
     let report = run(&config, &registry).unwrap();
     assert_eq!(report.violations, Vec::new());
     assert_eq!(report.days.len(), 7);
@@ -57,6 +62,105 @@ fn mini_district_meets_all_expectations() {
     let csv = report.to_csv();
     assert!(csv.starts_with("tag,kennzahl,schluessel,wert\n"));
     assert!(csv.contains("\n1,arbeitsstunden,baker,"));
+    // Geld-Kennzahlen: vor dem ersten Zahltag (Tag 7 08:00) bleibt das
+    // Startguthaben stehen.
+    let start = &registry.balance.money.start_balance;
+    for d in &report.days {
+        assert!(d.money.total.is_positive());
+        assert_eq!(d.money.household_min, start.household, "Tag {}", d.day);
+        assert_eq!(d.money.businesses["mini/bakery"], start.business);
+    }
+    assert!(csv.contains("\n1,geldmenge_cent,,"));
+    assert!(csv.contains("\n1,betrieb_cent,mini/bakery,500000\n"));
+}
+
+/// Raumklima-Kennzahlen (2.7): je Wohnung Minimum, Mittel und Stunden unter
+/// 16 °C, dazu der Außentemperatur-Verlauf. Eine Heizung fällt am ersten
+/// Abend aus; nur diese Wohnung kühlt aus.
+#[test]
+fn climate_metrics_show_the_cold_flat() {
+    let registry = registry();
+    let radiator = city_sim::object_id("mini", "b_flat_1_radiator");
+    let curve = &registry.balance.climate.outside_curve;
+    let mut outside_checked = 0;
+    let report = run_with_hook(&config(2, Vec::new()), &registry, |sim| {
+        if sim.now() == SimTime::at(0, 22, 0) {
+            assert!(sim.set_object_flag(radiator, "broken", true));
+        }
+        // Die Simulation führt dieselbe Kurve, die der Report ausgibt: Die
+        // letzte Fortschreibung lag einen Takt vor dem Messpunkt.
+        let updated = SimTime::from_ticks(sim.now().ticks() - SimTime::NEEDS_PERIOD);
+        assert_eq!(
+            sim.room_climate().outside(),
+            outside_temperature(curve, updated),
+            "{}",
+            sim.now()
+        );
+        outside_checked += 1;
+    })
+    .unwrap();
+    assert_eq!(outside_checked, 2 * 24 * 6, "jeder Messpunkt");
+    for d in &report.days {
+        // Kennzahl aus der Kurve (nicht gemessen, siehe `ClimateMetrics`).
+        assert_eq!(&d.climate.outside_hourly, curve, "Tag {}", d.day);
+        assert_eq!(d.climate.apartments.len(), 15, "alle Wohnungen");
+    }
+    let day2 = &report.days[1].climate.apartments;
+    let cold = &day2["mini/b_flat_1"];
+    assert!(cold.min < 14.0 && cold.hours_below_cold >= 18.0, "{cold:?}");
+    for (flat, c) in day2.iter().filter(|(f, _)| *f != "mini/b_flat_1") {
+        assert!(c.min > 20.0 && c.hours_below_cold == 0.0, "{flat}: {c:?}");
+        assert!(c.mean <= c.min + 1.0 && c.mean >= c.min, "{flat}: {c:?}");
+    }
+    let csv = report.to_csv();
+    assert!(csv.contains("\n2,stunden_unter_16_wohnung,mini/b_flat_1,"));
+    assert!(csv.contains("\n1,temp_mittel_wohnung,mini/a_flat_1,"));
+    assert!(csv.contains(&format!("\n1,aussentemperatur,14,{:.1}\n", curve[14])));
+}
+
+/// Abnahme #50: Über den ersten Zahltag (Tag 8, Montag 08:00) bleibt die
+/// Geld-Erhaltung grün, und die Ströme stehen im Report. Eine absichtliche
+/// Buchung ohne Gegenbuchung an Tag 3 wird mit Tag und Betrag gemeldet –
+/// genau einmal, am Tag, an dem sie geschah.
+#[test]
+fn money_conservation_reports_day_and_amount() {
+    let registry = registry();
+    let config = config(8, vec![Expectation::MoneyConservation]);
+    let account = AccountId::business("mini", "kiosk");
+    let injected_at = SimTime::at(2, 12, 0);
+    let mut injected = 0;
+    let report = run_with_hook(&config, &registry, |sim| {
+        if sim.now() == injected_at {
+            sim.inject_unbalanced_booking(&account, Money(1_234))
+                .unwrap();
+            injected += 1;
+        }
+    })
+    .unwrap();
+    assert_eq!(injected, 1);
+    assert_eq!(report.violations.len(), 1, "{:?}", report.violations);
+    let v = &report.violations[0];
+    assert_eq!(
+        v.to_string(),
+        "Tag 3, Regel „Geld-Erhaltung“: Geldmenge änderte sich um 12,34 €, protokollierte \
+         Außenwelt-Ströme um 0,00 €: 12,34 € ohne Gegenbuchung"
+    );
+
+    // Tag 8 ist der erste Zahltag: Löhne, Renten, Sozialleistung fließen.
+    let payday = &report.days[7].money;
+    for cat in ["lohn_pendeljob", "rente", "sozialleistung"] {
+        assert!(payday.inflows[cat].is_positive(), "{cat}: {payday:?}");
+    }
+    assert!(payday.outflows.is_empty());
+    let before = &report.days[6].money;
+    let net_in: Money = payday.inflows.values().sum();
+    assert_eq!(payday.total - before.total, net_in);
+    let baker_wage = registry.roles["baker"].weekly_income();
+    assert_eq!(
+        before.businesses["mini/bakery"] - payday.businesses["mini/bakery"],
+        Money(baker_wage.cents() * 2)
+    );
+    assert!(payday.household_median > before.household_median);
 }
 
 /// Abnahme #14: Bäckerei ohne Personal schlägt mit lesbarer Meldung fehl.
@@ -160,6 +264,41 @@ fn report_does_not_change_the_simulation() {
     }
 }
 
+/// Minimum und Median der Haushaltskassen zählen weggezogene Haushalte nicht
+/// mit, obwohl deren Konto mit Stand null im Kontenbuch stehen bleibt.
+#[test]
+fn money_metrics_skip_households_that_moved_away() {
+    let registry = registry();
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let start = registry.balance.money.start_balance.household;
+    let before = sim.ledger().clone();
+    let metrics = money_metrics(&before, &before, sim.world().resource::<Households>());
+    assert_eq!(metrics.household_min, start);
+
+    let (&gone, household) = sim
+        .world()
+        .resource::<Households>()
+        .0
+        .iter()
+        .next()
+        .unwrap();
+    for id in household.members.clone() {
+        assert!(sim.despawn_agent(id));
+    }
+    let after = sim.ledger().clone();
+    assert_eq!(
+        after.balance(&AccountId::Household(gone)),
+        Some(Money::ZERO)
+    );
+    assert!(!sim.world().resource::<Households>().0.contains_key(&gone));
+    let metrics = money_metrics(&before, &after, sim.world().resource::<Households>());
+    assert_eq!(metrics.household_min, start);
+    assert_eq!(metrics.household_median, start);
+    // Das Restguthaben ging als Wegzug an die Außenwelt.
+    assert_eq!(metrics.outflows["wegzug"], start);
+}
+
 #[test]
 fn scenario_with_unknown_district_is_rejected() {
     let mut registry = registry();
@@ -247,41 +386,4 @@ fn profile_layer_counts_spans() {
     assert!(inner.max <= inner.total);
     let table = layer.table(outer.total);
     assert!(table.contains("system innen"), "{table}");
-}
-
-/// Profil #42 (Feature `profile`): Mit Profil-Layer simuliert der Runner
-/// bitgleich, und jedes System der Simulation erscheint einmal je
-/// Schedule-Lauf im Profil.
-#[cfg(feature = "profile")]
-#[test]
-fn profile_keeps_the_simulation() {
-    use crate::profile::ProfileLayer;
-    use tracing_subscriber::layer::SubscriberExt as _;
-
-    let registry = registry();
-    let config = config(2, Vec::new());
-    let plain = run(&config, &registry).unwrap();
-    let layer = ProfileLayer::default();
-    let subscriber = tracing_subscriber::registry().with(layer.clone());
-    // Die Welt entsteht im Gültigkeitsbereich des Subscribers, sonst blieben
-    // die System-Spans stumm (`bevy_ecs` legt sie beim Hinzufügen der Systeme
-    // an).
-    let profiled =
-        tracing::subscriber::with_default(subscriber, || run(&config, &registry).unwrap());
-    assert_eq!(profiled, plain);
-    let runs: u64 = plain.days.iter().map(|d| d.schedule_runs).sum();
-    let stats = layer.snapshot();
-    for key in [
-        "schedule DefaultSchedule",
-        "system apply_intents",
-        "system wake_agents",
-        "system decide_actions",
-        "system advance_travel",
-        "system advance_interactions",
-        "system generate_day_plans_system",
-    ] {
-        assert_eq!(stats.get(key).map(|s| s.count), Some(runs), "{key}");
-    }
-    assert!(stats["decide_evaluate_agent"].count > 0);
-    assert!(stats["decide_evaluate"].count <= runs);
 }

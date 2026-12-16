@@ -8,7 +8,7 @@
 //!
 //! Die Wanduhr steht nur hier im Runner, nie in der Simulation. Die Layer
 //! beobachtet nur; Entscheidungen und Zustands-Hash bleiben unverändert (Test
-//! `profile_keeps_the_simulation`).
+//! `profile_keeps_the_simulation` in `tests/profile.rs`).
 //!
 //! Gemessen wird beim Betreten und Verlassen eines Spans (`on_enter`,
 //! `on_exit`), nicht bei Erzeugung und Ende: Die System-Spans von `bevy_ecs`

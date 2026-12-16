@@ -1,0 +1,68 @@
+# Sofa (props/furniture/sofa.glb)
+# Kaltmiete Basic Asset – Zweisitzer-Altbau-Sofa, Boden bei z = 0.
+# Ausrichtung: -Y ist vorn (+Z in glTF), +Y ist Rückenlehne (-Z in glTF).
+# Slot `sit`: offset (0, 0, 0.3) -> in Sculta y = -0.3, facing 0° (Blick nach -Y).
+
+w = 1.84
+d = 0.86
+leg_h = 0.14
+base_h = 0.18
+arm_w = 0.17
+arm_h = 0.60
+back_h = 0.80
+
+# Vier leicht konische Holzfüße
+_leg = cone(0.022, 0.034, leg_h, segs=16, z0=0)
+legs = [
+    _leg | move(-w/2 + 0.10, -d/2 + 0.10, 0),
+    _leg | move( w/2 - 0.10, -d/2 + 0.10, 0),
+    _leg | move(-w/2 + 0.10,  d/2 - 0.10, 0),
+    _leg | move( w/2 - 0.10,  d/2 - 0.10, 0),
+] | mat("wood_walnut", color=(0.35, 0.23, 0.15), roughness=0.62)
+
+# Korpus (Unterbau, Armlehnen, Rückwand) – warmes Terrakotta-Polster
+_base = box(w - 0.04, d - 0.06, base_h, at=(0, 0.01, leg_h + base_h/2 - 0.01))
+  | bevel(bottom_rim, 0.015, segs=1)
+  | bevel(vertical, 0.02, segs=2)
+
+_arm_l = box(arm_w, d - 0.04, arm_h - leg_h, at=(-w/2 + arm_w/2, 0.01, leg_h + (arm_h - leg_h)/2))
+  | bevel(top_rim, 0.035, segs=2)
+  | bevel(vertical, 0.025, segs=2)
+
+_arm_r = box(arm_w, d - 0.04, arm_h - leg_h, at=( w/2 - arm_w/2, 0.01, leg_h + (arm_h - leg_h)/2))
+  | bevel(top_rim, 0.035, segs=2)
+  | bevel(vertical, 0.025, segs=2)
+
+_back = box(w - 0.06, 0.18, back_h - leg_h, at=(0, d/2 - 0.10, leg_h + (back_h - leg_h)/2))
+  | bevel(top_rim, 0.035, segs=2)
+  | bevel(vertical, 0.025, segs=2)
+
+body = union([_base, _arm_l, _arm_r, _back])
+  | mat("sofa_fabric", color=(0.56, 0.32, 0.25), roughness=0.88)
+
+# Zwei Sitzkissen (Sitzhöhe ~0,44 m)
+seat_w = (w - 2 * arm_w - 0.05) / 2
+_seat_c = box(seat_w, d - 0.22, 0.145, z0=leg_h + base_h - 0.02)
+  | bevel(all, 0.035, segs=2)
+
+seat_left = _seat_c | move(-seat_w/2 - 0.012, -0.08, 0)
+  | mat("sofa_cushion", color=(0.61, 0.36, 0.28), roughness=0.90)
+seat_right = _seat_c | move( seat_w/2 + 0.012, -0.08, 0)
+  | mat("sofa_cushion", color=(0.61, 0.36, 0.28), roughness=0.90)
+
+# Zwei Rückenkissen (leicht nach hinten an die Lehne gelehnt)
+_back_c = box(seat_w - 0.02, 0.15, 0.36, at=(0, 0, 0))
+  | bevel(all, 0.04, segs=2)
+  | rot(-10, 0, 0)
+
+back_left = _back_c | move(-seat_w/2 - 0.012, d/2 - 0.24, 0.61)
+  | mat("sofa_cushion", color=(0.61, 0.36, 0.28), roughness=0.90)
+back_right = _back_c | move( seat_w/2 + 0.012, d/2 - 0.24, 0.61)
+  | mat("sofa_cushion", color=(0.61, 0.36, 0.28), roughness=0.90)
+
+# Ein helles Dekokissen für wohnlichen Charakter (lehnt vorn in der linken Ecke)
+accent_pillow = box(0.30, 0.11, 0.28, at=(0, 0, 0))
+  | bevel(all, 0.036, segs=2)
+  | rot(-16, 10, -24)
+  | move(-w/2 + arm_w + 0.19, -0.02, 0.57)
+  | mat("pillow_mustard", color=(0.78, 0.63, 0.32), roughness=0.88)

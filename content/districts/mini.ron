@@ -66,6 +66,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "a_flat_1_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "a_flat_1_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_1_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "a_flat_1_sofa", object_type: "sofa"),
@@ -113,6 +114,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 3,
                             objects: [
+                                PlacedObjectDef(id: "a_flat_2_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "a_flat_2_bed", object_type: "bed"),
                                 PlacedObjectDef(id: "a_flat_2_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_2_faucet", object_type: "faucet"),
@@ -145,6 +147,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "a_flat_3_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "a_flat_3_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_3_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "a_flat_3_sofa", object_type: "sofa"),
@@ -191,6 +194,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "a_flat_4_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "a_flat_4_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_4_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "a_flat_4_sofa", object_type: "sofa"),
@@ -236,6 +240,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "a_flat_5_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "a_flat_5_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_5_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "a_flat_5_sofa", object_type: "sofa"),
@@ -284,6 +289,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "a_flat_6_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "a_flat_6_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_6_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "a_flat_6_sofa", object_type: "sofa"),
@@ -394,6 +400,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "b_flat_1_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "b_flat_1_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "b_flat_1_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "b_flat_1_sofa", object_type: "sofa"),
@@ -441,6 +448,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "b_flat_2_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "b_flat_2_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "b_flat_2_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "b_flat_2_sofa", object_type: "sofa"),
@@ -486,6 +494,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "b_flat_3_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "b_flat_3_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "b_flat_3_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "b_flat_3_sofa", object_type: "sofa"),
@@ -532,6 +541,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "b_flat_4_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "b_flat_4_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "b_flat_4_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "b_flat_4_sofa", object_type: "sofa"),
@@ -579,6 +589,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "b_flat_5_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "b_flat_5_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "b_flat_5_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "b_flat_5_sofa", object_type: "sofa"),
@@ -625,6 +636,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "b_flat_6_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "b_flat_6_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "b_flat_6_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "b_flat_6_sofa", object_type: "sofa"),
@@ -665,6 +677,9 @@ DistrictDef(
             address: "Ackerstraße 7",
             owner: "landlord_c",
             floors: 2,
+            // Altbau mit schlechter Dämmung: kühlt ohne Heizung schneller aus
+            // (Raumklima 2.7; Standard 0,055 aus `balance.ron`).
+            heat_loss_per_hour: Some(0.08),
             units: [
                 UnitDef(
                     id: "c_common",
@@ -703,6 +718,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "c_flat_1_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "c_flat_1_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "c_flat_1_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "c_flat_1_sofa", object_type: "sofa"),
@@ -750,6 +766,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "c_flat_2_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "c_flat_2_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "c_flat_2_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "c_flat_2_sofa", object_type: "sofa"),
@@ -796,6 +813,7 @@ DistrictDef(
                             access: HouseholdOnly,
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "c_flat_3_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "c_flat_3_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "c_flat_3_faucet", object_type: "faucet"),
                             ],
@@ -807,6 +825,10 @@ DistrictDef(
                             rect: GridRect(x: 88, y: -10, w: 10, h: 10),
                             access: HouseholdOnly,
                             capacity: 4,
+                            // Pflichtobjekt Schlafplatz (Validator-Regel 4, Notiz 0020).
+                            objects: [
+                                PlacedObjectDef(id: "c_flat_3_bed_1", object_type: "bed"),
+                            ],
                         ),
                         RoomDef(
                             id: "c_flat_3_bath",
@@ -845,6 +867,7 @@ DistrictDef(
                             opening_hours: Some(OpeningHours(days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday], open_minute: 420, close_minute: 1080)),
                             capacity: 10,
                             objects: [
+                                PlacedObjectDef(id: "bakery_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "bakery_counter_1", object_type: "bakery_counter"),
                             ],
                         ),
@@ -898,6 +921,7 @@ DistrictDef(
                             opening_hours: Some(OpeningHours(days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday], open_minute: 480, close_minute: 1080)),
                             capacity: 6,
                             objects: [
+                                PlacedObjectDef(id: "kiosk_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "kiosk_counter_1", object_type: "kiosk_counter"),
                                 PlacedObjectDef(id: "kiosk_counter_2", object_type: "kiosk_counter"),
                             ],
@@ -934,6 +958,7 @@ DistrictDef(
                             access: Public,
                             capacity: 30,
                             objects: [
+                                PlacedObjectDef(id: "community_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "community_sofa", object_type: "sofa"),
                             ],
                         ),

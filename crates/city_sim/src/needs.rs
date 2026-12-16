@@ -13,15 +13,158 @@
 //! Änderung der Rate (Interaktion beginnt oder endet) zuerst bis zu diesem
 //! Zeitpunkt fortgeschrieben (`advance_needs`). Ein periodisches System gibt es
 //! nicht mehr.
+//!
+//! **Abbauraten-Modifikatoren je Agent** ([`NeedModifiers`], Raumklima 2.7,
+//! Notiz 0023): Die Abbaurate eines Agenten ist die Grundrate aus
+//! `needs.ron`, verändert durch Modifikatoren je Quelle (heute die
+//! Raumtemperatur, ab 2.11 Status-Effekte). Jede Änderung läuft über
+//! [`set_rate_modifier`]: erst bis jetzt mit den alten Raten fortschreiben,
+//! dann die neuen setzen. So bleibt die analytische Fortschreibung exakt.
 
-use crate::components::Needs;
+use crate::components::{Agent, Needs, PlayerControlled};
+use crate::determinism::StateHasher;
+use crate::objects::{ActiveInteraction, ObjectCatalog, active_gains};
+use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_core::SimTime;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// Abbauraten pro Spielstunde, aus der Content-Registry übernommen.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct NeedRates(pub BTreeMap<String, f32>);
+
+/// Herkunft eines Abbauraten-Modifikators. Varianten nur anhängen; die
+/// Reihenfolge bestimmt die Rechenreihenfolge (deterministisch).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ModifierSource {
+    /// Temperatur des Raums, in dem der Agent ist (Raumklima 2.7).
+    RoomClimate,
+}
+
+impl ModifierSource {
+    const fn hash_tag(self) -> u64 {
+        match self {
+            ModifierSource::RoomClimate => 1,
+        }
+    }
+}
+
+/// Veränderung der Abbaurate eines Bedürfnisses:
+/// `rate = grundrate · factor + extra_per_hour`. Komfort hat die Grundrate 0,
+/// braucht also den additiven Teil; Status-Effekte (2.11, z. B. Energie
+/// ×1,5) den Faktor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RateModifier {
+    pub factor: f32,
+    pub extra_per_hour: f32,
+}
+
+impl RateModifier {
+    /// Nur zusätzlicher Abbau pro Spielstunde.
+    pub const fn extra(per_hour: f32) -> Self {
+        Self {
+            factor: 1.0,
+            extra_per_hour: per_hour,
+        }
+    }
+}
+
+/// Abbauraten-Modifikatoren eines Agenten je Quelle und Bedürfnis. Gehört
+/// zum Zustand und geht in den Hash. Ohne Komponente gelten die Grundraten.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct NeedModifiers(pub BTreeMap<ModifierSource, BTreeMap<String, RateModifier>>);
+
+impl NeedModifiers {
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.0.len() as u64);
+        for (source, needs) in &self.0 {
+            h.write_u64(source.hash_tag());
+            h.write_u64(needs.len() as u64);
+            for (need, m) in needs {
+                h.write_str(need);
+                h.write_f32(m.factor);
+                h.write_f32(m.extra_per_hour);
+            }
+        }
+    }
+}
+
+/// Abbauraten eines Agenten: Grundraten mit allen Modifikatoren, Quellen in
+/// fester Reihenfolge. Ohne Modifikatoren die Grundraten selbst.
+pub fn effective_rates<'a>(
+    base: &'a NeedRates,
+    mods: Option<&NeedModifiers>,
+) -> Cow<'a, NeedRates> {
+    let Some(mods) = mods.filter(|m| !m.0.is_empty()) else {
+        return Cow::Borrowed(base);
+    };
+    let mut rates = base.clone();
+    for needs in mods.0.values() {
+        for (need, m) in needs {
+            let rate = rates.0.entry(need.clone()).or_insert(0.0);
+            *rate = *rate * m.factor + m.extra_per_hour;
+        }
+    }
+    Cow::Owned(rates)
+}
+
+/// Abbauraten des Agenten `entity` (Grundraten aus der Welt plus seine
+/// Modifikatoren).
+pub fn agent_rates(world: &World, entity: Entity) -> Cow<'_, NeedRates> {
+    effective_rates(
+        world.resource::<NeedRates>(),
+        world.get::<NeedModifiers>(entity),
+    )
+}
+
+/// Setzt die Modifikatoren der Quelle `source` für `entity` (leer heißt
+/// entfernen). Ändert sich etwas, werden die Bedürfnisse zuerst mit den
+/// alten Raten und den Gewinnen der laufenden Interaktion bis jetzt
+/// fortgeschrieben; danach gelten die neuen Raten ab diesem Tick. Der
+/// Weckreiz einer laufenden Interaktion wird neu berechnet
+/// ([`crate::objects::rewake_after_rate_change`]). `true`, wenn sich etwas
+/// geändert hat.
+pub(crate) fn set_rate_modifier(
+    world: &mut World,
+    entity: Entity,
+    source: ModifierSource,
+    modifier: BTreeMap<String, RateModifier>,
+) -> bool {
+    let current = world
+        .get::<NeedModifiers>(entity)
+        .and_then(|m| m.0.get(&source));
+    let unchanged = match current {
+        Some(old) => *old == modifier,
+        None => modifier.is_empty(),
+    };
+    if unchanged || world.get::<Agent>(entity).is_none() {
+        return false;
+    }
+    let now = world.resource::<Clock>().now;
+    let gains = active_gains(
+        world.resource::<ObjectCatalog>(),
+        world.get::<ActiveInteraction>(entity),
+    );
+    let old_rates = agent_rates(world, entity).into_owned();
+    if let Some(mut needs) = world.get_mut::<Needs>(entity) {
+        advance_needs(&mut needs, now, &old_rates, &gains);
+    }
+    let mut mods = world
+        .get::<NeedModifiers>(entity)
+        .cloned()
+        .unwrap_or_default();
+    if modifier.is_empty() {
+        mods.0.remove(&source);
+    } else {
+        mods.0.insert(source, modifier);
+    }
+    world.entity_mut(entity).insert(mods);
+    if world.get::<PlayerControlled>(entity).is_none() {
+        crate::objects::rewake_after_rate_change(world, entity);
+    }
+    true
+}
 
 /// Zusätzliche Änderungsraten pro Spielstunde (z. B. aus `ChangeNeedOverTime`
 /// einer laufenden Interaktion), nach Bedürfnis-ID.

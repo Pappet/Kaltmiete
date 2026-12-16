@@ -1,0 +1,29 @@
+# Umzugskarton, geschlossen (props/clutter/cardboard_box.glb)
+# Kaltmiete Basic Asset – Standard-Umzugskarton (54×36×38 cm) mit Klebeband und Grifflöchern, Boden bei z = 0.
+# Passt u. a. zur Interaktion `carry_box` und ein-/ausziehenden Mietern.
+
+w = 0.54
+d = 0.36
+h = 0.38
+
+# Kartonkörper mit zwei seitlichen Grifflöchern
+_box_outer = box(w, d, h, z0=0)
+  | bevel(vertical, 0.006, segs=1)
+  | bevel(top_rim, 0.004, segs=1)
+
+_grip_l = box(0.04, 0.11, 0.036, at=(-w/2, 0, h - 0.10)) | bevel(vertical, 0.010, segs=1)
+_grip_r = box(0.04, 0.11, 0.036, at=( w/2, 0, h - 0.10)) | bevel(vertical, 0.010, segs=1)
+
+carton = (_box_outer | cut(_grip_l) | cut(_grip_r))
+  | mat("cardboard", color=(0.68, 0.52, 0.34), roughness=0.88)
+
+# Braunes Paketklebeband über die Deckelnaht und seitlich heruntergeklappt
+_tape_top = box(w + 0.004, 0.055, 0.004, z0=h)
+_tape_l = box(0.004, 0.055, 0.075, at=(-w/2 - 0.001, 0, h - 0.035))
+_tape_r = box(0.004, 0.055, 0.075, at=( w/2 + 0.001, 0, h - 0.035))
+packing_tape = union([_tape_top, _tape_l, _tape_r])
+  | mat("packing_tape", color=(0.54, 0.39, 0.22), roughness=0.42)
+
+# Beschriftungsfeld / Adressaufkleber auf der Vorderseite (-Y)
+label = box(0.16, 0.003, 0.10, at=(-0.10, -d/2 - 0.001, h - 0.11))
+  | mat("label_white", color=(0.93, 0.91, 0.86), roughness=0.80)

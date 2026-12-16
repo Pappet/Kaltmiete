@@ -1,0 +1,54 @@
+# Alter Rippenheizkörper (props/heating/radiator_old.glb)
+# Kaltmiete Basic Asset – Klassischer Altbau-Gussheizkörper, Boden bei z = 0.
+# Ausrichtung: -Y ist vorn (+Z in glTF), +Y zeigt zur Wand (-Z in glTF).
+# Slot `work` (Projektplan-Beispiel): offset (0, 0, 0.6), facing 180°.
+
+n_ribs = 12
+pitch = 0.076
+rad_w = (n_ribs - 1) * pitch
+rib_h = 0.60
+rib_d = 0.14
+base_z = 0.12
+
+# Einzelne abgerundete Gussrippe
+_rib = box(0.036, rib_d, rib_h, z0=base_z)
+  | bevel(vertical, 0.011, segs=2)
+  | bevel(top_rim, 0.011, segs=2)
+  | bevel(bottom_rim, 0.011, segs=2)
+
+ribs = [_rib | move(-rad_w/2 + i * pitch, 0, 0) for i in range(n_ribs)]
+  | mat("enamel_cream", color=(0.86, 0.84, 0.79), metallic=0.15, roughness=0.38)
+
+# Obere und untere Sammelrohre durch alle Rippen
+_hub_top = cyl(0.028, rad_w + 0.06, segs=18, axis=x, at=(0, 0, base_z + rib_h - 0.06))
+_hub_bot = cyl(0.028, rad_w + 0.06, segs=18, axis=x, at=(0, 0, base_z + 0.06))
+hubs = union([_hub_top, _hub_bot])
+  | mat("enamel_cream", color=(0.86, 0.84, 0.79), metallic=0.15, roughness=0.38)
+
+# Zwei Standkonsolen (Füße bis z = 0)
+_foot = union([
+    cyl(0.016, base_z + 0.06, segs=14, z0=0),
+    box(0.06, 0.12, 0.018, z0=0) | bevel(top_rim, 0.004, segs=1),
+])
+feet = [
+    _foot | move(-rad_w/2 + 0.11, 0, 0),
+    _foot | move( rad_w/2 - 0.11, 0, 0),
+] | mat("cast_iron", color=(0.24, 0.25, 0.27), metallic=0.72, roughness=0.45)
+
+# Vor- und Rücklaufanschluss rechts mit Messing-Rohr & Thermostatkopf
+_pipe_in = cyl(0.013, 0.08, segs=14, axis=x, at=(rad_w/2 + 0.06, 0, base_z + rib_h - 0.06))
+_pipe_out = cyl(0.013, 0.08, segs=14, axis=x, at=(rad_w/2 + 0.06, 0, base_z + 0.06))
+_pipe_down = cyl(0.012, base_z + 0.072, segs=14, z0=0) | move(rad_w/2 + 0.095, 0, 0)
+_pipe_flange = cyl(0.026, 0.012, segs=16, z0=0) | move(rad_w/2 + 0.095, 0, 0)
+pipes = union([_pipe_in, _pipe_out, _pipe_down, _pipe_flange])
+  | mat("aged_brass", color=(0.68, 0.56, 0.32), metallic=0.82, roughness=0.36)
+
+# Weißer Thermostatkopf rechts oben
+thermostat = union([
+    cyl(0.024, 0.075, segs=20, axis=x, at=(rad_w/2 + 0.13, 0, base_z + rib_h - 0.06)),
+    cyl(0.018, 0.02, segs=20, axis=x, at=(rad_w/2 + 0.09, 0, base_z + rib_h - 0.06)),
+]) | mat("thermostat_white", color=(0.92, 0.91, 0.89), roughness=0.35)
+
+# Entlüftungsventil links oben
+bleed_valve = cyl(0.014, 0.032, segs=6, axis=x, at=(-rad_w/2 - 0.04, 0, base_z + rib_h - 0.06))
+  | mat("aged_brass", color=(0.68, 0.56, 0.32), metallic=0.82, roughness=0.36)

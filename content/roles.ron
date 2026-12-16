@@ -1,6 +1,9 @@
 // Rollen für das MVP (Umsetzungsplan M1, Aufgabe 1.5; Projektplan „Rollen“).
 // Schichtzeiten in Spielminuten seit Mitternacht (z. B. 300 = 05:00, 780 = 13:00).
 // Sonntag ist für alle Rollen schichtfrei außer der Bäckerei.
+// `weekly_wage` in ganzen Euro pro Woche (Lohn oder Rente, siehe `income`);
+// gezahlt wird ab M2 im Wochentakt Montag 08:00 in die Haushaltskasse
+// (Entscheidungsnotiz 0019).
 RolesFile(
     roles: [
         RoleDef(
@@ -68,6 +71,7 @@ RolesFile(
             duty_tags: [],
             staff_access: [],
             weekly_wage: 320,
+            income: Pension,
             age_range: (66, 88),
         ),
         RoleDef(

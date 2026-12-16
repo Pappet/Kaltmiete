@@ -5,14 +5,21 @@
 //! (Debug-Daten, nicht im Hash) und misst alle 10 Spielminuten die
 //! Bedürfnisse. Daraus entstehen Kennzahlen je Tag und die Verstöße gegen die
 //! Erwartungen des Szenarios. Die Simulation selbst wird nur gelesen.
+//!
+//! Geld-Kennzahlen und die Geld-Erhaltung (2.4) lesen die Summen des
+//! Kontenbuchs (Zustand) am Ende jedes Tages, nicht den Buchungs-Ringpuffer.
+//!
+//! Raumklima-Kennzahlen (2.7) messen die Wohnungstemperaturen im selben
+//! 10-Minuten-Raster (Stand des letzten 5-Minuten-Takts).
 
 use city_content::{Expectation, Registry, ScenarioDef};
-use city_core::{AgentId, ObjectId, PlaceId, SimTime, Weekday};
+use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime, Weekday};
+use city_sim::climate::outside_temperature;
 use city_sim::day_plan::generate_day_plan;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    BlockHardness, BlockKind, CurrentTask, DayPlans, ObjectIndex, PlaceIndex, Role, SimWorld,
-    SmartObject, TaskEvent, TaskEventKind,
+    AccountId, BlockHardness, BlockKind, CurrentTask, DayPlans, Households, Ledger, ObjectIndex,
+    PlaceIndex, Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,6 +55,58 @@ pub struct DayMetrics {
     pub aborts: BTreeMap<String, u32>,
     /// Agenten, deren Task mindestens einmal überfällig war.
     pub stuck_agents: u32,
+    /// Geld am Ende des Tages (ganze Cent).
+    pub money: MoneyMetrics,
+    /// Raumklima des Tages (2.7).
+    pub climate: ClimateMetrics,
+}
+
+/// Raumklima-Kennzahlen eines Spieltags (2.7).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ClimateMetrics {
+    /// Je Wohnung (`<viertel>/<einheit>`): Mittel der Raumtemperaturen.
+    pub apartments: BTreeMap<String, ApartmentClimate>,
+    /// Außentemperatur zu jeder vollen Stunde 00–23, berechnet aus der Kurve
+    /// in `balance.ron` (nicht gemessen). Dass die Simulation dieselbe Kurve
+    /// führt, prüfen `city_sim::climate` und der Report-Test.
+    pub outside_hourly: Vec<f32>,
+}
+
+/// Temperatur einer Wohnung über einen Spieltag.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ApartmentClimate {
+    /// Niedrigster gemessener Wert in °C.
+    pub min: f32,
+    /// Mittel der Messungen in °C.
+    pub mean: f32,
+    /// Stunden unter der Kälteschwelle (16 °C, `comfort.cold_below`).
+    pub hours_below_cold: f64,
+}
+
+/// Laufende Messung einer Wohnung.
+#[derive(Default)]
+struct ClimateSamples {
+    min: f32,
+    sum: f64,
+    count: u32,
+    below: u32,
+}
+
+/// Geld-Kennzahlen eines Spieltags (2.4), alle Beträge in ganzen Cent.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct MoneyMetrics {
+    /// Geldmenge im Viertel: Summe aller Konten am Ende des Tages.
+    pub total: Money,
+    /// Zuflüsse aus der Außenwelt an diesem Tag, je Kategorie.
+    pub inflows: BTreeMap<String, Money>,
+    /// Abflüsse in die Außenwelt an diesem Tag, je Kategorie.
+    pub outflows: BTreeMap<String, Money>,
+    /// Kleinster Kontostand einer Haushaltskasse.
+    pub household_min: Money,
+    /// Median der Haushaltskassen (bei gerader Anzahl der untere).
+    pub household_median: Money,
+    /// Kontostand je Betrieb (`<viertel>/<einheit>`).
+    pub businesses: BTreeMap<String, Money>,
 }
 
 /// Ein Verstoß gegen eine Szenario-Erwartung.
@@ -111,6 +170,47 @@ impl Report {
                 row(d.day, "abbrueche", reason, count.to_string());
             }
             row(d.day, "steckend", "", d.stuck_agents.to_string());
+            let m = &d.money;
+            row(d.day, "geldmenge_cent", "", m.total.cents().to_string());
+            for (cat, sum) in &m.inflows {
+                row(d.day, "zufluss_cent", cat, sum.cents().to_string());
+            }
+            for (cat, sum) in &m.outflows {
+                row(d.day, "abfluss_cent", cat, sum.cents().to_string());
+            }
+            row(
+                d.day,
+                "haushalt_min_cent",
+                "",
+                m.household_min.cents().to_string(),
+            );
+            row(
+                d.day,
+                "haushalt_median_cent",
+                "",
+                m.household_median.cents().to_string(),
+            );
+            for (business, balance) in &m.businesses {
+                row(d.day, "betrieb_cent", business, balance.cents().to_string());
+            }
+            for (flat, c) in &d.climate.apartments {
+                row(d.day, "temp_min_wohnung", flat, format!("{:.1}", c.min));
+                row(d.day, "temp_mittel_wohnung", flat, format!("{:.1}", c.mean));
+                row(
+                    d.day,
+                    "stunden_unter_16_wohnung",
+                    flat,
+                    format!("{:.2}", c.hours_below_cold),
+                );
+            }
+            for (hour, temp) in d.climate.outside_hourly.iter().enumerate() {
+                row(
+                    d.day,
+                    "aussentemperatur",
+                    &format!("{hour:02}"),
+                    format!("{temp:.1}"),
+                );
+            }
         }
         for v in &self.violations {
             let key = v.agent.clone().unwrap_or_default().replace(',', ";");
@@ -151,8 +251,11 @@ impl RunConfig {
 #[derive(Clone, Debug)]
 struct Task {
     agent: AgentId,
+    /// Interaktion des ersten `Interact`-Schritts, sonst die Task-ID.
     interaction: String,
-    object: ObjectId,
+    /// Objekt der ersten Ankunft (Tasks, die mit `GoTo` beginnen, kennen es
+    /// erst dann).
+    object: Option<ObjectId>,
     start: SimTime,
     /// Geplante Reisezeit bei Abfahrt.
     route: u64,
@@ -178,6 +281,18 @@ struct Resident {
 /// Simuliert das Viertel und erstellt den Report. Ein Fehler betrifft nur den
 /// Aufbau (z. B. unbekanntes Viertel), nie verletzte Erwartungen.
 pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
+    run_with_hook(config, registry, |_| {})
+}
+
+/// Wie [`run`], ruft aber nach jedem Messabschnitt (alle
+/// [`SAMPLE_MINUTES`] Spielminuten, vor der Messung) `hook` auf. Für Tests,
+/// die absichtlich in die Simulation eingreifen (z. B. eine Buchung ohne
+/// Gegenbuchung für die Geld-Erhaltung).
+pub(crate) fn run_with_hook(
+    config: &RunConfig,
+    registry: &Registry,
+    mut hook: impl FnMut(&mut SimWorld),
+) -> Result<Report, String> {
     let mut sim = SimWorld::new(config.seed, registry);
     let mut resident_count = 0;
     for district in &config.districts {
@@ -239,12 +354,21 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
         }
     };
 
+    let conserve = config
+        .expectations
+        .contains(&Expectation::MoneyConservation);
+    let mut money_days: Vec<MoneyMetrics> = Vec::new();
+    let mut money_before = sim.ledger().clone();
+    let climate_rules = &registry.balance.climate;
+    let mut climate_samples: BTreeMap<u64, BTreeMap<String, ClimateSamples>> = BTreeMap::new();
+
     let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
     let end = SimTime::at(config.days, 0, 0);
     let mut runs_before = sim.schedule_runs();
     while sim.now() < end {
         let target = SimTime::from_ticks((sim.now().ticks() + step).min(end.ticks()));
         sim.run_until(target, true);
+        hook(&mut sim);
         let now = sim.now();
         // Ereignisse liegen im abgelaufenen Abschnitt.
         for ev in sim.drain_task_events() {
@@ -263,6 +387,21 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
         }
         // Messung zum Ende des Abschnitts; sie zählt zum Tag davor.
         let day = SimTime::from_ticks(now.ticks() - 1).day();
+        let climate = sim.room_climate();
+        let flats = climate_samples.entry(day).or_default();
+        for key in climate.apartments().keys() {
+            let Some(temp) = climate.apartment_temperature(key) else {
+                continue;
+            };
+            let s = flats.entry(key.clone()).or_insert(ClimateSamples {
+                min: temp,
+                ..Default::default()
+            });
+            s.min = s.min.min(temp);
+            s.sum += f64::from(temp);
+            s.count += 1;
+            s.below += u32::from(temp < climate_rules.comfort.cold_below);
+        }
         let world = sim.world();
         for (&id, &entity) in &world.resource::<AgentIndex>().0 {
             if !residents.contains_key(&id) {
@@ -296,7 +435,7 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
                     if *streak > *max && *streak - SAMPLE_MINUTES <= *max {
                         let doing = world
                             .get::<CurrentTask>(entity)
-                            .map_or("untätig", |t| t.interaction_id.as_str());
+                            .map_or("untätig", |t| t.interaction_id().unwrap_or(&t.task_id));
                         let block = world
                             .get::<DayPlans>(entity)
                             .and_then(|p| p.block_at(now))
@@ -321,6 +460,17 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
             let runs = sim.schedule_runs();
             hashes.push((format!("{:016x}", sim.state_hash()), runs - runs_before));
             runs_before = runs;
+            let ledger = sim.ledger().clone();
+            let day = now.day();
+            if conserve && let Some(v) = check_money_conservation(&money_before, &ledger, day) {
+                violations.push(Violation { at: now, ..v });
+            }
+            money_days.push(money_metrics(
+                &money_before,
+                &ledger,
+                sim.world().resource::<Households>(),
+            ));
+            money_before = ledger;
         }
     }
     // Am Laufende offene Tasks zählen bis zum Ende.
@@ -382,6 +532,27 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
             min_needs: min_needs.remove(&day).unwrap_or_default(),
             aborts: aborts.remove(&day).unwrap_or_default(),
             stuck_agents: stuck.get(&day).map_or(0, |s| s.len() as u32),
+            money: money_days.get(day as usize).cloned().unwrap_or_default(),
+            climate: ClimateMetrics {
+                apartments: climate_samples
+                    .remove(&day)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(flat, s)| {
+                        let c = ApartmentClimate {
+                            min: s.min,
+                            mean: (s.sum / f64::from(s.count.max(1))) as f32,
+                            hours_below_cold: f64::from(s.below) * SAMPLE_MINUTES as f64 / 60.0,
+                        };
+                        (flat, c)
+                    })
+                    .collect(),
+                outside_hourly: (0..24)
+                    .map(|h| {
+                        outside_temperature(&climate_rules.outside_curve, SimTime::at(day, h, 0))
+                    })
+                    .collect(),
+            },
         });
     }
 
@@ -424,7 +595,8 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
                     &mut violations,
                 );
             }
-            Expectation::CriticalNeeds { .. } => {} // während des Laufs geprüft
+            // während des Laufs geprüft
+            Expectation::CriticalNeeds { .. } | Expectation::MoneyConservation => {}
             Expectation::OpeningTime { max_delay_minutes } => {
                 check_opening(
                     config,
@@ -451,6 +623,68 @@ pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
     })
 }
 
+/// Geld-Erhaltung über einen Spieltag (`day` ist der 1-basierte Tag, der
+/// gerade endete): Die Geldmenge darf sich nur um die protokollierten
+/// Außenwelt-Ströme des Tages ändern, auf den Cent genau.
+pub fn check_money_conservation(before: &Ledger, after: &Ledger, day: u64) -> Option<Violation> {
+    let change = after.total_balance() - before.total_balance();
+    let net = |l: &Ledger| l.total_inflow() - l.total_outflow();
+    let flows = net(after) - net(before);
+    let opened = after.total_opening() - before.total_opening();
+    let gap = change - flows - opened;
+    (gap != Money::ZERO).then(|| Violation {
+        day,
+        at: SimTime::at(day, 0, 0),
+        agent: None,
+        rule: Expectation::MoneyConservation.rule().into(),
+        message: format!(
+            "Geldmenge änderte sich um {change}, protokollierte Außenwelt-Ströme um {flows}: \
+             {gap} ohne Gegenbuchung"
+        ),
+    })
+}
+
+/// Geld-Kennzahlen am Ende eines Tages; Ströme als Differenz zum Vortag.
+/// Minimum und Median zählen nur Kassen bestehender Haushalte: Die Kasse
+/// eines weggezogenen Haushalts bleibt mit Stand null im Kontenbuch stehen
+/// (Entscheidungsnotiz 0019).
+fn money_metrics(before: &Ledger, after: &Ledger, current: &Households) -> MoneyMetrics {
+    let diff = |now: &BTreeMap<FlowCategory, Money>, then: &BTreeMap<FlowCategory, Money>| {
+        now.iter()
+            .map(|(cat, sum)| {
+                let previous = then.get(cat).copied().unwrap_or_default();
+                (cat.as_str().to_owned(), *sum - previous)
+            })
+            .filter(|(_, d)| *d != Money::ZERO)
+            .collect()
+    };
+    let mut households: Vec<Money> = Vec::new();
+    let mut businesses = BTreeMap::new();
+    for (id, account) in after.accounts() {
+        match id {
+            AccountId::Household(hh) if current.0.contains_key(hh) => {
+                households.push(account.balance);
+            }
+            AccountId::Business(key) => {
+                businesses.insert(key.clone(), account.balance);
+            }
+            _ => {}
+        }
+    }
+    households.sort_unstable();
+    MoneyMetrics {
+        total: after.total_balance(),
+        inflows: diff(after.inflows(), before.inflows()),
+        outflows: diff(after.outflows(), before.outflows()),
+        household_min: households.first().copied().unwrap_or_default(),
+        household_median: households
+            .get(households.len().saturating_sub(1) / 2)
+            .copied()
+            .unwrap_or_default(),
+        businesses,
+    }
+}
+
 fn handle_event(
     registry: &Registry,
     resident: &Resident,
@@ -460,7 +694,10 @@ fn handle_event(
     meals: &mut BTreeMap<u64, u32>,
     aborts: &mut BTreeMap<u64, BTreeMap<String, u32>>,
 ) {
-    let tags = tags_of(registry, &ev.interaction_id);
+    let tags = tags_of(
+        registry,
+        ev.interaction_id.as_deref().unwrap_or(ev.task_id.as_str()),
+    );
     match &ev.kind {
         TaskEventKind::Started { route_ticks } => {
             if let Some(mut previous) = open.remove(&ev.agent) {
@@ -471,7 +708,10 @@ fn handle_event(
                 ev.agent,
                 Task {
                     agent: ev.agent,
-                    interaction: ev.interaction_id.clone(),
+                    interaction: ev
+                        .interaction_id
+                        .clone()
+                        .unwrap_or_else(|| ev.task_id.clone()),
                     object: ev.object_id,
                     start: ev.at,
                     route: *route_ticks,
@@ -482,8 +722,12 @@ fn handle_event(
             );
         }
         TaskEventKind::Arrived { .. } => {
-            if let Some(task) = open.get_mut(&ev.agent) {
+            // Bei mehrschrittigen Tasks zählt die erste Ankunft.
+            if let Some(task) = open.get_mut(&ev.agent)
+                && task.arrived.is_none()
+            {
                 task.arrived = Some(ev.at);
+                task.object = task.object.or(ev.object_id);
             }
             if tags.iter().any(|t| t == "eat") {
                 *meals.entry(ev.at.day()).or_default() += 1;
@@ -502,14 +746,24 @@ fn handle_event(
                 tasks.push(task);
             }
         }
+        // Schritt- und Kompensationsereignisse (Notiz 0021) zählt der Report
+        // nicht; ein Task bleibt eine Zeile von Beginn bis Ende.
+        TaskEventKind::StepStarted { .. }
+        | TaskEventKind::StepFinished
+        | TaskEventKind::CompensationRan { .. } => {}
     }
 }
 
+/// Tags einer Interaktion oder, für einen zusammengesetzten Task ohne
+/// bekannte Interaktion, seine Planblock-Tags (`allowed_in`).
 fn tags_of<'a>(registry: &'a Registry, interaction: &str) -> &'a [String] {
-    registry
-        .interactions
-        .get(interaction)
-        .map_or(&[], |i| i.tags.as_slice())
+    match registry.interactions.get(interaction) {
+        Some(i) => i.tags.as_slice(),
+        None => registry
+            .tasks
+            .get(interaction)
+            .map_or(&[], |t| t.allowed_in.as_slice()),
+    }
 }
 
 /// Überlappung zweier halboffener Zeitintervalle in Ticks.
@@ -647,7 +901,7 @@ fn check_opening(
                     let first = tasks
                         .iter()
                         .filter(|t| t.duty)
-                        .filter_map(|t| t.arrived.map(|a| (a, t.object)))
+                        .filter_map(|t| t.arrived.zip(t.object))
                         .filter(|&(a, _)| a.day() == day)
                         .filter(|&(_, o)| place_of(o).and_then(unit_of).as_ref() == Some(&unit_id))
                         .map(|(a, _)| a)

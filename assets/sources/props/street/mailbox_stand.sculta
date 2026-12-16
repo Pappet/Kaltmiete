@@ -1,0 +1,40 @@
+# Deutscher Post-Briefkasten (props/street/mailbox_stand.glb)
+# Kaltmiete Basic Asset – Gelber Stand-Briefkasten mit Einwurfklappe und Leerungszeiten-Schild, Boden bei z = 0.
+# Ausrichtung: -Y ist Einwurfseite (+Z in glTF).
+
+# Verzinkter Standfuß mit Bodenplatte
+stand = union([
+    cyl(0.032, 0.94, segs=18, z0=0),
+    box(0.24, 0.24, 0.022, z0=0) | bevel(top_rim, 0.005, segs=1),
+]) | mat("pole_silver", color=(0.68, 0.70, 0.73), metallic=0.84, roughness=0.34)
+
+# Gelbes Briefkasten-Gehäuse mit leicht schrägem Regendach
+_box_body = box(0.42, 0.32, 0.56, z0=0.92)
+  | bevel(vertical, 0.018, segs=2)
+  | bevel(bottom_rim, 0.010, segs=1)
+_roof = box(0.46, 0.37, 0.045, at=(0, -0.01, 1.49))
+  | bevel(vertical, 0.014, segs=1)
+  | bevel(top_rim, 0.010, segs=1)
+_slot_recess = box(0.30, 0.06, 0.055, at=(0, -0.155, 1.38))
+
+housing = (union([_box_body, _roof]) | cut(_slot_recess))
+  | mat("post_yellow", color=(0.95, 0.78, 0.08), metallic=0.18, roughness=0.32)
+
+# Schwarze Einwurfklappe oben vorn
+flap = box(0.29, 0.018, 0.048, at=(0, -0.162, 1.38))
+  | bevel(all, 0.004, segs=1)
+  | mat("post_black", color=(0.14, 0.15, 0.16), metallic=0.35, roughness=0.40)
+
+# Weißes Leerungszeiten-Schildchen mittig + schwarzer Rahmen
+info_frame = box(0.24, 0.010, 0.15, at=(0, -0.161, 1.18))
+  | mat("post_black", color=(0.14, 0.15, 0.16), roughness=0.45)
+
+info_card = box(0.21, 0.012, 0.12, at=(0, -0.163, 1.18))
+  | mat("label_white", color=(0.94, 0.93, 0.90), roughness=0.65)
+
+# Stilisierter roter Leerungs-Punkt / Marken-Streifen unten + Schlüsselloch
+red_dot = cyl(0.016, 0.012, segs=16, axis=y, at=(0.07, -0.166, 1.15))
+  | mat("post_red", color=(0.82, 0.16, 0.14), roughness=0.40)
+
+lock = cyl(0.014, 0.012, segs=16, axis=y, at=(0.15, -0.162, 1.02))
+  | mat("chrome", color=(0.80, 0.82, 0.85), metallic=0.92, roughness=0.20)

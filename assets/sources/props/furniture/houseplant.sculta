@@ -1,0 +1,71 @@
+# Zimmerpflanze (props/furniture/houseplant.glb)
+# Kaltmiete Basic Asset – Große Zimmerpflanze im Terrakotta-Topf mit Untersetzer.
+# Ausrichtung: symmetrisch, Boden bei z = 0.
+
+# Terrakotta-Untersetzer + Blumentopf mit Kragen
+saucer = revolve([
+    (0.140, 0.000),
+    (0.165, 0.032),
+    (0.155, 0.034),
+    (0.132, 0.010),
+    (0.000, 0.010),
+], segs=26)
+  | smooth(35)
+  | mat("terracotta_dark", color=(0.62, 0.31, 0.20), roughness=0.76)
+
+pot = revolve([
+    (0.118, 0.010),
+    (0.155, 0.255),
+    (0.172, 0.255),
+    (0.172, 0.305),
+    (0.150, 0.305),
+    (0.145, 0.260),
+    (0.110, 0.030),
+    (0.000, 0.030),
+], segs=26)
+  | smooth(35)
+  | mat("terracotta", color=(0.72, 0.37, 0.24), roughness=0.74)
+
+# Blumenerde im Topf
+soil = cyl(0.144, 0.04, segs=24, z0=0.235)
+  | mat("potting_soil", color=(0.20, 0.14, 0.10), roughness=0.95)
+
+# Stängel (leicht nach außen gebogene Zweige)
+def stem_at(ang, tilt, h) = cyl(0.008, h, segs=10, z0=0) | rot(tilt, 0, ang) | move(0, 0, 0.25)
+
+stems = [
+    stem_at(  0, 14, 0.39),
+    stem_at( 58, 22, 0.34),
+    stem_at(118, 18, 0.43),
+    stem_at(176, 25, 0.32),
+    stem_at(235, 16, 0.41),
+    stem_at(295, 24, 0.35),
+    stem_at( 28,  8, 0.51),
+    stem_at(150, 10, 0.49),
+    stem_at(265,  9, 0.47),
+] | mat("plant_stem", color=(0.24, 0.38, 0.20), roughness=0.72)
+
+# Stilisierte große Blätter (tropfenförmiges Blatt, leicht gewölbt und nach außen geneigt)
+_leaf_shape = sphere(0.11, segs=16, rings=10) | scale(0.78, 1.35, 0.14)
+
+def leaf_placed(ang, r, z, pitch, s=1.0) = _leaf_shape | scale(s, s, s) | rot(pitch, 0, ang) | move(r * sin(ang * pi / 180), -r * cos(ang * pi / 180), z)
+
+# Äußere, tiefere Blätter (sattes Dunkelgrün)
+leaves_outer = [
+    leaf_placed(  0, 0.16, 0.66, -34, 1.05),
+    leaf_placed( 58, 0.19, 0.59, -40, 1.00),
+    leaf_placed(118, 0.18, 0.69, -36, 1.08),
+    leaf_placed(176, 0.20, 0.57, -42, 0.96),
+    leaf_placed(235, 0.17, 0.68, -35, 1.04),
+    leaf_placed(295, 0.19, 0.61, -40, 1.00),
+] | smooth(45) | mat("leaf_deep_green", color=(0.18, 0.39, 0.21), roughness=0.58)
+
+# Obere, frischere Blätter (helleres Blattgrün)
+leaves_inner = [
+    leaf_placed( 28, 0.11, 0.80, -24, 0.92),
+    leaf_placed(150, 0.12, 0.78, -26, 0.90),
+    leaf_placed(265, 0.11, 0.76, -25, 0.88),
+    leaf_placed( 90, 0.08, 0.84, -18, 0.76),
+    leaf_placed(210, 0.08, 0.82, -20, 0.78),
+    leaf_placed(330, 0.07, 0.85, -16, 0.72),
+] | smooth(45) | mat("leaf_fresh_green", color=(0.28, 0.52, 0.27), roughness=0.52)

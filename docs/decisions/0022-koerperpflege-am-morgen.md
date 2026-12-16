@@ -1,7 +1,8 @@
 # 0022 – Körperpflege am Morgen
 
 - **Status:** vorgeschlagen
-- **Datum:** 2026-12-15
+- **Datum:** 2026-12-15, nach dem Merge von main (Task-Schicht, Raumklima,
+  Konten) neu gemessen am 2026-12-16
 - **Phase:** 1 (M1, Issue #64, Folge von #46)
 
 ## Kontext
@@ -9,9 +10,12 @@
 Seit der Anlass-Regel (Notiz 0017) wird nur noch geduscht, wenn die Hygiene
 bei 60 oder darunter liegt. Seitdem fallen Beschäftigte nachts auf Hygiene 0.
 
-Gemessen über die Seeds 1–12, je sieben Tage, alle 5 Minuten: 155 Strähnen
-länger als zwei Stunden unter Hygiene 10, je Seed 2–7 Bewohner, die längste
-545 Minuten. Die Kandidatentabellen im `DecisionLog` zeigen drei Ursachen.
+Gemessen über die Seeds 1–12, je sieben Tage, alle 5 Minuten, auf main
+(0e7a544, mit Task-Schicht, Raumklima und Konten): 154 Strähnen länger als
+zwei Stunden unter Hygiene 10, je Seed 2–8 Bewohner, die längste 545 Minuten.
+Vor diesen Änderungen (Stand e39eef9) waren es 155 Strähnen bei 2–7 Bewohnern
+je Seed. Die Kandidatentabellen im `DecisionLog` zeigen drei Ursachen; die
+Aufteilung unten ist auf dem Stand e39eef9 ausgezählt.
 
 1. **Eine Dusche reicht nicht über den Tag (111 von 155).**
    - Der Bewohner duscht am Morgen, meist aus Hygiene 0 heraus. `shower.use`
@@ -71,13 +75,34 @@ Die Morgenroutine kannte bisher keinen Vorzug für die Dusche, obwohl
     und deterministisch. Das passt zu #61, Frage 25: Wecker und Weckreiz
     bleiben vorab berechnet.
 - **Szenario-Erwartung.** `mini_7_tage.ron` prüft Hygiene jetzt mit unter
-  `CriticalNeeds`: nicht länger als 120 Minuten unter 10.
+  `CriticalNeeds`: nicht länger als 120 Minuten unter 10. main ohne diese
+  Notiz verletzt die Erwartung (Seed 1: 8 Verstöße, der erste am Tag 2 bei
+  einem Pendler).
+- **Task-Schicht (Notiz 0021).** Kandidaten sind Tasks. Der Morgenbonus
+  sitzt in `score_task` und gilt damit für Ein-Schritt-Tasks wie vorher
+  (Tags und Werbung der Interaktion) und für zusammengesetzte Tasks mit dem
+  Tag `morning` in `allowed_in` (Werbung des Tasks), wie der Schlafbonus.
+  - Gewartet wird nur auf Ein-Schritt-Tasks (`score_agent`, belegter Slot mit
+    `SlotOccupied`). Einen zusammengesetzten Task mit belegtem Ziel schätzt
+    `estimate_step` nicht; er fällt wie bisher heraus. Gründe: Nur der erste
+    `Interact`-Schritt auf oberster Ebene konkurriert in der Aktionswahl um
+    einen Slot, ein belegtes späteres Ziel kann bei der geschätzten Ankunft
+    längst frei sein, und Warten innerhalb eines Tasks ist Sache von `Queue`
+    (2.2, #48).
+  - In `tasks.ron` gibt es noch keinen zusammengesetzten Task, den Bewohner
+    selbst wählen. Das Verhalten hängt an dieser Entscheidung deshalb noch
+    nicht.
+  - Der Morgenbonus ist kein neuer Teilscore, sondern `plan_bonus`. Die
+    Kandidatentabelle im Monitor zeigt ihn in der bestehenden Spalte.
 
 Festlegungen aus #61, Abschnitt 3, die hier gelten:
 
 - **Frage 23:** Die neuen Konstanten (`PLAN_BONUS_MORNING`,
   `MORNING_MIN_GAIN_SHARE`) und der Abbau aus `needs.ron` gehören mit dem
-  Balancing-Profil nach `balance.ron`. Diese Notiz legt die Datei nicht an.
+  Balancing-Profil nach `balance.ron`. Die Datei gibt es seit Notiz 0019 mit
+  den Abschnitten `money` und `climate`. Die Konstanten der Aktionswahl, auch
+  `PLAN_BONUS_BEDTIME`, stehen weiter in `ai.rs`. Diese Notiz legt keinen
+  Abschnitt für die Aktionswahl an.
 - **Frage 25:** Wie oben: Wecker und Weckreiz bleiben vorab berechnet.
 
 ## Alternativen
@@ -87,17 +112,18 @@ als zwei Stunden unter Hygiene 10.
 
 | Variante | Strähnen | Duschen in Seed 1 | Abstand zweier Duschen |
 | --- | --- | --- | --- |
-| vorher | 155 | 282 | – |
+| vorher (main 0e7a544) | 154 | 282 | – |
 | nur Dusche auf 100 | 43 | 273 | – |
 | nur Morgenbonus | 6 | 333 | – |
 | Morgenbonus und Warten, Dusche +75 | 0 | 337 | ab 8 Minuten |
 | Dusche auf 100 und Morgenbonus | 3 | 314 | – |
 | **Entscheidung (alle drei Teile)** | **0** | **315** | **ab 230 Minuten** |
 
-Die erste und die letzte Zeile sind im Review unabhängig nachgemessen; die
-Bedingungen der letzten Zeile prüft der Test
-`everyone_showers_daily_but_not_twice_in_a_row`. Die mittleren Zeilen sind einmalige Messungen während der
-Entwicklung: Der jeweils nicht genannte Teil war dafür vorübergehend
+Die erste und die letzte Zeile sind nach dem Merge von main neu gemessen
+(vorher auf e39eef9: 155 Strähnen, 282 Duschen); die Bedingungen der letzten
+Zeile prüft der Test `everyone_showers_daily_but_not_twice_in_a_row`. Die
+mittleren Zeilen sind einmalige Messungen während der Entwicklung auf dem
+Stand e39eef9: Der jeweils nicht genannte Teil war dafür vorübergehend
 abgeschaltet. Ein Skript oder eine Testvariante dafür gibt es im Repository
 nicht. Die übrigen Varianten (steilere Kurve, weniger Abbau, Hygiene im
 Freizeitblock, Weckreiz, kürzerer Leerlauf) sind aus den Kandidatentabellen
@@ -131,13 +157,14 @@ abgeschätzt, nicht gemessen.
 
 ## Folgen
 
-- Seeds 1–12, je sieben Tage: keine Strähne länger als zwei Stunden unter
-  Hygiene 10. Die längste Zeit unter 10 sind 35 Minuten, die niedrigste
+- Seeds 1–12, je sieben Tage, gemessen nach dem Merge von main: keine
+  Strähne länger als zwei Stunden unter Hygiene 10 (main: 154). Die längste Zeit unter 10 sind 35 Minuten, die niedrigste
   Hygiene liegt bei 8,4.
 - Szenario „Mini-Viertel, 7 Tage“ mit Hygiene erfüllt für die Seeds 1–12.
 - Begonnene Duschen je Seed in sieben Tagen: 277–288 → 310–324. Zwei
   Duschen eines Bewohners liegen mindestens 230 Minuten auseinander.
-- Seed 1, Mittel über die Tage bzw. Minimum:
+- Seed 1, Mittel über die Tage bzw. Minimum (Bericht `--report csv` des
+  Szenarios; „vorher“ ist main 0e7a544, die Werte gleichen denen auf e39eef9):
 
   | Kennzahl | vorher | nachher |
   | --- | --- | --- |
@@ -175,21 +202,25 @@ abgeschätzt, nicht gemessen.
   - Gemessen über die Seeds 1–12, je sieben Tage, Entscheidungsprotokoll alle
     5 Minuten gelesen: 972 Arbeitstage mit Entscheidungen in der
     Morgenroutine. Ohne Mahlzeit dort (`stove.cook`, `bakery.breakfast`,
-    `kiosk.snack`) bleiben vorher 245 (25,2 %), nachher 289 (29,7 %). In 10
-    Seeds sind es mehr, in einem gleich viele, in einem weniger.
+    `kiosk.snack`) bleiben vorher (main 0e7a544) 242 (24,9 %), nachher 289
+    (29,7 %). In 10 Seeds sind es mehr, in einem gleich viele, in einem
+    weniger. Auf dem Stand e39eef9 waren es vorher 245 (25,2 %); die
+    Nachher-Werte sind vor und nach dem Merge gleich.
   - Der Zuwachs liegt fast ganz bei Tagen, an denen eine Mahlzeit unter den
-    fünf protokollierten besten Kandidaten stand und nicht gewählt wurde: 102
+    fünf protokollierten besten Kandidaten stand und nicht gewählt wurde: 99
     → 142. Tage ganz ohne angebotene Mahlzeit: 143 → 147.
   - Gewählt in der Morgenroutine: `stove.cook` 1144 → 1056, `shower.use`
-    1764 → 2506.
+    1766 → 2506.
   - Die Hunger-Erwartung von `mini_7_tage.ron` bleibt in allen zwölf Seeds
     grün; gegessen wird dann später am Tag, beim Bäcker im Beispiel unten
     erst nach der Schicht.
   - **Offener Punkt:** Notiz 0015 sieht die Morgenstunde für Bad und
     Frühstück vor. Ob der Morgenbonus nur gelten soll, solange danach noch
     eine Mahlzeit vor den Aufbruch passt, entscheidet eine Folgearbeit.
-- **Snapshots:** Bäcker, Pendler und Rentner duschen jetzt zu Beginn der
-  Morgenroutine, vor Frühstück und Toilette. Weil sie danach bei 100 stehen,
+- **Snapshots:** Die Tagesabläufe auf main sind dieselben wie auf e39eef9;
+  nach dem Merge gleichen die Snapshots denen vor dem Merge. Der Unterschied
+  zu main kommt also allein aus dieser Notiz. Bäcker, Pendler und Rentner
+  duschen jetzt zu Beginn der Morgenroutine, vor Frühstück und Toilette. Weil sie danach bei 100 stehen,
   fallen manche Abendduschen weg oder verschieben sich.
   - Der Bäcker frühstückt am Tag 2 nicht mehr vor der Schicht. Das ist ein
     Tag ohne angebotene Mahlzeit, nicht die Verdrängung oben. Am Tag 1 duscht
