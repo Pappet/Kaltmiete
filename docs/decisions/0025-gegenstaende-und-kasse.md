@@ -313,9 +313,13 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   nach #86 zusammen mit der Anpassung des Wochen-Tests (unten). Gemessen
   (Release, `mini_7_tage`, Seeds 1–36, main 4099b3d gegen main mit
   `kiosk_table_2`; dieselben Werte hatte die Messung auf bcb6863 in #49):
-  - Abbruch nach dem Bezahlen beim Imbiss 881 von 3889 (22,7 %) → 78 von
-    4769 (1,6 %), auf Seed 1 25 von 109 → 1 von 155; beim Frühstück 52 →
-    21 (alle Frühstücksabbrüche 54 → 21).
+  - Abbruch nach dem Bezahlen beim Imbiss 881 von 3889 begonnenen (22,7 %)
+    → 78 von 4769 (1,6 %), auf Seed 1 25 von 109 → 1 von 155; beim
+    Frühstück 52 → 21 (alle Frühstücksabbrüche 54 → 21). Dazu kommt mit dem
+    Tisch ein Brotkauf, der nach dem Bezahlen abbricht (ohne ihn keiner):
+    Seed 28, Tag 5 07:52, zu Hause ist keine Alternative des `FirstOf`
+    ausführbar („Bedingung nicht erfüllt“, Hunger 54). Das Brot wird später
+    gegessen. „Bedingung nicht erfüllt“ insgesamt 933 → 100.
   - Nebenwirkungen: 23 % mehr Imbisse (3864 → 4732 Einkäufe), Mehrfach-Imbiss
     auf Seed 1 21 → 53 (O23, so viele wie vor F7), weniger Frühstück (2341 →
     2129) und Brot (250 → 215 Stück, weiter in allen 36 Läufen). Umsatz über
