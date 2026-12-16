@@ -143,8 +143,9 @@ pub fn gantt_day(plan: Option<&DayPlan>, tasks: &[TaskBar], day: u64, now: SimTi
 /// passende Entscheidung bis einschließlich `task.start` zurück.
 pub fn decision_for_task(decisions: &[Decision], task: &TaskBar) -> Option<usize> {
     let matches_target = |d: &Decision| {
-        d.chosen_candidate()
-            .is_some_and(|c| c.interaction_id == task.interaction && c.object_id == task.object)
+        d.chosen_candidate().is_some_and(|c| {
+            c.interaction_id == task.interaction && Some(c.object_id) == task.object
+        })
     };
     let is_started = |d: &Decision| {
         matches!(
@@ -176,22 +177,26 @@ pub fn task_for_decision(tasks: &[TaskBar], decision: &Decision) -> Option<usize
     tasks.iter().rposition(|t| {
         t.start == decision.at
             && t.interaction == chosen.interaction_id
-            && t.object == chosen.object_id
+            && t.object == Some(chosen.object_id)
     })
 }
 
 /// Detail-Tooltip für einen Task im Gantt (Interaktion, Objekt, Ort, Dauer,
 /// Abbruchgrund).
 pub fn task_tooltip(task: &TaskBar, sim: &SimWorld) -> String {
-    let obj = object_name(sim, task.object);
-    let place = object_place_name(sim, task.object);
     let mut lines = Vec::new();
-    match place {
-        Some(p) => lines.push(format!(
-            "{} · {} ({}) @ {}",
-            task.interaction, obj, task.object, p
-        )),
-        None => lines.push(format!("{} · {} ({})", task.interaction, obj, task.object)),
+    match task.object {
+        Some(object) => {
+            let obj = object_name(sim, object);
+            match object_place_name(sim, object) {
+                Some(p) => lines.push(format!(
+                    "{} · {} ({}) @ {}",
+                    task.interaction, obj, object, p
+                )),
+                None => lines.push(format!("{} · {} ({})", task.interaction, obj, object)),
+            }
+        }
+        None => lines.push(task.interaction.clone()),
     }
     let end = task.end.unwrap_or_else(|| sim.now());
     let body_start = task.arrived.unwrap_or(end).min(end);
@@ -269,6 +274,9 @@ pub struct CandidateRow {
     /// Geldkosten-Term (Preis gegen Kassenstand und Sparsamkeit); wird
     /// abgezogen.
     pub money_cost: f32,
+    /// Malus nach einem Abbruch desselben Tasks (`city_sim::ABORT_PENALTY`);
+    /// wird abgezogen.
+    pub abort_penalty: f32,
     pub total: f32,
     /// Anteil an der gewichteten Auswahl (0 außerhalb des Pools).
     pub share: f64,
@@ -299,6 +307,7 @@ impl CandidateRow {
             + self.plan_bonus
             + self.preference
             - self.money_cost
+            - self.abort_penalty
     }
 
     /// Liegt der Kandidat im Auswahlpool der gewichteten Zufallswahl?
@@ -369,6 +378,7 @@ pub fn candidate_rows(
                 plan_bonus: c.plan_bonus,
                 preference: c.preference,
                 money_cost: c.money_cost,
+                abort_penalty: c.abort_penalty,
                 total: c.total,
                 share,
                 share_start,
@@ -415,6 +425,9 @@ pub fn outcome_text(decision: &Decision) -> String {
         DecisionOutcome::Unreachable => format!("{chosen}: kein Weg"),
         DecisionOutcome::SlotTaken => format!("{chosen}: Slot vergeben"),
         DecisionOutcome::Idle => "nichts zu tun".into(),
+        DecisionOutcome::Waiting { until } => format!("{chosen}: wartet bis {}", clock(until)),
+        DecisionOutcome::Completed => format!("{chosen}: sofort erledigt"),
+        DecisionOutcome::Aborted(reason) => format!("{chosen}: {}", reason.as_str()),
     }
 }
 
@@ -463,7 +476,7 @@ pub fn agent_rows(sim: &SimWorld, registry: &Registry) -> Vec<AgentRow> {
             let meta = place.and_then(|p| places.meta(p));
             let current_task = world.get::<CurrentTask>(e);
             let task = current_task
-                .map(|t| t.interaction_id.clone())
+                .map(|t| t.interaction_id().unwrap_or(&t.task_id).to_owned())
                 .unwrap_or_else(|| "–".into());
             let travelling = current_task.is_some_and(CurrentTask::is_travelling);
             let critical = sim
@@ -543,12 +556,18 @@ pub fn agent_detail(sim: &SimWorld, registry: &Registry, id: AgentId) -> Option<
             match t.phase {
                 TaskPhase::Travelling { .. } => format!(
                     "unterwegs zu {} @ {} (an {})",
-                    t.interaction_id,
+                    t.interaction_id().unwrap_or(&t.task_id),
                     target,
                     clock(t.expected_end)
                 ),
-                TaskPhase::Interacting { ends_at } => {
-                    format!("{} @ {} (bis {})", t.interaction_id, target, clock(ends_at))
+                TaskPhase::Interacting { ends_at } => format!(
+                    "{} @ {} (bis {})",
+                    t.interaction_id().unwrap_or(&t.task_id),
+                    target,
+                    clock(ends_at)
+                ),
+                TaskPhase::Waiting { until } => {
+                    format!("{} wartet @ {} (bis {})", t.task_id, target, clock(until))
                 }
             }
         }

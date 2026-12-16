@@ -11,9 +11,13 @@ mod objects;
 mod registry;
 mod roles;
 mod scenario;
+mod tasks;
 mod validator;
 
-pub use balance::{BalanceDef, MoneyBalance, SocialBenefitDef, StartBalances, WagesDef};
+pub use balance::{
+    BalanceDef, ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR,
+    MoneyBalance, SocialBenefitDef, StartBalances, WagesDef,
+};
 pub use defs::{NeedDef, NeedsFile};
 pub use district::{
     AbstractPlaceDef, AccessContext, AccessRule, BuildingDef, DistrictDef, DistrictLayout,
@@ -27,12 +31,16 @@ pub use objects::{
     Interruptibility, ObjectType, ObjectsFile, Slot, SlotBinding, SlotPose, StateValue,
     WearProfile,
 };
-pub use registry::{ContentError, Registry};
+pub use registry::{ContentError, HEATING_TAG, Registry};
 pub use roles::{
     IncomeKind, MAX_AGE, MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_AGE,
     MIN_EFFECTIVE_SHIFT_START_MINUTE, MIN_SHIFT_DURATION_MINUTES, RoleDef, RolesFile, ShiftDef,
 };
 pub use scenario::{Expectation, ScenarioDef};
+pub use tasks::{
+    BINDING_PREFIX, BindingSource, CompensationDef, StepDef, TaskCondition, TaskDef, TasksFile,
+    WaitCondition, binding_name,
+};
 pub use validator::{
     ContentValidator, Finding, RequiredTag, Rule, Severity, ValidationReport, ValidationRules,
     validate_dir, validate_registry,

@@ -1,0 +1,115 @@
+# Pfandautomat / Leergutautomat (props/shop/deposit_machine.glb)
+# Kaltmiete Basic Asset – Kompakter Kiosk-/Späti-Pfandautomat (78×74×172 cm) mit Flascheneinwurf, Kastenannahme, Display und Bon-Ausgabe, Boden bei z = 0.
+# Ausrichtung: -Y ist Bedienfront (+Z in glTF), +Y ist Rückseite/Wandseite (-Z in glTF).
+# Vorgesehen für Smart Object `deposit_machine` (Slot `use`: vor -Y mit Blick Richtung +Y / facing 180°).
+
+w = 0.78
+d = 0.74
+h = 1.72
+
+# Sockel (Boden bei z = 0) & Hauptkorpus in Späti-Anthrazit
+_plinth = box(w - 0.04, d - 0.04, 0.08, z0=0)
+_body_outer = box(w, d, h - 0.08, z0=0.075)
+  | bevel(vertical, 0.014, segs=2)
+  | bevel(top_rim, 0.010, segs=1)
+
+# Ausschnitte für Kastenannahme (unten), Flascheneinwurf (links oben) und Kopfanzeige (ganz oben)
+_crate_cut = box(0.48, 0.36, 0.30, at=(0, -d/2 + 0.14, 0.42))
+  | bevel(vertical, 0.012, segs=1)
+_chute_cut = cyl(0.084, 0.32, segs=28, axis=y, at=(-0.14, -d/2 + 0.12, 1.12))
+_header_cut = box(w - 0.10, 0.06, 0.17, at=(0, -d/2 + 0.01, 1.57))
+_side_vents = [
+    box(0.03, 0.24, 0.014, at=(w/2, 0.08, 0.20 + i * 0.032))
+    for i in range(5)
+]
+
+cabinet = (union([_plinth, _body_outer]) | cut(_crate_cut) | cut(_chute_cut) | cut(_header_cut) | cut(_side_vents))
+  | mat("machine_anthracite", color=(0.19, 0.21, 0.24), metallic=0.42, roughness=0.42)
+
+# Helle Frontblende im Bedienbereich (z = 0.10 .. 1.44)
+_fascia_box = box(w - 0.06, 0.022, 1.34, at=(0, -d/2 - 0.004, 0.77))
+  | bevel(all, 0.006, segs=1)
+front_fascia = (_fascia_box | cut(_crate_cut) | cut(_chute_cut))
+  | mat("fascia_white", color=(0.90, 0.91, 0.89), roughness=0.34)
+
+# Grüner Pfand-Zierrahmen, Einwurf-Einfassung und beleuchtetes „PFAND“-Emblem
+_crate_frame_outer = box(0.54, 0.024, 0.36, at=(0, -d/2 - 0.012, 0.42))
+  | bevel(all, 0.006, segs=1)
+_crate_frame_inner = box(0.47, 0.06, 0.29, at=(0, -d/2 - 0.012, 0.42))
+_chute_collar = pipe(0.118, 0.080, 0.028)
+  | rot(90, 0, 0)
+  | move(-0.14, -d/2 - 0.014, 1.12)
+
+# Kastenannahme-Details: Schutzblech, 4 Transportrollen und dunkler Lamellenvorhang hinten
+_sill_plate = box(0.48, 0.05, 0.014, at=(0, -d/2 + 0.01, 0.272))
+_rollers = [
+    cyl(0.016, 0.44, segs=16, axis=x, at=(0, -d/2 + 0.06 + i * 0.065, 0.295))
+    for i in range(4)
+]
+_chute_liner = pipe(0.085, 0.078, 0.26)
+  | rot(90, 0, 0)
+  | move(-0.14, -d/2 + 0.11, 1.12)
+_btn_ring = cyl(0.032, 0.016, segs=22, axis=y, at=(0.18, -d/2 - 0.014, 0.95))
+_receipt_bezel = box(0.10, 0.018, 0.044, at=(0.18, -d/2 - 0.012, 0.80))
+  | bevel(all, 0.004, segs=1)
+_lock = cyl(0.012, 0.014, segs=14, axis=x, at=(w/2 + 0.002, -0.14, 1.05))
+
+steel_parts = union(_rollers + [_sill_plate, _chute_liner, _btn_ring, _receipt_bezel, _lock])
+  | smooth(35)
+  | mat("brushed_steel", color=(0.76, 0.78, 0.80), metallic=0.88, roughness=0.25)
+
+_curtain_strips = [
+    box(0.095, 0.010, 0.22, at=(-0.165 + i * 0.11, -d/2 + 0.24, 0.44))
+    for i in range(4)
+]
+_chute_sensor = cyl(0.078, 0.020, segs=24, axis=y, at=(-0.14, -d/2 + 0.23, 1.12))
+_disp_bezel = box(0.24, 0.022, 0.27, at=(0.18, -d/2 - 0.012, 1.15))
+  | bevel(all, 0.005, segs=1)
+_receipt_slot = box(0.074, 0.012, 0.014, at=(0.18, -d/2 - 0.018, 0.80))
+
+dark_accents = union(_curtain_strips + [_chute_sensor, _disp_bezel, _receipt_slot])
+  | mat("panel_dark", color=(0.12, 0.13, 0.15), roughness=0.40)
+
+# Grün leuchtender Einwurf-Ring + Bon-Taste
+_intake_led = pipe(0.088, 0.080, 0.010)
+  | rot(90, 0, 0)
+  | move(-0.14, -d/2 - 0.026, 1.12)
+_bon_button = cyl(0.024, 0.022, segs=22, axis=y, at=(0.18, -d/2 - 0.022, 0.95))
+
+led_green_parts = union([_intake_led, _bon_button])
+  | smooth(35)
+  | mat("led_green", color=(0.20, 0.88, 0.40), emissive=(0.18, 0.82, 0.36), emissive_strength=1.5, roughness=0.22)
+
+# Touchscreen-Anzeige rechts
+screen = box(0.19, 0.010, 0.18, at=(0.18, -d/2 - 0.020, 1.17))
+  | mat("screen_cyan", color=(0.24, 0.80, 0.90), emissive=(0.18, 0.70, 0.84), emissive_strength=1.2, roughness=0.16)
+
+# Weißer gedruckter Pfandbon aus dem Ausgabeschlitz
+receipt_paper = box(0.056, 0.042, 0.003, at=(0, -0.020, 0))
+  | rot(28, 0, 0)
+  | move(0.18, -d/2 - 0.018, 0.80)
+  | mat("paper_white", color=(0.96, 0.95, 0.92), roughness=0.82)
+
+# Beleuchtetes Kopf-Schild oben mit 3D-Schriftzug „PFAND“ und Flaschen-Symbol
+header_panel = box(w - 0.105, 0.014, 0.165, at=(0, -d/2 - 0.002, 1.57))
+  | mat("header_lit", color=(0.95, 0.99, 0.95), emissive=(0.76, 0.94, 0.82), emissive_strength=1.4, roughness=0.24)
+
+_pfand_text = text3d("PFAND", height=0.075, depth=0.012)
+  | rot(90, 0, 0)
+  | align(x, center, 0.05)
+  | move(0, -d/2 - 0.005, 1.538)
+_bottle_icon = revolve([
+    (0.018, 0.000),
+    (0.018, 0.056),
+    (0.009, 0.080),
+    (0.009, 0.098),
+    (0.000, 0.098),
+], segs=16)
+  | scale(1.0, 0.4, 1.0)
+  | move(-0.21, -d/2 - 0.007, 1.522)
+_arrow_ring = arc_tube(center=(0, 0, 0), rx=0.045, rz=0.045, start=-40, end=220, r=0.005)
+  | move(-0.21, -d/2 - 0.010, 1.570)
+
+green_parts = union([(_crate_frame_outer | cut(_crate_frame_inner)), _chute_collar, _pfand_text, _bottle_icon, _arrow_ring])
+  | smooth(35)
+  | mat("pfand_green", color=(0.14, 0.56, 0.30), roughness=0.36)

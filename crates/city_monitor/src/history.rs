@@ -16,11 +16,16 @@ use std::collections::BTreeMap;
 pub const SAMPLE_MINUTES: u64 = 10;
 
 /// Ein Task eines Bewohners: Weg (Start bis Ankunft) und Interaktion
-/// (Ankunft bis Ende).
+/// (Ankunft bis Ende). Bei mehrschrittigen Tasks (Notiz 0021) beschreiben
+/// `interaction` und `object` das Ziel des ersten `Interact`-Schritts wie
+/// `CandidateScore`; die Ankunft ist die erste am Ziel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaskBar {
+    /// Interaktion des ersten `Interact`-Schritts; bis dahin die Task-ID.
     pub interaction: String,
-    pub object: ObjectId,
+    /// Objekt des ersten `Interact`-Schritts; `None`, solange der Task noch
+    /// keins erreicht hat (erster Schritt `GoTo` oder `Wait`).
+    pub object: Option<ObjectId>,
     pub start: SimTime,
     /// Ankunft am Objekt; `None`, solange (oder weil) der Agent unterwegs war.
     pub arrived: Option<SimTime>,
@@ -131,7 +136,10 @@ impl History {
                     previous.end = Some(event.at);
                 }
                 tasks.push(TaskBar {
-                    interaction: event.interaction_id.clone(),
+                    interaction: event
+                        .interaction_id
+                        .clone()
+                        .unwrap_or_else(|| event.task_id.clone()),
                     object: event.object_id,
                     start: event.at,
                     arrived: None,
@@ -140,8 +148,16 @@ impl History {
                 });
             }
             TaskEventKind::Arrived { .. } => {
-                if let Some(task) = open {
+                if let Some(task) = open
+                    && task.arrived.is_none()
+                {
                     task.arrived = Some(event.at);
+                    if task.object.is_none()
+                        && let Some(interaction) = &event.interaction_id
+                    {
+                        task.interaction = interaction.clone();
+                        task.object = event.object_id;
+                    }
                 }
             }
             TaskEventKind::Finished => {
@@ -155,6 +171,10 @@ impl History {
                     task.aborted = Some(*reason);
                 }
             }
+            // Einzelne Schritte und Kompensationen ändern den Balken nicht.
+            TaskEventKind::StepStarted { .. }
+            | TaskEventKind::StepFinished
+            | TaskEventKind::CompensationRan { .. } => {}
         }
     }
 }

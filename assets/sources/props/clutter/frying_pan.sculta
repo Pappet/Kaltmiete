@@ -1,0 +1,42 @@
+# Bratpfanne mit langem Griff (props/clutter/frying_pan.glb)
+# Kaltmiete Basic Asset – Beschichtete Bratpfanne (Ø 26 cm, Gesamtlänge 45 cm) mit ergonomischem Griff, Boden bei z = 0.
+# Ausrichtung: Pfannenkörper bei (0, 0), Griff zeigt nach +X.
+
+# Edelstahl-Induktionsboden ganz unten (z = 0 .. 0.004)
+base_plate = cyl(0.098, 0.004, segs=32, z0=0)
+  | smooth(35)
+  | mat("brushed_steel", color=(0.74, 0.76, 0.78), metallic=0.88, roughness=0.26)
+
+# Antihaft-Pfannenkörper (schräg ausgestellter Rand, innen hohl)
+pan_body = revolve([
+    (0.099, 0.002),
+    (0.108, 0.006),
+    (0.132, 0.048),
+    (0.133, 0.052),
+    (0.127, 0.052),
+    (0.103, 0.010),
+    (0.000, 0.010),
+], segs=36)
+  | smooth(45)
+  | mat("pan_dark", color=(0.17, 0.18, 0.20), metallic=0.45, roughness=0.34)
+
+# Edelstahl-Flammenschutz-Ansatz zwischen Pfannenrand und Griff
+_neck = box(0.044, 0.024, 0.016, at=(0.018, 0, 0))
+  | bevel(all, 0.003, segs=1)
+  | rot(0, -14, 0)
+  | move(0.126, 0, 0.044)
+flame_guard = _neck
+  | mat("brushed_steel", color=(0.74, 0.76, 0.78), metallic=0.88, roughness=0.26)
+
+# Langer Kunststoff-Stielgriff mit Aufhänge-Öse am Ende (+X)
+_handle_bar = box(0.185, 0.026, 0.018, at=(0.090, 0, 0))
+  | bevel(vertical, 0.008, segs=2)
+  | bevel(top_rim, 0.004, segs=1)
+  | bevel(bottom_rim, 0.004, segs=1)
+_hang_hole = cyl(0.006, 0.04, segs=16, at=(0.168, 0, 0))
+
+handle = (_handle_bar | cut(_hang_hole))
+  | rot(0, -14, 0)
+  | move(0.150, 0, 0.050)
+  | smooth(35)
+  | mat("handle_bakelite", color=(0.13, 0.14, 0.15), roughness=0.48)
