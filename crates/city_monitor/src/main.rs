@@ -1013,7 +1013,7 @@ fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow], roll: Option<f64>) 
     };
     egui::ScrollArea::horizontal().id_salt("candidates").show(ui, |ui| {
         egui::Grid::new("candidate_table")
-            .num_columns(12 + need_ids.len())
+            .num_columns(13 + need_ids.len())
             .spacing([14.0, 4.0])
             .show(ui, |ui| {
                 let head = |ui: &mut egui::Ui, t: &str| {
