@@ -37,6 +37,11 @@
 // `bind` bindet dann das bediente Objekt. Der folgende
 // `Interact(id: serves, at: "$counter")` startet im selben Tick. Wer zu
 // lange wartet, bricht mit „Ungeduld“ ab (`balance.ron`, Abschnitt `queues`).
+// Fehlt das Personal am Staff-Slot, ruft die Schlange genau einen
+// Rolleninhaber im Dienst („Kunde wartet“, Priorität 80); ist niemand im
+// Dienst, wartet die Kundin bis zu ihrer Ungeduldsgrenze. Mehrpersonen-
+// Interaktionen wie `counter.handover` sind keine Kandidaten der
+// Aktionswahl und werden bei `Interact(tag: …)` übersprungen (Notiz 0024).
 // `Order` (2.8) sowie die Kompensationen `ReturnGoods` (2.3) und
 // `CancelOrder` (2.8) folgen.
 //

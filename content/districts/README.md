@@ -59,6 +59,10 @@ Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
   Einheit. Treppenhäuser, Keller und Maklerbüro sind unbeheizt. Haus C dämmt
   schlechter (`heat_loss_per_hour: Some(0.08)`, Standard 0,055 aus
   `balance.ron`).
+- **Warteschlangen** (2.2, Notiz 0024): Laden der Bäckerei und Kiosk haben
+  je eine Schlange (`bakery_queue_1`, `kiosk_queue_1`, Objekttyp `queue` mit
+  sechs Warteplätzen) für die Übergabe an der Theke. Im Kiosk bedient die
+  Schlange beide Theken.
 - **Außenwelt:** `outside_work` mit zwölf abstrakten Arbeitsplätzen für die
   elf Pendler und `wholesale` (Großhandel, ab M2). Beide sind nur per Tram von
   `tram_stop` aus erreichbar.
