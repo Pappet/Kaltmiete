@@ -858,17 +858,38 @@ fn resolve_binding_source(
 ) -> Option<Binding> {
     match source {
         BindingSource::Home => known.and_then(|k| k.home).map(Binding::Place),
-        BindingSource::BestPlaceOfType(kind) => candidate_places_from(places, here, known, role)
-            .into_iter()
-            .filter(|&(p, _)| places.meta(p).is_some_and(|m| m.kind == *kind))
-            .filter_map(|(p, _)| {
-                places
-                    .route_ticks_on_arrival(here, p, depart, access)
-                    .map(|route| (route, p))
-            })
-            .min()
-            .map(|(_, p)| Binding::Place(p)),
+        BindingSource::BestPlaceOfType(kind) => best_place_of_type(
+            places,
+            &candidate_places_from(places, here, known, role),
+            kind,
+            here,
+            depart,
+            access,
+        ),
     }
+}
+
+/// `BestPlaceOfType` über die schon bestimmten Kandidatenorte `candidates`
+/// (dieselben wie [`candidate_places_from`] von `here` aus). Erst der
+/// Raumtyp, dann der Weg.
+fn best_place_of_type(
+    places: &PlaceIndex,
+    candidates: &[(PlaceId, CandidateTier)],
+    kind: &str,
+    here: PlaceId,
+    depart: SimTime,
+    access: &AccessContext,
+) -> Option<Binding> {
+    candidates
+        .iter()
+        .filter(|&&(p, _)| places.meta(p).is_some_and(|m| m.kind == kind))
+        .filter_map(|&(p, _)| {
+            places
+                .route_ticks_on_arrival(here, p, depart, access)
+                .map(|route| (route, p))
+        })
+        .min()
+        .map(|(_, p)| Binding::Place(p))
 }
 
 /// [`resolve_binding_source`] für die Ausführung (Untertasks), Abfahrt jetzt.
@@ -1176,7 +1197,9 @@ fn score_agent(
     let Some(here) = view.location else {
         return (out, slot_free_at);
     };
-    for (place, tier) in candidate_places(places, view) {
+    // Einmal je Bewertung; die zusammengesetzten Tasks lesen dieselbe Liste.
+    let candidates = candidate_places(places, view);
+    for &(place, tier) in &candidates {
         let Some(objects) = objects_by_place.get(&place) else {
             continue;
         };
@@ -1372,7 +1395,7 @@ fn score_agent(
             }
         }
     }
-    score_defined_tasks(view, places, world, curves, &mut out);
+    score_defined_tasks(view, places, world, curves, &candidates, &mut out);
     sort_candidates(&mut out);
     (out, slot_free_at)
 }
@@ -1552,6 +1575,7 @@ fn score_defined_tasks(
     places: &PlaceIndex,
     world: &World,
     curves: &NeedCurves,
+    candidates: &[(PlaceId, CandidateTier)],
     out: &mut Vec<CandidateScore>,
 ) {
     let catalog = world.resource::<TaskCatalog>();
@@ -1561,10 +1585,8 @@ fn score_defined_tasks(
     let Some(here) = view.location else {
         return;
     };
-    let tiers: BTreeMap<PlaceId, CandidateTier> =
-        candidate_places(places, view).into_iter().collect();
     for spec in catalog.tasks.values() {
-        if let Some(c) = score_defined_task(view, places, world, curves, spec, here, &tiers) {
+        if let Some(c) = score_defined_task(view, places, world, curves, spec, here, candidates) {
             out.push(c);
         }
     }
@@ -1581,7 +1603,7 @@ fn score_defined_task(
     curves: &NeedCurves,
     spec: &TaskSpec,
     here: PlaceId,
-    tiers: &BTreeMap<PlaceId, CandidateTier>,
+    candidates: &[(PlaceId, CandidateTier)],
 ) -> Option<CandidateScore> {
     let def = &spec.def;
     if !def.inputs.is_empty() || !task_conditions_hold(&def.conditions, &view.needs, view.role) {
@@ -1589,15 +1611,14 @@ fn score_defined_task(
     }
     let mut bindings = BTreeMap::new();
     for (name, source) in &def.bind_at_start {
-        let value = resolve_binding_source(
-            places,
-            source,
-            here,
-            view.now,
-            view.known,
-            view.role,
-            &view.access,
-        )?;
+        // Wie `resolve_binding_source`, aber mit den Kandidatenorten der
+        // Bewertung (`here` ist der Standort der Sicht).
+        let value = match source {
+            BindingSource::Home => view.known.and_then(|k| k.home).map(Binding::Place),
+            BindingSource::BestPlaceOfType(kind) => {
+                best_place_of_type(places, candidates, kind, here, view.now, &view.access)
+            }
+        }?;
         bindings.insert(name.clone(), value);
     }
     let start_bindings = bindings.clone();
@@ -1657,10 +1678,10 @@ fn score_defined_task(
             interaction_id: target.interaction_id,
             slot: target.slot,
             place,
-            tier: tiers
-                .get(&place)
-                .copied()
-                .unwrap_or(CandidateTier::KnownPlace),
+            tier: candidates
+                .iter()
+                .find(|&&(p, _)| p == place)
+                .map_or(CandidateTier::KnownPlace, |&(_, t)| t),
             route_ticks: est.route_ticks,
             is_staff: view.is_staff(places, place),
             need_terms: Vec::new(),

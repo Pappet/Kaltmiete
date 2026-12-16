@@ -434,6 +434,21 @@ pub(crate) fn select_object(
         let Some(objects) = by_place.get(&place) else {
             continue;
         };
+        // Ohne passende Interaktion hier keine Wegsuche (reine Abkürzung).
+        let offers = |&(_, entity): &(ObjectId, Entity)| {
+            world
+                .get::<SmartObject>(entity)
+                .and_then(|smart| catalog.objects.get(&smart.type_id))
+                .is_some_and(|def| {
+                    def.interactions
+                        .iter()
+                        .filter_map(|id| catalog.interactions.get(id))
+                        .any(|i| matcher.matches(i))
+                })
+        };
+        if !objects.iter().any(offers) {
+            continue;
+        }
         let Some(route_ticks) = places.route_ticks_on_arrival(from, place, depart, access) else {
             continue;
         };
