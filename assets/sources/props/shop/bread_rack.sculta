@@ -15,13 +15,14 @@ _crown = box(w + 0.04, d + 0.04, 0.16, at=(0, -0.01, h - 0.08))
   | bevel(top_rim, 0.008, segs=1)
   | bevel(vertical, 0.010, segs=1)
 
-# Drei geneigte Auflagelatten unter den Körben (passend zur Korbneigung)
+# Drei geneigte Auflagelatten unter den Körben (passend zur Korbneigung,
+# innen an den Stollen, die äußeren Korbränder liegen auf ihnen auf)
 _rail_tilted = box(0.032, d - 0.08, 0.028, at=(0, 0, -0.014)) | rot(18, 0, 0)
 _side_rails = [
-    _rail_tilted | move(-w/2 + 0.026, 0, 0.47 + i * 0.44)
+    _rail_tilted | move(-w/2 + 0.060, 0, 0.47 + i * 0.44)
     for i in range(3)
 ] + [
-    _rail_tilted | move( w/2 - 0.026, 0, 0.47 + i * 0.44)
+    _rail_tilted | move( w/2 - 0.060, 0, 0.47 + i * 0.44)
     for i in range(3)
 ]
 
@@ -59,16 +60,19 @@ _loaf = box(0.18, 0.12, 0.082, z0=0.022)
   | bevel(top_rim, 0.034, segs=2)
   | bevel(vertical, 0.028, segs=2)
 
-_loaf_tilted = _loaf | rot(18, 0, 0)
+_loaf_tilted = _loaf | move(0, 0.01, 0) | rot(18, 0, 0)
+# Je zwei Laibe symmetrisch pro Korb (Korbmitte ± 0.13)
+_loaf_x = [-_basket_w/2 - 0.018 - 0.13, -_basket_w/2 - 0.018 + 0.13,
+            _basket_w/2 + 0.018 - 0.13,  _basket_w/2 + 0.018 + 0.13]
 loaves = [
     _loaf | move(-0.34 + i * 0.23, -0.02, 0.102)
     for i in range(4)
 ] + [
-    _loaf_tilted | move(-0.40 + j * 0.26, 0.01, 0.47)
-    for j in range(4)
+    _loaf_tilted | move(x, 0, 0.47)
+    for x in _loaf_x
 ] + [
-    _loaf_tilted | move(-0.40 + j * 0.26, 0.01, 0.91)
-    for j in range(4)
+    _loaf_tilted | move(x, 0, 0.91)
+    for x in _loaf_x
 ] | mat("bread_crust", color=(0.68, 0.42, 0.18), roughness=0.78)
 
 # Goldene Brötchen und Baguettes in der obersten Ebene (Ebene 3, z = 1,35)
