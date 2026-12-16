@@ -1074,3 +1074,28 @@ fn shop_visit_counts_over_the_unit() {
     );
     assert_eq!(visit_in_unit(places, &BTreeMap::new(), bakery), None);
 }
+
+/// Entwurf 6.4: Öffnung und Personal gelten bei Ankunft **und** am Ende des
+/// Aufenthalts.
+#[test]
+fn shop_conditions_hold_at_arrival_and_end() {
+    let mut sim = SimWorld::new(1, &registry());
+    sim.run_until(SimTime::at(0, 4, 30), true);
+    let bakery = place(&sim, "bakery_floor");
+    spawn_role_agent(&mut sim, 2, "baker", Some(bakery), bakery);
+    let t = |h, m| SimTime::at(0, h, m);
+    let places = sim.world().resource::<PlaceIndex>();
+    let access = AccessContext::default();
+    // Geöffnet 07–18.
+    let open = |visit| admission_open(places, &access, bakery, visit);
+    assert!(open((t(17, 0), t(17, 50))));
+    assert!(!open((t(17, 0), t(18, 10))));
+    assert!(!open((t(6, 50), t(7, 10))));
+    // Schicht 05–13 (±10 Minuten); der Bäcker selbst zählt für sich nicht.
+    let duty = |buyer, visit| staff_on_duty(sim.world(), buyer, bakery, visit);
+    let buyer = AgentId(99);
+    assert!(duty(buyer, (t(8, 0), t(12, 40))));
+    assert!(!duty(buyer, (t(8, 0), t(13, 20))));
+    assert!(!duty(buyer, (t(4, 40), t(8, 0))));
+    assert!(!duty(AgentId(2), (t(8, 0), t(12, 40))));
+}

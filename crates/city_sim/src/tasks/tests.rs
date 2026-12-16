@@ -2701,6 +2701,20 @@ TasksFile(
             ],
             max_duration: Hours(1),
         ),
+        Task(
+            id: "test.buy_queued_at_shop",
+            name: "Brot kaufen (Laden, Schlange)",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 35 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "test.take_bread", at: "$shop", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Queue(at: "$shop", serves: "test.pay_bread", bind: "till"),
+                Interact(id: "test.pay_bread", at: "$till", discharges: ["$goods"]),
+            ],
+            max_duration: Hours(1),
+        ),
     ],
 )
 "#;
@@ -2767,6 +2781,30 @@ fn virtual_bag_makes_the_purchase_a_candidate() {
 
     let (sim, _, _, _) = goods_world(&reg, Money::from_euros(2));
     assert!(!has_candidate(&sim, AGENT, "test.buy_at_shop"));
+}
+
+/// Entwurf 6.1: Auch der `Queue`-Arm prüft die Kasse gegen die erwartete
+/// Tasche (`InventoryHasTag("unpaid_goods")`, `MoneyCoversGoods`); sonst
+/// würde ein Einkauf mit Schlange nie Kandidat.
+#[test]
+fn virtual_bag_reaches_the_queue() {
+    let reg = shop_registry();
+    let with_queue = |money: Money| {
+        let (mut sim, _, _, _) = goods_world(&reg, money);
+        let bakery = place(&sim, "bakery_floor");
+        sim.spawn_object(ObjectId(3), "queue", bakery).unwrap();
+        sim
+    };
+    assert!(has_candidate(
+        &with_queue(Money::from_euros(50)),
+        AGENT,
+        "test.buy_queued_at_shop"
+    ));
+    assert!(!has_candidate(
+        &with_queue(Money::from_euros(2)),
+        AGENT,
+        "test.buy_queued_at_shop"
+    ));
 }
 
 /// Entwurf 6.4: Öffnung bei Ankunft und Personal im Dienst (Kundin).
