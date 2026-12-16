@@ -906,6 +906,7 @@ Gegenstands-Interaktionen stehen wie alle Interaktionen in `interactions.ron`. I
 **Pfandautomat** (Smart Object `deposit_machine` im Kiosk):
 
 - `deposit.return` nimmt alle getragenen Gegenstände mit Pfand an, deren Warentyp der Automat kennt, bis zur Restkapazität. Dauer einige Spielsekunden je Gegenstand; Animation-Tag `use_machine`.
+- Angenommenes Leergut gehört dem Betrieb des Automaten, bis es bei der Abholung das Viertel verlässt.
 - Auszahlung direkt in die Haushaltskasse des Rückgebers; der Bon ist abstrahiert. Ein Pfandbon als Gegenstand, den die Kasse einlöst, ist eine spätere Erweiterung.
 - Zugang nur bei geöffnetem Laden. Wer außerhalb sammelt, lagert das Leergut bis dahin, etwa in der eigenen Wohnung.
 - **Kapazität:** Sammelbehälter mit Volumen (`Bulky` zählt 6), ausgelegt auf mindestens das Doppelte des erwarteten Leerguts zwischen zwei Abholungen. Ist er voll, setzt der Automat das Flag `full`, und `deposit.return` ist gesperrt („Automat voll"). Geleert wird er bei jeder Lieferung (Schritt 5).

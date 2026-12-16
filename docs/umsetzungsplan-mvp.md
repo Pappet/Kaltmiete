@@ -281,7 +281,7 @@ Reduzierte Fassung von Phase 3a.
 | 3.9 | Beobachterkamera (Bevy-Flugkamera) und Debug-Overlay (Ticks, LOD, Agent unter Fadenkreuz) | [P] |
 | 3.10 | Spike Raum-Zeit-Skala am Graubox-Gehweg: 1:10, 1:12, 1:15; Entscheidung 0006 | [P] |
 | 3.11 | Tageslicht: Sonnenstand nach Uhrzeit, Innenräume abgedunkelt | [P] |
-| 3.12 | Lose Gegenstände als Props an ihrer Simulations-Pose (Modelle aus `assets/sources/props/clutter`), im Fadenkreuz mit Kontexthinweis; Modell Pfandautomat. LOD 0: NPCs gehen zur Pose eines Gegenstands und legen vor den Füßen ab; ungültige Posen (Möbel, Türöffnung) werden deterministisch auf den nächsten gültigen Punkt versetzt. Nach 2.15 und 3.4, nicht im M3-Gate | [H] LOD 0 / [P] Ansicht / [B] Modell |
+| 3.12 | Lose Gegenstände als Props an ihrer Simulations-Pose (Modelle aus `assets/sources/props/clutter`), im Fadenkreuz mit Kontexthinweis; Pfandautomat mit dem Modell aus #81 (`props/shop/deposit_machine`). LOD 0: NPCs gehen zur Pose eines Gegenstands und legen vor den Füßen ab; ungültige Posen (Möbel, Türöffnung) werden deterministisch auf den nächsten gültigen Punkt versetzt. Nach 2.15 und 3.4, nicht im M3-Gate | [H] LOD 0 / [P] Ansicht |
 
 **Gate:** Der Morgen eines Bäckers (aufstehen, Bad, Weg zur Bäckerei, Arbeit
 an der Theke) ist mit Kapseln in 3D nachvollziehbar und in First-Person
