@@ -1,0 +1,46 @@
+# Couchtisch (props/furniture/coffee_table.glb)
+# Kaltmiete Basic Asset – Niedriger Wohnzimmertisch (110×58×44 cm) mit Ablageboden, Boden bei z = 0.
+# Ausrichtung: symmetrisch, -Y ist vorn (+Z in glTF).
+
+w = 1.10
+d = 0.58
+h = 0.44
+top_t = 0.030
+shelf_z = 0.14
+shelf_t = 0.022
+
+# Tischplatte in warmer Eiche mit gefaster Kante
+tabletop = box(w, d, top_t, z0=h - top_t)
+  | bevel(vertical, 0.014, segs=2)
+  | bevel(top_rim, 0.006, segs=1)
+  | mat("wood_oak", color=(0.58, 0.41, 0.25), roughness=0.62)
+
+# Unterer Ablageboden zwischen den Beinen (Eiche)
+lower_shelf = box(w - 0.14, d - 0.14, shelf_t, z0=shelf_z)
+  | bevel(vertical, 0.008, segs=1)
+  | bevel(top_rim, 0.004, segs=1)
+  | mat("wood_oak", color=(0.58, 0.41, 0.25), roughness=0.62)
+
+# Zargen unter der Tischplatte und Querleisten unter dem Ablageboden (Walnuss)
+_apron_f = box(w - 0.16, 0.024, 0.055, at=(0, -d/2 + 0.065, h - top_t - 0.026))
+_apron_b = box(w - 0.16, 0.024, 0.055, at=(0,  d/2 - 0.065, h - top_t - 0.026))
+_apron_l = box(0.024, d - 0.16, 0.055, at=(-w/2 + 0.065, 0, h - top_t - 0.026))
+_apron_r = box(0.024, d - 0.16, 0.055, at=( w/2 - 0.065, 0, h - top_t - 0.026))
+
+_rail_f = box(w - 0.16, 0.022, 0.026, at=(0, -d/2 + 0.065, shelf_z - 0.010))
+_rail_b = box(w - 0.16, 0.022, 0.026, at=(0,  d/2 - 0.065, shelf_z - 0.010))
+_rail_l = box(0.022, d - 0.16, 0.026, at=(-w/2 + 0.065, 0, shelf_z - 0.010))
+_rail_r = box(0.022, d - 0.16, 0.026, at=( w/2 - 0.065, 0, shelf_z - 0.010))
+
+# Vier leicht gefaste Beine bis z = 0
+_leg = box(0.048, 0.048, h - top_t + 0.006, z0=0)
+  | bevel(vertical, 0.007, segs=1)
+
+frame = union([
+    _leg | move(-w/2 + 0.065, -d/2 + 0.065, 0),
+    _leg | move( w/2 - 0.065, -d/2 + 0.065, 0),
+    _leg | move(-w/2 + 0.065,  d/2 - 0.065, 0),
+    _leg | move( w/2 - 0.065,  d/2 - 0.065, 0),
+    _apron_f, _apron_b, _apron_l, _apron_r,
+    _rail_f, _rail_b, _rail_l, _rail_r,
+]) | mat("wood_walnut", color=(0.44, 0.30, 0.18), roughness=0.65)

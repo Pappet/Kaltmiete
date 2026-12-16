@@ -1,0 +1,75 @@
+# Schreibtisch (props/furniture/desk.glb)
+# Kaltmiete Basic Asset – Bürotisch / Arbeitsplatz (148×72×75 cm) für Wohnung & Maklerbüro, Boden bei z = 0.
+# Ausrichtung: -Y ist Sitz-/Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+w = 1.48
+d = 0.72
+h = 0.75
+top_t = 0.032
+leg_h = 0.10
+ped_w = 0.34
+ped_d = d - 0.06
+ped_h = h - top_t - leg_h + 0.006
+ped_x = w/2 - ped_w/2 - 0.03
+
+# Schreibtischplatte (warme Eiche)
+desktop = box(w, d, top_t, z0=h - top_t)
+  | bevel(vertical, 0.010, segs=2)
+  | bevel(top_rim, 0.006, segs=1)
+  | mat("wood_oak", color=(0.58, 0.41, 0.25), roughness=0.62)
+
+# Mittige Blende / Sichtschutz hinten (+Y) und flache Zarge für Beinfreiheit
+_modesty = box(w - 2 * ped_w - 0.04, 0.020, 0.28, at=(0, ped_d/2 - 0.025, h - top_t - 0.14))
+_center_rail = box(w - 2 * ped_w - 0.04, 0.024, 0.038, at=(0, -ped_d/2 + 0.035, h - top_t - 0.018))
+
+# Linker Unterschrank-Korpus (Schrankfach) und rechter Unterschrank-Korpus (Schubladen)
+_ped_l = box(ped_w, ped_d, ped_h, at=(-ped_x, 0.01, leg_h + ped_h/2 - 0.003))
+  | bevel(vertical, 0.008, segs=1)
+_ped_r = box(ped_w, ped_d, ped_h, at=( ped_x, 0.01, leg_h + ped_h/2 - 0.003))
+  | bevel(vertical, 0.008, segs=1)
+
+cabinets = union([_ped_l, _ped_r, _modesty, _center_rail])
+  | mat("wood_oak", color=(0.58, 0.41, 0.25), roughness=0.62)
+
+# Linke Schranktür und drei rechte Schubladenfronten (Walnuss)
+door_l = box(ped_w - 0.036, 0.022, ped_h - 0.040, at=(-ped_x, -ped_d/2 + 0.005, leg_h + ped_h/2 - 0.003))
+  | bevel(all, 0.004, segs=1)
+  | mat("wood_walnut", color=(0.42, 0.29, 0.18), roughness=0.62)
+
+_drw_h = (ped_h - 0.068) / 3
+drawers_r = [
+    box(ped_w - 0.036, 0.022, _drw_h, at=(ped_x, -ped_d/2 + 0.005, leg_h + 0.025 + _drw_h/2 + i * (_drw_h + 0.012)))
+    | bevel(all, 0.004, segs=1)
+    for i in range(3)
+] | mat("wood_walnut", color=(0.42, 0.29, 0.18), roughness=0.62)
+
+# Acht Anthrazit-Metallfüße unter beiden Korpussen bis z = 0
+_foot = cyl(0.018, leg_h + 0.008, segs=12, z0=0)
+_bar_l = box(0.026, ped_d - 0.10, 0.024, at=(-ped_x - ped_w/2 + 0.05, 0.01, leg_h - 0.012))
+_bar_r = box(0.026, ped_d - 0.10, 0.024, at=( ped_x + ped_w/2 - 0.05, 0.01, leg_h - 0.012))
+feet = union([
+    _foot | move(-ped_x - ped_w/2 + 0.05, -ped_d/2 + 0.06, 0),
+    _foot | move(-ped_x + ped_w/2 - 0.05, -ped_d/2 + 0.06, 0),
+    _foot | move(-ped_x - ped_w/2 + 0.05,  ped_d/2 - 0.04, 0),
+    _foot | move(-ped_x + ped_w/2 - 0.05,  ped_d/2 - 0.04, 0),
+    _foot | move( ped_x - ped_w/2 + 0.05, -ped_d/2 + 0.06, 0),
+    _foot | move( ped_x + ped_w/2 - 0.05, -ped_d/2 + 0.06, 0),
+    _foot | move( ped_x - ped_w/2 + 0.05,  ped_d/2 - 0.04, 0),
+    _foot | move( ped_x + ped_w/2 - 0.05,  ped_d/2 - 0.04, 0),
+    _bar_l, _bar_r,
+]) | mat("dark_metal", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.42)
+
+# Griffe (gebürsteter Edelstahl) an Tür und Schubladen
+_door_handle = box(0.014, 0.018, 0.11, at=(-ped_x + ped_w/2 - 0.055, -ped_d/2 - 0.012, leg_h + ped_h - 0.15))
+_drawer_handles = [
+    box(0.11, 0.018, 0.014, at=(ped_x, -ped_d/2 - 0.012, leg_h + 0.025 + _drw_h/2 + i * (_drw_h + 0.012)))
+    for i in range(3)
+]
+handles = union([_door_handle] + _drawer_handles)
+  | mat("brushed_steel", color=(0.74, 0.76, 0.78), metallic=0.88, roughness=0.28)
+
+# Dunkle Schreibunterlage mittig auf der Platte
+desk_pad = box(0.58, 0.36, 0.005, z0=h - 0.001)
+  | bevel(vertical, 0.010, segs=1)
+  | move(0, -0.10, 0)
+  | mat("pad_anthracite", color=(0.20, 0.22, 0.24), roughness=0.78)

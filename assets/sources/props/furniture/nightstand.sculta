@@ -1,0 +1,43 @@
+# Nachttisch (props/furniture/nightstand.glb)
+# Kaltmiete Basic Asset – Nachttisch (46×40×54 cm) mit Schublade und offenem Fach, Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Wandseite (-Z in glTF).
+
+w = 0.46
+d = 0.40
+h = 0.54
+leg_h = 0.12
+top_t = 0.024
+cab_h = h - leg_h - top_t
+
+# Vier schlanke Holzfüße (Walnuss) bis z = 0
+_leg = cone(0.016, 0.024, leg_h + 0.008, segs=14, z0=0)
+legs = [
+    _leg | move(-w/2 + 0.055, -d/2 + 0.055, 0),
+    _leg | move( w/2 - 0.055, -d/2 + 0.055, 0),
+    _leg | move(-w/2 + 0.055,  d/2 - 0.055, 0),
+    _leg | move( w/2 - 0.055,  d/2 - 0.055, 0),
+] | mat("wood_walnut", color=(0.40, 0.27, 0.17), roughness=0.62)
+
+# Korpus (warme Eiche) mit unterem offenem Fach
+_cab_outer = box(w, d, cab_h + 0.006, z0=leg_h)
+  | bevel(vertical, 0.008, segs=1)
+_open_cut = box(w - 0.048, d, 0.175, at=(0, -0.024, leg_h + 0.024 + 0.175/2))
+cabinet = (_cab_outer | cut(_open_cut))
+  | mat("wood_oak", color=(0.56, 0.39, 0.24), roughness=0.65)
+
+# Leicht überstehende Deckplatte
+top_plate = box(w + 0.024, d + 0.020, top_t, z0=h - top_t)
+  | bevel(top_rim, 0.006, segs=1)
+  | bevel(vertical, 0.008, segs=1)
+  | mat("wood_oak", color=(0.56, 0.39, 0.24), roughness=0.65)
+
+# Obere Schubladenblende (Walnuss) vorn (-Y)
+drawer = box(w - 0.052, 0.022, 0.155, at=(0, -d/2 - 0.006, leg_h + cab_h - 0.020 - 0.155/2))
+  | bevel(all, 0.004, segs=1)
+  | mat("wood_walnut", color=(0.40, 0.27, 0.17), roughness=0.62)
+
+# Messing-Knauf an der Schublade
+_knob_neck = cyl(0.006, 0.014, segs=12, axis=y, at=(0, -d/2 - 0.020, leg_h + cab_h - 0.098))
+_knob_head = sphere(0.013, segs=14, rings=10) | move(0, -d/2 - 0.029, leg_h + cab_h - 0.098)
+handle = union([_knob_neck, _knob_head])
+  | mat("aged_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)
