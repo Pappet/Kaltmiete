@@ -99,8 +99,6 @@ pub(crate) fn registry() -> Registry {
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
     reg.load_district_str(DISTRICT).unwrap();
     add_counter_meals(&mut reg);
-    // Kein Nachfüllen beim Nehmen (Issue #51): Bestand kommt aus [`stock`].
-    reg.balance.goods.restock_on_demand = false;
     reg
 }
 

@@ -75,13 +75,10 @@ Balance(
         // übrigen Akteure (z. B. Personal an der Theke).
         partner_wait_minutes: 10,
     ),
-    // Abschnitt Waren (2.3, Issue #49, Notiz 0025).
-    goods: (
-        // Nachfüllen beim Nehmen ist seit Issue #51 aus: Bestand kommt aus
-        // Startbestand, Lieferung und Backen; eine leere Auslage ist
-        // ausverkauft. Das Feld entfällt im nächsten Schritt.
-        restock_on_demand: false,
-    ),
+    // Abschnitt Waren (2.3, Issue #49, Notiz 0025). Seit Issue #51 leer:
+    // Bestand kommt aus Startbestand, Lieferung und Backen; eine leere
+    // Auslage ist ausverkauft.
+    goods: (),
     // Abschnitt Betriebe (2.5, Issue #51). Alle Zeiten in Spielminuten.
     businesses: (
         // Letzter Einlass vor Ladenschluss (Randfall-Regel 1).

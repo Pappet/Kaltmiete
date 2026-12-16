@@ -1345,14 +1345,9 @@ fn score_agent(
                 // Werbung. Ohne passende Ware scheitert schon der Vertrag.
                 let advertises = match check {
                     Ok(()) if goods::has_goods_effects(interaction) => {
-                        let (catalog, rules) = goods_rules(world);
-                        match goods::plan_effects(
-                            interaction,
-                            &actor,
-                            &goods_view.view(),
-                            catalog,
-                            rules,
-                        ) {
+                        let (catalog, _) = goods_rules(world);
+                        match goods::plan_effects(interaction, &actor, &goods_view.view(), catalog)
+                        {
                             Ok(plan) => goods::advertised_with(interaction, &plan),
                             Err(_) => continue,
                         }
@@ -1861,15 +1856,10 @@ fn estimate_step(
             // Derselbe Plan wie im Abschluss, gegen die erwartete Tasche.
             let plan = if pays && goods::has_goods_effects(interaction) {
                 let object = ObjectInWorld::of(world, target.object_entity, interaction)?;
-                let (catalog, rules) = goods_rules(world);
-                let plan = goods::plan_effects(
-                    interaction,
-                    &est.actor(view),
-                    &object.view(),
-                    catalog,
-                    rules,
-                )
-                .ok()?;
+                let (catalog, _) = goods_rules(world);
+                let plan =
+                    goods::plan_effects(interaction, &est.actor(view), &object.view(), catalog)
+                        .ok()?;
                 // Herstellung bei vollem Bestand ist kein Schritt (Issue #51).
                 goods::production_blocked(interaction, &object.view(), &plan).ok()?;
                 Some(plan)

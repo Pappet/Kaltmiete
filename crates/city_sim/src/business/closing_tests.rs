@@ -65,7 +65,6 @@ fn registry_with(district: &str) -> Registry {
     let mut reg =
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
     reg.load_district_str(district).unwrap();
-    reg.balance.goods.restock_on_demand = false;
     reg.load_tasks_str(TEST_TASKS).unwrap();
     reg
 }

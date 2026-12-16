@@ -116,26 +116,12 @@ impl BusinessBalance {
     }
 }
 
-/// Abschnitt „Waren“ (2.3, Issue #49).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Abschnitt „Waren“ (2.3, Issue #49). Seit Issue #51 leer: Bestand kommt
+/// aus Startbestand, Lieferung und Backen, eine leere Auslage ist
+/// ausverkauft. 2.15 füllt ihn (Tragkapazität).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct GoodsBalance {
-    /// Platzhalter bis 2.5 (Lieferung, Backen, Ausverkauf): Ist eine Auslage
-    /// leer, entsteht beim Nehmen genau ein Stück (gezählt als Erzeugung
-    /// „Nachfüllen“). Mit `false` ist eine leere Auslage ausverkauft.
-    pub restock_on_demand: bool,
-}
-
-impl Default for GoodsBalance {
-    /// Ohne Abschnitt füllt sich eine Auslage bei Bedarf selbst, damit
-    /// Profile und Test-Registries ohne `goods` dasselbe Verhalten haben wie
-    /// der ausgelieferte Content.
-    fn default() -> Self {
-        Self {
-            restock_on_demand: true,
-        }
-    }
-}
+pub struct GoodsBalance {}
 
 /// Abschnitt „Geld“ (2.4).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -422,17 +408,5 @@ mod tests {
         assert_eq!(found.len(), 2, "{found:#?}");
         assert!(found[0].contains("last_entry_minutes"), "{found:#?}");
         assert!(found[1].contains("open_tolerance_minutes"), "{found:#?}");
-    }
-
-    /// Abschnitt `goods` (#49): ohne Abschnitt und ohne Feld füllt sich eine
-    /// Auslage bei Bedarf selbst; `false` lässt sich setzen.
-    #[test]
-    fn goods_section_defaults_to_restock_on_demand() {
-        assert!(parse("Balance()").goods.restock_on_demand);
-        assert!(parse("Balance(goods: ())").goods.restock_on_demand);
-        assert!(BalanceDef::default().goods.restock_on_demand);
-        let def = parse("Balance(goods: (restock_on_demand: false))");
-        assert!(!def.goods.restock_on_demand);
-        def.validate().unwrap();
     }
 }

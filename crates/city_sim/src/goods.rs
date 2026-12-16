@@ -151,7 +151,8 @@ fn hash_owner(owner: Option<&AccountId>, h: &mut StateHasher) {
 /// Warum Ware entsteht. Nur anhängen (2.5: Lieferung, Backen; Startbestand).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CreateReason {
-    /// Eine leere Auslage füllt sich beim Nehmen selbst (Platzhalter bis 2.5).
+    /// Reserviert (Kennung 0): Bis Issue #51 füllte sich eine leere Auslage
+    /// beim Nehmen selbst. Wird nicht mehr erzeugt.
     Restock,
     /// Lieferung des Großhandels an einen Betrieb (Issue #51).
     Delivery,
@@ -923,11 +924,6 @@ impl GoodsRules {
     pub fn from_registry(registry: &Registry) -> Self {
         Self(registry.balance.goods)
     }
-
-    /// Eine leere Auslage füllt sich beim Nehmen selbst (Platzhalter bis 2.5).
-    pub fn restock_on_demand(&self) -> bool {
-        self.0.restock_on_demand
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1246,7 +1242,6 @@ pub(crate) fn plan_effects(
     actor: &ActorGoods<'_>,
     object: &ObjectGoods<'_>,
     catalog: &GoodsCatalog,
-    rules: &GoodsRules,
 ) -> Result<GoodsPlan, GoodsError> {
     let bag = ItemLocation::Carried {
         agent: actor.agent,
@@ -1285,14 +1280,6 @@ pub(crate) fn plan_effects(
                             status: unpaid,
                         })
                     }
-                    None if rules.restock_on_demand() => Some(ItemChange::Create {
-                        good: good.clone(),
-                        qty: 1,
-                        owner: Some(business.clone()),
-                        status: unpaid,
-                        at: bag,
-                        reason: CreateReason::Restock,
-                    }),
                     None => {
                         return Err(GoodsError::OutOfStock { good: good.clone() });
                     }
@@ -1515,7 +1502,6 @@ pub(crate) fn plan_in_world(
         &actor.view(),
         &object.view(),
         world.resource::<GoodsCatalog>(),
-        world.resource::<GoodsRules>(),
     )
 }
 

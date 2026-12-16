@@ -67,7 +67,6 @@ fn shop_registry(snack_lead: u16) -> Registry {
         );
     assert!(district.contains("shop_kiosk") && district.contains("a: \"kiosk_floor\""));
     reg.load_district_str(&district).unwrap();
-    reg.balance.goods.restock_on_demand = false;
     // Backen und Laufkundschaft schalten die Tests einzeln zu
     // ([`with_baking`], [`with_walk_in`]); der Content hat beides seit 8a.
     reg.balance.businesses.walk_in.clear();
@@ -740,7 +739,6 @@ fn bake_counts_unpaid_goods_and_respects_both_goods() {
         &actor.view(),
         &view.view(),
         world.resource::<GoodsCatalog>(),
-        world.resource::<crate::goods::GoodsRules>(),
     )
     .unwrap();
     assert!(plan.produce_requested);
@@ -763,7 +761,6 @@ fn bake_counts_unpaid_goods_and_respects_both_goods() {
         &actor.view(),
         &plain,
         world.resource::<GoodsCatalog>(),
-        world.resource::<crate::goods::GoodsRules>(),
     )
     .unwrap();
     assert!(plan.produce_requested && plan.produced.is_empty() && plan.changes.is_empty());
