@@ -274,6 +274,9 @@ pub struct CandidateRow {
     /// Geldkosten-Term (Preis gegen Kassenstand und Sparsamkeit); wird
     /// abgezogen.
     pub money_cost: f32,
+    /// Malus nach einem Abbruch desselben Tasks (`city_sim::ABORT_PENALTY`);
+    /// wird abgezogen.
+    pub abort_penalty: f32,
     pub total: f32,
     /// Anteil an der gewichteten Auswahl (0 außerhalb des Pools).
     pub share: f64,
@@ -304,6 +307,7 @@ impl CandidateRow {
             + self.plan_bonus
             + self.preference
             - self.money_cost
+            - self.abort_penalty
     }
 
     /// Liegt der Kandidat im Auswahlpool der gewichteten Zufallswahl?
@@ -374,6 +378,7 @@ pub fn candidate_rows(
                 plan_bonus: c.plan_bonus,
                 preference: c.preference,
                 money_cost: c.money_cost,
+                abort_penalty: c.abort_penalty,
                 total: c.total,
                 share,
                 share_start,
