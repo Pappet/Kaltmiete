@@ -149,6 +149,15 @@ fn business_registry(copies: u32) -> Registry {
     reg.load_district_str(&district).unwrap();
     reg.copy_district("ai_test", copies).unwrap();
     add_counter_meals(&mut reg);
+    // Diese Tests prüfen Fenster und Fahrplan ohne Konten, Auslagen und
+    // Bestand: ohne Laufkundschaft und Backen aus dem Content (seit 8a);
+    // beides prüft `stock_tests.rs`.
+    reg.balance.businesses.walk_in.clear();
+    reg.interactions
+        .get_mut("oven.bake")
+        .unwrap()
+        .effects
+        .retain(|e| !matches!(e, city_core::rules::Effect::ProduceGoods { .. }));
     reg
 }
 

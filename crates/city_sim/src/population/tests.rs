@@ -262,6 +262,13 @@ fn registry_with_mini(edit: impl FnOnce(&mut DistrictDef)) -> Registry {
     for g in base.goods.values() {
         reg.insert_good(g.clone()).unwrap();
     }
+    // Betriebstypen (Issue #51): Bäckerei und Kiosk in `mini` verweisen
+    // darauf; mit Betrieben ist `shop.leave` Pflicht.
+    for b in base.businesses.values() {
+        reg.insert_business(b.clone()).unwrap();
+    }
+    reg.insert_task(base.tasks[city_content::SHOP_LEAVE_TASK].clone())
+        .unwrap();
     reg.names = base.names.clone();
     let mut def = base.district("mini").unwrap().clone();
     edit(&mut def);
@@ -1103,13 +1110,19 @@ fn housed_residents_never_use_the_shelter() {
                     continue;
                 }
                 starts += 1;
+                // Ohne Objekt (`shop.leave`, Issue #51: nur ein Weg zum
+                // Ausgang des Ladens) nutzt niemand die Notunterkunft.
+                let Some(object) = ev.object_id else {
+                    assert_eq!(ev.task_id, city_content::SHOP_LEAVE_TASK, "{ev:?}");
+                    continue;
+                };
                 let world = sim.world();
                 let agent = entity(&sim, ev.agent);
                 let has_home = world
                     .get::<KnownPlaces>(agent)
                     .is_some_and(|k| k.home.is_some());
                 let place = world
-                    .get::<SmartObject>(world.resource::<ObjectIndex>().0[&ev.object_id.unwrap()])
+                    .get::<SmartObject>(world.resource::<ObjectIndex>().0[&object])
                     .unwrap()
                     .place;
                 assert!(

@@ -11,6 +11,16 @@ fn registry() -> Registry {
     Registry::load_dir(repo("content")).unwrap()
 }
 
+/// Content ohne Betriebstypen (Issue #51): Die Läden in `mini` verweisen
+/// dann auf keinen Betrieb und sind wie vor #51 nach ihren Öffnungszeiten
+/// offen, ohne Kundenfenster, Bestand und Ladenschluss. Die Verweise zeigen
+/// dann ins Leere; `ScenarioDef::apply` (prüft den Content) muss vorher laufen.
+fn registry_without_businesses() -> Registry {
+    let mut registry = registry();
+    registry.businesses.clear();
+    registry
+}
+
 /// Lädt ein Szenario aus `scenarios/` und wendet es auf frischen Content an.
 fn scenario(file: &str) -> (RunConfig, Registry) {
     let mut registry = registry();
@@ -39,10 +49,13 @@ fn rules(report: &Report) -> BTreeSet<&str> {
 #[test]
 fn mini_district_meets_all_expectations() {
     let (config, registry) = scenario("mini_7_tage.ron");
-    assert_eq!(config.expectations.len(), 6);
+    assert_eq!(config.expectations.len(), 7);
     for e in [
         Expectation::MoneyConservation,
         Expectation::ItemConservation,
+        Expectation::ClosingTime {
+            max_minutes_after_close: 15,
+        },
     ] {
         assert!(config.expectations.contains(&e), "{e:?}");
     }
@@ -63,16 +76,35 @@ fn mini_district_meets_all_expectations() {
     let csv = report.to_csv();
     assert!(csv.starts_with("tag,kennzahl,schluessel,wert\n"));
     assert!(csv.contains("\n1,arbeitsstunden,baker,"));
-    // Geld-Kennzahlen: vor dem ersten Zahltag (Tag 7 08:00) fließt Geld nur
-    // über die Kasse (#49): Haushalte zahlen, die Bäckerei nimmt ein.
+    // Geld-Kennzahlen: vor dem ersten Zahltag (Tag 7 08:00) fließt Geld
+    // über die Kasse (#49) und, seit #51, über Laufkundschaft und
+    // Wareneinkauf: Haushalte zahlen, die Betriebe nehmen ein und kaufen ein.
+    // Am Tagesende gilt je Betrieb: Kontostand = Vortag + Umsatz +
+    // Laufkundschaft − Wareneinkauf (Löhne erst am Zahltag).
     let start = &registry.balance.money.start_balance;
+    let mut before: BTreeMap<&str, Money> = BTreeMap::new();
     for d in &report.days {
         assert!(d.money.total.is_positive());
         assert!(d.money.household_min <= start.household, "Tag {}", d.day);
-        assert!(d.money.businesses["mini/bakery"] >= start.business);
+        for key in ["mini/bakery", "mini/kiosk"] {
+            let balance = d.money.businesses[key];
+            assert!(balance >= start.business, "Tag {}: {key}", d.day);
+            let b = &d.businesses[key];
+            let revenue = d.goods.revenue.get(key).copied().unwrap_or(Money::ZERO);
+            let previous = before.insert(key, balance).unwrap_or(start.business);
+            assert_eq!(
+                balance,
+                previous + revenue + b.walk_in_revenue - b.purchase_cost,
+                "Tag {}: {key}",
+                d.day
+            );
+        }
     }
     assert!(csv.contains("\n1,geldmenge_cent,,"));
     assert!(csv.contains("\n1,betrieb_cent,mini/bakery,"));
+    // Betriebs-Kennzahlen (Issue #51) für beide Betriebe.
+    assert!(csv.contains("\n1,bestand_stueck,mini/bakery/bread,"));
+    assert!(csv.contains("\n1,geoeffnet_min,mini/kiosk,"));
     assert!(
         report.days.iter().any(|d| d
             .goods
@@ -85,6 +117,9 @@ fn mini_district_meets_all_expectations() {
     // Einkäufe, Rückgaben und Verzehr (Issue #49): Über die Kasse kaufen die
     // Bewohner Frühstück beim Bäcker und Imbiss am Kiosk; zurückgegeben wird
     // nur nach einem Abbruch, mit dessen Grund. Jeder Wert steht im CSV.
+    // Seit #51 bedienen die Bäcker an zwei Theken sofort, die Ungeduld in der
+    // Schlange (bisher die einzige Quelle von Rückgaben bei Seed 1) fällt
+    // weg; eine Rückgabe erzwingt `returns_appear_with_their_abort`.
     for key in ["mini/bakery/breakfast", "mini/kiosk/snack"] {
         assert!(
             report
@@ -94,10 +129,6 @@ fn mini_district_meets_all_expectations() {
             "Einkäufe {key}"
         );
     }
-    assert!(
-        report.days.iter().any(|d| !d.goods.returned.is_empty()),
-        "Rückgaben"
-    );
     assert!(
         report.days.iter().any(|d| !d.goods.consumed.is_empty()),
         "Verzehr"
@@ -136,6 +167,71 @@ fn mini_district_meets_all_expectations() {
     assert!(report.days.iter().any(|d| !d.queue_wait.is_empty()));
     for metric in ["warten_mittel_min", "warten_max_min"] {
         assert!(csv.contains(&format!(",{metric},")), "{metric}");
+    }
+}
+
+/// Issue #49, Entwurf 8.3: Eine Rückgabe steht mit dem Grund ihres Abbruchs
+/// im CSV, und der Abbruch steht bei den Abbrüchen. Die Rückgabe wird
+/// erzwungen: Ein erster Lauf sucht eine Kundin, die zu einem Messpunkt Ware
+/// genommen und noch nicht bezahlt hat; im zweiten Lauf wird sie dort
+/// geparkt („Unterbrochen“, `ReturnGoods`).
+#[test]
+fn returns_appear_with_their_abort() {
+    let (mut config, registry) = scenario("mini_7_tage.ron");
+    config.days = 1;
+    config.expectations.clear();
+    let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
+    let mut sim = SimWorld::new(config.seed, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let mut taken: BTreeMap<AgentId, SimTime> = BTreeMap::new();
+    let mut target = None;
+    while target.is_none() && sim.now() < SimTime::at(config.days, 0, 0) {
+        let stop = sim.now() + step;
+        sim.run_until(stop, true);
+        for ev in sim.drain_task_events() {
+            match ev.kind {
+                TaskEventKind::GoodsTaken { .. } => {
+                    taken.entry(ev.agent).or_insert(ev.at);
+                }
+                TaskEventKind::GoodsPaid { .. }
+                | TaskEventKind::Finished
+                | TaskEventKind::Aborted(_) => {
+                    taken.remove(&ev.agent);
+                }
+                _ => {}
+            }
+        }
+        // Wer am Messpunkt noch unbezahlte Ware trägt.
+        target = taken.keys().next().map(|&agent| (agent, stop));
+    }
+    let (agent, at) = target.expect("eine Kundin mit unbezahlter Ware");
+    let mut parked = false;
+    let report = run_with_hook(&config, &registry, |sim| {
+        if !parked && sim.now() == at {
+            let world = sim.world();
+            let entity = world.resource::<AgentIndex>().0[&agent];
+            let place = world.get::<city_sim::Location>(entity).unwrap().place;
+            assert!(sim.park_agent_for_test(agent, place, at + 1));
+            parked = true;
+        }
+    })
+    .unwrap();
+    assert!(parked);
+    let d = &report.days[0];
+    assert!(
+        d.goods
+            .returned
+            .get("Unterbrochen")
+            .is_some_and(|&n| n >= 1),
+        "{d:?}"
+    );
+    let csv = report.to_csv();
+    for (cause, n) in &d.goods.returned {
+        assert!(csv.contains(&format!("\n1,rueckgaben,{cause},{n}\n")));
+        assert!(
+            d.aborts.contains_key(cause),
+            "Rückgabe „{cause}“ ohne Abbruch"
+        );
     }
 }
 
@@ -221,13 +317,17 @@ fn item_conservation_reports_good_and_day() {
         report.violations[0].to_string(),
         "Tag 3, Regel „Waren-Erhaltung“: Ware `bread`: Lücke 1 (Tag 3)"
     );
-    // Betriebsware zählt nicht als Vorrat der Haushalte.
-    assert!(
-        report
-            .days
-            .iter()
-            .all(|d| d.goods.stock_households.is_empty())
-    );
+    // Betriebsware zählt nicht als Vorrat der Haushalte: derselbe Vorrat
+    // wie ohne das eingeschmuggelte Brot (seit #51 kaufen Haushalte auch auf
+    // Vorrat, der Vorrat ist also nicht mehr leer).
+    let plain = run(&config, &registry).unwrap();
+    for (d, p) in report.days.iter().zip(&plain.days) {
+        assert_eq!(
+            d.goods.stock_households, p.goods.stock_households,
+            "Tag {}",
+            d.day
+        );
+    }
 }
 
 /// Sonde zum Frühstück des Personals (Issue #49, Entwurf 5.3, O3): je Rolle
@@ -472,33 +572,58 @@ fn money_conservation_reports_day_and_amount() {
     assert_eq!(injected, 1);
     assert_eq!(report.violations.len(), 1, "{:?}", report.violations);
     let v = &report.violations[0];
+    // Seit #51 fließen an jedem Öffnungstag Laufkundschaft herein und
+    // Wareneinkauf hinaus; die Meldung nennt sie, die Lücke bleibt 12,34 €.
+    let day3 = &report.days[2].money;
+    let flows: Money = day3.inflows.values().copied().sum::<Money>()
+        - day3.outflows.values().copied().sum::<Money>();
+    assert!(flows.is_positive(), "{day3:?}");
     assert_eq!(
         v.to_string(),
-        "Tag 3, Regel „Geld-Erhaltung“: Geldmenge änderte sich um 12,34 €, protokollierte \
-         Außenwelt-Ströme um 0,00 €: 12,34 € ohne Gegenbuchung"
+        format!(
+            "Tag 3, Regel „Geld-Erhaltung“: Geldmenge änderte sich um {}, protokollierte \
+             Außenwelt-Ströme um {flows}: 12,34 € ohne Gegenbuchung",
+            flows + Money(1_234)
+        )
     );
 
-    // Tag 8 ist der erste Zahltag: Löhne, Renten, Sozialleistung fließen.
-    let payday = &report.days[7].money;
-    for cat in ["lohn_pendeljob", "rente", "sozialleistung"] {
+    // Tag 8 ist der erste Zahltag: Löhne, Renten, Sozialleistung fließen;
+    // dazu wie an jedem Öffnungstag Laufkundschaft herein und Wareneinkauf
+    // an den Großhandel hinaus (#51).
+    let day = &report.days[7];
+    let payday = &day.money;
+    for cat in [
+        "lohn_pendeljob",
+        "rente",
+        "sozialleistung",
+        "laufkundschaft",
+    ] {
         assert!(payday.inflows[cat].is_positive(), "{cat}: {payday:?}");
     }
-    assert!(payday.outflows.is_empty());
+    let business = |key: &str| &day.businesses[key];
+    let walk_in = business("mini/bakery").walk_in_revenue + business("mini/kiosk").walk_in_revenue;
+    let purchases = business("mini/bakery").purchase_cost + business("mini/kiosk").purchase_cost;
+    assert_eq!(payday.inflows["laufkundschaft"], walk_in);
+    assert_eq!(
+        payday.outflows,
+        BTreeMap::from([("grosshandel".to_owned(), purchases)])
+    );
     let before = &report.days[6].money;
     let net_in: Money = payday.inflows.values().sum();
-    assert_eq!(payday.total - before.total, net_in);
+    assert_eq!(payday.total - before.total, net_in - purchases);
     // Die Bäckerei zahlt zwei Bäckerlöhne und nimmt am selben Tag an der
-    // Kasse ein (#49).
+    // Kasse (#49) und von der Laufkundschaft ein; sie kauft Zutaten (#51).
     let baker_wage = registry.roles["baker"].weekly_income();
-    let revenue = report.days[7]
+    let revenue = day
         .goods
         .revenue
         .get("mini/bakery")
         .copied()
         .unwrap_or(Money::ZERO);
+    let bakery = business("mini/bakery");
     assert_eq!(
         before.businesses["mini/bakery"] - payday.businesses["mini/bakery"],
-        Money(baker_wage.cents() * 2) - revenue
+        Money(baker_wage.cents() * 2) - revenue - bakery.walk_in_revenue + bakery.purchase_cost
     );
     assert!(payday.household_median > before.household_median);
 }
@@ -527,14 +652,14 @@ fn bakery_without_staff_fails_readably() {
 
 /// Jede Regel schlägt an, wenn ihre Schwelle unerreichbar ist. Für
 /// „Ladenschluss“ (Issue #51) sitzt ein Rentner nach Schluss im Kiosk; das
-/// Viertel ist dafür [`SHOPS`] mit Bäckerei und Kiosk als Betrieben.
+/// Viertel ist `mini` mit Bäckerei und Kiosk als Betrieben.
 #[test]
 fn every_rule_can_fail() {
-    let registry = business_registry();
+    let registry = registry();
     let (hook, _) =
         park_after_kiosk_close(&registry, first_retiree(&registry), SimTime::at(0, 23, 0));
     let report = run_with_hook(
-        &shops_config(
+        &config(
             1,
             vec![
                 Expectation::TaskDuration {
@@ -858,12 +983,16 @@ fn queue_metrics_from_a_run() {
     let rules = registry().balance.queues;
     let key = "mini/bakery_queue_1";
     // Ohne Personal: nur Ungeduld. Auch der Kiosk ohne Verkäufer, sonst
-    // stünden dort Imbiss-Gäste an (#49), die bedient werden.
+    // stünden dort Imbiss-Gäste an (#49), die bedient werden. Als Betriebe
+    // wären beide ohne Personal „heute geschlossen“ (#51), und niemand käme
+    // hinein; deshalb ohne Betriebstypen (alte Regel: offen nach
+    // Öffnungszeiten).
     let mut registry = registry();
     let mut def = ScenarioDef::load(repo("scenarios").join("baeckerei_ohne_personal.ron")).unwrap();
     def.role_replacements
         .insert("shopkeeper".into(), "unemployed".into());
     def.apply(&mut registry).unwrap();
+    registry.businesses.clear();
     let mut config = RunConfig::from_scenario(&def);
     registry.load_tasks_str(QUEUE_TASK).unwrap();
     config.days = 1;
@@ -1046,6 +1175,15 @@ fn fast_path_matches_full_run_in_district_with_queues() {
     )));
     assert!(has(&|k| matches!(k, TaskEventKind::InterruptedBy { .. })));
     assert!(has(&|k| matches!(k, TaskEventKind::GoodsPaid { .. })));
+    // Betriebe (#51): Ladenschlüsse liegen im Vergleich, und der Kehraus
+    // führt Kundschaft mit `shop.leave` hinaus.
+    assert!(!fast.business_closings(1).is_empty());
+    assert!(
+        fast_events
+            .iter()
+            .any(|e| e.task_id == "shop.leave" && matches!(e.kind, TaskEventKind::Started { .. })),
+        "kein `shop.leave` nach Ladenschluss"
+    );
     assert!(
         fast.schedule_runs() < full.schedule_runs(),
         "{} gegen {}",
@@ -1162,39 +1300,10 @@ fn composite_task_rows_follow_the_task() {
 // Betriebe und Ladenschluss (Issue #51)
 // ---------------------------------------------------------------------------
 
-/// Viertel der Betriebs-Tests: eine Kopie von `mini` unter eigenem Namen, in
-/// der Bäckerei und Kiosk auf ihre Betriebstypen verweisen. Der Content
-/// bekommt die Verweise erst mit Commit 8a; `mini` selbst bleibt unberührt.
-const SHOPS: &str = "laden";
-
-/// Content plus [`SHOPS`].
-fn business_registry() -> Registry {
-    let mut registry = registry();
-    let text = std::fs::read_to_string(repo("content/districts/mini.ron")).unwrap();
-    let mut text = text.replacen("id: \"mini\",", &format!("id: \"{SHOPS}\","), 1);
-    for unit in ["bakery", "kiosk"] {
-        let unit_head = format!("id: \"{unit}\",\n                    kind: Shop,");
-        assert_eq!(text.matches(&unit_head).count(), 1, "{unit}");
-        text = text.replace(
-            &unit_head,
-            &format!("{unit_head}\n                    business: Some(\"{unit}\"),"),
-        );
-    }
-    registry.load_district_str(&text).unwrap();
-    registry
-}
-
-fn shops_config(days: u64, expectations: Vec<Expectation>) -> RunConfig {
-    RunConfig {
-        districts: vec![SHOPS.into()],
-        ..config(days, expectations)
-    }
-}
-
-/// Kleinster Rentner im Viertel [`SHOPS`] (gleiche IDs wie im Lauf).
+/// Kleinster Rentner in `mini` (gleiche IDs wie im Lauf).
 fn first_retiree(registry: &Registry) -> AgentId {
     let mut sim = SimWorld::new(1, registry);
-    sim.populate_district(registry, SHOPS).unwrap();
+    sim.populate_district(registry, "mini").unwrap();
     residents_of(&sim, registry)
         .into_iter()
         .find(|(_, r)| r.role.as_deref() == Some("retiree"))
@@ -1229,8 +1338,8 @@ fn park_at_kiosk_close(
     impl FnMut(&mut SimWorld),
     std::rc::Rc<std::cell::Cell<Option<SimTime>>>,
 ) {
-    let kiosk = AccountId::business(SHOPS, "kiosk");
-    let shop = registry.place_id(SHOPS, "kiosk_shop").unwrap();
+    let kiosk = AccountId::business("mini", "kiosk");
+    let shop = registry.place_id("mini", "kiosk_shop").unwrap();
     let parked = std::rc::Rc::new(std::cell::Cell::new(None));
     let seen = std::rc::Rc::clone(&parked);
     let hook = move |sim: &mut SimWorld| {
@@ -1262,16 +1371,16 @@ fn park_at_kiosk_close(
 /// und um 03:00 in der Nacht (Tag 2). Ohne ihn meldet die Erwartung nichts.
 #[test]
 fn closing_time_reports_agent_and_time() {
-    let registry = business_registry();
+    let registry = registry();
     let expectations = vec![Expectation::ClosingTime {
         max_minutes_after_close: 15,
     }];
-    let quiet = run(&shops_config(2, expectations.clone()), &registry).unwrap();
+    let quiet = run(&config(2, expectations.clone()), &registry).unwrap();
     assert_eq!(quiet.violations, Vec::new(), "ohne Parken kein Verstoß");
 
     let retiree = first_retiree(&registry);
     let (hook, parked) = park_after_kiosk_close(&registry, retiree, SimTime::at(1, 4, 0));
-    let report = run_with_hook(&shops_config(2, expectations), &registry, hook).unwrap();
+    let report = run_with_hook(&config(2, expectations), &registry, hook).unwrap();
     let closes = parked.get().expect("nach dem Schluss geparkt");
     let check = closes + 15 * SimTime::TICKS_PER_MINUTE;
     let messages: Vec<String> = report.violations.iter().map(ToString::to_string).collect();
@@ -1279,21 +1388,21 @@ fn closing_time_reports_agent_and_time() {
         messages,
         vec![
             format!(
-                "Tag 1, Regel „Ladenschluss“: 1 Kunde in `{SHOPS}/kiosk` 15 min nach Schluss \
+                "Tag 1, Regel „Ladenschluss“: 1 Kunde in `mini/kiosk` 15 min nach Schluss \
                  (Tag 1, {:02}:{:02}): {retiree} (Rentner)",
                 check.hour(),
                 check.minute()
             ),
             format!(
                 "Tag 2, {retiree} (Rentner), Regel „Ladenschluss“: um 03:00 in \
-                 `{SHOPS}/kiosk` ohne Dienst (Tag 2)"
+                 `mini/kiosk` ohne Dienst (Tag 2)"
             ),
         ]
     );
     assert_eq!(report.violations[0].at, check);
     // `restkunden_max_min` misst bis zum ersten Haltepunkt ohne Kundschaft:
     // Direkt nach dem Schluss war der Kiosk leer, geparkt wurde danach.
-    let kiosk = &report.days[0].businesses[&format!("{SHOPS}/kiosk")];
+    let kiosk = &report.days[0].businesses["mini/kiosk"];
     assert_eq!(kiosk.rest_max_minutes, 0, "{kiosk:?}");
 
     // Vor dem Schluss geparkt: Der Kehraus weckt ihn, er geht hinaus
@@ -1301,7 +1410,7 @@ fn closing_time_reports_agent_and_time() {
     // Frist (Entwurf 7.4 auf echtem Content).
     let (hook, parked) = park_at_kiosk_close(&registry, retiree, SimTime::at(1, 4, 0), false);
     let report = run_with_hook(
-        &shops_config(
+        &config(
             1,
             vec![Expectation::ClosingTime {
                 max_minutes_after_close: 15,
@@ -1313,7 +1422,7 @@ fn closing_time_reports_agent_and_time() {
     .unwrap();
     assert!(parked.get().is_some(), "vor dem Schluss geparkt");
     assert_eq!(report.violations, Vec::new());
-    let kiosk = &report.days[0].businesses[&format!("{SHOPS}/kiosk")];
+    let kiosk = &report.days[0].businesses["mini/kiosk"];
     assert!((1..=15).contains(&kiosk.rest_max_minutes), "{kiosk:?}");
     assert!(kiosk.swept >= 1, "Kehraus zählt ihn: {kiosk:?}");
 }
@@ -1323,9 +1432,9 @@ fn closing_time_reports_agent_and_time() {
 /// dieselben Hashes (Entwurf 8, F10).
 #[test]
 fn closing_breakpoints_do_not_change_the_simulation() {
-    let registry = business_registry();
+    let registry = registry();
     let with = run(
-        &shops_config(
+        &config(
             2,
             vec![Expectation::ClosingTime {
                 max_minutes_after_close: 15,
@@ -1334,9 +1443,9 @@ fn closing_breakpoints_do_not_change_the_simulation() {
         &registry,
     )
     .unwrap();
-    let without = run(&shops_config(2, Vec::new()), &registry).unwrap();
+    let without = run(&config(2, Vec::new()), &registry).unwrap();
     let mut sim = SimWorld::new(1, &registry);
-    sim.populate_district(&registry, SHOPS).unwrap();
+    sim.populate_district(&registry, "mini").unwrap();
     for (a, b) in with.days.iter().zip(&without.days) {
         sim.run_until(SimTime::at(a.day, 0, 0), true);
         assert_eq!(a.hash, b.hash, "Tag {}", a.day);
@@ -1351,14 +1460,14 @@ fn closing_breakpoints_do_not_change_the_simulation() {
 }
 
 /// Entwurf 9: Betriebs-Kennzahlen je Tag aus den Zählern und dem Bestand;
-/// in der CSV nur für Betriebe (`mini` ohne Betriebsverweis hat keine).
+/// in der CSV nur für Betriebe (ohne Betriebstypen gibt es keine).
 #[test]
 fn business_metrics_per_day() {
-    let shops = business_registry();
-    let report = run(&shops_config(1, Vec::new()), &shops).unwrap();
+    let shops = registry();
+    let report = run(&config(1, Vec::new()), &shops).unwrap();
     let day = &report.days[0];
-    let kiosk = &day.businesses[&format!("{SHOPS}/kiosk")];
-    let bakery = &day.businesses[&format!("{SHOPS}/bakery")];
+    let kiosk = &day.businesses["mini/kiosk"];
+    let bakery = &day.businesses["mini/bakery"];
     // Jede Ware des Sortiments hat einen Bestand; geliefert nur, was
     // geliefert wird, gebacken nur, was gebacken wird.
     assert_eq!(
@@ -1385,31 +1494,27 @@ fn business_metrics_per_day() {
         .map(|(good, &n)| Money(shops.goods[good].purchase_price.cents() * n as i64))
         .sum();
     assert_eq!(kiosk.purchase_cost, cost);
-    // Bestand am Tagesende = Startbestand (Ziel 20) + Lieferung − Verkauf
-    // (Laufkundschaft ist ohne Balance-Werte 0; die Auslagen werden nie leer,
-    // also greift das Nachfüllen beim Nehmen, das bis 8a noch an ist, nicht).
+    // Bestand am Tagesende = Startbestand (Ziel 20) + Lieferung − Verkauf −
+    // Laufkundschaft (23:00).
     let sold = day
         .goods
         .purchases
-        .get(&format!("{SHOPS}/kiosk/snack"))
+        .get("mini/kiosk/snack")
         .copied()
         .unwrap_or(0);
     assert!(kiosk.sold_out_minutes["snack"] == 0, "{kiosk:?}");
     assert_eq!(
-        kiosk.stock["snack"] + sold,
+        kiosk.stock["snack"] + sold + kiosk.walk_in_units["snack"],
         20 + kiosk.delivered["snack"],
         "verkauft {sold}"
     );
     let csv = report.to_csv();
-    assert!(
-        csv.contains(&format!("1,geoeffnet_min,{SHOPS}/kiosk,")),
-        "{csv}"
-    );
-    assert!(csv.contains(&format!("1,bestand_stueck,{SHOPS}/bakery/bread,")));
-    assert!(csv.contains(&format!("1,restkunden_max_min,{SHOPS}/kiosk,")));
+    assert!(csv.contains("1,geoeffnet_min,mini/kiosk,"), "{csv}");
+    assert!(csv.contains("1,bestand_stueck,mini/bakery/bread,"));
+    assert!(csv.contains("1,restkunden_max_min,mini/kiosk,"));
 
-    // `mini` ohne Betriebsverweis: keine Betriebszeilen.
-    let mini = run(&config(1, Vec::new()), &registry()).unwrap();
+    // Ohne Betriebstypen: keine Betriebszeilen.
+    let mini = run(&config(1, Vec::new()), &registry_without_businesses()).unwrap();
     assert!(mini.days[0].businesses.is_empty());
     let csv = mini.to_csv();
     for metric in [
@@ -1429,14 +1534,14 @@ fn business_metrics_per_day() {
 /// Gelesen am Tagesende aus dem Öffnungsplan desselben Tages.
 #[test]
 fn closed_today_without_staff_in_metrics() {
-    let mut shops = business_registry();
+    let mut shops = registry();
     shops
-        .replace_household_role(SHOPS, "baker", "unemployed")
+        .replace_household_role("mini", "baker", "unemployed")
         .unwrap();
-    let report = run(&shops_config(2, Vec::new()), &shops).unwrap();
+    let report = run(&config(2, Vec::new()), &shops).unwrap();
     for day in &report.days {
-        let bakery = &day.businesses[&format!("{SHOPS}/bakery")];
-        let kiosk = &day.businesses[&format!("{SHOPS}/kiosk")];
+        let bakery = &day.businesses["mini/bakery"];
+        let kiosk = &day.businesses["mini/kiosk"];
         assert!(bakery.closed_today, "Tag {}: {bakery:?}", day.day);
         assert_eq!(bakery.open_minutes, 0, "Tag {}", day.day);
         assert!(!kiosk.closed_today, "Tag {}: {kiosk:?}", day.day);
@@ -1444,7 +1549,7 @@ fn closed_today_without_staff_in_metrics() {
     }
     let csv = report.to_csv();
     for day in 1..=2 {
-        assert!(csv.contains(&format!("{day},heute_geschlossen,{SHOPS}/bakery,1\n")));
-        assert!(csv.contains(&format!("{day},heute_geschlossen,{SHOPS}/kiosk,0\n")));
+        assert!(csv.contains(&format!("{day},heute_geschlossen,mini/bakery,1\n")));
+        assert!(csv.contains(&format!("{day},heute_geschlossen,mini/kiosk,0\n")));
     }
 }

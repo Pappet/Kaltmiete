@@ -194,6 +194,11 @@ InteractionsFile(
             effects: [
                 // Mit dem Verfall etwa 10 Energie je Stunde Backen (#33).
                 ChangeNeed("energy", -3),
+                // Issue #51 (O4): Ware in die Auslagen der Bäckerei, höchstens
+                // bis zum Fehlbestand; Zutaten zum Einkaufspreis an den
+                // Großhandel. Bei vollem Bestand ist Backen kein Kandidat.
+                ProduceGoods(good: "bread", qty: 6),
+                ProduceGoods(good: "breakfast", qty: 4),
             ],
             advertises: { "duty": 45 },
         ),

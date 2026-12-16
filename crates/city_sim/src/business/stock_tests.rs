@@ -68,6 +68,14 @@ fn shop_registry(snack_lead: u16) -> Registry {
     assert!(district.contains("shop_kiosk") && district.contains("a: \"kiosk_floor\""));
     reg.load_district_str(&district).unwrap();
     reg.balance.goods.restock_on_demand = false;
+    // Backen und Laufkundschaft schalten die Tests einzeln zu
+    // ([`with_baking`], [`with_walk_in`]); der Content hat beides seit 8a.
+    reg.balance.businesses.walk_in.clear();
+    reg.interactions
+        .get_mut(BAKE)
+        .unwrap()
+        .effects
+        .retain(|e| !matches!(e, Effect::ProduceGoods { .. }));
     let kiosk = reg.businesses.get_mut("kiosk").unwrap();
     for offer in &mut kiosk.assortment {
         if offer.good == "snack" {
@@ -119,8 +127,7 @@ fn shop_world(seed: u64) -> SimWorld {
 
 const BAKE: &str = "oven.bake";
 
-/// `oven.bake` erzeugt Brot und Frühstück (Entwurf 2.3, O4); im Content
-/// kommt das erst mit 8a.
+/// `oven.bake` erzeugt Brot und Frühstück (Entwurf 2.3, O4), wie im Content.
 fn with_baking(mut reg: Registry) -> Registry {
     let bake = reg.interactions.get_mut(BAKE).unwrap();
     bake.effects.push(Effect::ProduceGoods {
@@ -140,7 +147,7 @@ fn with_baking(mut reg: Registry) -> Registry {
 }
 
 /// Laufkundschaft nach O2 (260 € bzw. 220 € je Öffnungstag, Abgang 30+15
-/// bzw. 15+1+1 Stück); im Content kommt das erst mit 8a.
+/// bzw. 15+1+1 Stück), wie im Content.
 fn with_walk_in(mut reg: Registry) -> Registry {
     let def = |cents: u32, units: &[(&str, u32)]| WalkInDef {
         daily_cents: cents,

@@ -3,7 +3,7 @@
 //! Bedürfnisverläufe, Bewohner-Steckbrief und Sprung zu Uhrzeit.
 
 use crate::history::{AgentHistory, NeedSample, TaskBar};
-use city_content::Registry;
+use city_content::{Registry, SHOP_LEAVE_TASK};
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
@@ -150,16 +150,30 @@ fn begins_task(outcome: &DecisionOutcome) -> bool {
     )
 }
 
+/// Hat der Ladenschluss die Entscheidung erzwungen (Issue #51, Entwurf 7.3)?
+/// `shop.leave` startet ohne Bewertung, also ohne gewählten Kandidaten; jede
+/// andere Entscheidung ohne Wahl endet untätig und beginnt keinen Task.
+pub fn is_forced_leave(decision: &Decision) -> bool {
+    decision.chosen.is_none() && begins_task(&decision.outcome)
+}
+
+/// Gehört `task` zu einer erzwungenen Entscheidung ([`is_forced_leave`])?
+/// `shop.leave` hat nur einen `GoTo`-Schritt, der Balken trägt daher die
+/// Task-ID und kein Objekt.
+fn is_leave_task(task: &TaskBar) -> bool {
+    task.interaction == SHOP_LEAVE_TASK && task.object.is_none()
+}
+
 /// Findet die Entscheidung in `decisions`, die `task` gestartet hat.
 ///
 /// Bevorzugt die exakte Übereinstimmung am Starttick des Tasks (`at == start`,
-/// gewählte Interaktion und Objekt passen); fällt sonst auf die letzte
-/// passende Entscheidung bis einschließlich `task.start` zurück.
+/// gewählte Interaktion und Objekt passen, beim Ladenschluss die erzwungene
+/// Entscheidung zu `shop.leave`); fällt sonst auf die letzte passende
+/// Entscheidung bis einschließlich `task.start` zurück.
 pub fn decision_for_task(decisions: &[Decision], task: &TaskBar) -> Option<usize> {
-    let matches_target = |d: &Decision| {
-        d.chosen_candidate().is_some_and(|c| {
-            c.interaction_id == task.interaction && Some(c.object_id) == task.object
-        })
+    let matches_target = |d: &Decision| match d.chosen_candidate() {
+        Some(c) => c.interaction_id == task.interaction && Some(c.object_id) == task.object,
+        None => is_forced_leave(d) && is_leave_task(task),
     };
     let is_started = |d: &Decision| begins_task(&d.outcome);
     if let Some(i) = decisions
@@ -178,6 +192,11 @@ pub fn decision_for_task(decisions: &[Decision], task: &TaskBar) -> Option<usize
 pub fn task_for_decision(tasks: &[TaskBar], decision: &Decision) -> Option<usize> {
     if !begins_task(&decision.outcome) {
         return None;
+    }
+    if is_forced_leave(decision) {
+        return tasks
+            .iter()
+            .rposition(|t| t.start == decision.at && is_leave_task(t));
     }
     let chosen = decision.chosen_candidate()?;
     tasks.iter().rposition(|t| {
@@ -423,8 +442,19 @@ pub fn trigger_name(trigger: DecisionTrigger) -> &'static str {
     }
 }
 
+/// Text der erzwungenen Entscheidung beim Ladenschluss (Entwurf 7.3).
+pub const LEAVE_TEXT: &str = "Laden schließt: verlassen";
+
 /// Kurztext des Ergebnisses einer Entscheidung.
 pub fn outcome_text(decision: &Decision) -> String {
+    if is_forced_leave(decision) {
+        return match decision.outcome {
+            DecisionOutcome::Travelling { arrival } => {
+                format!("{LEAVE_TEXT}, draußen {}", clock(arrival))
+            }
+            _ => LEAVE_TEXT.to_owned(),
+        };
+    }
     let chosen = decision
         .chosen_candidate()
         .map(|c| c.interaction_id.as_str())

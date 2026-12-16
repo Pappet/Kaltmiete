@@ -871,6 +871,9 @@ DistrictDef(
                 UnitDef(
                     id: "bakery",
                     kind: Shop,
+                    // Betrieb (Issue #51): Kundenfenster nach Personal, Bestand,
+                    // Lieferung bzw. Backen, Ladenschluss (`businesses.ron`).
+                    business: Some("bakery"),
                     name: "Bäckerei",
                     rooms: [
                         RoomDef(
@@ -879,11 +882,16 @@ DistrictDef(
                             floor: 0,
                             rect: GridRect(x: 0, y: 26, w: 16, h: 14),
                             access: Public,
-                            opening_hours: Some(OpeningHours(days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday], open_minute: 420, close_minute: 1080)),
+                            // Issue #51, O1: Die Bäckerei ist offen, solange Bäcker im Dienst
+                            // sind (Schicht bis 13:00); Anzeige und Verhalten stimmen überein.
+                            opening_hours: Some(OpeningHours(days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday], open_minute: 420, close_minute: 780)),
                             capacity: 10,
                             objects: [
                                 PlacedObjectDef(id: "bakery_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "bakery_counter_1", object_type: "bakery_counter"),
+                                // Zweite Theke (Issue #51, O8): Füllarbeit für beide Bäcker,
+                                // wenn nichts zu backen ist (`ShiftAttendance`).
+                                PlacedObjectDef(id: "bakery_counter_2", object_type: "bakery_counter"),
                                 PlacedObjectDef(id: "bakery_queue_1", object_type: "queue"),
                                 // Ware und Essplätze (Issue #49, F7).
                                 PlacedObjectDef(id: "bakery_display_1", object_type: "bakery_display"),
@@ -936,6 +944,9 @@ DistrictDef(
                 UnitDef(
                     id: "kiosk",
                     kind: Shop,
+                    // Betrieb (Issue #51): Kundenfenster nach Personal, Bestand,
+                    // Lieferung bzw. Backen, Ladenschluss (`businesses.ron`).
+                    business: Some("kiosk"),
                     name: "Kiosk",
                     rooms: [
                         RoomDef(

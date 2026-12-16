@@ -677,8 +677,9 @@ DistrictDef(
             "kein Objekt stellt `snack` her (ProduceGoods an einem Staff-Slot)",
         );
 
-        // Ein Ofen mit `ProduceGoods("snack")`: gilt erst, wenn das Sortiment
-        // die Ware als `Produced` führt.
+        // Ein Ofen, der nur `ProduceGoods("snack")` hat (statt Brot und
+        // Frühstück aus dem Content): gilt erst, wenn das Sortiment die Ware
+        // als `Produced` führt.
         let mut reg = with_shop(|t| {
             *t = t.replace(
                 "PlacedObjectDef(id: \"corner_display\", object_type: \"kiosk_display\"),",
@@ -686,14 +687,13 @@ DistrictDef(
                  PlacedObjectDef(id: \"corner_oven\", object_type: \"bakery_oven\"),",
             )
         });
-        reg.interactions
-            .get_mut("oven.bake")
-            .unwrap()
-            .effects
-            .push(Effect::ProduceGoods {
-                good: "snack".into(),
-                qty: 2,
-            });
+        let bake = reg.interactions.get_mut("oven.bake").unwrap();
+        bake.effects
+            .retain(|e| !matches!(e, Effect::ProduceGoods { .. }));
+        bake.effects.push(Effect::ProduceGoods {
+            good: "snack".into(),
+            qty: 2,
+        });
         assert_found(
             &reg,
             "`oven.bake` stellt `snack` her, das Sortiment führt die Ware nicht als `Produced`",

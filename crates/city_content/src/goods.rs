@@ -334,11 +334,19 @@ fn check_paying_actor(registry: &Registry, interaction: &Interaction, issues: &m
 /// Testfixture: der Repository-Content mit den Warentypen und den
 /// Waren-Interaktionen eines Einkaufs (Issue #49, Entwurf 2.1–2.4).
 /// `checkout.pay` steht an `bakery_counter` und `kiosk_counter` (Kundin auf
-/// dem Kunden-Slot).
+/// dem Kunden-Slot). Die Läden in `mini` verweisen hier auf keinen Betrieb
+/// (Issue #51): Die Tests prüfen je eine Regel, und die Betriebsprüfung von
+/// `mini` meldete zu jeder geänderten Ware oder Interaktion einen
+/// Folgebefund. Den echten Content mit Betrieben prüft `Registry::load_dir`
+/// selbst; die Betriebsregeln prüfen die Tests in `business.rs` an einem
+/// eigenen Testviertel.
 #[cfg(test)]
 pub(crate) fn fixture() -> Registry {
-    Registry::load_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"))
-        .unwrap()
+    let mut reg =
+        Registry::load_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"))
+            .unwrap();
+    reg.strip_unit_businesses_for_test("mini");
+    reg
 }
 
 /// Alle Befunde von `Registry::check` als „Regel Bereich: Meldung“.

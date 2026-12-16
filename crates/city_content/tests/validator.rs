@@ -586,13 +586,26 @@ fn rule_9_business_without_staff_is_a_warning() {
             close_minute: 780,
         });
         def.buildings[1].units[0].business = Some("probe".into());
+        // Der Ofen backt Brot und Frühstück (`oven.bake`, Issue #51): Der
+        // Probe-Betrieb führt beides als eigene Ware und hat eine Auslage.
+        room_mut(&mut def, "fx_bakery_shop")
+            .objects
+            .push(PlacedObjectDef {
+                id: "fx_display".into(),
+                object_type: "bakery_display".into(),
+            });
         let mut v = validator();
+        let produced = |good: &str| city_content::OfferDef {
+            good: good.into(),
+            target: 10,
+            supply: city_content::Supply::Produced,
+        };
         v.registry_mut()
             .insert_business(city_content::BusinessDef {
                 id: "probe".into(),
                 name: "Probe".into(),
                 staff_roles: roles.iter().map(|r| (*r).to_owned()).collect(),
-                assortment: vec![],
+                assortment: vec![produced("bread"), produced("breakfast")],
             })
             .unwrap();
         v.add_district(def);

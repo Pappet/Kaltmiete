@@ -348,6 +348,17 @@ impl Registry {
         Ok(replaced)
     }
 
+    /// Nimmt allen Einheiten des Viertels `district_id` den Betriebsverweis
+    /// (nur für Tests einzelner Content-Regeln, Issue #51).
+    #[cfg(test)]
+    pub(crate) fn strip_unit_businesses_for_test(&mut self, district_id: &str) {
+        if let Some(district) = self.districts.get_mut(district_id) {
+            for unit in district.buildings.iter_mut().flat_map(|b| &mut b.units) {
+                unit.business = None;
+            }
+        }
+    }
+
     /// Legt das Viertel `district_id` als eigenständige Kopien
     /// `<id>_2` … `<id>_<copies>` an (Lasttests, Issue #17) und gibt die IDs
     /// aller Exemplare einschließlich des Originals zurück. Jede Kopie hat
