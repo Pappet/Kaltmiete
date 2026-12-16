@@ -15,8 +15,9 @@ Gemessen über die Seeds 1–12, je sieben Tage, alle 5 Minuten, auf main
 zwei Stunden unter Hygiene 10, je Seed 2–8 Bewohner, die längste 545 Minuten.
 Vor diesen Änderungen (Stand e39eef9) waren es mit derselben Messung 155
 Strähnen bei 2–7 Bewohnern je Seed; von den zwölf Seeds weicht nur Seed 2 ab
-(21 Strähnen bei 7 Bewohnern gegen 20 bei 8). Die Kandidatentabellen im `DecisionLog` zeigen drei Ursachen; die
-Aufteilung unten ist auf dem Stand e39eef9 ausgezählt.
+(21 Strähnen bei 7 Bewohnern gegen 20 bei 8). Die Kandidatentabellen im
+`DecisionLog` zeigen drei Ursachen; die Aufteilung unten ist auf dem Stand
+e39eef9 ausgezählt.
 
 1. **Eine Dusche reicht nicht über den Tag (111 von 155).**
    - Der Bewohner duscht am Morgen, meist aus Hygiene 0 heraus. `shower.use`
@@ -159,8 +160,8 @@ abgeschätzt, nicht gemessen.
 ## Folgen
 
 - Seeds 1–12, je sieben Tage, gemessen nach dem Merge von main: keine
-  Strähne länger als zwei Stunden unter Hygiene 10 (main: 154). Die längste Zeit unter 10 sind 35 Minuten, die niedrigste
-  Hygiene liegt bei 8,4.
+  Strähne länger als zwei Stunden unter Hygiene 10 (main: 154). Die längste
+  Zeit unter 10 sind 35 Minuten, die niedrigste Hygiene liegt bei 8,4.
 - Szenario „Mini-Viertel, 7 Tage“ mit Hygiene erfüllt für die Seeds 1–12,
   nach dem Merge mit allen fünf Erwartungen (auch `MoneyConservation`) neu
   geprüft.
@@ -224,8 +225,12 @@ abgeschätzt, nicht gemessen.
 - **Snapshots:** Die Tagesabläufe auf main sind dieselben wie auf e39eef9;
   nach dem Merge gleichen die Snapshots denen vor dem Merge. Der Unterschied
   zu main kommt also allein aus dieser Notiz. Bäcker, Pendler und Rentner
-  duschen jetzt zu Beginn der Morgenroutine, vor Frühstück und Toilette. Weil sie danach bei 100 stehen,
-  fallen manche Abendduschen weg oder verschieben sich.
+  duschen jetzt früh in der Morgenroutine und an jedem Morgen vor der
+  Mahlzeit, wenn es eine gibt. Davor liegt höchstens ein Glas Wasser (Rentner
+  Tag 1, Pendler Tag 2) oder der Toilettengang (Rentner Tag 2).
+  - Keine Abenddusche fällt weg, zwei verschieben sich: Bäcker Tag 1 von 21:13
+    auf 20:18, Rentner Tag 1 von 22:27 auf 22:01. Der Rentner duscht am Tag 2
+    morgens um 07:51 statt um 11:03 und abends zusätzlich um 22:30.
   - Der Bäcker frühstückt am Tag 2 nicht mehr vor der Schicht. Das ist ein
     Tag ohne angebotene Mahlzeit, nicht die Verdrängung oben. Am Tag 1 duscht
     er morgens zuerst; daraus folgt ein anderer Nachmittag: Er wacht
