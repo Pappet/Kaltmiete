@@ -1,0 +1,52 @@
+# Bad-Spiegelschrank mit Kopfleuchte (props/sanitary/mirror_cabinet.glb)
+# Kaltmiete Basic Asset – Zweitüriger Badezimmer-Spiegelschrank mit überstehender Kopfleuchte (66×16×76 cm), passend zu faucet.
+# Ausrichtung: -Y ist Spiegelfront (+Z in glTF), +Y ist Wandseite (-Z in glTF), Unterkante bei z = 0 (Wandmontage-Höhe über Transform).
+
+w = 0.66
+d = 0.16
+h = 0.68
+
+# Korpus (mattes Bad-Weiß, passend zum Waschtisch faucet.sculta)
+cabinet = box(w, d - 0.02, h, z0=0)
+  | move(0, 0.01, 0)
+  | bevel(vertical, 0.006, segs=1)
+  | bevel(top_rim, 0.004, segs=1)
+  | mat("cabinet_white", color=(0.88, 0.87, 0.84), roughness=0.58)
+
+# Zwei Trägertüren vorn (-Y)
+_door_backing = box(w/2 - 0.012, 0.016, h - 0.020, z0=0.010)
+  | bevel(all, 0.003, segs=1)
+door_l = _door_backing | move(-w/4, -d/2 + 0.005, 0)
+  | mat("cabinet_door", color=(0.91, 0.90, 0.87), roughness=0.52)
+door_r = _door_backing | move( w/4, -d/2 + 0.005, 0)
+  | mat("cabinet_door", color=(0.91, 0.90, 0.87), roughness=0.52)
+
+# Zwei Spiegelflächen auf den Türen (hochglänzendes Spiegelglas mit feiner Fase)
+_mirror_pane = box(w/2 - 0.020, 0.008, h - 0.032, z0=0.016)
+  | bevel(all, 0.002, segs=1)
+mirrors = [
+    _mirror_pane | move(-w/4, -d/2 - 0.005, 0),
+    _mirror_pane | move( w/4, -d/2 - 0.005, 0),
+] | mat("mirror_glass", color=(0.80, 0.86, 0.90), metallic=0.95, roughness=0.05)
+
+# Zwei dezente Chrom-Griffleisten unten an den Spiegeltüren + Haltearme der Kopfleuchte
+_tab_l = box(0.055, 0.016, 0.010, at=(-0.048, -d/2 - 0.008, 0.024)) | bevel(all, 0.002, segs=1)
+_tab_r = box(0.055, 0.016, 0.010, at=( 0.048, -d/2 - 0.008, 0.024)) | bevel(all, 0.002, segs=1)
+
+# Kopfleuchte oben über dem Spiegel (z = 0.68 .. 0.76, fest über vertikale Stützen mit Korpus verbunden)
+_mount_plate = box(0.38, 0.06, 0.012, at=(0, 0.01, h + 0.004))
+_post_l = box(0.022, 0.024, 0.050, at=(-0.15, 0.020, h + 0.028)) | bevel(vertical, 0.003, segs=1)
+_post_r = box(0.022, 0.024, 0.050, at=( 0.15, 0.020, h + 0.028)) | bevel(vertical, 0.003, segs=1)
+_arm_l = box(0.020, 0.175, 0.018, at=(-0.15, -0.055, h + 0.046)) | bevel(all, 0.003, segs=1)
+_arm_r = box(0.020, 0.175, 0.018, at=( 0.15, -0.055, h + 0.046)) | bevel(all, 0.003, segs=1)
+_lamp_hood = box(0.46, 0.058, 0.034, at=(0, -d/2 - 0.065, h + 0.044))
+  | bevel(all, 0.006, segs=1)
+
+chrome_parts = union([_tab_l, _tab_r, _mount_plate, _post_l, _post_r, _arm_l, _arm_r, _lamp_hood])
+  | smooth(30)
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# Warm leuchtender Milchglas-Diffusor unter/vorn an der Kopfleuchte
+lamp_diffuser = box(0.42, 0.040, 0.016, at=(0, -d/2 - 0.066, h + 0.028))
+  | bevel(all, 0.003, segs=1)
+  | mat("lamp_warm", color=(1.0, 0.94, 0.82), emissive=(1.0, 0.86, 0.56), emissive_strength=1.5, roughness=0.22)

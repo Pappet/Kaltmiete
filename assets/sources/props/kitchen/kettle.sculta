@@ -1,0 +1,77 @@
+# Elektrischer Wasserkocher auf Sockel (props/kitchen/kettle.glb)
+# Kaltmiete Basic Asset – Edelstahl-Wasserkocher auf 360°-Sockel (16×22×24 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite mit Wasserstandsanzeige (+Z in glTF), Ausguss links (-X), Griff rechts (+X).
+
+# 360°-Stromsockel mit kleiner rückseitiger Kabeltülle (Boden bei z = 0)
+_base_disc = revolve([
+    (0.080, 0.000),
+    (0.082, 0.004),
+    (0.080, 0.016),
+    (0.072, 0.021),
+    (0.000, 0.021),
+], segs=28)
+_cord_collar = cyl(0.009, 0.022, segs=12, axis=y, at=(0, 0.082, 0.009))
+power_base = union([_base_disc, _cord_collar])
+  | smooth(35)
+  | mat("plastic_dark", color=(0.15, 0.16, 0.18), roughness=0.46)
+
+# Konischer Edelstahl-Kessel (massiver Körper unter geschlossenem Deckel, ab z = 0.036 sauber über dem Kunststoffring)
+kettle_body = revolve([
+    (0.073, 0.036),
+    (0.074, 0.055),
+    (0.072, 0.115),
+    (0.064, 0.175),
+    (0.058, 0.214),
+    (0.000, 0.214),
+], segs=32)
+  | smooth(45)
+  | mat("brushed_steel", color=(0.76, 0.78, 0.80), metallic=0.90, roughness=0.22)
+
+# Schwarzer Kunststoff-Unterring (etwas breiter als Kessel-Unterkante), Deckelring & Griff rechts (+X)
+_bottom_skirt = cyl(0.077, 0.022, segs=32, z0=0.019) | bevel(top_rim, 0.004, segs=1)
+_lid_rim = pipe(0.060, 0.054, 0.014) | align_z0(0.205)
+_lid_cap = cyl(0.057, 0.012, segs=28, z0=0.217) | bevel(top_rim, 0.004, segs=1)
+
+# Geschlossener Griffbügel rechts (+X)
+_handle_arc = arc_tube(center=(0, 0, 0), rx=0.044, rz=0.068, start=-90, end=90, r=0.010)
+  | move(0.068, 0, 0.125)
+_handle_top = box(0.030, 0.022, 0.018, at=(0.062, 0, 0.193))
+_handle_bot = box(0.028, 0.022, 0.018, at=(0.072, 0, 0.057))
+
+# Rahmen für Wasserstandsanzeige vorn (-Y, leicht geneigt parallel zur Kesselwand)
+_gauge_frame = box(0.032, 0.012, 0.120, at=(0, 0, 0))
+  | bevel(vertical, 0.004, segs=1)
+  | rot(-5.5, 0, 0)
+  | move(0, -0.069, 0.118)
+
+trim_and_handle = union([_bottom_skirt, _lid_rim, _lid_cap, _handle_arc, _handle_top, _handle_bot, _gauge_frame])
+  | smooth(35)
+  | mat("plastic_dark", color=(0.15, 0.16, 0.18), roughness=0.46)
+
+# Ausgusstülle links (-X) mit sauber gefräster Gießrinne
+_spout_outer = loft([
+    (0.160, [(-0.056, -0.019), (-0.056, 0.019), (-0.072, 0.014), (-0.072, -0.014)]),
+    (0.212, [(-0.052, -0.017), (-0.052, 0.017), (-0.098, 0.008), (-0.098, -0.008)]),
+], segs=16)
+_spout_cut = loft([
+    (0.174, [(-0.054, -0.011), (-0.054, 0.011), (-0.068, 0.008), (-0.068, -0.008)]),
+    (0.220, [(-0.048, -0.011), (-0.048, 0.011), (-0.092, 0.004), (-0.092, -0.004)]),
+], segs=12)
+spout = (_spout_outer | cut(_spout_cut))
+  | smooth(30)
+  | mat("brushed_steel", color=(0.76, 0.78, 0.80), metallic=0.90, roughness=0.22)
+
+# Chrom-Deckelknopf oben
+lid_button = cyl(0.013, 0.008, segs=18, z0=0.227)
+  | bevel(top_rim, 0.002, segs=1)
+  | mat("chrome", color=(0.84, 0.86, 0.88), metallic=0.94, roughness=0.16)
+
+# Wasserstandsfenster vorn (-Y) im dunklen Rahmen + Betriebs-LED
+water_window = box(0.018, 0.010, 0.106, at=(0, 0, 0))
+  | bevel(vertical, 0.003, segs=1)
+  | rot(-5.5, 0, 0)
+  | move(0, -0.072, 0.118)
+  | mat("water_gauge", color=(0.74, 0.88, 0.96), alpha=0.52, roughness=0.10)
+
+power_led = box(0.018, 0.008, 0.010, at=(0, -0.076, 0.030))
+  | mat("led_amber", color=(0.95, 0.55, 0.15), emissive=(0.95, 0.45, 0.10), emissive_strength=1.5, roughness=0.25)

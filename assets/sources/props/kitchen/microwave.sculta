@@ -1,0 +1,75 @@
+# Mikrowelle (props/kitchen/microwave.glb)
+# Kaltmiete Basic Asset – Freistehende Küchen-Mikrowelle (48×36×28 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Bedienfront & Türglas (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+w = 0.48
+d = 0.36
+h = 0.28
+foot_h = 0.012
+body_h = h - foot_h
+
+# Vier kleine Gummifüße (stehen satt auf z = 0)
+_foot = cyl(0.016, foot_h + 0.004, segs=14, z0=0)
+feet = [
+    _foot | move(-w/2 + 0.055, -d/2 + 0.050, 0),
+    _foot | move( w/2 - 0.055, -d/2 + 0.050, 0),
+    _foot | move(-w/2 + 0.055,  d/2 - 0.050, 0),
+    _foot | move( w/2 - 0.055,  d/2 - 0.050, 0),
+] | mat("rubber_dark", color=(0.13, 0.14, 0.15), roughness=0.78)
+
+# Hauptgehäuse (klassisches Küchen-Weiß mit ausgefrästem Garraum links vorn)
+_body_outer = box(w, d, body_h, z0=foot_h)
+  | bevel(vertical, 0.012, segs=2)
+  | bevel(top_rim, 0.008, segs=1)
+_cavity_cut = box(0.28, 0.33, 0.175, at=(-0.065, -d/2 + 0.145, foot_h + body_h/2))
+  | bevel(vertical, 0.010, segs=1)
+_vent_cuts = [
+    box(0.006, 0.16, 0.008, at=(-w/2 + 0.002, 0.02, foot_h + 0.10 + i * 0.022))
+    for i in range(5)
+]
+body = (_body_outer | cut(_cavity_cut) | cut(_vent_cuts))
+  | mat("appliance_white", color=(0.91, 0.90, 0.87), roughness=0.26)
+
+# Dunkler Garraum-Einsatz + Glas-Drehteller im Innenraum
+cavity_back = box(0.276, 0.02, 0.172, at=(-0.065, -d/2 + 0.305, foot_h + body_h/2))
+  | mat("cavity_dark", color=(0.24, 0.25, 0.27), metallic=0.35, roughness=0.45)
+
+turntable = cyl(0.125, 0.010, segs=24, at=(-0.065, -d/2 + 0.15, foot_h + 0.056))
+  | mat("turntable_glass", color=(0.76, 0.86, 0.88), alpha=0.45, roughness=0.10)
+
+# Türrahmen links (-Y) mit Sichtfenster-Ausschnitt
+_door_outer = box(0.32, 0.022, body_h - 0.024, at=(-0.065, -d/2 - 0.006, foot_h + body_h/2))
+  | bevel(all, 0.005, segs=1)
+_door_win_cut = box(0.24, 0.04, 0.155, at=(-0.065, -d/2 - 0.006, foot_h + body_h/2))
+  | bevel(vertical, 0.008, segs=1)
+door_frame = (_door_outer | cut(_door_win_cut))
+  | mat("panel_dark", color=(0.14, 0.15, 0.17), roughness=0.32)
+
+# Dunkel getöntes Türglas (leicht transparent, zeigt den Drehteller)
+door_glass = box(0.242, 0.010, 0.157, at=(-0.065, -d/2 - 0.005, foot_h + body_h/2))
+  | mat("door_glass", color=(0.10, 0.13, 0.16), alpha=0.62, metallic=0.15, roughness=0.08)
+
+# Türgriff (vertikaler Griffbügel aus gebürstetem Edelstahl)
+_handle_bar = cyl(0.008, 0.17, segs=14, at=(0.078, -d/2 - 0.032, foot_h + body_h/2))
+_handle_top = cyl(0.007, 0.024, segs=12, axis=y, at=(0.078, -d/2 - 0.020, foot_h + body_h/2 + 0.072))
+_handle_bot = cyl(0.007, 0.024, segs=12, axis=y, at=(0.078, -d/2 - 0.020, foot_h + body_h/2 - 0.072))
+door_handle = union([_handle_bar, _handle_top, _handle_bot])
+  | smooth(35)
+  | mat("brushed_steel", color=(0.76, 0.78, 0.80), metallic=0.88, roughness=0.26)
+
+# Bedienfeld rechts (-Y): Display, Drehregler und Türöffner-Taste
+control_panel = box(0.115, 0.018, body_h - 0.024, at=(0.168, -d/2 - 0.004, foot_h + body_h/2))
+  | bevel(all, 0.004, segs=1)
+  | mat("panel_dark", color=(0.14, 0.15, 0.17), roughness=0.32)
+
+display_led = box(0.068, 0.008, 0.028, at=(0.168, -d/2 - 0.012, foot_h + body_h - 0.048))
+  | mat("led_cyan", color=(0.24, 0.80, 0.90), emissive=(0.18, 0.72, 0.86), emissive_strength=1.4, roughness=0.2)
+
+dials = [
+    cyl(0.018, 0.022, segs=20, axis=y, at=(0.168, -d/2 - 0.018, foot_h + 0.155)),
+    cyl(0.018, 0.022, segs=20, axis=y, at=(0.168, -d/2 - 0.018, foot_h + 0.100)),
+] | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+open_button = box(0.068, 0.016, 0.026, at=(0.168, -d/2 - 0.012, foot_h + 0.042))
+  | bevel(all, 0.003, segs=1)
+  | mat("brushed_steel", color=(0.76, 0.78, 0.80), metallic=0.88, roughness=0.26)
