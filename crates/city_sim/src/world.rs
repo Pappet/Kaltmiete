@@ -103,6 +103,10 @@ impl SimWorld {
         world.insert_resource(PlaceLocks::default());
         // Kundenfenster der Betriebe (Issue #51), abgeleitet.
         world.insert_resource(crate::business::CustomerHoursView::default());
+        world.insert_resource(crate::business::BusinessCatalog::default());
+        world.insert_resource(crate::business::BusinessRules::from_registry(registry));
+        world.insert_resource(crate::business::Businesses::default());
+        world.insert_resource(crate::business::BusinessSchedule::default());
         world.insert_resource(TaskEvents::default());
         world.insert_resource(Reservations::default());
         world.insert_resource(Queues::default());
@@ -160,9 +164,15 @@ impl SimWorld {
         );
         // Tagesplanung (04:00) und Wochentakt (Montag 08:00) fallen nie auf
         // denselben Tick; die Kette legt die Reihenfolge trotzdem fest. Das
-        // Raumklima läuft im 5-Minuten-Takt danach.
+        // Raumklima läuft im 5-Minuten-Takt danach. Die Betriebe (Issue #51)
+        // sehen die frischen Tagespläne und die Wochenzahlungen.
         schedule.add_systems(
-            (generate_day_plans_system, weekly_payments, update_climate)
+            (
+                generate_day_plans_system,
+                weekly_payments,
+                crate::business::business_tick,
+                update_climate,
+            )
                 .chain()
                 .in_set(SimSet::Periodic),
         );
@@ -296,6 +306,8 @@ impl SimWorld {
             });
         self.world.entity_mut(entity).insert((role, plans));
         self.world.resource_mut::<DayPlanTracker>().role_agents += 1;
+        // Kundenfenster der Betriebe, zu deren Personal er gehört (Issue #51).
+        crate::business::staff_changed(&mut self.world, id);
         Ok(entity)
     }
 
@@ -363,6 +375,8 @@ impl SimWorld {
         }
         // Verwaiste Einträge der Weckwarteschlange überspringt `wake_agents`.
         self.world.despawn(entity);
+        // Kundenfenster der Betriebe, in deren Dienstplan er stand (Issue #51).
+        crate::business::staff_changed(&mut self.world, id);
         // Außerhalb des Zeitplans: Was sich an Schlangen geändert hat, gleich
         // abschließen, sonst liefen voller Lauf und Ereignissprung
         // auseinander (Entwurf #48, Abschnitt 2.4).
@@ -682,6 +696,8 @@ impl SimWorld {
                 .open_account(account.id, account.opening, account.overdraft)
                 .expect("Konten wurden vorab geprüft");
         }
+        // Betriebe nach den Konten: Katalog, heute und ggf. morgen (Issue #51).
+        crate::business::add_district(&mut self.world, registry, district);
         Ok(summary)
     }
 
@@ -783,7 +799,12 @@ impl SimWorld {
         let interaction_end = self.world.resource::<InteractionSchedule>().next_end();
         let plan_window = (self.world.resource::<DayPlanTracker>().role_agents > 0)
             .then(|| next_day_plan_window_tick(now));
-        [wake, intent, interaction_end, expiry, plan_window]
+        // Ladenschluss und Bau von morgen (Issue #51).
+        let business = self
+            .world
+            .resource::<crate::business::Businesses>()
+            .next_event_tick(now);
+        [wake, intent, interaction_end, expiry, plan_window, business]
             .into_iter()
             .flatten()
             .map(|t| t.max(now))
@@ -858,6 +879,11 @@ impl SimWorld {
         self.world.resource::<StandingOrders>().hash_into(&mut h);
         // Waren mit Zählern (Issue #49); die Indizes nicht.
         self.world.resource::<Items>().hash_into(&mut h);
+        // Betriebe: Tage, Fenster mit Phase, Dienstzeiten, Zähler (Issue #51);
+        // Katalog, Kundenfenster-Sicht und Fahrplan sind abgeleitet.
+        self.world
+            .resource::<crate::business::Businesses>()
+            .hash_into(&mut h);
 
         let mut query = self.world.query::<(
             &Agent,
