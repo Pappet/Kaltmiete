@@ -1745,6 +1745,11 @@ const BREAD_PRICE: Money = Money::from_cents(350);
 /// `test.take_bread` (`TakeGoods`) und `test.pay_bread` (`PayForGoods`, ein
 /// Akteur, damit der Test ohne Personal auskommt).
 fn goods_registry() -> Registry {
+    goods_registry_priced(BREAD_PRICE)
+}
+
+/// Wie [`goods_registry`], mit Brotpreis `price`.
+fn goods_registry_priced(price: Money) -> Registry {
     use city_content::{ExecutionMode, GoodsDef, Interaction, Interruptibility};
     use city_core::rules::{Condition, Effect};
     let mut reg = registry();
@@ -1752,7 +1757,7 @@ fn goods_registry() -> Registry {
         id: "bread".into(),
         name: "Brot".into(),
         tags: vec!["food".into(), "bread".into()],
-        price: BREAD_PRICE,
+        price,
         purchase_price: Money::from_cents(120),
         gains: BTreeMap::from([("hunger".to_owned(), 35)]),
     })
@@ -1896,6 +1901,35 @@ fn completion_takes_goods_and_pays_in_one_booking() {
     );
     assert_eq!(items.counters().revenue[&business], BREAD_PRICE);
     assert_eq!(items.conservation_gap("bread"), 0);
+}
+
+/// Preis 0 (Entwurf 3.3): Bezahlen macht die Ware zur eigenen, bucht aber
+/// nichts; Kontostände bleiben, das Protokoll hat keine `Purchase`.
+#[test]
+fn free_goods_change_owner_without_booking() {
+    use crate::goods::{ItemStatus, Items};
+    let reg = goods_registry_priced(Money::ZERO);
+    let (mut sim, agent, household, business) = goods_world(&reg, Money::from_euros(10));
+    begin_at_counter(&mut sim, agent, "test.take_bread");
+    run_task(&mut sim, agent, 1);
+    begin_at_counter(&mut sim, agent, "test.pay_bread");
+    let events = run_task(&mut sim, agent, 1);
+    assert_eq!(events.last().unwrap().kind, TaskEventKind::Finished);
+    assert_eq!(purchases(&sim), 0, "Preis 0 wird nicht gebucht");
+    let bookings = sim.world().resource::<crate::economy::Bookings>();
+    assert!(
+        !bookings
+            .iter()
+            .any(|b| matches!(b.purpose, crate::economy::BookingPurpose::Purchase { .. })),
+        "auch keine abgelehnte Purchase-Buchung"
+    );
+    let ledger = sim.world().resource::<Ledger>();
+    assert_eq!(ledger.balance(&household), Some(Money::from_euros(10)));
+    assert_eq!(ledger.balance(&business), Some(Money::ZERO));
+    let items = sim.world().resource::<Items>();
+    let (_, item) = items.carried_by(AGENT).next().expect("Brot in der Tasche");
+    assert_eq!(item.owner, Some(household));
+    assert_eq!(item.status, ItemStatus::Owned);
 }
 
 /// Sinkt die Kasse während des Bezahlens unter den Preis, scheitert der
