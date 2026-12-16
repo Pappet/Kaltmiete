@@ -615,50 +615,128 @@ fn serves_whole_queue_in_order() {
     }
 }
 
-/// Ein Lauf von Abnahme 4b: Kundinnen mit Startversatz `offsets` (Ticks)
-/// und Aktivität `activity` (kürzere Geduld), der Bäcker kommt nach
-/// `baker_after` Minuten. Liefert alle Ereignisse und den Hash am Ende.
+/// Eine Kundin in Abnahme 4b: Startversatz in Ticks, Aktivität (kürzere
+/// Geduld) und optional ein Abbruch von außen nach so vielen Minuten.
+type Shopper = (u64, f32, Option<u64>);
+
+/// Invarianten nach jedem Tick (Abnahme 4b): höchstens so viele Mitglieder
+/// wie Warteplätze, jedes Mitglied in `Queued` dieser Schlange, nichts
+/// offen in der Sammelstelle; wer keinen Task hat, steht in keiner Schlange
+/// und in keinem Joint.
+fn check_tick(sim: &SimWorld, agents: &[(AgentId, Entity)]) {
+    let q = queues(sim);
+    assert!(q.is_settled());
+    assert!(q.len(QUEUE) <= capacity(sim.world(), QUEUE));
+    for m in q.members(QUEUE) {
+        let entity = sim.world().resource::<AgentIndex>().0[&m.agent];
+        let phase = sim.world().get::<CurrentTask>(entity).map(|t| &t.phase);
+        assert!(
+            matches!(phase, Some(TaskPhase::Queued { queue: QUEUE, until }) if *until == m.patience_until),
+            "{:?}: {phase:?}",
+            m.agent
+        );
+    }
+    for &(id, entity) in agents {
+        if sim.world().get::<CurrentTask>(entity).is_none() {
+            assert_eq!(q.queue_of(id), None, "{id:?}");
+            assert!(
+                sim.world().resource::<Joints>().of_agent(id).is_none(),
+                "{id:?}"
+            );
+        }
+    }
+}
+
+/// Ein Lauf von Abnahme 4b: Kundinnen nach `shoppers`, der Bäcker kommt
+/// nach `baker_after` Minuten oder nie. Ohne Ereignissprung wird Tick für
+/// Tick geprüft ([`check_tick`]). Liefert alle Ereignisse und den Hash.
 fn world_run(
     seed: u64,
-    offsets: &[(u64, f32)],
-    baker_after: u64,
+    shoppers: &[Shopper],
+    baker_after: Option<u64>,
     fast_path: bool,
 ) -> (Vec<TaskEvent>, u64) {
     let reg = test_registry();
     let (mut sim, baker) = setup(&reg, seed);
     let t0 = sim.now();
-    let customers: Vec<(AgentId, Entity, u64)> = offsets
+    let customers: Vec<(AgentId, Entity)> = shoppers
         .iter()
         .enumerate()
-        .map(|(i, &(offset, activity))| {
+        .map(|(i, &(_, activity, _))| {
             let id = AgentId(i as u32 + 1);
             let entity = spawn_customer(&mut sim, id);
             sim.world_mut()
                 .get_mut::<Personality>(entity)
                 .unwrap()
                 .activity = activity;
-            (id, entity, offset)
+            (id, entity)
         })
         .collect();
-    let mut all = Vec::new();
-    let mut order: Vec<_> = customers.clone();
-    order.sort_by_key(|&(id, _, offset)| (offset, id));
-    for (id, entity, offset) in order {
-        all.extend(run(&mut sim, t0 + offset, fast_path));
-        begin_buy(&mut sim, id, entity);
+    let mut watched = customers.clone();
+    watched.push((BAKER, baker));
+    // Eingriffe in Zeitfolge: Beginn, Abbruch von außen, Bäcker.
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    enum Act {
+        Begin(usize),
+        Abort(usize),
+        Baker,
     }
-    all.extend(run(
-        &mut sim,
-        t0 + baker_after * SimTime::TICKS_PER_MINUTE,
-        fast_path,
-    ));
-    begin_serve(&mut sim, baker);
-    let end = sim.now() + 40 * SimTime::TICKS_PER_MINUTE;
-    all.extend(run(&mut sim, end, fast_path));
+    let mut acts: Vec<(SimTime, Act)> = Vec::new();
+    for (i, &(offset, _, abort)) in shoppers.iter().enumerate() {
+        acts.push((t0 + offset, Act::Begin(i)));
+        if let Some(minutes) = abort {
+            let at = t0 + offset + minutes * SimTime::TICKS_PER_MINUTE;
+            acts.push((at, Act::Abort(i)));
+        }
+    }
+    if let Some(minutes) = baker_after {
+        acts.push((t0 + minutes * SimTime::TICKS_PER_MINUTE, Act::Baker));
+    }
+    acts.sort();
+    let end = t0 + 50 * SimTime::TICKS_PER_MINUTE;
+    let mut all = Vec::new();
+    let advance = |sim: &mut SimWorld, until: SimTime, all: &mut Vec<TaskEvent>| {
+        if fast_path {
+            all.extend(run(sim, until, true));
+        } else {
+            while sim.now() < until {
+                sim.step();
+                check_tick(sim, &watched);
+            }
+            all.extend(sim.drain_task_events());
+        }
+    };
+    for (at, act) in acts {
+        advance(&mut sim, at, &mut all);
+        match act {
+            Act::Begin(i) => {
+                let (id, entity) = customers[i];
+                begin_buy(&mut sim, id, entity);
+            }
+            Act::Abort(i) => {
+                let (id, entity) = customers[i];
+                let task = sim.world().get::<CurrentTask>(entity).cloned();
+                if let Some(task) = task.filter(|t| t.task_id == BUY) {
+                    crate::execution::abort_task(
+                        sim.world_mut(),
+                        id,
+                        entity,
+                        &task,
+                        AbortReason::Interrupted,
+                    );
+                    settle_queues(sim.world_mut());
+                }
+            }
+            Act::Baker => {
+                begin_serve(&mut sim, baker);
+            }
+        }
+    }
+    advance(&mut sim, end, &mut all);
     // Keine Kundin hält noch etwas.
     assert!(queues(&sim).is_empty(), "{:?}", queues(&sim));
     assert!(queues(&sim).is_settled());
-    for &(id, entity, _) in &customers {
+    for &(id, entity) in &customers {
         assert!(
             sim.world()
                 .get::<CurrentTask>(entity)
@@ -674,39 +752,46 @@ fn world_run(
     (all, sim.state_hash())
 }
 
+fn shopper() -> impl Strategy<Value = Shopper> {
+    (
+        0u64..4,
+        prop::sample::select(vec![0.0f32, 0.5, 1.0]),
+        prop::option::weighted(0.25, 0u64..12),
+    )
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(16))]
 
-    /// Abnahme 4b: In der Welt bedient der Bäcker die Schlange nach
-    /// `(Ankunft, AgentId)`; wer vorher geht, geht aus Ungeduld. Jede Kundin
-    /// wird genau einmal eingereiht und verlässt die Schlange genau einmal
-    /// (bedient oder nicht), Wartende rücken nie an Vorderen vorbei, und am
+    /// Abnahme 4b: Kundinnen (bis eine mehr als Warteplätze) mit
+    /// zufälligem Start und Abbrüchen von außen, der Bäcker kommt zu
+    /// zufälliger Zeit oder nie. Jede Kundin wird höchstens einmal
+    /// eingereiht, nach `(Ankunft, AgentId)`, und verlässt die Schlange genau
+    /// einmal; bedient wird in der Reihenfolge der Schlange (Verlassende
+    /// ausgenommen); wer nicht bedient wird, geht aus Ungeduld oder durch den
+    /// Abbruch, wer keinen Platz bekommt, mit „Bedingung nicht erfüllt“. Am
     /// Ende hält keine mehr etwas. Mit und ohne Ereignissprung gleich.
     #[test]
     fn prop_queue_in_world(
         seed in 0u64..1000,
-        offsets in prop::collection::vec((0u64..4, prop::sample::select(vec![0.0f32, 0.5, 1.0])), 1..6),
-        baker_after in 0u64..16,
+        shoppers in prop::collection::vec(shopper(), 1..8),
+        baker_after in prop::option::weighted(0.8, 0u64..16),
     ) {
-        let (events, hash) = world_run(seed, &offsets, baker_after, false);
-        let joined: Vec<AgentId> = events
+        let (events, hash) = world_run(seed, &shoppers, baker_after, false);
+        let joined: Vec<(SimTime, AgentId)> = events
             .iter()
             .filter(|e| matches!(e.kind, TaskEventKind::QueueJoined { queue: QUEUE, .. }))
-            .map(|e| e.agent)
+            .map(|e| (e.at, e.agent))
             .collect();
-        prop_assert_eq!(joined.len(), offsets.len(), "{:?}", events);
-        prop_assert_eq!(joined.iter().collect::<BTreeSet<_>>().len(), offsets.len());
-        // Einreihung nach (Ankunft, AgentId): gleicher Versatz, gleiche
-        // Ankunft (eine Minute Ablage).
-        let mut expected: Vec<(u64, AgentId)> = offsets
-            .iter()
-            .enumerate()
-            .map(|(i, &(offset, _))| (offset, AgentId(i as u32 + 1)))
-            .collect();
-        expected.sort();
-        prop_assert_eq!(&joined, &expected.iter().map(|&(_, a)| a).collect::<Vec<_>>());
+        // Einreihung nach (Ankunft, AgentId), jede höchstens einmal.
+        prop_assert!(joined.windows(2).all(|w| w[0] < w[1]), "{:?}", joined);
+        prop_assert_eq!(
+            joined.iter().map(|&(_, a)| a).collect::<BTreeSet<_>>().len(),
+            joined.len()
+        );
         let mut served = Vec::new();
-        for &agent in &joined {
+        for (i, &(_, _, abort)) in shoppers.iter().enumerate() {
+            let agent = AgentId(i as u32 + 1);
             let left: Vec<bool> = events
                 .iter()
                 .filter(|e| e.agent == agent)
@@ -715,7 +800,6 @@ proptest! {
                     _ => None,
                 })
                 .collect();
-            prop_assert_eq!(left.len(), 1, "{:?}: {:?}", agent, events);
             let buy_aborts: Vec<AbortReason> = events
                 .iter()
                 .filter(|e| e.agent == agent && e.task_id == BUY)
@@ -724,18 +808,48 @@ proptest! {
                     _ => None,
                 })
                 .collect();
+            let was_aborted = abort.is_some();
+            if !joined.iter().any(|&(_, a)| a == agent) {
+                prop_assert_eq!(left.len(), 0);
+                prop_assert_eq!(buy_aborts.len(), 1, "{:?}: {:?}", agent, events);
+                prop_assert!(
+                    buy_aborts[0] == AbortReason::ContractFailed
+                        || (was_aborted && buy_aborts[0] == AbortReason::Interrupted),
+                    "{:?}: {:?}", agent, buy_aborts
+                );
+                continue;
+            }
+            prop_assert_eq!(left.len(), 1, "{:?}: {:?}", agent, events);
             if left[0] {
                 served.push(agent);
-                prop_assert_eq!(buy_aborts, Vec::new());
+                prop_assert!(
+                    buy_aborts.is_empty()
+                        || (was_aborted && buy_aborts == vec![AbortReason::Interrupted]),
+                    "{:?}: {:?}", agent, buy_aborts
+                );
             } else {
-                prop_assert_eq!(buy_aborts, vec![AbortReason::Impatience]);
+                prop_assert_eq!(buy_aborts.len(), 1, "{:?}: {:?}", agent, events);
+                prop_assert!(
+                    buy_aborts[0] == AbortReason::Impatience
+                        || (was_aborted && buy_aborts[0] == AbortReason::Interrupted),
+                    "{:?}: {:?}", agent, buy_aborts
+                );
             }
         }
+        if baker_after.is_none() {
+            prop_assert!(served.is_empty());
+        }
         // Bedient wird in der Reihenfolge der Schlange.
-        let served_order: Vec<AgentId> = self::served(&events).into_iter().map(|(_, a)| a).collect();
-        prop_assert_eq!(&served_order, &served);
+        let order: Vec<AgentId> = joined
+            .iter()
+            .map(|&(_, a)| a)
+            .filter(|a| served.contains(a))
+            .collect();
+        let served_order: Vec<AgentId> =
+            self::served(&events).into_iter().map(|(_, a)| a).collect();
+        prop_assert_eq!(&served_order, &order);
         // Ereignissprung ändert nichts.
-        let (fast, fast_hash) = world_run(seed, &offsets, baker_after, true);
+        let (fast, fast_hash) = world_run(seed, &shoppers, baker_after, true);
         prop_assert_eq!(fast_hash, hash);
         prop_assert_eq!(fast, events);
     }
@@ -906,4 +1020,37 @@ fn queue_wait_estimate_matches_execution() {
     assert_eq!(member.agent, id);
     let task = sim.world().get::<CurrentTask>(entity).unwrap();
     assert_eq!(task.expected_end, member.patience_until);
+}
+
+/// Volle Schlange (Kapazität = Zahl der Warteplätze, hier 6): Die Siebte
+/// bekommt keinen Platz und bricht mit „Bedingung nicht erfüllt“ ab, ohne
+/// `QueueJoined`; die Schlange bleibt bei sechs.
+#[test]
+fn full_queue_turns_away() {
+    let reg = test_registry();
+    let (mut sim, _) = setup(&reg, 11);
+    assert_eq!(capacity(sim.world(), QUEUE), 6);
+    let customers: Vec<(AgentId, Entity)> = (1..=7)
+        .map(|i| (AgentId(i), spawn_customer(&mut sim, AgentId(i))))
+        .collect();
+    let t0 = sim.now();
+    for &(id, entity) in &customers {
+        begin_buy(&mut sim, id, entity);
+    }
+    let at_queue = t0 + SimTime::TICKS_PER_MINUTE;
+    let events = run(&mut sim, at_queue + 1, true);
+    assert_eq!(queues(&sim).len(QUEUE), 6);
+    assert!(is_full(sim.world(), QUEUE));
+    let last = AgentId(7);
+    assert_eq!(queues(&sim).queue_of(last), None);
+    let mine = of(&events, last);
+    assert!(
+        !mine
+            .iter()
+            .any(|(_, k)| matches!(k, TaskEventKind::QueueJoined { .. }))
+    );
+    assert_eq!(
+        aborts(&events, last),
+        vec![(at_queue, AbortReason::ContractFailed)]
+    );
 }

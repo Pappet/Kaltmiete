@@ -1444,7 +1444,9 @@ fn estimate_step(
             // Wie die Ausführung (`execution::applicable`): die erste
             // Alternative, die geht, mit Zugang bei Ankunft über
             // `route_ticks_on_arrival`. Strenger als dort sind nur Wecker,
-            // Weckreiz und die späteren Schritte eines Untertasks (Notiz 0021).
+            // Weckreiz, die späteren Schritte eines Untertasks (Notiz 0021)
+            // und bei `Queue` die Geduld (Wartezeit über der Geduld: kein
+            // Kandidat; die Ausführung reiht sich trotzdem ein).
             for alt in alternatives {
                 let mut b = bindings.clone();
                 let mut e = est.clone();
