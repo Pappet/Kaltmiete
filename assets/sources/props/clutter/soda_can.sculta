@@ -1,0 +1,42 @@
+# Getränkedose (props/clutter/soda_can.glb)
+# Kaltmiete Basic Asset – 0,33-l-Aluminiumdose (66×115 mm), Maßstab 1:1 in Metern, Boden bei z = 0.
+
+# Dosenkörper (Rot lackiertes Aluminium)
+body = revolve([
+    (0.025, 0.000),
+    (0.031, 0.006),
+    (0.033, 0.014),
+    (0.033, 0.098),
+    (0.029, 0.109),
+    (0.027, 0.111),
+    (0.000, 0.111),
+], segs=28)
+  | smooth(40)
+  | mat("can_red", color=(0.78, 0.16, 0.16), metallic=0.68, roughness=0.28)
+
+# Weißer Zierstreifen rund um die Dose
+stripe = cyl(0.0334, 0.024, segs=28, z0=0.056)
+  | smooth(40)
+  | mat("can_stripe", color=(0.94, 0.93, 0.90), metallic=0.35, roughness=0.32)
+
+# Aluminium-Deckel mit Bördelrand und eingezogener Fläche
+lid = revolve([
+    (0.0275, 0.108),
+    (0.0290, 0.113),
+    (0.0270, 0.115),
+    (0.0255, 0.112),
+    (0.0000, 0.112),
+], segs=28)
+  | smooth(35)
+  | mat("aluminum", color=(0.82, 0.84, 0.86), metallic=0.94, roughness=0.20)
+
+# Aluminium-Boden
+bottom_rim = cyl(0.0255, 0.005, segs=24, z0=0.0)
+  | mat("aluminum", color=(0.82, 0.84, 0.86), metallic=0.94, roughness=0.22)
+
+# Aufreißlasche (Ring-Pull) oben auf dem Deckel
+_tab_outer = box(0.014, 0.024, 0.0025, z0=0.1125) | bevel(vertical, 0.005, segs=2) | move(0, 0.003, 0)
+_tab_hole = cyl(0.004, 0.008, segs=12, at=(0, 0.008, 0.113))
+_rivet = cyl(0.0025, 0.004, segs=10, z0=0.112)
+pull_tab = ((_tab_outer | cut(_tab_hole)) | add(_rivet))
+  | mat("aluminum", color=(0.86, 0.88, 0.90), metallic=0.95, roughness=0.18)

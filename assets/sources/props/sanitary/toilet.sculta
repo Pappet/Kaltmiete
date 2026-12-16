@@ -1,0 +1,68 @@
+# Toilette (props/sanitary/toilet.glb)
+# Kaltmiete Basic Asset – Stand-WC mit Spülkasten, Boden bei z = 0.
+# Ausrichtung: -Y ist vorn (+Z in glTF), +Y ist Spülkasten/Wand (-Z in glTF).
+# Slot `use`: offset (0, 0, 0.5) -> in Sculta y = -0.5, facing 0° (Blick nach -Y).
+
+# Keramik-Sockel & Becken (Rotationskörper + Übergang zum Spülkasten)
+_pedestal = revolve([
+    (0.145, 0.00),
+    (0.140, 0.04),
+    (0.115, 0.14),
+    (0.145, 0.24),
+    (0.190, 0.34),
+    (0.195, 0.41),
+    (0.165, 0.41),
+    (0.155, 0.28),
+    (0.085, 0.20),
+    (0.050, 0.18),
+    (0.000, 0.18),
+], segs=28) | scale(0.95, 1.18, 1.0) | move(0, -0.07, 0)
+
+_rear_bridge = box(0.28, 0.22, 0.39, at=(0, 0.14, 0.205))
+  | bevel(vertical, 0.04, segs=2)
+
+bowl = union([_pedestal, _rear_bridge])
+  | smooth(40)
+  | mat("ceramic_white", color=(0.93, 0.92, 0.90), roughness=0.18)
+
+# Spülkasten hinten (+Y) mit Deckel
+_tank_body = box(0.38, 0.18, 0.39, z0=0.40)
+  | move(0, 0.18, 0)
+  | bevel(vertical, 0.032, segs=2)
+  | bevel(bottom_rim, 0.012, segs=1)
+_tank_lid = box(0.40, 0.20, 0.036, z0=0.785)
+  | move(0, 0.18, 0)
+  | bevel(vertical, 0.028, segs=2)
+  | bevel(top_rim, 0.010, segs=1)
+
+tank = union([_tank_body, _tank_lid])
+  | smooth(35)
+  | mat("ceramic_white", color=(0.93, 0.92, 0.90), roughness=0.18)
+
+# Doppel-Spültaste oben auf dem Spülkasten (Chrom)
+_flush_ring = cyl(0.028, 0.010, segs=20, z0=0.818) | move(0, 0.18, 0)
+_flush_btn = cyl(0.020, 0.016, segs=20, z0=0.820) | move(0, 0.18, 0)
+flush_button = union([_flush_ring, _flush_btn])
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# WC-Sitzring (leicht abgesetzt auf dem Beckenrand)
+_seat_outer = cyl(0.188, 0.024, segs=28, z0=0.412) | scale(0.95, 1.18, 1.0)
+_seat_hole = cyl(0.125, 0.05, segs=24, z0=0.40) | scale(0.92, 1.15, 1.0)
+seat = (_seat_outer | cut(_seat_hole))
+  | move(0, -0.07, 0)
+  | smooth(35)
+  | mat("seat_white", color=(0.90, 0.89, 0.86), roughness=0.28)
+
+# Hochgeklappter WC-Deckel (lehnt sauber vor dem Spülkasten)
+lid = cyl(0.175, 0.018, segs=28, at=(0, 0, 0))
+  | scale(0.94, 1.02, 1.0)
+  | rot(84, 0, 0)
+  | move(0, 0.058, 0.605)
+  | smooth(35)
+  | mat("seat_white", color=(0.90, 0.89, 0.86), roughness=0.28)
+
+# Zwei Chrom-Scharniere zwischen Sitz und Spülkasten
+hinges = [
+    cyl(0.010, 0.026, segs=12, at=(-0.08, 0.08, 0.425)),
+    cyl(0.010, 0.026, segs=12, at=( 0.08, 0.08, 0.425)),
+] | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)

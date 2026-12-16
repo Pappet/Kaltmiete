@@ -21,3 +21,8 @@ Thumbs.db
 
 # Navmesh-Caches werden von city_import erzeugt
 /assets/cache/
+
+# Von scripts/build-assets.sh aus assets/sources/**/*.sculta erzeugt; die
+# Quellen sind die Wahrheit. Ein eingecheckter Prop (z. B. aus Blender)
+# braucht hier eine `!`-Ausnahme.
+/assets/props/**/*.glb

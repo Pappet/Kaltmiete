@@ -1,0 +1,47 @@
+# Altbau-Straßenlaterne (props/street/street_lamp.glb)
+# Kaltmiete Basic Asset – Klassische Berliner/Kiez-Straßenlaterne (Höhe 3,75 m), Boden bei z = 0.
+# Ausrichtung: symmetrisch.
+
+# Gusseisen-Mast mit profiliertem Sockel und Zierkragen
+pole = revolve([
+    (0.175, 0.000),
+    (0.175, 0.080),
+    (0.145, 0.140),
+    (0.130, 0.620),
+    (0.148, 0.660),
+    (0.110, 0.720),
+    (0.082, 0.850),
+    (0.062, 2.950),
+    (0.088, 3.010),
+    (0.072, 3.080),
+    (0.095, 3.120),
+    (0.000, 3.120),
+], segs=18)
+  | smooth(35)
+  | mat("cast_iron_green", color=(0.15, 0.20, 0.18), metallic=0.72, roughness=0.44)
+
+# Sechseckige Laternen-Basis, Dachhaube, Streben und Spitze
+_lan_base = cone(0.095, 0.185, 0.09, segs=6, z0=3.10)
+_lan_roof = cone(0.275, 0.065, 0.20, segs=6, z0=3.54)
+_finial = revolve([
+    (0.065, 3.73),
+    (0.032, 3.77),
+    (0.042, 3.81),
+    (0.012, 3.88),
+    (0.000, 3.90),
+], segs=14)
+
+_ribs = [
+    cyl(0.011, 0.40, segs=8, z0=0)
+    | rot(0, 8.5, 0)
+    | move(0.160, 0, 3.16)
+    | rot(0, 0, i * 60)
+    for i in range(6)
+]
+
+lantern_frame = union([_lan_base, _lan_roof, _finial] + _ribs)
+  | mat("cast_iron_green", color=(0.15, 0.20, 0.18), metallic=0.72, roughness=0.44)
+
+# Warm leuchtendes Laternenglas (sechseckiger Glaskörper)
+lantern_glass = cone(0.155, 0.210, 0.37, segs=6, z0=3.18)
+  | mat("lamp_glow", color=(1.0, 0.90, 0.65), emissive=(1.0, 0.80, 0.42), emissive_strength=2.0, alpha=0.88, roughness=0.15)

@@ -1,0 +1,47 @@
+# Kleiderschrank (props/furniture/wardrobe.glb)
+# Kaltmiete Basic Asset – Zweitüriger Altbau-Kleiderschrank mit Kranzleiste und Schubladen.
+# Ausrichtung: -Y ist Türfront (+Z in glTF), +Y ist Wandseite (-Z in glTF), Boden bei z = 0.
+
+w = 1.12
+d = 0.58
+h = 1.98
+
+# Sockel + Korpus + überstehende Kranzleiste oben
+_plinth = box(w - 0.04, d - 0.05, 0.08, at=(0, 0.015, 0.04))
+_body = box(w, d, h - 0.14, z0=0.075) | bevel(vertical, 0.010, segs=1)
+_crown = box(w + 0.06, d + 0.05, 0.075, at=(0, -0.01, h - 0.035))
+  | bevel(top_rim, 0.010, segs=1)
+  | bevel(vertical, 0.012, segs=1)
+
+cabinet = union([_plinth, _body, _crown])
+  | mat("wood_oak", color=(0.55, 0.39, 0.24), roughness=0.66)
+
+# Zwei große Schranktüren mit eingelassener Kassetten-Füllung
+door_w = (w - 0.08) / 2
+door_h = 1.42
+door_z = 0.46 + door_h / 2
+
+_door_shape = box(door_w, 0.024, door_h)
+  | bevel(all, 0.005, segs=1)
+  | cut(box(door_w - 0.11, 0.016, door_h - 0.16, at=(0, -0.010, 0)))
+
+door_l = _door_shape | move(-door_w/2 - 0.01, -d/2 - 0.008, door_z)
+  | mat("wood_walnut", color=(0.45, 0.31, 0.19), roughness=0.64)
+door_r = _door_shape | move( door_w/2 + 0.01, -d/2 - 0.008, door_z)
+  | mat("wood_walnut", color=(0.45, 0.31, 0.19), roughness=0.64)
+
+# Zwei untere Schubladen
+drawers = [
+    box(w - 0.07, 0.024, 0.16, at=(0, -d/2 - 0.008, 0.175)) | bevel(all, 0.005, segs=1),
+    box(w - 0.07, 0.024, 0.16, at=(0, -d/2 - 0.008, 0.355)) | bevel(all, 0.005, segs=1),
+] | mat("wood_walnut", color=(0.45, 0.31, 0.19), roughness=0.64)
+
+# Messing-Griffe (Türen + Schubladenknäufe)
+handles = [
+    cyl(0.008, 0.13, segs=12, at=(-0.045, -d/2 - 0.032, 1.08)),
+    cyl(0.008, 0.13, segs=12, at=( 0.045, -d/2 - 0.032, 1.08)),
+    sphere(0.014, segs=14, rings=10) | move(-0.24, -d/2 - 0.028, 0.175),
+    sphere(0.014, segs=14, rings=10) | move( 0.24, -d/2 - 0.028, 0.175),
+    sphere(0.014, segs=14, rings=10) | move(-0.24, -d/2 - 0.028, 0.355),
+    sphere(0.014, segs=14, rings=10) | move( 0.24, -d/2 - 0.028, 0.355),
+] | mat("aged_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)
