@@ -1,0 +1,41 @@
+# Barhocker (props/shop/bar_stool.glb)
+# Kaltmiete Basic Asset – Bistro-/Kneipen-Barhocker (Sitzhöhe 76 cm) passend zum Stehtisch & Tresen, Boden bei z = 0.
+# Ausrichtung: -Y ist Sitzseite vorn (+Z in glTF), +Y ist niedrige Rückenlehne (-Z in glTF).
+
+seat_z = 0.76
+seat_t = 0.036
+
+# Vier leicht ausgestellte Stahlrohr-Beine (sauber bei z = 0 abgeschnitten) + Fußring + Lehnenbügel
+_leg_bar = cyl(0.013, 0.78, segs=14, at=(0, 0, -0.39))
+  | rot(0, -6.5, 0)
+  | move(0.145, 0, seat_z - 0.025)
+_leg_cap = cyl(0.015, 0.016, segs=14, z0=0) | move(0.230, 0, 0)
+_leg_unit = union([_leg_bar, _leg_cap])
+
+_legs = [_leg_unit | rot(0, 0, 45 + i * 90) for i in range(4)]
+_ring = torus(0.195, 0.010, segs=28, rings=10) | move(0, 0, 0.28)
+_seat_cross_1 = cyl(0.011, 0.28, segs=10, axis=x, at=(0, 0, seat_z - seat_t - 0.012))
+_seat_cross_2 = cyl(0.011, 0.28, segs=10, axis=y, at=(0, 0, seat_z - seat_t - 0.012))
+
+# Niedriger Rückenlehnen-Bügel hinten (+Y)
+_back_post_l = cyl(0.011, 0.19, segs=12, at=(-0.10, 0.175, seat_z + 0.055))
+_back_post_r = cyl(0.011, 0.19, segs=12, at=( 0.10, 0.175, seat_z + 0.055))
+_back_arm_l = cyl(0.011, 0.10, segs=10, axis=y, at=(-0.10, 0.130, seat_z - 0.035))
+_back_arm_r = cyl(0.011, 0.10, segs=10, axis=y, at=( 0.10, 0.130, seat_z - 0.035))
+
+_floor_trim = box(1.0, 1.0, 0.2, at=(0, 0, -0.10))
+
+frame = (union(_legs + [_ring, _seat_cross_1, _seat_cross_2, _back_post_l, _back_post_r, _back_arm_l, _back_arm_r]) | cut(_floor_trim))
+  | smooth(35)
+  | mat("dark_metal", color=(0.19, 0.21, 0.24), metallic=0.75, roughness=0.40)
+
+# Runde Eichenholz-Sitzfläche + geschwungene Holz-Rückenleiste
+_seat = cyl(0.185, seat_t, segs=32, z0=seat_z - seat_t)
+  | bevel(top_rim, 0.008, segs=2)
+  | bevel(bottom_rim, 0.005, segs=1)
+_backrest = box(0.28, 0.026, 0.095, at=(0, 0.172, seat_z + 0.155))
+  | bevel(all, 0.008, segs=2)
+
+wood = union([_seat, _backrest])
+  | smooth(35)
+  | mat("wood_oak", color=(0.58, 0.41, 0.25), roughness=0.58)
