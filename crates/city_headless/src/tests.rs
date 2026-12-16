@@ -525,12 +525,16 @@ fn bakery_without_staff_fails_readably() {
     );
 }
 
-/// Jede Regel schlägt an, wenn ihre Schwelle unerreichbar ist.
+/// Jede Regel schlägt an, wenn ihre Schwelle unerreichbar ist. Für
+/// „Ladenschluss“ (Issue #51) sitzt ein Rentner nach Schluss im Kiosk; das
+/// Viertel ist dafür [`SHOPS`] mit Bäckerei und Kiosk als Betrieben.
 #[test]
 fn every_rule_can_fail() {
-    let registry = registry();
-    let report = run(
-        &config(
+    let registry = business_registry();
+    let (hook, _) =
+        park_after_kiosk_close(&registry, first_retiree(&registry), SimTime::at(0, 23, 0));
+    let report = run_with_hook(
+        &shops_config(
             1,
             vec![
                 Expectation::TaskDuration {
@@ -543,14 +547,23 @@ fn every_rule_can_fail() {
                     below: 101.0,
                     max_minutes: 60,
                 },
+                Expectation::ClosingTime {
+                    max_minutes_after_close: 15,
+                },
             ],
         ),
         &registry,
+        hook,
     )
     .unwrap();
     assert_eq!(
         rules(&report),
-        BTreeSet::from(["Task-Dauer", "Schichtzeit", "kritische Bedürfnisse"])
+        BTreeSet::from([
+            "Task-Dauer",
+            "Schichtzeit",
+            "kritische Bedürfnisse",
+            "Ladenschluss"
+        ])
     );
     let shift = report
         .violations
@@ -1143,4 +1156,257 @@ fn composite_task_rows_follow_the_task() {
     assert_eq!(tasks[1].route, 4);
     let meals: BTreeMap<u64, u32> = meals;
     assert_eq!(meals.get(&0), Some(&2));
+}
+
+// ---------------------------------------------------------------------------
+// Betriebe und Ladenschluss (Issue #51)
+// ---------------------------------------------------------------------------
+
+/// Viertel der Betriebs-Tests: eine Kopie von `mini` unter eigenem Namen, in
+/// der Bäckerei und Kiosk auf ihre Betriebstypen verweisen. Der Content
+/// bekommt die Verweise erst mit Commit 8a; `mini` selbst bleibt unberührt.
+const SHOPS: &str = "laden";
+
+/// Content plus [`SHOPS`].
+fn business_registry() -> Registry {
+    let mut registry = registry();
+    let text = std::fs::read_to_string(repo("content/districts/mini.ron")).unwrap();
+    let mut text = text.replacen("id: \"mini\",", &format!("id: \"{SHOPS}\","), 1);
+    for unit in ["bakery", "kiosk"] {
+        let unit_head = format!("id: \"{unit}\",\n                    kind: Shop,");
+        assert_eq!(text.matches(&unit_head).count(), 1, "{unit}");
+        text = text.replace(
+            &unit_head,
+            &format!("{unit_head}\n                    business: Some(\"{unit}\"),"),
+        );
+    }
+    registry.load_district_str(&text).unwrap();
+    registry
+}
+
+fn shops_config(days: u64, expectations: Vec<Expectation>) -> RunConfig {
+    RunConfig {
+        districts: vec![SHOPS.into()],
+        ..config(days, expectations)
+    }
+}
+
+/// Kleinster Rentner im Viertel [`SHOPS`] (gleiche IDs wie im Lauf).
+fn first_retiree(registry: &Registry) -> AgentId {
+    let mut sim = SimWorld::new(1, registry);
+    sim.populate_district(registry, SHOPS).unwrap();
+    residents_of(&sim, registry)
+        .into_iter()
+        .find(|(_, r)| r.role.as_deref() == Some("retiree"))
+        .map(|(id, _)| id)
+        .expect("Rentner im Viertel")
+}
+
+/// Hook: parkt `agent` nach dem ersten Ladenschluss des Kiosks an Tag 1 im
+/// Kiosk bis `until`. Geparkt wird am ersten Messabschnitt **nach** dem
+/// Schluss-Tick (`run_until` endet vor dem Ziel-Tick, und der Kehraus im
+/// Schluss-Tick würde einen früher Geparkten hinausschicken). Liefert den
+/// Ladenschluss, nach dem geparkt wurde.
+fn park_after_kiosk_close(
+    registry: &Registry,
+    agent: AgentId,
+    until: SimTime,
+) -> (
+    impl FnMut(&mut SimWorld),
+    std::rc::Rc<std::cell::Cell<Option<SimTime>>>,
+) {
+    park_at_kiosk_close(registry, agent, until, true)
+}
+
+/// Wie [`park_after_kiosk_close`]; mit `after == false` wird am letzten
+/// Messabschnitt **vor** dem Schluss geparkt (der Kehraus erfasst ihn).
+fn park_at_kiosk_close(
+    registry: &Registry,
+    agent: AgentId,
+    until: SimTime,
+    after: bool,
+) -> (
+    impl FnMut(&mut SimWorld),
+    std::rc::Rc<std::cell::Cell<Option<SimTime>>>,
+) {
+    let kiosk = AccountId::business(SHOPS, "kiosk");
+    let shop = registry.place_id(SHOPS, "kiosk_shop").unwrap();
+    let parked = std::rc::Rc::new(std::cell::Cell::new(None));
+    let seen = std::rc::Rc::clone(&parked);
+    let hook = move |sim: &mut SimWorld| {
+        if seen.get().is_some() {
+            return;
+        }
+        let closes = sim
+            .business_closings(0)
+            .into_iter()
+            .find(|(a, _, _)| *a == kiosk)
+            .map(|(_, _, c)| c);
+        let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
+        if let Some(closes) = closes
+            && if after {
+                sim.now() > closes
+            } else {
+                sim.now() < closes && sim.now() + step >= closes
+            }
+        {
+            assert!(sim.park_agent_for_test(agent, shop, until));
+            seen.set(Some(closes));
+        }
+    };
+    (hook, parked)
+}
+
+/// Entwurf 8, 13.1: Ein Rentner sitzt nach Ladenschluss untätig im Kiosk.
+/// Gemeldet werden genau zwei Verstöße: 15 Minuten nach dem Schluss (Tag 1)
+/// und um 03:00 in der Nacht (Tag 2). Ohne ihn meldet die Erwartung nichts.
+#[test]
+fn closing_time_reports_agent_and_time() {
+    let registry = business_registry();
+    let expectations = vec![Expectation::ClosingTime {
+        max_minutes_after_close: 15,
+    }];
+    let quiet = run(&shops_config(2, expectations.clone()), &registry).unwrap();
+    assert_eq!(quiet.violations, Vec::new(), "ohne Parken kein Verstoß");
+
+    let retiree = first_retiree(&registry);
+    let (hook, parked) = park_after_kiosk_close(&registry, retiree, SimTime::at(1, 4, 0));
+    let report = run_with_hook(&shops_config(2, expectations), &registry, hook).unwrap();
+    let closes = parked.get().expect("nach dem Schluss geparkt");
+    let check = closes + 15 * SimTime::TICKS_PER_MINUTE;
+    let messages: Vec<String> = report.violations.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        messages,
+        vec![
+            format!(
+                "Tag 1, Regel „Ladenschluss“: 1 Kunde in `{SHOPS}/kiosk` 15 min nach Schluss \
+                 (Tag 1, {:02}:{:02}): {retiree} (Rentner)",
+                check.hour(),
+                check.minute()
+            ),
+            format!(
+                "Tag 2, {retiree} (Rentner), Regel „Ladenschluss“: um 03:00 in \
+                 `{SHOPS}/kiosk` ohne Dienst (Tag 2)"
+            ),
+        ]
+    );
+    assert_eq!(report.violations[0].at, check);
+    // `restkunden_max_min` misst bis zum ersten Haltepunkt ohne Kundschaft:
+    // Direkt nach dem Schluss war der Kiosk leer, geparkt wurde danach.
+    let kiosk = &report.days[0].businesses[&format!("{SHOPS}/kiosk")];
+    assert_eq!(kiosk.rest_max_minutes, 0, "{kiosk:?}");
+
+    // Vor dem Schluss geparkt: Der Kehraus weckt ihn, er geht hinaus
+    // (`shop.leave`), kein Verstoß; der Rest ist positiv und kürzer als die
+    // Frist (Entwurf 7.4 auf echtem Content).
+    let (hook, parked) = park_at_kiosk_close(&registry, retiree, SimTime::at(1, 4, 0), false);
+    let report = run_with_hook(
+        &shops_config(
+            1,
+            vec![Expectation::ClosingTime {
+                max_minutes_after_close: 15,
+            }],
+        ),
+        &registry,
+        hook,
+    )
+    .unwrap();
+    assert!(parked.get().is_some(), "vor dem Schluss geparkt");
+    assert_eq!(report.violations, Vec::new());
+    let kiosk = &report.days[0].businesses[&format!("{SHOPS}/kiosk")];
+    assert!((1..=15).contains(&kiosk.rest_max_minutes), "{kiosk:?}");
+    assert!(kiosk.swept >= 1, "Kehraus zählt ihn: {kiosk:?}");
+}
+
+/// Die Haltepunkte nach Ladenschlüssen ändern die Simulation nicht: Mit und
+/// ohne Erwartung „Ladenschluss“ und gegenüber einem Lauf in ganzen Tagen
+/// dieselben Hashes (Entwurf 8, F10).
+#[test]
+fn closing_breakpoints_do_not_change_the_simulation() {
+    let registry = business_registry();
+    let with = run(
+        &shops_config(
+            2,
+            vec![Expectation::ClosingTime {
+                max_minutes_after_close: 15,
+            }],
+        ),
+        &registry,
+    )
+    .unwrap();
+    let without = run(&shops_config(2, Vec::new()), &registry).unwrap();
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, SHOPS).unwrap();
+    for (a, b) in with.days.iter().zip(&without.days) {
+        sim.run_until(SimTime::at(a.day, 0, 0), true);
+        assert_eq!(a.hash, b.hash, "Tag {}", a.day);
+        assert_eq!(
+            a.hash,
+            format!("{:016x}", sim.state_hash()),
+            "Tag {}",
+            a.day
+        );
+        assert_eq!(a.businesses, b.businesses, "Tag {}", a.day);
+    }
+}
+
+/// Entwurf 9: Betriebs-Kennzahlen je Tag aus den Zählern und dem Bestand;
+/// in der CSV nur für Betriebe (`mini` ohne Betriebsverweis hat keine).
+#[test]
+fn business_metrics_per_day() {
+    let shops = business_registry();
+    let report = run(&shops_config(1, Vec::new()), &shops).unwrap();
+    let day = &report.days[0];
+    let kiosk = &day.businesses[&format!("{SHOPS}/kiosk")];
+    let bakery = &day.businesses[&format!("{SHOPS}/bakery")];
+    // Jede Ware des Sortiments hat einen Bestand; geliefert nur, was
+    // geliefert wird, gebacken nur, was gebacken wird.
+    assert_eq!(
+        kiosk.stock.keys().collect::<Vec<_>>(),
+        vec!["snack", "spare_parts", "tools"]
+    );
+    assert_eq!(
+        kiosk.delivered.keys().collect::<Vec<_>>(),
+        vec!["snack", "spare_parts", "tools"]
+    );
+    assert!(kiosk.produced.is_empty());
+    assert_eq!(
+        bakery.produced.keys().collect::<Vec<_>>(),
+        vec!["bread", "breakfast"]
+    );
+    assert!(bakery.delivered.is_empty());
+    // Montag: beide offen, nicht „heute geschlossen“.
+    assert!(kiosk.open_minutes > 0 && bakery.open_minutes > 0, "{day:?}");
+    assert!(!kiosk.closed_today && !bakery.closed_today);
+    // Wareneinkauf des Kiosks = gelieferte Stück × Einkaufspreis.
+    let cost: Money = kiosk
+        .delivered
+        .iter()
+        .map(|(good, &n)| Money(shops.goods[good].purchase_price.cents() * n as i64))
+        .sum();
+    assert_eq!(kiosk.purchase_cost, cost);
+    // Bestand am Tagesende = Ziel minus Verkauf und Laufkundschaft plus
+    // Lieferung ist schwer zu fassen; der Bestand passt aber zu `Items`.
+    let csv = report.to_csv();
+    assert!(
+        csv.contains(&format!("1,geoeffnet_min,{SHOPS}/kiosk,")),
+        "{csv}"
+    );
+    assert!(csv.contains(&format!("1,bestand_stueck,{SHOPS}/bakery/bread,")));
+    assert!(csv.contains(&format!("1,restkunden_max_min,{SHOPS}/kiosk,")));
+
+    // `mini` ohne Betriebsverweis: keine Betriebszeilen.
+    let mini = run(&config(1, Vec::new()), &registry()).unwrap();
+    assert!(mini.days[0].businesses.is_empty());
+    let csv = mini.to_csv();
+    for metric in [
+        "laufkundschaft_cent",
+        "wareneinkauf_cent",
+        "bestand_stueck",
+        "geoeffnet_min",
+        "heute_geschlossen",
+        "restkunden_max_min",
+    ] {
+        assert!(!csv.contains(&format!(",{metric},")), "{metric}");
+    }
 }

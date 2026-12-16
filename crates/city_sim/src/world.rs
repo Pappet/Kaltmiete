@@ -442,6 +442,28 @@ impl SimWorld {
         self.world.resource::<Ledger>()
     }
 
+    /// Ladenschlüsse des Spieltags `day` (Issue #51): je Betrieb und
+    /// Verkaufsraum das Ende jedes Kundenfensters aus dem Zustand, nach einem
+    /// Neubau die geklemmten Werte; nach Konto, Ort und Zeit.
+    pub fn business_closings(&self, day: u64) -> Vec<(AccountId, PlaceId, SimTime)> {
+        crate::business::closings(&self.world, day)
+    }
+
+    /// Kundschaft in der Einheit des Betriebs `account` (Issue #51): mit
+    /// `Location` an einem ihrer Orte, nicht Personal dort, ohne Spieler;
+    /// nach `AgentId`.
+    pub fn customers_in(&self, account: &AccountId) -> Vec<AgentId> {
+        crate::business::customers_in(&self.world, account)
+    }
+
+    /// „Heute geschlossen“ des Betriebs `account` am Spieltag `day` (Issue
+    /// #51): ein Verkaufsraum wäre offen gewesen, hatte aber kein
+    /// Kundenfenster. `None`, wenn der Tag nicht mehr gespeichert ist (der
+    /// Vortag fällt mit dem Bau von morgen um 04:00 heraus).
+    pub fn business_closed_on(&self, account: &AccountId, day: u64) -> Option<bool> {
+        crate::business::closed_on(&self.world, account, day)
+    }
+
     /// Raumklima: Temperaturen je Ort und Außentemperatur (Zustand).
     pub fn room_climate(&self) -> &RoomClimate {
         self.world.resource::<RoomClimate>()
@@ -492,6 +514,28 @@ impl SimWorld {
                 status: crate::goods::ItemStatus::Owned,
                 location: crate::goods::ItemLocation::InObject { object },
             })
+    }
+
+    /// Parkt den Agenten `id` untätig am Ort `place` bis `until` (Issue #51,
+    /// Entwurf 8): Ein laufender Task bricht ab („Unterbrochen“), der Agent
+    /// steht ohne Weg an `place` und wird erst um `until` wieder geweckt. Für
+    /// Tests der Erwartung „Ladenschluss“ (Feature `test-hooks`); das Spiel
+    /// kennt diesen Weg nicht. `false`, wenn es den Agenten nicht gibt.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn park_agent_for_test(&mut self, id: AgentId, place: PlaceId, until: SimTime) -> bool {
+        let Some(&entity) = self.world.resource::<AgentIndex>().0.get(&id) else {
+            return false;
+        };
+        crate::execution::abort_for_test(
+            &mut self.world,
+            entity,
+            crate::execution::AbortReason::Interrupted,
+        );
+        self.world.entity_mut(entity).insert(Location { place });
+        crate::climate::refresh_agent(&mut self.world, entity);
+        crate::execution::schedule_wake(&mut self.world, id, entity, until);
+        settle_queues(&mut self.world);
+        true
     }
 
     /// Setzt ein Flag am Objekt `object` (z. B. die Heizung auf `broken`),

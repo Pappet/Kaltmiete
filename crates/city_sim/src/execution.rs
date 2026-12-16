@@ -1603,7 +1603,7 @@ fn returned_event(r: crate::goods::Returned) -> TaskEventKind {
 /// Bricht den Task des Agenten mit `reason` ab, wie es ein Ereignis täte
 /// (Testhilfe; `ShopClosing` löst erst #51 in der Sim aus). Ohne Task
 /// passiert nichts.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 pub(crate) fn abort_for_test(world: &mut World, entity: Entity, reason: AbortReason) {
     let Some(task) = world.get::<CurrentTask>(entity).cloned() else {
         return;

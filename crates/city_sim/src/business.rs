@@ -1747,6 +1747,64 @@ fn unit_customers(world: &World, spec: &BusinessSpec) -> Vec<(AgentId, Entity)> 
         .collect()
 }
 
+// ---------------------------------------------------------------------------
+// Lese-API für Report und Erwartungen (Entwurf 8, 9)
+// ---------------------------------------------------------------------------
+
+/// Ladenschlüsse des Spieltags `day`: je Betrieb und Verkaufsraum das Ende
+/// jedes Kundenfensters des Tages, wie es im Zustand steht (nach einem
+/// Neubau die geklemmten Werte); nach Konto, Ort und Zeit. Leer für Tage, die
+/// nicht (mehr) gespeichert sind.
+pub(crate) fn closings(world: &World, day: u64) -> Vec<(AccountId, PlaceId, SimTime)> {
+    let mut out: Vec<_> = world
+        .resource::<Businesses>()
+        .by_account
+        .iter()
+        .filter_map(|(account, state)| Some((account, state.days.get(&day)?)))
+        .flat_map(|(account, plan)| {
+            plan.windows.iter().flat_map(move |(&place, windows)| {
+                windows
+                    .iter()
+                    .map(move |w| (account.clone(), place, w.window.closes))
+            })
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Kundschaft in der Einheit des Betriebs `account`: Agenten mit `Location`
+/// an einem Ort der Einheit, die dort nicht Personal sind, ohne Spieler;
+/// nach `AgentId`. Leer für unbekannte Konten.
+pub(crate) fn customers_in(world: &World, account: &AccountId) -> Vec<AgentId> {
+    world
+        .resource::<BusinessCatalog>()
+        .0
+        .get(account)
+        .map(|spec| {
+            unit_customers(world, spec)
+                .into_iter()
+                .map(|(id, _)| id)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Hatte der Betrieb `account` am Spieltag `day` „heute geschlossen“: ein
+/// Verkaufsraum wäre nach seinen Öffnungszeiten offen gewesen, hatte aber
+/// kein Kundenfenster (Entwurf 6.2)? `None`, wenn der Tag nicht (mehr)
+/// gespeichert ist.
+pub(crate) fn closed_on(world: &World, account: &AccountId, day: u64) -> Option<bool> {
+    let spec = world.resource::<BusinessCatalog>().0.get(account)?;
+    let plan = world
+        .resource::<Businesses>()
+        .by_account
+        .get(account)?
+        .days
+        .get(&day)?;
+    Some(closed_today(spec, plan))
+}
+
 /// Ladenschluss am Verkaufsraum `place` des Betriebs `account` (Entwurf
 /// 7.2). Kundschaft in der Einheit (nicht Personal, nicht Spieler, nach
 /// `AgentId`) bekommt „Laden schließt“: mit Task `InterruptedBy` und
