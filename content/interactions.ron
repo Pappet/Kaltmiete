@@ -287,6 +287,33 @@ InteractionsFile(
             effects: [ TakeGoods("snack") ],
             advertises: {},
         ),
+        // Werkzeug und Ersatzteile (Issue #51, Notiz 0010): nur Ware im
+        // Kiosk-Sortiment. Kein Task nimmt sie vor der Selbstreparatur (5.3);
+        // sie sind Rückgabeziele und Auslage-Nachweis des Sortiments.
+        Interaction(
+            id: "goods.take_tools",
+            name: "Werkzeug aus dem Regal nehmen",
+            tags: ["goods.take_tools"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("tools") ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "goods.take_spare_parts",
+            name: "Ersatzteile aus dem Regal nehmen",
+            tags: ["goods.take_spare_parts"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("spare_parts") ],
+            advertises: {},
+        ),
         // Bezahlen an der Kasse (Issue #49): zwei Akteure wie
         // `counter.handover` (#48). Die Kundin steht zuerst; nur ihr Slot
         // prüft die Waren-Bedingungen und zahlt (eine Buchung Haushalt →

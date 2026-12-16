@@ -246,6 +246,11 @@ pub struct UnitDef {
     /// Nur bei [`UnitKind::Apartment`] erlaubt.
     #[serde(default)]
     pub occupancy: Option<Occupancy>,
+    /// Betriebstyp aus `businesses.ron` (Issue #51). Nur bei
+    /// [`UnitKind::Shop`] erlaubt; ohne Verweis ist ein Laden kein Betrieb
+    /// (keine Kundenfenster, kein Bestand), z. B. das Maklerbüro.
+    #[serde(default)]
+    pub business: Option<String>,
 }
 
 /// Belegung einer Wohnung.
@@ -1518,6 +1523,7 @@ DistrictDef(
             name: String::new(),
             rooms: vec![],
             occupancy: None,
+            business: None,
         });
         let err2 = DistrictLayout::compile(&def2).unwrap_err();
         assert!(matches!(
@@ -1533,6 +1539,7 @@ DistrictDef(
             name: String::new(),
             rooms: vec![],
             occupancy: None,
+            business: None,
         });
         let err3 = DistrictLayout::compile(&def3).unwrap_err();
         assert!(matches!(

@@ -83,4 +83,18 @@ Balance(
         // Bestand in der Auslage und wird zuerst genommen.
         restock_on_demand: true,
     ),
+    // Abschnitt Betriebe (2.5, Issue #51). Alle Zeiten in Spielminuten.
+    businesses: (
+        // Letzter Einlass vor Ladenschluss (Randfall-Regel 1).
+        last_entry_minutes: 15,
+        // Beginnt der erste Dienst höchstens so spät nach der Öffnungszeit,
+        // öffnet das Kundenfenster schon mit der Öffnungszeit.
+        open_tolerance_minutes: 15,
+        // Gehaltenes Personal gilt so lange über jetzt hinaus als im Dienst;
+        // erneuert alle 5 Minuten, solange Kundschaft im Laden ist.
+        hold_minutes: 10,
+        // Laufkundschaft je Betriebstyp kommt, sobald Läden in `mini` Betriebe
+        // sind.
+        walk_in: {},
+    ),
 )

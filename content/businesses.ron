@@ -1,0 +1,32 @@
+// Betriebstypen (Issue #51, Umsetzungsplan 2.5). Ladeneinheiten im Viertel
+// verweisen mit `business: Some("<id>")` darauf; nur sie sind Betriebe
+// (Kundenfenster nach Personal, Bestand, Lieferung, Ladenschluss).
+// Zielbestand = Startbestand. Preise stehen im Warenkatalog (`goods.ron`).
+// `Delivery`: Bestellung beim Großhandel zu jeder `every_hours`-ten vollen
+// Stunde bis zum Zielbestand, Ankunft `lead_minutes` später.
+// `Produced`: eigene Herstellung über `ProduceGoods` (Ofen).
+BusinessesFile(
+    businesses: [
+        Business(
+            id: "bakery",
+            name: "Bäckerei",
+            staff_roles: ["baker"],
+            assortment: [
+                Offer(good: "bread", target: 30, supply: Produced),
+                Offer(good: "breakfast", target: 20, supply: Produced),
+            ],
+        ),
+        Business(
+            id: "kiosk",
+            name: "Kiosk",
+            staff_roles: ["shopkeeper"],
+            assortment: [
+                Offer(good: "snack", target: 20, supply: Delivery(every_hours: 1, lead_minutes: 60)),
+                // Notiz 0010: Werkzeug und Ersatzteile als Ware; die
+                // Selbstreparatur damit kommt mit 5.3.
+                Offer(good: "tools", target: 3, supply: Delivery(every_hours: 24, lead_minutes: 120)),
+                Offer(good: "spare_parts", target: 5, supply: Delivery(every_hours: 24, lead_minutes: 120)),
+            ],
+        ),
+    ],
+)

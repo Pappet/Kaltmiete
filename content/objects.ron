@@ -223,7 +223,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
             ],
-            interactions: ["goods.take_snack"],
+            interactions: ["goods.take_snack", "goods.take_tools", "goods.take_spare_parts"],
             price: 300,
         ),
         // Stehtisch (Issue #49, F7 aus Notiz 0024): Essen vor Ort, nicht am

@@ -1246,6 +1246,10 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // (Issue #48); `counter.handover` erreicht erst ein Task mit
             // Warteschlange (ab 2.3 in mini).
             .filter(|id| reg.interactions[id.as_str()].actors.len() <= 1)
+            // Werkzeug und Ersatzteile (Issue #51, Notiz 0010) liegen nur als
+            // Ware im Kiosk; ein Task nimmt sie erst mit der Selbstreparatur
+            // (5.3).
+            .filter(|id| !["goods.take_tools", "goods.take_spare_parts"].contains(&id.as_str()))
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft

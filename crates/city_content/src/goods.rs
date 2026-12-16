@@ -201,6 +201,25 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
             Effect::ConsumeTag(tag) => {
                 check_goods_tag(registry, interaction, "ConsumeTag", tag, issues);
             }
+            // Herstellung (Issue #51): kein Warenwechsel für den Akteur.
+            Effect::ProduceGoods { good, qty } => {
+                if !registry.goods.contains_key(good) {
+                    issues.push(
+                        Rule::Schema,
+                        INTERACTIONS,
+                        invalid(format!("ProduceGoods: unbekannter Warentyp `{good}`")),
+                    );
+                }
+                if *qty == 0 {
+                    issues.push(
+                        Rule::Schema,
+                        INTERACTIONS,
+                        invalid(format!(
+                            "ProduceGoods: Menge für `{good}` muss größer als null sein"
+                        )),
+                    );
+                }
+            }
             Effect::SetFlag(..)
             | Effect::SetCondition { .. }
             | Effect::ChangeNeed(..)
@@ -463,8 +482,8 @@ mod tests {
     #[test]
     fn goods_tags_must_exist() {
         let mut reg = fixture();
-        interaction(&mut reg, "food.eat").effects = vec![Effect::ConsumeTag("toolbox".into())];
-        only(&reg, "ConsumeTag: kein Warentyp hat den Tag `toolbox`");
+        interaction(&mut reg, "food.eat").effects = vec![Effect::ConsumeTag("hammer".into())];
+        only(&reg, "ConsumeTag: kein Warentyp hat den Tag `hammer`");
 
         let mut reg = fixture();
         interaction(&mut reg, "pantry.store").effects = vec![Effect::StoreGoods("drinks".into())];
@@ -472,10 +491,10 @@ mod tests {
 
         let mut reg = fixture();
         interaction(&mut reg, "food.eat").conditions =
-            vec![Condition::InventoryHasTag("part_valve".into())];
+            vec![Condition::InventoryHasTag("part_fuse".into())];
         only(
             &reg,
-            "InventoryHasTag: kein Warentyp hat den Tag `part_valve`",
+            "InventoryHasTag: kein Warentyp hat den Tag `part_fuse`",
         );
 
         // Ohne Warentypen ist jeder Content-Tag unbekannt.
@@ -533,6 +552,49 @@ mod tests {
             })
             .collect();
         assert_eq!(found, expected);
+    }
+
+    /// `ProduceGoods` (Issue #51): bekannter Warentyp, Menge größer null.
+    #[test]
+    fn produce_goods_needs_known_good_and_quantity() {
+        let mut reg = fixture();
+        interaction(&mut reg, "oven.bake")
+            .effects
+            .push(Effect::ProduceGoods {
+                good: "brot".into(),
+                qty: 6,
+            });
+        only(
+            &reg,
+            "Schema interactions.ron: ungültige Definition `oven.bake`: ProduceGoods: \
+             unbekannter Warentyp `brot`",
+        );
+        let mut reg = fixture();
+        interaction(&mut reg, "oven.bake")
+            .effects
+            .push(Effect::ProduceGoods {
+                good: "bread".into(),
+                qty: 0,
+            });
+        only(
+            &reg,
+            "ProduceGoods: Menge für `bread` muss größer als null sein",
+        );
+    }
+
+    /// Werkzeug und Ersatzteile (Notiz 0010, #51): Ware ohne Verzehr, mit den
+    /// Tags, die 5.3 für die Selbstreparatur nutzt.
+    #[test]
+    fn tools_and_spare_parts_are_goods() {
+        let reg = fixture();
+        assert_eq!(reg.goods["tools"].tags, ["toolbox"]);
+        assert_eq!(reg.goods["spare_parts"].tags, ["spare_part", "part_valve"]);
+        assert!(reg.goods["tools"].gains.is_empty());
+        assert!(reg.goods["spare_parts"].gains.is_empty());
+        let display = &reg.objects["kiosk_display"];
+        for id in ["goods.take_tools", "goods.take_spare_parts"] {
+            assert!(display.interactions.iter().any(|i| i == id), "{id}");
+        }
     }
 
     #[test]

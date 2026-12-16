@@ -1329,6 +1329,9 @@ pub(crate) fn plan_effects(
             | Effect::ChangeNeed(..)
             | Effect::ChangeNeedOverTime(..)
             | Effect::TransferMoney { .. } => {}
+            // Herstellung (Issue #51): Plan und Buchung folgen mit dem
+            // Backen; bis dahin ohne Wirkung und kein Waren-Effekt.
+            Effect::ProduceGoods { .. } => {}
         }
     }
     Ok(plan)

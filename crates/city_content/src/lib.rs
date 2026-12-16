@@ -4,6 +4,7 @@
 //! erhalten Inhalte ausschließlich über die [`Registry`].
 
 mod balance;
+mod business;
 mod defs;
 mod district;
 mod goods;
@@ -16,10 +17,11 @@ mod tasks;
 mod validator;
 
 pub use balance::{
-    BalanceDef, ClimateBalance, ComfortClimateDef, GoodsBalance, HOURS_PER_DAY,
+    BalanceDef, BusinessBalance, ClimateBalance, ComfortClimateDef, GoodsBalance, HOURS_PER_DAY,
     MAX_CLIMATE_RATE_PER_HOUR, MoneyBalance, QueueBalance, SocialBenefitDef, StartBalances,
-    WagesDef,
+    WagesDef, WalkInDef,
 };
+pub use business::{BusinessDef, BusinessesFile, OfferDef, Supply};
 pub use defs::{NeedDef, NeedsFile};
 pub use district::{
     AbstractPlaceDef, AccessContext, AccessRule, BuildingDef, DistrictDef, DistrictLayout,

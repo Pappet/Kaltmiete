@@ -357,6 +357,7 @@ fn check_rules(registry: &Registry, out: &mut Vec<Finding>) {
         ctx.check_shop_access(out);
         ctx.check_staff_rooms(out);
         ctx.check_duties(out);
+        ctx.check_business_staff(out);
     }
 }
 
@@ -886,6 +887,42 @@ impl DistrictCheck<'_> {
                         ));
                     }
                 }
+            }
+        }
+    }
+
+    /// Regel 9, Betriebe (Issue #51): Eine Einheit mit Betriebsverweis ist
+    /// Arbeitsort (`workplace_kind` gleich der Art eines ihrer Räume) einer
+    /// Rolle aus `staff_roles`. Sonst ist der Betrieb für Kundschaft immer
+    /// geschlossen; das ist erlaubt (Szenarien), aber selten gewollt.
+    fn check_business_staff(&self, out: &mut Vec<Finding>) {
+        for unit in self.def.buildings.iter().flat_map(|b| &b.units) {
+            let Some(business) = unit
+                .business
+                .as_ref()
+                .and_then(|id| self.registry.businesses.get(id))
+            else {
+                continue;
+            };
+            let kinds: BTreeSet<&str> = unit.rooms.iter().map(|r| r.kind.as_str()).collect();
+            let staffed = business.staff_roles.iter().any(|role| {
+                self.registry
+                    .roles
+                    .get(role)
+                    .and_then(|r| r.workplace_kind.as_deref())
+                    .is_some_and(|k| kinds.contains(k))
+            });
+            if !staffed {
+                out.push(Finding {
+                    rule: Rule::Duties,
+                    severity: Severity::Warning,
+                    scope: self.scope.clone(),
+                    id: unit.id.clone(),
+                    message: format!(
+                        "Betrieb `{}` hat kein Personal: immer geschlossen",
+                        business.id
+                    ),
+                });
             }
         }
     }

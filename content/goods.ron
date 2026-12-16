@@ -11,7 +11,7 @@ GoodsFile(
             name: "Brot",
             tags: ["food", "bread"],
             price: 350,          // 3,50 €
-            purchase_price: 120, // Großhandel, genutzt ab 2.5
+            purchase_price: 120, // Großhandel (Lieferung, Zutaten; 2.5)
             gains: { "hunger": 35 },
         ),
         Good(
@@ -38,6 +38,25 @@ GoodsFile(
             tags: ["groceries"],
             price: 600,
             purchase_price: 350,
+            gains: {},
+        ),
+        // Kiosk-Sortiment (Issue #51, Notiz 0010): Ware ohne Verzehr. Die
+        // Tags folgen dem Beispiel für die Selbstreparatur (5.3) im
+        // Projektplan (`InventoryHasTag("toolbox")`, `ConsumeTag("part_valve")`).
+        Good(
+            id: "tools",
+            name: "Werkzeug (einfach)",
+            tags: ["toolbox"],
+            price: 1500,
+            purchase_price: 900,
+            gains: {},
+        ),
+        Good(
+            id: "spare_parts",
+            name: "Ersatzteile (Kleinteile)",
+            tags: ["spare_part", "part_valve"],
+            price: 800,
+            purchase_price: 450,
             gains: {},
         ),
     ],
