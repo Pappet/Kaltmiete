@@ -1,0 +1,130 @@
+# Wandfarbeimer mit Farbroller (props/tools/paint_bucket.glb)
+# Kaltmiete Basic Asset – Offener weißer 10-l-Wandfarbeimer mit Bügelgriff & Farbroller daneben, Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite mit Eimer-Bügelgriff & Rollerkopf (+Z in glTF).
+
+bx = -0.095
+by = 0.020
+
+# Konischer weißer Kunststoff-Eimer (hohl über revolve) mit verstärktem Randkragen
+bucket = revolve([
+    (0.000, 0.000),
+    (0.118, 0.000),
+    (0.122, 0.008),
+    (0.142, 0.245),
+    (0.152, 0.245),
+    (0.152, 0.258),
+    (0.143, 0.258),
+    (0.145, 0.278),
+    (0.154, 0.278),
+    (0.154, 0.292),
+    (0.138, 0.292),
+    (0.134, 0.268),
+    (0.114, 0.014),
+    (0.000, 0.014),
+], segs=32)
+  | smooth(40)
+  | move(bx, by, 0)
+  | mat("bucket_white", color=(0.93, 0.93, 0.91), roughness=0.34)
+
+# Seitliche Bügel-Ösen am Eimerrand
+bucket_ears = [
+    box(0.024, 0.028, 0.030, at=(bx - 0.153, by, 0.255)) | bevel(all, 0.002, segs=1),
+    box(0.024, 0.028, 0.030, at=(bx + 0.153, by, 0.255)) | bevel(all, 0.002, segs=1),
+] | mat("bucket_white", color=(0.93, 0.93, 0.91), roughness=0.34)
+
+# Umlaufende Banderole (blau + gelber Dekorstreifen, passgenau konisch)
+label_blue = revolve([
+    (0.127, 0.065),
+    (0.136, 0.175),
+    (0.132, 0.175),
+    (0.123, 0.065),
+    (0.127, 0.065),
+], segs=32)
+  | smooth(40)
+  | move(bx, by, 0)
+  | mat("label_blue", color=(0.15, 0.36, 0.64), roughness=0.45)
+
+label_stripe = revolve([
+    (0.134, 0.148),
+    (0.136, 0.166),
+    (0.132, 0.166),
+    (0.130, 0.148),
+    (0.134, 0.148),
+], segs=32)
+  | smooth(40)
+  | move(bx, by, 0)
+  | mat("label_ochre", color=(0.92, 0.68, 0.14), roughness=0.42)
+
+# Weiße Dispersionsfarbe im Eimer
+paint_fill = cyl(0.131, 0.020, segs=30, z0=0.205)
+  | move(bx, by, 0)
+  | mat("paint_cream", color=(0.96, 0.95, 0.92), roughness=0.14)
+
+# Leicht nach vorn (-Y) geneigter Metall-Bügelgriff (läuft frei über dem Eimerrand)
+bail_wire = arc_tube(center=(0, 0, 0), rx=0.162, rz=0.172, start=0, end=180, r=0.0045)
+  | rot(20, 0, 0)
+  | move(bx, by, 0.255)
+  | smooth(35)
+  | mat("galvanized_steel", color=(0.76, 0.78, 0.80), metallic=0.88, roughness=0.28)
+
+bail_grip = cyl(0.011, 0.088, segs=16, axis=x, at=(0, 0, 0.172))
+  | bevel(all, 0.0018, segs=1)
+  | rot(20, 0, 0)
+  | move(bx, by, 0.255)
+  | mat("handle_dark", color=(0.14, 0.15, 0.16), roughness=0.72)
+
+# --- Farbroller daneben (Boden exakt bei z = 0) ---
+rx = 0.200
+ry = -0.020
+rz_ang = -16
+
+# Flauschige Farbroller-Walze (cremeweiß mit klassischem gelbem Streifen)
+roller_fleece = cyl(0.0355, 0.20, segs=24, axis=x, at=(0, -0.11, 0.036))
+  | bevel(all, 0.0035, segs=1)
+  | rot(0, 0, rz_ang)
+  | move(rx, ry, 0)
+  | smooth(35)
+  | mat("roller_wool", color=(0.95, 0.94, 0.90), roughness=0.88)
+
+roller_stripe = cyl(0.036, 0.032, segs=24, axis=x, at=(0.03, -0.11, 0.036))
+  | rot(0, 0, rz_ang)
+  | move(rx, ry, 0)
+  | smooth(35)
+  | mat("roller_stripe_ochre", color=(0.92, 0.68, 0.14), roughness=0.82)
+
+# Seitliche Endkappen der Farbwalze
+roller_caps = [
+    cyl(0.028, 0.010, segs=18, axis=x, at=(-0.102, -0.11, 0.036)),
+    cyl(0.028, 0.010, segs=18, axis=x, at=( 0.102, -0.11, 0.036)),
+] | rot(0, 0, rz_ang) | move(rx, ry, 0) | mat("handle_dark", color=(0.14, 0.15, 0.16), roughness=0.72)
+
+# Verzinkter Steckbügel vom Walzenende zum Griff
+roller_rod = tube([
+    ( 0.098, -0.110, 0.036),
+    ( 0.128, -0.110, 0.036),
+    ( 0.130, -0.070, 0.032),
+    ( 0.000, -0.015, 0.026),
+    ( 0.000,  0.055, 0.023),
+], r=0.005)
+  | rot(0, 0, rz_ang)
+  | move(rx, ry, 0)
+  | smooth(35)
+  | mat("galvanized_steel", color=(0.76, 0.78, 0.80), metallic=0.88, roughness=0.28)
+
+# Roter Kunststoff-Griff des Farbrollers (liegt sauber bis z = 0 auf)
+roller_handle = revolve([
+    (0.000, 0.000),
+    (0.014, 0.000),
+    (0.018, 0.035),
+    (0.016, 0.075),
+    (0.022, 0.115),
+    (0.020, 0.142),
+    (0.010, 0.152),
+    (0.000, 0.152),
+], segs=18)
+  | rot(-90, 0, 0)
+  | move(0, 0.048, 0.022)
+  | rot(0, 0, rz_ang)
+  | move(rx, ry, 0)
+  | smooth(35)
+  | mat("tool_red", color=(0.76, 0.16, 0.14), roughness=0.40)

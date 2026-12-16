@@ -1,0 +1,49 @@
+# Kehrbesen / Straßenbesen (props/tools/broom.glb)
+# Kaltmiete Basic Asset – Klassischer Holzbesen mit Borstenkopf & Holzstiel (36×8×140 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist vorn (+Z in glTF), +Y ist leicht nach hinten geneigter Stiel (-Z in glTF).
+
+# Konisch nach unten ausgestelltes Borstenbett (steht satt auf z = 0)
+_bristle_loft = loft([
+    (0.000, [(-0.178, -0.036), (0.178, -0.036), (0.178, 0.036), (-0.178, 0.036)]),
+    (0.098, [(-0.156, -0.026), (0.156, -0.026), (0.156, 0.026), (-0.156, 0.026)]),
+], segs=16)
+
+# Feine Rillen an Vorder- und Rückseite entlang der Borsten-Neigung
+_grooves = [
+    box(0.008, 0.010, 0.088, z0=0) | rot(-5.8, 0, 0) | move(-0.14 + i * 0.028, -0.036, 0.002)
+    for i in range(11)
+] + [
+    box(0.008, 0.010, 0.088, z0=0) | rot( 5.8, 0, 0) | move(-0.14 + i * 0.028,  0.036, 0.002)
+    for i in range(11)
+]
+
+bristles = (_bristle_loft | cut(_grooves))
+  | mat("bristle_straw", color=(0.62, 0.48, 0.28), roughness=0.92)
+
+# Abgerundeter Buchenholz-Besenkopf
+broom_head = box(0.335, 0.064, 0.044, z0=0.092)
+  | bevel(vertical, 0.014, segs=2)
+  | bevel(top_rim, 0.008, segs=2)
+  | mat("wood_oak", color=(0.58, 0.41, 0.25), roughness=0.65)
+
+# Verzinkte Metall-Stielhalterung auf dem Besenkopf
+socket = union([
+    box(0.064, 0.046, 0.012, at=(0, 0, 0.138)) | bevel(all, 0.002, segs=1),
+    cyl(0.019, 0.065, segs=16, z0=0) | rot(-10, 0, 0) | move(0, 0, 0.130),
+]) | smooth(35) | mat("galvanized_steel", color=(0.76, 0.78, 0.80), metallic=0.88, roughness=0.28)
+
+# Langer Buchenholz-Stiel (leicht um 10° nach hinten geneigt)
+handle = cyl(0.0135, 1.24, segs=16, z0=0)
+  | rot(-10, 0, 0)
+  | move(0, 0, 0.135)
+  | smooth(35)
+  | mat("wood_birch", color=(0.76, 0.64, 0.48), roughness=0.64)
+
+# Rote Kunststoff-Aufhängekappe am oberen Stielende
+_cap_sleeve = cyl(0.016, 0.050, segs=16, z0=1.22)
+_cap_eye = torus(0.014, 0.004, segs=16, rings=8) | rot(90, 0, 0) | move(0, 0, 1.278)
+handle_cap = union([_cap_sleeve, _cap_eye])
+  | rot(-10, 0, 0)
+  | move(0, 0, 0.135)
+  | smooth(35)
+  | mat("safety_red", color=(0.78, 0.16, 0.14), roughness=0.40)
