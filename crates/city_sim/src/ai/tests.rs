@@ -873,6 +873,106 @@ fn before_end(departure: SimTime, minute: u64, route: u64, max: u64) -> bool {
     departure.ticks() - minute + route + max <= departure.ticks()
 }
 
+/// Wohnung mit Dusche und Wasserhahn, ein Rentner im Wohnraum, Uhr auf
+/// `now` (Montag). Liefert Simulation, Rentner und Dusche (Notiz 0022).
+fn retiree_with_shower(now: SimTime) -> (SimWorld, Entity, Entity) {
+    let mut sim = SimWorld::new(1, &registry());
+    sim.set_decision_logging(true);
+    sim.world_mut().resource_mut::<Clock>().now = now;
+    let living = place(&sim, "apt_1_living");
+    let bath = place(&sim, "apt_1_bath");
+    let shower = sim.spawn_object(ObjectId(1), "shower", bath).unwrap();
+    sim.spawn_object(ObjectId(2), "faucet", living).unwrap();
+    let retiree = spawn_role_agent(&mut sim, 1, "retiree", None, living);
+    (sim, retiree, shower)
+}
+
+/// Notiz 0022 (Issue #64): In der Morgenroutine wird geduscht, auch ohne
+/// spürbaren Hygienebedarf, aber nur einmal: Wer frisch geduscht ist, bekommt
+/// keinen Bonus und keine Dusche. Außerhalb der Morgenroutine braucht die
+/// Dusche weiter einen Anlass (Notiz 0017).
+#[test]
+fn morning_routine_showers_once_without_occasion() {
+    // Rentner: Morgenroutine ab 07:30 ± 15 min für eine Stunde, 08:00 liegt
+    // immer darin; 14:00 ist Freizeit.
+    for (now, kind, hygiene, bonus) in [
+        (
+            SimTime::at(0, 8, 0),
+            BlockKind::MorningRoutine,
+            75.0,
+            Some(PLAN_BONUS_MORNING),
+        ),
+        (SimTime::at(0, 8, 0), BlockKind::MorningRoutine, 95.0, None),
+        (SimTime::at(0, 14, 0), BlockKind::Leisure, 75.0, None),
+    ] {
+        let (mut sim, retiree, _) = retiree_with_shower(now);
+        // Hygiene 75 ist ohne Morgenroutine kein Anlass (Dringlichkeit < 0,1).
+        set_needs(&mut sim, retiree, &[("hygiene", hygiene)]);
+        let world = sim.world();
+        let eval = evaluate(world, AgentId(1), retiree, objects_by_place(world));
+        assert_eq!(eval.block.map(|b| b.0), Some(kind), "um {now}");
+        let shower = eval
+            .candidates
+            .iter()
+            .find(|c| c.interaction_id == "shower.use");
+        match bonus {
+            Some(bonus) => {
+                let shower = shower.unwrap_or_else(|| panic!("um {now} keine Dusche"));
+                assert_eq!(shower.plan_bonus, bonus, "um {now}");
+                assert_eq!(eval.candidates[0].interaction_id, "shower.use");
+            }
+            None => assert!(
+                shower.is_none(),
+                "um {now} mit Hygiene {hygiene} Dusche angeboten: {shower:?}"
+            ),
+        }
+    }
+}
+
+/// Notiz 0022 (Issue #64): Ist die Dusche in der Morgenroutine belegt, wartet
+/// der Agent, bis sie frei wird, und duscht dann, statt bis zum Blockende
+/// untätig zu bleiben.
+#[test]
+fn occupied_morning_shower_is_awaited() {
+    let now = SimTime::at(0, 8, 0);
+    let (mut sim, retiree, shower) = retiree_with_shower(now);
+    let flatmate = sim.spawn_agent(AgentId(2));
+    let known = home_known(&sim);
+    sim.place_agent(flatmate, place(&sim, "apt_1_bath"), known);
+    let busy_until = crate::objects::start_interaction_in_world(
+        sim.world_mut(),
+        flatmate,
+        shower,
+        "shower.use",
+        crate::objects::InteractionContext::npc(true, false),
+        Some(10 * SimTime::TICKS_PER_MINUTE),
+    )
+    .unwrap();
+    set_needs(&mut sim, retiree, &[("hygiene", 75.0)]);
+
+    decide_now(&mut sim, retiree);
+    let decision = sim.decision_log(retiree).unwrap().latest().unwrap();
+    assert_eq!(decision.outcome, DecisionOutcome::Idle, "{decision:?}");
+    assert_eq!(decision.next_wake, busy_until + 1, "wach, sobald frei");
+
+    // Geweckt, sobald die Dusche frei ist; der Weg ins Bad dauert Sekunden.
+    sim.run_until(busy_until + SimTime::TICKS_PER_MINUTE, true);
+    let log = sim.decision_log(retiree).unwrap();
+    assert!(
+        log.entries.iter().any(|d| d.at == busy_until + 1
+            && d.chosen_candidate().map(|c| c.interaction_id.as_str()) == Some("shower.use")),
+        "{:?}",
+        log.latest()
+    );
+    let active = sim.world().get::<ActiveInteraction>(retiree);
+    assert_eq!(
+        active.map(|a| a.interaction_id.as_str()),
+        Some("shower.use"),
+        "{:?}",
+        sim.decision_log(retiree).unwrap().latest()
+    );
+}
+
 /// Notiz 0019: Der Geldkosten-Term hängt an der Haushaltskasse und an der
 /// Sparsamkeit; `MoneyAtLeast` über dem Kassenstand nimmt den Kandidaten aus
 /// der Wahl.

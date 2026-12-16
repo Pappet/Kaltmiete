@@ -972,6 +972,76 @@ fn nobody_stays_critical_for_two_hours() {
     }
 }
 
+/// Issue #64 (Notiz 0022): Niemand liegt länger als zwei Spielstunden am Stück
+/// unter Hygiene 10, und niemand duscht zweimal kurz hintereinander (höchstens
+/// eine Dusche je Morgenroutine). Jeder Bewohner duscht in sieben Tagen
+/// mindestens sechsmal. Seeds 1–12, sieben Tage, alle 10 Minuten gemessen; die
+/// Seeds laufen parallel. Gezählt wird die Ankunft an der Dusche, also der
+/// Beginn der Interaktion, nicht der Aufbruch dorthin.
+#[test]
+fn everyone_showers_daily_but_not_twice_in_a_row() {
+    /// Kürzester erlaubter Abstand zweier Duschen eines Bewohners.
+    const MIN_GAP_TICKS: u64 = 2 * SimTime::TICKS_PER_HOUR;
+    let check = |seed: u64| {
+        let (_, mut sim) = populated(seed);
+        let agents: Vec<(AgentId, Entity)> = sim
+            .world()
+            .resource::<AgentIndex>()
+            .0
+            .iter()
+            .map(|(&id, &e)| (id, e))
+            .collect();
+        let mut streaks: BTreeMap<AgentId, u64> = BTreeMap::new();
+        let mut last_shower: BTreeMap<AgentId, SimTime> = BTreeMap::new();
+        let mut showers: BTreeMap<AgentId, usize> = agents.iter().map(|&(id, _)| (id, 0)).collect();
+        while sim.now() < SimTime::at(7, 0, 0) {
+            sim.run_until(sim.now() + 10 * SimTime::TICKS_PER_MINUTE, true);
+            for ev in sim.drain_task_events() {
+                if !matches!(ev.kind, TaskEventKind::Arrived { .. })
+                    || ev.interaction_id.as_deref() != Some("shower.use")
+                {
+                    continue;
+                }
+                *showers.entry(ev.agent).or_insert(0) += 1;
+                if let Some(last) = last_shower.insert(ev.agent, ev.at) {
+                    assert!(
+                        ev.at.ticks() - last.ticks() >= MIN_GAP_TICKS,
+                        "Seed {seed}: {} duscht um {} erneut (zuletzt {last})",
+                        ev.agent,
+                        ev.at
+                    );
+                }
+            }
+            for &(id, e) in &agents {
+                let hygiene = sim.needs_now(e).unwrap().values["hygiene"];
+                let streak = streaks.entry(id).or_insert(0);
+                *streak = if hygiene < 10.0 { *streak + 10 } else { 0 };
+                assert!(
+                    *streak <= 120,
+                    "Seed {seed}: {id} seit {streak} min mit Hygiene unter 10 (bis {})",
+                    sim.now()
+                );
+            }
+        }
+        // Fast täglich eine Dusche je Bewohner; ein ausgefallener Morgen
+        // (Notiz 0013) ist erlaubt.
+        for (id, &n) in &showers {
+            assert!(
+                n >= 6,
+                "Seed {seed}: {id} duscht nur {n}-mal in sieben Tagen"
+            );
+        }
+    };
+    std::thread::scope(|s| {
+        let runs: Vec<_> = (1..=12).map(|seed| s.spawn(move || check(seed))).collect();
+        for run in runs {
+            if let Err(panic) = run.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+    });
+}
+
 /// Issue #46 (Notiz 0017): Wer eine Wohnung hat, schläft und wäscht sich nicht
 /// in der Notunterkunft (Seeds 1–3, sieben Tage, alle Bewohner).
 #[test]
