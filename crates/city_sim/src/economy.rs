@@ -77,7 +77,7 @@ impl AccountId {
         Self::Owner(format!("{district}/{owner}"))
     }
 
-    fn hash_into(&self, h: &mut StateHasher) {
+    pub(crate) fn hash_into(&self, h: &mut StateHasher) {
         match self {
             AccountId::Household(id) => {
                 h.write_u64(0);

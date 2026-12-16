@@ -259,8 +259,11 @@ impl PlaceLocks {
     }
 }
 
-/// Grund eines Abbruchs. Varianten nur anhängen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Grund eines Abbruchs. Varianten nur anhängen; jede hat eine feste
+/// Hash-Kennung ([`Self::hash_tag`]), weil der Grund im Warenzustand steht
+/// (Rückgaben je Grund, Issue #49). Die Sortierung folgt der Reihenfolge der
+/// Varianten.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AbortReason {
     /// Kein Weg mehr zum Ziel (z. B. Tür verschlossen, Laden geschlossen).
     Unreachable,
@@ -287,6 +290,21 @@ pub enum AbortReason {
 }
 
 impl AbortReason {
+    /// Feste Hash-Kennung je Variante (nie `as u64`).
+    pub const fn hash_tag(self) -> u64 {
+        match self {
+            AbortReason::Unreachable => 0,
+            AbortReason::SlotTaken => 1,
+            AbortReason::ContractFailed => 2,
+            AbortReason::ReservationExpired => 3,
+            AbortReason::TimeLimit => 4,
+            AbortReason::ObjectBroken => 5,
+            AbortReason::Interrupted => 6,
+            AbortReason::Impatience => 7,
+            AbortReason::PartnerMissing => 8,
+        }
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             AbortReason::Unreachable => "Ziel unerreichbar",

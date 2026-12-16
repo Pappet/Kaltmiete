@@ -30,6 +30,7 @@ pub mod determinism;
 pub mod economy;
 pub mod events;
 pub mod execution;
+pub mod goods;
 pub mod intents;
 pub mod joint;
 pub mod needs;
@@ -60,6 +61,10 @@ pub use economy::{
 pub use events::EventKind;
 pub use execution::{
     AbortReason, CurrentTask, PlaceLocks, TaskEvent, TaskEventKind, TaskEvents, TaskPhase,
+};
+pub use goods::{
+    Applied, CarrySlot, CreateReason, DepartReason, GoodsCatalog, GoodsCounters, GoodsRules, Item,
+    ItemChange, ItemError, ItemLocation, ItemStatus, Items, ReturnCause,
 };
 pub use intents::{IntentError, SimInputs};
 pub use joint::{Joint, JointKey, JointMember, Joints, QueueRules};
