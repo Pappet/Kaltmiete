@@ -1339,7 +1339,7 @@ mod tests {
                     owner: post.owner,
                     status: post.status,
                     at: post.at,
-                    reason: CreateReason::Restock,
+                    reason: CreateReason::Initial,
                 }])
                 .unwrap();
             items
@@ -1420,7 +1420,7 @@ mod tests {
                     .raw_mut()
                     .1
                     .created
-                    .get_mut(&("bread".to_owned(), CreateReason::Restock))
+                    .get_mut(&("bread".to_owned(), CreateReason::Initial))
                     .unwrap() += 1;
                 items
             }),
@@ -1499,7 +1499,7 @@ mod tests {
                 at: ItemLocation::InObject {
                     object: ObjectId(1),
                 },
-                reason: CreateReason::Restock,
+                reason: CreateReason::Initial,
             }])
             .unwrap();
         let mut detour = direct.clone();

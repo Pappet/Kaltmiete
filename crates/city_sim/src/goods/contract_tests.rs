@@ -377,7 +377,7 @@ fn pay_moves_in_place_and_keeps_ids() {
         owner: Some(bakery()),
         status: ItemStatus::Unpaid { display: DISPLAY },
         at: bag,
-        reason: CreateReason::Restock,
+        reason: CreateReason::Initial,
     };
     items
         .apply(&[create("bread"), create("breakfast")])
@@ -757,7 +757,7 @@ fn world_start_reads_household_and_real_bag() {
         owner: Some(owner),
         status: ItemStatus::Owned,
         at: bag,
-        reason: CreateReason::Restock,
+        reason: CreateReason::Initial,
     };
     let mut items = sim.world_mut().resource_mut::<Items>();
     items

@@ -2,13 +2,15 @@
 
 use crate::ai::{KnownPlaces, PlaceIndex};
 use crate::components::{Agent, Needs};
-use crate::economy::{AccountId, Ledger};
+use crate::economy::{AccountDirectory, AccountId, Ledger};
 use crate::execution::{AbortReason, CurrentTask, TaskEvent, TaskEventKind};
+use crate::goods::{CreateReason, ItemChange, ItemLocation, ItemStatus, Items};
+use crate::objects::{ObjectIndex, SmartObject};
 use crate::scheduler::{SimLod, WakeQueue};
 use crate::world::SimWorld;
 use bevy_ecs::prelude::*;
 use city_content::Registry;
-use city_core::{AgentId, ItemId, Money, PlaceId, SimTime};
+use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use std::path::Path;
 
 /// Kleines Testviertel: Wohnung (Wohnraum, Bad) und Bäckerei (Mo–Sa 07:00–18:00)
@@ -97,6 +99,8 @@ pub(crate) fn registry() -> Registry {
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
     reg.load_district_str(DISTRICT).unwrap();
     add_counter_meals(&mut reg);
+    // Kein Nachfüllen beim Nehmen (Issue #51): Bestand kommt aus [`stock`].
+    reg.balance.goods.restock_on_demand = false;
     reg
 }
 
@@ -167,6 +171,38 @@ pub(crate) fn add_counter_meals(reg: &mut Registry) {
         reg.insert_interaction(interaction).unwrap();
         reg.objects.get_mut(object).unwrap().interactions.push(id);
     }
+}
+
+/// Legt `qty` Stück `good` als Bestand des Betriebs in `object`
+/// (`CreateReason::Initial`, Issue #51, Entwurf 13.0). Der Betrieb ist das
+/// Konto, das [`AccountDirectory::business_by_place`] dem Ort des Objekts
+/// zuordnet. Liefert die ID des Postens (ein Partner gleicher Ware wird
+/// zusammengefasst).
+pub(crate) fn stock(sim: &mut SimWorld, object: ObjectId, good: &str, qty: u32) -> ItemId {
+    let world = sim.world_mut();
+    let entity = world.resource::<ObjectIndex>().0[&object];
+    let place = world
+        .get::<SmartObject>(entity)
+        .expect("Objekt ohne SmartObject")
+        .place;
+    let owner = world
+        .resource::<AccountDirectory>()
+        .business_by_place
+        .get(&place)
+        .cloned()
+        .expect("kein Betrieb am Ort des Objekts");
+    let applied = world
+        .resource_mut::<Items>()
+        .apply(&[ItemChange::Create {
+            good: good.into(),
+            qty,
+            owner: Some(owner),
+            status: ItemStatus::Owned,
+            at: ItemLocation::InObject { object },
+            reason: CreateReason::Initial,
+        }])
+        .expect("Bestand anlegen");
+    applied.ids[0]
 }
 
 pub(crate) fn place(sim: &SimWorld, key: &str) -> PlaceId {

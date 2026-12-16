@@ -39,7 +39,7 @@ fn create(good: &str, qty: u32, owner: AccountId, at: ItemLocation) -> ItemChang
         owner: Some(owner),
         status: ItemStatus::Owned,
         at,
-        reason: CreateReason::Restock,
+        reason: CreateReason::Initial,
     }
 }
 
@@ -52,7 +52,7 @@ fn create_unpaid(good: &str, agent: u32) -> ItemChange {
         owner: Some(business()),
         status: ItemStatus::Unpaid { display: DISPLAY },
         at: bag(agent),
-        reason: CreateReason::Restock,
+        reason: CreateReason::Initial,
     }
 }
 
@@ -147,7 +147,7 @@ fn purchase_cycle_keeps_ids_indices_and_counters() {
         }])
         .unwrap();
     let c = items.counters();
-    assert_eq!(c.created[&("bread".to_owned(), CreateReason::Restock)], 5);
+    assert_eq!(c.created[&("bread".to_owned(), CreateReason::Initial)], 5);
     assert_eq!(c.consumed["bread"], 1);
     assert_eq!(
         c.departed[&("bread".to_owned(), DepartReason::MovingAway)],
@@ -238,7 +238,7 @@ fn rejected_batch_changes_nothing() {
                 owner: Some(business()),
                 status: ItemStatus::Unpaid { display: DISPLAY },
                 at: shelf(DISPLAY),
-                reason: CreateReason::Restock,
+                reason: CreateReason::Initial,
             }],
             ItemError::UnpaidNotCarried,
         ),
@@ -416,7 +416,7 @@ fn arb_change() -> impl Strategy<Value = ItemChange> {
                 owner,
                 status,
                 at,
-                reason: CreateReason::Restock,
+                reason: CreateReason::Initial,
             }),
         3 => (item.clone(), qty.clone(), location, owner, status).prop_map(
             |(item, qty, to, owner, status)| ItemChange::Move {
