@@ -751,6 +751,13 @@ fn handle_event(
         TaskEventKind::StepStarted { .. }
         | TaskEventKind::StepFinished
         | TaskEventKind::CompensationRan { .. } => {}
+        // Warteschlangen und Unterbrechungen (Issue #48): Kennzahlen folgen
+        // mit dem Report. `AwaitingPartners` zählt nie als Ankunft; `Arrived`
+        // kommt beim gemeinsamen Start.
+        TaskEventKind::QueueJoined { .. }
+        | TaskEventKind::QueueLeft { .. }
+        | TaskEventKind::InterruptedBy { .. }
+        | TaskEventKind::AwaitingPartners { .. } => {}
     }
 }
 

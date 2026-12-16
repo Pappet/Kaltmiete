@@ -406,6 +406,8 @@ pub fn trigger_name(trigger: DecisionTrigger) -> &'static str {
         DecisionTrigger::TaskAborted => "Abbruch",
         DecisionTrigger::SlotTaken => "Slot vergeben",
         DecisionTrigger::ShiftDeparture => "Schichtbeginn",
+        DecisionTrigger::Interrupted => "Unterbrochen",
+        DecisionTrigger::EventReceived => "Ereignis",
     }
 }
 
@@ -569,6 +571,12 @@ pub fn agent_detail(sim: &SimWorld, registry: &Registry, id: AgentId) -> Option<
                 TaskPhase::Waiting { until } => {
                     format!("{} wartet @ {} (bis {})", t.task_id, target, clock(until))
                 }
+                TaskPhase::AwaitingPartners { until } => format!(
+                    "{} wartet auf Mitakteur @ {} (bis {})",
+                    t.interaction_id().unwrap_or(&t.task_id),
+                    target,
+                    clock(until)
+                ),
             }
         }
         None => "Leerlauf".into(),

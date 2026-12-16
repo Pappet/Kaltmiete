@@ -28,6 +28,7 @@ pub mod components;
 pub mod day_plan;
 pub mod determinism;
 pub mod economy;
+pub mod events;
 pub mod execution;
 pub mod intents;
 pub mod needs;
@@ -54,6 +55,7 @@ pub use economy::{
     Account, AccountId, Booking, BookingError, BookingPurpose, Bookings, Ledger, Party,
     StandingOrder, StandingOrders,
 };
+pub use events::EventKind;
 pub use execution::{
     AbortReason, CurrentTask, PlaceLocks, TaskEvent, TaskEventKind, TaskEvents, TaskPhase,
 };

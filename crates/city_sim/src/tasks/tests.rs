@@ -10,7 +10,7 @@ use crate::components::Needs;
 use crate::economy::{AccountId, Ledger};
 use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, TaskChoice, TaskEvent, TaskEventKind, TaskPhase,
-    begin_task,
+    abort_task, begin_task,
 };
 use crate::needs::{ModifierSource, NeedModifiers, NeedRates};
 use crate::objects::ActiveInteraction;
@@ -1461,4 +1461,74 @@ fn queue_step_is_rejected_until_queues_exist() {
         started_steps(&events),
         vec![(0, Some("bakery.breakfast".to_owned()), Some(COUNTER))]
     );
+}
+
+/// Malus-Regel in `abort_task` (Entwurf #48, Abschnitt 4.4): Eine
+/// Unterbrechung und der Abbruch durch einen Mitakteur hinterlassen keinen
+/// Malus, eine abgelaufene eigene Wartefrist und die bisherigen Gründe schon.
+/// Ohne Malus entsteht auch keine (leere) Komponente `TaskPenalties`.
+#[test]
+fn abort_task_penalizes_only_where_the_reason_demands_it() {
+    let reg = task_registry(false);
+    let cases = [
+        (AbortReason::Interrupted, false, false),
+        (AbortReason::PartnerMissing, false, false),
+        (AbortReason::PartnerMissing, true, true),
+        (AbortReason::Impatience, false, true),
+        (AbortReason::ContractFailed, false, true),
+    ];
+    for (reason, awaiting, penalized) in cases {
+        let (mut sim, agent) = world(&reg, 29);
+        let access = agent_access(sim.world(), agent);
+        let task = choice(&sim, "test.three_steps");
+        begin_task(sim.world_mut(), AGENT, agent, task, &access);
+        let mut task = chosen(&sim, agent).expect("Task läuft");
+        if awaiting {
+            task.phase = TaskPhase::AwaitingPartners {
+                until: sim.now() + 1,
+            };
+        }
+        let compensations_before = sim.drain_task_events();
+        assert!(compensations_ran(&compensations_before).is_empty());
+        let now = sim.now();
+        abort_task(sim.world_mut(), AGENT, agent, &task, reason);
+        let events = sim.drain_task_events();
+        assert_eq!(aborted(&events), Some((now, reason)));
+        assert!(holds_nothing(&sim, agent), "{reason:?}");
+        let penalties = sim.world().get::<TaskPenalties>(agent);
+        assert_eq!(
+            penalties.is_some_and(|p| p.active("test.three_steps", now)),
+            penalized,
+            "{reason:?}, wartend: {awaiting}"
+        );
+        if !penalized {
+            assert!(penalties.is_none(), "{reason:?}: keine leere Komponente");
+        }
+    }
+}
+
+/// Wer am Slot auf Mitakteure wartet (`AwaitingPartners`), bricht genau bei
+/// seiner Frist mit „Mitakteur fehlt“ ab, mit Malus. Die Phase entsteht erst
+/// mit den Mehrpersonen-Interaktionen; hier wird sie in einen wartenden Task
+/// eingesetzt.
+#[test]
+fn awaiting_partners_aborts_at_its_deadline_with_penalty() {
+    let reg = task_registry(false);
+    let (mut sim, agent) = world(&reg, 21);
+    begin_candidate_for_test(sim.world_mut(), AGENT, "test.wait").unwrap();
+    let mut events = sim.drain_task_events();
+    run_until_event(&mut sim, &mut events, step_started(1));
+    let until = sim.now() + 5 * SimTime::TICKS_PER_MINUTE + 3;
+    {
+        let mut task = sim.world_mut().get_mut::<CurrentTask>(agent).unwrap();
+        task.phase = TaskPhase::AwaitingPartners { until };
+        task.expected_end = until;
+    }
+    let events = run_task(&mut sim, agent, 1);
+    assert_eq!(aborted(&events), Some((until, AbortReason::PartnerMissing)));
+    assert_eq!(
+        sim.world().get::<TaskPenalties>(agent).unwrap().0["test.wait"],
+        until + ABORT_PENALTY_TICKS
+    );
+    assert!(holds_nothing(&sim, agent));
 }

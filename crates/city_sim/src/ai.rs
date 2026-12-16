@@ -312,6 +312,10 @@ pub enum DecisionTrigger {
     SlotTaken,
     /// Zeit, zur nächsten Schicht aufzubrechen (Notiz 0013).
     ShiftDeparture,
+    /// Ein Ereignis hat den laufenden Task unterbrochen (Issue #48).
+    Interrupted,
+    /// Ein Ereignis wurde zugestellt, während der Agent untätig war.
+    EventReceived,
 }
 
 /// Stufe, auf der ein Kandidat gefunden wurde.

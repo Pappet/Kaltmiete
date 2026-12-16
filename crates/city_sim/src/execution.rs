@@ -32,7 +32,9 @@
 //! **Abbruch** ([`abort_task`]): Alle registrierten, nicht erledigten
 //! Kompensationen laufen genau einmal in umgekehrter Reihenfolge, die
 //! Reservierung wird immer freigegeben (`drop_task`), und der Task bekommt für
-//! zwei Spielstunden einen Malus ([`TaskPenalties`]).
+//! zwei Spielstunden einen Malus ([`TaskPenalties`]), sofern der Grund ihn
+//! verlangt ([`AbortReason::penalizes`]; nicht bei einer Unterbrechung und
+//! nicht, wenn ein Mitakteur eine laufende Interaktion abbricht).
 //!
 //! [`TaskEvents`] protokolliert Beginn, Schritte, Abschluss, Abbruch und
 //! Kompensationen für Monitor und Report; die Ereignisse gehen nicht in Hash
@@ -44,6 +46,7 @@ use crate::ai::{
 };
 use crate::determinism::StateHasher;
 use crate::economy::household_balance;
+use crate::events::EventKind;
 use crate::objects::{
     InteractionContext, InteractionError, cancel_interaction, start_interaction_in_world,
 };
@@ -82,6 +85,10 @@ pub enum TaskPhase {
     /// `Wait`-Schritt: Die Bedingung wird im Takt [`WAIT_POLL_TICKS`] geprüft,
     /// spätestens bei `until` bricht der Task ab.
     Waiting { until: SimTime },
+    /// Am Slot einer Mehrpersonen-Interaktion, die übrigen Pflicht-Akteure
+    /// fehlen noch (Issue #48). Spätestens bei `until` bricht der Task mit
+    /// [`AbortReason::PartnerMissing`] ab.
+    AwaitingPartners { until: SimTime },
 }
 
 /// Gewählter Task eines Agenten. Gehört zum Zustand und geht vollständig in
@@ -187,6 +194,11 @@ impl CurrentTask {
                 h.write_u64(2);
                 h.write_u64(until.ticks());
             }
+            // 3 ist für `Queued` (Warteschlange, Issue #48) vorgesehen.
+            TaskPhase::AwaitingPartners { until } => {
+                h.write_u64(4);
+                h.write_u64(until.ticks());
+            }
         }
         h.write_u64(self.started_at.ticks());
         h.write_u64(self.expected_end.ticks());
@@ -247,6 +259,15 @@ pub enum AbortReason {
     TimeLimit,
     /// Das Zielobjekt ist inzwischen defekt (`broken`).
     ObjectBroken,
+    /// Ein Ereignis höherer Priorität hat die laufende Interaktion
+    /// unterbrochen (Issue #48).
+    Interrupted,
+    /// Die Ungeduldsgrenze in einer Warteschlange ist überschritten.
+    Impatience,
+    /// Ein Pflicht-Akteur einer Mehrpersonen-Interaktion fehlt: Die eigene
+    /// Wartefrist ist abgelaufen, oder ein Mitakteur hat die laufende
+    /// Interaktion abgebrochen.
+    PartnerMissing,
 }
 
 impl AbortReason {
@@ -258,6 +279,37 @@ impl AbortReason {
             AbortReason::ReservationExpired => "Reservierung verfallen",
             AbortReason::TimeLimit => "Zeitlimit überschritten",
             AbortReason::ObjectBroken => "Objekt defekt geworden",
+            AbortReason::Interrupted => "Unterbrochen",
+            AbortReason::Impatience => "Ungeduld",
+            AbortReason::PartnerMissing => "Mitakteur fehlt",
+        }
+    }
+
+    /// Bekommt der Task nach einem Abbruch aus diesem Grund in dieser Phase
+    /// den Malus ([`TaskPenalties`])? Nur wenn der Grund beim Task selbst
+    /// liegt und fortbestehen kann (Entwurf #48, Abschnitt 4.4; ändert die
+    /// Festlegung „Neuwahl mit Malus“ aus Notiz 0021 für diese Fälle):
+    ///
+    /// - `Interrupted`: nein. Der Task war in Ordnung; „Weitermachen“ muss
+    ///   danach wählbar sein.
+    /// - `PartnerMissing` in [`TaskPhase::AwaitingPartners`] (eigene
+    ///   Wartefrist abgelaufen): ja, sonst wartet der Agent immer wieder
+    ///   vergeblich am selben Slot.
+    /// - `PartnerMissing` in einer anderen Phase (ein Mitakteur hat die
+    ///   laufende Interaktion abgebrochen): nein, der Grund liegt beim
+    ///   Partner.
+    /// - `Impatience` und alle bisherigen Gründe: ja.
+    pub fn penalizes(self, phase: &TaskPhase) -> bool {
+        match self {
+            AbortReason::Interrupted => false,
+            AbortReason::PartnerMissing => matches!(phase, TaskPhase::AwaitingPartners { .. }),
+            AbortReason::Unreachable
+            | AbortReason::SlotTaken
+            | AbortReason::ContractFailed
+            | AbortReason::ReservationExpired
+            | AbortReason::TimeLimit
+            | AbortReason::ObjectBroken
+            | AbortReason::Impatience => true,
         }
     }
 }
@@ -288,6 +340,30 @@ pub enum TaskEventKind {
         target: Binding,
         /// Schritt, der sie registriert hat.
         registered_at: u16,
+    },
+    /// In die Warteschlange `queue` eingereiht, auf Platz `position` (ab 0),
+    /// mit geschätzter Wartezeit (Länge mal mittlere Bediendauer; Issue #48).
+    QueueJoined {
+        queue: ObjectId,
+        position: u16,
+        expected_wait_ticks: u64,
+    },
+    /// Warteschlange verlassen: bedient (`served`) oder vorher (Abbruch).
+    QueueLeft {
+        queue: ObjectId,
+        served: bool,
+    },
+    /// Ein Ereignis der Art `kind` mit Priorität `priority` hat den Task
+    /// unterbrochen; danach folgt `Aborted(Interrupted)`.
+    InterruptedBy {
+        kind: EventKind,
+        priority: u8,
+    },
+    /// Am Slot einer Mehrpersonen-Interaktion angekommen; die übrigen
+    /// Akteure fehlen noch, gewartet wird höchstens bis `until`. Statt
+    /// `Arrived`, das erst beim gemeinsamen Start folgt.
+    AwaitingPartners {
+        until: SimTime,
     },
 }
 
@@ -1029,7 +1105,8 @@ fn start_at_target(
 }
 
 /// Bricht den Task ab: Ereignis, offene Kompensationen genau einmal in
-/// umgekehrter Reihenfolge ihrer Registrierung, Malus, Reservierung frei. Eine
+/// umgekehrter Reihenfolge ihrer Registrierung, Malus (sofern
+/// [`AbortReason::penalizes`]), Reservierung frei. Eine
 /// laufende Interaktion endet ohne Abschlusseffekte. Der Agent wählt im
 /// Folgetick neu.
 pub(crate) fn abort_task(
@@ -1052,12 +1129,14 @@ pub(crate) fn abort_task(
         };
         emit(world, id, task, kind);
     }
-    match world.get_mut::<TaskPenalties>(entity) {
-        Some(mut penalties) => penalties.penalize(&task.task_id, now),
-        None => {
-            let mut penalties = TaskPenalties::default();
-            penalties.penalize(&task.task_id, now);
-            world.entity_mut(entity).insert(penalties);
+    if reason.penalizes(&task.phase) {
+        match world.get_mut::<TaskPenalties>(entity) {
+            Some(mut penalties) => penalties.penalize(&task.task_id, now),
+            None => {
+                let mut penalties = TaskPenalties::default();
+                penalties.penalize(&task.task_id, now);
+                world.entity_mut(entity).insert(penalties);
+            }
         }
     }
     drop_task(world, id, entity);
@@ -1159,6 +1238,17 @@ pub fn advance_tasks(world: &mut World) {
                     abort_task(world, id, entity, &task, AbortReason::TimeLimit);
                 } else {
                     let wake = capped(&task, next_poll(now).min(until));
+                    schedule_wake(world, id, entity, wake);
+                }
+            }
+            TaskPhase::AwaitingPartners { until } => {
+                // Wartefrist auf die übrigen Akteure abgelaufen (Malus, siehe
+                // `AbortReason::penalizes`); sonst bleibt die Frist das
+                // nächste Ereignis.
+                if now >= until {
+                    abort_task(world, id, entity, &task, AbortReason::PartnerMissing);
+                } else {
+                    let wake = capped(&task, until);
                     schedule_wake(world, id, entity, wake);
                 }
             }
