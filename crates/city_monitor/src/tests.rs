@@ -21,6 +21,7 @@ fn mini(registry: &Registry) -> SimWorld {
 
 fn task(start: SimTime, arrived: Option<SimTime>, end: Option<SimTime>) -> TaskBar {
     TaskBar {
+        task_id: "x.do".into(),
         interaction: "x.do".into(),
         object: Some(ObjectId(1)),
         start,
@@ -28,6 +29,7 @@ fn task(start: SimTime, arrived: Option<SimTime>, end: Option<SimTime>) -> TaskB
         end,
         aborted: None,
         goods: Vec::new(),
+        phases: Vec::new(),
     }
 }
 
@@ -484,4 +486,233 @@ fn goods_events_as_text() {
     bar.goods.push("nimmt bread".into());
     let sim = SimWorld::new(1, &registry());
     assert!(task_tooltip(&bar, &sim).contains("nimmt bread"));
+}
+
+#[test]
+fn gantt_wait_and_queue_phases_and_tooltips() {
+    use crate::history::{AgentHistory, TaskPhaseKind, TaskPhaseSpan};
+
+    let sim = SimWorld::new(1, &registry());
+    let bar = TaskBar {
+        task_id: "shop.buy".into(),
+        interaction: "goods.pay".into(),
+        object: None,
+        start: SimTime::at(0, 8, 0),
+        arrived: Some(SimTime::at(0, 8, 5)),
+        end: Some(SimTime::at(0, 8, 15)),
+        aborted: Some(AbortReason::Impatience),
+        goods: vec!["nimmt bread".into(), "gibt bread zurück (Ungeduld)".into()],
+        phases: vec![
+            TaskPhaseSpan {
+                kind: TaskPhaseKind::Travel,
+                label: "Weg".into(),
+                object: None,
+                start: SimTime::at(0, 8, 0),
+                end: Some(SimTime::at(0, 8, 5)),
+                queue_info: None,
+                aborted: false,
+            },
+            TaskPhaseSpan {
+                kind: TaskPhaseKind::Queued,
+                label: "goods.pay".into(),
+                object: None,
+                start: SimTime::at(0, 8, 5),
+                end: Some(SimTime::at(0, 8, 10)),
+                queue_info: Some((2, 3)),
+                aborted: false,
+            },
+            TaskPhaseSpan {
+                kind: TaskPhaseKind::AwaitingPartners,
+                label: "goods.pay".into(),
+                object: None,
+                start: SimTime::at(0, 8, 10),
+                end: Some(SimTime::at(0, 8, 15)),
+                queue_info: None,
+                aborted: true,
+            },
+        ],
+    };
+
+    let day = gantt_day(None, std::slice::from_ref(&bar), 0, SimTime::at(0, 8, 20));
+    assert_eq!(
+        spans(&day.tasks),
+        vec![
+            (480.0, 485.0, BarKind::Travel),
+            (485.0, 490.0, BarKind::Queued),
+            (490.0, 495.0, BarKind::AwaitingPartners),
+            (494.0, 495.0, BarKind::Aborted),
+        ]
+    );
+
+    let agent_hist = AgentHistory {
+        tasks: vec![bar.clone()],
+        ..Default::default()
+    };
+    let summary = day_summary(&agent_hist, 0, SimTime::at(0, 8, 20));
+    assert_eq!(summary.travel_minutes, 5.0);
+    assert_eq!(summary.queued_minutes, 5.0);
+    assert_eq!(summary.waiting_minutes, 5.0);
+    assert_eq!(summary.aborts, 1);
+
+    let tip = task_tooltip(&bar, &sim);
+    assert!(tip.contains("in der Schlange"), "tooltip: {tip}");
+    assert!(tip.contains("Platz 3"), "tooltip: {tip}");
+    assert!(tip.contains("wartet auf Mitakteur"), "tooltip: {tip}");
+    assert!(
+        tip.contains("Abgebrochen um 08:15: Ungeduld"),
+        "tooltip: {tip}"
+    );
+    assert!(
+        tip.contains("gibt bread zurück (Ungeduld)"),
+        "tooltip: {tip}"
+    );
+
+    // Echte Simulation in `mini` über Tag 1: Queue- und Partner-Wartephasen entstehen.
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, SimTime::at(1, 0, 0));
+
+    let mut saw_queued = false;
+    let mut saw_waiting = false;
+    let mut linked = 0usize;
+    for hist in history.agents.values() {
+        let gantt = gantt_day(None, &hist.tasks, 0, sim.now());
+        for bar in &gantt.tasks {
+            if bar.kind == BarKind::Queued {
+                saw_queued = true;
+            }
+            if bar.kind == BarKind::AwaitingPartners {
+                saw_waiting = true;
+            }
+            if let Some(idx) = bar.task
+                && decision_for_task(&hist.decisions, &hist.tasks[idx]).is_some()
+            {
+                linked += 1;
+            }
+        }
+    }
+    assert!(saw_queued, "Tag 1 in mini sollte Queued-Balken enthalten");
+    assert!(
+        saw_waiting,
+        "Tag 1 in mini sollte AwaitingPartners-Balken enthalten"
+    );
+    assert!(linked > 0);
+}
+
+#[test]
+fn inventory_overview_and_unpaid_highlighting() {
+    use city_core::Money;
+    use city_sim::{ItemStatus, Items};
+
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let mut saw_unpaid_snapshot = false;
+
+    for minute in 0..SimTime::TICKS_PER_DAY / SimTime::TICKS_PER_MINUTE {
+        sim.run_until(
+            SimTime::from_ticks(minute * SimTime::TICKS_PER_MINUTE),
+            false,
+        );
+        let has_unpaid = sim
+            .world()
+            .resource::<Items>()
+            .iter()
+            .any(|(_, item)| matches!(item.status, ItemStatus::Unpaid { .. }));
+        if has_unpaid {
+            saw_unpaid_snapshot = true;
+            break;
+        }
+    }
+    assert!(
+        saw_unpaid_snapshot,
+        "Auf Tag 1 sollte mindestens ein Bewohner vor dem Bezahlen unbezahlte Ware tragen"
+    );
+
+    let rows = agent_rows(&sim, &reg);
+    let unpaid_rows: Vec<_> = rows.iter().filter(|r| r.unpaid_qty > 0).collect();
+    assert!(!unpaid_rows.is_empty());
+    for r in &unpaid_rows {
+        assert!(r.bag_qty >= r.unpaid_qty);
+        assert!(r.unpaid_summary.is_some());
+    }
+
+    let filter = AgentFilter {
+        unpaid_only: true,
+        ..Default::default()
+    };
+    let filtered: Vec<_> = rows.iter().filter(|r| filter.matches(r)).collect();
+    assert_eq!(filtered.len(), unpaid_rows.len());
+
+    let detail = agent_detail(&sim, &reg, unpaid_rows[0].id).unwrap();
+    assert!(detail.bag.iter().any(|item| item.unpaid.is_some()));
+
+    let inv = inventory_overview(&sim, &reg);
+    assert!(inv.unpaid_posts > 0);
+    assert!(inv.unpaid_qty > 0);
+    assert!(inv.unpaid_value > Money::ZERO);
+    assert!(!inv.agents.is_empty());
+    assert!(inv.agents[0].unpaid_qty > 0);
+    assert_eq!(
+        inv.agents[0].items,
+        agent_bag(&sim, &reg, inv.agents[0].agent)
+    );
+    assert!(inv.businesses.iter().any(|b| b.business == "mini/bakery"));
+    assert!(inv.businesses.iter().any(|b| b.business == "mini/kiosk"));
+    assert!(
+        inv.businesses
+            .iter()
+            .any(|b| b.total_unpaid_carried > 0 && !b.unpaid_carried_by_good.is_empty())
+    );
+    assert_eq!(inv.all_items.len(), inv.total_items);
+    assert_eq!(
+        inv.total_items,
+        sim.world().resource::<Items>().iter().count()
+    );
+    assert_eq!(
+        inv.total_qty,
+        inv.all_items.iter().map(|i| i.qty).sum::<u32>()
+    );
+
+    // Am Ende von Tag 1 sollte Bestand in Läden/Kühlschränken sauber erfasst sein.
+    sim.run_until(SimTime::at(1, 0, 0), false);
+    let end_inv = inventory_overview(&sim, &reg);
+    assert!(end_inv.total_fridges > 0);
+    assert!(!end_inv.businesses.is_empty());
+}
+
+#[test]
+fn goods_counters_daily_and_total_summary() {
+    use city_core::Money;
+
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, SimTime::at(2, 0, 0));
+
+    let d0 = goods_counters_for_day(&history, &sim, &reg, 0);
+    let d1 = goods_counters_for_day(&history, &sim, &reg, 1);
+    let total = goods_counters_total(&sim, &reg);
+
+    assert!(d0.total_sold > 0);
+    assert!(d0.total_revenue > Money::ZERO);
+    assert!(d0.total_consumed > 0);
+    assert!(d1.total_sold > 0);
+    assert!(d1.total_revenue > Money::ZERO);
+
+    assert_eq!(d0.total_sold + d1.total_sold, total.total_sold);
+    assert_eq!(d0.total_consumed + d1.total_consumed, total.total_consumed);
+    assert_eq!(d0.total_created + d1.total_created, total.total_created);
+    assert_eq!(d0.total_returned + d1.total_returned, total.total_returned);
+    assert_eq!(d0.total_departed + d1.total_departed, total.total_departed);
+    assert_eq!(
+        Money::from_cents(d0.total_revenue.cents() + d1.total_revenue.cents()),
+        total.total_revenue
+    );
+    assert!(
+        total.conservation_gaps.is_empty(),
+        "Waren-Erhaltung verletzt: {:?}",
+        total.conservation_gaps
+    );
+    assert_eq!(total.ownerless, 0);
 }

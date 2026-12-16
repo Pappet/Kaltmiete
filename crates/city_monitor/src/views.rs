@@ -2,14 +2,17 @@
 //! Gantt-Zeilen, Kandidatentabelle, Agentenliste mit Filter,
 //! Bedürfnisverläufe, Bewohner-Steckbrief und Sprung zu Uhrzeit.
 
-use crate::history::{AgentHistory, NeedSample, TaskBar};
+use crate::history::{AgentHistory, History, NeedSample, TaskBar, TaskPhaseKind};
 use city_content::Registry;
-use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_core::rules::Effect;
+use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
+use city_sim::economy::AccountDirectory;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    BlockHardness, BlockKind, CandidateTier, CurrentTask, DayPlan, Decision, DecisionOutcome,
-    DecisionTrigger, HouseholdMember, Households, Identity, KnownPlaces, Location, ObjectIndex,
-    Personality, PlaceIndex, Role, SimLod, SimWorld, SmartObject, TaskPhase,
+    AccountId, BlockHardness, BlockKind, CandidateTier, CarrySlot, CurrentTask, DayPlan, Decision,
+    DecisionOutcome, DecisionTrigger, GoodsCounters, HouseholdMember, Households, Identity, Item,
+    ItemLocation, ItemStatus, Items, KnownPlaces, Location, ObjectIndex, Personality, PlaceIndex,
+    ReturnCause, Role, SimLod, SimWorld, SmartObject, TaskPhase,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,6 +34,11 @@ pub enum BarKind {
     Travel,
     /// Interaktion am Objekt.
     Interaction,
+    /// In einer Warteschlange (`TaskPhase::Queued`).
+    Queued,
+    /// Wartet am Slot einer Mehrpersonen-Interaktion auf Mitakteure
+    /// (`TaskPhase::AwaitingPartners`).
+    AwaitingPartners,
     /// Task läuft noch (bis „jetzt“).
     Running,
     /// Abgebrochen: Rest des Tasks bis zum Abbruch.
@@ -97,6 +105,102 @@ pub fn gantt_day(plan: Option<&DayPlan>, tasks: &[TaskBar], day: u64, now: SimTi
                 });
             }
         };
+        if !task.phases.is_empty() {
+            let any_nonzero = task
+                .phases
+                .iter()
+                .any(|p| p.end.unwrap_or(end).min(end) > p.start);
+            if zero_tick_abort
+                && !any_nonzero
+                && let Some(reason) = task.aborted
+            {
+                let to = (end + SimTime::TICKS_PER_MINUTE).min(day_end);
+                let from = if to > end {
+                    end
+                } else {
+                    SimTime::from_ticks(end.ticks().saturating_sub(SimTime::TICKS_PER_MINUTE))
+                        .max(day_start)
+                };
+                push(
+                    from,
+                    to,
+                    BarKind::Aborted,
+                    format!("ABBR. {} ({})", task.interaction, reason.as_str()),
+                );
+                continue;
+            }
+            let mut abort_marked = false;
+            for phase in &task.phases {
+                let p_end = phase.end.unwrap_or(end).min(end);
+                if phase.aborted
+                    && phase.kind == TaskPhaseKind::Interaction
+                    && let Some(reason) = task.aborted
+                {
+                    let from = if p_end == phase.start {
+                        SimTime::from_ticks(p_end.ticks().saturating_sub(SimTime::TICKS_PER_MINUTE))
+                            .max(day_start)
+                    } else {
+                        phase.start
+                    };
+                    push(
+                        from,
+                        p_end,
+                        BarKind::Aborted,
+                        format!("ABBR. {} ({})", phase.label, reason.as_str()),
+                    );
+                    abort_marked = true;
+                    continue;
+                }
+                let (kind, label) = match phase.kind {
+                    TaskPhaseKind::Travel => (BarKind::Travel, format!("Weg → {}", phase.label)),
+                    TaskPhaseKind::Queued => (BarKind::Queued, "in der Schlange".to_owned()),
+                    TaskPhaseKind::AwaitingPartners => {
+                        (BarKind::AwaitingPartners, "wartet".to_owned())
+                    }
+                    TaskPhaseKind::Interaction => {
+                        let kind = if phase.end.is_none() && task.end.is_none() {
+                            BarKind::Running
+                        } else {
+                            BarKind::Interaction
+                        };
+                        (kind, phase.label.clone())
+                    }
+                };
+                push(phase.start, p_end, kind, label);
+                if phase.aborted
+                    && let Some(reason) = task.aborted
+                {
+                    let from = SimTime::from_ticks(
+                        p_end.ticks().saturating_sub(SimTime::TICKS_PER_MINUTE),
+                    )
+                    .max(phase.start);
+                    push(
+                        from,
+                        p_end,
+                        BarKind::Aborted,
+                        format!("ABBR. {} ({})", task.interaction, reason.as_str()),
+                    );
+                    abort_marked = true;
+                }
+            }
+            if !abort_marked
+                && let Some(reason) = task.aborted
+                && end > day_start
+                && end <= day_end
+            {
+                let from =
+                    SimTime::from_ticks(end.ticks().saturating_sub(SimTime::TICKS_PER_MINUTE))
+                        .max(task.start)
+                        .max(day_start);
+                push(
+                    from,
+                    end,
+                    BarKind::Aborted,
+                    format!("ABBR. {} ({})", task.interaction, reason.as_str()),
+                );
+            }
+            continue;
+        }
         let body_start = task.arrived.unwrap_or(end).min(end);
         push(
             task.start,
@@ -187,8 +291,18 @@ pub fn task_for_decision(tasks: &[TaskBar], decision: &Decision) -> Option<usize
     })
 }
 
-/// Detail-Tooltip für einen Task im Gantt (Interaktion, Objekt, Ort, Dauer,
-/// Abbruchgrund).
+fn format_duration(ticks: u64) -> String {
+    if ticks >= SimTime::TICKS_PER_MINUTE {
+        format!("{} min", ticks / SimTime::TICKS_PER_MINUTE)
+    } else if ticks.is_multiple_of(SimTime::TICKS_PER_SECOND) {
+        format!("{} s", ticks / SimTime::TICKS_PER_SECOND)
+    } else {
+        format!("{:.1} s", ticks as f32 / SimTime::TICKS_PER_SECOND as f32).replace('.', ",")
+    }
+}
+
+/// Detail-Tooltip für einen Task im Gantt (Interaktion, Phasen, Objekt, Ort,
+/// Dauer, Waren, Abbruchgrund).
 pub fn task_tooltip(task: &TaskBar, sim: &SimWorld) -> String {
     let mut lines = Vec::new();
     match task.object {
@@ -204,33 +318,71 @@ pub fn task_tooltip(task: &TaskBar, sim: &SimWorld) -> String {
         }
         None => lines.push(task.interaction.clone()),
     }
-    let end = task.end.unwrap_or_else(|| sim.now());
-    let body_start = task.arrived.unwrap_or(end).min(end);
-    let travel_min =
-        body_start.ticks().saturating_sub(task.start.ticks()) / SimTime::TICKS_PER_MINUTE;
-    if travel_min > 0 {
-        lines.push(format!(
-            "Weg: {}–{} ({} min)",
-            clock(task.start),
-            clock(body_start),
-            travel_min
-        ));
+    if !task.task_id.is_empty() && task.task_id != task.interaction {
+        lines.push(format!("Task: {}", task.task_id));
     }
-    if let Some(arrived) = task.arrived {
-        let dur_min = end.ticks().saturating_sub(arrived.ticks()) / SimTime::TICKS_PER_MINUTE;
-        let state = if task.end.is_none() {
-            "läuft"
-        } else {
-            "Interaktion"
-        };
-        lines.push(format!(
-            "{state}: {}–{} ({} min)",
-            clock(arrived),
-            clock(end),
-            dur_min
-        ));
-    } else if task.end.is_none() {
-        lines.push(format!("unterwegs seit {}", clock(task.start)));
+    let end = task.end.unwrap_or_else(|| sim.now());
+    if !task.phases.is_empty() {
+        for phase in &task.phases {
+            let p_end = phase.end.unwrap_or(end).min(end);
+            let dur = format_duration(p_end.ticks().saturating_sub(phase.start.ticks()));
+            let span = format!("{}–{} ({dur})", clock(phase.start), clock(p_end));
+            match phase.kind {
+                TaskPhaseKind::Travel => {
+                    lines.push(format!("Weg → {}: {span}", phase.label));
+                }
+                TaskPhaseKind::Queued => {
+                    let queue = phase
+                        .object
+                        .map(|o| object_name(sim, o))
+                        .unwrap_or_else(|| "Schlange".into());
+                    let pos = phase
+                        .queue_info
+                        .map(|(p, _)| format!(", Platz {}", p + 1))
+                        .unwrap_or_default();
+                    lines.push(format!("in der Schlange ({queue}{pos}): {span}"));
+                }
+                TaskPhaseKind::AwaitingPartners => {
+                    lines.push(format!("wartet auf Mitakteur ({}): {span}", phase.label));
+                }
+                TaskPhaseKind::Interaction => {
+                    let state = if phase.end.is_none() && task.end.is_none() {
+                        " (läuft)"
+                    } else {
+                        ""
+                    };
+                    lines.push(format!("{}: {span}{state}", phase.label));
+                }
+            }
+        }
+    } else {
+        let body_start = task.arrived.unwrap_or(end).min(end);
+        let travel_min =
+            body_start.ticks().saturating_sub(task.start.ticks()) / SimTime::TICKS_PER_MINUTE;
+        if travel_min > 0 {
+            lines.push(format!(
+                "Weg: {}–{} ({} min)",
+                clock(task.start),
+                clock(body_start),
+                travel_min
+            ));
+        }
+        if let Some(arrived) = task.arrived {
+            let dur_min = end.ticks().saturating_sub(arrived.ticks()) / SimTime::TICKS_PER_MINUTE;
+            let state = if task.end.is_none() {
+                "läuft"
+            } else {
+                "Interaktion"
+            };
+            lines.push(format!(
+                "{state}: {}–{} ({} min)",
+                clock(arrived),
+                clock(end),
+                dur_min
+            ));
+        } else if task.end.is_none() {
+            lines.push(format!("unterwegs seit {}", clock(task.start)));
+        }
     }
     lines.extend(task.goods.iter().cloned());
     if let Some(reason) = task.aborted {
@@ -476,12 +628,19 @@ pub struct AgentRow {
     pub travelling: bool,
     /// Bedürfnisse unter [`CRITICAL_NEED`].
     pub critical: Vec<String>,
+    /// Gesamtzahl getragener Stücke in der Tasche.
+    pub bag_qty: u32,
+    /// Anzahl unbezahlter Stücke in der Tasche.
+    pub unpaid_qty: u32,
+    /// Kurztext unbezahlter Ware für die Anzeige (z. B. `1× Brot`).
+    pub unpaid_summary: Option<String>,
 }
 
 /// Liest die Agentenliste aus der Simulation, nach `AgentId` sortiert.
 pub fn agent_rows(sim: &SimWorld, registry: &Registry) -> Vec<AgentRow> {
     let world = sim.world();
     let places = world.resource::<PlaceIndex>();
+    let items = world.resource::<Items>();
     world
         .resource::<AgentIndex>()
         .0
@@ -509,6 +668,21 @@ pub fn agent_rows(sim: &SimWorld, registry: &Registry) -> Vec<AgentRow> {
                         .collect()
                 })
                 .unwrap_or_default();
+            let mut bag_qty = 0_u32;
+            let mut unpaid_qty = 0_u32;
+            let mut unpaid_parts = Vec::new();
+            for (_, item) in items.carried_by(id) {
+                bag_qty += item.qty;
+                if matches!(item.status, ItemStatus::Unpaid { .. }) {
+                    unpaid_qty += item.qty;
+                    let name = registry
+                        .goods
+                        .get(&item.good)
+                        .map_or(item.good.as_str(), |d| d.name.as_str());
+                    unpaid_parts.push(format!("{}× {name}", item.qty));
+                }
+            }
+            let unpaid_summary = (!unpaid_parts.is_empty()).then(|| unpaid_parts.join(", "));
             AgentRow {
                 id,
                 name: world
@@ -521,6 +695,9 @@ pub fn agent_rows(sim: &SimWorld, registry: &Registry) -> Vec<AgentRow> {
                 task,
                 travelling,
                 critical,
+                bag_qty,
+                unpaid_qty,
+                unpaid_summary,
             }
         })
         .collect()
@@ -544,6 +721,8 @@ pub struct AgentDetail {
     pub personality: Option<Personality>,
     pub known_permanent: Vec<String>,
     pub known_recent: Vec<String>,
+    /// Getragene Posten des Bewohners (`Items::carried_by`).
+    pub bag: Vec<ItemRow>,
 }
 
 /// Liest den Steckbrief eines Bewohners aus der Simulation.
@@ -610,6 +789,8 @@ pub fn agent_detail(sim: &SimWorld, registry: &Registry, id: AgentId) -> Option<
     let known_recent = known
         .map(|k| k.recent.iter().map(|&p| place_name(sim, p)).collect())
         .unwrap_or_default();
+    let keys = placed_object_keys(sim, registry);
+    let bag = agent_bag_with_keys(sim, registry, &keys, id);
 
     Some(AgentDetail {
         id,
@@ -626,6 +807,7 @@ pub fn agent_detail(sim: &SimWorld, registry: &Registry, id: AgentId) -> Option<
         personality,
         known_permanent,
         known_recent,
+        bag,
     })
 }
 
@@ -636,6 +818,8 @@ pub struct DaySummary {
     pub aborts: usize,
     pub travel_minutes: f32,
     pub interaction_minutes: f32,
+    pub queued_minutes: f32,
+    pub waiting_minutes: f32,
     pub sleep_minutes: f32,
     /// Bedürfnisse, die an diesem Tag unter [`CRITICAL_NEED`] fielen.
     pub critical_needs: Vec<String>,
@@ -659,6 +843,8 @@ pub fn day_summary(agent: &AgentHistory, day: u64, now: SimTime) -> DaySummary {
         let mins = (bar.end_minute - bar.start_minute).max(0.0);
         match bar.kind {
             BarKind::Travel => summary.travel_minutes += mins,
+            BarKind::Queued => summary.queued_minutes += mins,
+            BarKind::AwaitingPartners => summary.waiting_minutes += mins,
             BarKind::Interaction | BarKind::Running => {
                 summary.interaction_minutes += mins;
                 if bar
@@ -690,6 +876,7 @@ pub struct AgentFilter {
     /// Teiltext in Name, Rolle, Ort oder aktuellem Task (ohne Groß/Klein).
     pub text: String,
     pub critical_only: bool,
+    pub unpaid_only: bool,
 }
 
 impl AgentFilter {
@@ -697,6 +884,7 @@ impl AgentFilter {
         self.role.is_some()
             || self.building.is_some()
             || self.critical_only
+            || self.unpaid_only
             || !self.text.trim().is_empty()
     }
 
@@ -710,11 +898,16 @@ impl AgentFilter {
                 .as_ref()
                 .is_none_or(|b| row.building.as_ref() == Some(b))
             && (!self.critical_only || !row.critical.is_empty())
+            && (!self.unpaid_only || row.unpaid_qty > 0)
             && (text.is_empty()
                 || row.name.to_lowercase().contains(&text)
                 || row.role_name.to_lowercase().contains(&text)
                 || row.place.to_lowercase().contains(&text)
-                || row.task.to_lowercase().contains(&text))
+                || row.task.to_lowercase().contains(&text)
+                || row
+                    .unpaid_summary
+                    .as_ref()
+                    .is_some_and(|u| u.to_lowercase().contains(&text)))
     }
 }
 
@@ -726,6 +919,617 @@ pub fn filter_options<'a>(values: impl Iterator<Item = Option<&'a String>>) -> V
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Inventar und Warenzähler (Issue #49)
+// ---------------------------------------------------------------------------
+
+/// Herkunft eines noch unbezahlten Warenpostens (`ItemStatus::Unpaid`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnpaidSource {
+    pub display_id: ObjectId,
+    pub display_name: String,
+    pub display_place: Option<String>,
+}
+
+/// Ein aufbereiteter Warenposten für Inventar-Ansichten und Tasche.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemRow {
+    pub id: ItemId,
+    pub good: String,
+    pub good_name: String,
+    pub qty: u32,
+    pub unit_price: Money,
+    pub total_price: Money,
+    pub owner: String,
+    pub unpaid: Option<UnpaidSource>,
+    pub location: String,
+}
+
+/// Getragenes Inventar eines Bewohners (`Items::carried_by`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentInventory {
+    pub agent: AgentId,
+    pub name: String,
+    pub role_name: String,
+    pub place: String,
+    pub task: String,
+    pub items: Vec<ItemRow>,
+    pub total_qty: u32,
+    pub unpaid_qty: u32,
+    pub unpaid_value: Money,
+}
+
+/// Inventar eines Objekts (`Items::in_object`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectInventory {
+    pub object: ObjectId,
+    pub key: String,
+    pub type_id: String,
+    pub type_name: String,
+    pub place: String,
+    pub business: Option<String>,
+    pub is_display: bool,
+    pub items: Vec<ItemRow>,
+    pub total_qty: u32,
+}
+
+/// Auslagenbestand eines Betriebs (`AccountId::Business`) samt aktuell
+/// unbezahlter Ware in Kundentaschen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BusinessStock {
+    pub business: String,
+    pub displays: Vec<ObjectInventory>,
+    /// Bestand nach Warentyp-ID in allen Auslagen dieses Betriebs.
+    pub stock_by_good: BTreeMap<String, u32>,
+    pub total_in_displays: u32,
+    /// Unbezahlte Ware dieses Betriebs, die Kunden gerade tragen.
+    pub unpaid_carried_by_good: BTreeMap<String, u32>,
+    pub total_unpaid_carried: u32,
+}
+
+/// Gesamtsicht auf die Waren im Viertel (Inventar-Ansicht).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InventoryOverview {
+    /// Auslagenbestand je Betrieb (`mini/bakery`, `mini/kiosk`, ...).
+    pub businesses: Vec<BusinessStock>,
+    /// Bewohner mit mindestens einem Posten in der Tasche (`Items::carried_by`),
+    /// mit unbezahlter Ware zuerst, sonst nach `AgentId`.
+    pub agents: Vec<AgentInventory>,
+    /// Nicht-Auslagen-Objekte mit Bestand (z. B. Kühlschränke mit Vorrat).
+    pub objects: Vec<ObjectInventory>,
+    pub total_fridges: usize,
+    /// Alle Posten im Viertel nach `ItemId` (`Items::iter`).
+    pub all_items: Vec<ItemRow>,
+    pub total_items: usize,
+    pub total_qty: u32,
+    pub unpaid_posts: usize,
+    pub unpaid_qty: u32,
+    pub unpaid_value: Money,
+}
+
+/// Getragene Waren eines Bewohners (`Items::carried_by`).
+pub fn agent_bag(sim: &SimWorld, registry: &Registry, agent: AgentId) -> Vec<ItemRow> {
+    let keys = placed_object_keys(sim, registry);
+    agent_bag_with_keys(sim, registry, &keys, agent)
+}
+
+fn agent_bag_with_keys(
+    sim: &SimWorld,
+    registry: &Registry,
+    keys: &BTreeMap<ObjectId, String>,
+    agent: AgentId,
+) -> Vec<ItemRow> {
+    sim.world()
+        .resource::<Items>()
+        .carried_by(agent)
+        .map(|(id, item)| item_row(id, item, sim, registry, keys))
+        .collect()
+}
+
+/// Baut die vollständige Inventar-Ansicht über `Items::iter`,
+/// `Items::carried_by`, `Items::in_object` und die Auslagen je Betrieb.
+pub fn inventory_overview(sim: &SimWorld, registry: &Registry) -> InventoryOverview {
+    let world = sim.world();
+    let items = world.resource::<Items>();
+    let places = world.resource::<PlaceIndex>();
+    let directory = world.resource::<AccountDirectory>();
+    let keys = placed_object_keys(sim, registry);
+
+    let all_items: Vec<ItemRow> = items
+        .iter()
+        .map(|(id, item)| item_row(id, item, sim, registry, &keys))
+        .collect();
+    let total_items = all_items.len();
+    let total_qty: u32 = all_items.iter().map(|r| r.qty).sum();
+    let unpaid_posts = all_items.iter().filter(|r| r.unpaid.is_some()).count();
+    let unpaid_qty: u32 = all_items
+        .iter()
+        .filter(|r| r.unpaid.is_some())
+        .map(|r| r.qty)
+        .sum();
+    let unpaid_value: Money = all_items
+        .iter()
+        .filter(|r| r.unpaid.is_some())
+        .map(|r| r.total_price)
+        .sum();
+
+    let mut agents = Vec::new();
+    for (&id, &entity) in &world.resource::<AgentIndex>().0 {
+        let bag: Vec<ItemRow> = items
+            .carried_by(id)
+            .map(|(item_id, item)| item_row(item_id, item, sim, registry, &keys))
+            .collect();
+        if bag.is_empty() {
+            continue;
+        }
+        let bag_qty: u32 = bag.iter().map(|r| r.qty).sum();
+        let unpaid_qty_agent: u32 = bag
+            .iter()
+            .filter(|r| r.unpaid.is_some())
+            .map(|r| r.qty)
+            .sum();
+        let unpaid_value_agent: Money = bag
+            .iter()
+            .filter(|r| r.unpaid.is_some())
+            .map(|r| r.total_price)
+            .sum();
+        let name = world
+            .get::<Identity>(entity)
+            .map_or_else(|| id.to_string(), Identity::full_name);
+        let role_name = world
+            .get::<Role>(entity)
+            .map(|r| {
+                registry
+                    .roles
+                    .get(&r.role_id)
+                    .map_or_else(|| r.role_id.clone(), |d| d.name.clone())
+            })
+            .unwrap_or_else(|| "ohne Rolle".into());
+        let place = world
+            .get::<Location>(entity)
+            .and_then(|l| places.meta(l.place))
+            .map_or_else(|| "–".into(), |m| m.key.clone());
+        let task = world
+            .get::<CurrentTask>(entity)
+            .map(|t| t.interaction_id().unwrap_or(&t.task_id).to_owned())
+            .unwrap_or_else(|| "–".into());
+        agents.push(AgentInventory {
+            agent: id,
+            name,
+            role_name,
+            place,
+            task,
+            items: bag,
+            total_qty: bag_qty,
+            unpaid_qty: unpaid_qty_agent,
+            unpaid_value: unpaid_value_agent,
+        });
+    }
+    agents.sort_by_key(|a| (a.unpaid_qty == 0, a.agent));
+
+    #[derive(Default)]
+    struct BusinessAcc {
+        displays: Vec<ObjectInventory>,
+        stock_by_good: BTreeMap<String, u32>,
+        total_in_displays: u32,
+        unpaid_carried_by_good: BTreeMap<String, u32>,
+        total_unpaid_carried: u32,
+    }
+    let mut by_business: BTreeMap<String, BusinessAcc> = BTreeMap::new();
+    for account in directory.business_by_place.values() {
+        if let AccountId::Business(key) = account {
+            by_business.entry(key.clone()).or_default();
+        }
+    }
+
+    let mut objects = Vec::new();
+    let mut total_fridges = 0_usize;
+    for (&obj_id, &entity) in &world.resource::<ObjectIndex>().0 {
+        let Some(smart) = world.get::<SmartObject>(entity) else {
+            continue;
+        };
+        if smart.type_id == "fridge" {
+            total_fridges += 1;
+        }
+        let obj_def = registry.objects.get(&smart.type_id);
+        let is_display = obj_def.is_some_and(|d| {
+            d.tags.iter().any(|t| t == "goods_display")
+                || d.interactions.iter().any(|id| {
+                    registry.interactions.get(id).is_some_and(|i| {
+                        i.effects.iter().any(|e| matches!(e, Effect::TakeGoods(_)))
+                    })
+                })
+        });
+        let obj_items: Vec<ItemRow> = items
+            .in_object(obj_id)
+            .map(|(item_id, item)| item_row(item_id, item, sim, registry, &keys))
+            .collect();
+        let obj_total_qty: u32 = obj_items.iter().map(|r| r.qty).sum();
+        let business = directory
+            .business_by_place
+            .get(&smart.place)
+            .and_then(|acc| match acc {
+                AccountId::Business(key) => Some(key.clone()),
+                _ => None,
+            });
+        let inv = ObjectInventory {
+            object: obj_id,
+            key: keys
+                .get(&obj_id)
+                .cloned()
+                .unwrap_or_else(|| obj_id.to_string()),
+            type_id: smart.type_id.clone(),
+            type_name: obj_def.map_or_else(|| smart.type_id.clone(), |d| d.name.clone()),
+            place: place_name(sim, smart.place),
+            business: business.clone(),
+            is_display,
+            items: obj_items,
+            total_qty: obj_total_qty,
+        };
+        if is_display && let Some(biz_key) = business {
+            let entry = by_business.entry(biz_key).or_default();
+            for row in &inv.items {
+                *entry.stock_by_good.entry(row.good.clone()).or_default() += row.qty;
+                entry.total_in_displays += row.qty;
+            }
+            entry.displays.push(inv);
+        } else if inv.total_qty > 0 {
+            objects.push(inv);
+        }
+    }
+
+    for (_, item) in items.iter() {
+        if matches!(item.status, ItemStatus::Unpaid { .. })
+            && let Some(AccountId::Business(biz_key)) = &item.owner
+        {
+            let entry = by_business.entry(biz_key.clone()).or_default();
+            *entry
+                .unpaid_carried_by_good
+                .entry(item.good.clone())
+                .or_default() += item.qty;
+            entry.total_unpaid_carried += item.qty;
+        }
+    }
+
+    let businesses = by_business
+        .into_iter()
+        .map(|(business, acc)| BusinessStock {
+            business,
+            displays: acc.displays,
+            stock_by_good: acc.stock_by_good,
+            total_in_displays: acc.total_in_displays,
+            unpaid_carried_by_good: acc.unpaid_carried_by_good,
+            total_unpaid_carried: acc.total_unpaid_carried,
+        })
+        .collect();
+
+    InventoryOverview {
+        businesses,
+        agents,
+        objects,
+        total_fridges,
+        all_items,
+        total_items,
+        total_qty,
+        unpaid_posts,
+        unpaid_qty,
+        unpaid_value,
+    }
+}
+
+fn placed_object_keys(sim: &SimWorld, registry: &Registry) -> BTreeMap<ObjectId, String> {
+    let index = &sim.world().resource::<ObjectIndex>().0;
+    let mut matched_districts = Vec::new();
+    for district in registry.districts().keys() {
+        let Some(layout) = registry.district_layout(district) else {
+            continue;
+        };
+        let any_present = layout
+            .placed_objects()
+            .iter()
+            .any(|o| index.contains_key(&city_sim::object_id(district, &o.key)));
+        if any_present {
+            matched_districts.push((district, layout));
+        }
+    }
+    let multi = matched_districts.len() > 1;
+    let mut out = BTreeMap::new();
+    for (district, layout) in matched_districts {
+        for o in layout.placed_objects() {
+            let id = city_sim::object_id(district, &o.key);
+            if index.contains_key(&id) {
+                let label = if multi {
+                    format!("{district}/{}", o.key)
+                } else {
+                    o.key.clone()
+                };
+                out.insert(id, label);
+            }
+        }
+    }
+    out
+}
+
+fn object_label(
+    sim: &SimWorld,
+    registry: &Registry,
+    keys: &BTreeMap<ObjectId, String>,
+    object: ObjectId,
+) -> String {
+    if let Some(key) = keys.get(&object) {
+        let type_id = object_name(sim, object);
+        let type_name = registry
+            .objects
+            .get(&type_id)
+            .map_or(type_id.as_str(), |d| d.name.as_str());
+        return format!("{type_name} ({key})");
+    }
+    let type_id = object_name(sim, object);
+    let type_name = registry
+        .objects
+        .get(&type_id)
+        .map_or(type_id.as_str(), |d| d.name.as_str());
+    format!("{type_name} ({object})")
+}
+
+fn owner_label(owner: Option<&AccountId>, sim: &SimWorld) -> String {
+    let Some(account) = owner else {
+        return "herrenlos".into();
+    };
+    match account {
+        AccountId::Business(key) => key.clone(),
+        AccountId::Household(hh) => sim.world().resource::<Households>().0.get(hh).map_or_else(
+            || account.to_string(),
+            |h| format!("{}/{}", h.district, h.unit),
+        ),
+        other => other.to_string(),
+    }
+}
+
+fn item_row(
+    id: ItemId,
+    item: &Item,
+    sim: &SimWorld,
+    registry: &Registry,
+    keys: &BTreeMap<ObjectId, String>,
+) -> ItemRow {
+    let def = registry.goods.get(&item.good);
+    let good_name = def.map_or_else(|| item.good.clone(), |d| d.name.clone());
+    let unit_price = def.map_or(Money::ZERO, |d| d.price);
+    let total_price = Money::from_cents(unit_price.cents() * i64::from(item.qty));
+    let owner = owner_label(item.owner.as_ref(), sim);
+    let unpaid = match item.status {
+        ItemStatus::Owned => None,
+        ItemStatus::Unpaid { display } => Some(UnpaidSource {
+            display_id: display,
+            display_name: object_label(sim, registry, keys, display),
+            display_place: object_place_name(sim, display),
+        }),
+    };
+    let location = match item.location {
+        ItemLocation::Carried { agent, slot } => {
+            let world = sim.world();
+            let name = world
+                .resource::<AgentIndex>()
+                .0
+                .get(&agent)
+                .and_then(|&e| world.get::<Identity>(e))
+                .map_or_else(|| agent.to_string(), Identity::full_name);
+            let slot_name = match slot {
+                CarrySlot::Bag => "Tasche",
+            };
+            format!("{name} ({slot_name})")
+        }
+        ItemLocation::InObject { object } => {
+            let label = object_label(sim, registry, keys, object);
+            match object_place_name(sim, object) {
+                Some(place) => format!("{label} @ {place}"),
+                None => label,
+            }
+        }
+    };
+    ItemRow {
+        id,
+        good: item.good.clone(),
+        good_name,
+        qty: item.qty,
+        unit_price,
+        total_price,
+        owner,
+        unpaid,
+        location,
+    }
+}
+
+/// Eine Zeile der Verkaufszähler (`GoodsCounters::sold`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GoodsSaleRow {
+    pub business: String,
+    pub good: String,
+    pub good_name: String,
+    pub qty: u64,
+}
+
+/// Eine Zeile der Umsatzzähler (`GoodsCounters::revenue`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GoodsRevenueRow {
+    pub business: String,
+    pub amount: Money,
+}
+
+/// Eine Zeile der Rückgabezähler (`GoodsCounters::returned`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GoodsReturnRow {
+    pub cause: String,
+    pub good: String,
+    pub good_name: String,
+    pub qty: u64,
+    /// Rückgabe durch das Sicherheitsnetz (`ReturnCause::TaskEnded`).
+    pub safety_net: bool,
+}
+
+/// Zählerzeile je Warentyp (Verzehr, Erzeugung, Abgang).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GoodsCountRow {
+    pub good: String,
+    pub good_name: String,
+    pub qty: u64,
+}
+
+/// Aufbereitete `GoodsCounters` für einen Tag oder den Gesamtlauf.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GoodsCounterSummary {
+    pub sales: Vec<GoodsSaleRow>,
+    pub total_sold: u64,
+    pub revenues: Vec<GoodsRevenueRow>,
+    pub total_revenue: Money,
+    pub returns: Vec<GoodsReturnRow>,
+    pub returns_by_cause: BTreeMap<String, u64>,
+    pub total_returned: u64,
+    pub consumed: Vec<GoodsCountRow>,
+    pub total_consumed: u64,
+    pub created: Vec<GoodsCountRow>,
+    pub total_created: u64,
+    pub departed: Vec<GoodsCountRow>,
+    pub total_departed: u64,
+    /// Waren-Erhaltung: Warentypen mit Lücke ≠ 0.
+    pub conservation_gaps: Vec<(String, i64)>,
+    pub ownerless: usize,
+}
+
+/// Berechnet die Differenz zweier `GoodsCounters`-Stände inklusive aktueller
+/// Erhaltungsprüfung.
+pub fn goods_counters_diff(
+    before: &GoodsCounters,
+    after: &GoodsCounters,
+    sim: &SimWorld,
+    registry: &Registry,
+) -> GoodsCounterSummary {
+    fn diff_u64<K: Ord + Clone>(now: &BTreeMap<K, u64>, then: &BTreeMap<K, u64>) -> Vec<(K, u64)> {
+        now.iter()
+            .filter_map(|(k, n)| {
+                let d = n.saturating_sub(then.get(k).copied().unwrap_or(0));
+                (d > 0).then(|| (k.clone(), d))
+            })
+            .collect()
+    }
+    let good_name = |good: &str| {
+        registry
+            .goods
+            .get(good)
+            .map_or_else(|| good.to_owned(), |d| d.name.clone())
+    };
+    let account_key = |account: &AccountId| match account {
+        AccountId::Business(key) => key.clone(),
+        other => other.to_string(),
+    };
+
+    let mut out = GoodsCounterSummary::default();
+    for ((business, good), qty) in diff_u64(&after.sold, &before.sold) {
+        out.total_sold += qty;
+        out.sales.push(GoodsSaleRow {
+            business: account_key(&business),
+            good_name: good_name(&good),
+            good,
+            qty,
+        });
+    }
+    for (business, sum) in &after.revenue {
+        let d = *sum - before.revenue.get(business).copied().unwrap_or_default();
+        if d != Money::ZERO {
+            out.total_revenue += d;
+            out.revenues.push(GoodsRevenueRow {
+                business: account_key(business),
+                amount: d,
+            });
+        }
+    }
+    for ((good, cause), qty) in diff_u64(&after.returned, &before.returned) {
+        let cause_label = cause.as_str().to_owned();
+        *out.returns_by_cause.entry(cause_label.clone()).or_default() += qty;
+        out.total_returned += qty;
+        out.returns.push(GoodsReturnRow {
+            cause: cause_label,
+            good_name: good_name(&good),
+            good,
+            qty,
+            safety_net: cause == ReturnCause::TaskEnded,
+        });
+    }
+    for (good, qty) in diff_u64(&after.consumed, &before.consumed) {
+        out.total_consumed += qty;
+        out.consumed.push(GoodsCountRow {
+            good_name: good_name(&good),
+            good,
+            qty,
+        });
+    }
+    let mut created_by_good: BTreeMap<String, u64> = BTreeMap::new();
+    for ((good, _), qty) in diff_u64(&after.created, &before.created) {
+        *created_by_good.entry(good).or_default() += qty;
+    }
+    for (good, qty) in created_by_good {
+        out.total_created += qty;
+        out.created.push(GoodsCountRow {
+            good_name: good_name(&good),
+            good,
+            qty,
+        });
+    }
+    let mut departed_by_good: BTreeMap<String, u64> = BTreeMap::new();
+    for ((good, _), qty) in diff_u64(&after.departed, &before.departed) {
+        *departed_by_good.entry(good).or_default() += qty;
+    }
+    for (good, qty) in departed_by_good {
+        out.total_departed += qty;
+        out.departed.push(GoodsCountRow {
+            good_name: good_name(&good),
+            good,
+            qty,
+        });
+    }
+
+    let items = sim.world().resource::<Items>();
+    let mut goods: BTreeSet<String> = registry.goods.keys().cloned().collect();
+    goods.extend(items.iter().map(|(_, item)| item.good.clone()));
+    for good in goods {
+        let gap = items.conservation_gap(&good);
+        if gap != 0 {
+            out.conservation_gaps.push((good, gap));
+        }
+    }
+    out.ownerless = items.ownerless_count();
+    out
+}
+
+/// `GoodsCounters` des Spieltags `day` (0-basiert) aus der Monitor-Historie.
+pub fn goods_counters_for_day(
+    history: &History,
+    sim: &SimWorld,
+    registry: &Registry,
+    day: u64,
+) -> GoodsCounterSummary {
+    let Some(before) = history.goods_at_day_start.get(&day) else {
+        return GoodsCounterSummary::default();
+    };
+    let live = sim.world().resource::<Items>().counters();
+    let after = if day < sim.now().day() {
+        history.goods_at_day_start.get(&(day + 1)).unwrap_or(live)
+    } else if day == sim.now().day() {
+        live
+    } else {
+        before
+    };
+    goods_counters_diff(before, after, sim, registry)
+}
+
+/// Kumulierte `GoodsCounters` seit Simulationsbeginn.
+pub fn goods_counters_total(sim: &SimWorld, registry: &Registry) -> GoodsCounterSummary {
+    let zero = GoodsCounters::default();
+    let live = sim.world().resource::<Items>().counters();
+    goods_counters_diff(&zero, live, sim, registry)
 }
 
 // ---------------------------------------------------------------------------
