@@ -522,8 +522,14 @@ impl App {
                     tokens::ON_SURFACE
                 }),
             );
+            let past_day = !self.goods_total && day < self.sim.now().day();
             if !summary.conservation_gaps.is_empty() || summary.ownerless > 0 {
-                status_pill(ui, "Erhaltung verletzt", tokens::ERROR);
+                let text = if past_day {
+                    "Erhaltung verletzt (aktuell)"
+                } else {
+                    "Erhaltung verletzt"
+                };
+                status_pill(ui, text, tokens::ERROR);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let toggle = if self.show_goods_panel {
@@ -546,8 +552,9 @@ impl App {
             });
         });
         if self.show_goods_panel {
+            let past_day = !self.goods_total && day < self.sim.now().day();
             ui.add_space(4.0);
-            draw_goods_counters(ui, &summary);
+            draw_goods_counters(ui, &summary, past_day);
         }
         ui.add_space(4.0);
     }
@@ -925,8 +932,8 @@ fn draw_bag_chip(ui: &mut egui::Ui, item: &ItemRow) {
             .show(ui, |ui| {
                 ui.label(
                     RichText::new(format!(
-                        "{}× {} · bezahlt ({})",
-                        item.qty, item.good_name, item.owner
+                        "{}× {} · {} ({})",
+                        item.qty, item.good_name, item.status_label, item.owner
                     ))
                     .size(11.0),
                 );
@@ -939,7 +946,7 @@ fn draw_bag_chip(ui: &mut egui::Ui, item: &ItemRow) {
     }
 }
 
-fn draw_goods_counters(ui: &mut egui::Ui, summary: &GoodsCounterSummary) {
+fn draw_goods_counters(ui: &mut egui::Ui, summary: &GoodsCounterSummary, past_day: bool) {
     egui::Frame::new()
         .fill(tokens::SURFACE_LOW)
         .inner_margin(egui::Margin::symmetric(10, 6))
@@ -1084,16 +1091,17 @@ fn draw_goods_counters(ui: &mut egui::Ui, summary: &GoodsCounterSummary) {
                                     .color(tokens::ON_SURFACE_VARIANT),
                             );
                         }
+                        let suffix = if past_day { " (aktuell)" } else { "" };
                         if summary.conservation_gaps.is_empty() && summary.ownerless == 0 {
                             ui.label(
-                                RichText::new("● Waren-Erhaltung: ok")
+                                RichText::new(format!("● Waren-Erhaltung{suffix}: ok"))
                                     .size(11.0)
                                     .color(tokens::PRIMARY),
                             );
                         } else {
                             for (good, gap) in &summary.conservation_gaps {
                                 ui.label(
-                                    RichText::new(format!("⚠ Lücke {good}: {gap}"))
+                                    RichText::new(format!("⚠ Lücke {good}{suffix}: {gap}"))
                                         .size(11.0)
                                         .color(tokens::ERROR),
                                 );
@@ -1101,7 +1109,7 @@ fn draw_goods_counters(ui: &mut egui::Ui, summary: &GoodsCounterSummary) {
                             if summary.ownerless > 0 {
                                 ui.label(
                                     RichText::new(format!(
-                                        "⚠ {} ohne Eigentümer",
+                                        "⚠ {} ohne Eigentümer{suffix}",
                                         summary.ownerless
                                     ))
                                     .size(11.0)
@@ -1120,6 +1128,11 @@ fn draw_inventory_view(
     unpaid_only: &mut bool,
 ) -> Option<AgentId> {
     let mut jump_to = None;
+    let occupied_fridges = overview
+        .objects
+        .iter()
+        .filter(|o| o.type_id == "fridge")
+        .count();
     egui::Frame::new()
         .fill(tokens::SURFACE_LOW)
         .inner_margin(egui::Margin::symmetric(10, 6))
@@ -1132,7 +1145,7 @@ fn draw_inventory_view(
                         overview.total_items,
                         overview.total_qty,
                         overview.agents.len(),
-                        overview.objects.len(),
+                        occupied_fridges,
                         overview.total_fridges
                     ))
                     .monospace()
@@ -1439,7 +1452,7 @@ fn draw_inventory_view(
                                 );
                             } else {
                                 ui.label(
-                                    RichText::new("bezahlt")
+                                    RichText::new(item.status_label)
                                         .size(11.0)
                                         .color(tokens::ON_SURFACE_VARIANT),
                                 );
