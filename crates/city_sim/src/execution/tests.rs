@@ -570,6 +570,10 @@ fn abort_penalty_depends_on_reason_and_phase() {
         TaskPhase::Interacting { ends_at: t },
         TaskPhase::Waiting { until: t },
         TaskPhase::AwaitingPartners { until: t },
+        TaskPhase::Queued {
+            queue: ObjectId(1),
+            until: t,
+        },
     ];
     let always = [
         AbortReason::Unreachable,

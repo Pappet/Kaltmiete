@@ -184,6 +184,9 @@ pub struct InteractionContext {
     pub mode: ExecutionMode,
     pub room_accessible: bool,
     pub is_staff: bool,
+    /// Kommt aus einem `Queue`-Schritt (Durchgangsrecht, Issue #48): Die
+    /// Prüfung „Vordrängeln“ ([`InteractionError::QueueAhead`]) entfällt.
+    pub from_queue: bool,
 }
 
 impl InteractionContext {
@@ -192,6 +195,7 @@ impl InteractionContext {
             mode: ExecutionMode::Npc,
             room_accessible,
             is_staff,
+            from_queue: false,
         }
     }
 }
@@ -233,6 +237,10 @@ pub enum InteractionError {
     AgentNotFound,
     #[error("Objekt-Entity nicht gefunden")]
     ObjectNotFound,
+    /// Vor der Kundenseite einer Mehrpersonen-Interaktion steht eine nicht
+    /// leere Warteschlange (Vordrängeln, Issue #48).
+    #[error("Vor dem Objekt steht die Warteschlange {queue}")]
+    QueueAhead { queue: ObjectId },
 }
 
 /// Prüft die Vertragsbedingungen einer Interaktion: Ausführungsmodus,
@@ -245,6 +253,21 @@ pub fn check_interaction_conditions(
     slot_binding: SlotBinding,
     ctx: InteractionContext,
     balance: Option<Money>,
+) -> Result<(), InteractionError> {
+    check_contract(interaction, state, slot, slot_binding, ctx, balance, true)
+}
+
+/// [`check_interaction_conditions`]; mit `occupancy == false` ohne die
+/// Prüfung des freien Slots (zulässige Objekte hinter einer Warteschlange,
+/// Issue #48).
+pub(crate) fn check_contract(
+    interaction: &Interaction,
+    state: &ObjectState,
+    slot: &str,
+    slot_binding: SlotBinding,
+    ctx: InteractionContext,
+    balance: Option<Money>,
+    occupancy: bool,
 ) -> Result<(), InteractionError> {
     if !interaction.modes.contains(&ctx.mode) {
         return Err(InteractionError::ModeNotAllowed {
@@ -261,7 +284,7 @@ pub fn check_interaction_conditions(
             binding: slot_binding,
         });
     }
-    if let Some(&occupant) = state.occupied_slots.get(slot) {
+    if let Some(&occupant) = state.occupied_slots.get(slot).filter(|_| occupancy) {
         return Err(InteractionError::SlotOccupied {
             slot: slot.to_owned(),
             by: occupant,
@@ -423,6 +446,8 @@ pub fn advance_interactions(world: &mut World) {
         if let Some(state) = obj_state.as_deref_mut() {
             state.occupied_slots.remove(&active.slot);
         }
+        // Slot frei: Wer vorne in einer Schlange wartet, kann bedient werden.
+        crate::queues::touch_object(world, active.object_id);
 
         if let Some(needs) = needs {
             *world.get_mut::<Needs>(agent_entity).expect("eben gelesen") = needs;
@@ -475,6 +500,7 @@ pub(crate) fn cancel_interaction(world: &mut World, agent_id: AgentId, agent_ent
     }
     world.entity_mut(agent_entity).remove::<ActiveInteraction>();
     world.resource_mut::<InteractionSchedule>().remove(agent_id);
+    crate::queues::touch_object(world, active.object_id);
 }
 
 /// Weckzeit vor Schichtbeginn zusätzlich zur Wegzeit (Notizen 0012, 0013,
@@ -782,6 +808,12 @@ fn prepare_start(
     world
         .resource::<Reservations>()
         .check(&SlotKey::new(object_id, slot_id.clone()), agent_id)?;
+    // Vordrängeln (Issue #48): nur Kundenseite einer Mehrpersonen-Interaktion.
+    if let Some(queue) =
+        crate::queues::queue_ahead(world, place, interaction, slot_def.binding, ctx.from_queue)
+    {
+        return Err(InteractionError::QueueAhead { queue });
+    }
 
     Ok(PreparedStart {
         agent_id,
@@ -847,6 +879,9 @@ fn occupy_slot(world: &mut World, agent_id: AgentId, object_entity: Entity, slot
         state.occupied_slots.insert(slot.to_owned(), agent_id);
     }
     world.resource_mut::<Reservations>().release(agent_id);
+    if let Some(place) = world.get::<SmartObject>(object_entity).map(|o| o.place) {
+        crate::queues::touch(world, place);
+    }
 }
 
 /// Lässt die Interaktion für einen Agenten bis `ends_at` laufen: Bedürfnisse
@@ -1042,6 +1077,7 @@ pub fn dispatch_player_interaction_intents(world: &mut World) {
             mode: ExecutionMode::PlayerAuto,
             room_accessible: true,
             is_staff: false,
+            from_queue: false,
         };
         // Mehrpersonen-Interaktionen über denselben Weg wie für NPCs (Issue
         // #48). Warten kann der Spieler noch nicht (ohne Task gäbe es keine
@@ -1262,6 +1298,7 @@ mod tests {
                     mode: ExecutionMode::PlayerActive,
                     room_accessible: true,
                     is_staff: false,
+                    from_queue: false,
                 }
             ),
             Err(InteractionError::ModeNotAllowed {
@@ -1279,6 +1316,7 @@ mod tests {
                     mode: ExecutionMode::PlayerAuto,
                     room_accessible: true,
                     is_staff: false,
+                    from_queue: false,
                 }
             ),
             Err(InteractionError::ModeNotAllowed {

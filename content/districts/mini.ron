@@ -869,6 +869,7 @@ DistrictDef(
                             objects: [
                                 PlacedObjectDef(id: "bakery_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "bakery_counter_1", object_type: "bakery_counter"),
+                                PlacedObjectDef(id: "bakery_queue_1", object_type: "queue"),
                             ],
                         ),
                         RoomDef(
@@ -924,6 +925,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "kiosk_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "kiosk_counter_1", object_type: "kiosk_counter"),
                                 PlacedObjectDef(id: "kiosk_counter_2", object_type: "kiosk_counter"),
+                                PlacedObjectDef(id: "kiosk_queue_1", object_type: "queue"),
                             ],
                         ),
                         RoomDef(

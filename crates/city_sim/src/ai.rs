@@ -66,8 +66,8 @@ use crate::scheduler::{
 };
 use crate::tasks::{
     ABORT_PENALTY, ActorSide, Binding, InteractionMatch, OBJECT_BINDING, StepTarget, TaskCatalog,
-    TaskPenalties, TaskSpec, actor_slot, binding_place, select_object, target_at_object,
-    target_startable, task_spec, wait_condition_holds,
+    TaskPenalties, TaskSpec, actor_slot, binding_place, expected_ticks, select_object,
+    target_at_object, target_startable, task_spec, wait_condition_holds,
 };
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
@@ -406,6 +406,9 @@ pub enum DecisionOutcome {
     /// Am Slot einer Mehrpersonen-Interaktion im aktuellen Raum; gewartet
     /// wird höchstens bis `until` auf die übrigen Akteure (Issue #48).
     AwaitingPartners { until: SimTime },
+    /// In eine Warteschlange am aktuellen Ort eingereiht; Ungeduldsgrenze
+    /// `until` (Issue #48).
+    Queued { until: SimTime },
 }
 
 /// Ein Eintrag im [`DecisionLog`].
@@ -1118,11 +1121,6 @@ fn alarm_at(view: &AgentView, places: &PlaceIndex, place: PlaceId) -> Option<Sim
         ))
     });
     [before_work, view.bedtime_end].into_iter().flatten().min()
-}
-
-/// Erwartete Dauer einer Interaktion: Mitte ihres Bereichs (Notiz 0021).
-fn expected_ticks(interaction: &city_content::Interaction) -> u64 {
-    (interaction.duration.min_ticks() + interaction.duration.max_ticks()) / 2
 }
 
 /// Stand der Schätzung eines zusammengesetzten Tasks.
@@ -2035,6 +2033,11 @@ fn start_candidate(
         ),
         BeginOutcome::AwaitingPartners { until } => (
             DecisionOutcome::AwaitingPartners { until },
+            wake(until),
+            DecisionTrigger::TaskEnded,
+        ),
+        BeginOutcome::Queued { until } => (
+            DecisionOutcome::Queued { until },
             wake(until),
             DecisionTrigger::TaskEnded,
         ),

@@ -433,6 +433,9 @@ pub fn outcome_text(decision: &Decision) -> String {
         DecisionOutcome::AwaitingPartners { until } => {
             format!("{chosen}: wartet auf Mitakteur bis {}", clock(until))
         }
+        DecisionOutcome::Queued { until } => {
+            format!("{chosen}: steht an, höchstens bis {}", clock(until))
+        }
     }
 }
 
@@ -580,6 +583,9 @@ pub fn agent_detail(sim: &SimWorld, registry: &Registry, id: AgentId) -> Option<
                     target,
                     clock(until)
                 ),
+                TaskPhase::Queued { until, .. } => {
+                    format!("{} steht an @ {} (bis {})", t.task_id, target, clock(until))
+                }
             }
         }
         None => "Leerlauf".into(),

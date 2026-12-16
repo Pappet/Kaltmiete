@@ -63,4 +63,16 @@ Balance(
             cool_decay_per_hour: 1.5,
         ),
     ),
+    // Abschnitt Warteschlangen (2.2, Issue #48). Alle Werte in Spielminuten.
+    queues: (
+        // Ungeduldsgrenze beim Einreihen: Grundwert mal Faktor aus
+        // Persönlichkeit (gewissenhaft länger, aktiv kürzer) und Dringlichkeit
+        // der beworbenen Bedürfnisse, begrenzt auf Unter- und Obergrenze.
+        patience_base_minutes: 8,
+        patience_min_minutes: 2,
+        patience_max_minutes: 20,
+        // Höchste Wartezeit am Slot einer Mehrpersonen-Interaktion auf die
+        // übrigen Akteure (z. B. Personal an der Theke).
+        partner_wait_minutes: 10,
+    ),
 )

@@ -1405,12 +1405,12 @@ TasksFile(
 )
 "#;
 
-/// Bis Warteschlangen ausgeführt werden (Issue #48), lehnen Schätzung und
-/// Ausführung `Queue` ab: kein Kandidat, als erster Schritt nicht begonnen,
-/// später Abbruch „Bedingung nicht erfüllt“; in `FirstOf` gilt die nächste
-/// Alternative.
+/// Ohne Warteschlange im Laden lehnt die Ausführung `Queue` ab: als erster
+/// Schritt nicht begonnen, später Abbruch „Bedingung nicht erfüllt“; in
+/// `FirstOf` gilt die nächste Alternative. Die Schätzung lehnt `Queue` noch
+/// immer ab (bis Entwurf #48, Commit 6): kein Kandidat.
 #[test]
-fn queue_step_is_rejected_until_queues_exist() {
+fn queue_step_is_rejected_without_queue() {
     let reg = task_registry_with(false, &[TASKS_QUEUE]);
     let (mut sim, agent) = world(&reg, 23);
     let candidates = candidates_for_test(sim.world(), AGENT);
@@ -1461,6 +1461,61 @@ fn queue_step_is_rejected_until_queues_exist() {
         started_steps(&events),
         vec![(0, Some("bakery.breakfast".to_owned()), Some(COUNTER))]
     );
+}
+
+/// Mit Warteschlange im Laden führt die Ausführung `Queue` aus (Issue #48):
+/// Weg zur Bäckerei ohne Reservierung, einreihen auf Platz 0, vorne mit
+/// freiem Kunden-Slot bedient (das Frühstück braucht kein Personal), `bind`
+/// auf die Theke, Frühstück dort, fertig; danach hält der Agent nichts mehr.
+#[test]
+fn queue_step_runs_with_queue() {
+    const QUEUE: ObjectId = ObjectId(3);
+    let reg = task_registry_with(false, &[TASKS_QUEUE]);
+    let (mut sim, agent) = world(&reg, 23);
+    let bakery = place(&sim, "bakery_floor");
+    sim.spawn_object(QUEUE, "queue", bakery).unwrap();
+    let access = agent_access(sim.world(), agent);
+    sim.drain_task_events();
+    let task = choice(&sim, "test.queue_first");
+    let outcome = begin_task(sim.world_mut(), AGENT, agent, task, &access);
+    assert!(matches!(outcome, BeginOutcome::Travelling { .. }));
+    assert!(sim.world().resource::<Reservations>().of(AGENT).is_none());
+    crate::queues::settle_queues(sim.world_mut());
+    let events = run_task(&mut sim, agent, 2);
+    assert_eq!(aborted(&events), None, "{events:?}");
+    let queue_events: Vec<TaskEventKind> = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.kind,
+                TaskEventKind::QueueJoined { .. } | TaskEventKind::QueueLeft { .. }
+            )
+        })
+        .map(|e| e.kind.clone())
+        .collect();
+    assert_eq!(
+        queue_events,
+        vec![
+            TaskEventKind::QueueJoined {
+                queue: QUEUE,
+                position: 0,
+                expected_wait_ticks: 0,
+            },
+            TaskEventKind::QueueLeft {
+                queue: QUEUE,
+                served: true,
+            },
+        ]
+    );
+    assert_eq!(
+        started_steps(&events),
+        vec![
+            (0, None, None),
+            (1, Some("bakery.breakfast".to_owned()), Some(COUNTER))
+        ]
+    );
+    assert!(holds_nothing(&sim, agent));
+    assert!(sim.world().resource::<crate::queues::Queues>().is_empty());
 }
 
 /// Malus-Regel in `abort_task` (Entwurf #48, Abschnitt 4.4): Eine

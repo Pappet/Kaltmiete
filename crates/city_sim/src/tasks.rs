@@ -16,6 +16,7 @@ use crate::objects::{
     InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace, SmartObject,
     check_interaction_conditions,
 };
+use crate::queues::queue_ahead;
 use crate::reservations::{Reservations, SlotKey};
 use bevy_ecs::prelude::*;
 use city_content::{
@@ -279,7 +280,7 @@ impl<'a> InteractionMatch<'a> {
     /// Passt `interaction`? Über einen Tag nie eine Mehrpersonen-Interaktion
     /// (Issue #48): Eine Ein-Akteur-Pflicht per Tag (`counter.serve`) findet
     /// so nie die Variante mit Kundschaft (`counter.handover`).
-    fn matches(self, interaction: &Interaction) -> bool {
+    pub(crate) fn matches(self, interaction: &Interaction) -> bool {
         match self {
             Self::Id(id) => interaction.id == id,
             Self::Tag(tag) => {
@@ -295,7 +296,6 @@ impl<'a> InteractionMatch<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ActorSide {
     /// Aus einem `Queue`-Schritt: immer der erste Slot, der nicht `Staff` ist.
-    #[allow(dead_code)] // gebaut mit den Warteschlangen (Entwurf #48, Commit 5)
     Customer,
     /// Aus einem Ereignis-Kandidaten: immer der erste `Staff`-Slot.
     #[allow(dead_code)] // gebaut mit den Ereignissen (Entwurf #48, Commit 7)
@@ -450,6 +450,7 @@ pub(crate) fn select_object(
                     || reservations
                         .check(&SlotKey::new(object_id, slot.id.clone()), agent)
                         .is_err()
+                    || queue_ahead(world, place, interaction, slot.binding, false).is_some()
                 {
                     continue;
                 }
@@ -513,7 +514,7 @@ pub(crate) fn wait_condition_holds(
 
 /// Vertragsprüfung ohne Start: Slot frei und nicht von anderen reserviert,
 /// Objekt-Flags, Slot-Bindung und Geldbedingungen (Kassenstand `balance`)
-/// erfüllt.
+/// erfüllt, keine Warteschlange vor der Kundenseite (Vordrängeln).
 pub(crate) fn target_startable(
     world: &World,
     agent: AgentId,
@@ -542,6 +543,13 @@ pub(crate) fn target_startable(
             .resource::<Reservations>()
             .check(&SlotKey::new(target.object_id, target.slot.clone()), agent)
             .is_ok()
+        && queue_ahead(world, smart.place, interaction, slot.binding, false).is_none()
+}
+
+/// Erwartete Dauer einer Interaktion: Mitte ihres Bereichs (Notiz 0021).
+/// Schätzung und geschätzte Wartezeit in Warteschlangen rechnen damit.
+pub(crate) fn expected_ticks(interaction: &Interaction) -> u64 {
+    (interaction.duration.min_ticks() + interaction.duration.max_ticks()) / 2
 }
 
 #[cfg(test)]

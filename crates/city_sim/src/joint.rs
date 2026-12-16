@@ -214,6 +214,9 @@ impl Joints {
 ///    bei statt dem beendeten.
 /// 3. Noch nicht gestartet: Nur das Mitglied selbst geht und gibt seinen
 ///    Slot frei (es hat keine `ActiveInteraction`); die anderen warten weiter.
+///
+/// In jedem Fall wird der Ort des Objekts für die Warteschlangen markiert
+/// (`queues::touch`).
 pub(crate) fn leave_joint(world: &mut World, id: AgentId) {
     let now = world.resource::<Clock>().now;
     let Some((key, joint)) = world
@@ -225,6 +228,7 @@ pub(crate) fn leave_joint(world: &mut World, id: AgentId) {
     };
     if joint.ends_at.is_some_and(|end| end <= now) {
         world.resource_mut::<Joints>().remove(&key);
+        crate::queues::touch_object(world, key.object);
         return;
     }
     if joint.ends_at.is_some() {
@@ -242,6 +246,7 @@ pub(crate) fn leave_joint(world: &mut World, id: AgentId) {
                 None => cancel_interaction(world, partner, entity),
             }
         }
+        crate::queues::touch_object(world, key.object);
         return;
     }
     let Some((key, slot)) = world.resource_mut::<Joints>().remove_member(id) else {
@@ -253,6 +258,8 @@ pub(crate) fn leave_joint(world: &mut World, id: AgentId) {
     {
         state.occupied_slots.remove(&slot);
     }
+    // Ein Wartender geht: Wer vorne in einer Schlange steht, wird neu geprüft.
+    crate::queues::touch_object(world, key.object);
 }
 
 #[cfg(test)]
