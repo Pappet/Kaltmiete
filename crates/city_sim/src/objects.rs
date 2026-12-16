@@ -359,9 +359,12 @@ pub(crate) fn check_contract(
     }
     // Verfügbarkeit, „nichts zu essen da“, „kein Betrieb“: dieselbe Rechnung
     // wie beim Abschluss.
+    // Herstellung (Issue #51): Bei vollem Bestand ist Backen nicht startbar
+    // (`StockFull`).
     if pay && goods::has_goods_effects(interaction) {
-        goods::plan_effects(interaction, actor, object, catalog, rules)
+        let plan = goods::plan_effects(interaction, actor, object, catalog, rules)
             .map_err(InteractionError::Goods)?;
+        goods::production_blocked(interaction, object, &plan).map_err(InteractionError::Goods)?;
     }
     Ok(())
 }
@@ -613,6 +616,8 @@ fn settle_goods_and_money(
             .expect("Warenänderungen vorher geprüft")
             .ids
     };
+    // Herstellung (Issue #51): Zähler am Betrieb, Auslagen markiert.
+    crate::business::record_production(world, &plan);
     Ok(Settled { plan, ids })
 }
 

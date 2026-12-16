@@ -1838,16 +1838,17 @@ fn estimate_step(
             let plan = if pays && goods::has_goods_effects(interaction) {
                 let object = ObjectInWorld::of(world, target.object_entity, interaction)?;
                 let (catalog, rules) = goods_rules(world);
-                Some(
-                    goods::plan_effects(
-                        interaction,
-                        &est.actor(view),
-                        &object.view(),
-                        catalog,
-                        rules,
-                    )
-                    .ok()?,
+                let plan = goods::plan_effects(
+                    interaction,
+                    &est.actor(view),
+                    &object.view(),
+                    catalog,
+                    rules,
                 )
+                .ok()?;
+                // Herstellung bei vollem Bestand ist kein Schritt (Issue #51).
+                goods::production_blocked(interaction, &object.view(), &plan).ok()?;
+                Some(plan)
             } else {
                 None
             };

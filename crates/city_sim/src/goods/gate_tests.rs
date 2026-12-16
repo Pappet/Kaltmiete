@@ -450,6 +450,7 @@ fn full_purchase_books_and_transfers() {
                 object: FRIDGE,
                 business: None,
                 stock: &[],
+                production: None,
             };
             let catalog = world.resource::<GoodsCatalog>();
             assert!(inventory_has_tag(&view, &object, PAID_GOODS_TAG, catalog));

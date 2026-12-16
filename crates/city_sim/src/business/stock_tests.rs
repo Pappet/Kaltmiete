@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::economy::BookingPurpose;
-use crate::goods::CarrySlot;
+use crate::goods::{CarrySlot, GoodsError, ObjectInWorld};
+use crate::objects::{InteractionContext, InteractionError};
 use crate::test_support::{DISTRICT, place, spawn_role_agent};
 use crate::world::SimWorld;
 use city_core::ObjectId;
@@ -114,6 +115,68 @@ fn shop_world_with(reg: &Registry, seed: u64, kiosk_displays: bool) -> SimWorld 
 
 fn shop_world(seed: u64) -> SimWorld {
     shop_world_with(&shop_registry(7), seed, true)
+}
+
+const BAKE: &str = "oven.bake";
+
+/// `oven.bake` erzeugt Brot und Frühstück (Entwurf 2.3, O4); im Content
+/// kommt das erst mit 8a.
+fn with_baking(mut reg: Registry) -> Registry {
+    let bake = reg.interactions.get_mut(BAKE).unwrap();
+    bake.effects.push(Effect::ProduceGoods {
+        good: "bread".into(),
+        qty: 6,
+    });
+    bake.effects.push(Effect::ProduceGoods {
+        good: "breakfast".into(),
+        qty: 4,
+    });
+    reg.objects
+        .get_mut("bakery_oven")
+        .unwrap()
+        .interactions
+        .clone_from(&vec![BAKE.to_owned()]);
+    reg
+}
+
+fn entity(sim: &SimWorld, id: AgentId) -> Entity {
+    sim.world().resource::<AgentIndex>().0[&id]
+}
+
+fn object_entity(sim: &SimWorld, id: ObjectId) -> Entity {
+    sim.world().resource::<crate::objects::ObjectIndex>().0[&id]
+}
+
+/// Startet `oven.bake` für den Agenten am Ofen `oven` mit fester Dauer.
+fn start_bake(
+    sim: &mut SimWorld,
+    agent: AgentId,
+    oven: ObjectId,
+    ticks: u64,
+) -> Result<SimTime, InteractionError> {
+    let (agent, oven) = (entity(sim, agent), object_entity(sim, oven));
+    sim.start_interaction_with_duration(
+        agent,
+        oven,
+        BAKE,
+        InteractionContext::npc(true, true),
+        Some(ticks),
+    )
+}
+
+fn ingredient_bookings(sim: &SimWorld) -> Vec<(AccountId, Money)> {
+    sim.bookings()
+        .iter()
+        .filter_map(|b| match (&b.purpose, &b.from) {
+            (BookingPurpose::Ingredients { interaction }, Party::Account(from)) => {
+                assert_eq!(interaction, BAKE);
+                assert!(b.result.is_ok());
+                assert_eq!(b.to, Party::OutsideWorld(FlowCategory::Wholesale));
+                Some((from.clone(), b.amount))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn bakery() -> AccountId {
@@ -401,14 +464,16 @@ fn sold_out_minutes_count_only_while_open() {
 }
 
 /// Voller Lauf und Ereignissprung mit Lieferungen außerhalb des
-/// 5-Minuten-Rasters (Ankunft 7 Minuten nach der Bestellung).
+/// 5-Minuten-Rasters (Ankunft 7 Minuten nach der Bestellung) und Backen.
 #[test]
 fn fast_path_matches_full_run_with_deliveries() {
+    let reg = with_baking(shop_registry(7));
     let run = |fast: bool| {
-        let mut sim = shop_world(13);
+        let mut sim = shop_world_with(&reg, 13, true);
         sim.run_until(SimTime::at(0, 10, 3), fast);
         consume(&mut sim, KIOSK_DISPLAY_1, "snack", 9);
         consume(&mut sim, KIOSK_DISPLAY_2, "snack", 6);
+        consume(&mut sim, BAKERY_DISPLAY_2, "bread", 8);
         sim.run_until(SimTime::at(1, 12, 0), fast);
         let businesses = sim.world().resource::<Businesses>().clone();
         let schedule = *sim.world().resource::<BusinessSchedule>();
@@ -435,6 +500,8 @@ fn fast_path_matches_full_run_with_deliveries() {
     assert_eq!(full.0, fast.0);
     let c = &full.1.by_account[&kiosk()].counters;
     assert!(c.deliveries >= 1);
+    let baked = &full.1.by_account[&bakery()].counters.produced;
+    assert_eq!(baked.get("bread"), Some(&8), "{baked:?}");
     assert_eq!(full.2[0].1, "snack");
     assert_eq!(full.2[0].2, 15);
     // Bestellt um 11:00, geliefert genau 7 Minuten später (Term im Fahrplan).
@@ -520,4 +587,209 @@ fn state_hash_covers_stock_and_orders() {
         sim.world_mut().insert_resource(saved);
         assert_eq!(sim.state_hash(), base);
     }
+}
+
+#[test]
+fn bake_produces_up_to_shortfall_and_books_ingredients() {
+    let reg = with_baking(shop_registry(7));
+    let mut sim = shop_world_with(&reg, 15, true);
+    let b = bakery();
+    // Voller Bestand: Backen ist nicht startbar.
+    assert_eq!(
+        start_bake(&mut sim, AgentId(1), OVEN, 10),
+        Err(InteractionError::Goods(GoodsError::StockFull {
+            good: "bread".into()
+        }))
+    );
+    // Fehlbestand 4 Brot (Ziel 30): es entstehen 4, nicht 6; kein Frühstück.
+    consume(&mut sim, BAKERY_DISPLAY_1, "bread", 4);
+    let wholesale = sim
+        .world()
+        .resource::<Ledger>()
+        .outflow(FlowCategory::Wholesale);
+    start_bake(&mut sim, AgentId(1), OVEN, 10).unwrap();
+    sim.run_until(SimTime::from_ticks(20), false);
+    assert_eq!(stock(&sim, BAKERY_DISPLAY_1, &b, "bread"), 15);
+    assert_eq!(stock(&sim, BAKERY_DISPLAY_2, &b, "bread"), 15);
+    assert_eq!(stock(&sim, BAKERY_DISPLAY_1, &b, "breakfast"), 10);
+    let cost = Money::from_cents(purchase_price(&sim, "bread").cents() * 4);
+    assert_eq!(ingredient_bookings(&sim), vec![(b.clone(), cost)]);
+    assert_eq!(
+        sim.world()
+            .resource::<Ledger>()
+            .outflow(FlowCategory::Wholesale),
+        wholesale + cost
+    );
+    let c = &state(&sim, &b).counters;
+    assert_eq!(c.produced["bread"], 4);
+    assert!(!c.produced.contains_key("breakfast"));
+    assert_eq!(c.purchase_cost, cost);
+    let created = &sim.world().resource::<Items>().counters().created;
+    assert_eq!(created[&("bread".to_owned(), CreateReason::Produced)], 4);
+    assert!(wholesale_bookings(&sim).is_empty());
+    assert_conserved(&sim);
+}
+
+#[test]
+fn bake_counts_unpaid_goods_and_respects_both_goods() {
+    let reg = with_baking(shop_registry(7));
+    let mut sim = shop_world_with(&reg, 16, true);
+    let b = bakery();
+    consume(&mut sim, BAKERY_DISPLAY_1, "bread", 10);
+    consume(&mut sim, BAKERY_DISPLAY_2, "breakfast", 1);
+    // Eine Kundin trägt 3 Brot unbezahlt (aus den 20 in den Auslagen).
+    let item = sim
+        .world()
+        .resource::<Items>()
+        .in_object(BAKERY_DISPLAY_2)
+        .find(|(_, i)| i.good == "bread")
+        .map(|(id, _)| id)
+        .unwrap();
+    sim.world_mut()
+        .resource_mut::<Items>()
+        .apply(&[ItemChange::Move {
+            item,
+            qty: 3,
+            to: ItemLocation::Carried {
+                agent: AgentId(4),
+                slot: CarrySlot::Bag,
+            },
+            owner: Some(b.clone()),
+            status: ItemStatus::Unpaid {
+                display: BAKERY_DISPLAY_2,
+            },
+        }])
+        .unwrap();
+    let world = sim.world();
+    let bake = &world.resource::<ObjectCatalog>().interactions[BAKE];
+    let view = ObjectInWorld::of(world, object_entity(&sim, OVEN), bake).unwrap();
+    let production = view.production.as_ref().unwrap();
+    assert_eq!(production.business, b);
+    // Unbezahlt Getragenes gehört noch dem Betrieb: Fehlbestand 10, nicht 13.
+    assert_eq!(production.shortfall["bread"], 10);
+    assert_eq!(production.shortfall["breakfast"], 1);
+    assert_eq!(
+        production.displays["bread"],
+        vec![(BAKERY_DISPLAY_1, 5), (BAKERY_DISPLAY_2, 12)]
+    );
+    // Plan: 6 Brot (Menge des Effekts) in die leerere Auslage, 1 Frühstück.
+    let actor = crate::goods::ActorInWorld::of(world, entity(&sim, AgentId(1)), &[]).unwrap();
+    let plan = crate::goods::plan_effects(
+        bake,
+        &actor.view(),
+        &view.view(),
+        world.resource::<GoodsCatalog>(),
+        world.resource::<crate::goods::GoodsRules>(),
+    )
+    .unwrap();
+    assert!(plan.produce_requested);
+    assert_eq!(plan.produced["bread"], 6);
+    assert_eq!(plan.produced["breakfast"], 1);
+    assert_eq!(plan.producer, Some(b.clone()));
+    assert_eq!(
+        plan.production_cost,
+        Money::from_cents(
+            purchase_price(&sim, "bread").cents() * 6 + purchase_price(&sim, "breakfast").cents()
+        )
+    );
+    assert!(crate::goods::production_blocked(bake, &view.view(), &plan).is_ok());
+    // Ohne Produktionssicht (kein Betrieb) wirkt der Effekt nicht und
+    // blockiert nicht.
+    let mut plain = view.view();
+    plain.production = None;
+    let plan = crate::goods::plan_effects(
+        bake,
+        &actor.view(),
+        &plain,
+        world.resource::<GoodsCatalog>(),
+        world.resource::<crate::goods::GoodsRules>(),
+    )
+    .unwrap();
+    assert!(plan.produce_requested && plan.produced.is_empty() && plan.changes.is_empty());
+    assert!(crate::goods::production_blocked(bake, &plain, &plan).is_ok());
+}
+
+#[test]
+fn second_baker_finishes_without_goods_or_booking() {
+    let reg = with_baking(shop_registry(7));
+    let mut sim = shop_world_with(&reg, 17, true);
+    let bakery_floor = place(&sim, "bakery_floor");
+    let living = place(&sim, "apt_1_living");
+    let oven_2 = ObjectId(15);
+    sim.spawn_object(oven_2, "bakery_oven", bakery_floor)
+        .unwrap();
+    spawn_role_agent(&mut sim, 5, "baker", Some(bakery_floor), living);
+    consume(&mut sim, BAKERY_DISPLAY_1, "bread", 3);
+    // Beide sehen beim Start Fehlbestand.
+    start_bake(&mut sim, AgentId(1), OVEN, 10).unwrap();
+    start_bake(&mut sim, AgentId(5), oven_2, 12).unwrap();
+    sim.run_until(SimTime::from_ticks(30), false);
+    let b = bakery();
+    assert_eq!(state(&sim, &b).counters.produced["bread"], 3);
+    assert_eq!(ingredient_bookings(&sim).len(), 1);
+    // Kein Abbruch (kein `ContractFailed`, kein Malus).
+    let events = sim.drain_task_events();
+    assert!(crate::test_support::aborted(&events).is_none());
+    assert_eq!(stock(&sim, BAKERY_DISPLAY_1, &b, "bread"), 15);
+    assert_conserved(&sim);
+}
+
+#[test]
+fn cancelled_bake_produces_nothing() {
+    let reg = with_baking(shop_registry(7));
+    let mut sim = shop_world_with(&reg, 18, true);
+    consume(&mut sim, BAKERY_DISPLAY_1, "bread", 5);
+    start_bake(&mut sim, AgentId(1), OVEN, 20).unwrap();
+    sim.run_until(SimTime::from_ticks(5), false);
+    let baker = entity(&sim, AgentId(1));
+    crate::objects::cancel_interaction(sim.world_mut(), AgentId(1), baker);
+    sim.run_until(SimTime::from_ticks(40), false);
+    let b = bakery();
+    assert!(state(&sim, &b).counters.produced.is_empty());
+    assert!(ingredient_bookings(&sim).is_empty());
+    assert_eq!(stock(&sim, BAKERY_DISPLAY_1, &b, "bread"), 10);
+    assert_conserved(&sim);
+}
+
+#[test]
+fn bake_without_purchase_price_books_nothing() {
+    let mut reg = with_baking(shop_registry(7));
+    reg.goods.get_mut("bread").unwrap().purchase_price = Money::ZERO;
+    let mut sim = shop_world_with(&reg, 19, true);
+    consume(&mut sim, BAKERY_DISPLAY_2, "bread", 2);
+    start_bake(&mut sim, AgentId(1), OVEN, 10).unwrap();
+    sim.run_until(SimTime::from_ticks(20), false);
+    let b = bakery();
+    assert_eq!(state(&sim, &b).counters.produced["bread"], 2);
+    assert_eq!(state(&sim, &b).counters.purchase_cost, Money::ZERO);
+    assert!(ingredient_bookings(&sim).is_empty());
+    assert_eq!(stock(&sim, BAKERY_DISPLAY_2, &b, "bread"), 15);
+    assert_conserved(&sim);
+}
+
+#[test]
+fn oven_is_implicit_candidate_only_with_shortfall() {
+    let reg = with_baking(shop_registry(7));
+    let mut sim = shop_world_with(&reg, 20, true);
+    // Montag 06:00: der Bäcker hat Dienst und steht im Laden.
+    sim.run_until(SimTime::at(0, 6, 0), true);
+    let bakery_floor = place(&sim, "bakery_floor");
+    let known = crate::test_support::home_known(&sim);
+    let baker = entity(&sim, AgentId(1));
+    // Untätig im Laden (die Bewertung läuft nur ohne Task und Interaktion).
+    crate::objects::cancel_interaction(sim.world_mut(), AgentId(1), baker);
+    sim.world_mut()
+        .entity_mut(baker)
+        .remove::<crate::execution::CurrentTask>();
+    sim.place_agent(baker, bakery_floor, known);
+    let bakes = |sim: &SimWorld| {
+        crate::ai::candidates_for_test(sim.world(), AgentId(1))
+            .iter()
+            .any(|c| c.interaction_id == BAKE)
+    };
+    assert!(!bakes(&sim), "voller Bestand: kein Backen");
+    consume(&mut sim, BAKERY_DISPLAY_1, "breakfast", 2);
+    assert!(bakes(&sim), "Fehlbestand: Backen ist Kandidat");
+    let bake = &sim.world().resource::<ObjectCatalog>().interactions[BAKE];
+    assert!(!crate::goods::moves_goods(bake));
 }

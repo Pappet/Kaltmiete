@@ -150,6 +150,7 @@ fn object<'a>(
         object: id,
         business,
         stock,
+        production: None,
     }
 }
 

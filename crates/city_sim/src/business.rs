@@ -15,7 +15,8 @@
 //! Bestand ist Ware aus [`Items`] in den Auslagen des Betriebs (Objekte der
 //! Einheit, deren Typ `TakeGoods(ware)` anbietet; gelesen bei Bedarf aus
 //! `ObjectsByPlace`, Entwurf 1.2, W6). Er entsteht durch den Startbestand
-//! beim Bevölkern und durch Lieferungen des Großhandels (Entwurf 1.5).
+//! beim Bevölkern, durch Lieferungen des Großhandels (Entwurf 1.5) und durch
+//! eigene Herstellung (`ProduceGoods`, Entwurf 3).
 //!
 //! Fenster entstehen aus den **unverlängerten** Plänen
 //! ([`generate_day_plan`]), nicht aus den lebenden `DayPlans`: Ein späteres
@@ -185,7 +186,7 @@ impl WindowPhase {
 }
 
 /// Kennzahlen eines Betriebs (Zustand, nur hochzählend). Weitere Zähler
-/// kommen mit Backen, Laufkundschaft und Ladenschluss dazu.
+/// kommen mit Laufkundschaft und Ladenschluss dazu.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BusinessCounters {
     /// Abgeschlossene Kundenfenster (Ladenschlüsse).
@@ -195,11 +196,12 @@ pub struct BusinessCounters {
     pub closed_days: u64,
     /// Gelieferte Stück je Ware.
     pub delivered: BTreeMap<String, u64>,
+    /// Selbst hergestellte Stück je Ware (`ProduceGoods`).
+    pub produced: BTreeMap<String, u64>,
     /// Anzahl der Lieferungen (Haken für #79 Teil B: Leergut bei der
     /// nächsten Lieferung).
     pub deliveries: u64,
-    /// Wareneinkauf beim Großhandel (Lieferungen; mit dem Backen auch die
-    /// Zutaten), O6.
+    /// Wareneinkauf beim Großhandel: Lieferungen und Zutaten (O6).
     pub purchase_cost: Money,
     /// Je Ware Minuten mit leerem Bestand in allen Auslagen bei offenem
     /// Kundenfenster (5-Minuten-Raster, Entwurf 5.2).
@@ -296,6 +298,7 @@ impl Businesses {
             h.write_u64(c.closings);
             h.write_u64(c.closed_days);
             hash_counts(h, &c.delivered);
+            hash_counts(h, &c.produced);
             h.write_u64(c.deliveries);
             h.write_u64(c.purchase_cost.cents() as u64);
             hash_counts(h, &c.sold_out_minutes);
@@ -1032,6 +1035,60 @@ fn deliver(world: &mut World, order: &PendingDelivery, now: SimTime) {
         c.purchase_cost += cost;
     }
     touch_displays(world, &changes);
+}
+
+/// Produktionssicht des Betriebs `business` für die Waren aus
+/// `ProduceGoods` der Interaktion (Entwurf 3.1): Fehlbestand ohne offene
+/// Bestellungen und Auslagen mit Bestand. `None`, wenn das Konto kein
+/// Betrieb mit Betriebsdefinition ist.
+pub(crate) fn production_view(
+    world: &World,
+    business: &AccountId,
+    interaction: &city_content::Interaction,
+) -> Option<crate::goods::ProductionView> {
+    let spec = world.resource::<BusinessCatalog>().0.get(business)?;
+    let items = world.resource::<Items>();
+    let mut shortfall = BTreeMap::new();
+    let mut displays = BTreeMap::new();
+    for effect in &interaction.effects {
+        let Effect::ProduceGoods { good, .. } = effect else {
+            continue;
+        };
+        if shortfall.contains_key(good) {
+            continue;
+        }
+        let target = spec.def.offer(good).map_or(0, |o| o.target);
+        shortfall.insert(
+            good.clone(),
+            business_shortfall(items, business, good, target, 0),
+        );
+        displays.insert(good.clone(), display_stocks(world, spec, business, good));
+    }
+    Some(crate::goods::ProductionView {
+        business: business.clone(),
+        shortfall,
+        displays,
+    })
+}
+
+/// Nach dem Abschluss einer Herstellung (Entwurf 3.2): Zähler `produced` und
+/// `purchase_cost` am Betrieb, Orte der Auslagen für `settle_queues`
+/// markiert. Ohne erzeugte Ware nichts.
+pub(crate) fn record_production(world: &mut World, plan: &crate::goods::GoodsPlan) {
+    let Some(producer) = plan.producer.as_ref() else {
+        return;
+    };
+    if let Some(state) = world
+        .resource_mut::<Businesses>()
+        .by_account
+        .get_mut(producer)
+    {
+        for (good, n) in &plan.produced {
+            *state.counters.produced.entry(good.clone()).or_default() += u64::from(*n);
+        }
+        state.counters.purchase_cost += plan.production_cost;
+    }
+    touch_displays(world, &plan.changes);
 }
 
 /// Markiert die Orte der Auslagen in `changes` für `settle_queues`: Wartende
