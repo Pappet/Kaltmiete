@@ -3,7 +3,8 @@
 Übersicht aller 34 parametrischen Basic-Assets unter `assets/sources/props/`.
 Die zugehörigen `.glb`-Dateien werden mit `./scripts/build-assets.sh` erzeugt; die
 Vorschaubilder lassen sich mit `./scripts/build-assets.sh --render assets/sources/previews`
-jederzeit aktualisieren.
+jederzeit aktualisieren. Hinweise zu Maßstab, Palette, Workflow und Fallstricken
+für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.md).
 
 ## Wohnen & Möbel (10)
 

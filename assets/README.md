@@ -16,7 +16,8 @@ Unter `assets/sources/props/` liegen parametrische `.sculta`-Quellen für
 Grundmöbel, Sanitär, Küche, Läden, Straße und Alltags-Props (Maßstab 1:1 in
 Metern, Boden bei `Y = 0`, Vorderseite `+Z` im glTF passend zu `content/objects.ron`).
 Eine visuelle Übersicht aller 34 Modelle findet sich in
-[`assets/sources/README.md`](sources/README.md).
+[`assets/sources/README.md`](sources/README.md); der Leitfaden zum Erstellen
+neuer `.sculta`-Modelle steht in [`docs/sculta-assets.md`](../docs/sculta-assets.md).
 
 Die zugehörigen `.glb`-Dateien werden bewusst **nicht** als Binärdateien im
 Git-Repository mitgeführt, solange kein Asset-Release nötig ist, sondern lokal
