@@ -135,10 +135,14 @@ Randbedingungen:
 - `FirstOf` nimmt in Schätzung und Ausführung die erste Alternative, die
   geht. Erreichbarkeit und Zugang bei Ankunft prüfen beide mit derselben
   Funktion (`PlaceIndex::route_ticks_on_arrival`, auch in `select_object`
-  und bei den Binding-Quellen). Strenger ist nur die Schätzung: Sie schließt
-  ein `Interact` auch wegen Wecker oder Weckreiz aus und schätzt alle
-  Schritte eines Untertasks, die Ausführung prüft nur dessen ersten. Nur in
-  diesen Fällen können beide noch verschiedene Alternativen nehmen.
+  und bei den Binding-Quellen); ein Untertask als Alternative geht in der
+  Ausführung nur, wenn sein erster Schritt geht. Bei gleichem Zeitpunkt und
+  gleichem Weltzustand wählen beide dieselbe Alternative, mit diesen
+  Ausnahmen, in denen nur die Schätzung strenger ist: Sie schließt ein
+  `Interact` auch wegen Wecker oder Weckreiz aus und schätzt alle Schritte
+  eines Untertasks. Zeitpunkt und Weltzustand können sich bis zum Schritt
+  ändern: Bereiche statt fester Dauern verschieben die Ankunft, und Slots,
+  Objekt-Flags oder Öffnungszeiten können inzwischen anders sein.
 - Um einen Slot konkurriert ein Task nur, wenn sein erster Schritt ein
   `Interact` auf oberster Ebene ist. Das ist der Slot aus der Bewertung; die
   Ausführung sucht ihn nicht neu. Sonst bestimmt die Ausführung das erste Ziel.

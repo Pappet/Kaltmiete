@@ -101,8 +101,9 @@ const AGENT: AgentId = AgentId(1);
 const TAP: ObjectId = ObjectId(1);
 const COUNTER: ObjectId = ObjectId(2);
 
-/// Tasks kurz vor Ladenschluss: Der Weg zur Bäckerei ist beim Start offen,
-/// nach dem Trinken aber nicht mehr.
+/// Tasks für `FirstOf`, deren erste Alternative nicht geht: kurz vor
+/// Ladenschluss (Weg zur Bäckerei beim Start offen, nach dem Trinken nicht
+/// mehr) und ein Untertask ohne passendes Objekt.
 const TASKS_CLOSING: &str = r#"
 #![enable(implicit_some)]
 TasksFile(
@@ -128,6 +129,21 @@ TasksFile(
             steps: [
                 Interact(id: "faucet.drink", at: "$home"),
                 GoTo("$shop"),
+            ],
+            max_duration: Hours(2),
+        ),
+        Task(
+            id: "test.first_of_subtask",
+            name: "Trinken, dann Hände waschen in der Bäckerei oder zu Hause",
+            bind_at_start: { "home": Home, "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "faucet.drink", at: "$home"),
+                FirstOf([
+                    SubTask(task: "hygiene.wash_hands_at", pass: { "place": "$shop" }),
+                    Interact(id: "faucet.wash_hands", at: "$home"),
+                ]),
             ],
             max_duration: Hours(2),
         ),
@@ -879,6 +895,27 @@ fn abort_applies_over_time_effects_pro_rata_without_completion_effects() {
         "Spaß {fun}"
     );
     assert!(holds_nothing(&sim, agent));
+}
+
+/// Ein Untertask als Alternative von `FirstOf` gilt in der Ausführung nur,
+/// wenn sein erster Schritt geht: Die Bäckerei hat keinen Wasserhahn, also
+/// nehmen Schätzung und Ausführung die zweite Alternative.
+#[test]
+fn first_of_skips_subtask_whose_first_step_fails() {
+    let reg = task_registry_with(false, &[TASKS_CLOSING]);
+    let (mut sim, agent) = world(&reg, 19);
+    begin_candidate_for_test(sim.world_mut(), AGENT, "test.first_of_subtask")
+        .expect("Task ist Kandidat");
+    let events = run_task(&mut sim, agent, 2);
+    assert_eq!(aborted(&events), None, "{events:?}");
+    assert_eq!(events.last().unwrap().kind, TaskEventKind::Finished);
+    assert_eq!(
+        started_steps(&events),
+        vec![
+            (0, Some("faucet.drink".to_owned()), Some(TAP)),
+            (1, Some("faucet.wash_hands".to_owned()), Some(TAP)),
+        ]
+    );
 }
 
 /// Änderung am laufenden Task für den Hash-Test.
