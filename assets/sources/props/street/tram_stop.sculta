@@ -1,0 +1,98 @@
+# Tram-Haltestelle (props/street/tram_stop.glb)
+# Kaltmiete Basic Asset – Deutsches Wartehäuschen mit Glasrückwand, Sitzbank, Fahrplan-Vitrine und „H“-Schild.
+# Ausrichtung: -Y ist offene Straßenseite/Gleisseite (+Z in glTF), +Y ist Rückwand (-Z in glTF).
+# Slot `wait`: offset (0, 0, 0), facing 0° (Blick nach -Y Richtung Tram).
+
+w = 3.10
+d = 1.48
+roof_z = 2.38
+
+# Anthrazit-Stahlkonstruktion (3 Rückpfosten, 1 linker Seitenpfosten, Dachrahmen)
+_post_bl = box(0.085, 0.085, roof_z, z0=0) | move(-w/2 + 0.08,  d/2 - 0.10, 0)
+_post_bm = box(0.085, 0.085, roof_z, z0=0) | move( 0.0,        d/2 - 0.10, 0)
+_post_br = box(0.085, 0.085, roof_z, z0=0) | move( w/2 - 0.08, d/2 - 0.10, 0)
+_post_fl = box(0.085, 0.085, roof_z, z0=0) | move(-w/2 + 0.08, -d/2 + 0.24, 0)
+
+# Kragarme für das Dach
+_arm_l = box(0.075, d, 0.09, at=(-w/2 + 0.08, 0, roof_z - 0.02))
+_arm_m = box(0.075, d, 0.09, at=( 0.0,        0, roof_z - 0.02))
+_arm_r = box(0.075, d, 0.09, at=( w/2 - 0.08, 0, roof_z - 0.02))
+
+# Umlaufende Dachblende (leicht überstehend)
+_fascia_f = box(w + 0.24, 0.07, 0.13, at=(0, -d/2 - 0.04, roof_z + 0.04))
+_fascia_b = box(w + 0.24, 0.07, 0.13, at=(0,  d/2 + 0.04, roof_z + 0.04))
+_fascia_l = box(0.07, d + 0.14, 0.13, at=(-w/2 - 0.09, 0, roof_z + 0.04))
+_fascia_r = box(0.07, d + 0.14, 0.13, at=( w/2 + 0.09, 0, roof_z + 0.04))
+
+# Untere Querstreben für Glasscheiben
+_rail_b = box(w - 0.16, 0.05, 0.06, at=(0, d/2 - 0.10, 0.20))
+_rail_t = box(w - 0.16, 0.05, 0.06, at=(0, d/2 - 0.10, roof_z - 0.10))
+
+frame = union([
+    _post_bl, _post_bm, _post_br, _post_fl,
+    _arm_l, _arm_m, _arm_r,
+    _fascia_f, _fascia_b, _fascia_l, _fascia_r,
+    _rail_b, _rail_t,
+]) | mat("transit_anthracite", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.40)
+
+# Dachscheibe (getöntes Glas / Polycarbonat)
+roof_glass = box(w + 0.14, d + 0.04, 0.025, at=(0, 0, roof_z + 0.055))
+  | mat("canopy_glass", color=(0.74, 0.84, 0.88), alpha=0.38, roughness=0.12, metallic=0.05)
+
+# Sicherheitsglas-Rückwände (2 Felder)
+back_glass = [
+    box(w/2 - 0.18, 0.016, roof_z - 0.34, at=(-w/4 + 0.02, d/2 - 0.10, 0.22 + (roof_z - 0.34)/2)),
+    box(w/2 - 0.18, 0.016, roof_z - 0.34, at=( w/4 - 0.02, d/2 - 0.10, 0.22 + (roof_z - 0.34)/2)),
+] | mat("shelter_glass", color=(0.80, 0.89, 0.92), alpha=0.30, roughness=0.08, metallic=0.05)
+
+# Linke Fahrplan-/CityLight-Vitrine (geschlossener Kasten als Windschutz links)
+_vit_box = box(0.16, 1.06, 1.92, z0=0.24)
+  | move(-w/2 + 0.08, 0.08, 0)
+  | bevel(vertical, 0.014, segs=1)
+vitrine_housing = _vit_box
+  | mat("transit_anthracite", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.40)
+
+# Beleuchtetes Fahrplan-/Plakatfeld in der linken Vitrine (beidseitig sichtbar)
+timetable_panel = box(0.175, 0.88, 1.56, z0=0.42)
+  | move(-w/2 + 0.08, 0.08, 0)
+  | mat("timetable_lit", color=(0.94, 0.92, 0.84), emissive=(0.88, 0.84, 0.72), emissive_strength=0.65, roughness=0.25)
+
+# Sitzbank an der Rückwand (Stahlstützen + 4 warme Holzlatten)
+_b_leg_l = box(0.05, 0.36, 0.44, z0=0) | move(-0.78, d/2 - 0.32, 0)
+_b_leg_r = box(0.05, 0.36, 0.44, z0=0) | move( 0.78, d/2 - 0.32, 0)
+bench_legs = union([_b_leg_l, _b_leg_r])
+  | mat("transit_anthracite", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.40)
+
+bench_slats = [
+    box(1.90, 0.075, 0.036, at=(0, d/2 - 0.46 + i * 0.095, 0.455))
+    | bevel(top_rim, 0.008, segs=1)
+    for i in range(4)
+] | mat("bench_wood", color=(0.56, 0.38, 0.22), roughness=0.68)
+
+# Klassischer Haltestellenmast rechts (+X) mit gelb-grünem „H“-Schild & Fahrplankasten
+pole_x = w/2 + 0.32
+pole_y = -0.30
+sign_pole = union([
+    cyl(0.036, 2.28, segs=18, z0=0) | move(pole_x, pole_y, 0),
+    cyl(0.075, 0.04, segs=18, z0=0) | move(pole_x, pole_y, 0),
+    box(0.24, 0.055, 0.42, at=(pole_x, pole_y - 0.05, 1.38)) | bevel(all, 0.006, segs=1),
+]) | mat("pole_silver", color=(0.70, 0.73, 0.76), metallic=0.84, roughness=0.30)
+
+# Gelbe Haltestellenscheibe (Verkehrszeichen 224)
+h_sign_disc = cyl(0.22, 0.024, segs=28, axis=y, at=(pole_x, pole_y, 2.48))
+  | mat("transit_yellow", color=(0.94, 0.78, 0.14), roughness=0.35)
+
+# Grüner Außenring des „H“-Schildes (beidseitig)
+_ring_outer = cyl(0.20, 0.030, segs=28, axis=y)
+_ring_inner = cyl(0.155, 0.05, segs=28, axis=y)
+h_sign_ring = (_ring_outer | cut(_ring_inner))
+  | move(pole_x, pole_y, 2.48)
+  | mat("transit_green", color=(0.10, 0.46, 0.22), roughness=0.35)
+
+# Grünes „H“ in der Mitte des Schildes (beidseitig lesbar)
+_h_l = box(0.038, 0.032, 0.19, at=(-0.055, 0, 0))
+_h_r = box(0.038, 0.032, 0.19, at=( 0.055, 0, 0))
+_h_mid = box(0.11, 0.032, 0.036, at=(0, 0, 0))
+h_letter = union([_h_l, _h_r, _h_mid])
+  | move(pole_x, pole_y, 2.48)
+  | mat("transit_green", color=(0.10, 0.46, 0.22), roughness=0.35)

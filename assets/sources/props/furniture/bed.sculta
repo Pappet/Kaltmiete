@@ -1,0 +1,62 @@
+# Bett (props/furniture/bed.glb)
+# Kaltmiete Basic Asset – Maßstab 1:1 in Metern, Boden bei z = 0.
+# Ausrichtung (Sculta Z-up -> glTF Y-up): -Y ist vorn (+Z in glTF), +Y ist Kopfteil (-Z in glTF).
+# Slot `sleep`: offset (0, 0, 0), facing 0° (Blickrichtung -Y / Fußende).
+
+# Gemeinsame Maße
+w = 1.16
+l = 2.04
+leg_h = 0.24
+rail_h = 0.16
+rail_t = 0.04
+head_h = 0.92
+foot_h = 0.50
+
+# Holzrahmen (warme Eiche)
+_leg = box(0.065, 0.065, leg_h, z0=0) | bevel(vertical, 0.008, segs=1)
+legs = [
+    _leg | move(-w/2 + 0.04, -l/2 + 0.04, 0),
+    _leg | move( w/2 - 0.04, -l/2 + 0.04, 0),
+    _leg | move(-w/2 + 0.04,  l/2 - 0.04, 0),
+    _leg | move( w/2 - 0.04,  l/2 - 0.04, 0),
+] | mat("wood_oak", color=(0.58, 0.41, 0.26), roughness=0.68)
+
+_side_l = box(rail_t, l - 0.06, rail_h, at=(-w/2 + rail_t/2 + 0.01, 0, leg_h + rail_h/2 - 0.04))
+_side_r = box(rail_t, l - 0.06, rail_h, at=( w/2 - rail_t/2 - 0.01, 0, leg_h + rail_h/2 - 0.04))
+_slat_base = box(w - 0.08, l - 0.10, 0.05, at=(0, 0, leg_h + 0.01))
+_head_panel = box(w, 0.055, head_h - leg_h + 0.06, at=(0, l/2 - 0.035, leg_h - 0.06 + (head_h - leg_h + 0.06)/2))
+  | bevel(top_rim, 0.012, segs=2)
+  | bevel(vertical, 0.010, segs=1)
+_foot_panel = box(w, 0.05, foot_h - leg_h + 0.06, at=(0, -l/2 + 0.035, leg_h - 0.06 + (foot_h - leg_h + 0.06)/2))
+  | bevel(top_rim, 0.010, segs=2)
+  | bevel(vertical, 0.008, segs=1)
+
+frame = union([_side_l, _side_r, _slat_base, _head_panel, _foot_panel])
+  | mat("wood_oak", color=(0.58, 0.41, 0.26), roughness=0.68)
+
+# Zierleiste am Kopfteil (dunkleres Holz)
+head_trim = box(w - 0.14, 0.02, 0.045, at=(0, l/2 - 0.068, head_h - 0.12))
+  | bevel(all, 0.005, segs=1)
+  | mat("wood_walnut", color=(0.38, 0.26, 0.17), roughness=0.62)
+
+# Matratze + Spannbettlaken (Cremeweiß)
+mattress = box(w - 0.10, l - 0.14, 0.19, z0=leg_h + 0.035)
+  | bevel(top_rim, 0.035, segs=2)
+  | bevel(vertical, 0.03, segs=2)
+  | mat("linen_cream", color=(0.90, 0.88, 0.83), roughness=0.86)
+
+# Bettdecke (gedecktes Taubenblau, über die unteren 2/3 gelegt)
+duvet = box(w - 0.06, l * 0.64, 0.075, at=(0, -0.26, leg_h + 0.235))
+  | bevel(top_rim, 0.032, segs=2)
+  | bevel(vertical, 0.03, segs=2)
+  | mat("fabric_slate", color=(0.36, 0.47, 0.55), roughness=0.88)
+
+# Umschlag der Decke am oberen Rand
+duvet_fold = box(w - 0.07, 0.14, 0.045, at=(0, 0.36, leg_h + 0.265))
+  | bevel(all, 0.016, segs=2)
+  | mat("linen_cream", color=(0.90, 0.88, 0.83), roughness=0.86)
+
+# Kopfkissen
+pillow = box(0.70, 0.40, 0.13, at=(0, l/2 - 0.32, leg_h + 0.275))
+  | bevel(all, 0.045, segs=2)
+  | mat("pillow_offwhite", color=(0.94, 0.92, 0.88), roughness=0.84)

@@ -1,0 +1,96 @@
+# Bäckerei-Theke (props/shop/bakery_counter.glb)
+# Kaltmiete Basic Asset – Verkaufstheke mit Glasvitrine, Backwaren und Kasse.
+# Ausrichtung: -Y ist Kundenseite (+Z in glTF), +Y ist Bedienseite (-Z in glTF).
+# Slots: `staff` bei (0, 0, -0.7) -> Sculta y=+0.7; `customer` bei (0, 0, 0.7) -> Sculta y=-0.7.
+
+w = 2.00
+d = 0.84
+counter_h = 0.90
+glass_h = 0.34
+
+# Dunkler Sockel
+plinth = box(w - 0.04, d - 0.06, 0.08, z0=0)
+  | mat("dark_metal", color=(0.18, 0.19, 0.21), metallic=0.6, roughness=0.45)
+
+# Holz-Korpus mit Arbeitsnische auf der Bedienseite (+Y)
+_body_outer = box(w, d, counter_h - 0.08, z0=0.075)
+  | bevel(vertical, 0.012, segs=1)
+_staff_recess = box(w - 0.16, 0.34, counter_h - 0.18, at=(0, d/2 - 0.14, 0.45))
+body = (_body_outer | cut(_staff_recess))
+  | mat("wood_oak", color=(0.60, 0.42, 0.25), roughness=0.65)
+
+# Vertikale Holzleisten an der Kundenfront (-Y)
+slats = [
+    box(0.035, 0.018, counter_h - 0.14, at=(-w/2 + 0.08 + i * 0.115, -d/2 - 0.006, 0.48))
+    | bevel(vertical, 0.004, segs=1)
+    for i in range(17)
+] | mat("wood_walnut", color=(0.40, 0.27, 0.16), roughness=0.60)
+
+# Helle Naturstein-Arbeitsplatte
+countertop = box(w + 0.04, d + 0.04, 0.04, z0=counter_h - 0.02)
+  | bevel(top_rim, 0.008, segs=1)
+  | bevel(vertical, 0.010, segs=1)
+  | mat("stone_cream", color=(0.86, 0.83, 0.77), roughness=0.38)
+
+# Glasvitrine links & mittig (x von -0.96 bis +0.34)
+vit_w = 1.32
+vit_cx = -0.30
+vit_d = 0.56
+vit_cy = -0.10
+
+# Messing-Rahmen der Vitrine
+_v_post_fl = box(0.022, 0.022, glass_h, z0=counter_h + 0.01) | move(vit_cx - vit_w/2 + 0.015, vit_cy - vit_d/2 + 0.015, 0)
+_v_post_fr = box(0.022, 0.022, glass_h, z0=counter_h + 0.01) | move(vit_cx + vit_w/2 - 0.015, vit_cy - vit_d/2 + 0.015, 0)
+_v_post_bl = box(0.022, 0.022, glass_h, z0=counter_h + 0.01) | move(vit_cx - vit_w/2 + 0.015, vit_cy + vit_d/2 - 0.015, 0)
+_v_post_br = box(0.022, 0.022, glass_h, z0=counter_h + 0.01) | move(vit_cx + vit_w/2 - 0.015, vit_cy + vit_d/2 - 0.015, 0)
+_v_rail_f = box(vit_w, 0.022, 0.022, at=(vit_cx, vit_cy - vit_d/2 + 0.015, counter_h + glass_h))
+_v_rail_b = box(vit_w, 0.022, 0.022, at=(vit_cx, vit_cy + vit_d/2 - 0.015, counter_h + glass_h))
+_v_rail_l = box(0.022, vit_d, 0.022, at=(vit_cx - vit_w/2 + 0.015, vit_cy, counter_h + glass_h))
+_v_rail_r = box(0.022, vit_d, 0.022, at=(vit_cx + vit_w/2 - 0.015, vit_cy, counter_h + glass_h))
+vitrine_frame = union([_v_post_fl, _v_post_fr, _v_post_bl, _v_post_br, _v_rail_f, _v_rail_b, _v_rail_l, _v_rail_r])
+  | mat("bakery_brass", color=(0.76, 0.60, 0.28), metallic=0.82, roughness=0.30)
+
+# Glasscheiben (Front, Deckel, beide Seiten; Bedienseite +Y bleibt offen)
+_g_front = box(vit_w - 0.04, 0.010, glass_h - 0.02, at=(vit_cx, vit_cy - vit_d/2 + 0.015, counter_h + glass_h/2))
+_g_top = box(vit_w - 0.02, vit_d - 0.02, 0.010, at=(vit_cx, vit_cy, counter_h + glass_h + 0.01))
+_g_left = box(0.010, vit_d - 0.04, glass_h - 0.02, at=(vit_cx - vit_w/2 + 0.015, vit_cy, counter_h + glass_h/2))
+_g_right = box(0.010, vit_d - 0.04, glass_h - 0.02, at=(vit_cx + vit_w/2 - 0.015, vit_cy, counter_h + glass_h/2))
+vitrine_glass = union([_g_front, _g_top, _g_left, _g_right])
+  | mat("display_glass", color=(0.82, 0.90, 0.92), alpha=0.28, roughness=0.06, metallic=0.05)
+
+# Zwei Backbleche in der Auslage
+trays = [
+    box(0.56, 0.40, 0.016, z0=counter_h + 0.022) | move(-0.62, -0.10, 0),
+    box(0.56, 0.40, 0.016, z0=counter_h + 0.022) | move( 0.02, -0.10, 0),
+] | mat("tray_steel", color=(0.68, 0.70, 0.72), metallic=0.85, roughness=0.32)
+
+# Stilisierte Brotlaibe (links) und Brötchen (rechts)
+loaves = [
+    box(0.20, 0.12, 0.085, z0=counter_h + 0.038)
+    | bevel(top_rim, 0.036, segs=2)
+    | bevel(vertical, 0.03, segs=2)
+    | move(-0.74 + (i % 2) * 0.24, -0.19 + floor(i / 2) * 0.18, 0)
+    for i in range(4)
+] | mat("bread_crust", color=(0.68, 0.42, 0.18), roughness=0.78)
+
+rolls = [
+    sphere(0.042, segs=14, rings=10)
+    | scale(1.15, 0.95, 0.72)
+    | move(-0.16 + (i % 4) * 0.12, -0.20 + floor(i / 4) * 0.11, counter_h + 0.064)
+    for i in range(12)
+] | mat("roll_golden", color=(0.78, 0.56, 0.26), roughness=0.72)
+
+# Kasse rechts auf der Theke (x = +0.68)
+_pos_base = box(0.36, 0.34, 0.09, z0=counter_h + 0.02) | bevel(top_rim, 0.008, segs=1) | move(0.66, 0.04, 0)
+_pos_neck = box(0.10, 0.08, 0.14, at=(0.66, 0.08, counter_h + 0.15))
+_pos_screen = box(0.28, 0.035, 0.18, at=(0, 0, 0))
+  | bevel(all, 0.006, segs=1)
+  | rot(-28, 0, 0)
+  | move(0.66, 0.06, counter_h + 0.24)
+cash_register = union([_pos_base, _pos_neck, _pos_screen])
+  | mat("pos_anthracite", color=(0.18, 0.19, 0.21), metallic=0.25, roughness=0.40)
+
+pos_display = box(0.24, 0.012, 0.14, at=(0, 0, 0))
+  | rot(-28, 0, 0)
+  | move(0.66, 0.075, counter_h + 0.24)
+  | mat("pos_screen", color=(0.22, 0.55, 0.72), emissive=(0.16, 0.42, 0.58), emissive_strength=0.9, roughness=0.2)

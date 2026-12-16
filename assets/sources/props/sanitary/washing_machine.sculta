@@ -1,0 +1,60 @@
+# Waschmaschine (props/sanitary/washing_machine.glb)
+# Kaltmiete Basic Asset – Frontlader-Waschmaschine (60×58×85 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Bullauge/Bedienfront (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+w = 0.60
+d = 0.58
+h = 0.85
+
+# Vier kleine Nivellierfüße
+_foot = cyl(0.022, 0.025, segs=12, z0=0)
+feet = [
+    _foot | move(-w/2 + 0.06, -d/2 + 0.06, 0),
+    _foot | move( w/2 - 0.06, -d/2 + 0.06, 0),
+    _foot | move(-w/2 + 0.06,  d/2 - 0.06, 0),
+    _foot | move( w/2 - 0.06,  d/2 - 0.06, 0),
+] | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.75)
+
+# Hauptgehäuse mit Aussparung für das Bullauge
+_body_box = box(w, d, h - 0.02, z0=0.02)
+  | bevel(vertical, 0.012, segs=2)
+  | bevel(top_rim, 0.008, segs=1)
+_drum_cut = cyl(0.165, 0.16, segs=28, axis=y, at=(0, -d/2 + 0.04, 0.43))
+body = (_body_box | cut(_drum_cut))
+  | mat("appliance_white", color=(0.92, 0.92, 0.90), roughness=0.25)
+
+# Trommel-Innenraum (Edelstahl-Rückwand im Bullauge sichtbar)
+drum_inner = cyl(0.160, 0.06, segs=24, axis=y, at=(0, -d/2 + 0.11, 0.43))
+  | mat("drum_steel", color=(0.54, 0.57, 0.60), metallic=0.88, roughness=0.35)
+
+# Bullaugen-Rahmen (Chrom/Silber-Ring + Griff)
+_ring_outer = cyl(0.215, 0.048, segs=32, axis=y)
+_ring_inner = cyl(0.152, 0.08, segs=28, axis=y)
+_ring = (_ring_outer | cut(_ring_inner)) | move(0, -d/2 - 0.015, 0.43)
+_latch = box(0.028, 0.030, 0.085, at=(0.195, -d/2 - 0.028, 0.43)) | bevel(all, 0.006, segs=1)
+door_ring = union([_ring, _latch])
+  | smooth(35)
+  | mat("chrome", color=(0.80, 0.82, 0.85), metallic=0.90, roughness=0.20)
+
+# Gewölbtes Bullaugen-Glas (halbtransparent)
+door_glass = sphere(0.16, segs=24, rings=14)
+  | scale(0.95, 0.25, 0.95)
+  | move(0, -d/2 - 0.012, 0.43)
+  | smooth(45)
+  | mat("door_glass", color=(0.24, 0.30, 0.34), alpha=0.45, roughness=0.08, metallic=0.10)
+
+# Waschmittelschublade oben links
+detergent_drawer = box(0.17, 0.022, 0.11, at=(-0.18, -d/2 - 0.006, h - 0.085))
+  | bevel(all, 0.005, segs=1)
+  | mat("appliance_white", color=(0.90, 0.90, 0.88), roughness=0.28)
+
+# Programmwahlschalter mittig oben + Display rechts
+dial = cyl(0.032, 0.028, segs=22, axis=y, at=(0.0, -d/2 - 0.014, h - 0.085))
+  | mat("chrome", color=(0.80, 0.82, 0.85), metallic=0.90, roughness=0.22)
+
+display_panel = box(0.15, 0.014, 0.065, at=(0.17, -d/2 - 0.006, h - 0.085))
+  | bevel(all, 0.004, segs=1)
+  | mat("panel_dark", color=(0.14, 0.16, 0.18), roughness=0.25)
+
+status_led = box(0.06, 0.008, 0.022, at=(0.17, -d/2 - 0.012, h - 0.085))
+  | mat("led_cyan", color=(0.25, 0.78, 0.90), emissive=(0.20, 0.72, 0.88), emissive_strength=1.4, roughness=0.2)

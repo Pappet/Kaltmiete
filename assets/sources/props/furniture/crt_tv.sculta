@@ -1,0 +1,60 @@
+# Röhrenfernseher (props/furniture/crt_tv.glb)
+# Kaltmiete Basic Asset – Klassischer 90er-Röhrenfernseher mit V-Antenne (z. B. für Altbau/Bruchbude).
+# Ausrichtung: Bildschirm zeigt nach -Y (+Z in glTF), Boden bei z = 0 (steht z. B. auf Tisch oder Lowboard).
+
+w = 0.64
+d = 0.44
+h = 0.50
+
+# Vier kleine Gummifüße (alle sauber unter dem Hauptgehäuse)
+_foot = cyl(0.022, 0.022, segs=12, z0=0)
+feet = [
+    _foot | move(-w/2 + 0.07, -0.17, 0),
+    _foot | move( w/2 - 0.07, -0.17, 0),
+    _foot | move(-w/2 + 0.07,  0.00, 0),
+    _foot | move( w/2 - 0.07,  0.00, 0),
+] | mat("rubber_dark", color=(0.12, 0.12, 0.13), roughness=0.80)
+
+# Hauptgehäuse (Kunststoff-Anthrazit mit typischem verjüngtem Röhren-Rücken)
+_front_shell = box(w, 0.26, h - 0.02, at=(0, -0.09, 0.02 + (h - 0.02)/2))
+  | bevel(vertical, 0.022, segs=2)
+  | bevel(top_rim, 0.016, segs=2)
+_rear_hump = box(w - 0.16, 0.20, h - 0.14, at=(0, 0.12, 0.02 + (h - 0.02)/2))
+  | bevel(vertical, 0.024, segs=2)
+  | bevel(top_rim, 0.018, segs=2)
+_screen_recess = box(0.44, 0.06, 0.34, at=(-0.05, -0.22, 0.28))
+  | bevel(vertical, 0.02, segs=2)
+
+housing = (union([_front_shell, _rear_hump]) | cut(_screen_recess))
+  | mat("crt_plastic", color=(0.24, 0.25, 0.27), roughness=0.48)
+
+# Leicht gewölbte, abgerundet-rechteckige Glas-Bildröhre
+screen = box(0.43, 0.055, 0.33, at=(-0.05, -0.195, 0.28))
+  | bevel(all, 0.022, segs=2)
+  | smooth(45)
+  | mat("crt_glass", color=(0.13, 0.16, 0.18), metallic=0.14, roughness=0.10)
+
+# Bedienleiste rechts (2 Drehregler, Netzschalter, Lautsprecherschlitze)
+knobs = [
+    cyl(0.022, 0.024, segs=18, axis=y, at=(0.245, -0.225, 0.38)),
+    cyl(0.022, 0.024, segs=18, axis=y, at=(0.245, -0.225, 0.31)),
+] | mat("chrome", color=(0.76, 0.78, 0.80), metallic=0.86, roughness=0.25)
+
+power_btn = box(0.028, 0.020, 0.020, at=(0.245, -0.222, 0.12))
+  | mat("btn_red", color=(0.72, 0.18, 0.16), roughness=0.40)
+
+speaker_bars = [
+    box(0.075, 0.012, 0.008, at=(0.245, -0.221, 0.165 + i * 0.018))
+    for i in range(6)
+] | mat("grille_dark", color=(0.12, 0.13, 0.14), roughness=0.65)
+
+# Zimmerantenne (V-Hasenohren oben drauf)
+_ant_base = box(0.14, 0.08, 0.026, z0=h) | bevel(top_rim, 0.006, segs=1) | move(0, -0.05, 0)
+ant_base = _ant_base | mat("rubber_dark", color=(0.14, 0.15, 0.16), roughness=0.55)
+
+_rod_l = cyl(0.004, 0.38, segs=10, z0=0) | rot(0, -32, 0) | move(-0.03, -0.05, h + 0.02)
+_rod_r = cyl(0.004, 0.38, segs=10, z0=0) | rot(0,  32, 0) | move( 0.03, -0.05, h + 0.02)
+_tip_l = sphere(0.009, segs=10, rings=8) | move(-0.23, -0.05, h + 0.34)
+_tip_r = sphere(0.009, segs=10, rings=8) | move( 0.23, -0.05, h + 0.34)
+antenna = union([_rod_l, _rod_r, _tip_l, _tip_r])
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)

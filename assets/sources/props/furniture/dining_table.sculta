@@ -1,0 +1,32 @@
+# Esstisch (props/furniture/dining_table.glb)
+# Kaltmiete Basic Asset – Klassischer Holz-Esstisch (140×80 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist vorn (+Z in glTF).
+
+w = 1.40
+d = 0.80
+h = 0.75
+top_t = 0.036
+
+# Tischplatte mit abgerundeter Kante
+tabletop = box(w, d, top_t, z0=h - top_t)
+  | bevel(vertical, 0.012, segs=2)
+  | bevel(top_rim, 0.007, segs=1)
+  | mat("wood_oak", color=(0.58, 0.41, 0.25), roughness=0.62)
+
+# Umlaufende Zarge unter der Tischplatte
+_apron_f = box(w - 0.18, 0.028, 0.085, at=(0, -d/2 + 0.075, h - top_t - 0.042))
+_apron_b = box(w - 0.18, 0.028, 0.085, at=(0,  d/2 - 0.075, h - top_t - 0.042))
+_apron_l = box(0.028, d - 0.18, 0.085, at=(-w/2 + 0.075, 0, h - top_t - 0.042))
+_apron_r = box(0.028, d - 0.18, 0.085, at=( w/2 - 0.075, 0, h - top_t - 0.042))
+apron = union([_apron_f, _apron_b, _apron_l, _apron_r])
+  | mat("wood_walnut", color=(0.44, 0.30, 0.18), roughness=0.65)
+
+# Vier leicht verjüngte Tischbeine
+_leg = box(0.058, 0.058, h - top_t + 0.005, z0=0)
+  | bevel(vertical, 0.008, segs=1)
+legs = [
+    _leg | move(-w/2 + 0.08, -d/2 + 0.08, 0),
+    _leg | move( w/2 - 0.08, -d/2 + 0.08, 0),
+    _leg | move(-w/2 + 0.08,  d/2 - 0.08, 0),
+    _leg | move( w/2 - 0.08,  d/2 - 0.08, 0),
+] | mat("wood_walnut", color=(0.44, 0.30, 0.18), roughness=0.65)

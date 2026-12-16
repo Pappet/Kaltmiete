@@ -1,0 +1,78 @@
+# Bäckerei-Backofen (props/shop/bakery_oven.glb)
+# Kaltmiete Basic Asset – Dreietagiger Gewerbe-Etagenbackofen mit Dunstabzug.
+# Ausrichtung: -Y ist Bedienfront mit Backtüren (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+# Slot `bake`: offset (0, 0, 0.8) -> in Sculta y = -0.8, facing 180° (Blick zum Ofen).
+
+w = 1.48
+d = 0.94
+base_h = 0.62
+deck_h = 0.36
+decks_top = base_h + 3 * deck_h
+hood_h = 0.32
+
+# Untergestell (Edelstahl-Rahmen mit 4 Füßen und Blech-Ablagen)
+_leg = box(0.055, 0.055, base_h, z0=0)
+_base_legs = [
+    _leg | move(-w/2 + 0.04, -d/2 + 0.04, 0),
+    _leg | move( w/2 - 0.04, -d/2 + 0.04, 0),
+    _leg | move(-w/2 + 0.04,  d/2 - 0.04, 0),
+    _leg | move( w/2 - 0.04,  d/2 - 0.04, 0),
+]
+_shelf_1 = box(w - 0.12, d - 0.12, 0.025, z0=0.16)
+_shelf_2 = box(w - 0.12, d - 0.12, 0.025, z0=0.38)
+stand = union(_base_legs + [_shelf_1, _shelf_2])
+  | mat("steel_dark", color=(0.56, 0.58, 0.61), metallic=0.86, roughness=0.34)
+
+# Hauptkorpus der drei Backkammern (gebürsteter Edelstahl)
+oven_body = box(w, d, 3 * deck_h, z0=base_h)
+  | bevel(vertical, 0.015, segs=1)
+  | mat("brushed_steel", color=(0.74, 0.76, 0.78), metallic=0.88, roughness=0.28)
+
+# Drei Backofentüren links/mittig (x = -0.14) mit Sichtfenstern
+door_w = 1.06
+door_cx = -0.14
+deck_doors = [
+    box(door_w, 0.032, deck_h - 0.06, at=(door_cx, -d/2 - 0.012, base_h + deck_h/2 + i * deck_h))
+    | bevel(all, 0.006, segs=1)
+    | cut(box(door_w - 0.16, 0.04, deck_h - 0.16, at=(door_cx, -d/2 - 0.015, base_h + deck_h/2 + i * deck_h)))
+    for i in range(3)
+] | mat("steel_dark", color=(0.48, 0.50, 0.53), metallic=0.85, roughness=0.32)
+
+# Warm leuchtende Backkammer-Sichtfenster (Ofenglut)
+deck_windows = [
+    box(door_w - 0.165, 0.014, deck_h - 0.165, at=(door_cx, -d/2 - 0.010, base_h + deck_h/2 + i * deck_h))
+    for i in range(3)
+] | mat("oven_glow", color=(0.92, 0.55, 0.22), emissive=(0.95, 0.48, 0.14), emissive_strength=1.4, roughness=0.14)
+
+# Stabile Türgriffe (dunkles wärmeisoliertes Griffrohr + Halter)
+handles = [
+    union([
+        cyl(0.012, door_w - 0.20, segs=14, axis=x, at=(door_cx, -d/2 - 0.062, base_h + deck_h - 0.055 + i * deck_h)),
+        cyl(0.009, 0.042, segs=12, axis=y, at=(door_cx - door_w/2 + 0.14, -d/2 - 0.042, base_h + deck_h - 0.055 + i * deck_h)),
+        cyl(0.009, 0.042, segs=12, axis=y, at=(door_cx + door_w/2 - 0.14, -d/2 - 0.042, base_h + deck_h - 0.055 + i * deck_h)),
+    ])
+    for i in range(3)
+] | mat("handle_dark", color=(0.16, 0.17, 0.19), roughness=0.45)
+
+# Steuerungs-Säule rechts (dunkle Blende + Drehregler + Anzeigen)
+control_panel = box(0.24, 0.026, 3 * deck_h - 0.08, at=(w/2 - 0.16, -d/2 - 0.010, base_h + 1.5 * deck_h))
+  | bevel(all, 0.005, segs=1)
+  | mat("panel_anthracite", color=(0.18, 0.19, 0.21), metallic=0.3, roughness=0.42)
+
+control_dials = [
+    cyl(0.018, 0.024, segs=16, axis=y, at=(w/2 - 0.16 + ((j % 2) * 0.09 - 0.045), -d/2 - 0.028, base_h + 0.14 + floor(j / 2) * 0.36))
+    for j in range(6)
+] | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.20)
+
+temp_displays = [
+    box(0.11, 0.010, 0.045, at=(w/2 - 0.16, -d/2 - 0.022, base_h + 0.26 + i * 0.36))
+    for i in range(3)
+] | mat("led_amber", color=(0.95, 0.35, 0.12), emissive=(0.95, 0.30, 0.08), emissive_strength=1.6, roughness=0.2)
+
+# Dunstabzugshaube oben (leicht nach vorn überstehend)
+_hood_box = box(w + 0.04, d + 0.18, hood_h, at=(0, -0.09, decks_top + hood_h/2))
+  | bevel(top_rim, 0.02, segs=1)
+  | bevel(vertical, 0.015, segs=1)
+_flue = cyl(0.11, 0.16, segs=20, z0=decks_top + hood_h - 0.01) | move(0, 0.14, 0)
+hood = union([_hood_box, _flue])
+  | mat("brushed_steel", color=(0.74, 0.76, 0.78), metallic=0.88, roughness=0.28)

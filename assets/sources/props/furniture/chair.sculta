@@ -1,0 +1,45 @@
+# Holzstuhl (props/furniture/chair.glb)
+# Kaltmiete Basic Asset – Klassischer Altbau-Holzstuhl mit Lattenlehne und Sitzpolster.
+# Ausrichtung: -Y ist vorn (+Z in glTF), +Y ist Rückenlehne (-Z in glTF), Boden bei z = 0.
+
+w = 0.44
+d = 0.44
+seat_z = 0.45
+back_h = 0.88
+
+# Beine (hinten bis zur Lehne durchgehend)
+_leg_f = box(0.036, 0.036, seat_z, z0=0) | bevel(vertical, 0.006, segs=1)
+_leg_b = box(0.038, 0.038, back_h, z0=0) | bevel(vertical, 0.006, segs=1) | bevel(top_rim, 0.006, segs=1)
+
+# Zargen & Querstreben
+_rail_f = box(w - 0.06, 0.024, 0.055, at=(0, -d/2 + 0.035, seat_z - 0.035))
+_rail_b = box(w - 0.06, 0.024, 0.055, at=(0,  d/2 - 0.035, seat_z - 0.035))
+_rail_l = box(0.024, d - 0.06, 0.055, at=(-w/2 + 0.035, 0, seat_z - 0.035))
+_rail_r = box(0.024, d - 0.06, 0.055, at=( w/2 - 0.035, 0, seat_z - 0.035))
+_brace_l = box(0.020, d - 0.06, 0.026, at=(-w/2 + 0.035, 0, 0.16))
+_brace_r = box(0.020, d - 0.06, 0.026, at=( w/2 - 0.035, 0, 0.16))
+
+# Drei waagerechte Rückenlehnen-Latten
+_slat_1 = box(w - 0.05, 0.022, 0.075, at=(0, d/2 - 0.035, back_h - 0.065)) | bevel(all, 0.005, segs=1)
+_slat_2 = box(w - 0.05, 0.020, 0.055, at=(0, d/2 - 0.035, back_h - 0.175)) | bevel(all, 0.004, segs=1)
+_slat_3 = box(w - 0.05, 0.020, 0.055, at=(0, d/2 - 0.035, back_h - 0.275)) | bevel(all, 0.004, segs=1)
+
+frame = union([
+    _leg_f | move(-w/2 + 0.035, -d/2 + 0.035, 0),
+    _leg_f | move( w/2 - 0.035, -d/2 + 0.035, 0),
+    _leg_b | move(-w/2 + 0.035,  d/2 - 0.035, 0),
+    _leg_b | move( w/2 - 0.035,  d/2 - 0.035, 0),
+    _rail_f, _rail_b, _rail_l, _rail_r, _brace_l, _brace_r,
+    _slat_1, _slat_2, _slat_3,
+]) | mat("wood_oak", color=(0.56, 0.39, 0.24), roughness=0.65)
+
+# Holz-Sitzbrett
+seat_board = box(w + 0.01, d - 0.02, 0.026, at=(0, -0.01, seat_z + 0.005))
+  | bevel(top_rim, 0.006, segs=1)
+  | bevel(vertical, 0.012, segs=2)
+  | mat("wood_oak", color=(0.56, 0.39, 0.24), roughness=0.65)
+
+# Dünnes Stoff-Sitzpolster (gedecktes Salbeigrün)
+cushion = box(w - 0.06, d - 0.09, 0.032, at=(0, -0.02, seat_z + 0.028))
+  | bevel(all, 0.010, segs=2)
+  | mat("fabric_sage", color=(0.42, 0.50, 0.42), roughness=0.88)
