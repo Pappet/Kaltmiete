@@ -21,7 +21,10 @@ use crate::determinism::StateHasher;
 use crate::economy::AccountId;
 use crate::execution::AbortReason;
 use bevy_ecs::prelude::*;
-use city_content::{GoodsBalance, GoodsDef, Registry};
+use city_content::{
+    GoodsBalance, GoodsDef, Interaction, PAID_GOODS_TAG, Registry, UNPAID_GOODS_TAG,
+};
+use city_core::rules::{Condition, Effect};
 use city_core::{AgentId, ItemId, Money, ObjectId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -843,5 +846,524 @@ impl GoodsRules {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Vertrag mit Warensicht (Entwurf 1.4, 3.2)
+// ---------------------------------------------------------------------------
+
+/// Ware, wie der Vertrag sie sieht: echt aus [`Items`] oder in der Schätzung
+/// erwartet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldGoods {
+    /// `None` für erwartete Ware (Schätzung) und für Ware, die erst der Plan
+    /// nimmt; die ID entsteht in [`Items::apply`].
+    pub item: Option<ItemId>,
+    pub good: String,
+    pub qty: u32,
+    pub owner: Option<AccountId>,
+    pub status: ItemStatus,
+    /// Gehört zum laufenden Task (in der Welt: ein Waren-Binding im Rahmen
+    /// des Aufrufers; in der Schätzung jeder erwartete Posten).
+    /// `ConsumeTag` nimmt solche Posten zuerst.
+    pub from_task: bool,
+}
+
+impl HeldGoods {
+    fn of(id: ItemId, item: &Item, from_task: bool) -> Self {
+        Self {
+            item: Some(id),
+            good: item.good.clone(),
+            qty: item.qty,
+            owner: item.owner.clone(),
+            status: item.status,
+            from_task,
+        }
+    }
+
+    /// Eigene Ware: Eigentümer ist die Haushaltskasse des Akteurs. Ohne
+    /// Haushalt ist keine Ware eigen, auch keine herrenlose.
+    fn is_own(&self, household: Option<&AccountId>) -> bool {
+        matches!((self.owner.as_ref(), household), (Some(o), Some(h)) if o == h)
+    }
+
+    /// Unbezahlte Ware des Betriebs `business`.
+    fn is_unpaid_of(&self, business: Option<&AccountId>) -> bool {
+        matches!(self.status, ItemStatus::Unpaid { .. })
+            && business.is_some_and(|b| self.owner.as_ref() == Some(b))
+    }
+
+    /// Trägt der Posten den Tag `tag` (Tags des Warentyps oder vom Status
+    /// abgeleitet)? `unpaid_goods`: unbezahlte Ware des Objekt-Betriebs;
+    /// `paid_goods`: eigene bezahlte Ware; ein Content-Tag: eigene bezahlte
+    /// Ware dieses Typs.
+    fn has_tag(
+        &self,
+        tag: &str,
+        household: Option<&AccountId>,
+        business: Option<&AccountId>,
+        catalog: &GoodsCatalog,
+    ) -> bool {
+        if tag == UNPAID_GOODS_TAG {
+            return self.is_unpaid_of(business);
+        }
+        let own_paid = self.status == ItemStatus::Owned && self.is_own(household);
+        if tag == PAID_GOODS_TAG {
+            return own_paid;
+        }
+        own_paid
+            && catalog
+                .goods
+                .get(&self.good)
+                .is_some_and(|g| g.tags.iter().any(|t| t == tag))
+    }
+}
+
+/// Was der Vertrag über den Akteur wissen muss (Entwurf 3.2). In der Welt
+/// aus `Ledger` und [`Items`] gebaut ([`ActorInWorld`]), in der Schätzung aus
+/// der Sicht der Bewertung.
+#[derive(Clone, Copy, Debug)]
+pub struct ActorGoods<'a> {
+    pub agent: AgentId,
+    /// Haushaltskasse (Eigentümer eigener Ware), `None` ohne Haushalt.
+    pub household: Option<&'a AccountId>,
+    /// Kassenstand der Haushaltskasse, `None` ohne Kasse.
+    pub balance: Option<Money>,
+    /// Getragene Ware (echt oder erwartet).
+    pub held: &'a [HeldGoods],
+}
+
+impl ActorGoods<'_> {
+    /// Ohne Waren und Haushalt, nur der Kassenstand. **Nur in Tests**: Ein
+    /// Produktionsaufrufer mit leerer Tasche ließe `ConsumeTag` und
+    /// `StoreGoods` in der Ausführung scheitern, während die Schätzung den
+    /// Task für gültig hält.
+    #[cfg(test)]
+    pub const fn money_only(agent: AgentId, balance: Option<Money>) -> ActorGoods<'static> {
+        ActorGoods {
+            agent,
+            household: None,
+            balance,
+            held: &[],
+        }
+    }
+}
+
+/// Was der Vertrag über das Objekt wissen muss.
+#[derive(Clone, Copy, Debug)]
+pub struct ObjectGoods<'a> {
+    pub object: ObjectId,
+    /// Betrieb des Objekt-Orts (`AccountDirectory`), `None` außerhalb von
+    /// Betrieben.
+    pub business: Option<&'a AccountId>,
+    /// Ware im Objekt, nach `ItemId`.
+    pub stock: &'a [HeldGoods],
+}
+
+/// Plan der Waren-Effekte einer Interaktion für den zahlenden Akteur.
+/// Vertrag, Abschluss und Schätzung rechnen mit demselben Plan.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GoodsPlan {
+    /// Änderungen am Warenzustand; nur für Posten mit bekannter ID (in der
+    /// Schätzung entsteht für erwartete Ware keine Änderung). Nie aus einer
+    /// Schätzung an [`Items::check`] oder [`Items::apply`] geben.
+    pub changes: Vec<ItemChange>,
+    /// Preis an den Betrieb (`PayForGoods`), sonst 0.
+    pub price: Money,
+    /// Bedürfnisgewinne des verbrauchten Postens (`ConsumeTag`).
+    pub gains: BTreeMap<String, i32>,
+    /// Sicht des Akteurs nach dem Plan.
+    pub held_after: Vec<HeldGoods>,
+    /// Index in `changes`, dessen Ergebnis-ID ein `bind` bekommt
+    /// (`TakeGoods`).
+    pub bind_change: Option<usize>,
+    /// Die Posten, die `PayForGoods` bezahlt, so wie sie vorher waren.
+    pub paid: Vec<HeldGoods>,
+}
+
+/// Warum der Waren-Plan einer Interaktion nicht aufgeht.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum GoodsError {
+    #[error("unbekannter Warentyp `{0}`")]
+    UnknownGood(String),
+    #[error("Objekt gehört zu keinem Betrieb")]
+    NoBusiness,
+    #[error("Akteur hat keine Haushaltskasse")]
+    NoHousehold,
+    #[error("`{good}` ist nicht vorrätig")]
+    OutOfStock { good: String },
+    #[error("keine unbezahlte Ware dieses Betriebs")]
+    NothingToPay,
+    #[error("keine eigene Ware mit Tag `{tag}`")]
+    NothingOwned { tag: String },
+}
+
+/// Hat die Interaktion Waren-Effekte (`TakeGoods`, `PayForGoods`,
+/// `StoreGoods`, `ConsumeTag`)?
+pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
+    interaction.effects.iter().any(|e| {
+        matches!(
+            e,
+            Effect::TakeGoods(_)
+                | Effect::PayForGoods
+                | Effect::StoreGoods(_)
+                | Effect::ConsumeTag(_)
+        )
+    })
+}
+
+/// Braucht der Vertrag der Interaktion eine Warensicht (Waren-Effekte oder
+/// die Bedingungen `InventoryHasTag`/`MoneyCoversGoods`)?
+pub(crate) fn needs_goods_view(interaction: &Interaction) -> bool {
+    has_goods_effects(interaction)
+        || interaction.conditions.iter().any(|c| {
+            matches!(
+                c,
+                Condition::InventoryHasTag(_) | Condition::MoneyCoversGoods
+            )
+        })
+}
+
+/// Preis je Stück aus dem Katalog.
+fn unit_price(catalog: &GoodsCatalog, good: &str) -> Result<Money, GoodsError> {
+    catalog
+        .goods
+        .get(good)
+        .map(|g| g.price)
+        .ok_or_else(|| GoodsError::UnknownGood(good.to_owned()))
+}
+
+/// Preis von `qty` Stück.
+fn price_of(catalog: &GoodsCatalog, good: &str, qty: u32) -> Result<Money, GoodsError> {
+    Ok(Money::from_cents(
+        unit_price(catalog, good)?.cents() * i64::from(qty),
+    ))
+}
+
+/// `InventoryHasTag(tag)` für den zahlenden Akteur: Trägt er einen Posten mit
+/// diesem (abgeleiteten) Tag?
+pub(crate) fn inventory_has_tag(
+    actor: &ActorGoods<'_>,
+    object: &ObjectGoods<'_>,
+    tag: &str,
+    catalog: &GoodsCatalog,
+) -> bool {
+    actor
+        .held
+        .iter()
+        .any(|h| h.has_tag(tag, actor.household, object.business, catalog))
+}
+
+/// Preis der getragenen unbezahlten Ware des Objekt-Betriebs (Grundlage von
+/// `MoneyCoversGoods` und `PayForGoods`). Unbekannte Warentypen zählen nicht;
+/// sie scheitern im Plan.
+pub(crate) fn unpaid_price(
+    actor: &ActorGoods<'_>,
+    object: &ObjectGoods<'_>,
+    catalog: &GoodsCatalog,
+) -> Money {
+    actor
+        .held
+        .iter()
+        .filter(|h| h.is_unpaid_of(object.business))
+        .filter_map(|h| price_of(catalog, &h.good, h.qty).ok())
+        .sum()
+}
+
+/// Plan der Waren-Effekte einer Interaktion für den zahlenden Akteur
+/// (Entwurf 1.4). Die Effekte wirken in ihrer Reihenfolge; jeder sieht die
+/// Tasche nach dem vorigen. Rein: ändert nichts.
+pub(crate) fn plan_effects(
+    interaction: &Interaction,
+    actor: &ActorGoods<'_>,
+    object: &ObjectGoods<'_>,
+    catalog: &GoodsCatalog,
+    rules: &GoodsRules,
+) -> Result<GoodsPlan, GoodsError> {
+    let bag = ItemLocation::Carried {
+        agent: actor.agent,
+        slot: CarrySlot::Bag,
+    };
+    let mut plan = GoodsPlan {
+        held_after: actor.held.to_vec(),
+        ..GoodsPlan::default()
+    };
+    // Bestand im Objekt nach den bisherigen Effekten (Entnahmen, Verzehr).
+    let mut stock: Vec<HeldGoods> = object.stock.to_vec();
+    for effect in &interaction.effects {
+        match effect {
+            Effect::TakeGoods(good) => {
+                unit_price(catalog, good)?;
+                let business = object.business.ok_or(GoodsError::NoBusiness)?;
+                let unpaid = ItemStatus::Unpaid {
+                    display: object.object,
+                };
+                // Bestand mit der kleinsten ID (der Bestand ist nach ID
+                // sortiert).
+                let from_stock = stock.iter_mut().find(|s| {
+                    s.good == *good
+                        && s.owner.as_ref() == Some(business)
+                        && s.status == ItemStatus::Owned
+                        && s.qty > 0
+                });
+                let change = match from_stock {
+                    Some(s) => {
+                        s.qty -= 1;
+                        s.item.map(|item| ItemChange::Move {
+                            item,
+                            qty: 1,
+                            to: bag,
+                            owner: Some(business.clone()),
+                            status: unpaid,
+                        })
+                    }
+                    None if rules.restock_on_demand() => Some(ItemChange::Create {
+                        good: good.clone(),
+                        qty: 1,
+                        owner: Some(business.clone()),
+                        status: unpaid,
+                        at: bag,
+                        reason: CreateReason::Restock,
+                    }),
+                    None => {
+                        return Err(GoodsError::OutOfStock { good: good.clone() });
+                    }
+                };
+                if let Some(change) = change {
+                    plan.bind_change = Some(plan.changes.len());
+                    plan.changes.push(change);
+                }
+                stock.retain(|s| s.qty > 0);
+                plan.held_after.push(HeldGoods {
+                    item: None,
+                    good: good.clone(),
+                    qty: 1,
+                    owner: Some(business.clone()),
+                    status: unpaid,
+                    from_task: true,
+                });
+            }
+            Effect::PayForGoods => {
+                let household = actor.household.ok_or(GoodsError::NoHousehold)?;
+                let business = object.business.ok_or(GoodsError::NoBusiness)?;
+                let mut any = false;
+                for h in plan
+                    .held_after
+                    .iter_mut()
+                    .filter(|h| h.is_unpaid_of(Some(business)))
+                {
+                    any = true;
+                    plan.price += price_of(catalog, &h.good, h.qty)?;
+                    plan.paid.push(h.clone());
+                    if let Some(item) = h.item {
+                        // Gleicher Ort: Die ID bleibt (Bindings zeigen weiter
+                        // auf den Posten).
+                        plan.changes.push(ItemChange::Move {
+                            item,
+                            qty: h.qty,
+                            to: bag,
+                            owner: Some(household.clone()),
+                            status: ItemStatus::Owned,
+                        });
+                    }
+                    h.owner = Some(household.clone());
+                    h.status = ItemStatus::Owned;
+                }
+                if !any {
+                    return Err(GoodsError::NothingToPay);
+                }
+            }
+            Effect::StoreGoods(tag) => {
+                let mut any = false;
+                let mut kept = Vec::with_capacity(plan.held_after.len());
+                for h in std::mem::take(&mut plan.held_after) {
+                    if !h.has_tag(tag, actor.household, object.business, catalog) {
+                        kept.push(h);
+                        continue;
+                    }
+                    any = true;
+                    if let Some(item) = h.item {
+                        plan.changes.push(ItemChange::Move {
+                            item,
+                            qty: h.qty,
+                            to: ItemLocation::InObject {
+                                object: object.object,
+                            },
+                            owner: h.owner.clone(),
+                            status: ItemStatus::Owned,
+                        });
+                    }
+                }
+                plan.held_after = kept;
+                if !any {
+                    return Err(GoodsError::NothingOwned { tag: tag.clone() });
+                }
+            }
+            Effect::ConsumeTag(tag) => {
+                let fits =
+                    |h: &HeldGoods| h.has_tag(tag, actor.household, object.business, catalog);
+                // Reihenfolge: getragen aus dem laufenden Task, getragen
+                // (kleinste ID), im Objekt mit eigenem Haushalt (kleinste
+                // ID).
+                let held = plan
+                    .held_after
+                    .iter()
+                    .position(|h| h.from_task && fits(h))
+                    .or_else(|| {
+                        plan.held_after
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, h)| fits(h))
+                            .min_by_key(|(_, h)| h.item)
+                            .map(|(i, _)| i)
+                    });
+                let eaten = if let Some(i) = held {
+                    let h = &mut plan.held_after[i];
+                    let eaten = (h.item, h.good.clone());
+                    h.qty -= 1;
+                    if h.qty == 0 {
+                        plan.held_after.remove(i);
+                    }
+                    eaten
+                } else {
+                    let i = stock
+                        .iter()
+                        .position(|s| s.qty > 0 && fits(s))
+                        .ok_or_else(|| GoodsError::NothingOwned { tag: tag.clone() })?;
+                    let s = &mut stock[i];
+                    s.qty -= 1;
+                    let eaten = (s.item, s.good.clone());
+                    stock.retain(|s| s.qty > 0);
+                    eaten
+                };
+                let (item, good) = eaten;
+                let def = catalog
+                    .goods
+                    .get(&good)
+                    .ok_or_else(|| GoodsError::UnknownGood(good.clone()))?;
+                for (need, gain) in &def.gains {
+                    *plan.gains.entry(need.clone()).or_default() += gain;
+                }
+                if let Some(item) = item {
+                    plan.changes.push(ItemChange::Consume { item, qty: 1 });
+                }
+            }
+            Effect::SetFlag(..)
+            | Effect::SetCondition { .. }
+            | Effect::ChangeNeed(..)
+            | Effect::ChangeNeedOverTime(..)
+            | Effect::TransferMoney { .. } => {}
+        }
+    }
+    Ok(plan)
+}
+
+/// Getragene Ware eines Agenten als Sicht, nach `ItemId`. `task_items` sind
+/// die Posten, auf die ein Waren-Binding des laufenden Tasks zeigt (aus dem
+/// Rahmen des Aufrufers). Ohne getragene Ware entsteht keine Allokation.
+pub(crate) fn held_in_world(
+    world: &World,
+    agent: AgentId,
+    task_items: &[ItemId],
+) -> Vec<HeldGoods> {
+    world
+        .resource::<Items>()
+        .carried_by(agent)
+        .map(|(id, item)| HeldGoods::of(id, item, task_items.contains(&id)))
+        .collect()
+}
+
+/// Ware im Objekt als Sicht, nach `ItemId`.
+fn stock_in_world(world: &World, object: ObjectId) -> Vec<HeldGoods> {
+    world
+        .resource::<Items>()
+        .in_object(object)
+        .map(|(id, item)| HeldGoods::of(id, item, false))
+        .collect()
+}
+
+/// Warensicht des Akteurs aus der Welt (Kasse, Haushalt, Tasche). Die Sicht
+/// [`ActorGoods`] leiht sich daraus.
+#[derive(Clone, Debug)]
+pub(crate) struct ActorInWorld {
+    pub agent: AgentId,
+    pub household: Option<AccountId>,
+    pub balance: Option<Money>,
+    pub held: Vec<HeldGoods>,
+}
+
+impl ActorInWorld {
+    /// Der Agent hinter `entity`; `task_items` wie bei [`held_in_world`].
+    /// `None` ohne Agent-Komponente.
+    pub(crate) fn of(world: &World, entity: Entity, task_items: &[ItemId]) -> Option<Self> {
+        let agent = world.get::<crate::components::Agent>(entity)?.id;
+        let household = crate::economy::household_account(world, entity);
+        let balance = household
+            .as_ref()
+            .and_then(|id| world.resource::<crate::economy::Ledger>().balance(id));
+        Some(Self {
+            agent,
+            household,
+            balance,
+            held: held_in_world(world, agent, task_items),
+        })
+    }
+
+    pub(crate) fn view(&self) -> ActorGoods<'_> {
+        ActorGoods {
+            agent: self.agent,
+            household: self.household.as_ref(),
+            balance: self.balance,
+            held: &self.held,
+        }
+    }
+}
+
+/// Warensicht eines Objekts aus der Welt. Den Bestand liest sie nur, wenn
+/// der Vertrag der Interaktion ihn braucht ([`needs_goods_view`]); sonst
+/// bleibt er leer und ohne Allokation (Entwurf 6.5).
+pub(crate) struct ObjectInWorld<'w> {
+    pub object: ObjectId,
+    pub business: Option<&'w AccountId>,
+    pub stock: Vec<HeldGoods>,
+}
+
+impl<'w> ObjectInWorld<'w> {
+    pub(crate) fn of(
+        world: &'w World,
+        object_entity: Entity,
+        interaction: &Interaction,
+    ) -> Option<Self> {
+        let smart = world.get::<crate::objects::SmartObject>(object_entity)?;
+        let needed = needs_goods_view(interaction);
+        let business = needed
+            .then(|| {
+                world
+                    .resource::<crate::economy::AccountDirectory>()
+                    .business_by_place
+                    .get(&smart.place)
+            })
+            .flatten();
+        let stock = if needed {
+            stock_in_world(world, smart.id)
+        } else {
+            Vec::new()
+        };
+        Some(Self {
+            object: smart.id,
+            business,
+            stock,
+        })
+    }
+
+    pub(crate) fn view(&self) -> ObjectGoods<'_> {
+        ObjectGoods {
+            object: self.object,
+            business: self.business,
+            stock: &self.stock,
+        }
+    }
+}
+
+#[cfg(test)]
+mod contract_tests;
 #[cfg(test)]
 mod tests;

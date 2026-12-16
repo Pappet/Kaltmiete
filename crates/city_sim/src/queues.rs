@@ -30,9 +30,9 @@
 use crate::ai::{NeedCurves, Personality, PlaceIndex, agent_access, agent_is_staff_at};
 use crate::components::Needs;
 use crate::determinism::StateHasher;
-use crate::economy::household_balance;
 use crate::events::{self, CallKey, Calls};
 use crate::execution::{CurrentTask, TaskEventKind, emit, schedule_wake};
+use crate::goods::{ActorGoods, ActorInWorld, ObjectInWorld};
 use crate::joint::{JointKey, Joints, QueueRules};
 use crate::objects::{
     InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace, SmartObject,
@@ -40,11 +40,11 @@ use crate::objects::{
 };
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::AgentIndex;
-use crate::tasks::{ActorSide, Binding, StepTarget, actor_slot, expected_ticks};
+use crate::tasks::{ActorSide, Binding, StepTarget, actor_slot, expected_ticks, goods_rules};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, Interaction, SlotBinding};
-use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Tag eines Objekttyps, der als Warteschlange dient.
@@ -573,17 +573,18 @@ pub(crate) fn patience_ticks(
 
 /// Bediente Objekte an `place`, deren Vertrag für einen Agenten an der
 /// Kundenseite gilt, **ohne** Belegung, Reservierung, Vordrängeln und
-/// fehlende Partner (Modus, Flags, Slot-Bindung, Geld mit Kassenstand
-/// `balance`), nach `ObjectId`. Den Raumzugang prüft der Aufrufer.
+/// fehlende Partner (Modus, Flags, Slot-Bindung, Geld und Waren mit der
+/// Sicht `actor`), nach `ObjectId`. Den Raumzugang prüft der Aufrufer.
 /// Bewertung und Ausführung nutzen dieselbe Prüfung.
 pub(crate) fn admissible_targets(
     world: &World,
     place: PlaceId,
     serves: &str,
     is_staff: bool,
-    balance: Option<Money>,
+    actor: &ActorGoods<'_>,
 ) -> Vec<StepTarget> {
     let catalog = world.resource::<ObjectCatalog>();
+    let goods = goods_rules(world);
     let Some(interaction) = catalog.interactions.get(serves) else {
         return Vec::new();
     };
@@ -601,13 +602,16 @@ pub(crate) fn admissible_targets(
                 return None;
             }
             let slot = actor_slot(def, interaction, ActorSide::Customer)?;
+            let object = ObjectInWorld::of(world, entity, interaction)?;
             check_contract(
                 interaction,
                 state,
                 &slot.id,
                 slot.binding,
                 ctx,
-                balance,
+                actor,
+                &object.view(),
+                goods,
                 false,
             )
             .ok()?;
@@ -656,12 +660,17 @@ fn admissible_for(world: &World, queue: ObjectId, agent: AgentId) -> Vec<StepTar
     if !world.resource::<PlaceIndex>().can_enter(place, &access) {
         return Vec::new();
     }
+    // Warensicht aus der Welt (Issue #49); Waren-Bindings des Tasks spielen
+    // für die Zulässigkeit keine Rolle.
+    let Some(actor) = ActorInWorld::of(world, entity, &[]) else {
+        return Vec::new();
+    };
     admissible_targets(
         world,
         place,
         &serves,
         agent_is_staff_at(world, entity, place),
-        household_balance(world, entity),
+        &actor.view(),
     )
 }
 

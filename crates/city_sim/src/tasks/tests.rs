@@ -18,7 +18,7 @@ use crate::population::HouseholdMember;
 use crate::test_support::*;
 use crate::world::SimWorld;
 use city_content::{DurationSpec, GameDuration};
-use city_core::HouseholdId;
+use city_core::{HouseholdId, Money};
 use proptest::prelude::*;
 
 /// Testaufgaben im Format von `content/tasks.ron`.

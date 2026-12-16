@@ -50,7 +50,9 @@ use crate::day_plan::{
     BlockHardness, BlockKind, DayPlans, MORNING_TAG, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
 };
 use crate::determinism::{StateHasher, agent_rng};
-use crate::economy::{household_balance, interaction_price, money_cost};
+use crate::economy::{
+    AccountId, household_account, household_balance, interaction_price, money_cost,
+};
 use crate::events::{
     self, CallKey, Calls, EVENT_POINTS_PER_PRIORITY, Inbox, Interrupted, SimEvent, can_take_call,
 };
@@ -58,6 +60,7 @@ use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
     interaction_wake, schedule_wake,
 };
+use crate::goods::{ActorGoods, HeldGoods, ObjectInWorld, held_in_world};
 use crate::joint::QueueRules;
 use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, agent_rates, duty_urgency, needs_at};
 use crate::objects::{
@@ -74,7 +77,7 @@ use crate::scheduler::{
 };
 use crate::tasks::{
     ABORT_PENALTY, ActorSide, Binding, InteractionMatch, OBJECT_BINDING, StepTarget, TaskCatalog,
-    TaskPenalties, TaskSpec, actor_slot, binding_place, expected_ticks, select_object,
+    TaskPenalties, TaskSpec, actor_slot, binding_place, expected_ticks, goods_rules, select_object,
     target_admissible, target_at_object, target_startable, task_spec, wait_condition_holds,
 };
 use crate::world::Clock;
@@ -714,11 +717,27 @@ struct AgentView<'a> {
     penalties: Option<&'a TaskPenalties>,
     /// Stand der Haushaltskasse (Geldkosten, `MoneyAtLeast`).
     money: Option<Money>,
+    /// Haushaltskasse (Eigentümer eigener Ware, Issue #49).
+    household: Option<AccountId>,
+    /// Echte Tasche zum Bewertungszeitpunkt, einmal je Bewertung gelesen
+    /// (Issue #49). Die Schätzung prüft vorerst gegen sie; die virtuelle
+    /// Tasche nach geschätzten Schritten folgt (Entwurf 6.1).
+    carried: Vec<HeldGoods>,
     /// Abbauraten des Agenten mit seinen Modifikatoren (Raumklima, Notiz 0023).
     rates: Cow<'a, NeedRates>,
 }
 
 impl AgentView<'_> {
+    /// Warensicht für den Vertrag mit Kassenstand `balance` (Issue #49).
+    fn goods(&self, balance: Option<Money>) -> ActorGoods<'_> {
+        ActorGoods {
+            agent: self.id,
+            household: self.household.as_ref(),
+            balance,
+            held: &self.carried,
+        }
+    }
+
     /// Pflicht der eigenen Rolle: ein Tag aus `duty_tags`.
     fn is_duty(&self, tags: &[String]) -> bool {
         self.role
@@ -1068,13 +1087,18 @@ fn score_agent(
                 else {
                     continue;
                 };
+                let Some(goods_view) = ObjectInWorld::of(world, object_entity, interaction) else {
+                    continue;
+                };
                 let check = check_interaction_conditions(
                     interaction,
                     state,
                     &slot.id,
                     slot.binding,
                     ctx,
-                    view.money,
+                    &view.goods(view.money),
+                    &goods_view.view(),
+                    goods_rules(world),
                 );
                 // Belegt: Ende der laufenden Interaktion des anderen Agenten.
                 // Nur für Körperpflege in der Morgenroutine gebraucht (Notiz
@@ -1206,7 +1230,8 @@ fn event_candidate(
     let here = view.location?;
     let route = places.route_ticks(here, place, &view.access)?;
     let is_staff = view.is_staff(places, place);
-    if target.slot != call.slot || !target_startable(world, view.id, &target, is_staff, view.money)
+    if target.slot != call.slot
+        || !target_startable(world, &target, is_staff, &view.goods(view.money))
     {
         return None;
     }
@@ -1506,10 +1531,11 @@ fn estimate_step(
                     let (target, place) = target_at_object(world, object, matcher, side)?;
                     let route =
                         places.route_ticks_on_arrival(est.pos, place, est.clock, &view.access)?;
+                    let actor = view.goods(balance);
                     let ok = if queued {
-                        target_admissible(world, &target, staff, balance)
+                        target_admissible(world, &target, staff, &actor)
                     } else {
-                        target_startable(world, view.id, &target, staff, balance)
+                        target_startable(world, &target, staff, &actor)
                     };
                     if !ok {
                         return None;
@@ -1527,7 +1553,7 @@ fn estimate_step(
                         matcher,
                         &view.access,
                         &staff,
-                        balance,
+                        &view.goods(balance),
                     )?;
                     (selected.target, selected.place, selected.route_ticks)
                 }
@@ -1663,10 +1689,15 @@ fn estimate_step(
                 return None;
             }
             let balance = view.money.map(|m| m - est.price);
-            let target =
-                admissible_targets(world, place, serves, view.is_staff(places, place), balance)
-                    .into_iter()
-                    .next()?;
+            let target = admissible_targets(
+                world,
+                place,
+                serves,
+                view.is_staff(places, place),
+                &view.goods(balance),
+            )
+            .into_iter()
+            .next()?;
             // Kein Anspruch auf einen Slot: Die Reihenfolge regelt die
             // Sammelstelle (`leaf_seen` gilt auch für den folgenden
             // `Interact`).
@@ -1929,6 +1960,8 @@ fn evaluate(
         access,
         penalties: world.get::<TaskPenalties>(entity),
         money: household_balance(world, entity),
+        household: household_account(world, entity),
+        carried: held_in_world(world, id, &[]),
         rates,
     };
     (eval.candidates, eval.slot_free_at) = {

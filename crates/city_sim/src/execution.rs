@@ -48,8 +48,8 @@ use crate::ai::{
 };
 use crate::day_plan::Role;
 use crate::determinism::StateHasher;
-use crate::economy::household_balance;
 use crate::events::{self, EventKind};
+use crate::goods::ActorInWorld;
 use crate::joint::{QueueRules, leave_joint};
 use crate::objects::{
     InteractionContext, InteractionError, JoinOutcome, cancel_interaction, start_or_join,
@@ -734,17 +734,14 @@ fn applicable(
         )
         .is_some_and(|(target, place)| {
             reachable(place)
-                && world
-                    .get::<crate::components::Agent>(entity)
-                    .is_some_and(|a| {
-                        target_startable(
-                            world,
-                            a.id,
-                            &target,
-                            agent_is_staff_at(world, entity, place),
-                            household_balance(world, entity),
-                        )
-                    })
+                && frame_actor(world, entity, frame).is_some_and(|actor| {
+                    target_startable(
+                        world,
+                        &target,
+                        agent_is_staff_at(world, entity, place),
+                        &actor.view(),
+                    )
+                })
         }),
         StepDef::GoTo(target) => frame
             .resolve(target)
@@ -793,16 +790,32 @@ fn resolve_target(
             target_at_object(world, object, matcher, side)
         }
         Binding::Place(place) => {
-            let agent = world.get::<crate::components::Agent>(entity)?.id;
+            let actor = frame_actor(world, entity, frame)?;
             let now = world.resource::<Clock>().now;
             let staff = |p: PlaceId| agent_is_staff_at(world, entity, p);
-            let balance = household_balance(world, entity);
             select_object(
-                world, agent, here, now, place, matcher, access, &staff, balance,
+                world,
+                actor.agent,
+                here,
+                now,
+                place,
+                matcher,
+                access,
+                &staff,
+                &actor.view(),
             )
             .map(|s| (s.target, s.place))
         }
     }
+}
+
+/// Warensicht des Agenten aus der Welt für einen Schritt im Rahmen `frame`
+/// (Entwurf 3.2): Kasse, Haushalt und echte Tasche. `from_task` kommt aus
+/// den Waren-Bindings des übergebenen Rahmens, nicht aus dem
+/// `CurrentTask` der Welt, der hier veraltet sein kann. Waren-Bindings gibt
+/// es erst mit `Binding::Item`; bis dahin ist die Liste leer.
+fn frame_actor(world: &World, entity: Entity, _frame: &TaskFrame) -> Option<ActorInWorld> {
+    ActorInWorld::of(world, entity, &[])
 }
 
 /// Grund, wenn der Start einer Interaktion am Ziel scheitert.

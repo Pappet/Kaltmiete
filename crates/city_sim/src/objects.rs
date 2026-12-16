@@ -6,6 +6,7 @@
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{BlockHardness, BlockKind, DayPlans, Role, RoleCatalog};
 use crate::determinism::StateHasher;
+use crate::goods::{self, ActorGoods, GoodsCatalog, GoodsError, GoodsRules, ObjectGoods};
 use crate::joint::{JointKey, JointMember, Joints};
 use crate::needs::{NeedGains, NeedRates, advance_needs, agent_rates, needs_at};
 use crate::reservations::{Reservations, SlotKey};
@@ -15,7 +16,7 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{ExecutionMode, Interaction, ObjectType, Registry, SlotBinding, StateValue};
 use city_core::rules::{Condition, Effect};
-use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 use std::collections::BTreeMap;
@@ -241,32 +242,59 @@ pub enum InteractionError {
     /// leere Warteschlange (Vordrängeln, Issue #48).
     #[error("Vor dem Objekt steht die Warteschlange {queue}")]
     QueueAhead { queue: ObjectId },
+    /// Der Waren-Plan geht nicht auf (Issue #49): nichts vorrätig, nichts zu
+    /// bezahlen, keine eigene Ware, kein Betrieb.
+    #[error("Ware: {0}")]
+    Goods(GoodsError),
 }
 
 /// Prüft die Vertragsbedingungen einer Interaktion: Ausführungsmodus,
-/// Raumzugang, Slot-Bindung, freier Slot, Objekt-Flags und Geldbedingungen
-/// (`balance`: Stand der Haushaltskasse des Akteurs, `None` ohne Kasse).
+/// Raumzugang, Slot-Bindung, freier Slot, Objekt-Flags, Geld- und
+/// Warenbedingungen und den Waren-Plan (Issue #49). `actor` ist die Sicht
+/// auf Kasse und Tasche des Akteurs, `object` die auf Betrieb und Bestand
+/// des Objekts.
+#[allow(clippy::too_many_arguments)]
 pub fn check_interaction_conditions(
     interaction: &Interaction,
     state: &ObjectState,
     slot: &str,
     slot_binding: SlotBinding,
     ctx: InteractionContext,
-    balance: Option<Money>,
+    actor: &ActorGoods<'_>,
+    object: &ObjectGoods<'_>,
+    goods: (&GoodsCatalog, &GoodsRules),
 ) -> Result<(), InteractionError> {
-    check_contract(interaction, state, slot, slot_binding, ctx, balance, true)
+    check_contract(
+        interaction,
+        state,
+        slot,
+        slot_binding,
+        ctx,
+        actor,
+        object,
+        goods,
+        true,
+    )
 }
 
 /// [`check_interaction_conditions`]; mit `occupancy == false` ohne die
 /// Prüfung des freien Slots (zulässige Objekte hinter einer Warteschlange,
 /// Issue #48).
+///
+/// Waren (Issue #49, Entwurf 3.2): `InventoryHasTag`, `MoneyCoversGoods` und
+/// der Waren-Plan ([`goods::plan_effects`]) gelten wie `MoneyAtLeast` nur
+/// für das zahlende Mitglied ([`pays_once`]); für den Partner einer
+/// Mehrpersonen-Interaktion (Personal an der Kasse) sind sie erfüllt.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_contract(
     interaction: &Interaction,
     state: &ObjectState,
     slot: &str,
     slot_binding: SlotBinding,
     ctx: InteractionContext,
-    balance: Option<Money>,
+    actor: &ActorGoods<'_>,
+    object: &ObjectGoods<'_>,
+    (catalog, rules): (&GoodsCatalog, &GoodsRules),
     occupancy: bool,
 ) -> Result<(), InteractionError> {
     if !interaction.modes.contains(&ctx.mode) {
@@ -290,6 +318,9 @@ pub(crate) fn check_contract(
             by: occupant,
         });
     }
+    // Nur das zahlende Mitglied (Issue #48): Bei mehreren Akteuren zahlt
+    // und trägt allein der Slot des ersten (`TransferMoney`, Waren).
+    let pay = pays_once(interaction, slot);
     for cond in &interaction.conditions {
         match cond {
             Condition::ObjectFlag(flag) => {
@@ -302,18 +333,35 @@ pub(crate) fn check_contract(
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
             }
-            // M2-Bedingungen (Inventar, Eigentum/Rechte) werden ab M2 ausgewertet;
-            // die Warenbedingungen mit dem Warenvertrag (Issue #49).
-            Condition::InventoryHasTag(_) | Condition::MayModify | Condition::MoneyCoversGoods => {}
-            // Nur das zahlende Mitglied (Issue #48): Bei mehreren Akteuren
-            // zahlt allein der Slot des ersten (`TransferMoney`).
-            Condition::MoneyAtLeast(_) if !pays_once(interaction, slot) => {}
+            // Eigentum/Rechte folgen mit #52.
+            Condition::MayModify => {}
+            Condition::MoneyAtLeast(_)
+            | Condition::InventoryHasTag(_)
+            | Condition::MoneyCoversGoods
+                if !pay => {}
             Condition::MoneyAtLeast(min) => {
-                if !crate::economy::money_condition_met(*min, balance) {
+                if !crate::economy::money_condition_met(*min, actor.balance) {
+                    return Err(InteractionError::ConditionFailed(cond.clone()));
+                }
+            }
+            Condition::InventoryHasTag(tag) => {
+                if !goods::inventory_has_tag(actor, object, tag, catalog) {
+                    return Err(InteractionError::ConditionFailed(cond.clone()));
+                }
+            }
+            Condition::MoneyCoversGoods => {
+                let price = goods::unpaid_price(actor, object, catalog);
+                if !crate::economy::money_condition_met(price, actor.balance) {
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
             }
         }
+    }
+    // Verfügbarkeit, „nichts zu essen da“, „kein Betrieb“: dieselbe Rechnung
+    // wie beim Abschluss.
+    if pay && goods::has_goods_effects(interaction) {
+        goods::plan_effects(interaction, actor, object, catalog, rules)
+            .map_err(InteractionError::Goods)?;
     }
     Ok(())
 }
@@ -817,8 +865,25 @@ fn prepare_start(
     let state = world
         .get::<ObjectState>(object_entity)
         .ok_or(InteractionError::ObjectNotFound)?;
-    let balance = crate::economy::household_balance(world, agent_entity);
-    check_interaction_conditions(interaction, state, &slot_id, slot_def.binding, ctx, balance)?;
+    // Warensicht aus der Welt (Issue #49). Waren-Bindings des Tasks kennt
+    // der Start noch nicht (`from_task` folgt mit `Binding::Item`).
+    let actor =
+        goods::ActorInWorld::of(world, agent_entity, &[]).ok_or(InteractionError::AgentNotFound)?;
+    let object = goods::ObjectInWorld::of(world, object_entity, interaction)
+        .ok_or(InteractionError::ObjectNotFound)?;
+    check_interaction_conditions(
+        interaction,
+        state,
+        &slot_id,
+        slot_def.binding,
+        ctx,
+        &actor.view(),
+        &object.view(),
+        (
+            world.resource::<GoodsCatalog>(),
+            world.resource::<GoodsRules>(),
+        ),
+    )?;
     // Reservierungen gelten für alle Akteure, auch für den Spieler.
     world
         .resource::<Reservations>()

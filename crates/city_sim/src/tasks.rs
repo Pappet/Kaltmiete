@@ -12,6 +12,7 @@
 //! einem Abbruch und die Objektwahl eines `Interact`-Schritts.
 
 use crate::determinism::StateHasher;
+use crate::goods::{ActorGoods, GoodsCatalog, GoodsRules, ObjectInWorld};
 use crate::objects::{
     InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace, SmartObject,
     check_contract, check_interaction_conditions,
@@ -23,7 +24,7 @@ use city_content::{
     AccessContext, Actor, CompensationDef, Interaction, ObjectType, Registry, Slot, SlotBinding,
     StepDef, TaskDef, WaitCondition, binding_name,
 };
-use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -388,8 +389,8 @@ pub(crate) struct SelectedObject {
 /// Objektwahl eines `Interact`-Schritts an einem gebundenen Ort: unter den
 /// Objekten der Einheit von `at` das nächstgelegene, dessen Interaktion den
 /// Vertrag erfüllt (Modus, Slot-Bindung, freier und nicht von anderen
-/// reservierter Slot, Objekt-Flags, Geldbedingungen mit Kassenstand
-/// `balance`) und dessen Raum bei Ankunft zugänglich
+/// reservierter Slot, Objekt-Flags, Geld- und Warenbedingungen mit der
+/// Sicht `actor` auf Kasse und Tasche) und dessen Raum bei Ankunft zugänglich
 /// ist. Gleichstand nach `ObjectId`, dann Interaktions-ID. Bewertung und
 /// Ausführung nutzen dieselbe Funktion, damit die geschätzte Wahl der echten
 /// entspricht.
@@ -403,10 +404,11 @@ pub(crate) fn select_object(
     matcher: InteractionMatch,
     access: &AccessContext,
     is_staff: &dyn Fn(PlaceId) -> bool,
-    balance: Option<Money>,
+    actor: &ActorGoods<'_>,
 ) -> Option<SelectedObject> {
     let places = world.resource::<crate::ai::PlaceIndex>();
     let catalog = world.resource::<ObjectCatalog>();
+    let goods = goods_rules(world);
     let reservations = world.resource::<Reservations>();
     let by_place = &world.resource::<ObjectsByPlace>().0;
     let mut best: Option<(u64, ObjectId, String, SelectedObject)> = None;
@@ -441,13 +443,18 @@ pub(crate) fn select_object(
                 let Some(slot) = actor_slot(def, interaction, side) else {
                     continue;
                 };
+                let Some(object) = ObjectInWorld::of(world, entity, interaction) else {
+                    continue;
+                };
                 if check_interaction_conditions(
                     interaction,
                     state,
                     &slot.id,
                     slot.binding,
                     ctx,
-                    balance,
+                    actor,
+                    &object.view(),
+                    goods,
                 )
                 .is_err()
                     || reservations
@@ -516,14 +523,13 @@ pub(crate) fn wait_condition_holds(
 }
 
 /// Vertragsprüfung ohne Start: Slot frei und nicht von anderen reserviert,
-/// Objekt-Flags, Slot-Bindung und Geldbedingungen (Kassenstand `balance`)
+/// Objekt-Flags, Slot-Bindung, Geld- und Warenbedingungen (Sicht `actor`)
 /// erfüllt, keine Warteschlange vor der Kundenseite (Vordrängeln).
 pub(crate) fn target_startable(
     world: &World,
-    agent: AgentId,
     target: &StepTarget,
     is_staff: bool,
-    balance: Option<Money>,
+    actor: &ActorGoods<'_>,
 ) -> bool {
     let catalog = world.resource::<ObjectCatalog>();
     let (Some(interaction), Some(state), Some(smart)) = (
@@ -540,25 +546,41 @@ pub(crate) fn target_startable(
     else {
         return false;
     };
+    let Some(object) = ObjectInWorld::of(world, target.object_entity, interaction) else {
+        return false;
+    };
     let ctx = InteractionContext::npc(true, is_staff);
-    check_interaction_conditions(interaction, state, &slot.id, slot.binding, ctx, balance).is_ok()
+    check_interaction_conditions(
+        interaction,
+        state,
+        &slot.id,
+        slot.binding,
+        ctx,
+        actor,
+        &object.view(),
+        goods_rules(world),
+    )
+    .is_ok()
         && world
             .resource::<Reservations>()
-            .check(&SlotKey::new(target.object_id, target.slot.clone()), agent)
+            .check(
+                &SlotKey::new(target.object_id, target.slot.clone()),
+                actor.agent,
+            )
             .is_ok()
         && queue_ahead(world, smart.place, interaction, slot.binding, false).is_none()
 }
 
 /// Nur der Vertrag eines Ziels, **ohne** Belegung, Reservierung,
-/// Vordrängeln und fehlende Partner: Objekt-Flags, Slot-Bindung, Modus und
-/// Geld (Kassenstand `balance`). Die Schätzung prüft so ein `Interact` hinter
-/// einer Warteschlange (Entwurf #48, Abschnitt 3); dieselbe Prüfung wie
-/// `queues::admissible_targets`.
+/// Vordrängeln und fehlende Partner: Objekt-Flags, Slot-Bindung, Modus,
+/// Geld und Waren (Sicht `actor`). Die Schätzung prüft so ein `Interact`
+/// hinter einer Warteschlange (Entwurf #48, Abschnitt 3); dieselbe Prüfung
+/// wie `queues::admissible_targets`.
 pub(crate) fn target_admissible(
     world: &World,
     target: &StepTarget,
     is_staff: bool,
-    balance: Option<Money>,
+    actor: &ActorGoods<'_>,
 ) -> bool {
     let catalog = world.resource::<ObjectCatalog>();
     let (Some(interaction), Some(state), Some(smart)) = (
@@ -573,6 +595,9 @@ pub(crate) fn target_admissible(
         .get(&smart.type_id)
         .and_then(|d| d.slot(&target.slot))
     else {
+        return false;
+    };
+    let Some(object) = ObjectInWorld::of(world, target.object_entity, interaction) else {
         return false;
     };
     let ctx = InteractionContext::npc(true, is_staff);
@@ -582,10 +607,20 @@ pub(crate) fn target_admissible(
         &slot.id,
         slot.binding,
         ctx,
-        balance,
+        actor,
+        &object.view(),
+        goods_rules(world),
         false,
     )
     .is_ok()
+}
+
+/// Warenkatalog und -regeln der Welt für die Vertragsprüfung.
+pub(crate) fn goods_rules(world: &World) -> (&GoodsCatalog, &GoodsRules) {
+    (
+        world.resource::<GoodsCatalog>(),
+        world.resource::<GoodsRules>(),
+    )
 }
 
 /// Erwartete Dauer einer Interaktion: Mitte ihres Bereichs (Notiz 0021).
