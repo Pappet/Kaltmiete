@@ -1,5 +1,5 @@
 # Mehrparteien-Briefkastenanlage (props/street/apartment_mailboxes.glb)
-# Kaltmiete Basic Asset – Altbau-Hausflur-/Hof-Briefkastenanlage mit 8 Fächern (4×2) auf Standpfosten (110×32×156 cm), Boden bei z = 0.
+# Kaltmiete Basic Asset – Altbau-Hausflur-/Hof-Briefkastenanlage mit 8 Fächern (4×2) auf Standpfosten (115×30×154 cm), Boden bei z = 0.
 # Ausrichtung: -Y ist Einwurf-/Entnahmefront (+Z in glTF), +Y ist Wand-/Rückseite (-Z in glTF).
 
 w = 0.98

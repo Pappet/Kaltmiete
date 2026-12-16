@@ -1,5 +1,5 @@
 # Klassischer Fahrrad-Anlehnbügel (props/street/bike_rack.glb)
-# Kaltmiete Basic Asset – Verzinkter Stahlrohr-Anlehnbügel ("Kreuzberger Bügel", 92×15×85 cm) mit Kniestab & Bodenflanschen, Boden bei z = 0.
+# Kaltmiete Basic Asset – Verzinkter Stahlrohr-Anlehnbügel ("Kreuzberger Bügel", 91×15×88 cm) mit Kniestab & Bodenflanschen, Boden bei z = 0.
 # Ausrichtung: U-Bügel verläuft in X, -Y ist Vorderseite (+Z in glTF), Fahrräder lehnen seitlich an.
 
 span = 0.76

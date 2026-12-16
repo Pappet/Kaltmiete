@@ -1,5 +1,5 @@
 # Öffentlicher Straßen-Papierkorb am Pfosten (props/street/street_trash_can.glb)
-# Kaltmiete Basic Asset – Berliner Kiez-/BSR-Papierkorb in Orange am Standpfosten mit Regendach und Aschenbecher (34×48×118 cm), Boden bei z = 0.
+# Kaltmiete Basic Asset – Berliner Kiez-Papierkorb in Orange am Standpfosten mit Regendach und Aschenbecher (34×42×115 cm), Boden bei z = 0.
 # Ausrichtung: -Y ist Einwurfseite (+Z in glTF), +Y ist Pfosten-Rückseite (-Z in glTF).
 
 pole_y = 0.175
@@ -39,14 +39,14 @@ _hood = box(0.34, 0.27, 0.055, at=(0, -0.02, 1.125))
   | bevel(vertical, 0.042, segs=3)
   | bevel(top_rim, 0.016, segs=2)
 
-# Prägungs-/Verstärkungsrippen vorn und hinten am Korb
+# Prägungs-/Verstärkungsrippe vorn am Korb
 _rib_f = box(0.20, 0.010, 0.28, at=(0, -0.148, 0.69)) | bevel(all, 0.003, segs=1)
 
 bin_orange = union([
     (_bin_outer | cut(_bin_inner)),
     (_bin_collar | cut(_collar_hole)),
     _strut_l, _strut_r, _hood, _rib_f,
-]) | smooth(35) | mat("bsr_orange", color=(0.92, 0.36, 0.06), roughness=0.38)
+]) | smooth(35) | mat("street_orange", color=(0.92, 0.36, 0.06), roughness=0.38)
 
 # Edelstahl-Aschenbecherblech oben auf der Frontkante + Dreikantschloss unten
 _ashtray = box(0.14, 0.042, 0.014, at=(0, -0.132, 0.946)) | bevel(all, 0.003, segs=1)
