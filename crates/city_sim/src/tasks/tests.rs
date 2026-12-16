@@ -34,7 +34,7 @@ TasksFile(
             allowed_in: ["eat"],
             steps: [
                 Interact(id: "faucet.drink", at: "$home", bind: "tap", compensate: Test("$tap")),
-                Interact(id: "bakery.breakfast", at: "$shop", discharges: ["$tap"]),
+                Interact(id: "test.breakfast", at: "$shop", discharges: ["$tap"]),
                 Interact(id: "faucet.wash_hands", at: "$tap"),
             ],
             max_duration: Hours(2),
@@ -48,7 +48,7 @@ TasksFile(
             steps: [
                 Interact(id: "faucet.drink", at: "$home", bind: "tap", compensate: Test("$tap")),
                 Interact(
-                    id: "bakery.breakfast",
+                    id: "test.breakfast",
                     at: "$shop",
                     bind: "counter",
                     compensate: Test("$counter"),
@@ -68,7 +68,7 @@ TasksFile(
             steps: [
                 Interact(id: "faucet.drink", at: "$home", bind: "tap"),
                 Wait(until: ObjectFlag("$tap", "broken", true), timeout: Minutes(20)),
-                Interact(id: "bakery.breakfast", at: "$shop"),
+                Interact(id: "test.breakfast", at: "$shop"),
             ],
             max_duration: Hours(2),
         ),
@@ -80,8 +80,8 @@ TasksFile(
             allowed_in: ["eat"],
             steps: [
                 FirstOf([
-                    Interact(id: "kiosk.snack", at: "$shop"),
-                    Interact(id: "bakery.breakfast", at: "$shop"),
+                    Interact(id: "test.snack", at: "$shop"),
+                    Interact(id: "test.breakfast", at: "$shop"),
                 ]),
                 SubTask(task: "hygiene.wash_hands_at", pass: { "place": "$home" }),
             ],
@@ -232,7 +232,7 @@ fn task_registry_with(fixed: bool, extra: &[&str]) -> Registry {
     if fixed {
         for (id, minutes) in [
             ("faucet.drink", 2),
-            ("bakery.breakfast", 10),
+            ("test.breakfast", 10),
             ("faucet.wash_hands", 1),
         ] {
             reg.interactions.get_mut(id).unwrap().duration =
@@ -440,7 +440,7 @@ fn three_step_task_runs_in_order_and_keeps_bound_targets() {
         started_steps(&events),
         vec![
             (0, Some("faucet.drink".to_owned()), Some(TAP)),
-            (1, Some("bakery.breakfast".to_owned()), Some(COUNTER)),
+            (1, Some("test.breakfast".to_owned()), Some(COUNTER)),
             (2, Some("faucet.wash_hands".to_owned()), Some(TAP)),
         ]
     );
@@ -665,7 +665,7 @@ fn aborted_task_is_not_chosen_for_two_hours() {
     let (aborted_at, reason) = aborted(&events).expect("Abbruch");
     assert_eq!(reason, AbortReason::Unreachable);
     assert_eq!(
-        sim.world().get::<TaskPenalties>(agent).unwrap().0["bakery.breakfast"],
+        sim.world().get::<TaskPenalties>(agent).unwrap().0["test.breakfast"],
         aborted_at + ABORT_PENALTY_TICKS
     );
     sim.set_place_locked(bakery, false);
@@ -673,7 +673,7 @@ fn aborted_task_is_not_chosen_for_two_hours() {
     // Erreichbar und offen, aber mit Malus: Kandidat ohne Chance.
     let candidate = candidates_for_test(sim.world(), AGENT)
         .into_iter()
-        .find(|c| c.task_id == "bakery.breakfast")
+        .find(|c| c.task_id == "test.breakfast")
         .expect("Bäckerei ist wieder Kandidat");
     assert_eq!(candidate.abort_penalty, ABORT_PENALTY);
     assert!(candidate.total < 0.0, "{candidate:?}");
@@ -682,7 +682,7 @@ fn aborted_task_is_not_chosen_for_two_hours() {
         events
             .iter()
             .find(|e| {
-                e.task_id == "bakery.breakfast" && matches!(e.kind, TaskEventKind::Started { .. })
+                e.task_id == "test.breakfast" && matches!(e.kind, TaskEventKind::Started { .. })
             })
             .map(|e| e.at)
     };
@@ -787,7 +787,7 @@ fn wait_step_continues_on_condition_and_times_out_otherwise() {
     assert_eq!(done.at.ticks() % WAIT_POLL_TICKS, 0);
     let next = run_until_event(&mut sim, &mut events, step_started(2));
     assert_eq!(next.at, done.at);
-    assert_eq!(next.interaction_id.as_deref(), Some("bakery.breakfast"));
+    assert_eq!(next.interaction_id.as_deref(), Some("test.breakfast"));
 
     // b) Ohne Bedingung: Abbruch genau beim Zeitlimit des Schritts.
     let (mut sim, agent) = world(&reg, 21);
@@ -845,7 +845,7 @@ fn first_of_and_subtask() {
     assert_eq!(
         started_steps(&events),
         vec![
-            (0, Some("bakery.breakfast".to_owned()), Some(COUNTER)),
+            (0, Some("test.breakfast".to_owned()), Some(COUNTER)),
             (1, Some("faucet.wash_hands".to_owned()), Some(TAP)),
         ]
     );
@@ -1372,8 +1372,8 @@ TasksFile(
             advertises: { "hunger": 80 },
             allowed_in: ["eat"],
             steps: [
-                Queue(at: "$shop", serves: "bakery.breakfast", bind: "counter"),
-                Interact(id: "bakery.breakfast", at: "$counter"),
+                Queue(at: "$shop", serves: "test.breakfast", bind: "counter"),
+                Interact(id: "test.breakfast", at: "$counter"),
             ],
             max_duration: Hours(1),
         ),
@@ -1384,7 +1384,7 @@ TasksFile(
             allowed_in: ["eat"],
             steps: [
                 Interact(id: "faucet.drink", at: "$home"),
-                Queue(at: "$shop", serves: "bakery.breakfast"),
+                Queue(at: "$shop", serves: "test.breakfast"),
             ],
             max_duration: Hours(1),
         ),
@@ -1395,8 +1395,8 @@ TasksFile(
             allowed_in: ["eat"],
             steps: [
                 FirstOf([
-                    Queue(at: "$shop", serves: "bakery.breakfast"),
-                    Interact(id: "bakery.breakfast", at: "$shop"),
+                    Queue(at: "$shop", serves: "test.breakfast"),
+                    Interact(id: "test.breakfast", at: "$shop"),
                 ]),
             ],
             max_duration: Hours(1),
@@ -1458,7 +1458,7 @@ fn queue_step_is_rejected_without_queue() {
     assert_eq!(aborted(&events), None, "{events:?}");
     assert_eq!(
         started_steps(&events),
-        vec![(0, Some("bakery.breakfast".to_owned()), Some(COUNTER))]
+        vec![(0, Some("test.breakfast".to_owned()), Some(COUNTER))]
     );
 }
 
@@ -1526,7 +1526,7 @@ fn queue_step_runs_with_queue() {
         started_steps(&events),
         vec![
             (0, None, None),
-            (1, Some("bakery.breakfast".to_owned()), Some(COUNTER))
+            (1, Some("test.breakfast".to_owned()), Some(COUNTER))
         ]
     );
     assert!(holds_nothing(&sim, agent));

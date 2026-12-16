@@ -521,7 +521,7 @@ fn street_shops_are_candidates_without_a_visit() {
         decision
             .candidates
             .iter()
-            .any(|c| c.place == bakery && c.interaction_id == "bakery.breakfast"),
+            .any(|c| c.place == bakery && c.interaction_id == "test.breakfast"),
         "{:?}",
         decision
             .candidates
@@ -1101,7 +1101,7 @@ fn nobody_repeats_a_meal_while_fed() {
             .filter(|i| i.tags.iter().any(|t| t == "eat"))
             .map(|i| i.id.as_str())
             .collect();
-        assert!(meals.contains("bakery.breakfast") && meals.contains("stove.cook"));
+        assert!(meals.contains("test.breakfast") && meals.contains("stove.cook"));
         sim.set_decision_logging(true);
         let agents: Vec<(AgentId, Entity)> = sim
             .world()

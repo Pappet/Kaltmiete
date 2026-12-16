@@ -88,7 +88,7 @@ fn nothing_is_offered_without_occasion() {
         .map(|c| c.interaction_id.as_str())
         .collect();
     assert!(offered.contains("stove.cook"), "{offered:?}");
-    assert!(offered.contains("bakery.breakfast"), "{offered:?}");
+    assert!(offered.contains("test.breakfast"), "{offered:?}");
 }
 
 /// Abnahme #10: Während eines harten Arbeitsblocks gewinnt die Pflichtaufgabe
@@ -130,7 +130,7 @@ fn duty_wins_during_hard_work_block() {
     let breakfast = decision
         .candidates
         .iter()
-        .find(|c| c.interaction_id == "bakery.breakfast")
+        .find(|c| c.interaction_id == "test.breakfast")
         .expect("Frühstück ist ein Kandidat (Personal darf vor Öffnung hinein)");
     assert_eq!(breakfast.plan_penalty, PLAN_PENALTY_HARD);
     assert!(breakfast.total < 0.0, "{breakfast:?}");
@@ -150,7 +150,7 @@ fn duty_wins_during_hard_work_block() {
     decide_now(&mut sim, guest);
     assert_eq!(
         chosen(&sim, guest).unwrap().interaction_id(),
-        Some("bakery.breakfast")
+        Some("test.breakfast")
     );
 }
 
@@ -188,7 +188,7 @@ fn closed_bakery_is_not_chosen() {
     // Montag 07:30: offen; das Ziel liegt woanders, der Agent macht sich auf den Weg.
     let (task, decision, bakery) = run(SimTime::at(0, 7, 30));
     let task = task.expect("offene Bäckerei wird gewählt");
-    assert_eq!(task.interaction_id(), Some("bakery.breakfast"));
+    assert_eq!(task.interaction_id(), Some("test.breakfast"));
     assert_eq!(task.place, bakery);
     assert!(task.is_travelling(), "{task:?}");
     let c = decision.chosen_candidate().unwrap();
@@ -197,7 +197,7 @@ fn closed_bakery_is_not_chosen() {
 
     // Einen Tick vor Öffnung losgehen: bei Ankunft ist offen.
     let (task, ..) = run(SimTime(SimTime::at(0, 7, 0).ticks() - 1));
-    assert_eq!(task.unwrap().interaction_id(), Some("bakery.breakfast"));
+    assert_eq!(task.unwrap().interaction_id(), Some("test.breakfast"));
 }
 
 fn checkpoints() -> [SimTime; 5] {
@@ -486,7 +486,7 @@ fn staff_access_does_not_match_room_kind() {
         decision
             .candidates
             .iter()
-            .all(|c| !c.is_staff && c.interaction_id == "bakery.breakfast"),
+            .all(|c| !c.is_staff && c.interaction_id == "test.breakfast"),
         "{:?}",
         decision.candidates
     );

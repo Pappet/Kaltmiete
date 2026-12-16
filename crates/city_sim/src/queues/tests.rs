@@ -107,10 +107,8 @@ fn test_registry() -> Registry {
     })
     .unwrap();
     reg.load_tasks_str(TASKS).unwrap();
-    reg.interactions
-        .get_mut("bakery.breakfast")
-        .unwrap()
-        .duration = DurationSpec::Fixed(GameDuration::Minutes(3));
+    reg.interactions.get_mut("test.breakfast").unwrap().duration =
+        DurationSpec::Fixed(GameDuration::Minutes(3));
     reg.validate().unwrap();
     reg
 }
@@ -531,7 +529,7 @@ fn serve_run(reg: &Registry, fast_path: bool, guest: bool) -> ServeRun {
         let entity = spawn_customer(&mut sim, GUEST);
         let access = agent_access(sim.world(), entity);
         let choice = TaskChoice {
-            task_id: "bakery.breakfast".into(),
+            task_id: "test.breakfast".into(),
             bindings: BTreeMap::from([(
                 crate::tasks::OBJECT_BINDING.to_owned(),
                 Binding::Object(COUNTER),

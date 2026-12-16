@@ -85,11 +85,92 @@ DistrictDef(
 )
 "#;
 
+/// Frühstück an der Bäckerei-Theke als freie Ein-Akteur-Interaktion
+/// (Testkopie, Issue #49).
+pub(crate) const TEST_BREAKFAST: &str = "test.breakfast";
+/// Imbiss an der Kiosk-Theke als freie Ein-Akteur-Interaktion (Testkopie).
+pub(crate) const TEST_SNACK: &str = "test.snack";
+
 pub(crate) fn registry() -> Registry {
     let mut reg =
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
     reg.load_district_str(DISTRICT).unwrap();
+    add_counter_meals(&mut reg);
     reg
+}
+
+/// Testfixture (Issue #49): Frühstück und Imbiss als freie Ein-Akteur-
+/// Interaktionen am Kunden-Slot der Theken, unabhängig vom Content. Mit #49
+/// laufen `bakery.breakfast` und `kiosk.snack` über die Kasse; Tests, die
+/// etwas anderes prüfen (Wahl, Ausführung, Kompensation, Schlange), nutzen
+/// diese Kopien mit den bisherigen Werten. Die Content-Interaktionen kommen
+/// dafür von den Theken, damit es je Theke genau eine Mahlzeit gibt.
+pub(crate) fn add_counter_meals(reg: &mut Registry) {
+    use city_content::{
+        Actor, DurationSpec, ExecutionMode, GameDuration, Interaction, Interruptibility,
+    };
+    use city_core::rules::{Condition, Effect};
+    let meal = |id: &str, name: &str, tags: &[&str], minutes: (u64, u64), gains: [i32; 3]| {
+        let gains = [
+            ("hunger", gains[0]),
+            ("thirst", gains[1]),
+            ("social", gains[2]),
+        ];
+        Interaction {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+            actors: vec![Actor {
+                slot: "customer".into(),
+                animation: "counter_buy".into(),
+            }],
+            conditions: vec![Condition::NotObjectFlag("broken".into())],
+            duration: DurationSpec::Range(
+                GameDuration::Minutes(minutes.0),
+                GameDuration::Minutes(minutes.1),
+            ),
+            modes: vec![ExecutionMode::Npc, ExecutionMode::PlayerAuto],
+            interruptible: Interruptibility::Priority(40),
+            effects: gains
+                .iter()
+                .map(|(need, v)| Effect::ChangeNeed((*need).to_owned(), *v))
+                .collect(),
+            advertises: gains.iter().map(|(n, v)| ((*n).to_owned(), *v)).collect(),
+            ends_before_work: false,
+            wake_below: Default::default(),
+        }
+    };
+    let meals = [
+        (
+            "bakery_counter",
+            "bakery.breakfast",
+            meal(
+                TEST_BREAKFAST,
+                "Frühstück beim Bäcker (Test)",
+                &["eat", "drink", "breakfast"],
+                (5, 12),
+                [55, 20, 8],
+            ),
+        ),
+        (
+            "kiosk_counter",
+            "kiosk.snack",
+            meal(
+                TEST_SNACK,
+                "Imbiss am Kiosk (Test)",
+                &["eat", "drink", "shop"],
+                (3, 8),
+                [35, 35, 5],
+            ),
+        ),
+    ];
+    for (object, content_id, interaction) in meals {
+        let id = interaction.id.clone();
+        reg.insert_interaction(interaction).unwrap();
+        let offered = &mut reg.objects.get_mut(object).unwrap().interactions;
+        offered.retain(|i| i != content_id);
+        offered.push(id);
+    }
 }
 
 pub(crate) fn place(sim: &SimWorld, key: &str) -> PlaceId {

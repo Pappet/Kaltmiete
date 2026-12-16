@@ -914,9 +914,9 @@ mod tests {
                 advertises: { "hunger": 35 },
                 allowed_in: ["eat"],
                 steps: [
-                    Queue(at: "$shop", serves: "bakery.breakfast", bind: "counter"),
+                    Queue(at: "$shop", serves: "counter.handover", bind: "counter"),
                     Wait(until: ObjectFlag("$counter", "broken", false), timeout: Minutes(5)),
-                    Interact(id: "bakery.breakfast", at: "$counter"),
+                    Interact(id: "counter.handover", at: "$counter"),
                 ],
                 max_duration: Minutes(45),
             ),
@@ -928,7 +928,7 @@ mod tests {
             step,
             &StepDef::Queue {
                 at: "$shop".into(),
-                serves: "bakery.breakfast".into(),
+                serves: "counter.handover".into(),
                 bind: Some("counter".into()),
             }
         );
@@ -936,7 +936,7 @@ mod tests {
         // `bind` ist optional.
         with_tasks(
             r#"Task(id: "test.ohne_bind", bind_at_start: { "shop": BestPlaceOfType("bakery") },
-                    steps: [ Queue(at: "$shop", serves: "bakery.breakfast") ],
+                    steps: [ Queue(at: "$shop", serves: "counter.handover") ],
                     max_duration: Minutes(5))"#,
         )
         .unwrap();
@@ -959,16 +959,16 @@ mod tests {
             reason,
             "Schritt 1 (Queue): unbekannte Interaktion `gibt.es_nicht`"
         );
-        let err = task(r#"Queue(at: "$laden", serves: "bakery.breakfast")"#).unwrap_err();
+        let err = task(r#"Queue(at: "$laden", serves: "counter.handover")"#).unwrap_err();
         assert_eq!(
             invalid_parts(err).1,
             "Schritt 1 (Queue) liest `$laden`, bevor es gesetzt ist"
         );
-        let err = task(r#"Queue(at: "shop", serves: "bakery.breakfast")"#).unwrap_err();
+        let err = task(r#"Queue(at: "shop", serves: "counter.handover")"#).unwrap_err();
         assert!(invalid_parts(err).1.contains("kein Binding-Verweis"));
         for name in ["$counter", "", "a$b"] {
             let err = task(&format!(
-                r#"Queue(at: "$shop", serves: "bakery.breakfast", bind: "{name}")"#
+                r#"Queue(at: "$shop", serves: "counter.handover", bind: "{name}")"#
             ))
             .unwrap_err();
             assert_eq!(
@@ -978,8 +978,8 @@ mod tests {
         }
         // Ohne `bind` ist nichts gebunden: Ein späterer Verweis fällt auf.
         let err = task(
-            r#"Queue(at: "$shop", serves: "bakery.breakfast"),
-               Interact(id: "bakery.breakfast", at: "$counter")"#,
+            r#"Queue(at: "$shop", serves: "counter.handover"),
+               Interact(id: "counter.handover", at: "$counter")"#,
         )
         .unwrap_err();
         assert_eq!(
