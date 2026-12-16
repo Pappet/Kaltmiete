@@ -389,6 +389,9 @@ pub enum BookingPurpose {
     /// Bezahlte Ware (`PayForGoods`) an der Interaktion `interaction`, eine
     /// Buchung je Abschluss (Issue #49).
     Purchase { interaction: String },
+    /// Lieferung des Großhandels an einen Betrieb: `qty` Stück `good` zum
+    /// Einkaufspreis (Issue #51).
+    Wholesale { good: String, qty: u32 },
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.

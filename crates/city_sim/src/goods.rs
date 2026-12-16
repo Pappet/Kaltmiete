@@ -153,12 +153,21 @@ fn hash_owner(owner: Option<&AccountId>, h: &mut StateHasher) {
 pub enum CreateReason {
     /// Eine leere Auslage füllt sich beim Nehmen selbst (Platzhalter bis 2.5).
     Restock,
+    /// Lieferung des Großhandels an einen Betrieb (Issue #51).
+    Delivery,
+    /// Eigene Herstellung eines Betriebs (`ProduceGoods`, Issue #51).
+    Produced,
+    /// Startbestand eines Betriebs beim Bevölkern (Issue #51).
+    Initial,
 }
 
 impl CreateReason {
     pub const fn hash_tag(self) -> u64 {
         match self {
             CreateReason::Restock => 0,
+            CreateReason::Delivery => 1,
+            CreateReason::Produced => 2,
+            CreateReason::Initial => 3,
         }
     }
 }
