@@ -65,6 +65,11 @@ Randbedingungen:
   - Untertasks bekommen genau ihre `inputs` übergeben und bilden keine Kreise.
 - Die Meldungen nennen Task, Schritt und Binding, z. B. „Schritt 2
   (Interact) liest `$tap`, bevor es gesetzt ist“.
+- Die Prüfungen laufen im Sammel-Schema des Validators (Notiz 0020): je Task
+  ein Befund (der erste, weil spätere Schritte auf den Bindings der früheren
+  aufbauen), dazu ein SubTask-Kreis, alle als Regel 7 (Verweise) im Bereich
+  `tasks.ron`. `city_headless --validate` meldet sie; `Registry::load_dir`
+  liefert wie bisher den ersten als Fehler.
 - `Queue` (2.2) und `Order` (2.8) kommen als weitere Varianten von `StepDef`
   hinzu; die Ausführung verzweigt je Schrittart.
 
@@ -112,7 +117,14 @@ Randbedingungen:
     Warteschlangen. Erwartet heißt bei Interaktionen die Mitte des Bereichs
     `(min + max) / 2`, bei `Wait` 0, wenn die Bedingung schon gilt, sonst das
     Zeitlimit. Die Wartezeit ist 0 bis 2.2.
-  - **Geldkosten:** 0 bis 2.4.
+  - **Geldkosten** (Notiz 0019): `economy::money_cost` der Preissumme aller
+    `Interact`-Schritte (`interaction_price`), gegen den Kassenstand bei der
+    Wahl. `MoneyAtLeast` prüfen Schätzung und Ausführung mit derselben
+    Funktion (`check_interaction_conditions` über `select_object` und
+    `target_startable`); die Schätzung nimmt dafür den Kassenstand abzüglich
+    der Preise früherer Schritte, weil erst deren Abschluss bucht.
+    `TransferMoney` bucht der Abschluss jedes Schritts, ein Abbruch mitten in
+    einer Interaktion nicht (Abschlusseffekt).
   - Die Dauer ist **kein Score-Term**. Auch der Projektplan („Kosten- und
     Dauerschätzung“) nennt nur Wegkosten und Geld als Malus. Die Dauer
     begrenzt, was angeboten wird (Höchstdauer, Aufbruch zur Schicht), und
