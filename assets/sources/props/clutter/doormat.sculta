@@ -1,0 +1,34 @@
+# Kokos-Fußmatte (props/clutter/doormat.glb)
+# Kaltmiete Basic Asset – Kokos-Fußabtreter im Gummirahmen vor Wohnungstüren (60×40×1,8 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Flurseite (+Z in glTF), +Y ist Wohnungstür-Schwelle (-Z in glTF).
+
+w = 0.60
+d = 0.40
+
+# Rutschfester schwarzer Gummirahmen mit vertieftem Innenbett (steht satt auf z = 0)
+_frame_outer = box(w, d, 0.015, z0=0)
+  | bevel(vertical, 0.010, segs=2)
+  | bevel(top_rim, 0.003, segs=1)
+_frame_recess = box(w - 0.056, d - 0.056, 0.020, z0=0.004)
+  | bevel(vertical, 0.006, segs=1)
+
+rubber_frame = (_frame_outer | cut(_frame_recess))
+  | mat("rubber_dark", color=(0.13, 0.13, 0.14), roughness=0.84)
+
+# Naturbraune Kokosfaser-Einlage mit breiten Rillen
+_coir_pad = box(w - 0.060, d - 0.060, 0.014, z0=0.004)
+  | bevel(vertical, 0.005, segs=1)
+_coir_grooves = [
+    box(w - 0.17, 0.012, 0.005, at=(0, -0.075 + i * 0.075, 0.017))
+    for i in range(3)
+]
+coir_mat = (_coir_pad | cut(_coir_grooves))
+  | mat("coir_natural", color=(0.64, 0.47, 0.27), roughness=0.94)
+
+# Dunkelbraune gewebte Innenumrandung & Balkenmotiv auf der Kokosmatte
+_border_outer = box(w - 0.11, d - 0.11, 0.003, z0=0.0165)
+_border_inner = box(w - 0.15, d - 0.15, 0.006, z0=0.015)
+_center_motif = box(0.24, 0.036, 0.003, z0=0.0165)
+
+coir_pattern = union([(_border_outer | cut(_border_inner)), _center_motif])
+  | mat("coir_dark", color=(0.36, 0.25, 0.14), roughness=0.92)

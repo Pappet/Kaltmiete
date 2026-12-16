@@ -1,0 +1,76 @@
+# Doppelbett (props/furniture/bed_double.glb)
+# Kaltmiete Basic Asset – Doppelbett (180×206 cm) für 2- bis 3-Zimmer-Familienwohnungen, Boden bei z = 0.
+# Ausrichtung (Sculta Z-up -> glTF Y-up): -Y ist vorn (+Z in glTF), +Y ist Kopfteil (-Z in glTF).
+
+w = 1.80
+l = 2.06
+leg_h = 0.24
+rail_h = 0.16
+rail_t = 0.04
+head_h = 0.96
+foot_h = 0.48
+
+# Holzrahmen (warme Eiche) + Stützfuß mittig unter dem Lattenrost
+_leg = box(0.068, 0.068, leg_h, z0=0) | bevel(vertical, 0.008, segs=1)
+legs = [
+    _leg | move(-w/2 + 0.042, -l/2 + 0.042, 0),
+    _leg | move( w/2 - 0.042, -l/2 + 0.042, 0),
+    _leg | move(-w/2 + 0.042,  l/2 - 0.042, 0),
+    _leg | move( w/2 - 0.042,  l/2 - 0.042, 0),
+    box(0.055, 0.055, leg_h + 0.02, z0=0),
+] | mat("wood_oak", color=(0.58, 0.41, 0.26), roughness=0.68)
+
+_side_l = box(rail_t, l - 0.06, rail_h, at=(-w/2 + rail_t/2 + 0.01, 0, leg_h + rail_h/2 - 0.04))
+_side_r = box(rail_t, l - 0.06, rail_h, at=( w/2 - rail_t/2 - 0.01, 0, leg_h + rail_h/2 - 0.04))
+_slat_base = box(w - 0.08, l - 0.10, 0.05, at=(0, 0, leg_h + 0.01))
+_head_panel = box(w, 0.058, head_h - leg_h + 0.06, at=(0, l/2 - 0.036, leg_h - 0.06 + (head_h - leg_h + 0.06)/2))
+  | bevel(top_rim, 0.012, segs=2)
+  | bevel(vertical, 0.010, segs=1)
+_foot_panel = box(w, 0.052, foot_h - leg_h + 0.06, at=(0, -l/2 + 0.036, leg_h - 0.06 + (foot_h - leg_h + 0.06)/2))
+  | bevel(top_rim, 0.010, segs=2)
+  | bevel(vertical, 0.008, segs=1)
+
+frame = union([_side_l, _side_r, _slat_base, _head_panel, _foot_panel])
+  | mat("wood_oak", color=(0.58, 0.41, 0.26), roughness=0.68)
+
+# Zierleiste am Kopfteil (dunkleres Holz)
+head_trim = box(w - 0.16, 0.022, 0.050, at=(0, l/2 - 0.070, head_h - 0.13))
+  | bevel(all, 0.005, segs=1)
+  | mat("wood_walnut", color=(0.38, 0.26, 0.17), roughness=0.62)
+
+# Breite Matratze + Spannbettlaken (Cremeweiß)
+mattress = box(w - 0.10, l - 0.14, 0.19, z0=leg_h + 0.035)
+  | bevel(top_rim, 0.035, segs=2)
+  | bevel(vertical, 0.03, segs=2)
+  | mat("linen_cream", color=(0.90, 0.88, 0.83), roughness=0.86)
+
+# Zwei Bettdecken nebeneinander (gedecktes Taubenblau)
+_duvet = box((w - 0.10) / 2, l * 0.63, 0.075, at=(0, -0.26, leg_h + 0.235))
+  | bevel(top_rim, 0.032, segs=2)
+  | bevel(vertical, 0.028, segs=2)
+
+duvets = [
+    _duvet | move(-(w - 0.06) / 4, 0, 0),
+    _duvet | move( (w - 0.06) / 4, 0, 0),
+] | mat("fabric_slate", color=(0.36, 0.47, 0.55), roughness=0.88)
+
+# Umschlag der Decken am oberen Rand
+_fold = box((w - 0.11) / 2, 0.14, 0.045, at=(0, 0.35, leg_h + 0.265))
+  | bevel(all, 0.016, segs=2)
+duvet_folds = [
+    _fold | move(-(w - 0.06) / 4, 0, 0),
+    _fold | move( (w - 0.06) / 4, 0, 0),
+] | mat("linen_cream", color=(0.90, 0.88, 0.83), roughness=0.86)
+
+# Tagesdecke / Läufer am Fußende (Salbeigrün)
+throw_blanket = box(w - 0.13, 0.45, 0.034, at=(0, -l/2 + 0.34, leg_h + 0.273))
+  | bevel(all, 0.011, segs=2)
+  | mat("fabric_sage", color=(0.42, 0.50, 0.42), roughness=0.90)
+
+# Zwei Kopfkissen nebeneinander
+_pillow = box(0.68, 0.40, 0.13, at=(0, l/2 - 0.33, leg_h + 0.275))
+  | bevel(all, 0.045, segs=2)
+pillows = [
+    _pillow | move(-0.42, 0, 0),
+    _pillow | move( 0.42, 0, 0),
+] | mat("pillow_offwhite", color=(0.94, 0.92, 0.88), roughness=0.84)

@@ -1,0 +1,46 @@
+# Stapel Briefumschläge (props/clutter/mail_stack.glb)
+# Kaltmiete Basic Asset – Lockerer Poststapel mit Werbung, Miete, Postkarte & Mahnung (ca. 25×18×3 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), Boden bei z = 0.
+
+# 1. Ganz unten: bunter Werbeprospekt / Kiez-Flyer (orange, z = 0 .. 0.006)
+flyer_bottom = box(0.210, 0.148, 0.006, z0=0)
+  | rot(0, 0, -6)
+  | move(-0.006, 0.004, 0)
+  | mat("flyer_orange", color=(0.88, 0.50, 0.16), roughness=0.68)
+
+# 2. Zwei weiße DIN-Lang-Briefumschläge (z = 0.006 .. 0.010 und 0.015 .. 0.019)
+_env_white_1 = box(0.220, 0.110, 0.004, z0=0) | rot(0, 0, 5) | move(0.004, -0.004, 0.006)
+_env_white_2 = box(0.220, 0.110, 0.004, z0=0) | rot(0, 0, 11) | move(-0.006, 0.005, 0.015)
+
+white_envelopes = union([_env_white_1, _env_white_2])
+  | mat("paper_white", color=(0.94, 0.93, 0.90), roughness=0.82)
+
+# 3. Brauner C5-Umschlag (Hausverwaltung / Mietbescheid, z = 0.010 .. 0.015)
+kraft_envelope = box(0.226, 0.156, 0.005, z0=0)
+  | rot(0, 0, -3)
+  | move(0.002, 0.002, 0.010)
+  | mat("kraft_brown", color=(0.74, 0.59, 0.39), roughness=0.86)
+
+# 4. Blaue Postkarte / Lieferservice-Zettel seitlich eingeschoben (z = 0.019 .. 0.0215)
+side_postcard = box(0.145, 0.095, 0.0025, z0=0)
+  | rot(0, 0, 22)
+  | move(-0.042, 0.022, 0.019)
+  | mat("flyer_blue", color=(0.24, 0.48, 0.72), roughness=0.62)
+
+# 5. Auffälliger Mahnungs-Umschlag oben drauf (blasses Gelb/Creme + roter Mahnstreifen, z = 0.0215 .. 0.0255)
+mahnung_envelope = box(0.220, 0.110, 0.004, z0=0)
+  | rot(0, 0, -7)
+  | move(0.008, -0.008, 0.0215)
+  | mat("paper_cream", color=(0.96, 0.92, 0.78), roughness=0.80)
+
+# Sichtfenster + roter Mahnungsbalken + Briefmarke sichtbar oben drauf
+address_window = box(0.086, 0.040, 0.0015, z0=0)
+  | move(-0.044, -0.016, 0.0038)
+  | rot(0, 0, -7)
+  | move(0.008, -0.008, 0.0215)
+  | mat("window_glass", color=(0.82, 0.88, 0.92), roughness=0.22)
+
+red_stamps = union([
+    box(0.072, 0.016, 0.0015, z0=0) | move(-0.052, 0.028, 0.0038) | rot(0, 0, -7) | move(0.008, -0.008, 0.0215),
+    box(0.026, 0.032, 0.0015, z0=0) | move( 0.082, 0.028, 0.0038) | rot(0, 0, -7) | move(0.008, -0.008, 0.0215),
+]) | mat("stamp_red", color=(0.80, 0.16, 0.14), roughness=0.65)

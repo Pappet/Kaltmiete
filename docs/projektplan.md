@@ -42,7 +42,7 @@ Ziel ist ein dichtes, vollständig begehbares Stadtviertel mit 150 bis 300 Bewoh
 
 ## Spieler-Erlebnis, Überlebens- und Immobilien-Loop
 
-Der Spieler beginnt als mittelloser Mieter in einer heruntergekommenen Wohnung, bestreitet seinen Alltag in First-Person und arbeitet sich über Jobs, Gelegenheitsarbeit und Handel zum Eigentümer und Vermieter mehrerer Häuser hoch. Das Spielgefühl orientiert sich an Obenseuer: Alltag mit Reibung, Verfall, der Arbeit macht, und Mieter, die echte Bewohner der Simulation sind.
+Der Spieler beginnt als mittelloser Mieter in einer heruntergekommenen Wohnung, bestreitet seinen Alltag in First-Person und arbeitet sich über Jobs, Gelegenheitsarbeit, Pfandsammeln und Handel zum Eigentümer und Vermieter mehrerer Häuser hoch. Das Spielgefühl orientiert sich an Obenseuer: Alltag mit Reibung, Verfall, der Arbeit macht, und Mieter, die echte Bewohner der Simulation sind.
 
 ### Perspektive
 
@@ -54,7 +54,7 @@ Der Spieler beginnt als mittelloser Mieter in einer heruntergekommenen Wohnung, 
 
 1. **Aufwachen:** Bedürfnisse, Status-Effekte, Termine, offene Rechnungen und Nachrichten (Mahnungen, Mängelmeldungen, Bewerbungen) erscheinen im HUD und auf dem Telefon.
 2. **Grundversorgung:** essen, trinken, Toilette, waschen; jede dieser Handlungen braucht funktionierende Objekte und Vorräte.
-3. **Geld verdienen:** feste Stelle, Pendeljob, Gelegenheitsarbeit oder Handel.
+3. **Geld verdienen:** feste Stelle, Pendeljob, Gelegenheitsarbeit, Pfand sammeln oder Handel.
 4. **Investieren und instand halten:** einkaufen, reparieren, renovieren, einrichten; als Vermieter Mängel beheben und Mieter auswählen.
 5. **Abend:** Freizeit, Kneipe, Nachbarn treffen.
 6. **Schlafen:** Zeitraffer bis zum Morgen; der Tagesrückblick zeigt Einnahmen, Ausgaben, Begegnungen und Ereignisse im Viertel.
@@ -82,7 +82,8 @@ Der Spieler beginnt als mittelloser Mieter in einer heruntergekommenen Wohnung, 
 | Feste Stelle im Viertel | Kassierer im Supermarkt, Aushilfe in der Bäckerei, Kellner in der Kneipe, Helfer im Handwerksbetrieb | Bewerbung beim Betrieb, Schichtplan, wöchentlicher Lohn, Verwarnungen bei Fehlzeiten |
 | Pendeljob in der Außenwelt | Lager, Büro, Fabrik | Tram zur Außenwelt; die Schicht läuft im Zeitraffer ohne Spielerkontrolle, Ergebnis wie ein durchschnittlicher NPC |
 | Gelegenheitsarbeit | Schnee schippen, Umzugshilfe, Kisten schleppen, kleine Reparaturen für Nachbarn | Aufträge am Schwarzen Brett und per Telefon, Bezahlung sofort, keine Verpflichtung |
-| Handel | Sperrmüll und Pfand sammeln, gebrauchte Möbel und Geräte im Trödelladen kaufen, reparieren, weiterverkaufen | Gewinn hängt von Reparaturqualität und Marktpreis ab |
+| Pfand sammeln | Flaschen und Dosen auf Gehwegen, im Hof, an der Haltestelle und in öffentlichen Mülleimern auflesen und am Pfandautomaten abgeben | Ohne Vorbedingung, Geld sofort, kleine Beträge; Rückgabe nur zu Ladenöffnungszeiten; begrenzt durch Tragkapazität und NPC-Sammler (siehe Gegenstände, Tragen und Pfand) |
+| Handel | Sperrmüll sammeln, gebrauchte Möbel und Geräte im Trödelladen kaufen, reparieren, weiterverkaufen | Gewinn hängt von Reparaturqualität und Marktpreis ab |
 | Vermietung (ab Stufe 3) | Wohnungen, Ladenflächen | Wöchentliche Einnahmen, Pflichten als Vermieter |
 
 ### Immobilien-Progression
@@ -150,7 +151,7 @@ Zeitraffer endet automatisch bei jeder Spielereingabe und bei jedem Ereignis, da
 
 ### Keine Sackgassen
 
-Der Spieler kann immer wieder aufstehen: Notunterkunft mit Schlafplatz und Dusche, Tafel mit kostenlosem Essen, Gelegenheitsjobs ohne Vorbedingung und Sozialleistung aus der Stadt sichern den Wiedereinstieg auf Stufe 1.
+Der Spieler kann immer wieder aufstehen: Notunterkunft mit Schlafplatz und Dusche, Tafel mit kostenlosem Essen, Gelegenheitsjobs und Pfandsammeln ohne Vorbedingung (Pfandrückgabe zu Ladenöffnungszeiten) und Sozialleistung aus der Stadt sichern den Wiedereinstieg auf Stufe 1.
 
 ### Balancing-Ziele (Startwerte)
 
@@ -159,6 +160,7 @@ Der Spieler kann immer wieder aufstehen: Notunterkunft mit Schlafplatz und Dusch
 - Finanziert wird der erste Kauf mit einem **Bankkredit**: Eigenkapital etwa 25 % des Kaufpreises, angespart aus Lohn, Gelegenheitsarbeit und Handel. Die erste Bruchbude kostet etwa das 25- bis 35-Fache einer Wochenmiete der Startwohnung.
 - Ein renoviertes Haus mit 3 bis 4 vermieteten Wohnungen erwirtschaftet nach Kreditrate und Instandhaltung mehr als eine feste Stelle.
 - Ein vernachlässigtes Haus verliert innerhalb von zwei Spielwochen spürbar Mieter und Einnahmen.
+- Pfandsammeln bringt je Spielstunde aktiven Sammelns 20 bis 30 % des Stundenlohns einer Aushilfe: genug für Essen, nicht für die Miete. Ein NPC-Flaschensammler verdient in der Woche höchstens die Hälfte der Sozialleistung; ein Spieler, der daneben sammelt, bekommt etwa die Hälfte des Leerguts.
 - Alle Werte stehen in einem Balancing-Profil (`balance.ron`) und werden mit dem Szenario-Runner über ganze Spieljahre geprüft.
 
 ## Technologie-Stack und Versionierung
@@ -223,7 +225,7 @@ Die Simulation hängt von keiner Crate rechts oder links von ihr ab; sie kennt n
 
 ### Datenfluss pro Tick
 
-1. `city_view` sammelt Spielereingaben und übergibt sie als Intents mit Tick-Stempel: Spielerposition und Blickrichtung aus dem First-Person-Controller, Interaktionswahl, Ergebnisse aktiver Interaktionen, Platzierungen, Kamerafokus, Zeitfaktor.
+1. `city_view` sammelt Spielereingaben und übergibt sie als Intents mit Tick-Stempel: Spielerposition und Blickrichtung aus dem First-Person-Controller, Interaktionswahl, Ergebnisse aktiver Interaktionen, Aufheben und Ablegen von Gegenständen, Platzierungen, Kamerafokus, Zeitfaktor.
 2. `city_sim` verarbeitet die Intents, weckt fällige Agenten, führt die Systeme in fester Reihenfolge aus und schreibt Events (Task begonnen, beendet, abgebrochen; Objektzustand geändert; Defekt; Zahlung; Vertrag; LOD gewechselt).
 3. Die Brücke in `city_view` liest Events und LOD-0-Zustände und aktualisiert die Render-Entities.
 4. `city_monitor` liest dieselben Events und Snapshots; in Phase 1 bis 3 eingebettet, ab Phase 4 auch live über ein eigenes Protokoll.
@@ -358,7 +360,9 @@ Jeder Ort hat eine stabile ID (`PlaceId`), die in Speicherständen, Content-Date
 | `Role` | Person | Rolle, Arbeitsplatz, Schichten |
 | `DayPlan` | Person | Planblöcke des aktuellen Tages |
 | `CurrentTask` | Person | Laufender Task mit Schritt, Phase, Start, erwartetem Ende |
-| `Inventory` | Person, Objekt | Gegenstände mit Tags und Eigentümer |
+| `Items` | Viertel (Ressource) | Alle Gegenstände mit `ItemId`, Warentyp, Menge, Eigentümer (oder herrenlos) und Ort: Person, Objekt oder lose im Raum |
+| `Inventory` | Person, Objekt | Sicht auf die Gegenstände in `Items`, deren Ort diese Person oder dieses Objekt ist |
+| `CarryCapacity` | Person | Volumen der Tasche; zwei Handplätze für alle |
 | `Wallet` | Person, Haushalt, Betrieb | Kontostand |
 | `Relationships` | Person | Beziehungswerte zu anderen Agenten |
 | `Tenancy` | Haushalt, Betrieb | Verweis auf Mietverträge als Mieter |
@@ -387,6 +391,11 @@ Geld fließt nur zwischen simulierten Konten oder über protokollierte Ströme z
 | Lohn Gelegenheitsarbeit | Auftraggeber (Bewohner, Betrieb, Eigentümer) | Ausführender | sofort |
 | Einkäufe | Bewohner | Betrieb | sofort |
 | Wareneinkauf | Betrieb | Außenwelt (Großhandel) | bei Lieferung |
+| Pfand auf gelieferte Getränke | Betrieb | Außenwelt (Großhandel) | bei Lieferung |
+| Pfand beim Getränkekauf | Käufer | Betrieb | sofort, mit dem Preis |
+| Pfand der Laufkundschaft | Außenwelt | Betrieb | mit jedem Getränkekauf der Laufkundschaft |
+| Pfandrückgabe am Automaten | Betrieb | Rückgeber | sofort |
+| Pfanderstattung für abgeholtes Leergut | Außenwelt (Großhandel) | Betrieb | bei Lieferung |
 | Miete | Mieter (Haushalt oder Betrieb) | Eigentümer (NPC, Spieler oder externe Hausverwaltung) | wöchentlich |
 | Energie und Nebenkosten | Vertragspartei laut Mietvertrag | Außenwelt (Versorger) | wöchentlich |
 | Grundsteuer | Eigentümer | Außenwelt (Stadt) | wöchentlich |
@@ -536,6 +545,7 @@ Eine Rolle ist eine Datendefinition und legt fest: Arbeitsort-Typ und Schichtmus
 | Sozialarbeiter | Gemeindezentrum, Tafel, Notunterkunft | `food.hand_out`, Beratung |
 | Pendler | Außenwelt | Schicht in der Außenwelt (abstrakt) |
 | Rentner, Arbeitslose | – | Haushalt, Gelegenheitsarbeit, Freizeit |
+| Flaschensammler | Öffentliche Außenzonen | `deposit.collect_round`, `deposit.return_all` (ohne Lohn) |
 
 Rollen für Phase 1: Kassierer, Bäcker, Hausmeister, Pendler. Ab Phase 5 mindestens 12 Rollen.
 
@@ -592,11 +602,12 @@ Das Wissen, wie eine Tätigkeit funktioniert, steckt im Objekt, nicht im Agenten
 | Baustein | Beschreibung |
 | --- | --- |
 | Objekttyp | Modell-Referenz, Zustandsfelder, Slots, angebotene Interaktionen, Verschleißprofil, Preis |
+| Warentyp | Tags, Preise, Bedürfnisgewinn beim Verbrauch, Größenklasse, Pfandwert, Rest nach Verbrauch, Modell (`goods.ron`) |
 | Bauelement | Wand, Boden, Decke, Fenster, Tür, Leitung eines Raums; hat Zustand und Renovierungs-Interaktionen, aber meist keine Nutzungs-Slots |
 | Slot | Position und Blickrichtung relativ zum Objekt, Haltung (stehen, sitzen, liegen, knien), Rollen-Bindung (Personal, Kunde, beliebig) |
 | Interaktion (Vertrag) | Bedingungen, benötigte Gegenstände und Tags, Slots, Dauergrenzen, Effekte mit Qualitätsskalierung, erlaubte Ausführungsmodi, Unterbrechbarkeit, beworbene Bedürfnisgewinne |
-| Bedingung (`Condition`) | Enum: Rolle, Tageszeit, Wochentag, Objektzustand, `broken`, Inventar enthält Tag, Raumzugang, Wetter, Beziehung, Bedürfnis unter Schwelle, Status-Effekt, Eigentum, Mietverhältnis |
-| Effekt (`Effect`) | Enum: Bedürfnis ändern, Objektzustand ändern, `condition` ändern, Gegenstand erzeugen, verbrauchen oder übergeben, Geld transferieren, Beziehung ändern, Status-Effekt setzen, Ereignis auslösen, Erinnerung anlegen |
+| Bedingung (`Condition`) | Enum: Rolle, Tageszeit, Wochentag, Objektzustand, `broken`, Inventar enthält Tag, freier Tragplatz, Raumzugang, Wetter, Beziehung, Bedürfnis unter Schwelle, Status-Effekt, Eigentum, Mietverhältnis |
+| Effekt (`Effect`) | Enum: Bedürfnis ändern, Objektzustand ändern, `condition` ändern, Gegenstand erzeugen, verbrauchen, übergeben, aufheben, ablegen, umlagern oder in einen Behälter legen, Geld transferieren, Pfand auszahlen, Beziehung ändern, Status-Effekt setzen, Ereignis auslösen, Erinnerung anlegen |
 | Werbung (`Advertisement`) | Was die Interaktion verspricht (+40 Hunger, +5 Soziales); Grundlage der Utility-Bewertung |
 | Warteschlange | Eigener Objekttyp mit geordneten Warteplätzen vor Kassen, Theken, Tafel-Ausgabe |
 
@@ -799,6 +810,184 @@ Bricht dieser Task ab, bleibt der Mangel gemeldet (`$defect` wird nicht erledigt
 - **Halb erledigte Arbeit** bleibt als Objektzustand erhalten: halb geschippter Gehweg, halb gestrichene Wand. Verbrauchtes Material wird anteilig abgebucht.
 - Nach dem Abbruch folgt eine neue Aktionswahl. Der abgebrochene Task erhält für 2 Spielstunden einen Malus, damit der Agent nicht sofort dasselbe versucht.
 
+## Gegenstände, Tragen und Pfand
+
+Jeder Gegenstand hat genau einen Ort: im Inventar einer Person, in einem Objekt oder lose in einem Raum mit Position. Aufheben, Ablegen und Wegwerfen sind Interaktionen mit demselben Vertrag für Spieler und NPCs; was jemand tragen kann, entscheidet die Simulation. Darauf baut das Pfand auf: Getränke kosten Pfand, leere Flaschen landen in der Welt, und wer sie zum Pfandautomaten bringt, bekommt das Pfand zurück. Das Geld dafür stammt aus einem geschlossenen Kreislauf, nie aus dem Nichts.
+
+### Gegenstand und Ort
+
+- Ein **Gegenstand** ist ein Posten mit stabiler ID (`ItemId`), Warentyp, Menge, Eigentümer und Ort. IDs vergibt ein Zähler im Zustand; sie werden nie wiederverwendet.
+- Gleiche Posten am selben Ort dürfen zusammengefasst werden (Ladenbestand, Vorrat); die kleinere ID bleibt. Beim Teilen bekommt der abgeteilte Teil eine neue ID. Zusammenfassen und Teilen laufen nur in der sequentiellen, nach ID sortierten Phase. Lose Gegenstände werden nie zusammengefasst.
+- Alle Gegenstände liegen in einer Ressource (`Items`, nach `ItemId` sortiert). Das Inventar einer Person oder eines Objekts ist eine Sicht darauf: alle Posten, deren Ort diese Person oder dieses Objekt ist.
+- Der **Eigentümer** ist ein Haushalt oder ein Betrieb, oder er fehlt: Dann ist der Gegenstand herrenlos.
+
+| Ort (`ItemLocation`) | Beispiel | Position |
+| --- | --- | --- |
+| `Carried { agent, slot }` | Flasche in der Hand, Brot in der Tasche | folgt der Person; `slot` ist linke Hand, rechte Hand, beide Hände oder Tasche |
+| `InObject { object }` | Ware in der Auslage, Vorrat im Kühlschrank, Leergut im Pfandautomaten, Müll im Mülleimer | folgt dem Objekt |
+| `Loose { room, pose, since }` | Flasche auf dem Gehweg, Karton im Treppenhaus | Raum (`PlaceId`) plus Position und Drehung um die Hochachse; `since` ist der Tick des Ablegens (für die Räumfrist) |
+
+- **Orts- und Eigentumswechsel** laufen über eine einzige Funktion. Sie prüft erst und übernimmt dann; ein abgelehnter Wechsel ändert nichts.
+- **Pose:** Die Simulation legt die Pose loser Gegenstände fest und rastet sie beim Übernehmen ein (Position auf 1 cm, Drehung auf 1°). Lose Gegenstände sind passiv: Sie bewegen sich nicht, fallen nicht um und wecken niemanden.
+- **Warenerhaltung:** Die Menge je Warentyp, summiert über alle Orte, ändert sich nur durch Erzeugen (Lieferung, Backen, Rest nach Verbrauch), Verbrauchen und Abgänge (Leergut an den Großhandel, Entsorgung, Laufkundschaft, Wegzug). Erzeugungen, Verbrauch und Abgänge führt die Simulation je Warentyp und Grund in Zählern im Zustand; die Prüfung liest nur diese Zähler.
+
+### Warentyp
+
+Warentypen stehen in `goods.ron`. Für Tragen und Pfand kommen optionale Felder dazu:
+
+| Feld | Bedeutung | Beispiel |
+| --- | --- | --- |
+| `size` | Größenklasse (siehe Tragkapazität) | Dose und 0,5-l-Flasche `Small`, 1,5-l-Flasche `Medium`, Getränkekasten `Bulky` |
+| `deposit` | Pfandwert in Cent | Einweg (PET, Dose) 25, Mehrweg-Bierflasche 8, leerer Getränkekasten 150 |
+| `remains` | Warentyp, der nach dem Verbrauch bleibt | `beer_bottle` → `beer_bottle_empty` |
+| `model` | Modell für die Darstellung | `props/clutter/beer_bottle.glb` |
+
+- Volle und leere Flasche sind verschiedene Warentypen. Der Pfandwert steht am leeren Typ; der volle verweist über `remains` darauf.
+- Jeder Warentyp mit Pfandwert bekommt beim Laden den Tag `deposit`.
+
+### Tragkapazität
+
+Die Regeln liegen in `city_sim` und gelten für Spieler und NPCs gleich. Gewicht gibt es in Version 1.0 nicht: Ein Bewegungsmalus würde die gemeinsame Routenfunktion von Bewertung und Ausführung berühren.
+
+| Größenklasse | Volumen | Wohin |
+| --- | --- | --- |
+| `Small` | 1 | Hand oder Tasche (Dose, 0,5-l-Flasche, Brötchen) |
+| `Medium` | 2 | Hand oder Tasche (1,5-l-Flasche, Brot, Ersatzteil) |
+| `Large` | – | nur Hand (Werkzeugkasten, Müllsack) |
+| `Bulky` | – | nur beide Hände (Getränkekasten, Umzugskarton) |
+
+- Jede Person hat zwei Handplätze. Ein `Bulky`-Gegenstand belegt beide und schließt jeden anderen Gegenstand in der Hand aus; die Tasche bleibt nutzbar.
+- Das Taschenvolumen steht an der Person (`CarryCapacity`). Startwerte aus `balance.ron`: 6 für alle, 20 für Rollen mit eigener Ausrüstung (Flaschensammler).
+- **Zielplatz:** Er ist Teil des Vertrags. Erlaubt ist jeder freie Platz, der den Gegenstand fasst. NPCs wählen nach einer festen Regel (Tasche, wenn sie passt, sonst eine freie Hand, rechte zuerst); der Spieler wählt über den Intent, Standard ist die Hand. `item.stow` lagert zwischen Hand und Tasche um.
+- Mit den Startwerten bringt ein voller Gang mit Flaschen und Dosen (Tasche und beide Hände, ohne Getränkekasten) dem Spieler höchstens 2 €, einem Sammler etwa 5 €.
+
+### Aufheben, Ablegen, Wegwerfen
+
+Gegenstands-Interaktionen stehen wie alle Interaktionen in `interactions.ron`. Ihr Ziel ist ein Gegenstand statt eines Slots. „Eigener Gegenstand" heißt: Eigentum des eigenen Haushalts.
+
+| Interaktion | Bedingungen | Wirkung |
+| --- | --- | --- |
+| `item.pick_up` | lose oder in einem öffentlichen Mülleimer; ein freier Platz fasst ihn; in Reichweite | Ort wird `Carried`; ein herrenloser Gegenstand wird Eigentum des Haushalts; ein fremder bleibt Eigentum des Eigentümers, und das Nehmen gilt als Diebstahl |
+| `item.put_down` | getragen, nicht unbezahlt; Ablagepose gültig | Ort wird `Loose`; Eigentum bleibt |
+| `item.discard` | getragen, eigener Gegenstand; Ablagepose gültig | Ort wird `Loose`; der Gegenstand wird herrenlos |
+| `item.put_into` | getragen, eigener Gegenstand; Behälter nimmt den Warentyp an und ist nicht voll | Ort wird `InObject`; im öffentlichen Mülleimer herrenlos |
+| `item.stow` | getragen; Zielplatz frei und passend | anderer Platz derselben Person (Hand ↔ Tasche) |
+| `item.consume` | getragen, eigener Gegenstand | Bedürfnisgewinn des Warentyps; der `remains`-Typ entsteht am selben Platz mit demselben Eigentümer |
+
+- Dauer je Gegenstand wenige Spielsekunden; Animation-Tags `pick_up` und `put_down`.
+- **Unbezahlte Ware** gehört dem Betrieb. Sie kann weder abgelegt noch weggeworfen, in einen Behälter gelegt oder verzehrt werden. Zurück geht sie nur über `ReturnGoods`; Ware in der Auslage ist kein loser Gegenstand.
+- **Fremde Gegenstände:** Diebstahl hat die Folgen aus „Konsequenzen und Grenzen" und Randfall-Regel 4. NPCs erzeugen für fremde Gegenstände keine Kandidaten.
+- **Reservierung:** Wer einen Gegenstand aufheben will, reserviert ihn vor dem Losgehen wie einen Slot; je Agent gibt es weiterhin höchstens eine Reservierung. Konflikte im selben Tick löst dieselbe Auflösungsphase wie bei Slots (früheste geschätzte Ankunft, dann kleinste `AgentId`). Zwei Agenten nehmen nie denselben Gegenstand.
+- **Ablagepose:**
+  - Spieler: Der Intent trägt eine gewünschte Pose. Die Simulation prüft: höchstens 2 m von der Spielerpose, im aktuellen Raum, auf begehbarer Fläche, nicht in einem Möbel-Grundriss, nicht in einer Türöffnung. Ist sie ungültig, nimmt sie den nächsten gültigen Punkt vor den Füßen; gibt es keinen, lehnt sie mit Begründung ab.
+  - NPC in LOD 0: vor den Füßen in Blickrichtung, mit denselben Prüfungen.
+  - NPC in LOD 1 und 2: ein Punkt im Grundriss-Rechteck des Raums, gezogen aus dem `agent_rng` des ablegenden Agenten (eigener Strom, Tick eingemischt). Sobald Räume Möbel-Grundrisse kennen, gelten dieselben Prüfungen wie beim Spieler. Orte ohne Grundriss (Außenwelt) nehmen keine losen Gegenstände an.
+  - Ungültige Posen aus einem Speicherstand oder nach einer Änderung der Möblierung versetzt die Simulation deterministisch auf den nächsten gültigen Punkt im Raum, beim Laden und nach jeder Möbeländerung.
+- **Liegenlassen:** Wegwerfen gibt das Eigentum auf, Abstellen nicht. Ein eigener loser Gegenstand in einem öffentlichen Raum wird nach der Räumfrist herrenlos. Zieht ein Haushalt weg, werden seine losen Gegenstände herrenlos; Getragenes verlässt mit ihm das Viertel (Abgang „Wegzug").
+- **Abbruch:** Getragene Gegenstände bleiben beim Agenten. Ein abgebrochener Task lässt nichts fallen; `ReturnGoods` gilt weiter für unbezahlte Ware.
+
+### Pfand
+
+**Kreislauf.** Pfand ist für den Betrieb ein Durchlaufposten:
+
+| Schritt | Gegenstand | Geld | Strom |
+| --- | --- | --- | --- |
+| 1. Lieferung | Großhandel → Auslage | Betrieb zahlt Einkaufspreis und Pfand an die Außenwelt | `Wholesale`, `Deposit` |
+| 2. Kauf | Auslage → Käufer | Käufer zahlt Preis und Pfand in einer Buchung an den Betrieb | im Viertel |
+| 3. Trinken | volle Flasche → leere Flasche am selben Ort | – | – |
+| 4. Rückgabe | getragen → Pfandautomat | Betrieb zahlt das Pfand an den Rückgeber | im Viertel |
+| 5. Abholung | Pfandautomat → Großhandel, bei der nächsten Lieferung | Außenwelt erstattet dem Betrieb das Pfand | `Deposit` |
+
+- **Laufkundschaft:** Neben dem pauschalen Zufluss (siehe Geldflüsse) kauft die Laufkundschaft Getränke je Stück: stündlich während der Öffnungszeiten eine feste Zahl aus dem Bestand, zu Preis (`WalkInCustomers`) und Pfand (`Deposit`). Ein Anteil wird im Viertel getrunken: Die leere Flasche entsteht herrenlos an einem öffentlichen Ort, gewählt aus einer gewichteten Liste (Haltestelle, Gehwege, Hof) mit einem eigenen Zufallsstrom des Betriebs. Der Rest verlässt das Viertel als Abgang „Laufkundschaft". Selten bleibt ein leerer Getränkekasten zurück; auch er kommt aus dem Bestand des Kiosks (mit Pfand geliefert, von der Laufkundschaft mit Pfand gekauft), sonst wären Warenerhaltung und Pfanddeckung verletzt. Liegt der Ort an seiner Obergrenze, kommt die Flasche in einen Mülleimer des Raums, sonst gilt sie als Abgang. Zahl, Anteil und Orte stehen in `balance.ron`; sie sind der wichtigste Regler für das Flaschenangebot, unabhängig von der Zahl der Bewohner.
+- **Verfall:** Flaschen, die die Stadtreinigung räumt oder die mit einem Haushalt wegziehen, verlassen das Viertel. Ihr Pfand bleibt beim Großhandel; es gibt keinen Geldfluss.
+- **Startbestand:** Leere Flaschen aus einem Szenario oder dem Einschwingen gelten als vor Spielbeginn gekauft.
+- **Pfanddeckung:** Jeder Betrieb führt Pfandzähler im Zustand: bei Lieferungen gezahlt, von Käufern eingenommen, am Automaten angenommen (Pfandwert), ausgezahlt, abgeholt (Pfandwert), erstattet. Es gilt: Auszahlungen = Pfandwert der angenommenen Gegenstände; Erstattungen = Pfandwert des abgeholten Leerguts; Σ Erstattungen ≤ Σ bei Lieferungen gezahltes Pfand + Pfandwert des Startbestands. Leergut verlässt den Automaten nur zum Großhandel; dieselbe Flasche wird nie zweimal ausgezahlt. Der Automat zahlt nur aus dem Konto seines Betriebs.
+
+**Pfandautomat** (Smart Object `deposit_machine` im Kiosk):
+
+- `deposit.return` nimmt alle getragenen Gegenstände mit Pfand an, deren Warentyp der Automat kennt, bis zur Restkapazität. Dauer einige Spielsekunden je Gegenstand; Animation-Tag `use_machine`.
+- Angenommenes Leergut gehört dem Betrieb des Automaten, bis es bei der Abholung das Viertel verlässt.
+- Auszahlung direkt in die Haushaltskasse des Rückgebers; der Bon ist abstrahiert. Ein Pfandbon als Gegenstand, den die Kasse einlöst, ist eine spätere Erweiterung.
+- Zugang nur bei geöffnetem Laden. Wer außerhalb sammelt, lagert das Leergut bis dahin, etwa in der eigenen Wohnung.
+- **Kapazität:** Sammelbehälter mit Volumen (`Bulky` zählt 6), ausgelegt auf mindestens das Doppelte des erwarteten Leerguts zwischen zwei Abholungen. Ist er voll, setzt der Automat das Flag `full`, und `deposit.return` ist gesperrt („Automat voll"). Geleert wird er bei jeder Lieferung (Schritt 5).
+- **Defekt:** Verschleißprofil wie jedes Smart Object. Ein defekter Automat sperrt `deposit.return`, bis er repariert ist.
+
+**Woher die Flaschen kommen:**
+
+- Der Kiosk verkauft Getränke: Wasser (1,5-l-PET, Einweg), Limonade (Dose), Bier (0,5-l-Mehrwegflasche). Durst stillt der Wasserhahn kostenlos; NPCs kaufen Getränke vor allem für Spaß, über einen Einkaufs-Task, und trinken vor dem Kiosk.
+- Nach dem Trinken entscheidet eine **Leergut-Regel**, was mit der leeren Flasche passiert. Sie gilt nur für NPCs, ist deterministisch (Persönlichkeit plus `agent_rng`) und hat ihre Gewichte in `balance.ron`:
+
+| Verhalten | Interaktion | begünstigt durch |
+| --- | --- | --- |
+| behalten und beim nächsten Kioskbesuch zurückgeben | `item.stow` | hohe Sparsamkeit, Platz in der Tasche |
+| in den Mülleimer werfen | `item.put_into` | hohe Gewissenhaftigkeit |
+| neben den Mülleimer stellen | `item.discard` | mittlere Gewissenhaftigkeit, Mülleimer im Raum |
+| liegen lassen | `item.discard` | niedrige Gewissenhaftigkeit und Sparsamkeit |
+
+- Behaltenes Leergut geben NPCs beim nächsten Kioskbesuch als ersten Schritt des Einkaufs zurück.
+- **Öffentliche Mülleimer** (Objekttyp `trash_bin`) stehen an Gehwegen und Haltestelle. Ihr Inhalt ist herrenlos. Ist ein Mülleimer voll, stellen NPCs die Flasche daneben.
+- **Stadtreinigung:** ein System der Außenwelt ohne Agenten. Sie leert die öffentlichen Mülleimer an festen Wochentagen und räumt täglich um 04:00 herrenlose lose Gegenstände in Außenzonen, die älter als die Räumfrist aus `balance.ron` sind (Startwert 3 Spieltage). Abgang „Entsorgung", kein Geldfluss. Hausmülltonnen im Hof und der Hausmeister (`trash.empty`) kommen mit der Rolle Hausmeister.
+
+**Sammeln:**
+
+- Es gibt drei Wege, alle für jeden Agenten: einzeln aufheben (`item.pick_up`), einen Mülleimer durchsuchen (`trash_bin.search`) und einen Außenbereich absuchen (`area.collect_deposit`). NPCs sammeln über `area.collect_deposit`; der Spieler hebt meist einzeln auf und durchsucht Mülleimer selbst, kann aber auch `area.collect_deposit` automatisch ablaufen lassen.
+- `trash_bin.search` (Slot `use`, 20 bis 40 Spielsekunden, Animation-Tag `search_bin`) nimmt herrenlose Gegenstände mit Pfand aus dem Mülleimer, bis kein passender Platz mehr frei ist; der Rest bleibt drin.
+- `area.collect_deposit` sitzt an einem Außenbereich-Objekt (je öffentlicher Außenzone eines, Tag `public_outdoor`, zwei Slots, wie der Gehweg-Abschnitt beim Schneeschippen). Es nimmt herrenlose lose Gegenstände mit Pfand und den Inhalt der Mülleimer des Raums, bis die Tasche voll ist. Dauer: Suchzeit je Raum plus feste Zeit je Gegenstand.
+- **Beanspruchen:** Beide Interaktionen beanspruchen beim Start in der sequentiellen Phase eine feste Menge Gegenstände bis zum freien Platz, nach `ItemId` sortiert; starten zwei Agenten im selben Tick, geht die kleinere `AgentId` vor. Beanspruchte Gegenstände sind für alle anderen gesperrt. Die Dauer folgt aus der Menge. Bei einem Abbruch gelten die bis dahin aufgehobenen Gegenstände (anteilig nach der vergangenen Zeit, nach `ItemId`) als genommen; der Rest wird frei.
+
+**Flaschensammler:**
+
+- Rolle `bottle_collector` ohne Lohn, mit den Pflichtaufgaben `deposit.collect_round` und `deposit.return_all`. Sie zählt nicht als Erwerbstätigkeit; Pfanderlöse zählen nicht als Einkommen für die Sozialleistung.
+- Ein Sammler arbeitet höchstens zwei Blöcke zu je 2 Spielstunden am Tag zu festen Zeiten (Startwert 07–09 und 15–17 Uhr, Montag bis Samstag) und sucht je Runde eine Außenzone ab.
+- Sammler wählen den öffentlichen Ort, den sie am längsten nicht besucht haben, nicht den mit den meisten Flaschen. Niemand weiß, wo Flaschen liegen, bevor er hinsieht.
+- Sammler sind Konkurrenz für den Spieler: Was ein Sammler nimmt, fehlt dem Spieler. Wie viele Sammler ein Viertel hat, steht in der Viertel-Definition.
+
+```ron
+Task(
+    id: "deposit.collect_round",
+    bind_at_start: { "area": LeastRecentlyVisitedPlace(tag: "public_outdoor") },
+    conditions: [ CarryFree(volume: 2) ],
+    advertises: { "duty": 35 },
+    allowed_in: ["work"],
+    steps: [
+        GoTo($area),
+        Interact(tag: "area.collect_deposit", at: $area),
+    ],
+    max_duration: Minutes(45),
+)
+
+Task(
+    id: "deposit.return_all",
+    bind_at_start: { "shop": BestPlaceOfType("kiosk") },
+    conditions: [ AdmissionOpenOnArrival($shop), InventoryHasTag("deposit") ],
+    advertises: { "duty": 30 },
+    allowed_in: ["work", "errand"],
+    steps: [
+        GoTo($shop),
+        Interact(id: "deposit.return", at: $shop),
+    ],
+    max_duration: Minutes(60),
+)
+```
+
+### LOD, Grenzen und Speicherung
+
+- Lose Gegenstände sind in allen LOD-Stufen derselbe Zustand. In LOD 0 geht ein Agent zur Pose des Gegenstands; in LOD 2 dauert das Aufheben eine feste Zeit je Gegenstand plus eine Suchzeit je Raum; LOD 1 rechnet wie LOD 2 mit interpolierter Position. Der LOD-Äquivalenztest vergleicht das gesammelte Leergut je Sammler.
+- Lose Gegenstände erzeugen keine Weckzeiten. Laufkundschaft, Stadtreinigung und Leerung laufen auf absoluten Takten (stündlich, täglich 04:00, feste Wochentage) und arbeiten nach `ItemId` sortiert. Der Ereignissprung bleibt unberührt.
+- **Obergrenzen** (Startwerte in `balance.ron`): höchstens 40 lose Gegenstände je öffentlichem Raum, 100 je privatem Raum und 400 in allen öffentlichen Räumen des Viertels. An der Grenze legen NPCs nichts mehr lose ab (Mülleimer oder behalten); der Spieler bekommt die Ablehnung mit Begründung. Die Stadtreinigung räumt bei Überschreitung die ältesten herrenlosen Gegenstände zuerst.
+- **Speicherung:** `Items`, der ID-Zähler, Reservierungen und Beanspruchungen von Gegenständen, die Waren- und Pfandzähler und das Besuchsgedächtnis der Sammler gehören zum deterministischen Zustand (Hash, Speicherstand). Einige Hundert lose Gegenstände und einige Tausend Posten in Beständen sind für Speicher und Hash unkritisch.
+
+### Darstellung und Spieler
+
+- Die Brücke zeigt lose Gegenstände in geladenen Gebäuden und Außenzonen als instanzierte Props (`model` des Warentyps) an ihrer Simulations-Pose.
+- Getragene Gegenstände des Spielers erscheinen vor der Kamera: in der linken oder rechten Hand, `Bulky` mittig mit beiden Händen. Bis zum Hände-Rig (Phase 3b) ist das nur das Prop.
+- **Aufheben:** Raycast vom Fadenkreuz (2 m) auf einen vereinfachten Kollider des Gegenstands; Kontexthinweis mit Pfandwert („Aufheben – Pfand 0,25 €"), ausgegraut mit Begründung („Hände voll"); bei fremden Gegenständen mit Warnung („Gehört jemandem – Diebstahl", im MVP gesperrt).
+- **Ablegen:** Das Frontend schlägt per Raycast eine Pose vor (Boden im Blick, höchstens 2 m) und sendet sie mit dem Intent `UseItem`. Die Simulation bestimmt die endgültige Pose.
+- **Physik nur zur Darstellung:** Das Frontend darf den Weg von der Hand zur Pose als Fallbewegung zeigen, auch mit Avian. Nach höchstens einer Echtsekunde steht das Prop exakt auf der Simulations-Pose. Physik-Ergebnisse gehen nie in die Simulation zurück. Werfen gibt es in Version 1.0 nicht.
+- Mülleimer und Pfandautomat sind normale Interaktionen im Fadenkreuz; die Auszahlung erscheint als Nachricht und im Kontostand.
+
+**Umsetzung:** Simulation in Phase 2a, Darstellung loser Gegenstände in Phase 3a, Hände-Rig mit gehaltenem Gegenstand in Phase 3b, Spieler in Phase 4.
+
 ## Randfälle und Rückfallregeln
 
 Lebenssimulationen scheitern an Randfällen, nicht am Normalfall; die Regeln 1 bis 3 sind verbindlich, bevor Phase 2b abgeschlossen wird, Regel 5 folgt mit Phase 3a, Regel 4 mit Phase 4; jede Regel bekommt einen eigenen Szenario-Test.
@@ -985,7 +1174,7 @@ Im kleinen Viertel ist das LOD vor allem ein Werkzeug für Innenräume, Zeitraff
 
 ### LOD-Äquivalenztest
 
-Ein automatischer Test simuliert dasselbe Viertel mit demselben Seed zweimal über 14 Spieltage: einmal alle Agenten in LOD 1, einmal alle in LOD 2. Verglichen werden Arbeitsstunden pro Rolle, Mahlzeiten pro Person, Umsatz pro Betrieb, Schlafstunden, Wegzeiten, gezahlte Mieten, Defekte und Mieterzufriedenheit. Jede Kennzahl darf höchstens 5 % abweichen (Startwert). LOD 0 wird stichprobenartig in kleineren Szenarien gegen LOD 1 geprüft. Weil hier zwei verschiedene Konfigurationen verglichen werden, gilt der Test statistisch, nicht bitgenau (siehe Determinismus).
+Ein automatischer Test simuliert dasselbe Viertel mit demselben Seed zweimal über 14 Spieltage: einmal alle Agenten in LOD 1, einmal alle in LOD 2. Verglichen werden Arbeitsstunden pro Rolle, Mahlzeiten pro Person, Umsatz pro Betrieb, Schlafstunden, Wegzeiten, gezahlte Mieten, Defekte, Mieterzufriedenheit und gesammeltes Leergut je Sammler. Jede Kennzahl darf höchstens 5 % abweichen (Startwert). LOD 0 wird stichprobenartig in kleineren Szenarien gegen LOD 1 geprüft. Weil hier zwei verschiedene Konfigurationen verglichen werden, gilt der Test statistisch, nicht bitgenau (siehe Determinismus).
 
 ## Gebäude- und Content-Pipeline
 
@@ -1043,7 +1232,7 @@ Zu prüfen in Phase 0: ob ein bestehendes Blender-Addon für Bevy-Komponenten (e
 
 - Ein einheitliches Humanoid-Rig für alle NPCs; Varianten über austauschbare Meshes (Kleidung, Haare), Farben und Proportionen innerhalb fester Grenzen.
 - Der Spieler hat in First-Person nur ein Hände-Rig mit gehaltenem Gegenstand; eine vollständige Spielerfigur wird nur für Spiegel und Schatten als einfache Variante gebraucht.
-- Animationsbibliothek mit Tags, die den Animation-Tags der Interaktionen entsprechen: `idle`, `walk`, `walk_fast`, `stairs_up`, `stairs_down`, `sit_down`, `sit_idle`, `stand_up`, `talk`, `wave`, `cook`, `eat`, `drink`, `wash`, `sleep`, `scan_items`, `pay_at_counter`, `shovel_snow`, `repair_kneel`, `repair_stand`, `paint_wall`, `carry_box`, `clean`.
+- Animationsbibliothek mit Tags, die den Animation-Tags der Interaktionen entsprechen: `idle`, `walk`, `walk_fast`, `stairs_up`, `stairs_down`, `sit_down`, `sit_idle`, `stand_up`, `talk`, `wave`, `cook`, `eat`, `drink`, `wash`, `sleep`, `scan_items`, `pay_at_counter`, `shovel_snow`, `repair_kneel`, `repair_stand`, `paint_wall`, `carry_box`, `clean`, `pick_up`, `put_down`, `search_bin`, `use_machine`.
 - Fehlt eine Animation, spielt das Frontend einen Platzhalter und protokolliert den fehlenden Tag.
 
 ### Asset-Quellen und Lizenzen
@@ -1066,14 +1255,14 @@ Das Frontend (`city_view`) ist eine Bevy-App, die das Viertel in First-Person da
 - Die Simulation lebt in einer eigenen ECS-`World` innerhalb der Bevy-App und wird im `FixedUpdate` getaktet.
 - Ein Brückensystem liest pro Tick die Änderungen für alle LOD-0- und LOD-1-Agenten und alle geladenen Gebäude: Positionen, Animation-Tags, Objektzustände, `condition` für Material-Parameter, Licht, Türen, Schneehöhe.
 - Für jeden sichtbaren Agenten existiert ein Spiegel-Entity mit Mesh, Skelett und Animationsgraph; es entsteht beim Aufstufen und verschwindet beim Abstufen.
-- Spielereingaben werden zu Intents mit Tick-Stempel: `PlayerPose` (Position und Blickrichtung, jeden Tick), `UseInteraction`, `CompleteInteraction`, `AbortInteraction`, `PlaceObject`, `TalkTo`, `SetFocus`, `SetTimeScale`.
+- Spielereingaben werden zu Intents mit Tick-Stempel: `PlayerPose` (Position und Blickrichtung, jeden Tick), `UseInteraction`, `CompleteInteraction`, `AbortInteraction`, `PlaceObject`, `UseItem` (Gegenstand aufheben, ablegen, wegwerfen, umlagern oder in einen Behälter legen; mit gewünschter Ablagepose, Zielplatz oder Zielobjekt), `TalkTo`, `SetFocus`, `SetTimeScale`.
 
 ### First-Person-Steuerung
 
 - Kinematischer Charakter-Controller aus `city_physics` (Avian 3D) mit Kapsel 0,6 m × 1,75 m, Gehgeschwindigkeit 1,5 m pro Echtsekunde, Rennen 3,0 m, Treppen ohne Sprung, keine Sprünge im Allgemeinen.
 - Der Controller läuft im Frontend in Echtzeit und ist nur bei Zeitfaktor 1× aktiv; seine Pose wird pro Simulations-Tick als Intent übernommen. NPCs sehen den Spieler als dynamisches Hindernis.
 - Interaktion über Fadenkreuz und Raycast mit 2 m Reichweite; Kontexthinweis mit Taste, Radialmenü bei mehreren Möglichkeiten, ausgegraute Interaktionen mit Begründung.
-- Sichtbar sind Hände und der gehaltene Gegenstand; Inventar mit wenigen Handplätzen und einer Tasche, größere Gegenstände werden getragen (beide Hände).
+- Sichtbar sind Hände und der gehaltene Gegenstand. Handplätze, Tasche und zweihändiges Tragen regelt die Simulation (siehe Gegenstände, Tragen und Pfand).
 
 ### Kamera-Modi
 
@@ -1214,7 +1403,8 @@ Die Simulation ist deterministisch auf derselben Binärdatei und Plattform: Seed
   - Fehlendes Smart Object, fehlende Interaktion oder fehlender Task: laufende Aktion mit den normalen Rollback-Regeln abbrechen, Reservierungen löschen, Agent auf den nächsten begehbaren Punkt setzen.
   - Fehlender Objekttyp eines vom Spieler platzierten Möbels: das Objekt wird zu einer Kiste mit Erstattungswert im Lager des Eigentümers.
   - Fehlende Rolle: Agent wird arbeitslos und erhält beim nächsten Generatorlauf eine passende Rolle.
-  - Unbekannter Gegenstandstyp: Gegenstand wird entfernt und dem Eigentümer zum Kaufpreis erstattet.
+  - Unbekannter Gegenstandstyp: Gegenstand wird entfernt und dem Eigentümer zum Kaufpreis erstattet; herrenlose Gegenstände werden ohne Erstattung entfernt.
+  - Loser Gegenstand an ungültiger Pose (in einem Möbel, in einer Türöffnung, außerhalb des Raums): Er wird deterministisch auf den nächsten gültigen Punkt im Raum versetzt. Existiert der Raum nicht mehr, kommt er in den Eingangsbereich des Gebäudes.
   - Raum oder Einheit existiert nicht mehr (geändertes Gebäudelayout): Agenten werden in den Eingangsbereich versetzt; betroffene Mietverträge werden zum Wochenende ohne Folgen aufgelöst und die Kaution erstattet.
   - Alle Korrekturen landen in einem Ladebericht, den der Viertel-Monitor anzeigt.
 - Debug-Export als RON auf Knopfdruck, um Zustände lesbar zu vergleichen.
@@ -1289,6 +1479,7 @@ Termine sind bewusst nicht gesetzt; der Umfang jeder Phase ist relativ angegeben
 - Task-Schicht mit Bindings, Kompensationen, allen Schrittarten, Kosten- und Dauerschätzung.
 - Mehrpersonen-Interaktionen, Warteschlangen, Unterbrechungen mit Prioritäten.
 - Inventar mit Eigentümern; Konten, Geldflüsse inklusive Außenwelt, Betriebe mit Löhnen, Beständen und Lieferungen.
+- Gegenstände mit Ort (Person, Objekt, lose im Raum), Tragkapazität, Aufheben und Ablegen; Getränke mit Pfand, Pfandautomat, öffentliche Mülleimer, Stadtreinigung, Flaschensammler.
 - Raumklima und Heizung, Wetter mit Schnee und Außentemperatur.
 - Verschleiß und Defekte aller Smart Objects und Bauelemente, Wartung, Reparatur, Rolle Handwerker mit Aufträgen; Eigentümer beheben Defekte in eigenen Gebäuden.
 - Haushalte mit Haushaltskasse und Haushaltsaufgaben.
@@ -1302,6 +1493,7 @@ Termine sind bewusst nicht gesetzt; der Umfang jeder Phase ist relativ angegeben
 - [ ] Heizungsausfall läuft kausal korrekt bis zur Reparatur: Auskühlung, Defekt, Auftrag an den Handwerker oder Selbstreparatur, Wiederaufheizen
 - [ ] Szenario „Schnee": alle Gehwege mit zuständigem Hausmeister bis 08:00 geräumt
 - [ ] Geld-Erhaltung über ein Spieljahr (56 Spieltage) mit Betrieben, Löhnen und Außenwelt bestätigt
+- [ ] Ein Flaschensammler verdient eine Woche lang Geld mit Pfandflaschen; Geld-Erhaltung, Warenerhaltung und Pfanddeckung halten
 - [ ] Szenario-Tests für Ladenschluss, Haushalts-Koordination und Betriebsausfälle grün
 - [ ] Validator läuft in CI
 
@@ -1332,6 +1524,7 @@ Termine sind bewusst nicht gesetzt; der Umfang jeder Phase ist relativ angegeben
 - `city_view` mit Brücke; NPCs als Kapseln mit Blickrichtung und Tätigkeits-Beschriftung.
 - Navmesh-Bewegung, Ausweichen in offenen Bereichen, Engstellen-Reservierung, Festhänger-Erkennung, Laufzeit-Kachelaktualisierung.
 - First-Person-Controller des Spielers (noch ohne Bedürfnisse), Raycast-Interaktion, Beobachterkamera.
+- Lose Gegenstände als Props an ihrer Simulations-Pose; NPCs gehen in LOD 0 zur Pose eines Gegenstands und legen vor den Füßen ab.
 - Türen mit Öffnungsanimation, Sichtbarkeit pro Gebäude und Stockwerk, Tageslicht, Debug-Overlay.
 
 **Abnahmekriterien:**
@@ -1344,7 +1537,7 @@ Termine sind bewusst nicht gesetzt; der Umfang jeder Phase ist relativ angegeben
 
 ### Phase 3b – Figuren, Animation und Licht (Umfang: mittel)
 
-- Humanoid-Rig und Figurenvarianten; Hände-Rig für die First-Person-Ansicht.
+- Humanoid-Rig und Figurenvarianten; Hände-Rig für die First-Person-Ansicht mit gehaltenem Gegenstand; Ablegen als Fallbewegung (Physik nur zur Darstellung).
 - Animationsgraph mit Fortbewegung und Clips für alle Interaktionen aus Phase 2a und 2b.
 - Slot-Ausrichtung; Slot- und Animations-Vorschau.
 - Innenraumlicht nach Tageslichtanteil, Schneeschicht per Shader, Zustandsstufen der Materialien (Schmutz, Risse, Rost) aus `condition`.
@@ -1361,7 +1554,7 @@ Termine sind bewusst nicht gesetzt; der Umfang jeder Phase ist relativ angegeben
 - Spieler-Agent in der Simulation mit Bedürfnissen, Status-Effekten, Inventar, Konto und Mietvertrag für die Startwohnung.
 - HUD und Telefon (Nachrichten, Kontakte, Gelegenheitsjobs).
 - Aktive Ausführung für Kochen, Kassieren, Reparieren, Schneeschippen, Schloss knacken; automatischer Modus für alles.
-- Wege zum Geld: feste Stelle mit Bewerbung, Pendeljob, Gelegenheitsarbeit am Schwarzen Brett, Handel über den Trödelladen.
+- Wege zum Geld: feste Stelle mit Bewerbung, Pendeljob, Gelegenheitsarbeit am Schwarzen Brett, Pfand sammeln, Handel über den Trödelladen.
 - Mahnwesen und Räumung für den Spieler, Notunterkunft, Tafel; Konsequenzen für Regelverstöße.
 - Zeitraffer-Regeln mit automatischem Ende, Autopilot.
 - LOD 0, 1 und 2 mit Übergängen, Hysterese, Budget-Grenze, Fokuspunkten und Zeitfaktor-Regeln; Innenraum-Streaming.
@@ -1421,7 +1614,7 @@ Jede Phase wird durch automatische Tests abgesichert, die in CI bei jedem Commit
 | Testart | Werkzeug | Was geprüft wird | Ab Phase |
 | --- | --- | --- | --- |
 | Unit-Tests | `cargo test` | Bedingungen, Effekte, Dringlichkeitskurven, Utility-Scores, Tagesplan-Erzeugung, Ortsgraph-Suche, Marktmiete, Raumklima | 1 |
-| Eigenschafts-Tests | `proptest` | Kein Slot doppelt belegt, Bedürfnisse bleiben in 0–100, Geld bleibt erhalten, jede Reservierung wird freigegeben, keine Platzierung versperrt einen Weg oder Slot | 1 |
+| Eigenschafts-Tests | `proptest` | Kein Slot doppelt belegt, Bedürfnisse bleiben in 0–100, Geld bleibt erhalten, jeder Gegenstand hat genau einen Ort, ausgezahltes Pfand übersteigt nie den Pfandwert der angenommenen Gegenstände, jede Reservierung wird freigegeben, keine Platzierung versperrt einen Weg oder Slot | 1 |
 | Szenario-Tests | `city_headless` | Kleine Viertel über mehrere Tage mit festen Erwartungen (siehe unten) | 1 |
 | Snapshot-Tests | `insta` | Tagesabläufe ausgewählter NPCs mit festem Seed; jede Verhaltensänderung wird als Diff sichtbar | 1 |
 | Determinismus-Test | `city_headless` | Zwei identische Läufe ergeben identische Zustands-Hashes; zusätzlich mit aufgezeichneter Kamerafahrt und Zeitfaktorwechseln | 1 |
@@ -1445,6 +1638,7 @@ Jede Phase wird durch automatische Tests abgesichert, die in CI bei jedem Commit
 - Ein gemeldeter Defekt eines Pflichtobjekts erzeugt ab dem dritten Spieltag die Mietminderung laut Vertrag.
 - Kein Kunde ist nach Ladenschluss plus 15 Spielminuten noch im Laden; niemand ist über Nacht eingeschlossen.
 - Die Summe allen Geldes im Viertel ändert sich nur um die protokollierten Ströme zur und von der Außenwelt.
+- Die Menge jedes Warentyps ändert sich nur durch Erzeugen, Verbrauchen und protokollierte Abgänge; Pfanderstattungen sind durch gezahltes Pfand gedeckt.
 
 ### Performance-Budgets (Startwerte)
 
