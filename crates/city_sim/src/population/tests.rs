@@ -1216,12 +1216,110 @@ fn nobody_repeats_a_meal_while_fed() {
     }
 }
 
+/// Interaktionen, die Tasks nur als spätere Alternative eines `FirstOf`
+/// erreichen und die auch kein impliziter Kandidat sind (sie wechseln Ware,
+/// `goods::moves_goods`). Gelaufen wird über alle Tasks ohne Eingaben;
+/// `SubTask` erbt die Lage seines Aufrufs, ein verschachteltes `FirstOf` auch.
+/// `Interact(tag: …)` zählt für jede Interaktion mit dem Tag, `Queue` für
+/// seinen Dienst. Eine Interaktion gehört nur dazu, wenn **jedes** Vorkommen
+/// hinter der ersten Alternative liegt.
+fn fallback_only_interactions(reg: &Registry) -> BTreeSet<String> {
+    fn walk<'a>(
+        reg: &'a Registry,
+        steps: &'a [city_content::StepDef],
+        fallback: bool,
+        seen: &mut BTreeSet<(&'a str, bool)>,
+        found: &mut BTreeMap<String, bool>,
+    ) {
+        use city_content::StepDef;
+        let note = |id: &str, found: &mut BTreeMap<String, bool>| {
+            let only = found.entry(id.to_owned()).or_insert(true);
+            *only &= fallback;
+        };
+        for step in steps {
+            match step {
+                StepDef::Interact { id: Some(id), .. } => note(id, found),
+                StepDef::Interact { tag: Some(tag), .. } => {
+                    for i in reg.interactions.values().filter(|i| i.tags.contains(tag)) {
+                        note(&i.id, found);
+                    }
+                }
+                StepDef::Interact { .. } | StepDef::GoTo(_) | StepDef::Wait { .. } => {}
+                StepDef::Queue { serves, .. } => note(serves, found),
+                StepDef::FirstOf(alternatives) => {
+                    for (n, alt) in alternatives.iter().enumerate() {
+                        walk(
+                            reg,
+                            std::slice::from_ref(alt),
+                            fallback || n > 0,
+                            seen,
+                            found,
+                        );
+                    }
+                }
+                StepDef::SubTask { task, .. } => {
+                    if let Some(def) = reg.tasks.get(task)
+                        && seen.insert((def.id.as_str(), fallback))
+                    {
+                        walk(reg, &def.steps, fallback, seen, found);
+                    }
+                }
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut found: BTreeMap<String, bool> = BTreeMap::new();
+    for def in reg.tasks.values().filter(|t| t.inputs.is_empty()) {
+        if seen.insert((def.id.as_str(), false)) {
+            walk(reg, &def.steps, false, &mut seen, &mut found);
+        }
+    }
+    found
+        .into_iter()
+        .filter(|(id, only)| {
+            *only
+                && reg
+                    .interactions
+                    .get(id.as_str())
+                    .is_some_and(crate::goods::moves_goods)
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Auf dem echten Content ist genau `pantry.store` ein reiner Ausweichzweig
+/// (in `shop.buy_bread` hinter `food.eat_now`). Kommt eine weitere
+/// Interaktion dazu, prüft der Wochen-Test sie nur noch über die Vereinigung
+/// der Seeds; das soll eine bewusste Änderung sein.
+#[test]
+fn fallback_only_interactions_of_the_content() {
+    let reg = registry();
+    assert_eq!(
+        fallback_only_interactions(&reg),
+        BTreeSet::from(["pantry.store".to_owned()])
+    );
+}
+
 /// Issue #46 (Notiz 0017): Jede NPC-Interaktion eines im Mini-Viertel
 /// platzierten Objekts startet in sieben Tagen mindestens einmal (je Seed 1–3).
 /// Fängt Interaktionen, die die Anlass-Regel nie anbietet, etwa weil ihr
 /// Hauptbedürfnis nie spürbar wird.
+///
+/// Ausnahme (Notiz 0025, E4): Interaktionen, die nur als spätere Alternative
+/// eines `FirstOf` erreichbar sind ([`fallback_only_interactions`], heute
+/// `pantry.store`), müssen nur auf **einem** der Seeds 1–3 starten. Ob ein
+/// solcher Zweig kommt, entscheidet der Zustand im Moment des `FirstOf`
+/// (`pantry.store` nur, wenn jemand satt mit Brot heimkommt), nicht die
+/// Anlass-Regel. Je Seed hinge der Test an wenigen Würfen: Ohne zweiten
+/// Stehtisch im Kiosk startete `pantry.store` auf den Seeds 1 und 3 genau
+/// einmal, mit ihm auf Seed 1 nie. Dass der Zweig funktioniert, sichert
+/// `goods::gate_tests::satiated_buyer_stores_bread_hungry_buyer_eats`
+/// deterministisch.
 #[test]
 fn every_placed_npc_interaction_starts_within_a_week() {
+    let fallback = fallback_only_interactions(&registry());
+    let mut started_anywhere: BTreeSet<String> = BTreeSet::new();
+    let mut expected_anywhere: BTreeSet<String> = BTreeSet::new();
     for seed in [1, 2, 3] {
         let (reg, mut sim) = populated(seed);
         let placed: BTreeSet<&str> = reg
@@ -1266,12 +1364,22 @@ fn every_placed_npc_interaction_starts_within_a_week() {
                 }
             }
         }
-        let missing: Vec<&String> = expected.difference(&started).collect();
+        let missing: Vec<&String> = expected
+            .difference(&started)
+            .filter(|id| !fallback.contains(*id))
+            .collect();
         assert!(
             missing.is_empty(),
             "Seed {seed}: nie gestartet: {missing:?}"
         );
+        started_anywhere.extend(started);
+        expected_anywhere.extend(expected.intersection(&fallback).cloned());
     }
+    let missing: Vec<&String> = expected_anywhere.difference(&started_anywhere).collect();
+    assert!(
+        missing.is_empty(),
+        "Seeds 1–3: Ausweichzweig nie gestartet: {missing:?}"
+    );
 }
 
 /// Profil #42: Der gepflegte Index „Objekte nach Ort“ entspricht genau dem
