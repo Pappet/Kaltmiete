@@ -25,7 +25,9 @@ Randbedingungen:
   - **F25:** Wecker und Weckreiz bleiben. Interrupts gibt es nur für äußere
     Ereignisse.
   - **F26:** Kein Fortsetzen. Effekte über die Zeit gelten anteilig,
-    Abschlusseffekte nicht. Danach folgt eine Neuwahl mit Malus.
+    Abschlusseffekte nicht. Danach folgt eine Neuwahl mit Malus. Notiz 0024
+    nimmt den Malus für „Unterbrochen“ und für den Abbruch durch einen
+    Partner wieder heraus.
   - **F28:** Kein Bewegungsfaktor je Agent in M2 (Erschöpfung „Bewegung
     10 % langsamer“ kommt später). Grund: Bewertung und Ausführung nutzen
     dieselbe Routenfunktion (Notiz 0008), ein Faktor je Agent träfe beide.

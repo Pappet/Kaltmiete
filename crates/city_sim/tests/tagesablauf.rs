@@ -102,7 +102,11 @@ fn day_log(sim: &SimWorld, registry: &Registry, events: &[TaskEvent], id: AgentI
             TaskEventKind::Arrived { .. }
             | TaskEventKind::StepStarted { .. }
             | TaskEventKind::StepFinished
-            | TaskEventKind::CompensationRan { .. } => {}
+            | TaskEventKind::CompensationRan { .. }
+            | TaskEventKind::QueueJoined { .. }
+            | TaskEventKind::QueueLeft { .. }
+            | TaskEventKind::InterruptedBy { .. }
+            | TaskEventKind::AwaitingPartners { .. } => {}
             TaskEventKind::Finished => {
                 if let Some(line) = open {
                     line.end = Some(ev.at);

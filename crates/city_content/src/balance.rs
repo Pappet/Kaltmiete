@@ -34,6 +34,10 @@ pub struct BalanceDef {
     /// Raumklima: Außentemperatur-Kurve, Heizen, Wärmeverlust, Komfort (2.7).
     #[serde(default)]
     pub climate: ClimateBalance,
+    /// Warteschlangen und Mehrpersonen-Interaktionen: Ungeduld, Wartefrist
+    /// auf Mitakteure (2.2).
+    #[serde(default)]
+    pub queues: QueueBalance,
 }
 
 /// Abschnitt „Geld“ (2.4).
@@ -93,11 +97,73 @@ impl Default for WagesDef {
     }
 }
 
+/// Abschnitt „Warteschlangen“ (2.2, Issue #48). Alle Werte in Spielminuten.
+///
+/// Die Ungeduldsgrenze beim Einreihen ist `patience_base_minutes` mal einem
+/// Faktor aus Persönlichkeit und Dringlichkeit, begrenzt auf
+/// `patience_min_minutes` bis `patience_max_minutes`. Wer bei einer
+/// Mehrpersonen-Interaktion zuerst am Slot steht, wartet höchstens
+/// `partner_wait_minutes` auf die übrigen Akteure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QueueBalance {
+    /// Grundwert der Ungeduldsgrenze.
+    pub patience_base_minutes: u32,
+    /// Untergrenze der Ungeduldsgrenze (größer als null).
+    pub patience_min_minutes: u32,
+    /// Obergrenze der Ungeduldsgrenze (mindestens die Untergrenze).
+    pub patience_max_minutes: u32,
+    /// Höchste Wartezeit am Slot auf fehlende Mitakteure (größer als null).
+    pub partner_wait_minutes: u32,
+}
+
+impl Default for QueueBalance {
+    /// Startwerte wie im Entwurf zu #48, damit ein Profil ohne diesen
+    /// Abschnitt gültige Warteschlangen hat.
+    fn default() -> Self {
+        Self {
+            patience_base_minutes: 8,
+            patience_min_minutes: 2,
+            patience_max_minutes: 20,
+            partner_wait_minutes: 10,
+        }
+    }
+}
+
+impl QueueBalance {
+    pub fn validate(&self) -> Result<(), ContentError> {
+        let invalid = |field: &str, reason: String| ContentError::Invalid {
+            id: format!("balance.queues.{field}"),
+            reason,
+        };
+        for (field, value) in [
+            ("patience_base_minutes", self.patience_base_minutes),
+            ("patience_min_minutes", self.patience_min_minutes),
+            ("partner_wait_minutes", self.partner_wait_minutes),
+        ] {
+            if value == 0 {
+                return Err(invalid(field, "muss größer als null sein".into()));
+            }
+        }
+        if self.patience_max_minutes < self.patience_min_minutes {
+            return Err(invalid(
+                "patience_max_minutes",
+                format!(
+                    "{} liegt unter patience_min_minutes ({})",
+                    self.patience_max_minutes, self.patience_min_minutes
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl BalanceDef {
     /// Erster Befund aller Abschnitte. Der Validator (`Registry::check`)
     /// prüft die Abschnitte einzeln und meldet alle Befunde.
     pub fn validate(&self) -> Result<(), ContentError> {
         self.money.validate()?;
+        self.queues.validate()?;
         self.climate
             .findings()
             .into_iter()
@@ -181,6 +247,37 @@ mod tests {
             "{err}"
         );
         assert!(err.contains("-0,01 €"), "{err}");
+    }
+
+    /// Abschnitt `queues` (#48): Standardwerte ohne Abschnitt, teilweise
+    /// Angaben laden, ungültige Werte werden mit Feldnamen gemeldet.
+    #[test]
+    fn queue_section_defaults_and_validation() {
+        let def = parse("Balance()");
+        assert_eq!(
+            def.queues,
+            QueueBalance {
+                patience_base_minutes: 8,
+                patience_min_minutes: 2,
+                patience_max_minutes: 20,
+                partner_wait_minutes: 10,
+            }
+        );
+        let def = parse("Balance(queues: (partner_wait_minutes: 5))");
+        assert_eq!(def.queues.partner_wait_minutes, 5);
+        assert_eq!(def.queues.patience_base_minutes, 8);
+        def.validate().unwrap();
+
+        let err = parse("Balance(queues: (partner_wait_minutes: 0))")
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("balance.queues.partner_wait_minutes"), "{err}");
+        let err = parse("Balance(queues: (patience_min_minutes: 30))")
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("balance.queues.patience_max_minutes"), "{err}");
     }
 
     #[test]

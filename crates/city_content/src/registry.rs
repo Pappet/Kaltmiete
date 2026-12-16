@@ -409,6 +409,7 @@ impl Registry {
         }
         // Je Abschnitt von `balance.ron` alle Befunde (Notiz 0020).
         issues.check(Rule::Schema, "balance.ron", self.balance.money.validate());
+        issues.check(Rule::Schema, "balance.ron", self.balance.queues.validate());
         for error in self.balance.climate.findings() {
             issues.push(Rule::Schema, "balance.ron", error);
         }

@@ -28,3 +28,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0021 | Task-Schicht: Schritte, Bindings, Kompensationen | vorgeschlagen |
 | 0022 | Körperpflege am Morgen | vorgeschlagen |
 | 0023 | Raumklima: Temperatur je Raum, Heizung und Komfort | vorgeschlagen |
+| 0024 | Warteschlangen, Mehrpersonen-Interaktionen und Unterbrechungen | vorgeschlagen |

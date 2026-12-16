@@ -13,8 +13,10 @@ use crate::economy::{
     AccountDirectory, AccountId, BookingPurpose, Bookings, Ledger, MoneyRules, Party,
     StandingOrders, plan_accounts, post, weekly_payments,
 };
+use crate::events::{Calls, Inbox, Interrupted};
 use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_tasks};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
+use crate::joint::{Joints, QueueRules};
 use crate::needs::{NeedRates, agent_rates, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionError, InteractionSchedule, ObjectCatalog, ObjectIndex,
@@ -26,6 +28,7 @@ use crate::objects::{InteractionContext, start_interaction_in_world};
 use crate::population::{
     HouseholdMember, Households, Identity, PopulationError, PopulationSummary, plan_population,
 };
+use crate::queues::{Queues, settle_queues};
 use crate::reservations::Reservations;
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, SimLod, WakeCounter, WakeQueue, WakeStats, hash_agent,
@@ -99,6 +102,10 @@ impl SimWorld {
         world.insert_resource(PlaceLocks::default());
         world.insert_resource(TaskEvents::default());
         world.insert_resource(Reservations::default());
+        world.insert_resource(Queues::default());
+        world.insert_resource(Joints::default());
+        world.insert_resource(Calls::default());
+        world.insert_resource(QueueRules::from_registry(registry));
         world.insert_resource(Households::default());
         world.insert_resource(Ledger::default());
         world.insert_resource(Bookings::default());
@@ -131,10 +138,14 @@ impl SimWorld {
         schedule.add_systems(wake_agents.in_set(SimSet::Wake));
         schedule.add_systems(decide_actions.in_set(SimSet::Decide));
         schedule.add_systems(
+            // Die Sammelstelle der Warteschlangen schließt die Ausführung ab
+            // (Issue #48): Ankünfte aus allen drei Pfaden (Aktionswahl,
+            // Ankunft, Ende einer Interaktion) werden gemeinsam eingereiht.
             (
                 advance_tasks,
                 dispatch_player_interaction_intents,
                 advance_interactions,
+                settle_queues,
             )
                 .chain()
                 .in_set(SimSet::Execute),
@@ -283,14 +294,27 @@ impl SimWorld {
         let Some(entity) = self.world.resource_mut::<AgentIndex>().0.remove(&id) else {
             return false;
         };
-        self.world.resource_mut::<Reservations>().release(id);
-        if let Some(active) = self.world.get::<ActiveInteraction>(entity).cloned()
-            && let Some(mut state) = self.world.get_mut::<ObjectState>(active.object_entity)
-            && state.occupied_slots.get(&active.slot) == Some(&id)
-        {
-            state.occupied_slots.remove(&active.slot);
+        if let Some(r) = self.world.resource_mut::<Reservations>().release(id) {
+            crate::queues::touch_object(&mut self.world, r.key.object);
+        }
+        if let Some(active) = self.world.get::<ActiveInteraction>(entity).cloned() {
+            if let Some(mut state) = self.world.get_mut::<ObjectState>(active.object_entity)
+                && state.occupied_slots.get(&active.slot) == Some(&id)
+            {
+                state.occupied_slots.remove(&active.slot);
+            }
+            crate::queues::touch_object(&mut self.world, active.object_id);
         }
         self.world.resource_mut::<InteractionSchedule>().remove(id);
+        // Platz in einer Warteschlange räumen (Issue #48).
+        if let Some(left) = self.world.resource_mut::<Queues>().leave(id) {
+            crate::events::sources_changed(&mut self.world, Some(left.queue), None);
+        }
+        // Rufe an ihn ruhen, auch eingereihte; er fällt aus allen `declined`.
+        crate::events::forget_agent(&mut self.world, id);
+        // Joint verlassen: Partner einer laufenden Mehrpersonen-Interaktion
+        // brechen mit „Mitakteur fehlt“ ab, ein wartender Slot wird frei.
+        crate::joint::leave_joint(&mut self.world, id);
         if let Some(&HouseholdMember(hh)) = self.world.get::<HouseholdMember>(entity) {
             let mut households = self.world.resource_mut::<Households>();
             let mut moved_away = false;
@@ -311,6 +335,10 @@ impl SimWorld {
         }
         // Verwaiste Einträge der Weckwarteschlange überspringt `wake_agents`.
         self.world.despawn(entity);
+        // Außerhalb des Zeitplans: Was sich an Schlangen geändert hat, gleich
+        // abschließen, sonst liefen voller Lauf und Ereignissprung
+        // auseinander (Entwurf #48, Abschnitt 2.4).
+        settle_queues(&mut self.world);
         true
     }
 
@@ -409,12 +437,14 @@ impl SimWorld {
             return false;
         };
         match self.world.get_mut::<ObjectState>(entity) {
-            Some(mut state) => {
-                state.set_flag(flag, value);
-                true
-            }
-            None => false,
+            Some(mut state) => state.set_flag(flag, value),
+            None => return false,
         }
+        // Außerhalb des Zeitplans: Wer vor dem Objekt ansteht, wird gleich
+        // neu geprüft (z. B. Theke defekt, Entwurf #48, Abschnitt 2.4).
+        crate::queues::touch_object(&mut self.world, object);
+        settle_queues(&mut self.world);
+        true
     }
 
     /// Sperrt einen Ort oder hebt die Sperre auf. Nur für Tests, bis es einen
@@ -639,6 +669,14 @@ impl SimWorld {
 
     /// Einen Tick simulieren: Systeme laufen für `now`, danach rückt die Uhr vor.
     pub fn step(&mut self) {
+        // Ankünfte und markierte Orte der Warteschlangen sind am Ende jedes
+        // Ticks abgearbeitet; Eingriffe außerhalb des Zeitplans rufen
+        // `settle_queues` selbst.
+        debug_assert!(
+            self.world.resource::<Queues>().is_settled(),
+            "Warteschlangen nicht abgeschlossen vor Tick {:?}",
+            self.now()
+        );
         self.schedule.run(&mut self.world);
         self.schedule_runs += 1;
         self.world.resource_mut::<Clock>().now = self.now() + 1;
@@ -741,6 +779,11 @@ impl SimWorld {
         h.write_u64(self.world.resource::<WakeCounter>().0);
         self.world.resource::<PlaceLocks>().hash_into(&mut h);
         self.world.resource::<Reservations>().hash_into(&mut h);
+        // Warteschlangen und Mehrpersonen-Interaktionen (Issue #48).
+        self.world.resource::<Queues>().hash_into(&mut h);
+        self.world.resource::<Joints>().hash_into(&mut h);
+        // Rufe „Kunde wartet“ (Issue #48).
+        self.world.resource::<Calls>().hash_into(&mut h);
         self.world.resource::<Households>().hash_into(&mut h);
         // Kontenbuch und Daueraufträge; das Buchungsprotokoll nicht.
         self.world.resource::<Ledger>().hash_into(&mut h);
@@ -766,6 +809,7 @@ impl SimWorld {
                 Option<&HouseholdMember>,
                 Option<&TaskPenalties>,
             ),
+            (Option<&Inbox>, Option<&Interrupted>),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
         rows.sort_by_key(|(a, ..)| a.id);
@@ -780,6 +824,7 @@ impl SimWorld {
             active,
             ai,
             (identity, member, penalties),
+            (inbox, interrupted),
         ) in rows
         {
             h.write_u64(u64::from(agent.id.raw()));
@@ -841,6 +886,22 @@ impl SimWorld {
                 Some(p) => {
                     h.write_u64(1);
                     p.hash_into(&mut h);
+                }
+                None => h.write_u64(0),
+            }
+            // Eingereihte Ereignisse und Marke nach einer Unterbrechung
+            // (Issue #48).
+            match inbox {
+                Some(i) => {
+                    h.write_u64(1);
+                    i.hash_into(&mut h);
+                }
+                None => h.write_u64(0),
+            }
+            match interrupted {
+                Some(i) => {
+                    h.write_u64(1);
+                    i.hash_into(&mut h);
                 }
                 None => h.write_u64(0),
             }

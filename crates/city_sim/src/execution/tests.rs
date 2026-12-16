@@ -217,7 +217,11 @@ fn no_task_runs_longer_than_it_allows() {
                 TaskEventKind::Arrived { .. }
                 | TaskEventKind::StepStarted { .. }
                 | TaskEventKind::StepFinished
-                | TaskEventKind::CompensationRan { .. } => {}
+                | TaskEventKind::CompensationRan { .. }
+                | TaskEventKind::QueueJoined { .. }
+                | TaskEventKind::QueueLeft { .. }
+                | TaskEventKind::InterruptedBy { .. }
+                | TaskEventKind::AwaitingPartners { .. } => {}
                 TaskEventKind::Finished | TaskEventKind::Aborted(_) => {
                     let (start, route) = open.remove(&e.agent).expect("Start fehlt");
                     let took = e.at - start;
@@ -550,4 +554,52 @@ fn two_closed_passages_abort_instead_of_ping_pong() {
         aborts[0].kind,
         TaskEventKind::Aborted(AbortReason::Unreachable)
     );
+}
+
+/// Malus-Regel (Entwurf #48, Abschnitt 4.4): Tabelle aller Abbruchgründe über
+/// alle Phasen, mit beiden Fällen von `PartnerMissing`.
+#[test]
+fn abort_penalty_depends_on_reason_and_phase() {
+    let t = SimTime(100);
+    let phases = [
+        TaskPhase::Travelling {
+            next: PlaceId(1),
+            leg_arrival: t,
+            remaining: Vec::new(),
+        },
+        TaskPhase::Interacting { ends_at: t },
+        TaskPhase::Waiting { until: t },
+        TaskPhase::AwaitingPartners { until: t },
+        TaskPhase::Queued {
+            queue: ObjectId(1),
+            until: t,
+        },
+    ];
+    let always = [
+        AbortReason::Unreachable,
+        AbortReason::SlotTaken,
+        AbortReason::ContractFailed,
+        AbortReason::ReservationExpired,
+        AbortReason::TimeLimit,
+        AbortReason::ObjectBroken,
+        AbortReason::Impatience,
+    ];
+    for phase in &phases {
+        for reason in always {
+            assert!(reason.penalizes(phase), "{reason:?} in {phase:?}");
+        }
+        // Unterbrechung: nie ein Malus, „Weitermachen“ bleibt wählbar.
+        assert!(!AbortReason::Interrupted.penalizes(phase), "{phase:?}");
+        // Mitakteur fehlt: Malus nur bei abgelaufener eigener Wartefrist,
+        // nicht wenn ein Partner die laufende Interaktion abbricht.
+        assert_eq!(
+            AbortReason::PartnerMissing.penalizes(phase),
+            matches!(phase, TaskPhase::AwaitingPartners { .. }),
+            "{phase:?}"
+        );
+    }
+    // Lesbare Gründe für Report und Monitor.
+    assert_eq!(AbortReason::Interrupted.as_str(), "Unterbrochen");
+    assert_eq!(AbortReason::Impatience.as_str(), "Ungeduld");
+    assert_eq!(AbortReason::PartnerMissing.as_str(), "Mitakteur fehlt");
 }

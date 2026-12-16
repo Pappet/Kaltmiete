@@ -11,6 +11,10 @@
 //!
 //! Raumklima-Kennzahlen (2.7) messen die Wohnungstemperaturen im selben
 //! 10-Minuten-Raster (Stand des letzten 5-Minuten-Takts).
+//!
+//! Warteschlangen und Unterbrechungen (2.2, Issue #48) kommen aus den
+//! Task-Ereignissen: Wartezeit von `QueueJoined` bis `QueueLeft` je Schlange,
+//! Abbrüche wegen Ungeduld, Unterbrechungen nach Priorität des Ereignisses.
 
 use city_content::{Expectation, Registry, ScenarioDef};
 use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime, Weekday};
@@ -18,8 +22,8 @@ use city_sim::climate::outside_temperature;
 use city_sim::day_plan::generate_day_plan;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    AccountId, BlockHardness, BlockKind, CurrentTask, DayPlans, Households, Ledger, ObjectIndex,
-    PlaceIndex, Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
+    AbortReason, AccountId, BlockHardness, BlockKind, CurrentTask, DayPlans, Households, Ledger,
+    ObjectIndex, PlaceIndex, Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,10 +59,125 @@ pub struct DayMetrics {
     pub aborts: BTreeMap<String, u32>,
     /// Agenten, deren Task mindestens einmal überfällig war.
     pub stuck_agents: u32,
+    /// Wartezeit je Warteschlange (`<viertel>/<objekt>`), gezählt am Tag des
+    /// Verlassens (Issue #48). Nur Schlangen, die an diesem Tag jemand
+    /// verlassen hat.
+    pub queue_wait: BTreeMap<String, QueueWait>,
+    /// Abbrüche wegen Ungeduld (auch in `aborts` unter „Ungeduld“).
+    pub impatience: u32,
+    /// Unterbrechungen laufender Tasks nach Priorität des Ereignisses.
+    pub interruptions: BTreeMap<u8, u32>,
     /// Geld am Ende des Tages (ganze Cent).
     pub money: MoneyMetrics,
     /// Raumklima des Tages (2.7).
     pub climate: ClimateMetrics,
+}
+
+/// Wartezeiten an einer Warteschlange über einen Spieltag (Issue #48),
+/// gemessen vom Einreihen (`QueueJoined`) bis zum Verlassen (`QueueLeft`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct QueueWait {
+    /// Mittlere Wartezeit in Minuten über alle, die die Schlange verlassen
+    /// haben (bedient oder nicht).
+    pub mean_minutes: f64,
+    /// Längste Wartezeit in Minuten.
+    pub max_minutes: f64,
+    /// Vorne angekommen und bedient.
+    pub served: u32,
+    /// Vorher gegangen (Abbruch, z. B. Ungeduld).
+    pub left: u32,
+}
+
+/// Laufende Messung einer Warteschlange an einem Tag.
+#[derive(Clone, Debug, Default)]
+struct QueueSamples {
+    sum_ticks: u64,
+    max_ticks: u64,
+    served: u32,
+    left: u32,
+}
+
+/// Kennzahlen zu Warteschlangen und Unterbrechungen aus den Task-Ereignissen
+/// (Issue #48). Getrennt von den Task-Zeilen: `QueueLeft` beendet keinen
+/// Task, und nach einem Abbruch kommt es erst nach `Aborted`.
+#[derive(Debug, Default)]
+struct WaitStats {
+    /// Eingereihte: Schlange und Zeitpunkt von `QueueJoined`. Wer ohne
+    /// `QueueLeft` verschwindet (Despawn) oder am Laufende noch ansteht,
+    /// zählt nicht.
+    queued: BTreeMap<AgentId, (ObjectId, SimTime)>,
+    /// Je Tag (des Verlassens) und Schlange.
+    waits: BTreeMap<u64, BTreeMap<ObjectId, QueueSamples>>,
+    /// Abbrüche wegen Ungeduld je Tag.
+    impatience: BTreeMap<u64, u32>,
+    /// Unterbrechungen je Tag und Priorität.
+    interruptions: BTreeMap<u64, BTreeMap<u8, u32>>,
+}
+
+impl WaitStats {
+    fn observe(&mut self, ev: &TaskEvent) {
+        let day = ev.at.day();
+        match &ev.kind {
+            TaskEventKind::QueueJoined { queue, .. } => {
+                self.queued.insert(ev.agent, (*queue, ev.at));
+            }
+            TaskEventKind::QueueLeft { served, .. } => {
+                let Some((queue, joined)) = self.queued.remove(&ev.agent) else {
+                    return;
+                };
+                let wait = ev.at - joined;
+                let s = self.waits.entry(day).or_default().entry(queue).or_default();
+                s.sum_ticks += wait;
+                s.max_ticks = s.max_ticks.max(wait);
+                if *served {
+                    s.served += 1;
+                } else {
+                    s.left += 1;
+                }
+            }
+            TaskEventKind::Aborted(AbortReason::Impatience) => {
+                *self.impatience.entry(day).or_default() += 1;
+            }
+            TaskEventKind::InterruptedBy { priority, .. } => {
+                *self
+                    .interruptions
+                    .entry(day)
+                    .or_default()
+                    .entry(*priority)
+                    .or_default() += 1;
+            }
+            _ => {}
+        }
+    }
+
+    /// Wartezeiten des Tages `day` (0-basiert) nach Schlüssel der Schlange;
+    /// unbekannte Objekte unter ihrer ID.
+    fn queue_wait(
+        &mut self,
+        day: u64,
+        keys: &BTreeMap<ObjectId, String>,
+    ) -> BTreeMap<String, QueueWait> {
+        let minutes = |ticks: u64| ticks as f64 / SimTime::TICKS_PER_MINUTE as f64;
+        self.waits
+            .remove(&day)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(queue, s)| {
+                let key = keys
+                    .get(&queue)
+                    .cloned()
+                    .unwrap_or_else(|| queue.to_string());
+                let n = u64::from(s.served + s.left).max(1);
+                let wait = QueueWait {
+                    mean_minutes: minutes(s.sum_ticks) / n as f64,
+                    max_minutes: minutes(s.max_ticks),
+                    served: s.served,
+                    left: s.left,
+                };
+                (key, wait)
+            })
+            .collect()
+    }
 }
 
 /// Raumklima-Kennzahlen eines Spieltags (2.7).
@@ -168,6 +287,32 @@ impl Report {
             }
             for (reason, count) in &d.aborts {
                 row(d.day, "abbrueche", reason, count.to_string());
+            }
+            // Warteschlangen und Unterbrechungen (Issue #48): nur mit Werten.
+            for (queue, w) in &d.queue_wait {
+                row(
+                    d.day,
+                    "warten_mittel_min",
+                    queue,
+                    format!("{:.1}", w.mean_minutes),
+                );
+                row(
+                    d.day,
+                    "warten_max_min",
+                    queue,
+                    format!("{:.1}", w.max_minutes),
+                );
+            }
+            if d.impatience > 0 {
+                row(d.day, "ungeduld", "", d.impatience.to_string());
+            }
+            for (priority, count) in &d.interruptions {
+                row(
+                    d.day,
+                    "unterbrechungen",
+                    &priority.to_string(),
+                    count.to_string(),
+                );
             }
             row(d.day, "steckend", "", d.stuck_agents.to_string());
             let m = &d.money;
@@ -328,6 +473,20 @@ pub(crate) fn run_with_hook(
     let mut aborts: BTreeMap<u64, BTreeMap<String, u32>> = BTreeMap::new();
     let mut min_needs: BTreeMap<u64, BTreeMap<String, f32>> = BTreeMap::new();
     let mut stuck: BTreeMap<u64, BTreeSet<AgentId>> = BTreeMap::new();
+    let mut wait_stats = WaitStats::default();
+    // Schlüssel `<viertel>/<objekt>` je platziertem Objekt (für die
+    // Warteschlangen), auch in Kopien des Viertels.
+    let object_keys: BTreeMap<ObjectId, String> = config
+        .districts
+        .iter()
+        .filter_map(|d| Some((d, registry.district_layout(d)?)))
+        .flat_map(|(d, layout)| {
+            layout
+                .placed_objects()
+                .iter()
+                .map(move |o| (city_sim::object_id(d, &o.key), format!("{d}/{}", o.key)))
+        })
+        .collect();
     // Strähne je Erwartung, Agent und Bedürfnis: mehrere Erwartungen zum
     // selben Bedürfnis (z. B. verschiedene Schwellen) zählen unabhängig.
     let mut need_streaks: BTreeMap<(usize, AgentId, String), u64> = BTreeMap::new();
@@ -384,6 +543,7 @@ pub(crate) fn run_with_hook(
                 &mut meals,
                 &mut aborts,
             );
+            wait_stats.observe(&ev);
         }
         // Messung zum Ende des Abschnitts; sie zählt zum Tag davor.
         let day = SimTime::from_ticks(now.ticks() - 1).day();
@@ -532,6 +692,9 @@ pub(crate) fn run_with_hook(
             min_needs: min_needs.remove(&day).unwrap_or_default(),
             aborts: aborts.remove(&day).unwrap_or_default(),
             stuck_agents: stuck.get(&day).map_or(0, |s| s.len() as u32),
+            queue_wait: wait_stats.queue_wait(day, &object_keys),
+            impatience: wait_stats.impatience.get(&day).copied().unwrap_or(0),
+            interruptions: wait_stats.interruptions.remove(&day).unwrap_or_default(),
             money: money_days.get(day as usize).cloned().unwrap_or_default(),
             climate: ClimateMetrics {
                 apartments: climate_samples
@@ -751,6 +914,14 @@ fn handle_event(
         TaskEventKind::StepStarted { .. }
         | TaskEventKind::StepFinished
         | TaskEventKind::CompensationRan { .. } => {}
+        // Warteschlangen und Unterbrechungen (Issue #48) zählt `WaitStats`;
+        // eine Task-Zeile endet erst mit `Finished` oder `Aborted`.
+        // `AwaitingPartners` zählt nie als Ankunft; `Arrived` kommt beim
+        // gemeinsamen Start genau einmal.
+        TaskEventKind::QueueJoined { .. }
+        | TaskEventKind::QueueLeft { .. }
+        | TaskEventKind::InterruptedBy { .. }
+        | TaskEventKind::AwaitingPartners { .. } => {}
     }
 }
 

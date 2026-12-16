@@ -28,11 +28,14 @@ pub mod components;
 pub mod day_plan;
 pub mod determinism;
 pub mod economy;
+pub mod events;
 pub mod execution;
 pub mod intents;
+pub mod joint;
 pub mod needs;
 pub mod objects;
 pub mod population;
+pub mod queues;
 pub mod reservations;
 pub mod scheduler;
 pub mod tasks;
@@ -54,10 +57,12 @@ pub use economy::{
     Account, AccountId, Booking, BookingError, BookingPurpose, Bookings, Ledger, Party,
     StandingOrder, StandingOrders,
 };
+pub use events::EventKind;
 pub use execution::{
     AbortReason, CurrentTask, PlaceLocks, TaskEvent, TaskEventKind, TaskEvents, TaskPhase,
 };
 pub use intents::{IntentError, SimInputs};
+pub use joint::{Joint, JointKey, JointMember, Joints, QueueRules};
 pub use needs::{ModifierSource, NeedModifiers, RateModifier};
 pub use objects::{
     ActiveInteraction, InteractionContext, InteractionError, InteractionSchedule, ObjectCatalog,
@@ -67,6 +72,7 @@ pub use population::{
     GENERATED_ID_BIT, Household, HouseholdMember, Households, Identity, PopulationError,
     PopulationSummary, household_id, object_id, resident_id,
 };
+pub use queues::{QueueMember, QueueState, Queues};
 pub use reservations::{RESERVATION_TOLERANCE, Reservation, Reservations, SlotKey};
 pub use scheduler::{LodLevel, SimLod};
 pub use tasks::{

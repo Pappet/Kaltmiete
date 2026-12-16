@@ -9,7 +9,8 @@ use crate::climate::{PlaceClimate, RoomClimate};
 use crate::components::Needs;
 use crate::economy::{AccountId, Ledger};
 use crate::execution::{
-    AbortReason, CurrentTask, TaskChoice, TaskEvent, TaskEventKind, TaskPhase, begin_task,
+    AbortReason, BeginOutcome, CurrentTask, TaskChoice, TaskEvent, TaskEventKind, TaskPhase,
+    abort_task, begin_task,
 };
 use crate::needs::{ModifierSource, NeedModifiers, NeedRates};
 use crate::objects::ActiveInteraction;
@@ -1358,4 +1359,378 @@ fn composite_task_books_money_per_step_and_checks_money_at_start() {
         Some(Money::from_euros(4))
     );
     assert!(holds_nothing(&sim, agent));
+}
+
+/// Tasks mit der Schrittart `Queue` (Issue #48, Entwurf Commit 1).
+const TASKS_QUEUE: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.queue_first",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                Queue(at: "$shop", serves: "bakery.breakfast", bind: "counter"),
+                Interact(id: "bakery.breakfast", at: "$counter"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.queue_later",
+            bind_at_start: { "home": Home, "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "faucet.drink", at: "$home"),
+                Queue(at: "$shop", serves: "bakery.breakfast"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.queue_alternative",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                FirstOf([
+                    Queue(at: "$shop", serves: "bakery.breakfast"),
+                    Interact(id: "bakery.breakfast", at: "$shop"),
+                ]),
+            ],
+            max_duration: Hours(1),
+        ),
+    ],
+)
+"#;
+
+/// Ohne Warteschlange im Laden lehnen Schätzung und Ausführung `Queue` ab:
+/// kein Kandidat, als erster Schritt nicht begonnen, später Abbruch
+/// „Bedingung nicht erfüllt“; in `FirstOf` gilt die nächste Alternative.
+#[test]
+fn queue_step_is_rejected_without_queue() {
+    let reg = task_registry_with(false, &[TASKS_QUEUE]);
+    let (mut sim, agent) = world(&reg, 23);
+    let candidates = candidates_for_test(sim.world(), AGENT);
+    for id in ["test.queue_first", "test.queue_later"] {
+        assert!(
+            candidates.iter().all(|c| c.task_id != id),
+            "{id} darf kein Kandidat sein"
+        );
+    }
+    assert!(
+        candidates
+            .iter()
+            .any(|c| c.task_id == "test.queue_alternative"),
+        "FirstOf nimmt die zweite Alternative"
+    );
+
+    // Als erster Schritt: nicht begonnen, kein Ereignis, kein Malus.
+    let access = agent_access(sim.world(), agent);
+    sim.drain_task_events();
+    let task = choice(&sim, "test.queue_first");
+    let outcome = begin_task(sim.world_mut(), AGENT, agent, task, &access);
+    assert!(matches!(outcome, BeginOutcome::SlotTaken));
+    assert!(sim.drain_task_events().is_empty());
+    assert!(chosen(&sim, agent).is_none());
+    assert!(
+        sim.world()
+            .get::<TaskPenalties>(agent)
+            .is_none_or(|p| p.0.is_empty())
+    );
+
+    // Nach einem ersten Schritt: Abbruch mit Grund „Bedingung nicht erfüllt“.
+    let access = agent_access(sim.world(), agent);
+    let task = choice(&sim, "test.queue_later");
+    begin_task(sim.world_mut(), AGENT, agent, task, &access);
+    let events = run_task(&mut sim, agent, 1);
+    let (_, reason) = aborted(&events).expect("Abbruch");
+    assert_eq!(reason, AbortReason::ContractFailed);
+    assert!(holds_nothing(&sim, agent));
+
+    // In `FirstOf` gilt die Alternative danach.
+    let (mut sim, agent) = world(&reg, 23);
+    let access = agent_access(sim.world(), agent);
+    let task = choice(&sim, "test.queue_alternative");
+    begin_task(sim.world_mut(), AGENT, agent, task, &access);
+    let events = run_task(&mut sim, agent, 2);
+    assert_eq!(aborted(&events), None, "{events:?}");
+    assert_eq!(
+        started_steps(&events),
+        vec![(0, Some("bakery.breakfast".to_owned()), Some(COUNTER))]
+    );
+}
+
+/// Mit Warteschlange im Laden sind Tasks mit `Queue` Kandidaten (ohne
+/// Anspruch auf einen Slot), und die Ausführung führt `Queue` aus (Issue
+/// #48): Weg zur Bäckerei ohne Reservierung, einreihen auf Platz 0, vorne mit
+/// freiem Kunden-Slot bedient (das Frühstück braucht kein Personal), `bind`
+/// auf die Theke, Frühstück dort, fertig; danach hält der Agent nichts mehr.
+#[test]
+fn queue_step_runs_with_queue() {
+    const QUEUE: ObjectId = ObjectId(3);
+    let reg = task_registry_with(false, &[TASKS_QUEUE]);
+    let (mut sim, agent) = world(&reg, 23);
+    let bakery = place(&sim, "bakery_floor");
+    sim.spawn_object(QUEUE, "queue", bakery).unwrap();
+    // Jetzt Kandidaten; wer mit `Queue` beginnt, ohne Anspruch auf einen
+    // Slot, mit der Theke hinter der Schlange als Ziel.
+    let candidates = candidates_for_test(sim.world(), AGENT);
+    for id in ["test.queue_first", "test.queue_later"] {
+        assert!(
+            candidates.iter().any(|c| c.task_id == id),
+            "{id} ist Kandidat"
+        );
+    }
+    let first = candidates
+        .iter()
+        .find(|c| c.task_id == "test.queue_first")
+        .unwrap();
+    assert_eq!(first.claim_route_ticks, None);
+    assert_eq!(first.object_id, COUNTER);
+    let access = agent_access(sim.world(), agent);
+    sim.drain_task_events();
+    let task = choice(&sim, "test.queue_first");
+    let outcome = begin_task(sim.world_mut(), AGENT, agent, task, &access);
+    assert!(matches!(outcome, BeginOutcome::Travelling { .. }));
+    assert!(sim.world().resource::<Reservations>().of(AGENT).is_none());
+    crate::queues::settle_queues(sim.world_mut());
+    let events = run_task(&mut sim, agent, 2);
+    assert_eq!(aborted(&events), None, "{events:?}");
+    let queue_events: Vec<TaskEventKind> = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.kind,
+                TaskEventKind::QueueJoined { .. } | TaskEventKind::QueueLeft { .. }
+            )
+        })
+        .map(|e| e.kind.clone())
+        .collect();
+    assert_eq!(
+        queue_events,
+        vec![
+            TaskEventKind::QueueJoined {
+                queue: QUEUE,
+                position: 0,
+                expected_wait_ticks: 0,
+            },
+            TaskEventKind::QueueLeft {
+                queue: QUEUE,
+                served: true,
+            },
+        ]
+    );
+    assert_eq!(
+        started_steps(&events),
+        vec![
+            (0, None, None),
+            (1, Some("bakery.breakfast".to_owned()), Some(COUNTER))
+        ]
+    );
+    assert!(holds_nothing(&sim, agent));
+    assert!(sim.world().resource::<crate::queues::Queues>().is_empty());
+}
+
+/// Malus-Regel in `abort_task` (Entwurf #48, Abschnitt 4.4): Eine
+/// Unterbrechung und der Abbruch durch einen Mitakteur hinterlassen keinen
+/// Malus, eine abgelaufene eigene Wartefrist und die bisherigen Gründe schon.
+/// Ohne Malus entsteht auch keine (leere) Komponente `TaskPenalties`.
+#[test]
+fn abort_task_penalizes_only_where_the_reason_demands_it() {
+    let reg = task_registry(false);
+    let cases = [
+        (AbortReason::Interrupted, false, false),
+        (AbortReason::PartnerMissing, false, false),
+        (AbortReason::PartnerMissing, true, true),
+        (AbortReason::Impatience, false, true),
+        (AbortReason::ContractFailed, false, true),
+    ];
+    for (reason, awaiting, penalized) in cases {
+        let (mut sim, agent) = world(&reg, 29);
+        let access = agent_access(sim.world(), agent);
+        let task = choice(&sim, "test.three_steps");
+        begin_task(sim.world_mut(), AGENT, agent, task, &access);
+        let mut task = chosen(&sim, agent).expect("Task läuft");
+        if awaiting {
+            task.phase = TaskPhase::AwaitingPartners {
+                until: sim.now() + 1,
+            };
+        }
+        let compensations_before = sim.drain_task_events();
+        assert!(compensations_ran(&compensations_before).is_empty());
+        let now = sim.now();
+        abort_task(sim.world_mut(), AGENT, agent, &task, reason);
+        let events = sim.drain_task_events();
+        assert_eq!(aborted(&events), Some((now, reason)));
+        assert!(holds_nothing(&sim, agent), "{reason:?}");
+        let penalties = sim.world().get::<TaskPenalties>(agent);
+        assert_eq!(
+            penalties.is_some_and(|p| p.active("test.three_steps", now)),
+            penalized,
+            "{reason:?}, wartend: {awaiting}"
+        );
+        if !penalized {
+            assert!(penalties.is_none(), "{reason:?}: keine leere Komponente");
+        }
+    }
+}
+
+/// Wer am Slot auf Mitakteure wartet (`AwaitingPartners`), bricht genau bei
+/// seiner Frist mit „Mitakteur fehlt“ ab, mit Malus. Die Phase entsteht erst
+/// mit den Mehrpersonen-Interaktionen; hier wird sie in einen wartenden Task
+/// eingesetzt.
+#[test]
+fn awaiting_partners_aborts_at_its_deadline_with_penalty() {
+    let reg = task_registry(false);
+    let (mut sim, agent) = world(&reg, 21);
+    begin_candidate_for_test(sim.world_mut(), AGENT, "test.wait").unwrap();
+    let mut events = sim.drain_task_events();
+    run_until_event(&mut sim, &mut events, step_started(1));
+    let until = sim.now() + 5 * SimTime::TICKS_PER_MINUTE + 3;
+    {
+        let mut task = sim.world_mut().get_mut::<CurrentTask>(agent).unwrap();
+        task.phase = TaskPhase::AwaitingPartners { until };
+        task.expected_end = until;
+    }
+    let events = run_task(&mut sim, agent, 1);
+    assert_eq!(aborted(&events), Some((until, AbortReason::PartnerMissing)));
+    assert_eq!(
+        sim.world().get::<TaskPenalties>(agent).unwrap().0["test.wait"],
+        until + ABORT_PENALTY_TICKS
+    );
+    assert!(holds_nothing(&sim, agent));
+}
+
+/// Alle Seiten eines Akteurs (Issue #48).
+const SIDES: [ActorSide; 4] = [
+    ActorSide::Customer,
+    ActorSide::Staff,
+    ActorSide::Auto { is_staff: true },
+    ActorSide::Auto { is_staff: false },
+];
+
+/// `actor_slot` ändert nichts für Ein-Akteur-Interaktionen (Entwurf #48,
+/// Commit 3): Für jede solche Interaktion des Contents, jeden Objekttyp, der
+/// sie anbietet, und jede Seite ist es der Slot des einzigen Akteurs.
+#[test]
+fn actor_slot_is_the_single_actor_for_all_content() {
+    let reg = registry();
+    let mut checked = 0;
+    for def in reg.objects.values() {
+        for id in &def.interactions {
+            let interaction = &reg.interactions[id];
+            if interaction.actors.len() != 1 {
+                continue;
+            }
+            let expected = def.slot(&interaction.actors[0].slot);
+            assert!(expected.is_some(), "{} / {id}", def.id);
+            for side in SIDES {
+                assert_eq!(
+                    actor_slot(def, interaction, side),
+                    expected,
+                    "{} / {id} / {side:?}",
+                    def.id
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked >= 4 * 10, "nur {checked} Fälle geprüft");
+}
+
+/// Repository-Content plus eine Test-Interaktion mit zwei Akteuren an der
+/// Bäckerei-Theke (Kundin zuerst, dann Personal).
+fn two_actor_registry() -> Registry {
+    let mut reg = registry();
+    let mut handover = reg.interactions["counter.serve"].clone();
+    handover.id = "test.handover".into();
+    handover.actors = ["customer", "staff"]
+        .map(|slot| Actor {
+            slot: slot.into(),
+            animation: String::new(),
+        })
+        .to_vec();
+    reg.interactions.insert(handover.id.clone(), handover);
+    reg.objects
+        .get_mut("bakery_counter")
+        .unwrap()
+        .interactions
+        .push("test.handover".into());
+    reg
+}
+
+/// Bei mehreren Akteuren entscheidet die Seite: Kundschaft den ersten Slot,
+/// der nicht `Staff` ist, Personal den ersten `Staff`-Slot, unabhängig von
+/// der Reihenfolge der Akteure.
+#[test]
+fn actor_slot_follows_the_side_for_several_actors() {
+    let reg = two_actor_registry();
+    let counter = &reg.objects["bakery_counter"];
+    let mut handover = reg.interactions["test.handover"].clone();
+    let slot_of = |interaction: &Interaction, side| {
+        actor_slot(counter, interaction, side).map(|s| s.id.as_str())
+    };
+    for _ in 0..2 {
+        assert_eq!(slot_of(&handover, ActorSide::Customer), Some("customer"));
+        assert_eq!(slot_of(&handover, ActorSide::Staff), Some("staff"));
+        assert_eq!(
+            slot_of(&handover, ActorSide::Auto { is_staff: true }),
+            Some("staff")
+        );
+        assert_eq!(
+            slot_of(&handover, ActorSide::Auto { is_staff: false }),
+            Some("customer")
+        );
+        handover.actors.reverse();
+    }
+
+    // Ohne `Staff`-Slot: Personal nimmt den ersten Slot, auf ausdrücklichem
+    // Personal-Weg gibt es keinen.
+    let mut open = counter.clone();
+    for slot in &mut open.slots {
+        slot.binding = SlotBinding::Any;
+    }
+    let first = |side| actor_slot(&open, &handover, side).map(|s| s.id.as_str());
+    assert_eq!(first(ActorSide::Staff), None);
+    let leading = handover.actors[0].slot.as_str();
+    for side in [
+        ActorSide::Customer,
+        ActorSide::Auto { is_staff: true },
+        ActorSide::Auto { is_staff: false },
+    ] {
+        assert_eq!(first(side), Some(leading), "{side:?}");
+    }
+}
+
+/// `target_at_object` nimmt den Slot der übergebenen Seite; bei einem Akteur
+/// bleibt es dessen Slot.
+#[test]
+fn target_at_object_uses_the_slot_of_the_side() {
+    let reg = two_actor_registry();
+    let mut sim = SimWorld::new(3, &reg);
+    let bakery = place(&sim, "bakery_floor");
+    sim.spawn_object(COUNTER, "bakery_counter", bakery).unwrap();
+    let target = |id: &str, side| {
+        target_at_object(sim.world(), COUNTER, InteractionMatch::Id(id), side)
+            .map(|(t, p)| (t.slot, p))
+    };
+    for (side, slot) in [
+        (ActorSide::Customer, "customer"),
+        (ActorSide::Staff, "staff"),
+        (ActorSide::Auto { is_staff: true }, "staff"),
+        (ActorSide::Auto { is_staff: false }, "customer"),
+    ] {
+        assert_eq!(
+            target("test.handover", side),
+            Some((slot.to_owned(), bakery)),
+            "{side:?}"
+        );
+        assert_eq!(
+            target("counter.serve", side),
+            Some(("staff".to_owned(), bakery)),
+            "{side:?}"
+        );
+    }
 }

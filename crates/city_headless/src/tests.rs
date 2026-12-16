@@ -72,6 +72,23 @@ fn mini_district_meets_all_expectations() {
     }
     assert!(csv.contains("\n1,geldmenge_cent,,"));
     assert!(csv.contains("\n1,betrieb_cent,mini/bakery,500000\n"));
+    // Bis 2.3 steht niemand an (kein wählbarer Task mit `Queue`): keine
+    // Zeilen zu Warteschlangen und Unterbrechungen (Issue #48).
+    for d in &report.days {
+        assert!(
+            d.queue_wait.is_empty() && d.interruptions.is_empty(),
+            "{d:?}"
+        );
+        assert_eq!(d.impatience, 0);
+    }
+    for metric in [
+        "warten_mittel_min",
+        "warten_max_min",
+        "ungeduld",
+        "unterbrechungen",
+    ] {
+        assert!(!csv.contains(&format!(",{metric},")), "{metric}");
+    }
 }
 
 /// Raumklima-Kennzahlen (2.7): je Wohnung Minimum, Mittel und Stunden unter
@@ -386,4 +403,224 @@ fn profile_layer_counts_spans() {
     assert!(inner.max <= inner.total);
     let table = layer.table(outer.total);
     assert!(table.contains("system innen"), "{table}");
+}
+
+/// Wählbarer Einkauf nur über die Schlange der Bäckerei (Issue #48). Bis 2.3
+/// wählt kein Content-Task den Baustein `shop.queue_at_counter`.
+const QUEUE_TASK: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.buy_at_bakery",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 40 },
+            allowed_in: ["eat"],
+            steps: [
+                SubTask(task: "shop.queue_at_counter", pass: { "shop": "$shop" }),
+            ],
+            max_duration: Hours(1),
+        ),
+    ],
+)
+"#;
+
+/// Report-Kennzahlen #48 (Abnahme „Kennzahlen im Report“): Ohne Personal
+/// (Bäcker arbeitslos) verlassen alle Wartenden die Schlange nach ihrer
+/// Ungeduldsgrenze; mit Personal werden Wartende bedient, und der Ruf
+/// „Kunde wartet“ (80) unterbricht die Arbeit.
+#[test]
+fn queue_metrics_from_a_run() {
+    let rules = registry().balance.queues;
+    let key = "mini/bakery_queue_1";
+    // Ohne Personal: nur Ungeduld.
+    let (mut config, mut registry) = scenario("baeckerei_ohne_personal.ron");
+    registry.load_tasks_str(QUEUE_TASK).unwrap();
+    config.days = 1;
+    config.expectations.clear();
+    let report = run(&config, &registry).unwrap();
+    let d = &report.days[0];
+    assert!(d.impatience >= 1, "{d:?}");
+    assert_eq!(d.aborts.get("Ungeduld"), Some(&d.impatience));
+    assert_eq!(d.queue_wait.keys().collect::<Vec<_>>(), vec![key]);
+    let w = &d.queue_wait[key];
+    assert_eq!((w.served, w.left), (0, d.impatience), "{w:?}");
+    // Jede Wartende ging genau an ihrer Grenze (auf die Minute gerundet).
+    let (low, high) = (
+        f64::from(rules.patience_min_minutes),
+        f64::from(rules.patience_max_minutes) + 1.0,
+    );
+    assert!(w.max_minutes >= low && w.max_minutes <= high, "{w:?}");
+    assert!(
+        w.mean_minutes >= low && w.mean_minutes <= w.max_minutes,
+        "{w:?}"
+    );
+    assert!(d.interruptions.is_empty(), "{d:?}");
+    let csv = report.to_csv();
+    assert!(csv.contains(&format!("\n1,ungeduld,,{}\n", d.impatience)));
+    assert!(csv.contains(&format!("\n1,warten_max_min,{key},{:.1}\n", w.max_minutes)));
+    assert!(csv.contains(&format!(
+        "\n1,warten_mittel_min,{key},{:.1}\n",
+        w.mean_minutes
+    )));
+    assert!(!csv.contains(",unterbrechungen,"));
+
+    // Mit Personal: bedient, Unterbrechungen nach Priorität.
+    let (mut config, mut registry) = scenario("mini_7_tage.ron");
+    registry.load_tasks_str(QUEUE_TASK).unwrap();
+    config.days = 1;
+    config.expectations.clear();
+    let report = run(&config, &registry).unwrap();
+    let d = &report.days[0];
+    let w = &d.queue_wait[key];
+    assert!(w.served >= 1, "{w:?}");
+    assert!(w.mean_minutes <= w.max_minutes, "{w:?}");
+    assert_eq!(d.aborts.get("Ungeduld").copied().unwrap_or(0), d.impatience);
+    assert_eq!(w.left, d.impatience, "nur Ungeduld verlässt die Schlange");
+    let interrupted: u32 = d.interruptions.values().sum();
+    assert!(d.interruptions.get(&80).is_some_and(|&n| n >= 1), "{d:?}");
+    assert_eq!(d.aborts.get("Unterbrochen"), Some(&interrupted));
+    assert!(report.to_csv().contains(&format!(
+        "\n1,unterbrechungen,80,{}\n",
+        d.interruptions[&80]
+    )));
+}
+
+/// Report-Kennzahlen #48 aus erfundenen Ereignissen, auf den Tick genau:
+/// Wartezeit von `QueueJoined` bis `QueueLeft` (das nach einem Abbruch erst
+/// nach `Aborted` kommt), Zuordnung zum Tag des Verlassens, Ungeduld und
+/// Unterbrechungen nach Priorität. Wer nie `QueueLeft` meldet (Despawn,
+/// Laufende), zählt nicht.
+#[test]
+fn wait_stats_count_events_exactly() {
+    let queue = ObjectId(7);
+    let other = ObjectId(8);
+    let minute = SimTime::TICKS_PER_MINUTE;
+    let t0 = SimTime::at(0, 23, 40);
+    let ev = |agent: u32, at: SimTime, kind: TaskEventKind| TaskEvent {
+        at,
+        agent: AgentId(agent),
+        task_id: "test".into(),
+        step: 0,
+        object_id: None,
+        interaction_id: None,
+        kind,
+    };
+    let joined = |q| TaskEventKind::QueueJoined {
+        queue: q,
+        position: 0,
+        expected_wait_ticks: 0,
+    };
+    let left = |q, served| TaskEventKind::QueueLeft { queue: q, served };
+    let interrupted = |priority| TaskEventKind::InterruptedBy {
+        kind: city_sim::EventKind::CustomerWaiting,
+        priority,
+    };
+    let mut stats = WaitStats::default();
+    for e in [
+        ev(1, t0, joined(queue)),
+        ev(2, t0 + 2 * minute, joined(queue)),
+        ev(3, t0 + 2 * minute, joined(other)),
+        ev(4, t0 + 3 * minute, joined(queue)),
+        ev(1, t0 + 3 * minute, left(queue, true)),
+        ev(9, t0 + 4 * minute, interrupted(80)),
+        ev(
+            9,
+            t0 + 4 * minute,
+            TaskEventKind::Aborted(AbortReason::Interrupted),
+        ),
+        ev(
+            2,
+            t0 + 12 * minute,
+            TaskEventKind::Aborted(AbortReason::Impatience),
+        ),
+        ev(2, t0 + 12 * minute, left(queue, false)),
+        // Am nächsten Tag (00:05).
+        ev(3, t0 + 25 * minute, left(other, true)),
+        ev(8, t0 + 25 * minute, interrupted(80)),
+        ev(8, t0 + 26 * minute, interrupted(95)),
+        // Agent 4 verschwindet ohne `QueueLeft`.
+    ] {
+        stats.observe(&e);
+    }
+    let keys = BTreeMap::from([(queue, "mini/q".to_owned())]);
+    let day0 = stats.queue_wait(0, &keys);
+    assert_eq!(
+        day0,
+        BTreeMap::from([(
+            "mini/q".to_owned(),
+            QueueWait {
+                mean_minutes: 6.5,
+                max_minutes: 10.0,
+                served: 1,
+                left: 1,
+            }
+        )])
+    );
+    assert_eq!(stats.impatience, BTreeMap::from([(0, 1)]));
+    assert_eq!(
+        stats.interruptions,
+        BTreeMap::from([
+            (0, BTreeMap::from([(80, 1)])),
+            (1, BTreeMap::from([(80, 1), (95, 1)])),
+        ])
+    );
+    // Unbekannte Schlange unter ihrer ID; Agent 4 steht noch an.
+    let day1 = stats.queue_wait(1, &keys);
+    assert_eq!(day1.len(), 1);
+    assert_eq!(day1[&other.to_string()].max_minutes, 23.0);
+    assert_eq!(stats.queued.keys().collect::<Vec<_>>(), vec![&AgentId(4)]);
+    assert!(stats.queue_wait(0, &keys).is_empty(), "einmal entnommen");
+}
+
+/// Ereignissprung gleich vollem Lauf auf Viertelebene (Review #48): mini aus
+/// `mini_7_tage` mit wählbarer Schlange, also Schlangen, Rufe,
+/// Unterbrechungen, Ungeduld und die Morgendusche (#64, Weckung zum
+/// `slot_free_at`) zusammen. `--check-determinism` vergleicht zwei Läufe mit
+/// Sprung, `fast_path_matches_full_run_with_queues` (city_sim) nur gebaute
+/// Einzelobjekte. Hier: gleicher `state_hash` alle 5 Spielminuten über zwei
+/// Tage, gleiche Ereignisse, und der Sprung greift. Zwei Tage, weil die
+/// Weckung zur frei werdenden Dusche bei Seed 1 erst am zweiten Morgen
+/// greift (Stand Merge mit #83; in Ereignissen nicht sichtbar).
+#[test]
+fn fast_path_matches_full_run_in_district_with_queues() {
+    let (config, mut registry) = scenario("mini_7_tage.ron");
+    registry.load_tasks_str(QUEUE_TASK).unwrap();
+    let mut fast = SimWorld::new(config.seed, &registry);
+    let mut full = SimWorld::new(config.seed, &registry);
+    for sim in [&mut fast, &mut full] {
+        for district in &config.districts {
+            sim.populate_district(&registry, district).unwrap();
+        }
+    }
+    let step = 5 * SimTime::TICKS_PER_MINUTE;
+    let end = SimTime::at(2, 0, 0);
+    let (mut fast_events, mut full_events) = (Vec::new(), Vec::new());
+    while fast.now() < end {
+        let t = SimTime::from_ticks(fast.now().ticks() + step);
+        fast.run_until(t, true);
+        full.run_until(t, false);
+        assert_eq!(fast.state_hash(), full.state_hash(), "bei {t:?}");
+        fast_events.extend(fast.drain_task_events());
+        full_events.extend(full.drain_task_events());
+    }
+    assert_eq!(fast_events, full_events);
+    // Der Lauf deckt ab, was er soll.
+    let has = |f: &dyn Fn(&TaskEventKind) -> bool| fast_events.iter().any(|e| f(&e.kind));
+    assert!(has(&|k| matches!(k, TaskEventKind::QueueJoined { .. })));
+    assert!(has(&|k| matches!(
+        k,
+        TaskEventKind::QueueLeft { served: true, .. }
+    )));
+    assert!(has(&|k| matches!(k, TaskEventKind::InterruptedBy { .. })));
+    assert!(has(&|k| matches!(
+        k,
+        TaskEventKind::Aborted(AbortReason::Impatience)
+    )));
+    assert!(
+        fast.schedule_runs() < full.schedule_runs(),
+        "{} gegen {}",
+        fast.schedule_runs(),
+        full.schedule_runs()
+    );
 }

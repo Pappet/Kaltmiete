@@ -1,6 +1,6 @@
 // Objekttypen für das MVP (Umsetzungsplan M1, Aufgabe 1.3).
 // Alle 12 Kernobjekte mit Slots, Ausgangszustand und Interaktions-Verweisen,
-// dazu der Heizkörper (2.7).
+// dazu der Heizkörper (2.7) und die Warteschlange (2.2).
 // Felder für spätere Meilensteine (`wear`, `price`) werden geparst, aber in M1 noch nicht ausgewertet.
 // `tags` beschreiben Eigenschaften der Objekte; der Validator prüft damit die
 // Pflichtobjekte jeder Wohnung (Regel 4, Liste in `validation.ron`).
@@ -120,7 +120,7 @@ ObjectsFile(
                 Slot(id: "staff", offset: (0.0, 0.0, -0.7), facing: 0.0, pose: Stand, binding: Staff),
                 Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
             ],
-            interactions: ["counter.serve", "bakery.breakfast"],
+            interactions: ["counter.serve", "counter.handover", "bakery.breakfast"],
             price: 450,
         ),
         ObjectType(
@@ -144,7 +144,7 @@ ObjectsFile(
                 Slot(id: "staff", offset: (0.0, 0.0, -0.7), facing: 0.0, pose: Stand, binding: Staff),
                 Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
             ],
-            interactions: ["counter.serve", "kiosk.snack"],
+            interactions: ["counter.serve", "counter.handover", "kiosk.snack"],
             price: 400,
         ),
         ObjectType(
@@ -167,6 +167,28 @@ ObjectsFile(
                 Slot(id: "wait", offset: (0.0, 0.0, 0.0), facing: 0.0, pose: Stand, binding: Any),
             ],
             interactions: ["tram.board"],
+            price: 0,
+        ),
+        // Warteschlange (Issue #48): Die Slots sind die Warteplätze in ihrer
+        // Reihenfolge (w1 vorn); die Kapazität ist ihre Zahl. Eine Schlange
+        // bedient die Objekte im selben Raum, die die Interaktion des
+        // `Queue`-Schritts anbieten. Sie hat selbst keine Interaktionen; wer
+        // ansteht, führt sie in `Queues`, nicht in der Slot-Belegung.
+        ObjectType(
+            id: "queue",
+            name: "Warteschlange",
+            model: "",
+            tags: ["queue"],
+            state: {},
+            slots: [
+                Slot(id: "w1", offset: (0.0, 0.0, 1.2), facing: 180.0, pose: Stand, binding: Customer),
+                Slot(id: "w2", offset: (0.0, 0.0, 1.9), facing: 180.0, pose: Stand, binding: Customer),
+                Slot(id: "w3", offset: (0.0, 0.0, 2.6), facing: 180.0, pose: Stand, binding: Customer),
+                Slot(id: "w4", offset: (0.0, 0.0, 3.3), facing: 180.0, pose: Stand, binding: Customer),
+                Slot(id: "w5", offset: (0.0, 0.0, 4.0), facing: 180.0, pose: Stand, binding: Customer),
+                Slot(id: "w6", offset: (0.0, 0.0, 4.7), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: [],
             price: 0,
         ),
     ],

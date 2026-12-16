@@ -171,10 +171,15 @@ impl History {
                     task.aborted = Some(*reason);
                 }
             }
-            // Einzelne Schritte und Kompensationen ändern den Balken nicht.
+            // Einzelne Schritte, Kompensationen, Warteschlangen und
+            // Unterbrechungen (Issue #48) ändern den Balken nicht.
             TaskEventKind::StepStarted { .. }
             | TaskEventKind::StepFinished
-            | TaskEventKind::CompensationRan { .. } => {}
+            | TaskEventKind::CompensationRan { .. }
+            | TaskEventKind::QueueJoined { .. }
+            | TaskEventKind::QueueLeft { .. }
+            | TaskEventKind::InterruptedBy { .. }
+            | TaskEventKind::AwaitingPartners { .. } => {}
         }
     }
 }

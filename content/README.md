@@ -11,11 +11,11 @@ erfordern keinen neuen Rust-Code). Gelesen werden sie **ausschließlich** über
 | `roles/` | Rollen und Tagespläne | 1 |
 | `names.ron` | Vor- und Familiennamen für die Bewohner-Generierung | 1 |
 | `districts/` | Viertel: Gebäude, Räume, Portale, Möblierung, Belegung (siehe `districts/README.md`) | 1 |
-| `objects.ron` | Objekttypen mit Slots und Verschleißprofil | 2a |
-| `interactions.ron` | Interaktionen (Vertrag für Spieler und NPCs) | 2a |
-| `tasks.ron` | Zusammengesetzte Aktionen mit Bindings und Kompensationen (Notiz 0021) | 2a |
+| `objects.ron` | Objekttypen mit Slots und Verschleißprofil; Warteschlange (`queue`) mit Warteplätzen als Slots (Notiz 0024) | 2a |
+| `interactions.ron` | Interaktionen (Vertrag für Spieler und NPCs); mehrere Akteure (`counter.handover`) und Unterbrechbarkeit (`interruptible`) nach Notiz 0024 | 2a |
+| `tasks.ron` | Zusammengesetzte Aktionen mit Bindings und Kompensationen (Notiz 0021); Schrittart `Queue` (Notiz 0024) | 2a |
 | `status_effects/` | Status-Effekte | 2b |
-| `balance.ron` | Balancing-Profil: Startguthaben, Sozialleistung, Lohntakt (Notiz 0019); Raumklima mit Außentemperatur-Kurve, Heizen, Wärmeverlust und Komfort (Notiz 0023); weitere Abschnitte je Issue | 2a |
+| `balance.ron` | Balancing-Profil: Startguthaben, Sozialleistung, Lohntakt (Notiz 0019); Raumklima mit Außentemperatur-Kurve, Heizen, Wärmeverlust und Komfort (Notiz 0023); Warteschlangen mit Ungeduld und Wartefrist auf Mitakteure (Notiz 0024); weitere Abschnitte je Issue | 2a |
 | `validation.ron` | Regeln des Content-Validators: Pflicht-Tags je Wohnung, Fläche je Person (Notiz 0020) | 2a |
 
 Regeln: Dauern immer in Spielzeit, stabile String-IDs (werden in

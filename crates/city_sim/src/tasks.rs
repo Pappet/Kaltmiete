@@ -14,13 +14,14 @@
 use crate::determinism::StateHasher;
 use crate::objects::{
     InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace, SmartObject,
-    check_interaction_conditions,
+    check_contract, check_interaction_conditions,
 };
+use crate::queues::queue_ahead;
 use crate::reservations::{Reservations, SlotKey};
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessContext, CompensationDef, Interaction, Registry, StepDef, TaskDef, WaitCondition,
-    binding_name,
+    AccessContext, Actor, CompensationDef, Interaction, ObjectType, Registry, Slot, SlotBinding,
+    StepDef, TaskDef, WaitCondition, binding_name,
 };
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use std::collections::BTreeMap;
@@ -255,7 +256,8 @@ pub struct StepTarget {
     pub object_id: ObjectId,
     pub object_entity: Entity,
     pub interaction_id: String,
-    /// Slot der Interaktion (erster Akteur); während der Reise reserviert.
+    /// Slot des Agenten in der Interaktion ([`actor_slot`]; bei einem Akteur
+    /// dessen Slot); während der Reise reserviert.
     pub slot: String,
 }
 
@@ -275,21 +277,79 @@ impl<'a> InteractionMatch<'a> {
         }
     }
 
-    fn matches(self, interaction: &Interaction) -> bool {
+    /// Passt `interaction`? Über einen Tag nie eine Mehrpersonen-Interaktion
+    /// (Issue #48): Eine Ein-Akteur-Pflicht per Tag (`counter.serve`) findet
+    /// so nie die Variante mit Kundschaft (`counter.handover`).
+    pub(crate) fn matches(self, interaction: &Interaction) -> bool {
         match self {
             Self::Id(id) => interaction.id == id,
-            Self::Tag(tag) => interaction.tags.iter().any(|t| t == tag),
+            Self::Tag(tag) => {
+                interaction.actors.len() <= 1 && interaction.tags.iter().any(|t| t == tag)
+            }
         }
     }
 }
 
+/// Seite eines Akteurs bei Mehrpersonen-Interaktionen (Issue #48). Sie folgt
+/// aus dem Weg, auf dem der Agent kommt, nicht nur aus seinem
+/// Personalstatus: Wer ansteht, ist Kundschaft, auch im eigenen Laden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActorSide {
+    /// Aus einem `Queue`-Schritt: immer der erste Slot, der nicht `Staff` ist.
+    Customer,
+    /// Aus einem Ereignis-Kandidaten: immer der erste `Staff`-Slot.
+    Staff,
+    /// Sonst: Personal am Ort den ersten `Staff`-Slot (gibt es keinen, den
+    /// ersten anderen), alle anderen den ersten Slot, der nicht `Staff` ist.
+    Auto { is_staff: bool },
+}
+
+/// Akteur, dessen Rolle ein Agent in `interaction` an einem Objekt vom Typ
+/// `def` einnimmt. Bei einem Akteur immer dieser (unverändert gegenüber der
+/// Zeit vor Mehrpersonen-Interaktionen), unabhängig von `side`. Ein Akteur,
+/// dessen Slot der Typ nicht hat, zählt als „nicht `Staff`“.
+pub(crate) fn actor_of<'i>(
+    def: &ObjectType,
+    interaction: &'i Interaction,
+    side: ActorSide,
+) -> Option<&'i Actor> {
+    let actors = &interaction.actors;
+    if actors.len() <= 1 {
+        return actors.first();
+    }
+    let staff_slot = |a: &Actor| {
+        def.slot(&a.slot)
+            .is_some_and(|s| s.binding == SlotBinding::Staff)
+    };
+    let staff = || actors.iter().find(|a| staff_slot(a));
+    let other = || actors.iter().find(|a| !staff_slot(a));
+    match side {
+        ActorSide::Customer | ActorSide::Auto { is_staff: false } => other(),
+        ActorSide::Staff => staff(),
+        ActorSide::Auto { is_staff: true } => staff().or_else(other),
+    }
+}
+
+/// Slot, den ein Agent in `interaction` an einem Objekt vom Typ `def`
+/// einnimmt ([`actor_of`]); `None`, wenn es keinen passenden Akteur gibt oder
+/// der Typ dessen Slot nicht hat.
+pub(crate) fn actor_slot<'d>(
+    def: &'d ObjectType,
+    interaction: &Interaction,
+    side: ActorSide,
+) -> Option<&'d Slot> {
+    actor_of(def, interaction, side).and_then(|a| def.slot(&a.slot))
+}
+
 /// Ziel am gebundenen Objekt: die passende Interaktion, die sein Typ anbietet
-/// (bei einem Tag die mit der kleinsten ID). Ohne Vertragsprüfung; die folgt
-/// beim Start. Liefert auch den Ort des Objekts.
+/// (bei einem Tag die mit der kleinsten ID), mit dem Slot der Seite `side`
+/// ([`actor_slot`]). Ohne Vertragsprüfung; die folgt beim Start. Liefert auch
+/// den Ort des Objekts.
 pub(crate) fn target_at_object(
     world: &World,
     object: ObjectId,
     matcher: InteractionMatch,
+    side: ActorSide,
 ) -> Option<(StepTarget, PlaceId)> {
     let &entity = world.resource::<ObjectIndex>().0.get(&object)?;
     let smart = world.get::<SmartObject>(entity)?;
@@ -301,8 +361,7 @@ pub(crate) fn target_at_object(
         .filter_map(|id| catalog.interactions.get(id))
         .filter(|i| matcher.matches(i))
         .min_by(|a, b| a.id.cmp(&b.id))?;
-    let slot = interaction.actors.first()?.slot.clone();
-    def.slot(&slot)?;
+    let slot = actor_slot(def, interaction, side)?.id.clone();
     Some((
         StepTarget {
             object_id: object,
@@ -354,7 +413,8 @@ pub(crate) fn select_object(
         let Some(route_ticks) = places.route_ticks_on_arrival(from, place, depart, access) else {
             continue;
         };
-        let ctx = InteractionContext::npc(true, is_staff(place));
+        let staff_here = is_staff(place);
+        let ctx = InteractionContext::npc(true, staff_here);
         for &(object_id, entity) in objects {
             let (Some(smart), Some(state)) = (
                 world.get::<SmartObject>(entity),
@@ -371,7 +431,10 @@ pub(crate) fn select_object(
                 .filter_map(|id| catalog.interactions.get(id))
                 .filter(|i| matcher.matches(i))
             {
-                let Some(slot) = interaction.actors.first().and_then(|a| def.slot(&a.slot)) else {
+                let side = ActorSide::Auto {
+                    is_staff: staff_here,
+                };
+                let Some(slot) = actor_slot(def, interaction, side) else {
                     continue;
                 };
                 if check_interaction_conditions(
@@ -386,6 +449,7 @@ pub(crate) fn select_object(
                     || reservations
                         .check(&SlotKey::new(object_id, slot.id.clone()), agent)
                         .is_err()
+                    || queue_ahead(world, place, interaction, slot.binding, false).is_some()
                 {
                     continue;
                 }
@@ -449,7 +513,7 @@ pub(crate) fn wait_condition_holds(
 
 /// Vertragsprüfung ohne Start: Slot frei und nicht von anderen reserviert,
 /// Objekt-Flags, Slot-Bindung und Geldbedingungen (Kassenstand `balance`)
-/// erfüllt.
+/// erfüllt, keine Warteschlange vor der Kundenseite (Vordrängeln).
 pub(crate) fn target_startable(
     world: &World,
     agent: AgentId,
@@ -478,6 +542,52 @@ pub(crate) fn target_startable(
             .resource::<Reservations>()
             .check(&SlotKey::new(target.object_id, target.slot.clone()), agent)
             .is_ok()
+        && queue_ahead(world, smart.place, interaction, slot.binding, false).is_none()
+}
+
+/// Nur der Vertrag eines Ziels, **ohne** Belegung, Reservierung,
+/// Vordrängeln und fehlende Partner: Objekt-Flags, Slot-Bindung, Modus und
+/// Geld (Kassenstand `balance`). Die Schätzung prüft so ein `Interact` hinter
+/// einer Warteschlange (Entwurf #48, Abschnitt 3); dieselbe Prüfung wie
+/// `queues::admissible_targets`.
+pub(crate) fn target_admissible(
+    world: &World,
+    target: &StepTarget,
+    is_staff: bool,
+    balance: Option<Money>,
+) -> bool {
+    let catalog = world.resource::<ObjectCatalog>();
+    let (Some(interaction), Some(state), Some(smart)) = (
+        catalog.interactions.get(&target.interaction_id),
+        world.get::<ObjectState>(target.object_entity),
+        world.get::<SmartObject>(target.object_entity),
+    ) else {
+        return false;
+    };
+    let Some(slot) = catalog
+        .objects
+        .get(&smart.type_id)
+        .and_then(|d| d.slot(&target.slot))
+    else {
+        return false;
+    };
+    let ctx = InteractionContext::npc(true, is_staff);
+    check_contract(
+        interaction,
+        state,
+        &slot.id,
+        slot.binding,
+        ctx,
+        balance,
+        false,
+    )
+    .is_ok()
+}
+
+/// Erwartete Dauer einer Interaktion: Mitte ihres Bereichs (Notiz 0021).
+/// Schätzung und geschätzte Wartezeit in Warteschlangen rechnen damit.
+pub(crate) fn expected_ticks(interaction: &Interaction) -> u64 {
+    (interaction.duration.min_ticks() + interaction.duration.max_ticks()) / 2
 }
 
 #[cfg(test)]

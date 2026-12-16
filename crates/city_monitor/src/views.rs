@@ -277,6 +277,9 @@ pub struct CandidateRow {
     /// Malus nach einem Abbruch desselben Tasks (`city_sim::ABORT_PENALTY`);
     /// wird abgezogen.
     pub abort_penalty: f32,
+    /// Bonus eines Ereignis-Kandidaten (Ruf „Kunde wartet“, Issue #48); wird
+    /// addiert.
+    pub event_bonus: f32,
     pub total: f32,
     /// Anteil an der gewichteten Auswahl (0 außerhalb des Pools).
     pub share: f64,
@@ -308,6 +311,7 @@ impl CandidateRow {
             + self.preference
             - self.money_cost
             - self.abort_penalty
+            + self.event_bonus
     }
 
     /// Liegt der Kandidat im Auswahlpool der gewichteten Zufallswahl?
@@ -379,6 +383,7 @@ pub fn candidate_rows(
                 preference: c.preference,
                 money_cost: c.money_cost,
                 abort_penalty: c.abort_penalty,
+                event_bonus: c.event_bonus,
                 total: c.total,
                 share,
                 share_start,
@@ -406,6 +411,8 @@ pub fn trigger_name(trigger: DecisionTrigger) -> &'static str {
         DecisionTrigger::TaskAborted => "Abbruch",
         DecisionTrigger::SlotTaken => "Slot vergeben",
         DecisionTrigger::ShiftDeparture => "Schichtbeginn",
+        DecisionTrigger::Interrupted => "Unterbrochen",
+        DecisionTrigger::EventReceived => "Ereignis",
     }
 }
 
@@ -428,6 +435,12 @@ pub fn outcome_text(decision: &Decision) -> String {
         DecisionOutcome::Waiting { until } => format!("{chosen}: wartet bis {}", clock(until)),
         DecisionOutcome::Completed => format!("{chosen}: sofort erledigt"),
         DecisionOutcome::Aborted(reason) => format!("{chosen}: {}", reason.as_str()),
+        DecisionOutcome::AwaitingPartners { until } => {
+            format!("{chosen}: wartet auf Mitakteur bis {}", clock(until))
+        }
+        DecisionOutcome::Queued { until } => {
+            format!("{chosen}: steht an, höchstens bis {}", clock(until))
+        }
     }
 }
 
@@ -568,6 +581,15 @@ pub fn agent_detail(sim: &SimWorld, registry: &Registry, id: AgentId) -> Option<
                 ),
                 TaskPhase::Waiting { until } => {
                     format!("{} wartet @ {} (bis {})", t.task_id, target, clock(until))
+                }
+                TaskPhase::AwaitingPartners { until } => format!(
+                    "{} wartet auf Mitakteur @ {} (bis {})",
+                    t.interaction_id().unwrap_or(&t.task_id),
+                    target,
+                    clock(until)
+                ),
+                TaskPhase::Queued { until, .. } => {
+                    format!("{} steht an @ {} (bis {})", t.task_id, target, clock(until))
                 }
             }
         }

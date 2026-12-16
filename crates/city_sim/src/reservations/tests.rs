@@ -201,6 +201,7 @@ fn reservation_blocks_others_and_becomes_occupation_on_arrival() {
         mode: ExecutionMode::PlayerAuto,
         room_accessible: true,
         is_staff: false,
+        from_queue: false,
     };
     assert_eq!(
         sim.start_interaction(player, toilet, "toilet.use", ctx),

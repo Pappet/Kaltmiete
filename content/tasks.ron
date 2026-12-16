@@ -26,12 +26,28 @@
 // Bindings werden als "$name" gelesen; ein gebundenes Ziel wird nie neu
 // gesucht. `Wait(until: ObjectFlag(…))` braucht ein Objekt-Binding (aus
 // `bind`) und ein Flag, das ein Objekttyp in `state` führt. Ein Task, den
-// Bewohner selbst wählen sollen, braucht mindestens einen `Interact`-Schritt. `Queue` (2.2) und `Order` (2.8) sowie die Kompensationen
-// `ReturnGoods` (2.3) und `CancelOrder` (2.8) folgen.
+// Bewohner selbst wählen sollen, braucht mindestens einen `Interact`-Schritt.
 //
-// In M1 und bis 2.3 gibt es noch keinen zusammengesetzten Task, den Bewohner
-// selbst wählen. Der Baustein unten hat eine Eingabe und ist deshalb nur als
-// Untertask nutzbar; er zeigt das Format im echten Content.
+// Warteschlange (2.2, Issue #48):
+//   Queue(at: "$shop", serves: "counter.handover", bind: "counter")
+// reiht den Agenten an der Schlange (Objekt mit Tag `queue`) in der Einheit
+// von `$shop` ein, in deren Raum ein Objekt `serves` anbietet; `at` darf auch
+// die Schlange selbst sein. Der Schritt endet, sobald der Agent vorne steht
+// und der Dienst bereit ist (Kunden-Slot frei, Personal am Staff-Slot);
+// `bind` bindet dann das bediente Objekt. Der folgende
+// `Interact(id: serves, at: "$counter")` startet im selben Tick. Wer zu
+// lange wartet, bricht mit „Ungeduld“ ab (`balance.ron`, Abschnitt `queues`).
+// Fehlt das Personal am Staff-Slot, ruft die Schlange genau einen
+// Rolleninhaber im Dienst („Kunde wartet“, Priorität 80); ist niemand im
+// Dienst, wartet die Kundin bis zu ihrer Ungeduldsgrenze. Mehrpersonen-
+// Interaktionen wie `counter.handover` sind keine Kandidaten der
+// Aktionswahl und werden bei `Interact(tag: …)` übersprungen (Notiz 0024).
+// `Order` (2.8) sowie die Kompensationen `ReturnGoods` (2.3) und
+// `CancelOrder` (2.8) folgen.
+//
+// Bis 2.3 gibt es noch keinen zusammengesetzten Task, den Bewohner selbst
+// wählen. Die Bausteine unten haben Eingaben und sind deshalb nur als
+// Untertasks nutzbar; sie zeigen das Format im echten Content.
 TasksFile(
     tasks: [
         Task(
@@ -44,6 +60,19 @@ TasksFile(
                 Interact(id: "faucet.wash_hands", at: "$place"),
             ],
             max_duration: Minutes(30),
+        ),
+        // An der Theke anstehen und sich bedienen lassen (Issue #48). Die
+        // Höchstdauer gilt nur, wenn der Baustein selbst oberster Task ist.
+        Task(
+            id: "shop.queue_at_counter",
+            name: "An der Theke anstehen (Baustein)",
+            inputs: ["shop"],
+            allowed_in: ["shop"],
+            steps: [
+                Queue(at: "$shop", serves: "counter.handover", bind: "counter"),
+                Interact(id: "counter.handover", at: "$counter"),
+            ],
+            max_duration: Minutes(45),
         ),
     ],
 )

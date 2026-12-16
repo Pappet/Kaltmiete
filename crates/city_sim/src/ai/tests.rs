@@ -378,6 +378,8 @@ fn candidate(total: f32) -> CandidateScore {
         last_arrival: SimTime(0),
         duration_ticks: 0,
         abort_penalty: 0.0,
+        event_bonus: 0.0,
+        event: None,
     }
 }
 
