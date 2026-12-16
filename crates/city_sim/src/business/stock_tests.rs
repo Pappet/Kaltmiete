@@ -139,6 +139,39 @@ fn with_baking(mut reg: Registry) -> Registry {
     reg
 }
 
+/// Laufkundschaft nach O2 (260 € bzw. 220 € je Öffnungstag, Abgang 30+15
+/// bzw. 15+1+1 Stück); im Content kommt das erst mit 8a.
+fn with_walk_in(mut reg: Registry) -> Registry {
+    let def = |cents: u32, units: &[(&str, u32)]| WalkInDef {
+        daily_cents: cents,
+        units: units.iter().map(|&(g, n)| (g.to_owned(), n)).collect(),
+    };
+    let walk_in = &mut reg.balance.businesses.walk_in;
+    walk_in.insert(
+        "bakery".into(),
+        def(26_000, &[("bread", 30), ("breakfast", 15)]),
+    );
+    walk_in.insert(
+        "kiosk".into(),
+        def(22_000, &[("snack", 15), ("tools", 1), ("spare_parts", 1)]),
+    );
+    reg
+}
+
+fn walk_in_bookings(sim: &SimWorld) -> Vec<(AccountId, Money)> {
+    sim.bookings()
+        .iter()
+        .filter_map(|b| match (&b.purpose, &b.to) {
+            (BookingPurpose::WalkIn, Party::Account(to)) => {
+                assert!(b.result.is_ok());
+                assert_eq!(b.from, Party::OutsideWorld(FlowCategory::WalkInCustomers));
+                Some((to.clone(), b.amount))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn entity(sim: &SimWorld, id: AgentId) -> Entity {
     sim.world().resource::<AgentIndex>().0[&id]
 }
@@ -467,7 +500,7 @@ fn sold_out_minutes_count_only_while_open() {
 /// 5-Minuten-Rasters (Ankunft 7 Minuten nach der Bestellung) und Backen.
 #[test]
 fn fast_path_matches_full_run_with_deliveries() {
-    let reg = with_baking(shop_registry(7));
+    let reg = with_walk_in(with_baking(shop_registry(7)));
     let run = |fast: bool| {
         let mut sim = shop_world_with(&reg, 13, true);
         sim.run_until(SimTime::at(0, 10, 3), fast);
@@ -486,22 +519,35 @@ fn fast_path_matches_full_run_with_deliveries() {
             .iter()
             .find(|b| matches!(b.purpose, BookingPurpose::Wholesale { .. }))
             .map(|b| b.at);
+        let walk_ins = walk_in_bookings(&sim);
         (
             sim.state_hash(),
             businesses,
             wholesale_bookings(&sim),
             first,
+            walk_ins,
         )
     };
     let full = run(false);
     let fast = run(true);
     assert_eq!(full.1, fast.1);
     assert_eq!(full.2, fast.2);
+    assert_eq!(full.4, fast.4);
     assert_eq!(full.0, fast.0);
+    // Laufkundschaft am Montag 23:00 für beide Betriebe; der Kiosk bestellt
+    // danach um 00:00 nach.
+    assert_eq!(full.4.len(), 2);
+    assert!(
+        full.2
+            .iter()
+            .any(|(_, good, _, _)| good == "tools" || good == "spare_parts")
+    );
     let c = &full.1.by_account[&kiosk()].counters;
     assert!(c.deliveries >= 1);
+    // Gebacken: 8 Brot am Montag, nach dem Abgang um 23:00 am Dienstag mehr.
     let baked = &full.1.by_account[&bakery()].counters.produced;
-    assert_eq!(baked.get("bread"), Some(&8), "{baked:?}");
+    assert!(baked.get("bread").is_some_and(|&n| n > 8), "{baked:?}");
+    assert!(baked.contains_key("breakfast"), "{baked:?}");
     assert_eq!(full.2[0].1, "snack");
     assert_eq!(full.2[0].2, 15);
     // Bestellt um 11:00, geliefert genau 7 Minuten später (Term im Fahrplan).
@@ -792,4 +838,128 @@ fn oven_is_implicit_candidate_only_with_shortfall() {
     assert!(bakes(&sim), "Fehlbestand: Backen ist Kandidat");
     let bake = &sim.world().resource::<ObjectCatalog>().interactions[BAKE];
     assert!(!crate::goods::moves_goods(bake));
+}
+
+#[test]
+fn walk_in_books_and_departs_on_open_days() {
+    let reg = with_walk_in(shop_registry(7));
+    let mut sim = shop_world_with(&reg, 22, true);
+    let (b, k) = (bakery(), kiosk());
+    let start = SimTime::at(0, 23, 0);
+    sim.run_until(start, true);
+    let money = sim.world().resource::<Ledger>().clone();
+    assert!(walk_in_bookings(&sim).is_empty());
+    assert!(!state(&sim, &b).days[&0].walk_in_done);
+    sim.run_until(start + 1, true);
+    assert_eq!(
+        walk_in_bookings(&sim),
+        vec![
+            (b.clone(), Money::from_cents(26_000)),
+            (k.clone(), Money::from_cents(22_000)),
+        ]
+    );
+    let ledger = sim.world().resource::<Ledger>();
+    assert_eq!(
+        ledger.balance(&b).unwrap(),
+        money.balance(&b).unwrap() + Money::from_cents(26_000)
+    );
+    assert_eq!(
+        ledger.inflow(FlowCategory::WalkInCustomers),
+        money.inflow(FlowCategory::WalkInCustomers) + Money::from_cents(48_000)
+    );
+    // Brot ganz fort (ganze Posten), Frühstück aus der volleren Auslage
+    // zuerst (Gleichstand: kleinste ObjectId).
+    assert_eq!(stock(&sim, BAKERY_DISPLAY_1, &b, "bread"), 0);
+    assert_eq!(stock(&sim, BAKERY_DISPLAY_2, &b, "bread"), 0);
+    assert_eq!(stock(&sim, BAKERY_DISPLAY_1, &b, "breakfast"), 2);
+    assert_eq!(stock(&sim, BAKERY_DISPLAY_2, &b, "breakfast"), 3);
+    assert_eq!(stock(&sim, KIOSK_DISPLAY_1, &k, "snack"), 2);
+    assert_eq!(stock(&sim, KIOSK_DISPLAY_2, &k, "snack"), 3);
+    assert_eq!(stock(&sim, KIOSK_DISPLAY_1, &k, "tools"), 1);
+    assert_eq!(stock(&sim, KIOSK_DISPLAY_2, &k, "tools"), 1);
+    assert_eq!(stock(&sim, KIOSK_DISPLAY_1, &k, "spare_parts"), 2);
+    let departed = &sim.world().resource::<Items>().counters().departed;
+    let walk = |g: &str| departed[&(g.to_owned(), crate::goods::DepartReason::WalkIn)];
+    assert_eq!(walk("bread"), 30);
+    assert_eq!(walk("breakfast"), 15);
+    assert_eq!(walk("snack"), 15);
+    assert_eq!(walk("tools"), 1);
+    let c = &state(&sim, &b).counters;
+    assert_eq!(c.walk_in_units["bread"], 30);
+    assert_eq!(c.walk_in_units["breakfast"], 15);
+    assert_eq!(c.walk_in_revenue, Money::from_cents(26_000));
+    assert!(state(&sim, &b).days[&0].walk_in_done);
+    assert_conserved(&sim);
+    // Ein Neubau nach 23:00 (neuer Bäcker) behält den Merker; keine zweite
+    // Buchung.
+    let bakery_floor = place(&sim, "bakery_floor");
+    let living = place(&sim, "apt_1_living");
+    spawn_role_agent(&mut sim, 9, "baker", Some(bakery_floor), living);
+    assert!(state(&sim, &b).days[&0].walk_in_done);
+    sim.run_until(SimTime::at(1, 0, 30), true);
+    assert_eq!(walk_in_bookings(&sim).len(), 2);
+    // Der Kiosk bestellt um 00:00 nach, die Lieferung kommt 00:07.
+    assert_eq!(stock(&sim, KIOSK_DISPLAY_1, &k, "snack"), 10);
+    assert_eq!(stock(&sim, KIOSK_DISPLAY_2, &k, "snack"), 10);
+    assert_conserved(&sim);
+}
+
+#[test]
+fn walk_in_skips_days_without_window() {
+    let reg = with_walk_in(shop_registry(7));
+    let mut sim = shop_world_with(&reg, 23, true);
+    // Ohne Bäcker hat die Bäckerei heute kein Fenster.
+    assert!(sim.despawn_agent(AgentId(1)));
+    let (b, k) = (bakery(), kiosk());
+    sim.run_until(SimTime::at(0, 23, 1), true);
+    assert_eq!(state(&sim, &b).days[&0].open_minutes, 0);
+    assert_eq!(
+        walk_in_bookings(&sim),
+        vec![(k.clone(), Money::from_cents(22_000))]
+    );
+    assert_eq!(stock(&sim, BAKERY_DISPLAY_1, &b, "bread"), 15);
+    assert!(state(&sim, &b).counters.walk_in_units.is_empty());
+    assert!(!state(&sim, &b).days[&0].walk_in_done);
+    assert_conserved(&sim);
+}
+
+#[test]
+fn walk_in_on_sunday_books_nothing() {
+    let reg = with_walk_in(shop_registry(7));
+    let mut sim = shop_world_with(&reg, 24, true);
+    // Sonntag (Tag 6): beide Läden laut Öffnungszeiten zu.
+    sim.run_until(SimTime::at(6, 22, 0), true);
+    let before = walk_in_bookings(&sim).len();
+    assert_eq!(before, 12);
+    sim.run_until(SimTime::at(6, 23, 1), true);
+    assert_eq!(walk_in_bookings(&sim).len(), before);
+    assert_eq!(state(&sim, &bakery()).days[&6].open_minutes, 0);
+    assert_conserved(&sim);
+}
+
+#[test]
+fn state_hash_covers_walk_in() {
+    let mut sim = shop_world(25);
+    let base = sim.state_hash();
+    type Mutation = fn(&mut BusinessState);
+    let mutations: [Mutation; 3] = [
+        |s| s.days.get_mut(&0).unwrap().walk_in_done = true,
+        |s| {
+            s.counters.walk_in_units.insert("bread".into(), 1);
+        },
+        |s| s.counters.walk_in_revenue += Money::from_cents(1),
+    ];
+    for mutate in mutations {
+        let saved = sim.world().resource::<Businesses>().clone();
+        mutate(
+            sim.world_mut()
+                .resource_mut::<Businesses>()
+                .by_account
+                .get_mut(&bakery())
+                .unwrap(),
+        );
+        assert_ne!(sim.state_hash(), base);
+        sim.world_mut().insert_resource(saved);
+        assert_eq!(sim.state_hash(), base);
+    }
 }

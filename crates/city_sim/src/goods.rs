@@ -177,12 +177,24 @@ impl CreateReason {
 pub enum DepartReason {
     /// Mit dem Haushalt weggezogen.
     MovingAway,
+    /// Pauschaler Abgang an Laufkundschaft von außerhalb (Issue #51; #79
+    /// nutzt denselben Grund).
+    WalkIn,
 }
 
 impl DepartReason {
     pub const fn hash_tag(self) -> u64 {
         match self {
             DepartReason::MovingAway => 0,
+            DepartReason::WalkIn => 1,
+        }
+    }
+
+    /// Text für Report und Monitor.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            DepartReason::MovingAway => "Wegzug",
+            DepartReason::WalkIn => "Laufkundschaft",
         }
     }
 }
@@ -337,14 +349,22 @@ pub enum ItemChange {
     Consume { item: ItemId, qty: u32 },
     /// Der ganze Posten verlässt das Viertel.
     Depart { item: ItemId, reason: DepartReason },
+    /// `qty` Stück von `item` verlassen das Viertel (Issue #51): `qty <
+    /// item.qty` mindert den Posten, `qty == item.qty` wirkt wie `Depart`.
+    /// Vergibt keine ID.
+    DepartPart {
+        item: ItemId,
+        qty: u32,
+        reason: DepartReason,
+    },
 }
 
 /// Ergebnis einer übernommenen Folge von Änderungen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Applied {
     /// Je Änderung die ID des Postens, an dem sie endet (neu erzeugt,
-    /// abgeteilt, bewegt oder zusammengefasst); bei `Consume` und `Depart` die
-    /// ID des betroffenen Postens.
+    /// abgeteilt, bewegt oder zusammengefasst); bei `Consume`, `Depart` und
+    /// `DepartPart` die ID des betroffenen Postens.
     pub ids: Vec<ItemId>,
 }
 
@@ -822,6 +842,17 @@ impl Draft<'_> {
                 let qty = u64::from(src.qty);
                 *self.delta.departed.entry(key).or_default() += qty;
                 self.set(*item, None);
+                Ok(*item)
+            }
+            ItemChange::DepartPart { item, qty, reason } => {
+                let mut src = self.existing(*item, *qty)?.clone();
+                *self
+                    .delta
+                    .departed
+                    .entry((src.good.clone(), *reason))
+                    .or_default() += u64::from(*qty);
+                src.qty -= qty;
+                self.set(*item, (src.qty > 0).then_some(src));
                 Ok(*item)
             }
         }

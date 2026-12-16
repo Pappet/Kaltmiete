@@ -160,6 +160,45 @@ fn purchase_cycle_keeps_ids_indices_and_counters() {
     assert!(items.check_invariants());
 }
 
+/// `DepartPart` (Issue #51): mindert den Posten oder entfernt ihn ganz,
+/// zählt den Abgang je Grund und vergibt keine ID.
+#[test]
+fn depart_part_reduces_or_removes_post() {
+    let mut items = Items::default();
+    let id = items
+        .apply(&[create("bread", 5, business(), shelf(DISPLAY))])
+        .unwrap()
+        .ids[0];
+    let part = |qty| ItemChange::DepartPart {
+        item: id,
+        qty,
+        reason: DepartReason::WalkIn,
+    };
+    assert_eq!(items.apply(&[part(0)]), Err(ItemError::ZeroQuantity));
+    assert_eq!(
+        items.apply(&[part(6)]),
+        Err(ItemError::NotEnough {
+            item: id,
+            have: 5,
+            want: 6
+        })
+    );
+    assert_eq!(items.apply(&[part(2)]).unwrap().ids, vec![id]);
+    assert_eq!(items.get(id).unwrap().qty, 3);
+    items.apply(&[part(3)]).unwrap();
+    assert!(items.get(id).is_none());
+    let c = items.counters();
+    assert_eq!(c.departed[&("bread".to_owned(), DepartReason::WalkIn)], 5);
+    assert_eq!(items.last_id(), 1);
+    assert_eq!(items.conservation_gap("bread"), 0);
+    assert!(items.check_invariants());
+    assert_eq!(DepartReason::WalkIn.as_str(), "Laufkundschaft");
+    assert_ne!(
+        DepartReason::WalkIn.hash_tag(),
+        DepartReason::MovingAway.hash_tag()
+    );
+}
+
 /// Alles oder nichts: Ein späterer Fehler im Batch verwirft auch die
 /// gültigen Änderungen davor, samt ID-Zähler.
 #[test]
@@ -388,10 +427,15 @@ fn arb_change() -> impl Strategy<Value = ItemChange> {
                 status,
             }
         ),
-        1 => (item.clone(), qty).prop_map(|(item, qty)| ItemChange::Consume { item, qty }),
-        1 => item.prop_map(|item| ItemChange::Depart {
+        1 => (item.clone(), qty.clone()).prop_map(|(item, qty)| ItemChange::Consume { item, qty }),
+        1 => item.clone().prop_map(|item| ItemChange::Depart {
             item,
             reason: DepartReason::MovingAway,
+        }),
+        1 => (item, qty).prop_map(|(item, qty)| ItemChange::DepartPart {
+            item,
+            qty,
+            reason: DepartReason::WalkIn,
         }),
     ]
 }

@@ -395,6 +395,9 @@ pub enum BookingPurpose {
     /// Zutaten einer Herstellung (`ProduceGoods`) an der Interaktion
     /// `interaction`, gezahlt vom Betrieb an den Großhandel (Issue #51).
     Ingredients { interaction: String },
+    /// Laufkundschaft von außerhalb: Tageszufluss an einen Betrieb
+    /// (Issue #51).
+    WalkIn,
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.

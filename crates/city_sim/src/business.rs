@@ -38,7 +38,7 @@ use crate::world::{Clock, WorldSeed};
 use bevy_ecs::prelude::*;
 use city_content::{
     AccessRule, BusinessDef, CustomerHours, CustomerWindow, OpeningHours, Registry, Supply,
-    UnitKind,
+    UnitKind, WalkInDef,
 };
 use city_core::rules::Effect;
 use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime};
@@ -63,6 +63,8 @@ pub struct BusinessSpec {
     pub places: Vec<PlaceId>,
     /// Verkaufsräume (öffentlich mit Öffnungszeiten) mit ihren Öffnungszeiten.
     pub sales: BTreeMap<PlaceId, OpeningHours>,
+    /// Laufkundschaft des Betriebstyps (`balance.ron`, leer ohne Eintrag).
+    pub walk_in: WalkInDef,
 }
 
 /// Balance-Werte der Betriebe in Ticks (`balance.ron`, Abschnitt `businesses`).
@@ -153,6 +155,9 @@ pub struct BusinessDay {
     /// Minuten mit offenem Kundenfenster an diesem Tag (5-Minuten-Raster,
     /// Entwurf 5.2). Ein Neubau mitten im Tag behält den Wert.
     pub open_minutes: u64,
+    /// Laufkundschaft dieses Tages gebucht (Entwurf 4, W4). Ein Neubau
+    /// mitten im Tag behält den Wert.
+    pub walk_in_done: bool,
 }
 
 /// Ein Kundenfenster mit seiner Phase.
@@ -186,7 +191,7 @@ impl WindowPhase {
 }
 
 /// Kennzahlen eines Betriebs (Zustand, nur hochzählend). Weitere Zähler
-/// kommen mit Laufkundschaft und Ladenschluss dazu.
+/// kommen mit dem Ladenschluss dazu.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BusinessCounters {
     /// Abgeschlossene Kundenfenster (Ladenschlüsse).
@@ -208,6 +213,10 @@ pub struct BusinessCounters {
     pub sold_out_minutes: BTreeMap<String, u64>,
     /// Minuten mit offenem Kundenfenster (5-Minuten-Raster).
     pub open_minutes: u64,
+    /// Pauschaler Abgang an Laufkundschaft, Stück je Ware.
+    pub walk_in_units: BTreeMap<String, u64>,
+    /// Zufluss von Laufkundschaft (Außenwelt `WalkInCustomers`).
+    pub walk_in_revenue: Money,
 }
 
 impl Businesses {
@@ -293,6 +302,7 @@ impl Businesses {
                     }
                 }
                 h.write_u64(plan.open_minutes);
+                h.write_u64(u64::from(plan.walk_in_done));
             }
             let c = &state.counters;
             h.write_u64(c.closings);
@@ -303,6 +313,8 @@ impl Businesses {
             h.write_u64(c.purchase_cost.cents() as u64);
             hash_counts(h, &c.sold_out_minutes);
             h.write_u64(c.open_minutes);
+            hash_counts(h, &c.walk_in_units);
+            h.write_u64(c.walk_in_revenue.cents() as u64);
         }
         h.write_u64(self.pending.len() as u64);
         for p in &self.pending {
@@ -489,6 +501,7 @@ pub(crate) fn plan_business_day(world: &World, account: &AccountId, day: u64) ->
         windows,
         duty,
         open_minutes: 0,
+        walk_in_done: false,
     }
 }
 
@@ -673,6 +686,13 @@ pub(crate) fn add_district(world: &mut World, registry: &Registry, district: &st
             .filter_map(|r| Some((layout.place_id(&r.id)?, r.opening_hours.clone()?)))
             .collect();
         let account = AccountId::business(district, &unit.id);
+        let walk_in = registry
+            .balance
+            .businesses
+            .walk_in
+            .get(&business.id)
+            .cloned()
+            .unwrap_or_default();
         world.resource_mut::<BusinessCatalog>().0.insert(
             account.clone(),
             BusinessSpec {
@@ -680,6 +700,7 @@ pub(crate) fn add_district(world: &mut World, registry: &Registry, district: &st
                 unit: unit.id.clone(),
                 places,
                 sales,
+                walk_in,
             },
         );
         added.push(account);
@@ -1165,6 +1186,176 @@ fn measure(world: &mut World, now: SimTime) {
 }
 
 // ---------------------------------------------------------------------------
+// Laufkundschaft (Entwurf 4)
+// ---------------------------------------------------------------------------
+
+/// Tick der Laufkundschaft im Tag: 23:00, ein absoluter Takt im
+/// 5-Minuten-Raster (immer Haltepunkt).
+const WALK_IN_TICK_OF_DAY: u64 = 23 * SimTime::TICKS_PER_HOUR;
+
+/// Ein Posten in einer Auslage beim Abgang: ID, Menge, davon genommen.
+type Shelved = (city_core::ItemId, u32, u32);
+
+/// Rein bis auf das Lesen der Welt: pauschaler Abgang je Ware aus
+/// `units` (höchstens der Bestand). Stück für Stück aus der Auslage mit dem
+/// größten Bestand (Gleichstand: kleinste `ObjectId`), darin aus dem Posten
+/// mit der kleinsten `ItemId`. Ganze Posten gehen als `Depart`, Teile als
+/// `DepartPart`, beide mit `DepartReason::WalkIn`. Liefert die Änderungen,
+/// die Stück je Ware und die berührten Auslagen.
+fn walk_in_changes(
+    world: &World,
+    spec: &BusinessSpec,
+    business: &AccountId,
+) -> (Vec<ItemChange>, BTreeMap<String, u32>, BTreeSet<ObjectId>) {
+    use crate::goods::DepartReason;
+    let items = world.resource::<Items>();
+    let mut changes = Vec::new();
+    let mut units = BTreeMap::new();
+    let mut touched = BTreeSet::new();
+    for (good, &want) in &spec.walk_in.units {
+        // Je Auslage die Posten (nach `ItemId`) mit verbleibender Menge.
+        let mut shelves: Vec<(ObjectId, Vec<Shelved>)> = displays(world, spec, good)
+            .into_iter()
+            .map(|object| {
+                let posts = items
+                    .in_object(object)
+                    .filter(|(_, i)| {
+                        &i.good == good
+                            && i.owner.as_ref() == Some(business)
+                            && i.status == ItemStatus::Owned
+                    })
+                    .map(|(id, i)| (id, i.qty, 0))
+                    .collect();
+                (object, posts)
+            })
+            .collect();
+        let left =
+            |posts: &[Shelved]| -> u32 { posts.iter().map(|&(_, qty, taken)| qty - taken).sum() };
+        let mut taken_total = 0;
+        while taken_total < want {
+            let Some((object, posts)) = shelves
+                .iter_mut()
+                .filter(|(_, posts)| left(posts) > 0)
+                .max_by_key(|(object, posts)| (left(posts), std::cmp::Reverse(*object)))
+            else {
+                break;
+            };
+            let post = posts
+                .iter_mut()
+                .find(|(_, qty, taken)| taken < qty)
+                .expect("Auslage hat Bestand");
+            post.2 += 1;
+            touched.insert(*object);
+            taken_total += 1;
+        }
+        for (_, posts) in &shelves {
+            for &(item, qty, taken) in posts.iter().filter(|p| p.2 > 0) {
+                changes.push(if taken == qty {
+                    ItemChange::Depart {
+                        item,
+                        reason: DepartReason::WalkIn,
+                    }
+                } else {
+                    ItemChange::DepartPart {
+                        item,
+                        qty: taken,
+                        reason: DepartReason::WalkIn,
+                    }
+                });
+            }
+        }
+        if taken_total > 0 {
+            units.insert(good.clone(), taken_total);
+        }
+    }
+    (changes, units, touched)
+}
+
+/// Laufkundschaft um 23:00 (Entwurf 4): je Betrieb nach Konto, dessen Tag
+/// heute Öffnungsminuten hat und noch nicht gebucht ist, ein fester Zufluss
+/// `daily_cents` aus der Außenwelt (`WalkInCustomers`, nur positiv) und der
+/// pauschale Abgang aus dem Bestand. Reihenfolge wie bei der Lieferung:
+/// prüfen, buchen, übernehmen. Danach `walk_in_done`.
+fn walk_in(world: &mut World, now: SimTime) {
+    let today = now.day();
+    let due: Vec<AccountId> = {
+        let businesses = world.resource::<Businesses>();
+        world
+            .resource::<BusinessCatalog>()
+            .0
+            .keys()
+            .filter(|account| {
+                businesses
+                    .by_account
+                    .get(*account)
+                    .and_then(|s| s.days.get(&today))
+                    .is_some_and(|d| d.open_minutes > 0 && !d.walk_in_done)
+            })
+            .cloned()
+            .collect()
+    };
+    for account in due {
+        if let Some(plan) = world
+            .resource_mut::<Businesses>()
+            .by_account
+            .get_mut(&account)
+            .and_then(|s| s.days.get_mut(&today))
+        {
+            plan.walk_in_done = true;
+        }
+        let Some(spec) = world.resource::<BusinessCatalog>().0.get(&account).cloned() else {
+            continue;
+        };
+        let (changes, units, touched) = walk_in_changes(world, &spec, &account);
+        if let Err(err) = world.resource::<Items>().check(&changes) {
+            debug_assert!(false, "Abgang an Laufkundschaft abgelehnt: {err}");
+            continue;
+        }
+        let amount = Money::from_cents(i64::from(spec.walk_in.daily_cents));
+        if amount.is_positive() {
+            let booked = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+                let mut log = world.resource_mut::<Bookings>();
+                post(
+                    &mut ledger,
+                    &mut log,
+                    now,
+                    Party::OutsideWorld(FlowCategory::WalkInCustomers),
+                    Party::Account(account.clone()),
+                    amount,
+                    BookingPurpose::WalkIn,
+                )
+            });
+            if let Err(err) = booked {
+                debug_assert!(false, "Buchung der Laufkundschaft abgelehnt: {err}");
+                continue;
+            }
+        }
+        if !changes.is_empty() {
+            world
+                .resource_mut::<Items>()
+                .apply(&changes)
+                .expect("Abgang vorher geprüft");
+        }
+        if let Some(state) = world
+            .resource_mut::<Businesses>()
+            .by_account
+            .get_mut(&account)
+        {
+            let c = &mut state.counters;
+            for (good, n) in &units {
+                *c.walk_in_units.entry(good.clone()).or_default() += u64::from(*n);
+            }
+            if amount.is_positive() {
+                c.walk_in_revenue += amount;
+            }
+        }
+        for object in touched {
+            crate::queues::touch_object(world, object);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Periodischer Takt
 // ---------------------------------------------------------------------------
 
@@ -1176,8 +1367,8 @@ fn measure(world: &mut World, now: SimTime) {
 /// Bisher, in dieser Reihenfolge: fällige Lieferungen (nach Fälligkeit,
 /// Betrieb, Ware), Ladenschluss (Fenster `Open` → `Done` bei `closes`; mit
 /// dem Ladenschluss-Commit `Closing`), zur vollen Stunde die Bestellungen, an
-/// jedem 5-Minuten-Takt die Öffnungs- und Ausverkauft-Minuten und am letzten
-/// Tick des Planfensters der Bau von morgen. Jeder Schritt läuft über alle
+/// jedem 5-Minuten-Takt die Öffnungs- und Ausverkauft-Minuten, um 23:00 die
+/// Laufkundschaft und am letzten Tick des Planfensters der Bau von morgen. Jeder Schritt läuft über alle
 /// Betriebe nach Konto. Am Ende schließt es die Schlangen selbst ab
 /// (Lieferungen markieren Orte; `step()` verlangt abgeschlossene Schlangen).
 pub fn business_tick(world: &mut World) {
@@ -1247,6 +1438,10 @@ pub fn business_tick(world: &mut World) {
     // Öffnungs- und Ausverkauft-Minuten (Schritt 6).
     if five_minutes {
         measure(world, now);
+    }
+    // Laufkundschaft um 23:00 (Schritt 8).
+    if now.tick_of_day() == WALK_IN_TICK_OF_DAY {
+        walk_in(world, now);
     }
     // Bau von morgen (Schritt 9); der Vortag fällt heraus.
     if at_build {
