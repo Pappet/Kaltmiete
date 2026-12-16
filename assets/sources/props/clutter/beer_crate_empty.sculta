@@ -1,0 +1,31 @@
+# Leerer Getränke-/Bierkasten (props/clutter/beer_crate_empty.glb)
+# Kaltmiete Basic Asset – Leerer deutscher 20er-Kunststoffkasten ohne Flaschen (40×30×26 cm, entspricht dem Kasten-Korpus aus beer_crate.sculta ohne Flaschenüberstand; 29 cm im Issue schloss die Flaschenhälse ein), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+# Vorgesehen für #79 (`beer_crate_empty`, Größe `Bulky`).
+
+w = 0.40
+d = 0.30
+h = 0.26
+
+# Kunststoff-Kasten (klassisch Flaschengrün, identisch zu `crate` in beer_crate.sculta) mit offenem Innenraum, Tragegriffen und Fachteiler
+_outer = box(w, d, h, z0=0)
+  | bevel(vertical, 0.016, segs=2)
+  | bevel(top_rim, 0.006, segs=1)
+_inner = box(w - 0.036, d - 0.036, h, z0=0.018)
+_handle_l = box(0.08, 0.11, 0.034, at=(-w/2, 0, h - 0.055))
+_handle_r = box(0.08, 0.11, 0.034, at=( w/2, 0, h - 0.055))
+_win_f = box(0.26, 0.08, 0.055, at=(0, -d/2, h - 0.07))
+_win_b = box(0.26, 0.08, 0.055, at=(0,  d/2, h - 0.07))
+
+# Flaschenfachteiler (5×4-Raster innen, endet unterhalb der Seitenfenster bei z = 0,145 m)
+_div_x = [
+    box(0.005, d - 0.028, 0.132, z0=0.014) | move(-0.105 + i * 0.070, 0, 0)
+    for i in range(4)
+]
+_div_y = [
+    box(w - 0.028, 0.005, 0.132, z0=0.014) | move(0, -0.065 + i * 0.065, 0)
+    for i in range(3)
+]
+
+crate = union([(_outer | cut(_inner) | cut(_handle_l) | cut(_handle_r) | cut(_win_f) | cut(_win_b))] + _div_x + _div_y)
+  | mat("crate_green", color=(0.14, 0.38, 0.22), roughness=0.52)

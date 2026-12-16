@@ -27,6 +27,7 @@ fn task(start: SimTime, arrived: Option<SimTime>, end: Option<SimTime>) -> TaskB
         arrived,
         end,
         aborted: None,
+        goods: Vec::new(),
     }
 }
 
@@ -443,4 +444,44 @@ fn agent_detail_and_day_summary() {
         assert!(summary.interaction_minutes > 0.0, "{id}");
     }
     assert_eq!(sim.state_hash(), hash_before);
+}
+
+/// Waren-Ereignisse als Textzeilen im Tooltip (Issue #49, Entwurf 8.4).
+#[test]
+fn goods_events_as_text() {
+    use crate::history::goods_line;
+    use city_core::{ItemId, Money};
+    use city_sim::{AccountId, ReturnCause, TaskEventKind};
+    assert_eq!(
+        goods_line(&TaskEventKind::GoodsTaken {
+            item: ItemId(1),
+            good: "bread".into()
+        })
+        .as_deref(),
+        Some("nimmt bread")
+    );
+    assert_eq!(
+        goods_line(&TaskEventKind::GoodsPaid {
+            business: AccountId::business("mini", "bakery"),
+            goods: vec![("bread".into(), 1)],
+            amount: Money::from_cents(350),
+        })
+        .as_deref(),
+        Some("zahlt 3,50 € an mini/bakery")
+    );
+    assert_eq!(
+        goods_line(&TaskEventKind::GoodsReturned {
+            item: ItemId(1),
+            good: "bread".into(),
+            qty: 1,
+            cause: ReturnCause::Aborted(AbortReason::Impatience),
+        })
+        .as_deref(),
+        Some("gibt bread zurück (Ungeduld)")
+    );
+    assert_eq!(goods_line(&TaskEventKind::Finished), None);
+    let mut bar = task(SimTime::ZERO, None, None);
+    bar.goods.push("nimmt bread".into());
+    let sim = SimWorld::new(1, &registry());
+    assert!(task_tooltip(&bar, &sim).contains("nimmt bread"));
 }

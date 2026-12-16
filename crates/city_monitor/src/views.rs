@@ -136,6 +136,20 @@ pub fn gantt_day(plan: Option<&DayPlan>, tasks: &[TaskBar], day: u64, now: SimTi
     out
 }
 
+/// Hat die Entscheidung einen Task begonnen? Neben Start und Reise auch der
+/// Beginn einer Mehrpersonen-Interaktion (Warten auf Partner, z. B. das
+/// Personal auf den Ruf „Kunde wartet“ an der Kasse) und das Einreihen in
+/// eine Schlange (Issue #48, sichtbar in mini seit #49).
+fn begins_task(outcome: &DecisionOutcome) -> bool {
+    matches!(
+        outcome,
+        DecisionOutcome::Started { .. }
+            | DecisionOutcome::Travelling { .. }
+            | DecisionOutcome::AwaitingPartners { .. }
+            | DecisionOutcome::Queued { .. }
+    )
+}
+
 /// Findet die Entscheidung in `decisions`, die `task` gestartet hat.
 ///
 /// Bevorzugt die exakte Übereinstimmung am Starttick des Tasks (`at == start`,
@@ -147,12 +161,7 @@ pub fn decision_for_task(decisions: &[Decision], task: &TaskBar) -> Option<usize
             c.interaction_id == task.interaction && Some(c.object_id) == task.object
         })
     };
-    let is_started = |d: &Decision| {
-        matches!(
-            d.outcome,
-            DecisionOutcome::Started { .. } | DecisionOutcome::Travelling { .. }
-        )
-    };
+    let is_started = |d: &Decision| begins_task(&d.outcome);
     if let Some(i) = decisions
         .iter()
         .rposition(|d| d.at == task.start && is_started(d) && matches_target(d))
@@ -167,10 +176,7 @@ pub fn decision_for_task(decisions: &[Decision], task: &TaskBar) -> Option<usize
 /// Findet den Task in `tasks`, der aus `decision` hervorging (für Hervorhebung
 /// im Gantt).
 pub fn task_for_decision(tasks: &[TaskBar], decision: &Decision) -> Option<usize> {
-    if !matches!(
-        decision.outcome,
-        DecisionOutcome::Started { .. } | DecisionOutcome::Travelling { .. }
-    ) {
+    if !begins_task(&decision.outcome) {
         return None;
     }
     let chosen = decision.chosen_candidate()?;
@@ -226,6 +232,7 @@ pub fn task_tooltip(task: &TaskBar, sim: &SimWorld) -> String {
     } else if task.end.is_none() {
         lines.push(format!("unterwegs seit {}", clock(task.start)));
     }
+    lines.extend(task.goods.iter().cloned());
     if let Some(reason) = task.aborted {
         lines.push(format!(
             "Abgebrochen um {}: {}",

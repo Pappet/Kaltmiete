@@ -317,7 +317,15 @@ fn weekly_wages_reach_every_household() {
     let mut sim = mini(&reg);
     let payday = SimTime::at(7, 8, 0);
     sim.run_until(payday, true);
-    assert!(sim.bookings().is_empty(), "vor Tag 7 keine Buchung");
+    // Vor dem Zahltag bucht nur die Kasse (#49: Einkäufe); Löhne, Renten und
+    // Sozialleistung kommen erst an Tag 7.
+    let early = sim.drain_bookings();
+    assert!(
+        early
+            .iter()
+            .all(|b| matches!(b.purpose, BookingPurpose::Purchase { .. })),
+        "vor Tag 7 nur Einkäufe: {early:?}"
+    );
     let before = sim.ledger().clone();
     sim.run_until(payday + 1, true);
     let bookings = sim.drain_bookings();
@@ -388,9 +396,13 @@ fn weekly_wages_reach_every_household() {
     assert!(after.inflow(FlowCategory::SocialBenefit).is_positive());
     assert_eq!(after.conservation_gap(), Money::ZERO);
 
-    // Bis zum nächsten Zahltag passiert nichts mehr.
+    // Bis zum nächsten Zahltag kommen nur Einkäufe dazu.
     sim.run_until(SimTime::at(14, 8, 0), true);
-    assert!(sim.bookings().is_empty());
+    assert!(
+        sim.drain_bookings()
+            .iter()
+            .all(|b| matches!(b.purpose, BookingPurpose::Purchase { .. }))
+    );
 }
 
 /// Abnahme #50: Im Wochentakt werden alle Zuflüsse vor allen Abbuchungen
@@ -492,7 +504,7 @@ fn assert_payday_aligned_and_fast_path_equivalent(reg: &Registry, payday: u64) {
         let bookings: Vec<_> = sim
             .drain_bookings()
             .into_iter()
-            .map(|b| (b.at, b.from, b.to, b.amount, b.result))
+            .map(|b| (b.at, b.from, b.to, b.amount, b.purpose, b.result))
             .collect();
         (hashes, bookings, sim.schedule_runs() - runs_before)
     };
@@ -501,8 +513,14 @@ fn assert_payday_aligned_and_fast_path_equivalent(reg: &Registry, payday: u64) {
     assert_eq!(full_hashes, fast_hashes);
     assert_eq!(full, fast);
     assert!(fast_runs * 10 < full_runs, "{fast_runs} / {full_runs}");
-    assert!(!full.is_empty());
-    for (at, ..) in &full {
+    // Einkäufe (#49) laufen im Viertel nebenher; geprüft werden die
+    // wöchentlichen Zahlungen.
+    let weekly: Vec<_> = full
+        .iter()
+        .filter(|(_, _, _, _, purpose, _)| !matches!(purpose, BookingPurpose::Purchase { .. }))
+        .collect();
+    assert!(!weekly.is_empty());
+    for (at, ..) in weekly {
         let since = SimTime::from_ticks(at.ticks() - PAYDAY_OFFSET_TICKS);
         assert!(since.is_aligned(SimTime::TICKS_PER_WEEK), "{at}");
         assert!(at.is_aligned(SimTime::NEEDS_PERIOD), "{at}");

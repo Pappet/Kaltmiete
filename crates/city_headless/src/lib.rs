@@ -15,6 +15,10 @@
 //! Warteschlangen und Unterbrechungen (2.2, Issue #48) kommen aus den
 //! Task-Ereignissen: Wartezeit von `QueueJoined` bis `QueueLeft` je Schlange,
 //! Abbrüche wegen Ungeduld, Unterbrechungen nach Priorität des Ereignisses.
+//!
+//! Waren-Kennzahlen und die Waren-Erhaltung (Issue #49) lesen am Ende jedes
+//! Tages die Zähler in `GoodsCounters` und die Posten in `Items` (Zustand),
+//! nicht die Waren-Ereignisse.
 
 use city_content::{Expectation, Registry, ScenarioDef};
 use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime, Weekday};
@@ -22,8 +26,9 @@ use city_sim::climate::outside_temperature;
 use city_sim::day_plan::generate_day_plan;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    AbortReason, AccountId, BlockHardness, BlockKind, CurrentTask, DayPlans, Households, Ledger,
-    ObjectIndex, PlaceIndex, Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
+    AbortReason, AccountId, BlockHardness, BlockKind, CurrentTask, DayPlans, GoodsCounters,
+    Households, ItemLocation, Items, Ledger, ObjectIndex, PlaceIndex, ReturnCause, Role, SimWorld,
+    SmartObject, TaskEvent, TaskEventKind,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +39,9 @@ pub mod profile;
 
 /// Messraster für Bedürfnisse und steckende Agenten.
 pub const SAMPLE_MINUTES: u64 = 10;
+
+/// Interaktion des Personalessens im Personalraum (Notiz 0025).
+const STAFF_MEAL: &str = "staff.meal";
 
 /// Kennzahlen eines Spieltags.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -71,6 +79,29 @@ pub struct DayMetrics {
     pub money: MoneyMetrics,
     /// Raumklima des Tages (2.7).
     pub climate: ClimateMetrics,
+    /// Waren des Tages (Issue #49).
+    pub goods: GoodsMetrics,
+}
+
+/// Waren-Kennzahlen eines Spieltags (Issue #49). Ströme sind Tagesdifferenzen
+/// der Zähler in `GoodsCounters` (Zustand), Bestände gelten am Tagesende.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct GoodsMetrics {
+    /// Einkäufe (Stück) je `<betrieb>/<ware>`, z. B. `mini/bakery/bread`.
+    pub purchases: BTreeMap<String, u64>,
+    /// Umsatz je Betrieb (`<viertel>/<einheit>`).
+    pub revenue: BTreeMap<String, Money>,
+    /// Zurückgegebene Ware (Stück) je Grund („Ungeduld“, „Wegzug“ …).
+    pub returned: BTreeMap<String, u64>,
+    /// Verzehr (Stück) je Warentyp.
+    pub consumed: BTreeMap<String, u64>,
+    /// Eigene Ware der Haushalte in Objekten (Kühlschrank) je Warentyp am
+    /// Tagesende (Stück).
+    pub stock_households: BTreeMap<String, u64>,
+    /// Posten ohne Eigentümer am Tagesende (immer 0).
+    pub ownerless: u64,
+    /// Unbezahlte Posten bei Agenten ohne Task am Tagesende (immer 0).
+    pub unpaid_without_task: u64,
 }
 
 /// Wartezeiten an einer Warteschlange über einen Spieltag (Issue #48),
@@ -348,6 +379,31 @@ impl Report {
                     format!("{:.2}", c.hours_below_cold),
                 );
             }
+            // Waren (Issue #49): Ströme und Vorrat nur mit Werten, die beiden
+            // Invarianten immer.
+            let g = &d.goods;
+            for (key, n) in &g.purchases {
+                row(d.day, "einkaeufe", key, n.to_string());
+            }
+            for (business, sum) in &g.revenue {
+                row(d.day, "umsatz_cent", business, sum.cents().to_string());
+            }
+            for (cause, n) in &g.returned {
+                row(d.day, "rueckgaben", cause, n.to_string());
+            }
+            for (good, n) in &g.consumed {
+                row(d.day, "verzehr", good, n.to_string());
+            }
+            for (good, n) in &g.stock_households {
+                row(d.day, "vorrat_stueck", good, n.to_string());
+            }
+            row(d.day, "ware_ohne_eigentuemer", "", g.ownerless.to_string());
+            row(
+                d.day,
+                "unbezahlt_ohne_task",
+                "",
+                g.unpaid_without_task.to_string(),
+            );
             for (hour, temp) in d.climate.outside_hourly.iter().enumerate() {
                 row(
                     d.day,
@@ -396,13 +452,15 @@ impl RunConfig {
 #[derive(Clone, Debug)]
 struct Task {
     agent: AgentId,
-    /// Interaktion des ersten `Interact`-Schritts, sonst die Task-ID.
+    /// Task-ID eines zusammengesetzten Tasks aus `tasks.ron`, sonst die
+    /// Interaktion des ersten `Interact`-Schritts (Entwurf #49, 8.3).
     interaction: String,
     /// Objekt der ersten Ankunft (Tasks, die mit `GoTo` beginnen, kennen es
     /// erst dann).
     object: Option<ObjectId>,
     start: SimTime,
-    /// Geplante Reisezeit bei Abfahrt.
+    /// Geplante Reisezeit aller Schritte (Summe der `StepStarted`, auch der
+    /// Heimweg eines Einkaufs).
     route: u64,
     arrived: Option<SimTime>,
     end: SimTime,
@@ -421,6 +479,55 @@ impl Task {
 struct Resident {
     role: Option<String>,
     duty_tags: Vec<String>,
+    /// Orte der Einheit seines Arbeitsorts (Laden mit Personalraum bzw.
+    /// Lager), leer ohne Arbeitsort im Viertel. Für die Schichtzeit: Das
+    /// Personalessen zählt nur hier (Notiz 0025, E2).
+    workplace: BTreeSet<PlaceId>,
+}
+
+/// Bewohner mit Ort (ohne Last-Agenten ohne `Location`), je mit Rolle,
+/// Pflicht-Tags und den Orten der Einheit des Arbeitsorts.
+fn residents_of(sim: &SimWorld, registry: &Registry) -> BTreeMap<AgentId, Resident> {
+    let world = sim.world();
+    let places = world.resource::<PlaceIndex>();
+    world
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .filter_map(|(&id, &e)| {
+            world.get::<city_sim::Location>(e)?;
+            let role_component = world.get::<Role>(e);
+            let role = role_component.map(|r| r.role_id.clone());
+            let duty_tags = role
+                .as_ref()
+                .and_then(|r| registry.roles.get(r))
+                .map(|def| def.duty_tags.clone())
+                .unwrap_or_default();
+            let workplace = role_component
+                .and_then(|r| r.workplace)
+                .map(|w| places.places_in_unit(w).into_iter().collect())
+                .unwrap_or_default();
+            Some((
+                id,
+                Resident {
+                    role,
+                    duty_tags,
+                    workplace,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Ort eines platzierten Objekts.
+fn place_of_object(sim: &SimWorld, object: ObjectId) -> Option<PlaceId> {
+    let world = sim.world();
+    world
+        .resource::<ObjectIndex>()
+        .0
+        .get(&object)
+        .and_then(|&e| world.get::<SmartObject>(e))
+        .map(|o| o.place)
 }
 
 /// Simuliert das Viertel und erstellt den Report. Ein Fehler betrifft nur den
@@ -450,22 +557,7 @@ pub(crate) fn run_with_hook(
     for i in 0..config.load_agents {
         sim.spawn_agent(AgentId(i));
     }
-    let residents: BTreeMap<AgentId, Resident> = sim
-        .world()
-        .resource::<AgentIndex>()
-        .0
-        .iter()
-        .filter_map(|(&id, &e)| {
-            sim.world().get::<city_sim::Location>(e)?;
-            let role = sim.world().get::<Role>(e).map(|r| r.role_id.clone());
-            let duty_tags = role
-                .as_ref()
-                .and_then(|r| registry.roles.get(r))
-                .map(|def| def.duty_tags.clone())
-                .unwrap_or_default();
-            Some((id, Resident { role, duty_tags }))
-        })
-        .collect();
+    let residents = residents_of(&sim, registry);
 
     let mut tasks: Vec<Task> = Vec::new();
     let mut open: BTreeMap<AgentId, Task> = BTreeMap::new();
@@ -518,6 +610,10 @@ pub(crate) fn run_with_hook(
         .contains(&Expectation::MoneyConservation);
     let mut money_days: Vec<MoneyMetrics> = Vec::new();
     let mut money_before = sim.ledger().clone();
+    let conserve_items = config.expectations.contains(&Expectation::ItemConservation);
+    let mut goods_days: Vec<GoodsMetrics> = Vec::new();
+    let mut goods_before = sim.world().resource::<Items>().counters().clone();
+    let mut item_gaps: BTreeMap<String, i64> = BTreeMap::new();
     let climate_rules = &registry.balance.climate;
     let mut climate_samples: BTreeMap<u64, BTreeMap<String, ClimateSamples>> = BTreeMap::new();
 
@@ -631,6 +727,21 @@ pub(crate) fn run_with_hook(
                 sim.world().resource::<Households>(),
             ));
             money_before = ledger;
+            let goods = goods_metrics(&goods_before, &sim);
+            if conserve_items {
+                for v in check_item_conservation(
+                    registry,
+                    &sim,
+                    &goods_before,
+                    &goods,
+                    &mut item_gaps,
+                    day,
+                ) {
+                    violations.push(Violation { at: now, ..v });
+                }
+            }
+            goods_before = sim.world().resource::<Items>().counters().clone();
+            goods_days.push(goods);
         }
     }
     // Am Laufende offene Tasks zählen bis zum Ende.
@@ -696,6 +807,7 @@ pub(crate) fn run_with_hook(
             impatience: wait_stats.impatience.get(&day).copied().unwrap_or(0),
             interruptions: wait_stats.interruptions.remove(&day).unwrap_or_default(),
             money: money_days.get(day as usize).cloned().unwrap_or_default(),
+            goods: goods_days.get(day as usize).cloned().unwrap_or_default(),
             climate: ClimateMetrics {
                 apartments: climate_samples
                     .remove(&day)
@@ -748,6 +860,7 @@ pub(crate) fn run_with_hook(
                 }
             }
             Expectation::ShiftAttendance { min_share } => {
+                let place_of = |object: ObjectId| place_of_object(&sim, object);
                 check_attendance(
                     config,
                     registry,
@@ -755,11 +868,14 @@ pub(crate) fn run_with_hook(
                     &tasks,
                     *min_share,
                     &label,
+                    &place_of,
                     &mut violations,
                 );
             }
             // während des Laufs geprüft
-            Expectation::CriticalNeeds { .. } | Expectation::MoneyConservation => {}
+            Expectation::CriticalNeeds { .. }
+            | Expectation::MoneyConservation
+            | Expectation::ItemConservation => {}
             Expectation::OpeningTime { max_delay_minutes } => {
                 check_opening(
                     config,
@@ -805,6 +921,116 @@ pub fn check_money_conservation(before: &Ledger, after: &Ledger, day: u64) -> Op
              {gap} ohne Gegenbuchung"
         ),
     })
+}
+
+/// Schlüssel eines Kontos im Report: `<viertel>/<einheit>` bei Betrieben.
+fn account_key(account: &AccountId) -> String {
+    match account {
+        AccountId::Business(key) => key.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Waren-Kennzahlen am Ende eines Tages; Ströme als Differenz der Zähler zum
+/// Vortag (`before`).
+fn goods_metrics(before: &GoodsCounters, sim: &SimWorld) -> GoodsMetrics {
+    let world = sim.world();
+    let items = world.resource::<Items>();
+    let after = items.counters();
+    fn diff<K: Ord + Clone>(now: &BTreeMap<K, u64>, then: &BTreeMap<K, u64>) -> Vec<(K, u64)> {
+        now.iter()
+            .filter_map(|(k, n)| {
+                let d = n - then.get(k).copied().unwrap_or(0);
+                (d > 0).then(|| (k.clone(), d))
+            })
+            .collect()
+    }
+    let mut m = GoodsMetrics::default();
+    for ((business, good), n) in diff(&after.sold, &before.sold) {
+        *m.purchases
+            .entry(format!("{}/{good}", account_key(&business)))
+            .or_default() += n;
+    }
+    for (business, sum) in &after.revenue {
+        let d = *sum - before.revenue.get(business).copied().unwrap_or_default();
+        if d != Money::ZERO {
+            *m.revenue.entry(account_key(business)).or_default() += d;
+        }
+    }
+    for ((_, cause), n) in diff(&after.returned, &before.returned) {
+        *m.returned.entry(cause.as_str().to_owned()).or_default() += n;
+    }
+    m.consumed = diff(&after.consumed, &before.consumed)
+        .into_iter()
+        .collect();
+    for (_, item) in items.iter() {
+        if matches!(item.location, ItemLocation::InObject { .. })
+            && matches!(item.owner, Some(AccountId::Household(_)))
+        {
+            *m.stock_households.entry(item.good.clone()).or_default() += u64::from(item.qty);
+        }
+    }
+    m.ownerless = items.ownerless_count() as u64;
+    m.unpaid_without_task = city_sim::goods::unpaid_without_task(world) as u64;
+    m
+}
+
+/// Waren-Erhaltung am Ende des Tages `day` (1-basiert, Issue #49): je
+/// Warentyp die Erhaltungslücke, gemeldet an dem Tag, an dem sie sich ändert
+/// (`gaps` hält die Lücke vom Vortag; eine bleibende Lücke wird nicht jeden
+/// Tag neu gemeldet), dazu herrenlose Ware, unbezahlte Ware ohne Task, die
+/// Welt-Invarianten und das Sicherheitsnetz (Rückgabe bei Taskende).
+pub fn check_item_conservation(
+    registry: &Registry,
+    sim: &SimWorld,
+    before: &GoodsCounters,
+    metrics: &GoodsMetrics,
+    gaps: &mut BTreeMap<String, i64>,
+    day: u64,
+) -> Vec<Violation> {
+    let world = sim.world();
+    let items = world.resource::<Items>();
+    let violation = |message: String| Violation {
+        day,
+        at: SimTime::at(day, 0, 0),
+        agent: None,
+        rule: Expectation::ItemConservation.rule().into(),
+        message,
+    };
+    let mut goods: BTreeSet<String> = registry.goods.keys().cloned().collect();
+    goods.extend(items.iter().map(|(_, item)| item.good.clone()));
+    let mut out = Vec::new();
+    for good in goods {
+        let gap = items.conservation_gap(&good);
+        let previous = gaps.insert(good.clone(), gap).unwrap_or(0);
+        if gap != previous {
+            out.push(violation(format!("Ware `{good}`: Lücke {gap} (Tag {day})")));
+        }
+    }
+    if metrics.ownerless > 0 {
+        out.push(violation(format!(
+            "{} Posten ohne Eigentümer",
+            metrics.ownerless
+        )));
+    }
+    // Enthält „unbezahlte Ware ohne Task“.
+    for v in city_sim::goods::world_invariant_violations(world) {
+        out.push(violation(v));
+    }
+    let net = |c: &GoodsCounters| -> u64 {
+        c.returned
+            .iter()
+            .filter(|((_, cause), _)| *cause == ReturnCause::TaskEnded)
+            .map(|(_, n)| n)
+            .sum()
+    };
+    let caught = net(items.counters()) - net(before);
+    if caught > 0 {
+        out.push(violation(format!(
+            "{caught} Stück zurückgegeben, weil ein Task mit unbezahlter Ware endete"
+        )));
+    }
+    out
 }
 
 /// Geld-Kennzahlen am Ende eines Tages; Ströme als Differenz zum Vortag.
@@ -857,32 +1083,39 @@ fn handle_event(
     meals: &mut BTreeMap<u64, u32>,
     aborts: &mut BTreeMap<u64, BTreeMap<String, u32>>,
 ) {
-    let tags = tags_of(
-        registry,
-        ev.interaction_id.as_deref().unwrap_or(ev.task_id.as_str()),
-    );
     match &ev.kind {
-        TaskEventKind::Started { route_ticks } => {
+        TaskEventKind::Started { .. } => {
             if let Some(mut previous) = open.remove(&ev.agent) {
                 previous.end = ev.at;
                 tasks.push(previous);
             }
+            // Bezeichnung und Pflicht (Entwurf #49, 8.3): Ein zusammengesetzter
+            // Task aus `tasks.ron` heißt nach seiner ID und trägt die Tags aus
+            // `allowed_in`; sonst zählt die Interaktion des ersten Schritts.
+            let label = task_label(registry, ev);
+            let duty = tags_of(registry, &label)
+                .iter()
+                .any(|t| resident.duty_tags.contains(t));
             open.insert(
                 ev.agent,
                 Task {
                     agent: ev.agent,
-                    interaction: ev
-                        .interaction_id
-                        .clone()
-                        .unwrap_or_else(|| ev.task_id.clone()),
+                    interaction: label,
                     object: ev.object_id,
                     start: ev.at,
-                    route: *route_ticks,
+                    // Summe aller Schrittwege (`StepStarted`, auch der des
+                    // ersten Schritts).
+                    route: 0,
                     arrived: None,
                     end: ev.at,
-                    duty: tags.iter().any(|t| resident.duty_tags.contains(t)),
+                    duty,
                 },
             );
+        }
+        TaskEventKind::StepStarted { route_ticks } => {
+            if let Some(task) = open.get_mut(&ev.agent) {
+                task.route += route_ticks;
+            }
         }
         TaskEventKind::Arrived { .. } => {
             // Bei mehrschrittigen Tasks zählt die erste Ankunft.
@@ -892,7 +1125,13 @@ fn handle_event(
                 task.arrived = Some(ev.at);
                 task.object = task.object.or(ev.object_id);
             }
-            if tags.iter().any(|t| t == "eat") {
+            // Mahlzeit: nur eine Interaktion mit Tag `eat`, nie die Tags
+            // eines Tasks (Nehmen und Bezahlen sind keine Mahlzeit).
+            if ev
+                .interaction_id
+                .as_deref()
+                .is_some_and(|i| tags_of(registry, i).iter().any(|t| t == "eat"))
+            {
                 *meals.entry(ev.at.day()).or_default() += 1;
             }
         }
@@ -911,9 +1150,12 @@ fn handle_event(
         }
         // Schritt- und Kompensationsereignisse (Notiz 0021) zählt der Report
         // nicht; ein Task bleibt eine Zeile von Beginn bis Ende.
-        TaskEventKind::StepStarted { .. }
-        | TaskEventKind::StepFinished
-        | TaskEventKind::CompensationRan { .. } => {}
+        TaskEventKind::StepFinished | TaskEventKind::CompensationRan { .. } => {}
+        // Waren (Issue #49): Kennzahlen lesen die Zähler im Zustand
+        // (`GoodsCounters`), nicht diese Ereignisse.
+        TaskEventKind::GoodsTaken { .. }
+        | TaskEventKind::GoodsPaid { .. }
+        | TaskEventKind::GoodsReturned { .. } => {}
         // Warteschlangen und Unterbrechungen (Issue #48) zählt `WaitStats`;
         // eine Task-Zeile endet erst mit `Finished` oder `Aborted`.
         // `AwaitingPartners` zählt nie als Ankunft; `Arrived` kommt beim
@@ -923,6 +1165,18 @@ fn handle_event(
         | TaskEventKind::InterruptedBy { .. }
         | TaskEventKind::AwaitingPartners { .. } => {}
     }
+}
+
+/// Bezeichnung einer Task-Zeile (Entwurf #49, 8.3): die Task-ID bei einem
+/// zusammengesetzten Task aus `tasks.ron`, sonst die Interaktion des ersten
+/// Schritts (bei Ein-Schritt-Tasks gleich der Task-ID).
+fn task_label(registry: &Registry, ev: &TaskEvent) -> String {
+    if registry.tasks.contains_key(&ev.task_id) {
+        return ev.task_id.clone();
+    }
+    ev.interaction_id
+        .clone()
+        .unwrap_or_else(|| ev.task_id.clone())
 }
 
 /// Tags einer Interaktion oder, für einen zusammengesetzten Task ohne
@@ -957,7 +1211,11 @@ const fn weekday_name(day: Weekday) -> &'static str {
 }
 
 /// Schichtzeit: Anteil des harten Arbeitsblocks, in dem der Agent einen
-/// Pflicht-Task hatte (Weg dorthin eingeschlossen).
+/// Pflicht-Task hatte (Weg dorthin eingeschlossen) oder am eigenen
+/// Arbeitsort Personalessen hatte (Notiz 0025, E2: Pause im Laden). Das
+/// Personalessen zählt ab der Ankunft am Tisch und nur, wenn der Tisch in
+/// der Einheit des Arbeitsorts steht; Essen anderswo zählt nicht.
+#[allow(clippy::too_many_arguments)]
 fn check_attendance(
     config: &RunConfig,
     registry: &Registry,
@@ -965,6 +1223,7 @@ fn check_attendance(
     tasks: &[Task],
     min_share: f32,
     label: &dyn Fn(AgentId) -> String,
+    place_of: &dyn Fn(ObjectId) -> Option<PlaceId>,
     violations: &mut Vec<Violation>,
 ) {
     for (&id, resident) in residents {
@@ -986,8 +1245,21 @@ fn check_attendance(
                 );
                 let worked: u64 = tasks
                     .iter()
-                    .filter(|t| t.agent == id && t.duty)
-                    .map(|t| overlap((t.start, t.end), window))
+                    .filter(|t| t.agent == id)
+                    .filter_map(|t| {
+                        if t.duty {
+                            Some((t.start, t.end))
+                        } else if t.interaction == STAFF_MEAL
+                            && t.object
+                                .and_then(place_of)
+                                .is_some_and(|p| resident.workplace.contains(&p))
+                        {
+                            t.arrived.map(|a| (a, t.end))
+                        } else {
+                            None
+                        }
+                    })
+                    .map(|interval| overlap(interval, window))
                     .sum();
                 let length = window.1 - window.0;
                 let share = worked as f64 / length as f64;

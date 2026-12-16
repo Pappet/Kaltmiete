@@ -14,7 +14,11 @@ use serde::{Deserialize, Serialize};
 pub enum Condition {
     /// Zustandsflag des Objekts ist gesetzt (z. B. `"broken"`).
     ObjectFlag(String),
-    /// Akteur trägt einen Gegenstand mit diesem Tag.
+    /// Akteur trägt einen Gegenstand mit diesem Tag. Neben den Tags der
+    /// Warentypen gibt es die vom Status abgeleiteten Tags `unpaid_goods`
+    /// (unbezahlte Ware des Betriebs, dem das Objekt gehört) und
+    /// `paid_goods` (eigene Ware) (Issue #49). Gilt bei mehreren Akteuren nur
+    /// für den ersten.
     InventoryHasTag(String),
     /// Akteur darf das Objekt verändern (Eigentümer, beauftragter Handwerker,
     /// Mieter bei Kleinreparaturen in der eigenen Wohnung).
@@ -25,12 +29,17 @@ pub enum Condition {
     /// (Entscheidungsnotiz 0019). Ohne Haushaltskasse ist sie nie erfüllt,
     /// außer der Betrag ist null oder kleiner.
     MoneyAtLeast(Money),
+    /// Die Haushaltskasse des Akteurs deckt den Preis der getragenen
+    /// unbezahlten Ware des Betriebs, dem das Objekt gehört (Issue #49). Gilt
+    /// bei mehreren Akteuren nur für den ersten.
+    MoneyCoversGoods,
 }
 
 /// Wirkung einer abgeschlossenen (oder anteilig abgebrochenen) Interaktion.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Effect {
-    /// Verbraucht einen Gegenstand mit diesem Tag aus dem Inventar.
+    /// Verbraucht ein Stück eigener Ware mit diesem Tag (getragen oder im
+    /// Objekt); der Bedürfnisgewinn kommt aus dem Warentyp (Issue #49).
     ConsumeTag(String),
     /// Setzt ein Zustandsflag des Objekts.
     SetFlag(String, bool),
@@ -49,6 +58,14 @@ pub enum Effect {
         to: MoneyParty,
         amount: Money,
     },
+    /// Nimmt ein Stück dieses Warentyps unbezahlt aus dem Objekt in die
+    /// Tasche (Issue #49). Eigentümer bleibt der Betrieb des Objekts.
+    TakeGoods(String),
+    /// Bezahlt die getragene unbezahlte Ware des Betriebs, dem das Objekt
+    /// gehört, in einer Buchung aus der Haushaltskasse (Issue #49).
+    PayForGoods,
+    /// Legt eigene getragene Ware mit diesem Tag ins Objekt (Issue #49).
+    StoreGoods(String),
 }
 
 /// Partei eines Geldtransfers im Interaktionsvertrag, relativ zu Akteur und

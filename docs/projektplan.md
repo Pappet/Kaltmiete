@@ -743,27 +743,34 @@ Damit gibt es weder doppelte noch fehlende Rückgaben, egal zwischen welchen Sch
 ```ron
 Task(
     id: "shop.buy_bread",
-    bind_at_start: { "shop": BestPlaceOfType("bakery") },
-    conditions: [ AdmissionOpenOnArrival($shop), MoneyAtLeast(4) ],
+    bind_at_start: { "shop": BestPlaceOfType("bakery"), "home": Home },
+    conditions: [ AdmissionOpenOnArrival($shop), StaffOnDuty($shop) ],
     advertises: { "hunger": 35, "fun": 3 },
-    allowed_in: ["free_time", "errand"],
+    allowed_in: ["shop"],
     steps: [
-        GoTo($shop),
-        Interact(tag: "goods.take_bread", at: $shop, bind: "goods",
+        Interact(id: "goods.take_bread", at: $shop, bind: "goods",
                  compensate: ReturnGoods($goods)),
-        Queue(queue: "checkout_line", at: $shop),
-        Interact(id: "checkout.pay", at: $shop, discharges: [$goods]),
-        GoTo(Home),
+        Queue(at: $shop, serves: "checkout.pay", bind: "counter"),
+        Interact(id: "checkout.pay", at: $counter, discharges: [$goods]),
+        GoTo($home),
         FirstOf([
-            SubTask("food.eat", pass: { "food": $goods }),
-            Interact(tag: "pantry.store", item: $goods),
+            SubTask(task: "food.eat_now", pass: { "place": $home }),
+            Interact(id: "pantry.store", at: $home),
         ]),
     ],
     max_duration: Minutes(120),
 )
 ```
 
-`AdmissionOpenOnArrival` ist erfüllt, wenn die geschätzte Ankunft vor dem letzten Einlass liegt (Ladenschluss minus 15 Spielminuten, siehe Randfälle) und die geschätzte Gesamtdauer im Laden vor Ladenschluss endet.
+`AdmissionOpenOnArrival` ist erfüllt, wenn die geschätzte Ankunft vor dem letzten Einlass liegt (Ladenschluss minus 15 Spielminuten, siehe Randfälle) und die geschätzte Gesamtdauer im Laden vor Ladenschluss endet. Bis 2.5 gibt es keinen letzten Einlass; geprüft wird die Öffnungszeit aus Sicht der Kundschaft bei Ankunft und am Ende des Besuchs. `StaffOnDuty` verlangt, dass zu beiden Zeitpunkten jemand anderes im Dienst an diesem Laden ist.
+
+Stand 2.3 (Notiz 0025, `content/tasks.ron`):
+
+- Kein `GoTo($shop)` vorn: `Interact` reist selbst, und nur der erste Schritt reserviert seinen Slot schon während der Reise.
+- Das Geld prüft die Kasse, nicht der Task: `checkout.pay` hat die Bedingung `MoneyCoversGoods` (die Haushaltskasse deckt den Preis aller unbezahlten Ware dieses Betriebs in der Tasche) statt eines festen `MoneyAtLeast`. Fehlt Geld beim Start der Kasse, vorn in der Schlange oder beim Abschluss, bricht der Task mit „Geld reicht nicht“ ab, und `ReturnGoods` legt die Ware zurück.
+- `Queue` bindet die Kasse, an der bedient wird (`$counter`); `checkout.pay` bezahlt dort.
+- Die Ware wird nicht übergeben: `food.eat` isst zuerst die Ware des laufenden Tasks (`ConsumeTag`), `pantry.store` legt eigene Ware mit Tag `food` aus der Tasche in den Vorrat. `food.eat_now` isst nur, wenn der Hunger es rechtfertigt, sonst wird eingelagert.
+- `allowed_in: ["shop"]`: Eingekauft wird im Freizeitblock des Tagesplans, nicht in den Essensblöcken.
 
 ### Beispiel: Mangel als Vermieter beheben lassen
 

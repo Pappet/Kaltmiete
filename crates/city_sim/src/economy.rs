@@ -23,6 +23,8 @@
 
 use crate::day_plan::{Role, RoleCatalog};
 use crate::determinism::StateHasher;
+use crate::execution::AbortReason;
+use crate::goods::GoodsPlan;
 use crate::objects::SmartObject;
 use crate::population::{HouseholdMember, Households};
 use crate::scheduler::AgentIndex;
@@ -77,7 +79,7 @@ impl AccountId {
         Self::Owner(format!("{district}/{owner}"))
     }
 
-    fn hash_into(&self, h: &mut StateHasher) {
+    pub(crate) fn hash_into(&self, h: &mut StateHasher) {
         match self {
             AccountId::Household(id) => {
                 h.write_u64(0);
@@ -384,6 +386,9 @@ pub enum BookingPurpose {
     Interaction(String),
     /// Restguthaben eines Haushalts, der das Viertel verlässt.
     MovingAway,
+    /// Bezahlte Ware (`PayForGoods`) an der Interaktion `interaction`, eine
+    /// Buchung je Abschluss (Issue #49).
+    Purchase { interaction: String },
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.
@@ -635,16 +640,42 @@ pub fn household_balance(world: &World, agent: Entity) -> Option<Money> {
     household_account(world, agent).and_then(|id| world.resource::<Ledger>().balance(&id))
 }
 
-/// Bucht die `TransferMoney`-Effekte einer abgeschlossenen Interaktion.
-/// Parteien, die sich nicht auflösen lassen (kein Haushalt, Objekt nicht in
-/// einem Betrieb), werden übersprungen.
+/// Bucht die Geldeffekte einer abgeschlossenen Interaktion (Entwurf #49,
+/// 3.3): zuerst den Warenpreis `plan.price` als **eine** Buchung Haushalt →
+/// Betrieb (`BookingPurpose::Purchase`, nur bei Preis > 0), danach die
+/// `TransferMoney`-Effekte. Wird die Warenbuchung abgelehnt, bucht die
+/// Funktion nichts weiter und gibt den Grund zurück; die Ware wechselt dann
+/// nicht den Besitzer. Abgelehnte `TransferMoney`-Buchungen ändern wie bisher
+/// nichts am Ablauf (stehen nur im Protokoll). Parteien, die sich nicht
+/// auflösen lassen (kein Haushalt, Objekt nicht in einem Betrieb), werden
+/// bei `TransferMoney` übersprungen.
 pub(crate) fn apply_money_effects(
     world: &mut World,
     agent: Entity,
     object: Entity,
     interaction: &city_content::Interaction,
+    plan: &GoodsPlan,
     now: SimTime,
-) {
+) -> Result<(), BookingError> {
+    if let Some((payer, payee)) = plan.payment.as_ref().filter(|_| plan.price.is_positive()) {
+        world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+            let mut log = world.resource_mut::<Bookings>();
+            post(
+                &mut ledger,
+                &mut log,
+                now,
+                Party::Account(payer.clone()),
+                Party::Account(payee.clone()),
+                plan.price,
+                BookingPurpose::Purchase {
+                    interaction: interaction.id.clone(),
+                },
+            )
+        })?;
+        // Wartende Mitglieder merken die kleinere Kasse sofort (Entwurf 6.3);
+        // `settle_queues` folgt in der Kette `SimSet::Execute`.
+        crate::goods::funds_changed(world, payer);
+    }
     let place = world.get::<SmartObject>(object).map(|o| o.place);
     let resolve = |world: &World, party: MoneyParty| -> Option<Party> {
         match party {
@@ -668,9 +699,13 @@ pub(crate) fn apply_money_effects(
         let (Some(from), Some(to)) = (resolve(world, *from), resolve(world, *to)) else {
             continue;
         };
-        world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+        let debited = match &from {
+            Party::Account(account) => Some(account.clone()),
+            Party::OutsideWorld(_) => None,
+        };
+        let booked = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
             let mut log = world.resource_mut::<Bookings>();
-            let _ = post(
+            post(
                 &mut ledger,
                 &mut log,
                 now,
@@ -678,8 +713,24 @@ pub(crate) fn apply_money_effects(
                 to,
                 *amount,
                 BookingPurpose::Interaction(interaction.id.clone()),
-            );
+            )
+            .is_ok()
         });
+        if booked && let Some(account) = debited {
+            crate::goods::funds_changed(world, &account);
+        }
+    }
+    Ok(())
+}
+
+/// Abbruchgrund, wenn die Warenbuchung im Abschluss abgelehnt wird (Entwurf
+/// #49, 3.3): Nur ein Fehlbetrag heißt „Geld reicht nicht“. Jeder andere
+/// Grund (unbekanntes Konto, Überlauf, …) hätte der Vertrag verhindern
+/// müssen und zählt als „Bedingung nicht erfüllt“.
+pub(crate) fn purchase_abort_reason(err: &BookingError) -> AbortReason {
+    match err {
+        BookingError::InsufficientFunds { .. } => AbortReason::InsufficientFunds,
+        _ => AbortReason::ContractFailed,
     }
 }
 
@@ -693,6 +744,12 @@ pub(crate) fn apply_money_effects(
 ///
 /// Abgelehnte Buchungen (z. B. Dauerauftrag ohne Deckung) ändern nichts und
 /// stehen im Protokoll.
+///
+/// Belastete Haushaltskassen markieren die Schlangen ihrer wartenden
+/// Mitglieder (`goods::funds_changed`, Issue #49). Weil der Wochentakt in
+/// `SimSet::Periodic` nach `settle_queues` läuft, schließt er die Schlangen
+/// danach selbst ab, wie `despawn_agent`; sonst bliebe am Tickende ein
+/// markierter Ort stehen.
 pub fn weekly_payments(world: &mut World) {
     let now = world.resource::<Clock>().now;
     let Some(week) = payday_week(now) else {
@@ -770,12 +827,26 @@ pub fn weekly_payments(world: &mut World) {
             )
         })
         .collect();
-    world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+    let debited: Vec<AccountId> = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
         let mut log = world.resource_mut::<Bookings>();
+        let mut debited = Vec::new();
         for (from, to, amount, purpose) in inflows.into_iter().chain(debits) {
-            let _ = post(&mut ledger, &mut log, now, from, to, amount, purpose);
+            let account = match &from {
+                Party::Account(account) => Some(account.clone()),
+                Party::OutsideWorld(_) => None,
+            };
+            if post(&mut ledger, &mut log, now, from, to, amount, purpose).is_ok()
+                && let Some(account) = account
+            {
+                debited.push(account);
+            }
         }
+        debited
     });
+    for account in &debited {
+        crate::goods::funds_changed(world, account);
+    }
+    crate::queues::settle_queues(world);
 }
 
 #[cfg(test)]

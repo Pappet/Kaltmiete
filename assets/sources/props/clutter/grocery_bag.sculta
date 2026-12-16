@@ -1,0 +1,64 @@
+# Papier-Einkaufstüte (props/clutter/grocery_bag.glb)
+# Kaltmiete Basic Asset – Volle Einkaufstüte mit Papierhenkeln, Brot, Gemüse und Packungen (32×18×38 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+# Vorgesehen für Warentyp `groceries` (Vorrat) und die Tafel-Ausgabe (#52).
+
+# Kraftpapier-Tüte (leicht konisch nach oben)
+_bag_outer = loft([
+    (0.000, [(-0.150, -0.085), (0.150, -0.085), (0.150, 0.085), (-0.150, 0.085)]),
+    (0.290, [(-0.160, -0.090), (0.160, -0.090), (0.160, 0.090), (-0.160, 0.090)]),
+], segs=1) | bevel(vertical, 0.008, segs=1)
+
+_bag_inner = loft([
+    (0.140, [(-0.140, -0.076), (0.140, -0.076), (0.140, 0.076), (-0.140, 0.076)]),
+    (0.310, [(-0.152, -0.082), (0.152, -0.082), (0.152, 0.082), (-0.152, 0.082)]),
+], segs=1)
+
+bag_body = (_bag_outer | cut(_bag_inner))
+  | mat("kraft_paper", color=(0.72, 0.54, 0.35), roughness=0.88)
+
+# Zwei gedrehte Papierhenkel vorn (-Y) und hinten (+Y) bis z = 0,38 m
+_handle_arc = arc_tube(center=(0, 0, 0), rx=0.068, rz=0.090, start=0, end=180, r=0.0055)
+_patch = box(0.165, 0.005, 0.036, at=(0, 0, -0.008))
+
+handles = union([
+    _handle_arc | rot(5, 0, 0) | move(0, -0.083, 0.285),
+    _handle_arc | rot(-5, 0, 0) | move(0,  0.083, 0.285),
+    _patch | move(0, -0.079, 0.280),
+    _patch | move(0,  0.079, 0.280),
+]) | smooth(35) | mat("kraft_handle", color=(0.64, 0.47, 0.29), roughness=0.86)
+
+# Herausschauendes Baguette / Brot links (sauber innerhalb des Tütenrands)
+bread = (box(0.072, 0.062, 0.20, z0=0)
+  | bevel(vertical, 0.020, segs=2)
+  | bevel(top_rim, 0.019, segs=2)
+  | rot(-4, -7, 8)
+  | move(-0.086, -0.012, 0.165))
+  | smooth(35)
+  | mat("bread_crust", color=(0.66, 0.40, 0.17), roughness=0.78)
+
+# Vorrats-Packungen mittig & rechts (ohne Schriftzüge)
+pack_blue = (box(0.108, 0.062, 0.170, z0=0)
+  | bevel(all, 0.004, segs=1)
+  | rot(0, 3, 0)
+  | move(0.076, 0.020, 0.172))
+  | mat("pack_blue", color=(0.22, 0.44, 0.68), roughness=0.52)
+
+pack_cream = (box(0.088, 0.056, 0.140, z0=0)
+  | bevel(all, 0.004, segs=1)
+  | rot(3, -4, -5)
+  | move(-0.012, 0.022, 0.178))
+  | mat("pack_cream", color=(0.91, 0.87, 0.78), roughness=0.58)
+
+# Frisches Grünzeug (Lauchstangen + Blattgrün) und Obst vorn
+veg_green = union([
+    cyl(0.015, 0.17, segs=14, z0=0) | rot(6, 8, 0) | move(0.008, -0.024, 0.180),
+    cyl(0.014, 0.16, segs=14, z0=0) | rot(8, 12, 0) | move(0.032, -0.018, 0.184),
+    sphere(0.036, segs=14, rings=10) | scale(1.0, 0.9, 1.25) | move(0.020, -0.026, 0.328),
+    sphere(0.032, segs=14, rings=10) | scale(1.05, 0.9, 1.15) | move(0.044, -0.014, 0.320),
+]) | smooth(35) | mat("veg_green", color=(0.24, 0.54, 0.22), roughness=0.66)
+
+veg_orange = union([
+    sphere(0.034, segs=16, rings=12) | move(0.092, -0.034, 0.295),
+    sphere(0.030, segs=16, rings=12) | move(-0.042, -0.036, 0.288),
+]) | smooth(35) | mat("veg_orange", color=(0.86, 0.42, 0.14), roughness=0.58)

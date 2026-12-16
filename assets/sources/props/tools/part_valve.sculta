@@ -1,0 +1,78 @@
+# Heizkörper-Thermostatventil auf Blisterkarte (props/tools/part_valve.glb)
+# Kaltmiete Basic Asset – Thermostatventil mit Thermostatkopf (5er-Skalenring) in Klarsicht-Blisterpackung (8×6×14 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Schauseite (+Z in glTF), +Y ist Karten-Rückseite (-Z in glTF).
+# Vorgesehen als Ersatzteil `part_valve` (Heizung #54, Kiosk-Sortiment #51).
+
+# Blister-Trägerkarte hinten (+Y, mit Euro-Lochung oben; ohne Schriftzug)
+_card_raw = box(0.080, 0.003, 0.140, at=(0, 0.0265, 0.070))
+  | bevel(vertical, 0.001, segs=1)
+_hang_slot = union([
+    box(0.022, 0.020, 0.007, at=(0, 0.0265, 0.128)),
+    cyl(0.0055, 0.020, segs=14, axis=y, at=(0, 0.0265, 0.132)),
+])
+card_back = (_card_raw | cut(_hang_slot))
+  | mat("card_white", color=(0.93, 0.92, 0.89), roughness=0.72)
+
+# Blauer Kopfbalken oben auf der Vorderseite der Karte (mit passendem Loch)
+_header_raw = box(0.078, 0.0015, 0.028, at=(0, 0.0245, 0.125))
+card_header = (_header_raw | cut(_hang_slot))
+  | mat("hardware_blue", color=(0.15, 0.38, 0.65), roughness=0.58)
+
+# Messing-Ventilkörper unten im Blister (T-Stück mit Sechskantmuttern)
+_valve_stem = cyl(0.0085, 0.036, segs=16, z0=0.016) | move(-0.004, 0.006, 0)
+_valve_cross = cyl(0.0085, 0.044, segs=16, axis=x, at=(0, 0.006, 0.032))
+_hex_l = cyl(0.012, 0.009, segs=6, axis=x, at=(-0.018, 0.006, 0.032))
+_hex_r = cyl(0.012, 0.009, segs=6, axis=x, at=( 0.018, 0.006, 0.032))
+_hex_top = cyl(0.012, 0.008, segs=6, z0=0.046) | move(-0.004, 0.006, 0)
+_pin = cyl(0.003, 0.008, segs=10, z0=0.054) | move(-0.004, 0.006, 0)
+
+valve_brass = union([_valve_stem, _valve_cross, _hex_l, _hex_r, _hex_top, _pin])
+  | smooth(30)
+  | mat("aged_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)
+
+# Verchromte Überwurfmutter am Thermostatkopf
+thermostat_collar = union([
+    cyl(0.016, 0.010, segs=22, z0=0.062) | move(0, 0.004, 0),
+    cyl(0.0175, 0.005, segs=12, z0=0.064) | move(0, 0.004, 0),
+]) | smooth(35) | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+# Weißer Thermostatkopf mit Griffrippen oberhalb des Skalenrings
+_head_core = revolve([
+    (0.000, 0.070),
+    (0.016, 0.070),
+    (0.020, 0.076),
+    (0.022, 0.106),
+    (0.019, 0.114),
+    (0.000, 0.114),
+], segs=24) | move(0, 0.004, 0)
+
+_grip_ribs = [
+    box(0.003, 0.005, 0.022, at=(0, -0.0215, 0.096)) | rot(0, 0, i * 30) | move(0, 0.004, 0)
+    for i in range(12)
+]
+
+thermostat_head = union([_head_core] + _grip_ribs)
+  | smooth(35)
+  | mat("thermostat_white", color=(0.94, 0.93, 0.90), roughness=0.34)
+
+# 5 Skalen-Markierungen (1–5) auf dem unteren Konusring vorn (-Y), ohne Text
+scale_ticks = union([
+    box(0.0022, 0.0035, 0.0065, at=(0, -0.0205, 0.077)) | rot(0, 0, -48 + i * 24) | move(0, 0.004, 0)
+    for i in range(5)
+]) | mat("scale_dark", color=(0.18, 0.20, 0.22), roughness=0.45)
+
+scale_accent = box(0.003, 0.0035, 0.004, at=(0, -0.0205, 0.077))
+  | rot(0, 0, 62)
+  | move(0, 0.004, 0)
+  | mat("scale_red", color=(0.78, 0.18, 0.15), roughness=0.42)
+
+# Klarsicht-Blisterhaube vorn (Flansch berührt z = 0 für stabilen Stand)
+_blister_flange = box(0.074, 0.004, 0.104, at=(0, 0.0225, 0.052)) | bevel(vertical, 0.0015, segs=1)
+_blister_dome = box(0.058, 0.050, 0.098, at=(0, -0.003, 0.062))
+  | bevel(vertical, 0.012, segs=2)
+  | bevel(top_rim, 0.008, segs=2)
+  | bevel(bottom_rim, 0.008, segs=2)
+
+blister_cover = union([_blister_flange, _blister_dome])
+  | smooth(35)
+  | mat("blister_clear", color=(0.82, 0.90, 0.95), alpha=0.26, roughness=0.08, metallic=0.04)

@@ -39,12 +39,13 @@ fn rules(report: &Report) -> BTreeSet<&str> {
 #[test]
 fn mini_district_meets_all_expectations() {
     let (config, registry) = scenario("mini_7_tage.ron");
-    assert_eq!(config.expectations.len(), 5);
-    assert!(
-        config
-            .expectations
-            .contains(&Expectation::MoneyConservation)
-    );
+    assert_eq!(config.expectations.len(), 6);
+    for e in [
+        Expectation::MoneyConservation,
+        Expectation::ItemConservation,
+    ] {
+        assert!(config.expectations.contains(&e), "{e:?}");
+    }
     let report = run(&config, &registry).unwrap();
     assert_eq!(report.violations, Vec::new());
     assert_eq!(report.days.len(), 7);
@@ -62,33 +63,347 @@ fn mini_district_meets_all_expectations() {
     let csv = report.to_csv();
     assert!(csv.starts_with("tag,kennzahl,schluessel,wert\n"));
     assert!(csv.contains("\n1,arbeitsstunden,baker,"));
-    // Geld-Kennzahlen: vor dem ersten Zahltag (Tag 7 08:00) bleibt das
-    // Startguthaben stehen.
+    // Geld-Kennzahlen: vor dem ersten Zahltag (Tag 7 08:00) fließt Geld nur
+    // über die Kasse (#49): Haushalte zahlen, die Bäckerei nimmt ein.
     let start = &registry.balance.money.start_balance;
     for d in &report.days {
         assert!(d.money.total.is_positive());
-        assert_eq!(d.money.household_min, start.household, "Tag {}", d.day);
-        assert_eq!(d.money.businesses["mini/bakery"], start.business);
+        assert!(d.money.household_min <= start.household, "Tag {}", d.day);
+        assert!(d.money.businesses["mini/bakery"] >= start.business);
     }
     assert!(csv.contains("\n1,geldmenge_cent,,"));
-    assert!(csv.contains("\n1,betrieb_cent,mini/bakery,500000\n"));
-    // Bis 2.3 steht niemand an (kein wählbarer Task mit `Queue`): keine
-    // Zeilen zu Warteschlangen und Unterbrechungen (Issue #48).
-    for d in &report.days {
+    assert!(csv.contains("\n1,betrieb_cent,mini/bakery,"));
+    assert!(
+        report.days.iter().any(|d| d
+            .goods
+            .revenue
+            .get("mini/bakery")
+            .is_some_and(|r| r.is_positive())),
+        "Umsatz der Bäckerei"
+    );
+    assert!(csv.contains(",umsatz_cent,mini/bakery,"));
+    // Einkäufe, Rückgaben und Verzehr (Issue #49): Über die Kasse kaufen die
+    // Bewohner Frühstück beim Bäcker und Imbiss am Kiosk; zurückgegeben wird
+    // nur nach einem Abbruch, mit dessen Grund. Jeder Wert steht im CSV.
+    for key in ["mini/bakery/breakfast", "mini/kiosk/snack"] {
         assert!(
-            d.queue_wait.is_empty() && d.interruptions.is_empty(),
-            "{d:?}"
+            report
+                .days
+                .iter()
+                .any(|d| d.goods.purchases.get(key).is_some_and(|&n| n > 0)),
+            "Einkäufe {key}"
         );
-        assert_eq!(d.impatience, 0);
     }
-    for metric in [
-        "warten_mittel_min",
-        "warten_max_min",
-        "ungeduld",
-        "unterbrechungen",
-    ] {
-        assert!(!csv.contains(&format!(",{metric},")), "{metric}");
+    assert!(
+        report.days.iter().any(|d| !d.goods.returned.is_empty()),
+        "Rückgaben"
+    );
+    assert!(
+        report.days.iter().any(|d| !d.goods.consumed.is_empty()),
+        "Verzehr"
+    );
+    for d in &report.days {
+        for (key, n) in &d.goods.purchases {
+            assert!(csv.contains(&format!("\n{},einkaeufe,{key},{n}\n", d.day)));
+        }
+        for (cause, n) in &d.goods.returned {
+            assert!(csv.contains(&format!("\n{},rueckgaben,{cause},{n}\n", d.day)));
+            assert!(
+                d.aborts.contains_key(cause),
+                "Tag {}: Rückgabe „{cause}“ ohne Abbruch {:?}",
+                d.day,
+                d.aborts
+            );
+        }
+        for (good, n) in &d.goods.consumed {
+            assert!(csv.contains(&format!("\n{},verzehr,{good},{n}\n", d.day)));
+        }
     }
+    // Waren (Issue #49): Die beiden Invarianten stehen an jedem Tag im CSV.
+    for d in &report.days {
+        assert_eq!(
+            (d.goods.ownerless, d.goods.unpaid_without_task),
+            (0, 0),
+            "Tag {}",
+            d.day
+        );
+        assert!(csv.contains(&format!("\n{},ware_ohne_eigentuemer,,0\n", d.day)));
+        assert!(csv.contains(&format!("\n{},unbezahlt_ohne_task,,0\n", d.day)));
+    }
+    // Seit 2.3 (#49) laufen Frühstück und Imbiss über die Kasse: Es wird
+    // angestanden, und „Kunde wartet“ ruft das Personal (Zahlen in Notiz
+    // 0025).
+    assert!(report.days.iter().any(|d| !d.queue_wait.is_empty()));
+    for metric in ["warten_mittel_min", "warten_max_min"] {
+        assert!(csv.contains(&format!(",{metric},")), "{metric}");
+    }
+}
+
+/// Issue #49, Entwurf 10.1 (K2-11): Mit Kühlschränken in allen Wohnungen
+/// kaufen die Bewohner in `mini_7_tage` auch Brot (`shop.buy_bread`, im
+/// Freizeit- und, seit O11, im Essensblock), nicht nur Frühstück und Imbiss,
+/// und mindestens einmal wird am Kühlschrank eingeräumt oder gegessen. Fehlt
+/// der Brotkauf, ist das ein Befund, kein Grund, den Test abzuschwächen.
+#[test]
+fn mini_purchases_with_checkout() {
+    let (config, registry) = scenario("mini_7_tage.ron");
+    let report = run(&config, &registry).unwrap();
+    assert_eq!(report.violations, Vec::new());
+    let bought = |key: &str| -> u64 {
+        report
+            .days
+            .iter()
+            .filter_map(|d| d.goods.purchases.get(key))
+            .sum()
+    };
+    assert!(bought("mini/bakery/bread") > 0, "kein Brotkauf in 7 Tagen");
+    assert!(bought("mini/bakery/breakfast") + bought("mini/kiosk/snack") > 0);
+    for d in &report.days {
+        assert_eq!(
+            (d.goods.ownerless, d.goods.unpaid_without_task),
+            (0, 0),
+            "Tag {}",
+            d.day
+        );
+    }
+    // Der Kühlschrank-Schritt: Ankunft an `pantry.store` oder `food.eat` an
+    // einem Objekt vom Typ `fridge` (gleicher Lauf, eigene Ereignisse).
+    let mut sim = SimWorld::new(config.seed, &registry);
+    for district in &config.districts {
+        sim.populate_district(&registry, district).unwrap();
+    }
+    let fridges: BTreeSet<ObjectId> = registry
+        .district_layout("mini")
+        .unwrap()
+        .placed_objects()
+        .iter()
+        .filter(|o| o.object_type == "fridge")
+        .map(|o| city_sim::object_id("mini", &o.key))
+        .collect();
+    assert_eq!(fridges.len(), 15, "ein Kühlschrank je Wohnung");
+    let mut at_fridge = BTreeSet::new();
+    while sim.now() < SimTime::at(config.days, 0, 0) && at_fridge.is_empty() {
+        sim.run_until(sim.now() + SimTime::TICKS_PER_HOUR, true);
+        for ev in sim.drain_task_events() {
+            if matches!(ev.kind, TaskEventKind::Arrived { .. })
+                && ev.object_id.is_some_and(|o| fridges.contains(&o))
+            {
+                at_fridge.extend(ev.interaction_id);
+            }
+        }
+    }
+    assert!(
+        at_fridge.contains("pantry.store") || at_fridge.contains("food.eat"),
+        "nie am Kühlschrank: {at_fridge:?}"
+    );
+}
+
+/// Issue #49, Entwurf 8.2: Ein Posten ohne Erzeugung (Tag 3, 12:00) wird
+/// als Lücke der Ware gemeldet, genau einmal, am Tag, an dem er entstand.
+#[test]
+fn item_conservation_reports_good_and_day() {
+    let registry = registry();
+    let config = config(4, vec![Expectation::ItemConservation]);
+    let owner = AccountId::business("mini", "bakery");
+    let counter = city_sim::object_id("mini", "bakery_counter_1");
+    let injected_at = SimTime::at(2, 12, 0);
+    let mut injected = 0;
+    let report = run_with_hook(&config, &registry, |sim| {
+        if sim.now() == injected_at {
+            sim.inject_unbalanced_item("bread", 1, owner.clone(), counter);
+            injected += 1;
+        }
+    })
+    .unwrap();
+    assert_eq!(injected, 1);
+    assert_eq!(report.violations.len(), 1, "{:?}", report.violations);
+    assert_eq!(
+        report.violations[0].to_string(),
+        "Tag 3, Regel „Waren-Erhaltung“: Ware `bread`: Lücke 1 (Tag 3)"
+    );
+    // Betriebsware zählt nicht als Vorrat der Haushalte.
+    assert!(
+        report
+            .days
+            .iter()
+            .all(|d| d.goods.stock_households.is_empty())
+    );
+}
+
+/// Sonde zum Frühstück des Personals (Issue #49, Entwurf 5.3, O3): je Rolle
+/// und Tag Mahlzeiten und Frühstücke im Morgenblock, dazu das
+/// Hunger-Minimum der Bäcker über `mini_7_tage`. Die Schwelle stand vor der
+/// Messung fest: `staff.meal` kommt als eigener Commit nur, wenn das
+/// Hunger-Minimum eines Bäckers unter 20 fällt oder `CriticalNeeds` rot ist.
+/// Für F7 (5.2) und O23/O25 zählt sie außerdem `bakery.breakfast` und
+/// `kiosk.snack` je Rolle (begonnen, beendet, Abbrüche nach Grund, davon nach
+/// dem Bezahlen), Mehrfach-Frühstück je Bewohner und Tag sowie die Schlangen
+/// (eingereiht, bedient, Ungeduld) und `staff.meal` je Rolle und Planblock.
+/// Die Sonde misst nur und gibt das Urteil aus; sie scheitert nicht.
+/// Läuft nur auf Wunsch:
+///   cargo test -p city_headless --release -- --ignored probe_staff_breakfast --nocapture
+#[test]
+#[ignore = "Sonde, Ergebnis in Notiz 0025"]
+fn probe_staff_breakfast() {
+    const THRESHOLD: f32 = 20.0;
+    let (config, registry) = scenario("mini_7_tage.ron");
+    let mut sim = SimWorld::new(config.seed, &registry);
+    for district in &config.districts {
+        sim.populate_district(&registry, district).unwrap();
+    }
+    let roles: BTreeMap<AgentId, String> = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .map(|(&id, &e)| {
+            let role = sim.world().get::<Role>(e);
+            (id, role.map_or("ohne Rolle".into(), |r| r.role_id.clone()))
+        })
+        .collect();
+    let mut meals: BTreeMap<(String, u64), u32> = BTreeMap::new();
+    let mut breakfasts: BTreeMap<(String, u64), u32> = BTreeMap::new();
+    let mut baker_hunger: BTreeMap<u64, f32> = BTreeMap::new();
+    // Frühstück und Imbiss (F7): Zähler je (Task, Rolle, Art).
+    const MEAL_TASKS: [&str; 2] = ["bakery.breakfast", "kiosk.snack"];
+    let mut meal_tasks: BTreeMap<(String, String, String), u32> = BTreeMap::new();
+    let mut finished_per_day: BTreeMap<(String, AgentId, u64), u32> = BTreeMap::new();
+    let mut paid: BTreeSet<(AgentId, String)> = BTreeSet::new();
+    // Essen im Personalraum (O3) je (Rolle, Planblock).
+    let mut staff_meals: BTreeMap<(String, String), u32> = BTreeMap::new();
+    let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
+    let end = SimTime::at(config.days, 0, 0);
+    while sim.now() < end {
+        sim.run_until(sim.now() + step, true);
+        for ev in sim.drain_task_events() {
+            if let Some(role) = roles.get(&ev.agent)
+                && MEAL_TASKS.contains(&ev.task_id.as_str())
+            {
+                let key = (ev.agent, ev.task_id.clone());
+                let kind = match &ev.kind {
+                    TaskEventKind::Started { .. } => {
+                        paid.remove(&key);
+                        Some("begonnen".to_owned())
+                    }
+                    TaskEventKind::GoodsPaid { .. } => {
+                        paid.insert(key);
+                        None
+                    }
+                    TaskEventKind::Finished => {
+                        *finished_per_day
+                            .entry((ev.task_id.clone(), ev.agent, ev.at.day() + 1))
+                            .or_default() += 1;
+                        Some("beendet".to_owned())
+                    }
+                    TaskEventKind::Aborted(reason) => {
+                        let after = if paid.contains(&key) {
+                            " (nach dem Bezahlen)"
+                        } else {
+                            ""
+                        };
+                        Some(format!("Abbruch {}{after}", reason.as_str()))
+                    }
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    *meal_tasks
+                        .entry((ev.task_id.clone(), role.clone(), kind))
+                        .or_default() += 1;
+                }
+            }
+            let TaskEventKind::Arrived { .. } = ev.kind else {
+                continue;
+            };
+            let eat = ev
+                .interaction_id
+                .as_deref()
+                .is_some_and(|i| tags_of(&registry, i).iter().any(|t| t == "eat"));
+            let Some(role) = roles.get(&ev.agent) else {
+                continue;
+            };
+            if !eat {
+                continue;
+            }
+            let key = (role.clone(), ev.at.day() + 1);
+            *meals.entry(key.clone()).or_default() += 1;
+            let world = sim.world();
+            let block = world
+                .resource::<AgentIndex>()
+                .0
+                .get(&ev.agent)
+                .and_then(|&e| world.get::<DayPlans>(e))
+                .and_then(|p| p.block_at(ev.at))
+                .map(|b| b.kind);
+            if ev.interaction_id.as_deref() == Some("staff.meal") {
+                *staff_meals
+                    .entry((role.clone(), format!("{block:?}")))
+                    .or_default() += 1;
+            }
+            if block == Some(BlockKind::MorningRoutine) {
+                *breakfasts.entry(key).or_default() += 1;
+            }
+        }
+        let day = SimTime::from_ticks(sim.now().ticks() - 1).day() + 1;
+        let world = sim.world();
+        for (&id, &e) in &world.resource::<AgentIndex>().0 {
+            if roles.get(&id).map(String::as_str) != Some("baker") {
+                continue;
+            }
+            if let Some(h) = sim
+                .needs_now(e)
+                .and_then(|n| n.values.get("hunger").copied())
+            {
+                let m = baker_hunger.entry(day).or_insert(h);
+                *m = m.min(h);
+            }
+        }
+    }
+    let report = run(&config, &registry).unwrap();
+    let critical: Vec<String> = report
+        .violations
+        .iter()
+        .filter(|v| v.rule == "kritische Bedürfnisse")
+        .map(ToString::to_string)
+        .collect();
+    println!("Rolle, Tag: Mahlzeiten / davon im Morgenblock");
+    for ((role, day), n) in &meals {
+        let b = breakfasts.get(&(role.clone(), *day)).copied().unwrap_or(0);
+        println!("{role}, Tag {day}: {n} / {b}");
+    }
+    println!("Hunger-Minimum der Bäcker je Tag: {baker_hunger:?}");
+    println!("Frühstück und Imbiss über 7 Tage (Task, Rolle, Art: Anzahl):");
+    for ((task, role, kind), n) in &meal_tasks {
+        println!("  {task}, {role}, {kind}: {n}");
+    }
+    for task in MEAL_TASKS {
+        let multiple = finished_per_day
+            .iter()
+            .filter(|((t, _, _), n)| t == task && **n >= 2)
+            .count();
+        println!("Mehrfach (O23): {task} mindestens zweimal je Bewohner und Tag: {multiple}");
+    }
+    println!("staff.meal über 7 Tage (Rolle, Planblock: Anzahl): {staff_meals:?}");
+    println!("Schlangen je Tag (eingereiht = bedient + verlassen; Ungeduld; Abbrüche):");
+    for d in &report.days {
+        let waits: Vec<String> = d
+            .queue_wait
+            .iter()
+            .map(|(q, w)| format!("{q}: {} bedient, {} verlassen", w.served, w.left))
+            .collect();
+        println!(
+            "  Tag {}: {:?}, Ungeduld {}, Abbrüche {:?}",
+            d.day, waits, d.impatience, d.aborts
+        );
+    }
+    println!("CriticalNeeds: {critical:?}");
+    // Messung, kein Gate: Das Urteil steht im Protokoll und in Notiz 0025.
+    let min = baker_hunger.values().copied().fold(f32::INFINITY, f32::min);
+    let reached = min < THRESHOLD || !critical.is_empty();
+    println!(
+        "Schwelle (O3, Hunger-Minimum < {THRESHOLD} oder CriticalNeeds rot) erreicht: {} \
+         (Minimum {min:.1})",
+        if reached { "ja" } else { "nein" }
+    );
 }
 
 /// Raumklima-Kennzahlen (2.7): je Wohnung Minimum, Mittel und Stunden unter
@@ -172,10 +487,18 @@ fn money_conservation_reports_day_and_amount() {
     let before = &report.days[6].money;
     let net_in: Money = payday.inflows.values().sum();
     assert_eq!(payday.total - before.total, net_in);
+    // Die Bäckerei zahlt zwei Bäckerlöhne und nimmt am selben Tag an der
+    // Kasse ein (#49).
     let baker_wage = registry.roles["baker"].weekly_income();
+    let revenue = report.days[7]
+        .goods
+        .revenue
+        .get("mini/bakery")
+        .copied()
+        .unwrap_or(Money::ZERO);
     assert_eq!(
         before.businesses["mini/bakery"] - payday.businesses["mini/bakery"],
-        Money(baker_wage.cents() * 2)
+        Money(baker_wage.cents() * 2) - revenue
     );
     assert!(payday.household_median > before.household_median);
 }
@@ -240,6 +563,91 @@ fn every_rule_can_fail() {
     );
     // Der früheste Verstoß steht vorn.
     assert!(report.violations.windows(2).all(|w| w[0].at <= w[1].at));
+}
+
+/// Notiz 0025, E2: Personalessen am eigenen Arbeitsort zählt für die
+/// Schichtzeit als Anwesenheit (Pause im Laden), ab der Ankunft am Tisch.
+/// Nicht zählen: Personalessen im anderen Betrieb, anderes Essen im eigenen
+/// Laden, der Weg zum Tisch und ein Personalessen ohne Ankunft.
+#[test]
+fn staff_meal_at_own_workplace_counts_as_attendance() {
+    let registry = registry();
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let residents = residents_of(&sim, &registry);
+    let baker = residents
+        .iter()
+        .find(|(_, r)| r.role.as_deref() == Some("baker"))
+        .map(|(&id, _)| id)
+        .unwrap();
+    let def = &registry.roles["baker"];
+    let (day, start, end) = (0..7)
+        .find_map(|day| {
+            generate_day_plan(1, baker, day, def)
+                .blocks
+                .iter()
+                .find(|b| b.kind == BlockKind::Work && b.hardness == BlockHardness::Hard)
+                .map(|b| (day, b.start_minute, b.end_minute))
+        })
+        .unwrap();
+    let at = |minute: u16| SimTime::at(day, 0, 0) + u64::from(minute) * SimTime::TICKS_PER_MINUTE;
+    let length = end - start;
+    // Pflicht 85 %, danach 10 % Essen: mit dem Essen 95 %, ohne 85 %.
+    let cut = start + length * 85 / 100;
+    let meal_end = start + length * 95 / 100;
+    let own = city_sim::object_id("mini", "bakery_staff_table");
+    let other = city_sim::object_id("mini", "kiosk_staff_table");
+    let shop_table = city_sim::object_id("mini", "bakery_table_1");
+    let task = |interaction: &str, object, arrived: Option<u16>, duty| Task {
+        agent: baker,
+        interaction: interaction.into(),
+        object: Some(object),
+        start: at(if duty { start } else { cut }),
+        route: 0,
+        arrived: arrived.map(at),
+        end: at(if duty { cut } else { meal_end }),
+        duty,
+    };
+    let oven = city_sim::object_id("mini", "bakery_oven_1");
+    let shift_short = |meal: Option<Task>| -> bool {
+        let mut tasks = vec![task("oven.bake", oven, Some(start), true)];
+        tasks.extend(meal);
+        let mut violations = Vec::new();
+        check_attendance(
+            &config(day + 1, Vec::new()),
+            &registry,
+            &residents,
+            &tasks,
+            0.9,
+            &|id: AgentId| id.to_string(),
+            &|object| place_of_object(&sim, object),
+            &mut violations,
+        );
+        violations
+            .iter()
+            .any(|v| v.agent.as_deref() == Some(baker.to_string().as_str()))
+    };
+    assert!(shift_short(None), "85 % reichen nicht");
+    assert!(
+        !shift_short(Some(task("staff.meal", own, Some(cut + 1), false))),
+        "Personalessen im eigenen Personalraum zählt"
+    );
+    assert!(
+        shift_short(Some(task("staff.meal", other, Some(cut + 1), false))),
+        "Personalessen im Kiosk-Lager zählt nicht für den Bäcker"
+    );
+    assert!(
+        shift_short(Some(task("food.eat_out", shop_table, Some(cut + 1), false))),
+        "anderes Essen im eigenen Laden zählt nicht"
+    );
+    assert!(
+        shift_short(Some(task("staff.meal", own, None, false))),
+        "ohne Ankunft zählt nichts"
+    );
+    assert!(
+        shift_short(Some(task("staff.meal", own, Some(meal_end - 1), false))),
+        "der Weg zum Tisch zählt nicht"
+    );
 }
 
 /// Review #41: Alle Erwartungen „kritische Bedürfnisse“ zählen, nicht nur die
@@ -405,8 +813,11 @@ fn profile_layer_counts_spans() {
     assert!(table.contains("system innen"), "{table}");
 }
 
-/// Wählbarer Einkauf nur über die Schlange der Bäckerei (Issue #48). Bis 2.3
-/// wählt kein Content-Task den Baustein `shop.queue_at_counter`.
+/// Wählbarer Einkauf nur über die Schlange der Bäckerei (Issue #48): Kein
+/// Content-Task wählt den Baustein `shop.queue_at_counter`; seit 2.3 (#49)
+/// stehen Frühstück und Imbiss an der Kasse an. Eine Schlange bedient nur
+/// eine Interaktion zugleich, deshalb nutzen die Tests mit Personal die
+/// echten Tasks und diesen Task nur ohne Personal.
 const QUEUE_TASK: &str = r#"
 #![enable(implicit_some)]
 TasksFile(
@@ -426,15 +837,21 @@ TasksFile(
 "#;
 
 /// Report-Kennzahlen #48 (Abnahme „Kennzahlen im Report“): Ohne Personal
-/// (Bäcker arbeitslos) verlassen alle Wartenden die Schlange nach ihrer
-/// Ungeduldsgrenze; mit Personal werden Wartende bedient, und der Ruf
-/// „Kunde wartet“ (80) unterbricht die Arbeit.
+/// (Bäcker und Verkäufer arbeitslos) verlassen alle Wartenden die Schlange
+/// nach ihrer Ungeduldsgrenze; mit Personal werden Wartende bedient, und der
+/// Ruf „Kunde wartet“ (80) unterbricht die Arbeit.
 #[test]
 fn queue_metrics_from_a_run() {
     let rules = registry().balance.queues;
     let key = "mini/bakery_queue_1";
-    // Ohne Personal: nur Ungeduld.
-    let (mut config, mut registry) = scenario("baeckerei_ohne_personal.ron");
+    // Ohne Personal: nur Ungeduld. Auch der Kiosk ohne Verkäufer, sonst
+    // stünden dort Imbiss-Gäste an (#49), die bedient werden.
+    let mut registry = registry();
+    let mut def = ScenarioDef::load(repo("scenarios").join("baeckerei_ohne_personal.ron")).unwrap();
+    def.role_replacements
+        .insert("shopkeeper".into(), "unemployed".into());
+    def.apply(&mut registry).unwrap();
+    let mut config = RunConfig::from_scenario(&def);
     registry.load_tasks_str(QUEUE_TASK).unwrap();
     config.days = 1;
     config.expectations.clear();
@@ -465,9 +882,9 @@ fn queue_metrics_from_a_run() {
     )));
     assert!(!csv.contains(",unterbrechungen,"));
 
-    // Mit Personal: bedient, Unterbrechungen nach Priorität.
-    let (mut config, mut registry) = scenario("mini_7_tage.ron");
-    registry.load_tasks_str(QUEUE_TASK).unwrap();
+    // Mit Personal: bedient, Unterbrechungen nach Priorität. Angestanden wird
+    // mit den echten Tasks (Frühstück und Imbiss über die Kasse, #49).
+    let (mut config, registry) = scenario("mini_7_tage.ron");
     config.days = 1;
     config.expectations.clear();
     let report = run(&config, &registry).unwrap();
@@ -476,7 +893,8 @@ fn queue_metrics_from_a_run() {
     assert!(w.served >= 1, "{w:?}");
     assert!(w.mean_minutes <= w.max_minutes, "{w:?}");
     assert_eq!(d.aborts.get("Ungeduld").copied().unwrap_or(0), d.impatience);
-    assert_eq!(w.left, d.impatience, "nur Ungeduld verlässt die Schlange");
+    let left: u32 = d.queue_wait.values().map(|w| w.left).sum();
+    assert_eq!(left, d.impatience, "nur Ungeduld verlässt eine Schlange");
     let interrupted: u32 = d.interruptions.values().sum();
     assert!(d.interruptions.get(&80).is_some_and(|&n| n >= 1), "{d:?}");
     assert_eq!(d.aborts.get("Unterbrochen"), Some(&interrupted));
@@ -574,9 +992,11 @@ fn wait_stats_count_events_exactly() {
 }
 
 /// Ereignissprung gleich vollem Lauf auf Viertelebene (Review #48): mini aus
-/// `mini_7_tage` mit wählbarer Schlange, also Schlangen, Rufe,
-/// Unterbrechungen, Ungeduld und die Morgendusche (#64, Weckung zum
-/// `slot_free_at`) zusammen. `--check-determinism` vergleicht zwei Läufe mit
+/// `mini_7_tage` mit den echten Einkäufen (#49: Frühstück und Imbiss über
+/// die Kasse), also Schlangen, Rufe, Unterbrechungen, Bezahlen und die
+/// Morgendusche (#64, Weckung zum `slot_free_at`) zusammen. Ungeduld zeigt
+/// dieser Lauf nicht mehr; einen Einkaufsabbruch in der Schlange vergleicht
+/// `fast_path_matches_with_purchase_abort` (city_sim). `--check-determinism` vergleicht zwei Läufe mit
 /// Sprung, `fast_path_matches_full_run_with_queues` (city_sim) nur gebaute
 /// Einzelobjekte. Hier: gleicher `state_hash` alle 5 Spielminuten über zwei
 /// Tage, gleiche Ereignisse, und der Sprung greift. Zwei Tage, weil die
@@ -584,8 +1004,7 @@ fn wait_stats_count_events_exactly() {
 /// greift (Stand Merge mit #83; in Ereignissen nicht sichtbar).
 #[test]
 fn fast_path_matches_full_run_in_district_with_queues() {
-    let (config, mut registry) = scenario("mini_7_tage.ron");
-    registry.load_tasks_str(QUEUE_TASK).unwrap();
+    let (config, registry) = scenario("mini_7_tage.ron");
     let mut fast = SimWorld::new(config.seed, &registry);
     let mut full = SimWorld::new(config.seed, &registry);
     for sim in [&mut fast, &mut full] {
@@ -613,14 +1032,115 @@ fn fast_path_matches_full_run_in_district_with_queues() {
         TaskEventKind::QueueLeft { served: true, .. }
     )));
     assert!(has(&|k| matches!(k, TaskEventKind::InterruptedBy { .. })));
-    assert!(has(&|k| matches!(
-        k,
-        TaskEventKind::Aborted(AbortReason::Impatience)
-    )));
+    assert!(has(&|k| matches!(k, TaskEventKind::GoodsPaid { .. })));
     assert!(
         fast.schedule_runs() < full.schedule_runs(),
         "{} gegen {}",
         fast.schedule_runs(),
         full.schedule_runs()
     );
+}
+
+/// Bezeichnung, Weg und Mahlzeiten nach Entwurf #49, 8.3, aus erfundenen
+/// Ereignissen: Ein zusammengesetzter Task aus `tasks.ron` heißt nach seiner
+/// ID und trägt die Tags aus `allowed_in`; der Weg ist die Summe aller
+/// Schrittwege; eine Mahlzeit zählt nur bei einer Ankunft an einer
+/// Interaktion mit Tag `eat`. Ein-Schritt-Tasks bleiben wie bisher.
+#[test]
+fn composite_task_rows_follow_the_task() {
+    let registry = registry();
+    let resident = Resident {
+        role: None,
+        duty_tags: vec!["hygiene".into()],
+        workplace: BTreeSet::new(),
+    };
+    let ev = |at: SimTime, task: &str, interaction: Option<&str>, kind: TaskEventKind| TaskEvent {
+        at,
+        agent: AgentId(1),
+        task_id: task.into(),
+        step: 0,
+        object_id: interaction.map(|_| ObjectId(3)),
+        interaction_id: interaction.map(Into::into),
+        kind,
+    };
+    let t = |minutes: u64| SimTime::at(0, 8, 0) + minutes * SimTime::TICKS_PER_MINUTE;
+    let composite = "hygiene.wash_hands_at";
+    let events = [
+        // Zusammengesetzt: erster Schritt mit Weg 5, Ankunft an einer
+        // Mahlzeit, zweiter Schritt mit Weg 3 ohne Interaktion.
+        ev(
+            t(0),
+            composite,
+            Some("stove.cook"),
+            TaskEventKind::Started { route_ticks: 5 },
+        ),
+        ev(
+            t(0),
+            composite,
+            Some("stove.cook"),
+            TaskEventKind::StepStarted { route_ticks: 5 },
+        ),
+        ev(
+            t(5),
+            composite,
+            Some("stove.cook"),
+            TaskEventKind::Arrived { ends_at: t(20) },
+        ),
+        ev(
+            t(20),
+            composite,
+            None,
+            TaskEventKind::StepStarted { route_ticks: 3 },
+        ),
+        ev(t(23), composite, None, TaskEventKind::Finished),
+        // Ein Schritt: Weg 4.
+        ev(
+            t(30),
+            "stove.cook",
+            Some("stove.cook"),
+            TaskEventKind::Started { route_ticks: 4 },
+        ),
+        ev(
+            t(30),
+            "stove.cook",
+            Some("stove.cook"),
+            TaskEventKind::StepStarted { route_ticks: 4 },
+        ),
+        ev(
+            t(34),
+            "stove.cook",
+            Some("stove.cook"),
+            TaskEventKind::Arrived { ends_at: t(50) },
+        ),
+        ev(
+            t(50),
+            "stove.cook",
+            Some("stove.cook"),
+            TaskEventKind::Finished,
+        ),
+    ];
+    let (mut open, mut tasks, mut meals, mut aborts) = Default::default();
+    for e in &events {
+        handle_event(
+            &registry,
+            &resident,
+            e,
+            &mut open,
+            &mut tasks,
+            &mut meals,
+            &mut aborts,
+        );
+    }
+    let tasks: Vec<Task> = tasks;
+    assert!(open.is_empty());
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0].interaction, composite);
+    assert!(tasks[0].duty, "Pflicht aus `allowed_in` des Tasks");
+    assert_eq!(tasks[0].route, 8);
+    assert_eq!(tasks[0].object, Some(ObjectId(3)));
+    assert_eq!(tasks[1].interaction, "stove.cook");
+    assert!(!tasks[1].duty);
+    assert_eq!(tasks[1].route, 4);
+    let meals: BTreeMap<u64, u32> = meals;
+    assert_eq!(meals.get(&0), Some(&2));
 }

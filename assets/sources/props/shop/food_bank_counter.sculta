@@ -1,0 +1,150 @@
+# Tafel-Ausgabe (props/shop/food_bank_counter.glb)
+# Kaltmiete Basic Asset – Zwei Klapptische nebeneinander mit Wachstuch, Gemüsekisten, Brotkorb und Tüten (240×80×90 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Kundenseite (+Z in glTF), +Y ist Rück-/Wandseite (-Z in glTF), Breite symmetrisch um x = 0.
+# Voraussichtliche Objekt-ID: `food_bank_counter` (#52), nur Kundenseite (Slot bei -Y / glTF +Z, facing 180°, ohne Personal im MVP).
+
+tw = 1.18
+td = 0.78
+th = 0.74
+top_t = 0.026
+
+# Klapptisch-Metallgestelle (2 Tische bei x = -0,605 und x = +0,605; Füße stehen satt bei z = 0)
+def leg_frame(cx) = union([
+    cyl(0.014, th - top_t, segs=12, z0=0.008) | move(cx - tw/2 + 0.09, -td/2 + 0.08, 0),
+    cyl(0.014, th - top_t, segs=12, z0=0.008) | move(cx + tw/2 - 0.09, -td/2 + 0.08, 0),
+    cyl(0.014, th - top_t, segs=12, z0=0.008) | move(cx - tw/2 + 0.09,  td/2 - 0.08, 0),
+    cyl(0.014, th - top_t, segs=12, z0=0.008) | move(cx + tw/2 - 0.09,  td/2 - 0.08, 0),
+    cyl(0.012, td - 0.16, segs=10, axis=y, at=(cx - tw/2 + 0.09, 0, 0.18)),
+    cyl(0.012, td - 0.16, segs=10, axis=y, at=(cx + tw/2 - 0.09, 0, 0.18)),
+    box(tw - 0.14, 0.024, 0.036, at=(cx, -td/2 + 0.08, th - top_t - 0.018)),
+    box(tw - 0.14, 0.024, 0.036, at=(cx,  td/2 - 0.08, th - top_t - 0.018)),
+    cyl(0.009, 0.42, segs=10, at=(0, 0, 0)) | rot(0,  42, 0) | move(cx - tw/2 + 0.23, -td/2 + 0.08, th - 0.16),
+    cyl(0.009, 0.42, segs=10, at=(0, 0, 0)) | rot(0, -42, 0) | move(cx + tw/2 - 0.23, -td/2 + 0.08, th - 0.16),
+    cyl(0.009, 0.42, segs=10, at=(0, 0, 0)) | rot(0,  42, 0) | move(cx - tw/2 + 0.23,  td/2 - 0.08, th - 0.16),
+    cyl(0.009, 0.42, segs=10, at=(0, 0, 0)) | rot(0, -42, 0) | move(cx + tw/2 - 0.23,  td/2 - 0.08, th - 0.16),
+])
+
+steel_frames = union([leg_frame(-0.605), leg_frame(0.605)])
+  | smooth(30)
+  | mat("dark_metal", color=(0.20, 0.22, 0.24), metallic=0.68, roughness=0.44)
+
+# 8 Gummikappen unter den Tischbeinen exakt auf z = 0
+_cap = cyl(0.017, 0.020, segs=12, z0=0)
+foot_caps = union([
+    _cap | move(-0.605 - tw/2 + 0.09, -td/2 + 0.08, 0),
+    _cap | move(-0.605 + tw/2 - 0.09, -td/2 + 0.08, 0),
+    _cap | move(-0.605 - tw/2 + 0.09,  td/2 - 0.08, 0),
+    _cap | move(-0.605 + tw/2 - 0.09,  td/2 - 0.08, 0),
+    _cap | move( 0.605 - tw/2 + 0.09, -td/2 + 0.08, 0),
+    _cap | move( 0.605 + tw/2 - 0.09, -td/2 + 0.08, 0),
+    _cap | move( 0.605 - tw/2 + 0.09,  td/2 - 0.08, 0),
+    _cap | move( 0.605 + tw/2 - 0.09,  td/2 - 0.08, 0),
+]) | mat("rubber_dark", color=(0.12, 0.13, 0.14), roughness=0.82)
+
+# Holz-Tischplatten unter dem Wachstuch
+tabletops = union([
+    box(tw, td, top_t, z0=th - top_t) | bevel(vertical, 0.008, segs=1) | move(-0.605, 0, 0),
+    box(tw, td, top_t, z0=th - top_t) | bevel(vertical, 0.008, segs=1) | move( 0.605, 0, 0),
+]) | mat("wood_birch", color=(0.76, 0.64, 0.48), roughness=0.64)
+
+# Zwei Wachstuch-Tischdecken (insgesamt 240×80 cm, mit überhängender Schürze)
+def tablecloth(cx) = (
+    box(tw + 0.015, td + 0.020, 0.115, z0=th - 0.105)
+    | bevel(vertical, 0.014, segs=2)
+    | bevel(top_rim, 0.008, segs=2)
+    | cut(box(tw - 0.010, td - 0.010, 0.108, z0=th - 0.120))
+    | move(cx, 0, 0)
+)
+
+oilcloths = union([tablecloth(-0.605), tablecloth(0.605)])
+  | smooth(30)
+  | mat("oilcloth_cream", color=(0.91, 0.89, 0.83), roughness=0.32)
+
+# Salbeigrüne Wachstuch-Zierborte unten an beiden Tischdecken
+def trim_band(cx) = (
+    box(tw + 0.017, td + 0.022, 0.022, z0=th - 0.106)
+    | bevel(vertical, 0.014, segs=2)
+    | cut(box(tw - 0.010, td - 0.010, 0.040, z0=th - 0.115))
+    | move(cx, 0, 0)
+)
+oilcloth_trim = union([trim_band(-0.605), trim_band(0.605)])
+  | mat("oilcloth_sage", color=(0.34, 0.50, 0.38), roughness=0.34)
+
+# Drei Kunststoff-Gemüsekisten auf den Tischen (linke Seite & Mitte)
+table_top_z = th + 0.010
+
+def crate_box(cx, cy, rot_z) = (
+    box(0.40, 0.30, 0.135, z0=0)
+    | bevel(vertical, 0.012, segs=1)
+    | cut(box(0.365, 0.265, 0.135, z0=0.014))
+    | cut(box(0.11, 0.34, 0.030, at=(0, 0, 0.095)))
+    | cut(box(0.44, 0.10, 0.030, at=(0, 0, 0.095)))
+    | rot(0, 0, rot_z)
+    | move(cx, cy, table_top_z)
+)
+
+crates = union([
+    crate_box(-0.88, -0.02,  3),
+    crate_box(-0.40,  0.03, -4),
+    crate_box( 0.08, -0.04,  2),
+]) | mat("crate_charcoal", color=(0.24, 0.27, 0.25), roughness=0.58)
+
+# Obst & Gemüse in den drei Kisten (Äpfel, Möhren, Kohlköpfe; Gesamthöhe 90 cm)
+apples = union([
+    sphere(0.036, segs=14, rings=10) | move(-0.96 + (i % 3) * 0.078, -0.08 + floor(i / 3) * 0.078, table_top_z + 0.065)
+    for i in range(9)
+] + [
+    sphere(0.035, segs=14, rings=10) | move(-0.92 + (i % 2) * 0.082, -0.04 + floor(i / 2) * 0.075, table_top_z + 0.112)
+    for i in range(4)
+]) | smooth(35) | mat("apple_red", color=(0.76, 0.18, 0.16), roughness=0.42)
+
+carrots = union([
+    cone(0.018, 0.008, 0.145, segs=12)
+    | rot(86, 0, 12 - i * 8)
+    | move(-0.47 + (i % 3) * 0.065, -0.05 + floor(i / 3) * 0.075, table_top_z + 0.078)
+    for i in range(6)
+] + [
+    cone(0.017, 0.007, 0.14, segs=12)
+    | rot(88, 0, -18 + i * 12)
+    | move(-0.44 + i * 0.055, 0.01, table_top_z + 0.120)
+    for i in range(3)
+]) | smooth(35) | mat("carrot_orange", color=(0.86, 0.40, 0.12), roughness=0.56)
+
+cabbage_greens = union([
+    sphere(0.056, segs=14, rings=10) | scale(1.05, 1.0, 0.88) | move(-0.01, -0.08, table_top_z + 0.075),
+    sphere(0.058, segs=14, rings=10) | scale(1.0, 1.05, 0.90) | move( 0.13, -0.07, table_top_z + 0.078),
+    sphere(0.054, segs=14, rings=10) | scale(1.05, 0.95, 0.88) | move( 0.04,  0.03, table_top_z + 0.076),
+    sphere(0.052, segs=14, rings=10) | scale(1.0, 1.0, 0.88) | move( 0.16,  0.04, table_top_z + 0.074),
+    sphere(0.050, segs=14, rings=10) | scale(1.05, 1.0, 0.86) | move( 0.08, -0.02, table_top_z + 0.105),
+]) | smooth(35) | mat("veg_green", color=(0.24, 0.52, 0.22), roughness=0.66)
+
+# Großer Flecht-Brotkorb rechts-mittig (x = +0,56)
+_basket_outer = box(0.46, 0.34, 0.11, z0=0)
+  | bevel(vertical, 0.024, segs=2)
+  | move(0.56, -0.02, table_top_z)
+_basket_inner = box(0.41, 0.29, 0.11, z0=0.018)
+  | bevel(vertical, 0.018, segs=2)
+  | move(0.56, -0.02, table_top_z)
+
+bread_basket = (_basket_outer | cut(_basket_inner))
+  | smooth(30)
+  | mat("basket_straw", color=(0.76, 0.62, 0.38), roughness=0.82)
+
+# Brotlaibe im Brotkorb (bis z ≈ 0,90 m)
+bread_loaves = union([
+    box(0.19, 0.11, 0.092, z0=0) | bevel(vertical, 0.036, segs=2) | bevel(top_rim, 0.036, segs=2) | rot(0, -10, 14) | move(0.46, -0.04, table_top_z + 0.032),
+    box(0.18, 0.11, 0.090, z0=0) | bevel(vertical, 0.036, segs=2) | bevel(top_rim, 0.036, segs=2) | rot(0,  12, -8) | move(0.63,  0.02, table_top_z + 0.034),
+    box(0.17, 0.10, 0.082, z0=0) | bevel(vertical, 0.032, segs=2) | bevel(top_rim, 0.032, segs=2) | rot(8,  -4, 24) | move(0.55, -0.06, table_top_z + 0.068),
+]) | smooth(35) | mat("bread_crust", color=(0.64, 0.38, 0.17), roughness=0.80)
+
+# Zwei gepackte Papiertüten ganz rechts (x = +0,96, bis z = 0,90 m)
+def parcel_bag(px, py, ang) = union([
+    box(0.16, 0.11, 0.115, z0=0) | bevel(vertical, 0.006, segs=1),
+    arc_tube(center=(0, 0, 0), rx=0.038, rz=0.032, start=0, end=180, r=0.004) | move(0, -0.051, 0.112),
+    arc_tube(center=(0, 0, 0), rx=0.038, rz=0.032, start=0, end=180, r=0.004) | move(0,  0.051, 0.112),
+]) | rot(0, 0, ang) | move(px, py, table_top_z)
+
+paper_parcels = union([
+    parcel_bag(0.95, -0.06,  8),
+    parcel_bag(1.03,  0.10, -12),
+]) | smooth(30) | mat("kraft_paper", color=(0.74, 0.56, 0.36), roughness=0.88)

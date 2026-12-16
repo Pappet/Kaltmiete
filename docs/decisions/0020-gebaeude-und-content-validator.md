@@ -90,6 +90,9 @@ der Editor und die Simulation.
     - Gegenstands-Tags (`InventoryHasTag`, `ConsumeTag`) bleiben ungeprüft,
       bis 2.3 (#49) die Warentypen bringt. Tasks (#47) und Status-Effekte
       (#57) ergänzen ihre Verweise selbst.
+      *Nachtrag:* Seit Notiz 0025 (#49) werden Waren-Tags geprüft
+      (`InventoryHasTag`, `ConsumeTag`, `StoreGoods`), dazu die Regeln für
+      `TakeGoods`, `PayForGoods`, `ReturnGoods` und die Laden-Bedingungen.
   - **Regel 8:** Betreiber ist im MVP die Einheit. Jeder Nachbar eines
     `StaffOnly`-Raums ist ein Raum derselben Einheit oder eine Außenzone. Ein
     eigener Personaleingang wie die Tür der Backstube zum Gehweg ist erlaubt.

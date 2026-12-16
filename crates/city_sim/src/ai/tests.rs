@@ -88,7 +88,7 @@ fn nothing_is_offered_without_occasion() {
         .map(|c| c.interaction_id.as_str())
         .collect();
     assert!(offered.contains("stove.cook"), "{offered:?}");
-    assert!(offered.contains("bakery.breakfast"), "{offered:?}");
+    assert!(offered.contains("test.breakfast"), "{offered:?}");
 }
 
 /// Abnahme #10: Während eines harten Arbeitsblocks gewinnt die Pflichtaufgabe
@@ -130,7 +130,7 @@ fn duty_wins_during_hard_work_block() {
     let breakfast = decision
         .candidates
         .iter()
-        .find(|c| c.interaction_id == "bakery.breakfast")
+        .find(|c| c.interaction_id == "test.breakfast")
         .expect("Frühstück ist ein Kandidat (Personal darf vor Öffnung hinein)");
     assert_eq!(breakfast.plan_penalty, PLAN_PENALTY_HARD);
     assert!(breakfast.total < 0.0, "{breakfast:?}");
@@ -150,7 +150,7 @@ fn duty_wins_during_hard_work_block() {
     decide_now(&mut sim, guest);
     assert_eq!(
         chosen(&sim, guest).unwrap().interaction_id(),
-        Some("bakery.breakfast")
+        Some("test.breakfast")
     );
 }
 
@@ -188,7 +188,7 @@ fn closed_bakery_is_not_chosen() {
     // Montag 07:30: offen; das Ziel liegt woanders, der Agent macht sich auf den Weg.
     let (task, decision, bakery) = run(SimTime::at(0, 7, 30));
     let task = task.expect("offene Bäckerei wird gewählt");
-    assert_eq!(task.interaction_id(), Some("bakery.breakfast"));
+    assert_eq!(task.interaction_id(), Some("test.breakfast"));
     assert_eq!(task.place, bakery);
     assert!(task.is_travelling(), "{task:?}");
     let c = decision.chosen_candidate().unwrap();
@@ -197,7 +197,7 @@ fn closed_bakery_is_not_chosen() {
 
     // Einen Tick vor Öffnung losgehen: bei Ankunft ist offen.
     let (task, ..) = run(SimTime(SimTime::at(0, 7, 0).ticks() - 1));
-    assert_eq!(task.unwrap().interaction_id(), Some("bakery.breakfast"));
+    assert_eq!(task.unwrap().interaction_id(), Some("test.breakfast"));
 }
 
 fn checkpoints() -> [SimTime; 5] {
@@ -486,7 +486,7 @@ fn staff_access_does_not_match_room_kind() {
         decision
             .candidates
             .iter()
-            .all(|c| !c.is_staff && c.interaction_id == "bakery.breakfast"),
+            .all(|c| !c.is_staff && c.interaction_id == "test.breakfast"),
         "{:?}",
         decision.candidates
     );
@@ -1043,4 +1043,59 @@ fn money_cost_and_money_condition_shape_candidates() {
         paid.total
     );
     assert!(find("test.cook_locked").is_none());
+}
+
+/// Entwurf 6.4: Der Besuch eines Ladens zählt über alle Orte seiner Einheit
+/// (früheste Ankunft, spätestes Ende); ohne Besuch keiner.
+#[test]
+fn shop_visit_counts_over_the_unit() {
+    let sim = SimWorld::new(1, &registry());
+    let places = sim.world().resource::<PlaceIndex>();
+    let living = place(&sim, "apt_1_living");
+    let bath = place(&sim, "apt_1_bath");
+    let bakery = place(&sim, "bakery_floor");
+    let t = |h, m| SimTime::at(0, h, m);
+    let visits = BTreeMap::from([
+        (living, (t(8, 0), t(8, 10))),
+        (bath, (t(7, 50), t(8, 5))),
+        (bakery, (t(9, 0), t(9, 5))),
+    ]);
+    assert_eq!(
+        visit_in_unit(places, &visits, living),
+        Some((t(7, 50), t(8, 10)))
+    );
+    assert_eq!(
+        visit_in_unit(places, &visits, bath),
+        Some((t(7, 50), t(8, 10)))
+    );
+    assert_eq!(
+        visit_in_unit(places, &visits, bakery),
+        Some((t(9, 0), t(9, 5)))
+    );
+    assert_eq!(visit_in_unit(places, &BTreeMap::new(), bakery), None);
+}
+
+/// Entwurf 6.4: Öffnung und Personal gelten bei Ankunft **und** am Ende des
+/// Aufenthalts.
+#[test]
+fn shop_conditions_hold_at_arrival_and_end() {
+    let mut sim = SimWorld::new(1, &registry());
+    sim.run_until(SimTime::at(0, 4, 30), true);
+    let bakery = place(&sim, "bakery_floor");
+    spawn_role_agent(&mut sim, 2, "baker", Some(bakery), bakery);
+    let t = |h, m| SimTime::at(0, h, m);
+    let places = sim.world().resource::<PlaceIndex>();
+    let access = AccessContext::default();
+    // Geöffnet 07–18.
+    let open = |visit| admission_open(places, &access, bakery, visit);
+    assert!(open((t(17, 0), t(17, 50))));
+    assert!(!open((t(17, 0), t(18, 10))));
+    assert!(!open((t(6, 50), t(7, 10))));
+    // Schicht 05–13 (±10 Minuten); der Bäcker selbst zählt für sich nicht.
+    let duty = |buyer, visit| staff_on_duty(sim.world(), buyer, bakery, visit);
+    let buyer = AgentId(99);
+    assert!(duty(buyer, (t(8, 0), t(12, 40))));
+    assert!(!duty(buyer, (t(8, 0), t(13, 20))));
+    assert!(!duty(buyer, (t(4, 40), t(8, 0))));
+    assert!(!duty(AgentId(2), (t(8, 0), t(12, 40))));
 }

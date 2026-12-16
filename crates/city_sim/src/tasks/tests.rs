@@ -18,7 +18,7 @@ use crate::population::HouseholdMember;
 use crate::test_support::*;
 use crate::world::SimWorld;
 use city_content::{DurationSpec, GameDuration};
-use city_core::HouseholdId;
+use city_core::{HouseholdId, Money};
 use proptest::prelude::*;
 
 /// Testaufgaben im Format von `content/tasks.ron`.
@@ -34,7 +34,7 @@ TasksFile(
             allowed_in: ["eat"],
             steps: [
                 Interact(id: "faucet.drink", at: "$home", bind: "tap", compensate: Test("$tap")),
-                Interact(id: "bakery.breakfast", at: "$shop", discharges: ["$tap"]),
+                Interact(id: "test.breakfast", at: "$shop", discharges: ["$tap"]),
                 Interact(id: "faucet.wash_hands", at: "$tap"),
             ],
             max_duration: Hours(2),
@@ -48,7 +48,7 @@ TasksFile(
             steps: [
                 Interact(id: "faucet.drink", at: "$home", bind: "tap", compensate: Test("$tap")),
                 Interact(
-                    id: "bakery.breakfast",
+                    id: "test.breakfast",
                     at: "$shop",
                     bind: "counter",
                     compensate: Test("$counter"),
@@ -68,7 +68,7 @@ TasksFile(
             steps: [
                 Interact(id: "faucet.drink", at: "$home", bind: "tap"),
                 Wait(until: ObjectFlag("$tap", "broken", true), timeout: Minutes(20)),
-                Interact(id: "bakery.breakfast", at: "$shop"),
+                Interact(id: "test.breakfast", at: "$shop"),
             ],
             max_duration: Hours(2),
         ),
@@ -80,8 +80,8 @@ TasksFile(
             allowed_in: ["eat"],
             steps: [
                 FirstOf([
-                    Interact(id: "kiosk.snack", at: "$shop"),
-                    Interact(id: "bakery.breakfast", at: "$shop"),
+                    Interact(id: "test.snack", at: "$shop"),
+                    Interact(id: "test.breakfast", at: "$shop"),
                 ]),
                 SubTask(task: "hygiene.wash_hands_at", pass: { "place": "$home" }),
             ],
@@ -232,7 +232,7 @@ fn task_registry_with(fixed: bool, extra: &[&str]) -> Registry {
     if fixed {
         for (id, minutes) in [
             ("faucet.drink", 2),
-            ("bakery.breakfast", 10),
+            ("test.breakfast", 10),
             ("faucet.wash_hands", 1),
         ] {
             reg.interactions.get_mut(id).unwrap().duration =
@@ -302,23 +302,6 @@ fn run_task(sim: &mut SimWorld, agent: Entity, hours: u64) -> Vec<TaskEvent> {
     events
 }
 
-/// Läuft Tick für Tick, bis ein Ereignis `pred` erfüllt.
-fn run_until_event(
-    sim: &mut SimWorld,
-    events: &mut Vec<TaskEvent>,
-    pred: impl Fn(&TaskEvent) -> bool,
-) -> TaskEvent {
-    let limit = sim.now() + 4 * SimTime::TICKS_PER_HOUR;
-    loop {
-        if let Some(e) = events.iter().find(|e| pred(e)) {
-            return e.clone();
-        }
-        assert!(sim.now() < limit, "Ereignis bleibt aus: {events:?}");
-        sim.step();
-        events.extend(sim.drain_task_events());
-    }
-}
-
 fn step_started(step: u16) -> impl Fn(&TaskEvent) -> bool {
     move |e| e.step == step && matches!(e.kind, TaskEventKind::StepStarted { .. })
 }
@@ -344,13 +327,6 @@ fn compensations_ran(events: &[TaskEvent]) -> Vec<(Binding, u16)> {
             _ => None,
         })
         .collect()
-}
-
-fn aborted(events: &[TaskEvent]) -> Option<(SimTime, AbortReason)> {
-    events.iter().find_map(|e| match e.kind {
-        TaskEventKind::Aborted(reason) => Some((e.at, reason)),
-        _ => None,
-    })
 }
 
 /// Keine Reservierung, keine laufende Interaktion, kein belegter Slot.
@@ -440,7 +416,7 @@ fn three_step_task_runs_in_order_and_keeps_bound_targets() {
         started_steps(&events),
         vec![
             (0, Some("faucet.drink".to_owned()), Some(TAP)),
-            (1, Some("bakery.breakfast".to_owned()), Some(COUNTER)),
+            (1, Some("test.breakfast".to_owned()), Some(COUNTER)),
             (2, Some("faucet.wash_hands".to_owned()), Some(TAP)),
         ]
     );
@@ -665,7 +641,7 @@ fn aborted_task_is_not_chosen_for_two_hours() {
     let (aborted_at, reason) = aborted(&events).expect("Abbruch");
     assert_eq!(reason, AbortReason::Unreachable);
     assert_eq!(
-        sim.world().get::<TaskPenalties>(agent).unwrap().0["bakery.breakfast"],
+        sim.world().get::<TaskPenalties>(agent).unwrap().0["test.breakfast"],
         aborted_at + ABORT_PENALTY_TICKS
     );
     sim.set_place_locked(bakery, false);
@@ -673,7 +649,7 @@ fn aborted_task_is_not_chosen_for_two_hours() {
     // Erreichbar und offen, aber mit Malus: Kandidat ohne Chance.
     let candidate = candidates_for_test(sim.world(), AGENT)
         .into_iter()
-        .find(|c| c.task_id == "bakery.breakfast")
+        .find(|c| c.task_id == "test.breakfast")
         .expect("Bäckerei ist wieder Kandidat");
     assert_eq!(candidate.abort_penalty, ABORT_PENALTY);
     assert!(candidate.total < 0.0, "{candidate:?}");
@@ -682,7 +658,7 @@ fn aborted_task_is_not_chosen_for_two_hours() {
         events
             .iter()
             .find(|e| {
-                e.task_id == "bakery.breakfast" && matches!(e.kind, TaskEventKind::Started { .. })
+                e.task_id == "test.breakfast" && matches!(e.kind, TaskEventKind::Started { .. })
             })
             .map(|e| e.at)
     };
@@ -787,7 +763,7 @@ fn wait_step_continues_on_condition_and_times_out_otherwise() {
     assert_eq!(done.at.ticks() % WAIT_POLL_TICKS, 0);
     let next = run_until_event(&mut sim, &mut events, step_started(2));
     assert_eq!(next.at, done.at);
-    assert_eq!(next.interaction_id.as_deref(), Some("bakery.breakfast"));
+    assert_eq!(next.interaction_id.as_deref(), Some("test.breakfast"));
 
     // b) Ohne Bedingung: Abbruch genau beim Zeitlimit des Schritts.
     let (mut sim, agent) = world(&reg, 21);
@@ -845,7 +821,7 @@ fn first_of_and_subtask() {
     assert_eq!(
         started_steps(&events),
         vec![
-            (0, Some("bakery.breakfast".to_owned()), Some(COUNTER)),
+            (0, Some("test.breakfast".to_owned()), Some(COUNTER)),
             (1, Some("faucet.wash_hands".to_owned()), Some(TAP)),
         ]
     );
@@ -1257,7 +1233,12 @@ fn money_registry() -> Registry {
 /// Wie [`world`], dazu eine Haushaltskasse mit `balance` und Durst (Anlass
 /// für die Trink-Interaktionen als Ein-Schritt-Tasks).
 fn money_world(reg: &Registry, balance: Money) -> (SimWorld, Entity, AccountId) {
-    let (mut sim, agent) = world(reg, 3);
+    money_world_at(reg, balance, SimTime::at(0, 7, 30))
+}
+
+/// Wie [`money_world`], aber zum Zeitpunkt `at`.
+fn money_world_at(reg: &Registry, balance: Money, at: SimTime) -> (SimWorld, Entity, AccountId) {
+    let (mut sim, agent) = world_at(reg, 3, at);
     set_needs(&mut sim, agent, &[("hunger", 15.0), ("thirst", 20.0)]);
     let household = HouseholdId(1);
     let account = AccountId::Household(household);
@@ -1324,7 +1305,8 @@ fn money_cost_and_money_condition_in_composite_tasks() {
 
 /// Ausführung: Jeder abgeschlossene Schritt bucht seine `TransferMoney`-
 /// Effekte, und ein späterer Schritt mit `MoneyAtLeast` scheitert an der
-/// Kasse nach den früheren Buchungen wie in der Schätzung.
+/// Kasse nach den früheren Buchungen wie in der Schätzung, mit dem Grund
+/// „Geld reicht nicht“.
 #[test]
 fn composite_task_books_money_per_step_and_checks_money_at_start() {
     let reg = money_registry();
@@ -1353,7 +1335,9 @@ fn composite_task_books_money_per_step_and_checks_money_at_start() {
     begin_task(sim.world_mut(), AGENT, agent, task, &access);
     let events = run_task(&mut sim, agent, 1);
     let (_, reason) = aborted(&events).expect("Abbruch im zweiten Schritt");
-    assert_eq!(reason, AbortReason::ContractFailed);
+    // Am gebundenen Objekt fehlt das Geld: „Geld reicht nicht“ (Issue #49,
+    // Entwurf 4.3; vorher „Bedingung nicht erfüllt“).
+    assert_eq!(reason, AbortReason::InsufficientFunds);
     assert_eq!(
         sim.world().resource::<Ledger>().balance(&account),
         Some(Money::from_euros(4))
@@ -1372,8 +1356,8 @@ TasksFile(
             advertises: { "hunger": 80 },
             allowed_in: ["eat"],
             steps: [
-                Queue(at: "$shop", serves: "bakery.breakfast", bind: "counter"),
-                Interact(id: "bakery.breakfast", at: "$counter"),
+                Queue(at: "$shop", serves: "test.breakfast", bind: "counter"),
+                Interact(id: "test.breakfast", at: "$counter"),
             ],
             max_duration: Hours(1),
         ),
@@ -1384,7 +1368,7 @@ TasksFile(
             allowed_in: ["eat"],
             steps: [
                 Interact(id: "faucet.drink", at: "$home"),
-                Queue(at: "$shop", serves: "bakery.breakfast"),
+                Queue(at: "$shop", serves: "test.breakfast"),
             ],
             max_duration: Hours(1),
         ),
@@ -1395,8 +1379,8 @@ TasksFile(
             allowed_in: ["eat"],
             steps: [
                 FirstOf([
-                    Queue(at: "$shop", serves: "bakery.breakfast"),
-                    Interact(id: "bakery.breakfast", at: "$shop"),
+                    Queue(at: "$shop", serves: "test.breakfast"),
+                    Interact(id: "test.breakfast", at: "$shop"),
                 ]),
             ],
             max_duration: Hours(1),
@@ -1458,7 +1442,7 @@ fn queue_step_is_rejected_without_queue() {
     assert_eq!(aborted(&events), None, "{events:?}");
     assert_eq!(
         started_steps(&events),
-        vec![(0, Some("bakery.breakfast".to_owned()), Some(COUNTER))]
+        vec![(0, Some("test.breakfast".to_owned()), Some(COUNTER))]
     );
 }
 
@@ -1526,7 +1510,7 @@ fn queue_step_runs_with_queue() {
         started_steps(&events),
         vec![
             (0, None, None),
-            (1, Some("bakery.breakfast".to_owned()), Some(COUNTER))
+            (1, Some("test.breakfast".to_owned()), Some(COUNTER))
         ]
     );
     assert!(holds_nothing(&sim, agent));
@@ -1733,4 +1717,1196 @@ fn target_at_object_uses_the_slot_of_the_side() {
             "{side:?}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Abschluss mit Waren (Issue #49, Entwurf 3.3)
+// ---------------------------------------------------------------------------
+
+const BREAD_PRICE: Money = Money::from_cents(350);
+
+/// Content mit dem Warentyp `bread` und an der Bäckerei-Theke (Kunden-Slot)
+/// `test.take_bread` (`TakeGoods`) und `test.pay_bread` (`PayForGoods`, ein
+/// Akteur, damit der Test ohne Personal auskommt).
+fn goods_registry() -> Registry {
+    goods_registry_priced(BREAD_PRICE)
+}
+
+/// Wie [`goods_registry`], mit Brotpreis `price`.
+fn goods_registry_priced(price: Money) -> Registry {
+    use city_content::{ExecutionMode, GoodsDef, Interaction, Interruptibility};
+    use city_core::rules::{Condition, Effect};
+    let mut reg = registry();
+    // Der Content führt `bread` schon; der Test legt Preis und Gewinn fest.
+    reg.goods.insert(
+        "bread".into(),
+        GoodsDef {
+            id: "bread".into(),
+            name: "Brot".into(),
+            tags: vec!["food".into(), "bread".into()],
+            price,
+            purchase_price: Money::from_cents(120),
+            gains: BTreeMap::from([("hunger".to_owned(), 35)]),
+        },
+    );
+    let base = Interaction {
+        id: String::new(),
+        name: "Ware".into(),
+        tags: Vec::new(),
+        actors: vec![city_content::Actor {
+            slot: "customer".into(),
+            animation: "counter_buy".into(),
+        }],
+        conditions: vec![Condition::NotObjectFlag("broken".into())],
+        duration: DurationSpec::Fixed(GameDuration::Minutes(1)),
+        modes: vec![ExecutionMode::Npc],
+        interruptible: Interruptibility::Always,
+        effects: Vec::new(),
+        advertises: BTreeMap::new(),
+        ends_before_work: false,
+        wake_below: BTreeMap::new(),
+    };
+    let take = Interaction {
+        id: "test.take_bread".into(),
+        effects: vec![Effect::TakeGoods("bread".into())],
+        ..base.clone()
+    };
+    let pay = Interaction {
+        id: "test.pay_bread".into(),
+        conditions: vec![
+            Condition::InventoryHasTag(city_content::UNPAID_GOODS_TAG.into()),
+            Condition::MoneyCoversGoods,
+        ],
+        effects: vec![Effect::PayForGoods],
+        ..base
+    };
+    for interaction in [take, pay] {
+        reg.objects
+            .get_mut("bakery_counter")
+            .unwrap()
+            .interactions
+            .push(interaction.id.clone());
+        reg.insert_interaction(interaction).unwrap();
+    }
+    reg.load_tasks_str(TASKS_GOODS).unwrap();
+    reg
+}
+
+/// Wie [`money_world`], dazu ein Betriebskonto für die Bäckerei.
+fn goods_world(reg: &Registry, balance: Money) -> (SimWorld, Entity, AccountId, AccountId) {
+    goods_world_at(reg, balance, SimTime::at(0, 7, 30))
+}
+
+/// Wie [`goods_world`], aber zum Zeitpunkt `at`.
+fn goods_world_at(
+    reg: &Registry,
+    balance: Money,
+    at: SimTime,
+) -> (SimWorld, Entity, AccountId, AccountId) {
+    let (mut sim, agent, household) = money_world_at(reg, balance, at);
+    let business = AccountId::business("ai_test", "shop_bakery");
+    let bakery = place(&sim, "bakery_floor");
+    let world = sim.world_mut();
+    world
+        .resource_mut::<crate::economy::AccountDirectory>()
+        .business_by_place
+        .insert(bakery, business.clone());
+    world
+        .resource_mut::<Ledger>()
+        .open_account(business.clone(), Money::ZERO, false)
+        .unwrap();
+    (sim, agent, household, business)
+}
+
+/// Erfolgreiche `Purchase`-Buchungen im Protokoll.
+fn purchases(sim: &SimWorld) -> usize {
+    sim.world()
+        .resource::<crate::economy::Bookings>()
+        .iter()
+        .filter(|b| {
+            b.result.is_ok() && matches!(b.purpose, crate::economy::BookingPurpose::Purchase { .. })
+        })
+        .count()
+}
+
+/// Einkaufs-Tasks für die Tests (ohne `validate`: `test.pay_bread` steht ohne
+/// Schlange an der Theke, damit kein Personal nötig ist).
+///
+/// - `test.buy_bread`: nehmen (`bind`, `ReturnGoods`), bezahlen ohne
+///   `discharges` (der bezahlte Posten entlastet selbst), heim.
+/// - `test.take_only`: nur nehmen; endet regulär mit unbezahlter Ware
+///   (Content-Fehler, Sicherheitsnetz).
+/// - `test.take_and_leave`: nehmen, dann heim, ohne zu bezahlen.
+/// - `test.buy_queued`: nehmen, an der Schlange für die Kasse anstehen,
+///   bezahlen.
+const TASKS_GOODS: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.buy_bread",
+            name: "Brot kaufen",
+            advertises: { "hunger": 35 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "test.take_bread", at: "$counter", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Interact(id: "test.pay_bread", at: "$counter"),
+                GoTo("$home"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.take_only",
+            name: "Nur nehmen",
+            advertises: { "hunger": 35 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "test.take_bread", at: "$counter", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.take_and_leave",
+            name: "Nehmen und gehen",
+            advertises: { "hunger": 35 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "test.take_bread", at: "$counter", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                GoTo("$home"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.buy_queued",
+            name: "Brot kaufen mit Schlange",
+            advertises: { "hunger": 35 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "test.take_bread", at: "$counter", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Queue(at: "$shop", serves: "test.pay_bread", bind: "till"),
+                Interact(id: "test.pay_bread", at: "$till", discharges: ["$goods"]),
+            ],
+            max_duration: Hours(2),
+        ),
+    ],
+)
+"#;
+
+/// Beginnt den Einkaufs-Task `task_id` mit Theke, Wohnung und Bäckerei als
+/// Bindings, ohne Bewertung.
+fn begin_purchase(sim: &mut SimWorld, agent: Entity, task_id: &str) {
+    let access = agent_access(sim.world(), agent);
+    let mut task = choice(sim, task_id);
+    task.bindings
+        .insert("counter".to_owned(), Binding::Object(COUNTER));
+    begin_task(sim.world_mut(), AGENT, agent, task, &access);
+}
+
+/// Trägt den Haushalt des Agenten (Kasse aus [`money_world`]) mit ihm als
+/// einzigem Mitglied in `Households` ein (Wegzug, `funds_changed`).
+fn register_household(sim: &mut SimWorld) {
+    use crate::population::{Household, Households};
+    let home = place(sim, "apt_1_living");
+    sim.world_mut().resource_mut::<Households>().0.insert(
+        HouseholdId(1),
+        Household {
+            id: HouseholdId(1),
+            district: "ai_test".into(),
+            unit: "apt_1".into(),
+            home,
+            members: vec![AGENT],
+        },
+    );
+}
+
+/// Nach jeder Rückgabe: nichts mehr in der Tasche, das Brot liegt als
+/// Bestand des Betriebs in der Theke, Erhaltung exakt.
+fn assert_returned_to_counter(sim: &SimWorld, business: &AccountId) {
+    use crate::goods::{ItemStatus, Items};
+    let items = sim.world().resource::<Items>();
+    assert_eq!(items.carried_by(AGENT).count(), 0, "nichts in der Tasche");
+    let stock: Vec<_> = items.in_object(COUNTER).collect();
+    assert_eq!(stock.len(), 1);
+    let (_, item) = stock[0];
+    assert_eq!(
+        (
+            item.good.as_str(),
+            item.qty,
+            item.owner.as_ref(),
+            item.status
+        ),
+        ("bread", 1, Some(business), ItemStatus::Owned)
+    );
+    assert_eq!(items.conservation_gap("bread"), 0);
+}
+
+/// Einkauf als Task (Entwurf 3.3, 4.1): Nehmen erzeugt bei leerer Auslage
+/// ein unbezahltes Stück in der Tasche (`GoodsTaken`), `bind` bindet den
+/// Posten (`Binding::Item`) und `ReturnGoods` zeigt auf ihn. Bezahlen bucht
+/// den Preis in **einer** Buchung an den Betrieb, macht die Ware zu eigener
+/// Ware mit derselben ID, zählt Verkauf und Umsatz, meldet `GoodsPaid` und
+/// entlastet die Rückgabe ohne `discharges`. Nach dem Heimweg ist nichts
+/// zurückgegangen.
+#[test]
+fn completion_takes_goods_and_pays_in_one_booking() {
+    use crate::goods::{CreateReason, ItemStatus, Items};
+    let reg = goods_registry();
+    let (mut sim, agent, household, business) = goods_world(&reg, Money::from_euros(10));
+
+    begin_purchase(&mut sim, agent, "test.buy_bread");
+    let mut events = sim.drain_task_events();
+    run_until_event(&mut sim, &mut events, |e| {
+        matches!(e.kind, TaskEventKind::GoodsTaken { .. })
+    });
+    let taken: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            TaskEventKind::GoodsTaken { item, good } => Some((*item, good.clone())),
+            _ => None,
+        })
+        .collect();
+    let id = ItemId(1);
+    assert_eq!(taken, vec![(id, "bread".to_owned())]);
+    let task = chosen(&sim, agent).expect("Task läuft weiter");
+    assert_eq!(task.frames[0].bindings["goods"], Binding::Item(id));
+    assert_eq!(task.compensations.len(), 1);
+    assert_eq!(task.compensations[0].kind, CompensationKind::ReturnGoods);
+    assert_eq!(task.compensations[0].target, Binding::Item(id));
+    assert!(!task.compensations[0].discharged);
+    let items = sim.world().resource::<Items>();
+    let item = items.get(id).expect("Brot in der Tasche");
+    assert_eq!(item.owner, Some(business.clone()));
+    assert!(matches!(item.status, ItemStatus::Unpaid { display } if display == COUNTER));
+    assert_eq!(
+        items.counters().created[&("bread".into(), CreateReason::Restock)],
+        1
+    );
+    assert_eq!(purchases(&sim), 0, "Nehmen bucht nichts");
+
+    run_until_event(&mut sim, &mut events, |e| {
+        matches!(e.kind, TaskEventKind::GoodsPaid { .. })
+    });
+    let task = chosen(&sim, agent).expect("Heimweg");
+    assert!(task.compensations[0].discharged, "bezahlt entlastet");
+    events.extend(run_task(&mut sim, agent, 1));
+    assert_eq!(events.last().unwrap().kind, TaskEventKind::Finished);
+    assert!(events.iter().any(|e| e.kind
+        == TaskEventKind::GoodsPaid {
+            business: business.clone(),
+            goods: vec![("bread".into(), 1)],
+            amount: BREAD_PRICE,
+        }));
+    assert!(returns(&events).is_empty(), "nichts zurückgegeben");
+    let ledger = sim.world().resource::<Ledger>();
+    assert_eq!(
+        ledger.balance(&household),
+        Some(Money::from_euros(10) - BREAD_PRICE)
+    );
+    assert_eq!(ledger.balance(&business), Some(BREAD_PRICE));
+    assert_eq!(ledger.conservation_gap(), Money::ZERO);
+    assert_eq!(purchases(&sim), 1);
+    let items = sim.world().resource::<Items>();
+    let paid = items.get(id).expect("gleiche ID nach dem Bezahlen");
+    assert_eq!(paid.owner, Some(household));
+    assert_eq!(paid.status, ItemStatus::Owned);
+    assert_eq!(
+        items.counters().sold[&(business.clone(), "bread".into())],
+        1
+    );
+    assert_eq!(items.counters().revenue[&business], BREAD_PRICE);
+    assert!(items.counters().returned.is_empty());
+    assert_eq!(items.conservation_gap("bread"), 0);
+}
+
+/// Preis 0 (Entwurf 3.3): Bezahlen macht die Ware zur eigenen, bucht aber
+/// nichts; Kontostände bleiben, das Protokoll hat keine `Purchase`.
+#[test]
+fn free_goods_change_owner_without_booking() {
+    use crate::goods::{ItemStatus, Items};
+    let reg = goods_registry_priced(Money::ZERO);
+    let (mut sim, agent, household, business) = goods_world(&reg, Money::from_euros(10));
+    begin_purchase(&mut sim, agent, "test.buy_bread");
+    let events = run_task(&mut sim, agent, 1);
+    assert_eq!(events.last().unwrap().kind, TaskEventKind::Finished);
+    assert_eq!(purchases(&sim), 0, "Preis 0 wird nicht gebucht");
+    let bookings = sim.world().resource::<crate::economy::Bookings>();
+    assert!(
+        !bookings
+            .iter()
+            .any(|b| matches!(b.purpose, crate::economy::BookingPurpose::Purchase { .. })),
+        "auch keine abgelehnte Purchase-Buchung"
+    );
+    let ledger = sim.world().resource::<Ledger>();
+    assert_eq!(ledger.balance(&household), Some(Money::from_euros(10)));
+    assert_eq!(ledger.balance(&business), Some(Money::ZERO));
+    let items = sim.world().resource::<Items>();
+    let (_, item) = items.carried_by(AGENT).next().expect("Brot in der Tasche");
+    assert_eq!(item.owner, Some(household));
+    assert_eq!(item.status, ItemStatus::Owned);
+    assert!(returns(&events).is_empty());
+}
+
+/// Sinkt die Kasse während des Bezahlens unter den Preis, scheitert der
+/// Abschluss mit „Geld reicht nicht“: keine erfolgreiche Buchung, beide
+/// Kontostände unverändert, die Ware wechselt nicht den Besitzer, sondern
+/// geht über `ReturnGoods` genau einmal zurück in die Theke; Slot und
+/// Interaktion sind frei, der Task bekommt den Malus (Gate 4b, Entwurf 4.4).
+#[test]
+fn failed_payment_aborts_with_insufficient_funds() {
+    use crate::goods::{Items, ReturnCause};
+    let reg = goods_registry();
+    let (mut sim, agent, household, business) = goods_world(&reg, Money::from_euros(10));
+    begin_purchase(&mut sim, agent, "test.buy_bread");
+    let mut events = sim.drain_task_events();
+    run_until_event(&mut sim, &mut events, |e| {
+        e.step == 1 && matches!(e.kind, TaskEventKind::Arrived { .. })
+    });
+    // Kasse bis auf 1 € leeren.
+    debit(&mut sim, &household, Money::from_euros(9));
+    events.extend(run_task(&mut sim, agent, 1));
+    let (_, reason) = aborted(&events).expect("Abbruch beim Abschluss");
+    assert_eq!(reason, AbortReason::InsufficientFunds);
+    assert_eq!(reason.as_str(), "Geld reicht nicht");
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e.kind, TaskEventKind::GoodsPaid { .. }))
+    );
+    assert_eq!(
+        returns(&events),
+        vec![(
+            ItemId(1),
+            ReturnCause::Aborted(AbortReason::InsufficientFunds)
+        )]
+    );
+    // Rückgabe vor `CompensationRan`.
+    let order: Vec<_> = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.kind,
+                TaskEventKind::GoodsReturned { .. } | TaskEventKind::CompensationRan { .. }
+            )
+        })
+        .map(|e| matches!(e.kind, TaskEventKind::GoodsReturned { .. }))
+        .collect();
+    assert_eq!(order, vec![true, false]);
+    assert_eq!(purchases(&sim), 0);
+    let ledger = sim.world().resource::<Ledger>();
+    assert_eq!(ledger.balance(&household), Some(Money::from_euros(1)));
+    assert_eq!(ledger.balance(&business), Some(Money::ZERO));
+    assert_eq!(ledger.conservation_gap(), Money::ZERO);
+    assert_returned_to_counter(&sim, &business);
+    let counters = sim.world().resource::<Items>().counters().clone();
+    assert_eq!(counters.sold.len(), 0);
+    assert_eq!(
+        counters.returned,
+        BTreeMap::from([(
+            (
+                "bread".to_owned(),
+                ReturnCause::Aborted(AbortReason::InsufficientFunds)
+            ),
+            1
+        )])
+    );
+    assert!(holds_nothing(&sim, agent));
+    assert!(
+        sim.world()
+            .get::<TaskPenalties>(agent)
+            .is_some_and(|p| p.active("test.buy_bread", sim.now()))
+    );
+}
+
+/// Spieler-Pfad ohne Task: unbezahltes Brot in der Tasche (direkt angelegt;
+/// ohne Task kann es im Spiel nicht entstehen), die Zahlung an der Theke
+/// läuft, danach ist das Konto leer. Liefert Welt, Agent, Betriebskonto und
+/// das Ende der Zahlung.
+fn failing_payment_without_task(reg: &Registry) -> (SimWorld, Entity, AccountId, SimTime) {
+    use crate::goods::{CarrySlot, CreateReason, ItemChange, ItemLocation, ItemStatus, Items};
+    use crate::objects::InteractionContext;
+    let (mut sim, agent, household, business) = goods_world(reg, Money::from_euros(10));
+    // Unbezahlte Ware ohne Task: Die Prüfung am Tickende schlüge an.
+    sim.world_mut()
+        .insert_resource(crate::goods::CraftedGoodsForTest);
+    sim.world_mut()
+        .resource_mut::<Items>()
+        .apply(&[ItemChange::Create {
+            good: "bread".into(),
+            qty: 1,
+            owner: Some(business.clone()),
+            status: ItemStatus::Unpaid { display: COUNTER },
+            at: ItemLocation::Carried {
+                agent: AGENT,
+                slot: CarrySlot::Bag,
+            },
+            reason: CreateReason::Restock,
+        }])
+        .unwrap();
+    let bakery = place(&sim, "bakery_floor");
+    let known = sim.world().get::<crate::ai::KnownPlaces>(agent).cloned();
+    sim.place_agent(agent, bakery, known.unwrap());
+    let counter = sim.world().resource::<ObjectIndex>().0[&COUNTER];
+    let ends_at = sim
+        .start_interaction(
+            agent,
+            counter,
+            "test.pay_bread",
+            InteractionContext::npc(true, false),
+        )
+        .unwrap();
+    debit(&mut sim, &household, Money::from_euros(10));
+    (sim, agent, business, ends_at)
+}
+
+/// Ohne Task (Spieler-Pfad) endet eine gescheiterte Zahlung nur mit dem Ende
+/// der Interaktion: nichts gebucht, Slot frei, kein Task-Ereignis. Die
+/// unbezahlte Ware fängt das Sicherheitsnetz in `drop_task`.
+#[test]
+fn failed_payment_without_task_frees_the_slot() {
+    let reg = goods_registry();
+    let (mut sim, agent, business, ends_at) = failing_payment_without_task(&reg);
+    sim.drain_task_events();
+    sim.run_until(ends_at + 1, true);
+    assert_eq!(purchases(&sim), 0);
+    assert!(holds_nothing(&sim, agent));
+    assert!(
+        sim.drain_task_events()
+            .iter()
+            .all(|e| !matches!(e.kind, TaskEventKind::Aborted(_)))
+    );
+    assert_returned_to_counter(&sim, &business);
+}
+
+/// Ereignissprung beim Weckruf `now + 1` in `fail_interaction` ohne Task
+/// (Review #49): Der Agent entscheidet im Folgetick neu, und schneller Pfad
+/// und voller Lauf ergeben denselben Zustand am Ende der Zahlung, in den zwei
+/// Ticks danach und Stunden später. Ohne den Weckruf wartete der Agent bis
+/// zu seiner alten Weckzeit, in beiden Pfaden gleich.
+#[test]
+fn failed_payment_without_task_fast_path_matches_full_run() {
+    let reg = goods_registry();
+    let [fast, full] = [true, false].map(|fast_path| {
+        let (mut sim, agent, _, ends_at) = failing_payment_without_task(&reg);
+        [
+            ends_at,
+            ends_at + 1,
+            ends_at + 2,
+            ends_at + SimTime::TICKS_PER_MINUTE,
+            ends_at + SimTime::TICKS_PER_HOUR,
+            ends_at + 6 * SimTime::TICKS_PER_HOUR,
+        ]
+        .map(|target| {
+            sim.run_until(target, fast_path);
+            if target == ends_at + 2 {
+                let decision = sim
+                    .world()
+                    .get::<crate::ai::DecisionLog>(agent)
+                    .and_then(|log| log.latest())
+                    .map(|d| (d.at, d.trigger));
+                assert_eq!(
+                    decision,
+                    Some((ends_at + 1, crate::ai::DecisionTrigger::TaskAborted)),
+                    "schneller Pfad: {fast_path}"
+                );
+            }
+            sim.state_hash()
+        })
+    });
+    assert_eq!(fast, full);
+}
+
+/// Sicherheitsnetz (Entwurf 4.3, 10.2): Ein Task, der mit unbezahlter Ware
+/// regulär endet (hier im selben Tick wie das Nehmen, die Kompensation steht
+/// nur in der lokalen Kopie), gibt sie in `drop_task` zurück: Grund
+/// `TaskEnded`, gezählt, mit `GoodsReturned`. Bricht der Task vorher ab,
+/// läuft die Rückgabe in `abort_task`, und das Netz zählt nichts dazu.
+#[test]
+fn safety_net_returns_unpaid_goods_when_a_task_ends() {
+    use crate::goods::{Items, ReturnCause};
+    let reg = goods_registry();
+    let (mut sim, agent, _, business) = goods_world(&reg, Money::from_euros(10));
+    begin_purchase(&mut sim, agent, "test.take_only");
+    let events = run_task(&mut sim, agent, 1);
+    assert!(events.iter().any(|e| e.kind == TaskEventKind::Finished));
+    assert!(aborted(&events).is_none());
+    assert_eq!(returns(&events), vec![(ItemId(1), ReturnCause::TaskEnded)]);
+    assert_returned_to_counter(&sim, &business);
+    let returned = &sim.world().resource::<Items>().counters().returned;
+    assert_eq!(
+        returned,
+        &BTreeMap::from([(("bread".to_owned(), ReturnCause::TaskEnded), 1)])
+    );
+
+    // Abbruch unterwegs nach dem Nehmen: Rückgabe über `ReturnGoods`.
+    let (mut sim, agent, _, business) = goods_world(&reg, Money::from_euros(10));
+    begin_purchase(&mut sim, agent, "test.take_and_leave");
+    let mut events = sim.drain_task_events();
+    run_until_event(&mut sim, &mut events, step_started(1));
+    crate::execution::abort_for_test(sim.world_mut(), agent, AbortReason::Interrupted);
+    events.extend(sim.drain_task_events());
+    assert_eq!(
+        returns(&events),
+        vec![(ItemId(1), ReturnCause::Aborted(AbortReason::Interrupted))]
+    );
+    assert_returned_to_counter(&sim, &business);
+    let returned = &sim.world().resource::<Items>().counters().returned;
+    assert!(!returned.keys().any(|(_, c)| *c == ReturnCause::TaskEnded));
+    assert_eq!(returned.values().sum::<u64>(), 1);
+    assert!(holds_nothing(&sim, agent));
+}
+
+/// Genau einmal bei Doppelpfad (Entwurf 4.2, 10.1): Abbruch, dann Wegzug im
+/// selben Tick gibt das Brot einmal zurück. Ohne vorherigen Abbruch gibt der
+/// Wegzug es selbst zurück (`AgentRemoved`), ohne Task-Ereignis.
+#[test]
+fn abort_then_despawn_returns_once() {
+    use crate::goods::{Items, ReturnCause};
+    let reg = goods_registry();
+    let (mut sim, agent, _, business) = goods_world(&reg, Money::from_euros(10));
+    begin_purchase(&mut sim, agent, "test.take_and_leave");
+    let mut events = sim.drain_task_events();
+    run_until_event(&mut sim, &mut events, step_started(1));
+    crate::execution::abort_for_test(sim.world_mut(), agent, AbortReason::Interrupted);
+    assert!(sim.despawn_agent(AGENT));
+    events.extend(sim.drain_task_events());
+    assert_eq!(returns(&events).len(), 1);
+    let items = sim.world().resource::<Items>();
+    assert_eq!(items.counters().returned.values().sum::<u64>(), 1);
+    assert!(items.counters().departed.is_empty());
+    assert_returned_to_counter(&sim, &business);
+
+    // Wegzug mitten im Task: Rückgabe als `AgentRemoved`.
+    let (mut sim, agent, _, business) = goods_world(&reg, Money::from_euros(10));
+    begin_purchase(&mut sim, agent, "test.take_and_leave");
+    let mut events = sim.drain_task_events();
+    run_until_event(&mut sim, &mut events, step_started(1));
+    assert!(sim.despawn_agent(AGENT));
+    assert!(returns(&sim.drain_task_events()).is_empty());
+    assert_returned_to_counter(&sim, &business);
+    assert_eq!(
+        sim.world().resource::<Items>().counters().returned,
+        BTreeMap::from([(("bread".to_owned(), ReturnCause::AgentRemoved), 1)])
+    );
+}
+
+/// Wegzug (Entwurf 4.5): Getragene eigene Ware geht mit
+/// (`Depart(MovingAway)`); zieht der Haushalt ganz weg, auch seine Ware in
+/// Objekten. Die Erhaltung bleibt exakt, kein Posten bleibt bei einem
+/// Agenten, den es nicht gibt.
+#[test]
+fn moving_away_takes_own_goods() {
+    use crate::goods::{CreateReason, DepartReason, ItemChange, ItemLocation, ItemStatus, Items};
+    let reg = goods_registry();
+    let (mut sim, agent, household, _) = goods_world(&reg, Money::from_euros(10));
+    register_household(&mut sim);
+    begin_purchase(&mut sim, agent, "test.buy_bread");
+    let events = run_task(&mut sim, agent, 1);
+    assert_eq!(events.last().unwrap().kind, TaskEventKind::Finished);
+    // Vorrat des Haushalts im Wasserhahn (steht für den Kühlschrank) und
+    // fremde Ware dort, die bleibt.
+    let stored = |owner: &AccountId| ItemChange::Create {
+        good: "bread".into(),
+        qty: 2,
+        owner: Some(owner.clone()),
+        status: ItemStatus::Owned,
+        at: ItemLocation::InObject { object: TAP },
+        reason: CreateReason::Restock,
+    };
+    let other = AccountId::Household(HouseholdId(2));
+    sim.world_mut()
+        .resource_mut::<Items>()
+        .apply(&[stored(&household), stored(&other)])
+        .unwrap();
+    assert!(sim.despawn_agent(AGENT));
+    let items = sim.world().resource::<Items>();
+    assert_eq!(
+        items.counters().departed,
+        BTreeMap::from([(("bread".to_owned(), DepartReason::MovingAway), 3)])
+    );
+    let left: Vec<_> = items.iter().map(|(_, i)| i.owner.clone()).collect();
+    assert_eq!(left, vec![Some(other)]);
+    assert_eq!(items.carried_by(AGENT).count(), 0);
+    assert_eq!(items.conservation_gap("bread"), 0);
+    assert!(items.counters().returned.is_empty());
+}
+
+/// Start an der Kasse ohne Deckung (Entwurf 4.3, 6.3): Sinkt die Kasse
+/// während des Nehmens, scheitert der Start von `test.pay_bread` am
+/// gebundenen Objekt mit „Geld reicht nicht“ (nicht „Bedingung nicht
+/// erfüllt“), und das Brot geht zurück.
+#[test]
+fn money_drops_before_checkout_start() {
+    use crate::goods::ReturnCause;
+    let reg = goods_registry();
+    let (mut sim, agent, household, business) = goods_world(&reg, Money::from_euros(10));
+    begin_purchase(&mut sim, agent, "test.buy_bread");
+    let mut events = sim.drain_task_events();
+    run_until_event(&mut sim, &mut events, |e| {
+        e.step == 0 && matches!(e.kind, TaskEventKind::Arrived { .. })
+    });
+    debit(&mut sim, &household, Money::from_euros(8));
+    events.extend(run_task(&mut sim, agent, 1));
+    assert_eq!(
+        aborted(&events).map(|(_, r)| r),
+        Some(AbortReason::InsufficientFunds)
+    );
+    assert_eq!(
+        returns(&events),
+        vec![(
+            ItemId(1),
+            ReturnCause::Aborted(AbortReason::InsufficientFunds)
+        )]
+    );
+    assert_returned_to_counter(&sim, &business);
+    assert!(holds_nothing(&sim, agent));
+}
+
+/// Geld sinkt, während die Kundin vorn in der Schlange steht (Entwurf 6.3):
+/// `funds_changed` markiert ihre Schlange, `settle_queues` weckt sie im
+/// Folgetick, und `advance_queued` bricht mit „Geld reicht nicht“ ab; das
+/// Brot geht zurück, die Schlange ist leer und abgeschlossen.
+#[test]
+fn money_drops_at_queue_front() {
+    use crate::goods::ReturnCause;
+    use crate::queues::Queues;
+    const QUEUE: ObjectId = ObjectId(3);
+    let reg = goods_registry();
+    let (mut sim, agent, household, business) = goods_world(&reg, Money::from_euros(10));
+    register_household(&mut sim);
+    let bakery = place(&sim, "bakery_floor");
+    sim.spawn_object(QUEUE, "queue", bakery).unwrap();
+    begin_purchase(&mut sim, agent, "test.buy_queued");
+    let mut events = sim.drain_task_events();
+    run_until_event(&mut sim, &mut events, |e| {
+        matches!(e.kind, TaskEventKind::QueueJoined { .. })
+    });
+    // Die Kasse ist besetzt: Die Kundin bleibt vorn stehen.
+    let counter = sim.world().resource::<ObjectIndex>().0[&COUNTER];
+    sim.world_mut()
+        .get_mut::<ObjectState>(counter)
+        .unwrap()
+        .occupied_slots
+        .insert("customer".into(), AgentId(99));
+    sim.step();
+    events.extend(sim.drain_task_events());
+    assert!(aborted(&events).is_none(), "{events:?}");
+    assert_eq!(
+        sim.world().resource::<Queues>().front(QUEUE),
+        Some(AGENT),
+        "vorn"
+    );
+    drain_household(&mut sim, &household);
+    assert!(sim.world().resource::<Queues>().is_settled());
+    // Außerhalb des Zeitplans gebucht, also wie in Tick `now`: geweckt wird
+    // zum Folgetick.
+    let drained_at = sim.now();
+    sim.step();
+    sim.step();
+    events.extend(sim.drain_task_events());
+    let (at, reason) = aborted(&events).expect("Abbruch im Folgetick");
+    assert_eq!(
+        (at, reason),
+        (drained_at + 1, AbortReason::InsufficientFunds)
+    );
+    assert_eq!(
+        returns(&events),
+        vec![(
+            ItemId(1),
+            ReturnCause::Aborted(AbortReason::InsufficientFunds)
+        )]
+    );
+    sim.world_mut()
+        .get_mut::<ObjectState>(counter)
+        .unwrap()
+        .occupied_slots
+        .remove("customer");
+    assert_returned_to_counter(&sim, &business);
+    let queues = sim.world().resource::<Queues>();
+    assert!(queues.is_empty() && queues.is_settled());
+}
+
+/// Nur ein Fehlbetrag heißt „Geld reicht nicht“; jede andere abgelehnte
+/// Warenbuchung hätte der Vertrag verhindern müssen.
+#[test]
+fn only_missing_money_is_insufficient_funds() {
+    use crate::economy::{BookingError, purchase_abort_reason};
+    let account = AccountId::Household(HouseholdId(1));
+    assert_eq!(
+        purchase_abort_reason(&BookingError::InsufficientFunds {
+            account: account.clone(),
+            balance: Money::ZERO,
+            amount: BREAD_PRICE,
+        }),
+        AbortReason::InsufficientFunds
+    );
+    for err in [
+        BookingError::UnknownAccount(account),
+        BookingError::NonPositiveAmount(Money::ZERO),
+        BookingError::Overflow(BREAD_PRICE),
+    ] {
+        assert_eq!(purchase_abort_reason(&err), AbortReason::ContractFailed);
+    }
+}
+
+/// Neue Abbruchgründe (Issue #49): feste Hash-Kennung hinter den
+/// bisherigen, Text, Malus nur für „Geld reicht nicht“.
+#[test]
+fn goods_abort_reasons() {
+    let phase = TaskPhase::Interacting {
+        ends_at: SimTime::ZERO,
+    };
+    assert_eq!(AbortReason::PartnerMissing.hash_tag(), 8);
+    assert_eq!(AbortReason::InsufficientFunds.hash_tag(), 9);
+    assert_eq!(AbortReason::ShopClosing.hash_tag(), 10);
+    assert_eq!(AbortReason::ShopClosing.as_str(), "Laden schließt");
+    assert!(AbortReason::InsufficientFunds.penalizes(&phase));
+    assert!(!AbortReason::ShopClosing.penalizes(&phase));
+}
+
+/// `Binding::Item` (Issue #49, Entwurf 4.1, 7): Hash-Kennung 2 mit der
+/// `ItemId`; als Ort der Ort des Postens (Objekt oder Träger), der erwartete
+/// Posten der Schätzung hat keinen.
+#[test]
+fn item_binding_hash_and_place() {
+    use crate::determinism::StateHasher;
+    use crate::goods::{CarrySlot, CreateReason, ItemChange, ItemLocation, ItemStatus, Items};
+    let hash = |b: Binding| {
+        let mut h = StateHasher::default();
+        b.hash_into(&mut h);
+        h.finish()
+    };
+    let item = Binding::Item(ItemId(1));
+    assert_ne!(hash(item), hash(Binding::Object(ObjectId(1))));
+    assert_ne!(hash(item), hash(Binding::Place(PlaceId(1))));
+    assert_ne!(hash(item), hash(Binding::Item(ItemId(2))));
+
+    let reg = goods_registry();
+    let (mut sim, _, household, _) = goods_world(&reg, Money::from_euros(10));
+    let living = place(&sim, "apt_1_living");
+    let bakery = place(&sim, "bakery_floor");
+    let create = |at| ItemChange::Create {
+        good: "bread".into(),
+        qty: 1,
+        owner: Some(household.clone()),
+        status: ItemStatus::Owned,
+        at,
+        reason: CreateReason::Restock,
+    };
+    let ids = sim
+        .world_mut()
+        .resource_mut::<Items>()
+        .apply(&[
+            create(ItemLocation::Carried {
+                agent: AGENT,
+                slot: CarrySlot::Bag,
+            }),
+            create(ItemLocation::InObject { object: COUNTER }),
+        ])
+        .unwrap()
+        .ids;
+    let world = sim.world();
+    assert_eq!(binding_place(world, Binding::Item(ids[0])), Some(living));
+    assert_eq!(binding_place(world, Binding::Item(ids[1])), Some(bakery));
+    assert_eq!(binding_place(world, Binding::Item(ItemId::ESTIMATED)), None);
+    assert_eq!(binding_place(world, Binding::Item(ItemId(99))), None);
+}
+
+/// Implizite Kandidaten mit Waren (Entwurf 3.4): Nehmen und Bezahlen sind
+/// nie implizit. Verzehr (`ConsumeTag`) ist Kandidat nur mit eigener Ware
+/// und wirbt mit ihrem Gewinn, in der Bewertung und im Anlass: Bei Hunger 95
+/// ist er kein Kandidat, obwohl die Interaktion selbst nichts bewirbt.
+#[test]
+fn implicit_goods_candidates() {
+    use crate::goods::{CreateReason, ItemChange, ItemLocation, ItemStatus, Items};
+    use city_core::rules::Effect;
+    let mut reg = goods_registry();
+    let mut eat = reg.interactions["faucet.drink"].clone();
+    eat.id = "test.eat_bread".into();
+    eat.effects = vec![Effect::ConsumeTag("food".into())];
+    eat.advertises = BTreeMap::new();
+    eat.conditions = Vec::new();
+    reg.objects
+        .get_mut("faucet")
+        .unwrap()
+        .interactions
+        .push(eat.id.clone());
+    reg.insert_interaction(eat).unwrap();
+    let (mut sim, agent, household, _) = goods_world(&reg, Money::from_euros(10));
+    let ids = |sim: &SimWorld| -> Vec<String> {
+        candidates_for_test(sim.world(), AGENT)
+            .into_iter()
+            .map(|c| c.task_id)
+            .collect()
+    };
+    // Ohne Ware: kein Verzehr; Nehmen und Bezahlen nie.
+    let without = ids(&sim);
+    for id in ["test.eat_bread", "test.take_bread", "test.pay_bread"] {
+        assert!(!without.iter().any(|c| c == id), "{id}: {without:?}");
+    }
+    sim.world_mut()
+        .resource_mut::<Items>()
+        .apply(&[ItemChange::Create {
+            good: "bread".into(),
+            qty: 1,
+            owner: Some(household),
+            status: ItemStatus::Owned,
+            at: ItemLocation::InObject { object: TAP },
+            reason: CreateReason::Restock,
+        }])
+        .unwrap();
+    let eat = candidates_for_test(sim.world(), AGENT)
+        .into_iter()
+        .find(|c| c.task_id == "test.eat_bread")
+        .expect("Verzehr mit eigenem Brot ist Kandidat");
+    let hunger = eat
+        .need_terms
+        .iter()
+        .find(|t| t.need == "hunger")
+        .expect("wirbt mit dem Gewinn des Brots");
+    assert_eq!(hunger.gain, 35.0);
+    assert!(!ids(&sim).iter().any(|c| c == "test.take_bread"));
+    set_needs(&mut sim, agent, &[("hunger", 95.0)]);
+    assert!(
+        !ids(&sim).iter().any(|c| c == "test.eat_bread"),
+        "kein Anlass bei Hunger 95"
+    );
+}
+
+/// Wochentakt (Entwurf 6.3, K1-4): Bucht ein Dauerauftrag die Kasse einer
+/// Wartenden leer, markiert `weekly_payments` ihre Schlange und schließt die
+/// Schlangen selbst ab (es läuft nach `settle_queues`); am Tickende ist
+/// nichts markiert, und im Folgetick bricht sie mit „Geld reicht nicht“ ab.
+#[test]
+fn weekly_debit_reaches_the_queue() {
+    use crate::economy::{MoneyRules, Party, StandingOrder, StandingOrders};
+    use crate::goods::ReturnCause;
+    use crate::queues::Queues;
+    const QUEUE: ObjectId = ObjectId(3);
+    let reg = goods_registry();
+    let balance = Money::from_euros(10);
+    let (mut sim, agent, household, business) =
+        goods_world_at(&reg, balance, SimTime::at(7, 7, 52));
+    register_household(&mut sim);
+    let bakery = place(&sim, "bakery_floor");
+    sim.spawn_object(QUEUE, "queue", bakery).unwrap();
+    // Der Wochentakt zahlt dem Haushalt ohne Einkommen zuerst die
+    // Sozialleistung; der Dauerauftrag nimmt danach alles.
+    let top_up = sim
+        .world()
+        .resource::<MoneyRules>()
+        .0
+        .social_benefit
+        .basic_need_per_member;
+    sim.world_mut().resource_mut::<StandingOrders>().0.insert(
+        "test.rent".into(),
+        StandingOrder {
+            from: household.clone(),
+            to: Party::OutsideWorld(city_core::FlowCategory::Utilities),
+            amount: balance + top_up,
+        },
+    );
+    begin_purchase(&mut sim, agent, "test.buy_queued");
+    let mut events = sim.drain_task_events();
+    run_until_event(&mut sim, &mut events, |e| {
+        matches!(e.kind, TaskEventKind::QueueJoined { .. })
+    });
+    let counter = sim.world().resource::<ObjectIndex>().0[&COUNTER];
+    sim.world_mut()
+        .get_mut::<ObjectState>(counter)
+        .unwrap()
+        .occupied_slots
+        .insert("customer".into(), AgentId(99));
+    let payday = SimTime::at(7, 8, 0);
+    assert!(sim.now() < payday, "vor dem Zahltag eingereiht");
+    sim.run_until(payday + 1, false);
+    assert!(sim.world().resource::<Queues>().is_settled());
+    assert_eq!(
+        sim.world().resource::<Ledger>().balance(&household),
+        Some(Money::ZERO)
+    );
+    events.extend(sim.drain_task_events());
+    assert!(aborted(&events).is_none(), "{events:?}");
+    sim.step();
+    events.extend(sim.drain_task_events());
+    assert_eq!(
+        aborted(&events),
+        Some((payday + 1, AbortReason::InsufficientFunds))
+    );
+    assert_eq!(
+        returns(&events),
+        vec![(
+            ItemId(1),
+            ReturnCause::Aborted(AbortReason::InsufficientFunds)
+        )]
+    );
+    sim.world_mut()
+        .get_mut::<ObjectState>(counter)
+        .unwrap()
+        .occupied_slots
+        .remove("customer");
+    assert_returned_to_counter(&sim, &business);
+}
+
+// ---------------------------------------------------------------------------
+// Schätzung: virtuelle Tasche, Öffnung und Personal (Issue #49, Entwurf 6)
+// ---------------------------------------------------------------------------
+
+/// Einkaufs-Tasks über die Bindung `$shop` (Kandidaten der Bewertung):
+/// `test.buy_at_shop` ohne, `test.buy_open` mit Öffnung und Personal.
+const TASKS_SHOP: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.buy_at_shop",
+            name: "Brot kaufen (Laden)",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 35 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "test.take_bread", at: "$shop", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Interact(id: "test.pay_bread", at: "$shop"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.buy_open",
+            name: "Brot kaufen (offen, mit Personal)",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            conditions: [AdmissionOpenOnArrival("$shop"), StaffOnDuty("$shop")],
+            advertises: { "hunger": 35 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "test.take_bread", at: "$shop", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Interact(id: "test.pay_bread", at: "$shop"),
+            ],
+            max_duration: Hours(1),
+        ),
+        Task(
+            id: "test.buy_queued_at_shop",
+            name: "Brot kaufen (Laden, Schlange)",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 35 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "test.take_bread", at: "$shop", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Queue(at: "$shop", serves: "test.pay_bread", bind: "till"),
+                Interact(id: "test.pay_bread", at: "$till", discharges: ["$goods"]),
+            ],
+            max_duration: Hours(1),
+        ),
+    ],
+)
+"#;
+
+fn shop_registry() -> Registry {
+    let mut reg = goods_registry();
+    reg.load_tasks_str(TASKS_SHOP).unwrap();
+    reg
+}
+
+/// Ist `task` ein Kandidat von `agent`?
+fn has_candidate(sim: &SimWorld, agent: AgentId, task: &str) -> bool {
+    candidates_for_test(sim.world(), agent)
+        .iter()
+        .any(|c| c.task_id == task)
+}
+
+/// Bäcker `id` mit Arbeitsplatz Bäckerei, dort aufgestellt; mit `money`
+/// eigener Haushaltskasse (Haushalt `id`), damit er selbst kaufen kann.
+fn spawn_baker(sim: &mut SimWorld, id: u32, money: Option<Money>) -> Entity {
+    let bakery = place(sim, "bakery_floor");
+    let baker = spawn_role_agent(sim, id, "baker", Some(bakery), bakery);
+    set_needs(sim, baker, &[("hunger", 15.0)]);
+    if let Some(money) = money {
+        let household = HouseholdId(id);
+        sim.world_mut()
+            .entity_mut(baker)
+            .insert(HouseholdMember(household));
+        sim.world_mut()
+            .resource_mut::<Ledger>()
+            .open_account(AccountId::Household(household), money, false)
+            .unwrap();
+    }
+    baker
+}
+
+/// Entwurf 6.1–6.3: Erst die virtuelle Tasche macht den Kauf zum Kandidaten
+/// (`test.pay_bread` braucht unbezahlte Ware, die erst `test.take_bread`
+/// erwarten lässt); der Geldkosten-Term enthält den Warenpreis, und ohne
+/// Deckung des Preises gibt es keinen Kandidaten.
+#[test]
+fn virtual_bag_makes_the_purchase_a_candidate() {
+    use crate::economy::money_cost;
+    let reg = shop_registry();
+    let (sim, agent, _, _) = goods_world(&reg, Money::from_euros(50));
+    let candidates = candidates_for_test(sim.world(), AGENT);
+    let buy = candidates
+        .iter()
+        .find(|c| c.task_id == "test.buy_at_shop")
+        .expect("Einkauf ist Kandidat");
+    let thrift = sim
+        .world()
+        .get::<crate::ai::Personality>(agent)
+        .copied()
+        .unwrap_or_default()
+        .thrift;
+    assert_eq!(
+        buy.money_cost,
+        money_cost(BREAD_PRICE, Some(Money::from_euros(50)), thrift)
+    );
+    assert!(buy.money_cost > 0.0);
+    // Die Bewertung ändert keine Ware.
+    assert_eq!(sim.world().resource::<Items>().iter().count(), 0);
+
+    let (sim, _, _, _) = goods_world(&reg, Money::from_euros(2));
+    assert!(!has_candidate(&sim, AGENT, "test.buy_at_shop"));
+}
+
+/// Entwurf 6.1: Auch der `Queue`-Arm prüft die Kasse gegen die erwartete
+/// Tasche (`InventoryHasTag("unpaid_goods")`, `MoneyCoversGoods`); sonst
+/// würde ein Einkauf mit Schlange nie Kandidat.
+#[test]
+fn virtual_bag_reaches_the_queue() {
+    let reg = shop_registry();
+    let with_queue = |money: Money| {
+        let (mut sim, _, _, _) = goods_world(&reg, money);
+        let bakery = place(&sim, "bakery_floor");
+        sim.spawn_object(ObjectId(3), "queue", bakery).unwrap();
+        sim
+    };
+    assert!(has_candidate(
+        &with_queue(Money::from_euros(50)),
+        AGENT,
+        "test.buy_queued_at_shop"
+    ));
+    assert!(!has_candidate(
+        &with_queue(Money::from_euros(2)),
+        AGENT,
+        "test.buy_queued_at_shop"
+    ));
+}
+
+/// Entwurf 6.4: Öffnung bei Ankunft und Personal im Dienst (Kundin).
+#[test]
+fn admission_and_staff_on_duty_gate_the_candidate() {
+    let reg = shop_registry();
+    // 07:30, Bäcker im Dienst (05–13): Kandidat.
+    let (mut sim, _, _, _) = goods_world(&reg, Money::from_euros(50));
+    spawn_baker(&mut sim, 2, None);
+    assert!(has_candidate(&sim, AGENT, "test.buy_open"));
+
+    // Ohne Personal: offen, aber niemand im Dienst.
+    let (sim, _, _, _) = goods_world(&reg, Money::from_euros(50));
+    assert!(has_candidate(&sim, AGENT, "test.buy_at_shop"));
+    assert!(!has_candidate(&sim, AGENT, "test.buy_open"));
+
+    // 14:00: offen bis 18 Uhr, die Schicht endete um 13 Uhr.
+    let (mut sim, _, _, _) = goods_world_at(&reg, Money::from_euros(50), SimTime::at(0, 14, 0));
+    spawn_baker(&mut sim, 2, None);
+    assert!(has_candidate(&sim, AGENT, "test.buy_at_shop"));
+    assert!(!has_candidate(&sim, AGENT, "test.buy_open"));
+}
+
+/// Entwurf 6.4: Die Öffnung gilt aus Kundensicht (Personalrechte zählen
+/// nicht), und die Käuferin selbst zählt nicht als Personal.
+#[test]
+fn staff_buyer_sees_opening_hours_and_does_not_count_as_staff() {
+    let reg = shop_registry();
+    let buyer = AgentId(2);
+    let world_with_bakers = |at: SimTime, colleague: bool| {
+        let (mut sim, _, _, _) = goods_world_at(&reg, Money::from_euros(50), at);
+        spawn_baker(&mut sim, 2, Some(Money::from_euros(50)));
+        if colleague {
+            spawn_baker(&mut sim, 3, None);
+        }
+        sim
+    };
+    // 07:30, einziger Bäcker im Dienst kauft selbst: kein Personal für ihn.
+    let sim = world_with_bakers(SimTime::at(0, 7, 30), false);
+    assert!(has_candidate(&sim, buyer, "test.buy_at_shop"));
+    assert!(!has_candidate(&sim, buyer, "test.buy_open"));
+    // Mit Kollege im Dienst: Kandidat.
+    let sim = world_with_bakers(SimTime::at(0, 7, 30), true);
+    assert!(has_candidate(&sim, buyer, "test.buy_open"));
+    // 06:00: Der Bäcker darf hinein, Kundschaft noch nicht.
+    let sim = world_with_bakers(SimTime::at(0, 6, 0), true);
+    assert!(has_candidate(&sim, buyer, "test.buy_at_shop"));
+    assert!(!has_candidate(&sim, buyer, "test.buy_open"));
+    // Sonntag: geschlossen, auch wenn der Kollege Sonntagsschicht hat.
+    let sunday = SimTime::at(6, 8, 0);
+    assert_eq!(sunday.weekday(), city_core::Weekday::Sunday);
+    let sim = world_with_bakers(sunday, true);
+    assert!(has_candidate(&sim, buyer, "test.buy_at_shop"));
+    assert!(!has_candidate(&sim, buyer, "test.buy_open"));
+}
+
+/// Ausführung (Untertasks): Öffnung und Personal jetzt (`visit = (now, now)`).
+#[test]
+fn shop_conditions_in_world_use_now() {
+    use city_content::TaskCondition;
+    let reg = shop_registry();
+    let conditions = [
+        TaskCondition::AdmissionOpenOnArrival("$shop".into()),
+        TaskCondition::StaffOnDuty("$shop".into()),
+    ];
+    let hold = |at: SimTime, baker: bool, conditions: &[TaskCondition]| {
+        let (mut sim, agent, _, _) = goods_world_at(&reg, Money::from_euros(50), at);
+        if baker {
+            spawn_baker(&mut sim, 2, None);
+        }
+        let bindings = choice(&sim, "test.buy_open").bindings;
+        let access = agent_access(sim.world(), agent);
+        crate::ai::shop_conditions_hold_in_world(sim.world(), agent, conditions, &bindings, &access)
+    };
+    assert!(hold(SimTime::at(0, 7, 30), true, &conditions));
+    assert!(!hold(SimTime::at(0, 7, 30), false, &conditions));
+    assert!(!hold(SimTime::at(0, 6, 30), true, &conditions));
+    assert!(!hold(SimTime::at(0, 14, 0), true, &conditions));
+    assert!(hold(SimTime::at(0, 14, 0), true, &conditions[..1]));
+    // Ohne Laden-Binding gilt keine der beiden.
+    assert!(hold(SimTime::at(0, 7, 30), true, &[]));
+    let unbound = [TaskCondition::StaffOnDuty("$nowhere".into())];
+    assert!(!hold(SimTime::at(0, 7, 30), true, &unbound));
+}
+
+/// `BusinessStaff` nach Spawn und Wegzug gleich dem Neuaufbau (Entwurf 6.4).
+#[test]
+fn business_staff_matches_rebuild() {
+    use crate::goods::BusinessStaff;
+    let reg = shop_registry();
+    let (mut sim, _, _, _) = goods_world(&reg, Money::from_euros(50));
+    spawn_baker(&mut sim, 2, None);
+    spawn_baker(&mut sim, 3, None);
+    let bakery = place(&sim, "bakery_floor");
+    let staff = |sim: &SimWorld| {
+        sim.world()
+            .resource::<BusinessStaff>()
+            .at(bakery)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(staff(&sim), vec![AgentId(2), AgentId(3)]);
+    assert_eq!(
+        *sim.world().resource::<BusinessStaff>(),
+        BusinessStaff::rebuild(sim.world())
+    );
+    assert!(sim.despawn_agent(AgentId(2)));
+    assert!(sim.despawn_agent(AGENT));
+    assert_eq!(staff(&sim), vec![AgentId(3)]);
+    assert_eq!(
+        *sim.world().resource::<BusinessStaff>(),
+        BusinessStaff::rebuild(sim.world())
+    );
+    assert!(sim.despawn_agent(AgentId(3)));
+    assert_eq!(
+        *sim.world().resource::<BusinessStaff>(),
+        BusinessStaff::default()
+    );
 }

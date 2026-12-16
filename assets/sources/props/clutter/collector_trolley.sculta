@@ -1,0 +1,104 @@
+# Einkaufsroller mit Leergut (props/clutter/collector_trolley.glb)
+# Kaltmiete Basic Asset – Zweirädriger Einkaufsroller mit karierter Stofftasche, halb voll mit Leergut (38×32×95 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Taschen-Vorderseite mit Stützfuß (+Z in glTF), +Y ist Griff-/Radseite (-Z in glTF).
+# Vorgesehen für Rolle `bottle_collector` (#79 C, Taschenvolumen 20) und NPC-Sammler (4.15).
+
+# Rohrgestell aus Stahl (hintere Zugstangen bis z = 0,95 m, Bodenplattform, vorderer Stützfuß bei z = 0)
+_rail_l = cyl(0.009, 0.85, segs=12, z0=0.085) | move(-0.115, 0.095, 0)
+_rail_r = cyl(0.009, 0.85, segs=12, z0=0.085) | move( 0.115, 0.095, 0)
+_top_bar = cyl(0.009, 0.23, segs=12, axis=x, at=(0, 0.095, 0.935))
+_handle_arm_l = cyl(0.0085, 0.055, segs=10, axis=y, at=(-0.115, 0.115, 0.935))
+_handle_arm_r = cyl(0.0085, 0.055, segs=10, axis=y, at=( 0.115, 0.115, 0.935))
+_axle = cyl(0.008, 0.36, segs=12, axis=x, at=(0, 0.095, 0.082))
+_tray_bar_l = cyl(0.008, 0.23, segs=10, axis=y, at=(-0.115, -0.015, 0.135))
+_tray_bar_r = cyl(0.008, 0.23, segs=10, axis=y, at=( 0.115, -0.015, 0.135))
+_tray_front = cyl(0.008, 0.23, segs=10, axis=x, at=(0, -0.130, 0.135))
+_stand_l = cyl(0.007, 0.132, segs=10, z0=0.006) | move(-0.105, -0.105, 0)
+_stand_r = cyl(0.007, 0.132, segs=10, z0=0.006) | move( 0.105, -0.105, 0)
+_stand_foot = cyl(0.008, 0.21, segs=10, axis=x, at=(0, -0.105, 0.009))
+
+frame_steel = union([
+    _rail_l, _rail_r, _top_bar, _handle_arm_l, _handle_arm_r,
+    _axle, _tray_bar_l, _tray_bar_r, _tray_front,
+    _stand_l, _stand_r, _stand_foot,
+]) | smooth(35) | mat("galvanized_steel", color=(0.74, 0.76, 0.78), metallic=0.86, roughness=0.30)
+
+# Schwarzer Griffüberzug oben und Gummikappen am Stützfuß
+_grip = cyl(0.015, 0.20, segs=18, axis=x, at=(0, 0.138, 0.935)) | bevel(all, 0.002, segs=1)
+_foot_cap_l = cyl(0.010, 0.022, segs=12, axis=x, at=(-0.090, -0.105, 0.010))
+_foot_cap_r = cyl(0.010, 0.022, segs=12, axis=x, at=( 0.090, -0.105, 0.010))
+_tire_l = pipe(0.082, 0.056, 0.032) | rot(0, 90, 0) | move(-0.156, 0.095, 0.082)
+_tire_r = pipe(0.082, 0.056, 0.032) | rot(0, 90, 0) | move( 0.156, 0.095, 0.082)
+
+rubber_parts = union([_grip, _foot_cap_l, _foot_cap_r, _tire_l, _tire_r])
+  | align_z0(0)
+  | smooth(35)
+  | mat("rubber_dark", color=(0.13, 0.14, 0.15), roughness=0.82)
+
+# Radfelgen links und rechts
+wheel_hubs = union([
+    cyl(0.058, 0.026, segs=18, axis=x, at=(-0.156, 0.095, 0.082)),
+    cyl(0.058, 0.026, segs=18, axis=x, at=( 0.156, 0.095, 0.082)),
+]) | smooth(30) | mat("hub_grey", color=(0.56, 0.58, 0.60), roughness=0.42)
+
+# Große karierte Stofftasche (oben offen für Blick aufs Leergut, Boden bei z = 0,14 m)
+_bag_outer = box(0.32, 0.22, 0.54, z0=0.140)
+  | bevel(vertical, 0.024, segs=2)
+  | move(0, -0.020, 0)
+_bag_inner = box(0.28, 0.18, 0.52, z0=0.200)
+  | bevel(vertical, 0.016, segs=2)
+  | move(0, -0.020, 0)
+
+bag_body = (_bag_outer | cut(_bag_inner))
+  | smooth(25)
+  | mat("bag_navy", color=(0.18, 0.28, 0.44), roughness=0.88)
+
+# Kariertes Webmuster (helle und rote Karostreifen außen, innen ausgeschnitten)
+_h_stripes = [
+    box(0.323, 0.223, 0.022, at=(0, -0.020, 0.23 + i * 0.11)) | bevel(vertical, 0.024, segs=2)
+    for i in range(4)
+]
+_v_stripes = [
+    box(0.022, 0.224, 0.52, z0=0.15) | move(-0.08 + i * 0.08, -0.020, 0)
+    for i in range(3)
+]
+_s_stripes = [
+    box(0.324, 0.022, 0.52, z0=0.15) | move(0, -0.075 + i * 0.11, 0)
+    for i in range(2)
+]
+bag_check_cream = (union(_h_stripes + _v_stripes) | cut(_bag_inner))
+  | mat("bag_check_cream", color=(0.85, 0.81, 0.73), roughness=0.88)
+
+bag_check_red = (union(_s_stripes) | cut(_bag_inner))
+  | mat("bag_check_red", color=(0.64, 0.24, 0.22), roughness=0.88)
+
+# Geöffneter Deckel-Überschlag hinten nach unten geklappt (+Y)
+bag_flap = box(0.30, 0.016, 0.15, at=(0, 0, 0))
+  | bevel(vertical, 0.006, segs=1)
+  | rot(-12, 0, 0)
+  | move(0, 0.095, 0.61)
+  | mat("bag_navy", color=(0.18, 0.28, 0.44), roughness=0.88)
+
+# Leergut in der halb vollen Tasche (Flaschen & Dosen schauen oben heraus)
+_beer_b = revolve([
+    (0.031, 0.000),
+    (0.031, 0.120),
+    (0.018, 0.165),
+    (0.012, 0.215),
+    (0.013, 0.235),
+    (0.000, 0.235),
+], segs=16)
+
+bottles_amber = union([
+    _beer_b | rot(8, -10, 0) | move(-0.08, -0.04, 0.54),
+    _beer_b | rot(-6, 12, 0) | move( 0.06, -0.05, 0.52),
+]) | smooth(40) | mat("amber_glass", color=(0.34, 0.16, 0.05), alpha=0.82, roughness=0.12)
+
+bottles_pet = (_beer_b | scale(1.22, 1.22, 1.12) | rot(-5, -6, 0) | move(-0.01, 0.01, 0.52))
+  | smooth(40)
+  | mat("pet_clear_blue", color=(0.76, 0.89, 0.96), alpha=0.46, roughness=0.08, metallic=0.04)
+
+cans_empty = union([
+    cyl(0.032, 0.115, segs=18, z0=0) | bevel(top_rim, 0.004, segs=1) | rot(12, 8, 0) | move(0.08, 0.02, 0.59),
+    cyl(0.032, 0.115, segs=18, z0=0) | bevel(top_rim, 0.004, segs=1) | rot(-10, -8, 0) | move(-0.08, 0.02, 0.58),
+]) | smooth(35) | mat("can_red", color=(0.76, 0.20, 0.18), metallic=0.72, roughness=0.30)

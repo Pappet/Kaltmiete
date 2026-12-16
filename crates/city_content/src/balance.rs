@@ -38,6 +38,30 @@ pub struct BalanceDef {
     /// auf Mitakteure (2.2).
     #[serde(default)]
     pub queues: QueueBalance,
+    /// Waren: Herkunft der Ware bis zur Lieferung (2.3, Issue #49).
+    #[serde(default)]
+    pub goods: GoodsBalance,
+}
+
+/// Abschnitt „Waren“ (2.3, Issue #49).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GoodsBalance {
+    /// Platzhalter bis 2.5 (Lieferung, Backen, Ausverkauf): Ist eine Auslage
+    /// leer, entsteht beim Nehmen genau ein Stück (gezählt als Erzeugung
+    /// „Nachfüllen“). Mit `false` ist eine leere Auslage ausverkauft.
+    pub restock_on_demand: bool,
+}
+
+impl Default for GoodsBalance {
+    /// Ohne Abschnitt füllt sich eine Auslage bei Bedarf selbst, damit
+    /// Profile und Test-Registries ohne `goods` dasselbe Verhalten haben wie
+    /// der ausgelieferte Content.
+    fn default() -> Self {
+        Self {
+            restock_on_demand: true,
+        }
+    }
 }
 
 /// Abschnitt „Geld“ (2.4).
@@ -287,5 +311,17 @@ mod tests {
              income_threshold_per_member: 0)))",
         );
         assert!(def.validate().is_err());
+    }
+
+    /// Abschnitt `goods` (#49): ohne Abschnitt und ohne Feld füllt sich eine
+    /// Auslage bei Bedarf selbst; `false` lässt sich setzen.
+    #[test]
+    fn goods_section_defaults_to_restock_on_demand() {
+        assert!(parse("Balance()").goods.restock_on_demand);
+        assert!(parse("Balance(goods: ())").goods.restock_on_demand);
+        assert!(BalanceDef::default().goods.restock_on_demand);
+        let def = parse("Balance(goods: (restock_on_demand: false))");
+        assert!(!def.goods.restock_on_demand);
+        def.validate().unwrap();
     }
 }

@@ -1,0 +1,44 @@
+// Warentypen (Issue #49, Umsetzungsplan 2.3; Notiz 0025). Preise in Cent.
+// `gains` wirkt beim Verzehr (`ConsumeTag`), nicht beim Kauf.
+// `unpaid_goods` und `paid_goods` sind keine Content-Tags, sie folgen aus dem
+// Status eines Postens (unbezahlt in der Tasche bzw. eigene Ware).
+// Felder für 2.15 (Größe, Pfand, Rest nach Verbrauch, Modell) kommen mit
+// Standardwerten dazu.
+GoodsFile(
+    goods: [
+        Good(
+            id: "bread",
+            name: "Brot",
+            tags: ["food", "bread"],
+            price: 350,          // 3,50 €
+            purchase_price: 120, // Großhandel, genutzt ab 2.5
+            gains: { "hunger": 35 },
+        ),
+        Good(
+            id: "breakfast",
+            name: "Frühstück (Brötchen und Kaffee)",
+            tags: ["food", "breakfast"],
+            price: 380,
+            purchase_price: 140,
+            gains: { "hunger": 55, "thirst": 20 },
+        ),
+        Good(
+            id: "snack",
+            name: "Imbiss",
+            tags: ["food", "snack"],
+            price: 300,
+            purchase_price: 110,
+            gains: { "hunger": 35, "thirst": 35 },
+        ),
+        // Vorrat für das Kochen (2.6). In #49 nur als Typ vorhanden, keine
+        // Auslage führt ihn.
+        Good(
+            id: "groceries",
+            name: "Lebensmittel (Vorrat)",
+            tags: ["groceries"],
+            price: 600,
+            purchase_price: 350,
+            gains: {},
+        ),
+    ],
+)

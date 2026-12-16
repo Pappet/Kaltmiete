@@ -298,6 +298,9 @@ Die CSV-Zeilen `warten_mittel_min`, `warten_max_min`, `ungeduld` und
 - **Kein wählbarer Task nutzt bis 2.3 eine Schlange.** `mini_7_tage` läuft
   deshalb nie über eine Schlange, Rufe und Unterbrechungen kommen dort nicht
   vor. Die Report-Tests nutzen einen wählbaren Test-Task.
+  *Nachtrag:* Gilt seit Notiz 0025 (#49) nicht mehr. Frühstück und Imbiss
+  stehen an der Kasse an, in `mini` gibt es an jedem Öffnungstag Schlangen,
+  Rufe und Unterbrechungen.
 - **Geteilter Kunden-Slot:** Kunden-Slot der Theke und Frühstück
   (`bakery.breakfast`) teilen sich den Slot. Ein Frühstücksgast hält die
   Schlange auf; gerufen wird erst, wenn der Slot frei ist. Mit einem
@@ -309,6 +312,9 @@ Die CSV-Zeilen `warten_mittel_min`, `warten_max_min`, `ungeduld` und
   fest, der Test prüft nur Mindestwerte. Alle 7 warten hinter
   einem Frühstücksgast, der den Slot belegt oder auf dem Weg reserviert.
   Schlangen für Frühstück und Imbiss (F7) gehören zu 2.3.
+  *Nachtrag:* F7 ist mit Notiz 0025 (#49) erledigt. Die Theke ist nur noch
+  Kasse und Übergabe, gegessen wird am Stehtisch. Gemessen (Seed 1, 6
+  Öffnungstage): 186 Kundinnen bedient, eine ging aus Ungeduld.
 - **Warten auf die belegte Dusche (Notiz 0022):** Als belegt bis zu einem
   Zeitpunkt gilt nur ein Slot mit laufender Interaktion. Ein wartendes
   Joint-Mitglied belegt seinen Slot ohne `ActiveInteraction`, ein
@@ -336,4 +342,6 @@ Die CSV-Zeilen `warten_mittel_min`, `warten_max_min`, `ungeduld` und
   - `Actor::optional` fehlt.
   - Echte Effekte von `checkout.pay`, also Ware und Geld in der Reihenfolge
     der Akteure, kommen mit 2.3.
+    *Nachtrag:* umgesetzt in Notiz 0025 (#49), zahlend ist die Kundin im
+    ersten Slot (`pays_once`).
   - Fortsetzen an derselben Stelle bleibt ausgeschlossen (F26).

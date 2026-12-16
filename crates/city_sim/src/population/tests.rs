@@ -10,8 +10,14 @@ use city_content::{DistrictDef, PlacedObjectDef, Registry};
 use city_core::SimTime;
 use std::path::Path;
 
+/// Bevölkertes Mini-Viertel mit dem echten Content (nicht der Testfixture
+/// aus `test_support::registry`): Diese Tests prüfen das Verhalten im
+/// Viertel, und seit #49 laufen Frühstück und Imbiss dort über die Kasse.
+/// Die Fixture setzt zusätzlich freie Testmahlzeiten an die Theken; diese
+/// Mischung gibt es im Spiel nicht.
 fn populated(seed: u64) -> (Registry, SimWorld) {
-    let reg = registry();
+    let reg =
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
     let mut sim = SimWorld::new(seed, &reg);
     let summary = sim.populate_district(&reg, "mini").unwrap();
     assert_eq!(
@@ -252,6 +258,10 @@ fn registry_with_mini(edit: impl FnOnce(&mut DistrictDef)) -> Registry {
     for o in base.objects.values() {
         reg.insert_object(o.clone()).unwrap();
     }
+    // Warentypen (Issue #49): Ohne sie verweisen `goods.take_*` ins Leere.
+    for g in base.goods.values() {
+        reg.insert_good(g.clone()).unwrap();
+    }
     reg.names = base.names.clone();
     let mut def = base.district("mini").unwrap().clone();
     edit(&mut def);
@@ -400,12 +410,19 @@ fn residents_know_home_workplace_and_street_shops() {
     check(&sim);
 }
 
-/// Bevölkert: Fast Path und voller Lauf ergeben denselben Zustand.
+/// Bevölkert: Fast Path und voller Lauf ergeben denselben Zustand. Die
+/// Abschnitte reichen über das Personalessen im harten Arbeitsblock (Notiz
+/// 0025, E1; auf Seed 9 Verkäufer Tag 1 16:58, Tag 2 Bäcker 10:14 und 12:30,
+/// Verkäufer 16:52 und 17:24).
 #[test]
 fn populated_world_fast_path_matches_full_run() {
     let (_, mut fast) = populated(9);
     let (_, mut full) = populated(9);
-    for target in [SimTime::at(0, 12, 0), SimTime::at(1, 9, 0)] {
+    for target in [
+        SimTime::at(0, 12, 0),
+        SimTime::at(1, 9, 0),
+        SimTime::at(2, 0, 0),
+    ] {
         fast.run_until(target, true);
         full.run_until(target, false);
         assert_eq!(fast.state_hash(), full.state_hash(), "bis {target}");
@@ -521,7 +538,7 @@ fn street_shops_are_candidates_without_a_visit() {
         decision
             .candidates
             .iter()
-            .any(|c| c.place == bakery && c.interaction_id == "bakery.breakfast"),
+            .any(|c| c.place == bakery && c.interaction_id == "test.breakfast"),
         "{:?}",
         decision
             .candidates
@@ -936,37 +953,59 @@ fn commuters_stay_fed() {
 
 /// Notiz 0016, feste Szenario-Erwartung: Niemand liegt länger als zwei
 /// Spielstunden am Stück unter 10 bei Hunger, Durst, Energie oder Blase
-/// (Seeds 1–3, sieben Tage, alle 10 Minuten gemessen).
+/// (sieben Tage, alle 10 Minuten gemessen, Seeds 1–12 parallel). Die Seeds 4,
+/// 8, 10 und 11 waren mit nur einem Personaltisch je Betrieb und ohne
+/// Personalessen im Arbeitsblock rot, Seed 7 auch mit zwei (Notiz 0025,
+/// Robustheit nach F7); grün seit dem Personalessen im harten Arbeitsblock
+/// (Notiz 0025, E1).
 #[test]
 fn nobody_stays_critical_for_two_hours() {
-    const NEEDS: [&str; 4] = ["hunger", "thirst", "energy", "bladder"];
-    for seed in [1, 2, 3] {
-        let (_, mut sim) = populated(seed);
-        let agents: Vec<(AgentId, Entity)> = sim
-            .world()
-            .resource::<AgentIndex>()
-            .0
+    let seeds: Vec<u64> = (1..=12).collect();
+    assert_nobody_stays_critical_on(&seeds);
+}
+
+/// Prüft die Seeds parallel; der erste Fehlschlag wird weitergereicht.
+fn assert_nobody_stays_critical_on(seeds: &[u64]) {
+    std::thread::scope(|s| {
+        let runs: Vec<_> = seeds
             .iter()
-            .map(|(&id, &e)| (id, e))
+            .map(|&seed| s.spawn(move || assert_nobody_stays_critical(seed)))
             .collect();
-        let mut streaks: BTreeMap<(AgentId, &str), u64> = BTreeMap::new();
-        while sim.now() < SimTime::at(7, 0, 0) {
-            sim.run_until(sim.now() + 10 * SimTime::TICKS_PER_MINUTE, true);
-            for &(id, e) in &agents {
-                let needs = sim.needs_now(e).unwrap();
-                for need in NEEDS {
-                    let streak = streaks.entry((id, need)).or_insert(0);
-                    *streak = if needs.values[need] < 10.0 {
-                        *streak + 10
-                    } else {
-                        0
-                    };
-                    assert!(
-                        *streak <= 120,
-                        "Seed {seed}: {id} seit {streak} min mit {need} unter 10 (bis {})",
-                        sim.now()
-                    );
-                }
+        for run in runs {
+            if let Err(panic) = run.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+    });
+}
+
+fn assert_nobody_stays_critical(seed: u64) {
+    const NEEDS: [&str; 4] = ["hunger", "thirst", "energy", "bladder"];
+    let (_, mut sim) = populated(seed);
+    let agents: Vec<(AgentId, Entity)> = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .map(|(&id, &e)| (id, e))
+        .collect();
+    let mut streaks: BTreeMap<(AgentId, &str), u64> = BTreeMap::new();
+    while sim.now() < SimTime::at(7, 0, 0) {
+        sim.run_until(sim.now() + 10 * SimTime::TICKS_PER_MINUTE, true);
+        for &(id, e) in &agents {
+            let needs = sim.needs_now(e).unwrap();
+            for need in NEEDS {
+                let streak = streaks.entry((id, need)).or_insert(0);
+                *streak = if needs.values[need] < 10.0 {
+                    *streak + 10
+                } else {
+                    0
+                };
+                assert!(
+                    *streak <= 120,
+                    "Seed {seed}: {id} seit {streak} min mit {need} unter 10 (bis {})",
+                    sim.now()
+                );
             }
         }
     }
@@ -1095,11 +1134,22 @@ fn nobody_repeats_a_meal_while_fed() {
     const FED: f32 = 80.0;
     for seed in [1, 2, 3] {
         let (reg, mut sim) = populated(seed);
+        // Mahlzeiten: Interaktionen mit Tag `eat` und seit #49 die
+        // zusammengesetzten Tasks mit `eat` in `allowed_in` (Frühstück und
+        // Imbiss über die Kasse). Verglichen wird die Task-ID; bei
+        // Ein-Schritt-Tasks ist sie die Interaktions-ID.
+        let eats = |tags: &[String]| tags.iter().any(|t| t == "eat");
         let meals: BTreeSet<&str> = reg
             .interactions
             .values()
-            .filter(|i| i.tags.iter().any(|t| t == "eat"))
+            .filter(|i| eats(&i.tags))
             .map(|i| i.id.as_str())
+            .chain(
+                reg.tasks
+                    .values()
+                    .filter(|t| eats(&t.allowed_in))
+                    .map(|t| t.id.as_str()),
+            )
             .collect();
         assert!(meals.contains("bakery.breakfast") && meals.contains("stove.cook"));
         sim.set_decision_logging(true);
@@ -1145,17 +1195,17 @@ fn nobody_repeats_a_meal_while_fed() {
                         .iter()
                         .filter(|t| t.need == "hunger" || t.need == "thirst")
                         .all(|t| t.value >= FED);
-                    if meals.contains(c.interaction_id.as_str()) {
+                    if meals.contains(c.task_id.as_str()) {
                         meals_taken += 1;
                         assert!(
-                            !(fed && last.get(&id) == Some(&c.interaction_id)),
+                            !(fed && last.get(&id) == Some(&c.task_id)),
                             "Seed {seed}: {id} nimmt {} um {} erneut, satt: {:?}",
-                            c.interaction_id,
+                            c.task_id,
                             d.at,
                             c.need_terms
                         );
                     }
-                    last.insert(id, c.interaction_id.clone());
+                    last.insert(id, c.task_id.clone());
                 }
             }
         }
@@ -1166,12 +1216,110 @@ fn nobody_repeats_a_meal_while_fed() {
     }
 }
 
+/// Interaktionen, die Tasks nur als spätere Alternative eines `FirstOf`
+/// erreichen und die auch kein impliziter Kandidat sind (sie wechseln Ware,
+/// `goods::moves_goods`). Gelaufen wird über alle Tasks ohne Eingaben;
+/// `SubTask` erbt die Lage seines Aufrufs, ein verschachteltes `FirstOf` auch.
+/// `Interact(tag: …)` zählt für jede Interaktion mit dem Tag, `Queue` für
+/// seinen Dienst. Eine Interaktion gehört nur dazu, wenn **jedes** Vorkommen
+/// hinter der ersten Alternative liegt.
+fn fallback_only_interactions(reg: &Registry) -> BTreeSet<String> {
+    fn walk<'a>(
+        reg: &'a Registry,
+        steps: &'a [city_content::StepDef],
+        fallback: bool,
+        seen: &mut BTreeSet<(&'a str, bool)>,
+        found: &mut BTreeMap<String, bool>,
+    ) {
+        use city_content::StepDef;
+        let note = |id: &str, found: &mut BTreeMap<String, bool>| {
+            let only = found.entry(id.to_owned()).or_insert(true);
+            *only &= fallback;
+        };
+        for step in steps {
+            match step {
+                StepDef::Interact { id: Some(id), .. } => note(id, found),
+                StepDef::Interact { tag: Some(tag), .. } => {
+                    for i in reg.interactions.values().filter(|i| i.tags.contains(tag)) {
+                        note(&i.id, found);
+                    }
+                }
+                StepDef::Interact { .. } | StepDef::GoTo(_) | StepDef::Wait { .. } => {}
+                StepDef::Queue { serves, .. } => note(serves, found),
+                StepDef::FirstOf(alternatives) => {
+                    for (n, alt) in alternatives.iter().enumerate() {
+                        walk(
+                            reg,
+                            std::slice::from_ref(alt),
+                            fallback || n > 0,
+                            seen,
+                            found,
+                        );
+                    }
+                }
+                StepDef::SubTask { task, .. } => {
+                    if let Some(def) = reg.tasks.get(task)
+                        && seen.insert((def.id.as_str(), fallback))
+                    {
+                        walk(reg, &def.steps, fallback, seen, found);
+                    }
+                }
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut found: BTreeMap<String, bool> = BTreeMap::new();
+    for def in reg.tasks.values().filter(|t| t.inputs.is_empty()) {
+        if seen.insert((def.id.as_str(), false)) {
+            walk(reg, &def.steps, false, &mut seen, &mut found);
+        }
+    }
+    found
+        .into_iter()
+        .filter(|(id, only)| {
+            *only
+                && reg
+                    .interactions
+                    .get(id.as_str())
+                    .is_some_and(crate::goods::moves_goods)
+        })
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Auf dem echten Content ist genau `pantry.store` ein reiner Ausweichzweig
+/// (in `shop.buy_bread` hinter `food.eat_now`). Kommt eine weitere
+/// Interaktion dazu, prüft der Wochen-Test sie nur noch über die Vereinigung
+/// der Seeds; das soll eine bewusste Änderung sein.
+#[test]
+fn fallback_only_interactions_of_the_content() {
+    let reg = registry();
+    assert_eq!(
+        fallback_only_interactions(&reg),
+        BTreeSet::from(["pantry.store".to_owned()])
+    );
+}
+
 /// Issue #46 (Notiz 0017): Jede NPC-Interaktion eines im Mini-Viertel
 /// platzierten Objekts startet in sieben Tagen mindestens einmal (je Seed 1–3).
 /// Fängt Interaktionen, die die Anlass-Regel nie anbietet, etwa weil ihr
 /// Hauptbedürfnis nie spürbar wird.
+///
+/// Ausnahme (Notiz 0025, E4): Interaktionen, die nur als spätere Alternative
+/// eines `FirstOf` erreichbar sind ([`fallback_only_interactions`], heute
+/// `pantry.store`), müssen nur auf **einem** der Seeds 1–3 starten. Ob ein
+/// solcher Zweig kommt, entscheidet der Zustand im Moment des `FirstOf`
+/// (`pantry.store` nur, wenn jemand satt mit Brot heimkommt), nicht die
+/// Anlass-Regel. Je Seed hinge der Test an wenigen Würfen: Ohne zweiten
+/// Stehtisch im Kiosk startete `pantry.store` auf den Seeds 1 und 3 genau
+/// einmal, mit ihm auf Seed 1 nie. Dass der Zweig funktioniert, sichert
+/// `goods::gate_tests::satiated_buyer_stores_bread_hungry_buyer_eats`
+/// deterministisch.
 #[test]
 fn every_placed_npc_interaction_starts_within_a_week() {
+    let fallback = fallback_only_interactions(&registry());
+    let mut started_anywhere: BTreeSet<String> = BTreeSet::new();
+    let mut expected_anywhere: BTreeSet<String> = BTreeSet::new();
     for seed in [1, 2, 3] {
         let (reg, mut sim) = populated(seed);
         let placed: BTreeSet<&str> = reg
@@ -1198,21 +1346,40 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             .filter(|id| reg.interactions[id.as_str()].actors.len() <= 1)
             .cloned()
             .collect();
+        // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft
+        // an der Interaktion). `goods.take_*` gibt es seit #49 nur als
+        // Schritt (nur NPCs in Tasks, kein impliziter Kandidat).
         let mut started: BTreeSet<String> = BTreeSet::new();
         for day in 1..=7 {
             sim.run_until(SimTime::at(day, 0, 0), true);
             for ev in sim.drain_task_events() {
-                if matches!(ev.kind, TaskEventKind::Started { .. }) {
-                    started.insert(ev.task_id.clone());
+                match ev.kind {
+                    TaskEventKind::Started { .. } => {
+                        started.insert(ev.task_id.clone());
+                    }
+                    TaskEventKind::Arrived { .. } => {
+                        started.extend(ev.interaction_id.clone());
+                    }
+                    _ => {}
                 }
             }
         }
-        let missing: Vec<&String> = expected.difference(&started).collect();
+        let missing: Vec<&String> = expected
+            .difference(&started)
+            .filter(|id| !fallback.contains(*id))
+            .collect();
         assert!(
             missing.is_empty(),
             "Seed {seed}: nie gestartet: {missing:?}"
         );
+        started_anywhere.extend(started);
+        expected_anywhere.extend(expected.intersection(&fallback).cloned());
     }
+    let missing: Vec<&String> = expected_anywhere.difference(&started_anywhere).collect();
+    assert!(
+        missing.is_empty(),
+        "Seeds 1–3: Ausweichzweig nie gestartet: {missing:?}"
+    );
 }
 
 /// Profil #42: Der gepflegte Index „Objekte nach Ort“ entspricht genau dem

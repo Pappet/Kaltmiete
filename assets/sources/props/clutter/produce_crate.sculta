@@ -1,0 +1,77 @@
+# Obst- und Gemüsekiste (props/clutter/produce_crate.glb)
+# Kaltmiete Basic Asset – Flache Kunststoff-Klappkiste mit Äpfeln, Kartoffeln und Möhren (40×30×24 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+# Vorgesehen für Tafel-Raum (`food_bank`) und Kiosk-Lager.
+
+w = 0.40
+d = 0.30
+h = 0.195
+
+# Klappkisten-Körper in Anthrazit-Grün mit Eckpfosten, Tragegriffen und Lüftungsschlitzen
+_outer = box(w, d, h, z0=0)
+  | bevel(vertical, 0.014, segs=2)
+  | bevel(top_rim, 0.005, segs=1)
+_inner = box(w - 0.032, d - 0.032, h, z0=0.016)
+_handle_l = box(0.06, 0.10, 0.032, at=(-w/2, 0, h - 0.044))
+_handle_r = box(0.06, 0.10, 0.032, at=( w/2, 0, h - 0.044))
+
+# Vertikale Lüftungsschlitze an Vorder- und Rückseite (-Y / +Y)
+_slots_fb = [
+    box(0.018, d + 0.04, 0.082, at=(-0.115 + i * 0.046, 0, 0.082))
+    for i in range(6)
+]
+_slots_lr = [
+    box(w + 0.04, 0.018, 0.052, at=(0, -0.075 + i * 0.050, 0.068))
+    for i in range(4)
+]
+
+_crate_cut = _outer | cut(_inner) | cut(_handle_l) | cut(_handle_r) | cut(union(_slots_fb + _slots_lr))
+
+# Verstärkter oberer Stapelrand rundum
+_rim = (box(w + 0.008, d + 0.008, 0.020, z0=h - 0.020)
+  | bevel(vertical, 0.014, segs=2)
+  | bevel(top_rim, 0.004, segs=1)
+  | cut(box(w - 0.026, d - 0.026, 0.030, z0=h - 0.025)))
+
+crate = union([_crate_cut, _rim])
+  | mat("crate_charcoal", color=(0.24, 0.27, 0.25), roughness=0.56)
+
+# Füll-Unterbau innen (Kartoffel- und Gemüsebett unterhalb der Grifflöcher)
+_bed = box(w - 0.044, d - 0.044, 0.082, z0=0.018)
+
+# Kartoffeln (mittlerer Bereich, unregelmäßige Knollen bis z ≈ 0,22 m)
+potatoes = union([_bed] + [
+    sphere(0.034, segs=14, rings=10) | scale(1.25, 0.92, 0.82) | rot(10, -14, i * 35) | move(-0.02 + (i % 2) * 0.052, -0.07 + floor(i / 2) * 0.068, 0.132)
+    for i in range(6)
+] + [
+    sphere(0.033, segs=14, rings=10) | scale(1.20, 0.90, 0.82) | rot(-8, 12, i * 42) | move(-0.01 + (i % 2) * 0.044, -0.04 + floor(i / 2) * 0.068, 0.185)
+    for i in range(4)
+]) | smooth(35) | mat("potato_ochre", color=(0.72, 0.58, 0.36), roughness=0.86)
+
+# Rote Äpfel (linker Bereich, geschichtet bis z ≈ 0,24 m)
+apples_red = union([
+    sphere(0.036, segs=16, rings=12) | move(-0.125 + (i % 2) * 0.066, -0.072 + floor(i / 2) * 0.070, 0.132)
+    for i in range(6)
+] + [
+    sphere(0.035, segs=16, rings=12) | move(-0.115 + (i % 2) * 0.054, -0.042 + floor(i / 2) * 0.066, 0.198)
+    for i in range(4)
+]) | smooth(35) | mat("apple_red", color=(0.76, 0.18, 0.16), roughness=0.40)
+
+# Möhren (rechter Bereich, Bündel sauber innerhalb der Kistenwände bis z ≈ 0,23 m)
+carrots = union([
+    cone(0.017, 0.007, 0.135, segs=12)
+    | rot(86, -6, -10 + i * 7)
+    | move(0.095 + (i % 2) * 0.032, -0.035 + floor(i / 2) * 0.046, 0.140)
+    for i in range(6)
+] + [
+    cone(0.016, 0.007, 0.130, segs=12)
+    | rot(84, 5, 6 - i * 8)
+    | move(0.092 + i * 0.025, -0.015, 0.190)
+    for i in range(3)
+]) | smooth(35) | mat("carrot_orange", color=(0.86, 0.40, 0.12), roughness=0.54)
+
+# Grünes Möhrenkraut an den Möhrenköpfen (innerhalb der Kiste)
+carrot_tops = union([
+    cyl(0.006, 0.034, segs=8, axis=y, at=(0.095, 0.048, 0.196)),
+    cyl(0.006, 0.032, segs=8, axis=y, at=(0.120, 0.052, 0.200)),
+]) | mat("veg_green", color=(0.24, 0.52, 0.22), roughness=0.66)
