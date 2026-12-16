@@ -1,6 +1,7 @@
 # Umsetzungsplan bis zum MVP
 
-- **Stand:** 2026-12-09, freigegeben
+- **Stand:** 2026-12-09, freigegeben; ergänzt 2026-12-16 um Pfand sammeln
+  (2.15, 3.12, 4.15; Abschnitt 7)
 - **Grundlage:** `docs/projektplan.md` (Projektplan 2.0); der Schnitt ist in
   `docs/decisions/0003-mvp-schnitt.md` festgehalten
 - **Regel:** Wo dieser Plan nichts sagt, gilt der Projektplan. Wo er bewusst
@@ -41,6 +42,12 @@ M5 wird regulärer Teil von Phase 5.
 - [ ] Schlafen läuft im Zeitraffer bis zur Weckzeit und endet bei Ereignissen.
 - [ ] Ein automatisierter Testspieler (Autopilot, headless) überlebt 14 Spieltage
       nur durch eigene Arbeit und zahlt jede Miete.
+- [ ] Der Autopilot-Testspieler sammelt headless einen Spieltag lang Pfandflaschen
+      (aufheben, Mülleimer durchsuchen, tragen, in der Wohnung lagern) und gibt sie
+      am Automaten ab; jede Auszahlung an seine Haushaltskasse entspricht auf den
+      Cent dem Pfandwert der abgegebenen Gegenstände. Ein NPC-Flaschensammler
+      sammelt im selben Viertel. Im Spieltest (4.14) werden
+      Aufheben, Ablegen, Wegwerfen und Abgeben einmal von Hand gespielt.
 - [ ] Wer die Miete nicht zahlt, durchläuft Mahnung, Kündigung und Räumung und
       landet in der Notunterkunft; Tafel und Gelegenheitsjobs ermöglichen den
       Wiedereinstieg.
@@ -76,9 +83,10 @@ Renovierung mit Materialstufen · Wetter, Schnee, Jahreszeitenwechsel (feste
 Jahreszeit Spätherbst) · alle
 Status-Effekte außer Erkältung und Erschöpfung · Bankkredit (das erste Haus wird
 über ein festes Makler-Angebot mit vorgegebener Finanzierung gekauft, siehe
-Abbruchkriterien im Projektplan) · Handel und Trödelladen · Pendeljob für den
-Spieler · Einbruch und Diebstahl · Audio · Telefon als eigenes Gerät (im MVP ein
-einfaches Overlay mit Nachrichtenliste).
+Abbruchkriterien im Projektplan) · Handel und Trödelladen (Pfand sammeln gehört
+dagegen zum MVP) · Pendeljob für den Spieler · Einbruch und Diebstahl · Gewicht
+beim Tragen, Werfen und Physik loser Gegenstände · Pfandbon · Audio · Telefon als
+eigenes Gerät (im MVP ein einfaches Overlay mit Nachrichtenliste).
 
 ## 2. Schnitt über die Phasen des Projektplans
 
@@ -105,8 +113,9 @@ Schnittstellen, damit MVP-Code nicht weggeworfen werden muss.
 | 2a | Raumklima und Heizung | **reduziert** | eine Temperatur pro Raum; das MVP spielt in einer festen Jahreszeit (Spätherbst) mit fester Tageskurve der Außentemperatur aus `balance.ron` |
 | 2a | Wetter, Schnee | **nein** | |
 | 2a | Verschleiß und Defekte, Handwerker | **reduziert** | nur Heizung, Wasserhahn, Herd, Bett |
+| 2a | Gegenstände mit Ort, Tragen, Pfand | **reduziert** | Getränke mit Pfand nur im Kiosk, ein Pfandautomat, öffentliche Mülleimer, Stadtreinigung als System ohne Agent, Flaschensammler; Größenklassen statt Gewicht; Auszahlung ohne Bon; das Phase-2a-Kriterium „Flaschensammler“ ist kein eigenes M2-Gate-Kriterium (2.15) |
 | 2a | Randfall-Regeln 1–3 | **ja** | Ladenschluss, Haushalt, Tafel/Sozialleistung |
-| – | Randfall-Regel 4 (Spieler als Störfaktor) | **reduziert** | Reservierungen des Spielers verfallen nach 30 Echtsekunden Inaktivität; NPCs gleiten am Spieler vorbei (keine Agent-Kollision im MVP); Diebstahl ist nicht möglich, fremde Gegenstände sind nicht nehmbar |
+| – | Randfall-Regel 4 (Spieler als Störfaktor) | **reduziert** | Reservierungen des Spielers verfallen nach 30 Echtsekunden Inaktivität; NPCs gleiten am Spieler vorbei (keine Agent-Kollision im MVP); Diebstahl ist nicht möglich: nehmbar sind nur herrenlose und eigene Gegenstände |
 | – | Randfall-Regel 5 (Türen, Innenraumlicht) | **reduziert** | Türblätter ohne Kollision, öffnen beim Betreten des Portals; abgeschlossene Wohnungstüren über den Portal-Zustand; Licht an bei Belegung und Dunkelheit, ohne Energiekosten; keine Engstellen-Reservierung |
 | 2a | Gebäude-Validator | **reduziert** | Regeln für RON-Grundrisse (erreichbar, Slots frei) |
 | 2b | Mietverträge, Miete, Mahnwesen, Räumung | **ja** | |
@@ -120,7 +129,7 @@ Schnittstellen, damit MVP-Code nicht weggeworfen werden muss.
 | 3b | Figuren, Animation, Materialstufen | **nein** | |
 | 4 | Spieler-Agent, HUD, Bedürfnisse, Konto, Mietvertrag | **ja** | |
 | 4 | Aktive Ausführung | **reduziert** | nur Kassieren aktiv, alles andere automatisch |
-| 4 | Wege zum Geld | **reduziert** | feste Stelle Bäckerei, Gelegenheitsjobs am Schwarzen Brett |
+| 4 | Wege zum Geld | **reduziert** | feste Stelle Bäckerei, Gelegenheitsjobs am Schwarzen Brett, Pfand sammeln |
 | 4 | Zeitraffer, Autopilot | **ja** | |
 | 4 | LOD 0/1/2 | **reduziert** | zwei Stufen ohne LOD 1, siehe Abschnitt 2.1 |
 | 4 | Speichern und Laden | **reduziert** | Version 1, Ladebericht nur für fehlende Objekte |
@@ -240,11 +249,17 @@ Phase 2a und 2b.
 | 2.12 | Balancing-Profil `content/balance.ron`; Wirtschafts-Jahreslauf (56 Tage) in CI | [H] |
 | 2.13 | ~~Validator für RON-Grundrisse und Content (Erreichbarkeit, Slots, Referenzen) in CI~~ – erledigt (#59, Notiz 0020) | [H] |
 | 2.14 | Monitor: Wirtschaft, Gebäude mit Zuständen und Defekten, Mietverträge, Warnungen | [H] / [P] |
+| 2.15 | Gegenstände in der Welt und Pfand, in drei Teilen: (A) lose Gegenstände, Tragkapazität, Aufheben und Ablegen, Räumen durch die Stadtreinigung; (B) Getränke mit Pfand, Pfandautomat im Kiosk, öffentliche Mülleimer; (C) Flaschensammler, Szenario `pfand_7_tage` | [H] |
 
 **Gate:** „Einkaufen mit Kasse“ mit Abbruch in jedem Schritt · Heizungsausfall
 bis zur Reparatur kausal korrekt, inklusive Erkältung · zahlungsunfähiger
 NPC-Mieter durchläuft Mahnwesen und Räumung · Geld-Erhaltung über 56 Spieltage ·
 alle Szenario-Erwartungen der vorhandenen Systeme grün.
+
+2.15 hat kein eigenes Gate-Kriterium. Es folgt auf 2.5 und kommt möglichst vor
+2.12, damit der Jahreslauf die Pfandströme enthält. Ist es vor dem Gate fertig,
+gehören seine Erwartungen zu den „vorhandenen Systemen“, und `mini_56_tage` muss
+mit ihnen grün sein.
 
 ---
 
@@ -266,6 +281,7 @@ Reduzierte Fassung von Phase 3a.
 | 3.9 | Beobachterkamera (Bevy-Flugkamera) und Debug-Overlay (Ticks, LOD, Agent unter Fadenkreuz) | [P] |
 | 3.10 | Spike Raum-Zeit-Skala am Graubox-Gehweg: 1:10, 1:12, 1:15; Entscheidung 0006 | [P] |
 | 3.11 | Tageslicht: Sonnenstand nach Uhrzeit, Innenräume abgedunkelt | [P] |
+| 3.12 | Lose Gegenstände als Props an ihrer Simulations-Pose (Modelle aus `assets/sources/props/clutter`), im Fadenkreuz mit Kontexthinweis; Pfandautomat mit dem Modell aus #81 (`props/shop/deposit_machine`). LOD 0: NPCs gehen zur Pose eines Gegenstands und legen vor den Füßen ab; ungültige Posen (Möbel, Türöffnung) werden deterministisch auf den nächsten gültigen Punkt versetzt. Nach 2.15 und 3.4, nicht im M3-Gate | [H] LOD 0 / [P] Ansicht |
 
 **Gate:** Der Morgen eines Bäckers (aufstehen, Bad, Weg zur Bäckerei, Arbeit
 an der Theke) ist mit Kapseln in 3D nachvollziehbar und in First-Person
@@ -295,6 +311,7 @@ Ziel: Das Spiel ist als Mieter spielbar. Reduzierte Fassung von Phase 4.
 | 4.12 | Tagesrückblick nach dem Schlafen (Einnahmen, Ausgaben, Ereignisse) | [P] |
 | 4.13 | Szenario-Start „Tag 5, 18:00“ zum schnellen Testen einzelner Situationen | [H] |
 | 4.14 | Spieltest-Protokoll (3 Spieltage), Befunde in `docs/playtests/` | [P] |
+| 4.15 | Pfand sammeln als Spieler: Intent `UseItem` (Aufheben, Ablegen mit Ablagepose, Wegwerfen, Umlagern zwischen Hand und Tasche), Mülleimer durchsuchen, Leergut in der eigenen Wohnung lagern, Pfandautomat; gehaltener Gegenstand vor der Kamera; Autopilot sammelt Pfand; ein NPC-Flaschensammler in `mini.ron`; Szenario mit Sammler und Autopilot-Sammler: Anteil des Spielers am Leergut mindestens 40 % | [H] Regeln / [P] Gefühl |
 
 **Gate:** alle Abnahmekriterien **MVP-Mieter** (Abschnitt 1).
 
@@ -324,6 +341,9 @@ Ziel: Der Schritt vom Mieter zum Eigentümer ist einmal vollständig spielbar.
   reihenfolgeabhängigen Ergebnissen arbeiten zweiphasig und sortiert nach ID.
 - **Szenario-Erwartungen:** Die festen Erwartungen des Projektplans werden in
   `city_headless` als Prüfungen umgesetzt, sobald das betroffene System existiert.
+- **Erhaltung:** Geld bewegt nur die Buchungsfunktion, Gegenstände nur die
+  Ortsfunktion. Geld- und Warenerhaltung gelten für jede neue Mechanik und werden
+  über Zähler im Zustand geprüft, nicht über Debug-Protokolle.
 - **Monitor zuerst:** Jede neue Mechanik bekommt eine Ansicht oder Kennzahl im
   Monitor, bevor sie in 3D sichtbar wird.
 - **Benchmarks:** `cargo bench -p city_sim` ab M1 bei jedem Meilenstein,
@@ -366,3 +386,9 @@ Am 2026-12-09 freigegeben:
 | Grafikstil im MVP | Graubox; endgültiger Stil nach dem MVP (0005) |
 | Kauf des ersten Hauses | festes Makler-Angebot mit vorgegebener Finanzierung statt Bankkredit (Teil von 0003) |
 | Einstieg in M3 | parallel zu M2, sobald M1 abgenommen ist |
+
+Am 2026-12-16 ergänzt:
+
+| Entscheidung | Ergebnis |
+| --- | --- |
+| Pfand sammeln im MVP | aufgenommen: Simulation in M2 (2.15), Darstellung in M3 (3.12), Spieler in M4 (4.15); Handel und Trödelladen bleiben draußen. Verbindlich ist die Schnitt-Tabelle (Entscheidung 0003) |
