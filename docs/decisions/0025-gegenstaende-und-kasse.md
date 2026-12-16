@@ -190,7 +190,8 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
 - `staff.meal` (O3) ist gebaut. Nach der Festlegung kommt es nur, wenn die
   Sonde rot zeigt. Ohne `staff.meal` war `mini_7_tage` nach F7 rot
   (Verkäuferin Tag 1 mehr als 120 min unter Hunger 10). Statt eines Tisches
-  im Personalraum der Bäckerei stehen zwei Tische, einer auch im Kiosk-Lager.
+  im Personalraum der Bäckerei stehen dort und im Kiosk-Lager je zwei (erst
+  je einer, der zweite seit daed059, siehe Robustheit nach F7).
 - **Kühlschränke in `mini` fehlen** (Entwurf, Commit 11). Mit ihnen allein
   werden drei Tests auf den Seeds 1–3 bzw. 1–12 rot, grün nur zusammen mit
   zwei offenen Entscheidungen (siehe Folgen). Der Typ `fridge` und der Task
@@ -317,8 +318,9 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   Frühstück im Kühlschrank (Seeds 8 und 21). Ohne O11 (0–3 Brote je Lauf,
   22 von 36 Läufen ohne Brotkauf) ist das kein belastbarer Befund; eine
   Obergrenze ist nach den Messungen mit O11 nicht nötig.
-- **Robustheit nach F7:** Die Test-Seeds 1–3 sind grün. Mit einem
-  Personaltisch je Betrieb lag auf den Seeds 4, 8, 10 und 11 ein Verkäufer
+- **Robustheit nach F7:** Die Test-Seeds 1–3 sowie 4, 8, 10 und 11 sind
+  grün. Mit einem Personaltisch je Betrieb lag auf den Seeds 4, 8, 10 und
+  11 ein Verkäufer
   oder Bäcker 140–310 min unter Hunger 10, auf Seed 8 zweimal (Tag 4 und
   Tag 6); vor #49 hatte keiner der Seeds 1–36 einen solchen Fall (vor #49
   mit der Testfixture gemessen, nicht mit dem echten Content). In
@@ -348,6 +350,9 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   Bäcker-Muster: Essen war Kandidat, nie belegt, verlor den Wurf, danach
   sperrte die Aufbruchsregel. `nobody_stays_critical_for_two_hours_seeds_1_to_12`
   zeigt das und läuft bis zu einer Entscheidung nur mit `--ignored`.
+  `nobody_stays_critical_for_two_hours` prüft neben den Seeds 1–3 auch 4,
+  8, 10 und 11 und sichert so den zweiten Tisch: Ohne ihn wird er auf genau
+  diesen vier Seeds rot (Mutationsprobe).
   Gemessen, aber nicht übernommen (Seeds 1–36, Episoden über 120 min):
   Wecken bei freiem Essplatz 4, zusammen mit dem zweiten Tisch 2–3 (auf
   1–12 je nach Fassung 0 oder 1, Seed 2 genau an der Grenze); Aufbruchsregel
@@ -372,7 +377,9 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   sah 1 gegen 3, die Nachmessung 0 gegen 0). Der Entwurf (6.5) nannte die
   Kosten vernachlässigbar; das trifft nicht zu. Die größten Posten sind
   `estimate_step`, `select_object` und `best_place_of_type`. Gemeldet, nicht
-  optimiert.
+  optimiert. Der zweite Personaltisch kostet nichts Messbares: `last_300`
+  mit einem gegen zwei Tische je Betrieb (je 3 Läufe im Wechsel) 35,7 /
+  38,7 / 37,8 s gegen 34,7 / 44,3 / 38,9 s, innerhalb der Streuung.
 - **Grenzen bis 2.15:** Rückgabe ohne Weg zum Regal, unbegrenzte Tasche, kein
   herrenloser Posten. `AdmissionOpenOnArrival` und `StaffOnDuty` wirken in
   der Schätzung und beim Start eines Untertasks. Die Laufzeitprüfung nutzt
