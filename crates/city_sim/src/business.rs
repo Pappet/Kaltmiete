@@ -523,7 +523,8 @@ pub(crate) fn staff_changed(world: &mut World, agent: AgentId) {
     for account in &affected {
         rebuild_business(world, account);
     }
-    refresh_derived(world);
+    let now = world.resource::<Clock>().now;
+    refresh_derived(world, now);
 }
 
 /// Nimmt die Betriebe des Viertels auf (nach den Konten in
@@ -586,13 +587,16 @@ pub(crate) fn add_district(world: &mut World, registry: &Registry, district: &st
             build_day(world, account, now.day() + 1, now);
         }
     }
-    refresh_derived(world);
+    refresh_derived(world, now);
 }
 
 /// Baut [`CustomerHoursView`] und [`BusinessSchedule`] aus [`Businesses`]
-/// neu. Nach jeder Änderung an `Businesses` aufrufen.
-pub(crate) fn refresh_derived(world: &mut World) {
-    let now = world.resource::<Clock>().now;
+/// neu. Nach jeder Änderung an `Businesses` aufrufen: außerhalb des
+/// Zeitplans (Bevölkern, Spawn, Wegzug; der Tick `now` läuft noch) mit
+/// `from = now`, in [`business_tick`] mit `from = now + 1` (der Tick ist
+/// abgearbeitet). So steht in `BusinessSchedule` im vollen Lauf und mit
+/// Ereignissprung derselbe Wert.
+pub(crate) fn refresh_derived(world: &mut World, from: SimTime) {
     let mut hours = CustomerHours::default();
     {
         let catalog = &world.resource::<BusinessCatalog>().0;
@@ -619,7 +623,7 @@ pub(crate) fn refresh_derived(world: &mut World) {
             }
         }
     }
-    let next = world.resource::<Businesses>().next_event_tick(now);
+    let next = world.resource::<Businesses>().next_event_tick(from);
     world.insert_resource(CustomerHoursView(Arc::new(hours)));
     world.insert_resource(BusinessSchedule { next });
 }
@@ -700,7 +704,7 @@ pub fn business_tick(world: &mut World) {
         changed = true;
     }
     if changed || due {
-        refresh_derived(world);
+        refresh_derived(world, now + 1);
     }
 }
 

@@ -384,6 +384,12 @@ fn fast_path_matches_full_run_with_business() {
         sim.run_until(t(2, 6, 0), fast);
         let businesses = sim.world().resource::<Businesses>().clone();
         let schedule = *sim.world().resource::<BusinessSchedule>();
+        // Abgeleitetes ist nach dem Lauf dasselbe wie frisch gebaut.
+        let view = sim.world().resource::<CustomerHoursView>().0.clone();
+        let now = sim.now();
+        refresh_derived(sim.world_mut(), now);
+        assert_eq!(*sim.world().resource::<BusinessSchedule>(), schedule);
+        assert_eq!(*sim.world().resource::<CustomerHoursView>().0, *view);
         (sim.state_hash(), businesses, schedule)
     };
     let full = run(false);
@@ -401,7 +407,8 @@ fn state_hash_covers_business_state_only() {
     let (mut sim, _) = business_world(9, true);
     let base = sim.state_hash();
     // Abgeleitetes neu bauen ändert den Hash nicht.
-    refresh_derived(sim.world_mut());
+    let now = sim.now();
+    refresh_derived(sim.world_mut(), now);
     assert_eq!(sim.state_hash(), base);
     // Phase, Fenster, Dienst und Zähler gehen ein.
     let mutations: [fn(&mut BusinessState); 4] = [
