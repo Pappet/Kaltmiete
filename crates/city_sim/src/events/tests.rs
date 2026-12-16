@@ -641,6 +641,64 @@ fn enqueued_call_interrupts_once_the_next_step_allows_it() {
     assert_eq!(run_case(true), run_case(false));
 }
 
+/// Review zu Mehrpersonen-Interaktionen mit Geld: `MoneyAtLeast` gilt nur für
+/// das zahlende Mitglied (Slot des ersten Akteurs, wie `TransferMoney`). Ein
+/// Bäcker ohne Haushaltskasse bedient eine zahlende Kundin; sie zahlt genau
+/// einmal, in beiden `AgentId`-Reihenfolgen.
+#[test]
+fn money_condition_binds_only_the_paying_member() {
+    use crate::economy::{Ledger, household_balance};
+    use crate::population::HouseholdMember;
+    use city_core::rules::{Condition, MoneyParty};
+    use city_core::{FlowCategory, HouseholdId, Money};
+    let mut reg = test_registry();
+    let handover = reg.interactions.get_mut(HANDOVER).unwrap();
+    handover
+        .conditions
+        .push(Condition::MoneyAtLeast(Money::from_euros(5)));
+    handover.effects.push(Effect::TransferMoney {
+        from: MoneyParty::ActorHousehold,
+        to: MoneyParty::OutsideWorld(FlowCategory::WalkInCustomers),
+        amount: Money::from_euros(3),
+    });
+    reg.validate().unwrap();
+    for customer_id in [CUSTOMER, AgentId(200)] {
+        let mut sim = setup(&reg, 13);
+        let baker = spawn_baker(&mut sim, BAKER, "bakery_floor");
+        assert_eq!(household_balance(sim.world(), baker), None);
+        let customer = spawn_customer(&mut sim, customer_id);
+        let household = HouseholdId(1);
+        sim.world_mut()
+            .entity_mut(customer)
+            .insert(HouseholdMember(household));
+        sim.world_mut()
+            .resource_mut::<Ledger>()
+            .open_account(
+                crate::economy::AccountId::Household(household),
+                Money::from_euros(100),
+                false,
+            )
+            .unwrap();
+        begin_queue(&mut sim, customer_id, customer);
+        settle_queues(sim.world_mut());
+        let until = sim.now() + 20 * MINUTE;
+        let events = run(&mut sim, until);
+        assert!(
+            of(&events, BAKER)
+                .iter()
+                .any(|(_, k)| *k == TaskEventKind::Finished),
+            "Kunde {customer_id:?}: {events:?}"
+        );
+        assert!(served(&events, customer_id), "{events:?}");
+        assert!(aborts(&events, customer_id).is_empty(), "{events:?}");
+        assert_eq!(
+            household_balance(sim.world(), customer),
+            Some(Money::from_euros(97))
+        );
+        assert_eq!(household_balance(sim.world(), baker), None);
+    }
+}
+
 /// Zu Abnahme 2: Effekte über die Zeit gelten bei einer Unterbrechung
 /// anteilig, genau wie ohne Unterbrechung bis zu diesem Tick.
 #[test]

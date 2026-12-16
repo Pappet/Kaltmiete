@@ -59,6 +59,10 @@ Randbedingungen wie in Notiz 0021:
   - Welt- und Geldeffekte (`SetFlag`, `SetCondition`, `TransferMoney`)
     wirken genau einmal beim Mitglied im Slot des ersten Akteurs. Deshalb
     steht die Kundin in `counter.handover` zuerst.
+  - Ebenso gilt die Bedingung `MoneyAtLeast` nur für dieses zahlende
+    Mitglied (`objects::pays_once`, dieselbe Regel wie für die Effekte).
+    Sonst könnte ein Bäcker ohne Haushaltskasse eine bezahlte Übergabe nie
+    annehmen, und die zahlungsfähige Kundin ginge aus Ungeduld.
 - Bricht ein Mitglied einen laufenden Joint ab, entfernt `leave_joint` zuerst
   den ganzen Eintrag. Danach bricht jedes übrige Mitglied genau einmal mit
   „Mitakteur fehlt“ ab, ohne Rekursion und nach `AgentId`.

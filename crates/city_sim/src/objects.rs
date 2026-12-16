@@ -304,6 +304,9 @@ pub(crate) fn check_contract(
             }
             // M2-Bedingungen (Inventar, Eigentum/Rechte) werden ab M2 ausgewertet.
             Condition::InventoryHasTag(_) | Condition::MayModify => {}
+            // Nur das zahlende Mitglied (Issue #48): Bei mehreren Akteuren
+            // zahlt allein der Slot des ersten (`TransferMoney`).
+            Condition::MoneyAtLeast(_) if !pays_once(interaction, slot) => {}
             Condition::MoneyAtLeast(min) => {
                 if !crate::economy::money_condition_met(*min, balance) {
                     return Err(InteractionError::ConditionFailed(cond.clone()));
@@ -312,6 +315,16 @@ pub(crate) fn check_contract(
         }
     }
     Ok(())
+}
+
+/// Wirken Welt- und Geldeffekte (und gilt `MoneyAtLeast`) für den Akteur im
+/// Slot `slot`? Bei mehreren Akteuren genau einmal, beim Slot des ersten
+/// Akteurs der Liste (Issue #48); bei einem Akteur immer.
+pub(crate) fn pays_once(interaction: &Interaction, slot: &str) -> bool {
+    interaction
+        .actors
+        .first()
+        .is_none_or(|first| interaction.actors.len() <= 1 || first.slot == slot)
 }
 
 /// Zieht eine deterministische Dauer in Ticks innerhalb `[min, max]` aus dem
@@ -436,8 +449,7 @@ pub fn advance_interactions(world: &mut World) {
         // beim Mitglied im ersten Slot der Akteurliste; Bedürfnisse bei jedem.
         let applies_once = interaction
             .as_ref()
-            .and_then(|i| i.actors.first())
-            .is_none_or(|first| first.slot == active.slot);
+            .is_none_or(|i| pays_once(i, &active.slot));
         let mut obj_state = world.get_mut::<ObjectState>(active.object_entity);
         if let (Some(interaction), Some(needs)) = (interaction.as_ref(), needs.as_mut()) {
             let state = obj_state.as_deref_mut().filter(|_| applies_once);
