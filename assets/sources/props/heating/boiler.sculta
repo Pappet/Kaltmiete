@@ -1,0 +1,138 @@
+# Zentralheizungs-Heizkessel (props/heating/boiler.glb)
+# Kaltmiete Basic Asset – Altbau-Keller-Heizkessel (72×86×126 cm, mit Rohren bis 158 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Bedienfront & Brennerklappe (+Z in glTF), +Y ist Rückseite mit Abgasrohr (-Z in glTF).
+
+w = 0.72
+d = 0.84
+h = 1.24
+
+# Schwerer Gusseisen-/Stahlsockel mit vier Stellfüßen (Boden exakt bei z = 0)
+_foot = box(0.08, 0.08, 0.04, z0=0)
+_plinth = box(w - 0.04, d - 0.06, 0.05, z0=0.035)
+base_stand = union([
+    _foot | move(-w/2 + 0.06, -d/2 + 0.06, 0),
+    _foot | move( w/2 - 0.06, -d/2 + 0.06, 0),
+    _foot | move(-w/2 + 0.06,  d/2 - 0.06, 0),
+    _foot | move( w/2 - 0.06,  d/2 - 0.06, 0),
+    _plinth,
+]) | mat("cast_iron", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.44)
+
+# Isolierter Kesselkorpus (klassisches Keller-Heizungsblau)
+_body_main = box(w, d, h - 0.08, z0=0.08)
+  | bevel(vertical, 0.020, segs=2)
+  | bevel(top_rim, 0.014, segs=2)
+_burner_recess = box(0.42, 0.05, 0.44, at=(0, -d/2, 0.40))
+boiler_body = (_body_main | cut(_burner_recess))
+  | mat("boiler_blue", color=(0.16, 0.35, 0.56), metallic=0.25, roughness=0.38)
+
+# Seitliche Wartungsklappen / Zierblenden (gebürsteter Edelstahl)
+_top_deck = box(w - 0.06, d - 0.14, 0.018, at=(0, 0.02, h + 0.002))
+  | bevel(vertical, 0.012, segs=1)
+_trim_l = box(0.016, 0.48, 0.62, at=(-w/2 - 0.004, 0.04, 0.68)) | bevel(all, 0.004, segs=1)
+_trim_r = box(0.016, 0.48, 0.62, at=( w/2 + 0.004, 0.04, 0.68)) | bevel(all, 0.004, segs=1)
+steel_trim = union([_top_deck, _trim_l, _trim_r])
+  | mat("brushed_steel", color=(0.74, 0.76, 0.78), metallic=0.88, roughness=0.28)
+
+# Schwere gusseiserne Brennerklappe unten vorn (-Y) mit Scharnieren und Klinke
+_door_plate = box(0.41, 0.036, 0.43, at=(0, -d/2 - 0.006, 0.40))
+  | bevel(all, 0.008, segs=1)
+_hinge_t = cyl(0.014, 0.055, segs=12, at=(-0.21, -d/2 - 0.012, 0.54))
+_hinge_b = cyl(0.014, 0.055, segs=12, at=(-0.21, -d/2 - 0.012, 0.26))
+_latch = box(0.055, 0.028, 0.030, at=(0.18, -d/2 - 0.024, 0.40)) | bevel(all, 0.004, segs=1)
+burner_door = union([_door_plate, _hinge_t, _hinge_b, _latch])
+  | mat("cast_iron", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.44)
+
+# Vorgesetzter Gebläsebrenner auf der Brennerklappe (Gehäuse, Luftansaugung, Schauglas)
+_burner_flange = cyl(0.105, 0.034, segs=22, axis=y, at=(0, -d/2 - 0.034, 0.39))
+_burner_cyl = cyl(0.088, 0.14, segs=22, axis=y, at=(0, -d/2 - 0.11, 0.39))
+_burner_box = box(0.16, 0.11, 0.13, at=(0, -d/2 - 0.11, 0.46)) | bevel(all, 0.010, segs=1)
+burner_housing = union([_burner_flange, _burner_cyl, _burner_box])
+  | smooth(35)
+  | mat("burner_red", color=(0.74, 0.18, 0.14), metallic=0.35, roughness=0.36)
+
+# Warm glühendes Flamm-Schauglas am Brenner
+flame_eye = cyl(0.022, 0.018, segs=16, axis=y, at=(0.04, -d/2 - 0.175, 0.47))
+  | mat("burner_glow", color=(1.0, 0.62, 0.18), emissive=(1.0, 0.50, 0.10), emissive_strength=1.7, roughness=0.18)
+
+# Oberes Schaltfeld / Regelkonsole vorn (-Y)
+control_hood = box(w - 0.06, 0.12, 0.22, at=(0, -d/2 + 0.02, h - 0.13))
+  | bevel(all, 0.008, segs=1)
+  | mat("panel_anthracite", color=(0.18, 0.19, 0.21), metallic=0.30, roughness=0.42)
+
+# Thermostat-Drehregler & Hauptschalter am Schaltfeld
+control_knobs = [
+    cyl(0.024, 0.026, segs=20, axis=y, at=(-0.18, -d/2 - 0.048, h - 0.13)),
+    cyl(0.024, 0.026, segs=20, axis=y, at=(-0.09, -d/2 - 0.048, h - 0.13)),
+] | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)
+
+power_switch = box(0.032, 0.020, 0.042, at=(0.24, -d/2 - 0.044, h - 0.13))
+  | bevel(all, 0.004, segs=1)
+  | mat("switch_red", color=(0.86, 0.18, 0.14), emissive=(0.65, 0.10, 0.08), emissive_strength=0.6, roughness=0.30)
+
+# Doppel-Manometer & Kesselthermometer vorn im Schaltfeld
+_gauge_bezel_1 = cyl(0.042, 0.024, segs=24, axis=y, at=(0.04, -d/2 - 0.044, h - 0.13))
+_gauge_bezel_2 = cyl(0.042, 0.024, segs=24, axis=y, at=(0.145, -d/2 - 0.044, h - 0.13))
+gauge_bezels = union([_gauge_bezel_1, _gauge_bezel_2])
+  | mat("aged_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)
+
+gauge_faces = [
+    cyl(0.034, 0.010, segs=22, axis=y, at=(0.04, -d/2 - 0.054, h - 0.13)),
+    cyl(0.034, 0.010, segs=22, axis=y, at=(0.145, -d/2 - 0.054, h - 0.13)),
+] | mat("dial_white", color=(0.94, 0.93, 0.89), roughness=0.35)
+
+gauge_needles = [
+    box(0.005, 0.008, 0.028, at=(0, 0, 0)) | rot(0, 38, 0) | move(0.04, -d/2 - 0.058, h - 0.125),
+    box(0.005, 0.008, 0.028, at=(0, 0, 0)) | rot(0, -45, 0) | move(0.145, -d/2 - 0.058, h - 0.125),
+] | mat("cast_iron", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.44)
+
+# Abgasrohr hinten oben (+Y) mit Bogen nach oben und Muffenringen
+_flue_horiz = cyl(0.078, 0.18, segs=24, axis=y, at=(0, d/2 + 0.07, 1.02))
+_flue_wall_collar = cyl(0.092, 0.028, segs=24, axis=y, at=(0, d/2 + 0.01, 1.02))
+_flue_elbow = arc_tube(center=(0, 0, 0), rx=0.14, rz=0.14, start=-90, end=0, r=0.078)
+  | rot(0, 0, 90)
+  | move(0, d/2 + 0.14, 1.16)
+_flue_joint_collar = cyl(0.086, 0.024, segs=24, z0=1.148) | move(0, d/2 + 0.28, 0)
+_flue_vert = cyl(0.078, 0.42, segs=24, z0=1.15) | move(0, d/2 + 0.28, 0)
+_flue_collar = cyl(0.094, 0.030, segs=24, z0=1.55) | move(0, d/2 + 0.28, 0)
+flue_pipe = union([_flue_horiz, _flue_wall_collar, _flue_elbow, _flue_joint_collar, _flue_vert, _flue_collar])
+  | smooth(35)
+  | mat("brushed_steel", color=(0.74, 0.76, 0.78), metallic=0.88, roughness=0.28)
+
+# Vor- und Rücklauf-Heizungsrohre oben mit Rohrmanometer und Absperrventilen
+_pipe_flow = union([
+    cyl(0.020, 0.34, segs=16, z0=h - 0.01) | move(-0.18, 0.18, 0),
+    cyl(0.020, 0.24, segs=16, axis=y, at=(-0.18, 0.29, h + 0.31)),
+])
+_pipe_return = union([
+    cyl(0.020, 0.34, segs=16, z0=h - 0.01) | move(0.18, 0.18, 0),
+    cyl(0.020, 0.24, segs=16, axis=y, at=(0.18, 0.29, h + 0.31)),
+])
+_pipe_branch = cyl(0.014, 0.11, segs=14, axis=x, at=(-0.22, 0.18, h + 0.18))
+heating_pipes = union([_pipe_flow, _pipe_return, _pipe_branch])
+  | smooth(35)
+  | mat("copper_pipe", color=(0.76, 0.44, 0.26), metallic=0.86, roughness=0.30)
+
+# Messing-Verschraubungen & Rohr-Manometer auf dem Vorlauf-Abzweig
+pipe_manometer = union([
+    cyl(0.036, 0.022, segs=20, axis=y, at=(-0.27, 0.18, h + 0.20)),
+    cyl(0.030, 0.026, segs=6, z0=h + 0.008) | move(-0.18, 0.18, 0),
+    cyl(0.030, 0.026, segs=6, z0=h + 0.008) | move( 0.18, 0.18, 0),
+]) | mat("aged_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)
+
+pipe_manometer_face = cyl(0.028, 0.010, segs=20, axis=y, at=(-0.27, 0.168, h + 0.20))
+  | mat("dial_white", color=(0.94, 0.93, 0.89), roughness=0.35)
+
+pipe_manometer_needle = box(0.004, 0.008, 0.022, at=(0, 0, 0))
+  | rot(0, -32, 0)
+  | move(-0.27, 0.164, h + 0.204)
+  | mat("cast_iron", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.44)
+
+valve_flow = union([
+    cyl(0.010, 0.045, segs=12, axis=y, at=(-0.18, 0.15, h + 0.12)),
+    torus(0.038, 0.009, segs=18, rings=10) | rot(90, 0, 0) | move(-0.18, 0.125, h + 0.12),
+]) | mat("valve_red", color=(0.76, 0.16, 0.14), roughness=0.38)
+
+valve_return = union([
+    cyl(0.010, 0.045, segs=12, axis=y, at=(0.18, 0.15, h + 0.12)),
+    torus(0.038, 0.009, segs=18, rings=10) | rot(90, 0, 0) | move(0.18, 0.125, h + 0.12),
+]) | mat("valve_blue", color=(0.16, 0.38, 0.72), roughness=0.38)

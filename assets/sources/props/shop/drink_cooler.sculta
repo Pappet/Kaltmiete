@@ -1,0 +1,109 @@
+# Glastür-Getränkekühlschrank (props/shop/drink_cooler.glb)
+# Kaltmiete Basic Asset – Späti-/Kiosk-Getränkekühlschrank (68×64×194 cm) mit Leuchtkasten & Flaschenreihen, Boden bei z = 0.
+# Ausrichtung: -Y ist Glastür vorn (+Z in glTF), +Y ist Rückwand (-Z in glTF).
+
+w = 0.68
+d = 0.64
+h = 1.94
+base_h = 0.24
+body_h = 1.46
+cab_z0 = base_h
+top_z = cab_z0 + body_h
+
+# Sockel mit Lüftungsschlitzen für den Kompressor unten
+_base_box = box(w, d, base_h, z0=0) | bevel(vertical, 0.012, segs=1)
+_vent_cuts = [
+    box(w - 0.14, 0.06, 0.014, at=(0, -d/2, 0.06 + i * 0.032))
+    for i in range(4)
+]
+_base_unit = _base_box | cut(_vent_cuts)
+
+# Hauptkorpus (ausgehöhlt nach vorn -Y) + obere Leuchtkasten-Haube
+_body_outer = box(w, d, body_h, z0=cab_z0) | bevel(vertical, 0.012, segs=1)
+_body_cavity = box(w - 0.08, d - 0.03, body_h - 0.08, at=(0, -0.04, cab_z0 + body_h/2))
+_body_shell = _body_outer | cut(_body_cavity)
+
+_canopy_housing = box(w, d, h - top_z, z0=top_z)
+  | bevel(vertical, 0.012, segs=1)
+  | bevel(top_rim, 0.010, segs=1)
+_canopy_recess = box(w - 0.08, 0.04, h - top_z - 0.06, at=(0, -d/2, top_z + (h - top_z)/2))
+
+# Glastür-Rahmen vorn (-Y)
+_door_frame_outer = box(w - 0.02, 0.036, body_h - 0.02, at=(0, -d/2 - 0.014, cab_z0 + body_h/2))
+  | bevel(vertical, 0.008, segs=1)
+  | bevel(top_rim, 0.006, segs=1)
+  | bevel(bottom_rim, 0.006, segs=1)
+_door_glass_cut = box(w - 0.11, 0.08, body_h - 0.13, at=(0, -d/2 - 0.014, cab_z0 + body_h/2))
+_door_frame = _door_frame_outer | cut(_door_glass_cut)
+
+cabinet = union([_base_unit, _body_shell, _canopy_housing | cut(_canopy_recess), _door_frame])
+  | mat("cooler_anthracite", color=(0.17, 0.18, 0.20), metallic=0.45, roughness=0.44)
+
+# Heller, kühl beleuchteter Innenraum (Rückwand & Seitenverkleidung)
+_inner_back = box(w - 0.09, 0.020, body_h - 0.09, at=(0, d/2 - 0.060, cab_z0 + body_h/2))
+_inner_bot = box(w - 0.09, d - 0.09, 0.015, at=(0, 0.01, cab_z0 + 0.045))
+interior = union([_inner_back, _inner_bot])
+  | mat("cooler_interior", color=(0.90, 0.94, 0.97), emissive=(0.70, 0.85, 0.98), emissive_strength=0.42, roughness=0.35)
+
+# LED-Leuchtstreifen innen oben und beleuchtetes Werbe-Display im Kopfteil
+led_top = box(w - 0.14, 0.035, 0.018, at=(0, -0.14, top_z - 0.052))
+  | mat("cooler_led", color=(0.95, 0.99, 1.00), emissive=(0.86, 0.95, 1.00), emissive_strength=2.0, roughness=0.2)
+
+header_sign = box(w - 0.085, 0.016, h - top_z - 0.065, at=(0, -d/2 - 0.002, top_z + (h - top_z)/2))
+  | mat("header_lit", color=(0.96, 0.92, 0.80), emissive=(0.94, 0.84, 0.52), emissive_strength=1.5, roughness=0.25)
+
+# Vier Metall-Gitterböden + langer Türgriff links
+_shelves = [
+    box(w - 0.10, d - 0.14, 0.014, at=(0, 0.01, cab_z0 + 0.11 + i * 0.34))
+    for i in range(4)
+]
+_handle = union([
+    cyl(0.010, 0.56, segs=12, at=(-w/2 + 0.045, -d/2 - 0.056, cab_z0 + body_h/2)),
+    cyl(0.008, 0.032, segs=10, axis=y, at=(-w/2 + 0.045, -d/2 - 0.040, cab_z0 + body_h/2 - 0.23)),
+    cyl(0.008, 0.032, segs=10, axis=y, at=(-w/2 + 0.045, -d/2 - 0.040, cab_z0 + body_h/2 + 0.23)),
+])
+metal_trim = union(_shelves + [_handle])
+  | mat("chrome", color=(0.80, 0.82, 0.85), metallic=0.88, roughness=0.24)
+
+# Getränkeflaschen und Dosen auf allen 4 Böden (opak für sauberes Alpha-Sorting hinter der Scheibe)
+_bottle_shape = revolve([
+    (0.031, 0.000),
+    (0.032, 0.135),
+    (0.018, 0.180),
+    (0.013, 0.220),
+    (0.000, 0.220),
+], segs=12)
+
+# Fach 1 (unten): Grüne Flaschen
+bottles_green = [
+    _bottle_shape | move(-0.20 + (i % 6) * 0.080, -0.14 + floor(i / 6) * 0.11, cab_z0 + 0.118)
+    for i in range(18)
+] | smooth(35) | mat("bottle_green", color=(0.14, 0.42, 0.20), roughness=0.18, metallic=0.05)
+
+# Fach 2: Braune Bierflaschen
+bottles_amber = [
+    _bottle_shape | move(-0.20 + (i % 6) * 0.080, -0.14 + floor(i / 6) * 0.11, cab_z0 + 0.458)
+    for i in range(18)
+] | smooth(35) | mat("bottle_amber", color=(0.40, 0.19, 0.06), roughness=0.18, metallic=0.05)
+
+# Fach 3: Rote & gelbe Getränkedosen
+_can = cyl(0.031, 0.125, segs=12, z0=0) | bevel(top_rim, 0.003, segs=1)
+cans_red = [
+    _can | move(-0.20 + (i % 3) * 0.075, -0.14 + floor(i / 3) * 0.10, cab_z0 + 0.798)
+    for i in range(9)
+] | mat("can_red", color=(0.76, 0.18, 0.16), metallic=0.35, roughness=0.32)
+
+cans_yellow = [
+    _can | move(0.05 + (i % 3) * 0.075, -0.14 + floor(i / 3) * 0.10, cab_z0 + 0.798)
+    for i in range(9)
+] | mat("can_yellow", color=(0.88, 0.68, 0.16), metallic=0.35, roughness=0.32)
+
+# Fach 4 (oben): Blaue Wasser-/Isoflaschen
+bottles_blue = [
+    _bottle_shape | move(-0.20 + (i % 6) * 0.080, -0.14 + floor(i / 6) * 0.11, cab_z0 + 1.138)
+    for i in range(18)
+] | smooth(35) | mat("bottle_blue", color=(0.20, 0.48, 0.76), roughness=0.16, metallic=0.05)
+
+# Klarglasscheibe in der Tür
+door_glass = box(w - 0.114, 0.010, body_h - 0.134, at=(0, -d/2 - 0.014, cab_z0 + body_h/2))
+  | mat("display_glass", color=(0.82, 0.90, 0.93), alpha=0.22, roughness=0.06, metallic=0.05)

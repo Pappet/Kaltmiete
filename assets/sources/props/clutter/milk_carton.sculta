@@ -1,0 +1,37 @@
+# 1-l-Milchtüte / Tetra Pak (props/clutter/milk_carton.glb)
+# Kaltmiete Basic Asset – Klassischer 1-l-Getränkekarton mit Giebeldach & Schraubkappe (7,2×7,2×23,2 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist bedruckte Vorderseite mit Schraubverschluss (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+# Weißer Getränkekarton-Grundkörper mit Giebeldach und Oberfalz
+carton_body = loft([
+    (0.000, [(-0.036, -0.036), (0.036, -0.036), (0.036, 0.036), (-0.036, 0.036)]),
+    (0.186, [(-0.036, -0.036), (0.036, -0.036), (0.036, 0.036), (-0.036, 0.036)]),
+    (0.220, [(-0.036, -0.004), (0.036, -0.004), (0.036, 0.004), (-0.036, 0.004)]),
+    (0.232, [(-0.036, -0.003), (0.036, -0.003), (0.036, 0.003), (-0.036, 0.003)]),
+], segs=1)
+  | mat("carton_white", color=(0.95, 0.95, 0.93), roughness=0.62)
+
+# Umlaufende blaue Molkerei-Banderole im unteren Bereich
+blue_band = box(0.0736, 0.0736, 0.070, z0=0.012)
+  | bevel(vertical, 0.002, segs=1)
+  | mat("milk_blue", color=(0.16, 0.44, 0.74), roughness=0.52)
+
+# Grüner „Frische Weidemilch“-Streifen & Emblem vorn (-Y)
+green_stripe = box(0.0736, 0.0736, 0.018, z0=0.082)
+  | bevel(vertical, 0.002, segs=1)
+  | mat("milk_green", color=(0.22, 0.56, 0.28), roughness=0.55)
+
+front_badge = cyl(0.018, 0.002, segs=22, axis=y, at=(0, -0.0365, 0.136))
+  | mat("milk_blue", color=(0.16, 0.44, 0.74), roughness=0.52)
+
+# Weißer Ausgießer-Kragen + blaue Schraubkappe auf der vorderen Giebelschräge (-Y)
+cap_collar = cyl(0.0135, 0.008, segs=22, at=(0, 0, 0.002))
+  | rot(46.7, 0, 0)
+  | move(0.012, -0.020, 0.203)
+  | mat("carton_white", color=(0.95, 0.95, 0.93), roughness=0.62)
+
+screw_cap = cyl(0.0122, 0.011, segs=22, z0=0.005)
+  | bevel(top_rim, 0.002, segs=1)
+  | rot(46.7, 0, 0)
+  | move(0.012, -0.020, 0.203)
+  | mat("cap_blue", color=(0.14, 0.40, 0.72), roughness=0.38)

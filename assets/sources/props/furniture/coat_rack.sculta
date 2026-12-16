@@ -1,0 +1,76 @@
+# Garderobenständer (props/furniture/coat_rack.glb)
+# Kaltmiete Basic Asset – Altbau-Standgarderobe mit Schirmhalter und Messing-Haken, Boden bei z = 0.
+# Ausrichtung: symmetrisch, für Flur und Eingangsbereich.
+
+# Vier ausgestellte Holzfüße mit Bodenkontakt bei z = 0
+_foot_pad = cyl(0.025, 0.032, segs=16, z0=0) | move(0.275, 0, 0)
+_foot_leg = box(0.325, 0.032, 0.032, at=(0, 0, 0))
+  | bevel(vertical, 0.006, segs=1)
+  | rot(0, 39, 0)
+  | move(0.150, 0, 0.135)
+_foot_unit = union([_foot_pad, _foot_leg])
+
+feet = [
+    _foot_unit | rot(0, 0, 45 + i * 90)
+    for i in range(4)
+] | mat("wood_walnut", color=(0.42, 0.28, 0.17), roughness=0.62)
+
+# Gedrechselte Mittelsäule bis zur Krone (z = 1,78 m)
+pole = revolve([
+    (0.044, 0.045),
+    (0.044, 0.230),
+    (0.052, 0.255),
+    (0.030, 0.290),
+    (0.026, 0.540),
+    (0.038, 0.560),
+    (0.025, 0.585),
+    (0.022, 1.440),
+    (0.034, 1.465),
+    (0.034, 1.500),
+    (0.022, 1.525),
+    (0.022, 1.620),
+    (0.036, 1.645),
+    (0.036, 1.685),
+    (0.020, 1.715),
+    (0.032, 1.745),
+    (0.024, 1.770),
+    (0.000, 1.780),
+], segs=24)
+  | smooth(35)
+  | mat("wood_walnut", color=(0.42, 0.28, 0.17), roughness=0.62)
+
+# Schirmhalter-Abtropfschale unten und Schirmring bei z = 0,56 m (dunkles Metall)
+_drip_pan = revolve([
+    (0.000, 0.040),
+    (0.125, 0.040),
+    (0.138, 0.068),
+    (0.128, 0.068),
+    (0.116, 0.050),
+    (0.000, 0.050),
+], segs=24)
+_umb_ring = torus(0.130, 0.009, segs=28, rings=10) | move(0, 0, 0.560)
+_umb_spokes = [
+    cyl(0.007, 0.130, segs=10, axis=x, at=(0.065, 0, 0.560)) | rot(0, 0, 45 + i * 90)
+    for i in range(4)
+]
+
+umbrella_holder = union([_drip_pan, _umb_ring] + _umb_spokes)
+  | smooth(35)
+  | mat("cast_iron", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.42)
+
+# Obere und untere Mantelhaken (gealtertes Messing)
+_hook_top_arc = arc_tube(center=(0.075, 0, 0.060), rx=0.075, rz=0.055, start=185, end=370, r=0.007)
+_hook_top_stem = cyl(0.007, 0.030, segs=10, axis=x, at=(0.015, 0, 0.055))
+_hook_top_tip = sphere(0.013, segs=12, rings=8) | move(0.149, 0, 0.070)
+_hook_top = union([_hook_top_stem, _hook_top_arc, _hook_top_tip]) | move(0.025, 0, 1.615)
+
+_hook_low_arc = arc_tube(center=(0.055, 0, 0.042), rx=0.055, rz=0.040, start=190, end=360, r=0.0065)
+_hook_low_stem = cyl(0.0065, 0.026, segs=10, axis=x, at=(0.013, 0, 0.036))
+_hook_low_tip = sphere(0.011, segs=12, rings=8) | move(0.110, 0, 0.042)
+_hook_low = union([_hook_low_stem, _hook_low_arc, _hook_low_tip]) | move(0.025, 0, 1.450)
+
+hooks = [
+    _hook_top | rot(0, 0, i * 90) for i in range(4)
+] + [
+    _hook_low | rot(0, 0, 45 + i * 90) for i in range(4)
+] | smooth(35) | mat("aged_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)

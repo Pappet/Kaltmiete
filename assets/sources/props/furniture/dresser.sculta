@@ -1,0 +1,43 @@
+# Kommode (props/furniture/dresser.glb)
+# Kaltmiete Basic Asset – Altbau-Kommode (96×46×88 cm) mit vier Schubladen und Griffen, Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Wandseite (-Z in glTF).
+
+w = 0.96
+d = 0.46
+h = 0.88
+
+# Sockel + Korpus + überstehende Deckplatte (warme Eiche)
+_plinth = box(w - 0.04, d - 0.05, 0.075, at=(0, 0.015, 0.0375))
+_body = box(w, d, h - 0.10, z0=0.070) | bevel(vertical, 0.010, segs=1)
+_top_plate = box(w + 0.04, d + 0.03, 0.034, at=(0, -0.005, h - 0.017))
+  | bevel(top_rim, 0.008, segs=1)
+  | bevel(vertical, 0.010, segs=1)
+
+cabinet = union([_plinth, _body, _top_plate])
+  | mat("wood_oak", color=(0.55, 0.39, 0.24), roughness=0.66)
+
+# Vier Schubladenfronten (Walnuss)
+drw_h = 0.158
+drw_step = 0.174
+drw_z0 = 0.115
+
+drawers = [
+    box(w - 0.07, 0.024, drw_h, at=(0, -d/2 - 0.006, drw_z0 + drw_h/2 + i * drw_step))
+    | bevel(all, 0.005, segs=1)
+    for i in range(4)
+] | mat("wood_walnut", color=(0.45, 0.31, 0.19), roughness=0.64)
+
+# Je zwei Messing-Knäufe pro Schublade
+_knob_l = union([
+    cyl(0.006, 0.014, segs=12, axis=y, at=(-0.22, -d/2 - 0.020, 0)),
+    sphere(0.014, segs=14, rings=10) | move(-0.22, -d/2 - 0.029, 0),
+])
+_knob_r = union([
+    cyl(0.006, 0.014, segs=12, axis=y, at=( 0.22, -d/2 - 0.020, 0)),
+    sphere(0.014, segs=14, rings=10) | move( 0.22, -d/2 - 0.029, 0),
+])
+
+handles = [
+    union([_knob_l, _knob_r]) | move(0, 0, drw_z0 + drw_h/2 + i * drw_step)
+    for i in range(4)
+] | mat("aged_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)

@@ -1,0 +1,66 @@
+# Schneeschaufel (props/tools/snow_shovel.glb)
+# Kaltmiete Basic Asset – Schneeschieber mit gerader Alu-Schürfleiste, gewölbtem Blatt, Holzstiel und D-Griff (46×26×138 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist offene Schaufelseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+# Gewölbtes Schaufelblatt: gerade Unterkante in X, nach oben konkav ausgeformte Mulde nach -Y
+def scoop_pt(ix, iz) = (
+    -0.23 + ix * 0.076667,
+    -0.060 + 0.090 * (iz / 4.0) - 0.055 * (iz / 4.0) * pow(abs(ix - 3) / 3.0, 2.0),
+    0.012 + iz * 0.080
+)
+
+blade_scoop = sheet([
+    [scoop_pt(ix, iz) for ix in range(7)]
+    for iz in range(5)
+], t=0.010)
+  | smooth(40)
+  | mat("shovel_blue", color=(0.14, 0.36, 0.64), roughness=0.40)
+
+# Bündig auf der Blattrückseite (+Y) anliegende Stielaufnahme (Tülle) und Rückenrippen
+_socket = cyl(0.020, 0.17, segs=16, z0=0)
+  | rot(-15.7, 0, 0)
+  | move(0, 0.002, 0.130)
+_rib_l = box(0.014, 0.018, 0.24, z0=0)
+  | bevel(all, 0.003, segs=1)
+  | rot(-13.4, 0, 0)
+  | move(-0.115, -0.044, 0.055)
+_rib_r = box(0.014, 0.018, 0.24, z0=0)
+  | bevel(all, 0.003, segs=1)
+  | rot(-13.4, 0, 0)
+  | move( 0.115, -0.044, 0.055)
+blade_ribs = union([_socket, _rib_l, _rib_r])
+  | smooth(35)
+  | mat("shovel_blue", color=(0.14, 0.36, 0.64), roughness=0.40)
+
+# Aluminium-Schürfleiste exakt über die ganze Breite der geraden Unterkante (Boden bei z = 0)
+wear_strip = box(0.466, 0.026, 0.026, z0=0)
+  | bevel(top_rim, 0.004, segs=1)
+  | bevel(vertical, 0.004, segs=1)
+  | move(0, -0.060, 0)
+  | mat("aluminum", color=(0.80, 0.82, 0.85), metallic=0.88, roughness=0.28)
+
+# Leicht ergonomisch gebogener Eschenholz-Stiel (läuft sauber hinter der Blatt-Oberkante hoch)
+shaft = tube([
+    (0.0, 0.020, 0.215),
+    (0.0, 0.058, 0.370),
+    (0.0, 0.125, 0.850),
+    (0.0, 0.165, 1.240),
+], r=0.016)
+  | smooth(35)
+  | mat("wood_birch", color=(0.76, 0.64, 0.48), roughness=0.64)
+
+# Roter ergonomischer D-Griff oben auf dem Stiel
+_grip_collar = cyl(0.021, 0.055, segs=16, z0=0) | rot(-6, 0, 0) | move(0, 0.162, 1.21)
+_grip_arch = tube([
+    (-0.048, 0.166, 1.355),
+    (-0.052, 0.166, 1.310),
+    (-0.018, 0.165, 1.265),
+    ( 0.018, 0.165, 1.265),
+    ( 0.052, 0.166, 1.310),
+    ( 0.048, 0.166, 1.355),
+], r=0.012)
+_grip_bar = cyl(0.015, 0.112, segs=16, axis=x, at=(0, 0.166, 1.355)) | bevel(all, 0.002, segs=1)
+
+d_grip = union([_grip_collar, _grip_arch, _grip_bar])
+  | smooth(35)
+  | mat("safety_red", color=(0.78, 0.16, 0.14), roughness=0.38)

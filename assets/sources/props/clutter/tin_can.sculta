@@ -1,0 +1,56 @@
+# Konservendose (props/clutter/tin_can.glb)
+# Kaltmiete Basic Asset – Gerippte 400-g-Konservendose (Ø 8,4×11,6 cm) mit buntem Papieretikett & Ring-Pull, Boden bei z = 0.
+
+# Gerippter Weißblech-Dosenkörper mit eingezogenem Deckel & Bodenfalz
+can_metal = revolve([
+    (0.039, 0.000),
+    (0.042, 0.000),
+    (0.0425, 0.003),
+    (0.0410, 0.006),
+    (0.0418, 0.012),
+    (0.0408, 0.015),
+    (0.0420, 0.018),
+    (0.0408, 0.021),
+    (0.0420, 0.024),
+    (0.0412, 0.027),
+    (0.0412, 0.089),
+    (0.0420, 0.092),
+    (0.0408, 0.095),
+    (0.0420, 0.098),
+    (0.0408, 0.101),
+    (0.0418, 0.104),
+    (0.0410, 0.110),
+    (0.0425, 0.113),
+    (0.0420, 0.116),
+    (0.0395, 0.116),
+    (0.0395, 0.112),
+    (0.0300, 0.112),
+    (0.0285, 0.113),
+    (0.0270, 0.112),
+    (0.0000, 0.112),
+], segs=32)
+  | smooth(35)
+  | mat("tinplate", color=(0.78, 0.80, 0.82), metallic=0.92, roughness=0.22)
+
+# Aufreißring (Ring-Pull) oben auf dem Dosendeckel
+_ring_outer = cyl(0.009, 0.0025, segs=16, z0=0.1125) | move(0, 0.016, 0)
+_ring_hole = cyl(0.005, 0.006, segs=12, z0=0.111) | move(0, 0.016, 0)
+_rivet = cyl(0.003, 0.004, segs=10, z0=0.112) | move(0, 0.005, 0)
+pull_ring = ((_ring_outer | cut(_ring_hole)) | add(_rivet))
+  | mat("tinplate", color=(0.78, 0.80, 0.82), metallic=0.92, roughness=0.22)
+
+# Buntes Papieretikett (Tomaten-Rot + Creme-Banderole + grüner Akzentstreifen)
+label_red = pipe(0.0422, 0.0414, 0.062)
+  | align_z0(0.027)
+  | smooth(40)
+  | mat("label_red", color=(0.78, 0.18, 0.14), roughness=0.68)
+
+label_cream = pipe(0.0425, 0.0420, 0.028)
+  | align_z0(0.044)
+  | smooth(40)
+  | mat("label_cream", color=(0.95, 0.91, 0.78), roughness=0.72)
+
+label_green = pipe(0.0427, 0.0423, 0.008)
+  | align_z0(0.032)
+  | smooth(40)
+  | mat("label_green", color=(0.18, 0.50, 0.24), roughness=0.68)

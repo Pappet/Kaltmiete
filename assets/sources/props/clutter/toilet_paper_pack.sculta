@@ -1,0 +1,53 @@
+# 4er-Pack Toilettenpapier (props/clutter/toilet_paper_pack.glb)
+# Kaltmiete Basic Asset – 4er-Pack Toilettenpapier (22,4×22,4×10,4 cm) in halbtransparenter Folie, Boden bei z = 0.
+# Ausrichtung: -Y ist Etikett-Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+# Einzelne Toilettenpapierrolle mit abgerundeten Kanten
+def tp_roll() = revolve([
+    (0.021, 0.000),
+    (0.050, 0.000),
+    (0.053, 0.003),
+    (0.053, 0.093),
+    (0.050, 0.096),
+    (0.021, 0.096),
+    (0.021, 0.000),
+], segs=24)
+
+_roll = tp_roll()
+_core = pipe(0.0212, 0.019, 0.097) | align_z0(0.002)
+
+# Vier weiße Papierrollen im 2×2-Raster (sitzen innerhalb der Folie ab z = 0.0025)
+rolls = [
+    _roll | move(-0.055, -0.055, 0.0025),
+    _roll | move( 0.055, -0.055, 0.0025),
+    _roll | move(-0.055,  0.055, 0.0025),
+    _roll | move( 0.055,  0.055, 0.0025),
+] | smooth(35)
+  | mat("paper_white", color=(0.95, 0.94, 0.91), roughness=0.88)
+
+cores = [
+    _core | move(-0.055, -0.055, 0),
+    _core | move( 0.055, -0.055, 0),
+    _core | move(-0.055,  0.055, 0),
+    _core | move( 0.055,  0.055, 0),
+] | smooth(30)
+  | mat("cardboard_core", color=(0.64, 0.49, 0.32), roughness=0.84)
+
+# Halbtransparente Kunststoff-Umverpackung + Tragegriff-Naht oben (Boden exakt bei z = 0)
+_wrap_box = box(0.222, 0.222, 0.102, z0=0)
+  | bevel(vertical, 0.052, segs=3)
+  | bevel(top_rim, 0.006, segs=1)
+_top_seam = box(0.18, 0.006, 0.014, z0=0.100)
+  | bevel(top_rim, 0.002, segs=1)
+
+foil_wrap = union([_wrap_box, _top_seam])
+  | smooth(30)
+  | mat("foil_clear", color=(0.80, 0.89, 0.96), alpha=0.32, roughness=0.12, metallic=0.04)
+
+# Blau-weißes Marken-Etikett vorn auf der Folie (-Y)
+front_band = box(0.135, 0.003, 0.054, at=(0, -0.1115, 0.051))
+  | bevel(all, 0.001, segs=1)
+  | mat("pack_blue", color=(0.18, 0.48, 0.76), roughness=0.45)
+
+front_badge = box(0.088, 0.002, 0.026, at=(0, -0.1128, 0.054))
+  | mat("label_white", color=(0.96, 0.96, 0.94), roughness=0.55)

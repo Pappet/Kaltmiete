@@ -5,7 +5,7 @@ Dieser Leitfaden beschreibt, wie neue 3D-Basic-Assets für *Kaltmiete* mit
 eingebunden werden. Er richtet sich an Entwickler und frische KI-Agenten, damit
 alle Props in Maßstab, Ausrichtung, Stil und Qualität zusammenpassen.
 
-Die bestehenden 34 Modelle sind im visuellen Katalog
+Alle bestehenden Modelle sind im visuellen Katalog
 [`assets/sources/README.md`](../assets/sources/README.md) gesammelt.
 
 ---
@@ -80,7 +80,7 @@ Lichtreflexe und matte bis seidenmatte PBR-Materialien.
 > Sculta 0.4.7 warnt dabei nicht, sondern schreibt stillschweigend zwei
 > gleichnamige Materialien ins GLB.
 
-Bewährte Referenzmaterialien aus den bestehenden 34 Assets:
+Bewährte Referenzmaterialien aus den bestehenden Assets:
 
 | Materialtyp | Beispielwerte (`mat(...)`) | Verwendung |
 | --- | --- | --- |
@@ -108,6 +108,7 @@ Bewährte Referenzmaterialien aus den bestehenden 34 Assets:
    - `kitchen/` – Küche & Großgeräte
    - `sanitary/` – Bad & Waschküche
    - `heating/` – Heizung & Haustechnik
+   - `tools/` – Werkzeug, Handwerk & Keller
    - `shop/` – Läden & Gewerbe
    - `clutter/` – Kleinteile, Getränke, Verpackungen
    - `street/` – Straße & Hinterhof

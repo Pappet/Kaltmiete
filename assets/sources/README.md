@@ -1,12 +1,12 @@
 # Vorschau-Katalog: Prozedurale Basic-Assets (`.sculta`)
 
-Übersicht aller 34 parametrischen Basic-Assets unter `assets/sources/props/`.
+Übersicht aller 75 parametrischen Basic-Assets unter `assets/sources/props/`.
 Die zugehörigen `.glb`-Dateien werden mit `./scripts/build-assets.sh` erzeugt; die
 Vorschaubilder lassen sich mit `./scripts/build-assets.sh --render assets/sources/previews`
 jederzeit aktualisieren. Hinweise zu Maßstab, Palette, Workflow und Fallstricken
 für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.md).
 
-## Wohnen & Möbel (10)
+## Wohnen & Möbel (18)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
@@ -15,17 +15,34 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Esstisch](props/furniture/dining_table.sculta)<br>`props/furniture/dining_table.glb` | ![Esstisch](previews/dining_table.png) | [Holzstuhl](props/furniture/chair.sculta)<br>`props/furniture/chair.glb` | ![Holzstuhl](previews/chair.png) |
 | [Kleiderschrank](props/furniture/wardrobe.sculta)<br>`props/furniture/wardrobe.glb` | ![Kleiderschrank](previews/wardrobe.png) | [Bücherregal](props/furniture/bookshelf.sculta)<br>`props/furniture/bookshelf.glb` | ![Bücherregal](previews/bookshelf.png) |
 | [Stehlampe](props/furniture/floor_lamp.sculta)<br>`props/furniture/floor_lamp.glb` | ![Stehlampe](previews/floor_lamp.png) | [Zimmerpflanze](props/furniture/houseplant.sculta)<br>`props/furniture/houseplant.glb` | ![Zimmerpflanze](previews/houseplant.png) |
+| [Doppelbett](props/furniture/bed_double.sculta)<br>`props/furniture/bed_double.glb` | ![Doppelbett](previews/bed_double.png) | [Nachttisch](props/furniture/nightstand.sculta)<br>`props/furniture/nightstand.glb` | ![Nachttisch](previews/nightstand.png) |
+| [Couchtisch](props/furniture/coffee_table.sculta)<br>`props/furniture/coffee_table.glb` | ![Couchtisch](previews/coffee_table.png) | [Teppich](props/furniture/rug.sculta)<br>`props/furniture/rug.glb` | ![Teppich](previews/rug.png) |
+| [Schreibtisch](props/furniture/desk.sculta)<br>`props/furniture/desk.glb` | ![Schreibtisch](previews/desk.png) | [Schreibtischstuhl](props/furniture/office_chair.sculta)<br>`props/furniture/office_chair.glb` | ![Schreibtischstuhl](previews/office_chair.png) |
+| [Kommode](props/furniture/dresser.sculta)<br>`props/furniture/dresser.glb` | ![Kommode](previews/dresser.png) | [Garderobenständer](props/furniture/coat_rack.sculta)<br>`props/furniture/coat_rack.glb` | ![Garderobenständer](previews/coat_rack.png) |
 
-## Küche, Sanitär & Heizung (8)
+## Küche, Sanitär & Heizung (18)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
-| [Rippenheizkörper](props/heating/radiator_old.sculta)<br>`props/heating/radiator_old.glb` | ![Rippenheizkörper](previews/radiator_old.png) | [Küchenherd](props/kitchen/stove.sculta)<br>`props/kitchen/stove.glb` | ![Küchenherd](previews/stove.png) |
+| [Rippenheizkörper](props/heating/radiator_old.sculta)<br>`props/heating/radiator_old.glb` | ![Rippenheizkörper](previews/radiator_old.png) | [Heizkessel](props/heating/boiler.sculta)<br>`props/heating/boiler.glb` | ![Heizkessel](previews/boiler.png) |
+| [Sicherungskasten](props/heating/fuse_box.sculta)<br>`props/heating/fuse_box.glb` | ![Sicherungskasten](previews/fuse_box.png) | [Küchenherd](props/kitchen/stove.sculta)<br>`props/kitchen/stove.glb` | ![Küchenherd](previews/stove.png) |
 | [Kühlschrank](props/kitchen/fridge.sculta)<br>`props/kitchen/fridge.glb` | ![Kühlschrank](previews/fridge.png) | [Küchenspüle](props/kitchen/kitchen_sink.sculta)<br>`props/kitchen/kitchen_sink.glb` | ![Küchenspüle](previews/kitchen_sink.png) |
+| [Mikrowelle](props/kitchen/microwave.sculta)<br>`props/kitchen/microwave.glb` | ![Mikrowelle](previews/microwave.png) | [Filterkaffeemaschine](props/kitchen/coffee_maker.sculta)<br>`props/kitchen/coffee_maker.glb` | ![Filterkaffeemaschine](previews/coffee_maker.png) |
+| [Wasserkocher](props/kitchen/kettle.sculta)<br>`props/kitchen/kettle.glb` | ![Wasserkocher](previews/kettle.png) | [Küchen-Hängeschrank](props/kitchen/upper_cabinet.sculta)<br>`props/kitchen/upper_cabinet.glb` | ![Küchen-Hängeschrank](previews/upper_cabinet.png) |
+| [Tret-Mülleimer](props/kitchen/kitchen_bin.sculta)<br>`props/kitchen/kitchen_bin.glb` | ![Tret-Mülleimer](previews/kitchen_bin.png) | [Bad-Spiegelschrank](props/sanitary/mirror_cabinet.sculta)<br>`props/sanitary/mirror_cabinet.glb` | ![Bad-Spiegelschrank](previews/mirror_cabinet.png) |
 | [Toilette](props/sanitary/toilet.sculta)<br>`props/sanitary/toilet.glb` | ![Toilette](previews/toilet.png) | [Dusche](props/sanitary/shower.sculta)<br>`props/sanitary/shower.glb` | ![Dusche](previews/shower.png) |
 | [Waschbecken & Hahn](props/sanitary/faucet.sculta)<br>`props/sanitary/faucet.glb` | ![Waschbecken](previews/faucet.png) | [Waschmaschine](props/sanitary/washing_machine.sculta)<br>`props/sanitary/washing_machine.glb` | ![Waschmaschine](previews/washing_machine.png) |
+| [Wäschekorb](props/sanitary/laundry_basket.sculta)<br>`props/sanitary/laundry_basket.glb` | ![Wäschekorb](previews/laundry_basket.png) | [Klopapier-Ständer](props/sanitary/toilet_paper_holder.sculta)<br>`props/sanitary/toilet_paper_holder.glb` | ![Klopapier-Ständer](previews/toilet_paper_holder.png) |
 
-## Alltag, Getränke & Verpackungen (8)
+## Werkzeug, Handwerk & Keller (6)
+
+| Asset | Vorschau | Asset | Vorschau |
+| --- | --- | --- | --- |
+| [Werkzeugkasten](props/tools/toolbox.sculta)<br>`props/tools/toolbox.glb` | ![Werkzeugkasten](previews/toolbox.png) | [Farbeimer & Roller](props/tools/paint_bucket.sculta)<br>`props/tools/paint_bucket.glb` | ![Farbeimer und Roller](previews/paint_bucket.png) |
+| [Klapp-Trittleiter](props/tools/stepladder.sculta)<br>`props/tools/stepladder.glb` | ![Klapp-Trittleiter](previews/stepladder.png) | [Schneeschaufel](props/tools/snow_shovel.sculta)<br>`props/tools/snow_shovel.glb` | ![Schneeschaufel](previews/snow_shovel.png) |
+| [Kehrbesen](props/tools/broom.sculta)<br>`props/tools/broom.glb` | ![Kehrbesen](previews/broom.png) | [Schwerlastregal](props/tools/shelving_rack.sculta)<br>`props/tools/shelving_rack.glb` | ![Schwerlastregal](previews/shelving_rack.png) |
+
+## Alltag, Getränke & Verpackungen (17)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
@@ -33,12 +50,21 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Wasserflasche](props/clutter/water_bottle.sculta)<br>`props/clutter/water_bottle.glb` | ![Wasserflasche](previews/water_bottle.png) | [Bierkasten](props/clutter/beer_crate.sculta)<br>`props/clutter/beer_crate.glb` | ![Bierkasten](previews/beer_crate.png) |
 | [Umzugskarton](props/clutter/cardboard_box.sculta)<br>`props/clutter/cardboard_box.glb` | ![Umzugskarton](previews/cardboard_box.png) | [Karton (offen)](props/clutter/cardboard_box_open.sculta)<br>`props/clutter/cardboard_box_open.glb` | ![Karton offen](previews/cardboard_box_open.png) |
 | [Pizzakarton](props/clutter/pizza_box.sculta)<br>`props/clutter/pizza_box.glb` | ![Pizzakarton](previews/pizza_box.png) | [Müllsack](props/clutter/trash_bag.sculta)<br>`props/clutter/trash_bag.glb` | ![Müllsack](previews/trash_bag.png) |
+| [Kaffeetasse](props/clutter/coffee_mug.sculta)<br>`props/clutter/coffee_mug.glb` | ![Kaffeetasse](previews/coffee_mug.png) | [Tellerstapel](props/clutter/plate_stack.sculta)<br>`props/clutter/plate_stack.glb` | ![Tellerstapel](previews/plate_stack.png) |
+| [Kochtopf](props/clutter/cooking_pot.sculta)<br>`props/clutter/cooking_pot.glb` | ![Kochtopf](previews/cooking_pot.png) | [Bratpfanne](props/clutter/frying_pan.sculta)<br>`props/clutter/frying_pan.glb` | ![Bratpfanne](previews/frying_pan.png) |
+| [Milchtüte 1 l](props/clutter/milk_carton.sculta)<br>`props/clutter/milk_carton.glb` | ![Milchtüte](previews/milk_carton.png) | [Konservendose](props/clutter/tin_can.sculta)<br>`props/clutter/tin_can.glb` | ![Konservendose](previews/tin_can.png) |
+| [4er-Pack Toilettenpapier](props/clutter/toilet_paper_pack.sculta)<br>`props/clutter/toilet_paper_pack.glb` | ![4er-Pack Toilettenpapier](previews/toilet_paper_pack.png) | [Poststapel](props/clutter/mail_stack.sculta)<br>`props/clutter/mail_stack.glb` | ![Poststapel](previews/mail_stack.png) |
+| [Kokos-Fußmatte](props/clutter/doormat.sculta)<br>`props/clutter/doormat.glb` | ![Kokos-Fußmatte](previews/doormat.png) | | |
 
-## Gewerbe, Straße & Hof (8)
+## Gewerbe, Straße & Hof (16)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
 | [Bäckerei-Theke](props/shop/bakery_counter.sculta)<br>`props/shop/bakery_counter.glb` | ![Bäckerei-Theke](previews/bakery_counter.png) | [Bäckerei-Backofen](props/shop/bakery_oven.sculta)<br>`props/shop/bakery_oven.glb` | ![Bäckerei-Backofen](previews/bakery_oven.png) |
-| [Kiosk-Theke](props/shop/kiosk_counter.sculta)<br>`props/shop/kiosk_counter.glb` | ![Kiosk-Theke](previews/kiosk_counter.png) | [Tram-Haltestelle](props/street/tram_stop.sculta)<br>`props/street/tram_stop.glb` | ![Tram-Haltestelle](previews/tram_stop.png) |
+| [Kiosk-Theke](props/shop/kiosk_counter.sculta)<br>`props/shop/kiosk_counter.glb` | ![Kiosk-Theke](previews/kiosk_counter.png) | [Pfandautomat](props/shop/deposit_machine.sculta)<br>`props/shop/deposit_machine.glb` | ![Pfandautomat](previews/deposit_machine.png) |
+| [Getränkekühlschrank](props/shop/drink_cooler.sculta)<br>`props/shop/drink_cooler.glb` | ![Getränkekühlschrank](previews/drink_cooler.png) | [Ladenregal](props/shop/shop_shelf.sculta)<br>`props/shop/shop_shelf.glb` | ![Ladenregal](previews/shop_shelf.png) |
+| [Brotregal](props/shop/bread_rack.sculta)<br>`props/shop/bread_rack.glb` | ![Brotregal](previews/bread_rack.png) | [Kundenstopper](props/shop/a_frame_sign.sculta)<br>`props/shop/a_frame_sign.glb` | ![Kundenstopper](previews/a_frame_sign.png) |
+| [Aktenschrank](props/shop/filing_cabinet.sculta)<br>`props/shop/filing_cabinet.glb` | ![Aktenschrank](previews/filing_cabinet.png) | [Stehtisch](props/shop/bar_table.sculta)<br>`props/shop/bar_table.glb` | ![Stehtisch](previews/bar_table.png) |
+| [Barhocker](props/shop/bar_stool.sculta)<br>`props/shop/bar_stool.glb` | ![Barhocker](previews/bar_stool.png) | [Tram-Haltestelle](props/street/tram_stop.sculta)<br>`props/street/tram_stop.glb` | ![Tram-Haltestelle](previews/tram_stop.png) |
 | [Mülltonne 240 l](props/street/trash_bin.sculta)<br>`props/street/trash_bin.glb` | ![Mülltonne](previews/trash_bin.png) | [Straßenlaterne](props/street/street_lamp.sculta)<br>`props/street/street_lamp.glb` | ![Straßenlaterne](previews/street_lamp.png) |
 | [Parkbank](props/street/park_bench.sculta)<br>`props/street/park_bench.glb` | ![Parkbank](previews/park_bench.png) | [Post-Briefkasten](props/street/mailbox_stand.sculta)<br>`props/street/mailbox_stand.glb` | ![Briefkasten](previews/mailbox_stand.png) |

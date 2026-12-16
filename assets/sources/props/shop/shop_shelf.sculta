@@ -1,0 +1,70 @@
+# Kiosk-/Ladenregal (props/shop/shop_shelf.glb)
+# Kaltmiete Basic Asset – Späti-/Ladenregal (124×44×156 cm) mit 4 Böden und Warenpackungen, Boden bei z = 0.
+# Ausrichtung: -Y ist offene Kundenseite (+Z in glTF), +Y ist Rückwand (-Z in glTF).
+
+w = 1.24
+d = 0.44
+h = 1.56
+
+# Anthrazit-Metallgestell (4 Pfosten, Sockel, Seitenstreben, 4 Böden mit Preisleisten)
+_plinth = box(w - 0.02, d - 0.04, 0.09, at=(0, 0.01, 0.045))
+_post_bl = box(0.038, 0.042, h, z0=0) | move(-w/2 + 0.021,  d/2 - 0.023, 0)
+_post_br = box(0.038, 0.042, h, z0=0) | move( w/2 - 0.021,  d/2 - 0.023, 0)
+_post_fl = box(0.030, 0.030, h, z0=0) | move(-w/2 + 0.018, -d/2 + 0.024, 0)
+_post_fr = box(0.030, 0.030, h, z0=0) | move( w/2 - 0.018, -d/2 + 0.024, 0)
+_top_cap = box(w, d - 0.02, 0.032, at=(0, 0.01, h - 0.016)) | bevel(top_rim, 0.006, segs=1)
+
+_shelf_zs = [0.12, 0.47, 0.82, 1.17]
+_shelves = [
+    union([
+        box(w - 0.02, d - 0.02, 0.024, at=(0, 0.005, z)),
+        box(w - 0.02, 0.014, 0.038, at=(0, -d/2 + 0.012, z + 0.005)),
+    ])
+    for z in _shelf_zs
+]
+
+frame = union([_plinth, _post_bl, _post_br, _post_fl, _post_fr, _top_cap] + _shelves)
+  | mat("dark_metal", color=(0.18, 0.19, 0.21), metallic=0.65, roughness=0.45)
+
+# Rückwand im Späti-Grün (passend zu kiosk_counter)
+back_panel = box(w - 0.06, 0.018, h - 0.08, at=(0, d/2 - 0.018, h/2 + 0.02))
+  | mat("kiosk_green", color=(0.18, 0.34, 0.27), roughness=0.62)
+
+# Weiße Preisstreifen vorn an jedem Regalboden
+price_strips = [
+    box(w - 0.08, 0.006, 0.022, at=(0, -d/2 + 0.004, z + 0.005))
+    for z in _shelf_zs
+] | mat("label_white", color=(0.93, 0.91, 0.86), roughness=0.65)
+
+# Stilisierte Warenpackungen auf den 4 Böden (alle sauber innerhalb [-0,56 .. +0,56])
+goods_red = [
+    box(0.15, 0.11, 0.24, z0=0.132) | bevel(all, 0.008, segs=1) | move(-0.46 + i * 0.175, -0.06, 0)
+    for i in range(3)
+] + [
+    cyl(0.046, 0.14, segs=14, z0=0.832) | move(-0.48 + i * 0.11, -0.08, 0)
+    for i in range(4)
+] | mat("pack_red", color=(0.74, 0.22, 0.19), roughness=0.52)
+
+goods_yellow = [
+    box(0.14, 0.11, 0.22, z0=0.132) | bevel(all, 0.008, segs=1) | move(0.12 + i * 0.17, -0.06, 0)
+    for i in range(3)
+] + [
+    box(0.105, 0.08, 0.19, z0=1.182) | bevel(all, 0.005, segs=1) | move(-0.48 + i * 0.125, -0.07, 0)
+    for i in range(4)
+] | mat("pack_yellow", color=(0.86, 0.68, 0.20), roughness=0.52)
+
+goods_blue = [
+    box(0.125, 0.09, 0.22, z0=0.482) | bevel(all, 0.006, segs=1) | move(-0.48 + i * 0.145, -0.07, 0)
+    for i in range(4)
+] + [
+    box(0.10, 0.08, 0.16, z0=1.182) | bevel(all, 0.005, segs=1) | move(0.08 + i * 0.125, -0.07, 0)
+    for i in range(4)
+] | mat("pack_blue", color=(0.22, 0.42, 0.66), roughness=0.50)
+
+goods_orange = [
+    box(0.115, 0.09, 0.20, z0=0.482) | bevel(all, 0.006, segs=1) | move(0.10 + i * 0.135, -0.07, 0)
+    for i in range(4)
+] + [
+    cyl(0.042, 0.13, segs=14, z0=0.832) | move(0.04 + i * 0.105, -0.08, 0)
+    for i in range(5)
+] | mat("pack_orange", color=(0.84, 0.44, 0.16), roughness=0.50)
