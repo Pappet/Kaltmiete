@@ -9,18 +9,55 @@
 
 use city_core::{AgentId, ObjectId, SimTime};
 use city_sim::scheduler::AgentIndex;
-use city_sim::{AbortReason, DayPlan, DayPlans, Decision, SimWorld, TaskEvent, TaskEventKind};
+use city_sim::{
+    AbortReason, DayPlan, DayPlans, Decision, GoodsCounters, Items, SimWorld, TaskEvent,
+    TaskEventKind,
+};
 use std::collections::BTreeMap;
 
 /// Raster der Bedürfnis-Abtastung und größter Vorlauf am Stück.
 pub const SAMPLE_MINUTES: u64 = 10;
 
-/// Ein Task eines Bewohners: Weg (Start bis Ankunft) und Interaktion
-/// (Ankunft bis Ende). Bei mehrschrittigen Tasks (Notiz 0021) beschreiben
-/// `interaction` und `object` das Ziel des ersten `Interact`-Schritts wie
-/// `CandidateScore`; die Ankunft ist die erste am Ziel.
+/// Art einer Phase innerhalb eines Task-Balkens (Issue #48 / #49).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskPhaseKind {
+    /// Weg zum Ziel.
+    Travel,
+    /// Interaktion am Ziel.
+    Interaction,
+    /// In einer Warteschlange (`TaskPhase::Queued`).
+    Queued,
+    /// Wartet am Slot einer Mehrpersonen-Interaktion auf Mitakteure
+    /// (`TaskPhase::AwaitingPartners`).
+    AwaitingPartners,
+}
+
+/// Zeitabschnitt einer Phase innerhalb eines [`TaskBar`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskPhaseSpan {
+    pub kind: TaskPhaseKind,
+    /// Interaktions- oder Task-ID der Phase.
+    pub label: String,
+    /// Zugehöriges Objekt (Schlange bei `Queued`, sonst Zielobjekt).
+    pub object: Option<ObjectId>,
+    pub start: SimTime,
+    /// Ende der Phase; `None`, solange sie läuft.
+    pub end: Option<SimTime>,
+    /// Bei `Queued`: Warteplatz beim Einreihen (ab 0) und geschätzte
+    /// Wartezeit in Ticks.
+    pub queue_info: Option<(u16, u64)>,
+    /// Wurde der Task während dieser Phase abgebrochen?
+    pub aborted: bool,
+}
+
+/// Ein Task eines Bewohners: Weg (Start bis Ankunft), Warten/Schlange und
+/// Interaktion (Ankunft bis Ende). Bei mehrschrittigen Tasks (Notiz 0021)
+/// beschreiben `interaction` und `object` das Ziel des ersten
+/// `Interact`-Schritts wie `CandidateScore`; die Ankunft ist die erste am Ziel.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaskBar {
+    /// Task-ID (z. B. `shop.buy_bread` oder `oven.bake`).
+    pub task_id: String,
     /// Interaktion des ersten `Interact`-Schritts; bis dahin die Task-ID.
     pub interaction: String,
     /// Objekt des ersten `Interact`-Schritts; `None`, solange der Task noch
@@ -35,6 +72,9 @@ pub struct TaskBar {
     /// Waren des Tasks als Textzeilen (Issue #49): „nimmt bread“, „zahlt
     /// 3,50 € an mini/bakery“, „gibt bread zurück (Ungeduld)“.
     pub goods: Vec<String>,
+    /// Zeitliche Phasen des Tasks in Reihenfolge (Weg, Interaktion, Schlange,
+    /// Warten auf Mitakteure).
+    pub phases: Vec<TaskPhaseSpan>,
 }
 
 /// Bedürfniswerte zu einem Zeitpunkt.
@@ -58,10 +98,13 @@ pub struct AgentHistory {
     pub needs: Vec<NeedSample>,
 }
 
-/// Aufzeichnung aller Bewohner.
+/// Aufzeichnung aller Bewohner und täglicher Zählerstände.
 #[derive(Clone, Debug, Default)]
 pub struct History {
     pub agents: BTreeMap<AgentId, AgentHistory>,
+    /// Stand der `GoodsCounters` zu Beginn jedes Spieltags (0-basiert), für
+    /// Tagesdifferenzen im Warenzähler-Panel.
+    pub goods_at_day_start: BTreeMap<u64, GoodsCounters>,
 }
 
 impl History {
@@ -94,6 +137,9 @@ impl History {
             .ticks()
             .is_multiple_of(SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE);
         let world = sim.world();
+        self.goods_at_day_start
+            .entry(now.day())
+            .or_insert_with(|| world.resource::<Items>().counters().clone());
         for (&id, &entity) in &world.resource::<AgentIndex>().0 {
             let agent = self.agents.entry(id).or_default();
             if let Some(log) = sim.decision_log(entity) {
@@ -132,13 +178,20 @@ impl History {
 
     fn apply_event(&mut self, event: &TaskEvent) {
         let tasks = &mut self.agents.entry(event.agent).or_default().tasks;
+        let close_phase = |task: &mut TaskBar, at: SimTime| {
+            if let Some(phase) = task.phases.last_mut().filter(|p| p.end.is_none()) {
+                phase.end = Some(at);
+            }
+        };
         let open = tasks.last_mut().filter(|t| t.end.is_none());
         match &event.kind {
             TaskEventKind::Started { .. } => {
                 if let Some(previous) = open {
+                    close_phase(previous, event.at);
                     previous.end = Some(event.at);
                 }
                 tasks.push(TaskBar {
+                    task_id: event.task_id.clone(),
                     interaction: event
                         .interaction_id
                         .clone()
@@ -149,45 +202,124 @@ impl History {
                     end: None,
                     aborted: None,
                     goods: Vec::new(),
+                    phases: Vec::new(),
                 });
             }
-            TaskEventKind::Arrived { .. } => {
-                if let Some(task) = open
-                    && task.arrived.is_none()
-                {
-                    task.arrived = Some(event.at);
-                    if task.object.is_none()
-                        && let Some(interaction) = &event.interaction_id
-                    {
-                        task.interaction = interaction.clone();
-                        task.object = event.object_id;
+            TaskEventKind::StepStarted { route_ticks } => {
+                if let Some(task) = open {
+                    close_phase(task, event.at);
+                    if *route_ticks > 0 {
+                        let label = event
+                            .interaction_id
+                            .clone()
+                            .unwrap_or_else(|| event.task_id.clone());
+                        task.phases.push(TaskPhaseSpan {
+                            kind: TaskPhaseKind::Travel,
+                            label,
+                            object: event.object_id,
+                            start: event.at,
+                            end: None,
+                            queue_info: None,
+                            aborted: false,
+                        });
                     }
+                }
+            }
+            TaskEventKind::Arrived { .. } => {
+                if let Some(task) = open {
+                    if task.arrived.is_none() {
+                        task.arrived = Some(event.at);
+                        if task.object.is_none()
+                            && let Some(interaction) = &event.interaction_id
+                        {
+                            task.interaction = interaction.clone();
+                            task.object = event.object_id;
+                        }
+                    }
+                    close_phase(task, event.at);
+                    let label = event
+                        .interaction_id
+                        .clone()
+                        .unwrap_or_else(|| task.interaction.clone());
+                    task.phases.push(TaskPhaseSpan {
+                        kind: TaskPhaseKind::Interaction,
+                        label,
+                        object: event.object_id.or(task.object),
+                        start: event.at,
+                        end: None,
+                        queue_info: None,
+                        aborted: false,
+                    });
+                }
+            }
+            TaskEventKind::AwaitingPartners { .. } => {
+                if let Some(task) = open {
+                    close_phase(task, event.at);
+                    let label = event
+                        .interaction_id
+                        .clone()
+                        .unwrap_or_else(|| task.interaction.clone());
+                    task.phases.push(TaskPhaseSpan {
+                        kind: TaskPhaseKind::AwaitingPartners,
+                        label,
+                        object: event.object_id.or(task.object),
+                        start: event.at,
+                        end: None,
+                        queue_info: None,
+                        aborted: false,
+                    });
+                }
+            }
+            TaskEventKind::QueueJoined {
+                queue,
+                position,
+                expected_wait_ticks,
+            } => {
+                if let Some(task) = open {
+                    close_phase(task, event.at);
+                    task.phases.push(TaskPhaseSpan {
+                        kind: TaskPhaseKind::Queued,
+                        label: task.task_id.clone(),
+                        object: Some(*queue),
+                        start: event.at,
+                        end: None,
+                        queue_info: Some((*position, *expected_wait_ticks)),
+                        aborted: false,
+                    });
+                }
+            }
+            TaskEventKind::QueueLeft { .. } | TaskEventKind::StepFinished => {
+                if let Some(task) = open {
+                    close_phase(task, event.at);
                 }
             }
             TaskEventKind::Finished => {
                 if let Some(task) = open {
+                    close_phase(task, event.at);
                     task.end = Some(event.at);
                 }
             }
             TaskEventKind::Aborted(reason) => {
                 if let Some(task) = open {
+                    if let Some(phase) = task.phases.last_mut().filter(|p| p.end.is_none()) {
+                        phase.end = Some(event.at);
+                        phase.aborted = true;
+                    }
                     task.end = Some(event.at);
                     task.aborted = Some(*reason);
                 }
             }
-            // Einzelne Schritte, Kompensationen, Warteschlangen und
-            // Unterbrechungen (Issue #48) ändern den Balken nicht.
-            TaskEventKind::StepStarted { .. }
-            | TaskEventKind::StepFinished
-            | TaskEventKind::CompensationRan { .. }
-            | TaskEventKind::QueueJoined { .. }
-            | TaskEventKind::QueueLeft { .. }
-            | TaskEventKind::InterruptedBy { .. }
-            | TaskEventKind::AwaitingPartners { .. } => {}
+            // Kompensationen und Unterbrechungen (Issue #48) ändern den Balken nicht.
+            TaskEventKind::CompensationRan { .. } | TaskEventKind::InterruptedBy { .. } => {}
             TaskEventKind::GoodsTaken { .. }
             | TaskEventKind::GoodsPaid { .. }
             | TaskEventKind::GoodsReturned { .. } => {
-                if let (Some(task), Some(line)) = (open, goods_line(&event.kind)) {
+                // `GoodsReturned` nach einem Abbruch folgt im selben Tick auf
+                // `Aborted` (das `task.end` bereits setzt).
+                let target = tasks.last_mut().filter(|t| {
+                    t.end.is_none() || (t.end == Some(event.at) && t.task_id == event.task_id)
+                });
+                if let (Some(task), Some(line)) = (target, goods_line(&event.kind)) {
                     task.goods.push(line);
                 }
             }
