@@ -185,6 +185,88 @@ fn higher_heat_loss_cools_faster() {
     );
 }
 
+/// Wärmeverlust: Der Wert des Raums gilt vor dem des Gebäudes, der des
+/// Gebäudes vor dem Standardwert aus `balance.ron`.
+#[test]
+fn room_heat_loss_overrides_the_building_value() {
+    let district = crate::test_support::DISTRICT
+        .replacen(
+            "floors: 1,",
+            "floors: 1,\n            heat_loss_per_hour: Some(0.08),",
+            1,
+        )
+        .replacen(
+            "capacity: 1,",
+            "capacity: 1,\n                            heat_loss_per_hour: Some(0.02),",
+            1,
+        );
+    assert_ne!(district, crate::test_support::DISTRICT);
+    let mut reg = city_content::Registry::load_dir(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
+    )
+    .unwrap();
+    reg.load_district_str(&district).unwrap();
+    let mut sim = SimWorld::new(1, &reg);
+    init_district(sim.world_mut(), &reg, "ai_test");
+    let loss = |key: &str| {
+        sim.room_climate()
+            .place(place(&sim, key))
+            .unwrap()
+            .heat_loss_per_hour
+    };
+    assert_eq!(loss("apt_1_bath"), 0.02, "Raumwert");
+    assert_eq!(loss("apt_1_living"), 0.08, "Gebäudewert");
+    assert_eq!(loss("bakery_floor"), 0.08, "Gebäudewert");
+
+    // Ohne Angaben: Standardwert.
+    let reg = registry();
+    let mut sim = SimWorld::new(1, &reg);
+    init_district(sim.world_mut(), &reg, "ai_test");
+    assert_eq!(
+        sim.room_climate()
+            .place(place(&sim, "apt_1_bath"))
+            .unwrap()
+            .heat_loss_per_hour,
+        reg.balance.climate.heat_loss_per_hour
+    );
+}
+
+/// Mehrere laufende Heizquellen in einer Einheit: Es gilt die mit der
+/// kleinsten `ObjectId`, unabhängig von Erzeugungsreihenfolge und Raum.
+#[test]
+fn smallest_object_id_wins_among_heaters_of_a_unit() {
+    let reg = registry();
+    let mut sim = SimWorld::new(1, &reg);
+    init_district(sim.world_mut(), &reg, "ai_test");
+    let living = place(&sim, "apt_1_living");
+    let bath = place(&sim, "apt_1_bath");
+    let set_target = |sim: &mut SimWorld, entity: Entity, target: f32| {
+        sim.world_mut()
+            .get_mut::<ObjectState>(entity)
+            .unwrap()
+            .values
+            .insert("target_temp".into(), StateValue::Float(target));
+    };
+    // Die größere ID zuerst erzeugen, damit die Reihenfolge nicht zählt.
+    let warm = sim.spawn_object(ObjectId(7), "radiator", living).unwrap();
+    let cool = sim.spawn_object(ObjectId(3), "radiator", bath).unwrap();
+    set_target(&mut sim, warm, 26.0);
+    set_target(&mut sim, cool, 12.0);
+    sim.run_until(SimTime::at(0, 12, 0), true);
+    for room in [living, bath] {
+        let t = sim.room_climate().temperature(room).unwrap();
+        assert!((12.0..13.0).contains(&t), "Ziel von ObjectId 3: {t}");
+    }
+
+    // Fällt die kleinere aus, übernimmt die nächste.
+    assert!(sim.set_object_flag(ObjectId(3), "broken", true));
+    sim.run_until(SimTime::at(1, 0, 0), true);
+    for room in [living, bath] {
+        let t = sim.room_climate().temperature(room).unwrap();
+        assert!((25.0..=26.0).contains(&t), "Ziel von ObjectId 7: {t}");
+    }
+}
+
 /// Abnahme „Auskühlung über Nacht“: Heizung um 22:00 kaputt, am Morgen unter
 /// 16 °C, mit den Startwerten aus `balance.ron` etwa 20 → 14 °C (Projektplan,
 /// Durchspiel „Heizungsausfall“).
@@ -321,6 +403,33 @@ fn exposure_counts_cold_and_awake_cool_time() {
             cold_ticks: 0,
             cool_awake_ticks: two_hours
         }
+    );
+}
+
+/// Im Freien zählt keine Exposition, auch wenn es draußen unter 16 °C ist
+/// (Kälte draußen ist ein eigener Auslöser in 2.11).
+#[test]
+fn exposure_ignores_the_outdoors() {
+    let reg = registry();
+    let mut sim = SimWorld::new(1, &reg);
+    init_district(sim.world_mut(), &reg, "ai_test");
+    let street = place(&sim, "street_main");
+    let agent = idle_agent(&mut sim, 1, street);
+    let cold_below = reg.balance.climate.comfort.cold_below;
+    let mut t = SimTime::at(0, 0, 0);
+    while t < SimTime::at(0, 2, 0) {
+        t = t + SimTime::NEEDS_PERIOD + 1;
+        sim.run_until(t, true);
+        assert_eq!(sim.world().get::<Location>(agent).unwrap().place, street);
+        let c = *sim.room_climate().place(street).unwrap();
+        assert!(!c.indoor && c.temp < cold_below, "{c:?}");
+    }
+    assert_eq!(
+        sim.world()
+            .get::<ClimateExposure>(agent)
+            .copied()
+            .unwrap_or_default(),
+        ClimateExposure::default()
     );
 }
 

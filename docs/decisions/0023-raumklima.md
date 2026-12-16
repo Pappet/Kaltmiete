@@ -121,7 +121,8 @@ dazu die Außentemperatur je volle Stunde. CSV: `temp_min_wohnung`,
   den Raum wechselt, behielte bis zu 5 Minuten die alte Rate. Die Abnahme
   verlangt den Wechsel „ab diesem Tick“. Verworfen.
 - **Weckreiz auch verlängern:** bräuchte das ursprüngliche Ende ohne
-  Weckreiz als zusätzlichen Zustand. Ohne Abnehmer in M2 verworfen.
+  Weckreiz als zusätzlichen Zustand. Heute ohne Abnehmer, daher vorerst
+  verworfen; nachzuholen in 2.11 (siehe Folgen).
 - **`exp` für die Annäherung:** Ergebnis hängt von der libm der Plattform
   ab. Verworfen.
 
@@ -130,7 +131,9 @@ dazu die Außentemperatur je volle Stunde. CSV: `temp_min_wohnung`,
 - Der Zustands-Hash ändert sich (Raumklima, Modifikatoren, Exposition). Die
   Tagesabläufe in den Snapshots ändern sich nicht: Alle bewohnten Räume sind
   beheizt; unbeheizte Treppenhäuser kühlen aus, und der kurze Weg hindurch
-  kostet kaum Komfort.
+  kostet kaum Komfort. In `mini_7_tage` bleiben Aufgaben, Abbrüche und Geld
+  gleich; nur der minimale Komfort im Report sinkt durch diese Wege um bis zu
+  2,4 Punkte pro Tag (Tag 3: 100,0 → 97,6).
 - `mini_7_tage` und der Determinismus-Check bleiben grün. Die Tests in
   `city_sim::climate` decken die Abnahme ab, darunter „Auskühlung über
   Nacht“, Ereignissprung über 3 Tage mit einer Heizung, die zwischen zwei
@@ -142,3 +145,10 @@ dazu die Außentemperatur je volle Stunde. CSV: `temp_min_wohnung`,
   Unbeheizte Treppenhäuser liegen nach wenigen Tagen nahe der
   Außentemperatur; ob sie Wärme von den Wohnungen bekommen sollen, klärt das
   Balancing (2.12).
+- Offen für 2.11: Der Weckreiz wird nach einer Ratenänderung nur vorgezogen.
+  Sobald eine Rate wieder sinken kann und ein betroffenes Bedürfnis in einem
+  `wake_below` steht (etwa Energie ×1,5 endet), endet die Interaktion sonst
+  zu früh. Dann speichert `ActiveInteraction` das Ende ohne Weckreiz als
+  gehashten Zustand, und der Weckreiz wird in beide Richtungen neu
+  berechnet. Heute wirkt das nicht: `wake_below` hat nur `bed.sleep` mit
+  Hunger, Durst und Blase, und das Raumklima ändert nur Komfort.

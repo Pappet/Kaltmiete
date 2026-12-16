@@ -81,14 +81,27 @@ fn mini_district_meets_all_expectations() {
 fn climate_metrics_show_the_cold_flat() {
     let registry = registry();
     let radiator = city_sim::object_id("mini", "b_flat_1_radiator");
+    let curve = &registry.balance.climate.outside_curve;
+    let mut outside_checked = 0;
     let report = run_with_hook(&config(2, Vec::new()), &registry, |sim| {
         if sim.now() == SimTime::at(0, 22, 0) {
             assert!(sim.set_object_flag(radiator, "broken", true));
         }
+        // Die Simulation führt dieselbe Kurve, die der Report ausgibt: Die
+        // letzte Fortschreibung lag einen Takt vor dem Messpunkt.
+        let updated = SimTime::from_ticks(sim.now().ticks() - SimTime::NEEDS_PERIOD);
+        assert_eq!(
+            sim.room_climate().outside(),
+            outside_temperature(curve, updated),
+            "{}",
+            sim.now()
+        );
+        outside_checked += 1;
     })
     .unwrap();
-    let curve = &registry.balance.climate.outside_curve;
+    assert_eq!(outside_checked, 2 * 24 * 6, "jeder Messpunkt");
     for d in &report.days {
+        // Kennzahl aus der Kurve (nicht gemessen, siehe `ClimateMetrics`).
         assert_eq!(&d.climate.outside_hourly, curve, "Tag {}", d.day);
         assert_eq!(d.climate.apartments.len(), 15, "alle Wohnungen");
     }

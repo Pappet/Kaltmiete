@@ -66,7 +66,9 @@ pub struct DayMetrics {
 pub struct ClimateMetrics {
     /// Je Wohnung (`<viertel>/<einheit>`): Mittel der Raumtemperaturen.
     pub apartments: BTreeMap<String, ApartmentClimate>,
-    /// Außentemperatur zu jeder vollen Stunde 00–23 (Kurve aus `balance.ron`).
+    /// Außentemperatur zu jeder vollen Stunde 00–23, berechnet aus der Kurve
+    /// in `balance.ron` (nicht gemessen). Dass die Simulation dieselbe Kurve
+    /// führt, prüfen `city_sim::climate` und der Report-Test.
     pub outside_hourly: Vec<f32>,
 }
 
