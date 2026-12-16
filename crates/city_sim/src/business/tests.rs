@@ -235,10 +235,21 @@ fn bakery_window_follows_baker_shift() {
         sim.world().resource::<BusinessSchedule>().next,
         Some(build_tick(0).min(w.window.closes))
     );
+    // Ab 05:00: der Dienstbeginn (Ruf, Entwurf 6.4), falls noch nicht
+    // vorbei, sonst der Ladenschluss.
+    let five = t(0, 5, 0);
+    assert_eq!(
+        sim.world().resource::<Businesses>().next_event_tick(five),
+        Some(if start >= five {
+            start
+        } else {
+            w.window.closes
+        })
+    );
     assert_eq!(
         sim.world()
             .resource::<Businesses>()
-            .next_event_tick(t(0, 5, 0)),
+            .next_event_tick(start + 1),
         Some(w.window.closes)
     );
     // Heute offen: kein „heute geschlossen“.

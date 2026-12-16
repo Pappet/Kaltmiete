@@ -23,6 +23,7 @@
 //! Halten des Personals verlängert lebende Pläne, und das Fenster soll nicht
 //! mitwachsen (Entwurf 1.3).
 
+use crate::ai::Location;
 use crate::day_plan::{
     BlockHardness, BlockKind, DAY_PLAN_SPREAD_TICKS, DAY_PLAN_START_TICK_OF_DAY, Role, RoleCatalog,
     generate_day_plan,
@@ -221,27 +222,31 @@ pub struct BusinessCounters {
 
 impl Businesses {
     /// Frühester Tick ab `now` (einschließlich) mit Betriebsereignis:
-    /// fällige Lieferung, Ladenschluss eines Fensters in Phase `Open` und der
-    /// Bau des morgigen Tages (letzter Tick des 04:00-Planfensters). Nur
-    /// Terme `>= now` aus nicht erledigten Fristen (W5). `None` ohne
-    /// Betriebe. Bestellung (volle Stunde) und Messung (5 Minuten) liegen auf
-    /// absoluten Takten, die ohnehin Haltepunkte sind.
+    /// fällige Lieferung, Schichtbeginn des Personals (Ruf, Entwurf 6.4),
+    /// Ladenschluss eines Fensters in Phase `Open` und der Bau des morgigen
+    /// Tages (letzter Tick des 04:00-Planfensters). Nur Terme `>= now` aus
+    /// nicht erledigten Fristen (W5). `None` ohne Betriebe. Bestellung (volle
+    /// Stunde) und Messung (5 Minuten) liegen auf absoluten Takten, die
+    /// ohnehin Haltepunkte sind.
     pub fn next_event_tick(&self, now: SimTime) -> Option<SimTime> {
         if self.by_account.is_empty() {
             return None;
         }
-        let closes = self
-            .by_account
-            .values()
-            .flat_map(|s| s.days.values())
+        let days = || self.by_account.values().flat_map(|s| s.days.values());
+        let closes = days()
             .flat_map(|d| d.windows.values().flatten())
             .filter(|w| w.phase == WindowPhase::Open && w.window.closes >= now)
             .map(|w| w.window.closes)
             .min();
+        let shift = days()
+            .flat_map(|d| d.duty.values().flatten())
+            .map(|&(from, _)| from)
+            .filter(|&from| from >= now)
+            .min();
         let delivery = self.pending.iter().map(|p| p.due).find(|&due| due >= now);
         let build = next_build_tick(now);
         Some(
-            [closes, delivery]
+            [closes, shift, delivery]
                 .into_iter()
                 .flatten()
                 .fold(build, SimTime::min),
@@ -1356,6 +1361,50 @@ fn walk_in(world: &mut World, now: SimTime) {
 }
 
 // ---------------------------------------------------------------------------
+// Ruf bei Schichtbeginn (Entwurf 6.4)
+// ---------------------------------------------------------------------------
+
+/// Schichtbeginn des Personals (Entwurf 6.4, Lücke aus Notiz 0024): Beginnt
+/// jetzt ein Dienst aus `BusinessDay::duty` und steht der Agent schon in der
+/// Einheit, markiert [`crate::queues::touch_unit`] ihre Orte. Das folgende
+/// `settle_queues` ruft ihn dann für Wartende, wie beim Betreten durch
+/// Personal. Schichtbeginne liegen auf ganzen Minuten, nicht im
+/// 5-Minuten-Raster; deshalb stehen sie im Fahrplan.
+fn call_on_shift_start(world: &mut World, now: SimTime) {
+    let present: Vec<PlaceId> = {
+        let catalog = &world.resource::<BusinessCatalog>().0;
+        let businesses = world.resource::<Businesses>();
+        let index = &world.resource::<AgentIndex>().0;
+        let mut present = Vec::new();
+        for (account, state) in &businesses.by_account {
+            let Some(spec) = catalog.get(account) else {
+                continue;
+            };
+            let starting: BTreeSet<AgentId> = state
+                .days
+                .values()
+                .flat_map(|d| &d.duty)
+                .filter(|(_, spans)| spans.iter().any(|&(from, _)| from == now))
+                .map(|(&agent, _)| agent)
+                .collect();
+            for agent in starting {
+                let place = index
+                    .get(&agent)
+                    .and_then(|&e| world.get::<Location>(e))
+                    .map(|l| l.place);
+                if let Some(place) = place.filter(|p| spec.places.contains(p)) {
+                    present.push(place);
+                }
+            }
+        }
+        present
+    };
+    for place in present {
+        crate::queues::touch_unit(world, place);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Periodischer Takt
 // ---------------------------------------------------------------------------
 
@@ -1365,7 +1414,7 @@ fn walk_in(world: &mut World, now: SimTime) {
 /// Haltepunkte sind; so sind voller Lauf und Ereignissprung gleich.
 ///
 /// Bisher, in dieser Reihenfolge: fällige Lieferungen (nach Fälligkeit,
-/// Betrieb, Ware), Ladenschluss (Fenster `Open` → `Done` bei `closes`; mit
+/// Betrieb, Ware), der Ruf bei Schichtbeginn, Ladenschluss (Fenster `Open` → `Done` bei `closes`; mit
 /// dem Ladenschluss-Commit `Closing`), zur vollen Stunde die Bestellungen, an
 /// jedem 5-Minuten-Takt die Öffnungs- und Ausverkauft-Minuten, um 23:00 die
 /// Laufkundschaft und am letzten Tick des Planfensters der Bau von morgen. Jeder Schritt läuft über alle
@@ -1412,6 +1461,8 @@ pub fn business_tick(world: &mut World) {
         deliver(world, order, now);
     }
     changed |= !arrived.is_empty();
+    // Schichtbeginne: Ruf für Anwesende (Schritt 2).
+    call_on_shift_start(world, now);
     // Ladenschluss je Fenster (Schritt 4 des Entwurfs).
     {
         let mut businesses = world.resource_mut::<Businesses>();
@@ -1470,6 +1521,8 @@ pub fn business_tick(world: &mut World) {
     crate::queues::settle_queues(world);
 }
 
+#[cfg(test)]
+mod closing_tests;
 #[cfg(test)]
 mod stock_tests;
 #[cfg(test)]
