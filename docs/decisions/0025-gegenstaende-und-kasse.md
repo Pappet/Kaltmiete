@@ -279,16 +279,29 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   Stück (Tag 4), am Tag darauf gegessen. Eine Obergrenze ist vorerst nicht
   nötig.
 - **Robustheit nach F7:** Die Test-Seeds 1–3 sind grün. Auf den Seeds 4, 8,
-  10 und 11 läge ein Verkäufer oder Bäcker 140–310 min unter Hunger 10; vor
-  #49 hatte keiner der Seeds 1–12 einen solchen Fall. Ursache: Vor F7 aß der
+  10 und 11 läge ein Verkäufer oder Bäcker 140–310 min unter Hunger 10, auf
+  Seed 8 zweimal (Tag 4 und Tag 6); vor #49 hatte keiner der Seeds 1–12
+  einen solchen Fall (`nobody_stays_critical_for_two_hours` über die Seeds
+  1–12 laufen lassen, auf beiden Ständen nachgemessen). In `mini_7_tage`
+  (Seed 1) fällt das Hunger-Minimum an Tag 4 auf 8,5 (vorher über alle Tage
+  mindestens 9,8), kürzer als die zwei Stunden von `CriticalNeeds`. Ursache: Vor F7 aß der
   Verkäufer am eigenen, geschlossenen Kiosk, jetzt braucht der Imbiss
   Personal an der Kasse. Ist Herd und Personaltisch belegt, wacht ein
   untätiger Agent erst spät wieder auf.
-- **Laufzeit:** `mini_7_tage` braucht 37 % mehr Instruktionen (callgrind).
-  `last_300` (Release, 3 Läufe im Wechsel auf derselben Maschine) braucht
-  rund 60 % mehr Wandzeit: vor #49 19,5 / 20,6 / 22,8 s, jetzt 34,5 / 34,1 /
-  31,8 s. Die größten Posten sind `estimate_step`, `select_object` und
-  `best_place_of_type`. Gemeldet, nicht optimiert.
+- **Laufzeit:** `mini_7_tage` braucht 37 % mehr Instruktionen (callgrind)
+  und rund 65 % mehr Wandzeit (Release, 3 Läufe im Wechsel: vor #49 0,86 /
+  0,77 / 0,81 s, jetzt 1,53 / 1,26 / 1,28 s; Läufe um eine Sekunde, also
+  grob). `last_300` (Release, je 3 Läufe im Wechsel auf derselben Maschine,
+  zwei Messreihen) braucht 60–65 % mehr Wandzeit: vor #49 19,5 / 20,6 /
+  22,8 s und 17,0 / 17,1 / 19,1 s, jetzt 34,5 / 34,1 / 31,8 s und 27,6 /
+  30,4 / 33,4 s. Mit `--perf ticks` jetzt im Mittel 2046 ms je Spieltag
+  (vorher 1298 ms), p99 der Ticks im Mittel 0,60 ms (vorher 0,48 ms). Die Budgets aus
+  `docs/perf/m1.md` (≤ 20 s je Spieltag, Tick-Spitze ≤ 8 ms) halten; Ticks
+  über 8 ms kommen in einzelnen Läufen vor, vorher wie nachher (ein Review
+  sah 1 gegen 3, die Nachmessung 0 gegen 0). Der Entwurf (6.5) nannte die
+  Kosten vernachlässigbar; das trifft nicht zu. Die größten Posten sind
+  `estimate_step`, `select_object` und `best_place_of_type`. Gemeldet, nicht
+  optimiert.
 - **Grenzen bis 2.15:** Rückgabe ohne Weg zum Regal, unbegrenzte Tasche, kein
   herrenloser Posten. `AdmissionOpenOnArrival` und `StaffOnDuty` wirken in
   der Schätzung und beim Start eines Untertasks. Die Laufzeitprüfung nutzt
