@@ -327,7 +327,10 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
     der Bäcker bis 20:41. In den vier Entscheidungen danach ist die Dusche
     Kandidat ohne Planstrafe (Score 34–39, Hygiene 23–19), gewählt werden
     Fernsehen, Kochen, Wasser und um 21:58 mit Hygiene 19 das Bett
-    (Entscheidungsprotokoll, temporäre Sonde). Der Fall wird hier nicht
+    (Entscheidungsprotokoll, temporäre Sonde). Anders als in #87
+    beschrieben verliert die Dusche hier nicht durch die Planstrafe des
+    Schlafblocks, sondern im gewichteten Wurf (Freizeit- und Nachtblock);
+    #87 sollte um diesen Weg ergänzt werden. Der Fall wird hier nicht
     weggeregelt, sondern gehört zu #87.
   - `pantry.store` startet auf den Seeds 1, 3, 11, 21 und 35 nie (ohne den
     Tisch: 10, 30, 35; Einlagerungen über 36 Läufe 111 → 88). Auf den
@@ -357,9 +360,10 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   Tests rot. Grenze: Mit dem Tisch hängt die Vereinigung auf den Seeds
   1–3 allein an Seed 2 (zwei Einlagerungen). Die Snapshots `baker`,
   `commuter` und `retiree` sind mit dem Tisch erneuert (Begründung im
-  Commit): Die Rentnerin isst ihren Imbiss Tag 2 am zweiten Tisch statt nach
-  dem Abbruch in der Bäckerei, die übrigen Abläufe verschieben sich über
-  andere Kundschaft in Bäckerei und Kiosk.
+  Commit): Die Rentnerin isst ihren Imbiss Tag 2 am Kiosk statt nach dem
+  Abbruch in der Bäckerei (am ersten Tisch, der jetzt frei ist; die
+  Commit-Nachricht nennt fälschlich den zweiten), die übrigen Abläufe
+  verschieben sich über andere Kundschaft in Bäckerei und Kiosk.
 - **Brotkauf in `mini`.** Ohne Kühlschrank hat `shop.buy_bread` keinen
   gültigen letzten Schritt; bis E1 gab es in `mini` keinen Brotkauf.
   Gemessen mit Kühlschränken in allen 15 Wohnungen (Release, 7 Tage,
