@@ -64,14 +64,15 @@ TasksFile(
         // Einkaufen mit Kasse (Issue #49, Projektplan „Beispiel: Einkaufen in
         // der Bäckerei“). Kein `GoTo` vorn: `Interact` reist selbst, und nur
         // der erste Blattschritt reserviert seinen Slot während der Reise.
-        // Läuft im Freizeitblock (`shop`), nicht in den Essensblöcken.
+        // Läuft im Freizeitblock (`shop`) und in den Essensblöcken (`eat`,
+        // O11, Notiz 0025): Wer Brot bei Hunger kauft, isst es zu Hause.
         Task(
             id: "shop.buy_bread",
             name: "Brot kaufen",
             bind_at_start: { "shop": BestPlaceOfType("bakery"), "home": Home },
             conditions: [ AdmissionOpenOnArrival("$shop"), StaffOnDuty("$shop") ],
             advertises: { "hunger": 35, "fun": 3 },
-            allowed_in: ["shop"],
+            allowed_in: ["shop", "eat"],
             steps: [
                 Interact(id: "goods.take_bread", at: "$shop", bind: "goods",
                          compensate: ReturnGoods("$goods")),
