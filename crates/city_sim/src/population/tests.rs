@@ -946,12 +946,13 @@ fn commuters_stay_fed() {
 
 /// Notiz 0016, feste Szenario-Erwartung: Niemand liegt länger als zwei
 /// Spielstunden am Stück unter 10 bei Hunger, Durst, Energie oder Blase
-/// (Seeds 1–3, sieben Tage, alle 10 Minuten gemessen).
+/// (sieben Tage, alle 10 Minuten gemessen, Seeds parallel). Zu den Seeds 1–3
+/// kommen 4, 8, 10 und 11: Mit nur einem Personaltisch je Betrieb lag dort
+/// Personal über zwei Stunden unter Hunger 10 (Notiz 0025, Robustheit nach
+/// F7). Sie sichern den zweiten Personaltisch.
 #[test]
 fn nobody_stays_critical_for_two_hours() {
-    for seed in [1, 2, 3] {
-        assert_nobody_stays_critical(seed);
-    }
+    assert_nobody_stays_critical_on(&[1, 2, 3, 4, 8, 10, 11]);
 }
 
 /// Dieselbe Erwartung über die Seeds 1–12, parallel. Seit #49 noch rot:
@@ -961,9 +962,16 @@ fn nobody_stays_critical_for_two_hours() {
 #[test]
 #[ignore = "Personal hungert in langen Schichten (Notiz 0025), Entscheidung offen"]
 fn nobody_stays_critical_for_two_hours_seeds_1_to_12() {
+    let seeds: Vec<u64> = (1..=12).collect();
+    assert_nobody_stays_critical_on(&seeds);
+}
+
+/// Prüft die Seeds parallel; der erste Fehlschlag wird weitergereicht.
+fn assert_nobody_stays_critical_on(seeds: &[u64]) {
     std::thread::scope(|s| {
-        let runs: Vec<_> = (1..=12)
-            .map(|seed| s.spawn(move || assert_nobody_stays_critical(seed)))
+        let runs: Vec<_> = seeds
+            .iter()
+            .map(|&seed| s.spawn(move || assert_nobody_stays_critical(seed)))
             .collect();
         for run in runs {
             if let Err(panic) = run.join() {
