@@ -1,0 +1,84 @@
+# Mehrparteien-Briefkastenanlage (props/street/apartment_mailboxes.glb)
+# Kaltmiete Basic Asset – Altbau-Hausflur-/Hof-Briefkastenanlage mit 8 Fächern (4×2) auf Standpfosten (115×30×154 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Einwurf-/Entnahmefront (+Z in glTF), +Y ist Wand-/Rückseite (-Z in glTF).
+
+w = 0.98
+d = 0.26
+cab_h = 0.68
+cab_z0 = 0.80
+cols = 4
+rows = 2
+col_w = 0.228
+row_h = 0.312
+pitch_x = 0.236
+pitch_z = 0.322
+
+# Zwei seitliche Standpfosten mit Bodenplatten (z = 0 .. 1,50 m) und hinteren Haltestreben
+_post_l = box(0.045, 0.045, 1.50, z0=0) | bevel(vertical, 0.006, segs=1) | move(-w/2 - 0.030, 0.02, 0)
+_post_r = box(0.045, 0.045, 1.50, z0=0) | bevel(vertical, 0.006, segs=1) | move( w/2 + 0.030, 0.02, 0)
+_plate_l = box(0.11, 0.12, 0.016, z0=0) | bevel(top_rim, 0.003, segs=1) | move(-w/2 - 0.030, 0.02, 0)
+_plate_r = box(0.11, 0.12, 0.016, z0=0) | bevel(top_rim, 0.003, segs=1) | move( w/2 + 0.030, 0.02, 0)
+_tie_bar = box(w + 0.06, 0.030, 0.032, at=(0, 0.02, 0.20))
+_top_cap_l = box(0.055, 0.055, 0.016, at=(-w/2 - 0.030, 0.02, 1.505)) | bevel(top_rim, 0.004, segs=1)
+_top_cap_r = box(0.055, 0.055, 0.016, at=( w/2 + 0.030, 0.02, 1.505)) | bevel(top_rim, 0.004, segs=1)
+
+stand_posts = union([_post_l, _post_r, _plate_l, _plate_r, _tie_bar, _top_cap_l, _top_cap_r])
+  | mat("cast_iron", color=(0.19, 0.21, 0.24), metallic=0.72, roughness=0.42)
+
+# Hauptgehäuse und leicht überstehendes Regendach (dunkelgrünes Altbau-Stahlblech)
+_cab_body = box(w, d, cab_h, z0=cab_z0)
+  | bevel(vertical, 0.008, segs=1)
+  | bevel(bottom_rim, 0.005, segs=1)
+_cab_roof = loft([
+    (cab_z0 + cab_h - 0.005, [(-w/2 - 0.022, -d/2 - 0.028), (w/2 + 0.022, -d/2 - 0.028), (w/2 + 0.022, d/2 + 0.014), (-w/2 - 0.022, d/2 + 0.014)]),
+    (cab_z0 + cab_h + 0.026, [(-w/2 - 0.022, -d/2 - 0.028), (w/2 + 0.022, -d/2 - 0.028), (w/2 + 0.022, d/2 + 0.014), (-w/2 - 0.022, d/2 + 0.014)]),
+    (cab_z0 + cab_h + 0.060, [(-w/2 - 0.016,  d/2 - 0.040), (w/2 + 0.016,  d/2 - 0.040), (w/2 + 0.016, d/2 + 0.014), (-w/2 - 0.016, d/2 + 0.014)]),
+], segs=1)
+
+housing = union([_cab_body, _cab_roof])
+  | mat("altbau_green", color=(0.16, 0.28, 0.22), metallic=0.32, roughness=0.44)
+
+# 8 einzelne Briefkasten-Fachtüren (4 Spalten × 2 Reihen) mit Einwurfschlitz-Vertiefung
+def cell_x(c) = -(cols - 1) * pitch_x / 2 + c * pitch_x
+def cell_z(r) = cab_z0 + 0.028 + row_h / 2 + r * pitch_z
+
+_door_raw = box(col_w, 0.016, row_h, at=(0, 0, 0)) | bevel(all, 0.003, segs=1)
+_slot_cut = box(0.172, 0.024, 0.024, at=(0, -0.006, 0.095))
+_door_single = _door_raw | cut(_slot_cut)
+
+doors = [
+    _door_single | move(cell_x(i % cols), -d/2 - 0.004, cell_z(i // cols))
+    for i in range(cols * rows)
+] | mat("door_steel", color=(0.76, 0.78, 0.80), metallic=0.80, roughness=0.32)
+
+# Dunkle Einwurf-Schattenhintergründe hinter den Schlitzen
+slot_backs = [
+    box(0.174, 0.008, 0.024, at=(cell_x(i % cols), -d/2 + 0.001, cell_z(i // cols) + 0.095))
+    for i in range(cols * rows)
+] | mat("slot_dark", color=(0.08, 0.09, 0.10), roughness=0.80)
+
+# Gealterte Messing-Einwurfklappen und Namensschild-Rahmen (klassischer Altbau-Kontrast)
+_flap = box(0.184, 0.008, 0.030, at=(0, 0, 0))
+  | bevel(all, 0.002, segs=1)
+  | rot(-8, 0, 0)
+_name_frame = box(0.106, 0.006, 0.034, at=(0, 0, 0)) | bevel(all, 0.0015, segs=1)
+
+brass_trims = [
+    _flap | move(cell_x(i % cols), -d/2 - 0.014, cell_z(i // cols) + 0.098)
+    for i in range(cols * rows)
+] + [
+    _name_frame | move(cell_x(i % cols) - 0.026, -d/2 - 0.012, cell_z(i // cols) + 0.018)
+    for i in range(cols * rows)
+] | mat("aged_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)
+
+# Weiße Namensschilder in den Messingrahmen (sauber vorgesetzt ohne Koplanarität)
+nameplates = [
+    box(0.088, 0.006, 0.022, at=(cell_x(i % cols) - 0.026, -d/2 - 0.016, cell_z(i // cols) + 0.018))
+    for i in range(cols * rows)
+] | mat("label_white", color=(0.94, 0.93, 0.90), roughness=0.65)
+
+# Verchromte Zylinderschlösser rechts an jedem Fach
+locks = [
+    cyl(0.010, 0.010, segs=14, axis=y, at=(cell_x(i % cols) + 0.072, -d/2 - 0.015, cell_z(i // cols) + 0.018))
+    for i in range(cols * rows)
+] | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)

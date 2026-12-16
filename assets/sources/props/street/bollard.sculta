@@ -1,0 +1,43 @@
+# Gehweg-Poller (props/street/bollard.glb)
+# Kaltmiete Basic Asset – Berliner/Kiez-Absperrpoller in Anthrazit mit weiß-roten Reflektorstreifen (Flansch Ø 19 cm, Schaft Ø 13 cm, 94 cm hoch), Boden bei z = 0.
+# Ausrichtung: rotationssymmetrisch, Boden exakt bei z = 0.
+
+# Profilierter Pollerkörper mit Bodenplatte, leichtem Zierring und abgerundeter Kappe
+_body_raw = revolve([
+    (0.095, 0.000),
+    (0.095, 0.018),
+    (0.072, 0.022),
+    (0.068, 0.038),
+    (0.064, 0.055),
+    (0.064, 0.835),
+    (0.070, 0.848),
+    (0.070, 0.870),
+    (0.062, 0.882),
+    (0.056, 0.910),
+    (0.042, 0.928),
+    (0.020, 0.938),
+    (0.000, 0.940),
+], segs=28)
+
+# Vier kleine Ankerschrauben auf dem Bodenflansch
+_bolts = [
+    cyl(0.006, 0.010, segs=6, z0=0.018) | move(0.082 * cos((45 + i * 90) * pi / 180), 0.082 * sin((45 + i * 90) * pi / 180), 0)
+    for i in range(4)
+]
+
+bollard_body = union([_body_raw] + _bolts)
+  | smooth(35)
+  | mat("bollard_anthracite", color=(0.19, 0.21, 0.24), metallic=0.68, roughness=0.42)
+
+# Weiß-rote Reflektorstreifen im oberen Schaftbereich (leicht aufgesetzt, sauber getrennt ohne Koplanarität)
+_band_white_low = pipe(0.066, 0.060, 0.042) | align_z0(0.605)
+_band_white_top = pipe(0.066, 0.060, 0.042) | align_z0(0.715)
+
+reflector_white = union([_band_white_low, _band_white_top])
+  | smooth(35)
+  | mat("reflector_white", color=(0.94, 0.94, 0.92), roughness=0.18, metallic=0.10)
+
+reflector_red = pipe(0.0665, 0.060, 0.056)
+  | align_z0(0.653)
+  | smooth(35)
+  | mat("reflector_red", color=(0.86, 0.14, 0.12), roughness=0.18, metallic=0.10)

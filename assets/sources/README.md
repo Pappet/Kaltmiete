@@ -1,6 +1,6 @@
 # Vorschau-Katalog: Prozedurale Basic-Assets (`.sculta`)
 
-Übersicht aller 75 parametrischen Basic-Assets unter `assets/sources/props/`.
+Übersicht aller 83 parametrischen Basic-Assets unter `assets/sources/props/`.
 Die zugehörigen `.glb`-Dateien werden mit `./scripts/build-assets.sh` erzeugt; die
 Vorschaubilder lassen sich mit `./scripts/build-assets.sh --render assets/sources/previews`
 jederzeit aktualisieren. Hinweise zu Maßstab, Palette, Workflow und Fallstricken
@@ -56,7 +56,7 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [4er-Pack Toilettenpapier](props/clutter/toilet_paper_pack.sculta)<br>`props/clutter/toilet_paper_pack.glb` | ![4er-Pack Toilettenpapier](previews/toilet_paper_pack.png) | [Poststapel](props/clutter/mail_stack.sculta)<br>`props/clutter/mail_stack.glb` | ![Poststapel](previews/mail_stack.png) |
 | [Kokos-Fußmatte](props/clutter/doormat.sculta)<br>`props/clutter/doormat.glb` | ![Kokos-Fußmatte](previews/doormat.png) | | |
 
-## Gewerbe, Straße & Hof (16)
+## Gewerbe, Straße & Hof (24)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
@@ -68,3 +68,7 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Barhocker](props/shop/bar_stool.sculta)<br>`props/shop/bar_stool.glb` | ![Barhocker](previews/bar_stool.png) | [Tram-Haltestelle](props/street/tram_stop.sculta)<br>`props/street/tram_stop.glb` | ![Tram-Haltestelle](previews/tram_stop.png) |
 | [Mülltonne 240 l](props/street/trash_bin.sculta)<br>`props/street/trash_bin.glb` | ![Mülltonne](previews/trash_bin.png) | [Straßenlaterne](props/street/street_lamp.sculta)<br>`props/street/street_lamp.glb` | ![Straßenlaterne](previews/street_lamp.png) |
 | [Parkbank](props/street/park_bench.sculta)<br>`props/street/park_bench.glb` | ![Parkbank](previews/park_bench.png) | [Post-Briefkasten](props/street/mailbox_stand.sculta)<br>`props/street/mailbox_stand.glb` | ![Briefkasten](previews/mailbox_stand.png) |
+| [Briefkastenanlage](props/street/apartment_mailboxes.sculta)<br>`props/street/apartment_mailboxes.glb` | ![Briefkastenanlage](previews/apartment_mailboxes.png) | [Fahrrad-Anlehnbügel](props/street/bike_rack.sculta)<br>`props/street/bike_rack.glb` | ![Fahrrad-Anlehnbügel](previews/bike_rack.png) |
+| [Gehweg-Poller](props/street/bollard.sculta)<br>`props/street/bollard.glb` | ![Gehweg-Poller](previews/bollard.png) | [Straßen-Papierkorb](props/street/street_trash_can.sculta)<br>`props/street/street_trash_can.glb` | ![Straßen-Papierkorb](previews/street_trash_can.png) |
+| [Streugutkiste](props/street/grit_bin.sculta)<br>`props/street/grit_bin.glb` | ![Streugutkiste](previews/grit_bin.png) | [Pflanzkübel](props/street/planter_box.sculta)<br>`props/street/planter_box.glb` | ![Pflanzkübel](previews/planter_box.png) |
+| [Papiertonne 240 l](props/street/trash_bin_blue.sculta)<br>`props/street/trash_bin_blue.glb` | ![Papiertonne](previews/trash_bin_blue.png) | [Wertstofftonne 240 l](props/street/trash_bin_yellow.sculta)<br>`props/street/trash_bin_yellow.glb` | ![Wertstofftonne](previews/trash_bin_yellow.png) |
