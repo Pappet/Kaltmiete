@@ -173,7 +173,14 @@ werden nur angehängt.
   Viertel-Kopie); der Weg zum Tisch und Essen anderswo zählen nicht. Die
   Schwelle bleibt 90 %. Der Pflicht-Merker der Report-Zeile bleibt
   unverändert, Arbeitsstunden und Öffnungsprüfung sehen das Essen nicht als
-  Dienst.
+  Dienst. Umfang (Review, `mini_7_tage`, Seeds 1–36, 936 Schichten von
+  Bäckern und Verkäufern): 469 Personalessen im harten Arbeitsblock, alle am
+  eigenen Arbeitsort, in 463 Schichten eines und in 3 zwei, je Essen
+  höchstens 20 min (im Mittel 14,6). Angerechnet werden im Mittel 7 min je
+  Schicht; der niedrigste Anteil mit Essen ist 92 %, entscheidend ist das
+  Essen nur in den 5 Schichten mit 88,8–89,7 % Pflicht. Eine Obergrenze
+  hat die Prüfung nicht. Elfmal essen beide Verkäufer gleichzeitig; der Ruf „Kunde
+  wartet“ (Priorität 80) unterbricht das Essen (40).
 - **E3:** Der zweite Personaltisch in der Bäckerei bleibt.
 - **E4:** Ein zweiter Stehtisch im Kiosk gegen den Abbruch nach dem
   Bezahlen (O25). Gemessen, in #49 aber nicht geliefert: Er macht
@@ -434,10 +441,13 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   `--ignored` (10,5 s im Testprofil statt 13,7 s + 6,3 s für die beiden
   früheren Tests). Mutationsproben auf dem gelieferten Stand: Ohne
   `staff.meal` in den erlaubten Tags des Arbeitsblocks wird er rot (Seeds 8
-  und 12, ein Bäcker 130 min unter Hunger 10). Ohne die zweiten
-  Personaltische (beide, nur Kiosk, nur Bäckerei) bleibt er grün. Den
-  zweiten Tisch in der Bäckerei sichert der Snapshot `tagesablauf_baker`,
-  den im Kiosk-Lager kein Test mehr. Über die Seeds 1–36 (Sonde, je Seed
+  und 12, ein Bäcker 130 min unter Hunger 10), ebenso
+  `every_placed_npc_interaction_starts_within_a_week` (`pantry.store` auf
+  Seed 3). Ohne die zweiten Personaltische (beide, nur Kiosk, nur Bäckerei)
+  bleibt er grün. Den zweiten Tisch in der Bäckerei sichert der Snapshot
+  `tagesablauf_baker`, den im Kiosk-Lager kein Test mehr; ohne ihn sind
+  auch die Seeds 1–36 (Release, Erwartungen aus `mini_7_tage`) ohne
+  Verstoß, Brot 245 statt 250 Stück. Über die Seeds 1–36 (Sonde, je Seed
   das niedrigste Hunger-Minimum beider Bäcker bzw. beider Verkäufer, alle
   10 min gemessen): Bäcker im Mittel 15,4, auf einem Seed unter 10 (Seed
   33: 3,1, kürzer als 120 min); Verkäufer im Mittel 26,8, nie unter 10
