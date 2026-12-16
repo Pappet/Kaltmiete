@@ -103,8 +103,8 @@ Randbedingungen wie in Notiz 0021:
 - Hat der Vorderste kein zulässiges Objekt mehr (Theke defekt, Laden zu),
   bricht er mit „Bedingung nicht erfüllt“ ab.
 - Eine volle Schlange lehnt schon bei der Abfahrt ab.
-- Jedes Taskende gibt den Platz über `drop_task` frei (`QueueLeft`), ebenso
-  der Despawn.
+- Jedes Taskende gibt den Platz über `drop_task` frei, mit `QueueLeft`. Der
+  Despawn gibt ihn ebenfalls frei, aber ohne Ereignis.
 
 **Ungeduld (ohne Zufall).** Die Grenze steht beim Einreihen fest
 (`queues::patience_ticks`):
