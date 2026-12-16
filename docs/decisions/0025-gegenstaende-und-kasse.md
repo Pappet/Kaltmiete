@@ -149,8 +149,9 @@ werden nur angehängt.
   Ware nehmen, anstehen, zahlen, am Stehtisch essen. Die gleichnamigen
   Interaktionen entfallen. Die Theke ist nur noch Kasse und Übergabe (F7).
 - `mini.ron`: zwei Auslagen und zwei Stehtische in der Bäckerei, zwei
-  Auslagen und ein Stehtisch im Kiosk, je ein Personaltisch im
-  Personalraum der Bäckerei und im Kiosk-Lager.
+  Auslagen und ein Stehtisch im Kiosk, je zwei Personaltische im
+  Personalraum der Bäckerei und im Kiosk-Lager (einer je Bäcker bzw.
+  Verkäufer, siehe Folgen).
 - `balance.ron`, Abschnitt `goods`: `restock_on_demand: true`. Nimmt jemand
   aus einer leeren Auslage, entsteht ein Stück unbezahlt in der Tasche
   (`CreateReason::Restock`). Das ist ein Platzhalter bis 2.5; einen
@@ -278,17 +279,42 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   (`vorrat_stueck` bleibt leer). Mit Kühlschränken, Seed 1: höchstens ein
   Stück (Tag 4), am Tag darauf gegessen. Eine Obergrenze ist vorerst nicht
   nötig.
-- **Robustheit nach F7:** Die Test-Seeds 1–3 sind grün. Auf den Seeds 4, 8,
-  10 und 11 läge ein Verkäufer oder Bäcker 140–310 min unter Hunger 10, auf
-  Seed 8 zweimal (Tag 4 und Tag 6); vor #49 hatte keiner der Seeds 1–12
-  einen solchen Fall (`nobody_stays_critical_for_two_hours` über die Seeds
-  1–12 laufen lassen, auf beiden Ständen nachgemessen). In `mini_7_tage`
-  (Seed 1) fällt das Hunger-Minimum an Tag 4 auf 8,5 (vorher über alle Tage
-  mindestens 9,8 laut Review, nicht nachgemessen), kürzer als die zwei
-  Stunden von `CriticalNeeds`. Ursache: Vor F7 aß der Verkäufer am eigenen,
-  geschlossenen Kiosk, jetzt braucht der Imbiss Personal an der Kasse. Ist
-  Herd und Personaltisch belegt, wacht ein untätiger Agent erst spät wieder
-  auf.
+- **Robustheit nach F7:** Die Test-Seeds 1–3 sind grün. Mit einem
+  Personaltisch je Betrieb lag auf den Seeds 4, 8, 10 und 11 ein Verkäufer
+  oder Bäcker 140–310 min unter Hunger 10, auf Seed 8 zweimal (Tag 4 und
+  Tag 6); vor #49 hatte keiner der Seeds 1–36 einen solchen Fall (vor #49
+  mit der Testfixture gemessen, nicht mit dem echten Content). In
+  `mini_7_tage` (Seed 1) fiel das Hunger-Minimum an Tag 4 auf 8,5.
+  Die Spur (Ablehnungsgrund je Essens-Kandidat, Entscheidungsprotokoll)
+  zeigt:
+  - Die kritische Zeit liegt immer im harten Arbeitsblock (8 h Bäcker,
+    10 h Verkäufer). Dort ist niemand untätig; Essen ist Kandidat, verliert
+    aber mit der harten Strafe (im Arbeitsblock kein `eat`, Notiz 0016).
+    Entschieden wird der Fall vorher: Die Schicht beginnt mit Hunger 41–57
+    statt 70–98.
+  - Bei den Verkäufern (Seeds 4, 10, 11) war der einzige Personaltisch vom
+    Kollegen reserviert oder belegt und der Herd zu Hause von einem
+    Mitbewohner. Der Agent wartete untätig 28–42 min; beim Aufwachen
+    sperrte die Aufbruchsregel (Notiz 0013, Maximaldauer gegen Aufbruch)
+    jedes Essen.
+  - Bei den Bäckern (Seed 8) verlor das Essen in der 45 Minuten kurzen
+    Morgenroutine den gewichteten Wurf gegen Dusche, Toilette und Wasser,
+    danach sperrte die Aufbruchsregel. Belegung spielte an Tag 4 keine
+    Rolle; früheres Wecken ändert hier nichts.
+
+  Deshalb gibt es je Betrieb einen zweiten Personaltisch. Über die Seeds
+  1–36 (sieben Tage) sinken die Episoden über 120 min von 12 auf 6, die der
+  Verkäufer von 7 auf 0; in `mini_7_tage` liegt das Hunger-Minimum bei
+  12,1. Die übrigen Fälle sind Bäcker, auf den Seeds 1–12 einer (Seed 7,
+  Tag 6, 130–150 min). `nobody_stays_critical_for_two_hours_seeds_1_to_12`
+  zeigt das und läuft bis zu einer Entscheidung nur mit `--ignored`.
+  Gemessen, aber nicht übernommen (Seeds 1–36, Episoden über 120 min):
+  Wecken bei freiem Essplatz 4, zusammen mit dem zweiten Tisch 2–3 (auf
+  1–12 je nach Fassung 0 oder 1, Seed 2 genau an der Grenze); Aufbruchsregel
+  am Arbeitsort mit Schichtbeginn statt Aufbruch 3 (Seed 8: 550 min);
+  `staff.meal` im Arbeitsblock erlaubt 0, keine Serie über 90 min, Hunger-
+  Minimum der Bäcker im Mittel 17,6 statt 11,4. Die letzte Variante berührt
+  Notiz 0016 und ist eine Entscheidung für Peter.
 - **Laufzeit:** `mini_7_tage` braucht 37 % mehr Instruktionen (callgrind)
   und rund 70 % mehr Wandzeit (Release, 3 Läufe im Wechsel: vor #49 0,86 /
   0,77 / 0,81 s, jetzt 1,53 / 1,26 / 1,28 s; Läufe um eine Sekunde, also
