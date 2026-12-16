@@ -140,6 +140,10 @@ fn item_conservation_reports_good_and_day() {
 /// Hunger-Minimum der Bäcker über `mini_7_tage`. Die Schwelle stand vor der
 /// Messung fest: `staff.meal` kommt als eigener Commit nur, wenn das
 /// Hunger-Minimum eines Bäckers unter 20 fällt oder `CriticalNeeds` rot ist.
+/// Für F7 (5.2) und O23/O25 zählt sie außerdem `bakery.breakfast` und
+/// `kiosk.snack` je Rolle (begonnen, beendet, Abbrüche nach Grund, davon nach
+/// dem Bezahlen), Mehrfach-Frühstück je Bewohner und Tag sowie die Schlangen
+/// (eingereiht, bedient, Ungeduld).
 /// Die Sonde misst nur und gibt das Urteil aus; sie scheitert nicht.
 /// Läuft nur auf Wunsch:
 ///   cargo test -p city_headless --release -- --ignored probe_staff_breakfast --nocapture
@@ -165,11 +169,51 @@ fn probe_staff_breakfast() {
     let mut meals: BTreeMap<(String, u64), u32> = BTreeMap::new();
     let mut breakfasts: BTreeMap<(String, u64), u32> = BTreeMap::new();
     let mut baker_hunger: BTreeMap<u64, f32> = BTreeMap::new();
+    // Frühstück und Imbiss (F7): Zähler je (Task, Rolle, Art).
+    const MEAL_TASKS: [&str; 2] = ["bakery.breakfast", "kiosk.snack"];
+    let mut meal_tasks: BTreeMap<(String, String, String), u32> = BTreeMap::new();
+    let mut finished_per_day: BTreeMap<(String, AgentId, u64), u32> = BTreeMap::new();
+    let mut paid: BTreeSet<(AgentId, String)> = BTreeSet::new();
     let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
     let end = SimTime::at(config.days, 0, 0);
     while sim.now() < end {
         sim.run_until(sim.now() + step, true);
         for ev in sim.drain_task_events() {
+            if let Some(role) = roles.get(&ev.agent)
+                && MEAL_TASKS.contains(&ev.task_id.as_str())
+            {
+                let key = (ev.agent, ev.task_id.clone());
+                let kind = match &ev.kind {
+                    TaskEventKind::Started { .. } => {
+                        paid.remove(&key);
+                        Some("begonnen".to_owned())
+                    }
+                    TaskEventKind::GoodsPaid { .. } => {
+                        paid.insert(key);
+                        None
+                    }
+                    TaskEventKind::Finished => {
+                        *finished_per_day
+                            .entry((ev.task_id.clone(), ev.agent, ev.at.day() + 1))
+                            .or_default() += 1;
+                        Some("beendet".to_owned())
+                    }
+                    TaskEventKind::Aborted(reason) => {
+                        let after = if paid.contains(&key) {
+                            " (nach dem Bezahlen)"
+                        } else {
+                            ""
+                        };
+                        Some(format!("Abbruch {}{after}", reason.as_str()))
+                    }
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    *meal_tasks
+                        .entry((ev.task_id.clone(), role.clone(), kind))
+                        .or_default() += 1;
+                }
+            }
             let TaskEventKind::Arrived { .. } = ev.kind else {
                 continue;
             };
@@ -225,6 +269,29 @@ fn probe_staff_breakfast() {
         println!("{role}, Tag {day}: {n} / {b}");
     }
     println!("Hunger-Minimum der Bäcker je Tag: {baker_hunger:?}");
+    println!("Frühstück und Imbiss über 7 Tage (Task, Rolle, Art: Anzahl):");
+    for ((task, role, kind), n) in &meal_tasks {
+        println!("  {task}, {role}, {kind}: {n}");
+    }
+    for task in MEAL_TASKS {
+        let multiple = finished_per_day
+            .iter()
+            .filter(|((t, _, _), n)| t == task && **n >= 2)
+            .count();
+        println!("Mehrfach (O23): {task} mindestens zweimal je Bewohner und Tag: {multiple}");
+    }
+    println!("Schlangen je Tag (eingereiht = bedient + verlassen; Ungeduld; Abbrüche):");
+    for d in &report.days {
+        let waits: Vec<String> = d
+            .queue_wait
+            .iter()
+            .map(|(q, w)| format!("{q}: {} bedient, {} verlassen", w.served, w.left))
+            .collect();
+        println!(
+            "  Tag {}: {:?}, Ungeduld {}, Abbrüche {:?}",
+            d.day, waits, d.impatience, d.aborts
+        );
+    }
     println!("CriticalNeeds: {critical:?}");
     // Messung, kein Gate: Das Urteil steht im Protokoll und in Notiz 0025.
     let min = baker_hunger.values().copied().fold(f32::INFINITY, f32::min);
