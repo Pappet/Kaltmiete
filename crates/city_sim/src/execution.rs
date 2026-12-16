@@ -44,19 +44,21 @@
 
 use crate::ai::{
     DecisionLog, DecisionTrigger, KnownPlaces, Location, PlaceIndex, agent_access,
-    agent_is_staff_at, resolve_binding_source_in_world, task_conditions_hold_in_world,
+    agent_is_staff_at, resolve_binding_source_in_world, shop_conditions_hold_in_world,
+    task_conditions_hold_in_world,
 };
 use crate::day_plan::Role;
 use crate::determinism::StateHasher;
-use crate::economy::household_balance;
+use crate::economy::AccountId;
 use crate::events::{self, EventKind};
+use crate::goods::{ActorInWorld, ReturnCause};
 use crate::joint::{QueueRules, leave_joint};
 use crate::objects::{
     InteractionContext, InteractionError, JoinOutcome, cancel_interaction, start_or_join,
 };
 use crate::queues::{
-    Arrival, Queues, admissible_objects, is_full, patience_in_world, select_queue, service_ready,
-    touch_object, touch_unit,
+    Arrival, Queues, admissible_objects, admission_failure, is_full, patience_in_world,
+    select_queue, service_ready, touch_object, touch_unit,
 };
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{AgentIndex, DueAgents, SimLod, WakeQueue};
@@ -69,7 +71,7 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, StepDef};
 use city_core::rules::Condition;
-use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Objekt-Flag „defekt“ (Abbruchgrund [`AbortReason::ObjectBroken`]).
@@ -259,8 +261,11 @@ impl PlaceLocks {
     }
 }
 
-/// Grund eines Abbruchs. Varianten nur anhängen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Grund eines Abbruchs. Varianten nur anhängen; jede hat eine feste
+/// Hash-Kennung ([`Self::hash_tag`]), weil der Grund im Warenzustand steht
+/// (Rückgaben je Grund, Issue #49). Die Sortierung folgt der Reihenfolge der
+/// Varianten.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AbortReason {
     /// Kein Weg mehr zum Ziel (z. B. Tür verschlossen, Laden geschlossen).
     Unreachable,
@@ -284,9 +289,32 @@ pub enum AbortReason {
     /// Wartefrist ist abgelaufen, oder ein Mitakteur hat die laufende
     /// Interaktion abgebrochen.
     PartnerMissing,
+    /// Die Haushaltskasse reicht für die getragene Ware nicht (mehr)
+    /// (Issue #49).
+    InsufficientFunds,
+    /// Der Laden schließt (Issue #49; ausgelöst ab #51, bis dahin nur in
+    /// Tests).
+    ShopClosing,
 }
 
 impl AbortReason {
+    /// Feste Hash-Kennung je Variante (nie `as u64`).
+    pub const fn hash_tag(self) -> u64 {
+        match self {
+            AbortReason::Unreachable => 0,
+            AbortReason::SlotTaken => 1,
+            AbortReason::ContractFailed => 2,
+            AbortReason::ReservationExpired => 3,
+            AbortReason::TimeLimit => 4,
+            AbortReason::ObjectBroken => 5,
+            AbortReason::Interrupted => 6,
+            AbortReason::Impatience => 7,
+            AbortReason::PartnerMissing => 8,
+            AbortReason::InsufficientFunds => 9,
+            AbortReason::ShopClosing => 10,
+        }
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             AbortReason::Unreachable => "Ziel unerreichbar",
@@ -298,6 +326,8 @@ impl AbortReason {
             AbortReason::Interrupted => "Unterbrochen",
             AbortReason::Impatience => "Ungeduld",
             AbortReason::PartnerMissing => "Mitakteur fehlt",
+            AbortReason::InsufficientFunds => "Geld reicht nicht",
+            AbortReason::ShopClosing => "Laden schließt",
         }
     }
 
@@ -315,9 +345,13 @@ impl AbortReason {
     ///   laufende Interaktion abgebrochen): nein, der Grund liegt beim
     ///   Partner.
     /// - `Impatience` und alle bisherigen Gründe: ja.
+    /// - `InsufficientFunds`: ja; sonst stünde der Agent sofort wieder an
+    ///   (Issue #49).
+    /// - `ShopClosing`: nein, der Grund liegt beim Laden (Issue #49; #51
+    ///   entscheidet endgültig).
     pub fn penalizes(self, phase: &TaskPhase) -> bool {
         match self {
-            AbortReason::Interrupted => false,
+            AbortReason::Interrupted | AbortReason::ShopClosing => false,
             AbortReason::PartnerMissing => matches!(phase, TaskPhase::AwaitingPartners { .. }),
             AbortReason::Unreachable
             | AbortReason::SlotTaken
@@ -325,7 +359,8 @@ impl AbortReason {
             | AbortReason::ReservationExpired
             | AbortReason::TimeLimit
             | AbortReason::ObjectBroken
-            | AbortReason::Impatience => true,
+            | AbortReason::Impatience
+            | AbortReason::InsufficientFunds => true,
         }
     }
 }
@@ -380,6 +415,26 @@ pub enum TaskEventKind {
     /// `Arrived`, das erst beim gemeinsamen Start folgt.
     AwaitingPartners {
         until: SimTime,
+    },
+    /// `TakeGoods`: Posten `item` unbezahlt in die Tasche genommen (Issue
+    /// #49).
+    GoodsTaken {
+        item: ItemId,
+        good: String,
+    },
+    /// `PayForGoods`: Ware je Warentyp (Stück) in einer Buchung über `amount`
+    /// an den Betrieb `business` bezahlt (Issue #49).
+    GoodsPaid {
+        business: AccountId,
+        goods: Vec<(String, u32)>,
+        amount: Money,
+    },
+    /// Unbezahlte Ware zurück in die Auslage (Issue #49).
+    GoodsReturned {
+        item: ItemId,
+        good: String,
+        qty: u32,
+        cause: ReturnCause,
     },
 }
 
@@ -658,7 +713,7 @@ fn descend(
 
 /// Bindings eines Untertasks: übergebene Werte plus seine eigenen
 /// `bind_at_start`, aufgelöst vom aktuellen Ort. `None`, wenn etwas fehlt oder
-/// seine Bedingungen nicht gelten.
+/// seine Bedingungen nicht gelten (Öffnung und Personal jetzt).
 fn subtask_bindings(
     world: &World,
     entity: Entity,
@@ -680,7 +735,9 @@ fn subtask_bindings(
         let value = resolve_binding_source_in_world(world, entity, source, here, access)?;
         bindings.insert(name.clone(), value);
     }
-    Some(bindings)
+    // Öffnung und Personal brauchen die Bindings (Issue #49, Entwurf 6.4).
+    shop_conditions_hold_in_world(world, entity, &spec.def.conditions, &bindings, access)
+        .then_some(bindings)
 }
 
 /// Ist eine Alternative von `FirstOf` jetzt ausführbar? Zugang zählt wie in
@@ -716,17 +773,14 @@ fn applicable(
         )
         .is_some_and(|(target, place)| {
             reachable(place)
-                && world
-                    .get::<crate::components::Agent>(entity)
-                    .is_some_and(|a| {
-                        target_startable(
-                            world,
-                            a.id,
-                            &target,
-                            agent_is_staff_at(world, entity, place),
-                            household_balance(world, entity),
-                        )
-                    })
+                && frame_actor(world, entity, frame).is_some_and(|actor| {
+                    target_startable(
+                        world,
+                        &target,
+                        agent_is_staff_at(world, entity, place),
+                        &actor.view(),
+                    )
+                })
         }),
         StepDef::GoTo(target) => frame
             .resolve(target)
@@ -774,17 +828,35 @@ fn resolve_target(
             };
             target_at_object(world, object, matcher, side)
         }
+        // Eine Ware ist kein Ort und kein Objekt (in #49, Validator).
+        Binding::Item(_) => None,
         Binding::Place(place) => {
-            let agent = world.get::<crate::components::Agent>(entity)?.id;
+            let actor = frame_actor(world, entity, frame)?;
             let now = world.resource::<Clock>().now;
             let staff = |p: PlaceId| agent_is_staff_at(world, entity, p);
-            let balance = household_balance(world, entity);
             select_object(
-                world, agent, here, now, place, matcher, access, &staff, balance,
+                world,
+                actor.agent,
+                here,
+                now,
+                place,
+                matcher,
+                access,
+                &staff,
+                &actor.view(),
             )
             .map(|s| (s.target, s.place))
         }
     }
+}
+
+/// Warensicht des Agenten aus der Welt für einen Schritt im Rahmen `frame`
+/// (Entwurf 3.2): Kasse, Haushalt und echte Tasche. `from_task` kommt aus
+/// den Waren-Bindings (`Binding::Item`) des übergebenen Rahmens, nicht aus
+/// dem `CurrentTask` der Welt, der hier veraltet sein kann.
+fn frame_actor(world: &World, entity: Entity, frame: &TaskFrame) -> Option<ActorInWorld> {
+    let items: Vec<ItemId> = frame.items().collect();
+    ActorInWorld::of(world, entity, &items)
 }
 
 /// Grund, wenn der Start einer Interaktion am Ziel scheitert.
@@ -798,6 +870,10 @@ fn start_failure(err: &InteractionError) -> AbortReason {
         {
             AbortReason::ObjectBroken
         }
+        // Issue #49: Die Kasse deckt den Preis nicht (mehr).
+        InteractionError::ConditionFailed(
+            Condition::MoneyCoversGoods | Condition::MoneyAtLeast(_),
+        ) => AbortReason::InsufficientFunds,
         _ => AbortReason::ContractFailed,
     }
 }
@@ -949,7 +1025,7 @@ fn run_steps(
                         &task,
                         TaskEventKind::StepStarted { route_ticks: 0 },
                     );
-                    complete_step(world, id, &mut task, &step);
+                    complete_step(world, id, &mut task, &step, StepOutcome::default());
                     continue;
                 }
                 return depart(world, id, entity, task, here, place, false, begun, access);
@@ -972,7 +1048,7 @@ fn run_steps(
                 );
                 if wait_condition_holds(world, &frame.bindings, until) {
                     task.expected_end = now;
-                    complete_step(world, id, &mut task, &step);
+                    complete_step(world, id, &mut task, &step, StepOutcome::default());
                     continue;
                 }
                 let until = now + timeout.to_ticks();
@@ -1129,9 +1205,33 @@ fn current_step(world: &World, task: &CurrentTask) -> Option<StepDef> {
     Some(step.clone())
 }
 
+/// Was der Abschluss einer Interaktion dem Task-Schritt mitgibt (Issue #49,
+/// Entwurf 4.1). Kein Zustand: nur der Rückgabeweg vom Abschluss
+/// (`objects::advance_interactions`) zum Schritt.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StepOutcome {
+    /// `TakeGoods`: der neue Posten in der Tasche (Ziel von `bind`).
+    pub taken: Option<ItemId>,
+    /// `PayForGoods`: alle Posten, die dieser Abschluss bezahlt hat.
+    pub paid: Vec<ItemId>,
+}
+
 /// Abschluss eines Schritts: Ereignis, Bindings, Kompensationen, weiter zum
 /// nächsten Schritt im selben Rahmen.
-fn complete_step(world: &mut World, id: AgentId, task: &mut CurrentTask, step: &StepDef) {
+///
+/// Waren (Issue #49): `bind` eines `Interact` bindet den genommenen Posten
+/// (`Binding::Item`), wenn der Abschluss einen liefert, sonst das Objekt.
+/// Die Kompensation wird danach aufgelöst und zeigt so auf den Posten.
+/// Neben `discharges` entlastet jeder bezahlte Posten seine `ReturnGoods`,
+/// denn `PayForGoods` bezahlt alle unbezahlten Posten des Betriebs, nicht
+/// nur ein genanntes Binding.
+fn complete_step(
+    world: &mut World,
+    id: AgentId,
+    task: &mut CurrentTask,
+    step: &StepDef,
+    outcome: StepOutcome,
+) {
     emit(world, id, task, TaskEventKind::StepFinished);
     // `Queue` bindet das bediente Objekt (Ziel beim Verlassen der Schlange).
     if let StepDef::Queue {
@@ -1152,7 +1252,8 @@ fn complete_step(world: &mut World, id: AgentId, task: &mut CurrentTask, step: &
     {
         let frame = task.frames.last_mut().expect("Rahmen vorhanden");
         if let Some(name) = bind {
-            frame.bindings.insert(name.clone(), Binding::Object(object));
+            let value = outcome.taken.map_or(Binding::Object(object), Binding::Item);
+            frame.bindings.insert(name.clone(), value);
         }
         let frame = task.frames.last().expect("Rahmen vorhanden");
         let registered = compensate.as_ref().and_then(|c| {
@@ -1167,7 +1268,9 @@ fn complete_step(world: &mut World, id: AgentId, task: &mut CurrentTask, step: &
         });
         let done: Vec<Binding> = discharges.iter().filter_map(|d| frame.resolve(d)).collect();
         for c in &mut task.compensations {
-            if done.contains(&c.target) {
+            let paid = c.kind == CompensationKind::ReturnGoods
+                && matches!(c.target, Binding::Item(item) if outcome.paid.contains(&item));
+            if done.contains(&c.target) || paid {
                 c.discharged = true;
             }
         }
@@ -1196,8 +1299,21 @@ fn first_leg(
 /// Mehrpersonen-Interaktion (einziger Weg, auf dem ein Task endet, damit
 /// nichts zurückbleibt). Bricht der Agent einen laufenden Joint ab, brechen
 /// die Partner mit „Mitakteur fehlt“ ab ([`leave_joint`]).
+///
+/// **Sicherheitsnetz (Issue #49, Entwurf 4.3):** Unbezahlte Ware bei einem
+/// Agenten, dessen Task endet, geht zurück (`ReturnCause::TaskEnded`). Das
+/// Netz liest [`crate::goods::Items`], nicht die Kompensationen: Der Task
+/// in der Welt kann veraltet sein (der Abschluss arbeitet auf einer Kopie,
+/// die eine im selben Tick registrierte `ReturnGoods` trägt). Nach
+/// [`abort_task`] findet es nichts mehr; eine echte Rückgabe hier ist ein
+/// Content-Fehler und zählt in `returned[(_, TaskEnded)]`.
 pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
     let task = world.entity_mut(entity).take::<CurrentTask>();
+    for r in crate::goods::return_all_unpaid(world, id, ReturnCause::TaskEnded) {
+        if let Some(task) = task.as_ref() {
+            emit(world, id, task, returned_event(r));
+        }
+    }
     if let Some(r) = world.resource_mut::<Reservations>().release(id) {
         touch_object(world, r.key.object);
     }
@@ -1279,7 +1395,7 @@ fn admits(
                         .places_in_unit(place)
                         .contains(&p)
                 }),
-            None => false,
+            Some(Binding::Item(_)) | None => false,
         }
 }
 
@@ -1339,7 +1455,7 @@ fn leave_queue_served(
         return;
     };
     task.target = Some(target.clone());
-    complete_step(world, id, &mut task, &step);
+    complete_step(world, id, &mut task, &step, StepOutcome::default());
     let access = agent_access(world, entity);
     run_steps(world, id, entity, task, None, true, &access, Some(target));
 }
@@ -1401,8 +1517,16 @@ pub(crate) fn abort_task(
     emit(world, id, task, TaskEventKind::Aborted(reason));
     cancel_interaction(world, id, entity);
     for c in task.compensations.iter().rev().filter(|c| !c.discharged) {
-        // Die Test-Kompensation wirkt nicht auf die Welt (2.3 und 2.8 bringen
-        // `ReturnGoods` und `CancelOrder`).
+        // `ReturnGoods` (Issue #49): unbezahlte Ware zurück in die Auslage,
+        // genau einmal (`return_goods` prüft selbst). Die Test-Kompensation
+        // wirkt nicht auf die Welt (2.8 bringt `CancelOrder`).
+        if c.kind == CompensationKind::ReturnGoods
+            && let Binding::Item(item) = c.target
+            && let Some(r) =
+                crate::goods::return_goods(world, id, item, ReturnCause::Aborted(reason))
+        {
+            emit(world, id, task, returned_event(r));
+        }
         let kind = TaskEventKind::CompensationRan {
             kind: c.kind,
             target: c.target,
@@ -1425,6 +1549,31 @@ pub(crate) fn abort_task(
         log.next_trigger = DecisionTrigger::TaskAborted;
     }
     schedule_wake(world, id, entity, now + 1);
+}
+
+/// `GoodsReturned` zu einer Rückgabe.
+fn returned_event(r: crate::goods::Returned) -> TaskEventKind {
+    TaskEventKind::GoodsReturned {
+        item: r.item,
+        good: r.good,
+        qty: r.qty,
+        cause: r.cause,
+    }
+}
+
+/// Bricht den Task des Agenten mit `reason` ab, wie es ein Ereignis täte
+/// (Testhilfe; `ShopClosing` löst erst #51 in der Sim aus). Ohne Task
+/// passiert nichts.
+#[cfg(test)]
+pub(crate) fn abort_for_test(world: &mut World, entity: Entity, reason: AbortReason) {
+    let Some(task) = world.get::<CurrentTask>(entity).cloned() else {
+        return;
+    };
+    let id = world
+        .get::<crate::components::Agent>(entity)
+        .expect("Agent")
+        .id;
+    abort_task(world, id, entity, &task, reason);
 }
 
 /// Verfall von Reservierungen (zu Beginn von [`advance_tasks`]), nach
@@ -1514,7 +1663,7 @@ pub fn advance_tasks(world: &mut World) {
                 };
                 if wait_condition_holds(world, &frame.bindings, cond) {
                     let mut task = task;
-                    complete_step(world, id, &mut task, &step);
+                    complete_step(world, id, &mut task, &step, StepOutcome::default());
                     let access = agent_access(world, entity);
                     run_steps(world, id, entity, task, None, true, &access, None);
                 } else if now >= until {
@@ -1550,7 +1699,8 @@ pub fn advance_tasks(world: &mut World) {
 ///
 /// - Noch nicht festgeschrieben (Ankunft dieses Ticks): nichts tun.
 /// - Vorne ohne zulässiges Objekt (geschlossen, defekt, zu wenig Geld):
-///   Abbruch „Bedingung nicht erfüllt“; er blockiert die Schlange nicht.
+///   Abbruch „Bedingung nicht erfüllt“, bei fehlender Deckung „Geld reicht
+///   nicht“ (Issue #49); er blockiert die Schlange nicht.
 /// - Vorne mit bereitem Dienst: bedient, weiter im selben Tick.
 /// - Sonst bei der Ungeduldsgrenze Abbruch „Ungeduld“, davor neu wecken zur
 ///   Grenze (`settle_queues` hat die Weckung womöglich vorgezogen).
@@ -1580,7 +1730,15 @@ fn advance_queued(
     }
     if front {
         if admissible_objects(world, queue, id).is_empty() {
-            abort_task(world, id, entity, &task, AbortReason::ContractFailed);
+            // „Geld reicht nicht“ nur, wenn genau das am bedienten Objekt
+            // scheitert (Issue #49); sonst wie bisher.
+            let reason = match admission_failure(world, queue, id) {
+                Some(InteractionError::ConditionFailed(
+                    Condition::MoneyCoversGoods | Condition::MoneyAtLeast(_),
+                )) => AbortReason::InsufficientFunds,
+                _ => AbortReason::ContractFailed,
+            };
+            abort_task(world, id, entity, &task, reason);
             return;
         }
         if let Some(target) = service_ready(world, queue, id) {
@@ -1645,7 +1803,7 @@ fn arrive_at(
                     return;
                 }
                 // `GoTo` am Ziel: nächster Schritt im selben Tick.
-                complete_step(world, id, &mut task, &step);
+                complete_step(world, id, &mut task, &step, StepOutcome::default());
                 let access = agent_access(world, entity);
                 run_steps(world, id, entity, task, None, true, &access, None);
                 return;
@@ -1769,7 +1927,16 @@ fn continue_from(
 /// Abschluss einer Interaktion (aus `advance_interactions`): Schritt beenden
 /// und im selben Tick den nächsten beginnen; nach dem letzten Schritt endet
 /// der Task. Ohne Task (Spieler) nur Neuwahl im Folgetick.
-pub(crate) fn finish_interaction(world: &mut World, id: AgentId, entity: Entity, now: SimTime) {
+///
+/// `outcome` trägt genommene und bezahlte Posten zum Schritt (Issue #49);
+/// alle Aufrufer außer dem Abschluss mit Waren übergeben den Standardwert.
+pub(crate) fn finish_interaction(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    now: SimTime,
+    outcome: StepOutcome,
+) {
     let Some(mut task) = world.get::<CurrentTask>(entity).cloned() else {
         drop_task(world, id, entity);
         if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
@@ -1782,9 +1949,34 @@ pub(crate) fn finish_interaction(world: &mut World, id: AgentId, entity: Entity,
         finish_task(world, id, entity, &task, now);
         return;
     };
-    complete_step(world, id, &mut task, &step);
+    complete_step(world, id, &mut task, &step, outcome);
     let access = agent_access(world, entity);
     run_steps(world, id, entity, task, None, true, &access, None);
+}
+
+/// Abschluss einer Interaktion gescheitert (Issue #49, Entwurf 3.3): Der
+/// Waren-Plan geht nicht mehr auf oder die Buchung wurde abgelehnt. Mit Task
+/// bricht er mit `reason` ab ([`abort_task`]: Interaktion ohne
+/// Abschlusseffekte beenden, offene Kompensationen, Malus, Joint verlassen).
+/// Ohne Task (Spieler) endet nur die Interaktion, ohne Ereignis; der Agent
+/// wählt im Folgetick neu.
+pub(crate) fn fail_interaction(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    reason: AbortReason,
+) {
+    if let Some(task) = world.get::<CurrentTask>(entity).cloned() {
+        abort_task(world, id, entity, &task, reason);
+        return;
+    }
+    let now = world.resource::<Clock>().now;
+    cancel_interaction(world, id, entity);
+    drop_task(world, id, entity);
+    if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
+        log.next_trigger = DecisionTrigger::TaskAborted;
+    }
+    schedule_wake(world, id, entity, now + 1);
 }
 
 /// Task fertig: Ereignis, Task entfernen, im Folgetick neu wählen.

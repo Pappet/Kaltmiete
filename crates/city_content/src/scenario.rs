@@ -62,6 +62,12 @@ pub enum Expectation {
     /// die protokollierten Ströme zur und von der Außenwelt (geprüft am Ende
     /// jedes Spieltags, auf den Cent genau; Entscheidungsnotiz 0019).
     MoneyConservation,
+    /// Waren entstehen und verschwinden nur über die gezählten Wege (Issue
+    /// #49): An jedem Tagesende ist je Warentyp die Erhaltungslücke 0, kein
+    /// Posten ist herrenlos, niemand ohne Task trägt unbezahlte Ware, die
+    /// Welt-Invarianten der Waren gelten, und das Sicherheitsnetz (Rückgabe
+    /// bei Taskende) griff nie.
+    ItemConservation,
 }
 
 impl Expectation {
@@ -73,6 +79,7 @@ impl Expectation {
             Expectation::CriticalNeeds { .. } => "kritische Bedürfnisse",
             Expectation::OpeningTime { .. } => "Öffnungszeit",
             Expectation::MoneyConservation => "Geld-Erhaltung",
+            Expectation::ItemConservation => "Waren-Erhaltung",
         }
     }
 }

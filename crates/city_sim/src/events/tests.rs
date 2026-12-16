@@ -1531,3 +1531,71 @@ fn calls_serve_whole_queue() {
         assert_eq!(hash, full_hash, "backend: {baking}");
     }
 }
+
+/// Marke nach einer Unterbrechung (Issue #49, Entwurf 4.1): Sie trägt nur
+/// die Bindings des Starts, wie die Kandidaten der Aktionswahl. Was ein
+/// Schritt per `bind` gesetzt hat (Objekt, Warenposten), fehlt; beim
+/// impliziten Task bleibt das Objekt.
+#[test]
+fn resume_bindings_hold_only_start_bindings() {
+    use crate::tasks::{Binding, TaskFrame};
+    use city_core::ItemId;
+    let mut reg = crate::test_support::registry();
+    reg.load_tasks_str(
+        r#"
+#![enable(implicit_some)]
+TasksFile(tasks: [Task(
+    id: "test.resume",
+    bind_at_start: { "shop": BestPlaceOfType("bakery") },
+    advertises: { "hunger": 50 },
+    allowed_in: ["eat"],
+    steps: [Interact(id: "test.breakfast", at: "$shop", bind: "counter")],
+    max_duration: Hours(1),
+)])
+"#,
+    )
+    .unwrap();
+    let sim = SimWorld::new(1, &reg);
+    let shop = Binding::Place(PlaceId(7));
+    let counter = Binding::Object(COUNTER);
+    let goods = Binding::Item(ItemId(1));
+    let task = |task_id: &str, bindings: &[(&str, Binding)]| CurrentTask {
+        task_id: task_id.to_owned(),
+        target: None,
+        place: PlaceId(7),
+        step: 1,
+        phase: TaskPhase::Interacting {
+            ends_at: SimTime::ZERO,
+        },
+        started_at: SimTime::ZERO,
+        expected_end: SimTime::ZERO,
+        planned_route_ticks: 0,
+        is_staff: false,
+        avoided: BTreeSet::new(),
+        frames: vec![TaskFrame::new(
+            task_id,
+            bindings
+                .iter()
+                .map(|(n, b)| ((*n).to_owned(), *b))
+                .collect(),
+        )],
+        compensations: Vec::new(),
+        deadline: None,
+    };
+    let composite = task(
+        "test.resume",
+        &[("shop", shop), ("counter", counter), ("goods", goods)],
+    );
+    assert_eq!(
+        start_bindings(sim.world(), &composite),
+        BTreeMap::from([("shop".to_owned(), shop)])
+    );
+    let implicit = task(
+        "test.breakfast",
+        &[(OBJECT_BINDING, counter), ("goods", goods)],
+    );
+    assert_eq!(
+        start_bindings(sim.world(), &implicit),
+        BTreeMap::from([(OBJECT_BINDING.to_owned(), counter)])
+    );
+}

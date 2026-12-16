@@ -24,7 +24,9 @@ struct Line {
     route_minutes: u64,
     end: Option<SimTime>,
     interaction: String,
-    place: String,
+    /// Ort des ersten Objekts; `None`, solange der Task keins erreicht hat
+    /// (Ausgabe „?“).
+    place: Option<String>,
     aborted: Option<&'static str>,
 }
 
@@ -57,16 +59,30 @@ fn first_with_role(sim: &SimWorld, role: &str) -> AgentId {
         .unwrap_or_else(|| panic!("kein Bewohner mit Rolle {role}"))
 }
 
-fn place_of(sim: &SimWorld, ev: &TaskEvent) -> String {
+/// Ort des Objekts eines Ereignisses (`None` ohne Objekt).
+fn place_of(sim: &SimWorld, ev: &TaskEvent) -> Option<String> {
     let world = sim.world();
     let place = ev
         .object_id
         .and_then(|o| world.resource::<ObjectIndex>().0.get(&o).copied())
         .and_then(|e| world.get::<SmartObject>(e))
-        .map(|o| o.place);
-    place
-        .and_then(|p| world.resource::<PlaceIndex>().meta(p))
-        .map_or_else(|| "?".into(), |m| m.key.clone())
+        .map(|o| o.place)?;
+    world
+        .resource::<PlaceIndex>()
+        .meta(place)
+        .map(|m| m.key.clone())
+}
+
+/// Bezeichnung einer Task-Zeile (Entwurf #49, 8.3): die Task-ID bei einem
+/// zusammengesetzten Task aus `tasks.ron`, sonst die Interaktion des
+/// ersten Schritts (bei Ein-Schritt-Tasks gleich der Task-ID).
+fn label_of(registry: &Registry, ev: &TaskEvent) -> String {
+    if registry.tasks.contains_key(&ev.task_id) {
+        return ev.task_id.clone();
+    }
+    ev.interaction_id
+        .clone()
+        .unwrap_or_else(|| ev.task_id.clone())
 }
 
 fn clock(t: SimTime) -> String {
@@ -91,22 +107,30 @@ fn day_log(sim: &SimWorld, registry: &Registry, events: &[TaskEvent], id: AgentI
                     start: ev.at,
                     route_minutes: route_ticks / SimTime::TICKS_PER_MINUTE,
                     end: None,
-                    interaction: ev
-                        .interaction_id
-                        .clone()
-                        .unwrap_or_else(|| ev.task_id.clone()),
+                    interaction: label_of(registry, ev),
                     place: place_of(sim, ev),
                     aborted: None,
                 });
             }
-            TaskEventKind::Arrived { .. }
-            | TaskEventKind::StepStarted { .. }
+            // Ohne Objekt beim Start (zusammengesetzter Task): Ort der ersten
+            // Ankunft (Entwurf #49, 8.3).
+            TaskEventKind::Arrived { .. } => {
+                if let Some(line) = open
+                    && line.place.is_none()
+                {
+                    line.place = place_of(sim, ev);
+                }
+            }
+            TaskEventKind::StepStarted { .. }
             | TaskEventKind::StepFinished
             | TaskEventKind::CompensationRan { .. }
             | TaskEventKind::QueueJoined { .. }
             | TaskEventKind::QueueLeft { .. }
             | TaskEventKind::InterruptedBy { .. }
-            | TaskEventKind::AwaitingPartners { .. } => {}
+            | TaskEventKind::AwaitingPartners { .. }
+            | TaskEventKind::GoodsTaken { .. }
+            | TaskEventKind::GoodsPaid { .. }
+            | TaskEventKind::GoodsReturned { .. } => {}
             TaskEventKind::Finished => {
                 if let Some(line) = open {
                     line.end = Some(ev.at);
@@ -144,7 +168,7 @@ fn day_log(sim: &SimWorld, registry: &Registry, events: &[TaskEvent], id: AgentI
             clock(l.start),
             end,
             l.interaction,
-            l.place
+            l.place.as_deref().unwrap_or("?")
         );
     }
     out

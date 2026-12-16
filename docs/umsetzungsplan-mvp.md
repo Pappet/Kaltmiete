@@ -237,7 +237,7 @@ Phase 2a und 2b.
 | --- | --- | --- |
 | 2.1 | Task-Schicht: Schritte, Bindings, Kompensationen, Kosten- und Dauerschätzung | [H] |
 | 2.2 | Mehrpersonen-Interaktion und Warteschlange an der Kasse; Unterbrechungen mit Priorität | [H] |
-| 2.3 | Inventar mit Eigentümern; Ware im Laden, Bezahlen, Rückgabe bei Abbruch | [H] |
+| 2.3 | Inventar mit Eigentümern; Ware im Laden, Bezahlen, Rückgabe bei Abbruch – umgesetzt (#49, Notiz 0025), mit Brotkauf und Kühlschränken im Mini-Viertel (zusammen mit O11 und dem Personalessen im Arbeitsblock, Entscheidungen E1–E3). Offen: der zweite Stehtisch im Kiosk gegen den Abbruch nach dem Bezahlen (O25, E4); er macht den Wochen-Test für `pantry.store` rot (Notiz 0025) | [H] |
 | 2.4 | Konten (Person, Haushalt, Betrieb, Außenwelt), Löhne wöchentlich, Lieferungen; proptest Geld-Erhaltung | [H] |
 | 2.5 | Betriebe mit Öffnungszeiten, Personal, Beständen; Randfall-Regel 1 (Ladenschluss) | [H] |
 | 2.6 | Randfall-Regeln 2 (Haushalts-Koordination) und 3 (Sozialleistung, Tafel, Notunterkunft) | [H] |

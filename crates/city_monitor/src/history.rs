@@ -32,6 +32,9 @@ pub struct TaskBar {
     /// Ende; `None`, solange der Task läuft.
     pub end: Option<SimTime>,
     pub aborted: Option<AbortReason>,
+    /// Waren des Tasks als Textzeilen (Issue #49): „nimmt bread“, „zahlt
+    /// 3,50 € an mini/bakery“, „gibt bread zurück (Ungeduld)“.
+    pub goods: Vec<String>,
 }
 
 /// Bedürfniswerte zu einem Zeitpunkt.
@@ -145,6 +148,7 @@ impl History {
                     arrived: None,
                     end: None,
                     aborted: None,
+                    goods: Vec::new(),
                 });
             }
             TaskEventKind::Arrived { .. } => {
@@ -180,6 +184,33 @@ impl History {
             | TaskEventKind::QueueLeft { .. }
             | TaskEventKind::InterruptedBy { .. }
             | TaskEventKind::AwaitingPartners { .. } => {}
+            TaskEventKind::GoodsTaken { .. }
+            | TaskEventKind::GoodsPaid { .. }
+            | TaskEventKind::GoodsReturned { .. } => {
+                if let (Some(task), Some(line)) = (open, goods_line(&event.kind)) {
+                    task.goods.push(line);
+                }
+            }
         }
+    }
+}
+
+/// Textzeile eines Waren-Ereignisses (Issue #49, Entwurf 8.4).
+pub fn goods_line(kind: &TaskEventKind) -> Option<String> {
+    match kind {
+        TaskEventKind::GoodsTaken { good, .. } => Some(format!("nimmt {good}")),
+        TaskEventKind::GoodsPaid {
+            business, amount, ..
+        } => {
+            let business = match business {
+                city_sim::AccountId::Business(key) => key.clone(),
+                other => other.to_string(),
+            };
+            Some(format!("zahlt {amount} an {business}"))
+        }
+        TaskEventKind::GoodsReturned { good, cause, .. } => {
+            Some(format!("gibt {good} zurück ({})", cause.as_str()))
+        }
+        _ => None,
     }
 }

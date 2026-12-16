@@ -2,12 +2,16 @@
 // des Mini-Viertels mit je 30 Bewohnern, 14 Spieltage. Gemessen wird mit
 //   cargo run --release -p city_headless -- --scenario scenarios/last_300.ron --perf days
 //   cargo run --release -p city_headless -- --scenario scenarios/last_300.ron --perf ticks
-// Ergebnisse in docs/perf/m1.md. Ohne Erwartungen: Der Lasttest misst nur,
-// das Verhalten prüft das Szenario „Mini-Viertel, 7 Tage“.
+// Ergebnisse in docs/perf/m1.md. Der Lasttest misst; das Verhalten prüft das
+// Szenario „Mini-Viertel, 7 Tage“. Einzige Erwartung ist die Waren-Erhaltung
+// (#49): dieselbe Prüfung ohne Zusatzaufwand, über zehn Exemplare.
 Scenario(
     name: "Lasttest 300 Bewohner, 14 Tage",
     district: "mini",
     seed: 1,
     days: 14,
     copies: 10,
+    expectations: [
+        ItemConservation,
+    ],
 )

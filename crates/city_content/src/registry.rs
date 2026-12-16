@@ -1,6 +1,7 @@
 use crate::balance::BalanceDef;
 use crate::defs::{NeedDef, NeedsFile};
 use crate::district::{DistrictDef, DistrictLayout, Occupancy};
+use crate::goods::{GoodsDef, GoodsFile, check_goods};
 use crate::names::NameLists;
 use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile, StateValue};
 use crate::roles::{RoleDef, RolesFile};
@@ -41,6 +42,8 @@ pub struct Registry {
     pub roles: BTreeMap<String, RoleDef>,
     pub objects: BTreeMap<String, ObjectType>,
     pub interactions: BTreeMap<String, Interaction>,
+    /// Warentypen (`goods.ron`, optional; Issue #49).
+    pub goods: BTreeMap<String, GoodsDef>,
     /// Zusammengesetzte Tasks (`tasks.ron`, optional). Jede Interaktion ist
     /// zusätzlich ein impliziter Task mit einem Schritt (Notiz 0021).
     pub tasks: BTreeMap<String, TaskDef>,
@@ -96,6 +99,11 @@ impl Registry {
         if let Some(file) = read_collecting::<ObjectsFile>(root, "objects.ron", false, issues) {
             for object in file.objects {
                 issues.check(Rule::Schema, "objects.ron", registry.insert_object(object));
+            }
+        }
+        if let Some(file) = read_collecting::<GoodsFile>(root, "goods.ron", false, issues) {
+            for good in file.goods {
+                issues.check(Rule::Schema, "goods.ron", registry.insert_good(good));
             }
         }
         if let Some(file) = read_collecting::<TasksFile>(root, "tasks.ron", false, issues) {
@@ -169,6 +177,17 @@ impl Registry {
         }
         self.interactions
             .insert(interaction.id.clone(), interaction);
+        Ok(())
+    }
+
+    pub fn insert_good(&mut self, good: GoodsDef) -> Result<(), ContentError> {
+        if self.goods.contains_key(&good.id) {
+            return Err(ContentError::DuplicateId {
+                kind: "goods",
+                id: good.id,
+            });
+        }
+        self.goods.insert(good.id.clone(), good);
         Ok(())
     }
 
@@ -535,6 +554,7 @@ impl Registry {
             }
         }
 
+        check_goods(self, issues);
         check_tasks(self, issues);
         self.check_district_references(issues);
         if let Some(names) = &self.names {

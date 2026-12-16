@@ -604,11 +604,7 @@ fn deliver(world: &mut World, id: AgentId, entity: Entity, event: SimEvent) {
             &task,
             TaskEventKind::InterruptedBy { kind, priority },
         );
-        let resume_bindings = task
-            .frames
-            .first()
-            .map(|f| f.bindings.clone())
-            .unwrap_or_default();
+        let resume_bindings = start_bindings(world, &task);
         let resume_task = task.task_id.clone();
         // Kompensationen, anteilige Effekte, kein Malus; weckt bei now + 1.
         abort_task(world, id, entity, &task, AbortReason::Interrupted);
@@ -629,6 +625,29 @@ fn deliver(world: &mut World, id: AgentId, entity: Entity, event: SimEvent) {
             world.resource_mut::<Calls>().remove(&key);
         }
     }
+}
+
+/// Bindings, mit denen der Task `task` begonnen hat (Marke [`Interrupted`]):
+/// die Werte des obersten Rahmens zu den Schlüsseln aus `bind_at_start`,
+/// beim impliziten Ein-Schritt-Task das Objekt. Was erst ein Schritt per
+/// `bind` setzt (Objekt hinter der Schlange, Warenposten), gehört nicht dazu,
+/// denn die Kandidaten der Aktionswahl tragen nur die Start-Bindings; ein
+/// `Binding::Item` steht nie in der Marke (Issue #49, Entwurf 4.1).
+fn start_bindings(world: &World, task: &CurrentTask) -> BTreeMap<String, Binding> {
+    let Some(frame) = task.frames.first() else {
+        return BTreeMap::new();
+    };
+    let catalog = world.resource::<crate::tasks::TaskCatalog>();
+    let keep = |name: &str| match catalog.tasks.get(&frame.task_id) {
+        Some(spec) => spec.def.bind_at_start.contains_key(name),
+        None => name == crate::tasks::OBJECT_BINDING,
+    };
+    frame
+        .bindings
+        .iter()
+        .filter(|(name, b)| keep(name) && !matches!(b, Binding::Item(_)))
+        .map(|(name, b)| (name.clone(), *b))
+        .collect()
 }
 
 /// Ruf für `key` sicherstellen (aus `queues::settle_queues`): Ohne offenen

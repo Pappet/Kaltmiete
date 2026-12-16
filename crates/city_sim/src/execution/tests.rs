@@ -58,7 +58,7 @@ fn walks_from_home_to_bakery_in_edge_cost_time() {
     let departure = sim.now();
     decide_now(&mut sim, agent);
     let task = sim.world().get::<CurrentTask>(agent).unwrap().clone();
-    assert_eq!(task.interaction_id(), Some("bakery.breakfast"));
+    assert_eq!(task.interaction_id(), Some("test.breakfast"));
     assert_eq!(
         task.phase,
         TaskPhase::Travelling {
@@ -84,7 +84,7 @@ fn walks_from_home_to_bakery_in_edge_cost_time() {
     assert_eq!(location(&sim, agent), bakery);
     let active = sim.world().get::<ActiveInteraction>(agent).unwrap().clone();
     assert_eq!(active.started_at, arrival);
-    assert_eq!(active.interaction_id, "bakery.breakfast");
+    assert_eq!(active.interaction_id, "test.breakfast");
 
     let events: Vec<_> = sim.drain_task_events();
     let kinds: Vec<_> = events.iter().map(|e| (e.at, e.kind.clone())).collect();
@@ -152,7 +152,7 @@ fn locked_door_aborts_and_redecides() {
         .find(|e| e.kind == TaskEventKind::Aborted(AbortReason::Unreachable))
         .expect("Abbruch „Ziel unerreichbar“");
     assert_eq!(AbortReason::Unreachable.as_str(), "Ziel unerreichbar");
-    assert_eq!(aborted.interaction_id.as_deref(), Some("bakery.breakfast"));
+    assert_eq!(aborted.interaction_id.as_deref(), Some("test.breakfast"));
     // Nicht hineingekommen: Der Agent steht weiter auf der Straße …
     assert_eq!(location(&sim, agent), street);
     // … und hat neu gewählt, ohne die gesperrte Bäckerei erneut anzusteuern.
@@ -221,7 +221,10 @@ fn no_task_runs_longer_than_it_allows() {
                 | TaskEventKind::QueueJoined { .. }
                 | TaskEventKind::QueueLeft { .. }
                 | TaskEventKind::InterruptedBy { .. }
-                | TaskEventKind::AwaitingPartners { .. } => {}
+                | TaskEventKind::AwaitingPartners { .. }
+                | TaskEventKind::GoodsTaken { .. }
+                | TaskEventKind::GoodsPaid { .. }
+                | TaskEventKind::GoodsReturned { .. } => {}
                 TaskEventKind::Finished | TaskEventKind::Aborted(_) => {
                     let (start, route) = open.remove(&e.agent).expect("Start fehlt");
                     let took = e.at - start;
