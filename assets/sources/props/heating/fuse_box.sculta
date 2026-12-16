@@ -82,11 +82,11 @@ breaker_cover = box(0.355, 0.006, 0.135, at=(0.0, -d/2 - 0.004, 0.18))
 _warn_tri = extrude2d([(-0.045, -0.034), (0.045, -0.034), (0.0, 0.044)], -0.003, 0.003)
   | rot(90, 0, 0)
   | move(0.11, -d/2 - 0.016, 0.50)
-warning_sign = _warn_tri
+hazard_sign = _warn_tri
   | mat("warning_yellow", color=(0.95, 0.78, 0.08), roughness=0.34)
 
 # Kleiner Blitz-Balken auf dem Warndreieck
-warning_bolt = union([
+hazard_bolt = union([
     box(0.007, 0.004, 0.026, at=(0, 0, 0)) | rot(0, -18, 0) | move(0.112, -d/2 - 0.018, 0.510),
     box(0.007, 0.004, 0.024, at=(0, 0, 0)) | rot(0, -18, 0) | move(0.108, -d/2 - 0.018, 0.494),
 ]) | mat("meter_black", color=(0.12, 0.13, 0.14), roughness=0.42)

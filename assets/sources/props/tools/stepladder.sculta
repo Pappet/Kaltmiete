@@ -1,5 +1,5 @@
 # Klapp-Trittleiter (props/tools/stepladder.glb)
-# Kaltmiete Basic Asset – 4-stufige Aluminium-Haushaltsleiter mit Sicherheitsbügel (46×76×148 cm), Boden bei z = 0.
+# Kaltmiete Basic Asset – 4-stufige Aluminium-Haushaltsleiter mit Sicherheitsbügel (45×77×154 cm), Boden bei z = 0.
 # Ausrichtung: -Y ist Aufstiegsseite mit Stufen (+Z in glTF), +Y ist Stützseite (-Z in glTF).
 
 w = 0.44
@@ -88,7 +88,7 @@ _step_caps = [
     box(0.028, 0.120, 0.028, at=( rail_x, fy0 + s * sin_f - 0.018, fz0 + s * cos_f)) | bevel(all, 0.003, segs=1)
     for s in [0.22, 0.45, 0.68]
 ]
-_tray_outer = box(0.36, 0.11, 0.028, at=(0, 0.06, 1.44)) | bevel(all, 0.005, segs=1)
+_tray_outer = box(0.41, 0.11, 0.028, at=(0, 0.06, 1.44)) | bevel(all, 0.005, segs=1)
 _tray_cut = box(0.31, 0.075, 0.025, at=(0, 0.06, 1.452))
 _tool_tray = _tray_outer | cut(_tray_cut)
 
