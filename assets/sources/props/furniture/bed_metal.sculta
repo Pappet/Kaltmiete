@@ -1,0 +1,86 @@
+# Schlichtes Metall-Einzelbett (props/furniture/bed_metal.glb)
+# Kaltmiete Basic Asset – Rohrgestell-Einzelbett mit dünner Matratze und grauer Wolldecke (90×200×80 cm), Boden bei z = 0.
+# Ausrichtung (Sculta Z-up -> glTF Y-up): -Y ist Fußende (+Z in glTF), +Y ist Kopfteil (-Z in glTF).
+# Slot `sleep`: offset (0, 0, 0), facing 0° (Blickrichtung -Y / Fußende, identisch zu bed.sculta).
+
+w = 0.90
+l = 2.00
+head_h = 0.765
+foot_h = 0.56
+deck_z = 0.30
+
+# Metall-Rohrgestell (4 Eckpfosten, Kopf- und Fußteil-Gitter, Längsholme und Latten-/Drahtrahmen)
+_post_fl = cyl(0.018, foot_h, segs=16, z0=0.015) | move(-w/2 + 0.022, -l/2 + 0.022, 0)
+_post_fr = cyl(0.018, foot_h, segs=16, z0=0.015) | move( w/2 - 0.022, -l/2 + 0.022, 0)
+_post_bl = cyl(0.018, head_h, segs=16, z0=0.015) | move(-w/2 + 0.022,  l/2 - 0.022, 0)
+_post_br = cyl(0.018, head_h, segs=16, z0=0.015) | move( w/2 - 0.022,  l/2 - 0.022, 0)
+
+_caps_top = [
+    sphere(0.020, segs=12, rings=8) | move(-w/2 + 0.022, -l/2 + 0.022, foot_h + 0.015),
+    sphere(0.020, segs=12, rings=8) | move( w/2 - 0.022, -l/2 + 0.022, foot_h + 0.015),
+    sphere(0.020, segs=12, rings=8) | move(-w/2 + 0.022,  l/2 - 0.022, head_h + 0.015),
+    sphere(0.020, segs=12, rings=8) | move( w/2 - 0.022,  l/2 - 0.022, head_h + 0.015),
+]
+
+_head_rails = [
+    cyl(0.014, w - 0.044, segs=14, axis=x, at=(0, l/2 - 0.022, head_h - 0.02)),
+    cyl(0.012, w - 0.044, segs=12, axis=x, at=(0, l/2 - 0.022, deck_z + 0.04)),
+] + [
+    cyl(0.008, head_h - deck_z - 0.06, segs=10, z0=deck_z + 0.04)
+    | move(-0.27 + i * 0.135, l/2 - 0.022, 0)
+    for i in range(5)
+]
+
+_foot_rails = [
+    cyl(0.014, w - 0.044, segs=14, axis=x, at=(0, -l/2 + 0.022, foot_h - 0.02)),
+    cyl(0.012, w - 0.044, segs=12, axis=x, at=(0, -l/2 + 0.022, deck_z + 0.04)),
+] + [
+    cyl(0.008, foot_h - deck_z - 0.06, segs=10, z0=deck_z + 0.04)
+    | move(-0.27 + i * 0.135, -l/2 + 0.022, 0)
+    for i in range(5)
+]
+
+_side_rails = [
+    box(0.026, l - 0.06, 0.044, at=(-w/2 + 0.024, 0, deck_z)),
+    box(0.026, l - 0.06, 0.044, at=( w/2 - 0.024, 0, deck_z)),
+] + [
+    box(w - 0.06, 0.036, 0.016, at=(0, -0.78 + i * 0.195, deck_z - 0.010))
+    for i in range(9)
+]
+
+metal_frame = union([_post_fl, _post_fr, _post_bl, _post_br] + _caps_top + _head_rails + _foot_rails + _side_rails)
+  | smooth(35)
+  | mat("metal_grey", color=(0.36, 0.38, 0.41), metallic=0.72, roughness=0.42)
+
+# Vier Gummikappen an den Bettfüßen exakt bei z = 0
+_foot_cap = cyl(0.020, 0.020, segs=14, z0=0)
+foot_caps = union([
+    _foot_cap | move(-w/2 + 0.022, -l/2 + 0.022, 0),
+    _foot_cap | move( w/2 - 0.022, -l/2 + 0.022, 0),
+    _foot_cap | move(-w/2 + 0.022,  l/2 - 0.022, 0),
+    _foot_cap | move( w/2 - 0.022,  l/2 - 0.022, 0),
+]) | mat("rubber_dark", color=(0.13, 0.14, 0.15), roughness=0.82)
+
+# Dünne einfache Schaumstoff-Matratze
+mattress = box(w - 0.065, l - 0.085, 0.135, z0=deck_z + 0.002)
+  | bevel(vertical, 0.022, segs=2)
+  | bevel(top_rim, 0.020, segs=2)
+  | smooth(30)
+  | mat("linen_cream", color=(0.86, 0.84, 0.79), roughness=0.88)
+
+# Graue Wolldecke über den unteren zwei Dritteln
+blanket = box(w - 0.045, l * 0.65, 0.048, at=(0, -0.27, deck_z + 0.138))
+  | bevel(vertical, 0.020, segs=2)
+  | bevel(top_rim, 0.016, segs=2)
+  | smooth(30)
+  | mat("wool_grey", color=(0.44, 0.46, 0.48), roughness=0.92)
+
+blanket_stripe = box(w - 0.043, 0.070, 0.032, at=(0, 0.24, deck_z + 0.148))
+  | bevel(all, 0.008, segs=1)
+  | mat("wool_dark", color=(0.28, 0.30, 0.33), roughness=0.92)
+
+# Flaches einfaches Kopfkissen am Kopfteil (+Y)
+pillow = box(0.60, 0.34, 0.095, at=(0, l/2 - 0.27, deck_z + 0.175))
+  | bevel(all, 0.034, segs=2)
+  | smooth(30)
+  | mat("pillow_offwhite", color=(0.90, 0.88, 0.83), roughness=0.86)
