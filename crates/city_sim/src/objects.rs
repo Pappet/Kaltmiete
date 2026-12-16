@@ -443,8 +443,8 @@ pub fn apply_completion_effects(
             Effect::ChangeNeedOverTime(_, _) | Effect::ConsumeTag(_) => {}
             // Waren-Effekte wirken mit dem Warenzustand (Issue #49).
             Effect::TakeGoods(_) | Effect::PayForGoods | Effect::StoreGoods(_) => {}
-            // Herstellung (Issue #51): wirkt mit dem Betrieb über den
-            // Warenzustand; vorerst ohne Wirkung.
+            // Herstellung (Issue #51): wirkt im Abschluss über den
+            // Waren-Plan (`settle_goods_and_money`), nicht hier.
             Effect::ProduceGoods { .. } => {}
             // Bucht `economy::apply_money_effects` über das Kontenbuch.
             Effect::TransferMoney { .. } => {}

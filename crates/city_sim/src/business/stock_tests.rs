@@ -591,6 +591,14 @@ fn state_hash_covers_stock_and_orders() {
                 .get_mut(&kiosk())
                 .unwrap()
                 .counters
+                .produced
+                .insert("snack".into(), 1);
+        }),
+        Box::new(|b| {
+            b.by_account
+                .get_mut(&kiosk())
+                .unwrap()
+                .counters
                 .purchase_cost += Money::from_cents(1)
         }),
         Box::new(|b| {
@@ -769,11 +777,25 @@ fn second_baker_finishes_without_goods_or_booking() {
     // Beide sehen beim Start Fehlbestand.
     start_bake(&mut sim, AgentId(1), OVEN, 10).unwrap();
     start_bake(&mut sim, AgentId(5), oven_2, 12).unwrap();
-    sim.run_until(SimTime::from_ticks(30), false);
+    let second = entity(&sim, AgentId(5));
+    sim.world_mut()
+        .entity_mut(second)
+        .insert(crate::ai::DecisionLog::default());
+    // Bis nach dem Abschluss des zweiten (Tick 12), vor seiner Neuwahl.
+    sim.run_until(SimTime::from_ticks(13), false);
     let b = bakery();
     assert_eq!(state(&sim, &b).counters.produced["bread"], 3);
     assert_eq!(ingredient_bookings(&sim).len(), 1);
-    // Kein Abbruch (kein `ContractFailed`, kein Malus).
+    // Der zweite schließt regulär ab (kein `ContractFailed`, kein Malus):
+    // Ein gescheiterter Abschluss setzte den Auslöser „Task abgebrochen“.
+    assert_eq!(
+        sim.world()
+            .get::<crate::ai::DecisionLog>(second)
+            .unwrap()
+            .next_trigger,
+        crate::ai::DecisionTrigger::TaskEnded
+    );
+    sim.run_until(SimTime::from_ticks(30), false);
     let events = sim.drain_task_events();
     assert!(crate::test_support::aborted(&events).is_none());
     assert_eq!(stock(&sim, BAKERY_DISPLAY_1, &b, "bread"), 15);
