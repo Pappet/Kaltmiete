@@ -62,7 +62,7 @@ use crate::joint::QueueRules;
 use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, agent_rates, duty_urgency, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionContext, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject,
-    WAKE_BUFFER_TICKS, check_interaction_conditions, need_wake_time,
+    WAKE_BUFFER_TICKS, check_interaction_conditions, need_wake_time, pays_once,
 };
 use crate::queues::{
     admissible_targets, expected_wait_ticks, is_full, patience_ticks, select_queue,
@@ -1514,7 +1514,10 @@ fn estimate_step(
             est.last_arrival = arrival;
             est.clock = arrival + expected_ticks(interaction);
             est.worst = est.worst + route + interaction.duration.max_ticks();
-            est.price += interaction_price(&interaction.effects);
+            // Bei mehreren Akteuren zahlt nur der Slot des ersten (Issue #48).
+            if pays_once(interaction, &target.slot) {
+                est.price += interaction_price(&interaction.effects);
+            }
             est.pos = place;
             if let Some(name) = bind {
                 bindings.insert(name.clone(), Binding::Object(target.object_id));

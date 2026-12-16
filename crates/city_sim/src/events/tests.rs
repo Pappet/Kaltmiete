@@ -641,16 +641,11 @@ fn enqueued_call_interrupts_once_the_next_step_allows_it() {
     assert_eq!(run_case(true), run_case(false));
 }
 
-/// Review zu Mehrpersonen-Interaktionen mit Geld: `MoneyAtLeast` gilt nur für
-/// das zahlende Mitglied (Slot des ersten Akteurs, wie `TransferMoney`). Ein
-/// Bäcker ohne Haushaltskasse bedient eine zahlende Kundin; sie zahlt genau
-/// einmal, in beiden `AgentId`-Reihenfolgen.
-#[test]
-fn money_condition_binds_only_the_paying_member() {
-    use crate::economy::{Ledger, household_balance};
-    use crate::population::HouseholdMember;
+/// `counter.handover` mit Bezahlung: verlangt `MoneyAtLeast(5 €)` und bucht
+/// 3 € aus der Haushaltskasse.
+fn paid_handover_registry() -> Registry {
     use city_core::rules::{Condition, MoneyParty};
-    use city_core::{FlowCategory, HouseholdId, Money};
+    use city_core::{FlowCategory, Money};
     let mut reg = test_registry();
     let handover = reg.interactions.get_mut(HANDOVER).unwrap();
     handover
@@ -662,23 +657,50 @@ fn money_condition_binds_only_the_paying_member() {
         amount: Money::from_euros(3),
     });
     reg.validate().unwrap();
-    for customer_id in [CUSTOMER, AgentId(200)] {
+    reg
+}
+
+/// Eigener Haushalt `household` mit `euros` Startguthaben für `entity`.
+fn open_household(sim: &mut SimWorld, entity: Entity, household: u32, euros: i64) {
+    use crate::economy::{AccountId, Ledger};
+    use crate::population::HouseholdMember;
+    use city_core::{HouseholdId, Money};
+    let household = HouseholdId(household);
+    sim.world_mut()
+        .entity_mut(entity)
+        .insert(HouseholdMember(household));
+    sim.world_mut()
+        .resource_mut::<Ledger>()
+        .open_account(
+            AccountId::Household(household),
+            Money::from_euros(euros),
+            false,
+        )
+        .unwrap();
+}
+
+/// Review zu Mehrpersonen-Interaktionen mit Geld: `MoneyAtLeast` gilt nur für
+/// das zahlende Mitglied (Slot des ersten Akteurs), und gezahlt wird genau
+/// einmal aus dessen Kasse. Ein Bäcker ohne Haushaltskasse bedient eine
+/// zahlende Kundin, in beiden `AgentId`-Reihenfolgen; ein Bäcker mit eigener
+/// Kasse zahlt nichts.
+#[test]
+fn money_condition_binds_only_the_paying_member() {
+    use crate::economy::household_balance;
+    use city_core::Money;
+    let reg = paid_handover_registry();
+    for (customer_id, baker_money) in [
+        (CUSTOMER, None),
+        (AgentId(200), None),
+        (CUSTOMER, Some(100)),
+    ] {
         let mut sim = setup(&reg, 13);
         let baker = spawn_baker(&mut sim, BAKER, "bakery_floor");
-        assert_eq!(household_balance(sim.world(), baker), None);
+        if let Some(euros) = baker_money {
+            open_household(&mut sim, baker, 2, euros);
+        }
         let customer = spawn_customer(&mut sim, customer_id);
-        let household = HouseholdId(1);
-        sim.world_mut()
-            .entity_mut(customer)
-            .insert(HouseholdMember(household));
-        sim.world_mut()
-            .resource_mut::<Ledger>()
-            .open_account(
-                crate::economy::AccountId::Household(household),
-                Money::from_euros(100),
-                false,
-            )
-            .unwrap();
+        open_household(&mut sim, customer, 1, 100);
         begin_queue(&mut sim, customer_id, customer);
         settle_queues(sim.world_mut());
         let until = sim.now() + 20 * MINUTE;
@@ -687,7 +709,7 @@ fn money_condition_binds_only_the_paying_member() {
             of(&events, BAKER)
                 .iter()
                 .any(|(_, k)| *k == TaskEventKind::Finished),
-            "Kunde {customer_id:?}: {events:?}"
+            "Kunde {customer_id:?}, Bäcker {baker_money:?}: {events:?}"
         );
         assert!(served(&events, customer_id), "{events:?}");
         assert!(aborts(&events, customer_id).is_empty(), "{events:?}");
@@ -695,7 +717,51 @@ fn money_condition_binds_only_the_paying_member() {
             household_balance(sim.world(), customer),
             Some(Money::from_euros(97))
         );
-        assert_eq!(household_balance(sim.world(), baker), None);
+        assert_eq!(
+            household_balance(sim.world(), baker),
+            baker_money.map(Money::from_euros)
+        );
+    }
+}
+
+/// Bewertung auf der Staff-Seite: Ein zusammengesetzter Personal-Task über
+/// die bezahlte Übergabe ist für einen Bäcker ohne Kasse Kandidat und kostet
+/// einen Bäcker mit Kasse nichts (Preis nur für das zahlende Mitglied, wie
+/// in der Ausführung).
+#[test]
+fn staff_estimate_carries_no_price_of_the_customer() {
+    let mut reg = paid_handover_registry();
+    reg.load_tasks_str(
+        r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.staff_handover",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            advertises: { "duty": 40 },
+            allowed_in: ["counter.serve"],
+            steps: [Interact(id: "counter.handover", at: "$shop")],
+            max_duration: Hours(1),
+        ),
+    ],
+)
+"#,
+    )
+    .unwrap();
+    reg.validate().unwrap();
+    for baker_money in [None, Some(100)] {
+        let mut sim = setup(&reg, 13);
+        let baker = spawn_baker(&mut sim, BAKER, "bakery_floor");
+        if let Some(euros) = baker_money {
+            open_household(&mut sim, baker, 2, euros);
+        }
+        let candidate = candidates_for_test(sim.world(), BAKER)
+            .into_iter()
+            .find(|c| c.task_id == "test.staff_handover")
+            .unwrap_or_else(|| panic!("Bäcker {baker_money:?}: kein Kandidat"));
+        assert_eq!(candidate.slot, "staff");
+        assert_eq!(candidate.money_cost, 0.0, "Bäcker {baker_money:?}");
     }
 }
 

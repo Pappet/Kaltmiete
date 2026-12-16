@@ -59,8 +59,9 @@ Randbedingungen wie in Notiz 0021:
   - Welt- und Geldeffekte (`SetFlag`, `SetCondition`, `TransferMoney`)
     wirken genau einmal beim Mitglied im Slot des ersten Akteurs. Deshalb
     steht die Kundin in `counter.handover` zuerst.
-  - Ebenso gilt die Bedingung `MoneyAtLeast` nur für dieses zahlende
-    Mitglied (`objects::pays_once`, dieselbe Regel wie für die Effekte).
+  - Ebenso gelten die Bedingung `MoneyAtLeast` und der Preis in der
+    Schätzung (Geldkosten-Term) nur für dieses zahlende Mitglied
+    (`objects::pays_once`, dieselbe Regel wie für die Effekte).
     Sonst könnte ein Bäcker ohne Haushaltskasse eine bezahlte Übergabe nie
     annehmen, und die zahlungsfähige Kundin ginge aus Ungeduld.
 - Bricht ein Mitglied einen laufenden Joint ab, entfernt `leave_joint` zuerst
@@ -143,13 +144,16 @@ Kompensationen laufen.
   - Gilt `priority > n` für die Unterbrechbarkeit `Priority(n)` der laufenden
     Phase, folgen `InterruptedBy`, dann der Abbruch „Unterbrochen“ mit
     Kompensationen und die Marke `Interrupted`.
-  - Sonst bleibt das Ereignis eingereiht. Beim nächsten Schritt desselben
-    Tasks (`events::step_changing`) wird es neu geprüft: Erlaubt der neue
-    Schritt die Unterbrechung (Beispiel: nach `Priority(90)` folgt
-    `oven.bake` mit `Priority(40)`), unterbricht `settle_queues` den
-    Empfänger im selben Tick. Der Entwurf sah nur die Umleitung an einen
-    anderen Empfänger vor; ohne diese Prüfung backte der Bäcker weiter, und
-    die Kundin ging aus Ungeduld.
+  - Sonst bleibt das Ereignis eingereiht. Jedes Mal, wenn `settle_queues`
+    den Ort des Rufs abarbeitet, wird es neu geprüft: Ist der Empfänger
+    inzwischen unterbrechbar, wird er unterbrochen (`ensure_call`). Damit
+    das beim Schrittwechsel geschieht, markiert der nächste Schritt desselben
+    Tasks die Orte seiner Rufe (`events::step_changing`). Beispiel: Nach
+    `Priority(90)` folgt `oven.bake` mit `Priority(40)`; der Bäcker wird im
+    Tick unterbrochen, in dem das Backen beginnt. Dasselbe gilt, wenn der Ort
+    aus anderem Grund markiert wird, etwa durch eine weitere Kundin. Der
+    Entwurf sah nur die Umleitung an einen anderen Empfänger vor; ohne diese
+    Prüfung backte der Bäcker weiter, und die Kundin ging aus Ungeduld.
 - Unterbrechbarkeit je Phase:
   - laufende Interaktion: deren Wert;
   - Weg zu einem `Interact`-Ziel und Warten auf Mitakteure: der Wert der
