@@ -870,6 +870,11 @@ DistrictDef(
                                 PlacedObjectDef(id: "bakery_radiator", object_type: "radiator"),
                                 PlacedObjectDef(id: "bakery_counter_1", object_type: "bakery_counter"),
                                 PlacedObjectDef(id: "bakery_queue_1", object_type: "queue"),
+                                // Ware und Essplätze (Issue #49, F7).
+                                PlacedObjectDef(id: "bakery_display_1", object_type: "bakery_display"),
+                                PlacedObjectDef(id: "bakery_display_2", object_type: "bakery_display"),
+                                PlacedObjectDef(id: "bakery_table_1", object_type: "standing_table"),
+                                PlacedObjectDef(id: "bakery_table_2", object_type: "standing_table"),
                             ],
                         ),
                         RoomDef(
@@ -895,6 +900,8 @@ DistrictDef(
                                 PlacedObjectDef(id: "bakery_staff_sofa", object_type: "sofa"),
                                 PlacedObjectDef(id: "bakery_staff_faucet", object_type: "faucet"),
                                 PlacedObjectDef(id: "bakery_staff_toilet", object_type: "toilet"),
+                                // Essen des Personals (Issue #49, O3).
+                                PlacedObjectDef(id: "bakery_staff_table", object_type: "staff_table"),
                             ],
                         ),
                     ],
@@ -926,6 +933,10 @@ DistrictDef(
                                 PlacedObjectDef(id: "kiosk_counter_1", object_type: "kiosk_counter"),
                                 PlacedObjectDef(id: "kiosk_counter_2", object_type: "kiosk_counter"),
                                 PlacedObjectDef(id: "kiosk_queue_1", object_type: "queue"),
+                                // Ware und Essplatz (Issue #49, F7).
+                                PlacedObjectDef(id: "kiosk_display_1", object_type: "kiosk_display"),
+                                PlacedObjectDef(id: "kiosk_display_2", object_type: "kiosk_display"),
+                                PlacedObjectDef(id: "kiosk_table_1", object_type: "standing_table"),
                             ],
                         ),
                         RoomDef(
@@ -935,6 +946,10 @@ DistrictDef(
                             rect: GridRect(x: 30, y: 38, w: 14, h: 8),
                             access: StaffOnly,
                             capacity: 2,
+                            objects: [
+                                // Essen des Personals (Issue #49, O3).
+                                PlacedObjectDef(id: "kiosk_staff_table", object_type: "staff_table"),
+                            ],
                         ),
                     ],
                 ),

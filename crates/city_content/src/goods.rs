@@ -350,6 +350,35 @@ mod tests {
         reg.interactions.get_mut(id).unwrap()
     }
 
+    /// F7 (Notiz 0024, Entwurf 5.2, 10.2): Kein Objekttyp mit Staff-Slot
+    /// bietet eine Interaktion mit Tag `eat` an. Gegessen wird an Stehtischen,
+    /// zu Hause oder im Personalraum, nie am Kunden-Slot einer Theke, an dem
+    /// die Schlange hängt.
+    #[test]
+    fn nobody_eats_at_an_object_with_staff_slot() {
+        let reg = fixture();
+        let mut staffed = 0;
+        for object in reg.objects.values() {
+            if !object
+                .slots
+                .iter()
+                .any(|s| s.binding == crate::SlotBinding::Staff)
+            {
+                continue;
+            }
+            staffed += 1;
+            for id in &object.interactions {
+                let tags = &reg.interactions[id].tags;
+                assert!(
+                    !tags.iter().any(|t| t == "eat"),
+                    "{}: `{id}` trägt `eat`",
+                    object.id
+                );
+            }
+        }
+        assert!(staffed >= 3, "Theken und Ofen geprüft");
+    }
+
     #[test]
     fn fixture_is_valid() {
         let reg = fixture();

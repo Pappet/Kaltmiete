@@ -63,16 +63,25 @@ fn mini_district_meets_all_expectations() {
     let csv = report.to_csv();
     assert!(csv.starts_with("tag,kennzahl,schluessel,wert\n"));
     assert!(csv.contains("\n1,arbeitsstunden,baker,"));
-    // Geld-Kennzahlen: vor dem ersten Zahltag (Tag 7 08:00) bleibt das
-    // Startguthaben stehen.
+    // Geld-Kennzahlen: vor dem ersten Zahltag (Tag 7 08:00) fließt Geld nur
+    // über die Kasse (#49): Haushalte zahlen, die Bäckerei nimmt ein.
     let start = &registry.balance.money.start_balance;
     for d in &report.days {
         assert!(d.money.total.is_positive());
-        assert_eq!(d.money.household_min, start.household, "Tag {}", d.day);
-        assert_eq!(d.money.businesses["mini/bakery"], start.business);
+        assert!(d.money.household_min <= start.household, "Tag {}", d.day);
+        assert!(d.money.businesses["mini/bakery"] >= start.business);
     }
     assert!(csv.contains("\n1,geldmenge_cent,,"));
-    assert!(csv.contains("\n1,betrieb_cent,mini/bakery,500000\n"));
+    assert!(csv.contains("\n1,betrieb_cent,mini/bakery,"));
+    assert!(
+        report.days.iter().any(|d| d
+            .goods
+            .revenue
+            .get("mini/bakery")
+            .is_some_and(|r| r.is_positive())),
+        "Umsatz der Bäckerei"
+    );
+    assert!(csv.contains(",umsatz_cent,mini/bakery,"));
     // Waren (Issue #49): Die beiden Invarianten stehen an jedem Tag im CSV.
     for d in &report.days {
         assert_eq!(
@@ -84,22 +93,12 @@ fn mini_district_meets_all_expectations() {
         assert!(csv.contains(&format!("\n{},ware_ohne_eigentuemer,,0\n", d.day)));
         assert!(csv.contains(&format!("\n{},unbezahlt_ohne_task,,0\n", d.day)));
     }
-    // Bis 2.3 steht niemand an (kein wählbarer Task mit `Queue`): keine
-    // Zeilen zu Warteschlangen und Unterbrechungen (Issue #48).
-    for d in &report.days {
-        assert!(
-            d.queue_wait.is_empty() && d.interruptions.is_empty(),
-            "{d:?}"
-        );
-        assert_eq!(d.impatience, 0);
-    }
-    for metric in [
-        "warten_mittel_min",
-        "warten_max_min",
-        "ungeduld",
-        "unterbrechungen",
-    ] {
-        assert!(!csv.contains(&format!(",{metric},")), "{metric}");
+    // Seit 2.3 (#49) laufen Frühstück und Imbiss über die Kasse: Es wird
+    // angestanden, und „Kunde wartet“ ruft das Personal (Zahlen in Notiz
+    // 0025).
+    assert!(report.days.iter().any(|d| !d.queue_wait.is_empty()));
+    for metric in ["warten_mittel_min", "warten_max_min"] {
+        assert!(csv.contains(&format!(",{metric},")), "{metric}");
     }
 }
 
@@ -392,10 +391,18 @@ fn money_conservation_reports_day_and_amount() {
     let before = &report.days[6].money;
     let net_in: Money = payday.inflows.values().sum();
     assert_eq!(payday.total - before.total, net_in);
+    // Die Bäckerei zahlt zwei Bäckerlöhne und nimmt am selben Tag an der
+    // Kasse ein (#49).
     let baker_wage = registry.roles["baker"].weekly_income();
+    let revenue = report.days[7]
+        .goods
+        .revenue
+        .get("mini/bakery")
+        .copied()
+        .unwrap_or(Money::ZERO);
     assert_eq!(
         before.businesses["mini/bakery"] - payday.businesses["mini/bakery"],
-        Money(baker_wage.cents() * 2)
+        Money(baker_wage.cents() * 2) - revenue
     );
     assert!(payday.household_median > before.household_median);
 }
@@ -625,8 +632,11 @@ fn profile_layer_counts_spans() {
     assert!(table.contains("system innen"), "{table}");
 }
 
-/// Wählbarer Einkauf nur über die Schlange der Bäckerei (Issue #48). Bis 2.3
-/// wählt kein Content-Task den Baustein `shop.queue_at_counter`.
+/// Wählbarer Einkauf nur über die Schlange der Bäckerei (Issue #48): Kein
+/// Content-Task wählt den Baustein `shop.queue_at_counter`; seit 2.3 (#49)
+/// stehen Frühstück und Imbiss an der Kasse an. Eine Schlange bedient nur
+/// eine Interaktion zugleich, deshalb nutzen die Tests mit Personal die
+/// echten Tasks und diesen Task nur ohne Personal.
 const QUEUE_TASK: &str = r#"
 #![enable(implicit_some)]
 TasksFile(
@@ -646,15 +656,21 @@ TasksFile(
 "#;
 
 /// Report-Kennzahlen #48 (Abnahme „Kennzahlen im Report“): Ohne Personal
-/// (Bäcker arbeitslos) verlassen alle Wartenden die Schlange nach ihrer
-/// Ungeduldsgrenze; mit Personal werden Wartende bedient, und der Ruf
-/// „Kunde wartet“ (80) unterbricht die Arbeit.
+/// (Bäcker und Verkäufer arbeitslos) verlassen alle Wartenden die Schlange
+/// nach ihrer Ungeduldsgrenze; mit Personal werden Wartende bedient, und der
+/// Ruf „Kunde wartet“ (80) unterbricht die Arbeit.
 #[test]
 fn queue_metrics_from_a_run() {
     let rules = registry().balance.queues;
     let key = "mini/bakery_queue_1";
-    // Ohne Personal: nur Ungeduld.
-    let (mut config, mut registry) = scenario("baeckerei_ohne_personal.ron");
+    // Ohne Personal: nur Ungeduld. Auch der Kiosk ohne Verkäufer, sonst
+    // stünden dort Imbiss-Gäste an (#49), die bedient werden.
+    let mut registry = registry();
+    let mut def = ScenarioDef::load(repo("scenarios").join("baeckerei_ohne_personal.ron")).unwrap();
+    def.role_replacements
+        .insert("shopkeeper".into(), "unemployed".into());
+    def.apply(&mut registry).unwrap();
+    let mut config = RunConfig::from_scenario(&def);
     registry.load_tasks_str(QUEUE_TASK).unwrap();
     config.days = 1;
     config.expectations.clear();
@@ -685,9 +701,9 @@ fn queue_metrics_from_a_run() {
     )));
     assert!(!csv.contains(",unterbrechungen,"));
 
-    // Mit Personal: bedient, Unterbrechungen nach Priorität.
-    let (mut config, mut registry) = scenario("mini_7_tage.ron");
-    registry.load_tasks_str(QUEUE_TASK).unwrap();
+    // Mit Personal: bedient, Unterbrechungen nach Priorität. Angestanden wird
+    // mit den echten Tasks (Frühstück und Imbiss über die Kasse, #49).
+    let (mut config, registry) = scenario("mini_7_tage.ron");
     config.days = 1;
     config.expectations.clear();
     let report = run(&config, &registry).unwrap();
@@ -696,7 +712,8 @@ fn queue_metrics_from_a_run() {
     assert!(w.served >= 1, "{w:?}");
     assert!(w.mean_minutes <= w.max_minutes, "{w:?}");
     assert_eq!(d.aborts.get("Ungeduld").copied().unwrap_or(0), d.impatience);
-    assert_eq!(w.left, d.impatience, "nur Ungeduld verlässt die Schlange");
+    let left: u32 = d.queue_wait.values().map(|w| w.left).sum();
+    assert_eq!(left, d.impatience, "nur Ungeduld verlässt eine Schlange");
     let interrupted: u32 = d.interruptions.values().sum();
     assert!(d.interruptions.get(&80).is_some_and(|&n| n >= 1), "{d:?}");
     assert_eq!(d.aborts.get("Unterbrochen"), Some(&interrupted));
@@ -794,9 +811,11 @@ fn wait_stats_count_events_exactly() {
 }
 
 /// Ereignissprung gleich vollem Lauf auf Viertelebene (Review #48): mini aus
-/// `mini_7_tage` mit wählbarer Schlange, also Schlangen, Rufe,
-/// Unterbrechungen, Ungeduld und die Morgendusche (#64, Weckung zum
-/// `slot_free_at`) zusammen. `--check-determinism` vergleicht zwei Läufe mit
+/// `mini_7_tage` mit den echten Einkäufen (#49: Frühstück und Imbiss über
+/// die Kasse), also Schlangen, Rufe, Unterbrechungen, Bezahlen und die
+/// Morgendusche (#64, Weckung zum `slot_free_at`) zusammen. Ungeduld zeigt
+/// dieser Lauf nicht mehr; einen Einkaufsabbruch in der Schlange vergleicht
+/// `fast_path_matches_with_purchase_abort` (city_sim). `--check-determinism` vergleicht zwei Läufe mit
 /// Sprung, `fast_path_matches_full_run_with_queues` (city_sim) nur gebaute
 /// Einzelobjekte. Hier: gleicher `state_hash` alle 5 Spielminuten über zwei
 /// Tage, gleiche Ereignisse, und der Sprung greift. Zwei Tage, weil die
@@ -804,8 +823,7 @@ fn wait_stats_count_events_exactly() {
 /// greift (Stand Merge mit #83; in Ereignissen nicht sichtbar).
 #[test]
 fn fast_path_matches_full_run_in_district_with_queues() {
-    let (config, mut registry) = scenario("mini_7_tage.ron");
-    registry.load_tasks_str(QUEUE_TASK).unwrap();
+    let (config, registry) = scenario("mini_7_tage.ron");
     let mut fast = SimWorld::new(config.seed, &registry);
     let mut full = SimWorld::new(config.seed, &registry);
     for sim in [&mut fast, &mut full] {
@@ -833,10 +851,7 @@ fn fast_path_matches_full_run_in_district_with_queues() {
         TaskEventKind::QueueLeft { served: true, .. }
     )));
     assert!(has(&|k| matches!(k, TaskEventKind::InterruptedBy { .. })));
-    assert!(has(&|k| matches!(
-        k,
-        TaskEventKind::Aborted(AbortReason::Impatience)
-    )));
+    assert!(has(&|k| matches!(k, TaskEventKind::GoodsPaid { .. })));
     assert!(
         fast.schedule_runs() < full.schedule_runs(),
         "{} gegen {}",

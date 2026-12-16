@@ -10,8 +10,14 @@ use city_content::{DistrictDef, PlacedObjectDef, Registry};
 use city_core::SimTime;
 use std::path::Path;
 
+/// Bevölkertes Mini-Viertel mit dem echten Content (nicht der Testfixture
+/// aus `test_support::registry`): Diese Tests prüfen das Verhalten im
+/// Viertel, und seit #49 laufen Frühstück und Imbiss dort über die Kasse.
+/// Die Fixture setzt zusätzlich freie Testmahlzeiten an die Theken; diese
+/// Mischung gibt es im Spiel nicht.
 fn populated(seed: u64) -> (Registry, SimWorld) {
-    let reg = registry();
+    let reg =
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
     let mut sim = SimWorld::new(seed, &reg);
     let summary = sim.populate_district(&reg, "mini").unwrap();
     assert_eq!(
@@ -1099,13 +1105,24 @@ fn nobody_repeats_a_meal_while_fed() {
     const FED: f32 = 80.0;
     for seed in [1, 2, 3] {
         let (reg, mut sim) = populated(seed);
+        // Mahlzeiten: Interaktionen mit Tag `eat` und seit #49 die
+        // zusammengesetzten Tasks mit `eat` in `allowed_in` (Frühstück und
+        // Imbiss über die Kasse). Verglichen wird die Task-ID; bei
+        // Ein-Schritt-Tasks ist sie die Interaktions-ID.
+        let eats = |tags: &[String]| tags.iter().any(|t| t == "eat");
         let meals: BTreeSet<&str> = reg
             .interactions
             .values()
-            .filter(|i| i.tags.iter().any(|t| t == "eat"))
+            .filter(|i| eats(&i.tags))
             .map(|i| i.id.as_str())
+            .chain(
+                reg.tasks
+                    .values()
+                    .filter(|t| eats(&t.allowed_in))
+                    .map(|t| t.id.as_str()),
+            )
             .collect();
-        assert!(meals.contains("test.breakfast") && meals.contains("stove.cook"));
+        assert!(meals.contains("bakery.breakfast") && meals.contains("stove.cook"));
         sim.set_decision_logging(true);
         let agents: Vec<(AgentId, Entity)> = sim
             .world()
@@ -1149,17 +1166,17 @@ fn nobody_repeats_a_meal_while_fed() {
                         .iter()
                         .filter(|t| t.need == "hunger" || t.need == "thirst")
                         .all(|t| t.value >= FED);
-                    if meals.contains(c.interaction_id.as_str()) {
+                    if meals.contains(c.task_id.as_str()) {
                         meals_taken += 1;
                         assert!(
-                            !(fed && last.get(&id) == Some(&c.interaction_id)),
+                            !(fed && last.get(&id) == Some(&c.task_id)),
                             "Seed {seed}: {id} nimmt {} um {} erneut, satt: {:?}",
-                            c.interaction_id,
+                            c.task_id,
                             d.at,
                             c.need_terms
                         );
                     }
-                    last.insert(id, c.interaction_id.clone());
+                    last.insert(id, c.task_id.clone());
                 }
             }
         }
@@ -1200,14 +1217,27 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // (Issue #48); `counter.handover` erreicht erst ein Task mit
             // Warteschlange (ab 2.3 in mini).
             .filter(|id| reg.interactions[id.as_str()].actors.len() <= 1)
+            // Brot nimmt nur `shop.buy_bread`; der Task braucht als letzten
+            // Schritt einen Kühlschrank in der Wohnung, und die stehen in mini
+            // noch nicht (#49, Entwurf 11).
+            .filter(|id| id.as_str() != "goods.take_bread")
             .cloned()
             .collect();
+        // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft
+        // an der Interaktion). `goods.take_*` gibt es seit #49 nur als
+        // Schritt (nur NPCs in Tasks, kein impliziter Kandidat).
         let mut started: BTreeSet<String> = BTreeSet::new();
         for day in 1..=7 {
             sim.run_until(SimTime::at(day, 0, 0), true);
             for ev in sim.drain_task_events() {
-                if matches!(ev.kind, TaskEventKind::Started { .. }) {
-                    started.insert(ev.task_id.clone());
+                match ev.kind {
+                    TaskEventKind::Started { .. } => {
+                        started.insert(ev.task_id.clone());
+                    }
+                    TaskEventKind::Arrived { .. } => {
+                        started.extend(ev.interaction_id.clone());
+                    }
+                    _ => {}
                 }
             }
         }

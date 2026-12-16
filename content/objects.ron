@@ -122,8 +122,10 @@ ObjectsFile(
                 Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
             ],
             // `checkout.pay`: Bezahlen an der Kasse (Issue #49), Kundin am
-            // Kunden-Slot, Personal am Staff-Slot.
-            interactions: ["counter.serve", "counter.handover", "bakery.breakfast", "checkout.pay"],
+            // Kunden-Slot, Personal am Staff-Slot. Gegessen wird seit #49
+            // nicht mehr an der Theke (F7, Notiz 0024): Frühstück und Imbiss
+            // sind Tasks über Auslage, Kasse und Stehtisch (`tasks.ron`).
+            interactions: ["counter.serve", "counter.handover", "checkout.pay"],
             price: 450,
         ),
         ObjectType(
@@ -147,7 +149,7 @@ ObjectsFile(
                 Slot(id: "staff", offset: (0.0, 0.0, -0.7), facing: 0.0, pose: Stand, binding: Staff),
                 Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
             ],
-            interactions: ["counter.serve", "counter.handover", "kiosk.snack", "checkout.pay"],
+            interactions: ["counter.serve", "counter.handover", "checkout.pay"],
             price: 400,
         ),
         ObjectType(

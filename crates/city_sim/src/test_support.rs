@@ -101,11 +101,10 @@ pub(crate) fn registry() -> Registry {
 }
 
 /// Testfixture (Issue #49): Frühstück und Imbiss als freie Ein-Akteur-
-/// Interaktionen am Kunden-Slot der Theken, unabhängig vom Content. Mit #49
-/// laufen `bakery.breakfast` und `kiosk.snack` über die Kasse; Tests, die
+/// Interaktionen am Kunden-Slot der Theken, unabhängig vom Content. Seit #49
+/// sind `bakery.breakfast` und `kiosk.snack` Tasks über die Kasse; Tests, die
 /// etwas anderes prüfen (Wahl, Ausführung, Kompensation, Schlange), nutzen
-/// diese Kopien mit den bisherigen Werten. Die Content-Interaktionen kommen
-/// dafür von den Theken, damit es je Theke genau eine Mahlzeit gibt.
+/// diese Kopien mit den früheren Werten der gleichnamigen Interaktionen.
 pub(crate) fn add_counter_meals(reg: &mut Registry) {
     use city_content::{
         Actor, DurationSpec, ExecutionMode, GameDuration, Interaction, Interruptibility,
@@ -144,7 +143,6 @@ pub(crate) fn add_counter_meals(reg: &mut Registry) {
     let meals = [
         (
             "bakery_counter",
-            "bakery.breakfast",
             meal(
                 TEST_BREAKFAST,
                 "Frühstück beim Bäcker (Test)",
@@ -155,7 +153,6 @@ pub(crate) fn add_counter_meals(reg: &mut Registry) {
         ),
         (
             "kiosk_counter",
-            "kiosk.snack",
             meal(
                 TEST_SNACK,
                 "Imbiss am Kiosk (Test)",
@@ -165,12 +162,10 @@ pub(crate) fn add_counter_meals(reg: &mut Registry) {
             ),
         ),
     ];
-    for (object, content_id, interaction) in meals {
+    for (object, interaction) in meals {
         let id = interaction.id.clone();
         reg.insert_interaction(interaction).unwrap();
-        let offered = &mut reg.objects.get_mut(object).unwrap().interactions;
-        offered.retain(|i| i != content_id);
-        offered.push(id);
+        reg.objects.get_mut(object).unwrap().interactions.push(id);
     }
 }
 

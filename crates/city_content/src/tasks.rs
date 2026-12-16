@@ -785,7 +785,7 @@ mod tests {
                 allowed_in: ["eat"],
                 steps: [
                     GoTo("$shop"),
-                    Interact(tag: "breakfast", at: "$shop", bind: "counter",
+                    Interact(tag: "eat", at: "$shop", bind: "counter",
                              compensate: Test("$counter")),
                     Wait(until: ObjectFlag("$counter", "broken", false), timeout: Minutes(10)),
                     FirstOf([

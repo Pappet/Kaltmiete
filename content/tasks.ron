@@ -57,7 +57,8 @@
 // anderes ist dann im Dienst an diesem Laden).
 //
 // Bausteine mit Eingaben sind nur als Untertasks nutzbar; Tasks ohne
-// Eingaben (`shop.buy_bread`) wählen Bewohner selbst.
+// Eingaben (`shop.buy_bread`, `bakery.breakfast`, `kiosk.snack`) wählen
+// Bewohner selbst.
 TasksFile(
     tasks: [
         // Einkaufen mit Kasse (Issue #49, Projektplan „Beispiel: Einkaufen in
@@ -85,6 +86,44 @@ TasksFile(
                 ]),
             ],
             max_duration: Minutes(120),
+        ),
+        // Frühstück beim Bäcker (seit #49 über die Kasse; gleiche ID wie die
+        // frühere Interaktion an der Theke). Gegessen wird am Stehtisch, nicht
+        // am Kunden-Slot der Theke (F7, Notiz 0024). Ist nach dem Bezahlen
+        // kein Tisch frei, bricht der Task ab; die bezahlte Ware bleibt in der
+        // Tasche und wird später gegessen (`food.eat`, `food.eat_out`).
+        Task(
+            id: "bakery.breakfast",
+            name: "Frühstück beim Bäcker",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            conditions: [ AdmissionOpenOnArrival("$shop"), StaffOnDuty("$shop") ],
+            advertises: { "hunger": 55, "thirst": 20, "social": 8 },
+            allowed_in: ["eat", "drink", "breakfast"],
+            steps: [
+                Interact(id: "goods.take_breakfast", at: "$shop", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
+                Interact(id: "checkout.pay", at: "$counter", discharges: ["$goods"]),
+                Interact(id: "food.eat_out", at: "$shop"),
+            ],
+            max_duration: Minutes(60),
+        ),
+        // Imbiss am Kiosk (seit #49 über die Kasse, wie das Frühstück).
+        Task(
+            id: "kiosk.snack",
+            name: "Imbiss am Kiosk",
+            bind_at_start: { "shop": BestPlaceOfType("kiosk") },
+            conditions: [ AdmissionOpenOnArrival("$shop"), StaffOnDuty("$shop") ],
+            advertises: { "hunger": 35, "thirst": 35, "social": 5 },
+            allowed_in: ["eat", "drink", "shop"],
+            steps: [
+                Interact(id: "goods.take_snack", at: "$shop", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
+                Interact(id: "checkout.pay", at: "$counter", discharges: ["$goods"]),
+                Interact(id: "food.eat_out", at: "$shop"),
+            ],
+            max_duration: Minutes(60),
         ),
         // Baustein: jetzt essen, wenn der Hunger es rechtfertigt.
         Task(

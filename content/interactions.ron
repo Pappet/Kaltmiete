@@ -1,7 +1,8 @@
 // Ein-Schritt-Interaktionen für das MVP (Umsetzungsplan M1, Aufgabe 1.3).
 // Alle Dauern sind in Spielzeit angegeben.
-// In M1 befriedigen „Frühstück beim Bäcker“ und „Kochen“ Hunger direkt.
-// Seit 2.3 (Issue #49, Notiz 0025) gibt es Waren: `goods.take_*` nimmt
+// In M1 befriedigten „Frühstück beim Bäcker“ und „Kochen“ Hunger direkt.
+// Seit 2.3 (Issue #49, Notiz 0025) sind Frühstück und Imbiss Tasks über die
+// Kasse (`tasks.ron`), und es gibt Waren: `goods.take_*` nimmt
 // unbezahlte Ware aus einer Auslage, `checkout.pay` bezahlt sie an der Kasse,
 // `pantry.store` lagert eigene Ware ein, `food.eat` und `food.eat_out` essen
 // sie. Der Bedürfnisgewinn beim Essen kommt aus dem Warentyp (`goods.ron`).
@@ -181,22 +182,6 @@ InteractionsFile(
             advertises: { "duty": 40 },
         ),
         Interaction(
-            id: "bakery.breakfast",
-            name: "Frühstück beim Bäcker",
-            tags: ["eat", "drink", "breakfast"],
-            actors: [ Actor(slot: "customer", animation: "counter_buy") ],
-            conditions: [ NotObjectFlag("broken") ],
-            duration: Range(Minutes(5), Minutes(12)),
-            modes: [Npc, PlayerAuto],
-            interruptible: Priority(40),
-            effects: [
-                ChangeNeed("hunger", 55),
-                ChangeNeed("thirst", 20),
-                ChangeNeed("social", 8),
-            ],
-            advertises: { "hunger": 55, "thirst": 20, "social": 8 },
-        ),
-        Interaction(
             id: "oven.bake",
             name: "Backen",
             tags: ["work", "oven.bake"],
@@ -211,22 +196,6 @@ InteractionsFile(
                 ChangeNeed("energy", -3),
             ],
             advertises: { "duty": 45 },
-        ),
-        Interaction(
-            id: "kiosk.snack",
-            name: "Imbiss am Kiosk",
-            tags: ["eat", "drink", "shop"],
-            actors: [ Actor(slot: "customer", animation: "counter_buy") ],
-            conditions: [ NotObjectFlag("broken") ],
-            duration: Range(Minutes(3), Minutes(8)),
-            modes: [Npc, PlayerAuto],
-            interruptible: Priority(40),
-            effects: [
-                ChangeNeed("hunger", 35),
-                ChangeNeed("thirst", 35),
-                ChangeNeed("social", 5),
-            ],
-            advertises: { "hunger": 35, "thirst": 35, "social": 5 },
         ),
         Interaction(
             id: "work.commuter_shift",
