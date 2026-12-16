@@ -547,9 +547,15 @@ fn subtask_bindings(
     Some(bindings)
 }
 
-/// Ist eine Alternative von `FirstOf` jetzt ausführbar? `Interact`: Ziel
-/// gefunden und erreichbar; `GoTo`: Ort erreichbar; `Wait`: immer;
-/// `SubTask`: Bindings und Bedingungen erfüllt.
+/// Ist eine Alternative von `FirstOf` jetzt ausführbar? Zugang zählt wie in
+/// der Schätzung (`ai::estimate_step`) bei Ankunft
+/// ([`PlaceIndex::route_ticks_on_arrival`]), damit Bewertung und Ausführung
+/// dieselbe Alternative wählen. `Interact`: Ziel gefunden, erreichbar, bei
+/// Ankunft zugänglich und Vertrag erfüllt; `GoTo`: Ort erreichbar und bei
+/// Ankunft zugänglich; `Wait`: immer; `SubTask`: Bindings und Bedingungen
+/// erfüllt und sein erster Schritt ausführbar. Nur die Schätzung prüft
+/// Wecker und Weckreiz sowie die späteren Schritte eines Untertasks
+/// (Notiz 0021).
 fn applicable(
     world: &World,
     entity: Entity,
@@ -560,13 +566,19 @@ fn applicable(
     let Some(here) = world.get::<Location>(entity).map(|l| l.place) else {
         return false;
     };
+    let now = world.resource::<Clock>().now;
     let places = world.resource::<PlaceIndex>();
+    let reachable = |place: PlaceId| {
+        places
+            .route_ticks_on_arrival(here, place, now, access)
+            .is_some()
+    };
     match step {
         StepDef::Interact { id, tag, at, .. } => resolve_target(
             world, entity, frame, id, tag, at, here, access,
         )
         .is_some_and(|(target, place)| {
-            places.route(here, place, access).is_some()
+            reachable(place)
                 && world
                     .get::<crate::components::Agent>(entity)
                     .is_some_and(|a| {
@@ -581,10 +593,15 @@ fn applicable(
         StepDef::GoTo(target) => frame
             .resolve(target)
             .and_then(|b| binding_place(world, b))
-            .is_some_and(|p| places.route(here, p, access).is_some()),
+            .is_some_and(reachable),
         StepDef::Wait { .. } => true,
         StepDef::SubTask { task, pass } => {
-            subtask_bindings(world, entity, frame, task, pass, access).is_some()
+            subtask_bindings(world, entity, frame, task, pass, access).is_some_and(|bindings| {
+                let sub = TaskFrame::new(task.clone(), bindings);
+                task_spec(world, task)
+                    .and_then(|spec| spec.def.steps.first().cloned())
+                    .is_some_and(|first| applicable(world, entity, &sub, &first, access))
+            })
         }
         StepDef::FirstOf(alternatives) => alternatives
             .iter()

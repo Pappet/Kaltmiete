@@ -29,8 +29,10 @@ use std::sync::Arc;
 /// Binding des impliziten Ein-Schritt-Tasks: das Objekt der Interaktion.
 pub const OBJECT_BINDING: &str = "object";
 /// Malus nach einem Abbruch (Projektplan „Abbruch und Kompensationen“). Größer
-/// als jeder erreichbare Score: Der Task wird in dieser Zeit nicht gewählt,
-/// bleibt aber als Kandidat mit Teilscore im Protokoll sichtbar.
+/// als übliche Scores: Der Task wird in dieser Zeit nicht gewählt, bleibt aber
+/// als Kandidat mit Teilscore im Protokoll sichtbar. Nicht abgesichert:
+/// Bedürfnisgewinne sind je Bedürfnis auf 100 begrenzt, der Pflicht-Term
+/// wächst mit `advertises` ohne Obergrenze (Notiz 0021).
 pub const ABORT_PENALTY: f32 = 1000.0;
 /// Dauer des Malus nach einem Abbruch (2 Spielstunden).
 pub const ABORT_PENALTY_TICKS: u64 = 2 * SimTime::TICKS_PER_HOUR;
@@ -347,16 +349,9 @@ pub(crate) fn select_object(
         let Some(objects) = by_place.get(&place) else {
             continue;
         };
-        let Some(route_ticks) = places.route_ticks(from, place, access) else {
+        let Some(route_ticks) = places.route_ticks_on_arrival(from, place, depart, access) else {
             continue;
         };
-        let at_arrival = AccessContext {
-            time: Some(depart + route_ticks),
-            ..access.clone()
-        };
-        if !places.can_enter(place, &at_arrival) {
-            continue;
-        }
         let ctx = InteractionContext::npc(true, is_staff(place));
         for &(object_id, entity) in objects {
             let (Some(smart), Some(state)) = (

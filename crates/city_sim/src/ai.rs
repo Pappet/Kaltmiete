@@ -515,6 +515,26 @@ impl PlaceIndex {
         self.route(from, to, ctx).map(|r| r.cost_ticks)
     }
 
+    /// Reisezeit von `from` nach `to` bei Abfahrt `depart`, wenn `to`
+    /// erreichbar und bei Ankunft (`depart` plus Weg) zugänglich ist. Die
+    /// gemeinsame Prüfung von Bewertung (Schätzung, Objektwahl,
+    /// Binding-Quellen) und Ausführung (`FirstOf`): So wählen beide dieselbe
+    /// Alternative.
+    pub fn route_ticks_on_arrival(
+        &self,
+        from: PlaceId,
+        to: PlaceId,
+        depart: SimTime,
+        ctx: &AccessContext,
+    ) -> Option<u64> {
+        let route = self.route_ticks(from, to, ctx)?;
+        let at_arrival = AccessContext {
+            time: Some(depart + route),
+            ..ctx.clone()
+        };
+        self.can_enter(to, &at_arrival).then_some(route)
+    }
+
     /// Weg von `from` nach `to` (einschließlich beider) unter den statischen
     /// Zugangsregeln und Sperren aus `ctx`. Dieselbe Funktion nutzen Bewertung
     /// und Ausführung, damit die geschätzte und die tatsächliche Ankunft
@@ -750,12 +770,9 @@ fn resolve_binding_source(
             .into_iter()
             .filter(|&(p, _)| places.meta(p).is_some_and(|m| m.kind == *kind))
             .filter_map(|(p, _)| {
-                let route = places.route_ticks(here, p, access)?;
-                let at_arrival = AccessContext {
-                    time: Some(depart + route),
-                    ..access.clone()
-                };
-                places.can_enter(p, &at_arrival).then_some((route, p))
+                places
+                    .route_ticks_on_arrival(here, p, depart, access)
+                    .map(|route| (route, p))
             })
             .min()
             .map(|(_, p)| Binding::Place(p)),
@@ -1246,15 +1263,6 @@ fn estimate_step(
     let lookup = |bindings: &BTreeMap<String, Binding>, reference: &str| {
         bindings.get(binding_name(reference)?).copied()
     };
-    let accessible_at = |place: PlaceId, at: SimTime| {
-        places.can_enter(
-            place,
-            &AccessContext {
-                time: Some(at),
-                ..view.access.clone()
-            },
-        )
-    };
     match step {
         StepDef::Interact {
             id, tag, at, bind, ..
@@ -1263,10 +1271,9 @@ fn estimate_step(
             let (target, place, route) = match lookup(bindings, at)? {
                 Binding::Object(object) => {
                     let (target, place) = target_at_object(world, object, matcher)?;
-                    let route = places.route_ticks(est.pos, place, &view.access)?;
-                    let startable =
-                        target_startable(world, view.id, &target, view.is_staff(places, place));
-                    if !startable || !accessible_at(place, est.clock + route) {
+                    let route =
+                        places.route_ticks_on_arrival(est.pos, place, est.clock, &view.access)?;
+                    if !target_startable(world, view.id, &target, view.is_staff(places, place)) {
                         return None;
                     }
                     (target, place, route)
@@ -1327,11 +1334,8 @@ fn estimate_step(
         }
         StepDef::GoTo(target) => {
             let place = binding_place(world, lookup(bindings, target)?)?;
-            let route = places.route_ticks(est.pos, place, &view.access)?;
+            let route = places.route_ticks_on_arrival(est.pos, place, est.clock, &view.access)?;
             let arrival = est.clock + route;
-            if !accessible_at(place, arrival) {
-                return None;
-            }
             est.leaf_seen = true;
             est.route_ticks += route;
             est.last_arrival = arrival;
@@ -1348,7 +1352,10 @@ fn estimate_step(
             est.worst = est.worst + limit;
         }
         StepDef::FirstOf(alternatives) => {
-            // Wie die Ausführung: die erste Alternative, die geht.
+            // Wie die Ausführung (`execution::applicable`): die erste
+            // Alternative, die geht, mit Zugang bei Ankunft über
+            // `route_ticks_on_arrival`. Strenger als dort sind nur Wecker,
+            // Weckreiz und die späteren Schritte eines Untertasks (Notiz 0021).
             for alt in alternatives {
                 let mut b = bindings.clone();
                 let mut e = est.clone();
@@ -1852,6 +1859,11 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
         }
     };
 
+    // Auslöser dieser Entscheidung, gelesen vor dem Start: Endet oder bricht
+    // ein Task schon in `begin_task` ab, setzen `finish_task` bzw.
+    // `abort_task` bereits den Auslöser der nächsten.
+    let trigger = world.get::<DecisionLog>(entity).map(|log| log.next_trigger);
+
     // `begin_task` plant die nächste Weckung selbst; sonst geschieht es hier.
     let mut began = false;
     let (outcome, next_wake, next_trigger) = match chosen.map(|i| &candidates[i]) {
@@ -1888,8 +1900,8 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
         schedule_wake(world, id, entity, next_wake);
     }
 
-    if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
-        let trigger = std::mem::replace(&mut log.next_trigger, next_trigger);
+    if let (Some(trigger), Some(mut log)) = (trigger, world.get_mut::<DecisionLog>(entity)) {
+        log.next_trigger = next_trigger;
         if logging {
             let considered = candidates.len();
             let mut top = candidates;

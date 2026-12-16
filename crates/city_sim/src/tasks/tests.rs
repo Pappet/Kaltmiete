@@ -5,9 +5,11 @@ use crate::ai::{
     DecisionOutcome, Location, PlaceIndex, agent_access, begin_candidate_for_test,
     candidates_for_test,
 };
+use crate::components::Needs;
 use crate::execution::{
     AbortReason, CurrentTask, TaskChoice, TaskEvent, TaskEventKind, TaskPhase, begin_task,
 };
+use crate::needs::NeedRates;
 use crate::objects::ActiveInteraction;
 use crate::test_support::*;
 use crate::world::SimWorld;
@@ -80,6 +82,17 @@ TasksFile(
             ],
             max_duration: Hours(2),
         ),
+        Task(
+            id: "test.relax",
+            name: "Kurz aufs Sofa",
+            bind_at_start: { "home": Home },
+            advertises: { "comfort": 15, "fun": 10 },
+            allowed_in: ["leisure"],
+            steps: [
+                Interact(id: "sofa.relax", at: "$home"),
+            ],
+            max_duration: Minutes(10),
+        ),
     ],
 )
 "#;
@@ -88,12 +101,77 @@ const AGENT: AgentId = AgentId(1);
 const TAP: ObjectId = ObjectId(1);
 const COUNTER: ObjectId = ObjectId(2);
 
+/// Tasks kurz vor Ladenschluss: Der Weg zur Bäckerei ist beim Start offen,
+/// nach dem Trinken aber nicht mehr.
+const TASKS_CLOSING: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.first_of_closing",
+            name: "Trinken, dann Bäckerei oder nach Hause",
+            bind_at_start: { "home": Home, "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "faucet.drink", at: "$home"),
+                FirstOf([GoTo("$shop"), GoTo("$home")]),
+            ],
+            max_duration: Hours(2),
+        ),
+        Task(
+            id: "test.drink_then_shop",
+            name: "Trinken, dann Bäckerei",
+            bind_at_start: { "home": Home, "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "faucet.drink", at: "$home"),
+                GoTo("$shop"),
+            ],
+            max_duration: Hours(2),
+        ),
+    ],
+)
+"#;
+
+/// Wählbarer Task, dessen erster Schritt ein `GoTo` ist: Er konkurriert um
+/// keinen Slot.
+const TASKS_DECIDE: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.walk_and_drink",
+            name: "Zur Bäckerei und zurück, dann trinken",
+            bind_at_start: { "home": Home, "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                GoTo("$shop"),
+                GoTo("$home"),
+                Interact(id: "faucet.drink", at: "$home"),
+            ],
+            max_duration: Hours(1),
+        ),
+    ],
+)
+"#;
+
 /// Repository-Content plus Testviertel und Testaufgaben; mit `fixed` dauern
 /// die beteiligten Interaktionen fest (für den Vergleich von Schätzung und
 /// Ausführung).
 fn task_registry(fixed: bool) -> Registry {
+    task_registry_with(fixed, &[])
+}
+
+/// Wie [`task_registry`], dazu weitere Task-Dateien.
+fn task_registry_with(fixed: bool, extra: &[&str]) -> Registry {
     let mut reg = registry();
     reg.load_tasks_str(TASKS).unwrap();
+    for tasks in extra {
+        reg.load_tasks_str(tasks).unwrap();
+    }
     if fixed {
         for (id, minutes) in [
             ("faucet.drink", 2),
@@ -111,9 +189,14 @@ fn task_registry(fixed: bool) -> Registry {
 /// Hungriger Agent ohne Tagesplan in der Wohnung mit Wasserhahn; die
 /// Bäckerei (Theke) ist bekannt. Montag 07:30, Bäckerei offen.
 fn world(reg: &Registry, seed: u64) -> (SimWorld, Entity) {
+    world_at(reg, seed, SimTime::at(0, 7, 30))
+}
+
+/// Wie [`world`], aber zum Zeitpunkt `at`.
+fn world_at(reg: &Registry, seed: u64, at: SimTime) -> (SimWorld, Entity) {
     let mut sim = SimWorld::new(seed, reg);
     sim.set_decision_logging(true);
-    sim.run_until(SimTime::at(0, 7, 30), true);
+    sim.run_until(at, true);
     let living = place(&sim, "apt_1_living");
     let bakery = place(&sim, "bakery_floor");
     sim.spawn_object(TAP, "faucet", living).unwrap();
@@ -264,8 +347,12 @@ fn three_step_task_runs_in_order_and_keeps_bound_targets() {
     );
     assert_eq!(reservations.iter().count(), 1);
 
-    // Ein Wasserhahn direkt in der Bäckerei wäre für Schritt 3 näher.
-    sim.spawn_object(ObjectId(3), "faucet", bakery).unwrap();
+    // Ein zweiter Wasserhahn im selben Raum wie `$tap` mit kleinerer
+    // `ObjectId` gewönne jede Neusuche, auch eine in der Einheit des
+    // gebundenen Objekts (`select_object`: gleicher Weg, dann `ObjectId`).
+    // Erst nach dem Start von Schritt 1 aufgestellt, sonst bände ihn schon
+    // Schritt 0.
+    sim.spawn_object(ObjectId(0), "faucet", living).unwrap();
     run_until_event(&mut sim, &mut events, step_started(2));
     assert!(chosen(&sim, agent).unwrap().compensations[0].discharged);
     events.extend(run_task(&mut sim, agent, 2));
@@ -529,6 +616,73 @@ fn aborted_task_is_not_chosen_for_two_hours() {
     assert!(again >= aborted_at + ABORT_PENALTY_TICKS);
 }
 
+/// Abnahme #47 über die echte Aktionswahl (`decide_actions`) mit einem
+/// zusammengesetzten Task: Ohne Slot im ersten Schritt gewinnt er ohne
+/// Konkurrenz; nach einem Abbruch trägt er zwei Stunden lang den Malus und wird
+/// nicht gewählt, danach wieder.
+#[test]
+fn composite_task_through_decide_with_abort_penalty() {
+    let reg = task_registry_with(false, &[TASKS_DECIDE]);
+    let mut sim = SimWorld::new(6, &reg);
+    sim.set_decision_logging(true);
+    sim.run_until(SimTime::at(0, 7, 30), true);
+    let living = place(&sim, "apt_1_living");
+    let bakery = place(&sim, "bakery_floor");
+    // Keine Theke: Nur der zusammengesetzte Task hat einen Anlass.
+    sim.spawn_object(TAP, "faucet", living).unwrap();
+    let agent = sim.spawn_agent(AGENT);
+    let mut known = home_known(&sim);
+    known.remember(bakery);
+    sim.place_agent(agent, living, known);
+    set_needs(&mut sim, agent, &[("hunger", 15.0)]);
+    const TASK: &str = "test.walk_and_drink";
+
+    let candidates = candidates_for_test(sim.world(), AGENT);
+    let ids: Vec<_> = candidates.iter().map(|c| c.task_id.as_str()).collect();
+    assert_eq!(ids, vec![TASK]);
+    assert_eq!(candidates[0].claim_route_ticks, None);
+    assert_eq!(candidates[0].abort_penalty, 0.0);
+
+    decide_now(&mut sim, agent);
+    let task = chosen(&sim, agent).expect("Task gewählt");
+    assert_eq!(task.task_id, TASK);
+    let TaskPhase::Travelling { leg_arrival, .. } = task.phase else {
+        panic!("Agent muss unterwegs sein: {:?}", task.phase);
+    };
+    sim.run_until(leg_arrival + 1, true);
+    sim.set_place_locked(bakery, true);
+    let events = run_task(&mut sim, agent, 1);
+    let (aborted_at, reason) = aborted(&events).expect("Abbruch");
+    assert_eq!(reason, AbortReason::Unreachable);
+    assert_eq!(
+        sim.world().get::<TaskPenalties>(agent).unwrap().0[TASK],
+        aborted_at + ABORT_PENALTY_TICKS
+    );
+    sim.set_place_locked(bakery, false);
+
+    // Wieder erreichbar, aber mit Malus: Kandidat ohne Chance.
+    let candidate = candidates_for_test(sim.world(), AGENT)
+        .into_iter()
+        .find(|c| c.task_id == TASK)
+        .expect("Task ist wieder Kandidat");
+    assert_eq!(candidate.abort_penalty, ABORT_PENALTY);
+    assert!(candidate.total < 0.0, "{candidate:?}");
+
+    let started = |events: &[TaskEvent]| {
+        events
+            .iter()
+            .find(|e| e.task_id == TASK && matches!(e.kind, TaskEventKind::Started { .. }))
+            .map(|e| e.at)
+    };
+    sim.run_until(aborted_at + ABORT_PENALTY_TICKS, true);
+    let during = sim.drain_task_events();
+    assert_eq!(started(&during), None, "{during:?}");
+    sim.run_until(aborted_at + 3 * SimTime::TICKS_PER_HOUR, true);
+    let after = sim.drain_task_events();
+    let again = started(&after).expect("nach dem Malus wieder gewählt");
+    assert!(again >= aborted_at + ABORT_PENALTY_TICKS);
+}
+
 /// `Wait` prüft im Minutentakt und geht weiter, sobald die Bedingung gilt;
 /// ohne sie bricht der Task beim Zeitlimit ab.
 #[test]
@@ -619,6 +773,114 @@ fn first_of_and_subtask() {
     assert_eq!(events.last().unwrap().kind, TaskEventKind::Finished);
 }
 
+/// Kurz vor Ladenschluss: Start eine Minute, bevor der Weg zur Bäckerei zu
+/// spät käme; nach zwei Minuten Trinken ist sie bei Ankunft zu.
+fn closing_world(reg: &Registry, seed: u64) -> (SimWorld, Entity) {
+    let (probe, agent) = world(reg, seed);
+    let access = agent_access(probe.world(), agent);
+    let route = probe
+        .world()
+        .resource::<PlaceIndex>()
+        .route_ticks(
+            place(&probe, "apt_1_living"),
+            place(&probe, "bakery_floor"),
+            &access,
+        )
+        .unwrap();
+    assert!(route > 0);
+    let close = SimTime::at(0, 18, 0);
+    let start = SimTime::from_ticks(close.ticks() - route - SimTime::TICKS_PER_MINUTE);
+    world_at(reg, seed, start)
+}
+
+/// `FirstOf` wählt in Bewertung und Ausführung nach derselben Regel: Ist das
+/// Ziel der ersten Alternative bei Ankunft geschlossen, nehmen beide die
+/// zweite. Ein Task ohne solche Ausweichmöglichkeit ist kein Kandidat.
+#[test]
+fn first_of_checks_access_at_arrival_like_the_estimate() {
+    let reg = task_registry_with(true, &[TASKS_CLOSING]);
+    let (mut sim, agent) = closing_world(&reg, 17);
+    let living = place(&sim, "apt_1_living");
+    let candidates = candidates_for_test(sim.world(), AGENT);
+    assert!(
+        candidates
+            .iter()
+            .all(|c| c.task_id != "test.drink_then_shop"),
+        "Bäckerei bei geschätzter Ankunft zu: {candidates:?}"
+    );
+    let start = sim.now();
+    let (candidate, _) = begin_candidate_for_test(sim.world_mut(), AGENT, "test.first_of_closing")
+        .expect("Task ist Kandidat");
+    // Schätzung: zweite Alternative, also kein Weg.
+    assert_eq!(candidate.route_ticks, 0);
+    let events = run_task(&mut sim, agent, 2);
+    assert_eq!(aborted(&events), None, "{events:?}");
+    let finished = events.last().unwrap();
+    assert_eq!(finished.kind, TaskEventKind::Finished);
+    assert_eq!(finished.at, start + candidate.duration_ticks);
+    assert_eq!(sim.world().get::<Location>(agent).unwrap().place, living);
+}
+
+/// F26 (#61): Bricht die Höchstdauer eine laufende Interaktion ab, gelten
+/// ihre Effekte über die Zeit anteilig bis zum Abbruch, ihre Abschlusseffekte
+/// nicht (`objects::cancel_interaction`).
+#[test]
+fn abort_applies_over_time_effects_pro_rata_without_completion_effects() {
+    let reg = task_registry(false);
+    let (mut sim, agent) = world(&reg, 18);
+    let living = place(&sim, "apt_1_living");
+    sim.spawn_object(ObjectId(5), "sofa", living).unwrap();
+    // Weit genug unter 100, damit weder der anteilige Gewinn noch der
+    // Abschlusseffekt (Spaß +10) abgeschnitten würde.
+    set_needs(
+        &mut sim,
+        agent,
+        &[("hunger", 15.0), ("comfort", 40.0), ("fun", 40.0)],
+    );
+    let choice = TaskChoice {
+        task_id: "test.relax".to_owned(),
+        bindings: BTreeMap::from([("home".to_owned(), Binding::Place(living))]),
+        first_target: None,
+    };
+    let access = agent_access(sim.world(), agent);
+    begin_task(sim.world_mut(), AGENT, agent, choice, &access);
+    let events = run_task(&mut sim, agent, 1);
+
+    let arrived = events
+        .iter()
+        .find(|e| matches!(e.kind, TaskEventKind::Arrived { .. }))
+        .expect("Interaktion begonnen");
+    assert_eq!(arrived.interaction_id.as_deref(), Some("sofa.relax"));
+    let TaskEventKind::Arrived { ends_at } = arrived.kind else {
+        unreachable!()
+    };
+    let (at, reason) = aborted(&events).expect("Abbruch");
+    assert_eq!(reason, AbortReason::TimeLimit);
+    assert_eq!(at, arrived.at + 10 * SimTime::TICKS_PER_MINUTE);
+    assert!(at < ends_at, "Abbruch mitten in der Interaktion");
+
+    let rates = &sim.world().resource::<NeedRates>().0;
+    let needs = sim.world().get::<Needs>(agent).unwrap();
+    // Bis zum Abbruch fortgeschrieben, nicht bis zum geplanten Ende.
+    assert_eq!(needs.updated_at, at);
+    let hours = (at - arrived.at) as f32 / SimTime::TICKS_PER_HOUR as f32;
+    let expected = |need: &str, start: f32, gain: f32| start + (gain - rates[need]) * hours;
+    // Komfort: +20/h anteilig.
+    let comfort = needs.values["comfort"];
+    assert!(
+        (comfort - expected("comfort", 40.0, 20.0)).abs() < 1e-3,
+        "Komfort {comfort}"
+    );
+    assert!(comfort > 40.0);
+    // Spaß: nur Abbau, der Abschlusseffekt (+10) fehlt.
+    let fun = needs.values["fun"];
+    assert!(
+        (fun - expected("fun", 40.0, 0.0)).abs() < 1e-3,
+        "Spaß {fun}"
+    );
+    assert!(holds_nothing(&sim, agent));
+}
+
 /// Änderung am laufenden Task für den Hash-Test.
 type Change = Box<dyn Fn(&mut CurrentTask)>;
 
@@ -680,8 +942,38 @@ fn task_state_changes_the_hash() {
 
     let mut penalties = TaskPenalties::default();
     penalties.penalize("test.three_steps", sim.now());
+    sim.world_mut().entity_mut(agent).insert(penalties.clone());
+    let penalty_hash = sim.state_hash();
+    assert_ne!(penalty_hash, base, "Malus fehlt im Hash");
+    // Auch der Inhalt zählt, nicht nur, ob es den Malus gibt.
+    let until = penalties.0["test.three_steps"];
+    let contents: Vec<(&str, TaskPenalties)> = vec![
+        (
+            "Task-ID",
+            TaskPenalties(BTreeMap::from([("test.wait".to_owned(), until)])),
+        ),
+        (
+            "Ende",
+            TaskPenalties(BTreeMap::from([("test.three_steps".to_owned(), until + 1)])),
+        ),
+        (
+            "abgelaufener Eintrag",
+            TaskPenalties(BTreeMap::from([
+                ("test.three_steps".to_owned(), until),
+                ("test.wait".to_owned(), sim.now()),
+            ])),
+        ),
+    ];
+    for (name, other) in contents {
+        sim.world_mut().entity_mut(agent).insert(other);
+        assert_ne!(
+            sim.state_hash(),
+            penalty_hash,
+            "Malus: {name} fehlt im Hash"
+        );
+    }
     sim.world_mut().entity_mut(agent).insert(penalties);
-    assert_ne!(sim.state_hash(), base, "Malus fehlt im Hash");
+    assert_eq!(sim.state_hash(), penalty_hash);
 }
 
 /// Abnahme #47: Auch mit mehrschrittigen Tasks (Reise, Warten mit Zeitlimit,
