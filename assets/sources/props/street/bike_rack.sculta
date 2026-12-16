@@ -1,0 +1,47 @@
+# Klassischer Fahrrad-Anlehnbügel (props/street/bike_rack.glb)
+# Kaltmiete Basic Asset – Verzinkter Stahlrohr-Anlehnbügel ("Kreuzberger Bügel", 92×15×85 cm) mit Kniestab & Bodenflanschen, Boden bei z = 0.
+# Ausrichtung: U-Bügel verläuft in X, -Y ist Vorderseite (+Z in glTF), Fahrräder lehnen seitlich an.
+
+span = 0.76
+r_bend = 0.14
+h = 0.85
+r_pipe = 0.025
+straight_x = span / 2 - r_bend
+knee_z = 0.30
+
+# Durchgehender U-Bügel über dichten Pfad (senkrechte Pfosten ab z = 0 + zwei 90°-Bögen oben)
+_pts_left = [
+    (-span / 2 + r_bend * (1 - cos(i * 9 * pi / 180)), 0, h - r_bend + r_bend * sin(i * 9 * pi / 180))
+    for i in range(11)
+]
+_pts_right = [
+    (straight_x + r_bend * sin(i * 9 * pi / 180), 0, h - r_bend + r_bend * cos(i * 9 * pi / 180))
+    for i in range(11)
+]
+_u_path = [(-span / 2, 0, 0.008)] + _pts_left + _pts_right + [(span / 2, 0, 0.008)]
+
+_arch = tube(_u_path, r=r_pipe)
+
+# Horizontaler Kniestab (Diebstahl-/Durchschlupfschutz) + Schweißmuffen
+_crossbar = cyl(0.016, span - 0.02, segs=18, axis=x, at=(0, 0, knee_z))
+_collar_l = cyl(0.027, 0.044, segs=18, at=(-span / 2, 0, knee_z))
+_collar_r = cyl(0.027, 0.044, segs=18, at=( span / 2, 0, knee_z))
+
+# Runde Bodenflansch-Platten (satt auf z = 0) + je 4 Sechskant-Ankerschrauben
+def flange_at(px) = union([
+    cyl(0.075, 0.014, segs=24, z0=0) | bevel(top_rim, 0.003, segs=1) | move(px, 0, 0),
+    cyl(0.032, 0.026, segs=18, z0=0.008) | move(px, 0, 0),
+] + [
+    cyl(0.008, 0.010, segs=6, z0=0.012) | move(px + 0.048 * cos((45 + i * 90) * pi / 180), 0.048 * sin((45 + i * 90) * pi / 180), 0)
+    for i in range(4)
+])
+
+steel_rack = union([_arch, _crossbar, _collar_l, _collar_r, flange_at(-span / 2), flange_at(span / 2)])
+  | smooth(35)
+  | mat("galvanized_steel", color=(0.74, 0.76, 0.79), metallic=0.88, roughness=0.30)
+
+# Zwei dezente schwarze Gummi-Rahmenschoner an den senkrechten Schenkeln
+bumpers = [
+    pipe(r_pipe + 0.003, r_pipe - 0.004, 0.14) | align_z0(0.50) | move(-span / 2, 0, 0),
+    pipe(r_pipe + 0.003, r_pipe - 0.004, 0.14) | align_z0(0.50) | move( span / 2, 0, 0),
+] | smooth(35) | mat("rubber_dark", color=(0.18, 0.19, 0.21), roughness=0.80)

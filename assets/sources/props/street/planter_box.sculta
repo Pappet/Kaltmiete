@@ -1,0 +1,136 @@
+# Beton-/Holz-Pflanzkübel mit kleinem Busch (props/street/planter_box.glb)
+# Kaltmiete Basic Asset – Sichtbeton-Pflanzkübel mit Holzlamellen und mehrtriebigem Zierstrauch (90×48×96 cm) für Hof & Gehweg, Boden bei z = 0.
+# Ausrichtung: symmetrisch, -Y ist Vorderseite (+Z in glTF), Boden exakt bei z = 0.
+
+w = 0.88
+d = 0.46
+box_h = 0.44
+
+# Sichtbeton-Rahmen: Sockel, 4 Eckpfosten, innerer Kübelboden und oberer Abdeckrahmen
+_base_plinth = box(w - 0.03, d - 0.03, 0.075, z0=0)
+  | bevel(vertical, 0.008, segs=1)
+_inner_core = box(w - 0.08, d - 0.08, 0.36, z0=0.04)
+_top_rim_outer = box(w, d, 0.075, z0=box_h - 0.075)
+  | bevel(vertical, 0.008, segs=1)
+  | bevel(top_rim, 0.006, segs=1)
+_top_cavity = box(w - 0.13, d - 0.13, 0.12, z0=box_h - 0.09)
+_top_rim = _top_rim_outer | cut(_top_cavity)
+
+_corner_posts = [
+    box(0.075, 0.075, box_h - 0.04, z0=0.03) | bevel(vertical, 0.006, segs=1) | move(-w/2 + 0.038, -d/2 + 0.038, 0),
+    box(0.075, 0.075, box_h - 0.04, z0=0.03) | bevel(vertical, 0.006, segs=1) | move( w/2 - 0.038, -d/2 + 0.038, 0),
+    box(0.075, 0.075, box_h - 0.04, z0=0.03) | bevel(vertical, 0.006, segs=1) | move(-w/2 + 0.038,  d/2 - 0.038, 0),
+    box(0.075, 0.075, box_h - 0.04, z0=0.03) | bevel(vertical, 0.006, segs=1) | move( w/2 - 0.038,  d/2 - 0.038, 0),
+]
+
+concrete_tub = union([_base_plinth, _inner_core, _top_rim] + _corner_posts)
+  | mat("concrete_grey", color=(0.64, 0.63, 0.60), roughness=0.86)
+
+# Warm getönte Holzlatten-Verkleidung zwischen den Betonecken (je 3 Latten rundum)
+slat_zs = [0.115, 0.220, 0.325]
+_slats_front = [
+    box(w - 0.11, 0.022, 0.078, at=(0, -d/2 + 0.022, z)) | bevel(all, 0.003, segs=1)
+    for z in slat_zs
+]
+_slats_back = [
+    box(w - 0.11, 0.022, 0.078, at=(0,  d/2 - 0.022, z)) | bevel(all, 0.003, segs=1)
+    for z in slat_zs
+]
+_slats_left = [
+    box(0.022, d - 0.11, 0.078, at=(-w/2 + 0.022, 0, z)) | bevel(all, 0.003, segs=1)
+    for z in slat_zs
+]
+_slats_right = [
+    box(0.022, d - 0.11, 0.078, at=( w/2 - 0.022, 0, z)) | bevel(all, 0.003, segs=1)
+    for z in slat_zs
+]
+
+wood_slats = union(_slats_front + _slats_back + _slats_left + _slats_right)
+  | mat("planter_wood", color=(0.56, 0.39, 0.23), roughness=0.68)
+
+# Dunkle Pflanzerde im Kübel
+soil = box(w - 0.125, d - 0.125, 0.055, z0=0.355)
+  | mat("potting_soil", color=(0.20, 0.14, 0.10), roughness=0.95)
+
+# Verzweigte holzige Triebe des kleinen Busches (im Substrat verankert, reichen bis in die Krone)
+def branch(bx, by, tilt_x, tilt_y, h, r=0.010) = cyl(r, h, segs=10, z0=0)
+  | rot(tilt_x, tilt_y, 0)
+  | move(bx, by, 0.37)
+
+shrub_stems = union([
+    branch(-0.20,  0.02,  14, -20, 0.21, 0.010),
+    branch(-0.16, -0.02, -16, -14, 0.20, 0.009),
+    branch(-0.08,  0.02,  14,  -8, 0.29, 0.011),
+    branch( 0.00, -0.02, -12,   4, 0.31, 0.011),
+    branch( 0.08,  0.02,  12,  10, 0.27, 0.011),
+    branch( 0.18, -0.02, -14,  16, 0.21, 0.010),
+    branch( 0.20,  0.02,  12,  18, 0.19, 0.009),
+    branch(-0.24, -0.01,   6, -22, 0.16, 0.008),
+    branch( 0.24,  0.00,  -6,  22, 0.16, 0.008),
+]) | smooth(35) | mat("shrub_wood", color=(0.34, 0.24, 0.16), roughness=0.84)
+
+# Organische Strauch-Polster (unregelmäßig gestaucht & räumlich gedreht) + feine Blattspitzen
+_lobe = icosphere(1.0, subdiv=2)
+_leaf = sphere(0.058, segs=9, rings=6) | scale(0.78, 1.25, 0.36)
+
+def lobe(px, py, pz, rx, ry, rz, ax=0, ay=0, az=0) = _lobe
+  | scale(rx, ry, rz)
+  | rot(ax, ay, az)
+  | move(px, py, pz)
+
+def sprig(px, py, pz, ax, ay, az, s=1.0) = _leaf
+  | scale(s, s, s)
+  | rot(ax, ay, az)
+  | move(px, py, pz)
+
+foliage_dark = union([
+    # Asymmetrischer, satt überlappender Laubkörper (links-mittig etwas höher, rechts zweiter Polster)
+    lobe(-0.26, -0.02, 0.52, 0.115, 0.105, 0.088,  14, -18,  22),
+    lobe(-0.22,  0.05, 0.54, 0.110, 0.098, 0.085, -16, -12, -35),
+    lobe(-0.14, -0.06, 0.56, 0.128, 0.112, 0.096,  18,  10,  15),
+    lobe(-0.08,  0.04, 0.62, 0.132, 0.118, 0.105, -12,  16,  42),
+    lobe( 0.02, -0.05, 0.59, 0.125, 0.115, 0.098,  22, -14, -18),
+    lobe( 0.10,  0.04, 0.58, 0.122, 0.110, 0.094, -18,  12,  28),
+    lobe( 0.21, -0.03, 0.54, 0.115, 0.102, 0.088,  15,  20, -24),
+    lobe( 0.26,  0.03, 0.51, 0.105, 0.095, 0.082, -14,  18,  38),
+    lobe(-0.18, -0.01, 0.61, 0.105, 0.098, 0.088,  10, -15,  55),
+    lobe( 0.00,  0.01, 0.68, 0.115, 0.105, 0.092, -14,  12, -12),
+    lobe( 0.15, -0.01, 0.61, 0.105, 0.096, 0.085,  16,  14,  20),
+    # Tiefere äußere Blattspitzen (direkt in den Laubkörper eingebettet)
+    sprig(-0.34, -0.06, 0.49, -38,  18,  -55, 1.05),
+    sprig(-0.35,  0.04, 0.50, -34, -15, -115, 1.02),
+    sprig(-0.24, -0.12, 0.49, -40,  12,  -25, 1.08),
+    sprig(-0.08, -0.14, 0.50, -42,  -8,    8, 1.10),
+    sprig( 0.08, -0.14, 0.50, -40,  14,   22, 1.08),
+    sprig( 0.24, -0.11, 0.49, -38, -16,   48, 1.05),
+    sprig( 0.34, -0.02, 0.50, -35,  14,   86, 1.00),
+    sprig( 0.25,  0.11, 0.49, -36, -12,  142, 1.04),
+    sprig( 0.08,  0.13, 0.51, -40,  10,  168, 1.08),
+    sprig(-0.10,  0.13, 0.51, -38, -14, -162, 1.08),
+    sprig(-0.25,  0.11, 0.50, -36,  15, -138, 1.04),
+]) | smooth(45) | mat("shrub_green_dark", color=(0.17, 0.36, 0.19), roughness=0.68)
+
+foliage_fresh = union([
+    # Obere organische Austriebs-Polster (vollständig mit dem Unterbau verbunden)
+    lobe(-0.14, -0.01, 0.67, 0.095, 0.088, 0.078,  18, -12,  28),
+    lobe(-0.02, -0.03, 0.74, 0.102, 0.094, 0.084, -16,  10, -22),
+    lobe( 0.08,  0.02, 0.70, 0.094, 0.086, 0.076,  14,  18,  36),
+    lobe( 0.19,  0.00, 0.62, 0.088, 0.082, 0.072, -12,  15, -18),
+    lobe(-0.24,  0.01, 0.59, 0.086, 0.080, 0.070,  16, -18,  12),
+    # Frische Triebblätter rund um den oberen Buschbereich (direkt angewachsen)
+    sprig(-0.25, -0.05, 0.60, -28,  16,  -52, 0.96),
+    sprig(-0.16, -0.10, 0.64, -30, -14,  -18, 1.00),
+    sprig(-0.02, -0.11, 0.68, -32,  12,    8, 1.02),
+    sprig( 0.12, -0.09, 0.64, -30, -16,   32, 0.98),
+    sprig( 0.25, -0.03, 0.59, -28,  18,   75, 0.94),
+    sprig( 0.20,  0.08, 0.61, -28, -14,  135, 0.94),
+    sprig( 0.06,  0.10, 0.66, -30,  12,  162, 1.00),
+    sprig(-0.09,  0.09, 0.67, -30, -14, -152, 1.00),
+    sprig(-0.21,  0.06, 0.61, -28,  16, -125, 0.95),
+    sprig(-0.10, -0.04, 0.75, -22,  15,  -35, 0.90),
+    sprig( 0.03, -0.05, 0.78, -22, -14,   20, 0.92),
+    sprig( 0.12,  0.02, 0.74, -24,  16,   92, 0.88),
+    sprig(-0.02,  0.05, 0.78, -20, -15,  175, 0.90),
+    sprig(-0.05,  0.00, 0.81, -14,  12,  -60, 0.82),
+    sprig( 0.02, -0.01, 0.82, -12, -10,   45, 0.80),
+]) | smooth(45) | mat("shrub_green_fresh", color=(0.26, 0.48, 0.24), roughness=0.62)

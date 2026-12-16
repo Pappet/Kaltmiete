@@ -1,0 +1,54 @@
+# Gelbe 240-l-Wertstofftonne (props/street/trash_bin_yellow.glb)
+# Kaltmiete Basic Asset – Deutsche 240-l-Wertstofftonne auf Rollen (Variante von trash_bin.sculta), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Griff-/Radseite (-Z in glTF).
+
+# Konischer Tonnenkörper über loft (unten schmaler als oben)
+_body_loft = loft([
+    (0.08, [(-0.22, -0.26), (0.22, -0.26), (0.22, 0.24), (-0.22, 0.24)]),
+    (0.98, [(-0.28, -0.32), (0.28, -0.32), (0.28, 0.30), (-0.28, 0.30)]),
+], segs=24)
+
+# Umlaufende Griff-/Kammleiste oben am Rand + Standfüße vorn
+_lip = box(0.60, 0.66, 0.048, at=(0, -0.01, 0.965))
+  | bevel(vertical, 0.018, segs=2)
+_front_feet = [
+    box(0.06, 0.06, 0.10, z0=0) | move(-0.18, -0.21, 0),
+    box(0.06, 0.06, 0.10, z0=0) | move( 0.18, -0.21, 0),
+]
+
+bin_body = union([_body_loft, _lip] + _front_feet)
+  | mat("bin_yellow", color=(0.90, 0.71, 0.08), roughness=0.52)
+
+# Leicht gewölbter gelber Klappdeckel oben drauf
+_lid_base = box(0.61, 0.67, 0.045, z0=0.985)
+  | move(0, -0.01, 0)
+  | bevel(vertical, 0.020, segs=2)
+  | bevel(top_rim, 0.014, segs=2)
+_lid_dome = box(0.54, 0.56, 0.042, z0=1.015)
+  | move(0, -0.01, 0)
+  | bevel(vertical, 0.018, segs=2)
+  | bevel(top_rim, 0.014, segs=2)
+_lid_lip_front = box(0.24, 0.032, 0.020, at=(0, -0.345, 1.00))
+lid = union([_lid_base, _lid_dome, _lid_lip_front])
+  | mat("bin_lid_yellow", color=(0.95, 0.78, 0.12), roughness=0.46)
+
+# Schiebegriff hinten (+Y) mit zwei Scharnierarmen
+_handle_bar = cyl(0.016, 0.50, segs=14, axis=x, at=(0, 0.375, 1.01))
+_arm_l = box(0.026, 0.08, 0.036, at=(-0.22, 0.34, 1.00))
+_arm_r = box(0.026, 0.08, 0.036, at=( 0.22, 0.34, 1.00))
+handle = union([_handle_bar, _arm_l, _arm_r])
+  | mat("bin_yellow", color=(0.90, 0.71, 0.08), roughness=0.52)
+
+# Achse + zwei Gummiräder hinten
+axle = cyl(0.014, 0.56, segs=14, axis=x, at=(0, 0.22, 0.105))
+  | mat("steel_dark", color=(0.50, 0.52, 0.55), metallic=0.85, roughness=0.35)
+
+wheels = [
+    cyl(0.105, 0.048, segs=22, axis=x, at=(-0.265, 0.22, 0.105)),
+    cyl(0.105, 0.048, segs=22, axis=x, at=( 0.265, 0.22, 0.105)),
+] | mat("tire_rubber", color=(0.11, 0.11, 0.12), roughness=0.84)
+
+hubcaps = [
+    cyl(0.052, 0.054, segs=16, axis=x, at=(-0.265, 0.22, 0.105)),
+    cyl(0.052, 0.054, segs=16, axis=x, at=( 0.265, 0.22, 0.105)),
+] | mat("hub_grey", color=(0.45, 0.47, 0.50), roughness=0.45)

@@ -1,0 +1,85 @@
+# Streugutkiste für den Winterdienst (props/street/grit_bin.glb)
+# Kaltmiete Basic Asset – Robuste gelb/graue 200-l-Streugutkiste mit Schrägdeckel, Verstärkungsrippen & Verschluss (88×59×72 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorder-/Entnahmeseite (+Z in glTF), +Y ist Scharnier-Rückseite (-Z in glTF).
+
+w = 0.86
+d = 0.56
+
+# Vier stabile Standkufen / Füße bei z = 0 (ermöglichen Stapler-/Palettenunterfahrt)
+_skids = [
+    box(0.14, 0.14, 0.055, z0=0) | bevel(vertical, 0.014, segs=1) | move(-0.29, -0.17, 0),
+    box(0.14, 0.14, 0.055, z0=0) | bevel(vertical, 0.014, segs=1) | move( 0.29, -0.17, 0),
+    box(0.14, 0.14, 0.055, z0=0) | bevel(vertical, 0.014, segs=1) | move(-0.29,  0.17, 0),
+    box(0.14, 0.14, 0.055, z0=0) | bevel(vertical, 0.014, segs=1) | move( 0.29,  0.17, 0),
+]
+
+# Konische Kunststoff-Wanne (Grau) mit umlaufendem Randkragen und Versteifungsrippen
+_tub = loft([
+    (0.045, [(-0.37, -0.23), (0.37, -0.23), (0.37, 0.23), (-0.37, 0.23)]),
+    (0.555, [(-0.42, -0.27), (0.42, -0.27), (0.42, 0.27), (-0.42, 0.27)]),
+], segs=16)
+
+_rim_collar = box(w + 0.02, d + 0.02, 0.042, z0=0.528)
+  | bevel(vertical, 0.022, segs=2)
+  | bevel(bottom_rim, 0.008, segs=1)
+
+# Drei vertikale Versteifungsrippen vorn (-Y) und je zwei seitlich (±X), passend zum Wandwinkel geneigt und satt eingebunden
+_ribs_front = [
+    box(0.036, 0.044, 0.36, at=(0, 0, 0))
+    | bevel(all, 0.006, segs=1)
+    | rot(4.5, 0, 0)
+    | move(-0.22 + i * 0.22, -0.242, 0.31)
+    for i in range(3)
+]
+_ribs_sides = [
+    box(0.044, 0.036, 0.36, at=(0, 0, 0))
+    | bevel(all, 0.006, segs=1)
+    | rot(0, -5.6, 0)
+    | move(-0.388, -0.10 + i * 0.20, 0.31)
+    for i in range(2)
+] + [
+    box(0.044, 0.036, 0.36, at=(0, 0, 0))
+    | bevel(all, 0.006, segs=1)
+    | rot(0, 5.6, 0)
+    | move( 0.388, -0.10 + i * 0.20, 0.31)
+    for i in range(2)
+]
+
+tub_grey = union(_skids + [_tub, _rim_collar] + _ribs_front + _ribs_sides)
+  | mat("bin_grey", color=(0.38, 0.40, 0.43), roughness=0.52)
+
+# Schräger gelber Klappdeckel (hinten +Y höher als vorn -Y für Regenablauf)
+_lid_block = box(w + 0.04, d + 0.04, 0.16, z0=0.562)
+  | bevel(vertical, 0.024, segs=2)
+_slope_cut = box(1.10, 0.80, 0.30, at=(0, 0, 0.15))
+  | rot(9.5, 0, 0)
+  | move(0, 0, 0.665)
+_lid_trimmed = _lid_block | cut(_slope_cut)
+
+# Überstehende Griffleiste vorn am Deckel + Deckelrippen sauber oben auf der Deckelschräge
+_lid_grip = box(0.28, 0.032, 0.026, at=(0, -d/2 - 0.024, 0.578))
+  | bevel(all, 0.006, segs=1)
+_lid_crown_ribs_fixed = [
+    box(0.042, 0.44, 0.020, at=(0, 0, 0))
+    | bevel(all, 0.004, segs=1)
+    | rot(9.5, 0, 0)
+    | move(-0.22 + i * 0.22, 0.01, 0.668)
+    for i in range(3)
+]
+
+lid_yellow = union([_lid_trimmed, _lid_grip] + _lid_crown_ribs_fixed)
+  | mat("grit_yellow", color=(0.94, 0.74, 0.08), roughness=0.40)
+
+# Zwei dunkle Scharnierbänder hinten (+Y) und frontseitiges Schildfeld
+_hinge_l = box(0.065, 0.030, 0.075, at=(-0.26, d/2 + 0.008, 0.565)) | bevel(all, 0.004, segs=1)
+_hinge_r = box(0.065, 0.030, 0.075, at=( 0.26, d/2 + 0.008, 0.565)) | bevel(all, 0.004, segs=1)
+_front_plaque = box(0.32, 0.010, 0.090, at=(0, -d/2 + 0.006, 0.415)) | bevel(all, 0.003, segs=1)
+
+dark_hardware = union([_hinge_l, _hinge_r, _front_plaque])
+  | mat("plastic_dark", color=(0.16, 0.17, 0.19), roughness=0.55)
+
+# Verzinkter Spannverschluss vorn mittig unter dem Deckel
+latch = union([
+    box(0.044, 0.018, 0.065, at=(0, -d/2 - 0.010, 0.542)) | bevel(all, 0.003, segs=1),
+    box(0.026, 0.016, 0.026, at=(0, -d/2 - 0.018, 0.530)) | bevel(all, 0.003, segs=1),
+]) | mat("galvanized_steel", color=(0.74, 0.76, 0.79), metallic=0.88, roughness=0.30)
