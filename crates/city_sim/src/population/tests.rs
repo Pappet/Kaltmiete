@@ -952,23 +952,13 @@ fn commuters_stay_fed() {
 
 /// Notiz 0016, feste Szenario-Erwartung: Niemand liegt länger als zwei
 /// Spielstunden am Stück unter 10 bei Hunger, Durst, Energie oder Blase
-/// (sieben Tage, alle 10 Minuten gemessen, Seeds parallel). Zu den Seeds 1–3
-/// kommen 4, 8, 10 und 11: Mit nur einem Personaltisch je Betrieb lag dort
-/// Personal über zwei Stunden unter Hunger 10 (Notiz 0025, Robustheit nach
-/// F7). Sie sichern den zweiten Personaltisch im Kiosk-Lager; den zweiten in
-/// der Bäckerei sichert nur der Snapshot `tagesablauf_baker` (Notiz 0025).
+/// (sieben Tage, alle 10 Minuten gemessen, Seeds 1–12 parallel). Die Seeds 4,
+/// 8, 10 und 11 waren mit nur einem Personaltisch je Betrieb und ohne
+/// Personalessen im Arbeitsblock rot, Seed 7 auch mit zwei (Notiz 0025,
+/// Robustheit nach F7); grün seit dem Personalessen im harten Arbeitsblock
+/// (Notiz 0025, E1).
 #[test]
 fn nobody_stays_critical_for_two_hours() {
-    assert_nobody_stays_critical_on(&[1, 2, 3, 4, 8, 10, 11]);
-}
-
-/// Dieselbe Erwartung über die Seeds 1–12, parallel. Seit #49 noch rot:
-/// Personal isst im harten Arbeitsblock nicht (Notiz 0016) und verpasst vor
-/// der Schicht das Essen (Notiz 0025, Robustheit nach F7). Bis zur
-/// Entscheidung darüber nur auf Anforderung (`--ignored`).
-#[test]
-#[ignore = "Personal hungert in langen Schichten (Notiz 0025), Entscheidung offen"]
-fn nobody_stays_critical_for_two_hours_seeds_1_to_12() {
     let seeds: Vec<u64> = (1..=12).collect();
     assert_nobody_stays_critical_on(&seeds);
 }
@@ -1255,10 +1245,6 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // (Issue #48); `counter.handover` erreicht erst ein Task mit
             // Warteschlange (ab 2.3 in mini).
             .filter(|id| reg.interactions[id.as_str()].actors.len() <= 1)
-            // Brot nimmt nur `shop.buy_bread`; der Task braucht als letzten
-            // Schritt einen Kühlschrank in der Wohnung, und die stehen in mini
-            // noch nicht (#49, Entwurf 11).
-            .filter(|id| id.as_str() != "goods.take_bread")
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft

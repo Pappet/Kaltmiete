@@ -139,6 +139,65 @@ fn mini_district_meets_all_expectations() {
     }
 }
 
+/// Issue #49, Entwurf 10.1 (K2-11): Mit Kühlschränken in allen Wohnungen
+/// kaufen die Bewohner in `mini_7_tage` auch Brot (`shop.buy_bread`, im
+/// Freizeit- und, seit O11, im Essensblock), nicht nur Frühstück und Imbiss,
+/// und mindestens einmal wird am Kühlschrank eingeräumt oder gegessen. Fehlt
+/// der Brotkauf, ist das ein Befund, kein Grund, den Test abzuschwächen.
+#[test]
+fn mini_purchases_with_checkout() {
+    let (config, registry) = scenario("mini_7_tage.ron");
+    let report = run(&config, &registry).unwrap();
+    assert_eq!(report.violations, Vec::new());
+    let bought = |key: &str| -> u64 {
+        report
+            .days
+            .iter()
+            .filter_map(|d| d.goods.purchases.get(key))
+            .sum()
+    };
+    assert!(bought("mini/bakery/bread") > 0, "kein Brotkauf in 7 Tagen");
+    assert!(bought("mini/bakery/breakfast") + bought("mini/kiosk/snack") > 0);
+    for d in &report.days {
+        assert_eq!(
+            (d.goods.ownerless, d.goods.unpaid_without_task),
+            (0, 0),
+            "Tag {}",
+            d.day
+        );
+    }
+    // Der Kühlschrank-Schritt: Ankunft an `pantry.store` oder `food.eat` an
+    // einem Objekt vom Typ `fridge` (gleicher Lauf, eigene Ereignisse).
+    let mut sim = SimWorld::new(config.seed, &registry);
+    for district in &config.districts {
+        sim.populate_district(&registry, district).unwrap();
+    }
+    let fridges: BTreeSet<ObjectId> = registry
+        .district_layout("mini")
+        .unwrap()
+        .placed_objects()
+        .iter()
+        .filter(|o| o.object_type == "fridge")
+        .map(|o| city_sim::object_id("mini", &o.key))
+        .collect();
+    assert_eq!(fridges.len(), 15, "ein Kühlschrank je Wohnung");
+    let mut at_fridge = BTreeSet::new();
+    while sim.now() < SimTime::at(config.days, 0, 0) && at_fridge.is_empty() {
+        sim.run_until(sim.now() + SimTime::TICKS_PER_HOUR, true);
+        for ev in sim.drain_task_events() {
+            if matches!(ev.kind, TaskEventKind::Arrived { .. })
+                && ev.object_id.is_some_and(|o| fridges.contains(&o))
+            {
+                at_fridge.extend(ev.interaction_id);
+            }
+        }
+    }
+    assert!(
+        at_fridge.contains("pantry.store") || at_fridge.contains("food.eat"),
+        "nie am Kühlschrank: {at_fridge:?}"
+    );
+}
+
 /// Issue #49, Entwurf 8.2: Ein Posten ohne Erzeugung (Tag 3, 12:00) wird
 /// als Lücke der Ware gemeldet, genau einmal, am Tag, an dem er entstand.
 #[test]
