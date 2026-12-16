@@ -1,0 +1,82 @@
+# Bäckerei-Brotregal (props/shop/bread_rack.glb)
+# Kaltmiete Basic Asset – Hohes Bäckerei-Holzregal (120×48×196 cm) mit geneigten Brotkörben, Boden bei z = 0.
+# Ausrichtung: -Y ist Kundenseite (+Z in glTF), +Y ist Wandseite (-Z in glTF).
+
+w = 1.20
+d = 0.48
+h = 1.96
+
+# Holzgestell (warme Eiche: 4 Stollen, Sockel, Rückwand, Kranzblende oben)
+_post = box(0.048, 0.048, h - 0.06, z0=0) | bevel(vertical, 0.006, segs=1)
+_plinth = box(w - 0.04, d - 0.06, 0.10, at=(0, 0.01, 0.05))
+_back = box(w - 0.04, 0.016, h - 0.10, z0=0.08) | move(0, d/2 - 0.016, 0)
+_bot_shelf = box(w - 0.06, d - 0.05, 0.026, at=(0, 0, 0.11))
+_crown = box(w + 0.04, d + 0.04, 0.16, at=(0, -0.01, h - 0.08))
+  | bevel(top_rim, 0.008, segs=1)
+  | bevel(vertical, 0.010, segs=1)
+
+# Drei geneigte Auflagelatten unter den Körben (passend zur Korbneigung)
+_rail_tilted = box(0.032, d - 0.08, 0.028, at=(0, 0, -0.014)) | rot(18, 0, 0)
+_side_rails = [
+    _rail_tilted | move(-w/2 + 0.026, 0, 0.47 + i * 0.44)
+    for i in range(3)
+] + [
+    _rail_tilted | move( w/2 - 0.026, 0, 0.47 + i * 0.44)
+    for i in range(3)
+]
+
+frame = union([
+    _post | move(-w/2 + 0.026, -d/2 + 0.026, 0),
+    _post | move( w/2 - 0.026, -d/2 + 0.026, 0),
+    _post | move(-w/2 + 0.026,  d/2 - 0.026, 0),
+    _post | move( w/2 - 0.026,  d/2 - 0.026, 0),
+    _plinth, _back, _bot_shelf, _crown,
+] + _side_rails) | mat("wood_oak", color=(0.60, 0.42, 0.25), roughness=0.65)
+
+# Helle Schildfläche an der Kranzblende vorn (-Y)
+sign_board = box(w - 0.16, 0.012, 0.095, at=(0, -d/2 - 0.026, h - 0.08))
+  | bevel(all, 0.003, segs=1)
+  | mat("sign_cream", color=(0.92, 0.89, 0.82), roughness=0.58)
+
+# Drei geneigte Flechtkörbe (je 2 nebeneinander pro Ebene, um +18° nach vorn -Y gekippt)
+_basket_w = (w - 0.14) / 2
+_basket_d = d - 0.09
+_basket_h = 0.076
+_b_outer = box(_basket_w, _basket_d, _basket_h, z0=0) | bevel(vertical, 0.014, segs=1)
+_b_inner = box(_basket_w - 0.044, _basket_d - 0.044, _basket_h, z0=0.020)
+_basket_shape = (_b_outer | cut(_b_inner)) | rot(18, 0, 0)
+
+baskets = [
+    _basket_shape | move(-_basket_w/2 - 0.018, 0, 0.47 + i * 0.44)
+    for i in range(3)
+] + [
+    _basket_shape | move( _basket_w/2 + 0.018, 0, 0.47 + i * 0.44)
+    for i in range(3)
+] | mat("basket_straw", color=(0.76, 0.62, 0.38), roughness=0.82)
+
+# Kräftige Brotlaibe in den Körben und zwei große Laibe auf dem unteren Boden
+_loaf = box(0.18, 0.12, 0.082, z0=0.022)
+  | bevel(top_rim, 0.034, segs=2)
+  | bevel(vertical, 0.028, segs=2)
+
+_loaf_tilted = _loaf | rot(18, 0, 0)
+loaves = [
+    _loaf | move(-0.34 + i * 0.23, -0.02, 0.102)
+    for i in range(4)
+] + [
+    _loaf_tilted | move(-0.40 + j * 0.26, 0.01, 0.47)
+    for j in range(4)
+] + [
+    _loaf_tilted | move(-0.40 + j * 0.26, 0.01, 0.91)
+    for j in range(4)
+] | mat("bread_crust", color=(0.68, 0.42, 0.18), roughness=0.78)
+
+# Goldene Brötchen und Baguettes in der obersten Ebene (Ebene 3, z = 1,35)
+_roll = sphere(0.042, segs=12, rings=8) | scale(1.12, 0.95, 0.72)
+rolls = [
+    _roll | move(-0.43 + (i % 3) * 0.11, -0.07 + floor(i / 3) * 0.11, 1.38 + floor(i / 3) * 0.036)
+    for i in range(6)
+] + [
+    _roll | move(0.16 + (i % 3) * 0.11, -0.07 + floor(i / 3) * 0.11, 1.38 + floor(i / 3) * 0.036)
+    for i in range(6)
+] | mat("roll_golden", color=(0.78, 0.56, 0.26), roughness=0.72)

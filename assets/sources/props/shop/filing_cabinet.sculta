@@ -1,0 +1,49 @@
+# Metall-Aktenschrank (props/shop/filing_cabinet.glb)
+# Kaltmiete Basic Asset – Grauer Büro-Hängeregisterschrank (46×60×132 cm) mit 4 Schubladen, Boden bei z = 0.
+# Ausrichtung: -Y ist Schubladenfront (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+w = 0.46
+d = 0.60
+h = 1.32
+
+# Kurzer dunkler Sockel bis z = 0
+plinth = box(w - 0.03, d - 0.04, 0.040, at=(0, 0.01, 0.020))
+  | mat("dark_metal", color=(0.19, 0.21, 0.24), metallic=0.70, roughness=0.44)
+
+# Stahlblech-Korpus (lichtgrau pulverbeschichtet)
+body = box(w, d, h - 0.035, z0=0.035)
+  | bevel(vertical, 0.008, segs=1)
+  | bevel(top_rim, 0.006, segs=1)
+  | mat("office_grey", color=(0.56, 0.58, 0.61), metallic=0.45, roughness=0.42)
+
+# Vier hohe Schubladenfronten vorn (-Y)
+drw_h = 0.285
+drw_step = 0.305
+drw_z0 = 0.065
+
+drawers = [
+    box(w - 0.045, 0.020, drw_h, at=(0, -d/2 - 0.006, drw_z0 + drw_h/2 + i * drw_step))
+    | bevel(all, 0.004, segs=1)
+    for i in range(4)
+] | mat("office_grey_front", color=(0.63, 0.65, 0.68), metallic=0.42, roughness=0.40)
+
+# Verchromte Griffleisten, Etikettenrahmen und Zylinderschloss rechts oben
+_pulls = [
+    box(0.16, 0.018, 0.014, at=(0, -d/2 - 0.020, drw_z0 + drw_h/2 + 0.055 + i * drw_step))
+    | bevel(all, 0.003, segs=1)
+    for i in range(4)
+]
+_label_frames = [
+    box(0.084, 0.008, 0.038, at=(0, -d/2 - 0.016, drw_z0 + drw_h/2 - 0.030 + i * drw_step))
+    for i in range(4)
+]
+_lock = cyl(0.010, 0.010, segs=14, axis=y, at=(w/2 - 0.055, -d/2 - 0.003, h - 0.045))
+
+hardware = union(_pulls + _label_frames + [_lock])
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.90, roughness=0.20)
+
+# Weiße Beschriftungskärtchen in den Etikettenrahmen
+labels = [
+    box(0.070, 0.006, 0.024, at=(0, -d/2 - 0.019, drw_z0 + drw_h/2 - 0.030 + i * drw_step))
+    for i in range(4)
+] | mat("label_white", color=(0.94, 0.93, 0.89), roughness=0.72)

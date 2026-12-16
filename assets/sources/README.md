@@ -1,6 +1,6 @@
 # Vorschau-Katalog: Prozedurale Basic-Assets (`.sculta`)
 
-Übersicht aller 34 parametrischen Basic-Assets unter `assets/sources/props/`.
+Übersicht aller 41 parametrischen Basic-Assets unter `assets/sources/props/`.
 Die zugehörigen `.glb`-Dateien werden mit `./scripts/build-assets.sh` erzeugt; die
 Vorschaubilder lassen sich mit `./scripts/build-assets.sh --render assets/sources/previews`
 jederzeit aktualisieren. Hinweise zu Maßstab, Palette, Workflow und Fallstricken
@@ -34,11 +34,15 @@ für neue Modelle stehen in [`docs/sculta-assets.md`](../../docs/sculta-assets.m
 | [Umzugskarton](props/clutter/cardboard_box.sculta)<br>`props/clutter/cardboard_box.glb` | ![Umzugskarton](previews/cardboard_box.png) | [Karton (offen)](props/clutter/cardboard_box_open.sculta)<br>`props/clutter/cardboard_box_open.glb` | ![Karton offen](previews/cardboard_box_open.png) |
 | [Pizzakarton](props/clutter/pizza_box.sculta)<br>`props/clutter/pizza_box.glb` | ![Pizzakarton](previews/pizza_box.png) | [Müllsack](props/clutter/trash_bag.sculta)<br>`props/clutter/trash_bag.glb` | ![Müllsack](previews/trash_bag.png) |
 
-## Gewerbe, Straße & Hof (8)
+## Gewerbe, Straße & Hof (15)
 
 | Asset | Vorschau | Asset | Vorschau |
 | --- | --- | --- | --- |
 | [Bäckerei-Theke](props/shop/bakery_counter.sculta)<br>`props/shop/bakery_counter.glb` | ![Bäckerei-Theke](previews/bakery_counter.png) | [Bäckerei-Backofen](props/shop/bakery_oven.sculta)<br>`props/shop/bakery_oven.glb` | ![Bäckerei-Backofen](previews/bakery_oven.png) |
-| [Kiosk-Theke](props/shop/kiosk_counter.sculta)<br>`props/shop/kiosk_counter.glb` | ![Kiosk-Theke](previews/kiosk_counter.png) | [Tram-Haltestelle](props/street/tram_stop.sculta)<br>`props/street/tram_stop.glb` | ![Tram-Haltestelle](previews/tram_stop.png) |
-| [Mülltonne 240 l](props/street/trash_bin.sculta)<br>`props/street/trash_bin.glb` | ![Mülltonne](previews/trash_bin.png) | [Straßenlaterne](props/street/street_lamp.sculta)<br>`props/street/street_lamp.glb` | ![Straßenlaterne](previews/street_lamp.png) |
-| [Parkbank](props/street/park_bench.sculta)<br>`props/street/park_bench.glb` | ![Parkbank](previews/park_bench.png) | [Post-Briefkasten](props/street/mailbox_stand.sculta)<br>`props/street/mailbox_stand.glb` | ![Briefkasten](previews/mailbox_stand.png) |
+| [Kiosk-Theke](props/shop/kiosk_counter.sculta)<br>`props/shop/kiosk_counter.glb` | ![Kiosk-Theke](previews/kiosk_counter.png) | [Getränkekühlschrank](props/shop/drink_cooler.sculta)<br>`props/shop/drink_cooler.glb` | ![Getränkekühlschrank](previews/drink_cooler.png) |
+| [Ladenregal](props/shop/shop_shelf.sculta)<br>`props/shop/shop_shelf.glb` | ![Ladenregal](previews/shop_shelf.png) | [Brotregal](props/shop/bread_rack.sculta)<br>`props/shop/bread_rack.glb` | ![Brotregal](previews/bread_rack.png) |
+| [Kundenstopper](props/shop/a_frame_sign.sculta)<br>`props/shop/a_frame_sign.glb` | ![Kundenstopper](previews/a_frame_sign.png) | [Aktenschrank](props/shop/filing_cabinet.sculta)<br>`props/shop/filing_cabinet.glb` | ![Aktenschrank](previews/filing_cabinet.png) |
+| [Stehtisch](props/shop/bar_table.sculta)<br>`props/shop/bar_table.glb` | ![Stehtisch](previews/bar_table.png) | [Barhocker](props/shop/bar_stool.sculta)<br>`props/shop/bar_stool.glb` | ![Barhocker](previews/bar_stool.png) |
+| [Tram-Haltestelle](props/street/tram_stop.sculta)<br>`props/street/tram_stop.glb` | ![Tram-Haltestelle](previews/tram_stop.png) | [Mülltonne 240 l](props/street/trash_bin.sculta)<br>`props/street/trash_bin.glb` | ![Mülltonne](previews/trash_bin.png) |
+| [Straßenlaterne](props/street/street_lamp.sculta)<br>`props/street/street_lamp.glb` | ![Straßenlaterne](previews/street_lamp.png) | [Parkbank](props/street/park_bench.sculta)<br>`props/street/park_bench.glb` | ![Parkbank](previews/park_bench.png) |
+| [Post-Briefkasten](props/street/mailbox_stand.sculta)<br>`props/street/mailbox_stand.glb` | ![Briefkasten](previews/mailbox_stand.png) | | |

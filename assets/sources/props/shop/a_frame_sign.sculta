@@ -1,0 +1,62 @@
+# Gehweg-Kundenstopper / Kreidetafel (props/shop/a_frame_sign.glb)
+# Kaltmiete Basic Asset – Aufsteller („Tagesangebot“) für Bäckerei & Späti (62×52×104 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist vordere Tafelseite (+Z in glTF), +Y ist hintere Tafelseite (-Z in glTF).
+
+w = 0.62
+h = 1.04
+tilt = 14
+
+# Vorder- und Rückrahmen (Walnuss-Holz, sauber auf z = 0 abgeschnitten)
+def a_side_frame(ang) = union([
+    box(0.042, 0.032, 1.12, at=(-w/2 + 0.022, 0, -0.56)),
+    box(0.042, 0.032, 1.12, at=( w/2 - 0.022, 0, -0.56)),
+    box(w, 0.032, 0.046, at=(0, 0, -0.023)),
+    box(w - 0.04, 0.032, 0.044, at=(0, 0, -0.82)),
+]) | rot(ang, 0, 0) | move(0, 0, h)
+
+_floor_trim = box(1.2, 1.2, 0.4, at=(0, 0, -0.20))
+
+frame = (union([a_side_frame(-tilt), a_side_frame(tilt)]) | cut(_floor_trim))
+  | mat("wood_walnut", color=(0.38, 0.26, 0.17), roughness=0.62)
+
+# Scharniere oben und Spreizketten seitlich (dunkles Metall)
+_hinge_l = cyl(0.014, 0.055, segs=12, axis=x, at=(-w/2 + 0.055, 0, h - 0.005))
+_hinge_r = cyl(0.014, 0.055, segs=12, axis=x, at=( w/2 - 0.055, 0, h - 0.005))
+_stay_l = box(0.010, 0.34, 0.012, at=(-w/2 + 0.022, 0, 0.36))
+_stay_r = box(0.010, 0.34, 0.012, at=( w/2 - 0.022, 0, 0.36))
+
+hardware = union([_hinge_l, _hinge_r, _stay_l, _stay_r])
+  | mat("dark_metal", color=(0.18, 0.19, 0.21), metallic=0.72, roughness=0.42)
+
+# Dunkle Schiefer-Kreidetafeln (vorn und hinten)
+_board = box(w - 0.088, 0.016, 0.75, at=(0, 0, -0.425))
+chalkboards = union([
+    _board | rot(-tilt, 0, 0) | move(0, 0, h),
+    _board | rot( tilt, 0, 0) | move(0, 0, h),
+]) | mat("chalk_slate", color=(0.14, 0.16, 0.17), roughness=0.86)
+
+# Stilisierte Kreide-Beschriftung auf der Vorder- (-Y) und Rückseite (+Y)
+_chalk_lines_f = union([
+    box(0.36, 0.004, 0.022, at=(0, -0.009, -0.18)),
+    box(0.28, 0.004, 0.014, at=(0, -0.009, -0.26)),
+    box(0.32, 0.004, 0.012, at=(0, -0.009, -0.35)),
+    box(0.30, 0.004, 0.012, at=(0, -0.009, -0.43)),
+    box(0.24, 0.004, 0.012, at=(0, -0.009, -0.51)),
+]) | rot(-tilt, 0, 0) | move(0, 0, h)
+
+_chalk_lines_b = union([
+    box(0.36, 0.004, 0.022, at=(0, 0.009, -0.18)),
+    box(0.28, 0.004, 0.014, at=(0, 0.009, -0.26)),
+    box(0.32, 0.004, 0.012, at=(0, 0.009, -0.35)),
+    box(0.30, 0.004, 0.012, at=(0, 0.009, -0.43)),
+    box(0.24, 0.004, 0.012, at=(0, 0.009, -0.51)),
+]) | rot(tilt, 0, 0) | move(0, 0, h)
+
+chalk_text = union([_chalk_lines_f, _chalk_lines_b])
+  | mat("chalk_white", color=(0.92, 0.91, 0.86), roughness=0.90)
+
+# Farbiger Kreide-Akzent („Preis“ / Kaffeetasse-Symbol unten)
+_chalk_acc_f = box(0.20, 0.005, 0.026, at=(0, -0.009, -0.64)) | rot(-tilt, 0, 0) | move(0, 0, h)
+_chalk_acc_b = box(0.20, 0.005, 0.026, at=(0,  0.009, -0.64)) | rot( tilt, 0, 0) | move(0, 0, h)
+chalk_accent = union([_chalk_acc_f, _chalk_acc_b])
+  | mat("chalk_yellow", color=(0.90, 0.74, 0.28), roughness=0.88)
