@@ -1,0 +1,30 @@
+# Tellerstapel (props/clutter/plate_stack.glb)
+# Kaltmiete Basic Asset – Gestapelte Keramik-Essteller (4 Stück, Ø 26 cm, H 6 cm), Boden bei z = 0.
+
+# Einzelner Essteller als glattes Rotationsprofil (Standring bei z = 0, vertiefter Spiegel, breite Fahne)
+_plate = revolve([
+    (0.066, 0.000),
+    (0.074, 0.000),
+    (0.095, 0.005),
+    (0.126, 0.017),
+    (0.130, 0.020),
+    (0.128, 0.023),
+    (0.122, 0.023),
+    (0.090, 0.014),
+    (0.076, 0.008),
+    (0.000, 0.008),
+], segs=36)
+
+# Drei weiße Keramik-Teller sauber gestapelt (Standring sitzt jeweils im Spiegel des unteren Tellers)
+plates_white = [
+    _plate | move(0.000,  0.000, 0.000),
+    _plate | move(-0.002, 0.002, 0.009),
+    _plate | move(0.002, -0.002, 0.018),
+] | smooth(45)
+  | mat("ceramic_white", color=(0.94, 0.93, 0.90), roughness=0.18)
+
+# Oberster vierter Teller leicht versetzt in Steingut-Sand für natürlichen Kiez-Look
+plate_top = _plate
+  | move(-0.003, -0.004, 0.027)
+  | smooth(45)
+  | mat("ceramic_sand", color=(0.84, 0.80, 0.73), roughness=0.24)

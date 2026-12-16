@@ -52,6 +52,13 @@ Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
 - **Gemeindezentrum:** Saal, Tafel (Di/Do/Sa 10:00–14:00), Notunterkunft mit
   vier Betten und Bad. Schlafsaal und Bad der Notunterkunft sind
   `HomelessOnly`: nur für Wohnungslose und Personal (Notiz 0017).
+- **Heizung** (Raumklima 2.7, Notiz 0023): Jede Wohnung, die Bäckerei, der
+  Kiosk und das Gemeindezentrum haben einen Heizkörper (`{einheit}_radiator`,
+  Bäckerei, Kiosk und Gemeindezentrum `bakery_radiator`, `kiosk_radiator`,
+  `community_radiator`) im ersten Raum der Einheit; er heizt alle Räume der
+  Einheit. Treppenhäuser, Keller und Maklerbüro sind unbeheizt. Haus C dämmt
+  schlechter (`heat_loss_per_hour: Some(0.08)`, Standard 0,055 aus
+  `balance.ron`).
 - **Außenwelt:** `outside_work` mit zwölf abstrakten Arbeitsplätzen für die
   elf Pendler und `wholesale` (Großhandel, ab M2). Beide sind nur per Tram von
   `tram_stop` aus erreichbar.

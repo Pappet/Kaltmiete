@@ -33,4 +33,34 @@ Balance(
             first_payment_week: 1,
         ),
     ),
+    // Abschnitt Raumklima (2.7, Notiz 0023). Das MVP spielt fest im
+    // Spätherbst; die Jahreszeit des Kalenders wird nicht gelesen.
+    // Raten sind Anteile der Temperaturdifferenz pro Spielstunde; die
+    // Simulation nimmt alle 5 Spielminuten ein Zwölftel davon.
+    climate: (
+        // Temperatur aller Innenräume beim Bevölkern des Viertels (°C).
+        start_temp: 20.0,
+        // Außentemperatur je volle Stunde ab 00:00 (°C), dazwischen linear.
+        // Tiefstwert gegen 06:00, Höchstwert gegen 14:00.
+        outside_curve: [
+            4.0, 3.6, 3.2, 2.9, 2.6, 2.4, //  00–05 Uhr
+            2.2, 2.4, 3.2, 4.4, 5.8, 7.0, //  06–11 Uhr
+            8.0, 8.6, 8.8, 8.5, 7.8, 6.9, //  12–17 Uhr
+            6.1, 5.5, 5.0, 4.7, 4.4, 4.2, //  18–23 Uhr
+        ],
+        // Laufende Heizung: Annäherung an `target_temp` des Heizkörpers
+        // (von 14 °C auf 20 °C in knapp zwei Stunden).
+        heating_rate_per_hour: 1.0,
+        // Wärmeverlust ohne Heizung, wenn Gebäude oder Raum nichts anderes
+        // angeben. Kalibriert auf den Projektplan („über Nacht von 20 °C auf
+        // 14 °C“): 21 °C um 22:00 sind um 07:00 knapp 14 °C.
+        heat_loss_per_hour: 0.055,
+        // Komfort-Abbau in Innenräumen: unter 16 °C stark, unter 18 °C leicht.
+        comfort: (
+            cold_below: 16.0,
+            cold_decay_per_hour: 6.0,
+            cool_below: 18.0,
+            cool_decay_per_hour: 1.5,
+        ),
+    ),
 )

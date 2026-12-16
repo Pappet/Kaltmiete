@@ -1,0 +1,30 @@
+# Kaffeetasse (props/clutter/coffee_mug.glb)
+# Kaltmiete Basic Asset – Keramik-Kaffeetasse mit Henkel und Kaffee (Ø 8,4×9,8 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), Henkel rechts (+X).
+
+# Keramik-Tassenkörper (hohl über Rotationsprofil) + gebogener arc_tube-Henkel
+_cup = revolve([
+    (0.035, 0.000),
+    (0.040, 0.005),
+    (0.042, 0.012),
+    (0.042, 0.094),
+    (0.040, 0.098),
+    (0.037, 0.098),
+    (0.0355, 0.094),
+    (0.0355, 0.014),
+    (0.030, 0.009),
+    (0.000, 0.009),
+], segs=32)
+
+_handle = arc_tube(center=(0, 0, 0), rx=0.026, rz=0.031, start=-90, end=90, r=0.006)
+  | move(0.0395, 0, 0.051)
+
+mug = union([_cup, _handle])
+  | smooth(45)
+  | mat("ceramic_blue", color=(0.32, 0.46, 0.58), roughness=0.20)
+
+# Schwarzer Kaffee in der Tasse (ca. dreiviertel voll)
+coffee = cyl(0.0352, 0.064, segs=28, z0=0.012)
+  | move(0, 0, 0)
+  | smooth(35)
+  | mat("coffee_dark", color=(0.11, 0.05, 0.02), roughness=0.12)
