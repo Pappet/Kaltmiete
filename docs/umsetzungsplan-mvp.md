@@ -44,8 +44,9 @@ M5 wird regulärer Teil von Phase 5.
       nur durch eigene Arbeit und zahlt jede Miete.
 - [ ] Der Autopilot-Testspieler sammelt headless einen Spieltag lang Pfandflaschen
       (aufheben, Mülleimer durchsuchen, tragen, in der Wohnung lagern) und gibt sie
-      am Automaten ab; seine Haushaltskasse steigt genau um deren Pfandwert. Ein
-      NPC-Flaschensammler sammelt im selben Viertel. Im Spieltest (4.14) werden
+      am Automaten ab; jede Auszahlung an seine Haushaltskasse entspricht auf den
+      Cent dem Pfandwert der abgegebenen Gegenstände. Ein NPC-Flaschensammler
+      sammelt im selben Viertel. Im Spieltest (4.14) werden
       Aufheben, Ablegen, Wegwerfen und Abgeben einmal von Hand gespielt.
 - [ ] Wer die Miete nicht zahlt, durchläuft Mahnung, Kündigung und Räumung und
       landet in der Notunterkunft; Tafel und Gelegenheitsjobs ermöglichen den
