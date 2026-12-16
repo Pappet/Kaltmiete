@@ -279,16 +279,21 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   | nur Kühlschränke | 8: Bäcker-Hunger (2, 16, 17, 21, 30, 32), Pendler-Hygiene (7, zweimal) | 14 / 19 | rot: Hunger Seed 2, Duschen Seed 7, `pantry.store` startet auf Seed 1 nie |
   | mit `staff.meal` im Arbeitsblock | 3: Bäcker-Hunger (21), Schichtzeit 89 % (2, 18) | 12 / 18 | rot: auf Seed 2 kein Brotkauf |
   | mit `shop.buy_bread` auch in Essensblöcken (O11) | 5: Bäcker-Hunger (8, 12, 21, 24), Verkäufer-Hunger (33) | 36 / 256 | rot: 1–12 (Seeds 8, 12), `pantry.store` auf Seed 3 nie |
-  | beides | 5: Schichtzeit 89–90 % des Verkäufers (9, 25, 28, 31, 32) | 36 / 250 | alle grün, auch 1–12 |
+  | beides | 5: Schichtzeit 89–90 % des Verkäufers (9, 25, 28, 31, 32) | 36 / 250 | alle vier grün, auch 1–12; von `city_sim` und `city_headless` nur der Snapshot `tagesablaeufe_drei_bewohner` rot |
 
-  Die Spur (Entscheidungsprotokoll, wie unter „Robustheit nach F7“) zeigt:
-  Weder Kühlschrank noch Brotkauf sind an den neuen Fällen beteiligt. Schon
-  als Kandidat verändert `shop.buy_bread` die Würfe ab Tag 1, die Fälle
-  verschieben sich. Seed 2 folgt dem Bäcker-Muster (Nickerchen 14:30–22:08
+  Die Spur (Entscheidungsprotokoll, wie unter „Robustheit nach F7“, je
+  Entscheidung die fünf besten Kandidaten) zeigt im Fenster vor den neuen
+  Fällen weder `food.eat` noch `pantry.store`, `shop.buy_bread` nur einmal
+  (Seed 2, nach der Episode). Vermutlich verschiebt schon der zusätzliche
+  Kandidat die Würfe: 34 von 36 Läufen weichen ab Tag 1–4 ab, auch ohne
+  Brotkauf.
+  Möglich ist auch ein zweiter Weg: Bezahlte Ware aus einem Abbruch kann
+  jetzt zu Hause gegessen oder eingelagert werden (ein Frühstück im Vorrat
+  auf den Seeds 8 und 21). Seed 2 folgt dem Bäcker-Muster (Nickerchen 14:30–22:08
   ohne Abendessen, morgens verliert das Essen den Wurf). Auf Seed 7
   verpassen zwei Pendler die Morgendusche: Die Dusche ist vom Mitbewohner
   belegt oder vor dem Aufbruch kein Kandidat mehr. Nach der Schicht legen
-  sie sich mit Hygiene 33 bzw. 48 schlafen, weil Energie die Dusche schlägt, und
+  sie sich mit Hygiene 48 bzw. 33 schlafen, weil Energie die Dusche schlägt, und
   liegen im Schlaf 210 bzw. 430 min unter Hygiene 10; im Schlafblock
   verliert die Dusche mit der Planstrafe 60. Ohne Kühlschränke ist das auf
   den Seeds 1–36 nicht aufgetreten. Mit beiden Änderungen bleibt die
@@ -309,9 +314,9 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
   nicht: Mit beiden Änderungen liegt die Summe über die 36 Läufe an den
   Tagen 1–6 bei 9 / 10 / 9 / 10 / 7 / 5 Stück, am Sonntag (Laden zu) bei 0.
   Auf Seed 1 bleibt an keinem Tagesende etwas liegen. Selten liegt auch ein
-  Frühstück im Kühlschrank (Seeds 8 und 21). Bei 0–1 Brotkäufen je Woche
-  ohne O11 ist das kein belastbarer Befund; eine Obergrenze ist nach den
-  Messungen mit O11 nicht nötig.
+  Frühstück im Kühlschrank (Seeds 8 und 21). Ohne O11 (0–3 Brote je Lauf,
+  22 von 36 Läufen ohne Brotkauf) ist das kein belastbarer Befund; eine
+  Obergrenze ist nach den Messungen mit O11 nicht nötig.
 - **Robustheit nach F7:** Die Test-Seeds 1–3 sind grün. Mit einem
   Personaltisch je Betrieb lag auf den Seeds 4, 8, 10 und 11 ein Verkäufer
   oder Bäcker 140–310 min unter Hunger 10, auf Seed 8 zweimal (Tag 4 und
