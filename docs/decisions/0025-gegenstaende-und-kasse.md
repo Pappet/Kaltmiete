@@ -1,0 +1,304 @@
+# 0025 – Gegenstände, Ware im Laden und Kasse
+
+- **Status:** vorgeschlagen
+- **Datum:** 2026-12-16
+- **Phase:** 2 (M2, Aufgabe 2.3, Issue #49)
+
+## Kontext
+
+Das Gate von M2 verlangt „Einkaufen mit Kasse mit Abbruch in jedem Schritt“.
+Bisher gab es Ware nur als Werbung von Ein-Schritt-Interaktionen:
+`bakery.breakfast` und `kiosk.snack` waren kostenlos und belegten den
+Kunden-Slot der Theke, an dem seit Notiz 0024 die Schlange hängt (F7).
+Gebraucht werden:
+
+- Gegenstände mit Eigentümer, Status (bezahlt, unbezahlt) und Ort;
+- Bezahlen an der Kasse über die Konten aus Notiz 0019;
+- `ReturnGoods` als echte Kompensation der Task-Schicht (Notiz 0021);
+- Warenbedingungen und Wareneffekte im Interaktionsvertrag
+  (`InventoryHasTag` und `ConsumeTag` wurden bisher übergangen).
+
+Die Vorgabe „Ort eines Gegenstands“ aus #79 (2.15) legt das Datenmodell
+fest, damit lose Gegenstände, Handplätze und Pfand später ohne Umbau
+dazukommen. Randbedingungen wie in den Notizen 0021 und 0024: keine
+`HashMap`-Iteration, Zufall nur aus `AgentRng`, aller Zustand im Hash, der
+Ereignissprung liefert dasselbe wie der Lauf Tick für Tick, Enum-Varianten
+werden nur angehängt.
+
+## Entscheidung
+
+**Ort-Modell (`city_sim::goods`).**
+
+- Alle Posten liegen zentral in der Ressource `Items`, nach `ItemId`
+  sortiert. Ein Posten hat Warentyp, Menge, Eigentümer, Status und genau
+  einen Ort.
+- `ItemLocation` hat die Varianten `Carried { agent, slot }` und
+  `InObject { object }`. `CarrySlot` kennt nur die Tasche (`Bag`,
+  unbegrenzt bis 2.15). `ItemStatus` ist `Owned` oder
+  `Unpaid { display }`; unbezahlte Ware kennt ihre Auslage für die
+  Rückgabe.
+- Das Inventar einer Person oder eines Objekts ist ein abgeleiteter Index
+  (`by_agent`, `by_object`). Die Indizes gehen nicht in den Hash, die Posten
+  mit ihrem Ort schon. Jedes Enum hat eine feste Hash-Kennung (`hash_tag`).
+- Orts- und Eigentumswechsel laufen nur über `Items::apply`
+  (`Create`, `Move`, `Consume`, `Depart`). `apply` prüft erst alle
+  Änderungen auf einer Kopie (`Items::check`) und übernimmt sie dann; ein
+  abgelehnter Wechsel ändert nichts. Änderungen verweisen nur auf vorher
+  bestehende Posten, `Create` erzeugt direkt am Ziel mit Status.
+- Zusammengefasst wird nur in Objekten, die kleinere ID bleibt. Getragene
+  Posten werden nie zusammengefasst, damit Bindings gültig bleiben. Beim
+  Teilen behält der Rest die alte ID, der abgeteilte Teil bekommt eine neue.
+- IDs zählt `last_id` im Zustand hoch (erste ID 1, `checked_add`, nie
+  wiederverwendet). `ItemId::ESTIMATED` (`u32::MAX`) ist der Platzhalter
+  der Schätzung und wird nie vergeben. Neue IDs entstehen beim Nachfüllen
+  im Abschluss (`advance_interactions`, nach `AgentId` sortiert) und beim
+  Teilen. Rückgaben und Abgänge bewegen ganze Posten; ihre Reihenfolge ändert
+  das Ergebnis nicht (proptest mit Permutation).
+- Der Eigentümer ist ein `Option<AccountId>`. In #49 entsteht kein
+  herrenloser Posten. „Eigene Ware“ heißt: Eigentümer ist der Haushalt der
+  Person; ohne Haushalt gibt es keine eigene Ware.
+- Zähler im Zustand (`GoodsCounters`, im Hash): erzeugt nach Grund, verbraucht,
+  abgegangen nach Grund, verkauft je Betrieb und Ware, Umsatz je Betrieb,
+  zurückgegeben nach Grund. Daraus folgt die Erhaltung je Warentyp
+  (`conservation_gap`) über alle Orte, ohne den Ereignispuffer zu lesen.
+
+**Vertrag.**
+
+- `check_contract` bekommt eine Warensicht des Akteurs (Tasche, Haushalt,
+  aus dem Task gebundene Posten) und des Objekts (Betrieb, Auslage). Die
+  Sicht des Objekts wird nur gebaut, wenn die Interaktion Waren berührt.
+- Waren-Bedingungen und Waren-Effekte gelten wie Geld nur für den zahlenden
+  Akteur (`pays_once`, Notiz 0024). Im Partner-Slot gelten sie als erfüllt.
+- **`MoneyCoversGoods`** statt `MoneyAtLeast` an `checkout.pay`: Die
+  Haushaltskasse deckt den Preis aller unbezahlten Posten dieses Betriebs
+  in der Tasche.
+- Neue Effekte `TakeGoods`, `PayForGoods` und `StoreGoods` (angehängt in
+  `city_core::rules`); `InventoryHasTag` und `ConsumeTag` werden jetzt
+  ausgewertet. Eine Plan-Funktion (`plan_effects`)
+  liefert für Vertrag, Ausführung und Schätzung dasselbe: Preis,
+  Bedürfnisgewinne, Tasche danach, Änderungen.
+- `ConsumeTag` isst zuerst die Ware aus dem laufenden Task, dann andere
+  getragene Ware, dann Ware im Objekt.
+- Abschluss in `advance_interactions`: erst der Plan und `Items::check`, dann
+  die Buchung (`BookingPurpose::Purchase`, nur bei Preis > 0, danach
+  `TransferMoney`), dann `Items::apply`, dann die Bedürfnisse. Preis 0
+  wechselt den Eigentümer ohne Buchung.
+- Scheitert der Abschluss, bricht `fail_interaction` ab. Nur ein fehlender
+  Betrag heißt „Geld reicht nicht“ (`AbortReason::InsufficientFunds`,
+  angehängt, mit Malus). Andere Fehler heißen „Bedingung nicht erfüllt“.
+  Weder Geld noch Ware ändern sich.
+- `TakeGoods` erlauben nur Interaktionen mit `modes: [Npc]`. Der Spieler-Pfad
+  läuft ohne Task, also ohne `ReturnGoods`; bis M4 kann er keine Ware
+  nehmen.
+
+**Task-Schicht.**
+
+- `Binding::Item(ItemId)` (Hash-Kennung 2). `Interact(bind: …)` an einer
+  Interaktion mit `TakeGoods` bindet den genommenen Posten. Ein
+  Waren-Binding ist kein Ort; `Interact.at`, `GoTo`, `Queue.at` und
+  `SubTask.pass` dürfen es nicht lesen (Ladeprüfung).
+- `StepOutcome { taken, paid }`: Bezahlte Posten entlasten ihre
+  `ReturnGoods`-Kompensation.
+- `ReturnGoods("$goods")` legt unbezahlte Ware sofort in ihre Auslage zurück,
+  in jedem LOD. Sie läuft genau einmal: in `abort_task` vor
+  `CompensationRan`, sonst als Sicherheitsnetz in `drop_task`. Das Netz liest
+  `Items` statt der Kompensationsliste und zählt als Grund `TaskEnded`; jede
+  solche Rückgabe ist ein Verstoß gegen `ItemConservation`.
+- „Geld reicht nicht“ an drei Stellen: beim Start der Kasse, vorn in der
+  Schlange und beim Abschluss. Das gilt nur für ein Objekt-Binding aus
+  `Queue(bind)`; der Validator verlangt das für `PayForGoods`.
+- `funds_changed` markiert nach jeder Belastung (Kauf, Überweisung,
+  Wochentakt) die Schlangen, in denen Mitglieder des Haushalts stehen.
+  `weekly_payments` ruft danach `settle_queues`.
+- Wegzug (`despawn_agent`): unbezahlte Ware geht zurück (`AgentRemoved`),
+  eigene Ware geht ab (`Depart(MovingAway)`). Ein Nachmieter erbt nichts.
+- `resume_bindings` übernimmt beim Weitermachen nach einer Unterbrechung nur
+  Start-Bindings (`bind_at_start`), nie `Binding::Item`.
+- Implizite Kandidaten planen ihre Wareneffekte gegen die Tasche; `food.eat`
+  am Kühlschrank wirbt mit dem Gewinn der Ware, auch in `has_occasion`.
+  `TakeGoods`, `PayForGoods` und `StoreGoods` sind keine impliziten
+  Kandidaten.
+
+**Schätzung.**
+
+- Die Schätzung führt eine virtuelle Tasche (`TaskEstimate.held`) und den
+  Warenpreis (`est.price`). Nach jedem Schritt rechnet sie `plan_effects` wie
+  der Abschluss. Der Plan geht nie an `Items::check` oder `Items::apply`.
+- `AdmissionOpenOnArrival("$shop")` prüft die Öffnung aus Sicht der
+  Kundschaft bei Ankunft und am Ende des Besuchs. Den letzten Einlass bringt
+  2.5.
+- `StaffOnDuty("$shop")` (eigene, angehängte Bedingung): Jemand anderes als
+  die Käuferin hat zu beiden Zeitpunkten einen Arbeitsblock an diesem Laden.
+  Grundlage ist die Ressource `BusinessStaff` (nicht im Hash, aus `Role`
+  neu aufbaubar), die #51 weiter nutzen kann.
+- Beide Bedingungen prüft die Schätzung, auch für `SubTask`. Zur Laufzeit
+  prüft sie nur der Start eines Untertasks.
+
+**Content.**
+
+- `content/goods.ron`: `bread`, `breakfast`, `snack` und `groceries` (nur
+  als Typ, keine Auslage führt ihn, 2.6).
+- Objekttypen `bakery_display`, `kiosk_display`, `standing_table`, `fridge`
+  und `staff_table`.
+- Interaktionen `goods.take_bread`, `goods.take_breakfast`,
+  `goods.take_snack` (nur NPC), `checkout.pay` (zwei Akteure, Kundin zuerst,
+  40–90 s), `pantry.store`, `food.eat`, `food.eat_out` und `staff.meal`.
+  `checkout.pay` steht in den `duty_tags` von Bäcker und Verkäufer.
+- Tasks `shop.buy_bread` (Freizeitblock `shop`) und `food.eat_now`.
+  `bakery.breakfast` und `kiosk.snack` sind jetzt Tasks unter der alten ID:
+  Ware nehmen, anstehen, zahlen, am Stehtisch essen. Die gleichnamigen
+  Interaktionen entfallen. Die Theke ist nur noch Kasse und Übergabe (F7).
+- `mini.ron`: zwei Auslagen und zwei Stehtische in der Bäckerei, zwei
+  Auslagen und ein Stehtisch im Kiosk, je ein Personaltisch im
+  Personalraum der Bäckerei und im Kiosk-Lager.
+- `balance.ron`, Abschnitt `goods`: `restock_on_demand: true`. Nimmt jemand
+  aus einer leeren Auslage, entsteht ein Stück unbezahlt in der Tasche
+  (`CreateReason::Restock`). Das ist ein Platzhalter bis 2.5; einen
+  Startbestand brächte 2.5 als eigenen Grund.
+
+**Kennzahlen und Szenario.** Report-Zeilen `einkaeufe`, `umsatz_cent`,
+`rueckgaben`, `verzehr`, `vorrat_stueck` (nur mit Werten) sowie
+`ware_ohne_eigentuemer` und `unbezahlt_ohne_task` (an jedem Tag). Die
+Erwartung `ItemConservation` („Waren-Erhaltung“) prüft am Tagesende die
+Lücke je Ware, herrenlose Posten, die Welt-Invarianten und Rückgaben aus dem
+Sicherheitsnetz. `mini_7_tage` und `last_300` haben sie.
+
+## Bewusste Abweichungen
+
+Vom Issue-Text (Festlegung O24):
+
+- **`MoneyCoversGoods` statt `MoneyAtLeast`** an der Kasse. Der Preis hängt
+  an der getragenen Ware, ein fester Betrag wäre bei mehreren Waren falsch.
+  #79 Teil B schreibt noch „`MoneyAtLeast` prüft die Summe“ und muss
+  nachziehen.
+- **`restock_on_demand`** ist eine zusätzliche Erzeugungsquelle bis 2.5. Die
+  Erhaltung gilt weiter, weil die Zähler sie als Erzeugung führen.
+- **Zwei Auslagentypen** (`bakery_display`, `kiosk_display`) statt einem.
+  2.5 darf sie zu einer Auslage zusammenlegen.
+
+Vom Projektplan-Beispiel „Einkaufen in der Bäckerei“, das jetzt angepasst
+ist (O26): kein `GoTo($shop)` vorn, weil `Interact` selbst reist und nur der
+erste Blattschritt seinen Slot während der Reise reserviert;
+`allowed_in: ["shop"]` statt `free_time`/`errand` (die Tagespläne kennen
+diese Tags nicht); `StaffOnDuty` neben `AdmissionOpenOnArrival`; keine
+Übergabe von `$goods` an das Essen, `ConsumeTag` findet die Ware des Tasks
+selbst; `MoneyCoversGoods` an der Kasse statt `MoneyAtLeast(4)` am Task.
+
+Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
+
+- `staff.meal` (O3) ist gebaut. Nach der Festlegung kommt es nur, wenn die
+  Sonde rot zeigt. Ohne `staff.meal` war `mini_7_tage` nach F7 rot
+  (Verkäuferin Tag 1 mehr als 120 min unter Hunger 10). Statt eines Tisches
+  im Personalraum der Bäckerei stehen zwei Tische, einer auch im Kiosk-Lager.
+- **Kühlschränke in `mini` fehlen** (Entwurf, Commit 11). Auf den Test-Seeds
+  1–3 war der Stand damit nicht grün (siehe Folgen). Der Typ `fridge` und
+  der Task `shop.buy_bread` sind da, in `mini` ist der Brotkauf aber nie
+  Kandidat.
+- Ein vorgezogener Leistungs-Commit: Die Kandidatenorte bestimmt die
+  Bewertung einmal je Agent, `select_object` sucht keinen Weg zu Orten ohne
+  passende Interaktion. Ohne ihn kostete der Content allein +24 %
+  Instruktionen.
+- Die Welt-Invarianten der Waren prüft `SimWorld::step` am Tickende per
+  `debug_assert`.
+
+## Alternativen
+
+- **Inventar als Komponente an Person und Objekt** (Issue-Umfang).
+  Verworfen: Ein loser Gegenstand (2.15) hat keinen Träger. Zentral in
+  `Items` mit abgeleitetem Index braucht 2.15 nur neue Varianten.
+- **Bestand als eigene Bedingung (`StockHasTag`).** Verworfen: Der Plan im
+  Vertrag prüft den Bestand ohnehin; zwei Quellen könnten auseinanderlaufen.
+- **Feld `item` an `Interact`.** Verworfen: `bind` reicht, die Binding-Art
+  folgt aus der Interaktion.
+- **Personalprüfung in `AdmissionOpenOnArrival`** (O4). Verworfen: Die
+  Bedingung behält die Bedeutung aus Issue und Projektplan. „Heute
+  geschlossen ohne Personal“ gehört zu 2.5.
+- **Getragene Posten zusammenfassen.** Verworfen: Bindings würden ungültig,
+  die Tasche ist klein.
+- **Startbestand in den Auslagen.** Verschoben auf 2.5 mit Lieferungen.
+- **Effekt `CreateGoods`.** Gestrichen: Das greift 2.5 vor. Tests legen
+  Ware über `Items::apply` an.
+- **Gescheiterte `TransferMoney`-Buchungen als Fehlerpfad.** Nicht in #49:
+  Sie bleiben ohne Wirkung, weil `MoneyAtLeast` sie abdeckt. Ein
+  einheitlicher Fehlerpfad für alle Geldeffekte ist ein eigenes Thema.
+- **`est.worst` mit erwarteter statt voller Wartezeit** (O27). Vorerst
+  unverändert (sichere Seite für Pflichten).
+
+## Folgen
+
+- **Zustands-Hashes** ändern sich: `Items` und die Zähler gehen in den Hash,
+  und `DayPlan` hasht die erlaubten Tags der Blöcke, die jetzt
+  `checkout.pay` enthalten. Bis einschließlich des Kennzahlen-Commits war
+  die übrige CSV von `mini_7_tage` gleich dem Stand vor #49. Mit F7 ändert
+  sich das Verhalten in `mini`; die Snapshots baker, commuter und retiree
+  sind mit Begründung angepasst.
+- **F7 ist erledigt.** Frühstück und Imbiss belegen den Kunden-Slot der Theke
+  nur noch 40–90 s. Die Feststellung in Notiz 0024 („`mini_7_tage` läuft nie
+  über eine Schlange“) gilt nicht mehr: Jeden Öffnungstag stehen in `mini`
+  Kundinnen an, und „Kunde wartet“ ruft das Personal. Ein Strukturtest
+  sichert F7: Kein Objekttyp mit Staff-Slot bietet eine Interaktion mit Tag
+  `eat` an.
+- **Messwerte** (`mini_7_tage`, Seed 1, Release; vorher = Stand vor F7 mit
+  allen Sim-Änderungen von #49, nachher = Stand mit F7). Die Sonde
+  `probe_staff_breakfast` in `city_headless` (`#[ignore]`) misst sie:
+
+  | Messgröße | vorher | nachher |
+  | --- | --- | --- |
+  | Hunger-Minimum der Bäcker, Tag 1–7 | 10,4 / 12,7 / 15,8 / 14,3 / 13,0 / 13,3 / 43,1 | 12,4 / 17,2 / 25,4 / 21,4 / 16,6 / 13,6 / 37,6 |
+  | `bakery.breakfast` beendet (7 Tage) | 60 | 73 |
+  | `kiosk.snack` beendet (7 Tage) | 169 | 87 |
+  | Mehrfach je Bewohner und Tag, Frühstück / Imbiss (O23) | 4 / 53 | 6 / 22 |
+  | Kundinnen bedient, Bäckerei / Kiosk, Tag 1–6 | keine Schlange | 74 / 112 |
+  | Ungeduld in 6 Tagen | – | 1 (Kiosk, Tag 1) |
+  | Unterbrechungen durch Rufe | – | 184 |
+  | Abbruch nach dem Bezahlen (O25) | – | Imbiss 25 von 113, Frühstück 1 von 74 |
+  | Umsatz in 7 Tagen, Bäckerei / Kiosk | – | 281,20 € / 336,00 € |
+
+  Zum Vergleich: Notiz 0024 maß mit einem Test-Task an Tag 1 7 von 11
+  Wartenden, die aus Ungeduld gingen. Die Schwelle aus O3 (Hunger-Minimum
+  eines Bäckers unter 20) war schon vor F7 erreicht; der Befund gehört zum
+  Stand vor #49. `staff.meal` wird über 7 Tage 20-mal genutzt, nie im
+  Arbeitsblock. Bäcker frühstücken nicht mehr bei der Bäckerei.
+- **Abbruch nach dem Bezahlen (O25):** Ist kein Stehtisch frei, bricht der
+  Task mit „Bedingung nicht erfüllt“ und Malus ab. Am Kiosk mit einem Tisch
+  sind das 22 % der Imbisse. Die bezahlte Ware bleibt in der Tasche und wird
+  später gegessen: Einkäufe gleich Verzehr über 7 Tage, nichts bleibt
+  liegen. Eine Sonderregel ohne Malus folgt erst, wenn das stört.
+- **Brotkauf in `mini` fehlt.** Ohne Kühlschrank hat `shop.buy_bread` keinen
+  gültigen letzten Schritt. Gemessen (Release, 7 Tage, Seeds 1–12) mit
+  Kühlschränken in allen 15 Wohnungen: Auf Seed 3 startet kein Brotkauf, und
+  ein Verkäufer liegt 270 min unter Hunger 10. Auch zweite Personaltische
+  und der Brotkauf in Essensblöcken (O11-Alternative) machen die Seeds 1–3
+  nicht gemeinsam grün. Was fehlt, ist eine Entscheidung (Idle früher
+  wecken, wenn ein Essplatz frei wird; `staff.meal` im Arbeitsblock; Essen
+  am eigenen Arbeitsplatz in `must_leave_before`; O11 neu). Bis dahin nimmt
+  `every_placed_npc_interaction_starts_within_a_week` `goods.take_bread`
+  aus.
+- **Vorrat im Kühlschrank (O28):** In `mini` ohne Kühlschrank nicht messbar
+  (`vorrat_stueck` bleibt leer). Mit Kühlschränken, Seed 1: höchstens ein
+  Stück (Tag 4), am Tag darauf gegessen. Eine Obergrenze ist vorerst nicht
+  nötig.
+- **Robustheit nach F7:** Die Test-Seeds 1–3 sind grün. Auf den Seeds 4, 8,
+  10 und 11 läge ein Verkäufer oder Bäcker 140–310 min unter Hunger 10; vor
+  #49 hatte keiner der Seeds 1–12 einen solchen Fall. Ursache: Vor F7 aß der
+  Verkäufer am eigenen, geschlossenen Kiosk, jetzt braucht der Imbiss
+  Personal an der Kasse. Ist Herd und Personaltisch belegt, wacht ein
+  untätiger Agent erst spät wieder auf.
+- **Laufzeit:** `mini_7_tage` braucht 37 % mehr Instruktionen (callgrind),
+  `last_300` etwa 40 % mehr Wandzeit. Die größten Posten sind
+  `estimate_step`, `select_object` und `best_place_of_type`. Gemeldet, nicht
+  optimiert.
+- **Grenzen bis 2.15:** Rückgabe ohne Weg zum Regal, unbegrenzte Tasche, kein
+  herrenloser Posten. `AdmissionOpenOnArrival` und `StaffOnDuty` wirken in
+  der Schätzung und beim Start eines Untertasks. Die Laufzeitprüfung nutzt
+  dort die Zeit des Starts, die Schätzung die erwartete Ankunft; ein
+  Untertask, der kurz vor der Öffnung aufbricht, kann zur Laufzeit scheitern.
+  Kein Content nutzt die Bedingungen bisher an einem Untertask.
+- **Validator (Notiz 0020):** Waren-Tags werden jetzt geprüft, dazu die
+  Regeln für `TakeGoods`, `PayForGoods`, `ReturnGoods` und die
+  Laden-Bedingungen (Tabelle im Entwurf von #49, Abschnitt 2.6).
+- **Offene Punkte für später:**
+  - `AbortReason::ShopClosing` ist angehängt, ohne Malus. Auslösen wird es
+    der Ladenschluss in 2.5 (#51); bis dahin nur in Tests.
+  - Einkauf als Haushaltsaufgabe und Kochen mit Vorrat (2.6),
+    Lieferungen und Bestände (2.5), lose Gegenstände und Pfand (2.15).
