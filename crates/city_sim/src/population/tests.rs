@@ -410,9 +410,10 @@ fn residents_know_home_workplace_and_street_shops() {
     check(&sim);
 }
 
-/// Bevölkert: Fast Path und voller Lauf ergeben denselben Zustand. Der
-/// letzte Abschnitt reicht über das Personalessen im harten Arbeitsblock
-/// (Notiz 0025, E1; auf Seed 9 Bäcker Tag 2 12:16, Verkäufer 17:29).
+/// Bevölkert: Fast Path und voller Lauf ergeben denselben Zustand. Die
+/// Abschnitte reichen über das Personalessen im harten Arbeitsblock (Notiz
+/// 0025, E1; auf Seed 9 Verkäufer Tag 1 16:58, Tag 2 Bäcker 10:14 und 12:30,
+/// Verkäufer 16:52 und 17:24).
 #[test]
 fn populated_world_fast_path_matches_full_run() {
     let (_, mut fast) = populated(9);

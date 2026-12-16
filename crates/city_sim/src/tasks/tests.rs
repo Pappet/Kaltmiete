@@ -2121,16 +2121,14 @@ fn failed_payment_aborts_with_insufficient_funds() {
     );
 }
 
-/// Ohne Task (Spieler-Pfad) endet eine gescheiterte Zahlung nur mit dem Ende
-/// der Interaktion: nichts gebucht, Slot frei, kein Task-Ereignis. Die
-/// unbezahlte Ware (hier direkt angelegt; ohne Task kann sie im Spiel nicht
-/// entstehen) fängt das Sicherheitsnetz in `drop_task`.
-#[test]
-fn failed_payment_without_task_frees_the_slot() {
+/// Spieler-Pfad ohne Task: unbezahltes Brot in der Tasche (direkt angelegt;
+/// ohne Task kann es im Spiel nicht entstehen), die Zahlung an der Theke
+/// läuft, danach ist das Konto leer. Liefert Welt, Agent, Betriebskonto und
+/// das Ende der Zahlung.
+fn failing_payment_without_task(reg: &Registry) -> (SimWorld, Entity, AccountId, SimTime) {
     use crate::goods::{CarrySlot, CreateReason, ItemChange, ItemLocation, ItemStatus, Items};
     use crate::objects::InteractionContext;
-    let reg = goods_registry();
-    let (mut sim, agent, household, business) = goods_world(&reg, Money::from_euros(10));
+    let (mut sim, agent, household, business) = goods_world(reg, Money::from_euros(10));
     // Unbezahlte Ware ohne Task: Die Prüfung am Tickende schlüge an.
     sim.world_mut()
         .insert_resource(crate::goods::CraftedGoodsForTest);
@@ -2161,6 +2159,16 @@ fn failed_payment_without_task_frees_the_slot() {
         )
         .unwrap();
     debit(&mut sim, &household, Money::from_euros(10));
+    (sim, agent, business, ends_at)
+}
+
+/// Ohne Task (Spieler-Pfad) endet eine gescheiterte Zahlung nur mit dem Ende
+/// der Interaktion: nichts gebucht, Slot frei, kein Task-Ereignis. Die
+/// unbezahlte Ware fängt das Sicherheitsnetz in `drop_task`.
+#[test]
+fn failed_payment_without_task_frees_the_slot() {
+    let reg = goods_registry();
+    let (mut sim, agent, business, ends_at) = failing_payment_without_task(&reg);
     sim.drain_task_events();
     sim.run_until(ends_at + 1, true);
     assert_eq!(purchases(&sim), 0);
@@ -2171,6 +2179,44 @@ fn failed_payment_without_task_frees_the_slot() {
             .all(|e| !matches!(e.kind, TaskEventKind::Aborted(_)))
     );
     assert_returned_to_counter(&sim, &business);
+}
+
+/// Ereignissprung beim Weckruf `now + 1` in `fail_interaction` ohne Task
+/// (Review #49): Der Agent entscheidet im Folgetick neu, und schneller Pfad
+/// und voller Lauf ergeben denselben Zustand am Ende der Zahlung, in den zwei
+/// Ticks danach und Stunden später. Ohne den Weckruf wartete der Agent bis
+/// zu seiner alten Weckzeit, in beiden Pfaden gleich.
+#[test]
+fn failed_payment_without_task_fast_path_matches_full_run() {
+    let reg = goods_registry();
+    let [fast, full] = [true, false].map(|fast_path| {
+        let (mut sim, agent, _, ends_at) = failing_payment_without_task(&reg);
+        [
+            ends_at,
+            ends_at + 1,
+            ends_at + 2,
+            ends_at + SimTime::TICKS_PER_MINUTE,
+            ends_at + SimTime::TICKS_PER_HOUR,
+            ends_at + 6 * SimTime::TICKS_PER_HOUR,
+        ]
+        .map(|target| {
+            sim.run_until(target, fast_path);
+            if target == ends_at + 2 {
+                let decision = sim
+                    .world()
+                    .get::<crate::ai::DecisionLog>(agent)
+                    .and_then(|log| log.latest())
+                    .map(|d| (d.at, d.trigger));
+                assert_eq!(
+                    decision,
+                    Some((ends_at + 1, crate::ai::DecisionTrigger::TaskAborted)),
+                    "schneller Pfad: {fast_path}"
+                );
+            }
+            sim.state_hash()
+        })
+    });
+    assert_eq!(fast, full);
 }
 
 /// Sicherheitsnetz (Entwurf 4.3, 10.2): Ein Task, der mit unbezahlter Ware
