@@ -13,6 +13,7 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 - Szenario mit Kennzahlen: `cargo run -p city_headless -- --scenario scenarios/mini_7_tage.ron --report json`
 - Profil (Tabelle der Spans auf stderr; `--features tracy` für den Tracy-Profiler):
   `cargo run --release -p city_headless --features profile -- --scenario scenarios/last_300.ron --days 2 --perf days`
+- Prozedurale Basic-Assets bauen: `./scripts/build-assets.sh` (mit Vorschauen: `./scripts/build-assets.sh --render assets/sources/previews`)
 
 ## Harte Regeln
 
@@ -40,6 +41,7 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 - Enum-Varianten in `city_core::rules` und `city_core::intent` nur anhängen, nie umbenennen.
 - Eingaben an die Simulation nur als `Intent` mit Tick-Stempel (`SimWorld::push_intent`).
 - Neue Architekturentscheidungen als Notiz in `docs/decisions/` (Vorlage `0000-vorlage.md`).
+- Neue prozedurale 3D-Props nach dem Leitfaden in `docs/sculta-assets.md` erstellen.
 - Tools im SPECTRUM-Look über `city_tools_common`.
 - Git-Autor immer mit der GitHub-noreply-Adresse `23141484+Pappet@users.noreply.github.com`,
   nie mit einer privaten E-Mail-Adresse.
