@@ -5,6 +5,10 @@
 //! Ein geweckter Agent (Auslöser: Start, Task beendet, Planblock wechselt,
 //! Leerlauf abgelaufen) wählt seinen nächsten Task:
 //!
+//! Kandidaten sind Tasks (Umsetzungsplan M2, Aufgabe 2.1, Notiz 0021): jede
+//! Interaktion als impliziter Ein-Schritt-Task und die zusammengesetzten Tasks
+//! aus `tasks.ron`. Für Ein-Schritt-Tasks gilt:
+//!
 //! 1. **Sammeln**, stufenweise: Smart Objects im aktuellen Raum → im Gebäude →
 //!    an bekannten Orten (Wohnung, Arbeitsplatz, zuletzt besuchte Orte; jeweils
 //!    die ganze Einheit). Unbekannte Läden werden nicht gefunden.
@@ -30,9 +34,16 @@
 //! Start folgt wieder nach `AgentId` (Phase 4); Verlierer wählen im Folgetick
 //! neu.
 //!
-//! Die gewählte Aufgabe führt `execution` aus: im aktuellen Raum sofort, sonst
+//! Zusammengesetzte Tasks werden über ihre Schritte geschätzt (Wegsumme über
+//! alle Schrittorte, erwartete Dauer, Zugang bei geschätzter Ankunft) und mit
+//! derselben Formel bewertet; Werbung und Tags kommen aus dem Task-Kopf.
+//! Die Dauer ist kein Score-Term: Sie begrenzt nur, was angeboten wird
+//! (Höchstdauer, Aufbruch zur Schicht). Ein abgebrochener Task trägt zwei
+//! Spielstunden lang den Malus [`ABORT_PENALTY`].
+//!
+//! Den gewählten Task führt `execution` aus: im aktuellen Raum sofort, sonst
 //! nach einer Reise über den Ortsgraph (`execution::CurrentTask`). Während der
-//! Reise und der Interaktion entscheidet der Agent nicht neu.
+//! Reise, des Wartens und der Interaktion entscheidet der Agent nicht neu.
 
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{
@@ -41,7 +52,8 @@ use crate::day_plan::{
 use crate::determinism::{StateHasher, agent_rng};
 use crate::economy::{household_balance, interaction_price, money_cost};
 use crate::execution::{
-    BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task, schedule_wake,
+    AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
+    interaction_wake, schedule_wake,
 };
 use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, duty_urgency, needs_at};
 use crate::objects::{
@@ -50,11 +62,19 @@ use crate::objects::{
 };
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::{
-    AgentIndex, AgentRng, DueAgents, IDLE_MINUTES, WakeCounter, WakeStats, random_minutes,
+    AgentIndex, AgentRng, DueAgents, IDLE_MINUTES, SimLod, WakeCounter, WakeStats, random_minutes,
+};
+use crate::tasks::{
+    ABORT_PENALTY, Binding, InteractionMatch, OBJECT_BINDING, StepTarget, TaskCatalog,
+    TaskPenalties, TaskSpec, binding_place, select_object, target_at_object, target_startable,
+    task_spec, wait_condition_holds,
 };
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{AccessContext, DistrictLayout, NeedDef, PlaceMeta, Registry, RoleDef};
+use city_content::{
+    AccessContext, BindingSource, DistrictLayout, NeedDef, PlaceMeta, Registry, RoleDef, StepDef,
+    TaskCondition, binding_name,
+};
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::Route;
 use rand_chacha::ChaCha8Rng;
@@ -93,6 +113,9 @@ pub const PRIMARY_NEED_SHARE: f32 = 0.5;
 /// (z. B. `social` beim Frühstück) oder eine Vorliebe allein dieselbe Mahlzeit
 /// immer wieder wählen lassen.
 pub const MIN_OCCASION_URGENCY: f32 = 0.1;
+/// Höchste Schachtelung von Untertasks in der Schätzung (Kreise lehnt schon
+/// `city_content` ab; das ist nur eine Absicherung).
+const MAX_SUBTASK_DEPTH: u8 = 8;
 /// Kandidaten pro Eintrag im [`DecisionLog`].
 pub const LOG_TOP: usize = 5;
 /// Einträge im Ringpuffer des [`DecisionLog`].
@@ -309,7 +332,10 @@ pub struct NeedTerm {
     pub score: f32,
 }
 
-/// Ein bewerteter Kandidat mit allen Teilscores.
+/// Ein bewerteter Kandidat (ein Task) mit allen Teilscores.
+///
+/// `object_id` bis `place` beschreiben das Ziel des ersten `Interact`-Schritts;
+/// bei Ein-Schritt-Tasks ist das die Interaktion selbst (Notiz 0021).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CandidateScore {
     pub object_id: ObjectId,
@@ -319,6 +345,7 @@ pub struct CandidateScore {
     pub slot: String,
     pub place: PlaceId,
     pub tier: CandidateTier,
+    /// Summe der Wege über alle Schrittorte (`PlaceIndex::route`).
     pub route_ticks: u64,
     pub is_staff: bool,
     pub need_terms: Vec<NeedTerm>,
@@ -333,6 +360,21 @@ pub struct CandidateScore {
     pub plan_bonus: f32,
     pub preference: f32,
     pub total: f32,
+    /// Task-ID; bei Ein-Schritt-Tasks die Interaktions-ID.
+    pub task_id: String,
+    /// Bindings zum Start (`bind_at_start`; bei Ein-Schritt-Tasks das Objekt).
+    pub bindings: BTreeMap<String, Binding>,
+    /// Weg zum Slot, um den in der Aktionswahl konkurriert wird: nur wenn der
+    /// erste Schritt ein `Interact` auf oberster Ebene ist. Sonst konkurriert
+    /// der Task um keinen Slot; sein erstes Ziel bestimmt die Ausführung.
+    pub claim_route_ticks: Option<u64>,
+    /// Geschätzte Ankunft am Ort des letzten Schritts mit Ort.
+    pub last_arrival: SimTime,
+    /// Erwartete Dauer: Wege plus erwartete Schrittdauern plus Wartezeit in
+    /// Warteschlangen (0 bis 2.2).
+    pub duration_ticks: u64,
+    /// Malus nach einem Abbruch desselben Tasks ([`ABORT_PENALTY`]).
+    pub abort_penalty: f32,
 }
 
 /// Ergebnis einer Entscheidung.
@@ -349,6 +391,12 @@ pub enum DecisionOutcome {
     SlotTaken,
     /// Kein Kandidat mit positivem Score.
     Idle,
+    /// Ein `Wait`-Schritt wartet höchstens bis `until`.
+    Waiting { until: SimTime },
+    /// Alle Schritte waren sofort erledigt.
+    Completed,
+    /// Nach sofort erledigten Schritten abgebrochen.
+    Aborted(AbortReason),
 }
 
 /// Ein Eintrag im [`DecisionLog`].
@@ -489,6 +537,26 @@ impl PlaceIndex {
         self.route(from, to, ctx).map(|r| r.cost_ticks)
     }
 
+    /// Reisezeit von `from` nach `to` bei Abfahrt `depart`, wenn `to`
+    /// erreichbar und bei Ankunft (`depart` plus Weg) zugänglich ist. Die
+    /// gemeinsame Prüfung von Bewertung (Schätzung, Objektwahl,
+    /// Binding-Quellen) und Ausführung (`FirstOf`): So wählen beide dieselbe
+    /// Alternative.
+    pub fn route_ticks_on_arrival(
+        &self,
+        from: PlaceId,
+        to: PlaceId,
+        depart: SimTime,
+        ctx: &AccessContext,
+    ) -> Option<u64> {
+        let route = self.route_ticks(from, to, ctx)?;
+        let at_arrival = AccessContext {
+            time: Some(depart + route),
+            ..ctx.clone()
+        };
+        self.can_enter(to, &at_arrival).then_some(route)
+    }
+
     /// Weg von `from` nach `to` (einschließlich beider) unter den statischen
     /// Zugangsregeln und Sperren aus `ctx`. Dieselbe Funktion nutzen Bewertung
     /// und Ausführung, damit die geschätzte und die tatsächliche Ankunft
@@ -569,8 +637,9 @@ struct Evaluation {
     entity: Entity,
     /// Läuft gerade eine Interaktion, entscheidet der Agent nicht.
     busy_until: Option<SimTime>,
-    /// Unterwegs: Die Ankunft verarbeitet `execution::advance_travel`.
-    travelling: bool,
+    /// Unterwegs oder wartend: Die Ausführung (`execution::advance_tasks`) ist
+    /// am Zug.
+    executing: bool,
     /// Zugangskontext für den Start des gewählten Tasks.
     access: AccessContext,
     /// Spieler wählen selbst (Intents); die Aktionswahl lässt sie unberührt.
@@ -603,15 +672,26 @@ struct AgentView<'a> {
     /// ([`DayPlans::bedtime_end`], Notiz 0014).
     bedtime_end: Option<SimTime>,
     access: AccessContext,
+    /// Malus nach Abbrüchen.
+    penalties: Option<&'a TaskPenalties>,
     /// Stand der Haushaltskasse (Geldkosten, `MoneyAtLeast`).
     money: Option<Money>,
 }
 
 impl AgentView<'_> {
-    /// Pflicht-Interaktion der eigenen Rolle (Tag aus `duty_tags`).
-    fn is_duty(&self, interaction: &city_content::Interaction) -> bool {
+    /// Pflicht der eigenen Rolle: ein Tag aus `duty_tags`.
+    fn is_duty(&self, tags: &[String]) -> bool {
         self.role
-            .is_some_and(|(_, def)| interaction.tags.iter().any(|t| def.duty_tags.contains(t)))
+            .is_some_and(|(_, def)| tags.iter().any(|t| def.duty_tags.contains(t)))
+    }
+
+    /// Malus für `task` nach einem Abbruch (0, wenn keiner gilt).
+    fn abort_penalty(&self, task: &str) -> f32 {
+        if self.penalties.is_some_and(|p| p.active(task, self.now)) {
+            ABORT_PENALTY
+        } else {
+            0.0
+        }
     }
 
     /// Endet etwas erst bei `end`, verpasst der Agent den Aufbruch zur
@@ -622,34 +702,38 @@ impl AgentView<'_> {
             .is_some_and(|leave| end > leave)
     }
 
-    /// Personal an `place`: am eigenen Arbeitsplatz (dieselbe Einheit) oder
-    /// über die Personalrechte der Rolle.
     fn is_staff(&self, places: &PlaceIndex, place: PlaceId) -> bool {
-        let Some((role, def)) = self.role else {
-            return false;
-        };
-        if role.workplace == Some(place) {
-            return true;
-        }
-        let meta = places.meta(place);
-        let work_unit = role
-            .workplace
-            .and_then(|w| places.meta(w))
-            .and_then(|m| m.unit_id.as_ref());
-        if let (Some(meta), Some(work_unit)) = (meta, work_unit)
-            && meta.unit_id.as_ref() == Some(work_unit)
-        {
-            return true;
-        }
-        meta.is_some_and(|m| {
-            def.staff_access.iter().any(|s| {
-                // Wie `DistrictLayout::can_enter`: nur stabile IDs, nie der
-                // Raumtyp, sonst hätte Personal Rechte in fremden Betrieben
-                // desselben Typs.
-                *s == m.key || m.unit_id.as_ref() == Some(s) || m.building_id.as_ref() == Some(s)
-            })
-        })
+        is_staff_at(places, self.role, place)
     }
+}
+
+/// Personal an `place`: am eigenen Arbeitsplatz (dieselbe Einheit) oder über
+/// die Personalrechte der Rolle.
+fn is_staff_at(places: &PlaceIndex, role: Option<(&Role, &RoleDef)>, place: PlaceId) -> bool {
+    let Some((role, def)) = role else {
+        return false;
+    };
+    if role.workplace == Some(place) {
+        return true;
+    }
+    let meta = places.meta(place);
+    let work_unit = role
+        .workplace
+        .and_then(|w| places.meta(w))
+        .and_then(|m| m.unit_id.as_ref());
+    if let (Some(meta), Some(work_unit)) = (meta, work_unit)
+        && meta.unit_id.as_ref() == Some(work_unit)
+    {
+        return true;
+    }
+    meta.is_some_and(|m| {
+        def.staff_access.iter().any(|s| {
+            // Wie `DistrictLayout::can_enter`: nur stabile IDs, nie der
+            // Raumtyp, sonst hätte Personal Rechte in fremden Betrieben
+            // desselben Typs.
+            *s == m.key || m.unit_id.as_ref() == Some(s) || m.building_id.as_ref() == Some(s)
+        })
+    })
 }
 
 /// Zugang ohne Öffnungszeiten (für Wege; Öffnungszeiten zählen erst beim Betreten).
@@ -660,21 +744,111 @@ fn static_access(ctx: &AccessContext) -> AccessContext {
     }
 }
 
-/// Zugangskontext eines Agenten aus der Welt (ohne Zeit).
-pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
-    let role = world.get::<Role>(entity).and_then(|r| {
+/// Rolle eines Agenten mit ihrer Definition.
+fn agent_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
+    world.get::<Role>(entity).and_then(|r| {
         world
             .resource::<RoleCatalog>()
             .roles
             .get(&r.role_id)
             .map(|def| (r, def))
-    });
+    })
+}
+
+/// Zugangskontext eines Agenten aus der Welt (ohne Zeit).
+pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
     access_context(
         world.resource::<PlaceIndex>(),
         world.resource::<PlaceLocks>(),
         world.get::<KnownPlaces>(entity),
-        role,
+        agent_role(world, entity),
     )
+}
+
+/// Personal an `place` (Ausführung; dieselbe Regel wie in der Bewertung).
+pub(crate) fn agent_is_staff_at(world: &World, entity: Entity, place: PlaceId) -> bool {
+    is_staff_at(
+        world.resource::<PlaceIndex>(),
+        agent_role(world, entity),
+        place,
+    )
+}
+
+/// Löst eine Binding-Quelle vom Ort `here` bei Abfahrt `depart` auf
+/// (Notiz 0021). `Home`: die Wohnung. `BestPlaceOfType`: unter den Orten, die
+/// der Agent kennt (dieselben Stufen wie die Kandidatensuche), der mit dem
+/// kürzesten Weg, der den Raumtyp hat und bei Ankunft zugänglich ist;
+/// Gleichstand nach `PlaceId`.
+fn resolve_binding_source(
+    places: &PlaceIndex,
+    source: &BindingSource,
+    here: PlaceId,
+    depart: SimTime,
+    known: Option<&KnownPlaces>,
+    role: Option<(&Role, &RoleDef)>,
+    access: &AccessContext,
+) -> Option<Binding> {
+    match source {
+        BindingSource::Home => known.and_then(|k| k.home).map(Binding::Place),
+        BindingSource::BestPlaceOfType(kind) => candidate_places_from(places, here, known, role)
+            .into_iter()
+            .filter(|&(p, _)| places.meta(p).is_some_and(|m| m.kind == *kind))
+            .filter_map(|(p, _)| {
+                places
+                    .route_ticks_on_arrival(here, p, depart, access)
+                    .map(|route| (route, p))
+            })
+            .min()
+            .map(|(_, p)| Binding::Place(p)),
+    }
+}
+
+/// [`resolve_binding_source`] für die Ausführung (Untertasks), Abfahrt jetzt.
+pub(crate) fn resolve_binding_source_in_world(
+    world: &World,
+    entity: Entity,
+    source: &BindingSource,
+    here: PlaceId,
+    access: &AccessContext,
+) -> Option<Binding> {
+    resolve_binding_source(
+        world.resource::<PlaceIndex>(),
+        source,
+        here,
+        world.resource::<Clock>().now,
+        world.get::<KnownPlaces>(entity),
+        agent_role(world, entity),
+        access,
+    )
+}
+
+/// Bedingungen eines Tasks (`conditions`).
+fn task_conditions_hold(
+    conditions: &[TaskCondition],
+    needs: &Needs,
+    role: Option<(&Role, &RoleDef)>,
+) -> bool {
+    conditions.iter().all(|c| match c {
+        TaskCondition::NeedBelow(need, limit) => needs.values.get(need).is_some_and(|v| v < limit),
+        TaskCondition::HasRole(id) => role.is_some_and(|(r, _)| r.role_id == *id),
+    })
+}
+
+/// [`task_conditions_hold`] für die Ausführung (Untertasks), Bedürfnisse jetzt.
+pub(crate) fn task_conditions_hold_in_world(
+    world: &World,
+    entity: Entity,
+    conditions: &[TaskCondition],
+) -> bool {
+    if conditions.is_empty() {
+        return true;
+    }
+    let Some(needs) = world.get::<Needs>(entity) else {
+        return false;
+    };
+    let now = world.resource::<Clock>().now;
+    let needs = needs_at(needs, now, world.resource::<NeedRates>(), &NeedGains::new());
+    task_conditions_hold(conditions, &needs, agent_role(world, entity))
 }
 
 /// Zugangskontext eines Agenten (ohne Zeit): Haushalt aus der Wohnung,
@@ -714,10 +888,21 @@ fn access_context(
 
 /// Kandidatenorte in der Reihenfolge der Stufen, ohne Duplikate.
 fn candidate_places(places: &PlaceIndex, view: &AgentView) -> Vec<(PlaceId, CandidateTier)> {
+    match view.location {
+        Some(here) => candidate_places_from(places, here, view.known, view.role),
+        None => Vec::new(),
+    }
+}
+
+/// Kandidatenorte von `here` aus: aktueller Raum, Gebäude, bekannte Orte
+/// (jeweils die ganze Einheit).
+fn candidate_places_from(
+    places: &PlaceIndex,
+    here: PlaceId,
+    known_places: Option<&KnownPlaces>,
+    role: Option<(&Role, &RoleDef)>,
+) -> Vec<(PlaceId, CandidateTier)> {
     let mut out = Vec::new();
-    let Some(here) = view.location else {
-        return out;
-    };
     let mut seen = BTreeSet::new();
     let mut push = |p: PlaceId, tier: CandidateTier, out: &mut Vec<_>| {
         if seen.insert(p) {
@@ -729,13 +914,13 @@ fn candidate_places(places: &PlaceIndex, view: &AgentView) -> Vec<(PlaceId, Cand
         push(p, CandidateTier::Building, &mut out);
     }
     let mut known = Vec::new();
-    if let Some(k) = view.known {
+    if let Some(k) = known_places {
         known.extend(k.home);
     }
-    if let Some((role, _)) = view.role {
+    if let Some((role, _)) = role {
         known.extend(role.workplace);
     }
-    if let Some(k) = view.known {
+    if let Some(k) = known_places {
         known.extend(k.permanent.iter().copied());
         known.extend(k.recent.iter().rev());
     }
@@ -787,18 +972,7 @@ fn score_agent(
         // Schicht (Notiz 0012) oder am Ende der Schlafenszeit (Notiz 0014).
         // Erst berechnet, wenn ein Objekt hier eine solche Interaktion anbietet.
         let mut alarm: Option<Option<SimTime>> = None;
-        let mut alarm_here = || {
-            *alarm.get_or_insert_with(|| {
-                let before_work = view.next_shift.and_then(|shift| {
-                    let work = view.role.and_then(|(r, _)| r.workplace)?;
-                    let route = places.route_ticks(place, work, &view.access)?;
-                    Some(SimTime::from_ticks(
-                        shift.ticks().saturating_sub(route + WAKE_BUFFER_TICKS),
-                    ))
-                });
-                [before_work, view.bedtime_end].into_iter().flatten().min()
-            })
-        };
+        let mut alarm_here = || *alarm.get_or_insert_with(|| alarm_at(view, places, place));
         for &(object_id, object_entity) in objects {
             let (Some(object), Some(state)) = (
                 world.get::<SmartObject>(object_entity),
@@ -831,7 +1005,7 @@ fn score_agent(
                 // könnte, wird nicht angeboten (Notiz 0013). Ausgenommen sind
                 // Pflichten und Interaktionen mit Wecker.
                 if !interaction.ends_before_work
-                    && !view.is_duty(interaction)
+                    && !view.is_duty(&interaction.tags)
                     && view.must_leave_before(
                         view.now + route_ticks + interaction.duration.max_ticks(),
                     )
@@ -860,10 +1034,12 @@ fn score_agent(
                 {
                     continue; // Vertrag nicht erfüllt oder von anderen reserviert
                 }
-                let scored = score_interaction(
+                let scored = score_task(
                     view,
                     curves,
-                    interaction,
+                    &interaction.advertises,
+                    &interaction.tags,
+                    view.is_duty(&interaction.tags),
                     alarm,
                     CandidateScore {
                         object_id,
@@ -877,39 +1053,422 @@ fn score_agent(
                         need_terms: Vec::new(),
                         duty: 0.0,
                         route_cost: 0.0,
-                        money_cost: 0.0,
+                        money_cost: money_cost(
+                            interaction_price(&interaction.effects),
+                            view.money,
+                            view.personality.thrift,
+                        ),
                         plan_penalty: 0.0,
                         plan_bonus: 0.0,
                         preference: 0.0,
                         total: 0.0,
+                        task_id: interaction.id.clone(),
+                        bindings: BTreeMap::from([(
+                            OBJECT_BINDING.to_owned(),
+                            Binding::Object(object_id),
+                        )]),
+                        claim_route_ticks: Some(route_ticks),
+                        last_arrival: view.now + route_ticks,
+                        duration_ticks: route_ticks + expected_ticks(interaction),
+                        abort_penalty: view.abort_penalty(&interaction.id),
                     },
                 );
                 // Nicht endliche Scores würden `total_cmp` nach vorn sortieren.
-                if scored.total.is_finite() && has_occasion(&scored, interaction) {
+                if scored.total.is_finite() && has_occasion(&scored, &interaction.advertises) {
                     out.push(scored);
                 }
             }
         }
     }
+    score_defined_tasks(view, places, world, curves, &mut out);
     // Absteigend nach Score; Gleichstand nach stabiler ID.
     out.sort_by(|a, b| {
         b.total
             .total_cmp(&a.total)
             .then(a.object_id.cmp(&b.object_id))
             .then_with(|| a.interaction_id.cmp(&b.interaction_id))
+            .then_with(|| a.task_id.cmp(&b.task_id))
     });
     out
 }
 
-/// Score-Formel aus dem Projektplan für einen Kandidaten.
-fn score_interaction(
+/// Weckzeit für Interaktionen mit Wecker an `place`: vor der Schicht
+/// (Notiz 0012) oder am Ende der Schlafenszeit (Notiz 0014).
+fn alarm_at(view: &AgentView, places: &PlaceIndex, place: PlaceId) -> Option<SimTime> {
+    let before_work = view.next_shift.and_then(|shift| {
+        let work = view.role.and_then(|(r, _)| r.workplace)?;
+        let route = places.route_ticks(place, work, &view.access)?;
+        Some(SimTime::from_ticks(
+            shift.ticks().saturating_sub(route + WAKE_BUFFER_TICKS),
+        ))
+    });
+    [before_work, view.bedtime_end].into_iter().flatten().min()
+}
+
+/// Erwartete Dauer einer Interaktion: Mitte ihres Bereichs (Notiz 0021).
+fn expected_ticks(interaction: &city_content::Interaction) -> u64 {
+    (interaction.duration.min_ticks() + interaction.duration.max_ticks()) / 2
+}
+
+/// Stand der Schätzung eines zusammengesetzten Tasks.
+#[derive(Clone, Debug)]
+struct TaskEstimate {
+    /// Summe der Wege.
+    route_ticks: u64,
+    /// Ziel und Ort des ersten `Interact`-Schritts.
+    first: Option<(StepTarget, PlaceId)>,
+    /// Weg zum ersten Ziel, wenn der erste Schritt ein `Interact` auf oberster
+    /// Ebene ist (siehe [`CandidateScore::claim_route_ticks`]).
+    claim_route_ticks: Option<u64>,
+    /// Ein ausführbarer Schritt wurde schon geschätzt.
+    leaf_seen: bool,
+    last_arrival: SimTime,
+    /// Geschätzter Ort nach dem bisher geschätzten Schritt.
+    pos: PlaceId,
+    /// Erwartete Uhr (erwartete Dauern).
+    clock: SimTime,
+    /// Ungünstigste Uhr (längste Dauern, volle Zeitlimits).
+    worst: SimTime,
+    /// Summe der Preise der bisher geschätzten `Interact`-Schritte
+    /// (`economy::interaction_price`): Geldkosten-Term des Tasks und
+    /// erwarteter Kassenstand für `MoneyAtLeast` späterer Schritte.
+    price: Money,
+}
+
+/// Bewertet die zusammengesetzten Tasks aus `tasks.ron` (Notiz 0021). Tasks
+/// mit `inputs` sind nur als `SubTask` nutzbar und keine Kandidaten.
+fn score_defined_tasks(
+    view: &AgentView,
+    places: &PlaceIndex,
+    world: &World,
+    curves: &NeedCurves,
+    out: &mut Vec<CandidateScore>,
+) {
+    let catalog = world.resource::<TaskCatalog>();
+    if catalog.tasks.values().all(|t| !t.def.inputs.is_empty()) {
+        return;
+    }
+    let Some(here) = view.location else {
+        return;
+    };
+    let tiers: BTreeMap<PlaceId, CandidateTier> =
+        candidate_places(places, view).into_iter().collect();
+    for spec in catalog.tasks.values() {
+        if let Some(c) = score_defined_task(view, places, world, curves, spec, here, &tiers) {
+            out.push(c);
+        }
+    }
+}
+
+/// Schätzt und bewertet einen zusammengesetzten Task. Kandidat nur, wenn alle
+/// Ziele erreichbar und bei der geschätzten Ankunft zugänglich sind, die
+/// Interaktionsverträge gelten und der Task nicht über den Aufbruch zur
+/// Schicht hinaus laufen könnte (außer Pflichten).
+fn score_defined_task(
+    view: &AgentView,
+    places: &PlaceIndex,
+    world: &World,
+    curves: &NeedCurves,
+    spec: &TaskSpec,
+    here: PlaceId,
+    tiers: &BTreeMap<PlaceId, CandidateTier>,
+) -> Option<CandidateScore> {
+    let def = &spec.def;
+    if !def.inputs.is_empty() || !task_conditions_hold(&def.conditions, &view.needs, view.role) {
+        return None;
+    }
+    let mut bindings = BTreeMap::new();
+    for (name, source) in &def.bind_at_start {
+        let value = resolve_binding_source(
+            places,
+            source,
+            here,
+            view.now,
+            view.known,
+            view.role,
+            &view.access,
+        )?;
+        bindings.insert(name.clone(), value);
+    }
+    let start_bindings = bindings.clone();
+    let mut est = TaskEstimate {
+        route_ticks: 0,
+        first: None,
+        claim_route_ticks: None,
+        leaf_seen: false,
+        last_arrival: view.now,
+        pos: here,
+        clock: view.now,
+        worst: view.now,
+        price: Money::ZERO,
+    };
+    estimate_steps(
+        view,
+        places,
+        world,
+        &def.steps,
+        &mut bindings,
+        &mut est,
+        true,
+        0,
+    )?;
+    let (target, place) = est.first.clone()?;
+    let duration_ticks = est.clock - view.now;
+    if spec.max_ticks.is_some_and(|max| duration_ticks > max) {
+        return None; // liefe sicher in das Zeitlimit
+    }
+    let is_duty = view.is_duty(&def.allowed_in);
+    if !is_duty && view.must_leave_before(est.worst) {
+        return None;
+    }
+    let scored = score_task(
+        view,
+        curves,
+        &def.advertises,
+        &def.allowed_in,
+        is_duty,
+        None,
+        CandidateScore {
+            object_id: target.object_id,
+            object_entity: target.object_entity,
+            interaction_id: target.interaction_id,
+            slot: target.slot,
+            place,
+            tier: tiers
+                .get(&place)
+                .copied()
+                .unwrap_or(CandidateTier::KnownPlace),
+            route_ticks: est.route_ticks,
+            is_staff: view.is_staff(places, place),
+            need_terms: Vec::new(),
+            duty: 0.0,
+            route_cost: 0.0,
+            money_cost: money_cost(est.price, view.money, view.personality.thrift),
+            plan_penalty: 0.0,
+            plan_bonus: 0.0,
+            preference: 0.0,
+            total: 0.0,
+            task_id: def.id.clone(),
+            bindings: start_bindings,
+            claim_route_ticks: est.claim_route_ticks,
+            last_arrival: est.last_arrival,
+            duration_ticks,
+            abort_penalty: view.abort_penalty(&def.id),
+        },
+    );
+    (scored.total.is_finite() && has_occasion(&scored, &def.advertises)).then_some(scored)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn estimate_steps(
+    view: &AgentView,
+    places: &PlaceIndex,
+    world: &World,
+    steps: &[StepDef],
+    bindings: &mut BTreeMap<String, Binding>,
+    est: &mut TaskEstimate,
+    top_level: bool,
+    depth: u8,
+) -> Option<()> {
+    for (i, step) in steps.iter().enumerate() {
+        estimate_step(
+            view,
+            places,
+            world,
+            step,
+            bindings,
+            est,
+            top_level && i == 0,
+            depth,
+        )?;
+    }
+    Some(())
+}
+
+/// Schätzt einen Schritt mit denselben Funktionen wie die Ausführung
+/// (`PlaceIndex::route`, `tasks::select_object`), damit die geschätzte
+/// Ankunft der echten entspricht. `claimable`: erster Schritt auf oberster
+/// Ebene.
+#[allow(clippy::too_many_arguments)]
+fn estimate_step(
+    view: &AgentView,
+    places: &PlaceIndex,
+    world: &World,
+    step: &StepDef,
+    bindings: &mut BTreeMap<String, Binding>,
+    est: &mut TaskEstimate,
+    claimable: bool,
+    depth: u8,
+) -> Option<()> {
+    let lookup = |bindings: &BTreeMap<String, Binding>, reference: &str| {
+        bindings.get(binding_name(reference)?).copied()
+    };
+    match step {
+        StepDef::Interact {
+            id, tag, at, bind, ..
+        } => {
+            let matcher = InteractionMatch::of(id, tag)?;
+            // Erwarteter Kassenstand beim Start dieses Schritts: Die Preise
+            // früherer Schritte bucht deren Abschluss (Notiz 0019).
+            let balance = view.money.map(|m| m - est.price);
+            let (target, place, route) = match lookup(bindings, at)? {
+                Binding::Object(object) => {
+                    let (target, place) = target_at_object(world, object, matcher)?;
+                    let route =
+                        places.route_ticks_on_arrival(est.pos, place, est.clock, &view.access)?;
+                    if !target_startable(
+                        world,
+                        view.id,
+                        &target,
+                        view.is_staff(places, place),
+                        balance,
+                    ) {
+                        return None;
+                    }
+                    (target, place, route)
+                }
+                Binding::Place(at) => {
+                    let staff = |p: PlaceId| view.is_staff(places, p);
+                    let selected = select_object(
+                        world,
+                        view.id,
+                        est.pos,
+                        est.clock,
+                        at,
+                        matcher,
+                        &view.access,
+                        &staff,
+                        balance,
+                    )?;
+                    (selected.target, selected.place, selected.route_ticks)
+                }
+            };
+            let interaction = world
+                .resource::<ObjectCatalog>()
+                .interactions
+                .get(&target.interaction_id)?;
+            let arrival = est.clock + route;
+            // Wecker und Weckreiz wie bei Ein-Schritt-Tasks: Ankunft nach der
+            // Weckzeit ergäbe nur einen Tick.
+            let need_wake = need_wake_time(
+                interaction,
+                &view.needs,
+                world.resource::<NeedRates>(),
+                view.now,
+            );
+            let alarm = interaction
+                .ends_before_work
+                .then(|| alarm_at(view, places, place))
+                .flatten()
+                .into_iter()
+                .chain(need_wake)
+                .min();
+            if alarm.is_some_and(|alarm| arrival >= alarm) {
+                return None;
+            }
+            if !est.leaf_seen && claimable {
+                est.claim_route_ticks = Some(route);
+            }
+            est.leaf_seen = true;
+            est.route_ticks += route;
+            est.last_arrival = arrival;
+            est.clock = arrival + expected_ticks(interaction);
+            est.worst = est.worst + route + interaction.duration.max_ticks();
+            est.price += interaction_price(&interaction.effects);
+            est.pos = place;
+            if let Some(name) = bind {
+                bindings.insert(name.clone(), Binding::Object(target.object_id));
+            }
+            if est.first.is_none() {
+                est.first = Some((target, place));
+            }
+        }
+        StepDef::GoTo(target) => {
+            let place = binding_place(world, lookup(bindings, target)?)?;
+            let route = places.route_ticks_on_arrival(est.pos, place, est.clock, &view.access)?;
+            let arrival = est.clock + route;
+            est.leaf_seen = true;
+            est.route_ticks += route;
+            est.last_arrival = arrival;
+            est.clock = arrival;
+            est.worst = est.worst + route;
+            est.pos = place;
+        }
+        StepDef::Wait { until, timeout } => {
+            est.leaf_seen = true;
+            let limit = timeout.to_ticks();
+            if !wait_condition_holds(world, bindings, until) {
+                est.clock = est.clock + limit;
+            }
+            est.worst = est.worst + limit;
+        }
+        StepDef::FirstOf(alternatives) => {
+            // Wie die Ausführung (`execution::applicable`): die erste
+            // Alternative, die geht, mit Zugang bei Ankunft über
+            // `route_ticks_on_arrival`. Strenger als dort sind nur Wecker,
+            // Weckreiz und die späteren Schritte eines Untertasks (Notiz 0021).
+            for alt in alternatives {
+                let mut b = bindings.clone();
+                let mut e = est.clone();
+                if estimate_step(view, places, world, alt, &mut b, &mut e, false, depth).is_some() {
+                    *bindings = b;
+                    *est = e;
+                    return Some(());
+                }
+            }
+            return None;
+        }
+        StepDef::SubTask { task, pass } => {
+            if depth >= MAX_SUBTASK_DEPTH {
+                return None;
+            }
+            let spec = task_spec(world, task)?;
+            if !task_conditions_hold(&spec.def.conditions, &view.needs, view.role) {
+                return None;
+            }
+            let mut sub = BTreeMap::new();
+            for (name, reference) in pass {
+                sub.insert(name.clone(), lookup(bindings, reference)?);
+            }
+            for (name, source) in &spec.def.bind_at_start {
+                let value = resolve_binding_source(
+                    places,
+                    source,
+                    est.pos,
+                    est.clock,
+                    view.known,
+                    view.role,
+                    &view.access,
+                )?;
+                sub.insert(name.clone(), value);
+            }
+            estimate_steps(
+                view,
+                places,
+                world,
+                &spec.def.steps,
+                &mut sub,
+                est,
+                false,
+                depth + 1,
+            )?;
+        }
+    }
+    Some(())
+}
+
+/// Score-Formel aus dem Projektplan für einen Task (Werbung und Tags der
+/// Interaktion bzw. des Tasks). Den Geldkosten-Term setzt der Aufrufer in `c`
+/// (Preis der Interaktion bzw. Summe der `Interact`-Schritte, Notiz 0019).
+fn score_task(
     view: &AgentView,
     curves: &NeedCurves,
-    interaction: &city_content::Interaction,
+    advertises: &BTreeMap<String, i32>,
+    tags: &[String],
+    is_duty: bool,
     alarm: Option<SimTime>,
     mut c: CandidateScore,
 ) -> CandidateScore {
-    let is_duty = view.is_duty(interaction);
     // Minuten im harten Arbeitsblock; vor der Schicht 0, sobald es Zeit ist
     // aufzubrechen (Weg plus Vorlauf, Notiz 0013).
     let in_shift = view.block.and_then(|(block, start)| {
@@ -925,7 +1484,7 @@ fn score_interaction(
             (None, None) => false,
         };
     let duty_minutes = in_shift.or(leaving_for_shift.then_some(0));
-    for (need, &advertised) in &interaction.advertises {
+    for (need, &advertised) in advertises {
         if need == DUTY_PRESSURE {
             if is_duty && c.is_staff {
                 let minutes = duty_minutes;
@@ -954,12 +1513,7 @@ fn score_interaction(
     c.route_cost =
         ROUTE_COST_PER_MINUTE * (c.route_ticks as f32 / SimTime::TICKS_PER_MINUTE as f32);
     c.plan_penalty = match view.block {
-        Some((block, _))
-            if !interaction
-                .tags
-                .iter()
-                .any(|t| block.allowed_tags.contains(t)) =>
-        {
+        Some((block, _)) if !tags.iter().any(|t| block.allowed_tags.contains(t)) => {
             match block.hardness {
                 // Der Weg zur Schicht beginnt noch im Block davor.
                 _ if is_duty && c.is_staff && leaving_for_shift => 0.0,
@@ -986,23 +1540,19 @@ fn score_interaction(
         Some((block, _))
             if block.kind.is_bedtime()
                 && block.hardness == BlockHardness::Hard
-                && interaction.tags.iter().any(|t| t == SLEEP_TAG) =>
+                && tags.iter().any(|t| t == SLEEP_TAG) =>
         {
             PLAN_BONUS_BEDTIME
         }
         _ => 0.0,
     };
-    c.preference = view.personality.preference(&interaction.tags);
-    c.money_cost = money_cost(
-        interaction_price(&interaction.effects),
-        view.money,
-        view.personality.thrift,
-    );
+    c.preference = view.personality.preference(tags);
     c.total =
         c.need_terms.iter().map(|t| t.score).sum::<f32>() + c.duty - c.route_cost - c.plan_penalty
             + c.plan_bonus
             + c.preference
-            - c.money_cost;
+            - c.money_cost
+            - c.abort_penalty;
     c
 }
 
@@ -1011,11 +1561,11 @@ fn score_interaction(
 /// nach [`PRIMARY_NEED_SHARE`]). Ausgenommen sind Pflichten, Interaktionen ohne
 /// bewertetes Bedürfnis (z. B. Reisen) und Schlaf in der Schlafenszeit
 /// (Planbonus, Notiz 0014).
-fn has_occasion(c: &CandidateScore, interaction: &city_content::Interaction) -> bool {
+fn has_occasion(c: &CandidateScore, advertises: &BTreeMap<String, i32>) -> bool {
     if c.duty > 0.0 || c.plan_bonus > 0.0 {
         return true;
     }
-    let advertised = |t: &NeedTerm| interaction.advertises.get(&t.need).map_or(0, |&a| a);
+    let advertised = |t: &NeedTerm| advertises.get(&t.need).map_or(0, |&a| a);
     let Some(largest) = c.need_terms.iter().map(advertised).max().filter(|&a| a > 0) else {
         return true;
     };
@@ -1055,28 +1605,22 @@ fn evaluate(
         entity,
         busy_until: world.get::<ActiveInteraction>(entity).map(|a| a.ends_at),
         is_player: world.get::<PlayerControlled>(entity).is_some(),
-        travelling: world
+        executing: world
             .get::<CurrentTask>(entity)
-            .is_some_and(CurrentTask::is_travelling),
+            .is_some_and(CurrentTask::awaits_execution),
         access: AccessContext::default(),
         candidates: Vec::new(),
         block: block.map(|(b, ..)| (b.kind, b.hardness)),
         block_end: block.map(|(.., end)| end),
         departure: None,
     };
-    if eval.busy_until.is_some() || eval.is_player || eval.travelling {
+    if eval.busy_until.is_some() || eval.is_player || eval.executing {
         return eval;
     }
     let Some(needs) = world.get::<Needs>(entity) else {
         return eval;
     };
-    let role = world.get::<Role>(entity).and_then(|r| {
-        world
-            .resource::<RoleCatalog>()
-            .roles
-            .get(&r.role_id)
-            .map(|def| (r, def))
-    });
+    let role = agent_role(world, entity);
     let known = world.get::<KnownPlaces>(entity);
     let access = access_context(places, world.resource::<PlaceLocks>(), known, role);
     let location = world.get::<Location>(entity).map(|l| l.place);
@@ -1126,6 +1670,7 @@ fn evaluate(
         departure,
         bedtime_end: plans.and_then(|p| p.bedtime_end(now)),
         access,
+        penalties: world.get::<TaskPenalties>(entity),
         money: household_balance(world, entity),
     };
     eval.candidates = {
@@ -1226,7 +1771,9 @@ pub fn decide_actions(world: &mut World) {
     // Phase 4: Anwenden sequentiell nach AgentId.
     crate::trace_span!("decide_apply");
     for pick in picks {
-        let won = winners.contains(&pick.id);
+        // Tasks ohne Slot im ersten Schritt konkurrieren um nichts.
+        let unclaimed = pick.claim().is_some_and(|c| c.claim_route_ticks.is_none());
+        let won = unclaimed || winners.contains(&pick.id);
         apply_pick(world, now, pick, won, logging);
     }
 }
@@ -1257,7 +1804,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         id,
         entity,
         busy_until,
-        travelling,
+        executing,
         access,
         is_player,
         candidates,
@@ -1279,14 +1826,16 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
     }
 
     // Spieler: kein Zufallswurf, keine neue Weckung, kein Protokolleintrag.
-    // Unterwegs: Die Ankunft verarbeitet `execution::advance_travel`.
-    if is_player || travelling {
+    // Unterwegs oder wartend: Das verarbeitet `execution::advance_tasks`.
+    if is_player || executing {
         return None;
     }
 
-    // Läuft eine Interaktion, weckt ihr Abschluss den Agenten (TaskEnded).
+    // Läuft eine Interaktion, weckt ihr Abschluss den Agenten (TaskEnded),
+    // spätestens die Höchstdauer des Tasks.
     if let Some(ends_at) = busy_until {
-        schedule_wake(world, id, entity, (ends_at + 1).max(now + 1));
+        let wake = interaction_wake(world.get::<CurrentTask>(entity), ends_at, now);
+        schedule_wake(world, id, entity, wake);
         return None;
     }
 
@@ -1318,10 +1867,13 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
 fn resolve_claims(now: SimTime, picks: &[Pick]) -> BTreeSet<AgentId> {
     let mut best: BTreeMap<SlotKey, (SimTime, AgentId)> = BTreeMap::new();
     for pick in picks {
-        let Some(c) = pick.claim() else {
+        let Some((c, route)) = pick
+            .claim()
+            .and_then(|c| c.claim_route_ticks.map(|r| (c, r)))
+        else {
             continue;
         };
-        let bid = (now + c.route_ticks, pick.id);
+        let bid = (now + route, pick.id);
         best.entry(SlotKey::new(c.object_id, c.slot.clone()))
             .and_modify(|b| *b = (*b).min(bid))
             .or_insert(bid);
@@ -1360,6 +1912,11 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
         }
     };
 
+    // Auslöser dieser Entscheidung, gelesen vor dem Start: Endet oder bricht
+    // ein Task schon in `begin_task` ab, setzen `finish_task` bzw.
+    // `abort_task` bereits den Auslöser der nächsten.
+    let trigger = world.get::<DecisionLog>(entity).map(|log| log.next_trigger);
+
     // `begin_task` plant die nächste Weckung selbst; sonst geschieht es hier.
     let mut began = false;
     let (outcome, next_wake, next_trigger) = match chosen.map(|i| &candidates[i]) {
@@ -1388,39 +1945,7 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
         }
         Some(c) => {
             began = true;
-            let choice = TaskChoice {
-                object_id: c.object_id,
-                object_entity: c.object_entity,
-                interaction_id: c.interaction_id.clone(),
-                slot: c.slot.clone(),
-                place: c.place,
-                is_staff: c.is_staff,
-            };
-            match begin_task(world, id, entity, choice, &access) {
-                BeginOutcome::Interacting { ends_at } => (
-                    DecisionOutcome::Started { ends_at },
-                    (ends_at + 1).max(now + 1),
-                    DecisionTrigger::TaskEnded,
-                ),
-                BeginOutcome::Travelling {
-                    leg_arrival,
-                    arrival,
-                } => (
-                    DecisionOutcome::Travelling { arrival },
-                    leg_arrival,
-                    DecisionTrigger::TaskEnded,
-                ),
-                BeginOutcome::SlotTaken => (
-                    DecisionOutcome::SlotTaken,
-                    now + 1,
-                    DecisionTrigger::SlotTaken,
-                ),
-                BeginOutcome::Unreachable => (
-                    DecisionOutcome::Unreachable,
-                    now + 1,
-                    DecisionTrigger::TaskAborted,
-                ),
-            }
+            start_candidate(world, id, entity, c, &access)
         }
     };
 
@@ -1428,8 +1953,8 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
         schedule_wake(world, id, entity, next_wake);
     }
 
-    if let Some(mut log) = world.get_mut::<DecisionLog>(entity) {
-        let trigger = std::mem::replace(&mut log.next_trigger, next_trigger);
+    if let (Some(trigger), Some(mut log)) = (trigger, world.get_mut::<DecisionLog>(entity)) {
+        log.next_trigger = next_trigger;
         if logging {
             let considered = candidates.len();
             let mut top = candidates;
@@ -1447,6 +1972,101 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
             });
         }
     }
+}
+
+/// Wahl eines Kandidaten für die Ausführung: Task, Bindings und, wenn um
+/// einen Slot konkurriert wurde, das Ziel des ersten Schritts.
+fn task_choice(c: &CandidateScore) -> TaskChoice {
+    TaskChoice {
+        task_id: c.task_id.clone(),
+        bindings: c.bindings.clone(),
+        first_target: c.claim_route_ticks.map(|_| StepTarget {
+            object_id: c.object_id,
+            object_entity: c.object_entity,
+            interaction_id: c.interaction_id.clone(),
+            slot: c.slot.clone(),
+        }),
+    }
+}
+
+/// Beginnt den Task eines Kandidaten (Phase 4): Ergebnis, nächste Weckung
+/// (plant `begin_task` selbst) und Auslöser der nächsten Entscheidung.
+fn start_candidate(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    c: &CandidateScore,
+    access: &AccessContext,
+) -> (DecisionOutcome, SimTime, DecisionTrigger) {
+    let now = world.resource::<Clock>().now;
+    let outcome = begin_task(world, id, entity, task_choice(c), access);
+    let scheduled = world.get::<SimLod>(entity).map(|l| l.next_wake);
+    let wake = |fallback: SimTime| scheduled.unwrap_or(fallback);
+    match outcome {
+        BeginOutcome::Interacting { ends_at } => (
+            DecisionOutcome::Started { ends_at },
+            wake((ends_at + 1).max(now + 1)),
+            DecisionTrigger::TaskEnded,
+        ),
+        BeginOutcome::Travelling {
+            leg_arrival,
+            arrival,
+        } => (
+            DecisionOutcome::Travelling { arrival },
+            wake(leg_arrival),
+            DecisionTrigger::TaskEnded,
+        ),
+        BeginOutcome::Waiting { until } => (
+            DecisionOutcome::Waiting { until },
+            wake(until),
+            DecisionTrigger::TaskEnded,
+        ),
+        BeginOutcome::Finished => (
+            DecisionOutcome::Completed,
+            wake(now + 1),
+            DecisionTrigger::TaskEnded,
+        ),
+        BeginOutcome::Aborted(reason) => (
+            DecisionOutcome::Aborted(reason),
+            wake(now + 1),
+            DecisionTrigger::TaskAborted,
+        ),
+        BeginOutcome::SlotTaken => (
+            DecisionOutcome::SlotTaken,
+            wake(now + 1),
+            DecisionTrigger::SlotTaken,
+        ),
+        BeginOutcome::Unreachable => (
+            DecisionOutcome::Unreachable,
+            wake(now + 1),
+            DecisionTrigger::TaskAborted,
+        ),
+    }
+}
+
+/// Testhilfe: bewertet den Agenten jetzt und beginnt den Task `task_id`, wenn
+/// er ein gültiger Kandidat ist (ohne Zufallswahl und ohne Slot-Konkurrenz).
+/// Liefert den Kandidaten und das Ergebnis.
+#[cfg(test)]
+pub(crate) fn begin_candidate_for_test(
+    world: &mut World,
+    id: AgentId,
+    task_id: &str,
+) -> Option<(CandidateScore, DecisionOutcome)> {
+    let entity = *world.resource::<AgentIndex>().0.get(&id)?;
+    let eval = evaluate(world, id, entity, objects_by_place(world));
+    let c = eval.candidates.into_iter().find(|c| c.task_id == task_id)?;
+    let (outcome, ..) = start_candidate(world, id, entity, &c, &eval.access);
+    Some((c, outcome))
+}
+
+/// Testhilfe: alle gültigen Kandidaten des Agenten jetzt (absteigend).
+#[cfg(test)]
+pub(crate) fn candidates_for_test(world: &World, id: AgentId) -> Vec<CandidateScore> {
+    let Some(&entity) = world.resource::<AgentIndex>().0.get(&id) else {
+        return Vec::new();
+    };
+    evaluate(world, id, entity, objects_by_place(world)).candidates
 }
 
 #[cfg(test)]

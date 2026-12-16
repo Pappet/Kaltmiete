@@ -4,6 +4,7 @@ use crate::district::{DistrictDef, DistrictLayout, Occupancy};
 use crate::names::NameLists;
 use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile};
 use crate::roles::{RoleDef, RolesFile};
+use crate::tasks::{TaskDef, TasksFile, check_tasks};
 use crate::validator::{Issues, Rule, ValidationRules, district_scope};
 use city_core::PlaceId;
 use city_core::rules::{Condition, Effect, MoneyParty};
@@ -40,6 +41,9 @@ pub struct Registry {
     pub roles: BTreeMap<String, RoleDef>,
     pub objects: BTreeMap<String, ObjectType>,
     pub interactions: BTreeMap<String, Interaction>,
+    /// Zusammengesetzte Tasks (`tasks.ron`, optional). Jede Interaktion ist
+    /// zusätzlich ein impliziter Task mit einem Schritt (Notiz 0021).
+    pub tasks: BTreeMap<String, TaskDef>,
     /// Namenslisten (`names.ron`), optional wie Objekte und Interaktionen.
     pub names: Option<NameLists>,
     /// Balancing-Profil (`balance.ron`); fehlt die Datei, gelten die
@@ -92,6 +96,11 @@ impl Registry {
         if let Some(file) = read_collecting::<ObjectsFile>(root, "objects.ron", false, issues) {
             for object in file.objects {
                 issues.check(Rule::Schema, "objects.ron", registry.insert_object(object));
+            }
+        }
+        if let Some(file) = read_collecting::<TasksFile>(root, "tasks.ron", false, issues) {
+            for task in file.tasks {
+                issues.check(Rule::Schema, "tasks.ron", registry.insert_task(task));
             }
         }
         registry.names = read_collecting(root, "names.ron", false, issues);
@@ -160,6 +169,30 @@ impl Registry {
         }
         self.interactions
             .insert(interaction.id.clone(), interaction);
+        Ok(())
+    }
+
+    pub fn insert_task(&mut self, task: TaskDef) -> Result<(), ContentError> {
+        if self.tasks.contains_key(&task.id) {
+            return Err(ContentError::DuplicateId {
+                kind: "tasks",
+                id: task.id,
+            });
+        }
+        self.tasks.insert(task.id.clone(), task);
+        Ok(())
+    }
+
+    /// Lädt Tasks im Format von `tasks.ron` aus einem RON-String (z. B. für
+    /// Tests). Geprüft wird erst mit [`Self::validate`].
+    pub fn load_tasks_str(&mut self, ron_str: &str) -> Result<(), ContentError> {
+        let file: TasksFile = ron::from_str(ron_str).map_err(|source| ContentError::Ron {
+            path: PathBuf::from("<inline>"),
+            source: Box::new(source),
+        })?;
+        for task in file.tasks {
+            self.insert_task(task)?;
+        }
         Ok(())
     }
 
@@ -497,6 +530,7 @@ impl Registry {
             }
         }
 
+        check_tasks(self, issues);
         self.check_district_references(issues);
         if let Some(names) = &self.names {
             issues.check(Rule::Schema, "names.ron", names.validate());

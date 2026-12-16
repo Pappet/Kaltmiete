@@ -1,0 +1,49 @@
+#![enable(implicit_some)]
+// Zusammengesetzte Aktionen (Umsetzungsplan M2, Aufgabe 2.1; Notiz 0021).
+//
+// Jede Interaktion aus `interactions.ron` ist schon ein Task mit einem Schritt
+// (gleiche ID). Hier stehen nur Tasks aus mehreren Schritten.
+//
+// Format:
+//   Task(
+//       id: "…",                          // stabile ID, keine Interaktions-ID
+//       bind_at_start: { "shop": BestPlaceOfType("bakery"), "home": Home },
+//       inputs: ["food"],                 // nur als SubTask nutzbar, per `pass`
+//       conditions: [ NeedBelow("hunger", 60.0), HasRole("baker") ],
+//       advertises: { "hunger": 35 },     // Gewinn des ganzen Tasks
+//       allowed_in: ["eat"],              // erlaubte Planblock-Tags
+//       steps: [
+//           GoTo("$shop"),
+//           Interact(id: "…" | tag: "…", at: "$shop", bind: "counter",
+//                    compensate: Test("$counter"), discharges: ["$…"]),
+//           Wait(until: ObjectFlag("$counter", "broken", false), timeout: Minutes(10)),
+//           FirstOf([ …, … ]),
+//           SubTask(task: "…", pass: { "food": "$counter" }),
+//       ],
+//       max_duration: Minutes(120),
+//   )
+//
+// Bindings werden als "$name" gelesen; ein gebundenes Ziel wird nie neu
+// gesucht. `Wait(until: ObjectFlag(…))` braucht ein Objekt-Binding (aus
+// `bind`) und ein Flag, das ein Objekttyp in `state` führt. Ein Task, den
+// Bewohner selbst wählen sollen, braucht mindestens einen `Interact`-Schritt. `Queue` (2.2) und `Order` (2.8) sowie die Kompensationen
+// `ReturnGoods` (2.3) und `CancelOrder` (2.8) folgen.
+//
+// In M1 und bis 2.3 gibt es noch keinen zusammengesetzten Task, den Bewohner
+// selbst wählen. Der Baustein unten hat eine Eingabe und ist deshalb nur als
+// Untertask nutzbar; er zeigt das Format im echten Content.
+TasksFile(
+    tasks: [
+        Task(
+            id: "hygiene.wash_hands_at",
+            name: "Hände waschen (Baustein)",
+            inputs: ["place"],
+            advertises: { "hygiene": 15 },
+            allowed_in: ["hygiene"],
+            steps: [
+                Interact(id: "faucet.wash_hands", at: "$place"),
+            ],
+            max_duration: Minutes(30),
+        ),
+    ],
+)

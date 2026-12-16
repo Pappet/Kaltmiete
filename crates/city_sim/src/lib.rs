@@ -34,6 +34,7 @@ pub mod objects;
 pub mod population;
 pub mod reservations;
 pub mod scheduler;
+pub mod tasks;
 pub mod world;
 
 #[cfg(test)]
@@ -65,4 +66,8 @@ pub use population::{
 };
 pub use reservations::{RESERVATION_TOLERANCE, Reservation, Reservations, SlotKey};
 pub use scheduler::{LodLevel, SimLod};
+pub use tasks::{
+    ABORT_PENALTY, ABORT_PENALTY_TICKS, Binding, CompensationKind, RegisteredCompensation,
+    StepTarget, TaskCatalog, TaskFrame, TaskPenalties, TaskSpec,
+};
 pub use world::{Clock, SimSet, SimWorld, WorldSeed};
