@@ -298,7 +298,6 @@ pub(crate) enum ActorSide {
     /// Aus einem `Queue`-Schritt: immer der erste Slot, der nicht `Staff` ist.
     Customer,
     /// Aus einem Ereignis-Kandidaten: immer der erste `Staff`-Slot.
-    #[allow(dead_code)] // gebaut mit den Ereignissen (Entwurf #48, Commit 7)
     Staff,
     /// Sonst: Personal am Ort den ersten `Staff`-Slot (gibt es keinen, den
     /// ersten anderen), alle anderen den ersten Slot, der nicht `Staff` ist.

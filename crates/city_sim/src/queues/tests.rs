@@ -116,7 +116,8 @@ fn test_registry() -> Registry {
 }
 
 /// Bäckerei mit Theke, Schlange und Ablagen, Montag 07:30 (offen). Der Bäcker
-/// steht im Laden und wählt bis zum Abend nicht selbst.
+/// steht im Laden, wählt bis zum Abend nicht selbst und ist außer Dienst:
+/// Er wird nicht gerufen (#48), die Tests steuern ihn selbst.
 fn setup(reg: &Registry, seed: u64) -> (SimWorld, Entity) {
     let mut sim = SimWorld::new(seed, reg);
     sim.run_until(SimTime::at(0, 7, 30), true);
@@ -129,6 +130,7 @@ fn setup(reg: &Registry, seed: u64) -> (SimWorld, Entity) {
     }
     let baker = spawn_role_agent(&mut sim, BAKER.raw(), "baker", Some(bakery), bakery);
     set_needs(&mut sim, baker, &[]);
+    off_duty(&mut sim, baker);
     quiet(&mut sim, BAKER, baker);
     (sim, baker)
 }

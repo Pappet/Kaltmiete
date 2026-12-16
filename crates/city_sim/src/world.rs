@@ -13,6 +13,7 @@ use crate::economy::{
     AccountDirectory, AccountId, BookingPurpose, Bookings, Ledger, MoneyRules, Party,
     StandingOrders, plan_accounts, post, weekly_payments,
 };
+use crate::events::{Calls, Inbox, Interrupted};
 use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_tasks};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::joint::{Joints, QueueRules};
@@ -103,6 +104,7 @@ impl SimWorld {
         world.insert_resource(Reservations::default());
         world.insert_resource(Queues::default());
         world.insert_resource(Joints::default());
+        world.insert_resource(Calls::default());
         world.insert_resource(QueueRules::from_registry(registry));
         world.insert_resource(Households::default());
         world.insert_resource(Ledger::default());
@@ -305,7 +307,11 @@ impl SimWorld {
         }
         self.world.resource_mut::<InteractionSchedule>().remove(id);
         // Platz in einer Warteschlange räumen (Issue #48).
-        self.world.resource_mut::<Queues>().leave(id);
+        if let Some(left) = self.world.resource_mut::<Queues>().leave(id) {
+            crate::events::sources_changed(&mut self.world, Some(left.queue), None);
+        }
+        // Rufe an ihn ruhen, auch eingereihte; er fällt aus allen `declined`.
+        crate::events::forget_agent(&mut self.world, id);
         // Joint verlassen: Partner einer laufenden Mehrpersonen-Interaktion
         // brechen mit „Mitakteur fehlt“ ab, ein wartender Slot wird frei.
         crate::joint::leave_joint(&mut self.world, id);
@@ -431,12 +437,14 @@ impl SimWorld {
             return false;
         };
         match self.world.get_mut::<ObjectState>(entity) {
-            Some(mut state) => {
-                state.set_flag(flag, value);
-                true
-            }
-            None => false,
+            Some(mut state) => state.set_flag(flag, value),
+            None => return false,
         }
+        // Außerhalb des Zeitplans: Wer vor dem Objekt ansteht, wird gleich
+        // neu geprüft (z. B. Theke defekt, Entwurf #48, Abschnitt 2.4).
+        crate::queues::touch_object(&mut self.world, object);
+        settle_queues(&mut self.world);
+        true
     }
 
     /// Sperrt einen Ort oder hebt die Sperre auf. Nur für Tests, bis es einen
@@ -774,6 +782,8 @@ impl SimWorld {
         // Warteschlangen und Mehrpersonen-Interaktionen (Issue #48).
         self.world.resource::<Queues>().hash_into(&mut h);
         self.world.resource::<Joints>().hash_into(&mut h);
+        // Rufe „Kunde wartet“ (Issue #48).
+        self.world.resource::<Calls>().hash_into(&mut h);
         self.world.resource::<Households>().hash_into(&mut h);
         // Kontenbuch und Daueraufträge; das Buchungsprotokoll nicht.
         self.world.resource::<Ledger>().hash_into(&mut h);
@@ -799,6 +809,7 @@ impl SimWorld {
                 Option<&HouseholdMember>,
                 Option<&TaskPenalties>,
             ),
+            (Option<&Inbox>, Option<&Interrupted>),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
         rows.sort_by_key(|(a, ..)| a.id);
@@ -813,6 +824,7 @@ impl SimWorld {
             active,
             ai,
             (identity, member, penalties),
+            (inbox, interrupted),
         ) in rows
         {
             h.write_u64(u64::from(agent.id.raw()));
@@ -874,6 +886,22 @@ impl SimWorld {
                 Some(p) => {
                     h.write_u64(1);
                     p.hash_into(&mut h);
+                }
+                None => h.write_u64(0),
+            }
+            // Eingereihte Ereignisse und Marke nach einer Unterbrechung
+            // (Issue #48).
+            match inbox {
+                Some(i) => {
+                    h.write_u64(1);
+                    i.hash_into(&mut h);
+                }
+                None => h.write_u64(0),
+            }
+            match interrupted {
+                Some(i) => {
+                    h.write_u64(1);
+                    i.hash_into(&mut h);
                 }
                 None => h.write_u64(0),
             }

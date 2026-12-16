@@ -277,6 +277,9 @@ pub struct CandidateRow {
     /// Malus nach einem Abbruch desselben Tasks (`city_sim::ABORT_PENALTY`);
     /// wird abgezogen.
     pub abort_penalty: f32,
+    /// Bonus eines Ereignis-Kandidaten (Ruf „Kunde wartet“, Issue #48); wird
+    /// addiert.
+    pub event_bonus: f32,
     pub total: f32,
     /// Anteil an der gewichteten Auswahl (0 außerhalb des Pools).
     pub share: f64,
@@ -308,6 +311,7 @@ impl CandidateRow {
             + self.preference
             - self.money_cost
             - self.abort_penalty
+            + self.event_bonus
     }
 
     /// Liegt der Kandidat im Auswahlpool der gewichteten Zufallswahl?
@@ -379,6 +383,7 @@ pub fn candidate_rows(
                 preference: c.preference,
                 money_cost: c.money_cost,
                 abort_penalty: c.abort_penalty,
+                event_bonus: c.event_bonus,
                 total: c.total,
                 share,
                 share_start,

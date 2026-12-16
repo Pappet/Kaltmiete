@@ -113,6 +113,11 @@ impl Joints {
         self.by_key.is_empty()
     }
 
+    /// Alle Joints nach Schlüssel.
+    pub fn iter(&self) -> impl Iterator<Item = (&JointKey, &Joint)> {
+        self.by_key.iter()
+    }
+
     pub fn len(&self) -> usize {
         self.by_key.len()
     }
@@ -216,7 +221,8 @@ impl Joints {
 ///    Slot frei (es hat keine `ActiveInteraction`); die anderen warten weiter.
 ///
 /// In jedem Fall wird der Ort des Objekts für die Warteschlangen markiert
-/// (`queues::touch`).
+/// (`queues::touch`), und Abgelehnte eines Rufs an diesem Objekt dürfen
+/// wieder gerufen werden (`events::sources_changed`).
 pub(crate) fn leave_joint(world: &mut World, id: AgentId) {
     let now = world.resource::<Clock>().now;
     let Some((key, joint)) = world
@@ -228,6 +234,7 @@ pub(crate) fn leave_joint(world: &mut World, id: AgentId) {
     };
     if joint.ends_at.is_some_and(|end| end <= now) {
         world.resource_mut::<Joints>().remove(&key);
+        crate::events::sources_changed(world, None, Some(key.object));
         crate::queues::touch_object(world, key.object);
         return;
     }
@@ -246,6 +253,7 @@ pub(crate) fn leave_joint(world: &mut World, id: AgentId) {
                 None => cancel_interaction(world, partner, entity),
             }
         }
+        crate::events::sources_changed(world, None, Some(key.object));
         crate::queues::touch_object(world, key.object);
         return;
     }
@@ -259,6 +267,7 @@ pub(crate) fn leave_joint(world: &mut World, id: AgentId) {
         state.occupied_slots.remove(&slot);
     }
     // Ein Wartender geht: Wer vorne in einer Schlange steht, wird neu geprüft.
+    crate::events::sources_changed(world, None, Some(key.object));
     crate::queues::touch_object(world, key.object);
 }
 

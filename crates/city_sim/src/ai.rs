@@ -51,6 +51,9 @@ use crate::day_plan::{
 };
 use crate::determinism::{StateHasher, agent_rng};
 use crate::economy::{household_balance, interaction_price, money_cost};
+use crate::events::{
+    self, CallKey, Calls, EVENT_POINTS_PER_PRIORITY, Inbox, Interrupted, SimEvent, can_take_call,
+};
 use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
     interaction_wake, schedule_wake,
@@ -385,6 +388,12 @@ pub struct CandidateScore {
     pub duration_ticks: u64,
     /// Malus nach einem Abbruch desselben Tasks ([`ABORT_PENALTY`]).
     pub abort_penalty: f32,
+    /// Bonus eines Ereignis-Kandidaten
+    /// ([`EVENT_POINTS_PER_PRIORITY`] mal Priorität); sonst 0.
+    pub event_bonus: f32,
+    /// Ruf, auf den dieser Kandidat antwortet (Ereignis-Kandidat, Issue
+    /// #48); sonst `None`.
+    pub event: Option<CallKey>,
 }
 
 /// Ergebnis einer Entscheidung.
@@ -667,6 +676,9 @@ struct Evaluation {
     block_end: Option<SimTime>,
     /// Kommender Aufbruch zur Schicht (nächster Auslöser „Aufbruch“).
     departure: Option<SimTime>,
+    /// Zugestellte Ereignisse, deren Kandidat ungültig ist: `apply_pick`
+    /// lehnt sie ab (Issue #48).
+    declines: Vec<CallKey>,
 }
 
 /// Was die Bewertung über den Agenten wissen muss.
@@ -1093,6 +1105,8 @@ fn score_agent(
                         last_arrival: view.now + route_ticks,
                         duration_ticks: route_ticks + expected_ticks(interaction),
                         abort_penalty: view.abort_penalty(&interaction.id),
+                        event_bonus: 0.0,
+                        event: None,
                     },
                 );
                 // Nicht endliche Scores würden `total_cmp` nach vorn sortieren.
@@ -1103,7 +1117,12 @@ fn score_agent(
         }
     }
     score_defined_tasks(view, places, world, curves, &mut out);
-    // Absteigend nach Score; Gleichstand nach stabiler ID.
+    sort_candidates(&mut out);
+    out
+}
+
+/// Absteigend nach Score; Gleichstand nach stabiler ID (stabil sortiert).
+fn sort_candidates(out: &mut [CandidateScore]) {
     out.sort_by(|a, b| {
         b.total
             .total_cmp(&a.total)
@@ -1111,7 +1130,88 @@ fn score_agent(
             .then_with(|| a.interaction_id.cmp(&b.interaction_id))
             .then_with(|| a.task_id.cmp(&b.task_id))
     });
-    out
+}
+
+/// Ereignis-Kandidat (Entwurf #48, Abschnitt 4.3): die gerufene Interaktion
+/// genau am gerufenen Objekt, am Staff-Slot (`ActorSide::Staff`). Gültig nur,
+/// wenn der Ruf noch an diesen Agenten geht und er ihn annehmen kann
+/// ([`can_take_call`], dasselbe Prädikat wie die Empfängerwahl), ein Weg
+/// besteht und der Slot frei ist. Bewertet wie ein Task (Werbung der
+/// Interaktion) plus [`EVENT_POINTS_PER_PRIORITY`] je Prioritätspunkt, ohne
+/// Abbruch-Malus (Wiederholungen begrenzt `declined`). Konkurriert normal um
+/// den Staff-Slot. `None` heißt: ablehnen.
+fn event_candidate(
+    view: &AgentView,
+    entity: Entity,
+    places: &PlaceIndex,
+    world: &World,
+    event: &SimEvent,
+) -> Option<CandidateScore> {
+    let key = event.key();
+    let call = world.resource::<Calls>().get(&key)?;
+    if call.recipient != Some(view.id) {
+        return None;
+    }
+    can_take_call(world, view.id, entity, &key, call)?;
+    let (target, place) = target_at_object(
+        world,
+        event.object,
+        InteractionMatch::Id(&event.interaction),
+        ActorSide::Staff,
+    )?;
+    let here = view.location?;
+    let route = places.route_ticks(here, place, &view.access)?;
+    let is_staff = view.is_staff(places, place);
+    if target.slot != call.slot || !target_startable(world, view.id, &target, is_staff, view.money)
+    {
+        return None;
+    }
+    let interaction = world
+        .resource::<ObjectCatalog>()
+        .interactions
+        .get(&event.interaction)?;
+    let tier = candidate_places(places, view)
+        .into_iter()
+        .find(|&(p, _)| p == place)
+        .map_or(CandidateTier::KnownPlace, |(_, t)| t);
+    let scored = score_task(
+        view,
+        world.resource::<NeedCurves>(),
+        &interaction.advertises,
+        &interaction.tags,
+        view.is_duty(&interaction.tags),
+        None,
+        CandidateScore {
+            object_id: target.object_id,
+            object_entity: target.object_entity,
+            interaction_id: target.interaction_id.clone(),
+            slot: target.slot.clone(),
+            place,
+            tier,
+            route_ticks: route,
+            is_staff,
+            need_terms: Vec::new(),
+            duty: 0.0,
+            route_cost: 0.0,
+            money_cost: 0.0,
+            plan_penalty: 0.0,
+            plan_bonus: 0.0,
+            preference: 0.0,
+            total: 0.0,
+            task_id: interaction.id.clone(),
+            bindings: BTreeMap::from([(
+                OBJECT_BINDING.to_owned(),
+                Binding::Object(target.object_id),
+            )]),
+            claim_route_ticks: Some(route),
+            last_arrival: view.now + route,
+            duration_ticks: route + expected_ticks(interaction),
+            abort_penalty: 0.0,
+            event_bonus: EVENT_POINTS_PER_PRIORITY * f32::from(event.priority),
+            event: Some(key),
+        },
+    );
+    scored.total.is_finite().then_some(scored)
 }
 
 /// Weckzeit für Interaktionen mit Wecker an `place`: vor der Schicht
@@ -1286,6 +1386,8 @@ fn score_defined_task(
             last_arrival: est.last_arrival,
             duration_ticks,
             abort_penalty: view.abort_penalty(&def.id),
+            event_bonus: 0.0,
+            event: None,
         },
     );
     (scored.total.is_finite() && has_occasion(&scored, &def.advertises)).then_some(scored)
@@ -1632,7 +1734,8 @@ fn score_task(
             + c.plan_bonus
             + c.preference
             - c.money_cost
-            - c.abort_penalty;
+            - c.abort_penalty
+            + c.event_bonus;
     c
 }
 
@@ -1693,6 +1796,7 @@ fn evaluate(
         block: block.map(|(b, ..)| (b.kind, b.hardness)),
         block_end: block.map(|(.., end)| end),
         departure: None,
+        declines: Vec::new(),
     };
     if eval.busy_until.is_some() || eval.is_player || eval.executing {
         return eval;
@@ -1759,6 +1863,33 @@ fn evaluate(
         crate::trace_span!("decide_score_candidates");
         score_agent(&view, places, objects, world)
     };
+    // Zugestellte Ereignisse (Issue #48): je Ereignis ein Kandidat, oder es
+    // wird abgelehnt.
+    if let Some(inbox) = world.get::<Inbox>(entity) {
+        for event in &inbox.0 {
+            match event_candidate(&view, entity, places, world, event) {
+                Some(c) => eval.candidates.push(c),
+                None => eval.declines.push(event.key()),
+            }
+        }
+        sort_candidates(&mut eval.candidates);
+    }
+    // Nach einer Unterbrechung: nur der Ereignis-Task und das Weitermachen
+    // (neu beginnen mit den Bindings des Starts); ohne beide alles.
+    if let Some(marker) = world.get::<Interrupted>(entity) {
+        let restricted: Vec<CandidateScore> = eval
+            .candidates
+            .iter()
+            .filter(|c| {
+                c.event.as_ref() == Some(&marker.event)
+                    || (c.task_id == marker.resume_task && c.bindings == marker.resume_bindings)
+            })
+            .cloned()
+            .collect();
+        if !restricted.is_empty() {
+            eval.candidates = restricted;
+        }
+    }
     eval.access = view.access;
     eval.departure = departure.filter(|&d| d > now);
     eval
@@ -1871,6 +2002,8 @@ struct Pick {
     departure: Option<SimTime>,
     chosen: Option<usize>,
     roll: Option<f64>,
+    /// Ereignisse mit ungültigem Kandidaten (abzulehnen).
+    declines: Vec<CallKey>,
 }
 
 impl Pick {
@@ -1893,6 +2026,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         block,
         block_end,
         departure,
+        declines,
     } = eval;
 
     {
@@ -1941,6 +2075,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         departure,
         chosen,
         roll,
+        declines,
     })
 }
 
@@ -1974,7 +2109,16 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
         departure,
         chosen,
         roll,
+        declines,
     } = pick;
+
+    // Die Marke nach einer Unterbrechung gilt nur für diese Wahl; ungültige
+    // Ereignis-Kandidaten werden abgelehnt (Issue #48).
+    world.entity_mut(entity).remove::<Interrupted>();
+    for key in &declines {
+        events::decline(world, id, entity, key);
+    }
+    let chosen_event = chosen.and_then(|i| candidates[i].event.clone());
 
     // Untätige wachen spätestens zum Blockwechsel oder zum Aufbruch auf.
     let until_block_end = |t: SimTime| {
@@ -2019,6 +2163,9 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
             // Verloren: im Folgetick neu wählen; der Slot ist dann reserviert
             // oder belegt und fällt aus der Bewertung.
             drop_task(world, id, entity);
+            if let Some(key) = &chosen_event {
+                events::decline(world, id, entity, key);
+            }
             (
                 DecisionOutcome::SlotTaken,
                 now + 1,
@@ -2027,7 +2174,19 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
         }
         Some(c) => {
             began = true;
-            start_candidate(world, id, entity, c, &access)
+            let started = start_candidate(world, id, entity, c, &access);
+            // Ereignis-Task begonnen: Ruf angenommen; sonst abgelehnt.
+            if let Some(key) = &chosen_event {
+                match started.0 {
+                    DecisionOutcome::Started { .. }
+                    | DecisionOutcome::Travelling { .. }
+                    | DecisionOutcome::AwaitingPartners { .. } => {
+                        events::accept(world, entity, key);
+                    }
+                    _ => events::decline(world, id, entity, key),
+                }
+            }
+            started
         }
     };
 

@@ -15,11 +15,13 @@
 //!   ab, ob ein Agent über die Aktionswahl, eine Ankunft oder das Ende einer
 //!   Interaktion kommt.
 //! - **Ein Haken für alle Änderungen am bedienten Ort:** [`touch`] markiert
-//!   einen Ort mit nicht leerer Schlange; `settle_queues` weckt dann den
-//!   Vordersten, wenn sein Dienst bereit ist ([`service_ready`]) oder er hier
-//!   gar nicht bedient werden kann ([`admissible_objects`] leer). Es gibt kein
-//!   Polling: Alle Fristen sind Weckungen, der Ereignissprung braucht keinen
-//!   neuen Term.
+//!   einen Ort mit nicht leerer Schlange, offenem Ruf oder auf Personal
+//!   wartendem Joint; `settle_queues` weckt dann den Vordersten, wenn sein
+//!   Dienst bereit ist ([`service_ready`]) oder er hier gar nicht bedient
+//!   werden kann ([`admissible_objects`] leer), und ruft sonst Personal
+//!   (Ruf „Kunde wartet“, [`crate::events`]): zustellen, umleiten oder
+//!   zurückziehen. Es gibt kein Polling: Alle Fristen sind Weckungen, der
+//!   Ereignissprung braucht keinen neuen Term.
 //! - **Ungeduld** ohne Zufall ([`patience_ticks`]).
 //! - **Vordrängeln:** Solange eine Schlange nicht leer ist, darf niemand
 //!   außerhalb eines `Queue`-Schritts die Kundenseite einer
@@ -29,6 +31,7 @@ use crate::ai::{NeedCurves, Personality, PlaceIndex, agent_access, agent_is_staf
 use crate::components::Needs;
 use crate::determinism::StateHasher;
 use crate::economy::household_balance;
+use crate::events::{self, CallKey, Calls};
 use crate::execution::{CurrentTask, TaskEventKind, emit, schedule_wake};
 use crate::joint::{JointKey, Joints, QueueRules};
 use crate::objects::{
@@ -263,10 +266,31 @@ impl Queues {
         self.by_agent.is_empty()
     }
 
-    /// Markiert `place`, wenn dort eine nicht leere Schlange steht.
+    /// Markiert `place`, wenn dort eine nicht leere Schlange steht (nur der
+    /// Modelltest; in der Welt markiert [`touch`] auch Orte mit Rufen und
+    /// auf Personal wartenden Joints).
+    #[cfg(test)]
     pub(crate) fn touch(&mut self, place: PlaceId) {
         if self.by_place.contains_key(&place) {
             self.dirty.insert(place);
+        }
+    }
+
+    /// Markiert `place` für `settle_queues` (Rufe, offene Joints).
+    pub(crate) fn mark(&mut self, place: PlaceId) {
+        self.dirty.insert(place);
+    }
+
+    /// Ort der Schlange, in der `agent` steht (Mitglied oder Ankunft).
+    pub fn place_of(&self, agent: AgentId) -> Option<PlaceId> {
+        let queue = self.by_agent.get(&agent)?;
+        match self.by_queue.get(queue) {
+            Some(state) if state.members.iter().any(|m| m.agent == agent) => Some(state.place),
+            _ => self
+                .arrivals
+                .iter()
+                .find(|a| a.agent == agent)
+                .map(|a| a.place),
         }
     }
 
@@ -300,17 +324,63 @@ impl Queues {
 }
 
 /// Haken für jede Änderung am bedienten Ort (Belegung, Reservierung, Joint,
-/// Personal kommt an): markiert `place`, wenn dort eine Schlange steht.
-/// Sonst passiert nichts.
+/// Personal kommt an): markiert `place`, wenn dort eine Schlange steht, ein
+/// Ruf besteht oder ein Joint auf Personal wartet. Sonst passiert nichts.
 pub(crate) fn touch(world: &mut World, place: PlaceId) {
-    if world.resource::<Queues>().nonempty_at(place) {
-        world.resource_mut::<Queues>().touch(place);
+    if watched(world, place) {
+        world.resource_mut::<Queues>().mark(place);
     }
+}
+
+/// Gibt es irgendwo etwas, das `settle_queues` prüfen müsste?
+fn anything_watched(world: &World) -> bool {
+    !world.resource::<Queues>().is_empty()
+        || !world.resource::<Calls>().is_empty()
+        || !world.resource::<Joints>().is_empty()
+}
+
+/// Schlange, Ruf oder auf Personal wartender Joint an `place`?
+fn watched(world: &World, place: PlaceId) -> bool {
+    world.resource::<Queues>().nonempty_at(place)
+        || world.resource::<Calls>().has_place(place)
+        || !joints_awaiting_staff(world, place).is_empty()
+}
+
+/// Offene Joints an Objekten von `place`, denen ein Staff-Slot fehlt, mit
+/// diesem Slot (Rufe ohne Schlange, Entwurf #48, Abschnitt 2.2 Schritt 5).
+fn joints_awaiting_staff(world: &World, place: PlaceId) -> Vec<(CallKey, String)> {
+    let joints = world.resource::<Joints>();
+    if joints.is_empty() {
+        return Vec::new();
+    }
+    let index = &world.resource::<ObjectIndex>().0;
+    joints
+        .iter()
+        .filter(|(_, joint)| joint.ends_at.is_none())
+        .filter(|(key, _)| {
+            index
+                .get(&key.object)
+                .and_then(|&e| world.get::<SmartObject>(e))
+                .is_some_and(|o| o.place == place)
+        })
+        .filter_map(|(key, joint)| {
+            let slot = events::staff_slot(world, key.object, &key.interaction)?;
+            (!joint.members.contains_key(&slot)).then(|| {
+                (
+                    CallKey {
+                        object: key.object,
+                        interaction: key.interaction.clone(),
+                    },
+                    slot,
+                )
+            })
+        })
+        .collect()
 }
 
 /// [`touch`] für den Ort eines Objekts.
 pub(crate) fn touch_object(world: &mut World, object: ObjectId) {
-    if world.resource::<Queues>().is_empty() {
+    if !anything_watched(world) {
         return;
     }
     let place = world
@@ -327,7 +397,7 @@ pub(crate) fn touch_object(world: &mut World, object: ObjectId) {
 /// [`touch`] für alle Orte der Einheit von `place` (Personal betritt den
 /// Laden).
 pub(crate) fn touch_unit(world: &mut World, place: PlaceId) {
-    if world.resource::<Queues>().is_empty() {
+    if !anything_watched(world) {
         return;
     }
     for p in world.resource::<PlaceIndex>().places_in_unit(place) {
@@ -649,7 +719,6 @@ fn partners_present(joints: &Joints, target: &StepTarget, interaction: &Interact
 /// zulässige Objekt mit freiem, nicht von anderen reserviertem Kunden-Slot
 /// (im Kiosk mit zwei Theken also die freie). Grundlage des Rufs „Kunde
 /// wartet“.
-#[allow(dead_code)] // gerufen mit den Ereignissen (Entwurf #48, Commit 7)
 pub(crate) fn call_target(world: &World, queue: ObjectId, front: AgentId) -> Option<ObjectId> {
     admissible_for(world, queue, front)
         .into_iter()
@@ -684,12 +753,11 @@ pub(crate) fn queue_ahead(
 /// 1. Ohne Ankünfte und markierte Orte sofort zurück (der Normalfall).
 /// 2. Ankünfte nach `(Ankunft, AgentId)` festschreiben, je Ankunft
 ///    `QueueJoined` mit Platz und geschätzter Wartezeit.
-/// 3. Markierte Orte der Reihe nach (kleinste `PlaceId` zuerst), darin die
-///    Schlangen nach `ObjectId`: Ist der Dienst für den Vordersten bereit
-///    oder hat er gar kein zulässiges Objekt, wird er im nächsten Tick
-///    geweckt; sein `Queued`-Zweig in `advance_tasks` entscheidet.
-///
-/// Rufe an Personal folgen mit den Ereignissen (Entwurf, Commit 7).
+/// 3. Markierte Orte der Reihe nach (kleinste `PlaceId` zuerst) abarbeiten
+///    ([`settle_place`]), bis keiner mehr markiert ist. Zustellungen können
+///    Orte neu markieren (frei gewordene Slots); jede Unterbrechung macht
+///    einen Agenten untätig, der danach nur noch eingereiht wird, also endet
+///    die Schleife.
 pub fn settle_queues(world: &mut World) {
     if world.resource::<Queues>().is_settled() {
         return;
@@ -697,7 +765,9 @@ pub fn settle_queues(world: &mut World) {
     crate::trace_span!("settle_queues");
     let now = world.resource::<Clock>().now;
     let committed = world.resource_mut::<Queues>().commit_arrivals();
+    let mut changed = BTreeSet::new();
     for (agent, queue, position) in committed {
+        changed.insert(queue);
         let Some(&entity) = world.resource::<AgentIndex>().0.get(&agent) else {
             continue;
         };
@@ -716,26 +786,73 @@ pub fn settle_queues(world: &mut World) {
         };
         emit(world, agent, &task, kind);
     }
-    // Jede Runde nimmt einen Ort heraus; nur Zustellungen (Commit 7) können
-    // neue markieren.
-    let limit = world.resource::<AgentIndex>().0.len() + world.resource::<Queues>().dirty.len() + 1;
+    // Neue Mitglieder: Abgelehnte dürfen wieder gerufen werden.
+    for queue in changed {
+        events::sources_changed(world, Some(queue), None);
+    }
+    let limit = 4
+        * (world.resource::<AgentIndex>().0.len()
+            + world.resource::<Queues>().dirty.len()
+            + world.resource::<Calls>().len())
+        + 4;
     let mut rounds = 0;
     while let Some(place) = world.resource_mut::<Queues>().pop_dirty() {
         rounds += 1;
         debug_assert!(rounds <= limit, "settle_queues endet nicht");
-        for queue in world.resource::<Queues>().at_place(place) {
-            let Some(front) = world.resource::<Queues>().front(queue) else {
-                continue;
-            };
-            let Some(&entity) = world.resource::<AgentIndex>().0.get(&front) else {
-                continue;
-            };
-            let wake = admissible_objects(world, queue, front).is_empty()
-                || service_ready(world, queue, front).is_some();
-            if wake {
-                schedule_wake(world, front, entity, now + 1);
-            }
+        settle_place(world, place, now);
+    }
+}
+
+/// Ein markierter Ort (Schritt 3 von [`settle_queues`]):
+///
+/// - Je Schlange (nach `ObjectId`): Hat der Vorderste kein zulässiges Objekt
+///   oder ist sein Dienst bereit, wird er im nächsten Tick geweckt; sein
+///   `Queued`-Zweig in `advance_tasks` entscheidet. Sonst braucht das Objekt
+///   aus [`call_target`] Personal: Ruf „Kunde wartet“.
+/// - Je offenem Joint, dem ein Staff-Slot fehlt: ebenso ein Ruf (Quelle ohne
+///   Schlange).
+/// - Rufe des Orts, die keiner mehr braucht (Quelle weg, Dienst bereit),
+///   werden zurückgezogen; die übrigen zugestellt oder umgeleitet
+///   ([`events::ensure_call`]).
+fn settle_place(world: &mut World, place: PlaceId, now: SimTime) {
+    let mut wanted: BTreeMap<CallKey, (String, Option<ObjectId>)> = BTreeMap::new();
+    for queue in world.resource::<Queues>().at_place(place) {
+        let Some(front) = world.resource::<Queues>().front(queue) else {
+            continue;
+        };
+        let Some(&entity) = world.resource::<AgentIndex>().0.get(&front) else {
+            continue;
+        };
+        if admissible_objects(world, queue, front).is_empty()
+            || service_ready(world, queue, front).is_some()
+        {
+            schedule_wake(world, front, entity, now + 1);
+            continue;
         }
+        let Some(serves) = world.resource::<Queues>().serves(queue).map(str::to_owned) else {
+            continue;
+        };
+        if let Some(object) = call_target(world, queue, front)
+            && let Some(slot) = events::staff_slot(world, object, &serves)
+        {
+            wanted
+                .entry(CallKey {
+                    object,
+                    interaction: serves,
+                })
+                .or_insert((slot, Some(queue)));
+        }
+    }
+    for (key, slot) in joints_awaiting_staff(world, place) {
+        wanted.entry(key).or_insert((slot, None));
+    }
+    for key in world.resource::<Calls>().at_place(place) {
+        if !wanted.contains_key(&key) {
+            events::withdraw(world, &key);
+        }
+    }
+    for (key, (slot, queue)) in wanted {
+        events::ensure_call(world, key, place, slot, queue);
     }
 }
 

@@ -980,24 +980,29 @@ pub(crate) fn start_or_join(
         mode: ctx.mode,
         joined_at: now,
     };
-    let members: Vec<(AgentId, String)> = {
+    let members: Option<Vec<(AgentId, String)>> = {
         let mut joints = world.resource_mut::<Joints>();
         let joint = joints.join(key.clone(), prep.slot_id.clone(), member, now);
-        if !prep
-            .interaction
+        prep.interaction
             .actors
             .iter()
             .all(|a| joint.members.contains_key(&a.slot))
-        {
-            return Ok(JoinOutcome::Waiting);
-        }
-        let mut members: Vec<(AgentId, String)> = joint
-            .members
-            .iter()
-            .map(|(slot, m)| (m.agent, slot.clone()))
-            .collect();
-        members.sort_unstable();
-        members
+            .then(|| {
+                let mut members: Vec<(AgentId, String)> = joint
+                    .members
+                    .iter()
+                    .map(|(slot, m)| (m.agent, slot.clone()))
+                    .collect();
+                members.sort_unstable();
+                members
+            })
+    };
+    let Some(members) = members else {
+        // Der Joint hat sich geändert, und vielleicht fehlt jetzt Personal:
+        // Ruf prüfen (`queues::settle_queues`).
+        crate::events::sources_changed(world, None, Some(prep.object_id));
+        crate::queues::touch(world, prep.place);
+        return Ok(JoinOutcome::Waiting);
     };
     let members: Vec<(AgentId, Entity, String)> = {
         let index = &world.resource::<AgentIndex>().0;
@@ -1029,6 +1034,7 @@ pub(crate) fn start_or_join(
         .min()
         .unwrap_or(now + duration_ticks);
     world.resource_mut::<Joints>().set_ends_at(&key, ends_at);
+    crate::events::sources_changed(world, None, Some(prep.object_id));
     for (id, entity, slot) in &members {
         activate(
             world,

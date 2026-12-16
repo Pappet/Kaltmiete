@@ -1,0 +1,895 @@
+//! Tests der Ereignisse (Entwurf #48).
+
+use super::*;
+use crate::ai::{DecisionLog, DecisionOutcome, Personality, agent_access, candidates_for_test};
+use crate::execution::{
+    AbortReason, BeginOutcome, TaskChoice, TaskEvent, TaskEventKind, TaskPhase, begin_task,
+};
+use crate::objects::ActiveInteraction;
+use crate::queues::settle_queues;
+use crate::tasks::{
+    ABORT_PENALTY, CompensationKind, InteractionMatch, OBJECT_BINDING, TaskPenalties,
+    target_at_object,
+};
+use crate::test_support::{chosen, home_known, off_duty, place, set_needs, spawn_role_agent};
+use crate::world::SimWorld;
+use city_content::{
+    Actor, DurationSpec, ExecutionMode, GameDuration, Interaction, ObjectType, Registry, Slot,
+};
+use city_core::rules::Effect;
+use std::path::Path;
+
+const COUNTER: ObjectId = ObjectId(1);
+const QUEUE: ObjectId = ObjectId(2);
+const OVEN: ObjectId = ObjectId(3);
+/// Brett im Backraum (`test.knead`, Personal-Slot).
+const BOARD: ObjectId = ObjectId(4);
+/// Ablage im Backraum (`test.touch` mit Kompensation).
+const SPOT: ObjectId = ObjectId(10);
+/// Ablage im Laden (`test.hold`, nie unterbrechbar).
+const FLOOR_SPOT: ObjectId = ObjectId(11);
+const BAKER: AgentId = AgentId(100);
+const BAKER_2: AgentId = AgentId(101);
+const CUSTOMER: AgentId = AgentId(1);
+const CUSTOMER_2: AgentId = AgentId(2);
+const HANDOVER: &str = "counter.handover";
+const BAKE: &str = "oven.bake";
+const SERVE: &str = "counter.serve";
+const TOUCH: &str = "test.touch";
+const HOLD: &str = "test.hold";
+const KNEAD: &str = "test.knead";
+const BAKE_SHIFT: &str = "test.bake_shift";
+const QUEUE_TASK: &str = "shop.queue_at_counter";
+const MINUTE: u64 = SimTime::TICKS_PER_MINUTE;
+
+/// Bäckerei mit Laden (öffentlich, Mo–Sa 07:00–18:00) und Backraum (nur
+/// Personal) in derselben Einheit, dazu eine Wohnung für `home_known`.
+const DISTRICT: &str = r#"
+DistrictDef(
+    id: "event_test",
+    name: "Ereignis-Testviertel",
+    buildings: [
+        BuildingDef(
+            id: "house_a",
+            name: "Haus A",
+            address: "Teststraße 1",
+            owner: "landlord_a",
+            floors: 1,
+            units: [
+                UnitDef(
+                    id: "apt_1",
+                    kind: Apartment,
+                    name: "Wohnung 1",
+                    rooms: [
+                        RoomDef(
+                            id: "apt_1_living",
+                            kind: "living",
+                            floor: 0,
+                            rect: GridRect(x: 0, y: 0, w: 8, h: 8),
+                            access: HouseholdOnly,
+                            capacity: 4,
+                        ),
+                    ],
+                ),
+                UnitDef(
+                    id: "shop_bakery",
+                    kind: Shop,
+                    name: "Bäckerei",
+                    rooms: [
+                        RoomDef(
+                            id: "bakery_floor",
+                            kind: "bakery",
+                            floor: 0,
+                            rect: GridRect(x: 12, y: 0, w: 8, h: 8),
+                            access: Public,
+                            opening_hours: Some(OpeningHours(
+                                days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday],
+                                open_minute: 420,
+                                close_minute: 1080,
+                            )),
+                            capacity: 10,
+                        ),
+                        RoomDef(
+                            id: "bakehouse",
+                            kind: "bakehouse",
+                            floor: 0,
+                            rect: GridRect(x: 20, y: 0, w: 6, h: 8),
+                            access: StaffOnly,
+                            capacity: 4,
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    ],
+    outdoor: [
+        OutdoorZoneDef(
+            id: "street_main",
+            kind: Street,
+            rect: GridRect(x: 0, y: 8, w: 26, h: 6),
+        ),
+    ],
+    portals: [
+        PortalDef(a: "apt_1_living", b: "street_main", kind: Door(lockable: true), position: Some((2.0, 4.0))),
+        PortalDef(a: "bakery_floor", b: "street_main", kind: Door(lockable: true), position: Some((8.0, 4.0))),
+        PortalDef(a: "bakery_floor", b: "bakehouse", kind: Passage, position: Some((20.0, 4.0))),
+    ],
+)
+"#;
+
+/// Schicht im Backraum: kurz etwas anfassen (mit Kompensation), dann backen.
+/// Hat Eingaben, ist also nie Kandidat der Aktionswahl.
+const TASKS: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.bake_shift",
+            inputs: ["room", "oven"],
+            advertises: { "duty": 45 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "test.touch", at: "$room", bind: "spot", compensate: Test("$spot")),
+                Interact(id: "oven.bake", at: "$oven"),
+            ],
+            max_duration: Hours(2),
+        ),
+    ],
+)
+"#;
+
+fn interaction(
+    id: &str,
+    slot: &str,
+    minutes: u64,
+    interruptible: Interruptibility,
+    effects: Vec<Effect>,
+) -> Interaction {
+    Interaction {
+        id: id.into(),
+        name: id.into(),
+        tags: vec!["test".into()],
+        actors: vec![Actor {
+            slot: slot.into(),
+            animation: "test".into(),
+        }],
+        conditions: Vec::new(),
+        duration: DurationSpec::Fixed(GameDuration::Minutes(minutes)),
+        modes: vec![ExecutionMode::Npc],
+        interruptible,
+        effects,
+        advertises: BTreeMap::new(),
+        ends_before_work: false,
+        wake_below: BTreeMap::new(),
+    }
+}
+
+fn object_type(id: &str, slot: &str, binding: SlotBinding, interactions: &[&str]) -> ObjectType {
+    ObjectType {
+        id: id.into(),
+        name: id.into(),
+        model: String::new(),
+        tags: Vec::new(),
+        state: BTreeMap::new(),
+        wear: Default::default(),
+        slots: vec![Slot {
+            id: slot.into(),
+            offset: (0.0, 0.0, 0.0),
+            facing: 0.0,
+            pose: city_content::SlotPose::Stand,
+            binding,
+        }],
+        interactions: interactions.iter().map(|&i| i.into()).collect(),
+        price: 0,
+    }
+}
+
+/// Content plus Ereignis-Testviertel und Testobjekte: Ablage (`test.touch`,
+/// eine Minute; `test.hold`, eine Stunde, nie unterbrechbar) und Brett
+/// (`test.knead`, eine Stunde, +12 Energie je Stunde, `Priority(40)`).
+fn test_registry() -> Registry {
+    let mut reg =
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    reg.load_district_str(DISTRICT).unwrap();
+    for i in [
+        interaction(TOUCH, "any", 1, Interruptibility::Priority(90), Vec::new()),
+        interaction(HOLD, "any", 60, Interruptibility::Never, Vec::new()),
+        interaction(
+            KNEAD,
+            "work",
+            60,
+            Interruptibility::Priority(40),
+            vec![Effect::ChangeNeedOverTime("energy".into(), 12.0)],
+        ),
+    ] {
+        reg.insert_interaction(i).unwrap();
+    }
+    reg.insert_object(object_type(
+        "test_spot",
+        "any",
+        SlotBinding::Any,
+        &[TOUCH, HOLD],
+    ))
+    .unwrap();
+    reg.insert_object(object_type(
+        "test_board",
+        "work",
+        SlotBinding::Staff,
+        &[KNEAD],
+    ))
+    .unwrap();
+    reg.load_tasks_str(TASKS).unwrap();
+    reg.validate().unwrap();
+    reg
+}
+
+/// Montag 07:30 (Laden offen, Bäcker im Dienst): Theke, Schlange und eine
+/// Ablage im Laden, Ofen, Brett und eine Ablage im Backraum.
+fn setup(reg: &Registry, seed: u64) -> SimWorld {
+    let mut sim = SimWorld::new(seed, reg);
+    sim.set_decision_logging(true);
+    sim.run_until(SimTime::at(0, 7, 30), true);
+    let floor = place(&sim, "bakery_floor");
+    let bakehouse = place(&sim, "bakehouse");
+    sim.spawn_object(COUNTER, "bakery_counter", floor).unwrap();
+    sim.spawn_object(QUEUE, "queue", floor).unwrap();
+    sim.spawn_object(FLOOR_SPOT, "test_spot", floor).unwrap();
+    sim.spawn_object(OVEN, "bakery_oven", bakehouse).unwrap();
+    sim.spawn_object(BOARD, "test_board", bakehouse).unwrap();
+    sim.spawn_object(SPOT, "test_spot", bakehouse).unwrap();
+    sim
+}
+
+/// Kein eigener Entscheid bis zum Abend.
+fn quiet(sim: &mut SimWorld, id: AgentId, entity: Entity) {
+    schedule_wake(sim.world_mut(), id, entity, SimTime::at(0, 23, 0));
+}
+
+/// Bäcker (Arbeitsplatz Laden) am Ort `at`, satt und ausgeruht, ohne
+/// eigenen Entscheid bis zum Abend.
+fn spawn_baker(sim: &mut SimWorld, id: AgentId, at: &str) -> Entity {
+    let floor = place(sim, "bakery_floor");
+    let at = place(sim, at);
+    let entity = spawn_role_agent(sim, id.raw(), "baker", Some(floor), at);
+    set_needs(sim, entity, &[]);
+    quiet(sim, id, entity);
+    settle_queues(sim.world_mut());
+    entity
+}
+
+/// Kundin im Laden, satt, geduldig (Ungeduld ≈ 10 Minuten).
+fn spawn_customer(sim: &mut SimWorld, id: AgentId) -> Entity {
+    let entity = sim.spawn_agent(id);
+    let known = home_known(sim);
+    let floor = place(sim, "bakery_floor");
+    sim.place_agent(entity, floor, known);
+    set_needs(sim, entity, &[]);
+    sim.world_mut().entity_mut(entity).insert(Personality {
+        conscientiousness: 1.0,
+        activity: 0.0,
+        ..Personality::default()
+    });
+    quiet(sim, id, entity);
+    settle_queues(sim.world_mut());
+    entity
+}
+
+fn begin_choice(
+    sim: &mut SimWorld,
+    id: AgentId,
+    entity: Entity,
+    task: &str,
+    bindings: &[(&str, Binding)],
+) -> BeginOutcome {
+    let access = agent_access(sim.world(), entity);
+    let choice = TaskChoice {
+        task_id: task.into(),
+        bindings: bindings
+            .iter()
+            .map(|(k, b)| ((*k).to_owned(), *b))
+            .collect(),
+        first_target: None,
+    };
+    begin_task(sim.world_mut(), id, entity, choice, &access)
+}
+
+/// Beginnt die Interaktion `interaction` an `object` als impliziten Task
+/// (wie ein Kandidat der Aktionswahl) und schließt die Schlangen ab.
+fn begin_implicit(
+    sim: &mut SimWorld,
+    id: AgentId,
+    entity: Entity,
+    object: ObjectId,
+    interaction: &str,
+) -> BeginOutcome {
+    let outcome = begin_choice(
+        sim,
+        id,
+        entity,
+        interaction,
+        &[(OBJECT_BINDING, Binding::Object(object))],
+    );
+    settle_queues(sim.world_mut());
+    outcome
+}
+
+/// Kundin stellt sich an der Theke an. Die Ankunft ist noch nicht
+/// festgeschrieben (das tut `settle_queues`).
+fn begin_queue(sim: &mut SimWorld, id: AgentId, entity: Entity) -> BeginOutcome {
+    let floor = place(sim, "bakery_floor");
+    begin_choice(
+        sim,
+        id,
+        entity,
+        QUEUE_TASK,
+        &[("shop", Binding::Place(floor))],
+    )
+}
+
+fn key() -> CallKey {
+    CallKey {
+        object: COUNTER,
+        interaction: HANDOVER.into(),
+    }
+}
+
+fn call(sim: &SimWorld) -> Option<&Call> {
+    sim.world().resource::<Calls>().get(&key())
+}
+
+fn inbox(sim: &SimWorld, entity: Entity) -> Vec<CallKey> {
+    sim.world()
+        .get::<Inbox>(entity)
+        .map(|i| i.0.iter().map(SimEvent::key).collect())
+        .unwrap_or_default()
+}
+
+fn of(events: &[TaskEvent], agent: AgentId) -> Vec<(SimTime, TaskEventKind)> {
+    events
+        .iter()
+        .filter(|e| e.agent == agent)
+        .map(|e| (e.at, e.kind.clone()))
+        .collect()
+}
+
+fn aborts(events: &[TaskEvent], agent: AgentId) -> Vec<(SimTime, AbortReason)> {
+    of(events, agent)
+        .into_iter()
+        .filter_map(|(at, kind)| match kind {
+            TaskEventKind::Aborted(reason) => Some((at, reason)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn interrupted_by(events: &[TaskEvent], agent: AgentId) -> Vec<(SimTime, u8)> {
+    of(events, agent)
+        .into_iter()
+        .filter_map(|(at, kind)| match kind {
+            TaskEventKind::InterruptedBy {
+                kind: EventKind::CustomerWaiting,
+                priority,
+            } => Some((at, priority)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn served(events: &[TaskEvent], agent: AgentId) -> bool {
+    of(events, agent).iter().any(|(_, k)| {
+        *k == TaskEventKind::QueueLeft {
+            queue: QUEUE,
+            served: true,
+        }
+    })
+}
+
+fn members(sim: &SimWorld) -> Vec<AgentId> {
+    sim.world()
+        .resource::<Queues>()
+        .members(QUEUE)
+        .iter()
+        .map(|m| m.agent)
+        .collect()
+}
+
+fn run(sim: &mut SimWorld, until: SimTime) -> Vec<TaskEvent> {
+    sim.run_until(until, true);
+    sim.drain_task_events()
+}
+
+fn penalized(sim: &SimWorld, entity: Entity, task: &str) -> bool {
+    sim.world()
+        .get::<TaskPenalties>(entity)
+        .is_some_and(|p| p.active(task, sim.now()))
+}
+
+fn energy(sim: &SimWorld, entity: Entity) -> f32 {
+    sim.needs_now(entity).unwrap().values["energy"]
+}
+
+fn latest_decision(sim: &SimWorld, entity: Entity) -> crate::ai::Decision {
+    sim.world()
+        .get::<DecisionLog>(entity)
+        .and_then(|l| l.latest())
+        .cloned()
+        .expect("Entscheidung protokolliert")
+}
+
+/// Abnahme 2: „Kunde wartet“ (80) unterbricht das Backen (40) im selben
+/// Tick: `InterruptedBy`, `Aborted(Interrupted)`, Marke, Ereignis in der
+/// `Inbox`, kein Malus, Kompensation genau einmal, kein Abschlusseffekt. Im
+/// Folgetick wählt der Bäcker die Übergabe am Staff-Slot (unabhängig vom
+/// Seed), die Kundin wird bedient.
+#[test]
+fn customer_waiting_interrupts_baking() {
+    let reg = test_registry();
+    for seed in 1..=5 {
+        let mut sim = setup(&reg, seed);
+        let baker = spawn_baker(&mut sim, BAKER, "bakehouse");
+        set_needs(&mut sim, baker, &[("energy", 50.0)]);
+        let customer = spawn_customer(&mut sim, CUSTOMER);
+        let bakehouse = place(&sim, "bakehouse");
+        begin_choice(
+            &mut sim,
+            BAKER,
+            baker,
+            BAKE_SHIFT,
+            &[
+                ("room", Binding::Place(bakehouse)),
+                ("oven", Binding::Object(OVEN)),
+            ],
+        );
+        settle_queues(sim.world_mut());
+        let until = sim.now() + 2 * MINUTE;
+        run(&mut sim, until);
+        assert_eq!(
+            sim.world()
+                .get::<ActiveInteraction>(baker)
+                .map(|a| a.interaction_id.clone()),
+            Some(BAKE.to_owned()),
+            "Seed {seed}"
+        );
+
+        let t = sim.now();
+        let before = energy(&sim, baker);
+        begin_queue(&mut sim, CUSTOMER, customer);
+        settle_queues(sim.world_mut());
+        let events = sim.drain_task_events();
+        assert_eq!(interrupted_by(&events, BAKER), vec![(t, 80)], "{events:?}");
+        assert_eq!(aborts(&events, BAKER), vec![(t, AbortReason::Interrupted)]);
+        let compensations: Vec<_> = of(&events, BAKER)
+            .into_iter()
+            .filter_map(|(_, k)| match k {
+                TaskEventKind::CompensationRan { kind, target, .. } => Some((kind, target)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            compensations,
+            vec![(CompensationKind::Test, Binding::Object(SPOT))]
+        );
+        let marker = sim.world().get::<Interrupted>(baker).cloned().unwrap();
+        assert_eq!(marker.event, key());
+        assert_eq!(marker.resume_task, BAKE_SHIFT);
+        assert_eq!(inbox(&sim, baker), vec![key()]);
+        assert!(!penalized(&sim, baker, BAKE_SHIFT), "kein Malus");
+        assert!(!penalized(&sim, baker, BAKE), "kein Malus");
+        assert!(sim.world().get::<CurrentTask>(baker).is_none());
+        // Kein Abschlusseffekt (−3 Energie).
+        assert!((energy(&sim, baker) - before).abs() < 0.01);
+        let c = call(&sim).unwrap();
+        assert_eq!(c.recipient, Some(BAKER));
+        assert_eq!(c.queue, Some(QUEUE));
+        assert_eq!(c.slot, "staff");
+
+        // Folgetick: Übergabe am Staff-Slot, Ruf angenommen.
+        let events = run(&mut sim, t + 2);
+        let task = chosen(&sim, baker).expect("Übergabe gewählt");
+        assert_eq!(task.task_id, HANDOVER, "Seed {seed}: {events:?}");
+        let target = task.target.clone().unwrap();
+        assert_eq!((target.object_id, target.slot.as_str()), (COUNTER, "staff"));
+        assert!(inbox(&sim, baker).is_empty());
+        assert!(sim.world().get::<Interrupted>(baker).is_none());
+        let decision = latest_decision(&sim, baker);
+        let picked = decision.chosen_candidate().unwrap();
+        assert_eq!(picked.event, Some(key()));
+        assert_eq!(picked.event_bonus, 160.0);
+        assert_eq!(call(&sim).unwrap().recipient, Some(BAKER));
+
+        // Weg zur Theke, Warten auf die Kundin, Übergabe.
+        let events = run(&mut sim, t + 10 * MINUTE);
+        assert!(
+            of(&events, BAKER)
+                .iter()
+                .any(|(_, k)| matches!(k, TaskEventKind::AwaitingPartners { .. })),
+            "{events:?}"
+        );
+        assert!(served(&events, CUSTOMER), "{events:?}");
+        assert!(call(&sim).is_none(), "Dienst da: Ruf weg");
+        for agent in [BAKER, CUSTOMER] {
+            assert!(aborts(&events, agent).is_empty(), "Seed {seed}: {events:?}");
+        }
+    }
+}
+
+/// Abnahme 2, Priorität 30: unterbricht das Backen (40) nicht, bleibt in der
+/// `Inbox` und ist nach dem Backen Kandidat mit 60 Bonuspunkten.
+#[test]
+fn customer_waiting_priority_30_does_not_interrupt() {
+    let mut reg = test_registry();
+    // Kürzer als die Geduld der Kundin.
+    reg.interactions.get_mut(BAKE).unwrap().duration =
+        DurationSpec::Fixed(GameDuration::Minutes(5));
+    let mut sim = setup(&reg, 3);
+    let baker = spawn_baker(&mut sim, BAKER, "bakehouse");
+    let customer = spawn_customer(&mut sim, CUSTOMER);
+    let BeginOutcome::Interacting { ends_at } = begin_implicit(&mut sim, BAKER, baker, OVEN, BAKE)
+    else {
+        panic!("backt nicht");
+    };
+    let before = chosen(&sim, baker).unwrap();
+    sim.drain_task_events();
+
+    let t = sim.now();
+    begin_queue(&mut sim, CUSTOMER, customer);
+    let event = SimEvent {
+        kind: EventKind::CustomerWaiting,
+        priority: 30,
+        raised_at: t,
+        object: COUNTER,
+        interaction: HANDOVER.into(),
+        slot: "staff".into(),
+    };
+    deliver_event_for_test(sim.world_mut(), BAKER, event, Some(QUEUE));
+    let events = sim.drain_task_events();
+    assert!(interrupted_by(&events, BAKER).is_empty(), "{events:?}");
+    assert!(aborts(&events, BAKER).is_empty(), "{events:?}");
+    assert_eq!(chosen(&sim, baker), Some(before));
+    assert_eq!(inbox(&sim, baker), vec![key()]);
+    assert!(sim.world().get::<Interrupted>(baker).is_none());
+    let c = call(&sim).unwrap();
+    assert_eq!((c.recipient, c.priority), (Some(BAKER), 30));
+
+    // Nach dem Backen: Ereignis-Kandidat mit 2 · 30 Punkten.
+    run(&mut sim, ends_at + 2);
+    let log = sim.world().get::<DecisionLog>(baker).unwrap();
+    let decision = log
+        .entries
+        .iter()
+        .find(|d| d.at >= ends_at)
+        .expect("Wahl nach dem Backen");
+    let candidate = decision
+        .candidates
+        .iter()
+        .find(|c| c.event == Some(key()))
+        .expect("Ereignis-Kandidat");
+    assert_eq!(candidate.event_bonus, 60.0);
+    assert_eq!(candidate.abort_penalty, 0.0);
+}
+
+/// Zu Abnahme 2: Effekte über die Zeit gelten bei einer Unterbrechung
+/// anteilig, genau wie ohne Unterbrechung bis zu diesem Tick.
+#[test]
+fn interrupt_applies_over_time_effects_pro_rata() {
+    let reg = test_registry();
+    let energy_at_half = |interrupt: bool| {
+        let mut sim = setup(&reg, 4);
+        let baker = spawn_baker(&mut sim, BAKER, "bakehouse");
+        set_needs(&mut sim, baker, &[("energy", 50.0)]);
+        let customer = spawn_customer(&mut sim, CUSTOMER);
+        let outcome = begin_implicit(&mut sim, BAKER, baker, BOARD, KNEAD);
+        assert!(matches!(outcome, BeginOutcome::Interacting { .. }));
+        let half = sim.now() + 30 * MINUTE;
+        run(&mut sim, half);
+        if interrupt {
+            begin_queue(&mut sim, CUSTOMER, customer);
+            settle_queues(sim.world_mut());
+            let events = sim.drain_task_events();
+            assert_eq!(aborts(&events, BAKER).len(), 1, "{events:?}");
+            assert!(sim.world().get::<ActiveInteraction>(baker).is_none());
+        } else {
+            assert!(sim.world().get::<ActiveInteraction>(baker).is_some());
+        }
+        energy(&sim, baker)
+    };
+    let interrupted = energy_at_half(true);
+    let running = energy_at_half(false);
+    assert!(
+        (interrupted - running).abs() < 1e-3,
+        "{interrupted} gegen {running}"
+    );
+    // Halber Gewinn (+6) gegen den Grundabbau einer halben Stunde.
+    assert!(interrupted > 53.0, "{interrupted}");
+}
+
+/// Entscheidung 4.4: Nach einer Unterbrechung kein Malus. „Weitermachen“
+/// (`oven.bake`, gleiches Objekt) ist gleich danach und nach dem Bedienen
+/// Kandidat ohne Malus, nach dem Bedienen im Auswahlpool. Gegenstück: ein
+/// Abbruch aus eigenem Grund hat den Malus.
+#[test]
+fn baker_returns_to_oven_after_serving() {
+    let reg = test_registry();
+    let mut returned = 0;
+    for seed in 1..=5 {
+        let mut sim = setup(&reg, seed);
+        let baker = spawn_baker(&mut sim, BAKER, "bakehouse");
+        let customer = spawn_customer(&mut sim, CUSTOMER);
+        let outcome = begin_implicit(&mut sim, BAKER, baker, OVEN, BAKE);
+        assert!(matches!(outcome, BeginOutcome::Interacting { .. }));
+        begin_queue(&mut sim, CUSTOMER, customer);
+        settle_queues(sim.world_mut());
+        let events = sim.drain_task_events();
+        assert_eq!(aborts(&events, BAKER).len(), 1, "{events:?}");
+        assert!(!penalized(&sim, baker, BAKE));
+        let oven = |sim: &SimWorld| {
+            candidates_for_test(sim.world(), BAKER)
+                .into_iter()
+                .find(|c| c.task_id == BAKE && c.object_id == OVEN)
+        };
+        let resume = oven(&sim).expect("Weitermachen ist Kandidat");
+        assert_eq!(resume.abort_penalty, 0.0);
+        // Mit der Marke nur Ereignis und Weitermachen.
+        assert!(
+            candidates_for_test(sim.world(), BAKER)
+                .iter()
+                .all(|c| c.event.is_some() || c.task_id == BAKE)
+        );
+
+        // Bis die Übergabe endet; gleich danach ist der Ofen wieder dran.
+        let deadline = sim.now() + 15 * MINUTE;
+        let mut finished = None;
+        while sim.now() < deadline && finished.is_none() {
+            sim.step();
+            let events = sim.drain_task_events();
+            finished = events
+                .iter()
+                .find(|e| {
+                    e.agent == BAKER && e.task_id == HANDOVER && e.kind == TaskEventKind::Finished
+                })
+                .map(|e| e.at);
+        }
+        let finished = finished.expect("Übergabe beendet");
+        assert!(chosen(&sim, baker).is_none(), "Seed {seed}");
+        let candidates = candidates_for_test(sim.world(), BAKER);
+        let best = candidates[0].total;
+        let resume = oven(&sim).expect("Ofen ist Kandidat");
+        assert_eq!(resume.abort_penalty, 0.0);
+        assert!(resume.total >= 0.5 * best, "{resume:?} gegen {best}");
+
+        // Plausibilität: Der Bäcker kehrt meist bald zum Ofen zurück.
+        let events = run(&mut sim, finished + 60 * MINUTE);
+        if events.iter().any(|e| {
+            e.agent == BAKER && e.task_id == BAKE && matches!(e.kind, TaskEventKind::Started { .. })
+        }) {
+            returned += 1;
+        }
+    }
+    assert!(returned >= 3, "nur {returned} von 5 Seeds zurück am Ofen");
+
+    // Gegenstück: Abbruch aus eigenem Grund (Vertrag) hat den Malus.
+    let mut sim = setup(&reg, 1);
+    let baker = spawn_baker(&mut sim, BAKER, "bakehouse");
+    begin_implicit(&mut sim, BAKER, baker, OVEN, BAKE);
+    let task = chosen(&sim, baker).unwrap();
+    abort_task(
+        sim.world_mut(),
+        BAKER,
+        baker,
+        &task,
+        AbortReason::ContractFailed,
+    );
+    settle_queues(sim.world_mut());
+    let resume = candidates_for_test(sim.world(), BAKER)
+        .into_iter()
+        .find(|c| c.task_id == BAKE && c.object_id == OVEN)
+        .expect("Ofen ist Kandidat");
+    assert_eq!(resume.abort_penalty, ABORT_PENALTY);
+}
+
+/// Abnahme 9 (a): Der Empfänger verliert den Staff-Slot in derselben
+/// Aktionswahl an `counter.serve` eines anderen Bäckers. Er wird abgelehnt
+/// (`declined`), der Eintrag bleibt, und im selben Tick geht der Ruf an den
+/// anderen (Klasse 0: er belegt den Slot selbst), der unterbrochen wird.
+/// Der Abgelehnte wird nicht erneut gerufen.
+#[test]
+fn lost_claim_releases_call() {
+    let reg = test_registry();
+    let mut sim = setup(&reg, 5);
+    // Ohne Ofen bleibt dem anderen Bäcker nur die Theke.
+    assert!(sim.set_object_flag(OVEN, "broken", true));
+    // BAKER (kleinere Id) ist beschäftigt und nie unterbrechbar, BAKER_2
+    // untätig.
+    let holder = spawn_baker(&mut sim, BAKER, "bakery_floor");
+    let idle = spawn_baker(&mut sim, BAKER_2, "bakery_floor");
+    let customer = spawn_customer(&mut sim, CUSTOMER);
+    let outcome = begin_implicit(&mut sim, BAKER, holder, FLOOR_SPOT, HOLD);
+    assert!(matches!(outcome, BeginOutcome::Interacting { .. }));
+
+    let t = sim.now();
+    begin_queue(&mut sim, CUSTOMER, customer);
+    settle_queues(sim.world_mut());
+    assert_eq!(call(&sim).unwrap().recipient, Some(BAKER_2));
+    assert_eq!(inbox(&sim, idle), vec![key()]);
+    assert!(inbox(&sim, holder).is_empty());
+
+    // Der Beschäftigte wird frei und wählt im selben Tick wie der Gerufene.
+    let task = chosen(&sim, holder).unwrap();
+    abort_task(
+        sim.world_mut(),
+        BAKER,
+        holder,
+        &task,
+        AbortReason::ContractFailed,
+    );
+    settle_queues(sim.world_mut());
+    assert_eq!(call(&sim).unwrap().recipient, Some(BAKER_2));
+    sim.drain_task_events();
+
+    let events = run(&mut sim, t + 2);
+    let lost = latest_decision(&sim, idle);
+    assert_eq!(lost.outcome, DecisionOutcome::SlotTaken, "{events:?}");
+    assert_eq!(lost.chosen_candidate().unwrap().event, Some(key()));
+    let won = latest_decision(&sim, holder);
+    assert_eq!(
+        won.chosen_candidate().map(|c| c.interaction_id.as_str()),
+        Some(SERVE),
+        "{events:?}"
+    );
+    let c = call(&sim).unwrap();
+    assert!(c.declined.contains(&BAKER_2));
+    assert_eq!(c.recipient, Some(BAKER));
+    assert_eq!(interrupted_by(&events, BAKER), vec![(t + 1, 80)]);
+    assert!(inbox(&sim, idle).is_empty());
+    assert_eq!(inbox(&sim, holder), vec![key()]);
+
+    // BAKER übernimmt; BAKER_2 wird nicht wieder gerufen.
+    let mut all = Vec::new();
+    for _ in 0..10 * MINUTE {
+        sim.step();
+        all.extend(sim.drain_task_events());
+        assert!(inbox(&sim, idle).is_empty());
+    }
+    assert!(served(&all, CUSTOMER), "{all:?}");
+    assert!(interrupted_by(&all, BAKER_2).is_empty());
+}
+
+/// Abnahme 9 (a), Variante mit einem Bäcker: Sein Ereignis-Kandidat ist
+/// ungültig (Slot fremd reserviert), er lehnt ab. Der Eintrag ruht ohne
+/// Empfänger, auch nachdem die Reservierung verfallen ist; erst ein neues
+/// Mitglied der Schlange ruft ihn wieder.
+#[test]
+fn declined_call_rests_until_new_member() {
+    let reg = test_registry();
+    let mut sim = setup(&reg, 6);
+    let baker = spawn_baker(&mut sim, BAKER, "bakery_floor");
+    let customer = spawn_customer(&mut sim, CUSTOMER);
+    let second = spawn_customer(&mut sim, CUSTOMER_2);
+    let t = sim.now();
+    begin_queue(&mut sim, CUSTOMER, customer);
+    settle_queues(sim.world_mut());
+    assert_eq!(call(&sim).unwrap().recipient, Some(BAKER));
+
+    // Ein Fremder reserviert den Staff-Slot, bevor der Bäcker wählt.
+    sim.world_mut()
+        .resource_mut::<crate::reservations::Reservations>()
+        .reserve(
+            AgentId(999),
+            crate::reservations::SlotKey::new(COUNTER, "staff"),
+            t + 2 * MINUTE,
+        )
+        .unwrap();
+    run(&mut sim, t + 2);
+    let c = call(&sim).expect("ruhender Eintrag");
+    assert_eq!(c.recipient, None);
+    assert!(c.declined.contains(&BAKER));
+    assert!(inbox(&sim, baker).is_empty());
+
+    // Die Reservierung verfällt; der Abgelehnte wird nicht gerufen.
+    let expiry = sim
+        .world()
+        .resource::<crate::reservations::Reservations>()
+        .next_expiry()
+        .unwrap();
+    while sim.now() < expiry + 2 {
+        sim.step();
+        assert!(inbox(&sim, baker).is_empty());
+        assert_eq!(call(&sim).unwrap().recipient, None);
+    }
+    assert!(
+        sim.world()
+            .resource::<crate::reservations::Reservations>()
+            .is_empty()
+    );
+
+    // Neues Mitglied: Abgelehnte dürfen wieder gerufen werden.
+    begin_queue(&mut sim, CUSTOMER_2, second);
+    settle_queues(sim.world_mut());
+    let c = call(&sim).expect("neuer Ruf");
+    assert_eq!(c.recipient, Some(BAKER));
+    assert!(c.declined.is_empty());
+}
+
+/// Abnahme 9 (b): Ein Bäcker im Dienst steht in der eigenen Schlange vorn,
+/// sonst gibt es kein Personal: kein Ruf, keine Unterbrechung, er geht aus
+/// Ungeduld. Über die Kundenseite ist sein Slot `customer`.
+#[test]
+fn staff_queueing_in_own_shop_is_not_recipient() {
+    let reg = test_registry();
+    let mut sim = setup(&reg, 7);
+    let baker = spawn_baker(&mut sim, BAKER, "bakery_floor");
+    begin_queue(&mut sim, BAKER, baker);
+    settle_queues(sim.world_mut());
+    assert_eq!(members(&sim), vec![BAKER]);
+    assert!(sim.world().resource::<Calls>().is_empty());
+    let (target, _) = target_at_object(
+        sim.world(),
+        COUNTER,
+        InteractionMatch::Id(HANDOVER),
+        ActorSide::Customer,
+    )
+    .unwrap();
+    assert_eq!(target.slot, "customer");
+
+    let mut all = Vec::new();
+    let end = sim.now() + 40 * MINUTE;
+    while sim.now() < end {
+        sim.step();
+        all.extend(sim.drain_task_events());
+        assert!(sim.world().resource::<Calls>().is_empty());
+    }
+    assert!(interrupted_by(&all, BAKER).is_empty());
+    assert_eq!(
+        aborts(&all, BAKER)
+            .into_iter()
+            .map(|(_, r)| r)
+            .collect::<Vec<_>>(),
+        vec![AbortReason::Impatience],
+        "{all:?}"
+    );
+}
+
+/// Abnahme 9 (c): Die Theke geht kaputt. Der Vorderste bricht im Folgetick
+/// mit `ContractFailed` ab, der Nächste rückt auf.
+#[test]
+fn front_without_admissible_object_leaves() {
+    let reg = test_registry();
+    let mut sim = setup(&reg, 8);
+    let first = spawn_customer(&mut sim, CUSTOMER);
+    let second = spawn_customer(&mut sim, CUSTOMER_2);
+    begin_queue(&mut sim, CUSTOMER, first);
+    settle_queues(sim.world_mut());
+    sim.run_until(sim.now() + 1, true);
+    begin_queue(&mut sim, CUSTOMER_2, second);
+    settle_queues(sim.world_mut());
+    assert_eq!(members(&sim), vec![CUSTOMER, CUSTOMER_2]);
+    sim.drain_task_events();
+
+    let t = sim.now();
+    assert!(sim.set_object_flag(COUNTER, "broken", true));
+    let events = run(&mut sim, t + 2);
+    assert_eq!(
+        aborts(&events, CUSTOMER),
+        vec![(t + 1, AbortReason::ContractFailed)]
+    );
+    assert!(aborts(&events, CUSTOMER_2).is_empty());
+    assert_eq!(members(&sim), vec![CUSTOMER_2]);
+    assert!(matches!(
+        chosen(&sim, second).map(|t| t.phase),
+        Some(TaskPhase::Queued { .. })
+    ));
+}
+
+/// Personal außer Dienst wird nicht gerufen (Abnahme 3 mit Bäcker im Laden).
+#[test]
+fn off_duty_staff_is_not_called() {
+    let reg = test_registry();
+    let mut sim = setup(&reg, 9);
+    let baker = spawn_baker(&mut sim, BAKER, "bakery_floor");
+    off_duty(&mut sim, baker);
+    let customer = spawn_customer(&mut sim, CUSTOMER);
+    begin_queue(&mut sim, CUSTOMER, customer);
+    settle_queues(sim.world_mut());
+    assert!(sim.world().resource::<Calls>().is_empty());
+    assert!(inbox(&sim, baker).is_empty());
+}

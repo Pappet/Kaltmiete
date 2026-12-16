@@ -49,7 +49,7 @@ use crate::ai::{
 use crate::day_plan::Role;
 use crate::determinism::StateHasher;
 use crate::economy::household_balance;
-use crate::events::EventKind;
+use crate::events::{self, EventKind};
 use crate::joint::{QueueRules, leave_joint};
 use crate::objects::{
     InteractionContext, InteractionError, JoinOutcome, cancel_interaction, start_or_join,
@@ -1186,25 +1186,31 @@ fn first_leg(
 }
 
 /// Entfernt den Task und gibt alles frei, was an ihm hängt: Reservierung,
-/// Platz in einer Warteschlange (mit `QueueLeft`, nicht bedient) und Joint
-/// einer Mehrpersonen-Interaktion (einziger Weg, auf dem ein Task endet,
-/// damit nichts zurückbleibt). Bricht der Agent einen laufenden Joint ab,
-/// brechen die Partner mit „Mitakteur fehlt“ ab ([`leave_joint`]).
+/// Platz in einer Warteschlange (mit `QueueLeft`, nicht bedient), einen
+/// angenommenen Ruf (`events::release_call`) und Joint einer
+/// Mehrpersonen-Interaktion (einziger Weg, auf dem ein Task endet, damit
+/// nichts zurückbleibt). Bricht der Agent einen laufenden Joint ab, brechen
+/// die Partner mit „Mitakteur fehlt“ ab ([`leave_joint`]).
 pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
     let task = world.entity_mut(entity).take::<CurrentTask>();
     if let Some(r) = world.resource_mut::<Reservations>().release(id) {
         touch_object(world, r.key.object);
     }
     let left = world.resource_mut::<Queues>().leave(id);
-    if let (Some(left), Some(task)) = (left, task.as_ref())
-        && left.committed
-    {
-        let kind = TaskEventKind::QueueLeft {
-            queue: left.queue,
-            served: false,
-        };
-        emit(world, id, task, kind);
+    if let Some(left) = left {
+        if let Some(task) = task.as_ref()
+            && left.committed
+        {
+            let kind = TaskEventKind::QueueLeft {
+                queue: left.queue,
+                served: false,
+            };
+            emit(world, id, task, kind);
+        }
+        events::sources_changed(world, Some(left.queue), None);
     }
+    // Vor dem Joint: Steht er im Joint am gerufenen Slot, ist der Dienst da.
+    events::release_call(world, id, entity);
     leave_joint(world, id);
 }
 
@@ -1317,6 +1323,7 @@ fn leave_queue_served(
     target: StepTarget,
 ) {
     world.resource_mut::<Queues>().leave(id);
+    events::sources_changed(world, Some(queue), None);
     let kind = TaskEventKind::QueueLeft {
         queue,
         served: true,

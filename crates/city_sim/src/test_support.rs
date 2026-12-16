@@ -184,3 +184,22 @@ pub(crate) fn busy_world(seed: u64, logging: bool) -> SimWorld {
     sim.spawn_agent(AgentId(40)); // ohne Ort: wartet nur
     sim
 }
+
+/// Nimmt `entity` aus dem Dienst: Arbeitsblöcke seiner Tagespläne werden zu
+/// Freizeit. Ein Bäcker außer Dienst wird nicht gerufen (#48); Tests, die das
+/// Personal selbst steuern, bleiben so frei von Rufen.
+pub(crate) fn off_duty(sim: &mut SimWorld, entity: Entity) {
+    use crate::day_plan::{BlockKind, DayPlans};
+    let mut plans = sim.world_mut().get_mut::<DayPlans>(entity).unwrap();
+    let plans = plans.as_mut();
+    for block in plans
+        .current
+        .blocks
+        .iter_mut()
+        .chain(plans.next.blocks.iter_mut())
+    {
+        if block.kind == BlockKind::Work {
+            block.kind = BlockKind::Leisure;
+        }
+    }
+}

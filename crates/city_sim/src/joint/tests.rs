@@ -145,7 +145,9 @@ fn begin(
         bindings: BTreeMap::from([(OBJECT_BINDING.to_owned(), Binding::Object(object))]),
         first_target,
     };
-    begin_task(sim.world_mut(), id, entity, choice, &access)
+    let outcome = begin_task(sim.world_mut(), id, entity, choice, &access);
+    crate::queues::settle_queues(sim.world_mut());
+    outcome
 }
 
 fn kinds(events: &[TaskEvent], agent: AgentId) -> Vec<(SimTime, TaskEventKind)> {
