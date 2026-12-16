@@ -43,7 +43,7 @@ use crate::economy::{household_balance, interaction_price, money_cost};
 use crate::execution::{
     BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task, schedule_wake,
 };
-use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, duty_urgency, needs_at};
+use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, agent_rates, duty_urgency, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionContext, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject,
     WAKE_BUFFER_TICKS, check_interaction_conditions, need_wake_time,
@@ -59,6 +59,7 @@ use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::Route;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Wegkosten pro Spielminute Reisezeit.
@@ -605,6 +606,8 @@ struct AgentView<'a> {
     access: AccessContext,
     /// Stand der Haushaltskasse (Geldkosten, `MoneyAtLeast`).
     money: Option<Money>,
+    /// Abbauraten des Agenten mit seinen Modifikatoren (Raumklima, Notiz 0023).
+    rates: Cow<'a, NeedRates>,
 }
 
 impl AgentView<'_> {
@@ -758,7 +761,7 @@ fn score_agent(
     let catalog = world.resource::<ObjectCatalog>();
     let curves = world.resource::<NeedCurves>();
     let reservations = world.resource::<Reservations>();
-    let rates = world.resource::<NeedRates>();
+    let rates = &*view.rates;
     let mut out = Vec::new();
     let Some(here) = view.location else {
         return out;
@@ -1110,10 +1113,11 @@ fn evaluate(
         eval.block = Some((morning.kind, morning.hardness));
         eval.block_end = Some(end);
     }
+    let rates = agent_rates(world, entity);
     let view = AgentView {
         id,
         now,
-        needs: needs_at(needs, now, world.resource::<NeedRates>(), &NeedGains::new()),
+        needs: needs_at(needs, now, &rates, &NeedGains::new()),
         personality: world
             .get::<Personality>(entity)
             .copied()
@@ -1127,6 +1131,7 @@ fn evaluate(
         bedtime_end: plans.and_then(|p| p.bedtime_end(now)),
         access,
         money: household_balance(world, entity),
+        rates,
     };
     eval.candidates = {
         crate::trace_span!("decide_score_candidates");

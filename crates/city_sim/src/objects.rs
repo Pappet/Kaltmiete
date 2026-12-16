@@ -6,7 +6,7 @@
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{BlockHardness, BlockKind, DayPlans, Role, RoleCatalog};
 use crate::determinism::StateHasher;
-use crate::needs::{NeedGains, NeedRates, advance_needs, needs_at};
+use crate::needs::{NeedGains, NeedRates, advance_needs, agent_rates, needs_at};
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::AgentRng;
 use crate::world::Clock;
@@ -389,7 +389,7 @@ pub fn advance_interactions(world: &mut World) {
             .as_ref()
             .map(over_time_gains)
             .unwrap_or_default();
-        let rates = world.resource::<NeedRates>().clone();
+        let rates = agent_rates(world, agent_entity).into_owned();
 
         let mut needs = world.get::<Needs>(agent_entity).cloned();
         if let Some(needs) = needs.as_mut() {
@@ -457,6 +457,53 @@ pub(crate) fn need_wake_time(
             Some(now + (hours * SimTime::TICKS_PER_HOUR as f64) as u64)
         })
         .min()
+}
+
+/// Weckreiz nach einer Änderung der Abbauraten (Raumklima 2.7, Notiz 0023):
+/// Fiele ein Bedürfnis aus `wake_below` mit den neuen Raten früher unter
+/// seine Schwelle, endet die laufende Interaktion früher, frühestens im
+/// nächsten Tick. Ein späterer Weckreiz verlängert sie nicht; das gezogene
+/// Ende und der Wecker vor der Schicht bleiben damit Obergrenzen. Nur für
+/// NPCs (der Aufrufer prüft das).
+pub(crate) fn rewake_after_rate_change(world: &mut World, agent_entity: Entity) {
+    let now = world.resource::<Clock>().now;
+    let Some(active) = world.get::<ActiveInteraction>(agent_entity).cloned() else {
+        return;
+    };
+    let Some(interaction) = world
+        .resource::<ObjectCatalog>()
+        .interactions
+        .get(&active.interaction_id)
+        .filter(|i| !i.wake_below.is_empty())
+        .cloned()
+    else {
+        return;
+    };
+    let rates = agent_rates(world, agent_entity).into_owned();
+    let gains = over_time_gains(&interaction);
+    let Some(needs) = world
+        .get::<Needs>(agent_entity)
+        .map(|n| needs_at(n, now, &rates, &gains))
+    else {
+        return;
+    };
+    let Some(wake) = need_wake_time(&interaction, &needs, &rates, now) else {
+        return;
+    };
+    let ends_at = wake.max(now + 1);
+    if ends_at >= active.ends_at {
+        return;
+    }
+    let Some(agent_id) = world.get::<Agent>(agent_entity).map(|a| a.id) else {
+        return;
+    };
+    if let Some(mut act) = world.get_mut::<ActiveInteraction>(agent_entity) {
+        act.ends_at = ends_at;
+    }
+    world
+        .resource_mut::<InteractionSchedule>()
+        .record(agent_id, ends_at);
+    crate::execution::reschedule_interaction_end(world, agent_id, agent_entity, ends_at);
 }
 
 /// Ende des harten Arbeitsblocks, in dem `now` liegt, wenn `interaction` eine
@@ -624,11 +671,11 @@ pub(crate) fn start_interaction_in_world(
         // Wecker vor der Schicht (Notiz 0012), planmäßige Weckzeit am Ende
         // der Schlafenszeit (Notiz 0014) oder Weckreiz (Notiz 0016), je
         // nachdem, was früher kommt.
-        let rates = world.resource::<NeedRates>();
+        let rates = agent_rates(world, agent_entity);
         let need_wake = world
             .get::<Needs>(agent_entity)
-            .map(|n| needs_at(n, now, rates, &NeedGains::new()))
-            .and_then(|n| need_wake_time(&interaction, &n, rates, now));
+            .map(|n| needs_at(n, now, &rates, &NeedGains::new()))
+            .and_then(|n| need_wake_time(&interaction, &n, &rates, now));
         let before_work = interaction.ends_before_work.then(|| {
             [
                 wake_time_before_work(world, agent_entity, place, now),
@@ -662,7 +709,7 @@ pub(crate) fn start_interaction_in_world(
     world.resource_mut::<Reservations>().release(agent_id);
 
     // Ab jetzt gelten andere Raten: Bedürfnisse bis zum Start fortschreiben.
-    let rates = world.resource::<NeedRates>().clone();
+    let rates = agent_rates(world, agent_entity).into_owned();
     if let Some(mut needs) = world.get_mut::<Needs>(agent_entity) {
         advance_needs(&mut needs, now, &rates, &NeedGains::new());
     }

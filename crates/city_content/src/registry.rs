@@ -2,7 +2,7 @@ use crate::balance::BalanceDef;
 use crate::defs::{NeedDef, NeedsFile};
 use crate::district::{DistrictDef, DistrictLayout, Occupancy};
 use crate::names::NameLists;
-use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile};
+use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile, StateValue};
 use crate::roles::{RoleDef, RolesFile};
 use crate::validator::{Issues, Rule, ValidationRules, district_scope};
 use city_core::PlaceId;
@@ -374,7 +374,11 @@ impl Registry {
         for role in self.roles.values() {
             issues.check(Rule::Schema, "roles.ron", role.validate());
         }
-        issues.check(Rule::Schema, "balance.ron", self.balance.validate());
+        // Je Abschnitt von `balance.ron` alle Befunde (Notiz 0020).
+        issues.check(Rule::Schema, "balance.ron", self.balance.money.validate());
+        for error in self.balance.climate.findings() {
+            issues.push(Rule::Schema, "balance.ron", error);
+        }
 
         const INTERACTIONS: &str = "interactions.ron";
         for interaction in self.interactions.values() {
@@ -504,6 +508,7 @@ impl Registry {
 
         const OBJECTS: &str = "objects.ron";
         for object in self.objects.values() {
+            issues.check(Rule::Schema, OBJECTS, check_heating_state(object));
             let mut slot_ids = BTreeSet::new();
             for slot in &object.slots {
                 if !slot_ids.insert(slot.id.as_str()) {
@@ -546,6 +551,31 @@ impl Registry {
                 }
             }
         }
+    }
+}
+
+/// Objekt-Tag einer Heizquelle (Raumklima 2.7, Validator-Regel 4).
+pub const HEATING_TAG: &str = "heating";
+
+/// Eine Heizquelle (Objekt-Tag [`HEATING_TAG`]) braucht die Zustandsfelder
+/// `on` (`Bool`) und `target_temp` (`Float`, 5–30 °C); das Raumklima liest
+/// sie (Notiz 0023).
+fn check_heating_state(object: &ObjectType) -> Result<(), ContentError> {
+    if !object.tags.iter().any(|t| t == HEATING_TAG) {
+        return Ok(());
+    }
+    let invalid = |reason: &str| ContentError::Invalid {
+        id: object.id.clone(),
+        reason: reason.to_owned(),
+    };
+    if !matches!(object.state.get("on"), Some(StateValue::Bool(_))) {
+        return Err(invalid("Heizquelle ohne Zustandsfeld `on: Bool(..)`"));
+    }
+    match object.state.get("target_temp") {
+        Some(StateValue::Float(t)) if t.is_finite() && (5.0..=30.0).contains(t) => Ok(()),
+        _ => Err(invalid(
+            "Heizquelle braucht `target_temp: Float(..)` zwischen 5 und 30 °C",
+        )),
     }
 }
 
@@ -803,6 +833,31 @@ mod tests {
                 reg.validate().is_err(),
                 "Weckschwelle {threshold} für `{need_id}` muss abgelehnt werden"
             );
+        }
+    }
+
+    /// Raumklima (2.7): Heizquellen tragen `on` und eine plausible
+    /// `target_temp`; der Heizkörper aus `objects.ron` ist gültig.
+    #[test]
+    fn heating_objects_need_on_and_target_temp() {
+        let ok = Registry::load_dir(content_dir()).unwrap();
+        assert!(ok.objects["radiator"].tags.iter().any(|t| t == HEATING_TAG));
+        for (key, value) in [
+            ("on", None),
+            ("on", Some(StateValue::Float(1.0))),
+            ("target_temp", None),
+            ("target_temp", Some(StateValue::Float(45.0))),
+            ("target_temp", Some(StateValue::Float(f32::NAN))),
+            ("target_temp", Some(StateValue::Int(21))),
+        ] {
+            let mut reg = Registry::load_dir(content_dir()).unwrap();
+            let state = &mut reg.objects.get_mut("radiator").unwrap().state;
+            match &value {
+                Some(v) => state.insert(key.into(), v.clone()),
+                None => state.remove(key),
+            };
+            let err = reg.validate().unwrap_err().to_string();
+            assert!(err.contains("radiator"), "{key} = {value:?}: {err}");
         }
     }
 

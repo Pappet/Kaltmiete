@@ -47,6 +47,7 @@ DistrictDef(
                                 PlacedObjectDef(id: "fx_bed", object_type: "bed"),
                                 PlacedObjectDef(id: "fx_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "fx_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "fx_radiator", object_type: "radiator"),
                             ],
                         ),
                         RoomDef(
@@ -112,17 +113,9 @@ fn fixture() -> DistrictDef {
     ron::from_str(FIXTURE).expect("Fixture muss parsen")
 }
 
-/// Repository-Content ohne die Heizquellen-Warnung (die Mechanik fehlt bis
-/// 2.7): Damit ist jeder Befund einem Fixture zuzuordnen.
+/// Repository-Content; jeder Befund ist damit einem Fixture zuzuordnen.
 fn validator() -> ContentValidator {
-    let mut v = ContentValidator::load_dir(content_dir());
-    v.registry_mut()
-        .validation
-        .as_mut()
-        .expect("validation.ron fehlt")
-        .apartment_required_tags
-        .retain(|t| t.tag != "heating");
-    v
+    ContentValidator::load_dir(content_dir())
 }
 
 fn report_for(def: DistrictDef) -> ValidationReport {
@@ -349,15 +342,47 @@ fn rule_4_missing_required_object_and_shop_access() {
     assert!(report.findings[0].message.contains("Ladenfläche"));
 }
 
-/// Pflicht-Tags mit Schweregrad `Warning` (Heizquelle vor 2.7) sind keine Fehler.
+/// Regel 4 mit Raumklima (2.7): Eine Wohnung ohne Heizquelle ist ein Fehler.
+#[test]
+fn rule_4_missing_heating_is_an_error() {
+    let mut def = fixture();
+    room_mut(&mut def, "fx_flat_living")
+        .objects
+        .retain(|o| o.object_type != "radiator");
+    let report = report_for(def);
+    assert_only(&report, Rule::RequiredObjects, &["fx_flat"]);
+    assert!(
+        report.findings[0].message.contains("Heizquelle"),
+        "{report}"
+    );
+    assert!(report.has_errors(), "{report}");
+}
+
+/// Pflicht-Tags mit Schweregrad `Warning` (für Mechaniken, die noch fehlen)
+/// sind keine Fehler.
 #[test]
 fn rule_4_pending_tags_are_warnings() {
-    let mut v = ContentValidator::load_dir(content_dir());
-    v.add_district(fixture());
+    let mut v = validator();
+    for tag in &mut v
+        .registry_mut()
+        .validation
+        .as_mut()
+        .expect("validation.ron fehlt")
+        .apartment_required_tags
+    {
+        if tag.tag == "heating" {
+            tag.severity = Severity::Warning;
+        }
+    }
+    let mut def = fixture();
+    room_mut(&mut def, "fx_flat_living")
+        .objects
+        .retain(|o| o.object_type != "radiator");
+    v.add_district(def);
     let report = v.report();
     assert!(!report.has_errors(), "{report}");
     let warned: BTreeSet<&str> = report.warnings().map(|f| f.id.as_str()).collect();
-    assert!(warned.contains("fx_flat"), "{report}");
+    assert_eq!(warned, BTreeSet::from(["fx_flat"]), "{report}");
     assert!(
         report
             .warnings()
@@ -609,22 +634,13 @@ fn reports_all_violations_not_only_the_first() {
     assert_eq!(report.errors().count(), 7, "{report}");
 }
 
-/// Abnahme: `content/` mit `districts/mini.ron` ist fehlerfrei. Einzige
-/// Warnungen: die Heizquelle je Wohnung, bis 2.7 (#53) sie liefert.
+/// Abnahme: `content/` mit `districts/mini.ron` ist fehlerfrei und ohne
+/// Warnung; seit 2.7 (#53) hat jede Wohnung ihre Heizquelle.
 #[test]
 fn shipped_content_has_no_errors() {
     let report = validate_dir(content_dir());
     assert!(!report.has_errors(), "{report}");
-    // Höchstens eine Warnung je Wohnung, und nur für die Heizquelle; mit
-    // 2.7 (#53) verschwinden sie, ohne dass dieser Test angepasst wird.
-    let warnings: Vec<&Finding> = report.warnings().collect();
-    assert!(warnings.len() <= 15, "{report}");
-    assert!(
-        warnings.iter().all(|f| f.rule == Rule::RequiredObjects
-            && f.message.contains("`heating`")
-            && f.scope == "Viertel `mini`"),
-        "{report}"
-    );
+    assert_eq!(report.warnings().count(), 0, "{report}");
 }
 
 fn copy_dir(from: &Path, to: &Path) {

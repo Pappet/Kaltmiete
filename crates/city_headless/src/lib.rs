@@ -8,9 +8,13 @@
 //!
 //! Geld-Kennzahlen und die Geld-Erhaltung (2.4) lesen die Summen des
 //! Kontenbuchs (Zustand) am Ende jedes Tages, nicht den Buchungs-Ringpuffer.
+//!
+//! Raumklima-Kennzahlen (2.7) messen die Wohnungstemperaturen im selben
+//! 10-Minuten-Raster (Stand des letzten 5-Minuten-Takts).
 
 use city_content::{Expectation, Registry, ScenarioDef};
 use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime, Weekday};
+use city_sim::climate::outside_temperature;
 use city_sim::day_plan::generate_day_plan;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
@@ -53,6 +57,37 @@ pub struct DayMetrics {
     pub stuck_agents: u32,
     /// Geld am Ende des Tages (ganze Cent).
     pub money: MoneyMetrics,
+    /// Raumklima des Tages (2.7).
+    pub climate: ClimateMetrics,
+}
+
+/// Raumklima-Kennzahlen eines Spieltags (2.7).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ClimateMetrics {
+    /// Je Wohnung (`<viertel>/<einheit>`): Mittel der Raumtemperaturen.
+    pub apartments: BTreeMap<String, ApartmentClimate>,
+    /// Außentemperatur zu jeder vollen Stunde 00–23 (Kurve aus `balance.ron`).
+    pub outside_hourly: Vec<f32>,
+}
+
+/// Temperatur einer Wohnung über einen Spieltag.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ApartmentClimate {
+    /// Niedrigster gemessener Wert in °C.
+    pub min: f32,
+    /// Mittel der Messungen in °C.
+    pub mean: f32,
+    /// Stunden unter der Kälteschwelle (16 °C, `comfort.cold_below`).
+    pub hours_below_cold: f64,
+}
+
+/// Laufende Messung einer Wohnung.
+#[derive(Default)]
+struct ClimateSamples {
+    min: f32,
+    sum: f64,
+    count: u32,
+    below: u32,
 }
 
 /// Geld-Kennzahlen eines Spieltags (2.4), alle Beträge in ganzen Cent.
@@ -155,6 +190,24 @@ impl Report {
             );
             for (business, balance) in &m.businesses {
                 row(d.day, "betrieb_cent", business, balance.cents().to_string());
+            }
+            for (flat, c) in &d.climate.apartments {
+                row(d.day, "temp_min_wohnung", flat, format!("{:.1}", c.min));
+                row(d.day, "temp_mittel_wohnung", flat, format!("{:.1}", c.mean));
+                row(
+                    d.day,
+                    "stunden_unter_16_wohnung",
+                    flat,
+                    format!("{:.2}", c.hours_below_cold),
+                );
+            }
+            for (hour, temp) in d.climate.outside_hourly.iter().enumerate() {
+                row(
+                    d.day,
+                    "aussentemperatur",
+                    &format!("{hour:02}"),
+                    format!("{temp:.1}"),
+                );
             }
         }
         for v in &self.violations {
@@ -301,6 +354,8 @@ pub(crate) fn run_with_hook(
         .contains(&Expectation::MoneyConservation);
     let mut money_days: Vec<MoneyMetrics> = Vec::new();
     let mut money_before = sim.ledger().clone();
+    let climate_rules = &registry.balance.climate;
+    let mut climate_samples: BTreeMap<u64, BTreeMap<String, ClimateSamples>> = BTreeMap::new();
 
     let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
     let end = SimTime::at(config.days, 0, 0);
@@ -327,6 +382,21 @@ pub(crate) fn run_with_hook(
         }
         // Messung zum Ende des Abschnitts; sie zählt zum Tag davor.
         let day = SimTime::from_ticks(now.ticks() - 1).day();
+        let climate = sim.room_climate();
+        let flats = climate_samples.entry(day).or_default();
+        for key in climate.apartments().keys() {
+            let Some(temp) = climate.apartment_temperature(key) else {
+                continue;
+            };
+            let s = flats.entry(key.clone()).or_insert(ClimateSamples {
+                min: temp,
+                ..Default::default()
+            });
+            s.min = s.min.min(temp);
+            s.sum += f64::from(temp);
+            s.count += 1;
+            s.below += u32::from(temp < climate_rules.comfort.cold_below);
+        }
         let world = sim.world();
         for (&id, &entity) in &world.resource::<AgentIndex>().0 {
             if !residents.contains_key(&id) {
@@ -458,6 +528,26 @@ pub(crate) fn run_with_hook(
             aborts: aborts.remove(&day).unwrap_or_default(),
             stuck_agents: stuck.get(&day).map_or(0, |s| s.len() as u32),
             money: money_days.get(day as usize).cloned().unwrap_or_default(),
+            climate: ClimateMetrics {
+                apartments: climate_samples
+                    .remove(&day)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(flat, s)| {
+                        let c = ApartmentClimate {
+                            min: s.min,
+                            mean: (s.sum / f64::from(s.count.max(1))) as f32,
+                            hours_below_cold: f64::from(s.below) * SAMPLE_MINUTES as f64 / 60.0,
+                        };
+                        (flat, c)
+                    })
+                    .collect(),
+                outside_hourly: (0..24)
+                    .map(|h| {
+                        outside_temperature(&climate_rules.outside_curve, SimTime::at(day, h, 0))
+                    })
+                    .collect(),
+            },
         });
     }
 

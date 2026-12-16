@@ -25,3 +25,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0017 | Anlass in der Aktionswahl und Notunterkunft nur für Wohnungslose | vorgeschlagen |
 | 0019 | Konten, Geld und Wochentakt | vorgeschlagen |
 | 0020 | Gebäude- und Content-Validator | vorgeschlagen |
+| 0023 | Raumklima: Temperatur je Raum, Heizung und Komfort | vorgeschlagen |

@@ -74,6 +74,37 @@ fn mini_district_meets_all_expectations() {
     assert!(csv.contains("\n1,betrieb_cent,mini/bakery,500000\n"));
 }
 
+/// Raumklima-Kennzahlen (2.7): je Wohnung Minimum, Mittel und Stunden unter
+/// 16 °C, dazu der Außentemperatur-Verlauf. Eine Heizung fällt am ersten
+/// Abend aus; nur diese Wohnung kühlt aus.
+#[test]
+fn climate_metrics_show_the_cold_flat() {
+    let registry = registry();
+    let radiator = city_sim::object_id("mini", "b_flat_1_radiator");
+    let report = run_with_hook(&config(2, Vec::new()), &registry, |sim| {
+        if sim.now() == SimTime::at(0, 22, 0) {
+            assert!(sim.set_object_flag(radiator, "broken", true));
+        }
+    })
+    .unwrap();
+    let curve = &registry.balance.climate.outside_curve;
+    for d in &report.days {
+        assert_eq!(&d.climate.outside_hourly, curve, "Tag {}", d.day);
+        assert_eq!(d.climate.apartments.len(), 15, "alle Wohnungen");
+    }
+    let day2 = &report.days[1].climate.apartments;
+    let cold = &day2["mini/b_flat_1"];
+    assert!(cold.min < 14.0 && cold.hours_below_cold >= 18.0, "{cold:?}");
+    for (flat, c) in day2.iter().filter(|(f, _)| *f != "mini/b_flat_1") {
+        assert!(c.min > 20.0 && c.hours_below_cold == 0.0, "{flat}: {c:?}");
+        assert!(c.mean <= c.min + 1.0 && c.mean >= c.min, "{flat}: {c:?}");
+    }
+    let csv = report.to_csv();
+    assert!(csv.contains("\n2,stunden_unter_16_wohnung,mini/b_flat_1,"));
+    assert!(csv.contains("\n1,temp_mittel_wohnung,mini/a_flat_1,"));
+    assert!(csv.contains(&format!("\n1,aussentemperatur,14,{:.1}\n", curve[14])));
+}
+
 /// Abnahme #50: Über den ersten Zahltag (Tag 8, Montag 08:00) bleibt die
 /// Geld-Erhaltung grün, und die Ströme stehen im Report. Eine absichtliche
 /// Buchung ohne Gegenbuchung an Tag 3 wird mit Tag und Betrag gemeldet –
