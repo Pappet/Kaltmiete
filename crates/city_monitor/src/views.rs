@@ -93,7 +93,7 @@ pub fn gantt_day(plan: Option<&DayPlan>, tasks: &[TaskBar], day: u64, now: SimTi
         if !zero_tick_abort && (end <= day_start || task.start >= day_end) {
             continue;
         }
-        let mut push = |from: SimTime, to: SimTime, kind: BarKind, label: String| {
+        let mut push = |from: SimTime, to: SimTime, kind: BarKind, label: String| -> bool {
             let (a, b) = (minute(from), minute(to));
             if b > a {
                 out.tasks.push(GanttBar {
@@ -103,6 +103,9 @@ pub fn gantt_day(plan: Option<&DayPlan>, tasks: &[TaskBar], day: u64, now: SimTi
                     label,
                     task: Some(index),
                 });
+                true
+            } else {
+                false
             }
         };
         if !task.phases.is_empty() {
@@ -142,19 +145,18 @@ pub fn gantt_day(plan: Option<&DayPlan>, tasks: &[TaskBar], day: u64, now: SimTi
                     } else {
                         phase.start
                     };
-                    push(
+                    abort_marked |= push(
                         from,
                         p_end,
                         BarKind::Aborted,
                         format!("ABBR. {} ({})", phase.label, reason.as_str()),
                     );
-                    abort_marked = true;
                     continue;
                 }
                 let (kind, label) = match phase.kind {
                     TaskPhaseKind::Travel => (BarKind::Travel, format!("Weg → {}", phase.label)),
                     TaskPhaseKind::Queued => (BarKind::Queued, "in der Schlange".to_owned()),
-                    TaskPhaseKind::AwaitingPartners => {
+                    TaskPhaseKind::AwaitingPartners | TaskPhaseKind::Waiting => {
                         (BarKind::AwaitingPartners, "wartet".to_owned())
                     }
                     TaskPhaseKind::Interaction => {
@@ -174,13 +176,12 @@ pub fn gantt_day(plan: Option<&DayPlan>, tasks: &[TaskBar], day: u64, now: SimTi
                         p_end.ticks().saturating_sub(SimTime::TICKS_PER_MINUTE),
                     )
                     .max(phase.start);
-                    push(
+                    abort_marked |= push(
                         from,
                         p_end,
                         BarKind::Aborted,
                         format!("ABBR. {} ({})", task.interaction, reason.as_str()),
                     );
-                    abort_marked = true;
                 }
             }
             if !abort_marked
@@ -344,6 +345,9 @@ pub fn task_tooltip(task: &TaskBar, sim: &SimWorld) -> String {
                 }
                 TaskPhaseKind::AwaitingPartners => {
                     lines.push(format!("wartet auf Mitakteur ({}): {span}", phase.label));
+                }
+                TaskPhaseKind::Waiting => {
+                    lines.push(format!("wartet ({}): {span}", phase.label));
                 }
                 TaskPhaseKind::Interaction => {
                     let state = if phase.end.is_none() && task.end.is_none() {
@@ -943,6 +947,9 @@ pub struct ItemRow {
     pub unit_price: Money,
     pub total_price: Money,
     pub owner: String,
+    /// Status-Beschriftung: „unbezahlt“, „Bestand“ (Betrieb), „bezahlt“
+    /// (Haushalt), „eigen“ oder „herrenlos“.
+    pub status_label: &'static str,
     pub unpaid: Option<UnpaidSource>,
     pub location: String,
 }
@@ -1300,13 +1307,24 @@ fn item_row(
     let unit_price = def.map_or(Money::ZERO, |d| d.price);
     let total_price = Money::from_cents(unit_price.cents() * i64::from(item.qty));
     let owner = owner_label(item.owner.as_ref(), sim);
-    let unpaid = match item.status {
-        ItemStatus::Owned => None,
-        ItemStatus::Unpaid { display } => Some(UnpaidSource {
-            display_id: display,
-            display_name: object_label(sim, registry, keys, display),
-            display_place: object_place_name(sim, display),
-        }),
+    let (status_label, unpaid) = match item.status {
+        ItemStatus::Owned => {
+            let label = match item.owner.as_ref() {
+                Some(AccountId::Business(_)) => "Bestand",
+                Some(AccountId::Household(_)) => "bezahlt",
+                Some(_) => "eigen",
+                None => "herrenlos",
+            };
+            (label, None)
+        }
+        ItemStatus::Unpaid { display } => (
+            "unbezahlt",
+            Some(UnpaidSource {
+                display_id: display,
+                display_name: object_label(sim, registry, keys, display),
+                display_place: object_place_name(sim, display),
+            }),
+        ),
     };
     let location = match item.location {
         ItemLocation::Carried { agent, slot } => {
@@ -1338,6 +1356,7 @@ fn item_row(
         unit_price,
         total_price,
         owner,
+        status_label,
         unpaid,
         location,
     }

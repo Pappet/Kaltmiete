@@ -30,6 +30,8 @@ pub enum TaskPhaseKind {
     /// Wartet am Slot einer Mehrpersonen-Interaktion auf Mitakteure
     /// (`TaskPhase::AwaitingPartners`).
     AwaitingPartners,
+    /// Wartet in einem `StepDef::Wait`-Schritt (`TaskPhase::Waiting`).
+    Waiting,
 }
 
 /// Zeitabschnitt einer Phase innerhalb eines [`TaskBar`].
@@ -176,11 +178,15 @@ impl History {
         }
     }
 
-    fn apply_event(&mut self, event: &TaskEvent) {
+    pub(crate) fn apply_event(&mut self, event: &TaskEvent) {
         let tasks = &mut self.agents.entry(event.agent).or_default().tasks;
         let close_phase = |task: &mut TaskBar, at: SimTime| {
             if let Some(phase) = task.phases.last_mut().filter(|p| p.end.is_none()) {
-                phase.end = Some(at);
+                if phase.kind == TaskPhaseKind::Waiting && phase.start == at {
+                    task.phases.pop();
+                } else {
+                    phase.end = Some(at);
+                }
             }
         };
         let open = tasks.last_mut().filter(|t| t.end.is_none());
@@ -217,6 +223,20 @@ impl History {
                             kind: TaskPhaseKind::Travel,
                             label,
                             object: event.object_id,
+                            start: event.at,
+                            end: None,
+                            queue_info: None,
+                            aborted: false,
+                        });
+                    } else if event.interaction_id.is_none() && event.object_id.is_none() {
+                        // `StepDef::Wait` (ohne Zielobjekt/Interaktion) öffnet eine
+                        // Wartephase; ein sofort abgeschlossener 0-Tick-Schritt
+                        // (`GoTo` am selben Ort, erfülltes `Wait`, direktes
+                        // `QueueJoined`) räumt sie in `close_phase` wieder ab.
+                        task.phases.push(TaskPhaseSpan {
+                            kind: TaskPhaseKind::Waiting,
+                            label: event.task_id.clone(),
+                            object: None,
                             start: event.at,
                             end: None,
                             queue_info: None,
