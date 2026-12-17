@@ -5,7 +5,7 @@ use super::*;
 use crate::economy::BookingPurpose;
 use crate::goods::{CarrySlot, GoodsError, ObjectInWorld};
 use crate::objects::{InteractionContext, InteractionError};
-use crate::test_support::{DISTRICT, place, spawn_role_agent};
+use crate::test_support::{DISTRICT, KIOSK_UNIT, place, spawn_role_agent};
 use crate::world::SimWorld;
 use city_core::ObjectId;
 use std::path::Path;
@@ -17,35 +17,6 @@ const BAKERY_COUNTER: ObjectId = ObjectId(14);
 const KIOSK_DISPLAY_1: ObjectId = ObjectId(21);
 const KIOSK_DISPLAY_2: ObjectId = ObjectId(22);
 const KIOSK_COUNTER: ObjectId = ObjectId(23);
-
-/// Kiosk als zweite Ladeneinheit des Testviertels (Mo–Sa 08:00–18:00),
-/// unterhalb der Straße.
-const KIOSK_UNIT: &str = r#"
-                UnitDef(
-                    id: "shop_kiosk",
-                    kind: Shop,
-                    name: "Kiosk",
-                    business: Some("kiosk"),
-                    rooms: [
-                        RoomDef(
-                            id: "kiosk_floor",
-                            kind: "kiosk",
-                            floor: 0,
-                            rect: GridRect(x: 12, y: 14, w: 8, h: 6),
-                            access: Public,
-                            opening_hours: Some(OpeningHours(
-                                days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday],
-                                open_minute: 480,
-                                close_minute: 1080,
-                            )),
-                            capacity: 6,
-                        ),
-                    ],
-                ),
-            ],
-        ),
-    ],
-    outdoor: ["#;
 
 /// Testviertel mit der Bäckerei als Betrieb `bakery` und einem Kiosk als
 /// Betrieb `kiosk`. Kein Nachfüllen beim Nehmen (#49-Platzhalter aus). Der
@@ -347,10 +318,17 @@ fn initial_stock_fills_displays_to_target() {
     assert_eq!(stock(&sim, KIOSK_DISPLAY_2, &k, "tools"), 1);
     assert_eq!(stock(&sim, KIOSK_DISPLAY_1, &k, "spare_parts"), 3);
     assert_eq!(stock(&sim, KIOSK_DISPLAY_2, &k, "spare_parts"), 2);
+    // Issue #52: Zutaten im Kiosk-Sortiment (Ziel 80).
+    assert_eq!(stock(&sim, KIOSK_DISPLAY_1, &k, "groceries"), 40);
+    assert_eq!(stock(&sim, KIOSK_DISPLAY_2, &k, "groceries"), 40);
     let created = &sim.world().resource::<Items>().counters().created;
     assert_eq!(created[&("bread".to_owned(), CreateReason::Initial)], 30);
     assert_eq!(created[&("snack".to_owned(), CreateReason::Initial)], 20);
-    assert_eq!(created.len(), 5);
+    assert_eq!(
+        created[&("groceries".to_owned(), CreateReason::Initial)],
+        80
+    );
+    assert_eq!(created.len(), 6);
     // Ohne Buchung: Startbestand gehört zum Startvermögen.
     assert!(wholesale_bookings(&sim).is_empty());
     assert_conserved(&sim);

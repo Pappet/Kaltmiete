@@ -42,57 +42,55 @@ Tag 1 (Monday)
   12:03–12:20  counter.serve          bakery_shop
   12:20–12:38  counter.serve          bakery_shop
   12:38–13:08  counter.serve          bakery_shop
-  13:08–19:12  bed.sleep              b_flat_4_bedroom  Weg 9 min
-  19:12–19:24  toilet.use             bakery_staff_room  Weg 9 min
-  19:24–19:52  stove.cook             b_flat_4_living  Weg 8 min
-  19:52–20:22  tv.watch               b_flat_4_living
-  20:22–20:32  faucet.drink           bakery_staff_room  Weg 8 min
-  20:32–20:50  shower.use             b_flat_4_bath  Weg 9 min
-  20:50–21:48  tv.watch               b_flat_4_living
-  21:48–03:40  bed.sleep              b_flat_4_bedroom
+  13:08–13:17  kiosk.snack            kiosk_shop  Weg 2 min
+  13:17–13:22  toilet.use             bakery_staff_room  Weg 2 min
+  13:22–21:12  bed.sleep              b_flat_4_bedroom  Weg 9 min
+  21:12–21:29  shower.use             b_flat_4_bath  Weg 1 min
+  21:29–03:40  bed.sleep              b_flat_4_bedroom  Weg 1 min
 
 Tag 2 (Tuesday)
-  03:40–03:54  shower.use             b_flat_4_bath  Weg 1 min
-  03:54–04:05  faucet.drink           bakery_staff_room  Weg 9 min
-  04:05–04:09  toilet.use             bakery_staff_room
-  04:09–04:24  staff.meal             bakery_staff_room
-  04:48–05:20  oven.bake              bakehouse
-  05:20–05:55  oven.bake              bakehouse
-  05:55–06:31  oven.bake              bakehouse
-  06:31–06:56  counter.serve          bakery_shop
-  06:56–07:09  counter.serve          bakery_shop  ABBR. Unterbrochen
-  07:09–07:10  checkout.pay           bakery_shop
-  07:10–07:29  oven.bake              bakehouse  ABBR. Unterbrochen
-  07:29–07:31  checkout.pay           bakery_shop
-  07:31–07:40  oven.bake              bakehouse  ABBR. Unterbrochen
-  07:40–07:51  checkout.pay           bakery_shop  ABBR. Mitakteur fehlt
-  07:51–07:52  counter.serve          bakery_shop  ABBR. Unterbrochen
-  07:52–07:53  checkout.pay           bakery_shop
-  07:53–07:59  counter.serve          bakery_shop  ABBR. Unterbrochen
-  07:59–08:00  checkout.pay           bakery_shop
-  08:00–08:13  counter.serve          bakery_shop  ABBR. Unterbrochen
-  08:13–08:14  checkout.pay           bakery_shop
-  08:14–08:17  counter.serve          bakery_shop  ABBR. Unterbrochen
-  08:17–08:18  checkout.pay           bakery_shop
-  08:18–08:30  counter.serve          bakery_shop  ABBR. Unterbrochen
-  08:30–08:31  checkout.pay           bakery_shop
-  08:31–09:01  oven.bake              bakehouse
-  09:01–09:18  counter.serve          bakery_shop
-  09:18–09:46  counter.serve          bakery_shop
-  09:46–10:07  counter.serve          bakery_shop
-  10:07–10:24  counter.serve          bakery_shop
-  10:24–10:27  faucet.drink           bakery_staff_room  Weg 1 min
-  10:27–10:47  counter.serve          bakery_shop  Weg 1 min
-  10:47–11:10  counter.serve          bakery_shop
-  11:10–11:30  counter.serve          bakery_shop
-  11:30–11:58  counter.serve          bakery_shop
-  11:58–12:03  toilet.use             bakery_staff_room  Weg 1 min
-  12:03–12:28  counter.serve          bakery_shop  Weg 1 min
-  12:28–12:55  oven.bake              bakehouse
-  12:55–13:05  counter.serve          bakery_shop
-  13:05–20:28  bed.sleep              b_flat_4_bedroom  Weg 9 min
-  20:28–20:48  stove.cook             b_flat_4_living
-  20:48–20:49  faucet.drink           b_flat_4_living
-  20:49–21:00  shower.use             b_flat_4_bath
-  21:00–21:50  sofa.relax             community_hall  Weg 6 min
-  21:50–läuft  bed.sleep              b_flat_4_bedroom  Weg 6 min
+  03:40–03:43  faucet.drink           b_flat_4_living
+  03:43–04:09  staff.meal             bakery_staff_room  Weg 8 min
+  04:09–04:30  shower.use             b_flat_4_bath  Weg 9 min
+  04:30–04:34  toilet.use             b_flat_4_bath
+  04:40–05:17  counter.serve          bakery_shop  Weg 9 min
+  05:17–05:43  counter.serve          bakery_shop
+  05:43–05:59  counter.serve          bakery_shop
+  05:59–06:34  oven.bake              bakehouse
+  06:34–07:03  oven.bake              bakehouse  ABBR. Unterbrochen
+  07:03–07:05  checkout.pay           bakery_shop
+  07:05–07:08  counter.serve          bakery_shop  ABBR. Unterbrochen
+  07:08–07:09  checkout.pay           bakery_shop
+  07:09–07:16  counter.serve          bakery_shop  ABBR. Unterbrochen
+  07:16–07:17  checkout.pay           bakery_shop
+  07:17–07:37  oven.bake              bakehouse  ABBR. Unterbrochen
+  07:37–07:39  checkout.pay           bakery_shop
+  07:39–07:39  checkout.pay           bakery_shop
+  07:39–07:57  oven.bake              bakehouse  ABBR. Unterbrochen
+  07:57–07:59  checkout.pay           bakery_shop
+  07:59–08:01  checkout.pay           bakery_shop
+  08:01–08:32  oven.bake              bakehouse
+  08:32–08:33  counter.serve          bakery_shop  ABBR. Unterbrochen
+  08:33–08:34  checkout.pay           bakery_shop
+  08:34–09:03  counter.serve          bakery_shop
+  09:03–09:20  counter.serve          bakery_shop  ABBR. Unterbrochen
+  09:20–09:21  checkout.pay           bakery_shop
+  09:21–09:37  counter.serve          bakery_shop
+  09:37–09:57  counter.serve          bakery_shop
+  09:57–10:07  faucet.drink           b_flat_4_living  Weg 8 min
+  10:07–10:43  counter.serve          bakery_shop  Weg 8 min
+  10:44–11:05  counter.serve          bakery_shop
+  11:05–11:21  counter.serve          bakery_shop
+  11:21–11:49  counter.serve          bakery_shop
+  11:49–12:08  counter.serve          bakery_shop
+  12:08–12:29  counter.serve          bakery_shop  ABBR. Unterbrochen
+  12:29–12:30  checkout.pay           bakery_shop
+  12:30–12:55  oven.bake              bakehouse
+  12:55–12:59  toilet.use             bakery_staff_room
+  12:59–13:20  counter.serve          bakery_shop  Weg 1 min
+  13:20–13:54  food.cook              b_flat_4_living  Weg 8 min
+  13:54–14:51  tv.watch               b_flat_4_living
+  14:51–22:05  bed.sleep              b_flat_4_bedroom
+  22:05–22:17  faucet.drink           bakery_staff_room  Weg 9 min
+  22:17–22:36  shower.use             b_flat_4_bath  Weg 9 min
+  22:36–läuft  bed.sleep              b_flat_4_bedroom  Weg 1 min

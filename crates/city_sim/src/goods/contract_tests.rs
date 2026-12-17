@@ -2,6 +2,7 @@
 //! Tests 10.2 „Plan“, „Vertrag“, „Verzehr“, „Spieler-Pfad“).
 
 use super::*;
+use crate::household::EligibilityRules;
 use crate::objects::{InteractionContext, InteractionError, ObjectState, check_contract};
 use city_content::{
     Actor, DurationSpec, ExecutionMode, GameDuration, Interruptibility, SlotBinding,
@@ -14,6 +15,7 @@ const DISPLAY: ObjectId = ObjectId(10);
 const FRIDGE: ObjectId = ObjectId(20);
 const AGENT: AgentId = AgentId(1);
 const BREAD_CENTS: i64 = 350;
+const GROCERIES_CENTS: i64 = 250;
 
 fn bakery() -> AccountId {
     AccountId::Business(BAKERY.into())
@@ -46,6 +48,19 @@ fn catalog() -> GoodsCatalog {
             &["food"],
             450,
             &[("hunger", 55), ("energy", 20)],
+        ),
+        // Haushalt (Issue #52): Zutat und Tafel-Portion.
+        good(
+            "groceries",
+            &["groceries", "ingredient", "pantry"],
+            GROCERIES_CENTS,
+            &[],
+        ),
+        good(
+            "food_parcel",
+            &["ingredient", "pantry", "food_bank"],
+            250,
+            &[],
         ),
     ];
     GoodsCatalog {
@@ -134,6 +149,8 @@ fn actor<'a>(
         household,
         balance: cents.map(Money::from_cents),
         held,
+        members: u32::from(household.is_some()),
+        pantry_need: 0,
     }
 }
 
@@ -170,7 +187,11 @@ fn contract(
         InteractionContext::npc(true, slot == "staff"),
         actor,
         object,
-        (&catalog(), &GoodsRules(GoodsBalance::default())),
+        (
+            &catalog(),
+            &GoodsRules(GoodsBalance::default()),
+            &EligibilityRules::default(),
+        ),
         true,
     )
 }
@@ -567,7 +588,11 @@ fn player_cannot_take_goods() {
         },
         &actor(None, None, &[]),
         &object(DISPLAY, Some(&b), &[]),
-        (&catalog(), &GoodsRules(GoodsBalance::default())),
+        (
+            &catalog(),
+            &GoodsRules(GoodsBalance::default()),
+            &EligibilityRules::default(),
+        ),
         true,
     );
     assert!(matches!(
@@ -656,5 +681,486 @@ fn world_start_reads_household_and_real_bag() {
 
     let mut items = sim.world_mut().resource_mut::<Items>();
     items.apply(&[give(home())]).unwrap();
+    assert!(start(&mut sim).is_ok());
+}
+
+// ---------------------------------------------------------------------------
+// Haushalt (Issue #52, Entwurf 1.4, 1.5; Tests 14.2 „Waren“, „Bedingung“)
+// ---------------------------------------------------------------------------
+
+/// Akteur mit Haushalt `home()`, `members` Mitgliedern und Bedarf `need`.
+fn household_actor<'a>(
+    household: &'a AccountId,
+    cents: Option<i64>,
+    members: u32,
+    need: u32,
+) -> ActorGoods<'a> {
+    ActorGoods {
+        members,
+        pantry_need: need,
+        ..actor(Some(household), cents, &[])
+    }
+}
+
+fn bag() -> ItemLocation {
+    ItemLocation::Carried {
+        agent: AGENT,
+        slot: CarrySlot::Bag,
+    }
+}
+
+fn post(item: u32, good: &str, owner: AccountId, qty: u32) -> HeldGoods {
+    HeldGoods {
+        qty,
+        ..held(Some(item), good, owner, ItemStatus::Owned)
+    }
+}
+
+/// `TakeOwnGoods` nimmt eine Portion des eigenen Postens mit der kleinsten
+/// ID, der den Tag trägt; der Posten wird geteilt, das Binding zeigt auf den
+/// Move.
+#[test]
+fn take_own_goods_moves_one_portion() {
+    let h = home();
+    let take = npc_only(vec![Effect::TakeOwnGoods("ingredient".into())]);
+    let stock = [
+        post(3, "bread", home(), 2),
+        post(5, "groceries", home(), 3),
+        post(8, "groceries", home(), 1),
+    ];
+    let plan = plan_effects(
+        &take,
+        &household_actor(&h, Some(0), 2, 0),
+        &object(FRIDGE, None, &stock),
+        &catalog(),
+    )
+    .unwrap();
+    assert_eq!(
+        plan.changes,
+        vec![ItemChange::Move {
+            item: ItemId(5),
+            qty: 1,
+            to: bag(),
+            owner: Some(home()),
+            status: ItemStatus::Owned,
+        }]
+    );
+    assert_eq!(plan.bind_change, Some(0));
+    assert_eq!(plan.price, Money::ZERO);
+    assert_eq!(
+        plan.held_after,
+        vec![HeldGoods {
+            item: None,
+            good: "groceries".into(),
+            qty: 1,
+            owner: Some(home()),
+            status: ItemStatus::Owned,
+            from_task: true,
+        }]
+    );
+}
+
+/// Fremde Ware und Ware ohne den Tag zählen nicht; ohne Haushalt nimmt
+/// niemand eigene Ware.
+#[test]
+fn take_own_goods_ignores_foreign_owner() {
+    let h = home();
+    let take = npc_only(vec![Effect::TakeOwnGoods("ingredient".into())]);
+    let foreign = AccountId::Household(HouseholdId(2));
+    let stock = [
+        post(2, "groceries", foreign, 4),
+        post(4, "bread", home(), 1),
+    ];
+    let nothing = Err(InteractionError::Goods(GoodsError::NothingOwned {
+        tag: "ingredient".into(),
+    }));
+    assert_eq!(
+        contract(
+            &take,
+            "customer",
+            &household_actor(&h, Some(0), 1, 0),
+            &object(FRIDGE, None, &stock)
+        ),
+        nothing
+    );
+    assert_eq!(
+        contract(
+            &take,
+            "customer",
+            &actor(None, None, &[]),
+            &object(FRIDGE, None, &stock)
+        ),
+        Err(InteractionError::Goods(GoodsError::NoHousehold))
+    );
+}
+
+/// Menge von `TakeGoodsForPantry`: das Minimum aus Bedarf, Höchstmenge je
+/// Mitglied, Bestand des kleinsten Postens und bezahlbaren Stück.
+#[test]
+fn take_goods_for_pantry_quantity_bounds() {
+    let k = kiosk();
+    let h = home();
+    // (Bedarf, je Mitglied, Mitglieder, Bestand Posten 4, Kasse) → Menge.
+    for (need, per_member, members, first, cents, expected) in [
+        (5, 12, 2, 10, 100_000, 5),
+        (30, 12, 2, 40, 100_000, 24),
+        (8, 12, 1, 3, 100_000, 3),
+        (8, 12, 1, 10, 1_000, 4),
+        (8, 12, 1, 10, 1_249, 4),
+        (8, 2, 3, 10, 100_000, 6),
+    ] {
+        let take = npc_only(vec![Effect::TakeGoodsForPantry {
+            good: "groceries".into(),
+            max_per_member: per_member,
+        }]);
+        let stock = [
+            post(4, "groceries", kiosk(), first),
+            post(7, "groceries", kiosk(), 50),
+        ];
+        let plan = plan_effects(
+            &take,
+            &household_actor(&h, Some(cents), members, need),
+            &object(DISPLAY, Some(&k), &stock),
+            &catalog(),
+        )
+        .unwrap();
+        let case = (need, per_member, members, first, cents);
+        assert_eq!(
+            plan.changes,
+            vec![ItemChange::Move {
+                item: ItemId(4),
+                qty: expected,
+                to: bag(),
+                owner: Some(kiosk()),
+                status: ItemStatus::Unpaid { display: DISPLAY },
+            }],
+            "{case:?}"
+        );
+        assert_eq!(plan.bind_change, Some(0));
+        assert_eq!(plan.price, Money::ZERO, "bezahlt wird an der Kasse");
+        assert_eq!(plan.held_after.len(), 1);
+        assert_eq!(plan.held_after[0].qty, expected, "{case:?}");
+        assert!(plan.held_after[0].is_unpaid_of(Some(&k)));
+        // Die Kasse rechnet danach den Preis der ganzen Menge.
+        let held = without_ids(&plan.held_after);
+        assert_eq!(
+            unpaid_price(
+                &actor(Some(&h), Some(cents), &held),
+                &object(DISPLAY, Some(&k), &[]),
+                &catalog()
+            ),
+            Money::from_cents(GROCERIES_CENTS * i64::from(expected))
+        );
+    }
+}
+
+/// Reicht die Kasse nicht für ein Stück, scheitert der Plan mit
+/// `CannotAfford` (auch ohne Kassenstand und bei negativem Stand).
+#[test]
+fn take_goods_for_pantry_cannot_afford() {
+    let k = kiosk();
+    let h = home();
+    let take = npc_only(vec![Effect::TakeGoodsForPantry {
+        good: "groceries".into(),
+        max_per_member: 12,
+    }]);
+    let stock = [post(4, "groceries", kiosk(), 10)];
+    for cents in [Some(GROCERIES_CENTS - 1), Some(0), Some(-500), None] {
+        assert_eq!(
+            contract(
+                &take,
+                "customer",
+                &household_actor(&h, cents, 2, 6),
+                &object(DISPLAY, Some(&k), &stock)
+            ),
+            Err(InteractionError::Goods(GoodsError::CannotAfford {
+                good: "groceries".into()
+            })),
+            "{cents:?}"
+        );
+    }
+}
+
+/// Ohne Bedarf (oder ohne Mitglieder) scheitert der Plan mit
+/// `NothingNeeded`, vor Kasse und Bestand; ohne Bestand mit `OutOfStock`.
+#[test]
+fn take_goods_for_pantry_nothing_needed() {
+    let k = kiosk();
+    let h = home();
+    let take = npc_only(vec![Effect::TakeGoodsForPantry {
+        good: "groceries".into(),
+        max_per_member: 12,
+    }]);
+    let stock = [post(4, "groceries", kiosk(), 10)];
+    let run = |actor: &ActorGoods<'_>, stock: &[HeldGoods]| {
+        contract(&take, "customer", actor, &object(DISPLAY, Some(&k), stock))
+    };
+    let goods_err = |e| Err(InteractionError::Goods(e));
+    assert_eq!(
+        run(&household_actor(&h, Some(10_000), 2, 0), &stock),
+        goods_err(GoodsError::NothingNeeded)
+    );
+    assert_eq!(
+        run(&household_actor(&h, Some(10_000), 0, 5), &stock),
+        goods_err(GoodsError::NothingNeeded)
+    );
+    assert_eq!(
+        run(&household_actor(&h, Some(0), 2, 0), &[]),
+        goods_err(GoodsError::NothingNeeded),
+        "Bedarf vor Kasse und Bestand"
+    );
+    assert_eq!(
+        run(&household_actor(&h, Some(0), 2, 5), &[]),
+        goods_err(GoodsError::CannotAfford {
+            good: "groceries".into()
+        }),
+        "Kasse vor Bestand"
+    );
+    assert_eq!(
+        run(&household_actor(&h, Some(10_000), 2, 5), &[]),
+        goods_err(GoodsError::OutOfStock {
+            good: "groceries".into()
+        })
+    );
+    assert!(run(&household_actor(&h, Some(10_000), 2, 5), &stock).is_ok());
+}
+
+/// `ReceiveGoods` erzeugt die Portionen in der Tasche, Eigentümer der
+/// Haushalt, Status `Owned`, Grund `FoodBank`; Menge nach Bedarf und
+/// Mitgliedern; kein Preis.
+#[test]
+fn receive_goods_creates_owned_in_pocket() {
+    let h = home();
+    let receive = npc_only(vec![Effect::ReceiveGoods {
+        good: "food_parcel".into(),
+        per_member: 12,
+    }]);
+    for (need, members, expected) in [(20, 1, 12), (20, 2, 20), (3, 4, 3)] {
+        let plan = plan_effects(
+            &receive,
+            &household_actor(&h, Some(0), members, need),
+            &object(DISPLAY, None, &[]),
+            &catalog(),
+        )
+        .unwrap();
+        assert_eq!(
+            plan.changes,
+            vec![ItemChange::Create {
+                good: "food_parcel".into(),
+                qty: expected,
+                owner: Some(home()),
+                status: ItemStatus::Owned,
+                at: bag(),
+                reason: CreateReason::FoodBank,
+            }],
+            "{need} {members}"
+        );
+        assert_eq!(plan.bind_change, Some(0));
+        assert_eq!(plan.price, Money::ZERO);
+        assert_eq!(plan.payment, None);
+        assert_eq!(plan.held_after[0].qty, expected);
+        assert!(plan.held_after[0].from_task);
+    }
+}
+
+/// Ohne Haushalt keine Tafel-Portion, ohne Bedarf auch nicht.
+#[test]
+fn receive_goods_without_household_fails() {
+    let h = home();
+    let receive = npc_only(vec![Effect::ReceiveGoods {
+        good: "food_parcel".into(),
+        per_member: 12,
+    }]);
+    let counter = object(DISPLAY, None, &[]);
+    assert_eq!(
+        contract(&receive, "customer", &actor(None, Some(0), &[]), &counter),
+        Err(InteractionError::Goods(GoodsError::NoHousehold))
+    );
+    assert_eq!(
+        contract(
+            &receive,
+            "customer",
+            &household_actor(&h, Some(0), 2, 0),
+            &counter
+        ),
+        Err(InteractionError::Goods(GoodsError::NothingNeeded))
+    );
+}
+
+/// Die Tafel-Ausgabe zählt als Erzeugung (`created[(Ware, FoodBank)]`); die
+/// Warenerhaltung bleibt geschlossen, der Posten bekommt beim Anwenden eine
+/// neue ID.
+#[test]
+fn item_conservation_counts_food_bank_inflow() {
+    let h = home();
+    let receive = npc_only(vec![Effect::ReceiveGoods {
+        good: "food_parcel".into(),
+        per_member: 12,
+    }]);
+    let plan = plan_effects(
+        &receive,
+        &household_actor(&h, Some(0), 1, 9),
+        &object(DISPLAY, None, &[]),
+        &catalog(),
+    )
+    .unwrap();
+    let mut items = Items::default();
+    let applied = items.apply(&plan.changes).unwrap();
+    let id = applied.ids[plan.bind_change.unwrap()];
+    assert_eq!(items.get(id).map(|i| i.qty), Some(9));
+    assert_eq!(
+        items
+            .counters()
+            .created
+            .get(&("food_parcel".to_owned(), CreateReason::FoodBank)),
+        Some(&9)
+    );
+    assert_eq!(items.conservation_gap("food_parcel"), 0);
+    assert_eq!(CreateReason::FoodBank.hash_tag(), 4);
+}
+
+/// Vertrag mit Tafel-Schwelle 50 € je Mitglied.
+fn eligible(slot: &str, actor: &ActorGoods<'_>) -> Result<(), InteractionError> {
+    let food_bank = interaction(
+        vec![Condition::FoodBankEligible],
+        Vec::new(),
+        vec![ExecutionMode::Npc],
+        true,
+    );
+    check_contract(
+        &food_bank,
+        &ObjectState::default(),
+        slot,
+        if slot == "staff" {
+            SlotBinding::Staff
+        } else {
+            SlotBinding::Any
+        },
+        InteractionContext::npc(true, slot == "staff"),
+        actor,
+        &object(DISPLAY, None, &[]),
+        (
+            &catalog(),
+            &GoodsRules(GoodsBalance::default()),
+            &EligibilityRules {
+                food_bank_threshold_per_member: Money::from_euros(50),
+            },
+        ),
+        true,
+    )
+}
+
+/// Berechtigt nur unter der Schwelle (strikt), nie ohne Haushalt; für das
+/// Personal (nicht zahlender Slot) gilt die Bedingung als erfüllt.
+#[test]
+fn food_bank_eligible_below_threshold_only() {
+    let h = home();
+    let failed = Err(InteractionError::ConditionFailed(
+        Condition::FoodBankEligible,
+    ));
+    assert!(eligible("customer", &household_actor(&h, Some(4_999), 1, 0)).is_ok());
+    assert!(eligible("customer", &household_actor(&h, Some(-100), 1, 0)).is_ok());
+    assert_eq!(
+        eligible("customer", &household_actor(&h, Some(5_000), 1, 0)),
+        failed
+    );
+    assert_eq!(
+        eligible("customer", &household_actor(&h, None, 1, 0)),
+        failed
+    );
+    assert_eq!(eligible("customer", &actor(None, Some(0), &[])), failed);
+    assert_eq!(
+        eligible("customer", &household_actor(&h, Some(0), 0, 0)),
+        failed,
+        "ohne Mitglieder nie"
+    );
+    assert!(eligible("staff", &actor(None, None, &[])).is_ok());
+}
+
+/// Die Schwelle wächst mit der Zahl der Mitglieder.
+#[test]
+fn food_bank_eligible_scales_with_members() {
+    let h = home();
+    for (members, limit) in [(1, 5_000), (2, 10_000), (4, 20_000)] {
+        assert!(
+            eligible(
+                "customer",
+                &household_actor(&h, Some(limit - 1), members, 0)
+            )
+            .is_ok(),
+            "{members}"
+        );
+        assert!(
+            eligible("customer", &household_actor(&h, Some(limit), members, 0)).is_err(),
+            "{members}"
+        );
+    }
+}
+
+/// Die Welt liest die Schwelle aus `balance.ron` (50 € je Mitglied) und die
+/// Mitglieder aus `Households`: Der Start (`prepare_start`) gelingt erst
+/// unter der Schwelle.
+#[test]
+fn check_contract_callers_pass_eligibility() {
+    use crate::economy::Ledger;
+    use crate::population::{Household, HouseholdMember, Households};
+    use crate::world::SimWorld;
+    let mut reg = crate::test_support::registry();
+    let mut food_bank = reg.interactions["faucet.drink"].clone();
+    food_bank.id = "test.food_bank".into();
+    food_bank.conditions = vec![Condition::FoodBankEligible];
+    reg.objects
+        .get_mut("faucet")
+        .unwrap()
+        .interactions
+        .push(food_bank.id.clone());
+    reg.insert_interaction(food_bank).unwrap();
+    reg.validate().unwrap();
+
+    let mut sim = SimWorld::new(5, &reg);
+    assert_eq!(
+        crate::tasks::goods_rules(sim.world())
+            .2
+            .food_bank_threshold_per_member,
+        Money::from_euros(50)
+    );
+    let agent = sim.spawn_agent(AGENT);
+    let faucet = sim
+        .spawn_object(ObjectId(1), "faucet", city_core::PlaceId(0))
+        .unwrap();
+    let world = sim.world_mut();
+    world
+        .entity_mut(agent)
+        .insert(HouseholdMember(HouseholdId(1)));
+    world.resource_mut::<Households>().0.insert(
+        HouseholdId(1),
+        Household {
+            id: HouseholdId(1),
+            district: "ai_test".into(),
+            unit: "apt_1".into(),
+            home: city_core::PlaceId(0),
+            members: vec![AGENT, AgentId(2)],
+        },
+    );
+    world
+        .resource_mut::<Ledger>()
+        .open_account(home(), Money::from_euros(100), false)
+        .unwrap();
+    let start = |sim: &mut SimWorld| {
+        sim.start_interaction(
+            agent,
+            faucet,
+            "test.food_bank",
+            InteractionContext::npc(true, false),
+        )
+    };
+    // Zwei Mitglieder: Schwelle 100 €, die Kasse liegt genau darauf.
+    assert_eq!(
+        start(&mut sim),
+        Err(InteractionError::ConditionFailed(
+            Condition::FoodBankEligible
+        ))
+    );
+    crate::test_support::debit(&mut sim, &home(), Money::from_cents(1));
     assert!(start(&mut sim).is_ok());
 }

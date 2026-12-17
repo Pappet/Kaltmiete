@@ -22,6 +22,7 @@ ValidationRules(
     min_area_per_person_m2: 1.0,
     // Regel 7: Schlüssel in `advertises`, die keine Bedürfnisse aus
     // `needs.ron` sind. `duty` steuert Pflichtaufgaben (Arbeitsdruck),
-    // `travel` bewirbt die Tram und wird im MVP nicht bewertet.
-    advertise_keys: ["duty", "travel"],
+    // `travel` bewirbt die Tram und wird im MVP nicht bewertet. `household`
+    // bewertet Haushaltsaufgaben (Issue #52, Notiz 0027).
+    advertise_keys: ["duty", "travel", "household"],
 )

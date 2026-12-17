@@ -27,17 +27,23 @@
 //! Einheit an zusätzlichen Haltepunkten nach jedem Ladenschluss aus dem
 //! Zustand (`SimWorld::business_closings`, `SimWorld::customers_in`). Weil der
 //! Lauf mit Ereignissprung gleich dem ohne ist, ändern sie nichts.
+//!
+//! Haushalts-Kennzahlen (Issue #52) sind Tagesdifferenzen der Zähler in
+//! `HouseholdChores` und `GoodsCounters`, die Bezieher aus `BenefitStats`
+//! und der Vorrat am Tagesende (alles Zustand). Nur
+//! `notunterkunft_mit_wohnung` kommt aus den Task-Ereignissen.
 
-use city_content::{Expectation, Registry, ScenarioDef, Supply};
-use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime, Weekday};
+use city_content::{AccessRule, Expectation, HouseholdKind, Registry, ScenarioDef, Supply};
+use city_core::{AgentId, FlowCategory, HouseholdId, Money, ObjectId, PlaceId, SimTime, Weekday};
 use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses};
 use city_sim::climate::outside_temperature;
 use city_sim::day_plan::generate_day_plan;
+use city_sim::household::{ChoreCounters, HouseholdChores, pantry_stock};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    AbortReason, AccountId, BlockHardness, BlockKind, CurrentTask, DayPlans, GoodsCounters,
-    Households, ItemLocation, ItemStatus, Items, Ledger, ObjectIndex, PlaceIndex, ReturnCause,
-    Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
+    AbortReason, AccountId, BenefitStats, BlockHardness, BlockKind, CurrentTask, DayPlans,
+    GoodsCounters, Households, ItemLocation, ItemStatus, Items, KnownPlaces, Ledger, ObjectIndex,
+    PlaceIndex, ReturnCause, Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -93,6 +99,45 @@ pub struct DayMetrics {
     /// Betriebe des Tages je Konto (`<viertel>/<einheit>`, Issue #51); leer
     /// ohne Betriebe.
     pub businesses: BTreeMap<String, BusinessMetrics>,
+    /// Haushalte des Tages (Issue #52).
+    pub household: HouseholdMetrics,
+}
+
+/// Haushalts-Kennzahlen eines Spieltags (Issue #52, Entwurf 10). Ströme sind
+/// Tagesdifferenzen gehashter Zähler, Bestände gelten am Tagesende.
+/// Schlüssel der Aufgaben ist die Art (`groceries`, `food_bank`), der
+/// Haushalte `<viertel>/<einheit>`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct HouseholdMetrics {
+    /// Verteilt: um 04:00, neu verteilt und offen übernommen
+    /// (`aufgaben_verteilt`).
+    pub chores_assigned: BTreeMap<String, u64>,
+    /// Offen angelegt (`aufgaben_offen`).
+    pub chores_opened: BTreeMap<String, u64>,
+    /// Erledigt (`aufgaben_erledigt`).
+    pub chores_done: BTreeMap<String, u64>,
+    /// Neu verteilt (`aufgaben_neu_verteilt`).
+    pub chores_reassigned: BTreeMap<String, u64>,
+    /// Doppelt erledigt, soll 0 sein (`aufgaben_doppelt`).
+    pub chores_duplicate: BTreeMap<String, u64>,
+    /// Verfallen, über alle Gründe (`aufgaben_verfallen`).
+    pub chores_expired: BTreeMap<String, u64>,
+    /// Tafel: ausgegebene Portionen je Haushalt (`tafel_ausgaben`).
+    pub food_bank_portions: BTreeMap<String, u64>,
+    /// Haushalte mit Sozialleistung am Zahltag dieses Tages
+    /// (`sozialleistung_bezieher`).
+    pub benefit_recipients: u32,
+    /// Verbrauchte Portionen nach Quelle (`verbrauch_quelle`): „tafel“
+    /// (Tag `food_bank`), sonst „gekocht“ (Tag `ingredient`), sonst
+    /// „gekauft“ (Tag `food`). Zählt Verbrauch, nicht Mahlzeiten.
+    pub consumed_by_source: BTreeMap<String, u64>,
+    /// Vorrat (Portionen mit Tag `ingredient`) je Haushalt am Tagesende
+    /// (`vorrat`), jeder Haushalt.
+    pub pantry: BTreeMap<String, u64>,
+    /// Tasks von Bewohnern mit Wohnung an Objekten der Notunterkunft
+    /// (`notunterkunft_mit_wohnung`, soll 0 sein, solange nichts kaputt ist).
+    /// Aus Ereignissen abgeleitet, kein Sim-Zustand.
+    pub shelter_with_home: u64,
 }
 
 /// Kennzahlen eines Betriebs an einem Spieltag (Issue #51, Entwurf 9).
@@ -504,6 +549,38 @@ impl Report {
                     b.rest_max_minutes.to_string(),
                 );
             }
+            // Haushalte (Issue #52): Ströme je Art bzw. Haushalt nur mit
+            // Werten, Bezieher, Vorrat je Haushalt und Notunterkunft immer.
+            let h = &d.household;
+            for (metric, per_kind) in [
+                ("aufgaben_verteilt", &h.chores_assigned),
+                ("aufgaben_offen", &h.chores_opened),
+                ("aufgaben_erledigt", &h.chores_done),
+                ("aufgaben_neu_verteilt", &h.chores_reassigned),
+                ("aufgaben_doppelt", &h.chores_duplicate),
+                ("aufgaben_verfallen", &h.chores_expired),
+                ("tafel_ausgaben", &h.food_bank_portions),
+                ("verbrauch_quelle", &h.consumed_by_source),
+            ] {
+                for (key, n) in per_kind {
+                    row(d.day, metric, key, n.to_string());
+                }
+            }
+            row(
+                d.day,
+                "sozialleistung_bezieher",
+                "",
+                h.benefit_recipients.to_string(),
+            );
+            for (household, n) in &h.pantry {
+                row(d.day, "vorrat", household, n.to_string());
+            }
+            row(
+                d.day,
+                "notunterkunft_mit_wohnung",
+                "",
+                h.shelter_with_home.to_string(),
+            );
             for (hour, temp) in d.climate.outside_hourly.iter().enumerate() {
                 row(
                     d.day,
@@ -720,6 +797,19 @@ pub(crate) fn run_with_hook(
     let mut business_days: Vec<BTreeMap<String, BusinessMetrics>> = Vec::new();
     let mut business_before = business_counters(&sim);
     let mut closings = ClosingWatch::new(&config.expectations);
+    // Haushalte (Issue #52): Schlüssel aller Haushalte vom Start (auch nach
+    // einem Wegzug), Zähler für die Tagesdifferenzen, Orte der Notunterkunft.
+    let household_keys: BTreeMap<HouseholdId, String> = sim
+        .world()
+        .resource::<Households>()
+        .0
+        .values()
+        .map(|h| (h.id, format!("{}/{}", h.district, h.unit)))
+        .collect();
+    let mut household_days: Vec<HouseholdMetrics> = Vec::new();
+    let mut chores_before = sim.world().resource::<HouseholdChores>().counters.clone();
+    let shelter = shelter_places(registry, &config.districts);
+    let mut shelter_with_home: BTreeMap<u64, u64> = BTreeMap::new();
 
     let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
     let end = SimTime::at(config.days, 0, 0);
@@ -749,6 +839,9 @@ pub(crate) fn run_with_hook(
                 &mut aborts,
             );
             wait_stats.observe(&ev);
+            if uses_shelter_with_home(&sim, &shelter, &ev) {
+                *shelter_with_home.entry(ev.at.day()).or_default() += 1;
+            }
         }
         // Messung zum Ende des Abschnitts; sie zählt zum Tag davor.
         let day = SimTime::from_ticks(now.ticks() - 1).day();
@@ -853,6 +946,15 @@ pub(crate) fn run_with_hook(
                 }
             }
             goods_before = sim.world().resource::<Items>().counters().clone();
+            household_days.push(household_metrics(
+                registry,
+                &chores_before,
+                &sim,
+                &goods,
+                &household_keys,
+                day - 1,
+            ));
+            chores_before = sim.world().resource::<HouseholdChores>().counters.clone();
             goods_days.push(goods);
             business_days.push(business_metrics(&business_before, &sim, day - 1));
             business_before = business_counters(&sim);
@@ -925,6 +1027,13 @@ pub(crate) fn run_with_hook(
             interruptions: wait_stats.interruptions.remove(&day).unwrap_or_default(),
             money: money_days.get(day as usize).cloned().unwrap_or_default(),
             goods: goods_days.get(day as usize).cloned().unwrap_or_default(),
+            household: HouseholdMetrics {
+                shelter_with_home: shelter_with_home.get(&day).copied().unwrap_or(0),
+                ..household_days
+                    .get(day as usize)
+                    .cloned()
+                    .unwrap_or_default()
+            },
             businesses: {
                 let mut b = business_days.get(day as usize).cloned().unwrap_or_default();
                 for (key, minutes) in closings.rest_max.remove(&day).unwrap_or_default() {
@@ -1100,6 +1209,139 @@ fn goods_metrics(before: &GoodsCounters, sim: &SimWorld) -> GoodsMetrics {
     m.ownerless = items.ownerless_count() as u64;
     m.unpaid_without_task = city_sim::goods::unpaid_without_task(world) as u64;
     m
+}
+
+/// Schlüssel einer Haushaltsaufgabe in Report und CSV.
+const fn chore_kind_key(kind: HouseholdKind) -> &'static str {
+    match kind {
+        HouseholdKind::Groceries => "groceries",
+        HouseholdKind::FoodBank => "food_bank",
+    }
+}
+
+/// Haushalts-Kennzahlen des Tages `day` (0-basiert) am Tagesende: Differenz
+/// der Aufgabenzähler zu `before`, Bezieher aus `BenefitStats`, Verbrauch
+/// nach Quelle aus dem Waren-Verbrauch des Tages (`goods.consumed`) und der
+/// Vorrat je Haushalt. `shelter_with_home` setzt der Aufrufer.
+fn household_metrics(
+    registry: &Registry,
+    before: &ChoreCounters,
+    sim: &SimWorld,
+    goods: &GoodsMetrics,
+    keys: &BTreeMap<HouseholdId, String>,
+    day: u64,
+) -> HouseholdMetrics {
+    let world = sim.world();
+    let mut m = chore_metrics(before, &world.resource::<HouseholdChores>().counters, keys);
+    m.benefit_recipients = world.resource::<BenefitStats>().count_on(day) as u32;
+    for (good, &n) in &goods.consumed {
+        let tags = registry.goods.get(good).map_or(&[][..], |g| &g.tags[..]);
+        let has = |tag: &str| tags.iter().any(|t| t == tag);
+        let source = if has("food_bank") {
+            "tafel"
+        } else if has("ingredient") {
+            "gekocht"
+        } else if has("food") {
+            "gekauft"
+        } else {
+            continue;
+        };
+        *m.consumed_by_source.entry(source.to_owned()).or_default() += n;
+    }
+    for &hh in world.resource::<Households>().0.keys() {
+        m.pantry
+            .insert(household_key(keys, hh), u64::from(pantry_stock(world, hh)));
+    }
+    m
+}
+
+/// Schlüssel `<viertel>/<einheit>` eines Haushalts; ohne Eintrag (nicht vom
+/// Start) die ID in Anzeigeform.
+fn household_key(keys: &BTreeMap<HouseholdId, String>, hh: HouseholdId) -> String {
+    keys.get(&hh).cloned().unwrap_or_else(|| hh.to_string())
+}
+
+/// Tagesdifferenzen der Aufgabenzähler (`after − before`): je Art, verfallen
+/// über alle Gründe; Tafel-Portionen je Haushalt. Nur Einträge > 0.
+fn chore_metrics(
+    before: &ChoreCounters,
+    after: &ChoreCounters,
+    keys: &BTreeMap<HouseholdId, String>,
+) -> HouseholdMetrics {
+    fn per_kind<K: Ord>(
+        now: &BTreeMap<K, u64>,
+        then: &BTreeMap<K, u64>,
+        kind_of: impl Fn(&K) -> HouseholdKind,
+    ) -> BTreeMap<String, u64> {
+        let mut out: BTreeMap<String, u64> = BTreeMap::new();
+        for (k, n) in now {
+            let d = n - then.get(k).copied().unwrap_or(0);
+            if d > 0 {
+                *out.entry(chore_kind_key(kind_of(k)).to_owned())
+                    .or_default() += d;
+            }
+        }
+        out
+    }
+    let mut m = HouseholdMetrics {
+        chores_assigned: per_kind(&after.assigned, &before.assigned, |k| *k),
+        chores_opened: per_kind(&after.opened, &before.opened, |k| *k),
+        chores_done: per_kind(&after.done, &before.done, |k| *k),
+        chores_reassigned: per_kind(&after.reassigned, &before.reassigned, |k| *k),
+        chores_duplicate: per_kind(&after.duplicate, &before.duplicate, |k| *k),
+        chores_expired: per_kind(&after.expired, &before.expired, |(k, _)| *k),
+        ..Default::default()
+    };
+    for (&hh, n) in &after.food_bank_portions {
+        let d = n - before.food_bank_portions.get(&hh).copied().unwrap_or(0);
+        if d > 0 {
+            *m.food_bank_portions
+                .entry(household_key(keys, hh))
+                .or_default() += d;
+        }
+    }
+    m
+}
+
+/// Orte der Notunterkunft: Zugang nur für Wohnungslose (`HomelessOnly`) oder
+/// zusätzlich bei fehlender Ausstattung der Wohnung (`HomelessOrLacking`).
+fn shelter_places(registry: &Registry, districts: &[String]) -> BTreeSet<PlaceId> {
+    districts
+        .iter()
+        .filter_map(|d| registry.district_layout(d))
+        .flat_map(|layout| {
+            layout.place_ids().values().filter(|&&id| {
+                layout.place_meta(id).is_some_and(|m| {
+                    matches!(
+                        m.access,
+                        AccessRule::HomelessOnly | AccessRule::HomelessOrLacking { .. }
+                    )
+                })
+            })
+        })
+        .copied()
+        .collect()
+}
+
+/// Beginnt ein Bewohner mit Wohnung einen Task an einem Objekt der
+/// Notunterkunft? (wie `housed_residents_never_use_the_shelter`)
+fn uses_shelter_with_home(sim: &SimWorld, shelter: &BTreeSet<PlaceId>, ev: &TaskEvent) -> bool {
+    if !matches!(ev.kind, TaskEventKind::Started { .. }) {
+        return false;
+    }
+    let Some(place) = ev.object_id.and_then(|o| place_of_object(sim, o)) else {
+        return false;
+    };
+    if !shelter.contains(&place) {
+        return false;
+    }
+    let world = sim.world();
+    world
+        .resource::<AgentIndex>()
+        .0
+        .get(&ev.agent)
+        .and_then(|&e| world.get::<KnownPlaces>(e))
+        .is_some_and(|k| k.home.is_some())
 }
 
 /// Zähler aller Betriebe (Zustand), für die Tagesdifferenzen.

@@ -98,4 +98,46 @@ Balance(
             "kiosk": (daily_cents: 22_000, units: { "snack": 15, "tools": 1, "spare_parts": 1 }),
         },
     ),
+    // Abschnitt Haushalt (2.6, Issue #52): Vorrat, Haushaltsaufgaben, Tafel.
+    // Portionen sind Stück der Zutat; Zeiten in Spielminuten.
+    household: (
+        // Startvorrat im Kühlschrank je Mitglied, falls Viertel oder Szenario
+        // nichts anderes sagen (O9: Messung entscheidet). 6 statt 4: Mit 4
+        // reichte der Vorrat von Haushalten, die nur samstags einkaufen
+        // können (Verkäufer und Pendler, `b_flat_6`), nicht bis zum ersten
+        // Samstag (Messung zu Commit 7 von #52, Seeds 1–36).
+        start_pantry_per_member: 6,
+        // Auslöser: Portionen je Mitglied und Tag bis zur nächsten Öffnung.
+        // Hunger sinkt rund 6 je Stunde, Kochen bringt 65, also rund 2,2
+        // Portionen am Tag, wenn nur gekocht wird (O16).
+        daily_portions_per_member: 3,
+        // Reserve über den Auslöser hinaus, je Mitglied.
+        reserve_per_member: 2,
+        // Zusätzliche Tage Deckung, wenn um 04:00 niemand zuständig werden
+        // kann (Haushalt nur mit offener Aufgabe).
+        open_extra_days: 1,
+        // Höchstens so viele erledigte Aufgaben je Haushalt und Tag
+        // (Folgekauf nach Teilmenge).
+        max_chores_per_day: 2,
+        // Verteilung: Ein Mitglied kommt nur in Frage, wenn es heute
+        // mindestens so lange im passenden Planblock ist, während der Ort
+        // offen ist.
+        min_window_minutes: 60,
+        // Nach dem heutigen Arbeitsblock zählt die Verfügbarkeit erst so viel
+        // später (Heimweg, Pendelbahn 15 min).
+        after_shift_minutes: 30,
+        // Frist der Zuständigen: höchstens so lange nach Beginn ihres
+        // Fensters …
+        assignment_window_minutes: 120,
+        // … und mindestens so lange (eine lange Interaktion, z. B. Fernsehen).
+        min_deadline_minutes: 60,
+        // Nach der Frist muss für eine Neuverteilung noch so viel Zeit bis
+        // zur letzten Startzeit bleiben.
+        reassign_slack_minutes: 60,
+        // Letzte Startzeit = letzter Einlass bzw. Schluss minus dieser Rand.
+        start_margin_minutes: 10,
+        // Tafel: berechtigt, wenn die Haushaltskasse unter Schwelle ×
+        // Mitglieder liegt (O2: 50,00 € je Mitglied).
+        food_bank_threshold_per_member: 5_000,
+    ),
 )

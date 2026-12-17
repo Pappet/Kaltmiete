@@ -1,0 +1,34 @@
+// Szenario „Ohne Geld“ (Issue #52, Notiz 0027): zwei Haushalte ohne
+// Guthaben und ohne Einkommen. Erste Woche: Startvorrat und Tafel
+// (Di/Do/Sa). Ab Tag 7 (Montag 08:00) Sozialleistung, danach Einkauf am
+// Kiosk. Läuft in CI als Release-Test im Job „Simulation“
+// (city_headless/tests/ohne_geld.rs, Seeds 1–3):
+//   cargo test --release -p city_headless --test ohne_geld
+//   cargo run --release -p city_headless -- --scenario scenarios/ohne_geld_14_tage.ron --report csv
+Scenario(
+    name: "Ohne Geld, 14 Tage",
+    district: "mini",
+    seed: 1,
+    days: 14,
+    households: {
+        // Arbeitslos, allein (die Rolle hat schon kein Einkommen).
+        "a_flat_4": (balance: Some(0), pantry_per_member: Some(6)),
+        // Rentnerin und Arbeitsloser; beide werden arbeitslos, damit die
+        // Rente entfällt. Gilt nur für diese Wohnung.
+        "c_flat_2": (members: Some(["unemployed", "unemployed"]), balance: Some(0), pantry_per_member: Some(6)),
+    },
+    expectations: [
+        // Wie `mini_7_tage` (dort mit Begründungen). Das Issue verlangt nur
+        // Hunger, Durst, Energie und Blase; Hygiene und die übrigen
+        // Erwartungen prüfen hier zusätzlich den ersten Lauf über den
+        // Zahltag hinweg. Dass Tafel und Sozialleistung genutzt werden,
+        // prüft der Test, nicht eine Erwartung (Notiz 0027, O8).
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+    ],
+)

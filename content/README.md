@@ -10,18 +10,26 @@ erfordern keinen neuen Rust-Code). Gelesen werden sie **ausschließlich** über
 | `calendar.ron` | Wochentage, Feiertage, Jahreszeiten | 1 |
 | `roles/` | Rollen und Tagespläne | 1 |
 | `names.ron` | Vor- und Familiennamen für die Bewohner-Generierung | 1 |
-| `districts/` | Viertel: Gebäude, Räume, Portale, Möblierung, Belegung; Ladeneinheiten verweisen mit `business` auf einen Betriebstyp (Notiz 0026; siehe `districts/README.md`) | 1 |
-| `objects.ron` | Objekttypen mit Slots und Verschleißprofil; Warteschlange (`queue`) mit Warteplätzen als Slots (Notiz 0024); Auslagen, Stehtisch und Kühlschrank (Notiz 0025); die Auslage hat keinen Staff-Slot, Lieferung und Backen legen direkt hinein (Notiz 0026) | 2a |
-| `interactions.ron` | Interaktionen (Vertrag für Spieler und NPCs); mehrere Akteure (`counter.handover`) und Unterbrechbarkeit (`interruptible`) nach Notiz 0024; Waren nehmen, bezahlen, einlagern und essen (Notiz 0025); Backen erzeugt Ware (`ProduceGoods`), Werkzeug und Ersatzteile nehmen (Notiz 0026) | 2a |
-| `goods.ron` | Warentypen mit Tags, Verkaufs- und Einkaufspreis und Bedürfnisgewinn beim Verzehr; wo Ware liegt und wem sie gehört, ist Zustand der Simulation (Notiz 0025); Werkzeug und Ersatzteile für den Kiosk (Notiz 0026) | 2a |
-| `businesses.ron` | Betriebstypen: Sortiment mit Zielbestand und Versorgung (Lieferung oder eigene Herstellung) und Rollen des Personals; Ladeneinheiten verweisen mit `business` darauf; nur sie sind Betriebe mit Kundenfenster nach Personal, Bestand, Lieferung und Ladenschluss (Notiz 0026) | 2a |
-| `tasks.ron` | Zusammengesetzte Aktionen mit Bindings und Kompensationen (Notiz 0021); Schrittart `Queue` (Notiz 0024); Einkaufen mit Kasse `shop.buy_bread` mit `ReturnGoods` (Notiz 0025); `shop.leave` (Laden verlassen nach Schluss, feste Form, Notiz 0026) | 2a |
+| `districts/` | Viertel: Gebäude, Räume, Portale, Möblierung, Belegung; Ladeneinheiten verweisen mit `business` auf einen Betriebstyp (Notiz 0026); Startwerte je Wohnung (`start: (balance, pantry_per_member)`) und Notunterkunft mit `HomelessOrLacking(stay, pass)` (Notiz 0027; siehe `districts/README.md`) | 1 |
+| `objects.ron` | Objekttypen mit Slots und Verschleißprofil; Warteschlange (`queue`) mit Warteplätzen als Slots (Notiz 0024); Auslagen, Stehtisch und Kühlschrank (Notiz 0025); die Auslage hat keinen Staff-Slot, Lieferung und Backen legen direkt hinein (Notiz 0026); Kühlschrank mit `pantry.take`, Herd mit `stove.cook_player`, Tafelausgabe `food_bank_counter` (Notiz 0027) | 2a |
+| `interactions.ron` | Interaktionen (Vertrag für Spieler und NPCs); mehrere Akteure (`counter.handover`) und Unterbrechbarkeit (`interruptible`) nach Notiz 0024; Waren nehmen, bezahlen, einlagern und essen (Notiz 0025); Backen erzeugt Ware (`ProduceGoods`), Werkzeug und Ersatzteile nehmen (Notiz 0026); eigene Zutat nehmen (`TakeOwnGoods`), Vorrat einkaufen (`TakeGoodsForPantry`), Tafel (`ReceiveGoods` mit Bedingung `FoodBankEligible`), Kochen mit Zutat (`stove.cook`, nur NPCs) und ohne (`stove.cook_player`) (Notiz 0027) | 2a |
+| `goods.ron` | Warentypen mit Tags, Verkaufs- und Einkaufspreis und Bedürfnisgewinn beim Verzehr; wo Ware liegt und wem sie gehört, ist Zustand der Simulation (Notiz 0025); Werkzeug und Ersatzteile für den Kiosk (Notiz 0026); Vorrat (`pantry`) und Zutaten (`ingredient`): `groceries` 2,50 €, `food_parcel` der Tafel ohne Sortiment (Notiz 0027) | 2a |
+| `businesses.ron` | Betriebstypen: Sortiment mit Zielbestand und Versorgung (Lieferung oder eigene Herstellung) und Rollen des Personals; Ladeneinheiten verweisen mit `business` darauf; nur sie sind Betriebe mit Kundenfenster nach Personal, Bestand, Lieferung und Ladenschluss (Notiz 0026); `groceries` im Kiosk (Notiz 0027) | 2a |
+| `tasks.ron` | Zusammengesetzte Aktionen mit Bindings und Kompensationen (Notiz 0021); Schrittart `Queue` (Notiz 0024); Einkaufen mit Kasse `shop.buy_bread` mit `ReturnGoods` (Notiz 0025); `shop.leave` (Laden verlassen nach Schluss, feste Form, Notiz 0026); Haushaltsaufgaben mit `household: Some(Groceries)` bzw. `Some(FoodBank)` (höchstens ein Task je Art), `food.cook`, `pantry.put_away` (Notiz 0027) | 2a |
 | `status_effects/` | Status-Effekte | 2b |
-| `balance.ron` | Balancing-Profil: Startguthaben, Sozialleistung, Lohntakt (Notiz 0019); Raumklima mit Außentemperatur-Kurve, Heizen, Wärmeverlust und Komfort (Notiz 0023); Warteschlangen mit Ungeduld und Wartefrist auf Mitakteure (Notiz 0024); Waren (Notiz 0025, seit Notiz 0026 leer); Betriebe mit letztem Einlass, Toleranz beim Öffnen, Halten des Personals und Laufkundschaft (Notiz 0026); weitere Abschnitte je Issue | 2a |
-| `validation.ron` | Regeln des Content-Validators: Pflicht-Tags je Wohnung, Fläche je Person (Notiz 0020) | 2a |
+| `balance.ron` | Balancing-Profil: Startguthaben, Sozialleistung, Lohntakt (Notiz 0019); Raumklima mit Außentemperatur-Kurve, Heizen, Wärmeverlust und Komfort (Notiz 0023); Warteschlangen mit Ungeduld und Wartefrist auf Mitakteure (Notiz 0024); Waren (Notiz 0025, seit Notiz 0026 leer); Betriebe mit letztem Einlass, Toleranz beim Öffnen, Halten des Personals und Laufkundschaft (Notiz 0026); Haushalt mit Startvorrat, Tagesbedarf, Reserve, Fristen der Haushaltsaufgaben und Tafel-Schwelle (Notiz 0027); weitere Abschnitte je Issue | 2a |
+| `validation.ron` | Regeln des Content-Validators: Pflicht-Tags je Wohnung, Fläche je Person (Notiz 0020); Pflicht-Tags bestimmen auch, was in einer Wohnung „fehlt“ (`HomelessOrLacking`, Notiz 0027) | 2a |
 
 Regeln: Dauern immer in Spielzeit, stabile String-IDs (werden in
 Speicherständen referenziert), IDs nie umbenennen ohne Migration.
 
 Prüfen: `cargo run -p city_headless -- --validate` meldet alle Verstöße
 gegen die Regeln des Gebäude-Validators (Notiz 0020), auch in CI.
+
+Szenarien (`scenarios/`, Format `ScenarioDef` in `city_content`) können
+Wohnungen überschreiben (Notiz 0027):
+`households: { "<einheit>": (members: Some([...]), balance: Some(<cent>),
+pantry_per_member: Some(<portionen>)) }`. `members` ersetzt die Rollen bei
+gleicher Anzahl; Einkommen folgt den Rollen, ein Betrag als Einkommen ist
+nicht vorgesehen. Die Überschreibung gilt vor dem Kopieren des Viertels.
+Beispiel: `scenarios/ohne_geld_14_tage.ron`.

@@ -19,7 +19,8 @@ use crate::determinism::{StateHasher, agent_rng};
 use crate::objects::InteractionError;
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessRule, DistrictDef, DistrictLayout, Gender, Occupancy, Registry, UnitDef, UnitKind,
+    AccessRule, DistrictDef, DistrictLayout, Gender, HouseholdStartDef, Occupancy, Registry,
+    UnitDef, UnitKind,
 };
 use city_core::{AgentId, HouseholdId, ObjectId, PlaceId};
 use rand_chacha::ChaCha8Rng;
@@ -184,6 +185,8 @@ pub(crate) struct HouseholdPlan {
     pub household: Household,
     pub residents: Vec<ResidentPlan>,
     pub known: KnownPlaces,
+    /// Startwerte der Wohnung (Issue #52, `UnitDef::start`).
+    pub start: HouseholdStartDef,
 }
 
 /// Alles, was `populate_district` anlegt, vor dem ersten Spawn berechnet.
@@ -368,6 +371,7 @@ fn plan_household(
             recent: Vec::new(),
             permanent: shops.to_vec(),
         },
+        start: unit.start.clone(),
     })
 }
 

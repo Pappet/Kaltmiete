@@ -32,6 +32,7 @@ pub mod economy;
 pub mod events;
 pub mod execution;
 pub mod goods;
+pub mod household;
 pub mod intents;
 pub mod joint;
 pub mod needs;
@@ -57,8 +58,8 @@ pub use day_plan::{
     DayPlans, PlanBlock, Role, RoleCatalog, RoleError,
 };
 pub use economy::{
-    Account, AccountId, Booking, BookingError, BookingPurpose, Bookings, Ledger, Party,
-    StandingOrder, StandingOrders,
+    Account, AccountId, BenefitStats, Booking, BookingError, BookingPurpose, Bookings, Ledger,
+    Party, StandingOrder, StandingOrders,
 };
 pub use events::EventKind;
 pub use execution::{
@@ -67,6 +68,10 @@ pub use execution::{
 pub use goods::{
     Applied, BusinessStaff, CarrySlot, CreateReason, DepartReason, GoodsCatalog, GoodsCounters,
     GoodsRules, Item, ItemChange, ItemError, ItemLocation, ItemStatus, Items, ReturnCause,
+};
+pub use household::{
+    Chore, ChoreCounters, ChoreRules, ChoreStatus, EligibilityRules, ExpireReason, HouseholdChores,
+    HouseholdDay, ShelterNeeds, TaskOrigin, home_lacking,
 };
 pub use intents::{IntentError, SimInputs};
 pub use joint::{Joint, JointKey, JointMember, Joints, QueueRules};

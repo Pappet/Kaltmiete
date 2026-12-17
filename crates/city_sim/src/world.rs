@@ -125,6 +125,14 @@ impl SimWorld {
         world.insert_resource(crate::goods::BusinessStaff::default());
         world.insert_resource(GoodsCatalog::from_registry(registry));
         world.insert_resource(GoodsRules::from_registry(registry));
+        // Tafel-Schwelle (Issue #52).
+        world.insert_resource(crate::household::EligibilityRules::from_registry(registry));
+        // Haushaltsaufgaben (Issue #52): Zustand und Regeln.
+        world.insert_resource(crate::household::HouseholdChores::default());
+        world.insert_resource(crate::economy::BenefitStats::default());
+        world.insert_resource(crate::household::ChoreRules::from_registry(registry));
+        // Notunterkunft (Issue #52): Bedürfnisse aus den Zugangsregeln.
+        world.insert_resource(crate::household::ShelterNeeds::from_registry(registry));
         world.insert_resource(RoomClimate::default());
         world.insert_resource(NeedRates(
             registry
@@ -165,12 +173,14 @@ impl SimWorld {
         // Tagesplanung (04:00) und Wochentakt (Montag 08:00) fallen nie auf
         // denselben Tick; die Kette legt die Reihenfolge trotzdem fest. Das
         // Raumklima läuft im 5-Minuten-Takt danach. Die Betriebe (Issue #51)
-        // sehen die frischen Tagespläne und die Wochenzahlungen.
+        // sehen die frischen Tagespläne und die Wochenzahlungen, die
+        // Haushaltsaufgaben (Issue #52) dazu die Kundenfenster von heute.
         schedule.add_systems(
             (
                 generate_day_plans_system,
                 weekly_payments,
                 crate::business::business_tick,
+                crate::household::household_tick,
                 update_climate,
             )
                 .chain()
@@ -362,6 +372,10 @@ impl SimWorld {
                 self.close_household_account(hh);
                 household_left = Some(AccountId::Household(hh));
             }
+            // Aufgabe der Weggezogenen neu verteilen bzw. Datensatz des
+            // aufgelösten Haushalts entfernen (Issue #52).
+            let now = self.now();
+            crate::household::on_agent_removed(&mut self.world, id, hh, moved_away, now);
         }
         // Was er trägt, geht mit; zieht der Haushalt weg, auch dessen Ware in
         // Objekten (Issue #49). Vor `despawn`, damit kein Posten bei einem
@@ -694,7 +708,7 @@ impl SimWorld {
         let accounts = plan_accounts(
             registry,
             district,
-            plan.households.iter().map(|h| h.household.id),
+            plan.households.iter().map(|h| (h.household.id, &h.start)),
         );
         if let Some(taken) = accounts
             .iter()
@@ -716,6 +730,11 @@ impl SimWorld {
         for (id, ty, place) in plan.objects {
             self.spawn_object(id, &ty, place)?;
         }
+        let pantry_starts: Vec<(HouseholdId, Option<u32>)> = plan
+            .households
+            .iter()
+            .map(|h| (h.household.id, h.start.pantry_per_member))
+            .collect();
         for hh in plan.households {
             for r in hh.residents {
                 let entity = self.spawn_agent_with_role(r.id, r.role, r.workplace)?;
@@ -744,6 +763,9 @@ impl SimWorld {
         }
         // Betriebe nach den Konten: Katalog, heute und ggf. morgen (Issue #51).
         crate::business::add_district(&mut self.world, registry, district);
+        // Startvorrat der Haushalte nach dem Startbestand der Betriebe
+        // (Issue #52, Entwurf 8.4): Die Reihenfolge legt die Item-IDs fest.
+        crate::household::stock_start_pantry(&mut self.world, &pantry_starts);
         Ok(summary)
     }
 
@@ -929,6 +951,15 @@ impl SimWorld {
         // Katalog, Kundenfenster-Sicht und Fahrplan sind abgeleitet.
         self.world
             .resource::<crate::business::Businesses>()
+            .hash_into(&mut h);
+        // Haushaltsaufgaben, Zuständigkeiten und Zähler (Issue #52); die
+        // Regeln sind abgeleitet.
+        self.world
+            .resource::<crate::household::HouseholdChores>()
+            .hash_into(&mut h);
+        // Bezieher der Sozialleistung je Zahltag (Issue #52).
+        self.world
+            .resource::<crate::economy::BenefitStats>()
             .hash_into(&mut h);
 
         let mut query = self.world.query::<(

@@ -52,6 +52,12 @@ impl Money {
         self.0.checked_sub(other.0).map(Self)
     }
 
+    /// Das `n`-Fache des Betrags, an den Grenzen von `i64` gesättigt
+    /// (Schwelle je Mitglied mal Mitglieder, Issue #52).
+    pub const fn times(self, n: u32) -> Self {
+        Self(self.0.saturating_mul(n as i64))
+    }
+
     /// `percent` Prozent des Betrags, kaufmännisch auf den Cent gerundet.
     pub fn percent(self, percent: i64) -> Self {
         self.basis_points(percent * 100)
@@ -188,6 +194,15 @@ mod tests {
     #[test]
     fn euros_become_cents() {
         assert_eq!(Money::from_euros(560), Money(56_000));
+    }
+
+    #[test]
+    fn times_multiplies_and_saturates() {
+        assert_eq!(Money::from_euros(50).times(3), Money::from_euros(150));
+        assert_eq!(Money(-7).times(2), Money(-14));
+        assert_eq!(Money(123).times(0), Money::ZERO);
+        assert_eq!(Money(i64::MAX / 2).times(3), Money(i64::MAX));
+        assert_eq!(Money(i64::MIN / 2).times(3), Money(i64::MIN));
     }
 
     /// Kaufmännische Rundung: ab einem halben Cent vom Nullpunkt weg.

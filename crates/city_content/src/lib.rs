@@ -18,33 +18,35 @@ mod validator;
 
 pub use balance::{
     BalanceDef, BusinessBalance, ClimateBalance, ComfortClimateDef, GoodsBalance, HOURS_PER_DAY,
-    MAX_CLIMATE_RATE_PER_HOUR, MoneyBalance, QueueBalance, SocialBenefitDef, StartBalances,
-    WagesDef, WalkInDef,
+    HouseholdBalance, MAX_CLIMATE_RATE_PER_HOUR, MoneyBalance, QueueBalance, SocialBenefitDef,
+    StartBalances, WagesDef, WalkInDef,
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, SHOP_LEAVE_TASK, Supply};
 pub use defs::{NeedDef, NeedsFile};
 pub use district::{
     AbstractPlaceDef, AccessContext, AccessPurpose, AccessRule, BuildingDef, CustomerHours,
-    CustomerWindow, DistrictDef, DistrictLayout, GRID_CELL_METERS, GridRect, Occupancy,
-    OpeningHours, OutdoorZoneDef, OutdoorZoneKind, PlaceCategory, PlaceMeta, PlacedObject,
-    PlacedObjectDef, PortalDef, PortalKind, RoomDef, UnitDef, UnitKind,
+    CustomerWindow, DistrictDef, DistrictLayout, GRID_CELL_METERS, GridRect, HomeNeed,
+    HouseholdStartDef, Occupancy, OpeningHours, OutdoorZoneDef, OutdoorZoneKind, PlaceCategory,
+    PlaceMeta, PlacedObject, PlacedObjectDef, PortalDef, PortalKind, RoomDef, UnitDef, UnitKind,
 };
-pub use goods::{GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG};
+pub use goods::{
+    GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG, taken_good,
+};
 pub use names::{Gender, NameLists};
 pub use objects::{
     Actor, DurationSpec, ExecutionMode, GameDuration, Interaction, InteractionsFile,
     Interruptibility, ObjectType, ObjectsFile, Slot, SlotBinding, SlotPose, StateValue,
     WearProfile,
 };
-pub use registry::{ContentError, HEATING_TAG, Registry};
+pub use registry::{ContentError, FOOD_STORE_TAG, HEATING_TAG, Registry};
 pub use roles::{
     IncomeKind, MAX_AGE, MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_AGE,
     MIN_EFFECTIVE_SHIFT_START_MINUTE, MIN_SHIFT_DURATION_MINUTES, RoleDef, RolesFile, ShiftDef,
 };
-pub use scenario::{Expectation, ScenarioDef};
+pub use scenario::{Expectation, HouseholdOverride, ScenarioDef};
 pub use tasks::{
-    BINDING_PREFIX, BindingSource, CompensationDef, StepDef, TaskCondition, TaskDef, TasksFile,
-    WaitCondition, binding_name,
+    BINDING_PREFIX, BindingSource, CompensationDef, HouseholdKind, StepDef, TaskCondition, TaskDef,
+    TasksFile, WaitCondition, binding_name,
 };
 pub use validator::{
     ContentValidator, Finding, RequiredTag, Rule, Severity, ValidationReport, ValidationRules,

@@ -126,9 +126,10 @@ fn mini_district_has_houses_shops_and_thirty_residents() {
 /// Gemeindezentrum und Tram erreichbar, hin und zurück, in unter 34 Minuten.
 /// Kein Weg führt durch einen Ort mit Öffnungszeiten (Notiz 0008).
 ///
-/// Die Notunterkunft ist `HomelessOnly` (Notiz 0017): Bewohner mit Wohnung
-/// kommen nicht hinein, Personal (z. B. Sozialarbeit) schon. Ihre Lage prüft
-/// der Test deshalb mit Personalrechten.
+/// Die Notunterkunft ist `HomelessOrLacking` (Notiz 0017, Issue #52):
+/// Bewohner mit heiler Wohnung (`home_lacking` leer) kommen nicht hinein,
+/// Personal (z. B. Sozialarbeit) schon. Ihre Lage prüft der Test deshalb mit
+/// Personalrechten.
 #[test]
 fn every_flat_reaches_the_amenities_within_34_minutes() {
     let reg = registry();
@@ -475,4 +476,38 @@ fn walk_in_covers_wages_and_goods() {
         checked += 1;
     }
     assert_eq!(checked, 2, "Bäckerei und Kiosk");
+}
+
+/// Kriterium 5 (Issue #52, Entwurf 7.2) statisch: In jeder NPC-Wohnung von
+/// `mini` gibt es mindestens so viele Betten wie Mitglieder, eine Toilette und
+/// eine Dusche. Ohne kaputtes Objekt (#54) erfüllt also jede Wohnung die
+/// Bedürfnisse der Notunterkunft, und kein Haushalt kommt hinein.
+#[test]
+fn mini_households_have_beds_and_bath() {
+    let reg = registry();
+    let (def, _) = mini(&reg);
+    let mut households = 0;
+    for (_, unit) in apartments(def) {
+        let Some(Occupancy::Household { members }) = unit.occupancy.as_ref() else {
+            continue;
+        };
+        households += 1;
+        let count = |tag: &str| {
+            unit.rooms
+                .iter()
+                .flat_map(|r| &r.objects)
+                .filter(|o| reg.objects[&o.object_type].tags.iter().any(|t| t == tag))
+                .count()
+        };
+        assert!(
+            count("sleep_place") >= members.len(),
+            "`{}`: {} Betten für {} Mitglieder",
+            unit.id,
+            count("sleep_place"),
+            members.len()
+        );
+        assert!(count("toilet") >= 1, "`{}` ohne Toilette", unit.id);
+        assert!(count("shower") >= 1, "`{}` ohne Dusche", unit.id);
+    }
+    assert_eq!(households, 13);
 }

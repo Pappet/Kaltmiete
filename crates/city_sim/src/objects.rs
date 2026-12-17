@@ -7,6 +7,7 @@ use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{BlockHardness, BlockKind, DayPlans, Role, RoleCatalog};
 use crate::determinism::StateHasher;
 use crate::goods::{self, ActorGoods, GoodsCatalog, GoodsError, GoodsRules, ObjectGoods};
+use crate::household::EligibilityRules;
 use crate::joint::{JointKey, JointMember, Joints};
 use crate::needs::{NeedGains, NeedRates, advance_needs, agent_rates, needs_at};
 use crate::reservations::{Reservations, SlotKey};
@@ -262,7 +263,7 @@ pub fn check_interaction_conditions(
     ctx: InteractionContext,
     actor: &ActorGoods<'_>,
     object: &ObjectGoods<'_>,
-    goods: (&GoodsCatalog, &GoodsRules),
+    goods: ContractRules<'_>,
 ) -> Result<(), InteractionError> {
     check_contract(
         interaction,
@@ -276,6 +277,11 @@ pub fn check_interaction_conditions(
         true,
     )
 }
+
+/// Was der Vertrag aus dem Content braucht: Warenkatalog, Warenregeln und
+/// Schwellen (Tafel, Issue #52). Aufrufer in der Welt lesen sie mit
+/// `tasks::goods_rules`.
+pub type ContractRules<'a> = (&'a GoodsCatalog, &'a GoodsRules, &'a EligibilityRules);
 
 /// [`check_interaction_conditions`]; mit `occupancy == false` ohne die
 /// Prüfung des freien Slots (zulässige Objekte hinter einer Warteschlange,
@@ -294,7 +300,7 @@ pub(crate) fn check_contract(
     ctx: InteractionContext,
     actor: &ActorGoods<'_>,
     object: &ObjectGoods<'_>,
-    (catalog, _rules): (&GoodsCatalog, &GoodsRules),
+    (catalog, _rules, eligibility): ContractRules<'_>,
     occupancy: bool,
 ) -> Result<(), InteractionError> {
     if !interaction.modes.contains(&ctx.mode) {
@@ -333,11 +339,12 @@ pub(crate) fn check_contract(
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
             }
-            // Eigentum/Rechte folgen mit #52.
+            // Eigentum/Rechte folgen mit #54.
             Condition::MayModify => {}
             Condition::MoneyAtLeast(_)
             | Condition::InventoryHasTag(_)
             | Condition::MoneyCoversGoods
+            | Condition::FoodBankEligible
                 if !pay => {}
             Condition::MoneyAtLeast(min) => {
                 if !crate::economy::money_condition_met(*min, actor.balance) {
@@ -352,6 +359,15 @@ pub(crate) fn check_contract(
             Condition::MoneyCoversGoods => {
                 let price = goods::unpaid_price(actor, object, catalog);
                 if !crate::economy::money_condition_met(price, actor.balance) {
+                    return Err(InteractionError::ConditionFailed(cond.clone()));
+                }
+            }
+            // Tafel (Issue #52, Entwurf 1.5): Kasse unter der Schwelle je
+            // Mitglied mal Mitglieder; ohne Haushalt nie.
+            Condition::FoodBankEligible => {
+                if actor.household.is_none()
+                    || !eligibility.food_bank_eligible(actor.balance, actor.members)
+                {
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
             }
@@ -442,7 +458,12 @@ pub fn apply_completion_effects(
             }
             Effect::ChangeNeedOverTime(_, _) | Effect::ConsumeTag(_) => {}
             // Waren-Effekte wirken mit dem Warenzustand (Issue #49).
-            Effect::TakeGoods(_) | Effect::PayForGoods | Effect::StoreGoods(_) => {}
+            Effect::TakeGoods(_)
+            | Effect::PayForGoods
+            | Effect::StoreGoods(_)
+            | Effect::TakeOwnGoods(_)
+            | Effect::TakeGoodsForPantry { .. }
+            | Effect::ReceiveGoods { .. } => {}
             // Herstellung (Issue #51): wirkt im Abschluss über den
             // Waren-Plan (`settle_goods_and_money`), nicht hier.
             Effect::ProduceGoods { .. } => {}
@@ -658,6 +679,8 @@ fn record_goods(
             amount: plan.price,
         });
     }
+    // Haushaltsaufgabe erledigt, wenn gebucht wurde (Issue #52).
+    crate::household::on_settled(world, agent_id, agent_entity, &plan);
     if events.is_empty() {
         return outcome;
     }
@@ -1019,10 +1042,7 @@ fn prepare_start(
         ctx,
         &actor.view(),
         &object.view(),
-        (
-            world.resource::<GoodsCatalog>(),
-            world.resource::<GoodsRules>(),
-        ),
+        crate::tasks::goods_rules(world),
     )?;
     // Reservierungen gelten für alle Akteure, auch für den Spieler.
     world

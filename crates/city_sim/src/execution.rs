@@ -1346,8 +1346,13 @@ fn first_leg(
 /// die eine im selben Tick registrierte `ReturnGoods` trägt). Nach
 /// [`abort_task`] findet es nichts mehr; eine echte Rückgabe hier ist ein
 /// Content-Fehler und zählt in `returned[(_, TaskEnded)]`.
+///
+/// War der Task eine Haushaltsaufgabe in Arbeit (Issue #52), gibt
+/// `household::on_task_dropped` sie frei.
 pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
     let task = world.entity_mut(entity).take::<CurrentTask>();
+    // Haushaltsaufgabe in Arbeit ohne Buchung: freigeben (Issue #52).
+    crate::household::on_task_dropped(world, id, entity, task.as_ref());
     for r in crate::goods::return_all_unpaid(world, id, ReturnCause::TaskEnded) {
         if let Some(task) = task.as_ref() {
             emit(world, id, task, returned_event(r));

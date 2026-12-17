@@ -46,6 +46,114 @@ pub struct BalanceDef {
     /// Laufkundschaft (2.5, Issue #51).
     #[serde(default)]
     pub businesses: BusinessBalance,
+    /// Haushalt: Vorrat, Haushaltsaufgaben, Tafel (2.6, Issue #52).
+    #[serde(default)]
+    pub household: HouseholdBalance,
+}
+
+/// Abschnitt „Haushalt“ (2.6, Issue #52): Vorrat, Haushaltsaufgaben, Tafel.
+/// Portionen sind Stück der Zutat (`groceries`, Tafel-Portion); Zeiten in
+/// Spielminuten. Der Standard im Code ist der ausgelieferte Wert.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HouseholdBalance {
+    /// Startvorrat im Kühlschrank je Mitglied, falls Viertel oder Szenario
+    /// nichts anderes sagen.
+    pub start_pantry_per_member: u32,
+    /// Auslöser: Portionen je Mitglied und Tag bis zur nächsten Öffnung.
+    pub daily_portions_per_member: u32,
+    /// Reserve über den Auslöser hinaus, je Mitglied.
+    pub reserve_per_member: u32,
+    /// Zusätzliche Tage Deckung, wenn um 04:00 niemand zuständig werden kann.
+    pub open_extra_days: u32,
+    /// Höchstens so viele erledigte Haushaltsaufgaben je Haushalt und Tag.
+    pub max_chores_per_day: u32,
+    /// Ein Mitglied kommt für die Verteilung nur in Frage, wenn es heute
+    /// mindestens so lange im passenden Planblock ist, während der Ort offen
+    /// ist.
+    pub min_window_minutes: u16,
+    /// Nach dem heutigen Arbeitsblock zählt die Verfügbarkeit erst so viel
+    /// später (Heimweg, Pendelbahn).
+    pub after_shift_minutes: u16,
+    /// Frist der Zuständigen: höchstens so lange nach Beginn ihres Fensters …
+    pub assignment_window_minutes: u16,
+    /// … und mindestens so lange.
+    pub min_deadline_minutes: u16,
+    /// Nach der Frist muss für eine Neuverteilung noch so viel Zeit bis zur
+    /// letzten Startzeit bleiben.
+    pub reassign_slack_minutes: u16,
+    /// Letzte Startzeit = letzter Einlass bzw. Schluss minus dieser Rand.
+    pub start_margin_minutes: u16,
+    /// Tafel: berechtigt, wenn die Haushaltskasse unter diesem Betrag mal der
+    /// Zahl der Mitglieder liegt (Cent).
+    pub food_bank_threshold_per_member: Money,
+}
+
+impl Default for HouseholdBalance {
+    /// Ausgelieferte Werte (Entwurf #52, 2.7; Festlegungen O2, O9, O16).
+    fn default() -> Self {
+        Self {
+            start_pantry_per_member: 6,
+            daily_portions_per_member: 3,
+            reserve_per_member: 2,
+            open_extra_days: 1,
+            max_chores_per_day: 2,
+            min_window_minutes: 60,
+            after_shift_minutes: 30,
+            assignment_window_minutes: 120,
+            min_deadline_minutes: 60,
+            reassign_slack_minutes: 60,
+            start_margin_minutes: 10,
+            food_bank_threshold_per_member: Money::from_euros(50),
+        }
+    }
+}
+
+impl HouseholdBalance {
+    /// Alle Befunde der Wertebereiche.
+    pub fn findings(&self) -> Vec<ContentError> {
+        let invalid = |field: &str, reason: String| ContentError::Invalid {
+            id: format!("balance.household.{field}"),
+            reason,
+        };
+        let mut out = Vec::new();
+        for (field, value) in [
+            ("daily_portions_per_member", self.daily_portions_per_member),
+            ("max_chores_per_day", self.max_chores_per_day),
+        ] {
+            if value == 0 {
+                out.push(invalid(field, "muss mindestens 1 sein".into()));
+            }
+        }
+        for (field, value) in [
+            ("min_window_minutes", self.min_window_minutes),
+            ("assignment_window_minutes", self.assignment_window_minutes),
+            ("min_deadline_minutes", self.min_deadline_minutes),
+        ] {
+            if value == 0 {
+                out.push(invalid(field, "muss größer als 0 sein".into()));
+            }
+        }
+        if self.min_deadline_minutes > self.assignment_window_minutes {
+            out.push(invalid(
+                "min_deadline_minutes",
+                format!(
+                    "{} liegt über assignment_window_minutes ({})",
+                    self.min_deadline_minutes, self.assignment_window_minutes
+                ),
+            ));
+        }
+        if self.food_bank_threshold_per_member.is_negative() {
+            out.push(invalid(
+                "food_bank_threshold_per_member",
+                format!(
+                    "Betrag {} darf nicht negativ sein",
+                    self.food_bank_threshold_per_member
+                ),
+            ));
+        }
+        out
+    }
 }
 
 /// Abschnitt „Betriebe“ (2.5, Issue #51). Alle Zeiten in Spielminuten.
@@ -251,6 +359,7 @@ impl BalanceDef {
             .findings()
             .into_iter()
             .chain(self.businesses.findings())
+            .chain(self.household.findings())
             .next()
             .map_or(Ok(()), Err)
     }
@@ -290,6 +399,44 @@ mod tests {
 
     fn parse(text: &str) -> BalanceDef {
         ron::from_str(text).unwrap()
+    }
+
+    /// Issue #52 (Entwurf 2.7): Der Standard im Code ist der ausgelieferte
+    /// Abschnitt `household`; ein Teilabschnitt nimmt für den Rest die
+    /// Standards.
+    #[test]
+    fn balance_household_defaults_match_shipped() {
+        let shipped: BalanceDef = crate::registry::read_ron(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/balance.ron"),
+        )
+        .unwrap();
+        assert_eq!(shipped.household, HouseholdBalance::default());
+        let def = parse("Balance(household: (food_bank_threshold_per_member: 7_500))");
+        assert_eq!(
+            def.household.food_bank_threshold_per_member,
+            Money::from_euros(75)
+        );
+        assert_eq!(def.household.daily_portions_per_member, 3);
+        assert_eq!(def.household.start_pantry_per_member, 6);
+        def.validate().unwrap();
+    }
+
+    #[test]
+    fn household_balance_findings() {
+        let def = HouseholdBalance {
+            daily_portions_per_member: 0,
+            min_deadline_minutes: 150,
+            food_bank_threshold_per_member: Money(-1),
+            ..HouseholdBalance::default()
+        };
+        let found: Vec<String> = def.findings().iter().map(ToString::to_string).collect();
+        assert_eq!(found.len(), 3, "{found:#?}");
+        assert!(found[0].contains("daily_portions_per_member"), "{found:#?}");
+        assert!(
+            found[1].contains("liegt über assignment_window_minutes"),
+            "{found:#?}"
+        );
+        assert!(found[2].contains("darf nicht negativ sein"), "{found:#?}");
     }
 
     #[test]

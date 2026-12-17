@@ -58,6 +58,8 @@ jobs:
         run: cargo run --release -p city_headless -- --check-determinism --days 3
       - name: Szenario „Mini-Viertel, 7 Tage“
         run: cargo run --release -p city_headless -- --scenario scenarios/mini_7_tage.ron --report csv
+      - name: Szenario „Ohne Geld, 14 Tage“ (Issue #52, Seeds 1–3)
+        run: cargo test --release -p city_headless --test ohne_geld
 
   workspace:
     name: Workspace (inkl. Bevy und Tools)

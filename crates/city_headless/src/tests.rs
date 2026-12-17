@@ -190,7 +190,18 @@ fn returns_appear_with_their_abort() {
         sim.run_until(stop, true);
         for ev in sim.drain_task_events() {
             match ev.kind {
-                TaskEventKind::GoodsTaken { .. } => {
+                // Nur unbezahlte Ware aus einer Auslage; eigene Ware aus dem
+                // Kühlschrank (`pantry.take`, Issue #52) wird nicht
+                // zurückgegeben.
+                TaskEventKind::GoodsTaken { item, .. }
+                    if sim
+                        .world()
+                        .resource::<city_sim::goods::Items>()
+                        .get(item)
+                        .is_some_and(|i| {
+                            matches!(i.status, city_sim::goods::ItemStatus::Unpaid { .. })
+                        }) =>
+                {
                     taken.entry(ev.agent).or_insert(ev.at);
                 }
                 TaskEventKind::GoodsPaid { .. }
@@ -278,7 +289,11 @@ fn mini_purchases_with_checkout() {
         .collect();
     assert_eq!(fridges.len(), 15, "ein Kühlschrank je Wohnung");
     let mut at_fridge = BTreeSet::new();
-    while sim.now() < SimTime::at(config.days, 0, 0) && at_fridge.is_empty() {
+    // Seit Issue #52 kommt `pantry.take` (Zutat für `food.cook`) dazu; der
+    // Lauf geht weiter, bis eingeräumt oder gegessen wurde.
+    let stored_or_eaten =
+        |seen: &BTreeSet<String>| seen.contains("pantry.store") || seen.contains("food.eat");
+    while sim.now() < SimTime::at(config.days, 0, 0) && !stored_or_eaten(&at_fridge) {
         sim.run_until(sim.now() + SimTime::TICKS_PER_HOUR, true);
         for ev in sim.drain_task_events() {
             if matches!(ev.kind, TaskEventKind::Arrived { .. })
@@ -289,7 +304,7 @@ fn mini_purchases_with_checkout() {
         }
     }
     assert!(
-        at_fridge.contains("pantry.store") || at_fridge.contains("food.eat"),
+        stored_or_eaten(&at_fridge),
         "nie am Kühlschrank: {at_fridge:?}"
     );
 }
@@ -883,6 +898,31 @@ fn load_scenario_has_ten_districts() {
     }
 }
 
+/// Szenario „Ohne Geld“ (Issue #52): Die Datei lädt und lässt sich anwenden,
+/// auch im Debug-Build, in dem der Lauf selbst (`tests/ohne_geld.rs`)
+/// ignoriert ist.
+#[test]
+fn ohne_geld_scenario_loads() {
+    let scenario = ScenarioDef::load(repo("scenarios/ohne_geld_14_tage.ron")).unwrap();
+    assert_eq!(scenario.days, 14);
+    assert_eq!(
+        scenario
+            .households
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["a_flat_4", "c_flat_2"]
+    );
+    assert!(
+        scenario
+            .households
+            .values()
+            .all(|h| h.balance == Some(Money::ZERO))
+    );
+    assert_eq!(scenario.expectations.len(), 7);
+    scenario.apply(&mut registry()).unwrap();
+}
+
 /// Lasttest #17: Kopien verdoppeln die Bewohner, und beide Messmodi
 /// simulieren genau das, was der Report-Lauf simuliert.
 #[test]
@@ -1296,6 +1336,79 @@ fn composite_task_rows_follow_the_task() {
     assert_eq!(meals.get(&0), Some(&2));
 }
 
+/// Entwurf 14.2 (Issue #52): Ein `food.cook` (Zutat nehmen, dann kochen)
+/// ist genau eine Mahlzeit; `pantry.take` trägt kein `eat`.
+#[test]
+fn cooking_counts_one_meal() {
+    let registry = registry();
+    let resident = Resident {
+        role: None,
+        duty_tags: Vec::new(),
+        workplace: BTreeSet::new(),
+    };
+    let ev = |at: SimTime, step: u16, interaction: Option<&str>, kind: TaskEventKind| TaskEvent {
+        at,
+        agent: AgentId(1),
+        task_id: "food.cook".into(),
+        step,
+        object_id: interaction.map(|_| ObjectId(3)),
+        interaction_id: interaction.map(Into::into),
+        kind,
+    };
+    let t = |minutes: u64| SimTime::at(0, 18, 0) + minutes * SimTime::TICKS_PER_MINUTE;
+    let events = [
+        ev(
+            t(0),
+            0,
+            Some("pantry.take"),
+            TaskEventKind::Started { route_ticks: 2 },
+        ),
+        ev(
+            t(0),
+            0,
+            Some("pantry.take"),
+            TaskEventKind::StepStarted { route_ticks: 2 },
+        ),
+        ev(
+            t(2),
+            0,
+            Some("pantry.take"),
+            TaskEventKind::Arrived { ends_at: t(3) },
+        ),
+        ev(t(3), 0, Some("pantry.take"), TaskEventKind::StepFinished),
+        ev(
+            t(3),
+            1,
+            Some("stove.cook"),
+            TaskEventKind::StepStarted { route_ticks: 1 },
+        ),
+        ev(
+            t(4),
+            1,
+            Some("stove.cook"),
+            TaskEventKind::Arrived { ends_at: t(25) },
+        ),
+        ev(t(25), 1, Some("stove.cook"), TaskEventKind::Finished),
+    ];
+    let (mut open, mut tasks, mut meals, mut aborts) = Default::default();
+    for e in &events {
+        handle_event(
+            &registry,
+            &resident,
+            e,
+            &mut open,
+            &mut tasks,
+            &mut meals,
+            &mut aborts,
+        );
+    }
+    let tasks: Vec<Task> = tasks;
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].interaction, "food.cook");
+    let meals: BTreeMap<u64, u32> = meals;
+    assert_eq!(meals.get(&0), Some(&1));
+}
+
 // ---------------------------------------------------------------------------
 // Betriebe und Ladenschluss (Issue #51)
 // ---------------------------------------------------------------------------
@@ -1470,13 +1583,14 @@ fn business_metrics_per_day() {
     let bakery = &day.businesses["mini/bakery"];
     // Jede Ware des Sortiments hat einen Bestand; geliefert nur, was
     // geliefert wird, gebacken nur, was gebacken wird.
+    // `groceries` seit Issue #52 im Kiosk-Sortiment.
     assert_eq!(
         kiosk.stock.keys().collect::<Vec<_>>(),
-        vec!["snack", "spare_parts", "tools"]
+        vec!["groceries", "snack", "spare_parts", "tools"]
     );
     assert_eq!(
         kiosk.delivered.keys().collect::<Vec<_>>(),
-        vec!["snack", "spare_parts", "tools"]
+        vec!["groceries", "snack", "spare_parts", "tools"]
     );
     assert!(kiosk.produced.is_empty());
     assert_eq!(
@@ -1552,4 +1666,232 @@ fn closed_today_without_staff_in_metrics() {
         assert!(csv.contains(&format!("{day},heute_geschlossen,mini/bakery,1\n")));
         assert!(csv.contains(&format!("{day},heute_geschlossen,mini/kiosk,0\n")));
     }
+}
+
+// ---------------------------------------------------------------------------
+// Haushalte (Issue #52)
+// ---------------------------------------------------------------------------
+
+/// Entwurf 10: In `mini` gibt es seit Commit 7 nur die Haushaltsaufgabe
+/// `groceries`; doppelt, Tafel, Bezieher und Notunterkunft bleiben 0 bzw.
+/// leer. Bezieher, Vorrat je Haushalt und Notunterkunft stehen immer im
+/// CSV, Aufgaben- und Tafelzeilen nur mit Werten.
+#[test]
+fn household_metrics_in_csv() {
+    let registry = registry();
+    let report = run(&config(1, Vec::new()), &registry).unwrap();
+    let h = &report.days[0].household;
+    let csv = report.to_csv();
+    for (metric, per_kind) in [
+        ("aufgaben_verteilt", &h.chores_assigned),
+        ("aufgaben_offen", &h.chores_opened),
+        ("aufgaben_erledigt", &h.chores_done),
+        ("aufgaben_neu_verteilt", &h.chores_reassigned),
+        ("aufgaben_verfallen", &h.chores_expired),
+    ] {
+        for (kind, n) in per_kind {
+            assert_eq!(kind, "groceries", "{metric}");
+            assert!(
+                csv.contains(&format!("\n1,{metric},{kind},{n}\n")),
+                "{metric}"
+            );
+        }
+    }
+    assert!(!h.chores_assigned.is_empty() || !h.chores_opened.is_empty());
+    assert!(h.chores_duplicate.is_empty());
+    assert!(h.food_bank_portions.is_empty());
+    assert_eq!((h.benefit_recipients, h.shelter_with_home), (0, 0));
+    let flats: BTreeSet<String> = registry
+        .district("mini")
+        .unwrap()
+        .buildings
+        .iter()
+        .flat_map(|b| &b.units)
+        .filter(|u| matches!(u.occupancy, Some(city_content::Occupancy::Household { .. })))
+        .map(|u| format!("mini/{}", u.id))
+        .collect();
+    assert_eq!(h.pantry.keys().cloned().collect::<BTreeSet<_>>(), flats);
+    assert!(h.pantry.values().sum::<u64>() > 0, "Startvorrat");
+    assert!(csv.contains("\n1,sozialleistung_bezieher,,0\n"), "{csv}");
+    assert!(csv.contains("\n1,notunterkunft_mit_wohnung,,0\n"));
+    for (flat, n) in &h.pantry {
+        assert!(csv.contains(&format!("\n1,vorrat,{flat},{n}\n")));
+    }
+    for metric in ["aufgaben_doppelt", "tafel_ausgaben"] {
+        assert!(!csv.contains(&format!(",{metric},")), "{metric}");
+    }
+}
+
+/// Entwurf 10, 14.2: Verbrauch nach Quelle ist je Quelle die Summe des
+/// Tagesverbrauchs der Waren mit dem Tag der Quelle. Seit Commit 7 kocht
+/// `mini` mit Zutaten (Tag `ingredient`) und isst Gekauftes (Tag `food`);
+/// eine Tafel gibt es noch nicht.
+#[test]
+fn consumed_by_source_matches_counters() {
+    let registry = registry();
+    let report = run(&config(2, Vec::new()), &registry).unwrap();
+    let cooked: u64 = report
+        .days
+        .iter()
+        .map(|d| {
+            d.household
+                .consumed_by_source
+                .get("gekocht")
+                .copied()
+                .unwrap_or(0)
+        })
+        .sum();
+    assert!(cooked > 0, "mit Startvorrat wird gekocht");
+    for d in &report.days {
+        let tagged = |tag: &str| -> u64 {
+            d.goods
+                .consumed
+                .iter()
+                .filter(|(good, _)| registry.goods[*good].tags.iter().any(|t| t == tag))
+                .map(|(_, n)| n)
+                .sum()
+        };
+        assert!(tagged("food") > 0, "Tag {}: {:?}", d.day, d.goods.consumed);
+        let source = |s: &str| d.household.consumed_by_source.get(s).copied().unwrap_or(0);
+        assert_eq!(source("gekauft"), tagged("food"), "Tag {}", d.day);
+        assert_eq!(source("gekocht"), tagged("ingredient"), "Tag {}", d.day);
+        assert_eq!(source("tafel"), 0);
+        let csv = report.to_csv();
+        assert!(csv.contains(&format!(
+            "\n{},verbrauch_quelle,gekauft,{}\n",
+            d.day,
+            source("gekauft")
+        )));
+    }
+}
+
+/// Entwurf 10: Tagesdifferenzen der Aufgabenzähler je Art (verfallen über
+/// alle Gründe) und Tafel-Portionen je Haushalt, nur Einträge > 0; ein
+/// Haushalt ohne Schlüssel (nicht vom Start) erscheint mit roher ID.
+#[test]
+fn household_metrics_are_daily_differences() {
+    use city_sim::household::ExpireReason;
+    let a = HouseholdId::new(11);
+    let b = HouseholdId::new(12);
+    let keys = BTreeMap::from([(a, "mini/a_flat_1".to_owned())]);
+    let mut before = ChoreCounters::default();
+    before.assigned.insert(HouseholdKind::Groceries, 1);
+    before.done.insert(HouseholdKind::Groceries, 4);
+    before.food_bank_portions.insert(a, 2);
+    let mut after = before.clone();
+    after.assigned.insert(HouseholdKind::Groceries, 3);
+    after.assigned.insert(HouseholdKind::FoodBank, 1);
+    after
+        .expired
+        .insert((HouseholdKind::Groceries, ExpireReason::NoOneAvailable), 1);
+    after
+        .expired
+        .insert((HouseholdKind::Groceries, ExpireReason::CannotAfford), 2);
+    after.food_bank_portions.insert(a, 6);
+    after.food_bank_portions.insert(b, 1);
+    let m = chore_metrics(&before, &after, &keys);
+    assert_eq!(
+        m.chores_assigned,
+        BTreeMap::from([("food_bank".to_owned(), 1), ("groceries".to_owned(), 2)])
+    );
+    assert_eq!(
+        m.chores_expired,
+        BTreeMap::from([("groceries".to_owned(), 3)])
+    );
+    assert!(m.chores_done.is_empty() && m.chores_opened.is_empty());
+    assert_eq!(
+        m.food_bank_portions,
+        BTreeMap::from([
+            ("household#12".to_owned(), 1),
+            ("mini/a_flat_1".to_owned(), 4)
+        ])
+    );
+}
+
+/// Entwurf 10: `notunterkunft_mit_wohnung` zählt den Beginn eines Tasks an
+/// einem Objekt der Notunterkunft nur bei Bewohnern mit Wohnung.
+#[test]
+fn shelter_with_home_counts_housed_starts_only() {
+    let registry = registry();
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let shelter = shelter_places(&registry, &["mini".to_owned()]);
+    let layout = registry.district_layout("mini").unwrap();
+    assert_eq!(
+        shelter,
+        BTreeSet::from(["shelter_dorm", "shelter_bath"].map(|k| layout.place_id(k).unwrap()))
+    );
+    let housed = *sim
+        .world()
+        .resource::<Households>()
+        .0
+        .values()
+        .next()
+        .unwrap()
+        .members
+        .first()
+        .unwrap();
+    let ev = |agent: AgentId, object: &str, kind: TaskEventKind| TaskEvent {
+        at: SimTime::at(0, 22, 0),
+        agent,
+        task_id: "bed.sleep".into(),
+        step: 0,
+        object_id: Some(city_sim::object_id("mini", object)),
+        interaction_id: Some("bed.sleep".into()),
+        kind,
+    };
+    let started = TaskEventKind::Started { route_ticks: 0 };
+    assert!(uses_shelter_with_home(
+        &sim,
+        &shelter,
+        &ev(housed, "shelter_bed_1", started.clone())
+    ));
+    // Andere Ereignisse, Betten außerhalb, Agenten ohne Wohnung zählen nicht.
+    assert!(!uses_shelter_with_home(
+        &sim,
+        &shelter,
+        &ev(housed, "shelter_bed_1", TaskEventKind::Finished)
+    ));
+    let own_bed = layout
+        .placed_objects()
+        .iter()
+        .find(|o| o.object_type == "bed" && !o.key.starts_with("shelter"))
+        .unwrap();
+    assert!(!uses_shelter_with_home(
+        &sim,
+        &shelter,
+        &ev(housed, &own_bed.key, started.clone())
+    ));
+    sim.spawn_agent(AgentId(7));
+    assert!(!uses_shelter_with_home(
+        &sim,
+        &shelter,
+        &ev(AgentId(7), "shelter_bed_1", started)
+    ));
+}
+
+/// Entwurf 8.1, 10: Die Bezieher stehen am Tag des Zahltags (Tag 8 im
+/// Report, Montag 08:00 der zweiten Woche) und gleich `BenefitStats` dieses
+/// Tages; an den Tagen davor 0.
+#[test]
+fn benefit_recipients_on_payday() {
+    let registry = registry();
+    let mut on_payday = 0;
+    let report = run_with_hook(&config(8, Vec::new()), &registry, |sim| {
+        on_payday = sim.world().resource::<BenefitStats>().count_on(7);
+    })
+    .unwrap();
+    assert!(on_payday > 0);
+    for d in &report.days[..7] {
+        assert_eq!(d.household.benefit_recipients, 0, "Tag {}", d.day);
+    }
+    assert_eq!(
+        report.days[7].household.benefit_recipients as usize,
+        on_payday
+    );
+    assert!(
+        report
+            .to_csv()
+            .contains(&format!("\n8,sozialleistung_bezieher,,{on_payday}\n"))
+    );
 }

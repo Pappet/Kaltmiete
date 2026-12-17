@@ -1,6 +1,6 @@
 use super::*;
 use crate::objects::{InteractionContext, InteractionError, ObjectIndex};
-use crate::population::object_id;
+use crate::population::{household_id, object_id};
 use crate::world::SimWorld;
 use city_content::{
     Actor, DurationSpec, ExecutionMode, GameDuration, Interaction, Interruptibility,
@@ -781,4 +781,188 @@ fn leaving_household_books_moving_away() {
     assert_eq!(sim.ledger().balance(&account), Some(Money::ZERO));
     assert_eq!(sim.ledger().outflow(FlowCategory::MovingAway), rest);
     assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+}
+
+// ---------------------------------------------------------------------------
+// Startguthaben je Wohnung und Bezieher der Sozialleistung (Issue #52)
+// ---------------------------------------------------------------------------
+
+/// Zahltag Tag 7, 08:00, ohne den Lauf bis dorthin: Uhr setzen und den
+/// Wochentakt direkt aufrufen.
+fn pay_on_day_seven(sim: &mut SimWorld) {
+    sim.world_mut().resource_mut::<Clock>().now = SimTime::at(7, 8, 0);
+    weekly_payments(sim.world_mut());
+}
+
+/// Haushalte, deren Einkommen unter der Schwelle liegt (Aufstockung > 0).
+fn expected_recipients(sim: &SimWorld, reg: &Registry) -> BTreeSet<HouseholdId> {
+    let benefit = &reg.balance.money.social_benefit;
+    household_incomes(sim, reg)
+        .into_iter()
+        .filter(|&(_, n, income)| {
+            let n = n as i64;
+            income < Money(benefit.income_threshold_per_member.cents() * n)
+                && (Money(benefit.basic_need_per_member.cents() * n) - income).is_positive()
+        })
+        .map(|(hh, ..)| hh)
+        .collect()
+}
+
+/// Mini mit einer Überschreibung für `c_flat_2` (Szenario, Entwurf 1.9).
+fn mini_with_override(change: city_content::HouseholdOverride) -> (Registry, SimWorld) {
+    let mut reg = registry();
+    let mut scenario = city_content::ScenarioDef::ad_hoc("mini", 1, 1);
+    scenario.households.insert("c_flat_2".into(), change);
+    scenario.apply(&mut reg).unwrap();
+    let sim = mini(&reg);
+    (reg, sim)
+}
+
+/// Entwurf 8.1: Am Zahltag steht jeder Haushalt mit Aufstockung unter
+/// seinem Tag in `BenefitStats`, kein anderer; außerhalb des Zahltags kommt
+/// nichts dazu.
+#[test]
+fn benefit_recipients_are_counted() {
+    let reg = registry();
+    let mut sim = mini(&reg);
+    assert!(sim.world().resource::<BenefitStats>().recipients.is_empty());
+    let expected = expected_recipients(&sim, &reg);
+    assert!(!expected.is_empty());
+    pay_on_day_seven(&mut sim);
+    let stats = sim.world().resource::<BenefitStats>().clone();
+    assert_eq!(stats.recipients.len(), 1);
+    assert_eq!(stats.recipients[&7], expected);
+    assert_eq!(stats.count_on(7), expected.len());
+    assert_eq!(stats.count_on(6), 0);
+    // Gezählt wird genau, wer eine angenommene Sozialleistung bekam.
+    let paid: BTreeSet<HouseholdId> = sim
+        .drain_bookings()
+        .iter()
+        .filter(|b| b.purpose == BookingPurpose::SocialBenefit && b.result.is_ok())
+        .filter_map(|b| match &b.to {
+            Party::Account(AccountId::Household(hh)) => Some(*hh),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paid, expected);
+    // Kein Zahltag: nichts Neues.
+    sim.world_mut().resource_mut::<Clock>().now = SimTime::at(7, 8, 5);
+    weekly_payments(sim.world_mut());
+    assert_eq!(*sim.world().resource::<BenefitStats>(), stats);
+}
+
+/// Entwurf 8.1: Eine abgelehnte Sozialleistung (hier ein Überlauf der Kasse)
+/// zählt nicht; die übrigen Bezieher schon. `mini` hat nur einen Bezieher,
+/// `c_flat_2` wird deshalb per Überschreibung zum zweiten.
+#[test]
+fn benefit_not_counted_when_booking_fails() {
+    let (reg, mut sim) = mini_with_override(city_content::HouseholdOverride {
+        members: Some(vec!["unemployed".into(), "unemployed".into()]),
+        ..Default::default()
+    });
+    let expected = expected_recipients(&sim, &reg);
+    assert!(expected.len() >= 2, "{expected:?}");
+    let failing = *expected.first().unwrap();
+    let account = AccountId::Household(failing);
+    let balance = sim.ledger().balance(&account).unwrap();
+    sim.world_mut()
+        .resource_mut::<Ledger>()
+        .credit_without_counter_booking(&account, Money(i64::MAX) - balance)
+        .unwrap();
+    pay_on_day_seven(&mut sim);
+    let bookings = sim.drain_bookings();
+    assert!(bookings.iter().any(|b| {
+        b.purpose == BookingPurpose::SocialBenefit
+            && b.to == Party::Account(account.clone())
+            && matches!(b.result, Err(BookingError::Overflow(_)))
+    }));
+    let stats = sim.world().resource::<BenefitStats>();
+    let mut rest = expected.clone();
+    rest.remove(&failing);
+    assert_eq!(stats.recipients[&7], rest);
+}
+
+/// Entwurf 8.3: `start.balance` einer Wohnung ersetzt das Startguthaben aus
+/// `balance.ron` nur für diesen Haushalt; die Summe der Startguthaben passt.
+#[test]
+fn plan_accounts_uses_household_start() {
+    let (reg, sim) = mini_with_override(city_content::HouseholdOverride {
+        balance: Some(Money::ZERO),
+        ..Default::default()
+    });
+    let start = reg.balance.money.start_balance.household;
+    assert!(start.is_positive());
+    let target = household_id("mini", "c_flat_2");
+    let ledger = sim.ledger();
+    let households = sim.world().resource::<Households>();
+    assert!(households.0.contains_key(&target));
+    for id in households.0.keys() {
+        let account = ledger.get(&AccountId::Household(*id)).unwrap();
+        let expected = if *id == target { Money::ZERO } else { start };
+        assert_eq!((account.balance, account.opening), (expected, expected));
+    }
+    // Ohne Überschreibung: Standard für alle (gleiche Liste, gleiche Reihenfolge).
+    let plain = registry();
+    let unit_start = city_content::HouseholdStartDef::default();
+    let ids: Vec<HouseholdId> = households.0.keys().copied().collect();
+    let plans = plan_accounts(&plain, "mini", ids.iter().map(|&id| (id, &unit_start)));
+    let with_start = city_content::HouseholdStartDef {
+        balance: Some(Money(123)),
+        ..Default::default()
+    };
+    let changed = plan_accounts(
+        &plain,
+        "mini",
+        ids.iter().map(|&id| {
+            (
+                id,
+                if id == target {
+                    &with_start
+                } else {
+                    &unit_start
+                },
+            )
+        }),
+    );
+    assert_eq!(plans.len(), changed.len());
+    for (a, b) in plans.iter().zip(&changed) {
+        assert_eq!(a.id, b.id);
+        let expected = if a.id == AccountId::Household(target) {
+            Money(123)
+        } else {
+            a.opening
+        };
+        assert_eq!(b.opening, expected, "{}", a.id);
+    }
+}
+
+/// Entwurf 8.2: `members` ersetzt die Rollen einer Wohnung (hier Rentnerin →
+/// arbeitslos). Am Zahltag gibt es dort weder Lohn noch Rente, nur die
+/// Sozialleistung für zwei, und der Haushalt zählt als Bezieher.
+#[test]
+fn members_override_removes_income() {
+    let (reg, mut sim) = mini_with_override(city_content::HouseholdOverride {
+        members: Some(vec!["unemployed".into(), "unemployed".into()]),
+        ..Default::default()
+    });
+    let target = household_id("mini", "c_flat_2");
+    let account = AccountId::Household(target);
+    let roles: Vec<String> = sim.world().resource::<Households>().0[&target]
+        .members
+        .iter()
+        .map(|&m| role_of(&sim, m).unwrap().role_id.clone())
+        .collect();
+    assert_eq!(roles, ["unemployed", "unemployed"]);
+    let before = sim.ledger().balance(&account).unwrap();
+    pay_on_day_seven(&mut sim);
+    let bookings = sim.drain_bookings();
+    let income = received(&bookings, &account, |p| {
+        matches!(p, BookingPurpose::Wage(_) | BookingPurpose::Pension(_))
+    });
+    assert_eq!(income, Money::ZERO);
+    let benefit = &reg.balance.money.social_benefit;
+    let social = received(&bookings, &account, |p| *p == BookingPurpose::SocialBenefit);
+    assert_eq!(social, Money(benefit.basic_need_per_member.cents() * 2));
+    assert_eq!(sim.ledger().balance(&account).unwrap() - before, social);
+    assert!(sim.world().resource::<BenefitStats>().recipients[&7].contains(&target));
 }

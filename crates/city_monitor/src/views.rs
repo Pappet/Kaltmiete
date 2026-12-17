@@ -3,8 +3,7 @@
 //! Bedürfnisverläufe, Bewohner-Steckbrief und Sprung zu Uhrzeit.
 
 use crate::history::{AgentHistory, History, NeedSample, TaskBar, TaskPhaseKind};
-use city_content::{Registry, SHOP_LEAVE_TASK};
-use city_core::rules::Effect;
+use city_content::{Registry, SHOP_LEAVE_TASK, taken_good};
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_sim::economy::AccountDirectory;
 use city_sim::scheduler::AgentIndex;
@@ -634,6 +633,7 @@ pub fn outcome_text(decision: &Decision) -> String {
         DecisionOutcome::Queued { until } => {
             format!("{chosen}: steht an, höchstens bis {}", clock(until))
         }
+        DecisionOutcome::ChoreTaken => format!("{chosen}: Aufgabe vergeben"),
     }
 }
 
@@ -1174,9 +1174,10 @@ pub fn inventory_overview(sim: &SimWorld, registry: &Registry) -> InventoryOverv
         let is_display = obj_def.is_some_and(|d| {
             d.tags.iter().any(|t| t == "goods_display")
                 || d.interactions.iter().any(|id| {
-                    registry.interactions.get(id).is_some_and(|i| {
-                        i.effects.iter().any(|e| matches!(e, Effect::TakeGoods(_)))
-                    })
+                    registry
+                        .interactions
+                        .get(id)
+                        .is_some_and(|i| i.effects.iter().any(|e| taken_good(e).is_some()))
                 })
         });
         let obj_items: Vec<ItemRow> = items
