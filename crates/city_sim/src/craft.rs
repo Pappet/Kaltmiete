@@ -874,6 +874,41 @@ pub fn job_view(world: &World, agent: AgentId) -> Option<JobView> {
     })
 }
 
+/// Orte der Einheit des eigenen Auftrags (Assigned oder Underway), sonst
+/// leer (Entwurf 1.9): Sie gehen in `AccessContext::unlocked_places`. Die
+/// Freigabe endet mit dem Auftrag (erledigt, storniert, abgelaufen, zurück in
+/// der Schlange). Aufsteigend nach `PlaceId`.
+pub fn job_places(world: &World, agent: AgentId) -> Vec<PlaceId> {
+    match commission_place(world, agent) {
+        Some(place) => world
+            .resource::<crate::ai::PlaceIndex>()
+            .places_in_unit(place),
+        None => Vec::new(),
+    }
+}
+
+/// Ort des Objekts im eigenen Auftrag (Assigned oder Underway). Billig ohne
+/// Aufträge: `by_agent` ist dann leer (Vorabbruch je Schritt, 7.3).
+pub(crate) fn commission_place(world: &World, agent: AgentId) -> Option<PlaceId> {
+    let jobs = world.resource::<CraftJobs>();
+    if jobs.by_agent.is_empty() {
+        return None;
+    }
+    jobs.active.get(jobs.by_agent.get(&agent)?).map(|j| j.place)
+}
+
+/// Hat `agent` einen Auftrag (Assigned oder Underway), dessen Objekt an
+/// einem Ort liegt, für den `in_unit` gilt (Entwurf 7.3)? Ausnahme in
+/// `closed_for_customer` und `unit_customers` [#51]: Ein Handwerker im Laden
+/// ist keine Kundschaft.
+pub(crate) fn has_commission_in(
+    world: &World,
+    agent: AgentId,
+    in_unit: impl Fn(PlaceId) -> bool,
+) -> bool {
+    commission_place(world, agent).is_some_and(in_unit)
+}
+
 /// Ende des harten Arbeitsblocks, der jetzt im lebenden Tagesplan des
 /// Agenten läuft; `None` außerhalb der Schicht.
 fn hard_work_block_end(world: &World, entity: Entity, now: SimTime) -> Option<SimTime> {

@@ -983,6 +983,14 @@ struct AgentView<'a> {
     rights: ActorRights,
     /// Eigener Auftrag (Assigned oder Underway, Issue #54).
     job: Option<crate::craft::JobView>,
+    /// Orte der Einheit des eigenen Auftrags (`craft::job_places`,
+    /// aufsteigend), über `access.unlocked_places` freigegeben (Entwurf
+    /// 1.9). Meist leer.
+    job_places: Vec<PlaceId>,
+    /// `access` ohne die Freigabe aus dem Auftrag; nur mit `job_places`
+    /// gesetzt. An Auftragsorten prüft die Kandidatensuche Aktivitäten
+    /// gegen diesen Kontext (Entwurf 1.9, Kritik 1 I6).
+    access_without_job: Option<AccessContext>,
 }
 
 impl AgentView<'_> {
@@ -1097,6 +1105,10 @@ fn agent_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
 /// Zugangskontext eines Agenten aus der Welt (ohne Zeit), betreten von
 /// seinem aktuellen Ort aus.
 pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
+    let job_places = world
+        .get::<crate::components::Agent>(entity)
+        .map(|a| crate::craft::job_places(world, a.id))
+        .unwrap_or_default();
     access_context(
         world.resource::<PlaceIndex>(),
         world.resource::<PlaceLocks>(),
@@ -1105,6 +1117,7 @@ pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
         world.get::<KnownPlaces>(entity),
         agent_role(world, entity),
         household::home_lacking_of(world, entity),
+        &job_places,
     )
 }
 
@@ -1401,7 +1414,10 @@ fn staff_on_duty(
 /// Zugangskontext eines Agenten (ohne Zeit): Haushalt aus der Wohnung,
 /// Personalrechte aus Arbeitsplatz und Rolle, dynamische Sperren,
 /// Kundenfenster der Betriebe, der Ort, von dem aus er betritt (Issue #51),
-/// und die Mängel der eigenen Wohnung (Issue #52, Notunterkunft).
+/// die Mängel der eigenen Wohnung (Issue #52, Notunterkunft) und die Orte des
+/// eigenen Auftrags (Issue #54, Entwurf 1.9: `job_places` gelten vor Sperren,
+/// Kundenfenster und `HouseholdOnly`).
+#[allow(clippy::too_many_arguments)]
 fn access_context(
     places: &PlaceIndex,
     locks: &PlaceLocks,
@@ -1410,6 +1426,7 @@ fn access_context(
     known: Option<&KnownPlaces>,
     role: Option<(&Role, &RoleDef)>,
     home_lacking: BTreeSet<String>,
+    job_places: &[PlaceId],
 ) -> AccessContext {
     let mut ctx = AccessContext {
         locked_places: locks.0.clone(),
@@ -1438,6 +1455,7 @@ fn access_context(
             }
         }
     }
+    ctx.unlocked_places.extend(job_places.iter().copied());
     ctx
 }
 
@@ -1516,13 +1534,19 @@ fn score_agent(
         };
         let arrival = view.now + route_ticks;
         // Neues beginnen (Issue #51): von außen bis zum letzten Einlass,
-        // drin bis Ladenschluss.
+        // drin bis Ladenschluss. An Orten des eigenen Auftrags ohne dessen
+        // Freigabe (Issue #54, Entwurf 1.9): Sie gilt für Weg und Auftrag,
+        // nicht für Aktivitäten (Sofa, TV, Bett der Nachbarn).
+        let activity_access = match &view.access_without_job {
+            Some(without) if view.job_places.binary_search(&place).is_ok() => without,
+            _ => &view.access,
+        };
         let room_accessible = places.can_enter(
             place,
             &AccessContext {
                 time: Some(arrival),
                 purpose: AccessPurpose::Activity,
-                ..view.access.clone()
+                ..activity_access.clone()
             },
         );
         if !room_accessible {
@@ -2595,6 +2619,10 @@ fn evaluate(
     let role = agent_role(world, entity);
     let known = world.get::<KnownPlaces>(entity);
     let location = world.get::<Location>(entity).map(|l| l.place);
+    // Auftrag vor dem Zugang (Issue #54): Seine Orte gehen in den Kontext,
+    // bevor das Wegegedächtnis entsteht.
+    let job = crate::craft::job_view(world, id);
+    let job_places = crate::craft::job_places(world, id);
     let access = access_context(
         places,
         world.resource::<PlaceLocks>(),
@@ -2603,7 +2631,20 @@ fn evaluate(
         known,
         role,
         household::home_lacking_of(world, entity),
+        &job_places,
     );
+    let access_without_job = (!job_places.is_empty()).then(|| {
+        access_context(
+            places,
+            world.resource::<PlaceLocks>(),
+            world.resource::<CustomerHoursView>(),
+            location,
+            known,
+            role,
+            access.home_lacking.clone(),
+            &[],
+        )
+    });
     let route_memo = RouteMemo::new(&access);
     let next_shift = plans.and_then(|p| p.next_shift_start(now));
     let departure = next_shift
@@ -2667,7 +2708,9 @@ fn evaluate(
         carried: held_in_world(world, id, &[]),
         rates,
         rights: ActorRights::of(world, id),
-        job: crate::craft::job_view(world, id),
+        job,
+        job_places,
+        access_without_job,
     };
     (eval.candidates, eval.slot_free_at) = {
         crate::trace_span!("decide_score_candidates");

@@ -21,13 +21,24 @@ fn content() -> Registry {
 /// Testviertel mit den Bewohnern `members` in `apt_1` und der Werkstatt
 /// `craft_shop` in der Außenwelt (Tram 15 min ab der Straße).
 pub(crate) fn craft_registry(members: &[&str]) -> Registry {
+    registry_from(&craft_district(members))
+}
+
+fn registry_from(district: &str) -> Registry {
     let mut reg = content();
+    reg.load_district_str(district).unwrap();
+    reg.balance.businesses.walk_in.clear();
+    reg
+}
+
+/// RON des Testviertels zu [`craft_registry`].
+fn craft_district(members: &[&str]) -> String {
     let members = members
         .iter()
         .map(|r| format!("\"{r}\""))
         .collect::<Vec<_>>()
         .join(", ");
-    let district = DISTRICT
+    DISTRICT
         .replacen(
             "name: \"Wohnung 1\",",
             &format!(
@@ -39,10 +50,7 @@ pub(crate) fn craft_registry(members: &[&str]) -> Registry {
             "    portals: [",
             "    outside_world: [\n        AbstractPlaceDef(id: \"craft_shop\", name: \"Werkstatt\", kind: \"craft_shop\"),\n    ],\n    portals: [\n        PortalDef(a: \"street_main\", b: \"craft_shop\", kind: Tram(minutes: 15), position: None),",
             1,
-        );
-    reg.load_district_str(&district).unwrap();
-    reg.balance.businesses.walk_in.clear();
-    reg
+        )
 }
 
 /// Testwelt (Entwurf 13.3 `craft_fixture`): ein Handwerker wohnt selbst in
@@ -835,4 +843,166 @@ fn craft_chain_fast_path_matches_full_run() {
     let fast = run(true);
     assert_eq!(fast.1.done, 2, "{:?}", fast.1);
     assert_eq!(fast, run(false));
+}
+
+// ---------------------------------------------------------------------------
+// Zugang für Aufträge (Commit 5b, Entwurf 1.9)
+// ---------------------------------------------------------------------------
+
+/// Sofa in der fremden Wohnung `apt_1` und in der eigenen `apt_2`.
+const FOREIGN_SOFA: ObjectId = ObjectId(53);
+const OWN_SOFA: ObjectId = ObjectId(54);
+
+/// Testviertel mit fremder Wohnung: eine Rentnerin wohnt in `apt_1` (Hahn,
+/// Heizkörper, Sofa), der Handwerker in `apt_2` im selben Haus (eigene Tür
+/// zur Straße).
+fn foreign_flat_world(seed: u64) -> SimWorld {
+    let apt_2 = r#"UnitDef(
+                    id: "apt_2",
+                    kind: Apartment,
+                    name: "Wohnung 2",
+                    occupancy: Some(Household(members: ["craftsman"])),
+                    rooms: [
+                        RoomDef(
+                            id: "apt_2_living",
+                            kind: "living",
+                            floor: 0,
+                            rect: GridRect(x: 20, y: 0, w: 8, h: 8),
+                            access: HouseholdOnly,
+                            capacity: 4,
+                        ),
+                    ],
+                ),
+                UnitDef(
+                    id: "shop_bakery","#;
+    let district = craft_district(&["retiree"])
+        .replacen(
+            "UnitDef(\n                    id: \"shop_bakery\",",
+            apt_2,
+            1,
+        )
+        .replacen(
+            "    portals: [",
+            "    portals: [\n        PortalDef(a: \"apt_2_living\", b: \"street_main\", kind: Door(lockable: true), position: Some((22.0, 8.0))),",
+            1,
+        );
+    let reg = registry_from(&district);
+    let mut sim = SimWorld::new(seed, &reg);
+    let bath = place(&sim, "apt_1_bath");
+    let living = place(&sim, "apt_1_living");
+    sim.spawn_object(FAUCET, "faucet", bath).unwrap();
+    sim.spawn_object(RADIATOR, "radiator", living).unwrap();
+    sim.spawn_object(FOREIGN_SOFA, "sofa", living).unwrap();
+    sim.spawn_object(OWN_SOFA, "sofa", place(&sim, "apt_2_living"))
+        .unwrap();
+    let shop = place(&sim, "craft_shop");
+    sim.spawn_object(BENCH, "craft_bench", shop).unwrap();
+    sim.populate_district(&reg, "ai_test").unwrap();
+    sim
+}
+
+/// Darf der Agent von der Straße aus zu `to` (Weg unter seinem Zugang)?
+fn reaches_from_street(sim: &SimWorld, agent: AgentId, to: PlaceId) -> bool {
+    let street = place(sim, "street_main");
+    let ctx = city_content::AccessContext {
+        inside: Some(street),
+        ..crate::ai::agent_access(sim.world(), entity_of(sim, agent))
+    };
+    sim.world()
+        .resource::<crate::ai::PlaceIndex>()
+        .route_ticks(street, to, &ctx)
+        .is_some()
+}
+
+fn location_of(sim: &SimWorld, agent: AgentId) -> Option<PlaceId> {
+    sim.world()
+        .get::<crate::ai::Location>(entity_of(sim, agent))
+        .map(|l| l.place)
+}
+
+/// 13.2 `craftsman_enters_locked_flat_only_with_job` (1.9): In die fremde
+/// Wohnung kommt der Handwerker nur mit Auftrag, dann auch durch die
+/// abgeschlossene Tür (Heizkörper im Wohnzimmer, Wohnzimmer gesperrt). Nach
+/// der Reparatur gilt die Sperre wieder, und er kommt trotzdem hinaus: aus
+/// dem Wohnzimmer direkt, aus dem Bad (Hahn) über die Regel
+/// `HouseholdOnly` + `Move` von innen.
+#[test]
+fn craftsman_enters_locked_flat_only_with_job() {
+    for (object, lock) in [(RADIATOR, "apt_1_living"), (FAUCET, "")] {
+        let mut sim = foreign_flat_world(1);
+        let agent = craftsman(&sim);
+        let flat = [place(&sim, "apt_1_living"), place(&sim, "apt_1_bath")];
+        let target = flat[usize::from(object == FAUCET)];
+        if !lock.is_empty() {
+            let locked = place(&sim, lock);
+            sim.set_place_locked(locked, true);
+        }
+        assert!(!reaches_from_street(&sim, agent, target));
+        sim.run_until(SimTime::at(0, 8, 2), true);
+        assert!(!reaches_from_street(&sim, agent, target));
+        sim.fail_object_for_test(object);
+        let id = order(&mut sim, object).unwrap();
+        run_checked(&mut sim, SimTime::at(0, 9, 0), |s| {
+            status(s, id) != Some(JobStatus::Queued)
+        });
+        assert!(
+            matches!(status(&sim, id), Some(JobStatus::Assigned { .. })),
+            "{:?}",
+            sim.craft_jobs()
+        );
+        assert!(reaches_from_street(&sim, agent, target));
+        // Weg in die Wohnung: der Auftrag; Ort des Auftrags erreicht.
+        run_checked(&mut sim, SimTime::at(0, 14, 0), |s| {
+            location_of(s, agent) == Some(target)
+        });
+        run_checked(&mut sim, SimTime::at(0, 14, 0), |s| {
+            s.craft_jobs().active.is_empty()
+        });
+        assert_eq!(sim.craft_jobs().counters.done, 1, "{:?}", sim.craft_jobs());
+        assert!(!reaches_from_street(&sim, agent, target));
+        // Hinaus und zurück in die Werkstatt.
+        let shop = place(&sim, "craft_shop");
+        run_checked(&mut sim, SimTime::at(0, 15, 0), |s| {
+            location_of(s, agent) == Some(shop)
+        });
+        assert_eq!(location_of(&sim, agent), Some(shop), "{object:?}");
+        let events = sim.drain_task_events();
+        assert!(
+            !events.iter().any(|e| e.agent == agent
+                && matches!(e.kind, crate::execution::TaskEventKind::Aborted(_))),
+            "{events:#?}"
+        );
+    }
+}
+
+/// 13.2 `craftsman_no_activity_in_foreign_flat` (1.9, Kritik 1 I6): Mit
+/// Auftrag in der fremden Wohnung sind deren Sofa, Hahn und Heizkörper keine
+/// impliziten Kandidaten; das Sofa der eigenen Wohnung bleibt einer. Ohne
+/// die Ausnahme wäre die Wohnung über `unlocked_places` Aktivitätsort.
+#[test]
+fn craftsman_no_activity_in_foreign_flat() {
+    let mut sim = foreign_flat_world(1);
+    let agent = craftsman(&sim);
+    set_now(&mut sim, SimTime::at(0, 18, 0));
+    let entity = entity_of(&sim, agent);
+    crate::test_support::set_needs(&mut sim, entity, &[("comfort", 5.0), ("fun", 5.0)]);
+    sim.fail_object_for_test(FAUCET);
+    let id = order(&mut sim, FAUCET).unwrap();
+    let now = sim.now();
+    set_assigned(&mut sim, id, agent, now, 0);
+    let living = place(&sim, "apt_1_living");
+    let access = crate::ai::agent_access(sim.world(), entity);
+    assert!(access.unlocked_places.contains(&living));
+    let candidates = crate::ai::candidates_for_test(sim.world(), agent);
+    assert!(
+        candidates.iter().any(|c| c.object_id == OWN_SOFA),
+        "{candidates:#?}"
+    );
+    let flat = [living, place(&sim, "apt_1_bath")];
+    let foreign: Vec<_> = candidates
+        .iter()
+        .filter(|c| c.task_id != CRAFT_JOB_TASK && flat.contains(&c.place))
+        .map(|c| (&c.task_id, c.object_id))
+        .collect();
+    assert!(foreign.is_empty(), "{foreign:?}");
 }

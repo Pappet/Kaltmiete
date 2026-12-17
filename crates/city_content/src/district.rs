@@ -1165,6 +1165,17 @@ impl DistrictLayout {
                         .unit_id
                         .as_ref()
                         .is_some_and(|u| ctx.household_units.contains(u))
+                    // Wer schon in der Einheit steht, darf sich in ihr
+                    // bewegen und sie verlassen (Issue #54, Entwurf 1.9; wie
+                    // W7 in #51 und Fall 2 in #52): etwa der Handwerker nach
+                    // Ende oder Storno seines Auftrags. Neues beginnen
+                    // (`Activity`) bleibt verboten.
+                    || (ctx.purpose == AccessPurpose::Move
+                        && inside.and_then(|i| self.places.get(&i)).is_some_and(|m| {
+                            m.unit_id.is_some()
+                                && m.unit_id == meta.unit_id
+                                && m.building_id == meta.building_id
+                        }))
             }
             AccessRule::Locked => false,
         }
@@ -1608,6 +1619,41 @@ DistrictDef(
         assert!(layout.find_route(street, bakery, &locked).is_none());
         locked.unlocked_places.insert(bakery);
         assert!(layout.find_route(street, bakery, &locked).is_some());
+    }
+
+    /// Issue #54, Entwurf 1.9, 13.2: Ein Fremder, der schon in der Wohnung
+    /// steht (Handwerker nach dem Auftrag), darf sich in ihr bewegen und sie
+    /// verlassen, aber nicht hinein und dort nichts Neues beginnen.
+    #[test]
+    fn household_only_allows_move_out_from_inside() {
+        let reg = load_fixture();
+        let layout = reg.district_layout("test_district").unwrap();
+        let street = layout.place_id("street_main").unwrap();
+        let ground = layout.place_id("room_ground").unwrap();
+        let upper = layout.place_id("room_upper").unwrap();
+        let stranger = |inside: PlaceId, purpose: AccessPurpose| AccessContext {
+            inside: Some(inside),
+            purpose,
+            ..Default::default()
+        };
+        // Von innen: weiter in den nächsten Raum und hinaus auf die Straße.
+        assert!(layout.can_enter(ground, &stranger(upper, AccessPurpose::Move)));
+        let out = layout
+            .find_route(upper, street, &stranger(upper, AccessPurpose::Move))
+            .expect("Weg hinaus");
+        assert_eq!(out.places, vec![upper, ground, street]);
+        // Von außen: nicht hinein, auch nicht als Weg.
+        assert!(!layout.can_enter(ground, &stranger(street, AccessPurpose::Move)));
+        assert!(
+            layout
+                .find_route(street, upper, &stranger(street, AccessPurpose::Move))
+                .is_none()
+        );
+        // Drin, aber Neues beginnen: verboten, auch im eigenen Raum.
+        assert!(!layout.can_enter(ground, &stranger(upper, AccessPurpose::Activity)));
+        assert!(!layout.can_enter(upper, &stranger(upper, AccessPurpose::Activity)));
+        // Ohne `inside` wie bisher kein Zugang.
+        assert!(!layout.can_enter(ground, &AccessContext::default()));
     }
 
     /// Testviertel mit einem zweiten Verkaufsraum hinter der Bäckerei (nur
