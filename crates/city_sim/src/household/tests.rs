@@ -1406,10 +1406,23 @@ fn follow_up_after_partial_purchase_at_most_two() {
     assert!(c.active(hh).is_none());
 }
 
-/// Neuverteilung ohne übriges Mitglied (Entwurf 5.7): verfällt mit
-/// `NoOneAvailable`, die Art kommt heute nicht wieder.
+/// Letzte Startzeit des Einkaufs an `day` in der Haushalt-Testwelt
+/// (Kundenfenster des Kiosks).
+fn last_groceries_start(sim: &SimWorld, day: u64) -> SimTime {
+    let spec = &sim.world().resource::<ChoreRules>().kinds[&HouseholdKind::Groceries];
+    let home = place(sim, "apt_1_living");
+    let last = last_start(&place_windows(sim.world(), spec, home, day)).expect("Kiosk offen");
+    at_minute(day, last)
+}
+
+/// #105 (E10, Entwurf 4.1/11): Ein Einpersonenhaushalt verpasst die Frist.
+/// Kein anderes Mitglied kann zuständig werden: Die Aufgabe wird bis zur
+/// letzten Startzeit offen, auch für die bisherige Zuständige (vor E10:
+/// sofort verfallen mit `NoOneAvailable`). Sie bleibt ausgeschlossen (keine
+/// neue Zuweisung), wird aber geweckt, darf die offene Aufgabe nehmen und
+/// kauft ein.
 #[test]
-fn expired_when_no_one_available() {
+fn missed_deadline_opens_chore_for_excluded_member() {
     let reg = household_registry(&["unemployed"], 30);
     let mut sim = household_world(&reg, 2);
     let (hh, members) = household_members(&sim);
@@ -1430,17 +1443,219 @@ fn expired_when_no_one_available() {
     );
     sim.run_until(deadline + 1, true);
     let c = chores(&sim);
+    assert_eq!(
+        status(&sim, hh),
+        Some(ChoreStatus::Open {
+            until: last_groceries_start(&sim, 0)
+        })
+    );
+    let day = &c.days[&hh];
+    assert!(day.excluded.contains(&only));
+    assert!(!day.tried.contains(&HouseholdKind::Groceries));
+    assert!(c.may_take(hh, HouseholdKind::Groceries, only, deadline + 1));
+    assert_eq!(c.counters.opened[&HouseholdKind::Groceries], 1);
+    assert!(c.counters.reassigned.is_empty());
+    assert!(c.counters.expired.is_empty());
+    // Weckruf der offenen Aufgabe auch für die Ausgeschlossene (untätig,
+    // Weckzeit künstlich 23:00).
+    assert_eq!(
+        sim.world()
+            .get::<SimLod>(entity(&sim, only))
+            .unwrap()
+            .next_wake,
+        deadline + 1
+    );
+    sim.run_until(SimTime::at(0, 17, 0), true);
+    assert!(
+        matches!(status(&sim, hh), Some(ChoreStatus::Done { agent, .. }) if agent == only),
+        "{:?}",
+        status(&sim, hh)
+    );
+    let c = chores(&sim);
+    assert_eq!(c.counters.done[&HouseholdKind::Groceries], 1);
+    assert!(c.counters.duplicate.is_empty());
+}
+
+/// #105 (E10): Bleibt die offene Aufgabe liegen, verfällt sie an der
+/// letzten Startzeit mit `NoOneAvailable`; die Art kommt heute nicht wieder.
+#[test]
+fn reopened_chore_expires_at_last_start() {
+    let reg = household_registry(&["unemployed"], 30);
+    let mut sim = household_world(&reg, 2);
+    let (hh, members) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    let only = members[0];
+    let home = place(&sim, "apt_1_living");
+    let deadline = SimTime::at(0, 9, 0);
+    set_status(
+        &mut sim,
+        hh,
+        ChoreStatus::Assigned {
+            agent: only,
+            from: SimTime::at(0, 4, 0),
+            deadline,
+        },
+    );
+    // Den ganzen Tag beschäftigt: nach jedem Weckruf wieder geparkt.
+    let until = last_groceries_start(&sim, 0);
+    let mut t = sim.now();
+    while t <= until {
+        assert!(sim.park_agent_for_test(only, home, SimTime::at(0, 23, 0)));
+        t = t + 5 * SimTime::TICKS_PER_MINUTE;
+        sim.run_until(t, true);
+    }
+    let c = chores(&sim);
     assert!(matches!(
         status(&sim, hh),
         Some(ChoreStatus::Expired {
             reason: ExpireReason::NoOneAvailable,
-            ..
-        })
+            at,
+        }) if at == until
     ));
     assert!(c.days[&hh].tried.contains(&HouseholdKind::Groceries));
-    assert!(c.counters.reassigned.is_empty());
-    sim.run_until(SimTime::at(0, 17, 0), true);
+    assert!(c.counters.done.is_empty());
+    sim.run_until(SimTime::at(0, 17, 45), true);
     assert!(chores(&sim).active(hh).is_none());
+}
+
+/// #105 (E10, Entwurf 4.1/12, Neutralität): Hat ein anderes Mitglied noch
+/// ein Fenster, geht die Neuverteilung wie bisher vor: zugewiesen an das
+/// zweite Mitglied; die erste darf die zugewiesene Aufgabe nicht nehmen.
+#[test]
+fn missed_deadline_still_reassigns_first() {
+    let reg = household_registry(&["unemployed", "unemployed"], 30);
+    let mut sim = household_world(&reg, 11);
+    let (hh, members) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    let first = assignee(&sim, hh);
+    let other = *members.iter().find(|&&m| m != first).unwrap();
+    let home = place(&sim, "apt_1_living");
+    assert!(sim.park_agent_for_test(first, home, SimTime::at(0, 23, 0)));
+    let deadline = SimTime::at(0, 9, 0);
+    set_status(
+        &mut sim,
+        hh,
+        ChoreStatus::Assigned {
+            agent: first,
+            from: SimTime::at(0, 4, 0),
+            deadline,
+        },
+    );
+    sim.run_until(deadline + 1, true);
+    let c = chores(&sim);
+    let Some(ChoreStatus::Assigned { agent, from, .. }) = status(&sim, hh) else {
+        panic!("zugewiesen erwartet: {:?}", status(&sim, hh));
+    };
+    assert_eq!(agent, other);
+    assert!(c.days[&hh].excluded.contains(&first));
+    assert!(!c.may_take(hh, HouseholdKind::Groceries, first, from));
+    assert!(c.may_take(hh, HouseholdKind::Groceries, other, from));
+    assert!(!c.counters.opened.contains_key(&HouseholdKind::Groceries));
+    assert_eq!(c.counters.reassigned[&HouseholdKind::Groceries], 1);
+}
+
+/// #105 (E10, Entwurf 4.1/13): Samstag, Haushalt aus einer Arbeitslosen und
+/// einer Verkäuferin (Schicht im Kiosk bis Ladenschluss). Die Arbeitslose
+/// verpasst die Frist; die Verkäuferin hat kein Fenster. Die Aufgabe wird
+/// offen, und die Ausgeschlossene darf sie nehmen (vor E10: offen nur für
+/// die arbeitende Verkäuferin, Verfall um 17:35, wie in `b_flat_6`).
+#[test]
+fn saturday_chore_stays_open_for_commuter_beside_working_shopkeeper() {
+    let reg = household_registry(&["unemployed", "shopkeeper"], 30);
+    let mut sim = household_world_from(&reg, 4, SimTime::at(5, 0, 0));
+    let (hh, members) = household_members(&sim);
+    run_to_distribution(&mut sim, 5);
+    let roles = |a: AgentId| {
+        sim.world()
+            .get::<Role>(entity(&sim, a))
+            .unwrap()
+            .role_id
+            .clone()
+    };
+    let free = *members.iter().find(|&&m| roles(m) == "unemployed").unwrap();
+    let seller = *members.iter().find(|&&m| roles(m) == "shopkeeper").unwrap();
+    assert_eq!(assignee(&sim, hh), free);
+    let home = place(&sim, "apt_1_living");
+    assert!(sim.park_agent_for_test(free, home, SimTime::at(5, 23, 0)));
+    let deadline = SimTime::at(5, 9, 0);
+    set_status(
+        &mut sim,
+        hh,
+        ChoreStatus::Assigned {
+            agent: free,
+            from: SimTime::at(5, 4, 0),
+            deadline,
+        },
+    );
+    sim.run_until(deadline + 1, true);
+    let c = chores(&sim);
+    assert!(matches!(status(&sim, hh), Some(ChoreStatus::Open { .. })));
+    assert!(c.days[&hh].excluded.contains(&free));
+    assert!(!c.days[&hh].excluded.contains(&seller));
+    assert!(c.may_take(hh, HouseholdKind::Groceries, free, deadline + 1));
+    assert!(c.may_take(hh, HouseholdKind::Groceries, seller, deadline + 1));
+    sim.run_until(SimTime::at(5, 17, 0), true);
+    assert!(
+        matches!(status(&sim, hh), Some(ChoreStatus::Done { agent, .. }) if agent == free),
+        "{:?}",
+        status(&sim, hh)
+    );
+}
+
+/// #105 (E10, Entwurf 4.2/15, Risiko Abbruch-Schleife): Die Zuständige
+/// eines Einpersonenhaushalts bricht den Einkauf ab (Reservierung verfallen),
+/// die Aufgabe wird offen. Der Abbruch-Malus hält sie zwei Spielstunden vom
+/// Einkauf ab; danach nimmt sie die offene Aufgabe und kauft ein.
+#[test]
+fn reopened_chore_after_abort_respects_abort_penalty() {
+    let reg = household_registry(&["unemployed"], 30);
+    let mut sim = household_world(&reg, 11);
+    let (hh, members) = household_members(&sim);
+    let only = members[0];
+    run_to_distribution(&mut sim, 0);
+    let mut t = sim.now();
+    while !matches!(status(&sim, hh), Some(ChoreStatus::InProgress { .. })) {
+        assert!(
+            t < SimTime::at(0, 12, 0),
+            "kein Beginn: {:?}",
+            status(&sim, hh)
+        );
+        t = t + 1;
+        sim.run_until(t, true);
+    }
+    let e = entity(&sim, only);
+    crate::execution::abort_for_test(
+        sim.world_mut(),
+        e,
+        crate::execution::AbortReason::ReservationExpired,
+    );
+    let aborted = sim.now();
+    assert!(matches!(status(&sim, hh), Some(ChoreStatus::Open { .. })));
+    assert!(chores(&sim).days[&hh].excluded.contains(&only));
+    assert!(
+        sim.world()
+            .get::<crate::tasks::TaskPenalties>(e)
+            .is_some_and(|p| p.active(GROCERIES_TASK, aborted))
+    );
+    // In den zwei Stunden des Malus kein neuer Beginn.
+    let penalty_end = aborted + crate::tasks::ABORT_PENALTY_TICKS;
+    let mut t = aborted;
+    while t + 5 * SimTime::TICKS_PER_MINUTE < penalty_end {
+        t = t + 5 * SimTime::TICKS_PER_MINUTE;
+        sim.run_until(t, true);
+        assert!(
+            matches!(status(&sim, hh), Some(ChoreStatus::Open { .. })),
+            "{}: {:?}",
+            sim.now(),
+            status(&sim, hh)
+        );
+    }
+    sim.run_until(SimTime::at(0, 17, 30), true);
+    assert!(
+        matches!(status(&sim, hh), Some(ChoreStatus::Done { agent, at }) if agent == only && at >= penalty_end),
+        "{:?}",
+        status(&sim, hh)
+    );
 }
 
 /// Invariante über zwei Tage mit Teilkäufen, Folgeaufgaben und der

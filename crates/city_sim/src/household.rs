@@ -333,8 +333,9 @@ pub struct HouseholdDay {
     pub current: Option<Chore>,
     /// Arten, die heute verfallen sind; sie werden heute nicht mehr angelegt.
     pub tried: BTreeSet<HouseholdKind>,
-    /// Mitglieder, die heute keine Haushaltsaufgabe mehr bekommen (Frist
-    /// verpasst, abgebrochen). Gilt für alle Arten des Tages.
+    /// Mitglieder, die heute keine Zuweisung mehr bekommen (Frist verpasst,
+    /// abgebrochen). Gilt für alle Arten des Tages, aber nur für die
+    /// Neuverteilung: Eine offene Aufgabe dürfen auch sie nehmen (#105, E10).
     pub excluded: BTreeSet<AgentId>,
     /// Heute erledigte Aufgaben (höchstens `household.max_chores_per_day`).
     pub done: u32,
@@ -437,8 +438,9 @@ impl HouseholdChores {
 
     /// Darf `agent` (Mitglied von `household`) den Task der Art `kind` jetzt
     /// wählen? (Entwurf 5.5) Die Zuständige ab [`LEAD_MINUTES`] vor ihrem
-    /// Fenster, wer sie begonnen hat, oder bei offener Aufgabe jedes nicht
-    /// ausgeschlossene Mitglied.
+    /// Fenster, wer sie begonnen hat, oder bei offener Aufgabe jedes
+    /// Mitglied, auch ein ausgeschlossenes (#105, E10: der Ausschluss sperrt
+    /// nur die Zuweisung).
     pub fn may_take(
         &self,
         household: HouseholdId,
@@ -457,7 +459,7 @@ impl HouseholdChores {
                 a == agent && now + minutes(LEAD_MINUTES) >= from
             }
             ChoreStatus::InProgress { agent: a, .. } => a == agent,
-            ChoreStatus::Open { .. } => !day.excluded.contains(&agent),
+            ChoreStatus::Open { .. } => true,
             ChoreStatus::Done { .. } | ChoreStatus::Expired { .. } => false,
         }
     }
@@ -1343,8 +1345,11 @@ fn today_windows(world: &World, id: HouseholdId, now: SimTime) -> Vec<Segment> {
 
 /// Neuverteilung der aktiven Aufgabe ab `now` (Entwurf 5.7): erst die
 /// Erreichbarkeit, dann ein nicht ausgeschlossenes Mitglied mit der halben
-/// Mindestlänge; sonst offen, solange noch jemand übrig ist und Zeit bleibt;
-/// sonst verfallen.
+/// Mindestlänge; sonst offen bis zur letzten Startzeit, solange noch Zeit
+/// bleibt, auch wenn alle Mitglieder ausgeschlossen sind (#105, E10: sonst
+/// verfiel der Samstagseinkauf von Einpersonenhaushalten an der ersten
+/// verpassten Frist, und in `b_flat_6` blieb nur die arbeitende Verkäuferin
+/// „übrig“); sonst verfallen.
 pub(crate) fn reassign(world: &mut World, id: HouseholdId, now: SimTime) {
     let Some((kind, excluded)) = world
         .resource::<HouseholdChores>()
@@ -1379,7 +1384,6 @@ pub(crate) fn reassign(world: &mut World, id: HouseholdId, now: SimTime) {
     let from_minute = now_minute(now);
     let members = member_availability(world, spec, &hh, &windows, day, from_minute, &excluded);
     let best = best_candidate(&bal, &members, bal.min_window_minutes / 2, last);
-    let someone_left = hh.members.iter().any(|a| !excluded.contains(a));
     let mut chores = world.resource_mut::<HouseholdChores>();
     let Some(chore) = chores.days.get_mut(&id).and_then(HouseholdDay::active_mut) else {
         return;
@@ -1394,7 +1398,7 @@ pub(crate) fn reassign(world: &mut World, id: HouseholdId, now: SimTime) {
             chore.reassigned += 1;
             HouseholdChores::count(&mut chores.counters.reassigned, kind);
         }
-        None if someone_left && last >= from_minute.saturating_add(MIN_REMAINING_MINUTES) => {
+        None if last >= from_minute.saturating_add(MIN_REMAINING_MINUTES) => {
             chore.status = ChoreStatus::Open {
                 until: at_minute(day, last),
             };
@@ -1753,7 +1757,7 @@ fn lead_wake(from: SimTime, now: SimTime) -> SimTime {
 
 /// Weckruf nach dem Zuweisen oder Öffnen der aktiven Aufgabe von
 /// `household`: die Zuständige zum Vorlauf ihres Fensters, bei offener
-/// Aufgabe alle nicht ausgeschlossenen Mitglieder im Folgetick.
+/// Aufgabe alle Mitglieder im Folgetick, auch ausgeschlossene (#105, E10).
 fn wake_for(world: &mut World, household: HouseholdId, now: SimTime) {
     let chores = world.resource::<HouseholdChores>();
     let Some(day) = chores.days.get(&household) else {
@@ -1772,11 +1776,7 @@ fn wake_for(world: &mut World, household: HouseholdId, now: SimTime) {
                 .map(|h| h.members.clone())
                 .unwrap_or_default();
             members.sort_unstable();
-            members
-                .into_iter()
-                .filter(|m| !day.excluded.contains(m))
-                .map(|m| (m, now + 1))
-                .collect()
+            members.into_iter().map(|m| (m, now + 1)).collect()
         }
         _ => Vec::new(),
     };
