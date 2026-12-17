@@ -591,7 +591,7 @@ bei Bäcker und Rentner.
 
 **Offene Punkte:**
 
-- **Folge-Issue „kein Schlaf ohne Ausweg“ (2A, Notiz 0016):**
+- **Folge-Issue „kein Schlaf ohne Ausweg“ (2A, Notiz 0016, #108):**
   - An M2 gibt es keinen Anwendungsfall.
   - Wieder relevant wird es, wenn Vorrat da ist, aber nicht nutzbar, z. B.
     bei Ausfällen von Herd oder Kühlschrank aus #54, oder wenn ein
@@ -603,8 +603,8 @@ bei Bäcker und Rentner.
   - `tv.watch` über die Frist.
   - Reservierung einer Auslage für den ganzen Weg.
 - **Imbiss gegen Fernsehen (E18, Punkt 4):** In der Falle verliert der
-  Imbiss den Wurf gegen `tv.watch` (Gewichtung im Wurf, #65). Der Punkt
-  steht nicht in #106 und ist noch keinem Issue zugeordnet.
+  Imbiss den Wurf gegen `tv.watch` (Gewichtung im Wurf, #65). Als
+  Nachtrag in #106 aufgenommen.
 - **Werte auf der Grenze an M2:**
   - Haushaltswochen mit > 1 verfallenen in den übrigen Haushalten: 4 (Grenze
     4), vor allem `a_flat_4` (Tagschlaf);
