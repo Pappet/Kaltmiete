@@ -169,6 +169,10 @@ die Tage):
   der Durst noch bei 75 oder darunter liegt (Seeds 1–3: 16 + 18 + 13 = 47-mal,
   Durst meist um 70). Durst ist dort ein Hauptbedürfnis; das ist eine Wiederholung mit
   Anlass.
+  *Nachtrag:* Nachgemessen in Notiz 0030 (#65), mit Kasse, Preis, Bestand und
+  Vorrat. Seeds 1–3: 64 direkte Folgen, davon 47 bei Durst über 70, also
+  0,52 je Bewohner und Woche. Der Abstand beträgt im Mittel knapp drei
+  Stunden. Die Wiederholung bleibt (E3 A); das Getränk kommt mit 2.15.
 - **Einsame Bewohner:** Wer `social` 0 hat, holt sich Soziales nur über
   Frühstück und Imbiss. Abhilfe schaffen soziale Interaktionen (Projektplan:
   NPCs als Smart Objects).
@@ -176,6 +180,8 @@ die Tage):
   in der Auswahl der besten drei. Das löst diese Notiz nur für die
   Notunterkunft. Zwei Kiosk-Theken können etwa den Wasserhahn im eigenen
   Zimmer übertrumpfen.
+  *Nachtrag:* Gelöst durch Notiz 0030 (#65). Je Task zählt nur die beste
+  Instanz. Personal sieht Kunden-Slots nur zur Kundenzeit.
 - Die Schwellen sind Startwerte. Mit dem Balancing-Profil gehören sie nach
   `balance.ron`.
 - *Nachtrag:* Erweitert durch Notiz 0027 (#52). Die Notunterkunft steht
