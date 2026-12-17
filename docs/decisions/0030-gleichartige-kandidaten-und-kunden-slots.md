@@ -3,6 +3,7 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-17
 - **Phase:** 1 (M1, Issue #65, Folge von #46)
+- **Ergänzt durch:** 0032 (Hungerfalle, #105)
 
 ## Kontext
 
@@ -232,6 +233,26 @@ bleiben erfüllt.
 | Abbrüche „Mitakteur fehlt“ / insgesamt | 39 / 4308 | 32 / 4477 |
 
 **Hungerfalle in `last_300`** (offen, Entscheidung bei Peter):
+
+*Nachtrag:* Erledigt mit #105 (Notiz 0032). #65 wurde mit B abgeschlossen
+(PR #104), die Falle kam als Folge-Issue #105, das #101 umfasst. Die
+Zahlen hier bleiben, wie sie sind. Zwei Punkte
+ergänzt die Sonde aus #105 (45 Läufe auf dem Verhalten von 7bdc389):
+
+- „In c3 füllte er sich an den Tagen 6 und 13 wieder auf“ gilt für c3. Auf
+  dem Stand c4 (7bdc389) wurde der Vorrat in `mini_5/b_flat_6` an keinem
+  Samstag aufgefüllt; beide Samstagsaufgaben verfielen. Der letzte Kauf war
+  am Montag, Tag 1.
+- Die Kette verläuft anders als hier vermutet:
+  - Der Samstag fiel am Engpass der Kiosk-Auslagen und am Ausschluss nach
+    der Frist aus, nicht an der Falle.
+  - Schlaf über den letzten Einlass mit Hunger-Weckreiz danach kam nicht
+    vor.
+  - Abhilfe in #105: Samstagsfix (E10, E11), Kiosk-Ziel 160 und Einkauf
+    nur an Fenstertagen (1A). Danach trat die Falle in keinem Messlauf
+    mehr auf.
+  - `last_300` prüft seitdem Hunger unter 5 über 240 min und Energie unter
+    10 über 120 min (E6).
 
 - Betroffen ist immer derselbe Pendler, agent#3333436386 in `mini_5/b_flat_6`
   (Verkäuferin und Pendler). Das ist der Haushaltstyp aus #101 (Notiz 0027,
@@ -496,6 +517,8 @@ Task derselbe ist. Abbrüche dazwischen unterbrechen die Folge nicht.
   Frage, ob die roten Seeds in `mini` über 14 Tage als „vorher grüner Seed
   wird rot“ zählen. Das Abbruchkriterium war auf 7 Tage festgelegt; dort
   stehen alle 36 Seeds auf grün.
+  *Erledigt* mit #105 (Notiz 0032). In `mini` über 14 Tage sind danach nur
+  noch Hygiene-Seeds rot (#87).
 - **Merkposten E2 b:** Sobald der Spieler eine Rolle mit Personalrechten
   bekommen kann, zieht die Kunden-Slot-Regel in den Vertrag
   (`check_contract`). Dann fällt auch das fest gesetzte
