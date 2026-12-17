@@ -188,7 +188,8 @@ impl Default for MaintenanceBalance {
 #[serde(default)]
 pub struct HouseholdBalance {
     /// Startvorrat im Kühlschrank je Mitglied, falls Viertel oder Szenario
-    /// nichts anderes sagen.
+    /// nichts anderes sagen. Ohne Vorgabe bekommt ein Haushalt mindestens
+    /// das Ziel bis zum ersten Fenstertag (s1, Notiz 0032).
     pub start_pantry_per_member: u32,
     /// Auslöser: Portionen je Mitglied und Tag bis zur nächsten Öffnung.
     pub daily_portions_per_member: u32,

@@ -214,7 +214,12 @@ Umsetzung 34352f6).**
   - Ohne Fenstertag in 7 Tagen gilt das Verhalten aus 0027: offene Aufgabe,
     Deckung `cover_days + open_extra_days`, voller Satz.
   - Der spontane Bedarf (`open_on_demand`) liest `cover` nur für dieselbe
-    Art. Für den Rückfall Tafel → Kiosk rechnet er wie vorher.
+    Art. Für eine andere Art (Rückfall Tafel → Kiosk) rechnet er die Menge
+    wie vorher, prüft die Sperre aber selbst (`waits_for_window_day`): Hat
+    heute kein Mitglied ein Fenster für diese Art und kommt ein Fenstertag,
+    entsteht keine Aufgabe. Diese Lücke fand das Review; Test
+    `food_bank_wait_blocks_kiosk_without_window`. In den ausgelieferten
+    Szenarien trat der Fall nicht auf, die Läufe sind byte-gleich.
 - **Mengenregel (E12):**
   - `trigger = daily_portions_per_member · n · full_rate_days +
     extended_daily_portions_per_member · n · (cover − full_rate_days)`,
@@ -407,6 +412,10 @@ Zählweisen stehen in den Auswertern der Messung (`summ.py`, `ana_sat.py`,
 | Schichten < 95 %, `mini` 14 Tage Bäcker / Pendler | ≤ 6 / 12 | 1 / 7 | 0 / 3 | 3 / 3 |
 | kleinster Schichtanteil je Rolle, je Lauf | nicht schlechter | Bäcker 93–94, Pendler 94, Verkäufer 90–92 % | gleich | gleich |
 
+Das Hunger-Minimum ist gewertet als Mittel der Lauf-Minima über alle
+Rollen, wie der Bezugswert 18,1 im Entwurf; eine Wertung je Rolle gibt es
+nicht.
+
 **Rauschprüfung** (Seeds 37–108, `mini` 14 Tage, M1 gegen M2):
 
 - Verkäufer-Schichten unter 95 %: 344 → 324, also gesunken.
@@ -592,8 +601,10 @@ bei Bäcker und Rentner.
     die verfallenen Werktagsaufgaben in `a_flat_4`.
   - Planstrafe in der Vorlaufzeit der Morgenroutine.
   - `tv.watch` über die Frist.
-  - Imbiss gegen Fernsehen.
   - Reservierung einer Auslage für den ganzen Weg.
+- **Imbiss gegen Fernsehen (E18, Punkt 4):** In der Falle verliert der
+  Imbiss den Wurf gegen `tv.watch` (Gewichtung im Wurf, #65). Der Punkt
+  steht nicht in #106 und ist noch keinem Issue zugeordnet.
 - **Werte auf der Grenze an M2:**
   - Haushaltswochen mit > 1 verfallenen in den übrigen Haushalten: 4 (Grenze
     4), vor allem `a_flat_4` (Tagschlaf);

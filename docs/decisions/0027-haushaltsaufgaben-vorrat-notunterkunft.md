@@ -76,11 +76,14 @@ in den Notizen 0021, 0024, 0025 und 0026:
   (`open_extra_days`). Ziel gekappt auf 12 je Mitglied.
   *Nachtrag:* Seit Notiz 0032 (#105, 1A) gilt: Hat heute kein Mitglied ein
   Fenster, kommt aber in den nächsten 7 Tagen ein Fenstertag, entsteht
-  keine Aufgabe, weder um 04:00 noch spontan.
+  keine Aufgabe, weder um 04:00 noch spontan, auch nicht im Rückfall
+  Tafel → Kiosk.
   - Am Fenstertag deckt die Aufgabe bis zum nächsten Fenstertag.
   - Den Satz 3 je Mitglied gibt es nur bis zur nächsten Öffnung, danach 1
     (`extended_daily_portions_per_member`).
-  - Für `b_flat_6` samstags ergibt das Auslöser 22 und Ziel 26.
+  - Für `b_flat_6` samstags ergibt das Auslöser 22 und Ziel 26. Die Kappe
+    12 je Mitglied gilt je Gang (`TakeGoodsForPantry`); über 24 kommt ein
+    Folgekauf.
   - Die Tage bis zum nächsten Fenstertag kommen aus den erzeugten
     Tagesplänen und den statischen Öffnungszeiten.
   - Ohne Fenstertag in 7 Tagen bleibt es bei `open_extra_days`.
