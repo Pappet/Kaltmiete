@@ -1126,6 +1126,58 @@ fn event_jump_equals_full_run_with_chores() {
     assert!(last.counters.opened.contains_key(&HouseholdKind::Groceries));
 }
 
+/// Ereignissprung == voller Lauf über Fristablauf, Neuverteilung und
+/// Zahltag (Entwurf 14.1, Abnahme 7): Start Tag 7 03:00. Nach der
+/// Verteilung wird die Zuständige geparkt, ihre Frist auf 09:00 gesetzt;
+/// um 08:00 bucht der Wochentakt die Sozialleistung, um 09:00 wird neu
+/// verteilt, am Tag 8 folgt die nächste Verteilung.
+#[test]
+fn event_jump_equals_full_run_over_deadline_and_payday() {
+    let reg = household_registry(&["unemployed", "unemployed"], 30);
+    let run = |fast: bool| {
+        let mut sim = household_world_from(&reg, 11, SimTime::at(7, 3, 0));
+        let (hh, _) = household_members(&sim);
+        sim.run_until(SimTime::at(7, 4, 0) + 20, fast);
+        let first = assignee(&sim, hh);
+        let home = place(&sim, "apt_1_living");
+        assert!(sim.park_agent_for_test(first, home, SimTime::at(7, 23, 0)));
+        set_status(
+            &mut sim,
+            hh,
+            ChoreStatus::Assigned {
+                agent: first,
+                from: SimTime::at(7, 4, 0),
+                deadline: SimTime::at(7, 9, 0),
+            },
+        );
+        let mut out = Vec::new();
+        for t in [
+            SimTime::at(7, 8, 0) + 1,
+            SimTime::at(7, 9, 0) + 1,
+            SimTime::at(7, 13, 0),
+            SimTime::at(8, 5, 0),
+        ] {
+            sim.run_until(t, fast);
+            let benefit = sim
+                .world()
+                .resource::<crate::economy::BenefitStats>()
+                .clone();
+            out.push((sim.state_hash(), chores(&sim).clone(), benefit));
+        }
+        (hh, out)
+    };
+    let (hh, fast) = run(true);
+    let (_, full) = run(false);
+    assert_eq!(fast, full);
+    // Der Lauf deckt wirklich Zahltag, Neuverteilung und Erledigung ab.
+    let (_, after_payday, benefit) = &fast[0];
+    assert!(benefit.recipients[&7].contains(&hh), "{benefit:?}");
+    assert!(after_payday.counters.reassigned.is_empty());
+    let (_, last, _) = fast.last().unwrap();
+    assert_eq!(last.counters.reassigned[&HouseholdKind::Groceries], 1);
+    assert!(last.counters.done[&HouseholdKind::Groceries] >= 1);
+}
+
 /// Bucht `amount` aus der Außenwelt auf die Haushaltskasse.
 fn credit(sim: &mut SimWorld, household: &AccountId, amount: Money) {
     use crate::economy::{BookingPurpose, Bookings, Ledger, Party, post};
