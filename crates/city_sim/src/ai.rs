@@ -568,8 +568,12 @@ fn group_places(
 /// als frei zugänglich und sind nur vom selben Ort aus erreichbar.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct PlaceIndex {
-    layouts: BTreeMap<String, DistrictLayout>,
-    district_of: BTreeMap<PlaceId, String>,
+    /// Viertel aufsteigend nach ID.
+    layouts: Vec<(String, DistrictLayout)>,
+    /// Je `PlaceId` (dicht, Index `PlaceId.0`) das Viertel als Index in
+    /// `layouts` und die Metadaten des Orts daraus (Issue #88: vorher zwei
+    /// `BTreeMap`-Suchen, eine davon über die Viertel-ID, je Zugriff).
+    district_of: Vec<Option<(usize, Option<PlaceMeta>)>>,
     /// Orte derselben Einheit je Ort, aufsteigend; nur Orte mit Einheit.
     /// Einmal beim Aufbau gerechnet: [`Self::places_in_unit`] läuft in jeder
     /// Bewertung mehrfach (Profil #52: vorher rund 15 % der Rechenzeit).
@@ -583,8 +587,13 @@ impl PlaceIndex {
         let mut index = Self::default();
         for id in registry.districts().keys() {
             if let Some(layout) = registry.district_layout(id) {
+                let district = index.layouts.len();
                 for &place in layout.place_ids().values() {
-                    index.district_of.insert(place, id.clone());
+                    let slot = place.0 as usize;
+                    if index.district_of.len() <= slot {
+                        index.district_of.resize(slot + 1, None);
+                    }
+                    index.district_of[slot] = Some((district, layout.place_meta(place).cloned()));
                 }
                 group_places(layout, |m| m.unit_id.as_ref(), &mut index.unit_places);
                 group_places(
@@ -592,23 +601,32 @@ impl PlaceIndex {
                     |m| m.building_id.as_ref(),
                     &mut index.building_places,
                 );
-                index.layouts.insert(id.clone(), layout.clone());
+                index.layouts.push((id.clone(), layout.clone()));
             }
         }
         index
     }
 
+    /// Viertel von `place` als Index in `layouts` mit den Metadaten.
+    fn entry(&self, place: PlaceId) -> Option<&(usize, Option<PlaceMeta>)> {
+        self.district_of.get(place.0 as usize)?.as_ref()
+    }
+
+    fn district_index(&self, place: PlaceId) -> Option<usize> {
+        self.entry(place).map(|&(district, _)| district)
+    }
+
     fn layout_of(&self, place: PlaceId) -> Option<&DistrictLayout> {
-        self.layouts.get(self.district_of.get(&place)?)
+        self.district_index(place).map(|d| &self.layouts[d].1)
     }
 
     /// `PlaceId` zu einer stabilen Orts-ID (erstes Viertel, das sie kennt).
     pub fn place_id(&self, key: &str) -> Option<PlaceId> {
-        self.layouts.values().find_map(|l| l.place_id(key))
+        self.layouts.iter().find_map(|(_, l)| l.place_id(key))
     }
 
     pub fn meta(&self, place: PlaceId) -> Option<&PlaceMeta> {
-        self.layout_of(place)?.place_meta(place)
+        self.entry(place)?.1.as_ref()
     }
 
     /// Zugang nach den Regeln des Viertels; Orte ohne Viertel sind frei.
@@ -670,8 +688,8 @@ impl PlaceIndex {
         if from == to {
             return Some(0);
         }
-        let a = self.district_of.get(&from)?;
-        let b = self.district_of.get(&to)?;
+        let a = self.district_index(from)?;
+        let b = self.district_index(to)?;
         if a != b {
             return None;
         }
@@ -679,7 +697,7 @@ impl PlaceIndex {
         let search = searches
             .entry(from)
             .or_insert_with(|| CostSearch::new(from));
-        self.layouts[a].route_cost(search, to, &memo.access)
+        self.layouts[a].1.route_cost(search, to, &memo.access)
     }
 
     /// Weg von `from` nach `to` (einschließlich beider) unter den statischen
@@ -693,12 +711,12 @@ impl PlaceIndex {
                 cost_ticks: 0,
             });
         }
-        let a = self.district_of.get(&from)?;
-        let b = self.district_of.get(&to)?;
+        let a = self.district_index(from)?;
+        let b = self.district_index(to)?;
         if a != b {
             return None;
         }
-        self.layouts[a].find_route(from, to, &static_access(ctx))
+        self.layouts[a].1.find_route(from, to, &static_access(ctx))
     }
 
     /// Kosten der günstigsten erlaubten Kante `from → to`. Entlang einer
@@ -729,7 +747,11 @@ impl PlaceIndex {
 
     /// Alle Orte aller Viertel, aufsteigend nach `PlaceId`.
     pub fn places(&self) -> impl Iterator<Item = PlaceId> + '_ {
-        self.district_of.keys().copied()
+        self.district_of
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.is_some())
+            .map(|(i, _)| PlaceId(i as u32))
     }
 
     /// Alle Orte mit einem der Raumtypen `kinds` im Viertel von `near`,
