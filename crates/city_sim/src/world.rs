@@ -125,6 +125,8 @@ impl SimWorld {
         world.insert_resource(crate::goods::BusinessStaff::default());
         world.insert_resource(GoodsCatalog::from_registry(registry));
         world.insert_resource(GoodsRules::from_registry(registry));
+        // Tafel-Schwelle (Issue #52).
+        world.insert_resource(crate::household::EligibilityRules::from_registry(registry));
         world.insert_resource(RoomClimate::default());
         world.insert_resource(NeedRates(
             registry

@@ -644,6 +644,14 @@ pub fn household_account(world: &World, agent: Entity) -> Option<AccountId> {
         .map(|m| AccountId::Household(m.0))
 }
 
+/// Mitglieder des Haushalts eines Agenten (Issue #52), 0 ohne Haushalt.
+pub fn household_members(world: &World, agent: Entity) -> u32 {
+    world
+        .get::<HouseholdMember>(agent)
+        .and_then(|m| world.resource::<Households>().0.get(&m.0))
+        .map_or(0, |h| u32::try_from(h.members.len()).unwrap_or(u32::MAX))
+}
+
 /// Kassenstand der Haushaltskasse eines Agenten.
 pub fn household_balance(world: &World, agent: Entity) -> Option<Money> {
     household_account(world, agent).and_then(|id| world.resource::<Ledger>().balance(&id))

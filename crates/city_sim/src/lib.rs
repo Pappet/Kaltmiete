@@ -32,6 +32,7 @@ pub mod economy;
 pub mod events;
 pub mod execution;
 pub mod goods;
+pub mod household;
 pub mod intents;
 pub mod joint;
 pub mod needs;
@@ -68,6 +69,7 @@ pub use goods::{
     Applied, BusinessStaff, CarrySlot, CreateReason, DepartReason, GoodsCatalog, GoodsCounters,
     GoodsRules, Item, ItemChange, ItemError, ItemLocation, ItemStatus, Items, ReturnCause,
 };
+pub use household::EligibilityRules;
 pub use intents::{IntentError, SimInputs};
 pub use joint::{Joint, JointKey, JointMember, Joints, QueueRules};
 pub use needs::{ModifierSource, NeedModifiers, RateModifier};

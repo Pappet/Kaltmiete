@@ -52,7 +52,8 @@ use crate::day_plan::{
 };
 use crate::determinism::{StateHasher, agent_rng};
 use crate::economy::{
-    AccountId, household_account, household_balance, interaction_price, money_cost,
+    AccountId, household_account, household_balance, household_members, interaction_price,
+    money_cost,
 };
 use crate::events::{
     self, CallKey, Calls, EVENT_POINTS_PER_PRIORITY, Inbox, Interrupted, SimEvent, can_take_call,
@@ -755,6 +756,8 @@ struct AgentView<'a> {
     money: Option<Money>,
     /// Haushaltskasse (Eigentümer eigener Ware, Issue #49).
     household: Option<AccountId>,
+    /// Mitglieder des Haushalts (Issue #52), 0 ohne Haushalt.
+    members: u32,
     /// Echte Tasche zum Bewertungszeitpunkt, einmal je Bewertung gelesen
     /// (Issue #49). Start der virtuellen Tasche der Schätzung
     /// ([`TaskEstimate::held`], Entwurf 6.1).
@@ -771,6 +774,9 @@ impl AgentView<'_> {
             household: self.household.as_ref(),
             balance,
             held: &self.carried,
+            members: self.members,
+            // Der Bedarf kommt mit der Verteilung der Haushaltsaufgaben.
+            pantry_need: 0,
         }
     }
 
@@ -1345,7 +1351,7 @@ fn score_agent(
                 // Werbung. Ohne passende Ware scheitert schon der Vertrag.
                 let advertises = match check {
                     Ok(()) if goods::has_goods_effects(interaction) => {
-                        let (catalog, _) = goods_rules(world);
+                        let (catalog, ..) = goods_rules(world);
                         match goods::plan_effects(interaction, &actor, &goods_view.view(), catalog)
                         {
                             Ok(plan) => goods::advertised_with(interaction, &plan),
@@ -1599,6 +1605,8 @@ impl TaskEstimate {
             household: view.household.as_ref(),
             balance: view.money.map(|m| m - self.price),
             held: &self.held,
+            members: view.members,
+            pantry_need: 0,
         }
     }
 
@@ -1856,7 +1864,7 @@ fn estimate_step(
             // Derselbe Plan wie im Abschluss, gegen die erwartete Tasche.
             let plan = if pays && goods::has_goods_effects(interaction) {
                 let object = ObjectInWorld::of(world, target.object_entity, interaction)?;
-                let (catalog, _) = goods_rules(world);
+                let (catalog, ..) = goods_rules(world);
                 let plan =
                     goods::plan_effects(interaction, &est.actor(view), &object.view(), catalog)
                         .ok()?;
@@ -2300,6 +2308,7 @@ fn evaluate(
         penalties: world.get::<TaskPenalties>(entity),
         money: household_balance(world, entity),
         household: household_account(world, entity),
+        members: household_members(world, entity),
         carried: held_in_world(world, id, &[]),
         rates,
     };

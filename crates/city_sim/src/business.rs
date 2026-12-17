@@ -45,7 +45,7 @@ use crate::world::{Clock, WorldSeed};
 use bevy_ecs::prelude::*;
 use city_content::{
     AccessPurpose, AccessRule, BusinessDef, CustomerHours, CustomerWindow, OpeningHours, Registry,
-    SHOP_LEAVE_TASK, Supply, UnitKind, WalkInDef,
+    SHOP_LEAVE_TASK, Supply, UnitKind, WalkInDef, taken_good,
 };
 use city_core::rules::Effect;
 use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime};
@@ -827,17 +827,14 @@ pub(crate) fn refresh_derived(world: &mut World, from: SimTime) {
 // Bestand, Bestellung, Lieferung (Entwurf 1.5)
 // ---------------------------------------------------------------------------
 
-/// Bietet der Objekttyp `type_id` eine Interaktion mit `TakeGoods(good)` an?
+/// Bietet der Objekttyp `type_id` eine Interaktion an, die `good` aus der
+/// Auslage nimmt (`TakeGoods(good)` oder `TakeGoodsForPantry`, Issue #52)?
 fn offers_take(catalog: &ObjectCatalog, type_id: &str, good: &str) -> bool {
     catalog.objects.get(type_id).is_some_and(|def| {
         def.interactions
             .iter()
             .filter_map(|id| catalog.interactions.get(id))
-            .any(|i| {
-                i.effects
-                    .iter()
-                    .any(|e| matches!(e, Effect::TakeGoods(g) if g == good))
-            })
+            .any(|i| i.effects.iter().any(|e| taken_good(e) == Some(good)))
     })
 }
 

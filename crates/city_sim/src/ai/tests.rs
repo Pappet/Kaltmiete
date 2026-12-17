@@ -13,7 +13,9 @@ fn hungry_agent_prefers_food_over_tv() {
         ([("hunger", 10.0), ("fun", 90.0)], "stove.cook"),
         ([("hunger", 95.0), ("fun", 10.0)], "tv.watch"),
     ] {
-        let mut sim = SimWorld::new(3, &registry());
+        let mut reg = registry();
+        free_cooking(&mut reg);
+        let mut sim = SimWorld::new(3, &reg);
         sim.set_decision_logging(true);
         let living = place(&sim, "apt_1_living");
         sim.spawn_object(ObjectId(1), "stove", living).unwrap();
@@ -50,7 +52,9 @@ fn hungry_agent_prefers_food_over_tv() {
 /// keine Mahlzeit, solange Hunger und Durst gedeckt sind.
 #[test]
 fn nothing_is_offered_without_occasion() {
-    let mut sim = SimWorld::new(3, &registry());
+    let mut reg = registry();
+    free_cooking(&mut reg);
+    let mut sim = SimWorld::new(3, &reg);
     sim.set_decision_logging(true);
     let living = place(&sim, "apt_1_living");
     sim.spawn_object(ObjectId(1), "stove", living).unwrap();
@@ -302,7 +306,9 @@ fn ai_with_fast_path_matches_full_run() {
 #[test]
 fn same_tick_conflict_goes_to_lower_id() {
     for order in [[1u32, 2], [2, 1]] {
-        let mut sim = SimWorld::new(2, &registry());
+        let mut reg = registry();
+        free_cooking(&mut reg);
+        let mut sim = SimWorld::new(2, &reg);
         sim.set_decision_logging(true);
         let living = place(&sim, "apt_1_living");
         sim.spawn_object(ObjectId(1), "stove", living).unwrap();
@@ -432,7 +438,9 @@ fn known_places_remember_without_duplicates() {
 /// plant keine Weckung und protokolliert nichts.
 #[test]
 fn player_is_left_alone() {
-    let mut sim = SimWorld::new(4, &registry());
+    let mut reg = registry();
+    free_cooking(&mut reg);
+    let mut sim = SimWorld::new(4, &reg);
     sim.set_decision_logging(true);
     let living = place(&sim, "apt_1_living");
     sim.spawn_object(ObjectId(1), "stove", living).unwrap();
@@ -799,7 +807,8 @@ fn alarm_starts_the_morning_routine() {
 #[test]
 fn commuter_leaves_in_time_for_the_shift() {
     use crate::day_plan::{DayPlans, Role};
-    let reg = registry();
+    let mut reg = registry();
+    free_cooking(&mut reg);
     let mut sim = SimWorld::new(1, &reg);
     sim.populate_district(&reg, "mini").unwrap();
     let (id, commuter) = sim
@@ -986,6 +995,7 @@ fn money_cost_and_money_condition_shape_candidates() {
     use city_core::rules::{Condition, Effect, MoneyParty};
     let price = Money::from_euros(50);
     let mut reg = registry();
+    free_cooking(&mut reg);
     let cook = reg.interactions["stove.cook"].clone();
     let mut paid = cook.clone();
     paid.id = "test.cook_paid".into();
@@ -1194,4 +1204,23 @@ fn customer_window_steers_arrival_and_admission() {
         bakery,
         (t(15, 0), t(15, 10))
     ));
+}
+
+/// Issue #52 (Entwurf 3.5, K10): `free_cooking` setzt `stove.cook` auf die
+/// Fassung ohne Zutat. Solange der Content sie so ausliefert, ändert die
+/// Fixture nichts.
+#[test]
+fn free_cooking_matches_shipped_stove_cook_for_now() {
+    let shipped = registry();
+    let mut reg = registry();
+    free_cooking(&mut reg);
+    assert_eq!(
+        reg.interactions["stove.cook"],
+        shipped.interactions["stove.cook"]
+    );
+    assert_eq!(
+        reg.objects["stove"].interactions,
+        shipped.objects["stove"].interactions
+    );
+    reg.validate().unwrap();
 }

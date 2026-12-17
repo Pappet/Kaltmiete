@@ -13,6 +13,8 @@
 
 use crate::determinism::StateHasher;
 use crate::goods::{ActorGoods, GoodsCatalog, GoodsRules, ItemLocation, Items, ObjectInWorld};
+use crate::household::EligibilityRules;
+use crate::objects::ContractRules;
 use crate::objects::{
     InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace, SmartObject,
     check_contract, check_interaction_conditions,
@@ -659,11 +661,13 @@ pub(crate) fn target_admissible(
     .is_ok()
 }
 
-/// Warenkatalog und -regeln der Welt für die Vertragsprüfung.
-pub(crate) fn goods_rules(world: &World) -> (&GoodsCatalog, &GoodsRules) {
+/// Warenkatalog, Warenregeln und Schwellen (Tafel, Issue #52) der Welt für
+/// die Vertragsprüfung.
+pub(crate) fn goods_rules(world: &World) -> ContractRules<'_> {
     (
         world.resource::<GoodsCatalog>(),
         world.resource::<GoodsRules>(),
+        world.resource::<EligibilityRules>(),
     )
 }
 

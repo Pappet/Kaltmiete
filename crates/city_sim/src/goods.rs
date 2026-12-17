@@ -22,7 +22,7 @@ use crate::economy::AccountId;
 use crate::execution::AbortReason;
 use bevy_ecs::prelude::*;
 use city_content::{
-    GoodsBalance, GoodsDef, Interaction, PAID_GOODS_TAG, Registry, UNPAID_GOODS_TAG,
+    GoodsBalance, GoodsDef, Interaction, PAID_GOODS_TAG, Registry, UNPAID_GOODS_TAG, taken_good,
 };
 use city_core::rules::{Condition, Effect};
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId};
@@ -160,6 +160,9 @@ pub enum CreateReason {
     Produced,
     /// Startbestand eines Betriebs beim Bevölkern (Issue #51).
     Initial,
+    /// Ausgabe der Tafel: Zufluss aus der Außenwelt direkt in die Tasche
+    /// (`ReceiveGoods`, Issue #52).
+    FoodBank,
 }
 
 impl CreateReason {
@@ -169,6 +172,7 @@ impl CreateReason {
             CreateReason::Delivery => 1,
             CreateReason::Produced => 2,
             CreateReason::Initial => 3,
+            CreateReason::FoodBank => 4,
         }
     }
 }
@@ -1009,6 +1013,14 @@ pub struct ActorGoods<'a> {
     pub balance: Option<Money>,
     /// Getragene Ware (echt oder erwartet).
     pub held: &'a [HeldGoods],
+    /// Mitglieder des Haushalts (mindestens 1 mit Haushalt, sonst 0; Issue
+    /// #52).
+    pub members: u32,
+    /// Fehlmenge im Vorrat des Haushalts bis zum Ziel der aktiven
+    /// Haushaltsaufgabe, 0 ohne Haushalt oder ohne aktive Aufgabe (Issue
+    /// #52). Begrenzt `TakeGoodsForPantry` und `ReceiveGoods`; bis zur
+    /// Verteilung der Aufgaben überall 0.
+    pub pantry_need: u32,
 }
 
 impl ActorGoods<'_> {
@@ -1023,6 +1035,8 @@ impl ActorGoods<'_> {
             household: None,
             balance,
             held: &[],
+            members: 0,
+            pantry_need: 0,
         }
     }
 }
@@ -1059,8 +1073,9 @@ pub struct ProductionView {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GoodsPlan {
     /// Änderungen am Warenzustand; nur für Posten mit bekannter ID (in der
-    /// Schätzung entsteht für erwartete Ware keine Änderung). Nie aus einer
-    /// Schätzung an [`Items::check`] oder [`Items::apply`] geben.
+    /// Schätzung entsteht für erwartete Ware keine Änderung) und für
+    /// Erzeugungen (`ProduceGoods`, `ReceiveGoods`). Nie aus einer Schätzung
+    /// an [`Items::check`] oder [`Items::apply`] geben.
     pub changes: Vec<ItemChange>,
     /// Preis an den Betrieb (`PayForGoods`), sonst 0.
     pub price: Money,
@@ -1069,7 +1084,7 @@ pub struct GoodsPlan {
     /// Sicht des Akteurs nach dem Plan.
     pub held_after: Vec<HeldGoods>,
     /// Index in `changes`, dessen Ergebnis-ID ein `bind` bekommt
-    /// (`TakeGoods`).
+    /// (`TakeGoods`, `TakeOwnGoods`, `TakeGoodsForPantry`, `ReceiveGoods`).
     pub bind_change: Option<usize>,
     /// Die Posten, die `PayForGoods` bezahlt, so wie sie vorher waren.
     pub paid: Vec<HeldGoods>,
@@ -1105,10 +1120,22 @@ pub enum GoodsError {
     /// `ProduceGoods` erzeugte nichts: Der Bestand ist am Ziel (Issue #51).
     #[error("`{good}` ist am Zielbestand")]
     StockFull { good: String },
+    /// Der Haushalt ist nicht tafelberechtigt (Issue #52; Grund für die
+    /// Verteilung der Haushaltsaufgaben, der Vertrag meldet die Bedingung).
+    #[error("Haushalt ist nicht tafelberechtigt")]
+    NotEligible,
+    /// Der Vorrat des Haushalts braucht nichts (`pantry_need == 0`, Issue
+    /// #52).
+    #[error("der Vorrat braucht nichts")]
+    NothingNeeded,
+    /// Die Haushaltskasse reicht nicht für ein Stück (Issue #52).
+    #[error("Kasse reicht nicht für ein Stück `{good}`")]
+    CannotAfford { good: String },
 }
 
 /// Hat die Interaktion Waren-Effekte (`TakeGoods`, `PayForGoods`,
-/// `StoreGoods`, `ConsumeTag`, `ProduceGoods`)? `ProduceGoods` steht hier,
+/// `StoreGoods`, `ConsumeTag`, `ProduceGoods`, `TakeOwnGoods`,
+/// `TakeGoodsForPantry`, `ReceiveGoods`)? `ProduceGoods` steht hier,
 /// aber nicht in [`moves_goods`]: Backen bleibt impliziter Kandidat
 /// (Entwurf #51, 3.1, B1).
 pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
@@ -1120,6 +1147,9 @@ pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
                 | Effect::StoreGoods(_)
                 | Effect::ConsumeTag(_)
                 | Effect::ProduceGoods { .. }
+                | Effect::TakeOwnGoods(_)
+                | Effect::TakeGoodsForPantry { .. }
+                | Effect::ReceiveGoods { .. }
         )
     })
 }
@@ -1159,14 +1189,20 @@ pub(crate) fn needs_goods_view(interaction: &Interaction) -> bool {
 }
 
 /// Wechselt die Interaktion Ware zwischen Betrieb, Person und Objekt
-/// (`TakeGoods`, `PayForGoods`, `StoreGoods`; ohne den Verzehr)? Solche
+/// (`TakeGoods`, `PayForGoods`, `StoreGoods`, `TakeOwnGoods`,
+/// `TakeGoodsForPantry`, `ReceiveGoods`; ohne den Verzehr)? Solche
 /// Interaktionen sind keine impliziten Kandidaten (Entwurf 3.4): Unbezahlte
 /// Ware entsteht nur in Tasks, die sie mit `ReturnGoods` absichern.
 pub(crate) fn moves_goods(interaction: &Interaction) -> bool {
     interaction.effects.iter().any(|e| {
         matches!(
             e,
-            Effect::TakeGoods(_) | Effect::PayForGoods | Effect::StoreGoods(_)
+            Effect::TakeGoods(_)
+                | Effect::PayForGoods
+                | Effect::StoreGoods(_)
+                | Effect::TakeOwnGoods(_)
+                | Effect::TakeGoodsForPantry { .. }
+                | Effect::ReceiveGoods { .. }
         )
     })
 }
@@ -1195,6 +1231,18 @@ fn unit_price(catalog: &GoodsCatalog, good: &str) -> Result<Money, GoodsError> {
         .get(good)
         .map(|g| g.price)
         .ok_or_else(|| GoodsError::UnknownGood(good.to_owned()))
+}
+
+/// Ganze Stück zum Preis `price`, die die Kasse `balance` deckt (0 ohne
+/// Kasse oder bei negativem Stand; ohne Preis unbegrenzt).
+fn affordable(balance: Option<Money>, price: Money) -> u32 {
+    let Some(balance) = balance.filter(|b| b.is_positive()) else {
+        return 0;
+    };
+    if !price.is_positive() {
+        return u32::MAX;
+    }
+    u32::try_from(balance.cents() / price.cents()).unwrap_or(u32::MAX)
 }
 
 /// Preis von `qty` Stück.
@@ -1409,13 +1457,124 @@ pub(crate) fn plan_effects(
             | Effect::ChangeNeed(..)
             | Effect::ChangeNeedOverTime(..)
             | Effect::TransferMoney { .. } => {}
-            // Haushalt (Issue #52): Die Planarme folgen mit Commit 2; bis
-            // dahin geht der Plan nie auf.
+            // Haushalt (Issue #52, Entwurf 1.4): eine Portion eigener Ware
+            // aus dem Objekt (Kühlschrank) in die Tasche. Kleinste ID zuerst.
             Effect::TakeOwnGoods(tag) => {
-                return Err(GoodsError::NothingOwned { tag: tag.clone() });
+                let household = actor.household.ok_or(GoodsError::NoHousehold)?;
+                let i = stock
+                    .iter()
+                    .position(|s| {
+                        s.qty > 0
+                            && s.status == ItemStatus::Owned
+                            && s.owner.as_ref() == Some(household)
+                            && s.has_tag(tag, Some(household), object.business, catalog)
+                    })
+                    .ok_or_else(|| GoodsError::NothingOwned { tag: tag.clone() })?;
+                let s = &mut stock[i];
+                s.qty -= 1;
+                let good = s.good.clone();
+                if let Some(item) = s.item {
+                    plan.bind_change = Some(plan.changes.len());
+                    plan.changes.push(ItemChange::Move {
+                        item,
+                        qty: 1,
+                        to: bag,
+                        owner: Some(household.clone()),
+                        status: ItemStatus::Owned,
+                    });
+                }
+                stock.retain(|s| s.qty > 0);
+                plan.held_after.push(HeldGoods {
+                    item: None,
+                    good,
+                    qty: 1,
+                    owner: Some(household.clone()),
+                    status: ItemStatus::Owned,
+                    from_task: true,
+                });
             }
-            Effect::TakeGoodsForPantry { good, .. } | Effect::ReceiveGoods { good, .. } => {
-                return Err(GoodsError::OutOfStock { good: good.clone() });
+            // Einkauf auf Vorrat (Entwurf 1.4): unbezahlt aus der Auslage,
+            // Menge nach Bedarf, Haushaltsgröße, Posten und Kasse. Ein Posten,
+            // ein Move; den Rest fängt ein Folgekauf.
+            Effect::TakeGoodsForPantry {
+                good,
+                max_per_member,
+            } => {
+                let price = unit_price(catalog, good)?;
+                let business = object.business.ok_or(GoodsError::NoBusiness)?;
+                let need = actor
+                    .pantry_need
+                    .min(max_per_member.saturating_mul(actor.members));
+                if need == 0 {
+                    return Err(GoodsError::NothingNeeded);
+                }
+                let afford = affordable(actor.balance, price);
+                if afford == 0 {
+                    return Err(GoodsError::CannotAfford { good: good.clone() });
+                }
+                let unpaid = ItemStatus::Unpaid {
+                    display: object.object,
+                };
+                let s = stock
+                    .iter_mut()
+                    .find(|s| {
+                        s.good == *good
+                            && s.owner.as_ref() == Some(business)
+                            && s.status == ItemStatus::Owned
+                            && s.qty > 0
+                    })
+                    .ok_or_else(|| GoodsError::OutOfStock { good: good.clone() })?;
+                let qty = need.min(afford).min(s.qty);
+                s.qty -= qty;
+                if let Some(item) = s.item {
+                    plan.bind_change = Some(plan.changes.len());
+                    plan.changes.push(ItemChange::Move {
+                        item,
+                        qty,
+                        to: bag,
+                        owner: Some(business.clone()),
+                        status: unpaid,
+                    });
+                }
+                stock.retain(|s| s.qty > 0);
+                plan.held_after.push(HeldGoods {
+                    item: None,
+                    good: good.clone(),
+                    qty,
+                    owner: Some(business.clone()),
+                    status: unpaid,
+                    from_task: true,
+                });
+            }
+            // Tafel (Entwurf 6.2): Die Portionen entstehen in der Tasche,
+            // Eigentümer der Haushalt, ohne Geldfluss. Die ID vergibt
+            // `Items::apply`.
+            Effect::ReceiveGoods { good, per_member } => {
+                unit_price(catalog, good)?;
+                let household = actor.household.ok_or(GoodsError::NoHousehold)?;
+                let qty = actor
+                    .pantry_need
+                    .min(per_member.saturating_mul(actor.members));
+                if qty == 0 {
+                    return Err(GoodsError::NothingNeeded);
+                }
+                plan.bind_change = Some(plan.changes.len());
+                plan.changes.push(ItemChange::Create {
+                    good: good.clone(),
+                    qty,
+                    owner: Some(household.clone()),
+                    status: ItemStatus::Owned,
+                    at: bag,
+                    reason: CreateReason::FoodBank,
+                });
+                plan.held_after.push(HeldGoods {
+                    item: None,
+                    good: good.clone(),
+                    qty,
+                    owner: Some(household.clone()),
+                    status: ItemStatus::Owned,
+                    from_task: true,
+                });
             }
             // Herstellung (Issue #51, Entwurf 3.1): höchstens bis zum
             // Fehlbestand (nach früheren Effekten derselben Interaktion),
@@ -1566,6 +1725,8 @@ pub(crate) struct ActorInWorld {
     pub household: Option<AccountId>,
     pub balance: Option<Money>,
     pub held: Vec<HeldGoods>,
+    /// Mitglieder des Haushalts (Issue #52), 0 ohne Haushalt.
+    pub members: u32,
 }
 
 impl ActorInWorld {
@@ -1582,6 +1743,7 @@ impl ActorInWorld {
             household,
             balance,
             held: held_in_world(world, agent, task_items),
+            members: crate::economy::household_members(world, entity),
         })
     }
 
@@ -1591,6 +1753,9 @@ impl ActorInWorld {
             household: self.household.as_ref(),
             balance: self.balance,
             held: &self.held,
+            members: self.members,
+            // Der Bedarf kommt mit der Verteilung der Haushaltsaufgaben.
+            pantry_need: 0,
         }
     }
 }
@@ -1795,7 +1960,8 @@ pub(crate) fn return_goods(
 }
 
 /// Auslage des Betriebs `owner` mit der kleinsten `ObjectId`, deren Typ eine
-/// Interaktion mit `TakeGoods(good)` anbietet.
+/// Interaktion mit `TakeGoods(good)` oder `TakeGoodsForPantry` für `good`
+/// anbietet ([`taken_good`]).
 fn fallback_display(world: &World, owner: Option<&AccountId>, good: &str) -> Option<ObjectId> {
     let owner = owner?;
     let catalog = world.resource::<crate::objects::ObjectCatalog>();
@@ -1813,11 +1979,7 @@ fn fallback_display(world: &World, owner: Option<&AccountId>, good: &str) -> Opt
                     def.interactions
                         .iter()
                         .filter_map(|id| catalog.interactions.get(id))
-                        .any(|i| {
-                            i.effects
-                                .iter()
-                                .any(|e| matches!(e, Effect::TakeGoods(g) if g == good))
-                        })
+                        .any(|i| i.effects.iter().any(|e| taken_good(e) == Some(good)))
                 })
         })
         .map(|(&id, _)| id)

@@ -171,6 +171,47 @@ pub(crate) fn add_counter_meals(reg: &mut Registry) {
     }
 }
 
+/// Kochen ohne Zutat (Issue #52, Entwurf 3.5): Setzt `stove.cook` in `reg`
+/// auf die Fassung vor #52, auch für NPCs. Für Tests, die Kochen als freie
+/// Mahlzeit brauchen; sie rufen die Fixture ausdrücklich, damit sichtbar
+/// bleibt, wer das alte Verhalten annimmt. Solange der Content `stove.cook`
+/// noch ohne Zutat ausliefert, ändert sie nichts.
+pub(crate) fn free_cooking(reg: &mut Registry) {
+    use city_content::{
+        Actor, DurationSpec, ExecutionMode, GameDuration, Interaction, Interruptibility,
+    };
+    use city_core::rules::{Condition, Effect};
+    let cook = Interaction {
+        id: "stove.cook".into(),
+        name: "Kochen und essen".into(),
+        tags: ["eat", "cook", "dinner"].map(String::from).to_vec(),
+        actors: vec![Actor {
+            slot: "cook".into(),
+            animation: "cook_stand".into(),
+        }],
+        conditions: vec![Condition::NotObjectFlag("broken".into())],
+        duration: DurationSpec::Range(GameDuration::Minutes(15), GameDuration::Minutes(30)),
+        modes: vec![
+            ExecutionMode::Npc,
+            ExecutionMode::PlayerActive,
+            ExecutionMode::PlayerAuto,
+        ],
+        interruptible: Interruptibility::Priority(40),
+        effects: vec![
+            Effect::ChangeNeed("hunger".into(), 65),
+            Effect::ChangeNeed("energy".into(), -3),
+        ],
+        advertises: [("hunger".to_owned(), 65)].into_iter().collect(),
+        ends_before_work: false,
+        wake_below: Default::default(),
+    };
+    reg.interactions.insert(cook.id.clone(), cook);
+    let stove = reg.objects.get_mut("stove").expect("Objekttyp `stove`");
+    if !stove.interactions.iter().any(|i| i == "stove.cook") {
+        stove.interactions.push("stove.cook".into());
+    }
+}
+
 /// Legt `qty` Stück `good` als Bestand des Betriebs in `object`
 /// (`CreateReason::Initial`, Issue #51, Entwurf 13.0). Der Betrieb ist das
 /// Konto, das [`AccountDirectory::business_by_place`] dem Ort des Objekts
@@ -263,7 +304,9 @@ pub(crate) fn spawn_role_agent(
 
 /// Kleine Welt mit Wohnungen, Bäckerei, Bäcker, Arbeitslosen und Rentnern.
 pub(crate) fn busy_world(seed: u64, logging: bool) -> SimWorld {
-    let mut sim = SimWorld::new(seed, &registry());
+    let mut reg = registry();
+    free_cooking(&mut reg);
+    let mut sim = SimWorld::new(seed, &reg);
     sim.set_decision_logging(logging);
     let living = place(&sim, "apt_1_living");
     let bath = place(&sim, "apt_1_bath");
