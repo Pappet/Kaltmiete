@@ -1725,3 +1725,29 @@ fn shelter_with_home_counts_housed_starts_only() {
         &ev(AgentId(7), "shelter_bed_1", started)
     ));
 }
+
+/// Entwurf 8.1, 10: Die Bezieher stehen am Tag des Zahltags (Tag 8 im
+/// Report, Montag 08:00 der zweiten Woche) und gleich `BenefitStats` dieses
+/// Tages; an den Tagen davor 0.
+#[test]
+fn benefit_recipients_on_payday() {
+    let registry = registry();
+    let mut on_payday = 0;
+    let report = run_with_hook(&config(8, Vec::new()), &registry, |sim| {
+        on_payday = sim.world().resource::<BenefitStats>().count_on(7);
+    })
+    .unwrap();
+    assert!(on_payday > 0);
+    for d in &report.days[..7] {
+        assert_eq!(d.household.benefit_recipients, 0, "Tag {}", d.day);
+    }
+    assert_eq!(
+        report.days[7].household.benefit_recipients as usize,
+        on_payday
+    );
+    assert!(
+        report
+            .to_csv()
+            .contains(&format!("\n8,sozialleistung_bezieher,,{on_payday}\n"))
+    );
+}
