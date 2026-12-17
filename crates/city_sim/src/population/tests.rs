@@ -1361,6 +1361,11 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // Ware im Kiosk; ein Task nimmt sie erst mit der Selbstreparatur
             // (5.3).
             .filter(|id| !["goods.take_tools", "goods.take_spare_parts"].contains(&id.as_str()))
+            // Tafel (Issue #52, Entwurf 6.3, B3): In `mini` ist kein
+            // Haushalt tafelberechtigt (Kasse überall weit über 50 € je
+            // Mitglied), also startet `foodbank.take` nie. Den Weg prüfen
+            // die Tafel-Tests in `household/tests.rs`.
+            .filter(|id| id.as_str() != "foodbank.take")
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft

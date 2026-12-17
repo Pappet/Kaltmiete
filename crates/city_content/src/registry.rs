@@ -996,7 +996,8 @@ mod tests {
     }
 
     /// Entwurf #52, 2.8: höchstens ein Task je Haushaltsaufgabe; ohne Task
-    /// kein Befund. Der Content liefert seit Commit 7 genau einen Einkauf.
+    /// kein Befund. Der Content liefert seit Commit 7 genau einen Einkauf und
+    /// seit Commit 8 genau einen Gang zur Tafel.
     #[test]
     fn duplicate_household_task_rejected() {
         let mut reg = Registry::load_dir(content_dir()).unwrap();
@@ -1005,7 +1006,13 @@ mod tests {
             .values()
             .filter_map(|t| Some((t.id.as_str(), t.household?)))
             .collect();
-        assert_eq!(shipped, [("household.groceries", HouseholdKind::Groceries)]);
+        assert_eq!(
+            shipped,
+            [
+                ("household.food_bank", HouseholdKind::FoodBank),
+                ("household.groceries", HouseholdKind::Groceries),
+            ]
+        );
         reg.validate().unwrap();
         reg.tasks.get_mut("kiosk.snack").unwrap().household = Some(HouseholdKind::Groceries);
         assert_eq!(
@@ -1016,6 +1023,14 @@ mod tests {
             ]
         );
         reg.tasks.get_mut("kiosk.snack").unwrap().household = Some(HouseholdKind::FoodBank);
+        assert_eq!(
+            household_findings(&reg, "Haushaltsaufgabe"),
+            [
+                "References tasks.ron: ungültige Definition `kiosk.snack`: zweiter Task für \
+              die Haushaltsaufgabe FoodBank (schon `household.food_bank`)"
+            ]
+        );
+        reg.tasks.get_mut("kiosk.snack").unwrap().household = None;
         reg.validate().unwrap();
         // Ohne Haushalts-Task: kein Befund.
         for t in reg.tasks.values_mut() {

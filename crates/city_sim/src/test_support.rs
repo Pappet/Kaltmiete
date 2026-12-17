@@ -477,6 +477,10 @@ pub(crate) const HH_SHOPKEEPER: AgentId = AgentId(4);
 /// Startvorrat (0: die Tests beginnen mit leerem Kühlschrank, wie Abnahme 1
 /// des Entwurfs). Ohne Laufkundschaft.
 pub(crate) fn household_registry(roles: &[&str], stock: u32) -> Registry {
+    household_registry_in(roles, stock, false)
+}
+
+fn household_registry_in(roles: &[&str], stock: u32, food_bank: bool) -> Registry {
     use city_content::Supply;
     let mut reg =
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
@@ -485,7 +489,7 @@ pub(crate) fn household_registry(roles: &[&str], stock: u32) -> Registry {
         .map(|r| format!("\"{r}\""))
         .collect::<Vec<_>>()
         .join(", ");
-    let district = DISTRICT
+    let mut district = DISTRICT
         .replacen(
             "name: \"Wohnung 1\",",
             &format!(
@@ -499,6 +503,15 @@ pub(crate) fn household_registry(roles: &[&str], stock: u32) -> Registry {
             "        PortalDef(a: \"kiosk_floor\", b: \"street_main\", kind: Door(lockable: true), position: Some((4.0, 0.0))),\n    ],\n)",
             1,
         );
+    if food_bank {
+        district = district
+            .replacen("            ],\n        ),\n    ],\n    outdoor: [", FOOD_BANK_UNIT, 1)
+            .replacen(
+                "    ],\n)",
+                "        PortalDef(a: \"food_bank_room\", b: \"street_main\", kind: Door(lockable: true), position: Some((4.0, 0.0))),\n    ],\n)",
+                1,
+            );
+    }
     reg.load_district_str(&district).unwrap();
     reg.balance.businesses.walk_in.clear();
     reg.balance.household.start_pantry_per_member = 0;
@@ -518,6 +531,64 @@ pub(crate) fn household_registry(roles: &[&str], stock: u32) -> Registry {
     reg
 }
 
+/// Tafel als dritte Einheit des Testviertels (Di/Do/Sa 10:00–14:00 wie in
+/// `mini`), links unterhalb der Straße.
+const FOOD_BANK_UNIT: &str = r#"
+                UnitDef(
+                    id: "community",
+                    kind: Common,
+                    name: "Gemeindezentrum",
+                    rooms: [
+                        RoomDef(
+                            id: "food_bank_room",
+                            kind: "food_bank",
+                            floor: 0,
+                            rect: GridRect(x: 0, y: 14, w: 8, h: 6),
+                            access: Public,
+                            opening_hours: Some(OpeningHours(
+                                days: [Tuesday, Thursday, Saturday],
+                                open_minute: 600,
+                                close_minute: 840,
+                            )),
+                            capacity: 6,
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    ],
+    outdoor: ["#;
+
+/// Ausgaben der Tafel in der Tafel-Testwelt.
+pub(crate) const HH_FOOD_BANK_1: ObjectId = ObjectId(31);
+pub(crate) const HH_FOOD_BANK_2: ObjectId = ObjectId(32);
+
+/// [`household_registry`] mit Tafelraum `food_bank_room` (Raumtyp
+/// `food_bank`, Di/Do/Sa 10:00–14:00). Eigene Variante, damit die übrigen
+/// Haushaltstests mit leerer Kasse nicht tafelberechtigt werden.
+pub(crate) fn household_registry_with_food_bank(roles: &[&str], stock: u32) -> Registry {
+    household_registry_in(roles, stock, true)
+}
+
+/// [`household_world_from`] mit den zwei Ausgaben der Tafel
+/// ([`HH_FOOD_BANK_1`], [`HH_FOOD_BANK_2`]) aus
+/// [`household_registry_with_food_bank`].
+pub(crate) fn household_world_with_food_bank(
+    reg: &Registry,
+    seed: u64,
+    start: SimTime,
+) -> SimWorld {
+    let mut sim = SimWorld::new(seed, reg);
+    sim.world_mut().resource_mut::<crate::world::Clock>().now = start;
+    let bank = place(&sim, "food_bank_room");
+    for id in [HH_FOOD_BANK_1, HH_FOOD_BANK_2] {
+        sim.spawn_object(id, "food_bank_counter", bank).unwrap();
+    }
+    spawn_household_objects(&mut sim);
+    sim.populate_district(reg, "ai_test").unwrap();
+    sim
+}
+
 /// Haushalt-Testwelt (Entwurf 14.3, `household_world`) aus
 /// [`household_registry`]: Kühlschrank in `apt_1_living`, im Kiosk Theke,
 /// Schlange und zwei Auslagen, der Verkäufer [`HH_SHOPKEEPER`] (ohne
@@ -532,8 +603,15 @@ pub(crate) fn household_world(reg: &Registry, seed: u64) -> SimWorld {
 pub(crate) fn household_world_from(reg: &Registry, seed: u64, start: SimTime) -> SimWorld {
     let mut sim = SimWorld::new(seed, reg);
     sim.world_mut().resource_mut::<crate::world::Clock>().now = start;
-    let living = place(&sim, "apt_1_living");
-    let kiosk = place(&sim, "kiosk_floor");
+    spawn_household_objects(&mut sim);
+    sim.populate_district(reg, "ai_test").unwrap();
+    sim
+}
+
+/// Kühlschrank, Kiosk-Einrichtung und Verkäufer der Haushalt-Testwelt.
+fn spawn_household_objects(sim: &mut SimWorld) {
+    let living = place(sim, "apt_1_living");
+    let kiosk = place(sim, "kiosk_floor");
     for (id, ty, at) in [
         (HH_FRIDGE, "fridge", living),
         (HH_COUNTER, "kiosk_counter", kiosk),
@@ -543,15 +621,7 @@ pub(crate) fn household_world_from(reg: &Registry, seed: u64, start: SimTime) ->
     ] {
         sim.spawn_object(id, ty, at).unwrap();
     }
-    spawn_role_agent(
-        &mut sim,
-        HH_SHOPKEEPER.raw(),
-        "shopkeeper",
-        Some(kiosk),
-        kiosk,
-    );
-    sim.populate_district(reg, "ai_test").unwrap();
-    sim
+    spawn_role_agent(sim, HH_SHOPKEEPER.raw(), "shopkeeper", Some(kiosk), kiosk);
 }
 
 /// Mitglieder des einzigen Haushalts der Haushalt-Testwelt, nach `AgentId`.

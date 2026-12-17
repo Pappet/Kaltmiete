@@ -167,6 +167,26 @@ TasksFile(
             ],
             max_duration: Minutes(120),
         ),
+        // Haushaltsaufgabe Tafel (Issue #52, Notiz 0027): Portionen an der
+        // Tafel holen und einräumen. Kein Personal, keine Schlange: zwei
+        // Ausgaben; ist keine frei, entscheidet der Slot-Anspruch. Mit dem
+        // Erhalt ist die Aufgabe erledigt. `bind: "parcel"` bindet die
+        // erhaltene Ware; keine Kompensation, sie gehört dem Haushalt.
+        Task(
+            id: "household.food_bank",
+            name: "Zur Tafel",
+            household: FoodBank,
+            bind_at_start: { "bank": BestPlaceOfType("food_bank"), "home": Home },
+            conditions: [ AdmissionOpenOnArrival("$bank") ],
+            advertises: { "household": 40 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "foodbank.take", at: "$bank", bind: "parcel"),
+                GoTo("$home"),
+                Interact(id: "pantry.store", at: "$home"),
+            ],
+            max_duration: Minutes(120),
+        ),
         // Eigene Vorratsware aus der Tasche nach Hause bringen (Issue #52):
         // fängt Abbrüche nach dem Bezahlen auf. Kandidat nur, wenn der Agent
         // eigene Ware mit Tag `pantry` trägt (Vorprüfung vor der Schätzung).

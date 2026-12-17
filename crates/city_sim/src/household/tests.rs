@@ -8,7 +8,8 @@ use crate::goods::ItemLocation;
 use crate::scheduler::{AgentIndex, SimLod, WakeQueue};
 use crate::test_support::{GROCERIES_TASK, HH_FRIDGE, drain_household, place, set_needs};
 use crate::test_support::{
-    household_members, household_registry, household_world, household_world_from,
+    household_members, household_registry, household_registry_with_food_bank, household_world,
+    household_world_from, household_world_with_food_bank,
 };
 use crate::world::SimWorld;
 use city_core::ItemId;
@@ -1120,4 +1121,242 @@ fn start_pantry_is_counted_as_initial() {
         "Kiosk und Haushalte"
     );
     assert!(counters.sold.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Tafel (Commit 8, Entwurf 6)
+// ---------------------------------------------------------------------------
+
+const FOOD_BANK_TASK: &str = "household.food_bank";
+const FOOD_PARCEL: &str = "food_parcel";
+
+/// Tafel-Testwelt ab Dienstag 03:00 (Tafel Di 10:00–14:00) mit einer Kasse
+/// von `euros` für den einzigen Haushalt.
+fn food_bank_world(roles: &[&str], euros: i64, seed: u64) -> (SimWorld, HouseholdId, Vec<AgentId>) {
+    let reg = household_registry_with_food_bank(roles, 30);
+    let mut sim = household_world_with_food_bank(&reg, seed, SimTime::at(1, 3, 0));
+    let (hh, members) = household_members(&sim);
+    let account = AccountId::Household(hh);
+    drain_household(&mut sim, &account);
+    if euros > 0 {
+        credit(&mut sim, &account, Money::from_euros(euros));
+    }
+    (sim, hh, members)
+}
+
+fn food_bank_created(sim: &SimWorld) -> u64 {
+    sim.world()
+        .resource::<Items>()
+        .counters()
+        .created
+        .get(&(FOOD_PARCEL.to_owned(), crate::goods::CreateReason::FoodBank))
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Tafel-Portionen des Haushalts: im Kühlschrank, in Taschen und schon
+/// verbraucht.
+fn parcels_seen(sim: &SimWorld) -> u64 {
+    let items = sim.world().resource::<Items>();
+    let held: u64 = items
+        .iter()
+        .filter(|(_, i)| i.good == FOOD_PARCEL)
+        .map(|(_, i)| u64::from(i.qty))
+        .sum();
+    held + items
+        .counters()
+        .consumed
+        .get(FOOD_PARCEL)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Entwurf 6, 14.2 (`food_bank_preferred_when_eligible_and_open`,
+/// `food_bank_portions_counted_on_receipt`, `done_set_in_record_goods`):
+/// Berechtigt (30 € < 50 € je Mitglied) und Tafel heute offen → Aufgabe
+/// Tafel vor Kiosk. Die Zuständige holt den Bedarf bis zum Ziel (Di → Do:
+/// 2 Tage × 3 + Reserve 2 = 8), ohne Zahlung, als eigene Ware des Haushalts;
+/// Zähler je Haushalt gleich dem protokollierten Zufluss.
+#[test]
+fn food_bank_preferred_when_eligible_and_open() {
+    let (mut sim, hh, members) = food_bank_world(&["unemployed"], 30, 5);
+    let account = AccountId::Household(hh);
+    run_to_distribution(&mut sim, 1);
+    let chore = chores(&sim).active(hh).expect("Aufgabe").clone();
+    assert_eq!(chore.kind, HouseholdKind::FoodBank);
+    assert_eq!(chore.target, 8);
+    assert_eq!(assignee(&sim, hh), members[0]);
+    let mut events = Vec::new();
+    let mut t = SimTime::at(1, 4, 25);
+    while t <= SimTime::at(1, 16, 0) {
+        sim.run_until(t, true);
+        events.extend(sim.drain_task_events());
+        assert_in_progress_has_task(&sim);
+        t = t + SimTime::NEEDS_PERIOD;
+    }
+    let c = chores(&sim);
+    assert!(
+        matches!(c.days[&hh].current.as_ref().map(|c| (c.kind, c.status)),
+            Some((HouseholdKind::FoodBank, ChoreStatus::Done { agent, .. })) if agent == members[0]),
+        "{:?}",
+        c.days[&hh]
+    );
+    assert_eq!(c.counters.done[&HouseholdKind::FoodBank], 1);
+    assert!(!c.counters.done.contains_key(&HouseholdKind::Groceries));
+    assert!(c.counters.duplicate.is_empty());
+    assert_eq!(c.counters.food_bank_portions[&hh], 8);
+    assert_eq!(food_bank_created(&sim), 8);
+    assert_eq!(parcels_seen(&sim), 8);
+    // Die Portionen gehören dem Haushalt und liegen (bis auf Verbrauch) im
+    // Kühlschrank: `pantry.store` lagert `food_parcel` (Tag `pantry`) ein.
+    let items = sim.world().resource::<Items>();
+    assert!(
+        items
+            .iter()
+            .filter(|(_, i)| i.good == FOOD_PARCEL)
+            .all(|(_, i)| i.owner.as_ref() == Some(&account) && i.status == ItemStatus::Owned)
+    );
+    assert!(
+        items
+            .in_object(HH_FRIDGE)
+            .any(|(_, i)| i.good == FOOD_PARCEL),
+        "eingeräumt"
+    );
+    // Kein Geldfluss, kein Kauf am Kiosk.
+    assert_eq!(sold_groceries(&sim), 0);
+    assert!(
+        events
+            .iter()
+            .all(|e| e.task_id != FOOD_BANK_TASK
+                || !matches!(e.kind, TaskEventKind::GoodsPaid { .. }))
+    );
+    let started = events
+        .iter()
+        .filter(|e| e.task_id == FOOD_BANK_TASK && matches!(e.kind, TaskEventKind::Started { .. }))
+        .count();
+    assert_eq!(started, 1);
+}
+
+/// Entwurf 6.3, 5.10 (`food_bank_expired_falls_back_to_groceries`): Die
+/// Kasse steigt vor der Öffnung über die Schwelle (60 € < 100 € für zwei,
+/// dann 160 €). Die Zuständige ist kein Kandidat mehr, an ihrer Frist
+/// verfällt die Tafel-Aufgabe als `NotEligible` (`tried`), und am selben
+/// Tag entsteht eine offene Einkaufsaufgabe, die das andere Mitglied
+/// erledigt. Die Tafel gibt nichts aus. (Nach Entwurf 5.7 schließt die
+/// Frist die Zuständige vor der Prüfung der Erreichbarkeit aus; ein
+/// Haushalt aus einer Person kauft dann heute nicht mehr ein.)
+#[test]
+fn food_bank_expired_falls_back_to_groceries() {
+    let (mut sim, hh, _) = food_bank_world(&["unemployed", "unemployed"], 60, 6);
+    let account = AccountId::Household(hh);
+    run_to_distribution(&mut sim, 1);
+    assert_eq!(
+        chores(&sim).active(hh).unwrap().kind,
+        HouseholdKind::FoodBank
+    );
+    let first = assignee(&sim, hh);
+    sim.run_until(SimTime::at(1, 9, 30), true);
+    credit(&mut sim, &account, Money::from_euros(100));
+    sim.run_until(SimTime::at(1, 18, 0), true);
+    let c = chores(&sim);
+    assert_eq!(
+        c.counters
+            .expired
+            .get(&(HouseholdKind::FoodBank, ExpireReason::NotEligible)),
+        Some(&1),
+        "{:?}",
+        c.counters
+    );
+    assert!(c.days[&hh].tried.contains(&HouseholdKind::FoodBank));
+    assert_eq!(c.counters.done.get(&HouseholdKind::Groceries), Some(&1));
+    assert!(matches!(
+        c.days[&hh].current.as_ref().map(|c| (c.kind, c.origin, c.status)),
+        Some((HouseholdKind::Groceries, TaskOrigin::Spontaneous, ChoreStatus::Done { agent, .. }))
+            if agent != first
+    ));
+    assert!(!c.counters.food_bank_portions.contains_key(&hh));
+    assert_eq!(food_bank_created(&sim), 0);
+    assert!(sold_groceries(&sim) > 0);
+}
+
+/// Entwurf 6.3: Ohne Berechtigung (Kasse 500 € für ein Mitglied) ist am
+/// Dienstag der Kiosk dran, nicht die Tafel; an der Ausgabe meldet der
+/// Vertrag `ConditionFailed(FoodBankEligible)` (echter Content, einziger
+/// Slot ist der zahlende).
+#[test]
+fn food_bank_not_eligible_uses_kiosk() {
+    let (mut sim, hh, members) = food_bank_world(&["unemployed"], 500, 7);
+    run_to_distribution(&mut sim, 1);
+    assert_eq!(
+        chores(&sim).active(hh).unwrap().kind,
+        HouseholdKind::Groceries
+    );
+    sim.run_until(SimTime::at(1, 10, 30), true);
+    let agent = entity(&sim, members[0]);
+    let counter = sim.world().resource::<crate::objects::ObjectIndex>().0
+        [&crate::test_support::HH_FOOD_BANK_1];
+    let err = sim
+        .start_interaction(
+            agent,
+            counter,
+            "foodbank.take",
+            crate::objects::InteractionContext::npc(true, false),
+        )
+        .unwrap_err();
+    assert_eq!(
+        err,
+        crate::objects::InteractionError::ConditionFailed(
+            city_core::rules::Condition::FoodBankEligible
+        )
+    );
+    assert_eq!(food_bank_created(&sim), 0);
+}
+
+/// Montag: Die Tafel hat zu (Di/Do/Sa). Ein berechtigter Haushalt mit Geld
+/// für eine Portion bekommt die Einkaufsaufgabe.
+#[test]
+fn food_bank_closed_today_uses_kiosk() {
+    let reg = household_registry_with_food_bank(&["unemployed"], 30);
+    let mut sim = household_world_with_food_bank(&reg, 8, SimTime::at(0, 3, 0));
+    let (hh, _) = household_members(&sim);
+    let account = AccountId::Household(hh);
+    drain_household(&mut sim, &account);
+    credit(&mut sim, &account, Money::from_euros(30));
+    run_to_distribution(&mut sim, 0);
+    assert_eq!(
+        chores(&sim).active(hh).unwrap().kind,
+        HouseholdKind::Groceries
+    );
+}
+
+/// Ereignissprung == voller Lauf mit Tafel (Entwurf 11.2).
+#[test]
+fn event_jump_equals_full_run_with_food_bank() {
+    let run = |fast: bool| {
+        let (mut sim, _, _) = food_bank_world(&["unemployed", "unemployed"], 30, 9);
+        let mut hashes = Vec::new();
+        for t in [
+            SimTime::at(1, 4, 30),
+            SimTime::at(1, 11, 0),
+            SimTime::at(1, 14, 0),
+            SimTime::at(2, 0, 0),
+        ] {
+            sim.run_until(t, fast);
+            hashes.push((sim.state_hash(), chores(&sim).clone()));
+        }
+        hashes
+    };
+    let full = run(false);
+    assert_eq!(full, run(true));
+    assert!(
+        full.last()
+            .unwrap()
+            .1
+            .counters
+            .food_bank_portions
+            .values()
+            .sum::<u64>()
+            > 0,
+        "Tafel genutzt"
+    );
 }

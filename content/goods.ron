@@ -43,6 +43,20 @@ GoodsFile(
             purchase_price: 140,
             gains: {},
         ),
+        // Tafel-Portion (Issue #52, 2.6): entsteht an der Tafelausgabe als
+        // Zufluss aus der Außenwelt (`ReceiveGoods`, `CreateReason::FoodBank`),
+        // Eigentümer der Haushalt. Wie `groceries` eine gekochte Mahlzeit je
+        // Portion (`ingredient`), darf in den Kühlschrank (`pantry`). Der Preis
+        // ist ein Nennwert (die Ladeprüfung verlangt > 0); gebucht wird er nie,
+        // und die Ware steht in keinem Sortiment (Ladeprüfung).
+        Good(
+            id: "food_parcel",
+            name: "Tafel-Portion",
+            tags: ["ingredient", "pantry", "food_bank"],
+            price: 250,
+            purchase_price: 0,
+            gains: {},
+        ),
         // Kiosk-Sortiment (Issue #51, Notiz 0010): Ware ohne Verzehr. Die
         // Tags folgen dem Beispiel für die Selbstreparatur (5.3) im
         // Projektplan (`InventoryHasTag("toolbox")`, `ConsumeTag("part_valve")`).

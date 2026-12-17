@@ -1022,6 +1022,11 @@ DistrictDef(
                             access: Public,
                             opening_hours: Some(OpeningHours(days: [Tuesday, Thursday, Saturday], open_minute: 600, close_minute: 840)),
                             capacity: 20,
+                            // Tafel (Issue #52): zwei Ausgaben ohne Personal.
+                            objects: [
+                                PlacedObjectDef(id: "food_bank_counter_1", object_type: "food_bank_counter"),
+                                PlacedObjectDef(id: "food_bank_counter_2", object_type: "food_bank_counter"),
+                            ],
                         ),
                         RoomDef(
                             id: "shelter_dorm",

@@ -256,6 +256,23 @@ ObjectsFile(
             interactions: ["staff.meal"],
             price: 150,
         ),
+        // Tafelausgabe (Issue #52, Notiz 0027): ein Kundenplatz je Objekt wie
+        // die Stehtische; zwei Ausgaben im Raum `food_bank`. Kein Personal.
+        // Verschleiß 0: Die Ausgabe bricht in #52 nicht, #54 kann eine Rate
+        // setzen.
+        ObjectType(
+            id: "food_bank_counter",
+            name: "Tafelausgabe",
+            model: "props/shop/food_bank_counter.glb",
+            tags: ["food_bank"],
+            state: { "broken": Bool(false) },
+            wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 1.0),
+            slots: [
+                Slot(id: "customer", offset: (0.0, 0.0, 0.8), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: ["foodbank.take"],
+            price: 300,
+        ),
         // Kühlschrank (Issue #49, F6 aus #61): Vorrat des Haushalts. Kein
         // Pflichtobjekt einer Wohnung (`validation.ron`). `pantry.take` holt
         // eine eigene Zutat für `food.cook` (Issue #52).

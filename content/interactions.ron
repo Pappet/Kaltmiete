@@ -358,6 +358,23 @@ InteractionsFile(
             effects: [ TakeGoodsForPantry(good: "groceries", max_per_member: 12) ],
             advertises: {},
         ),
+        // Tafel (Issue #52, Notiz 0027): Ausgabe ohne Personal, keine Kasse.
+        // Berechtigt ist ein Haushalt, dessen Kasse unter der Schwelle je
+        // Mitglied liegt (`balance.ron`, `household`). Die Portionen entstehen
+        // in der Tasche als eigene Ware des Haushalts; Menge aus dem Bedarf,
+        // höchstens 12 je Mitglied. Nur NPCs in Tasks (`household.food_bank`).
+        Interaction(
+            id: "foodbank.take",
+            name: "Lebensmittel an der Tafel holen",
+            tags: ["foodbank.take"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken"), FoodBankEligible ],
+            duration: Range(Minutes(3), Minutes(5)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ ReceiveGoods(good: "food_parcel", per_member: 12) ],
+            advertises: {},
+        ),
         // Bezahlen an der Kasse (Issue #49): zwei Akteure wie
         // `counter.handover` (#48). Die Kundin steht zuerst; nur ihr Slot
         // prüft die Waren-Bedingungen und zahlt (eine Buchung Haushalt →
