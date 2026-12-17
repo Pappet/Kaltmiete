@@ -114,12 +114,15 @@ DistrictDef(
                             rect: GridRect(x: 24, y: -24, w: 16, h: 14),
                             access: HouseholdOnly,
                             capacity: 3,
+                            // Startwerte der Spielerwohnung (Issue #54, O7): schwache
+                            // Heizung, durchgelegenes Bett, tropfender Hahn. Alle über
+                            // ihrer Ausfallschwelle; in 7 Tagen fällt nichts aus.
                             objects: [
-                                PlacedObjectDef(id: "a_flat_2_radiator", object_type: "radiator"),
-                                PlacedObjectDef(id: "a_flat_2_bed", object_type: "bed"),
+                                PlacedObjectDef(id: "a_flat_2_radiator", object_type: "radiator", condition: Some(48)),
+                                PlacedObjectDef(id: "a_flat_2_bed", object_type: "bed", condition: Some(35)),
                                 PlacedObjectDef(id: "a_flat_2_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_2_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "a_flat_2_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "a_flat_2_faucet", object_type: "faucet", condition: Some(45)),
                             ],
                         ),
                         RoomDef(

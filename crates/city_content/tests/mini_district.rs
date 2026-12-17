@@ -582,3 +582,59 @@ fn mini_households_have_beds_and_bath() {
     }
     assert_eq!(households, 13);
 }
+
+/// Startzustand (Issue #54, O7): In `mini` ist ab Start nur die
+/// Spielerwohnung `a_flat_2` abgenutzt (Hahn 45, Heizung 48, Bett 35), alle
+/// anderen Objekte starten bei 100. Ohne Nutzung (keine NPC-Bewohner) liegen
+/// die drei nach 7 Tagen Tagesverschleiß noch über ihrer Ausfallschwelle.
+#[test]
+fn only_player_flat_starts_worn() {
+    let reg = registry();
+    let (def, _) = mini(&reg);
+    let mut worn = BTreeMap::new();
+    let mut objects = Vec::new();
+    for building in &def.buildings {
+        for unit in &building.units {
+            for room in &unit.rooms {
+                objects.extend(room.objects.iter().map(|o| (unit.id.as_str(), o)));
+            }
+        }
+    }
+    for zone in &def.outdoor {
+        objects.extend(zone.objects.iter().map(|o| (zone.id.as_str(), o)));
+    }
+    for place in &def.outside_world {
+        objects.extend(place.objects.iter().map(|o| (place.id.as_str(), o)));
+    }
+    for (owner, obj) in objects {
+        if let Some(condition) = obj.condition {
+            assert_eq!(owner, "a_flat_2", "{} abgenutzt", obj.id);
+            worn.insert(obj.id.as_str(), (obj.object_type.as_str(), condition));
+        }
+    }
+    assert_eq!(
+        worn.iter()
+            .map(|(id, (_, c))| (*id, *c))
+            .collect::<Vec<_>>(),
+        [
+            ("a_flat_2_bed", 35),
+            ("a_flat_2_faucet", 45),
+            ("a_flat_2_radiator", 48)
+        ]
+    );
+    let player_flat = apartments(def)
+        .into_iter()
+        .find(|(_, u)| u.id == "a_flat_2")
+        .expect("a_flat_2 fehlt")
+        .1;
+    assert_eq!(player_flat.occupancy, Some(Occupancy::Player));
+    for (id, (object_type, condition)) in worn {
+        let wear = &reg.objects[object_type].wear;
+        let after_week = f32::from(condition) - 7.0 * wear.per_day;
+        assert!(
+            after_week > f32::from(wear.failure_below),
+            "{id}: nach 7 Tagen {after_week}, Schwelle {}",
+            wear.failure_below
+        );
+    }
+}
