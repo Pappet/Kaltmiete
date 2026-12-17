@@ -563,6 +563,8 @@ pub fn advance_interactions(world: &mut World) {
             .collect()
     };
     finished_rows.sort_by_key(|(id, _, _)| *id);
+    // Ausfälle nach Nutzung (Issue #54): Flag sofort, Defekt nach der Schleife.
+    let mut failed: Vec<ObjectId> = Vec::new();
 
     for (agent_id, agent_entity, active) in finished_rows {
         // Veraltete Zeile: Die Interaktion wurde in diesem Durchlauf schon
@@ -613,6 +615,15 @@ pub fn advance_interactions(world: &mut World) {
             advance_needs(needs, active.ends_at, &rates, &gains);
         }
 
+        let wear = world
+            .get::<SmartObject>(active.object_entity)
+            .and_then(|o| {
+                world
+                    .resource::<crate::maintenance::WearCatalog>()
+                    .0
+                    .get(&o.type_id)
+                    .copied()
+            });
         let mut obj_state = world.get_mut::<ObjectState>(active.object_entity);
         if let (Some(interaction), Some(needs)) = (interaction.as_ref(), needs.as_mut()) {
             let state = obj_state.as_deref_mut().filter(|_| applies_once);
@@ -621,6 +632,23 @@ pub fn advance_interactions(world: &mut World) {
             for (need_id, delta) in &settled.plan.gains {
                 let entry = needs.values.entry(need_id.clone()).or_insert(0.0);
                 *entry = (*entry + *delta as f32).clamp(0.0, 100.0);
+            }
+        }
+        // Issue #54 (Entwurf 3.1): Verschleiß je Nutzung, dann Ausfallwurf
+        // (aktive Objekte). Nur beim zahlenden/ersten Mitglied, nicht bei
+        // Reparaturen (`SetCondition`). Das Flag steht sofort, im selben
+        // Zugriff: `finish_interaction` kann im selben Tick den nächsten
+        // Schritt am selben Objekt starten und muss es schon kaputt sehen.
+        if let (Some(spec), Some(interaction), Some(state)) = (
+            wear.filter(|_| applies_once),
+            interaction.as_ref(),
+            obj_state.as_deref_mut(),
+        ) && !crate::maintenance::sets_condition(interaction)
+        {
+            crate::maintenance::wear_on_use(state, &spec);
+            if crate::maintenance::failure_roll_state(state, &spec) {
+                state.set_flag(crate::household::BROKEN_FLAG, true);
+                failed.push(active.object_id);
             }
         }
         if let Some(state) = obj_state.as_deref_mut() {
@@ -642,6 +670,12 @@ pub fn advance_interactions(world: &mut World) {
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“). Genommene
         // und bezahlte Posten gehen an den Schritt (`bind`, Entlastung).
         crate::execution::finish_interaction(world, agent_id, agent_entity, now, outcome);
+    }
+    // Defekte in `ObjectId`-Reihenfolge; `settle_queues` folgt in der Kette.
+    failed.sort_unstable();
+    failed.dedup();
+    for object in failed {
+        crate::maintenance::register_failure(world, object, crate::maintenance::FailureOrigin::Use);
     }
 }
 

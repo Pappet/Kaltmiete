@@ -9,12 +9,25 @@
 //! (`ObjectState::wear_rng`), wenn sein Typ ausfallen kann und sein Ort ein
 //! Eigentümerkonto hat (Entwurf 1.1, 3.5; O19: Objekte der Stadt fallen in
 //! #54 nicht aus).
+//!
+//! Zur Laufzeit (Entwurf 3): Verschleiß je Nutzung in
+//! `objects::advance_interactions` mit Ausfallwurf der aktiven Objekte,
+//! Verschleiß je Tag in [`maintenance_tick`] (gestaffelt 04:00–05:15) mit
+//! Ausfallwurf der passiven. Jeder Ausfall läuft über [`register_failure`]
+//! und legt einen [`Defect`] an; die Defekte stehen im Hash.
 
+use crate::determinism::StateHasher;
 use crate::economy::{AccountId, CITY_OWNER};
+use crate::household::{BROKEN_FLAG, is_broken};
+use crate::objects::{ObjectIndex, ObjectState, SmartObject};
+use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{Registry, WearProfile};
-use city_core::PlaceId;
-use std::collections::BTreeMap;
+use city_content::{Interaction, Registry, WearProfile};
+use city_core::rules::Effect;
+use city_core::{ObjectId, PlaceId, SimTime};
+use rand_chacha::ChaCha8Rng;
+use rand_chacha::rand_core::Rng;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Verschleißprofil in Tausendsteln Zustandspunkten (100 Punkte = 100 000),
 /// beim Laden einmal umgerechnet. `failure_scale` ist im Content ein `f32`;
@@ -127,6 +140,564 @@ impl OwnerDirectory {
     pub fn owner_of(&self, place: PlaceId) -> Option<&AccountId> {
         self.by_place.get(&place)
     }
+}
+
+/// Ausfallwahrscheinlichkeit in ppm (0..=1 000 000), ganzzahlig:
+/// `(below − c) / scale` = `(below_milli − c_milli) · 1000 / scale` ppm,
+/// gekappt auf 1 000 000. 0, wenn `c_milli >= below_milli` oder das Profil
+/// keinen Ausfall kennt.
+pub fn failure_ppm(spec: &WearSpec, condition_milli: u32) -> u32 {
+    if !spec.can_fail() || spec.failure_scale == 0 || condition_milli >= spec.failure_below_milli {
+        return 0;
+    }
+    let gap = u64::from(spec.failure_below_milli - condition_milli);
+    (gap * 1000 / u64::from(spec.failure_scale)).min(1_000_000) as u32
+}
+
+/// Würfelt nur unterhalb der Schwelle (sonst wird nichts gezogen, die Folge
+/// des Objekt-RNG bleibt unverändert): `next_u64() % 1 000 000 < ppm`.
+pub fn failure_roll(rng: &mut ChaCha8Rng, spec: &WearSpec, condition_milli: u32) -> bool {
+    let ppm = failure_ppm(spec, condition_milli);
+    if ppm == 0 {
+        return false;
+    }
+    rng.next_u64() % 1_000_000 < u64::from(ppm)
+}
+
+/// Ausfallwurf am Objekt (Entwurf 3.3): kein Wurf, wenn es schon kaputt ist,
+/// über der Schwelle liegt oder keinen eigenen Zufall hat (Typ kann nicht
+/// ausfallen, Ort ohne Eigentümerkonto, Testaufbau über `from_type`). Setzt
+/// das Flag nicht; das tut der Aufrufer im selben Zugriff.
+pub(crate) fn failure_roll_state(state: &mut ObjectState, spec: &WearSpec) -> bool {
+    if is_broken(state) {
+        return false;
+    }
+    let condition = state.condition_milli;
+    let Some(rng) = state.wear_rng.as_mut() else {
+        return false;
+    };
+    failure_roll(rng, spec, condition)
+}
+
+/// Verschleiß je Nutzung (Entwurf 3.1), gesättigt bei 0.
+pub(crate) fn wear_on_use(state: &mut ObjectState, spec: &WearSpec) {
+    state.condition_milli = state.condition_milli.saturating_sub(spec.per_use_milli);
+}
+
+/// Setzt die Interaktion den Zustand (`SetCondition`, alle `repair.*`)? Dann
+/// verschleißt sie nicht (Entwurf 3.1).
+pub(crate) fn sets_condition(interaction: &Interaction) -> bool {
+    interaction
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::SetCondition { .. }))
+}
+
+/// Zahl der Staffeln des Tagesverschleißes: Objekt `id` verschleißt in der
+/// Staffel `id % 16`, also um 04:00 + 5 min · (`id % 16`).
+pub const WEAR_SLOTS: usize = 16;
+/// Beginn des Tagesverschleißes (Tick des Tages, 04:00).
+pub const DAILY_WEAR_START: u64 = 4 * SimTime::TICKS_PER_HOUR;
+
+/// Staffel des Tagesverschleißes für ein Objekt.
+pub fn wear_slot(id: ObjectId) -> usize {
+    (id.raw() % WEAR_SLOTS as u32) as usize
+}
+
+/// Staffel des Tagesverschleißes für den Rastertick `now`, sonst `None`:
+/// `[04:00, 04:00 + 16 · 5 min)`, gerechnet in Ticks.
+pub fn daily_wear_slot(now: SimTime) -> Option<usize> {
+    let tick = now.tick_of_day();
+    let end = DAILY_WEAR_START + WEAR_SLOTS as u64 * SimTime::NEEDS_PERIOD;
+    if !now.is_aligned(SimTime::NEEDS_PERIOD) || !(DAILY_WEAR_START..end).contains(&tick) {
+        return None;
+    }
+    Some(((tick - DAILY_WEAR_START) / SimTime::NEEDS_PERIOD) as usize)
+}
+
+/// Objekte mit Verschleiß je Staffel, je Staffel aufsteigend nach `ObjectId`.
+/// Beim Spawnen gefüllt, abgeleitet, nicht im Hash.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct WearSlots(pub [Vec<ObjectId>; WEAR_SLOTS]);
+
+impl WearSlots {
+    pub(crate) fn insert(&mut self, id: ObjectId) {
+        let slot = &mut self.0[wear_slot(id)];
+        if let Err(at) = slot.binary_search(&id) {
+            slot.insert(at, id);
+        }
+    }
+}
+
+/// Nummer einer Einheit in [`UnitIndex`].
+pub type UnitNr = u32;
+
+/// Einheit eines Objekts: `<viertel>/<einheit>` (wie `RoomClimate`). Kopien
+/// des Viertels teilen Einheits-IDs, deshalb mit Viertel.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UnitKey(pub String);
+
+/// Ort → Einheitennummer, beim Bevölkern aus dem Viertel abgeleitet
+/// (Einheiten in Reihenfolge der Viertel und `PlaceId`), nicht im Hash
+/// (Entwurf 1.4, Kritik 2 K6). Dazu die Einheiten mit möglichem Melder: die
+/// Wohnungen der NPC-Haushalte und die Einheiten, in denen jemand Personal
+/// ist. Nur deren Defekte kommen in [`Defects::unreported`].
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct UnitIndex {
+    pub by_place: BTreeMap<PlaceId, UnitNr>,
+    /// Lesbarer Schlüssel je Nummer.
+    pub keys: Vec<UnitKey>,
+    pub with_reporter: BTreeSet<UnitNr>,
+}
+
+impl UnitIndex {
+    /// Trägt die Einheiten des Viertels `district_id` ein.
+    pub(crate) fn add_district(&mut self, registry: &Registry, district_id: &str) {
+        let Some(layout) = registry.district_layout(district_id) else {
+            return;
+        };
+        let mut places: Vec<PlaceId> = layout.place_ids().values().copied().collect();
+        places.sort_unstable();
+        let mut numbers: BTreeMap<String, UnitNr> = BTreeMap::new();
+        for place in places {
+            let Some(unit) = layout.place_meta(place).and_then(|m| m.unit_id.as_ref()) else {
+                continue;
+            };
+            let nr = *numbers.entry(unit.clone()).or_insert_with(|| {
+                self.keys.push(UnitKey(format!("{district_id}/{unit}")));
+                (self.keys.len() - 1) as UnitNr
+            });
+            self.by_place.insert(place, nr);
+        }
+    }
+
+    pub fn unit_of(&self, place: PlaceId) -> Option<UnitNr> {
+        self.by_place.get(&place).copied()
+    }
+
+    pub fn key(&self, nr: UnitNr) -> Option<&UnitKey> {
+        self.keys.get(nr as usize)
+    }
+}
+
+/// Einheiten mit möglichem Melder im Zustand der Welt (Entwurf 1.4, 4.1):
+/// Wohnungen von Haushalten mit Mitgliedern und jede Einheit, in der ein
+/// Agent mit Rolle Personal ist. Gerechnet beim Bevölkern und von
+/// `indexes_match_rebuild`.
+pub(crate) fn units_with_reporter(world: &mut World) -> BTreeSet<UnitNr> {
+    let index = world.resource::<UnitIndex>();
+    let mut units: BTreeSet<UnitNr> = world
+        .resource::<crate::population::Households>()
+        .0
+        .values()
+        .filter(|hh| !hh.members.is_empty())
+        .filter_map(|hh| index.unit_of(hh.home))
+        .collect();
+    let places: Vec<(PlaceId, UnitNr)> = index.by_place.iter().map(|(&p, &n)| (p, n)).collect();
+    let mut q = world.query_filtered::<Entity, With<crate::day_plan::Role>>();
+    let staff: Vec<Entity> = q.iter(world).collect();
+    for entity in staff {
+        for &(place, nr) in &places {
+            if !units.contains(&nr) && crate::ai::agent_is_staff_at(world, entity, place) {
+                units.insert(nr);
+            }
+        }
+    }
+    units
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DefectId(pub u32);
+
+/// Wie ein Defekt entstand. Nur anhängen; feste Hash-Kennung.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureOrigin {
+    /// Ab Start kaputt (Viertel oder Szenario) (0).
+    Start,
+    /// Ausfallwurf nach einer Nutzung (1).
+    Use,
+    /// Ausfallwurf im Tagestakt (2).
+    Day,
+    /// Testhaken `fail_object_for_test` (3).
+    Test,
+}
+
+impl FailureOrigin {
+    const fn hash_tag(self) -> u64 {
+        match self {
+            FailureOrigin::Start => 0,
+            FailureOrigin::Use => 1,
+            FailureOrigin::Day => 2,
+            FailureOrigin::Test => 3,
+        }
+    }
+}
+
+/// Ein Ausfall (Entwurf 1.4). Ein Objekt hat höchstens einen offenen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Defect {
+    pub id: DefectId,
+    pub object: ObjectId,
+    pub type_id: String,
+    pub place: PlaceId,
+    /// `None` für Objekte ohne Einheit (Außenwelt, Straße): nie gemeldet.
+    pub unit: Option<UnitKey>,
+    /// Eigentümerkonto des Gebäudes; `None` ohne Konto (`city`) oder ohne
+    /// Gebäude.
+    pub owner: Option<AccountId>,
+    pub origin: FailureOrigin,
+    pub failed_at: SimTime,
+    pub fixed_at: Option<SimTime>,
+}
+
+impl Defect {
+    /// Noch nicht gemeldet (die Meldung kommt mit Commit 4).
+    pub fn is_unreported(&self) -> bool {
+        true
+    }
+
+    fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(u64::from(self.id.0));
+        h.write_u64(u64::from(self.object.raw()));
+        h.write_str(&self.type_id);
+        h.write_u64(u64::from(self.place.raw()));
+        match &self.unit {
+            Some(unit) => {
+                h.write_u64(1);
+                h.write_str(&unit.0);
+            }
+            None => h.write_u64(0),
+        }
+        match &self.owner {
+            Some(owner) => {
+                h.write_u64(1);
+                owner.hash_into(h);
+            }
+            None => h.write_u64(0),
+        }
+        h.write_u64(self.origin.hash_tag());
+        h.write_u64(self.failed_at.ticks());
+        hash_time(h, self.fixed_at);
+    }
+}
+
+fn hash_time(h: &mut StateHasher, t: Option<SimTime>) {
+    match t {
+        Some(t) => {
+            h.write_u64(1);
+            h.write_u64(t.ticks());
+        }
+        None => h.write_u64(0),
+    }
+}
+
+fn hash_counts(h: &mut StateHasher, map: &BTreeMap<String, u64>) {
+    h.write_u64(map.len() as u64);
+    for (k, v) in map {
+        h.write_str(k);
+        h.write_u64(*v);
+    }
+}
+
+/// Zähler je Objekttyp (Entwurf 1.4, im Hash). Alle Felder entstehen schon
+/// hier, damit spätere Commits den Hash ohne Defekte nicht ändern.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DefectCounters {
+    /// Je Objekttyp: Ausfälle, Meldungen, Behebungen (mit und ohne Meldung).
+    pub failures: BTreeMap<String, u64>,
+    pub reports: BTreeMap<String, u64>,
+    pub fixes: BTreeMap<String, u64>,
+    /// Je Objekttyp: Behebungen gemeldeter Defekte (Nenner des Mittels).
+    pub reported_fixes: BTreeMap<String, u64>,
+    /// Je Objekttyp: Summe und Maximum der Ticks Meldung → Behebung.
+    pub reaction_ticks: BTreeMap<String, u64>,
+    pub reaction_max_ticks: BTreeMap<String, u64>,
+    /// Aufträge, die die Eigentümer-Regel mangels Geld verschoben hat.
+    pub deferred_for_funds: u64,
+}
+
+impl DefectCounters {
+    fn hash_into(&self, h: &mut StateHasher) {
+        hash_counts(h, &self.failures);
+        hash_counts(h, &self.reports);
+        hash_counts(h, &self.fixes);
+        hash_counts(h, &self.reported_fixes);
+        hash_counts(h, &self.reaction_ticks);
+        hash_counts(h, &self.reaction_max_ticks);
+        h.write_u64(self.deferred_for_funds);
+    }
+}
+
+/// Offene und behobene Defekte (Entwurf 1.4, im Hash bis auf die Indizes).
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Defects {
+    /// Offene Defekte (nicht behoben), nach ID.
+    pub open: BTreeMap<DefectId, Defect>,
+    /// Behobene, `retain_closed_days` lang; danach beim Takt um 04:00
+    /// entfernt.
+    pub closed: BTreeMap<DefectId, Defect>,
+    pub next_id: u32,
+    pub counters: DefectCounters,
+    /// Abgeleitet, nicht im Hash: offener Defekt je Objekt.
+    pub by_object: BTreeMap<ObjectId, DefectId>,
+    /// Abgeleitet, nicht im Hash: ungemeldete offene Defekte je Einheit, nur
+    /// Einheiten mit möglichem Melder ([`UnitIndex::with_reporter`]).
+    pub unreported: BTreeMap<UnitNr, BTreeSet<DefectId>>,
+}
+
+impl Defects {
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(u64::from(self.next_id));
+        for map in [&self.open, &self.closed] {
+            h.write_u64(map.len() as u64);
+            for defect in map.values() {
+                defect.hash_into(h);
+            }
+        }
+        self.counters.hash_into(h);
+    }
+
+    /// Offener Defekt am Objekt.
+    pub fn open_at(&self, object: ObjectId) -> Option<&Defect> {
+        self.open.get(self.by_object.get(&object)?)
+    }
+
+    /// Die abgeleiteten Indizes aus dem gehashten Zustand neu gebaut
+    /// (Prüfung `indexes_match_rebuild`).
+    pub fn rebuilt_indexes(
+        &self,
+        units: &UnitIndex,
+    ) -> (
+        BTreeMap<ObjectId, DefectId>,
+        BTreeMap<UnitNr, BTreeSet<DefectId>>,
+    ) {
+        let by_object = self.open.values().map(|d| (d.object, d.id)).collect();
+        let mut unreported: BTreeMap<UnitNr, BTreeSet<DefectId>> = BTreeMap::new();
+        for d in self.open.values().filter(|d| d.is_unreported()) {
+            if let Some(nr) = units.unit_of(d.place)
+                && units.with_reporter.contains(&nr)
+            {
+                unreported.entry(nr).or_default().insert(d.id);
+            }
+        }
+        (by_object, unreported)
+    }
+}
+
+/// Regeln der Instandhaltung aus `balance.maintenance`, abgeleitet.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct MaintenanceRules {
+    /// Behobene Defekte so viele Ticks behalten.
+    pub retain_closed_ticks: u64,
+}
+
+impl MaintenanceRules {
+    pub fn from_registry(registry: &Registry) -> Self {
+        Self {
+            retain_closed_ticks: u64::from(registry.balance.maintenance.retain_closed_days)
+                * SimTime::TICKS_PER_DAY,
+        }
+    }
+}
+
+/// Ereignis der Instandhaltung (Debug, nicht im Hash; Entwurf 1.11).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MaintenanceEvent {
+    pub at: SimTime,
+    pub kind: MaintenanceEventKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MaintenanceEventKind {
+    Failed {
+        object: ObjectId,
+        defect: DefectId,
+        origin: FailureOrigin,
+    },
+}
+
+/// Höchstens so viele Ereignisse im Puffer; ältere fallen heraus.
+pub const MAINTENANCE_EVENTS_CAP: usize = 4096;
+
+/// Zeitleiste der Instandhaltung nach dem Muster von `TaskEvents`: für
+/// Tests der Kausalkette, Monitor und Report. Nicht im Hash.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct MaintenanceEvents(pub VecDeque<MaintenanceEvent>);
+
+impl MaintenanceEvents {
+    pub(crate) fn push(&mut self, at: SimTime, kind: MaintenanceEventKind) {
+        if self.0.len() >= MAINTENANCE_EVENTS_CAP {
+            self.0.pop_front();
+        }
+        self.0.push_back(MaintenanceEvent { at, kind });
+    }
+}
+
+/// Der einzige Weg zu einem Defekt (Entwurf 3.4): setzt das Flag `broken`,
+/// weckt Schlangen am Ort, legt den Defekt an und meldet `Failed`. Ein
+/// Objekt mit offenem Defekt bleibt unverändert (`None`), ebenso ein
+/// unbekanntes. Außerhalb des Zeitplans ruft der Aufrufer danach
+/// `settle_queues`.
+pub fn register_failure(
+    world: &mut World,
+    object: ObjectId,
+    origin: FailureOrigin,
+) -> Option<DefectId> {
+    if world.resource::<Defects>().by_object.contains_key(&object) {
+        return None;
+    }
+    let entity = *world.resource::<ObjectIndex>().0.get(&object)?;
+    let (type_id, place) = {
+        let obj = world.get::<SmartObject>(entity)?;
+        (obj.type_id.clone(), obj.place)
+    };
+    world
+        .get_mut::<ObjectState>(entity)?
+        .set_flag(BROKEN_FLAG, true);
+    crate::queues::touch_object(world, object);
+    let now = world.resource::<Clock>().now;
+    let units = world.resource::<UnitIndex>();
+    let unit_nr = units.unit_of(place);
+    let unit = unit_nr.and_then(|nr| units.key(nr)).cloned();
+    let reportable = unit_nr.filter(|nr| units.with_reporter.contains(nr));
+    let owner = world.resource::<OwnerDirectory>().owner_of(place).cloned();
+    let mut defects = world.resource_mut::<Defects>();
+    let id = DefectId(defects.next_id);
+    defects.next_id += 1;
+    *defects
+        .counters
+        .failures
+        .entry(type_id.clone())
+        .or_default() += 1;
+    defects.open.insert(
+        id,
+        Defect {
+            id,
+            object,
+            type_id,
+            place,
+            unit,
+            owner,
+            origin,
+            failed_at: now,
+            fixed_at: None,
+        },
+    );
+    defects.by_object.insert(object, id);
+    if let Some(nr) = reportable {
+        defects.unreported.entry(nr).or_default().insert(id);
+    }
+    world.resource_mut::<MaintenanceEvents>().push(
+        now,
+        MaintenanceEventKind::Failed {
+            object,
+            defect: id,
+            origin,
+        },
+    );
+    Some(id)
+}
+
+/// Schließt den offenen Defekt am Objekt, das wieder heil ist (Flag
+/// `broken` auf `false` außerhalb einer Reparatur, Entwurf 3.4 „anders
+/// heil“). Ohne offenen Defekt ein No-op. Den Auftragsteil (Stornierung)
+/// bringt Commit 5a.
+pub fn close_defect(world: &mut World, object: ObjectId, now: SimTime) -> Option<DefectId> {
+    let id = *world.resource::<Defects>().by_object.get(&object)?;
+    let place = world.resource::<Defects>().open.get(&id)?.place;
+    let unit_nr = world.resource::<UnitIndex>().unit_of(place);
+    let mut defects = world.resource_mut::<Defects>();
+    defects.by_object.remove(&object);
+    let mut defect = defects.open.remove(&id)?;
+    if let Some(nr) = unit_nr
+        && let Some(set) = defects.unreported.get_mut(&nr)
+    {
+        set.remove(&id);
+        if set.is_empty() {
+            defects.unreported.remove(&nr);
+        }
+    }
+    defect.fixed_at = Some(now);
+    *defects
+        .counters
+        .fixes
+        .entry(defect.type_id.clone())
+        .or_default() += 1;
+    defects.closed.insert(id, defect);
+    Some(id)
+}
+
+/// Periodischer Takt der Instandhaltung (Entwurf 3.2), nach
+/// `household_tick` und vor `update_climate`.
+///
+/// **Rasterwache:** Der Satz `Periodic` läuft im vollen Lauf in jedem Tick;
+/// nur auf dem 5-Minuten-Raster tut dieses System etwas. Das Raster ist
+/// immer ein periodischer Takt (`scheduler::PERIODIC_TICKS`), der
+/// Ereignissprung besucht also genau dieselben Ticks; einen eigenen Term in
+/// `next_event_tick` braucht es nicht (Entwurf 10.2).
+///
+/// 1. Tagesverschleiß in der Staffel des Ticks (04:00–05:15), danach der
+///    Ausfallwurf der passiven Objekte.
+/// 2. Um 04:00: behobene Defekte nach `retain_closed_days` entfernen.
+pub fn maintenance_tick(world: &mut World) {
+    let now = world.resource::<Clock>().now;
+    if !now.is_aligned(SimTime::NEEDS_PERIOD) {
+        return;
+    }
+    if let Some(slot) = daily_wear_slot(now) {
+        crate::trace_span!("maintenance_daily_wear");
+        daily_wear(world, slot);
+    }
+    if now.tick_of_day() == DAILY_WEAR_START {
+        prune_closed(world, now);
+    }
+}
+
+/// Schritt 1: Tagesverschleiß der Staffel `slot` und Ausfallwurf der
+/// passiven Objekte, nach `ObjectId`.
+fn daily_wear(world: &mut World, slot: usize) {
+    let ids = world.resource::<WearSlots>().0[slot].clone();
+    let mut failed = Vec::new();
+    for id in ids {
+        let Some(&entity) = world.resource::<ObjectIndex>().0.get(&id) else {
+            continue;
+        };
+        let Some(spec) = world
+            .get::<SmartObject>(entity)
+            .and_then(|o| world.resource::<WearCatalog>().0.get(&o.type_id).copied())
+        else {
+            continue;
+        };
+        let Some(mut state) = world.get_mut::<ObjectState>(entity) else {
+            continue;
+        };
+        state.condition_milli = state.condition_milli.saturating_sub(spec.per_day_milli);
+        if spec.passive() && failure_roll_state(&mut state, &spec) {
+            state.set_flag(BROKEN_FLAG, true);
+            failed.push(id);
+        }
+    }
+    if failed.is_empty() {
+        return;
+    }
+    for id in failed {
+        register_failure(world, id, FailureOrigin::Day);
+    }
+    // `Periodic` läuft nach der Sammelstelle der Schlangen.
+    crate::queues::settle_queues(world);
+}
+
+/// Schritt 2: behobene Defekte nach der Aufbewahrungszeit entfernen; die
+/// Zähler bleiben.
+fn prune_closed(world: &mut World, now: SimTime) {
+    let retain = world.resource::<MaintenanceRules>().retain_closed_ticks;
+    let mut defects = world.resource_mut::<Defects>();
+    if defects.closed.is_empty() {
+        return;
+    }
+    defects
+        .closed
+        .retain(|_, d| d.fixed_at.is_none_or(|t| t.ticks() + retain > now.ticks()));
 }
 
 #[cfg(test)]
