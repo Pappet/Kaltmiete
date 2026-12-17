@@ -183,6 +183,19 @@ neue Abhängigkeit.
 | Schichten unter 95 % Bäcker / Verkäufer / Pendler | 40 / 69 / 3 | 41 / 72 / 3 | 1 / 77 / 2 |
 | `SlotTaken` (Sonde f) | 104 | 104 | 125 |
 
+**Hunger-Minimum je Rolle** (Review-Sonde, alle 5 Minuten; „Basis“ ist
+der Endstand mit abgeschalteten Änderungen, Hash Seed 1 Tag 7 gleich dem
+der Basis, nicht das Basis-Binary):
+
+| Rolle | Minimum Basis | Minimum c4 | Seeds mit Minimum unter 20, Basis → c4 |
+| --- | --- | --- | --- |
+| Bäcker | 12,5 (Seed 3) | 10,6 (Seed 21) | 15 → 6 |
+| Pendler | 7,3 | 7,3 | 17 → 18 |
+| Verkäufer | 15,9 | 15,7 | 17 → 16 |
+
+- Bei den Bäckern sinkt das kleinste Minimum etwas, die Zahl der Seeds mit
+  knappem Hunger (unter 20, Schwelle aus O3) fällt aber deutlich. Dazu
+  `staff.meal` (Sonde e) 1147 → 982.
 - Kein vorher grüner Seed wird rot. Damit bleibt es bei B.
 - Befürchtet war, dass die Bäcker ohne die Mehrfach-Plätze ihrer Pflichten
   die Schicht verlassen (Entwurf, Risiko 1). Das Gegenteil tritt ein:
@@ -253,10 +266,26 @@ bleiben erfüllt.
 
   Haushaltsaufgaben in `mini` (36 Seeds): verfallen 159 → 103, erledigt
   817 → 823.
+- **Verbrauch aus dem Vorrat** (`consumed_by_source`, Summe der Berichte):
+  Mit B wird mehr zu Hause gekocht und weniger im Pausenraum gegessen.
+
+  | Lauf | gekocht c3 → c4 | gekauft c3 → c4 |
+  | --- | --- | --- |
+  | `mini` 7 Tage, 36 Seeds | 7016 → 7144 | 6904 → 6978 |
+  | `last_300` Seed 1 | 3892 → 3989 | 3788 → 3919 |
+  | `last_300` Seeds 2–6 | 19 524 → 19 920 | 19 131 → 19 414 |
+
+  `staff.meal` (Sonde e, `mini` 36 Seeds, c3 → c4): 1149 → 982. Das ist eine
+  Messung, keine geprüfte Ursache. Mehr Kochen zu Hause leert den Vorrat
+  schneller; ob das die Falle auslöst, ist nicht nachgewiesen. Die Kette
+  selbst (Einkauf verfällt, Läden zu, `wake_below`) liegt außerhalb von
+  #65, B kann sie aber häufiger machen.
 - **`mini` über 14 Tage** (nur Hinweis, kein Gate; die Messbasis von #65
-  sind 7 Tage): c3 5 Seeds rot (6, 14, 15, 23, 27), c4 7 Seeds rot (5, 7,
-  12, 19, 22, 30, 31). Die Mengen sind disjunkt: Jeder rote c4-Seed war in
-  c3 grün.
+  sind 7 Tage): Basis 5 Seeds rot (6, 14, 15, 23, 27), c3 dieselben 5,
+  c4 7 Seeds rot (5, 7, 12, 19, 22, 30, 31). Basis und c3 sind über 14
+  Tage für 32 Seeds byte-gleich; nur 16, 26, 28 und 31 weichen ab, alle
+  grün. Die Mengen sind disjunkt: Jeder rote c4-Seed war auf der Basis
+  und in c3 grün.
   - Hygiene unter 10 an Tag 9–10 wie in #87: in c3 6 Fälle in 5 Seeds,
     alle bei Pendlern (Seed 6 mit zwei); in c4 6 Fälle in 6 Seeds
     (5 Pendler, 1 Verkäuferin).
@@ -322,9 +351,15 @@ belegt:
     Toilette zu Hause.
   - Jetzt steht nur der Pausenraum in der Auswahl.
   - Danach trinkt er und geht zur Toilette im Pausenraum statt zu Hause.
-  - Tag 2 03:42: Vorher belegten zwei Instanzen von `staff.meal` zwei
-    Plätze (je 0,27) und verdrängten `food.cook` (12,50). Jetzt stehen
-    beide in der Auswahl, und der Wurf 0,654 trifft `food.cook`.
+  - Tag 2 03:42 ist eine **mittelbare** Folge, keine direkte Wirkung von
+    B (Berichtigung, Review). Die Zustände unterscheiden sich schon um
+    03:40 (Wurf 0,440 vorher, 0,336 jetzt).
+    - Vorher, 03:43: Wurf 0,541; `shower.use` 20,87, `staff.meal` 12,74
+      zweimal (je 0,27), `food.cook` 12,50 verdrängt. Mit B ergäben sich
+      dort 0,45 / 0,28 (`staff.meal`) / 0,27 (`food.cook`), der Wurf
+      träfe weiter `staff.meal`.
+    - Jetzt, 03:42: Wurf 0,654; `shower.use` 21,05, `food.cook` 15,50
+      (0,30), `staff.meal` 14,61 (0,29). Der Wurf trifft `food.cook`.
 - **Pendler, Tag 2 06:42/06:46:** `food.cook` ist jetzt Kandidat und wird
   um 06:46 gewählt. Vorher war er um 06:46 untätig.
   - Seine eigenen Werte sind in beiden Läufen gleich (`toilet.use` 15,54).
@@ -347,7 +382,10 @@ belegt:
     Ablauf nicht mehr vor. Das ist eine Folge der Verschiebung, keine
     Regel.
 
-**Berichtigung zu 4b9bb60.** Die Commit-Nachricht nennt den Pendler-Fall
+**Berichtigung zu 4b9bb60.** Die Commit-Nachricht sagt zum Bäcker an
+Tag 2 „kocht zu Hause statt staff.meal (der zweite Personaltisch gibt kein
+zweites Los mehr)“. Das ist so nicht belegt; die Entscheidung ist eine
+mittelbare Folge (siehe oben, Tag 2 03:42). Sie nennt den Pendler-Fall
 „mittelbar über die Mitbewohner“. Das ist plausibel, aber nur so weit
 belegt, wie oben steht. Auch dass der Gang des Bäckers um 22:05 an Tag 2
 zum Hahn im Pausenraum entfällt, ist eine mittelbare Folge.
@@ -412,14 +450,40 @@ Task derselbe ist. Abbrüche dazwischen unterbrechen die Folge nicht.
   - Abnahme `ai::tests::staff_takes_no_customer_slot_outside_customer_hours`;
   - `tasks::tests::select_object_skips_customer_slot_for_staff_outside_customer_hours`;
   - `business::closing_tests::staff_customer_visit_after_close_aborts_without_malus`;
+  - `business::closing_tests::staff_customer_slot_uses_customer_view_at_arrival_from_origin`
+    (Review): Kundensicht bei Ankunft und vom Ausgangsort aus, in
+    `score_agent` und `select_object`;
+  - `tasks::tests::staff_admission_uses_customer_view_without_customer_slot`
+    (Review): `AdmissionOpenOnArrival` für Personal aus Kundensicht, ohne
+    Kunden-Slot;
   - Wächter `population::tests::staff_uses_no_customer_slot_outside_customer_hours`
-    (Seeds 1, 16, 26, 28, 31).
-- Ohne ihre Änderung rot sind die Abnahme und das Szenario zu E1, alle
-  vier Tests zu E2 und ohne den Vorabbruch allein der Vorabbruch-Test
-  (Rot-Proben in den Commit-Nachrichten). Der reine Einheitstest
+    (Seeds 4, 7, 13; bis 2e2b362 die Seeds 1, 16, 26, 28, 31).
+- **Rot-Proben auf dem Endstand** (Schalter je Regel, ganze Suite von
+  `city_sim`):
+
+  | ausgeschaltet | rot |
+  | --- | --- |
+  | Zusammenfassen in `pick_one` | Abnahme E1, Szenario, Snapshot |
+  | Sperre in `score_agent` | Abnahme E2, Kundensicht-Test, Wächter (Seeds 4, 7, 13 einzeln), `nobody_stays_critical_for_two_hours` |
+  | Sperre in `select_object` | `select_object`-Test, Kundensicht-Test, `staff_buyer_sees_opening_hours…` |
+  | Vorabbruch | Vorabbruch-Test (je Teilfall einzeln) |
+  | `score_agent` mit jetzt statt Ankunft | Kundensicht-Test |
+  | `score_agent` bzw. `select_object` mit `inside` None | Kundensicht-Test |
+  | `select_object` mit Abfahrt statt Ankunft | Kundensicht-Test |
+  | `admission_open` mit Personalrechten | Öffnungs-Test ohne Kunden-Slot, `nobody_stays_critical_for_two_hours` |
+
+  Die Zeilen zum Zusammenfassen und zu den Teilfällen des Vorabbruchs
+  stammen aus der Review-Probe auf 5592cf3 (gleicher Produktionscode), die
+  übrigen aus der Probe auf 2e2b362. Der reine Einheitstest
   `distinct_candidates_keeps_best_instance_per_task` prüft die Funktion
-  selbst und blieb in der Rot-Probe (Zusammenfassen in `pick_one` aus)
-  grün.
+  selbst und blieb ohne das Zusammenfassen grün; rot wird er mit falschem
+  Schlüssel oder falscher Reihenfolge.
+- **Berichtigung zu d7aad8b und 5592cf3:** „Alle vier Tests zu E2 sind
+  ohne die Änderung rot“ galt nur auf d7aad8b. Ab 4b9bb60 trafen die
+  Seeds 16, 26, 28 und 31 den Fall nicht mehr, und der Wächter blieb ohne
+  Sperre grün (Review). Seit 2e2b362 läuft er auf den Seeds 4, 7 und 13.
+  Die Seeds hängen am Ablauf; nach Änderungen an der Aktionswahl ist die
+  Rot-Probe zu wiederholen.
 - Angepasst sind zwei Tests:
   - `duty_wins_during_hard_work_block` prüft die Planstrafe um 07:30 statt
     05:20.
@@ -440,9 +504,22 @@ Task derselbe ist. Abbrüche dazwischen unterbrechen die Folge nicht.
   und die Plätze der Schlange laufen nicht über `select_object`. Für sie
   gilt die Sperre nur, wenn der Task `AdmissionOpenOnArrival` trägt. Im
   Content betrifft das heute keinen Task.
+- **Zweite Lücke, Einheit mit zwei Verkaufsräumen** (Review): Kauft
+  Personal im eigenen Betrieb ein und fällt der Ladenschluss zwischen
+  Aufbruch und Ankunft in einem zweiten Verkaufsraum derselben Einheit,
+  findet `select_object` kein Ziel mehr (Kundensicht bei Ankunft), und
+  der Task bricht mit `ContractFailed` und Malus ab. Der Vorabbruch prüft
+  nur den Ort `here` zum Zeitpunkt jetzt. Kundschaft bricht in derselben
+  Lage mit `ShopClosing` ohne Malus ab. Im Content nicht erreichbar: Jede
+  Betriebseinheit in `mini` hat genau einen öffentlichen Verkaufsraum,
+  jeder Schritt eines Kundenbesuchs hat also den Weg 0. Relevant erst mit
+  Einheiten aus mehreren Verkaufsräumen; dann wertet `run_steps` einen
+  fehlgeschlagenen Schritt von Personal auf Kundenbesuch in derselben
+  Einheit als `ShopClosing`.
 - **Wächter ohne Fall:** Mit aktiver Regel prüft
   `staff_uses_no_customer_slot_outside_customer_hours` in seinen Seeds
-  keinen einzigen Fall. Sein Wert liegt in der Rot-Probe.
+  keinen einzigen Fall. Sein Wert liegt in der Rot-Probe; die Seeds sind
+  bei Änderungen an der Aktionswahl neu zu wählen.
 - **`SlotTaken`** steigt (104 → 125); ein Folgepunkt für #88.
 - **E4:** `staff.meal` außerhalb der Schicht (222 in 36 Seeds) bleibt.
   Darüber entscheidet ein eigenes Issue.
