@@ -886,7 +886,19 @@ fn foreign_flat_world(seed: u64) -> SimWorld {
             "    portals: [\n        PortalDef(a: \"apt_2_living\", b: \"street_main\", kind: Door(lockable: true), position: Some((22.0, 8.0))),",
             1,
         );
-    let reg = registry_from(&district);
+    let mut reg = registry_from(&district);
+    // Testinteraktion am Hahn ohne Bedingung: bindet ihn auch kaputt (nur
+    // für die Schätzung von `Order`).
+    let mut look = reg.interactions["faucet.drink"].clone();
+    look.id = "test.look".into();
+    look.conditions.clear();
+    reg.insert_interaction(look).unwrap();
+    reg.objects
+        .get_mut("faucet")
+        .unwrap()
+        .interactions
+        .push("test.look".into());
+    reg.load_tasks_str(ORDER_TASKS).unwrap();
     let mut sim = SimWorld::new(seed, &reg);
     let bath = place(&sim, "apt_1_bath");
     let living = place(&sim, "apt_1_living");
@@ -1005,4 +1017,473 @@ fn craftsman_no_activity_in_foreign_flat() {
         .map(|c| (&c.task_id, c.object_id))
         .collect();
     assert!(foreign.is_empty(), "{foreign:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Order und CancelOrder (Commit 5c, Entwurf 7)
+// ---------------------------------------------------------------------------
+
+/// Testaufgaben (Entwurf 13.3, Kritik 2 W4): Das Objekt wird gebunden,
+/// solange es heil ist (`faucet.drink`), dann wartet der Task auf den
+/// Ausfall und vergibt den Auftrag.
+/// - `test.order_faucet`: `Order` und `Wait` direkt (Zeitlimit 72 h);
+/// - `test.order_via_subtask`: über `defect.order_repair` aus dem Content;
+/// - `test.order_broken`, `test.wait_broken`: binden den schon kaputten Hahn
+///   über `test.look` und warten mit bzw. ohne `Order` (Schätzung).
+const ORDER_TASKS: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.order_faucet",
+            name: "Hahn reparieren lassen",
+            bind_at_start: { "home": Home },
+            advertises: { "thirst": 30 },
+            steps: [
+                Interact(id: "faucet.drink", at: "$home", bind: "obj"),
+                Wait(until: ObjectFlag("$obj", "broken", true), timeout: Minutes(30)),
+                Order(at: "$obj", compensate: CancelOrder("$obj")),
+                Wait(until: ObjectFlag("$obj", "broken", false), timeout: Hours(72)),
+            ],
+            max_duration: Hours(96),
+        ),
+        Task(
+            id: "test.order_via_subtask",
+            name: "Hahn über Untertask reparieren lassen",
+            bind_at_start: { "home": Home },
+            advertises: { "thirst": 30 },
+            steps: [
+                Interact(id: "faucet.drink", at: "$home", bind: "obj"),
+                Wait(until: ObjectFlag("$obj", "broken", true), timeout: Minutes(30)),
+                SubTask(task: "defect.order_repair", pass: { "object": "$obj" }),
+            ],
+            max_duration: Hours(97),
+        ),
+        Task(
+            id: "test.order_broken",
+            name: "Kaputten Hahn reparieren lassen",
+            bind_at_start: { "home": Home },
+            advertises: { "thirst": 30 },
+            steps: [
+                Interact(id: "test.look", at: "$home", bind: "obj"),
+                Order(at: "$obj", compensate: CancelOrder("$obj")),
+                Wait(until: ObjectFlag("$obj", "broken", false), timeout: Hours(72)),
+            ],
+            max_duration: Hours(96),
+        ),
+        Task(
+            id: "test.wait_broken",
+            name: "Auf Reparatur warten",
+            bind_at_start: { "home": Home },
+            advertises: { "thirst": 30 },
+            steps: [
+                Interact(id: "test.look", at: "$home", bind: "obj"),
+                Wait(until: ObjectFlag("$obj", "broken", false), timeout: Hours(72)),
+            ],
+            max_duration: Hours(96),
+        ),
+    ],
+)
+"#;
+
+/// Die Rentnerin in `apt_1` (Auftraggeberin).
+fn retiree(sim: &SimWorld) -> AgentId {
+    let world = sim.world();
+    *world
+        .resource::<AgentIndex>()
+        .0
+        .iter()
+        .find(|&(_, &e)| {
+            world
+                .get::<crate::day_plan::Role>(e)
+                .is_some_and(|r| r.role_id == "retiree")
+        })
+        .expect("Rentnerin")
+        .0
+}
+
+fn household_of(sim: &SimWorld, agent: AgentId) -> AccountId {
+    crate::economy::household_account(sim.world(), entity_of(sim, agent)).unwrap()
+}
+
+/// Parkt die Rentnerin im Bad (wählt nicht selbst bis Sonntag) und beginnt
+/// `task_id` mit `home` = Wohnzimmer.
+fn begin_order_task(sim: &mut SimWorld, task_id: &str) -> AgentId {
+    let agent = retiree(sim);
+    let bath = place(sim, "apt_1_bath");
+    assert!(sim.park_agent_for_test(agent, bath, SimTime::at(6, 23, 0)));
+    let entity = entity_of(sim, agent);
+    crate::test_support::set_needs(sim, entity, &[("thirst", 30.0)]);
+    let access = crate::ai::agent_access(sim.world(), entity);
+    let choice = crate::execution::TaskChoice {
+        task_id: task_id.to_owned(),
+        bindings: BTreeMap::from([(
+            "home".to_owned(),
+            crate::tasks::Binding::Place(place(sim, "apt_1_living")),
+        )]),
+        first_target: None,
+    };
+    crate::execution::begin_task(sim.world_mut(), agent, entity, choice, &access);
+    crate::queues::settle_queues(sim.world_mut());
+    agent
+}
+
+fn waiting(sim: &SimWorld, agent: AgentId) -> bool {
+    sim.world()
+        .get::<CurrentTask>(entity_of(sim, agent))
+        .is_some_and(|t| matches!(t.phase, crate::execution::TaskPhase::Waiting { .. }))
+}
+
+/// Beginnt den Task, lässt die Rentnerin trinken und ins Warten gehen, dann
+/// fällt der Hahn aus; läuft, bis ihr Auftrag vergeben ist.
+fn ordered_by_retiree(sim: &mut SimWorld, task_id: &str) -> (AgentId, JobId) {
+    let agent = begin_order_task(sim, task_id);
+    let limit = sim.now() + SimTime::TICKS_PER_HOUR;
+    run_checked(sim, limit, |s| waiting(s, agent));
+    assert!(sim.fail_object_for_test(FAUCET));
+    run_checked(sim, limit, |s| s.craft_jobs().for_object(FAUCET).is_some());
+    let job = sim
+        .craft_jobs()
+        .for_object(FAUCET)
+        .expect("Auftrag")
+        .clone();
+    assert_eq!(job.origin, JobOrigin::Task(agent));
+    assert_eq!(job.payer, household_of(sim, agent));
+    assert!(job.defect.is_some());
+    assert!(waiting(sim, agent), "wartet auf die Reparatur");
+    (agent, job.id)
+}
+
+fn task_events(sim: &mut SimWorld, agent: AgentId) -> Vec<crate::execution::TaskEventKind> {
+    sim.drain_task_events()
+        .into_iter()
+        .filter(|e| e.agent == agent)
+        .map(|e| e.kind)
+        .collect()
+}
+
+/// Buchungen zum Auftrag `id` (Reparatur und Anfahrt).
+fn job_bookings(sim: &SimWorld, id: JobId) -> Vec<(BookingPurpose, Money)> {
+    sim.world()
+        .resource::<Bookings>()
+        .iter()
+        .filter(|b| match b.purpose {
+            BookingPurpose::Repair { job, .. } | BookingPurpose::CallOut { job } => job == id,
+            _ => false,
+        })
+        .map(|b| (b.purpose.clone(), b.amount))
+        .collect()
+}
+
+/// Entwurf 7.1, 2.4: `defect.order_repair` als Untertask vergibt den Auftrag
+/// an das gebundene Objekt, Zahler ist die Haushaltskasse; der Task endet,
+/// wenn der Handwerker repariert hat. Die Kasse zahlt den Festpreis.
+#[test]
+fn order_step_from_subtask_is_repaired_and_paid() {
+    let mut sim = foreign_flat_world(1);
+    sim.run_until(SimTime::at(0, 8, 0), true);
+    let (agent, id) = ordered_by_retiree(&mut sim, "test.order_via_subtask");
+    let household = household_of(&sim, agent);
+    let before = balance(&sim, &household);
+    run_checked(&mut sim, SimTime::at(0, 14, 0), |s| {
+        s.world().get::<CurrentTask>(entity_of(s, agent)).is_none()
+    });
+    assert_eq!(sim.craft_jobs().counters.done, 1, "{:?}", sim.craft_jobs());
+    assert_eq!(balance(&sim, &household), before - Money::from_euros(67));
+    assert_eq!(
+        job_bookings(&sim, id),
+        [(
+            BookingPurpose::Repair {
+                job: id,
+                object: FAUCET
+            },
+            Money::from_euros(67)
+        )]
+    );
+    let kinds = task_events(&mut sim, agent);
+    assert!(
+        kinds
+            .iter()
+            .any(|k| matches!(k, crate::execution::TaskEventKind::Finished)),
+        "{kinds:?}"
+    );
+    assert!(sim.defects().open.is_empty());
+}
+
+/// 13.1 Nr. 5 (7.2): `CancelOrder` bei `Queued` ohne Kosten; der Mangel
+/// bleibt offen, Meldung und Frist bleiben, und nach Fristablauf vergibt der
+/// Eigentümer selbst. Variante `Underway`: Anfahrt 35 € von der
+/// Haushaltskasse, der Handwerker bricht mit `OrderCancelled` ab (ohne
+/// Malus) und verlässt die Wohnung.
+#[test]
+fn cancel_order_keeps_defect_open_and_deadline_running() {
+    // Nach Schichtende: Der Auftrag bleibt in der Schlange.
+    let mut sim = foreign_flat_world(1);
+    sim.run_until(SimTime::at(0, 17, 30), true);
+    let (agent, id) = ordered_by_retiree(&mut sim, "test.order_faucet");
+    assert_eq!(status(&sim, id), Some(JobStatus::Queued));
+    let deadline = SimTime::at(0, 18, 0);
+    report(&mut sim, FAUCET, deadline);
+    let before = balance(&sim, &household_of(&sim, agent));
+    let report_before = sim.defects().open.values().next().unwrap().report.clone();
+    events(&mut sim);
+    let entity = entity_of(&sim, agent);
+    crate::execution::abort_for_test(sim.world_mut(), entity, AbortReason::TimeLimit);
+    assert!(sim.craft_jobs().active.is_empty());
+    assert_eq!(sim.craft_jobs().counters.cancelled, 1);
+    assert_eq!(balance(&sim, &household_of(&sim, agent)), before);
+    assert!(job_bookings(&sim, id).is_empty());
+    let defect = sim.defects().open.values().next().unwrap().clone();
+    assert_eq!(defect.job, None);
+    assert_eq!(defect.report, report_before);
+    assert!(events(&mut sim).contains(&MaintenanceEventKind::Cancelled {
+        job: id,
+        call_out: false,
+        stale: false,
+    }));
+    // Frist abgelaufen: Der Eigentümer vergibt neu.
+    sim.run_until(deadline + 5 * SimTime::TICKS_PER_MINUTE, true);
+    let job = sim
+        .craft_jobs()
+        .for_object(FAUCET)
+        .expect("Eigentümer-Auftrag");
+    assert_eq!(job.origin, JobOrigin::OwnerPolicy);
+    assert_eq!(job.payer, owner());
+
+    // Unterwegs und schon in der Wohnung: Anfahrt gebucht.
+    let mut sim = foreign_flat_world(1);
+    sim.run_until(SimTime::at(0, 8, 0), true);
+    let (agent, id) = ordered_by_retiree(&mut sim, "test.order_faucet");
+    let crafts = craftsman(&sim);
+    let bath = place(&sim, "apt_1_bath");
+    run_checked(&mut sim, SimTime::at(0, 12, 0), |s| {
+        location_of(s, crafts) == Some(bath)
+    });
+    assert!(matches!(status(&sim, id), Some(JobStatus::Underway { .. })));
+    let household = household_of(&sim, agent);
+    let before = balance(&sim, &household);
+    sim.drain_task_events();
+    let entity = entity_of(&sim, agent);
+    crate::execution::abort_for_test(sim.world_mut(), entity, AbortReason::TimeLimit);
+    assert_eq!(balance(&sim, &household), before - Money::from_euros(35));
+    assert_eq!(
+        job_bookings(&sim, id),
+        [(BookingPurpose::CallOut { job: id }, Money::from_euros(35))]
+    );
+    let counters = &sim.craft_jobs().counters;
+    assert_eq!((counters.cancelled, counters.call_outs), (1, 1));
+    assert_eq!(counters.requeued, 0);
+    assert!(sim.craft_jobs().active.is_empty());
+    assert!(sim.defects().open.values().all(|d| d.job.is_none()));
+    assert!(events(&mut sim).contains(&MaintenanceEventKind::Cancelled {
+        job: id,
+        call_out: true,
+        stale: false,
+    }));
+    let kinds = task_events(&mut sim, crafts);
+    assert!(
+        kinds.contains(&crate::execution::TaskEventKind::Aborted(
+            AbortReason::OrderCancelled
+        )),
+        "{kinds:?}"
+    );
+    let penalized = sim
+        .world()
+        .get::<crate::tasks::TaskPenalties>(entity_of(&sim, crafts))
+        .is_some_and(|p| p.active(CRAFT_JOB_TASK, sim.now()));
+    assert!(!penalized);
+    let flat = [place(&sim, "apt_1_living"), bath];
+    let limit = sim.now() + SimTime::TICKS_PER_HOUR;
+    run_checked(&mut sim, limit, |s| {
+        location_of(s, crafts).is_some_and(|p| !flat.contains(&p))
+    });
+    assert!(!flat.contains(&location_of(&sim, crafts).unwrap()));
+}
+
+/// 13.2 `cancel_in_repair_end_tick` (6.6, Kritik 1 M8, Entscheidung in
+/// 19.x: festgehalten): Läuft das Warten der Auftraggeberin genau in dem
+/// Tick ab, in dem die Reparatur endet, storniert `cancel_order` zuerst
+/// (`advance_tasks` vor `advance_interactions`): genau eine Buchung, die
+/// Anfahrt; die Reparatur wird verworfen, der Hahn bleibt kaputt.
+#[test]
+fn cancel_in_repair_end_tick() {
+    let mut sim = foreign_flat_world(1);
+    sim.run_until(SimTime::at(0, 8, 0), true);
+    let (agent, id) = ordered_by_retiree(&mut sim, "test.order_faucet");
+    let crafts = craftsman(&sim);
+    run_checked(&mut sim, SimTime::at(0, 12, 0), |s| {
+        s.world()
+            .get::<crate::objects::ActiveInteraction>(entity_of(s, crafts))
+            .is_some_and(|a| a.interaction_id == "repair.faucet")
+    });
+    let ends = sim
+        .world()
+        .get::<crate::objects::ActiveInteraction>(entity_of(&sim, crafts))
+        .unwrap()
+        .ends_at;
+    // Das Zeitlimit des Wartens fällt genau auf das Ende der Reparatur.
+    let entity = entity_of(&sim, agent);
+    sim.world_mut()
+        .get_mut::<CurrentTask>(entity)
+        .unwrap()
+        .phase = crate::execution::TaskPhase::Waiting { until: ends };
+    crate::execution::schedule_wake(sim.world_mut(), agent, entity, ends);
+    sim.drain_task_events();
+    sim.run_until(ends + 1, false);
+    assert_eq!(
+        job_bookings(&sim, id),
+        [(BookingPurpose::CallOut { job: id }, Money::from_euros(35))]
+    );
+    assert_eq!(sim.craft_jobs().counters.done, 0);
+    assert!(sim.craft_jobs().active.is_empty());
+    let faucet = sim.world().resource::<ObjectIndex>().0[&FAUCET];
+    assert!(crate::household::is_broken(
+        sim.world().get::<ObjectState>(faucet).unwrap()
+    ));
+    let events = sim.drain_task_events();
+    let at = |who: AgentId, reason: AbortReason| {
+        events
+            .iter()
+            .find(|e| e.agent == who && e.kind == crate::execution::TaskEventKind::Aborted(reason))
+            .map(|e| e.at)
+    };
+    assert_eq!(at(agent, AbortReason::TimeLimit), Some(ends));
+    assert_eq!(at(crafts, AbortReason::OrderCancelled), Some(ends));
+}
+
+/// 13.2 `orderer_moves_away_cancels_job` (7.3, Kritik 1 I4): Zieht die
+/// Auftraggeberin weg, wird ihr Auftrag storniert, vor dem Schließen der
+/// Haushaltskasse: in der Schlange ohne Kosten, unterwegs mit Anfahrt.
+#[test]
+fn orderer_moves_away_cancels_job() {
+    for (start, underway) in [
+        (SimTime::at(0, 17, 30), false),
+        (SimTime::at(0, 8, 0), true),
+    ] {
+        let mut sim = foreign_flat_world(1);
+        sim.run_until(start, true);
+        let (agent, id) = ordered_by_retiree(&mut sim, "test.order_faucet");
+        let crafts = craftsman(&sim);
+        if underway {
+            run_checked(&mut sim, SimTime::at(0, 12, 0), |s| {
+                matches!(status(s, id), Some(JobStatus::Underway { .. }))
+            });
+        }
+        sim.drain_task_events();
+        assert!(sim.despawn_agent(agent));
+        let jobs = sim.craft_jobs();
+        assert!(jobs.active.is_empty(), "{jobs:?}");
+        assert_eq!(
+            jobs.rebuilt_indexes(),
+            (jobs.by_agent.clone(), jobs.by_object.clone())
+        );
+        assert_eq!(jobs.counters.cancelled, 1);
+        let expected: Vec<(BookingPurpose, Money)> = if underway {
+            vec![(BookingPurpose::CallOut { job: id }, Money::from_euros(35))]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(job_bookings(&sim, id), expected);
+        assert_eq!(jobs.counters.call_outs, u64::from(underway));
+        let kinds = task_events(&mut sim, crafts);
+        assert_eq!(
+            kinds.contains(&crate::execution::TaskEventKind::Aborted(
+                AbortReason::OrderCancelled
+            )),
+            underway,
+            "{kinds:?}"
+        );
+        // Der Mangel bleibt offen, ohne Auftrag.
+        assert!(sim.defects().open.values().all(|d| d.job.is_none()));
+        assert_eq!(sim.defects().open.len(), 1);
+    }
+}
+
+/// 13.2 `order_estimate_uses_quote_not_timeout` (7.1): Die Schätzung des
+/// Tasks mit `Order` wartet bis zur gemeldeten Fertigstellung, nicht das
+/// Zeitlimit von 72 h; ohne `Order` (Gegenprobe) läuft das volle Limit. Der
+/// Hahn ist schon kaputt (sonst gälte das Warten auf „heil“ sofort).
+#[test]
+fn order_estimate_uses_quote_not_timeout() {
+    let mut sim = foreign_flat_world(1);
+    sim.run_until(SimTime::at(0, 8, 0), true);
+    assert!(sim.fail_object_for_test(FAUCET));
+    let agent = retiree(&sim);
+    let bath = place(&sim, "apt_1_bath");
+    assert!(sim.park_agent_for_test(agent, bath, SimTime::at(6, 23, 0)));
+    let entity = entity_of(&sim, agent);
+    crate::test_support::set_needs(&mut sim, entity, &[("thirst", 20.0)]);
+    let candidates = crate::ai::candidates_for_test(sim.world(), agent);
+    let duration = |task: &str| {
+        candidates
+            .iter()
+            .find(|c| c.task_id == task)
+            .unwrap_or_else(|| panic!("{task} fehlt: {candidates:#?}"))
+            .duration_ticks
+    };
+    let h = SimTime::TICKS_PER_HOUR;
+    let ordered = duration("test.order_broken");
+    let now = sim.now();
+    let quote = quote(sim.world(), "ai_test", "faucet", now).unwrap();
+    let labor = sim.world().resource::<CraftCatalog>().labor_ticks["faucet"];
+    assert!(
+        ordered >= quote.wait + labor && ordered < 12 * h,
+        "{ordered} {quote:?}"
+    );
+    assert!(duration("test.wait_broken") >= 72 * h);
+    let money = |task: &str| {
+        candidates
+            .iter()
+            .find(|c| c.task_id == task)
+            .unwrap()
+            .money_cost
+    };
+    assert!(money("test.order_broken") > money("test.wait_broken"));
+}
+
+/// 13.1 Nr. 8b (10.2, B1): Ein Eigentümer-Auftrag wartet schon vor
+/// Blockbeginn in der Schlange, und ein `Order`-Schritt vergibt außerhalb
+/// des 5-Minuten-Rasters; Ereignissprung und voller Lauf teilen am Raster
+/// gleich zu und enden mit demselben Hash.
+#[test]
+fn off_grid_order_assigned_on_grid_in_both_runs() {
+    let run = |fast: bool| {
+        let mut sim = foreign_flat_world(3);
+        sim.run_until(SimTime::at(0, 6, 0), fast);
+        sim.fail_object_for_test(RADIATOR);
+        order(&mut sim, RADIATOR).unwrap();
+        sim.run_until(SimTime::at(0, 7, 31) + 7, fast);
+        let agent = begin_order_task(&mut sim, "test.order_faucet");
+        while !waiting(&sim, agent) {
+            let next = sim.now() + 1;
+            sim.run_until(next, fast);
+        }
+        let failed_at = sim.now();
+        sim.fail_object_for_test(FAUCET);
+        while sim.craft_jobs().for_object(FAUCET).is_none() {
+            let next = sim.now() + 1;
+            sim.run_until(next, fast);
+        }
+        let ordered_at = sim.craft_jobs().for_object(FAUCET).unwrap().ordered_at;
+        sim.run_until(SimTime::at(0, 15, 0), fast);
+        let assigned: Vec<SimTime> = sim
+            .drain_maintenance_events()
+            .into_iter()
+            .filter(|e| matches!(e.kind, MaintenanceEventKind::Assigned { .. }))
+            .map(|e| e.at)
+            .collect();
+        (
+            sim.state_hash(),
+            sim.craft_jobs().counters.clone(),
+            failed_at,
+            ordered_at,
+            assigned,
+        )
+    };
+    let fast = run(true);
+    let grid = 5 * SimTime::TICKS_PER_MINUTE;
+    assert_ne!(fast.3.ticks() % grid, 0, "Vergabe außerhalb des Rasters");
+    assert_eq!(fast.1.done, 2, "{:?}", fast.1);
+    assert!(fast.4.iter().all(|t| t.ticks() % grid == 0), "{:?}", fast.4);
+    assert_eq!(fast, run(false));
 }

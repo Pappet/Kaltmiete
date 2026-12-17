@@ -1321,7 +1321,10 @@ fn fallback_only_interactions(reg: &Registry) -> BTreeSet<String> {
                         note(&i.id, found);
                     }
                 }
-                StepDef::Interact { .. } | StepDef::GoTo(_) | StepDef::Wait { .. } => {}
+                StepDef::Interact { .. }
+                | StepDef::GoTo(_)
+                | StepDef::Wait { .. }
+                | StepDef::Order { .. } => {}
                 StepDef::Queue { serves, .. } => note(serves, found),
                 StepDef::FirstOf(alternatives) => {
                     for (n, alt) in alternatives.iter().enumerate() {

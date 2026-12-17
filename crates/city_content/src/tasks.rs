@@ -70,23 +70,29 @@ pub enum WaitCondition {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CompensationDef {
     /// Test-Kompensation ohne Wirkung auf die Welt; sie wird nur als
-    /// Task-Ereignis protokolliert. `CancelOrder` folgt mit 2.8.
+    /// Task-Ereignis protokolliert.
     Test(String),
     /// Unbezahlte Ware des Waren-Bindings (`"$goods"`) zurück in die Auslage,
     /// aus der sie genommen wurde (Issue #49). Bezahlte Ware bleibt.
     ReturnGoods(String),
+    /// Storniert den Auftrag, den dieser Task für das Objekt-Binding
+    /// (`"$object"`) vergeben hat (Issue #54). Angefallene Anfahrt bleibt.
+    /// Nur an einem `Order`-Schritt mit demselben Ziel.
+    CancelOrder(String),
 }
 
 impl CompensationDef {
     /// Binding, auf das sich die Kompensation bezieht (`"$name"`).
     pub fn target(&self) -> &str {
         match self {
-            CompensationDef::Test(target) | CompensationDef::ReturnGoods(target) => target,
+            CompensationDef::Test(target)
+            | CompensationDef::ReturnGoods(target)
+            | CompensationDef::CancelOrder(target) => target,
         }
     }
 }
 
-/// Ein Schritt eines Tasks. `Order` (2.8) kommt als weitere Variante dazu.
+/// Ein Schritt eines Tasks.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum StepDef {
     /// Interaktion per ID oder Tag (genau eines von beiden) am gebundenen
@@ -137,6 +143,17 @@ pub enum StepDef {
         #[serde(default)]
         bind: Option<String>,
     },
+    /// Auftrag an den Handwerksbetrieb vergeben (Issue #54, 2.8): für das
+    /// kaputte Objekt `at` (Objekt-Binding), Zahler ist die Haushaltskasse
+    /// des Agenten. Der Schritt endet mit der Vergabe, ohne Dauer und ohne
+    /// Weg; auf das Ergebnis wartet ein folgender
+    /// `Wait(until: ObjectFlag(at, "broken", false), …)`. So ist
+    /// `compensate` (`CancelOrder(at)`) registriert, bevor gewartet wird.
+    Order {
+        at: String,
+        #[serde(default)]
+        compensate: Option<CompensationDef>,
+    },
 }
 
 impl StepDef {
@@ -149,6 +166,7 @@ impl StepDef {
             StepDef::FirstOf(_) => "FirstOf",
             StepDef::SubTask { .. } => "SubTask",
             StepDef::Queue { .. } => "Queue",
+            StepDef::Order { .. } => "Order",
         }
     }
 }
@@ -560,6 +578,13 @@ impl StepChecker<'_> {
                     }
                 }
                 if let Some(c) = compensate {
+                    // Stornieren kann nur, wer vergeben hat (Issue #54).
+                    if matches!(c, CompensationDef::CancelOrder(_)) {
+                        return Err(invalid(
+                            self.task,
+                            format!("{place} (Interact): CancelOrder nur an einem Order-Schritt"),
+                        ));
+                    }
                     let kind = self.read(c.target(), place, step, &after)?;
                     if matches!(c, CompensationDef::ReturnGoods(_)) && kind != BindingKind::Item {
                         return Err(invalid(
@@ -689,6 +714,39 @@ impl StepChecker<'_> {
                         ));
                     }
                     bound.insert(name.clone(), BindingKind::QueueObject);
+                }
+            }
+            StepDef::Order { at, compensate } => {
+                // Ein Auftrag gilt einem Objekt (Issue #54); eine Eingabe
+                // (`Open`) prüft erst die Laufzeit.
+                if self.read_target(at, place, step, bound)? == BindingKind::Place {
+                    return Err(invalid(
+                        self.task,
+                        format!("{place} (Order): `{at}` ist ein Ort, Order braucht ein Objekt"),
+                    ));
+                }
+                match compensate {
+                    None => {}
+                    Some(CompensationDef::CancelOrder(target)) => {
+                        if binding_name(target) != binding_name(at) {
+                            return Err(invalid(
+                                self.task,
+                                format!(
+                                    "{place} (Order): CancelOrder(\"{target}\") muss das Ziel \
+                                     `{at}` dieses Schritts nennen"
+                                ),
+                            ));
+                        }
+                    }
+                    Some(other) => {
+                        return Err(invalid(
+                            self.task,
+                            format!(
+                                "{place} (Order): als Kompensation ist nur CancelOrder erlaubt, \
+                                 nicht `{other:?}`"
+                            ),
+                        ));
+                    }
                 }
             }
         }
@@ -993,6 +1051,69 @@ mod tests {
                Wait(until: ObjectFlag("$x", "broken", false), timeout: Minutes(5))"#,
         )
         .unwrap();
+    }
+
+    /// Issue #54, Entwurf 2.4, 7.1: `Order` braucht ein Objekt-Binding (oder
+    /// eine Eingabe), als Kompensation nur `CancelOrder` mit demselben Ziel;
+    /// `CancelOrder` gibt es nur an `Order`. `defect.order_repair` lädt.
+    #[test]
+    fn order_needs_object_and_cancel_order_matches() {
+        let reg = content();
+        let task = &reg.tasks["defect.order_repair"];
+        assert_eq!(task.inputs, vec!["object".to_owned()]);
+        assert_eq!(
+            task.steps[0],
+            StepDef::Order {
+                at: "$object".into(),
+                compensate: Some(CompensationDef::CancelOrder("$object".into())),
+            }
+        );
+        assert_eq!(task.steps[0].kind_name(), "Order");
+        assert_eq!(
+            CompensationDef::CancelOrder("$object".into()).target(),
+            "$object"
+        );
+        let order = |steps: &str| {
+            with_tasks(&format!(
+                r#"Task(id: "test.auftrag", bind_at_start: {{ "home": Home }},
+                        steps: [ {steps} ], max_duration: Minutes(30))"#
+            ))
+        };
+        let tap = r#"Interact(id: "faucet.drink", at: "$home", bind: "tap"), "#;
+        order(&format!(
+            r#"{tap}Order(at: "$tap", compensate: CancelOrder("$tap")),
+               Wait(until: ObjectFlag("$tap", "broken", false), timeout: Minutes(5))"#
+        ))
+        .unwrap();
+        order(&format!(r#"{tap}Order(at: "$tap")"#)).unwrap();
+        let reason = |steps: &str| invalid_parts(order(steps).unwrap_err()).1;
+        assert_eq!(
+            reason(r#"Order(at: "$home")"#),
+            "Schritt 1 (Order): `$home` ist ein Ort, Order braucht ein Objekt"
+        );
+        assert_eq!(
+            reason(&format!(
+                r#"{tap}Interact(id: "faucet.drink", at: "$home", bind: "tap2"),
+                   Order(at: "$tap", compensate: CancelOrder("$tap2"))"#
+            )),
+            "Schritt 3 (Order): CancelOrder(\"$tap2\") muss das Ziel `$tap` dieses \
+             Schritts nennen"
+        );
+        assert_eq!(
+            reason(&format!(
+                r#"{tap}Order(at: "$tap", compensate: ReturnGoods("$tap"))"#
+            )),
+            "Schritt 2 (Order): als Kompensation ist nur CancelOrder erlaubt, nicht \
+             `ReturnGoods(\"$tap\")`"
+        );
+        assert_eq!(
+            reason(
+                r#"Interact(id: "faucet.drink", at: "$home", bind: "tap",
+                            compensate: CancelOrder("$tap"))"#
+            ),
+            "Schritt 1 (Interact): CancelOrder nur an einem Order-Schritt"
+        );
+        assert!(reason(r#"Order(at: "$nix")"#).contains("bevor es gesetzt ist"));
     }
 
     /// Interaktions-IDs und -Tags müssen existieren, `max_duration` > 0.

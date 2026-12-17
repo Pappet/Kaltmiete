@@ -272,5 +272,22 @@ TasksFile(
             ],
             max_duration: Hours(4),
         ),
+        // Mangel beheben lassen (Issue #54, 2.8; Projektplan „Order“). Mit
+        // Eingabe, also nur als Untertask nutzbar und nie Kandidat der
+        // Aktionswahl. Der Auftrag geht an den Handwerksbetrieb, Zahler ist
+        // die Haushaltskasse; bricht das Warten ab, storniert `CancelOrder`
+        // den Auftrag (Anfahrt nur, wenn der Handwerker schon unterwegs ist).
+        Task(
+            id: "defect.order_repair",
+            name: "Mangel beheben lassen",
+            inputs: ["object"],
+            advertises: {},
+            allowed_in: [],
+            steps: [
+                Order(at: "$object", compensate: CancelOrder("$object")),
+                Wait(until: ObjectFlag("$object", "broken", false), timeout: Hours(72)),
+            ],
+            max_duration: Hours(96),
+        ),
     ],
 )

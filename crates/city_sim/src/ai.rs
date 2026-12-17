@@ -95,7 +95,7 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
     AccessContext, AccessPurpose, BindingSource, DistrictLayout, NeedDef, PlaceMeta, Registry,
-    RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef, TaskCondition, binding_name,
+    RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef, TaskCondition, WaitCondition, binding_name,
 };
 use city_core::{AgentId, HouseholdId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::{CostSearch, Route};
@@ -1892,6 +1892,11 @@ struct TaskEstimate {
     /// `Interact` oder `Queue` geschätzt wurde (`AdmissionOpenOnArrival`,
     /// `StaffOnDuty`; gelesen über die Einheit des Ladens, Entwurf 6.4).
     visits: BTreeMap<PlaceId, (SimTime, SimTime)>,
+    /// Objekt und erwartetes Ende der Reparatur nach einem `Order`-Schritt
+    /// (Issue #54, Entwurf 7.1): Ein folgender `Wait` auf
+    /// `ObjectFlag(obj, "broken", false)` endet dann dort statt nach dem
+    /// vollen Zeitlimit.
+    order_ready: Option<(ObjectId, SimTime)>,
 }
 
 impl TaskEstimate {
@@ -1998,6 +2003,7 @@ fn score_defined_task(
         queued_objects: BTreeSet::new(),
         held: view.carried.clone(),
         visits: BTreeMap::new(),
+        order_ready: None,
     };
     estimate_steps(
         view,
@@ -2283,7 +2289,22 @@ fn estimate_step(
             est.leaf_seen = true;
             let limit = timeout.to_ticks();
             if !wait_condition_holds(world, bindings, until) {
-                est.clock = est.clock + limit;
+                // Warten auf die Reparatur nach `Order` (Issue #54, Entwurf
+                // 7.1): bis zur gemeldeten Fertigstellung, höchstens das
+                // Zeitlimit.
+                let WaitCondition::ObjectFlag(target, flag, value) = until;
+                let repaired = match (est.order_ready, lookup(bindings, target)) {
+                    (Some((ordered, ready)), Some(Binding::Object(object)))
+                        if ordered == object && flag == "broken" && !*value =>
+                    {
+                        Some(ready)
+                    }
+                    _ => None,
+                };
+                est.clock = match repaired {
+                    Some(ready) => est.clock.max(ready).min(est.clock + limit),
+                    None => est.clock + limit,
+                };
             }
             est.worst = est.worst + limit;
         }
@@ -2387,6 +2408,22 @@ fn estimate_step(
                 bindings.insert(name.clone(), Binding::Object(target.object_id));
             }
             est.queued_objects.insert(target.object_id);
+        }
+        StepDef::Order { at, .. } => {
+            // Auftrag (Issue #54, Entwurf 7.1): ohne Weg und ohne Dauer; Preis
+            // aus dem Angebot, Ende der Reparatur für den folgenden `Wait`.
+            // Ohne Haushaltskasse, Betrieb oder Deckung nicht anwendbar.
+            let Binding::Object(object) = lookup(bindings, at)? else {
+                return None;
+            };
+            view.household.as_ref()?;
+            let (price, ready) = crate::craft::order_estimate(world, object, est.clock)?;
+            if view.money.is_none_or(|m| m - est.price < price) {
+                return None;
+            }
+            est.leaf_seen = true;
+            est.price += price;
+            est.order_ready = Some((object, ready));
         }
     }
     Some(())

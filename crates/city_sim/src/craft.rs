@@ -620,6 +620,136 @@ pub fn place_order(
     Ok(id)
 }
 
+/// Schätzung eines `Order`-Schritts für `object` bei Vergabe `now` (Entwurf
+/// 7.1, Projektplan: „Schätzung für Order = gemeldete Wartezeit“): Preis und
+/// erwartetes Ende der Reparatur, `quoted_start + Arbeitszeit +
+/// Aufschlag / 2`. Hat das Objekt schon einen Auftrag, wartet der Task nur
+/// (kein Preis). `None` ohne Betrieb im Viertel oder ohne Preis für den Typ.
+/// Ob das Objekt jetzt kaputt ist, prüft erst die Ausführung: In der
+/// Schätzung kann es bis zum Schritt noch ausfallen.
+pub fn order_estimate(world: &World, object: ObjectId, now: SimTime) -> Option<(Money, SimTime)> {
+    let catalog = world.resource::<CraftCatalog>();
+    let ready = |start: SimTime, type_id: &str| {
+        start + catalog.labor_ticks.get(type_id).copied().unwrap_or(0) + catalog.overhead_ticks / 2
+    };
+    if let Some(job) = world.resource::<CraftJobs>().for_object(object) {
+        return Some((Money::ZERO, ready(job.quoted_start.max(now), &job.type_id)));
+    }
+    let entity = *world.resource::<ObjectIndex>().0.get(&object)?;
+    let obj = world.get::<SmartObject>(entity)?;
+    let district = world
+        .resource::<crate::ai::PlaceIndex>()
+        .district_id(obj.place)?;
+    let q = quote(world, district, &obj.type_id, now)?;
+    Some((q.price.total(), ready(q.start, &obj.type_id)))
+}
+
+/// Ist ein `Order`-Schritt für `object` jetzt ausführbar (Entwurf 7.1,
+/// `execution::applicable`)? Mit Haushaltskasse und entweder schon
+/// beauftragt (dann nur warten) oder kaputt mit Betrieb und Preis. Die
+/// Deckung prüft die Ausführung (`InsufficientFunds`).
+pub(crate) fn order_applicable(world: &World, agent: Entity, object: ObjectId) -> bool {
+    crate::economy::household_account(world, agent).is_some()
+        && (world
+            .resource::<CraftJobs>()
+            .by_object
+            .contains_key(&object)
+            || (is_broken_object(world, object)
+                && order_estimate(world, object, world.resource::<crate::world::Clock>().now)
+                    .is_some()))
+}
+
+/// Ergebnis von [`cancel_order`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CancelOutcome {
+    /// Kein Auftrag dieses Agenten am Objekt (schon erledigt, aufgegeben,
+    /// storniert oder von jemand anderem vergeben).
+    NotFound,
+    /// Storniert; `call_out` ist die gebuchte Anfahrt (nur ab `Underway`).
+    Cancelled { call_out: Option<Money> },
+}
+
+/// Storniert den Auftrag, den `by` für `object` vergeben hat
+/// (`JobOrigin::Task(by)`, Entwurf 7.2): Kompensation `CancelOrder` und
+/// Wegzug des Auftraggebers (7.3).
+///
+/// - `Queued`, `Assigned`: ohne Kosten; ein zugeteilter Handwerker wählt neu.
+/// - `Underway`: Anfahrt vom Zahler an den Betrieb (`CallOut`); scheitert
+///   die Buchung, gilt der Storno trotzdem (`call_out_unpaid`, `Unpaid`).
+///   Der `craft.job` des Handwerkers bricht danach mit `OrderCancelled` ab
+///   (nicht bestrafend); der Auftrag ist dann schon entfernt, sodass
+///   `note_abort` keinen Versuch zählt.
+///
+/// Der Defekt behält Meldung und Frist und verliert nur den Auftrag.
+pub fn cancel_order(
+    world: &mut World,
+    by: AgentId,
+    object: ObjectId,
+    now: SimTime,
+) -> CancelOutcome {
+    let Some(job) = world
+        .resource::<CraftJobs>()
+        .for_object(object)
+        .filter(|j| j.origin == JobOrigin::Task(by))
+        .cloned()
+    else {
+        return CancelOutcome::NotFound;
+    };
+    {
+        let mut jobs = world.resource_mut::<CraftJobs>();
+        jobs.remove(job.id);
+        jobs.counters.cancelled += 1;
+    }
+    if let Some(d) = job.defect
+        && let Some(open) = world.resource_mut::<Defects>().open.get_mut(&d)
+    {
+        open.job = None;
+    }
+    let mut call_out = None;
+    if let JobStatus::Underway { .. } = job.status {
+        let amount = job.price.call_out;
+        let booked = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+            let mut log = world.resource_mut::<Bookings>();
+            post(
+                &mut ledger,
+                &mut log,
+                now,
+                Party::Account(job.payer.clone()),
+                Party::OutsideWorld(FlowCategory::CraftServices),
+                amount,
+                BookingPurpose::CallOut { job: job.id },
+            )
+        });
+        if booked.is_ok() {
+            let counters = &mut world.resource_mut::<CraftJobs>().into_inner().counters;
+            counters.call_outs += 1;
+            *counters.cost_by_payer.entry(job.payer.clone()).or_default() += amount;
+            call_out = Some(amount);
+        } else {
+            world.resource_mut::<CraftJobs>().counters.call_out_unpaid += 1;
+            world.resource_mut::<MaintenanceEvents>().push(
+                now,
+                MaintenanceEventKind::Unpaid {
+                    job: job.id,
+                    call_out: true,
+                },
+            );
+        }
+    }
+    world.resource_mut::<MaintenanceEvents>().push(
+        now,
+        MaintenanceEventKind::Cancelled {
+            job: job.id,
+            call_out: call_out.is_some(),
+            stale: false,
+        },
+    );
+    if let JobStatus::Underway { agent, .. } = job.status {
+        abort_craft_task(world, agent);
+    }
+    CancelOutcome::Cancelled { call_out }
+}
+
 /// 04:00 am Folgetag: Neuversuch der Eigentümer-Regel (5.2, 7.3). Liegt auf
 /// dem Raster.
 pub fn next_day_0400(now: SimTime) -> SimTime {
@@ -1240,9 +1370,24 @@ fn requeue_aborted(
 }
 
 /// Abmeldehaken aus `despawn_agent` (7.3), vor dem Austragen aus dem
-/// Haushalt: Ein Handwerker verlässt den Betrieb; sein zugeteilter oder
-/// laufender Auftrag geht ohne Versuch zurück in die Schlange.
+/// Haushalt und vor dem Schließen der Haushaltskasse:
+///
+/// - Als Auftraggeber: Jeder Auftrag mit `JobOrigin::Task(agent)` wird wie
+///   über `CancelOrder` storniert (Anfahrt ab `Underway`). Nur dieser Agent
+///   hätte ihn stornieren können.
+/// - Als Handwerker: Er verlässt den Betrieb; sein zugeteilter oder
+///   laufender Auftrag geht ohne Versuch zurück in die Schlange.
 pub(crate) fn on_agent_removed(world: &mut World, agent: AgentId, now: SimTime) {
+    let ordered: Vec<ObjectId> = world
+        .resource::<CraftJobs>()
+        .active
+        .values()
+        .filter(|j| j.origin == JobOrigin::Task(agent))
+        .map(|j| j.object)
+        .collect();
+    for object in ordered {
+        cancel_order(world, agent, object, now);
+    }
     {
         let mut catalog = world.resource_mut::<CraftCatalog>();
         let mut emptied = Vec::new();
