@@ -129,6 +129,7 @@ impl SimWorld {
         world.insert_resource(crate::household::EligibilityRules::from_registry(registry));
         // Haushaltsaufgaben (Issue #52): Zustand und Regeln.
         world.insert_resource(crate::household::HouseholdChores::default());
+        world.insert_resource(crate::economy::BenefitStats::default());
         world.insert_resource(crate::household::ChoreRules::from_registry(registry));
         world.insert_resource(RoomClimate::default());
         world.insert_resource(NeedRates(
@@ -705,7 +706,7 @@ impl SimWorld {
         let accounts = plan_accounts(
             registry,
             district,
-            plan.households.iter().map(|h| h.household.id),
+            plan.households.iter().map(|h| (h.household.id, &h.start)),
         );
         if let Some(taken) = accounts
             .iter()
@@ -945,6 +946,10 @@ impl SimWorld {
         // Regeln sind abgeleitet.
         self.world
             .resource::<crate::household::HouseholdChores>()
+            .hash_into(&mut h);
+        // Bezieher der Sozialleistung je Zahltag (Issue #52).
+        self.world
+            .resource::<crate::economy::BenefitStats>()
             .hash_into(&mut h);
 
         let mut query = self.world.query::<(

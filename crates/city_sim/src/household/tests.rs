@@ -340,7 +340,13 @@ fn state_hash_covers_chores() {
         .get_mut(&hh)
         .unwrap()
         .unreliable ^= true;
-    assert_ne!(sim.state_hash(), before);
+    let flipped = sim.state_hash();
+    assert_ne!(flipped, before);
+    // Bezieher der Sozialleistung (Commit 5) gehen ebenfalls ein.
+    sim.world_mut()
+        .resource_mut::<crate::economy::BenefitStats>()
+        .record(hh, 7);
+    assert_ne!(sim.state_hash(), flipped);
 }
 
 // ---------------------------------------------------------------------------
@@ -875,6 +881,37 @@ fn spontaneous_chore_when_money_arrives() {
     }
     sim.run_until(SimTime::at(0, 15, 0), true);
     assert!(matches!(status(&sim, hh), Some(ChoreStatus::Done { .. })));
+}
+
+/// Spontaner Bedarf am Zahltag (Entwurf 5.10, 14.2): Um 04:00 ist die Kasse
+/// leer, keine Aufgabe. Montag 08:00 bucht der Wochentakt die
+/// Sozialleistung (Bezieher in `BenefitStats`); `household_tick` läuft im
+/// selben Tick danach und legt die offene Aufgabe ab 08:00 an.
+#[test]
+fn spontaneous_chore_after_payday() {
+    let reg = household_registry(&["unemployed", "unemployed"], 30);
+    let mut sim = household_world_from(&reg, 4, SimTime::at(7, 3, 0));
+    let (hh, _) = household_members(&sim);
+    let account = AccountId::Household(hh);
+    drain_household(&mut sim, &account);
+    run_to_distribution(&mut sim, 7);
+    assert!(chores(&sim).days[&hh].current.is_none());
+    let payday = SimTime::at(7, 8, 0);
+    sim.run_until(payday, true);
+    assert!(chores(&sim).days[&hh].current.is_none());
+    assert_eq!(sim.ledger().balance(&account), Some(Money::ZERO));
+    sim.run_until(payday + 1, true);
+    let benefit = &reg.balance.money.social_benefit;
+    assert_eq!(
+        sim.ledger().balance(&account),
+        Some(Money(benefit.basic_need_per_member.cents() * 2))
+    );
+    let stats = sim.world().resource::<crate::economy::BenefitStats>();
+    assert!(stats.recipients[&7].contains(&hh), "{stats:?}");
+    let chore = chores(&sim).active(hh).expect("offene Aufgabe");
+    assert_eq!(chore.origin, TaskOrigin::Spontaneous);
+    assert_eq!(chore.since, payday);
+    assert!(matches!(chore.status, ChoreStatus::Open { .. }));
 }
 
 /// Folgekauf (Entwurf 5.10): Die Auslage hat nur 3 Stück. Nach dem

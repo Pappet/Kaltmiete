@@ -30,10 +30,10 @@ use crate::population::{HouseholdMember, Households};
 use crate::scheduler::AgentIndex;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{IncomeKind, MoneyBalance, Registry, UnitKind};
+use city_content::{HouseholdStartDef, IncomeKind, MoneyBalance, Registry, UnitKind};
 use city_core::rules::{Effect, MoneyParty};
 use city_core::{AgentId, FlowCategory, HouseholdId, Money, PlaceId, SimTime};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use thiserror::Error;
 
@@ -515,6 +515,41 @@ impl StandingOrders {
     }
 }
 
+/// Bezieher der Sozialleistung (Issue #52, Entwurf 8.1), im Hash. Das
+/// Buchungsprotokoll [`Bookings`] verdrängt alte Einträge und liegt außerhalb
+/// des Hashes, taugt also nicht. Gezählt wird nur eine angenommene Buchung;
+/// die Summe steht im [`Ledger`] (`inflow(SocialBenefit)`).
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct BenefitStats {
+    /// Zahltag (Spieltag, 0-basiert) → Haushalte mit Sozialleistung an diesem
+    /// Zahltag.
+    pub recipients: BTreeMap<u64, BTreeSet<HouseholdId>>,
+}
+
+impl BenefitStats {
+    /// Trägt `household` als Bezieher am Tag `day` ein.
+    pub fn record(&mut self, household: HouseholdId, day: u64) {
+        self.recipients.entry(day).or_default().insert(household);
+    }
+
+    /// Bezieher am Tag `day` (0 ohne Zahltag).
+    pub fn count_on(&self, day: u64) -> usize {
+        self.recipients.get(&day).map_or(0, BTreeSet::len)
+    }
+
+    /// Länge, dann je Zahltag (aufsteigend) der Tag und die Haushalte.
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.recipients.len() as u64);
+        for (day, households) in &self.recipients {
+            h.write_u64(*day);
+            h.write_u64(households.len() as u64);
+            for hh in households {
+                h.write_u64(u64::from(hh.raw()));
+            }
+        }
+    }
+}
+
 /// Geldregeln aus `balance.ron` (Abschnitt `money`).
 #[derive(Resource, Clone, Debug, Default)]
 pub struct MoneyRules(pub MoneyBalance);
@@ -540,11 +575,13 @@ pub(crate) struct AccountPlan {
 
 /// Konten eines Viertels: je Haushalt eine Kasse, je Ladeneinheit ein
 /// Betrieb (darf ins Minus), je Eigentümer außer der Stadt ein Konto.
-/// Startguthaben aus `balance.ron`. Nach `AccountId` sortiert.
-pub(crate) fn plan_accounts(
+/// Startguthaben aus `balance.ron`; eine Wohnung mit `start.balance`
+/// (Issue #52, Szenario-Überschreibung) bekommt diesen Betrag. Nach
+/// `AccountId` sortiert.
+pub(crate) fn plan_accounts<'a>(
     registry: &Registry,
     district_id: &str,
-    households: impl IntoIterator<Item = HouseholdId>,
+    households: impl IntoIterator<Item = (HouseholdId, &'a HouseholdStartDef)>,
 ) -> Vec<AccountPlan> {
     let start = registry.balance.money.start_balance;
     let mut plans: BTreeMap<AccountId, AccountPlan> = BTreeMap::new();
@@ -556,8 +593,9 @@ pub(crate) fn plan_accounts(
             places,
         });
     };
-    for hh in households {
-        add(AccountId::Household(hh), start.household, false, Vec::new());
+    for (hh, unit_start) in households {
+        let opening = unit_start.balance.unwrap_or(start.household);
+        add(AccountId::Household(hh), opening, false, Vec::new());
     }
     let (Some(def), Some(layout)) = (
         registry.district(district_id),
@@ -866,22 +904,40 @@ pub fn weekly_payments(world: &mut World) {
             )
         })
         .collect();
-    let debited: Vec<AccountId> = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+    let (debited, recipients) = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
         let mut log = world.resource_mut::<Bookings>();
         let mut debited = Vec::new();
+        let mut recipients = Vec::new();
         for (from, to, amount, purpose) in inflows.into_iter().chain(debits) {
             let account = match &from {
                 Party::Account(account) => Some(account.clone()),
                 Party::OutsideWorld(_) => None,
             };
-            if post(&mut ledger, &mut log, now, from, to, amount, purpose).is_ok()
-                && let Some(account) = account
-            {
+            // Bezieher der Sozialleistung (Issue #52): nur angenommene Buchungen.
+            let recipient = match (&purpose, &to) {
+                (BookingPurpose::SocialBenefit, Party::Account(AccountId::Household(hh))) => {
+                    Some(*hh)
+                }
+                _ => None,
+            };
+            if post(&mut ledger, &mut log, now, from, to, amount, purpose).is_err() {
+                continue;
+            }
+            if let Some(account) = account {
                 debited.push(account);
             }
+            if let Some(hh) = recipient {
+                recipients.push(hh);
+            }
         }
-        debited
+        (debited, recipients)
     });
+    {
+        let mut stats = world.resource_mut::<BenefitStats>();
+        for hh in recipients {
+            stats.record(hh, now.day());
+        }
+    }
     for account in &debited {
         crate::goods::funds_changed(world, account);
     }

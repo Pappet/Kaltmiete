@@ -58,8 +58,8 @@ pub use day_plan::{
     DayPlans, PlanBlock, Role, RoleCatalog, RoleError,
 };
 pub use economy::{
-    Account, AccountId, Booking, BookingError, BookingPurpose, Bookings, Ledger, Party,
-    StandingOrder, StandingOrders,
+    Account, AccountId, BenefitStats, Booking, BookingError, BookingPurpose, Bookings, Ledger,
+    Party, StandingOrder, StandingOrders,
 };
 pub use events::EventKind;
 pub use execution::{
