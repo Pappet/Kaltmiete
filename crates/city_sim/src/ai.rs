@@ -45,6 +45,7 @@
 //! nach einer Reise über den Ortsgraph (`execution::CurrentTask`). Während der
 //! Reise, des Wartens und der Interaktion entscheidet der Agent nicht neu.
 
+use crate::business::CustomerHoursView;
 use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{
     BlockHardness, BlockKind, DayPlans, MORNING_TAG, PlanBlock, Role, RoleCatalog, SLEEP_TAG,
@@ -83,8 +84,8 @@ use crate::tasks::{
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessContext, BindingSource, DistrictLayout, NeedDef, PlaceMeta, Registry, RoleDef, StepDef,
-    TaskCondition, binding_name,
+    AccessContext, AccessPurpose, BindingSource, DistrictLayout, NeedDef, PlaceMeta, Registry,
+    RoleDef, SHOP_LEAVE_TASK, StepDef, TaskCondition, binding_name,
 };
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::Route;
@@ -586,8 +587,14 @@ impl PlaceIndex {
         ctx: &AccessContext,
     ) -> Option<u64> {
         let route = self.route_ticks(from, to, ctx)?;
+        // Betreten von `from` aus (Issue #51): Wer schon in der Einheit
+        // steht, erreicht ihre Orte als Weg ohne Uhr; von außen gilt der
+        // letzte Einlass. Ob dort etwas Neues beginnen darf, prüfen die
+        // Stellen mit `AccessPurpose::Activity`.
         let at_arrival = AccessContext {
             time: Some(depart + route),
+            inside: Some(from),
+            purpose: AccessPurpose::Move,
             ..ctx.clone()
         };
         self.can_enter(to, &at_arrival).then_some(route)
@@ -666,6 +673,27 @@ impl PlaceIndex {
         let unit = self.places_matching(place, |m| m.unit_id.as_ref());
         if unit.is_empty() { vec![place] } else { unit }
     }
+
+    /// Ausgänge der Einheit von `place` (Issue #51, Entwurf 7.3, K8): Orte
+    /// außerhalb der Einheit, die über eine Kante von einem ihrer Orte
+    /// erreichbar sind, aufsteigend nach `PlaceId`. Leer, wenn `place` zu
+    /// keiner Einheit gehört. Ob ein Agent einen Ausgang erreicht, prüft der
+    /// Aufrufer mit [`Self::route`].
+    pub fn unit_exits(&self, place: PlaceId) -> Vec<PlaceId> {
+        let Some(layout) = self.layout_of(place) else {
+            return Vec::new();
+        };
+        let unit = self.places_matching(place, |m| m.unit_id.as_ref());
+        let mut exits: Vec<PlaceId> = unit
+            .iter()
+            .flat_map(|&p| layout.graph().neighbors(p))
+            .map(|edge| edge.to)
+            .filter(|to| !unit.contains(to))
+            .collect();
+        exits.sort_unstable();
+        exits.dedup();
+        exits
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -697,6 +725,9 @@ struct Evaluation {
     declines: Vec<CallKey>,
     /// Eine belegte Körperpflege der Morgenroutine wird frei (Notiz 0022).
     slot_free_at: Option<SimTime>,
+    /// Task, den die Simulation ohne Bewertung startet: `shop.leave`, wenn
+    /// der Laden für Anwesende geschlossen hat (Issue #51, Entwurf 7.3).
+    forced: Option<TaskChoice>,
 }
 
 /// Was die Bewertung über den Agenten wissen muss.
@@ -823,11 +854,14 @@ fn agent_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
     })
 }
 
-/// Zugangskontext eines Agenten aus der Welt (ohne Zeit).
+/// Zugangskontext eines Agenten aus der Welt (ohne Zeit), betreten von
+/// seinem aktuellen Ort aus.
 pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
     access_context(
         world.resource::<PlaceIndex>(),
         world.resource::<PlaceLocks>(),
+        world.resource::<CustomerHoursView>(),
+        world.get::<Location>(entity).map(|l| l.place),
         world.get::<KnownPlaces>(entity),
         agent_role(world, entity),
     )
@@ -1063,12 +1097,18 @@ fn admission_open(
     shop: PlaceId,
     (arrival, end): (SimTime, SimTime),
 ) -> bool {
-    let customer = |time| AccessContext {
+    // Ankunft vom Ort des Kontexts aus (von außen bis zum letzten Einlass,
+    // drin bis Ladenschluss), Ende im Laden (bis Ladenschluss), beides als
+    // neue Aktivität (Issue #51, Entwurf 1.3).
+    let customer = |time, inside| AccessContext {
         time: Some(time),
         staff_places: BTreeSet::new(),
+        inside,
+        purpose: AccessPurpose::Activity,
         ..access.clone()
     };
-    places.can_enter(shop, &customer(arrival)) && places.can_enter(shop, &customer(end))
+    places.can_enter(shop, &customer(arrival, access.inside))
+        && places.can_enter(shop, &customer(end, Some(shop)))
 }
 
 /// Ist bei Ankunft und am Ende jemand aus `BusinessStaff[shop]` außer
@@ -1099,15 +1139,20 @@ fn staff_on_duty(
 }
 
 /// Zugangskontext eines Agenten (ohne Zeit): Haushalt aus der Wohnung,
-/// Personalrechte aus Arbeitsplatz und Rolle, dynamische Sperren.
+/// Personalrechte aus Arbeitsplatz und Rolle, dynamische Sperren,
+/// Kundenfenster der Betriebe und der Ort, von dem aus er betritt (Issue #51).
 fn access_context(
     places: &PlaceIndex,
     locks: &PlaceLocks,
+    customer: &CustomerHoursView,
+    location: Option<PlaceId>,
     known: Option<&KnownPlaces>,
     role: Option<(&Role, &RoleDef)>,
 ) -> AccessContext {
     let mut ctx = AccessContext {
         locked_places: locks.0.clone(),
+        customer_hours: customer.for_access(),
+        inside: location,
         ..AccessContext::default()
     };
     if let Some(home) = known.and_then(|k| k.home) {
@@ -1207,10 +1252,13 @@ fn score_agent(
             continue; // unerreichbar
         };
         let arrival = view.now + route_ticks;
+        // Neues beginnen (Issue #51): von außen bis zum letzten Einlass,
+        // drin bis Ladenschluss.
         let room_accessible = places.can_enter(
             place,
             &AccessContext {
                 time: Some(arrival),
+                purpose: AccessPurpose::Activity,
                 ..view.access.clone()
             },
         );
@@ -1297,14 +1345,9 @@ fn score_agent(
                 // Werbung. Ohne passende Ware scheitert schon der Vertrag.
                 let advertises = match check {
                     Ok(()) if goods::has_goods_effects(interaction) => {
-                        let (catalog, rules) = goods_rules(world);
-                        match goods::plan_effects(
-                            interaction,
-                            &actor,
-                            &goods_view.view(),
-                            catalog,
-                            rules,
-                        ) {
+                        let (catalog, _) = goods_rules(world);
+                        match goods::plan_effects(interaction, &actor, &goods_view.view(), catalog)
+                        {
                             Ok(plan) => goods::advertised_with(interaction, &plan),
                             Err(_) => continue,
                         }
@@ -1813,17 +1856,13 @@ fn estimate_step(
             // Derselbe Plan wie im Abschluss, gegen die erwartete Tasche.
             let plan = if pays && goods::has_goods_effects(interaction) {
                 let object = ObjectInWorld::of(world, target.object_entity, interaction)?;
-                let (catalog, rules) = goods_rules(world);
-                Some(
-                    goods::plan_effects(
-                        interaction,
-                        &est.actor(view),
-                        &object.view(),
-                        catalog,
-                        rules,
-                    )
-                    .ok()?,
-                )
+                let (catalog, _) = goods_rules(world);
+                let plan =
+                    goods::plan_effects(interaction, &est.actor(view), &object.view(), catalog)
+                        .ok()?;
+                // Herstellung bei vollem Bestand ist kein Schritt (Issue #51).
+                goods::production_blocked(interaction, &object.view(), &plan).ok()?;
+                Some(plan)
             } else {
                 None
             };
@@ -2178,8 +2217,23 @@ fn evaluate(
         departure: None,
         declines: Vec::new(),
         slot_free_at: None,
+        forced: None,
     };
     if eval.busy_until.is_some() || eval.is_player || eval.executing {
+        return eval;
+    }
+    // Laden geschlossen (Issue #51, Entwurf 7.3): Kundschaft ohne Task geht
+    // hinaus, ohne Bewertung. Zugestellte Ereignisse werden abgelehnt.
+    if let Some(exit) = crate::business::must_leave(world, id, entity) {
+        eval.forced = Some(TaskChoice {
+            task_id: SHOP_LEAVE_TASK.to_owned(),
+            bindings: BTreeMap::from([("exit".to_owned(), Binding::Place(exit))]),
+            first_target: None,
+        });
+        eval.access = agent_access(world, entity);
+        if let Some(inbox) = world.get::<Inbox>(entity) {
+            eval.declines = inbox.0.iter().map(SimEvent::key).collect();
+        }
         return eval;
     }
     let Some(needs) = world.get::<Needs>(entity) else {
@@ -2187,8 +2241,15 @@ fn evaluate(
     };
     let role = agent_role(world, entity);
     let known = world.get::<KnownPlaces>(entity);
-    let access = access_context(places, world.resource::<PlaceLocks>(), known, role);
     let location = world.get::<Location>(entity).map(|l| l.place);
+    let access = access_context(
+        places,
+        world.resource::<PlaceLocks>(),
+        world.resource::<CustomerHoursView>(),
+        location,
+        known,
+        role,
+    );
     let next_shift = plans.and_then(|p| p.next_shift_start(now));
     let departure = next_shift
         .zip(role.and_then(|(r, _)| r.workplace))
@@ -2388,6 +2449,8 @@ struct Pick {
     roll: Option<f64>,
     /// Ereignisse mit ungültigem Kandidaten (abzulehnen).
     declines: Vec<CallKey>,
+    /// Task ohne Bewertung (`shop.leave`, Issue #51).
+    forced: Option<TaskChoice>,
 }
 
 impl Pick {
@@ -2412,6 +2475,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         departure,
         declines,
         slot_free_at,
+        forced,
     } = eval;
 
     {
@@ -2441,7 +2505,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
     }
 
     let pool = selection_pool(&candidates);
-    let (chosen, roll) = if pool.is_empty() {
+    let (chosen, roll) = if pool.is_empty() || forced.is_some() {
         (None, None)
     } else {
         let mut rng = world
@@ -2462,6 +2526,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         chosen,
         roll,
         declines,
+        forced,
     })
 }
 
@@ -2497,6 +2562,7 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
         chosen,
         roll,
         declines,
+        forced,
     } = pick;
 
     // Die Marke nach einer Unterbrechung gilt nur für diese Wahl; ungültige
@@ -2533,6 +2599,33 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
     // `begin_task` plant die nächste Weckung selbst; sonst geschieht es hier.
     let mut began = false;
     let (outcome, next_wake, next_trigger) = match chosen.map(|i| &candidates[i]) {
+        // `shop.leave` (Issue #51): ohne Wahl gestartet. Scheitert der Start
+        // dennoch, die übliche Untätigkeit statt einer Weckung im Folgetick
+        // (sonst entartete der Ereignissprung).
+        None if forced.is_some() => {
+            let choice = forced.expect("geprüft");
+            let started = start_choice(world, id, entity, choice, &access);
+            match started.0 {
+                DecisionOutcome::SlotTaken
+                | DecisionOutcome::Unreachable
+                | DecisionOutcome::Aborted(_) => {
+                    let mut rng = world
+                        .get_mut::<AgentRng>(entity)
+                        .expect("Agent hat AgentRng");
+                    let wait = random_minutes(&mut rng.0, IDLE_MINUTES) * SimTime::TICKS_PER_MINUTE;
+                    let next = until_block_end(now + wait);
+                    (
+                        started.0,
+                        next,
+                        trigger_for(next, DecisionTrigger::IdleTimeout),
+                    )
+                }
+                _ => {
+                    began = true;
+                    started
+                }
+            }
+        }
         None => {
             drop_task(world, id, entity);
             let mut rng = world
@@ -2628,8 +2721,20 @@ fn start_candidate(
     c: &CandidateScore,
     access: &AccessContext,
 ) -> (DecisionOutcome, SimTime, DecisionTrigger) {
+    start_choice(world, id, entity, task_choice(c), access)
+}
+
+/// Beginnt den gewählten Task (Kandidat oder `shop.leave`) wie
+/// [`start_candidate`].
+fn start_choice(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    choice: TaskChoice,
+    access: &AccessContext,
+) -> (DecisionOutcome, SimTime, DecisionTrigger) {
     let now = world.resource::<Clock>().now;
-    let outcome = begin_task(world, id, entity, task_choice(c), access);
+    let outcome = begin_task(world, id, entity, choice, access);
     let scheduled = world.get::<SimLod>(entity).map(|l| l.next_wake);
     let wake = |fallback: SimTime| scheduled.unwrap_or(fallback);
     match outcome {

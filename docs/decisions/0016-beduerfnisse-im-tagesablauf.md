@@ -4,7 +4,8 @@
 - **Datum:** 2026-12-15
 - **Phase:** 1 (M1, Voraussetzung für #14)
 - **Ergänzt durch:** 0025 (Personalessen `staff.meal` im harten Arbeitsblock,
-  zählt am Arbeitsort als Schichtzeit)
+  zählt am Arbeitsort als Schichtzeit), 0026 (Schichtverlängerung bis zur
+  leeren Schlange)
 
 ## Kontext
 
@@ -62,6 +63,11 @@ Gründe:
   Arbeitsort als Schichtzeit. Anderes Essen (`eat`) bleibt ausgeschlossen.
 - **Feierabend:** Eine Pflicht, die im harten Arbeitsblock beginnt, endet
   spätestens mit ihm (nur NPCs).
+  *Nachtrag:* Seit Notiz 0026 (#51) wird Personal eines Betriebs ab dem
+  letzten Einlass gehalten, solange Kundschaft im Laden, in der Schlange oder
+  an der Kasse ist: Das Ende des Arbeitsblocks im lebenden Tagesplan rückt
+  mit, bei der Freigabe kommen die Folgeblöcke des erzeugten Plans zurück.
+  `ShiftAttendance` misst die Verlängerung nicht mit.
 - **Pausen in der Außenwelt:** `work.commuter_shift` hält Hunger, Durst und
   Blase etwa auf ihrem Stand (+6, +10, +8 pro Stunde, gleich dem Abbau). Die
   Mittagspause aus Notiz 0015 (Hunger +3) geht darin auf.

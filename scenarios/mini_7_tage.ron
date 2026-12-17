@@ -20,5 +20,8 @@ Scenario(
         MoneyConservation,
         // Waren entstehen und verschwinden nur über gezählte Wege (#49).
         ItemConservation,
+        // Randfall-Regel 1 (Issue #51): 15 Minuten nach Ladenschluss ist
+        // niemand mehr ohne Dienst im Laden.
+        ClosingTime(max_minutes_after_close: 15),
     ],
 )

@@ -39,6 +39,11 @@ const QUEUE: ObjectId = ObjectId(3);
 const FRIDGE: ObjectId = ObjectId(4);
 const BREAD_PRICE: Money = Money::from_cents(350);
 const START_BALANCE: Money = Money::from_euros(50);
+/// Startbestand Brot in der Auslage (Issue #51) und sein Posten.
+const STOCK: u32 = 50;
+const STOCK_ITEM: ItemId = ItemId(1);
+/// Das genommene Brot: vom Bestand abgeteilt, eigener Posten in der Tasche.
+const TAKEN: ItemId = ItemId(2);
 
 /// Content plus Testviertel, einmal geladen.
 fn base_registry() -> &'static Registry {
@@ -115,8 +120,8 @@ fn buy_bread_world(seed: u64) -> Shop {
     buy_bread_world_with(base_registry(), seed, START_BALANCE)
 }
 
-/// Auslage, Theke und Schlange in der Bäckerei, Kühlschrank im Wohnraum;
-/// Betriebskonto der Bäckerei; der Bäcker im Dienst im Laden (er kommt erst
+/// Auslage mit [`STOCK`] Brot, Theke und Schlange in der Bäckerei,
+/// Kühlschrank im Wohnraum; Betriebskonto der Bäckerei; der Bäcker im Dienst im Laden (er kommt erst
 /// auf einen Ruf an die Kasse; Rufe gehen nur an Anwesende); die Kundin zu Hause mit Hunger 30 und `balance` in der
 /// Haushaltskasse.
 fn buy_bread_world_with(reg: &Registry, seed: u64, balance: Money) -> Shop {
@@ -144,6 +149,9 @@ fn buy_bread_world_with(reg: &Registry, seed: u64, balance: Money) -> Shop {
             .open_account(business.clone(), Money::ZERO, false)
             .unwrap();
     }
+    // Bestand statt Nachfüllen (Issue #51): großzügig, damit kein Test
+    // zufällig an den Ausverkauf stößt (Entwurf M12).
+    assert_eq!(stock(&mut sim, DISPLAY, "bread", STOCK), STOCK_ITEM);
     let baker = spawn_role_agent(&mut sim, BAKER.raw(), "baker", Some(bakery), bakery);
     set_needs(&mut sim, baker, &[]);
     quiet(&mut sim, BAKER, baker);
@@ -393,21 +401,44 @@ fn assert_clean(shop: &Shop) {
     assert_eq!(world_invariant_violations(world), Vec::<String>::new());
 }
 
-/// Das Brot liegt wieder als Bestand des Betriebs in der Auslage.
+/// Das Brot liegt wieder als Bestand des Betriebs in der Auslage: ein
+/// Posten (zusammengefasst mit dem Startbestand) mit dem vollen
+/// Startbestand, nichts in der Tasche.
 fn assert_back_on_display(shop: &Shop) {
     let stock: Vec<_> = shop.items().in_object(DISPLAY).collect();
     assert_eq!(stock.len(), 1, "{stock:?}");
-    let (_, item) = stock[0];
+    let (id, item) = stock[0];
     assert_eq!(
         (
+            id,
             item.good.as_str(),
             item.qty,
             item.owner.as_ref(),
             item.status
         ),
-        ("bread", 1, Some(&shop.business), ItemStatus::Owned)
+        (
+            STOCK_ITEM,
+            "bread",
+            STOCK,
+            Some(&shop.business),
+            ItemStatus::Owned
+        )
     );
     assert_eq!(shop.items().carried_by(CUSTOMER).count(), 0);
+}
+
+/// Nichts erzeugt und nichts entnommen: Der Zähler kennt nur den
+/// Startbestand, und der liegt unverändert in der Auslage (Entwurf 13.0).
+fn assert_stock_untouched(shop: &Shop) {
+    assert_eq!(
+        shop.items().counters().created,
+        BTreeMap::from([(
+            ("bread".to_owned(), CreateReason::Initial),
+            u64::from(STOCK)
+        )]),
+        "nichts erzeugt"
+    );
+    assert_back_on_display(shop);
 }
 
 /// Das bezahlte Brot ist eigene Ware in der Tasche, nichts ging zurück.
@@ -450,6 +481,7 @@ fn full_purchase_books_and_transfers() {
                 object: FRIDGE,
                 business: None,
                 stock: &[],
+                production: None,
             };
             let catalog = world.resource::<GoodsCatalog>();
             assert!(inventory_has_tag(&view, &object, PAID_GOODS_TAG, catalog));
@@ -601,7 +633,7 @@ fn gate_1_abort_on_way_to_shop() {
     shop.abort(AbortReason::Interrupted);
     assert_eq!(shop.aborts(CUSTOMER), vec![AbortReason::Interrupted]);
     assert!(shop.returned().is_empty());
-    assert_eq!(shop.items().iter().count(), 0, "nichts erzeugt");
+    assert_stock_untouched(&shop);
     assert_clean(&shop);
 
     let mut shop = buy_bread_world(1);
@@ -614,13 +646,13 @@ fn gate_1_abort_on_way_to_shop() {
     shop.run_until_done();
     assert_eq!(shop.aborts(CUSTOMER), vec![AbortReason::ReservationExpired]);
     assert!(shop.returned().is_empty());
-    assert_eq!(shop.items().iter().count(), 0);
+    assert_stock_untouched(&shop);
     assert_clean(&shop);
 }
 
 /// Gate 1b: während des Nehmens. Die Kompensation wird erst beim Abschluss
-/// registriert; ein Abbruch vorher erzeugt nichts (kein `Restock`) und gibt
-/// nichts zurück.
+/// registriert; ein Abbruch vorher entnimmt nichts (der Bestand bleibt
+/// unverändert) und gibt nichts zurück.
 #[test]
 fn gate_1b_abort_during_take() {
     let mut shop = buy_bread_world(1);
@@ -629,10 +661,7 @@ fn gate_1b_abort_during_take() {
     assert!(shop.task().unwrap().compensations.is_empty());
     shop.abort(AbortReason::Interrupted);
     assert_eq!(shop.aborts(CUSTOMER), vec![AbortReason::Interrupted]);
-    assert!(
-        shop.items().counters().created.is_empty(),
-        "kein Posten erzeugt"
-    );
+    assert_stock_untouched(&shop);
     assert!(shop.returned().is_empty());
     assert!(
         !shop
@@ -685,7 +714,7 @@ fn gate_2_abort_after_take_queue_full() {
                     agent: id,
                     slot: CarrySlot::Bag,
                 },
-                reason: CreateReason::Restock,
+                reason: CreateReason::Initial,
             }])
             .unwrap();
         let access = agent_access(shop.sim.world(), entity);
@@ -745,7 +774,7 @@ fn gate_3_abort_in_queue_impatience() {
     assert_eq!(shop.aborts(CUSTOMER), vec![AbortReason::Impatience]);
     assert_eq!(
         shop.returned(),
-        vec![(ItemId(1), ReturnCause::Aborted(AbortReason::Impatience))]
+        vec![(TAKEN, ReturnCause::Aborted(AbortReason::Impatience))]
     );
     assert_back_on_display(&shop);
     assert!(shop.sim.world().resource::<Queues>().is_empty());
@@ -773,7 +802,7 @@ fn gate_4a_abort_during_checkout() {
     assert_eq!(shop.aborts(CUSTOMER), vec![AbortReason::Interrupted]);
     assert_eq!(
         shop.returned(),
-        vec![(ItemId(1), ReturnCause::Aborted(AbortReason::Interrupted))]
+        vec![(TAKEN, ReturnCause::Aborted(AbortReason::Interrupted))]
     );
     assert_back_on_display(&shop);
     assert!(shop.purchases().is_empty());
@@ -798,10 +827,7 @@ fn gate_4b_money_gone_at_checkout() {
     assert_eq!(shop.aborts(CUSTOMER), vec![AbortReason::InsufficientFunds]);
     assert_eq!(
         shop.returned(),
-        vec![(
-            ItemId(1),
-            ReturnCause::Aborted(AbortReason::InsufficientFunds)
-        )]
+        vec![(TAKEN, ReturnCause::Aborted(AbortReason::InsufficientFunds))]
     );
     assert_eq!(AbortReason::InsufficientFunds.as_str(), "Geld reicht nicht");
     assert_back_on_display(&shop);
@@ -829,7 +855,7 @@ fn gate_4c_staff_removed_during_checkout() {
     assert_eq!(shop.aborts(CUSTOMER), vec![AbortReason::PartnerMissing]);
     assert_eq!(
         shop.returned(),
-        vec![(ItemId(1), ReturnCause::Aborted(AbortReason::PartnerMissing))]
+        vec![(TAKEN, ReturnCause::Aborted(AbortReason::PartnerMissing))]
     );
     assert!(!shop.penalized(shop.customer, BUY));
     assert_back_on_display(&shop);
@@ -869,7 +895,7 @@ fn gate_4d_staff_never_comes() {
     assert_eq!(shop.aborts(CUSTOMER), vec![AbortReason::PartnerMissing]);
     assert_eq!(
         shop.returned(),
-        vec![(ItemId(1), ReturnCause::Aborted(AbortReason::PartnerMissing))]
+        vec![(TAKEN, ReturnCause::Aborted(AbortReason::PartnerMissing))]
     );
     assert!(
         shop.penalized(shop.customer, TASK),
@@ -928,7 +954,7 @@ fn abort_then_despawn_returns_once() {
     shop.events.extend(shop.sim.drain_task_events());
     assert_eq!(
         shop.returned(),
-        vec![(ItemId(1), ReturnCause::Aborted(AbortReason::Interrupted))]
+        vec![(TAKEN, ReturnCause::Aborted(AbortReason::Interrupted))]
     );
     let counters = shop.items().counters();
     assert_eq!(counters.returned.values().sum::<u64>(), 1);

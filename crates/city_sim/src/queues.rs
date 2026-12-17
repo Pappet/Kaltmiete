@@ -43,7 +43,7 @@ use crate::scheduler::AgentIndex;
 use crate::tasks::{ActorSide, Binding, StepTarget, actor_slot, expected_ticks, goods_rules};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{AccessContext, Interaction, SlotBinding};
+use city_content::{AccessContext, AccessPurpose, Interaction, SlotBinding};
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -647,6 +647,20 @@ fn queue_context(
     Some((place, serves, entity))
 }
 
+/// Raumzugang in der Schlange (Notiz 0008: Zugang gilt beim Betreten). An
+/// Orten eines Betriebs **ohne Uhr** (Issue #51, F1, K6): Wer schon ansteht,
+/// wird auch nach dem Ladenschluss bedient, solange Personal im Dienst ist;
+/// Sperren und statische Regeln gelten weiter. An Orten ohne Betrieb (Tafel,
+/// Maklerbüro) mit Uhr wie bisher.
+fn queue_access(world: &World, entity: Entity, place: PlaceId) -> AccessContext {
+    let now = world.resource::<Clock>().now;
+    AccessContext {
+        time: (!crate::business::is_business_place(world, place)).then_some(now),
+        purpose: AccessPurpose::Activity,
+        ..agent_access(world, entity)
+    }
+}
+
 /// Zulässige Ziele für `agent` an der Schlange: [`admissible_targets`] im
 /// Ort der Schlange, mit Raumzugang jetzt. Leer heißt: Der Agent kann hier
 /// gar nicht bedient werden (z. B. Laden geschlossen, Theke defekt).
@@ -654,11 +668,7 @@ fn admissible_for(world: &World, queue: ObjectId, agent: AgentId) -> Vec<StepTar
     let Some((place, serves, entity)) = queue_context(world, queue, agent) else {
         return Vec::new();
     };
-    let now = world.resource::<Clock>().now;
-    let access = AccessContext {
-        time: Some(now),
-        ..agent_access(world, entity)
-    };
+    let access = queue_access(world, entity, place);
     if !world.resource::<PlaceIndex>().can_enter(place, &access) {
         return Vec::new();
     }
@@ -687,11 +697,7 @@ pub(crate) fn admission_failure(
     agent: AgentId,
 ) -> Option<InteractionError> {
     let (place, serves, entity) = queue_context(world, queue, agent)?;
-    let now = world.resource::<Clock>().now;
-    let access = AccessContext {
-        time: Some(now),
-        ..agent_access(world, entity)
-    };
+    let access = queue_access(world, entity, place);
     if !world.resource::<PlaceIndex>().can_enter(place, &access) {
         return None;
     }

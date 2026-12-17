@@ -19,6 +19,7 @@
 use crate::registry::ContentError;
 use city_core::Money;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 mod climate;
 pub(crate) use climate::check_heat_loss;
@@ -41,28 +42,86 @@ pub struct BalanceDef {
     /// Waren: Herkunft der Ware bis zur Lieferung (2.3, Issue #49).
     #[serde(default)]
     pub goods: GoodsBalance,
+    /// Betriebe: letzter Einlass, Toleranz beim Öffnen, Halten des Personals,
+    /// Laufkundschaft (2.5, Issue #51).
+    #[serde(default)]
+    pub businesses: BusinessBalance,
 }
 
-/// Abschnitt „Waren“ (2.3, Issue #49).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Abschnitt „Betriebe“ (2.5, Issue #51). Alle Zeiten in Spielminuten.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct GoodsBalance {
-    /// Platzhalter bis 2.5 (Lieferung, Backen, Ausverkauf): Ist eine Auslage
-    /// leer, entsteht beim Nehmen genau ein Stück (gezählt als Erzeugung
-    /// „Nachfüllen“). Mit `false` ist eine leere Auslage ausverkauft.
-    pub restock_on_demand: bool,
+pub struct BusinessBalance {
+    /// Letzter Einlass vor Ladenschluss (Projektplan, Randfall 1).
+    pub last_entry_minutes: u16,
+    /// Beginnt der erste Dienst höchstens so spät nach der Öffnungszeit,
+    /// öffnet das Kundenfenster mit der Öffnungszeit.
+    pub open_tolerance_minutes: u16,
+    /// So lange über `now` hinaus gilt gehaltenes Personal als im Dienst;
+    /// erneuert an jedem 5-Minuten-Takt. Muss größer als 5 sein.
+    pub hold_minutes: u16,
+    /// Laufkundschaft je Betriebstyp (Schlüssel aus `businesses.ron`).
+    pub walk_in: BTreeMap<String, WalkInDef>,
 }
 
-impl Default for GoodsBalance {
-    /// Ohne Abschnitt füllt sich eine Auslage bei Bedarf selbst, damit
-    /// Profile und Test-Registries ohne `goods` dasselbe Verhalten haben wie
-    /// der ausgelieferte Content.
+impl Default for BusinessBalance {
+    /// Startwerte aus dem Entwurf zu #51; ohne Laufkundschaft.
     fn default() -> Self {
         Self {
-            restock_on_demand: true,
+            last_entry_minutes: 15,
+            open_tolerance_minutes: 15,
+            hold_minutes: 10,
+            walk_in: BTreeMap::new(),
         }
     }
 }
+
+/// Laufkundschaft von außerhalb je Öffnungstag (Kulisse, Issue #51).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WalkInDef {
+    /// Zufluss je Öffnungstag (Cent) von `WalkInCustomers` an den Betrieb.
+    pub daily_cents: u32,
+    /// Pauschaler Abgang je Öffnungstag (Stück je Ware, höchstens der Bestand).
+    pub units: BTreeMap<String, u32>,
+}
+
+impl BusinessBalance {
+    /// Alle Befunde der Wertebereiche. Verweise auf Betriebstypen und Waren
+    /// prüft `Registry::check`.
+    pub fn findings(&self) -> Vec<ContentError> {
+        let invalid = |field: &str, reason: String| ContentError::Invalid {
+            id: format!("balance.businesses.{field}"),
+            reason,
+        };
+        let mut out = Vec::new();
+        if self.hold_minutes <= 5 {
+            out.push(invalid(
+                "hold_minutes",
+                format!(
+                    "{} muss größer als 5 sein (5-Minuten-Takt des Haltens)",
+                    self.hold_minutes
+                ),
+            ));
+        }
+        for (field, value) in [
+            ("last_entry_minutes", self.last_entry_minutes),
+            ("open_tolerance_minutes", self.open_tolerance_minutes),
+        ] {
+            if value >= 60 {
+                out.push(invalid(field, format!("{value} muss unter 60 liegen")));
+            }
+        }
+        out
+    }
+}
+
+/// Abschnitt „Waren“ (2.3, Issue #49). Seit Issue #51 leer: Bestand kommt
+/// aus Startbestand, Lieferung und Backen, eine leere Auslage ist
+/// ausverkauft. 2.15 füllt ihn (Tragkapazität).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GoodsBalance {}
 
 /// Abschnitt „Geld“ (2.4).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,6 +250,7 @@ impl BalanceDef {
         self.climate
             .findings()
             .into_iter()
+            .chain(self.businesses.findings())
             .next()
             .map_or(Ok(()), Err)
     }
@@ -313,15 +373,40 @@ mod tests {
         assert!(def.validate().is_err());
     }
 
-    /// Abschnitt `goods` (#49): ohne Abschnitt und ohne Feld füllt sich eine
-    /// Auslage bei Bedarf selbst; `false` lässt sich setzen.
+    /// Abschnitt `businesses` (#51): Standardwerte ohne Abschnitt, teilweise
+    /// Angaben laden, ungültige Werte werden mit Feldnamen gemeldet.
     #[test]
-    fn goods_section_defaults_to_restock_on_demand() {
-        assert!(parse("Balance()").goods.restock_on_demand);
-        assert!(parse("Balance(goods: ())").goods.restock_on_demand);
-        assert!(BalanceDef::default().goods.restock_on_demand);
-        let def = parse("Balance(goods: (restock_on_demand: false))");
-        assert!(!def.goods.restock_on_demand);
+    fn businesses_section_defaults() {
+        let def = parse("Balance()");
+        assert_eq!(def.businesses, BusinessBalance::default());
+        assert_eq!(def.businesses.last_entry_minutes, 15);
+        assert_eq!(def.businesses.open_tolerance_minutes, 15);
+        assert_eq!(def.businesses.hold_minutes, 10);
+        assert!(def.businesses.walk_in.is_empty());
+        let def = parse(
+            "Balance(businesses: (hold_minutes: 12, walk_in: { \"kiosk\": (daily_cents: 22_000) }))",
+        );
+        assert_eq!(def.businesses.hold_minutes, 12);
+        assert_eq!(def.businesses.last_entry_minutes, 15);
+        assert_eq!(def.businesses.walk_in["kiosk"].daily_cents, 22_000);
+        assert!(def.businesses.walk_in["kiosk"].units.is_empty());
         def.validate().unwrap();
+
+        let err = parse("Balance(businesses: (hold_minutes: 5))")
+            .validate()
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("balance.businesses.hold_minutes"), "{err}");
+        let def =
+            parse("Balance(businesses: (last_entry_minutes: 60, open_tolerance_minutes: 90))");
+        let found: Vec<String> = def
+            .businesses
+            .findings()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(found.len(), 2, "{found:#?}");
+        assert!(found[0].contains("last_entry_minutes"), "{found:#?}");
+        assert!(found[1].contains("open_tolerance_minutes"), "{found:#?}");
     }
 }

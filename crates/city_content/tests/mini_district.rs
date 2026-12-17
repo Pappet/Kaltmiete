@@ -412,3 +412,67 @@ fn workplaces_have_a_duty_slot_for_every_worker() {
         );
     }
 }
+
+/// Issue #51, Entwurf 2.5 (I7, O2): Die Laufkundschaft trägt jeden Betrieb
+/// in `mini` ohne die Marge der Bewohner. Je Woche gilt:
+/// Öffnungstage × Tageszufluss − Wochenlohn des Personals − Öffnungstage ×
+/// Einkaufswert des pauschalen Abgangs ≥ 0. Personal sind die Bewohner mit
+/// einer Rolle aus `staff_roles`, deren Arbeitsort in der Einheit liegt.
+#[test]
+fn walk_in_covers_wages_and_goods() {
+    let reg = registry();
+    let (def, _) = mini(&reg);
+    let members: Vec<&str> = def
+        .buildings
+        .iter()
+        .flat_map(|b| &b.units)
+        .filter_map(|u| match &u.occupancy {
+            Some(Occupancy::Household { members }) => Some(members),
+            _ => None,
+        })
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let mut checked = 0;
+    for unit in def.buildings.iter().flat_map(|b| &b.units) {
+        let Some(business) = unit.business.as_deref().map(|id| &reg.businesses[id]) else {
+            continue;
+        };
+        let walk_in = &reg.balance.businesses.walk_in[&business.id];
+        let mut days = Vec::new();
+        for hours in unit.rooms.iter().filter_map(|r| r.opening_hours.as_ref()) {
+            for day in &hours.days {
+                if !days.contains(day) {
+                    days.push(*day);
+                }
+            }
+        }
+        let open_days = i64::try_from(days.len()).unwrap();
+        assert!(open_days > 0, "{}", unit.id);
+        let wages: i64 = members
+            .iter()
+            .map(|m| &reg.roles[*m])
+            .filter(|r| business.staff_roles.contains(&r.id))
+            .filter(|r| {
+                r.workplace_kind
+                    .as_deref()
+                    .is_some_and(|k| unit.rooms.iter().any(|room| room.kind == k))
+            })
+            .map(|r| r.weekly_income().cents())
+            .sum();
+        assert!(wages > 0, "{}: kein Personal", unit.id);
+        let goods: i64 = walk_in
+            .units
+            .iter()
+            .map(|(good, &n)| reg.goods[good].purchase_price.cents() * i64::from(n))
+            .sum();
+        let saldo = open_days * i64::from(walk_in.daily_cents) - wages - open_days * goods;
+        assert!(
+            saldo >= 0,
+            "{}: Wochensaldo ohne Marge {saldo} Cent (Lohn {wages}, Ware {goods} je Tag)",
+            unit.id
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 2, "Bäckerei und Kiosk");
+}

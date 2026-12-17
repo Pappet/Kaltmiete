@@ -292,8 +292,8 @@ pub enum AbortReason {
     /// Die Haushaltskasse reicht für die getragene Ware nicht (mehr)
     /// (Issue #49).
     InsufficientFunds,
-    /// Der Laden schließt (Issue #49; ausgelöst ab #51, bis dahin nur in
-    /// Tests).
+    /// Der Laden schließt (Issue #49): Ladenschluss und Vorabbruch nach der
+    /// Uhr (Issue #51).
     ShopClosing,
 }
 
@@ -347,8 +347,7 @@ impl AbortReason {
     /// - `Impatience` und alle bisherigen Gründe: ja.
     /// - `InsufficientFunds`: ja; sonst stünde der Agent sofort wieder an
     ///   (Issue #49).
-    /// - `ShopClosing`: nein, der Grund liegt beim Laden (Issue #49; #51
-    ///   entscheidet endgültig).
+    /// - `ShopClosing`: nein, der Grund liegt beim Laden (Issue #49, #51).
     pub fn penalizes(self, phase: &TaskPhase) -> bool {
         match self {
             AbortReason::Interrupted | AbortReason::ShopClosing => false,
@@ -405,7 +404,8 @@ pub enum TaskEventKind {
         served: bool,
     },
     /// Ein Ereignis der Art `kind` mit Priorität `priority` hat den Task
-    /// unterbrochen; danach folgt `Aborted(Interrupted)`.
+    /// unterbrochen; danach folgt `Aborted(Interrupted)` oder (Ladenschluss,
+    /// Issue #51) `Aborted(ShopClosing)`.
     InterruptedBy {
         kind: EventKind,
         priority: u8,
@@ -925,6 +925,19 @@ fn run_steps(
         let frame = task.frames.last().expect("Rahmen vorhanden").clone();
         task.avoided.clear();
         let admitted_now = admitted.take();
+        // Vorabbruch nach der Uhr (Issue #51, Entwurf 7.3, W2, M5): Steht der
+        // Agent als Kundschaft in einem Betrieb, in dem jetzt nichts Neues
+        // mehr beginnen darf, bricht ein Schritt mit Ziel in derselben
+        // Einheit mit „Laden schließt“ ab (ohne Malus), bevor ein Ziel
+        // gesucht wird. Ausgenommen ist der Schritt mit Durchgangsrecht aus
+        // der Schlange (Bedienung nach Schluss); `shop.leave` führt hinaus.
+        if let Some(here) = here
+            && crate::business::closed_for_customer(world, entity, here, now)
+            && step_place(world, &frame, &step, admitted_now.as_ref())
+                .is_some_and(|p| crate::business::same_business_unit(world, here, p))
+        {
+            return fail(world, id, entity, &task, AbortReason::ShopClosing, begun);
+        }
         match &step {
             StepDef::Interact {
                 id: iid, tag, at, ..
@@ -1094,6 +1107,32 @@ fn run_steps(
             }
         }
     }
+}
+
+/// Ort, zu dem ein Schritt führt, ohne Objektwahl (für den Vorabbruch nach
+/// der Uhr, Issue #51): `Interact` und `Queue` am gebundenen Ort oder
+/// Objekt, `GoTo` am Ziel. `None` für `Wait`, für Waren-Bindings und für
+/// den `Interact`-Schritt, der das Durchgangsrecht aus der Schlange nutzt.
+fn step_place(
+    world: &World,
+    frame: &TaskFrame,
+    step: &StepDef,
+    admitted: Option<&StepTarget>,
+) -> Option<PlaceId> {
+    let at = match step {
+        StepDef::Interact {
+            id: iid, tag, at, ..
+        } => {
+            if admitted.is_some_and(|t| admits(world, frame, iid, tag, at, t)) {
+                return None;
+            }
+            at
+        }
+        StepDef::GoTo(target) => target,
+        StepDef::Queue { at, .. } => at,
+        StepDef::Wait { .. } | StepDef::FirstOf(_) | StepDef::SubTask { .. } => return None,
+    };
+    binding_place(world, frame.resolve(at)?)
 }
 
 /// Bricht ab (`begun`) oder verwirft den nicht begonnenen Task.
@@ -1564,7 +1603,7 @@ fn returned_event(r: crate::goods::Returned) -> TaskEventKind {
 /// Bricht den Task des Agenten mit `reason` ab, wie es ein Ereignis täte
 /// (Testhilfe; `ShopClosing` löst erst #51 in der Sim aus). Ohne Task
 /// passiert nichts.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 pub(crate) fn abort_for_test(world: &mut World, entity: Entity, reason: AbortReason) {
     let Some(task) = world.get::<CurrentTask>(entity).cloned() else {
         return;

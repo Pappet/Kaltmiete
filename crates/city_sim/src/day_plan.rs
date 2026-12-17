@@ -161,6 +161,10 @@ pub struct PlanBlock {
     pub allowed_tags: Vec<String>,
 }
 
+/// Spätestes Ende eines Arbeitsblocks (Minute des Tages), wie es
+/// [`generate_day_plan`] erzeugt; auch das Halten geht nicht darüber hinaus.
+pub const MAX_WORK_END_MINUTE: u16 = 1410;
+
 /// Tagesplan eines Agenten für genau einen Spieltag.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DayPlan {
@@ -183,6 +187,54 @@ impl DayPlan {
         self.blocks
             .iter()
             .find(|b| minute >= b.start_minute && minute < b.end_minute)
+    }
+
+    /// Setzt das Ende des harten Arbeitsblocks, der `at_minute` enthält, auf
+    /// `end_minute` (auch früher, nie vor seinen Beginn, höchstens
+    /// [`MAX_WORK_END_MINUTE`] wie [`generate_day_plan`]). Der Folgeblock
+    /// beginnt dort, verschluckte Folgeblöcke entfallen. Liefert das alte
+    /// Ende; `None`, wenn bei `at_minute` kein harter Arbeitsblock liegt
+    /// (Halten des Personals, Issue #51, Entwurf 6.3).
+    pub fn set_work_end(&mut self, at_minute: u16, end_minute: u16) -> Option<u16> {
+        let i = self
+            .blocks
+            .iter()
+            .position(|b| at_minute >= b.start_minute && at_minute < b.end_minute)?;
+        let block = &mut self.blocks[i];
+        if block.kind != BlockKind::Work || block.hardness != BlockHardness::Hard {
+            return None;
+        }
+        let old = block.end_minute;
+        let end = end_minute
+            .min(MAX_WORK_END_MINUTE.max(old))
+            .max(block.start_minute + 1);
+        block.end_minute = end;
+        let next = i + 1;
+        while self.blocks.get(next).is_some_and(|b| b.end_minute <= end) {
+            self.blocks.remove(next);
+        }
+        if let Some(b) = self.blocks.get_mut(next) {
+            b.start_minute = end;
+        }
+        Some(old)
+    }
+
+    /// Ersetzt die Blöcke ab der Blockgrenze `from_minute` durch die von
+    /// `generated` (auf `from_minute` gekürzt): Folgeblöcke, die ein Halten
+    /// verkürzt oder verschluckt hat, kommen aus dem erzeugten Plan zurück
+    /// (Freigabe, Entwurf 6.3).
+    pub fn restore_after(&mut self, generated: &DayPlan, from_minute: u16) {
+        self.blocks.retain(|b| b.end_minute <= from_minute);
+        self.blocks.extend(
+            generated
+                .blocks
+                .iter()
+                .filter(|b| b.end_minute > from_minute)
+                .map(|b| PlanBlock {
+                    start_minute: b.start_minute.max(from_minute),
+                    ..b.clone()
+                }),
+        );
     }
 
     /// Lesbare einzeilige Zusammenfassung (für Logs, Monitor und Snapshot-Tests).
@@ -245,6 +297,13 @@ impl DayPlans {
     /// Plan für Spieltag `day`, falls vorhanden.
     pub fn for_day(&self, day: u64) -> Option<&DayPlan> {
         [&self.current, &self.next]
+            .into_iter()
+            .find(|p| p.day == Some(day))
+    }
+
+    /// Plan für Spieltag `day` zum Ändern, falls vorhanden.
+    pub fn for_day_mut(&mut self, day: u64) -> Option<&mut DayPlan> {
+        [&mut self.current, &mut self.next]
             .into_iter()
             .find(|p| p.day == Some(day))
     }
@@ -399,7 +458,9 @@ pub fn generate_day_plan(world_seed: u64, agent_id: AgentId, day: u64, role: &Ro
 
         let work_start = (i32::from(shift.start_minute) + shift_jitter).clamp(270, 1380) as u16;
         let shift_len = shift.end_minute.saturating_sub(shift.start_minute).max(30);
-        let work_end = work_start.saturating_add(shift_len).min(1410);
+        let work_end = work_start
+            .saturating_add(shift_len)
+            .min(MAX_WORK_END_MINUTE);
 
         // Toilette und Wasser gehören zur Arbeitszeit (Notiz 0016), dazu das
         // Personalessen im Personalraum (`staff.meal`, Notiz 0025, E1). Anderes
@@ -667,6 +728,76 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    /// Halten (Issue #51, Entwurf 6.3): Verlängern verkürzt oder verschluckt
+    /// Folgeblöcke, Verkürzen verlängert den Folgeblock nach vorn, Ende höchstens
+    /// 1410, nie vor den Beginn; ohne harten Arbeitsblock `None`. Die
+    /// Wiederherstellung bringt die Folgeblöcke aus dem erzeugten Plan zurück.
+    #[test]
+    fn set_work_end_shifts_and_restores_following_blocks() {
+        use BlockHardness::{Hard, Open, Soft};
+        use BlockKind::{Dinner, Leisure, Night, Sleep, Work};
+        let original = plan(
+            2,
+            &[
+                (Sleep, Hard, 0, 360),
+                (Work, Hard, 360, 780),
+                (Leisure, Open, 780, 1080),
+                (Dinner, Soft, 1080, 1140),
+                (Night, Hard, 1140, 1440),
+            ],
+        );
+        let spans = |p: &DayPlan| -> Vec<(BlockKind, u16, u16)> {
+            p.blocks
+                .iter()
+                .map(|b| (b.kind, b.start_minute, b.end_minute))
+                .collect()
+        };
+        // Verlängern: der Folgeblock beginnt später.
+        let mut p = original.clone();
+        assert_eq!(p.set_work_end(779, 790), Some(780));
+        assert_eq!(spans(&p)[1..3], [(Work, 360, 790), (Leisure, 790, 1080)]);
+        // Weiter verlängern: Freizeit verschluckt, Abendessen verkürzt.
+        assert_eq!(p.set_work_end(785, 1100), Some(790));
+        assert_eq!(
+            spans(&p)[1..],
+            [(Work, 360, 1100), (Dinner, 1100, 1140), (Night, 1140, 1440)]
+        );
+        // Freigabe: Ende zurück auf 795, Folgeblöcke aus dem erzeugten Plan.
+        assert_eq!(p.set_work_end(779, 795), Some(1100));
+        p.restore_after(&original, 795);
+        assert_eq!(
+            spans(&p),
+            [
+                (Sleep, 0, 360),
+                (Work, 360, 795),
+                (Leisure, 795, 1080),
+                (Dinner, 1080, 1140),
+                (Night, 1140, 1440),
+            ]
+        );
+        // Ganz zurück: gleich dem erzeugten Plan.
+        assert_eq!(p.set_work_end(500, 780), Some(795));
+        p.restore_after(&original, 780);
+        assert_eq!(p, original);
+        // Verkürzen verlängert den Folgeblock nach vorn.
+        let mut p = original.clone();
+        assert_eq!(p.set_work_end(400, 700), Some(780));
+        assert_eq!(spans(&p)[1..3], [(Work, 360, 700), (Leisure, 700, 1080)]);
+        // Grenzen: höchstens 1410, nie vor den Beginn.
+        let mut p = original.clone();
+        assert_eq!(p.set_work_end(400, 1439), Some(780));
+        assert_eq!(spans(&p)[1..], [(Work, 360, 1410), (Night, 1410, 1440)]);
+        let mut p = original.clone();
+        assert_eq!(p.set_work_end(400, 100), Some(780));
+        assert_eq!(spans(&p)[1..3], [(Work, 360, 361), (Leisure, 361, 1080)]);
+        // Kein harter Arbeitsblock bei der Minute.
+        let mut p = original.clone();
+        assert_eq!(p.set_work_end(800, 900), None);
+        assert_eq!(p, original);
+        let mut soft = plan(2, &[(Work, Soft, 0, 600), (Leisure, Open, 600, 1440)]);
+        assert_eq!(soft.set_work_end(10, 700), None);
     }
 
     /// Nächster Schichtbeginn über die Tagesgrenze; eine Schicht über

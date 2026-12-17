@@ -1,4 +1,5 @@
 use crate::balance::BalanceDef;
+use crate::business::{BusinessDef, BusinessesFile, check_businesses};
 use crate::defs::{NeedDef, NeedsFile};
 use crate::district::{DistrictDef, DistrictLayout, Occupancy};
 use crate::goods::{GoodsDef, GoodsFile, check_goods};
@@ -44,6 +45,9 @@ pub struct Registry {
     pub interactions: BTreeMap<String, Interaction>,
     /// Warentypen (`goods.ron`, optional; Issue #49).
     pub goods: BTreeMap<String, GoodsDef>,
+    /// Betriebstypen (`businesses.ron`, optional; Issue #51). Ladeneinheiten
+    /// verweisen mit `UnitDef::business` darauf.
+    pub businesses: BTreeMap<String, BusinessDef>,
     /// Zusammengesetzte Tasks (`tasks.ron`, optional). Jede Interaktion ist
     /// zusätzlich ein impliziter Task mit einem Schritt (Notiz 0021).
     pub tasks: BTreeMap<String, TaskDef>,
@@ -104,6 +108,16 @@ impl Registry {
         if let Some(file) = read_collecting::<GoodsFile>(root, "goods.ron", false, issues) {
             for good in file.goods {
                 issues.check(Rule::Schema, "goods.ron", registry.insert_good(good));
+            }
+        }
+        if let Some(file) = read_collecting::<BusinessesFile>(root, "businesses.ron", false, issues)
+        {
+            for business in file.businesses {
+                issues.check(
+                    Rule::Schema,
+                    "businesses.ron",
+                    registry.insert_business(business),
+                );
             }
         }
         if let Some(file) = read_collecting::<TasksFile>(root, "tasks.ron", false, issues) {
@@ -188,6 +202,17 @@ impl Registry {
             });
         }
         self.goods.insert(good.id.clone(), good);
+        Ok(())
+    }
+
+    pub fn insert_business(&mut self, business: BusinessDef) -> Result<(), ContentError> {
+        if self.businesses.contains_key(&business.id) {
+            return Err(ContentError::DuplicateId {
+                kind: "businesses",
+                id: business.id,
+            });
+        }
+        self.businesses.insert(business.id.clone(), business);
         Ok(())
     }
 
@@ -321,6 +346,17 @@ impl Registry {
             }
         }
         Ok(replaced)
+    }
+
+    /// Nimmt allen Einheiten des Viertels `district_id` den Betriebsverweis
+    /// (nur für Tests einzelner Content-Regeln, Issue #51).
+    #[cfg(test)]
+    pub(crate) fn strip_unit_businesses_for_test(&mut self, district_id: &str) {
+        if let Some(district) = self.districts.get_mut(district_id) {
+            for unit in district.buildings.iter_mut().flat_map(|b| &mut b.units) {
+                unit.business = None;
+            }
+        }
     }
 
     /// Legt das Viertel `district_id` als eigenständige Kopien
@@ -555,6 +591,7 @@ impl Registry {
         }
 
         check_goods(self, issues);
+        check_businesses(self, issues);
         check_tasks(self, issues);
         self.check_district_references(issues);
         if let Some(names) = &self.names {

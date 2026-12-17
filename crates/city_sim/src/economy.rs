@@ -389,6 +389,15 @@ pub enum BookingPurpose {
     /// Bezahlte Ware (`PayForGoods`) an der Interaktion `interaction`, eine
     /// Buchung je Abschluss (Issue #49).
     Purchase { interaction: String },
+    /// Lieferung des Großhandels an einen Betrieb: `qty` Stück `good` zum
+    /// Einkaufspreis (Issue #51).
+    Wholesale { good: String, qty: u32 },
+    /// Zutaten einer Herstellung (`ProduceGoods`) an der Interaktion
+    /// `interaction`, gezahlt vom Betrieb an den Großhandel (Issue #51).
+    Ingredients { interaction: String },
+    /// Laufkundschaft von außerhalb: Tageszufluss an einen Betrieb
+    /// (Issue #51).
+    WalkIn,
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.
@@ -675,6 +684,28 @@ pub(crate) fn apply_money_effects(
         // Wartende Mitglieder merken die kleinere Kasse sofort (Entwurf 6.3);
         // `settle_queues` folgt in der Kette `SimSet::Execute`.
         crate::goods::funds_changed(world, payer);
+    }
+    // Zutaten der Herstellung (Issue #51, Entwurf 3.2): der Betrieb an den
+    // Großhandel, nur ein positiver Betrag. Betriebe dürfen ins Minus.
+    if let Some(producer) = plan
+        .producer
+        .as_ref()
+        .filter(|_| plan.production_cost.is_positive())
+    {
+        world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+            let mut log = world.resource_mut::<Bookings>();
+            post(
+                &mut ledger,
+                &mut log,
+                now,
+                Party::Account(producer.clone()),
+                Party::OutsideWorld(city_core::FlowCategory::Wholesale),
+                plan.production_cost,
+                BookingPurpose::Ingredients {
+                    interaction: interaction.id.clone(),
+                },
+            )
+        })?;
     }
     let place = world.get::<SmartObject>(object).map(|o| o.place);
     let resolve = |world: &World, party: MoneyParty| -> Option<Party> {

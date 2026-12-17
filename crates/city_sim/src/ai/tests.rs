@@ -1099,3 +1099,99 @@ fn shop_conditions_hold_at_arrival_and_end() {
     assert!(!duty(buyer, (t(4, 40), t(8, 0))));
     assert!(!duty(AgentId(2), (t(8, 0), t(12, 40))));
 }
+
+/// Issue #51 (Entwurf 1.3): Mit Kundenfenster gilt bei Ankunft von außen der
+/// letzte Einlass, wer schon im Laden ist, erreicht ihn als Weg immer, und
+/// `admission_open` prüft die Ankunft vom Ort des Kontexts aus und das Ende
+/// im Laden bis zum Ladenschluss.
+#[test]
+fn customer_window_steers_arrival_and_admission() {
+    use city_content::{CustomerHours, CustomerWindow};
+    let mut sim = SimWorld::new(1, &registry());
+    let bakery = place(&sim, "bakery_floor");
+    let street = place(&sim, "street_main");
+    let t = |h, m| SimTime::at(0, h, m);
+    let mut hours = CustomerHours::default();
+    hours.unit_of.insert(bakery, 0);
+    hours.windows.insert(
+        bakery,
+        BTreeMap::from([(
+            0,
+            vec![CustomerWindow {
+                opens: t(7, 0),
+                last_entry: t(12, 45),
+                closes: t(13, 0),
+            }],
+        )]),
+    );
+    sim.world_mut()
+        .insert_resource(CustomerHoursView(std::sync::Arc::new(hours)));
+    let view = sim.world().resource::<CustomerHoursView>();
+    let places = sim.world().resource::<PlaceIndex>();
+    let outside = AccessContext {
+        customer_hours: view.for_access(),
+        inside: Some(street),
+        ..AccessContext::default()
+    };
+    let r = places.route_ticks(street, bakery, &outside).unwrap();
+    let before = |time: SimTime, ticks| SimTime::from_ticks(time.ticks() - ticks);
+    // Ankunft genau vor dem letzten Einlass: erreichbar; genau dabei nicht.
+    assert_eq!(
+        places.route_ticks_on_arrival(street, bakery, before(t(12, 45), r + 1), &outside),
+        Some(r)
+    );
+    assert_eq!(
+        places.route_ticks_on_arrival(street, bakery, before(t(12, 45), r), &outside),
+        None
+    );
+    // Schon drin: als Weg erreichbar, auch nachts.
+    assert_eq!(
+        places.route_ticks_on_arrival(bakery, bakery, t(20, 0), &outside),
+        Some(0)
+    );
+    // Ankunft von außen bis zum letzten Einlass, Ende bis Ladenschluss.
+    assert!(admission_open(
+        places,
+        &outside,
+        bakery,
+        (t(12, 0), t(12, 55))
+    ));
+    assert!(!admission_open(
+        places,
+        &outside,
+        bakery,
+        (t(12, 50), t(12, 55))
+    ));
+    assert!(!admission_open(
+        places,
+        &outside,
+        bakery,
+        (t(12, 0), t(13, 0))
+    ));
+    // Drin: Ankunft bis Ladenschluss.
+    let inside = AccessContext {
+        inside: Some(bakery),
+        ..outside.clone()
+    };
+    assert!(admission_open(
+        places,
+        &inside,
+        bakery,
+        (t(12, 50), t(12, 59))
+    ));
+    assert!(!admission_open(
+        places,
+        &inside,
+        bakery,
+        (t(12, 50), t(13, 5))
+    ));
+    // Ohne Betrieb (leere Sicht) gelten die Öffnungszeiten (07–18).
+    assert!(CustomerHoursView::default().for_access().is_none());
+    let plain = AccessContext::default();
+    assert!(admission_open(
+        places,
+        &plain,
+        bakery,
+        (t(15, 0), t(15, 10))
+    ));
+}

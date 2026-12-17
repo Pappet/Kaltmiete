@@ -66,6 +66,11 @@ pub enum Effect {
     PayForGoods,
     /// Legt eigene getragene Ware mit diesem Tag ins Objekt (Issue #49).
     StoreGoods(String),
+    /// Stellt bis zu `qty` Stück dieser Ware für die Auslagen des Betriebs
+    /// her, dem das Objekt gehört, höchstens bis zum Zielbestand; die Zutaten
+    /// kosten den Einkaufspreis an den Großhandel (Issue #51). Ohne Betrieb
+    /// wirkungslos.
+    ProduceGoods { good: String, qty: u32 },
 }
 
 /// Partei eines Geldtransfers im Interaktionsvertrag, relativ zu Akteur und

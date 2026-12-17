@@ -39,7 +39,7 @@ fn create(good: &str, qty: u32, owner: AccountId, at: ItemLocation) -> ItemChang
         owner: Some(owner),
         status: ItemStatus::Owned,
         at,
-        reason: CreateReason::Restock,
+        reason: CreateReason::Initial,
     }
 }
 
@@ -52,7 +52,7 @@ fn create_unpaid(good: &str, agent: u32) -> ItemChange {
         owner: Some(business()),
         status: ItemStatus::Unpaid { display: DISPLAY },
         at: bag(agent),
-        reason: CreateReason::Restock,
+        reason: CreateReason::Initial,
     }
 }
 
@@ -147,7 +147,7 @@ fn purchase_cycle_keeps_ids_indices_and_counters() {
         }])
         .unwrap();
     let c = items.counters();
-    assert_eq!(c.created[&("bread".to_owned(), CreateReason::Restock)], 5);
+    assert_eq!(c.created[&("bread".to_owned(), CreateReason::Initial)], 5);
     assert_eq!(c.consumed["bread"], 1);
     assert_eq!(
         c.departed[&("bread".to_owned(), DepartReason::MovingAway)],
@@ -158,6 +158,45 @@ fn purchase_cycle_keeps_ids_indices_and_counters() {
     assert_eq!(items.last_id(), 4);
     assert_eq!(items.ownerless_count(), 0);
     assert!(items.check_invariants());
+}
+
+/// `DepartPart` (Issue #51): mindert den Posten oder entfernt ihn ganz,
+/// zählt den Abgang je Grund und vergibt keine ID.
+#[test]
+fn depart_part_reduces_or_removes_post() {
+    let mut items = Items::default();
+    let id = items
+        .apply(&[create("bread", 5, business(), shelf(DISPLAY))])
+        .unwrap()
+        .ids[0];
+    let part = |qty| ItemChange::DepartPart {
+        item: id,
+        qty,
+        reason: DepartReason::WalkIn,
+    };
+    assert_eq!(items.apply(&[part(0)]), Err(ItemError::ZeroQuantity));
+    assert_eq!(
+        items.apply(&[part(6)]),
+        Err(ItemError::NotEnough {
+            item: id,
+            have: 5,
+            want: 6
+        })
+    );
+    assert_eq!(items.apply(&[part(2)]).unwrap().ids, vec![id]);
+    assert_eq!(items.get(id).unwrap().qty, 3);
+    items.apply(&[part(3)]).unwrap();
+    assert!(items.get(id).is_none());
+    let c = items.counters();
+    assert_eq!(c.departed[&("bread".to_owned(), DepartReason::WalkIn)], 5);
+    assert_eq!(items.last_id(), 1);
+    assert_eq!(items.conservation_gap("bread"), 0);
+    assert!(items.check_invariants());
+    assert_eq!(DepartReason::WalkIn.as_str(), "Laufkundschaft");
+    assert_ne!(
+        DepartReason::WalkIn.hash_tag(),
+        DepartReason::MovingAway.hash_tag()
+    );
 }
 
 /// Alles oder nichts: Ein späterer Fehler im Batch verwirft auch die
@@ -199,7 +238,7 @@ fn rejected_batch_changes_nothing() {
                 owner: Some(business()),
                 status: ItemStatus::Unpaid { display: DISPLAY },
                 at: shelf(DISPLAY),
-                reason: CreateReason::Restock,
+                reason: CreateReason::Initial,
             }],
             ItemError::UnpaidNotCarried,
         ),
@@ -377,7 +416,7 @@ fn arb_change() -> impl Strategy<Value = ItemChange> {
                 owner,
                 status,
                 at,
-                reason: CreateReason::Restock,
+                reason: CreateReason::Initial,
             }),
         3 => (item.clone(), qty.clone(), location, owner, status).prop_map(
             |(item, qty, to, owner, status)| ItemChange::Move {
@@ -388,10 +427,15 @@ fn arb_change() -> impl Strategy<Value = ItemChange> {
                 status,
             }
         ),
-        1 => (item.clone(), qty).prop_map(|(item, qty)| ItemChange::Consume { item, qty }),
-        1 => item.prop_map(|item| ItemChange::Depart {
+        1 => (item.clone(), qty.clone()).prop_map(|(item, qty)| ItemChange::Consume { item, qty }),
+        1 => item.clone().prop_map(|item| ItemChange::Depart {
             item,
             reason: DepartReason::MovingAway,
+        }),
+        1 => (item, qty).prop_map(|(item, qty)| ItemChange::DepartPart {
+            item,
+            qty,
+            reason: DepartReason::WalkIn,
         }),
     ]
 }

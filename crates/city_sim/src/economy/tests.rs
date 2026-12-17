@@ -51,6 +51,19 @@ fn received(bookings: &[Booking], to: &AccountId, pick: impl Fn(&BookingPurpose)
         .sum()
 }
 
+/// Ströme der Betriebe, die im Viertel unabhängig vom Zahltag laufen:
+/// Einkäufe an der Kasse (#49), Großhandel, Zutaten und Laufkundschaft
+/// (#51).
+fn business_flow(purpose: &BookingPurpose) -> bool {
+    matches!(
+        purpose,
+        BookingPurpose::Purchase { .. }
+            | BookingPurpose::Wholesale { .. }
+            | BookingPurpose::Ingredients { .. }
+            | BookingPurpose::WalkIn
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Kontenbuch
 // ---------------------------------------------------------------------------
@@ -317,18 +330,35 @@ fn weekly_wages_reach_every_household() {
     let mut sim = mini(&reg);
     let payday = SimTime::at(7, 8, 0);
     sim.run_until(payday, true);
-    // Vor dem Zahltag bucht nur die Kasse (#49: Einkäufe); Löhne, Renten und
-    // Sozialleistung kommen erst an Tag 7.
+    // Vor dem Zahltag buchen nur die Betriebe (#49 Einkäufe, #51 Großhandel,
+    // Zutaten, Laufkundschaft); Löhne, Renten und Sozialleistung kommen erst
+    // an Tag 7.
     let early = sim.drain_bookings();
     assert!(
-        early
-            .iter()
-            .all(|b| matches!(b.purpose, BookingPurpose::Purchase { .. })),
-        "vor Tag 7 nur Einkäufe: {early:?}"
+        early.iter().all(|b| business_flow(&b.purpose)),
+        "vor Tag 7 nur Ströme der Betriebe: {early:?}"
     );
     let before = sim.ledger().clone();
     sim.run_until(payday + 1, true);
-    let bookings = sim.drain_bookings();
+    let all = sim.drain_bookings();
+    // Ströme der Betriebe im selben Tick (etwa eine Lieferung um 08:00)
+    // gehören nicht zum Zahltag; die Bäckerei rechnet sie unten heraus.
+    let bakery_flows: Money = all
+        .iter()
+        .filter(|b| business_flow(&b.purpose) && b.result.is_ok())
+        .map(|b| {
+            let bakery = Party::Account(AccountId::business("mini", "bakery"));
+            match (&b.from, &b.to) {
+                (from, _) if *from == bakery => b.amount,
+                (_, to) if *to == bakery => Money::ZERO - b.amount,
+                _ => Money::ZERO,
+            }
+        })
+        .sum();
+    let bookings: Vec<Booking> = all
+        .into_iter()
+        .filter(|b| !business_flow(&b.purpose))
+        .collect();
     assert!(!bookings.is_empty());
     assert!(bookings.iter().all(|b| b.at == payday && b.result.is_ok()));
     let after = sim.ledger().clone();
@@ -370,7 +400,7 @@ fn weekly_wages_reach_every_household() {
     let bakery = AccountId::business("mini", "bakery");
     assert!(count("baker") > 0 && count("commuter") > 0 && count("retiree") > 0);
     assert_eq!(
-        before.balance(&bakery).unwrap() - after.balance(&bakery).unwrap(),
+        before.balance(&bakery).unwrap() - after.balance(&bakery).unwrap() - bakery_flows,
         Money(wage("baker").cents() * count("baker"))
     );
     for b in &bookings {
@@ -396,12 +426,12 @@ fn weekly_wages_reach_every_household() {
     assert!(after.inflow(FlowCategory::SocialBenefit).is_positive());
     assert_eq!(after.conservation_gap(), Money::ZERO);
 
-    // Bis zum nächsten Zahltag kommen nur Einkäufe dazu.
+    // Bis zum nächsten Zahltag kommen nur Ströme der Betriebe dazu.
     sim.run_until(SimTime::at(14, 8, 0), true);
     assert!(
         sim.drain_bookings()
             .iter()
-            .all(|b| matches!(b.purpose, BookingPurpose::Purchase { .. }))
+            .all(|b| business_flow(&b.purpose))
     );
 }
 
@@ -447,7 +477,12 @@ fn inflows_are_booked_before_debits() {
     let greedy_before = sim.ledger().balance(&AccountId::Household(greedy)).unwrap();
     assert_eq!(greedy_before, Money::ZERO);
     sim.run_until(payday + 1, true);
-    let bookings = sim.drain_bookings();
+    // Ströme der Betriebe (#49, #51) laufen im selben Tick nebenher.
+    let bookings: Vec<Booking> = sim
+        .drain_bookings()
+        .into_iter()
+        .filter(|b| !business_flow(&b.purpose))
+        .collect();
     let position = |id: &str| {
         bookings
             .iter()
@@ -513,11 +548,11 @@ fn assert_payday_aligned_and_fast_path_equivalent(reg: &Registry, payday: u64) {
     assert_eq!(full_hashes, fast_hashes);
     assert_eq!(full, fast);
     assert!(fast_runs * 10 < full_runs, "{fast_runs} / {full_runs}");
-    // Einkäufe (#49) laufen im Viertel nebenher; geprüft werden die
-    // wöchentlichen Zahlungen.
+    // Ströme der Betriebe (#49, #51) laufen im Viertel nebenher; geprüft
+    // werden die wöchentlichen Zahlungen.
     let weekly: Vec<_> = full
         .iter()
-        .filter(|(_, _, _, _, purpose, _)| !matches!(purpose, BookingPurpose::Purchase { .. }))
+        .filter(|(_, _, _, _, purpose, _)| !business_flow(purpose))
         .collect();
     assert!(!weekly.is_empty());
     for (at, ..) in weekly {

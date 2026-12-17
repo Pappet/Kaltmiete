@@ -80,7 +80,7 @@ ObjectsFile(
         ObjectType(
             id: "radiator",
             name: "Heizkörper",
-            model: "props/heating/radiator.glb",
+            model: "props/heating/radiator_old.glb",
             tags: ["heating"],
             state: { "on": Bool(true), "target_temp": Float(21.0), "broken": Bool(false) },
             wear: WearProfile(per_use: 0.0, per_day: 0.6, failure_below: 40, failure_scale: 400.0),
@@ -196,12 +196,13 @@ ObjectsFile(
             interactions: [],
             price: 0,
         ),
-        // Auslage (Issue #49): Bestand des Betriebs als Ware im Objekt. Das
-        // Sortiment folgt aus den angebotenen `goods.take_*`; deshalb zwei
-        // Typen (Bäckerei, Kiosk), die 2.5 zu einer Auslage mit
-        // Sortimentsdefinition zusammenlegen darf. Ein Kunden-Slot; mehrere
-        // Kundinnen bekommen mehrere Auslagen. Der Staff-Slot zum Auffüllen
-        // kommt mit 2.5.
+        // Auslage (Issue #49): Bestand des Betriebs als Ware im Objekt. Die
+        // Auslage sagt, was man aus ihr nehmen kann (`goods.take_*`); das
+        // Sortiment des Betriebs steht in `businesses.ron` (Issue #51), die
+        // Ladeprüfung hält beides zusammen. Ein Kunden-Slot; mehrere
+        // Kundinnen bekommen mehrere Auslagen. Einen Staff-Slot zum Auffüllen
+        // gibt es nicht: Lieferung und Backen legen die Ware direkt in die
+        // Auslage mit dem kleinsten Bestand.
         ObjectType(
             id: "bakery_display",
             name: "Brotregal",
@@ -223,7 +224,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
             ],
-            interactions: ["goods.take_snack"],
+            interactions: ["goods.take_snack", "goods.take_tools", "goods.take_spare_parts"],
             price: 300,
         ),
         // Stehtisch (Issue #49, F7 aus Notiz 0024): Essen vor Ort, nicht am

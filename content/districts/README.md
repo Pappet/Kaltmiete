@@ -42,13 +42,21 @@ Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
 - **Leere Wohnung** (`c_flat_3`): Küche und Bad sind eingerichtet, dazu ein
   Bett als Pflicht-Schlafplatz (Validator-Regel 4, Notiz 0020); Wohnmöbel
   fehlen. Sie wird in M5 verkauft.
-- **Bäckerei** (Mo–Sa 07:00–18:00): Der Laden hat die Theke. Backstube (zwei
-  Öfen) und Pausenraum sind `StaffOnly`; die Backstube hat eine eigene Tür zum
-  Gehweg, damit Personal vor Ladenöffnung und sonntags hineinkommt. Beide
-  Bäcker können so vor 07:00 und am Sonntag (06:00–11:00, Laden zu)
-  gleichzeitig backen.
-- **Kiosk** (Mo–Sa 08:00–18:00) mit zwei Theken, eine für jeden der beiden
-  Verkäufer, und `StaffOnly`-Lager.
+- **Bäckerei** (Mo–Sa 07:00–13:00, Betrieb `bakery`): Der Laden hat zwei
+  Theken, eine für jeden der beiden Bäcker (Notiz 0026, O8), zwei Auslagen
+  und zwei Stehtische. Backstube (zwei Öfen) und Pausenraum sind
+  `StaffOnly`; die Backstube hat eine eigene Tür zum Gehweg, damit Personal
+  vor Ladenöffnung und sonntags hineinkommt. Beide Bäcker können so vor
+  07:00 und am Sonntag (06:00–11:00, Laden zu) gleichzeitig backen. Die
+  Öffnungszeit endet mit der Bäckerschicht (Notiz 0026, O1).
+- **Kiosk** (Mo–Sa 08:00–18:00, Betrieb `kiosk`) mit zwei Theken, eine für
+  jeden der beiden Verkäufer, zwei Auslagen, einem Stehtisch und
+  `StaffOnly`-Lager.
+- **Betriebe** (2.5, Notiz 0026): Bäckerei und Kiosk verweisen mit
+  `business` auf einen Typ in `content/businesses.ron`. Für Kundschaft sind
+  sie nur offen, solange Personal im Dienst ist; Bestand, Lieferung bzw.
+  Backen und Ladenschluss gelten nur für sie. Das Maklerbüro hat keinen
+  Verweis und bleibt bei seinen Öffnungszeiten.
 - **Gemeindezentrum:** Saal, Tafel (Di/Do/Sa 10:00–14:00), Notunterkunft mit
   vier Betten und Bad. Schlafsaal und Bad der Notunterkunft sind
   `HomelessOnly`: nur für Wohnungslose und Personal (Notiz 0017).

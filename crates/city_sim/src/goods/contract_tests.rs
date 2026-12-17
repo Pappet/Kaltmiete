@@ -53,10 +53,6 @@ fn catalog() -> GoodsCatalog {
     }
 }
 
-fn rules(restock_on_demand: bool) -> GoodsRules {
-    GoodsRules(GoodsBalance { restock_on_demand })
-}
-
 /// Interaktion mit einem Akteur (`customer`) oder, mit `staff`, mit Kundin
 /// und Personal (Kundin zuerst: ihr Slot zahlt).
 fn interaction(
@@ -150,6 +146,7 @@ fn object<'a>(
         object: id,
         business,
         stock,
+        production: None,
     }
 }
 
@@ -159,7 +156,6 @@ fn contract(
     slot: &str,
     actor: &ActorGoods<'_>,
     object: &ObjectGoods<'_>,
-    rules: &GoodsRules,
 ) -> Result<(), InteractionError> {
     let binding = if slot == "staff" {
         SlotBinding::Staff
@@ -174,7 +170,7 @@ fn contract(
         InteractionContext::npc(true, slot == "staff"),
         actor,
         object,
-        (&catalog(), rules),
+        (&catalog(), &GoodsRules(GoodsBalance::default())),
         true,
     )
 }
@@ -189,55 +185,8 @@ fn without_ids(held: &[HeldGoods]) -> Vec<HeldGoods> {
         .collect()
 }
 
-/// Leere Auslage mit `restock_on_demand`: genau eine Änderung, ein `Create`
-/// direkt unbezahlt in die Tasche; `check` und `apply` nehmen sie an.
-#[test]
-fn restock_plan_is_one_create_into_the_bag() {
-    let take = npc_only(vec![Effect::TakeGoods("bread".into())]);
-    let b = bakery();
-    let plan = plan_effects(
-        &take,
-        &actor(None, None, &[]),
-        &object(DISPLAY, Some(&b), &[]),
-        &catalog(),
-        &rules(true),
-    )
-    .unwrap();
-    assert_eq!(
-        plan.changes,
-        vec![ItemChange::Create {
-            good: "bread".into(),
-            qty: 1,
-            owner: Some(bakery()),
-            status: ItemStatus::Unpaid { display: DISPLAY },
-            at: ItemLocation::Carried {
-                agent: AGENT,
-                slot: CarrySlot::Bag,
-            },
-            reason: CreateReason::Restock,
-        }]
-    );
-    assert_eq!(plan.bind_change, Some(0));
-    assert_eq!(plan.price, Money::ZERO);
-    assert_eq!(
-        plan.held_after,
-        vec![HeldGoods {
-            from_task: true,
-            ..unpaid(None, "bread", bakery())
-        }]
-    );
-    let mut items = Items::default();
-    items.check(&plan.changes).unwrap();
-    let applied = items.apply(&plan.changes).unwrap();
-    assert_eq!(applied.ids, vec![ItemId(1)]);
-    assert_eq!(
-        items.counters().created[&("bread".into(), CreateReason::Restock)],
-        1
-    );
-}
-
 /// Mit Bestand nimmt `TakeGoods` aus dem Posten mit der kleinsten ID; ohne
-/// Bestand und ohne `restock_on_demand` ist die Ware nicht vorrätig.
+/// Bestand ist die Ware nicht vorrätig.
 #[test]
 fn take_uses_stock_with_smallest_id_or_is_out_of_stock() {
     let take = npc_only(vec![Effect::TakeGoods("bread".into())]);
@@ -251,7 +200,6 @@ fn take_uses_stock_with_smallest_id_or_is_out_of_stock() {
         &actor(None, None, &[]),
         &object(DISPLAY, Some(&b), &stock),
         &catalog(),
-        &rules(false),
     )
     .unwrap();
     assert_eq!(
@@ -270,26 +218,10 @@ fn take_uses_stock_with_smallest_id_or_is_out_of_stock() {
 
     let empty = object(DISPLAY, Some(&b), &[]);
     assert_eq!(
-        contract(
-            &take,
-            "customer",
-            &actor(None, None, &[]),
-            &empty,
-            &rules(false)
-        ),
+        contract(&take, "customer", &actor(None, None, &[]), &empty),
         Err(InteractionError::Goods(GoodsError::OutOfStock {
             good: "bread".into()
         }))
-    );
-    assert_eq!(
-        contract(
-            &take,
-            "customer",
-            &actor(None, None, &[]),
-            &empty,
-            &rules(true)
-        ),
-        Ok(())
     );
     // Ohne Betrieb kein Nehmen.
     assert_eq!(
@@ -297,8 +229,7 @@ fn take_uses_stock_with_smallest_id_or_is_out_of_stock() {
             &take,
             "customer",
             &actor(None, None, &[]),
-            &object(DISPLAY, None, &[]),
-            &rules(true)
+            &object(DISPLAY, None, &[])
         ),
         Err(InteractionError::Goods(GoodsError::NoBusiness))
     );
@@ -315,7 +246,12 @@ fn plan_agrees_for_real_and_estimated_bag() {
     let pay = checkout();
     let eat = npc_only(vec![Effect::ConsumeTag("food".into())]);
     let store = npc_only(vec![Effect::StoreGoods("food".into())]);
-    let display = object(DISPLAY, Some(&b), &[]);
+    // Bestand in der Auslage (Issue #51: kein Nachfüllen beim Nehmen); die
+    // Schätzung sieht ihn ohne IDs.
+    let stock = [held(Some(9), "bread", bakery(), ItemStatus::Owned)];
+    let stock_estimated = without_ids(&stock);
+    let display = object(DISPLAY, Some(&b), &stock);
+    let display_estimated = object(DISPLAY, Some(&b), &stock_estimated);
     let fridge = object(FRIDGE, None, &[]);
 
     // Nehmen, bezahlen, dann essen bzw. einlagern.
@@ -325,18 +261,11 @@ fn plan_agrees_for_real_and_estimated_bag() {
     }];
     let mut estimated = without_ids(&real);
     let step = |i: &Interaction, o: &ObjectGoods<'_>, bag: &[HeldGoods]| {
-        plan_effects(
-            i,
-            &actor(Some(&h), Some(1000), bag),
-            o,
-            &catalog(),
-            &rules(true),
-        )
-        .unwrap()
+        plan_effects(i, &actor(Some(&h), Some(1000), bag), o, &catalog()).unwrap()
     };
-    for (i, o) in [(&take, &display), (&pay, &display)] {
-        let r = step(i, o, &real);
-        let e = step(i, o, &estimated);
+    for i in [&take, &pay] {
+        let r = step(i, &display, &real);
+        let e = step(i, &display_estimated, &estimated);
         assert_eq!(r.price, e.price);
         assert_eq!(r.gains, e.gains);
         assert_eq!(without_ids(&r.held_after), without_ids(&e.held_after));
@@ -376,7 +305,7 @@ fn pay_moves_in_place_and_keeps_ids() {
         owner: Some(bakery()),
         status: ItemStatus::Unpaid { display: DISPLAY },
         at: bag,
-        reason: CreateReason::Restock,
+        reason: CreateReason::Initial,
     };
     items
         .apply(&[create("bread"), create("breakfast")])
@@ -392,7 +321,6 @@ fn pay_moves_in_place_and_keeps_ids() {
         &actor(Some(&h), Some(1000), &bag_view),
         &object(DISPLAY, Some(&b), &[]),
         &catalog(),
-        &rules(true),
     )
     .unwrap();
     assert_eq!(plan.price, Money::from_cents(BREAD_CENTS + 450));
@@ -413,8 +341,7 @@ fn pay_moves_in_place_and_keeps_ids() {
             &checkout(),
             &actor(Some(&h), Some(1000), &after),
             &object(DISPLAY, Some(&b), &[]),
-            &catalog(),
-            &rules(true),
+            &catalog()
         ),
         Err(GoodsError::NothingToPay)
     );
@@ -433,8 +360,7 @@ fn unpaid_goods_tag_only_for_the_objects_business() {
             &checkout(),
             "customer",
             &actor(Some(&h), Some(1000), &from_kiosk),
-            &display,
-            &rules(true)
+            &display
         ),
         Err(InteractionError::ConditionFailed(
             Condition::InventoryHasTag(UNPAID_GOODS_TAG.into())
@@ -446,8 +372,7 @@ fn unpaid_goods_tag_only_for_the_objects_business() {
             &checkout(),
             "customer",
             &actor(Some(&h), Some(1000), &from_bakery),
-            &display,
-            &rules(true)
+            &display
         ),
         Ok(())
     );
@@ -470,7 +395,6 @@ fn money_covers_goods_at_the_boundary() {
             "customer",
             &actor(Some(&h), Some(cents), &bag),
             &display,
-            &rules(true),
         )
     };
     assert_eq!(check(BREAD_CENTS), Ok(()));
@@ -493,18 +417,14 @@ fn partner_slot_ignores_goods_conditions() {
     let b = bakery();
     let display = object(DISPLAY, Some(&b), &[]);
     let nothing = actor(None, None, &[]);
-    assert_eq!(
-        contract(&checkout(), "staff", &nothing, &display, &rules(true)),
-        Ok(())
-    );
-    assert!(contract(&checkout(), "customer", &nothing, &display, &rules(true)).is_err());
+    assert_eq!(contract(&checkout(), "staff", &nothing, &display), Ok(()));
+    assert!(contract(&checkout(), "customer", &nothing, &display).is_err());
     assert_eq!(
         contract(
             &checkout(),
             "customer",
             &ActorGoods::money_only(AGENT, Some(Money::from_cents(1000))),
-            &display,
-            &rules(true)
+            &display
         ),
         Err(InteractionError::ConditionFailed(
             Condition::InventoryHasTag(UNPAID_GOODS_TAG.into())
@@ -534,34 +454,13 @@ fn own_goods_need_a_household() {
     let fridge = object(FRIDGE, None, &[]);
     for i in [&has_paid, &has_bread, &store] {
         assert_eq!(
-            contract(
-                i,
-                "customer",
-                &actor(Some(&h), None, &paid),
-                &fridge,
-                &rules(true)
-            ),
+            contract(i, "customer", &actor(Some(&h), None, &paid), &fridge),
             Ok(())
         );
-        assert!(
-            contract(
-                i,
-                "customer",
-                &actor(None, None, &paid),
-                &fridge,
-                &rules(true)
-            )
-            .is_err()
-        );
+        assert!(contract(i, "customer", &actor(None, None, &paid), &fridge).is_err());
     }
     assert_eq!(
-        contract(
-            &store,
-            "customer",
-            &actor(None, None, &paid),
-            &fridge,
-            &rules(true)
-        ),
+        contract(&store, "customer", &actor(None, None, &paid), &fridge),
         Err(InteractionError::Goods(GoodsError::NothingOwned {
             tag: "food".into()
         }))
@@ -573,8 +472,7 @@ fn own_goods_need_a_household() {
             &has_bread,
             "customer",
             &actor(Some(&other), None, &paid),
-            &fridge,
-            &rules(true)
+            &fridge
         )
         .is_err()
     );
@@ -590,14 +488,7 @@ fn consume_prefers_task_item_then_carried_then_object() {
     let fridge_stock = [held(Some(9), "bread", home(), ItemStatus::Owned)];
     let fridge = object(FRIDGE, None, &fridge_stock);
     let plan = |bag: &[HeldGoods]| {
-        plan_effects(
-            &eat,
-            &actor(Some(&h), None, bag),
-            &fridge,
-            &catalog(),
-            &rules(true),
-        )
-        .unwrap()
+        plan_effects(&eat, &actor(Some(&h), None, bag), &fridge, &catalog()).unwrap()
     };
     let older_bread = held(Some(1), "bread", home(), ItemStatus::Owned);
     let breakfast = held(Some(2), "breakfast", home(), ItemStatus::Owned);
@@ -651,8 +542,7 @@ fn consume_prefers_task_item_then_carried_then_object() {
             &eat,
             &actor(Some(&h), None, &only_unpaid),
             &object(FRIDGE, None, &[]),
-            &catalog(),
-            &rules(true)
+            &catalog()
         ),
         Err(GoodsError::NothingOwned { tag: "food".into() })
     );
@@ -677,7 +567,7 @@ fn player_cannot_take_goods() {
         },
         &actor(None, None, &[]),
         &object(DISPLAY, Some(&b), &[]),
-        (&catalog(), &rules(true)),
+        (&catalog(), &GoodsRules(GoodsBalance::default())),
         true,
     );
     assert!(matches!(
@@ -756,7 +646,7 @@ fn world_start_reads_household_and_real_bag() {
         owner: Some(owner),
         status: ItemStatus::Owned,
         at: bag,
-        reason: CreateReason::Restock,
+        reason: CreateReason::Initial,
     };
     let mut items = sim.world_mut().resource_mut::<Items>();
     items

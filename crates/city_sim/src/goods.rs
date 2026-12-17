@@ -151,14 +151,24 @@ fn hash_owner(owner: Option<&AccountId>, h: &mut StateHasher) {
 /// Warum Ware entsteht. Nur anhängen (2.5: Lieferung, Backen; Startbestand).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CreateReason {
-    /// Eine leere Auslage füllt sich beim Nehmen selbst (Platzhalter bis 2.5).
+    /// Reserviert (Kennung 0): Bis Issue #51 füllte sich eine leere Auslage
+    /// beim Nehmen selbst. Wird nicht mehr erzeugt.
     Restock,
+    /// Lieferung des Großhandels an einen Betrieb (Issue #51).
+    Delivery,
+    /// Eigene Herstellung eines Betriebs (`ProduceGoods`, Issue #51).
+    Produced,
+    /// Startbestand eines Betriebs beim Bevölkern (Issue #51).
+    Initial,
 }
 
 impl CreateReason {
     pub const fn hash_tag(self) -> u64 {
         match self {
             CreateReason::Restock => 0,
+            CreateReason::Delivery => 1,
+            CreateReason::Produced => 2,
+            CreateReason::Initial => 3,
         }
     }
 }
@@ -168,12 +178,24 @@ impl CreateReason {
 pub enum DepartReason {
     /// Mit dem Haushalt weggezogen.
     MovingAway,
+    /// Pauschaler Abgang an Laufkundschaft von außerhalb (Issue #51; #79
+    /// nutzt denselben Grund).
+    WalkIn,
 }
 
 impl DepartReason {
     pub const fn hash_tag(self) -> u64 {
         match self {
             DepartReason::MovingAway => 0,
+            DepartReason::WalkIn => 1,
+        }
+    }
+
+    /// Text für Report und Monitor.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            DepartReason::MovingAway => "Wegzug",
+            DepartReason::WalkIn => "Laufkundschaft",
         }
     }
 }
@@ -328,14 +350,22 @@ pub enum ItemChange {
     Consume { item: ItemId, qty: u32 },
     /// Der ganze Posten verlässt das Viertel.
     Depart { item: ItemId, reason: DepartReason },
+    /// `qty` Stück von `item` verlassen das Viertel (Issue #51): `qty <
+    /// item.qty` mindert den Posten, `qty == item.qty` wirkt wie `Depart`.
+    /// Vergibt keine ID.
+    DepartPart {
+        item: ItemId,
+        qty: u32,
+        reason: DepartReason,
+    },
 }
 
 /// Ergebnis einer übernommenen Folge von Änderungen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Applied {
     /// Je Änderung die ID des Postens, an dem sie endet (neu erzeugt,
-    /// abgeteilt, bewegt oder zusammengefasst); bei `Consume` und `Depart` die
-    /// ID des betroffenen Postens.
+    /// abgeteilt, bewegt oder zusammengefasst); bei `Consume`, `Depart` und
+    /// `DepartPart` die ID des betroffenen Postens.
     pub ids: Vec<ItemId>,
 }
 
@@ -815,6 +845,17 @@ impl Draft<'_> {
                 self.set(*item, None);
                 Ok(*item)
             }
+            ItemChange::DepartPart { item, qty, reason } => {
+                let mut src = self.existing(*item, *qty)?.clone();
+                *self
+                    .delta
+                    .departed
+                    .entry((src.good.clone(), *reason))
+                    .or_default() += u64::from(*qty);
+                src.qty -= qty;
+                self.set(*item, (src.qty > 0).then_some(src));
+                Ok(*item)
+            }
         }
     }
 
@@ -882,11 +923,6 @@ pub struct GoodsRules(pub GoodsBalance);
 impl GoodsRules {
     pub fn from_registry(registry: &Registry) -> Self {
         Self(registry.balance.goods)
-    }
-
-    /// Eine leere Auslage füllt sich beim Nehmen selbst (Platzhalter bis 2.5).
-    pub fn restock_on_demand(&self) -> bool {
-        self.0.restock_on_demand
     }
 }
 
@@ -1000,6 +1036,22 @@ pub struct ObjectGoods<'a> {
     pub business: Option<&'a AccountId>,
     /// Ware im Objekt, nach `ItemId`.
     pub stock: &'a [HeldGoods],
+    /// Produktionssicht (Issue #51): nur für eine Interaktion mit
+    /// `ProduceGoods` an einem Objekt eines Betriebs mit Betriebsdefinition.
+    pub production: Option<&'a ProductionView>,
+}
+
+/// Was `ProduceGoods` über den Betrieb des Objekts wissen muss (Entwurf
+/// 3.1), gebaut in [`ObjectInWorld::of`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProductionView {
+    /// Der herstellende Betrieb; er zahlt die Zutaten.
+    pub business: AccountId,
+    /// Je Ware der Fehlbestand (`business::business_shortfall`, ohne
+    /// offene Bestellungen).
+    pub shortfall: BTreeMap<String, u32>,
+    /// Je Ware die Auslagen mit ihrem Bestand, nach `ObjectId`.
+    pub displays: BTreeMap<String, Vec<(ObjectId, u32)>>,
 }
 
 /// Plan der Waren-Effekte einer Interaktion für den zahlenden Akteur.
@@ -1024,6 +1076,15 @@ pub struct GoodsPlan {
     /// `PayForGoods`: zahlende Haushaltskasse und Betrieb (Empfänger von
     /// `price`).
     pub payment: Option<(AccountId, AccountId)>,
+    /// `ProduceGoods` (Issue #51): Zutaten zum Einkaufspreis, gezahlt vom
+    /// herstellenden Betrieb an den Großhandel.
+    pub production_cost: Money,
+    /// Die Interaktion hat `ProduceGoods`.
+    pub produce_requested: bool,
+    /// Erzeugte Stück je Ware.
+    pub produced: BTreeMap<String, u32>,
+    /// Herstellender Betrieb, wenn etwas erzeugt wird.
+    pub producer: Option<AccountId>,
 }
 
 /// Warum der Waren-Plan einer Interaktion nicht aufgeht.
@@ -1041,10 +1102,15 @@ pub enum GoodsError {
     NothingToPay,
     #[error("keine eigene Ware mit Tag `{tag}`")]
     NothingOwned { tag: String },
+    /// `ProduceGoods` erzeugte nichts: Der Bestand ist am Ziel (Issue #51).
+    #[error("`{good}` ist am Zielbestand")]
+    StockFull { good: String },
 }
 
 /// Hat die Interaktion Waren-Effekte (`TakeGoods`, `PayForGoods`,
-/// `StoreGoods`, `ConsumeTag`)?
+/// `StoreGoods`, `ConsumeTag`, `ProduceGoods`)? `ProduceGoods` steht hier,
+/// aber nicht in [`moves_goods`]: Backen bleibt impliziter Kandidat
+/// (Entwurf #51, 3.1, B1).
 pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
     interaction.effects.iter().any(|e| {
         matches!(
@@ -1053,8 +1119,31 @@ pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
                 | Effect::PayForGoods
                 | Effect::StoreGoods(_)
                 | Effect::ConsumeTag(_)
+                | Effect::ProduceGoods { .. }
         )
     })
+}
+
+/// Startprüfung der Herstellung (Entwurf #51, 3.1, K1): `StockFull` mit der
+/// ersten Ware nach Content-Reihenfolge, wenn die Interaktion
+/// `ProduceGoods` hat, das Objekt eine Produktionssicht hat und der Plan
+/// nichts erzeugt. Nur an den Startstellen (Vertrag, Schätzung), nie im
+/// Abschluss: Dort erzeugt ein voller Bestand nichts und bucht nichts.
+pub(crate) fn production_blocked(
+    interaction: &Interaction,
+    object: &ObjectGoods<'_>,
+    plan: &GoodsPlan,
+) -> Result<(), GoodsError> {
+    if object.production.is_none() || !plan.produced.is_empty() {
+        return Ok(());
+    }
+    match interaction.effects.iter().find_map(|e| match e {
+        Effect::ProduceGoods { good, .. } => Some(good),
+        _ => None,
+    }) {
+        Some(good) => Err(GoodsError::StockFull { good: good.clone() }),
+        None => Ok(()),
+    }
 }
 
 /// Braucht der Vertrag der Interaktion eine Warensicht (Waren-Effekte oder
@@ -1153,7 +1242,6 @@ pub(crate) fn plan_effects(
     actor: &ActorGoods<'_>,
     object: &ObjectGoods<'_>,
     catalog: &GoodsCatalog,
-    rules: &GoodsRules,
 ) -> Result<GoodsPlan, GoodsError> {
     let bag = ItemLocation::Carried {
         agent: actor.agent,
@@ -1192,14 +1280,6 @@ pub(crate) fn plan_effects(
                             status: unpaid,
                         })
                     }
-                    None if rules.restock_on_demand() => Some(ItemChange::Create {
-                        good: good.clone(),
-                        qty: 1,
-                        owner: Some(business.clone()),
-                        status: unpaid,
-                        at: bag,
-                        reason: CreateReason::Restock,
-                    }),
                     None => {
                         return Err(GoodsError::OutOfStock { good: good.clone() });
                     }
@@ -1329,6 +1409,76 @@ pub(crate) fn plan_effects(
             | Effect::ChangeNeed(..)
             | Effect::ChangeNeedOverTime(..)
             | Effect::TransferMoney { .. } => {}
+            // Herstellung (Issue #51, Entwurf 3.1): höchstens bis zum
+            // Fehlbestand (nach früheren Effekten derselben Interaktion),
+            // verteilt auf die Auslagen; Zutaten zum Einkaufspreis. Ohne
+            // Produktionssicht (Einheit ohne Betriebsverweis, etwa das
+            // Testviertel) ohne Wirkung. Liefert nie `StockFull`; das prüft
+            // `production_blocked` an den Startstellen.
+            Effect::ProduceGoods { good, qty } => {
+                plan.produce_requested = true;
+                let Some(p) = object.production else {
+                    continue;
+                };
+                let done = plan.produced.get(good).copied().unwrap_or(0);
+                let open = p
+                    .shortfall
+                    .get(good)
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_sub(done);
+                let n = (*qty).min(open);
+                if n == 0 {
+                    continue;
+                }
+                let unit = catalog
+                    .goods
+                    .get(good)
+                    .ok_or_else(|| GoodsError::UnknownGood(good.clone()))?
+                    .purchase_price;
+                // Bestand je Auslage nach früheren Effekten dieser Interaktion.
+                let stocks: Vec<(ObjectId, u32)> = p
+                    .displays
+                    .get(good)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|&(object, stock)| {
+                        let earlier: u32 = plan
+                            .changes
+                            .iter()
+                            .filter_map(|c| match c {
+                                ItemChange::Create {
+                                    good: g,
+                                    qty,
+                                    at: ItemLocation::InObject { object: o },
+                                    reason: CreateReason::Produced,
+                                    ..
+                                } if g == good && *o == object => Some(*qty),
+                                _ => None,
+                            })
+                            .sum();
+                        (object, stock + earlier)
+                    })
+                    .collect();
+                let mut made = 0;
+                for (display, add) in crate::business::distribute(&stocks, n) {
+                    made += add;
+                    plan.changes.push(ItemChange::Create {
+                        good: good.clone(),
+                        qty: add,
+                        owner: Some(p.business.clone()),
+                        status: ItemStatus::Owned,
+                        at: ItemLocation::InObject { object: display },
+                        reason: CreateReason::Produced,
+                    });
+                }
+                if made > 0 {
+                    plan.production_cost += Money::from_cents(unit.cents() * i64::from(made));
+                    *plan.produced.entry(good.clone()).or_default() += made;
+                    plan.producer = Some(p.business.clone());
+                }
+            }
         }
     }
     Ok(plan)
@@ -1352,7 +1502,6 @@ pub(crate) fn plan_in_world(
         &actor.view(),
         &object.view(),
         world.resource::<GoodsCatalog>(),
-        world.resource::<GoodsRules>(),
     )
 }
 
@@ -1445,6 +1594,7 @@ pub(crate) struct ObjectInWorld<'w> {
     pub object: ObjectId,
     pub business: Option<&'w AccountId>,
     pub stock: Vec<HeldGoods>,
+    pub production: Option<ProductionView>,
 }
 
 impl<'w> ObjectInWorld<'w> {
@@ -1468,10 +1618,21 @@ impl<'w> ObjectInWorld<'w> {
         } else {
             Vec::new()
         };
+        // Produktionssicht nur für `ProduceGoods` an einem Betrieb mit
+        // Betriebsdefinition (Issue #51).
+        let production = business
+            .filter(|_| {
+                interaction
+                    .effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::ProduceGoods { .. }))
+            })
+            .and_then(|b| crate::business::production_view(world, b, interaction));
         Some(Self {
             object: smart.id,
             business,
             stock,
+            production,
         })
     }
 
@@ -1480,6 +1641,7 @@ impl<'w> ObjectInWorld<'w> {
             object: self.object,
             business: self.business,
             stock: &self.stock,
+            production: self.production.as_ref(),
         }
     }
 }

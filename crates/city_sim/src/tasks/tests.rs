@@ -1792,7 +1792,14 @@ fn goods_registry_priced(price: Money) -> Registry {
     reg
 }
 
-/// Wie [`money_world`], dazu ein Betriebskonto für die Bäckerei.
+/// Startbestand Brot in der Theke (Issue #51) und sein Posten.
+const STOCK: u32 = 50;
+const STOCK_ITEM: ItemId = ItemId(1);
+/// Das genommene Brot: vom Bestand abgeteilt, eigener Posten in der Tasche.
+const TAKEN: ItemId = ItemId(2);
+
+/// Wie [`money_world`], dazu ein Betriebskonto für die Bäckerei mit
+/// [`STOCK`] Brot in der Theke.
 fn goods_world(reg: &Registry, balance: Money) -> (SimWorld, Entity, AccountId, AccountId) {
     goods_world_at(reg, balance, SimTime::at(0, 7, 30))
 }
@@ -1815,6 +1822,8 @@ fn goods_world_at(
         .resource_mut::<Ledger>()
         .open_account(business.clone(), Money::ZERO, false)
         .unwrap();
+    // Bestand statt Nachfüllen (Issue #51).
+    assert_eq!(stock(&mut sim, COUNTER, "bread", STOCK), STOCK_ITEM);
     (sim, agent, household, business)
 }
 
@@ -1923,29 +1932,37 @@ fn register_household(sim: &mut SimWorld) {
     );
 }
 
-/// Nach jeder Rückgabe: nichts mehr in der Tasche, das Brot liegt als
-/// Bestand des Betriebs in der Theke, Erhaltung exakt.
+/// Nach jeder Rückgabe: nichts mehr in der Tasche, das Brot liegt wieder
+/// im Bestand des Betriebs in der Theke (ein Posten, voller Startbestand),
+/// Erhaltung exakt.
 fn assert_returned_to_counter(sim: &SimWorld, business: &AccountId) {
     use crate::goods::{ItemStatus, Items};
     let items = sim.world().resource::<Items>();
     assert_eq!(items.carried_by(AGENT).count(), 0, "nichts in der Tasche");
     let stock: Vec<_> = items.in_object(COUNTER).collect();
     assert_eq!(stock.len(), 1);
-    let (_, item) = stock[0];
+    let (id, item) = stock[0];
     assert_eq!(
         (
+            id,
             item.good.as_str(),
             item.qty,
             item.owner.as_ref(),
             item.status
         ),
-        ("bread", 1, Some(business), ItemStatus::Owned)
+        (
+            STOCK_ITEM,
+            "bread",
+            STOCK,
+            Some(business),
+            ItemStatus::Owned
+        )
     );
     assert_eq!(items.conservation_gap("bread"), 0);
 }
 
-/// Einkauf als Task (Entwurf 3.3, 4.1): Nehmen erzeugt bei leerer Auslage
-/// ein unbezahltes Stück in der Tasche (`GoodsTaken`), `bind` bindet den
+/// Einkauf als Task (Entwurf 3.3, 4.1): Nehmen teilt ein Stück vom Bestand
+/// der Theke ab und legt es unbezahlt in die Tasche (`GoodsTaken`), `bind` bindet den
 /// Posten (`Binding::Item`) und `ReturnGoods` zeigt auf ihn. Bezahlen bucht
 /// den Preis in **einer** Buchung an den Betrieb, macht die Ware zu eigener
 /// Ware mit derselben ID, zählt Verkauf und Umsatz, meldet `GoodsPaid` und
@@ -1969,7 +1986,7 @@ fn completion_takes_goods_and_pays_in_one_booking() {
             _ => None,
         })
         .collect();
-    let id = ItemId(1);
+    let id = TAKEN;
     assert_eq!(taken, vec![(id, "bread".to_owned())]);
     let task = chosen(&sim, agent).expect("Task läuft weiter");
     assert_eq!(task.frames[0].bindings["goods"], Binding::Item(id));
@@ -1981,10 +1998,12 @@ fn completion_takes_goods_and_pays_in_one_booking() {
     let item = items.get(id).expect("Brot in der Tasche");
     assert_eq!(item.owner, Some(business.clone()));
     assert!(matches!(item.status, ItemStatus::Unpaid { display } if display == COUNTER));
+    // Kein `Create`: Der Posten ist vom Bestand abgeteilt (Issue #51).
     assert_eq!(
-        items.counters().created[&("bread".into(), CreateReason::Restock)],
-        1
+        items.counters().created,
+        BTreeMap::from([(("bread".into(), CreateReason::Initial), u64::from(STOCK))])
     );
+    assert_eq!(items.get(STOCK_ITEM).map(|i| i.qty), Some(STOCK - 1));
     assert_eq!(purchases(&sim), 0, "Nehmen bucht nichts");
 
     run_until_event(&mut sim, &mut events, |e| {
@@ -2078,10 +2097,7 @@ fn failed_payment_aborts_with_insufficient_funds() {
     );
     assert_eq!(
         returns(&events),
-        vec![(
-            ItemId(1),
-            ReturnCause::Aborted(AbortReason::InsufficientFunds)
-        )]
+        vec![(TAKEN, ReturnCause::Aborted(AbortReason::InsufficientFunds))]
     );
     // Rückgabe vor `CompensationRan`.
     let order: Vec<_> = events
@@ -2121,31 +2137,32 @@ fn failed_payment_aborts_with_insufficient_funds() {
     );
 }
 
-/// Spieler-Pfad ohne Task: unbezahltes Brot in der Tasche (direkt angelegt;
-/// ohne Task kann es im Spiel nicht entstehen), die Zahlung an der Theke
+/// Spieler-Pfad ohne Task: unbezahltes Brot in der Tasche (direkt aus dem
+/// Bestand genommen; ohne Task kann es im Spiel nicht entstehen), die Zahlung an der Theke
 /// läuft, danach ist das Konto leer. Liefert Welt, Agent, Betriebskonto und
 /// das Ende der Zahlung.
 fn failing_payment_without_task(reg: &Registry) -> (SimWorld, Entity, AccountId, SimTime) {
-    use crate::goods::{CarrySlot, CreateReason, ItemChange, ItemLocation, ItemStatus, Items};
+    use crate::goods::{CarrySlot, ItemChange, ItemLocation, ItemStatus, Items};
     use crate::objects::InteractionContext;
     let (mut sim, agent, household, business) = goods_world(reg, Money::from_euros(10));
     // Unbezahlte Ware ohne Task: Die Prüfung am Tickende schlüge an.
     sim.world_mut()
         .insert_resource(crate::goods::CraftedGoodsForTest);
-    sim.world_mut()
+    let applied = sim
+        .world_mut()
         .resource_mut::<Items>()
-        .apply(&[ItemChange::Create {
-            good: "bread".into(),
+        .apply(&[ItemChange::Move {
+            item: STOCK_ITEM,
             qty: 1,
-            owner: Some(business.clone()),
-            status: ItemStatus::Unpaid { display: COUNTER },
-            at: ItemLocation::Carried {
+            to: ItemLocation::Carried {
                 agent: AGENT,
                 slot: CarrySlot::Bag,
             },
-            reason: CreateReason::Restock,
+            owner: Some(business.clone()),
+            status: ItemStatus::Unpaid { display: COUNTER },
         }])
         .unwrap();
+    assert_eq!(applied.ids, vec![TAKEN]);
     let bakery = place(&sim, "bakery_floor");
     let known = sim.world().get::<crate::ai::KnownPlaces>(agent).cloned();
     sim.place_agent(agent, bakery, known.unwrap());
@@ -2233,7 +2250,7 @@ fn safety_net_returns_unpaid_goods_when_a_task_ends() {
     let events = run_task(&mut sim, agent, 1);
     assert!(events.iter().any(|e| e.kind == TaskEventKind::Finished));
     assert!(aborted(&events).is_none());
-    assert_eq!(returns(&events), vec![(ItemId(1), ReturnCause::TaskEnded)]);
+    assert_eq!(returns(&events), vec![(TAKEN, ReturnCause::TaskEnded)]);
     assert_returned_to_counter(&sim, &business);
     let returned = &sim.world().resource::<Items>().counters().returned;
     assert_eq!(
@@ -2250,7 +2267,7 @@ fn safety_net_returns_unpaid_goods_when_a_task_ends() {
     events.extend(sim.drain_task_events());
     assert_eq!(
         returns(&events),
-        vec![(ItemId(1), ReturnCause::Aborted(AbortReason::Interrupted))]
+        vec![(TAKEN, ReturnCause::Aborted(AbortReason::Interrupted))]
     );
     assert_returned_to_counter(&sim, &business);
     let returned = &sim.world().resource::<Items>().counters().returned;
@@ -2301,7 +2318,7 @@ fn abort_then_despawn_returns_once() {
 fn moving_away_takes_own_goods() {
     use crate::goods::{CreateReason, DepartReason, ItemChange, ItemLocation, ItemStatus, Items};
     let reg = goods_registry();
-    let (mut sim, agent, household, _) = goods_world(&reg, Money::from_euros(10));
+    let (mut sim, agent, household, business) = goods_world(&reg, Money::from_euros(10));
     register_household(&mut sim);
     begin_purchase(&mut sim, agent, "test.buy_bread");
     let events = run_task(&mut sim, agent, 1);
@@ -2314,7 +2331,7 @@ fn moving_away_takes_own_goods() {
         owner: Some(owner.clone()),
         status: ItemStatus::Owned,
         at: ItemLocation::InObject { object: TAP },
-        reason: CreateReason::Restock,
+        reason: CreateReason::Initial,
     };
     let other = AccountId::Household(HouseholdId(2));
     sim.world_mut()
@@ -2328,7 +2345,8 @@ fn moving_away_takes_own_goods() {
         BTreeMap::from([(("bread".to_owned(), DepartReason::MovingAway), 3)])
     );
     let left: Vec<_> = items.iter().map(|(_, i)| i.owner.clone()).collect();
-    assert_eq!(left, vec![Some(other)]);
+    // Der Bestand des Betriebs bleibt, ebenso die fremde Ware.
+    assert_eq!(left, vec![Some(business), Some(other)]);
     assert_eq!(items.carried_by(AGENT).count(), 0);
     assert_eq!(items.conservation_gap("bread"), 0);
     assert!(items.counters().returned.is_empty());
@@ -2356,10 +2374,7 @@ fn money_drops_before_checkout_start() {
     );
     assert_eq!(
         returns(&events),
-        vec![(
-            ItemId(1),
-            ReturnCause::Aborted(AbortReason::InsufficientFunds)
-        )]
+        vec![(TAKEN, ReturnCause::Aborted(AbortReason::InsufficientFunds))]
     );
     assert_returned_to_counter(&sim, &business);
     assert!(holds_nothing(&sim, agent));
@@ -2414,10 +2429,7 @@ fn money_drops_at_queue_front() {
     );
     assert_eq!(
         returns(&events),
-        vec![(
-            ItemId(1),
-            ReturnCause::Aborted(AbortReason::InsufficientFunds)
-        )]
+        vec![(TAKEN, ReturnCause::Aborted(AbortReason::InsufficientFunds))]
     );
     sim.world_mut()
         .get_mut::<ObjectState>(counter)
@@ -2494,7 +2506,7 @@ fn item_binding_hash_and_place() {
         owner: Some(household.clone()),
         status: ItemStatus::Owned,
         at,
-        reason: CreateReason::Restock,
+        reason: CreateReason::Initial,
     };
     let ids = sim
         .world_mut()
@@ -2555,7 +2567,7 @@ fn implicit_goods_candidates() {
             owner: Some(household),
             status: ItemStatus::Owned,
             at: ItemLocation::InObject { object: TAP },
-            reason: CreateReason::Restock,
+            reason: CreateReason::Initial,
         }])
         .unwrap();
     let eat = candidates_for_test(sim.world(), AGENT)
@@ -2638,10 +2650,7 @@ fn weekly_debit_reaches_the_queue() {
     );
     assert_eq!(
         returns(&events),
-        vec![(
-            ItemId(1),
-            ReturnCause::Aborted(AbortReason::InsufficientFunds)
-        )]
+        vec![(TAKEN, ReturnCause::Aborted(AbortReason::InsufficientFunds))]
     );
     sim.world_mut()
         .get_mut::<ObjectState>(counter)
@@ -2763,8 +2772,14 @@ fn virtual_bag_makes_the_purchase_a_candidate() {
         money_cost(BREAD_PRICE, Some(Money::from_euros(50)), thrift)
     );
     assert!(buy.money_cost > 0.0);
-    // Die Bewertung ändert keine Ware.
-    assert_eq!(sim.world().resource::<Items>().iter().count(), 0);
+    // Die Bewertung ändert keine Ware: nur der Startbestand.
+    let items: Vec<_> = sim
+        .world()
+        .resource::<Items>()
+        .iter()
+        .map(|(id, i)| (id, i.qty))
+        .collect();
+    assert_eq!(items, vec![(STOCK_ITEM, STOCK)]);
 
     let (sim, _, _, _) = goods_world(&reg, Money::from_euros(2));
     assert!(!has_candidate(&sim, AGENT, "test.buy_at_shop"));

@@ -574,6 +574,56 @@ fn rule_9_business_without_duty_object() {
     assert!(report.findings[0].message.contains("oven.bake"));
 }
 
+/// Regel 9, Betriebe (Issue #51): Ist die Einheit mit Betriebsverweis für
+/// keine Rolle aus `staff_roles` Arbeitsort, warnt der Validator.
+#[test]
+fn rule_9_business_without_staff_is_a_warning() {
+    let report = |roles: &[&str]| {
+        let mut def = fixture();
+        room_mut(&mut def, "fx_bakery_shop").opening_hours = Some(city_content::OpeningHours {
+            days: vec![],
+            open_minute: 420,
+            close_minute: 780,
+        });
+        def.buildings[1].units[0].business = Some("probe".into());
+        // Der Ofen backt Brot und Frühstück (`oven.bake`, Issue #51): Der
+        // Probe-Betrieb führt beides als eigene Ware und hat eine Auslage.
+        room_mut(&mut def, "fx_bakery_shop")
+            .objects
+            .push(PlacedObjectDef {
+                id: "fx_display".into(),
+                object_type: "bakery_display".into(),
+            });
+        let mut v = validator();
+        let produced = |good: &str| city_content::OfferDef {
+            good: good.into(),
+            target: 10,
+            supply: city_content::Supply::Produced,
+        };
+        v.registry_mut()
+            .insert_business(city_content::BusinessDef {
+                id: "probe".into(),
+                name: "Probe".into(),
+                staff_roles: roles.iter().map(|r| (*r).to_owned()).collect(),
+                assortment: vec![produced("bread"), produced("breakfast")],
+            })
+            .unwrap();
+        v.add_district(def);
+        v.report()
+    };
+    let found = report(&["shopkeeper"]);
+    assert_eq!(found.findings.len(), 1, "{found}");
+    let f = &found.findings[0];
+    assert_eq!((f.rule, f.severity), (Rule::Duties, Severity::Warning));
+    assert_eq!(f.id, "fx_bakery");
+    assert_eq!(
+        f.message,
+        "Betrieb `probe` hat kein Personal: immer geschlossen"
+    );
+    let found = report(&["baker"]);
+    assert!(found.findings.is_empty(), "{found}");
+}
+
 /// Regel 12: 20 Personen in einem Bad mit 8 m².
 #[test]
 fn rule_12_capacity_exceeds_area() {

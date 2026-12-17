@@ -19,16 +19,25 @@
 //! Waren-Kennzahlen und die Waren-Erhaltung (Issue #49) lesen am Ende jedes
 //! Tages die Zähler in `GoodsCounters` und die Posten in `Items` (Zustand),
 //! nicht die Waren-Ereignisse.
+//!
+//! Betriebs-Kennzahlen (Issue #51) sind Tagesdifferenzen der Zähler in
+//! `BusinessCounters` und der Bestand des Betriebs in `Items` am Tagesende;
+//! „heute geschlossen“ liest den Öffnungsplan des Tages. Die Erwartung
+//! „Ladenschluss“ und `restkunden_max_min` messen die Kundschaft in der
+//! Einheit an zusätzlichen Haltepunkten nach jedem Ladenschluss aus dem
+//! Zustand (`SimWorld::business_closings`, `SimWorld::customers_in`). Weil der
+//! Lauf mit Ereignissprung gleich dem ohne ist, ändern sie nichts.
 
-use city_content::{Expectation, Registry, ScenarioDef};
+use city_content::{Expectation, Registry, ScenarioDef, Supply};
 use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime, Weekday};
+use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses};
 use city_sim::climate::outside_temperature;
 use city_sim::day_plan::generate_day_plan;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AbortReason, AccountId, BlockHardness, BlockKind, CurrentTask, DayPlans, GoodsCounters,
-    Households, ItemLocation, Items, Ledger, ObjectIndex, PlaceIndex, ReturnCause, Role, SimWorld,
-    SmartObject, TaskEvent, TaskEventKind,
+    Households, ItemLocation, ItemStatus, Items, Ledger, ObjectIndex, PlaceIndex, ReturnCause,
+    Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -81,6 +90,46 @@ pub struct DayMetrics {
     pub climate: ClimateMetrics,
     /// Waren des Tages (Issue #49).
     pub goods: GoodsMetrics,
+    /// Betriebe des Tages je Konto (`<viertel>/<einheit>`, Issue #51); leer
+    /// ohne Betriebe.
+    pub businesses: BTreeMap<String, BusinessMetrics>,
+}
+
+/// Kennzahlen eines Betriebs an einem Spieltag (Issue #51, Entwurf 9).
+/// Ströme sind Tagesdifferenzen der Zähler in `BusinessCounters` (Zustand);
+/// Bestand und „heute geschlossen“ gelten am Tagesende.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct BusinessMetrics {
+    /// Zufluss von Laufkundschaft (`laufkundschaft_cent`).
+    pub walk_in_revenue: Money,
+    /// Wareneinkauf: Lieferungen und Zutaten (`wareneinkauf_cent`, O6).
+    pub purchase_cost: Money,
+    /// Eigener Bestand in Objekten (Auslagen) je Ware am Tagesende
+    /// (`bestand_stueck`), jede Ware des Sortiments.
+    pub stock: BTreeMap<String, u64>,
+    /// Geliefert je Ware (`geliefert_stueck`), nur gelieferte Waren.
+    pub delivered: BTreeMap<String, u64>,
+    /// Gebacken je Ware (`gebacken_stueck`), nur selbst hergestellte Waren.
+    pub produced: BTreeMap<String, u64>,
+    /// Abgang an Laufkundschaft je Ware (`laufkundschaft_stueck`).
+    pub walk_in_units: BTreeMap<String, u64>,
+    /// Ausverkauft-Minuten je Ware bei offenem Fenster (`ausverkauft_min`).
+    pub sold_out_minutes: BTreeMap<String, u64>,
+    /// Minuten mit offenem Kundenfenster (`geoeffnet_min`).
+    pub open_minutes: u64,
+    /// Ein Verkaufsraum wäre offen gewesen, hatte aber kein Kundenfenster
+    /// (`heute_geschlossen`).
+    pub closed_today: bool,
+    /// Schichtverlängerung des gehaltenen Personals (`schichtverlaengerung_min`).
+    pub extension_minutes: u64,
+    /// Kundschaft, die zum Ladenschluss „Laden schließt“ bekam
+    /// (`ladenschluss_abbrueche`).
+    pub swept: u64,
+    /// Größter Abstand von einem Ladenschluss des Tages bis zum ersten
+    /// Haltepunkt ohne Kundschaft in der Einheit (`restkunden_max_min`).
+    /// Haltepunkte: der Tick nach dem Schluss, die Prüfticks der Erwartung
+    /// „Ladenschluss“ und das 10-Minuten-Raster.
+    pub rest_max_minutes: u64,
 }
 
 /// Waren-Kennzahlen eines Spieltags (Issue #49). Ströme sind Tagesdifferenzen
@@ -404,6 +453,57 @@ impl Report {
                 "",
                 g.unpaid_without_task.to_string(),
             );
+            // Betriebe (Issue #51): nur Konten mit Betriebsdefinition.
+            for (business, b) in &d.businesses {
+                row(
+                    d.day,
+                    "laufkundschaft_cent",
+                    business,
+                    b.walk_in_revenue.cents().to_string(),
+                );
+                row(
+                    d.day,
+                    "wareneinkauf_cent",
+                    business,
+                    b.purchase_cost.cents().to_string(),
+                );
+                for (metric, per_good) in [
+                    ("bestand_stueck", &b.stock),
+                    ("geliefert_stueck", &b.delivered),
+                    ("gebacken_stueck", &b.produced),
+                    ("laufkundschaft_stueck", &b.walk_in_units),
+                    ("ausverkauft_min", &b.sold_out_minutes),
+                ] {
+                    for (good, n) in per_good {
+                        row(d.day, metric, &format!("{business}/{good}"), n.to_string());
+                    }
+                }
+                row(d.day, "geoeffnet_min", business, b.open_minutes.to_string());
+                row(
+                    d.day,
+                    "heute_geschlossen",
+                    business,
+                    u8::from(b.closed_today).to_string(),
+                );
+                row(
+                    d.day,
+                    "schichtverlaengerung_min",
+                    business,
+                    b.extension_minutes.to_string(),
+                );
+                row(
+                    d.day,
+                    "ladenschluss_abbrueche",
+                    business,
+                    b.swept.to_string(),
+                );
+                row(
+                    d.day,
+                    "restkunden_max_min",
+                    business,
+                    b.rest_max_minutes.to_string(),
+                );
+            }
             for (hour, temp) in d.climate.outside_hourly.iter().enumerate() {
                 row(
                     d.day,
@@ -616,13 +716,22 @@ pub(crate) fn run_with_hook(
     let mut item_gaps: BTreeMap<String, i64> = BTreeMap::new();
     let climate_rules = &registry.balance.climate;
     let mut climate_samples: BTreeMap<u64, BTreeMap<String, ClimateSamples>> = BTreeMap::new();
+    // Betriebe (Issue #51): Kennzahlen je Tag und Ladenschluss-Haltepunkte.
+    let mut business_days: Vec<BTreeMap<String, BusinessMetrics>> = Vec::new();
+    let mut business_before = business_counters(&sim);
+    let mut closings = ClosingWatch::new(&config.expectations);
 
     let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
     let end = SimTime::at(config.days, 0, 0);
     let mut runs_before = sim.schedule_runs();
     while sim.now() < end {
         let target = SimTime::from_ticks((sim.now().ticks() + step).min(end.ticks()));
-        sim.run_until(target, true);
+        // Zusätzliche Haltepunkte nach den Ladenschlüssen im Abschnitt
+        // (Entwurf 8, F10); der letzte ist `target`.
+        for stop in closings.plan(&sim, target) {
+            sim.run_until(stop, true);
+            closings.observe(&sim, &label, &mut violations);
+        }
         hook(&mut sim);
         let now = sim.now();
         // Ereignisse liegen im abgelaufenen Abschnitt.
@@ -712,6 +821,9 @@ pub(crate) fn run_with_hook(
                 }
             }
         }
+        if now.tick_of_day() == 3 * SimTime::TICKS_PER_HOUR {
+            closings.night(&sim, &label, &mut violations);
+        }
         if now.tick_of_day() == 0 {
             let runs = sim.schedule_runs();
             hashes.push((format!("{:016x}", sim.state_hash()), runs - runs_before));
@@ -742,8 +854,13 @@ pub(crate) fn run_with_hook(
             }
             goods_before = sim.world().resource::<Items>().counters().clone();
             goods_days.push(goods);
+            business_days.push(business_metrics(&business_before, &sim, day - 1));
+            business_before = business_counters(&sim);
+            closings.forget_before(now);
         }
     }
+    // Am Laufende noch nicht leer gesehene Einheiten zählen bis zum Ende.
+    closings.flush(end);
     // Am Laufende offene Tasks zählen bis zum Ende.
     for (_, mut task) in std::mem::take(&mut open) {
         task.end = end;
@@ -808,6 +925,15 @@ pub(crate) fn run_with_hook(
             interruptions: wait_stats.interruptions.remove(&day).unwrap_or_default(),
             money: money_days.get(day as usize).cloned().unwrap_or_default(),
             goods: goods_days.get(day as usize).cloned().unwrap_or_default(),
+            businesses: {
+                let mut b = business_days.get(day as usize).cloned().unwrap_or_default();
+                for (key, minutes) in closings.rest_max.remove(&day).unwrap_or_default() {
+                    if let Some(m) = b.get_mut(&key) {
+                        m.rest_max_minutes = minutes;
+                    }
+                }
+                b
+            },
             climate: ClimateMetrics {
                 apartments: climate_samples
                     .remove(&day)
@@ -875,7 +1001,8 @@ pub(crate) fn run_with_hook(
             // während des Laufs geprüft
             Expectation::CriticalNeeds { .. }
             | Expectation::MoneyConservation
-            | Expectation::ItemConservation => {}
+            | Expectation::ItemConservation
+            | Expectation::ClosingTime { .. } => {}
             Expectation::OpeningTime { max_delay_minutes } => {
                 check_opening(
                     config,
@@ -973,6 +1100,268 @@ fn goods_metrics(before: &GoodsCounters, sim: &SimWorld) -> GoodsMetrics {
     m.ownerless = items.ownerless_count() as u64;
     m.unpaid_without_task = city_sim::goods::unpaid_without_task(world) as u64;
     m
+}
+
+/// Zähler aller Betriebe (Zustand), für die Tagesdifferenzen.
+fn business_counters(sim: &SimWorld) -> BTreeMap<AccountId, BusinessCounters> {
+    sim.world()
+        .resource::<Businesses>()
+        .by_account
+        .iter()
+        .map(|(account, state)| (account.clone(), state.counters.clone()))
+        .collect()
+}
+
+/// Betriebs-Kennzahlen am Ende des Spieltags `day` (0-basiert, Issue #51,
+/// Entwurf 9); Ströme als Differenz der Zähler zum Vortag (`before`). Nur
+/// Konten mit Betriebsdefinition, jede Ware ihres Sortiments.
+fn business_metrics(
+    before: &BTreeMap<AccountId, BusinessCounters>,
+    sim: &SimWorld,
+    day: u64,
+) -> BTreeMap<String, BusinessMetrics> {
+    let world = sim.world();
+    let catalog = world.resource::<BusinessCatalog>();
+    if catalog.0.is_empty() {
+        return BTreeMap::new();
+    }
+    let businesses = world.resource::<Businesses>();
+    // Eigener Bestand je Betrieb und Ware in einem Durchlauf.
+    let mut stock: BTreeMap<(&AccountId, &str), u64> = BTreeMap::new();
+    for (_, item) in world.resource::<Items>().iter() {
+        if let Some(owner) = &item.owner
+            && item.status == ItemStatus::Owned
+            && matches!(item.location, ItemLocation::InObject { .. })
+            && catalog.0.contains_key(owner)
+        {
+            *stock.entry((owner, item.good.as_str())).or_default() += u64::from(item.qty);
+        }
+    }
+    let empty = BusinessCounters::default();
+    catalog
+        .0
+        .iter()
+        .map(|(account, spec)| {
+            let now = businesses
+                .by_account
+                .get(account)
+                .map_or(&empty, |s| &s.counters);
+            let then = before.get(account).unwrap_or(&empty);
+            let per_good = |now: &BTreeMap<String, u64>,
+                            then: &BTreeMap<String, u64>,
+                            keep: &dyn Fn(&Supply) -> bool| {
+                spec.def
+                    .assortment
+                    .iter()
+                    .filter(|o| keep(&o.supply))
+                    .map(|o| {
+                        let n = now.get(&o.good).copied().unwrap_or(0);
+                        let t = then.get(&o.good).copied().unwrap_or(0);
+                        (o.good.clone(), n - t)
+                    })
+                    .collect::<BTreeMap<_, _>>()
+            };
+            let all = |_: &Supply| true;
+            let delivered = |s: &Supply| matches!(s, Supply::Delivery { .. });
+            let produced = |s: &Supply| matches!(s, Supply::Produced);
+            let m = BusinessMetrics {
+                walk_in_revenue: now.walk_in_revenue - then.walk_in_revenue,
+                purchase_cost: now.purchase_cost - then.purchase_cost,
+                stock: spec
+                    .def
+                    .assortment
+                    .iter()
+                    .map(|o| {
+                        let n = stock.get(&(account, o.good.as_str())).copied().unwrap_or(0);
+                        (o.good.clone(), n)
+                    })
+                    .collect(),
+                delivered: per_good(&now.delivered, &then.delivered, &delivered),
+                produced: per_good(&now.produced, &then.produced, &produced),
+                walk_in_units: per_good(&now.walk_in_units, &then.walk_in_units, &all),
+                sold_out_minutes: per_good(&now.sold_out_minutes, &then.sold_out_minutes, &all),
+                open_minutes: now.open_minutes - then.open_minutes,
+                closed_today: sim.business_closed_on(account, day).unwrap_or(false),
+                extension_minutes: now.extension_minutes - then.extension_minutes,
+                swept: now.swept - then.swept,
+                rest_max_minutes: 0,
+            };
+            (account_key(account), m)
+        })
+        .collect()
+}
+
+/// Haltepunkte und Prüfungen nach Ladenschlüssen (Issue #51, Entwurf 8 und
+/// 9): Erwartung „Ladenschluss“ (`closes + max_minutes_after_close`, nachts
+/// um 03:00) und die Kennzahl `restkunden_max_min`.
+struct ClosingWatch {
+    /// Minuten der Erwartungen „Ladenschluss“ (leer ohne Erwartung).
+    checks: Vec<u64>,
+    /// Schon erfasste Ladenschlüsse (Konto, Schluss). Zwei Verkaufsräume
+    /// mit demselben Schluss zählen einmal.
+    seen: BTreeSet<(AccountId, SimTime)>,
+    /// Fällige Prüfungen: (Prüftick, Konto, Schluss, Minuten).
+    due: BTreeSet<(SimTime, AccountId, SimTime, u64)>,
+    /// Schlüsse, nach denen die Einheit noch nicht leer gesehen wurde.
+    rest_open: BTreeSet<(AccountId, SimTime)>,
+    /// Größter Rest je Spieltag des Schlusses (0-basiert) und Betrieb.
+    rest_max: BTreeMap<u64, BTreeMap<String, u64>>,
+}
+
+impl ClosingWatch {
+    fn new(expectations: &[Expectation]) -> Self {
+        let checks = expectations
+            .iter()
+            .filter_map(|e| match e {
+                Expectation::ClosingTime {
+                    max_minutes_after_close,
+                } => Some(u64::from(*max_minutes_after_close)),
+                _ => None,
+            })
+            .collect();
+        Self {
+            checks,
+            seen: BTreeSet::new(),
+            due: BTreeSet::new(),
+            rest_open: BTreeSet::new(),
+            rest_max: BTreeMap::new(),
+        }
+    }
+
+    /// Erfasst die Ladenschlüsse, deren Tick vor `target` liegt, und liefert
+    /// die Haltepunkte im Abschnitt bis einschließlich `target` (aufsteigend;
+    /// der letzte ist `target`). Ein Schluss, den ein Neubau in die
+    /// Vergangenheit klemmte, wird am ersten Haltepunkt geprüft.
+    fn plan(&mut self, sim: &SimWorld, target: SimTime) -> Vec<SimTime> {
+        let now = sim.now();
+        for day in now.day().saturating_sub(1)..=target.day() {
+            for (account, _, closes) in sim.business_closings(day) {
+                if closes >= target || !self.seen.insert((account.clone(), closes)) {
+                    continue;
+                }
+                self.rest_open.insert((account.clone(), closes));
+                for &m in &self.checks {
+                    let at = closes + m * SimTime::TICKS_PER_MINUTE;
+                    self.due.insert((at, account.clone(), closes, m));
+                }
+            }
+        }
+        let mut stops: BTreeSet<SimTime> = self
+            .rest_open
+            .iter()
+            .map(|(_, closes)| *closes + 1)
+            .chain(self.due.iter().map(|(at, ..)| *at))
+            .filter(|&t| t > now && t < target)
+            .collect();
+        stops.insert(target);
+        stops.into_iter().collect()
+    }
+
+    /// Prüfungen und Rest-Messung am Haltepunkt `sim.now()`.
+    fn observe(
+        &mut self,
+        sim: &SimWorld,
+        label: &dyn Fn(AgentId) -> String,
+        violations: &mut Vec<Violation>,
+    ) {
+        let now = sim.now();
+        while let Some(first) = self.due.first()
+            && first.0 <= now
+        {
+            let (at, account, _, minutes) = self.due.pop_first().expect("nicht leer");
+            let customers = sim.customers_in(&account);
+            if customers.is_empty() {
+                continue;
+            }
+            let n = customers.len();
+            let names: Vec<String> = customers.into_iter().map(label).collect();
+            violations.push(Violation {
+                day: at.day() + 1,
+                at: now,
+                agent: None,
+                rule: "Ladenschluss".into(),
+                message: format!(
+                    "{n} {} in `{}` {minutes} min nach Schluss (Tag {}, {:02}:{:02}): {}",
+                    if n == 1 { "Kunde" } else { "Kunden" },
+                    account_key(&account),
+                    at.day() + 1,
+                    at.hour(),
+                    at.minute(),
+                    names.join(", ")
+                ),
+            });
+        }
+        let done: Vec<(AccountId, SimTime)> = self
+            .rest_open
+            .iter()
+            .filter(|(account, closes)| *closes < now && sim.customers_in(account).is_empty())
+            .cloned()
+            .collect();
+        for (account, closes) in done {
+            self.rest_open.remove(&(account.clone(), closes));
+            self.record_rest(&account, closes, now);
+        }
+    }
+
+    /// Rest von `closes` bis zum Haltepunkt `until`. Der Haltepunkt
+    /// `closes + 1` zeigt den Zustand direkt nach dem Schluss-Tick: leer heißt
+    /// 0 Minuten.
+    fn record_rest(&mut self, account: &AccountId, closes: SimTime, until: SimTime) {
+        let ticks = (until.ticks() - closes.ticks()).saturating_sub(1);
+        let minutes = ticks.div_ceil(SimTime::TICKS_PER_MINUTE);
+        let m = self
+            .rest_max
+            .entry(closes.day())
+            .or_default()
+            .entry(account_key(account))
+            .or_default();
+        *m = (*m).max(minutes);
+    }
+
+    /// Laufende: Einheiten, die seit ihrem Schluss nie leer waren, zählen bis
+    /// `end` (sonst stünde dort 0).
+    fn flush(&mut self, end: SimTime) {
+        for (account, closes) in std::mem::take(&mut self.rest_open) {
+            if closes < end {
+                self.record_rest(&account, closes, end);
+            }
+        }
+    }
+
+    /// Nachtprüfung um 03:00 (nur mit Erwartung): niemand ohne Dienst in einer
+    /// Betriebseinheit (Personal und Spieler zählen nicht).
+    fn night(
+        &self,
+        sim: &SimWorld,
+        label: &dyn Fn(AgentId) -> String,
+        violations: &mut Vec<Violation>,
+    ) {
+        if self.checks.is_empty() {
+            return;
+        }
+        let now = sim.now();
+        for account in sim.world().resource::<BusinessCatalog>().0.keys() {
+            for id in sim.customers_in(account) {
+                violations.push(Violation {
+                    day: now.day() + 1,
+                    at: now,
+                    agent: Some(label(id)),
+                    rule: "Ladenschluss".into(),
+                    message: format!(
+                        "um 03:00 in `{}` ohne Dienst (Tag {})",
+                        account_key(account),
+                        now.day() + 1
+                    ),
+                });
+            }
+        }
+    }
+
+    /// Vergisst erfasste Schlüsse, die mehr als einen Tag zurückliegen.
+    fn forget_before(&mut self, now: SimTime) {
+        let keep = |closes: &SimTime| closes.day() + 1 >= now.day();
+        self.seen.retain(|(_, c)| keep(c));
+    }
 }
 
 /// Waren-Erhaltung am Ende des Tages `day` (1-basiert, Issue #49): je

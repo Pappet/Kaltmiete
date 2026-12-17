@@ -3,6 +3,9 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-16
 - **Phase:** 2 (M2, Aufgabe 2.3, Issue #49)
+- **Ergänzt durch:** 0026 (Bestand aus Startbestand, Lieferung und Backen
+  statt `restock_on_demand`; letzter Einlass und „heute geschlossen“;
+  Ladenschluss löst `ShopClosing` aus)
 
 ## Kontext
 
@@ -127,6 +130,8 @@ werden nur angehängt.
 - `AdmissionOpenOnArrival("$shop")` prüft die Öffnung aus Sicht der
   Kundschaft bei Ankunft und am Ende des Besuchs. Den letzten Einlass bringt
   2.5.
+  *Nachtrag:* umgesetzt in Notiz 0026 (#51) über das Kundenfenster der
+  Betriebe.
 - `StaffOnDuty("$shop")` (eigene, angehängte Bedingung): Jemand anderes als
   die Käuferin hat zu beiden Zeitpunkten einen Arbeitsblock an diesem Laden.
   Grundlage ist die Ressource `BusinessStaff` (nicht im Hash, aus `Role`
@@ -158,6 +163,10 @@ werden nur angehängt.
   aus einer leeren Auslage, entsteht ein Stück unbezahlt in der Tasche
   (`CreateReason::Restock`). Das ist ein Platzhalter bis 2.5; einen
   Startbestand brächte 2.5 als eigenen Grund.
+  *Nachtrag:* Seit Notiz 0026 (#51) entfallen. Feld, Methode und Zweig sind
+  gelöscht, der Abschnitt `goods` ist leer; `CreateReason::Restock` bleibt
+  als reservierte Kennung 0. Bestand entsteht durch Startbestand
+  (`Initial`), Lieferung (`Delivery`) und Backen (`Produced`).
 
 **Entscheidungen nach der Messung (Peter, E1–E4).**
 
@@ -207,8 +216,11 @@ Vom Issue-Text (Festlegung O24):
   nachziehen.
 - **`restock_on_demand`** ist eine zusätzliche Erzeugungsquelle bis 2.5. Die
   Erhaltung gilt weiter, weil die Zähler sie als Erzeugung führen.
+  *Nachtrag:* mit Notiz 0026 (#51) entfernt.
 - **Zwei Auslagentypen** (`bakery_display`, `kiosk_display`) statt einem.
   2.5 darf sie zu einer Auslage zusammenlegen.
+  *Nachtrag:* Sie bleiben getrennt (Notiz 0026); das Sortiment steht in
+  `businesses.ron`, die Ladeprüfung hält es mit den Auslagen zusammen.
 
 Vom Projektplan-Beispiel „Einkaufen in der Bäckerei“, das jetzt angepasst
 ist (O26): kein `GoTo($shop)` vorn, weil `Interact` selbst reist und nur der
@@ -249,9 +261,12 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
 - **Personalprüfung in `AdmissionOpenOnArrival`** (O4). Verworfen: Die
   Bedingung behält die Bedeutung aus Issue und Projektplan. „Heute
   geschlossen ohne Personal“ gehört zu 2.5.
+  *Nachtrag:* In Notiz 0026 (#51) trägt das Kundenfenster die Öffnung nach
+  Personal; beide Bedingungen bleiben unverändert.
 - **Getragene Posten zusammenfassen.** Verworfen: Bindings würden ungültig,
   die Tasche ist klein.
 - **Startbestand in den Auslagen.** Verschoben auf 2.5 mit Lieferungen.
+  *Nachtrag:* umgesetzt in Notiz 0026 (#51).
 - **Effekt `CreateGoods`.** Gestrichen: Das greift 2.5 vor. Tests legen
   Ware über `Items::apply` an.
 - **Gescheiterte `TransferMoney`-Buchungen als Fehlerpfad.** Nicht in #49:
@@ -547,5 +562,9 @@ Zum Entwurf von #49 (Auswahl, die anderen stehen in den Commit-Nachrichten):
 - **Offene Punkte für später:**
   - `AbortReason::ShopClosing` ist angehängt, ohne Malus. Auslösen wird es
     der Ladenschluss in 2.5 (#51); bis dahin nur in Tests.
+    *Nachtrag:* Seit Notiz 0026 lösen es der Ladenschluss (`close_shop`)
+    und der Vorabbruch in `run_steps` aus.
   - Einkauf als Haushaltsaufgabe und Kochen mit Vorrat (2.6),
     Lieferungen und Bestände (2.5), lose Gegenstände und Pfand (2.15).
+    *Nachtrag:* Lieferungen und Bestände sind mit Notiz 0026 (#51)
+    umgesetzt.

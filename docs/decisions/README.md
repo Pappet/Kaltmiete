@@ -30,3 +30,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0023 | Raumklima: Temperatur je Raum, Heizung und Komfort | vorgeschlagen |
 | 0024 | Warteschlangen, Mehrpersonen-Interaktionen und Unterbrechungen | vorgeschlagen |
 | 0025 | Gegenstände, Ware im Laden und Kasse | vorgeschlagen |
+| 0026 | Betriebe, Lieferungen und Ladenschluss | vorgeschlagen |

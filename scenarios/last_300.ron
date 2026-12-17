@@ -3,8 +3,10 @@
 //   cargo run --release -p city_headless -- --scenario scenarios/last_300.ron --perf days
 //   cargo run --release -p city_headless -- --scenario scenarios/last_300.ron --perf ticks
 // Ergebnisse in docs/perf/m1.md. Der Lasttest misst; das Verhalten prüft das
-// Szenario „Mini-Viertel, 7 Tage“. Einzige Erwartung ist die Waren-Erhaltung
-// (#49): dieselbe Prüfung ohne Zusatzaufwand, über zehn Exemplare.
+// Szenario „Mini-Viertel, 7 Tage“. Erwartungen sind nur die Waren-Erhaltung
+// (#49) und der Ladenschluss (#51, Notiz 0026, O18): dieselben Prüfungen,
+// über zehn Exemplare. Die Haltepunkte des Ladenschlusses ändern die
+// Simulation nicht (gleiche Tages-Hashes); `--perf` misst ohne Erwartungen.
 Scenario(
     name: "Lasttest 300 Bewohner, 14 Tage",
     district: "mini",
@@ -13,5 +15,7 @@ Scenario(
     copies: 10,
     expectations: [
         ItemConservation,
+        // Randfall-Regel 1 (Issue #51) als Lastprobe über alle Kopien.
+        ClosingTime(max_minutes_after_close: 15),
     ],
 )

@@ -294,7 +294,7 @@ pub(crate) fn check_contract(
     ctx: InteractionContext,
     actor: &ActorGoods<'_>,
     object: &ObjectGoods<'_>,
-    (catalog, rules): (&GoodsCatalog, &GoodsRules),
+    (catalog, _rules): (&GoodsCatalog, &GoodsRules),
     occupancy: bool,
 ) -> Result<(), InteractionError> {
     if !interaction.modes.contains(&ctx.mode) {
@@ -359,9 +359,12 @@ pub(crate) fn check_contract(
     }
     // Verfügbarkeit, „nichts zu essen da“, „kein Betrieb“: dieselbe Rechnung
     // wie beim Abschluss.
+    // Herstellung (Issue #51): Bei vollem Bestand ist Backen nicht startbar
+    // (`StockFull`).
     if pay && goods::has_goods_effects(interaction) {
-        goods::plan_effects(interaction, actor, object, catalog, rules)
+        let plan = goods::plan_effects(interaction, actor, object, catalog)
             .map_err(InteractionError::Goods)?;
+        goods::production_blocked(interaction, object, &plan).map_err(InteractionError::Goods)?;
     }
     Ok(())
 }
@@ -440,6 +443,9 @@ pub fn apply_completion_effects(
             Effect::ChangeNeedOverTime(_, _) | Effect::ConsumeTag(_) => {}
             // Waren-Effekte wirken mit dem Warenzustand (Issue #49).
             Effect::TakeGoods(_) | Effect::PayForGoods | Effect::StoreGoods(_) => {}
+            // Herstellung (Issue #51): wirkt im Abschluss über den
+            // Waren-Plan (`settle_goods_and_money`), nicht hier.
+            Effect::ProduceGoods { .. } => {}
             // Bucht `economy::apply_money_effects` über das Kontenbuch.
             Effect::TransferMoney { .. } => {}
         }
@@ -610,6 +616,8 @@ fn settle_goods_and_money(
             .expect("Warenänderungen vorher geprüft")
             .ids
     };
+    // Herstellung (Issue #51): Zähler am Betrieb, Auslagen markiert.
+    crate::business::record_production(world, &plan);
     Ok(Settled { plan, ids })
 }
 

@@ -194,6 +194,11 @@ InteractionsFile(
             effects: [
                 // Mit dem Verfall etwa 10 Energie je Stunde Backen (#33).
                 ChangeNeed("energy", -3),
+                // Issue #51 (O4): Ware in die Auslagen der Bäckerei, höchstens
+                // bis zum Fehlbestand; Zutaten zum Einkaufspreis an den
+                // Großhandel. Bei vollem Bestand ist Backen kein Kandidat.
+                ProduceGoods(good: "bread", qty: 6),
+                ProduceGoods(good: "breakfast", qty: 4),
             ],
             advertises: { "duty": 45 },
         ),
@@ -285,6 +290,33 @@ InteractionsFile(
             modes: [Npc],
             interruptible: Always,
             effects: [ TakeGoods("snack") ],
+            advertises: {},
+        ),
+        // Werkzeug und Ersatzteile (Issue #51, Notiz 0010): nur Ware im
+        // Kiosk-Sortiment. Kein Task nimmt sie vor der Selbstreparatur (5.3);
+        // sie sind Rückgabeziele und Auslage-Nachweis des Sortiments.
+        Interaction(
+            id: "goods.take_tools",
+            name: "Werkzeug aus dem Regal nehmen",
+            tags: ["goods.take_tools"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("tools") ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "goods.take_spare_parts",
+            name: "Ersatzteile aus dem Regal nehmen",
+            tags: ["goods.take_spare_parts"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("spare_parts") ],
             advertises: {},
         ),
         // Bezahlen an der Kasse (Issue #49): zwei Akteure wie

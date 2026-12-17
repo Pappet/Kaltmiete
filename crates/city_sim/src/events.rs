@@ -47,13 +47,18 @@ use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Art eines Ereignisses. Varianten nur anhängen (2.5 bringt „Laden
-/// schließt“, 2.8 „dringender Mangel“).
+/// Art eines Ereignisses. Varianten nur anhängen (2.8 bringt „dringender
+/// Mangel“).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EventKind {
     /// Vor einer Theke wartet Kundschaft, und ein Pflicht-Akteur (Personal)
     /// fehlt.
     CustomerWaiting,
+    /// Der Laden schließt (Issue #51, Randfall-Regel 1). Wird nicht
+    /// zugestellt: Der Ladenschluss bricht die Kundschaft direkt mit
+    /// `AbortReason::ShopClosing` ab; die Art steht nur in `InterruptedBy`
+    /// für Monitor, Report und Tagesablauf.
+    ShopClosing,
 }
 
 /// Was mit einem Ereignis geschieht, das nicht unterbricht.
@@ -70,18 +75,21 @@ impl EventKind {
     pub const fn deferral(self) -> Deferral {
         match self {
             EventKind::CustomerWaiting => Deferral::Enqueue,
+            EventKind::ShopClosing => Deferral::Drop,
         }
     }
 
     pub const fn as_str(self) -> &'static str {
         match self {
             EventKind::CustomerWaiting => "Kunde wartet",
+            EventKind::ShopClosing => "Laden schließt",
         }
     }
 
     const fn hash_tag(self) -> u64 {
         match self {
             EventKind::CustomerWaiting => 0,
+            EventKind::ShopClosing => 1,
         }
     }
 }
@@ -89,6 +97,11 @@ impl EventKind {
 /// Priorität von „Kunde wartet“ (Projektplan, Durchspiel „Einkaufen mit
 /// Kasse“): über dem Backen (40) und der Thekenarbeit (60).
 pub const CUSTOMER_WAITING_PRIORITY: u8 = 80;
+
+/// Priorität von „Laden schließt“ (Issue #51): über allem, was Kundschaft im
+/// Laden tut. Der Abbruch hängt nicht an der Unterbrechbarkeit; die Zahl
+/// steht nur in `InterruptedBy`.
+pub const SHOP_CLOSING_PRIORITY: u8 = 100;
 
 /// Bonus des Ereignis-Kandidaten je Prioritätspunkt. Mit 80 sind das 160
 /// Punkte: mehr als das Doppelte jedes Pflicht-Terms, nach einer

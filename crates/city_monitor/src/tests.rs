@@ -365,16 +365,28 @@ fn gantt_links_tasks_and_decisions() {
     let registry = registry();
     let mut sim = mini(&registry);
     let mut history = History::start(&mut sim);
-    history.advance(&mut sim, SimTime::at(1, 0, 0));
+    history.advance(&mut sim, SimTime::at(3, 0, 0));
 
     let mut linked = 0;
+    let mut forced = 0;
     for agent in history.agents.values() {
         for (task_idx, t) in agent.tasks.iter().enumerate() {
             let dec_idx = decision_for_task(&agent.decisions, t).expect("Entscheidung zum Task");
             let dec = &agent.decisions[dec_idx];
-            let chosen = dec.chosen_candidate().expect("gewählter Kandidat");
-            assert_eq!(chosen.interaction_id, t.interaction);
-            assert_eq!(Some(chosen.object_id), t.object);
+            if is_forced_leave(dec) {
+                // Ladenschluss (Issue #51): `shop.leave` ohne Bewertung, am
+                // Starttick, mit eigenem Text im Entscheidungslog.
+                assert_eq!(t.interaction, city_content::SHOP_LEAVE_TASK);
+                assert_eq!(t.object, None);
+                assert_eq!(dec.at, t.start);
+                assert!(dec.candidates.is_empty(), "{:?}", dec.candidates);
+                assert!(outcome_text(dec).starts_with(LEAVE_TEXT));
+                forced += 1;
+            } else {
+                let chosen = dec.chosen_candidate().expect("gewählter Kandidat");
+                assert_eq!(chosen.interaction_id, t.interaction);
+                assert_eq!(Some(chosen.object_id), t.object);
+            }
             assert_eq!(task_for_decision(&agent.tasks, dec), Some(task_idx));
             let tip = task_tooltip(t, &sim);
             assert!(tip.contains(&t.interaction), "{tip}");
@@ -382,6 +394,11 @@ fn gantt_links_tasks_and_decisions() {
         }
     }
     assert!(linked > 50, "{linked}");
+    // Die Bäckerei schließt um 13:00; mindestens einmal von Montag bis
+    // Mittwoch steht dann noch jemand im Laden und wird hinausgeführt.
+    // Ein einzelner Tag reicht nicht: Seit dem zweiten Kiosk-Stehtisch
+    // (#93) ist der Montag-Laden um 13:00 auf diesem Seed schon leer.
+    assert!(forced > 0, "kein erzwungenes shop.leave");
 
     // Sofortiger Abbruch (Dauer 0) bekommt trotzdem eine 1-Minuten-Marke.
     let mut instant_abort = task(SimTime::at(0, 10, 0), None, Some(SimTime::at(0, 10, 0)));

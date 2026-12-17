@@ -75,12 +75,27 @@ Balance(
         // übrigen Akteure (z. B. Personal an der Theke).
         partner_wait_minutes: 10,
     ),
-    // Abschnitt Waren (2.3, Issue #49, Notiz 0025).
-    goods: (
-        // Platzhalter bis 2.5 (Lieferung, Backen, Ausverkauf): Ist eine
-        // Auslage leer, entsteht beim Nehmen genau ein Stück, gezählt als
-        // Erzeugung „Nachfüllen“. Zurückgegebene Ware liegt danach als
-        // Bestand in der Auslage und wird zuerst genommen.
-        restock_on_demand: true,
+    // Abschnitt Waren (2.3, Issue #49, Notiz 0025). Seit Issue #51 leer:
+    // Bestand kommt aus Startbestand, Lieferung und Backen; eine leere
+    // Auslage ist ausverkauft.
+    goods: (),
+    // Abschnitt Betriebe (2.5, Issue #51). Alle Zeiten in Spielminuten.
+    businesses: (
+        // Letzter Einlass vor Ladenschluss (Randfall-Regel 1).
+        last_entry_minutes: 15,
+        // Beginnt der erste Dienst höchstens so spät nach der Öffnungszeit,
+        // öffnet das Kundenfenster schon mit der Öffnungszeit.
+        open_tolerance_minutes: 15,
+        // Gehaltenes Personal gilt so lange über jetzt hinaus als im Dienst;
+        // erneuert alle 5 Minuten, solange Kundschaft im Laden ist.
+        hold_minutes: 10,
+        // Laufkundschaft je Betriebstyp (O2): fester Zufluss je Öffnungstag
+        // (Cent) und pauschaler Abgang (Stück je Ware, höchstens der
+        // Bestand), beides um 23:00. Der Wochensaldo ohne die Marge der
+        // Bewohner ist nicht negativ (Test `walk_in_covers_wages_and_goods`).
+        walk_in: {
+            "bakery": (daily_cents: 26_000, units: { "bread": 30, "breakfast": 15 }),
+            "kiosk": (daily_cents: 22_000, units: { "snack": 15, "tools": 1, "spare_parts": 1 }),
+        },
     ),
 )

@@ -68,6 +68,12 @@ pub enum Expectation {
     /// Welt-Invarianten der Waren gelten, und das Sicherheitsnetz (Rückgabe
     /// bei Taskende) griff nie.
     ItemConservation,
+    /// Kein Kunde ist `max_minutes_after_close` Spielminuten nach einem
+    /// Ladenschluss noch in der Einheit eines Betriebs, und um 03:00 ist
+    /// niemand ohne Dienst in einer Betriebseinheit (über Nacht
+    /// eingeschlossen). Ladenschluss ist das Ende eines Kundenfensters aus dem
+    /// Simulationszustand (Issue #51). Spieler zählen nicht.
+    ClosingTime { max_minutes_after_close: u32 },
 }
 
 impl Expectation {
@@ -80,6 +86,7 @@ impl Expectation {
             Expectation::OpeningTime { .. } => "Öffnungszeit",
             Expectation::MoneyConservation => "Geld-Erhaltung",
             Expectation::ItemConservation => "Waren-Erhaltung",
+            Expectation::ClosingTime { .. } => "Ladenschluss",
         }
     }
 }
@@ -131,4 +138,22 @@ impl ScenarioDef {
 
 fn one() -> u32 {
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ClosingTime` liest sich aus RON wie in den Szenarien (Issue #51).
+    #[test]
+    fn closing_time_parses_from_ron() {
+        let e: Expectation = ron::from_str("ClosingTime(max_minutes_after_close: 15)").unwrap();
+        assert_eq!(
+            e,
+            Expectation::ClosingTime {
+                max_minutes_after_close: 15
+            }
+        );
+        assert_eq!(e.rule(), "Ladenschluss");
+    }
 }
