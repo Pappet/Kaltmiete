@@ -31,3 +31,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0024 | Warteschlangen, Mehrpersonen-Interaktionen und Unterbrechungen | vorgeschlagen |
 | 0025 | Gegenstände, Ware im Laden und Kasse | vorgeschlagen |
 | 0026 | Betriebe, Lieferungen und Ladenschluss | vorgeschlagen |
+| 0027 | Haushaltsaufgaben, Vorrat, Tafel und Notunterkunft | vorgeschlagen |

@@ -57,9 +57,16 @@ Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
   sie nur offen, solange Personal im Dienst ist; Bestand, Lieferung bzw.
   Backen und Ladenschluss gelten nur für sie. Das Maklerbüro hat keinen
   Verweis und bleibt bei seinen Öffnungszeiten.
-- **Gemeindezentrum:** Saal, Tafel (Di/Do/Sa 10:00–14:00), Notunterkunft mit
-  vier Betten und Bad. Schlafsaal und Bad der Notunterkunft sind
-  `HomelessOnly`: nur für Wohnungslose und Personal (Notiz 0017).
+- **Gemeindezentrum:** Saal, Tafel (Di/Do/Sa 10:00–14:00) mit zwei
+  Ausgaben ohne Personal (`food_bank_counter_1/_2`, Notiz 0027),
+  Notunterkunft mit vier Betten und Bad. Schlafsaal und Bad der
+  Notunterkunft sind `HomelessOrLacking` (Notiz 0027, ersetzt
+  `HomelessOnly` aus Notiz 0017): offen für Wohnungslose und Personal und
+  für Haushalte, denen zu Hause etwas fehlt oder kaputt ist. Der Schlafsaal
+  erlaubt Aufenthalt bei zu wenig heilen Betten (`stay: sleep_place` je
+  Mitglied) und Durchgang ins Bad bei fehlender Toilette oder Dusche
+  (`pass`); das Bad erlaubt Aufenthalt bei fehlender Toilette oder Dusche.
+  Hinaus geht es immer.
 - **Heizung** (Raumklima 2.7, Notiz 0023): Jede Wohnung, die Bäckerei, der
   Kiosk und das Gemeindezentrum haben einen Heizkörper (`{einheit}_radiator`,
   Bäckerei, Kiosk und Gemeindezentrum `bakery_radiator`, `kiosk_radiator`,
