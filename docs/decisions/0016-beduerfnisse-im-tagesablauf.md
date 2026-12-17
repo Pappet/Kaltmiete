@@ -5,7 +5,8 @@
 - **Phase:** 1 (M1, Voraussetzung für #14)
 - **Ergänzt durch:** 0025 (Personalessen `staff.meal` im harten Arbeitsblock,
   zählt am Arbeitsort als Schichtzeit), 0026 (Schichtverlängerung bis zur
-  leeren Schlange)
+  leeren Schlange), 0032 (Hungerfalle: Weckreiz ohne Ausweg, nicht
+  geändert)
 
 ## Kontext
 
@@ -48,6 +49,18 @@ Gründe:
   - Unter 60 Minuten bis zum Wecken gilt die harte Strafe.
 
   `bed.sleep` weckt bei Hunger, Durst oder Blase unter 15.
+  *Nachtrag:* Ohne Essen zu Hause wird „wer schon darunter liegt, bekommt
+  keinen Schlaf“ zur Falle (#105, Notiz 0032). Der Bewohner bleibt dann
+  ohne Schlaf und ohne Essen, und die Energie fällt über Tage. Die Regel
+  bleibt unverändert.
+  - Die Ausnahme „kein Schlaf ohne Ausweg“ (Entwurf #105, 2A) war
+    entworfen: Weckreiz bei Hunger nur, wenn es einen Ausweg gibt.
+  - Gebaut wurde sie nicht. Nach dem Samstagsfix und dem Wocheneinkauf
+    aus #105 trat der Fall in keinem Messlauf mehr auf, weder in 14 noch
+    in 28 Tagen.
+  - Sie ist als Folge-Issue „kein Schlaf ohne Ausweg“ vorgemerkt.
+    Wieder relevant wird sie z. B. mit Ausfällen von Herd oder Kühlschrank
+    (#54).
 - **Langsamer Stoffwechsel im Schlaf:** `bed.sleep` gleicht einen Teil des
   Abbaus aus (Durst +7, Hunger +4, Blase +5 pro Stunde). Netto verliert ein
   Schlafender 3, 2 und 3 pro Stunde. Eine Nacht kostet damit gut 20 Punkte

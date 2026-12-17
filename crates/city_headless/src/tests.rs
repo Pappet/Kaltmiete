@@ -592,14 +592,7 @@ fn candidate_table(sim: &SimWorld, d: &city_sim::Decision) -> String {
 
 /// Seeds der Sonde aus `PROBE65_SEEDS` (`1-36` oder `1,2,3`), sonst 1–3.
 fn probe65_seeds() -> Vec<u64> {
-    let Ok(text) = std::env::var("PROBE65_SEEDS") else {
-        return vec![1, 2, 3];
-    };
-    if let Some((a, b)) = text.split_once('-') {
-        (a.trim().parse().unwrap()..=b.trim().parse().unwrap()).collect()
-    } else {
-        text.split(',').map(|s| s.trim().parse().unwrap()).collect()
-    }
+    probe_seeds("PROBE65_SEEDS")
 }
 
 /// Sonde zu Issue #65 (Entwurf, Commit 1): misst auf `mini_7_tage` vor der
@@ -1391,7 +1384,9 @@ fn scenario_with_unknown_district_is_rejected() {
 }
 
 /// Lasttest #17: Das Szenario legt zehn Exemplare des Mini-Viertels an
-/// (300 Bewohner, 14 Tage).
+/// (300 Bewohner, 14 Tage). Seit #105 (E6) prüft es auch die Grenzen der
+/// Hungerfalle: Hunger unter 5 höchstens 240 min, Energie unter 10 höchstens
+/// 120 min am Stück.
 #[test]
 fn load_scenario_has_ten_districts() {
     let (config, registry) = scenario("last_300.ron");
@@ -1400,6 +1395,14 @@ fn load_scenario_has_ten_districts() {
     assert_eq!(config.districts[9], "mini_10");
     for id in &config.districts {
         assert!(registry.district(id).is_some(), "{id}");
+    }
+    for (need, below, max_minutes) in [("hunger", 5.0, 240), ("energy", 10.0, 120)] {
+        let expected = Expectation::CriticalNeeds {
+            needs: vec![need.to_owned()],
+            below,
+            max_minutes,
+        };
+        assert!(config.expectations.contains(&expected), "{expected:?}");
     }
 }
 
@@ -1685,10 +1688,13 @@ fn wait_stats_count_events_exactly() {
 /// dieser Lauf nicht mehr; einen Einkaufsabbruch in der Schlange vergleicht
 /// `fast_path_matches_with_purchase_abort` (city_sim). `--check-determinism` vergleicht zwei Läufe mit
 /// Sprung, `fast_path_matches_full_run_with_queues` (city_sim) nur gebaute
-/// Einzelobjekte. Hier: gleicher `state_hash` alle 5 Spielminuten über zwei
-/// Tage, gleiche Ereignisse, und der Sprung greift. Zwei Tage, weil die
-/// Weckung zur frei werdenden Dusche bei Seed 1 erst am zweiten Morgen
-/// greift (Stand Merge mit #83; in Ereignissen nicht sichtbar).
+/// Einzelobjekte. Hier: gleicher `state_hash` alle 5 Spielminuten über vier
+/// Tage, gleiche Ereignisse, und der Sprung greift. Mindestens zwei Tage,
+/// weil die Weckung zur frei werdenden Dusche bei Seed 1 erst am zweiten
+/// Morgen greift (Stand Merge mit #83; in Ereignissen nicht sichtbar); vier,
+/// weil der Kehraus bei Seed 1 seit #105 (1A, keine Werktagsaufgabe in
+/// `b_flat_3`/`b_flat_6`) erst am Donnerstag Kundschaft hinausführt
+/// (Bäckerei, 13:00).
 #[test]
 fn fast_path_matches_full_run_in_district_with_queues() {
     let (config, registry) = scenario("mini_7_tage.ron");
@@ -1700,7 +1706,7 @@ fn fast_path_matches_full_run_in_district_with_queues() {
         }
     }
     let step = 5 * SimTime::TICKS_PER_MINUTE;
-    let end = SimTime::at(2, 0, 0);
+    let end = SimTime::at(4, 0, 0);
     let (mut fast_events, mut full_events) = (Vec::new(), Vec::new());
     while fast.now() < end {
         let t = SimTime::from_ticks(fast.now().ticks() + step);
@@ -1722,7 +1728,7 @@ fn fast_path_matches_full_run_in_district_with_queues() {
     assert!(has(&|k| matches!(k, TaskEventKind::GoodsPaid { .. })));
     // Betriebe (#51): Ladenschlüsse liegen im Vergleich, und der Kehraus
     // führt Kundschaft mit `shop.leave` hinaus.
-    assert!(!fast.business_closings(1).is_empty());
+    assert!(!fast.business_closings(3).is_empty());
     assert!(
         fast_events
             .iter()
@@ -2184,27 +2190,35 @@ fn closed_today_without_staff_in_metrics() {
 #[test]
 fn household_metrics_in_csv() {
     let registry = registry();
-    let report = run(&config(1, Vec::new()), &registry).unwrap();
-    let h = &report.days[0].household;
+    // Vier Tage: Seit #105 (1A) entsteht bei Seed 1 die erste Aufgabe erst
+    // am Donnerstag (vorher werktags in `b_flat_3`/`b_flat_6`).
+    let report = run(&config(4, Vec::new()), &registry).unwrap();
     let csv = report.to_csv();
-    for (metric, per_kind) in [
-        ("aufgaben_verteilt", &h.chores_assigned),
-        ("aufgaben_offen", &h.chores_opened),
-        ("aufgaben_erledigt", &h.chores_done),
-        ("aufgaben_neu_verteilt", &h.chores_reassigned),
-        ("aufgaben_verfallen", &h.chores_expired),
-    ] {
-        for (kind, n) in per_kind {
-            assert_eq!(kind, "groceries", "{metric}");
-            assert!(
-                csv.contains(&format!("\n1,{metric},{kind},{n}\n")),
-                "{metric}"
-            );
+    for (index, day) in report.days.iter().enumerate() {
+        let h = &day.household;
+        let d = index + 1;
+        for (metric, per_kind) in [
+            ("aufgaben_verteilt", &h.chores_assigned),
+            ("aufgaben_offen", &h.chores_opened),
+            ("aufgaben_erledigt", &h.chores_done),
+            ("aufgaben_neu_verteilt", &h.chores_reassigned),
+            ("aufgaben_verfallen", &h.chores_expired),
+        ] {
+            for (kind, n) in per_kind {
+                assert_eq!(kind, "groceries", "{metric}");
+                assert!(
+                    csv.contains(&format!("\n{d},{metric},{kind},{n}\n")),
+                    "Tag {d}: {metric}"
+                );
+            }
         }
+        assert!(h.chores_duplicate.is_empty());
+        assert!(h.food_bank_portions.is_empty());
     }
-    assert!(!h.chores_assigned.is_empty() || !h.chores_opened.is_empty());
-    assert!(h.chores_duplicate.is_empty());
-    assert!(h.food_bank_portions.is_empty());
+    assert!(report.days.iter().any(|day| {
+        !day.household.chores_assigned.is_empty() || !day.household.chores_opened.is_empty()
+    }));
+    let h = &report.days[0].household;
     assert_eq!((h.benefit_recipients, h.shelter_with_home), (0, 0));
     let flats: BTreeSet<String> = registry
         .district("mini")
@@ -2399,6 +2413,811 @@ fn benefit_recipients_on_payday() {
             .to_csv()
             .contains(&format!("\n8,sozialleistung_bezieher,,{on_payday}\n"))
     );
+}
+
+/// Seeds aus der Umgebungsvariable `var` (`1-36` oder `1,2,3`), sonst 1–3.
+fn probe_seeds(var: &str) -> Vec<u64> {
+    let Ok(text) = std::env::var(var) else {
+        return vec![1, 2, 3];
+    };
+    if let Some((a, b)) = text.split_once('-') {
+        (a.trim().parse().unwrap()..=b.trim().parse().unwrap()).collect()
+    } else {
+        text.split(',').map(|s| s.trim().parse().unwrap()).collect()
+    }
+}
+
+/// Mahlzeiten (Task-IDs bzw. Interaktionen) für die Sonde #105.
+const P105_MEALS: [&str; 6] = [
+    "bakery.breakfast",
+    "kiosk.snack",
+    "food.cook",
+    "food.eat_now",
+    "food.eat",
+    "staff.meal",
+];
+const P105_SLEEP: &str = "bed.sleep";
+const P105_SHIFT: &str = "work.commuter_shift";
+/// Schwelle des Weckreizes von `bed.sleep` (`interactions.ron`, `wake_below`).
+const P105_WAKE: f32 = 15.0;
+/// Letzter Einlass des Kiosks (Mo–Sa 08:00–18:00, 15 min vorher).
+const P105_LAST_ENTRY_MIN: u64 = 17 * 60 + 45;
+
+/// Strähne eines Bedürfnisses unter einer Schwelle (Sonde #105, c).
+#[derive(Clone, Copy)]
+struct Streak105 {
+    start: SimTime,
+    minutes: u64,
+    /// Davon im Arbeitsblock des Tagesplans.
+    in_work: u64,
+    /// Davon untätig (kein Task).
+    idle: u64,
+    pantry_start: u32,
+    kiosk_open_start: bool,
+    min: f32,
+}
+
+/// Feierabend eines Pendlers aus `b_flat_3`/`b_flat_6` (Sonde #105, P7):
+/// Ende der Schicht, Vorrat und Hunger danach, erstes Ergebnis bis zum
+/// letzten Einlass.
+struct Evening105 {
+    shift_end: SimTime,
+    pantry: Option<u32>,
+    hunger: f32,
+    energy: f32,
+    outcome: Option<String>,
+}
+
+/// Morgen eines Pendlers (Sonde #105, P6).
+#[derive(Default)]
+struct Morning105 {
+    meal: Option<String>,
+    bakery_candidate: bool,
+    departed: bool,
+}
+
+fn hhmm(t: SimTime) -> String {
+    format!("{:02}:{:02}", t.hour(), t.minute())
+}
+
+fn is_workday(t: SimTime) -> bool {
+    !matches!(t.weekday(), Weekday::Saturday | Weekday::Sunday)
+}
+
+/// Bedürfniswert aus den Teilscores der protokollierten Kandidaten.
+fn logged_need(d: &city_sim::Decision, need: &str) -> f32 {
+    d.candidates
+        .iter()
+        .flat_map(|c| &c.need_terms)
+        .find(|t| t.need == need)
+        .map_or(f32::NAN, |t| t.value)
+}
+
+/// Sonde zu Issue #105 (Entwurf `d105`, Abschnitt 4.5, Commit 0): misst auf
+/// dem Stand vor der Änderung die Kette der Hungerfalle in Haushalten, in
+/// denen alle arbeiten (`b_flat_3`, `b_flat_6`). Ausgabe sind
+/// maschinenlesbare Zeilen `R105 <Art> <Seed> …` (zum Zusammenfassen über
+/// mehrere Läufe) und eine Kurzfassung:
+/// - (a) `EMPTY`: Haushalt mit Vorrat 0 am Tagesende; `SUNDAY`: Vorrat
+///   Sonntag 08:00;
+/// - (b) `CHORE`: angelegt, jeder weitere Stand (Zuständige, Frist,
+///   Ausschluss), erledigt (Menge ≈ Vorratssprung), verfallen
+///   (Grund; `verdeckt`, wenn eine aktive Aufgabe ohne sichtbaren Verfall
+///   ersetzt wurde), je Haushalt, Tag und Herkunft; `CHORECHECK` gleicht
+///   mit den globalen Zählern ab;
+/// - (c) `EPI`: Strähnen Hunger < 5 über 240 min und Energie < 10 über
+///   120 min (5-Minuten-Raster), mit Minuten im Arbeitsblock, untätig,
+///   Vorrat und Kiosk beim Beginn;
+/// - (d) `IDLE` (P1, Rekonstruktion): untätig mit Hunger (bzw. Durst, Blase)
+///   ≤ 15, nach Essens-Kandidat der letzten Entscheidung (keiner, in der
+///   Auswahl, außerhalb), Vorrat 0 und Kiosk offen. Ob ein Bett frei war,
+///   prüft die Sonde nicht;
+/// - (e) `ONETICK` (P4): Schlafbeginn mit Ende im nächsten Tick;
+/// - (f) `SLOTTAKEN` für den Einkauf; `SATDEC`: Entscheidungen der
+///   Mitglieder von `b_flat_3`/`b_flat_6` samstags 07:00–17:45 außerhalb
+///   des Arbeitsblocks mit Score
+///   und Anteil des Einkaufs, ob der Imbiss Kandidat ist, und dem Andrang
+///   (Bewohner, deren laufender Schritt beim Abholen in den Kiosk führt);
+///   Ausverkauf steht im Report;
+/// - (g) `MEAL` (P3): beendete Mahlzeiten je Haushalt, Wochentag und Task;
+/// - (i) `DEPART` (P6): Hunger beim Aufbruch zur Pendelschicht (beim
+///   Abholen danach; die Schicht hält ihn), Mahlzeit seit 04:00,
+///   `bakery.breakfast` unter den protokollierten Kandidaten seit 04:00;
+/// - (j) `P7DEC`, `EVENING`, `SLEEP` (P7): Entscheidungen der Pendler aus
+///   `b_flat_3`/`b_flat_6` an Werktagen 16:00–17:45, das erste Ergebnis
+///   nach Schichtende bis zum letzten Einlass (17:45) und Schlafbeginne
+///   vor 17:45 mit Ende und geschätztem Hunger-Weckreiz;
+/// - `EVE18` (P5): Pendler mit Vorrat des Haushalts um 18:00 an Werktagen;
+/// - `HASH`: Zustands-Hash am Tagesende (gleich dem Report, sonst misst die
+///   Sonde einen anderen Lauf).
+///
+/// Mit `PROBE105_TRACE=<agent>:<von>-<bis>` (Tage ab 1) kommt für diesen
+/// Bewohner eine stündliche Tabelle und jede Kandidatentabelle dazu. Das
+/// Protokoll wird alle 5 Minuten abgeholt; Überläufe werden gezählt
+/// (`OVERFLOW`). Die Sonde misst nur und scheitert nicht. Läuft nur auf
+/// Wunsch (Szenario `PROBE105_SCENARIO`, Standard `mini_7_tage.ron`; Tage
+/// `PROBE105_DAYS`; Seeds `PROBE105_SEEDS`, Standard 1–3):
+///   cargo test -p city_headless --release -- --ignored probe_hunger_trap_105 --nocapture
+#[test]
+#[ignore = "Sonde, Ergebnis in Notiz 0032"]
+fn probe_hunger_trap_105() {
+    use city_sim::household::{ChoreStatus, TaskOrigin};
+    let file = std::env::var("PROBE105_SCENARIO").unwrap_or_else(|_| "mini_7_tage.ron".into());
+    let (mut config, registry) = scenario(&file);
+    if let Ok(days) = std::env::var("PROBE105_DAYS") {
+        config.days = days.parse().unwrap();
+    }
+    let trace: Option<(u32, u64, u64)> = std::env::var("PROBE105_TRACE").ok().map(|t| {
+        let (agent, days) = t.split_once(':').unwrap();
+        let (from, to) = days.split_once('-').unwrap();
+        (
+            agent.parse().unwrap(),
+            from.parse().unwrap(),
+            to.parse().unwrap(),
+        )
+    });
+    let minute = SimTime::TICKS_PER_MINUTE;
+    let sleep_gain = registry
+        .interactions
+        .get(P105_SLEEP)
+        .map(city_sim::objects::over_time_gains)
+        .and_then(|g| g.get("hunger").copied())
+        .unwrap_or(0.0);
+    for seed in probe_seeds("PROBE105_SEEDS") {
+        let mut sim = SimWorld::new(seed, &registry);
+        for district in &config.districts {
+            sim.populate_district(&registry, district).unwrap();
+        }
+        sim.set_decision_logging(true);
+        let agents: Vec<_> = sim
+            .world()
+            .resource::<AgentIndex>()
+            .0
+            .iter()
+            .map(|(&id, &e)| (id, e))
+            .collect();
+        let roles: BTreeMap<AgentId, String> = agents
+            .iter()
+            .filter_map(|&(id, e)| Some((id, sim.world().get::<Role>(e)?.role_id.clone())))
+            .collect();
+        let role = |id: AgentId| roles.get(&id).map_or("-", String::as_str);
+        // Haushalte: Schlüssel, Ziel (`b_flat_3`/`b_flat_6`), Kiosk.
+        let mut hh_of: BTreeMap<AgentId, HouseholdId> = BTreeMap::new();
+        let mut hh_key: BTreeMap<HouseholdId, String> = BTreeMap::new();
+        let mut hh_target: BTreeMap<HouseholdId, bool> = BTreeMap::new();
+        let mut kiosk_of: BTreeMap<HouseholdId, PlaceId> = BTreeMap::new();
+        for hh in sim.world().resource::<Households>().0.values() {
+            for &m in &hh.members {
+                hh_of.insert(m, hh.id);
+            }
+            let key = format!("{}/{}", hh.district, hh.unit);
+            println!(
+                "R105 HH {seed} {key} {} {}",
+                hh.members.len(),
+                hh.members
+                    .iter()
+                    .map(|&m| format!("{m}={}", role(m)))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            hh_key.insert(hh.id, key);
+            hh_target.insert(hh.id, matches!(hh.unit.as_str(), "b_flat_3" | "b_flat_6"));
+            let places = sim.world().resource::<PlaceIndex>();
+            if let Some(&k) = places
+                .places_of_kind(hh.home, &["kiosk".to_owned()])
+                .first()
+            {
+                kiosk_of.insert(hh.id, k);
+            }
+        }
+        let key_of = |id: AgentId| {
+            hh_of
+                .get(&id)
+                .and_then(|h| hh_key.get(h))
+                .map_or("-", String::as_str)
+        };
+        let target_of = |id: AgentId| {
+            hh_of
+                .get(&id)
+                .is_some_and(|h| hh_target.get(h).copied().unwrap_or(false))
+        };
+        let kiosk_open = |sim: &SimWorld, hh: Option<&HouseholdId>, at: SimTime| {
+            let Some(kiosk) = hh.and_then(|h| kiosk_of.get(h)) else {
+                return false;
+            };
+            sim.world()
+                .resource::<city_sim::CustomerHoursView>()
+                .0
+                .admits(*kiosk, at, None, city_content::AccessPurpose::Activity)
+                == Some(true)
+        };
+        let traced = |id: AgentId, at: SimTime| {
+            trace
+                .is_some_and(|(a, from, to)| id.raw() == a && at.day() + 1 >= from && at.day() < to)
+        };
+        let mut pantry: BTreeMap<HouseholdId, u32> = BTreeMap::new();
+        let mut seen: BTreeMap<AgentId, SimTime> = BTreeMap::new();
+        let mut overflows = 0u64;
+        let mut event_overflows = 0u64;
+        let mut decisions = 0u64;
+        // Letzte Entscheidung: Essens-Kandidat (0 keiner, 1 in der Auswahl,
+        // 2 nur außerhalb).
+        let mut last_food: BTreeMap<AgentId, u8> = BTreeMap::new();
+        let mut streaks: BTreeMap<(AgentId, &str), Streak105> = BTreeMap::new();
+        let mut idle: BTreeMap<(String, u8, bool, bool, bool), u64> = BTreeMap::new();
+        let mut mornings: BTreeMap<(AgentId, u64), Morning105> = BTreeMap::new();
+        let mut evenings: BTreeMap<(AgentId, u64), Evening105> = BTreeMap::new();
+        // Schlafbeginne (P4, P7), beim nächsten Abholen ausgewertet.
+        let mut sleep_starts: Vec<(AgentId, SimTime, SimTime)> = Vec::new();
+        // Aufbrüche zur Pendelschicht (P6): Zeile ohne Hunger.
+        let mut departures: Vec<(AgentId, String, String)> = Vec::new();
+        let mut meals: BTreeMap<(String, Weekday, String), u64> = BTreeMap::new();
+        // Haushaltsaufgaben: (Art, Herkunft, angelegt) → zuletzt gesehener
+        // Stand und ob er schon gemeldet ist.
+        type ChoreKey = (city_content::HouseholdKind, TaskOrigin, SimTime);
+        let mut chore_prev: BTreeMap<HouseholdId, (ChoreKey, ChoreStatus)> = BTreeMap::new();
+        let mut detected_expired = 0u64;
+        let mut detected_done = 0u64;
+        let counters_before = sim.world().resource::<HouseholdChores>().counters.clone();
+        let mut trace_rows = String::new();
+        let end = SimTime::at(config.days, 0, 0);
+        while sim.now() < end {
+            sim.run_until(sim.now() + 5 * minute, true);
+            let now = sim.now();
+            let day = now.day();
+            // Vorrat aller Haushalte zu diesem Zeitpunkt.
+            let pantry_before = std::mem::take(&mut pantry);
+            for &hh in hh_key.keys() {
+                pantry.insert(hh, pantry_stock(sim.world(), hh));
+            }
+            let pantry_of = |id: AgentId| {
+                hh_of
+                    .get(&id)
+                    .and_then(|h| pantry.get(h))
+                    .copied()
+                    .unwrap_or(0)
+            };
+            // Entscheidungen.
+            for &(id, e) in &agents {
+                let log = sim.decision_log(e).unwrap();
+                let since = seen.get(&id).copied();
+                if let (Some(since), Some(first)) = (since, log.entries.front())
+                    && first.at > since
+                    && log.entries.len() == city_sim::ai::LOG_CAPACITY
+                {
+                    overflows += 1;
+                }
+                for d in log
+                    .entries
+                    .iter()
+                    .filter(|d| since.is_none_or(|s| d.at > s))
+                {
+                    seen.insert(id, d.at);
+                    decisions += 1;
+                    let shares = d.selection_shares();
+                    let food: Vec<usize> = (0..d.candidates.len())
+                        .filter(|&i| {
+                            d.candidates[i]
+                                .need_terms
+                                .iter()
+                                .any(|t| t.need == "hunger" && t.gain > 0.0)
+                                && d.candidates[i].total > 0.0
+                        })
+                        .collect();
+                    let food_class = if food.is_empty() {
+                        0
+                    } else if food.iter().any(|&i| shares[i] > 0.0) {
+                        1
+                    } else {
+                        2
+                    };
+                    last_food.insert(id, food_class);
+                    let chosen = d
+                        .chosen_candidate()
+                        .filter(|_| began(&d.outcome))
+                        .map(|c| c.task_id.as_str());
+                    if d.outcome == city_sim::DecisionOutcome::SlotTaken
+                        && let Some(c) = d.chosen_candidate()
+                        && c.task_id.starts_with("household.")
+                    {
+                        println!(
+                            "R105 SLOTTAKEN {seed} {} {:?} {} {} {}",
+                            d.at.day() + 1,
+                            d.at.weekday(),
+                            hhmm(d.at),
+                            key_of(id),
+                            c.task_id
+                        );
+                    }
+                    if traced(id, d.at) {
+                        trace_rows += &candidate_table(&sim, d);
+                    }
+                    // P2: Samstag der Zielhaushalte, Einkauf unter den Kandidaten.
+                    if target_of(id)
+                        && d.at.weekday() == Weekday::Saturday
+                        && (7 * 60..P105_LAST_ENTRY_MIN).contains(&(d.at.tick_of_day() / minute))
+                        && d.block.is_none_or(|b| b.0 != BlockKind::Work)
+                    {
+                        let groceries = d
+                            .candidates
+                            .iter()
+                            .zip(&shares)
+                            .find(|(c, _)| c.task_id == "household.groceries")
+                            .map_or("-".to_owned(), |(c, s)| format!("{:.2}/{:.2}", c.total, s));
+                        // Andrang: Bewohner, deren laufender Schritt jetzt
+                        // (beim Abholen) in den Kiosk führt.
+                        let kiosk = hh_of.get(&id).and_then(|h| kiosk_of.get(h));
+                        let crowd = agents
+                            .iter()
+                            .filter(|&&(_, e)| {
+                                sim.world()
+                                    .get::<CurrentTask>(e)
+                                    .is_some_and(|t| Some(&t.place) == kiosk)
+                            })
+                            .count();
+                        let snack = d.candidates.iter().any(|c| c.task_id == "kiosk.snack");
+                        println!(
+                            "R105 SATDEC {seed} {} {id} {} {} {} {:?} {} {groceries} {snack} {crowd} {}",
+                            d.at.day() + 1,
+                            role(id),
+                            key_of(id),
+                            hhmm(d.at),
+                            d.block.map(|b| b.0),
+                            chosen.unwrap_or("-"),
+                            d.candidates.len(),
+                        );
+                    }
+                    if role(id) != "commuter" || !is_workday(d.at) {
+                        continue;
+                    }
+                    // P6: Morgen bis zum Aufbruch.
+                    let minute_of_day = d.at.tick_of_day() / minute;
+                    if minute_of_day >= 4 * 60 {
+                        let m = mornings.entry((id, d.at.day())).or_default();
+                        if !m.departed {
+                            m.bakery_candidate |=
+                                d.candidates.iter().any(|c| c.task_id == "bakery.breakfast");
+                            if chosen == Some(P105_SHIFT) {
+                                m.departed = true;
+                                // Hunger erst nach dem Abholen: Die Kandidaten
+                                // der Schicht tragen keinen Hunger-Term.
+                                departures.push((
+                                    id,
+                                    format!(
+                                        "{} {:?} {id} {} {} {}",
+                                        d.at.day() + 1,
+                                        d.at.weekday(),
+                                        key_of(id),
+                                        target_of(id),
+                                        hhmm(d.at),
+                                    ),
+                                    format!(
+                                        "{} {} {}",
+                                        m.meal.as_deref().unwrap_or("-"),
+                                        m.bakery_candidate,
+                                        pantry_of(id),
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                    // P7: Entscheidungen 16:00–17:45.
+                    if target_of(id) && (16 * 60..P105_LAST_ENTRY_MIN).contains(&minute_of_day) {
+                        let in_pool = |task: &str| {
+                            d.candidates
+                                .iter()
+                                .zip(&shares)
+                                .any(|(c, &s)| c.task_id == task && s > 0.0)
+                        };
+                        println!(
+                            "R105 P7DEC {seed} {} {:?} {id} {} {} {} {:.1} {:.1} {} {} {} {} {:?}",
+                            d.at.day() + 1,
+                            d.at.weekday(),
+                            key_of(id),
+                            hhmm(d.at),
+                            pantry_of(id),
+                            logged_need(d, "hunger"),
+                            logged_need(d, "energy"),
+                            chosen.unwrap_or("-"),
+                            in_pool("kiosk.snack"),
+                            in_pool(P105_SLEEP),
+                            in_pool("household.groceries"),
+                            d.outcome,
+                        );
+                    }
+                }
+            }
+            for (id, head, tail) in std::mem::take(&mut departures) {
+                let e = sim.world().resource::<AgentIndex>().0[&id];
+                let hunger = sim
+                    .needs_now(e)
+                    .and_then(|n| n.values.get("hunger").copied())
+                    .unwrap_or(f32::NAN);
+                println!("R105 DEPART {seed} {head} {hunger:.1} {tail}");
+            }
+            // Task-Ereignisse des Abschnitts.
+            let events = sim.drain_task_events();
+            if events.len() >= city_sim::execution::TASK_EVENT_CAPACITY {
+                event_overflows += 1;
+            }
+            for ev in events {
+                let task = ev.task_id.as_str();
+                match &ev.kind {
+                    TaskEventKind::Finished if P105_MEALS.contains(&task) => {
+                        *meals
+                            .entry((
+                                key_of(ev.agent).to_owned(),
+                                ev.at.weekday(),
+                                task.to_owned(),
+                            ))
+                            .or_default() += 1;
+                        if let Some(m) = mornings.get_mut(&(ev.agent, ev.at.day()))
+                            && !m.departed
+                            && ev.at.tick_of_day() >= 4 * 60 * minute
+                        {
+                            m.meal.get_or_insert_with(|| task.to_owned());
+                        } else if role(ev.agent) == "commuter"
+                            && is_workday(ev.at)
+                            && ev.at.tick_of_day() >= 4 * 60 * minute
+                        {
+                            mornings
+                                .entry((ev.agent, ev.at.day()))
+                                .or_default()
+                                .meal
+                                .get_or_insert_with(|| task.to_owned());
+                        }
+                    }
+                    TaskEventKind::Finished if task == P105_SHIFT && target_of(ev.agent) => {
+                        evenings.insert(
+                            (ev.agent, ev.at.day()),
+                            Evening105 {
+                                shift_end: ev.at,
+                                pantry: None,
+                                hunger: f32::NAN,
+                                energy: f32::NAN,
+                                outcome: None,
+                            },
+                        );
+                    }
+                    TaskEventKind::Started { .. } => {
+                        if let Some(eve) = evenings.get_mut(&(ev.agent, ev.at.day()))
+                            && eve.outcome.is_none()
+                            && ev.at.tick_of_day() < P105_LAST_ENTRY_MIN * minute
+                            && (P105_MEALS.contains(&task) || task.starts_with("household."))
+                        {
+                            eve.outcome = Some(format!("{task}@{}", hhmm(ev.at)));
+                        }
+                    }
+                    TaskEventKind::Arrived { ends_at } if task == P105_SLEEP => {
+                        sleep_starts.push((ev.agent, ev.at, *ends_at));
+                        if let Some(eve) = evenings.get_mut(&(ev.agent, ev.at.day()))
+                            && eve.outcome.is_none()
+                            && ev.at.tick_of_day() < P105_LAST_ENTRY_MIN * minute
+                        {
+                            eve.outcome = Some(format!("{P105_SLEEP}@{}", hhmm(ev.at)));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // Schlafbeginne auswerten: Ende im nächsten Tick (P4); Pendler
+            // der Zielhaushalte vor 17:45 (P7) mit geschätztem Weckreiz.
+            for (id, at, ends_at) in std::mem::take(&mut sleep_starts) {
+                let e = sim.world().resource::<AgentIndex>().0[&id];
+                let hunger = sim
+                    .needs_now(e)
+                    .and_then(|n| n.values.get("hunger").copied())
+                    .unwrap_or(f32::NAN);
+                if ends_at <= at + 1 {
+                    println!(
+                        "R105 ONETICK {seed} {} {} {id} {} {} {:.1} {}",
+                        at.day() + 1,
+                        hhmm(at),
+                        role(id),
+                        key_of(id),
+                        hunger,
+                        pantry_of(id)
+                    );
+                }
+                if target_of(id)
+                    && role(id) == "commuter"
+                    && is_workday(at)
+                    && at.tick_of_day() < P105_LAST_ENTRY_MIN * minute
+                {
+                    // Hunger beim Einschlafen: Wert jetzt, zurückgerechnet
+                    // mit dem Netto-Abbau im Schlaf (solange er schläft).
+                    let rate = city_sim::needs::agent_rates(sim.world(), e)
+                        .0
+                        .get("hunger")
+                        .copied()
+                        .unwrap_or(0.0);
+                    let net = rate - sleep_gain;
+                    let sleeping = sim
+                        .world()
+                        .get::<city_sim::objects::ActiveInteraction>(e)
+                        .is_some_and(|a| a.interaction_id == P105_SLEEP);
+                    let elapsed_h =
+                        (now.ticks() - at.ticks()) as f32 / SimTime::TICKS_PER_HOUR as f32;
+                    let at_start = if sleeping {
+                        hunger + net * elapsed_h
+                    } else {
+                        f32::NAN
+                    };
+                    let wake = (at_start > P105_WAKE && net > 0.0).then(|| {
+                        at + ((at_start - P105_WAKE) / net * SimTime::TICKS_PER_HOUR as f32) as u64
+                    });
+                    println!(
+                        "R105 SLEEP {seed} {} {:?} {id} {} {} {:.1} {} {} {} {}",
+                        at.day() + 1,
+                        at.weekday(),
+                        key_of(id),
+                        hhmm(at),
+                        at_start,
+                        if ends_at.day() == at.day() {
+                            hhmm(ends_at)
+                        } else {
+                            format!("+{}", hhmm(ends_at))
+                        },
+                        wake.map_or("-".to_owned(), |w| if w.day() == at.day() {
+                            hhmm(w)
+                        } else {
+                            format!("+{}", hhmm(w))
+                        }),
+                        wake.is_some_and(|w| w.ticks().abs_diff(ends_at.ticks()) <= 10 * minute),
+                        pantry_of(id)
+                    );
+                }
+            }
+            // Feierabende: Vorrat und Bedürfnisse beim ersten Abholen nach
+            // Schichtende; Ausgabe am letzten Einlass.
+            for ((id, d), eve) in evenings.iter_mut() {
+                if *d != day {
+                    continue;
+                }
+                if eve.pantry.is_none() {
+                    eve.pantry = Some(pantry_of(*id));
+                    let e = sim.world().resource::<AgentIndex>().0[id];
+                    if let Some(n) = sim.needs_now(e) {
+                        eve.hunger = n.values.get("hunger").copied().unwrap_or(f32::NAN);
+                        eve.energy = n.values.get("energy").copied().unwrap_or(f32::NAN);
+                    }
+                }
+                if now.tick_of_day() == P105_LAST_ENTRY_MIN * minute {
+                    println!(
+                        "R105 EVENING {seed} {} {:?} {id} {} {} {} {:.1} {:.1} {}",
+                        d + 1,
+                        now.weekday(),
+                        key_of(*id),
+                        hhmm(eve.shift_end),
+                        eve.pantry.unwrap_or(0),
+                        eve.hunger,
+                        eve.energy,
+                        eve.outcome.as_deref().unwrap_or("nichts")
+                    );
+                }
+            }
+            // Bedürfnisse: Strähnen (c), untätig unter der Schwelle (d).
+            for &(id, e) in &agents {
+                let world = sim.world();
+                let Some(needs) = sim.needs_now(e) else {
+                    continue;
+                };
+                let hh = hh_of.get(&id);
+                let task = world.get::<CurrentTask>(e);
+                let in_work = world
+                    .get::<DayPlans>(e)
+                    .and_then(|p| p.block_at(now))
+                    .is_some_and(|b| b.kind == BlockKind::Work);
+                let open = kiosk_open(&sim, hh, now);
+                for (need, below, max) in [("hunger", 5.0, 240), ("energy", 10.0, 120)] {
+                    let value = needs.values.get(need).copied().unwrap_or(100.0);
+                    if value < below {
+                        let s = streaks.entry((id, need)).or_insert(Streak105 {
+                            start: now,
+                            minutes: 0,
+                            in_work: 0,
+                            idle: 0,
+                            pantry_start: pantry_of(id),
+                            kiosk_open_start: open,
+                            min: value,
+                        });
+                        s.minutes += 5;
+                        s.in_work += if in_work { 5 } else { 0 };
+                        s.idle += if task.is_none() { 5 } else { 0 };
+                        s.min = s.min.min(value);
+                    }
+                    let ended = value >= below || now + 5 * minute >= end;
+                    if ended
+                        && let Some(s) = streaks.remove(&(id, need))
+                        && s.minutes > max
+                    {
+                        println!(
+                            "R105 EPI {seed} {need} {id} {} {} {} {} {} {} {} {} {} {} {:.1}",
+                            role(id),
+                            key_of(id),
+                            target_of(id),
+                            s.start.day() + 1,
+                            hhmm(s.start),
+                            s.minutes,
+                            s.in_work,
+                            s.idle,
+                            s.pantry_start,
+                            s.kiosk_open_start,
+                            s.min
+                        );
+                    }
+                }
+                if task.is_none() {
+                    for need in ["hunger", "thirst", "bladder"] {
+                        if needs.values.get(need).is_some_and(|&v| v <= P105_WAKE) {
+                            *idle
+                                .entry((
+                                    need.to_owned(),
+                                    last_food.get(&id).copied().unwrap_or(0),
+                                    pantry_of(id) == 0,
+                                    open,
+                                    target_of(id),
+                                ))
+                                .or_default() += 5;
+                        }
+                    }
+                }
+                if traced(id, now) && now.minute() == 0 {
+                    trace_rows += &format!(
+                        "  {} Hunger {:5.1} Energie {:5.1} Vorrat {:>2} Kiosk {} Task {} Block {}\n",
+                        now,
+                        needs.values.get("hunger").copied().unwrap_or(f32::NAN),
+                        needs.values.get("energy").copied().unwrap_or(f32::NAN),
+                        pantry_of(id),
+                        if open { "offen" } else { "zu" },
+                        task.map_or("untätig", |t| t.task_id.as_str()),
+                        world
+                            .get::<DayPlans>(e)
+                            .and_then(|p| p.block_at(now))
+                            .map_or("-", |b| b.kind.as_str())
+                    );
+                }
+            }
+            // Haushaltsaufgaben (b).
+            let describe = |status: ChoreStatus| match status {
+                ChoreStatus::Open { until } => format!("offen bis {}", hhmm(until)),
+                ChoreStatus::Assigned {
+                    agent,
+                    from,
+                    deadline,
+                } => format!(
+                    "zugewiesen {agent} {} ab {} Frist {}",
+                    role(agent),
+                    hhmm(from),
+                    hhmm(deadline)
+                ),
+                ChoreStatus::InProgress { agent, since } => {
+                    format!("in_Arbeit {agent} {} seit {}", role(agent), hhmm(since))
+                }
+                other => format!("{other:?}"),
+            };
+            let chores = sim.world().resource::<HouseholdChores>();
+            for (&hh, rec) in &chores.days {
+                let key = hh_key.get(&hh).map_or("-", String::as_str);
+                let now_chore = rec
+                    .current
+                    .as_ref()
+                    .map(|c| ((c.kind, c.origin, c.since), c.status));
+                let prev = chore_prev.get(&hh).copied();
+                let same = matches!((&prev, &now_chore), (Some((a, _)), Some((b, _))) if a == b);
+                let emit = |what: String, at: SimTime, k: &ChoreKey| {
+                    println!(
+                        "R105 CHORE {seed} {} {:?} {} {key} {:?} {:?} {what}",
+                        at.day() + 1,
+                        at.weekday(),
+                        hhmm(at),
+                        k.0,
+                        k.1
+                    );
+                };
+                if !same {
+                    if let Some((k, status)) = prev
+                        && status.is_active()
+                    {
+                        detected_expired += 1;
+                        emit("verfallen verdeckt".into(), now, &k);
+                    }
+                    if let Some((k, status)) = now_chore {
+                        emit(
+                            format!(
+                                "angelegt Ziel {} {}",
+                                rec.current.as_ref().unwrap().target,
+                                describe(status)
+                            ),
+                            k.2,
+                            &k,
+                        );
+                    }
+                }
+                if let Some((k, status)) = now_chore {
+                    let before = if same { prev.map(|p| p.1) } else { None };
+                    let changed = before.is_none_or(|b| b != status);
+                    if changed {
+                        match status {
+                            ChoreStatus::Done { agent, at } => {
+                                detected_done += 1;
+                                let jump = i64::from(pantry.get(&hh).copied().unwrap_or(0))
+                                    - i64::from(pantry_before.get(&hh).copied().unwrap_or(0));
+                                emit(
+                                    format!("erledigt {agent} {} Sprung {jump}", role(agent)),
+                                    at,
+                                    &k,
+                                );
+                            }
+                            ChoreStatus::Expired { at, reason } => {
+                                detected_expired += 1;
+                                emit(format!("verfallen {reason:?}"), at, &k);
+                            }
+                            _ if same => emit(
+                                format!(
+                                    "Stand {} neu verteilt {} ausgeschlossen {}",
+                                    describe(status),
+                                    rec.current.as_ref().unwrap().reassigned,
+                                    rec.excluded.len()
+                                ),
+                                now,
+                                &k,
+                            ),
+                            _ => {}
+                        }
+                    }
+                    chore_prev.insert(hh, (k, status));
+                } else {
+                    chore_prev.remove(&hh);
+                }
+            }
+            // Vorrat: Tagesende (a), Sonntag 08:00, Werktag 18:00 (P5).
+            if now.tick_of_day() == 0 {
+                for (hh, &n) in &pantry {
+                    if n == 0 {
+                        println!("R105 EMPTY {seed} {} {}", day, hh_key[hh]);
+                    }
+                }
+                println!("R105 HASH {seed} {} {:016x}", day, sim.state_hash());
+            }
+            if now.weekday() == Weekday::Sunday && now.tick_of_day() == 8 * 60 * minute {
+                for (hh, &n) in &pantry {
+                    println!("R105 SUNDAY {seed} {} {} {n}", day + 1, hh_key[hh]);
+                }
+            }
+            if is_workday(now) && now.tick_of_day() == 18 * 60 * minute {
+                for (&id, r) in &roles {
+                    if r == "commuter" {
+                        println!(
+                            "R105 EVE18 {seed} {} {:?} {id} {} {} {}",
+                            day + 1,
+                            now.weekday(),
+                            key_of(id),
+                            target_of(id),
+                            pantry_of(id)
+                        );
+                    }
+                }
+            }
+        }
+        let after = &sim.world().resource::<HouseholdChores>().counters;
+        println!(
+            "R105 CHORECHECK {seed} verfallen {detected_expired}/{} erledigt {detected_done}/{}",
+            after.expired.values().sum::<u64>() - counters_before.expired.values().sum::<u64>(),
+            after.done.values().sum::<u64>() - counters_before.done.values().sum::<u64>(),
+        );
+        for ((key, weekday, task), n) in &meals {
+            println!("R105 MEAL {seed} {key} {weekday:?} {task} {n}");
+        }
+        for ((need, food, empty, open, target), minutes) in &idle {
+            println!("R105 IDLE {seed} {need} {food} {empty} {open} {target} {minutes}");
+        }
+        println!("R105 OVERFLOW {seed} {overflows} {event_overflows} {decisions}");
+        if !trace_rows.is_empty() {
+            println!("Verlauf {:?}, Seed {seed}:", trace);
+            print!("{trace_rows}");
+        }
+    }
 }
 
 /// Issue #54 (Entwurf 2.1, 15.1): In `mini_7_tage` fällt ohne Startzustände

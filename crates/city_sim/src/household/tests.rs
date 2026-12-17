@@ -6,7 +6,9 @@ use crate::day_plan::{BlockHardness, BlockKind, PlanBlock};
 use crate::execution::{CurrentTask, TaskEventKind};
 use crate::goods::ItemLocation;
 use crate::scheduler::{AgentIndex, SimLod, WakeQueue};
-use crate::test_support::{GROCERIES_TASK, HH_FRIDGE, drain_household, place, set_needs};
+use crate::test_support::{
+    GROCERIES_TASK, HH_DISPLAY_1, HH_DISPLAY_2, HH_FRIDGE, drain_household, place, set_needs,
+};
 use crate::test_support::{
     household_members, household_registry, household_registry_with_food_bank, household_world,
     household_world_from, household_world_with_food_bank,
@@ -171,12 +173,147 @@ fn availability_intersects_plan_and_place() {
 #[test]
 fn trigger_and_target() {
     let b = bal();
-    assert_eq!(trigger(&b, 3, 1), 9);
-    assert_eq!(target(&b, 3, 1), 15);
-    assert_eq!(trigger(&b, 3, 2), 18);
-    assert_eq!(target(&b, 3, 2), 24);
-    assert_eq!(trigger(&b, 1, 3), 9);
-    assert_eq!(target(&b, 1, 3), 11);
+    assert_eq!(trigger(&b, 3, 1, 1), 9);
+    assert_eq!(target(&b, 3, 1, 1), 15);
+    assert_eq!(trigger(&b, 3, 2, 2), 18);
+    assert_eq!(target(&b, 3, 2, 2), 24);
+    assert_eq!(trigger(&b, 1, 3, 3), 9);
+    assert_eq!(target(&b, 1, 3, 3), 11);
+}
+
+/// #105 (Entwurf 4.1/3, Mengenteil): Mit `full_rate_days == cover` (und
+/// darüber) ist die Mengenregel die Formel aus #52; mit verlängerter
+/// Deckung gilt für die Tage über die nächste Öffnung hinaus der verminderte
+/// Satz (Tabelle in 2.5).
+#[test]
+fn daily_window_household_keeps_cover_days() {
+    let b = bal();
+    for n in 1..=4 {
+        for cover in 1..=7 {
+            let old_trigger = b.daily_portions_per_member * n * cover;
+            assert_eq!(
+                trigger(&b, n, cover, cover),
+                old_trigger,
+                "n {n}, Deckung {cover}"
+            );
+            assert_eq!(
+                trigger(&b, n, cover, cover + 2),
+                old_trigger,
+                "n {n}, Deckung {cover}"
+            );
+            assert_eq!(
+                target(&b, n, cover, cover),
+                old_trigger + b.reserve_per_member * n,
+                "n {n}, Deckung {cover}"
+            );
+        }
+    }
+    // `b_flat_6` samstags: Deckung 7, davon 2 Tage bis zur nächsten Öffnung.
+    assert_eq!((trigger(&b, 2, 7, 2), target(&b, 2, 7, 2)), (22, 26));
+    // Startvorrat s1 ab Montag: Deckung 5, 1 Tag bis zur nächsten Öffnung.
+    assert_eq!((trigger(&b, 2, 5, 1), target(&b, 2, 5, 1)), (14, 18));
+    // Notkauf am Mittwoch: Deckung 3, 1 Tag.
+    assert_eq!((trigger(&b, 2, 3, 1), target(&b, 2, 3, 1)), (10, 14));
+
+    // Aufgabe (1A, Neutralität): Zwei Arbeitslose haben täglich ein
+    // Fenster. Die Deckung des Tages ist die bis zur nächsten Öffnung
+    // (Montag 1, Samstag 2), mit vollem Satz; das Ziel wie vor #105.
+    let reg = household_registry(&["unemployed", "unemployed"], 30);
+    for (day, cover) in [(0, 1), (5, 2)] {
+        let mut sim = household_world_from(&reg, 2, SimTime::at(day, 0, 0));
+        let (hh, _) = household_members(&sim);
+        run_to_distribution(&mut sim, day);
+        let record = &chores(&sim).days[&hh];
+        assert!(!record.unreliable);
+        assert_eq!(
+            record.cover,
+            Some(DayCover {
+                kind: HouseholdKind::Groceries,
+                days: cover,
+                full_rate_days: cover,
+                wait: false,
+            }),
+            "Tag {day}"
+        );
+        let chore = record.active().expect("Aufgabe");
+        assert_eq!(chore.target, target(&b, 2, cover, cover), "Tag {day}");
+        assert!(matches!(chore.status, ChoreStatus::Assigned { .. }));
+    }
+}
+
+/// #105 (Entwurf 4.1/5): Die Vorschau auf Fenstertage stimmt für morgen mit
+/// dem nach 04:00 erzeugten Plan überein: Die Pläne der Vorschau sind
+/// dieselben, und „morgen ist ein Fenstertag“ gilt genau dann, wenn ein
+/// Mitglied laut `DayPlans::next` mindestens `min_window_minutes` im
+/// statischen Ortsfenster hat. Mini-Viertel (Pendler, Verkäufer,
+/// Arbeitslose), mehrere Seeds und Wochentage.
+#[test]
+fn window_day_preview_matches_plan() {
+    let reg =
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    let mut seen = BTreeSet::new();
+    for seed in 1..=3 {
+        let mut sim = SimWorld::new(seed, &reg);
+        sim.populate_district(&reg, "mini").unwrap();
+        for day in 0..7u64 {
+            // Nach der Erzeugung aller Pläne für morgen.
+            sim.run_until(
+                SimTime::at(day, 4, 0) + crate::day_plan::DAY_PLAN_SPREAD_TICKS + 1,
+                true,
+            );
+            let world = sim.world();
+            let spec = &world.resource::<ChoreRules>().kinds[&HouseholdKind::Groceries];
+            let bal = world.resource::<ChoreRules>().balance;
+            let index = &world.resource::<AgentIndex>().0;
+            let roles = &world.resource::<RoleCatalog>().roles;
+            let world_seed = world.resource::<crate::world::WorldSeed>().0;
+            for hh in world.resource::<Households>().0.values() {
+                let windows = static_place_windows(world, spec, hh.home, day + 1);
+                let mut window_tomorrow = false;
+                for &agent in &hh.members {
+                    let entity = index[&agent];
+                    let plan = world
+                        .get::<DayPlans>(entity)
+                        .and_then(|p| p.for_day(day + 1))
+                        .expect("Plan für morgen");
+                    let role = &roles[&world.get::<Role>(entity).unwrap().role_id];
+                    assert_eq!(
+                        &generate_day_plan(world_seed, agent, day + 1, role),
+                        plan,
+                        "Seed {seed}, Tag {day}, {agent:?}"
+                    );
+                    window_tomorrow |= total(&availability(
+                        plan,
+                        &spec.allowed_in,
+                        &windows,
+                        bal.after_shift_minutes,
+                    )) >= bal.min_window_minutes;
+                }
+                let preview = days_to_window_day(world, spec, hh.home, &hh.members, day);
+                assert_eq!(
+                    preview == Some(1),
+                    window_tomorrow,
+                    "Seed {seed}, Tag {day}, {}/{}: {preview:?}",
+                    hh.district,
+                    hh.unit
+                );
+                seen.insert((hh.unit.clone(), day, preview));
+            }
+        }
+    }
+    // Zwei Pendler (`b_flat_3`): Montag bis Freitag erst samstags, samstags
+    // eine Woche; Haushalte mit Arbeitsloser täglich (So → Mo).
+    for (day, expected) in [(0, 5), (2, 3), (4, 1), (5, 7), (6, 6)] {
+        assert!(
+            seen.contains(&("b_flat_3".to_owned(), day, Some(expected))),
+            "b_flat_3 Tag {day}: {:?}",
+            seen.iter()
+                .filter(|s| s.0 == "b_flat_3")
+                .collect::<Vec<_>>()
+        );
+    }
+    assert!(seen.contains(&("b_flat_1".to_owned(), 0, Some(1))));
+    assert!(seen.contains(&("b_flat_1".to_owned(), 5, Some(2))));
 }
 
 #[test]
@@ -272,8 +409,11 @@ fn no_groceries_chore_on_sunday() {
 
 /// Zwei Verkäufer (Schicht 08:00–18:00, solange der Kiosk offen hat): Kein
 /// Mitglied hat eine Stunde im Fenster. (Pendler gehen nicht: Das
-/// Testviertel hat keinen Arbeitsort `outside_world`.) Die Aufgabe ist offen, der Haushalt unzuverlässig
-/// (Deckung + 1 Tag), und sie verfällt zur letzten Startzeit.
+/// Testviertel hat keinen Arbeitsort `outside_world`.) Auch in den nächsten
+/// 7 Tagen kommt kein Fenstertag, also gilt der Rückfall wie vor #105 (1A,
+/// `no_window_day_in_a_week_falls_back_to_open_chore`): Die Aufgabe ist
+/// offen, der Haushalt unzuverlässig (Deckung + 1 Tag), und sie verfällt zur
+/// letzten Startzeit.
 #[test]
 fn shift_workers_only_get_open_chore_and_expire() {
     let reg = household_registry(&["shopkeeper", "shopkeeper"], 30);
@@ -1292,14 +1432,27 @@ fn follow_up_after_partial_purchase_at_most_two() {
     );
     assert!(c.counters.duplicate.is_empty());
     // Vorrat weiter unter dem Auslöser, aber keine dritte Aufgabe.
-    assert!(pantry_stock(sim.world(), hh) < trigger(&bal(), 2, 1));
+    assert!(pantry_stock(sim.world(), hh) < trigger(&bal(), 2, 1, 1));
     assert!(c.active(hh).is_none());
 }
 
-/// Neuverteilung ohne übriges Mitglied (Entwurf 5.7): verfällt mit
-/// `NoOneAvailable`, die Art kommt heute nicht wieder.
+/// Letzte Startzeit des Einkaufs an `day` in der Haushalt-Testwelt
+/// (Kundenfenster des Kiosks).
+fn last_groceries_start(sim: &SimWorld, day: u64) -> SimTime {
+    let spec = &sim.world().resource::<ChoreRules>().kinds[&HouseholdKind::Groceries];
+    let home = place(sim, "apt_1_living");
+    let last = last_start(&place_windows(sim.world(), spec, home, day)).expect("Kiosk offen");
+    at_minute(day, last)
+}
+
+/// #105 (E10, Entwurf 4.1/11): Ein Einpersonenhaushalt verpasst die Frist.
+/// Kein anderes Mitglied kann zuständig werden: Die Aufgabe wird bis zur
+/// letzten Startzeit offen, auch für die bisherige Zuständige (vor E10:
+/// sofort verfallen mit `NoOneAvailable`). Sie bleibt ausgeschlossen (keine
+/// neue Zuweisung), wird aber geweckt, darf die offene Aufgabe nehmen und
+/// kauft ein.
 #[test]
-fn expired_when_no_one_available() {
+fn missed_deadline_opens_chore_for_excluded_member() {
     let reg = household_registry(&["unemployed"], 30);
     let mut sim = household_world(&reg, 2);
     let (hh, members) = household_members(&sim);
@@ -1320,17 +1473,219 @@ fn expired_when_no_one_available() {
     );
     sim.run_until(deadline + 1, true);
     let c = chores(&sim);
+    assert_eq!(
+        status(&sim, hh),
+        Some(ChoreStatus::Open {
+            until: last_groceries_start(&sim, 0)
+        })
+    );
+    let day = &c.days[&hh];
+    assert!(day.excluded.contains(&only));
+    assert!(!day.tried.contains(&HouseholdKind::Groceries));
+    assert!(c.may_take(hh, HouseholdKind::Groceries, only, deadline + 1));
+    assert_eq!(c.counters.opened[&HouseholdKind::Groceries], 1);
+    assert!(c.counters.reassigned.is_empty());
+    assert!(c.counters.expired.is_empty());
+    // Weckruf der offenen Aufgabe auch für die Ausgeschlossene (untätig,
+    // Weckzeit künstlich 23:00).
+    assert_eq!(
+        sim.world()
+            .get::<SimLod>(entity(&sim, only))
+            .unwrap()
+            .next_wake,
+        deadline + 1
+    );
+    sim.run_until(SimTime::at(0, 17, 0), true);
+    assert!(
+        matches!(status(&sim, hh), Some(ChoreStatus::Done { agent, .. }) if agent == only),
+        "{:?}",
+        status(&sim, hh)
+    );
+    let c = chores(&sim);
+    assert_eq!(c.counters.done[&HouseholdKind::Groceries], 1);
+    assert!(c.counters.duplicate.is_empty());
+}
+
+/// #105 (E10): Bleibt die offene Aufgabe liegen, verfällt sie an der
+/// letzten Startzeit mit `NoOneAvailable`; die Art kommt heute nicht wieder.
+#[test]
+fn reopened_chore_expires_at_last_start() {
+    let reg = household_registry(&["unemployed"], 30);
+    let mut sim = household_world(&reg, 2);
+    let (hh, members) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    let only = members[0];
+    let home = place(&sim, "apt_1_living");
+    let deadline = SimTime::at(0, 9, 0);
+    set_status(
+        &mut sim,
+        hh,
+        ChoreStatus::Assigned {
+            agent: only,
+            from: SimTime::at(0, 4, 0),
+            deadline,
+        },
+    );
+    // Den ganzen Tag beschäftigt: nach jedem Weckruf wieder geparkt.
+    let until = last_groceries_start(&sim, 0);
+    let mut t = sim.now();
+    while t <= until {
+        assert!(sim.park_agent_for_test(only, home, SimTime::at(0, 23, 0)));
+        t = t + 5 * SimTime::TICKS_PER_MINUTE;
+        sim.run_until(t, true);
+    }
+    let c = chores(&sim);
     assert!(matches!(
         status(&sim, hh),
         Some(ChoreStatus::Expired {
             reason: ExpireReason::NoOneAvailable,
-            ..
-        })
+            at,
+        }) if at == until
     ));
     assert!(c.days[&hh].tried.contains(&HouseholdKind::Groceries));
-    assert!(c.counters.reassigned.is_empty());
-    sim.run_until(SimTime::at(0, 17, 0), true);
+    assert!(c.counters.done.is_empty());
+    sim.run_until(SimTime::at(0, 17, 45), true);
     assert!(chores(&sim).active(hh).is_none());
+}
+
+/// #105 (E10, Entwurf 4.1/12, Neutralität): Hat ein anderes Mitglied noch
+/// ein Fenster, geht die Neuverteilung wie bisher vor: zugewiesen an das
+/// zweite Mitglied; die erste darf die zugewiesene Aufgabe nicht nehmen.
+#[test]
+fn missed_deadline_still_reassigns_first() {
+    let reg = household_registry(&["unemployed", "unemployed"], 30);
+    let mut sim = household_world(&reg, 11);
+    let (hh, members) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    let first = assignee(&sim, hh);
+    let other = *members.iter().find(|&&m| m != first).unwrap();
+    let home = place(&sim, "apt_1_living");
+    assert!(sim.park_agent_for_test(first, home, SimTime::at(0, 23, 0)));
+    let deadline = SimTime::at(0, 9, 0);
+    set_status(
+        &mut sim,
+        hh,
+        ChoreStatus::Assigned {
+            agent: first,
+            from: SimTime::at(0, 4, 0),
+            deadline,
+        },
+    );
+    sim.run_until(deadline + 1, true);
+    let c = chores(&sim);
+    let Some(ChoreStatus::Assigned { agent, from, .. }) = status(&sim, hh) else {
+        panic!("zugewiesen erwartet: {:?}", status(&sim, hh));
+    };
+    assert_eq!(agent, other);
+    assert!(c.days[&hh].excluded.contains(&first));
+    assert!(!c.may_take(hh, HouseholdKind::Groceries, first, from));
+    assert!(c.may_take(hh, HouseholdKind::Groceries, other, from));
+    assert!(!c.counters.opened.contains_key(&HouseholdKind::Groceries));
+    assert_eq!(c.counters.reassigned[&HouseholdKind::Groceries], 1);
+}
+
+/// #105 (E10, Entwurf 4.1/13): Samstag, Haushalt aus einer Arbeitslosen und
+/// einer Verkäuferin (Schicht im Kiosk bis Ladenschluss). Die Arbeitslose
+/// verpasst die Frist; die Verkäuferin hat kein Fenster. Die Aufgabe wird
+/// offen, und die Ausgeschlossene darf sie nehmen (vor E10: offen nur für
+/// die arbeitende Verkäuferin, Verfall um 17:35, wie in `b_flat_6`).
+#[test]
+fn saturday_chore_stays_open_for_commuter_beside_working_shopkeeper() {
+    let reg = household_registry(&["unemployed", "shopkeeper"], 30);
+    let mut sim = household_world_from(&reg, 4, SimTime::at(5, 0, 0));
+    let (hh, members) = household_members(&sim);
+    run_to_distribution(&mut sim, 5);
+    let roles = |a: AgentId| {
+        sim.world()
+            .get::<Role>(entity(&sim, a))
+            .unwrap()
+            .role_id
+            .clone()
+    };
+    let free = *members.iter().find(|&&m| roles(m) == "unemployed").unwrap();
+    let seller = *members.iter().find(|&&m| roles(m) == "shopkeeper").unwrap();
+    assert_eq!(assignee(&sim, hh), free);
+    let home = place(&sim, "apt_1_living");
+    assert!(sim.park_agent_for_test(free, home, SimTime::at(5, 23, 0)));
+    let deadline = SimTime::at(5, 9, 0);
+    set_status(
+        &mut sim,
+        hh,
+        ChoreStatus::Assigned {
+            agent: free,
+            from: SimTime::at(5, 4, 0),
+            deadline,
+        },
+    );
+    sim.run_until(deadline + 1, true);
+    let c = chores(&sim);
+    assert!(matches!(status(&sim, hh), Some(ChoreStatus::Open { .. })));
+    assert!(c.days[&hh].excluded.contains(&free));
+    assert!(!c.days[&hh].excluded.contains(&seller));
+    assert!(c.may_take(hh, HouseholdKind::Groceries, free, deadline + 1));
+    assert!(c.may_take(hh, HouseholdKind::Groceries, seller, deadline + 1));
+    sim.run_until(SimTime::at(5, 17, 0), true);
+    assert!(
+        matches!(status(&sim, hh), Some(ChoreStatus::Done { agent, .. }) if agent == free),
+        "{:?}",
+        status(&sim, hh)
+    );
+}
+
+/// #105 (E10, Entwurf 4.2/15, Risiko Abbruch-Schleife): Die Zuständige
+/// eines Einpersonenhaushalts bricht den Einkauf ab (Reservierung verfallen),
+/// die Aufgabe wird offen. Der Abbruch-Malus hält sie zwei Spielstunden vom
+/// Einkauf ab; danach nimmt sie die offene Aufgabe und kauft ein.
+#[test]
+fn reopened_chore_after_abort_respects_abort_penalty() {
+    let reg = household_registry(&["unemployed"], 30);
+    let mut sim = household_world(&reg, 11);
+    let (hh, members) = household_members(&sim);
+    let only = members[0];
+    run_to_distribution(&mut sim, 0);
+    let mut t = sim.now();
+    while !matches!(status(&sim, hh), Some(ChoreStatus::InProgress { .. })) {
+        assert!(
+            t < SimTime::at(0, 12, 0),
+            "kein Beginn: {:?}",
+            status(&sim, hh)
+        );
+        t = t + 1;
+        sim.run_until(t, true);
+    }
+    let e = entity(&sim, only);
+    crate::execution::abort_for_test(
+        sim.world_mut(),
+        e,
+        crate::execution::AbortReason::ReservationExpired,
+    );
+    let aborted = sim.now();
+    assert!(matches!(status(&sim, hh), Some(ChoreStatus::Open { .. })));
+    assert!(chores(&sim).days[&hh].excluded.contains(&only));
+    assert!(
+        sim.world()
+            .get::<crate::tasks::TaskPenalties>(e)
+            .is_some_and(|p| p.active(GROCERIES_TASK, aborted))
+    );
+    // In den zwei Stunden des Malus kein neuer Beginn.
+    let penalty_end = aborted + crate::tasks::ABORT_PENALTY_TICKS;
+    let mut t = aborted;
+    while t + 5 * SimTime::TICKS_PER_MINUTE < penalty_end {
+        t = t + 5 * SimTime::TICKS_PER_MINUTE;
+        sim.run_until(t, true);
+        assert!(
+            matches!(status(&sim, hh), Some(ChoreStatus::Open { .. })),
+            "{}: {:?}",
+            sim.now(),
+            status(&sim, hh)
+        );
+    }
+    sim.run_until(SimTime::at(0, 17, 30), true);
+    assert!(
+        matches!(status(&sim, hh), Some(ChoreStatus::Done { agent, at }) if agent == only && at >= penalty_end),
+        "{:?}",
+        status(&sim, hh)
+    );
 }
 
 /// Invariante über zwei Tage mit Teilkäufen, Folgeaufgaben und der
@@ -1384,7 +1739,8 @@ fn household_items(sim: &SimWorld) -> Vec<(ItemId, HouseholdId, Item)> {
 }
 
 /// Je Haushalt in `mini` genau ein Posten eigener Zutaten
-/// (`start_pantry_per_member` je Mitglied) im Kühlschrank der eigenen
+/// (`start_pantry_per_member` je Mitglied, in `b_flat_3` und `b_flat_6`
+/// ohne Werktagsfenster 18 nach s1, #105) im Kühlschrank der eigenen
 /// Wohnung; die Item-IDs folgen der `HouseholdId`.
 #[test]
 fn start_pantry_lands_in_fridge_in_household_order() {
@@ -1402,7 +1758,12 @@ fn start_pantry_lands_in_fridge_in_household_order() {
         last = Some(*id);
         assert_eq!(item.good, "groceries");
         assert_eq!(item.status, ItemStatus::Owned);
-        assert_eq!(item.qty, per_member * household.members.len() as u32);
+        let expected = if ["b_flat_3", "b_flat_6"].contains(&household.unit.as_str()) {
+            18
+        } else {
+            per_member * household.members.len() as u32
+        };
+        assert_eq!(item.qty, expected, "{}", household.unit);
         let ItemLocation::InObject { object } = item.location else {
             panic!("nicht im Objekt: {item:?}");
         };
@@ -2159,4 +2520,650 @@ fn event_jump_equals_full_run_with_broken_bed() {
         hashes
     };
     assert_eq!(run(true), run(false));
+}
+
+// ---------------------------------------------------------------------------
+// Wiedervorlage untätiger Zuständiger (#105, E11)
+// ---------------------------------------------------------------------------
+
+/// Belegt beide Kiosk-Auslagen der Haushalt-Testwelt bis `until` (zwei
+/// Inhaber ohne Agent; je Agent gibt es nur eine Reservierung).
+fn reserve_displays(sim: &mut SimWorld, until: SimTime) {
+    use crate::reservations::{Reservations, SlotKey};
+    let mut reservations = sim.world_mut().resource_mut::<Reservations>();
+    for (holder, display) in [(900, HH_DISPLAY_1), (901, HH_DISPLAY_2)] {
+        reservations
+            .reserve(AgentId(holder), SlotKey::new(display, "customer"), until)
+            .unwrap();
+    }
+}
+
+/// Lage für [`idle_wait`]: Was an der Aufgabe des Haushalts gilt, wenn die
+/// Arbeitslose um 10:00 ohne wählbaren Kandidaten entscheidet.
+#[derive(Clone, Copy, Debug)]
+enum RecheckCase {
+    /// Zugewiesen an sie, Fenster ab 10:00 (sie darf jetzt nehmen).
+    Assigned,
+    /// Offen für alle.
+    Open,
+    /// Zugewiesen an sie, Fenster erst ab 11:00 (vor `from − 30`).
+    AssignedLater,
+    /// Keine Aufgabe.
+    None,
+}
+
+/// Wartezeit nach einer Entscheidung ohne wählbaren Kandidaten um 10:00
+/// (Einpersonenhaushalt, Vorrat über dem Auslöser, beide Auslagen
+/// reserviert, Bedürfnisse satt) mit Deckel `cap` Minuten, und der
+/// Zufallsgenerator danach.
+fn idle_wait(cap: u16, case: RecheckCase) -> (u64, crate::scheduler::AgentRng) {
+    let mut reg = household_registry(&["unemployed"], 30);
+    reg.balance.household.assigned_idle_recheck_minutes = cap;
+    // Vorrat über dem Auslöser: Um 04:00 und spontan entsteht keine Aufgabe.
+    reg.balance.household.start_pantry_per_member = 20;
+    let mut sim = household_world(&reg, 5);
+    sim.set_decision_logging(true);
+    let (hh, members) = household_members(&sim);
+    let only = members[0];
+    let e = entity(&sim, only);
+    let now = SimTime::at(0, 10, 0);
+    sim.run_until(now, true);
+    assert!(chores(&sim).active(hh).is_none());
+    let status = match case {
+        RecheckCase::Assigned => Some(ChoreStatus::Assigned {
+            agent: only,
+            from: now,
+            deadline: SimTime::at(0, 12, 0),
+        }),
+        RecheckCase::AssignedLater => Some(ChoreStatus::Assigned {
+            agent: only,
+            from: SimTime::at(0, 11, 0),
+            deadline: SimTime::at(0, 13, 0),
+        }),
+        RecheckCase::Open => Some(ChoreStatus::Open {
+            until: last_groceries_start(&sim, 0),
+        }),
+        RecheckCase::None => None,
+    };
+    if let Some(status) = status {
+        chores_mut(&mut sim).days.get_mut(&hh).unwrap().current = Some(Chore {
+            kind: HouseholdKind::Groceries,
+            origin: TaskOrigin::Planned,
+            status,
+            since: now,
+            target: 40,
+            reassigned: 0,
+        });
+    }
+    reserve_displays(&mut sim, SimTime::at(0, 14, 0));
+    set_needs(&mut sim, e, &[]);
+    crate::test_support::decide_now(&mut sim, e);
+    let log = sim.decision_log(e).unwrap();
+    let last = log.entries.back().expect("Entscheidung");
+    assert_eq!(last.at, now, "{case:?}");
+    assert!(
+        matches!(last.outcome, DecisionOutcome::Idle),
+        "{case:?}: {:?}, Kandidaten {:?}",
+        last.outcome,
+        last.candidates
+            .iter()
+            .map(|c| c.task_id.clone())
+            .collect::<Vec<_>>()
+    );
+    let wake = sim.world().get::<SimLod>(e).unwrap().next_wake;
+    let rng = sim
+        .world()
+        .get::<crate::scheduler::AgentRng>(e)
+        .unwrap()
+        .clone();
+    (wake.ticks() - now.ticks(), rng)
+}
+
+fn chores_mut(sim: &mut SimWorld) -> Mut<'_, HouseholdChores> {
+    sim.world_mut().resource_mut::<HouseholdChores>()
+}
+
+/// #105 (E11, Entwurf 4.2/12): Eine untätige Zuständige, die ihre Aufgabe
+/// jetzt nehmen dürfte, entscheidet nach höchstens
+/// `assigned_idle_recheck_minutes` neu. Der Zufallszug bleibt (gleicher
+/// Zustand des `AgentRng` wie ohne Deckel). Ungedeckelt bleiben: offene
+/// Aufgabe (E11 a, nicht b), zugewiesen vor `from − 30`, keine Aufgabe.
+/// Rot-Probe ohne Deckel (60 Minuten, die längste Untätigkeit): 10–60 min.
+#[test]
+fn idle_assigned_member_rechecks_within_cap() {
+    let minute = SimTime::TICKS_PER_MINUTE;
+    let (capped, rng_capped) = idle_wait(5, RecheckCase::Assigned);
+    let (uncapped, rng_uncapped) = idle_wait(60, RecheckCase::Assigned);
+    assert_eq!(capped, 5 * minute);
+    assert!(
+        (crate::scheduler::IDLE_MINUTES.0 * minute..=crate::scheduler::IDLE_MINUTES.1 * minute)
+            .contains(&uncapped),
+        "{uncapped}"
+    );
+    assert_eq!(rng_capped.0, rng_uncapped.0, "Zufallszug unverändert");
+    for case in [
+        RecheckCase::Open,
+        RecheckCase::AssignedLater,
+        RecheckCase::None,
+    ] {
+        let (wait, rng) = idle_wait(5, case);
+        assert_eq!(wait, uncapped, "{case:?}");
+        assert_eq!(rng.0, rng_capped.0, "{case:?}");
+    }
+    // Der ausgelieferte Wert liegt unter der kürzesten Untätigkeit.
+    let shipped =
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    assert!(
+        u64::from(shipped.balance.household.assigned_idle_recheck_minutes)
+            < crate::scheduler::IDLE_MINUTES.0
+    );
+}
+
+/// #105 (E10, E11, Entwurf 4.1/14): Samstag im Einpersonenhaushalt, beide
+/// Auslagen bis kurz vor der Frist reserviert. Die Zuständige sieht
+/// untätig alle 5 Minuten nach, verpasst die Frist, die Aufgabe wird offen,
+/// und sie kauft nach dem Freiwerden ein. Ereignissprung gleich vollem Lauf.
+#[test]
+fn event_jump_equals_full_run_over_missed_deadline() {
+    let reg = household_registry(&["unemployed"], 30);
+    let run = |fast: bool| {
+        let mut sim = household_world_from(&reg, 11, SimTime::at(5, 3, 0));
+        let (hh, _) = household_members(&sim);
+        sim.run_until(SimTime::at(5, 4, 0) + 20, fast);
+        let Some(ChoreStatus::Assigned { deadline, .. }) = status(&sim, hh) else {
+            panic!("zugewiesen erwartet: {:?}", status(&sim, hh));
+        };
+        // Frei erst nach der Frist.
+        reserve_displays(&mut sim, deadline + 10 * SimTime::TICKS_PER_MINUTE);
+        let mut out = Vec::new();
+        let mut t = SimTime::at(5, 4, 30);
+        while t < SimTime::at(5, 18, 0) {
+            t = t + 15 * SimTime::TICKS_PER_MINUTE;
+            sim.run_until(t, fast);
+            out.push((sim.state_hash(), chores(&sim).clone()));
+        }
+        (hh, deadline, out)
+    };
+    let (hh, deadline, fast) = run(true);
+    let (_, _, full) = run(false);
+    assert_eq!(fast, full);
+    // Der Lauf deckt Frist, Wiedereröffnung und Kauf ab.
+    let (_, last) = fast.last().unwrap();
+    let day = &last.days[&hh];
+    assert_eq!(day.excluded.len(), 1, "Frist verpasst: {day:?}");
+    assert_eq!(last.counters.opened[&HouseholdKind::Groceries], 1);
+    assert!(
+        matches!(day.current.as_ref().map(|c| c.status), Some(ChoreStatus::Done { at, .. }) if at > deadline),
+        "{day:?}"
+    );
+}
+
+/// #105 (E10, E11, Entwurf 4.3 C): Mini-Viertel mit dem ausgelieferten
+/// Content von Montag bis Samstag 18:00, der Andrang am Kiosk entsteht von
+/// selbst. Hat `b_flat_6` (Verkäuferin und Pendler) am Samstag eine
+/// Einkaufsaufgabe, wird sie auf jedem Seed erledigt, auch wenn die Frist des
+/// Pendlers verpasst wird. Seeds 1–3 und, weil dort in der Basis kein
+/// Samstag ausfiel, die Seeds 7 und 12 aus den Diagnose-Läufen (#105,
+/// `d105/diagnose.md`): Dort verpasste der Pendler die Frist, und die
+/// Aufgabe verfiel vor E10/E11 um 17:30 bzw. 17:35. Rot-Probe ohne E10 und
+/// E11 (Deckel 60): Seed 7 rot (verfallen um 17:35). Mit E11 kauft der
+/// Pendler dort schon vor der Frist ein.
+#[test]
+fn saturday_shop_survives_blocked_kiosk() {
+    let reg =
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    let reg = &reg;
+    std::thread::scope(|s| {
+        let runs: Vec<_> = [1, 2, 3, 7, 12]
+            .into_iter()
+            .map(|seed: u64| {
+                s.spawn(move || {
+                    let mut sim = SimWorld::new(seed, reg);
+                    sim.populate_district(reg, "mini").unwrap();
+                    let hh = *sim
+                        .world()
+                        .resource::<Households>()
+                        .0
+                        .iter()
+                        .find(|(_, h)| h.unit == "b_flat_6")
+                        .unwrap()
+                        .0;
+                    sim.run_until(SimTime::at(5, 18, 0), true);
+                    let day = chores(&sim).days[&hh].clone();
+                    (seed, day)
+                })
+            })
+            .collect();
+        for run in runs {
+            let (seed, day) = run.join().unwrap();
+            assert_eq!(day.day, 5);
+            if day.current.is_some() {
+                assert!(day.done >= 1, "Seed {seed}: {day:?}");
+            }
+            // Die Diagnose-Seeds haben samstags sicher eine Aufgabe.
+            assert!(
+                ![7, 12].contains(&seed) || day.current.is_some(),
+                "Seed {seed}: {day:?}"
+            );
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Einkauf ohne Werktagsfenster (#105, 1A, Entwurf 2.2, 2.5, 2.6)
+// ---------------------------------------------------------------------------
+
+/// Zwei Wochentags-Arbeiter ([`crate::test_support::WEEKDAY_WORKER`], Kiosk
+/// Mo–Fr 08:00–18:00): ein Einkaufsfenster nur samstags.
+fn weekday_registry() -> Registry {
+    let w = crate::test_support::WEEKDAY_WORKER;
+    household_registry(&[w, w], 30)
+}
+
+/// Verbraucht den ganzen Vorrat des Haushalts (Startvorrat nach s1).
+fn empty_pantry(sim: &mut SimWorld, hh: HouseholdId) {
+    let changes: Vec<ItemChange> = household_items(sim)
+        .into_iter()
+        .filter(|&(_, owner, _)| owner == hh)
+        .map(|(item, _, i)| ItemChange::Consume { item, qty: i.qty })
+        .collect();
+    sim.world_mut()
+        .resource_mut::<Items>()
+        .apply(&changes)
+        .unwrap();
+    assert_eq!(pantry_stock(sim.world(), hh), 0);
+}
+
+fn day_cover(sim: &SimWorld, hh: HouseholdId) -> DayCover {
+    chores(sim).days[&hh].cover.expect("Deckung des Tages")
+}
+
+/// #105 (Entwurf 4.1/1): Ohne Fenster heute und mit einem Fenstertag voraus
+/// entsteht keine Aufgabe, weder um 04:00 noch spontan im 5-Minuten-Takt,
+/// auch bei leerem Vorrat. Die Deckung reicht bis zum Samstag (Montag 5,
+/// Dienstag 4), mit vollem Satz bis zur nächsten Öffnung. Rot-Probe ohne die
+/// Sperre in `open_on_demand`: Um 04:05 entsteht eine spontane Aufgabe.
+#[test]
+fn weekday_without_window_creates_no_chore() {
+    let reg = weekday_registry();
+    let mut sim = household_world(&reg, 3);
+    let (hh, _) = household_members(&sim);
+    empty_pantry(&mut sim, hh);
+    run_to_distribution(&mut sim, 0);
+    let day = &chores(&sim).days[&hh];
+    assert!(day.unreliable);
+    assert!(day.current.is_none(), "{day:?}");
+    assert_eq!(
+        day.cover,
+        Some(DayCover {
+            kind: HouseholdKind::Groceries,
+            days: 5,
+            full_rate_days: 1,
+            wait: true,
+        })
+    );
+    sim.run_until(SimTime::at(1, 4, 0) + 20, true);
+    assert_eq!(chores(&sim).days[&hh].day, 1);
+    assert_eq!(day_cover(&sim, hh).days, 4);
+    sim.run_until(SimTime::at(1, 20, 0), true);
+    let c = chores(&sim);
+    assert!(c.days[&hh].current.is_none(), "{:?}", c.days[&hh]);
+    assert!(c.counters.assigned.is_empty() && c.counters.opened.is_empty());
+    assert!(c.counters.expired.is_empty());
+    assert_eq!(pantry_stock(sim.world(), hh), 0);
+}
+
+/// #105 (Review, 1A im Rückfall Tafel → Kiosk): Zwei Wochentags-Arbeiter,
+/// Dienstag, Kasse 60 € (Tafel-berechtigt), leerer Vorrat. Um 04:00 deckt
+/// die Tafel mit `wait` (kein Mitglied hat heute ein Tafel-Fenster), also
+/// keine Aufgabe. Ab der letzten Tafel-Startzeit minus 30 min wählt der
+/// spontane Bedarf den Kiosk; auch dort hat heute niemand ein Fenster, und
+/// der Samstag ist ein Fenstertag: keine Aufgabe, nichts verfällt.
+/// Rot-Probe ohne die Prüfung in `open_on_demand`: um 13:30 eine offene
+/// Einkaufsaufgabe mit Ziel 16, um 17:35 verfallen (`NoOneAvailable`).
+#[test]
+fn food_bank_wait_blocks_kiosk_without_window() {
+    let w = crate::test_support::WEEKDAY_WORKER;
+    let (mut sim, hh, members) = food_bank_world(&[w, w], 60, 5);
+    empty_pantry(&mut sim, hh);
+    run_to_distribution(&mut sim, 1);
+    let day = &chores(&sim).days[&hh];
+    assert!(day.current.is_none(), "{day:?}");
+    assert_eq!(
+        day.cover.map(|c| (c.kind, c.wait)),
+        Some((HouseholdKind::FoodBank, true))
+    );
+    let spec = sim.world().resource::<ChoreRules>().kinds[&HouseholdKind::Groceries].clone();
+    let home = place(&sim, "apt_1_living");
+    assert!(days_to_window_day(sim.world(), &spec, home, &members, 1).is_some());
+    sim.run_until(SimTime::at(1, 20, 0), true);
+    let c = chores(&sim);
+    assert!(c.days[&hh].current.is_none(), "{:?}", c.days[&hh]);
+    assert!(
+        c.counters.opened.is_empty() && c.counters.assigned.is_empty(),
+        "{:?}",
+        c.counters
+    );
+    assert!(c.counters.expired.is_empty(), "{:?}", c.counters);
+    assert_eq!(pantry_stock(sim.world(), hh), 0);
+}
+
+/// #105 (Entwurf 4.1/2, E12): Derselbe Haushalt samstags: Deckung 7 bis zum
+/// nächsten Samstag, davon 2 Tage (bis Montag) mit vollem Satz. Auslöser
+/// 3 · 2 · 2 + 1 · 2 · 5 = 22, Ziel 26, zuständig ein Mitglied. Den Kauf
+/// prüft der Szenario-Test im Mini-Viertel.
+#[test]
+fn window_day_covers_until_next_window_day() {
+    let reg = weekday_registry();
+    let mut sim = household_world_from(&reg, 3, SimTime::at(5, 0, 0));
+    let (hh, members) = household_members(&sim);
+    // Samstag ist ein Fenstertag: kein Startvorrat nach s1.
+    assert_eq!(pantry_stock(sim.world(), hh), 0);
+    run_to_distribution(&mut sim, 5);
+    let day = &chores(&sim).days[&hh];
+    assert!(!day.unreliable);
+    assert_eq!(
+        day.cover,
+        Some(DayCover {
+            kind: HouseholdKind::Groceries,
+            days: 7,
+            full_rate_days: 2,
+            wait: false,
+        })
+    );
+    let chore = day.active().expect("Aufgabe");
+    assert_eq!(chore.origin, TaskOrigin::Planned);
+    assert_eq!(chore.target, 26);
+    let bal = chores_balance(&sim);
+    assert_eq!(trigger(&bal, 2, 7, 2), 22);
+    assert!(matches!(
+        chore.status,
+        ChoreStatus::Assigned { agent, .. } if members.contains(&agent)
+    ));
+}
+
+fn chores_balance(sim: &SimWorld) -> HouseholdBalance {
+    sim.world().resource::<ChoreRules>().balance
+}
+
+/// #105 (Entwurf 4.1/4): Zwei Verkäufer (Mo–Sa, Kioskzeiten) haben in den
+/// nächsten 7 Tagen keinen Fenstertag. Rückfall wie vor #105: offen,
+/// unzuverlässig, Deckung bis zur nächsten Öffnung plus `open_extra_days`
+/// mit vollem Satz, Ziel 16 (mit vermindertem Satz wäre es 12).
+#[test]
+fn no_window_day_in_a_week_falls_back_to_open_chore() {
+    let reg = household_registry(&["shopkeeper", "shopkeeper"], 30);
+    let mut sim = household_world(&reg, 7);
+    let (hh, members) = household_members(&sim);
+    assert_eq!(
+        days_to_window_day(
+            sim.world(),
+            &sim.world().resource::<ChoreRules>().kinds[&HouseholdKind::Groceries],
+            place(&sim, "apt_1_living"),
+            &members,
+            0,
+        ),
+        None
+    );
+    run_to_distribution(&mut sim, 0);
+    let day = &chores(&sim).days[&hh];
+    assert!(day.unreliable);
+    assert_eq!(
+        day.cover,
+        Some(DayCover {
+            kind: HouseholdKind::Groceries,
+            days: 2,
+            full_rate_days: 2,
+            wait: false,
+        })
+    );
+    let chore = day.active().expect("offene Aufgabe");
+    assert!(matches!(chore.status, ChoreStatus::Open { .. }));
+    assert_eq!(chore.target, 16);
+}
+
+/// #105 (Entwurf 4.1/8): Die Deckung des Tages geht in `state_hash` ein,
+/// jedes Feld einzeln (wie `state_hash_covers_chore_fields_and_pantry`).
+#[test]
+fn state_hash_covers_window_fields() {
+    let reg = household_registry(&["unemployed"], 30);
+    let mut sim = household_world(&reg, 2);
+    run_to_distribution(&mut sim, 0);
+    let (hh, _) = household_members(&sim);
+    let base_chores = chores(&sim).clone();
+    let base = sim.state_hash();
+    assert!(base_chores.days[&hh].cover.is_some());
+    type Change = Box<dyn Fn(&mut DayCover)>;
+    let changes: Vec<(&str, Change)> = vec![
+        ("Art", Box::new(|c| c.kind = HouseholdKind::FoodBank)),
+        ("Tage", Box::new(|c| c.days += 1)),
+        ("Vollsatz-Tage", Box::new(|c| c.full_rate_days += 1)),
+        ("Sperre", Box::new(|c| c.wait = !c.wait)),
+    ];
+    let mut variants: Vec<(&str, HouseholdChores)> = changes
+        .iter()
+        .map(|(what, change)| {
+            let mut changed = base_chores.clone();
+            change(changed.days.get_mut(&hh).unwrap().cover.as_mut().unwrap());
+            (*what, changed)
+        })
+        .collect();
+    let mut none = base_chores.clone();
+    none.days.get_mut(&hh).unwrap().cover = None;
+    variants.push(("keine Deckung", none));
+    for (what, changed) in variants {
+        assert_ne!(changed, base_chores, "{what}: Änderung ohne Wirkung");
+        sim.world_mut().insert_resource(changed);
+        assert_ne!(sim.state_hash(), base, "{what}");
+        sim.world_mut().insert_resource(base_chores.clone());
+        assert_eq!(sim.state_hash(), base, "{what}: zurückgesetzt");
+    }
+}
+
+/// #105 (Entwurf 4.1/9): Donnerstag bis Samstag 18:00 im Haushalt ohne
+/// Werktagsfenster (Startvorrat nach s1 ab Donnerstag): zwei Tage ohne
+/// Aufgabe, samstags Aufgabe und Kauf. Ereignissprung gleich vollem Lauf.
+#[test]
+fn event_jump_equals_full_run_over_a_week_without_window() {
+    let reg = weekday_registry();
+    let run = |fast: bool| {
+        let mut sim = household_world_from(&reg, 5, SimTime::at(3, 0, 0));
+        let (hh, _) = household_members(&sim);
+        let mut out = Vec::new();
+        let mut t = SimTime::at(3, 0, 0);
+        while t < SimTime::at(5, 18, 0) {
+            t = t + 2 * 60 * SimTime::TICKS_PER_MINUTE;
+            sim.run_until(t, fast);
+            out.push((sim.state_hash(), chores(&sim).clone()));
+        }
+        (hh, out)
+    };
+    let (hh, fast) = run(true);
+    let (_, full) = run(false);
+    assert_eq!(fast, full);
+    // Der Lauf deckt Sperre und Samstagskauf ab.
+    let thursday = fast
+        .iter()
+        .filter_map(|(_, c)| c.days.get(&hh))
+        .find(|d| d.day == 3)
+        .expect("Donnerstag");
+    assert!(thursday.cover.is_some_and(|c| c.wait && c.days == 2));
+    let (_, last) = fast.last().unwrap();
+    assert_eq!(last.days[&hh].day, 5);
+    assert_eq!(last.counters.assigned[&HouseholdKind::Groceries], 1);
+    assert!(last.counters.opened.is_empty());
+    assert!(
+        last.counters.done[&HouseholdKind::Groceries] >= 1,
+        "{last:?}"
+    );
+}
+
+/// #105 (Entwurf 4.1/10, E3d s1, E12): Ein Haushalt ohne Fenster am Starttag
+/// bekommt ohne Vorgabe mindestens das Ziel bis zum ersten Fenstertag: ab
+/// Montag Deckung 5, davon 1 Tag mit vollem Satz, also Auslöser 3 · 2 · 1 +
+/// 1 · 2 · 4 = 14 und Ziel 18; ab Mittwoch 14. Mit Fenster am Starttag
+/// (Samstag) und im Haushalt mit täglichem Fenster bleibt es bei
+/// `start_pantry_per_member` je Mitglied (6).
+#[test]
+fn start_pantry_covers_until_first_window_day() {
+    let start = |roles: &[&str], day: u64| {
+        let mut reg = household_registry(roles, 30);
+        reg.balance.household.start_pantry_per_member = 6;
+        let sim = household_world_from(&reg, 1, SimTime::at(day, 0, 0));
+        let (hh, _) = household_members(&sim);
+        pantry_stock(sim.world(), hh)
+    };
+    let w = crate::test_support::WEEKDAY_WORKER;
+    assert_eq!(start(&[w, w], 0), 18);
+    assert_eq!(start(&[w, w], 2), 14);
+    assert_eq!(start(&[w, w], 5), 12);
+    assert_eq!(start(&["unemployed", "unemployed"], 0), 12);
+    assert_eq!(start(&["unemployed", w], 0), 12);
+    // Ohne Fenstertag in 7 Tagen (zwei Verkäufer) bleibt es beim Standard.
+    assert_eq!(start(&["shopkeeper", "shopkeeper"], 0), 12);
+}
+
+/// #105 (Entwurf 4.3 A): Mini-Viertel mit dem ausgelieferten Content, Start
+/// Montag 00:00 mit Startvorrat nach s1, Lauf bis Sonntag 20:00, Seeds 1–3,
+/// alle 5 Minuten gemessen, für `b_flat_6` (Verkäuferin und Pendler) und
+/// `b_flat_3` (zwei Pendler):
+/// - A-1: Vorrat > 0 am Ende jedes Tages bis zum ersten Samstag;
+/// - A-2: samstags auf jedem Seed mindestens ein erledigter Gang; der
+///   Vorrat direkt nach dem letzten Gang (erste Messung danach) ist auf
+///   mindestens 2 von 3 Seeds ≥ Ziel − 6;
+/// - A-3: werktags keine Aufgabe (1A), höchstens 1 verfallene Mo–Sa;
+/// - A-4: kein Mitglied mit Hunger unter 5 über 240 min oder Energie unter
+///   10 über 120 min;
+/// - A-5: Vorrat am Sonntagabend ≥ 10.
+///
+/// Rot-Probe ohne 1A (ohne Fenster heute wieder die Deckung wie vor #105,
+/// offen): A-3 rot, Seed 1 mit offener Werktagsaufgabe in `b_flat_6`. Die
+/// Sperre in `open_on_demand` allein lässt A-3 hier grün: Mit s1 bleibt der
+/// Vorrat werktags über dem mit der Deckung sinkenden Auslöser (Montag 14,
+/// Freitag 6); sie prüft `weekday_without_window_creates_no_chore`.
+#[test]
+fn working_household_week_with_saturday_shop() {
+    let reg =
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    let reg = &reg;
+    let minute = SimTime::TICKS_PER_MINUTE;
+    std::thread::scope(|s| {
+        let runs: Vec<_> = [1, 2, 3]
+            .into_iter()
+            .map(|seed: u64| {
+                s.spawn(move || {
+                    let mut sim = SimWorld::new(seed, reg);
+                    sim.populate_district(reg, "mini").unwrap();
+                    let units: Vec<(String, HouseholdId, Vec<AgentId>)> = sim
+                        .world()
+                        .resource::<Households>()
+                        .0
+                        .values()
+                        .filter(|h| h.unit == "b_flat_3" || h.unit == "b_flat_6")
+                        .map(|h| (h.unit.clone(), h.id, h.members.clone()))
+                        .collect();
+                    assert_eq!(units.len(), 2);
+                    let mut streaks: BTreeMap<(AgentId, &str), u64> = BTreeMap::new();
+                    let mut ends = BTreeMap::new();
+                    let mut after_shop = BTreeMap::new();
+                    let mut last_status = BTreeMap::new();
+                    let mut weekday_chores = Vec::new();
+                    let mut expired = BTreeMap::new();
+                    while sim.now() < SimTime::at(6, 20, 0) {
+                        sim.run_until(sim.now() + 5 * minute, true);
+                        let now = sim.now();
+                        for (unit, hh, members) in &units {
+                            let stock = pantry_stock(sim.world(), *hh);
+                            if now.tick_of_day() == 0 {
+                                ends.insert((unit.clone(), now.day() - 1), stock);
+                            }
+                            let day = chores(&sim).days.get(hh).cloned();
+                            if let Some(day) = day.filter(|d| d.day == now.day()) {
+                                let status = day.current.as_ref().map(|c| (c.status, c.target));
+                                if now.day() < 5 && day.current.is_some() {
+                                    weekday_chores.push((unit.clone(), now, status));
+                                }
+                                if let Some((ChoreStatus::Expired { .. }, _)) = status
+                                    && last_status.get(unit) != Some(&status)
+                                {
+                                    *expired.entry(unit.clone()).or_insert(0) += 1;
+                                }
+                                if let Some((ChoreStatus::Done { .. }, target)) = status
+                                    && now.day() == 5
+                                    && last_status.get(unit) != Some(&status)
+                                {
+                                    after_shop.insert(unit.clone(), (stock, target, day.done));
+                                }
+                                last_status.insert(unit.clone(), status);
+                            }
+                            for &m in members {
+                                let needs = sim.needs_now(entity(&sim, m)).unwrap();
+                                for (need, below, max) in
+                                    [("hunger", 5.0, 240), ("energy", 10.0, 120)]
+                                {
+                                    let streak = streaks.entry((m, need)).or_insert(0);
+                                    *streak = if needs.values[need] < below {
+                                        *streak + 5
+                                    } else {
+                                        0
+                                    };
+                                    assert!(
+                                        *streak <= max,
+                                        "A-4 Seed {seed}, {unit}: {m} seit {streak} min mit \
+                                         {need} unter {below} (bis {now})"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    let sunday: BTreeMap<String, u32> = units
+                        .iter()
+                        .map(|(unit, hh, _)| (unit.clone(), pantry_stock(sim.world(), *hh)))
+                        .collect();
+                    (seed, ends, after_shop, weekday_chores, expired, sunday)
+                })
+            })
+            .collect();
+        let mut full_after_shop = BTreeMap::new();
+        for run in runs {
+            let (seed, ends, after_shop, weekday_chores, expired, sunday) = run.join().unwrap();
+            for unit in ["b_flat_3", "b_flat_6"] {
+                for d in 0..5 {
+                    let n = ends[&(unit.to_owned(), d)];
+                    assert!(
+                        n > 0,
+                        "A-1 Seed {seed}, {unit}: Vorrat 0 am Ende von Tag {d}"
+                    );
+                }
+                let (stock, target, done) = after_shop
+                    .get(unit)
+                    .copied()
+                    .unwrap_or_else(|| panic!("A-2 Seed {seed}, {unit}: kein Gang am Samstag"));
+                assert!(done >= 1, "A-2 Seed {seed}, {unit}");
+                if stock + 6 >= target {
+                    *full_after_shop.entry(unit).or_insert(0) += 1;
+                }
+                assert!(
+                    expired.get(unit).copied().unwrap_or(0) <= 1,
+                    "A-3 Seed {seed}, {unit}: {expired:?}"
+                );
+                assert!(
+                    sunday[unit] >= 10,
+                    "A-5 Seed {seed}, {unit}: Vorrat am Sonntagabend {}",
+                    sunday[unit]
+                );
+            }
+            assert!(
+                weekday_chores.is_empty(),
+                "A-3 Seed {seed}: werktags {weekday_chores:?}"
+            );
+        }
+        for unit in ["b_flat_3", "b_flat_6"] {
+            assert!(
+                full_after_shop.get(unit).copied().unwrap_or(0) >= 2,
+                "A-2 {unit}: Vorrat nach dem letzten Gang ≥ Ziel − 6 auf {:?} von 3 Seeds",
+                full_after_shop.get(unit)
+            );
+        }
+    });
 }

@@ -3183,7 +3183,13 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
             let mut rng = world
                 .get_mut::<AgentRng>(entity)
                 .expect("Agent hat AgentRng");
-            let wait = random_minutes(&mut rng.0, IDLE_MINUTES) * SimTime::TICKS_PER_MINUTE;
+            let drawn = random_minutes(&mut rng.0, IDLE_MINUTES) * SimTime::TICKS_PER_MINUTE;
+            // Wiedervorlage (#105, E11): Eine Zuständige, die ihre Aufgabe
+            // jetzt nehmen dürfte, sieht nach wenigen Minuten wieder nach
+            // (belegte Auslage, Lieferung). Erst ziehen, dann deckeln: Der
+            // Zufallszustand bleibt gleich, nur der Zeitpunkt ändert sich.
+            let wait = household::assigned_idle_recheck_ticks(world, id, entity, now)
+                .map_or(drawn, |cap| drawn.min(cap));
             // Wird die belegte Dusche der Morgenroutine früher frei, wacht der
             // Agent dann auf (Notiz 0022).
             let next = until_block_end(slot_free_at.map_or(now + wait, |f| f.min(now + wait)));
