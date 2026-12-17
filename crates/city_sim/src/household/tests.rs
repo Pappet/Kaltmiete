@@ -1601,9 +1601,20 @@ fn broken_shower_admits_through_dorm_to_bath() {
 
 /// Entwurf 7.2 Fall 2 (`repair_while_in_bath_still_leaves`,
 /// `member_leaves_while_in_dorm_bath_still_leaves`): Fällt der Mangel weg,
-/// während jemand im Notbad steht, kommt er trotzdem hinaus und geht heim.
+/// während jemand untätig im Notbad steht, kommt er trotzdem hinaus.
 #[test]
 fn shelter_exit_after_repair_or_member_leaving() {
+    /// Läuft bis zu vier Stunden; wahr, sobald `e` die Notunterkunft
+    /// verlassen hat.
+    fn leaves(sim: &mut SimWorld, e: Entity) -> bool {
+        let (dorm, bath) = shelter(sim);
+        let start = sim.now();
+        (1..=16).any(|i| {
+            sim.run_until(start + SimTime::at(0, 0, 15 * i).ticks(), true);
+            let at = sim.world().get::<Location>(e).unwrap().place;
+            at != bath && at != dorm
+        })
+    }
     // Reparatur: Dusche wieder heil.
     let (reg, mut sim) = mini_world();
     let shower = unit_objects(&reg, &sim, "a_flat_4", "shower")[0];
@@ -1612,9 +1623,8 @@ fn shelter_exit_after_repair_or_member_leaving() {
     let agent = resident("a_flat_4", 0);
     let e = entity(&sim, agent);
     let (dorm, bath) = shelter(&sim);
-    let known = sim.world().get::<KnownPlaces>(e).cloned().unwrap();
-    let home = known.home.unwrap();
-    sim.place_agent(e, bath, known);
+    let home = sim.world().get::<KnownPlaces>(e).unwrap().home.unwrap();
+    sim.park_agent_for_test(agent, bath, sim.now() + 1);
     sim.set_object_flag(shower, BROKEN_FLAG, false);
     let access = crate::ai::agent_access(sim.world(), e);
     assert!(access.home_lacking.is_empty());
@@ -1624,16 +1634,10 @@ fn shelter_exit_after_repair_or_member_leaving() {
         dorm,
         &with_purpose(&access, AccessPurpose::Activity, sim.now())
     ));
-    let mut left = false;
-    for minute in (15..=240).step_by(15) {
-        sim.run_until(
-            SimTime::at(0, 10, 0) + SimTime::at(0, 0, minute).ticks(),
-            true,
-        );
-        let at = sim.world().get::<Location>(e).unwrap().place;
-        left |= at != bath && at != dorm;
-    }
-    assert!(left, "sitzt in der Notunterkunft fest");
+    assert!(
+        leaves(&mut sim, e),
+        "sitzt nach der Reparatur im Notbad fest"
+    );
 
     // Wegzug: zwei Mitglieder, ein Bett kaputt; eines steht im Notbad, das
     // andere zieht weg. Danach reichen die Betten, der Weg hinaus bleibt.
@@ -1657,26 +1661,28 @@ fn shelter_exit_after_repair_or_member_leaving() {
     assert_eq!(lacking(&sim, hh), ["sleep_place"]);
     let (stay, go) = (resident(unit, 0), resident(unit, 1));
     let e = entity(&sim, stay);
-    let known = sim.world().get::<KnownPlaces>(e).cloned().unwrap();
-    let home = known.home.unwrap();
-    sim.place_agent(e, bath, known);
+    let home = sim.world().get::<KnownPlaces>(e).unwrap().home.unwrap();
+    sim.park_agent_for_test(stay, bath, sim.now() + 1);
     assert!(sim.despawn_agent(go));
     assert!(lacking(&sim, hh).is_empty());
     let access = crate::ai::agent_access(sim.world(), e);
     let places = sim.world().resource::<PlaceIndex>();
     assert!(places.route_ticks(bath, home, &access).is_some());
+    assert!(leaves(&mut sim, e), "sitzt nach dem Wegzug im Notbad fest");
 }
 
-/// Kriterium 6, #46: Ohne Wohnung (kein Haushalt) gelten Schlafsaal und
-/// Notbad für Weg und Aktivität wie mit `HomelessOnly`.
+/// Kriterium 6, #46 (`homeless_agent_sleeps_and_showers_in_shelter`): Ohne
+/// Wohnung (kein Haushalt) gelten Schlafsaal und Notbad für Weg und
+/// Aktivität wie mit `HomelessOnly`. Die Notdusche ist Kandidat, und über
+/// eine Nacht schläft sie in einem Bett des Schlafsaals.
 #[test]
-fn homeless_agent_may_sleep_and_shower_in_shelter() {
+fn homeless_agent_sleeps_and_showers_in_shelter() {
     let (_, mut sim) = mini_world();
     let (dorm, bath) = shelter(&sim);
     let hall = place(&sim, "community_hall");
-    let e = sim
-        .spawn_agent_with_role(AgentId(900_001), "unemployed", None)
-        .unwrap();
+    sim.run_until(SimTime::at(0, 19, 0), true);
+    let id = AgentId(900_001);
+    let e = sim.spawn_agent_with_role(id, "unemployed", None).unwrap();
     sim.place_agent(
         e,
         hall,
@@ -1695,6 +1701,32 @@ fn homeless_agent_may_sleep_and_shower_in_shelter() {
         assert!(places.can_enter(bath, &with_purpose(&access, purpose, sim.now())));
     }
     assert!(places.route_ticks(hall, bath, &access).is_some());
+    // Duschen: mit niedriger Hygiene ist die Notdusche Kandidat.
+    set_needs(&mut sim, e, &[("hygiene", 10.0)]);
+    let shelter_shower = crate::population::object_id("mini", "shelter_shower");
+    let candidates = crate::ai::candidates_for_test(sim.world(), id);
+    assert!(
+        candidates.iter().any(|c| c.object_id == shelter_shower),
+        "{:?}",
+        candidates
+            .iter()
+            .map(|c| (&c.task_id, c.object_id))
+            .collect::<Vec<_>>()
+    );
+    // Schlafen: in einem Bett des Schlafsaals.
+    let dorm_beds: BTreeSet<ObjectId> = (1..=4)
+        .map(|i| crate::population::object_id("mini", &format!("shelter_bed_{i}")))
+        .collect();
+    let mut slept = false;
+    for hour in 20..=24 + 8 {
+        sim.run_until(SimTime::at(0, 0, 0) + SimTime::at(0, hour, 0).ticks(), true);
+        slept |= sim.drain_task_events().iter().any(|ev| {
+            ev.agent == id
+                && matches!(ev.kind, TaskEventKind::Started { .. })
+                && ev.object_id.is_some_and(|o| dorm_beds.contains(&o))
+        });
+    }
+    assert!(slept, "kein Schlaf im Schlafsaal");
 }
 
 /// Ereignissprung == voller Lauf mit kaputtem Bett (Entwurf 11.2): Der
