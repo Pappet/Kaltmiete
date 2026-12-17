@@ -220,6 +220,16 @@ fn second_order_waits_longer() {
         .filter(|k| matches!(k, MaintenanceEventKind::Ordered { .. }))
         .collect();
     assert_eq!(ordered.len(), 2);
+    // Ein Auftrag `Underway` zählt zur Hälfte (6.2): Der Beginn eines
+    // dritten rückt um die halbe Arbeit plus Aufschlag des Hahns vor.
+    let now = sim.now();
+    let queued = quote(sim.world(), "ai_test", "stove", now).unwrap();
+    let agent = craftsman(&sim);
+    set_underway(&mut sim, first, agent);
+    let underway = quote(sim.world(), "ai_test", "stove", now).unwrap();
+    let catalog = sim.world().resource::<CraftCatalog>();
+    let half = (catalog.labor_ticks["faucet"] + catalog.overhead_ticks) / 2;
+    assert_eq!(queued.start.ticks() - underway.start.ticks(), half);
 }
 
 /// Entwurf 6.3: Vergabe nur für kaputte Objekte ohne Auftrag, mit Betrieb
@@ -479,7 +489,25 @@ fn hash_changes_with_job_status_and_indexes_rebuild() {
     assert_ne!(before, queued);
     let agent = craftsman(&sim);
     set_underway(&mut sim, id, agent);
-    assert_ne!(sim.state_hash(), queued);
+    let underway = sim.state_hash();
+    assert_ne!(underway, queued);
+    // Versuche und Neuversuch der Eigentümer-Regel stehen im Hash.
+    sim.world_mut()
+        .resource_mut::<CraftJobs>()
+        .active
+        .get_mut(&id)
+        .unwrap()
+        .attempts += 1;
+    let attempted = sim.state_hash();
+    assert_ne!(attempted, underway);
+    let defect = sim.defects().by_object[&FAUCET];
+    sim.world_mut()
+        .resource_mut::<Defects>()
+        .open
+        .get_mut(&defect)
+        .unwrap()
+        .retry_at = Some(SimTime::at(1, 4, 0));
+    assert_ne!(sim.state_hash(), attempted);
     let jobs = sim.craft_jobs();
     assert_eq!(
         jobs.rebuilt_indexes(),
@@ -748,19 +776,30 @@ fn assignment_expires_and_gives_up() {
     );
 }
 
-/// 13.2 (7.3, Kritik 1 I4): Zieht der Handwerker weg, verlässt er den
-/// Betrieb, und sein Auftrag geht ohne Versuch zurück in die Schlange.
+/// 13.2 (7.3, Kritik 1 I4): Zieht ein Handwerker weg, verlässt er den
+/// Betrieb, und sein Auftrag geht ohne Versuch zurück in die Schlange; der
+/// zweite Handwerker bleibt (den letzten prüft
+/// `last_craftsman_leaving_gives_up_district_jobs`).
 #[test]
 fn craftsman_moving_away_requeues_job() {
-    let mut sim = craft_fixture(1);
-    let agent = craftsman(&sim);
+    let mut sim = craft_world(&craft_registry(&["craftsman", "craftsman"]), 1);
+    let staff = sim
+        .world()
+        .resource::<CraftCatalog>()
+        .staff_of("ai_test")
+        .to_vec();
+    assert_eq!(staff.len(), 2);
+    let agent = staff[0];
     sim.run_until(SimTime::at(0, 9, 0), true);
     sim.fail_object_for_test(FAUCET);
     let id = order(&mut sim, FAUCET).unwrap();
     let now = sim.now();
     set_assigned(&mut sim, id, agent, now, 0);
     assert!(sim.despawn_agent(agent));
-    assert!(sim.world().resource::<CraftCatalog>().staff.is_empty());
+    assert_eq!(
+        sim.world().resource::<CraftCatalog>().staff_of("ai_test"),
+        &staff[1..]
+    );
     let jobs = sim.craft_jobs();
     assert_eq!(status(&sim, id), Some(JobStatus::Queued));
     assert_eq!(jobs.active[&id].attempts, 0);
@@ -857,6 +896,11 @@ const OWN_SOFA: ObjectId = ObjectId(54);
 /// Heizkörper, Sofa), der Handwerker in `apt_2` im selben Haus (eigene Tür
 /// zur Straße).
 fn foreign_flat_world(seed: u64) -> SimWorld {
+    foreign_flat_world_with(seed, |_| {})
+}
+
+/// [`foreign_flat_world`] mit einer Änderung am Content vor dem Bau.
+fn foreign_flat_world_with(seed: u64, mutate: impl FnOnce(&mut Registry)) -> SimWorld {
     let apt_2 = r#"UnitDef(
                     id: "apt_2",
                     kind: Apartment,
@@ -899,6 +943,7 @@ fn foreign_flat_world(seed: u64) -> SimWorld {
         .interactions
         .push("test.look".into());
     reg.load_tasks_str(ORDER_TASKS).unwrap();
+    mutate(&mut reg);
     let mut sim = SimWorld::new(seed, &reg);
     let bath = place(&sim, "apt_1_bath");
     let living = place(&sim, "apt_1_living");
@@ -1486,4 +1531,299 @@ fn off_grid_order_assigned_on_grid_in_both_runs() {
     assert_eq!(fast.1.done, 2, "{:?}", fast.1);
     assert!(fast.4.iter().all(|t| t.ticks() % grid == 0), "{:?}", fast.4);
     assert_eq!(fast, run(false));
+}
+
+// ---------------------------------------------------------------------------
+// Nachträge aus dem Review
+// ---------------------------------------------------------------------------
+
+/// Der Hahn fällt bei der nächsten Nutzung sicher aus: Skala 1, Zustand 0
+/// und eigener Zufall von Hand (die Fixture spawnt vor dem Bevölkern, ohne
+/// Eigentümerkonto und daher ohne `wear_rng`).
+fn faucet_fails_on_next_use(sim: &mut SimWorld, seed: u64) {
+    let e = sim.world().resource::<ObjectIndex>().0[&FAUCET];
+    let mut st = sim.world_mut().get_mut::<ObjectState>(e).unwrap();
+    st.wear_rng = Some(crate::determinism::object_rng(seed, FAUCET));
+    st.condition_milli = 0;
+}
+
+/// Ausfall nach Nutzung und `Order`-Schritt im selben Tick (Muster
+/// `test.order_faucet`): Der Ausfall setzt in `advance_interactions` erst
+/// das Flag, `register_failure` läuft nach der Schleife, dazwischen vergibt
+/// der Task den Auftrag. Läuft tickweise bis zum Auftrag.
+fn order_in_failure_tick(seed: u64) -> (SimWorld, AgentId) {
+    let mut sim = foreign_flat_world_with(seed, |reg| {
+        reg.objects.get_mut("faucet").unwrap().wear.failure_scale = 1.0;
+    });
+    sim.run_until(SimTime::at(0, 17, 30), true);
+    faucet_fails_on_next_use(&mut sim, seed);
+    let agent = begin_order_task(&mut sim, "test.order_faucet");
+    let limit = sim.now() + SimTime::TICKS_PER_HOUR;
+    while sim.now() < limit && sim.craft_jobs().for_object(FAUCET).is_none() {
+        let next = sim.now() + 1;
+        sim.run_until(next, false);
+    }
+    (sim, agent)
+}
+
+/// Review rv1: Auftrag und Defekt aus demselben Tick verweisen aufeinander
+/// (`register_failure` übernimmt den Auftrag); die Eigentümer-Regel vergibt
+/// danach keinen zweiten und verschiebt nicht.
+#[test]
+fn failure_and_order_in_same_tick_are_linked() {
+    let (mut sim, agent) = order_in_failure_tick(1);
+    let job = sim
+        .craft_jobs()
+        .for_object(FAUCET)
+        .expect("Auftrag")
+        .clone();
+    let defect = sim.defects().open_at(FAUCET).expect("Defekt").clone();
+    assert_eq!(job.origin, JobOrigin::Task(agent));
+    assert_eq!(defect.origin, crate::maintenance::FailureOrigin::Use);
+    assert_eq!(job.ordered_at, defect.failed_at, "derselbe Tick");
+    assert_eq!(job.defect, Some(defect.id), "Auftrag ohne Defekt");
+    assert_eq!(defect.job, Some(job.id), "Defekt ohne Auftrag");
+    sim.drain_maintenance_events();
+    report(&mut sim, FAUCET, SimTime::at(0, 18, 0));
+    sim.run_until(SimTime::at(0, 18, 0) + 1, true);
+    assert_eq!(sim.craft_jobs().counters.ordered, 1);
+    assert_eq!(status(&sim, job.id), Some(JobStatus::Queued));
+    let open = sim.defects().open_at(FAUCET).unwrap();
+    assert_eq!((open.job, open.retry_at), (Some(job.id), None));
+    let kinds = events(&mut sim);
+    assert!(
+        !kinds
+            .iter()
+            .any(|k| matches!(k, MaintenanceEventKind::Deferred { .. })),
+        "{kinds:?}"
+    );
+}
+
+/// Review rv1 (7.3): Zieht der letzte Handwerker des Viertels weg, gibt der
+/// Betrieb alle Aufträge des Viertels auf: ohne Kosten, Reservierung frei,
+/// Defekt ohne Auftrag mit Neuversuch um 04:00. Danach verschiebt die
+/// Eigentümer-Regel mangels Betrieb.
+#[test]
+fn last_craftsman_leaving_gives_up_district_jobs() {
+    let mut sim = craft_fixture(1);
+    let agent = craftsman(&sim);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    sim.fail_object_for_test(FAUCET);
+    sim.fail_object_for_test(RADIATOR);
+    let assigned = order(&mut sim, FAUCET).unwrap();
+    let queued = order(&mut sim, RADIATOR).unwrap();
+    let now = sim.now();
+    set_assigned(&mut sim, assigned, agent, now, 0);
+    report(&mut sim, RADIATOR, SimTime::at(1, 10, 0));
+    sim.drain_maintenance_events();
+    assert!(sim.despawn_agent(agent));
+    let jobs = sim.craft_jobs();
+    assert!(jobs.active.is_empty(), "{jobs:?}");
+    assert_eq!(
+        jobs.rebuilt_indexes(),
+        (jobs.by_agent.clone(), jobs.by_object.clone())
+    );
+    assert_eq!(jobs.committed(&owner()), Money::ZERO);
+    assert_eq!(jobs.counters.gave_up, 2);
+    let retry = next_day_0400(now);
+    for object in [FAUCET, RADIATOR] {
+        let d = sim.defects().open_at(object).unwrap();
+        assert_eq!((d.job, d.retry_at), (None, Some(retry)), "{d:?}");
+    }
+    let kinds = events(&mut sim);
+    for id in [assigned, queued] {
+        assert!(
+            kinds.contains(&MaintenanceEventKind::GaveUp {
+                job: id,
+                attempts: 0
+            }),
+            "{kinds:?}"
+        );
+    }
+    sim.run_until(SimTime::at(1, 10, 0) + 1, true);
+    assert!(sim.craft_jobs().active.is_empty());
+    let d = sim.defects().open_at(RADIATOR).unwrap().clone();
+    assert_eq!(d.retry_at, Some(SimTime::at(2, 4, 0)));
+    assert!(events(&mut sim).contains(&MaintenanceEventKind::Deferred {
+        defect: d.id,
+        retry_at: SimTime::at(2, 4, 0),
+    }));
+}
+
+/// Review rv2 (Kritik 2 W1, 6.3): Mit zugeteiltem Auftrag fällt die
+/// Bereitschaft aus der Wahl, `craft.job` steht mit positivem Score; ohne
+/// Auftrag steht die Bereitschaft zur Wahl. Bei der nächsten Aktionswahl
+/// beginnt `craft.job`.
+#[test]
+fn assigned_job_drops_standby_from_choice() {
+    for seed in 1..=4 {
+        let mut sim = craft_fixture(seed);
+        let agent = craftsman(&sim);
+        sim.run_until(SimTime::at(0, 9, 0), true);
+        let shop = place(&sim, "craft_shop");
+        assert!(sim.park_agent_for_test(agent, shop, SimTime::at(0, 9, 10)));
+        let standby = |sim: &SimWorld, c: &crate::ai::CandidateScore| {
+            sim.world()
+                .resource::<crate::objects::ObjectCatalog>()
+                .interactions
+                .get(&c.interaction_id)
+                .is_some_and(|i| i.tags.iter().any(|t| t == STANDBY_TAG))
+        };
+        let before = crate::ai::candidates_for_test(sim.world(), agent);
+        assert!(
+            before.iter().any(|c| standby(&sim, c)),
+            "Seed {seed}: ohne Auftrag steht die Bereitschaft zur Wahl"
+        );
+        sim.fail_object_for_test(FAUCET);
+        let id = order(&mut sim, FAUCET).unwrap();
+        let now = sim.now();
+        set_assigned(&mut sim, id, agent, now, 0);
+        let after = crate::ai::candidates_for_test(sim.world(), agent);
+        assert!(
+            after
+                .iter()
+                .any(|c| c.task_id == CRAFT_JOB_TASK && c.total > 0.0),
+            "Seed {seed}: {after:?}"
+        );
+        assert!(
+            !after.iter().any(|c| standby(&sim, c)),
+            "Seed {seed}: Bereitschaft trotz Auftrag"
+        );
+        run_checked(&mut sim, SimTime::at(0, 10, 0), |s| {
+            status(s, id) != Some(JobStatus::Assigned { agent, at: now })
+        });
+        assert!(
+            matches!(status(&sim, id), Some(JobStatus::Underway { agent: a, .. }) if a == agent),
+            "Seed {seed}: {:?}",
+            status(&sim, id)
+        );
+    }
+}
+
+/// Review rv2: Ein Defekt an einem Typ ohne Reparatur (Toilette, kein
+/// Preis) bleibt offen; die Eigentümer-Regel vergibt nicht und verschiebt
+/// nicht (die Ladeprüfung lässt solche Startausfälle nicht zu).
+#[test]
+fn defect_without_repair_is_not_ordered() {
+    const TOILET: ObjectId = ObjectId(53);
+    let reg = craft_registry(&["craftsman"]);
+    let mut sim = SimWorld::new(1, &reg);
+    let bath = place(&sim, "apt_1_bath");
+    sim.spawn_object(TOILET, "toilet", bath).unwrap();
+    sim.spawn_object(BENCH, "craft_bench", place(&sim, "craft_shop"))
+        .unwrap();
+    sim.populate_district(&reg, "ai_test").unwrap();
+    sim.run_until(SimTime::at(0, 8, 0), true);
+    assert!(sim.fail_object_for_test(TOILET));
+    report(&mut sim, TOILET, SimTime::at(0, 9, 0));
+    sim.run_until(SimTime::at(1, 9, 0), true);
+    let d = sim.defects().open_at(TOILET).expect("bleibt offen").clone();
+    assert!(d.owner.is_some(), "Eigentümer-Regel zuständig");
+    assert_eq!((d.job, d.retry_at), (None, None));
+    assert!(sim.craft_jobs().active.is_empty());
+    assert!(
+        !events(&mut sim)
+            .iter()
+            .any(|k| matches!(k, MaintenanceEventKind::Deferred { .. }))
+    );
+}
+
+/// Review rv2 (B1, Schritte 3–5): Außerhalb des Rasters vergibt
+/// `maintenance_tick` nicht und lässt keine Zuteilung ablaufen; auf dem
+/// Raster schon.
+#[test]
+fn maintenance_tick_steps_only_on_grid() {
+    let mut sim = craft_fixture(1);
+    let agent = craftsman(&sim);
+    sim.run_until(SimTime::at(0, 8, 0), true);
+    let shop = place(&sim, "craft_shop");
+    assert!(sim.park_agent_for_test(agent, shop, SimTime::at(0, 12, 0)));
+    sim.fail_object_for_test(FAUCET);
+    report(&mut sim, FAUCET, SimTime::at(0, 8, 0));
+    set_now(&mut sim, SimTime::at(0, 8, 0) + 1);
+    crate::maintenance::maintenance_tick(sim.world_mut());
+    assert!(sim.craft_jobs().active.is_empty(), "Frist außerhalb");
+    let grid = SimTime::at(0, 8, 5);
+    set_now(&mut sim, grid);
+    crate::maintenance::maintenance_tick(sim.world_mut());
+    let id = sim.craft_jobs().for_object(FAUCET).expect("vergeben").id;
+    assert_eq!(
+        status(&sim, id),
+        Some(JobStatus::Assigned { agent, at: grid })
+    );
+    // Zeitgrenze abgelaufen, aber außerhalb des Rasters: bleibt zugeteilt.
+    let timeout = sim.world().resource::<CraftCatalog>().assign_timeout_ticks;
+    let due = grid + timeout;
+    assert!(due.is_aligned(SimTime::NEEDS_PERIOD));
+    set_now(&mut sim, due + 1);
+    crate::maintenance::maintenance_tick(sim.world_mut());
+    assert_eq!(
+        status(&sim, id),
+        Some(JobStatus::Assigned { agent, at: grid })
+    );
+    set_now(&mut sim, due + SimTime::NEEDS_PERIOD);
+    crate::maintenance::maintenance_tick(sim.world_mut());
+    assert_eq!(sim.craft_jobs().active[&id].attempts, 1);
+}
+
+/// 13.2 `never_startable_job_gives_up_after_timeouts` (I1, 7.3): Ohne
+/// Werkbank beginnt `craft.job` nie. Die Zuteilung läuft über die
+/// Zeitgrenze ab, nach `max_attempts` gibt der Betrieb auf, und die
+/// Eigentümer-Regel vergibt um 04:00 am Folgetag neu. Ereignissprung und
+/// voller Lauf stimmen stündlich überein (Hash, Zähler, Ereignisse,
+/// Indizes).
+#[test]
+fn never_startable_job_gives_up_and_fast_matches_full() {
+    let run = |fast: bool| {
+        let reg = craft_registry(&["craftsman"]);
+        let mut sim = SimWorld::new(5, &reg);
+        sim.spawn_object(FAUCET, "faucet", place(&sim, "apt_1_bath"))
+            .unwrap();
+        sim.spawn_object(RADIATOR, "radiator", place(&sim, "apt_1_living"))
+            .unwrap();
+        sim.populate_district(&reg, "ai_test").unwrap();
+        sim.run_until(SimTime::at(0, 6, 0), fast);
+        sim.fail_object_for_test(RADIATOR);
+        order(&mut sim, RADIATOR).unwrap();
+        report(&mut sim, RADIATOR, SimTime::at(0, 6, 5));
+        let mut snaps = Vec::new();
+        let mut t = SimTime::at(0, 7, 0);
+        while t <= SimTime::at(2, 6, 0) {
+            sim.run_until(t, fast);
+            let jobs = sim.craft_jobs();
+            assert_eq!(
+                jobs.rebuilt_indexes(),
+                (jobs.by_agent.clone(), jobs.by_object.clone())
+            );
+            let counters = jobs.counters.clone();
+            snaps.push((
+                t,
+                sim.state_hash(),
+                counters,
+                sim.defects().counters.clone(),
+            ));
+            t = t + SimTime::TICKS_PER_HOUR;
+        }
+        (snaps, sim.drain_maintenance_events())
+    };
+    let fast = run(true);
+    let counters = &fast.0.last().unwrap().2;
+    assert_eq!(counters.done, 0, "{counters:?}");
+    assert!(counters.gave_up >= 1, "{counters:?}");
+    assert!(counters.ordered >= 2, "{counters:?}");
+    assert!(
+        fast.1.iter().any(|e| matches!(
+            e.kind,
+            MaintenanceEventKind::Requeued {
+                cause: RequeueCause::Timeout,
+                ..
+            }
+        )),
+        "Ablauf über die Zeitgrenze"
+    );
+    let full = run(false);
+    for (a, b) in fast.0.iter().zip(full.0.iter()) {
+        assert_eq!(a, b, "Abweichung bei {:?}", a.0);
+    }
+    assert_eq!(fast.1, full.1);
 }

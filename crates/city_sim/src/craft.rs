@@ -760,13 +760,22 @@ pub fn next_day_0400(now: SimTime) -> SimTime {
 /// offenen, gemeldeten Defekt mit abgelaufener Frist, ohne Auftrag und ohne
 /// ausstehenden Neuversuch vergibt der Eigentümer einen Auftrag. Fehlt Geld
 /// oder ein Betrieb, versucht er es um 04:00 am Folgetag wieder.
+///
+/// Übersprungen werden Defekte, deren Objekt schon einen Auftrag hat (zur
+/// Sicherheit; `register_failure` verknüpft beide), und Defekte an Typen
+/// ohne Preis: Die repariert kein Betrieb, sie bleiben ohne Neuversuch offen
+/// (die Ladeprüfung lässt sie nur über Testhaken entstehen).
 pub(crate) fn owner_orders(world: &mut World, now: SimTime) {
+    let jobs = world.resource::<CraftJobs>();
+    let prices = &world.resource::<CraftCatalog>().prices;
     let due: Vec<(DefectId, ObjectId, AccountId)> = world
         .resource::<Defects>()
         .open
         .values()
         .filter(|d| {
             d.job.is_none()
+                && !jobs.by_object.contains_key(&d.object)
+                && prices.contains_key(&d.type_id)
                 && d.retry_at.is_none_or(|t| t <= now)
                 && d.report
                     .as_ref()
@@ -1377,6 +1386,11 @@ fn requeue_aborted(
 ///   hätte ihn stornieren können.
 /// - Als Handwerker: Er verlässt den Betrieb; sein zugeteilter oder
 ///   laufender Auftrag geht ohne Versuch zurück in die Schlange.
+/// - War er der letzte Handwerker seines Viertels, hat es keinen Betrieb
+///   mehr: Der Betrieb gibt alle Aufträge des Viertels auf (wie nach
+///   `max_attempts`, ohne Kosten, Neuversuch der Eigentümer-Regel um 04:00
+///   am Folgetag). Sonst blieben sie für immer in der Schlange und
+///   reservierten den Festpreis.
 pub(crate) fn on_agent_removed(world: &mut World, agent: AgentId, now: SimTime) {
     let ordered: Vec<ObjectId> = world
         .resource::<CraftJobs>()
@@ -1388,7 +1402,7 @@ pub(crate) fn on_agent_removed(world: &mut World, agent: AgentId, now: SimTime) 
     for object in ordered {
         cancel_order(world, agent, object, now);
     }
-    {
+    let emptied = {
         let mut catalog = world.resource_mut::<CraftCatalog>();
         let mut emptied = Vec::new();
         for (district, staff) in catalog.staff.iter_mut() {
@@ -1397,26 +1411,38 @@ pub(crate) fn on_agent_removed(world: &mut World, agent: AgentId, now: SimTime) 
                 emptied.push(district.clone());
             }
         }
-        for district in emptied {
-            catalog.staff.remove(&district);
+        for district in &emptied {
+            catalog.staff.remove(district);
         }
-    }
-    let Some(id) = world.resource::<CraftJobs>().by_agent.get(&agent).copied() else {
-        return;
+        emptied
     };
-    {
-        let mut jobs = world.resource_mut::<CraftJobs>();
-        let assigned = jobs
+    if let Some(id) = world.resource::<CraftJobs>().by_agent.get(&agent).copied() {
+        {
+            let mut jobs = world.resource_mut::<CraftJobs>();
+            let assigned = jobs
+                .active
+                .get(&id)
+                .is_some_and(|j| matches!(j.status, JobStatus::Assigned { .. }));
+            if assigned {
+                jobs.counters.assign_expired += 1;
+            } else {
+                jobs.counters.requeued += 1;
+            }
+        }
+        requeue(world, id, RequeueCause::NotCraftsman, false, now);
+    }
+    for district in emptied {
+        let orphaned: Vec<JobId> = world
+            .resource::<CraftJobs>()
             .active
-            .get(&id)
-            .is_some_and(|j| matches!(j.status, JobStatus::Assigned { .. }));
-        if assigned {
-            jobs.counters.assign_expired += 1;
-        } else {
-            jobs.counters.requeued += 1;
+            .values()
+            .filter(|j| j.district == district)
+            .map(|j| j.id)
+            .collect();
+        for id in orphaned {
+            give_up(world, id, now);
         }
     }
-    requeue(world, id, RequeueCause::NotCraftsman, false, now);
 }
 
 #[cfg(test)]

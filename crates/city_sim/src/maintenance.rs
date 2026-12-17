@@ -666,6 +666,11 @@ impl MaintenanceEvents {
 /// Objekt mit offenem Defekt bleibt unverändert (`None`), ebenso ein
 /// unbekanntes. Außerhalb des Zeitplans ruft der Aufrufer danach
 /// `settle_queues`.
+///
+/// Hat das Objekt schon einen Auftrag, übernimmt der Defekt ihn (Verweis in
+/// beide Richtungen): Ein Ausfall nach Nutzung setzt in
+/// `advance_interactions` erst das Flag, und ein `Order`-Schritt im selben
+/// Tick vergibt den Auftrag vor diesem Aufruf.
 pub fn register_failure(
     world: &mut World,
     object: ObjectId,
@@ -689,6 +694,11 @@ pub fn register_failure(
     let unit = unit_nr.and_then(|nr| units.key(nr)).cloned();
     let reportable = unit_nr.filter(|nr| units.with_reporter.contains(nr));
     let owner = world.resource::<OwnerDirectory>().owner_of(place).cloned();
+    let job = world
+        .resource::<crate::craft::CraftJobs>()
+        .by_object
+        .get(&object)
+        .copied();
     let mut defects = world.resource_mut::<Defects>();
     let id = DefectId(defects.next_id);
     defects.next_id += 1;
@@ -710,13 +720,22 @@ pub fn register_failure(
             failed_at: now,
             report: None,
             fixed_at: None,
-            job: None,
+            job,
             retry_at: None,
         },
     );
     defects.by_object.insert(object, id);
     if let Some(nr) = reportable {
         defects.unreported.entry(nr).or_default().insert(id);
+    }
+    if let Some(job) = job
+        && let Some(active) = world
+            .resource_mut::<crate::craft::CraftJobs>()
+            .active
+            .get_mut(&job)
+    {
+        debug_assert!(active.defect.is_none(), "Auftrag mit fremdem Defekt");
+        active.defect = Some(id);
     }
     world.resource_mut::<MaintenanceEvents>().push(
         now,

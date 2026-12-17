@@ -495,10 +495,11 @@ fn city_objects_never_fail() {
     assert!(sim.defects().open.is_empty());
 }
 
-/// 13.2 (B1): Außerhalb des 5-Minuten-Rasters tut `maintenance_tick` nichts,
-/// auch nicht im Fenster des Tagesverschleißes.
+/// 13.2 (B1), Schritt 1: Außerhalb des 5-Minuten-Rasters gibt es keinen
+/// Tagesverschleiß, auch nicht in seinem Fenster. Die Schritte 3–5 prüft
+/// `craft::tests::maintenance_tick_steps_only_on_grid`.
 #[test]
-fn maintenance_tick_runs_only_on_grid() {
+fn daily_wear_runs_only_on_grid() {
     let reg = registry();
     let mut sim = bare(&reg, 1);
     sim.spawn_object(ObjectId(16), "radiator", PlaceId(0))
