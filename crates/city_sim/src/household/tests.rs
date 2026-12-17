@@ -661,8 +661,24 @@ fn three_members_empty_pantry_exactly_one_shops() {
     let mut events = Vec::new();
     let mut chosen = None;
     let mut t = SimTime::at(0, 4, 5);
+    let mut seen_in_progress = false;
     while t <= SimTime::at(0, 19, 0) {
-        sim.run_until(t, true);
+        // Minütlich: Solange zugewiesen oder in Arbeit, darf nur die
+        // Käuferin den Einkauf nehmen (direkt über `may_take`, nicht nur
+        // über die protokollierten Kandidaten der anderen).
+        let mut m_t = SimTime(t.0 - SimTime::NEEDS_PERIOD + SimTime::TICKS_PER_MINUTE);
+        while m_t <= t {
+            sim.run_until(m_t, true);
+            seen_in_progress |= matches!(status(&sim, hh), Some(ChoreStatus::InProgress { .. }));
+            for &m in members.iter().filter(|&&m| m != buyer) {
+                assert!(
+                    !chores(&sim).may_take(hh, HouseholdKind::Groceries, m, sim.now()),
+                    "{m:?} darf den Einkauf nehmen: {:?}",
+                    status(&sim, hh)
+                );
+            }
+            m_t = m_t + SimTime::TICKS_PER_MINUTE;
+        }
         events.extend(sim.drain_task_events());
         assert_in_progress_has_task(&sim);
         let log = sim.decision_log(entity(&sim, buyer)).unwrap();
@@ -684,6 +700,7 @@ fn three_members_empty_pantry_exactly_one_shops() {
         }
         t = t + SimTime::NEEDS_PERIOD;
     }
+    assert!(seen_in_progress, "Einkauf nie in Arbeit beobachtet");
     let c = chores(&sim);
     assert!(
         matches!(status(&sim, hh), Some(ChoreStatus::Done { agent, .. }) if agent == buyer),
@@ -1945,8 +1962,9 @@ fn shelter_exit_after_repair_or_member_leaving() {
 
 /// Kriterium 6, #46 (`homeless_agent_sleeps_and_showers_in_shelter`): Ohne
 /// Wohnung (kein Haushalt) gelten Schlafsaal und Notbad für Weg und
-/// Aktivität wie mit `HomelessOnly`. Die Notdusche ist Kandidat, und über
-/// eine Nacht schläft sie in einem Bett des Schlafsaals.
+/// Aktivität wie mit `HomelessOnly`. Die Notdusche ist Kandidat; über
+/// eine Nacht duscht sie im Notbad und schläft in einem Bett des
+/// Schlafsaals.
 #[test]
 fn homeless_agent_sleeps_and_showers_in_shelter() {
     let (_, mut sim) = mini_world();
@@ -1989,16 +2007,21 @@ fn homeless_agent_sleeps_and_showers_in_shelter() {
     let dorm_beds: BTreeSet<ObjectId> = (1..=4)
         .map(|i| crate::population::object_id("mini", &format!("shelter_bed_{i}")))
         .collect();
-    let mut slept = false;
+    let (mut slept, mut showered) = (false, false);
     for hour in 20..=24 + 8 {
         sim.run_until(SimTime::at(0, 0, 0) + SimTime::at(0, hour, 0).ticks(), true);
-        slept |= sim.drain_task_events().iter().any(|ev| {
-            ev.agent == id
-                && matches!(ev.kind, TaskEventKind::Started { .. })
-                && ev.object_id.is_some_and(|o| dorm_beds.contains(&o))
-        });
+        for ev in sim.drain_task_events() {
+            if ev.agent != id || !matches!(ev.kind, TaskEventKind::Started { .. }) {
+                continue;
+            }
+            slept |= ev.object_id.is_some_and(|o| dorm_beds.contains(&o));
+            showered |= ev.object_id == Some(shelter_shower);
+        }
     }
     assert!(slept, "kein Schlaf im Schlafsaal");
+    // Und die Notdusche wird im selben Lauf wirklich benutzt, nicht nur
+    // als Kandidat bewertet.
+    assert!(showered, "keine Dusche im Notbad");
 }
 
 /// Ereignissprung == voller Lauf mit kaputtem Bett (Entwurf 11.2): Der
