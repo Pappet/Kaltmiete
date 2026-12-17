@@ -521,6 +521,484 @@ fn probe_staff_breakfast() {
     );
 }
 
+/// Zähler der Sonde zu Issue #65 über alle Seeds.
+#[derive(Default)]
+struct Probe65 {
+    residents: usize,
+    decisions: u64,
+    overflows: u64,
+    /// (a) Entscheidungen, deren Auswahl eine Task-ID doppelt enthält.
+    dup_in_pool: BTreeMap<String, u64>,
+    /// (b) Wahlen einer schlechteren Instanz derselben Task-ID.
+    worse_instance: BTreeMap<String, u64>,
+    /// (c) Imbiss-Folgen: Task → (Anzahl, davon Durst > 70, Hunger bei der
+    /// Wahl, Durst bei der Wahl, Abstand in Minuten).
+    repeats: BTreeMap<String, Vec<(f32, f32, u64)>>,
+    meal_starts: BTreeMap<String, u64>,
+    /// (d) Personal an Kunden-Slots: in der Auswahl, davon außerhalb der
+    /// Kundensicht, dazu Starts.
+    staff_customer_pool: BTreeMap<String, u64>,
+    staff_customer_pool_closed: BTreeMap<String, u64>,
+    staff_customer_logged_closed: BTreeMap<String, u64>,
+    staff_customer_starts: BTreeMap<String, u64>,
+    staff_customer_starts_closed: BTreeMap<String, u64>,
+    closed_examples: Vec<String>,
+    /// (e) Personalräume: Interaktion → (in Arbeitsblock ± 60 min, außerhalb).
+    staff_rooms: BTreeMap<String, (u64, u64)>,
+    /// (f) `DecisionOutcome::SlotTaken` je (Tag, Task).
+    slot_taken: BTreeMap<(u64, String), u64>,
+}
+
+/// Begonnene Entscheidung (der gewählte Kandidat läuft an).
+fn began(outcome: &city_sim::DecisionOutcome) -> bool {
+    use city_sim::DecisionOutcome as O;
+    matches!(
+        outcome,
+        O::Started { .. }
+            | O::Travelling { .. }
+            | O::Waiting { .. }
+            | O::Completed
+            | O::AwaitingPartners { .. }
+            | O::Queued { .. }
+    )
+}
+
+/// Kandidatentabelle einer Entscheidung (Sonde #65).
+fn candidate_table(sim: &SimWorld, d: &city_sim::Decision) -> String {
+    let places = sim.world().resource::<PlaceIndex>();
+    let shares = d.selection_shares();
+    let mut out = format!(
+        "  {} {:?} Wurf {:?}, bewertet {}, Ergebnis {:?}\n",
+        d.at, d.block, d.roll, d.considered, d.outcome
+    );
+    for (i, c) in d.candidates.iter().enumerate() {
+        let place = places.meta(c.place).map_or("?", |m| m.key.as_str());
+        let mark = if d.chosen == Some(i) { "*" } else { " " };
+        out += &format!(
+            "   {mark} {:<22} obj {:<10} {:<20} Weg {:>2} min  Score {:>6.2}  Anteil {:>4.2}  \
+             Weg-Kosten {:.2}  Pflicht {:.2}\n",
+            c.task_id,
+            c.object_id.0,
+            place,
+            c.route_ticks / SimTime::TICKS_PER_MINUTE,
+            c.total,
+            shares[i],
+            c.route_cost,
+            c.duty,
+        );
+    }
+    out
+}
+
+/// Seeds der Sonde aus `PROBE65_SEEDS` (`1-36` oder `1,2,3`), sonst 1–3.
+fn probe65_seeds() -> Vec<u64> {
+    let Ok(text) = std::env::var("PROBE65_SEEDS") else {
+        return vec![1, 2, 3];
+    };
+    if let Some((a, b)) = text.split_once('-') {
+        (a.trim().parse().unwrap()..=b.trim().parse().unwrap()).collect()
+    } else {
+        text.split(',').map(|s| s.trim().parse().unwrap()).collect()
+    }
+}
+
+/// Sonde zu Issue #65 (Entwurf, Commit 1): misst auf `mini_7_tage` vor der
+/// Änderung, was die Zusammenfassung gleichartiger Kandidaten (Punkt 1) und
+/// die Kunden-Slot-Sperre für Personal (Punkt 2) betrifft, und die
+/// Imbiss-Folgen (Punkt 3). Sie zählt
+/// - (a) Entscheidungen, deren Auswahl (die ersten drei, `selection_shares`)
+///   zwei Kandidaten derselben Task-ID und desselben Rufs enthält;
+/// - (b) Wahlen einer schlechteren Instanz derselben Task-ID;
+/// - (c) direkte Folgen von `kiosk.snack` und `bakery.breakfast`: Der zuletzt
+///   *beendete* Task des Bewohners ist derselbe (ein Neuversuch nach einem
+///   Abbruch zählt nicht), mit Hunger und Durst bei der Wahl und dem
+///   Abstand;
+/// - (d) Personal an Kunden-Slots (Slot-Bindung `Customer`): in der Auswahl,
+///   davon außerhalb der Kundensicht bei Ankunft, und Starts (`Arrived`,
+///   jeder Schritt). Näherung: Das Protokoll kennt den Ausgangsort nicht;
+///   bei Weg 0 gilt „drin“ (bis Ladenschluss), sonst „von außen“ (bis zum
+///   letzten Einlass). Starts gelten als „drin“;
+/// - (e) Nutzung von Personalräumen (`StaffOnly`) innerhalb und außerhalb
+///   von Arbeitsblock ± 60 min, nach Interaktion;
+/// - (f) `DecisionOutcome::SlotTaken` je Tag und Task.
+///
+/// Für Seed 1 gibt sie die Kandidatentabellen des ersten Bäckers an Tag 1–2
+/// aus, wenn er Toilette oder Wasserhahn wählt (Snapshot `baker`). Das
+/// Protokoll wird alle 5 Minuten abgeholt; Überläufe werden gezählt. Die
+/// Sonde misst nur und scheitert nicht. Läuft nur auf Wunsch (Seeds über
+/// `PROBE65_SEEDS`, Standard 1–3):
+///   cargo test -p city_headless --release -- --ignored probe_selection_65 --nocapture
+#[test]
+#[ignore = "Sonde, Ergebnis in Notiz 0030"]
+fn probe_selection_65() {
+    const MEAL_TASKS: [&str; 2] = ["bakery.breakfast", "kiosk.snack"];
+    const TABLE_TASKS: [&str; 2] = ["toilet.use", "faucet.drink"];
+    let (config, registry) = scenario("mini_7_tage.ron");
+    let seeds = probe65_seeds();
+    let mut p = Probe65::default();
+    let minute = SimTime::TICKS_PER_MINUTE;
+    for &seed in &seeds {
+        let mut sim = SimWorld::new(seed, &registry);
+        for district in &config.districts {
+            sim.populate_district(&registry, district).unwrap();
+        }
+        sim.set_decision_logging(true);
+        let agents: Vec<_> = sim
+            .world()
+            .resource::<AgentIndex>()
+            .0
+            .iter()
+            .map(|(&id, &e)| (id, e))
+            .collect();
+        p.residents += agents.len();
+        // Personal an einem Ort: wie `ai::is_staff_at` (Arbeitsort, dessen
+        // Einheit, `staff_access` der Rolle).
+        let roles: BTreeMap<AgentId, (String, Option<PlaceId>)> = agents
+            .iter()
+            .filter_map(|&(id, e)| {
+                let role = sim.world().get::<Role>(e)?;
+                Some((id, (role.role_id.clone(), role.workplace)))
+            })
+            .collect();
+        let baker = roles
+            .iter()
+            .find(|(_, (r, _))| r == "baker")
+            .map(|(&id, _)| id);
+        let is_staff = |sim: &SimWorld, agent: AgentId, place: PlaceId| {
+            let Some((role, workplace)) = roles.get(&agent) else {
+                return false;
+            };
+            if *workplace == Some(place) {
+                return true;
+            }
+            let places = sim.world().resource::<PlaceIndex>();
+            let meta = places.meta(place);
+            let unit = workplace
+                .and_then(|w| places.meta(w))
+                .and_then(|m| m.unit_id.as_ref());
+            if meta.is_some_and(|m| unit.is_some() && m.unit_id.as_ref() == unit) {
+                return true;
+            }
+            let access = registry
+                .roles
+                .get(role)
+                .map_or(&[][..], |d| d.staff_access.as_slice());
+            meta.is_some_and(|m| {
+                access.iter().any(|s| {
+                    *s == m.key
+                        || m.unit_id.as_ref() == Some(s)
+                        || m.building_id.as_ref() == Some(s)
+                })
+            })
+        };
+        // Kundensicht: `Some(false)`, wenn ein Verkaufsraum `place` um `at`
+        // Kundschaft nicht einlässt.
+        let customer_closed = |sim: &SimWorld, place: PlaceId, at: SimTime, inside: bool| {
+            let view = sim.world().resource::<city_sim::CustomerHoursView>();
+            let from = inside.then_some(place);
+            view.0
+                .admits(place, at, from, city_content::AccessPurpose::Activity)
+                == Some(false)
+        };
+        // Bindung des Slots von `interaction` (Ein-Akteur) am Objekt.
+        let customer_slot = |sim: &SimWorld, object: ObjectId, interaction: &str| {
+            let world = sim.world();
+            let smart = world
+                .resource::<ObjectIndex>()
+                .0
+                .get(&object)
+                .and_then(|&e| world.get::<SmartObject>(e))?;
+            let def = registry.objects.get(&smart.type_id)?;
+            let i = registry.interactions.get(interaction)?;
+            let [actor] = i.actors.as_slice() else {
+                return None;
+            };
+            let slot = def.slot(&actor.slot)?;
+            Some((
+                smart.place,
+                slot.binding == city_content::SlotBinding::Customer,
+            ))
+        };
+        let mut seen: BTreeMap<AgentId, SimTime> = BTreeMap::new();
+        // Gewählt (Task, Hunger, Durst) je (Bewohner, Tick) für (c).
+        let mut choices: BTreeMap<(AgentId, SimTime), (String, f32, f32)> = BTreeMap::new();
+        let mut last_finished: BTreeMap<AgentId, (String, SimTime)> = BTreeMap::new();
+        let mut tables = String::new();
+        let end = SimTime::at(config.days, 0, 0);
+        while sim.now() < end {
+            sim.run_until(sim.now() + 5 * minute, true);
+            // Erst das Protokoll (für die Bedürfnisse bei der Wahl), dann
+            // die Ereignisse desselben Abschnitts.
+            for &(id, e) in &agents {
+                let log = sim.decision_log(e).unwrap();
+                let since = seen.get(&id).copied();
+                if let (Some(since), Some(first)) = (since, log.entries.front())
+                    && first.at > since
+                    && log.entries.len() == city_sim::ai::LOG_CAPACITY
+                {
+                    p.overflows += 1;
+                }
+                for d in log
+                    .entries
+                    .iter()
+                    .filter(|d| since.is_none_or(|s| d.at > s))
+                {
+                    seen.insert(id, d.at);
+                    p.decisions += 1;
+                    let shares = d.selection_shares();
+                    let pool: Vec<usize> = (0..d.candidates.len())
+                        .filter(|&i| shares[i] > 0.0)
+                        .collect();
+                    let key = |i: usize| (&d.candidates[i].task_id, &d.candidates[i].event);
+                    // (a)
+                    let mut dups: BTreeSet<&String> = BTreeSet::new();
+                    for (n, &i) in pool.iter().enumerate() {
+                        if pool[..n].iter().any(|&j| key(j) == key(i)) {
+                            dups.insert(&d.candidates[i].task_id);
+                        }
+                    }
+                    for t in dups {
+                        *p.dup_in_pool.entry(t.clone()).or_default() += 1;
+                    }
+                    // (b)
+                    if let Some(i) = d.chosen
+                        && i < d.candidates.len()
+                        && (0..i).any(|j| key(j) == key(i))
+                    {
+                        *p.worse_instance
+                            .entry(d.candidates[i].task_id.clone())
+                            .or_default() += 1;
+                    }
+                    // (d) Kandidaten
+                    for (i, c) in d.candidates.iter().enumerate() {
+                        let Some(object) = sim.world().get::<SmartObject>(c.object_entity) else {
+                            continue;
+                        };
+                        let customer = registry
+                            .objects
+                            .get(&object.type_id)
+                            .and_then(|def| def.slot(&c.slot))
+                            .is_some_and(|s| s.binding == city_content::SlotBinding::Customer);
+                        if !(c.is_staff && customer) {
+                            continue;
+                        }
+                        let arrival = d.at + c.route_ticks;
+                        let closed = customer_closed(&sim, c.place, arrival, c.route_ticks == 0);
+                        if closed {
+                            *p.staff_customer_logged_closed
+                                .entry(c.task_id.clone())
+                                .or_default() += 1;
+                        }
+                        if shares[i] > 0.0 {
+                            *p.staff_customer_pool.entry(c.task_id.clone()).or_default() += 1;
+                            if closed {
+                                *p.staff_customer_pool_closed
+                                    .entry(c.task_id.clone())
+                                    .or_default() += 1;
+                                if p.closed_examples.len() < 10 {
+                                    p.closed_examples.push(format!(
+                                        "Seed {seed}, {id}, {}: {} (Anteil {:.2})",
+                                        d.at, c.task_id, shares[i]
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    // (f)
+                    if d.outcome == city_sim::DecisionOutcome::SlotTaken {
+                        let task = d
+                            .chosen_candidate()
+                            .map_or("?".to_owned(), |c| c.task_id.clone());
+                        *p.slot_taken.entry((d.at.day() + 1, task)).or_default() += 1;
+                    }
+                    let Some(c) = d.chosen_candidate() else {
+                        continue;
+                    };
+                    if began(&d.outcome) {
+                        let need = |n: &str| {
+                            c.need_terms
+                                .iter()
+                                .find(|t| t.need == n)
+                                .map_or(f32::NAN, |t| t.value)
+                        };
+                        choices.insert(
+                            (id, d.at),
+                            (c.task_id.clone(), need("hunger"), need("thirst")),
+                        );
+                        // Kandidatentabellen des Bäckers (Snapshot `baker`).
+                        if seed == 1
+                            && Some(id) == baker
+                            && d.at.day() <= 1
+                            && TABLE_TASKS.contains(&c.task_id.as_str())
+                        {
+                            tables += &candidate_table(&sim, d);
+                        }
+                    }
+                }
+            }
+            for ev in sim.drain_task_events() {
+                match &ev.kind {
+                    TaskEventKind::Started { .. } if MEAL_TASKS.contains(&ev.task_id.as_str()) => {
+                        *p.meal_starts.entry(ev.task_id.clone()).or_default() += 1;
+                        if let Some((task, at)) = last_finished.get(&ev.agent)
+                            && *task == ev.task_id
+                        {
+                            let (hunger, thirst) = choices
+                                .get(&(ev.agent, ev.at))
+                                .filter(|(t, ..)| *t == ev.task_id)
+                                .map_or((f32::NAN, f32::NAN), |&(_, h, t)| (h, t));
+                            let gap = (ev.at.ticks() - at.ticks()) / minute;
+                            p.repeats
+                                .entry(ev.task_id.clone())
+                                .or_default()
+                                .push((hunger, thirst, gap));
+                        }
+                    }
+                    TaskEventKind::Finished => {
+                        last_finished.insert(ev.agent, (ev.task_id.clone(), ev.at));
+                    }
+                    TaskEventKind::Arrived { .. } => {
+                        let (Some(object), Some(interaction)) =
+                            (ev.object_id, ev.interaction_id.as_deref())
+                        else {
+                            continue;
+                        };
+                        let Some((place, customer)) = customer_slot(&sim, object, interaction)
+                        else {
+                            continue;
+                        };
+                        // (d) Starts
+                        if customer && is_staff(&sim, ev.agent, place) {
+                            *p.staff_customer_starts
+                                .entry(interaction.to_owned())
+                                .or_default() += 1;
+                            if customer_closed(&sim, place, ev.at, true) {
+                                *p.staff_customer_starts_closed
+                                    .entry(interaction.to_owned())
+                                    .or_default() += 1;
+                            }
+                        }
+                        // (e) Personalräume
+                        let staff_room = sim
+                            .world()
+                            .resource::<PlaceIndex>()
+                            .meta(place)
+                            .is_some_and(|m| m.access == AccessRule::StaffOnly);
+                        if staff_room {
+                            let world = sim.world();
+                            let plans = world
+                                .resource::<AgentIndex>()
+                                .0
+                                .get(&ev.agent)
+                                .and_then(|&e| world.get::<DayPlans>(e));
+                            let near_work = (-12i64..=12).any(|k| {
+                                let t = ev.at.ticks() as i64 + k * 5 * minute as i64;
+                                t >= 0
+                                    && plans
+                                        .and_then(|p| p.block_at(SimTime::from_ticks(t as u64)))
+                                        .is_some_and(|b| b.kind == BlockKind::Work)
+                            });
+                            let entry = p.staff_rooms.entry(interaction.to_owned()).or_default();
+                            if near_work {
+                                entry.0 += 1;
+                            } else {
+                                entry.1 += 1;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // Ältere Wahlen werden nicht mehr gebraucht.
+            let keep = SimTime::from_ticks(sim.now().ticks().saturating_sub(60 * minute));
+            choices.retain(|&(_, at), _| at >= keep);
+        }
+        if seed == 1 {
+            println!("Kandidatentabellen des ersten Bäckers ({baker:?}), Seed 1, Tag 1–2:");
+            print!("{tables}");
+        }
+    }
+    let weeks = config.days as f64 / 7.0;
+    println!(
+        "Seeds {seeds:?}: {} Bewohner, {} Entscheidungen, Protokoll-Überläufe {}",
+        p.residents, p.decisions, p.overflows
+    );
+    println!(
+        "(a) Auswahl mit doppelter Task-ID (Task: Entscheidungen): {:?}",
+        p.dup_in_pool
+    );
+    println!(
+        "(b) Wahl einer schlechteren Instanz (Task: Wahlen): {:?}",
+        p.worse_instance
+    );
+    println!("(c) Imbiss-Folgen (zuletzt beendeter Task gleich):");
+    for task in MEAL_TASKS {
+        let list = p.repeats.get(task).map_or(&[][..], Vec::as_slice);
+        let thirsty = list.iter().filter(|(_, t, _)| *t > 70.0).count();
+        let mean = |f: &dyn Fn(&(f32, f32, u64)) -> f64| {
+            if list.is_empty() {
+                f64::NAN
+            } else {
+                list.iter().map(f).sum::<f64>() / list.len() as f64
+            }
+        };
+        println!(
+            "  {task}: {} Starts, {} direkte Folgen ({:.2} je Bewohner und Woche), davon \
+             Durst > 70: {thirsty} ({:.2} je Bewohner und Woche); Mittel Hunger {:.1}, \
+             Durst {:.1}, Abstand {:.0} min",
+            p.meal_starts.get(task).copied().unwrap_or(0),
+            list.len(),
+            list.len() as f64 / p.residents as f64 / weeks,
+            thirsty as f64 / p.residents as f64 / weeks,
+            mean(&|r| f64::from(r.0)),
+            mean(&|r| f64::from(r.1)),
+            mean(&|r| r.2 as f64),
+        );
+        for (h, t, gap) in list.iter().take(12) {
+            println!("    Hunger {h:.1}, Durst {t:.1}, Abstand {gap} min");
+        }
+    }
+    println!("(d) Personal an Kunden-Slots:");
+    println!("  in der Auswahl: {:?}", p.staff_customer_pool);
+    println!(
+        "  in der Auswahl, außerhalb der Kundensicht: {:?}",
+        p.staff_customer_pool_closed
+    );
+    println!(
+        "  protokolliert (beste {}), außerhalb der Kundensicht: {:?}",
+        city_sim::ai::LOG_TOP,
+        p.staff_customer_logged_closed
+    );
+    println!("  Starts: {:?}", p.staff_customer_starts);
+    println!(
+        "  Starts außerhalb der Kundensicht: {:?}",
+        p.staff_customer_starts_closed
+    );
+    for e in &p.closed_examples {
+        println!("    {e}");
+    }
+    println!("(e) Personalräume (Interaktion: Arbeitsblock ± 60 min, außerhalb):");
+    for (i, (inside, outside)) in &p.staff_rooms {
+        println!("  {i}: {inside}, {outside}");
+    }
+    let per_day: BTreeMap<u64, u64> =
+        p.slot_taken
+            .iter()
+            .fold(BTreeMap::new(), |mut m, ((d, _), n)| {
+                *m.entry(*d).or_default() += n;
+                m
+            });
+    let per_task: BTreeMap<&str, u64> =
+        p.slot_taken
+            .iter()
+            .fold(BTreeMap::new(), |mut m, ((_, t), n)| {
+                *m.entry(t.as_str()).or_default() += n;
+                m
+            });
+    println!("(f) SlotTaken je Tag: {per_day:?}");
+    println!("(f) SlotTaken je Task: {per_task:?}");
+}
+
 /// Raumklima-Kennzahlen (2.7): je Wohnung Minimum, Mittel und Stunden unter
 /// 16 °C, dazu der Außentemperatur-Verlauf. Eine Heizung fällt am ersten
 /// Abend aus; nur diese Wohnung kühlt aus.
