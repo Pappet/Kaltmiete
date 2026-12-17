@@ -412,7 +412,8 @@ pub(crate) struct SelectedObject {
 /// Vertrag erfüllt (Modus, Slot-Bindung, freier und nicht von anderen
 /// reservierter Slot, Objekt-Flags, Geld- und Warenbedingungen mit der
 /// Sicht `actor` auf Kasse und Tasche) und dessen Raum bei Ankunft zugänglich
-/// ist. Gleichstand nach `ObjectId`, dann Interaktions-ID. Bewertung und
+/// ist. Kunden-Slots nimmt Personal nur, wenn die Kundensicht bei Ankunft sie
+/// zulässt (Issue #65). Gleichstand nach `ObjectId`, dann Interaktions-ID. Bewertung und
 /// Ausführung nutzen dieselbe Funktion, damit die geschätzte Wahl der echten
 /// entspricht.
 #[allow(clippy::too_many_arguments)]
@@ -479,6 +480,22 @@ pub(crate) fn select_object(
                 let Some(slot) = actor_slot(def, interaction, side) else {
                     continue;
                 };
+                // Kunden-Slots für Personal nur zur Kundenzeit (Issue #65,
+                // Notiz 0030), wie in der Kandidatenwahl. Betreten wird von
+                // `from` aus wie in `ticks_on_arrival`, damit Schätzung und
+                // Ausführung dasselbe Ziel wählen.
+                if staff_here
+                    && slot.binding == SlotBinding::Customer
+                    && !crate::ai::customer_admits(
+                        places,
+                        routes.access,
+                        place,
+                        depart + route_ticks,
+                        Some(from),
+                    )
+                {
+                    continue;
+                }
                 let Some(object) = ObjectInWorld::of(world, entity, interaction) else {
                     continue;
                 };

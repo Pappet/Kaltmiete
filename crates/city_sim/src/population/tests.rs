@@ -1229,6 +1229,68 @@ fn nobody_repeats_a_meal_while_fed() {
     }
 }
 
+/// Issue #65 (Notiz 0030), Wächter im Viertel: Personal beginnt eine
+/// Ein-Akteur-Interaktion an einem Kunden-Slot nur zur Kundenzeit (Kundensicht
+/// von drinnen, also bis Ladenschluss, `CustomerHoursView::admits`). Sieben
+/// Tage, alle 5 Minuten. Seeds 4, 7 und 13: Ohne die Sperre in `score_agent`
+/// isst dort Personal mit eigener Ware am Stehtisch des eigenen, geschlossenen
+/// Ladens (`food.eat_out`; Seed 4 Tag 2 07:38, Seed 7 Tag 6 18:53, Seed 13
+/// Tag 6 07:18, gezählt ab Tag 1), und der Test ist rot. Die Seeds hängen am
+/// Ablauf: Nach einer Änderung an der Aktionswahl ist die Rot-Probe zu
+/// wiederholen (vor E1 B waren es die Seeds 16, 26, 28 und 31). Die Abnahme
+/// tragen die Einheitstests in `ai`, `tasks` und `business`.
+#[test]
+fn staff_uses_no_customer_slot_outside_customer_hours() {
+    use crate::business::CustomerHoursView;
+    use crate::tasks::{ActorSide, actor_slot};
+    use city_content::{AccessPurpose, SlotBinding};
+    for seed in [4, 7, 13] {
+        let (_, mut sim) = populated(seed);
+        while sim.now() < SimTime::at(7, 0, 0) {
+            sim.run_until(sim.now() + 5 * SimTime::TICKS_PER_MINUTE, true);
+            for ev in sim.drain_task_events() {
+                let (TaskEventKind::Arrived { .. }, Some(object), Some(interaction)) =
+                    (&ev.kind, ev.object_id, ev.interaction_id.as_deref())
+                else {
+                    continue;
+                };
+                let world = sim.world();
+                let agent = entity(&sim, ev.agent);
+                let smart = world
+                    .get::<SmartObject>(world.resource::<ObjectIndex>().0[&object])
+                    .unwrap();
+                let place = smart.place;
+                if !crate::ai::agent_is_staff_at(world, agent, place) {
+                    continue;
+                }
+                let catalog = world.resource::<crate::objects::ObjectCatalog>();
+                let def = &catalog.objects[&smart.type_id];
+                let interaction = &catalog.interactions[interaction];
+                if interaction.actors.len() != 1 {
+                    continue;
+                }
+                let slot = actor_slot(def, interaction, ActorSide::Auto { is_staff: true });
+                if slot.is_none_or(|s| s.binding != SlotBinding::Customer) {
+                    continue;
+                }
+                assert_ne!(
+                    world.resource::<CustomerHoursView>().0.admits(
+                        place,
+                        ev.at,
+                        Some(place),
+                        AccessPurpose::Activity
+                    ),
+                    Some(false),
+                    "Seed {seed}: Personal {} nutzt {} um {} außerhalb der Kundenzeit",
+                    ev.agent,
+                    interaction.id,
+                    ev.at
+                );
+            }
+        }
+    }
+}
+
 /// Interaktionen, die Tasks nur als spätere Alternative eines `FirstOf`
 /// erreichen und die auch kein impliziter Kandidat sind (sie wechseln Ware,
 /// `goods::moves_goods`). Gelaufen wird über alle Tasks ohne Eingaben;
@@ -1425,4 +1487,69 @@ fn objects_by_place_matches_a_rebuild() {
     }
     assert!(rebuilt.len() > 10);
     assert_eq!(world.resource::<ObjectsByPlace>().0, rebuilt);
+}
+
+/// Issue #65 (Notiz 0030, E1 B), Szenario: In jeder Entscheidung steht jeder
+/// Task höchstens einmal im Protokoll und in der Auswahl (Schlüssel Task-ID
+/// und Ruf), auch bei mehreren Betten, Theken, Öfen, Personaltischen und
+/// Pendler-Plätzen. Seeds 1–3, sieben Tage, Protokoll alle 5 Minuten. Vor
+/// #65 standen dort Betten und Pendler-Plätze mehrfach in der Auswahl
+/// (Sonde `probe_selection_65` (a)).
+#[test]
+fn selection_offers_each_task_once() {
+    for seed in [1, 2, 3] {
+        let (_, mut sim) = populated(seed);
+        sim.set_decision_logging(true);
+        let agents: Vec<(AgentId, Entity)> = sim
+            .world()
+            .resource::<AgentIndex>()
+            .0
+            .iter()
+            .map(|(&id, &e)| (id, e))
+            .collect();
+        let mut seen: BTreeMap<AgentId, SimTime> = BTreeMap::new();
+        let (mut decisions, mut merged) = (0, 0);
+        while sim.now() < SimTime::at(7, 0, 0) {
+            sim.run_until(sim.now() + 5 * SimTime::TICKS_PER_MINUTE, true);
+            for &(id, e) in &agents {
+                let log = sim.decision_log(e).unwrap();
+                let since = seen.get(&id).copied();
+                if let (Some(since), Some(first)) = (since, log.entries.front()) {
+                    assert!(
+                        first.at <= since || log.entries.len() < crate::ai::LOG_CAPACITY,
+                        "Seed {seed}: Protokoll von {id} übergelaufen"
+                    );
+                }
+                for d in log
+                    .entries
+                    .iter()
+                    .filter(|d| since.is_none_or(|s| d.at > s))
+                {
+                    seen.insert(id, d.at);
+                    decisions += 1;
+                    let mut keys = BTreeSet::new();
+                    for c in &d.candidates {
+                        assert!(
+                            keys.insert((c.task_id.as_str(), c.event.as_ref())),
+                            "Seed {seed}: {id} um {}: {} doppelt in {:?}",
+                            d.at,
+                            c.task_id,
+                            d.candidates
+                                .iter()
+                                .map(|c| (&c.task_id, c.object_id, c.total))
+                                .collect::<Vec<_>>()
+                        );
+                    }
+                    if d.considered > d.candidates.len() && d.candidates.len() < crate::ai::LOG_TOP
+                    {
+                        merged += 1;
+                    }
+                }
+            }
+        }
+        // Zusammengefasst wurde wirklich: weniger protokolliert als bewertet,
+        // obwohl die Liste nicht voll ist.
+        assert!(decisions > 1000, "Seed {seed}: {decisions} Entscheidungen");
+        assert!(merged > 100, "Seed {seed}: nur {merged} zusammengefasst");
+    }
 }

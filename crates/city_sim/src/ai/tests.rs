@@ -96,13 +96,16 @@ fn nothing_is_offered_without_occasion() {
 }
 
 /// Abnahme #10: Während eines harten Arbeitsblocks gewinnt die Pflichtaufgabe
-/// gegen das Frühstück; ohne Arbeitsblock frühstückt man.
+/// gegen das Frühstück; ohne Arbeitsblock frühstückt man. Seit #65 sieht
+/// Personal den Kunden-Slot der Theke erst zur Kundenzeit (Fall vor der
+/// Öffnung: `staff_takes_no_customer_slot_outside_customer_hours`), daher
+/// 07:30 statt 05:20.
 #[test]
 fn duty_wins_during_hard_work_block() {
     let mut sim = SimWorld::new(5, &registry());
     sim.set_decision_logging(true);
-    // Montag 05:20: Schicht des Bäckers (05:00 ± 10 min) läuft, Laden noch zu.
-    sim.run_until(SimTime::at(0, 5, 20), true);
+    // Montag 07:30: Schicht des Bäckers (05:00–13:00) läuft, Laden offen.
+    sim.run_until(SimTime::at(0, 7, 30), true);
     assert_eq!(sim.now().weekday(), Weekday::Monday);
     let bakery = place(&sim, "bakery_floor");
     sim.spawn_object(ObjectId(1), "bakery_counter", bakery)
@@ -135,7 +138,7 @@ fn duty_wins_during_hard_work_block() {
         .candidates
         .iter()
         .find(|c| c.interaction_id == "test.breakfast")
-        .expect("Frühstück ist ein Kandidat (Personal darf vor Öffnung hinein)");
+        .expect("Frühstück ist ein Kandidat (Laden offen)");
     assert_eq!(breakfast.plan_penalty, PLAN_PENALTY_HARD);
     assert!(breakfast.total < 0.0, "{breakfast:?}");
     let duty = decision.chosen_candidate().unwrap();
@@ -156,6 +159,67 @@ fn duty_wins_during_hard_work_block() {
         chosen(&sim, guest).unwrap().interaction_id(),
         Some("test.breakfast")
     );
+}
+
+/// Abnahme #65 (Notiz 0030): Personal nimmt Kunden-Slots nur zur Kundenzeit.
+/// Ein Bäcker steht um 05:00 in der eigenen, noch geschlossenen Bäckerei:
+/// Weder das Frühstück am Kunden-Slot der Theke (`test.breakfast`) noch
+/// `food.eat_out` am Stehtisch mit eigener Ware in der Tasche (etwa nach
+/// einem Abbruch nach dem Bezahlen, Notiz 0025) ist Kandidat. Um 08:00
+/// (offen) sind beide Kandidaten. Gegenprobe: Kundschaft (arbeitslos) sieht
+/// um 05:00 schon vorher nichts, um 08:00 beides.
+#[test]
+fn staff_takes_no_customer_slot_outside_customer_hours() {
+    let offered = |role: &str, at: SimTime| -> BTreeSet<String> {
+        let mut sim = SimWorld::new(5, &registry());
+        sim.run_until(at, true);
+        let bakery = place(&sim, "bakery_floor");
+        sim.spawn_object(ObjectId(1), "bakery_counter", bakery)
+            .unwrap();
+        sim.spawn_object(ObjectId(2), "standing_table", bakery)
+            .unwrap();
+        let workplace = (role == "baker").then_some(bakery);
+        let agent = spawn_role_agent(&mut sim, 1, role, workplace, bakery);
+        set_needs(&mut sim, agent, &[("hunger", 30.0)]);
+        let household = HouseholdId(1);
+        sim.world_mut()
+            .entity_mut(agent)
+            .insert(HouseholdMember(household));
+        sim.world_mut()
+            .resource_mut::<Items>()
+            .apply(&[ItemChange::Create {
+                good: "breakfast".into(),
+                qty: 1,
+                owner: Some(AccountId::Household(household)),
+                status: ItemStatus::Owned,
+                at: ItemLocation::Carried {
+                    agent: AgentId(1),
+                    slot: CarrySlot::Bag,
+                },
+                reason: CreateReason::Initial,
+            }])
+            .unwrap();
+        candidates_for_test(sim.world(), AgentId(1))
+            .into_iter()
+            .map(|c| c.task_id)
+            .collect()
+    };
+    let (early, open) = (SimTime::at(0, 5, 0), SimTime::at(0, 8, 0));
+    for (role, at, expected) in [
+        ("baker", early, false),
+        ("baker", open, true),
+        ("unemployed", early, false),
+        ("unemployed", open, true),
+    ] {
+        let ids = offered(role, at);
+        for task in [TEST_BREAKFAST, "food.eat_out"] {
+            assert_eq!(
+                ids.contains(task),
+                expected,
+                "{role} {at:?} {task}: {ids:?}"
+            );
+        }
+    }
 }
 
 /// Abnahme #10: Eine geschlossene Bäckerei wird nicht gewählt; maßgeblich ist
@@ -386,6 +450,152 @@ fn candidate(total: f32) -> CandidateScore {
         abort_penalty: 0.0,
         event_bonus: 0.0,
         event: None,
+    }
+}
+
+/// Kandidat eines Tasks an einem Objekt (Notiz 0030); `candidate` bleibt
+/// ohne Task-ID für die Tests der Auswahl.
+fn task_candidate(task: &str, object: u32, total: f32) -> CandidateScore {
+    CandidateScore {
+        object_id: ObjectId(object),
+        interaction_id: task.to_owned(),
+        task_id: task.to_owned(),
+        ..candidate(total)
+    }
+}
+
+/// Notiz 0030 (Issue #65, E1 B): je Task nur die beste Instanz, bei
+/// gleichem Score die erste der sortierten Liste (kleinste `ObjectId`);
+/// Ereignis-Kandidaten derselben Task-ID bleiben daneben erhalten.
+#[test]
+fn distinct_candidates_keeps_best_instance_per_task() {
+    let picked = |c: Vec<CandidateScore>| -> Vec<(String, u32, bool)> {
+        distinct_candidates(c)
+            .into_iter()
+            .map(|c| (c.task_id, c.object_id.0, c.event.is_some()))
+            .collect()
+    };
+    let entry = |task: &str, object: u32, event: bool| (task.to_owned(), object, event);
+
+    // Bitgleiche Instanzen: nur die erste (kleinste `ObjectId`).
+    let mut c = vec![
+        task_candidate("faucet.drink", 1, 30.0),
+        task_candidate("faucet.drink", 2, 30.0),
+        task_candidate("faucet.drink", 3, 30.0),
+        task_candidate("tv.watch", 4, 20.0),
+    ];
+    sort_candidates(&mut c);
+    assert_eq!(
+        picked(c),
+        [entry("faucet.drink", 1, false), entry("tv.watch", 4, false)]
+    );
+
+    // Gleicher Task an verschiedenen Orten (Wegkosten): die bessere Instanz,
+    // auch wenn ihre `ObjectId` größer ist.
+    let mut c = vec![
+        task_candidate("faucet.drink", 1, 25.0),
+        task_candidate("faucet.drink", 9, 27.0),
+        task_candidate("toilet.use", 5, 26.0),
+    ];
+    sort_candidates(&mut c);
+    assert_eq!(
+        picked(c),
+        [
+            entry("faucet.drink", 9, false),
+            entry("toilet.use", 5, false)
+        ]
+    );
+
+    // Ereignis-Kandidat (Ruf) derselben Task-ID: eigener Schlüssel; zwei
+    // Rufe an verschiedene Objekte bleiben getrennt.
+    let call = |object: u32| {
+        let mut c = task_candidate("counter.handover", object, 40.0);
+        c.event = Some(CallKey {
+            object: ObjectId(object),
+            interaction: "counter.handover".into(),
+        });
+        c
+    };
+    let mut c = vec![
+        call(7),
+        call(8),
+        task_candidate("counter.handover", 7, 35.0),
+        task_candidate("counter.handover", 8, 35.0),
+    ];
+    sort_candidates(&mut c);
+    assert_eq!(
+        picked(c),
+        [
+            entry("counter.handover", 7, true),
+            entry("counter.handover", 8, true),
+            entry("counter.handover", 7, false),
+        ]
+    );
+
+    assert!(distinct_candidates(Vec::new()).is_empty());
+}
+
+/// Abnahme #65 (Notiz 0030): Ein zweites und drittes gleiches Objekt erhöht
+/// die Chance des Tasks nicht und verdrängt keinen anderen Kandidaten aus der
+/// Auswahl. Wohnraum mit N ∈ {1, 2, 3} Wasserhähnen und einem Fernseher;
+/// Durst und Spaß so, dass beide Tasks in der Auswahl liegen. Ohne das
+/// Zusammenfassen belegen bei N = 3 die Hähne alle drei Plätze.
+#[test]
+fn duplicate_objects_do_not_raise_the_odds() {
+    let mut seen: Option<(f64, f64, Option<String>)> = None;
+    for n in 1..=3u32 {
+        let mut sim = SimWorld::new(3, &registry());
+        sim.set_decision_logging(true);
+        let living = place(&sim, "apt_1_living");
+        for i in 1..=n {
+            sim.spawn_object(ObjectId(i), "faucet", living).unwrap();
+        }
+        sim.spawn_object(ObjectId(10), "tv", living).unwrap();
+        let agent = sim.spawn_agent(AgentId(1));
+        let known = home_known(&sim);
+        sim.place_agent(agent, living, known);
+        // Hahn etwa 18, Fernseher etwa 17: beide in der Auswahl.
+        set_needs(&mut sim, agent, &[("thirst", 52.0), ("fun", 28.0)]);
+
+        decide_now(&mut sim, agent);
+
+        let decision = sim.decision_log(agent).unwrap().latest().unwrap().clone();
+        let shares = decision.selection_shares();
+        let share_of = |task: &str| -> f64 {
+            decision
+                .candidates
+                .iter()
+                .zip(&shares)
+                .filter(|(c, _)| c.task_id == task)
+                .map(|(_, s)| s)
+                .sum()
+        };
+        let (faucet, tv) = (share_of("faucet.drink"), share_of("tv.watch"));
+        assert!(
+            faucet > 0.0 && tv > 0.0,
+            "N = {n}: beide in der Auswahl {shares:?}"
+        );
+        // Gleicher Wurf (gleicher Seed und Agent), gleiche Anteile, gleiche Wahl.
+        let task = decision.chosen_candidate().map(|c| c.task_id.clone());
+        assert!(decision.roll.is_some());
+        match &seen {
+            None => seen = Some((faucet, tv, task)),
+            Some((f1, t1, task1)) => {
+                assert!((faucet - f1).abs() < 1e-9, "N = {n}: {faucet} statt {f1}");
+                assert!((tv - t1).abs() < 1e-9, "N = {n}: {tv} statt {t1}");
+                assert_eq!(&task, task1, "N = {n}");
+            }
+        }
+        // Bewertet werden alle Instanzen, protokolliert und gelost je Task eine.
+        assert_eq!(decision.considered, n as usize + 1, "N = {n}");
+        let tasks: Vec<(&str, u32)> = decision
+            .candidates
+            .iter()
+            .map(|c| (c.task_id.as_str(), c.object_id.0))
+            .collect();
+        assert_eq!(tasks.len(), 2, "N = {n}: {tasks:?}");
+        assert!(tasks.contains(&("faucet.drink", 1)), "N = {n}: {tasks:?}");
+        assert!(tasks.contains(&("tv.watch", 10)), "N = {n}: {tasks:?}");
     }
 }
 

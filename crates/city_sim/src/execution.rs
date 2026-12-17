@@ -940,8 +940,11 @@ fn run_steps(
         // Einheit mit „Laden schließt“ ab (ohne Malus), bevor ein Ziel
         // gesucht wird. Ausgenommen ist der Schritt mit Durchgangsrecht aus
         // der Schlange (Bedienung nach Schluss); `shop.leave` führt hinaus.
+        // Personal auf Kundenbesuch im eigenen Betrieb gilt dabei als
+        // Kundschaft (Issue #65, Notiz 0030).
         if let Some(here) = here
-            && crate::business::closed_for_customer(world, entity, here, now)
+            && (crate::business::closed_for_customer(world, entity, here, now)
+                || crate::business::staff_visit_closed(world, entity, &task, here, now))
             && step_place(world, &frame, &step, admitted_now.as_ref())
                 .is_some_and(|p| crate::business::same_business_unit(world, here, p))
         {

@@ -40,12 +40,12 @@ use crate::goods::{
 };
 use crate::objects::{ObjectCatalog, ObjectIndex, ObjectsByPlace, SmartObject};
 use crate::scheduler::AgentIndex;
-use crate::tasks::CompensationKind;
+use crate::tasks::{CompensationKind, binding_place, task_spec};
 use crate::world::{Clock, WorldSeed};
 use bevy_ecs::prelude::*;
 use city_content::{
     AccessPurpose, AccessRule, BusinessDef, CustomerHours, CustomerWindow, OpeningHours, Registry,
-    SHOP_LEAVE_TASK, Supply, UnitKind, WalkInDef, taken_good,
+    SHOP_LEAVE_TASK, Supply, TaskCondition, UnitKind, WalkInDef, taken_good,
 };
 use city_core::rules::Effect;
 use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime};
@@ -1650,6 +1650,44 @@ pub(crate) fn closed_for_customer(
     view.admits(here, now, Some(here), AccessPurpose::Activity) == Some(false)
         && world.get::<PlayerControlled>(entity).is_none()
         && !agent_is_staff_at(world, entity, here)
+}
+
+/// Steht `entity` als Personal auf Kundenbesuch am Betriebsort `here`, an dem
+/// jetzt nichts Neues mehr beginnen darf (Issue #65, Notiz 0030)? Ein
+/// Kundenbesuch ist ein Task, dessen Rahmen `AdmissionOpenOnArrival($x)` mit
+/// `$x` in der Einheit von `here` trägt. Dann gilt der Vorabbruch wie für
+/// Kundschaft ([`closed_for_customer`]): Sonst fände die Zielwahl am
+/// Kunden-Slot nichts, und der Task bräche mit Malus ab. Pflichten,
+/// `staff.meal` und andere Tasks des Personals bleiben unberührt.
+pub(crate) fn staff_visit_closed(
+    world: &World,
+    entity: Entity,
+    task: &CurrentTask,
+    here: PlaceId,
+    now: SimTime,
+) -> bool {
+    let view = &world.resource::<CustomerHoursView>().0;
+    view.admits(here, now, Some(here), AccessPurpose::Activity) == Some(false)
+        && world.get::<PlayerControlled>(entity).is_none()
+        && agent_is_staff_at(world, entity, here)
+        && customer_visit_in_unit(world, task, here)
+}
+
+/// Trägt ein Rahmen von `task` `AdmissionOpenOnArrival($x)` mit `$x` in der
+/// Einheit von `here`? Alle Rahmen zählen: Die Bedingung kann am Elterntask
+/// hängen, während ein Untertask läuft.
+fn customer_visit_in_unit(world: &World, task: &CurrentTask, here: PlaceId) -> bool {
+    task.frames.iter().any(|frame| {
+        task_spec(world, &frame.task_id).is_some_and(|spec| {
+            spec.def.conditions.iter().any(|c| match c {
+                TaskCondition::AdmissionOpenOnArrival(shop) => frame
+                    .resolve(shop)
+                    .and_then(|b| binding_place(world, b))
+                    .is_some_and(|p| same_business_unit(world, here, p)),
+                _ => false,
+            })
+        })
+    })
 }
 
 /// Liegen `a` und `b` in derselben Betriebseinheit?

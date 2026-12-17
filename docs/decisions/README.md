@@ -32,3 +32,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0025 | Gegenstände, Ware im Laden und Kasse | vorgeschlagen |
 | 0026 | Betriebe, Lieferungen und Ladenschluss | vorgeschlagen |
 | 0027 | Haushaltsaufgaben, Vorrat, Tafel und Notunterkunft | vorgeschlagen |
+| 0030 | Gleichartige Kandidaten und Kunden-Slots für Personal | vorgeschlagen |

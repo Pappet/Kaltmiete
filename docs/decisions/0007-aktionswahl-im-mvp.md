@@ -68,3 +68,7 @@ Aktionswahl vor der abstrakten Bewegung (#11) und vor den Reservierungen (#12).
   Arbeit Toilette und Wasser und lässt Pflichten mit dem Arbeitsblock enden.
 - Notiz 0017 bietet nur Interaktionen mit Anlass an: Ein Hauptbedürfnis der
   Interaktion muss spürbar sein (Dringlichkeit mindestens 0,1).
+- Notiz 0030 (#65) zählt je Task nur die beste Instanz, bevor die besten
+  drei gewählt werden (Schlüssel Task-ID und Ruf; bei gleichem Score die
+  kleinste `ObjectId`). Gleiche Objekte bekommen damit kein zusätzliches
+  Los mehr. `Decision::considered` bleibt die Zahl vor dem Zusammenfassen.
