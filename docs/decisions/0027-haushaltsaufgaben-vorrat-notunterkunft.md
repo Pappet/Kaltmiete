@@ -233,7 +233,7 @@ Empfehlungen zugestimmt):
   (0,63 je Tag bei 13 Haushalten). Die Pendler-Haushalte `b_flat_6`
   (Verkäufer und Pendler) und `b_flat_3` (zwei Pendler) liegen darüber,
   bis 6 bzw. 4 in einer Woche. Folgen hat das auf `mini` keine (siehe
-  Messung). Die Abhilfe kommt als Folge-Issue: werktags keine offene
+  Messung). Die Abhilfe kommt als Folge-Issue #101: werktags keine offene
   Aufgabe ohne Verfügbarkeitsfenster, dafür Deckung bis zum nächsten Tag
   mit Fenster.
 - **Startvorrat 6 je Mitglied und Kiosk `groceries` mit Ziel 80 und
@@ -415,7 +415,7 @@ Release-Test braucht 17 s für die Seeds 1–3, weil jeder Seed zweimal läuft.
 **Offene Punkte:**
 
 - **Verfallene Aufgaben in Pendler-Haushalten** (entschieden, siehe
-  „Entscheidungen nach der Messung“; Abhilfe im Folge-Issue).
+  „Entscheidungen nach der Messung“; Abhilfe in #101).
   - `b_flat_6` (Verkäufer und Pendler) und `b_flat_3` (zwei Pendler)
     bekommen werktags täglich eine offene Aufgabe, die verfällt.
   - Der Pendler ist nach der Schicht erschöpft: `bed.sleep` gewinnt gegen
