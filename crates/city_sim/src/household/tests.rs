@@ -896,6 +896,70 @@ fn open_chore_has_exactly_one_taker() {
     }
 }
 
+/// Kriterium 3 in der Welt, Ankunft vor `AgentId`: Zwei Mitglieder wählen
+/// die offene Aufgabe im selben Tick, das mit der größeren `AgentId` steht
+/// aber schon auf der Straße vor dem Kiosk. Es kommt früher an und gewinnt;
+/// das andere bekommt `ChoreTaken`.
+#[test]
+fn open_chore_goes_to_earlier_arrival() {
+    let reg = household_registry(&["unemployed", "unemployed"], 30);
+    let mut sim = household_world(&reg, 5);
+    sim.set_decision_logging(true);
+    let (hh, members) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    set_status(
+        &mut sim,
+        hh,
+        ChoreStatus::Open {
+            until: SimTime::at(0, 17, 0),
+        },
+    );
+    let near = *members.iter().max().unwrap();
+    let far = *members.iter().min().unwrap();
+    assert!(near > far);
+    assert!(sim.park_agent_for_test(far, place(&sim, "apt_1_living"), SimTime::at(0, 23, 0)));
+    assert!(sim.park_agent_for_test(near, place(&sim, "street_main"), SimTime::at(0, 23, 0)));
+    let t = SimTime::at(0, 9, 0);
+    sim.run_until(t, true);
+    assert!(matches!(status(&sim, hh), Some(ChoreStatus::Open { .. })));
+    for &m in &members {
+        let e = entity(&sim, m);
+        set_needs(&mut sim, e, &[]);
+        sim.world_mut().get_mut::<SimLod>(e).unwrap().next_wake = t;
+        sim.world_mut().resource_mut::<WakeQueue>().schedule(m, t);
+    }
+    sim.step();
+    // Beide haben den Einkauf gewählt, mit verschiedenem Weg.
+    let route = |m: AgentId| {
+        let d = sim
+            .decision_log(entity(&sim, m))
+            .unwrap()
+            .entries
+            .back()
+            .cloned()
+            .unwrap();
+        assert_eq!(d.at, t);
+        let c = d.chosen_candidate().cloned().expect("gewählt");
+        assert_eq!(c.task_id, GROCERIES_TASK);
+        (d.outcome, c.claim_route_ticks.unwrap_or(c.route_ticks))
+    };
+    let (far_outcome, far_route) = route(far);
+    let (_, near_route) = route(near);
+    assert!(near_route < far_route, "{near_route} < {far_route}");
+    assert_eq!(far_outcome, DecisionOutcome::ChoreTaken);
+    assert!(matches!(
+        status(&sim, hh),
+        Some(ChoreStatus::InProgress { agent, .. }) if agent == near
+    ));
+    assert_eq!(
+        sim.world()
+            .get::<CurrentTask>(entity(&sim, near))
+            .map(|t| t.task_id.as_str()),
+        Some(GROCERIES_TASK)
+    );
+    assert!(sim.world().get::<CurrentTask>(entity(&sim, far)).is_none());
+}
+
 /// Lebenszyklus: Abbruch vor dem Bezahlen gibt frei, die Abbrechende ist
 /// ausgeschlossen, das andere Mitglied kauft am selben Tag.
 #[test]
