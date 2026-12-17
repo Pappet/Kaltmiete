@@ -633,9 +633,11 @@ fn failing_mini(seed: u64) -> Sim {
 }
 
 /// 13.1 Nr. 8b und 13.2 `indexes_match_rebuild`: Tagesverschleiß, Ausfälle
-/// nach Nutzung und im Tagestakt und ein Testausfall außerhalb des Rasters
-/// ergeben im vollen Lauf und im Ereignissprung denselben Zustand, Stunde
-/// für Stunde; die abgeleiteten Indizes sind danach gleich ihrem Neubau.
+/// nach Nutzung und im Tagestakt, ein Testausfall außerhalb des Rasters und
+/// die Meldungen ergeben im vollen Lauf und im Ereignissprung denselben
+/// Zustand, Stunde für Stunde von Tag 0 03:50 bis Tag 1 06:00 (zwei Fenster
+/// des Tagesverschleißes); die abgeleiteten Indizes sind danach gleich ihrem
+/// Neubau.
 #[test]
 fn daily_wear_and_failures_fast_path_matches_full_run() {
     let off_grid = SimTime::at(0, 5, 2) + 61;
@@ -645,19 +647,32 @@ fn daily_wear_and_failures_fast_path_matches_full_run() {
         sim.run_until(SimTime::at(0, 3, 50), true);
     }
     let mut checkpoints = vec![off_grid];
-    checkpoints.extend((4..=8).map(|h| SimTime::at(0, h, 0)));
+    // Über zwei Fenster des Tagesverschleißes (Tag 0 und Tag 1, 04:00–05:15)
+    // und den Tageswechsel.
+    checkpoints.extend((4..24).map(|h| SimTime::at(0, h, 0)));
+    checkpoints.extend((0..=6).map(|h| SimTime::at(1, h, 0)));
     checkpoints.sort_unstable();
+    let mut saw_unreported = false;
     for &t in &checkpoints {
         for (i, sim) in runs.iter_mut().enumerate() {
             sim.run_until(t, i == 1);
             if t == off_grid {
                 assert!(sim.fail_object_for_test(bed));
             }
+            // Indizes = Neubau aus dem gehashten Zustand.
+            let units = sim.world().resource::<UnitIndex>().clone();
+            let defects = sim.defects();
+            let (by_object, unreported) = defects.rebuilt_indexes(&units);
+            assert_eq!(defects.by_object, by_object, "{t:?}");
+            assert_eq!(defects.unreported, unreported, "{t:?}");
+            saw_unreported |= !unreported.is_empty();
+            assert_eq!(units.with_reporter, units_with_reporter(sim.world_mut()));
         }
         let [full, fast] = &mut runs;
         assert_eq!(full.defects(), fast.defects(), "{t:?}");
         assert_eq!(full.state_hash(), fast.state_hash(), "{t:?}");
     }
+    assert!(saw_unreported);
     let [full, fast] = &mut runs;
     let events = full.drain_maintenance_events();
     assert_eq!(events, fast.drain_maintenance_events());
@@ -683,16 +698,6 @@ fn daily_wear_and_failures_fast_path_matches_full_run() {
         .find(|e| matches!(e.kind, MaintenanceEventKind::Failed { object, .. } if object == bed))
         .unwrap();
     assert_eq!(test_event.at, off_grid);
-    // Indizes = Neubau aus dem gehashten Zustand.
-    for sim in [full, fast] {
-        let units = sim.world().resource::<UnitIndex>().clone();
-        let defects = sim.defects();
-        let (by_object, unreported) = defects.rebuilt_indexes(&units);
-        assert_eq!(defects.by_object, by_object);
-        assert_eq!(defects.unreported, unreported);
-        assert!(!unreported.is_empty());
-        assert_eq!(units.with_reporter, units_with_reporter(sim.world_mut()));
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -733,9 +738,31 @@ fn report_by_household_member_on_first_pick() {
     let failed_at = SimTime::at(0, 1, 0) + 7;
     sim.run_until(failed_at, true);
     assert!(sim.fail_object_for_test(faucet));
+    sim.set_decision_logging(true);
     sim.run_until(SimTime::at(0, 12, 0), true);
     let report = report_of(&sim, faucet).expect("gemeldet");
     assert!(members.contains(&report.reporter), "{report:?}");
+    // Erste Aktionswahl eines Mitglieds nach dem Ausfall; wählen mehrere im
+    // selben Tick, meldet das mit der kleinsten `AgentId`.
+    let picks: Vec<(SimTime, AgentId)> = members
+        .iter()
+        .flat_map(|&id| {
+            let log = sim.decision_log(entity_of(&sim, id)).unwrap();
+            log.entries
+                .iter()
+                .filter(|d| d.at > failed_at && d.at <= report.reported_at)
+                .map(move |d| (d.at, id))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(
+        picks.iter().min(),
+        Some(&(report.reported_at, report.reporter))
+    );
+    assert!(
+        picks.iter().all(|&(at, _)| at == report.reported_at),
+        "{picks:?}"
+    );
     assert_eq!(report.household, Some(hh));
     assert!(report.reported_at > failed_at);
     let deadline = report.deadline.unwrap();
@@ -900,4 +927,56 @@ fn deadline_rounded_to_grid() {
     assert_eq!(ceil_to_grid(SimTime(1)), SimTime(grid));
     assert_eq!(ceil_to_grid(SimTime(grid)), SimTime(grid));
     assert_eq!(ceil_to_grid(SimTime(grid + 1)), SimTime(2 * grid));
+}
+
+/// Entwurf 3.3: Ein passives Objekt (Heizung) würfelt nicht nach einer
+/// Nutzung, auch unter der Schwelle; nur im Tagestakt.
+#[test]
+fn passive_object_does_not_roll_on_use() {
+    use city_content::{
+        Actor, DurationSpec, ExecutionMode, GameDuration, Interaction, Interruptibility,
+    };
+    let mut reg = registry();
+    reg.insert_interaction(Interaction {
+        id: "test.touch_radiator".into(),
+        name: "Heizung anfassen".into(),
+        tags: vec!["test".into()],
+        actors: vec![Actor {
+            slot: "work".into(),
+            animation: "test".into(),
+        }],
+        conditions: Vec::new(),
+        duration: DurationSpec::Fixed(GameDuration::Minutes(1)),
+        modes: vec![ExecutionMode::Npc],
+        interruptible: Interruptibility::Priority(50),
+        effects: Vec::new(),
+        advertises: BTreeMap::new(),
+        ends_before_work: false,
+        wake_below: BTreeMap::new(),
+    })
+    .unwrap();
+    reg.objects
+        .get_mut("radiator")
+        .unwrap()
+        .interactions
+        .push("test.touch_radiator".into());
+    let mut sim = bare(&reg, 1);
+    let agent = sim.spawn_agent(AgentId(1));
+    let radiator = sim
+        .spawn_object(ObjectId(21), "radiator", PlaceId(0))
+        .unwrap();
+    sim.set_object_condition_for_test(ObjectId(21), 0);
+    let end = sim
+        .start_interaction_with_duration(
+            agent,
+            radiator,
+            "test.touch_radiator",
+            InteractionContext::npc(true, false),
+            Some(10),
+        )
+        .unwrap();
+    sim.run_until(end + 1, false);
+    let s = object(&sim, ObjectId(21));
+    assert_eq!(s.wear_rng.as_ref().unwrap().get_word_pos(), 0);
+    assert!(!s.flag("broken"));
 }

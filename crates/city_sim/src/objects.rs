@@ -635,8 +635,9 @@ pub fn advance_interactions(world: &mut World) {
             }
         }
         // Issue #54 (Entwurf 3.1): Verschleiß je Nutzung, dann Ausfallwurf
-        // (aktive Objekte). Nur beim zahlenden/ersten Mitglied, nicht bei
-        // Reparaturen (`SetCondition`). Das Flag steht sofort, im selben
+        // (nur aktive Objekte; passive würfeln im Tagestakt, 3.3). Nur beim
+        // zahlenden/ersten Mitglied, nicht bei Reparaturen
+        // (`SetCondition`). Das Flag steht sofort, im selben
         // Zugriff: `finish_interaction` kann im selben Tick den nächsten
         // Schritt am selben Objekt starten und muss es schon kaputt sehen.
         if let (Some(spec), Some(interaction), Some(state)) = (
@@ -646,7 +647,7 @@ pub fn advance_interactions(world: &mut World) {
         ) && !crate::maintenance::sets_condition(interaction)
         {
             crate::maintenance::wear_on_use(state, &spec);
-            if crate::maintenance::failure_roll_state(state, &spec) {
+            if !spec.passive() && crate::maintenance::failure_roll_state(state, &spec) {
                 state.set_flag(crate::household::BROKEN_FLAG, true);
                 failed.push(active.object_id);
             }
