@@ -1,0 +1,53 @@
+# Zerdrückte Getränkedose (props/clutter/soda_can_crushed.glb)
+# Kaltmiete Basic Asset – Liegende, eingedrückte 0,33-l-Aluminiumdose (7×7×6 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Dosenoberseite mit Ringlasche (+Z in glTF), +Y ist Dosenboden (-Z in glTF).
+
+# Hilfsfunktion für runde/eingedellte Dosen-Querschnitte (8-Eck als glatte Rundung)
+def d_ring(rx, rz, squeeze=1.0, dx=0.0) = [
+    (dx - rx,           0.0),
+    (dx - rx * 0.72,   -rz * 0.72 * squeeze),
+    (dx,               -rz * squeeze),
+    (dx + rx * 0.72,   -rz * 0.72 * squeeze),
+    (dx + rx,           0.0),
+    (dx + rx * 0.72,    rz * 0.72 * squeeze),
+    (dx,                rz * squeeze),
+    (dx - rx * 0.72,    rz * 0.72 * squeeze),
+]
+
+# Eingedrückter, geknickter Dosenkörper (liegend entlang Y mit eingedellter Mitte; Boden exakt bei z = 0)
+body = loft([
+    (-0.039, d_ring(0.028, 0.028, 0.92,  0.000)),
+    (-0.029, d_ring(0.035, 0.030, 0.96,  0.001)),
+    (-0.008, d_ring(0.037, 0.028, 0.58, -0.003)),
+    ( 0.010, d_ring(0.034, 0.028, 0.64,  0.003)),
+    ( 0.029, d_ring(0.035, 0.030, 0.94, -0.001)),
+    ( 0.039, d_ring(0.028, 0.028, 0.90,  0.000)),
+], segs=2)
+  | rot(90, 0, 0)
+  | align_z0(0)
+  | smooth(45)
+  | mat("can_red", color=(0.78, 0.16, 0.16), metallic=0.68, roughness=0.28)
+
+# Weißer Zierstreifen rund um die zerdrückte Mitte (auf der Körpermitte bei z = 0,0288 m)
+stripe = loft([
+    (-0.012, d_ring(0.0378, 0.0288, 0.64, -0.002)),
+    (-0.008, d_ring(0.0378, 0.0288, 0.58, -0.003)),
+    ( 0.010, d_ring(0.0348, 0.0288, 0.64,  0.003)),
+    ( 0.013, d_ring(0.0352, 0.0292, 0.70,  0.002)),
+], segs=2)
+  | rot(90, 0, 0)
+  | move(0, 0, 0.0288)
+  | smooth(45)
+  | mat("can_stripe", color=(0.94, 0.93, 0.90), metallic=0.35, roughness=0.32)
+
+# Verformter Aluminium-Deckel vorn (-Y) und Boden hinten (+Y) mit Aufreißlasche
+_rim_front = cyl(0.028, 0.005, segs=24, axis=y, at=(0, -0.038, 0.0288))
+  | scale(1.0, 1.0, 0.90)
+_rim_back = cyl(0.028, 0.005, segs=24, axis=y, at=(0, 0.038, 0.0288))
+  | scale(1.0, 1.0, 0.90)
+_tab = box(0.012, 0.0025, 0.020, at=(0, -0.041, 0.031))
+  | bevel(vertical, 0.001, segs=1)
+
+aluminum_ends = union([_rim_front, _rim_back, _tab])
+  | smooth(35)
+  | mat("aluminum", color=(0.82, 0.84, 0.86), metallic=0.94, roughness=0.20)

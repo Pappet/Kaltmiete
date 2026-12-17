@@ -1,0 +1,110 @@
+# Metall-Etagenbett (props/furniture/bunk_bed.glb)
+# Kaltmiete Basic Asset – Zweistöckiges Metall-Etagenbett mit Leiter, Schutzgitter, zwei Matratzen und Decken (90×200×160 cm), Boden bei z = 0.
+# Ausrichtung (Sculta Z-up -> glTF Y-up): -Y ist Fußende (+Z in glTF), +Y ist Kopfteil (-Z in glTF).
+# Vorgesehene Slots: `sleep_low` (unten) und `sleep_high` (oben), jeweils facing 0° (Blickrichtung -Y / Fußende).
+
+w = 0.90
+l = 2.00
+h = 1.58
+z_low = 0.28
+z_high = 1.10
+
+# Vier durchgehende Stahlrohr-Eckpfosten bis z = 1,60 m (inkl. Endkugeln)
+_posts = [
+    cyl(0.018, h - 0.015, segs=16, z0=0.015) | move(-w/2 + 0.022, -l/2 + 0.022, 0),
+    cyl(0.018, h - 0.015, segs=16, z0=0.015) | move( w/2 - 0.022, -l/2 + 0.022, 0),
+    cyl(0.018, h - 0.015, segs=16, z0=0.015) | move(-w/2 + 0.022,  l/2 - 0.022, 0),
+    cyl(0.018, h - 0.015, segs=16, z0=0.015) | move( w/2 - 0.022,  l/2 - 0.022, 0),
+]
+_caps = [
+    sphere(0.020, segs=12, rings=8) | move(-w/2 + 0.022, -l/2 + 0.022, h),
+    sphere(0.020, segs=12, rings=8) | move( w/2 - 0.022, -l/2 + 0.022, h),
+    sphere(0.020, segs=12, rings=8) | move(-w/2 + 0.022,  l/2 - 0.022, h),
+    sphere(0.020, segs=12, rings=8) | move( w/2 - 0.022,  l/2 - 0.022, h),
+]
+
+# Kopf- und Fußgitter oben und unten + Seitenholme + Lattenroste
+def end_bars(y_pos, z_a, z_b) = [
+    cyl(0.013, w - 0.044, segs=12, axis=x, at=(0, y_pos, z_a)),
+    cyl(0.013, w - 0.044, segs=12, axis=x, at=(0, y_pos, z_b)),
+] + [
+    cyl(0.008, z_b - z_a, segs=10, z0=z_a) | move(-0.27 + i * 0.135, y_pos, 0)
+    for i in range(5)
+]
+
+_rails_side = [
+    box(0.026, l - 0.06, 0.042, at=(-w/2 + 0.024, 0, z_low)),
+    box(0.026, l - 0.06, 0.042, at=( w/2 - 0.024, 0, z_low)),
+    box(0.026, l - 0.06, 0.042, at=(-w/2 + 0.024, 0, z_high)),
+    box(0.026, l - 0.06, 0.042, at=( w/2 - 0.024, 0, z_high)),
+] + [
+    box(w - 0.06, 0.036, 0.014, at=(0, -0.78 + i * 0.195, z_low - 0.010)) for i in range(9)
+] + [
+    box(w - 0.06, 0.036, 0.014, at=(0, -0.78 + i * 0.195, z_high - 0.010)) for i in range(9)
+]
+
+# Schutzgitter oben (rechts durchgehend, links mit Ausstiegslücke vorn für die Leiter)
+_guard_rails = [
+    cyl(0.012, l - 0.044, segs=12, axis=y, at=(w/2 - 0.022, 0, z_high + 0.34)),
+    cyl(0.010, l - 0.044, segs=10, axis=y, at=(w/2 - 0.022, 0, z_high + 0.21)),
+    cyl(0.012, 1.38, segs=12, axis=y, at=(-w/2 + 0.022,  0.29, z_high + 0.34)),
+    cyl(0.010, 1.38, segs=10, axis=y, at=(-w/2 + 0.022,  0.29, z_high + 0.21)),
+]
+
+# Seitliche Einstiegsleiter links (-X, vorn bei y = -0,82..-0,42 m)
+_ladder = [
+    cyl(0.013, z_high + 0.34 - 0.26, segs=12, z0=0.26) | move(-w/2 - 0.022, -0.82, 0),
+    cyl(0.013, z_high + 0.34 - 0.26, segs=12, z0=0.26) | move(-w/2 - 0.022, -0.42, 0),
+    cyl(0.011, 0.044, segs=10, axis=x, at=(-w/2, -0.82, z_low)),
+    cyl(0.011, 0.044, segs=10, axis=x, at=(-w/2, -0.42, z_low)),
+    cyl(0.011, 0.044, segs=10, axis=x, at=(-w/2, -0.82, z_high + 0.34)),
+    cyl(0.011, 0.044, segs=10, axis=x, at=(-w/2, -0.42, z_high + 0.34)),
+] + [
+    cyl(0.010, 0.40, segs=12, axis=y, at=(-w/2 - 0.022, -0.62, 0.42 + i * 0.24))
+    for i in range(4)
+]
+
+metal_frame = union(
+    _posts + _caps
+    + end_bars( l/2 - 0.022, z_low + 0.04, z_low + 0.42)
+    + end_bars(-l/2 + 0.022, z_low + 0.04, z_low + 0.34)
+    + end_bars( l/2 - 0.022, z_high + 0.04, z_high + 0.38)
+    + end_bars(-l/2 + 0.022, z_high + 0.04, z_high + 0.38)
+    + _rails_side + _guard_rails + _ladder
+) | smooth(35) | mat("metal_grey", color=(0.36, 0.38, 0.41), metallic=0.72, roughness=0.42)
+
+# Vier Gummikappen an den Bettfüßen exakt bei z = 0
+_fcap = cyl(0.020, 0.020, segs=14, z0=0)
+foot_caps = union([
+    _fcap | move(-w/2 + 0.022, -l/2 + 0.022, 0),
+    _fcap | move( w/2 - 0.022, -l/2 + 0.022, 0),
+    _fcap | move(-w/2 + 0.022,  l/2 - 0.022, 0),
+    _fcap | move( w/2 - 0.022,  l/2 - 0.022, 0),
+]) | mat("rubber_dark", color=(0.13, 0.14, 0.15), roughness=0.82)
+
+# Zwei Schaumstoff-Matratzen (unten & oben)
+_mat = box(w - 0.065, l - 0.085, 0.125, z0=0) | bevel(vertical, 0.022, segs=2) | bevel(top_rim, 0.018, segs=2)
+mattresses = union([
+    _mat | move(0, 0, z_low + 0.002),
+    _mat | move(0, 0, z_high + 0.002),
+]) | smooth(30) | mat("linen_cream", color=(0.86, 0.84, 0.79), roughness=0.88)
+
+# Zwei Wolldecken (unten grau, oben taubenblau)
+blanket_low = box(w - 0.045, l * 0.64, 0.046, at=(0, -0.28, z_low + 0.128))
+  | bevel(vertical, 0.020, segs=2)
+  | bevel(top_rim, 0.015, segs=2)
+  | smooth(30)
+  | mat("wool_grey", color=(0.44, 0.46, 0.48), roughness=0.92)
+
+blanket_high = box(w - 0.045, l * 0.64, 0.046, at=(0, -0.28, z_high + 0.128))
+  | bevel(vertical, 0.020, segs=2)
+  | bevel(top_rim, 0.015, segs=2)
+  | smooth(30)
+  | mat("fabric_slate", color=(0.36, 0.47, 0.55), roughness=0.90)
+
+# Zwei Kopfkissen (+Y)
+_pil = box(0.60, 0.34, 0.090, at=(0, l/2 - 0.27, 0)) | bevel(all, 0.032, segs=2)
+pillows = union([
+    _pil | move(0, 0, z_low + 0.165),
+    _pil | move(0, 0, z_high + 0.165),
+]) | smooth(30) | mat("pillow_offwhite", color=(0.90, 0.88, 0.83), roughness=0.86)

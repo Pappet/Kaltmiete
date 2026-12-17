@@ -531,6 +531,68 @@ fn full_purchase_books_and_transfers() {
     }
 }
 
+/// Der Ausweichzweig von `shop.buy_bread` (Notiz 0025, E4): Wer satt
+/// (Hunger 70) mit dem Brot heimkommt, nimmt im `FirstOf` den zweiten Zweig
+/// und lagert es per `pantry.store` im Kühlschrank ein; das Brot ist danach
+/// eigene Ware des Haushalts im Kühlschrank, nicht in der Tasche, nicht
+/// gegessen. Gegenprobe: Mit Hunger 30 greift der erste Zweig
+/// (`food.eat_now`), die Kundin isst das Brot per `food.eat`, der Kühlschrank
+/// bleibt leer. Gezählt wird wie im Wochen-Test (Ankunft an der
+/// Interaktion). Der Wochen-Test verlangt `pantry.store` seit E4 nur noch auf
+/// einem der Seeds 1–3; dieser Test sichert den Zweig je Lauf.
+#[test]
+fn satiated_buyer_stores_bread_hungry_buyer_eats() {
+    for (hunger, used, unused) in [
+        (70.0, "pantry.store", "food.eat"),
+        (30.0, "food.eat", "pantry.store"),
+    ] {
+        let mut shop = buy_bread_world(1);
+        let customer = shop.customer;
+        set_needs(&mut shop.sim, customer, &[("hunger", hunger)]);
+        assert!(matches!(
+            begin_buy(&mut shop),
+            BeginOutcome::Travelling { .. }
+        ));
+        shop.run_until_done();
+        let arrived: Vec<&str> = shop
+            .of(CUSTOMER)
+            .filter(|e| matches!(e.kind, TaskEventKind::Arrived { .. }))
+            .filter_map(|e| e.interaction_id.as_deref())
+            .collect();
+        assert_eq!(
+            arrived,
+            vec!["goods.take_bread", "checkout.pay", used],
+            "Hunger {hunger}: {:#?}",
+            shop.events
+        );
+        assert!(!arrived.contains(&unused));
+        assert_eq!(
+            shop.of(CUSTOMER).last().map(|e| e.kind.clone()),
+            Some(TaskEventKind::Finished),
+            "Hunger {hunger}"
+        );
+        let items = shop.items();
+        assert_eq!(items.carried_by(CUSTOMER).count(), 0, "Tasche leer");
+        let in_fridge: Vec<_> = items
+            .in_object(FRIDGE)
+            .map(|(_, i)| (i.good.as_str(), i.qty, i.owner.clone(), i.status))
+            .collect();
+        let consumed = items.counters().consumed.get("bread").copied();
+        if used == "pantry.store" {
+            assert_eq!(
+                in_fridge,
+                vec![("bread", 1, Some(shop.household.clone()), ItemStatus::Owned)]
+            );
+            assert_eq!(consumed, None, "nicht gegessen");
+        } else {
+            assert!(in_fridge.is_empty(), "{in_fridge:?}");
+            assert_eq!(consumed, Some(1));
+        }
+        assert_eq!(items.conservation_gap("bread"), 0);
+        assert_clean(&shop);
+    }
+}
+
 /// Abnahme „zu wenig Geld“: Mit 2 € in der Kasse ist `shop.buy_bread` kein
 /// Kandidat (`MoneyCoversGoods` an der Kasse gegen die erwartete Kasse),
 /// mit 10 € schon.

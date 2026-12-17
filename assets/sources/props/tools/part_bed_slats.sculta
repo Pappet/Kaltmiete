@@ -1,0 +1,23 @@
+# Lattenrost-Ersatzleisten-Bündel (props/tools/part_bed_slats.glb)
+# Kaltmiete Basic Asset – Bündel aus 4 Federholz-Lattenrostleisten mit zwei Klebeband-Umwicklungen (90×6×4 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Längsseite (+Z in glTF), Breite 90 cm entlang X.
+
+w = 0.90
+d = 0.056
+slat_h = 0.009
+
+# Vier übereinanderliegende Birken-Schichtholzleisten (Boden bei z = 0,0015 durch Tape auf z = 0)
+slats = union([
+    box(w, d, slat_h, z0=0.0015 + i * 0.0095) | bevel(top_rim, 0.0015, segs=1) | bevel(vertical, 0.002, segs=1)
+    for i in range(4)
+]) | mat("wood_birch", color=(0.76, 0.64, 0.48), roughness=0.64)
+
+# Zwei Umwicklungen mit braunem Packband links und rechts (Bodenkontakt bei z = 0)
+_tape_band = (box(0.050, d + 0.004, 0.041, z0=0)
+  | bevel(vertical, 0.002, segs=1)
+  | cut(box(0.056, d - 0.002, 0.036, z0=0.0025)))
+
+tape_wraps = union([
+    _tape_band | move(-0.30, 0, 0),
+    _tape_band | move( 0.30, 0, 0),
+]) | align_z0(0) | mat("packing_tape", color=(0.62, 0.44, 0.24), roughness=0.38)

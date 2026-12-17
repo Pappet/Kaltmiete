@@ -1,0 +1,51 @@
+# Altbau-Pendelleuchte (props/furniture/ceiling_lamp.glb)
+# Kaltmiete Basic Asset – Decken-Pendelleuchte mit Textilkabel, Messingfassung und Milchglas-Schirm (Ø 30 × H 70 cm), Unterkante bei z = 0.
+# Ausrichtung: rotationssymmetrisch, Unterkante bei z = 0 (Decken-Montagehöhe über Transform).
+
+# Deckenrosette oben (z = 0,665..0,700 m) und Messingfassung am Schirm
+brass_parts = union([
+    revolve([
+        (0.000, 0.700),
+        (0.048, 0.700),
+        (0.048, 0.688),
+        (0.038, 0.672),
+        (0.015, 0.665),
+        (0.000, 0.665),
+    ], segs=24),
+    revolve([
+        (0.000, 0.245),
+        (0.018, 0.245),
+        (0.024, 0.232),
+        (0.024, 0.195),
+        (0.032, 0.185),
+        (0.000, 0.185),
+    ], segs=24),
+]) | smooth(35) | mat("lamp_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)
+
+# Geflochtenes Textilkabel zwischen Rosette und Fassung
+textile_cord = cyl(0.0045, 0.43, segs=12, z0=0.24)
+  | smooth(30)
+  | mat("cord_dark", color=(0.16, 0.16, 0.18), roughness=0.88)
+
+# Hohler Milchglas-Glockenschirm (Ø 30 cm, Unterkante exakt bei z = 0) mit warmem Schimmer
+milk_shade = revolve([
+    (0.150, 0.000),
+    (0.150, 0.012),
+    (0.132, 0.088),
+    (0.082, 0.155),
+    (0.034, 0.188),
+    (0.026, 0.188),
+    (0.074, 0.150),
+    (0.123, 0.084),
+    (0.141, 0.010),
+    (0.141, 0.000),
+    (0.150, 0.000),
+], segs=32)
+  | align_z0(0)
+  | smooth(45)
+  | mat("shade_milkglass", color=(0.96, 0.94, 0.88), emissive=(1.0, 0.88, 0.62), emissive_strength=0.65, roughness=0.28)
+
+# Warm leuchtende Glühbirne im Schirm
+bulb = sphere(0.034, segs=18, rings=12)
+  | move(0, 0, 0.115)
+  | mat("bulb_warm", color=(1.0, 0.92, 0.72), emissive=(1.0, 0.85, 0.55), emissive_strength=2.2, roughness=0.20)

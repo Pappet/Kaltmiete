@@ -1,0 +1,63 @@
+# Neutrale Ersatzteil-Schachtel (props/tools/spare_part_box.glb)
+# Kaltmiete Basic Asset – Faltkarton mit Sichtfenster, Gummidichtungen und Schrauben (12×8×6 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Sichtfenster-Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+# Vorgesehen als generisches Ersatzteil `spare_part_box` (Wasserhahn, Herd, Bett; Kiosk-Sortiment #51).
+
+w = 0.12
+d = 0.08
+h = 0.06
+t = 0.003
+
+# Faltkarton-Korpus mit L-förmigem Sichtfenster über Ober- und Vorderseite (ohne Schriftzug)
+_outer = box(w, d, h, z0=0)
+  | bevel(vertical, 0.003, segs=1)
+  | bevel(top_rim, 0.0015, segs=1)
+_inner = box(w - 2*t, d - 2*t, h - 2*t, z0=t)
+_win_top = box(w - 0.022, d - 0.026, 0.016, at=(0, -0.008, h - 0.002))
+_win_front = box(w - 0.022, 0.016, h - 0.020, at=(0, -d/2, h/2 + 0.004))
+
+box_carton = (_outer | cut(_inner) | cut(_win_top) | cut(_win_front))
+  | mat("cardboard", color=(0.74, 0.60, 0.42), roughness=0.84)
+
+# Neutraler dunkelblauer Kennzeichnungsstreifen rund um den unteren Rand
+_band_outer = box(w + 0.001, d + 0.001, 0.011, z0=0.002)
+  | bevel(vertical, 0.003, segs=1)
+stripe_blue = (_band_outer | cut(box(w - 0.002, d - 0.002, 0.020, z0=0)))
+  | mat("hardware_blue", color=(0.16, 0.38, 0.64), roughness=0.58)
+
+# Geneigter innerer Einleger, damit Dichtungen und Schrauben von vorn und oben sichtbar sind
+tray_insert = box(w - 0.022, d - 0.022, 0.012, at=(0, 0, 0))
+  | rot(20, 0, 0)
+  | move(0, 0.002, 0.018)
+  | mat("tray_grey", color=(0.30, 0.32, 0.35), roughness=0.78)
+
+# Transparentes Sichtfenster-Folienblatt direkt hinter dem Fensterausschnitt
+_foil_top = box(w - 0.016, d - 0.022, 0.0015, at=(0, -0.006, h - t - 0.0005))
+_foil_front = box(w - 0.016, 0.0015, h - 0.014, at=(0, -d/2 + t + 0.0005, h/2 + 0.003))
+window_foil = union([_foil_top, _foil_front])
+  | mat("foil_clear", color=(0.82, 0.90, 0.95), alpha=0.24, roughness=0.08, metallic=0.04)
+
+# Inhalt: 2 schwarze Gummidichtungen (O-Ringe + Flachdichtung getrennt auf dem Einleger)
+rubber_seals = union([
+    torus(0.010, 0.0028, segs=20, rings=10) | rot(20, 0, 0) | move(-0.036, -0.012, 0.022),
+    torus(0.009, 0.0028, segs=20, rings=10) | rot(20, 0, 0) | move(-0.034,  0.014, 0.032),
+    pipe(0.010, 0.0045, 0.004) | rot(20, 0, 0) | move(-0.014, -0.004, 0.024),
+]) | smooth(30) | mat("rubber_dark", color=(0.13, 0.14, 0.15), roughness=0.82)
+
+# Inhalt: 2 Messing-Muttern / Ventileinsätze mittig auf dem Einleger
+brass_parts = union([
+    cyl(0.0075, 0.007, segs=6, z0=0) | rot(20, 0, 0) | move(0.003, -0.014, 0.020),
+    cyl(0.0065, 0.012, segs=12, z0=0) | rot(20, 0, 0) | move(0.004,  0.012, 0.029),
+]) | mat("aged_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)
+
+# Inhalt: 3 verzinkte Sechskantschrauben rechts auf dem Einleger (mit Abstand zur Seitenwand)
+def hex_bolt(px, py, pz, ang) = union([
+    cyl(0.0030, 0.025, segs=10, axis=y, at=(0, 0, 0)),
+    cyl(0.0058, 0.0045, segs=6, axis=y, at=(0, -0.0125, 0)),
+]) | rot(20, 0, ang) | move(px, py, pz)
+
+steel_bolts = union([
+    hex_bolt(0.021,  0.000, 0.028,   8),
+    hex_bolt(0.032, -0.003, 0.027, -10),
+    hex_bolt(0.043,  0.004, 0.029,  12),
+]) | smooth(30) | mat("galvanized_steel", color=(0.76, 0.78, 0.80), metallic=0.88, roughness=0.28)

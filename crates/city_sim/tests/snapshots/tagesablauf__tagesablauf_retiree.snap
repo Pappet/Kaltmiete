@@ -24,13 +24,13 @@ Tag 2 (Tuesday)
   06:32–07:45  bed.sleep              a_flat_6_bedroom
   07:45–07:50  toilet.use             a_flat_6_bath  Weg 1 min
   07:50–08:01  shower.use             a_flat_6_bath
-  08:01–08:20  bakery.breakfast       bakery_shop  Weg 12 min
+  08:01–08:19  bakery.breakfast       bakery_shop  Weg 12 min
   08:45–09:51  tv.watch               a_flat_6_living  Weg 11 min
   09:51–09:53  faucet.drink           a_flat_6_living
-  13:15–13:33  kiosk.snack            kiosk_shop  Weg 11 min
-  13:33–13:49  toilet.use             a_flat_6_bath  Weg 11 min
-  14:01–14:56  tv.watch               a_flat_6_living
-  14:56–22:21  bed.sleep              a_flat_6_bedroom
-  22:21–22:33  shower.use             a_flat_6_bath  Weg 1 min
-  22:33–22:36  faucet.drink           a_flat_6_living
+  13:15–13:31  kiosk.snack            kiosk_shop  Weg 11 min
+  13:31–13:47  toilet.use             a_flat_6_bath  Weg 11 min
+  13:59–14:55  tv.watch               a_flat_6_living
+  14:55–22:20  bed.sleep              a_flat_6_bedroom
+  22:20–22:32  shower.use             a_flat_6_bath  Weg 1 min
+  22:32–22:35  faucet.drink           a_flat_6_living
   22:41–läuft  bed.sleep              a_flat_6_bedroom

@@ -1,0 +1,62 @@
+# Mischbrot-Laib (props/clutter/bread_loaf.glb)
+# Kaltmiete Basic Asset – Eingeschnittener, bemehlter Mischbrot-Laib halb in offener Papiertüte (25×12×11 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+# Vorgesehen für Warentyp `bread` (Größe `Medium`).
+
+# Rustikaler ovaler Mischbrot-Laib mit flacher Unterseite (Boden bei z = 0)
+_loaf_raw = box(0.236, 0.114, 0.103, z0=0)
+  | bevel(vertical, 0.030, segs=3)
+  | bevel(top_rim, 0.025, segs=3)
+
+# Drei charakteristische Schrägschnitte oben in der Kruste
+_slash = box(0.013, 0.098, 0.018, at=(0, 0, 0))
+  | rot(0, 0, -24)
+  | move(0, 0, 0.101)
+
+crust = (_loaf_raw
+  | cut(_slash | move(-0.056, 0, 0))
+  | cut(_slash | move(-0.004, 0, 0))
+  | cut(_slash | move( 0.048, 0, 0)))
+  | smooth(35)
+  | mat("bread_crust", color=(0.60, 0.36, 0.16), roughness=0.82)
+
+# Helle goldene Schnittkanten / Krume in den Kerben (knapp unter der Kruste)
+_crumb_rib = box(0.016, 0.062, 0.012, at=(0, 0, 0))
+  | rot(0, 0, -24)
+  | move(0, 0, 0.091)
+
+crumb_cuts = union([
+    _crumb_rib | move(-0.056, 0, 0),
+    _crumb_rib | move(-0.004, 0, 0),
+    _crumb_rib | move( 0.048, 0, 0),
+]) | mat("bread_crumb", color=(0.82, 0.66, 0.42), roughness=0.88)
+
+# Zarte Mehlbestäubung entlang der Krustenkuppe (flache, weiche Streifen parallel zu den Schnitten)
+_dust_raw = box(0.165, 0.066, 0.012, at=(-0.025, 0, 0.099))
+  | bevel(vertical, 0.020, segs=2)
+  | bevel(top_rim, 0.005, segs=1)
+_dust_cut = box(0.018, 0.098, 0.030, at=(0, 0, 0))
+  | rot(0, 0, -24)
+  | move(0, 0, 0.100)
+
+flour_dust = (_dust_raw
+  | cut(_dust_cut | move(-0.056, 0, 0))
+  | cut(_dust_cut | move(-0.004, 0, 0))
+  | cut(_dust_cut | move( 0.048, 0, 0)))
+  | smooth(35)
+  | mat("flour_dust", color=(0.88, 0.82, 0.72), roughness=0.95)
+
+# Dünne offene Bäckertüte / Papiermanschette um das rechte Ende (+X, sauber mit Abstand zum Laib, Boden bei z = 0)
+_bag_outer = loft([
+    (0.000, [(0.020, -0.061), (0.130, -0.059), (0.130, 0.059), (0.020, 0.061)]),
+    (0.110, [(0.019, -0.062), (0.130, -0.060), (0.130, 0.060), (0.019, 0.062)]),
+], segs=1) | bevel(vertical, 0.024, segs=2)
+_bag_inner = loft([
+    (0.0025, [(0.005, -0.058), (0.125, -0.056), (0.125, 0.056), (0.005, 0.058)]),
+    (0.1075, [(0.005, -0.059), (0.125, -0.057), (0.125, 0.057), (0.005, 0.059)]),
+], segs=1) | bevel(vertical, 0.022, segs=2)
+
+paper_sleeve = (_bag_outer | cut(_bag_inner))
+  | align_z0(0)
+  | smooth(25)
+  | mat("kraft_paper", color=(0.76, 0.60, 0.41), roughness=0.88)

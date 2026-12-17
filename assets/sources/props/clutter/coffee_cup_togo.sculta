@@ -1,0 +1,55 @@
+# Coffee-to-go-Becher (props/clutter/coffee_cup_togo.glb)
+# Kaltmiete Basic Asset – Pappbecher mit Deckel und Banderole (Ø 8,5 × H 11 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Trinköffnung am Deckel (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+# Konischer Pappbecher (Creme-Weiß, Boden exakt bei z = 0)
+cup = revolve([
+    (0.000, 0.000),
+    (0.027, 0.000),
+    (0.028, 0.004),
+    (0.041, 0.092),
+    (0.0425, 0.094),
+    (0.0410, 0.095),
+    (0.0390, 0.093),
+    (0.0265, 0.005),
+    (0.000, 0.005),
+], segs=28)
+  | smooth(40)
+  | mat("cup_white", color=(0.93, 0.91, 0.87), roughness=0.74)
+
+# Kaffee-Spiegel tief im Becher
+coffee_fill = cyl(0.036, 0.006, segs=24, z0=0.072)
+  | mat("coffee_dark", color=(0.14, 0.08, 0.05), roughness=0.14)
+
+# Gerippte Kraftpapier-Hitzeschutzbanderole in der Mitte (ohne Logo/Schriftzug)
+sleeve = revolve([
+    (0.0320, 0.028),
+    (0.0378, 0.070),
+    (0.0365, 0.070),
+    (0.0308, 0.028),
+    (0.0320, 0.028),
+], segs=28)
+  | smooth(40)
+  | mat("kraft_paper", color=(0.70, 0.52, 0.34), roughness=0.88)
+
+# Kunststoff-Stülpdeckel mit erhobenem Trinkrand und kleiner Trinköffnung vorn (-Y)
+_lid_rev = revolve([
+    (0.0405, 0.088),
+    (0.0432, 0.088),
+    (0.0432, 0.097),
+    (0.0405, 0.100),
+    (0.0385, 0.109),
+    (0.0320, 0.109),
+    (0.0290, 0.102),
+    (0.0000, 0.102),
+    (0.0000, 0.099),
+    (0.0280, 0.099),
+    (0.0390, 0.094),
+    (0.0405, 0.088),
+], segs=28)
+_sip_hole = box(0.010, 0.006, 0.012, at=(0, -0.0355, 0.108))
+_vent_hole = cyl(0.002, 0.012, segs=8, at=(0, 0.018, 0.101))
+
+lid = (_lid_rev | cut(_sip_hole) | cut(_vent_hole))
+  | smooth(35)
+  | mat("lid_dark", color=(0.15, 0.15, 0.17), roughness=0.44)

@@ -1,0 +1,52 @@
+# Klingeltableau am Hauseingang (props/street/doorbell_panel.glb)
+# Kaltmiete Basic Asset – Altbau-Klingeltableau mit 8 Klingeln, leeren Namensschildern und Sprechgitter (15×4×40 cm), Unterkante bei z = 0.
+# Ausrichtung: -Y ist Bedienfront (+Z in glTF), +Y ist Wandseite (-Z in glTF), Montagehöhe über Transform.
+
+w = 0.15
+d = 0.032
+h = 0.40
+
+# Dunkles Unterputz-/Aufputzgehäuse (Boden bei z = 0)
+housing = box(w, d, h, z0=0)
+  | move(0, 0.004, 0)
+  | bevel(vertical, 0.005, segs=1)
+  | mat("dark_metal", color=(0.19, 0.21, 0.24), metallic=0.68, roughness=0.44)
+
+# Gealterte Messing-Frontplatte mit ausgestanztem Sprechgitter oben
+_plate_raw = box(w - 0.008, 0.006, h - 0.008, at=(0, -d/2 + 0.001, h/2))
+  | bevel(vertical, 0.003, segs=1)
+_grille_slots = [
+    box(0.088, 0.016, 0.006, at=(0, -d/2, 0.285 + i * 0.014))
+    for i in range(6)
+]
+front_plate = (_plate_raw | cut(union(_grille_slots)))
+  | mat("aged_brass", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)
+
+# Dunkle Sprechgitter-Hinterlegung
+speaker_mesh = box(0.094, 0.004, 0.086, at=(0, -d/2 + 0.005, 0.320))
+  | mat("panel_dark", color=(0.10, 0.11, 0.12), roughness=0.82)
+
+# Acht Klingel-Namensschilder (2 Spalten × 4 Reihen, ohne Schriftzug)
+def row_z(i) = 0.048 + floor(i / 2) * 0.056
+def col_x(i) = -0.032 + (i % 2) * 0.064
+
+name_frames = union([
+    box(0.042, 0.005, 0.024, at=(col_x(i) - 0.008, -d/2 - 0.003, row_z(i))) | bevel(all, 0.001, segs=1)
+    for i in range(8)
+]) | mat("frame_dark", color=(0.24, 0.25, 0.27), metallic=0.65, roughness=0.42)
+
+nameplates = union([
+    box(0.036, 0.004, 0.017, at=(col_x(i) - 0.008, -d/2 - 0.005, row_z(i)))
+    for i in range(8)
+]) | mat("label_white", color=(0.94, 0.93, 0.90), roughness=0.68)
+
+# Acht Verchromte Klingeltaster und 4 Eckschauben
+buttons = union([
+    cyl(0.0065, 0.007, segs=16, axis=y, at=(col_x(i) + 0.020, -d/2 - 0.004, row_z(i)))
+    for i in range(8)
+] + [
+    cyl(0.004, 0.004, segs=10, axis=y, at=(-w/2 + 0.014, -d/2 - 0.003, 0.016)),
+    cyl(0.004, 0.004, segs=10, axis=y, at=( w/2 - 0.014, -d/2 - 0.003, 0.016)),
+    cyl(0.004, 0.004, segs=10, axis=y, at=(-w/2 + 0.014, -d/2 - 0.003, h - 0.016)),
+    cyl(0.004, 0.004, segs=10, axis=y, at=( w/2 - 0.014, -d/2 - 0.003, h - 0.016)),
+]) | smooth(30) | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)

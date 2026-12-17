@@ -18,10 +18,10 @@ use city_core::{AgentId, SimTime};
 use city_monitor::history::{AgentHistory, History};
 use city_monitor::views::{
     self, AgentDetail, AgentFilter, AgentRow, BarKind, CRITICAL_NEED, CandidateRow, DaySummary,
-    GanttBar, clock,
+    GanttBar, GoodsCounterSummary, InventoryOverview, ItemRow, clock,
 };
 use city_sim::scheduler::AgentIndex;
-use city_sim::{BlockHardness, SimWorld};
+use city_sim::{BlockHardness, ItemStatus, Items, SimWorld};
 use city_tools_common::{apply_spectrum, section_label, status_pill, studio_header, tokens};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
@@ -29,6 +29,13 @@ use eframe::egui::{
 };
 
 const TITLE: &str = "Viertel-Monitor";
+
+/// Hauptansicht im mittleren Bereich.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MainTab {
+    Agent,
+    Inventory,
+}
 
 /// Startzustand von der Kommandozeile: vorspulen und Bewohner wählen.
 #[derive(Default)]
@@ -56,6 +63,10 @@ struct App {
     day: Option<u64>,
     /// Ausgewählte Entscheidung (Index in der Historie des Agenten).
     decision: Option<usize>,
+    tab: MainTab,
+    show_goods_panel: bool,
+    goods_total: bool,
+    inv_unpaid_only: bool,
 }
 
 impl App {
@@ -84,6 +95,10 @@ impl App {
             selected,
             day: None,
             decision: None,
+            tab: MainTab::Agent,
+            show_goods_panel: true,
+            goods_total: false,
+            inv_unpaid_only: false,
         };
         let target = match (start.day, start.at) {
             (Some(day), Some((h, m))) => Some(SimTime::at(day.saturating_sub(1), h, m)),
@@ -157,10 +172,16 @@ impl eframe::App for App {
             .default_size(320.0)
             .resizable(true)
             .show(ui, |ui| self.agent_list(ui));
+        egui::Panel::bottom("goods_counters").show(ui, |ui| self.goods_counters_panel(ui));
         egui::CentralPanel::default().show(ui, |ui| {
+            self.central_tabs(ui);
+            ui.add_space(4.0);
             egui::ScrollArea::vertical()
                 .id_salt("detail")
-                .show(ui, |ui| self.detail(ui));
+                .show(ui, |ui| match self.tab {
+                    MainTab::Agent => self.detail(ui),
+                    MainTab::Inventory => self.inventory_view(ui),
+                });
         });
     }
 }
@@ -287,6 +308,7 @@ impl App {
             &mut self.filter.critical_only,
             format!("nur Bedürfnis kritisch (< {CRITICAL_NEED:.0})"),
         );
+        ui.checkbox(&mut self.filter.unpaid_only, "nur mit unbezahlter Ware");
         ui.add_space(6.0);
         let shown: Vec<&AgentRow> = self
             .rows
@@ -319,9 +341,13 @@ impl App {
                     } else {
                         tokens::SURFACE_LOW
                     };
-                    let response = egui::Frame::new()
+                    let mut frame = egui::Frame::new()
                         .fill(fill)
-                        .inner_margin(egui::Margin::symmetric(8, 4))
+                        .inner_margin(egui::Margin::symmetric(8, 4));
+                    if row.unpaid_qty > 0 {
+                        frame = frame.stroke(Stroke::new(1.0, tokens::TERTIARY));
+                    }
+                    let response = frame
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
@@ -351,6 +377,19 @@ impl App {
                                     },
                                 );
                             });
+                            if let Some(unpaid) = &row.unpaid_summary {
+                                ui.label(
+                                    RichText::new(format!("● UNBEZAHLT: {unpaid}"))
+                                        .size(11.0)
+                                        .color(tokens::TERTIARY),
+                                );
+                            } else if row.bag_qty > 0 {
+                                ui.label(
+                                    RichText::new(format!("Tasche: {} Stk.", row.bag_qty))
+                                        .size(10.0)
+                                        .color(tokens::ON_SURFACE_VARIANT),
+                                );
+                            }
                             if !row.critical.is_empty() {
                                 ui.label(
                                     RichText::new(format!(
@@ -373,33 +412,58 @@ impl App {
         if let Some(id) = clicked {
             self.selected = Some(id);
             self.decision = None;
+            self.tab = MainTab::Agent;
         }
     }
 
     // -----------------------------------------------------------------------
-    // Detail: Steckbrief, Gantt, Bedürfnisse, Entscheidungen
+    // Ansichten-Leiste & Tag-Auswahl
     // -----------------------------------------------------------------------
 
-    fn detail(&mut self, ui: &mut egui::Ui) {
-        let Some(id) = self.selected else {
-            ui.label("Kein Bewohner ausgewählt.");
-            return;
-        };
-        let Some(detail) = views::agent_detail(&self.sim, &self.registry, id) else {
-            return;
-        };
+    fn central_tabs(&mut self, ui: &mut egui::Ui) {
         let day = self.shown_day();
-        ui.add_space(8.0);
+        let (total_qty, unpaid_qty) = {
+            let items = self.sim.world().resource::<Items>();
+            let mut total = 0_u32;
+            let mut unpaid = 0_u32;
+            for (_, item) in items.iter() {
+                total += item.qty;
+                if matches!(item.status, ItemStatus::Unpaid { .. }) {
+                    unpaid += item.qty;
+                }
+            }
+            (total, unpaid)
+        };
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(&detail.name).size(20.0).strong());
-            let age = detail.age.map(|a| format!("{a} J. · ")).unwrap_or_default();
-            ui.label(
-                RichText::new(format!(
-                    "{age}{} · {} · {}",
-                    detail.role_name, detail.place, id
-                ))
-                .color(tokens::ON_SURFACE_VARIANT),
+            let agent_btn = egui::Button::new(RichText::new("BEWOHNER").strong()).fill(
+                if self.tab == MainTab::Agent {
+                    tokens::SURFACE_HIGHEST
+                } else {
+                    tokens::SURFACE_LOW
+                },
             );
+            if ui.add(agent_btn).clicked() {
+                self.tab = MainTab::Agent;
+            }
+            let inv_label = if total_qty > 0 {
+                format!("INVENTAR ({total_qty})")
+            } else {
+                "INVENTAR".into()
+            };
+            let inv_btn = egui::Button::new(RichText::new(inv_label).strong()).fill(
+                if self.tab == MainTab::Inventory {
+                    tokens::SURFACE_HIGHEST
+                } else {
+                    tokens::SURFACE_LOW
+                },
+            );
+            if ui.add(inv_btn).clicked() {
+                self.tab = MainTab::Inventory;
+            }
+            if unpaid_qty > 0 {
+                status_pill(ui, &format!("{unpaid_qty} unbezahlt"), tokens::TERTIARY);
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let following = self.day.is_none();
                 if ui.selectable_label(following, "HEUTE").clicked() {
@@ -419,6 +483,121 @@ impl App {
                     self.decision = None;
                 }
             });
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Warenzähler-Panel
+    // -----------------------------------------------------------------------
+
+    fn goods_counters_panel(&mut self, ui: &mut egui::Ui) {
+        let day = self.shown_day();
+        let summary = if self.goods_total {
+            views::goods_counters_total(&self.sim, &self.registry)
+        } else {
+            views::goods_counters_for_day(&self.history, &self.sim, &self.registry, day)
+        };
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let scope = if self.goods_total {
+                "Gesamt".into()
+            } else {
+                format!("Tag {}", day + 1)
+            };
+            section_label(ui, &format!("Warenzähler · {scope}"));
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(format!(
+                    "Einkäufe {} · Umsatz {} · Rückgaben {} · Verzehr {}",
+                    summary.total_sold,
+                    summary.total_revenue,
+                    summary.total_returned,
+                    summary.total_consumed
+                ))
+                .monospace()
+                .size(11.0)
+                .color(if summary.total_returned > 0 {
+                    tokens::TERTIARY
+                } else {
+                    tokens::ON_SURFACE
+                }),
+            );
+            let past_day = !self.goods_total && day < self.sim.now().day();
+            if !summary.conservation_gaps.is_empty() || summary.ownerless > 0 {
+                let text = if past_day {
+                    "Erhaltung verletzt (aktuell)"
+                } else {
+                    "Erhaltung verletzt"
+                };
+                status_pill(ui, text, tokens::ERROR);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let toggle = if self.show_goods_panel {
+                    "▾ EINKLAPPEN"
+                } else {
+                    "▸ AUFKLAPPEN"
+                };
+                if ui.small_button(toggle).clicked() {
+                    self.show_goods_panel = !self.show_goods_panel;
+                }
+                if ui.selectable_label(self.goods_total, "GESAMT").clicked() {
+                    self.goods_total = true;
+                }
+                if ui
+                    .selectable_label(!self.goods_total, format!("TAG {}", day + 1))
+                    .clicked()
+                {
+                    self.goods_total = false;
+                }
+            });
+        });
+        if self.show_goods_panel {
+            let past_day = !self.goods_total && day < self.sim.now().day();
+            ui.add_space(4.0);
+            draw_goods_counters(ui, &summary, past_day);
+        }
+        ui.add_space(4.0);
+    }
+
+    // -----------------------------------------------------------------------
+    // Inventar-Ansicht
+    // -----------------------------------------------------------------------
+
+    fn inventory_view(&mut self, ui: &mut egui::Ui) {
+        let overview = views::inventory_overview(&self.sim, &self.registry);
+        ui.add_space(4.0);
+        let jump_to = draw_inventory_view(ui, &overview, &mut self.inv_unpaid_only);
+        if let Some(agent_id) = jump_to {
+            self.selected = Some(agent_id);
+            self.decision = None;
+            self.tab = MainTab::Agent;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Detail: Steckbrief, Gantt, Bedürfnisse, Entscheidungen
+    // -----------------------------------------------------------------------
+
+    fn detail(&mut self, ui: &mut egui::Ui) {
+        let Some(id) = self.selected else {
+            ui.label("Kein Bewohner ausgewählt.");
+            return;
+        };
+        let Some(detail) = views::agent_detail(&self.sim, &self.registry, id) else {
+            return;
+        };
+        let day = self.shown_day();
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&detail.name).size(20.0).strong());
+            let age = detail.age.map(|a| format!("{a} J. · ")).unwrap_or_default();
+            ui.label(
+                RichText::new(format!(
+                    "{age}{} · {} · {}",
+                    detail.role_name, detail.place, id
+                ))
+                .color(tokens::ON_SURFACE_VARIANT),
+            );
         });
         ui.add_space(6.0);
 
@@ -463,6 +642,7 @@ impl App {
             self.decision = Some(dec_idx);
             shown = Some(dec_idx);
         }
+        draw_gantt_legend(ui);
         let highlight = shown.map(|i| agent.decisions[i].at);
         ui.add_space(12.0);
 
@@ -618,16 +798,23 @@ fn draw_profile(ui: &mut egui::Ui, detail: &AgentDetail, summary: &DaySummary) {
                 }
             });
             ui.horizontal_wrapped(|ui| {
+                let mut line = format!(
+                    "TAG: {} Entsch. · Weg {:.0} min · Schlaf {:.1} h",
+                    summary.decisions,
+                    summary.travel_minutes,
+                    summary.sleep_minutes / 60.0
+                );
+                if summary.queued_minutes > 0.05 {
+                    line.push_str(&format!(" · Schlange {:.1} min", summary.queued_minutes));
+                }
+                if summary.waiting_minutes > 0.05 {
+                    line.push_str(&format!(" · wartet {:.1} min", summary.waiting_minutes));
+                }
                 ui.label(
-                    RichText::new(format!(
-                        "TAG: {} Entsch. · Weg {:.0} min · Schlaf {:.1} h",
-                        summary.decisions,
-                        summary.travel_minutes,
-                        summary.sleep_minutes / 60.0
-                    ))
-                    .monospace()
-                    .size(11.0)
-                    .color(tokens::ON_SURFACE_VARIANT),
+                    RichText::new(line)
+                        .monospace()
+                        .size(11.0)
+                        .color(tokens::ON_SURFACE_VARIANT),
                 );
                 if summary.aborts > 0 {
                     ui.label(
@@ -646,6 +833,24 @@ fn draw_profile(ui: &mut egui::Ui, detail: &AgentDetail, summary: &DaySummary) {
                         .size(11.0)
                         .color(tokens::ERROR),
                     );
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("TASCHE")
+                        .size(10.0)
+                        .color(tokens::ON_SURFACE_VARIANT),
+                );
+                if detail.bag.is_empty() {
+                    ui.label(
+                        RichText::new("leer")
+                            .size(11.0)
+                            .color(tokens::ON_SURFACE_VARIANT),
+                    );
+                } else {
+                    for item in &detail.bag {
+                        draw_bag_chip(ui, item);
+                    }
                 }
             });
             egui::CollapsingHeader::new(
@@ -692,6 +897,574 @@ fn draw_profile(ui: &mut egui::Ui, detail: &AgentDetail, summary: &DaySummary) {
                 }
             });
         });
+}
+
+fn draw_bag_chip(ui: &mut egui::Ui, item: &ItemRow) {
+    if let Some(src) = &item.unpaid {
+        let place = src
+            .display_place
+            .as_deref()
+            .map(|p| format!(" @ {p}"))
+            .unwrap_or_default();
+        let resp = egui::Frame::new()
+            .fill(Color32::from_rgb(0x3a, 0x24, 0x05))
+            .stroke(Stroke::new(1.0, tokens::TERTIARY))
+            .inner_margin(egui::Margin::symmetric(6, 2))
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "● UNBEZAHLT · {}× {} ({}) · aus {}",
+                        item.qty, item.good_name, item.total_price, src.display_name
+                    ))
+                    .size(11.0)
+                    .color(tokens::TERTIARY),
+                );
+            })
+            .response;
+        resp.on_hover_text(format!(
+            "{} ({}) · Posten {} · Eigentümer: {} · Auslage: {} ({}){place}",
+            item.good_name, item.good, item.id, item.owner, src.display_name, src.display_id
+        ));
+    } else {
+        let resp = egui::Frame::new()
+            .fill(tokens::SURFACE_CONTAINER)
+            .inner_margin(egui::Margin::symmetric(6, 2))
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{}× {} · {} ({})",
+                        item.qty, item.good_name, item.status_label, item.owner
+                    ))
+                    .size(11.0),
+                );
+            })
+            .response;
+        resp.on_hover_text(format!(
+            "{} ({}) · Posten {} · Wert: {}",
+            item.good_name, item.good, item.id, item.total_price
+        ));
+    }
+}
+
+fn draw_goods_counters(ui: &mut egui::Ui, summary: &GoodsCounterSummary, past_day: bool) {
+    egui::Frame::new()
+        .fill(tokens::SURFACE_LOW)
+        .inner_margin(egui::Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.columns(4, |cols| {
+                cols[0].label(
+                    RichText::new(format!("EINKÄUFE ({})", summary.total_sold))
+                        .size(10.0)
+                        .color(tokens::ON_SURFACE_VARIANT),
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt("gc_sales")
+                    .max_height(88.0)
+                    .show(&mut cols[0], |ui| {
+                        if summary.sales.is_empty() {
+                            ui.label(
+                                RichText::new("keine Einkäufe")
+                                    .size(11.0)
+                                    .color(tokens::ON_SURFACE_VARIANT),
+                            );
+                        } else {
+                            for s in &summary.sales {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}: {}× {}",
+                                        s.business, s.qty, s.good_name
+                                    ))
+                                    .monospace()
+                                    .size(11.0),
+                                );
+                            }
+                        }
+                    });
+
+                cols[1].label(
+                    RichText::new(format!("UMSATZ ({})", summary.total_revenue))
+                        .size(10.0)
+                        .color(tokens::ON_SURFACE_VARIANT),
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt("gc_revenue")
+                    .max_height(88.0)
+                    .show(&mut cols[1], |ui| {
+                        if summary.revenues.is_empty() {
+                            ui.label(
+                                RichText::new("0,00 €")
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(tokens::ON_SURFACE_VARIANT),
+                            );
+                        } else {
+                            for r in &summary.revenues {
+                                ui.label(
+                                    RichText::new(format!("{}: {}", r.business, r.amount))
+                                        .monospace()
+                                        .size(11.0)
+                                        .color(tokens::PRIMARY),
+                                );
+                            }
+                        }
+                    });
+
+                cols[2].label(
+                    RichText::new(format!("RÜCKGABEN NACH GRUND ({})", summary.total_returned))
+                        .size(10.0)
+                        .color(tokens::ON_SURFACE_VARIANT),
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt("gc_returns")
+                    .max_height(88.0)
+                    .show(&mut cols[2], |ui| {
+                        if summary.returns.is_empty() {
+                            ui.label(
+                                RichText::new("keine Rückgaben")
+                                    .size(11.0)
+                                    .color(tokens::ON_SURFACE_VARIANT),
+                            );
+                        } else {
+                            for r in &summary.returns {
+                                let color = if r.safety_net {
+                                    tokens::ERROR
+                                } else {
+                                    tokens::TERTIARY
+                                };
+                                ui.label(
+                                    RichText::new(format!(
+                                        "● {}: {}× {}",
+                                        r.cause, r.qty, r.good_name
+                                    ))
+                                    .size(11.0)
+                                    .color(color),
+                                );
+                            }
+                        }
+                    });
+
+                cols[3].label(
+                    RichText::new("VERZEHR · STROM · ERHALTUNG")
+                        .size(10.0)
+                        .color(tokens::ON_SURFACE_VARIANT),
+                );
+                egui::ScrollArea::vertical()
+                    .id_salt("gc_other")
+                    .max_height(88.0)
+                    .show(&mut cols[3], |ui| {
+                        if summary.consumed.is_empty() {
+                            ui.label(
+                                RichText::new("Verzehr: 0")
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(tokens::ON_SURFACE_VARIANT),
+                            );
+                        } else {
+                            let list: Vec<String> = summary
+                                .consumed
+                                .iter()
+                                .map(|c| format!("{}× {}", c.qty, c.good_name))
+                                .collect();
+                            ui.label(
+                                RichText::new(format!("Verzehr: {}", list.join(", ")))
+                                    .size(11.0)
+                                    .color(tokens::SECONDARY),
+                            );
+                        }
+                        if summary.total_created > 0 {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Nachfüllen: {} Stk.",
+                                    summary.total_created
+                                ))
+                                .monospace()
+                                .size(11.0)
+                                .color(tokens::ON_SURFACE_VARIANT),
+                            );
+                        }
+                        if summary.total_departed > 0 {
+                            ui.label(
+                                RichText::new(format!("Wegzug: {} Stk.", summary.total_departed))
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(tokens::ON_SURFACE_VARIANT),
+                            );
+                        }
+                        let suffix = if past_day { " (aktuell)" } else { "" };
+                        if summary.conservation_gaps.is_empty() && summary.ownerless == 0 {
+                            ui.label(
+                                RichText::new(format!("● Waren-Erhaltung{suffix}: ok"))
+                                    .size(11.0)
+                                    .color(tokens::PRIMARY),
+                            );
+                        } else {
+                            for (good, gap) in &summary.conservation_gaps {
+                                ui.label(
+                                    RichText::new(format!("⚠ Lücke {good}{suffix}: {gap}"))
+                                        .size(11.0)
+                                        .color(tokens::ERROR),
+                                );
+                            }
+                            if summary.ownerless > 0 {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "⚠ {} ohne Eigentümer{suffix}",
+                                        summary.ownerless
+                                    ))
+                                    .size(11.0)
+                                    .color(tokens::ERROR),
+                                );
+                            }
+                        }
+                    });
+            });
+        });
+}
+
+fn draw_inventory_view(
+    ui: &mut egui::Ui,
+    overview: &InventoryOverview,
+    unpaid_only: &mut bool,
+) -> Option<AgentId> {
+    let mut jump_to = None;
+    let occupied_fridges = overview
+        .objects
+        .iter()
+        .filter(|o| o.type_id == "fridge")
+        .count();
+    egui::Frame::new()
+        .fill(tokens::SURFACE_LOW)
+        .inner_margin(egui::Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "POSTEN: {} · STÜCK: {} · BEWOHNER MIT WARE: {} · KÜHLSCHRÄNKE BELEGT: {}/{}",
+                        overview.total_items,
+                        overview.total_qty,
+                        overview.agents.len(),
+                        occupied_fridges,
+                        overview.total_fridges
+                    ))
+                    .monospace()
+                    .size(11.0),
+                );
+                if overview.unpaid_qty > 0 {
+                    status_pill(
+                        ui,
+                        &format!(
+                            "{} unbezahlt ({})",
+                            overview.unpaid_qty, overview.unpaid_value
+                        ),
+                        tokens::TERTIARY,
+                    );
+                } else {
+                    status_pill(ui, "nichts unbezahlt", tokens::PRIMARY);
+                }
+            });
+        });
+    ui.add_space(10.0);
+
+    section_label(
+        ui,
+        &format!("Auslagenbestand je Betrieb · {}", overview.businesses.len()),
+    );
+    ui.add_space(4.0);
+    if overview.businesses.is_empty() {
+        ui.label(RichText::new("Keine Betriebe vorhanden.").color(tokens::ON_SURFACE_VARIANT));
+    } else {
+        for biz in &overview.businesses {
+            egui::Frame::new()
+                .fill(tokens::SURFACE_LOW)
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(&biz.business).monospace().strong());
+                        let stock_color = if biz.total_in_displays > 0 {
+                            tokens::PRIMARY
+                        } else {
+                            tokens::ON_SURFACE_VARIANT
+                        };
+                        ui.label(
+                            RichText::new(format!("· im Regal: {} Stk.", biz.total_in_displays))
+                                .monospace()
+                                .size(11.0)
+                                .color(stock_color),
+                        );
+                        if biz.total_unpaid_carried > 0 {
+                            ui.label(
+                                RichText::new(format!(
+                                    "· ● unterwegs unbezahlt: {} Stk.",
+                                    biz.total_unpaid_carried
+                                ))
+                                .monospace()
+                                .size(11.0)
+                                .color(tokens::TERTIARY),
+                            );
+                        }
+                    });
+                    if !biz.stock_by_good.is_empty() {
+                        let summary: Vec<String> = biz
+                            .stock_by_good
+                            .iter()
+                            .map(|(g, q)| format!("{q}× {g}"))
+                            .collect();
+                        ui.label(
+                            RichText::new(format!("Bestand: {}", summary.join(", ")))
+                                .size(11.0)
+                                .color(tokens::ON_SURFACE),
+                        );
+                    }
+                    if !biz.unpaid_carried_by_good.is_empty() {
+                        let summary: Vec<String> = biz
+                            .unpaid_carried_by_good
+                            .iter()
+                            .map(|(g, q)| format!("{q}× {g}"))
+                            .collect();
+                        ui.label(
+                            RichText::new(format!("Unbezahlt in Taschen: {}", summary.join(", ")))
+                                .size(11.0)
+                                .color(tokens::TERTIARY),
+                        );
+                    }
+                    ui.add_space(4.0);
+                    egui::Grid::new(("biz_displays", &biz.business))
+                        .num_columns(3)
+                        .spacing([16.0, 2.0])
+                        .show(ui, |ui| {
+                            for d in &biz.displays {
+                                ui.label(
+                                    RichText::new(format!("{} ({})", d.type_name, d.key))
+                                        .monospace()
+                                        .size(11.0),
+                                );
+                                ui.label(
+                                    RichText::new(&d.place)
+                                        .monospace()
+                                        .size(11.0)
+                                        .color(tokens::ON_SURFACE_VARIANT),
+                                );
+                                if d.items.is_empty() {
+                                    ui.label(
+                                        RichText::new("leer (Nachfüllen bei Bedarf)")
+                                            .size(11.0)
+                                            .color(tokens::ON_SURFACE_VARIANT),
+                                    );
+                                } else {
+                                    let text: Vec<String> = d
+                                        .items
+                                        .iter()
+                                        .map(|i| format!("{}× {}", i.qty, i.good_name))
+                                        .collect();
+                                    ui.label(
+                                        RichText::new(text.join(", "))
+                                            .size(11.0)
+                                            .color(tokens::PRIMARY),
+                                    );
+                                }
+                                ui.end_row();
+                            }
+                        });
+                });
+            ui.add_space(4.0);
+        }
+    }
+    ui.add_space(8.0);
+
+    ui.horizontal(|ui| {
+        section_label(
+            ui,
+            &format!("Bewohner-Inventare (Taschen) · {}", overview.agents.len()),
+        );
+        ui.add_space(12.0);
+        ui.checkbox(unpaid_only, "nur unbezahlte Ware");
+    });
+    ui.add_space(4.0);
+    let shown_agents: Vec<&views::AgentInventory> = overview
+        .agents
+        .iter()
+        .filter(|a| !*unpaid_only || a.unpaid_qty > 0)
+        .collect();
+    if shown_agents.is_empty() {
+        ui.label(
+            RichText::new("Keine Bewohner tragen passende Ware.").color(tokens::ON_SURFACE_VARIANT),
+        );
+    } else {
+        for a in shown_agents {
+            let mut frame = egui::Frame::new()
+                .fill(tokens::SURFACE_LOW)
+                .inner_margin(egui::Margin::symmetric(10, 6));
+            if a.unpaid_qty > 0 {
+                frame = frame.stroke(Stroke::new(1.0, tokens::TERTIARY));
+            }
+            frame.show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button(RichText::new(&a.name).strong())
+                        .on_hover_text("Bewohner im Detail anzeigen")
+                        .clicked()
+                    {
+                        jump_to = Some(a.agent);
+                    }
+                    ui.label(
+                        RichText::new(format!("{} · {} · {}", a.role_name, a.place, a.task))
+                            .size(11.0)
+                            .color(tokens::ON_SURFACE_VARIANT),
+                    );
+                    if a.unpaid_qty > 0 {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            status_pill(
+                                ui,
+                                &format!("{} unbezahlt · {}", a.unpaid_qty, a.unpaid_value),
+                                tokens::TERTIARY,
+                            );
+                        });
+                    }
+                });
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    for item in &a.items {
+                        draw_bag_chip(ui, item);
+                    }
+                });
+            });
+            ui.add_space(4.0);
+        }
+    }
+    ui.add_space(8.0);
+
+    section_label(
+        ui,
+        &format!(
+            "Objekt-Inventare · {} belegt ({} Kühlschränke)",
+            overview.objects.len(),
+            overview.total_fridges
+        ),
+    );
+    ui.add_space(4.0);
+    if overview.objects.is_empty() {
+        ui.label(
+            RichText::new("Keine Vorräte in Kühlschränken oder sonstigen Objekten.")
+                .color(tokens::ON_SURFACE_VARIANT),
+        );
+    } else {
+        egui::Frame::new()
+            .fill(tokens::SURFACE_LOW)
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                egui::Grid::new("object_inventories")
+                    .num_columns(3)
+                    .spacing([16.0, 4.0])
+                    .show(ui, |ui| {
+                        for obj in &overview.objects {
+                            ui.label(
+                                RichText::new(format!("{} ({})", obj.type_name, obj.key))
+                                    .monospace()
+                                    .size(11.0),
+                            );
+                            ui.label(
+                                RichText::new(&obj.place)
+                                    .monospace()
+                                    .size(11.0)
+                                    .color(tokens::ON_SURFACE_VARIANT),
+                            );
+                            let parts: Vec<String> = obj
+                                .items
+                                .iter()
+                                .map(|i| format!("{}× {} ({})", i.qty, i.good_name, i.owner))
+                                .collect();
+                            ui.label(RichText::new(parts.join(", ")).size(11.0));
+                            ui.end_row();
+                        }
+                    });
+            });
+    }
+    ui.add_space(8.0);
+
+    section_label(ui, &format!("Alle Posten · {}", overview.all_items.len()));
+    ui.add_space(4.0);
+    if overview.all_items.is_empty() {
+        ui.label(RichText::new("Keine Posten im Viertel.").color(tokens::ON_SURFACE_VARIANT));
+    } else {
+        egui::ScrollArea::horizontal()
+            .id_salt("all_items_scroll")
+            .show(ui, |ui| {
+                egui::Grid::new("all_items_grid")
+                    .num_columns(7)
+                    .spacing([14.0, 4.0])
+                    .show(ui, |ui| {
+                        let head = |ui: &mut egui::Ui, t: &str| {
+                            ui.label(
+                                RichText::new(t.to_uppercase())
+                                    .size(10.0)
+                                    .color(tokens::ON_SURFACE_VARIANT),
+                            );
+                        };
+                        for h in [
+                            "Posten",
+                            "Ware",
+                            "Menge",
+                            "Wert",
+                            "Status",
+                            "Eigentümer",
+                            "Ort / Herkunft",
+                        ] {
+                            head(ui, h);
+                        }
+                        ui.end_row();
+                        for item in &overview.all_items {
+                            let is_unpaid = item.unpaid.is_some();
+                            let color = if is_unpaid {
+                                tokens::TERTIARY
+                            } else {
+                                tokens::ON_SURFACE
+                            };
+                            ui.label(RichText::new(item.id.to_string()).monospace().color(color));
+                            ui.label(
+                                RichText::new(format!("{} ({})", item.good_name, item.good))
+                                    .color(color),
+                            );
+                            ui.label(RichText::new(item.qty.to_string()).monospace().color(color));
+                            ui.label(
+                                RichText::new(item.total_price.to_string())
+                                    .monospace()
+                                    .color(color),
+                            );
+                            if let Some(src) = &item.unpaid {
+                                ui.label(
+                                    RichText::new("● UNBEZAHLT")
+                                        .size(11.0)
+                                        .color(tokens::TERTIARY),
+                                );
+                                ui.label(RichText::new(&item.owner).monospace().color(color));
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} · aus {}",
+                                        item.location, src.display_name
+                                    ))
+                                    .size(11.0)
+                                    .color(tokens::TERTIARY),
+                                );
+                            } else {
+                                ui.label(
+                                    RichText::new(item.status_label)
+                                        .size(11.0)
+                                        .color(tokens::ON_SURFACE_VARIANT),
+                                );
+                                ui.label(RichText::new(&item.owner).monospace());
+                                ui.label(RichText::new(&item.location).size(11.0));
+                            }
+                            ui.end_row();
+                        }
+                    });
+            });
+    }
+    jump_to
 }
 
 fn combo(
@@ -756,34 +1529,47 @@ fn draw_gantt(
 
     let mut hovered = None;
     let pointer = response.hover_pos();
-    for (bars, row) in [(plan, plan_row), (tasks, task_row)] {
-        for bar in bars {
-            let (fill, text, thin) = bar_style(bar.kind);
-            let x0 = minute_x(row, bar.start_minute);
-            let x1 = minute_x(row, bar.end_minute).max(x0 + 1.5);
-            let inset = if thin { ROW_HEIGHT * 0.35 } else { 1.0 };
-            let r = Rect::from_min_max(pos2(x0, row.top() + inset), pos2(x1, row.bottom() - inset));
-            painter.rect_filled(r, CornerRadius::same(1), fill);
-            if bar.task.is_some() && bar.task == selected_task {
-                painter.rect_stroke(
-                    r,
-                    CornerRadius::same(1),
-                    Stroke::new(1.5, tokens::PRIMARY),
-                    StrokeKind::Inside,
-                );
-            }
-            if r.width() > 40.0 && !thin {
-                painter.with_clip_rect(r).text(
-                    r.left_center() + vec2(4.0, 0.0),
-                    Align2::LEFT_CENTER,
-                    &bar.label,
-                    font.clone(),
-                    text,
-                );
-            }
-            if pointer.is_some_and(|p| r.expand2(vec2(0.0, inset)).contains(p)) {
-                hovered = Some(bar);
-            }
+    // Abbruchmarken zuletzt zeichnen, damit kurze Wartephasen davor sie
+    // nicht überdecken.
+    let draw_bar = |bar: &GanttBar, row: Rect| -> bool {
+        let (fill, text, thin) = bar_style(bar.kind);
+        let x0 = minute_x(row, bar.start_minute);
+        let x1 = minute_x(row, bar.end_minute).max(x0 + 1.5);
+        let inset = if thin { ROW_HEIGHT * 0.35 } else { 1.0 };
+        let r = Rect::from_min_max(pos2(x0, row.top() + inset), pos2(x1, row.bottom() - inset));
+        painter.rect_filled(r, CornerRadius::same(1), fill);
+        if bar.task.is_some() && bar.task == selected_task {
+            painter.rect_stroke(
+                r,
+                CornerRadius::same(1),
+                Stroke::new(1.5, tokens::PRIMARY),
+                StrokeKind::Inside,
+            );
+        }
+        if r.width() > 40.0 && !thin {
+            painter.with_clip_rect(r).text(
+                r.left_center() + vec2(4.0, 0.0),
+                Align2::LEFT_CENTER,
+                &bar.label,
+                font.clone(),
+                text,
+            );
+        }
+        pointer.is_some_and(|p| r.expand2(vec2(0.0, inset)).contains(p))
+    };
+    for bar in plan {
+        if draw_bar(bar, plan_row) {
+            hovered = Some(bar);
+        }
+    }
+    for bar in tasks.iter().filter(|b| b.kind != BarKind::Aborted) {
+        if draw_bar(bar, task_row) {
+            hovered = Some(bar);
+        }
+    }
+    for bar in tasks.iter().filter(|b| b.kind == BarKind::Aborted) {
+        if draw_bar(bar, task_row) {
+            hovered = Some(bar);
         }
     }
     // Stundenraster als Beschriftung, keine Linien.
@@ -832,8 +1618,33 @@ fn draw_gantt(
     clicked_task
 }
 
+fn draw_gantt_legend(ui: &mut egui::Ui) {
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for (kind, label) in [
+            (BarKind::Travel, "Weg"),
+            (BarKind::Interaction, "Interaktion"),
+            (BarKind::Running, "Läuft"),
+            (BarKind::Queued, "in der Schlange"),
+            (BarKind::AwaitingPartners, "wartet"),
+            (BarKind::Aborted, "Abbruch"),
+        ] {
+            let (fill, _, _) = bar_style(kind);
+            let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+            ui.painter().rect_filled(rect, CornerRadius::same(1), fill);
+            ui.label(
+                RichText::new(label)
+                    .size(10.0)
+                    .color(tokens::ON_SURFACE_VARIANT),
+            );
+            ui.add_space(8.0);
+        }
+    });
+}
+
 /// Füllung, Textfarbe und „dünn“ je Balkenart. Akzente nur mit Bedeutung:
-/// Abbruch rot (mit Text „ABBR.“), laufend grün, sonst Flächentöne.
+/// Abbruch rot (mit Text „ABBR.“), laufend grün, in der Schlange bernstein,
+/// wartet auf Mitakteur cyan, sonst Flächentöne.
 fn bar_style(kind: BarKind) -> (Color32, Color32, bool) {
     match kind {
         BarKind::Plan(_, BlockHardness::Hard) => {
@@ -845,6 +1656,16 @@ fn bar_style(kind: BarKind) -> (Color32, Color32, bool) {
         }
         BarKind::Travel => (tokens::ON_SURFACE_VARIANT, tokens::ON_SURFACE, true),
         BarKind::Interaction => (tokens::SURFACE_HIGHEST, tokens::ON_SURFACE, false),
+        BarKind::Queued => (
+            Color32::from_rgb(0x99, 0x52, 0x00),
+            tokens::ON_SURFACE,
+            false,
+        ),
+        BarKind::AwaitingPartners => (
+            Color32::from_rgb(0x00, 0x60, 0x73),
+            tokens::ON_SURFACE,
+            false,
+        ),
         BarKind::Running => (tokens::PRIMARY_CONTAINER, tokens::ON_SURFACE, false),
         BarKind::Aborted => (tokens::ERROR, tokens::SURFACE_LOWEST, false),
     }

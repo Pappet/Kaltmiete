@@ -962,10 +962,13 @@ DistrictDef(
                                 PlacedObjectDef(id: "kiosk_counter_1", object_type: "kiosk_counter"),
                                 PlacedObjectDef(id: "kiosk_counter_2", object_type: "kiosk_counter"),
                                 PlacedObjectDef(id: "kiosk_queue_1", object_type: "queue"),
-                                // Ware und Essplatz (Issue #49, F7).
+                                // Ware und Essplatz (Issue #49, F7); zwei Stehtische
+                                // gegen den Abbruch nach dem Bezahlen (O25, E4 in
+                                // Notiz 0025).
                                 PlacedObjectDef(id: "kiosk_display_1", object_type: "kiosk_display"),
                                 PlacedObjectDef(id: "kiosk_display_2", object_type: "kiosk_display"),
                                 PlacedObjectDef(id: "kiosk_table_1", object_type: "standing_table"),
+                                PlacedObjectDef(id: "kiosk_table_2", object_type: "standing_table"),
                             ],
                         ),
                         RoomDef(

@@ -1,0 +1,67 @@
+# Einfacher Metallspind (props/furniture/locker.glb)
+# Kaltmiete Basic Asset – Eintüriger Metall-Umkleidespind mit Lüftungsschlitzen, Vorhängeschloss-Öse und Namensschild-Rahmen (40×50×180 cm), Boden bei z = 0.
+# Ausrichtung: -Y ist Türfront (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+# Vorgesehen für Notunterkunft (`shelter_dorm`) und Bäckerei-Personalraum.
+
+w = 0.40
+d = 0.50
+h = 1.80
+plinth_h = 0.085
+
+# Zurückgesetzter dunkler Sockel (Boden bei z = 0)
+plinth = box(w - 0.02, d - 0.03, plinth_h, z0=0)
+  | move(0, 0.01, 0)
+  | mat("dark_metal", color=(0.19, 0.21, 0.24), metallic=0.68, roughness=0.45)
+
+# Stahlblech-Korpus (lichtgrau)
+_body_outer = box(w, d, h - plinth_h, z0=plinth_h)
+  | bevel(vertical, 0.006, segs=1)
+  | bevel(top_rim, 0.004, segs=1)
+_door_recess = box(w - 0.044, 0.030, h - plinth_h - 0.06, at=(0, -d/2 + 0.006, plinth_h + (h - plinth_h)/2))
+body = (_body_outer | cut(_door_recess))
+  | mat("locker_grey", color=(0.56, 0.59, 0.62), metallic=0.48, roughness=0.46)
+
+# Dunkle Hinterlegung hinter den Lüftungsschlitzen für saubere Tiefenwirkung
+vent_backing = box(w - 0.07, 0.006, h - plinth_h - 0.12, at=(0, -d/2 + 0.014, plinth_h + (h - plinth_h)/2))
+  | mat("panel_dark", color=(0.12, 0.13, 0.15), roughness=0.68)
+
+# Spindtür mit oberen und unteren ausgestanzten Lüftungsschlitzen
+_door_raw = box(w - 0.050, 0.018, h - plinth_h - 0.068, at=(0, -d/2 + 0.003, plinth_h + (h - plinth_h)/2))
+  | bevel(all, 0.003, segs=1)
+
+_vents = [
+    box(0.20, 0.040, 0.010, at=(0, -d/2 + 0.003, 1.56 + i * 0.022)) for i in range(4)
+] + [
+    box(0.20, 0.040, 0.010, at=(0, -d/2 + 0.003, 0.19 + i * 0.022)) for i in range(4)
+]
+
+door = (_door_raw | cut(union(_vents)))
+  | mat("locker_door", color=(0.64, 0.67, 0.70), metallic=0.45, roughness=0.42)
+
+# Namensschild-Rahmen oben an der Tür + leeres weißes Schildchen (ohne Schrift)
+_holder_outer = box(0.095, 0.006, 0.038, at=(0, -d/2 - 0.006, 1.40))
+_holder_inner = box(0.081, 0.010, 0.024, at=(0, -d/2 - 0.008, 1.40))
+name_frame = (_holder_outer | cut(_holder_inner))
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.90, roughness=0.22)
+
+name_card = box(0.080, 0.003, 0.023, at=(0, -d/2 - 0.006, 1.40))
+  | mat("label_white", color=(0.94, 0.93, 0.90), roughness=0.78)
+
+# Drehgriff-Mulde, Vorhängeschloss-Öse und Scharnierstifte rechts
+_latch_plate = box(0.038, 0.008, 0.092, at=(-w/2 + 0.060, -d/2 - 0.007, 0.98))
+  | bevel(all, 0.002, segs=1)
+_knob = cyl(0.011, 0.014, segs=14, axis=y, at=(-w/2 + 0.060, -d/2 - 0.014, 1.00))
+_knob_bar = box(0.012, 0.016, 0.036, at=(-w/2 + 0.060, -d/2 - 0.018, 0.992))
+  | bevel(all, 0.002, segs=1)
+_hasp_eye = torus(0.009, 0.003, segs=14, rings=8)
+  | rot(0, 90, 0)
+  | move(-w/2 + 0.060, -d/2 - 0.017, 0.955)
+_hinges = [
+    cyl(0.0045, 0.036, segs=10, at=(w/2 - 0.026, -d/2 - 0.002, 0.28)),
+    cyl(0.0045, 0.036, segs=10, at=(w/2 - 0.026, -d/2 - 0.002, 0.96)),
+    cyl(0.0045, 0.036, segs=10, at=(w/2 - 0.026, -d/2 - 0.002, 1.62)),
+]
+
+lock_hardware = union([_latch_plate, _knob, _knob_bar, _hasp_eye] + _hinges)
+  | smooth(35)
+  | mat("steel_hardware", color=(0.30, 0.32, 0.35), metallic=0.82, roughness=0.34)

@@ -21,6 +21,7 @@ fn mini(registry: &Registry) -> SimWorld {
 
 fn task(start: SimTime, arrived: Option<SimTime>, end: Option<SimTime>) -> TaskBar {
     TaskBar {
+        task_id: "x.do".into(),
         interaction: "x.do".into(),
         object: Some(ObjectId(1)),
         start,
@@ -28,6 +29,7 @@ fn task(start: SimTime, arrived: Option<SimTime>, end: Option<SimTime>) -> TaskB
         end,
         aborted: None,
         goods: Vec::new(),
+        phases: Vec::new(),
     }
 }
 
@@ -363,7 +365,7 @@ fn gantt_links_tasks_and_decisions() {
     let registry = registry();
     let mut sim = mini(&registry);
     let mut history = History::start(&mut sim);
-    history.advance(&mut sim, SimTime::at(1, 0, 0));
+    history.advance(&mut sim, SimTime::at(3, 0, 0));
 
     let mut linked = 0;
     let mut forced = 0;
@@ -392,7 +394,10 @@ fn gantt_links_tasks_and_decisions() {
         }
     }
     assert!(linked > 50, "{linked}");
-    // Am Montag schließt die Bäckerei um 13:00 mit Kundschaft im Laden.
+    // Die Bäckerei schließt um 13:00; mindestens einmal von Montag bis
+    // Mittwoch steht dann noch jemand im Laden und wird hinausgeführt.
+    // Ein einzelner Tag reicht nicht: Seit dem zweiten Kiosk-Stehtisch
+    // (#93) ist der Montag-Laden um 13:00 auf diesem Seed schon leer.
     assert!(forced > 0, "kein erzwungenes shop.leave");
 
     // Sofortiger Abbruch (Dauer 0) bekommt trotzdem eine 1-Minuten-Marke.
@@ -498,4 +503,627 @@ fn goods_events_as_text() {
     bar.goods.push("nimmt bread".into());
     let sim = SimWorld::new(1, &registry());
     assert!(task_tooltip(&bar, &sim).contains("nimmt bread"));
+}
+
+#[test]
+fn gantt_wait_and_queue_phases_and_tooltips() {
+    use city_core::{AgentId, ItemId};
+    use city_sim::{ReturnCause, TaskEvent, TaskEventKind};
+
+    let reg = registry();
+    let empty_sim = SimWorld::new(1, &reg);
+    let agent = AgentId(1);
+    let queue_obj = ObjectId(10);
+    let register_obj = ObjectId(11);
+    let ev = |at: SimTime,
+              task_id: &str,
+              step: u16,
+              object_id: Option<ObjectId>,
+              interaction_id: Option<&str>,
+              kind: TaskEventKind| TaskEvent {
+        at,
+        agent,
+        task_id: task_id.into(),
+        step,
+        object_id,
+        interaction_id: interaction_id.map(str::to_owned),
+        kind,
+    };
+
+    // 1) Echte Ereignisfolge durch `History::apply_event`:
+    //    Started -> StepStarted -> QueueJoined -> QueueLeft -> Arrived -> Finished
+    //    -> GoodsReturned(TaskEnded) im selben Tick.
+    let mut hist = History::default();
+    let t0 = SimTime::at(0, 8, 0);
+    let t1 = SimTime::at(0, 8, 5);
+    let t2 = SimTime::at(0, 8, 10);
+    let t3 = SimTime::at(0, 8, 13);
+    for event in [
+        ev(
+            t0,
+            "shop.buy",
+            0,
+            None,
+            None,
+            TaskEventKind::Started {
+                route_ticks: 5 * SimTime::TICKS_PER_MINUTE,
+            },
+        ),
+        ev(
+            t0,
+            "shop.buy",
+            0,
+            Some(queue_obj),
+            None,
+            TaskEventKind::StepStarted {
+                route_ticks: 5 * SimTime::TICKS_PER_MINUTE,
+            },
+        ),
+        ev(
+            t1,
+            "shop.buy",
+            0,
+            Some(queue_obj),
+            None,
+            TaskEventKind::QueueJoined {
+                queue: queue_obj,
+                position: 2,
+                expected_wait_ticks: 3 * SimTime::TICKS_PER_MINUTE,
+            },
+        ),
+        ev(
+            t2,
+            "shop.buy",
+            0,
+            Some(queue_obj),
+            None,
+            TaskEventKind::QueueLeft {
+                queue: queue_obj,
+                served: true,
+            },
+        ),
+        ev(
+            t2,
+            "shop.buy",
+            1,
+            Some(register_obj),
+            Some("checkout.pay"),
+            TaskEventKind::StepStarted { route_ticks: 0 },
+        ),
+        ev(
+            t2,
+            "shop.buy",
+            1,
+            Some(register_obj),
+            Some("checkout.pay"),
+            TaskEventKind::Arrived { ends_at: t3 },
+        ),
+        ev(
+            t3,
+            "shop.buy",
+            1,
+            Some(register_obj),
+            Some("checkout.pay"),
+            TaskEventKind::StepFinished,
+        ),
+        ev(t3, "shop.buy", 1, None, None, TaskEventKind::Finished),
+        ev(
+            t3,
+            "shop.buy",
+            1,
+            None,
+            None,
+            TaskEventKind::GoodsReturned {
+                item: ItemId(1),
+                good: "bread".into(),
+                qty: 1,
+                cause: ReturnCause::TaskEnded,
+            },
+        ),
+    ] {
+        hist.apply_event(&event);
+    }
+    let ah = &hist.agents[&agent];
+    assert_eq!(ah.tasks.len(), 1);
+    let gantt = gantt_day(None, &ah.tasks, 0, SimTime::at(0, 8, 20));
+    assert_eq!(
+        spans(&gantt.tasks),
+        vec![
+            (480.0, 485.0, BarKind::Travel),
+            (485.0, 490.0, BarKind::Queued),
+            (490.0, 493.0, BarKind::Interaction),
+        ]
+    );
+    let summary = day_summary(ah, 0, SimTime::at(0, 8, 20));
+    assert_eq!(summary.travel_minutes, 5.0);
+    assert_eq!(summary.queued_minutes, 5.0);
+    assert_eq!(summary.interaction_minutes, 3.0);
+    assert_eq!(summary.aborts, 0);
+    let tip = task_tooltip(&ah.tasks[0], &empty_sim);
+    assert!(tip.contains("in der Schlange"), "tooltip: {tip}");
+    assert!(tip.contains("Platz 3"), "tooltip: {tip}");
+    assert!(
+        tip.contains("gibt bread zurück (Task ohne Bezahlung beendet)"),
+        "tooltip: {tip}"
+    );
+
+    // 2) Aborted(Impatience) in der Schlange – einmal mit Dauer, einmal im selben Tick
+    //    wie QueueJoined (Phase ohne Länge, Issue #96 #1).
+    let mut hist_abort = History::default();
+    for event in [
+        ev(
+            SimTime::at(0, 9, 0),
+            "shop.buy",
+            0,
+            None,
+            None,
+            TaskEventKind::Started {
+                route_ticks: 4 * SimTime::TICKS_PER_MINUTE,
+            },
+        ),
+        ev(
+            SimTime::at(0, 9, 0),
+            "shop.buy",
+            0,
+            Some(queue_obj),
+            None,
+            TaskEventKind::StepStarted {
+                route_ticks: 4 * SimTime::TICKS_PER_MINUTE,
+            },
+        ),
+        ev(
+            SimTime::at(0, 9, 4),
+            "shop.buy",
+            0,
+            Some(queue_obj),
+            None,
+            TaskEventKind::QueueJoined {
+                queue: queue_obj,
+                position: 1,
+                expected_wait_ticks: 2 * SimTime::TICKS_PER_MINUTE,
+            },
+        ),
+        ev(
+            SimTime::at(0, 9, 9),
+            "shop.buy",
+            0,
+            Some(queue_obj),
+            None,
+            TaskEventKind::Aborted(AbortReason::Impatience),
+        ),
+        ev(
+            SimTime::at(0, 9, 9),
+            "shop.buy",
+            0,
+            None,
+            None,
+            TaskEventKind::GoodsReturned {
+                item: ItemId(2),
+                good: "bread".into(),
+                qty: 1,
+                cause: ReturnCause::Aborted(AbortReason::Impatience),
+            },
+        ),
+        // Zweiter Task: Queued bricht im selben Tick ab (Länge 0).
+        ev(
+            SimTime::at(0, 10, 0),
+            "shop.buy",
+            0,
+            None,
+            None,
+            TaskEventKind::Started {
+                route_ticks: 3 * SimTime::TICKS_PER_MINUTE,
+            },
+        ),
+        ev(
+            SimTime::at(0, 10, 0),
+            "shop.buy",
+            0,
+            Some(queue_obj),
+            None,
+            TaskEventKind::StepStarted {
+                route_ticks: 3 * SimTime::TICKS_PER_MINUTE,
+            },
+        ),
+        ev(
+            SimTime::at(0, 10, 3),
+            "shop.buy",
+            0,
+            Some(queue_obj),
+            None,
+            TaskEventKind::QueueJoined {
+                queue: queue_obj,
+                position: 0,
+                expected_wait_ticks: SimTime::TICKS_PER_MINUTE,
+            },
+        ),
+        ev(
+            SimTime::at(0, 10, 3),
+            "shop.buy",
+            0,
+            Some(queue_obj),
+            None,
+            TaskEventKind::Aborted(AbortReason::Interrupted),
+        ),
+    ] {
+        hist_abort.apply_event(&event);
+    }
+    let ah_abort = &hist_abort.agents[&agent];
+    let gantt_abort = gantt_day(None, &ah_abort.tasks, 0, SimTime::at(0, 11, 0));
+    assert_eq!(
+        spans(&gantt_abort.tasks),
+        vec![
+            (540.0, 544.0, BarKind::Travel),
+            (544.0, 549.0, BarKind::Queued),
+            (548.0, 549.0, BarKind::Aborted),
+            (600.0, 603.0, BarKind::Travel),
+            (602.0, 603.0, BarKind::Aborted),
+        ]
+    );
+    let sum_abort = day_summary(ah_abort, 0, SimTime::at(0, 11, 0));
+    assert_eq!(sum_abort.aborts, 2);
+    assert_eq!(sum_abort.queued_minutes, 5.0);
+    let tip_abort = task_tooltip(&ah_abort.tasks[0], &empty_sim);
+    assert!(
+        tip_abort.contains("gibt bread zurück (Ungeduld)"),
+        "tooltip: {tip_abort}"
+    );
+    assert!(
+        tip_abort.contains("Abgebrochen um 09:09: Ungeduld"),
+        "tooltip: {tip_abort}"
+    );
+
+    // 3) Phase über Mitternacht + `StepDef::Wait`-Schritt (Issue #96 #5/#6).
+    let mut hist_night = History::default();
+    for event in [
+        ev(
+            SimTime::at(0, 23, 55),
+            "shift.wait",
+            0,
+            None,
+            None,
+            TaskEventKind::Started { route_ticks: 0 },
+        ),
+        ev(
+            SimTime::at(0, 23, 55),
+            "shift.wait",
+            0,
+            None,
+            None,
+            TaskEventKind::StepStarted { route_ticks: 0 },
+        ),
+        ev(
+            SimTime::at(1, 0, 10),
+            "shift.wait",
+            0,
+            None,
+            None,
+            TaskEventKind::StepFinished,
+        ),
+        // Sofort erledigter 0-Tick-Schritt darf keine leere Wartephase hinterlassen.
+        ev(
+            SimTime::at(1, 0, 10),
+            "shift.wait",
+            1,
+            None,
+            None,
+            TaskEventKind::StepStarted { route_ticks: 0 },
+        ),
+        ev(
+            SimTime::at(1, 0, 10),
+            "shift.wait",
+            1,
+            None,
+            None,
+            TaskEventKind::StepFinished,
+        ),
+        ev(
+            SimTime::at(1, 0, 10),
+            "shift.wait",
+            1,
+            None,
+            None,
+            TaskEventKind::Finished,
+        ),
+    ] {
+        hist_night.apply_event(&event);
+    }
+    let ah_night = &hist_night.agents[&agent];
+    assert_eq!(ah_night.tasks[0].phases.len(), 1);
+    let d0_night = gantt_day(None, &ah_night.tasks, 0, SimTime::at(1, 1, 0));
+    let d1_night = gantt_day(None, &ah_night.tasks, 1, SimTime::at(1, 1, 0));
+    assert_eq!(
+        spans(&d0_night.tasks),
+        vec![(1435.0, 1440.0, BarKind::AwaitingPartners)]
+    );
+    assert_eq!(
+        spans(&d1_night.tasks),
+        vec![(0.0, 10.0, BarKind::AwaitingPartners)]
+    );
+    assert_eq!(
+        day_summary(ah_night, 0, SimTime::at(1, 1, 0)).waiting_minutes,
+        5.0
+    );
+    assert_eq!(
+        day_summary(ah_night, 1, SimTime::at(1, 1, 0)).waiting_minutes,
+        10.0
+    );
+
+    // 4) Echte Simulation in `mini` über Tag 1: Queue- und Partner-Wartephasen entstehen.
+    let mut sim = mini(&reg);
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, SimTime::at(1, 0, 0));
+
+    let mut saw_queued = false;
+    let mut saw_waiting = false;
+    let mut linked = 0usize;
+    for hist in history.agents.values() {
+        let gantt = gantt_day(None, &hist.tasks, 0, sim.now());
+        for bar in &gantt.tasks {
+            if bar.kind == BarKind::Queued {
+                saw_queued = true;
+            }
+            if bar.kind == BarKind::AwaitingPartners {
+                saw_waiting = true;
+            }
+            if let Some(idx) = bar.task
+                && decision_for_task(&hist.decisions, &hist.tasks[idx]).is_some()
+            {
+                linked += 1;
+            }
+        }
+    }
+    assert!(saw_queued, "Tag 1 in mini sollte Queued-Balken enthalten");
+    assert!(
+        saw_waiting,
+        "Tag 1 in mini sollte AwaitingPartners-Balken enthalten"
+    );
+    assert!(linked > 0);
+}
+
+#[test]
+fn inventory_overview_and_unpaid_highlighting() {
+    use city_core::Money;
+    use city_sim::{ItemStatus, Items};
+
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let mut saw_unpaid_snapshot = false;
+
+    for minute in 0..SimTime::TICKS_PER_DAY / SimTime::TICKS_PER_MINUTE {
+        sim.run_until(
+            SimTime::from_ticks(minute * SimTime::TICKS_PER_MINUTE),
+            false,
+        );
+        let has_unpaid = sim
+            .world()
+            .resource::<Items>()
+            .iter()
+            .any(|(_, item)| matches!(item.status, ItemStatus::Unpaid { .. }));
+        if has_unpaid {
+            saw_unpaid_snapshot = true;
+            break;
+        }
+    }
+    assert!(
+        saw_unpaid_snapshot,
+        "Auf Tag 1 sollte mindestens ein Bewohner vor dem Bezahlen unbezahlte Ware tragen"
+    );
+
+    let rows = agent_rows(&sim, &reg);
+    let unpaid_rows: Vec<_> = rows.iter().filter(|r| r.unpaid_qty > 0).collect();
+    assert!(!unpaid_rows.is_empty());
+    for r in &unpaid_rows {
+        assert!(r.bag_qty >= r.unpaid_qty);
+        assert!(r.unpaid_summary.is_some());
+    }
+
+    let filter = AgentFilter {
+        unpaid_only: true,
+        ..Default::default()
+    };
+    let filtered: Vec<_> = rows.iter().filter(|r| filter.matches(r)).collect();
+    assert_eq!(filtered.len(), unpaid_rows.len());
+
+    let detail = agent_detail(&sim, &reg, unpaid_rows[0].id).unwrap();
+    assert!(
+        detail
+            .bag
+            .iter()
+            .any(|item| item.unpaid.is_some() && item.status_label == "unbezahlt")
+    );
+
+    let inv = inventory_overview(&sim, &reg);
+    assert!(inv.unpaid_posts > 0);
+    assert!(inv.unpaid_qty > 0);
+    assert!(inv.unpaid_value > Money::ZERO);
+    assert!(!inv.agents.is_empty());
+    assert!(inv.agents[0].unpaid_qty > 0);
+    assert_eq!(
+        inv.agents[0].items,
+        agent_bag(&sim, &reg, inv.agents[0].agent)
+    );
+    assert!(inv.businesses.iter().any(|b| b.business == "mini/bakery"));
+    assert!(inv.businesses.iter().any(|b| b.business == "mini/kiosk"));
+    assert!(
+        inv.businesses
+            .iter()
+            .any(|b| b.total_unpaid_carried > 0 && !b.unpaid_carried_by_good.is_empty())
+    );
+    assert_eq!(inv.all_items.len(), inv.total_items);
+    assert_eq!(
+        inv.total_items,
+        sim.world().resource::<Items>().iter().count()
+    );
+    assert_eq!(
+        inv.total_qty,
+        inv.all_items.iter().map(|i| i.qty).sum::<u32>()
+    );
+
+    assert!(inv.businesses.iter().any(|b| !b.displays.is_empty()));
+    for biz in &inv.businesses {
+        let display_sum: u32 = biz.displays.iter().map(|d| d.total_qty).sum();
+        assert_eq!(biz.total_in_displays, display_sum);
+        assert_eq!(
+            biz.stock_by_good.values().sum::<u32>(),
+            biz.total_in_displays
+        );
+        for disp in &biz.displays {
+            for item in &disp.items {
+                assert_eq!(item.status_label, "Bestand");
+            }
+        }
+    }
+
+    // Im Laufe von Tag 1 landet zurückgelegte Ware in der Auslage (`ItemStatus::Owned`
+    // eines Betriebs -> Status-Label „Bestand“, nicht „bezahlt“, Issue #96 #2/#8).
+    let mut saw_display_stock = inv.businesses.iter().any(|b| b.total_in_displays > 0);
+    if !saw_display_stock {
+        let start_min = sim.now().ticks() / SimTime::TICKS_PER_MINUTE;
+        for minute in (start_min + 1)..=SimTime::TICKS_PER_DAY / SimTime::TICKS_PER_MINUTE {
+            sim.run_until(
+                SimTime::from_ticks(minute * SimTime::TICKS_PER_MINUTE),
+                false,
+            );
+            let has_display_item = sim.world().resource::<Items>().iter().any(|(_, item)| {
+                matches!(item.location, city_sim::ItemLocation::InObject { .. })
+                    && matches!(item.owner, Some(city_sim::AccountId::Business(_)))
+            });
+            if has_display_item {
+                let stock_inv = inventory_overview(&sim, &reg);
+                for biz in &stock_inv.businesses {
+                    let display_sum: u32 = biz.displays.iter().map(|d| d.total_qty).sum();
+                    assert_eq!(biz.total_in_displays, display_sum);
+                    assert_eq!(
+                        biz.stock_by_good.values().sum::<u32>(),
+                        biz.total_in_displays
+                    );
+                    for disp in &biz.displays {
+                        for item in &disp.items {
+                            saw_display_stock = true;
+                            assert_eq!(item.status_label, "Bestand");
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    }
+    assert!(
+        saw_display_stock,
+        "Im Laufe von Tag 1 sollte mindestens einmal Auslagenbestand im Betrieb liegen"
+    );
+
+    // Am Ende von Tag 1: Auslagenbestand-Summen und Kühlschrank-Labels prüfen (Issue #96 #2/#8).
+    sim.run_until(SimTime::at(1, 0, 0), false);
+    let end_inv = inventory_overview(&sim, &reg);
+    assert!(end_inv.total_fridges > 0);
+    assert!(end_inv.businesses.iter().any(|b| !b.displays.is_empty()));
+    for biz in &end_inv.businesses {
+        let display_sum: u32 = biz.displays.iter().map(|d| d.total_qty).sum();
+        assert_eq!(biz.total_in_displays, display_sum);
+        assert_eq!(
+            biz.stock_by_good.values().sum::<u32>(),
+            biz.total_in_displays
+        );
+        for disp in &biz.displays {
+            for item in &disp.items {
+                assert_eq!(item.status_label, "Bestand");
+            }
+        }
+    }
+    for obj in &end_inv.objects {
+        for item in &obj.items {
+            assert_eq!(item.status_label, "bezahlt");
+        }
+    }
+}
+
+#[test]
+fn goods_counters_daily_and_total_summary() {
+    use city_core::Money;
+    use city_sim::{GoodsCounters, Items, ReturnCause};
+
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, SimTime::at(1, 12, 0));
+
+    // 1) Tageswechsel-Schnappschuss gegen unabhängigen Lauf bei `at(1, 0, 0)` prüfen.
+    let mut ref_sim = mini(&reg);
+    ref_sim.run_until(SimTime::at(1, 0, 0), false);
+    assert_eq!(
+        history.goods_at_day_start.get(&1),
+        Some(ref_sim.world().resource::<Items>().counters()),
+        "goods_at_day_start[1] muss exakt dem Stand um 00:00 an Tag 2 entsprechen"
+    );
+
+    // 2) Live-Zweig mitten an Tag 2 (`day == sim.now().day()`).
+    let d1_mid = goods_counters_for_day(&history, &sim, &reg, 1);
+    let d1_expected = goods_counters_diff(
+        &history.goods_at_day_start[&1],
+        sim.world().resource::<Items>().counters(),
+        &sim,
+        &reg,
+    );
+    assert_eq!(d1_mid, d1_expected);
+    assert!(d1_mid.total_sold > 0);
+    assert!(d1_mid.total_revenue > Money::ZERO);
+
+    // 3) Weiter bis Ende Tag 2: Abgeschlossene Tage vs. Gesamt.
+    history.advance(&mut sim, SimTime::at(2, 0, 0));
+    let d0 = goods_counters_for_day(&history, &sim, &reg, 0);
+    let d1 = goods_counters_for_day(&history, &sim, &reg, 1);
+    let total = goods_counters_total(&sim, &reg);
+
+    assert!(d0.total_sold > 0);
+    assert!(d0.total_revenue > Money::ZERO);
+    assert!(d0.total_consumed > 0);
+    assert!(d1.total_sold >= d1_mid.total_sold);
+    assert_eq!(d0.total_sold + d1.total_sold, total.total_sold);
+    assert_eq!(
+        Money::from_cents(d0.total_revenue.cents() + d1.total_revenue.cents()),
+        total.total_revenue
+    );
+    assert!(
+        total.conservation_gaps.is_empty(),
+        "Waren-Erhaltung verletzt: {:?}",
+        total.conservation_gaps
+    );
+    assert_eq!(total.ownerless, 0);
+
+    // 4) `returns_by_cause` und `safety_net` mit handgebauten `GoodsCounters`.
+    let before = GoodsCounters::default();
+    let mut after = GoodsCounters::default();
+    after.returned.insert(
+        (
+            "bread".into(),
+            ReturnCause::Aborted(AbortReason::Impatience),
+        ),
+        2,
+    );
+    after
+        .returned
+        .insert(("snack".into(), ReturnCause::TaskEnded), 1);
+    let diff = goods_counters_diff(&before, &after, &sim, &reg);
+    assert_eq!(diff.total_returned, 3);
+    assert_eq!(diff.returns_by_cause.get("Ungeduld"), Some(&2));
+    assert_eq!(
+        diff.returns_by_cause.get("Task ohne Bezahlung beendet"),
+        Some(&1)
+    );
+    let impatience = diff
+        .returns
+        .iter()
+        .find(|r| r.good == "bread")
+        .expect("bread-Rückgabe vorhanden");
+    assert_eq!(impatience.qty, 2);
+    assert!(!impatience.safety_net);
+    let safety = diff
+        .returns
+        .iter()
+        .find(|r| r.good == "snack")
+        .expect("snack-Rückgabe vorhanden");
+    assert_eq!(safety.qty, 1);
+    assert!(safety.safety_net);
 }
