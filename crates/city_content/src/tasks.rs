@@ -35,6 +35,10 @@ pub enum BindingSource {
     /// Der nächstgelegene bekannte, erreichbare und bei Ankunft zugängliche
     /// Ort mit diesem Raumtyp (`RoomDef::kind`, z. B. `"bakery"`).
     BestPlaceOfType(String),
+    /// Objekt des eigenen Handwerker-Auftrags (Status zugeteilt oder
+    /// unterwegs, Issue #54) als Objekt-Binding. Ohne Auftrag nicht
+    /// auflösbar: Der Task ist dann kein Kandidat.
+    AssignedJob,
 }
 
 /// Bedingung für den ganzen Task, geprüft vor der Wahl.
@@ -216,10 +220,11 @@ pub fn binding_name(reference: &str) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
-/// Art eines Bindings in der Ladeprüfung: `bind_at_start` liefert einen Ort,
-/// `bind` ein Objekt (bei `Queue` das bediente Objekt, bei einer Interaktion
-/// mit Waren-Bindung, `binds_item`, den Posten); Eingaben (`inputs`) und Bindings,
-/// die nach `FirstOf` je nach Alternative verschieden sind, bleiben offen.
+/// Art eines Bindings in der Ladeprüfung: `bind_at_start` liefert einen Ort
+/// (mit `AssignedJob` ein Objekt), `bind` ein Objekt (bei `Queue` das bediente
+/// Objekt, bei einer Interaktion mit Waren-Bindung, `binds_item`, den Posten);
+/// Eingaben (`inputs`) und Bindings, die nach `FirstOf` je nach Alternative
+/// verschieden sind, bleiben offen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BindingKind {
     Place,
@@ -336,7 +341,12 @@ fn validate_task(registry: &Registry, task: &TaskDef) -> Result<(), ContentError
                 format!("BestPlaceOfType für `{name}` ohne Raumtyp"),
             ));
         }
-        bound.insert(name.clone(), BindingKind::Place);
+        // `AssignedJob` bindet das Objekt des Auftrags (Issue #54).
+        let kind = match source {
+            BindingSource::AssignedJob => BindingKind::Object,
+            BindingSource::Home | BindingSource::BestPlaceOfType(_) => BindingKind::Place,
+        };
+        bound.insert(name.clone(), kind);
     }
     for input in &task.inputs {
         if bound.insert(input.clone(), BindingKind::Open).is_some() {

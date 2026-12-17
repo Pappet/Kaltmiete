@@ -1430,6 +1430,10 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // Mitglied), also startet `foodbank.take` nie. Den Weg prüfen
             // die Tafel-Tests in `household/tests.rs`.
             .filter(|id| id.as_str() != "foodbank.take")
+            // Reparaturen (Issue #54) laufen nur als Schritt von `craft.job`
+            // (`MayModify`, kein impliziter Kandidat); in `mini_7_tage` fällt
+            // nichts aus, und bis 2.8b gibt es keinen Handwerker.
+            .filter(|id| !crate::ai::modifies_object(&reg.interactions[id.as_str()]))
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft

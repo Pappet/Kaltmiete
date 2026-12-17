@@ -11,7 +11,7 @@
 //! der Simulation dürfen unvollständige Wohnungen haben.
 
 use crate::district::{AccessRule, DistrictDef, DistrictLayout, OutdoorZoneKind, PlaceCategory};
-use crate::district::{GRID_CELL_METERS, UnitKind};
+use crate::district::{GRID_CELL_METERS, Occupancy, UnitKind};
 use crate::registry::{ContentError, Registry};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -583,6 +583,22 @@ fn check_references(registry: &Registry, rules: Option<&ValidationRules>, out: &
                 .map(|m| m.kind.as_str())
         })
         .collect();
+    // Rollen mit Inhabern in einem Viertel: Nur sie brauchen einen
+    // Arbeitsort. Eine Rolle ohne Inhaber ist vorbereiteter Content, etwa der
+    // Handwerker vor seiner Werkstatt in `mini` (Issue #54, Entwurf 2.8
+    // Regel 4).
+    let held_roles: BTreeSet<&str> = registry
+        .districts()
+        .values()
+        .flat_map(|def| &def.buildings)
+        .flat_map(|b| &b.units)
+        .filter_map(|u| match &u.occupancy {
+            Some(Occupancy::Household { members }) => Some(members),
+            _ => None,
+        })
+        .flatten()
+        .map(String::as_str)
+        .collect();
     for role in registry.roles.values() {
         if !registry.interactions.is_empty() {
             for tag in &role.duty_tags {
@@ -612,6 +628,7 @@ fn check_references(registry: &Registry, rules: Option<&ValidationRules>, out: &
             }
         }
         if let Some(kind) = &role.workplace_kind
+            && held_roles.contains(role.id.as_str())
             && !place_kinds.contains(kind.as_str())
         {
             out.push(error(

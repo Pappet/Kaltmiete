@@ -666,6 +666,7 @@ impl Registry {
         check_goods(self, issues);
         check_businesses(self, issues);
         check_tasks(self, issues);
+        crate::maintenance::check_maintenance(self, issues);
         self.check_district_references(issues);
         self.check_households(issues);
         if let Some(names) = &self.names {

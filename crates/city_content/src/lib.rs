@@ -8,6 +8,7 @@ mod business;
 mod defs;
 mod district;
 mod goods;
+mod maintenance;
 mod names;
 mod objects;
 mod registry;
@@ -32,6 +33,7 @@ pub use district::{
 pub use goods::{
     GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG, taken_good,
 };
+pub use maintenance::{REPAIR_TAG, TOOLBOX_TAG};
 pub use names::{Gender, NameLists};
 pub use objects::{
     Actor, DurationSpec, ExecutionMode, GameDuration, Interaction, InteractionsFile,

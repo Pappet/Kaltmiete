@@ -908,3 +908,179 @@ fn placed_object_start_state_is_checked() {
         "{report}"
     );
 }
+
+/// Issue #54, Ladeprüfung 2.8 Regel 2: Ein ausfallfähiger Typ führt
+/// `broken`, hat eine Reparatur (Tag `repair`) und einen Eintrag in
+/// `maintenance.repairs`, dessen Ersatzteil eine Ware ist. Ein Typ ohne
+/// Ausfallschwelle braucht nichts davon.
+#[test]
+fn failing_type_needs_repair_and_part() {
+    let mut v = validator();
+    let reg = v.registry_mut();
+    // Hahn ohne Reparatur, Herd ohne Eintrag, Bett ohne `broken`.
+    reg.objects
+        .get_mut("faucet")
+        .unwrap()
+        .interactions
+        .retain(|i| i != "repair.faucet");
+    reg.balance.maintenance.repairs.remove("stove");
+    reg.objects.get_mut("bed").unwrap().state.remove("broken");
+    // Heizung mit unbekanntem Ersatzteil.
+    reg.balance
+        .maintenance
+        .repairs
+        .get_mut("radiator")
+        .unwrap()
+        .part = "unobtainium".into();
+    let report = v.report();
+    let ids: BTreeSet<&str> = report.findings.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        BTreeSet::from(["bed", "faucet", "radiator", "stove"]),
+        "{report}"
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|f| f.severity == Severity::Error)
+    );
+    let text = report.to_string();
+    assert!(
+        text.contains("keine Interaktion mit Tag `repair`"),
+        "{report}"
+    );
+    assert!(
+        text.contains("keinen Eintrag in `maintenance.repairs`"),
+        "{report}"
+    );
+    assert!(text.contains("kein Zustandsfeld `broken"), "{report}");
+    assert!(
+        text.contains("Ersatzteil `unobtainium` ist keine Ware"),
+        "{report}"
+    );
+
+    // Ohne Verschleiß (Toilette, Profil 0) fällt nichts aus, auch mit
+    // Schwelle: keine Pflicht.
+    let mut v = validator();
+    let toilet = v.registry_mut().objects.get_mut("toilet").unwrap();
+    toilet.state.remove("broken");
+    toilet.wear.failure_below = 30;
+    let report = v.report();
+    assert!(report.findings.is_empty(), "{report}");
+}
+
+/// Issue #54, Ladeprüfung 2.8 Regel 3 (vorläufig für M2): `MayModify` nur
+/// ohne Spielermodus.
+#[test]
+fn may_modify_without_player_mode() {
+    let mut v = validator();
+    v.registry_mut()
+        .interactions
+        .get_mut("repair.stove")
+        .unwrap()
+        .modes
+        .push(city_content::ExecutionMode::PlayerAuto);
+    let report = v.report();
+    assert_only(&report, Rule::Schema, &["repair.stove"]);
+    assert!(
+        report.to_string().contains("MayModify mit Spielermodus"),
+        "{report}"
+    );
+}
+
+/// Issue #54, Ladeprüfung 2.8 Regel 4: bekannte Politiken und eine bekannte
+/// Rolle des Handwerksbetriebs. Ein Eigentümer, den kein Viertel kennt, ist
+/// kein Fehler.
+#[test]
+fn maintenance_policies_and_role_are_known() {
+    let mut v = validator();
+    let m = &mut v.registry_mut().balance.maintenance;
+    m.owners.insert("landlord_c".into(), "großzügig".into());
+    m.owners.insert("nobody".into(), "normal".into());
+    m.default_policy = "irgendwie".into();
+    m.craft.role = "plumber".into();
+    let report = v.report();
+    assert_only(&report, Rule::References, &["landlord_c", "maintenance"]);
+    let text = report.to_string();
+    assert!(text.contains("unbekannte Politik `großzügig`"), "{report}");
+    assert!(text.contains("unbekannte Politik `irgendwie`"), "{report}");
+    assert!(text.contains("unbekannte Rolle `plumber`"), "{report}");
+}
+
+/// Issue #54, Ladeprüfung 2.8 Regel 8: Ausrüstung (Ersatzteil und Werkzeug)
+/// trägt keinen Tag, den ein Einlagern oder Verzehren außerhalb einer
+/// Reparatur nimmt. Der Verzehr in `repair.*` selbst ist erlaubt.
+#[test]
+fn equipment_goods_are_never_stored_or_eaten() {
+    let mut v = validator();
+    let reg = v.registry_mut();
+    reg.goods
+        .get_mut("spare_parts")
+        .unwrap()
+        .tags
+        .push("food".into());
+    reg.goods
+        .get_mut("tools")
+        .unwrap()
+        .tags
+        .push("ingredient".into());
+    let report = v.report();
+    assert_only(&report, Rule::Schema, &["spare_parts", "tools"]);
+    assert!(report.findings.iter().all(|f| f.scope == "goods.ron"));
+    assert!(
+        report.to_string().contains("Ausrüstung des Handwerkers"),
+        "{report}"
+    );
+}
+
+/// Issue #54, Ladeprüfung 2.8 Regel 7: `AssignedJob` bindet ein Objekt
+/// (dort darf `Wait(ObjectFlag)` lesen), `Home` einen Ort.
+#[test]
+fn assigned_job_binds_an_object() {
+    let mut v = validator();
+    v.registry_mut()
+        .load_tasks_str(
+            r#"
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.wait_for_job",
+            name: "Auf den Auftrag warten",
+            bind_at_start: { "job": AssignedJob },
+            steps: [ Wait(until: ObjectFlag("$job", "broken", false), timeout: Minutes(5)) ],
+            max_duration: Minutes(30),
+        ),
+        Task(
+            id: "test.wait_at_home",
+            name: "Warten an einem Ort",
+            bind_at_start: { "job": Home },
+            steps: [ Wait(until: ObjectFlag("$job", "broken", false), timeout: Minutes(5)) ],
+            max_duration: Minutes(30),
+        ),
+    ],
+)
+"#,
+        )
+        .unwrap();
+    let report = v.report();
+    assert_only(&report, Rule::References, &["test.wait_at_home"]);
+}
+
+/// Regel 7 mit Issue #54: Eine Rolle ohne Inhaber (der Handwerker vor seiner
+/// Werkstatt) braucht keinen Arbeitsort; sobald ein Haushalt sie hat, schon.
+#[test]
+fn workplace_kind_only_for_held_roles() {
+    let mut v = validator();
+    assert!(v.report().findings.is_empty());
+    let mut def = fixture();
+    for unit in def.buildings.iter_mut().flat_map(|b| &mut b.units) {
+        if let Some(city_content::Occupancy::Household { members }) = &mut unit.occupancy {
+            members.push("craftsman".into());
+        }
+    }
+    v.add_district(def);
+    let report = v.report();
+    assert_only(&report, Rule::References, &["craftsman"]);
+    assert!(report.to_string().contains("`craft_shop`"), "{report}");
+}

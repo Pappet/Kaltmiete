@@ -17,7 +17,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "sleep", offset: (0.0, 0.0, 0.0), facing: 0.0, pose: Lie, binding: Any),
             ],
-            interactions: ["bed.sleep"],
+            interactions: ["bed.sleep", "repair.bed"],
             price: 220,
         ),
         ObjectType(
@@ -61,7 +61,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "cook", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
             ],
-            interactions: ["stove.cook", "stove.cook_player"],
+            interactions: ["stove.cook", "stove.cook_player", "repair.stove"],
             price: 340,
         ),
         ObjectType(
@@ -74,14 +74,14 @@ ObjectsFile(
             slots: [
                 Slot(id: "use", offset: (0.0, 0.0, 0.6), facing: 180.0, pose: Stand, binding: Any),
             ],
-            interactions: ["faucet.drink", "faucet.wash_hands"],
+            interactions: ["faucet.drink", "faucet.wash_hands", "repair.faucet"],
             price: 90,
         ),
         // Heizquelle (Raumklima 2.7, Notiz 0023): eine je Wohnung, Laden und
         // Gemeindezentrum; sie heizt alle Räume ihrer Einheit. Läuft sie (`on`)
         // und ist nicht `broken`, nähern sich die Räume `target_temp` an, sonst
-        // der Außentemperatur. Interaktionen (regeln, entlüften, reparieren)
-        // und die Auswertung von `wear` folgen mit 2.8.
+        // der Außentemperatur. Verschleiß und Reparatur seit 2.8 (Issue #54);
+        // Regeln und Entlüften folgen später.
         ObjectType(
             id: "radiator",
             name: "Heizkörper",
@@ -92,7 +92,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "work", offset: (0.0, 0.0, 0.6), facing: 180.0, pose: Kneel, binding: Any),
             ],
-            interactions: [],
+            interactions: ["repair.radiator"],
             price: 180,
         ),
         ObjectType(
@@ -168,6 +168,20 @@ ObjectsFile(
                 Slot(id: "work", offset: (0.0, 0.0, 0.0), facing: 0.0, pose: Stand, binding: Any),
             ],
             interactions: ["work.commuter_shift"],
+            price: 0,
+        ),
+        // Werkbank des Handwerksbetriebs in der Außenwelt (Issue #54, #61 Q5).
+        // Kein Modell: Der Betrieb ist abstrakt wie der Arbeitsplatz der
+        // Pendler.
+        ObjectType(
+            id: "craft_bench",
+            name: "Werkbank (Handwerksbetrieb)",
+            model: "",
+            state: {},
+            slots: [
+                Slot(id: "work", offset: (0.0, 0.0, 0.0), facing: 0.0, pose: Stand, binding: Any),
+            ],
+            interactions: ["craft.standby", "craft.prepare", "craft.report"],
             price: 0,
         ),
         ObjectType(

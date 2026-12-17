@@ -254,5 +254,23 @@ TasksFile(
             ],
             max_duration: Minutes(10),
         ),
+        // Auftrag ausführen (Issue #54, 2.8). Nur mit zugeteiltem Auftrag
+        // auflösbar (`AssignedJob`). Der erste Schritt liegt in der Werkstatt:
+        // So gilt der Handwerker beim Bewerten als Personal am Ort, und der
+        // Pflicht-Term greift.
+        Task(
+            id: "craft.job",
+            name: "Auftrag ausführen",
+            bind_at_start: { "shop": BestPlaceOfType("craft_shop"), "job": AssignedJob },
+            conditions: [ HasRole("craftsman") ],
+            advertises: { "duty": 60 },
+            allowed_in: ["work", "craft.job"],
+            steps: [
+                Interact(id: "craft.prepare", at: "$shop"),
+                Interact(tag: "repair", at: "$job"),
+                Interact(id: "craft.report", at: "$shop"),
+            ],
+            max_duration: Hours(4),
+        ),
     ],
 )

@@ -111,7 +111,7 @@ impl ChoreKind {
             .values()
             .filter_map(|s| match s {
                 BindingSource::BestPlaceOfType(kind) => Some(kind.clone()),
-                BindingSource::Home => None,
+                BindingSource::Home | BindingSource::AssignedJob => None,
             })
             .collect();
         place_kinds.sort();

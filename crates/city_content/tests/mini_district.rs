@@ -34,6 +34,19 @@ fn mini(reg: &Registry) -> (&DistrictDef, &DistrictLayout) {
     )
 }
 
+/// Rollen der Bewohner des Viertels.
+fn held_roles(def: &DistrictDef) -> std::collections::BTreeSet<&str> {
+    apartments(def)
+        .into_iter()
+        .filter_map(|(_, u)| match u.occupancy.as_ref() {
+            Some(Occupancy::Household { members }) => Some(members),
+            _ => None,
+        })
+        .flatten()
+        .map(String::as_str)
+        .collect()
+}
+
 fn apartments(def: &DistrictDef) -> Vec<(&str, &UnitDef)> {
     def.buildings
         .iter()
@@ -306,7 +319,8 @@ fn flats_are_furnished_for_their_households() {
 #[test]
 fn staff_rooms_and_workplaces() {
     let reg = registry();
-    let (_, layout) = mini(&reg);
+    let (def, layout) = mini(&reg);
+    let held = held_roles(def);
     let outsider = AccessContext::default();
     for (staff, rooms) in [
         ("bakery", ["bakehouse", "bakery_staff_room"].as_slice()),
@@ -322,7 +336,9 @@ fn staff_rooms_and_workplaces() {
             assert!(!layout.can_enter(p, &outsider), "Fremde → {room}");
         }
     }
-    for role in reg.roles.values() {
+    // Nur Rollen mit Inhabern in `mini` (der Handwerker bekommt seine
+    // Werkstatt erst mit 2.8b, Issue #54).
+    for role in reg.roles.values().filter(|r| held.contains(r.id.as_str())) {
         let Some(kind) = role.workplace_kind.as_deref() else {
             continue;
         };
@@ -409,7 +425,13 @@ fn workplaces_have_a_duty_slot_for_every_worker() {
             }
         }
     }
-    for role in reg.roles.values() {
+    // Rollen ohne Inhaber in `mini` (Handwerker bis 2.8b, Issue #54) haben
+    // keinen Arbeitsort.
+    for role in reg
+        .roles
+        .values()
+        .filter(|r| workers.contains_key(r.id.as_str()))
+    {
         let Some(kind) = role.workplace_kind.as_deref() else {
             continue;
         };

@@ -1053,6 +1053,16 @@ pub(crate) fn is_staff_at(
     })
 }
 
+/// Verlangt die Interaktion das Recht, das Objekt zu verändern (`MayModify`,
+/// die Reparaturen `repair.*`, Issue #54)? Solche Interaktionen sind keine
+/// impliziten Kandidaten, wie Waren-Wechsel (`goods::moves_goods`).
+pub(crate) fn modifies_object(interaction: &city_content::Interaction) -> bool {
+    interaction
+        .conditions
+        .iter()
+        .any(|c| matches!(c, city_core::rules::Condition::MayModify))
+}
+
 /// Zugang ohne Öffnungszeiten (für Wege; Öffnungszeiten zählen erst beim Betreten).
 fn static_access(ctx: &AccessContext) -> AccessContext {
     AccessContext {
@@ -1117,6 +1127,8 @@ fn resolve_binding_source(
             here,
             depart,
         ),
+        // Aufträge an Handwerker gibt es erst mit `craft.rs` (Issue #54).
+        BindingSource::AssignedJob => None,
     }
 }
 
@@ -1532,6 +1544,12 @@ fn score_agent(
                 if goods::moves_goods(interaction) {
                     continue;
                 }
+                // Reparaturen nur als Taskschritt (Issue #54, Entwurf 6.4):
+                // `MayModify` verlangt einen Auftrag, und `craft.job` hält
+                // Vorbereitung, Reparatur und Abschluss zusammen.
+                if modifies_object(interaction) {
+                    continue;
+                }
                 // Weckreiz (Notiz 0016): Wer ein Bedürfnis schon fast
                 // ausgeschöpft hat, wird bald wieder geweckt.
                 let need_wake = need_wake_time(interaction, &view.needs, rates, view.now);
@@ -1914,6 +1932,8 @@ fn score_defined_task(
             BindingSource::BestPlaceOfType(kind) => {
                 best_place_of_type(&view.routes(places), candidates, kind, here, view.now)
             }
+            // Aufträge an Handwerker gibt es erst mit `craft.rs` (Issue #54).
+            BindingSource::AssignedJob => None,
         }?;
         bindings.insert(name.clone(), value);
     }
