@@ -1384,7 +1384,9 @@ fn scenario_with_unknown_district_is_rejected() {
 }
 
 /// Lasttest #17: Das Szenario legt zehn Exemplare des Mini-Viertels an
-/// (300 Bewohner, 14 Tage).
+/// (300 Bewohner, 14 Tage). Seit #105 (E6) prüft es auch die Grenzen der
+/// Hungerfalle: Hunger unter 5 höchstens 240 min, Energie unter 10 höchstens
+/// 120 min am Stück.
 #[test]
 fn load_scenario_has_ten_districts() {
     let (config, registry) = scenario("last_300.ron");
@@ -1393,6 +1395,14 @@ fn load_scenario_has_ten_districts() {
     assert_eq!(config.districts[9], "mini_10");
     for id in &config.districts {
         assert!(registry.district(id).is_some(), "{id}");
+    }
+    for (need, below, max_minutes) in [("hunger", 5.0, 240), ("energy", 10.0, 120)] {
+        let expected = Expectation::CriticalNeeds {
+            needs: vec![need.to_owned()],
+            below,
+            max_minutes,
+        };
+        assert!(config.expectations.contains(&expected), "{expected:?}");
     }
 }
 
