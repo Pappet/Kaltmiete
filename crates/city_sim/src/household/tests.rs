@@ -2813,6 +2813,41 @@ fn weekday_without_window_creates_no_chore() {
     assert_eq!(pantry_stock(sim.world(), hh), 0);
 }
 
+/// #105 (Review, 1A im Rückfall Tafel → Kiosk): Zwei Wochentags-Arbeiter,
+/// Dienstag, Kasse 60 € (Tafel-berechtigt), leerer Vorrat. Um 04:00 deckt
+/// die Tafel mit `wait` (kein Mitglied hat heute ein Tafel-Fenster), also
+/// keine Aufgabe. Ab der letzten Tafel-Startzeit minus 30 min wählt der
+/// spontane Bedarf den Kiosk; auch dort hat heute niemand ein Fenster, und
+/// der Samstag ist ein Fenstertag: keine Aufgabe, nichts verfällt.
+/// Rot-Probe ohne die Prüfung in `open_on_demand`: um 13:30 eine offene
+/// Einkaufsaufgabe mit Ziel 16, um 17:35 verfallen (`NoOneAvailable`).
+#[test]
+fn food_bank_wait_blocks_kiosk_without_window() {
+    let w = crate::test_support::WEEKDAY_WORKER;
+    let (mut sim, hh, members) = food_bank_world(&[w, w], 60, 5);
+    empty_pantry(&mut sim, hh);
+    run_to_distribution(&mut sim, 1);
+    let day = &chores(&sim).days[&hh];
+    assert!(day.current.is_none(), "{day:?}");
+    assert_eq!(
+        day.cover.map(|c| (c.kind, c.wait)),
+        Some((HouseholdKind::FoodBank, true))
+    );
+    let spec = sim.world().resource::<ChoreRules>().kinds[&HouseholdKind::Groceries].clone();
+    let home = place(&sim, "apt_1_living");
+    assert!(days_to_window_day(sim.world(), &spec, home, &members, 1).is_some());
+    sim.run_until(SimTime::at(1, 20, 0), true);
+    let c = chores(&sim);
+    assert!(c.days[&hh].current.is_none(), "{:?}", c.days[&hh]);
+    assert!(
+        c.counters.opened.is_empty() && c.counters.assigned.is_empty(),
+        "{:?}",
+        c.counters
+    );
+    assert!(c.counters.expired.is_empty(), "{:?}", c.counters);
+    assert_eq!(pantry_stock(sim.world(), hh), 0);
+}
+
 /// #105 (Entwurf 4.1/2, E12): Derselbe Haushalt samstags: Deckung 7 bis zum
 /// nächsten Samstag, davon 2 Tage (bis Montag) mit vollem Satz. Auslöser
 /// 3 · 2 · 2 + 1 · 2 · 5 = 22, Ziel 26, zuständig ein Mitglied. Den Kauf

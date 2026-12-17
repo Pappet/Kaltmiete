@@ -233,7 +233,8 @@ impl ExpireReason {
 /// `InProgress::since` und `Done::at` (Zeitpunkte von Beginn und Buchung).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChoreStatus {
-    /// Offen: jedes nicht ausgeschlossene Mitglied darf, wer zuerst kommt.
+    /// Offen: jedes Mitglied darf, auch ein ausgeschlossenes (#105, E10);
+    /// wer zuerst kommt.
     /// `until` = letzte Startzeit.
     Open { until: SimTime },
     /// Zuständig ist genau `agent`; Frist `deadline` (Beginn bis dahin).
@@ -351,7 +352,8 @@ pub struct HouseholdDay {
 /// Vorschau auf Fenstertage ([`days_to_window_day`]) berechnet, an jedem Tag.
 /// Der spontane Bedarf liest sie für dieselbe Art, statt die Vorschau im
 /// 5-Minuten-Takt neu zu rechnen; für eine andere Art (Rückfall Tafel →
-/// Kiosk) rechnet er wie bisher.
+/// Kiosk) rechnet er die Menge wie bisher und prüft die Sperre 1A selbst
+/// ([`waits_for_window_day`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DayCover {
     /// Art, für die die Deckung gilt (gewählte Art, sonst der Kiosk).
@@ -1306,6 +1308,38 @@ fn day_cover(
     }
 }
 
+/// Zuständige wie um 04:00 (Entwurf 5.4): bestes Mitglied über den ganzen
+/// Tag, ohne Ausschlüsse, mit `min_window_minutes`. `None` ohne Fenster
+/// heute oder ohne Kandidaten (dann gilt der Tag als `unreliable`).
+fn dawn_candidate(
+    world: &World,
+    bal: &HouseholdBalance,
+    spec: &ChoreKind,
+    hh: &HouseholdView,
+    windows: &[Segment],
+    day: u64,
+) -> Option<(AgentId, u16, u16)> {
+    let last = last_start(windows)?;
+    let members = member_availability(world, spec, hh, windows, day, 0, &BTreeSet::new());
+    best_candidate(bal, &members, bal.min_window_minutes, last)
+}
+
+/// Sperre 1A für eine andere Art als die um 04:00 betrachtete (Rückfall
+/// Tafel → Kiosk oder umgekehrt): Hat heute kein Mitglied ein Fenster für
+/// `spec` und kommt in 7 Tagen ein Fenstertag? Dieselbe Prüfung wie in
+/// [`day_cover`] (`wait`), rein und ohne `AgentRng`.
+fn waits_for_window_day(
+    world: &World,
+    bal: &HouseholdBalance,
+    spec: &ChoreKind,
+    hh: &HouseholdView,
+    day: u64,
+) -> bool {
+    let windows = place_windows(world, spec, hh.home, day);
+    dawn_candidate(world, bal, spec, hh, &windows, day).is_none()
+        && days_to_window_day(world, spec, hh.home, &hh.members, day).is_some()
+}
+
 /// Verteilung um 04:00 (Entwurf 5.4) für jeden Haushalt nach `HouseholdId`.
 fn distribute(world: &mut World, now: SimTime) {
     let day = now.day();
@@ -1349,11 +1383,7 @@ fn distribute(world: &mut World, now: SimTime) {
         let mut best = None;
         let mut unreliable = false;
         if let Some((_, spec, windows)) = &probe {
-            if let Some(last) = last_start(windows) {
-                let members =
-                    member_availability(world, spec, &hh, windows, day, 0, &BTreeSet::new());
-                best = best_candidate(&bal, &members, bal.min_window_minutes, last);
-            }
+            best = dawn_candidate(world, &bal, spec, &hh, windows, day);
             unreliable = best.is_none();
         }
         // Deckung des Tages aus der Vorschau (#105, 1A, Entwurf 2.6).
@@ -1580,8 +1610,10 @@ fn open_on_demand(world: &mut World, now: SimTime) {
             continue;
         };
         // Deckung aus 04:00 für dieselbe Art (1A: ohne Fenster heute und mit
-        // Fenstertag voraus keine spontane Aufgabe); sonst wie vor #105.
-        let (cover, full) = match day_cover.filter(|c| c.kind == kind) {
+        // Fenstertag voraus keine spontane Aufgabe); für eine andere Art die
+        // Menge wie vor #105, die Sperre 1A aber auch hier (unten).
+        let same_kind = day_cover.filter(|c| c.kind == kind);
+        let (cover, full) = match same_kind {
             Some(c) if c.wait => continue,
             Some(c) => (c.days, c.full_rate_days),
             None => {
@@ -1591,6 +1623,10 @@ fn open_on_demand(world: &mut World, now: SimTime) {
             }
         };
         if pantry_stock(world, id) >= trigger(&bal, hh.n(), cover, full) {
+            continue;
+        }
+        // Erst nach dem Auslöser, damit die Vorschau selten läuft.
+        if same_kind.is_none() && waits_for_window_day(world, &bal, spec, &hh, day) {
             continue;
         }
         let mut chores = world.resource_mut::<HouseholdChores>();
