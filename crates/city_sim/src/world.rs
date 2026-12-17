@@ -8,7 +8,7 @@ use crate::day_plan::{
     DayPlanTracker, DayPlans, Role, RoleCatalog, RoleError, day_plan_generation_tick,
     generate_day_plan, generate_day_plans_system, next_day_plan_window_tick,
 };
-use crate::determinism::{StateHasher, agent_rng};
+use crate::determinism::{StateHasher, agent_rng, object_rng};
 use crate::economy::{
     AccountDirectory, AccountId, BookingPurpose, Bookings, Ledger, MoneyRules, Party,
     StandingOrders, plan_accounts, post, weekly_payments,
@@ -21,7 +21,7 @@ use crate::joint::{Joints, QueueRules};
 use crate::needs::{NeedRates, agent_rates, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionError, InteractionSchedule, ObjectCatalog, ObjectIndex,
-    ObjectState, ObjectsByPlace, SmartObject, active_gains, advance_interactions,
+    ObjectStart, ObjectState, ObjectsByPlace, SmartObject, active_gains, advance_interactions,
     dispatch_player_interaction_intents,
 };
 #[cfg(test)]
@@ -134,6 +134,10 @@ impl SimWorld {
         // Notunterkunft (Issue #52): Bedürfnisse aus den Zugangsregeln.
         world.insert_resource(crate::household::ShelterNeeds::from_registry(registry));
         world.insert_resource(RoomClimate::default());
+        // Instandhaltung (Issue #54): Verschleißprofile und Eigentümer der
+        // Orte, beide abgeleitet.
+        world.insert_resource(crate::maintenance::WearCatalog::from_registry(registry));
+        world.insert_resource(crate::maintenance::OwnerDirectory::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -586,11 +590,26 @@ impl SimWorld {
 
     /// Erzeugt eine Instanz eines Smart Objects aus dem Katalog der `Registry`
     /// und trägt sie in [`ObjectIndex`] ein. Doppelte `ObjectId`s werden abgelehnt.
+    /// Kurzform von [`Self::spawn_object_with`] mit vollem Startzustand.
     pub fn spawn_object(
         &mut self,
         id: ObjectId,
         type_id: &str,
         place: PlaceId,
+    ) -> Result<Entity, InteractionError> {
+        self.spawn_object_with(id, type_id, place, ObjectStart::default())
+    }
+
+    /// Wie [`Self::spawn_object`], mit Startzustand aus Viertel oder Szenario
+    /// (Issue #54). Einen eigenen Zufall (`ObjectState::wear_rng`) bekommt das
+    /// Objekt nur, wenn sein Typ ausfallen kann und sein Ort ein
+    /// Eigentümerkonto hat ([`crate::maintenance::OwnerDirectory`], O19).
+    pub fn spawn_object_with(
+        &mut self,
+        id: ObjectId,
+        type_id: &str,
+        place: PlaceId,
+        start: ObjectStart,
     ) -> Result<Entity, InteractionError> {
         if self.world.resource::<ObjectIndex>().0.contains_key(&id) {
             return Err(InteractionError::DuplicateObjectId(id));
@@ -602,7 +621,19 @@ impl SimWorld {
             .get(type_id)
             .cloned()
             .ok_or_else(|| InteractionError::UnknownObjectType(type_id.to_owned()))?;
-        let state = ObjectState::from_type(&def);
+        let can_fail = self
+            .world
+            .resource::<crate::maintenance::WearCatalog>()
+            .0
+            .get(type_id)
+            .is_some_and(crate::maintenance::WearSpec::can_fail);
+        let owned = self
+            .world
+            .resource::<crate::maintenance::OwnerDirectory>()
+            .owner_of(place)
+            .is_some();
+        let rng = (can_fail && owned).then(|| object_rng(self.world.resource::<WorldSeed>().0, id));
+        let state = ObjectState::new(&def, start, rng);
         let heating = def.tags.iter().any(|t| t == city_content::HEATING_TAG);
         let entity = self
             .world
@@ -722,13 +753,20 @@ impl SimWorld {
 
         // Raumklima vor Möbeln und Bewohnern: Startwerte aus `balance.ron`.
         crate::climate::init_district(&mut self.world, registry, district);
+        // Eigentümer der Orte vor den Möbeln (Issue #54): Davon hängt ab, ob
+        // ein Objekt einen eigenen Zufall bekommt.
+        let owners = crate::maintenance::OwnerDirectory::plan(registry, district);
+        self.world
+            .resource_mut::<crate::maintenance::OwnerDirectory>()
+            .by_place
+            .extend(owners);
         let mut summary = PopulationSummary {
             objects: plan.objects.len(),
             households: plan.households.len(),
             residents: 0,
         };
         for obj in plan.objects {
-            self.spawn_object(obj.id, &obj.type_id, obj.place)?;
+            self.spawn_object_with(obj.id, &obj.type_id, obj.place, obj.start)?;
         }
         let pantry_starts: Vec<(HouseholdId, Option<u32>)> = plan
             .households
@@ -1198,6 +1236,52 @@ mod tests {
         with.run_until(SimTime(100), true);
         without.run_until(SimTime(100), true);
         assert_ne!(with.state_hash(), without.state_hash());
+    }
+
+    /// Mini-Viertel mit einem Eingriff in den Zustand des Objekts `key`
+    /// (Issue #54, Akzeptanzpunkt 8a).
+    fn mini_hash_with(key: &str, change: impl FnOnce(&mut ObjectState)) -> u64 {
+        let reg = registry();
+        let mut sim = SimWorld::new(1, &reg);
+        sim.populate_district(&reg, "mini").unwrap();
+        let id = crate::population::object_id("mini", key);
+        let entity = sim.world.resource::<ObjectIndex>().0[&id];
+        change(&mut sim.world.get_mut::<ObjectState>(entity).unwrap());
+        sim.state_hash()
+    }
+
+    /// Issue #54 (13.1 Nr. 8a): Der Zustand in Tausendsteln steht im Hash,
+    /// schon ein Tausendstel ändert ihn.
+    #[test]
+    fn hash_changes_with_condition() {
+        let base = mini_hash_with("a_flat_1_faucet", |_| {});
+        assert_eq!(base, mini_hash_with("a_flat_1_faucet", |_| {}));
+        assert_ne!(
+            base,
+            mini_hash_with("a_flat_1_faucet", |s| s.condition_milli -= 1)
+        );
+    }
+
+    /// Issue #54 (13.1 Nr. 8a): Die Position des Objekt-RNG steht im Hash,
+    /// ebenso, ob ein Objekt überhaupt einen hat.
+    #[test]
+    fn hash_changes_with_wear_rng_position() {
+        use rand_chacha::rand_core::Rng;
+        let base = mini_hash_with("a_flat_1_faucet", |_| {});
+        let drawn = mini_hash_with("a_flat_1_faucet", |s| {
+            s.wear_rng.as_mut().unwrap().next_u64();
+        });
+        assert_ne!(base, drawn);
+        assert_ne!(
+            base,
+            mini_hash_with("a_flat_1_faucet", |s| s.wear_rng = None)
+        );
+        assert_ne!(
+            base,
+            mini_hash_with("shelter_faucet", |s| {
+                s.wear_rng = Some(crate::determinism::object_rng(1, ObjectId(0)));
+            })
+        );
     }
 
     #[test]

@@ -105,21 +105,62 @@ pub struct SmartObject {
     pub place: PlaceId,
 }
 
+/// Tausendstel Zustandspunkte: 100 Punkte = 100 000 (Issue #54). Festkomma
+/// statt `f32`, damit Verschleiß aus Bruchteilen (0,05 je Tag) ohne Rundung
+/// im Hash und über Tausende Nutzungen exakt bleibt.
+pub const CONDITION_SCALE: u32 = 1_000;
+/// Voller Zustand (100 Punkte) in Tausendsteln.
+pub const CONDITION_MAX_MILLI: u32 = 100 * CONDITION_SCALE;
+
+/// Startzustand eines platzierten Objekts (Content, Issue #54).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ObjectStart {
+    /// 0–100; `None` = 100.
+    pub condition: Option<u8>,
+    /// `Some(_)` setzt das Flag `broken`; `None` = Zustand des Typs.
+    pub broken: Option<bool>,
+}
+
 /// Dynamischer Zustand eines Smart Objects (Flags, Zustandswert, belegte Slots).
 #[derive(Component, Clone, Debug, Default)]
 pub struct ObjectState {
     pub values: BTreeMap<String, StateValue>,
     pub occupied_slots: BTreeMap<String, AgentId>,
-    pub condition: u8,
+    /// Zustand in Tausendsteln (0..=100 000, Issue #54).
+    pub condition_milli: u32,
+    /// Eigener Zufall des Objekts für Ausfallwürfe (Issue #54). `Some` genau
+    /// dann, wenn der Typ ausfallen kann (`WearSpec::can_fail`) und der Ort
+    /// ein Eigentümerkonto hat (`OwnerDirectory`, O19); sonst wird nie
+    /// gewürfelt. Seed aus [`crate::determinism::object_rng`]; im Hash über
+    /// die Wortposition.
+    pub wear_rng: Option<ChaCha8Rng>,
 }
 
 impl ObjectState {
+    /// Zustand des Typs mit vollem Zustand und ohne eigenen Zufall
+    /// (Testaufbauten, Altaufrufer).
     pub fn from_type(def: &ObjectType) -> Self {
-        Self {
+        Self::new(def, ObjectStart::default(), None)
+    }
+
+    /// Startzustand: Zustand des Typs, dann `condition`/`broken` aus Viertel
+    /// bzw. Szenario, dann der eigene Zufall.
+    pub fn new(def: &ObjectType, start: ObjectStart, rng: Option<ChaCha8Rng>) -> Self {
+        let mut state = Self {
             values: def.state.clone(),
             occupied_slots: BTreeMap::new(),
-            condition: 100,
+            condition_milli: u32::from(start.condition.unwrap_or(100).min(100)) * CONDITION_SCALE,
+            wear_rng: rng,
+        };
+        if let Some(broken) = start.broken {
+            state.set_flag("broken", broken);
         }
+        state
+    }
+
+    /// Ganzzahliger Zustand 0–100 (abgerundet) für Inhalte und Report.
+    pub fn condition(&self) -> u8 {
+        (self.condition_milli.min(CONDITION_MAX_MILLI) / CONDITION_SCALE) as u8
     }
 
     pub fn flag(&self, key: &str) -> bool {
@@ -135,7 +176,7 @@ impl ObjectState {
     }
 
     pub fn hash_into(&self, h: &mut StateHasher) {
-        h.write_u64(u64::from(self.condition));
+        h.write_u64(u64::from(self.condition_milli));
         h.write_u64(self.values.len() as u64);
         for (k, v) in &self.values {
             h.write_str(k);
@@ -162,6 +203,14 @@ impl ObjectState {
         for (slot, agent) in &self.occupied_slots {
             h.write_str(slot);
             h.write_u64(u64::from(agent.raw()));
+        }
+        // Objekt-RNG (Issue #54): 0 ohne, sonst 1 und die Wortposition.
+        match &self.wear_rng {
+            None => h.write_u64(0),
+            Some(rng) => {
+                h.write_u64(1);
+                h.write(&rng.get_word_pos().to_le_bytes());
+            }
         }
     }
 }
@@ -428,16 +477,31 @@ pub fn active_gains(catalog: &ObjectCatalog, active: Option<&ActiveInteraction>)
         .unwrap_or_default()
 }
 
+/// Zielzustand von `SetCondition` in Tausendsteln (Issue #54, Entwurf 3.6):
+/// mit Qualität `min · 1000 + (max − min) · q`, sonst `max · 1000`; Grenzen
+/// auf 0–100 Punkte gekappt.
+fn condition_from_quality(min: u8, max: u8, by_quality: bool, quality: Option<u16>) -> u32 {
+    let max = u32::from(max.min(100));
+    let min = u32::from(min).min(max);
+    match quality {
+        Some(q) if by_quality => min * CONDITION_SCALE + (max - min) * u32::from(q.min(1000)),
+        _ => max * CONDITION_SCALE,
+    }
+}
+
 /// Wendet Abschlusseffekte einer Interaktion genau einmal an.
 ///
 /// Agenten-Effekte (`ChangeNeed`) wirken auch dann, wenn das Objekt inzwischen
-/// entfernt wurde (`state == None`). Bei `Effect::SetCondition` wird in M1
-/// vereinfachend `max` gesetzt; Qualitätsskalierung zwischen `min` und `max`
-/// folgt ab M2/M4.
+/// entfernt wurde (`state == None`). `quality` ist die Ausführungsqualität in
+/// Promille (0..=1000), gezogen nur für `SetCondition { by_quality: true }`
+/// (Issue #54); mit `by_quality` und `Some(q)` setzt `SetCondition` den
+/// Zustand auf `min + (max − min) · q / 1000` (in Tausendsteln), sonst auf
+/// `max`.
 pub fn apply_completion_effects(
     interaction: &Interaction,
     needs: &mut Needs,
     state: Option<&mut ObjectState>,
+    quality: Option<u16>,
 ) {
     let mut state = state;
     for effect in &interaction.effects {
@@ -451,9 +515,14 @@ pub fn apply_completion_effects(
                     obj_state.set_flag(flag.clone(), *value);
                 }
             }
-            Effect::SetCondition { max, .. } => {
+            Effect::SetCondition {
+                min,
+                max,
+                by_quality,
+            } => {
                 if let Some(obj_state) = state.as_deref_mut() {
-                    obj_state.condition = (*max).min(100);
+                    obj_state.condition_milli =
+                        condition_from_quality(*min, *max, *by_quality, quality);
                 }
             }
             Effect::ChangeNeedOverTime(_, _) | Effect::ConsumeTag(_) => {}
@@ -547,7 +616,7 @@ pub fn advance_interactions(world: &mut World) {
         let mut obj_state = world.get_mut::<ObjectState>(active.object_entity);
         if let (Some(interaction), Some(needs)) = (interaction.as_ref(), needs.as_mut()) {
             let state = obj_state.as_deref_mut().filter(|_| applies_once);
-            apply_completion_effects(interaction, needs, state);
+            apply_completion_effects(interaction, needs, state, None);
             // Verzehr (`ConsumeTag`): Gewinne des Warentyps wie `ChangeNeed`.
             for (need_id, delta) in &settled.plan.gains {
                 let entry = needs.values.entry(need_id.clone()).or_insert(0.0);
@@ -1426,6 +1495,47 @@ mod tests {
                 .unwrap()
                 .is_slot_free("sleep")
         );
+    }
+
+    /// Issue #54 (Entwurf 3.6): `SetCondition` schreibt Tausendstel; ohne
+    /// Qualität (heute immer) wie bisher `max`, mit Qualität linear zwischen
+    /// `min` und `max`.
+    #[test]
+    fn set_condition_writes_milli_with_and_without_quality() {
+        let repair = Interaction {
+            id: "test.repair".into(),
+            name: "Reparieren".into(),
+            tags: vec!["repair".into()],
+            actors: vec![Actor {
+                slot: "sleep".into(),
+                animation: "repair".into(),
+            }],
+            conditions: Vec::new(),
+            duration: DurationSpec::Fixed(GameDuration::Minutes(20)),
+            modes: vec![ExecutionMode::Npc],
+            interruptible: Interruptibility::Priority(50),
+            effects: vec![Effect::SetCondition {
+                min: 55,
+                max: 95,
+                by_quality: true,
+            }],
+            advertises: BTreeMap::new(),
+            ends_before_work: false,
+            wake_below: BTreeMap::new(),
+        };
+        let reg = repo_registry();
+        let mut needs = Needs::default();
+        let mut state = ObjectState::from_type(&reg.objects["bed"]);
+        state.condition_milli = 12_345;
+        apply_completion_effects(&repair, &mut needs, Some(&mut state), None);
+        assert_eq!((state.condition_milli, state.condition()), (95_000, 95));
+        for (q, expected) in [(0, 55_000), (500, 75_000), (1000, 95_000), (333, 68_320)] {
+            apply_completion_effects(&repair, &mut needs, Some(&mut state), Some(q));
+            assert_eq!(state.condition_milli, expected, "q = {q}");
+        }
+        assert_eq!(state.condition(), 68);
+        // Ohne `by_quality` zählt die Qualität nicht.
+        assert_eq!(condition_from_quality(55, 95, false, Some(0)), 95_000);
     }
 
     #[test]

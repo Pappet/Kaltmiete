@@ -16,7 +16,7 @@
 use crate::ai::KnownPlaces;
 use crate::day_plan::RoleError;
 use crate::determinism::{StateHasher, agent_rng};
-use crate::objects::InteractionError;
+use crate::objects::{InteractionError, ObjectStart};
 use bevy_ecs::prelude::*;
 use city_content::{
     AccessRule, DistrictDef, DistrictLayout, Gender, HouseholdStartDef, Occupancy, Registry,
@@ -195,6 +195,8 @@ pub(crate) struct PlannedObject {
     pub id: ObjectId,
     pub type_id: String,
     pub place: PlaceId,
+    /// Startzustand aus Viertel oder Szenario (Issue #54).
+    pub start: ObjectStart,
 }
 
 /// Alles, was `populate_district` anlegt, vor dem ersten Spawn berechnet.
@@ -235,6 +237,10 @@ pub(crate) fn plan_population(
             id,
             type_id: obj.object_type.clone(),
             place: obj.place,
+            start: ObjectStart {
+                condition: obj.condition,
+                broken: obj.broken,
+            },
         });
     }
 

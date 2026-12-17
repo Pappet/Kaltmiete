@@ -35,6 +35,7 @@ pub mod goods;
 pub mod household;
 pub mod intents;
 pub mod joint;
+pub mod maintenance;
 pub mod needs;
 pub mod objects;
 pub mod population;
