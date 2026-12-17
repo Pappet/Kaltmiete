@@ -13,6 +13,10 @@
 //! - **Regel 8:** Ausrüstung (Ersatzteile und Werkzeug) trägt keinen Tag,
 //!   den ein Einlagern, Entnehmen oder Verzehren außerhalb einer Reparatur
 //!   nimmt.
+//! - **Reparaturweg (6.6):** Eine Interaktion, die `broken` auf `false`
+//!   setzt, setzt auch den Zustand (`SetCondition`). Nur dieser Übergang
+//!   führt in der Ausführung über `on_repaired`, der Auftrag und Defekt
+//!   schließt.
 
 use crate::objects::{ExecutionMode, StateValue};
 use crate::registry::{ContentError, Registry};
@@ -37,6 +41,7 @@ pub(crate) fn check_maintenance(registry: &Registry, issues: &mut Issues) {
     check_may_modify(registry, issues);
     check_policies(registry, issues);
     check_equipment(registry, issues);
+    check_unbreaking(registry, issues);
 }
 
 fn invalid(id: &str, reason: String) -> ContentError {
@@ -245,6 +250,33 @@ fn check_equipment(registry: &Registry, issues: &mut Issues) {
                         "Ausrüstung des Handwerkers mit Tags {clash:?}, die ein Einlagern, \
                          Entnehmen oder Verzehren außerhalb einer Reparatur nimmt"
                     ),
+                ),
+            );
+        }
+    }
+}
+
+/// Reparaturweg (Entwurf 6.6): `SetFlag("broken", false)` nur zusammen mit
+/// `SetCondition`. Die Ausführung erkennt eine Reparatur an `SetCondition`;
+/// ohne sie bliebe der Defekt am heilen Objekt offen.
+fn check_unbreaking(registry: &Registry, issues: &mut Issues) {
+    for interaction in registry.interactions.values() {
+        let unbreaks = interaction
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SetFlag(flag, false) if flag == "broken"));
+        let sets_condition = interaction
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::SetCondition { .. }));
+        if unbreaks && !sets_condition {
+            issues.push(
+                Rule::Schema,
+                INTERACTIONS,
+                invalid(
+                    &interaction.id,
+                    "setzt `broken` auf `false` ohne `SetCondition`: der Defekt bliebe offen"
+                        .into(),
                 ),
             );
         }

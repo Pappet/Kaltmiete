@@ -791,7 +791,8 @@ impl Registry {
             if !self.objects.is_empty() {
                 for obj in layout.placed_objects() {
                     if let Some(ty) = self.objects.get(&obj.object_type) {
-                        for error in start_state_findings(obj, ty) {
+                        let repairable = self.balance.maintenance.repairs.contains_key(&ty.id);
+                        for error in start_state_findings(obj, ty, repairable) {
                             issues.push(Rule::Schema, &scope, error);
                         }
                     }
@@ -837,8 +838,14 @@ impl Registry {
 
 /// Startzustand eines platzierten Objekts (Issue #54, Ladeprüfung Regel 5):
 /// `condition` liegt in 0–100; `broken` nur bei Typen, deren `state` ein
-/// Bool `broken` führt.
-fn start_state_findings(obj: &crate::district::PlacedObject, ty: &ObjectType) -> Vec<ContentError> {
+/// Bool `broken` führt; `broken: Some(true)` nur bei Typen, die der Betrieb
+/// reparieren kann (`repairable`: Eintrag in `maintenance.repairs`), sonst
+/// bliebe der Startdefekt für immer offen.
+fn start_state_findings(
+    obj: &crate::district::PlacedObject,
+    ty: &ObjectType,
+    repairable: bool,
+) -> Vec<ContentError> {
     let invalid = |reason: String| ContentError::Invalid {
         id: obj.key.clone(),
         reason,
@@ -854,6 +861,11 @@ fn start_state_findings(obj: &crate::district::PlacedObject, ty: &ObjectType) ->
     if obj.broken.is_some() && !matches!(ty.state.get("broken"), Some(StateValue::Bool(_))) {
         out.push(invalid(format!(
             "`broken` gesetzt, aber Objekttyp `{}` führt kein Zustandsfeld `broken: Bool(..)`",
+            ty.id
+        )));
+    } else if obj.broken == Some(true) && !repairable {
+        out.push(invalid(format!(
+            "ab Start kaputt, aber Objekttyp `{}` hat keinen Eintrag in `maintenance.repairs`",
             ty.id
         )));
     }

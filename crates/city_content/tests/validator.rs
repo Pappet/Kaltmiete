@@ -874,7 +874,8 @@ fn wear_profile_is_checked() {
 }
 
 /// Issue #54, Ladeprüfung 2.8 Regel 5: Startzustand 0–100; `broken` nur bei
-/// Typen mit Zustandsfeld `broken`.
+/// Typen mit Zustandsfeld `broken`; ab Start kaputt nur, was der Betrieb
+/// reparieren kann (Eintrag in `maintenance.repairs`).
 #[test]
 fn placed_object_start_state_is_checked() {
     let mut def = fixture();
@@ -896,9 +897,31 @@ fn placed_object_start_state_is_checked() {
         condition: Some(100),
         broken: Some(false),
     });
+    // Die Toilette führt `broken`, hat aber keine Reparatur; heil ist sie
+    // erlaubt.
+    living.objects.push(PlacedObjectDef {
+        id: "fx_toilet_broken".into(),
+        object_type: "toilet".into(),
+        condition: None,
+        broken: Some(true),
+    });
+    living.objects.push(PlacedObjectDef {
+        id: "fx_toilet_whole".into(),
+        object_type: "toilet".into(),
+        condition: None,
+        broken: Some(false),
+    });
     let report = report_for(def);
-    assert_only(&report, Rule::Schema, &["fx_faucet", "fx_table"]);
+    assert_only(
+        &report,
+        Rule::Schema,
+        &["fx_faucet", "fx_table", "fx_toilet_broken"],
+    );
     let text = report.to_string();
+    assert!(
+        text.contains("`toilet` hat keinen Eintrag in `maintenance.repairs`"),
+        "{report}"
+    );
     assert!(
         text.contains("Startzustand `condition` 101 liegt nicht in 0–100"),
         "{report}"
@@ -1030,6 +1053,39 @@ fn equipment_goods_are_never_stored_or_eaten() {
     assert!(report.findings.iter().all(|f| f.scope == "goods.ron"));
     assert!(
         report.to_string().contains("Ausrüstung des Handwerkers"),
+        "{report}"
+    );
+
+    // Verzehr eines Werkzeug-Tags außerhalb einer Reparatur.
+    let mut v = validator();
+    v.registry_mut()
+        .interactions
+        .get_mut("faucet.drink")
+        .unwrap()
+        .effects
+        .push(city_core::rules::Effect::ConsumeTag("toolbox".into()));
+    let report = v.report();
+    assert_only(&report, Rule::Schema, &["tools"]);
+}
+
+/// Issue #54, Reparaturweg (6.6): Nur eine Interaktion, die auch den
+/// Zustand setzt (`SetCondition`), darf `broken` auf `false` setzen; sonst
+/// bliebe der Defekt am heilen Objekt offen.
+#[test]
+fn unbreaking_needs_set_condition() {
+    let mut v = validator();
+    v.registry_mut()
+        .interactions
+        .get_mut("repair.faucet")
+        .unwrap()
+        .effects
+        .retain(|e| !matches!(e, city_core::rules::Effect::SetCondition { .. }));
+    let report = v.report();
+    assert_only(&report, Rule::Schema, &["repair.faucet"]);
+    assert!(
+        report
+            .to_string()
+            .contains("setzt `broken` auf `false` ohne `SetCondition`"),
         "{report}"
     );
 }

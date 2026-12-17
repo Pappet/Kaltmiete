@@ -1616,7 +1616,16 @@ mod tests {
             duration: DurationSpec::Fixed(GameDuration::Minutes(20)),
             modes: vec![ExecutionMode::Npc, ExecutionMode::PlayerAuto],
             interruptible: Interruptibility::Priority(50),
-            effects: vec![Effect::SetFlag("broken".into(), false)],
+            // Mit `SetCondition`: Nur so gilt das Heilwerden als Reparatur
+            // (Ladeprüfung, Issue #54).
+            effects: vec![
+                Effect::SetFlag("broken".into(), false),
+                Effect::SetCondition {
+                    min: 80,
+                    max: 80,
+                    by_quality: false,
+                },
+            ],
             advertises: BTreeMap::new(),
             ends_before_work: false,
             wake_below: BTreeMap::new(),
