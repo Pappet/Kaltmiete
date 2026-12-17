@@ -580,6 +580,10 @@ pub struct PlaceIndex {
     unit_places: BTreeMap<PlaceId, Vec<PlaceId>>,
     /// Orte desselben Gebäudes je Ort, aufsteigend; nur Orte mit Gebäude.
     building_places: BTreeMap<PlaceId, Vec<PlaceId>>,
+    /// Orte je Raumtyp, aufsteigend, je Viertel (Index wie `layouts`).
+    /// Einmal beim Aufbau gerechnet: [`Self::places_of_kind`] läuft in den
+    /// Haushaltsaufgaben in fast jedem Tick (Profil #88).
+    kind_places: Vec<BTreeMap<String, Vec<PlaceId>>>,
 }
 
 impl PlaceIndex {
@@ -601,6 +605,16 @@ impl PlaceIndex {
                     |m| m.building_id.as_ref(),
                     &mut index.building_places,
                 );
+                let mut kinds: BTreeMap<String, Vec<PlaceId>> = BTreeMap::new();
+                for &place in layout.place_ids().values() {
+                    if let Some(meta) = layout.place_meta(place) {
+                        kinds.entry(meta.kind.clone()).or_default().push(place);
+                    }
+                }
+                for places in kinds.values_mut() {
+                    places.sort_unstable();
+                }
+                index.kind_places.push(kinds);
                 index.layouts.push((id.clone(), layout.clone()));
             }
         }
@@ -758,20 +772,19 @@ impl PlaceIndex {
     /// aufsteigend nach `PlaceId` (Haushaltsaufgaben, Issue #52). Leer, wenn
     /// `near` zu keinem Viertel gehört.
     pub fn places_of_kind(&self, near: PlaceId, kinds: &[String]) -> Vec<PlaceId> {
-        let Some(layout) = self.layout_of(near) else {
+        let Some(district) = self.district_index(near) else {
             return Vec::new();
         };
-        let mut out: Vec<PlaceId> = layout
-            .place_ids()
-            .values()
+        let by_kind = &self.kind_places[district];
+        let mut out: Vec<PlaceId> = kinds
+            .iter()
+            .filter_map(|kind| by_kind.get(kind))
+            .flatten()
             .copied()
-            .filter(|&p| {
-                layout
-                    .place_meta(p)
-                    .is_some_and(|m| kinds.contains(&m.kind))
-            })
             .collect();
         out.sort_unstable();
+        // Ein Raumtyp kann in `kinds` doppelt stehen, ein Ort zählt einmal.
+        out.dedup();
         out
     }
 
