@@ -64,7 +64,7 @@ use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
     interaction_wake, schedule_wake,
 };
-use crate::goods::{self, ActorGoods, HeldGoods, ObjectInWorld, held_in_world};
+use crate::goods::{self, ActorGoods, ActorRights, HeldGoods, ObjectInWorld, held_in_world};
 use crate::household::{
     self as household, ChoreRules, HouseholdChores, INGREDIENT_TAG, PANTRY_TAG, pantry_need,
     pantry_stock,
@@ -979,6 +979,10 @@ struct AgentView<'a> {
     carried: Vec<HeldGoods>,
     /// Abbauraten des Agenten mit seinen Modifikatoren (Raumklima, Notiz 0023).
     rates: Cow<'a, NeedRates>,
+    /// Rechte am Objekt aus dem eigenen Auftrag (Issue #54).
+    rights: ActorRights,
+    /// Eigener Auftrag (Assigned oder Underway, Issue #54).
+    job: Option<crate::craft::JobView>,
 }
 
 impl AgentView<'_> {
@@ -991,6 +995,7 @@ impl AgentView<'_> {
             held: &self.carried,
             members: self.members,
             pantry_need: self.pantry_need,
+            rights: self.rights,
         }
     }
 
@@ -1116,7 +1121,8 @@ pub(crate) fn agent_is_staff_at(world: &World, entity: Entity, place: PlaceId) -
 /// (Notiz 0021). `Home`: die Wohnung. `BestPlaceOfType`: unter den Orten, die
 /// der Agent kennt (dieselben Stufen wie die Kandidatensuche), der mit dem
 /// kürzesten Weg, der den Raumtyp hat und bei Ankunft zugänglich ist;
-/// Gleichstand nach `PlaceId`.
+/// Gleichstand nach `PlaceId`. `AssignedJob`: das Objekt des eigenen
+/// Auftrags `job` (Issue #54), ohne Auftrag nicht auflösbar.
 fn resolve_binding_source(
     routes: &Routes,
     source: &BindingSource,
@@ -1124,6 +1130,7 @@ fn resolve_binding_source(
     depart: SimTime,
     known: Option<&KnownPlaces>,
     role: Option<(&Role, &RoleDef)>,
+    job: Option<ObjectId>,
 ) -> Option<Binding> {
     match source {
         BindingSource::Home => known.and_then(|k| k.home).map(Binding::Place),
@@ -1134,8 +1141,7 @@ fn resolve_binding_source(
             here,
             depart,
         ),
-        // Aufträge an Handwerker gibt es erst mit `craft.rs` (Issue #54).
-        BindingSource::AssignedJob => None,
+        BindingSource::AssignedJob => job.map(Binding::Object),
     }
 }
 
@@ -1176,6 +1182,9 @@ pub(crate) fn resolve_binding_source_in_world(
         world.resource::<Clock>().now,
         world.get::<KnownPlaces>(entity),
         agent_role(world, entity),
+        world
+            .get::<crate::components::Agent>(entity)
+            .and_then(|a| crate::craft::commission_of(world, a.id)),
     )
 }
 
@@ -1872,6 +1881,7 @@ impl TaskEstimate {
             held: &self.held,
             members: view.members,
             pantry_need: view.pantry_need,
+            rights: view.rights,
         }
     }
 
@@ -1939,8 +1949,7 @@ fn score_defined_task(
             BindingSource::BestPlaceOfType(kind) => {
                 best_place_of_type(&view.routes(places), candidates, kind, here, view.now)
             }
-            // Aufträge an Handwerker gibt es erst mit `craft.rs` (Issue #54).
-            BindingSource::AssignedJob => None,
+            BindingSource::AssignedJob => view.job.map(|j| Binding::Object(j.object)),
         }?;
         bindings.insert(name.clone(), value);
     }
@@ -2292,6 +2301,7 @@ fn estimate_step(
                     est.clock,
                     view.known,
                     view.role,
+                    view.job.map(|j| j.object),
                 )?;
                 sub.insert(name.clone(), value);
             }
@@ -2656,6 +2666,8 @@ fn evaluate(
         },
         carried: held_in_world(world, id, &[]),
         rates,
+        rights: ActorRights::of(world, id),
+        job: crate::craft::job_view(world, id),
     };
     (eval.candidates, eval.slot_free_at) = {
         crate::trace_span!("decide_score_candidates");
@@ -2671,6 +2683,23 @@ fn evaluate(
             }
         }
         sort_candidates(&mut eval.candidates);
+    }
+    // Auftrag zugeteilt (Issue #54, Entwurf 6.3, W1): Ist `craft.job`
+    // Kandidat mit positivem Score, fällt die Bereitschaft aus der Wahl. Ist
+    // er gerade nicht schätzbar, bleibt sie, und der Ablauf holt den Auftrag
+    // zurück.
+    if view.job.is_some_and(|j| j.assigned)
+        && eval
+            .candidates
+            .iter()
+            .any(|c| c.task_id == crate::craft::CRAFT_JOB_TASK && c.total > 0.0)
+    {
+        let interactions = &world.resource::<ObjectCatalog>().interactions;
+        eval.candidates.retain(|c| {
+            !interactions
+                .get(&c.interaction_id)
+                .is_some_and(|i| i.tags.iter().any(|t| t == crate::craft::STANDBY_TAG))
+        });
     }
     // Nach einer Unterbrechung: nur der Ereignis-Task und das Weitermachen
     // (neu beginnen mit den Bindings des Starts); ohne beide alles.
@@ -3119,6 +3148,18 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
                 ) {
                     household::on_task_started(world, id, claim, now);
                 }
+            }
+            // Handwerker-Task begonnen: Auftrag unterwegs (Issue #54, Entwurf
+            // 6.4), nur bei laufendem Task.
+            if matches!(
+                started.0,
+                DecisionOutcome::Started { .. }
+                    | DecisionOutcome::Travelling { .. }
+                    | DecisionOutcome::Waiting { .. }
+                    | DecisionOutcome::Queued { .. }
+                    | DecisionOutcome::AwaitingPartners { .. }
+            ) {
+                crate::craft::on_task_started(world, id, entity, now);
             }
             // Ereignis-Task begonnen: Ruf angenommen; sonst abgelehnt.
             if let Some(key) = &chosen_event {

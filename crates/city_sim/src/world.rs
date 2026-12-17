@@ -377,6 +377,11 @@ impl SimWorld {
             id,
             crate::goods::ReturnCause::AgentRemoved,
         );
+        // Handwerker verlässt den Betrieb, sein Auftrag geht zurück in die
+        // Schlange (Issue #54, Entwurf 7.3); vor dem Austragen aus dem
+        // Haushalt.
+        let now = self.now();
+        crate::craft::on_agent_removed(&mut self.world, id, now);
         let mut household_left = None;
         if let Some(&HouseholdMember(hh)) = self.world.get::<HouseholdMember>(entity) {
             let mut households = self.world.resource_mut::<Households>();
@@ -395,7 +400,6 @@ impl SimWorld {
             }
             // Aufgabe der Weggezogenen neu verteilen bzw. Datensatz des
             // aufgelösten Haushalts entfernen (Issue #52).
-            let now = self.now();
             crate::household::on_agent_removed(&mut self.world, id, hh, moved_away, now);
         }
         // Was er trägt, geht mit; zieht der Haushalt weg, auch dessen Ware in
@@ -917,9 +921,15 @@ impl SimWorld {
         // (Issue #52, Entwurf 8.4): Die Reihenfolge legt die Item-IDs fest.
         crate::household::stock_start_pantry(&mut self.world, &pantry_starts);
         // Handwerksbetrieb des Viertels (Issue #54, Entwurf 6.1).
+        let craftsmen: Vec<AgentId> = craft_staff.iter().map(|&(id, _)| id).collect();
         self.world
             .resource_mut::<crate::craft::CraftCatalog>()
             .add_staff(district, craft_staff);
+        // Werkzeug und Ersatzteil je Handwerker (Entwurf 6.5), nach den
+        // Konten und dem Startvorrat.
+        for agent in craftsmen {
+            crate::craft::ensure_equipment(&mut self.world, agent);
+        }
         // Einheiten mit möglichem Melder erst jetzt, mit Haushalten und
         // Personal; dann die Startausfälle (Issue #54).
         let with_reporter = crate::maintenance::units_with_reporter(&mut self.world);

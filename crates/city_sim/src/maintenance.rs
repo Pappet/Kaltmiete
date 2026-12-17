@@ -953,8 +953,11 @@ fn file_report(
 /// 1. Tagesverschleiß in der Staffel des Ticks (04:00–05:15), danach der
 ///    Ausfallwurf der passiven Objekte.
 /// 2. Um 04:00: behobene Defekte nach `retain_closed_days` entfernen.
+/// 3. Ablauf der Zuteilungen und Invariante `Underway` ⇒ `craft.job`
+///    (Entwurf 6.3, 6.4).
 /// 4. Eigentümer-Regel: Aufträge für gemeldete Defekte nach Fristablauf
 ///    (Entwurf 5.2).
+/// 5. Zuteilung wartender Aufträge an Handwerker (Entwurf 6.3).
 pub fn maintenance_tick(world: &mut World) {
     let now = world.resource::<Clock>().now;
     if !now.is_aligned(SimTime::NEEDS_PERIOD) {
@@ -967,8 +970,22 @@ pub fn maintenance_tick(world: &mut World) {
     if now.tick_of_day() == DAILY_WEAR_START {
         prune_closed(world, now);
     }
+    let jobs = !world
+        .resource::<crate::craft::CraftJobs>()
+        .active
+        .is_empty();
+    if jobs {
+        crate::craft::expire_assignments(world, now);
+    }
     if !world.resource::<Defects>().open.is_empty() {
         crate::craft::owner_orders(world, now);
+    }
+    if !world
+        .resource::<crate::craft::CraftJobs>()
+        .active
+        .is_empty()
+    {
+        crate::craft::assign_jobs(world, now);
     }
 }
 

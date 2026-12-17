@@ -8,11 +8,13 @@
 //! bei der Vergabe festgesetzt (O4). Gezahlt wird beim Abschluss der
 //! Reparatur, nach den Effekten (Variante b, O20, [`on_repaired`]).
 
+use crate::day_plan::{BlockHardness, BlockKind, DayPlans};
 use crate::determinism::StateHasher;
 use crate::economy::{AccountId, BookingPurpose, Bookings, Ledger, Party, post};
 use crate::execution::{AbortReason, CurrentTask};
+use crate::goods::{CarrySlot, CreateReason, ItemChange, ItemLocation, ItemStatus, Items};
 use crate::maintenance::{
-    DefectId, Defects, MaintenanceEventKind, MaintenanceEvents, UnitIndex, UnitKey,
+    DefectId, Defects, MaintenanceEventKind, MaintenanceEvents, RequeueCause, UnitIndex, UnitKey,
 };
 use crate::objects::{ObjectIndex, ObjectState, SmartObject};
 use crate::scheduler::AgentIndex;
@@ -24,6 +26,10 @@ use std::collections::BTreeMap;
 
 /// Task des Handwerkers für einen Auftrag (`content/tasks.ron`).
 pub const CRAFT_JOB_TASK: &str = "craft.job";
+/// Tag der Bereitschaft in der Werkstatt (`craft.standby`): Ein laufender
+/// Bereitschafts-Task hindert die Zuteilung nicht, und mit zugeteiltem
+/// Auftrag fällt sie aus der Wahl (6.3).
+pub const STANDBY_TAG: &str = "craft.standby";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct JobId(pub u32);
@@ -345,6 +351,9 @@ pub struct CraftCatalog {
     pub max_attempts: u8,
     /// Schicht der Rolle ohne Streuung (Wartezeit-Schätzung).
     pub shift: ShiftCalendar,
+    /// Ausrüstung je Handwerker, je ein Stück (6.5): die Ersatzteile aus
+    /// `repairs` und die Waren mit Tag `toolbox`, nach Waren-ID.
+    pub equipment: Vec<String>,
 }
 
 impl CraftCatalog {
@@ -375,7 +384,23 @@ impl CraftCatalog {
             );
             labor_ticks.insert(type_id.clone(), u64::from(repair.labor_minutes) * minute);
         }
+        let mut equipment: Vec<String> = maintenance
+            .repairs
+            .values()
+            .map(|r| r.part.clone())
+            .filter(|g| registry.goods.contains_key(g))
+            .chain(
+                registry
+                    .goods
+                    .values()
+                    .filter(|g| g.tags.iter().any(|t| t == city_content::TOOLBOX_TAG))
+                    .map(|g| g.id.clone()),
+            )
+            .collect();
+        equipment.sort();
+        equipment.dedup();
         Self {
+            equipment,
             role: craft.role.clone(),
             staff: BTreeMap::new(),
             shop: BTreeMap::new(),
@@ -813,6 +838,405 @@ fn abort_craft_task(world: &mut World, agent: AgentId) {
         return;
     };
     crate::execution::abort_task(world, agent, entity, &task, AbortReason::OrderCancelled);
+}
+
+// ---------------------------------------------------------------------------
+// Zuteilung, Ablauf, Handwerker-Task (Entwurf 6.3–6.5, 7.3)
+// ---------------------------------------------------------------------------
+
+/// Objekt des eigenen Auftrags (Assigned oder Underway): Grundlage von
+/// `ActorRights::commission` in beiden Bauwegen des Vertrags (1.7) und der
+/// Binding-Quelle `AssignedJob`.
+pub fn commission_of(world: &World, agent: AgentId) -> Option<ObjectId> {
+    let jobs = world.resource::<CraftJobs>();
+    jobs.active
+        .get(jobs.by_agent.get(&agent)?)
+        .map(|j| j.object)
+}
+
+/// Sicht der Aktionswahl auf den eigenen Auftrag (6.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JobView {
+    pub object: ObjectId,
+    pub place: PlaceId,
+    /// Zugeteilt, `craft.job` noch nicht begonnen.
+    pub assigned: bool,
+}
+
+/// [`JobView`] des Agenten: `Some` bei Assigned oder Underway.
+pub fn job_view(world: &World, agent: AgentId) -> Option<JobView> {
+    let jobs = world.resource::<CraftJobs>();
+    let job = jobs.active.get(jobs.by_agent.get(&agent)?)?;
+    Some(JobView {
+        object: job.object,
+        place: job.place,
+        assigned: matches!(job.status, JobStatus::Assigned { .. }),
+    })
+}
+
+/// Ende des harten Arbeitsblocks, der jetzt im lebenden Tagesplan des
+/// Agenten läuft; `None` außerhalb der Schicht.
+fn hard_work_block_end(world: &World, entity: Entity, now: SimTime) -> Option<SimTime> {
+    let block = world.get::<DayPlans>(entity)?.block_at(now)?;
+    (block.kind == BlockKind::Work && block.hardness == BlockHardness::Hard).then(|| {
+        SimTime::from_ticks(
+            now.day() * SimTime::TICKS_PER_DAY
+                + u64::from(block.end_minute) * SimTime::TICKS_PER_MINUTE,
+        )
+    })
+}
+
+fn is_broken_object(world: &World, object: ObjectId) -> bool {
+    world
+        .resource::<ObjectIndex>()
+        .0
+        .get(&object)
+        .and_then(|&e| world.get::<ObjectState>(e))
+        .is_some_and(crate::household::is_broken)
+}
+
+/// Läuft beim Agenten ein anderer Task als die Bereitschaft?
+fn busy_with_other_task(world: &World, entity: Entity) -> bool {
+    world.get::<CurrentTask>(entity).is_some_and(|t| {
+        !world
+            .resource::<crate::objects::ObjectCatalog>()
+            .interactions
+            .get(&t.task_id)
+            .is_some_and(|i| i.tags.iter().any(|tag| tag == STANDBY_TAG))
+    })
+}
+
+/// Auftrag zurück in die Schlange (Ablauf, Abbruch, Wegzug, Invariante).
+/// `attempt`: zählt als gescheiterter Versuch; ab `max_attempts` gibt der
+/// Betrieb auf.
+fn requeue(world: &mut World, id: JobId, cause: RequeueCause, attempt: bool, now: SimTime) {
+    let max_attempts = world.resource::<CraftCatalog>().max_attempts;
+    let attempts = {
+        let mut jobs = world.resource_mut::<CraftJobs>();
+        let Some(job) = jobs.active.get_mut(&id) else {
+            return;
+        };
+        let agent = job.status.agent();
+        job.status = JobStatus::Queued;
+        if attempt {
+            job.attempts = job.attempts.saturating_add(1);
+        }
+        let attempts = job.attempts;
+        if let Some(agent) = agent
+            && jobs.by_agent.get(&agent) == Some(&id)
+        {
+            jobs.by_agent.remove(&agent);
+        }
+        attempts
+    };
+    world
+        .resource_mut::<MaintenanceEvents>()
+        .push(now, MaintenanceEventKind::Requeued { job: id, cause });
+    if attempt && attempts >= max_attempts {
+        give_up(world, id, now);
+    }
+}
+
+/// Der Betrieb gibt den Auftrag auf (7.3): entfernt ohne Kosten; der Defekt
+/// behält Meldung und Frist, die Eigentümer-Regel vergibt um 04:00 am
+/// Folgetag neu.
+fn give_up(world: &mut World, id: JobId, now: SimTime) {
+    let Some(job) = world.resource_mut::<CraftJobs>().remove(id) else {
+        return;
+    };
+    world.resource_mut::<CraftJobs>().counters.gave_up += 1;
+    let retry_at = next_day_0400(now);
+    if let Some(d) = job.defect
+        && let Some(open) = world.resource_mut::<Defects>().open.get_mut(&d)
+    {
+        open.job = None;
+        open.retry_at = Some(retry_at);
+    }
+    world.resource_mut::<MaintenanceEvents>().push(
+        now,
+        MaintenanceEventKind::GaveUp {
+            job: id,
+            attempts: job.attempts,
+        },
+    );
+}
+
+/// `maintenance_tick` Schritt 3 (Entwurf 6.3, 6.4): Zuteilungen laufen ab
+/// (Handwerker nicht mehr im Betrieb, Arbeitsblock vorbei, Zeitgrenze; nur
+/// die Zeitgrenze zählt als Versuch), und `Underway` ohne `craft.job` geht
+/// zurück in die Schlange.
+pub(crate) fn expire_assignments(world: &mut World, now: SimTime) {
+    let timeout = world.resource::<CraftCatalog>().assign_timeout_ticks;
+    let rows: Vec<(JobId, String, JobStatus)> = world
+        .resource::<CraftJobs>()
+        .active
+        .values()
+        .filter(|j| j.status != JobStatus::Queued)
+        .map(|j| (j.id, j.district.clone(), j.status))
+        .collect();
+    for (id, district, status) in rows {
+        let Some(agent) = status.agent() else {
+            continue;
+        };
+        let entity = world.resource::<AgentIndex>().0.get(&agent).copied();
+        match status {
+            JobStatus::Assigned { at, .. } => {
+                let cause = if !world
+                    .resource::<CraftCatalog>()
+                    .staff_of(&district)
+                    .contains(&agent)
+                {
+                    RequeueCause::NotCraftsman
+                } else if entity.is_none_or(|e| hard_work_block_end(world, e, now).is_none()) {
+                    RequeueCause::BlockEnded
+                } else if now.ticks() >= at.ticks() + timeout {
+                    RequeueCause::Timeout
+                } else {
+                    continue;
+                };
+                world.resource_mut::<CraftJobs>().counters.assign_expired += 1;
+                requeue(world, id, cause, cause == RequeueCause::Timeout, now);
+            }
+            JobStatus::Underway { .. } => {
+                let has_task = entity
+                    .and_then(|e| world.get::<CurrentTask>(e))
+                    .is_some_and(|t| t.task_id == CRAFT_JOB_TASK);
+                if !has_task {
+                    debug_assert!(false, "Auftrag {id:?} unterwegs ohne `craft.job`");
+                    requeue(world, id, RequeueCause::Invariant, false, now);
+                }
+            }
+            JobStatus::Queued => {}
+        }
+    }
+}
+
+/// `maintenance_tick` Schritt 5 (Entwurf 6.3): verwirft wartende Aufträge an
+/// heilen Objekten oder mit fehlendem Zahler (ohne Kosten) und teilt die
+/// übrigen in FIFO-Reihenfolge dem ersten passenden Handwerker des Viertels
+/// zu: ohne Auftrag, in der Schicht mit genug Restzeit, nicht in einem
+/// anderen Task als der Bereitschaft, ohne Abbruchmalus auf `craft.job`.
+pub(crate) fn assign_jobs(world: &mut World, now: SimTime) {
+    let stale: Vec<JobId> = {
+        let ledger = world.resource::<Ledger>();
+        world
+            .resource::<CraftJobs>()
+            .active
+            .values()
+            .filter(|j| j.status == JobStatus::Queued)
+            .filter(|j| !is_broken_object(world, j.object) || ledger.get(&j.payer).is_none())
+            .map(|j| j.id)
+            .collect()
+    };
+    for id in stale {
+        cancel_stale(world, id, now);
+    }
+    let queued: Vec<(JobId, String, String)> = world
+        .resource::<CraftJobs>()
+        .active
+        .values()
+        .filter(|j| j.status == JobStatus::Queued)
+        .map(|j| (j.id, j.district.clone(), j.type_id.clone()))
+        .collect();
+    for (id, district, type_id) in queued {
+        let (staff, need) = {
+            let catalog = world.resource::<CraftCatalog>();
+            (
+                catalog.staff_of(&district).to_vec(),
+                catalog.labor_ticks.get(&type_id).copied().unwrap_or(0) + catalog.overhead_ticks,
+            )
+        };
+        let Some((agent, entity)) = staff.into_iter().find_map(|agent| {
+            let entity = *world.resource::<AgentIndex>().0.get(&agent)?;
+            let free = !world.resource::<CraftJobs>().by_agent.contains_key(&agent);
+            let in_shift = hard_work_block_end(world, entity, now)
+                .is_some_and(|end| end.ticks() >= now.ticks() + need);
+            let penalized = world
+                .get::<crate::tasks::TaskPenalties>(entity)
+                .is_some_and(|p| p.active(CRAFT_JOB_TASK, now));
+            (free && in_shift && !penalized && !busy_with_other_task(world, entity))
+                .then_some((agent, entity))
+        }) else {
+            continue;
+        };
+        {
+            let mut jobs = world.resource_mut::<CraftJobs>();
+            if let Some(job) = jobs.active.get_mut(&id) {
+                job.status = JobStatus::Assigned { agent, at: now };
+            }
+            jobs.by_agent.insert(agent, id);
+        }
+        ensure_equipment(world, agent);
+        world
+            .resource_mut::<MaintenanceEvents>()
+            .push(now, MaintenanceEventKind::Assigned { job: id, agent });
+        // Untätig: im nächsten Tick neu wählen. In der Bereitschaft wählt er
+        // nach deren Ende.
+        if world.get::<CurrentTask>(entity).is_none()
+            && world
+                .get::<crate::objects::ActiveInteraction>(entity)
+                .is_none()
+        {
+            crate::execution::schedule_wake(world, agent, entity, now + 1);
+        }
+    }
+}
+
+/// Füllt die Ausrüstung des Handwerkers auf je ein Stück auf (6.5):
+/// getragene, eigene Posten des Haushalts, entstanden mit
+/// `CreateReason::Equipment`. Idempotent; ohne Haushalt ein No-op.
+pub(crate) fn ensure_equipment(world: &mut World, agent: AgentId) {
+    let Some(&entity) = world.resource::<AgentIndex>().0.get(&agent) else {
+        return;
+    };
+    let Some(household) = crate::economy::household_account(world, entity) else {
+        return;
+    };
+    let held = crate::goods::held_in_world(world, agent, &[]);
+    let changes: Vec<ItemChange> = world
+        .resource::<CraftCatalog>()
+        .equipment
+        .iter()
+        .filter(|good| {
+            !held.iter().any(|h| {
+                &h.good == *good
+                    && h.status == ItemStatus::Owned
+                    && h.owner.as_ref() == Some(&household)
+            })
+        })
+        .map(|good| ItemChange::Create {
+            good: good.clone(),
+            qty: 1,
+            owner: Some(household.clone()),
+            status: ItemStatus::Owned,
+            at: ItemLocation::Carried {
+                agent,
+                slot: CarrySlot::Bag,
+            },
+            reason: CreateReason::Equipment,
+        })
+        .collect();
+    if changes.is_empty() {
+        return;
+    }
+    let applied = world.resource_mut::<Items>().apply(&changes);
+    debug_assert!(applied.is_ok(), "Ausrüstung abgelehnt: {applied:?}");
+}
+
+/// Haken nach dem Start eines Tasks in `apply_pick` (6.4): Hat der Agent
+/// danach einen laufenden `craft.job` und einen zugeteilten Auftrag, ist der
+/// Auftrag ab jetzt `Underway`. Der Aufrufer ruft ihn nur bei einem
+/// laufenden Ergebnis (gestartet, unterwegs, wartend, in der Schlange).
+pub(crate) fn on_task_started(world: &mut World, agent: AgentId, entity: Entity, now: SimTime) {
+    if !world
+        .get::<CurrentTask>(entity)
+        .is_some_and(|t| t.task_id == CRAFT_JOB_TASK)
+    {
+        return;
+    }
+    let id = {
+        let mut jobs = world.resource_mut::<CraftJobs>();
+        let Some(&id) = jobs.by_agent.get(&agent) else {
+            return;
+        };
+        let Some(job) = jobs.active.get_mut(&id) else {
+            return;
+        };
+        if !matches!(job.status, JobStatus::Assigned { agent: a, .. } if a == agent) {
+            return;
+        }
+        job.status = JobStatus::Underway { agent, since: now };
+        id
+    };
+    world
+        .resource_mut::<MaintenanceEvents>()
+        .push(now, MaintenanceEventKind::Underway { job: id, agent });
+}
+
+/// Aus `abort_task` vor `drop_task` (7.3): Der Grund geht in die Zähler
+/// (`Unreachable`), der Auftrag zurück in die Schlange. `OrderCancelled`
+/// findet keinen Auftrag mehr.
+pub(crate) fn note_abort(
+    world: &mut World,
+    agent: AgentId,
+    task: &CurrentTask,
+    reason: AbortReason,
+) {
+    requeue_aborted(world, agent, task, Some(reason));
+}
+
+/// Aus `drop_task`, dem gemeinsamen Ausgang (7.3): Endet `craft.job`, während
+/// der Auftrag noch `Underway` ist, geht er zurück in die Schlange
+/// (`attempts + 1`). Nach der Reparatur gibt es keinen Auftrag mehr.
+pub(crate) fn on_task_dropped(world: &mut World, agent: AgentId, task: Option<&CurrentTask>) {
+    if let Some(task) = task {
+        requeue_aborted(world, agent, task, None);
+    }
+}
+
+fn requeue_aborted(
+    world: &mut World,
+    agent: AgentId,
+    task: &CurrentTask,
+    reason: Option<AbortReason>,
+) {
+    if task.task_id != CRAFT_JOB_TASK {
+        return;
+    }
+    let Some(id) = world.resource::<CraftJobs>().by_agent.get(&agent).copied() else {
+        return;
+    };
+    let underway =
+        world.resource::<CraftJobs>().active.get(&id).is_some_and(
+            |j| matches!(j.status, JobStatus::Underway { agent: a, .. } if a == agent),
+        );
+    if !underway {
+        return;
+    }
+    let now = world.resource::<crate::world::Clock>().now;
+    {
+        let counters = &mut world.resource_mut::<CraftJobs>().counters;
+        counters.requeued += 1;
+        if reason == Some(AbortReason::Unreachable) {
+            counters.requeued_unreachable += 1;
+        }
+    }
+    requeue(world, id, RequeueCause::TaskAborted, true, now);
+}
+
+/// Abmeldehaken aus `despawn_agent` (7.3), vor dem Austragen aus dem
+/// Haushalt: Ein Handwerker verlässt den Betrieb; sein zugeteilter oder
+/// laufender Auftrag geht ohne Versuch zurück in die Schlange.
+pub(crate) fn on_agent_removed(world: &mut World, agent: AgentId, now: SimTime) {
+    {
+        let mut catalog = world.resource_mut::<CraftCatalog>();
+        let mut emptied = Vec::new();
+        for (district, staff) in catalog.staff.iter_mut() {
+            staff.retain(|&a| a != agent);
+            if staff.is_empty() {
+                emptied.push(district.clone());
+            }
+        }
+        for district in emptied {
+            catalog.staff.remove(&district);
+        }
+    }
+    let Some(id) = world.resource::<CraftJobs>().by_agent.get(&agent).copied() else {
+        return;
+    };
+    {
+        let mut jobs = world.resource_mut::<CraftJobs>();
+        let assigned = jobs
+            .active
+            .get(&id)
+            .is_some_and(|j| matches!(j.status, JobStatus::Assigned { .. }));
+        if assigned {
+            jobs.counters.assign_expired += 1;
+        } else {
+            jobs.counters.requeued += 1;
+        }
+    }
+    requeue(world, id, RequeueCause::NotCraftsman, false, now);
 }
 
 #[cfg(test)]

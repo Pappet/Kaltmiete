@@ -1,6 +1,7 @@
 use super::*;
 use crate::economy::{Bookings, Ledger};
-use crate::maintenance::{DefectReport, MaintenanceEvent};
+use crate::goods::{CreateReason, Items};
+use crate::maintenance::{DefectReport, MaintenanceEvent, RequeueCause};
 use crate::test_support::{DISTRICT, place};
 use crate::world::{Clock, SimWorld};
 use city_core::Weekday;
@@ -10,6 +11,8 @@ use std::path::Path;
 /// (Haus A, Eigentümer `landlord_a`).
 pub(crate) const FAUCET: ObjectId = ObjectId(50);
 pub(crate) const RADIATOR: ObjectId = ObjectId(51);
+/// Werkbank in der Werkstatt (Bereitschaft, Vorbereiten, Abschluss).
+pub(crate) const BENCH: ObjectId = ObjectId(52);
 
 fn content() -> Registry {
     Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap()
@@ -43,7 +46,8 @@ pub(crate) fn craft_registry(members: &[&str]) -> Registry {
 }
 
 /// Testwelt (Entwurf 13.3 `craft_fixture`): ein Handwerker wohnt selbst in
-/// `apt_1`, Hahn und Heizkörper stehen dort. Uhr ab Montag 00:00.
+/// `apt_1`, Hahn und Heizkörper stehen dort, die Werkbank in der Werkstatt.
+/// Uhr ab Montag 00:00.
 pub(crate) fn craft_fixture(seed: u64) -> SimWorld {
     craft_world(&craft_registry(&["craftsman"]), seed)
 }
@@ -54,6 +58,8 @@ pub(crate) fn craft_world(reg: &Registry, seed: u64) -> SimWorld {
     let living = place(&sim, "apt_1_living");
     sim.spawn_object(FAUCET, "faucet", bath).unwrap();
     sim.spawn_object(RADIATOR, "radiator", living).unwrap();
+    let shop = place(&sim, "craft_shop");
+    sim.spawn_object(BENCH, "craft_bench", shop).unwrap();
     sim.populate_district(reg, "ai_test").unwrap();
     sim
 }
@@ -492,4 +498,341 @@ fn only_repairs_draw_quality() {
             "repair.stove"
         ]
     );
+}
+
+// ---------------------------------------------------------------------------
+// Zuteilung, Handwerker-Task, Ausrüstung (Commit 5a3)
+// ---------------------------------------------------------------------------
+
+fn entity_of(sim: &SimWorld, agent: AgentId) -> Entity {
+    sim.world().resource::<AgentIndex>().0[&agent]
+}
+
+/// Getragene Ausrüstung des Agenten: Ware → Stück.
+fn held(sim: &SimWorld, agent: AgentId) -> BTreeMap<String, u32> {
+    let mut out = BTreeMap::new();
+    for h in crate::goods::held_in_world(sim.world(), agent, &[]) {
+        *out.entry(h.good).or_default() += h.qty;
+    }
+    out
+}
+
+/// 13.2 `underway_always_has_craft_job` (6.4): `Underway` ⇒ laufender
+/// `craft.job` beim Handwerker.
+fn assert_underway_has_task(sim: &SimWorld) {
+    for job in sim.craft_jobs().active.values() {
+        if let JobStatus::Underway { agent, .. } = job.status {
+            let task = sim.world().get::<CurrentTask>(entity_of(sim, agent));
+            assert_eq!(
+                task.map(|t| t.task_id.as_str()),
+                Some(CRAFT_JOB_TASK),
+                "{job:?}"
+            );
+        }
+    }
+}
+
+/// Läuft minutenweise bis `end` oder bis `done` gilt; prüft dabei die
+/// Invariante.
+fn run_checked(sim: &mut SimWorld, end: SimTime, done: impl Fn(&SimWorld) -> bool) {
+    while sim.now() < end && !done(sim) {
+        let next = sim.now() + SimTime::TICKS_PER_MINUTE;
+        sim.run_until(next, true);
+        assert_underway_has_task(sim);
+    }
+}
+
+fn status(sim: &SimWorld, id: JobId) -> Option<JobStatus> {
+    sim.craft_jobs().active.get(&id).map(|j| j.status)
+}
+
+/// 13.1 Nr. 7, 13.2 (6.3–6.6): Ein Auftrag am Morgen wird zugeteilt, der
+/// Handwerker fährt hin, repariert mit gezogener Qualität und bucht den
+/// Festpreis; Ersatzteil verbraucht, Werkzeug bleibt.
+#[test]
+fn owner_order_is_repaired_by_craftsman() {
+    let mut sim = craft_fixture(1);
+    let agent = craftsman(&sim);
+    assert_eq!(
+        held(&sim, agent),
+        BTreeMap::from([("spare_parts".into(), 1), ("tools".into(), 1)])
+    );
+    sim.run_until(SimTime::at(0, 8, 2), true);
+    sim.fail_object_for_test(FAUCET);
+    let before = balance(&sim, &owner());
+    let id = order(&mut sim, FAUCET).unwrap();
+    run_checked(&mut sim, SimTime::at(0, 14, 0), |s| {
+        s.craft_jobs().active.is_empty()
+    });
+    let jobs = sim.craft_jobs();
+    assert!(jobs.active.is_empty(), "{jobs:?}");
+    assert_eq!(jobs.counters.done, 1);
+    assert_eq!(jobs.counters.requeued + jobs.counters.assign_expired, 0);
+    assert_eq!(balance(&sim, &owner()), before - Money::from_euros(67));
+    assert!(sim.defects().open.is_empty());
+    let kinds = events(&mut sim);
+    let pos = |pred: &dyn Fn(&MaintenanceEventKind) -> bool| kinds.iter().position(pred);
+    let assigned = pos(&|k| *k == MaintenanceEventKind::Assigned { job: id, agent }).unwrap();
+    let underway = pos(&|k| *k == MaintenanceEventKind::Underway { job: id, agent }).unwrap();
+    let repaired =
+        pos(&|k| matches!(k, MaintenanceEventKind::Repaired { job: Some(j), .. } if *j == id))
+            .unwrap();
+    assert!(assigned < underway && underway < repaired, "{kinds:?}");
+    let MaintenanceEventKind::Repaired { condition, .. } = kinds[repaired] else {
+        unreachable!()
+    };
+    assert!((55..=95).contains(&condition), "{condition}");
+    assert_eq!(held(&sim, agent), BTreeMap::from([("tools".into(), 1)]));
+    let created = &sim.world().resource::<Items>().counters().created;
+    assert_eq!(
+        created[&("spare_parts".to_owned(), CreateReason::Equipment)],
+        1
+    );
+}
+
+/// 13.2 (6.3, 6.7): Zuteilung nur in der Schicht und nur, wenn der Auftrag
+/// in den Rest passt; ein Auftrag am späten Nachmittag wartet bis morgen.
+#[test]
+fn assign_only_in_shift_with_time_left() {
+    let mut sim = craft_fixture(1);
+    sim.run_until(SimTime::at(0, 15, 0), true);
+    sim.fail_object_for_test(FAUCET);
+    let id = order(&mut sim, FAUCET).unwrap();
+    sim.run_until(SimTime::at(1, 7, 0), true);
+    assert_eq!(status(&sim, id), Some(JobStatus::Queued));
+    run_checked(&mut sim, SimTime::at(1, 9, 0), |s| {
+        status(s, id) != Some(JobStatus::Queued)
+    });
+    let at = match status(&sim, id) {
+        Some(JobStatus::Assigned { at, .. } | JobStatus::Underway { since: at, .. }) => at,
+        other => panic!("{other:?}"),
+    };
+    assert!(at >= SimTime::at(1, 7, 20), "{at:?}");
+}
+
+/// 13.2 (7.3, Kritik 1 I2): Ein bestrafender Abbruch von `craft.job` bringt
+/// den Auftrag mit einem Versuch zurück in die Schlange; der Malus hält ihn
+/// dort zwei Stunden.
+#[test]
+fn aborted_craft_job_requeues_and_penalty_holds_it() {
+    let mut sim = craft_fixture(1);
+    let agent = craftsman(&sim);
+    sim.run_until(SimTime::at(0, 8, 2), true);
+    sim.fail_object_for_test(FAUCET);
+    let id = order(&mut sim, FAUCET).unwrap();
+    run_checked(&mut sim, SimTime::at(0, 12, 0), |s| {
+        matches!(status(s, id), Some(JobStatus::Underway { .. }))
+    });
+    let entity = entity_of(&sim, agent);
+    let task = sim.world().get::<CurrentTask>(entity).cloned().unwrap();
+    let aborted_at = sim.now();
+    crate::execution::abort_task(
+        sim.world_mut(),
+        agent,
+        entity,
+        &task,
+        AbortReason::SlotTaken,
+    );
+    let jobs = sim.craft_jobs();
+    assert_eq!(status(&sim, id), Some(JobStatus::Queued));
+    assert_eq!(jobs.active[&id].attempts, 1);
+    assert_eq!(jobs.counters.requeued, 1);
+    assert!(jobs.by_agent.is_empty());
+    assert!(events(&mut sim).contains(&MaintenanceEventKind::Requeued {
+        job: id,
+        cause: RequeueCause::TaskAborted,
+    }));
+    sim.run_until(aborted_at + (2 * SimTime::TICKS_PER_HOUR - 1), true);
+    assert_eq!(status(&sim, id), Some(JobStatus::Queued));
+    run_checked(&mut sim, SimTime::at(0, 15, 0), |s| {
+        status(s, id) != Some(JobStatus::Queued)
+    });
+    assert!(
+        status(&sim, id).is_some_and(|s| s.agent() == Some(agent))
+            || sim.craft_jobs().counters.done == 1
+    );
+}
+
+/// Setzt den Auftrag auf `Assigned` beim Agenten seit `at`, mit `attempts`.
+fn set_assigned(sim: &mut SimWorld, id: JobId, agent: AgentId, at: SimTime, attempts: u8) {
+    let mut jobs = sim.world_mut().resource_mut::<CraftJobs>();
+    let job = jobs.active.get_mut(&id).unwrap();
+    job.status = JobStatus::Assigned { agent, at };
+    job.attempts = attempts;
+    jobs.by_agent.insert(agent, id);
+}
+
+/// 13.2 (6.3, 7.3, Kritik 1 I1): Zuteilungen laufen ab; nur die Zeitgrenze
+/// zählt als Versuch, nach `max_attempts` gibt der Betrieb auf und der
+/// Defekt wartet auf 04:00 am Folgetag.
+#[test]
+fn assignment_expires_and_gives_up() {
+    let mut sim = craft_fixture(1);
+    let agent = craftsman(&sim);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    sim.fail_object_for_test(FAUCET);
+    let id = order(&mut sim, FAUCET).unwrap();
+    let now = sim.now();
+    let hour = SimTime::TICKS_PER_HOUR;
+    // In der Schicht, vor der Zeitgrenze: bleibt.
+    set_assigned(
+        &mut sim,
+        id,
+        agent,
+        SimTime::from_ticks(now.ticks() - hour + 1),
+        0,
+    );
+    expire_assignments(sim.world_mut(), now);
+    assert!(matches!(status(&sim, id), Some(JobStatus::Assigned { .. })));
+    // Zeitgrenze: ein Versuch.
+    set_assigned(
+        &mut sim,
+        id,
+        agent,
+        SimTime::from_ticks(now.ticks() - hour),
+        0,
+    );
+    expire_assignments(sim.world_mut(), now);
+    assert_eq!(status(&sim, id), Some(JobStatus::Queued));
+    assert_eq!(sim.craft_jobs().active[&id].attempts, 1);
+    assert!(sim.craft_jobs().by_agent.is_empty());
+    // Blockende: kein Versuch.
+    let evening = SimTime::at(0, 20, 0);
+    set_now(&mut sim, evening);
+    set_assigned(&mut sim, id, agent, evening, 1);
+    expire_assignments(sim.world_mut(), evening);
+    assert_eq!(sim.craft_jobs().active[&id].attempts, 1);
+    // Zeitgrenze beim dritten Versuch: aufgegeben.
+    set_now(&mut sim, now);
+    set_assigned(
+        &mut sim,
+        id,
+        agent,
+        SimTime::from_ticks(now.ticks() - hour),
+        2,
+    );
+    expire_assignments(sim.world_mut(), now);
+    let jobs = sim.craft_jobs();
+    assert!(jobs.active.is_empty() && jobs.by_object.is_empty());
+    assert_eq!(jobs.counters.gave_up, 1);
+    assert_eq!(jobs.counters.assign_expired, 3);
+    let defect = sim.defects().open_at(FAUCET).unwrap();
+    assert_eq!(defect.job, None);
+    assert_eq!(defect.retry_at, Some(SimTime::at(1, 4, 0)));
+    let causes: Vec<_> = events(&mut sim)
+        .into_iter()
+        .filter_map(|k| match k {
+            MaintenanceEventKind::Requeued { cause, .. } => Some(cause),
+            MaintenanceEventKind::GaveUp { attempts, .. } => {
+                assert_eq!(attempts, 3);
+                None
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        causes,
+        [
+            RequeueCause::Timeout,
+            RequeueCause::BlockEnded,
+            RequeueCause::Timeout
+        ]
+    );
+}
+
+/// 13.2 (7.3, Kritik 1 I4): Zieht der Handwerker weg, verlässt er den
+/// Betrieb, und sein Auftrag geht ohne Versuch zurück in die Schlange.
+#[test]
+fn craftsman_moving_away_requeues_job() {
+    let mut sim = craft_fixture(1);
+    let agent = craftsman(&sim);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    sim.fail_object_for_test(FAUCET);
+    let id = order(&mut sim, FAUCET).unwrap();
+    let now = sim.now();
+    set_assigned(&mut sim, id, agent, now, 0);
+    assert!(sim.despawn_agent(agent));
+    assert!(sim.world().resource::<CraftCatalog>().staff.is_empty());
+    let jobs = sim.craft_jobs();
+    assert_eq!(status(&sim, id), Some(JobStatus::Queued));
+    assert_eq!(jobs.active[&id].attempts, 0);
+    assert!(jobs.by_agent.is_empty());
+    assert!(events(&mut sim).contains(&MaintenanceEventKind::Requeued {
+        job: id,
+        cause: RequeueCause::NotCraftsman,
+    }));
+}
+
+/// 13.2 (6.5): Ausrüstung je ein Stück, idempotent, als eigene getragene
+/// Posten des Haushalts.
+#[test]
+fn equipment_is_topped_up_once() {
+    let mut sim = craft_fixture(1);
+    let agent = craftsman(&sim);
+    ensure_equipment(sim.world_mut(), agent);
+    assert_eq!(
+        held(&sim, agent),
+        BTreeMap::from([("spare_parts".into(), 1), ("tools".into(), 1)])
+    );
+    let created = &sim.world().resource::<Items>().counters().created;
+    assert_eq!(created[&("tools".to_owned(), CreateReason::Equipment)], 1);
+    assert_eq!(CreateReason::Equipment.hash_tag(), 5);
+    let catalog = sim.world().resource::<CraftCatalog>();
+    assert_eq!(catalog.equipment, ["spare_parts", "tools"]);
+}
+
+/// 13.2 (1.7): `MayModify` nur mit Auftrag am Objekt (oder als Eigentümer);
+/// ohne Auftrag scheitert die Reparatur am Vertrag.
+#[test]
+fn may_modify_needs_commission() {
+    let rights = crate::goods::ActorRights {
+        commission: Some(FAUCET),
+    };
+    assert!(rights.may_modify(FAUCET, None, AgentId(1)));
+    assert!(!rights.may_modify(RADIATOR, None, AgentId(1)));
+    assert!(crate::goods::ActorRights::default().may_modify(
+        RADIATOR,
+        Some(AgentId(1)),
+        AgentId(1)
+    ));
+    let mut sim = craft_fixture(1);
+    let agent = craftsman(&sim);
+    sim.fail_object_for_test(FAUCET);
+    let id = order(&mut sim, FAUCET).unwrap();
+    let entity = entity_of(&sim, agent);
+    let faucet = sim.world().resource::<ObjectIndex>().0[&FAUCET];
+    let ctx = crate::objects::InteractionContext::npc(true, false);
+    let err = sim.start_interaction(entity, faucet, "repair.faucet", ctx);
+    assert_eq!(
+        err,
+        Err(crate::objects::InteractionError::ConditionFailed(
+            city_core::rules::Condition::MayModify
+        ))
+    );
+    let now = sim.now();
+    set_assigned(&mut sim, id, agent, now, 0);
+    assert!(
+        sim.start_interaction(entity, faucet, "repair.faucet", ctx)
+            .is_ok()
+    );
+}
+
+/// 13.1 Nr. 8b, 10.2: Ereignissprung und voller Lauf besuchen dieselben
+/// Ticks; Vergabe außerhalb des Rasters, Zuteilung und Reparatur ergeben
+/// denselben Hash.
+#[test]
+fn craft_chain_fast_path_matches_full_run() {
+    let run = |fast: bool| {
+        let mut sim = craft_fixture(3);
+        sim.run_until(SimTime::at(0, 7, 32) + 7, fast);
+        sim.fail_object_for_test(FAUCET);
+        sim.fail_object_for_test(RADIATOR);
+        order(&mut sim, FAUCET).unwrap();
+        order(&mut sim, RADIATOR).unwrap();
+        sim.run_until(SimTime::at(0, 15, 0), fast);
+        (sim.state_hash(), sim.craft_jobs().counters.clone())
+    };
+    let fast = run(true);
+    assert_eq!(fast.1.done, 2, "{:?}", fast.1);
+    assert_eq!(fast, run(false));
 }

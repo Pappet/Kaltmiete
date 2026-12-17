@@ -151,6 +151,7 @@ fn actor<'a>(
         held,
         members: u32::from(household.is_some()),
         pantry_need: 0,
+        rights: ActorRights::default(),
     }
 }
 
