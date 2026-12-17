@@ -1966,3 +1966,151 @@ fn shop_closing_abort_matches_fast_path() {
     assert_eq!(full_events, fast_events);
     assert_eq!(full_hash, fast_hash);
 }
+
+// ---------------------------------------------------------------------------
+// Handwerker im Laden (Issue #54, Entwurf 7.3, Commit 5b)
+// ---------------------------------------------------------------------------
+
+/// Heizkörper im Verkaufsraum der Bäckerei, Werkbank in der Werkstatt.
+const SHOP_RADIATOR: ObjectId = ObjectId(30);
+const CRAFT_BENCH: ObjectId = ObjectId(31);
+
+/// Wie [`closing_registry`], dazu die Werkstatt `craft_shop` in der
+/// Außenwelt (Tram 15 min ab der Straße) und ein Handwerker in `apt_1`.
+fn craft_closing_registry() -> Registry {
+    let district = closing_district()
+        .replacen(
+            "name: \"Wohnung 1\",",
+            "name: \"Wohnung 1\",\n                    occupancy: Some(Household(members: [\"craftsman\"])),",
+            1,
+        )
+        .replacen(
+            "    portals: [",
+            "    outside_world: [\n        AbstractPlaceDef(id: \"craft_shop\", name: \"Werkstatt\", kind: \"craft_shop\"),\n    ],\n    portals: [\n        PortalDef(a: \"street_main\", b: \"craft_shop\", kind: Tram(minutes: 15), position: None),",
+            1,
+        );
+    registry_with(&district)
+}
+
+/// [`closing_world`] mit Heizkörper in der Bäckerei und Werkbank; der
+/// Handwerker entsteht über die Belegung von `apt_1`.
+fn craft_closing_world(seed: u64, start: SimTime) -> (SimWorld, AgentId) {
+    let reg = craft_closing_registry();
+    let mut sim = SimWorld::new(seed, &reg);
+    sim.run_until(start, true);
+    let bakery = place(&sim, "bakery_floor");
+    let kiosk = place(&sim, "kiosk_floor");
+    for (id, ty, at) in [
+        (BAKERY_DISPLAY, "bakery_display", bakery),
+        (BAKERY_COUNTER, "bakery_counter", bakery),
+        (BAKERY_QUEUE, "queue", bakery),
+        (SHOP_RADIATOR, "radiator", bakery),
+        (KIOSK_DISPLAY, "kiosk_display", kiosk),
+        (KIOSK_COUNTER, "kiosk_counter", kiosk),
+        (KIOSK_QUEUE, "queue", kiosk),
+        (CRAFT_BENCH, "craft_bench", place(&sim, "craft_shop")),
+    ] {
+        sim.spawn_object(id, ty, at).unwrap();
+    }
+    let baker = spawn_role_agent(&mut sim, BAKER.raw(), "baker", Some(bakery), bakery);
+    set_needs(&mut sim, baker, &[]);
+    let shopkeeper = spawn_role_agent(&mut sim, SHOPKEEPER.raw(), "shopkeeper", Some(kiosk), kiosk);
+    set_needs(&mut sim, shopkeeper, &[]);
+    sim.populate_district(&reg, "ai_test").unwrap();
+    quiet(&mut sim, BAKER);
+    quiet(&mut sim, SHOPKEEPER);
+    let craftsman = sim
+        .world()
+        .resource::<crate::craft::CraftCatalog>()
+        .staff_of("ai_test")[0];
+    (sim, craftsman)
+}
+
+/// Heizkörper der Bäckerei kaputt, Auftrag vom Eigentümer; läuft, bis der
+/// Handwerker am Heizkörper repariert.
+fn repairing_in_bakery(seed: u64) -> (SimWorld, AgentId, Vec<TaskEvent>) {
+    let (mut sim, craftsman) = craft_closing_world(seed, SimTime::at(0, 9, 0));
+    assert!(sim.fail_object_for_test(SHOP_RADIATOR));
+    let now = sim.now();
+    crate::craft::place_order(
+        sim.world_mut(),
+        crate::craft::OrderRequest {
+            object: SHOP_RADIATOR,
+            payer: AccountId::owner("ai_test", "landlord_a"),
+            origin: crate::craft::JobOrigin::OwnerPolicy,
+            defect: None,
+        },
+        now,
+    )
+    .unwrap();
+    let mut events = Vec::new();
+    run_until_pred(&mut sim, &mut events, "Reparatur", |sim, _| {
+        doing(sim, craftsman, "repair.radiator")
+    });
+    (sim, craftsman, events)
+}
+
+/// 13.2 `repair_in_shop_survives_closing` (7.3, Kritik 1 I7, Kritik 2 W2):
+/// Schließt die Bäckerei während der Reparatur, ist der Handwerker keine
+/// Kundschaft: kein Vorabbruch und kein Hinauskehren, `must_leave` greift
+/// nicht, das Personal wird seinetwegen nicht gehalten, und der Auftrag wird
+/// fertig.
+#[test]
+fn repair_in_shop_survives_closing() {
+    let (mut sim, craftsman, mut events) = repairing_in_bakery(4);
+    let close = sim.now() + 2;
+    close_at(&mut sim, &bakery(), close);
+    while sim.now() <= close + 1 {
+        step_collect(&mut sim, &mut events);
+    }
+    assert!(doing(&sim, craftsman, "repair.radiator"));
+    let entity = entity(&sim, craftsman);
+    assert_eq!(
+        crate::business::must_leave(sim.world(), craftsman, entity),
+        None
+    );
+    assert!(customers_in(sim.world(), &bakery()).is_empty());
+    run_until_pred(&mut sim, &mut events, "Reparatur fertig", |sim, _| {
+        sim.craft_jobs().active.is_empty()
+    });
+    assert_eq!(sim.craft_jobs().counters.done, 1);
+    assert!(
+        !of(&events, craftsman)
+            .iter()
+            .any(|e| matches!(e.kind, TaskEventKind::Aborted(_))),
+        "{events:#?}"
+    );
+    assert_eq!(state(&sim).counters.swept, 0);
+    assert!(state(&sim).held.is_empty());
+    assert_eq!(state(&sim).counters.extension_minutes, 0);
+}
+
+/// 13.2 `household_only_move_with_shop_leave` (1.9, Kritik 2 K11): Endet der
+/// Auftrag nach Ladenschluss, während der Handwerker im Laden steht (hier:
+/// anders heil, Storno ohne Kosten), ist er Kundschaft im geschlossenen
+/// Laden: `shop.leave` führt ihn hinaus, er sitzt nicht fest.
+#[test]
+fn household_only_move_with_shop_leave() {
+    let (mut sim, craftsman, mut events) = repairing_in_bakery(4);
+    let close = sim.now() + 2;
+    close_at(&mut sim, &bakery(), close);
+    while sim.now() <= close + 1 {
+        step_collect(&mut sim, &mut events);
+    }
+    assert!(sim.set_object_flag(SHOP_RADIATOR, "broken", false));
+    assert!(sim.craft_jobs().active.is_empty());
+    assert_eq!(sim.craft_jobs().counters.stale_cancelled, 1);
+    events.extend(sim.drain_task_events());
+    assert!(
+        of(&events, craftsman)
+            .iter()
+            .any(|e| e.kind == TaskEventKind::Aborted(AbortReason::OrderCancelled)),
+        "{events:#?}"
+    );
+    let street = place(&sim, "street_main");
+    run_until_pred(&mut sim, &mut events, "Weg hinaus", |sim, _| {
+        location(sim, craftsman) == Some(street)
+    });
+    assert!(started(&events, craftsman, SHOP_LEAVE_TASK), "{events:#?}");
+    assert!(!penalized(&sim, craftsman, crate::craft::CRAFT_JOB_TASK));
+}

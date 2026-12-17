@@ -64,7 +64,7 @@ use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
     interaction_wake, schedule_wake,
 };
-use crate::goods::{self, ActorGoods, HeldGoods, ObjectInWorld, held_in_world};
+use crate::goods::{self, ActorGoods, ActorRights, HeldGoods, ObjectInWorld, held_in_world};
 use crate::household::{
     self as household, ChoreRules, HouseholdChores, INGREDIENT_TAG, PANTRY_TAG, pantry_need,
     pantry_stock,
@@ -95,7 +95,7 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
     AccessContext, AccessPurpose, BindingSource, DistrictLayout, NeedDef, PlaceMeta, Registry,
-    RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef, TaskCondition, binding_name,
+    RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef, TaskCondition, WaitCondition, binding_name,
 };
 use city_core::{AgentId, HouseholdId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::{CostSearch, Route};
@@ -646,6 +646,13 @@ impl PlaceIndex {
         self.entry(place)?.1.as_ref()
     }
 
+    /// ID des Viertels von `place` (Issue #54: der Handwerksbetrieb arbeitet
+    /// je Viertel).
+    pub fn district_id(&self, place: PlaceId) -> Option<&str> {
+        self.district_index(place)
+            .map(|d| self.layouts[d].0.as_str())
+    }
+
     /// Zugang nach den Regeln des Viertels; Orte ohne Viertel sind frei.
     pub fn can_enter(&self, place: PlaceId, ctx: &AccessContext) -> bool {
         match self.layout_of(place) {
@@ -972,6 +979,18 @@ struct AgentView<'a> {
     carried: Vec<HeldGoods>,
     /// Abbauraten des Agenten mit seinen Modifikatoren (Raumklima, Notiz 0023).
     rates: Cow<'a, NeedRates>,
+    /// Rechte am Objekt aus dem eigenen Auftrag (Issue #54).
+    rights: ActorRights,
+    /// Eigener Auftrag (Assigned oder Underway, Issue #54).
+    job: Option<crate::craft::JobView>,
+    /// Orte der Einheit des eigenen Auftrags (`craft::job_places`,
+    /// aufsteigend), über `access.unlocked_places` freigegeben (Entwurf
+    /// 1.9). Meist leer.
+    job_places: Vec<PlaceId>,
+    /// `access` ohne die Freigabe aus dem Auftrag; nur mit `job_places`
+    /// gesetzt. An Auftragsorten prüft die Kandidatensuche Aktivitäten
+    /// gegen diesen Kontext (Entwurf 1.9, Kritik 1 I6).
+    access_without_job: Option<AccessContext>,
 }
 
 impl AgentView<'_> {
@@ -984,6 +1003,7 @@ impl AgentView<'_> {
             held: &self.carried,
             members: self.members,
             pantry_need: self.pantry_need,
+            rights: self.rights,
         }
     }
 
@@ -1053,6 +1073,16 @@ pub(crate) fn is_staff_at(
     })
 }
 
+/// Verlangt die Interaktion das Recht, das Objekt zu verändern (`MayModify`,
+/// die Reparaturen `repair.*`, Issue #54)? Solche Interaktionen sind keine
+/// impliziten Kandidaten, wie Waren-Wechsel (`goods::moves_goods`).
+pub(crate) fn modifies_object(interaction: &city_content::Interaction) -> bool {
+    interaction
+        .conditions
+        .iter()
+        .any(|c| matches!(c, city_core::rules::Condition::MayModify))
+}
+
 /// Zugang ohne Öffnungszeiten (für Wege; Öffnungszeiten zählen erst beim Betreten).
 fn static_access(ctx: &AccessContext) -> AccessContext {
     AccessContext {
@@ -1075,6 +1105,10 @@ fn agent_role(world: &World, entity: Entity) -> Option<(&Role, &RoleDef)> {
 /// Zugangskontext eines Agenten aus der Welt (ohne Zeit), betreten von
 /// seinem aktuellen Ort aus.
 pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
+    let job_places = world
+        .get::<crate::components::Agent>(entity)
+        .map(|a| crate::craft::job_places(world, a.id))
+        .unwrap_or_default();
     access_context(
         world.resource::<PlaceIndex>(),
         world.resource::<PlaceLocks>(),
@@ -1083,6 +1117,7 @@ pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
         world.get::<KnownPlaces>(entity),
         agent_role(world, entity),
         household::home_lacking_of(world, entity),
+        &job_places,
     )
 }
 
@@ -1099,7 +1134,8 @@ pub(crate) fn agent_is_staff_at(world: &World, entity: Entity, place: PlaceId) -
 /// (Notiz 0021). `Home`: die Wohnung. `BestPlaceOfType`: unter den Orten, die
 /// der Agent kennt (dieselben Stufen wie die Kandidatensuche), der mit dem
 /// kürzesten Weg, der den Raumtyp hat und bei Ankunft zugänglich ist;
-/// Gleichstand nach `PlaceId`.
+/// Gleichstand nach `PlaceId`. `AssignedJob`: das Objekt des eigenen
+/// Auftrags `job` (Issue #54), ohne Auftrag nicht auflösbar.
 fn resolve_binding_source(
     routes: &Routes,
     source: &BindingSource,
@@ -1107,6 +1143,7 @@ fn resolve_binding_source(
     depart: SimTime,
     known: Option<&KnownPlaces>,
     role: Option<(&Role, &RoleDef)>,
+    job: Option<ObjectId>,
 ) -> Option<Binding> {
     match source {
         BindingSource::Home => known.and_then(|k| k.home).map(Binding::Place),
@@ -1117,6 +1154,7 @@ fn resolve_binding_source(
             here,
             depart,
         ),
+        BindingSource::AssignedJob => job.map(Binding::Object),
     }
 }
 
@@ -1157,6 +1195,9 @@ pub(crate) fn resolve_binding_source_in_world(
         world.resource::<Clock>().now,
         world.get::<KnownPlaces>(entity),
         agent_role(world, entity),
+        world
+            .get::<crate::components::Agent>(entity)
+            .and_then(|a| crate::craft::commission_of(world, a.id)),
     )
 }
 
@@ -1373,7 +1414,10 @@ fn staff_on_duty(
 /// Zugangskontext eines Agenten (ohne Zeit): Haushalt aus der Wohnung,
 /// Personalrechte aus Arbeitsplatz und Rolle, dynamische Sperren,
 /// Kundenfenster der Betriebe, der Ort, von dem aus er betritt (Issue #51),
-/// und die Mängel der eigenen Wohnung (Issue #52, Notunterkunft).
+/// die Mängel der eigenen Wohnung (Issue #52, Notunterkunft) und die Orte des
+/// eigenen Auftrags (Issue #54, Entwurf 1.9: `job_places` gelten vor Sperren,
+/// Kundenfenster und `HouseholdOnly`).
+#[allow(clippy::too_many_arguments)]
 fn access_context(
     places: &PlaceIndex,
     locks: &PlaceLocks,
@@ -1382,6 +1426,7 @@ fn access_context(
     known: Option<&KnownPlaces>,
     role: Option<(&Role, &RoleDef)>,
     home_lacking: BTreeSet<String>,
+    job_places: &[PlaceId],
 ) -> AccessContext {
     let mut ctx = AccessContext {
         locked_places: locks.0.clone(),
@@ -1410,6 +1455,7 @@ fn access_context(
             }
         }
     }
+    ctx.unlocked_places.extend(job_places.iter().copied());
     ctx
 }
 
@@ -1488,13 +1534,19 @@ fn score_agent(
         };
         let arrival = view.now + route_ticks;
         // Neues beginnen (Issue #51): von außen bis zum letzten Einlass,
-        // drin bis Ladenschluss.
+        // drin bis Ladenschluss. An Orten des eigenen Auftrags ohne dessen
+        // Freigabe (Issue #54, Entwurf 1.9): Sie gilt für Weg und Auftrag,
+        // nicht für Aktivitäten (Sofa, TV, Bett der Nachbarn).
+        let activity_access = match &view.access_without_job {
+            Some(without) if view.job_places.binary_search(&place).is_ok() => without,
+            _ => &view.access,
+        };
         let room_accessible = places.can_enter(
             place,
             &AccessContext {
                 time: Some(arrival),
                 purpose: AccessPurpose::Activity,
-                ..view.access.clone()
+                ..activity_access.clone()
             },
         );
         if !room_accessible {
@@ -1530,6 +1582,12 @@ fn score_agent(
                 // Keine impliziten Waren-Wechsel (Issue #49, Entwurf 3.4):
                 // Unbezahlte Ware entsteht nur in Tasks mit `ReturnGoods`.
                 if goods::moves_goods(interaction) {
+                    continue;
+                }
+                // Reparaturen nur als Taskschritt (Issue #54, Entwurf 6.4):
+                // `MayModify` verlangt einen Auftrag, und `craft.job` hält
+                // Vorbereitung, Reparatur und Abschluss zusammen.
+                if modifies_object(interaction) {
                     continue;
                 }
                 // Weckreiz (Notiz 0016): Wer ein Bedürfnis schon fast
@@ -1834,6 +1892,11 @@ struct TaskEstimate {
     /// `Interact` oder `Queue` geschätzt wurde (`AdmissionOpenOnArrival`,
     /// `StaffOnDuty`; gelesen über die Einheit des Ladens, Entwurf 6.4).
     visits: BTreeMap<PlaceId, (SimTime, SimTime)>,
+    /// Objekt und erwartetes Ende der Reparatur nach einem `Order`-Schritt
+    /// (Issue #54, Entwurf 7.1): Ein folgender `Wait` auf
+    /// `ObjectFlag(obj, "broken", false)` endet dann dort statt nach dem
+    /// vollen Zeitlimit.
+    order_ready: Option<(ObjectId, SimTime)>,
 }
 
 impl TaskEstimate {
@@ -1847,6 +1910,7 @@ impl TaskEstimate {
             held: &self.held,
             members: view.members,
             pantry_need: view.pantry_need,
+            rights: view.rights,
         }
     }
 
@@ -1914,6 +1978,7 @@ fn score_defined_task(
             BindingSource::BestPlaceOfType(kind) => {
                 best_place_of_type(&view.routes(places), candidates, kind, here, view.now)
             }
+            BindingSource::AssignedJob => view.job.map(|j| Binding::Object(j.object)),
         }?;
         bindings.insert(name.clone(), value);
     }
@@ -1938,6 +2003,7 @@ fn score_defined_task(
         queued_objects: BTreeSet::new(),
         held: view.carried.clone(),
         visits: BTreeMap::new(),
+        order_ready: None,
     };
     estimate_steps(
         view,
@@ -2223,7 +2289,22 @@ fn estimate_step(
             est.leaf_seen = true;
             let limit = timeout.to_ticks();
             if !wait_condition_holds(world, bindings, until) {
-                est.clock = est.clock + limit;
+                // Warten auf die Reparatur nach `Order` (Issue #54, Entwurf
+                // 7.1): bis zur gemeldeten Fertigstellung, höchstens das
+                // Zeitlimit.
+                let WaitCondition::ObjectFlag(target, flag, value) = until;
+                let repaired = match (est.order_ready, lookup(bindings, target)) {
+                    (Some((ordered, ready)), Some(Binding::Object(object)))
+                        if ordered == object && flag == "broken" && !*value =>
+                    {
+                        Some(ready)
+                    }
+                    _ => None,
+                };
+                est.clock = match repaired {
+                    Some(ready) => est.clock.max(ready).min(est.clock + limit),
+                    None => est.clock + limit,
+                };
             }
             est.worst = est.worst + limit;
         }
@@ -2265,6 +2346,7 @@ fn estimate_step(
                     est.clock,
                     view.known,
                     view.role,
+                    view.job.map(|j| j.object),
                 )?;
                 sub.insert(name.clone(), value);
             }
@@ -2326,6 +2408,22 @@ fn estimate_step(
                 bindings.insert(name.clone(), Binding::Object(target.object_id));
             }
             est.queued_objects.insert(target.object_id);
+        }
+        StepDef::Order { at, .. } => {
+            // Auftrag (Issue #54, Entwurf 7.1): ohne Weg und ohne Dauer; Preis
+            // aus dem Angebot, Ende der Reparatur für den folgenden `Wait`.
+            // Ohne Haushaltskasse, Betrieb oder Deckung nicht anwendbar.
+            let Binding::Object(object) = lookup(bindings, at)? else {
+                return None;
+            };
+            view.household.as_ref()?;
+            let (price, ready) = crate::craft::order_estimate(world, object, est.clock)?;
+            if view.money.is_none_or(|m| m - est.price < price) {
+                return None;
+            }
+            est.leaf_seen = true;
+            est.price += price;
+            est.order_ready = Some((object, ready));
         }
     }
     Some(())
@@ -2558,6 +2656,10 @@ fn evaluate(
     let role = agent_role(world, entity);
     let known = world.get::<KnownPlaces>(entity);
     let location = world.get::<Location>(entity).map(|l| l.place);
+    // Auftrag vor dem Zugang (Issue #54): Seine Orte gehen in den Kontext,
+    // bevor das Wegegedächtnis entsteht.
+    let job = crate::craft::job_view(world, id);
+    let job_places = crate::craft::job_places(world, id);
     let access = access_context(
         places,
         world.resource::<PlaceLocks>(),
@@ -2566,7 +2668,20 @@ fn evaluate(
         known,
         role,
         household::home_lacking_of(world, entity),
+        &job_places,
     );
+    let access_without_job = (!job_places.is_empty()).then(|| {
+        access_context(
+            places,
+            world.resource::<PlaceLocks>(),
+            world.resource::<CustomerHoursView>(),
+            location,
+            known,
+            role,
+            access.home_lacking.clone(),
+            &[],
+        )
+    });
     let route_memo = RouteMemo::new(&access);
     let next_shift = plans.and_then(|p| p.next_shift_start(now));
     let departure = next_shift
@@ -2629,6 +2744,10 @@ fn evaluate(
         },
         carried: held_in_world(world, id, &[]),
         rates,
+        rights: ActorRights::of(world, id),
+        job,
+        job_places,
+        access_without_job,
     };
     (eval.candidates, eval.slot_free_at) = {
         crate::trace_span!("decide_score_candidates");
@@ -2644,6 +2763,23 @@ fn evaluate(
             }
         }
         sort_candidates(&mut eval.candidates);
+    }
+    // Auftrag zugeteilt (Issue #54, Entwurf 6.3, W1): Ist `craft.job`
+    // Kandidat mit positivem Score, fällt die Bereitschaft aus der Wahl. Ist
+    // er gerade nicht schätzbar, bleibt sie, und der Ablauf holt den Auftrag
+    // zurück.
+    if view.job.is_some_and(|j| j.assigned)
+        && eval
+            .candidates
+            .iter()
+            .any(|c| c.task_id == crate::craft::CRAFT_JOB_TASK && c.total > 0.0)
+    {
+        let interactions = &world.resource::<ObjectCatalog>().interactions;
+        eval.candidates.retain(|c| {
+            !interactions
+                .get(&c.interaction_id)
+                .is_some_and(|i| i.tags.iter().any(|t| t == crate::craft::STANDBY_TAG))
+        });
     }
     // Nach einer Unterbrechung: nur der Ereignis-Task und das Weitermachen
     // (neu beginnen mit den Bindings des Starts); ohne beide alles.
@@ -2977,6 +3113,10 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
         chore,
     } = pick;
 
+    // Mängelmeldung (Issue #54, Entwurf 4.1): Wer wählt, ist wach und
+    // bemerkt Defekte in der Einheit, zu der er gehört.
+    crate::maintenance::report_on_pick(world, id, entity, now);
+
     // Die Marke nach einer Unterbrechung gilt nur für diese Wahl; ungültige
     // Ereignis-Kandidaten werden abgelehnt (Issue #48).
     world.entity_mut(entity).remove::<Interrupted>();
@@ -3088,6 +3228,18 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
                 ) {
                     household::on_task_started(world, id, claim, now);
                 }
+            }
+            // Handwerker-Task begonnen: Auftrag unterwegs (Issue #54, Entwurf
+            // 6.4), nur bei laufendem Task.
+            if matches!(
+                started.0,
+                DecisionOutcome::Started { .. }
+                    | DecisionOutcome::Travelling { .. }
+                    | DecisionOutcome::Waiting { .. }
+                    | DecisionOutcome::Queued { .. }
+                    | DecisionOutcome::AwaitingPartners { .. }
+            ) {
+                crate::craft::on_task_started(world, id, entity, now);
             }
             // Ereignis-Task begonnen: Ruf angenommen; sonst abgelehnt.
             if let Some(key) = &chosen_event {

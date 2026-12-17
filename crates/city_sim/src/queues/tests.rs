@@ -117,8 +117,18 @@ fn test_registry() -> Registry {
 /// steht im Laden, wählt bis zum Abend nicht selbst und ist außer Dienst:
 /// Er wird nicht gerufen (#48), die Tests steuern ihn selbst.
 fn setup(reg: &Registry, seed: u64) -> (SimWorld, Entity) {
+    setup_with(reg, seed, |_| {})
+}
+
+/// Wie [`setup`]; `prepare` läuft vor dem Aufstellen der Objekte.
+fn setup_with(
+    reg: &Registry,
+    seed: u64,
+    prepare: impl FnOnce(&mut SimWorld),
+) -> (SimWorld, Entity) {
     let mut sim = SimWorld::new(seed, reg);
     sim.run_until(SimTime::at(0, 7, 30), true);
+    prepare(&mut sim);
     let bakery = bakery(&sim);
     sim.spawn_object(COUNTER, "bakery_counter", bakery).unwrap();
     sim.spawn_object(QUEUE, "queue", bakery).unwrap();
@@ -613,6 +623,87 @@ fn serves_whole_queue_in_order() {
         assert_eq!(aborted, Vec::new());
         assert_eq!(serve_run(&reg, true, guest), (order, aborted, hash));
     }
+}
+
+/// Issue #54 (13.1 Nr. 2a): Fällt die Theke nach einer Übergabe aus, steht
+/// das Flag im Abschlusstick; der Defekt (Herkunft `Use`) entsteht nach der
+/// Schleife, die Schlange wird geweckt. Der Bäcker bricht den nächsten
+/// Schritt an der Theke im selben Tick mit `ObjectBroken` ab. Die Wartenden
+/// verlassen die Schlange über den bestehenden Weg aus #48: Ohne zulässiges
+/// Objekt (`admissible_objects` leer) weckt `settle_place` die Erste, ihr
+/// `Queue`-Schritt scheitert mit `ContractFailed` (nicht `ObjectBroken`,
+/// wie Entwurf 3.1 annahm; beide zählen als Abbruch mit Malus). Mit und
+/// ohne Ereignissprung gleich.
+#[test]
+fn failure_blocks_further_use_and_wakes_queue() {
+    use crate::maintenance::{FailureOrigin, MaintenanceEventKind, OwnerDirectory};
+    let mut reg = test_registry();
+    reg.objects.get_mut("bakery_counter").unwrap().wear = city_content::WearProfile {
+        per_use: 0.1,
+        per_day: 0.0,
+        failure_below: 35,
+        failure_scale: 1.0,
+    };
+    let run_once = |fast_path: bool| {
+        let (mut sim, baker) = setup_with(&reg, 8, |sim| {
+            let place = bakery(sim);
+            sim.world_mut()
+                .resource_mut::<OwnerDirectory>()
+                .by_place
+                .insert(place, crate::economy::AccountId::owner("test", "owner"));
+        });
+        assert!(sim.set_object_condition_for_test(COUNTER, 0));
+        let customers: Vec<(AgentId, Entity)> = [1, 2, 3]
+            .into_iter()
+            .map(|i| (AgentId(i), spawn_customer(&mut sim, AgentId(i))))
+            .collect();
+        for &(id, entity) in &customers {
+            begin_buy(&mut sim, id, entity);
+        }
+        let mut all = Vec::new();
+        let t = sim.now() + 2 * SimTime::TICKS_PER_MINUTE;
+        all.extend(run(&mut sim, t, fast_path));
+        assert_eq!(queues(&sim).members(QUEUE).len(), 3, "{all:?}");
+        begin_serve(&mut sim, baker);
+        let t = sim.now() + 30 * SimTime::TICKS_PER_MINUTE;
+        all.extend(run(&mut sim, t, fast_path));
+        let defect = sim.defects().open_at(COUNTER).cloned().expect("Defekt");
+        let events = sim.drain_maintenance_events();
+        (all, defect, events, sim.state_hash())
+    };
+    let (all, defect, events, hash) = run_once(false);
+    assert_eq!(defect.origin, FailureOrigin::Use);
+    let served_at = served(&all);
+    assert_eq!(served_at.len(), 1, "{all:?}");
+    // Ausfall im Tick der ersten Übergabe.
+    let first_end = all
+        .iter()
+        .filter(|e| e.agent == AgentId(1) && e.kind == TaskEventKind::Finished)
+        .map(|e| e.at)
+        .next()
+        .unwrap_or_else(|| panic!("{all:?}"));
+    assert_eq!(defect.failed_at, first_end);
+    assert!(matches!(
+        events.as_slice(),
+        [e] if e.at == first_end
+            && matches!(e.kind, MaintenanceEventKind::Failed { origin: FailureOrigin::Use, .. })
+    ));
+    assert!(
+        aborts(&all, BAKER)
+            .iter()
+            .any(|&(at, r)| at == first_end && r == AbortReason::ObjectBroken),
+        "{:?}",
+        of(&all, BAKER)
+    );
+    for id in [AgentId(2), AgentId(3)] {
+        assert_eq!(
+            aborts(&all, id).first().map(|&(_, r)| r),
+            Some(AbortReason::ContractFailed),
+            "{id:?}: {:?}",
+            of(&all, id)
+        );
+    }
+    assert_eq!(run_once(true).3, hash);
 }
 
 /// Eine Kundin in Abnahme 4b: Startversatz in Ticks, Aktivität (kürzere

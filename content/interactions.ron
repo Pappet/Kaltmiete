@@ -453,5 +453,155 @@ InteractionsFile(
             effects: [ ConsumeTag("food"), ChangeNeed("social", 5) ],
             advertises: { "social": 5 },
         ),
+        // Reparatur durch den beauftragten Handwerker (Issue #54, 2.8). Nur als
+        // Schritt von `craft.job` (`MayModify`: kein impliziter Kandidat).
+        // Werkzeug und Ersatzteil sind Posten in seiner Tasche; die Mitte der
+        // Dauer ist die Arbeitszeit aus `balance.ron` (`maintenance.repairs`).
+        // `repair.bed` nutzt den Slot `sleep` (eigener Slot: Phase 3b).
+        Interaction(
+            id: "repair.radiator",
+            name: "Heizung reparieren",
+            tags: ["repair"],
+            actors: [ Actor(slot: "work", animation: "repair") ],
+            conditions: [
+                ObjectFlag("broken"),
+                InventoryHasTag("toolbox"),
+                InventoryHasTag("part_valve"),
+                MayModify,
+            ],
+            duration: Range(Minutes(35), Minutes(55)),
+            modes: [Npc],
+            interruptible: Priority(80),
+            effects: [
+                ConsumeTag("part_valve"),
+                SetFlag("broken", false),
+                SetCondition(min: 55, max: 95, by_quality: true),
+                ChangeNeed("energy", -8),
+            ],
+            advertises: { "duty": 30 },
+        ),
+        Interaction(
+            id: "repair.faucet",
+            name: "Wasserhahn reparieren",
+            tags: ["repair"],
+            actors: [ Actor(slot: "use", animation: "repair") ],
+            conditions: [
+                ObjectFlag("broken"),
+                InventoryHasTag("toolbox"),
+                InventoryHasTag("spare_part"),
+                MayModify,
+            ],
+            duration: Range(Minutes(20), Minutes(40)),
+            modes: [Npc],
+            interruptible: Priority(80),
+            effects: [
+                ConsumeTag("spare_part"),
+                SetFlag("broken", false),
+                SetCondition(min: 55, max: 95, by_quality: true),
+                ChangeNeed("energy", -8),
+            ],
+            advertises: { "duty": 30 },
+        ),
+        Interaction(
+            id: "repair.stove",
+            name: "Herd reparieren",
+            tags: ["repair"],
+            actors: [ Actor(slot: "cook", animation: "repair") ],
+            conditions: [
+                ObjectFlag("broken"),
+                InventoryHasTag("toolbox"),
+                InventoryHasTag("spare_part"),
+                MayModify,
+            ],
+            duration: Range(Minutes(45), Minutes(75)),
+            modes: [Npc],
+            interruptible: Priority(80),
+            effects: [
+                ConsumeTag("spare_part"),
+                SetFlag("broken", false),
+                SetCondition(min: 55, max: 95, by_quality: true),
+                ChangeNeed("energy", -8),
+            ],
+            advertises: { "duty": 30 },
+        ),
+        Interaction(
+            id: "repair.bed",
+            name: "Bett reparieren",
+            tags: ["repair"],
+            actors: [ Actor(slot: "sleep", animation: "repair") ],
+            conditions: [
+                ObjectFlag("broken"),
+                InventoryHasTag("toolbox"),
+                InventoryHasTag("spare_part"),
+                MayModify,
+            ],
+            duration: Range(Minutes(30), Minutes(50)),
+            modes: [Npc],
+            interruptible: Priority(80),
+            effects: [
+                ConsumeTag("spare_part"),
+                SetFlag("broken", false),
+                SetCondition(min: 55, max: 95, by_quality: true),
+                ChangeNeed("energy", -8),
+            ],
+            advertises: { "duty": 30 },
+        ),
+        // Bereitschaft in der Werkstatt (Issue #54). Füllt den Arbeitsblock des
+        // Handwerkers wie `work.commuter_shift` den der Pendler, mit denselben
+        // Gewinnen; kurz, damit ein neuer Auftrag spätestens nach 40 Minuten
+        // aufgenommen wird.
+        Interaction(
+            id: "craft.standby",
+            name: "Bereitschaft in der Werkstatt",
+            tags: ["work", "craft.standby"],
+            actors: [ Actor(slot: "work", animation: "work_abstract") ],
+            conditions: [],
+            duration: Range(Minutes(20), Minutes(40)),
+            modes: [Npc],
+            interruptible: Priority(60),
+            effects: [
+                ChangeNeedOverTime("hunger", 6.0),
+                ChangeNeedOverTime("thirst", 10.0),
+                ChangeNeedOverTime("bladder", 8.0),
+                ChangeNeedOverTime("energy", -3.0),
+            ],
+            advertises: { "duty": 50 },
+        ),
+        // Vorbereiten und Abschluss eines Auftrags in der Werkstatt: erster und
+        // letzter Schritt von `craft.job` (Issue #54).
+        Interaction(
+            id: "craft.prepare",
+            name: "Auftrag vorbereiten",
+            tags: ["craft.job"],
+            actors: [ Actor(slot: "work", animation: "work_abstract") ],
+            conditions: [],
+            duration: Range(Minutes(5), Minutes(10)),
+            modes: [Npc],
+            interruptible: Priority(60),
+            effects: [
+                ChangeNeedOverTime("hunger", 6.0),
+                ChangeNeedOverTime("thirst", 10.0),
+                ChangeNeedOverTime("bladder", 8.0),
+                ChangeNeedOverTime("energy", -3.0),
+            ],
+            advertises: { "duty": 10 },
+        ),
+        Interaction(
+            id: "craft.report",
+            name: "Auftrag abschließen",
+            tags: ["craft.job"],
+            actors: [ Actor(slot: "work", animation: "work_abstract") ],
+            conditions: [],
+            duration: Range(Minutes(5), Minutes(10)),
+            modes: [Npc],
+            interruptible: Priority(60),
+            effects: [
+                ChangeNeedOverTime("hunger", 6.0),
+                ChangeNeedOverTime("thirst", 10.0),
+                ChangeNeedOverTime("bladder", 8.0),
+                ChangeNeedOverTime("energy", -3.0),
+            ],
+            advertises: { "duty": 10 },
+        ),
     ],
 )

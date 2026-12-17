@@ -8,6 +8,7 @@ mod business;
 mod defs;
 mod district;
 mod goods;
+mod maintenance;
 mod names;
 mod objects;
 mod registry;
@@ -17,9 +18,9 @@ mod tasks;
 mod validator;
 
 pub use balance::{
-    BalanceDef, BusinessBalance, ClimateBalance, ComfortClimateDef, GoodsBalance, HOURS_PER_DAY,
-    HouseholdBalance, MAX_CLIMATE_RATE_PER_HOUR, MoneyBalance, QueueBalance, SocialBenefitDef,
-    StartBalances, WagesDef, WalkInDef,
+    BalanceDef, BusinessBalance, ClimateBalance, ComfortClimateDef, CraftBalance, GoodsBalance,
+    HOURS_PER_DAY, HouseholdBalance, MAX_CLIMATE_RATE_PER_HOUR, MaintenanceBalance, MoneyBalance,
+    PolicyDef, QueueBalance, RepairDef, SocialBenefitDef, StartBalances, WagesDef, WalkInDef,
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, SHOP_LEAVE_TASK, Supply};
 pub use defs::{NeedDef, NeedsFile};
@@ -32,6 +33,7 @@ pub use district::{
 pub use goods::{
     GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG, taken_good,
 };
+pub use maintenance::{REPAIR_TAG, TOOLBOX_TAG};
 pub use names::{Gender, NameLists};
 pub use objects::{
     Actor, DurationSpec, ExecutionMode, GameDuration, Interaction, InteractionsFile,
@@ -43,7 +45,7 @@ pub use roles::{
     IncomeKind, MAX_AGE, MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_AGE,
     MIN_EFFECTIVE_SHIFT_START_MINUTE, MIN_SHIFT_DURATION_MINUTES, RoleDef, RolesFile, ShiftDef,
 };
-pub use scenario::{Expectation, HouseholdOverride, ScenarioDef};
+pub use scenario::{Expectation, HouseholdOverride, ObjectOverride, ScenarioDef};
 pub use tasks::{
     BINDING_PREFIX, BindingSource, CompensationDef, HouseholdKind, StepDef, TaskCondition, TaskDef,
     TasksFile, WaitCondition, binding_name,

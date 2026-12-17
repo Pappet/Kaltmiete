@@ -295,6 +295,8 @@ pub enum AbortReason {
     /// Der Laden schließt (Issue #49): Ladenschluss und Vorabbruch nach der
     /// Uhr (Issue #51).
     ShopClosing,
+    /// Der Auftrag dieses Handwerker-Tasks wurde storniert (Issue #54).
+    OrderCancelled,
 }
 
 impl AbortReason {
@@ -312,6 +314,7 @@ impl AbortReason {
             AbortReason::PartnerMissing => 8,
             AbortReason::InsufficientFunds => 9,
             AbortReason::ShopClosing => 10,
+            AbortReason::OrderCancelled => 11,
         }
     }
 
@@ -328,6 +331,7 @@ impl AbortReason {
             AbortReason::PartnerMissing => "Mitakteur fehlt",
             AbortReason::InsufficientFunds => "Geld reicht nicht",
             AbortReason::ShopClosing => "Laden schließt",
+            AbortReason::OrderCancelled => "Auftrag storniert",
         }
     }
 
@@ -345,12 +349,16 @@ impl AbortReason {
     ///   laufende Interaktion abgebrochen): nein, der Grund liegt beim
     ///   Partner.
     /// - `Impatience` und alle bisherigen Gründe: ja.
+    /// - `OrderCancelled`: nein; der Auftrag ist weg, der Task ist ohne ihn
+    ///   ohnehin kein Kandidat (Issue #54).
     /// - `InsufficientFunds`: ja; sonst stünde der Agent sofort wieder an
     ///   (Issue #49).
     /// - `ShopClosing`: nein, der Grund liegt beim Laden (Issue #49, #51).
     pub fn penalizes(self, phase: &TaskPhase) -> bool {
         match self {
-            AbortReason::Interrupted | AbortReason::ShopClosing => false,
+            AbortReason::Interrupted | AbortReason::ShopClosing | AbortReason::OrderCancelled => {
+                false
+            }
             AbortReason::PartnerMissing => matches!(phase, TaskPhase::AwaitingPartners { .. }),
             AbortReason::Unreachable
             | AbortReason::SlotTaken
@@ -812,6 +820,12 @@ fn applicable(
                 )
             })
             .is_some_and(|(queue, ..)| !is_full(world, queue)),
+        // Auftrag (Issue #54, Entwurf 7.1): Objekt-Binding, Haushaltskasse
+        // und schon beauftragt oder kaputt mit Betrieb und Preis.
+        StepDef::Order { at, .. } => match frame.resolve(at) {
+            Some(Binding::Object(object)) => crate::craft::order_applicable(world, entity, object),
+            _ => false,
+        },
     }
 }
 
@@ -1121,6 +1135,67 @@ fn run_steps(
                 // bei Ankunft (`arrive_at`).
                 return depart(world, id, entity, task, here, place, false, begun, access);
             }
+            StepDef::Order { at, compensate } => {
+                // Auftrag vergeben (Issue #54, Entwurf 7.1): ohne Dauer und
+                // ohne Weg, der Auftraggeber „ruft an“. Danach im selben Tick
+                // weiter, meist mit dem `Wait` auf das Ergebnis.
+                let Some(Binding::Object(object)) = frame.resolve(at) else {
+                    return fail(world, id, entity, &task, AbortReason::ContractFailed, begun);
+                };
+                // Ohne Haushaltskasse kein Zahler (Kritik 1 M10).
+                let Some(payer) = crate::economy::household_account(world, entity) else {
+                    return fail(world, id, entity, &task, AbortReason::ContractFailed, begun);
+                };
+                let request = crate::craft::OrderRequest {
+                    object,
+                    payer,
+                    origin: crate::craft::JobOrigin::Task(id),
+                    defect: None,
+                };
+                let registered = match crate::craft::place_order(world, request, now) {
+                    Ok(_) => compensate.as_ref().map(|c| RegisteredCompensation {
+                        kind: CompensationKind::of(c),
+                        target: Binding::Object(object),
+                        step: task.step,
+                        discharged: false,
+                    }),
+                    // Schon beauftragt (etwa vom Eigentümer): nur warten. Einen
+                    // fremden Auftrag storniert kein Task.
+                    Err(crate::craft::OrderError::AlreadyOrdered) => None,
+                    Err(crate::craft::OrderError::InsufficientFunds) => {
+                        return fail(
+                            world,
+                            id,
+                            entity,
+                            &task,
+                            AbortReason::InsufficientFunds,
+                            begun,
+                        );
+                    }
+                    Err(_) => {
+                        return fail(world, id, entity, &task, AbortReason::ContractFailed, begun);
+                    }
+                };
+                task.target = None;
+                if let Some(here) = here {
+                    task.place = here;
+                }
+                task.planned_route_ticks = 0;
+                task.expected_end = now;
+                if !begun {
+                    emit(world, id, &task, TaskEventKind::Started { route_ticks: 0 });
+                    begun = true;
+                }
+                emit(
+                    world,
+                    id,
+                    &task,
+                    TaskEventKind::StepStarted { route_ticks: 0 },
+                );
+                task.compensations.extend(registered);
+                complete_step(world, id, &mut task, &step, StepOutcome::default());
+                continue;
+            }
             StepDef::FirstOf(_) | StepDef::SubTask { .. } => {
                 unreachable!("`descend` liefert nur ausführbare Schritte")
             }
@@ -1149,7 +1224,10 @@ fn step_place(
         }
         StepDef::GoTo(target) => target,
         StepDef::Queue { at, .. } => at,
-        StepDef::Wait { .. } | StepDef::FirstOf(_) | StepDef::SubTask { .. } => return None,
+        StepDef::Wait { .. }
+        | StepDef::FirstOf(_)
+        | StepDef::SubTask { .. }
+        | StepDef::Order { .. } => return None,
     };
     binding_place(world, frame.resolve(at)?)
 }
@@ -1372,6 +1450,9 @@ pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
     let task = world.entity_mut(entity).take::<CurrentTask>();
     // Haushaltsaufgabe in Arbeit ohne Buchung: freigeben (Issue #52).
     crate::household::on_task_dropped(world, id, entity, task.as_ref());
+    // Handwerker-Task vor der Reparatur beendet: Auftrag zurück in die
+    // Schlange (Issue #54, Entwurf 7.3).
+    crate::craft::on_task_dropped(world, id, task.as_ref());
     for r in crate::goods::return_all_unpaid(world, id, ReturnCause::TaskEnded) {
         if let Some(task) = task.as_ref() {
             emit(world, id, task, returned_event(r));
@@ -1578,17 +1659,26 @@ pub(crate) fn abort_task(
 ) {
     let now = world.resource::<Clock>().now;
     emit(world, id, task, TaskEventKind::Aborted(reason));
+    // Grund für die Zähler des Auftrags, vor `drop_task` (Issue #54).
+    crate::craft::note_abort(world, id, task, reason);
     cancel_interaction(world, id, entity);
     for c in task.compensations.iter().rev().filter(|c| !c.discharged) {
         // `ReturnGoods` (Issue #49): unbezahlte Ware zurück in die Auslage,
-        // genau einmal (`return_goods` prüft selbst). Die Test-Kompensation
-        // wirkt nicht auf die Welt (2.8 bringt `CancelOrder`).
+        // genau einmal (`return_goods` prüft selbst). `CancelOrder` (Issue
+        // #54, Entwurf 7.2) storniert den eigenen Auftrag am Objekt; ist er
+        // schon erledigt oder aufgegeben, findet es nichts. Die
+        // Test-Kompensation wirkt nicht auf die Welt.
         if c.kind == CompensationKind::ReturnGoods
             && let Binding::Item(item) = c.target
             && let Some(r) =
                 crate::goods::return_goods(world, id, item, ReturnCause::Aborted(reason))
         {
             emit(world, id, task, returned_event(r));
+        }
+        if c.kind == CompensationKind::CancelOrder
+            && let Binding::Object(object) = c.target
+        {
+            crate::craft::cancel_order(world, id, object, now);
         }
         let kind = TaskEventKind::CompensationRan {
             kind: c.kind,

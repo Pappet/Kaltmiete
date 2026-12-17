@@ -209,6 +209,8 @@ pub enum CompensationKind {
     Test,
     /// Unbezahlte Ware zurück in die Auslage (Issue #49).
     ReturnGoods,
+    /// Auftrag an den Handwerksbetrieb stornieren (Issue #54).
+    CancelOrder,
 }
 
 impl CompensationKind {
@@ -216,6 +218,7 @@ impl CompensationKind {
         match def {
             CompensationDef::Test(_) => CompensationKind::Test,
             CompensationDef::ReturnGoods(_) => CompensationKind::ReturnGoods,
+            CompensationDef::CancelOrder(_) => CompensationKind::CancelOrder,
         }
     }
 
@@ -223,6 +226,7 @@ impl CompensationKind {
         match self {
             CompensationKind::Test => "Test",
             CompensationKind::ReturnGoods => "ReturnGoods",
+            CompensationKind::CancelOrder => "CancelOrder",
         }
     }
 }
