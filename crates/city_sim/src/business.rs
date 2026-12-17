@@ -256,11 +256,24 @@ impl Businesses {
     /// nicht erledigten Fristen (W5). `None` ohne Betriebe. Bestellung (volle
     /// Stunde) und Messung (5 Minuten) liegen auf absoluten Takten, die
     /// ohnehin Haltepunkte sind.
+    ///
+    /// Steht ein Fenster in Phase `Closing`, ist es `now`: [`business_tick`]
+    /// prüft die Freigabe dann jeden Tick, und auch ein Eingriff außerhalb
+    /// des Zeitplans (Wegzug, Testhaken) kann die letzte Kundschaft
+    /// entfernen. So springt der Ereignissprung nicht über eine Freigabe
+    /// hinweg (Review #51). Die Phase dauert nur, solange noch jemand zu
+    /// bedienen ist.
     pub fn next_event_tick(&self, now: SimTime) -> Option<SimTime> {
         if self.by_account.is_empty() {
             return None;
         }
         let days = || self.by_account.values().flat_map(|s| s.days.values());
+        if days()
+            .flat_map(|d| d.windows.values().flatten())
+            .any(|w| w.phase == WindowPhase::Closing)
+        {
+            return Some(now);
+        }
         let open = || {
             days()
                 .flat_map(|d| d.windows.values().flatten())
@@ -1927,8 +1940,10 @@ fn anyone_to_serve(world: &World, spec: &BusinessSpec) -> bool {
 
 /// Schritt 7: Fenster in Phase `Closing` werden `Done`, sobald in der
 /// Einheit niemand mehr zu bedienen ist; dann wird das gehaltene Personal
-/// freigegeben ([`release_holds`]). Hängt nur an Schlangen und Joints, die
-/// sich nur in Ereignis-Ticks ändern; so gleich mit und ohne Ereignissprung.
+/// freigegeben ([`release_holds`]). Läuft während `Closing` jeden Tick;
+/// der Fahrplan nennt dann jeden Tick ([`Businesses::next_event_tick`]),
+/// so gleich mit und ohne Ereignissprung, auch wenn ein Eingriff außerhalb
+/// des Zeitplans die letzte Kundschaft entfernt.
 fn release_closing_windows(world: &mut World, now: SimTime) -> bool {
     let done: Vec<AccountId> = {
         let catalog = &world.resource::<BusinessCatalog>().0;

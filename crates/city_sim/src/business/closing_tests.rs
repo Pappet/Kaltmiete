@@ -1562,3 +1562,102 @@ fn no_candidate_without_staff() {
             .all(|w| w.phase != WindowPhase::Open)
     );
 }
+
+/// Zwei Kundinnen stehen beim Schluss in der Schlange der Bäckerei, der
+/// gehaltene Bäcker ist auf der Toilette: 30 Sekunden nach dem Schluss gilt
+/// Phase `Closing`, `held` enthält den Bäcker.
+fn closing_with_queue() -> (SimWorld, CustomerWindow) {
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 11, SimTime::at(0, 10, 0));
+    let bakery_floor = place(&sim, "bakery_floor");
+    let bath = place(&sim, "apt_1_bath");
+    let w = bakery_window(&sim);
+    let second = AgentId(8);
+    let mut events = run_collect(
+        &mut sim,
+        back(w.last_entry, SimTime::TICKS_PER_MINUTE),
+        true,
+    );
+    add_customer(&mut sim, bakery_floor);
+    add_second_customer(&mut sim, second, bakery_floor);
+    move_agent(&mut sim, BAKER, bath);
+    events.extend(run_collect(
+        &mut sim,
+        back(w.closes, 2 * SimTime::TICKS_PER_MINUTE),
+        true,
+    ));
+    for agent in [CUSTOMER, second] {
+        assert!(matches!(
+            begin_task_with(&mut sim, agent, "shop.buy_bread", bakery_floor, &[]),
+            BeginOutcome::Interacting { .. }
+        ));
+        events.extend(sim.drain_task_events());
+        run_until_pred(&mut sim, &mut events, "Schlange", |_, events| {
+            events
+                .iter()
+                .any(|e| e.agent == agent && matches!(e.kind, TaskEventKind::QueueJoined { .. }))
+        });
+    }
+    while sim.now() < w.closes + SimTime::TICKS_PER_MINUTE / 2 {
+        step_collect(&mut sim, &mut events);
+    }
+    (sim, w)
+}
+
+fn bakery_phase(sim: &SimWorld) -> WindowPhase {
+    let floor = place(sim, "bakery_floor");
+    state(sim).days[&0].windows[&floor][0].phase
+}
+
+/// Solange ein Fenster in Phase `Closing` steht, prüft `business_tick` die
+/// Freigabe jeden Tick; der Fahrplan nennt dann `now` als nächsten Tick, so
+/// springt der Ereignissprung nicht über eine Freigabe hinweg.
+#[test]
+fn closing_phase_is_a_schedule_term() {
+    let (sim, _w) = closing_with_queue();
+    assert_eq!(bakery_phase(&sim), WindowPhase::Closing);
+    let now = sim.now();
+    assert_eq!(
+        sim.world().resource::<Businesses>().next_event_tick(now),
+        Some(now)
+    );
+    assert_eq!(sim.next_event_tick(now), now);
+}
+
+/// Eingriff außerhalb des Zeitplans während `Closing` (Review #51): Beide
+/// Wartenden ziehen auf einem Tick weg, an dem sonst nichts geschieht.
+/// Voller Lauf und Ereignissprung geben gleich frei (gleiches Planende,
+/// gleiche `extension_minutes`, gleicher Hash).
+#[test]
+fn despawn_during_closing_matches_fast_path() {
+    let run = |fast: bool| {
+        let (mut sim, w) = closing_with_queue();
+        assert_eq!(bakery_phase(&sim), WindowPhase::Closing);
+        assert!(state(&sim).held.contains_key(&BAKER));
+        let at = sim.now() + 7;
+        sim.run_until(at, fast);
+        assert_eq!(sim.now(), at);
+        assert_eq!(bakery_phase(&sim), WindowPhase::Closing);
+        assert!(state(&sim).held.contains_key(&BAKER));
+        let before = sim.state_hash();
+        assert!(sim.despawn_agent(CUSTOMER));
+        assert!(sim.despawn_agent(AgentId(8)));
+        sim.run_until(at + 30 * SimTime::TICKS_PER_MINUTE, fast);
+        let st = state(&sim);
+        assert!(st.held.is_empty());
+        assert_eq!(bakery_phase(&sim), WindowPhase::Done);
+        let close_minute = minute_of(w.closes);
+        (
+            before,
+            st.counters.extension_minutes,
+            live_work_end(&sim, close_minute - 1),
+            sim.state_hash(),
+        )
+    };
+    let full = run(false);
+    let fast = run(true);
+    assert_eq!(full.0, fast.0, "gleicher Stand vor dem Eingriff");
+    assert_eq!(full, fast);
+    // Freigabe im Tick des Eingriffs: Planende auf die laufende Minute.
+    assert!(full.1 > 0);
+}
