@@ -2,7 +2,7 @@
 
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-17
-- **Phase:** 2 (M2, Issue #65, Folge von #46)
+- **Phase:** 1 (M1, Issue #65, Folge von #46)
 
 ## Kontext
 
@@ -235,7 +235,9 @@ bleiben erfüllt.
   - `bed.sleep` wird bei Hunger unter 15 wegen `wake_below` nicht
     angeboten, obwohl das Bett frei ist. Das ist im Content belegt, im Code
     nicht weiter verfolgt.
-- Es kommt kein Pflicht-Kandidat in der Kette vor. B′ hilft also nicht.
+- In dieser Kette (`last_300`, Seed 1) kommt kein Pflicht-Kandidat vor.
+  B′ hilft hier also nicht. Für den Fall in `mini` über 14 Tage (unten)
+  ist die Kette nicht geprüft.
 - **Gegenbelege:**
   - `last_300` mit den Seeds 2–6, Hunger-Minimum c3 → c4: 6,2 → 14,8,
     10,3 → 13,0, 8,6 → 7,0, 5,3 → 12,6, 7,1 → 7,1. Alle grün, Energie
@@ -251,9 +253,13 @@ bleiben erfüllt.
 
   Haushaltsaufgaben in `mini` (36 Seeds): verfallen 159 → 103, erledigt
   817 → 823.
-- **`mini` über 14 Tage** (nur Hinweis, kein Gate): c3 5 rot, c4 7 rot.
-  - Hygiene unter 10 an Tag 9–10 wie in #87: c3 bei 5 Pendlern, c4 bei
-    5 Pendlern und 1 Verkäuferin.
+- **`mini` über 14 Tage** (nur Hinweis, kein Gate; die Messbasis von #65
+  sind 7 Tage): c3 5 Seeds rot (6, 14, 15, 23, 27), c4 7 Seeds rot (5, 7,
+  12, 19, 22, 30, 31). Die Mengen sind disjunkt: Jeder rote c4-Seed war in
+  c3 grün.
+  - Hygiene unter 10 an Tag 9–10 wie in #87: in c3 6 Fälle in 5 Seeds,
+    alle bei Pendlern (Seed 6 mit zwei); in c4 6 Fälle in 6 Seeds
+    (5 Pendler, 1 Verkäuferin).
   - Dazu in c4 Seed 7 Hunger und Energie unter 10. Betroffen ist ein
     Pendler (agent#3020307399, Tag 8–9).
     - Der Vorrat von `b_flat_6` steht dort an den Tagen 6–10 auf 0.
@@ -303,7 +309,8 @@ Der Unterschied liegt im Rauschen. Das Zusammenfassen kostet ein
   - Das Kriterium aus dem Entwurf gilt: Hashes bleiben nur gleich, wenn ein
     solcher Kandidat nie in der Auswahl lag.
   - Der Vorabbruch für Personal hat in keinem Lauf gegriffen; „Laden
-    schließt“ kommt in keiner Abbruchtabelle vor.
+    schließt“ kommt weder in c3 noch in c4 in einer Abbruchtabelle vor
+    (`mini_7_tage` 36 Seeds und `last_300`).
 
 **Snapshots** (`tagesablaeufe_drei_bewohner`, nur in 4b9bb60 geändert). Je
 Bewohner ist die erste Abweichung mit der Kandidatentabelle aus der Sonde
@@ -325,8 +332,10 @@ belegt:
     Pendler-Plätze. `food.cook` war nicht dabei. Um 06:27 und 06:29 war es
     in beiden Läufen Kandidat.
   - Der Unterschied liegt also bei Herd, Kühlschrank oder Vorrat seiner
-    Wohnung `b_flat_1` (drei Mitglieder, `HouseholdOnly`). Welcher der drei
-    Gründe zutrifft, ist nicht geprüft.
+    Wohnung `b_flat_1` (drei Mitglieder, `HouseholdOnly`). Der Vorrat steht
+    am Ende von Tag 1 in beiden Läufen bei 17 und am Ende von Tag 2 bei 16
+    bzw. 14, war also vermutlich nicht leer. Ob Herd oder Kühlschrank
+    belegt oder reserviert war, ist nicht geprüft.
   - Danach bleibt er die Schicht über am selben Platz. Vorher wechselte
     der Wurf um 09:59 zwischen zwei gleichen Plätzen.
 - **Rentner, Tag 1 13:50:**
@@ -383,9 +392,10 @@ Task derselbe ist. Abbrüche dazwischen unterbrechen die Folge nicht.
 
 - Bei der Wahl liegen im Mittel Hunger 83,5 und Durst 72. Der Abstand
   beträgt im Mittel 162–167 min, in den Stichproben meist 2–3 Stunden.
-  - Das sind Folgen aus Durst, keine unmittelbaren Wiederholungen.
-  - Unter den Stichproben von c4 ist eine mit Abstand 0 min (Hunger 100,
-    Durst 67,3). Gezählt sind solche Fälle nicht.
+  - Im Mittel sind das Folgen aus Durst nach einigen Stunden, keine
+    unmittelbaren Wiederholungen.
+  - Unter den Stichproben von c4 ist aber eine mit Abstand 0 min (Hunger
+    100, Durst 67,3). Die Verteilung der Abstände ist nicht gezählt.
 - `bakery.breakfast` hat keine Folge.
 - Die 47 aus Notiz 0017 sind nicht vergleichbar, weil damals noch ohne
   Kasse, Preis, Bestand und Vorrat gemessen wurde.
@@ -404,8 +414,12 @@ Task derselbe ist. Abbrüche dazwischen unterbrechen die Folge nicht.
   - `business::closing_tests::staff_customer_visit_after_close_aborts_without_malus`;
   - Wächter `population::tests::staff_uses_no_customer_slot_outside_customer_hours`
     (Seeds 1, 16, 26, 28, 31).
-- Alle Tests sind ohne ihre Änderung rot (Rot-Proben in den
-  Commit-Nachrichten).
+- Ohne ihre Änderung rot sind die Abnahme und das Szenario zu E1, alle
+  vier Tests zu E2 und ohne den Vorabbruch allein der Vorabbruch-Test
+  (Rot-Proben in den Commit-Nachrichten). Der reine Einheitstest
+  `distinct_candidates_keeps_best_instance_per_task` prüft die Funktion
+  selbst und blieb in der Rot-Probe (Zusammenfassen in `pick_one` aus)
+  grün.
 - Angepasst sind zwei Tests:
   - `duty_wins_during_hard_work_block` prüft die Planstrafe um 07:30 statt
     05:20.
@@ -414,7 +428,10 @@ Task derselbe ist. Abbrüche dazwischen unterbrechen die Folge nicht.
 
 **Offene Punkte:**
 
-- **Hungerfalle** (siehe oben): Entscheidung bei Peter.
+- **Hungerfalle** (siehe oben): Entscheidung bei Peter. Dazu gehört die
+  Frage, ob die roten Seeds in `mini` über 14 Tage als „vorher grüner Seed
+  wird rot“ zählen. Das Abbruchkriterium war auf 7 Tage festgelegt; dort
+  stehen alle 36 Seeds auf grün.
 - **Merkposten E2 b:** Sobald der Spieler eine Rolle mit Personalrechten
   bekommen kann, zieht die Kunden-Slot-Regel in den Vertrag
   (`check_contract`). Dann fällt auch das fest gesetzte
