@@ -96,10 +96,11 @@ use city_content::{
     RoleDef, SHOP_LEAVE_TASK, StepDef, TaskCondition, binding_name,
 };
 use city_core::{AgentId, HouseholdId, ItemId, Money, ObjectId, PlaceId, SimTime};
-use city_nav::Route;
+use city_nav::{CostSearch, Route};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Wegkosten pro Spielminute Reisezeit.
@@ -638,17 +639,47 @@ impl PlaceIndex {
         ctx: &AccessContext,
     ) -> Option<u64> {
         let route = self.route_ticks(from, to, ctx)?;
+        self.admits_on_arrival(from, to, depart + route, ctx)
+            .then_some(route)
+    }
+
+    /// Zugang zu `to` bei Ankunft `arrival` auf dem Weg von `from`, der
+    /// zweite Teil von [`Self::route_ticks_on_arrival`].
+    fn admits_on_arrival(
+        &self,
+        from: PlaceId,
+        to: PlaceId,
+        arrival: SimTime,
+        ctx: &AccessContext,
+    ) -> bool {
         // Betreten von `from` aus (Issue #51): Wer schon in der Einheit
         // steht, erreicht ihre Orte als Weg ohne Uhr; von außen gilt der
         // letzte Einlass. Ob dort etwas Neues beginnen darf, prüfen die
         // Stellen mit `AccessPurpose::Activity`.
         let at_arrival = AccessContext {
-            time: Some(depart + route),
+            time: Some(arrival),
             inside: Some(from),
             purpose: AccessPurpose::Move,
             ..ctx.clone()
         };
-        self.can_enter(to, &at_arrival).then_some(route)
+        self.can_enter(to, &at_arrival)
+    }
+
+    /// Wie [`Self::route_ticks`], aber über die Suchen in `memo` (Issue #88).
+    fn route_ticks_in(&self, memo: &RouteMemo, from: PlaceId, to: PlaceId) -> Option<u64> {
+        if from == to {
+            return Some(0);
+        }
+        let a = self.district_of.get(&from)?;
+        let b = self.district_of.get(&to)?;
+        if a != b {
+            return None;
+        }
+        let mut searches = memo.searches.borrow_mut();
+        let search = searches
+            .entry(from)
+            .or_insert_with(|| CostSearch::new(from));
+        self.layouts[a].route_cost(search, to, &memo.access)
     }
 
     /// Weg von `from` nach `to` (einschließlich beider) unter den statischen
@@ -752,6 +783,79 @@ impl PlaceIndex {
     }
 }
 
+/// Gedächtnis der Wegkosten einer Bewertung (Issue #88): je Startort eine
+/// schrittweise Suche ([`CostSearch`]). Gilt nur für den Zugangskontext, mit
+/// dem es angelegt wurde, und lebt nur so lange wie die Bewertung (die Welt
+/// ändert sich darin nicht). Abgeleitet, nie Teil des Zustands.
+#[derive(Debug)]
+pub(crate) struct RouteMemo {
+    /// Der statische Teil des Kontexts ([`static_access`]), mit dem
+    /// [`PlaceIndex::route`] sucht.
+    access: AccessContext,
+    searches: RefCell<BTreeMap<PlaceId, CostSearch>>,
+}
+
+impl RouteMemo {
+    pub(crate) fn new(access: &AccessContext) -> Self {
+        Self {
+            access: static_access(access),
+            searches: RefCell::default(),
+        }
+    }
+}
+
+/// Wegzeiten unter dem Zugangskontext `access`, wahlweise über ein
+/// [`RouteMemo`] desselben Kontexts (Bewertung, Issue #88) oder direkt
+/// (Ausführung). Beides liefert dieselben Werte wie
+/// [`PlaceIndex::route_ticks`] und [`PlaceIndex::route_ticks_on_arrival`].
+#[derive(Clone, Copy)]
+pub(crate) struct Routes<'a> {
+    pub places: &'a PlaceIndex,
+    pub access: &'a AccessContext,
+    memo: Option<&'a RouteMemo>,
+}
+
+impl<'a> Routes<'a> {
+    /// Ohne Gedächtnis: jede Anfrage eine eigene Suche.
+    pub(crate) fn direct(places: &'a PlaceIndex, access: &'a AccessContext) -> Self {
+        Self {
+            places,
+            access,
+            memo: None,
+        }
+    }
+
+    /// Mit Gedächtnis; `memo` muss mit genau `access` angelegt sein.
+    fn with_memo(places: &'a PlaceIndex, access: &'a AccessContext, memo: &'a RouteMemo) -> Self {
+        Self {
+            places,
+            access,
+            memo: Some(memo),
+        }
+    }
+
+    /// [`PlaceIndex::route_ticks`].
+    pub(crate) fn ticks(&self, from: PlaceId, to: PlaceId) -> Option<u64> {
+        match self.memo {
+            Some(memo) => self.places.route_ticks_in(memo, from, to),
+            None => self.places.route_ticks(from, to, self.access),
+        }
+    }
+
+    /// [`PlaceIndex::route_ticks_on_arrival`].
+    pub(crate) fn ticks_on_arrival(
+        &self,
+        from: PlaceId,
+        to: PlaceId,
+        depart: SimTime,
+    ) -> Option<u64> {
+        let route = self.ticks(from, to)?;
+        self.places
+            .admits_on_arrival(from, to, depart + route, self.access)
+            .then_some(route)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Phase 1: Kandidaten sammeln, filtern, bewerten (nur lesend)
 // ---------------------------------------------------------------------------
@@ -805,6 +909,8 @@ struct AgentView<'a> {
     /// ([`DayPlans::bedtime_end`], Notiz 0014).
     bedtime_end: Option<SimTime>,
     access: AccessContext,
+    /// Wegkosten dieser Bewertung unter `access` (Issue #88).
+    route_memo: RouteMemo,
     /// Malus nach Abbrüchen.
     penalties: Option<&'a TaskPenalties>,
     /// Stand der Haushaltskasse (Geldkosten, `MoneyAtLeast`).
@@ -868,6 +974,11 @@ impl AgentView<'_> {
 
     fn is_staff(&self, places: &PlaceIndex, place: PlaceId) -> bool {
         is_staff_at(places, self.role, place)
+    }
+
+    /// Wege unter dem Zugangskontext der Sicht, über ihr Gedächtnis.
+    fn routes<'v>(&'v self, places: &'v PlaceIndex) -> Routes<'v> {
+        Routes::with_memo(places, &self.access, &self.route_memo)
     }
 }
 
@@ -952,23 +1063,21 @@ pub(crate) fn agent_is_staff_at(world: &World, entity: Entity, place: PlaceId) -
 /// kürzesten Weg, der den Raumtyp hat und bei Ankunft zugänglich ist;
 /// Gleichstand nach `PlaceId`.
 fn resolve_binding_source(
-    places: &PlaceIndex,
+    routes: &Routes,
     source: &BindingSource,
     here: PlaceId,
     depart: SimTime,
     known: Option<&KnownPlaces>,
     role: Option<(&Role, &RoleDef)>,
-    access: &AccessContext,
 ) -> Option<Binding> {
     match source {
         BindingSource::Home => known.and_then(|k| k.home).map(Binding::Place),
         BindingSource::BestPlaceOfType(kind) => best_place_of_type(
-            places,
-            &candidate_places_from(places, here, known, role),
+            routes,
+            &candidate_places_from(routes.places, here, known, role),
             kind,
             here,
             depart,
-            access,
         ),
     }
 }
@@ -977,19 +1086,18 @@ fn resolve_binding_source(
 /// (dieselben wie [`candidate_places_from`] von `here` aus). Erst der
 /// Raumtyp, dann der Weg.
 fn best_place_of_type(
-    places: &PlaceIndex,
+    routes: &Routes,
     candidates: &[(PlaceId, CandidateTier)],
     kind: &str,
     here: PlaceId,
     depart: SimTime,
-    access: &AccessContext,
 ) -> Option<Binding> {
     candidates
         .iter()
-        .filter(|&&(p, _)| places.meta(p).is_some_and(|m| m.kind == kind))
+        .filter(|&&(p, _)| routes.places.meta(p).is_some_and(|m| m.kind == kind))
         .filter_map(|&(p, _)| {
-            places
-                .route_ticks_on_arrival(here, p, depart, access)
+            routes
+                .ticks_on_arrival(here, p, depart)
                 .map(|route| (route, p))
         })
         .min()
@@ -1005,13 +1113,12 @@ pub(crate) fn resolve_binding_source_in_world(
     access: &AccessContext,
 ) -> Option<Binding> {
     resolve_binding_source(
-        world.resource::<PlaceIndex>(),
+        &Routes::direct(world.resource::<PlaceIndex>(), access),
         source,
         here,
         world.resource::<Clock>().now,
         world.get::<KnownPlaces>(entity),
         agent_role(world, entity),
-        access,
     )
 }
 
@@ -1321,7 +1428,7 @@ fn score_agent(
         let Some(objects) = objects_by_place.get(&place) else {
             continue;
         };
-        let Some(route_ticks) = places.route_ticks(here, place, &view.access) else {
+        let Some(route_ticks) = view.routes(places).ticks(here, place) else {
             continue; // unerreichbar
         };
         let arrival = view.now + route_ticks;
@@ -1556,7 +1663,7 @@ fn event_candidate(
         ActorSide::Staff,
     )?;
     let here = view.location?;
-    let route = places.route_ticks(here, place, &view.access)?;
+    let route = view.routes(places).ticks(here, place)?;
     let is_staff = view.is_staff(places, place);
     if target.slot != call.slot
         || !target_startable(world, &target, is_staff, &view.goods(view.money))
@@ -1617,7 +1724,7 @@ fn event_candidate(
 fn alarm_at(view: &AgentView, places: &PlaceIndex, place: PlaceId) -> Option<SimTime> {
     let before_work = view.next_shift.and_then(|shift| {
         let work = view.role.and_then(|(r, _)| r.workplace)?;
-        let route = places.route_ticks(place, work, &view.access)?;
+        let route = view.routes(places).ticks(place, work)?;
         Some(SimTime::from_ticks(
             shift.ticks().saturating_sub(route + WAKE_BUFFER_TICKS),
         ))
@@ -1741,7 +1848,7 @@ fn score_defined_task(
         let value = match source {
             BindingSource::Home => view.known.and_then(|k| k.home).map(Binding::Place),
             BindingSource::BestPlaceOfType(kind) => {
-                best_place_of_type(places, candidates, kind, here, view.now, &view.access)
+                best_place_of_type(&view.routes(places), candidates, kind, here, view.now)
             }
         }?;
         bindings.insert(name.clone(), value);
@@ -1939,8 +2046,9 @@ fn estimate_step(
                         ActorSide::Auto { is_staff: staff }
                     };
                     let (target, place) = target_at_object(world, object, matcher, side)?;
-                    let route =
-                        places.route_ticks_on_arrival(est.pos, place, est.clock, &view.access)?;
+                    let route = view
+                        .routes(places)
+                        .ticks_on_arrival(est.pos, place, est.clock)?;
                     let actor = est.actor(view);
                     let ok = if queued {
                         target_admissible(world, &target, staff, &actor)
@@ -1963,7 +2071,7 @@ fn estimate_step(
                         est.clock,
                         at,
                         matcher,
-                        &view.access,
+                        &view.routes(places),
                         &staff,
                         &est.actor(view),
                     )?;
@@ -2036,7 +2144,9 @@ fn estimate_step(
         }
         StepDef::GoTo(target) => {
             let place = binding_place(world, lookup(bindings, target)?)?;
-            let route = places.route_ticks_on_arrival(est.pos, place, est.clock, &view.access)?;
+            let route = view
+                .routes(places)
+                .ticks_on_arrival(est.pos, place, est.clock)?;
             let arrival = est.clock + route;
             est.leaf_seen = true;
             est.route_ticks += route;
@@ -2085,13 +2195,12 @@ fn estimate_step(
             }
             for (name, source) in &spec.def.bind_at_start {
                 let value = resolve_binding_source(
-                    places,
+                    &view.routes(places),
                     source,
                     est.pos,
                     est.clock,
                     view.known,
                     view.role,
-                    &view.access,
                 )?;
                 sub.insert(name.clone(), value);
             }
@@ -2120,7 +2229,7 @@ fn estimate_step(
                 est.clock,
                 lookup(bindings, at)?,
                 serves,
-                &view.access,
+                &view.routes(places),
             )?;
             if is_full(world, queue) {
                 return None;
@@ -2394,12 +2503,13 @@ fn evaluate(
         role,
         household::home_lacking_of(world, entity),
     );
+    let route_memo = RouteMemo::new(&access);
     let next_shift = plans.and_then(|p| p.next_shift_start(now));
     let departure = next_shift
         .zip(role.and_then(|(r, _)| r.workplace))
         .zip(location)
         .and_then(|((shift, work), here)| {
-            let route = places.route_ticks(here, work, &access)?;
+            let route = Routes::with_memo(places, &access, &route_memo).ticks(here, work)?;
             Some(SimTime::from_ticks(
                 shift.ticks().saturating_sub(route + DUTY_LEAD_TICKS),
             ))
@@ -2442,6 +2552,7 @@ fn evaluate(
         departure,
         bedtime_end: plans.and_then(|p| p.bedtime_end(now)),
         access,
+        route_memo,
         penalties: world.get::<TaskPenalties>(entity),
         money: household_balance(world, entity),
         household: household_account(world, entity),

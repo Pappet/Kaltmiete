@@ -24,8 +24,8 @@ use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::AgentIndex;
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessContext, Actor, CompensationDef, Interaction, ObjectType, Registry, Slot, SlotBinding,
-    StepDef, TaskDef, WaitCondition, binding_name,
+    Actor, CompensationDef, Interaction, ObjectType, Registry, Slot, SlotBinding, StepDef, TaskDef,
+    WaitCondition, binding_name,
 };
 use city_core::{AgentId, ItemId, ObjectId, PlaceId, SimTime};
 use std::collections::BTreeMap;
@@ -423,7 +423,7 @@ pub(crate) fn select_object(
     depart: SimTime,
     at: PlaceId,
     matcher: InteractionMatch,
-    access: &AccessContext,
+    routes: &crate::ai::Routes,
     is_staff: &dyn Fn(PlaceId) -> bool,
     actor: &ActorGoods<'_>,
 ) -> Option<SelectedObject> {
@@ -452,7 +452,7 @@ pub(crate) fn select_object(
         if !objects.iter().any(offers) {
             continue;
         }
-        let Some(route_ticks) = places.route_ticks_on_arrival(from, place, depart, access) else {
+        let Some(route_ticks) = routes.ticks_on_arrival(from, place, depart) else {
             continue;
         };
         let staff_here = is_staff(place);

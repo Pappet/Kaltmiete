@@ -153,6 +153,68 @@ impl PlaceGraph {
     }
 }
 
+/// Schrittweise Dijkstra-Suche ab einem festen Start, nur Kosten (Issue #88).
+///
+/// [`Self::cost_to`] setzt die Suche fort, bis das Ziel abgeschlossen ist, und
+/// merkt sich alles bisher Abgeschlossene: Mehrere Ziele vom selben Start
+/// kosten zusammen höchstens eine vollständige Suche. Die Kosten sind
+/// dieselben wie bei [`PlaceGraph::find_route`] (kürzeste Wege bei
+/// nichtnegativen, sättigend addierten Kanten sind eindeutig), sofern jeder
+/// Aufruf denselben Graphen und dasselbe reine `allowed` übergibt.
+#[derive(Clone, Debug)]
+pub struct CostSearch {
+    /// Vorläufige Kosten; abgeschlossen, wenn das Flag gesetzt ist.
+    dist: BTreeMap<PlaceId, (u64, bool)>,
+    heap: BinaryHeap<Reverse<(u64, PlaceId)>>,
+}
+
+impl CostSearch {
+    pub fn new(from: PlaceId) -> Self {
+        let mut heap = BinaryHeap::new();
+        heap.push(Reverse((0u64, from)));
+        Self {
+            dist: BTreeMap::from([(from, (0, false))]),
+            heap,
+        }
+    }
+
+    /// Kosten des günstigsten erlaubten Wegs zum Ziel `to` oder `None`, wenn
+    /// es nicht erreichbar ist.
+    pub fn cost_to(
+        &mut self,
+        graph: &PlaceGraph,
+        to: PlaceId,
+        mut allowed: impl FnMut(PlaceId, &PlaceEdge) -> bool,
+    ) -> Option<u64> {
+        if let Some(&(cost, true)) = self.dist.get(&to) {
+            return Some(cost);
+        }
+        while let Some(Reverse((cost, place))) = self.heap.pop() {
+            match self.dist.get_mut(&place) {
+                Some((d, done)) if !*done && *d == cost => *done = true,
+                _ => continue,
+            }
+            for edge in graph.neighbors(place) {
+                if !allowed(place, edge) {
+                    continue;
+                }
+                let next = cost.saturating_add(edge.cost_ticks);
+                match self.dist.get(&edge.to) {
+                    Some(&(d, _)) if next >= d => {}
+                    _ => {
+                        self.dist.insert(edge.to, (next, false));
+                        self.heap.push(Reverse((next, edge.to)));
+                    }
+                }
+            }
+            if place == to {
+                return Some(cost);
+            }
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,6 +252,31 @@ mod tests {
         assert_eq!(r.cost_ticks, u64::MAX - 1);
         let r = g.find_route(p(1), p(2), |_, _| true).unwrap();
         assert_eq!(r.cost_ticks, u64::MAX);
+    }
+
+    #[test]
+    fn cost_search_matches_find_route_for_every_pair() {
+        let mut g = PlaceGraph::new();
+        g.connect(p(1), p(2), EdgeKind::Door, 10);
+        g.connect(p(2), p(3), EdgeKind::Door, 10);
+        g.connect(p(1), p(3), EdgeKind::Passage, 50);
+        g.add_edge(p(3), p(4), EdgeKind::Stairs, 0);
+        g.add_edge(p(4), p(5), EdgeKind::Door, u64::MAX);
+        g.add_edge(p(5), p(1), EdgeKind::Door, 7);
+        g.add_node(p(6));
+        let allowed = |_: PlaceId, e: &PlaceEdge| e.to != p(2) || e.kind == EdgeKind::Door;
+        let nodes: Vec<PlaceId> = g.nodes().chain([p(9)]).collect();
+        for &from in &nodes {
+            let mut search = CostSearch::new(from);
+            // Ziele absteigend: späte Ziele nutzen die schon abgeschlossenen.
+            for &to in nodes.iter().rev().chain(&nodes) {
+                assert_eq!(
+                    search.cost_to(&g, to, allowed),
+                    g.find_route(from, to, allowed).map(|r| r.cost_ticks),
+                    "{from:?} -> {to:?}"
+                );
+            }
+        }
     }
 
     #[test]
