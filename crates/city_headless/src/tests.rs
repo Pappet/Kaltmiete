@@ -1678,10 +1678,13 @@ fn wait_stats_count_events_exactly() {
 /// dieser Lauf nicht mehr; einen Einkaufsabbruch in der Schlange vergleicht
 /// `fast_path_matches_with_purchase_abort` (city_sim). `--check-determinism` vergleicht zwei Läufe mit
 /// Sprung, `fast_path_matches_full_run_with_queues` (city_sim) nur gebaute
-/// Einzelobjekte. Hier: gleicher `state_hash` alle 5 Spielminuten über zwei
-/// Tage, gleiche Ereignisse, und der Sprung greift. Zwei Tage, weil die
-/// Weckung zur frei werdenden Dusche bei Seed 1 erst am zweiten Morgen
-/// greift (Stand Merge mit #83; in Ereignissen nicht sichtbar).
+/// Einzelobjekte. Hier: gleicher `state_hash` alle 5 Spielminuten über vier
+/// Tage, gleiche Ereignisse, und der Sprung greift. Mindestens zwei Tage,
+/// weil die Weckung zur frei werdenden Dusche bei Seed 1 erst am zweiten
+/// Morgen greift (Stand Merge mit #83; in Ereignissen nicht sichtbar); vier,
+/// weil der Kehraus bei Seed 1 seit #105 (1A, keine Werktagsaufgabe in
+/// `b_flat_3`/`b_flat_6`) erst am Donnerstag Kundschaft hinausführt
+/// (Bäckerei, 13:00).
 #[test]
 fn fast_path_matches_full_run_in_district_with_queues() {
     let (config, registry) = scenario("mini_7_tage.ron");
@@ -1693,7 +1696,7 @@ fn fast_path_matches_full_run_in_district_with_queues() {
         }
     }
     let step = 5 * SimTime::TICKS_PER_MINUTE;
-    let end = SimTime::at(2, 0, 0);
+    let end = SimTime::at(4, 0, 0);
     let (mut fast_events, mut full_events) = (Vec::new(), Vec::new());
     while fast.now() < end {
         let t = SimTime::from_ticks(fast.now().ticks() + step);
@@ -1715,7 +1718,7 @@ fn fast_path_matches_full_run_in_district_with_queues() {
     assert!(has(&|k| matches!(k, TaskEventKind::GoodsPaid { .. })));
     // Betriebe (#51): Ladenschlüsse liegen im Vergleich, und der Kehraus
     // führt Kundschaft mit `shop.leave` hinaus.
-    assert!(!fast.business_closings(1).is_empty());
+    assert!(!fast.business_closings(3).is_empty());
     assert!(
         fast_events
             .iter()
@@ -2177,27 +2180,35 @@ fn closed_today_without_staff_in_metrics() {
 #[test]
 fn household_metrics_in_csv() {
     let registry = registry();
-    let report = run(&config(1, Vec::new()), &registry).unwrap();
-    let h = &report.days[0].household;
+    // Vier Tage: Seit #105 (1A) entsteht bei Seed 1 die erste Aufgabe erst
+    // am Donnerstag (vorher werktags in `b_flat_3`/`b_flat_6`).
+    let report = run(&config(4, Vec::new()), &registry).unwrap();
     let csv = report.to_csv();
-    for (metric, per_kind) in [
-        ("aufgaben_verteilt", &h.chores_assigned),
-        ("aufgaben_offen", &h.chores_opened),
-        ("aufgaben_erledigt", &h.chores_done),
-        ("aufgaben_neu_verteilt", &h.chores_reassigned),
-        ("aufgaben_verfallen", &h.chores_expired),
-    ] {
-        for (kind, n) in per_kind {
-            assert_eq!(kind, "groceries", "{metric}");
-            assert!(
-                csv.contains(&format!("\n1,{metric},{kind},{n}\n")),
-                "{metric}"
-            );
+    for (index, day) in report.days.iter().enumerate() {
+        let h = &day.household;
+        let d = index + 1;
+        for (metric, per_kind) in [
+            ("aufgaben_verteilt", &h.chores_assigned),
+            ("aufgaben_offen", &h.chores_opened),
+            ("aufgaben_erledigt", &h.chores_done),
+            ("aufgaben_neu_verteilt", &h.chores_reassigned),
+            ("aufgaben_verfallen", &h.chores_expired),
+        ] {
+            for (kind, n) in per_kind {
+                assert_eq!(kind, "groceries", "{metric}");
+                assert!(
+                    csv.contains(&format!("\n{d},{metric},{kind},{n}\n")),
+                    "Tag {d}: {metric}"
+                );
+            }
         }
+        assert!(h.chores_duplicate.is_empty());
+        assert!(h.food_bank_portions.is_empty());
     }
-    assert!(!h.chores_assigned.is_empty() || !h.chores_opened.is_empty());
-    assert!(h.chores_duplicate.is_empty());
-    assert!(h.food_bank_portions.is_empty());
+    assert!(report.days.iter().any(|day| {
+        !day.household.chores_assigned.is_empty() || !day.household.chores_opened.is_empty()
+    }));
+    let h = &report.days[0].household;
     assert_eq!((h.benefit_recipients, h.shelter_with_home), (0, 0));
     let flats: BTreeSet<String> = registry
         .district("mini")
