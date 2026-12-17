@@ -1726,6 +1726,31 @@ fn check_in_progress(world: &mut World, now: SimTime) {
     }
 }
 
+/// Wiedervorlage untätiger Zuständiger (#105, E11): Ist `agent` die
+/// Zuständige der aktiven Aufgabe ihres Haushalts (zugewiesen, gleich welcher
+/// Art) und darf sie sie jetzt nehmen ([`HouseholdChores::may_take`]), wartet
+/// sie untätig höchstens `assigned_idle_recheck_minutes` (in Ticks). `None`
+/// sonst, auch bei offener Aufgabe (E11 a). Liest nur gehashten Zustand.
+pub(crate) fn assigned_idle_recheck_ticks(
+    world: &World,
+    agent: AgentId,
+    entity: Entity,
+    now: SimTime,
+) -> Option<u64> {
+    let household = world.get::<HouseholdMember>(entity)?.0;
+    let chores = world.resource::<HouseholdChores>();
+    let chore = chores.active(household)?;
+    let assigned = matches!(chore.status, ChoreStatus::Assigned { agent: a, .. } if a == agent);
+    (assigned && chores.may_take(household, chore.kind, agent, now)).then(|| {
+        minutes(
+            world
+                .resource::<ChoreRules>()
+                .balance
+                .assigned_idle_recheck_minutes,
+        )
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Weckruf (Entwurf 5.11)
 // ---------------------------------------------------------------------------

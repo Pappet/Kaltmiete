@@ -142,6 +142,13 @@ Balance(
         reassign_slack_minutes: 60,
         // Letzte Startzeit = letzter Einlass bzw. Schluss minus dieser Rand.
         start_margin_minutes: 10,
+        // Wiedervorlage (#105, E11): Eine untätige Zuständige, die ihre
+        // zugewiesene Aufgabe jetzt nehmen dürfte, entscheidet spätestens
+        // nach so vielen Minuten neu statt nach 10–60 min. Wird eine
+        // reservierte Auslage frei oder kommt die Lieferung, weckt sie sonst
+        // nichts (Diagnose #105: verpasste Samstagsfristen 323 → 98 von rund
+        // 2 300 in 45 Läufen).
+        assigned_idle_recheck_minutes: 5,
         // Tafel: berechtigt, wenn die Haushaltskasse unter Schwelle ×
         // Mitglieder liegt (O2: 50,00 € je Mitglied).
         food_bank_threshold_per_member: 5_000,

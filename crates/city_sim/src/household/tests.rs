@@ -6,7 +6,9 @@ use crate::day_plan::{BlockHardness, BlockKind, PlanBlock};
 use crate::execution::{CurrentTask, TaskEventKind};
 use crate::goods::ItemLocation;
 use crate::scheduler::{AgentIndex, SimLod, WakeQueue};
-use crate::test_support::{GROCERIES_TASK, HH_FRIDGE, drain_household, place, set_needs};
+use crate::test_support::{
+    GROCERIES_TASK, HH_DISPLAY_1, HH_DISPLAY_2, HH_FRIDGE, drain_household, place, set_needs,
+};
 use crate::test_support::{
     household_members, household_registry, household_registry_with_food_bank, household_world,
     household_world_from, household_world_with_food_bank,
@@ -2484,4 +2486,231 @@ fn event_jump_equals_full_run_with_broken_bed() {
         hashes
     };
     assert_eq!(run(true), run(false));
+}
+
+// ---------------------------------------------------------------------------
+// Wiedervorlage untätiger Zuständiger (#105, E11)
+// ---------------------------------------------------------------------------
+
+/// Belegt beide Kiosk-Auslagen der Haushalt-Testwelt bis `until` (zwei
+/// Inhaber ohne Agent; je Agent gibt es nur eine Reservierung).
+fn reserve_displays(sim: &mut SimWorld, until: SimTime) {
+    use crate::reservations::{Reservations, SlotKey};
+    let mut reservations = sim.world_mut().resource_mut::<Reservations>();
+    for (holder, display) in [(900, HH_DISPLAY_1), (901, HH_DISPLAY_2)] {
+        reservations
+            .reserve(AgentId(holder), SlotKey::new(display, "customer"), until)
+            .unwrap();
+    }
+}
+
+/// Lage für [`idle_wait`]: Was an der Aufgabe des Haushalts gilt, wenn die
+/// Arbeitslose um 10:00 ohne wählbaren Kandidaten entscheidet.
+#[derive(Clone, Copy, Debug)]
+enum RecheckCase {
+    /// Zugewiesen an sie, Fenster ab 10:00 (sie darf jetzt nehmen).
+    Assigned,
+    /// Offen für alle.
+    Open,
+    /// Zugewiesen an sie, Fenster erst ab 11:00 (vor `from − 30`).
+    AssignedLater,
+    /// Keine Aufgabe.
+    None,
+}
+
+/// Wartezeit nach einer Entscheidung ohne wählbaren Kandidaten um 10:00
+/// (Einpersonenhaushalt, Vorrat über dem Auslöser, beide Auslagen
+/// reserviert, Bedürfnisse satt) mit Deckel `cap` Minuten, und der
+/// Zufallsgenerator danach.
+fn idle_wait(cap: u16, case: RecheckCase) -> (u64, crate::scheduler::AgentRng) {
+    let mut reg = household_registry(&["unemployed"], 30);
+    reg.balance.household.assigned_idle_recheck_minutes = cap;
+    // Vorrat über dem Auslöser: Um 04:00 und spontan entsteht keine Aufgabe.
+    reg.balance.household.start_pantry_per_member = 20;
+    let mut sim = household_world(&reg, 5);
+    sim.set_decision_logging(true);
+    let (hh, members) = household_members(&sim);
+    let only = members[0];
+    let e = entity(&sim, only);
+    let now = SimTime::at(0, 10, 0);
+    sim.run_until(now, true);
+    assert!(chores(&sim).active(hh).is_none());
+    let status = match case {
+        RecheckCase::Assigned => Some(ChoreStatus::Assigned {
+            agent: only,
+            from: now,
+            deadline: SimTime::at(0, 12, 0),
+        }),
+        RecheckCase::AssignedLater => Some(ChoreStatus::Assigned {
+            agent: only,
+            from: SimTime::at(0, 11, 0),
+            deadline: SimTime::at(0, 13, 0),
+        }),
+        RecheckCase::Open => Some(ChoreStatus::Open {
+            until: last_groceries_start(&sim, 0),
+        }),
+        RecheckCase::None => None,
+    };
+    if let Some(status) = status {
+        chores_mut(&mut sim).days.get_mut(&hh).unwrap().current = Some(Chore {
+            kind: HouseholdKind::Groceries,
+            origin: TaskOrigin::Planned,
+            status,
+            since: now,
+            target: 40,
+            reassigned: 0,
+        });
+    }
+    reserve_displays(&mut sim, SimTime::at(0, 14, 0));
+    set_needs(&mut sim, e, &[]);
+    crate::test_support::decide_now(&mut sim, e);
+    let log = sim.decision_log(e).unwrap();
+    let last = log.entries.back().expect("Entscheidung");
+    assert_eq!(last.at, now, "{case:?}");
+    assert!(
+        matches!(last.outcome, DecisionOutcome::Idle),
+        "{case:?}: {:?}, Kandidaten {:?}",
+        last.outcome,
+        last.candidates
+            .iter()
+            .map(|c| c.task_id.clone())
+            .collect::<Vec<_>>()
+    );
+    let wake = sim.world().get::<SimLod>(e).unwrap().next_wake;
+    let rng = sim
+        .world()
+        .get::<crate::scheduler::AgentRng>(e)
+        .unwrap()
+        .clone();
+    (wake.ticks() - now.ticks(), rng)
+}
+
+fn chores_mut(sim: &mut SimWorld) -> Mut<'_, HouseholdChores> {
+    sim.world_mut().resource_mut::<HouseholdChores>()
+}
+
+/// #105 (E11, Entwurf 4.2/12): Eine untätige Zuständige, die ihre Aufgabe
+/// jetzt nehmen dürfte, entscheidet nach höchstens
+/// `assigned_idle_recheck_minutes` neu. Der Zufallszug bleibt (gleicher
+/// Zustand des `AgentRng` wie ohne Deckel). Ungedeckelt bleiben: offene
+/// Aufgabe (E11 a, nicht b), zugewiesen vor `from − 30`, keine Aufgabe.
+/// Rot-Probe ohne Deckel (60 Minuten, die längste Untätigkeit): 10–60 min.
+#[test]
+fn idle_assigned_member_rechecks_within_cap() {
+    let minute = SimTime::TICKS_PER_MINUTE;
+    let (capped, rng_capped) = idle_wait(5, RecheckCase::Assigned);
+    let (uncapped, rng_uncapped) = idle_wait(60, RecheckCase::Assigned);
+    assert_eq!(capped, 5 * minute);
+    assert!(
+        (crate::scheduler::IDLE_MINUTES.0 * minute..=crate::scheduler::IDLE_MINUTES.1 * minute)
+            .contains(&uncapped),
+        "{uncapped}"
+    );
+    assert_eq!(rng_capped.0, rng_uncapped.0, "Zufallszug unverändert");
+    for case in [
+        RecheckCase::Open,
+        RecheckCase::AssignedLater,
+        RecheckCase::None,
+    ] {
+        let (wait, rng) = idle_wait(5, case);
+        assert_eq!(wait, uncapped, "{case:?}");
+        assert_eq!(rng.0, rng_capped.0, "{case:?}");
+    }
+    // Der ausgelieferte Wert liegt unter der kürzesten Untätigkeit.
+    let shipped =
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    assert!(
+        u64::from(shipped.balance.household.assigned_idle_recheck_minutes)
+            < crate::scheduler::IDLE_MINUTES.0
+    );
+}
+
+/// #105 (E10, E11, Entwurf 4.1/14): Samstag im Einpersonenhaushalt, beide
+/// Auslagen bis kurz vor der Frist reserviert. Die Zuständige sieht
+/// untätig alle 5 Minuten nach, verpasst die Frist, die Aufgabe wird offen,
+/// und sie kauft nach dem Freiwerden ein. Ereignissprung gleich vollem Lauf.
+#[test]
+fn event_jump_equals_full_run_over_missed_deadline() {
+    let reg = household_registry(&["unemployed"], 30);
+    let run = |fast: bool| {
+        let mut sim = household_world_from(&reg, 11, SimTime::at(5, 3, 0));
+        let (hh, _) = household_members(&sim);
+        sim.run_until(SimTime::at(5, 4, 0) + 20, fast);
+        let Some(ChoreStatus::Assigned { deadline, .. }) = status(&sim, hh) else {
+            panic!("zugewiesen erwartet: {:?}", status(&sim, hh));
+        };
+        // Frei erst nach der Frist.
+        reserve_displays(&mut sim, deadline + 10 * SimTime::TICKS_PER_MINUTE);
+        let mut out = Vec::new();
+        let mut t = SimTime::at(5, 4, 30);
+        while t < SimTime::at(5, 18, 0) {
+            t = t + 15 * SimTime::TICKS_PER_MINUTE;
+            sim.run_until(t, fast);
+            out.push((sim.state_hash(), chores(&sim).clone()));
+        }
+        (hh, deadline, out)
+    };
+    let (hh, deadline, fast) = run(true);
+    let (_, _, full) = run(false);
+    assert_eq!(fast, full);
+    // Der Lauf deckt Frist, Wiedereröffnung und Kauf ab.
+    let (_, last) = fast.last().unwrap();
+    let day = &last.days[&hh];
+    assert_eq!(day.excluded.len(), 1, "Frist verpasst: {day:?}");
+    assert_eq!(last.counters.opened[&HouseholdKind::Groceries], 1);
+    assert!(
+        matches!(day.current.as_ref().map(|c| c.status), Some(ChoreStatus::Done { at, .. }) if at > deadline),
+        "{day:?}"
+    );
+}
+
+/// #105 (E10, E11, Entwurf 4.3 C): Mini-Viertel mit dem ausgelieferten
+/// Content von Montag bis Samstag 18:00, der Andrang am Kiosk entsteht von
+/// selbst. Hat `b_flat_6` (Verkäuferin und Pendler) am Samstag eine
+/// Einkaufsaufgabe, wird sie auf jedem Seed erledigt, auch wenn die Frist des
+/// Pendlers verpasst wird. Seeds 1–3 und, weil dort in der Basis kein
+/// Samstag ausfiel, die Seeds 7 und 12 aus den Diagnose-Läufen (#105,
+/// `d105/diagnose.md`): Dort verpasste der Pendler die Frist, und die
+/// Aufgabe verfiel vor E10/E11 um 17:30 bzw. 17:35. Rot-Probe ohne E10 und
+/// E11 (Deckel 60): Seed 7 rot (verfallen um 17:35). Mit E11 kauft der
+/// Pendler dort schon vor der Frist ein.
+#[test]
+fn saturday_shop_survives_blocked_kiosk() {
+    let reg =
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    let reg = &reg;
+    std::thread::scope(|s| {
+        let runs: Vec<_> = [1, 2, 3, 7, 12]
+            .into_iter()
+            .map(|seed: u64| {
+                s.spawn(move || {
+                    let mut sim = SimWorld::new(seed, reg);
+                    sim.populate_district(reg, "mini").unwrap();
+                    let hh = *sim
+                        .world()
+                        .resource::<Households>()
+                        .0
+                        .iter()
+                        .find(|(_, h)| h.unit == "b_flat_6")
+                        .unwrap()
+                        .0;
+                    sim.run_until(SimTime::at(5, 18, 0), true);
+                    let day = chores(&sim).days[&hh].clone();
+                    (seed, day)
+                })
+            })
+            .collect();
+        for run in runs {
+            let (seed, day) = run.join().unwrap();
+            assert_eq!(day.day, 5);
+            if day.current.is_some() {
+                assert!(day.done >= 1, "Seed {seed}: {day:?}");
+            }
+            // Die Diagnose-Seeds haben samstags sicher eine Aufgabe.
+            assert!(
+                ![7, 12].contains(&seed) || day.current.is_some(),
+                "Seed {seed}: {day:?}"
+            );
+        }
+    });
 }

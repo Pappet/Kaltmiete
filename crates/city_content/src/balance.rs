@@ -88,6 +88,10 @@ pub struct HouseholdBalance {
     pub reassign_slack_minutes: u16,
     /// Letzte Startzeit = letzter Einlass bzw. Schluss minus dieser Rand.
     pub start_margin_minutes: u16,
+    /// Wiedervorlage (#105, E11): Eine untätige Zuständige, die ihre
+    /// zugewiesene Aufgabe jetzt nehmen dürfte, entscheidet spätestens nach
+    /// so vielen Minuten neu (sonst nach 10–60 min). Höchstens 60.
+    pub assigned_idle_recheck_minutes: u16,
     /// Tafel: berechtigt, wenn die Haushaltskasse unter diesem Betrag mal der
     /// Zahl der Mitglieder liegt (Cent).
     pub food_bank_threshold_per_member: Money,
@@ -109,6 +113,7 @@ impl Default for HouseholdBalance {
             min_deadline_minutes: 60,
             reassign_slack_minutes: 60,
             start_margin_minutes: 10,
+            assigned_idle_recheck_minutes: 5,
             food_bank_threshold_per_member: Money::from_euros(50),
         }
     }
@@ -138,10 +143,23 @@ impl HouseholdBalance {
             ("min_window_minutes", self.min_window_minutes),
             ("assignment_window_minutes", self.assignment_window_minutes),
             ("min_deadline_minutes", self.min_deadline_minutes),
+            (
+                "assigned_idle_recheck_minutes",
+                self.assigned_idle_recheck_minutes,
+            ),
         ] {
             if value == 0 {
                 out.push(invalid(field, "muss größer als 0 sein".into()));
             }
+        }
+        if self.assigned_idle_recheck_minutes > 60 {
+            out.push(invalid(
+                "assigned_idle_recheck_minutes",
+                format!(
+                    "{} liegt über 60 (die längste Untätigkeit)",
+                    self.assigned_idle_recheck_minutes
+                ),
+            ));
         }
         if self.min_deadline_minutes > self.assignment_window_minutes {
             out.push(invalid(
@@ -458,6 +476,20 @@ mod tests {
             "{found:#?}"
         );
         assert!(found[2].contains("darf nicht negativ sein"), "{found:#?}");
+        // Wiedervorlage (#105, E11): größer als 0, höchstens 60.
+        for (value, reason) in [(0, "muss größer als 0 sein"), (61, "liegt über 60")] {
+            let def = HouseholdBalance {
+                assigned_idle_recheck_minutes: value,
+                ..HouseholdBalance::default()
+            };
+            let found: Vec<String> = def.findings().iter().map(ToString::to_string).collect();
+            assert_eq!(found.len(), 1, "{found:#?}");
+            assert!(
+                found[0].contains("assigned_idle_recheck_minutes"),
+                "{found:#?}"
+            );
+            assert!(found[0].contains(reason), "{found:#?}");
+        }
         // Verlängerte Deckung (#105): mindestens 1, höchstens der volle Satz.
         for (value, reason) in [
             (0, "muss mindestens 1 sein"),
