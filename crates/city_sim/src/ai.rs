@@ -21,9 +21,11 @@
 //!    M1 immer 1, `u` ist die Dringlichkeitskurve, `Δ` der beworbene Gewinn
 //!    (gedeckelt auf das, was bis 100 fehlt). Pflichtaufgaben der eigenen Rolle
 //!    am eigenen Arbeitsplatz bewerten den Pflichtdruck (`needs::duty_urgency`).
-//! 4. **Auswählen**: gewichtete Zufallswahl unter den besten drei Kandidaten
-//!    (mit positivem Score und mindestens [`MIN_SHARE_OF_BEST`] des besten),
-//!    genau ein Wurf aus dem `AgentRng`.
+//! 4. **Auswählen**: je Task nur die beste Instanz (gleicher Task an mehreren
+//!    Objekten oder Orten zählt einmal, bei gleichem Score die kleinste
+//!    `ObjectId`; Notiz 0030, Issue #65), dann gewichtete Zufallswahl unter
+//!    den besten drei Kandidaten (mit positivem Score und mindestens
+//!    [`MIN_SHARE_OF_BEST`] des besten), genau ein Wurf aus dem `AgentRng`.
 //! 5. **Protokollieren** im [`DecisionLog`]. Das Protokoll geht weder in den
 //!    Zustands-Hash noch in den Speicherstand und ändert keine Entscheidung.
 //!
@@ -460,9 +462,10 @@ pub struct Decision {
     pub at: SimTime,
     pub trigger: DecisionTrigger,
     pub block: Option<(BlockKind, BlockHardness)>,
-    /// Die besten [`LOG_TOP`] Kandidaten, absteigend nach Score.
+    /// Die besten [`LOG_TOP`] Kandidaten, absteigend nach Score, je Task nur
+    /// die beste Instanz (`distinct_candidates`, Notiz 0030).
     pub candidates: Vec<CandidateScore>,
-    /// Anzahl aller bewerteten Kandidaten.
+    /// Anzahl aller bewerteten Kandidaten, vor dem Zusammenfassen.
     pub considered: usize,
     /// Index des gewählten Kandidaten in `candidates`.
     pub chosen: Option<usize>,
@@ -2667,6 +2670,26 @@ fn evaluate(
 // Phasen 2 bis 4: Auswahl, Auflösung der Slot-Konflikte, Start
 // ---------------------------------------------------------------------------
 
+/// Gleichartige Kandidaten (Notiz 0030, Issue #65): je Task nur die beste
+/// Instanz, also der erste Kandidat der absteigend sortierten Liste; bei
+/// gleichem Score die kleinste `ObjectId` (Reihenfolge aus
+/// `sort_candidates`, wie die Objektwahl von `tasks::select_object`).
+/// Schlüssel sind Task-ID und Ruf: Ereignis-Kandidaten bleiben neben dem
+/// gewöhnlichen Kandidaten derselben Task-ID erhalten. So gibt ein zweites
+/// gleiches Objekt keinen zweiten Platz in der Auswahl und kein zweites Los.
+pub(crate) fn distinct_candidates(mut candidates: Vec<CandidateScore>) -> Vec<CandidateScore> {
+    let keep: Vec<bool> = {
+        let mut seen: BTreeSet<(&str, Option<&CallKey>)> = BTreeSet::new();
+        candidates
+            .iter()
+            .map(|c| seen.insert((c.task_id.as_str(), c.event.as_ref())))
+            .collect()
+    };
+    let mut keep = keep.into_iter();
+    candidates.retain(|_| keep.next().expect("ein Merker je Kandidat"));
+    candidates
+}
+
 /// Indizes der Auswahl: höchstens [`TOP_CANDIDATES`] mit positivem Score und
 /// mindestens [`MIN_SHARE_OF_BEST`] des besten.
 fn selection_pool(candidates: &[CandidateScore]) -> Vec<usize> {
@@ -2790,7 +2813,11 @@ struct Pick {
     id: AgentId,
     entity: Entity,
     access: AccessContext,
+    /// Kandidaten nach dem Zusammenfassen ([`distinct_candidates`]).
     candidates: Vec<CandidateScore>,
+    /// Anzahl der bewerteten Kandidaten vor dem Zusammenfassen
+    /// (`Decision::considered`).
+    considered: usize,
     block: Option<(BlockKind, BlockHardness)>,
     block_end: Option<SimTime>,
     departure: Option<SimTime>,
@@ -2857,6 +2884,12 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         return None;
     }
 
+    // Je Task die beste Instanz (Notiz 0030). Nach der Einschränkung nach
+    // einer Unterbrechung (`evaluate`); der beste Kandidat bleibt immer
+    // erhalten, die Auswahl ist also genau dann leer, wenn sie es vorher war
+    // (gleicher Verbrauch an Zufallszahlen).
+    let considered = candidates.len();
+    let candidates = distinct_candidates(candidates);
     let pool = selection_pool(&candidates);
     let (chosen, roll) = if pool.is_empty() || forced.is_some() {
         (None, None)
@@ -2873,6 +2906,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         entity,
         access,
         candidates,
+        considered,
         block,
         block_end,
         departure,
@@ -2931,6 +2965,7 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
         entity,
         access,
         candidates,
+        considered,
         block,
         block_end,
         departure,
@@ -3076,7 +3111,6 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
     if let (Some(trigger), Some(mut log)) = (trigger, world.get_mut::<DecisionLog>(entity)) {
         log.next_trigger = next_trigger;
         if logging {
-            let considered = candidates.len();
             let mut top = candidates;
             top.truncate(LOG_TOP);
             log.push(Decision {

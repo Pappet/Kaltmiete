@@ -1486,3 +1486,68 @@ fn objects_by_place_matches_a_rebuild() {
     assert!(rebuilt.len() > 10);
     assert_eq!(world.resource::<ObjectsByPlace>().0, rebuilt);
 }
+
+/// Issue #65 (Notiz 0030, E1 B), Szenario: In jeder Entscheidung steht jeder
+/// Task höchstens einmal im Protokoll und in der Auswahl (Schlüssel Task-ID
+/// und Ruf), auch bei mehreren Betten, Theken, Öfen, Personaltischen und
+/// Pendler-Plätzen. Seeds 1–3, sieben Tage, Protokoll alle 5 Minuten. Vor
+/// #65 standen dort Betten und Pendler-Plätze mehrfach in der Auswahl
+/// (Sonde `probe_selection_65` (a)).
+#[test]
+fn selection_offers_each_task_once() {
+    for seed in [1, 2, 3] {
+        let (_, mut sim) = populated(seed);
+        sim.set_decision_logging(true);
+        let agents: Vec<(AgentId, Entity)> = sim
+            .world()
+            .resource::<AgentIndex>()
+            .0
+            .iter()
+            .map(|(&id, &e)| (id, e))
+            .collect();
+        let mut seen: BTreeMap<AgentId, SimTime> = BTreeMap::new();
+        let (mut decisions, mut merged) = (0, 0);
+        while sim.now() < SimTime::at(7, 0, 0) {
+            sim.run_until(sim.now() + 5 * SimTime::TICKS_PER_MINUTE, true);
+            for &(id, e) in &agents {
+                let log = sim.decision_log(e).unwrap();
+                let since = seen.get(&id).copied();
+                if let (Some(since), Some(first)) = (since, log.entries.front()) {
+                    assert!(
+                        first.at <= since || log.entries.len() < crate::ai::LOG_CAPACITY,
+                        "Seed {seed}: Protokoll von {id} übergelaufen"
+                    );
+                }
+                for d in log
+                    .entries
+                    .iter()
+                    .filter(|d| since.is_none_or(|s| d.at > s))
+                {
+                    seen.insert(id, d.at);
+                    decisions += 1;
+                    let mut keys = BTreeSet::new();
+                    for c in &d.candidates {
+                        assert!(
+                            keys.insert((c.task_id.as_str(), c.event.as_ref())),
+                            "Seed {seed}: {id} um {}: {} doppelt in {:?}",
+                            d.at,
+                            c.task_id,
+                            d.candidates
+                                .iter()
+                                .map(|c| (&c.task_id, c.object_id, c.total))
+                                .collect::<Vec<_>>()
+                        );
+                    }
+                    if d.considered > d.candidates.len() && d.candidates.len() < crate::ai::LOG_TOP
+                    {
+                        merged += 1;
+                    }
+                }
+            }
+        }
+        // Zusammengefasst wurde wirklich: weniger protokolliert als bewertet,
+        // obwohl die Liste nicht voll ist.
+        assert!(decisions > 1000, "Seed {seed}: {decisions} Entscheidungen");
+        assert!(merged > 100, "Seed {seed}: nur {merged} zusammengefasst");
+    }
+}

@@ -624,7 +624,9 @@ fn probe65_seeds() -> Vec<u64> {
 ///
 /// Für Seed 1 gibt sie die Kandidatentabellen des ersten Bäckers an Tag 1–2
 /// aus, wenn er Toilette oder Wasserhahn wählt (Snapshot `baker`). Das
-/// Protokoll wird alle 5 Minuten abgeholt; Überläufe werden gezählt. Die
+/// Protokoll wird alle 5 Minuten abgeholt; Überläufe werden gezählt. Mit
+/// `PROBE65_TABLES=all` kommen alle Entscheidungen der drei Snapshot-Bewohner
+/// (Seed 1, Tag 1–2) dazu, für die Begründung der Snapshot-Diffs. Die
 /// Sonde misst nur und scheitert nicht. Läuft nur auf Wunsch (Seeds über
 /// `PROBE65_SEEDS`, Standard 1–3):
 ///   cargo test -p city_headless --release -- --ignored probe_selection_65 --nocapture
@@ -664,6 +666,24 @@ fn probe_selection_65() {
             .iter()
             .find(|(_, (r, _))| r == "baker")
             .map(|(&id, _)| id);
+        // `PROBE65_TABLES=all`: alle Entscheidungen der drei Snapshot-Bewohner
+        // (erster Bäcker, Pendler, Rentner) an Tag 1–2 für die Begründung der
+        // Snapshot-Diffs.
+        let snapshot_residents: BTreeMap<AgentId, &str> =
+            if seed == 1 && std::env::var("PROBE65_TABLES").is_ok_and(|v| v == "all") {
+                ["baker", "commuter", "retiree"]
+                    .into_iter()
+                    .filter_map(|role| {
+                        roles
+                            .iter()
+                            .find(|(_, (r, _))| r == role)
+                            .map(|(&id, _)| (id, role))
+                    })
+                    .collect()
+            } else {
+                BTreeMap::new()
+            };
+        let mut all_tables: BTreeMap<AgentId, String> = BTreeMap::new();
         let is_staff = |sim: &SimWorld, agent: AgentId, place: PlaceId| {
             let Some((role, workplace)) = roles.get(&agent) else {
                 return false;
@@ -745,6 +765,9 @@ fn probe_selection_65() {
                 {
                     seen.insert(id, d.at);
                     p.decisions += 1;
+                    if snapshot_residents.contains_key(&id) && d.at.day() <= 1 {
+                        *all_tables.entry(id).or_default() += &candidate_table(&sim, d);
+                    }
                     let shares = d.selection_shares();
                     let pool: Vec<usize> = (0..d.candidates.len())
                         .filter(|&i| shares[i] > 0.0)
@@ -916,6 +939,10 @@ fn probe_selection_65() {
         if seed == 1 {
             println!("Kandidatentabellen des ersten Bäckers ({baker:?}), Seed 1, Tag 1–2:");
             print!("{tables}");
+            for (id, role) in &snapshot_residents {
+                println!("Alle Entscheidungen {role} ({id:?}), Seed 1, Tag 1–2:");
+                print!("{}", all_tables.get(id).map_or("", String::as_str));
+            }
         }
     }
     let weeks = config.days as f64 / 7.0;
