@@ -234,7 +234,7 @@ DistrictDef(
                     id: "a_flat_5",
                     kind: Apartment,
                     name: "Wohnung A5",
-                    occupancy: Some(Household(members: ["baker", "commuter", "unemployed", "unemployed"])),
+                    occupancy: Some(Household(members: ["baker", "commuter", "craftsman", "unemployed"])),
                     rooms: [
                         RoomDef(
                             id: "a_flat_5_living",
@@ -1142,6 +1142,17 @@ DistrictDef(
             name: "Großhandel",
             kind: "wholesale",
         ),
+        // Handwerksbetrieb (Issue #54, #61 Q5): Werkstatt des Handwerkers aus
+        // `a_flat_5`, abstrakt wie die Arbeitsplätze der Pendler. Die Werkbank
+        // trägt Bereitschaft, Vorbereiten und Abschluss eines Auftrags.
+        AbstractPlaceDef(
+            id: "craft_shop",
+            name: "Handwerksbetrieb",
+            kind: "craft_shop",
+            objects: [
+                PlacedObjectDef(id: "craft_bench_1", object_type: "craft_bench"),
+            ],
+        ),
     ],
     portals: [
         PortalDef(a: "a_stairs_0", b: "a_stairs_1", kind: Stairs, position: Some((10.0, -6.0))),
@@ -1223,5 +1234,6 @@ DistrictDef(
         PortalDef(a: "main_street", b: "tram_stop", kind: Sidewalk, position: Some((55.0, 10.0))),
         PortalDef(a: "tram_stop", b: "outside_work", kind: Tram(minutes: 15), position: None),
         PortalDef(a: "tram_stop", b: "wholesale", kind: Tram(minutes: 20), position: None),
+        PortalDef(a: "tram_stop", b: "craft_shop", kind: Tram(minutes: 15), position: None),
     ],
 )

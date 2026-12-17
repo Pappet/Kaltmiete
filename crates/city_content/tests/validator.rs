@@ -1123,20 +1123,27 @@ TasksFile(
     assert_only(&report, Rule::References, &["test.wait_at_home"]);
 }
 
-/// Regel 7 mit Issue #54: Eine Rolle ohne Inhaber (der Handwerker vor seiner
-/// Werkstatt) braucht keinen Arbeitsort; sobald ein Haushalt sie hat, schon.
+/// Regel 7 mit Issue #54: Eine Rolle ohne Inhaber braucht keinen Arbeitsort;
+/// sobald ein Haushalt sie hat, schon. Seit der Werkstatt in `mini` (Entwurf
+/// Commit 6a) hat der Handwerker einen Arbeitsort; geprüft wird deshalb eine
+/// Kopie mit einer Arbeitsort-Art, die kein Viertel kennt.
 #[test]
 fn workplace_kind_only_for_held_roles() {
     let mut v = validator();
     assert!(v.report().findings.is_empty());
+    let mut role = v.registry_mut().roles["craftsman"].clone();
+    role.id = "test.craftsman".into();
+    role.workplace_kind = Some("test_workshop".into());
+    v.registry_mut().roles.insert(role.id.clone(), role);
+    assert!(v.report().findings.is_empty(), "ohne Inhaber kein Befund");
     let mut def = fixture();
     for unit in def.buildings.iter_mut().flat_map(|b| &mut b.units) {
         if let Some(city_content::Occupancy::Household { members }) = &mut unit.occupancy {
-            members.push("craftsman".into());
+            members.push("test.craftsman".into());
         }
     }
     v.add_district(def);
     let report = v.report();
-    assert_only(&report, Rule::References, &["craftsman"]);
-    assert!(report.to_string().contains("`craft_shop`"), "{report}");
+    assert_only(&report, Rule::References, &["test.craftsman"]);
+    assert!(report.to_string().contains("`test_workshop`"), "{report}");
 }

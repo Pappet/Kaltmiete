@@ -333,13 +333,12 @@ fn mini_without_household_tasks_stays_default() {
     sim.run_until(SimTime::at(1, 6, 0), true);
     assert!(sim.world().resource::<ChoreRules>().kinds.is_empty());
     assert_eq!(chores(&sim), &HouseholdChores::default());
-    // Ohne Einkaufsaufgabe kein Startvorrat in den Wohnungen.
-    assert!(
-        sim.world()
-            .resource::<crate::goods::Items>()
-            .iter()
-            .all(|(_, item)| !matches!(item.owner, Some(AccountId::Household(_))))
-    );
+    // Ohne Einkaufsaufgabe kein Startvorrat in den Wohnungen; im Besitz
+    // eines Haushalts ist nur die getragene Ausrüstung des Handwerkers
+    // (Issue #54).
+    let (own, equipment) = split_equipment(&sim);
+    assert!(own.is_empty(), "{own:?}");
+    assert_equipment(&sim, &own, &equipment);
 }
 
 /// Der Zustand geht in `state_hash` ein.
@@ -1383,6 +1382,39 @@ fn household_items(sim: &SimWorld) -> Vec<(ItemId, HouseholdId, Item)> {
         .collect()
 }
 
+/// Posten der Haushalte in `mini`, getrennt in Vorrat und die getragene
+/// Ausrüstung der Handwerker (Issue #54, Entwurf 6.5).
+type HouseholdItems = Vec<(ItemId, HouseholdId, Item)>;
+fn split_equipment(sim: &SimWorld) -> (HouseholdItems, HouseholdItems) {
+    let staff = sim
+        .world()
+        .resource::<crate::craft::CraftCatalog>()
+        .staff_of("mini")
+        .to_vec();
+    household_items(sim).into_iter().partition(|(_, _, item)| {
+        !matches!(item.location, ItemLocation::Carried { agent, .. } if staff.contains(&agent))
+    })
+}
+
+/// Genau Werkzeug und Ersatzteil je Handwerker, nach allen Vorräten.
+fn assert_equipment(sim: &SimWorld, own: &HouseholdItems, equipment: &HouseholdItems) {
+    let catalog = sim.world().resource::<crate::craft::CraftCatalog>();
+    let staff = catalog.staff_of("mini");
+    assert_eq!(staff.len(), 1);
+    let mut goods: Vec<&str> = equipment.iter().map(|(_, _, i)| i.good.as_str()).collect();
+    goods.sort_unstable();
+    let mut expected: Vec<&str> = catalog.equipment.iter().map(String::as_str).collect();
+    expected.sort_unstable();
+    assert_eq!(goods, expected, "{equipment:?}");
+    for (id, _, item) in equipment {
+        assert_eq!((item.qty, item.status), (1, ItemStatus::Owned), "{item:?}");
+        assert!(
+            own.iter().all(|(o, ..)| o < id),
+            "Ausrüstung nach dem Vorrat"
+        );
+    }
+}
+
 /// Je Haushalt in `mini` genau ein Posten eigener Zutaten
 /// (`start_pantry_per_member` je Mitglied) im Kühlschrank der eigenen
 /// Wohnung; die Item-IDs folgen der `HouseholdId`.
@@ -1393,7 +1425,10 @@ fn start_pantry_lands_in_fridge_in_household_order() {
     assert!(per_member > 0);
     let world = sim.world();
     let households = world.resource::<Households>();
-    let own = household_items(&sim);
+    // Hinter dem Vorrat: die Ausrüstung des Handwerkers (Issue #54, Entwurf
+    // 6.5), je ein Stück, getragen, im Besitz seines Haushalts.
+    let (own, equipment) = split_equipment(&sim);
+    assert_equipment(&sim, &own, &equipment);
     assert_eq!(own.len(), households.0.len(), "{own:?}");
     let mut last = None;
     for ((id, hh, item), (&expected, household)) in own.iter().zip(&households.0) {

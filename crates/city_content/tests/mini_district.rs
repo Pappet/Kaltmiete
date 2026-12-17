@@ -227,7 +227,9 @@ fn route_cost_matches_find_route_for_all_pairs() {
     }
 }
 
-/// Die Außenwelt ist nur per Tram angebunden und von jeder Wohnung erreichbar.
+/// Die Außenwelt ist nur per Tram angebunden und von jeder Wohnung erreichbar,
+/// auch die Werkstatt des Handwerkers (Issue #54, 15 Minuten wie die
+/// Arbeitsplätze der Pendler).
 #[test]
 fn outside_world_is_reached_by_tram() {
     let reg = registry();
@@ -238,18 +240,25 @@ fn outside_world_is_reached_by_tram() {
             ..household(&unit.id)
         };
         let from = id(layout, &unit.rooms[0].id);
-        for target in ["outside_work", "wholesale"] {
+        for target in ["outside_work", "wholesale", "craft_shop"] {
             let route = layout.find_route(from, id(layout, target), &ctx);
             assert!(route.is_some(), "{} → {target}", unit.id);
         }
     }
     let stop = id(layout, "tram_stop");
-    for target in ["outside_work", "wholesale"] {
+    for target in ["outside_work", "wholesale", "craft_shop"] {
         let to = id(layout, target);
         let edges = layout.graph().neighbors(to);
         assert_eq!(edges.len(), 1, "{target}");
         assert_eq!(edges[0].to, stop);
     }
+    let tram = |target: &str| {
+        def.portals
+            .iter()
+            .find(|p| p.a == "tram_stop" && p.b == target)
+            .map(|p| p.kind)
+    };
+    assert_eq!(tram("craft_shop"), tram("outside_work"));
 }
 
 /// Jede bewohnte Wohnung hat mindestens so viele Betten wie Bewohner und eine
@@ -336,8 +345,9 @@ fn staff_rooms_and_workplaces() {
             assert!(!layout.can_enter(p, &outsider), "Fremde → {room}");
         }
     }
-    // Nur Rollen mit Inhabern in `mini` (der Handwerker bekommt seine
-    // Werkstatt erst mit 2.8b, Issue #54).
+    // Nur Rollen mit Inhabern in `mini`; seit Issue #54 (Commit 6a) gehört
+    // der Handwerker in `a_flat_5` dazu, mit der Werkstatt `craft_shop`.
+    assert!(held.contains("craftsman"));
     for role in reg.roles.values().filter(|r| held.contains(r.id.as_str())) {
         let Some(kind) = role.workplace_kind.as_deref() else {
             continue;

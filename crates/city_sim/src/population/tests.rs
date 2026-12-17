@@ -72,7 +72,7 @@ fn same_seed_gives_the_snapshot_resident_list() {
         "2559572228 c_flat_2 unemployed Emre Jovanović Male 62",
         "3070908836 a_flat_5 baker Peter Schwarz Male 42",
         "3070909275 a_flat_5 commuter Elif Schwarz Female 41",
-        "3070896962 a_flat_5 unemployed Florian Schwarz Male 25",
+        "3070896962 a_flat_5 craftsman Florian Schwarz Male 56",
         "3070896369 a_flat_5 unemployed Petra Schwarz Female 54",
         "2311341299 a_flat_4 unemployed Jasmin Zimmermann Female 47",
         "3959693304 a_flat_1 commuter Piotr Schulz Male 41",
@@ -1514,19 +1514,37 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             .filter(|id| id.as_str() != "foodbank.take")
             // Reparaturen (Issue #54) laufen nur als Schritt von `craft.job`
             // (`MayModify`, kein impliziter Kandidat); in `mini_7_tage` fällt
-            // nichts aus, und bis 2.8b gibt es keinen Handwerker.
+            // nichts aus.
             .filter(|id| !crate::ai::modifies_object(&reg.interactions[id.as_str()]))
+            // Vorbereiten und Abschluss eines Auftrags (Issue #54) werben mit
+            // nichts (`advertises: {}`, Score höchstens 0) und laufen nur als
+            // Schritte von `craft.job`. Ohne Ausfall in `mini_7_tage` gibt es
+            // keinen Auftrag; die Werkbank trägt dort nur die Bereitschaft.
+            // Den Ausschluss prüft `craft::tests::prepare_and_report_are_never_chosen_alone`.
+            .filter(|id| !["craft.prepare", "craft.report"].contains(&id.as_str()))
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft
         // an der Interaktion). `goods.take_*` gibt es seit #49 nur als
         // Schritt (nur NPCs in Tasks, kein impliziter Kandidat).
         let mut started: BTreeSet<String> = BTreeSet::new();
+        // Die Werkbank hat einen Slot ohne Bindung (`binding: Any`); die
+        // Bereitschaft wählt trotzdem nur der Handwerker (Pflicht seiner
+        // Rolle, Ort in der Außenwelt).
+        let craftsmen = sim
+            .world()
+            .resource::<crate::craft::CraftCatalog>()
+            .staff_of("mini")
+            .to_vec();
+        assert_eq!(craftsmen.len(), 1);
         for day in 1..=7 {
             sim.run_until(SimTime::at(day, 0, 0), true);
             for ev in sim.drain_task_events() {
                 match ev.kind {
                     TaskEventKind::Started { .. } => {
+                        if ev.task_id.starts_with("craft.") {
+                            assert!(craftsmen.contains(&ev.agent), "Seed {seed}: {ev:?}");
+                        }
                         started.insert(ev.task_id.clone());
                     }
                     TaskEventKind::Arrived { .. } => {

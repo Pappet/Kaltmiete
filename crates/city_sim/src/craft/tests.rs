@@ -173,8 +173,10 @@ fn catalog_prices_from_balance() {
     assert_eq!(catalog.role, "craftsman");
 }
 
-/// Entwurf 6.1: Der Betrieb eines Viertels sind seine Handwerker; ohne sie
-/// gibt es keinen (mini in 2.8a).
+/// Entwurf 6.1, 2.5: Der Betrieb eines Viertels sind seine Handwerker; ohne
+/// sie gibt es keinen. In `mini` ist es seit Commit 6a einer aus `a_flat_5`,
+/// mit der Werkstatt `craft_shop`; ohne Inhaber der Rolle bleibt der Betrieb
+/// leer.
 #[test]
 fn staff_and_shop_from_population() {
     let sim = craft_fixture(1);
@@ -184,7 +186,27 @@ fn staff_and_shop_from_population() {
     let reg = content();
     let mut mini = SimWorld::new(1, &reg);
     mini.populate_district(&reg, "mini").unwrap();
-    assert!(mini.world().resource::<CraftCatalog>().staff.is_empty());
+    let catalog = mini.world().resource::<CraftCatalog>();
+    let staff = catalog.staff_of("mini");
+    assert_eq!(staff.len(), 1);
+    assert_eq!(catalog.shop["mini"], place(&mini, "craft_shop"));
+    let household = mini
+        .world()
+        .resource::<crate::population::Households>()
+        .0
+        .values()
+        .find(|h| h.members.contains(&staff[0]))
+        .unwrap();
+    assert_eq!(household.unit, "a_flat_5");
+    let mut scenario = city_content::ScenarioDef::ad_hoc("mini", 1, 1);
+    scenario
+        .role_replacements
+        .insert("craftsman".into(), "unemployed".into());
+    let mut reg = content();
+    scenario.apply(&mut reg).unwrap();
+    let mut without = SimWorld::new(1, &reg);
+    without.populate_district(&reg, "mini").unwrap();
+    assert!(without.world().resource::<CraftCatalog>().staff.is_empty());
 }
 
 /// 13.1 Nr. 4 (Teil Wartezeit): Zwei Aufträge nacheinander, die gemeldete
@@ -2431,4 +2453,109 @@ fn craft_staff_matches_rebuild() {
     assert!(sim.despawn_agent(ids[0]));
     assert_eq!(staff(&sim), rebuilt_staff(&sim));
     assert!(staff(&sim).is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Handwerker in `mini` (Commit 6a)
+// ---------------------------------------------------------------------------
+
+/// 13.2 `craft_job_chosen_at_next_decision_after_assignment` (W1), Seeds
+/// 1–36 im echten Viertel: Der Hahn in `a_flat_1` fällt Montag 09:00 aus,
+/// der Vermieter vergibt sofort. Die Zuteilung kommt über das Raster an den
+/// Handwerker in der Bereitschaft. Seine nächste Aktionswahl danach wählt
+/// `craft.job`, nicht `craft.standby`, und dazwischen beginnt keine weitere
+/// Bereitschaft.
+#[test]
+fn craft_job_chosen_at_next_decision_after_assignment() {
+    let reg = content();
+    let faucet = crate::population::object_id("mini", "a_flat_1_faucet");
+    let check = |seed: u64| {
+        let mut sim = SimWorld::new(seed, &reg);
+        sim.populate_district(&reg, "mini").unwrap();
+        let agent = sim.world().resource::<CraftCatalog>().staff_of("mini")[0];
+        let entity = entity_of(&sim, agent);
+        sim.run_until(SimTime::at(0, 9, 0), true);
+        assert!(
+            matches!(
+                sim.world()
+                    .get::<CurrentTask>(entity)
+                    .map(|t| t.task_id.as_str()),
+                Some("craft.standby")
+            ),
+            "Seed {seed}: Montag 09:00 in der Bereitschaft"
+        );
+        sim.set_decision_logging(true);
+        assert!(sim.fail_object_for_test(faucet));
+        let now = sim.now();
+        let id = place_order(
+            sim.world_mut(),
+            OrderRequest {
+                object: faucet,
+                payer: AccountId::owner("mini", "landlord_a"),
+                origin: JobOrigin::OwnerPolicy,
+                defect: None,
+            },
+            now,
+        )
+        .unwrap();
+        // Bis zur Zuteilung (auf dem Raster).
+        let mut assigned_at = None;
+        while assigned_at.is_none() && sim.now() < SimTime::at(0, 11, 0) {
+            sim.run_until(sim.now() + SimTime::TICKS_PER_MINUTE, true);
+            assigned_at = sim
+                .drain_maintenance_events()
+                .into_iter()
+                .find_map(|e| match e.kind {
+                    MaintenanceEventKind::Assigned { job, agent: a } if job == id => {
+                        assert_eq!(a, agent, "Seed {seed}");
+                        Some(e.at)
+                    }
+                    _ => None,
+                });
+        }
+        let assigned_at = assigned_at.unwrap_or_else(|| panic!("Seed {seed}: nicht zugeteilt"));
+        assert!(assigned_at.is_aligned(SimTime::NEEDS_PERIOD), "Seed {seed}");
+        // Bis zur ersten Aktionswahl nach der Zuteilung. Die Aktionswahl läuft
+        // im Tick vor `maintenance_tick` (`SimSet::Decide` vor `Periodic`);
+        // eine Wahl im Tick der Zuteilung zählt also zu davor.
+        let mut standby_started = false;
+        let first = loop {
+            standby_started |= sim.drain_task_events().iter().any(|e| {
+                e.agent == agent
+                    && e.at > assigned_at
+                    && e.task_id == "craft.standby"
+                    && matches!(e.kind, crate::execution::TaskEventKind::Started { .. })
+            });
+            let found = sim
+                .decision_log(entity)
+                .and_then(|log| log.entries.iter().find(|d| d.at > assigned_at).cloned());
+            if found.is_some() || sim.now() >= assigned_at + 2 * SimTime::TICKS_PER_HOUR {
+                break found;
+            }
+            sim.run_until(sim.now() + SimTime::TICKS_PER_MINUTE, true);
+        };
+        let first = first.unwrap_or_else(|| panic!("Seed {seed}: keine Aktionswahl"));
+        assert_eq!(
+            first.chosen_candidate().map(|c| c.task_id.as_str()),
+            Some(CRAFT_JOB_TASK),
+            "Seed {seed}: {first:?}"
+        );
+        assert!(
+            !standby_started,
+            "Seed {seed}: Bereitschaft vor dem Auftrag"
+        );
+    };
+    std::thread::scope(|s| {
+        let runs: Vec<_> = (1..=36)
+            .map(|seed| {
+                let check = &check;
+                s.spawn(move || check(seed))
+            })
+            .collect();
+        for run in runs {
+            if let Err(panic) = run.join() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+    });
 }
