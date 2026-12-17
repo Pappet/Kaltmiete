@@ -63,6 +63,7 @@ use crate::execution::{
     interaction_wake, schedule_wake,
 };
 use crate::goods::{self, ActorGoods, HeldGoods, ObjectInWorld, held_in_world};
+use crate::household::pantry_need;
 use crate::joint::QueueRules;
 use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, agent_rates, duty_urgency, needs_at};
 use crate::objects::{
@@ -70,6 +71,7 @@ use crate::objects::{
     ObjectsByPlace, SmartObject, WAKE_BUFFER_TICKS, check_interaction_conditions, need_wake_time,
     pays_once,
 };
+use crate::population::HouseholdMember;
 use crate::queues::{
     admissible_targets, expected_wait_ticks, is_full, patience_ticks, select_queue,
 };
@@ -669,6 +671,27 @@ impl PlaceIndex {
         self.district_of.keys().copied()
     }
 
+    /// Alle Orte mit einem der Raumtypen `kinds` im Viertel von `near`,
+    /// aufsteigend nach `PlaceId` (Haushaltsaufgaben, Issue #52). Leer, wenn
+    /// `near` zu keinem Viertel gehört.
+    pub fn places_of_kind(&self, near: PlaceId, kinds: &[String]) -> Vec<PlaceId> {
+        let Some(layout) = self.layout_of(near) else {
+            return Vec::new();
+        };
+        let mut out: Vec<PlaceId> = layout
+            .place_ids()
+            .values()
+            .copied()
+            .filter(|&p| {
+                layout
+                    .place_meta(p)
+                    .is_some_and(|m| kinds.contains(&m.kind))
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     /// Alle Orte in derselben Einheit (Wohnung, Laden) oder nur `place` selbst.
     pub fn places_in_unit(&self, place: PlaceId) -> Vec<PlaceId> {
         let unit = self.places_matching(place, |m| m.unit_id.as_ref());
@@ -758,6 +781,9 @@ struct AgentView<'a> {
     household: Option<AccountId>,
     /// Mitglieder des Haushalts (Issue #52), 0 ohne Haushalt.
     members: u32,
+    /// Fehlmenge bis zum Ziel der aktiven Haushaltsaufgabe
+    /// (`household::pantry_need`), 0 ohne aktive Aufgabe.
+    pantry_need: u32,
     /// Echte Tasche zum Bewertungszeitpunkt, einmal je Bewertung gelesen
     /// (Issue #49). Start der virtuellen Tasche der Schätzung
     /// ([`TaskEstimate::held`], Entwurf 6.1).
@@ -775,8 +801,7 @@ impl AgentView<'_> {
             balance,
             held: &self.carried,
             members: self.members,
-            // Der Bedarf kommt mit der Verteilung der Haushaltsaufgaben.
-            pantry_need: 0,
+            pantry_need: self.pantry_need,
         }
     }
 
@@ -1606,7 +1631,7 @@ impl TaskEstimate {
             balance: view.money.map(|m| m - self.price),
             held: &self.held,
             members: view.members,
-            pantry_need: 0,
+            pantry_need: view.pantry_need,
         }
     }
 
@@ -2289,6 +2314,7 @@ fn evaluate(
         eval.block_end = Some(end);
     }
     let rates = agent_rates(world, entity);
+    let household_id = world.get::<HouseholdMember>(entity).map(|m| m.0);
     let view = AgentView {
         id,
         now,
@@ -2309,6 +2335,7 @@ fn evaluate(
         money: household_balance(world, entity),
         household: household_account(world, entity),
         members: household_members(world, entity),
+        pantry_need: household_id.map_or(0, |hh| pantry_need(world, hh)),
         carried: held_in_world(world, id, &[]),
         rates,
     };

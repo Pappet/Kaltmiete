@@ -127,6 +127,9 @@ impl SimWorld {
         world.insert_resource(GoodsRules::from_registry(registry));
         // Tafel-Schwelle (Issue #52).
         world.insert_resource(crate::household::EligibilityRules::from_registry(registry));
+        // Haushaltsaufgaben (Issue #52): Zustand und Regeln.
+        world.insert_resource(crate::household::HouseholdChores::default());
+        world.insert_resource(crate::household::ChoreRules::from_registry(registry));
         world.insert_resource(RoomClimate::default());
         world.insert_resource(NeedRates(
             registry
@@ -167,12 +170,14 @@ impl SimWorld {
         // Tagesplanung (04:00) und Wochentakt (Montag 08:00) fallen nie auf
         // denselben Tick; die Kette legt die Reihenfolge trotzdem fest. Das
         // Raumklima läuft im 5-Minuten-Takt danach. Die Betriebe (Issue #51)
-        // sehen die frischen Tagespläne und die Wochenzahlungen.
+        // sehen die frischen Tagespläne und die Wochenzahlungen, die
+        // Haushaltsaufgaben (Issue #52) dazu die Kundenfenster von heute.
         schedule.add_systems(
             (
                 generate_day_plans_system,
                 weekly_payments,
                 crate::business::business_tick,
+                crate::household::household_tick,
                 update_climate,
             )
                 .chain()
@@ -931,6 +936,11 @@ impl SimWorld {
         // Katalog, Kundenfenster-Sicht und Fahrplan sind abgeleitet.
         self.world
             .resource::<crate::business::Businesses>()
+            .hash_into(&mut h);
+        // Haushaltsaufgaben, Zuständigkeiten und Zähler (Issue #52); die
+        // Regeln sind abgeleitet.
+        self.world
+            .resource::<crate::household::HouseholdChores>()
             .hash_into(&mut h);
 
         let mut query = self.world.query::<(

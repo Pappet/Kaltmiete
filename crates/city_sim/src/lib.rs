@@ -69,7 +69,10 @@ pub use goods::{
     Applied, BusinessStaff, CarrySlot, CreateReason, DepartReason, GoodsCatalog, GoodsCounters,
     GoodsRules, Item, ItemChange, ItemError, ItemLocation, ItemStatus, Items, ReturnCause,
 };
-pub use household::EligibilityRules;
+pub use household::{
+    Chore, ChoreCounters, ChoreRules, ChoreStatus, EligibilityRules, ExpireReason, HouseholdChores,
+    HouseholdDay, TaskOrigin,
+};
 pub use intents::{IntentError, SimInputs};
 pub use joint::{Joint, JointKey, JointMember, Joints, QueueRules};
 pub use needs::{ModifierSource, NeedModifiers, RateModifier};

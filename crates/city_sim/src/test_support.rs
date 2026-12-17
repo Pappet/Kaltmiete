@@ -88,6 +88,35 @@ DistrictDef(
 )
 "#;
 
+/// Kiosk als zweite Ladeneinheit des Testviertels (Mo–Sa 08:00–18:00),
+/// unterhalb der Straße.
+pub(crate) const KIOSK_UNIT: &str = r#"
+                UnitDef(
+                    id: "shop_kiosk",
+                    kind: Shop,
+                    name: "Kiosk",
+                    business: Some("kiosk"),
+                    rooms: [
+                        RoomDef(
+                            id: "kiosk_floor",
+                            kind: "kiosk",
+                            floor: 0,
+                            rect: GridRect(x: 12, y: 14, w: 8, h: 6),
+                            access: Public,
+                            opening_hours: Some(OpeningHours(
+                                days: [Monday, Tuesday, Wednesday, Thursday, Friday, Saturday],
+                                open_minute: 480,
+                                close_minute: 1080,
+                            )),
+                            capacity: 6,
+                        ),
+                    ],
+                ),
+            ],
+        ),
+    ],
+    outdoor: ["#;
+
 /// Frühstück an der Bäckerei-Theke als freie Ein-Akteur-Interaktion
 /// (Testkopie, Issue #49).
 pub(crate) const TEST_BREAKFAST: &str = "test.breakfast";
@@ -423,4 +452,162 @@ pub(crate) fn returns(events: &[TaskEvent]) -> Vec<(ItemId, crate::goods::Return
             _ => None,
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Haushaltsaufgaben (Issue #52, Entwurf 14.3)
+// ---------------------------------------------------------------------------
+
+/// Task des Einkaufs in der Haushalt-Testwelt.
+pub(crate) const GROCERIES_TASK: &str = "household.groceries";
+/// Objekte der Haushalt-Testwelt.
+pub(crate) const HH_FRIDGE: ObjectId = ObjectId(1);
+pub(crate) const HH_COUNTER: ObjectId = ObjectId(21);
+pub(crate) const HH_QUEUE: ObjectId = ObjectId(22);
+pub(crate) const HH_DISPLAY_1: ObjectId = ObjectId(23);
+pub(crate) const HH_DISPLAY_2: ObjectId = ObjectId(24);
+/// Verkäufer der Haushalt-Testwelt (ohne Haushalt).
+pub(crate) const HH_SHOPKEEPER: AgentId = AgentId(4);
+
+/// Einkauf als Haushaltsaufgabe (Testfassung von Commit 7 des Entwurfs):
+/// Lebensmittel bis zum Ziel nehmen, an der Kasse bezahlen, heimgehen und
+/// in den Kühlschrank räumen.
+const HOUSEHOLD_TASKS: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "household.groceries",
+            name: "Lebensmittel einkaufen",
+            bind_at_start: { "shop": BestPlaceOfType("kiosk"), "home": Home },
+            conditions: [ AdmissionOpenOnArrival("$shop"), StaffOnDuty("$shop") ],
+            advertises: { "household": 40 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "goods.take_groceries", at: "$shop", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
+                Interact(id: "checkout.pay", at: "$counter", discharges: ["$goods"]),
+                GoTo("$home"),
+                Interact(id: "pantry.store", at: "$home"),
+            ],
+            max_duration: Minutes(120),
+            household: Groceries,
+        ),
+    ],
+)
+"#;
+
+/// Testregistry der Haushaltsaufgaben: Testviertel mit Kiosk als Betrieb
+/// `kiosk` (Mo–Sa 08:00–18:00) und der Wohnung `apt_1` mit einem Haushalt aus
+/// `roles`; Lebensmittel `groceries` mit den Tags `ingredient` und `pantry`
+/// im Kiosk-Sortiment (Zielbestand `stock`), `goods.take_groceries`
+/// (`TakeGoodsForPantry`, höchstens 12 je Mitglied) an den Auslagen,
+/// `pantry.store` für den Tag `pantry` und der Task
+/// [`GROCERIES_TASK`]. Ohne Laufkundschaft.
+pub(crate) fn household_registry(roles: &[&str], stock: u32) -> Registry {
+    use city_content::{OfferDef, Supply};
+    use city_core::rules::Effect;
+    let mut reg =
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    let members = roles
+        .iter()
+        .map(|r| format!("\"{r}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let district = DISTRICT
+        .replacen(
+            "name: \"Wohnung 1\",",
+            &format!(
+                "name: \"Wohnung 1\",\n                    occupancy: Some(Household(members: [{members}])),"
+            ),
+            1,
+        )
+        .replacen("            ],\n        ),\n    ],\n    outdoor: [", KIOSK_UNIT, 1)
+        .replacen(
+            "    ],\n)",
+            "        PortalDef(a: \"kiosk_floor\", b: \"street_main\", kind: Door(lockable: true), position: Some((4.0, 0.0))),\n    ],\n)",
+            1,
+        );
+    reg.load_district_str(&district).unwrap();
+    reg.balance.businesses.walk_in.clear();
+    let groceries = reg.goods.get_mut("groceries").unwrap();
+    groceries.tags = ["groceries", "ingredient", "pantry"]
+        .map(String::from)
+        .to_vec();
+    let mut take = reg.interactions["goods.take_snack"].clone();
+    take.id = "goods.take_groceries".into();
+    take.name = "Lebensmittel aus dem Regal nehmen".into();
+    take.tags = vec!["goods.take_groceries".into()];
+    take.effects = vec![Effect::TakeGoodsForPantry {
+        good: "groceries".into(),
+        max_per_member: 12,
+    }];
+    reg.insert_interaction(take).unwrap();
+    reg.objects
+        .get_mut("kiosk_display")
+        .unwrap()
+        .interactions
+        .push("goods.take_groceries".into());
+    reg.interactions.get_mut("pantry.store").unwrap().effects =
+        vec![Effect::StoreGoods("pantry".into())];
+    reg.businesses
+        .get_mut("kiosk")
+        .unwrap()
+        .assortment
+        .push(OfferDef {
+            good: "groceries".into(),
+            target: stock,
+            supply: Supply::Delivery {
+                every_hours: 1,
+                lead_minutes: 60,
+            },
+        });
+    reg.load_tasks_str(HOUSEHOLD_TASKS).unwrap();
+    reg
+}
+
+/// Haushalt-Testwelt (Entwurf 14.3, `household_world`) aus
+/// [`household_registry`]: Kühlschrank in `apt_1_living`, im Kiosk Theke,
+/// Schlange und zwei Auslagen, der Verkäufer [`HH_SHOPKEEPER`] (ohne
+/// Haushalt) im Laden; danach `populate_district` (Haushalt, Konten,
+/// Betrieb, Startbestand). Die Uhr steht auf Montag 00:00, vor der
+/// Verteilung um 04:00.
+pub(crate) fn household_world(reg: &Registry, seed: u64) -> SimWorld {
+    household_world_from(reg, seed, SimTime::at(0, 0, 0))
+}
+
+/// [`household_world`] mit der Uhr ab `start` (vor dem Aufbau gesetzt).
+pub(crate) fn household_world_from(reg: &Registry, seed: u64, start: SimTime) -> SimWorld {
+    let mut sim = SimWorld::new(seed, reg);
+    sim.world_mut().resource_mut::<crate::world::Clock>().now = start;
+    let living = place(&sim, "apt_1_living");
+    let kiosk = place(&sim, "kiosk_floor");
+    for (id, ty, at) in [
+        (HH_FRIDGE, "fridge", living),
+        (HH_COUNTER, "kiosk_counter", kiosk),
+        (HH_QUEUE, "queue", kiosk),
+        (HH_DISPLAY_1, "kiosk_display", kiosk),
+        (HH_DISPLAY_2, "kiosk_display", kiosk),
+    ] {
+        sim.spawn_object(id, ty, at).unwrap();
+    }
+    spawn_role_agent(
+        &mut sim,
+        HH_SHOPKEEPER.raw(),
+        "shopkeeper",
+        Some(kiosk),
+        kiosk,
+    );
+    sim.populate_district(reg, "ai_test").unwrap();
+    sim
+}
+
+/// Mitglieder des einzigen Haushalts der Haushalt-Testwelt, nach `AgentId`.
+pub(crate) fn household_members(sim: &SimWorld) -> (city_core::HouseholdId, Vec<AgentId>) {
+    let households = sim.world().resource::<crate::population::Households>();
+    let (id, hh) = households.0.iter().next().expect("ein Haushalt");
+    let mut members = hh.members.clone();
+    members.sort_unstable();
+    (*id, members)
 }

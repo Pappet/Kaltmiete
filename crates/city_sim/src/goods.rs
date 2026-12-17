@@ -1727,6 +1727,8 @@ pub(crate) struct ActorInWorld {
     pub held: Vec<HeldGoods>,
     /// Mitglieder des Haushalts (Issue #52), 0 ohne Haushalt.
     pub members: u32,
+    /// Fehlmenge bis zum Ziel der aktiven Haushaltsaufgabe (Issue #52).
+    pub pantry_need: u32,
 }
 
 impl ActorInWorld {
@@ -1744,6 +1746,7 @@ impl ActorInWorld {
             balance,
             held: held_in_world(world, agent, task_items),
             members: crate::economy::household_members(world, entity),
+            pantry_need: crate::household::pantry_need_of(world, entity),
         })
     }
 
@@ -1754,8 +1757,7 @@ impl ActorInWorld {
             balance: self.balance,
             held: &self.held,
             members: self.members,
-            // Der Bedarf kommt mit der Verteilung der Haushaltsaufgaben.
-            pantry_need: 0,
+            pantry_need: self.pantry_need,
         }
     }
 }
