@@ -51,6 +51,10 @@ fn profile_keeps_the_simulation() {
         "system advance_tasks",
         "system advance_interactions",
         "system generate_day_plans_system",
+        // Periodische Systeme seit 2.4 bis 2.6 (Issue #88).
+        "system weekly_payments",
+        "system business_tick",
+        "system household_tick",
     ] {
         assert_eq!(stats.get(key).map(|s| s.count), Some(runs), "{key}");
     }
