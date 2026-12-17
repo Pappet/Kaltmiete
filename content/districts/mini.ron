@@ -1038,10 +1038,11 @@ DistrictDef(
                             rect: GridRect(x: 48, y: 40, w: 20, h: 12),
                             // Issue #52 (Notiz 0027): ohne Wohnung oder mit
                             // weniger heilen Betten als Mitgliedern; Durchgang
-                            // ins Notbad auch ohne heile Toilette oder Dusche.
+                            // ins Notbad auch ohne heile Toilette oder Dusche,
+                            // nach #54 (O5) auch ohne heilen Wasserhahn.
                             access: HomelessOrLacking(
                                 stay: [HomeNeed(tag: "sleep_place", per_member: true)],
-                                pass: [HomeNeed(tag: "toilet"), HomeNeed(tag: "shower")],
+                                pass: [HomeNeed(tag: "toilet"), HomeNeed(tag: "shower"), HomeNeed(tag: "water")],
                             ),
                             capacity: 6,
                             objects: [
@@ -1057,9 +1058,11 @@ DistrictDef(
                             floor: 0,
                             rect: GridRect(x: 68, y: 40, w: 8, h: 12),
                             // Issue #52: ohne Wohnung oder ohne heile
-                            // Toilette bzw. Dusche zu Hause.
+                            // Toilette bzw. Dusche zu Hause; Issue #54 (O5):
+                            // auch ohne heilen Wasserhahn, `shelter_faucet`
+                            // bietet Wasser.
                             access: HomelessOrLacking(
-                                stay: [HomeNeed(tag: "toilet"), HomeNeed(tag: "shower")],
+                                stay: [HomeNeed(tag: "toilet"), HomeNeed(tag: "shower"), HomeNeed(tag: "water")],
                             ),
                             capacity: 2,
                             objects: [

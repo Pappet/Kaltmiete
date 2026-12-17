@@ -1804,8 +1804,8 @@ fn event_jump_equals_full_run_with_food_bank() {
 // Notunterkunft bei kaputter Wohnung (Commit 9, Entwurf 7, Kriterien 5 und 6)
 // ---------------------------------------------------------------------------
 
-/// Bedürfnisse wie in `mini`, dazu `water` als Pflicht-Tag, das keine
-/// Regel in `mini` nennt (#54 erweitert das Notbad um `water`, ohne Code).
+/// Bedürfnisse wie in `mini` (seit #54 mit `water` im Notbad, ohne Code),
+/// unabhängig vom Content gehalten.
 fn shelter_needs_for_test() -> ShelterNeeds {
     ShelterNeeds {
         needs: [
@@ -1868,7 +1868,8 @@ fn home_lacking_counts_members_required_and_present() {
 }
 
 /// `ShelterNeeds` aus dem ausgelieferten Content: genau die Tags der Regeln
-/// in `mini.ron`; Pflicht sind Bett und Toilette, die Dusche nicht.
+/// in `mini.ron`; Pflicht sind Bett, Toilette und Wasser (#54), die Dusche
+/// nicht.
 #[test]
 fn shelter_needs_follow_mini_rules() {
     let (reg, _) = mini_world();
@@ -1879,12 +1880,18 @@ fn shelter_needs_follow_mini_rules() {
             ("shower".to_owned(), false),
             ("sleep_place".to_owned(), true),
             ("toilet".to_owned(), false),
+            ("water".to_owned(), false),
         ])
     );
     assert_eq!(
         needs.required,
-        BTreeSet::from(["sleep_place".to_owned(), "toilet".to_owned()])
+        BTreeSet::from([
+            "sleep_place".to_owned(),
+            "toilet".to_owned(),
+            "water".to_owned()
+        ])
     );
+    assert_eq!(needs, shelter_needs_for_test());
 }
 
 /// Objekte eines Typs in der Wohnung `unit` von `mini` (nach Schlüssel).
@@ -2034,6 +2041,43 @@ fn broken_shower_admits_through_dorm_to_bath() {
             );
         }
     }
+}
+
+/// Entwurf 8.2 (Issue #54, O5): Mit kaputtem Hahn fehlt in `a_flat_4` nur
+/// `water` (Pflicht-Tag, `validation.ron`). Das Notbad mit `shelter_faucet`
+/// ist für Weg und Aktivität offen, der Schlafsaal nur als Weg dorthin;
+/// Nachbarn mit heilem Hahn kommen nicht hinein.
+#[test]
+fn broken_faucet_lacks_only_water() {
+    let (reg, mut sim) = mini_world();
+    let faucet = unit_objects(&reg, &sim, "a_flat_4", "faucet");
+    assert_eq!(faucet.len(), 1);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    assert!(sim.set_object_flag(faucet[0], BROKEN_FLAG, true));
+    let e = entity(&sim, resident("a_flat_4", 0));
+    assert_eq!(
+        home_lacking(
+            sim.world(),
+            sim.world().get::<HouseholdMember>(e).unwrap().0
+        ),
+        BTreeSet::from(["water".to_owned()])
+    );
+    let access = crate::ai::agent_access(sim.world(), e);
+    assert_eq!(access.home_lacking, BTreeSet::from(["water".to_owned()]));
+    let (dorm, bath) = shelter(&sim);
+    let places = sim.world().resource::<PlaceIndex>();
+    let now = sim.now();
+    for purpose in [AccessPurpose::Move, AccessPurpose::Activity] {
+        assert!(
+            places.can_enter(bath, &with_purpose(&access, purpose, now)),
+            "{purpose:?}"
+        );
+    }
+    assert!(places.can_enter(dorm, &with_purpose(&access, AccessPurpose::Move, now)));
+    assert!(!places.can_enter(dorm, &with_purpose(&access, AccessPurpose::Activity, now)));
+    let neighbour = crate::ai::agent_access(sim.world(), entity(&sim, resident("a_flat_3", 0)));
+    assert!(neighbour.home_lacking.is_empty());
+    assert!(!places.can_enter(bath, &with_purpose(&neighbour, AccessPurpose::Move, now)));
 }
 
 /// Entwurf 7.2 Fall 2 (`repair_while_in_bath_still_leaves`,
