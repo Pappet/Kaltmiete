@@ -33,6 +33,11 @@ pub enum Condition {
     /// unbezahlten Ware des Betriebs, dem das Objekt gehört (Issue #49). Gilt
     /// bei mehreren Akteuren nur für den ersten.
     MoneyCoversGoods,
+    /// Der Haushalt des Akteurs ist tafelberechtigt: Die Haushaltskasse liegt
+    /// unter der Schwelle je Mitglied aus `balance.ron` (`household.
+    /// food_bank_threshold_per_member`) mal der Zahl der Mitglieder. Ohne
+    /// Haushalt nie (Issue #52). Gilt bei mehreren Akteuren nur für den ersten.
+    FoodBankEligible,
 }
 
 /// Wirkung einer abgeschlossenen (oder anteilig abgebrochenen) Interaktion.
@@ -71,6 +76,21 @@ pub enum Effect {
     /// kosten den Einkaufspreis an den Großhandel (Issue #51). Ohne Betrieb
     /// wirkungslos.
     ProduceGoods { good: String, qty: u32 },
+    /// Nimmt ein Stück eigener Ware mit diesem Tag aus dem Bestand des
+    /// Objekts in die Tasche (z. B. eine Zutat aus dem Kühlschrank).
+    /// Eigentümer muss die Haushaltskasse des Akteurs sein (Issue #52).
+    TakeOwnGoods(String),
+    /// Nimmt unbezahlte Ware `good` für den Vorrat des Haushalts aus der
+    /// Auslage in die Tasche, als ein Posten. Menge: der Bedarf des Haushalts
+    /// bis zum Ziel der laufenden Haushaltsaufgabe, höchstens
+    /// `max_per_member` je Mitglied, der Bestand des Postens und so viel, wie
+    /// die Kasse bezahlen kann (Issue #52). Eigentümer bleibt der Betrieb.
+    TakeGoodsForPantry { good: String, max_per_member: u32 },
+    /// Ware `good` entsteht als Zufluss aus der Außenwelt in der Tasche,
+    /// Eigentümer die Haushaltskasse des Akteurs (Tafel). Menge: der Bedarf
+    /// des Haushalts bis zum Ziel der Aufgabe, höchstens `per_member` je
+    /// Mitglied (Issue #52).
+    ReceiveGoods { good: String, per_member: u32 },
 }
 
 /// Partei eines Geldtransfers im Interaktionsvertrag, relativ zu Akteur und

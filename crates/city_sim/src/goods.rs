@@ -1409,6 +1409,14 @@ pub(crate) fn plan_effects(
             | Effect::ChangeNeed(..)
             | Effect::ChangeNeedOverTime(..)
             | Effect::TransferMoney { .. } => {}
+            // Haushalt (Issue #52): Die Planarme folgen mit Commit 2; bis
+            // dahin geht der Plan nie auf.
+            Effect::TakeOwnGoods(tag) => {
+                return Err(GoodsError::NothingOwned { tag: tag.clone() });
+            }
+            Effect::TakeGoodsForPantry { good, .. } | Effect::ReceiveGoods { good, .. } => {
+                return Err(GoodsError::OutOfStock { good: good.clone() });
+            }
             // Herstellung (Issue #51, Entwurf 3.1): höchstens bis zum
             // Fehlbestand (nach früheren Effekten derselben Interaktion),
             // verteilt auf die Auslagen; Zutaten zum Einkaufspreis. Ohne

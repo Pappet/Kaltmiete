@@ -1,12 +1,12 @@
 use crate::balance::BalanceDef;
 use crate::business::{BusinessDef, BusinessesFile, check_businesses};
 use crate::defs::{NeedDef, NeedsFile};
-use crate::district::{DistrictDef, DistrictLayout, Occupancy};
+use crate::district::{AccessRule, DistrictDef, DistrictLayout, Occupancy, UnitDef};
 use crate::goods::{GoodsDef, GoodsFile, check_goods};
 use crate::names::NameLists;
 use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile, StateValue};
 use crate::roles::{RoleDef, RolesFile};
-use crate::tasks::{TaskDef, TasksFile, check_tasks};
+use crate::tasks::{HouseholdKind, TaskDef, TasksFile, check_tasks};
 use crate::validator::{Issues, Rule, ValidationRules, district_scope};
 use city_core::PlaceId;
 use city_core::rules::{Condition, Effect, MoneyParty};
@@ -348,6 +348,17 @@ impl Registry {
         Ok(replaced)
     }
 
+    /// Einheit `unit_id` im Viertel `district_id` zum Ändern (Szenario-
+    /// Überschreibungen, Issue #52).
+    pub(crate) fn unit_mut(&mut self, district_id: &str, unit_id: &str) -> Option<&mut UnitDef> {
+        self.districts
+            .get_mut(district_id)?
+            .buildings
+            .iter_mut()
+            .flat_map(|b| &mut b.units)
+            .find(|u| u.id == unit_id)
+    }
+
     /// Nimmt allen Einheiten des Viertels `district_id` den Betriebsverweis
     /// (nur für Tests einzelner Content-Regeln, Issue #51).
     #[cfg(test)]
@@ -466,6 +477,9 @@ impl Registry {
         issues.check(Rule::Schema, "balance.ron", self.balance.money.validate());
         issues.check(Rule::Schema, "balance.ron", self.balance.queues.validate());
         for error in self.balance.climate.findings() {
+            issues.push(Rule::Schema, "balance.ron", error);
+        }
+        for error in self.balance.household.findings() {
             issues.push(Rule::Schema, "balance.ron", error);
         }
 
@@ -594,6 +608,7 @@ impl Registry {
         check_businesses(self, issues);
         check_tasks(self, issues);
         self.check_district_references(issues);
+        self.check_households(issues);
         if let Some(names) = &self.names {
             issues.check(Rule::Schema, "names.ron", names.validate());
         }
@@ -720,6 +735,130 @@ impl Registry {
     }
 }
 
+impl Registry {
+    /// Haushalt, Notunterkunft und Startwerte (Issue #52, Entwurf 2.8):
+    /// höchstens ein Task je Haushaltsaufgabe; `HomelessOrLacking` mit nicht
+    /// leerem `stay` und Bedürfnissen, deren Tags Objekttypen tragen;
+    /// Startwerte nur bei NPC-Haushalten, nicht negativ; ausdrücklicher
+    /// Startvorrat nur in Wohnungen mit Vorratsplatz (`food_store`).
+    fn check_households(&self, issues: &mut Issues) {
+        const TASKS: &str = "tasks.ron";
+        let mut by_kind: BTreeMap<HouseholdKind, &str> = BTreeMap::new();
+        for task in self.tasks.values() {
+            let Some(kind) = task.household else {
+                continue;
+            };
+            if let Some(first) = by_kind.insert(kind, &task.id) {
+                issues.push(
+                    Rule::References,
+                    TASKS,
+                    ContentError::Invalid {
+                        id: task.id.clone(),
+                        reason: format!(
+                            "zweiter Task für die Haushaltsaufgabe {kind:?} (schon `{first}`)"
+                        ),
+                    },
+                );
+            }
+        }
+
+        let object_tag = |tag: &str| {
+            self.objects.is_empty()
+                || self
+                    .objects
+                    .values()
+                    .any(|o| o.tags.iter().any(|t| t == tag))
+        };
+        for (district_id, def) in &self.districts {
+            let scope = district_scope(district_id);
+            let rooms = def
+                .buildings
+                .iter()
+                .flat_map(|b| &b.units)
+                .flat_map(|u| u.rooms.iter().map(|r| (r.id.as_str(), &r.access)));
+            let outdoor = def.outdoor.iter().map(|z| (z.id.as_str(), &z.access));
+            let abstract_places = def.outside_world.iter().map(|p| (p.id.as_str(), &p.access));
+            for (place, access) in rooms.chain(outdoor).chain(abstract_places) {
+                let AccessRule::HomelessOrLacking { stay, pass } = access else {
+                    continue;
+                };
+                let invalid = |reason: String| ContentError::Invalid {
+                    id: place.to_owned(),
+                    reason,
+                };
+                if stay.is_empty() {
+                    issues.push(
+                        Rule::Schema,
+                        &scope,
+                        invalid("HomelessOrLacking ohne Bedürfnis in `stay`".into()),
+                    );
+                }
+                for need in stay.iter().chain(pass) {
+                    if !object_tag(&need.tag) {
+                        issues.push(
+                            Rule::References,
+                            &scope,
+                            invalid(format!(
+                                "HomelessOrLacking: kein Objekttyp hat den Tag `{}`",
+                                need.tag
+                            )),
+                        );
+                    }
+                }
+            }
+
+            for unit in def.buildings.iter().flat_map(|b| &b.units) {
+                if unit.start.is_default() {
+                    continue;
+                }
+                let invalid = |reason: String| ContentError::Invalid {
+                    id: unit.id.clone(),
+                    reason,
+                };
+                if !matches!(unit.occupancy, Some(Occupancy::Household { .. })) {
+                    issues.push(
+                        Rule::Schema,
+                        &scope,
+                        invalid("Startwerte (`start`) nur bei einem NPC-Haushalt".into()),
+                    );
+                    continue;
+                }
+                if let Some(balance) = unit.start.balance
+                    && balance.is_negative()
+                {
+                    issues.push(
+                        Rule::Schema,
+                        &scope,
+                        invalid(format!("Startguthaben {balance} darf nicht negativ sein")),
+                    );
+                }
+                // Der Balance-Standard löst die Prüfung nicht aus: Testviertel
+                // haben Haushalte ohne Kühlschrank (Entwurf 2.8).
+                let stocked = unit.start.pantry_per_member.is_some_and(|q| q > 0);
+                let has_store = unit
+                    .rooms
+                    .iter()
+                    .flat_map(|r| &r.objects)
+                    .filter_map(|o| self.objects.get(&o.object_type))
+                    .any(|o| o.tags.iter().any(|t| t == FOOD_STORE_TAG));
+                if stocked && !self.objects.is_empty() && !has_store {
+                    issues.push(
+                        Rule::References,
+                        &scope,
+                        invalid(format!(
+                            "Startvorrat ohne Vorratsplatz (Objekt mit Tag `{FOOD_STORE_TAG}`)"
+                        )),
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Objekt-Tag eines Vorratsplatzes (Kühlschrank, Issue #49/#52). Dort liegt
+/// der Startvorrat eines Haushalts.
+pub const FOOD_STORE_TAG: &str = "food_store";
+
 /// Liest `root/name`. Fehlt eine optionale Datei, ist das kein Befund.
 fn read_collecting<T: serde::de::DeserializeOwned>(
     root: &Path,
@@ -845,6 +984,130 @@ mod tests {
         assert_eq!(registry.copy_district("mini", 1).unwrap(), ["mini"]);
         assert!(registry.copy_district("mini", 0).is_err());
         assert!(registry.copy_district("nirgends", 2).is_err());
+    }
+
+    /// Befunde der Haushaltsprüfung (Issue #52) im Repository-Content, nur
+    /// die zu `needle`.
+    fn household_findings(reg: &Registry, needle: &str) -> Vec<String> {
+        crate::goods::findings(reg)
+            .into_iter()
+            .filter(|f| f.contains(needle))
+            .collect()
+    }
+
+    /// Entwurf #52, 2.8: höchstens ein Task je Haushaltsaufgabe; ohne Task
+    /// kein Befund (die Tasks kommen erst mit dem Content).
+    #[test]
+    fn duplicate_household_task_rejected() {
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        assert!(reg.tasks.values().all(|t| t.household.is_none()));
+        reg.validate().unwrap();
+        for id in ["shop.buy_bread", "kiosk.snack"] {
+            reg.tasks.get_mut(id).unwrap().household = Some(HouseholdKind::Groceries);
+        }
+        assert_eq!(
+            household_findings(&reg, "Haushaltsaufgabe"),
+            [
+                "References tasks.ron: ungültige Definition `shop.buy_bread`: zweiter Task für \
+              die Haushaltsaufgabe Groceries (schon `kiosk.snack`)"
+            ]
+        );
+        reg.tasks.get_mut("kiosk.snack").unwrap().household = Some(HouseholdKind::FoodBank);
+        reg.validate().unwrap();
+    }
+
+    /// Entwurf #52, 2.8: `HomelessOrLacking` braucht ein Bedürfnis in `stay`,
+    /// und jeder Tag gehört zu einem Objekttyp.
+    #[test]
+    fn homeless_or_lacking_needs_known_tags_and_stay() {
+        use crate::district::HomeNeed;
+        let need = |tag: &str, per_member| HomeNeed {
+            tag: tag.into(),
+            per_member,
+        };
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        let unit = reg.unit_mut("mini", "community").unwrap();
+        for room in &mut unit.rooms {
+            match room.id.as_str() {
+                "shelter_dorm" => {
+                    room.access = AccessRule::HomelessOrLacking {
+                        stay: vec![need("sleep_place", true)],
+                        pass: vec![need("toilet", false), need("washing", false)],
+                    }
+                }
+                "shelter_bath" => {
+                    room.access = AccessRule::HomelessOrLacking {
+                        stay: vec![need("toilet", false)],
+                        pass: vec![],
+                    }
+                }
+                _ => {}
+            }
+        }
+        reg.validate().unwrap();
+        let unit = reg.unit_mut("mini", "community").unwrap();
+        let bath = unit
+            .rooms
+            .iter_mut()
+            .find(|r| r.id == "shelter_bath")
+            .unwrap();
+        bath.access = AccessRule::HomelessOrLacking {
+            stay: vec![],
+            pass: vec![need("dusche", false)],
+        };
+        assert_eq!(
+            household_findings(&reg, "HomelessOrLacking"),
+            [
+                "Schema Viertel `mini`: ungültige Definition `shelter_bath`: HomelessOrLacking \
+                 ohne Bedürfnis in `stay`",
+                "References Viertel `mini`: ungültige Definition `shelter_bath`: \
+                 HomelessOrLacking: kein Objekttyp hat den Tag `dusche`",
+            ]
+        );
+    }
+
+    /// Entwurf #52, 2.8: Startwerte nur bei NPC-Haushalten, nicht negativ;
+    /// ein ausdrücklicher Startvorrat braucht einen Vorratsplatz. Der
+    /// Balance-Standard allein löst keine Prüfung aus.
+    #[test]
+    fn household_start_values_are_checked() {
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        let flat = reg.unit_mut("mini", "c_flat_2").unwrap();
+        flat.start.balance = Some(city_core::Money::ZERO);
+        flat.start.pantry_per_member = Some(6);
+        reg.validate().unwrap();
+
+        reg.unit_mut("mini", "c_flat_2").unwrap().start.balance = Some(city_core::Money(-1));
+        reg.unit_mut("mini", "estate_agency")
+            .unwrap()
+            .start
+            .pantry_per_member = Some(1);
+        let flat = reg.unit_mut("mini", "c_flat_1").unwrap();
+        flat.start.pantry_per_member = Some(2);
+        for room in &mut flat.rooms {
+            room.objects.retain(|o| o.object_type != "fridge");
+        }
+        let found = household_findings(&reg, "Start");
+        assert_eq!(
+            found,
+            [
+                "Schema Viertel `mini`: ungültige Definition `estate_agency`: Startwerte \
+                 (`start`) nur bei einem NPC-Haushalt",
+                "References Viertel `mini`: ungültige Definition `c_flat_1`: Startvorrat ohne \
+                 Vorratsplatz (Objekt mit Tag `food_store`)",
+                "Schema Viertel `mini`: ungültige Definition `c_flat_2`: Startguthaben -0,01 € \
+                 darf nicht negativ sein",
+            ],
+            "{found:#?}"
+        );
+        // Startvorrat 0 braucht keinen Kühlschrank.
+        let mut reg = Registry::load_dir(content_dir()).unwrap();
+        let flat = reg.unit_mut("mini", "c_flat_1").unwrap();
+        flat.start.pantry_per_member = Some(0);
+        for room in &mut flat.rooms {
+            room.objects.retain(|o| o.object_type != "fridge");
+        }
+        assert_eq!(household_findings(&reg, "Start"), Vec::<String>::new());
     }
 
     /// Abnahme #7: Interpolation an den Stützpunkten, dazwischen und außerhalb.

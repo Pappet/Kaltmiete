@@ -355,6 +355,11 @@ pub(crate) fn check_contract(
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
             }
+            // Tafel (Issue #52): Die Schwelle prüft Commit 2; bis dahin ist
+            // niemand berechtigt.
+            Condition::FoodBankEligible => {
+                return Err(InteractionError::ConditionFailed(cond.clone()));
+            }
         }
     }
     // Verfügbarkeit, „nichts zu essen da“, „kein Betrieb“: dieselbe Rechnung
@@ -442,7 +447,12 @@ pub fn apply_completion_effects(
             }
             Effect::ChangeNeedOverTime(_, _) | Effect::ConsumeTag(_) => {}
             // Waren-Effekte wirken mit dem Warenzustand (Issue #49).
-            Effect::TakeGoods(_) | Effect::PayForGoods | Effect::StoreGoods(_) => {}
+            Effect::TakeGoods(_)
+            | Effect::PayForGoods
+            | Effect::StoreGoods(_)
+            | Effect::TakeOwnGoods(_)
+            | Effect::TakeGoodsForPantry { .. }
+            | Effect::ReceiveGoods { .. } => {}
             // Herstellung (Issue #51): wirkt im Abschluss über den
             // Waren-Plan (`settle_goods_and_money`), nicht hier.
             Effect::ProduceGoods { .. } => {}

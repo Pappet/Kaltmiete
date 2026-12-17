@@ -16,7 +16,7 @@
 //! Enum-Varianten hier nur anhängen, nie umbenennen: Content und später
 //! Speicherstände referenzieren sie über ihren Namen.
 
-use crate::goods::{pays_for_goods, takes_goods};
+use crate::goods::{binds_item, pays_for_goods, takes_unpaid_goods};
 use crate::objects::{GameDuration, Interaction, StateValue};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
@@ -176,6 +176,31 @@ pub struct TaskDef {
     pub steps: Vec<StepDef>,
     /// Höchstdauer ab Start; danach Abbruch „Zeitlimit überschritten“.
     pub max_duration: GameDuration,
+    /// Dieser Task erledigt eine Haushaltsaufgabe dieser Art (Issue #52).
+    /// Kandidat nur für die zuständige Person bzw. bei offener Aufgabe.
+    /// Höchstens ein Task je Art.
+    #[serde(default)]
+    pub household: Option<HouseholdKind>,
+}
+
+/// Art einer Haushaltsaufgabe (Issue #52). Varianten nur anhängen; der
+/// Hash-Tag ist fest und hängt nicht an der Reihenfolge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum HouseholdKind {
+    /// Einkauf von Zutaten am Kiosk.
+    Groceries,
+    /// Gang zur Tafel.
+    FoodBank,
+}
+
+impl HouseholdKind {
+    /// Fester Hash-Tag (Issue #52).
+    pub const fn hash_tag(self) -> u64 {
+        match self {
+            HouseholdKind::Groceries => 0,
+            HouseholdKind::FoodBank => 1,
+        }
+    }
 }
 
 /// Inhalt von `content/tasks.ron`.
@@ -193,7 +218,7 @@ pub fn binding_name(reference: &str) -> Option<&str> {
 
 /// Art eines Bindings in der Ladeprüfung: `bind_at_start` liefert einen Ort,
 /// `bind` ein Objekt (bei `Queue` das bediente Objekt, bei einer Interaktion
-/// mit `TakeGoods` den genommenen Posten); Eingaben (`inputs`) und Bindings,
+/// mit Waren-Bindung, `binds_item`, den Posten); Eingaben (`inputs`) und Bindings,
 /// die nach `FirstOf` je nach Alternative verschieden sind, bleiben offen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BindingKind {
@@ -447,13 +472,14 @@ impl StepChecker<'_> {
                         }
                         // Sonst wäre die Art von `bind` (Ware oder Objekt)
                         // erst zur Laufzeit bestimmt.
-                        let taking = matching.iter().filter(|i| takes_goods(i)).count();
+                        let taking = matching.iter().filter(|i| binds_item(i)).count();
                         if taking > 0 && taking < matching.len() {
                             return Err(invalid(
                                 self.task,
                                 format!(
                                     "{place} (Interact): Tag `{tag}` gemischt mit und ohne \
-                                     TakeGoods"
+                                     Waren-Bindung (TakeGoods, TakeGoodsForPantry, \
+                                     TakeOwnGoods, ReceiveGoods)"
                                 ),
                             ));
                         }
@@ -466,7 +492,11 @@ impl StepChecker<'_> {
                         ));
                     }
                 };
-                let takes = matching.iter().any(|i| takes_goods(i));
+                // Die Art von `bind` (Ware oder Objekt) folgt aus
+                // `binds_item`; die `ReturnGoods`-Pflicht nur aus unbezahlter
+                // Ware (Issue #52, Entwurf 2.8).
+                let item = matching.iter().any(|i| binds_item(i));
+                let takes = matching.iter().any(|i| takes_unpaid_goods(i));
                 let at_kind = self.read_target(at, place, step, bound)?;
                 // „Geld reicht nicht“ an Schlange und Start gibt es nur mit
                 // einem Objekt aus `Queue(bind)` (Entwurf #49, 4.3).
@@ -494,7 +524,7 @@ impl StepChecker<'_> {
                             format!("{place} (Interact): ungültiger Binding-Name `{name}`"),
                         ));
                     }
-                    let kind = if takes {
+                    let kind = if item {
                         BindingKind::Item
                     } else {
                         BindingKind::Object
@@ -725,6 +755,7 @@ fn check_subtask_cycles(registry: &Registry) -> Result<(), ContentError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use city_core::rules::Effect;
     use std::path::Path;
 
     fn content() -> Registry {
@@ -1324,6 +1355,128 @@ mod tests {
         );
     }
 
+    /// Fügt `id` als Kopie von `from` mit genau `effects` ein.
+    fn add_interaction(reg: &mut Registry, from: &str, id: &str, effects: Vec<Effect>) {
+        let mut interaction = reg.interactions[from].clone();
+        interaction.id = id.into();
+        interaction.tags = vec![id.into()];
+        interaction.effects = effects;
+        reg.insert_interaction(interaction).unwrap();
+    }
+
+    /// Lädt `test.haushalt` (Wohnung `$home`, Laden `$shop`) mit `steps`.
+    fn household_task(reg: &mut Registry, steps: &str) -> Result<(), ContentError> {
+        reg.load_tasks_str(&format!(
+            "#![enable(implicit_some)]\nTasksFile(tasks: [Task(id: \"test.haushalt\", \
+             bind_at_start: {{ \"shop\": BestPlaceOfType(\"kiosk\"), \"home\": Home }}, \
+             steps: [{steps}], max_duration: Minutes(120))])"
+        ))?;
+        reg.validate()
+    }
+
+    fn household_reason(reg: &mut Registry, steps: &str) -> String {
+        invalid_parts(household_task(reg, steps).unwrap_err()).1
+    }
+
+    /// Issue #52 (Entwurf 2.8): `TakeGoodsForPantry` nimmt unbezahlte Ware
+    /// wie `TakeGoods`: `bind` ist eine Ware und braucht `ReturnGoods`.
+    #[test]
+    fn take_goods_for_pantry_needs_return_goods() {
+        let reg = || {
+            let mut reg = crate::goods::fixture();
+            add_interaction(
+                &mut reg,
+                "goods.take_bread",
+                "test.take_groceries",
+                vec![Effect::TakeGoodsForPantry {
+                    good: "groceries".into(),
+                    max_per_member: 12,
+                }],
+            );
+            reg
+        };
+        assert_eq!(
+            household_reason(
+                &mut reg(),
+                r#"Interact(id: "test.take_groceries", at: "$shop", bind: "goods")"#
+            ),
+            "Schritt 1 (Interact): Ware genommen ohne `bind` und \
+             `compensate: ReturnGoods(\"$<bind>\")`"
+        );
+        let take = r#"Interact(id: "test.take_groceries", at: "$shop", bind: "goods",
+                               compensate: ReturnGoods("$goods"))"#;
+        household_task(&mut reg(), take).unwrap();
+        assert!(
+            household_reason(&mut reg(), &format!(r#"{take}, GoTo("$goods")"#))
+                .ends_with("`$goods` ist eine Ware, kein Ort und kein Objekt"),
+        );
+    }
+
+    /// Issue #52 (Entwurf 2.8, W4): Eigene Ware aus dem Kühlschrank und
+    /// erhaltene Ware binden einen Posten, ohne Kompensation.
+    #[test]
+    fn own_and_received_goods_bind_items_without_compensation() {
+        let reg = || {
+            let mut reg = crate::goods::fixture();
+            add_interaction(
+                &mut reg,
+                "pantry.store",
+                "test.pantry_take",
+                vec![Effect::TakeOwnGoods("food".into())],
+            );
+            add_interaction(
+                &mut reg,
+                "pantry.store",
+                "test.receive",
+                vec![Effect::ReceiveGoods {
+                    good: "groceries".into(),
+                    per_member: 12,
+                }],
+            );
+            reg
+        };
+        for id in ["test.pantry_take", "test.receive"] {
+            let step = format!(r#"Interact(id: "{id}", at: "$home", bind: "zutat")"#);
+            household_task(&mut reg(), &step).unwrap();
+            let reason = household_reason(&mut reg(), &format!(r#"{step}, GoTo("$zutat")"#));
+            assert!(
+                reason.ends_with("`$zutat` ist eine Ware, kein Ort und kein Objekt"),
+                "{id}: {reason}"
+            );
+        }
+        // Ohne Waren-Bindung bindet `bind` ein Objekt.
+        household_task(
+            &mut reg(),
+            r#"Interact(id: "pantry.store", at: "$home", bind: "fach"), GoTo("$fach")"#,
+        )
+        .unwrap();
+    }
+
+    /// Ein Task mit `household` liest sich aus RON; ohne bleibt es `None`.
+    #[test]
+    fn household_kind_parses() {
+        let file: TasksFile = ron::from_str(
+            r#"#![enable(implicit_some)]
+            TasksFile(tasks: [
+                Task(id: "a", household: Groceries, steps: [GoTo("$x")], max_duration: Minutes(5)),
+                Task(id: "b", household: FoodBank, steps: [GoTo("$x")], max_duration: Minutes(5)),
+                Task(id: "c", steps: [GoTo("$x")], max_duration: Minutes(5)),
+            ])"#,
+        )
+        .unwrap();
+        let kinds: Vec<_> = file.tasks.iter().map(|t| t.household).collect();
+        assert_eq!(
+            kinds,
+            [
+                Some(HouseholdKind::Groceries),
+                Some(HouseholdKind::FoodBank),
+                None
+            ]
+        );
+        assert_eq!(HouseholdKind::Groceries.hash_tag(), 0);
+        assert_eq!(HouseholdKind::FoodBank.hash_tag(), 1);
+    }
+
     /// Per Tag: Alle Interaktionen nehmen Ware oder keine.
     #[test]
     fn interaction_tag_mixed_with_and_without_take_goods_is_rejected() {
@@ -1346,7 +1499,8 @@ mod tests {
         let (_, reason) = invalid_parts(reg.validate().unwrap_err());
         assert_eq!(
             reason,
-            "Schritt 1 (Interact): Tag `einkauf` gemischt mit und ohne TakeGoods"
+            "Schritt 1 (Interact): Tag `einkauf` gemischt mit und ohne Waren-Bindung \
+             (TakeGoods, TakeGoodsForPantry, TakeOwnGoods, ReceiveGoods)"
         );
     }
 }

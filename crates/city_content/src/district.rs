@@ -7,7 +7,7 @@
 use crate::balance::check_heat_loss;
 use crate::registry::ContentError;
 use crate::validator::{Issues, Rule, district_scope};
-use city_core::{PlaceId, SimTime, Weekday};
+use city_core::{Money, PlaceId, SimTime, Weekday};
 use city_nav::{
     EdgeKind, FLOOR_HEIGHT_METERS, PlaceEdge, PlaceGraph, Route, stairs_cost_ticks,
     tram_cost_ticks, walk_cost_ticks,
@@ -85,6 +85,30 @@ pub enum AccessRule {
     /// angehört ([`AccessContext::is_homeless`]). Öffnungszeiten gelten wie
     /// bei `Public`.
     HomelessOnly,
+    /// Notunterkunft (Issue #52, Randfall-Regel 3): Agenten ohne Wohnung,
+    /// Personal und Mitglieder eines Haushalts, dessen Wohnung ein Bedürfnis
+    /// gerade nicht erfüllt (Bett, Bad kaputt oder zu wenige). `stay`: Mangel,
+    /// der Aufenthalt und Aktivitäten erlaubt; `pass`: Mangel, der nur den
+    /// Durchgang erlaubt (etwa durch den Schlafsaal ins Notbad). Öffnungszeiten
+    /// gelten wie bei `Public`.
+    HomelessOrLacking {
+        stay: Vec<HomeNeed>,
+        #[serde(default)]
+        pass: Vec<HomeNeed>,
+    },
+}
+
+/// Ein Bedürfnis an die eigene Wohnung für [`AccessRule::HomelessOrLacking`]
+/// (Issue #52). Der Tag ist ein Objekt-Tag aus `objects.ron`; im Code ist
+/// keiner fest verdrahtet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeNeed {
+    /// Objekt-Tag, z. B. `"sleep_place"`, `"toilet"`, `"shower"`.
+    pub tag: String,
+    /// `true`: je Mitglied ein funktionierendes Objekt nötig (Betten);
+    /// `false`: eines genügt.
+    #[serde(default)]
+    pub per_member: bool,
 }
 
 /// Öffnungszeiten eines Orts in Spielminuten seit Mitternacht.
@@ -252,6 +276,31 @@ pub struct UnitDef {
     /// (keine Kundenfenster, kein Bestand), z. B. das Maklerbüro.
     #[serde(default)]
     pub business: Option<String>,
+    /// Startwerte des Haushalts (Issue #52, gemeinsam mit 2.9/#55). Nur bei
+    /// `occupancy: Some(Household(..))` erlaubt; fehlende Werte nehmen die
+    /// Balance-Standards.
+    #[serde(default, skip_serializing_if = "HouseholdStartDef::is_default")]
+    pub start: HouseholdStartDef,
+}
+
+/// Startwerte eines Haushalts (Issue #52, gemeinsam mit 2.9/#55). Fehlend =
+/// Balance-Standard.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HouseholdStartDef {
+    /// Startguthaben in Cent; `None`: `money.start_balance.household`.
+    #[serde(default)]
+    pub balance: Option<Money>,
+    /// Startvorrat je Mitglied in Portionen; `None`:
+    /// `household.start_pantry_per_member`.
+    #[serde(default)]
+    pub pantry_per_member: Option<u32>,
+}
+
+impl HouseholdStartDef {
+    /// Keine Überschreibung gesetzt.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Belegung einer Wohnung.
@@ -1062,6 +1111,9 @@ impl DistrictLayout {
         match meta.access {
             AccessRule::Public => open(),
             AccessRule::HomelessOnly => (is_staff || ctx.is_homeless()) && open(),
+            // Vorerst wie `HomelessOnly`: Den Mangel der eigenen Wohnung
+            // (`stay`/`pass`) wertet die Simulation mit #52, Commit 9 aus.
+            AccessRule::HomelessOrLacking { .. } => (is_staff || ctx.is_homeless()) && open(),
             AccessRule::StaffOnly => is_staff,
             AccessRule::HouseholdOnly => {
                 ctx.household_units.contains(&meta.key)
@@ -1718,42 +1770,64 @@ DistrictDef(
 
     #[test]
     fn homeless_only_admits_homeless_and_staff_but_not_households() {
-        let mut def = base_district();
-        def.outdoor.push(OutdoorZoneDef {
-            id: "shelter_yard".into(),
-            kind: OutdoorZoneKind::Courtyard,
-            rect: GridRect::new(16, 0, 8, 8),
-            access: AccessRule::HomelessOnly,
-            opening_hours: None,
-            capacity: 8,
-            objects: Vec::new(),
-        });
-        def.portals.push(PortalDef {
-            a: "street_main".into(),
-            b: "shelter_yard".into(),
-            kind: PortalKind::Passage,
-            position: Some((8.0, 4.0)),
-        });
-        let layout = DistrictLayout::compile(&def).unwrap();
-        let street = layout.place_id("street_main").unwrap();
-        let shelter = layout.place_id("shelter_yard").unwrap();
+        // `HomelessOrLacking` (Issue #52) gilt bis Commit 9 wie
+        // `HomelessOnly`: Den Mangel der Wohnung wertet erst die Simulation aus.
+        let lacking: AccessRule = ron::from_str(
+            r#"HomelessOrLacking(stay: [(tag: "sleep_place", per_member: true)],
+                                 pass: [(tag: "toilet")])"#,
+        )
+        .unwrap();
+        assert_eq!(
+            lacking,
+            AccessRule::HomelessOrLacking {
+                stay: vec![HomeNeed {
+                    tag: "sleep_place".into(),
+                    per_member: true
+                }],
+                pass: vec![HomeNeed {
+                    tag: "toilet".into(),
+                    per_member: false
+                }],
+            }
+        );
+        for rule in [AccessRule::HomelessOnly, lacking] {
+            let mut def = base_district();
+            def.outdoor.push(OutdoorZoneDef {
+                id: "shelter_yard".into(),
+                kind: OutdoorZoneKind::Courtyard,
+                rect: GridRect::new(16, 0, 8, 8),
+                access: rule.clone(),
+                opening_hours: None,
+                capacity: 8,
+                objects: Vec::new(),
+            });
+            def.portals.push(PortalDef {
+                a: "street_main".into(),
+                b: "shelter_yard".into(),
+                kind: PortalKind::Passage,
+                position: Some((8.0, 4.0)),
+            });
+            let layout = DistrictLayout::compile(&def).unwrap();
+            let street = layout.place_id("street_main").unwrap();
+            let shelter = layout.place_id("shelter_yard").unwrap();
 
-        // Ohne Haushalt: wohnungslos, darf hinein.
-        let homeless = AccessContext::default();
-        assert!(homeless.is_homeless());
-        assert!(layout.find_route(street, shelter, &homeless).is_some());
+            // Ohne Haushalt: wohnungslos, darf hinein.
+            let homeless = AccessContext::default();
+            assert!(homeless.is_homeless());
+            assert!(layout.find_route(street, shelter, &homeless).is_some());
 
-        // Mit eigener Wohnung nicht.
-        let mut housed = AccessContext::default();
-        housed.household_units.insert("flat_1".into());
-        assert!(!housed.is_homeless());
-        assert!(!layout.can_enter(shelter, &housed));
-        assert!(layout.find_route(street, shelter, &housed).is_none());
+            // Mit eigener Wohnung nicht.
+            let mut housed = AccessContext::default();
+            housed.household_units.insert("flat_1".into());
+            assert!(!housed.is_homeless());
+            assert!(!layout.can_enter(shelter, &housed));
+            assert!(layout.find_route(street, shelter, &housed).is_none());
 
-        // Personal (z. B. Sozialarbeit) auch mit Wohnung.
-        let mut staff = housed.clone();
-        staff.staff_places.insert("shelter_yard".into());
-        assert!(layout.find_route(street, shelter, &staff).is_some());
+            // Personal (z. B. Sozialarbeit) auch mit Wohnung.
+            let mut staff = housed.clone();
+            staff.staff_places.insert("shelter_yard".into());
+            assert!(layout.find_route(street, shelter, &staff).is_some());
+        }
     }
 
     fn base_district() -> DistrictDef {
@@ -1805,6 +1879,7 @@ DistrictDef(
             rooms: vec![],
             occupancy: None,
             business: None,
+            start: HouseholdStartDef::default(),
         });
         let err2 = DistrictLayout::compile(&def2).unwrap_err();
         assert!(matches!(
@@ -1821,6 +1896,7 @@ DistrictDef(
             rooms: vec![],
             occupancy: None,
             business: None,
+            start: HouseholdStartDef::default(),
         });
         let err3 = DistrictLayout::compile(&def3).unwrap_err();
         assert!(matches!(

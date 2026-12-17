@@ -10,6 +10,7 @@
 //! Zustand der Simulation (`city_sim::business`), nicht Content.
 
 use crate::district::{AccessRule, DistrictDef, UnitDef, UnitKind};
+use crate::goods::taken_good;
 use crate::objects::{Interaction, ObjectType, SlotBinding};
 use crate::registry::{ContentError, Registry};
 use crate::tasks::StepDef;
@@ -78,12 +79,13 @@ fn produces(interaction: &Interaction, good: &str) -> bool {
         .any(|e| matches!(e, Effect::ProduceGoods { good: g, .. } if g == good))
 }
 
-/// Hat die Interaktion `TakeGoods(good)`?
+/// Nimmt die Interaktion `good` aus einer Auslage (`TakeGoods`,
+/// `TakeGoodsForPantry`, [`taken_good`])?
 fn takes(interaction: &Interaction, good: &str) -> bool {
     interaction
         .effects
         .iter()
-        .any(|e| matches!(e, Effect::TakeGoods(g) if g == good))
+        .any(|e| taken_good(e) == Some(good))
 }
 
 /// Waren aus `ProduceGoods` der Interaktion.

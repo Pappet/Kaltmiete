@@ -54,12 +54,32 @@ const GOODS: &str = "goods.ron";
 /// Bereich der Befunde zu Interaktionen.
 const INTERACTIONS: &str = "interactions.ron";
 
-/// Hat die Interaktion den Effekt `TakeGoods`?
-pub(crate) fn takes_goods(interaction: &Interaction) -> bool {
-    interaction
-        .effects
-        .iter()
-        .any(|e| matches!(e, Effect::TakeGoods(_)))
+/// Ware, die ein Effekt unbezahlt aus einer Auslage nimmt: `TakeGoods(g)`
+/// und `TakeGoodsForPantry { good: g, .. }` (Issue #52). Ladeprüfung und
+/// Simulation erkennen Auslagen daran.
+pub fn taken_good(effect: &Effect) -> Option<&str> {
+    match effect {
+        Effect::TakeGoods(good) | Effect::TakeGoodsForPantry { good, .. } => Some(good),
+        _ => None,
+    }
+}
+
+/// Nimmt die Interaktion unbezahlte Ware aus einer Auslage (`TakeGoods`,
+/// `TakeGoodsForPantry`)? Dann braucht der Schritt `bind` und
+/// `compensate: ReturnGoods("$bind")`.
+pub(crate) fn takes_unpaid_goods(interaction: &Interaction) -> bool {
+    interaction.effects.iter().any(|e| taken_good(e).is_some())
+}
+
+/// Bindet `bind` an dieser Interaktion einen Warenposten statt eines Objekts?
+/// Unbezahlte Ware aus der Auslage, eigene Ware aus einem Objekt
+/// (`TakeOwnGoods`) und erhaltene Ware (`ReceiveGoods`, Issue #52).
+pub(crate) fn binds_item(interaction: &Interaction) -> bool {
+    takes_unpaid_goods(interaction)
+        || interaction
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::TakeOwnGoods(_) | Effect::ReceiveGoods { .. }))
 }
 
 /// Hat die Interaktion den Effekt `PayForGoods`?
@@ -216,6 +236,80 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
                         INTERACTIONS,
                         invalid(format!(
                             "ProduceGoods: Menge für `{good}` muss größer als null sein"
+                        )),
+                    );
+                }
+            }
+            // Haushalt (Issue #52).
+            Effect::TakeOwnGoods(tag) => {
+                goods_moves = true;
+                check_goods_tag(registry, interaction, "TakeOwnGoods", tag, issues);
+            }
+            Effect::TakeGoodsForPantry {
+                good,
+                max_per_member,
+            } => {
+                goods_moves = true;
+                if !registry.goods.contains_key(good) {
+                    issues.push(
+                        Rule::References,
+                        INTERACTIONS,
+                        invalid(format!("TakeGoodsForPantry: unbekannter Warentyp `{good}`")),
+                    );
+                }
+                // Wie `TakeGoods`: unbezahlte Ware nur in Tasks mit
+                // `ReturnGoods`, also ohne Spieler-Pfad (Notiz 0025).
+                if interaction.modes.iter().any(|m| *m != ExecutionMode::Npc) {
+                    issues.push(
+                        Rule::References,
+                        INTERACTIONS,
+                        invalid(
+                            "TakeGoodsForPantry erlaubt keinen Spieler-Modus (nur `Npc`)".into(),
+                        ),
+                    );
+                }
+                if *max_per_member == 0 {
+                    issues.push(
+                        Rule::Schema,
+                        INTERACTIONS,
+                        invalid(format!(
+                            "TakeGoodsForPantry: max_per_member für `{good}` muss mindestens 1 \
+                             sein"
+                        )),
+                    );
+                }
+            }
+            Effect::ReceiveGoods { good, per_member } => {
+                goods_moves = true;
+                if !registry.goods.contains_key(good) {
+                    issues.push(
+                        Rule::References,
+                        INTERACTIONS,
+                        invalid(format!("ReceiveGoods: unbekannter Warentyp `{good}`")),
+                    );
+                }
+                // Erhaltene Ware entsteht aus der Außenwelt; verkauft ein
+                // Betrieb sie auch, vermischten sich Zufluss und Bestand.
+                if let Some(business) = registry
+                    .businesses
+                    .values()
+                    .find(|b| b.offer(good).is_some())
+                {
+                    issues.push(
+                        Rule::References,
+                        INTERACTIONS,
+                        invalid(format!(
+                            "ReceiveGoods: `{good}` steht im Sortiment von `{}`",
+                            business.id
+                        )),
+                    );
+                }
+                if *per_member == 0 {
+                    issues.push(
+                        Rule::Schema,
+                        INTERACTIONS,
+                        invalid(format!(
+                            "ReceiveGoods: per_member für `{good}` muss mindestens 1 sein"
                         )),
                     );
                 }
@@ -603,6 +697,99 @@ mod tests {
         for id in ["goods.take_tools", "goods.take_spare_parts"] {
             assert!(display.interactions.iter().any(|i| i == id), "{id}");
         }
+    }
+
+    /// Issue #52 (Entwurf 1.3): `taken_good` erkennt beide Arten, Ware aus
+    /// der Auslage zu nehmen, und sonst nichts.
+    #[test]
+    fn taken_good_matches_both_variants() {
+        assert_eq!(
+            taken_good(&Effect::TakeGoods("bread".into())),
+            Some("bread")
+        );
+        assert_eq!(
+            taken_good(&Effect::TakeGoodsForPantry {
+                good: "groceries".into(),
+                max_per_member: 12
+            }),
+            Some("groceries")
+        );
+        for other in [
+            Effect::TakeOwnGoods("ingredient".into()),
+            Effect::ReceiveGoods {
+                good: "groceries".into(),
+                per_member: 12,
+            },
+            Effect::StoreGoods("food".into()),
+            Effect::PayForGoods,
+        ] {
+            assert_eq!(taken_good(&other), None, "{other:?}");
+        }
+        let reg = fixture();
+        assert!(takes_unpaid_goods(&reg.interactions["goods.take_bread"]));
+        assert!(binds_item(&reg.interactions["goods.take_bread"]));
+        assert!(!binds_item(&reg.interactions["pantry.store"]));
+    }
+
+    /// Issue #52 (Entwurf 2.8): Ladeprüfung der neuen Waren-Effekte.
+    #[test]
+    fn household_goods_effects_are_checked() {
+        let with = |id: &str, effect: Effect| {
+            let mut reg = fixture();
+            interaction(&mut reg, id).effects = vec![effect];
+            reg
+        };
+        let pantry = |good: &str, max_per_member| Effect::TakeGoodsForPantry {
+            good: good.into(),
+            max_per_member,
+        };
+        let receive = |good: &str, per_member| Effect::ReceiveGoods {
+            good: good.into(),
+            per_member,
+        };
+        // Gültig: Zutaten nehmen (nur NPC), eigene Ware holen, erhalten.
+        for (id, effect) in [
+            ("goods.take_bread", pantry("groceries", 12)),
+            ("pantry.store", Effect::TakeOwnGoods("food".into())),
+            ("pantry.store", receive("groceries", 12)),
+        ] {
+            assert_eq!(findings(&with(id, effect)), Vec::<String>::new());
+        }
+        only(
+            &with("goods.take_bread", pantry("lebensmittel", 12)),
+            "TakeGoodsForPantry: unbekannter Warentyp `lebensmittel`",
+        );
+        only(
+            &with("goods.take_bread", pantry("groceries", 0)),
+            "TakeGoodsForPantry: max_per_member für `groceries` muss mindestens 1 sein",
+        );
+        let mut reg = with("goods.take_bread", pantry("groceries", 12));
+        interaction(&mut reg, "goods.take_bread")
+            .modes
+            .push(ExecutionMode::PlayerActive);
+        only(&reg, "TakeGoodsForPantry erlaubt keinen Spieler-Modus");
+        only(
+            &with("pantry.store", Effect::TakeOwnGoods("zutat".into())),
+            "TakeOwnGoods: kein Warentyp hat den Tag `zutat`",
+        );
+        only(
+            &with("pantry.store", receive("brot", 12)),
+            "ReceiveGoods: unbekannter Warentyp `brot`",
+        );
+        only(
+            &with("pantry.store", receive("groceries", 0)),
+            "ReceiveGoods: per_member für `groceries` muss mindestens 1 sein",
+        );
+        only(
+            &with("pantry.store", receive("snack", 3)),
+            "ReceiveGoods: `snack` steht im Sortiment von `kiosk`",
+        );
+        // Waren-Effekte werben keine Bedürfnisse.
+        let mut reg = with("pantry.store", receive("groceries", 12));
+        interaction(&mut reg, "pantry.store")
+            .advertises
+            .insert("hunger".into(), 10);
+        only(&reg, "Waren-Interaktion wirbt das Bedürfnis `hunger`");
     }
 
     #[test]
