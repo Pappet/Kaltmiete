@@ -142,6 +142,7 @@ impl SimWorld {
         // abgeleitet, die Defekte im Hash, die Zeitleiste nicht.
         world.insert_resource(crate::maintenance::WearSlots::default());
         world.insert_resource(crate::maintenance::UnitIndex::default());
+        world.insert_resource(crate::maintenance::OwnerPolicies::default());
         world.insert_resource(crate::maintenance::MaintenanceRules::from_registry(
             registry,
         ));
@@ -840,6 +841,9 @@ impl SimWorld {
         self.world
             .resource_mut::<crate::maintenance::UnitIndex>()
             .add_district(registry, district);
+        self.world
+            .resource_mut::<crate::maintenance::OwnerPolicies>()
+            .add_district(registry, district);
         let mut summary = PopulationSummary {
             objects: plan.objects.len(),
             households: plan.households.len(),
@@ -1417,6 +1421,34 @@ mod tests {
         assert_ne!(base, flag);
         assert_ne!(flag, failed);
         assert_ne!(base, failed);
+    }
+
+    /// Issue #54 (13.1 Nr. 8a): Die Meldung eines Defekts steht im Hash.
+    #[test]
+    fn hash_changes_with_report() {
+        let reg = registry();
+        let run = |report: bool| {
+            let mut sim = SimWorld::new(1, &reg);
+            sim.populate_district(&reg, "mini").unwrap();
+            sim.fail_object_for_test(crate::population::object_id("mini", "a_flat_1_faucet"));
+            if report {
+                let hh = sim
+                    .world
+                    .resource::<Households>()
+                    .0
+                    .values()
+                    .find(|h| h.unit == "a_flat_1")
+                    .unwrap()
+                    .clone();
+                let agent = hh.members[0];
+                let entity = sim.world.resource::<AgentIndex>().0[&agent];
+                let now = sim.now();
+                crate::maintenance::report_on_pick(&mut sim.world, agent, entity, now);
+                assert!(sim.defects().unreported.is_empty());
+            }
+            sim.state_hash()
+        };
+        assert_ne!(run(false), run(true));
     }
 
     #[test]

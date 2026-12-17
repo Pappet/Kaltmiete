@@ -663,10 +663,18 @@ fn daily_wear_and_failures_fast_path_matches_full_run() {
     assert_eq!(events, fast.drain_maintenance_events());
     let origins: Vec<FailureOrigin> = events
         .iter()
-        .map(|e| match e.kind {
-            MaintenanceEventKind::Failed { origin, .. } => origin,
+        .filter_map(|e| match e.kind {
+            MaintenanceEventKind::Failed { origin, .. } => Some(origin),
+            _ => None,
         })
         .collect();
+    // Gemeldet wird bei der Aktionswahl, in beiden Läufen im selben Tick.
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, MaintenanceEventKind::Reported { .. })),
+        "keine Meldung"
+    );
     for origin in [FailureOrigin::Use, FailureOrigin::Day, FailureOrigin::Test] {
         assert!(origins.contains(&origin), "{origin:?} fehlt: {origins:?}");
     }
@@ -685,4 +693,211 @@ fn daily_wear_and_failures_fast_path_matches_full_run() {
         assert!(!unreported.is_empty());
         assert_eq!(units.with_reporter, units_with_reporter(sim.world_mut()));
     }
+}
+
+// ---------------------------------------------------------------------------
+// Mängelmeldung und Eigentümer-Politik (Commit 4)
+// ---------------------------------------------------------------------------
+
+/// Haushalt der Wohnung `unit` in `mini` mit seinen Mitgliedern.
+fn household_of(sim: &Sim, unit: &str) -> (city_core::HouseholdId, Vec<AgentId>) {
+    let hh = sim
+        .world()
+        .resource::<crate::population::Households>()
+        .0
+        .values()
+        .find(|h| h.district == "mini" && h.unit == unit)
+        .unwrap_or_else(|| panic!("{unit}"));
+    (hh.id, hh.members.clone())
+}
+
+fn entity_of(sim: &Sim, id: AgentId) -> Entity {
+    sim.world().resource::<crate::scheduler::AgentIndex>().0[&id]
+}
+
+fn report_of(sim: &Sim, object: ObjectId) -> Option<DefectReport> {
+    sim.defects().open_at(object)?.report.clone()
+}
+
+/// 13.2 `report_by_household_member_on_first_pick` und
+/// `deadline_rounded_to_grid`: Ein Ausfall nachts außerhalb des Rasters wird
+/// bei der ersten Aktionswahl eines Mitglieds gemeldet, mit Haushalt und
+/// Frist `ceil5(Meldung + 2 h)` (Haus A gewissenhaft). Eine Behebung danach
+/// zählt die Reaktionszeit.
+#[test]
+fn report_by_household_member_on_first_pick() {
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let faucet = object_id("mini", "a_flat_1_faucet");
+    let (hh, members) = household_of(&sim, "a_flat_1");
+    let failed_at = SimTime::at(0, 1, 0) + 7;
+    sim.run_until(failed_at, true);
+    assert!(sim.fail_object_for_test(faucet));
+    sim.run_until(SimTime::at(0, 12, 0), true);
+    let report = report_of(&sim, faucet).expect("gemeldet");
+    assert!(members.contains(&report.reporter), "{report:?}");
+    assert_eq!(report.household, Some(hh));
+    assert!(report.reported_at > failed_at);
+    let deadline = report.deadline.unwrap();
+    assert_eq!(
+        deadline,
+        ceil_to_grid(report.reported_at + 2 * SimTime::TICKS_PER_HOUR)
+    );
+    assert!(deadline.is_aligned(SimTime::NEEDS_PERIOD));
+    let defects = sim.defects();
+    assert!(defects.unreported.is_empty());
+    assert_eq!(defects.counters.reports["faucet"], 1);
+    let events = sim.drain_maintenance_events();
+    let reported: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e.kind, MaintenanceEventKind::Reported { .. }))
+        .collect();
+    assert_eq!(reported.len(), 1);
+    assert_eq!(reported[0].at, report.reported_at);
+    assert_eq!(
+        reported[0].kind,
+        MaintenanceEventKind::Reported {
+            defect: DefectId(0),
+            reporter: report.reporter,
+            urgent: true,
+        }
+    );
+    // Anders heil: Behebung mit Reaktionszeit Meldung → Behebung.
+    let fixed = SimTime::at(0, 15, 0);
+    sim.run_until(fixed, true);
+    sim.set_object_flag(faucet, "broken", false);
+    let counters = &sim.defects().counters;
+    assert_eq!(counters.reported_fixes["faucet"], 1);
+    let ticks = fixed.ticks() - report.reported_at.ticks();
+    assert_eq!(counters.reaction_ticks["faucet"], ticks);
+    assert_eq!(counters.reaction_max_ticks["faucet"], ticks);
+}
+
+/// 13.2 (4.1): Wer nicht in der Wohnung wohnt, meldet dort nicht; ein
+/// Mitglied meldet alle ungemeldeten Defekte der Einheit, in ID-Reihenfolge.
+/// Das Bett im Schlafzimmer gehört zur selben Einheit und ist nicht dringend.
+#[test]
+fn only_members_or_staff_report() {
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let faucet = object_id("mini", "a_flat_1_faucet");
+    let bed = object_id("mini", "a_flat_1_bed_1");
+    assert!(sim.fail_object_for_test(faucet));
+    assert!(sim.fail_object_for_test(bed));
+    let living = reg.place_id("mini", "a_flat_1_living").unwrap();
+    let (_, strangers) = household_of(&sim, "a_flat_3");
+    let (hh, members) = household_of(&sim, "a_flat_1");
+    let now = sim.now();
+    let stranger = entity_of(&sim, strangers[0]);
+    sim.world_mut()
+        .entity_mut(stranger)
+        .insert(crate::ai::Location { place: living });
+    report_on_pick(sim.world_mut(), strangers[0], stranger, now);
+    assert!(report_of(&sim, faucet).is_none());
+    let member = entity_of(&sim, members[0]);
+    report_on_pick(sim.world_mut(), members[0], member, now);
+    for object in [faucet, bed] {
+        let r = report_of(&sim, object).unwrap();
+        assert_eq!((r.reporter, r.household), (members[0], Some(hh)));
+    }
+    let urgent: Vec<bool> = sim
+        .drain_maintenance_events()
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            MaintenanceEventKind::Reported { urgent, .. } => Some(urgent),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(urgent, [true, false], "Hahn dringend, Bett nicht");
+}
+
+/// 13.2 `report_by_staff_at_workplace`: Der Wasserhahn im Personalraum der
+/// Bäckerei wird von Personal gemeldet, an `bakery_owner` (Standard
+/// „normal“, 8 h).
+#[test]
+fn report_by_staff_at_workplace() {
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let faucet = object_id("mini", "bakery_staff_faucet");
+    sim.run_until(SimTime::at(0, 3, 0), true);
+    assert!(sim.fail_object_for_test(faucet));
+    assert_eq!(
+        sim.defects().open_at(faucet).unwrap().owner,
+        Some(AccountId::owner("mini", "bakery_owner"))
+    );
+    sim.run_until(SimTime::at(0, 20, 0), true);
+    let report = report_of(&sim, faucet).expect("gemeldet");
+    assert_eq!(report.household, None, "Personal");
+    let reporter = entity_of(&sim, report.reporter);
+    assert!(sim.world().get::<crate::day_plan::Role>(reporter).is_some());
+    assert_eq!(
+        report.deadline,
+        Some(ceil_to_grid(
+            report.reported_at + 8 * SimTime::TICKS_PER_HOUR
+        ))
+    );
+}
+
+/// 13.2 `player_flat_stays_unreported`: In der Spielerwohnung meldet
+/// niemand; der Defekt bleibt offen und außerhalb des Index.
+#[test]
+fn player_flat_stays_unreported() {
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let faucet = object_id("mini", "a_flat_2_faucet");
+    assert!(sim.fail_object_for_test(faucet));
+    assert!(sim.defects().unreported.is_empty());
+    sim.run_until(SimTime::at(1, 12, 0), true);
+    let d = sim.defects().open_at(faucet).unwrap();
+    assert!(d.report.is_none());
+    assert_eq!(d.unit.as_ref().unwrap().0, "mini/a_flat_2");
+    assert!(sim.defects().counters.reports.is_empty());
+}
+
+/// 5.1, O3: Politik je Eigentümerkonto aus `balance.ron`; die Stadt hat
+/// keine. Eine Szenario-Überschreibung auf „nie“ meldet ohne Frist.
+#[test]
+fn owner_policies_and_never() {
+    let reg = registry();
+    let sim = mini(&reg);
+    let policies = sim.world().resource::<OwnerPolicies>();
+    let hours = |owner: &str| {
+        policies
+            .of(&AccountId::owner("mini", owner))
+            .reaction
+            .map(|t| t / SimTime::TICKS_PER_HOUR)
+    };
+    assert_eq!(hours("landlord_a"), Some(2));
+    assert_eq!(hours("landlord_b"), Some(8));
+    assert_eq!(hours("landlord_c"), Some(24));
+    assert_eq!(hours("bakery_owner"), Some(8));
+    assert!(
+        !policies
+            .by_owner
+            .contains_key(&AccountId::owner("mini", "city"))
+    );
+
+    let mut reg = registry();
+    let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+    scenario.owners.insert("landlord_a".into(), "nie".into());
+    scenario.apply(&mut reg).unwrap();
+    let mut sim = mini(&reg);
+    let faucet = object_id("mini", "a_flat_1_faucet");
+    let (_, members) = household_of(&sim, "a_flat_1");
+    assert!(sim.fail_object_for_test(faucet));
+    let member = entity_of(&sim, members[0]);
+    let now = sim.now();
+    report_on_pick(sim.world_mut(), members[0], member, now);
+    let report = report_of(&sim, faucet).unwrap();
+    assert_eq!(report.deadline, None);
+}
+
+/// 4.2, 10.2: Fristen liegen auf dem 5-Minuten-Raster.
+#[test]
+fn deadline_rounded_to_grid() {
+    let grid = SimTime::NEEDS_PERIOD;
+    assert_eq!(ceil_to_grid(SimTime(0)), SimTime(0));
+    assert_eq!(ceil_to_grid(SimTime(1)), SimTime(grid));
+    assert_eq!(ceil_to_grid(SimTime(grid)), SimTime(grid));
+    assert_eq!(ceil_to_grid(SimTime(grid + 1)), SimTime(2 * grid));
 }

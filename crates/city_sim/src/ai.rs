@@ -2977,6 +2977,10 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
         chore,
     } = pick;
 
+    // Mängelmeldung (Issue #54, Entwurf 4.1): Wer wählt, ist wach und
+    // bemerkt Defekte in der Einheit, zu der er gehört.
+    crate::maintenance::report_on_pick(world, id, entity, now);
+
     // Die Marke nach einer Unterbrechung gilt nur für diese Wahl; ungültige
     // Ereignis-Kandidaten werden abgelehnt (Issue #48).
     world.entity_mut(entity).remove::<Interrupted>();

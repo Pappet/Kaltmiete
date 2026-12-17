@@ -15,6 +15,11 @@
 //! Verschleiß je Tag in [`maintenance_tick`] (gestaffelt 04:00–05:15) mit
 //! Ausfallwurf der passiven. Jeder Ausfall läuft über [`register_failure`]
 //! und legt einen [`Defect`] an; die Defekte stehen im Hash.
+//!
+//! Gemeldet wird bei der ersten Aktionswahl eines Agenten, der in der
+//! Einheit des Defekts steht und dorthin gehört ([`report_on_pick`],
+//! Entwurf 4). Die Meldung trägt die Frist der Eigentümer-Politik
+//! ([`OwnerPolicies`], Entwurf 5.1).
 
 use crate::determinism::StateHasher;
 use crate::economy::{AccountId, CITY_OWNER};
@@ -24,7 +29,7 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{Interaction, Registry, WearProfile};
 use city_core::rules::Effect;
-use city_core::{ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, HouseholdId, ObjectId, PlaceId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -333,6 +338,36 @@ impl FailureOrigin {
     }
 }
 
+/// Die Meldung eines Defekts (Issue: „eigenes Datenobjekt mit Objekt,
+/// Einheit, Melder und Meldezeitpunkt“). 2.9 hängt sie an den Mietvertrag,
+/// 2.10 rechnet ab `reported_at`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefectReport {
+    pub reported_at: SimTime,
+    pub reporter: AgentId,
+    /// Haushalt des Melders, wenn er hier wohnt; `None` bei Personal.
+    pub household: Option<HouseholdId>,
+    /// Frist der Eigentümer-Regel: `reported_at + Reaktionszeit`, auf das
+    /// 5-Minuten-Raster aufgerundet; `None` ohne Eigentümer oder bei der
+    /// Politik „nie“.
+    pub deadline: Option<SimTime>,
+}
+
+impl DefectReport {
+    fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.reported_at.ticks());
+        h.write_u64(u64::from(self.reporter.raw()));
+        match self.household {
+            Some(hh) => {
+                h.write_u64(1);
+                h.write_u64(u64::from(hh.raw()));
+            }
+            None => h.write_u64(0),
+        }
+        hash_time(h, self.deadline);
+    }
+}
+
 /// Ein Ausfall (Entwurf 1.4). Ein Objekt hat höchstens einen offenen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Defect {
@@ -347,13 +382,15 @@ pub struct Defect {
     pub owner: Option<AccountId>,
     pub origin: FailureOrigin,
     pub failed_at: SimTime,
+    /// Meldung (Commit 4); `None` = ungemeldet.
+    pub report: Option<DefectReport>,
     pub fixed_at: Option<SimTime>,
 }
 
 impl Defect {
-    /// Noch nicht gemeldet (die Meldung kommt mit Commit 4).
+    /// Noch nicht gemeldet.
     pub fn is_unreported(&self) -> bool {
-        true
+        self.report.is_none()
     }
 
     fn hash_into(&self, h: &mut StateHasher) {
@@ -377,6 +414,13 @@ impl Defect {
         }
         h.write_u64(self.origin.hash_tag());
         h.write_u64(self.failed_at.ticks());
+        match &self.report {
+            Some(report) => {
+                h.write_u64(1);
+                report.hash_into(h);
+            }
+            None => h.write_u64(0),
+        }
         hash_time(h, self.fixed_at);
     }
 }
@@ -489,6 +533,8 @@ impl Defects {
 pub struct MaintenanceRules {
     /// Behobene Defekte so viele Ticks behalten.
     pub retain_closed_ticks: u64,
+    /// Objekttypen, deren Meldung als dringend gilt (Report, Monitor).
+    pub urgent: BTreeSet<String>,
 }
 
 impl MaintenanceRules {
@@ -496,6 +542,13 @@ impl MaintenanceRules {
         Self {
             retain_closed_ticks: u64::from(registry.balance.maintenance.retain_closed_days)
                 * SimTime::TICKS_PER_DAY,
+            urgent: registry
+                .balance
+                .maintenance
+                .urgent
+                .iter()
+                .cloned()
+                .collect(),
         }
     }
 }
@@ -513,6 +566,13 @@ pub enum MaintenanceEventKind {
         object: ObjectId,
         defect: DefectId,
         origin: FailureOrigin,
+    },
+    /// Gemeldet; `urgent` für Typen aus `balance.maintenance.urgent`
+    /// (`EventKind::UrgentDefect` wird nicht zugestellt, Entwurf 1.11).
+    Reported {
+        defect: DefectId,
+        reporter: AgentId,
+        urgent: bool,
     },
 }
 
@@ -580,6 +640,7 @@ pub fn register_failure(
             owner,
             origin,
             failed_at: now,
+            report: None,
             fixed_at: None,
         },
     );
@@ -618,13 +679,197 @@ pub fn close_defect(world: &mut World, object: ObjectId, now: SimTime) -> Option
         }
     }
     defect.fixed_at = Some(now);
-    *defects
-        .counters
-        .fixes
-        .entry(defect.type_id.clone())
-        .or_default() += 1;
+    let counters = &mut defects.counters;
+    *counters.fixes.entry(defect.type_id.clone()).or_default() += 1;
+    if let Some(report) = &defect.report {
+        let ticks = now.ticks().saturating_sub(report.reported_at.ticks());
+        *counters
+            .reported_fixes
+            .entry(defect.type_id.clone())
+            .or_default() += 1;
+        *counters
+            .reaction_ticks
+            .entry(defect.type_id.clone())
+            .or_default() += ticks;
+        let max = counters
+            .reaction_max_ticks
+            .entry(defect.type_id.clone())
+            .or_default();
+        *max = (*max).max(ticks);
+    }
     defects.closed.insert(id, defect);
     Some(id)
+}
+
+/// Politik eines Eigentümerkontos (Entwurf 1.6, 5.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OwnerPolicy {
+    /// Reaktionszeit ab Meldung in Ticks; `None` = nie (#56
+    /// „Vernachlässigter Mangel“).
+    pub reaction: Option<u64>,
+}
+
+/// Politik je Eigentümerkonto, beim Bevölkern aus `balance.maintenance`
+/// aufgelöst (Eigentümer-ID → Politik; Konto je Kopie des Viertels).
+/// Abgeleitet, nicht im Hash.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct OwnerPolicies {
+    pub by_owner: BTreeMap<AccountId, OwnerPolicy>,
+    pub default: OwnerPolicy,
+}
+
+impl OwnerPolicies {
+    /// Politik des Namens `name` aus `balance.maintenance.policies`; ein
+    /// unbekannter Name (die Ladeprüfung weist ihn ab) gilt als „nie“.
+    fn policy(registry: &Registry, name: &str) -> OwnerPolicy {
+        OwnerPolicy {
+            reaction: registry
+                .balance
+                .maintenance
+                .policies
+                .get(name)
+                .and_then(|p| p.reaction_minutes)
+                .map(|m| u64::from(m) * SimTime::TICKS_PER_MINUTE),
+        }
+    }
+
+    /// Trägt die Eigentümer des Viertels `district_id` ein (ohne `city`);
+    /// Szenario-Überschreibungen stehen schon in `balance`.
+    pub(crate) fn add_district(&mut self, registry: &Registry, district_id: &str) {
+        let maintenance = &registry.balance.maintenance;
+        self.default = Self::policy(registry, &maintenance.default_policy);
+        let Some(def) = registry.district(district_id) else {
+            return;
+        };
+        for building in def.buildings.iter().filter(|b| b.owner != CITY_OWNER) {
+            let name = maintenance
+                .owners
+                .get(&building.owner)
+                .unwrap_or(&maintenance.default_policy);
+            self.by_owner.insert(
+                AccountId::owner(district_id, &building.owner),
+                Self::policy(registry, name),
+            );
+        }
+    }
+
+    /// Politik des Kontos; fehlt es, die Standardpolitik.
+    pub fn of(&self, owner: &AccountId) -> OwnerPolicy {
+        self.by_owner.get(owner).copied().unwrap_or(self.default)
+    }
+}
+
+/// Auf das 5-Minuten-Raster aufgerundet (Fristen, Entwurf 4.2, 10.2).
+pub fn ceil_to_grid(t: SimTime) -> SimTime {
+    SimTime(t.ticks().div_ceil(SimTime::NEEDS_PERIOD) * SimTime::NEEDS_PERIOD)
+}
+
+/// Haken der Aktionswahl (Entwurf 4.1): Steht der wählende Agent in einer
+/// Einheit mit ungemeldeten Defekten und gehört er dorthin (Mitglied des
+/// Haushalts der Wohnung oder Personal am Ort), meldet er alle, in
+/// `DefectId`-Reihenfolge. Läuft am Anfang von `apply_pick`, sequentiell in
+/// `AgentId`-Reihenfolge: Bemerken zwei im selben Tick, meldet der mit der
+/// kleineren ID. Der häufigste Fall ist ein Blick auf eine leere Map.
+pub(crate) fn report_on_pick(world: &mut World, agent: AgentId, entity: Entity, now: SimTime) {
+    if world.resource::<Defects>().unreported.is_empty() {
+        return;
+    }
+    let Some(at) = world.get::<crate::ai::Location>(entity).map(|l| l.place) else {
+        return;
+    };
+    let Some(unit) = world.resource::<UnitIndex>().unit_of(at) else {
+        return;
+    };
+    let Some(ids) = world.resource::<Defects>().unreported.get(&unit).cloned() else {
+        return;
+    };
+    let Some(household) = belongs_to(world, entity, unit, at) else {
+        return;
+    };
+    for id in ids {
+        file_report(world, id, agent, household, now);
+    }
+}
+
+/// Gehört der Agent in die Einheit `unit`? `Some(Some(hh))` als Mitglied
+/// des Haushalts, der dort wohnt; `Some(None)` als Personal am Ort `at`;
+/// sonst `None`.
+fn belongs_to(
+    world: &World,
+    entity: Entity,
+    unit: UnitNr,
+    at: PlaceId,
+) -> Option<Option<HouseholdId>> {
+    let units = world.resource::<UnitIndex>();
+    let resident = world
+        .get::<crate::population::HouseholdMember>(entity)
+        .map(|m| m.0)
+        .filter(|hh| {
+            world
+                .resource::<crate::population::Households>()
+                .0
+                .get(hh)
+                .is_some_and(|h| units.unit_of(h.home) == Some(unit))
+        });
+    if resident.is_some() {
+        return Some(resident);
+    }
+    crate::ai::agent_is_staff_at(world, entity, at).then_some(None)
+}
+
+/// Die Meldung (Entwurf 4.2): Frist aus der Politik des Eigentümers, auf das
+/// Raster aufgerundet; der Defekt verlässt den Index der ungemeldeten.
+fn file_report(
+    world: &mut World,
+    id: DefectId,
+    reporter: AgentId,
+    household: Option<HouseholdId>,
+    now: SimTime,
+) {
+    let Some(defect) = world.resource::<Defects>().open.get(&id) else {
+        return;
+    };
+    if defect.report.is_some() {
+        return;
+    }
+    let type_id = defect.type_id.clone();
+    let deadline = defect
+        .owner
+        .as_ref()
+        .and_then(|o| world.resource::<OwnerPolicies>().of(o).reaction)
+        .map(|reaction| ceil_to_grid(now + reaction));
+    debug_assert!(deadline.is_none_or(|t| t.is_aligned(SimTime::NEEDS_PERIOD)));
+    let unit = world.resource::<UnitIndex>().unit_of(defect.place);
+    let urgent = world
+        .resource::<MaintenanceRules>()
+        .urgent
+        .contains(&type_id);
+    let mut defects = world.resource_mut::<Defects>();
+    if let Some(d) = defects.open.get_mut(&id) {
+        d.report = Some(DefectReport {
+            reported_at: now,
+            reporter,
+            household,
+            deadline,
+        });
+    }
+    if let Some(nr) = unit
+        && let Some(set) = defects.unreported.get_mut(&nr)
+    {
+        set.remove(&id);
+        if set.is_empty() {
+            defects.unreported.remove(&nr);
+        }
+    }
+    *defects.counters.reports.entry(type_id).or_default() += 1;
+    world.resource_mut::<MaintenanceEvents>().push(
+        now,
+        MaintenanceEventKind::Reported {
+            defect: id,
+            reporter,
+            urgent,
+        },
+    );
 }
 
 /// Periodischer Takt der Instandhaltung (Entwurf 3.2), nach
