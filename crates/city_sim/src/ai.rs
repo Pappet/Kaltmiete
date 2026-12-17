@@ -1312,15 +1312,32 @@ fn admission_open(
     // Ankunft vom Ort des Kontexts aus (von außen bis zum letzten Einlass,
     // drin bis Ladenschluss), Ende im Laden (bis Ladenschluss), beides als
     // neue Aktivität (Issue #51, Entwurf 1.3).
-    let customer = |time, inside| AccessContext {
-        time: Some(time),
-        staff_places: BTreeSet::new(),
-        inside,
-        purpose: AccessPurpose::Activity,
-        ..access.clone()
-    };
-    places.can_enter(shop, &customer(arrival, access.inside))
-        && places.can_enter(shop, &customer(end, Some(shop)))
+    customer_admits(places, access, shop, arrival, access.inside)
+        && customer_admits(places, access, shop, end, Some(shop))
+}
+
+/// Kundensicht (Notiz 0030, Issue #65): Darf in `place` um `at` eine neue
+/// Aktivität beginnen, ohne Personalrechte? `inside` ist der Ort, von dem
+/// aus betreten wird: von außen bis zum letzten Einlass, aus derselben
+/// Einheit bis Ladenschluss (Issue #51). Die übrigen Rechte (Haushalt,
+/// Sperren, Kundenfenster) kommen aus `access`.
+pub(crate) fn customer_admits(
+    places: &PlaceIndex,
+    access: &AccessContext,
+    place: PlaceId,
+    at: SimTime,
+    inside: Option<PlaceId>,
+) -> bool {
+    places.can_enter(
+        place,
+        &AccessContext {
+            time: Some(at),
+            staff_places: BTreeSet::new(),
+            inside,
+            purpose: AccessPurpose::Activity,
+            ..access.clone()
+        },
+    )
 }
 
 /// Ist bei Ankunft und am Ende jemand aus `BusinessStaff[shop]` außer
