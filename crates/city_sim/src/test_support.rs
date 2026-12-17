@@ -203,8 +203,8 @@ pub(crate) fn add_counter_meals(reg: &mut Registry) {
 /// Kochen ohne Zutat (Issue #52, Entwurf 3.5): Setzt `stove.cook` in `reg`
 /// auf die Fassung vor #52, auch für NPCs. Für Tests, die Kochen als freie
 /// Mahlzeit brauchen; sie rufen die Fixture ausdrücklich, damit sichtbar
-/// bleibt, wer das alte Verhalten annimmt. Solange der Content `stove.cook`
-/// noch ohne Zutat ausliefert, ändert sie nichts.
+/// bleibt, wer das alte Verhalten annimmt. Der Content liefert `stove.cook`
+/// seit Commit 7 nur für NPCs und mit `ConsumeTag("ingredient")` aus.
 pub(crate) fn free_cooking(reg: &mut Registry) {
     use city_content::{
         Actor, DurationSpec, ExecutionMode, GameDuration, Interaction, Interruptibility,
@@ -469,45 +469,15 @@ pub(crate) const HH_DISPLAY_2: ObjectId = ObjectId(24);
 /// Verkäufer der Haushalt-Testwelt (ohne Haushalt).
 pub(crate) const HH_SHOPKEEPER: AgentId = AgentId(4);
 
-/// Einkauf als Haushaltsaufgabe (Testfassung von Commit 7 des Entwurfs):
-/// Lebensmittel bis zum Ziel nehmen, an der Kasse bezahlen, heimgehen und
-/// in den Kühlschrank räumen.
-const HOUSEHOLD_TASKS: &str = r#"
-#![enable(implicit_some)]
-TasksFile(
-    tasks: [
-        Task(
-            id: "household.groceries",
-            name: "Lebensmittel einkaufen",
-            bind_at_start: { "shop": BestPlaceOfType("kiosk"), "home": Home },
-            conditions: [ AdmissionOpenOnArrival("$shop"), StaffOnDuty("$shop") ],
-            advertises: { "household": 40 },
-            allowed_in: ["shop"],
-            steps: [
-                Interact(id: "goods.take_groceries", at: "$shop", bind: "goods",
-                         compensate: ReturnGoods("$goods")),
-                Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
-                Interact(id: "checkout.pay", at: "$counter", discharges: ["$goods"]),
-                GoTo("$home"),
-                Interact(id: "pantry.store", at: "$home"),
-            ],
-            max_duration: Minutes(120),
-            household: Groceries,
-        ),
-    ],
-)
-"#;
-
 /// Testregistry der Haushaltsaufgaben: Testviertel mit Kiosk als Betrieb
 /// `kiosk` (Mo–Sa 08:00–18:00) und der Wohnung `apt_1` mit einem Haushalt aus
-/// `roles`; Lebensmittel `groceries` mit den Tags `ingredient` und `pantry`
-/// im Kiosk-Sortiment (Zielbestand `stock`), `goods.take_groceries`
-/// (`TakeGoodsForPantry`, höchstens 12 je Mitglied) an den Auslagen,
-/// `pantry.store` für den Tag `pantry` und der Task
-/// [`GROCERIES_TASK`]. Ohne Laufkundschaft.
+/// `roles`. Ware, Auslage und Task des Einkaufs ([`GROCERIES_TASK`]) kommen
+/// aus dem ausgelieferten Content; angepasst werden nur das Kiosk-Sortiment
+/// (`groceries` mit Zielbestand `stock`, stündliche Lieferung) und der
+/// Startvorrat (0: die Tests beginnen mit leerem Kühlschrank, wie Abnahme 1
+/// des Entwurfs). Ohne Laufkundschaft.
 pub(crate) fn household_registry(roles: &[&str], stock: u32) -> Registry {
-    use city_content::{OfferDef, Supply};
-    use city_core::rules::Effect;
+    use city_content::Supply;
     let mut reg =
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
     let members = roles
@@ -531,39 +501,20 @@ pub(crate) fn household_registry(roles: &[&str], stock: u32) -> Registry {
         );
     reg.load_district_str(&district).unwrap();
     reg.balance.businesses.walk_in.clear();
-    let groceries = reg.goods.get_mut("groceries").unwrap();
-    groceries.tags = ["groceries", "ingredient", "pantry"]
-        .map(String::from)
-        .to_vec();
-    let mut take = reg.interactions["goods.take_snack"].clone();
-    take.id = "goods.take_groceries".into();
-    take.name = "Lebensmittel aus dem Regal nehmen".into();
-    take.tags = vec!["goods.take_groceries".into()];
-    take.effects = vec![Effect::TakeGoodsForPantry {
-        good: "groceries".into(),
-        max_per_member: 12,
-    }];
-    reg.insert_interaction(take).unwrap();
-    reg.objects
-        .get_mut("kiosk_display")
-        .unwrap()
-        .interactions
-        .push("goods.take_groceries".into());
-    reg.interactions.get_mut("pantry.store").unwrap().effects =
-        vec![Effect::StoreGoods("pantry".into())];
-    reg.businesses
+    reg.balance.household.start_pantry_per_member = 0;
+    let offer = reg
+        .businesses
         .get_mut("kiosk")
         .unwrap()
         .assortment
-        .push(OfferDef {
-            good: "groceries".into(),
-            target: stock,
-            supply: Supply::Delivery {
-                every_hours: 1,
-                lead_minutes: 60,
-            },
-        });
-    reg.load_tasks_str(HOUSEHOLD_TASKS).unwrap();
+        .iter_mut()
+        .find(|o| o.good == "groceries")
+        .expect("`groceries` im Kiosk-Sortiment");
+    offer.target = stock;
+    offer.supply = Supply::Delivery {
+        every_hours: 1,
+        lead_minutes: 60,
+    };
     reg
 }
 

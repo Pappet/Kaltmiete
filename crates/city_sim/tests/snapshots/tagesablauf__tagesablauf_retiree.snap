@@ -9,28 +9,27 @@ Tag 1 (Monday)
   07:35–07:37  faucet.drink           a_flat_6_living
   07:37–07:46  shower.use             a_flat_6_bath
   07:46–07:51  toilet.use             a_flat_6_bath
-  07:51–08:13  stove.cook             a_flat_6_living
-  08:35–09:12  tv.watch               a_flat_6_living
-  11:02–11:21  kiosk.snack            kiosk_shop  Weg 11 min
-  13:46–13:56  kiosk.snack            kiosk_shop
-  13:56–14:12  toilet.use             a_flat_6_bath  Weg 11 min
-  14:12–21:37  bed.sleep              a_flat_6_bedroom  Weg 1 min
-  21:37–22:21  tv.watch               a_flat_6_living
-  22:21–22:31  shower.use             a_flat_6_bath
-  22:31–22:34  faucet.drink           a_flat_6_living
-  22:34–06:32  bed.sleep              a_flat_6_bedroom
+  07:51–08:20  food.cook              a_flat_6_living
+  08:35–09:29  tv.watch               a_flat_6_living
+  10:50–11:09  kiosk.snack            kiosk_shop  Weg 11 min
+  13:34–13:50  toilet.use             a_flat_6_bath  Weg 11 min
+  13:50–21:43  bed.sleep              a_flat_6_bedroom  Weg 1 min
+  21:43–21:45  faucet.drink           a_flat_6_living
+  21:45–21:58  shower.use             a_flat_6_bath
+  21:58–22:42  tv.watch               a_flat_6_living
+  22:42–06:28  bed.sleep              a_flat_6_bedroom
 
 Tag 2 (Tuesday)
-  06:32–07:45  bed.sleep              a_flat_6_bedroom
-  07:45–07:50  toilet.use             a_flat_6_bath  Weg 1 min
-  07:50–08:01  shower.use             a_flat_6_bath
-  08:01–08:19  bakery.breakfast       bakery_shop  Weg 12 min
-  08:45–09:51  tv.watch               a_flat_6_living  Weg 11 min
-  09:51–09:53  faucet.drink           a_flat_6_living
-  13:15–13:31  kiosk.snack            kiosk_shop  Weg 11 min
-  13:31–13:47  toilet.use             a_flat_6_bath  Weg 11 min
-  13:59–14:55  tv.watch               a_flat_6_living
-  14:55–22:20  bed.sleep              a_flat_6_bedroom
-  22:20–22:32  shower.use             a_flat_6_bath  Weg 1 min
-  22:32–22:35  faucet.drink           a_flat_6_living
-  22:41–läuft  bed.sleep              a_flat_6_bedroom
+  06:28–07:45  bed.sleep              a_flat_6_bedroom
+  07:45–08:01  shower.use             a_flat_6_bath  Weg 1 min
+  08:01–08:26  food.cook              a_flat_6_living
+  08:26–08:31  toilet.use             a_flat_6_bath
+  08:31–08:53  kiosk.snack            kiosk_shop  Weg 11 min
+  08:53–09:52  tv.watch               a_flat_6_living  Weg 11 min
+  10:34–10:58  kiosk.snack            kiosk_shop  Weg 11 min
+  13:57–14:02  kiosk.snack            kiosk_shop
+  14:02–21:53  bed.sleep              a_flat_6_bedroom  Weg 11 min
+  21:53–21:57  toilet.use             a_flat_6_bath  Weg 1 min
+  21:57–22:35  tv.watch               a_flat_6_living
+  22:35–22:45  shower.use             a_flat_6_bath
+  22:45–läuft  bed.sleep              a_flat_6_bedroom  Weg 1 min

@@ -56,7 +56,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "cook", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
             ],
-            interactions: ["stove.cook"],
+            interactions: ["stove.cook", "stove.cook_player"],
             price: 340,
         ),
         ObjectType(
@@ -224,7 +224,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "customer", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Customer),
             ],
-            interactions: ["goods.take_snack", "goods.take_tools", "goods.take_spare_parts"],
+            interactions: ["goods.take_snack", "goods.take_tools", "goods.take_spare_parts", "goods.take_groceries"],
             price: 300,
         ),
         // Stehtisch (Issue #49, F7 aus Notiz 0024): Essen vor Ort, nicht am
@@ -257,7 +257,8 @@ ObjectsFile(
             price: 150,
         ),
         // Kühlschrank (Issue #49, F6 aus #61): Vorrat des Haushalts. Kein
-        // Pflichtobjekt einer Wohnung (`validation.ron`).
+        // Pflichtobjekt einer Wohnung (`validation.ron`). `pantry.take` holt
+        // eine eigene Zutat für `food.cook` (Issue #52).
         ObjectType(
             id: "fridge",
             name: "Kühlschrank",
@@ -267,7 +268,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "use", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
             ],
-            interactions: ["pantry.store", "food.eat"],
+            interactions: ["pantry.store", "pantry.take", "food.eat"],
             price: 400,
         ),
     ],

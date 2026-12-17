@@ -126,6 +126,62 @@ TasksFile(
             ],
             max_duration: Minutes(60),
         ),
+        // Kochen mit Vorrat (Issue #52, #61 Q6): eine eigene Zutat aus dem
+        // Kühlschrank holen, dann am Herd kochen. Ohne Zutat scheitert die
+        // Schätzung, dann ist der Task kein Kandidat. `bind: "zutat"` bindet
+        // die Zutat als Ware; `stove.cook` verbraucht genau sie (Ware des
+        // Tasks zuerst). Keine Kompensation: Die Zutat ist eigene, bezahlte
+        // Ware. Eine nach Abbruch getragene verbraucht das nächste Kochen,
+        // oder `pantry.put_away` bringt sie zurück.
+        Task(
+            id: "food.cook",
+            name: "Kochen",
+            bind_at_start: { "home": Home },
+            advertises: { "hunger": 65 },
+            allowed_in: ["eat", "cook", "dinner"],
+            steps: [
+                Interact(id: "pantry.take", at: "$home", bind: "zutat"),
+                Interact(id: "stove.cook", at: "$home"),
+            ],
+            max_duration: Minutes(45),
+        ),
+        // Haushaltsaufgabe Einkauf (Issue #52, Notiz 0027): Zutaten am Kiosk
+        // für den Haushalt. Kandidat nur für die Zuständige bzw. bei offener
+        // Aufgabe für jedes nicht ausgeschlossene Mitglied. Mit dem Bezahlen
+        // ist die Aufgabe erledigt; danach geht es heim zum Einräumen.
+        Task(
+            id: "household.groceries",
+            name: "Einkaufen für den Haushalt",
+            household: Groceries,
+            bind_at_start: { "shop": BestPlaceOfType("kiosk"), "home": Home },
+            conditions: [ AdmissionOpenOnArrival("$shop"), StaffOnDuty("$shop") ],
+            advertises: { "household": 40 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "goods.take_groceries", at: "$shop", bind: "goods",
+                         compensate: ReturnGoods("$goods")),
+                Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
+                Interact(id: "checkout.pay", at: "$counter", discharges: ["$goods"]),
+                GoTo("$home"),
+                Interact(id: "pantry.store", at: "$home"),
+            ],
+            max_duration: Minutes(120),
+        ),
+        // Eigene Vorratsware aus der Tasche nach Hause bringen (Issue #52):
+        // fängt Abbrüche nach dem Bezahlen auf. Kandidat nur, wenn der Agent
+        // eigene Ware mit Tag `pantry` trägt (Vorprüfung vor der Schätzung).
+        Task(
+            id: "pantry.put_away",
+            name: "Vorräte einräumen",
+            bind_at_start: { "home": Home },
+            advertises: { "household": 15 },
+            allowed_in: ["shop", "eat", "cook", "dinner", "leisure", "rest", "hygiene", "morning"],
+            steps: [
+                GoTo("$home"),
+                Interact(id: "pantry.store", at: "$home"),
+            ],
+            max_duration: Minutes(60),
+        ),
         // Baustein: jetzt essen, wenn der Hunger es rechtfertigt.
         Task(
             id: "food.eat_now",

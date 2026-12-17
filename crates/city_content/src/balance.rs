@@ -93,7 +93,7 @@ impl Default for HouseholdBalance {
     /// Ausgelieferte Werte (Entwurf #52, 2.7; Festlegungen O2, O9, O16).
     fn default() -> Self {
         Self {
-            start_pantry_per_member: 4,
+            start_pantry_per_member: 6,
             daily_portions_per_member: 3,
             reserve_per_member: 2,
             open_extra_days: 1,
@@ -417,7 +417,7 @@ mod tests {
             Money::from_euros(75)
         );
         assert_eq!(def.household.daily_portions_per_member, 3);
-        assert_eq!(def.household.start_pantry_per_member, 4);
+        assert_eq!(def.household.start_pantry_per_member, 6);
         def.validate().unwrap();
     }
 

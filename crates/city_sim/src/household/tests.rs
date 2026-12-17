@@ -4,12 +4,14 @@ use super::*;
 use crate::ai::{DecisionOutcome, DecisionTrigger};
 use crate::day_plan::{BlockHardness, BlockKind, PlanBlock};
 use crate::execution::{CurrentTask, TaskEventKind};
+use crate::goods::ItemLocation;
 use crate::scheduler::{AgentIndex, SimLod, WakeQueue};
 use crate::test_support::{GROCERIES_TASK, HH_FRIDGE, drain_household, place, set_needs};
 use crate::test_support::{
     household_members, household_registry, household_world, household_world_from,
 };
 use crate::world::SimWorld;
+use city_core::ItemId;
 use proptest::prelude::*;
 use std::path::Path;
 
@@ -313,17 +315,28 @@ fn shift_workers_only_get_open_chore_and_expire() {
     assert_eq!(chores(&sim).counters.opened[&HouseholdKind::Groceries], 1);
 }
 
-/// Mini-Viertel mit dem echten Content: Ohne Task mit `household` bleibt
-/// der Zustand leer (Neutralität bis Commit 7).
+/// Mini-Viertel mit dem echten Content, aber ohne Task mit `household`:
+/// Der Zustand bleibt leer, und es gibt keinen Startvorrat (Entwurf 5.4,
+/// 8.4).
 #[test]
 fn mini_without_household_tasks_stays_default() {
-    let reg =
+    let mut reg =
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    for task in reg.tasks.values_mut() {
+        task.household = None;
+    }
     let mut sim = SimWorld::new(1, &reg);
     sim.populate_district(&reg, "mini").unwrap();
     sim.run_until(SimTime::at(1, 6, 0), true);
     assert!(sim.world().resource::<ChoreRules>().kinds.is_empty());
     assert_eq!(chores(&sim), &HouseholdChores::default());
+    // Ohne Einkaufsaufgabe kein Startvorrat in den Wohnungen.
+    assert!(
+        sim.world()
+            .resource::<crate::goods::Items>()
+            .iter()
+            .all(|(_, item)| !matches!(item.owner, Some(AccountId::Household(_))))
+    );
 }
 
 /// Der Zustand geht in `state_hash` ein.
@@ -1001,4 +1014,110 @@ fn in_progress_always_has_a_task() {
     }
     assert!(seen > 0, "nie in Arbeit gesehen");
     assert!(chores(&sim).counters.done[&HouseholdKind::Groceries] >= 3);
+}
+
+// ---------------------------------------------------------------------------
+// Startvorrat (Entwurf 8.4, 14.2)
+// ---------------------------------------------------------------------------
+
+fn mini_world() -> (Registry, SimWorld) {
+    let reg =
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    let mut sim = SimWorld::new(1, &reg);
+    sim.populate_district(&reg, "mini").unwrap();
+    (reg, sim)
+}
+
+fn household_items(sim: &SimWorld) -> Vec<(ItemId, HouseholdId, Item)> {
+    sim.world()
+        .resource::<Items>()
+        .iter()
+        .filter_map(|(id, item)| match item.owner {
+            Some(AccountId::Household(hh)) => Some((id, hh, item.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Je Haushalt in `mini` genau ein Posten eigener Zutaten
+/// (`start_pantry_per_member` je Mitglied) im Kühlschrank der eigenen
+/// Wohnung; die Item-IDs folgen der `HouseholdId`.
+#[test]
+fn start_pantry_lands_in_fridge_in_household_order() {
+    let (reg, sim) = mini_world();
+    let per_member = reg.balance.household.start_pantry_per_member;
+    assert!(per_member > 0);
+    let world = sim.world();
+    let households = world.resource::<Households>();
+    let own = household_items(&sim);
+    assert_eq!(own.len(), households.0.len(), "{own:?}");
+    let mut last = None;
+    for ((id, hh, item), (&expected, household)) in own.iter().zip(&households.0) {
+        assert_eq!(*hh, expected, "Reihenfolge nach HouseholdId");
+        assert!(last < Some(*id));
+        last = Some(*id);
+        assert_eq!(item.good, "groceries");
+        assert_eq!(item.status, ItemStatus::Owned);
+        assert_eq!(item.qty, per_member * household.members.len() as u32);
+        let ItemLocation::InObject { object } = item.location else {
+            panic!("nicht im Objekt: {item:?}");
+        };
+        let entity = world.resource::<crate::objects::ObjectIndex>().0[&object];
+        let so = world.get::<crate::objects::SmartObject>(entity).unwrap();
+        assert_eq!(so.type_id, "fridge");
+        assert!(
+            world
+                .resource::<PlaceIndex>()
+                .places_in_unit(household.home)
+                .contains(&so.place)
+        );
+        assert_eq!(pantry_stock(world, *hh), item.qty);
+    }
+}
+
+/// Der Startvorrat entsteht nach dem Startbestand der Betriebe: Alle
+/// Posten der Betriebe haben kleinere Item-IDs (Entwurf 8.4, #51).
+#[test]
+fn start_pantry_after_business_initial_stock() {
+    let (_, sim) = mini_world();
+    let first_household = household_items(&sim)
+        .first()
+        .map(|&(id, ..)| id)
+        .expect("Startvorrat");
+    let business: Vec<ItemId> = sim
+        .world()
+        .resource::<Items>()
+        .iter()
+        .filter(|(_, item)| matches!(item.owner, Some(AccountId::Business(..))))
+        .map(|(id, _)| id)
+        .collect();
+    assert!(!business.is_empty());
+    assert!(business.iter().all(|&id| id < first_household));
+}
+
+/// Der Startvorrat zählt als `CreateReason::Initial`, ohne Verkauf und
+/// ohne Buchung.
+#[test]
+fn start_pantry_is_counted_as_initial() {
+    let (_, sim) = mini_world();
+    let in_pantries: u64 = household_items(&sim)
+        .iter()
+        .map(|(_, _, item)| u64::from(item.qty))
+        .sum();
+    let items = sim.world().resource::<Items>();
+    let groceries: u64 = items
+        .iter()
+        .filter(|(_, item)| item.good == "groceries")
+        .map(|(_, item)| u64::from(item.qty))
+        .sum();
+    let counters = items.counters();
+    assert_eq!(
+        counters.created[&("groceries".to_owned(), CreateReason::Initial)],
+        groceries
+    );
+    assert!(
+        in_pantries > 0 && in_pantries < groceries,
+        "Kiosk und Haushalte"
+    );
+    assert!(counters.sold.is_empty());
 }

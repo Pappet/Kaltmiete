@@ -1300,17 +1300,16 @@ fn fallback_only_interactions(reg: &Registry) -> BTreeSet<String> {
         .collect()
 }
 
-/// Auf dem echten Content ist genau `pantry.store` ein reiner Ausweichzweig
-/// (in `shop.buy_bread` hinter `food.eat_now`). Kommt eine weitere
-/// Interaktion dazu, prüft der Wochen-Test sie nur noch über die Vereinigung
-/// der Seeds; das soll eine bewusste Änderung sein.
+/// Auf dem echten Content gibt es keinen reinen Ausweichzweig mehr:
+/// `pantry.store` steht in `shop.buy_bread` hinter `food.eat_now`, seit
+/// Issue #52 aber auch als fester Schritt in `household.groceries` und
+/// `pantry.put_away`. Kommt ein reiner Ausweichzweig dazu, prüft der
+/// Wochen-Test ihn nur noch über die Vereinigung der Seeds; das soll eine
+/// bewusste Änderung sein.
 #[test]
 fn fallback_only_interactions_of_the_content() {
     let reg = registry();
-    assert_eq!(
-        fallback_only_interactions(&reg),
-        BTreeSet::from(["pantry.store".to_owned()])
-    );
+    assert_eq!(fallback_only_interactions(&reg), BTreeSet::new());
 }
 
 /// Issue #46 (Notiz 0017): Jede NPC-Interaktion eines im Mini-Viertel
@@ -1319,8 +1318,9 @@ fn fallback_only_interactions_of_the_content() {
 /// Hauptbedürfnis nie spürbar wird.
 ///
 /// Ausnahme (Notiz 0025, E4): Interaktionen, die nur als spätere Alternative
-/// eines `FirstOf` erreichbar sind ([`fallback_only_interactions`], heute
-/// `pantry.store`), müssen nur auf **einem** der Seeds 1–3 starten. Ob ein
+/// eines `FirstOf` erreichbar sind ([`fallback_only_interactions`]; bis
+/// Issue #52 `pantry.store`, heute keine), müssen nur auf **einem** der
+/// Seeds 1–3 starten. Ob ein
 /// solcher Zweig kommt, entscheidet der Zustand im Moment des `FirstOf`
 /// (`pantry.store` nur, wenn jemand satt mit Brot heimkommt), nicht die
 /// Anlass-Regel. Je Seed hinge der Test an wenigen Würfen: Ohne zweiten

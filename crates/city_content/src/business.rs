@@ -583,7 +583,7 @@ DistrictDef(
             reg.businesses.keys().collect::<Vec<_>>(),
             ["bakery", "kiosk"]
         );
-        assert_eq!(reg.businesses["kiosk"].assortment.len(), 3);
+        assert_eq!(reg.businesses["kiosk"].assortment.len(), 4);
         let reg = with_shop(|_| {});
         assert_eq!(findings(&reg), Vec::<String>::new());
     }

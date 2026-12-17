@@ -728,6 +728,11 @@ impl SimWorld {
         for (id, ty, place) in plan.objects {
             self.spawn_object(id, &ty, place)?;
         }
+        let pantry_starts: Vec<(HouseholdId, Option<u32>)> = plan
+            .households
+            .iter()
+            .map(|h| (h.household.id, h.start.pantry_per_member))
+            .collect();
         for hh in plan.households {
             for r in hh.residents {
                 let entity = self.spawn_agent_with_role(r.id, r.role, r.workplace)?;
@@ -756,6 +761,9 @@ impl SimWorld {
         }
         // Betriebe nach den Konten: Katalog, heute und ggf. morgen (Issue #51).
         crate::business::add_district(&mut self.world, registry, district);
+        // Startvorrat der Haushalte nach dem Startbestand der Betriebe
+        // (Issue #52, Entwurf 8.4): Die Reihenfolge legt die Item-IDs fest.
+        crate::household::stock_start_pantry(&mut self.world, &pantry_starts);
         Ok(summary)
     }
 

@@ -97,6 +97,10 @@ pub struct ChoreKind {
     /// Preis eines Stücks der Ware, die der Task aus einer Auslage nimmt
     /// (`TakeGoods`, `TakeGoodsForPantry`); 0, wenn er nichts kauft.
     pub price: Money,
+    /// Die Ware, die der Task aus einer Auslage nimmt; `None`, wenn er
+    /// nichts kauft. Für [`HouseholdKind::Groceries`] ist sie auch die Ware
+    /// des Startvorrats ([`stock_start_pantry`]).
+    pub good: Option<String>,
 }
 
 impl ChoreKind {
@@ -111,7 +115,8 @@ impl ChoreKind {
             .collect();
         place_kinds.sort();
         place_kinds.dedup();
-        let price = bought_good(registry, &def.steps)
+        let good = bought_good(registry, &def.steps);
+        let price = good
             .and_then(|good| registry.goods.get(good))
             .map_or(Money::ZERO, |g| g.price);
         Self {
@@ -119,6 +124,7 @@ impl ChoreKind {
             allowed_in: def.allowed_in.clone(),
             place_kinds,
             price,
+            good: good.map(str::to_owned),
         }
     }
 }
@@ -772,6 +778,74 @@ pub fn pantry_stock(world: &World, household: HouseholdId) -> u32 {
         .map(|(_, item)| item.qty)
         .fold(0, u32::saturating_add);
     in_objects.saturating_add(carried)
+}
+
+/// Objekt-Tag des Vorratsorts einer Wohnung (Kühlschrank, Entwurf 8.4).
+pub const FOOD_STORE_TAG: &str = "food_store";
+
+/// Startvorrat beim Bevölkern (Entwurf 8.4): je Haushalt aus `households`
+/// `pantry_per_member` (sonst `start_pantry_per_member` aus der Balance) mal
+/// Mitglieder Portionen der Einkaufsware ([`ChoreKind::good`] der Art
+/// [`HouseholdKind::Groceries`]) als eigene Ware im Objekt mit Tag
+/// [`FOOD_STORE_TAG`] und der kleinsten `ObjectId` der Wohnung,
+/// `CreateReason::Initial`, ohne Buchung. Haushalte in `HouseholdId`-
+/// Reihenfolge, ein Batch; aufzurufen nach dem Startbestand der Betriebe,
+/// damit die Item-IDs fest liegen. Ohne Einkaufsaufgabe im Content, ohne
+/// Kühlschrank oder mit Menge 0 entsteht nichts.
+pub(crate) fn stock_start_pantry(world: &mut World, households: &[(HouseholdId, Option<u32>)]) {
+    let rules = world.resource::<ChoreRules>();
+    let Some(good) = rules
+        .kinds
+        .get(&HouseholdKind::Groceries)
+        .and_then(|k| k.good.clone())
+    else {
+        return;
+    };
+    let default = rules.balance.start_pantry_per_member;
+    let mut ordered = households.to_vec();
+    ordered.sort_unstable_by_key(|&(id, _)| id);
+    let mut changes = Vec::new();
+    {
+        let objects = world.resource::<crate::objects::ObjectCatalog>();
+        let by_place = &world.resource::<ObjectsByPlace>().0;
+        let places = world.resource::<PlaceIndex>();
+        let all = world.resource::<Households>();
+        for (id, per_member) in ordered {
+            let Some(hh) = all.0.get(&id) else { continue };
+            let members = u32::try_from(hh.members.len()).unwrap_or(u32::MAX);
+            let qty = per_member.unwrap_or(default).saturating_mul(members);
+            if qty == 0 {
+                continue;
+            }
+            let store = places
+                .places_in_unit(hh.home)
+                .iter()
+                .filter_map(|p| by_place.get(p))
+                .flatten()
+                .filter(|&&(_, entity)| {
+                    world
+                        .get::<crate::objects::SmartObject>(entity)
+                        .and_then(|o| objects.objects.get(&o.type_id))
+                        .is_some_and(|t| t.tags.iter().any(|tag| tag == FOOD_STORE_TAG))
+                })
+                .map(|&(object, _)| object)
+                .min();
+            let Some(object) = store else { continue };
+            changes.push(ItemChange::Create {
+                good: good.clone(),
+                qty,
+                owner: Some(AccountId::Household(id)),
+                status: ItemStatus::Owned,
+                at: crate::goods::ItemLocation::InObject { object },
+                reason: CreateReason::Initial,
+            });
+        }
+    }
+    if changes.is_empty() {
+        return;
+    }
+    let applied = world.resource_mut::<Items>().apply(&changes);
+    debug_assert!(applied.is_ok(), "Startvorrat abgelehnt: {applied:?}");
 }
 
 /// Fehlmenge bis zum Ziel der aktiven Aufgabe; 0 ohne aktive Aufgabe.

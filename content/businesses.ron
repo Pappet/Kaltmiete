@@ -26,6 +26,13 @@ BusinessesFile(
                 // Selbstreparatur damit kommt mit 5.3.
                 Offer(good: "tools", target: 3, supply: Delivery(every_hours: 24, lead_minutes: 120)),
                 Offer(good: "spare_parts", target: 5, supply: Delivery(every_hours: 24, lead_minutes: 120)),
+                // Issue #52: Zutaten für den Haushalt (`household.groceries`).
+                // Samstags kaufen fast alle Haushalte für zwei Tage ein. Mit
+                // dem Entwurfswert (40 Stück alle 2 h) war die Auslage am
+                // Samstagvormittag bis zur nächsten Lieferung leer, und
+                // Haushalte, die nur samstags einkaufen können, gingen leer
+                // aus (Messung zu Commit 7 von #52, Seeds 1–36).
+                Offer(good: "groceries", target: 80, supply: Delivery(every_hours: 1, lead_minutes: 60)),
             ],
         ),
     ],

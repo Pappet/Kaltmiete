@@ -63,6 +63,10 @@ InteractionsFile(
             ],
             advertises: { "hygiene": 100, "comfort": 10 },
         ),
+        // Kochen verbraucht eine Zutat (Issue #52, #61 Q6): eine Portion je
+        // Person (O15), zuerst die Zutat des laufenden Tasks, dann andere
+        // getragene. Nur NPCs: `food.cook` (`tasks.ron`) holt die Zutat aus
+        // dem Kühlschrank. Den Spieler bedient `stove.cook_player`.
         Interaction(
             id: "stove.cook",
             name: "Kochen und essen",
@@ -70,7 +74,26 @@ InteractionsFile(
             actors: [ Actor(slot: "cook", animation: "cook_stand") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Minutes(15), Minutes(30)),
-            modes: [Npc, PlayerActive, PlayerAuto],
+            modes: [Npc],
+            interruptible: Priority(40),
+            effects: [
+                ConsumeTag("ingredient"),
+                ChangeNeed("hunger", 65),
+                ChangeNeed("energy", -3),
+            ],
+            advertises: { "hunger": 65 },
+        ),
+        // Kochen für den Spieler ohne Zutat (Issue #52, O5): Der Spieler hat
+        // bis 4.1 keinen Haushalt, keine Kasse und keinen Vorrat. Fällt mit
+        // 4.1 weg.
+        Interaction(
+            id: "stove.cook_player",
+            name: "Kochen und essen",
+            tags: ["eat", "cook", "dinner"],
+            actors: [ Actor(slot: "cook", animation: "cook_stand") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Minutes(15), Minutes(30)),
+            modes: [PlayerActive, PlayerAuto],
             interruptible: Priority(40),
             effects: [
                 ChangeNeed("hunger", 65),
@@ -319,6 +342,22 @@ InteractionsFile(
             effects: [ TakeGoods("spare_parts") ],
             advertises: {},
         ),
+        // Zutaten für den Haushalt aus dem Regal nehmen (Issue #52). Menge
+        // aus dem Bedarf des Haushalts bis zum Ziel der Aufgabe, höchstens 12
+        // je Mitglied, so viel der Posten hat und die Kasse bezahlen kann.
+        // Nur NPCs in Tasks (Notiz 0025: kein `ReturnGoods` ohne Task).
+        Interaction(
+            id: "goods.take_groceries",
+            name: "Lebensmittel aus dem Regal nehmen",
+            tags: ["goods.take_groceries"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(20), Seconds(40)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoodsForPantry(good: "groceries", max_per_member: 12) ],
+            advertises: {},
+        ),
         // Bezahlen an der Kasse (Issue #49): zwei Akteure wie
         // `counter.handover` (#48). Die Kundin steht zuerst; nur ihr Slot
         // prüft die Waren-Bedingungen und zahlt (eine Buchung Haushalt →
@@ -339,7 +378,8 @@ InteractionsFile(
             effects: [ PayForGoods, ChangeNeed("social", 2) ],
             advertises: { "duty": 40 },
         ),
-        // Eigene Ware mit Tag `food` aus der Tasche in den Kühlschrank.
+        // Eigene Ware mit Tag `pantry` (Brot, Zutaten; Issue #52) aus der
+        // Tasche in den Kühlschrank.
         Interaction(
             id: "pantry.store",
             name: "Vorrat einräumen",
@@ -349,7 +389,22 @@ InteractionsFile(
             duration: Range(Seconds(20), Seconds(60)),
             modes: [Npc, PlayerActive, PlayerAuto],
             interruptible: Always,
-            effects: [ StoreGoods("food") ],
+            effects: [ StoreGoods("pantry") ],
+            advertises: {},
+        ),
+        // Eine Portion eigener Zutaten aus dem Kühlschrank in die Tasche
+        // (Issue #52). Schritt von `food.cook`. Kein Tag `eat`, sonst zählte
+        // der Report eine Mahlzeit.
+        Interaction(
+            id: "pantry.take",
+            name: "Zutat aus dem Kühlschrank holen",
+            tags: ["pantry.take"],
+            actors: [ Actor(slot: "use", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeOwnGoods("ingredient") ],
             advertises: {},
         ),
         // Ein Stück eigene Ware mit Tag `food` essen: zuerst die Ware des

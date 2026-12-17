@@ -1418,6 +1418,7 @@ mod tests {
     fn own_and_received_goods_bind_items_without_compensation() {
         let reg = || {
             let mut reg = crate::goods::fixture();
+            crate::goods::add_unsold_good(&mut reg, "test_parcel");
             add_interaction(
                 &mut reg,
                 "pantry.store",
@@ -1429,7 +1430,7 @@ mod tests {
                 "pantry.store",
                 "test.receive",
                 vec![Effect::ReceiveGoods {
-                    good: "groceries".into(),
+                    good: "test_parcel".into(),
                     per_member: 12,
                 }],
             );

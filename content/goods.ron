@@ -9,7 +9,8 @@ GoodsFile(
         Good(
             id: "bread",
             name: "Brot",
-            tags: ["food", "bread"],
+            // `pantry` (Issue #52): darf in den Kühlschrank (`pantry.store`).
+            tags: ["food", "bread", "pantry"],
             price: 350,          // 3,50 €
             purchase_price: 120, // Großhandel (Lieferung, Zutaten; 2.5)
             gains: { "hunger": 35 },
@@ -30,14 +31,16 @@ GoodsFile(
             purchase_price: 110,
             gains: { "hunger": 35, "thirst": 35 },
         ),
-        // Vorrat für das Kochen (2.6). In #49 nur als Typ vorhanden, keine
-        // Auslage führt ihn.
+        // Vorrat für das Kochen (Issue #52, 2.6): eine Portion ist eine
+        // gekochte Mahlzeit. `ingredient` verbraucht `stove.cook`, `pantry`
+        // darf in den Kühlschrank. Nie `food`: roh gegessen wird sie nicht.
+        // Preis 2,50 € (O1): Kochen (Hunger +65) ist billiger als Brot.
         Good(
             id: "groceries",
             name: "Lebensmittel (Vorrat)",
-            tags: ["groceries"],
-            price: 600,
-            purchase_price: 350,
+            tags: ["groceries", "ingredient", "pantry"],
+            price: 250,
+            purchase_price: 140,
             gains: {},
         ),
         // Kiosk-Sortiment (Issue #51, Notiz 0010): Ware ohne Verzehr. Die

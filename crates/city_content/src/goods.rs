@@ -443,6 +443,15 @@ pub(crate) fn fixture() -> Registry {
     reg
 }
 
+/// Legt eine Ware `id` an (Kopie von `groceries`), die in keinem Sortiment
+/// steht: Ziel von `ReceiveGoods` in Tests (Issue #52).
+#[cfg(test)]
+pub(crate) fn add_unsold_good(reg: &mut Registry, id: &str) {
+    let mut good = reg.goods["groceries"].clone();
+    good.id = id.into();
+    reg.goods.insert(id.into(), good);
+}
+
 /// Alle Befunde von `Registry::check` als „Regel Bereich: Meldung“.
 #[cfg(test)]
 pub(crate) fn findings(reg: &Registry) -> Vec<String> {
@@ -734,8 +743,11 @@ mod tests {
     /// Issue #52 (Entwurf 2.8): Ladeprüfung der neuen Waren-Effekte.
     #[test]
     fn household_goods_effects_are_checked() {
+        // `groceries` steht seit Commit 7 im Kiosk-Sortiment; erhaltene Ware
+        // braucht eine Ware ohne Sortiment.
         let with = |id: &str, effect: Effect| {
             let mut reg = fixture();
+            add_unsold_good(&mut reg, "test_parcel");
             interaction(&mut reg, id).effects = vec![effect];
             reg
         };
@@ -751,7 +763,7 @@ mod tests {
         for (id, effect) in [
             ("goods.take_bread", pantry("groceries", 12)),
             ("pantry.store", Effect::TakeOwnGoods("food".into())),
-            ("pantry.store", receive("groceries", 12)),
+            ("pantry.store", receive("test_parcel", 12)),
         ] {
             assert_eq!(findings(&with(id, effect)), Vec::<String>::new());
         }
@@ -777,15 +789,15 @@ mod tests {
             "ReceiveGoods: unbekannter Warentyp `brot`",
         );
         only(
-            &with("pantry.store", receive("groceries", 0)),
-            "ReceiveGoods: per_member für `groceries` muss mindestens 1 sein",
+            &with("pantry.store", receive("test_parcel", 0)),
+            "ReceiveGoods: per_member für `test_parcel` muss mindestens 1 sein",
         );
         only(
             &with("pantry.store", receive("snack", 3)),
             "ReceiveGoods: `snack` steht im Sortiment von `kiosk`",
         );
         // Waren-Effekte werben keine Bedürfnisse.
-        let mut reg = with("pantry.store", receive("groceries", 12));
+        let mut reg = with("pantry.store", receive("test_parcel", 12));
         interaction(&mut reg, "pantry.store")
             .advertises
             .insert("hunger".into(), 10);

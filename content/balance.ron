@@ -102,8 +102,11 @@ Balance(
     // Portionen sind Stück der Zutat; Zeiten in Spielminuten.
     household: (
         // Startvorrat im Kühlschrank je Mitglied, falls Viertel oder Szenario
-        // nichts anderes sagen (O9: Messung entscheidet).
-        start_pantry_per_member: 4,
+        // nichts anderes sagen (O9: Messung entscheidet). 6 statt 4: Mit 4
+        // reichte der Vorrat von Haushalten, die nur samstags einkaufen
+        // können (Verkäufer und Pendler, `b_flat_6`), nicht bis zum ersten
+        // Samstag (Messung zu Commit 7 von #52, Seeds 1–36).
+        start_pantry_per_member: 6,
         // Auslöser: Portionen je Mitglied und Tag bis zur nächsten Öffnung.
         // Hunger sinkt rund 6 je Stunde, Kochen bringt 65, also rund 2,2
         // Portionen am Tag, wenn nur gekocht wird (O16).

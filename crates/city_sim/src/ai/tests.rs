@@ -1206,21 +1206,265 @@ fn customer_window_steers_arrival_and_admission() {
     ));
 }
 
-/// Issue #52 (Entwurf 3.5, K10): `free_cooking` setzt `stove.cook` auf die
-/// Fassung ohne Zutat. Solange der Content sie so ausliefert, ändert die
-/// Fixture nichts.
+/// Issue #52 (Entwurf 3.5, K10): Seit `stove.cook` eine Zutat verbraucht,
+/// unterscheidet sich `free_cooking` vom Content: ohne `ConsumeTag`, auch für
+/// den Spieler. Die Registry bleibt gültig.
 #[test]
-fn free_cooking_matches_shipped_stove_cook_for_now() {
+fn free_cooking_differs_from_shipped_stove_cook() {
     let shipped = registry();
     let mut reg = registry();
     free_cooking(&mut reg);
-    assert_eq!(
-        reg.interactions["stove.cook"],
+    let free = &reg.interactions["stove.cook"];
+    assert_ne!(free, &shipped.interactions["stove.cook"]);
+    assert!(
         shipped.interactions["stove.cook"]
+            .effects
+            .contains(&city_core::rules::Effect::ConsumeTag("ingredient".into()))
+    );
+    assert!(
+        !free
+            .effects
+            .iter()
+            .any(|e| matches!(e, city_core::rules::Effect::ConsumeTag(_)))
     );
     assert_eq!(
-        reg.objects["stove"].interactions,
-        shipped.objects["stove"].interactions
+        free.advertises,
+        shipped.interactions["stove.cook"].advertises
     );
     reg.validate().unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// Kochen mit Vorrat (Issue #52, Entwurf 3, 14.2)
+// ---------------------------------------------------------------------------
+
+use crate::execution::TaskEventKind;
+use crate::goods::{CarrySlot, CreateReason, ItemChange, ItemLocation, ItemStatus, Items};
+use crate::test_support::household_members;
+use city_content::ExecutionMode;
+
+/// Herd der Kochwelt.
+const COOK_STOVE: ObjectId = ObjectId(2);
+
+/// Kochwelt: Haushalt aus einem Arbeitslosen in `apt_1` mit Kühlschrank
+/// ([`HH_FRIDGE`]) und Herd ([`COOK_STOVE`]) im Wohnraum, `pantry`
+/// Portionen Startvorrat; Montag 12:00, vor jeder Haushaltsaufgabe. Liefert
+/// die Welt, den Agenten und seine Entity.
+fn cook_world(pantry: u32) -> (SimWorld, AgentId, Entity) {
+    let mut reg = household_registry(&["unemployed"], 30);
+    reg.balance.household.start_pantry_per_member = pantry;
+    let mut sim = household_world_from(&reg, 3, SimTime::at(0, 12, 0));
+    let living = place(&sim, "apt_1_living");
+    sim.spawn_object(COOK_STOVE, "stove", living).unwrap();
+    let (_, members) = household_members(&sim);
+    let id = members[0];
+    let entity = sim.world().resource::<AgentIndex>().0[&id];
+    set_needs(&mut sim, entity, &[("hunger", 15.0)]);
+    (sim, id, entity)
+}
+
+fn fridge_qty(sim: &SimWorld) -> u32 {
+    sim.world()
+        .resource::<Items>()
+        .in_object(HH_FRIDGE)
+        .map(|(_, i)| i.qty)
+        .sum()
+}
+
+fn carried_qty(sim: &SimWorld, id: AgentId) -> u32 {
+    sim.world()
+        .resource::<Items>()
+        .carried_by(id)
+        .map(|(_, i)| i.qty)
+        .sum()
+}
+
+fn consumed_groceries(sim: &SimWorld) -> u64 {
+    sim.world()
+        .resource::<Items>()
+        .counters()
+        .consumed
+        .get("groceries")
+        .copied()
+        .unwrap_or(0)
+}
+
+fn candidate_ids(sim: &SimWorld, id: AgentId) -> Vec<String> {
+    candidates_for_test(sim.world(), id)
+        .into_iter()
+        .map(|c| c.task_id)
+        .collect()
+}
+
+/// `food.cook` nimmt genau eine Portion aus dem Kühlschrank und verbraucht
+/// sie am Herd (Entwurf 3.1): Vorrat −1, Verbrauch +1, Hunger +65.
+#[test]
+fn cook_task_consumes_one_portion() {
+    let (mut sim, id, entity) = cook_world(2);
+    assert_eq!(fridge_qty(&sim), 2);
+    assert!(candidate_ids(&sim, id).iter().any(|t| t == "food.cook"));
+    let (_, outcome) = begin_candidate_for_test(sim.world_mut(), id, "food.cook").unwrap();
+    assert!(
+        matches!(
+            outcome,
+            DecisionOutcome::Started { .. } | DecisionOutcome::Travelling { .. }
+        ),
+        "{outcome:?}"
+    );
+    let mut events = Vec::new();
+    run_until_event(&mut sim, &mut events, |e| {
+        e.agent == id && e.task_id == "food.cook" && matches!(e.kind, TaskEventKind::Finished)
+    });
+    assert_eq!(fridge_qty(&sim), 1);
+    assert_eq!(carried_qty(&sim, id), 0);
+    assert_eq!(consumed_groceries(&sim), 1);
+    let hunger = sim.world().get::<Needs>(entity).unwrap().values["hunger"];
+    assert!(hunger > 70.0, "Hunger {hunger}");
+}
+
+/// Ohne Vorrat ist Kochen kein Kandidat, weder als Task noch am Herd
+/// (Entwurf 3.1, 5.12).
+#[test]
+fn no_cook_candidate_without_pantry() {
+    let (sim, id, _) = cook_world(0);
+    let ids = candidate_ids(&sim, id);
+    assert!(
+        !ids.iter().any(|t| t == "food.cook" || t == "stove.cook"),
+        "{ids:?}"
+    );
+}
+
+/// Der Herd verbraucht die in `pantry.take` gebundene Zutat aus der Tasche,
+/// nicht den Rest im Kühlschrank (Entwurf 3.1: Task-Ware zuerst).
+#[test]
+fn cook_consumes_the_bound_ingredient() {
+    let (mut sim, id, _) = cook_world(3);
+    begin_candidate_for_test(sim.world_mut(), id, "food.cook").unwrap();
+    let mut events = Vec::new();
+    run_until_event(&mut sim, &mut events, |e| {
+        e.agent == id
+            && matches!(e.kind, TaskEventKind::Arrived { .. })
+            && e.interaction_id.as_deref() == Some("stove.cook")
+    });
+    // Beim Kochen: eine Portion in der Tasche, zwei im Kühlschrank.
+    assert_eq!(carried_qty(&sim, id), 1);
+    assert_eq!(fridge_qty(&sim), 2);
+    run_until_event(&mut sim, &mut events, |e| {
+        e.agent == id && e.task_id == "food.cook" && matches!(e.kind, TaskEventKind::Finished)
+    });
+    assert_eq!(carried_qty(&sim, id), 0);
+    assert_eq!(fridge_qty(&sim), 2);
+    assert_eq!(consumed_groceries(&sim), 1);
+}
+
+/// Eine getragene eigene Zutat (Rest nach Abbruch, Entwurf 3.3) macht den
+/// Herd allein zum Kandidaten; er verbraucht sie.
+#[test]
+fn leftover_ingredient_is_cooked_by_stove() {
+    let (mut sim, id, _) = cook_world(0);
+    let (hh, _) = household_members(&sim);
+    sim.world_mut()
+        .resource_mut::<Items>()
+        .apply(&[ItemChange::Create {
+            good: "groceries".into(),
+            qty: 1,
+            owner: Some(AccountId::Household(hh)),
+            status: ItemStatus::Owned,
+            at: ItemLocation::Carried {
+                agent: id,
+                slot: CarrySlot::Bag,
+            },
+            reason: CreateReason::Initial,
+        }])
+        .unwrap();
+    let ids = candidate_ids(&sim, id);
+    assert!(ids.iter().any(|t| t == "stove.cook"), "{ids:?}");
+    begin_candidate_for_test(sim.world_mut(), id, "stove.cook").unwrap();
+    let mut events = Vec::new();
+    run_until_event(&mut sim, &mut events, |e| {
+        e.agent == id && e.task_id == "stove.cook" && matches!(e.kind, TaskEventKind::Finished)
+    });
+    assert_eq!(carried_qty(&sim, id), 0);
+    assert_eq!(consumed_groceries(&sim), 1);
+}
+
+/// Brot im Kühlschrank ist keine Zutat (Entwurf 5.3): kein Vorrat, kein
+/// Kochen.
+#[test]
+fn bread_is_not_counted_as_pantry() {
+    let (mut sim, id, _) = cook_world(0);
+    let (hh, _) = household_members(&sim);
+    sim.world_mut()
+        .resource_mut::<Items>()
+        .apply(&[ItemChange::Create {
+            good: "bread".into(),
+            qty: 3,
+            owner: Some(AccountId::Household(hh)),
+            status: ItemStatus::Owned,
+            at: ItemLocation::InObject { object: HH_FRIDGE },
+            reason: CreateReason::Initial,
+        }])
+        .unwrap();
+    assert_eq!(crate::household::pantry_stock(sim.world(), hh), 0);
+    let ids = candidate_ids(&sim, id);
+    assert!(
+        !ids.iter().any(|t| t == "food.cook" || t == "stove.cook"),
+        "{ids:?}"
+    );
+}
+
+/// Der Spieler kocht ohne Zutat über `stove.cook_player`; `stove.cook` ist
+/// nur für NPCs (Entwurf 3.4).
+#[test]
+fn player_cooks_without_ingredient() {
+    use crate::components::PlayerControlled;
+    use crate::objects::{InteractionContext, InteractionError};
+    let reg = registry();
+    let mut sim = SimWorld::new(3, &reg);
+    let living = place(&sim, "apt_1_living");
+    let stove = sim.spawn_object(ObjectId(1), "stove", living).unwrap();
+    let player = sim.spawn_agent(AgentId(1));
+    sim.world_mut().entity_mut(player).insert(PlayerControlled);
+    let known = home_known(&sim);
+    sim.place_agent(player, living, known);
+    set_needs(&mut sim, player, &[("hunger", 15.0)]);
+    let ctx = InteractionContext {
+        mode: ExecutionMode::PlayerActive,
+        room_accessible: true,
+        is_staff: false,
+        from_queue: false,
+    };
+    assert_eq!(
+        sim.start_interaction(player, stove, "stove.cook", ctx),
+        Err(InteractionError::ModeNotAllowed {
+            interaction: "stove.cook".into(),
+            mode: ExecutionMode::PlayerActive,
+        })
+    );
+    sim.start_interaction(player, stove, "stove.cook_player", ctx)
+        .unwrap();
+    sim.run_until(sim.now() + SimTime::TICKS_PER_HOUR, true);
+    let hunger = sim.world().get::<Needs>(player).unwrap().values["hunger"];
+    assert!(hunger > 70.0, "Hunger {hunger}");
+    assert_eq!(
+        sim.world().resource::<Items>().counters().consumed.len(),
+        0,
+        "ohne Ware gekocht"
+    );
+}
+
+/// Der Kühlschrank bietet `pantry.take` an (B2), der Herd beide
+/// Kochvarianten.
+#[test]
+fn fridge_offers_pantry_take() {
+    let reg = registry();
+    assert!(
+        reg.objects["fridge"]
+            .interactions
+            .iter()
+            .any(|i| i == "pantry.take")
+    );
+    let stove = &reg.objects["stove"].interactions;
+    assert!(stove.iter().any(|i| i == "stove.cook"));
+    assert!(stove.iter().any(|i| i == "stove.cook_player"));
 }
