@@ -2851,16 +2851,64 @@ fn staff_buyer_sees_opening_hours_and_does_not_count_as_staff() {
     // Mit Kollege im Dienst: Kandidat.
     let sim = world_with_bakers(SimTime::at(0, 7, 30), true);
     assert!(has_candidate(&sim, buyer, "test.buy_open"));
-    // 06:00: Der Bäcker darf hinein, Kundschaft noch nicht.
+    // 06:00: Der Bäcker darf hinein, Kundschaft noch nicht. Seit #65 nimmt
+    // er auch ohne Ladenbedingung nichts aus der Auslage (Kunden-Slot).
     let sim = world_with_bakers(SimTime::at(0, 6, 0), true);
-    assert!(has_candidate(&sim, buyer, "test.buy_at_shop"));
+    assert!(!has_candidate(&sim, buyer, "test.buy_at_shop"));
     assert!(!has_candidate(&sim, buyer, "test.buy_open"));
     // Sonntag: geschlossen, auch wenn der Kollege Sonntagsschicht hat.
     let sunday = SimTime::at(6, 8, 0);
     assert_eq!(sunday.weekday(), city_core::Weekday::Sunday);
     let sim = world_with_bakers(sunday, true);
-    assert!(has_candidate(&sim, buyer, "test.buy_at_shop"));
+    assert!(!has_candidate(&sim, buyer, "test.buy_at_shop"));
     assert!(!has_candidate(&sim, buyer, "test.buy_open"));
+}
+
+/// Issue #65 (Notiz 0030): `select_object` wählt für Personal einen
+/// Kunden-Slot nur, wenn die Kundensicht bei Ankunft ihn zulässt. Bewertung
+/// (`Interact`-Schritte an `$shop`) und Ausführung nutzen dieselbe Funktion.
+/// Bäcker in der Bäckerei: um 05:00 kein Ziel am Kunden-Slot der Theke, um
+/// 08:00 schon. Der Staff-Slot (`oven.bake`) bleibt um 05:00 wählbar;
+/// Kundschaft findet um 08:00 dasselbe Ziel wie der Bäcker.
+#[test]
+fn select_object_skips_customer_slot_for_staff_outside_customer_hours() {
+    let reg = registry();
+    let select = |role: &str, at: SimTime, interaction: &str| {
+        let mut sim = SimWorld::new(4, &reg);
+        sim.run_until(at, true);
+        let bakery = place(&sim, "bakery_floor");
+        sim.spawn_object(ObjectId(1), "bakery_counter", bakery)
+            .unwrap();
+        sim.spawn_object(ObjectId(2), "bakery_oven", bakery)
+            .unwrap();
+        let workplace = (role == "baker").then_some(bakery);
+        let agent = spawn_role_agent(&mut sim, 1, role, workplace, bakery);
+        let world = sim.world();
+        let access = agent_access(world, agent);
+        let actor = crate::goods::ActorInWorld::of(world, agent, &[]).unwrap();
+        let staff = |p: PlaceId| crate::ai::agent_is_staff_at(world, agent, p);
+        select_object(
+            world,
+            AgentId(1),
+            bakery,
+            sim.now(),
+            bakery,
+            InteractionMatch::Id(interaction),
+            &crate::ai::Routes::direct(world.resource::<PlaceIndex>(), &access),
+            &staff,
+            &actor.view(),
+        )
+        .map(|s| (s.target.object_id, s.target.slot))
+    };
+    let (early, open) = (SimTime::at(0, 5, 0), SimTime::at(0, 8, 0));
+    let counter = Some((ObjectId(1), "customer".to_owned()));
+    assert_eq!(select("baker", early, TEST_BREAKFAST), None);
+    assert_eq!(select("baker", open, TEST_BREAKFAST), counter);
+    assert_eq!(select("unemployed", open, TEST_BREAKFAST), counter);
+    assert_eq!(
+        select("baker", early, "oven.bake"),
+        Some((ObjectId(2), "bake".to_owned()))
+    );
 }
 
 /// Ausführung (Untertasks): Öffnung und Personal jetzt (`visit = (now, now)`).

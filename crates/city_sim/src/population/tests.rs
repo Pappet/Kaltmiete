@@ -1229,6 +1229,66 @@ fn nobody_repeats_a_meal_while_fed() {
     }
 }
 
+/// Issue #65 (Notiz 0030), Wächter im Viertel: Personal beginnt eine
+/// Ein-Akteur-Interaktion an einem Kunden-Slot nur zur Kundenzeit (Kundensicht
+/// von drinnen, also bis Ladenschluss, `CustomerHoursView::admits`). Sieben
+/// Tage, alle 5 Minuten. Seeds 16, 26, 28 und 31: Vor #65 aß dort Personal
+/// gegen 07:15 mit eigener Ware am Stehtisch des eigenen, noch geschlossenen
+/// Ladens (`food.eat_out`, Sonde `probe_selection_65` (d)); ohne
+/// die Sperre ist der Test rot. Die Abnahme tragen die Einheitstests in `ai`,
+/// `tasks` und `business`.
+#[test]
+fn staff_uses_no_customer_slot_outside_customer_hours() {
+    use crate::business::CustomerHoursView;
+    use crate::tasks::{ActorSide, actor_slot};
+    use city_content::{AccessPurpose, SlotBinding};
+    for seed in [1, 16, 26, 28, 31] {
+        let (_, mut sim) = populated(seed);
+        while sim.now() < SimTime::at(7, 0, 0) {
+            sim.run_until(sim.now() + 5 * SimTime::TICKS_PER_MINUTE, true);
+            for ev in sim.drain_task_events() {
+                let (TaskEventKind::Arrived { .. }, Some(object), Some(interaction)) =
+                    (&ev.kind, ev.object_id, ev.interaction_id.as_deref())
+                else {
+                    continue;
+                };
+                let world = sim.world();
+                let agent = entity(&sim, ev.agent);
+                let smart = world
+                    .get::<SmartObject>(world.resource::<ObjectIndex>().0[&object])
+                    .unwrap();
+                let place = smart.place;
+                if !crate::ai::agent_is_staff_at(world, agent, place) {
+                    continue;
+                }
+                let catalog = world.resource::<crate::objects::ObjectCatalog>();
+                let def = &catalog.objects[&smart.type_id];
+                let interaction = &catalog.interactions[interaction];
+                if interaction.actors.len() != 1 {
+                    continue;
+                }
+                let slot = actor_slot(def, interaction, ActorSide::Auto { is_staff: true });
+                if slot.is_none_or(|s| s.binding != SlotBinding::Customer) {
+                    continue;
+                }
+                assert_ne!(
+                    world.resource::<CustomerHoursView>().0.admits(
+                        place,
+                        ev.at,
+                        Some(place),
+                        AccessPurpose::Activity
+                    ),
+                    Some(false),
+                    "Seed {seed}: Personal {} nutzt {} um {} außerhalb der Kundenzeit",
+                    ev.agent,
+                    interaction.id,
+                    ev.at
+                );
+            }
+        }
+    }
+}
+
 /// Interaktionen, die Tasks nur als spätere Alternative eines `FirstOf`
 /// erreichen und die auch kein impliziter Kandidat sind (sie wechseln Ware,
 /// `goods::moves_goods`). Gelaufen wird über alle Tasks ohne Eingaben;

@@ -96,13 +96,16 @@ fn nothing_is_offered_without_occasion() {
 }
 
 /// Abnahme #10: Während eines harten Arbeitsblocks gewinnt die Pflichtaufgabe
-/// gegen das Frühstück; ohne Arbeitsblock frühstückt man.
+/// gegen das Frühstück; ohne Arbeitsblock frühstückt man. Seit #65 sieht
+/// Personal den Kunden-Slot der Theke erst zur Kundenzeit (Fall vor der
+/// Öffnung: `staff_takes_no_customer_slot_outside_customer_hours`), daher
+/// 07:30 statt 05:20.
 #[test]
 fn duty_wins_during_hard_work_block() {
     let mut sim = SimWorld::new(5, &registry());
     sim.set_decision_logging(true);
-    // Montag 05:20: Schicht des Bäckers (05:00 ± 10 min) läuft, Laden noch zu.
-    sim.run_until(SimTime::at(0, 5, 20), true);
+    // Montag 07:30: Schicht des Bäckers (05:00–13:00) läuft, Laden offen.
+    sim.run_until(SimTime::at(0, 7, 30), true);
     assert_eq!(sim.now().weekday(), Weekday::Monday);
     let bakery = place(&sim, "bakery_floor");
     sim.spawn_object(ObjectId(1), "bakery_counter", bakery)
@@ -135,7 +138,7 @@ fn duty_wins_during_hard_work_block() {
         .candidates
         .iter()
         .find(|c| c.interaction_id == "test.breakfast")
-        .expect("Frühstück ist ein Kandidat (Personal darf vor Öffnung hinein)");
+        .expect("Frühstück ist ein Kandidat (Laden offen)");
     assert_eq!(breakfast.plan_penalty, PLAN_PENALTY_HARD);
     assert!(breakfast.total < 0.0, "{breakfast:?}");
     let duty = decision.chosen_candidate().unwrap();
@@ -156,6 +159,67 @@ fn duty_wins_during_hard_work_block() {
         chosen(&sim, guest).unwrap().interaction_id(),
         Some("test.breakfast")
     );
+}
+
+/// Abnahme #65 (Notiz 0030): Personal nimmt Kunden-Slots nur zur Kundenzeit.
+/// Ein Bäcker steht um 05:00 in der eigenen, noch geschlossenen Bäckerei:
+/// Weder das Frühstück am Kunden-Slot der Theke (`test.breakfast`) noch
+/// `food.eat_out` am Stehtisch mit eigener Ware in der Tasche (etwa nach
+/// einem Abbruch nach dem Bezahlen, Notiz 0025) ist Kandidat. Um 08:00
+/// (offen) sind beide Kandidaten. Gegenprobe: Kundschaft (arbeitslos) sieht
+/// um 05:00 schon vorher nichts, um 08:00 beides.
+#[test]
+fn staff_takes_no_customer_slot_outside_customer_hours() {
+    let offered = |role: &str, at: SimTime| -> BTreeSet<String> {
+        let mut sim = SimWorld::new(5, &registry());
+        sim.run_until(at, true);
+        let bakery = place(&sim, "bakery_floor");
+        sim.spawn_object(ObjectId(1), "bakery_counter", bakery)
+            .unwrap();
+        sim.spawn_object(ObjectId(2), "standing_table", bakery)
+            .unwrap();
+        let workplace = (role == "baker").then_some(bakery);
+        let agent = spawn_role_agent(&mut sim, 1, role, workplace, bakery);
+        set_needs(&mut sim, agent, &[("hunger", 30.0)]);
+        let household = HouseholdId(1);
+        sim.world_mut()
+            .entity_mut(agent)
+            .insert(HouseholdMember(household));
+        sim.world_mut()
+            .resource_mut::<Items>()
+            .apply(&[ItemChange::Create {
+                good: "breakfast".into(),
+                qty: 1,
+                owner: Some(AccountId::Household(household)),
+                status: ItemStatus::Owned,
+                at: ItemLocation::Carried {
+                    agent: AgentId(1),
+                    slot: CarrySlot::Bag,
+                },
+                reason: CreateReason::Initial,
+            }])
+            .unwrap();
+        candidates_for_test(sim.world(), AgentId(1))
+            .into_iter()
+            .map(|c| c.task_id)
+            .collect()
+    };
+    let (early, open) = (SimTime::at(0, 5, 0), SimTime::at(0, 8, 0));
+    for (role, at, expected) in [
+        ("baker", early, false),
+        ("baker", open, true),
+        ("unemployed", early, false),
+        ("unemployed", open, true),
+    ] {
+        let ids = offered(role, at);
+        for task in [TEST_BREAKFAST, "food.eat_out"] {
+            assert_eq!(
+                ids.contains(task),
+                expected,
+                "{role} {at:?} {task}: {ids:?}"
+            );
+        }
+    }
 }
 
 /// Abnahme #10: Eine geschlossene Bäckerei wird nicht gewählt; maßgeblich ist

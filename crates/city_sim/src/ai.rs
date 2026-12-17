@@ -93,7 +93,7 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
     AccessContext, AccessPurpose, BindingSource, DistrictLayout, NeedDef, PlaceMeta, Registry,
-    RoleDef, SHOP_LEAVE_TASK, StepDef, TaskCondition, binding_name,
+    RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef, TaskCondition, binding_name,
 };
 use city_core::{AgentId, HouseholdId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::{CostSearch, Route};
@@ -1558,6 +1558,15 @@ fn score_agent(
                 else {
                     continue;
                 };
+                // Kunden-Slots gelten für Personal nur zur Kundenzeit
+                // (Issue #65, Notiz 0030): Kundensicht bei Ankunft wie für
+                // Kundschaft, ohne Personalrechte.
+                if is_staff
+                    && slot.binding == SlotBinding::Customer
+                    && !customer_admits(places, &view.access, place, arrival, view.access.inside)
+                {
+                    continue;
+                }
                 let Some(goods_view) = ObjectInWorld::of(world, object_entity, interaction) else {
                     continue;
                 };
