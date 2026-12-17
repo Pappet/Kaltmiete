@@ -201,6 +201,11 @@ pub fn needs_at(needs: &Needs, at: SimTime, rates: &NeedRates, gains: &NeedGains
 /// Stabile ID des Pseudo-Bedürfnisses „Pflichtdruck“ (Projektplan, „Bedürfnisse“).
 pub const DUTY_PRESSURE: &str = "duty";
 
+/// Stabile ID des Pseudo-Bedürfnisses „Haushalt“ (Issue #52, Entwurf 5.8):
+/// Werbung der Haushaltsaufgaben, gewichtet mit Gewissenhaftigkeit und der
+/// Dringlichkeit der Aufgabe statt mit einem Bedürfnis des Agenten.
+pub const HOUSEHOLD_PRESSURE: &str = "household";
+
 /// Minuten, bis der Pflichtdruck in einem nicht erfüllten Pflichtblock seine
 /// volle Dringlichkeit erreicht.
 pub const DUTY_PRESSURE_RAMP_MINUTES: u16 = 30;

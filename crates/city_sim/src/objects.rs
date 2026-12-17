@@ -679,6 +679,8 @@ fn record_goods(
             amount: plan.price,
         });
     }
+    // Haushaltsaufgabe erledigt, wenn gebucht wurde (Issue #52).
+    crate::household::on_settled(world, agent_id, agent_entity, &plan);
     if events.is_empty() {
         return outcome;
     }

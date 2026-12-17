@@ -633,6 +633,7 @@ pub fn outcome_text(decision: &Decision) -> String {
         DecisionOutcome::Queued { until } => {
             format!("{chosen}: steht an, höchstens bis {}", clock(until))
         }
+        DecisionOutcome::ChoreTaken => format!("{chosen}: Aufgabe vergeben"),
     }
 }
 

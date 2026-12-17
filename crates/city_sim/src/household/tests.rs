@@ -1,11 +1,16 @@
 //! Tests der Haushaltsaufgaben (Issue #52).
 
 use super::*;
+use crate::ai::{DecisionOutcome, DecisionTrigger};
 use crate::day_plan::{BlockHardness, BlockKind, PlanBlock};
+use crate::execution::{CurrentTask, TaskEventKind};
+use crate::scheduler::{AgentIndex, SimLod, WakeQueue};
+use crate::test_support::{GROCERIES_TASK, HH_FRIDGE, drain_household, place, set_needs};
 use crate::test_support::{
     household_members, household_registry, household_world, household_world_from,
 };
 use crate::world::SimWorld;
+use proptest::prelude::*;
 use std::path::Path;
 
 fn bal() -> HouseholdBalance {
@@ -285,8 +290,9 @@ fn shift_workers_only_get_open_chore_and_expire() {
         assert!(c.may_take(hh, HouseholdKind::Groceries, *m, SimTime(until.ticks() - 1)));
     }
     assert!(c.urgency(hh, until).is_some());
-    // Niemand kauft (ohne KI-Anbindung, Commit 4): Verfall zur letzten
-    // Startzeit, danach kein spontaner Bedarf mehr für die Art.
+    // Niemand kauft (die Verkäufer stehen bis Ladenschluss an der Theke):
+    // Verfall zur letzten Startzeit, danach kein spontaner Bedarf mehr für
+    // die Art.
     sim.run_until(until + 1, true);
     let c = chores(&sim);
     let day = &c.days[&hh];
@@ -305,44 +311,6 @@ fn shift_workers_only_get_open_chore_and_expire() {
     );
     sim.run_until(SimTime::at(0, 20, 0), true);
     assert_eq!(chores(&sim).counters.opened[&HouseholdKind::Groceries], 1);
-}
-
-/// Die Zuständige kauft nicht (noch keine KI-Anbindung in Commit 3): An
-/// der Frist wird sie ausgeschlossen, die Aufgabe geht an ein anderes
-/// Mitglied, und zuletzt verfällt sie.
-#[test]
-fn deadline_reassigns_then_expires() {
-    let reg = household_registry(&["unemployed", "unemployed"], 30);
-    let mut sim = household_world(&reg, 11);
-    let (hh, members) = household_members(&sim);
-    run_to_distribution(&mut sim, 0);
-    let ChoreStatus::Assigned {
-        agent: first,
-        deadline,
-        ..
-    } = chores(&sim).active(hh).unwrap().status
-    else {
-        panic!("zugewiesen erwartet");
-    };
-    sim.run_until(deadline + 1, true);
-    let c = chores(&sim);
-    let day = &c.days[&hh];
-    assert!(day.excluded.contains(&first));
-    let chore = day.active().expect("weiter aktiv");
-    match chore.status {
-        ChoreStatus::Assigned { agent, .. } => {
-            assert_ne!(agent, first);
-            assert!(members.contains(&agent));
-            assert_eq!(chore.reassigned, 1);
-            assert_eq!(c.counters.reassigned[&HouseholdKind::Groceries], 1);
-        }
-        ChoreStatus::Open { .. } => {}
-        other => panic!("zugewiesen oder offen erwartet: {other:?}"),
-    }
-    sim.run_until(SimTime::at(0, 19, 0), true);
-    let c = chores(&sim);
-    assert!(c.active(hh).is_none());
-    assert_eq!(c.counters.expired.values().sum::<u64>(), 1);
 }
 
 /// Mini-Viertel mit dem echten Content: Ohne Task mit `household` bleibt
@@ -373,4 +341,445 @@ fn state_hash_covers_chores() {
         .unwrap()
         .unreliable ^= true;
     assert_ne!(sim.state_hash(), before);
+}
+
+// ---------------------------------------------------------------------------
+// Zuständigkeit, Anspruch, Freigabe, Weckruf (Commit 4)
+// ---------------------------------------------------------------------------
+
+fn entity(sim: &SimWorld, id: AgentId) -> Entity {
+    sim.world().resource::<AgentIndex>().0[&id]
+}
+
+fn status(sim: &SimWorld, hh: HouseholdId) -> Option<ChoreStatus> {
+    chores(sim)
+        .days
+        .get(&hh)?
+        .current
+        .as_ref()
+        .map(|c| c.status)
+}
+
+fn assignee(sim: &SimWorld, hh: HouseholdId) -> AgentId {
+    match status(sim, hh) {
+        Some(ChoreStatus::Assigned { agent, .. }) => agent,
+        other => panic!("zugewiesen erwartet: {other:?}"),
+    }
+}
+
+/// Setzt den Status der aktiven Aufgabe (Testaufbau).
+fn set_status(sim: &mut SimWorld, hh: HouseholdId, status: ChoreStatus) {
+    let now = sim.now();
+    let mut chores = sim.world_mut().resource_mut::<HouseholdChores>();
+    let chore = chores
+        .days
+        .get_mut(&hh)
+        .and_then(|d| d.current.as_mut())
+        .expect("Aufgabe");
+    chore.status = status;
+    chore.since = now;
+}
+
+fn kiosk() -> AccountId {
+    AccountId::business("ai_test", "shop_kiosk")
+}
+
+fn sold_groceries(sim: &SimWorld) -> u64 {
+    sim.world()
+        .resource::<Items>()
+        .counters()
+        .sold
+        .get(&(kiosk(), "groceries".to_owned()))
+        .copied()
+        .unwrap_or(0)
+}
+
+fn fridge_stock(sim: &SimWorld) -> u32 {
+    sim.world()
+        .resource::<Items>()
+        .in_object(HH_FRIDGE)
+        .map(|(_, i)| i.qty)
+        .sum()
+}
+
+/// Invariante (Entwurf 5.7): In Arbeit heißt, der Agent hat einen Task der
+/// Art.
+fn assert_in_progress_has_task(sim: &SimWorld) {
+    for day in chores(sim).days.values() {
+        let Some(chore) = day.active() else { continue };
+        if let ChoreStatus::InProgress { agent, .. } = chore.status {
+            let task = sim.world().get::<CurrentTask>(entity(sim, agent));
+            assert_eq!(
+                task.and_then(|t| task_kind(sim.world(), &t.task_id)),
+                Some(chore.kind),
+                "in Arbeit ohne Task: {chore:?}"
+            );
+        }
+    }
+}
+
+/// Kriterium 1: Drei Arbeitslose, genau eine kauft; die anderen sehen den
+/// Einkauf nie als Kandidaten. Einmal bezahlt, eingeräumt, nichts doppelt.
+#[test]
+fn exactly_one_member_buys() {
+    let reg = household_registry(&["unemployed", "unemployed", "unemployed"], 30);
+    let mut sim = household_world(&reg, 3);
+    sim.set_decision_logging(true);
+    let (hh, members) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    let buyer = assignee(&sim, hh);
+    let mut events = Vec::new();
+    let mut t = SimTime::at(0, 4, 5);
+    while t <= SimTime::at(0, 19, 0) {
+        sim.run_until(t, true);
+        events.extend(sim.drain_task_events());
+        assert_in_progress_has_task(&sim);
+        for &m in members.iter().filter(|&&m| m != buyer) {
+            let log = sim.decision_log(entity(&sim, m)).unwrap();
+            for d in &log.entries {
+                assert!(
+                    d.candidates.iter().all(|c| c.task_id != GROCERIES_TASK),
+                    "{m:?} sieht den Einkauf: {d:?}"
+                );
+            }
+        }
+        t = t + SimTime::NEEDS_PERIOD;
+    }
+    let c = chores(&sim);
+    assert!(
+        matches!(status(&sim, hh), Some(ChoreStatus::Done { agent, .. }) if agent == buyer),
+        "{:?}",
+        c.days[&hh]
+    );
+    assert_eq!(c.days[&hh].done, 1);
+    assert_eq!(c.counters.done[&HouseholdKind::Groceries], 1);
+    assert!(c.counters.duplicate.is_empty());
+    assert!(c.counters.reassigned.is_empty());
+    let started: BTreeSet<AgentId> = events
+        .iter()
+        .filter(|e| e.task_id == GROCERIES_TASK)
+        .map(|e| e.agent)
+        .collect();
+    assert_eq!(started, BTreeSet::from([buyer]));
+    let payments = events
+        .iter()
+        .filter(|e| {
+            e.task_id == GROCERIES_TASK && matches!(e.kind, TaskEventKind::GoodsPaid { .. })
+        })
+        .count();
+    assert_eq!(payments, 1);
+    // Bis zum Ziel gekauft und in den Kühlschrank geräumt.
+    assert_eq!(sold_groceries(&sim), 15);
+    assert_eq!(fridge_stock(&sim), 15);
+    assert_eq!(pantry_stock(sim.world(), hh), 15);
+    // Nach dem Kauf liegt der Vorrat über dem Auslöser: keine Folgeaufgabe.
+    assert!(c.counters.opened.is_empty());
+}
+
+/// Kriterium 2: Die Zuständige ist blockiert (geparkt, Fenster schon offen,
+/// kein Weckruf mehr fällig). An der Frist geht die Aufgabe an das andere
+/// Mitglied, das am selben Tag kauft.
+#[test]
+fn blocked_assignee_is_replaced_same_day() {
+    let reg = household_registry(&["unemployed", "unemployed"], 30);
+    let mut sim = household_world(&reg, 11);
+    let (hh, members) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    let first = assignee(&sim, hh);
+    let other = *members.iter().find(|&&m| m != first).unwrap();
+    let home = place(&sim, "apt_1_living");
+    assert!(sim.park_agent_for_test(first, home, SimTime::at(0, 23, 0)));
+    let deadline = SimTime::at(0, 9, 0);
+    set_status(
+        &mut sim,
+        hh,
+        ChoreStatus::Assigned {
+            agent: first,
+            from: SimTime::at(0, 4, 0),
+            deadline,
+        },
+    );
+    sim.run_until(deadline + 1, true);
+    let c = chores(&sim);
+    assert!(c.days[&hh].excluded.contains(&first));
+    let chore = c.active(hh).expect("neu verteilt");
+    assert!(
+        matches!(chore.status, ChoreStatus::Assigned { agent, .. } | ChoreStatus::InProgress { agent, .. } if agent == other),
+        "{chore:?}"
+    );
+    assert_eq!(chore.reassigned, 1);
+    assert_eq!(c.counters.reassigned[&HouseholdKind::Groceries], 1);
+    sim.run_until(SimTime::at(0, 13, 0), true);
+    assert!(
+        matches!(status(&sim, hh), Some(ChoreStatus::Done { agent, .. }) if agent == other),
+        "{:?}",
+        status(&sim, hh)
+    );
+    let c = chores(&sim);
+    assert_eq!(c.counters.done[&HouseholdKind::Groceries], 1);
+    assert!(c.counters.duplicate.is_empty());
+    assert_eq!(sold_groceries(&sim), 2 * 3 + 2 * 2);
+}
+
+proptest! {
+    /// Kriterium 3: Je Haushalt gewinnt das kleinste (Ankunft, AgentId),
+    /// unabhängig von der Reihenfolge der Bewerbungen.
+    #[test]
+    fn household_claims_resolve_to_earliest(
+        raw in prop::collection::vec((0u32..3, 0u64..50, 0u32..12), 0..16),
+        rotate in 0usize..16,
+    ) {
+        let claims: Vec<(AgentId, HouseholdClaim)> = raw
+            .iter()
+            .map(|&(hh, arrival, agent)| {
+                (
+                    AgentId(agent),
+                    HouseholdClaim {
+                        household: HouseholdId(hh),
+                        kind: HouseholdKind::Groceries,
+                        arrival: SimTime(arrival),
+                    },
+                )
+            })
+            .collect();
+        let resolved = resolve_household_claims(claims.iter().copied());
+        let mut shuffled = claims.clone();
+        shuffled.reverse();
+        if !shuffled.is_empty() {
+            let k = rotate % shuffled.len();
+            shuffled.rotate_left(k);
+        }
+        prop_assert_eq!(&resolve_household_claims(shuffled), &resolved);
+        let households: BTreeSet<HouseholdId> = claims.iter().map(|(_, c)| c.household).collect();
+        prop_assert_eq!(resolved.len(), households.len());
+        for (hh, winner) in &resolved {
+            let best = claims
+                .iter()
+                .filter(|(_, c)| c.household == *hh)
+                .map(|&(a, c)| (c.arrival, a))
+                .min()
+                .unwrap();
+            prop_assert_eq!(best.1, *winner);
+        }
+    }
+}
+
+/// Kriterium 3 in der Welt: Zwei Mitglieder wählen die offene Aufgabe im
+/// selben Tick. Die kleinere `AgentId` gewinnt (gleicher Weg), die andere
+/// bekommt `ChoreTaken` und wählt im Folgetick neu.
+#[test]
+fn same_tick_bids_resolve_to_one() {
+    let reg = household_registry(&["unemployed", "unemployed"], 30);
+    let mut sim = household_world(&reg, 5);
+    sim.set_decision_logging(true);
+    let (hh, members) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    // Offen ab 04:00 (kein Weckruf vor dem Fenster), beide geparkt bis
+    // spät; um 09:00 wachen beide im selben Tick auf.
+    set_status(
+        &mut sim,
+        hh,
+        ChoreStatus::Open {
+            until: SimTime::at(0, 17, 0),
+        },
+    );
+    let home = place(&sim, "apt_1_living");
+    for &m in &members {
+        assert!(sim.park_agent_for_test(m, home, SimTime::at(0, 23, 0)));
+    }
+    let t = SimTime::at(0, 9, 0);
+    sim.run_until(t, true);
+    assert!(matches!(status(&sim, hh), Some(ChoreStatus::Open { .. })));
+    for &m in &members {
+        let e = entity(&sim, m);
+        set_needs(&mut sim, e, &[]);
+        sim.world_mut().get_mut::<SimLod>(e).unwrap().next_wake = t;
+        sim.world_mut().resource_mut::<WakeQueue>().schedule(m, t);
+    }
+    sim.step();
+    let (winner, loser) = (members[0], members[1]);
+    let won = sim
+        .world()
+        .get::<CurrentTask>(entity(&sim, winner))
+        .cloned();
+    assert_eq!(won.map(|t| t.task_id).as_deref(), Some(GROCERIES_TASK));
+    assert!(matches!(
+        status(&sim, hh),
+        Some(ChoreStatus::InProgress { agent, .. }) if agent == winner
+    ));
+    let last = sim
+        .decision_log(entity(&sim, loser))
+        .unwrap()
+        .entries
+        .back()
+        .cloned()
+        .unwrap();
+    assert_eq!(last.at, t);
+    assert_eq!(last.outcome, DecisionOutcome::ChoreTaken);
+    assert_eq!(last.next_wake, t + 1);
+    assert_eq!(
+        last.chosen_candidate().map(|c| c.task_id.as_str()),
+        Some(GROCERIES_TASK)
+    );
+    assert_eq!(
+        sim.decision_log(entity(&sim, loser)).unwrap().next_trigger,
+        DecisionTrigger::SlotTaken
+    );
+    assert!(
+        sim.world()
+            .get::<CurrentTask>(entity(&sim, loser))
+            .is_none()
+    );
+    // Aus offen: zählt als zugewiesen (dazu die Zuweisung um 04:00).
+    assert_eq!(chores(&sim).counters.assigned[&HouseholdKind::Groceries], 2);
+    // Im Folgetick sieht die Verliererin die Aufgabe nicht mehr.
+    sim.step();
+    let log = sim.decision_log(entity(&sim, loser)).unwrap();
+    if let Some(d) = log.entries.back().filter(|d| d.at == t + 1) {
+        assert!(d.candidates.iter().all(|c| c.task_id != GROCERIES_TASK));
+    }
+}
+
+/// Lebenszyklus: Abbruch vor dem Bezahlen gibt frei, die Abbrechende ist
+/// ausgeschlossen, das andere Mitglied kauft am selben Tag.
+#[test]
+fn abort_before_paying_releases_and_reassigns() {
+    let reg = household_registry(&["unemployed", "unemployed"], 30);
+    let mut sim = household_world(&reg, 11);
+    let (hh, members) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    let first = assignee(&sim, hh);
+    let other = *members.iter().find(|&&m| m != first).unwrap();
+    let mut t = sim.now();
+    while !matches!(status(&sim, hh), Some(ChoreStatus::InProgress { .. })) {
+        assert!(
+            t < SimTime::at(0, 17, 0),
+            "kein Beginn: {:?}",
+            status(&sim, hh)
+        );
+        t = t + 1;
+        sim.run_until(t, true);
+    }
+    assert_eq!(sold_groceries(&sim), 0);
+    let home = place(&sim, "apt_1_living");
+    assert!(sim.park_agent_for_test(first, home, SimTime::at(0, 23, 0)));
+    let c = chores(&sim);
+    assert!(c.days[&hh].excluded.contains(&first));
+    assert!(matches!(
+        c.active(hh).map(|c| c.status),
+        Some(ChoreStatus::Assigned { agent, .. }) if agent == other
+    ));
+    // Unbezahlte Ware ging zurück in die Auslage.
+    assert!(
+        sim.world()
+            .resource::<Items>()
+            .carried_by(first)
+            .next()
+            .is_none()
+    );
+    sim.run_until(SimTime::at(0, 15, 0), true);
+    assert!(matches!(
+        status(&sim, hh),
+        Some(ChoreStatus::Done { agent, .. }) if agent == other
+    ));
+    assert_eq!(chores(&sim).counters.done[&HouseholdKind::Groceries], 1);
+}
+
+/// Freigabe ohne Mittel (Entwurf 5.7, Punkt 1): Verfall `CannotAfford`,
+/// ohne Ausschluss.
+#[test]
+fn release_without_funds_expires() {
+    let reg = household_registry(&["unemployed", "unemployed"], 30);
+    let mut sim = household_world(&reg, 11);
+    let (hh, _) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    let first = assignee(&sim, hh);
+    let mut t = sim.now();
+    while !matches!(status(&sim, hh), Some(ChoreStatus::InProgress { .. })) {
+        assert!(t < SimTime::at(0, 17, 0));
+        t = t + 1;
+        sim.run_until(t, true);
+    }
+    drain_household(&mut sim, &AccountId::Household(hh));
+    let home = place(&sim, "apt_1_living");
+    sim.park_agent_for_test(first, home, SimTime::at(0, 23, 0));
+    let c = chores(&sim);
+    assert!(matches!(
+        status(&sim, hh),
+        Some(ChoreStatus::Expired {
+            reason: ExpireReason::CannotAfford,
+            ..
+        })
+    ));
+    assert!(c.days[&hh].excluded.is_empty());
+    assert!(c.days[&hh].tried.contains(&HouseholdKind::Groceries));
+    // Ohne Geld keine neue Aufgabe heute.
+    sim.run_until(SimTime::at(0, 16, 0), true);
+    assert!(chores(&sim).active(hh).is_none());
+}
+
+/// Wegzug: Die Zuständige zieht aus, das andere Mitglied übernimmt; zieht
+/// der Haushalt ganz weg, verschwindet der Datensatz, die Zähler bleiben.
+#[test]
+fn chore_follows_household_on_moving_away() {
+    let reg = household_registry(&["unemployed", "unemployed"], 30);
+    let mut sim = household_world(&reg, 11);
+    let (hh, members) = household_members(&sim);
+    run_to_distribution(&mut sim, 0);
+    let first = assignee(&sim, hh);
+    let other = *members.iter().find(|&&m| m != first).unwrap();
+    assert!(sim.despawn_agent(first));
+    assert_eq!(assignee(&sim, hh), other);
+    assert!(chores(&sim).days[&hh].excluded.contains(&first));
+    assert!(sim.despawn_agent(other));
+    let c = chores(&sim);
+    assert!(!c.days.contains_key(&hh));
+    assert_eq!(c.counters.assigned[&HouseholdKind::Groceries], 1);
+    assert_eq!(c.counters.reassigned[&HouseholdKind::Groceries], 1);
+}
+
+/// Weckruf: Beim Zuweisen höchstens bis `from − 30 min`; vor dem Fenster
+/// noch einmal am ersten Rastertick, wenn die Zuständige untätig ist.
+#[test]
+fn assignee_is_woken_before_window() {
+    let reg = household_registry(&["unemployed", "unemployed", "unemployed"], 30);
+    let mut sim = household_world(&reg, 3);
+    run_to_distribution(&mut sim, 0);
+    let (hh, _) = household_members(&sim);
+    let Some(ChoreStatus::Assigned { agent, from, .. }) = status(&sim, hh) else {
+        panic!("zugewiesen erwartet");
+    };
+    let e = entity(&sim, agent);
+    let lead = SimTime(from.ticks() - u64::from(LEAD_MINUTES) * SimTime::TICKS_PER_MINUTE);
+    let busy = sim.world().get::<CurrentTask>(e).is_some()
+        || sim
+            .world()
+            .get::<crate::objects::ActiveInteraction>(e)
+            .is_some();
+    if !busy {
+        assert!(sim.world().get::<SimLod>(e).unwrap().next_wake <= lead);
+    }
+    // Weckzeit künstlich spät: Der Takt vor dem Fenster holt sie vor.
+    let home = place(&sim, "apt_1_living");
+    sim.park_agent_for_test(agent, home, SimTime::at(0, 23, 0));
+    sim.run_until(lead + 1, true);
+    assert_eq!(sim.world().get::<SimLod>(e).unwrap().next_wake, lead + 1);
+}
+
+/// Ereignissprung und voller Lauf ergeben denselben Zustand, auch mit
+/// Verteilung, Weckruf, Kauf und Einräumen.
+#[test]
+fn event_jump_equals_full_run_with_chores() {
+    let reg = household_registry(&["unemployed", "unemployed", "unemployed"], 30);
+    let run = |fast: bool| {
+        let mut sim = household_world(&reg, 9);
+        sim.run_until(SimTime::at(0, 12, 0), fast);
+        let chores = chores(&sim).clone();
+        (sim.state_hash(), chores)
+    };
+    let (fast_hash, fast) = run(true);
+    let (full_hash, full) = run(false);
+    assert_eq!(fast, full);
+    assert_eq!(fast_hash, full_hash);
+    assert_eq!(fast.counters.done[&HouseholdKind::Groceries], 1);
 }

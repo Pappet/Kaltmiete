@@ -63,9 +63,14 @@ use crate::execution::{
     interaction_wake, schedule_wake,
 };
 use crate::goods::{self, ActorGoods, HeldGoods, ObjectInWorld, held_in_world};
-use crate::household::pantry_need;
+use crate::household::{
+    self as household, ChoreRules, HouseholdChores, INGREDIENT_TAG, PANTRY_TAG, pantry_need,
+    pantry_stock,
+};
 use crate::joint::QueueRules;
-use crate::needs::{DUTY_PRESSURE, NeedGains, NeedRates, agent_rates, duty_urgency, needs_at};
+use crate::needs::{
+    DUTY_PRESSURE, HOUSEHOLD_PRESSURE, NeedGains, NeedRates, agent_rates, duty_urgency, needs_at,
+};
 use crate::objects::{
     ActiveInteraction, InteractionContext, InteractionError, ObjectCatalog, ObjectState,
     ObjectsByPlace, SmartObject, WAKE_BUFFER_TICKS, check_interaction_conditions, need_wake_time,
@@ -90,7 +95,7 @@ use city_content::{
     AccessContext, AccessPurpose, BindingSource, DistrictLayout, NeedDef, PlaceMeta, Registry,
     RoleDef, SHOP_LEAVE_TASK, StepDef, TaskCondition, binding_name,
 };
-use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, HouseholdId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::Route;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
@@ -136,6 +141,11 @@ pub const PRIMARY_NEED_SHARE: f32 = 0.5;
 /// (z. B. `social` beim Frühstück) oder eine Vorliebe allein dieselbe Mahlzeit
 /// immer wieder wählen lassen.
 pub const MIN_OCCASION_URGENCY: f32 = 0.1;
+/// Höchste Geldkosten einer Haushaltsaufgabe in der Bewertung (Issue #52,
+/// Entwurf 5.12): Der Einkauf für den Haushalt soll nicht an der Sparsamkeit
+/// scheitern, solange die Kasse ihn trägt (die Erreichbarkeit prüft
+/// `household`).
+pub const HOUSEHOLD_MONEY_COST_CAP: f32 = 10.0;
 /// Höchste Schachtelung von Untertasks in der Schätzung (Kreise lehnt schon
 /// `city_content` ab; das ist nur eine Absicherung).
 const MAX_SUBTASK_DEPTH: u8 = 8;
@@ -192,7 +202,7 @@ impl Personality {
             "fun" => 1.0 + 0.2 * self.activity + 0.2 * self.curiosity,
             "comfort" | "energy" => 1.0 - 0.2 * self.activity,
             "hygiene" => 1.0 + 0.3 * self.conscientiousness,
-            DUTY_PRESSURE => 1.0 + 0.4 * self.conscientiousness,
+            DUTY_PRESSURE | HOUSEHOLD_PRESSURE => 1.0 + 0.4 * self.conscientiousness,
             _ => 1.0,
         };
         w.max(0.0)
@@ -437,6 +447,10 @@ pub enum DecisionOutcome {
     /// In eine Warteschlange am aktuellen Ort eingereiht; Ungeduldsgrenze
     /// `until` (Issue #48).
     Queued { until: SimTime },
+    /// Ein anderes Mitglied hat die Haushaltsaufgabe im selben Tick
+    /// gewonnen (frühere Ankunft oder bei Gleichstand kleinere `AgentId`,
+    /// Issue #52); Neuwahl im Folgetick.
+    ChoreTaken,
 }
 
 /// Ein Eintrag im [`DecisionLog`].
@@ -784,6 +798,12 @@ struct AgentView<'a> {
     /// Fehlmenge bis zum Ziel der aktiven Haushaltsaufgabe
     /// (`household::pantry_need`), 0 ohne aktive Aufgabe.
     pantry_need: u32,
+    /// Haushalt des Agenten (Issue #52; Haushaltsaufgaben).
+    household_id: Option<HouseholdId>,
+    /// Eigene Zutaten des Haushalts (`household::pantry_stock`), einmal je
+    /// Bewertung gelesen; 0, solange der Content keinen Vorrat braucht
+    /// (`ChoreRules::tracks_pantry`).
+    pantry_stock: u32,
     /// Echte Tasche zum Bewertungszeitpunkt, einmal je Bewertung gelesen
     /// (Issue #49). Start der virtuellen Tasche der Schätzung
     /// ([`TaskEstimate::held`], Entwurf 6.1).
@@ -1420,6 +1440,7 @@ fn score_agent(
                     &interaction.tags,
                     view.is_duty(&interaction.tags),
                     alarm,
+                    household::BASE_URGENCY,
                     CandidateScore {
                         object_id,
                         object_entity,
@@ -1535,6 +1556,7 @@ fn event_candidate(
         &interaction.tags,
         view.is_duty(&interaction.tags),
         None,
+        household::BASE_URGENCY,
         CandidateScore {
             object_id: target.object_id,
             object_entity: target.object_entity,
@@ -1682,7 +1704,12 @@ fn score_defined_task(
     candidates: &[(PlaceId, CandidateTier)],
 ) -> Option<CandidateScore> {
     let def = &spec.def;
-    if !def.inputs.is_empty() || !task_conditions_hold(&def.conditions, &view.needs, view.role) {
+    if !def.inputs.is_empty() {
+        return None;
+    }
+    // Billige Vorprüfungen vor der Schätzung (Issue #52, Entwurf 5.12).
+    let household_urgency = household_precheck(view, world, def)?;
+    if !task_conditions_hold(&def.conditions, &view.needs, view.role) {
         return None;
     }
     let mut bindings = BTreeMap::new();
@@ -1741,6 +1768,7 @@ fn score_defined_task(
     if !is_duty && view.must_leave_before(est.worst) {
         return None;
     }
+    let money = money_cost(est.price, view.money, view.personality.thrift);
     let scored = score_task(
         view,
         curves,
@@ -1748,6 +1776,7 @@ fn score_defined_task(
         &def.allowed_in,
         is_duty,
         None,
+        household_urgency,
         CandidateScore {
             object_id: target.object_id,
             object_entity: target.object_entity,
@@ -1763,7 +1792,11 @@ fn score_defined_task(
             need_terms: Vec::new(),
             duty: 0.0,
             route_cost: 0.0,
-            money_cost: money_cost(est.price, view.money, view.personality.thrift),
+            money_cost: if def.household.is_some() {
+                money.min(HOUSEHOLD_MONEY_COST_CAP)
+            } else {
+                money
+            },
             plan_penalty: 0.0,
             plan_bonus: 0.0,
             preference: 0.0,
@@ -1779,6 +1812,42 @@ fn score_defined_task(
         },
     );
     (scored.total.is_finite() && has_occasion(&scored, &def.advertises)).then_some(scored)
+}
+
+/// Vorprüfungen eines zusammengesetzten Tasks vor der Schätzung (Issue #52,
+/// Entwurf 5.12), in dieser Reihenfolge: Haushaltsaufgabe nur für wen
+/// `may_take` gilt; Kochen nur mit Vorrat oder getragener Zutat; Einräumen
+/// nur mit getragener eigener Vorratsware. `None`: kein Kandidat; sonst die
+/// Dringlichkeit des Terms „household“.
+fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskDef) -> Option<f32> {
+    if let Some(kind) = def.household {
+        let hh = view.household_id?;
+        let chores = world.resource::<HouseholdChores>();
+        if !chores.may_take(hh, kind, view.id, view.now) {
+            return None;
+        }
+        return Some(chores.urgency(hh, view.now).unwrap_or(1.0));
+    }
+    let carries = |tag: &str, own: bool| {
+        let catalog = world.resource::<goods::GoodsCatalog>();
+        view.carried.iter().any(|h| {
+            (!own
+                || (h.owner.is_some()
+                    && h.owner == view.household
+                    && h.status == goods::ItemStatus::Owned))
+                && catalog
+                    .goods
+                    .get(&h.good)
+                    .is_some_and(|g| g.tags.iter().any(|t| t == tag))
+        })
+    };
+    match def.id.as_str() {
+        household::FOOD_COOK_TASK if view.pantry_stock == 0 && !carries(INGREDIENT_TAG, false) => {
+            None
+        }
+        household::PANTRY_PUT_AWAY_TASK if !carries(PANTRY_TAG, true) => None,
+        _ => Some(household::BASE_URGENCY),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2070,6 +2139,8 @@ fn estimate_step(
 /// Score-Formel aus dem Projektplan für einen Task (Werbung und Tags der
 /// Interaktion bzw. des Tasks). Den Geldkosten-Term setzt der Aufrufer in `c`
 /// (Preis der Interaktion bzw. Summe der `Interact`-Schritte, Notiz 0019).
+/// `household_urgency`: Dringlichkeit des Terms „household“ (Issue #52).
+#[allow(clippy::too_many_arguments)]
 fn score_task(
     view: &AgentView,
     curves: &NeedCurves,
@@ -2077,6 +2148,7 @@ fn score_task(
     tags: &[String],
     is_duty: bool,
     alarm: Option<SimTime>,
+    household_urgency: f32,
     mut c: CandidateScore,
 ) -> CandidateScore {
     // Minuten im harten Arbeitsblock; vor der Schicht 0, sobald es Zeit ist
@@ -2102,6 +2174,22 @@ fn score_task(
                     * duty_urgency(minutes, false)
                     * advertised as f32;
             }
+            continue;
+        }
+        // Haushaltsaufgaben (Issue #52, Entwurf 5.8): kein Bedürfnis des
+        // Agenten, sondern Werbung mal Gewissenhaftigkeit mal Dringlichkeit
+        // der Aufgabe; zählt als Anlass.
+        if need == HOUSEHOLD_PRESSURE {
+            let weight = view.personality.need_weight(HOUSEHOLD_PRESSURE);
+            let gain = (advertised as f32).max(0.0);
+            c.need_terms.push(NeedTerm {
+                need: need.clone(),
+                value: 0.0,
+                urgency: household_urgency,
+                weight,
+                gain,
+                score: weight * household_urgency * gain,
+            });
             continue;
         }
         let (Some(curve), Some(&value)) = (curves.0.get(need), view.needs.values.get(need)) else {
@@ -2336,6 +2424,11 @@ fn evaluate(
         household: household_account(world, entity),
         members: household_members(world, entity),
         pantry_need: household_id.map_or(0, |hh| pantry_need(world, hh)),
+        household_id,
+        pantry_stock: match household_id {
+            Some(hh) if world.resource::<ChoreRules>().tracks_pantry => pantry_stock(world, hh),
+            _ => 0,
+        },
         carried: held_in_world(world, id, &[]),
         rates,
     };
@@ -2458,17 +2551,43 @@ pub fn decide_actions(world: &mut World) {
             .collect()
     };
 
-    // Phase 3: Auflösung der Konflikte um denselben Slot.
-    let winners = resolve_claims(now, &picks);
+    // Phase 3: zuerst die Haushaltsaufgaben (je Haushalt eine Bewerbung,
+    // Issue #52), dann die Slots unter den übrigen Picks.
+    let chore_winners = household::resolve_household_claims(
+        picks
+            .iter()
+            .filter_map(|p| p.chore.map(|claim| (p.id, claim))),
+    );
+    let chore_lost = |p: &Pick| {
+        p.chore
+            .is_some_and(|claim| chore_winners.get(&claim.household) != Some(&p.id))
+    };
+    let winners = resolve_claims(now, picks.iter().filter(|p| !chore_lost(p)));
 
     // Phase 4: Anwenden sequentiell nach AgentId.
     crate::trace_span!("decide_apply");
     for pick in picks {
-        // Tasks ohne Slot im ersten Schritt konkurrieren um nichts.
+        // Tasks ohne Slot im ersten Schritt konkurrieren um keinen Slot.
         let unclaimed = pick.claim().is_some_and(|c| c.claim_route_ticks.is_none());
-        let won = unclaimed || winners.contains(&pick.id);
-        apply_pick(world, now, pick, won, logging);
+        let claim = if chore_lost(&pick) {
+            Claim::ChoreLost
+        } else if unclaimed || winners.contains(&pick.id) {
+            Claim::Won
+        } else {
+            Claim::SlotLost
+        };
+        apply_pick(world, now, pick, claim, logging);
     }
+}
+
+/// Ergebnis der Auflösung für einen Pick mit Kandidat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Claim {
+    Won,
+    /// Slot ging an einen anderen Agenten.
+    SlotLost,
+    /// Haushaltsaufgabe ging an ein anderes Mitglied (Issue #52).
+    ChoreLost,
 }
 
 /// Auswahl eines Agenten, bevor Konflikte aufgelöst sind.
@@ -2487,6 +2606,9 @@ struct Pick {
     declines: Vec<CallKey>,
     /// Task ohne Bewertung (`shop.leave`, Issue #51).
     forced: Option<TaskChoice>,
+    /// Bewerbung um eine Haushaltsaufgabe (gewählter Task mit `household`,
+    /// Issue #52).
+    chore: Option<household::HouseholdClaim>,
 }
 
 impl Pick {
@@ -2550,6 +2672,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         let roll = unit_f64(&mut rng.0);
         (Some(weighted_pick(&candidates, &pool, roll)), Some(roll))
     };
+    let chore = chosen.and_then(|i| chore_claim(world, entity, now, &candidates[i]));
     Some(Pick {
         id,
         entity,
@@ -2563,12 +2686,34 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         roll,
         declines,
         forced,
+        chore,
+    })
+}
+
+/// Bewerbung um die Haushaltsaufgabe, wenn der gewählte Kandidat ein Task
+/// mit `household` ist: Ankunft am ersten Ort (Slot-Weg, sonst Weg des
+/// Tasks).
+fn chore_claim(
+    world: &World,
+    entity: Entity,
+    now: SimTime,
+    c: &CandidateScore,
+) -> Option<household::HouseholdClaim> {
+    let kind = household::task_kind(world, &c.task_id)?;
+    let household = world.get::<HouseholdMember>(entity)?.0;
+    Some(household::HouseholdClaim {
+        household,
+        kind,
+        arrival: now + c.claim_route_ticks.unwrap_or(c.route_ticks),
     })
 }
 
 /// Je Slot gewinnt die früheste geschätzte Ankunft, bei Gleichstand die
 /// kleinere `AgentId` (Projektplan „Reservierung und Warteschlangen“).
-fn resolve_claims(now: SimTime, picks: &[Pick]) -> BTreeSet<AgentId> {
+fn resolve_claims<'a>(
+    now: SimTime,
+    picks: impl IntoIterator<Item = &'a Pick>,
+) -> BTreeSet<AgentId> {
     let mut best: BTreeMap<SlotKey, (SimTime, AgentId)> = BTreeMap::new();
     for pick in picks {
         let Some((c, route)) = pick
@@ -2585,7 +2730,7 @@ fn resolve_claims(now: SimTime, picks: &[Pick]) -> BTreeSet<AgentId> {
     best.into_values().map(|(_, id)| id).collect()
 }
 
-fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: bool) {
+fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging: bool) {
     let Pick {
         id,
         entity,
@@ -2599,6 +2744,7 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
         roll,
         declines,
         forced,
+        chore,
     } = pick;
 
     // Die Marke nach einer Unterbrechung gilt nur für diese Wahl; ungültige
@@ -2677,22 +2823,42 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, won: bool, logging: b
                 trigger_for(next, DecisionTrigger::IdleTimeout),
             )
         }
-        Some(_) if !won => {
+        Some(_) if claim != Claim::Won => {
             // Verloren: im Folgetick neu wählen; der Slot ist dann reserviert
-            // oder belegt und fällt aus der Bewertung.
+            // oder belegt, die Haushaltsaufgabe in Arbeit beim anderen
+            // Mitglied; beides fällt aus der Bewertung.
             drop_task(world, id, entity);
             if let Some(key) = &chosen_event {
                 events::decline(world, id, entity, key);
             }
-            (
-                DecisionOutcome::SlotTaken,
-                now + 1,
-                DecisionTrigger::SlotTaken,
-            )
+            let outcome = if claim == Claim::ChoreLost {
+                DecisionOutcome::ChoreTaken
+            } else {
+                DecisionOutcome::SlotTaken
+            };
+            (outcome, now + 1, DecisionTrigger::SlotTaken)
         }
         Some(c) => {
             began = true;
             let started = start_candidate(world, id, entity, c, &access);
+            // Haushaltsaufgabe begonnen: in Arbeit, erst bei laufendem Task
+            // (Issue #52, Entwurf 5.7).
+            if let Some(claim) = chore {
+                debug_assert!(
+                    !matches!(started.0, DecisionOutcome::Completed),
+                    "Haushaltsaufgabe ohne laufenden Schritt beendet"
+                );
+                if matches!(
+                    started.0,
+                    DecisionOutcome::Started { .. }
+                        | DecisionOutcome::Travelling { .. }
+                        | DecisionOutcome::Waiting { .. }
+                        | DecisionOutcome::Queued { .. }
+                        | DecisionOutcome::AwaitingPartners { .. }
+                ) {
+                    household::on_task_started(world, id, claim, now);
+                }
+            }
             // Ereignis-Task begonnen: Ruf angenommen; sonst abgelehnt.
             if let Some(key) = &chosen_event {
                 match started.0 {

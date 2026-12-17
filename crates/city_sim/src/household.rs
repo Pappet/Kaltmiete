@@ -15,15 +15,18 @@
 
 use crate::ai::{Personality, PlaceIndex};
 use crate::business::CustomerHoursView;
+use crate::components::PlayerControlled;
 use crate::day_plan::{
     BlockHardness, BlockKind, DAY_PLAN_START_TICK_OF_DAY, DayPlan, DayPlans, Role, RoleCatalog,
 };
 use crate::determinism::StateHasher;
 use crate::economy::{AccountId, Ledger};
+use crate::execution::{CurrentTask, schedule_wake};
+use crate::goods::{CreateReason, GoodsPlan, ItemChange};
 use crate::goods::{GoodsCatalog, Item, ItemStatus, Items};
-use crate::objects::ObjectsByPlace;
-use crate::population::Households;
-use crate::scheduler::AgentIndex;
+use crate::objects::{ActiveInteraction, ObjectsByPlace};
+use crate::population::{HouseholdMember, Households};
+use crate::scheduler::{AgentIndex, SimLod};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
@@ -135,6 +138,13 @@ fn bought_good<'a>(registry: &'a Registry, steps: &'a [StepDef]) -> Option<&'a s
 
 /// Task „mit Vorrat kochen“ (Entwurf 3.1, 5.12): Kandidat nur mit Vorrat.
 pub const FOOD_COOK_TASK: &str = "food.cook";
+/// Task, der eigene Vorratsware aus der Tasche einräumt (Entwurf 5.12).
+pub const PANTRY_PUT_AWAY_TASK: &str = "pantry.put_away";
+/// Warentag der Ware, die in den Vorrat gehört.
+pub const PANTRY_TAG: &str = "pantry";
+/// Dringlichkeit des Terms „household“ ohne aktive Aufgabe (`pantry.put_away`)
+/// und am Beginn der Rampe (Entwurf 5.8).
+pub const BASE_URGENCY: f32 = 0.5;
 
 /// Balance-Werte und die Arten der Haushaltsaufgaben aus dem Content.
 /// Abgeleitet, nicht im Hash. Ohne Art bleibt [`household_tick`] stumm.
@@ -977,8 +987,8 @@ fn best_candidate(
 
 /// Takt der Haushaltsaufgaben in `SimSet::Periodic`, nach `business_tick`
 /// (Kundenfenster von heute, Kasse nach dem Zahltag): um 04:00 die
-/// Verteilung, auf jedem 5-Minuten-Takt Fristen und spontaner Bedarf.
-/// Sofortige Rückkehr ohne Haushalts-Task im Content oder außerhalb des
+/// Verteilung, auf jedem 5-Minuten-Takt Invariante, Fristen, spontaner
+/// Bedarf und der Weckruf vor dem Fenster. Sofortige Rückkehr ohne Haushalts-Task im Content oder außerhalb des
 /// Rasters.
 pub fn household_tick(world: &mut World) {
     if world.resource::<ChoreRules>().kinds.is_empty() {
@@ -992,8 +1002,10 @@ pub fn household_tick(world: &mut World) {
     if now.tick_of_day() == DAY_PLAN_START_TICK_OF_DAY {
         distribute(world, now);
     }
+    check_in_progress(world, now);
     check_deadlines(world, now);
     open_on_demand(world, now);
+    wake_before_window(world, now);
 }
 
 /// Verteilung um 04:00 (Entwurf 5.4) für jeden Haushalt nach `HouseholdId`.
@@ -1086,6 +1098,7 @@ fn distribute(world: &mut World, now: SimTime) {
             HouseholdChores::count(counter, chore.kind);
         }
         chores.days.insert(id, record);
+        wake_for(world, id, now);
     }
 }
 
@@ -1205,6 +1218,7 @@ pub(crate) fn reassign(world: &mut World, id: HouseholdId, now: SimTime) {
         }
         None => chores.expire(id, ExpireReason::NoOneAvailable, now),
     }
+    wake_for(world, id, now);
 }
 
 /// Spontaner Bedarf und Folgekauf (Entwurf 5.10): Haushalte mit heutigem
@@ -1263,6 +1277,349 @@ fn open_on_demand(world: &mut World, now: SimTime) {
             reassigned: 0,
         });
         HouseholdChores::count(&mut chores.counters.opened, kind);
+        wake_for(world, id, now);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Anspruch, Beginn, Erledigt, Freigabe (Entwurf 5.6, 5.7)
+// ---------------------------------------------------------------------------
+
+/// Bewerbung um eine Haushaltsaufgabe in einem Tick (Teil der Auswahl in
+/// `ai::decide_actions`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HouseholdClaim {
+    pub household: HouseholdId,
+    /// Art des gewählten Tasks (für den Beginn).
+    pub kind: HouseholdKind,
+    /// Ankunft am ersten Ort des Tasks: `now + claim_route_ticks` bzw.
+    /// `now + route_ticks`, wenn der erste Schritt keinen Slot reserviert.
+    pub arrival: SimTime,
+}
+
+/// Rein und sequenziell: Je Haushalt gewinnt das kleinste `(arrival,
+/// agent)`, unabhängig von der Reihenfolge der Eingabe.
+pub fn resolve_household_claims(
+    claims: impl IntoIterator<Item = (AgentId, HouseholdClaim)>,
+) -> BTreeMap<HouseholdId, AgentId> {
+    let mut best: BTreeMap<HouseholdId, (SimTime, AgentId)> = BTreeMap::new();
+    for (agent, claim) in claims {
+        let bid = (claim.arrival, agent);
+        best.entry(claim.household)
+            .and_modify(|b| *b = (*b).min(bid))
+            .or_insert(bid);
+    }
+    best.into_iter()
+        .map(|(hh, (_, agent))| (hh, agent))
+        .collect()
+}
+
+/// Art eines Haushalts-Tasks (`household` der Task-Definition); `None` für
+/// andere Tasks und Ein-Schritt-Tasks.
+pub(crate) fn task_kind(world: &World, task_id: &str) -> Option<HouseholdKind> {
+    crate::tasks::task_spec(world, task_id)?.def.household
+}
+
+/// Ist die aktive Aufgabe von `household` die Art `kind` und in Arbeit bei
+/// `agent`?
+fn in_progress_by(
+    chores: &HouseholdChores,
+    household: HouseholdId,
+    kind: HouseholdKind,
+    agent: AgentId,
+) -> bool {
+    chores.active(household).is_some_and(|c| {
+        c.kind == kind && matches!(c.status, ChoreStatus::InProgress { agent: a, .. } if a == agent)
+    })
+}
+
+/// Beginn (Entwurf 5.7): Der Task der Art hat begonnen (`apply_pick`, nur bei
+/// laufendem Ergebnis). Zugewiesen oder offen → in Arbeit; aus offen zählt
+/// das als `assigned`.
+pub(crate) fn on_task_started(
+    world: &mut World,
+    agent: AgentId,
+    claim: HouseholdClaim,
+    now: SimTime,
+) {
+    let mut chores = world.resource_mut::<HouseholdChores>();
+    let HouseholdChores { days, counters } = &mut *chores;
+    let Some(chore) = days
+        .get_mut(&claim.household)
+        .and_then(HouseholdDay::active_mut)
+        .filter(|c| c.kind == claim.kind)
+    else {
+        return;
+    };
+    match chore.status {
+        ChoreStatus::Assigned { agent: a, .. } if a == agent => {}
+        ChoreStatus::Open { .. } => HouseholdChores::count(&mut counters.assigned, claim.kind),
+        _ => return,
+    }
+    chore.status = ChoreStatus::InProgress { agent, since: now };
+}
+
+/// Erledigt (Entwurf 5.7): aufgerufen in `objects::record_goods` für jede
+/// verbuchte Warenänderung. Zählt, wenn der Wurzel-Task des Agenten eine
+/// Haushaltsaufgabe ist und tatsächlich gebucht wurde: Kiosk bezahlt, Tafel
+/// mit `Create` aus [`CreateReason::FoodBank`]. In Arbeit beim Agenten →
+/// erledigt; sonst Zähler `duplicate`.
+pub(crate) fn on_settled(world: &mut World, agent: AgentId, entity: Entity, plan: &GoodsPlan) {
+    if world.resource::<HouseholdChores>().days.is_empty() {
+        return;
+    }
+    let paid = plan.payment.is_some() && !plan.paid.is_empty();
+    let parcels: u32 = plan
+        .changes
+        .iter()
+        .filter_map(|c| match c {
+            ItemChange::Create {
+                qty,
+                reason: CreateReason::FoodBank,
+                ..
+            } => Some(*qty),
+            _ => None,
+        })
+        .fold(0, u32::saturating_add);
+    if !paid && parcels == 0 {
+        return;
+    }
+    let Some(kind) = world
+        .get::<CurrentTask>(entity)
+        .and_then(|t| task_kind(world, &t.task_id))
+    else {
+        return;
+    };
+    let booked = match kind {
+        HouseholdKind::Groceries => paid,
+        HouseholdKind::FoodBank => parcels > 0,
+    };
+    let Some(&HouseholdMember(hh)) = world.get::<HouseholdMember>(entity) else {
+        return;
+    };
+    if !booked {
+        return;
+    }
+    let now = world.resource::<Clock>().now;
+    let mut chores = world.resource_mut::<HouseholdChores>();
+    let mine = in_progress_by(&chores, hh, kind, agent);
+    let HouseholdChores { days, counters } = &mut *chores;
+    let Some(day) = days.get_mut(&hh).filter(|_| mine) else {
+        HouseholdChores::count(&mut counters.duplicate, kind);
+        return;
+    };
+    if let Some(chore) = day.current.as_mut() {
+        chore.status = ChoreStatus::Done { agent, at: now };
+    }
+    day.done += 1;
+    HouseholdChores::count(&mut counters.done, kind);
+    if kind == HouseholdKind::FoodBank {
+        *counters.food_bank_portions.entry(hh).or_default() += u64::from(parcels);
+    }
+}
+
+/// Freigabe (Entwurf 5.7): aufgerufen in `execution::drop_task` gleich nach
+/// dem Herausnehmen des Tasks. War die Aufgabe noch in Arbeit beim Agenten
+/// (Ende ohne Buchung), verfällt sie, wenn die Art nicht mehr erreichbar
+/// ist, sonst wird der Agent ausgeschlossen und neu verteilt.
+pub(crate) fn on_task_dropped(
+    world: &mut World,
+    agent: AgentId,
+    entity: Entity,
+    task: Option<&CurrentTask>,
+) {
+    if world.resource::<HouseholdChores>().days.is_empty() {
+        return;
+    }
+    let Some(kind) = task.and_then(|t| task_kind(world, &t.task_id)) else {
+        return;
+    };
+    let Some(&HouseholdMember(hh)) = world.get::<HouseholdMember>(entity) else {
+        return;
+    };
+    let now = world.resource::<Clock>().now;
+    release(world, hh, kind, agent, now);
+}
+
+/// Gibt eine Aufgabe in Arbeit bei `agent` frei (Freigabe und Invariante).
+fn release(
+    world: &mut World,
+    household: HouseholdId,
+    kind: HouseholdKind,
+    agent: AgentId,
+    now: SimTime,
+) {
+    if !in_progress_by(world.resource::<HouseholdChores>(), household, kind, agent) {
+        return;
+    }
+    let Some(hh) = HouseholdView::of(world, household) else {
+        return;
+    };
+    if let Err(reason) = reachable(world, kind, &hh) {
+        world
+            .resource_mut::<HouseholdChores>()
+            .expire(household, reason, now);
+        return;
+    }
+    exclude_and_reassign(world, household, agent, now);
+}
+
+fn exclude_and_reassign(world: &mut World, household: HouseholdId, agent: AgentId, now: SimTime) {
+    if let Some(day) = world
+        .resource_mut::<HouseholdChores>()
+        .days
+        .get_mut(&household)
+    {
+        day.excluded.insert(agent);
+    }
+    reassign(world, household, now);
+}
+
+/// Wegzug (Entwurf 5.7): aufgerufen in `SimWorld::despawn_agent` nach dem
+/// Austragen aus `Households`. Aufgelöster Haushalt → Datensatz weg (Zähler
+/// bleiben); sonst eine Aufgabe der Weggezogenen neu verteilen.
+pub(crate) fn on_agent_removed(
+    world: &mut World,
+    agent: AgentId,
+    household: HouseholdId,
+    dissolved: bool,
+    now: SimTime,
+) {
+    let chores = world.resource::<HouseholdChores>();
+    if chores.days.is_empty() {
+        return;
+    }
+    if dissolved {
+        world
+            .resource_mut::<HouseholdChores>()
+            .days
+            .remove(&household);
+        return;
+    }
+    let affected = chores.active(household).is_some_and(|c| {
+        matches!(
+            c.status,
+            ChoreStatus::Assigned { agent: a, .. } | ChoreStatus::InProgress { agent: a, .. }
+                if a == agent
+        )
+    });
+    if affected {
+        exclude_and_reassign(world, household, agent, now);
+    }
+}
+
+/// Invariante (Entwurf 5.7): In Arbeit heißt, der Agent hat einen Task,
+/// dessen Wurzel-Task die Art hat. Verstöße gibt es nicht (`debug_assert!`);
+/// im Release werden sie wie ein Abbruch freigegeben.
+fn check_in_progress(world: &mut World, now: SimTime) {
+    let index = &world.resource::<AgentIndex>().0;
+    let stale: Vec<(HouseholdId, HouseholdKind, AgentId)> = world
+        .resource::<HouseholdChores>()
+        .days
+        .iter()
+        .filter_map(|(&id, day)| {
+            let chore = day.active()?;
+            match chore.status {
+                ChoreStatus::InProgress { agent, .. } => Some((id, chore.kind, agent)),
+                _ => None,
+            }
+        })
+        .filter(|&(_, kind, agent)| {
+            index
+                .get(&agent)
+                .and_then(|&e| world.get::<CurrentTask>(e))
+                .and_then(|t| task_kind(world, &t.task_id))
+                != Some(kind)
+        })
+        .collect();
+    debug_assert!(stale.is_empty(), "Haushaltsaufgabe ohne Task: {stale:?}");
+    for (id, kind, agent) in stale {
+        release(world, id, kind, agent, now);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Weckruf (Entwurf 5.11)
+// ---------------------------------------------------------------------------
+
+/// Weckt ein untätiges Mitglied (kein Task, keine Interaktion, kein Spieler)
+/// spätestens bei `at`; verfrüht nur, verspätet nie.
+fn wake_member(world: &mut World, agent: AgentId, at: SimTime) {
+    let Some(&entity) = world.resource::<AgentIndex>().0.get(&agent) else {
+        return;
+    };
+    if world.get::<CurrentTask>(entity).is_some()
+        || world.get::<ActiveInteraction>(entity).is_some()
+        || world.get::<PlayerControlled>(entity).is_some()
+    {
+        return;
+    }
+    if world
+        .get::<SimLod>(entity)
+        .is_some_and(|lod| lod.next_wake > at)
+    {
+        schedule_wake(world, agent, entity, at);
+    }
+}
+
+/// Erster Weckzeitpunkt einer Zuständigen: `max(now + 1, from − 30 min)`.
+fn lead_wake(from: SimTime, now: SimTime) -> SimTime {
+    SimTime(from.ticks().saturating_sub(minutes(LEAD_MINUTES))).max(now + 1)
+}
+
+/// Weckruf nach dem Zuweisen oder Öffnen der aktiven Aufgabe von
+/// `household`: die Zuständige zum Vorlauf ihres Fensters, bei offener
+/// Aufgabe alle nicht ausgeschlossenen Mitglieder im Folgetick.
+fn wake_for(world: &mut World, household: HouseholdId, now: SimTime) {
+    let chores = world.resource::<HouseholdChores>();
+    let Some(day) = chores.days.get(&household) else {
+        return;
+    };
+    let Some(chore) = day.active() else {
+        return;
+    };
+    let targets: Vec<(AgentId, SimTime)> = match chore.status {
+        ChoreStatus::Assigned { agent, from, .. } => vec![(agent, lead_wake(from, now))],
+        ChoreStatus::Open { .. } => {
+            let mut members = world
+                .resource::<Households>()
+                .0
+                .get(&household)
+                .map(|h| h.members.clone())
+                .unwrap_or_default();
+            members.sort_unstable();
+            members
+                .into_iter()
+                .filter(|m| !day.excluded.contains(m))
+                .map(|m| (m, now + 1))
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    for (agent, at) in targets {
+        wake_member(world, agent, at);
+    }
+}
+
+/// Weckruf vor dem Fenster (Entwurf 5.11): am ersten Rastertick ab `from −
+/// 30 min` die Zuständige, falls sie dann untätig ist. Um 04:00 schlafen
+/// fast alle, der Weckruf beim Zuweisen greift dann nicht.
+fn wake_before_window(world: &mut World, now: SimTime) {
+    let due: Vec<AgentId> = world
+        .resource::<HouseholdChores>()
+        .days
+        .values()
+        .filter_map(|day| match day.active()?.status {
+            ChoreStatus::Assigned { agent, from, .. } => {
+                let lead = from.ticks().saturating_sub(minutes(LEAD_MINUTES));
+                let grid = SimTime::NEEDS_PERIOD;
+                (now.ticks() == lead.div_ceil(grid) * grid).then_some(agent)
+            }
+            _ => None,
+        })
+        .collect();
+    for agent in due {
+        wake_member(world, agent, now + 1);
     }
 }
 

@@ -369,6 +369,10 @@ impl SimWorld {
                 self.close_household_account(hh);
                 household_left = Some(AccountId::Household(hh));
             }
+            // Aufgabe der Weggezogenen neu verteilen bzw. Datensatz des
+            // aufgelösten Haushalts entfernen (Issue #52).
+            let now = self.now();
+            crate::household::on_agent_removed(&mut self.world, id, hh, moved_away, now);
         }
         // Was er trägt, geht mit; zieht der Haushalt weg, auch dessen Ware in
         // Objekten (Issue #49). Vor `despawn`, damit kein Posten bei einem
