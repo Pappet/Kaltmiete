@@ -1582,22 +1582,22 @@ fn food_bank_preferred_when_eligible_and_open() {
 
 /// Entwurf 6.3, 5.10 (`food_bank_expired_falls_back_to_groceries`): Die
 /// Kasse steigt vor der Öffnung über die Schwelle (60 € < 100 € für zwei,
-/// dann 160 €). Die Zuständige ist kein Kandidat mehr, an ihrer Frist
-/// verfällt die Tafel-Aufgabe als `NotEligible` (`tried`), und am selben
-/// Tag entsteht eine offene Einkaufsaufgabe, die das andere Mitglied
-/// erledigt. Die Tafel gibt nichts aus. (Nach Entwurf 5.7 schließt die
-/// Frist die Zuständige vor der Prüfung der Erreichbarkeit aus; ein
-/// Haushalt aus einer Person kauft dann heute nicht mehr ein.)
+/// dann 160 €). An der Frist der Zuständigen verfällt die Tafel-Aufgabe
+/// als `NotEligible` (`tried`), ohne Ausschluss (Notiz 0027, abweichend
+/// von Entwurf 5.7), und am selben Tag entsteht eine offene
+/// Einkaufsaufgabe, die ein Mitglied erledigt. Die Tafel gibt nichts aus.
+/// Den Haushalt aus einer Person prüft
+/// `food_bank_expired_single_member_falls_back_same_day`.
 #[test]
 fn food_bank_expired_falls_back_to_groceries() {
-    let (mut sim, hh, _) = food_bank_world(&["unemployed", "unemployed"], 60, 6);
+    let (mut sim, hh, members) = food_bank_world(&["unemployed", "unemployed"], 60, 6);
     let account = AccountId::Household(hh);
     run_to_distribution(&mut sim, 1);
     assert_eq!(
         chores(&sim).active(hh).unwrap().kind,
         HouseholdKind::FoodBank
     );
-    let first = assignee(&sim, hh);
+    assert!(members.contains(&assignee(&sim, hh)));
     sim.run_until(SimTime::at(1, 9, 30), true);
     credit(&mut sim, &account, Money::from_euros(100));
     sim.run_until(SimTime::at(1, 18, 0), true);
@@ -1611,13 +1611,74 @@ fn food_bank_expired_falls_back_to_groceries() {
         c.counters
     );
     assert!(c.days[&hh].tried.contains(&HouseholdKind::FoodBank));
+    assert!(
+        c.days[&hh].excluded.is_empty(),
+        "{:?}",
+        c.days[&hh].excluded
+    );
     assert_eq!(c.counters.done.get(&HouseholdKind::Groceries), Some(&1));
     assert!(matches!(
         c.days[&hh].current.as_ref().map(|c| (c.kind, c.origin, c.status)),
         Some((HouseholdKind::Groceries, TaskOrigin::Spontaneous, ChoreStatus::Done { agent, .. }))
-            if agent != first
+            if members.contains(&agent)
     ));
     assert!(!c.counters.food_bank_portions.contains_key(&hh));
+    assert_eq!(food_bank_created(&sim), 0);
+    assert!(sold_groceries(&sim) > 0);
+}
+
+/// Entwurf 5.10, O13, Notiz 0027 (Rückfall am selben Tag, Haushalt aus
+/// einer Person): Die Kasse steigt vor der Öffnung über die Schwelle (30 €
+/// < 50 €, dann 70 €). An der Frist prüft `check_deadlines` zuerst die
+/// Berechtigung und lässt die Tafel-Aufgabe ohne Ausschluss als
+/// `NotEligible` verfallen. Dieselbe Person übernimmt am selben Tag die
+/// offene Einkaufsaufgabe und kauft am Kiosk ein. Ereignissprung und
+/// voller Lauf ergeben denselben Zustand.
+#[test]
+fn food_bank_expired_single_member_falls_back_same_day() {
+    let run = |fast: bool| {
+        let (mut sim, hh, members) = food_bank_world(&["unemployed"], 30, 6);
+        let account = AccountId::Household(hh);
+        sim.run_until(SimTime::at(1, 4, 0) + 20, fast);
+        assert_eq!(
+            chores(&sim).active(hh).unwrap().kind,
+            HouseholdKind::FoodBank
+        );
+        assert_eq!(assignee(&sim, hh), members[0]);
+        sim.run_until(SimTime::at(1, 9, 30), fast);
+        credit(&mut sim, &account, Money::from_euros(40));
+        sim.run_until(SimTime::at(1, 18, 0), fast);
+        (sim, hh, members)
+    };
+    let (mut sim, hh, members) = run(true);
+    let (mut full, _, _) = run(false);
+    assert_eq!(sim.state_hash(), full.state_hash());
+    assert_eq!(chores(&sim), chores(&full));
+    let c = chores(&sim);
+    assert_eq!(
+        c.counters
+            .expired
+            .get(&(HouseholdKind::FoodBank, ExpireReason::NotEligible)),
+        Some(&1),
+        "{:?}",
+        c.counters
+    );
+    let day = &c.days[&hh];
+    assert!(day.tried.contains(&HouseholdKind::FoodBank));
+    assert_eq!(c.counters.done.get(&HouseholdKind::Groceries), Some(&1));
+    assert!(
+        matches!(
+            day.current.as_ref().map(|c| (c.kind, c.origin, c.status)),
+            Some((HouseholdKind::Groceries, TaskOrigin::Spontaneous, ChoreStatus::Done { agent, .. }))
+                if agent == members[0]
+        ),
+        "{day:?}"
+    );
+    assert!(
+        day.excluded.is_empty(),
+        "kein Ausschluss: {:?}",
+        day.excluded
+    );
     assert_eq!(food_bank_created(&sim), 0);
     assert!(sold_groceries(&sim) > 0);
 }

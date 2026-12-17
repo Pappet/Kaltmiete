@@ -1177,8 +1177,11 @@ fn distribute(world: &mut World, now: SimTime) {
     }
 }
 
-/// Fristen (Entwurf 5.7): zugewiesen und Frist erreicht → Zuständige
-/// ausgeschlossen, neu verteilt; offen und letzte Startzeit erreicht →
+/// Fristen (Entwurf 5.7): zugewiesen und Frist erreicht → wie bei der
+/// Freigabe zuerst die Erreichbarkeit; nicht mehr erreichbar → verfallen,
+/// ohne Ausschluss (Notiz 0027: sonst darf ein Haushalt aus einer Person
+/// am selben Tag nicht mehr auf den Kiosk zurückfallen); sonst Zuständige
+/// ausgeschlossen, neu verteilt. Offen und letzte Startzeit erreicht →
 /// verfallen.
 fn check_deadlines(world: &mut World, now: SimTime) {
     let due: Vec<(HouseholdId, ChoreStatus)> = world
@@ -1195,10 +1198,13 @@ fn check_deadlines(world: &mut World, now: SimTime) {
     for (id, status) in due {
         match status {
             ChoreStatus::Assigned { agent, .. } => {
-                if let Some(day) = world.resource_mut::<HouseholdChores>().days.get_mut(&id) {
-                    day.excluded.insert(agent);
+                if let Some(Err(reason)) = active_reachable(world, id) {
+                    world
+                        .resource_mut::<HouseholdChores>()
+                        .expire(id, reason, now);
+                } else {
+                    exclude_and_reassign(world, id, agent, now);
                 }
-                reassign(world, id, now);
             }
             _ => {
                 let reason = if today_windows(world, id, now).is_empty() {
@@ -1212,6 +1218,14 @@ fn check_deadlines(world: &mut World, now: SimTime) {
             }
         }
     }
+}
+
+/// Erreichbarkeit der aktiven Aufgabe des Haushalts (`None` ohne Aufgabe
+/// oder Haushalt).
+fn active_reachable(world: &World, id: HouseholdId) -> Option<Result<(), ExpireReason>> {
+    let kind = world.resource::<HouseholdChores>().active(id)?.kind;
+    let hh = HouseholdView::of(world, id)?;
+    Some(reachable(world, kind, &hh))
 }
 
 /// Fenster heute für die aktive Aufgabe des Haushalts (leer ohne).
