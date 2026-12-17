@@ -71,7 +71,7 @@ pub use goods::{
 };
 pub use household::{
     Chore, ChoreCounters, ChoreRules, ChoreStatus, EligibilityRules, ExpireReason, HouseholdChores,
-    HouseholdDay, TaskOrigin,
+    HouseholdDay, ShelterNeeds, TaskOrigin, home_lacking,
 };
 pub use intents::{IntentError, SimInputs};
 pub use joint::{Joint, JointKey, JointMember, Joints, QueueRules};

@@ -450,6 +450,11 @@ pub struct AccessContext {
     pub inside: Option<PlaceId>,
     /// Weg oder neue Aktivität (Standard [`AccessPurpose::Move`]).
     pub purpose: AccessPurpose,
+    /// Tags aus [`HomeNeed`], die die eigene Wohnung gerade nicht erfüllt
+    /// (Issue #52): Zugang zu [`AccessRule::HomelessOrLacking`]. Leer ohne
+    /// Haushalt (dann gilt [`Self::is_homeless`]) und in Vierteln ohne diese
+    /// Regel; meist leer, Klonen also billig.
+    pub home_lacking: BTreeSet<String>,
 }
 
 /// Kundenfenster eines Verkaufsraums (Issue #51): die Zeit, in der Kundschaft
@@ -1111,9 +1116,25 @@ impl DistrictLayout {
         match meta.access {
             AccessRule::Public => open(),
             AccessRule::HomelessOnly => (is_staff || ctx.is_homeless()) && open(),
-            // Vorerst wie `HomelessOnly`: Den Mangel der eigenen Wohnung
-            // (`stay`/`pass`) wertet die Simulation mit #52, Commit 9 aus.
-            AccessRule::HomelessOrLacking { .. } => (is_staff || ctx.is_homeless()) && open(),
+            // Notunterkunft (Issue #52): Neues beginnen nur mit einem Mangel
+            // aus `stay`; betreten (Weg) auch mit einem Mangel aus `pass`.
+            // Hinaus und innerhalb der Notunterkunft geht immer, sonst säße
+            // fest, wessen Mangel behoben ist (Reparatur, Wegzug).
+            AccessRule::HomelessOrLacking { ref stay, ref pass } => {
+                let lacks =
+                    |needs: &[HomeNeed]| needs.iter().any(|n| ctx.home_lacking.contains(&n.tag));
+                let admitted = is_staff
+                    || ctx.is_homeless()
+                    || match ctx.purpose {
+                        AccessPurpose::Activity => lacks(stay),
+                        AccessPurpose::Move => {
+                            lacks(stay)
+                                || lacks(pass)
+                                || inside.is_some_and(|p| self.is_homeless_or_lacking(p))
+                        }
+                    };
+                admitted && open()
+            }
             AccessRule::StaffOnly => is_staff,
             AccessRule::HouseholdOnly => {
                 ctx.household_units.contains(&meta.key)
@@ -1124,6 +1145,14 @@ impl DistrictLayout {
             }
             AccessRule::Locked => false,
         }
+    }
+
+    /// Ist `place` ein Ort der Notunterkunft mit
+    /// [`AccessRule::HomelessOrLacking`]?
+    fn is_homeless_or_lacking(&self, place: PlaceId) -> bool {
+        self.places
+            .get(&place)
+            .is_some_and(|m| matches!(m.access, AccessRule::HomelessOrLacking { .. }))
     }
 
     /// Wegsuche über den [`PlaceGraph`] unter Berücksichtigung der Zugangsregeln
@@ -1770,8 +1799,9 @@ DistrictDef(
 
     #[test]
     fn homeless_only_admits_homeless_and_staff_but_not_households() {
-        // `HomelessOrLacking` (Issue #52) gilt bis Commit 9 wie
-        // `HomelessOnly`: Den Mangel der Wohnung wertet erst die Simulation aus.
+        // `HomelessOrLacking` (Issue #52) ohne Mangel der Wohnung
+        // (`home_lacking` leer) gilt wie `HomelessOnly`; die Fälle mit Mangel
+        // prüft `can_enter_homeless_or_lacking`.
         let lacking: AccessRule = ron::from_str(
             r#"HomelessOrLacking(stay: [(tag: "sleep_place", per_member: true)],
                                  pass: [(tag: "toilet")])"#,
@@ -1832,6 +1862,128 @@ DistrictDef(
 
     fn base_district() -> DistrictDef {
         ron::from_str(FIXTURE_DISTRICT_RON).unwrap()
+    }
+
+    /// Entwurf #52, 7.2 (Kriterium 6): Tabelle über `stay`/`pass`,
+    /// `Move`/`Activity` und den Ort, von dem aus betreten wird. Schlafsaal
+    /// `stay: sleep_place (je Mitglied)`, `pass: toilet, shower`; Notbad
+    /// `stay: toilet, shower`; Straße ↔ Schlafsaal ↔ Notbad.
+    #[test]
+    fn can_enter_homeless_or_lacking() {
+        let need = |tag: &str, per_member| HomeNeed {
+            tag: tag.into(),
+            per_member,
+        };
+        let mut def = base_district();
+        for (id, x, rule) in [
+            (
+                "dorm",
+                16,
+                AccessRule::HomelessOrLacking {
+                    stay: vec![need("sleep_place", true)],
+                    pass: vec![need("toilet", false), need("shower", false)],
+                },
+            ),
+            (
+                "bath",
+                24,
+                AccessRule::HomelessOrLacking {
+                    stay: vec![need("toilet", false), need("shower", false)],
+                    pass: Vec::new(),
+                },
+            ),
+        ] {
+            def.outdoor.push(OutdoorZoneDef {
+                id: id.into(),
+                kind: OutdoorZoneKind::Courtyard,
+                rect: GridRect::new(x, 0, 8, 8),
+                access: rule,
+                opening_hours: None,
+                capacity: 8,
+                objects: Vec::new(),
+            });
+        }
+        for (a, b) in [("street_main", "dorm"), ("dorm", "bath")] {
+            def.portals.push(PortalDef {
+                a: a.into(),
+                b: b.into(),
+                kind: PortalKind::Passage,
+                position: Some((8.0, 4.0)),
+            });
+        }
+        let layout = DistrictLayout::compile(&def).unwrap();
+        let street = layout.place_id("street_main").unwrap();
+        let dorm = layout.place_id("dorm").unwrap();
+        let bath = layout.place_id("bath").unwrap();
+        let ctx = |lacking: &[&str], purpose| {
+            let mut c = AccessContext {
+                purpose,
+                home_lacking: lacking.iter().map(|t| (*t).to_owned()).collect(),
+                ..AccessContext::default()
+            };
+            c.household_units.insert("flat_1".into());
+            c
+        };
+        use AccessPurpose::{Activity, Move};
+        // (Mangel, von, nach, Zweck, erwartet)
+        let table: &[(&[&str], PlaceId, PlaceId, AccessPurpose, bool)] = &[
+            // Heile Wohnung: weder hinein noch etwas beginnen.
+            (&[], street, dorm, Move, false),
+            (&[], street, dorm, Activity, false),
+            (&[], dorm, bath, Activity, false),
+            // Hinaus und innerhalb der Notunterkunft geht immer (Reparatur,
+            // Wegzug), Neues beginnen nicht.
+            (&[], bath, dorm, Move, true),
+            (&[], dorm, bath, Move, true),
+            (&[], bath, dorm, Activity, false),
+            (&[], dorm, street, Move, true),
+            // Bett fehlt: Schlafsaal ja, Notbad nur als Weg aus dem Schlafsaal.
+            (&["sleep_place"], street, dorm, Move, true),
+            (&["sleep_place"], street, dorm, Activity, true),
+            (&["sleep_place"], dorm, bath, Move, true),
+            (&["sleep_place"], dorm, bath, Activity, false),
+            // Dusche kaputt: durch den Schlafsaal ins Notbad, dort duschen,
+            // im Schlafsaal nichts beginnen (keine Betten).
+            (&["shower"], street, dorm, Move, true),
+            (&["shower"], street, dorm, Activity, false),
+            (&["shower"], bath, dorm, Activity, false),
+            (&["shower"], dorm, bath, Move, true),
+            (&["shower"], dorm, bath, Activity, true),
+            // Toilette kaputt: wie Dusche.
+            (&["toilet"], street, dorm, Move, true),
+            (&["toilet"], dorm, bath, Activity, true),
+            // Ein Mangel, den keine Regel nennt, öffnet nichts.
+            (&["water"], street, dorm, Move, false),
+            (&["water"], dorm, bath, Activity, false),
+        ];
+        for &(lacking, from, to, purpose, expected) in table {
+            assert_eq!(
+                layout.can_enter_from(from, to, &ctx(lacking, purpose)),
+                expected,
+                "{lacking:?} {from:?} → {to:?} {purpose:?}"
+            );
+        }
+        // Wege: Mit kaputter Dusche führt einer bis ins Notbad, ohne Mangel
+        // keiner; aus dem Notbad heraus immer.
+        assert!(
+            layout
+                .find_route(street, bath, &ctx(&["shower"], Move))
+                .is_some()
+        );
+        assert!(layout.find_route(street, bath, &ctx(&[], Move)).is_none());
+        assert!(layout.find_route(bath, street, &ctx(&[], Move)).is_some());
+        // Ohne Haushalt und als Personal wie bisher, für beide Zwecke.
+        for purpose in [Move, Activity] {
+            let homeless = AccessContext {
+                purpose,
+                ..AccessContext::default()
+            };
+            assert!(layout.can_enter_from(street, dorm, &homeless));
+            assert!(layout.can_enter_from(dorm, bath, &homeless));
+            let mut staff = ctx(&[], purpose);
+            staff.staff_places.insert("bath".into());
+            assert!(layout.can_enter_from(street, bath, &staff));
+        }
     }
 
     #[test]

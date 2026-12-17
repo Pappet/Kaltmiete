@@ -37,7 +37,10 @@ ObjectsFile(
             id: "shower",
             name: "Dusche",
             model: "props/sanitary/shower.glb",
-            tags: ["washing"],
+            // `shower` (Issue #52): „Bad kaputt“ für die Notunterkunft zählt
+            // die Dusche, nicht jede Waschgelegenheit (`washing` hat auch der
+            // Wasserhahn).
+            tags: ["washing", "shower"],
             state: { "broken": Bool(false) },
             wear: WearProfile(per_use: 0.15, per_day: 0.1, failure_below: 30, failure_scale: 450.0),
             slots: [

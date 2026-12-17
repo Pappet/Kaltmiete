@@ -131,6 +131,8 @@ impl SimWorld {
         world.insert_resource(crate::household::HouseholdChores::default());
         world.insert_resource(crate::economy::BenefitStats::default());
         world.insert_resource(crate::household::ChoreRules::from_registry(registry));
+        // Notunterkunft (Issue #52): Bedürfnisse aus den Zugangsregeln.
+        world.insert_resource(crate::household::ShelterNeeds::from_registry(registry));
         world.insert_resource(RoomClimate::default());
         world.insert_resource(NeedRates(
             registry

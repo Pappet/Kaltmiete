@@ -24,13 +24,14 @@ use crate::economy::{AccountId, Ledger};
 use crate::execution::{CurrentTask, schedule_wake};
 use crate::goods::{CreateReason, GoodsPlan, ItemChange};
 use crate::goods::{GoodsCatalog, Item, ItemStatus, Items};
-use crate::objects::{ActiveInteraction, ObjectsByPlace};
+use crate::objects::{ActiveInteraction, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject};
 use crate::population::{HouseholdMember, Households};
 use crate::scheduler::{AgentIndex, SimLod};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
-    BindingSource, HouseholdBalance, HouseholdKind, Registry, StepDef, TaskDef, taken_good,
+    AccessRule, BindingSource, HouseholdBalance, HouseholdKind, Registry, StepDef, TaskDef,
+    taken_good,
 };
 use city_core::{AgentId, HouseholdId, Money, PlaceId, SimTime};
 use std::cmp::Reverse;
@@ -1694,6 +1695,142 @@ fn wake_before_window(world: &mut World, now: SimTime) {
         .collect();
     for agent in due {
         wake_member(world, agent, now + 1);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Notunterkunft (Entwurf 7.1)
+// ---------------------------------------------------------------------------
+
+/// Objekt-Flag „kaputt“. #54 setzt und löscht es (Verschleiß, Reparatur);
+/// hier wird es nur gelesen.
+pub const BROKEN_FLAG: &str = "broken";
+
+/// Ist das Objekt kaputt (Flag [`BROKEN_FLAG`])?
+pub fn is_broken(state: &ObjectState) -> bool {
+    state.flag(BROKEN_FLAG)
+}
+
+/// Bedürfnisse an die eigene Wohnung aus allen
+/// [`AccessRule::HomelessOrLacking`]-Regeln der Viertel (`stay` und `pass`),
+/// abgeleitet aus dem Content, nicht im Hash. Kein Tag ist im Code fest
+/// verdrahtet: Die Bedürfnisse stehen in den Zugangsregeln, die Pflicht-Tags
+/// der Wohnungen in `validation.ron`.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShelterNeeds {
+    /// Tag → je Mitglied (`per_member`; gilt, wenn eine Regel es verlangt).
+    pub needs: BTreeMap<String, bool>,
+    /// Die Tags aus `needs`, die Pflicht jeder Wohnung sind
+    /// (`apartment_required_tags`): Fehlen zählt wie kaputt.
+    pub required: BTreeSet<String>,
+}
+
+impl ShelterNeeds {
+    pub fn from_registry(registry: &Registry) -> Self {
+        let mut needs: BTreeMap<String, bool> = BTreeMap::new();
+        for def in registry.districts().values() {
+            let rooms = def
+                .buildings
+                .iter()
+                .flat_map(|b| &b.units)
+                .flat_map(|u| u.rooms.iter().map(|r| &r.access));
+            let outdoor = def.outdoor.iter().map(|z| &z.access);
+            let abstract_places = def.outside_world.iter().map(|p| &p.access);
+            for access in rooms.chain(outdoor).chain(abstract_places) {
+                if let AccessRule::HomelessOrLacking { stay, pass } = access {
+                    for need in stay.iter().chain(pass.iter()) {
+                        *needs.entry(need.tag.clone()).or_default() |= need.per_member;
+                    }
+                }
+            }
+        }
+        let required = registry
+            .validation
+            .iter()
+            .flat_map(|v| &v.apartment_required_tags)
+            .map(|r| r.tag.clone())
+            .filter(|tag| needs.contains_key(tag))
+            .collect();
+        Self { needs, required }
+    }
+}
+
+/// Tags aus [`ShelterNeeds`], die die Wohnung von `household` gerade nicht
+/// erfüllt (Entwurf 7.1). Gezählt werden die Objekte aller Orte der eigenen
+/// Einheit; ein Tag ist nicht erfüllt, wenn
+/// - je Mitglied verlangt: weniger heile Objekte mit dem Tag als Mitglieder
+///   (Fehlen zählt wie kaputt);
+/// - sonst bei einem Pflicht-Tag der Wohnungen: kein heiles Objekt;
+/// - sonst: Objekte mit dem Tag gibt es, und alle sind kaputt (eine Wohnung
+///   ganz ohne Dusche ist gültig und öffnet nichts).
+///
+/// Leer, wenn kein Viertel `HomelessOrLacking` nutzt oder der Haushalt
+/// nicht (mehr) besteht.
+pub fn home_lacking(world: &World, household: HouseholdId) -> BTreeSet<String> {
+    let shelter = world.resource::<ShelterNeeds>();
+    if shelter.needs.is_empty() {
+        return BTreeSet::new();
+    }
+    let Some(hh) = world.resource::<Households>().0.get(&household) else {
+        return BTreeSet::new();
+    };
+    let catalog = world.resource::<ObjectCatalog>();
+    let by_place = &world.resource::<ObjectsByPlace>().0;
+    // Tag → (heil, alle)
+    let mut counts: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for &(_, entity) in world
+        .resource::<PlaceIndex>()
+        .places_in_unit(hh.home)
+        .iter()
+        .filter_map(|p| by_place.get(p))
+        .flatten()
+    {
+        let (Some(object), Some(state)) = (
+            world.get::<SmartObject>(entity),
+            world.get::<ObjectState>(entity),
+        ) else {
+            continue;
+        };
+        let Some(def) = catalog.objects.get(&object.type_id) else {
+            continue;
+        };
+        for tag in &def.tags {
+            if let Some((tag, _)) = shelter.needs.get_key_value(tag) {
+                let c = counts.entry(tag.as_str()).or_default();
+                c.1 += 1;
+                if !is_broken(state) {
+                    c.0 += 1;
+                }
+            }
+        }
+    }
+    let members = hh.members.len();
+    shelter
+        .needs
+        .iter()
+        .filter(|&(tag, &per_member)| {
+            let (working, all) = counts.get(tag.as_str()).copied().unwrap_or_default();
+            if per_member {
+                working < members
+            } else if shelter.required.contains(tag) {
+                working == 0
+            } else {
+                all > 0 && working == 0
+            }
+        })
+        .map(|(tag, _)| tag.clone())
+        .collect()
+}
+
+/// [`home_lacking`] für den Haushalt eines Agenten; leer ohne Haushalt (der
+/// Spieler, Wohnungslose: Zugang über `is_homeless`).
+pub(crate) fn home_lacking_of(world: &World, entity: Entity) -> BTreeSet<String> {
+    if world.resource::<ShelterNeeds>().needs.is_empty() {
+        return BTreeSet::new();
+    }
+    match world.get::<HouseholdMember>(entity) {
+        Some(&HouseholdMember(hh)) => home_lacking(world, hh),
+        None => BTreeSet::new(),
     }
 }
 

@@ -915,6 +915,7 @@ pub(crate) fn agent_access(world: &World, entity: Entity) -> AccessContext {
         world.get::<Location>(entity).map(|l| l.place),
         world.get::<KnownPlaces>(entity),
         agent_role(world, entity),
+        household::home_lacking_of(world, entity),
     )
 }
 
@@ -1191,7 +1192,8 @@ fn staff_on_duty(
 
 /// Zugangskontext eines Agenten (ohne Zeit): Haushalt aus der Wohnung,
 /// Personalrechte aus Arbeitsplatz und Rolle, dynamische Sperren,
-/// Kundenfenster der Betriebe und der Ort, von dem aus er betritt (Issue #51).
+/// Kundenfenster der Betriebe, der Ort, von dem aus er betritt (Issue #51),
+/// und die Mängel der eigenen Wohnung (Issue #52, Notunterkunft).
 fn access_context(
     places: &PlaceIndex,
     locks: &PlaceLocks,
@@ -1199,11 +1201,13 @@ fn access_context(
     location: Option<PlaceId>,
     known: Option<&KnownPlaces>,
     role: Option<(&Role, &RoleDef)>,
+    home_lacking: BTreeSet<String>,
 ) -> AccessContext {
     let mut ctx = AccessContext {
         locked_places: locks.0.clone(),
         customer_hours: customer.for_access(),
         inside: location,
+        home_lacking,
         ..AccessContext::default()
     };
     if let Some(home) = known.and_then(|k| k.home) {
@@ -2370,6 +2374,7 @@ fn evaluate(
         location,
         known,
         role,
+        household::home_lacking_of(world, entity),
     );
     let next_shift = plans.and_then(|p| p.next_shift_start(now));
     let departure = next_shift

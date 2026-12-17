@@ -1,7 +1,7 @@
 //! Tests der Haushaltsaufgaben (Issue #52).
 
 use super::*;
-use crate::ai::{DecisionOutcome, DecisionTrigger};
+use crate::ai::{DecisionOutcome, DecisionTrigger, KnownPlaces, Location};
 use crate::day_plan::{BlockHardness, BlockKind, PlanBlock};
 use crate::execution::{CurrentTask, TaskEventKind};
 use crate::goods::ItemLocation;
@@ -12,7 +12,9 @@ use crate::test_support::{
     household_world_from, household_world_with_food_bank,
 };
 use crate::world::SimWorld;
+use city_content::{AccessContext, AccessPurpose};
 use city_core::ItemId;
+use city_core::ObjectId;
 use proptest::prelude::*;
 use std::path::Path;
 
@@ -1359,4 +1361,362 @@ fn event_jump_equals_full_run_with_food_bank() {
             > 0,
         "Tafel genutzt"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Notunterkunft bei kaputter Wohnung (Commit 9, Entwurf 7, Kriterien 5 und 6)
+// ---------------------------------------------------------------------------
+
+/// Bedürfnisse wie in `mini`, dazu `water` als Pflicht-Tag, das keine
+/// Regel in `mini` nennt (#54 erweitert das Notbad um `water`, ohne Code).
+fn shelter_needs_for_test() -> ShelterNeeds {
+    ShelterNeeds {
+        needs: [
+            ("sleep_place", true),
+            ("toilet", false),
+            ("shower", false),
+            ("water", false),
+        ]
+        .map(|(t, p)| (t.to_owned(), p))
+        .into(),
+        required: ["sleep_place", "toilet", "water"].map(str::to_owned).into(),
+    }
+}
+
+fn lacking(sim: &SimWorld, hh: HouseholdId) -> Vec<String> {
+    home_lacking(sim.world(), hh).into_iter().collect()
+}
+
+/// Entwurf 7.1 (`missing_shower_is_not_lacking`, `missing_toilet_is_lacking`,
+/// `two_members_one_broken_bed`): je Mitglied gezählt (Fehlen wie kaputt),
+/// Pflicht-Tags fehlen wie kaputt, sonst nur „vorhanden und alle kaputt“. Die
+/// Wohnung der Testwelt hat anfangs nur einen Kühlschrank.
+#[test]
+fn home_lacking_counts_members_required_and_present() {
+    let reg = household_registry(&["unemployed", "unemployed"], 30);
+    let mut sim = household_world(&reg, 11);
+    let (hh, _) = household_members(&sim);
+    // Ohne `HomelessOrLacking` im Content wird nichts gerechnet.
+    sim.world_mut().insert_resource(ShelterNeeds::default());
+    assert!(lacking(&sim, hh).is_empty());
+    sim.world_mut().insert_resource(shelter_needs_for_test());
+    // Kein Bett, keine Toilette, kein Wasser: fehlen. Keine Dusche: gültig.
+    assert_eq!(lacking(&sim, hh), ["sleep_place", "toilet", "water"]);
+    let living = place(&sim, "apt_1_living");
+    let bath = place(&sim, "apt_1_bath");
+    for (id, ty, at) in [
+        (101, "toilet", bath),
+        (102, "shower", bath),
+        (103, "faucet", living),
+        (104, "bed", living),
+    ] {
+        sim.spawn_object(ObjectId(id), ty, at).unwrap();
+    }
+    // Ein Bett für zwei Mitglieder reicht nicht.
+    assert_eq!(lacking(&sim, hh), ["sleep_place"]);
+    sim.spawn_object(ObjectId(105), "bed", living).unwrap();
+    assert!(lacking(&sim, hh).is_empty());
+    // Ein kaputtes von zwei Betten: Mangel für den ganzen Haushalt.
+    assert!(sim.set_object_flag(ObjectId(105), BROKEN_FLAG, true));
+    assert_eq!(lacking(&sim, hh), ["sleep_place"]);
+    assert!(sim.set_object_flag(ObjectId(105), BROKEN_FLAG, false));
+    // Dusche vorhanden und kaputt: Mangel. Toilette kaputt: Mangel.
+    sim.set_object_flag(ObjectId(102), BROKEN_FLAG, true);
+    assert_eq!(lacking(&sim, hh), ["shower"]);
+    sim.set_object_flag(ObjectId(101), BROKEN_FLAG, true);
+    assert_eq!(lacking(&sim, hh), ["shower", "toilet"]);
+    // Wasserhahn kaputt: `water` fehlt, allein über den Content.
+    sim.set_object_flag(ObjectId(103), BROKEN_FLAG, true);
+    assert_eq!(lacking(&sim, hh), ["shower", "toilet", "water"]);
+}
+
+/// `ShelterNeeds` aus dem ausgelieferten Content: genau die Tags der Regeln
+/// in `mini.ron`; Pflicht sind Bett und Toilette, die Dusche nicht.
+#[test]
+fn shelter_needs_follow_mini_rules() {
+    let (reg, _) = mini_world();
+    let needs = ShelterNeeds::from_registry(&reg);
+    assert_eq!(
+        needs.needs,
+        BTreeMap::from([
+            ("shower".to_owned(), false),
+            ("sleep_place".to_owned(), true),
+            ("toilet".to_owned(), false),
+        ])
+    );
+    assert_eq!(
+        needs.required,
+        BTreeSet::from(["sleep_place".to_owned(), "toilet".to_owned()])
+    );
+}
+
+/// Objekte eines Typs in der Wohnung `unit` von `mini` (nach Schlüssel).
+fn unit_objects(reg: &Registry, sim: &SimWorld, unit: &str, ty: &str) -> Vec<ObjectId> {
+    let places = sim.world().resource::<PlaceIndex>();
+    let home = places.place_id(&format!("{unit}_bath")).unwrap();
+    let rooms: BTreeSet<PlaceId> = places.places_in_unit(home).into_iter().collect();
+    reg.district_layout("mini")
+        .unwrap()
+        .placed_objects()
+        .iter()
+        .filter(|o| o.object_type == ty && rooms.contains(&o.place))
+        .map(|o| crate::population::object_id("mini", &o.key))
+        .collect()
+}
+
+fn resident(unit: &str, index: usize) -> AgentId {
+    crate::population::resident_id("mini", unit, index)
+}
+
+fn shelter(sim: &SimWorld) -> (PlaceId, PlaceId) {
+    (place(sim, "shelter_dorm"), place(sim, "shelter_bath"))
+}
+
+fn with_purpose(access: &AccessContext, purpose: AccessPurpose, time: SimTime) -> AccessContext {
+    AccessContext {
+        purpose,
+        time: Some(time),
+        ..access.clone()
+    }
+}
+
+/// Kriterium 6 (`broken_bed_admits_to_dorm`, `home_lacking_reaches_all_access_paths`):
+/// In `a_flat_4` (eine Arbeitslose) ist das Bett kaputt. Ihr Zugangskontext
+/// trägt `sleep_place` über `agent_access` und die Bewertung; der Schlafsaal
+/// ist für Weg und Aktivität offen, das Notbad nur als Weg aus dem Schlafsaal.
+/// Nachts sind die Betten im Schlafsaal Kandidaten, und sie schläft dort.
+#[test]
+fn broken_bed_admits_to_dorm() {
+    let (reg, mut sim) = mini_world();
+    let bed = unit_objects(&reg, &sim, "a_flat_4", "bed");
+    assert_eq!(bed.len(), 1);
+    sim.run_until(SimTime::at(0, 20, 0), true);
+    assert!(sim.set_object_flag(bed[0], BROKEN_FLAG, true));
+    let agent = resident("a_flat_4", 0);
+    let e = entity(&sim, agent);
+    let access = crate::ai::agent_access(sim.world(), e);
+    assert_eq!(
+        access.home_lacking,
+        BTreeSet::from(["sleep_place".to_owned()])
+    );
+    let (dorm, bath) = shelter(&sim);
+    let places = sim.world().resource::<PlaceIndex>();
+    let now = sim.now();
+    assert!(places.can_enter(dorm, &with_purpose(&access, AccessPurpose::Activity, now)));
+    assert!(!places.can_enter(bath, &with_purpose(&access, AccessPurpose::Activity, now)));
+    // Nachbarn mit heiler Wohnung kommen nicht hinein.
+    let neighbour = crate::ai::agent_access(sim.world(), entity(&sim, resident("a_flat_3", 0)));
+    assert!(neighbour.home_lacking.is_empty());
+    assert!(!places.can_enter(dorm, &with_purpose(&neighbour, AccessPurpose::Move, now)));
+    // Bewertung (`evaluate`): Betten im Schlafsaal sind Kandidaten.
+    let dorm_beds: BTreeSet<ObjectId> = (1..=4)
+        .map(|i| crate::population::object_id("mini", &format!("shelter_bed_{i}")))
+        .collect();
+    sim.run_until(SimTime::at(0, 23, 0), true);
+    let home = sim.world().get::<KnownPlaces>(e).unwrap().home.unwrap();
+    sim.park_agent_for_test(agent, home, sim.now() + 1);
+    let candidates = crate::ai::candidates_for_test(sim.world(), agent);
+    assert!(
+        candidates
+            .iter()
+            .any(|c| c.interaction_id == "bed.sleep" && dorm_beds.contains(&c.object_id)),
+        "{:?}",
+        candidates
+            .iter()
+            .map(|c| (&c.task_id, c.object_id))
+            .collect::<Vec<_>>()
+    );
+    // Und sie schläft dort (Schlafblock hart, Bett zu Hause kaputt).
+    let mut slept = false;
+    for hour in 0..10 {
+        sim.run_until(SimTime::at(1, hour, 0), true);
+        slept |= sim.drain_task_events().iter().any(|ev| {
+            ev.agent == agent
+                && matches!(ev.kind, TaskEventKind::Started { .. })
+                && ev.object_id.is_some_and(|o| dorm_beds.contains(&o))
+        });
+    }
+    assert!(slept, "kein Schlaf im Schlafsaal");
+}
+
+/// Kriterium 6 (`broken_shower_admits_through_dorm_to_bath`,
+/// `shower_lacking_never_sleeps_in_dorm`): Mit kaputter Dusche führt der Weg
+/// durch den Schlafsaal ins Notbad, die Dusche dort ist Kandidat; die Betten
+/// im Schlafsaal sind es nie, auch nicht aus dem Notbad heraus, und über eine
+/// Nacht schläft niemand aus `a_flat_4` dort.
+#[test]
+fn broken_shower_admits_through_dorm_to_bath() {
+    let (reg, mut sim) = mini_world();
+    let shower = unit_objects(&reg, &sim, "a_flat_4", "shower");
+    assert_eq!(shower.len(), 1);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    assert!(sim.set_object_flag(shower[0], BROKEN_FLAG, true));
+    let agent = resident("a_flat_4", 0);
+    let e = entity(&sim, agent);
+    let access = crate::ai::agent_access(sim.world(), e);
+    assert_eq!(access.home_lacking, BTreeSet::from(["shower".to_owned()]));
+    let (dorm, bath) = shelter(&sim);
+    let now = sim.now();
+    let places = sim.world().resource::<PlaceIndex>();
+    let home = places.place_id("a_flat_4_living").unwrap();
+    assert!(places.route_ticks(home, bath, &access).is_some());
+    assert!(places.can_enter(dorm, &with_purpose(&access, AccessPurpose::Move, now)));
+    assert!(!places.can_enter(dorm, &with_purpose(&access, AccessPurpose::Activity, now)));
+    let in_bath = AccessContext {
+        inside: Some(bath),
+        ..access.clone()
+    };
+    assert!(!places.can_enter(dorm, &with_purpose(&in_bath, AccessPurpose::Activity, now)));
+    assert!(places.can_enter(bath, &with_purpose(&access, AccessPurpose::Activity, now)));
+    let shelter_shower = crate::population::object_id("mini", "shelter_shower");
+    let dorm_beds: BTreeSet<ObjectId> = (1..=4)
+        .map(|i| crate::population::object_id("mini", &format!("shelter_bed_{i}")))
+        .collect();
+    // Aus dem Notbad heraus (untätig dort geparkt): Dusche ja, Betten nein.
+    sim.park_agent_for_test(agent, bath, sim.now() + 1);
+    set_needs(&mut sim, e, &[("hygiene", 10.0)]);
+    let candidates = crate::ai::candidates_for_test(sim.world(), agent);
+    assert!(
+        candidates.iter().any(|c| c.object_id == shelter_shower),
+        "{:?}",
+        candidates
+            .iter()
+            .map(|c| (&c.task_id, c.object_id))
+            .collect::<Vec<_>>()
+    );
+    assert!(candidates.iter().all(|c| !dorm_beds.contains(&c.object_id)));
+    // Über eine Nacht: nie ein Bett im Schlafsaal.
+    for hour in 10..=24 + 10 {
+        sim.run_until(SimTime::at(0, 0, 0) + SimTime::at(0, hour, 0).ticks(), true);
+        for ev in sim.drain_task_events() {
+            assert!(
+                !(ev.agent == agent
+                    && matches!(ev.kind, TaskEventKind::Started { .. })
+                    && ev.object_id.is_some_and(|o| dorm_beds.contains(&o))),
+                "Duschlose schläft im Schlafsaal: {ev:?}"
+            );
+        }
+    }
+}
+
+/// Entwurf 7.2 Fall 2 (`repair_while_in_bath_still_leaves`,
+/// `member_leaves_while_in_dorm_bath_still_leaves`): Fällt der Mangel weg,
+/// während jemand im Notbad steht, kommt er trotzdem hinaus und geht heim.
+#[test]
+fn shelter_exit_after_repair_or_member_leaving() {
+    // Reparatur: Dusche wieder heil.
+    let (reg, mut sim) = mini_world();
+    let shower = unit_objects(&reg, &sim, "a_flat_4", "shower")[0];
+    sim.run_until(SimTime::at(0, 10, 0), true);
+    sim.set_object_flag(shower, BROKEN_FLAG, true);
+    let agent = resident("a_flat_4", 0);
+    let e = entity(&sim, agent);
+    let (dorm, bath) = shelter(&sim);
+    let known = sim.world().get::<KnownPlaces>(e).cloned().unwrap();
+    let home = known.home.unwrap();
+    sim.place_agent(e, bath, known);
+    sim.set_object_flag(shower, BROKEN_FLAG, false);
+    let access = crate::ai::agent_access(sim.world(), e);
+    assert!(access.home_lacking.is_empty());
+    let places = sim.world().resource::<PlaceIndex>();
+    assert!(places.route_ticks(bath, home, &access).is_some());
+    assert!(!places.can_enter(
+        dorm,
+        &with_purpose(&access, AccessPurpose::Activity, sim.now())
+    ));
+    let mut left = false;
+    for minute in (15..=240).step_by(15) {
+        sim.run_until(
+            SimTime::at(0, 10, 0) + SimTime::at(0, 0, minute).ticks(),
+            true,
+        );
+        let at = sim.world().get::<Location>(e).unwrap().place;
+        left |= at != bath && at != dorm;
+    }
+    assert!(left, "sitzt in der Notunterkunft fest");
+
+    // Wegzug: zwei Mitglieder, ein Bett kaputt; eines steht im Notbad, das
+    // andere zieht weg. Danach reichen die Betten, der Weg hinaus bleibt.
+    let (reg, mut sim) = mini_world();
+    let unit = ["a_flat_1", "a_flat_3", "a_flat_6", "b_flat_3"]
+        .into_iter()
+        .find(|u| {
+            unit_objects(&reg, &sim, u, "bed").len() == 2 && {
+                let hh = crate::population::household_id("mini", u);
+                sim.world().resource::<crate::population::Households>().0[&hh]
+                    .members
+                    .len()
+                    == 2
+            }
+        })
+        .expect("Wohnung mit zwei Mitgliedern und zwei Betten");
+    let hh = crate::population::household_id("mini", unit);
+    let beds = unit_objects(&reg, &sim, unit, "bed");
+    sim.run_until(SimTime::at(0, 10, 0), true);
+    sim.set_object_flag(beds[0], BROKEN_FLAG, true);
+    assert_eq!(lacking(&sim, hh), ["sleep_place"]);
+    let (stay, go) = (resident(unit, 0), resident(unit, 1));
+    let e = entity(&sim, stay);
+    let known = sim.world().get::<KnownPlaces>(e).cloned().unwrap();
+    let home = known.home.unwrap();
+    sim.place_agent(e, bath, known);
+    assert!(sim.despawn_agent(go));
+    assert!(lacking(&sim, hh).is_empty());
+    let access = crate::ai::agent_access(sim.world(), e);
+    let places = sim.world().resource::<PlaceIndex>();
+    assert!(places.route_ticks(bath, home, &access).is_some());
+}
+
+/// Kriterium 6, #46: Ohne Wohnung (kein Haushalt) gelten Schlafsaal und
+/// Notbad für Weg und Aktivität wie mit `HomelessOnly`.
+#[test]
+fn homeless_agent_may_sleep_and_shower_in_shelter() {
+    let (_, mut sim) = mini_world();
+    let (dorm, bath) = shelter(&sim);
+    let hall = place(&sim, "community_hall");
+    let e = sim
+        .spawn_agent_with_role(AgentId(900_001), "unemployed", None)
+        .unwrap();
+    sim.place_agent(
+        e,
+        hall,
+        KnownPlaces {
+            home: None,
+            recent: Vec::new(),
+            permanent: vec![hall],
+        },
+    );
+    let access = crate::ai::agent_access(sim.world(), e);
+    assert!(access.is_homeless());
+    assert!(access.home_lacking.is_empty());
+    let places = sim.world().resource::<PlaceIndex>();
+    for purpose in [AccessPurpose::Move, AccessPurpose::Activity] {
+        assert!(places.can_enter(dorm, &with_purpose(&access, purpose, sim.now())));
+        assert!(places.can_enter(bath, &with_purpose(&access, purpose, sim.now())));
+    }
+    assert!(places.route_ticks(hall, bath, &access).is_some());
+}
+
+/// Ereignissprung == voller Lauf mit kaputtem Bett (Entwurf 11.2): Der
+/// Zugang wird bei jedem Aufbau des Kontexts gelesen, es gibt keinen
+/// eigenen Termin.
+#[test]
+fn event_jump_equals_full_run_with_broken_bed() {
+    let run = |fast: bool| {
+        let (reg, mut sim) = mini_world();
+        let bed = unit_objects(&reg, &sim, "a_flat_4", "bed")[0];
+        sim.run_until(SimTime::at(0, 18, 0), fast);
+        sim.set_object_flag(bed, BROKEN_FLAG, true);
+        let mut hashes = Vec::new();
+        for t in [
+            SimTime::at(0, 23, 0),
+            SimTime::at(1, 3, 0),
+            SimTime::at(1, 9, 0),
+        ] {
+            sim.run_until(t, fast);
+            hashes.push(sim.state_hash());
+        }
+        hashes
+    };
+    assert_eq!(run(true), run(false));
 }
