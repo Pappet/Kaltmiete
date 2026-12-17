@@ -898,6 +898,31 @@ fn load_scenario_has_ten_districts() {
     }
 }
 
+/// Szenario „Ohne Geld“ (Issue #52): Die Datei lädt und lässt sich anwenden,
+/// auch im Debug-Build, in dem der Lauf selbst (`tests/ohne_geld.rs`)
+/// ignoriert ist.
+#[test]
+fn ohne_geld_scenario_loads() {
+    let scenario = ScenarioDef::load(repo("scenarios/ohne_geld_14_tage.ron")).unwrap();
+    assert_eq!(scenario.days, 14);
+    assert_eq!(
+        scenario
+            .households
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["a_flat_4", "c_flat_2"]
+    );
+    assert!(
+        scenario
+            .households
+            .values()
+            .all(|h| h.balance == Some(Money::ZERO))
+    );
+    assert_eq!(scenario.expectations.len(), 7);
+    scenario.apply(&mut registry()).unwrap();
+}
+
 /// Lasttest #17: Kopien verdoppeln die Bewohner, und beide Messmodi
 /// simulieren genau das, was der Report-Lauf simuliert.
 #[test]
