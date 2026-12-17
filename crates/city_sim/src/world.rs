@@ -8,7 +8,7 @@ use crate::day_plan::{
     DayPlanTracker, DayPlans, Role, RoleCatalog, RoleError, day_plan_generation_tick,
     generate_day_plan, generate_day_plans_system, next_day_plan_window_tick,
 };
-use crate::determinism::{StateHasher, agent_rng};
+use crate::determinism::{StateHasher, agent_rng, object_rng};
 use crate::economy::{
     AccountDirectory, AccountId, BookingPurpose, Bookings, Ledger, MoneyRules, Party,
     StandingOrders, plan_accounts, post, weekly_payments,
@@ -21,7 +21,7 @@ use crate::joint::{Joints, QueueRules};
 use crate::needs::{NeedRates, agent_rates, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionError, InteractionSchedule, ObjectCatalog, ObjectIndex,
-    ObjectState, ObjectsByPlace, SmartObject, active_gains, advance_interactions,
+    ObjectStart, ObjectState, ObjectsByPlace, SmartObject, active_gains, advance_interactions,
     dispatch_player_interaction_intents,
 };
 #[cfg(test)]
@@ -134,6 +134,24 @@ impl SimWorld {
         // Notunterkunft (Issue #52): Bedürfnisse aus den Zugangsregeln.
         world.insert_resource(crate::household::ShelterNeeds::from_registry(registry));
         world.insert_resource(RoomClimate::default());
+        // Instandhaltung (Issue #54): Verschleißprofile und Eigentümer der
+        // Orte, beide abgeleitet.
+        world.insert_resource(crate::maintenance::WearCatalog::from_registry(registry));
+        world.insert_resource(crate::maintenance::OwnerDirectory::default());
+        // Verschleiß und Defekte (Issue #54): Staffeln, Einheiten und Regeln
+        // abgeleitet, die Defekte im Hash, die Zeitleiste nicht.
+        world.insert_resource(crate::maintenance::WearSlots::default());
+        world.insert_resource(crate::maintenance::UnitIndex::default());
+        world.insert_resource(crate::maintenance::OwnerPolicies::default());
+        world.insert_resource(crate::maintenance::MaintenanceRules::from_registry(
+            registry,
+        ));
+        world.insert_resource(crate::maintenance::Defects::default());
+        world.insert_resource(crate::maintenance::MaintenanceEvents::default());
+        // Aufträge an den Handwerksbetrieb (Issue #54): im Hash; Betrieb und
+        // Preise abgeleitet.
+        world.insert_resource(crate::craft::CraftJobs::default());
+        world.insert_resource(crate::craft::CraftCatalog::from_registry(registry));
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -175,12 +193,15 @@ impl SimWorld {
         // Raumklima läuft im 5-Minuten-Takt danach. Die Betriebe (Issue #51)
         // sehen die frischen Tagespläne und die Wochenzahlungen, die
         // Haushaltsaufgaben (Issue #52) dazu die Kundenfenster von heute.
+        // Die Instandhaltung (Issue #54) läuft davor, damit das Klima eine
+        // ausgefallene Heizung im selben Takt sieht.
         schedule.add_systems(
             (
                 generate_day_plans_system,
                 weekly_payments,
                 crate::business::business_tick,
                 crate::household::household_tick,
+                crate::maintenance::maintenance_tick,
                 update_climate,
             )
                 .chain()
@@ -356,6 +377,11 @@ impl SimWorld {
             id,
             crate::goods::ReturnCause::AgentRemoved,
         );
+        // Handwerker verlässt den Betrieb, sein Auftrag geht zurück in die
+        // Schlange (Issue #54, Entwurf 7.3); vor dem Austragen aus dem
+        // Haushalt.
+        let now = self.now();
+        crate::craft::on_agent_removed(&mut self.world, id, now);
         let mut household_left = None;
         if let Some(&HouseholdMember(hh)) = self.world.get::<HouseholdMember>(entity) {
             let mut households = self.world.resource_mut::<Households>();
@@ -374,7 +400,6 @@ impl SimWorld {
             }
             // Aufgabe der Weggezogenen neu verteilen bzw. Datensatz des
             // aufgelösten Haushalts entfernen (Issue #52).
-            let now = self.now();
             crate::household::on_agent_removed(&mut self.world, id, hh, moved_away, now);
         }
         // Was er trägt, geht mit; zieht der Haushalt weg, auch dessen Ware in
@@ -565,11 +590,72 @@ impl SimWorld {
             Some(mut state) => state.set_flag(flag, value),
             None => return false,
         }
+        // Wieder heil: „anders heil“ (Issue #54, Entwurf 3.4, 6.6) schließt
+        // den Defekt und storniert einen Auftrag ohne Kosten. Ein gesetztes
+        // Flag legt keinen Defekt an.
+        if flag == crate::household::BROKEN_FLAG && !value {
+            let now = self.now();
+            crate::craft::on_repaired(&mut self.world, None, object, now);
+        }
         // Außerhalb des Zeitplans: Wer vor dem Objekt ansteht, wird gleich
         // neu geprüft (z. B. Theke defekt, Entwurf #48, Abschnitt 2.4).
         crate::queues::touch_object(&mut self.world, object);
         settle_queues(&mut self.world);
         true
+    }
+
+    /// Fällt das Objekt jetzt aus, als Ausfall mit Herkunft `Test`
+    /// (Issue #54, Entwurf 3.4): Flag, Defekt, Wecken der Schlange. `false`,
+    /// wenn es das Objekt nicht gibt oder es schon einen offenen Defekt hat.
+    /// Nur für Tests (Feature `test-hooks`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn fail_object_for_test(&mut self, object: ObjectId) -> bool {
+        let id = crate::maintenance::register_failure(
+            &mut self.world,
+            object,
+            crate::maintenance::FailureOrigin::Test,
+        );
+        settle_queues(&mut self.world);
+        id.is_some()
+    }
+
+    /// Setzt den Zustand eines Objekts in Tausendsteln (Issue #54, Tests der
+    /// Ausfallrate). `false`, wenn es das Objekt nicht gibt.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn set_object_condition_for_test(
+        &mut self,
+        object: ObjectId,
+        condition_milli: u32,
+    ) -> bool {
+        let Some(&entity) = self.world.resource::<ObjectIndex>().0.get(&object) else {
+            return false;
+        };
+        match self.world.get_mut::<ObjectState>(entity) {
+            Some(mut state) => {
+                state.condition_milli = condition_milli;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Offene und behobene Defekte (Issue #54), nur lesend.
+    pub fn defects(&self) -> &crate::maintenance::Defects {
+        self.world.resource::<crate::maintenance::Defects>()
+    }
+
+    /// Aufträge an den Handwerksbetrieb (Issue #54), nur lesend.
+    pub fn craft_jobs(&self) -> &crate::craft::CraftJobs {
+        self.world.resource::<crate::craft::CraftJobs>()
+    }
+
+    /// Nimmt die gesammelten Ereignisse der Instandhaltung (Issue #54).
+    pub fn drain_maintenance_events(&mut self) -> Vec<crate::maintenance::MaintenanceEvent> {
+        self.world
+            .resource_mut::<crate::maintenance::MaintenanceEvents>()
+            .0
+            .drain(..)
+            .collect()
     }
 
     /// Sperrt einen Ort oder hebt die Sperre auf. Nur für Tests, bis es einen
@@ -586,11 +672,26 @@ impl SimWorld {
 
     /// Erzeugt eine Instanz eines Smart Objects aus dem Katalog der `Registry`
     /// und trägt sie in [`ObjectIndex`] ein. Doppelte `ObjectId`s werden abgelehnt.
+    /// Kurzform von [`Self::spawn_object_with`] mit vollem Startzustand.
     pub fn spawn_object(
         &mut self,
         id: ObjectId,
         type_id: &str,
         place: PlaceId,
+    ) -> Result<Entity, InteractionError> {
+        self.spawn_object_with(id, type_id, place, ObjectStart::default())
+    }
+
+    /// Wie [`Self::spawn_object`], mit Startzustand aus Viertel oder Szenario
+    /// (Issue #54). Einen eigenen Zufall (`ObjectState::wear_rng`) bekommt das
+    /// Objekt nur, wenn sein Typ ausfallen kann und sein Ort ein
+    /// Eigentümerkonto hat ([`crate::maintenance::OwnerDirectory`], O19).
+    pub fn spawn_object_with(
+        &mut self,
+        id: ObjectId,
+        type_id: &str,
+        place: PlaceId,
+        start: ObjectStart,
     ) -> Result<Entity, InteractionError> {
         if self.world.resource::<ObjectIndex>().0.contains_key(&id) {
             return Err(InteractionError::DuplicateObjectId(id));
@@ -602,8 +703,25 @@ impl SimWorld {
             .get(type_id)
             .cloned()
             .ok_or_else(|| InteractionError::UnknownObjectType(type_id.to_owned()))?;
-        let state = ObjectState::from_type(&def);
+        let can_fail = self
+            .world
+            .resource::<crate::maintenance::WearCatalog>()
+            .0
+            .get(type_id)
+            .is_some_and(crate::maintenance::WearSpec::can_fail);
+        let owned = self
+            .world
+            .resource::<crate::maintenance::OwnerDirectory>()
+            .owner_of(place)
+            .is_some();
+        let rng = (can_fail && owned).then(|| object_rng(self.world.resource::<WorldSeed>().0, id));
+        let state = ObjectState::new(&def, start, rng);
         let heating = def.tags.iter().any(|t| t == city_content::HEATING_TAG);
+        let wears = self
+            .world
+            .resource::<crate::maintenance::WearCatalog>()
+            .0
+            .contains_key(type_id);
         let entity = self
             .world
             .spawn((
@@ -626,6 +744,11 @@ impl SimWorld {
             self.world
                 .resource_mut::<RoomClimate>()
                 .register_heater(id, entity);
+        }
+        if wears {
+            self.world
+                .resource_mut::<crate::maintenance::WearSlots>()
+                .insert(id);
         }
         Ok(entity)
     }
@@ -693,13 +816,13 @@ impl SimWorld {
             )));
         }
         let object_types = &self.world.resource::<ObjectCatalog>().objects;
-        if let Some((_, ty, _)) = plan
+        if let Some(obj) = plan
             .objects
             .iter()
-            .find(|(_, ty, _)| !object_types.contains_key(ty))
+            .find(|o| !object_types.contains_key(&o.type_id))
         {
             return Err(PopulationError::Object(
-                InteractionError::UnknownObjectType(ty.clone()),
+                InteractionError::UnknownObjectType(obj.type_id.clone()),
             ));
         }
 
@@ -722,21 +845,52 @@ impl SimWorld {
 
         // Raumklima vor Möbeln und Bewohnern: Startwerte aus `balance.ron`.
         crate::climate::init_district(&mut self.world, registry, district);
+        // Eigentümer der Orte vor den Möbeln (Issue #54): Davon hängt ab, ob
+        // ein Objekt einen eigenen Zufall bekommt.
+        let owners = crate::maintenance::OwnerDirectory::plan(registry, district);
+        self.world
+            .resource_mut::<crate::maintenance::OwnerDirectory>()
+            .by_place
+            .extend(owners);
+        self.world
+            .resource_mut::<crate::maintenance::UnitIndex>()
+            .add_district(registry, district);
+        self.world
+            .resource_mut::<crate::maintenance::OwnerPolicies>()
+            .add_district(registry, district);
         let mut summary = PopulationSummary {
             objects: plan.objects.len(),
             households: plan.households.len(),
             residents: 0,
         };
-        for (id, ty, place) in plan.objects {
-            self.spawn_object(id, &ty, place)?;
+        // Startausfälle (Issue #54, Entwurf 3.5) nach allen Objekten,
+        // Haushalten und Konten des Viertels, in `ObjectId`-Reihenfolge.
+        let mut start_failures: Vec<ObjectId> = plan
+            .objects
+            .iter()
+            .filter(|o| o.start.broken == Some(true))
+            .map(|o| o.id)
+            .collect();
+        start_failures.sort_unstable();
+        for obj in plan.objects {
+            self.spawn_object_with(obj.id, &obj.type_id, obj.place, obj.start)?;
         }
         let pantry_starts: Vec<(HouseholdId, Option<u32>)> = plan
             .households
             .iter()
             .map(|h| (h.household.id, h.start.pantry_per_member))
             .collect();
+        let craft_role = self
+            .world
+            .resource::<crate::craft::CraftCatalog>()
+            .role
+            .clone();
+        let mut craft_staff = Vec::new();
         for hh in plan.households {
             for r in hh.residents {
+                if r.role == craft_role {
+                    craft_staff.push((r.id, r.workplace));
+                }
                 let entity = self.spawn_agent_with_role(r.id, r.role, r.workplace)?;
                 self.place_agent(entity, hh.household.home, hh.known.clone());
                 self.world
@@ -766,6 +920,30 @@ impl SimWorld {
         // Startvorrat der Haushalte nach dem Startbestand der Betriebe
         // (Issue #52, Entwurf 8.4): Die Reihenfolge legt die Item-IDs fest.
         crate::household::stock_start_pantry(&mut self.world, &pantry_starts);
+        // Handwerksbetrieb des Viertels (Issue #54, Entwurf 6.1).
+        let craftsmen: Vec<AgentId> = craft_staff.iter().map(|&(id, _)| id).collect();
+        self.world
+            .resource_mut::<crate::craft::CraftCatalog>()
+            .add_staff(district, craft_staff);
+        // Werkzeug und Ersatzteil je Handwerker (Entwurf 6.5), nach den
+        // Konten und dem Startvorrat.
+        for agent in craftsmen {
+            crate::craft::ensure_equipment(&mut self.world, agent);
+        }
+        // Einheiten mit möglichem Melder erst jetzt, mit Haushalten und
+        // Personal; dann die Startausfälle (Issue #54).
+        let with_reporter = crate::maintenance::units_with_reporter(&mut self.world);
+        self.world
+            .resource_mut::<crate::maintenance::UnitIndex>()
+            .with_reporter = with_reporter;
+        for object in start_failures {
+            crate::maintenance::register_failure(
+                &mut self.world,
+                object,
+                crate::maintenance::FailureOrigin::Start,
+            );
+        }
+        settle_queues(&mut self.world);
         Ok(summary)
     }
 
@@ -960,6 +1138,16 @@ impl SimWorld {
         // Bezieher der Sozialleistung je Zahltag (Issue #52).
         self.world
             .resource::<crate::economy::BenefitStats>()
+            .hash_into(&mut h);
+        // Defekte mit Zählern (Issue #54); Indizes, Staffeln, Einheiten,
+        // Eigentümer und die Zeitleiste sind abgeleitet.
+        self.world
+            .resource::<crate::maintenance::Defects>()
+            .hash_into(&mut h);
+        // Aufträge mit Zählern (Issue #54); die Indizes und der Betrieb sind
+        // abgeleitet.
+        self.world
+            .resource::<crate::craft::CraftJobs>()
             .hash_into(&mut h);
 
         let mut query = self.world.query::<(
@@ -1198,6 +1386,107 @@ mod tests {
         with.run_until(SimTime(100), true);
         without.run_until(SimTime(100), true);
         assert_ne!(with.state_hash(), without.state_hash());
+    }
+
+    /// Mini-Viertel mit einem Eingriff in den Zustand des Objekts `key`
+    /// (Issue #54, Akzeptanzpunkt 8a).
+    fn mini_hash_with(key: &str, change: impl FnOnce(&mut ObjectState)) -> u64 {
+        let reg = registry();
+        let mut sim = SimWorld::new(1, &reg);
+        sim.populate_district(&reg, "mini").unwrap();
+        let id = crate::population::object_id("mini", key);
+        let entity = sim.world.resource::<ObjectIndex>().0[&id];
+        change(&mut sim.world.get_mut::<ObjectState>(entity).unwrap());
+        sim.state_hash()
+    }
+
+    /// Issue #54 (13.1 Nr. 8a): Der Zustand in Tausendsteln steht im Hash,
+    /// schon ein Tausendstel ändert ihn.
+    #[test]
+    fn hash_changes_with_condition() {
+        let base = mini_hash_with("a_flat_1_faucet", |_| {});
+        assert_eq!(base, mini_hash_with("a_flat_1_faucet", |_| {}));
+        assert_ne!(
+            base,
+            mini_hash_with("a_flat_1_faucet", |s| s.condition_milli -= 1)
+        );
+    }
+
+    /// Issue #54 (13.1 Nr. 8a): Die Position des Objekt-RNG steht im Hash,
+    /// ebenso, ob ein Objekt überhaupt einen hat.
+    #[test]
+    fn hash_changes_with_wear_rng_position() {
+        use rand_chacha::rand_core::Rng;
+        let base = mini_hash_with("a_flat_1_faucet", |_| {});
+        let drawn = mini_hash_with("a_flat_1_faucet", |s| {
+            s.wear_rng.as_mut().unwrap().next_u64();
+        });
+        assert_ne!(base, drawn);
+        assert_ne!(
+            base,
+            mini_hash_with("a_flat_1_faucet", |s| s.wear_rng = None)
+        );
+        assert_ne!(
+            base,
+            mini_hash_with("shelter_faucet", |s| {
+                s.wear_rng = Some(crate::determinism::object_rng(1, ObjectId(0)));
+            })
+        );
+    }
+
+    /// Issue #54 (13.1 Nr. 8a): Das Flag `broken` steht im Hash, ein Defekt
+    /// zusätzlich über `Defects` (Testhaken setzt nur das Flag, der Ausfall
+    /// legt den Defekt an).
+    #[test]
+    fn hash_changes_with_broken() {
+        let reg = registry();
+        let run = |change: &dyn Fn(&mut SimWorld, ObjectId)| {
+            let mut sim = SimWorld::new(1, &reg);
+            sim.populate_district(&reg, "mini").unwrap();
+            change(
+                &mut sim,
+                crate::population::object_id("mini", "a_flat_1_faucet"),
+            );
+            sim.state_hash()
+        };
+        let base = run(&|_, _| {});
+        let flag = run(&|s, id| {
+            s.set_object_flag(id, "broken", true);
+        });
+        let failed = run(&|s, id| {
+            s.fail_object_for_test(id);
+        });
+        assert_ne!(base, flag);
+        assert_ne!(flag, failed);
+        assert_ne!(base, failed);
+    }
+
+    /// Issue #54 (13.1 Nr. 8a): Die Meldung eines Defekts steht im Hash.
+    #[test]
+    fn hash_changes_with_report() {
+        let reg = registry();
+        let run = |report: bool| {
+            let mut sim = SimWorld::new(1, &reg);
+            sim.populate_district(&reg, "mini").unwrap();
+            sim.fail_object_for_test(crate::population::object_id("mini", "a_flat_1_faucet"));
+            if report {
+                let hh = sim
+                    .world
+                    .resource::<Households>()
+                    .0
+                    .values()
+                    .find(|h| h.unit == "a_flat_1")
+                    .unwrap()
+                    .clone();
+                let agent = hh.members[0];
+                let entity = sim.world.resource::<AgentIndex>().0[&agent];
+                let now = sim.now();
+                crate::maintenance::report_on_pick(&mut sim.world, agent, entity, now);
+                assert!(sim.defects().unreported.is_empty());
+            }
+            sim.state_hash()
+        };
+        assert_ne!(run(false), run(true));
     }
 
     #[test]

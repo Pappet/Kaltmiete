@@ -1638,8 +1638,10 @@ pub(crate) fn forget_held(world: &mut World, agent: AgentId) {
 
 /// Steht `entity` als Kundschaft am Betriebsort `here`, an dem jetzt nichts
 /// Neues mehr beginnen darf (Kundenfenster aus Sicht der Anwesenden zu,
-/// Entwurf 7.3)? Personal am Ort und Spieler sind ausgenommen. Hängt an der
-/// Uhr, nicht an der Phase des Fensters: `Execute` läuft vor `business_tick`.
+/// Entwurf 7.3)? Personal am Ort und Spieler sind ausgenommen, ebenso ein
+/// Handwerker mit Auftrag in dieser Betriebseinheit (Issue #54, Entwurf 7.3).
+/// Hängt an der Uhr, nicht an der Phase des Fensters: `Execute` läuft vor
+/// `business_tick`.
 pub(crate) fn closed_for_customer(
     world: &World,
     entity: Entity,
@@ -1650,6 +1652,21 @@ pub(crate) fn closed_for_customer(
     view.admits(here, now, Some(here), AccessPurpose::Activity) == Some(false)
         && world.get::<PlayerControlled>(entity).is_none()
         && !agent_is_staff_at(world, entity, here)
+        && !commission_in_business(world, entity, |p| same_business_unit(world, here, p))
+}
+
+/// Hat der Agent `entity` einen Auftrag (Assigned oder Underway) an einem
+/// Ort, für den `in_unit` gilt (Issue #54, Entwurf 7.3)? Dann ist er dort
+/// keine Kundschaft: kein Vorabbruch, kein `shop.leave`, und er hält das
+/// Personal nicht. Ohne Aufträge sofort `false`.
+fn commission_in_business(
+    world: &World,
+    entity: Entity,
+    in_unit: impl Fn(PlaceId) -> bool,
+) -> bool {
+    world
+        .get::<crate::components::Agent>(entity)
+        .is_some_and(|a| crate::craft::has_commission_in(world, a.id, in_unit))
 }
 
 /// Steht `entity` als Personal auf Kundenbesuch am Betriebsort `here`, an dem
@@ -1780,16 +1797,18 @@ fn in_unit_joint(world: &World, spec: &BusinessSpec, agent: AgentId) -> bool {
 }
 
 /// Kundschaft in der Einheit: Agenten mit `Location` an einem ihrer Orte,
-/// die dort nicht Personal sind, ohne Spieler; nach `AgentId`.
+/// die dort nicht Personal sind, ohne Spieler und ohne Handwerker mit
+/// Auftrag in der Einheit (Issue #54, Entwurf 7.3); nach `AgentId`.
 fn unit_customers(world: &World, spec: &BusinessSpec) -> Vec<(AgentId, Entity)> {
     world
         .resource::<AgentIndex>()
         .0
         .iter()
-        .filter(|&(_, &e)| {
+        .filter(|&(&id, &e)| {
             world.get::<Location>(e).is_some_and(|l| {
                 spec.places.contains(&l.place) && !agent_is_staff_at(world, e, l.place)
             }) && world.get::<PlayerControlled>(e).is_none()
+                && !crate::craft::has_commission_in(world, id, |p| spec.places.contains(&p))
         })
         .map(|(&id, &e)| (id, e))
         .collect()

@@ -49,6 +49,136 @@ pub struct BalanceDef {
     /// Haushalt: Vorrat, Haushaltsaufgaben, Tafel (2.6, Issue #52).
     #[serde(default)]
     pub household: HouseholdBalance,
+    /// Instandhaltung: Eigentümer-Politik, Handwerksbetrieb, Reparaturen
+    /// (2.8, Issue #54, Notiz 0028).
+    #[serde(default)]
+    pub maintenance: MaintenanceBalance,
+}
+
+/// Abschnitt „Instandhaltung“ (2.8, Issue #54, Notiz 0028). Zeiten in
+/// Spielminuten, Beträge in Cent. Der Standard im Code ist der ausgelieferte
+/// Wert, damit Testinhalte ohne Abschnitt dasselbe laden wie das Repo.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MaintenanceBalance {
+    /// Eigentümer-Politik je Name.
+    pub policies: BTreeMap<String, PolicyDef>,
+    /// Eigentümer-ID (`BuildingDef::owner`) → Politik; fehlende bekommen
+    /// [`Self::default_policy`]. Ein Szenario kann einzelne ersetzen
+    /// (`ScenarioDef::owners`).
+    pub owners: BTreeMap<String, String>,
+    pub default_policy: String,
+    /// Handwerksbetrieb.
+    pub craft: CraftBalance,
+    /// Je Objekttyp: Arbeitszeit und Ersatzteil.
+    pub repairs: BTreeMap<String, RepairDef>,
+    /// Behobene Defekte so viele Tage behalten (für #56).
+    pub retain_closed_days: u32,
+    /// Objekttypen, deren Meldung als dringend gilt (Report, Monitor).
+    pub urgent: Vec<String>,
+}
+
+/// Politik eines Eigentümers: Reaktionszeit ab Meldung.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PolicyDef {
+    /// Minuten ab Meldung bis zum Auftrag; `None` = nie (#56
+    /// „Vernachlässigter Mangel“).
+    pub reaction_minutes: Option<u32>,
+}
+
+/// Handwerksbetrieb (Issue #54, Entwurf 6.2): Preise und Zeiten.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CraftBalance {
+    /// Rolle der Handwerker (`roles.ron`).
+    pub role: String,
+    /// Anfahrt je Auftrag.
+    pub call_out_fee: Money,
+    /// Arbeitszeit je Stunde.
+    pub labor_per_hour: Money,
+    /// Fester Aufschlag je Auftrag in der Wartezeit-Schätzung (Vorbereiten,
+    /// Abschluss, Wege), nicht im Preis.
+    pub overhead_minutes: u32,
+    /// Frühestens so viele Minuten nach der Vergabe beginnt ein Auftrag.
+    pub lead_minutes: u32,
+    /// Eine Zuteilung, die so lange nicht begonnen wurde, geht zurück in die
+    /// Schlange.
+    pub assign_timeout_minutes: u32,
+    /// Nach so vielen abgebrochenen Versuchen gibt der Betrieb auf.
+    pub max_attempts: u8,
+}
+
+impl Default for CraftBalance {
+    /// Ausgelieferte Werte (Entwurf #54, 2.6; O4).
+    fn default() -> Self {
+        Self {
+            role: "craftsman".into(),
+            call_out_fee: Money::from_euros(35),
+            labor_per_hour: Money::from_euros(48),
+            overhead_minutes: 60,
+            lead_minutes: 30,
+            assign_timeout_minutes: 60,
+            max_attempts: 3,
+        }
+    }
+}
+
+/// Reparatur eines Objekttyps: Arbeitszeit für Preis und Schätzung,
+/// Ersatzteil als Ware aus `goods.ron` (Materialpreis = deren `price`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RepairDef {
+    pub labor_minutes: u32,
+    pub part: String,
+}
+
+impl Default for MaintenanceBalance {
+    /// Ausgelieferte Werte (Entwurf #54, 2.6; O3: 2 h, 8 h, 24 h).
+    fn default() -> Self {
+        let policy = |minutes: Option<u32>| PolicyDef {
+            reaction_minutes: minutes,
+        };
+        let repair = |minutes: u32| RepairDef {
+            labor_minutes: minutes,
+            part: "spare_parts".into(),
+        };
+        let names = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect()
+        };
+        Self {
+            policies: [
+                ("gewissenhaft", policy(Some(120))),
+                ("normal", policy(Some(480))),
+                ("sparsam", policy(Some(1440))),
+                ("nie", policy(None)),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect(),
+            owners: names(&[
+                ("landlord_a", "gewissenhaft"),
+                ("landlord_b", "normal"),
+                ("landlord_c", "sparsam"),
+            ]),
+            default_policy: "normal".into(),
+            craft: CraftBalance::default(),
+            repairs: [
+                ("radiator", repair(45)),
+                ("faucet", repair(30)),
+                ("stove", repair(60)),
+                ("bed", repair(40)),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect(),
+            retain_closed_days: 14,
+            urgent: vec!["radiator".into(), "faucet".into()],
+        }
+    }
 }
 
 /// Abschnitt „Haushalt“ (2.6, Issue #52): Vorrat, Haushaltsaufgaben, Tafel.
@@ -457,6 +587,27 @@ mod tests {
         );
         assert_eq!(def.household.daily_portions_per_member, 3);
         assert_eq!(def.household.start_pantry_per_member, 6);
+        def.validate().unwrap();
+    }
+
+    /// Issue #54 (Entwurf 2.6): Der Standard im Code ist der ausgelieferte
+    /// Abschnitt `maintenance`; ein Teilabschnitt nimmt für den Rest die
+    /// Standards.
+    #[test]
+    fn balance_maintenance_defaults_match_shipped() {
+        let shipped: BalanceDef = crate::registry::read_ron(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/balance.ron"),
+        )
+        .unwrap();
+        assert_eq!(shipped.maintenance, MaintenanceBalance::default());
+        let def = parse(
+            r#"Balance(maintenance: (owners: {"landlord_c": "nie"}, craft: (call_out_fee: 4_000)))"#,
+        );
+        assert_eq!(def.maintenance.owners.len(), 1);
+        assert_eq!(def.maintenance.policies["nie"].reaction_minutes, None);
+        assert_eq!(def.maintenance.craft.call_out_fee, Money::from_euros(40));
+        assert_eq!(def.maintenance.craft.labor_per_hour, Money::from_euros(48));
+        assert_eq!(def.maintenance.repairs["radiator"].labor_minutes, 45);
         def.validate().unwrap();
     }
 

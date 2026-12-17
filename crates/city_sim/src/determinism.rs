@@ -1,6 +1,6 @@
 //! Hilfen für deterministische Simulation (Projektplan, „Regeln für Determinismus“).
 
-use city_core::AgentId;
+use city_core::{AgentId, ObjectId};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
 
@@ -8,6 +8,19 @@ use rand_chacha::rand_core::SeedableRng;
 /// Systeme nutzen nie einen globalen Zufallsgenerator.
 pub fn agent_rng(world_seed: u64, id: AgentId) -> ChaCha8Rng {
     ChaCha8Rng::seed_from_u64(splitmix64(world_seed ^ (u64::from(id.raw()) << 1 | 1)))
+}
+
+/// Strom des Objekt-RNG (Issue #54). Gerade Werte (`id << 1`), die Agenten
+/// nutzen ungerade ([`agent_rng`]); dazu ein eigener Strom, damit auch ein
+/// zufällig gleiches `ObjectId`/`AgentId`-Paar nie dieselbe Folge zieht.
+pub const WEAR_STREAM: u64 = 0x5745_4152_5f30_3534; // "WEAR_054"
+
+/// Eigener RNG je Objekt für Ausfallwürfe (Issue #54, Entwurf 1.1),
+/// abgeleitet aus Welt-Seed und stabiler `ObjectId`.
+pub fn object_rng(world_seed: u64, id: ObjectId) -> ChaCha8Rng {
+    ChaCha8Rng::seed_from_u64(splitmix64(
+        world_seed ^ WEAR_STREAM ^ (u64::from(id.raw()) << 1),
+    ))
 }
 
 /// SplitMix64 – verteilt benachbarte IDs auf unkorrelierte Seeds.
@@ -68,6 +81,23 @@ mod tests {
         let a2 = agent_rng(42, AgentId(2)).next_u64();
         assert_eq!(a1, a1_again);
         assert_ne!(a1, a2);
+    }
+
+    /// Issue #54: Der Objekt-RNG ist stabil, je Objekt verschieden und nie
+    /// die Folge des Agenten mit derselben Roh-ID.
+    #[test]
+    fn object_rng_is_stable_and_distinct_from_agent_rng() {
+        let o1 = object_rng(42, ObjectId(1)).next_u64();
+        assert_eq!(o1, object_rng(42, ObjectId(1)).next_u64());
+        assert_ne!(o1, object_rng(42, ObjectId(2)).next_u64());
+        assert_ne!(o1, object_rng(43, ObjectId(1)).next_u64());
+        for raw in 0..64 {
+            assert_ne!(
+                object_rng(42, ObjectId(raw)).next_u64(),
+                agent_rng(42, AgentId(raw)).next_u64(),
+                "ID {raw}"
+            );
+        }
     }
 
     #[derive(Component)]

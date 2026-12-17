@@ -163,6 +163,9 @@ pub enum CreateReason {
     /// Ausgabe der Tafel: Zufluss aus der Außenwelt direkt in die Tasche
     /// (`ReceiveGoods`, Issue #52).
     FoodBank,
+    /// Ausrüstung eines Handwerkers: Werkzeug und Ersatzteil, ohne Kauf
+    /// (Issue #54, Entwurf 6.5).
+    Equipment,
 }
 
 impl CreateReason {
@@ -173,6 +176,7 @@ impl CreateReason {
             CreateReason::Produced => 2,
             CreateReason::Initial => 3,
             CreateReason::FoodBank => 4,
+            CreateReason::Equipment => 5,
         }
     }
 }
@@ -1021,6 +1025,33 @@ pub struct ActorGoods<'a> {
     /// #52). Begrenzt `TakeGoodsForPantry` und `ReceiveGoods`; bis zur
     /// Verteilung der Aufgaben überall 0.
     pub pantry_need: u32,
+    /// Rechte am Objekt (Issue #54).
+    pub rights: ActorRights,
+}
+
+/// Rechte des Akteurs am Objekt (Issue #54, Entwurf 1.7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActorRights {
+    /// Objekt des eigenen Auftrags (Assigned oder Underway). `Assigned`
+    /// läuft mit dem Arbeitsblock ab; außerhalb der Schicht gibt es also
+    /// keine Rechte aus einem Auftrag.
+    pub commission: Option<ObjectId>,
+}
+
+impl ActorRights {
+    /// Aus dem eigenen Auftrag des Agenten (`craft::commission_of`).
+    pub(crate) fn of(world: &World, agent: AgentId) -> Self {
+        Self {
+            commission: crate::craft::commission_of(world, agent),
+        }
+    }
+
+    /// `MayModify`: beauftragter Handwerker am Objekt oder Eigentümer des
+    /// Objekts. In M2 ist kein Agent Eigentümer (`owner_agent` immer
+    /// `None`); der Arm bleibt für den Spieler als Vermieter.
+    pub fn may_modify(&self, object: ObjectId, owner_agent: Option<AgentId>, me: AgentId) -> bool {
+        self.commission == Some(object) || owner_agent == Some(me)
+    }
 }
 
 impl ActorGoods<'_> {
@@ -1037,6 +1068,7 @@ impl ActorGoods<'_> {
             held: &[],
             members: 0,
             pantry_need: 0,
+            rights: ActorRights { commission: None },
         }
     }
 }
@@ -1729,6 +1761,8 @@ pub(crate) struct ActorInWorld {
     pub members: u32,
     /// Fehlmenge bis zum Ziel der aktiven Haushaltsaufgabe (Issue #52).
     pub pantry_need: u32,
+    /// Rechte am Objekt (Issue #54).
+    pub rights: ActorRights,
 }
 
 impl ActorInWorld {
@@ -1747,6 +1781,7 @@ impl ActorInWorld {
             held: held_in_world(world, agent, task_items),
             members: crate::economy::household_members(world, entity),
             pantry_need: crate::household::pantry_need_of(world, entity),
+            rights: ActorRights::of(world, agent),
         })
     }
 
@@ -1758,6 +1793,7 @@ impl ActorInWorld {
             held: &self.held,
             members: self.members,
             pantry_need: self.pantry_need,
+            rights: self.rights,
         }
     }
 }

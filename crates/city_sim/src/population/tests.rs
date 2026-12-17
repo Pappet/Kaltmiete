@@ -324,6 +324,8 @@ fn adding_content_keeps_other_ids() {
         def.outdoor[0].objects.push(PlacedObjectDef {
             id: "aaa_new_bench".into(),
             object_type: "sofa".into(),
+            condition: None,
+            broken: None,
         });
         let unit = def
             .buildings
@@ -1319,7 +1321,10 @@ fn fallback_only_interactions(reg: &Registry) -> BTreeSet<String> {
                         note(&i.id, found);
                     }
                 }
-                StepDef::Interact { .. } | StepDef::GoTo(_) | StepDef::Wait { .. } => {}
+                StepDef::Interact { .. }
+                | StepDef::GoTo(_)
+                | StepDef::Wait { .. }
+                | StepDef::Order { .. } => {}
                 StepDef::Queue { serves, .. } => note(serves, found),
                 StepDef::FirstOf(alternatives) => {
                     for (n, alt) in alternatives.iter().enumerate() {
@@ -1428,6 +1433,10 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // Mitglied), also startet `foodbank.take` nie. Den Weg prüfen
             // die Tafel-Tests in `household/tests.rs`.
             .filter(|id| id.as_str() != "foodbank.take")
+            // Reparaturen (Issue #54) laufen nur als Schritt von `craft.job`
+            // (`MayModify`, kein impliziter Kandidat); in `mini_7_tage` fällt
+            // nichts aus, und bis 2.8b gibt es keinen Handwerker.
+            .filter(|id| !crate::ai::modifies_object(&reg.interactions[id.as_str()]))
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft

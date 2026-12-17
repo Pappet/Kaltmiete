@@ -159,6 +159,9 @@ pub enum FlowCategory {
     MovingAway,
     /// Laufkundschaft von außerhalb (ab 2.5).
     WalkInCustomers,
+    /// Handwerksbetrieb in der Außenwelt: Reparaturen und Anfahrten
+    /// (Issue #54).
+    CraftServices,
 }
 
 impl FlowCategory {
@@ -172,6 +175,7 @@ impl FlowCategory {
             FlowCategory::Utilities => "versorger",
             FlowCategory::MovingAway => "wegzug",
             FlowCategory::WalkInCustomers => "laufkundschaft",
+            FlowCategory::CraftServices => "handwerk",
         }
     }
 }

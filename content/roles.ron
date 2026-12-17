@@ -84,5 +84,33 @@ RolesFile(
             weekly_wage: 0,
             age_range: (18, 63),
         ),
+        // Handwerker im Betrieb der Außenwelt (Issue #54, #61 Q5). Lohn wie
+        // Pendler aus der Außenwelt (`CommuterWage`). Kein Zutritt zu
+        // Wohnungen über `staff_access`: Den gibt nur der Auftrag. Samstags
+        // eine Halbschicht (O8), damit ein Mangel vom Freitag nicht bis Montag
+        // liegt. Einen Inhaber gibt es erst mit der Werkstatt in `mini`.
+        RoleDef(
+            id: "craftsman",
+            name: "Handwerker",
+            workplace_kind: Some("craft_shop"),
+            shifts: [
+                ShiftDef(
+                    days: [Monday, Tuesday, Wednesday, Thursday, Friday],
+                    start_minute: 450, // 07:30
+                    end_minute: 960,   // 16:00
+                    jitter_minutes: 10,
+                ),
+                ShiftDef(
+                    days: [Saturday],
+                    start_minute: 450, // 07:30
+                    end_minute: 750,   // 12:30
+                    jitter_minutes: 10,
+                ),
+            ],
+            duty_tags: ["tram", "craft.standby", "craft.job", "repair"],
+            staff_access: [],
+            weekly_wage: 600,
+            age_range: (22, 60),
+        ),
     ],
 )

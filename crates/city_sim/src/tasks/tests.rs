@@ -2477,6 +2477,10 @@ fn goods_abort_reasons() {
     assert_eq!(AbortReason::ShopClosing.as_str(), "Laden schließt");
     assert!(AbortReason::InsufficientFunds.penalizes(&phase));
     assert!(!AbortReason::ShopClosing.penalizes(&phase));
+    // Issue #54: Storno des Auftrags bestraft den Handwerker nicht.
+    assert_eq!(AbortReason::OrderCancelled.hash_tag(), 11);
+    assert_eq!(AbortReason::OrderCancelled.as_str(), "Auftrag storniert");
+    assert!(!AbortReason::OrderCancelled.penalizes(&phase));
 }
 
 /// `Binding::Item` (Issue #49, Entwurf 4.1, 7): Hash-Kennung 2 mit der

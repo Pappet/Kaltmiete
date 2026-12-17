@@ -39,6 +39,28 @@ pub struct ScenarioDef {
     /// Viertels: Kopien erben die Werte.
     #[serde(default)]
     pub households: BTreeMap<String, HouseholdOverride>,
+    /// Startzustand je platziertem Objekt (ID im Viertel, z. B.
+    /// `"c_flat_1_radiator"`; Issue #54, #61 Q34), angewandt nach den
+    /// Wohnungen und vor dem Kopieren des Viertels: Kopien erben ihn.
+    #[serde(default)]
+    pub objects: BTreeMap<String, ObjectOverride>,
+    /// Politik je Eigentümer-ID (z. B. `{"landlord_c": "nie"}`; Issue #54);
+    /// ersetzt für dieses Szenario die Zuordnung aus `balance.ron`
+    /// (Abschnitt `maintenance`, #56, #57).
+    #[serde(default)]
+    pub owners: BTreeMap<String, String>,
+}
+
+/// Überschreibung des Startzustands eines platzierten Objekts (Issue #54,
+/// #61 Q34). Gesetzte Werte ersetzen die des Viertels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectOverride {
+    /// Startzustand 0–100.
+    #[serde(default)]
+    pub condition: Option<u8>,
+    /// Ab Start kaputt (nur Typen mit Zustandsfeld `broken`).
+    #[serde(default)]
+    pub broken: Option<bool>,
 }
 
 /// Überschreibung einer Wohnung im Szenario (Issue #52, #55 Q34).
@@ -136,9 +158,56 @@ impl ScenarioDef {
         for (unit, change) in &self.households {
             self.apply_household(registry, unit, change)?;
         }
+        for (object, change) in &self.objects {
+            registry
+                .override_placed_object(&self.district, object, change)
+                .map_err(|e| self.invalid_in_scenario(e))?;
+        }
+        self.apply_owners(registry)?;
         // Kopien nach den Ersetzungen, damit sie für alle Exemplare gelten.
         registry.copy_district(&self.district, self.copies)?;
         registry.validate()
+    }
+
+    /// Fehler einer Überschreibung mit dem Namen des Szenarios.
+    fn invalid_in_scenario(&self, error: ContentError) -> ContentError {
+        match error {
+            ContentError::Invalid { id, reason } => ContentError::Invalid {
+                id,
+                reason: format!("Szenario `{}`: {reason}", self.name),
+            },
+            other => other,
+        }
+    }
+
+    /// Politik je Eigentümer (Issue #54, Ladeprüfung Regel 6): Die Politik ist
+    /// in `balance.ron` bekannt, die Eigentümer-ID besitzt ein Gebäude des
+    /// Viertels.
+    fn apply_owners(&self, registry: &mut Registry) -> Result<(), ContentError> {
+        for (owner, policy) in &self.owners {
+            let invalid = |reason: String| ContentError::Invalid {
+                id: owner.clone(),
+                reason: format!("Szenario `{}`: {reason}", self.name),
+            };
+            if !registry.balance.maintenance.policies.contains_key(policy) {
+                return Err(invalid(format!("unbekannte Eigentümer-Politik `{policy}`")));
+            }
+            let owns_building = registry
+                .district(&self.district)
+                .is_some_and(|d| d.buildings.iter().any(|b| &b.owner == owner));
+            if !owns_building {
+                return Err(invalid(format!(
+                    "Eigentümer besitzt kein Gebäude im Viertel `{}`",
+                    self.district
+                )));
+            }
+            registry
+                .balance
+                .maintenance
+                .owners
+                .insert(owner.clone(), policy.clone());
+        }
+        Ok(())
     }
 
     /// Überschreibung einer Wohnung (Issue #52): erst die Rollen, dann die
@@ -205,6 +274,8 @@ impl ScenarioDef {
             copies: 1,
             expectations: Vec::new(),
             households: BTreeMap::new(),
+            objects: BTreeMap::new(),
+            owners: BTreeMap::new(),
         }
     }
 }
@@ -348,6 +419,139 @@ mod tests {
             scenario.households["c_flat_2"].members.as_deref(),
             Some(&["unemployed".to_owned(), "unemployed".to_owned()][..])
         );
+    }
+
+    fn placed<'a>(reg: &'a Registry, district: &str, key: &str) -> &'a crate::PlacedObject {
+        reg.district_layout(district)
+            .unwrap()
+            .placed_objects()
+            .iter()
+            .find(|o| o.key == key)
+            .unwrap()
+    }
+
+    /// Issue #54 (Entwurf 1.3, 13.2): Die Überschreibung gilt vor dem
+    /// Kopieren, im Layout des Viertels und in jeder Kopie; andere Objekte
+    /// bleiben unberührt.
+    #[test]
+    fn override_condition_and_broken_from_scenario() {
+        let mut reg = content();
+        let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+        scenario.copies = 2;
+        scenario.objects.insert(
+            "c_flat_1_radiator".into(),
+            ObjectOverride {
+                condition: None,
+                broken: Some(true),
+            },
+        );
+        scenario.objects.insert(
+            "c_flat_1_faucet".into(),
+            ObjectOverride {
+                condition: Some(34),
+                broken: None,
+            },
+        );
+        scenario.apply(&mut reg).unwrap();
+        for district in ["mini", "mini_2"] {
+            let radiator = placed(&reg, district, "c_flat_1_radiator");
+            assert_eq!((radiator.condition, radiator.broken), (None, Some(true)));
+            let faucet = placed(&reg, district, "c_flat_1_faucet");
+            assert_eq!((faucet.condition, faucet.broken), (Some(34), None));
+            let other = placed(&reg, district, "c_flat_2_faucet");
+            assert_eq!((other.condition, other.broken), (None, None));
+        }
+        // Auch die Definition trägt den Wert (für spätere Kopien).
+        let def = reg
+            .district("mini")
+            .unwrap()
+            .buildings
+            .iter()
+            .flat_map(|b| &b.units)
+            .flat_map(|u| &u.rooms)
+            .flat_map(|r| &r.objects)
+            .find(|o| o.id == "c_flat_1_faucet")
+            .unwrap();
+        assert_eq!(def.condition, Some(34));
+    }
+
+    /// Issue #54 (Entwurf 2.8 Regel 6): unbekanntes Objekt, Startzustand über
+    /// 100, `broken` am Typ ohne Zustandsfeld, unbekannte Politik, fremder
+    /// Eigentümer.
+    #[test]
+    fn scenario_objects_and_owners_are_checked() {
+        let apply = |change: fn(&mut ScenarioDef)| {
+            let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+            change(&mut scenario);
+            scenario.apply(&mut content()).unwrap_err().to_string()
+        };
+        let err = apply(|s| {
+            s.objects
+                .insert("z_flat_9_faucet".into(), ObjectOverride::default());
+        });
+        assert!(
+            err.contains("z_flat_9_faucet") && err.contains("unbekanntes Objekt im Viertel"),
+            "{err}"
+        );
+        let err = apply(|s| {
+            s.objects.insert(
+                "c_flat_1_faucet".into(),
+                ObjectOverride {
+                    condition: Some(120),
+                    broken: None,
+                },
+            );
+        });
+        assert!(err.contains("liegt nicht in 0–100"), "{err}");
+        let err = apply(|s| {
+            s.objects.insert(
+                "kiosk_table_1".into(),
+                ObjectOverride {
+                    condition: None,
+                    broken: Some(true),
+                },
+            );
+        });
+        assert!(err.contains("kein Zustandsfeld `broken"), "{err}");
+        let err = apply(|s| {
+            s.owners.insert("landlord_c".into(), "faul".into());
+        });
+        assert!(
+            err.contains("landlord_c") && err.contains("unbekannte Eigentümer-Politik `faul`"),
+            "{err}"
+        );
+        let err = apply(|s| {
+            s.owners.insert("landlord_z".into(), "nie".into());
+        });
+        assert!(
+            err.contains("Eigentümer besitzt kein Gebäude im Viertel `mini`"),
+            "{err}"
+        );
+    }
+
+    /// `owners` ersetzt die Zuordnung aus `balance.ron` (Issue #54); `objects`
+    /// und `owners` lesen sich aus RON.
+    #[test]
+    fn objects_and_owners_parse_and_apply() {
+        let scenario: ScenarioDef = ron::from_str(
+            r#"Scenario(name: "x", district: "mini", seed: 1, days: 2,
+                objects: { "c_flat_1_radiator": (broken: Some(true)) },
+                owners: { "landlord_c": "gewissenhaft" })"#,
+        )
+        .unwrap();
+        assert_eq!(
+            scenario.objects["c_flat_1_radiator"],
+            ObjectOverride {
+                condition: None,
+                broken: Some(true)
+            }
+        );
+        let mut reg = content();
+        assert_eq!(reg.balance.maintenance.owners["landlord_c"], "sparsam");
+        scenario.apply(&mut reg).unwrap();
+        assert_eq!(reg.balance.maintenance.owners["landlord_c"], "gewissenhaft");
+        assert_eq!(reg.balance.maintenance.owners["landlord_a"], "gewissenhaft");
+        assert_eq!(reg.balance.maintenance.owners["landlord_b"], "normal");
     }
 
     /// `ClosingTime` liest sich aus RON wie in den Szenarien (Issue #51).

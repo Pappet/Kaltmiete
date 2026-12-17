@@ -153,4 +153,54 @@ Balance(
         // Mitglieder liegt (O2: 50,00 € je Mitglied).
         food_bank_threshold_per_member: 5_000,
     ),
+    // Abschnitt Instandhaltung (2.8, Issue #54, Notiz 0028): Eigentümer-
+    // Politik, Handwerksbetrieb, Reparaturen. Zeiten in Spielminuten,
+    // Beträge in Cent.
+    maintenance: (
+        // Eigentümer-Politik: Reaktionszeit ab Meldung; `None` = nie
+        // (#56 „Vernachlässigter Mangel“).
+        policies: {
+            "gewissenhaft": (reaction_minutes: Some(120)),
+            "normal": (reaction_minutes: Some(480)),
+            "sparsam": (reaction_minutes: Some(1440)),
+            "nie": (reaction_minutes: None),
+        },
+        // Eigentümer-ID (`BuildingDef::owner`) → Politik; fehlende →
+        // `default_policy`. Haus C ist die „Bruchbude“ (O3).
+        owners: {
+            "landlord_a": "gewissenhaft",
+            "landlord_b": "normal",
+            "landlord_c": "sparsam",
+        },
+        default_policy: "normal",
+        // Handwerksbetrieb (O4: Festpreis bei der Vergabe).
+        craft: (
+            role: "craftsman",
+            call_out_fee: 3_500,
+            labor_per_hour: 4_800,
+            // Fester Aufschlag je Auftrag für Vorbereiten, Abschluss und
+            // Wege, in der Wartezeit-Schätzung (nicht im Preis).
+            overhead_minutes: 60,
+            // Frühestens so viele Minuten nach der Vergabe beginnt ein Auftrag.
+            lead_minutes: 30,
+            // Eine Zuteilung, die so lange nicht begonnen wurde, geht zurück
+            // in die Schlange (Sicherung; das Blockende greift meist früher).
+            assign_timeout_minutes: 60,
+            // Nach so vielen abgebrochenen Versuchen gibt der Betrieb auf;
+            // die Eigentümer-Regel versucht es am Folgetag neu.
+            max_attempts: 3,
+        ),
+        // Je Objekttyp: Arbeitszeit für Preis und Schätzung, Ersatzteil
+        // (Ware aus `goods.ron`, Materialpreis = deren `price`).
+        repairs: {
+            "radiator": (labor_minutes: 45, part: "spare_parts"),
+            "faucet": (labor_minutes: 30, part: "spare_parts"),
+            "stove": (labor_minutes: 60, part: "spare_parts"),
+            "bed": (labor_minutes: 40, part: "spare_parts"),
+        },
+        // Behobene Defekte so lange behalten (für #56).
+        retain_closed_days: 14,
+        // Typen, deren Meldung als dringend gilt (Report, Monitor).
+        urgent: ["radiator", "faucet"],
+    ),
 )

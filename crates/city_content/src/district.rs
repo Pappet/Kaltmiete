@@ -321,6 +321,13 @@ pub struct PlacedObjectDef {
     pub id: String,
     /// Objekttyp aus `objects.ron`.
     pub object_type: String,
+    /// Startzustand 0–100 (Issue #54); fehlend = 100.
+    #[serde(default)]
+    pub condition: Option<u8>,
+    /// Ab Start kaputt (Issue #54); fehlend = Zustand des Typs. Nur bei Typen,
+    /// deren `state` ein Bool `broken` führt.
+    #[serde(default)]
+    pub broken: Option<bool>,
 }
 
 /// Kompiliertes Objekt der Möblierung mit seinem Ort.
@@ -329,6 +336,10 @@ pub struct PlacedObject {
     pub key: String,
     pub object_type: String,
     pub place: PlaceId,
+    /// Startzustand aus [`PlacedObjectDef::condition`] (Issue #54).
+    pub condition: Option<u8>,
+    /// Startflag aus [`PlacedObjectDef::broken`] (Issue #54).
+    pub broken: Option<bool>,
 }
 
 /// Definition eines Innenraums mit Grundriss-Rechteck und Zugangsregeln.
@@ -606,8 +617,8 @@ impl DistrictLayout {
         let mut all_scope_ids = BTreeSet::new();
         let mut raw_places: BTreeMap<String, RawPlace> = BTreeMap::new();
         let mut street_keys = Vec::new();
-        // Objekt-ID → (Objekttyp, Ort); eigener Namensraum neben den Orten.
-        let mut raw_objects: BTreeMap<String, (String, String)> = BTreeMap::new();
+        // Objekt-ID → (Definition, Ort); eigener Namensraum neben den Orten.
+        let mut raw_objects: BTreeMap<String, (PlacedObjectDef, String)> = BTreeMap::new();
         let mut add_objects = |issues: &mut Issues, place: &str, objects: &[PlacedObjectDef]| {
             for obj in objects {
                 let ok = issues.check(Rule::Schema, scope, ensure_non_empty(&obj.id, "object"))
@@ -630,7 +641,7 @@ impl DistrictLayout {
                     );
                     continue;
                 }
-                raw_objects.insert(obj.id.clone(), (obj.object_type.clone(), place.to_owned()));
+                raw_objects.insert(obj.id.clone(), (obj.clone(), place.to_owned()));
             }
         };
 
@@ -1001,11 +1012,13 @@ impl DistrictLayout {
 
         let objects = raw_objects
             .into_iter()
-            .filter_map(|(key, (object_type, place))| {
+            .filter_map(|(key, (obj, place))| {
                 place_ids.get(&place).map(|&place| PlacedObject {
                     key,
-                    object_type,
+                    object_type: obj.object_type,
                     place,
+                    condition: obj.condition,
+                    broken: obj.broken,
                 })
             })
             .collect();
@@ -1024,6 +1037,16 @@ impl DistrictLayout {
     /// Möblierung des Viertels, nach stabiler Objekt-ID sortiert.
     pub fn placed_objects(&self) -> &[PlacedObject] {
         &self.objects
+    }
+
+    /// Ein Objekt der Möblierung zum Ändern (Szenario-Überschreibung des
+    /// Startzustands, Issue #54); Ort und Typ bleiben.
+    pub(crate) fn placed_object_mut(&mut self, key: &str) -> Option<&mut PlacedObject> {
+        let index = self
+            .objects
+            .binary_search_by(|o| o.key.as_str().cmp(key))
+            .ok()?;
+        self.objects.get_mut(index)
     }
 
     /// Gültige Portale des Viertels als Schlüsselpaare `(a, b)` in
@@ -1142,6 +1165,17 @@ impl DistrictLayout {
                         .unit_id
                         .as_ref()
                         .is_some_and(|u| ctx.household_units.contains(u))
+                    // Wer schon in der Einheit steht, darf sich in ihr
+                    // bewegen und sie verlassen (Issue #54, Entwurf 1.9; wie
+                    // W7 in #51 und Fall 2 in #52): etwa der Handwerker nach
+                    // Ende oder Storno seines Auftrags. Neues beginnen
+                    // (`Activity`) bleibt verboten.
+                    || (ctx.purpose == AccessPurpose::Move
+                        && inside.and_then(|i| self.places.get(&i)).is_some_and(|m| {
+                            m.unit_id.is_some()
+                                && m.unit_id == meta.unit_id
+                                && m.building_id == meta.building_id
+                        }))
             }
             AccessRule::Locked => false,
         }
@@ -1585,6 +1619,41 @@ DistrictDef(
         assert!(layout.find_route(street, bakery, &locked).is_none());
         locked.unlocked_places.insert(bakery);
         assert!(layout.find_route(street, bakery, &locked).is_some());
+    }
+
+    /// Issue #54, Entwurf 1.9, 13.2: Ein Fremder, der schon in der Wohnung
+    /// steht (Handwerker nach dem Auftrag), darf sich in ihr bewegen und sie
+    /// verlassen, aber nicht hinein und dort nichts Neues beginnen.
+    #[test]
+    fn household_only_allows_move_out_from_inside() {
+        let reg = load_fixture();
+        let layout = reg.district_layout("test_district").unwrap();
+        let street = layout.place_id("street_main").unwrap();
+        let ground = layout.place_id("room_ground").unwrap();
+        let upper = layout.place_id("room_upper").unwrap();
+        let stranger = |inside: PlaceId, purpose: AccessPurpose| AccessContext {
+            inside: Some(inside),
+            purpose,
+            ..Default::default()
+        };
+        // Von innen: weiter in den nächsten Raum und hinaus auf die Straße.
+        assert!(layout.can_enter(ground, &stranger(upper, AccessPurpose::Move)));
+        let out = layout
+            .find_route(upper, street, &stranger(upper, AccessPurpose::Move))
+            .expect("Weg hinaus");
+        assert_eq!(out.places, vec![upper, ground, street]);
+        // Von außen: nicht hinein, auch nicht als Weg.
+        assert!(!layout.can_enter(ground, &stranger(street, AccessPurpose::Move)));
+        assert!(
+            layout
+                .find_route(street, upper, &stranger(street, AccessPurpose::Move))
+                .is_none()
+        );
+        // Drin, aber Neues beginnen: verboten, auch im eigenen Raum.
+        assert!(!layout.can_enter(ground, &stranger(upper, AccessPurpose::Activity)));
+        assert!(!layout.can_enter(upper, &stranger(upper, AccessPurpose::Activity)));
+        // Ohne `inside` wie bisher kein Zugang.
+        assert!(!layout.can_enter(ground, &AccessContext::default()));
     }
 
     /// Testviertel mit einem zweiten Verkaufsraum hinter der Bäckerei (nur
@@ -2232,15 +2301,21 @@ DistrictDef(
             PlacedObjectDef {
                 id: "obj_stove".into(),
                 object_type: "stove".into(),
+                condition: None,
+                broken: None,
             },
             PlacedObjectDef {
                 id: "obj_bed".into(),
                 object_type: "bed".into(),
+                condition: Some(40),
+                broken: Some(true),
             },
         ];
         def.outdoor[0].objects = vec![PlacedObjectDef {
             id: "obj_bench".into(),
             object_type: "sofa".into(),
+            condition: None,
+            broken: None,
         }];
         let layout = DistrictLayout::compile(&def).unwrap();
         let room = layout.place_id("room_ground").unwrap();
@@ -2259,6 +2334,13 @@ DistrictDef(
                 ("obj_stove", "stove", room),
             ]
         );
+        // Startzustand wird durchgereicht (Issue #54).
+        let start: Vec<_> = layout
+            .placed_objects()
+            .iter()
+            .map(|o| (o.condition, o.broken))
+            .collect();
+        assert_eq!(start, [(Some(40), Some(true)), (None, None), (None, None)]);
     }
 
     #[test]
@@ -2267,6 +2349,8 @@ DistrictDef(
         let obj = PlacedObjectDef {
             id: "obj_x".into(),
             object_type: "bed".into(),
+            condition: None,
+            broken: None,
         };
         def.buildings[0].units[0].rooms[0].objects = vec![obj.clone()];
         def.buildings[0].units[0].rooms[1].objects = vec![obj];

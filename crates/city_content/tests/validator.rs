@@ -484,6 +484,8 @@ fn rule_6_unknown_object_type() {
         .push(PlacedObjectDef {
             id: "fx_ghost".into(),
             object_type: "ghost_object".into(),
+            condition: None,
+            broken: None,
         });
     let report = report_for(def);
     assert_only(&report, Rule::ObjectTypes, &["fx_ghost"]);
@@ -593,6 +595,8 @@ fn rule_9_business_without_staff_is_a_warning() {
             .push(PlacedObjectDef {
                 id: "fx_display".into(),
                 object_type: "bakery_display".into(),
+                condition: None,
+                broken: None,
             });
         let mut v = validator();
         let produced = |good: &str| city_content::OfferDef {
@@ -826,4 +830,313 @@ TasksFile(
     );
     assert!(report.findings.iter().all(|f| f.scope == "tasks.ron"));
     assert!(report.to_string().contains("nowhere.dance"), "{report}");
+}
+
+/// Issue #54, Ladeprüfung 2.8 Regel 1: Verschleißprofil endlich, nicht
+/// negativ, Schwelle höchstens 100, `failure_scale` bei Schwelle ganzzahlig
+/// und mindestens 1. Profil 0 mit beliebigem `failure_scale` ist erlaubt.
+#[test]
+fn wear_profile_is_checked() {
+    let mut v = validator();
+    let reg = v.registry_mut();
+    reg.objects.get_mut("faucet").unwrap().wear.per_use = -0.1;
+    reg.objects.get_mut("stove").unwrap().wear.per_day = f32::NAN;
+    reg.objects.get_mut("bed").unwrap().wear.failure_below = 101;
+    reg.objects.get_mut("radiator").unwrap().wear.failure_scale = 400.5;
+    // Ohne Schwelle zählt `failure_scale` nicht (wie `food_bank_counter`).
+    reg.objects.get_mut("toilet").unwrap().wear.failure_scale = 0.0;
+    let report = v.report();
+    assert_only(
+        &report,
+        Rule::Schema,
+        &["bed", "faucet", "radiator", "stove"],
+    );
+    let text = report.to_string();
+    assert!(text.contains("`per_use` -0.1 ist negativ"), "{report}");
+    assert!(text.contains("`per_day` NaN"), "{report}");
+    assert!(
+        text.contains("`failure_below` 101 liegt über 100"),
+        "{report}"
+    );
+    assert!(
+        text.contains("`failure_scale` 400.5 muss bei einer Ausfallschwelle ganzzahlig"),
+        "{report}"
+    );
+
+    let mut v = validator();
+    v.registry_mut()
+        .objects
+        .get_mut("faucet")
+        .unwrap()
+        .wear
+        .failure_scale = 0.0;
+    assert_only(&v.report(), Rule::Schema, &["faucet"]);
+}
+
+/// Issue #54, Ladeprüfung 2.8 Regel 5: Startzustand 0–100; `broken` nur bei
+/// Typen mit Zustandsfeld `broken`; ab Start kaputt nur, was der Betrieb
+/// reparieren kann (Eintrag in `maintenance.repairs`).
+#[test]
+fn placed_object_start_state_is_checked() {
+    let mut def = fixture();
+    let living = room_mut(&mut def, "fx_flat_living");
+    for obj in &mut living.objects {
+        match obj.id.as_str() {
+            "fx_faucet" => obj.condition = Some(101),
+            "fx_stove" => {
+                obj.condition = Some(0);
+                obj.broken = Some(true);
+            }
+            _ => {}
+        }
+    }
+    // Der Stehtisch führt kein `broken`.
+    living.objects.push(PlacedObjectDef {
+        id: "fx_table".into(),
+        object_type: "standing_table".into(),
+        condition: Some(100),
+        broken: Some(false),
+    });
+    // Die Toilette führt `broken`, hat aber keine Reparatur; heil ist sie
+    // erlaubt.
+    living.objects.push(PlacedObjectDef {
+        id: "fx_toilet_broken".into(),
+        object_type: "toilet".into(),
+        condition: None,
+        broken: Some(true),
+    });
+    living.objects.push(PlacedObjectDef {
+        id: "fx_toilet_whole".into(),
+        object_type: "toilet".into(),
+        condition: None,
+        broken: Some(false),
+    });
+    let report = report_for(def);
+    assert_only(
+        &report,
+        Rule::Schema,
+        &["fx_faucet", "fx_table", "fx_toilet_broken"],
+    );
+    let text = report.to_string();
+    assert!(
+        text.contains("`toilet` hat keinen Eintrag in `maintenance.repairs`"),
+        "{report}"
+    );
+    assert!(
+        text.contains("Startzustand `condition` 101 liegt nicht in 0–100"),
+        "{report}"
+    );
+    assert!(
+        text.contains("Objekttyp `standing_table` führt kein Zustandsfeld `broken"),
+        "{report}"
+    );
+}
+
+/// Issue #54, Ladeprüfung 2.8 Regel 2: Ein ausfallfähiger Typ führt
+/// `broken`, hat eine Reparatur (Tag `repair`) und einen Eintrag in
+/// `maintenance.repairs`, dessen Ersatzteil eine Ware ist. Ein Typ ohne
+/// Ausfallschwelle braucht nichts davon.
+#[test]
+fn failing_type_needs_repair_and_part() {
+    let mut v = validator();
+    let reg = v.registry_mut();
+    // Hahn ohne Reparatur, Herd ohne Eintrag, Bett ohne `broken`.
+    reg.objects
+        .get_mut("faucet")
+        .unwrap()
+        .interactions
+        .retain(|i| i != "repair.faucet");
+    reg.balance.maintenance.repairs.remove("stove");
+    reg.objects.get_mut("bed").unwrap().state.remove("broken");
+    // Heizung mit unbekanntem Ersatzteil.
+    reg.balance
+        .maintenance
+        .repairs
+        .get_mut("radiator")
+        .unwrap()
+        .part = "unobtainium".into();
+    let report = v.report();
+    let ids: BTreeSet<&str> = report.findings.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        BTreeSet::from(["bed", "faucet", "radiator", "stove"]),
+        "{report}"
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|f| f.severity == Severity::Error)
+    );
+    let text = report.to_string();
+    assert!(
+        text.contains("keine Interaktion mit Tag `repair`"),
+        "{report}"
+    );
+    assert!(
+        text.contains("keinen Eintrag in `maintenance.repairs`"),
+        "{report}"
+    );
+    assert!(text.contains("kein Zustandsfeld `broken"), "{report}");
+    assert!(
+        text.contains("Ersatzteil `unobtainium` ist keine Ware"),
+        "{report}"
+    );
+
+    // Ohne Verschleiß (Toilette, Profil 0) fällt nichts aus, auch mit
+    // Schwelle: keine Pflicht.
+    let mut v = validator();
+    let toilet = v.registry_mut().objects.get_mut("toilet").unwrap();
+    toilet.state.remove("broken");
+    toilet.wear.failure_below = 30;
+    let report = v.report();
+    assert!(report.findings.is_empty(), "{report}");
+}
+
+/// Issue #54, Ladeprüfung 2.8 Regel 3 (vorläufig für M2): `MayModify` nur
+/// ohne Spielermodus.
+#[test]
+fn may_modify_without_player_mode() {
+    let mut v = validator();
+    v.registry_mut()
+        .interactions
+        .get_mut("repair.stove")
+        .unwrap()
+        .modes
+        .push(city_content::ExecutionMode::PlayerAuto);
+    let report = v.report();
+    assert_only(&report, Rule::Schema, &["repair.stove"]);
+    assert!(
+        report.to_string().contains("MayModify mit Spielermodus"),
+        "{report}"
+    );
+}
+
+/// Issue #54, Ladeprüfung 2.8 Regel 4: bekannte Politiken und eine bekannte
+/// Rolle des Handwerksbetriebs. Ein Eigentümer, den kein Viertel kennt, ist
+/// kein Fehler.
+#[test]
+fn maintenance_policies_and_role_are_known() {
+    let mut v = validator();
+    let m = &mut v.registry_mut().balance.maintenance;
+    m.owners.insert("landlord_c".into(), "großzügig".into());
+    m.owners.insert("nobody".into(), "normal".into());
+    m.default_policy = "irgendwie".into();
+    m.craft.role = "plumber".into();
+    let report = v.report();
+    assert_only(&report, Rule::References, &["landlord_c", "maintenance"]);
+    let text = report.to_string();
+    assert!(text.contains("unbekannte Politik `großzügig`"), "{report}");
+    assert!(text.contains("unbekannte Politik `irgendwie`"), "{report}");
+    assert!(text.contains("unbekannte Rolle `plumber`"), "{report}");
+}
+
+/// Issue #54, Ladeprüfung 2.8 Regel 8: Ausrüstung (Ersatzteil und Werkzeug)
+/// trägt keinen Tag, den ein Einlagern oder Verzehren außerhalb einer
+/// Reparatur nimmt. Der Verzehr in `repair.*` selbst ist erlaubt.
+#[test]
+fn equipment_goods_are_never_stored_or_eaten() {
+    let mut v = validator();
+    let reg = v.registry_mut();
+    reg.goods
+        .get_mut("spare_parts")
+        .unwrap()
+        .tags
+        .push("food".into());
+    reg.goods
+        .get_mut("tools")
+        .unwrap()
+        .tags
+        .push("ingredient".into());
+    let report = v.report();
+    assert_only(&report, Rule::Schema, &["spare_parts", "tools"]);
+    assert!(report.findings.iter().all(|f| f.scope == "goods.ron"));
+    assert!(
+        report.to_string().contains("Ausrüstung des Handwerkers"),
+        "{report}"
+    );
+
+    // Verzehr eines Werkzeug-Tags außerhalb einer Reparatur.
+    let mut v = validator();
+    v.registry_mut()
+        .interactions
+        .get_mut("faucet.drink")
+        .unwrap()
+        .effects
+        .push(city_core::rules::Effect::ConsumeTag("toolbox".into()));
+    let report = v.report();
+    assert_only(&report, Rule::Schema, &["tools"]);
+}
+
+/// Issue #54, Reparaturweg (6.6): Nur eine Interaktion, die auch den
+/// Zustand setzt (`SetCondition`), darf `broken` auf `false` setzen; sonst
+/// bliebe der Defekt am heilen Objekt offen.
+#[test]
+fn unbreaking_needs_set_condition() {
+    let mut v = validator();
+    v.registry_mut()
+        .interactions
+        .get_mut("repair.faucet")
+        .unwrap()
+        .effects
+        .retain(|e| !matches!(e, city_core::rules::Effect::SetCondition { .. }));
+    let report = v.report();
+    assert_only(&report, Rule::Schema, &["repair.faucet"]);
+    assert!(
+        report
+            .to_string()
+            .contains("setzt `broken` auf `false` ohne `SetCondition`"),
+        "{report}"
+    );
+}
+
+/// Issue #54, Ladeprüfung 2.8 Regel 7: `AssignedJob` bindet ein Objekt
+/// (dort darf `Wait(ObjectFlag)` lesen), `Home` einen Ort.
+#[test]
+fn assigned_job_binds_an_object() {
+    let mut v = validator();
+    v.registry_mut()
+        .load_tasks_str(
+            r#"
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.wait_for_job",
+            name: "Auf den Auftrag warten",
+            bind_at_start: { "job": AssignedJob },
+            steps: [ Wait(until: ObjectFlag("$job", "broken", false), timeout: Minutes(5)) ],
+            max_duration: Minutes(30),
+        ),
+        Task(
+            id: "test.wait_at_home",
+            name: "Warten an einem Ort",
+            bind_at_start: { "job": Home },
+            steps: [ Wait(until: ObjectFlag("$job", "broken", false), timeout: Minutes(5)) ],
+            max_duration: Minutes(30),
+        ),
+    ],
+)
+"#,
+        )
+        .unwrap();
+    let report = v.report();
+    assert_only(&report, Rule::References, &["test.wait_at_home"]);
+}
+
+/// Regel 7 mit Issue #54: Eine Rolle ohne Inhaber (der Handwerker vor seiner
+/// Werkstatt) braucht keinen Arbeitsort; sobald ein Haushalt sie hat, schon.
+#[test]
+fn workplace_kind_only_for_held_roles() {
+    let mut v = validator();
+    assert!(v.report().findings.is_empty());
+    let mut def = fixture();
+    for unit in def.buildings.iter_mut().flat_map(|b| &mut b.units) {
+        if let Some(city_content::Occupancy::Household { members }) = &mut unit.occupancy {
+            members.push("craftsman".into());
+        }
+    }
+    v.add_district(def);
+    let report = v.report();
+    assert_only(&report, Rule::References, &["craftsman"]);
+    assert!(report.to_string().contains("`craft_shop`"), "{report}");
 }

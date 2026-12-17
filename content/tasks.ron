@@ -254,5 +254,40 @@ TasksFile(
             ],
             max_duration: Minutes(10),
         ),
+        // Auftrag ausführen (Issue #54, 2.8). Nur mit zugeteiltem Auftrag
+        // auflösbar (`AssignedJob`). Der erste Schritt liegt in der Werkstatt:
+        // So gilt der Handwerker beim Bewerten als Personal am Ort, und der
+        // Pflicht-Term greift.
+        Task(
+            id: "craft.job",
+            name: "Auftrag ausführen",
+            bind_at_start: { "shop": BestPlaceOfType("craft_shop"), "job": AssignedJob },
+            conditions: [ HasRole("craftsman") ],
+            advertises: { "duty": 60 },
+            allowed_in: ["work", "craft.job"],
+            steps: [
+                Interact(id: "craft.prepare", at: "$shop"),
+                Interact(tag: "repair", at: "$job"),
+                Interact(id: "craft.report", at: "$shop"),
+            ],
+            max_duration: Hours(4),
+        ),
+        // Mangel beheben lassen (Issue #54, 2.8; Projektplan „Order“). Mit
+        // Eingabe, also nur als Untertask nutzbar und nie Kandidat der
+        // Aktionswahl. Der Auftrag geht an den Handwerksbetrieb, Zahler ist
+        // die Haushaltskasse; bricht das Warten ab, storniert `CancelOrder`
+        // den Auftrag (Anfahrt nur, wenn der Handwerker schon unterwegs ist).
+        Task(
+            id: "defect.order_repair",
+            name: "Mangel beheben lassen",
+            inputs: ["object"],
+            advertises: {},
+            allowed_in: [],
+            steps: [
+                Order(at: "$object", compensate: CancelOrder("$object")),
+                Wait(until: ObjectFlag("$object", "broken", false), timeout: Hours(72)),
+            ],
+            max_duration: Hours(96),
+        ),
     ],
 )

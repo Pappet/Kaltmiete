@@ -3209,3 +3209,61 @@ fn probe_hunger_trap_105() {
         }
     }
 }
+
+/// Issue #54 (Entwurf 2.1, 15.1): In `mini_7_tage` fällt ohne Startzustände
+/// nichts aus. Gemessen am Ende des Laufs auf den Seeds 1–3: kein Defekt,
+/// kein Objekt-RNG hat gezogen, jedes Objekt mit Verschleiß liegt über
+/// seiner Ausfallschwelle. Der kleinste Zustand je Typ steht in der Ausgabe.
+#[test]
+fn mini_7_tage_has_no_failures() {
+    use city_sim::maintenance::{Defects, WearCatalog};
+    use city_sim::objects::{ObjectIndex, ObjectState, SmartObject};
+    let (mut config, registry) = scenario("mini_7_tage.ron");
+    let end = SimTime::at(config.days, 0, 0);
+    for seed in 1..=3 {
+        config.seed = seed;
+        let mut seen: Option<BTreeMap<String, u32>> = None;
+        run_with_hook(&config, &registry, |sim| {
+            let world = sim.world();
+            assert!(world.resource::<Defects>().open.is_empty(), "Seed {seed}");
+            assert!(world.resource::<Defects>().next_id == 0, "Seed {seed}");
+            if sim.now() + 60 * SimTime::TICKS_PER_MINUTE < end {
+                return;
+            }
+            let wear = world.resource::<WearCatalog>();
+            let mut min: BTreeMap<String, u32> = BTreeMap::new();
+            for &entity in world.resource::<ObjectIndex>().0.values() {
+                let (Some(obj), Some(state)) = (
+                    world.get::<SmartObject>(entity),
+                    world.get::<ObjectState>(entity),
+                ) else {
+                    continue;
+                };
+                assert!(
+                    state
+                        .wear_rng
+                        .as_ref()
+                        .is_none_or(|r| r.get_word_pos() == 0),
+                    "Seed {seed}: {}",
+                    obj.type_id
+                );
+                let Some(spec) = wear.0.get(&obj.type_id) else {
+                    continue;
+                };
+                assert!(
+                    state.condition_milli > spec.failure_below_milli,
+                    "Seed {seed}: {} bei {}",
+                    obj.type_id,
+                    state.condition_milli
+                );
+                let m = min.entry(obj.type_id.clone()).or_insert(u32::MAX);
+                *m = (*m).min(state.condition_milli);
+            }
+            seen = Some(min);
+        })
+        .unwrap();
+        let min = seen.expect("Messung in der letzten Stunde");
+        assert_eq!(min.len(), 4, "{min:?}");
+        println!("Seed {seed}: kleinster Zustand je Typ (Tausendstel) {min:?}");
+    }
+}

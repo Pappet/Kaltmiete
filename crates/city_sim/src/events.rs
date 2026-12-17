@@ -47,8 +47,7 @@ use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Art eines Ereignisses. Varianten nur anhängen (2.8 bringt „dringender
-/// Mangel“).
+/// Art eines Ereignisses. Varianten nur anhängen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EventKind {
     /// Vor einer Theke wartet Kundschaft, und ein Pflicht-Akteur (Personal)
@@ -59,6 +58,12 @@ pub enum EventKind {
     /// `AbortReason::ShopClosing` ab; die Art steht nur in `InterruptedBy`
     /// für Monitor, Report und Tagesablauf.
     ShopClosing,
+    /// Dringender Mangel (Issue #54): angelegt für die Unterbrechungen aus
+    /// 2.2, aber ohne Empfänger, solange Eigentümer keine Agenten sind. Die
+    /// Zustellung kommt mit 5.5 (Spieler als Vermieter); bis dahin steht die
+    /// Dringlichkeit nur in der Zeitleiste der Instandhaltung
+    /// (`MaintenanceEventKind::Reported { urgent }`).
+    UrgentDefect,
 }
 
 /// Was mit einem Ereignis geschieht, das nicht unterbricht.
@@ -76,6 +81,7 @@ impl EventKind {
         match self {
             EventKind::CustomerWaiting => Deferral::Enqueue,
             EventKind::ShopClosing => Deferral::Drop,
+            EventKind::UrgentDefect => Deferral::Drop,
         }
     }
 
@@ -83,6 +89,7 @@ impl EventKind {
         match self {
             EventKind::CustomerWaiting => "Kunde wartet",
             EventKind::ShopClosing => "Laden schließt",
+            EventKind::UrgentDefect => "Dringender Mangel",
         }
     }
 
@@ -90,6 +97,7 @@ impl EventKind {
         match self {
             EventKind::CustomerWaiting => 0,
             EventKind::ShopClosing => 1,
+            EventKind::UrgentDefect => 2,
         }
     }
 }
@@ -102,6 +110,10 @@ pub const CUSTOMER_WAITING_PRIORITY: u8 = 80;
 /// Laden tut. Der Abbruch hängt nicht an der Unterbrechbarkeit; die Zahl
 /// steht nur in `InterruptedBy`.
 pub const SHOP_CLOSING_PRIORITY: u8 = 100;
+
+/// Priorität von „Dringender Mangel“ (Issue #54, Entwurf 1.11): über „Kunde
+/// wartet“ (80), unter „Laden schließt“ (100). Bis 5.5 ohne Empfänger.
+pub const URGENT_DEFECT_PRIORITY: u8 = 85;
 
 /// Bonus des Ereignis-Kandidaten je Prioritätspunkt. Mit 80 sind das 160
 /// Punkte: mehr als das Doppelte jedes Pflicht-Terms, nach einer
