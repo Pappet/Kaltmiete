@@ -385,6 +385,12 @@ pub struct Defect {
     /// Meldung (Commit 4); `None` = ungemeldet.
     pub report: Option<DefectReport>,
     pub fixed_at: Option<SimTime>,
+    /// Aktiver Auftrag (`craft::CraftJobs`); bleibt am behobenen Defekt als
+    /// Verweis stehen.
+    pub job: Option<crate::craft::JobId>,
+    /// Neuversuch der Eigentümer-Regel frühestens dann (kein Geld, kein
+    /// Betrieb, aufgegeben; Entwurf 5.2, 7.3); auf dem Raster.
+    pub retry_at: Option<SimTime>,
 }
 
 impl Defect {
@@ -422,6 +428,14 @@ impl Defect {
             None => h.write_u64(0),
         }
         hash_time(h, self.fixed_at);
+        match self.job {
+            Some(job) => {
+                h.write_u64(1);
+                h.write_u64(u64::from(job.0));
+            }
+            None => h.write_u64(0),
+        }
+        hash_time(h, self.retry_at);
     }
 }
 
@@ -574,6 +588,60 @@ pub enum MaintenanceEventKind {
         reporter: AgentId,
         urgent: bool,
     },
+    /// Eigentümer-Regel verschoben (kein Geld, kein Betrieb, aufgegeben).
+    Deferred { defect: DefectId, retry_at: SimTime },
+    Ordered {
+        job: crate::craft::JobId,
+        defect: Option<DefectId>,
+        quoted_start: SimTime,
+        price: city_core::Money,
+    },
+    Assigned {
+        job: crate::craft::JobId,
+        agent: AgentId,
+    },
+    Underway {
+        job: crate::craft::JobId,
+        agent: AgentId,
+    },
+    /// Zurück in die Schlange: Abbruch, Ablauf der Zuteilung, Invariante.
+    Requeued {
+        job: crate::craft::JobId,
+        cause: RequeueCause,
+    },
+    GaveUp {
+        job: crate::craft::JobId,
+        attempts: u8,
+    },
+    /// Repariert vom Agenten; `job` bei regulärem Abschluss eines Auftrags.
+    Repaired {
+        job: Option<crate::craft::JobId>,
+        object: ObjectId,
+        agent: AgentId,
+        condition: u8,
+    },
+    /// Storniert; `call_out` mit gebuchter Anfahrt, `stale` ohne Kosten, weil
+    /// das Objekt anders heil wurde oder der Zahler fehlt.
+    Cancelled {
+        job: crate::craft::JobId,
+        call_out: bool,
+        stale: bool,
+    },
+    /// Buchung der Reparatur (`call_out == false`) oder Anfahrt gescheitert.
+    Unpaid {
+        job: crate::craft::JobId,
+        call_out: bool,
+    },
+}
+
+/// Warum ein Auftrag zurück in die Schlange ging (Entwurf 1.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequeueCause {
+    TaskAborted,
+    BlockEnded,
+    NotCraftsman,
+    Timeout,
+    Invariant,
 }
 
 /// Höchstens so viele Ereignisse im Puffer; ältere fallen heraus.
@@ -642,6 +710,8 @@ pub fn register_failure(
             failed_at: now,
             report: None,
             fixed_at: None,
+            job: None,
+            retry_at: None,
         },
     );
     defects.by_object.insert(object, id);
@@ -659,11 +729,10 @@ pub fn register_failure(
     Some(id)
 }
 
-/// Schließt den offenen Defekt am Objekt, das wieder heil ist (Flag
-/// `broken` auf `false` außerhalb einer Reparatur, Entwurf 3.4 „anders
-/// heil“). Ohne offenen Defekt ein No-op. Den Auftragsteil (Stornierung)
-/// bringt Commit 5a.
-pub fn close_defect(world: &mut World, object: ObjectId, now: SimTime) -> Option<DefectId> {
+/// Schließt den offenen Defekt am Objekt, das wieder heil ist (Entwurf
+/// 6.6, Schritt 3). Ohne offenen Defekt ein No-op. Aufgerufen nur über den
+/// Reparaturweg `craft::on_repaired`, der den Auftrag vorher beendet.
+pub(crate) fn close_defect(world: &mut World, object: ObjectId, now: SimTime) -> Option<DefectId> {
     let id = *world.resource::<Defects>().by_object.get(&object)?;
     let place = world.resource::<Defects>().open.get(&id)?.place;
     let unit_nr = world.resource::<UnitIndex>().unit_of(place);
@@ -884,6 +953,8 @@ fn file_report(
 /// 1. Tagesverschleiß in der Staffel des Ticks (04:00–05:15), danach der
 ///    Ausfallwurf der passiven Objekte.
 /// 2. Um 04:00: behobene Defekte nach `retain_closed_days` entfernen.
+/// 4. Eigentümer-Regel: Aufträge für gemeldete Defekte nach Fristablauf
+///    (Entwurf 5.2).
 pub fn maintenance_tick(world: &mut World) {
     let now = world.resource::<Clock>().now;
     if !now.is_aligned(SimTime::NEEDS_PERIOD) {
@@ -895,6 +966,9 @@ pub fn maintenance_tick(world: &mut World) {
     }
     if now.tick_of_day() == DAILY_WEAR_START {
         prune_closed(world, now);
+    }
+    if !world.resource::<Defects>().open.is_empty() {
+        crate::craft::owner_orders(world, now);
     }
 }
 

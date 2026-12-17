@@ -398,6 +398,14 @@ pub enum BookingPurpose {
     /// Laufkundschaft von außerhalb: Tageszufluss an einen Betrieb
     /// (Issue #51).
     WalkIn,
+    /// Reparatur bei Abschluss, vom Zahler des Auftrags an den
+    /// Handwerksbetrieb (Issue #54).
+    Repair {
+        job: crate::craft::JobId,
+        object: city_core::ObjectId,
+    },
+    /// Anfahrt eines nach der Abfahrt stornierten Auftrags (Issue #54).
+    CallOut { job: crate::craft::JobId },
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.

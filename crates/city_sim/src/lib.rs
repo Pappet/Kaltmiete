@@ -26,6 +26,7 @@ pub mod ai;
 pub mod business;
 pub mod climate;
 pub mod components;
+pub mod craft;
 pub mod day_plan;
 pub mod determinism;
 pub mod economy;

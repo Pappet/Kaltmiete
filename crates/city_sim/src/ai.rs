@@ -646,6 +646,13 @@ impl PlaceIndex {
         self.entry(place)?.1.as_ref()
     }
 
+    /// ID des Viertels von `place` (Issue #54: der Handwerksbetrieb arbeitet
+    /// je Viertel).
+    pub fn district_id(&self, place: PlaceId) -> Option<&str> {
+        self.district_index(place)
+            .map(|d| self.layouts[d].0.as_str())
+    }
+
     /// Zugang nach den Regeln des Viertels; Orte ohne Viertel sind frei.
     pub fn can_enter(&self, place: PlaceId, ctx: &AccessContext) -> bool {
         match self.layout_of(place) {

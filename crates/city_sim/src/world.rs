@@ -148,6 +148,10 @@ impl SimWorld {
         ));
         world.insert_resource(crate::maintenance::Defects::default());
         world.insert_resource(crate::maintenance::MaintenanceEvents::default());
+        // Aufträge an den Handwerksbetrieb (Issue #54): im Hash; Betrieb und
+        // Preise abgeleitet.
+        world.insert_resource(crate::craft::CraftJobs::default());
+        world.insert_resource(crate::craft::CraftCatalog::from_registry(registry));
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -582,11 +586,12 @@ impl SimWorld {
             Some(mut state) => state.set_flag(flag, value),
             None => return false,
         }
-        // Wieder heil, während ein Defekt offen ist: „anders heil“
-        // (Issue #54, Entwurf 3.4). Ein gesetztes Flag legt keinen Defekt an.
+        // Wieder heil: „anders heil“ (Issue #54, Entwurf 3.4, 6.6) schließt
+        // den Defekt und storniert einen Auftrag ohne Kosten. Ein gesetztes
+        // Flag legt keinen Defekt an.
         if flag == crate::household::BROKEN_FLAG && !value {
             let now = self.now();
-            crate::maintenance::close_defect(&mut self.world, object, now);
+            crate::craft::on_repaired(&mut self.world, None, object, now);
         }
         // Außerhalb des Zeitplans: Wer vor dem Objekt ansteht, wird gleich
         // neu geprüft (z. B. Theke defekt, Entwurf #48, Abschnitt 2.4).
@@ -633,6 +638,11 @@ impl SimWorld {
     /// Offene und behobene Defekte (Issue #54), nur lesend.
     pub fn defects(&self) -> &crate::maintenance::Defects {
         self.world.resource::<crate::maintenance::Defects>()
+    }
+
+    /// Aufträge an den Handwerksbetrieb (Issue #54), nur lesend.
+    pub fn craft_jobs(&self) -> &crate::craft::CraftJobs {
+        self.world.resource::<crate::craft::CraftJobs>()
     }
 
     /// Nimmt die gesammelten Ereignisse der Instandhaltung (Issue #54).
@@ -866,8 +876,17 @@ impl SimWorld {
             .iter()
             .map(|h| (h.household.id, h.start.pantry_per_member))
             .collect();
+        let craft_role = self
+            .world
+            .resource::<crate::craft::CraftCatalog>()
+            .role
+            .clone();
+        let mut craft_staff = Vec::new();
         for hh in plan.households {
             for r in hh.residents {
+                if r.role == craft_role {
+                    craft_staff.push((r.id, r.workplace));
+                }
                 let entity = self.spawn_agent_with_role(r.id, r.role, r.workplace)?;
                 self.place_agent(entity, hh.household.home, hh.known.clone());
                 self.world
@@ -897,6 +916,10 @@ impl SimWorld {
         // Startvorrat der Haushalte nach dem Startbestand der Betriebe
         // (Issue #52, Entwurf 8.4): Die Reihenfolge legt die Item-IDs fest.
         crate::household::stock_start_pantry(&mut self.world, &pantry_starts);
+        // Handwerksbetrieb des Viertels (Issue #54, Entwurf 6.1).
+        self.world
+            .resource_mut::<crate::craft::CraftCatalog>()
+            .add_staff(district, craft_staff);
         // Einheiten mit möglichem Melder erst jetzt, mit Haushalten und
         // Personal; dann die Startausfälle (Issue #54).
         let with_reporter = crate::maintenance::units_with_reporter(&mut self.world);
@@ -1110,6 +1133,11 @@ impl SimWorld {
         // Eigentümer und die Zeitleiste sind abgeleitet.
         self.world
             .resource::<crate::maintenance::Defects>()
+            .hash_into(&mut h);
+        // Aufträge mit Zählern (Issue #54); die Indizes und der Betrieb sind
+        // abgeleitet.
+        self.world
+            .resource::<crate::craft::CraftJobs>()
             .hash_into(&mut h);
 
         let mut query = self.world.query::<(

@@ -624,10 +624,18 @@ pub fn advance_interactions(world: &mut World) {
                     .get(&o.type_id)
                     .copied()
             });
+        // Reparaturqualität (Issue #54, Entwurf 3.6): nur für
+        // `SetCondition { by_quality: true }`, aus dem Zufall des Handelnden.
+        // Andere Interaktionen ziehen nicht.
+        let quality = interaction
+            .as_ref()
+            .filter(|i| applies_once && crate::craft::quality_drawn(i))
+            .and_then(|_| world.get_mut::<AgentRng>(agent_entity))
+            .map(|mut rng| (rng.0.next_u64() % 1001) as u16);
         let mut obj_state = world.get_mut::<ObjectState>(active.object_entity);
         if let (Some(interaction), Some(needs)) = (interaction.as_ref(), needs.as_mut()) {
             let state = obj_state.as_deref_mut().filter(|_| applies_once);
-            apply_completion_effects(interaction, needs, state, None);
+            apply_completion_effects(interaction, needs, state, quality);
             // Verzehr (`ConsumeTag`): Gewinne des Warentyps wie `ChangeNeed`.
             for (need_id, delta) in &settled.plan.gains {
                 let entry = needs.values.entry(need_id.clone()).or_insert(0.0);
@@ -652,6 +660,15 @@ pub fn advance_interactions(world: &mut World) {
                 failed.push(active.object_id);
             }
         }
+        // Reparatur abgeschlossen (Issue #54, Entwurf 6.6): Der Zustand ist
+        // gesetzt und das Objekt nicht mehr kaputt.
+        let repaired = applies_once
+            && interaction
+                .as_ref()
+                .is_some_and(crate::maintenance::sets_condition)
+            && obj_state
+                .as_deref()
+                .is_some_and(|s| !crate::household::is_broken(s));
         if let Some(state) = obj_state.as_deref_mut() {
             state.occupied_slots.remove(&active.slot);
         }
@@ -667,6 +684,11 @@ pub fn advance_interactions(world: &mut World) {
         // Task mit dem nächsten Schritt weiterläuft.
         crate::joint::leave_joint(world, agent_id);
         let outcome = record_goods(world, agent_id, agent_entity, settled);
+        // Reparaturweg nach den Effekten und vor dem nächsten Schritt: Auftrag
+        // abrechnen (Variante b, O20), Defekt schließen.
+        if repaired {
+            crate::craft::on_repaired(world, Some(agent_id), active.object_id, now);
+        }
         // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“). Genommene
         // und bezahlte Posten gehen an den Schritt (`bind`, Entlastung).

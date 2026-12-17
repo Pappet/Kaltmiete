@@ -295,6 +295,8 @@ pub enum AbortReason {
     /// Der Laden schließt (Issue #49): Ladenschluss und Vorabbruch nach der
     /// Uhr (Issue #51).
     ShopClosing,
+    /// Der Auftrag dieses Handwerker-Tasks wurde storniert (Issue #54).
+    OrderCancelled,
 }
 
 impl AbortReason {
@@ -312,6 +314,7 @@ impl AbortReason {
             AbortReason::PartnerMissing => 8,
             AbortReason::InsufficientFunds => 9,
             AbortReason::ShopClosing => 10,
+            AbortReason::OrderCancelled => 11,
         }
     }
 
@@ -328,6 +331,7 @@ impl AbortReason {
             AbortReason::PartnerMissing => "Mitakteur fehlt",
             AbortReason::InsufficientFunds => "Geld reicht nicht",
             AbortReason::ShopClosing => "Laden schließt",
+            AbortReason::OrderCancelled => "Auftrag storniert",
         }
     }
 
@@ -345,12 +349,16 @@ impl AbortReason {
     ///   laufende Interaktion abgebrochen): nein, der Grund liegt beim
     ///   Partner.
     /// - `Impatience` und alle bisherigen Gründe: ja.
+    /// - `OrderCancelled`: nein; der Auftrag ist weg, der Task ist ohne ihn
+    ///   ohnehin kein Kandidat (Issue #54).
     /// - `InsufficientFunds`: ja; sonst stünde der Agent sofort wieder an
     ///   (Issue #49).
     /// - `ShopClosing`: nein, der Grund liegt beim Laden (Issue #49, #51).
     pub fn penalizes(self, phase: &TaskPhase) -> bool {
         match self {
-            AbortReason::Interrupted | AbortReason::ShopClosing => false,
+            AbortReason::Interrupted | AbortReason::ShopClosing | AbortReason::OrderCancelled => {
+                false
+            }
             AbortReason::PartnerMissing => matches!(phase, TaskPhase::AwaitingPartners { .. }),
             AbortReason::Unreachable
             | AbortReason::SlotTaken

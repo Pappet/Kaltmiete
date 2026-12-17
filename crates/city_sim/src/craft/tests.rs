@@ -1,0 +1,495 @@
+use super::*;
+use crate::economy::{Bookings, Ledger};
+use crate::maintenance::{DefectReport, MaintenanceEvent};
+use crate::test_support::{DISTRICT, place};
+use crate::world::{Clock, SimWorld};
+use city_core::Weekday;
+use std::path::Path;
+
+/// Wasserhahn im Bad und Heizkörper im Wohnzimmer der Wohnung `apt_1`
+/// (Haus A, Eigentümer `landlord_a`).
+pub(crate) const FAUCET: ObjectId = ObjectId(50);
+pub(crate) const RADIATOR: ObjectId = ObjectId(51);
+
+fn content() -> Registry {
+    Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap()
+}
+
+/// Testviertel mit den Bewohnern `members` in `apt_1` und der Werkstatt
+/// `craft_shop` in der Außenwelt (Tram 15 min ab der Straße).
+pub(crate) fn craft_registry(members: &[&str]) -> Registry {
+    let mut reg = content();
+    let members = members
+        .iter()
+        .map(|r| format!("\"{r}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let district = DISTRICT
+        .replacen(
+            "name: \"Wohnung 1\",",
+            &format!(
+                "name: \"Wohnung 1\",\n                    occupancy: Some(Household(members: [{members}])),"
+            ),
+            1,
+        )
+        .replacen(
+            "    portals: [",
+            "    outside_world: [\n        AbstractPlaceDef(id: \"craft_shop\", name: \"Werkstatt\", kind: \"craft_shop\"),\n    ],\n    portals: [\n        PortalDef(a: \"street_main\", b: \"craft_shop\", kind: Tram(minutes: 15), position: None),",
+            1,
+        );
+    reg.load_district_str(&district).unwrap();
+    reg.balance.businesses.walk_in.clear();
+    reg
+}
+
+/// Testwelt (Entwurf 13.3 `craft_fixture`): ein Handwerker wohnt selbst in
+/// `apt_1`, Hahn und Heizkörper stehen dort. Uhr ab Montag 00:00.
+pub(crate) fn craft_fixture(seed: u64) -> SimWorld {
+    craft_world(&craft_registry(&["craftsman"]), seed)
+}
+
+pub(crate) fn craft_world(reg: &Registry, seed: u64) -> SimWorld {
+    let mut sim = SimWorld::new(seed, reg);
+    let bath = place(&sim, "apt_1_bath");
+    let living = place(&sim, "apt_1_living");
+    sim.spawn_object(FAUCET, "faucet", bath).unwrap();
+    sim.spawn_object(RADIATOR, "radiator", living).unwrap();
+    sim.populate_district(reg, "ai_test").unwrap();
+    sim
+}
+
+fn owner() -> AccountId {
+    AccountId::owner("ai_test", "landlord_a")
+}
+
+fn craftsman(sim: &SimWorld) -> AgentId {
+    sim.world().resource::<CraftCatalog>().staff_of("ai_test")[0]
+}
+
+fn set_now(sim: &mut SimWorld, now: SimTime) {
+    sim.world_mut().resource_mut::<Clock>().now = now;
+}
+
+fn order(sim: &mut SimWorld, object: ObjectId) -> Result<JobId, OrderError> {
+    let now = sim.now();
+    place_order(
+        sim.world_mut(),
+        OrderRequest {
+            object,
+            payer: owner(),
+            origin: JobOrigin::OwnerPolicy,
+            defect: None,
+        },
+        now,
+    )
+}
+
+fn balance(sim: &SimWorld, account: &AccountId) -> Money {
+    sim.world().resource::<Ledger>().balance(account).unwrap()
+}
+
+fn events(sim: &mut SimWorld) -> Vec<MaintenanceEventKind> {
+    sim.drain_maintenance_events()
+        .into_iter()
+        .map(|e: MaintenanceEvent| e.kind)
+        .collect()
+}
+
+/// Entwurf 6.1, O8: Mo–Fr 07:30–16:00, Sa 07:30–12:30, ohne Streuung.
+#[test]
+fn shift_calendar_from_role_and_advance() {
+    let reg = content();
+    let cal = ShiftCalendar::from_role(&reg.roles["craftsman"]);
+    assert_eq!(cal.0[Weekday::Monday as usize], [(450, 960)]);
+    assert_eq!(cal.0[Weekday::Saturday as usize], [(450, 750)]);
+    assert!(cal.0[Weekday::Sunday as usize].is_empty());
+    let h = SimTime::TICKS_PER_HOUR;
+    // Ohne Arbeit: erster Arbeitstick ab `from`.
+    assert_eq!(
+        cal.advance(SimTime::at(0, 6, 0), 0),
+        Some(SimTime::at(0, 7, 30))
+    );
+    assert_eq!(
+        cal.advance(SimTime::at(0, 9, 0), 0),
+        Some(SimTime::at(0, 9, 0))
+    );
+    // Eine volle Schicht (8,5 h) ab Montag 07:30: Dienstag 07:30.
+    assert_eq!(
+        cal.advance(SimTime::at(0, 7, 30), 17 * h / 2),
+        Some(SimTime::at(1, 7, 30))
+    );
+    assert_eq!(
+        cal.advance(SimTime::at(0, 15, 0), h),
+        Some(SimTime::at(1, 7, 30))
+    );
+    assert_eq!(
+        cal.advance(SimTime::at(0, 15, 0), h / 2),
+        Some(SimTime::at(0, 15, 30))
+    );
+    // Freitag 15:00 plus 2 h: Samstag 08:30; Samstag nach 12:30: Montag.
+    assert_eq!(
+        cal.advance(SimTime::at(4, 15, 0), 2 * h),
+        Some(SimTime::at(5, 8, 30))
+    );
+    assert_eq!(
+        cal.advance(SimTime::at(5, 13, 0), 0),
+        Some(SimTime::at(7, 7, 30))
+    );
+    assert_eq!(ShiftCalendar::default().advance(SimTime::ZERO, 0), None);
+}
+
+/// Entwurf 6.2, O4: Festpreis aus Anfahrt, Arbeitszeit · Stundensatz und
+/// Ersatzteil.
+#[test]
+fn catalog_prices_from_balance() {
+    let catalog = CraftCatalog::from_registry(&content());
+    assert_eq!(
+        catalog.prices["radiator"],
+        JobPrice {
+            call_out: Money::from_euros(35),
+            labor: Money::from_euros(36),
+            material: Money::from_euros(8),
+        }
+    );
+    assert_eq!(catalog.prices["faucet"].labor, Money::from_euros(24));
+    assert_eq!(catalog.prices["faucet"].total(), Money::from_euros(67));
+    assert_eq!(catalog.labor_ticks["stove"], 60 * SimTime::TICKS_PER_MINUTE);
+    assert_eq!(catalog.overhead_ticks, SimTime::TICKS_PER_HOUR);
+    assert_eq!(catalog.max_attempts, 3);
+    assert_eq!(catalog.role, "craftsman");
+}
+
+/// Entwurf 6.1: Der Betrieb eines Viertels sind seine Handwerker; ohne sie
+/// gibt es keinen (mini in 2.8a).
+#[test]
+fn staff_and_shop_from_population() {
+    let sim = craft_fixture(1);
+    let catalog = sim.world().resource::<CraftCatalog>();
+    assert_eq!(catalog.staff_of("ai_test").len(), 1);
+    assert_eq!(catalog.shop["ai_test"], place(&sim, "craft_shop"));
+    let reg = content();
+    let mut mini = SimWorld::new(1, &reg);
+    mini.populate_district(&reg, "mini").unwrap();
+    assert!(mini.world().resource::<CraftCatalog>().staff.is_empty());
+}
+
+/// 13.1 Nr. 4 (Teil Wartezeit): Zwei Aufträge nacheinander, die gemeldete
+/// Wartezeit des zweiten ist länger; sie liegt auf dem Raster und in der
+/// Schicht.
+#[test]
+fn second_order_waits_longer() {
+    let mut sim = craft_fixture(1);
+    set_now(&mut sim, SimTime::at(0, 9, 2));
+    assert!(sim.fail_object_for_test(FAUCET));
+    assert!(sim.fail_object_for_test(RADIATOR));
+    let first = order(&mut sim, FAUCET).unwrap();
+    let second = order(&mut sim, RADIATOR).unwrap();
+    let jobs = sim.craft_jobs();
+    let wait = |id: JobId| {
+        let j = &jobs.active[&id];
+        j.quoted_start.ticks() - j.ordered_at.ticks()
+    };
+    assert!(wait(second) > wait(first), "{jobs:?}");
+    // Erster: 09:02 + 30 min Vorlauf (die Wartezeit liegt schon auf dem
+    // Raster).
+    assert_eq!(jobs.active[&first].quoted_start, SimTime::at(0, 9, 32));
+    // Zweiter: dazu Hahn (30 min) und Aufschlag (60 min).
+    assert_eq!(jobs.active[&second].quoted_start, SimTime::at(0, 11, 2));
+    assert!(wait(first).is_multiple_of(SimTime::NEEDS_PERIOD));
+    assert_eq!(jobs.counters.ordered, 2);
+    assert_eq!(jobs.counters.quoted_wait_ticks, wait(first) + wait(second));
+    assert_eq!(jobs.active[&first].defect, Some(DefectId(0)));
+    assert_eq!(sim.defects().open_at(FAUCET).unwrap().job, Some(first));
+    assert_eq!(jobs.committed(&owner()), Money::from_euros(67 + 79));
+    let ordered: Vec<_> = events(&mut sim)
+        .into_iter()
+        .filter(|k| matches!(k, MaintenanceEventKind::Ordered { .. }))
+        .collect();
+    assert_eq!(ordered.len(), 2);
+}
+
+/// Entwurf 6.3: Vergabe nur für kaputte Objekte ohne Auftrag, mit Betrieb
+/// und Deckung (reserviert über die aktiven Aufträge).
+#[test]
+fn place_order_checks() {
+    let mut sim = craft_fixture(1);
+    set_now(&mut sim, SimTime::at(0, 10, 0));
+    assert_eq!(
+        order(&mut sim, ObjectId(999)),
+        Err(OrderError::UnknownObject)
+    );
+    assert_eq!(order(&mut sim, FAUCET), Err(OrderError::NotBroken));
+    sim.fail_object_for_test(FAUCET);
+    sim.fail_object_for_test(RADIATOR);
+    // Deckung: Kontostand minus reservierte Aufträge.
+    let total = balance(&sim, &owner());
+    let keep = Money::from_euros(67 + 78);
+    crate::test_support::debit(&mut sim, &owner(), total - keep);
+    order(&mut sim, FAUCET).unwrap();
+    assert_eq!(order(&mut sim, FAUCET), Err(OrderError::AlreadyOrdered));
+    assert_eq!(
+        order(&mut sim, RADIATOR),
+        Err(OrderError::InsufficientFunds)
+    );
+    // Ohne Handwerker im Viertel kein Betrieb.
+    let reg = craft_registry(&["retiree"]);
+    let mut empty = craft_world(&reg, 1);
+    empty.fail_object_for_test(FAUCET);
+    assert_eq!(order(&mut empty, FAUCET), Err(OrderError::NoCraftBusiness));
+}
+
+/// Meldung von Hand: gemeldet jetzt, Frist `deadline`.
+fn report(sim: &mut SimWorld, object: ObjectId, deadline: SimTime) {
+    let now = sim.now();
+    let reporter = crate::test_support::household_members(sim).1[0];
+    let mut defects = sim.world_mut().resource_mut::<Defects>();
+    let id = defects.by_object[&object];
+    defects.open.get_mut(&id).unwrap().report = Some(DefectReport {
+        reported_at: now,
+        reporter,
+        household: None,
+        deadline: Some(deadline),
+    });
+}
+
+/// 13.2 (5.2): Nach Fristablauf vergibt die Eigentümer-Regel auf dem Raster
+/// genau einen Auftrag; vorher nicht.
+#[test]
+fn owner_rule_orders_at_deadline() {
+    let mut sim = craft_fixture(1);
+    sim.run_until(SimTime::at(0, 8, 0), true);
+    sim.fail_object_for_test(FAUCET);
+    report(&mut sim, FAUCET, SimTime::at(0, 10, 0));
+    sim.run_until(SimTime::at(0, 9, 59), true);
+    assert!(sim.craft_jobs().active.is_empty());
+    sim.run_until(SimTime::at(0, 10, 0) + 1, true);
+    let jobs = sim.craft_jobs();
+    let job = jobs.active.values().next().expect("vergeben");
+    assert_eq!(job.ordered_at, SimTime::at(0, 10, 0));
+    assert_eq!(job.origin, JobOrigin::OwnerPolicy);
+    assert_eq!(job.payer, owner());
+    assert_eq!(job.object, FAUCET);
+    assert_eq!(job.district, "ai_test");
+    assert_eq!(sim.defects().open_at(FAUCET).unwrap().job, Some(job.id));
+    sim.run_until(SimTime::at(0, 11, 0), true);
+    assert_eq!(sim.craft_jobs().counters.ordered, 1);
+}
+
+/// 13.2 (5.2): Ohne Geld bzw. ohne Betrieb versucht es der Eigentümer um
+/// 04:00 am Folgetag wieder; nur der Geldmangel zählt.
+#[test]
+fn owner_rule_defers_to_next_day() {
+    for (members, broke) in [(["craftsman"], true), (["retiree"], false)] {
+        let mut sim = craft_world(&craft_registry(&members), 1);
+        sim.run_until(SimTime::at(0, 8, 0), true);
+        if broke {
+            let all = balance(&sim, &owner());
+            crate::test_support::debit(&mut sim, &owner(), all);
+        }
+        sim.fail_object_for_test(FAUCET);
+        report(&mut sim, FAUCET, SimTime::at(0, 9, 0));
+        sim.run_until(SimTime::at(0, 9, 0) + 1, true);
+        let retry = SimTime::at(1, 4, 0);
+        let defects = sim.defects();
+        assert_eq!(defects.open_at(FAUCET).unwrap().retry_at, Some(retry));
+        assert_eq!(defects.counters.deferred_for_funds, u64::from(broke));
+        assert!(sim.craft_jobs().active.is_empty());
+        let deferred: Vec<_> = events(&mut sim)
+            .into_iter()
+            .filter(|k| matches!(k, MaintenanceEventKind::Deferred { .. }))
+            .collect();
+        assert_eq!(
+            deferred,
+            [MaintenanceEventKind::Deferred {
+                defect: DefectId(0),
+                retry_at: retry
+            }]
+        );
+        // Bis zum Neuversuch kein weiterer Versuch, dann wieder.
+        sim.run_until(SimTime::at(1, 3, 59), true);
+        assert!(events(&mut sim).is_empty());
+        sim.run_until(retry + 1, true);
+        assert_eq!(
+            sim.defects().open_at(FAUCET).unwrap().retry_at,
+            Some(SimTime::at(2, 4, 0))
+        );
+    }
+}
+
+/// Auftrag `id` auf `Underway` beim Agenten (Zuteilung und Start kommen mit
+/// der Zuteilung; hier von Hand).
+fn set_underway(sim: &mut SimWorld, id: JobId, agent: AgentId) {
+    let now = sim.now();
+    let mut jobs = sim.world_mut().resource_mut::<CraftJobs>();
+    jobs.active.get_mut(&id).unwrap().status = JobStatus::Underway { agent, since: now };
+    jobs.by_agent.insert(agent, id);
+}
+
+/// 13.1 Nr. 7, 13.2 (6.6, O20): Regulärer Abschluss: Buchung vom
+/// Eigentümer an `handwerk` nach den Effekten, Auftrag weg, Defekt zu mit
+/// Verweis auf den Auftrag.
+#[test]
+fn repair_books_fixed_price_and_closes_defect() {
+    let mut sim = craft_fixture(1);
+    set_now(&mut sim, SimTime::at(0, 10, 0));
+    sim.fail_object_for_test(FAUCET);
+    let id = order(&mut sim, FAUCET).unwrap();
+    let agent = craftsman(&sim);
+    set_underway(&mut sim, id, agent);
+    let before = balance(&sim, &owner());
+    set_now(&mut sim, SimTime::at(0, 11, 0));
+    let entity = sim.world().resource::<ObjectIndex>().0[&FAUCET];
+    sim.world_mut()
+        .get_mut::<ObjectState>(entity)
+        .unwrap()
+        .set_flag(crate::household::BROKEN_FLAG, false);
+    on_repaired(sim.world_mut(), Some(agent), FAUCET, SimTime::at(0, 11, 0));
+    let total = Money::from_euros(67);
+    assert_eq!(balance(&sim, &owner()), before - total);
+    let jobs = sim.craft_jobs();
+    assert!(jobs.active.is_empty() && jobs.by_agent.is_empty() && jobs.by_object.is_empty());
+    assert_eq!(jobs.counters.done, 1);
+    assert_eq!(jobs.counters.cost_by_payer[&owner()], total);
+    assert_eq!(jobs.counters.unpaid, 0);
+    let booking = sim
+        .world()
+        .resource::<Bookings>()
+        .iter()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        booking.purpose,
+        BookingPurpose::Repair {
+            job: id,
+            object: FAUCET
+        }
+    );
+    assert_eq!(booking.to, Party::OutsideWorld(FlowCategory::CraftServices));
+    assert_eq!(booking.amount, total);
+    let defects = sim.defects();
+    assert!(defects.open.is_empty());
+    let closed = defects.closed.values().next().unwrap();
+    assert_eq!(closed.job, Some(id));
+    assert_eq!(closed.fixed_at, Some(SimTime::at(0, 11, 0)));
+    assert!(events(&mut sim).contains(&MaintenanceEventKind::Repaired {
+        job: Some(id),
+        object: FAUCET,
+        agent,
+        condition: 100,
+    }));
+}
+
+/// 13.2 (6.6, Kritik 1 I3): Wird das Objekt anders heil, endet ein
+/// wartender Auftrag ohne Kosten; der Defekt schließt.
+#[test]
+fn otherwise_fixed_cancels_job_without_cost() {
+    let mut sim = craft_fixture(1);
+    set_now(&mut sim, SimTime::at(0, 10, 0));
+    sim.fail_object_for_test(FAUCET);
+    let id = order(&mut sim, FAUCET).unwrap();
+    let before = balance(&sim, &owner());
+    sim.set_object_flag(FAUCET, "broken", false);
+    assert_eq!(balance(&sim, &owner()), before);
+    let jobs = sim.craft_jobs();
+    assert!(jobs.active.is_empty() && jobs.by_object.is_empty());
+    assert_eq!(jobs.counters.stale_cancelled, 1);
+    assert_eq!(jobs.counters.done, 0);
+    assert!(sim.defects().open.is_empty());
+    let kinds = events(&mut sim);
+    assert!(kinds.contains(&MaintenanceEventKind::Cancelled {
+        job: id,
+        call_out: false,
+        stale: true,
+    }));
+    assert!(
+        !kinds
+            .iter()
+            .any(|k| matches!(k, MaintenanceEventKind::Repaired { .. }))
+    );
+    // Ein anderer Agent als der zugeteilte repariert: ebenfalls ohne Kosten.
+    sim.fail_object_for_test(RADIATOR);
+    let id = order(&mut sim, RADIATOR).unwrap();
+    set_underway(&mut sim, id, AgentId(999));
+    let me = craftsman(&sim);
+    on_repaired(sim.world_mut(), Some(me), RADIATOR, SimTime::at(0, 10, 0));
+    assert_eq!(sim.craft_jobs().counters.stale_cancelled, 2);
+    assert_eq!(balance(&sim, &owner()), before);
+}
+
+/// 13.2 (O20): Scheitert die Buchung einer Haushaltskasse, gilt die
+/// Reparatur trotzdem und `unpaid` zählt.
+#[test]
+fn unpaid_household_repair_still_counts() {
+    let mut sim = craft_fixture(1);
+    set_now(&mut sim, SimTime::at(0, 10, 0));
+    sim.fail_object_for_test(FAUCET);
+    let agent = craftsman(&sim);
+    let (hh, _) = crate::test_support::household_members(&sim);
+    let payer = AccountId::Household(hh);
+    let id = place_order(
+        sim.world_mut(),
+        OrderRequest {
+            object: FAUCET,
+            payer: payer.clone(),
+            origin: JobOrigin::Task(agent),
+            defect: None,
+        },
+        SimTime::at(0, 10, 0),
+    )
+    .unwrap();
+    crate::test_support::drain_household(&mut sim, &payer);
+    set_underway(&mut sim, id, agent);
+    on_repaired(sim.world_mut(), Some(agent), FAUCET, SimTime::at(0, 11, 0));
+    let jobs = sim.craft_jobs();
+    assert_eq!(jobs.counters.unpaid, 1);
+    assert_eq!(jobs.counters.done, 1);
+    assert!(!jobs.counters.cost_by_payer.contains_key(&payer));
+    assert!(sim.defects().open.is_empty());
+    assert!(events(&mut sim).contains(&MaintenanceEventKind::Unpaid {
+        job: id,
+        call_out: false,
+    }));
+}
+
+/// 13.1 Nr. 8a (`…_with_job_status`): Aufträge und ihr Status stehen im
+/// Hash; die Indizes sind Funktionen des gehashten Zustands.
+#[test]
+fn hash_changes_with_job_status_and_indexes_rebuild() {
+    let mut sim = craft_fixture(1);
+    set_now(&mut sim, SimTime::at(0, 10, 0));
+    sim.fail_object_for_test(FAUCET);
+    let before = sim.state_hash();
+    let id = order(&mut sim, FAUCET).unwrap();
+    let queued = sim.state_hash();
+    assert_ne!(before, queued);
+    let agent = craftsman(&sim);
+    set_underway(&mut sim, id, agent);
+    assert_ne!(sim.state_hash(), queued);
+    let jobs = sim.craft_jobs();
+    assert_eq!(
+        jobs.rebuilt_indexes(),
+        (jobs.by_agent.clone(), jobs.by_object.clone())
+    );
+}
+
+/// Entwurf 3.6: Nur die Reparaturen ziehen eine Qualität.
+#[test]
+fn only_repairs_draw_quality() {
+    let reg = content();
+    let drawn: Vec<&str> = reg
+        .interactions
+        .values()
+        .filter(|i| quality_drawn(i))
+        .map(|i| i.id.as_str())
+        .collect();
+    assert_eq!(
+        drawn,
+        [
+            "repair.bed",
+            "repair.faucet",
+            "repair.radiator",
+            "repair.stove"
+        ]
+    );
+}
