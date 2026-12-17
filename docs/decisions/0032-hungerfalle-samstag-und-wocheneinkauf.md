@@ -537,6 +537,9 @@ bei Bäcker und Rentner.
     erst am Donnerstag Kunden beim Ladenschluss hinausführt.
   - `household_metrics_in_csv` prüft die Aufgabenzeilen über 4 Tage.
   - Beides ist Folge von 1A: Werktags entstehen weniger Aufgaben.
+- `city_monitor`: `gantt_links_tasks_and_decisions` läuft aus demselben
+  Grund bis Donnerstag statt bis Mittwoch (0f4f4aa). Er war seit 34352f6
+  rot und fiel erst im vollen Gate auf.
 
 **Abweichungen vom Entwurf:**
 
