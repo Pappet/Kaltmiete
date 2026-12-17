@@ -910,6 +910,107 @@ fn staff_customer_visit_after_close_aborts_without_malus() {
     );
 }
 
+/// Kunden-Slot-Sperre (Issue #65, Notiz 0030): Sie rechnet mit der
+/// Kundensicht **bei Ankunft** und **vom Ausgangsort aus**, in der
+/// Kandidatenwahl (`score_agent`) wie in der Zielwahl (`select_object`).
+/// Bäcker (Agent 2) mit eigener Ware in der Tasche, `food.eat_out` am
+/// Stehtisch (Kunden-Slot) der eigenen Bäckerei, Zeiten aus dem heutigen
+/// Kundenfenster:
+/// - zu Hause einen Tick vor der Öffnung: Bei Abfahrt ist zu, bei Ankunft
+///   offen, also Kandidat und Ziel;
+/// - im Laden zwischen letztem Einlass und Ladenschluss: Drin gilt das
+///   Fenster bis zum Schluss, also Kandidat und Ziel;
+/// - zu Hause zur selben Zeit: von außen nach dem letzten Einlass, also
+///   weder Kandidat noch Ziel.
+#[test]
+fn staff_customer_slot_uses_customer_view_at_arrival_from_origin() {
+    use crate::ai::{PlaceIndex, Routes, candidates_for_test};
+    use crate::goods::{ActorInWorld, CarrySlot, CreateReason, ItemChange, ItemLocation};
+    use crate::tasks::{InteractionMatch, select_object};
+    use city_content::AccessPurpose;
+    let reg = closing_registry();
+    let mut sim = closing_world(&reg, 4, SimTime::at(0, 5, 0));
+    let bakery_floor = place(&sim, "bakery_floor");
+    let home = place(&sim, "apt_1_living");
+    add_staff_buyer(&mut sim);
+    sim.world_mut()
+        .resource_mut::<Items>()
+        .apply(&[ItemChange::Create {
+            good: "breakfast".into(),
+            qty: 1,
+            owner: Some(AccountId::Household(HouseholdId(2))),
+            status: ItemStatus::Owned,
+            at: ItemLocation::Carried {
+                agent: STAFF_BUYER,
+                slot: CarrySlot::Bag,
+            },
+            reason: CreateReason::Initial,
+        }])
+        .unwrap();
+    let window = bakery_window(&sim);
+    assert!(sim.now() < window.opens && window.last_entry < window.closes);
+    // (Kandidat, Ziel, Weg) für `food.eat_out` vom Ort `at` aus, jetzt.
+    let probe = |sim: &mut SimWorld, at: PlaceId| {
+        move_agent(sim, STAFF_BUYER, at);
+        let agent = entity(sim, STAFF_BUYER);
+        set_needs(sim, agent, &[("hunger", 30.0)]);
+        let world = sim.world();
+        assert!(crate::ai::agent_is_staff_at(world, agent, bakery_floor));
+        let candidate = candidates_for_test(world, STAFF_BUYER)
+            .iter()
+            .any(|c| c.task_id == "food.eat_out");
+        let access = agent_access(world, agent);
+        let actor = ActorInWorld::of(world, agent, &[]).unwrap();
+        let staff = |p: PlaceId| crate::ai::agent_is_staff_at(world, agent, p);
+        let target = select_object(
+            world,
+            STAFF_BUYER,
+            at,
+            sim.now(),
+            bakery_floor,
+            InteractionMatch::Id("food.eat_out"),
+            &Routes::direct(world.resource::<PlaceIndex>(), &access),
+            &staff,
+            &actor.view(),
+        )
+        .map(|s| (s.target.object_id, s.route_ticks));
+        (candidate, target)
+    };
+    let customer_view = |sim: &SimWorld, at: SimTime, from: PlaceId| {
+        sim.world().resource::<CustomerHoursView>().0.admits(
+            bakery_floor,
+            at,
+            Some(from),
+            AccessPurpose::Activity,
+        )
+    };
+
+    // Ankunft statt Abfahrt: einen Tick vor der Öffnung von zu Hause.
+    sim.run_until(back(window.opens, 1), true);
+    let (candidate, target) = probe(&mut sim, home);
+    let (table, route) = target.expect("Ziel bei Ankunft nach der Öffnung");
+    assert_eq!(table, BAKERY_TABLE);
+    assert!(route >= 1, "{route}");
+    assert_eq!(customer_view(&sim, sim.now(), home), Some(false));
+    assert_eq!(customer_view(&sim, sim.now() + route, home), Some(true));
+    assert!(candidate, "Kandidat bei Ankunft nach der Öffnung");
+
+    // Drin bis Ladenschluss, von außen nur bis zum letzten Einlass.
+    let late = SimTime::from_ticks(
+        window.last_entry.ticks() + (window.closes.ticks() - window.last_entry.ticks()) / 2,
+    );
+    sim.run_until(late, true);
+    assert_eq!(bakery_window(&sim), window);
+    assert_eq!(customer_view(&sim, sim.now(), bakery_floor), Some(true));
+    assert_eq!(customer_view(&sim, sim.now(), home), Some(false));
+    let (candidate, target) = probe(&mut sim, bakery_floor);
+    assert!(candidate, "drin nach dem letzten Einlass");
+    assert_eq!(target.map(|(t, _)| t), Some(BAKERY_TABLE));
+    let (candidate, target) = probe(&mut sim, home);
+    assert!(!candidate, "von außen nach dem letzten Einlass");
+    assert_eq!(target, None);
+}
+
 /// Schlange ohne Uhr an Betriebsorten (Entwurf 1.3, F1, K6): Wer bei
 /// Schluss mit Personal im Dienst ansteht, bleibt zulässig und wird nach dem
 /// Schluss bedient.

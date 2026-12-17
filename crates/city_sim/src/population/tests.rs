@@ -1232,17 +1232,19 @@ fn nobody_repeats_a_meal_while_fed() {
 /// Issue #65 (Notiz 0030), Wächter im Viertel: Personal beginnt eine
 /// Ein-Akteur-Interaktion an einem Kunden-Slot nur zur Kundenzeit (Kundensicht
 /// von drinnen, also bis Ladenschluss, `CustomerHoursView::admits`). Sieben
-/// Tage, alle 5 Minuten. Seeds 16, 26, 28 und 31: Vor #65 aß dort Personal
-/// gegen 07:15 mit eigener Ware am Stehtisch des eigenen, noch geschlossenen
-/// Ladens (`food.eat_out`, Sonde `probe_selection_65` (d)); ohne
-/// die Sperre ist der Test rot. Die Abnahme tragen die Einheitstests in `ai`,
-/// `tasks` und `business`.
+/// Tage, alle 5 Minuten. Seeds 4, 7 und 13: Ohne die Sperre in `score_agent`
+/// isst dort Personal mit eigener Ware am Stehtisch des eigenen, geschlossenen
+/// Ladens (`food.eat_out`; Seed 4 Tag 2 07:38, Seed 7 Tag 6 18:53, Seed 13
+/// Tag 6 07:18, gezählt ab Tag 1), und der Test ist rot. Die Seeds hängen am
+/// Ablauf: Nach einer Änderung an der Aktionswahl ist die Rot-Probe zu
+/// wiederholen (vor E1 B waren es die Seeds 16, 26, 28 und 31). Die Abnahme
+/// tragen die Einheitstests in `ai`, `tasks` und `business`.
 #[test]
 fn staff_uses_no_customer_slot_outside_customer_hours() {
     use crate::business::CustomerHoursView;
     use crate::tasks::{ActorSide, actor_slot};
     use city_content::{AccessPurpose, SlotBinding};
-    for seed in [1, 16, 26, 28, 31] {
+    for seed in [4, 7, 13] {
         let (_, mut sim) = populated(seed);
         while sim.now() < SimTime::at(7, 0, 0) {
             sim.run_until(sim.now() + 5 * SimTime::TICKS_PER_MINUTE, true);

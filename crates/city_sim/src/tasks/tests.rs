@@ -2831,7 +2831,10 @@ fn admission_and_staff_on_duty_gate_the_candidate() {
 }
 
 /// Entwurf 6.4: Die Öffnung gilt aus Kundensicht (Personalrechte zählen
-/// nicht), und die Käuferin selbst zählt nicht als Personal.
+/// nicht), und die Käuferin selbst zählt nicht als Personal. Seit #65 ist
+/// die Auslage für den Bäcker vor der Öffnung schon als Kunden-Slot gesperrt;
+/// die Öffnungsbedingung allein prüft
+/// `staff_admission_uses_customer_view_without_customer_slot`.
 #[test]
 fn staff_buyer_sees_opening_hours_and_does_not_count_as_staff() {
     let reg = shop_registry();
@@ -2862,6 +2865,72 @@ fn staff_buyer_sees_opening_hours_and_does_not_count_as_staff() {
     let sim = world_with_bakers(sunday, true);
     assert!(!has_candidate(&sim, buyer, "test.buy_at_shop"));
     assert!(!has_candidate(&sim, buyer, "test.buy_open"));
+}
+
+/// Testaufgaben für die Kundensicht von `AdmissionOpenOnArrival` ohne
+/// Kunden-Slot: Wasser am Hahn der Bäckerei (Slot `Any`), einmal ohne und
+/// einmal mit Öffnungsbedingung.
+const TASKS_DRINK_AT_SHOP: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.drink_at_shop",
+            name: "Wasser im Laden",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            advertises: { "thirst": 55 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "faucet.drink", at: "$shop"),
+            ],
+            max_duration: Minutes(30),
+        ),
+        Task(
+            id: "test.drink_open",
+            name: "Wasser im Laden (offen)",
+            bind_at_start: { "shop": BestPlaceOfType("bakery") },
+            conditions: [AdmissionOpenOnArrival("$shop")],
+            advertises: { "thirst": 55 },
+            allowed_in: ["shop"],
+            steps: [
+                Interact(id: "faucet.drink", at: "$shop"),
+            ],
+            max_duration: Minutes(30),
+        ),
+    ],
+)
+"#;
+
+/// Entwurf 6.4, Issue #65: `AdmissionOpenOnArrival` gilt für Personal aus
+/// Kundensicht, auch ohne Kunden-Slot im Task (die Sperre aus Notiz 0030
+/// greift hier nicht, der Hahn hat einen `Any`-Slot). Bäcker in der
+/// Bäckerei: um 06:00 (er darf hinein, Kundschaft noch nicht) und sonntags
+/// ist `test.drink_open` kein Kandidat, `test.drink_at_shop` ohne Bedingung
+/// schon; um 07:30 sind es beide.
+#[test]
+fn staff_admission_uses_customer_view_without_customer_slot() {
+    let mut reg = shop_registry();
+    reg.load_tasks_str(TASKS_DRINK_AT_SHOP).unwrap();
+    let baker = AgentId(2);
+    let world_at = |at: SimTime| {
+        let (mut sim, _, _, _) = goods_world_at(&reg, Money::from_euros(50), at);
+        let bakery = place(&sim, "bakery_floor");
+        sim.spawn_object(ObjectId(90), "faucet", bakery).unwrap();
+        let entity = spawn_baker(&mut sim, baker.raw(), None);
+        set_needs(&mut sim, entity, &[("thirst", 20.0)]);
+        sim
+    };
+    let sunday = SimTime::at(6, 8, 0);
+    assert_eq!(sunday.weekday(), city_core::Weekday::Sunday);
+    for (at, open) in [
+        (SimTime::at(0, 6, 0), false),
+        (sunday, false),
+        (SimTime::at(0, 7, 30), true),
+    ] {
+        let sim = world_at(at);
+        assert!(has_candidate(&sim, baker, "test.drink_at_shop"), "{at}");
+        assert_eq!(has_candidate(&sim, baker, "test.drink_open"), open, "{at}");
+    }
 }
 
 /// Issue #65 (Notiz 0030): `select_object` wählt für Personal einen
