@@ -27,7 +27,7 @@
 //!   außerhalb eines `Queue`-Schritts die Kundenseite einer
 //!   Mehrpersonen-Interaktion ihres Raums nehmen ([`queue_ahead`]).
 
-use crate::ai::{NeedCurves, Personality, PlaceIndex, agent_access, agent_is_staff_at};
+use crate::ai::{NeedCurves, Personality, PlaceIndex, Routes, agent_access, agent_is_staff_at};
 use crate::components::Needs;
 use crate::determinism::StateHasher;
 use crate::events::{self, CallKey, Calls};
@@ -470,9 +470,9 @@ pub(crate) fn select_queue(
     depart: SimTime,
     at: Binding,
     serves: &str,
-    access: &AccessContext,
+    routes: &Routes,
 ) -> Option<(ObjectId, PlaceId, u64)> {
-    let places = world.resource::<PlaceIndex>();
+    let places = routes.places;
     let queues = world.resource::<Queues>();
     let usable = |queue: ObjectId, entity: Entity, place: PlaceId| {
         is_queue(world, entity)
@@ -486,7 +486,7 @@ pub(crate) fn select_queue(
             if !usable(queue, entity, place) {
                 return None;
             }
-            let route = places.route_ticks_on_arrival(from, place, depart, access)?;
+            let route = routes.ticks_on_arrival(from, place, depart)?;
             Some((queue, place, route))
         }
         // Eine Ware ist keine Schlange und kein Ort (in #49, Validator).
@@ -506,7 +506,7 @@ pub(crate) fn select_queue(
                 if candidates.is_empty() {
                     continue;
                 }
-                let Some(route) = places.route_ticks_on_arrival(from, place, depart, access) else {
+                let Some(route) = routes.ticks_on_arrival(from, place, depart) else {
                     continue;
                 };
                 for queue in candidates {

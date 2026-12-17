@@ -1,10 +1,11 @@
 //! Abnahme #5 (Umsetzungsplan 1.2): Mini-Viertel `content/districts/mini.ron`.
 
 use city_content::{
-    AccessContext, DistrictDef, DistrictLayout, GRID_CELL_METERS, GridRect, Occupancy, PortalKind,
-    Registry, UnitDef, UnitKind,
+    AccessContext, AccessPurpose, DistrictDef, DistrictLayout, GRID_CELL_METERS, GridRect,
+    Occupancy, PortalKind, Registry, UnitDef, UnitKind,
 };
 use city_core::{PlaceId, SimTime};
+use city_nav::CostSearch;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -170,6 +171,44 @@ fn every_flat_reaches_the_amenities_within_34_minutes() {
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Issue #88: Die fortgesetzte Kostensuche (`DistrictLayout::route_cost`)
+/// liefert für alle Ortspaare dieselben Kosten wie `find_route`, auch wo der
+/// Zugang vom Ort abhängt, von dem aus betreten wird (Notunterkunft).
+#[test]
+fn route_cost_matches_find_route_for_all_pairs() {
+    let reg = registry();
+    let (def, layout) = mini(&reg);
+    let (_, flat) = apartments(def)[0];
+    let lacking = |tags: &[&str], purpose| AccessContext {
+        home_lacking: tags.iter().map(|t| (*t).to_owned()).collect(),
+        purpose,
+        ..household(&flat.id)
+    };
+    let contexts = [
+        AccessContext::default(),
+        household(&flat.id),
+        lacking(&["toilet"], AccessPurpose::Move),
+        lacking(&["sleep_place"], AccessPurpose::Activity),
+        AccessContext {
+            staff_places: ["shelter_dorm".to_owned(), "bakery".to_owned()].into(),
+            ..household(&flat.id)
+        },
+    ];
+    let places: Vec<PlaceId> = layout.place_ids().values().copied().collect();
+    for ctx in &contexts {
+        for &from in &places {
+            let mut search = CostSearch::new(from);
+            for &to in places.iter().rev().chain(&places) {
+                assert_eq!(
+                    layout.route_cost(&mut search, to, ctx),
+                    layout.find_route(from, to, ctx).map(|r| r.cost_ticks),
+                    "{from:?} → {to:?}"
+                );
             }
         }
     }

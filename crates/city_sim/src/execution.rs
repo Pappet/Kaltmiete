@@ -43,7 +43,7 @@
 //! und Speicherstand.
 
 use crate::ai::{
-    DecisionLog, DecisionTrigger, KnownPlaces, Location, PlaceIndex, agent_access,
+    DecisionLog, DecisionTrigger, KnownPlaces, Location, PlaceIndex, Routes, agent_access,
     agent_is_staff_at, resolve_binding_source_in_world, shop_conditions_hold_in_world,
     task_conditions_hold_in_world,
 };
@@ -801,7 +801,16 @@ fn applicable(
         // Schlange erreichbar, bei Ankunft zugänglich und nicht voll.
         StepDef::Queue { at, serves, .. } => frame
             .resolve(at)
-            .and_then(|b| select_queue(world, here, now, b, serves, access))
+            .and_then(|b| {
+                select_queue(
+                    world,
+                    here,
+                    now,
+                    b,
+                    serves,
+                    &Routes::direct(world.resource::<PlaceIndex>(), access),
+                )
+            })
             .is_some_and(|(queue, ..)| !is_full(world, queue)),
     }
 }
@@ -841,7 +850,7 @@ fn resolve_target(
                 now,
                 place,
                 matcher,
-                access,
+                &Routes::direct(world.resource::<PlaceIndex>(), access),
                 &staff,
                 &actor.view(),
             )
@@ -1077,7 +1086,14 @@ fn run_steps(
                 // voller Schlange scheitert der Schritt wie ein unerfüllter
                 // Vertrag (vor dem Beginn des Tasks: nicht begonnen).
                 let selected = here.zip(frame.resolve(at)).and_then(|(here, binding)| {
-                    select_queue(world, here, now, binding, serves, access)
+                    select_queue(
+                        world,
+                        here,
+                        now,
+                        binding,
+                        serves,
+                        &Routes::direct(world.resource::<PlaceIndex>(), access),
+                    )
                 });
                 let Some((queue, place, _)) = selected.filter(|(q, ..)| !is_full(world, *q)) else {
                     return fail(world, id, entity, &task, AbortReason::ContractFailed, begun);
@@ -1835,7 +1851,16 @@ fn arrive_at(
                     let frame = task.frames.last().expect("Rahmen vorhanden");
                     let selected = frame
                         .resolve(at)
-                        .and_then(|b| select_queue(world, next, now, b, serves, access))
+                        .and_then(|b| {
+                            select_queue(
+                                world,
+                                next,
+                                now,
+                                b,
+                                serves,
+                                &Routes::direct(world.resource::<PlaceIndex>(), access),
+                            )
+                        })
                         .filter(|(q, ..)| !is_full(world, *q));
                     match selected {
                         Some((queue, place, _)) => {

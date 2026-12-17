@@ -9,7 +9,7 @@ use crate::registry::ContentError;
 use crate::validator::{Issues, Rule, district_scope};
 use city_core::{Money, PlaceId, SimTime, Weekday};
 use city_nav::{
-    EdgeKind, FLOOR_HEIGHT_METERS, PlaceEdge, PlaceGraph, Route, stairs_cost_ticks,
+    CostSearch, EdgeKind, FLOOR_HEIGHT_METERS, PlaceEdge, PlaceGraph, Route, stairs_cost_ticks,
     tram_cost_ticks, walk_cost_ticks,
 };
 use serde::{Deserialize, Serialize};
@@ -1162,6 +1162,20 @@ impl DistrictLayout {
             .find_route(from, to, |edge_from: PlaceId, edge: &PlaceEdge| {
                 self.can_enter_from(edge_from, edge.to, ctx)
             })
+    }
+
+    /// Kosten von [`Self::find_route`] vom Start von `search` nach `to`,
+    /// fortgesetzt in `search` (Issue #88). Jeder Aufruf mit derselben
+    /// `search` muss denselben `ctx` übergeben.
+    pub fn route_cost(
+        &self,
+        search: &mut CostSearch,
+        to: PlaceId,
+        ctx: &AccessContext,
+    ) -> Option<u64> {
+        search.cost_to(&self.graph, to, |edge_from: PlaceId, edge: &PlaceEdge| {
+            self.can_enter_from(edge_from, edge.to, ctx)
+        })
     }
 }
 

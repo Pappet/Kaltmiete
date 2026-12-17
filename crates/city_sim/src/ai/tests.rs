@@ -1468,3 +1468,53 @@ fn fridge_offers_pantry_take() {
     assert!(stove.iter().any(|i| i == "stove.cook"));
     assert!(stove.iter().any(|i| i == "stove.cook_player"));
 }
+
+/// Issue #88: Die vorberechneten Tabellen des `PlaceIndex` liefern dasselbe
+/// wie das Layout (Metadaten je Ort, Orte je Raumtyp, aufsteigend, jeder
+/// Ort einmal, auch bei doppelt genannten Raumtypen).
+#[test]
+fn place_index_tables_match_the_layout() {
+    let reg = registry();
+    let index = PlaceIndex::from_registry(&reg);
+    let layout = reg.district_layout("mini").unwrap();
+    let all: Vec<PlaceId> = layout.place_ids().values().copied().collect();
+    let mut every: Vec<PlaceId> = reg
+        .districts()
+        .keys()
+        .filter_map(|id| reg.district_layout(id))
+        .flat_map(|l| l.place_ids().values().copied())
+        .collect();
+    every.sort_unstable();
+    assert_eq!(index.places().collect::<Vec<_>>(), every);
+    for &p in &all {
+        assert_eq!(index.meta(p), layout.place_meta(p));
+    }
+    assert!(index.meta(PlaceId(u32::MAX)).is_none());
+    let mut kinds: Vec<String> = all
+        .iter()
+        .map(|&p| layout.place_meta(p).unwrap().kind.clone())
+        .collect();
+    kinds.sort();
+    kinds.dedup();
+    let brute = |wanted: &[String]| {
+        let mut out: Vec<PlaceId> = all
+            .iter()
+            .copied()
+            .filter(|&p| wanted.contains(&layout.place_meta(p).unwrap().kind))
+            .collect();
+        out.sort_unstable();
+        out
+    };
+    for kind in &kinds {
+        let one = [kind.clone()];
+        assert_eq!(index.places_of_kind(all[0], &one), brute(&one), "{kind}");
+    }
+    let mixed = [
+        kinds[0].clone(),
+        "unbekannt".to_owned(),
+        kinds[kinds.len() - 1].clone(),
+        kinds[0].clone(),
+    ];
+    assert_eq!(index.places_of_kind(all[0], &mixed), brute(&mixed));
+    assert!(index.places_of_kind(PlaceId(u32::MAX), &kinds).is_empty());
+}
