@@ -111,6 +111,12 @@ Balance(
         // Hunger sinkt rund 6 je Stunde, Kochen bringt 65, also rund 2,2
         // Portionen am Tag, wenn nur gekocht wird (O16).
         daily_portions_per_member: 3,
+        // Auslöser bei verlängerter Deckung bis zum nächsten Fenstertag
+        // (#105, Entwurf 2.5): Portionen je Mitglied und Tag für die Tage
+        // über die nächste Öffnung hinaus. Gemessen (Sonde #105, 45 Läufe)
+        // kochen Haushalte, in denen alle arbeiten, über eine Woche 0,8–0,9
+        // Portionen je Mitglied und Tag (p90 der Zwei-Wochen-Mittel 1,0).
+        extended_daily_portions_per_member: 1,
         // Reserve über den Auslöser hinaus, je Mitglied.
         reserve_per_member: 2,
         // Zusätzliche Tage Deckung, wenn um 04:00 niemand zuständig werden

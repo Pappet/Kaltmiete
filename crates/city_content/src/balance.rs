@@ -62,6 +62,10 @@ pub struct HouseholdBalance {
     pub start_pantry_per_member: u32,
     /// Auslöser: Portionen je Mitglied und Tag bis zur nächsten Öffnung.
     pub daily_portions_per_member: u32,
+    /// Auslöser bei verlängerter Deckung bis zum nächsten Fenstertag (Entwurf
+    /// #105, 2.5): Portionen je Mitglied und Tag für die Tage über die
+    /// nächste Öffnung hinaus. Höchstens `daily_portions_per_member`.
+    pub extended_daily_portions_per_member: u32,
     /// Reserve über den Auslöser hinaus, je Mitglied.
     pub reserve_per_member: u32,
     /// Zusätzliche Tage Deckung, wenn um 04:00 niemand zuständig werden kann.
@@ -95,6 +99,7 @@ impl Default for HouseholdBalance {
         Self {
             start_pantry_per_member: 6,
             daily_portions_per_member: 3,
+            extended_daily_portions_per_member: 1,
             reserve_per_member: 2,
             open_extra_days: 1,
             max_chores_per_day: 2,
@@ -119,6 +124,10 @@ impl HouseholdBalance {
         let mut out = Vec::new();
         for (field, value) in [
             ("daily_portions_per_member", self.daily_portions_per_member),
+            (
+                "extended_daily_portions_per_member",
+                self.extended_daily_portions_per_member,
+            ),
             ("max_chores_per_day", self.max_chores_per_day),
         ] {
             if value == 0 {
@@ -140,6 +149,18 @@ impl HouseholdBalance {
                 format!(
                     "{} liegt über assignment_window_minutes ({})",
                     self.min_deadline_minutes, self.assignment_window_minutes
+                ),
+            ));
+        }
+        // Mit `daily_portions_per_member` 0 meldet schon die Schleife oben.
+        if self.daily_portions_per_member > 0
+            && self.extended_daily_portions_per_member > self.daily_portions_per_member
+        {
+            out.push(invalid(
+                "extended_daily_portions_per_member",
+                format!(
+                    "{} liegt über daily_portions_per_member ({})",
+                    self.extended_daily_portions_per_member, self.daily_portions_per_member
                 ),
             ));
         }
@@ -437,6 +458,23 @@ mod tests {
             "{found:#?}"
         );
         assert!(found[2].contains("darf nicht negativ sein"), "{found:#?}");
+        // Verlängerte Deckung (#105): mindestens 1, höchstens der volle Satz.
+        for (value, reason) in [
+            (0, "muss mindestens 1 sein"),
+            (4, "liegt über daily_portions_per_member"),
+        ] {
+            let def = HouseholdBalance {
+                extended_daily_portions_per_member: value,
+                ..HouseholdBalance::default()
+            };
+            let found: Vec<String> = def.findings().iter().map(ToString::to_string).collect();
+            assert_eq!(found.len(), 1, "{found:#?}");
+            assert!(
+                found[0].contains("extended_daily_portions_per_member"),
+                "{found:#?}"
+            );
+            assert!(found[0].contains(reason), "{found:#?}");
+        }
     }
 
     #[test]

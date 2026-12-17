@@ -14,10 +14,11 @@
 //! zurück und legt keine Datensätze an; [`HouseholdChores`] bleibt leer.
 
 use crate::ai::{Personality, PlaceIndex};
-use crate::business::CustomerHoursView;
+use crate::business::{BusinessRules, CustomerHoursView};
 use crate::components::PlayerControlled;
 use crate::day_plan::{
     BlockHardness, BlockKind, DAY_PLAN_START_TICK_OF_DAY, DayPlan, DayPlans, Role, RoleCatalog,
+    generate_day_plan,
 };
 use crate::determinism::StateHasher;
 use crate::economy::{AccountId, Ledger};
@@ -27,11 +28,11 @@ use crate::goods::{GoodsCatalog, Item, ItemStatus, Items};
 use crate::objects::{ActiveInteraction, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject};
 use crate::population::{HouseholdMember, Households};
 use crate::scheduler::{AgentIndex, SimLod};
-use crate::world::Clock;
+use crate::world::{Clock, WorldSeed};
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessRule, BindingSource, HouseholdBalance, HouseholdKind, Registry, StepDef, TaskDef,
-    taken_good,
+    AccessRule, BindingSource, HouseholdBalance, HouseholdKind, Registry, RoleDef, StepDef,
+    TaskDef, taken_good,
 };
 use city_core::{AgentId, HouseholdId, Money, PlaceId, SimTime};
 use std::cmp::Reverse;
@@ -701,6 +702,89 @@ pub fn place_windows(world: &World, kind: &ChoreKind, home: PlaceId, day: u64) -
     normalize(segs)
 }
 
+/// Ortsfenster einer Art an einem künftigen Tag `day` nur aus den
+/// Öffnungszeiten (Vorschau, Entwurf #105, 2.4): Kundenfenster gibt es nur
+/// für heute und morgen (Issue #51). Für Verkaufsräume von Betrieben `open ..
+/// close − last_entry − margin`, bei normalem Dienst also das Kundenfenster;
+/// sonst wie [`place_windows`] `open .. close − margin`, ohne Öffnungszeiten
+/// den ganzen Tag.
+fn static_place_windows(world: &World, kind: &ChoreKind, home: PlaceId, day: u64) -> Vec<Segment> {
+    let places = world.resource::<PlaceIndex>();
+    let hours = &world.resource::<CustomerHoursView>().0;
+    let margin = world.resource::<ChoreRules>().balance.start_margin_minutes;
+    let last_entry = u16::try_from(
+        world.resource::<BusinessRules>().last_entry_ticks / SimTime::TICKS_PER_MINUTE,
+    )
+    .unwrap_or(MINUTES_PER_DAY);
+    let weekday = SimTime::at(day, 0, 0).weekday();
+    let mut segs = Vec::new();
+    for place in places.places_of_kind(home, &kind.place_kinds) {
+        let cut = if hours.windows.contains_key(&place) {
+            last_entry.saturating_add(margin)
+        } else {
+            margin
+        };
+        match places.meta(place).and_then(|m| m.opening_hours.as_ref()) {
+            None => segs.push(Segment::new(0, MINUTES_PER_DAY.saturating_sub(cut))),
+            Some(h) if h.days.is_empty() || h.days.contains(&weekday) => {
+                if h.open_minute < h.close_minute {
+                    segs.push(Segment::new(
+                        h.open_minute,
+                        h.close_minute.saturating_sub(cut),
+                    ));
+                } else {
+                    segs.push(Segment::new(h.open_minute, MINUTES_PER_DAY));
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    normalize(segs)
+}
+
+/// Tage bis zum nächsten Fenstertag nach `day` (1..=7) für die Art `kind`
+/// (Entwurf #105, 2.2, 2.4): ein Tag, an dem ein Mitglied aus `members` laut
+/// erzeugtem Tagesplan (`generate_day_plan`, rein, ohne `AgentRng`)
+/// mindestens `min_window_minutes` im passenden Block hat, während der Ort
+/// nach seinen Öffnungszeiten offen ist ([`static_place_windows`]). Dieselbe
+/// Bedingung wie in [`best_candidate`] um 04:00. `None`: keiner in 7 Tagen.
+pub fn days_to_window_day(
+    world: &World,
+    kind: &ChoreKind,
+    home: PlaceId,
+    members: &[AgentId],
+    day: u64,
+) -> Option<u32> {
+    let seed = world.resource::<WorldSeed>().0;
+    let index = &world.resource::<AgentIndex>().0;
+    let roles = &world.resource::<RoleCatalog>().roles;
+    let bal = &world.resource::<ChoreRules>().balance;
+    let mut ordered = members.to_vec();
+    ordered.sort_unstable();
+    let role_defs: Vec<(AgentId, &RoleDef)> = ordered
+        .into_iter()
+        .filter_map(|agent| {
+            let entity = *index.get(&agent)?;
+            let role = world.get::<Role>(entity)?;
+            Some((agent, roles.get(&role.role_id)?))
+        })
+        .collect();
+    (1..=7u32).find(|&d| {
+        let target = day + u64::from(d);
+        let windows = static_place_windows(world, kind, home, target);
+        !windows.is_empty()
+            && role_defs.iter().any(|&(agent, role)| {
+                let plan = generate_day_plan(seed, agent, target, role);
+                total(&availability(
+                    &plan,
+                    &kind.allowed_in,
+                    &windows,
+                    bal.after_shift_minutes,
+                )) >= bal.min_window_minutes
+            })
+    })
+}
+
 /// Hat ein Ort der Art an `day` nach seinen Öffnungszeiten offen? Für
 /// künftige Tage gibt es noch keine Kundenfenster (Issue #51 baut nur heute
 /// und morgen, morgen erst nach 04:00).
@@ -730,16 +814,27 @@ pub fn cover_days(world: &World, kind: &ChoreKind, home: PlaceId, day: u64) -> u
         .unwrap_or(7)
 }
 
-/// Auslöser: Portionen je Mitglied und Tag mal Mitglieder mal Deckung.
-pub fn trigger(bal: &HouseholdBalance, members: u32, cover: u32) -> u32 {
+/// Auslöser (Mengenregel, Entwurf #105, 2.5): für die ersten
+/// `full_rate_days` Tage der Deckung `daily_portions_per_member`, für die
+/// übrigen `cover − full_rate_days` Tage `extended_daily_portions_per_member`
+/// Portionen je Mitglied und Tag. Mit `full_rate_days >= cover` ist das die
+/// Formel aus #52: Portionen je Mitglied und Tag mal Mitglieder mal Deckung.
+pub fn trigger(bal: &HouseholdBalance, members: u32, cover: u32, full_rate_days: u32) -> u32 {
+    let full = full_rate_days.min(cover);
     bal.daily_portions_per_member
         .saturating_mul(members)
-        .saturating_mul(cover)
+        .saturating_mul(full)
+        .saturating_add(
+            bal.extended_daily_portions_per_member
+                .saturating_mul(members)
+                .saturating_mul(cover - full),
+        )
 }
 
 /// Ziel: Auslöser plus Reserve je Mitglied.
-pub fn target(bal: &HouseholdBalance, members: u32, cover: u32) -> u32 {
-    trigger(bal, members, cover).saturating_add(bal.reserve_per_member.saturating_mul(members))
+pub fn target(bal: &HouseholdBalance, members: u32, cover: u32, full_rate_days: u32) -> u32 {
+    trigger(bal, members, cover, full_rate_days)
+        .saturating_add(bal.reserve_per_member.saturating_mul(members))
 }
 
 /// Eigene Zutaten eines Haushalts in Portionen: Posten mit Tag
@@ -1143,7 +1238,7 @@ fn distribute(world: &mut World, now: SimTime) {
             let last = last_start(&windows).expect("nicht leer");
             let cover = cover_days(world, spec, hh.home, day)
                 + if unreliable { bal.open_extra_days } else { 0 };
-            if pantry_stock(world, id) < trigger(&bal, hh.n(), cover) {
+            if pantry_stock(world, id) < trigger(&bal, hh.n(), cover, cover) {
                 let status = match best {
                     Some((agent, from, deadline)) => ChoreStatus::Assigned {
                         agent,
@@ -1159,7 +1254,7 @@ fn distribute(world: &mut World, now: SimTime) {
                     origin: TaskOrigin::Planned,
                     status,
                     since: now,
-                    target: target(&bal, hh.n(), cover),
+                    target: target(&bal, hh.n(), cover, cover),
                     reassigned: 0,
                 });
             }
@@ -1344,7 +1439,7 @@ fn open_on_demand(world: &mut World, now: SimTime) {
         };
         let cover = cover_days(world, spec, hh.home, day)
             + if unreliable { bal.open_extra_days } else { 0 };
-        if pantry_stock(world, id) >= trigger(&bal, hh.n(), cover) {
+        if pantry_stock(world, id) >= trigger(&bal, hh.n(), cover, cover) {
             continue;
         }
         let mut chores = world.resource_mut::<HouseholdChores>();
@@ -1362,7 +1457,7 @@ fn open_on_demand(world: &mut World, now: SimTime) {
                 until: at_minute(day, last),
             },
             since: now,
-            target: target(&bal, hh.n(), cover),
+            target: target(&bal, hh.n(), cover, cover),
             reassigned: 0,
         });
         HouseholdChores::count(&mut chores.counters.opened, kind);

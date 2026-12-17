@@ -171,12 +171,122 @@ fn availability_intersects_plan_and_place() {
 #[test]
 fn trigger_and_target() {
     let b = bal();
-    assert_eq!(trigger(&b, 3, 1), 9);
-    assert_eq!(target(&b, 3, 1), 15);
-    assert_eq!(trigger(&b, 3, 2), 18);
-    assert_eq!(target(&b, 3, 2), 24);
-    assert_eq!(trigger(&b, 1, 3), 9);
-    assert_eq!(target(&b, 1, 3), 11);
+    assert_eq!(trigger(&b, 3, 1, 1), 9);
+    assert_eq!(target(&b, 3, 1, 1), 15);
+    assert_eq!(trigger(&b, 3, 2, 2), 18);
+    assert_eq!(target(&b, 3, 2, 2), 24);
+    assert_eq!(trigger(&b, 1, 3, 3), 9);
+    assert_eq!(target(&b, 1, 3, 3), 11);
+}
+
+/// #105 (Entwurf 4.1/3, Mengenteil): Mit `full_rate_days == cover` (und
+/// darüber) ist die Mengenregel die Formel aus #52; mit verlängerter
+/// Deckung gilt für die Tage über die nächste Öffnung hinaus der verminderte
+/// Satz (Tabelle in 2.5).
+#[test]
+fn daily_window_household_keeps_cover_days() {
+    let b = bal();
+    for n in 1..=4 {
+        for cover in 1..=7 {
+            let old_trigger = b.daily_portions_per_member * n * cover;
+            assert_eq!(
+                trigger(&b, n, cover, cover),
+                old_trigger,
+                "n {n}, Deckung {cover}"
+            );
+            assert_eq!(
+                trigger(&b, n, cover, cover + 2),
+                old_trigger,
+                "n {n}, Deckung {cover}"
+            );
+            assert_eq!(
+                target(&b, n, cover, cover),
+                old_trigger + b.reserve_per_member * n,
+                "n {n}, Deckung {cover}"
+            );
+        }
+    }
+    // `b_flat_6` samstags: Deckung 7, davon 2 Tage bis zur nächsten Öffnung.
+    assert_eq!((trigger(&b, 2, 7, 2), target(&b, 2, 7, 2)), (22, 26));
+    // Startvorrat s1 ab Montag: Deckung 5, 1 Tag bis zur nächsten Öffnung.
+    assert_eq!((trigger(&b, 2, 5, 1), target(&b, 2, 5, 1)), (14, 18));
+    // Notkauf am Mittwoch: Deckung 3, 1 Tag.
+    assert_eq!((trigger(&b, 2, 3, 1), target(&b, 2, 3, 1)), (10, 14));
+}
+
+/// #105 (Entwurf 4.1/5): Die Vorschau auf Fenstertage stimmt für morgen mit
+/// dem nach 04:00 erzeugten Plan überein: Die Pläne der Vorschau sind
+/// dieselben, und „morgen ist ein Fenstertag“ gilt genau dann, wenn ein
+/// Mitglied laut `DayPlans::next` mindestens `min_window_minutes` im
+/// statischen Ortsfenster hat. Mini-Viertel (Pendler, Verkäufer,
+/// Arbeitslose), mehrere Seeds und Wochentage.
+#[test]
+fn window_day_preview_matches_plan() {
+    let reg =
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    let mut seen = BTreeSet::new();
+    for seed in 1..=3 {
+        let mut sim = SimWorld::new(seed, &reg);
+        sim.populate_district(&reg, "mini").unwrap();
+        for day in 0..7u64 {
+            // Nach der Erzeugung aller Pläne für morgen.
+            sim.run_until(
+                SimTime::at(day, 4, 0) + crate::day_plan::DAY_PLAN_SPREAD_TICKS + 1,
+                true,
+            );
+            let world = sim.world();
+            let spec = &world.resource::<ChoreRules>().kinds[&HouseholdKind::Groceries];
+            let bal = world.resource::<ChoreRules>().balance;
+            let index = &world.resource::<AgentIndex>().0;
+            let roles = &world.resource::<RoleCatalog>().roles;
+            let world_seed = world.resource::<crate::world::WorldSeed>().0;
+            for hh in world.resource::<Households>().0.values() {
+                let windows = static_place_windows(world, spec, hh.home, day + 1);
+                let mut window_tomorrow = false;
+                for &agent in &hh.members {
+                    let entity = index[&agent];
+                    let plan = world
+                        .get::<DayPlans>(entity)
+                        .and_then(|p| p.for_day(day + 1))
+                        .expect("Plan für morgen");
+                    let role = &roles[&world.get::<Role>(entity).unwrap().role_id];
+                    assert_eq!(
+                        &generate_day_plan(world_seed, agent, day + 1, role),
+                        plan,
+                        "Seed {seed}, Tag {day}, {agent:?}"
+                    );
+                    window_tomorrow |= total(&availability(
+                        plan,
+                        &spec.allowed_in,
+                        &windows,
+                        bal.after_shift_minutes,
+                    )) >= bal.min_window_minutes;
+                }
+                let preview = days_to_window_day(world, spec, hh.home, &hh.members, day);
+                assert_eq!(
+                    preview == Some(1),
+                    window_tomorrow,
+                    "Seed {seed}, Tag {day}, {}/{}: {preview:?}",
+                    hh.district,
+                    hh.unit
+                );
+                seen.insert((hh.unit.clone(), day, preview));
+            }
+        }
+    }
+    // Zwei Pendler (`b_flat_3`): Montag bis Freitag erst samstags, samstags
+    // eine Woche; Haushalte mit Arbeitsloser täglich (So → Mo).
+    for (day, expected) in [(0, 5), (2, 3), (4, 1), (5, 7), (6, 6)] {
+        assert!(
+            seen.contains(&("b_flat_3".to_owned(), day, Some(expected))),
+            "b_flat_3 Tag {day}: {:?}",
+            seen.iter()
+                .filter(|s| s.0 == "b_flat_3")
+                .collect::<Vec<_>>()
+        );
+    }
+    assert!(seen.contains(&("b_flat_1".to_owned(), 0, Some(1))));
+    assert!(seen.contains(&("b_flat_1".to_owned(), 5, Some(2))));
 }
 
 #[test]
@@ -1292,7 +1402,7 @@ fn follow_up_after_partial_purchase_at_most_two() {
     );
     assert!(c.counters.duplicate.is_empty());
     // Vorrat weiter unter dem Auslöser, aber keine dritte Aufgabe.
-    assert!(pantry_stock(sim.world(), hh) < trigger(&bal(), 2, 1));
+    assert!(pantry_stock(sim.world(), hh) < trigger(&bal(), 2, 1, 1));
     assert!(c.active(hh).is_none());
 }
 
