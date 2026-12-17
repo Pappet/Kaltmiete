@@ -1661,3 +1661,50 @@ fn despawn_during_closing_matches_fast_path() {
     // Freigabe im Tick des Eingriffs: Planende auf die laufende Minute.
     assert!(full.1 > 0);
 }
+
+/// Echter Ladenschluss-Abbruch ohne `close_at` (Review #51, Entwurf 13.0):
+/// Die Kundin steht mit unbezahltem Brot in der Schlange, der Bäcker zieht
+/// weg, der Schluss kommt über den Fahrplan im Folgetick. Voller Lauf und
+/// Ereignissprung geben dieselben Task-Ereignisse (darunter
+/// `Aborted(ShopClosing)`, genau eine Rückgabe, `shop.leave`) und denselben
+/// Hash.
+#[test]
+fn shop_closing_abort_matches_fast_path() {
+    let run = |fast: bool| {
+        let reg = closing_registry();
+        let mut sim = closing_world(&reg, 3, SimTime::at(0, 10, 0));
+        let bakery_floor = place(&sim, "bakery_floor");
+        add_customer(&mut sim, bakery_floor);
+        begin_customer_task(&mut sim, "shop.buy_bread", bakery_floor);
+        let mut events = sim.drain_task_events();
+        run_until_pred(&mut sim, &mut events, "Schlange", |_, events| {
+            events
+                .iter()
+                .any(|e| e.agent == CUSTOMER && matches!(e.kind, TaskEventKind::QueueJoined { .. }))
+        });
+        let before = sim.state_hash();
+        assert!(sim.despawn_agent(BAKER));
+        let until = sim.now() + SimTime::TICKS_PER_HOUR;
+        events.extend(run_collect(&mut sim, until, fast));
+        assert_conserved(&sim);
+        (before, events, sim.state_hash())
+    };
+    let (full_before, full_events, full_hash) = run(false);
+    let (fast_before, fast_events, fast_hash) = run(true);
+    assert_eq!(full_before, fast_before);
+    let own = of(&full_events, CUSTOMER);
+    assert!(
+        own.iter()
+            .any(|e| e.kind == TaskEventKind::Aborted(AbortReason::ShopClosing)),
+        "{full_events:#?}"
+    );
+    assert_eq!(
+        own.iter()
+            .filter(|e| matches!(e.kind, TaskEventKind::GoodsReturned { .. }))
+            .count(),
+        1
+    );
+    assert!(started(&full_events, CUSTOMER, SHOP_LEAVE_TASK));
+    assert_eq!(full_events, fast_events);
+    assert_eq!(full_hash, fast_hash);
+}
