@@ -568,7 +568,10 @@ InteractionsFile(
             advertises: { "duty": 50 },
         ),
         // Vorbereiten und Abschluss eines Auftrags in der Werkstatt: erster und
-        // letzter Schritt von `craft.job` (Issue #54).
+        // letzter Schritt von `craft.job` (Issue #54). Ohne Werbung: Allein
+        // (als impliziter Kandidat) bringen sie keinen Gewinn und keine
+        // Pflicht, ihr Score bleibt höchstens 0, und gewählt wird nur, was
+        // mehr als 0 bringt. Die Pflicht trägt der Task (`duty` 60).
         Interaction(
             id: "craft.prepare",
             name: "Auftrag vorbereiten",
@@ -584,7 +587,7 @@ InteractionsFile(
                 ChangeNeedOverTime("bladder", 8.0),
                 ChangeNeedOverTime("energy", -3.0),
             ],
-            advertises: { "duty": 10 },
+            advertises: {},
         ),
         Interaction(
             id: "craft.report",
@@ -601,7 +604,7 @@ InteractionsFile(
                 ChangeNeedOverTime("bladder", 8.0),
                 ChangeNeedOverTime("energy", -3.0),
             ],
-            advertises: { "duty": 10 },
+            advertises: {},
         ),
     ],
 )

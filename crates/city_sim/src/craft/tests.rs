@@ -1827,3 +1827,66 @@ fn never_startable_job_gives_up_and_fast_matches_full() {
     }
     assert_eq!(fast.1, full.1);
 }
+
+/// Vorbereiten und Abschluss (`craft.prepare`, `craft.report`) sind nur
+/// Schritte von `craft.job` (Content ohne Werbung): Als eigene Kandidaten
+/// bleiben sie mit und ohne Auftrag bei Score höchstens 0, `craft.job` und die
+/// Bereitschaft stehen darüber. Über eine Schicht ohne Auftrag beginnt der
+/// Handwerker keinen der beiden als eigenen Task.
+#[test]
+fn prepare_and_report_are_never_chosen_alone() {
+    const STEPS: [&str; 2] = ["craft.prepare", "craft.report"];
+    let alone = |c: &crate::ai::CandidateScore| STEPS.contains(&c.task_id.as_str());
+    for seed in 1..=4 {
+        let mut sim = craft_fixture(seed);
+        let agent = craftsman(&sim);
+        sim.run_until(SimTime::at(0, 9, 0), true);
+        let shop = place(&sim, "craft_shop");
+        assert!(sim.park_agent_for_test(agent, shop, SimTime::at(0, 9, 10)));
+        let before = crate::ai::candidates_for_test(sim.world(), agent);
+        assert!(
+            before.iter().any(|c| c.total > 0.0),
+            "Seed {seed}: Bereitschaft wählbar"
+        );
+        for c in before.iter().filter(|c| alone(c)) {
+            assert!(c.total <= 0.0, "Seed {seed} ohne Auftrag: {c:?}");
+        }
+        sim.fail_object_for_test(FAUCET);
+        let id = order(&mut sim, FAUCET).unwrap();
+        let now = sim.now();
+        set_assigned(&mut sim, id, agent, now, 0);
+        let after = crate::ai::candidates_for_test(sim.world(), agent);
+        assert!(
+            after
+                .iter()
+                .any(|c| c.task_id == CRAFT_JOB_TASK && c.total > 0.0),
+            "Seed {seed}: {after:?}"
+        );
+        for c in after.iter().filter(|c| alone(c)) {
+            assert!(c.total <= 0.0, "Seed {seed} mit Auftrag: {c:?}");
+        }
+    }
+    // Eine ganze Schicht ohne Auftrag: nur Bereitschaft, nie ein Schritt
+    // allein.
+    for seed in 1..=4 {
+        let mut sim = craft_fixture(seed);
+        let agent = craftsman(&sim);
+        sim.run_until(SimTime::at(0, 17, 0), true);
+        let started: std::collections::BTreeSet<String> = sim
+            .drain_task_events()
+            .into_iter()
+            .filter(|e| {
+                e.agent == agent
+                    && matches!(e.kind, crate::execution::TaskEventKind::Started { .. })
+            })
+            .map(|e| e.task_id)
+            .collect();
+        assert!(
+            started.contains("craft.standby"),
+            "Seed {seed}: {started:?}"
+        );
+        for step in STEPS {
+            assert!(!started.contains(step), "Seed {seed}: {started:?}");
+        }
+    }
+}
