@@ -178,3 +178,9 @@ die Tage):
   Zimmer übertrumpfen.
 - Die Schwellen sind Startwerte. Mit dem Balancing-Profil gehören sie nach
   `balance.ron`.
+- *Nachtrag:* Erweitert durch Notiz 0027 (#52). Die Notunterkunft steht
+  auch Bewohnern mit kaputter Wohnung offen. Die angehängte Regel
+  `AccessRule::HomelessOrLacking { stay, pass }` erlaubt den Aufenthalt bei
+  einem Mangel aus `stay` und den Durchgang auch bei einem aus `pass`.
+  Betten zählen je Mitglied. `shelter_dorm` und `shelter_bath` in
+  `mini.ron` nutzen seitdem diese Regel; `HomelessOnly` bleibt bestehen.

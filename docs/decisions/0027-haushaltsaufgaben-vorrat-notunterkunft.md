@@ -94,12 +94,15 @@ in den Notizen 0021, 0024, 0025 und 0026:
     über `pantry.put_away` heim.
   - Der Abbruchmalus bleibt bei der Abbrechenden (O11).
 - **Frist:** Beginn bis höchstens 120 Minuten nach Fensterbeginn, mindestens
-  60 Minuten. Verpasst die Zuständige sie, wird neu verteilt, wenn bis zur
-  letzten Startzeit noch 60 Minuten bleiben. Sonst wird die Aufgabe offen
-  oder verfällt.
-- **Verfall:** `NoOneAvailable`, `ClosedForToday`, `CannotAfford` (ohne
-  Ausschluss) oder `NotEligible`. Eine verfallene Art kommt am selben Tag
-  nicht wieder (`tried`, O13); die andere Art darf folgen.
+  60 Minuten. Verpasst die Zuständige sie, prüft `check_deadlines` zuerst
+  die Erreichbarkeit wie die Freigabe: Ist die Art nicht mehr erreichbar,
+  verfällt die Aufgabe ohne Ausschluss (siehe Abweichungen). Sonst wird neu
+  verteilt, wenn bis zur letzten Startzeit noch 60 Minuten bleiben, oder
+  die Aufgabe wird offen oder verfällt.
+- **Verfall:** `NoOneAvailable`, `ClosedForToday`, `CannotAfford` oder
+  `NotEligible` (die beiden letzten ohne Ausschluss, bei der Freigabe wie
+  an der Frist). Eine verfallene Art kommt am selben Tag nicht wieder
+  (`tried`, O13); die andere Art darf folgen, auch für dieselbe Person.
 - **Spontaner Bedarf:** Fällt der Vorrat im Lauf des Tages unter den
   Auslöser, entsteht eine offene Aufgabe, auch am Zahltag um 08:00.
 - **Weckruf:** Untätige Zuständige werden beim Zuweisen und Öffnen und
@@ -132,7 +135,8 @@ in den Notizen 0021, 0024, 0025 und 0026:
 - Gezählt wird `ChoreCounters.food_bank_portions` je Haushalt; die Summe
   ist gleich `created[(food_parcel, FoodBank)]`.
 
-**4. Notunterkunft bei fehlender oder kaputter Wohnung.**
+**4. Notunterkunft bei fehlender oder kaputter Wohnung** (erweitert Notiz
+0017).
 
 - Neue Zugangsregel `AccessRule::HomelessOrLacking { stay, pass }` mit
   `AccessPurpose` aus #51.
@@ -222,6 +226,22 @@ Empfehlungen zugestimmt):
 | O15 | Kochen je Person oder Haushalt | je Person |
 | O16 | Tagesbedarf | 3 Portionen je Mitglied |
 
+**Entscheidungen nach der Messung** (Peter, vor dem Merge von #52):
+
+- **Grenze „verfallene Aufgaben je Haushalt ≤ 1 je Woche“ (16.2)** gilt
+  als Mittel über die Haushalte. Gemessen: 0,34 je Haushalt und Woche
+  (0,63 je Tag bei 13 Haushalten). Die Pendler-Haushalte `b_flat_6`
+  (Verkäufer und Pendler) und `b_flat_3` (zwei Pendler) liegen darüber,
+  bis 6 bzw. 4 in einer Woche. Folgen hat das auf `mini` keine (siehe
+  Messung). Die Abhilfe kommt als Folge-Issue: werktags keine offene
+  Aufgabe ohne Verfügbarkeitsfenster, dafür Deckung bis zum nächsten Tag
+  mit Fenster.
+- **Startvorrat 6 je Mitglied und Kiosk `groceries` mit Ziel 80 und
+  stündlicher Lieferung** sind bestätigt (O9, siehe Abweichungen).
+- **Rückfall Tafel → Kiosk am selben Tag** auch für Haushalte aus einer
+  Person: `check_deadlines` prüft an der Frist zuerst die Erreichbarkeit
+  (siehe Abweichungen).
+
 ## Bewusste Abweichungen
 
 Vom Entwurf (Auswahl; alle stehen in den Commit-Nachrichten und im Pull
@@ -246,6 +266,23 @@ Request):
     Pendler und Verkäufer können nur samstags einkaufen. Mit 4 reichte der
     Startvorrat nicht bis zum ersten Samstag. Samstags war die Auslage mit
     40 Stück am Vormittag leer, danach hielten Reisende beide Kunden-Slots.
+- **Frist prüft zuerst die Erreichbarkeit** (Entwurf 5.7 „Frist“:
+  erst `excluded.insert`, dann `reassign`). `check_deadlines` prüft wie
+  die Freigabe (5.7 Schritt 1) zuerst, ob die Art noch erreichbar ist.
+  Wenn nicht, verfällt die Aufgabe als `NotEligible` bzw. `CannotAfford`
+  ohne Ausschluss. Sonst wird die Zuständige ausgeschlossen und neu
+  verteilt.
+  - Grund: Der Ausschluss gilt für den ganzen Tag, auch für die andere
+    Art. In einem Haushalt aus einer Person, der vor dem Tafel-Gang die
+    Berechtigung verliert, durfte die einzige Person die offene
+    Einkaufsaufgabe danach nicht übernehmen. Der Einkauf entfiel, gegen
+    die Absicht von 5.10 und O13 (Rückfall am selben Tag).
+  - Test `food_bank_expired_single_member_falls_back_same_day` (ohne die
+    Änderung rot: kein Einkauf; Ereignissprung gleich vollem Lauf). In
+    `food_bank_expired_falls_back_to_groceries` (zwei Personen) darf jetzt
+    auch die frühere Zuständige einkaufen.
+  - Auf `mini` ohne Wirkung: `mini_7_tage` Seeds 1–3 byte-gleich samt
+    Hash.
 - **`ChoreKind.good`:** Die Ware des Startvorrats kommt aus dem
   Einkaufs-Task, nicht fest „groceries“. Ohne Einkaufs-Task gibt es keinen
   Startvorrat.
@@ -377,26 +414,14 @@ Release-Test braucht 17 s für die Seeds 1–3, weil jeder Seed zweimal läuft.
 
 **Offene Punkte:**
 
-- **Verfallene Aufgaben in Pendler-Haushalten.** Die Grenze 16.2
-  („Haushalt ≤ 1 je Woche“) hält nur im Mittel.
+- **Verfallene Aufgaben in Pendler-Haushalten** (entschieden, siehe
+  „Entscheidungen nach der Messung“; Abhilfe im Folge-Issue).
   - `b_flat_6` (Verkäufer und Pendler) und `b_flat_3` (zwei Pendler)
     bekommen werktags täglich eine offene Aufgabe, die verfällt.
   - Der Pendler ist nach der Schicht erschöpft: `bed.sleep` gewinnt gegen
     `household.groceries`. Der Verkäufer arbeitet im Kiosk.
   - Diese Haushalte kaufen praktisch nur samstags ein. Getragen wird das
     vom Startvorrat 6 und vom Kiosk mit 80 je Stunde.
-  - Vorschlag: werktags keine offene Aufgabe ohne Verfügbarkeitsfenster,
-    dafür Deckung bis zum nächsten Tag mit Fenster. Das ist eine
-    Entwurfsänderung und braucht eine Zustimmung.
-- **Rückfall Tafel → Kiosk in Haushalten mit einer Person.**
-  - Verliert der Haushalt vor dem Gang die Berechtigung, schließt
-    `check_deadlines` die einzige Zuständige an der Frist aus, bevor die
-    Erreichbarkeit geprüft wird.
-  - Die Kiosk-Aufgabe danach darf sie nicht übernehmen; sie verfällt.
-  - Vorschlag: zuerst die Erreichbarkeit prüfen und ohne Ausschluss
-    verfallen lassen. Keine Wirkung in `mini`; braucht eine Zustimmung.
-- **Startvorrat 6 und Kiosk 80 je Stunde** sind gemessen, aber noch zu
-  bestätigen.
 - **Tafel nur über bekannte Orte:** `BestPlaceOfType("food_bank")` findet
   die Tafel nur, wenn der Bewohner die Einheit `community` kennt. In `mini`
   liegen alle Häuser an derselben Straße.
