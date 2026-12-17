@@ -189,9 +189,17 @@ pub(crate) struct HouseholdPlan {
     pub start: HouseholdStartDef,
 }
 
+/// Ein Objekt der Möblierung, fertig geplant (Issue #54: statt eines Tupels,
+/// damit der Startzustand mitwandern kann).
+pub(crate) struct PlannedObject {
+    pub id: ObjectId,
+    pub type_id: String,
+    pub place: PlaceId,
+}
+
 /// Alles, was `populate_district` anlegt, vor dem ersten Spawn berechnet.
 pub(crate) struct PopulationPlan {
-    pub objects: Vec<(ObjectId, String, PlaceId)>,
+    pub objects: Vec<PlannedObject>,
     pub households: Vec<HouseholdPlan>,
 }
 
@@ -223,7 +231,11 @@ pub(crate) fn plan_population(
                 key: obj.key.clone(),
             });
         }
-        objects.push((id, obj.object_type.clone(), obj.place));
+        objects.push(PlannedObject {
+            id,
+            type_id: obj.object_type.clone(),
+            place: obj.place,
+        });
     }
 
     let mut agent_ids = BTreeSet::new();

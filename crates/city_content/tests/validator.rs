@@ -484,6 +484,8 @@ fn rule_6_unknown_object_type() {
         .push(PlacedObjectDef {
             id: "fx_ghost".into(),
             object_type: "ghost_object".into(),
+            condition: None,
+            broken: None,
         });
     let report = report_for(def);
     assert_only(&report, Rule::ObjectTypes, &["fx_ghost"]);
@@ -593,6 +595,8 @@ fn rule_9_business_without_staff_is_a_warning() {
             .push(PlacedObjectDef {
                 id: "fx_display".into(),
                 object_type: "bakery_display".into(),
+                condition: None,
+                broken: None,
             });
         let mut v = validator();
         let produced = |good: &str| city_content::OfferDef {
@@ -826,4 +830,81 @@ TasksFile(
     );
     assert!(report.findings.iter().all(|f| f.scope == "tasks.ron"));
     assert!(report.to_string().contains("nowhere.dance"), "{report}");
+}
+
+/// Issue #54, Ladeprüfung 2.8 Regel 1: Verschleißprofil endlich, nicht
+/// negativ, Schwelle höchstens 100, `failure_scale` bei Schwelle ganzzahlig
+/// und mindestens 1. Profil 0 mit beliebigem `failure_scale` ist erlaubt.
+#[test]
+fn wear_profile_is_checked() {
+    let mut v = validator();
+    let reg = v.registry_mut();
+    reg.objects.get_mut("faucet").unwrap().wear.per_use = -0.1;
+    reg.objects.get_mut("stove").unwrap().wear.per_day = f32::NAN;
+    reg.objects.get_mut("bed").unwrap().wear.failure_below = 101;
+    reg.objects.get_mut("radiator").unwrap().wear.failure_scale = 400.5;
+    // Ohne Schwelle zählt `failure_scale` nicht (wie `food_bank_counter`).
+    reg.objects.get_mut("toilet").unwrap().wear.failure_scale = 0.0;
+    let report = v.report();
+    assert_only(
+        &report,
+        Rule::Schema,
+        &["bed", "faucet", "radiator", "stove"],
+    );
+    let text = report.to_string();
+    assert!(text.contains("`per_use` -0.1 ist negativ"), "{report}");
+    assert!(text.contains("`per_day` NaN"), "{report}");
+    assert!(
+        text.contains("`failure_below` 101 liegt über 100"),
+        "{report}"
+    );
+    assert!(
+        text.contains("`failure_scale` 400.5 muss bei einer Ausfallschwelle ganzzahlig"),
+        "{report}"
+    );
+
+    let mut v = validator();
+    v.registry_mut()
+        .objects
+        .get_mut("faucet")
+        .unwrap()
+        .wear
+        .failure_scale = 0.0;
+    assert_only(&v.report(), Rule::Schema, &["faucet"]);
+}
+
+/// Issue #54, Ladeprüfung 2.8 Regel 5: Startzustand 0–100; `broken` nur bei
+/// Typen mit Zustandsfeld `broken`.
+#[test]
+fn placed_object_start_state_is_checked() {
+    let mut def = fixture();
+    let living = room_mut(&mut def, "fx_flat_living");
+    for obj in &mut living.objects {
+        match obj.id.as_str() {
+            "fx_faucet" => obj.condition = Some(101),
+            "fx_stove" => {
+                obj.condition = Some(0);
+                obj.broken = Some(true);
+            }
+            _ => {}
+        }
+    }
+    // Der Stehtisch führt kein `broken`.
+    living.objects.push(PlacedObjectDef {
+        id: "fx_table".into(),
+        object_type: "standing_table".into(),
+        condition: Some(100),
+        broken: Some(false),
+    });
+    let report = report_for(def);
+    assert_only(&report, Rule::Schema, &["fx_faucet", "fx_table"]);
+    let text = report.to_string();
+    assert!(
+        text.contains("Startzustand `condition` 101 liegt nicht in 0–100"),
+        "{report}"
+    );
+    assert!(
+        text.contains("Objekttyp `standing_table` führt kein Zustandsfeld `broken"),
+        "{report}"
+    );
 }

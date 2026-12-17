@@ -4,8 +4,11 @@ use crate::defs::{NeedDef, NeedsFile};
 use crate::district::{AccessRule, DistrictDef, DistrictLayout, Occupancy, UnitDef};
 use crate::goods::{GoodsDef, GoodsFile, check_goods};
 use crate::names::NameLists;
-use crate::objects::{Interaction, InteractionsFile, ObjectType, ObjectsFile, StateValue};
+use crate::objects::{
+    Interaction, InteractionsFile, ObjectType, ObjectsFile, StateValue, WearProfile,
+};
 use crate::roles::{RoleDef, RolesFile};
+use crate::scenario::ObjectOverride;
 use crate::tasks::{HouseholdKind, TaskDef, TasksFile, check_tasks};
 use crate::validator::{Issues, Rule, ValidationRules, district_scope};
 use city_core::PlaceId;
@@ -348,6 +351,62 @@ impl Registry {
         Ok(replaced)
     }
 
+    /// Überschreibt den Startzustand des platzierten Objekts `object_id` im
+    /// Viertel `district_id` (Szenario, Issue #54, #61 Q34): gesetzte Werte
+    /// ersetzen die des Viertels, fehlende bleiben. Ändert Definition und
+    /// kompiliertes Layout, damit das Viertel selbst und spätere Kopien
+    /// ([`Self::copy_district`]) den Wert sehen. Wertebereiche prüft
+    /// [`Self::validate`] (Ladeprüfung Regel 5).
+    pub fn override_placed_object(
+        &mut self,
+        district_id: &str,
+        object_id: &str,
+        change: &ObjectOverride,
+    ) -> Result<(), ContentError> {
+        let unknown = |reason: &str| ContentError::Invalid {
+            id: object_id.to_owned(),
+            reason: format!("{reason} `{district_id}`"),
+        };
+        let district = self
+            .districts
+            .get_mut(district_id)
+            .ok_or_else(|| unknown("unbekanntes Viertel"))?;
+        let def = district
+            .buildings
+            .iter_mut()
+            .flat_map(|b| &mut b.units)
+            .flat_map(|u| &mut u.rooms)
+            .flat_map(|r| &mut r.objects)
+            .chain(district.outdoor.iter_mut().flat_map(|z| &mut z.objects))
+            .chain(
+                district
+                    .outside_world
+                    .iter_mut()
+                    .flat_map(|p| &mut p.objects),
+            )
+            .find(|o| o.id == object_id)
+            .ok_or_else(|| unknown("unbekanntes Objekt im Viertel"))?;
+        if change.condition.is_some() {
+            def.condition = change.condition;
+        }
+        if change.broken.is_some() {
+            def.broken = change.broken;
+        }
+        if let Some(placed) = self
+            .district_layouts
+            .get_mut(district_id)
+            .and_then(|l| l.placed_object_mut(object_id))
+        {
+            if change.condition.is_some() {
+                placed.condition = change.condition;
+            }
+            if change.broken.is_some() {
+                placed.broken = change.broken;
+            }
+        }
+        Ok(())
+    }
+
     /// Einheit `unit_id` im Viertel `district_id` zum Ändern (Szenario-
     /// Überschreibungen, Issue #52).
     pub(crate) fn unit_mut(&mut self, district_id: &str, unit_id: &str) -> Option<&mut UnitDef> {
@@ -616,6 +675,9 @@ impl Registry {
         const OBJECTS: &str = "objects.ron";
         for object in self.objects.values() {
             issues.check(Rule::Schema, OBJECTS, check_heating_state(object));
+            for error in wear_findings(&object.id, &object.wear) {
+                issues.push(Rule::Schema, OBJECTS, error);
+            }
             let mut slot_ids = BTreeSet::new();
             for slot in &object.slots {
                 if !slot_ids.insert(slot.id.as_str()) {
@@ -686,6 +748,38 @@ fn check_heating_state(object: &ObjectType) -> Result<(), ContentError> {
     }
 }
 
+/// Verschleißprofil (Issue #54, Ladeprüfung Regel 1): `per_use` und
+/// `per_day` endlich und nicht negativ, `failure_below` höchstens 100; bei
+/// einer Ausfallschwelle ist `failure_scale` ganzzahlig und mindestens 1
+/// (der Ausfallwurf rechnet ganzzahlig in ppm).
+fn wear_findings(object_id: &str, wear: &WearProfile) -> Vec<ContentError> {
+    let invalid = |reason: String| ContentError::Invalid {
+        id: object_id.to_owned(),
+        reason,
+    };
+    let mut out = Vec::new();
+    for (field, value) in [("per_use", wear.per_use), ("per_day", wear.per_day)] {
+        if !value.is_finite() || value < 0.0 {
+            out.push(invalid(format!(
+                "Verschleiß `{field}` {value} ist negativ oder nicht endlich"
+            )));
+        }
+    }
+    if wear.failure_below > 100 {
+        out.push(invalid(format!(
+            "Ausfallschwelle `failure_below` {} liegt über 100",
+            wear.failure_below
+        )));
+    }
+    let scale = wear.failure_scale;
+    if wear.failure_below > 0 && !(scale.is_finite() && scale >= 1.0 && scale.fract() == 0.0) {
+        out.push(invalid(format!(
+            "`failure_scale` {scale} muss bei einer Ausfallschwelle ganzzahlig und mindestens 1 sein"
+        )));
+    }
+    out
+}
+
 impl Registry {
     /// Querverweise der Viertel: Objekttypen der Möblierung (Regel 6) und
     /// Rollen der Haushalte (Regel 7) müssen existieren (geprüft, sobald
@@ -695,6 +789,11 @@ impl Registry {
             let scope = district_scope(district_id);
             if !self.objects.is_empty() {
                 for obj in layout.placed_objects() {
+                    if let Some(ty) = self.objects.get(&obj.object_type) {
+                        for error in start_state_findings(obj, ty) {
+                            issues.push(Rule::Schema, &scope, error);
+                        }
+                    }
                     if !self.objects.contains_key(&obj.object_type) {
                         issues.push(
                             Rule::ObjectTypes,
@@ -733,6 +832,31 @@ impl Registry {
             }
         }
     }
+}
+
+/// Startzustand eines platzierten Objekts (Issue #54, Ladeprüfung Regel 5):
+/// `condition` liegt in 0–100; `broken` nur bei Typen, deren `state` ein
+/// Bool `broken` führt.
+fn start_state_findings(obj: &crate::district::PlacedObject, ty: &ObjectType) -> Vec<ContentError> {
+    let invalid = |reason: String| ContentError::Invalid {
+        id: obj.key.clone(),
+        reason,
+    };
+    let mut out = Vec::new();
+    if let Some(condition) = obj.condition
+        && condition > 100
+    {
+        out.push(invalid(format!(
+            "Startzustand `condition` {condition} liegt nicht in 0–100"
+        )));
+    }
+    if obj.broken.is_some() && !matches!(ty.state.get("broken"), Some(StateValue::Bool(_))) {
+        out.push(invalid(format!(
+            "`broken` gesetzt, aber Objekttyp `{}` führt kein Zustandsfeld `broken: Bool(..)`",
+            ty.id
+        )));
+    }
+    out
 }
 
 impl Registry {
@@ -1577,6 +1701,8 @@ mod tests {
             .push(crate::district::PlacedObjectDef {
                 id: "ghost_obj".into(),
                 object_type: "does_not_exist".into(),
+                condition: None,
+                broken: None,
             });
         objects.insert_district(bad).unwrap();
         let err = objects.validate().unwrap_err();

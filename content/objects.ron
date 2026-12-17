@@ -2,7 +2,7 @@
 // Alle 12 Kernobjekte mit Slots, Ausgangszustand und Interaktions-Verweisen,
 // dazu der Heizkörper (2.7), die Warteschlange (2.2) sowie Auslagen,
 // Stehtisch und Kühlschrank (2.3, Waren und Kasse).
-// Felder für spätere Meilensteine (`wear`, `price`) werden geparst, aber in M1 noch nicht ausgewertet.
+// `wear` ist das Verschleißprofil (ausgewertet ab 2.8, Issue #54), `price` folgt später.
 // `tags` beschreiben Eigenschaften der Objekte; der Validator prüft damit die
 // Pflichtobjekte jeder Wohnung (Regel 4, Liste in `validation.ron`).
 ObjectsFile(
@@ -26,7 +26,8 @@ ObjectsFile(
             model: "props/sanitary/toilet.glb",
             tags: ["toilet"],
             state: { "broken": Bool(false) },
-            wear: WearProfile(per_use: 0.2, per_day: 0.1, failure_below: 30, failure_scale: 400.0),
+            // Kein Verschleiß in #54 (Issue: „Schnitt per Content, nicht per Code“).
+            wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 400.0),
             slots: [
                 Slot(id: "use", offset: (0.0, 0.0, 0.5), facing: 0.0, pose: Sit, binding: Any),
             ],
@@ -42,7 +43,8 @@ ObjectsFile(
             // Wasserhahn).
             tags: ["washing", "shower"],
             state: { "broken": Bool(false) },
-            wear: WearProfile(per_use: 0.15, per_day: 0.1, failure_below: 30, failure_scale: 450.0),
+            // Kein Verschleiß in #54 (Issue: „Schnitt per Content, nicht per Code“).
+            wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 450.0),
             slots: [
                 Slot(id: "use", offset: (0.0, 0.0, 0.0), facing: 0.0, pose: Stand, binding: Any),
             ],
@@ -136,7 +138,9 @@ ObjectsFile(
             name: "Backofen",
             model: "props/shop/bakery_oven.glb",
             state: { "broken": Bool(false) },
-            wear: WearProfile(per_use: 0.2, per_day: 0.2, failure_below: 35, failure_scale: 400.0),
+            // Kein Verschleiß in #54: Ein Ausfall träfe die Produktion (#51), ein
+            // eigenes Thema (Entwurf #54, O13).
+            wear: WearProfile(per_use: 0.0, per_day: 0.0, failure_below: 0, failure_scale: 400.0),
             slots: [
                 Slot(id: "bake", offset: (0.0, 0.0, 0.8), facing: 180.0, pose: Stand, binding: Staff),
             ],

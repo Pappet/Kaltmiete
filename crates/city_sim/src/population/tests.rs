@@ -324,6 +324,8 @@ fn adding_content_keeps_other_ids() {
         def.outdoor[0].objects.push(PlacedObjectDef {
             id: "aaa_new_bench".into(),
             object_type: "sofa".into(),
+            condition: None,
+            broken: None,
         });
         let unit = def
             .buildings

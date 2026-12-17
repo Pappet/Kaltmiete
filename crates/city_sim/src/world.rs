@@ -693,13 +693,13 @@ impl SimWorld {
             )));
         }
         let object_types = &self.world.resource::<ObjectCatalog>().objects;
-        if let Some((_, ty, _)) = plan
+        if let Some(obj) = plan
             .objects
             .iter()
-            .find(|(_, ty, _)| !object_types.contains_key(ty))
+            .find(|o| !object_types.contains_key(&o.type_id))
         {
             return Err(PopulationError::Object(
-                InteractionError::UnknownObjectType(ty.clone()),
+                InteractionError::UnknownObjectType(obj.type_id.clone()),
             ));
         }
 
@@ -727,8 +727,8 @@ impl SimWorld {
             households: plan.households.len(),
             residents: 0,
         };
-        for (id, ty, place) in plan.objects {
-            self.spawn_object(id, &ty, place)?;
+        for obj in plan.objects {
+            self.spawn_object(obj.id, &obj.type_id, obj.place)?;
         }
         let pantry_starts: Vec<(HouseholdId, Option<u32>)> = plan
             .households
