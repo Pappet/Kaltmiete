@@ -2,9 +2,9 @@
 //! ohne Guthaben und ohne Einkommen kommen über 14 Spieltage mit Tafel,
 //! Sozialleistung und Einkauf aus, ohne dass eine Erwartung verletzt wird.
 //!
-//! Der Lauf dauert im Debug-Build mehrere Minuten je Seed und ist dort
-//! ignoriert. CI führt ihn im Job „Simulation“ als eigenen Release-Schritt
-//! aus:
+//! Mit `debug_assertions` ist der Test ignoriert (O14): Im Dev-Profil
+//! (optimiert, mit Debug-Prüfungen) braucht er rund 30 s, im Release-Build
+//! 17 s. CI führt ihn im Job „Simulation“ als eigenen Release-Schritt aus:
 //!   cargo test --release -p city_headless --test ohne_geld
 
 use city_content::{HouseholdKind, Registry, ScenarioDef};

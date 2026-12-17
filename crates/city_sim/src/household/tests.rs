@@ -365,6 +365,214 @@ fn state_hash_covers_chores() {
     assert_ne!(sim.state_hash(), flipped);
 }
 
+/// Abnahme 7 (Issue #52): Jedes Feld der Haushaltsaufgaben, die Zuständige
+/// und der Vorrat im Kühlschrank gehen in den Zustands-Hash. Jede Änderung
+/// wird einzeln auf den Stand nach der Verteilung angewandt.
+#[test]
+fn state_hash_covers_chore_fields_and_pantry() {
+    let reg = household_registry(&["unemployed"], 30);
+    let mut sim = household_world(&reg, 2);
+    run_to_distribution(&mut sim, 0);
+    let (hh, _) = household_members(&sim);
+    let base_chores = chores(&sim).clone();
+    let base = sim.state_hash();
+    let Some(ChoreStatus::Assigned {
+        agent,
+        from,
+        deadline,
+    }) = status(&sim, hh)
+    else {
+        panic!("zugewiesen erwartet: {:?}", status(&sim, hh));
+    };
+    let at = sim.now();
+    let other = AgentId(agent.raw() + 1);
+    type Change = Box<dyn Fn(&mut HouseholdChores)>;
+    let changes: Vec<(&str, Change)> = vec![
+        (
+            "Zuständige",
+            Box::new(move |c| {
+                c.days
+                    .get_mut(&hh)
+                    .unwrap()
+                    .current
+                    .as_mut()
+                    .unwrap()
+                    .status = ChoreStatus::Assigned {
+                    agent: other,
+                    from,
+                    deadline,
+                };
+            }),
+        ),
+        (
+            "Frist",
+            Box::new(move |c| {
+                c.days
+                    .get_mut(&hh)
+                    .unwrap()
+                    .current
+                    .as_mut()
+                    .unwrap()
+                    .status = ChoreStatus::Assigned {
+                    agent,
+                    from,
+                    deadline: deadline + 5 * SimTime::TICKS_PER_MINUTE,
+                };
+            }),
+        ),
+        (
+            "in Arbeit",
+            Box::new(move |c| {
+                c.days
+                    .get_mut(&hh)
+                    .unwrap()
+                    .current
+                    .as_mut()
+                    .unwrap()
+                    .status = ChoreStatus::InProgress { agent, since: at };
+            }),
+        ),
+        (
+            "erledigt",
+            Box::new(move |c| {
+                c.days
+                    .get_mut(&hh)
+                    .unwrap()
+                    .current
+                    .as_mut()
+                    .unwrap()
+                    .status = ChoreStatus::Done { agent, at };
+            }),
+        ),
+        (
+            "verfallen",
+            Box::new(move |c| {
+                c.days
+                    .get_mut(&hh)
+                    .unwrap()
+                    .current
+                    .as_mut()
+                    .unwrap()
+                    .status = ChoreStatus::Expired {
+                    at,
+                    reason: ExpireReason::NoOneAvailable,
+                };
+            }),
+        ),
+        (
+            "Art",
+            Box::new(move |c| {
+                c.days.get_mut(&hh).unwrap().current.as_mut().unwrap().kind =
+                    HouseholdKind::FoodBank;
+            }),
+        ),
+        (
+            "Herkunft",
+            Box::new(move |c| {
+                c.days
+                    .get_mut(&hh)
+                    .unwrap()
+                    .current
+                    .as_mut()
+                    .unwrap()
+                    .origin = TaskOrigin::FollowUp;
+            }),
+        ),
+        (
+            "Ziel",
+            Box::new(move |c| {
+                c.days
+                    .get_mut(&hh)
+                    .unwrap()
+                    .current
+                    .as_mut()
+                    .unwrap()
+                    .target += 1;
+            }),
+        ),
+        (
+            "neu verteilt",
+            Box::new(move |c| {
+                c.days
+                    .get_mut(&hh)
+                    .unwrap()
+                    .current
+                    .as_mut()
+                    .unwrap()
+                    .reassigned += 1;
+            }),
+        ),
+        (
+            "keine Aufgabe",
+            Box::new(move |c| c.days.get_mut(&hh).unwrap().current = None),
+        ),
+        (
+            "ausgeschlossen",
+            Box::new(move |c| {
+                c.days.get_mut(&hh).unwrap().excluded.insert(agent);
+            }),
+        ),
+        (
+            "versucht",
+            Box::new(move |c| {
+                c.days
+                    .get_mut(&hh)
+                    .unwrap()
+                    .tried
+                    .insert(HouseholdKind::FoodBank);
+            }),
+        ),
+        (
+            "erledigt heute",
+            Box::new(move |c| c.days.get_mut(&hh).unwrap().done += 1),
+        ),
+        (
+            "Tag",
+            Box::new(move |c| c.days.get_mut(&hh).unwrap().day += 1),
+        ),
+        (
+            "Zähler",
+            Box::new(|c| {
+                *c.counters
+                    .duplicate
+                    .entry(HouseholdKind::Groceries)
+                    .or_default() += 1;
+            }),
+        ),
+        (
+            "Tafel-Portionen",
+            Box::new(move |c| {
+                c.counters.food_bank_portions.insert(hh, 1);
+            }),
+        ),
+    ];
+    for (what, change) in &changes {
+        let mut changed = base_chores.clone();
+        change(&mut changed);
+        assert_ne!(changed, base_chores, "{what}: Änderung ohne Wirkung");
+        sim.world_mut().insert_resource(changed);
+        assert_ne!(sim.state_hash(), base, "{what}");
+        sim.world_mut().insert_resource(base_chores.clone());
+        assert_eq!(sim.state_hash(), base, "{what}: zurückgesetzt");
+    }
+
+    // Vorrat: eine Portion mehr im Kühlschrank des Haushalts.
+    let stock = pantry_stock(sim.world(), hh);
+    sim.world_mut()
+        .resource_mut::<Items>()
+        .apply(&[ItemChange::Create {
+            good: "groceries".into(),
+            qty: 1,
+            owner: Some(AccountId::Household(hh)),
+            status: ItemStatus::Owned,
+            at: ItemLocation::InObject { object: HH_FRIDGE },
+            reason: CreateReason::Initial,
+        }])
+        .unwrap();
+    assert_eq!(pantry_stock(sim.world(), hh), stock + 1);
+    assert_ne!(sim.state_hash(), base, "Vorrat");
+}
+
 // ---------------------------------------------------------------------------
 // Zuständigkeit, Anspruch, Freigabe, Weckruf (Commit 4)
 // ---------------------------------------------------------------------------
