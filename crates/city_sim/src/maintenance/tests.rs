@@ -981,3 +981,52 @@ fn passive_object_does_not_roll_on_use() {
     assert_eq!(s.wear_rng.as_ref().unwrap().get_word_pos(), 0);
     assert!(!s.flag("broken"));
 }
+
+/// 13.2 `indexes_match_rebuild` (M7) für `UnitIndex` über zwei Viertel, in
+/// umgekehrter Reihenfolge bevölkert: Jeder Ort mit Einheit steht mit dem
+/// Schlüssel `<viertel>/<einheit>` im Index, sonst keiner; die Schlüssel sind
+/// eindeutig; ein Neubau in derselben Reihenfolge ergibt denselben Index; die
+/// Melder-Einheiten gleichen dem Neubau aus dem Zustand nach dem Bevölkern
+/// und nach einem Tag. Ohne Wegzug: Nach einem Auszug bleibt die Einheit in
+/// `with_reporter` (bekannte Lücke aus 2.8a).
+#[test]
+fn unit_index_matches_rebuild() {
+    let mut reg = registry();
+    let ids = reg.copy_district("mini", 2).unwrap();
+    let order: Vec<String> = ids.iter().rev().cloned().collect();
+    let mut sim = SimWorld::new(4, &reg);
+    for id in &order {
+        sim.populate_district(&reg, id).unwrap();
+    }
+    let units = sim.world().resource::<UnitIndex>().clone();
+    let mut expected: BTreeMap<PlaceId, String> = BTreeMap::new();
+    for id in &order {
+        let layout = reg.district_layout(id).unwrap();
+        for &place in layout.place_ids().values() {
+            if let Some(unit) = layout.place_meta(place).and_then(|m| m.unit_id.as_ref()) {
+                expected.insert(place, format!("{id}/{unit}"));
+            }
+        }
+    }
+    assert!(expected.len() > 20);
+    let indexed: BTreeMap<PlaceId, String> = units
+        .by_place
+        .iter()
+        .map(|(&p, &nr)| (p, units.key(nr).unwrap().0.clone()))
+        .collect();
+    assert_eq!(indexed, expected);
+    let distinct: BTreeSet<&String> = units.keys.iter().map(|k| &k.0).collect();
+    assert_eq!(distinct.len(), units.keys.len(), "Schlüssel eindeutig");
+    let mut rebuilt = UnitIndex::default();
+    for id in &order {
+        rebuilt.add_district(&reg, id);
+    }
+    assert_eq!(rebuilt.by_place, units.by_place);
+    assert_eq!(rebuilt.keys, units.keys);
+    assert!(!units.with_reporter.is_empty());
+    assert_eq!(units.with_reporter, units_with_reporter(sim.world_mut()));
+    sim.run_until(SimTime::at(1, 0, 0), true);
+    let after = sim.world().resource::<UnitIndex>().clone();
+    assert_eq!(after, units);
+    assert_eq!(after.with_reporter, units_with_reporter(sim.world_mut()));
+}
