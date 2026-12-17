@@ -318,15 +318,15 @@ fn initial_stock_fills_displays_to_target() {
     assert_eq!(stock(&sim, KIOSK_DISPLAY_2, &k, "tools"), 1);
     assert_eq!(stock(&sim, KIOSK_DISPLAY_1, &k, "spare_parts"), 3);
     assert_eq!(stock(&sim, KIOSK_DISPLAY_2, &k, "spare_parts"), 2);
-    // Issue #52: Zutaten im Kiosk-Sortiment (Ziel 80).
-    assert_eq!(stock(&sim, KIOSK_DISPLAY_1, &k, "groceries"), 40);
-    assert_eq!(stock(&sim, KIOSK_DISPLAY_2, &k, "groceries"), 40);
+    // Issue #52: Zutaten im Kiosk-Sortiment; Issue #105: Ziel 160 statt 80.
+    assert_eq!(stock(&sim, KIOSK_DISPLAY_1, &k, "groceries"), 80);
+    assert_eq!(stock(&sim, KIOSK_DISPLAY_2, &k, "groceries"), 80);
     let created = &sim.world().resource::<Items>().counters().created;
     assert_eq!(created[&("bread".to_owned(), CreateReason::Initial)], 30);
     assert_eq!(created[&("snack".to_owned(), CreateReason::Initial)], 20);
     assert_eq!(
         created[&("groceries".to_owned(), CreateReason::Initial)],
-        80
+        160
     );
     assert_eq!(created.len(), 6);
     // Ohne Buchung: Startbestand gehört zum Startvermögen.
