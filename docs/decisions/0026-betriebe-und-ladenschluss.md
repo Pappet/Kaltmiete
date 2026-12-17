@@ -263,6 +263,13 @@ Request):
   wieder geöffnet worden.
 - **Bau-Tick:** Er ist ein eigener Fahrplan-Term. `next_day_plan_window_tick`
   gilt nur, solange es Rollenagenten gibt.
+- **Phase `Closing` im Fahrplan:** Solange ein Fenster in `Closing` steht,
+  nennt `Businesses::next_event_tick` den Tick `now`; der Ereignissprung geht
+  dann Tick für Tick wie der volle Lauf. Sonst konnte ein Eingriff außerhalb
+  des Zeitplans (Wegzug der letzten Wartenden) die Freigabe im
+  Ereignissprung verzögern (Review; Test
+  `despawn_during_closing_matches_fast_path`). Die Phase dauert nur, solange
+  jemand zu bedienen ist.
 - **`closed_days`** zählt beim Bau des Tages. `heute_geschlossen` kommt
   deshalb aus dem Öffnungsplan des Tages (`business_closed_on`), nicht aus
   einer Differenz.
@@ -341,7 +348,23 @@ Zu Notiz 0025 und #49-Final:
   - `restkunden_max_min` höchstens 10 (Auflösung des Rasters).
   - `ladenschluss_abbrueche` 2 je Tag, samstags 5. Das sind gekehrte
     Untätige; ein echter Abbruch mit `ShopClosing` kommt auf Seed 1 nicht
-    vor.
+    vor, über die Seeds 1–36 genau einmal. Belegt ist er durch Tests im
+    Testviertel (`closing_returns_goods_once_and_customer_leaves` mit
+    `close_at`, `shop_closing_abort_matches_fast_path` über den Fahrplan
+    nach Wegzug des Bäckers).
+  - **„Mitakteur fehlt“ durch die zweite Theke (O8):** Über die Seeds 1–36
+    gibt es 57 Abbrüche „Mitakteur fehlt“ in 32 Läufen, in der Basis 0, ohne
+    `bakery_counter_2` ebenfalls 0 (dann verletzen alle Läufe aber
+    `ShiftAttendance`). Ursache: Der Ruf gilt je Theke (`CallKey` mit
+    Objekt). Kommt eine zweite Kundin, ruft die Schlange den anderen Bäcker
+    an `bakery_counter_2`; er bricht dafür `oven.bake` ab. Nimmt der erste
+    Bäcker die Kundin an `bakery_counter_1`, wird der Ruf zurückgezogen, ein
+    schon angenommener Ruf wird aber trotzdem angetreten (Notiz zu #48,
+    verworfene Alternative 1). Der gerufene Bäcker wartet dann
+    `partner_wait_minutes` (10 min) an der leeren Theke und bricht mit
+    „Mitakteur fehlt“ ab. Kosten je Fall: ein abgebrochenes Backen und rund
+    10 Minuten Leerlauf. Das Warten ist `checkout.pay` mit Pflicht-Tag und
+    zählt in `ShiftAttendance` als Arbeit; die Kennzahl sieht es nicht.
   - Laufkundschaft 260 € bzw. 220 € je Öffnungstag.
   - `ausverkauft_min` ist über die Seeds 1–36 an allen Tagen für alle
     Waren 0, auch für Frühstück zwischen 07 und 09 Uhr.
@@ -402,6 +425,14 @@ Zu Notiz 0025 und #49-Final:
     bräuchte ein eigenes Merkmal.
   - **`GoodsRules`** ist nach dem Ende von `restock_on_demand` eine leere
     Hülle; 2.15 (Tragkapazität) füllt oder entfernt sie.
+  - **Zurückgezogener Ruf an der zweiten Theke:** Der gerufene Bäcker
+    sollte umkehren, wenn die Kundin anderswo bedient wird, statt
+    10 Minuten am Slot zu warten (oder der Ruf geht je Schlange statt je
+    Theke). Das berührt die Entscheidung aus #48 und ändert Hashes und
+    Snapshots; als Folge-Issue vorgesehen.
+  - **Echte Ladenschluss-Abbrüche im Viertel** sind selten (siehe oben).
+    Den Weg mit Rückgabe im Viertel prüfen nur Fixtures und erzwungene
+    Proben.
   - **Lieferausfall:** Getestet sind Ausverkauft-Minuten, keine Bestellung
     und die Wiederaufnahme. „`kiosk.snack` ist dann kein Kandidat“ hat
     keinen eigenen Test.
