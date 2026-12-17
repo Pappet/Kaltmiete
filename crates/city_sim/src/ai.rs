@@ -538,6 +538,28 @@ impl NeedCurves {
     }
 }
 
+/// Gruppiert die Orte eines Viertels nach dem Schlüssel `select` (Einheit
+/// oder Gebäude) und trägt je Ort die aufsteigende Liste seiner Gruppe ein.
+/// Orte ohne Schlüssel bekommen keinen Eintrag.
+fn group_places(
+    layout: &DistrictLayout,
+    select: impl Fn(&PlaceMeta) -> Option<&String>,
+    out: &mut BTreeMap<PlaceId, Vec<PlaceId>>,
+) {
+    let mut groups: BTreeMap<&String, Vec<PlaceId>> = BTreeMap::new();
+    for &place in layout.place_ids().values() {
+        if let Some(key) = layout.place_meta(place).and_then(&select) {
+            groups.entry(key).or_default().push(place);
+        }
+    }
+    for mut places in groups.into_values() {
+        places.sort_unstable();
+        for &place in &places {
+            out.insert(place, places.clone());
+        }
+    }
+}
+
 /// Alle Viertel-Layouts mit Zuordnung `PlaceId` → Viertel, für Metadaten,
 /// Zugang und Wegsuche.
 ///
@@ -547,6 +569,12 @@ impl NeedCurves {
 pub struct PlaceIndex {
     layouts: BTreeMap<String, DistrictLayout>,
     district_of: BTreeMap<PlaceId, String>,
+    /// Orte derselben Einheit je Ort, aufsteigend; nur Orte mit Einheit.
+    /// Einmal beim Aufbau gerechnet: [`Self::places_in_unit`] läuft in jeder
+    /// Bewertung mehrfach (Profil #52: vorher rund 15 % der Rechenzeit).
+    unit_places: BTreeMap<PlaceId, Vec<PlaceId>>,
+    /// Orte desselben Gebäudes je Ort, aufsteigend; nur Orte mit Gebäude.
+    building_places: BTreeMap<PlaceId, Vec<PlaceId>>,
 }
 
 impl PlaceIndex {
@@ -557,6 +585,12 @@ impl PlaceIndex {
                 for &place in layout.place_ids().values() {
                     index.district_of.insert(place, id.clone());
                 }
+                group_places(layout, |m| m.unit_id.as_ref(), &mut index.unit_places);
+                group_places(
+                    layout,
+                    |m| m.building_id.as_ref(),
+                    &mut index.building_places,
+                );
                 index.layouts.insert(id.clone(), layout.clone());
             }
         }
@@ -654,30 +688,12 @@ impl PlaceIndex {
 
     /// Alle Orte, die `select` für die Metadaten liefert, im selben Viertel wie
     /// `place`, aufsteigend nach `PlaceId`.
-    fn places_matching(
-        &self,
-        place: PlaceId,
-        select: impl Fn(&PlaceMeta) -> Option<&String>,
-    ) -> Vec<PlaceId> {
-        let Some(layout) = self.layout_of(place) else {
-            return Vec::new();
-        };
-        let Some(key) = layout.place_meta(place).and_then(&select) else {
-            return Vec::new();
-        };
-        let mut out: Vec<PlaceId> = layout
-            .place_ids()
-            .values()
-            .copied()
-            .filter(|&p| layout.place_meta(p).and_then(&select) == Some(key))
-            .collect();
-        out.sort_unstable();
-        out
-    }
-
     /// Alle Orte im selben Gebäude.
     pub fn places_in_building(&self, place: PlaceId) -> Vec<PlaceId> {
-        self.places_matching(place, |m| m.building_id.as_ref())
+        self.building_places
+            .get(&place)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Alle Orte aller Viertel, aufsteigend nach `PlaceId`.
@@ -708,8 +724,10 @@ impl PlaceIndex {
 
     /// Alle Orte in derselben Einheit (Wohnung, Laden) oder nur `place` selbst.
     pub fn places_in_unit(&self, place: PlaceId) -> Vec<PlaceId> {
-        let unit = self.places_matching(place, |m| m.unit_id.as_ref());
-        if unit.is_empty() { vec![place] } else { unit }
+        self.unit_places
+            .get(&place)
+            .cloned()
+            .unwrap_or_else(|| vec![place])
     }
 
     /// Ausgänge der Einheit von `place` (Issue #51, Entwurf 7.3, K8): Orte
@@ -721,7 +739,7 @@ impl PlaceIndex {
         let Some(layout) = self.layout_of(place) else {
             return Vec::new();
         };
-        let unit = self.places_matching(place, |m| m.unit_id.as_ref());
+        let unit = self.unit_places.get(&place).map_or(&[][..], Vec::as_slice);
         let mut exits: Vec<PlaceId> = unit
             .iter()
             .flat_map(|&p| layout.graph().neighbors(p))
