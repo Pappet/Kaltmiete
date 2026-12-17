@@ -1553,3 +1553,175 @@ fn closed_today_without_staff_in_metrics() {
         assert!(csv.contains(&format!("{day},heute_geschlossen,mini/kiosk,0\n")));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Haushalte (Issue #52)
+// ---------------------------------------------------------------------------
+
+/// Entwurf 10: In `mini` ohne Haushaltsaufgaben sind die neuen Kennzahlen 0
+/// bzw. leer; Bezieher, Vorrat je Haushalt und Notunterkunft stehen immer im
+/// CSV, Aufgaben- und Tafelzeilen nur mit Werten.
+#[test]
+fn household_metrics_in_csv() {
+    let registry = registry();
+    let report = run(&config(1, Vec::new()), &registry).unwrap();
+    let h = &report.days[0].household;
+    assert!(h.chores_assigned.is_empty() && h.chores_opened.is_empty());
+    assert!(h.chores_done.is_empty() && h.chores_reassigned.is_empty());
+    assert!(h.chores_duplicate.is_empty() && h.chores_expired.is_empty());
+    assert!(h.food_bank_portions.is_empty());
+    assert_eq!((h.benefit_recipients, h.shelter_with_home), (0, 0));
+    let flats: BTreeSet<String> = registry
+        .district("mini")
+        .unwrap()
+        .buildings
+        .iter()
+        .flat_map(|b| &b.units)
+        .filter(|u| matches!(u.occupancy, Some(city_content::Occupancy::Household { .. })))
+        .map(|u| format!("mini/{}", u.id))
+        .collect();
+    assert_eq!(h.pantry.keys().cloned().collect::<BTreeSet<_>>(), flats);
+    assert!(h.pantry.values().all(|&n| n == 0));
+    let csv = report.to_csv();
+    assert!(csv.contains("\n1,sozialleistung_bezieher,,0\n"), "{csv}");
+    assert!(csv.contains("\n1,notunterkunft_mit_wohnung,,0\n"));
+    assert!(csv.contains(&format!("\n1,vorrat,{},0\n", flats.first().unwrap())));
+    for metric in ["aufgaben_verteilt", "aufgaben_doppelt", "tafel_ausgaben"] {
+        assert!(!csv.contains(&format!(",{metric},")), "{metric}");
+    }
+}
+
+/// Entwurf 10, 14.2: Verbrauch nach Quelle ist je Quelle die Summe des
+/// Tagesverbrauchs der Waren mit dem Tag der Quelle; heute isst `mini` nur
+/// Gekauftes (Tag `food`).
+#[test]
+fn consumed_by_source_matches_counters() {
+    let registry = registry();
+    let report = run(&config(2, Vec::new()), &registry).unwrap();
+    for d in &report.days {
+        let tagged = |tag: &str| -> u64 {
+            d.goods
+                .consumed
+                .iter()
+                .filter(|(good, _)| registry.goods[*good].tags.iter().any(|t| t == tag))
+                .map(|(_, n)| n)
+                .sum()
+        };
+        assert!(tagged("food") > 0, "Tag {}: {:?}", d.day, d.goods.consumed);
+        let source = |s: &str| d.household.consumed_by_source.get(s).copied().unwrap_or(0);
+        assert_eq!(source("gekauft"), tagged("food"), "Tag {}", d.day);
+        assert_eq!(source("gekocht"), 0);
+        assert_eq!(source("tafel"), 0);
+        let csv = report.to_csv();
+        assert!(csv.contains(&format!(
+            "\n{},verbrauch_quelle,gekauft,{}\n",
+            d.day,
+            source("gekauft")
+        )));
+    }
+}
+
+/// Entwurf 10: Tagesdifferenzen der Aufgabenzähler je Art (verfallen über
+/// alle Gründe) und Tafel-Portionen je Haushalt, nur Einträge > 0; ein
+/// Haushalt ohne Schlüssel (nicht vom Start) erscheint mit roher ID.
+#[test]
+fn household_metrics_are_daily_differences() {
+    use city_sim::household::ExpireReason;
+    let a = HouseholdId::new(11);
+    let b = HouseholdId::new(12);
+    let keys = BTreeMap::from([(a, "mini/a_flat_1".to_owned())]);
+    let mut before = ChoreCounters::default();
+    before.assigned.insert(HouseholdKind::Groceries, 1);
+    before.done.insert(HouseholdKind::Groceries, 4);
+    before.food_bank_portions.insert(a, 2);
+    let mut after = before.clone();
+    after.assigned.insert(HouseholdKind::Groceries, 3);
+    after.assigned.insert(HouseholdKind::FoodBank, 1);
+    after
+        .expired
+        .insert((HouseholdKind::Groceries, ExpireReason::NoOneAvailable), 1);
+    after
+        .expired
+        .insert((HouseholdKind::Groceries, ExpireReason::CannotAfford), 2);
+    after.food_bank_portions.insert(a, 6);
+    after.food_bank_portions.insert(b, 1);
+    let m = chore_metrics(&before, &after, &keys);
+    assert_eq!(
+        m.chores_assigned,
+        BTreeMap::from([("food_bank".to_owned(), 1), ("groceries".to_owned(), 2)])
+    );
+    assert_eq!(
+        m.chores_expired,
+        BTreeMap::from([("groceries".to_owned(), 3)])
+    );
+    assert!(m.chores_done.is_empty() && m.chores_opened.is_empty());
+    assert_eq!(
+        m.food_bank_portions,
+        BTreeMap::from([
+            ("household#12".to_owned(), 1),
+            ("mini/a_flat_1".to_owned(), 4)
+        ])
+    );
+}
+
+/// Entwurf 10: `notunterkunft_mit_wohnung` zählt den Beginn eines Tasks an
+/// einem Objekt der Notunterkunft nur bei Bewohnern mit Wohnung.
+#[test]
+fn shelter_with_home_counts_housed_starts_only() {
+    let registry = registry();
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let shelter = shelter_places(&registry, &["mini".to_owned()]);
+    let layout = registry.district_layout("mini").unwrap();
+    assert_eq!(
+        shelter,
+        BTreeSet::from(["shelter_dorm", "shelter_bath"].map(|k| layout.place_id(k).unwrap()))
+    );
+    let housed = *sim
+        .world()
+        .resource::<Households>()
+        .0
+        .values()
+        .next()
+        .unwrap()
+        .members
+        .first()
+        .unwrap();
+    let ev = |agent: AgentId, object: &str, kind: TaskEventKind| TaskEvent {
+        at: SimTime::at(0, 22, 0),
+        agent,
+        task_id: "bed.sleep".into(),
+        step: 0,
+        object_id: Some(city_sim::object_id("mini", object)),
+        interaction_id: Some("bed.sleep".into()),
+        kind,
+    };
+    let started = TaskEventKind::Started { route_ticks: 0 };
+    assert!(uses_shelter_with_home(
+        &sim,
+        &shelter,
+        &ev(housed, "shelter_bed_1", started.clone())
+    ));
+    // Andere Ereignisse, Betten außerhalb, Agenten ohne Wohnung zählen nicht.
+    assert!(!uses_shelter_with_home(
+        &sim,
+        &shelter,
+        &ev(housed, "shelter_bed_1", TaskEventKind::Finished)
+    ));
+    let own_bed = layout
+        .placed_objects()
+        .iter()
+        .find(|o| o.object_type == "bed" && !o.key.starts_with("shelter"))
+        .unwrap();
+    assert!(!uses_shelter_with_home(
+        &sim,
+        &shelter,
+        &ev(housed, &own_bed.key, started.clone())
+    ));
+    sim.spawn_agent(AgentId(7));
+    assert!(!uses_shelter_with_home(
+        &sim,
+        &shelter,
+        &ev(AgentId(7), "shelter_bed_1", started)
+    ));
+}
