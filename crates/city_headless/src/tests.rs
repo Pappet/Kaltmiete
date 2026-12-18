@@ -1743,6 +1743,76 @@ fn fast_path_matches_full_run_in_district_with_queues() {
     );
 }
 
+/// Ereignissprung gleich vollem Lauf mit Mängeln (Issue #54, Entwurf 10.2):
+/// `maengel_7_tage` Seed 1 über zwei Tage. Im Fenster liegen drei Ausfälle
+/// ab Start, ihre Meldungen, die Fristen der Eigentümer (8 h und 24 h),
+/// Zuteilung, Fahrt, Reparatur und Zahlung an die Außenwelt; Meldungen und
+/// Reparaturen liegen zwischen den Vergleichspunkten. Gleich sind
+/// `state_hash` alle 5 Spielminuten, die Task-Ereignisse, die Ereignisse der
+/// Instandhaltung und die Buchungen. `--check-determinism` vergleicht
+/// dagegen zwei Läufe mit Sprung.
+#[test]
+fn fast_path_matches_full_run_with_defects() {
+    use city_sim::economy::BookingPurpose;
+    use city_sim::maintenance::MaintenanceEventKind as K;
+    let (config, registry) = scenario("maengel_7_tage.ron");
+    assert_eq!(config.seed, 1);
+    let mut fast = SimWorld::new(config.seed, &registry);
+    let mut full = SimWorld::new(config.seed, &registry);
+    for sim in [&mut fast, &mut full] {
+        for district in &config.districts {
+            sim.populate_district(&registry, district).unwrap();
+        }
+    }
+    let step = 5 * SimTime::TICKS_PER_MINUTE;
+    let end = SimTime::at(2, 0, 0);
+    let (mut fast_events, mut full_events) = (Vec::new(), Vec::new());
+    let (mut fast_maint, mut full_maint) = (Vec::new(), Vec::new());
+    let (mut fast_books, mut full_books) = (Vec::new(), Vec::new());
+    while fast.now() < end {
+        let t = SimTime::from_ticks(fast.now().ticks() + step);
+        fast.run_until(t, true);
+        full.run_until(t, false);
+        assert_eq!(fast.state_hash(), full.state_hash(), "bei {t:?}");
+        fast_events.extend(fast.drain_task_events());
+        full_events.extend(full.drain_task_events());
+        fast_maint.extend(fast.drain_maintenance_events());
+        full_maint.extend(full.drain_maintenance_events());
+        fast_books.extend(fast.drain_bookings());
+        full_books.extend(full.drain_bookings());
+    }
+    assert_eq!(fast_events, full_events);
+    assert_eq!(fast_maint, full_maint);
+    assert_eq!(fast_books, full_books);
+    // Der Lauf deckt ab, was er soll: alle drei Mängel bis zur Zahlung.
+    let count = |f: &dyn Fn(&K) -> bool| fast_maint.iter().filter(|e| f(&e.kind)).count();
+    assert_eq!(count(&|k| matches!(k, K::Failed { .. })), 3);
+    assert_eq!(count(&|k| matches!(k, K::Reported { .. })), 3);
+    assert_eq!(count(&|k| matches!(k, K::Ordered { .. })), 3);
+    assert_eq!(count(&|k| matches!(k, K::Underway { .. })), 3);
+    assert_eq!(count(&|k| matches!(k, K::Repaired { job: Some(_), .. })), 3);
+    // Meldungen und Reparaturen fallen zwischen die Vergleichspunkte.
+    let off_grid = |f: &dyn Fn(&K) -> bool| {
+        fast_maint
+            .iter()
+            .any(|e| f(&e.kind) && e.at.ticks() % step != 0)
+    };
+    assert!(off_grid(&|k| matches!(k, K::Reported { .. })));
+    assert!(off_grid(&|k| matches!(k, K::Repaired { .. })));
+    let paid = fast_books
+        .iter()
+        .filter(|b| matches!(b.purpose, BookingPurpose::Repair { .. }) && b.result.is_ok())
+        .count();
+    assert_eq!(paid, 3);
+    assert_eq!(fast.craft_jobs().counters.done, 3);
+    assert!(
+        fast.schedule_runs() < full.schedule_runs(),
+        "{} gegen {}",
+        fast.schedule_runs(),
+        full.schedule_runs()
+    );
+}
+
 /// Bezeichnung, Weg und Mahlzeiten nach Entwurf #49, 8.3, aus erfundenen
 /// Ereignissen: Ein zusammengesetzter Task aus `tasks.ron` heißt nach seiner
 /// ID und trägt die Tags aus `allowed_in`; der Weg ist die Summe aller
