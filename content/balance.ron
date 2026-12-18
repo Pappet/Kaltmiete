@@ -105,12 +105,20 @@ Balance(
         // nichts anderes sagen (O9: Messung entscheidet). 6 statt 4: Mit 4
         // reichte der Vorrat von Haushalten, die nur samstags einkaufen
         // können (Verkäufer und Pendler, `b_flat_6`), nicht bis zum ersten
-        // Samstag (Messung zu Commit 7 von #52, Seeds 1–36).
+        // Samstag (Messung zu Commit 7 von #52, Seeds 1–36). Ohne Vorgabe
+        // aus Viertel oder Szenario mindestens das Ziel bis zum ersten
+        // Fenstertag (s1, #105, Notiz 0032).
         start_pantry_per_member: 6,
         // Auslöser: Portionen je Mitglied und Tag bis zur nächsten Öffnung.
         // Hunger sinkt rund 6 je Stunde, Kochen bringt 65, also rund 2,2
         // Portionen am Tag, wenn nur gekocht wird (O16).
         daily_portions_per_member: 3,
+        // Auslöser bei verlängerter Deckung bis zum nächsten Fenstertag
+        // (#105, Entwurf 2.5): Portionen je Mitglied und Tag für die Tage
+        // über die nächste Öffnung hinaus. Gemessen (Sonde #105, 45 Läufe)
+        // kochen Haushalte, in denen alle arbeiten, über eine Woche 0,8–0,9
+        // Portionen je Mitglied und Tag (p90 der Zwei-Wochen-Mittel 1,0).
+        extended_daily_portions_per_member: 1,
         // Reserve über den Auslöser hinaus, je Mitglied.
         reserve_per_member: 2,
         // Zusätzliche Tage Deckung, wenn um 04:00 niemand zuständig werden
@@ -136,6 +144,13 @@ Balance(
         reassign_slack_minutes: 60,
         // Letzte Startzeit = letzter Einlass bzw. Schluss minus dieser Rand.
         start_margin_minutes: 10,
+        // Wiedervorlage (#105, E11): Eine untätige Zuständige, die ihre
+        // zugewiesene Aufgabe jetzt nehmen dürfte, entscheidet spätestens
+        // nach so vielen Minuten neu statt nach 10–60 min. Wird eine
+        // reservierte Auslage frei oder kommt die Lieferung, weckt sie sonst
+        // nichts (Diagnose #105: verpasste Samstagsfristen 323 → 98 von rund
+        // 2 300 in 45 Läufen).
+        assigned_idle_recheck_minutes: 5,
         // Tafel: berechtigt, wenn die Haushaltskasse unter Schwelle ×
         // Mitglieder liegt (O2: 50,00 € je Mitglied).
         food_bank_threshold_per_member: 5_000,

@@ -3,10 +3,11 @@
 //   cargo run --release -p city_headless -- --scenario scenarios/last_300.ron --perf days
 //   cargo run --release -p city_headless -- --scenario scenarios/last_300.ron --perf ticks
 // Ergebnisse in docs/perf/m1.md. Der Lasttest misst; das Verhalten prüft das
-// Szenario „Mini-Viertel, 7 Tage“. Erwartungen sind nur die Waren-Erhaltung
-// (#49) und der Ladenschluss (#51, Notiz 0026, O18): dieselben Prüfungen,
-// über zehn Exemplare. Die Haltepunkte des Ladenschlusses ändern die
-// Simulation nicht (gleiche Tages-Hashes); `--perf` misst ohne Erwartungen.
+// Szenario „Mini-Viertel, 7 Tage“. Erwartungen sind die Waren-Erhaltung
+// (#49), der Ladenschluss (#51, Notiz 0026, O18) und seit #105 (Notiz 0032,
+// E6) zwei Grenzen der Hungerfalle über 14 Tage und zehn Exemplare. Die
+// Haltepunkte ändern die Simulation nicht (gleiche Tages-Hashes); `--perf`
+// misst ohne Erwartungen.
 Scenario(
     name: "Lasttest 300 Bewohner, 14 Tage",
     district: "mini",
@@ -17,5 +18,11 @@ Scenario(
         ItemConservation,
         // Randfall-Regel 1 (Issue #51) als Lastprobe über alle Kopien.
         ClosingTime(max_minutes_after_close: 15),
+        // Hungerfalle (#105, Notiz 0032, E6): kein Bewohner länger als 4 h
+        // unter Hunger 5 (Zeile aus #105) und keiner länger als 2 h unter
+        // Energie 10 (wie das Gate „Mini-Viertel, 7 Tage“). Hygiene bleibt
+        // außen vor (#87).
+        CriticalNeeds(needs: ["hunger"], below: 5.0, max_minutes: 240),
+        CriticalNeeds(needs: ["energy"], below: 10.0, max_minutes: 120),
     ],
 )

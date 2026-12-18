@@ -365,7 +365,7 @@ fn gantt_links_tasks_and_decisions() {
     let registry = registry();
     let mut sim = mini(&registry);
     let mut history = History::start(&mut sim);
-    history.advance(&mut sim, SimTime::at(3, 0, 0));
+    history.advance(&mut sim, SimTime::at(4, 0, 0));
 
     let mut linked = 0;
     let mut forced = 0;
@@ -395,9 +395,12 @@ fn gantt_links_tasks_and_decisions() {
     }
     assert!(linked > 50, "{linked}");
     // Die Bäckerei schließt um 13:00; mindestens einmal von Montag bis
-    // Mittwoch steht dann noch jemand im Laden und wird hinausgeführt.
+    // Donnerstag steht dann noch jemand im Laden und wird hinausgeführt.
     // Ein einzelner Tag reicht nicht: Seit dem zweiten Kiosk-Stehtisch
-    // (#93) ist der Montag-Laden um 13:00 auf diesem Seed schon leer.
+    // (#93) ist der Montag-Laden um 13:00 auf diesem Seed schon leer. Seit
+    // #105 (1A, keine Werktagsaufgabe in `b_flat_3`/`b_flat_6`) führt der
+    // Kehraus bei Seed 1 erst am Donnerstag Kundschaft hinaus, wie im
+    // Schlangentest von city_headless.
     assert!(forced > 0, "kein erzwungenes shop.leave");
 
     // Sofortiger Abbruch (Dauer 0) bekommt trotzdem eine 1-Minuten-Marke.

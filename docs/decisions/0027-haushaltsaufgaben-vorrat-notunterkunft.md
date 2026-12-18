@@ -3,6 +3,10 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-17
 - **Phase:** 2 (M2, Aufgabe 2.6, Issue #52)
+- **Ergänzt durch:** 0032 (#105: Ausschluss nach der Frist nur für die
+  Neuverteilung, Wiedervorlage untätiger Zuständiger, Deckung bis zum
+  nächsten Fenstertag, Startvorrat bis zum ersten Fenstertag, Kiosk
+  `groceries` Ziel 160)
 
 ## Kontext
 
@@ -70,6 +74,19 @@ in den Notizen 0021, 0024, 0025 und 0026:
   Ortes. Bedarf je Mitglied: 3 Portionen am Tag (O16) plus 2 Reserve.
   `cover_days` nach Wochentag, ohne Zuständige 1 Tag mehr
   (`open_extra_days`). Ziel gekappt auf 12 je Mitglied.
+  *Nachtrag:* Seit Notiz 0032 (#105, 1A) gilt: Hat heute kein Mitglied ein
+  Fenster, kommt aber in den nächsten 7 Tagen ein Fenstertag, entsteht
+  keine Aufgabe, weder um 04:00 noch spontan, auch nicht im Rückfall
+  Tafel → Kiosk.
+  - Am Fenstertag deckt die Aufgabe bis zum nächsten Fenstertag.
+  - Den Satz 3 je Mitglied gibt es nur bis zur nächsten Öffnung, danach 1
+    (`extended_daily_portions_per_member`).
+  - Für `b_flat_6` samstags ergibt das Auslöser 22 und Ziel 26. Die Kappe
+    12 je Mitglied gilt je Gang (`TakeGoodsForPantry`); über 24 kommt ein
+    Folgekauf.
+  - Die Tage bis zum nächsten Fenstertag kommen aus den erzeugten
+    Tagesplänen und den statischen Öffnungszeiten.
+  - Ohne Fenstertag in 7 Tagen bleibt es bei `open_extra_days`.
 - **Verteilung um 04:00:** Gezählt wird nur, wer heute im passenden
   Planblock mindestens 60 Minuten Zeit hat, während der Ort offen ist,
   und zwar erst 30 Minuten nach dem Arbeitsblock. Rang: Verfügbarkeit,
@@ -80,6 +97,9 @@ in den Notizen 0021, 0024, 0025 und 0026:
 - **Sichtbarkeit statt Strafe:** Den Task hat nur die Zuständige als
   Kandidaten (`may_take`), ab 30 Minuten vor ihrem Fenster. Eine offene
   Aufgabe sieht jedes nicht ausgeschlossene Mitglied.
+  *Nachtrag:* Seit Notiz 0032 (#105, E10) sieht eine offene Aufgabe jedes
+  Mitglied, auch ein ausgeschlossenes. Der Ausschluss sperrt nur noch die
+  Neuverteilung.
 - **Anspruch:** Gleichzeitige Bewerbungen auf eine offene Aufgabe löst
   `resolve_household_claims` vor den Slot-Ansprüchen nach
   `(Ankunft, AgentId)` auf. Wer verliert, fällt aus der Slot-Auflösung
@@ -99,6 +119,11 @@ in den Notizen 0021, 0024, 0025 und 0026:
   verfällt die Aufgabe ohne Ausschluss (siehe Abweichungen). Sonst wird neu
   verteilt, wenn bis zur letzten Startzeit noch 60 Minuten bleiben, oder
   die Aufgabe wird offen oder verfällt.
+  *Nachtrag:* Seit Notiz 0032 (#105, E10) wird sie offen, solange bis zur
+  letzten Startzeit noch `MIN_REMAINING_MINUTES` bleiben, auch wenn alle
+  Mitglieder ausgeschlossen sind (`someone_left` entfällt). Vorher
+  verfielen Einpersonenhaushalte und `b_flat_6` samstags an der ersten
+  verpassten Frist.
 - **Verfall:** `NoOneAvailable`, `ClosedForToday`, `CannotAfford` oder
   `NotEligible` (die beiden letzten ohne Ausschluss, bei der Freigabe wie
   an der Frist). Eine verfallene Art kommt am selben Tag nicht wieder
@@ -108,6 +133,10 @@ in den Notizen 0021, 0024, 0025 und 0026:
 - **Weckruf:** Untätige Zuständige werden beim Zuweisen und Öffnen und
   30 Minuten vor dem Fenster geweckt, nur früher, nie später, nie
   Spieler.
+  *Nachtrag:* Seit Notiz 0032 (#105, E11) gilt außerdem: Findet eine
+  Zuständige mit zugewiesener Aufgabe, die sie jetzt nehmen darf, keinen
+  Kandidaten, wartet sie höchstens `assigned_idle_recheck_minutes` (5)
+  statt 10–60 Minuten.
 - **Bewertung:** Pseudo-Bedürfnis `household` (Gewicht 1 + 0,4 c,
   Dringlichkeit aus der Frist). Geldkosten in der Bewertung gekappt
   (`HOUSEHOLD_MONEY_COST_CAP`). Vorprüfungen vor der Schätzung:
@@ -175,6 +204,9 @@ in den Notizen 0021, 0024, 0025 und 0026:
 - **Startvorrat:** beim Bevölkern nach dem Startbestand der Betriebe, ein
   Batch, Haushalte in `HouseholdId`-Reihenfolge, im `food_store` mit der
   kleinsten `ObjectId`, `CreateReason::Initial`, ohne Buchung.
+  *Nachtrag:* Seit Notiz 0032 (#105, s1) bekommt ein Haushalt ohne
+  Fenster am Starttag mindestens das Ziel bis zum ersten Fenstertag
+  (`b_flat_3`/`b_flat_6` ab Montag 18 statt 12).
 - **`BenefitStats`:** Bezieher je Zahltag, nur bei angenommener Buchung,
   im Hash.
 
@@ -238,6 +270,8 @@ Empfehlungen zugestimmt):
   mit Fenster.
 - **Startvorrat 6 je Mitglied und Kiosk `groceries` mit Ziel 80 und
   stündlicher Lieferung** sind bestätigt (O9, siehe Abweichungen).
+  *Nachtrag:* Seit Notiz 0032 (#105, E13) ist das Ziel 160. Ein
+  verlässlicherer Samstagseinkauf leerte die Auslage sonst am Vormittag.
 - **Rückfall Tafel → Kiosk am selben Tag** auch für Haushalte aus einer
   Person: `check_deadlines` prüft an der Frist zuerst die Erreichbarkeit
   (siehe Abweichungen).
@@ -416,6 +450,17 @@ Release-Test braucht 17 s für die Seeds 1–3, weil jeder Seed zweimal läuft.
 
 - **Verfallene Aufgaben in Pendler-Haushalten** (entschieden, siehe
   „Entscheidungen nach der Messung“; Abhilfe in #101).
+  *Erledigt* mit #105 (umfasst #101, Notiz 0032). Die Annahme unten hielt
+  der Messung nur zum Teil stand:
+  - Der Pendler erledigte offene Werktagsaufgaben zu 41–64 %. Das war vor
+    #105 der größere Einkaufskanal dieser Haushalte.
+  - Der Samstag fiel am Kiosk-Engpass und am Ausschluss nach der Frist
+    aus.
+  - Nach #105 gibt es in `b_flat_3`/`b_flat_6` keine verfallene
+    Einkaufsaufgabe mehr (45 Messläufe). Die Samstags-Ausfallquote ist
+    0 %.
+  - Verfallene Aufgaben außerhalb dieser Haushalte, vor allem `a_flat_4`
+    im Tagschlaf, gehören zu #106.
   - `b_flat_6` (Verkäufer und Pendler) und `b_flat_3` (zwei Pendler)
     bekommen werktags täglich eine offene Aufgabe, die verfällt.
   - Der Pendler ist nach der Schicht erschöpft: `bed.sleep` gewinnt gegen

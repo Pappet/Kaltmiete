@@ -14,10 +14,11 @@
 //! zurück und legt keine Datensätze an; [`HouseholdChores`] bleibt leer.
 
 use crate::ai::{Personality, PlaceIndex};
-use crate::business::CustomerHoursView;
+use crate::business::{BusinessRules, CustomerHoursView};
 use crate::components::PlayerControlled;
 use crate::day_plan::{
     BlockHardness, BlockKind, DAY_PLAN_START_TICK_OF_DAY, DayPlan, DayPlans, Role, RoleCatalog,
+    generate_day_plan,
 };
 use crate::determinism::StateHasher;
 use crate::economy::{AccountId, Ledger};
@@ -27,11 +28,11 @@ use crate::goods::{GoodsCatalog, Item, ItemStatus, Items};
 use crate::objects::{ActiveInteraction, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject};
 use crate::population::{HouseholdMember, Households};
 use crate::scheduler::{AgentIndex, SimLod};
-use crate::world::Clock;
+use crate::world::{Clock, WorldSeed};
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessRule, BindingSource, HouseholdBalance, HouseholdKind, Registry, StepDef, TaskDef,
-    taken_good,
+    AccessRule, BindingSource, HouseholdBalance, HouseholdKind, Registry, RoleDef, StepDef,
+    TaskDef, taken_good,
 };
 use city_core::{AgentId, HouseholdId, Money, PlaceId, SimTime};
 use std::cmp::Reverse;
@@ -232,7 +233,8 @@ impl ExpireReason {
 /// `InProgress::since` und `Done::at` (Zeitpunkte von Beginn und Buchung).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChoreStatus {
-    /// Offen: jedes nicht ausgeschlossene Mitglied darf, wer zuerst kommt.
+    /// Offen: jedes Mitglied darf, auch ein ausgeschlossenes (#105, E10);
+    /// wer zuerst kommt.
     /// `until` = letzte Startzeit.
     Open { until: SimTime },
     /// Zuständig ist genau `agent`; Frist `deadline` (Beginn bis dahin).
@@ -332,14 +334,52 @@ pub struct HouseholdDay {
     pub current: Option<Chore>,
     /// Arten, die heute verfallen sind; sie werden heute nicht mehr angelegt.
     pub tried: BTreeSet<HouseholdKind>,
-    /// Mitglieder, die heute keine Haushaltsaufgabe mehr bekommen (Frist
-    /// verpasst, abgebrochen). Gilt für alle Arten des Tages.
+    /// Mitglieder, die heute keine Zuweisung mehr bekommen (Frist verpasst,
+    /// abgebrochen). Gilt für alle Arten des Tages, aber nur für die
+    /// Neuverteilung: Eine offene Aufgabe dürfen auch sie nehmen (#105, E10).
     pub excluded: BTreeSet<AgentId>,
     /// Heute erledigte Aufgaben (höchstens `household.max_chores_per_day`).
     pub done: u32,
     /// Um 04:00 konnte kein Mitglied zuständig werden; das Ziel deckt dann
     /// `open_extra_days` mehr (Entwurf 5.3).
     pub unreliable: bool,
+    /// Deckung des Tages, um 04:00 für die dort betrachtete Art berechnet
+    /// (#105, 1A, Entwurf 2.6); `None` ohne Haushaltsart im Content.
+    pub cover: Option<DayCover>,
+}
+
+/// Deckung eines Tages (#105, 1A, Entwurf 2.2, 2.6): um 04:00 aus der
+/// Vorschau auf Fenstertage ([`days_to_window_day`]) berechnet, an jedem Tag.
+/// Der spontane Bedarf liest sie für dieselbe Art, statt die Vorschau im
+/// 5-Minuten-Takt neu zu rechnen; für eine andere Art (Rückfall Tafel →
+/// Kiosk) rechnet er die Menge wie bisher und prüft die Sperre 1A selbst
+/// ([`waits_for_window_day`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DayCover {
+    /// Art, für die die Deckung gilt (gewählte Art, sonst der Kiosk).
+    pub kind: HouseholdKind,
+    /// Tage Deckung: mit Fenster heute bis zum nächsten Fenstertag (ohne
+    /// Fenstertag in 7 Tagen bis zur nächsten Öffnung); ohne Fenster heute
+    /// bis zum nächsten Fenstertag, ohne Fenstertag in 7 Tagen bis zur
+    /// nächsten Öffnung plus `open_extra_days` (Rückfall wie vor #105).
+    pub days: u32,
+    /// Davon Tage mit vollem Satz `daily_portions_per_member` (Mengenregel
+    /// E12): bei Deckung aus der Vorschau die Tage bis zur nächsten Öffnung,
+    /// im Rückfall alle.
+    pub full_rate_days: u32,
+    /// Heute hat kein Mitglied ein Fenster, aber in den nächsten 7 Tagen
+    /// kommt ein Fenstertag: Heute wird keine Aufgabe angelegt, weder um
+    /// 04:00 noch spontan (1A).
+    pub wait: bool,
+}
+
+impl DayCover {
+    fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.kind.hash_tag());
+        h.write_u64(u64::from(self.days));
+        h.write_u64(u64::from(self.full_rate_days));
+        h.write_u64(u64::from(self.wait));
+    }
 }
 
 impl HouseholdDay {
@@ -368,6 +408,13 @@ impl HouseholdDay {
             Some(chore) => {
                 h.write_u64(1);
                 chore.hash_into(h);
+            }
+            None => h.write_u64(0),
+        }
+        match &self.cover {
+            Some(cover) => {
+                h.write_u64(1);
+                cover.hash_into(h);
             }
             None => h.write_u64(0),
         }
@@ -436,8 +483,9 @@ impl HouseholdChores {
 
     /// Darf `agent` (Mitglied von `household`) den Task der Art `kind` jetzt
     /// wählen? (Entwurf 5.5) Die Zuständige ab [`LEAD_MINUTES`] vor ihrem
-    /// Fenster, wer sie begonnen hat, oder bei offener Aufgabe jedes nicht
-    /// ausgeschlossene Mitglied.
+    /// Fenster, wer sie begonnen hat, oder bei offener Aufgabe jedes
+    /// Mitglied, auch ein ausgeschlossenes (#105, E10: der Ausschluss sperrt
+    /// nur die Zuweisung).
     pub fn may_take(
         &self,
         household: HouseholdId,
@@ -456,7 +504,7 @@ impl HouseholdChores {
                 a == agent && now + minutes(LEAD_MINUTES) >= from
             }
             ChoreStatus::InProgress { agent: a, .. } => a == agent,
-            ChoreStatus::Open { .. } => !day.excluded.contains(&agent),
+            ChoreStatus::Open { .. } => true,
             ChoreStatus::Done { .. } | ChoreStatus::Expired { .. } => false,
         }
     }
@@ -701,6 +749,103 @@ pub fn place_windows(world: &World, kind: &ChoreKind, home: PlaceId, day: u64) -
     normalize(segs)
 }
 
+/// Ortsfenster einer Art an einem künftigen Tag `day` nur aus den
+/// Öffnungszeiten (Vorschau, Entwurf #105, 2.4): Kundenfenster gibt es nur
+/// für heute und morgen (Issue #51). Für Verkaufsräume von Betrieben `open ..
+/// close − last_entry − margin`, bei normalem Dienst also das Kundenfenster;
+/// sonst wie [`place_windows`] `open .. close − margin`, ohne Öffnungszeiten
+/// den ganzen Tag.
+fn static_place_windows(world: &World, kind: &ChoreKind, home: PlaceId, day: u64) -> Vec<Segment> {
+    let places = world.resource::<PlaceIndex>();
+    let hours = &world.resource::<CustomerHoursView>().0;
+    let margin = world.resource::<ChoreRules>().balance.start_margin_minutes;
+    let last_entry = u16::try_from(
+        world.resource::<BusinessRules>().last_entry_ticks / SimTime::TICKS_PER_MINUTE,
+    )
+    .unwrap_or(MINUTES_PER_DAY);
+    let weekday = SimTime::at(day, 0, 0).weekday();
+    let mut segs = Vec::new();
+    for place in places.places_of_kind(home, &kind.place_kinds) {
+        let cut = if hours.windows.contains_key(&place) {
+            last_entry.saturating_add(margin)
+        } else {
+            margin
+        };
+        match places.meta(place).and_then(|m| m.opening_hours.as_ref()) {
+            None => segs.push(Segment::new(0, MINUTES_PER_DAY.saturating_sub(cut))),
+            Some(h) if h.days.is_empty() || h.days.contains(&weekday) => {
+                if h.open_minute < h.close_minute {
+                    segs.push(Segment::new(
+                        h.open_minute,
+                        h.close_minute.saturating_sub(cut),
+                    ));
+                } else {
+                    segs.push(Segment::new(h.open_minute, MINUTES_PER_DAY));
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    normalize(segs)
+}
+
+/// Tage bis zum nächsten Fenstertag nach `day` (1..=7) für die Art `kind`
+/// (Entwurf #105, 2.2, 2.4): ein Tag, an dem ein Mitglied aus `members` laut
+/// erzeugtem Tagesplan (`generate_day_plan`, rein, ohne `AgentRng`)
+/// mindestens `min_window_minutes` im passenden Block hat, während der Ort
+/// nach seinen Öffnungszeiten offen ist ([`static_place_windows`]). Dieselbe
+/// Bedingung wie in [`best_candidate`] um 04:00. `None`: keiner in 7 Tagen.
+pub fn days_to_window_day(
+    world: &World,
+    kind: &ChoreKind,
+    home: PlaceId,
+    members: &[AgentId],
+    day: u64,
+) -> Option<u32> {
+    first_window_day(world, kind, home, members, day, 1..=7)
+}
+
+/// Erster Abstand `d` aus `offsets`, für den `day + d` ein Fenstertag ist
+/// (Prädikat wie in [`days_to_window_day`]). Mit `0..=0` prüft der
+/// Startvorrat den Starttag selbst (s1).
+fn first_window_day(
+    world: &World,
+    kind: &ChoreKind,
+    home: PlaceId,
+    members: &[AgentId],
+    day: u64,
+    offsets: std::ops::RangeInclusive<u32>,
+) -> Option<u32> {
+    let seed = world.resource::<WorldSeed>().0;
+    let index = &world.resource::<AgentIndex>().0;
+    let roles = &world.resource::<RoleCatalog>().roles;
+    let bal = &world.resource::<ChoreRules>().balance;
+    let mut ordered = members.to_vec();
+    ordered.sort_unstable();
+    let role_defs: Vec<(AgentId, &RoleDef)> = ordered
+        .into_iter()
+        .filter_map(|agent| {
+            let entity = *index.get(&agent)?;
+            let role = world.get::<Role>(entity)?;
+            Some((agent, roles.get(&role.role_id)?))
+        })
+        .collect();
+    offsets.into_iter().find(|&d| {
+        let target = day + u64::from(d);
+        let windows = static_place_windows(world, kind, home, target);
+        !windows.is_empty()
+            && role_defs.iter().any(|&(agent, role)| {
+                let plan = generate_day_plan(seed, agent, target, role);
+                total(&availability(
+                    &plan,
+                    &kind.allowed_in,
+                    &windows,
+                    bal.after_shift_minutes,
+                )) >= bal.min_window_minutes
+            })
+    })
+}
+
 /// Hat ein Ort der Art an `day` nach seinen Öffnungszeiten offen? Für
 /// künftige Tage gibt es noch keine Kundenfenster (Issue #51 baut nur heute
 /// und morgen, morgen erst nach 04:00).
@@ -730,16 +875,27 @@ pub fn cover_days(world: &World, kind: &ChoreKind, home: PlaceId, day: u64) -> u
         .unwrap_or(7)
 }
 
-/// Auslöser: Portionen je Mitglied und Tag mal Mitglieder mal Deckung.
-pub fn trigger(bal: &HouseholdBalance, members: u32, cover: u32) -> u32 {
+/// Auslöser (Mengenregel, Entwurf #105, 2.5): für die ersten
+/// `full_rate_days` Tage der Deckung `daily_portions_per_member`, für die
+/// übrigen `cover − full_rate_days` Tage `extended_daily_portions_per_member`
+/// Portionen je Mitglied und Tag. Mit `full_rate_days >= cover` ist das die
+/// Formel aus #52: Portionen je Mitglied und Tag mal Mitglieder mal Deckung.
+pub fn trigger(bal: &HouseholdBalance, members: u32, cover: u32, full_rate_days: u32) -> u32 {
+    let full = full_rate_days.min(cover);
     bal.daily_portions_per_member
         .saturating_mul(members)
-        .saturating_mul(cover)
+        .saturating_mul(full)
+        .saturating_add(
+            bal.extended_daily_portions_per_member
+                .saturating_mul(members)
+                .saturating_mul(cover - full),
+        )
 }
 
 /// Ziel: Auslöser plus Reserve je Mitglied.
-pub fn target(bal: &HouseholdBalance, members: u32, cover: u32) -> u32 {
-    trigger(bal, members, cover).saturating_add(bal.reserve_per_member.saturating_mul(members))
+pub fn target(bal: &HouseholdBalance, members: u32, cover: u32, full_rate_days: u32) -> u32 {
+    trigger(bal, members, cover, full_rate_days)
+        .saturating_add(bal.reserve_per_member.saturating_mul(members))
 }
 
 /// Eigene Zutaten eines Haushalts in Portionen: Posten mit Tag
@@ -789,7 +945,9 @@ pub const FOOD_STORE_TAG: &str = "food_store";
 /// Mitglieder Portionen der Einkaufsware ([`ChoreKind::good`] der Art
 /// [`HouseholdKind::Groceries`]) als eigene Ware im Objekt mit Tag
 /// [`FOOD_STORE_TAG`] und der kleinsten `ObjectId` der Wohnung,
-/// `CreateReason::Initial`, ohne Buchung. Haushalte in `HouseholdId`-
+/// `CreateReason::Initial`, ohne Buchung. Ohne Vorgabe bekommt ein Haushalt
+/// ohne Fenster am Starttag mindestens das Ziel bis zum ersten Fenstertag
+/// ([`start_pantry_target`], #105 s1). Haushalte in `HouseholdId`-
 /// Reihenfolge, ein Batch; aufzurufen nach dem Startbestand der Betriebe,
 /// damit die Item-IDs fest liegen. Ohne Einkaufsaufgabe im Content, ohne
 /// Kühlschrank oder mit Menge 0 entsteht nichts.
@@ -814,7 +972,14 @@ pub(crate) fn stock_start_pantry(world: &mut World, households: &[(HouseholdId, 
         for (id, per_member) in ordered {
             let Some(hh) = all.0.get(&id) else { continue };
             let members = u32::try_from(hh.members.len()).unwrap_or(u32::MAX);
-            let qty = per_member.unwrap_or(default).saturating_mul(members);
+            let qty = match per_member {
+                Some(n) => n.saturating_mul(members),
+                None => default.saturating_mul(members).max(start_pantry_target(
+                    world,
+                    hh.home,
+                    &hh.members,
+                )),
+            };
             if qty == 0 {
                 continue;
             }
@@ -847,6 +1012,29 @@ pub(crate) fn stock_start_pantry(world: &mut World, households: &[(HouseholdId, 
     }
     let applied = world.resource_mut::<Items>().apply(&changes);
     debug_assert!(applied.is_ok(), "Startvorrat abgelehnt: {applied:?}");
+}
+
+/// Startvorrat nach s1 (#105, Entwurf 2.2, 2.5): Hat am Starttag (Tag der
+/// Uhr beim Bevölkern) kein Mitglied ein Fenster für den Kiosk, kommt aber
+/// in den nächsten 7 Tagen ein Fenstertag, das Ziel mit Deckung bis dorthin
+/// und vollem Satz bis zur nächsten Öffnung (`b_flat_6` ab Montag: Deckung
+/// 5, davon 1 Tag, also 18). Sonst 0. Fenster nach demselben Prädikat wie
+/// die Vorschau (erzeugter Plan, statische Öffnungszeiten).
+fn start_pantry_target(world: &World, home: PlaceId, members: &[AgentId]) -> u32 {
+    let rules = world.resource::<ChoreRules>();
+    let Some(spec) = rules.kinds.get(&HouseholdKind::Groceries) else {
+        return 0;
+    };
+    let day = world.resource::<Clock>().now.day();
+    if first_window_day(world, spec, home, members, day, 0..=0).is_some() {
+        return 0;
+    }
+    let Some(cover) = days_to_window_day(world, spec, home, members, day) else {
+        return 0;
+    };
+    let n = u32::try_from(members.len()).unwrap_or(u32::MAX);
+    let open = cover_days(world, spec, home, day).min(cover);
+    target(&rules.balance, n, cover, open)
 }
 
 /// Fehlmenge bis zum Ziel der aktiven Aufgabe; 0 ohne aktive Aufgabe.
@@ -1083,6 +1271,75 @@ pub fn household_tick(world: &mut World) {
     wake_before_window(world, now);
 }
 
+/// Deckung des Tages `day` für die Art `kind` (#105, 1A, Entwurf 2.2, 2.6):
+/// mit Fenster heute (`!unreliable`) bis zum nächsten Fenstertag, mit vollem
+/// Satz bis zur nächsten Öffnung; ohne Fenster heute und mit Fenstertag
+/// voraus bis dorthin, ohne Aufgabe (`wait`); ohne Fenstertag in 7 Tagen wie
+/// vor #105 bis zur nächsten Öffnung, ohne Fenster heute plus
+/// `open_extra_days`, alles mit vollem Satz.
+fn day_cover(
+    world: &World,
+    bal: &HouseholdBalance,
+    kind: HouseholdKind,
+    spec: &ChoreKind,
+    hh: &HouseholdView,
+    day: u64,
+    unreliable: bool,
+) -> DayCover {
+    let open = cover_days(world, spec, hh.home, day);
+    let (days, full_rate_days, wait) = match (
+        days_to_window_day(world, spec, hh.home, &hh.members, day),
+        unreliable,
+    ) {
+        // Ein Fenstertag ist ein Öffnungstag, also `d >= open`.
+        (Some(d), false) => (d.max(open), open, false),
+        (Some(d), true) => (d, open.min(d), true),
+        (None, false) => (open, open, false),
+        (None, true) => {
+            let days = open + bal.open_extra_days;
+            (days, days, false)
+        }
+    };
+    DayCover {
+        kind,
+        days,
+        full_rate_days,
+        wait,
+    }
+}
+
+/// Zuständige wie um 04:00 (Entwurf 5.4): bestes Mitglied über den ganzen
+/// Tag, ohne Ausschlüsse, mit `min_window_minutes`. `None` ohne Fenster
+/// heute oder ohne Kandidaten (dann gilt der Tag als `unreliable`).
+fn dawn_candidate(
+    world: &World,
+    bal: &HouseholdBalance,
+    spec: &ChoreKind,
+    hh: &HouseholdView,
+    windows: &[Segment],
+    day: u64,
+) -> Option<(AgentId, u16, u16)> {
+    let last = last_start(windows)?;
+    let members = member_availability(world, spec, hh, windows, day, 0, &BTreeSet::new());
+    best_candidate(bal, &members, bal.min_window_minutes, last)
+}
+
+/// Sperre 1A für eine andere Art als die um 04:00 betrachtete (Rückfall
+/// Tafel → Kiosk oder umgekehrt): Hat heute kein Mitglied ein Fenster für
+/// `spec` und kommt in 7 Tagen ein Fenstertag? Dieselbe Prüfung wie in
+/// [`day_cover`] (`wait`), rein und ohne `AgentRng`.
+fn waits_for_window_day(
+    world: &World,
+    bal: &HouseholdBalance,
+    spec: &ChoreKind,
+    hh: &HouseholdView,
+    day: u64,
+) -> bool {
+    let windows = place_windows(world, spec, hh.home, day);
+    dawn_candidate(world, bal, spec, hh, &windows, day).is_none()
+        && days_to_window_day(world, spec, hh.home, &hh.members, day).is_some()
+}
+
 /// Verteilung um 04:00 (Entwurf 5.4) für jeden Haushalt nach `HouseholdId`.
 fn distribute(world: &mut World, now: SimTime) {
     let day = now.day();
@@ -1126,24 +1383,25 @@ fn distribute(world: &mut World, now: SimTime) {
         let mut best = None;
         let mut unreliable = false;
         if let Some((_, spec, windows)) = &probe {
-            if let Some(last) = last_start(windows) {
-                let members =
-                    member_availability(world, spec, &hh, windows, day, 0, &BTreeSet::new());
-                best = best_candidate(&bal, &members, bal.min_window_minutes, last);
-            }
+            best = dawn_candidate(world, &bal, spec, &hh, windows, day);
             unreliable = best.is_none();
         }
+        // Deckung des Tages aus der Vorschau (#105, 1A, Entwurf 2.6).
+        let cover = probe
+            .as_ref()
+            .map(|&(kind, spec, _)| day_cover(world, &bal, kind, spec, &hh, day, unreliable));
         let mut record = HouseholdDay {
             day,
             unreliable,
+            cover,
             ..HouseholdDay::default()
         };
-        // 4. Auslöser, 5.–7. offen oder zugewiesen.
-        if let Some((kind, spec, windows)) = chosen {
+        // 4. Auslöser, 5.–7. offen oder zugewiesen. Ohne Fenster heute und
+        // mit einem Fenstertag voraus keine Aufgabe (1A).
+        if let (Some((kind, _, windows)), Some(cover)) = (chosen, cover.filter(|c| !c.wait)) {
             let last = last_start(&windows).expect("nicht leer");
-            let cover = cover_days(world, spec, hh.home, day)
-                + if unreliable { bal.open_extra_days } else { 0 };
-            if pantry_stock(world, id) < trigger(&bal, hh.n(), cover) {
+            let (cover, full) = (cover.days, cover.full_rate_days);
+            if pantry_stock(world, id) < trigger(&bal, hh.n(), cover, full) {
                 let status = match best {
                     Some((agent, from, deadline)) => ChoreStatus::Assigned {
                         agent,
@@ -1159,7 +1417,7 @@ fn distribute(world: &mut World, now: SimTime) {
                     origin: TaskOrigin::Planned,
                     status,
                     since: now,
-                    target: target(&bal, hh.n(), cover),
+                    target: target(&bal, hh.n(), cover, full),
                     reassigned: 0,
                 });
             }
@@ -1248,8 +1506,11 @@ fn today_windows(world: &World, id: HouseholdId, now: SimTime) -> Vec<Segment> {
 
 /// Neuverteilung der aktiven Aufgabe ab `now` (Entwurf 5.7): erst die
 /// Erreichbarkeit, dann ein nicht ausgeschlossenes Mitglied mit der halben
-/// Mindestlänge; sonst offen, solange noch jemand übrig ist und Zeit bleibt;
-/// sonst verfallen.
+/// Mindestlänge; sonst offen bis zur letzten Startzeit, solange noch Zeit
+/// bleibt, auch wenn alle Mitglieder ausgeschlossen sind (#105, E10: sonst
+/// verfiel der Samstagseinkauf von Einpersonenhaushalten an der ersten
+/// verpassten Frist, und in `b_flat_6` blieb nur die arbeitende Verkäuferin
+/// „übrig“); sonst verfallen.
 pub(crate) fn reassign(world: &mut World, id: HouseholdId, now: SimTime) {
     let Some((kind, excluded)) = world
         .resource::<HouseholdChores>()
@@ -1284,7 +1545,6 @@ pub(crate) fn reassign(world: &mut World, id: HouseholdId, now: SimTime) {
     let from_minute = now_minute(now);
     let members = member_availability(world, spec, &hh, &windows, day, from_minute, &excluded);
     let best = best_candidate(&bal, &members, bal.min_window_minutes / 2, last);
-    let someone_left = hh.members.iter().any(|a| !excluded.contains(a));
     let mut chores = world.resource_mut::<HouseholdChores>();
     let Some(chore) = chores.days.get_mut(&id).and_then(HouseholdDay::active_mut) else {
         return;
@@ -1299,7 +1559,7 @@ pub(crate) fn reassign(world: &mut World, id: HouseholdId, now: SimTime) {
             chore.reassigned += 1;
             HouseholdChores::count(&mut chores.counters.reassigned, kind);
         }
-        None if someone_left && last >= from_minute.saturating_add(MIN_REMAINING_MINUTES) => {
+        None if last >= from_minute.saturating_add(MIN_REMAINING_MINUTES) => {
             chore.status = ChoreStatus::Open {
                 until: at_minute(day, last),
             };
@@ -1318,14 +1578,21 @@ fn open_on_demand(world: &mut World, now: SimTime) {
     let rules = world.resource::<ChoreRules>().clone();
     let bal = rules.balance;
     let now_min = now_minute(now);
-    let ready: Vec<(HouseholdId, BTreeSet<HouseholdKind>, u32, bool)> = world
+    type Ready = (
+        HouseholdId,
+        BTreeSet<HouseholdKind>,
+        u32,
+        bool,
+        Option<DayCover>,
+    );
+    let ready: Vec<Ready> = world
         .resource::<HouseholdChores>()
         .days
         .iter()
         .filter(|(_, d)| d.day == day && d.active().is_none() && d.done < bal.max_chores_per_day)
-        .map(|(&id, d)| (id, d.tried.clone(), d.done, d.unreliable))
+        .map(|(&id, d)| (id, d.tried.clone(), d.done, d.unreliable, d.cover))
         .collect();
-    for (id, tried, done, unreliable) in ready {
+    for (id, tried, done, unreliable, day_cover) in ready {
         let Some(hh) = HouseholdView::of(world, id) else {
             continue;
         };
@@ -1342,9 +1609,24 @@ fn open_on_demand(world: &mut World, now: SimTime) {
         let Some((kind, spec, last)) = chosen else {
             continue;
         };
-        let cover = cover_days(world, spec, hh.home, day)
-            + if unreliable { bal.open_extra_days } else { 0 };
-        if pantry_stock(world, id) >= trigger(&bal, hh.n(), cover) {
+        // Deckung aus 04:00 für dieselbe Art (1A: ohne Fenster heute und mit
+        // Fenstertag voraus keine spontane Aufgabe); für eine andere Art die
+        // Menge wie vor #105, die Sperre 1A aber auch hier (unten).
+        let same_kind = day_cover.filter(|c| c.kind == kind);
+        let (cover, full) = match same_kind {
+            Some(c) if c.wait => continue,
+            Some(c) => (c.days, c.full_rate_days),
+            None => {
+                let cover = cover_days(world, spec, hh.home, day)
+                    + if unreliable { bal.open_extra_days } else { 0 };
+                (cover, cover)
+            }
+        };
+        if pantry_stock(world, id) >= trigger(&bal, hh.n(), cover, full) {
+            continue;
+        }
+        // Erst nach dem Auslöser, damit die Vorschau selten läuft.
+        if same_kind.is_none() && waits_for_window_day(world, &bal, spec, &hh, day) {
             continue;
         }
         let mut chores = world.resource_mut::<HouseholdChores>();
@@ -1362,7 +1644,7 @@ fn open_on_demand(world: &mut World, now: SimTime) {
                 until: at_minute(day, last),
             },
             since: now,
-            target: target(&bal, hh.n(), cover),
+            target: target(&bal, hh.n(), cover, full),
             reassigned: 0,
         });
         HouseholdChores::count(&mut chores.counters.opened, kind);
@@ -1627,6 +1909,31 @@ fn check_in_progress(world: &mut World, now: SimTime) {
     }
 }
 
+/// Wiedervorlage untätiger Zuständiger (#105, E11): Ist `agent` die
+/// Zuständige der aktiven Aufgabe ihres Haushalts (zugewiesen, gleich welcher
+/// Art) und darf sie sie jetzt nehmen ([`HouseholdChores::may_take`]), wartet
+/// sie untätig höchstens `assigned_idle_recheck_minutes` (in Ticks). `None`
+/// sonst, auch bei offener Aufgabe (E11 a). Liest nur gehashten Zustand.
+pub(crate) fn assigned_idle_recheck_ticks(
+    world: &World,
+    agent: AgentId,
+    entity: Entity,
+    now: SimTime,
+) -> Option<u64> {
+    let household = world.get::<HouseholdMember>(entity)?.0;
+    let chores = world.resource::<HouseholdChores>();
+    let chore = chores.active(household)?;
+    let assigned = matches!(chore.status, ChoreStatus::Assigned { agent: a, .. } if a == agent);
+    (assigned && chores.may_take(household, chore.kind, agent, now)).then(|| {
+        minutes(
+            world
+                .resource::<ChoreRules>()
+                .balance
+                .assigned_idle_recheck_minutes,
+        )
+    })
+}
+
 // ---------------------------------------------------------------------------
 // Weckruf (Entwurf 5.11)
 // ---------------------------------------------------------------------------
@@ -1658,7 +1965,7 @@ fn lead_wake(from: SimTime, now: SimTime) -> SimTime {
 
 /// Weckruf nach dem Zuweisen oder Öffnen der aktiven Aufgabe von
 /// `household`: die Zuständige zum Vorlauf ihres Fensters, bei offener
-/// Aufgabe alle nicht ausgeschlossenen Mitglieder im Folgetick.
+/// Aufgabe alle Mitglieder im Folgetick, auch ausgeschlossene (#105, E10).
 fn wake_for(world: &mut World, household: HouseholdId, now: SimTime) {
     let chores = world.resource::<HouseholdChores>();
     let Some(day) = chores.days.get(&household) else {
@@ -1677,11 +1984,7 @@ fn wake_for(world: &mut World, household: HouseholdId, now: SimTime) {
                 .map(|h| h.members.clone())
                 .unwrap_or_default();
             members.sort_unstable();
-            members
-                .into_iter()
-                .filter(|m| !day.excluded.contains(m))
-                .map(|m| (m, now + 1))
-                .collect()
+            members.into_iter().map(|m| (m, now + 1)).collect()
         }
         _ => Vec::new(),
     };

@@ -475,10 +475,18 @@ pub(crate) const HH_SHOPKEEPER: AgentId = AgentId(4);
 /// aus dem ausgelieferten Content; angepasst werden nur das Kiosk-Sortiment
 /// (`groceries` mit Zielbestand `stock`, stündliche Lieferung) und der
 /// Startvorrat (0: die Tests beginnen mit leerem Kühlschrank, wie Abnahme 1
-/// des Entwurfs). Ohne Laufkundschaft.
+/// des Entwurfs). Ohne Laufkundschaft. Dazu die Testrolle
+/// [`WEEKDAY_WORKER`].
 pub(crate) fn household_registry(roles: &[&str], stock: u32) -> Registry {
     household_registry_in(roles, stock, false)
 }
+
+/// Testrolle der Haushaltstests (#105, Entwurf 4.1): wie `shopkeeper`
+/// (Kiosk 08:00–18:00), aber nur Montag bis Freitag. Ein Haushalt nur aus
+/// dieser Rolle hat ein Einkaufsfenster nur samstags (wie `b_flat_3`/
+/// `b_flat_6` im Mini-Viertel, deren Pendler das Testviertel nicht kennt:
+/// Es hat keinen Arbeitsort `outside_world`).
+pub(crate) const WEEKDAY_WORKER: &str = "weekday_worker";
 
 fn household_registry_in(roles: &[&str], stock: u32, food_bank: bool) -> Registry {
     use city_content::Supply;
@@ -512,6 +520,13 @@ fn household_registry_in(roles: &[&str], stock: u32, food_bank: bool) -> Registr
                 1,
             );
     }
+    let mut weekday = reg.roles["shopkeeper"].clone();
+    weekday.id = WEEKDAY_WORKER.to_owned();
+    weekday.name = "Wochentags-Arbeiter (Test)".to_owned();
+    for shift in &mut weekday.shifts {
+        shift.days.retain(|&d| d != city_core::Weekday::Saturday);
+    }
+    reg.roles.insert(weekday.id.clone(), weekday);
     reg.load_district_str(&district).unwrap();
     reg.balance.businesses.walk_in.clear();
     reg.balance.household.start_pantry_per_member = 0;
