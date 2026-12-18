@@ -32,13 +32,23 @@
 //! `HouseholdChores` und `GoodsCounters`, die Bezieher aus `BenefitStats`
 //! und der Vorrat am Tagesende (alles Zustand). Nur
 //! `notunterkunft_mit_wohnung` kommt aus den Task-Ereignissen.
+//!
+//! Instandhaltungs-Kennzahlen (Issue #54, Entwurf 9.1) lesen am Ende jedes
+//! Tages die gehashten Zähler (`DefectCounters`, `CraftCounters`) und den
+//! Zustand (`Defects`, `CraftJobs`, `ObjectState`); nur die Auslastung des
+//! Handwerkers kommt aus den Task-Ereignissen. Die Erwartung
+//! „Reparaturzeit“ prüft je Tag die an diesem Tag behobenen gemeldeten
+//! Defekte und am Laufende die noch offenen (9.2).
 
 use city_content::{AccessRule, Expectation, HouseholdKind, Registry, ScenarioDef, Supply};
 use city_core::{AgentId, FlowCategory, HouseholdId, Money, ObjectId, PlaceId, SimTime, Weekday};
 use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses};
 use city_sim::climate::outside_temperature;
+use city_sim::craft::{CRAFT_JOB_TASK, CraftJobs, JobStatus, STANDBY_TAG};
 use city_sim::day_plan::generate_day_plan;
 use city_sim::household::{ChoreCounters, HouseholdChores, pantry_stock};
+use city_sim::maintenance::{Defect, Defects, WearCatalog};
+use city_sim::objects::ObjectState;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AbortReason, AccountId, BenefitStats, BlockHardness, BlockKind, CurrentTask, DayPlans,
@@ -101,6 +111,65 @@ pub struct DayMetrics {
     pub businesses: BTreeMap<String, BusinessMetrics>,
     /// Haushalte des Tages (Issue #52).
     pub household: HouseholdMetrics,
+    /// Verschleiß, Defekte und Aufträge (Issue #54).
+    pub maintenance: MaintenanceMetrics,
+}
+
+/// Instandhaltung am Ende eines Spieltags (Issue #54, Entwurf 9.1). Zähler
+/// sind kumuliert seit dem Start, Bestände gelten am Tagesende. Schlüssel
+/// der Typen ist die Objekttyp-ID (`faucet`, `radiator` …).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct MaintenanceMetrics {
+    /// Je Objekttyp: Ausfälle, Meldungen, Behebungen (mit und ohne Meldung).
+    pub failures: BTreeMap<String, u64>,
+    pub reports: BTreeMap<String, u64>,
+    pub fixes: BTreeMap<String, u64>,
+    /// Mittlere und größte Reaktionszeit Meldung → Behebung in Minuten, je
+    /// Typ. Das Mittel teilt durch die Behebungen gemeldeter Defekte, nicht
+    /// durch alle Behebungen (Kritik 1 I11).
+    pub reaction_mean_minutes: BTreeMap<String, u32>,
+    pub reaction_max_minutes: BTreeMap<String, u32>,
+    /// Offene Defekte, davon ungemeldet.
+    pub open_defects: u32,
+    pub unreported_defects: u32,
+    /// Alter des ältesten offenen gemeldeten Defekts in Minuten (für #60).
+    pub oldest_open_minutes: Option<u32>,
+    /// Aufträge in `Queued`, `Assigned` oder `Underway`.
+    pub open_jobs: u32,
+    /// Aufträge: vergeben, erledigt, storniert, mit Anfahrt, zurück in die
+    /// Schlange (davon `Unreachable`), Zuteilung abgelaufen, aufgegeben,
+    /// ohne Kosten storniert, Buchung gescheitert (Reparatur, Anfahrt).
+    pub jobs_ordered: u64,
+    pub jobs_done: u64,
+    pub jobs_cancelled: u64,
+    pub call_outs: u64,
+    pub requeued: u64,
+    pub requeued_unreachable: u64,
+    pub assign_expired: u64,
+    pub gave_up: u64,
+    pub stale_cancelled: u64,
+    pub unpaid: u64,
+    pub call_out_unpaid: u64,
+    /// Von der Eigentümer-Regel mangels Geld verschoben.
+    pub deferred_for_funds: u64,
+    /// Mittlere gemeldete Wartezeit über alle Vergaben, Minuten.
+    pub quoted_wait_mean_minutes: u32,
+    /// Auslastung der Handwerker an diesem Tag: Zeit in `craft.job` durch
+    /// Zeit in `craft.job` und `craft.standby`, Promille; 0 ohne beides.
+    pub craftsman_utilization_permille: u32,
+    /// Gebuchte Kosten je Zahler (Reparatur und Anfahrt), ganze Cent.
+    pub cost_by_payer: BTreeMap<String, i64>,
+    /// Objekte mit Objekt-RNG unter ihrer Ausfallschwelle, je Typ (#58).
+    pub below_threshold: BTreeMap<String, u32>,
+    /// Verstöße gegen „Reparaturzeit“ an diesem Tag (9.2).
+    pub repair_time_violations: u32,
+}
+
+impl MaintenanceMetrics {
+    /// Ausfälle über alle Typen.
+    pub fn failures_total(&self) -> u64 {
+        self.failures.values().sum()
+    }
 }
 
 /// Haushalts-Kennzahlen eines Spieltags (Issue #52, Entwurf 10). Ströme sind
@@ -351,6 +420,8 @@ pub struct MoneyMetrics {
     pub household_median: Money,
     /// Kontostand je Betrieb (`<viertel>/<einheit>`).
     pub businesses: BTreeMap<String, Money>,
+    /// Kontostand je NPC-Eigentümer (`<viertel>/<eigentümer>`, Issue #54).
+    pub owners: BTreeMap<String, Money>,
 }
 
 /// Ein Verstoß gegen eine Szenario-Erwartung.
@@ -589,6 +660,23 @@ impl Report {
                     format!("{temp:.1}"),
                 );
             }
+            // Instandhaltung (Issue #54, Entwurf 9.1): angehängt; das Alter
+            // des ältesten Mangels nur, wenn einer offen und gemeldet ist.
+            let mm = &d.maintenance;
+            row(d.day, "failures_total", "", mm.failures_total().to_string());
+            row(d.day, "open_defects", "", mm.open_defects.to_string());
+            row(d.day, "jobs_done", "", mm.jobs_done.to_string());
+            if let Some(minutes) = mm.oldest_open_minutes {
+                row(d.day, "oldest_open_minutes", "", minutes.to_string());
+            }
+            for (owner, balance) in &d.money.owners {
+                row(
+                    d.day,
+                    "eigentuemer_cent",
+                    owner,
+                    balance.cents().to_string(),
+                );
+            }
         }
         for v in &self.violations {
             let key = v.agent.clone().unwrap_or_default().replace(',', ";");
@@ -810,6 +898,19 @@ pub(crate) fn run_with_hook(
     let mut chores_before = sim.world().resource::<HouseholdChores>().counters.clone();
     let shelter = shelter_places(registry, &config.districts);
     let mut shelter_with_home: BTreeMap<u64, u64> = BTreeMap::new();
+    // Instandhaltung (Issue #54): Kennzahlen je Tag und die Erwartung
+    // „Reparaturzeit“, geprüft an jedem Tagesende für die seit der letzten
+    // Prüfung behobenen Defekte (Entwurf 9.2, Kritik 1 I11).
+    let mut maintenance_days: Vec<MaintenanceMetrics> = Vec::new();
+    let repair_limits: Vec<u32> = config
+        .expectations
+        .iter()
+        .filter_map(|e| match e {
+            Expectation::RepairTime { max_hours } => Some(*max_hours),
+            _ => None,
+        })
+        .collect();
+    let mut repair_checked = sim.now();
 
     let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
     let end = SimTime::at(config.days, 0, 0);
@@ -959,7 +1060,37 @@ pub(crate) fn run_with_hook(
             business_days.push(business_metrics(&business_before, &sim, day - 1));
             business_before = business_counters(&sim);
             closings.forget_before(now);
+            let mut maintenance = maintenance_metrics(&sim, now);
+            for &max_hours in &repair_limits {
+                let found = check_repair_time(
+                    sim.defects(),
+                    sim.craft_jobs(),
+                    &object_keys,
+                    max_hours,
+                    (repair_checked, now),
+                    None,
+                );
+                maintenance.repair_time_violations += found.len() as u32;
+                violations.extend(found);
+            }
+            repair_checked = now;
+            maintenance_days.push(maintenance);
         }
+    }
+    // „Reparaturzeit“ am Laufende: offene gemeldete Defekte (9.2).
+    for &max_hours in &repair_limits {
+        let found = check_repair_time(
+            sim.defects(),
+            sim.craft_jobs(),
+            &object_keys,
+            max_hours,
+            (repair_checked, sim.now()),
+            Some(sim.now()),
+        );
+        if let Some(last) = maintenance_days.last_mut() {
+            last.repair_time_violations += found.len() as u32;
+        }
+        violations.extend(found);
     }
     // Am Laufende noch nicht leer gesehene Einheiten zählen bis zum Ende.
     closings.flush(end);
@@ -988,8 +1119,16 @@ pub(crate) fn run_with_hook(
         let mut sleep = 0;
         let mut travel = 0;
         let mut work: BTreeMap<String, u64> = BTreeMap::new();
+        // Handwerker (Issue #54): Zeit im Auftrag und in Bereitschaft.
+        let mut craft_job = 0;
+        let mut craft_standby = 0;
         for t in &tasks {
             let tags = tags_of(registry, &t.interaction);
+            if t.interaction == CRAFT_JOB_TASK {
+                craft_job += overlap((t.start, t.end), window);
+            } else if tags.iter().any(|tag| tag == STANDBY_TAG) {
+                craft_standby += overlap((t.start, t.end), window);
+            }
             if tags.iter().any(|tag| tag == "sleep")
                 && let Some(arrived) = t.arrived
             {
@@ -1030,6 +1169,13 @@ pub(crate) fn run_with_hook(
             household: HouseholdMetrics {
                 shelter_with_home: shelter_with_home.get(&day).copied().unwrap_or(0),
                 ..household_days
+                    .get(day as usize)
+                    .cloned()
+                    .unwrap_or_default()
+            },
+            maintenance: MaintenanceMetrics {
+                craftsman_utilization_permille: permille(craft_job, craft_job + craft_standby),
+                ..maintenance_days
                     .get(day as usize)
                     .cloned()
                     .unwrap_or_default()
@@ -1111,7 +1257,8 @@ pub(crate) fn run_with_hook(
             Expectation::CriticalNeeds { .. }
             | Expectation::MoneyConservation
             | Expectation::ItemConservation
-            | Expectation::ClosingTime { .. } => {}
+            | Expectation::ClosingTime { .. }
+            | Expectation::RepairTime { .. } => {}
             Expectation::OpeningTime { max_delay_minutes } => {
                 check_opening(
                     config,
@@ -1163,6 +1310,16 @@ pub fn check_money_conservation(before: &Ledger, after: &Ledger, day: u64) -> Op
 fn account_key(account: &AccountId) -> String {
     match account {
         AccountId::Business(key) => key.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Schlüssel eines Zahlers in den Instandhaltungs-Kennzahlen (Issue #54):
+/// `<viertel>/<eigentümer>` bzw. `<viertel>/<einheit>` ohne Kontoart, sonst
+/// die Anzeige des Kontos (Haushalt).
+fn payer_key(account: &AccountId) -> String {
+    match account {
+        AccountId::Owner(key) | AccountId::Business(key) => key.clone(),
         other => other.to_string(),
     }
 }
@@ -1680,6 +1837,7 @@ fn money_metrics(before: &Ledger, after: &Ledger, current: &Households) -> Money
     };
     let mut households: Vec<Money> = Vec::new();
     let mut businesses = BTreeMap::new();
+    let mut owners = BTreeMap::new();
     for (id, account) in after.accounts() {
         match id {
             AccountId::Household(hh) if current.0.contains_key(hh) => {
@@ -1687,6 +1845,9 @@ fn money_metrics(before: &Ledger, after: &Ledger, current: &Households) -> Money
             }
             AccountId::Business(key) => {
                 businesses.insert(key.clone(), account.balance);
+            }
+            AccountId::Owner(key) => {
+                owners.insert(key.clone(), account.balance);
             }
             _ => {}
         }
@@ -1702,6 +1863,192 @@ fn money_metrics(before: &Ledger, after: &Ledger, current: &Households) -> Money
             .copied()
             .unwrap_or_default(),
         businesses,
+        owners,
+    }
+}
+
+/// `part / whole` in Promille, 0 bei `whole == 0`.
+fn permille(part: u64, whole: u64) -> u32 {
+    if whole == 0 {
+        return 0;
+    }
+    u32::try_from(part * 1000 / whole).unwrap_or(u32::MAX)
+}
+
+/// Ticks in ganzen Minuten, gekappt auf `u32`.
+fn whole_minutes(ticks: u64) -> u32 {
+    u32::try_from(ticks / SimTime::TICKS_PER_MINUTE).unwrap_or(u32::MAX)
+}
+
+/// Instandhaltungs-Kennzahlen am Ende eines Tages (Issue #54, Entwurf 9.1)
+/// aus Zählern und Zustand; Auslastung und Verstöße setzt [`run`].
+fn maintenance_metrics(sim: &SimWorld, now: SimTime) -> MaintenanceMetrics {
+    let world = sim.world();
+    let defects = sim.defects();
+    let jobs = sim.craft_jobs();
+    let c = &defects.counters;
+    let k = &jobs.counters;
+    let reaction_mean_minutes = c
+        .reaction_ticks
+        .iter()
+        .filter_map(|(kind, &sum)| {
+            let n = c.reported_fixes.get(kind).copied().filter(|&n| n > 0)?;
+            Some((kind.clone(), whole_minutes(sum / n)))
+        })
+        .collect();
+    let reaction_max_minutes = c
+        .reaction_max_ticks
+        .iter()
+        .map(|(kind, &ticks)| (kind.clone(), whole_minutes(ticks)))
+        .collect();
+    let oldest_open_minutes = defects
+        .open
+        .values()
+        .filter_map(|d| d.report.as_ref())
+        .map(|r| whole_minutes(now - r.reported_at))
+        .max();
+    let wear = world.resource::<WearCatalog>();
+    let mut below_threshold: BTreeMap<String, u32> = BTreeMap::new();
+    for &entity in world.resource::<ObjectIndex>().0.values() {
+        let (Some(object), Some(state)) = (
+            world.get::<SmartObject>(entity),
+            world.get::<ObjectState>(entity),
+        ) else {
+            continue;
+        };
+        if state.wear_rng.is_none() {
+            continue;
+        }
+        if wear
+            .0
+            .get(&object.type_id)
+            .is_some_and(|spec| state.condition_milli < spec.failure_below_milli)
+        {
+            *below_threshold.entry(object.type_id.clone()).or_default() += 1;
+        }
+    }
+    MaintenanceMetrics {
+        failures: c.failures.clone(),
+        reports: c.reports.clone(),
+        fixes: c.fixes.clone(),
+        reaction_mean_minutes,
+        reaction_max_minutes,
+        open_defects: defects.open.len() as u32,
+        unreported_defects: defects.open.values().filter(|d| d.is_unreported()).count() as u32,
+        oldest_open_minutes,
+        open_jobs: jobs.active.len() as u32,
+        jobs_ordered: k.ordered,
+        jobs_done: k.done,
+        jobs_cancelled: k.cancelled,
+        call_outs: k.call_outs,
+        requeued: k.requeued,
+        requeued_unreachable: k.requeued_unreachable,
+        assign_expired: k.assign_expired,
+        gave_up: k.gave_up,
+        stale_cancelled: k.stale_cancelled,
+        unpaid: k.unpaid,
+        call_out_unpaid: k.call_out_unpaid,
+        deferred_for_funds: c.deferred_for_funds,
+        quoted_wait_mean_minutes: whole_minutes(
+            k.quoted_wait_ticks.checked_div(k.ordered).unwrap_or(0),
+        ),
+        craftsman_utilization_permille: 0,
+        cost_by_payer: k
+            .cost_by_payer
+            .iter()
+            .map(|(payer, cost)| (payer_key(payer), cost.cents()))
+            .collect(),
+        below_threshold,
+        repair_time_violations: 0,
+    }
+}
+
+/// Erwartung „Reparaturzeit“ (Issue #54, Entwurf 9.2): Jeder gemeldete
+/// Defekt mit Behebung in `fixed_in` (`(von, bis]`) ist spätestens
+/// `max_hours` nach der Meldung behoben; mit `open_at` zusätzlich jeder zu
+/// diesem Zeitpunkt offene gemeldete Defekt nicht älter. Ungemeldete
+/// Defekte zählen nicht. Der Tag des Verstoßes ist der Tag, der mit `bis`
+/// endet bzw. in dem `open_at` liegt.
+pub(crate) fn check_repair_time(
+    defects: &Defects,
+    jobs: &CraftJobs,
+    object_keys: &BTreeMap<ObjectId, String>,
+    max_hours: u32,
+    (from, to): (SimTime, SimTime),
+    open_at: Option<SimTime>,
+) -> Vec<Violation> {
+    let max = u64::from(max_hours) * SimTime::TICKS_PER_HOUR;
+    let mut found = Vec::new();
+    let mut check = |d: &Defect, until: SimTime, fixed: bool| {
+        let Some(report) = &d.report else {
+            return;
+        };
+        let age = until - report.reported_at;
+        if age <= max {
+            return;
+        }
+        let object = object_keys
+            .get(&d.object)
+            .cloned()
+            .unwrap_or_else(|| d.object.to_string());
+        let owner = d.owner.as_ref().map_or("kein Konto".into(), payer_key);
+        let state = if fixed {
+            format!("behoben {}", clock(until))
+        } else {
+            format!("offen, Auftrag {}", job_state(d, jobs))
+        };
+        let last = SimTime::from_ticks(until.ticks().saturating_sub(1));
+        found.push(Violation {
+            day: if fixed {
+                last.day() + 1
+            } else {
+                until.day().max(1)
+            },
+            at: until,
+            agent: None,
+            rule: Expectation::RepairTime { max_hours }.rule().into(),
+            message: format!(
+                "`{object}` ({}, Eigentümer {owner}) gemeldet {}, nach {:.1} h {state} \
+                 (erlaubt {max_hours} h)",
+                d.type_id,
+                clock(report.reported_at),
+                age as f64 / SimTime::TICKS_PER_HOUR as f64,
+            ),
+        });
+    };
+    for d in defects.closed.values() {
+        if let Some(fixed) = d.fixed_at
+            && fixed > from
+            && fixed <= to
+        {
+            check(d, fixed, true);
+        }
+    }
+    if let Some(at) = open_at {
+        for d in defects.open.values() {
+            check(d, at, false);
+        }
+    }
+    found
+}
+
+/// Zeitpunkt für Meldungen: „Tag 3 14:05“ (Tag 1-basiert).
+fn clock(t: SimTime) -> String {
+    format!("Tag {} {:02}:{:02}", t.day() + 1, t.hour(), t.minute())
+}
+
+/// Zustand des Auftrags eines offenen Defekts für die Meldung.
+fn job_state(d: &Defect, jobs: &CraftJobs) -> String {
+    let Some(job) = d.job.and_then(|id| jobs.active.get(&id)) else {
+        return match d.retry_at {
+            Some(t) => format!("keiner, Neuversuch {}", clock(t)),
+            None => "keiner".into(),
+        };
+    };
+    match job.status {
+        JobStatus::Queued => format!("{} in der Schlange", job.id.0),
+        JobStatus::Assigned { agent, .. } => format!("{} zugeteilt an {agent}", job.id.0),
+        JobStatus::Underway { agent, .. } => format!("{} unterwegs mit {agent}", job.id.0),
     }
 }
 

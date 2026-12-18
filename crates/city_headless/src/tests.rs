@@ -3277,3 +3277,452 @@ fn mini_7_tage_has_no_failures() {
         println!("Seed {seed}: kleinster Zustand je Typ (Tausendstel) {min:?}");
     }
 }
+
+/// Registry mit angewandtem Szenario aus `scenarios/`, vorher von `change`
+/// angepasst (Issue #54).
+fn scenario_with(file: &str, change: impl FnOnce(&mut ScenarioDef)) -> (RunConfig, Registry) {
+    let mut registry = registry();
+    let mut scenario = ScenarioDef::load(repo("scenarios").join(file)).unwrap();
+    change(&mut scenario);
+    scenario.apply(&mut registry).unwrap();
+    (RunConfig::from_scenario(&scenario), registry)
+}
+
+/// Issue #54 (Entwurf 9.1, 13.0): Die Instandhaltung steht im Report und als
+/// angehängte CSV-Zeilen. „Heizung Reparatur“: Der Ausfall ab Start ist am
+/// ersten Tag gemeldet, beauftragt und behoben; der Eigentümer zahlt den
+/// Festpreis an die Außenwelt (`handwerk`). In `mini_7_tage` stehen die
+/// Zeilen mit 0, ohne Alter eines offenen Mangels.
+#[test]
+fn maintenance_metrics_in_csv() {
+    let (config, registry) = scenario("heizung_reparatur.ron");
+    let report = run(&config, &registry).unwrap();
+    assert!(report.violations.is_empty(), "{:?}", report.violations);
+    let day1 = &report.days[0];
+    let m = &day1.maintenance;
+    assert_eq!(m.failures, BTreeMap::from([("radiator".to_owned(), 1)]));
+    assert_eq!(m.reports, m.failures);
+    assert_eq!(m.fixes, m.failures);
+    assert_eq!(
+        (m.open_defects, m.unreported_defects, m.open_jobs),
+        (0, 0, 0)
+    );
+    assert_eq!(
+        (m.jobs_ordered, m.jobs_done, m.oldest_open_minutes),
+        (1, 1, None)
+    );
+    assert_eq!(m.repair_time_violations, 0);
+    let price = m.cost_by_payer["mini/landlord_c"];
+    // Anfahrt 35 €, 45 min zu 48 €/h, Ersatzteil (Entwurf 6.2, O4).
+    assert_eq!(price, 3_500 + 3_600 + 800, "{m:?}");
+    assert_eq!(day1.money.outflows["handwerk"].cents(), price);
+    let start = registry.balance.money.start_balance.owner.cents();
+    assert_eq!(day1.money.owners["mini/landlord_c"].cents(), start - price);
+    assert_eq!(day1.money.owners["mini/landlord_a"].cents(), start);
+    // Meldung → Behebung, Mittel und Maximum gleich bei einem Defekt.
+    assert_eq!(m.reaction_mean_minutes, m.reaction_max_minutes);
+    assert!(m.craftsman_utilization_permille > 0, "{m:?}");
+    let csv = report.to_csv();
+    for line in [
+        "\n1,failures_total,,1\n",
+        "\n1,open_defects,,0\n",
+        "\n1,jobs_done,,1\n",
+        &format!("\n1,eigentuemer_cent,mini/landlord_c,{}\n", start - price),
+    ] {
+        assert!(csv.contains(line), "{line:?}");
+    }
+    assert!(!csv.contains(",oldest_open_minutes,"));
+
+    let (config, registry) = scenario("mini_7_tage.ron");
+    let csv = run(&config, &registry).unwrap().to_csv();
+    for day in 1..=7 {
+        for metric in ["failures_total", "open_defects", "jobs_done"] {
+            assert!(csv.contains(&format!("\n{day},{metric},,0\n")), "{metric}");
+        }
+    }
+    assert!(!csv.contains(",oldest_open_minutes,"));
+}
+
+/// Issue #54 (Entwurf 9.2): „Reparaturzeit“ schlägt an, wenn die Behebung
+/// zu spät kommt (geprüft am Tagesende) und wenn am Laufende ein gemeldeter
+/// Mangel offen und zu alt ist. Die Meldung nennt Objekt, Typ, Eigentümer,
+/// Meldezeit und den Auftrag.
+#[test]
+fn repair_time_flags_late_and_open_defects() {
+    let (mut config, registry) = scenario("heizung_reparatur.ron");
+    config.days = 1;
+    config.expectations = vec![Expectation::RepairTime { max_hours: 1 }];
+    let report = run(&config, &registry).unwrap();
+    assert_eq!(report.violations.len(), 1, "{:?}", report.violations);
+    let v = &report.violations[0];
+    assert_eq!(
+        (v.day, v.rule.as_str(), &v.agent),
+        (1, "Reparaturzeit", &None)
+    );
+    for part in [
+        "`mini/c_flat_1_radiator` (radiator, Eigentümer mini/landlord_c)",
+        "gemeldet Tag 1 ",
+        "behoben Tag 1",
+        "erlaubt 1 h",
+    ] {
+        assert!(v.message.contains(part), "{part}: {v}");
+    }
+    assert_eq!(report.days[0].maintenance.repair_time_violations, 1);
+
+    // Eigentümer „nie“: Am Laufende offen und älter als erlaubt, ohne Auftrag.
+    let (mut config, registry) = scenario_with("heizung_reparatur.ron", |s| {
+        s.owners.insert("landlord_c".into(), "nie".into());
+    });
+    config.days = 1;
+    config.expectations = vec![Expectation::RepairTime { max_hours: 12 }];
+    let report = run(&config, &registry).unwrap();
+    assert_eq!(report.violations.len(), 1, "{:?}", report.violations);
+    let v = &report.violations[0];
+    assert_eq!(v.day, 1);
+    assert!(v.message.contains("offen, Auftrag keiner"), "{v}");
+    let m = &report.days[0].maintenance;
+    assert_eq!(
+        (m.open_defects, m.jobs_ordered, m.repair_time_violations),
+        (1, 0, 1)
+    );
+    // Gemeldet in der ersten Stunde (erste Aktionswahl nach Mitternacht).
+    let oldest = m.oldest_open_minutes.unwrap();
+    assert!((23 * 60..=24 * 60).contains(&oldest), "{oldest}");
+    assert!(
+        report
+            .to_csv()
+            .contains(&format!("\n1,oldest_open_minutes,,{oldest}\n"))
+    );
+}
+
+/// Issue #54 (Entwurf 9.2): Ungemeldete Defekte zählen nicht. Der kaputte
+/// Wasserhahn der Spielerwohnung `a_flat_2` wird nie gemeldet; selbst
+/// „Reparaturzeit 0 h“ bleibt grün.
+#[test]
+fn repair_time_ignores_unreported_defects() {
+    let (mut config, registry) = scenario_with("heizung_reparatur.ron", |s| {
+        s.objects.clear();
+        s.objects.insert(
+            "a_flat_2_faucet".into(),
+            city_content::ObjectOverride {
+                condition: None,
+                broken: Some(true),
+            },
+        );
+    });
+    config.days = 1;
+    config.expectations = vec![Expectation::RepairTime { max_hours: 0 }];
+    let report = run(&config, &registry).unwrap();
+    assert!(report.violations.is_empty(), "{:?}", report.violations);
+    let m = &report.days[0].maintenance;
+    assert_eq!((m.open_defects, m.unreported_defects), (1, 1));
+    assert_eq!(m.oldest_open_minutes, None);
+}
+
+/// Issue #54 (Entwurf 9.2): Die Tagesprüfung nimmt Behebungen im Fenster
+/// `(von, bis]`; eine Behebung genau um Mitternacht zählt genau einmal, am
+/// Tag, der mit ihr endet. Ohne Meldung nie, mit Meldung genau ab mehr als
+/// `max_hours`.
+#[test]
+fn repair_time_window_counts_each_fix_once() {
+    use city_sim::maintenance::{Defect, DefectId, DefectReport, FailureOrigin};
+    let midnight = SimTime::at(4, 0, 0);
+    let defect = |id: u32, reported: Option<SimTime>, fixed: SimTime| Defect {
+        id: DefectId(id),
+        object: city_sim::object_id("mini", "b_flat_2_faucet"),
+        type_id: "faucet".into(),
+        place: PlaceId::new(1),
+        unit: None,
+        owner: Some(AccountId::owner("mini", "landlord_b")),
+        origin: FailureOrigin::Test,
+        failed_at: SimTime::at(0, 0, 0),
+        report: reported.map(|at| DefectReport {
+            reported_at: at,
+            reporter: AgentId(7),
+            household: None,
+            deadline: None,
+        }),
+        fixed_at: Some(fixed),
+        job: None,
+        retry_at: None,
+    };
+    let mut defects = Defects::default();
+    // Genau 72 h: erlaubt; 72 h und eine Minute: Verstoß; ohne Meldung nie.
+    let exact = SimTime::from_ticks(midnight.ticks() - 72 * SimTime::TICKS_PER_HOUR);
+    let late = SimTime::from_ticks(exact.ticks() - SimTime::TICKS_PER_MINUTE);
+    for (id, reported) in [(0, Some(exact)), (1, Some(late)), (2, None)] {
+        defects
+            .closed
+            .insert(DefectId(id), defect(id, reported, midnight));
+    }
+    let jobs = CraftJobs::default();
+    let keys = BTreeMap::new();
+    let day = |from: SimTime, to: SimTime| {
+        check_repair_time(&defects, &jobs, &keys, 72, (from, to), None)
+    };
+    let before = day(SimTime::at(3, 0, 0), midnight);
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!(before[0].day, 4);
+    assert!(
+        before[0].message.contains("behoben Tag 5 00:00"),
+        "{}",
+        before[0]
+    );
+    assert!(day(midnight, SimTime::at(5, 0, 0)).is_empty());
+}
+
+/// Erster Eintrag eines Instandhaltungs-Ereignisses, das `pred` erfüllt.
+fn first_event(
+    events: &[city_sim::maintenance::MaintenanceEvent],
+    pred: impl Fn(&city_sim::maintenance::MaintenanceEventKind) -> bool,
+) -> Option<SimTime> {
+    events.iter().find(|e| pred(&e.kind)).map(|e| e.at)
+}
+
+/// Issue #54, Akzeptanz 3 (Entwurf 13.1 Nr. 3, Kritik 2 K7): Kausalkette
+/// Heizungsausfall bis zur Reparatur. Politik aus `heizung_reparatur.ron`
+/// („gewissenhaft“), aber ohne Startausfall: Die Heizung in `c_flat_1` fällt
+/// am Montag um 01:00 aus, wenn alle schlafen. Gelesen aus den Ereignissen
+/// der Instandhaltung, den Task-Ereignissen und dem Raumklima nach jedem
+/// Klimaschritt (5 min): Ausfall < Meldung; Ausfall < Raum unter 16 °C;
+/// Meldung + 2 h ≤ Auftrag < unterwegs < Ankunft am Heizkörper < Reparatur
+/// < Raum über 18 °C. Bis zur Reparatur steigt die Raumtemperatur nur, wenn
+/// sie unter der Außentemperatur liegt: keine Wärme außer von außen.
+#[test]
+fn heating_failure_chain_until_repair() {
+    use city_sim::maintenance::{FailureOrigin, MaintenanceEventKind as K};
+    let (_, registry) = scenario_with("heizung_reparatur.ron", |s| s.objects.clear());
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let radiator = city_sim::object_id("mini", "c_flat_1_radiator");
+    let room = place_of_object(&sim, radiator).unwrap();
+    let step = 5 * SimTime::TICKS_PER_MINUTE;
+    sim.run_until(SimTime::at(0, 1, 0), true);
+    assert!(sim.fail_object_for_test(radiator));
+    let mut events = sim.drain_maintenance_events();
+    // (Zeitpunkt, Raum, außen) nach jedem Klimaschritt.
+    let mut temps: Vec<(SimTime, f32, f32)> = Vec::new();
+    let mut arrived = None;
+    let mut repaired = None;
+    while sim.now() < SimTime::at(2, 0, 0) {
+        sim.run_until(sim.now() + step, true);
+        let climate = sim.room_climate();
+        temps.push((
+            sim.now(),
+            climate.temperature(room).unwrap(),
+            climate.outside(),
+        ));
+        events.extend(sim.drain_maintenance_events());
+        for ev in sim.drain_task_events() {
+            if arrived.is_none()
+                && ev.task_id == CRAFT_JOB_TASK
+                && ev.object_id == Some(radiator)
+                && matches!(ev.kind, TaskEventKind::Arrived { .. })
+            {
+                arrived = Some(ev.at);
+            }
+        }
+        repaired = repaired.or_else(|| {
+            first_event(
+                &events,
+                |k| matches!(k, K::Repaired { object, .. } if *object == radiator),
+            )
+        });
+        if repaired.is_some_and(|r| temps.last().is_some_and(|t| t.0 > r && t.1 > 18.0)) {
+            break;
+        }
+    }
+    let failed = first_event(&events, |k| {
+        matches!(k, K::Failed { object, origin: FailureOrigin::Test, .. } if *object == radiator)
+    })
+    .unwrap();
+    let reported = first_event(&events, |k| matches!(k, K::Reported { .. })).unwrap();
+    let ordered = first_event(&events, |k| matches!(k, K::Ordered { .. })).unwrap();
+    let underway = first_event(&events, |k| matches!(k, K::Underway { .. })).unwrap();
+    let repaired = repaired.expect("repariert bis Dienstag");
+    let arrived = arrived.expect("Handwerker am Heizkörper");
+    let cold = temps
+        .iter()
+        .find(|t| t.1 < 16.0)
+        .expect("Raum unter 16 °C")
+        .0;
+    let warm = temps
+        .iter()
+        .find(|t| t.0 > repaired && t.1 > 18.0)
+        .expect("Raum über 18 °C")
+        .0;
+    let reaction = 120 * SimTime::TICKS_PER_MINUTE;
+    let chain = [
+        ("Ausfall", failed),
+        ("Meldung", reported),
+        ("Auftrag", ordered),
+        ("unterwegs", underway),
+        ("Ankunft", arrived),
+        ("Reparatur", repaired),
+        ("warm", warm),
+    ];
+    println!("Kette: {chain:?}, kalt ab {cold:?}");
+    assert!(failed < reported && failed < cold, "{chain:?}");
+    assert!(reported + reaction <= ordered, "{chain:?}");
+    assert!(chain[2..].windows(2).all(|w| w[0].1 < w[1].1), "{chain:?}");
+    for w in temps.windows(2).filter(|w| w[1].0 <= repaired) {
+        let ((_, before, _), (at, after, outside)) = (w[0], w[1]);
+        assert!(
+            after <= before + 0.01 || before < outside + 0.01,
+            "{at:?}: {before} → {after} bei außen {outside}"
+        );
+    }
+}
+
+/// Wie [`run_with_hook`], merkt sich dabei die Defekte jedes Halts (für
+/// Tests, die Behebungen nach dem Lauf lesen, Issue #54).
+fn run_failing(
+    config: &RunConfig,
+    registry: &Registry,
+    at: SimTime,
+    objects: &[&str],
+) -> (Report, Defects) {
+    let ids: Vec<ObjectId> = objects
+        .iter()
+        .map(|key| city_sim::object_id("mini", key))
+        .collect();
+    let mut last = Defects::default();
+    let report = run_with_hook(config, registry, |sim| {
+        if sim.now() == at {
+            for &id in &ids {
+                assert!(sim.fail_object_for_test(id));
+            }
+        }
+        last = sim.defects().clone();
+    })
+    .unwrap();
+    (report, last)
+}
+
+/// Issue #54, Akzeptanz 6 (Entwurf 13.1 Nr. 6, O8): Der Wasserhahn der
+/// Rentnerin in `b_flat_2` (Eigentümer „normal“, 8 h) fällt am Freitag um
+/// 17:00 aus. Gemeldet am Abend, Frist in der Nacht; der Handwerker
+/// repariert ihn in der Samstags-Halbschicht. Bis dahin hält die
+/// Notunterkunft `CriticalNeeds` (Wasser, 8.2), und „Reparaturzeit 72 h“
+/// bleibt grün.
+#[test]
+fn weekend_faucet_failure_keeps_critical_needs() {
+    let (config, registry) = scenario_with("maengel_7_tage.ron", |s| s.objects.clear());
+    let friday = SimTime::at(4, 17, 0);
+    let (report, defects) = run_failing(&config, &registry, friday, &["b_flat_2_faucet"]);
+    assert!(report.violations.is_empty(), "{:?}", report.violations);
+    let d = defects.closed.values().next().expect("behoben");
+    let reported = d.report.as_ref().unwrap().reported_at;
+    let fixed = d.fixed_at.unwrap();
+    println!(
+        "gemeldet {reported:?}, behoben {fixed:?}, Notunterkunft mit Wohnung je Tag {:?}",
+        report
+            .days
+            .iter()
+            .map(|d| d.household.shelter_with_home)
+            .collect::<Vec<_>>()
+    );
+    // Wasser bis zur Reparatur auch aus dem Notbad (8.2): Freitag/Samstag
+    // nutzt jemand mit Wohnung die Notunterkunft.
+    assert!(
+        report.days[4..6]
+            .iter()
+            .any(|d| d.household.shelter_with_home > 0)
+    );
+    assert_eq!(reported.day(), 4, "Freitag gemeldet");
+    assert_eq!(fixed.day(), 5, "Samstag repariert (O8)");
+    assert!(fixed.hour() < 13, "in der Halbschicht bis 12:30: {fixed:?}");
+}
+
+/// Issue #54, Akzeptanz 6 (Entwurf 13.1 Nr. 6, 9.2, O8): Am Freitag um 08:00
+/// fällt in jedem Haus ein Wasserhahn aus, je bei einer Politik:
+/// „gewissenhaft“ (Haus A, 2 h), „normal“ (Haus B, 8 h), „sparsam“ (Haus C,
+/// 24 h). Gewissenhaft wird noch am Freitag repariert, die beiden anderen in
+/// der Samstags-Halbschicht, alle in 72 h ab der Meldung („Reparaturzeit“
+/// im Lauf grün).
+#[test]
+fn friday_failure_repair_time_by_policy() {
+    let (config, registry) = scenario_with("maengel_7_tage.ron", |s| s.objects.clear());
+    let flats = ["a_flat_3_faucet", "b_flat_2_faucet", "c_flat_2_faucet"];
+    let (report, defects) = run_failing(&config, &registry, SimTime::at(4, 8, 0), &flats);
+    assert!(report.violations.is_empty(), "{:?}", report.violations);
+    let mut hours = Vec::new();
+    for key in flats {
+        let id = city_sim::object_id("mini", key);
+        let d = defects
+            .closed
+            .values()
+            .find(|d| d.object == id)
+            .unwrap_or_else(|| panic!("{key} behoben"));
+        let reported = d.report.as_ref().unwrap().reported_at;
+        let fixed = d.fixed_at.unwrap();
+        let h = (fixed - reported) as f64 / SimTime::TICKS_PER_HOUR as f64;
+        println!("{key}: gemeldet {reported:?}, behoben {fixed:?}, {h:.1} h");
+        assert!(h <= 72.0, "{key}: {h:.1} h");
+        hours.push((fixed.day(), h));
+    }
+    assert_eq!(hours[0].0, 4, "gewissenhaft: Freitag");
+    assert_eq!((hours[1].0, hours[2].0), (5, 5), "normal, sparsam: Samstag");
+    assert!(hours[0].1 < hours[1].1, "{hours:?}");
+}
+
+/// Issue #54: Report und Kennzahlen ändern die Simulation nicht, auch mit
+/// Defekten und Aufträgen („Mängel, 7 Tage“, zwei Tage).
+#[test]
+fn report_with_defects_does_not_change_the_simulation() {
+    let (mut config, registry) = scenario("maengel_7_tage.ron");
+    config.days = 2;
+    let report = run(&config, &registry).unwrap();
+    assert!(report.days[1].maintenance.jobs_ordered > 0);
+    let mut sim = SimWorld::new(config.seed, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    for d in &report.days {
+        sim.run_until(SimTime::at(d.day, 0, 0), true);
+        assert_eq!(
+            d.hash,
+            format!("{:016x}", sim.state_hash()),
+            "Tag {}",
+            d.day
+        );
+    }
+}
+
+/// Issue #54 (Entwurf 2.7): Die drei Mängel-Szenarien laden; die
+/// Überschreibungen und die Politik stehen im Content.
+#[test]
+fn maengel_scenarios_load() {
+    let (config, registry) = scenario("maengel_7_tage.ron");
+    assert_eq!((config.days, config.seed), (7, 1));
+    assert!(
+        config
+            .expectations
+            .contains(&Expectation::RepairTime { max_hours: 72 })
+    );
+    let objects = |registry: &Registry| -> BTreeMap<String, (Option<u8>, Option<bool>)> {
+        registry
+            .district_layout("mini")
+            .unwrap()
+            .placed_objects()
+            .iter()
+            .filter(|o| {
+                o.broken.is_some() || (o.condition.is_some() && !o.key.starts_with("a_flat_2"))
+            })
+            .map(|o| (o.key.clone(), (o.condition, o.broken)))
+            .collect()
+    };
+    assert_eq!(objects(&registry).len(), 3);
+    let (config, registry) = scenario("maengel_14_tage.ron");
+    assert_eq!(config.days, 14);
+    let worn = objects(&registry);
+    assert_eq!(worn.len(), 4, "{worn:?}");
+    assert!(worn.values().all(|(c, b)| c.is_some() && b.is_none()));
+    let (config, registry) = scenario("heizung_reparatur.ron");
+    assert_eq!(
+        config.expectations,
+        vec![Expectation::RepairTime { max_hours: 24 }]
+    );
+    assert_eq!(
+        registry.balance.maintenance.owners["landlord_c"],
+        "gewissenhaft"
+    );
+}
