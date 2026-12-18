@@ -190,6 +190,12 @@ Schlafblock (`NIGHT_HYGIENE_FLOOR`). Einzelheiten im Nachtrag zu Notiz 0022.
 - `Expectation::RepairTime(max_hours)` (angehängt): an jedem Tagesende für
   die behobenen gemeldeten Defekte, am Laufende auch für die offenen.
   Ungemeldete zählen nicht.
+- Ereignissprung gleich vollem Lauf mit Mängeln (Entwurf 10.2):
+  `fast_path_matches_full_run_with_defects` vergleicht `maengel_7_tage`
+  über zwei Tage alle 5 Spielminuten (Hash, Task- und
+  Instandhaltungsereignisse, Buchungen), mit Meldung, Auftrag, Reparatur und
+  Zahlung im Fenster. `--check-determinism` vergleicht dagegen zwei Läufe mit
+  Sprung.
 
 **15. Szenarien** (README, Abschnitt „Szenarien“):
 
@@ -209,9 +215,10 @@ Alle drei laufen in CI im Job „Simulation“, die beiden Mängel-Szenarien mit
 **2.8b:**
 
 - **`maengel_14_tage` ohne abgenutzten Herd** (Entwurf 2.7: Herd in
-  `c_flat_2`). Fällt der Herd am Samstagabend oder Sonntag aus, hat der
-  Haushalt bis Montag kein Essen; `CriticalNeeds` war auf den Seeds 9 und 12
-  rot. Damit misst kein Szenario Herdausfälle aus Würfen.
+  `c_flat_2`). Bleibt der Herd über den Sonntag kaputt, hat der Haushalt bis
+  zur Reparatur am Montag kein Essen; `CriticalNeeds` war auf den Seeds 9
+  und 12 rot (siehe den Befund unter „Folgen“). Damit misst kein Szenario
+  Herdausfälle aus Würfen.
 - **Hahn in Haus B bei 20 statt 35.** Gezählt wird ein Hahn rund 6-mal am
   Tag genutzt (79–86 Nutzungen in 14 Tagen), nicht 17-mal (2.7). Mit 35 gab
   es auf drei Seeds keinen Auftrag. Haus B ist damit im Szenario stärker
@@ -219,10 +226,15 @@ Alle drei laufen in CI im Job „Simulation“, die beiden Mängel-Szenarien mit
 - **`craft.prepare`/`craft.report` ohne Werbung** (siehe oben).
 - **Notdusche** (Punkt 13) ist ein eigener Commit vor 6a, im Entwurf nicht
   vorgesehen.
-- **„Ohne Geld unberührt“ (Entwurf 2.5) stimmt nicht.** Über die
-  Zufallskopplung verschiebt der Handwerker in `mini` Seed 1 von `a_flat_4`
-  in die Gruppe ohne Einkauf in Woche 2 (die gab es schon vorher auf 4 von
-  36 Seeds). Die Abnahme aus #52 ist gelockert (Nachtrag zu Notiz 0027).
+- **„Ohne Geld unberührt“ (Entwurf 2.5)** gilt im Ergebnis, aber nur über
+  die Seeds. Vor dem Merge von #109 verschob der Handwerker über die
+  Zufallskopplung Seed 1 von `a_flat_4` in die Gruppe ohne Einkauf in
+  Woche 2; die Abnahme aus #52 war dafür zwischenzeitlich gelockert
+  (725470a). Auf dem Stand mit #109 hält die strenge Abnahme wieder und ist
+  wiederhergestellt, ergänzt um die Prüfung, dass in Woche 2 kein Einkauf
+  mangels Geld (`CannotAfford`) verfällt (Nachtrag zu Notiz 0027). Gemessen
+  auf den Seeds 1–36: Erwartungen 36/36, `a_flat_4` ohne Einkauf in
+  Woche 2 nur auf Seed 11, `c_flat_2` auf keinem, `CannotAfford` nie.
 - **Über den Entwurf hinaus:** CSV-Zeile `eigentuemer_cent`, Release-Test
   `tests/maengel.rs`, vier CI-Schritte.
 
@@ -292,13 +304,23 @@ mit #109, nachher 2.8b):
 | Minuten unter 10, social | ≤ 10 % | 222 294 | 222 539 (+0,1 %) | erfüllt |
 | Haushaltsaufgaben `a_flat_5` je Lauf | ≥ vorher − 10 % | 1,97 | 2,00 | erfüllt |
 | `MoneyConservation`, `ItemConservation` | grün | grün | grün | erfüllt |
-| Laufzeit 7 Tage (nur Info, verrauscht) | ≤ +3 % | 834 ms | 840 ms (+0,7 %) | erfüllt |
+| Laufzeit 7 Tage | ≤ +3 % | 834 ms | 840 ms (+0,7 %) | nur Info, verrauscht |
 
 Minuten unter 10 sind die Summe über alle Bewohner, im Mittel über die
 36 Seeds, gezählt alle 10 Minuten wie `CriticalNeeds`. Von `fun` entfallen
-6 342 Minuten auf den Handwerker, von `social` 8 680. Die Grenze von 10 %
-ist bei Werten unter 5 Minuten nicht aussagekräftig; dort zählen die
-absoluten Werte und `CriticalNeeds`.
+6 342 Minuten auf den Handwerker, von `social` 8 680. Vorschlag (offen für
+Peter): Bei Werten unter 5 Minuten ist die Grenze von 10 % nicht
+aussagekräftig; dort sollen die absoluten Werte und `CriticalNeeds` zählen.
+
+Die Laufzeit ist nur ein Hinweis: Im Wechsel gemessen +0,7 %, sequentiell
++1,3 % (794 → 804 ms), `--perf days` Seed 1 +4,9 % (102 → 107 ms je
+Spieltag); ein anderer Workflow baute parallel im selben Target-Ordner.
+
+`bladder` (0,0 → 0,6) ist ein einziger Lauf: Seed 22, der Handwerker am
+Dienstagabend zu Hause. Er schläft von 17:10 bis kurz nach 22:00 (Blase
+30 → 15,5), wählt danach `tv.watch` statt der Toilette und geht erst um
+23:00 bei 8,2 zur Toilette; das sind 20 Minuten unter 10. Kein Auftrag und
+keine Schicht sind beteiligt.
 
 **Mängel-Szenarien** (Seeds 1–36):
 
@@ -312,12 +334,23 @@ In `maengel_14_tage` fielen 66 Hähne und 8 Heizungen aus; der erste Auftrag
 kam spätestens an Tag 10. Kein Aufgeben, kein `unpaid`; die Auslastung des
 Handwerkers lag höchstens bei 41,4 %.
 
-**Befund Herd über den Sonntag** (Entwurf 8.3 greift nicht). Mit kaputtem Herd
-ab Samstagabend oder Sonntag hat ein Haushalt bis Montag nichts zu essen: Die
-Läden sind sonntags zu, der Vorrat besteht nur aus Zutaten. Gemessen in
-`maengel_14_tage` (alte Fassung, Seeds 9 und 12) und im Test
-`weekend_worst_case_sparsam_within_72_hours`. Der Rückfall ohne Herd ist
-offen.
+**Befund Herd über den Sonntag** (Entwurf 8.3 greift nicht). Bleibt der Herd
+über den Sonntag kaputt, hat ein Haushalt bis zur Reparatur am Montag nichts
+zu essen: Die Läden sind sonntags zu, der Vorrat besteht nur aus Zutaten.
+Bei „sparsam“ (24 h) wird jeder Herd, der ab etwa Freitag 10:30 gemeldet
+wird, erst am Montag repariert (Frist nach der letzten Zuteilung der
+Samstags-Halbschicht). Ob `CriticalNeeds` rot wird, hängt vom Seed ab:
+
+- Test `weekend_worst_case_sparsam_within_72_hours` (Seed 1, Ausfall Freitag
+  10:30, behoben Montag nach 70,9 h): hunger bei beiden Bewohnern von
+  `c_flat_2` am Sonntag, dazu energy der Rentnerin bis Montag 07:20. Der
+  Test prüft nur `RepairTime`.
+- `maengel_14_tage` in der alten Fassung mit Herd: rot Seed 9 (Ausfall
+  Samstag, Meldung gegen 08:15) und Seed 12 (Meldung Sonntag 07:25); ohne
+  Verstoß die Sonntagsausfälle auf Seed 10 (Meldung gegen 07:55, behoben
+  Montag) und Seed 35 (Meldung gegen 23:00).
+
+Der Rückfall ohne Herd ist offen.
 
 **Ausblick #58** (56-Tage-Lauf; gerechnet, nicht gemessen). Entwurf 15.1 und
 R2 rechneten mit 17 Nutzungen je Hahn und Tag und einer Ausfallwelle ab
@@ -336,6 +369,11 @@ schneller. #58 misst das nach und entscheidet über gestreute Startwerte
 **Weiter:**
 
 - Spieler-Meldung erst mit 5.5.
+- Die Heizung der Spielerwohnung (Start 48, 0,6 je Tag, Schwelle 40) liegt
+  ab dem 14. Tag unter der Schwelle und würfelt dann täglich, ohne Melder.
+  Das betrifft die 14-Tage-Läufe (`ohne_geld_14_tage`, `maengel_14_tage`)
+  und später #58; `below_threshold` im Report zählt sie mit (in
+  `maengel_14_tage` neben der Heizung in `c_flat_2`).
 - Die Notunterkunft fällt nicht aus, bis es eine Stadt-Politik gibt (O10).
 
 **Bekannte Lücken:**
@@ -353,6 +391,16 @@ schneller. #58 misst das nach und entscheidet über gestreute Startwerte
   `cargo test --release`, in keinem Gate.
 - `defect.order_repair` wählt niemand aktiv; der Wegzug des letzten
   Handwerkers bei einem Task-Auftrag ist nur durchgelesen.
+- Storno und die Nebenwege der Aufträge (Anfahrt, Neueinreihen, Ablauf der
+  Zuteilung, Aufgeben, veraltetes Storno, `unpaid`, Zurückstellen mangels
+  Geld) kommen nur in Unit-Tests von `city_sim` vor. In den Szenarien und
+  in einem Lastlauf mit 186 Aufträgen blieben diese Zähler 0; ihre
+  Zuordnung in `MaintenanceMetrics` prüft kein Test.
+- `notunterkunft_mit_wohnung` zählt seit dem Wasser-Rückfall auch die
+  berechtigte Nutzung bei kaputter Wohnung (angekündigt in Notiz 0027). Die
+  Kennzahl bleibt ungetrennt; `weekend_faucet_failure_keeps_critical_needs`
+  nutzt sie als Beleg für das Notbad. Die Trennung nach erlaubt und nicht
+  erlaubt ist ein Folgepunkt.
 
 **Offen für Peter:**
 
@@ -361,5 +409,6 @@ schneller. #58 misst das nach und entscheidet über gestreute Startwerte
   der Notunterkunft bzw. bei der Tafel.
 - Hahn in Haus B bei 20 annehmen, oder soll Haus C das stärker abgenutzte
   Haus bleiben?
-- Notdusche (Punkt 13) und die gelockerte Abnahme „Ohne Geld“ freigeben.
-- Grenze „Minuten unter 10 ≤ 10 %“ bei kleinen Werten absolut fassen.
+- Notdusche (Punkt 13) freigeben.
+- Grenze „Minuten unter 10 ≤ 10 %“ bei kleinen Werten absolut fassen
+  (Vorschlag unter „Messung 15.2“).

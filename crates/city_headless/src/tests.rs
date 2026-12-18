@@ -3840,10 +3840,11 @@ fn maengel_scenarios_load() {
 ///
 /// Nur die Reparaturzeit wird hier geprüft. Mit dem Herd kaputt von Freitag
 /// bis Montag fehlt `c_flat_2` am Sonntag jedes Essen (Läden zu, Vorrat nur
-/// Zutaten): `CriticalNeeds` wird rot. Das ist ein Befund zu Entwurf 8.3
-/// (Rückfall ohne Herd) und keine Folge der Reparaturzeit. Derselbe Befund
-/// trat in `maengel_14_tage` mit abgenutztem Herd auf den Seeds 9 und 12 auf;
-/// das Szenario startet deshalb ohne abgenutzten Herd.
+/// Zutaten): `CriticalNeeds` wird rot (Seed 1: hunger bei beiden Bewohnern am
+/// Sonntag, energy der Rentnerin bis Montag 07:20). Das ist ein Befund zu
+/// Entwurf 8.3 (Rückfall ohne Herd) und keine Folge der Reparaturzeit.
+/// Derselbe Befund trat in `maengel_14_tage` mit abgenutztem Herd auf den
+/// Seeds 9 und 12 auf; das Szenario startet deshalb ohne abgenutzten Herd.
 #[test]
 fn weekend_worst_case_sparsam_within_72_hours() {
     let (mut config, registry) = scenario_with("maengel_7_tage.ron", |s| s.objects.clear());

@@ -587,6 +587,8 @@ fn mini_households_have_beds_and_bath() {
 /// Spielerwohnung `a_flat_2` abgenutzt (Hahn 45, Heizung 48, Bett 35), alle
 /// anderen Objekte starten bei 100. Ohne Nutzung (keine NPC-Bewohner) liegen
 /// die drei nach 7 Tagen Tagesverschleiß noch über ihrer Ausfallschwelle.
+/// In 14-Tage-Läufen erreicht die Heizung (48 − 14 · 0,6) am letzten Tag die
+/// Schwelle 40 und würfelt ab dann.
 #[test]
 fn only_player_flat_starts_worn() {
     let reg = registry();

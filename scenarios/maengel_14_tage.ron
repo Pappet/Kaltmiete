@@ -6,11 +6,15 @@
 // Abgenutzte Startwerte gibt es nur in diesem Szenario (O7); `mini_7_tage`
 // bleibt die Grundlinie.
 // Abweichung von Entwurf 2.7 (gemessen, Seeds 1–36):
-// - Kein abgenutzter Herd in `c_flat_2`. Fällt der Herd am Samstagabend oder
-//   Sonntag aus, hat der Haushalt bis Montag kein Essen: Läden sonntags zu,
-//   der Vorrat sind nur Zutaten (Befund zu Entwurf 8.3, Seeds 9 und 12 mit
-//   `CriticalNeeds` rot; siehe `weekend_worst_case_sparsam_within_72_hours`).
-//   Der Rückfall ohne Herd ist offen; die Grenze bleibt.
+// - Kein abgenutzter Herd in `c_flat_2`. Bleibt der Herd über den Sonntag
+//   kaputt, hat der Haushalt bis zur Reparatur am Montag kein Essen: Läden
+//   sonntags zu, der Vorrat sind nur Zutaten (Befund zu Entwurf 8.3). Bei
+//   „sparsam“ (24 h) gilt das für jede Meldung ab etwa Freitag 10:30. Mit Herd
+//   waren Seed 9 (Ausfall Samstag) und Seed 12 (Sonntag früh) bei
+//   `CriticalNeeds` rot, die Sonntagsausfälle auf den Seeds 10 und 35 nicht;
+//   `weekend_worst_case_sparsam_within_72_hours` zeigt Hunger und Energie
+//   schon nach einem Ausfall am Freitagvormittag. Der Rückfall ohne Herd ist
+//   offen; die Grenze bleibt.
 // - Hahn in Haus B bei 20 statt 35. Gemessen wird ein Hahn rund 6-mal am Tag
 //   genutzt, nicht 17-mal (2.7); mit 35 gab es auf drei Seeds keinen Auftrag.
 // Läuft in CI im Job „Simulation“, mit Determinismus-Prüfung:

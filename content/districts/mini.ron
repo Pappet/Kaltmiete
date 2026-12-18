@@ -116,7 +116,10 @@ DistrictDef(
                             capacity: 3,
                             // Startwerte der Spielerwohnung (Issue #54, O7): schwache
                             // Heizung, durchgelegenes Bett, tropfender Hahn. Alle über
-                            // ihrer Ausfallschwelle; in 7 Tagen fällt nichts aus.
+                            // ihrer Ausfallschwelle; in 7 Tagen fällt nichts aus. Die
+                            // Heizung (0,6 je Tag, Schwelle 40) liegt ab dem 14. Tag
+                            // darunter und würfelt dann täglich, ohne Melder (keine
+                            // NPC-Bewohner); `below_threshold` im Report zählt sie mit.
                             objects: [
                                 PlacedObjectDef(id: "a_flat_2_radiator", object_type: "radiator", condition: Some(48)),
                                 PlacedObjectDef(id: "a_flat_2_bed", object_type: "bed", condition: Some(35)),
