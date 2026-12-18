@@ -281,7 +281,27 @@ pub struct UnitDef {
     /// Balance-Standards.
     #[serde(default, skip_serializing_if = "HouseholdStartDef::is_default")]
     pub start: HouseholdStartDef,
+    /// Kaltmiete je Woche in Cent (Issue #55). `None`: Fläche mal Grundpreis
+    /// aus `balance.rent` ([`crate::cold_rent`]). Nur bei
+    /// [`UnitKind::Apartment`] erlaubt, nicht negativ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rent: Option<Money>,
 }
+
+impl UnitDef {
+    /// Grundfläche in Rasterzellen (Issue #55): Summe der Raum-Rechtecke über
+    /// alle Stockwerke. Eine Zelle ist 0,25 m² ([`GRID_CELL_METERS`]).
+    pub fn floor_cells(&self) -> u64 {
+        self.rooms
+            .iter()
+            .map(|r| u64::from(r.rect.w) * u64::from(r.rect.h))
+            .sum()
+    }
+}
+
+/// Eigentümer-Kennung der Stadt (`BuildingDef::owner`): Ihre Gebäude gehören
+/// zur Außenwelt, bekommen kein Eigentümerkonto und keine Mietverträge.
+pub const CITY_OWNER: &str = "city";
 
 /// Startwerte eines Haushalts (Issue #52, gemeinsam mit 2.9/#55). Fehlend =
 /// Balance-Standard.
@@ -294,6 +314,10 @@ pub struct HouseholdStartDef {
     /// `household.start_pantry_per_member`.
     #[serde(default)]
     pub pantry_per_member: Option<u32>,
+    /// Wohnkostenanteil der Sozialleistung (Issue #55, O11); `None` = ja.
+    /// `Some(false)` macht einen Haushalt ohne Einkommen zahlungsunfähig.
+    #[serde(default)]
+    pub housing_benefit: Option<bool>,
 }
 
 impl HouseholdStartDef {
@@ -694,6 +718,7 @@ impl DistrictLayout {
                     );
                 }
                 issues.check(Rule::Schema, scope, validate_occupancy(unit));
+                issues.check(Rule::Schema, scope, validate_unit_rent(unit));
                 for room in &unit.rooms {
                     issues.check(Rule::Schema, scope, ensure_non_empty(&room.id, "place"));
                     if i32::from(room.floor) >= i32::from(building.floors) {
@@ -1253,6 +1278,30 @@ fn validate_occupancy(unit: &UnitDef) -> Result<(), ContentError> {
                 reason: format!("leere Rollen-ID `{empty}` im Haushalt"),
             });
         }
+    }
+    Ok(())
+}
+
+/// Miete je Wohnung (Issue #55, Ladeprüfung 1): nur bei Wohnungen, nicht
+/// negativ.
+fn validate_unit_rent(unit: &UnitDef) -> Result<(), ContentError> {
+    let Some(rent) = unit.rent else {
+        return Ok(());
+    };
+    if unit.kind != UnitKind::Apartment {
+        return Err(ContentError::Invalid {
+            id: unit.id.clone(),
+            reason: format!(
+                "Miete (`rent`) ist nur bei Wohnungen erlaubt, nicht bei {:?}",
+                unit.kind
+            ),
+        });
+    }
+    if rent.is_negative() {
+        return Err(ContentError::Invalid {
+            id: unit.id.clone(),
+            reason: format!("Miete {rent} darf nicht negativ sein"),
+        });
     }
     Ok(())
 }
@@ -2115,6 +2164,7 @@ DistrictDef(
             occupancy: None,
             business: None,
             start: HouseholdStartDef::default(),
+            rent: None,
         });
         let err2 = DistrictLayout::compile(&def2).unwrap_err();
         assert!(matches!(
@@ -2132,6 +2182,7 @@ DistrictDef(
             occupancy: None,
             business: None,
             start: HouseholdStartDef::default(),
+            rent: None,
         });
         let err3 = DistrictLayout::compile(&def3).unwrap_err();
         assert!(matches!(
@@ -2379,5 +2430,39 @@ DistrictDef(
             bad.buildings[0].units[0].occupancy = Some(Occupancy::Household { members });
             assert!(DistrictLayout::compile(&bad).is_err());
         }
+    }
+
+    /// Issue #55, Ladeprüfung 1: Miete nur bei Wohnungen, nicht negativ.
+    #[test]
+    fn rent_rejected_on_non_apartment() {
+        let mut def = base_district();
+        def.buildings[0].units[0].rent = Some(Money::from_euros(162));
+        assert!(DistrictLayout::compile(&def).is_ok());
+        def.buildings[0].units[0].rent = Some(Money::ZERO);
+        assert!(DistrictLayout::compile(&def).is_ok());
+
+        let mut shop = base_district();
+        shop.buildings[0].units[1].rent = Some(Money::from_euros(100));
+        let err = DistrictLayout::compile(&shop).unwrap_err().to_string();
+        assert!(err.contains("shop_bakery"), "{err}");
+        assert!(err.contains("nur bei Wohnungen"), "{err}");
+
+        let mut negative = base_district();
+        negative.buildings[0].units[0].rent = Some(Money(-1));
+        let err = DistrictLayout::compile(&negative).unwrap_err().to_string();
+        assert!(err.contains("apt_1"), "{err}");
+        assert!(err.contains("darf nicht negativ sein"), "{err}");
+    }
+
+    /// Issue #55: Die Grundfläche zählt die Raum-Rechtecke aller Stockwerke.
+    #[test]
+    fn floor_cells_sum_rooms_of_all_floors() {
+        let def = base_district();
+        // Zwei Räume zu 8 × 8 Zellen, Erdgeschoss und erster Stock.
+        assert_eq!(def.buildings[0].units[0].floor_cells(), 128);
+        assert_eq!(def.buildings[0].units[1].floor_cells(), 64);
+        let mut empty = def.buildings[0].units[0].clone();
+        empty.rooms.clear();
+        assert_eq!(empty.floor_cells(), 0);
     }
 }

@@ -78,6 +78,10 @@ pub struct HouseholdOverride {
     /// [`crate::HouseholdStartDef::pantry_per_member`]).
     #[serde(default)]
     pub pantry_per_member: Option<u32>,
+    /// Wohnkostenanteil der Sozialleistung (wie
+    /// [`crate::HouseholdStartDef::housing_benefit`], Issue #55, O11).
+    #[serde(default)]
+    pub housing_benefit: Option<bool>,
 }
 
 /// Feste Szenario-Erwartung mit ihren Parametern.
@@ -252,6 +256,9 @@ impl ScenarioDef {
         if change.pantry_per_member.is_some() {
             unit.start.pantry_per_member = change.pantry_per_member;
         }
+        if change.housing_benefit.is_some() {
+            unit.start.housing_benefit = change.housing_benefit;
+        }
         Ok(())
     }
 
@@ -311,6 +318,7 @@ mod tests {
                 members,
                 balance: Some(Money::ZERO),
                 pantry_per_member: Some(6),
+                housing_benefit: None,
             },
         );
         scenario
@@ -335,6 +343,7 @@ mod tests {
             );
             assert_eq!(unit.start.balance, Some(Money::ZERO));
             assert_eq!(unit.start.pantry_per_member, Some(6));
+            assert_eq!(unit.start.housing_benefit, None);
             // Andere Wohnungen bleiben unberührt.
             assert!(members(&reg, district, "c_flat_1").start.is_default());
             assert!(matches!(
@@ -355,6 +364,45 @@ mod tests {
             Some(Occupancy::Household { members }) if members == &["retiree", "unemployed"]
         ));
         assert_eq!(unit.start.balance, Some(Money::ZERO));
+    }
+
+    /// Issue #55 (O11): Der Schalter `housing_benefit` landet in den
+    /// Startwerten der Wohnung, auch in jeder Kopie; ohne Angabe bleibt er
+    /// beim Viertel.
+    #[test]
+    fn override_sets_housing_benefit_flag() {
+        let mut reg = content();
+        let mut scenario = without_money(None);
+        scenario
+            .households
+            .get_mut("c_flat_2")
+            .unwrap()
+            .housing_benefit = Some(false);
+        scenario.apply(&mut reg).unwrap();
+        for district in ["mini", "mini_2"] {
+            let unit = members(&reg, district, "c_flat_2");
+            assert_eq!(unit.start.housing_benefit, Some(false));
+            assert_eq!(unit.start.balance, Some(Money::ZERO));
+            assert_eq!(
+                members(&reg, district, "c_flat_1").start.housing_benefit,
+                None
+            );
+        }
+        // Nur der Schalter: Die Wohnung gilt als überschrieben.
+        let mut reg = content();
+        let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+        scenario.households.insert(
+            "a_flat_4".into(),
+            HouseholdOverride {
+                housing_benefit: Some(false),
+                ..HouseholdOverride::default()
+            },
+        );
+        scenario.apply(&mut reg).unwrap();
+        let unit = members(&reg, "mini", "a_flat_4");
+        assert_eq!(unit.start.housing_benefit, Some(false));
+        assert!(!unit.start.is_default());
+        reg.validate().unwrap();
     }
 
     /// Gleiche Anzahl Rollen (Betten = Mitglieder), nur bekannte Rollen,
@@ -407,7 +455,7 @@ mod tests {
         let scenario: ScenarioDef = ron::from_str(
             r#"Scenario(name: "x", district: "mini", seed: 1, days: 14,
                 households: {
-                    "a_flat_4": (balance: Some(0), pantry_per_member: Some(6)),
+                    "a_flat_4": (balance: Some(0), pantry_per_member: Some(6), housing_benefit: Some(false)),
                     "c_flat_2": (members: Some(["unemployed", "unemployed"]), balance: Some(0)),
                 })"#,
         )
@@ -415,6 +463,8 @@ mod tests {
         assert_eq!(scenario.households.len(), 2);
         assert_eq!(scenario.households["a_flat_4"].members, None);
         assert_eq!(scenario.households["a_flat_4"].pantry_per_member, Some(6));
+        assert_eq!(scenario.households["a_flat_4"].housing_benefit, Some(false));
+        assert_eq!(scenario.households["c_flat_2"].housing_benefit, None);
         assert_eq!(
             scenario.households["c_flat_2"].members.as_deref(),
             Some(&["unemployed".to_owned(), "unemployed".to_owned()][..])

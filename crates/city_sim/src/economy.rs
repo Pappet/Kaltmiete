@@ -569,8 +569,8 @@ impl MoneyRules {
 }
 
 /// Eigentümer-Kennung der Stadt: Ihre Gebäude gehören zur Außenwelt und
-/// bekommen kein Konto.
-pub const CITY_OWNER: &str = "city";
+/// bekommen kein Konto. Dieselbe Kennung prüft der Validator (Issue #55).
+pub const CITY_OWNER: &str = city_content::CITY_OWNER;
 
 /// Ein Konto, das `populate_district` anlegt.
 pub(crate) struct AccountPlan {

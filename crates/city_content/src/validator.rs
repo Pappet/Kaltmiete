@@ -10,8 +10,9 @@
 //! Die Regeln 3, 4, 8, 9 und 12 gelten bewusst nicht beim Laden: Test-Fixtures
 //! der Simulation dürfen unvollständige Wohnungen haben.
 
+use crate::balance::cold_rent;
 use crate::district::{AccessRule, DistrictDef, DistrictLayout, OutdoorZoneKind, PlaceCategory};
-use crate::district::{GRID_CELL_METERS, Occupancy, UnitKind};
+use crate::district::{CITY_OWNER, GRID_CELL_METERS, Occupancy, UnitKind};
 use crate::registry::{ContentError, Registry};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -339,6 +340,7 @@ fn check_rules(registry: &Registry, out: &mut Vec<Finding>) {
     check_object_tags(registry, out);
     check_slot_bindings(registry, out);
     check_references(registry, rules, out);
+    check_rent(registry, out);
     for (district_id, def) in registry.districts() {
         let Some(layout) = registry.district_layout(district_id) else {
             continue;
@@ -358,6 +360,91 @@ fn check_rules(registry: &Registry, out: &mut Vec<Finding>) {
         ctx.check_staff_rooms(out);
         ctx.check_duties(out);
         ctx.check_business_staff(out);
+    }
+}
+
+fn warning(rule: Rule, scope: &str, id: &str, message: String) -> Finding {
+    Finding {
+        severity: Severity::Warning,
+        ..error(rule, scope, id, message)
+    }
+}
+
+/// Miete (Issue #55, Ladeprüfung 5–8): Hinweise auf Werte, die gültig sind,
+/// aber Haushalte dauerhaft in den Rückstand treiben. Nur Warnungen, weil
+/// Szenarien das gezielt so wollen können.
+fn check_rent(registry: &Registry, out: &mut Vec<Finding>) {
+    const BALANCE: &str = "balance.ron";
+    let rent = &registry.balance.rent;
+    let social = &registry.balance.money.social_benefit;
+    let cap = social.housing_cap_per_household;
+    // Regel 7: Wer vom Grundbedarf lebt, kann den Rest nie überschreiten.
+    if rent.keep_per_member > social.basic_need_per_member {
+        out.push(warning(
+            Rule::Schema,
+            BALANCE,
+            "balance.rent.keep_per_member",
+            format!(
+                "Grundbedarf-Rest {} liegt über dem Grundbedarf {} \
+                 (`money.social_benefit.basic_need_per_member`): Ein Bezieher \
+                 des Grundbedarfs zahlt nie die volle Miete",
+                rent.keep_per_member, social.basic_need_per_member
+            ),
+        ));
+    }
+    let mut any_cold_rent = rent.cold_cents_per_sqm > 0;
+    for (district_id, def) in registry.districts() {
+        let scope = district_scope(district_id);
+        for building in &def.buildings {
+            for unit in &building.units {
+                if !matches!(unit.occupancy, Some(Occupancy::Household { .. })) {
+                    continue;
+                }
+                // Regel 5: Gebäude der Stadt haben keinen Vermieter.
+                if building.owner == CITY_OWNER {
+                    out.push(warning(
+                        Rule::Schema,
+                        &scope,
+                        &unit.id,
+                        format!(
+                            "NPC-Haushalt im Gebäude `{}` der Stadt: kein Mietvertrag",
+                            building.id
+                        ),
+                    ));
+                    continue;
+                }
+                let cells = unit.floor_cells();
+                let cold = unit
+                    .rent
+                    .unwrap_or_else(|| cold_rent(cells, rent.cold_cents_per_sqm));
+                any_cold_rent |= cold.is_positive();
+                let gross = cold + cold_rent(cells, rent.utilities_cents_per_sqm);
+                // Regel 8: Der Anteil deckt die Bruttomiete nicht.
+                if cap < gross {
+                    out.push(warning(
+                        Rule::Schema,
+                        &scope,
+                        &unit.id,
+                        format!(
+                            "Bruttomiete {gross} liegt über der Obergrenze des \
+                             Wohnkostenanteils {cap}: Ein Bezieher bleibt jede Woche \
+                             im Rückstand"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    // Regel 6: Miete ohne Wohnkostenanteil (#61 Q1).
+    if any_cold_rent && !cap.is_positive() {
+        out.push(warning(
+            Rule::Schema,
+            BALANCE,
+            "balance.money.social_benefit.housing_cap_per_household",
+            "Kaltmiete über 0, aber kein Wohnkostenanteil: Haushalte ohne \
+             Einkommen werden auf Dauer geräumt"
+                .into(),
+        ));
     }
 }
 

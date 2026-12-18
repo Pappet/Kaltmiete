@@ -53,6 +53,134 @@ pub struct BalanceDef {
     /// (2.8, Issue #54, Notiz 0028).
     #[serde(default)]
     pub maintenance: MaintenanceBalance,
+    /// Miete: Grundpreise je m², Kaution, Grundbedarf-Rest, Mahnwesen (2.9,
+    /// Issue #55, Notiz 0031). Ohne Abschnitt gibt es keine Miete.
+    #[serde(default)]
+    pub rent: RentBalance,
+}
+
+/// Abschnitt „Miete“ (2.9, Issue #55, Notiz 0031). Beträge in Cent, Fristen
+/// in Spieltagen (Zeitpunkt immer 08:00).
+///
+/// Anders als `household` und `maintenance` folgt der Abschnitt der
+/// Geld-Konvention ([`MoneyBalance`]): Der Standard im Code hat die Beträge 0,
+/// ein Profil ohne Abschnitt kennt also keine Miete. Die Fristen und die
+/// Gebühr haben gültige Standards, damit ein Teilabschnitt lädt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RentBalance {
+    /// Kaltmiete je m² und Woche in Cent; 0 = keine Kaltmiete. Gilt für jede
+    /// Wohnung ohne eigenes `UnitDef::rent`.
+    pub cold_cents_per_sqm: u32,
+    /// Nebenkostenpauschale je m² und Woche in Cent.
+    pub utilities_cents_per_sqm: u32,
+    /// Kaution in Wochen-Kaltmieten.
+    pub deposit_weeks: u32,
+    /// Grundbedarf-Rest je Mitglied: So viel bleibt bei der Abbuchung in der
+    /// Kasse (O4).
+    pub keep_per_member: Money,
+    /// Säumnisgebühr bei der zweiten Mahnung, Prozent des überfälligen
+    /// Rückstands (O7).
+    pub late_fee_percent: u32,
+    /// Mahnung so viele Tage nach der Fälligkeit (O5).
+    pub reminder_after_days: u32,
+    /// Zweite Mahnung so viele Tage nach der Fälligkeit.
+    pub second_reminder_after_days: u32,
+    /// Kündigung so viele Tage nach der Fälligkeit.
+    pub termination_after_days: u32,
+    /// Räumung so viele Tage nach der Kündigung.
+    pub eviction_after_days: u32,
+}
+
+impl Default for RentBalance {
+    /// Beträge 0 (keine Miete), Kaution zwei Wochen, Gebühr 5 %, Fristen
+    /// 1/7/14 Tage ab der Fälligkeit und 7 Tage bis zur Räumung.
+    fn default() -> Self {
+        Self {
+            cold_cents_per_sqm: 0,
+            utilities_cents_per_sqm: 0,
+            deposit_weeks: 2,
+            keep_per_member: Money::ZERO,
+            late_fee_percent: 5,
+            reminder_after_days: 1,
+            second_reminder_after_days: 7,
+            termination_after_days: 14,
+            eviction_after_days: 7,
+        }
+    }
+}
+
+/// Höchste Kaution in Wochen-Kaltmieten (Ladeprüfung).
+pub const MAX_DEPOSIT_WEEKS: u32 = 52;
+
+impl RentBalance {
+    /// Alle Befunde der Wertebereiche (Issue #55, Ladeprüfung 2).
+    pub fn findings(&self) -> Vec<ContentError> {
+        let invalid = |field: &str, reason: String| ContentError::Invalid {
+            id: format!("balance.rent.{field}"),
+            reason,
+        };
+        let mut out = Vec::new();
+        if self.reminder_after_days == 0 {
+            out.push(invalid(
+                "reminder_after_days",
+                "muss mindestens 1 sein".into(),
+            ));
+        }
+        if self.second_reminder_after_days <= self.reminder_after_days {
+            out.push(invalid(
+                "second_reminder_after_days",
+                format!(
+                    "{} liegt nicht nach reminder_after_days ({})",
+                    self.second_reminder_after_days, self.reminder_after_days
+                ),
+            ));
+        }
+        if self.termination_after_days <= self.second_reminder_after_days {
+            out.push(invalid(
+                "termination_after_days",
+                format!(
+                    "{} liegt nicht nach second_reminder_after_days ({})",
+                    self.termination_after_days, self.second_reminder_after_days
+                ),
+            ));
+        }
+        if self.eviction_after_days == 0 {
+            out.push(invalid(
+                "eviction_after_days",
+                "muss mindestens 1 sein".into(),
+            ));
+        }
+        if self.late_fee_percent > 100 {
+            out.push(invalid(
+                "late_fee_percent",
+                format!("{} liegt über 100", self.late_fee_percent),
+            ));
+        }
+        if self.deposit_weeks > MAX_DEPOSIT_WEEKS {
+            out.push(invalid(
+                "deposit_weeks",
+                format!("{} liegt über {MAX_DEPOSIT_WEEKS}", self.deposit_weeks),
+            ));
+        }
+        if self.keep_per_member.is_negative() {
+            out.push(invalid(
+                "keep_per_member",
+                format!("Betrag {} darf nicht negativ sein", self.keep_per_member),
+            ));
+        }
+        out
+    }
+}
+
+/// Wochenbetrag aus der Fläche (Issue #55): `cells` Rasterzellen zu je
+/// 0,25 m² mal `cents_per_sqm`, kaufmännisch auf den Cent gerundet über die
+/// einzige Rundungsstelle [`Money::basis_points`] (Notiz 0019). Für die
+/// Kaltmiete (`cold_cents_per_sqm`) und die Nebenkosten
+/// (`utilities_cents_per_sqm`).
+pub fn cold_rent(cells: u64, cents_per_sqm: u32) -> Money {
+    let cells = i64::try_from(cells).expect("Grundfläche außerhalb von i64");
+    Money(cells * i64::from(cents_per_sqm)).basis_points(2_500)
 }
 
 /// Abschnitt „Instandhaltung“ (2.8, Issue #54, Notiz 0028). Zeiten in
@@ -438,6 +566,9 @@ pub struct SocialBenefitDef {
     pub basic_need_per_member: Money,
     /// Einkommensschwelle je Haushaltsmitglied in Cent pro Woche.
     pub income_threshold_per_member: Money,
+    /// Obergrenze des Wohnkostenanteils je Haushalt und Woche in Cent (Issue
+    /// #55); 0 = kein Wohnkostenanteil.
+    pub housing_cap_per_household: Money,
 }
 
 /// Lohntakt. Die Beträge stehen in `roles.ron`, der Zahltag ist der
@@ -530,6 +661,7 @@ impl BalanceDef {
             .into_iter()
             .chain(self.businesses.findings())
             .chain(self.household.findings())
+            .chain(self.rent.findings())
             .next()
             .map_or(Ok(()), Err)
     }
@@ -553,6 +685,10 @@ impl MoneyBalance {
             (
                 "social_benefit.income_threshold_per_member",
                 self.social_benefit.income_threshold_per_member,
+            ),
+            (
+                "social_benefit.housing_cap_per_household",
+                self.social_benefit.housing_cap_per_household,
             ),
         ] {
             if value.is_negative() {
