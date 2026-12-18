@@ -177,10 +177,12 @@ impl RentBalance {
 /// 0,25 m² mal `cents_per_sqm`, kaufmännisch auf den Cent gerundet über die
 /// einzige Rundungsstelle [`Money::basis_points`] (Notiz 0019). Für die
 /// Kaltmiete (`cold_cents_per_sqm`) und die Nebenkosten
-/// (`utilities_cents_per_sqm`).
+/// (`utilities_cents_per_sqm`). Ein Produkt jenseits von `i64` (nur bei
+/// unsinnigen Flächen oder Preisen) sättigt, statt überzulaufen: Der Validator
+/// soll einen Befund melden, nicht abbrechen.
 pub fn cold_rent(cells: u64, cents_per_sqm: u32) -> Money {
-    let cells = i64::try_from(cells).expect("Grundfläche außerhalb von i64");
-    Money(cells * i64::from(cents_per_sqm)).basis_points(2_500)
+    let product = i128::from(cells) * i128::from(cents_per_sqm);
+    Money(i64::try_from(product).unwrap_or(i64::MAX)).basis_points(2_500)
 }
 
 /// Abschnitt „Instandhaltung“ (2.8, Issue #54, Notiz 0028). Zeiten in

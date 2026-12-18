@@ -334,6 +334,20 @@ fn rent_warns_keep_above_basic_need_and_cap_below_rent() {
     assert_eq!(found[0].id, "balance.rent.keep_per_member");
     assert!(found[0].message.contains("150,01 €"), "{found:#?}");
     assert!(errors(&validator).is_empty());
+    // Maßstab ist der Grundbedarf, nicht die Einkommensschwelle (im Content
+    // beide 150 €): Schwelle 200 € ändert nichts an der Warnung, Schwelle
+    // 100 € löst bei Rest = Grundbedarf keine aus.
+    let social = &mut validator.registry_mut().balance.money.social_benefit;
+    social.income_threshold_per_member = Money::from_euros(200);
+    assert_eq!(warnings(&validator).len(), 1, "{:#?}", warnings(&validator));
+    let balance = &mut validator.registry_mut().balance;
+    balance.money.social_benefit.income_threshold_per_member = Money::from_euros(100);
+    balance.rent.keep_per_member = Money::from_euros(150);
+    assert!(
+        warnings(&validator).is_empty(),
+        "{:#?}",
+        warnings(&validator)
+    );
 
     // Ladeprüfung 8: Obergrenze 1 Cent unter der Bruttomiete aller 13 Wohnungen.
     let mut validator = ContentValidator::load_dir(content_dir());
@@ -407,6 +421,63 @@ fn rent_warns_without_housing_cap() {
             .any(|f| f.id == "balance.money.social_benefit.housing_cap_per_household"),
         "{found:#?}"
     );
+}
+
+/// Warnung 6 gilt für das Profil, auch ohne Viertel mit Vertragswohnung:
+/// Grundpreis über 0 bei Obergrenze 0 warnt; nur Nebenkosten warnen nicht.
+#[test]
+fn rent_warns_without_housing_cap_per_profile() {
+    let general = |validator: &ContentValidator| -> Vec<Finding> {
+        warnings(validator)
+            .into_iter()
+            .filter(|f| f.scope == "balance.ron")
+            .collect()
+    };
+    // Verzeichnis ohne Content: keine Viertel, die Ladefehler zählen hier nicht.
+    let empty = content_dir().join("gibt_es_nicht");
+    let mut validator = ContentValidator::load_dir(&empty);
+    assert!(validator.registry().districts().is_empty());
+    validator.registry_mut().balance.rent.cold_cents_per_sqm = 150;
+    let found = general(&validator);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(
+        found[0].id,
+        "balance.money.social_benefit.housing_cap_per_household"
+    );
+    let mut validator = ContentValidator::load_dir(&empty);
+    validator
+        .registry_mut()
+        .balance
+        .rent
+        .utilities_cents_per_sqm = 25;
+    assert!(general(&validator).is_empty(), "{:#?}", general(&validator));
+}
+
+/// Unsinnig große Räume oder Mieten führen zu Befunden, nicht zum Abbruch
+/// (Überlauf in Fläche, Kaltmiete und Bruttomiete).
+#[test]
+fn absurd_area_and_rent_do_not_overflow() {
+    assert_eq!(
+        cold_rent(u64::MAX, u32::MAX),
+        Money(i64::MAX).basis_points(2_500)
+    );
+    let mut validator = ContentValidator::load_dir(content_dir());
+    planned(&mut validator);
+    add_variant(&mut validator, |def| {
+        for room in &mut unit(def, "a_flat_1").rooms {
+            room.rect.w = u32::MAX;
+            room.rect.h = u32::MAX;
+        }
+        unit(def, "b_flat_1").rent = Some(Money(i64::MAX));
+    });
+    let flagged: Vec<String> = warnings(&validator)
+        .into_iter()
+        .filter(|f| f.scope == VARIANT)
+        .map(|f| f.id)
+        .collect();
+    assert_eq!(flagged, ["a_flat_1", "b_flat_1"], "{flagged:#?}");
+    // Die übergroßen Räume meldet die Ladeprüfung als Fehler.
+    assert!(!errors(&validator).is_empty());
 }
 
 /// Warnung 5: Ein NPC-Haushalt in einem Gebäude der Stadt bekommt keinen

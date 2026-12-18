@@ -291,11 +291,12 @@ pub struct UnitDef {
 impl UnitDef {
     /// Grundfläche in Rasterzellen (Issue #55): Summe der Raum-Rechtecke über
     /// alle Stockwerke. Eine Zelle ist 0,25 m² ([`GRID_CELL_METERS`]).
+    /// Sättigt bei unsinnig großen Räumen, statt überzulaufen.
     pub fn floor_cells(&self) -> u64 {
         self.rooms
             .iter()
             .map(|r| u64::from(r.rect.w) * u64::from(r.rect.h))
-            .sum()
+            .fold(0, u64::saturating_add)
     }
 }
 

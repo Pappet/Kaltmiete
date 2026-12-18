@@ -16,6 +16,7 @@ use crate::balance::cold_rent;
 use crate::district::{AccessRule, DistrictDef, DistrictLayout, OutdoorZoneKind, PlaceCategory};
 use crate::district::{CITY_OWNER, GRID_CELL_METERS, Occupancy, UnitKind};
 use crate::registry::{ContentError, Registry};
+use city_core::Money;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -422,7 +423,10 @@ fn check_rent(registry: &Registry, out: &mut Vec<Finding>) {
                     .rent
                     .unwrap_or_else(|| cold_rent(cells, rent.cold_cents_per_sqm));
                 any_cold_rent |= cold.is_positive();
-                let gross = cold + cold_rent(cells, rent.utilities_cents_per_sqm);
+                // Sättigend: Eine unsinnig hohe Miete soll warnen, nicht abbrechen.
+                let gross = cold
+                    .checked_add(cold_rent(cells, rent.utilities_cents_per_sqm))
+                    .unwrap_or(Money(i64::MAX));
                 // Ladeprüfung 8: Der Anteil deckt die Bruttomiete nicht.
                 if cap < gross {
                     out.push(warning(
