@@ -47,7 +47,7 @@ use city_sim::climate::outside_temperature;
 use city_sim::craft::{CRAFT_JOB_TASK, CraftJobs, JobStatus, STANDBY_TAG};
 use city_sim::day_plan::generate_day_plan;
 use city_sim::household::{ChoreCounters, HouseholdChores, pantry_stock};
-use city_sim::maintenance::{Defect, Defects, WearCatalog};
+use city_sim::maintenance::{Defect, DefectCounters, Defects, WearCatalog};
 use city_sim::objects::ObjectState;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
@@ -1880,6 +1880,19 @@ fn whole_minutes(ticks: u64) -> u32 {
     u32::try_from(ticks / SimTime::TICKS_PER_MINUTE).unwrap_or(u32::MAX)
 }
 
+/// Mittel Meldung → Behebung je Objekttyp in ganzen Minuten. Nenner sind
+/// die Behebungen gemeldeter Defekte (`reported_fixes`), nicht alle
+/// Behebungen: Ungemeldete haben keine Reaktionszeit.
+fn reaction_mean_minutes(c: &DefectCounters) -> BTreeMap<String, u32> {
+    c.reaction_ticks
+        .iter()
+        .filter_map(|(kind, &sum)| {
+            let n = c.reported_fixes.get(kind).copied().filter(|&n| n > 0)?;
+            Some((kind.clone(), whole_minutes(sum / n)))
+        })
+        .collect()
+}
+
 /// Instandhaltungs-Kennzahlen am Ende eines Tages (Issue #54, Entwurf 9.1)
 /// aus Zählern und Zustand; Auslastung und Verstöße setzt [`run`].
 fn maintenance_metrics(sim: &SimWorld, now: SimTime) -> MaintenanceMetrics {
@@ -1888,14 +1901,7 @@ fn maintenance_metrics(sim: &SimWorld, now: SimTime) -> MaintenanceMetrics {
     let jobs = sim.craft_jobs();
     let c = &defects.counters;
     let k = &jobs.counters;
-    let reaction_mean_minutes = c
-        .reaction_ticks
-        .iter()
-        .filter_map(|(kind, &sum)| {
-            let n = c.reported_fixes.get(kind).copied().filter(|&n| n > 0)?;
-            Some((kind.clone(), whole_minutes(sum / n)))
-        })
-        .collect();
+    let reaction_mean_minutes = reaction_mean_minutes(c);
     let reaction_max_minutes = c
         .reaction_max_ticks
         .iter()

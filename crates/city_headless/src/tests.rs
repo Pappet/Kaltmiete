@@ -3391,7 +3391,16 @@ fn maintenance_metrics_in_csv() {
     assert_eq!(day1.money.owners["mini/landlord_a"].cents(), start);
     // Meldung → Behebung, Mittel und Maximum gleich bei einem Defekt.
     assert_eq!(m.reaction_mean_minutes, m.reaction_max_minutes);
-    assert!(m.craftsman_utilization_permille > 0, "{m:?}");
+    // Auslastung = Auftrag / (Auftrag + Bereitschaft): am ersten Tag ein
+    // Auftrag in einer vollen Schicht (Seed 1: 187 ‰), am zweiten nur
+    // Bereitschaft.
+    assert!(
+        (100..500).contains(&m.craftsman_utilization_permille),
+        "{m:?}"
+    );
+    let day2 = &report.days[1];
+    assert!(day2.work_hours["craftsman"] > 8.0, "{:?}", day2.work_hours);
+    assert_eq!(day2.maintenance.craftsman_utilization_permille, 0);
     let csv = report.to_csv();
     for line in [
         "\n1,failures_total,,1\n",
@@ -3411,6 +3420,27 @@ fn maintenance_metrics_in_csv() {
         }
     }
     assert!(!csv.contains(",oldest_open_minutes,"));
+}
+
+/// Issue #54 (Entwurf 9.1): Das Mittel Meldung → Behebung teilt durch die
+/// Behebungen gemeldeter Defekte. Ungemeldete Behebungen (in den Szenarien
+/// nicht erreichbar) zählen nicht; Typen ohne gemeldete Behebung fehlen.
+#[test]
+fn reaction_mean_counts_reported_fixes_only() {
+    let minute = SimTime::TICKS_PER_MINUTE;
+    let c = DefectCounters {
+        fixes: BTreeMap::from([("faucet".to_owned(), 3), ("stove".to_owned(), 1)]),
+        reported_fixes: BTreeMap::from([("faucet".to_owned(), 2)]),
+        reaction_ticks: BTreeMap::from([
+            ("faucet".to_owned(), 90 * minute),
+            ("stove".to_owned(), 0),
+        ]),
+        ..DefectCounters::default()
+    };
+    assert_eq!(
+        reaction_mean_minutes(&c),
+        BTreeMap::from([("faucet".to_owned(), 45)])
+    );
 }
 
 /// Issue #54 (Entwurf 9.2): „Reparaturzeit“ schlägt an, wenn die Behebung
