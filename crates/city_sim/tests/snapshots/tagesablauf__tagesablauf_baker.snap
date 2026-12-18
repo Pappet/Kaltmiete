@@ -56,39 +56,33 @@ Tag 2 (Tuesday)
   06:32–07:01  counter.serve          bakery_shop
   07:01–07:03  counter.serve          bakery_shop  ABBR. Unterbrochen
   07:03–07:04  checkout.pay           bakery_shop
-  07:04–07:13  oven.bake              bakehouse  ABBR. Unterbrochen
-  07:13–07:15  checkout.pay           bakery_shop
-  07:15–07:38  counter.serve          bakery_shop
-  07:38–07:38  counter.serve          bakery_shop  ABBR. Unterbrochen
-  07:38–07:39  checkout.pay           bakery_shop
-  07:39–07:49  oven.bake              bakehouse  ABBR. Unterbrochen
-  07:49–07:51  checkout.pay           bakery_shop
-  07:51–07:57  oven.bake              bakehouse  ABBR. Unterbrochen
+  07:04–07:35  oven.bake              bakehouse
+  07:35–07:39  counter.serve          bakery_shop  ABBR. Unterbrochen
+  07:39–07:40  checkout.pay           bakery_shop
+  07:40–07:49  counter.serve          bakery_shop  ABBR. Unterbrochen
+  07:49–07:50  checkout.pay           bakery_shop
+  07:50–07:57  oven.bake              bakehouse  ABBR. Unterbrochen
   07:57–07:59  checkout.pay           bakery_shop
   07:59–08:01  oven.bake              bakehouse  ABBR. Unterbrochen
   08:01–08:03  checkout.pay           bakery_shop
+  08:03–08:03  oven.bake              bakehouse  ABBR. Bedingung nicht erfüllt
   08:03–08:29  counter.serve          bakery_shop
-  08:29–08:32  counter.serve          bakery_shop  ABBR. Unterbrochen
-  08:32–08:33  checkout.pay           bakery_shop
-  08:33–09:03  counter.serve          bakery_shop
-  09:03–09:20  counter.serve          bakery_shop  ABBR. Unterbrochen
-  09:20–09:21  checkout.pay           bakery_shop
-  09:21–09:37  counter.serve          bakery_shop
-  09:37–09:54  counter.serve          bakery_shop  ABBR. Unterbrochen
+  08:29–08:55  counter.serve          bakery_shop
+  08:55–09:22  counter.serve          bakery_shop
+  09:22–09:45  counter.serve          bakery_shop
+  09:45–09:49  faucet.drink           bakery_staff_room  Weg 1 min
+  09:49–09:54  counter.serve          bakery_shop  Weg 1 min  ABBR. Unterbrochen
   09:54–09:55  checkout.pay           bakery_shop
-  09:55–10:25  oven.bake              bakehouse
-  10:25–10:27  faucet.drink           bakery_staff_room
-  10:27–10:57  counter.serve          bakery_shop  Weg 1 min
-  10:57–11:23  counter.serve          bakery_shop
-  11:23–11:51  counter.serve          bakery_shop
-  11:51–12:13  counter.serve          bakery_shop
-  12:13–12:38  counter.serve          bakery_shop
-  12:38–12:55  counter.serve          bakery_shop
-  12:55–18:06  bed.sleep              b_flat_4_bedroom  Weg 9 min
-  18:06–18:12  toilet.use             b_flat_4_bath  Weg 1 min
-  18:12–18:15  faucet.drink           b_flat_4_living
-  18:15–18:41  food.cook              b_flat_4_living
-  18:41–19:28  tv.watch               b_flat_4_living
-  19:45–20:31  tv.watch               b_flat_4_living
-  20:31–20:45  shower.use             b_flat_4_bath
-  20:45–läuft  bed.sleep              b_flat_4_bedroom  Weg 1 min
+  09:55–10:10  counter.serve          bakery_shop
+  10:10–10:38  counter.serve          bakery_shop
+  10:38–11:08  oven.bake              bakehouse
+  11:08–11:36  counter.serve          bakery_shop
+  11:36–12:04  counter.serve          bakery_shop
+  12:04–12:30  counter.serve          bakery_shop
+  12:30–12:43  toilet.use             b_flat_4_bath  Weg 9 min
+  12:43–13:00  oven.bake              bakehouse  Weg 8 min
+  13:00–20:49  bed.sleep              b_flat_4_bedroom  Weg 8 min
+  20:49–21:41  tv.watch               b_flat_4_living
+  21:41–22:05  staff.meal             bakery_staff_room  Weg 8 min
+  22:05–22:06  faucet.drink           bakery_staff_room
+  22:06–läuft  bed.sleep              b_flat_4_bedroom  Weg 9 min

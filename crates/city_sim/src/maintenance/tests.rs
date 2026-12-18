@@ -740,7 +740,11 @@ fn report_by_household_member_on_first_pick() {
     sim.run_until(failed_at, true);
     assert!(sim.fail_object_for_test(faucet));
     sim.set_decision_logging(true);
-    sim.run_until(SimTime::at(0, 12, 0), true);
+    // Seit dem Handwerker in `mini` (Commit 6a) repariert er nach der Frist;
+    // geprüft wird bis zur Meldung, die Behebung unten liegt vor der Frist.
+    while report_of(&sim, faucet).is_none() && sim.now() < SimTime::at(0, 12, 0) {
+        sim.run_until(sim.now() + SimTime::TICKS_PER_MINUTE, true);
+    }
     let report = report_of(&sim, faucet).expect("gemeldet");
     assert!(members.contains(&report.reporter), "{report:?}");
     // Erste Aktionswahl eines Mitglieds nach dem Ausfall; wählen mehrere im
@@ -790,9 +794,12 @@ fn report_by_household_member_on_first_pick() {
             urgent: true,
         }
     );
-    // Anders heil: Behebung mit Reaktionszeit Meldung → Behebung.
-    let fixed = SimTime::at(0, 15, 0);
+    // Anders heil: Behebung mit Reaktionszeit Meldung → Behebung, eine
+    // Stunde vor der Frist, also ohne Auftrag.
+    let fixed = SimTime::from_ticks(deadline.ticks() - SimTime::TICKS_PER_HOUR);
     sim.run_until(fixed, true);
+    assert!(sim.craft_jobs().active.is_empty());
+    assert!(sim.defects().open_at(faucet).is_some());
     sim.set_object_flag(faucet, "broken", false);
     let counters = &sim.defects().counters;
     assert_eq!(counters.reported_fixes["faucet"], 1);
@@ -853,7 +860,11 @@ fn report_by_staff_at_workplace() {
         sim.defects().open_at(faucet).unwrap().owner,
         Some(AccountId::owner("mini", "bakery_owner"))
     );
-    sim.run_until(SimTime::at(0, 20, 0), true);
+    // Bis zur Meldung; danach vergibt die Eigentümer-Regel an den Handwerker
+    // in `mini` (Commit 6a), und der Defekt wäre bis 20:00 behoben.
+    while report_of(&sim, faucet).is_none() && sim.now() < SimTime::at(0, 20, 0) {
+        sim.run_until(sim.now() + SimTime::TICKS_PER_MINUTE, true);
+    }
     let report = report_of(&sim, faucet).expect("gemeldet");
     assert_eq!(report.household, None, "Personal");
     let reporter = entity_of(&sim, report.reporter);
@@ -864,6 +875,22 @@ fn report_by_staff_at_workplace() {
             report.reported_at + 8 * SimTime::TICKS_PER_HOUR
         ))
     );
+    // Seit Commit 6a: Nach der Frist repariert der Handwerker aus `a_flat_5`
+    // noch am selben Tag.
+    sim.run_until(SimTime::at(0, 20, 0), true);
+    let craftsman = sim
+        .world()
+        .resource::<crate::craft::CraftCatalog>()
+        .staff_of("mini")[0];
+    assert!(
+        sim.drain_maintenance_events().iter().any(|e| matches!(
+            e.kind,
+            MaintenanceEventKind::Repaired { object, agent, .. }
+                if object == faucet && agent == craftsman
+        ) && e.at > report.deadline.unwrap()),
+        "repariert"
+    );
+    assert!(sim.defects().open_at(faucet).is_none());
 }
 
 /// 13.2 `player_flat_stays_unreported`: In der Spielerwohnung meldet
@@ -918,6 +945,82 @@ fn owner_policies_and_never() {
     report_on_pick(sim.world_mut(), members[0], member, now);
     let report = report_of(&sim, faucet).unwrap();
     assert_eq!(report.deadline, None);
+}
+
+/// 13.2 `policy_never_keeps_defect_open`: Mit „nie“ für `landlord_a` bleibt
+/// ein Ausfall in `a_flat_1` sieben Tage offen: gemeldet, ohne Frist, ohne
+/// Auftrag, ohne Buchung, obwohl in `mini` seit Commit 6a ein Handwerker
+/// arbeitet. Gegenprobe mit der Politik aus `balance.ron` (gewissenhaft): Am
+/// ersten Tag wird vergeben und repariert.
+#[test]
+fn policy_never_keeps_defect_open() {
+    let faucet = object_id("mini", "a_flat_1_faucet");
+    let owner = AccountId::owner("mini", "landlord_a");
+    let world = |never: bool| {
+        let mut reg = registry();
+        if never {
+            let mut scenario = ScenarioDef::ad_hoc("mini", 1, 7);
+            scenario.owners.insert("landlord_a".into(), "nie".into());
+            scenario.apply(&mut reg).unwrap();
+        }
+        let mut sim = mini(&reg);
+        assert_eq!(
+            sim.world()
+                .resource::<crate::craft::CraftCatalog>()
+                .staff_of("mini")
+                .len(),
+            1
+        );
+        assert!(sim.fail_object_for_test(faucet));
+        sim
+    };
+    let ordered = |events: &[MaintenanceEvent]| {
+        events.iter().any(|e| {
+            matches!(
+                e.kind,
+                MaintenanceEventKind::Ordered { .. }
+                    | MaintenanceEventKind::Assigned { .. }
+                    | MaintenanceEventKind::Repaired { .. }
+            )
+        })
+    };
+
+    // Gegenprobe: gewissenhaft (2 h) vergibt und repariert am Montag.
+    let mut control = world(false);
+    control.run_until(SimTime::at(1, 0, 0), true);
+    let events = control.drain_maintenance_events();
+    assert!(
+        events.iter().any(
+            |e| matches!(e.kind, MaintenanceEventKind::Repaired { object, .. } if object == faucet)
+        ),
+        "{events:?}"
+    );
+
+    let mut sim = world(true);
+    let start = sim.ledger().balance(&owner).unwrap();
+    let mut events = Vec::new();
+    for day in 1..=7 {
+        sim.run_until(SimTime::at(day, 0, 0), true);
+        events.extend(sim.drain_maintenance_events());
+        assert!(!ordered(&events), "Tag {day}: {events:?}");
+    }
+    let defect = sim.defects().open_at(faucet).expect("offen nach 7 Tagen");
+    let report = defect.report.as_ref().expect("gemeldet");
+    assert_eq!(report.deadline, None);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e.kind, MaintenanceEventKind::Reported { .. }))
+    );
+    assert!(sim.craft_jobs().active.is_empty());
+    assert_eq!(sim.craft_jobs().counters, Default::default());
+    assert_eq!(sim.ledger().balance(&owner).unwrap(), start);
+    assert!(is_broken_at(&sim, faucet));
+}
+
+fn is_broken_at(sim: &SimWorld, object: ObjectId) -> bool {
+    let entity = sim.world().resource::<ObjectIndex>().0[&object];
+    crate::household::is_broken(sim.world().get::<ObjectState>(entity).unwrap())
 }
 
 /// 4.2, 10.2: Fristen liegen auf dem 5-Minuten-Raster.
@@ -980,4 +1083,53 @@ fn passive_object_does_not_roll_on_use() {
     let s = object(&sim, ObjectId(21));
     assert_eq!(s.wear_rng.as_ref().unwrap().get_word_pos(), 0);
     assert!(!s.flag("broken"));
+}
+
+/// 13.2 `indexes_match_rebuild` (M7) für `UnitIndex` über zwei Viertel, in
+/// umgekehrter Reihenfolge bevölkert: Jeder Ort mit Einheit steht mit dem
+/// Schlüssel `<viertel>/<einheit>` im Index, sonst keiner; die Schlüssel sind
+/// eindeutig; ein Neubau in derselben Reihenfolge ergibt denselben Index; die
+/// Melder-Einheiten gleichen dem Neubau aus dem Zustand nach dem Bevölkern
+/// und nach einem Tag. Ohne Wegzug: Nach einem Auszug bleibt die Einheit in
+/// `with_reporter` (bekannte Lücke aus 2.8a).
+#[test]
+fn unit_index_matches_rebuild() {
+    let mut reg = registry();
+    let ids = reg.copy_district("mini", 2).unwrap();
+    let order: Vec<String> = ids.iter().rev().cloned().collect();
+    let mut sim = SimWorld::new(4, &reg);
+    for id in &order {
+        sim.populate_district(&reg, id).unwrap();
+    }
+    let units = sim.world().resource::<UnitIndex>().clone();
+    let mut expected: BTreeMap<PlaceId, String> = BTreeMap::new();
+    for id in &order {
+        let layout = reg.district_layout(id).unwrap();
+        for &place in layout.place_ids().values() {
+            if let Some(unit) = layout.place_meta(place).and_then(|m| m.unit_id.as_ref()) {
+                expected.insert(place, format!("{id}/{unit}"));
+            }
+        }
+    }
+    assert!(expected.len() > 20);
+    let indexed: BTreeMap<PlaceId, String> = units
+        .by_place
+        .iter()
+        .map(|(&p, &nr)| (p, units.key(nr).unwrap().0.clone()))
+        .collect();
+    assert_eq!(indexed, expected);
+    let distinct: BTreeSet<&String> = units.keys.iter().map(|k| &k.0).collect();
+    assert_eq!(distinct.len(), units.keys.len(), "Schlüssel eindeutig");
+    let mut rebuilt = UnitIndex::default();
+    for id in &order {
+        rebuilt.add_district(&reg, id);
+    }
+    assert_eq!(rebuilt.by_place, units.by_place);
+    assert_eq!(rebuilt.keys, units.keys);
+    assert!(!units.with_reporter.is_empty());
+    assert_eq!(units.with_reporter, units_with_reporter(sim.world_mut()));
+    sim.run_until(SimTime::at(1, 0, 0), true);
+    let after = sim.world().resource::<UnitIndex>().clone();
+    assert_eq!(after, units);
+    assert_eq!(after.with_reporter, units_with_reporter(sim.world_mut()));
 }

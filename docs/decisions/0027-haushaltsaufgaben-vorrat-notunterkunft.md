@@ -235,6 +235,12 @@ in den Notizen 0021, 0024, 0025 und 0026:
   `city_headless/tests/ohne_geld.rs`, keine neue Erwartung (O8). Der Test
   ist im Debug-Build ignoriert; CI hat dafür einen eigenen Release-Schritt
   im Job „Simulation“ (O14).
+- *Nachtrag (#54, Notiz 0028):* Der Test prüft zusätzlich, dass in Woche 2
+  keine Einkaufsaufgabe mangels Geld verfällt (`CannotAfford`). Die
+  Prüfung „Einkauf in Woche 2 je Haushalt auf jedem der Seeds 1–3“ bleibt;
+  sie war in #54 zwischenzeitlich gelockert und ist nach dem Merge von #109
+  wiederhergestellt. Auf den Seeds 1–36 (Stand #54) fehlt der Einkauf in
+  Woche 2 nur auf Seed 11 für `a_flat_4`; `CannotAfford` kommt nicht vor.
 
 **Festlegungen O1–O16** (Entwurf #52, Abschnitt 18; Peter hat allen
 Empfehlungen zugestimmt):

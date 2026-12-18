@@ -114,12 +114,18 @@ DistrictDef(
                             rect: GridRect(x: 24, y: -24, w: 16, h: 14),
                             access: HouseholdOnly,
                             capacity: 3,
+                            // Startwerte der Spielerwohnung (Issue #54, O7): schwache
+                            // Heizung, durchgelegenes Bett, tropfender Hahn. Alle über
+                            // ihrer Ausfallschwelle; in 7 Tagen fällt nichts aus. Die
+                            // Heizung (0,6 je Tag, Schwelle 40) liegt ab dem 14. Tag
+                            // darunter und würfelt dann täglich, ohne Melder (keine
+                            // NPC-Bewohner); `below_threshold` im Report zählt sie mit.
                             objects: [
-                                PlacedObjectDef(id: "a_flat_2_radiator", object_type: "radiator"),
-                                PlacedObjectDef(id: "a_flat_2_bed", object_type: "bed"),
+                                PlacedObjectDef(id: "a_flat_2_radiator", object_type: "radiator", condition: Some(48)),
+                                PlacedObjectDef(id: "a_flat_2_bed", object_type: "bed", condition: Some(35)),
                                 PlacedObjectDef(id: "a_flat_2_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_2_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "a_flat_2_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "a_flat_2_faucet", object_type: "faucet", condition: Some(45)),
                             ],
                         ),
                         RoomDef(
@@ -234,7 +240,7 @@ DistrictDef(
                     id: "a_flat_5",
                     kind: Apartment,
                     name: "Wohnung A5",
-                    occupancy: Some(Household(members: ["baker", "commuter", "unemployed", "unemployed"])),
+                    occupancy: Some(Household(members: ["baker", "commuter", "craftsman", "unemployed"])),
                     rooms: [
                         RoomDef(
                             id: "a_flat_5_living",
@@ -1035,10 +1041,11 @@ DistrictDef(
                             rect: GridRect(x: 48, y: 40, w: 20, h: 12),
                             // Issue #52 (Notiz 0027): ohne Wohnung oder mit
                             // weniger heilen Betten als Mitgliedern; Durchgang
-                            // ins Notbad auch ohne heile Toilette oder Dusche.
+                            // ins Notbad auch ohne heile Toilette oder Dusche,
+                            // nach #54 (O5) auch ohne heilen Wasserhahn.
                             access: HomelessOrLacking(
                                 stay: [HomeNeed(tag: "sleep_place", per_member: true)],
-                                pass: [HomeNeed(tag: "toilet"), HomeNeed(tag: "shower")],
+                                pass: [HomeNeed(tag: "toilet"), HomeNeed(tag: "shower"), HomeNeed(tag: "water")],
                             ),
                             capacity: 6,
                             objects: [
@@ -1054,9 +1061,11 @@ DistrictDef(
                             floor: 0,
                             rect: GridRect(x: 68, y: 40, w: 8, h: 12),
                             // Issue #52: ohne Wohnung oder ohne heile
-                            // Toilette bzw. Dusche zu Hause.
+                            // Toilette bzw. Dusche zu Hause; Issue #54 (O5):
+                            // auch ohne heilen Wasserhahn, `shelter_faucet`
+                            // bietet Wasser.
                             access: HomelessOrLacking(
-                                stay: [HomeNeed(tag: "toilet"), HomeNeed(tag: "shower")],
+                                stay: [HomeNeed(tag: "toilet"), HomeNeed(tag: "shower"), HomeNeed(tag: "water")],
                             ),
                             capacity: 2,
                             objects: [
@@ -1142,6 +1151,17 @@ DistrictDef(
             name: "Großhandel",
             kind: "wholesale",
         ),
+        // Handwerksbetrieb (Issue #54, #61 Q5): Werkstatt des Handwerkers aus
+        // `a_flat_5`, abstrakt wie die Arbeitsplätze der Pendler. Die Werkbank
+        // trägt Bereitschaft, Vorbereiten und Abschluss eines Auftrags.
+        AbstractPlaceDef(
+            id: "craft_shop",
+            name: "Handwerksbetrieb",
+            kind: "craft_shop",
+            objects: [
+                PlacedObjectDef(id: "craft_bench_1", object_type: "craft_bench"),
+            ],
+        ),
     ],
     portals: [
         PortalDef(a: "a_stairs_0", b: "a_stairs_1", kind: Stairs, position: Some((10.0, -6.0))),
@@ -1223,5 +1243,6 @@ DistrictDef(
         PortalDef(a: "main_street", b: "tram_stop", kind: Sidewalk, position: Some((55.0, 10.0))),
         PortalDef(a: "tram_stop", b: "outside_work", kind: Tram(minutes: 15), position: None),
         PortalDef(a: "tram_stop", b: "wholesale", kind: Tram(minutes: 20), position: None),
+        PortalDef(a: "tram_stop", b: "craft_shop", kind: Tram(minutes: 15), position: None),
     ],
 )

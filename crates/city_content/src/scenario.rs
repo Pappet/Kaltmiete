@@ -120,6 +120,11 @@ pub enum Expectation {
     /// eingeschlossen). Ladenschluss ist das Ende eines Kundenfensters aus dem
     /// Simulationszustand (Issue #51). Spieler zählen nicht.
     ClosingTime { max_minutes_after_close: u32 },
+    /// Jeder gemeldete Mangel ist spätestens `max_hours` nach der Meldung
+    /// behoben, und am Laufende ist kein gemeldeter Mangel älter (Issue #54,
+    /// Entwurf 9.2). Geprüft an jedem Tagesende; ungemeldete Defekte zählen
+    /// nicht.
+    RepairTime { max_hours: u32 },
 }
 
 impl Expectation {
@@ -133,6 +138,7 @@ impl Expectation {
             Expectation::MoneyConservation => "Geld-Erhaltung",
             Expectation::ItemConservation => "Waren-Erhaltung",
             Expectation::ClosingTime { .. } => "Ladenschluss",
+            Expectation::RepairTime { .. } => "Reparaturzeit",
         }
     }
 }
@@ -565,5 +571,13 @@ mod tests {
             }
         );
         assert_eq!(e.rule(), "Ladenschluss");
+    }
+
+    /// `RepairTime` liest sich aus RON wie in den Mängel-Szenarien (#54).
+    #[test]
+    fn repair_time_parses_from_ron() {
+        let e: Expectation = ron::from_str("RepairTime(max_hours: 72)").unwrap();
+        assert_eq!(e, Expectation::RepairTime { max_hours: 72 });
+        assert_eq!(e.rule(), "Reparaturzeit");
     }
 }

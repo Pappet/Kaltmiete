@@ -10,7 +10,7 @@
 use city_content::{HouseholdKind, Registry, ScenarioDef};
 use city_core::{HouseholdId, SimTime};
 use city_headless::{Report, RunConfig, run};
-use city_sim::household::{ChoreStatus, HouseholdChores};
+use city_sim::household::{ChoreStatus, ExpireReason, HouseholdChores};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AccountId, BenefitStats, CreateReason, HouseholdMember, Households, Items, Role, SimWorld,
@@ -50,6 +50,8 @@ struct Observed {
     roles: BTreeMap<&'static str, Vec<String>>,
     /// Erledigte Einkäufe am Kiosk je Wohnung: Zeitpunkte der Buchung.
     groceries_done: BTreeMap<&'static str, BTreeSet<SimTime>>,
+    /// Verfallene Einkaufsaufgaben je Wohnung: Zeitpunkt und Grund.
+    groceries_expired: BTreeMap<&'static str, BTreeSet<(SimTime, ExpireReason)>>,
     /// Zustands-Hash um Mitternacht je Spieltag (1-basiert).
     hashes: Vec<String>,
     /// `created[(food_parcel, FoodBank)]` am Ende.
@@ -104,9 +106,19 @@ fn observe(registry: &Registry, config: &RunConfig) -> Observed {
             if let Some(day) = chores.days.get(hh)
                 && let Some(chore) = &day.current
                 && chore.kind == HouseholdKind::Groceries
-                && let ChoreStatus::Done { at, .. } = chore.status
             {
-                seen.groceries_done.entry(unit).or_default().insert(at);
+                match chore.status {
+                    ChoreStatus::Done { at, .. } => {
+                        seen.groceries_done.entry(unit).or_default().insert(at);
+                    }
+                    ChoreStatus::Expired { at, reason } => {
+                        seen.groceries_expired
+                            .entry(unit)
+                            .or_default()
+                            .insert((at, reason));
+                    }
+                    _ => {}
+                }
             }
         }
         if sim.now().tick_of_day() == 0 {
@@ -206,7 +218,9 @@ fn check_seed(seed: u64) {
         "{ctx}: Bezieher im Report"
     );
 
-    // Woche 2 (ab dem Zahltag): mindestens ein Einkauf am Kiosk je Haushalt.
+    // Woche 2 (ab dem Zahltag): mindestens ein Einkauf am Kiosk je
+    // Haushalt (Abnahme aus #52), und keine Einkaufsaufgabe verfällt, weil
+    // die Kasse nicht reicht (#54).
     let week2 = SimTime::at(PAYDAY, 0, 0);
     for unit in UNITS {
         let done = seen.groceries_done.get(unit).cloned().unwrap_or_default();
@@ -214,13 +228,25 @@ fn check_seed(seed: u64) {
             done.iter().any(|at| *at >= week2),
             "{ctx}: kein Einkauf in Woche 2 für {unit}: {done:?}"
         );
+        let expired = seen
+            .groceries_expired
+            .get(unit)
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            !expired
+                .iter()
+                .any(|(at, reason)| *at >= week2 && *reason == ExpireReason::CannotAfford),
+            "{ctx}: Einkauf in Woche 2 für {unit} mangels Geld verfallen: {expired:?}"
+        );
     }
 }
 
 /// Abnahme 4 (Issue #52): „Ohne Geld“ über 14 Spieltage auf den Seeds 1–3.
 /// Alle Erwartungen grün; Tafel in Woche 1 und Sozialleistung am Zahltag
-/// für beide Haushalte; Einkauf am Kiosk in Woche 2; die Tafel-Ausgaben im
-/// Report ergeben `created[(food_parcel, FoodBank)]`.
+/// für beide Haushalte; Einkauf am Kiosk in Woche 2, in keinem Seed mangels
+/// Geld verfallen; die Tafel-Ausgaben im Report ergeben
+/// `created[(food_parcel, FoodBank)]`.
 #[test]
 #[cfg_attr(
     debug_assertions,

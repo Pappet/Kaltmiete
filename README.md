@@ -61,6 +61,34 @@ cargo bench -p city_sim                      # Schedule-Overhead und Ereignisspr
 Programme aus dem Repository-Wurzelverzeichnis starten, damit `content/`
 gefunden wird.
 
+## Szenarien
+
+Szenarien liegen in [`scenarios/`](scenarios/) (Format `ScenarioDef` in
+`city_content`, siehe [`content/README.md`](content/README.md)). Sie wählen
+Viertel, Seed und Dauer, können Wohnungen, Objekte und Eigentümer-Politik
+überschreiben und legen Erwartungen fest, die `city_headless` prüft
+(Exit-Code 1 bei einem Verstoß).
+
+```bash
+cargo run --release -p city_headless -- --scenario scenarios/mini_7_tage.ron --report csv
+cargo run --release -p city_headless -- --scenario scenarios/maengel_7_tage.ron --seed 7 --check-determinism
+```
+
+| Szenario | Tage | Zweck | In CI |
+| --- | --- | --- | --- |
+| `mini_7_tage` | 7 | Grundlinie des Mini-Viertels: feste Erwartungen der Phase-1- und M2-Systeme | ja |
+| `last_300` | 14 | Lasttest: zehn Kopien des Mini-Viertels, 300 Bewohner, `--perf days` (Notiz 0032) | nur geladen (Unit-Test) |
+| `ohne_geld_14_tage` | 14 | Zwei Haushalte ohne Geld: Tafel, Sozialleistung, Einkauf (#52, Notiz 0027) | Release-Test `ohne_geld`, Seeds 1–3 |
+| `maengel_7_tage` | 7 | Drei Ausfälle ab Start (Hahn, Bett, Heizung), Meldung, Auftrag, Reparatur, `RepairTime(72)` (#54, Notiz 0028) | ja, mit Determinismus-Prüfung |
+| `maengel_14_tage` | 14 | Ausfälle aus Verschleiß und Würfen bei abgenutzten Startwerten, mindestens ein Auftrag je Seed (#54) | ja, mit Determinismus-Prüfung |
+| `heizung_reparatur` | 2 | Heizung ab Start kaputt, Eigentümer „gewissenhaft“, `RepairTime(24)` (#54) | ja |
+| `baeckerei_ohne_personal` | 2 | Absichtlich kaputt: Die Bäckerei öffnet nicht, der Runner meldet den Verstoß lesbar und endet mit Exit-Code 1 (#14) | Unit-Test |
+
+Die drei Mängel-Szenarien prüft zusätzlich der Release-Test `maengel` auf den
+Seeds 1–3 (`cargo test --release -p city_headless --test maengel`).
+Abgenutzte Startwerte stehen nur in `maengel_14_tage`; `mini_7_tage` bleibt
+die Grundlinie für Messungen über die Seeds 1–36.
+
 ## Arbeitsweise
 
 1. Zu Beginn jeder Phase: Aufgabenliste mit kleinen, einzeln testbaren Aufgaben.

@@ -1,0 +1,23 @@
+// Szenario „Heizung Reparatur“ (Issue #54, Entwurf 2.7): Heizung in
+// `c_flat_1` ab Start kaputt, Eigentümer „gewissenhaft“ (2 h). Gemeldet wird
+// bei der ersten Aktionswahl, der Auftrag folgt nach der Frist, zugeteilt
+// wird ab Schichtbeginn 07:30. Nur für die Reparaturzeit (Kritik 2 K7): Die
+// Kausalkette Ausfall → kalter Raum → Meldung → Auftrag → Reparatur → warm
+// prüft der Test `heating_failure_chain_until_repair` mit einem Ausfall um
+// 01:00 statt ab Start.
+//   cargo run --release -p city_headless -- --scenario scenarios/heizung_reparatur.ron --report csv
+Scenario(
+    name: "Heizung Reparatur",
+    district: "mini",
+    seed: 1,
+    days: 2,
+    objects: {
+        "c_flat_1_radiator": (broken: Some(true)),
+    },
+    owners: {
+        "landlord_c": "gewissenhaft",
+    },
+    expectations: [
+        RepairTime(max_hours: 24),
+    ],
+)
