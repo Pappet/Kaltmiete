@@ -298,7 +298,7 @@ mit #109, nachher 2.8b):
 | Minuten unter 10, hunger | ≤ 10 % | 1,7 | 0,8 | erfüllt |
 | Minuten unter 10, thirst | ≤ 10 % | 0,8 | 0,0 | erfüllt |
 | Minuten unter 10, hygiene | ≤ 10 % | 3,1 | 1,9 | erfüllt |
-| Minuten unter 10, bladder | ≤ 10 % | 0,0 | 0,6 | wörtlich nicht erfüllt (ein Lauf, 20 min) |
+| Minuten unter 10, bladder | ≤ 10 % | 0,0 | 0,6 | erfüllt nach absoluter Regel (ein Lauf, 20 min) |
 | Minuten unter 10, energy | ≤ 10 % | 0,0 | 0,0 | erfüllt |
 | Minuten unter 10, fun | ≤ 10 % | 90 201 | 97 104 (+7,7 %) | erfüllt |
 | Minuten unter 10, social | ≤ 10 % | 222 294 | 222 539 (+0,1 %) | erfüllt |
@@ -308,9 +308,10 @@ mit #109, nachher 2.8b):
 
 Minuten unter 10 sind die Summe über alle Bewohner, im Mittel über die
 36 Seeds, gezählt alle 10 Minuten wie `CriticalNeeds`. Von `fun` entfallen
-6 342 Minuten auf den Handwerker, von `social` 8 680. Vorschlag (offen für
-Peter): Bei Werten unter 5 Minuten ist die Grenze von 10 % nicht
-aussagekräftig; dort sollen die absoluten Werte und `CriticalNeeds` zählen.
+6 342 Minuten auf den Handwerker, von `social` 8 680. Bei kleinen Werten ist
+die Grenze von 10 % nicht aussagekräftig. Dort gilt nach Peters
+Entscheidung absolut höchstens 30 Minuten im Mittel und 0 `CriticalNeeds`
+(siehe Ende der Notiz).
 
 Die Laufzeit ist nur ein Hinweis: Im Wechsel gemessen +0,7 %, sequentiell
 +1,3 % (794 → 804 ms), `--perf days` Seed 1 +4,9 % (102 → 107 ms je
@@ -402,13 +403,13 @@ schneller. #58 misst das nach und entscheidet über gestreute Startwerte
   nutzt sie als Beleg für das Notbad. Die Trennung nach erlaubt und nicht
   erlaubt ist ein Folgepunkt.
 
-**Offen für Peter:**
+**Entschieden von Peter (nach 2.8b):**
 
-- Rückfall ohne Herd über den Sonntag: Szenario ohne Herd lassen und
-  Folge-Issue, „kalt essen“ an einem kaputten Herd im Content, oder Essen in
-  der Notunterkunft bzw. bei der Tafel.
-- Hahn in Haus B bei 20 annehmen, oder soll Haus C das stärker abgenutzte
-  Haus bleiben?
-- Notdusche (Punkt 13) freigeben.
-- Grenze „Minuten unter 10 ≤ 10 %“ bei kleinen Werten absolut fassen
-  (Vorschlag unter „Messung 15.2“).
+- Rückfall ohne Herd über den Sonntag: Das Szenario bleibt ohne Herd. Der
+  Rückfall kommt im Folge-Issue #111.
+- Der Hahn in Haus B startet im Szenario bei 20, angenommen.
+- Notdusche (Punkt 13) freigegeben.
+- Messregel 15.2: Bei kleinen Werten gilt die Grenze absolut, höchstens
+  30 Minuten im Mittel je Bedürfnis und 0 `CriticalNeeds`-Verstöße. „0
+  Verstöße“ gilt für die Seeds 1–36; die Seeds 37–236 sind nur Information.
+  Damit ist `bladder` (0,0 → 0,6) erfüllt.
