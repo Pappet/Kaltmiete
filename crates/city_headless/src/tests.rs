@@ -3726,3 +3726,67 @@ fn maengel_scenarios_load() {
         "gewissenhaft"
     );
 }
+
+/// Issue #54 (Entwurf 9.2, Kritik 2 W8, O8): schlimmster Fall über das
+/// Wochenende bei „sparsam“ (Haus C, 24 h). Der Ausfall am Freitag liegt so,
+/// dass die Frist am Samstag nach der letzten möglichen Zuteilung der
+/// Halbschicht endet (Hahn: 30 min Arbeit plus 60 min Aufschlag, späteste
+/// Zuteilung 11:00; Herd: 60 + 60 min, 10:30). Der Auftrag wartet bis
+/// Montag 07:30. Gerechnet sind es etwa 70 h ab der Meldung; geprüft gegen
+/// „Reparaturzeit 72 h“. Gemessen (Seed 1): Herd gemeldet Fr 10:37, behoben
+/// Mo 09:30, 70,9 h; den Hahn meldet der Haushalt erst am Abend, 60,4 h.
+///
+/// Nur die Reparaturzeit wird hier geprüft. Mit dem Herd kaputt von Freitag
+/// bis Montag fehlt `c_flat_2` am Sonntag jedes Essen (Läden zu, Vorrat nur
+/// Zutaten): `CriticalNeeds` wird rot. Das ist ein Befund zu Entwurf 8.3
+/// (Rückfall ohne Herd), derselbe wie in `maengel_14_tage` auf den Seeds 9
+/// und 12, und keine Folge der Reparaturzeit.
+#[test]
+fn weekend_worst_case_sparsam_within_72_hours() {
+    let (mut config, registry) = scenario_with("maengel_7_tage.ron", |s| s.objects.clear());
+    config.days = 8;
+    for (key, at, latest) in [
+        (
+            "c_flat_2_faucet",
+            SimTime::at(4, 11, 0),
+            SimTime::at(5, 11, 0),
+        ),
+        (
+            "c_flat_2_stove",
+            SimTime::at(4, 10, 30),
+            SimTime::at(5, 10, 30),
+        ),
+    ] {
+        let (report, defects) = run_failing(&config, &registry, at, &[key]);
+        let id = city_sim::object_id("mini", key);
+        let d = defects
+            .closed
+            .values()
+            .chain(defects.open.values())
+            .find(|d| d.object == id)
+            .unwrap();
+        let r = d.report.as_ref().expect("gemeldet");
+        let deadline = r.deadline.unwrap();
+        println!(
+            "{key}: Ausfall {:?}, gemeldet {:?}, Frist {deadline:?}, behoben {:?}, Verstöße {:?}",
+            d.failed_at, r.reported_at, d.fixed_at, report.violations
+        );
+        // Vorbedingung: Meldung am Freitag, Frist am Samstag nach der
+        // letzten Zuteilung der Halbschicht.
+        assert_eq!(r.reported_at.day(), 4, "{key}");
+        assert!(
+            deadline > latest && deadline.day() == 5,
+            "{key}: {deadline:?}"
+        );
+        let fixed = d.fixed_at.expect("bis Dienstag behoben");
+        assert_eq!(fixed.day(), 7, "{key}: Montag");
+        let h = (fixed - r.reported_at) as f64 / SimTime::TICKS_PER_HOUR as f64;
+        println!("{key}: {h:.1} h ab Meldung");
+        assert!(h <= 72.0, "{key}: {h:.1} h");
+        assert!(
+            report.violations.iter().all(|v| v.rule != "Reparaturzeit"),
+            "{:?}",
+            report.violations
+        );
+    }
+}

@@ -33,8 +33,10 @@ Scenario(
         ClosingTime(max_minutes_after_close: 15),
         // Ab der Meldung höchstens 72 h bis zur Behebung, an jedem
         // Tagesende geprüft (9.2). Das Szenario startet am Montag; den
-        // schlimmsten Fall über das Wochenende prüft der Test
-        // `friday_failure_repair_time_by_policy`.
+        // schlimmsten Fall über das Wochenende prüfen die Tests
+        // `friday_failure_repair_time_by_policy` (je Politik) und
+        // `weekend_worst_case_sparsam_within_72_hours` (Frist am Samstag
+        // nach der letzten Zuteilung, etwa 71 h).
         RepairTime(max_hours: 72),
     ],
 )
