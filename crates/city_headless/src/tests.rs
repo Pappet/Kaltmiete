@@ -3714,7 +3714,9 @@ fn maengel_scenarios_load() {
     let (config, registry) = scenario("maengel_14_tage.ron");
     assert_eq!(config.days, 14);
     let worn = objects(&registry);
-    assert_eq!(worn.len(), 4, "{worn:?}");
+    // Ohne abgenutzten Herd (Befund zu 8.3, Kommentar im Szenario).
+    assert_eq!(worn.len(), 3, "{worn:?}");
+    assert!(!worn.keys().any(|k| k.ends_with("_stove")), "{worn:?}");
     assert!(worn.values().all(|(c, b)| c.is_some() && b.is_none()));
     let (config, registry) = scenario("heizung_reparatur.ron");
     assert_eq!(
@@ -3739,8 +3741,9 @@ fn maengel_scenarios_load() {
 /// Nur die Reparaturzeit wird hier geprüft. Mit dem Herd kaputt von Freitag
 /// bis Montag fehlt `c_flat_2` am Sonntag jedes Essen (Läden zu, Vorrat nur
 /// Zutaten): `CriticalNeeds` wird rot. Das ist ein Befund zu Entwurf 8.3
-/// (Rückfall ohne Herd), derselbe wie in `maengel_14_tage` auf den Seeds 9
-/// und 12, und keine Folge der Reparaturzeit.
+/// (Rückfall ohne Herd) und keine Folge der Reparaturzeit. Derselbe Befund
+/// trat in `maengel_14_tage` mit abgenutztem Herd auf den Seeds 9 und 12 auf;
+/// das Szenario startet deshalb ohne abgenutzten Herd.
 #[test]
 fn weekend_worst_case_sparsam_within_72_hours() {
     let (mut config, registry) = scenario_with("maengel_7_tage.ron", |s| s.objects.clear());
