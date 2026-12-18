@@ -1,0 +1,365 @@
+# 0028 – Verschleiß, Mängel und Handwerker
+
+- **Status:** vorgeschlagen
+- **Datum:** 2026-12-18
+- **Phase:** 2 (M2, Aufgabe 2.8, Issue #54)
+- **Ergänzt:** 0022 (Nachtrag Notdusche), 0027 (Wasser in der Notunterkunft,
+  Nachtrag zum Szenario „Ohne Geld“)
+
+## Kontext
+
+Bis #54 hatten Objekte keinen Zustand außer Flags. `broken` gab es am Bett,
+aber nichts ging kaputt, und niemand reparierte. Projektplan „Verschleiß und
+Defekte“ und Zeile 2.8 im Umsetzungsplan verlangen:
+
+- Verschleiß und Ausfall bei Heizung, Wasserhahn, Herd und Bett;
+- eine Meldung des Mangels und einen Eigentümer, der darauf reagiert;
+- einen Handwerker mit Aufträgen;
+- Rückfallregeln, solange etwas kaputt ist;
+- das Gate „Heizungsausfall bis zur Reparatur kausal korrekt“.
+
+Fragen aus #61: Q4, Q5, Q16, Q21, Q30, Q32, Q34. Es gelten dieselben
+Randbedingungen wie in den Notizen 0021 und 0024 bis 0027:
+
+- keine `HashMap`-Iteration;
+- Zufall nur aus eigenen Strömen (`AgentRng`, neu: Objekt-RNG);
+- aller Zustand im Hash;
+- der Ereignissprung liefert dasselbe wie der Lauf Tick für Tick;
+- Enum-Varianten nur angehängt.
+
+**Zwei PRs** (O6): 2.8a (#107) bringt die Mechanik ohne Verhaltensänderung
+in `mini_7_tage`, 2.8b den Handwerker in `mini`, die Startwerte, das Wasser
+in der Notunterkunft, Kennzahlen, Szenarien und diese Notiz.
+
+## Entscheidung
+
+### Peters Entscheidungen (Entwurf, Abschnitt 20)
+
+- **O3:** Die Eigentümer reagieren nach 2 h, 8 h und 24 h
+  (`gewissenhaft`, `normal`, `sparsam`); Haus C ist das langsame. Dazu
+  `nie` für #56.
+- **O4:** Festpreis bei der Vergabe: Anfahrt 35 €, 48 € je Stunde
+  Arbeitszeit des Typs, Ersatzteil 8 € (Warenpreis `spare_parts`).
+- **O5:** Wasser in der Notunterkunft (Punkt 12).
+- **O6:** ein Issue, zwei PRs (2.8a, 2.8b).
+- **O7:** Abgenutzte Startwerte nur im Szenario `maengel_14_tage`.
+  `mini_7_tage` bleibt die Grundlinie. Die Spielerwohnung `a_flat_2` startet
+  mit Hahn 45, Heizung 48 und Bett 35, alle über ihrer Ausfallschwelle.
+- **O8:** Samstags-Halbschicht des Handwerkers 07:30–12:30.
+- **O19:** Nur Objekte mit Eigentümerkonto fallen aus.
+- **O20:** Die Reparatur bucht nach den Effekten (Variante b, Punkt 6).
+
+Dazu zwei Festlegungen aus 2.8b:
+
+- **Wartende an einer ausgefallenen Theke** brechen mit `ContractFailed` ab,
+  über den bestehenden Weg aus #48 (Notiz 0024), nicht mit `ObjectBroken`
+  wie im Entwurf (3.1, Test 2a). Beide Gründe zählen als Abbruch mit Malus;
+  nur das Etikett in Report und Monitor unterscheidet sich. In `mini` hat
+  kein verschleißender Typ eine Schlange.
+- **`craft.prepare` und `craft.report`** sind nur Schritte von `craft.job`.
+  Sie werben mit nichts (`advertises: {}`, Entwurf 2.2: Pflicht 10). Allein
+  bleibt ihr Score höchstens 0, gewählt wird nur, was mehr als 0 bringt. Die
+  Pflicht trägt der Task (Pflicht 60). Test
+  `prepare_and_report_are_never_chosen_alone`.
+
+### Umgesetzt
+
+**1. Zustand und Ausfall** (`city_sim::maintenance`, `objects.rs`).
+
+- Zustand als Festkomma in Tausendsteln (`condition_milli`, 0–100 000),
+  Start aus Viertel oder Szenario, sonst 100.
+- Verschleiß je Nutzung (`per_use`) und je Tag (`per_day`) aus dem Profil
+  in `objects.ron`. Toilette, Dusche und Backofen haben das Profil 0.
+- Unter der Schwelle `failure_below` würfelt ein eigener Strom je Objekt
+  (`object_rng`, Strom `WEAR_STREAM`, im Hash), ganzzahlig in ppm:
+  `(Schwelle − Zustand) · 1000 / failure_scale`, beide in Tausendsteln.
+  Über der Schwelle wird nichts gezogen; der Strom bleibt unverändert.
+- Aktive Objekte (Hahn, Herd, Bett) würfeln nach der Nutzung, passive
+  (Heizung) nur im Tagestakt.
+
+**2. Tagesverschleiß** gestaffelt 04:00–05:15 in 16 Fenstern auf dem
+5-Minuten-Raster (`WearSlots`). `maintenance_tick` handelt nur auf dem Raster
+(Rasterwache). Das Raster ist ein periodischer Takt, den der Ereignissprung
+ohnehin besucht; einen eigenen Term in `next_event_tick` braucht es nicht.
+
+**3. Ausfallen kann nur ein Objekt mit Eigentümerkonto** (O19). Stadtobjekte
+(Notunterkunft, Straße) haben keinen Objekt-RNG.
+
+**4. Defekt und Meldung.**
+
+- `register_failure` ist der einzige Weg zum Defekt; der Datensatz besteht
+  ab dem Ausfall (`Defects`, im Hash, mit Indizes nach Objekt und
+  „ungemeldet“).
+- Gemeldet wird bei der Aktionswahl (`report_on_pick`) eines
+  Haushaltsmitglieds oder des Personals am Ort. Die Spielerwohnung hat keinen
+  Melder; die Spieler-Meldung kommt mit 5.5.
+
+**5. Eigentümer als Politik** (`OwnerPolicies`, `balance.ron`,
+Abschnitt `maintenance`).
+
+- Frist = Meldung + Reaktionszeit, auf 5 Minuten aufgerundet.
+- An der Frist vergibt die Eigentümer-Regel den Auftrag, wenn das Konto den
+  Festpreis deckt, reservierte Aufträge eingerechnet. Sonst `Deferred` und
+  Neuversuch am Folgetag um 04:00 (auch ohne Betrieb im Viertel).
+- Szenarien können die Politik je Eigentümer überschreiben (`owners`).
+
+**6. Betrieb und Geld.**
+
+- Ein Handwerksbetrieb je Viertel in der Außenwelt: Ort `craft_shop` mit
+  `craft_bench_1`, Straßenbahn 15 Minuten wie `outside_work`.
+- Der Festpreis steht bei der Vergabe fest (`quote`), gezahlt wird bei
+  Abschluss an die Außenwelt (`FlowCategory::CraftServices`,
+  `BookingPurpose::Repair` bzw. `CallOut`).
+- **Bewusste Ausnahme von #49 (O20):** Die Reparatur bucht nach den
+  Effekten. Scheitert die Buchung, gilt die Reparatur trotzdem, und
+  `unpaid` zählt. Grund: Zahler ist nicht der Handelnde (Eigentümer oder
+  fremder Haushalt), und ein Scheitern soll die Reparatur nicht verhindern.
+  Eine Buchung vor den Effekten (Variante a) bräche `craft.job` mit
+  `InsufficientFunds` ab und schickte den Auftrag in die Neueinreihung.
+
+**7. Handwerker.**
+
+- Rolle `craftsman` in `a_flat_5` (statt eines Arbeitslosen; die Wohnung ist
+  jetzt `[baker, commuter, craftsman, unemployed]`), Wochenlohn 600 €.
+- Schicht Mo–Fr 07:30–16:00, Sa 07:30–12:30 (O8). Ohne Auftrag
+  Bereitschaft `craft.standby` an der Werkbank (Pflicht, Tag `work`).
+- Der Auftrags-Task `craft.job` (`BindingSource::AssignedJob`) holt die
+  Ausrüstung, fährt zum Objekt, führt `repair.*` aus und schließt mit
+  `craft.report` ab. Die Qualität (Zustand 55–95) kommt aus dem `AgentRng`.
+- Ausrüstung als Posten (`tools`, `spare_parts`, `CreateReason::Equipment`,
+  #61 Q30).
+
+**8. Auftrags-Lebenszyklus** (`CraftJobs`, im Hash).
+
+- `Queued` → `Assigned` → `Underway`. `Underway` gibt es nur mit begonnenem
+  `craft.job` (Invariante: im Debug-Build `debug_assert!`, im Release-Build
+  zurück in die Schlange mit `RequeueCause::Invariant`).
+- Zuteilung FIFO in `maintenance_tick`, nur in der Schicht mit Restzeit, nur
+  aus der Bereitschaft, nicht während des Abbruchmalus.
+- `Assigned` läuft mit dem Arbeitsblock ab. Nach drei abgebrochenen
+  Versuchen gibt der Betrieb auf; die Eigentümer-Regel versucht es am
+  Folgetag neu.
+- Wird das Objekt anders heil, wird der Auftrag ohne Kosten storniert.
+- Ein zugeteilter Auftrag nimmt die Bereitschaft aus der Wahl; `craft.job`
+  wird bei der nächsten Entscheidung gewählt
+  (`craft_job_chosen_at_next_decision_after_assignment`, Seeds 1–36).
+- Zieht der letzte Handwerker eines Viertels weg, gibt der Betrieb alle
+  Aufträge des Viertels auf.
+
+**9. Rechte:** `MayModify` über `ActorRights` im Vertrag. Reparaturen sind
+keine impliziten Kandidaten.
+
+**10. `Order` und `CancelOrder`.** Der Schritt `Order` endet mit der
+Vergabe, gewartet wird in einem eigenen `Wait`. `CancelOrder` bucht ab
+`Underway` die Anfahrt; ein Wegzug des Auftraggebers storniert ebenso. Den
+Task `defect.order_repair` wählt in `mini` noch niemand aktiv.
+
+**11. Zugang.**
+
+- Ein Auftrag gibt die Einheit für Weg und Auftrag frei, auch über eine
+  abgeschlossene Tür, nicht aber für implizite Aktivitäten.
+- `HouseholdOnly` erlaubt `Move` von innen innerhalb der Einheit und hinaus;
+  niemand sitzt nach Ende oder Storno fest.
+- Im Laden gilt der Handwerker mit Auftrag nicht als Kundschaft (#51).
+
+**12. Rückfall bis zur Reparatur** über `home_lacking` (Notiz 0027).
+
+- Bett, Toilette, Dusche: Notunterkunft.
+- Wasserhahn (O5): `water` in `shelter_bath.stay` und `shelter_dorm.pass`.
+  Bei kaputtem Hahn fehlt nur `water` (Pflicht-Tag aus `validation.ron`);
+  das Notbad mit `shelter_faucet` ist für Weg und Aufenthalt offen, der
+  Schlafsaal nur als Weg (`broken_faucet_lacks_only_water`). Reine
+  Content-Änderung.
+- Herd: der bestehende Weg über gekauftes Essen (Entwurf 8.3); siehe den
+  Befund unter „Folgen“.
+- Heizung: kalter Raum, nur `comfort` (#56, #57).
+
+**13. Notdusche in der Schlafenszeit.** Mit dem Handwerker in `mini` trifft
+ein bestehender Ablauf aus #64 Seed 7: `bed.sleep` weckt jetzt auch bei
+Hygiene unter 10, und die Planstrafe für Hygiene entfällt dann im harten
+Schlafblock (`NIGHT_HYGIENE_FLOOR`). Einzelheiten im Nachtrag zu Notiz 0022.
+
+**14. Kennzahlen und Erwartung** (`city_headless`).
+
+- `MaintenanceMetrics` je Tag: Ausfälle, Meldungen, Behebungen, Aufträge,
+  offene und ungemeldete Defekte, Reaktionszeiten, Aufgeben, Neueinreihen,
+  Zurückstellen, `unpaid`, Kosten je Zahler, Auslastung des Handwerkers.
+- CSV-Zeilen (angehängt): `failures_total`, `open_defects`, `jobs_done`,
+  `oldest_open_minutes`, `eigentuemer_cent`; Kontostände der Eigentümer in
+  `MoneyMetrics`.
+- `Expectation::RepairTime(max_hours)` (angehängt): an jedem Tagesende für
+  die behobenen gemeldeten Defekte, am Laufende auch für die offenen.
+  Ungemeldete zählen nicht.
+
+**15. Szenarien** (README, Abschnitt „Szenarien“):
+
+- `maengel_7_tage`: drei Ausfälle ab Start (Hahn und Bett in Haus B, Heizung
+  in Haus C), `RepairTime(72)`;
+- `maengel_14_tage`: Ausfälle aus echten Würfen; Hahn in Haus C bei 34,
+  Heizung in Haus C bei 39, Hahn in Haus B bei 20, `RepairTime(72)`;
+- `heizung_reparatur`: Heizung ab Start kaputt, Haus C „gewissenhaft“,
+  `RepairTime(24)`.
+
+Alle drei laufen in CI im Job „Simulation“, die beiden Mängel-Szenarien mit
+`--check-determinism`; dazu der Release-Test `tests/maengel.rs`
+(Seeds 1–3).
+
+### Abweichungen vom Entwurf
+
+**2.8b:**
+
+- **`maengel_14_tage` ohne abgenutzten Herd** (Entwurf 2.7: Herd in
+  `c_flat_2`). Fällt der Herd am Samstagabend oder Sonntag aus, hat der
+  Haushalt bis Montag kein Essen; `CriticalNeeds` war auf den Seeds 9 und 12
+  rot. Damit misst kein Szenario Herdausfälle aus Würfen.
+- **Hahn in Haus B bei 20 statt 35.** Gezählt wird ein Hahn rund 6-mal am
+  Tag genutzt (79–86 Nutzungen in 14 Tagen), nicht 17-mal (2.7). Mit 35 gab
+  es auf drei Seeds keinen Auftrag. Haus B ist damit im Szenario stärker
+  abgenutzt als die „Bruchbude“ Haus C.
+- **`craft.prepare`/`craft.report` ohne Werbung** (siehe oben).
+- **Notdusche** (Punkt 13) ist ein eigener Commit vor 6a, im Entwurf nicht
+  vorgesehen.
+- **„Ohne Geld unberührt“ (Entwurf 2.5) stimmt nicht.** Über die
+  Zufallskopplung verschiebt der Handwerker in `mini` Seed 1 von `a_flat_4`
+  in die Gruppe ohne Einkauf in Woche 2 (die gab es schon vorher auf 4 von
+  36 Seeds). Die Abnahme aus #52 ist gelockert (Nachtrag zu Notiz 0027).
+- **Über den Entwurf hinaus:** CSV-Zeile `eigentuemer_cent`, Release-Test
+  `tests/maengel.rs`, vier CI-Schritte.
+
+**2.8a** (ausführlich im PR #107):
+
+- 5a in drei Commits geteilt; Nachtrags-Commits statt amend.
+- Ladeprüfung: Regel 5 strenger (`broken` nur an Typen mit Zustandsfeld,
+  `Some(true)` nur mit Eintrag in `maintenance.repairs`); Regel 6 in
+  `ScenarioDef::apply`; neu: `SetFlag("broken", false)` nur mit
+  `SetCondition`.
+- Startausfälle nach Haushalten, Konten und Vorrat; `settle_queues` nach
+  einem Tagesausfall; `DefectCounters` mit allen Feldern ab Commit 3, daher
+  kein Hash-Wechsel in Commit 4.
+- `UnitIndex` als Struktur mit `with_reporter`; unbekannte Politik gilt
+  als „nie“.
+- `Deferred` auch ohne Betrieb; `Repaired` nur bei Reparatur durch einen
+  Agenten; der letzte Handwerker weg gibt die Aufträge auf; Typen ohne
+  Preis überspringt die Eigentümer-Regel.
+- Auftragsorte als eigenes Feld `AgentView.job_places`; `job_only` über
+  `access_without_job`; `has_commission_in` mit Prädikat.
+- Storno im Endtick der Reparatur: Das Storno gewinnt, die Anfahrt wird
+  gebucht (6.6 und 19, nicht 13.2).
+- Die Schätzung von `Order` prüft nicht, ob das Objekt kaputt ist.
+- Testnamen weichen teils vom Testplan 13 ab (Zuordnung in den PRs).
+
+## Alternativen
+
+Verworfen:
+
+- Zustand als `f32`;
+- Ausfallwurf je Tag für alle Objekte;
+- Eigentümer als Agent;
+- Kiosk-Einkauf des Handwerkers für Ersatzteile;
+- Feld `owner` in `PlaceMeta`;
+- `Order` mit eingebautem Warten;
+- Zustandsstufen im Report (Phase 3b);
+- Reparaturbuchung vor den Effekten (Variante a, Entwurf 6.6);
+- Auftragsfreigabe erst ab `Underway` (die Schätzung braucht die Route
+  schon bei `Assigned`);
+- Trennung `Move`/`Activity` in `can_enter` für Auftragsorte (statt dessen
+  Ausschluss in der Kandidatensuche);
+- Neueinreihung ohne Abbruchmalus (der Malus ist die Rückstellung);
+- Freigabe bis zum Taskende statt `HouseholdOnly` mit `Move`;
+- Zuteilung an Betriebsorten nur bei offenem Kundenfenster;
+- Notdienst am Wochenende (O8 wählt die Samstags-Halbschicht);
+- `ObjectBroken` für die Wartenden an einer ausgefallenen Theke (Änderung an
+  #48 ohne Nutzen in `mini`);
+- harter Ausschluss von `craft.prepare`/`craft.report` in Sim-Code (der
+  Content reicht).
+
+## Folgen
+
+**Messung 15.2** (`mini_7_tage`, Seeds 1–36, Release; Basis main 8cad9ce
+mit #109, nachher 2.8b):
+
+| Größe | Grenze | main | 2.8b | Ergebnis |
+| --- | --- | --- | --- | --- |
+| Erwartungen | alle grün | 36/36 | 36/36 | erfüllt |
+| `CriticalNeeds`-Verstöße | 0 | 0 | 0 | erfüllt |
+| Arbeitszeit Handwerker | ≥ 0,9 der Schicht | – | Mo–Fr 8,49–9,01 h, Sa 5,49–5,51 h | erfüllt |
+| Minuten unter 10, hunger | ≤ 10 % | 1,7 | 0,8 | erfüllt |
+| Minuten unter 10, thirst | ≤ 10 % | 0,8 | 0,0 | erfüllt |
+| Minuten unter 10, hygiene | ≤ 10 % | 3,1 | 1,9 | erfüllt |
+| Minuten unter 10, bladder | ≤ 10 % | 0,0 | 0,6 | wörtlich nicht erfüllt (ein Lauf, 20 min) |
+| Minuten unter 10, energy | ≤ 10 % | 0,0 | 0,0 | erfüllt |
+| Minuten unter 10, fun | ≤ 10 % | 90 201 | 97 104 (+7,7 %) | erfüllt |
+| Minuten unter 10, social | ≤ 10 % | 222 294 | 222 539 (+0,1 %) | erfüllt |
+| Haushaltsaufgaben `a_flat_5` je Lauf | ≥ vorher − 10 % | 1,97 | 2,00 | erfüllt |
+| `MoneyConservation`, `ItemConservation` | grün | grün | grün | erfüllt |
+| Laufzeit 7 Tage (nur Info, verrauscht) | ≤ +3 % | 834 ms | 840 ms (+0,7 %) | erfüllt |
+
+Minuten unter 10 sind die Summe über alle Bewohner, im Mittel über die
+36 Seeds, gezählt alle 10 Minuten wie `CriticalNeeds`. Von `fun` entfallen
+6 342 Minuten auf den Handwerker, von `social` 8 680. Die Grenze von 10 %
+ist bei Werten unter 5 Minuten nicht aussagekräftig; dort zählen die
+absoluten Werte und `CriticalNeeds`.
+
+**Mängel-Szenarien** (Seeds 1–36):
+
+| Szenario | Erwartungen | Determinismus | Aufträge | größte Reaktion |
+| --- | --- | --- | --- | --- |
+| `maengel_7_tage` | 36/36 | 36/36 | 108, je Seed 3 | 33,3 h |
+| `maengel_14_tage` | 36/36 | 36/36 | 69, je Seed ≥ 1 | 49,8 h |
+| `heizung_reparatur` | 36/36 | 36/36 | 36 | 9,3 h |
+
+In `maengel_14_tage` fielen 66 Hähne und 8 Heizungen aus; der erste Auftrag
+kam spätestens an Tag 10. Kein Aufgeben, kein `unpaid`; die Auslastung des
+Handwerkers lag höchstens bei 41,4 %.
+
+**Befund Herd über den Sonntag** (Entwurf 8.3 greift nicht). Mit kaputtem Herd
+ab Samstagabend oder Sonntag hat ein Haushalt bis Montag nichts zu essen: Die
+Läden sind sonntags zu, der Vorrat besteht nur aus Zutaten. Gemessen in
+`maengel_14_tage` (alte Fassung, Seeds 9 und 12) und im Test
+`weekend_worst_case_sparsam_within_72_hours`. Der Rückfall ohne Herd ist
+offen.
+
+**Ausblick #58** (56-Tage-Lauf; gerechnet, nicht gemessen). Entwurf 15.1 und
+R2 rechneten mit 17 Nutzungen je Hahn und Tag und einer Ausfallwelle ab
+Tag 21. Mit den gemessenen rund 6 Nutzungen verliert ein Hahn etwa
+6 · 0,15 + 0,1 ≈ 1 Punkt je Tag. Ab 100 erreicht er die Schwelle 35 erst
+nach rund 65 Tagen, im 56-Tage-Lauf also in der Regel nicht. Nach einer
+Reparatur (Mittel 75) dauert es rund 40 Tage bis zur Schwelle und danach
+im Mittel rund 10 Tage bis zum Ausfall. Die Heizung (0,6 je Tag, Schwelle
+40) braucht ab 100 rund 100 Tage. Hähne mit mehr Nutzern verschleißen
+schneller. #58 misst das nach und entscheidet über gestreute Startwerte
+(O15).
+
+**#56** rechnet Zufriedenheit und Minderung aus `Defects` (`reported_at`,
+`fixed_at`, 14 Tage behalten) und nutzt die Politik „nie“.
+
+**Weiter:**
+
+- Spieler-Meldung erst mit 5.5.
+- Die Notunterkunft fällt nicht aus, bis es eine Stadt-Politik gibt (O10).
+
+**Bekannte Lücken:**
+
+- Kundenfenster an Auftragsorten: Definierte Tasks, die über
+  `ticks_on_arrival` laufen, prüfen es nicht. Der Handwerker hat außer
+  `craft.job` keinen solchen Task.
+- `UnitIndex.with_reporter` ist ein Schnappschuss vom Start und bleibt nach
+  einem Auszug stehen. Das kostet nur einen Prüfschritt; `report_on_pick`
+  prüft live.
+- Die Wache in `apply_pick` (Haken nur bei laufendem Start) und die Prüfung
+  `underway` in `requeue_aborted` hat kein Test rot bekommen.
+- Der Release-Pfad der Invariante
+  (`underway_without_craft_job_requeues_in_release`) läuft nur mit
+  `cargo test --release`, in keinem Gate.
+- `defect.order_repair` wählt niemand aktiv; der Wegzug des letzten
+  Handwerkers bei einem Task-Auftrag ist nur durchgelesen.
+
+**Offen für Peter:**
+
+- Rückfall ohne Herd über den Sonntag: Szenario ohne Herd lassen und
+  Folge-Issue, „kalt essen“ an einem kaputten Herd im Content, oder Essen in
+  der Notunterkunft bzw. bei der Tafel.
+- Hahn in Haus B bei 20 annehmen, oder soll Haus C das stärker abgenutzte
+  Haus bleiben?
+- Notdusche (Punkt 13) und die gelockerte Abnahme „Ohne Geld“ freigeben.
+- Grenze „Minuten unter 10 ≤ 10 %“ bei kleinen Werten absolut fassen.
