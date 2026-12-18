@@ -153,9 +153,7 @@ fn parcels(report: &Report, unit: &str, days: std::ops::RangeInclusive<u64>) -> 
         .sum()
 }
 
-/// Prüft einen Seed; gibt die Wohnungen zurück, die in Woche 2 am Kiosk
-/// eingekauft haben.
-fn check_seed(seed: u64) -> BTreeSet<&'static str> {
+fn check_seed(seed: u64) {
     let (registry, scenario, config) = setup(seed);
     assert_eq!(scenario.days, 14);
     let report = run(&config, &registry).unwrap();
@@ -220,14 +218,16 @@ fn check_seed(seed: u64) -> BTreeSet<&'static str> {
         "{ctx}: Bezieher im Report"
     );
 
-    // Woche 2 (ab dem Zahltag): Geld ist kein Hindernis mehr; keine
-    // Einkaufsaufgabe verfällt, weil die Kasse nicht reicht. Ob ein Haushalt
-    // in Woche 2 überhaupt einkaufen muss, hängt vom Vorrat ab (wer öfter
-    // auswärts isst, erreicht den Auslöser nicht) und ob jemand Zeit hat
-    // (`NoOneAvailable`); beides ist je Seed Zufall. Dass eingekauft wird,
-    // prüft deshalb `ohne_geld_14_tage` über alle Seeds.
+    // Woche 2 (ab dem Zahltag): mindestens ein Einkauf am Kiosk je
+    // Haushalt (Abnahme aus #52), und keine Einkaufsaufgabe verfällt, weil
+    // die Kasse nicht reicht (#54).
     let week2 = SimTime::at(PAYDAY, 0, 0);
     for unit in UNITS {
+        let done = seen.groceries_done.get(unit).cloned().unwrap_or_default();
+        assert!(
+            done.iter().any(|at| *at >= week2),
+            "{ctx}: kein Einkauf in Woche 2 für {unit}: {done:?}"
+        );
         let expired = seen
             .groceries_expired
             .get(unit)
@@ -240,38 +240,20 @@ fn check_seed(seed: u64) -> BTreeSet<&'static str> {
             "{ctx}: Einkauf in Woche 2 für {unit} mangels Geld verfallen: {expired:?}"
         );
     }
-    UNITS
-        .into_iter()
-        .filter(|unit| {
-            seen.groceries_done
-                .get(unit)
-                .is_some_and(|done| done.iter().any(|at| *at >= week2))
-        })
-        .collect()
 }
 
 /// Abnahme 4 (Issue #52): „Ohne Geld“ über 14 Spieltage auf den Seeds 1–3.
 /// Alle Erwartungen grün; Tafel in Woche 1 und Sozialleistung am Zahltag
-/// für beide Haushalte; Einkauf am Kiosk in Woche 2 je Haushalt in
-/// mindestens einem Seed, in keinem Seed mangels Geld verfallen; die
-/// Tafel-Ausgaben im Report ergeben `created[(food_parcel, FoodBank)]`.
+/// für beide Haushalte; Einkauf am Kiosk in Woche 2, in keinem Seed mangels
+/// Geld verfallen; die Tafel-Ausgaben im Report ergeben
+/// `created[(food_parcel, FoodBank)]`.
 #[test]
 #[cfg_attr(
     debug_assertions,
     ignore = "nur im Release-Build (CI-Schritt im Job Simulation)"
 )]
 fn ohne_geld_14_tage() {
-    let mut bought: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
     for seed in 1..=3 {
-        for unit in check_seed(seed) {
-            bought.entry(unit).or_default().push(seed);
-        }
-    }
-    // Einkauf am Kiosk in Woche 2: je Haushalt in mindestens einem Seed.
-    for unit in UNITS {
-        assert!(
-            bought.contains_key(unit),
-            "kein Einkauf in Woche 2 für {unit} auf den Seeds 1–3: {bought:?}"
-        );
+        check_seed(seed);
     }
 }
