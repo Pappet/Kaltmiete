@@ -189,14 +189,14 @@ Ziel: Phase-0-Gate in der MVP-Fassung.
 | Nr. | Aufgabe | Art |
 | --- | --- | --- |
 | 0.1 | ~~CI auf GitHub grün sehen~~ – erledigt: `main` (a07a559) grün, Workspace-Job mit Cache unter 2 Minuten | [H] |
-| 0.2 | `city_view` und `city_monitor` lokal starten (Windows), Ergebnis in `docs/compat.md` | [P] |
+| 0.2 | ~~`city_view` und `city_monitor` lokal starten (Windows), Ergebnis in `docs/compat.md`~~ – erledigt (#2) unter Fedora 43 statt Windows; Windows-Prüfung nicht mehr Teil des Gates | [P] |
 | 0.3 | ~~Entscheidung 0003 (dieser Schnitt) annehmen~~ – erledigt | – |
 | 0.4 | ~~Entscheidung 0004: Navigation im MVP über `city_nav_grid`~~ – erledigt | – |
 | 0.5 | ~~Entscheidung 0005: Grafikstil im MVP = Graubox~~ – erledigt | – |
 | 0.6 | ~~Intent-Typen in `city_core` und Intent-Puffer mit Tick-Stempel in `city_sim`~~ – erledigt (#3) | [H] |
 
-**Gate:** CI grün, beide Programme laufen auf dem Windows-PC, Entscheidungen
-0003 bis 0005 angenommen.
+**Gate:** CI grün, beide Programme laufen lokal (geprüft unter Fedora 43, siehe
+`docs/compat.md`), Entscheidungen 0003 bis 0005 angenommen.
 
 ---
 

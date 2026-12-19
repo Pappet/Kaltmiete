@@ -13,4 +13,24 @@ Wird bei jedem Bevy-Upgrade und am Ende jeder Phase aktualisiert
 | bevy_egui | – | noch nicht eingebunden | 0.43.1 passt zu Bevy 0.20 |
 | Navigations-Backend | offen | `city_nav_<backend>` | Ergebnis des Spikes in Phase 0 |
 
-**Letzte Prüfung:** 2026-12-08 (Repository angelegt)
+**Letzte Prüfung:** 2026-12-19 (Aufgabe 0.2, lokaler Start der Fensterprogramme)
+
+## Geprüfte Plattformen
+
+| Datum | OS | CPU / GPU | Rust | Ergebnis |
+| --- | --- | --- | --- | --- |
+| 2026-12-19 | Fedora Linux 43, Kernel 7.3.4, Wayland | AMD Ryzen AI 9 HX 370, Radeon 890M (integriert), Vulkan über Mesa 25.3.6 (RADV) | 1.99.1 (Fedora-Paket, ohne rustup) | `city_headless`, `city_monitor` und `city_view` starten ohne Fehler; Fenster öffnen sich |
+
+Erster Build auf dieser Maschine (Debug-Profil, leerer `target/`-Ordner bis auf einen
+vorherigen Release-Build von `city_headless`): `city_monitor` 2 min 19 s,
+danach `city_view` 5 min 05 s. Bevy meldet „GPU clustering“ und „GPU
+preprocessing“ als unterstützt.
+
+Auffälligkeiten:
+
+- Unter Fedora fehlen für die Fensterprogramme die Pakete `wayland-devel` und
+  `libxkbcommon-devel` (`sudo dnf install wayland-devel libxkbcommon-devel`);
+  `alsa-lib-devel`, `systemd-devel` und `pkgconf-pkg-config` waren vorhanden.
+- Git LFS ist nicht nötig, solange keine LFS-Dateien im Repository liegen.
+- Windows ist noch nicht geprüft; die Abnahme von 0.2 erfolgte auf Peters
+  Entscheidung unter Linux.
