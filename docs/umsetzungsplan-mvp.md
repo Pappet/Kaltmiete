@@ -97,7 +97,7 @@ Schnittstellen, damit MVP-Code nicht weggeworfen werden muss.
 
 | Phase | Punkt | MVP | Anmerkung |
 | --- | --- | --- | --- |
-| 0 | Workspace, CI, Pinning | **ja** | erledigt bis auf grüne CI auf GitHub |
+| 0 | Workspace, CI, Pinning | **ja** | erledigt (CI grün seit a07a559, lokaler Start #2) |
 | 0 | Spike Raum-Zeit-Skala | **ja** | in M3 am Graubox-Gehweg; bis dahin gilt 1:12 |
 | 0 | Spike Navigation | **ersetzt** | MVP nutzt die Rückfallebene des Plans: eigenes Raster-Backend `city_nav_grid` für rechtwinklige Räume; der Backend-Vergleich folgt nach dem MVP |
 | 0 | Spike Blender-Import | **verschoben** | MVP-Gebäude sind Graubox aus RON-Grundrissen |
