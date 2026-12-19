@@ -12,9 +12,13 @@ Der vollständige Plan liegt in [`docs/projektplan.md`](docs/projektplan.md).
 
 ## Stand
 
-**Phase 0 – Fundament und Spikes.** Der Weg zum MVP steht in
-[`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md). Der Workspace mit allen Crates steht als
-Gerüst, CI ist eingerichtet. Offen sind die Spikes (siehe [`spikes/`](spikes/README.md)).
+**M2 – Wirtschaft und Verfall** in Arbeit. M0 ist abgeschlossen, das
+Headless-Viertel (M1) läuft mit 30 Bewohnern; offen sind dort die
+Monitor-Abnahme (#16) und das Tracy-Profiling (#42). In M2 sind Einkauf,
+Betriebe, Haushalt/Tafel und Mängel umgesetzt; Mietverträge, Zufriedenheit und
+Status-Effekte folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt bis
+dahin eine Testszene. Meilensteine und Fortschritt:
+[`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md).
 
 ## Aufbau
 
@@ -45,8 +49,13 @@ spikes/              Phase-0-Prototypen
 
 ## Loslegen
 
-Voraussetzungen: Rust stable (≥ 1.97.1). Unter Linux zusätzlich
-`pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`.
+Voraussetzungen: Rust stable (≥ 1.97.1). Unter Linux zusätzlich die
+Entwicklerpakete für Audio, udev, Wayland und xkbcommon:
+
+- Debian/Ubuntu: `pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`
+- Fedora: `pkgconf-pkg-config alsa-lib-devel systemd-devel wayland-devel libxkbcommon-devel`
+
+Geprüfte Plattformen stehen in [`docs/compat.md`](docs/compat.md).
 
 ```bash
 cargo test --workspace                       # alle Tests
