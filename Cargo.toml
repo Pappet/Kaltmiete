@@ -14,6 +14,7 @@ rust-version = "1.97.1"
 city_core = { path = "crates/city_core" }
 city_content = { path = "crates/city_content" }
 city_nav = { path = "crates/city_nav" }
+city_graybox = { path = "crates/city_graybox" }
 city_sim = { path = "crates/city_sim" }
 city_physics = { path = "crates/city_physics" }
 city_tools_common = { path = "crates/city_tools_common" }

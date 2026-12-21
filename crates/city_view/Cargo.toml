@@ -9,6 +9,9 @@ rust-version.workspace = true
 
 [dependencies]
 bevy.workspace = true
+city_content.workspace = true
+city_core.workspace = true
+city_graybox.workspace = true
 city_physics.workspace = true
 
 [lints]

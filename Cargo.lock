@@ -2738,6 +2738,9 @@ name = "city_view"
 version = "0.0.1"
 dependencies = [
  "bevy",
+ "city_content",
+ "city_core",
+ "city_graybox",
  "city_physics",
 ]
 

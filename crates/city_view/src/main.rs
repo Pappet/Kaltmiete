@@ -1,55 +1,234 @@
-//! 3D-Frontend (Gerüst). Startet ein Fenster mit Boden, Licht und Kamera.
+//! 3D-Frontend: das Mini-Viertel als statische Graubox (Aufgabe 3.1a).
 //!
-//! Die Brücke zur Simulation, der First-Person-Controller und der Testraum
-//! entstehen in den Spikes von Phase 0.
+//! Lädt den Content wie `city_monitor` (`Registry::load_dir("content")`,
+//! Start im Repository-Wurzelverzeichnis), baut mit `city_graybox` die
+//! Geometrie und zeigt sie im Beobachtermodus: ohne Decken und Dächer, mit
+//! Stockwerk-Schnitt (siehe [`graybox`]). Simulation und Bewohner folgen mit
+//! der Brücke (3.3).
+//!
+//! Aufnahme aus dem Container (Lavapipe, ohne X-Server):
+//! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`.
 
-use bevy::prelude::*;
+mod args;
+mod camera;
+mod capture;
+mod graybox;
+
+use std::{path::Path, process::ExitCode, time::Duration};
+
+use bevy::{
+    app::ScheduleRunnerPlugin,
+    camera::RenderTarget,
+    light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap},
+    prelude::*,
+    render::{RenderPlugin, render_resource::TextureFormat},
+    window::{ExitCondition, WindowResolution},
+    winit::WinitPlugin,
+};
+use city_content::Registry;
 use city_physics::prelude::*;
 
-fn main() {
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+use args::Args;
+use camera::CamPoint;
+use capture::{CapturePlugin, CaptureRequest, OffscreenTarget};
+
+/// Viertel, das gezeigt wird.
+const DISTRICT: &str = "mini";
+
+/// Himmel: hell, damit Kanten der Häuser vor ihm gut zu sehen sind.
+const SKY: Color = Color::srgb(0.70, 0.80, 0.90);
+
+/// Startparameter für `setup`.
+#[derive(Resource)]
+struct Start {
+    args: Args,
+    cam: CamPoint,
+    registry: Registry,
+}
+
+fn main() -> ExitCode {
+    let args = match args::parse(std::env::args().skip(1)) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}\n{}", args::USAGE);
+            return ExitCode::from(2);
+        }
+    };
+    let cam = match args.cam.as_deref() {
+        Some(text) => match camera::parse_cam(text) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::from(2);
+            }
+        },
+        None => camera::named_points()[0].1,
+    };
+    let registry = match Registry::load_dir("content") {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("Content-Fehler: {e}\n(city_view im Repository-Wurzelverzeichnis starten)");
+            return ExitCode::from(2);
+        }
+    };
+    if registry.district(DISTRICT).is_none() {
+        eprintln!("Viertel `{DISTRICT}` fehlt im Content");
+        return ExitCode::from(2);
+    }
+    // Ein altes Bild darf nicht als neues durchgehen.
+    if let Some(path) = &args.screenshot {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty())
+            && let Err(e) = std::fs::create_dir_all(dir)
+        {
+            eprintln!("Verzeichnis {} nicht anlegbar: {e}", dir.display());
+            return ExitCode::from(2);
+        }
+        if path.exists()
+            && let Err(e) = std::fs::remove_file(path)
+        {
+            eprintln!("Altes Bild {} nicht löschbar: {e}", path.display());
+            return ExitCode::from(2);
+        }
+    }
+
+    let mut app = App::new();
+    // Immer synchron kompilieren: Mit asynchroner Kompilierung zeigen die
+    // ersten Frames ohne Fehlermeldung ein Schwarz- oder Leerbild (render.md).
+    let render = RenderPlugin {
+        synchronous_pipeline_compilation: true,
+        ..default()
+    };
+    if args.headless {
+        app.add_plugins(
+            DefaultPlugins
+                .set(render)
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: ExitCondition::DontExit,
+                    ..default()
+                })
+                .disable::<WinitPlugin>(),
+        )
+        .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO));
+    } else {
+        app.add_plugins(DefaultPlugins.set(render).set(WindowPlugin {
             primary_window: Some(Window {
-                title: "Kaltmiete".into(),
+                title: "Kaltmiete – Graubox".into(),
+                resolution: WindowResolution::new(args.width, args.height),
                 ..default()
             }),
             ..default()
-        }))
-        .add_plugins(CityPhysicsPlugin)
-        .add_systems(Startup, setup_test_scene)
-        .run();
+        }));
+    }
+    if let Some(path) = &args.screenshot {
+        app.add_plugins(CapturePlugin(CaptureRequest {
+            path: path.clone(),
+            min_frames: args.frames,
+            started: std::time::Instant::now(),
+        }));
+    }
+    let shot = args.screenshot.clone();
+    app.add_plugins(CityPhysicsPlugin)
+        .insert_resource(ClearColor(SKY))
+        .insert_resource(DirectionalLightShadowMap { size: 4096 })
+        .insert_resource(GlobalAmbientLight {
+            color: Color::srgb(0.85, 0.90, 1.0),
+            brightness: 500.0,
+            ..default()
+        })
+        .insert_resource(Start {
+            args,
+            cam,
+            registry,
+        })
+        .add_systems(Startup, setup)
+        .add_systems(Update, (graybox::cut_keys, graybox::apply_cut).chain());
+    let exit = app.run();
+
+    match shot {
+        Some(path) => finish_capture(&path, &exit),
+        None if exit.is_success() => ExitCode::SUCCESS,
+        None => ExitCode::FAILURE,
+    }
 }
 
-fn setup_test_scene(
+/// Exit-Code der Aufnahme: nur mit geschriebenem, nicht leerem Bild 0.
+fn finish_capture(path: &Path, exit: &AppExit) -> ExitCode {
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    match (exit.is_success(), size) {
+        (true, n) if n > 0 => ExitCode::SUCCESS,
+        (true, _) => {
+            eprintln!(
+                "Kein Bild in {} (Render-Fehler oder nicht schreibbar)",
+                path.display()
+            );
+            ExitCode::from(3)
+        }
+        (false, _) => {
+            eprintln!("Aufnahme fehlgeschlagen ({exit:?})");
+            ExitCode::from(3)
+        }
+    }
+}
+
+fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    start: Res<Start>,
 ) {
-    // Boden: 100 m Gehweg-Test aus dem Spike „Raum-Zeit-Skala“.
-    commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(100.0, 4.0))),
-        MeshMaterial3d(materials.add(Color::srgb(0.55, 0.55, 0.52))),
-        RigidBody::Static,
-        Collider::cuboid(100.0, 0.01, 4.0),
-    ));
-    // Ladentheke am Ende des Gehwegs.
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(2.0, 1.0, 0.6))),
-        MeshMaterial3d(materials.add(Color::srgb(0.45, 0.30, 0.20))),
-        Transform::from_xyz(48.0, 0.5, 0.0),
-        RigidBody::Static,
-        Collider::cuboid(2.0, 1.0, 0.6),
-    ));
+    let reg = &start.registry;
+    let (Some(def), Some(layout)) = (reg.district(DISTRICT), reg.district_layout(DISTRICT)) else {
+        unreachable!("in main geprüft");
+    };
+    let gb = city_graybox::build(def, layout);
+    let cut = graybox::spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        def,
+        layout,
+        &gb,
+        start.args.floor,
+    );
+    commands.insert_resource(cut);
+
+    // Sonne steil aus Westsüdwest, nicht achsparallel, damit Wände beider
+    // Richtungen verschieden hell sind und Schatten in die Räume fallen.
     commands.spawn((
         DirectionalLight {
-            shadow_maps_enabled: true,
+            illuminance: 4_000.0,
+            shadow_maps_enabled: start.args.shadows,
             ..default()
         },
-        Transform::from_xyz(10.0, 20.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(-28.0, 80.0, 18.0).looking_at(Vec3::new(0.0, 0.0, 0.0), Vec3::Y),
+        // Das ganze Viertel (etwa 66 × 46 m) liegt aus jedem Kamerapunkt
+        // innerhalb von 180 m; zwei Stufen reichen.
+        CascadeShadowConfigBuilder {
+            num_cascades: 2,
+            minimum_distance: 0.5,
+            first_cascade_far_bound: 60.0,
+            maximum_distance: 180.0,
+            ..default()
+        }
+        .build(),
     ));
-    // Augenhöhe 1,7 m am Anfang des Gehwegs, Blick zur Theke.
-    commands.spawn((
-        Camera3d::default(),
-        Transform::from_xyz(-48.0, 1.7, 0.0).looking_at(Vec3::new(48.0, 1.0, 0.0), Vec3::Y),
-    ));
+
+    let msaa = match start.args.msaa {
+        1 => Msaa::Off,
+        _ => Msaa::Sample4,
+    };
+    let mut cam = commands.spawn((Camera3d::default(), msaa, start.cam.transform()));
+    if start.args.headless {
+        let image = Image::new_target_texture(
+            start.args.width,
+            start.args.height,
+            TextureFormat::Rgba8UnormSrgb,
+            None,
+        );
+        let handle = images.add(image);
+        cam.insert(RenderTarget::Image(handle.clone().into()));
+        commands.insert_resource(OffscreenTarget(handle));
+    }
 }
