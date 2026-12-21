@@ -390,7 +390,7 @@ mod tests {
             app.update();
             let n = now(&app).ticks() - before.ticks();
             assert!(
-                n > 0 && n % MAX_CHUNK_TICKS == 0,
+                n > 0 && n.is_multiple_of(MAX_CHUNK_TICKS),
                 "Max: {n} Ticks im Frame {frames}"
             );
             frames += 1;
