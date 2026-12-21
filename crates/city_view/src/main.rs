@@ -196,8 +196,11 @@ fn setup(
         def,
         layout,
         &gb,
-        start.args.floor,
-        start.args.covers,
+        graybox::ViewCut {
+            floor: start.args.floor,
+            covers: start.args.covers,
+            levels: Vec::new(),
+        },
     );
     commands.insert_resource(cut);
 

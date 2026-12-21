@@ -276,7 +276,8 @@ fn ground_boxes(gb: &Graybox) -> Vec<Cuboid> {
         .collect()
 }
 
-/// Erzeugt die Meshes der Graubox und den Schnitt.
+/// Erzeugt die Meshes der Graubox. `cut` gibt den Anfangsschnitt vor
+/// (Stockwerk, Decken); zurück kommt er mit den Stockwerken des Viertels.
 pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -284,8 +285,7 @@ pub fn spawn(
     def: &DistrictDef,
     layout: &DistrictLayout,
     gb: &Graybox,
-    floor: Option<i8>,
-    covers: bool,
+    mut cut: ViewCut,
 ) -> ViewCut {
     let zones = zone_kinds(def, layout);
     let mut parts = group(gb, &zones);
@@ -295,11 +295,6 @@ pub fn spawn(
     let mut levels: Vec<i8> = Vec::new();
     let mut triangles = 0usize;
     let mut mesh_count = 0usize;
-    let mut cut = ViewCut {
-        floor,
-        covers,
-        levels: Vec::new(),
-    };
     for ((building, floor, look), boxes) in parts {
         if building.is_some() && !levels.contains(&floor) {
             levels.push(floor);
