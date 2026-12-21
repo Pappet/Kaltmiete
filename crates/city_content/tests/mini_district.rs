@@ -640,3 +640,43 @@ fn only_player_flat_starts_worn() {
         );
     }
 }
+
+/// Alle Kanten des Ortsgraphen von `mini` mit ihren Kosten (Issue #115):
+/// je ungeordnetes Ortspaar eine Zeile mit den Schlüsseln, der Art und den
+/// Ticks der billigsten Kante, sortiert nach Schlüsseln. Ohne `PlaceId`, damit
+/// neue Orte nur ihre eigenen Zeilen ändern. Jede Änderung an Portalen,
+/// Rechtecken oder der Kostenformel wird so als Diff sichtbar.
+#[test]
+fn mini_edge_costs() {
+    let reg = registry();
+    let (_, layout) = mini(&reg);
+    let key = |p: PlaceId| layout.place_key(p).unwrap().to_owned();
+    let mut pairs: BTreeMap<(String, String), (u64, city_nav::EdgeKind)> = BTreeMap::new();
+    let graph = layout.graph();
+    for from in graph.nodes() {
+        for edge in graph.neighbors(from) {
+            let (a, b) = (key(from), key(edge.to));
+            let pair = if a <= b { (a, b) } else { (b, a) };
+            let cand = (edge.cost_ticks, edge.kind);
+            pairs
+                .entry(pair)
+                .and_modify(|best| {
+                    if cand.0 < best.0 {
+                        *best = cand;
+                    }
+                })
+                .or_insert(cand);
+        }
+    }
+    let mut out = format!(
+        "{} Kanten (ungerichtet, je Paar die billigste)\n",
+        pairs.len()
+    );
+    for ((a, b), (ticks, kind)) in &pairs {
+        out.push_str(&format!(
+            "{a:<20} ↔ {b:<20} {:<8} {ticks:>5}\n",
+            format!("{kind:?}")
+        ));
+    }
+    insta::assert_snapshot!("mini_edge_costs", out);
+}
