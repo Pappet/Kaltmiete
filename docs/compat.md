@@ -75,3 +75,57 @@ Himmel zeigen (falsche Kamera oder falscher Schnitt; das Bild bleibt zur
 Ansicht liegen). Bei falschen Optionen Exit-Code 2. MSAA 8 wird abgelehnt,
 weil Lavapipe es nicht kann. Unter Lavapipe dauert ein Bild 2–3 s vom Start
 bis zur Datei.
+
+## `city_view`: Simulation, Zeitfaktor und Aufnahmeserie (ab 3.3)
+
+Die Ansicht lädt Content und Szenario wie `city_monitor` und rechnet die
+Simulation selbst (Notiz 0034). Ohne Optionen startet sie mit dem
+Mini-Viertel (Seed 1) am Dienstag (Tag 2) um 03:30 bei 5×, kurz bevor der
+Bäcker aufsteht; das Vorspulen dauert unter einer Sekunde.
+
+```bash
+cargo run --release -p city_view                                   # Di 03:30, 5×
+cargo run --release -p city_view -- --day 2 --at 04:45 --scale 1   # andere Startzeit, 1×
+cargo run --release -p city_view -- --cam folge:Peter_Schwarz      # dem Bäcker folgen
+cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
+```
+
+| Taste | Wirkung |
+| --- | --- |
+| 1 / 2 / 3 / 4 / 5 | Zeitfaktor 1× / 5× / 20× / 120× / Max (als `SetTimeScale`-Intent) |
+| Leertaste | Pause und weiter (kein Intent) |
+| L | Beschriftungen ein- und ausblenden |
+| F1–F6, W A S D Q E | wie oben; beenden auch die Folgekamera |
+
+Weitere Optionen: `--content ORDNER`, `--scenario DATEI` (sonst Mini-Viertel
+mit Seed 1), `--day N` und `--at HH:MM[:SS]` oder `--tick N` (Startzeit),
+`--scale 1|5|20|120|max`, `--cam folge:NAME[@dx,dy,dz]` (NAME ist ein
+Vorname, `Vorname_Nachname` oder eine `AgentId`; bei gleichen Vornamen gilt
+die kleinste `AgentId`). Interaktiv bleibt der Schnitt bei `--floor` und
+den Bild-Tasten; nur in der Aufnahmeserie folgt er mit `auto` dem Agenten.
+
+Das Overlay oben links zeigt Wochentag, Uhrzeit, Zeitfaktor, Schnitt,
+sichtbare Bewohner, unterwegs, in der Außenwelt, Tick und FPS. Max rechnet
+je Frame höchstens 8 ms; nach einem Hänger werden mehr als 4 s Spielzeit je
+Frame verworfen.
+
+**Aufnahmeserie** (Simulation steht zwischen den Bildern, jede Zeile setzt
+Zeit, Kamera und Schnitt):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --shots crates/city_view/shots/m3.txt --out bilder/
+```
+
+Format je Zeile: `Tag HH:MM[:SS] Kamera Stockwerk Datei.png`, `#` beginnt
+einen Kommentar. Kamera ist ein Kamerapunkt, `x,y,z,yaw,pitch` oder
+`folge:NAME[@dx,dy,dz]`; Stockwerk ist `alle`, eine Zahl oder `auto` (nur
+mit `folge:`). Die Serie „Bäcker-Morgen“ (`shots/m3.txt`, 15 Bilder) dauert
+unter Lavapipe etwa 22 s. Exit-Code 3, wenn ein Bild fehlt oder fast nur
+Himmel zeigt, Exit-Code 2 bei Fehlern in der Datei. Ohne Fenster läuft die
+Uhr mit fester Schrittweite (1/60 s je Frame), nicht nach Wanduhr.
+
+**Lavapipe** (Container, 2026-12-21; Debug-Build, Abhängigkeiten mit
+`opt-level 3`, 1280 × 720, MSAA 4, Schatten an): etwa 90 ms je Frame in der
+Übersicht, 110 ms nah an der Bäckerei. Für echte GPUs sagt das nichts; die
+Messung nach F9 folgt in 3.9.
