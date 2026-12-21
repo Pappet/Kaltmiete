@@ -60,7 +60,10 @@ Zone, deshalb quert der Weg die Straße an der Stelle, an der er sie betritt.
   Öffnungszeit endet mit der Bäckerschicht (Notiz 0026, O1).
 - **Kiosk** (Mo–Sa 08:00–18:00, Betrieb `kiosk`) mit zwei Theken, eine für
   jeden der beiden Verkäufer, zwei Auslagen, einem Stehtisch und
-  `StaffOnly`-Lager.
+  `StaffOnly`-Lager. Im Lager stehen die zwei Personaltische, ein
+  Wasserhahn und eine Toilette fürs Personal (`kiosk_staff_faucet`,
+  `kiosk_staff_toilet`, seit #115, Notiz 0039), wie im Pausenraum der
+  Bäckerei.
 - **Betriebe** (2.5, Notiz 0026): Bäckerei und Kiosk verweisen mit
   `business` auf einen Typ in `content/businesses.ron`. Für Kundschaft sind
   sie nur offen, solange Personal im Dienst ist; Bestand, Lieferung bzw.

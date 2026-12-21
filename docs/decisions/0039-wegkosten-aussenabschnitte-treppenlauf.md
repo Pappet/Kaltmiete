@@ -99,15 +99,24 @@ von etwa 12 auf etwa 13 Minuten.
   Läufe nur mit der Treppe betreffen andere Seeds (17, 19, 20, 23), drei davon
   sind mit den Abschnitten wieder grün. Neun der elf sind die Regel
   „Schichtzeit“ der beiden Verkäufer aus Haus B (88–90 % statt mindestens
-  90 %): Sie gehen in der
-  Schicht zum Trinken und zur Toilette nach Hause, und der Weg Kiosk ↔ Wohnung
-  ist für `b_flat_1` 1,2 min und für `b_flat_6` 2,8 min länger (Treppe und
-  Gehweg statt Straßenmitte). Schon vorher lagen sie mit Seed 2 nur bei
-  93,7–94,2 %. Zwei Läufe verletzen „kritische Bedürfnisse“
-  (`maengel_14_tage`, Seeds 14 und 17), noch nicht zurückverfolgt. Die
-  Abnahme des Issues („alle vier Szenarien auf 1–36 grün“) ist damit offen;
-  die Nachkalibrierung (Inhalt oder Schwelle) braucht eine eigene Entscheidung
-  und eine neue Messung auf 1–36.
+  90 %): Sie gingen in der Schicht zum Trinken und zur Toilette nach Hause,
+  und der Weg Kiosk ↔ Wohnung ist für `b_flat_1` 1,2 min und für `b_flat_6`
+  2,8 min länger (Treppe und Gehweg statt Straßenmitte). Schon vorher lag
+  ihr Minimum über die Seeds 1–36 nur bei 91–92 %. Zwei Läufe verletzten
+  „kritische Bedürfnisse“ (`maengel_14_tage`, Seeds 14 und 17).
+- **Nachkalibrierung: Wasserhahn und Toilette im Kiosk-Lager**
+  (`kiosk_staff_faucet`, `kiosk_staff_toilet`), wie im Pausenraum der
+  Bäckerei. Notiz 0016 hatte das als Alternative probiert und nicht
+  gebraucht; jetzt ist es nötig. Die Schwelle 90 % und die Wertung des
+  Personalessens (Notiz 0025, E2) bleiben, Toilette und Trinken zählen
+  weiter nicht als Schichtzeit; sie dauern im Lager nur wenige Minuten.
+  Danach sind alle 144 Läufe grün, auch die Seeds 14 und 17 (deren Ursache
+  nicht zurückverfolgt ist, die Abläufe sind danach andere). Die Schichtzeit
+  der Verkäufer liegt über die Seeds 1–36 bei mindestens 94 % (Mittel 98,6 %
+  statt 95,5 % vor #115). `heizung_reparatur` und `last_300` (je Seeds 1–36)
+  bleiben grün, `baeckerei_ohne_personal` ist wie vorher auf allen Seeds rot
+  (Öffnungszeit, gewollt). Die längste Reparatur in `maengel_14_tage` dauert
+  53,1 h (vorher 49,8 h, Grenze 72 h); Messtabelle im PR.
 - Tagesabläufe, Tages-Hashes und der Graubox-Snapshot ändern sich einmalig (524
   statt 521 Boxen). Die `PlaceId`s verschieben sich ab `bakehouse`, weil die
   drei neuen Schlüssel alphabetisch einsortiert werden; die Reihenfolge der

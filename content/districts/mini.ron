@@ -990,6 +990,14 @@ DistrictDef(
                                 // ihn vor der Schicht, und das Essen fiel aus (Notiz 0025).
                                 PlacedObjectDef(id: "kiosk_staff_table", object_type: "staff_table"),
                                 PlacedObjectDef(id: "kiosk_staff_table_2", object_type: "staff_table"),
+                                // Wasser und Toilette des Personals wie im Personalraum
+                                // der Bäckerei (#115, Notiz 0039): Ohne sie gingen die
+                                // Verkäufer in der Schicht zum Trinken und zur Toilette
+                                // nach Hause; mit den Wegen aus #115 fiel ihre Schichtzeit
+                                // auf 88–90 % (Notiz 0016, Alternative „Personaltoilette
+                                // und Wasser im Kiosk“).
+                                PlacedObjectDef(id: "kiosk_staff_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "kiosk_staff_toilet", object_type: "toilet"),
                             ],
                         ),
                     ],

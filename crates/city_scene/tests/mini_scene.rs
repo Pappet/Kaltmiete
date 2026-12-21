@@ -183,8 +183,8 @@ fn leg_position_is_continuous() {
 /// unterwegs (`InterruptedBy`/`Aborted` im selben Tick): Die Simulation lässt
 /// den Agenten am Ausgangsort (`Location`), die Kapsel springt von der Kante
 /// auf ihren Standpunkt dort (Notiz 0034, „Folgen“). Mit Seed 1 geschieht
-/// das seit #115 zweimal (Di 07:50, Bäcker Peter Schwarz; Di 12:04,
-/// Verkäufer Peter Petrović; vorher einmal, Mi 07:50); der Test verlangt nur
+/// das seit #115 einmal (Di 12:38, Bäcker Tobias Becker auf dem Weg zum
+/// Personalessen; vor #115 einmal, Mi 07:50); der Test verlangt nur
 /// mindestens einen solchen Fall, damit er Änderungen der Wegzeiten
 /// übersteht.
 #[test]
@@ -236,8 +236,7 @@ fn every_capsule_is_continuous_across_ticks() {
         }
     }
     assert!(moved > 10_000, "zu wenig Bewegung: {moved}");
-    // Die Ausnahme wird wirklich geprüft (mit Seed 1 heute: Ticks 229 283
-    // und 259 759).
+    // Die Ausnahme wird wirklich geprüft (mit Seed 1 heute: Tick 263 810).
     assert!(
         !aborted_jumps.is_empty(),
         "kein Abbruch unterwegs in drei Tagen"
