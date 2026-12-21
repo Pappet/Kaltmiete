@@ -165,7 +165,10 @@ pub fn yaw_of(direction: Vec3) -> Option<f32> {
         return None;
     }
     let deg = (-direction.x).atan2(-direction.z).to_degrees();
-    Some(deg.rem_euclid(360.0))
+    // `rem_euclid` kann für einen winzigen negativen Winkel auf 360,0
+    // runden.
+    let deg = deg.rem_euclid(360.0);
+    Some(if deg >= 360.0 { 0.0 } else { deg })
 }
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -350,6 +353,9 @@ mod tests {
         assert_eq!(yaw_of(Vec3::new(0.0, 0.0, 1.0)), Some(180.0)); // Süden
         assert_eq!(yaw_of(Vec3::new(1.0, 0.0, 0.0)), Some(270.0)); // Osten
         assert_eq!(yaw_of(Vec3::new(0.0, 5.0, 0.0)), None);
+        // Knapp östlich von Norden: knapp unter 360°, nie 360° selbst.
+        let yaw = yaw_of(Vec3::new(1e-9, 0.0, -1.0)).unwrap();
+        assert!((0.0..360.0).contains(&yaw), "{yaw}");
     }
 
     #[test]

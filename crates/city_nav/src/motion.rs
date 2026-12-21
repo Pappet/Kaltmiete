@@ -405,7 +405,7 @@ mod tests {
     /// Kosten aus `tools/edges.py` (Entwurf M3 §1.4, gleiche Formel wie
     /// `compute_portal_cost`) für Kanten auf dem Weg des Bäckers. Der
     /// Abgleich mit allen Kanten des Ortsgraphen von `mini` steht in
-    /// `city_scene` (`portal_costs_match_place_graph`).
+    /// `city_scene` (`edge_cost_matches_execution` in `tests/mini_scene.rs`).
     #[test]
     fn portal_cost_matches_reference_values() {
         let sidewalk_a = grid(0, 0, 44, 6, 0);
