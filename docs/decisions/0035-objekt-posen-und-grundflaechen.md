@@ -32,7 +32,8 @@ Handarbeit (Leitprinzip „neue Viertel ohne neuen Code“, Notiz 0010).
   Werte aus den Sculta-Quellen; die drei ohne Modell (`outside_workplace`,
   `craft_bench`, `queue`) keine. Sie sind Punktobjekte ohne Quader und
   Kollider. Ladeprüfung: endlich, größer 0, Breite und Tiefe bis 10 m, Höhe
-  bis 2,8 m.
+  bis 2,8 m; ohne Angabe ist die Höhe 1,0 m
+  (`DEFAULT_FOOTPRINT_HEIGHT_METERS`).
   - **Abweichung von #116:** Statt einer Standardtabelle je Objekt-Tag steht
     die Grundfläche am Typ. Sieben Typen haben keinen Tag (Sofa, Fernseher,
     beide Theken, Backofen, Personaltisch, Haltestelle), Wasserhahn und
@@ -97,18 +98,23 @@ Einzelheiten:
   robuster (in der Reihe ab Nordwest passte das vierte Bett der
   Bäckerwohnung nur so).
 - **Portal-Zugangspunkte:** Mitte der Öffnung 0,45 m im Ort, bei Treppen
-  0,45 m vor dem Antritt bzw. Austritt. Tram-Portale und Portale ohne
-  Position haben keinen.
+  0,45 m vor dem Antritt bzw. Austritt. Der Treppenpunkt zählt immer, auch
+  wenn er bei einer Treppe bündig an der Stirnwand hinter der Wand läge;
+  dann ist er nicht begehbar, und Regel 5 meldet das Portal, sobald der Ort
+  Objekte mit Slots hat. Tram-Portale und Portale ohne Position haben
+  keinen.
 - **Slot-Lage:** Drehung per Tabelle (kein `sin`/`cos`), Blickrichtung
   ganzzahlig in Hundertstel Grad: `yaw = rot + facing + 180°`, dieselbe
   Regel wie `slot_facing_to_yaw`. Der Slot-Punkt liegt auf der
   Bodenoberkante plus Offset.
-- Objekte mit unbekanntem Typ werden übersprungen (Regel 6 meldet sie
-  schon).
+- Objekte mit unbekanntem Typ, Typen mit ungültiger Grundfläche und
+  Objekte mit ungültiger Pose (Drehung, Mittelpunkt) werden übersprungen;
+  Regel 6 bzw. die Ladeprüfung melden sie schon, platziert ergäben sie nur
+  Folgebefunde.
 
 **Warum die kleinste Belegung zuerst?** „Uhrzeigersinn ab Nordwest“ allein,
-wie im Entwurf, stellt fast alles an die Nordwand (im Nachbau 168 von 186
-Objekten); im Wohnzimmer stünden Wasserhahn, Kühlschrank, Heizkörper, Sofa,
+wie im Entwurf, stellt fast alles an die Nordwand (im Nachbau vor #115 168
+von 186 Objekten); im Wohnzimmer stünden Wasserhahn, Kühlschrank, Heizkörper, Sofa,
 Herd und Fernseher in einer Reihe. Verteilt ergibt `mini` N 67, O 62, S 30,
 W 21. Beide Varianten sind gültig; die Regel ist gleich einfach und gleich
 deterministisch.
@@ -148,6 +154,9 @@ Zyklus. Die Befunde nutzen den `Finding`-Typ von `city_content`;
   einem kaputten Grundriss entstünden nur Folgebefunde. Die Kehrseite: Eine
   Tür ohne Position verdeckt die Möbel-Befunde des Viertels, bis sie
   behoben ist.
+- Auch wenn alle Objekte eines Orts in den Rückfall fallen, prüft Regel 5
+  die Portale des Orts. So nennt der Befund die Ursache (etwa einen
+  gesperrten Treppenantritt) und nicht nur „kein gültiger Platz“.
 
 ### Nicht im Hash (E15)
 
@@ -173,8 +182,13 @@ ganzen mm; `city_physics` baut daraus Avian-Kollider, `city_view` legt je
   bündig an der Lochkante. Ob der Controller (3.7) das hinaufkommt, ist
   offen; die Stufen-Boxen bleiben in der Beschreibung, eine Alternative mit
   Stufen-Kollidern und Schritthöhe ist also möglich.
-- Möbel: je Quader ein Kollider mit Objekt-Schlüssel (für den Hinweis im
-  Fadenkreuz, 3.8). Punktobjekte haben keinen.
+- Möbel: je Quader ein Kollider; die Beschreibung (`ColliderDesc.object`)
+  trägt den Objekt-Schlüssel. Punktobjekte haben keinen.
+- `city_view` bündelt heute alle Teile eines (Gebäude, Stockwerk) in einen
+  Verbund-Kollider. Ein Strahl liefert dann nur diesen Körper, nicht das
+  getroffene Möbel. Wie 3.8 den Hinweis im Fadenkreuz („Bett: Schlafen“)
+  auflöst, ist offen: Möbel als eigene Kind-Kollider mit Schlüssel, oder der
+  Treffpunkt wird über `Furnishing.boxes` nachgeschlagen.
 - `mini`: 612 Kollider (412 Gebäude, 14 Rampen, 186 Möbel).
 
 ### Darstellung
@@ -183,7 +197,10 @@ ganzen mm; `city_physics` baut daraus Avian-Kollider, `city_view` legt je
 einer dunklen Leiste oben an der Vorderseite, damit die Drehung im Bild
 prüfbar ist, dazu Slot-Marker mit Nase in Blickrichtung (Taste `N`,
 `--slots`), Beschriftungen bis 15 m (Taste `L`) und die Kollider als
-Drahtgitter (Taste `G`, `--kollider`). Möbel verdecken keine Beschriftungen.
+Drahtgitter (Taste `G`, `--kollider`). Möbel verdecken keine Beschriftungen;
+eine Möbel-Beschriftung, die eine nähere oder die eines Bewohners
+überdecken würde, entfällt. Punktobjekte ohne Quader (Warteschlange) sind
+nur zusammen mit den Slot-Markern beschriftet.
 
 ## Alternativen
 
