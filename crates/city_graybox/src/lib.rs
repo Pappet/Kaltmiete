@@ -17,6 +17,7 @@ pub mod furniture;
 pub mod hull;
 pub mod placement;
 pub mod stairs;
+pub mod validate;
 pub mod walls;
 
 pub use boxes::{BoxKind, GrayBox, PlanRect};
@@ -28,6 +29,7 @@ pub use placement::{
     furnish_registry,
 };
 pub use stairs::Stair;
+pub use validate::validate;
 pub use walls::{Edge, Opening, WallAxis};
 
 use city_content::{DistrictDef, DistrictLayout};

@@ -2639,6 +2639,7 @@ dependencies = [
  "city_core",
  "city_nav",
  "insta",
+ "proptest",
 ]
 
 [[package]]
