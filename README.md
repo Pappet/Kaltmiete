@@ -30,6 +30,8 @@ crates/
   city_content       RON-Definitionen laden, Registry, Validierung
   city_nav           Ortsgraph, Wegesuche, Trait NavBackend
   city_sim           Simulation mit bevy_ecs – headless, deterministisch
+  city_graybox       Graubox-Geometrie des Viertels (Boxen, Treppen)
+  city_scene         Darstellungsmodell: Kapsel-Posen, Beschriftung (LOD 2)
   city_save          Speicherstände (MessagePack + zstd), Replays
   city_physics       Adapter für Avian 3D
   city_tools_common  SPECTRUM-Look für die egui-Tools

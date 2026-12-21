@@ -101,7 +101,7 @@ Weitere Optionen: `--content ORDNER`, `--scenario DATEI` (sonst Mini-Viertel
 mit Seed 1), `--day N` und `--at HH:MM[:SS]` oder `--tick N` (Startzeit),
 `--scale 1|5|20|120|max`, `--cam folge:NAME[@dx,dy,dz]` (NAME ist ein
 Vorname, `Vorname_Nachname` oder eine `AgentId`; bei gleichen Vornamen gilt
-die kleinste `AgentId`). Interaktiv bleibt der Schnitt bei `--floor` und
+die kleinste `AgentId`, die Beschriftung zeigt dann „Peter S.“). Interaktiv bleibt der Schnitt bei `--floor` und
 den Bild-Tasten; nur in der Aufnahmeserie folgt er mit `auto` dem Agenten.
 
 Das Overlay oben links zeigt Wochentag, Uhrzeit, Zeitfaktor, Schnitt,
@@ -122,8 +122,12 @@ einen Kommentar. Kamera ist ein Kamerapunkt, `x,y,z,yaw,pitch` oder
 `folge:NAME[@dx,dy,dz]`; Stockwerk ist `alle`, eine Zahl oder `auto` (nur
 mit `folge:`). Die Serie „Bäcker-Morgen“ (`shots/m3.txt`, 15 Bilder) dauert
 unter Lavapipe etwa 22 s. Exit-Code 3, wenn ein Bild fehlt oder fast nur
-Himmel zeigt, Exit-Code 2 bei Fehlern in der Datei. Ohne Fenster läuft die
-Uhr mit fester Schrittweite (1/60 s je Frame), nicht nach Wanduhr.
+Himmel zeigt oder der Bewohner hinter `folge:` zur Aufnahme unsichtbar ist
+(Außenwelt, Tram), Exit-Code 2 bei Fehlern in der Datei. Die Uhr steht
+während der Aufnahme: Vor jedem Bild rechnet die Simulation bis zur Zeit
+der Zeile, die Wanduhr spielt keine Rolle. Das Overlay zeigt dann die Zeit
+mit Sekunden. `--day`, `--at`, `--tick` und `--scale` gelten mit `--shots`
+nicht und werden abgelehnt.
 
 **Lavapipe** (Container, 2026-12-21; Debug-Build, Abhängigkeiten mit
 `opt-level 3`, 1280 × 720, MSAA 4, Schatten an): etwa 90 ms je Frame in der
