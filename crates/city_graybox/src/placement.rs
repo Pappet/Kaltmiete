@@ -608,7 +608,10 @@ impl Room {
             if let Some(r) = f.intersect(&rect) {
                 stair_blocks.push(r);
             }
-            // Antritt unten am Wandlauf, Austritt oben am Innenlauf.
+            // Antritt unten am Wandlauf, Austritt oben am Innenlauf. Der
+            // Punkt zählt immer, auch hinter der Stirnwand (Treppe bündig an
+            // der Wand): Das Raster klemmt ihn auf eine unbegehbare Randzelle,
+            // und Regel 5 meldet das Portal, statt es ungeprüft zu lassen.
             let lanes = [
                 (lower, v_wall - FLIGHT_WIDTH_MM / 2),
                 (upper, v_wall - STAIR_WIDTH_MM + FLIGHT_WIDTH_MM / 2),
@@ -619,7 +622,7 @@ impl Room {
                     WallAxis::AlongX => [u, v],
                     WallAxis::AlongZ => [v, u],
                 };
-                if here && strictly_inside(&rect, point) {
+                if here {
                     starts.push(PortalPoint {
                         point,
                         portal: st.portal,
@@ -1054,7 +1057,8 @@ fn place_room(
 // ---------------------------------------------------------------------------
 
 /// Prüft die Posen eines Orts. Rückfall-Posen melden nur „kein Platz“ und
-/// zählen sonst nicht mit (keine Folgebefunde).
+/// zählen sonst nicht mit (keine Folgebefunde); die Portale prüft die
+/// Breitensuche auch dann, wenn nur Rückfall-Objekte Slots haben.
 fn check_room(
     room: &Room,
     placed: &[(Placement, Item)],
@@ -1133,7 +1137,10 @@ fn check_room(
             }
         }
     }
-    if items.iter().all(|i| i.slots.is_empty()) {
+    // Nur Orte mit Slots; Rückfall-Objekte zählen dafür mit. Fielen alle in
+    // den Rückfall (etwa weil ein Portal-Zugangspunkt gesperrt ist), meldet
+    // die Breitensuche so wenigstens die Portale.
+    if placed.iter().all(|(p, _)| p.slots.is_empty()) {
         return;
     }
     let grid = walk_grid(room, &items);

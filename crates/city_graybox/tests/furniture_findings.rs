@@ -115,6 +115,16 @@ fn stairwell(
     lower: Vec<city_content::PlacedObjectDef>,
     upper: Vec<city_content::PlacedObjectDef>,
 ) -> DistrictDef {
+    stairwell_at(-6.0, lower, upper)
+}
+
+/// Wie [`stairwell`], die Treppe auf Portalposition y = `stair_y` (Mitte
+/// der Treppe; an der Nordwand geklemmt auf Antritt y −11,9 m).
+fn stairwell_at(
+    stair_y: f32,
+    lower: Vec<city_content::PlacedObjectDef>,
+    upper: Vec<city_content::PlacedObjectDef>,
+) -> DistrictDef {
     let mut ground = room("stairs_0", 0, GridRect::new(0, -24, 8, 24));
     ground.objects = lower;
     let mut first = room("stairs_1", 1, GridRect::new(0, -24, 8, 24));
@@ -123,7 +133,7 @@ fn stairwell(
         vec![ground, first],
         vec![
             door("stairs_0", "street", 1.0, 0.0),
-            stairs("stairs_0", "stairs_1", 2.0, -6.0),
+            stairs("stairs_0", "stairs_1", 2.0, stair_y),
         ],
     )
 }
@@ -176,6 +186,50 @@ fn automatic_placement_avoids_the_stairs() {
         );
     }
     assert!(findings(def).is_empty());
+}
+
+const STAIR_PORTAL_BLOCKED: &str =
+    "Portal `stairs_0 ↔ stairs_1`: Zugangspunkt im Ort nicht begehbar";
+
+/// Antritt bündig an der Nordwand (Treppe y −11,9…−8,5 m): Der Zugangspunkt
+/// 0,45 m vor dem Antritt liegt hinter der Wand. Der Ort hat ein Objekt mit
+/// Slot (Heizkörper per Pose an der Westwand), also meldet Regel 5 das
+/// Treppenportal, statt es ungeprüft zu lassen.
+#[test]
+fn stairs_flush_with_the_wall_block_their_portal() {
+    let found = findings(stairwell_at(
+        -10.2,
+        vec![object("radiator", "radiator", Some((0.225, -4.0, 90)))],
+        Vec::new(),
+    ));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = &found[0];
+    assert_eq!((f.rule, f.id.as_str()), (Rule::Slots, "stairs_0"));
+    assert!(f.message.contains(STAIR_PORTAL_BLOCKED), "{}", f.message);
+}
+
+/// Antritt 0,5 m vor der Nordwand: Der Zugangspunkt liegt im Raum, ist aber
+/// nicht begehbar. Die Automatik findet für den Heizkörper keinen Platz
+/// (Rückfall); der Befund nennt trotzdem die Ursache, das Treppenportal.
+#[test]
+fn stairs_too_close_to_the_wall_name_the_portal() {
+    let found = findings(stairwell_at(
+        -9.7,
+        vec![object("radiator", "radiator", None)],
+        Vec::new(),
+    ));
+    assert!(
+        found
+            .iter()
+            .any(|f| f.rule == Rule::Slots && f.message.contains(STAIR_PORTAL_BLOCKED)),
+        "{found:#?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|f| f.rule == Rule::Placement && f.message.contains("kein gültiger Platz")),
+        "{found:#?}"
+    );
 }
 
 /// Ein Bett passt nicht in einen Raum von 1,5 × 1,5 m: Rückfall-Pose in der
