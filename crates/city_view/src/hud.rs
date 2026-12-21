@@ -28,6 +28,12 @@ pub const LABEL_RANGE: f32 = 40.0;
 
 /// Schriftgröße der Beschriftungen und des Overlays (logische Pixel).
 const LABEL_SIZE: f32 = 13.0;
+
+/// Hilfezeile am unteren Rand (nur im Fenster, nicht in Aufnahmen). Sie
+/// muss in einer Zeile in das Standardfenster von 1280 px passen.
+pub const HELP_LINE: &str = "1–5 Zeit · Leertaste Pause · L Namen · F1–F6 Kamera · \
+     Bild↑/↓ Stockwerk · C Decken · M/N/G Möbel/Slots/Kollider · \
+     rechte Maustaste + WASD/QE fliegen";
 const OVERLAY_SIZE: f32 = 16.0;
 
 /// Hintergrund der Texte: dunkel und halbtransparent, denn Himmel und
@@ -119,11 +125,7 @@ pub fn spawn(
     ));
     if !clock.held {
         commands.spawn((
-            Text::new(
-                "1–5 Zeit (1× 5× 20× 120× Max) · Leertaste Pause · L Namen · F1–F6 Kamera · \
-                 Bild↑/↓ Stockwerk · C Decken · M/N/G Möbel/Slots/Kollider · \
-                 rechte Maustaste + WASD/QE fliegen",
-            ),
+            Text::new(HELP_LINE),
             TextFont {
                 font: font.clone().into(),
                 font_size: FontSize::Px(LABEL_SIZE),
@@ -397,6 +399,15 @@ mod tests {
     use super::*;
     use city_core::TimeScale;
     use city_scene::{Scene, SceneCounters};
+
+    /// Hack ist dicktengleich (Vorschub 0,602 em): Die Hilfezeile passt mit
+    /// Rand und Innenabstand in eine Zeile des 1280 px breiten Fensters.
+    #[test]
+    fn help_line_fits_the_default_window() {
+        let chars = HELP_LINE.chars().count() as f32;
+        let width = chars * 0.602 * LABEL_SIZE + 8.0 + 2.0 * 8.0;
+        assert!(width <= 1280.0, "{chars} Zeichen, {width} px");
+    }
 
     #[test]
     fn thousands_are_grouped() {
