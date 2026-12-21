@@ -21,6 +21,7 @@
 
 use std::collections::BTreeMap;
 
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use city_content::{ObjectType, SlotBinding};
 use city_graybox::{Furnishing, FurnitureBox, Placement, Side};
@@ -135,7 +136,7 @@ impl FurnitureView {
     }
 }
 
-/// Möbel und Kollider des Viertels, einmal beim Start berechnet.
+/// Möbel des Viertels (Posen, Quader, Befunde), einmal beim Start berechnet.
 #[derive(Resource)]
 pub struct Furniture(pub Furnishing);
 
@@ -146,6 +147,9 @@ pub struct FurnitureLabel {
     pub floor: i8,
     /// Ankerpunkt über der Oberkante (Welt, Meter).
     pub anchor: Vec3,
+    /// Punktobjekt ohne Quader (Warteschlange): beschriftet nur zusammen mit
+    /// den Slot-Markern, sonst stünde der Name über leerem Boden.
+    pub point: bool,
 }
 
 fn cuboid(b: &FurnitureBox) -> Cuboid {
@@ -183,6 +187,8 @@ pub fn front_strip(b: &FurnitureBox) -> Cuboid {
 /// Ein Slot-Marker.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Marker {
+    /// `objekt.slot`, für den Entity-Namen.
+    pub name: String,
     pub building: Option<String>,
     pub floor: i8,
     pub binding: SlotBinding,
@@ -218,6 +224,7 @@ pub fn markers(furn: &Furnishing) -> Vec<Marker> {
             }
             y += MARKER_LIFT_MM;
             out.push(Marker {
+                name: format!("{}.{}", p.object, s.slot),
                 building: p.building.clone(),
                 floor: p.floor,
                 binding: s.binding,
@@ -354,9 +361,11 @@ pub fn spawn(
             marker: true,
         };
         commands.spawn((
-            Name::new("slot-marker"),
+            Name::new(format!("slot-marker {}", m.name)),
             Mesh3d(marker_mesh.clone()),
             MeshMaterial3d(material),
+            // Unbeleuchtete Markierung, kein Teil der Szene.
+            NotShadowCaster,
             m.transform(),
             visibility(&item),
             item,
@@ -381,6 +390,7 @@ pub fn spawn(
             building: p.building.clone(),
             floor: p.floor,
             anchor: label_anchor(p),
+            point: p.footprint.is_none(),
         });
     }
     info!(
@@ -432,15 +442,17 @@ pub fn apply_view(
 }
 
 /// Setzt die Bildposition der Möbel-Beschriftungen. Gezeigt nur mit
-/// `Labels.on` und eingeblendeten Möbeln, auf gezeigten Stockwerken, bis
-/// [`LABEL_RANGE`] und ohne gezeigte Box der Graubox zwischen Kamera und
-/// Anker; nähere zuerst, eine überlappende fernere entfällt.
-#[allow(clippy::type_complexity)]
+/// `Labels.on` und eingeblendeten Möbeln (Punktobjekte nur mit den
+/// Slot-Markern), auf gezeigten Stockwerken, bis [`LABEL_RANGE`] und ohne
+/// gezeigte Box der Graubox zwischen Kamera und Anker; nähere zuerst. Eine
+/// Beschriftung, die eine nähere oder die eines Bewohners überdeckt, entfällt.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn place_labels(
     labels: Res<Labels>,
     view: Res<FurnitureView>,
     cut: Res<ViewCut>,
     occluders: Res<Occluders>,
+    agent_rects: Res<hud::AgentLabelRects>,
     cams: Query<(&Camera, &Transform), With<FlyCam>>,
     mut nodes: Query<(
         Entity,
@@ -462,7 +474,10 @@ pub fn place_labels(
     if labels.on && view.furniture {
         for (e, label, ..) in &nodes {
             let distance = label.anchor.distance(eye);
-            if distance > LABEL_RANGE || !cut.shows_level(label.building.is_some(), label.floor) {
+            if distance > LABEL_RANGE
+                || (label.point && !view.slots)
+                || !cut.shows_level(label.building.is_some(), label.floor)
+            {
                 continue;
             }
             let Some(p) = camera
@@ -481,7 +496,7 @@ pub fn place_labels(
     candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
 
     let mut shown = std::collections::BTreeSet::new();
-    let mut placed: Vec<Rect> = Vec::new();
+    let mut placed: Vec<Rect> = agent_rects.0.clone();
     for (distance, e, p) in candidates {
         let Ok((_, _, mut node, mut vis, mut z, computed)) = nodes.get_mut(e) else {
             continue;

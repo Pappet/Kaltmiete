@@ -104,14 +104,55 @@ mod tests {
     use super::*;
     use city_content::Registry;
 
+    fn mini_descs() -> Vec<ColliderDesc> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let registry = Registry::load_dir(&dir).expect("Content lädt");
+        let (gb, furn) = city_graybox::furnish_registry(&registry, "mini").expect("mini");
+        city_graybox::colliders(&gb, &furn)
+    }
+
+    /// `spawn` legt je (Gebäude, Stockwerk) einen statischen Körper an, und
+    /// der Stockwerk-Schnitt schaltet deren Drahtgitter (Außenzonen bleiben).
+    #[test]
+    fn spawned_bodies_follow_the_cut() {
+        let descs = mini_descs();
+        let mut world = World::new();
+        let bodies = spawn(&mut world.commands(), &descs);
+        world.flush();
+        let mut q = world.query::<(&ColliderLevel, &RigidBody, &ColliderGizmo)>();
+        assert_eq!(q.iter(&world).count(), bodies);
+        assert_eq!(bodies, group(&descs).len());
+        assert!(
+            q.iter(&world)
+                .all(|(_, b, g)| *b == RigidBody::Static && g.shown)
+        );
+
+        world.insert_resource(ViewCut {
+            floor: Some(0),
+            covers: true,
+            levels: vec![-1, 0, 1, 2],
+        });
+        world.run_system_cached(apply_cut).unwrap();
+        for (level, _, gizmo) in q.iter(&world) {
+            let want = level.building.is_none() || level.floor <= 0;
+            assert_eq!(gizmo.shown, want, "{level:?}");
+        }
+        assert!(
+            q.iter(&world)
+                .any(|(l, _, g)| l.building.is_none() && g.shown),
+            "Außenzonen bleiben"
+        );
+        assert!(
+            q.iter(&world).any(|(_, _, g)| !g.shown),
+            "obere Stockwerke aus"
+        );
+    }
+
     /// Alle Kollider aus `mini` landen in genau einem Körper; je
     /// (Gebäude, Stockwerk) einer.
     #[test]
     fn mini_colliders_are_grouped_completely() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
-        let registry = Registry::load_dir(&dir).expect("Content lädt");
-        let (gb, furn) = city_graybox::furnish_registry(&registry, "mini").expect("mini");
-        let descs = city_graybox::colliders(&gb, &furn);
+        let descs = mini_descs();
         let groups = group(&descs);
         let total: usize = groups.values().map(Vec::len).sum();
         assert_eq!(total, descs.len());

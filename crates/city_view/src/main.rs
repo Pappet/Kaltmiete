@@ -317,7 +317,7 @@ fn main() -> ExitCode {
                     graybox::apply_cut,
                     furniture::apply_view,
                     colliders::apply_cut.before(ColliderGizmoSet),
-                    furniture::place_labels,
+                    furniture::place_labels.after(hud::place_labels),
                 )
                     .chain()
                     .after(BridgeSet::Scene),

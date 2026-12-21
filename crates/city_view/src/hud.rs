@@ -60,16 +60,18 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Fps>().add_systems(
-            Update,
-            (
-                label_keys,
-                place_labels.after(crate::graybox::apply_cut),
-                update_overlay
-                    .after(crate::bridge::BridgeSet::Scene)
-                    .after(crate::graybox::apply_cut),
-            ),
-        );
+        app.init_resource::<Fps>()
+            .init_resource::<AgentLabelRects>()
+            .add_systems(
+                Update,
+                (
+                    label_keys,
+                    place_labels.after(crate::graybox::apply_cut),
+                    update_overlay
+                        .after(crate::bridge::BridgeSet::Scene)
+                        .after(crate::graybox::apply_cut),
+                ),
+            );
     }
 }
 
@@ -118,9 +120,9 @@ pub fn spawn(
     if !clock.held {
         commands.spawn((
             Text::new(
-                "1–5 Zeitfaktor (1× 5× 20× 120× Max) · Leertaste Pause · L Beschriftung · \
-                 F1–F6 Kamerapunkte · Bild↑/↓ Stockwerk · C Decken · M Möbel · N Slots · \
-                 G Kollider · rechte Maustaste + W A S D / Q E fliegen",
+                "1–5 Zeit (1× 5× 20× 120× Max) · Leertaste Pause · L Namen · F1–F6 Kamera · \
+                 Bild↑/↓ Stockwerk · C Decken · M/N/G Möbel/Slots/Kollider · \
+                 rechte Maustaste + WASD/QE fliegen",
             ),
             TextFont {
                 font: font.clone().into(),
@@ -209,12 +211,19 @@ fn label_keys(keys: Option<Res<ButtonInput<KeyCode>>>, mut labels: ResMut<Labels
 /// Kamera und Kopf keine gezeigte Box der Graubox liegt. Überlappt sie eine
 /// nähere, rückt sie nach oben.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
+/// Bildrechtecke der Bewohner-Beschriftungen dieses Frames; die
+/// Möbel-Beschriftungen weichen ihnen aus.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct AgentLabelRects(pub Vec<Rect>);
+
+#[allow(clippy::too_many_arguments)]
 pub fn place_labels(
     scene: Res<CurrentScene>,
     capsules: Res<Capsules>,
     labels: Res<Labels>,
     cut: Res<ViewCut>,
     occluders: Res<Occluders>,
+    mut rects: ResMut<AgentLabelRects>,
     cams: Query<(&Camera, &Transform), With<FlyCam>>,
     mut nodes: Query<
         (
@@ -301,6 +310,7 @@ pub fn place_labels(
             vis.set_if_neq(Visibility::Hidden);
         }
     }
+    rects.0 = placed;
 }
 
 /// Tick mit Leerzeichen als Tausendertrenner („432 610“).
