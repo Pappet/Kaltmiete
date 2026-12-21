@@ -80,6 +80,14 @@ pub struct ColliderGizmos {
     pub on: bool,
 }
 
+/// Drahtgitter eines einzelnen Körpers in der Kollider-Ansicht zeigen oder
+/// nicht (z. B. nach dem Stockwerk-Schnitt). Ohne diese Komponente wird er
+/// gezeigt.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColliderGizmo {
+    pub shown: bool,
+}
+
 /// Bindet Avians Debug-Darstellung ein. Sie ist anfangs aus
 /// (`ColliderGizmos::default()`) oder wie die schon eingefügte Ressource.
 pub struct CityPhysicsDebugPlugin;
@@ -103,7 +111,24 @@ impl Plugin for CityPhysicsDebugPlugin {
                     ..default()
                 },
             )
-            .add_systems(Update, apply_collider_gizmos);
+            .add_systems(Update, (apply_collider_gizmos, apply_body_gizmos));
+    }
+}
+
+fn apply_body_gizmos(
+    mut commands: Commands,
+    bodies: Query<(Entity, &ColliderGizmo), Changed<ColliderGizmo>>,
+) {
+    for (e, g) in &bodies {
+        let render = if g.shown {
+            avian3d::prelude::DebugRender {
+                axis_lengths: None,
+                ..default()
+            }
+        } else {
+            avian3d::prelude::DebugRender::none()
+        };
+        commands.entity(e).insert(render);
     }
 }
 
@@ -117,8 +142,8 @@ fn apply_collider_gizmos(show: Res<ColliderGizmos>, mut store: ResMut<GizmoConfi
 /// Re-Exporte, die das Frontend für Kollider braucht – ohne direkt von Avian abzuhängen.
 pub mod prelude {
     pub use super::{
-        CityPhysicsDebugPlugin, CityPhysicsPlugin, ColliderGizmos, static_compound, static_cuboid,
-        static_ramp,
+        CityPhysicsDebugPlugin, CityPhysicsPlugin, ColliderGizmo, ColliderGizmos, static_compound,
+        static_cuboid, static_ramp,
     };
     pub use avian3d::prelude::{Collider, RigidBody};
 }
