@@ -524,15 +524,35 @@ mod tests {
         (registry, furn)
     }
 
-    /// Jeder Objekttyp mit Grundfläche hat eine Möbelart.
+    /// Die 18 Typen mit Grundfläche aus `content/objects.ron` (Stand 3.1b)
+    /// haben eine Möbelart. Neue Typen fallen auf Grau zurück, ohne dass
+    /// dieser Test bricht (neuer Content braucht keinen neuen Code).
     #[test]
-    fn every_type_with_footprint_has_a_kind() {
-        let (registry, _) = mini();
-        for (id, t) in &registry.objects {
-            if t.footprint.is_some() {
-                assert_ne!(Kind::of(id), Kind::Other, "{id}");
-            }
+    fn known_types_have_a_kind() {
+        let known = [
+            "bed",
+            "toilet",
+            "shower",
+            "stove",
+            "faucet",
+            "radiator",
+            "sofa",
+            "tv",
+            "bakery_counter",
+            "bakery_oven",
+            "kiosk_counter",
+            "bakery_display",
+            "kiosk_display",
+            "standing_table",
+            "staff_table",
+            "food_bank_counter",
+            "fridge",
+            "tram_stop",
+        ];
+        for id in known {
+            assert_ne!(Kind::of(id), Kind::Other, "{id}");
         }
+        assert_eq!(Kind::of("neuer_typ"), Kind::Other);
     }
 
     /// Alle Quader landen in genau einer Gruppe, sortiert nach (Gebäude,

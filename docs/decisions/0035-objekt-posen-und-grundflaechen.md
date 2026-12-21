@@ -184,8 +184,8 @@ Drahtgitter (Taste `G`, `--kollider`). Möbel verdecken keine Beschriftungen.
 
 ## Alternativen
 
-- **Alle Posen von Hand in `mini.ron`** (F6 b): 199 Einträge, und jedes neue
-  Viertel wieder Handarbeit.
+- **Alle Posen von Hand in `mini.ron`** (F6 b): 188 Einträge (201 Objekte,
+  13 davon an abstrakten Orten), und jedes neue Viertel wieder Handarbeit.
 - **Möbel-Vorlagen je Raumart** (F6 c): passt zu den Innenraum-Varianten des
   Projektplans, lohnt sich aber erst mit mehr Grundrissen.
 - **Grundfläche je Tag** (#116): trägt nicht, siehe oben.
