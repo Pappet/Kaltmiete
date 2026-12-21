@@ -6,7 +6,9 @@
 //! - rechte Maustaste halten und Maus bewegen: umsehen;
 //! - W A S D: fliegen in Blickrichtung, Q/E: ab und auf, Umschalt: 4× so
 //!   schnell, Mausrad: Grundtempo;
-//! - 1–6 bzw. F1–F6: Kamerapunkte aus [`named_points`], auch `--cam NAME`.
+//! - F1–F6: Kamerapunkte aus [`named_points`], auch `--cam NAME`. Die
+//!   Ziffern bleiben frei; sie schalten ab PR B (3.3) den Zeitfaktor
+//!   (Entwurf §2.3).
 //!
 //! Winkel wie `PlayerPose` (Notiz 0033, §1.2 des Entwurfs): `yaw` 0° = Blick
 //! entlang −Z (Norden), positiv gegen den Uhrzeigersinn von oben; `pitch`
@@ -50,7 +52,8 @@ impl CamPoint {
     }
 }
 
-/// Benannte Kamerapunkte in fester Reihenfolge. Koordinaten nach
+/// Benannte Kamerapunkte in fester Reihenfolge (F1 … F6; F1–F4 wie im
+/// Entwurf §2.3: Übersicht, Haus A, Straße, Bäckerei). Koordinaten nach
 /// `content/districts/README.md`: Häuser A–C bei Z −12…0, Straße Z 3…10,
 /// Bäckerei, Kiosk und Gemeindezentrum bei Z 13…26.
 pub fn named_points() -> Vec<(&'static str, CamPoint)> {
@@ -64,6 +67,10 @@ pub fn named_points() -> Vec<(&'static str, CamPoint)> {
             CamPoint::looking(Vec3::new(10.0, 24.0, 17.0), Vec3::new(10.0, 1.0, -6.0)),
         ),
         (
+            "strasse",
+            CamPoint::looking(Vec3::new(1.0, 1.7, 6.5), Vec3::new(40.0, 1.2, 6.5)),
+        ),
+        (
             "baeckerei",
             CamPoint::looking(Vec3::new(17.0, 19.0, 37.0), Vec3::new(7.0, 0.0, 19.0)),
         ),
@@ -71,13 +78,15 @@ pub fn named_points() -> Vec<(&'static str, CamPoint)> {
             "hof",
             CamPoint::looking(Vec3::new(26.0, 30.0, -40.0), Vec3::new(22.0, 0.0, -13.0)),
         ),
+        // Senkrecht von oben über dem Treppenhaus von Haus A (beide Läufe
+        // und das Podest; mit `--floor 0` die Treppe EG → 1. OG).
         (
             "treppenhaus",
-            CamPoint::looking(Vec3::new(9.0, 17.0, -1.0), Vec3::new(10.7, 3.0, -6.0)),
-        ),
-        (
-            "strasse",
-            CamPoint::looking(Vec3::new(1.0, 1.7, 6.5), Vec3::new(40.0, 1.2, 6.5)),
+            CamPoint {
+                pos: Vec3::new(10.7, 14.0, -6.0),
+                yaw_deg: 0.0,
+                pitch_deg: -89.0,
+            },
         ),
     ]
 }
@@ -108,13 +117,13 @@ const WHEEL_FACTOR: f32 = 1.2;
 const SPEED_RANGE: (f32, f32) = (1.0, 120.0);
 const FAST: f32 = 4.0;
 
-const POINT_KEYS: [(KeyCode, KeyCode); 6] = [
-    (KeyCode::Digit1, KeyCode::F1),
-    (KeyCode::Digit2, KeyCode::F2),
-    (KeyCode::Digit3, KeyCode::F3),
-    (KeyCode::Digit4, KeyCode::F4),
-    (KeyCode::Digit5, KeyCode::F5),
-    (KeyCode::Digit6, KeyCode::F6),
+const POINT_KEYS: [KeyCode; 6] = [
+    KeyCode::F1,
+    KeyCode::F2,
+    KeyCode::F3,
+    KeyCode::F4,
+    KeyCode::F5,
+    KeyCode::F6,
 ];
 
 /// Steuert die Flugkamera; ohne Fenster (Aufnahme) kommt keine Eingabe an.
@@ -131,7 +140,7 @@ pub fn fly(
         if let Some((name, p)) = POINT_KEYS
             .iter()
             .zip(&points)
-            .find(|((digit, f), _)| keys.any_just_pressed([*digit, *f]))
+            .find(|(key, _)| keys.just_pressed(**key))
             .map(|(_, point)| point)
         {
             info!("Kamerapunkt {name}");
@@ -244,7 +253,8 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), points.len());
-        assert_eq!(points[0].0, "uebersicht");
+        let order: Vec<_> = points.iter().map(|(n, _)| *n).collect();
+        assert_eq!(order[..4], ["uebersicht", "haus_a", "strasse", "baeckerei"]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Kommandozeile von `city_view`.
 //!
 //! ```text
-//! city_view [--floor N|alle] [--cam NAME|x,y,z,yaw,pitch]
+//! city_view [--floor N|alle] [--decken] [--cam NAME|x,y,z,yaw,pitch]
 //!           [--headless] [--screenshot PFAD.png] [--size BxH]
 //!           [--msaa 1|4] [--no-shadows] [--frames N]
 //! ```
@@ -13,6 +13,8 @@ use std::path::PathBuf;
 pub struct Args {
     /// Stockwerk-Schnitt: alle Stockwerke bis einschließlich N; `None` = alle.
     pub floor: Option<i8>,
+    /// Decken und Dächer von Anfang an zeigen (sonst Taste `C`).
+    pub covers: bool,
     /// Kamerapunkt: Name oder `x,y,z,yaw,pitch` (Meter, Grad).
     pub cam: Option<String>,
     /// Ohne Fenster in ein `Image` rendern (kein X-Server nötig).
@@ -32,6 +34,7 @@ impl Default for Args {
     fn default() -> Self {
         Self {
             floor: None,
+            covers: false,
             cam: None,
             headless: false,
             screenshot: None,
@@ -44,7 +47,10 @@ impl Default for Args {
     }
 }
 
-pub const USAGE: &str = "city_view [--floor N|alle] [--cam NAME|x,y,z,yaw,pitch] \
+/// Größte Mindestzahl Frames vor der Aufnahme (`--frames`).
+pub const MAX_MIN_FRAMES: u32 = 10_000;
+
+pub const USAGE: &str = "city_view [--floor N|alle] [--decken] [--cam NAME|x,y,z,yaw,pitch] \
 [--headless] [--screenshot PFAD.png] [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]";
 
 /// Liest die Parameter (ohne Programmnamen).
@@ -66,6 +72,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                     })?),
                 };
             }
+            "--decken" => out.covers = true,
             "--cam" => out.cam = Some(value("--cam")?),
             "--headless" => out.headless = true,
             "--screenshot" => out.screenshot = Some(PathBuf::from(value("--screenshot")?)),
@@ -96,7 +103,11 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 let v = value("--frames")?;
                 out.frames = v
                     .parse()
-                    .map_err(|_| format!("--frames erwartet eine Zahl, nicht `{v}`"))?;
+                    .ok()
+                    .filter(|&n| n <= MAX_MIN_FRAMES)
+                    .ok_or_else(|| {
+                        format!("--frames erwartet eine Zahl bis {MAX_MIN_FRAMES}, nicht `{v}`")
+                    })?;
             }
             other => return Err(format!("unbekannte Option: {other}")),
         }
@@ -135,8 +146,13 @@ mod tests {
             "--msaa",
             "1",
             "--no-shadows",
+            "--decken",
+            "--frames",
+            "700",
         ])
         .unwrap();
+        assert!(a.covers);
+        assert_eq!(a.frames, 700);
         assert!(a.headless);
         assert_eq!(a.screenshot, Some(PathBuf::from("x.png")));
         assert_eq!((a.width, a.height), (640, 360));
@@ -155,5 +171,7 @@ mod tests {
         assert!(p(&["--headless"]).is_err());
         assert!(p(&["--bla"]).is_err());
         assert!(p(&["--cam"]).is_err());
+        assert!(p(&["--frames", "10001"]).is_err());
+        assert!(p(&["--frames", "-1"]).is_err());
     }
 }

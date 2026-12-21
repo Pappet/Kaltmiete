@@ -125,12 +125,15 @@ fn main() -> ExitCode {
             path: path.clone(),
             min_frames: args.frames,
             started: std::time::Instant::now(),
+            sky: SKY,
         }));
     }
     let shot = args.screenshot.clone();
     app.add_plugins(CityPhysicsPlugin)
         .insert_resource(ClearColor(SKY))
-        .insert_resource(DirectionalLightShadowMap { size: 4096 })
+        // 2048 statt 4096, mit Blick auf 60 FPS auf der integrierten
+        // Radeon 890M; für die Graubox reicht die Auflösung.
+        .insert_resource(DirectionalLightShadowMap { size: 2048 })
         .insert_resource(GlobalAmbientLight {
             color: Color::srgb(0.85, 0.90, 1.0),
             brightness: 500.0,
@@ -194,6 +197,7 @@ fn setup(
         layout,
         &gb,
         start.args.floor,
+        start.args.covers,
     );
     commands.insert_resource(cut);
 

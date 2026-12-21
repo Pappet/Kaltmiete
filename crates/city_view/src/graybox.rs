@@ -6,7 +6,7 @@
 //! der Draw-Calls klein bleibt.
 //!
 //! Beobachtermodus (F2, Empfehlung a): keine Decken und Dächer
-//! (Taste `C` blendet sie ein), dazu der Stockwerk-Schnitt: gezeigt werden
+//! (Taste `C` oder `--decken` blendet sie ein), dazu der Stockwerk-Schnitt: gezeigt werden
 //! alle Stockwerke bis einschließlich N (`Bild↑`/`Bild↓` bzw. `R`/`F`,
 //! `--floor N`). Außenzonen bleiben immer sichtbar.
 
@@ -178,22 +178,13 @@ pub fn group(
     let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for b in &gb.boxes {
         let look = look_of(b, zones);
-        let (min, mut max) = (b.min(), b.max());
-        if look == Look::Filler {
-            // Nur in der Darstellung: Der Füller endet auf Höhe der
-            // Wandoberkante und überdeckt die halbe Wanddicke; ohne den
-            // Abstand flimmern die gemeinsamen Oberseiten (Z-Fighting).
-            max.y -= FILLER_TOP_GAP_M;
-        }
+        let (min, max) = (b.min(), b.max());
         out.entry((b.building.clone(), b.floor, look))
             .or_default()
             .push([[min.x, min.y, min.z], [max.x, max.y, max.z]]);
     }
     out
 }
-
-/// Abstand der Füller-Oberseite unter der Wandoberkante (nur Darstellung).
-const FILLER_TOP_GAP_M: f32 = 0.01;
 
 /// Ein Mesh aus achsparallelen Quadern (je 6 Flächen mit eigenen Normalen).
 pub fn cuboids_mesh(boxes: &[Cuboid]) -> Mesh {
@@ -294,6 +285,7 @@ pub fn spawn(
     layout: &DistrictLayout,
     gb: &Graybox,
     floor: Option<i8>,
+    covers: bool,
 ) -> ViewCut {
     let zones = zone_kinds(def, layout);
     let mut parts = group(gb, &zones);
@@ -305,7 +297,7 @@ pub fn spawn(
     let mut mesh_count = 0usize;
     let mut cut = ViewCut {
         floor,
-        covers: false,
+        covers,
         levels: Vec::new(),
     };
     for ((building, floor, look), boxes) in parts {
@@ -453,6 +445,7 @@ mod tests {
     #[test]
     fn cuboid_faces_point_outwards() {
         let mesh = cuboids_mesh(&[[[0.0, 0.0, 0.0], [1.0, 2.0, 3.0]]]);
+        let center = Vec3::new(0.5, 1.0, 1.5);
         let Some(bevy::mesh::VertexAttributeValues::Float32x3(pos)) =
             mesh.attribute(Mesh::ATTRIBUTE_POSITION)
         else {
@@ -470,7 +463,11 @@ mod tests {
         for tri in idx.chunks(3) {
             let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(pos[tri[i] as usize]));
             let n = (b - a).cross(c - a).normalize();
+            // Umlaufsinn passt zur Normalen …
             assert!(n.dot(Vec3::from(nor[tri[0] as usize])) > 0.99, "{tri:?}");
+            // … und die Normale zeigt von der Boxmitte weg.
+            let face_center = (a + b + c) / 3.0;
+            assert!((face_center - center).dot(n) > 0.0, "{tri:?}");
         }
     }
 }
