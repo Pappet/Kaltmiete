@@ -326,6 +326,7 @@ fn adding_content_keeps_other_ids() {
             object_type: "sofa".into(),
             condition: None,
             broken: None,
+            pose: None,
         });
         let unit = def
             .buildings

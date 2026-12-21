@@ -24,6 +24,7 @@ pub use balance::{
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, SHOP_LEAVE_TASK, Supply};
 pub use defs::{NeedDef, NeedsFile};
+pub use district::PoseDef;
 pub use district::{
     AbstractPlaceDef, AccessContext, AccessPurpose, AccessRule, BuildingDef, CustomerHours,
     CustomerWindow, DistrictDef, DistrictLayout, GRID_CELL_METERS, GridRect, HomeNeed,
@@ -54,6 +55,7 @@ pub use tasks::{
     BINDING_PREFIX, BindingSource, CompensationDef, HouseholdKind, StepDef, TaskCondition, TaskDef,
     TasksFile, WaitCondition, binding_name,
 };
+pub use validator::district_scope;
 pub use validator::{
     ContentValidator, Finding, RequiredTag, Rule, Severity, ValidationReport, ValidationRules,
     validate_dir, validate_registry,

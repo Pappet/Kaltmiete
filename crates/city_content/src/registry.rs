@@ -1782,6 +1782,7 @@ mod tests {
                 object_type: "does_not_exist".into(),
                 condition: None,
                 broken: None,
+                pose: None,
             });
         objects.insert_district(bad).unwrap();
         let err = objects.validate().unwrap_err();
