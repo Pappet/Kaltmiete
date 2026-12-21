@@ -11,8 +11,10 @@
 
 pub mod boxes;
 pub mod coords;
+pub mod walls;
 
 pub use boxes::{BoxKind, GrayBox, PlanRect};
+pub use walls::{Edge, Opening, WallAxis};
 
 use city_content::{DistrictDef, DistrictLayout};
 use city_core::PlaceId;
@@ -51,12 +53,45 @@ impl Space {
 pub enum Finding {
     /// Ein Ort aus der Definition fehlt im kompilierten Layout.
     UnknownPlace { key: String },
+    /// Tür oder Durchgang verbindet einen Ort ohne Rechteck (abstrakter Ort).
+    PortalWithoutRect { a: String, b: String },
+    /// Tür, Durchgang oder Treppe ohne Position.
+    PortalWithoutPosition { a: String, b: String },
+    /// Die Position einer Tür liegt auf keiner gemeinsamen Kante der beiden
+    /// Rechtecke (Position in mm im Grundriss).
+    PortalNotOnSharedEdge {
+        a: String,
+        b: String,
+        x_mm: i32,
+        y_mm: i32,
+    },
+    /// Die 1,0 m breite Öffnung ragt über die gemeinsame Kante hinaus; sie
+    /// wird auf die Kante gekürzt.
+    OpeningExceedsEdge { a: String, b: String },
+    /// Eine Öffnung liegt in keiner Wand (z. B. Tür zwischen Außenzonen).
+    OpeningWithoutWall { a: String, b: String },
 }
 
 impl fmt::Display for Finding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Finding::UnknownPlace { key } => write!(f, "Ort `{key}` fehlt im Layout"),
+            Finding::PortalWithoutRect { a, b } => {
+                write!(f, "Portal {a} ↔ {b}: ein Ort hat kein Rechteck")
+            }
+            Finding::PortalWithoutPosition { a, b } => {
+                write!(f, "Portal {a} ↔ {b} hat keine Position")
+            }
+            Finding::PortalNotOnSharedEdge { a, b, x_mm, y_mm } => write!(
+                f,
+                "Portal {a} ↔ {b} bei ({x_mm} mm | {y_mm} mm) liegt auf keiner gemeinsamen Kante"
+            ),
+            Finding::OpeningExceedsEdge { a, b } => {
+                write!(f, "Öffnung {a} ↔ {b} ragt über die gemeinsame Kante hinaus")
+            }
+            Finding::OpeningWithoutWall { a, b } => {
+                write!(f, "Öffnung {a} ↔ {b} liegt in keiner Wand")
+            }
         }
     }
 }
@@ -66,6 +101,8 @@ impl fmt::Display for Finding {
 pub struct Graybox {
     /// Alle Boxen, sortiert nach (Gebäude, Stockwerk, Art, Position).
     pub boxes: Vec<GrayBox>,
+    /// Türöffnungen in Portal-Reihenfolge.
+    pub openings: Vec<Opening>,
     /// Stockwerke mit Räumen je Gebäude, aufsteigend.
     pub floors_by_building: BTreeMap<String, Vec<i8>>,
     /// Befunde, sortiert.
@@ -126,11 +163,28 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
         ));
     }
 
+    let (openings, opening_findings) = walls::openings(def, &spaces);
+    findings.extend(opening_findings);
+    let sources: Vec<walls::WallSource<'_>> = spaces
+        .iter()
+        .filter_map(|s| {
+            Some(walls::WallSource {
+                building: s.building.as_deref()?,
+                floor: s.floor,
+                rect: s.rect,
+            })
+        })
+        .collect();
+    let (wall_boxes, wall_findings) = walls::walls(&sources, &openings);
+    boxes.extend(wall_boxes);
+    findings.extend(wall_findings);
+
     boxes::sort_boxes(&mut boxes);
     findings.sort();
     findings.dedup();
     Graybox {
         boxes,
+        openings,
         floors_by_building: floors
             .into_iter()
             .map(|(b, f)| (b, f.into_iter().collect()))
