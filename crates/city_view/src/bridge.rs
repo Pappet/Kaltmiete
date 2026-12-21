@@ -271,8 +271,16 @@ mod tests {
     #[test]
     fn clockwork_counts_ticks() {
         // Entwurf §2.4 Nr. 10: 600 Frames à 16 666 667 ns ergeben genau
-        // 240 Ticks bei 1×; ebenso 20 und 30 Ticks je Echtsekunde (3.10).
-        for (tps, want) in [(24, 240), (20, 200), (30, 300), (120, 1_200), (480, 4_800)] {
+        // 240 Ticks bei 1×; ebenso 20 und 30 Ticks je Echtsekunde (3.10) und
+        // die übrigen Stufen bis 120× (2 880 Ticks je Echtsekunde).
+        for (tps, want) in [
+            (24, 240),
+            (20, 200),
+            (30, 300),
+            (120, 1_200),
+            (480, 4_800),
+            (2_880, 28_800),
+        ] {
             let mut clock = Clockwork::new(TimeScale::X1);
             let total: u64 = (0..600).map(|_| clock.accumulate(FRAME_NS, tps)).sum();
             assert_eq!(total, want, "{tps} Ticks/s");
@@ -326,60 +334,113 @@ mod tests {
         app.world_mut().resource_mut::<Clockwork>().request = Some(scale);
     }
 
+    /// Pause rechnet nichts und holt danach nichts nach: Der erste Frame
+    /// nach der Pause zählt nur sein eigenes `dt` zum Akku. Direkt an
+    /// [`Clockwork::frame`] mit freiem `dt`, denn in der App wäre ein
+    /// Nachholschub bei fester Schrittweite unsichtbar.
+    #[test]
+    fn pause_does_not_catch_up() {
+        let registry = registry();
+        let mut sim = new_sim(&registry);
+        let mut clock = Clockwork::new(TimeScale::X20);
+        let tps = u128::from(TimeScale::X20.ticks_per_real_second().unwrap());
+        // Anlaufen mit Rest im Akku.
+        let mut ticks = 0;
+        for _ in 0..7 {
+            ticks += clock.frame(&mut sim, Duration::from_nanos(FRAME_NS));
+        }
+        assert_eq!(ticks, 7 * FRAME_NS * 480 / 1_000_000_000);
+        let acc = clock.acc;
+        assert!(acc > 0, "Rest im Akku");
+        clock.paused = true;
+        let at = sim.now();
+        for _ in 0..10 {
+            assert_eq!(clock.frame(&mut sim, Duration::from_secs(1)), 0);
+        }
+        assert_eq!((sim.now(), clock.acc), (at, acc), "Pause zählt kein dt");
+        clock.paused = false;
+        let n = clock.frame(&mut sim, Duration::from_nanos(FRAME_NS));
+        let want = (acc + u128::from(FRAME_NS) * tps) / NS_PER_SECOND;
+        assert_eq!(u128::from(n), want);
+        assert_eq!(sim.now().ticks() - at.ticks(), n);
+        assert_eq!(clock.dropped, 0);
+        assert!(clock.sent.is_empty(), "Pause sendet keinen Intent");
+    }
+
     /// Entwurf §2.4 Nr. 9: ein Spieltag bei „Max“ und danach 1× → 5× → 20×
-    /// über die Brücke ergeben denselben Hash wie dieselben Intents mit einem
-    /// einzigen `run_until` außerhalb der Brücke.
+    /// mit Pause über die Brücke ergeben denselben Hash wie dieselben
+    /// Intents mit einem einzigen `run_until` außerhalb der Brücke.
+    ///
+    /// Die Referenz kommt nicht aus `Clockwork::sent`: Der Test merkt sich
+    /// selbst vor jedem Wechsel den Tick (`now`), vergleicht `sent` damit und
+    /// spielt seine eigene Liste nach. Die Tickzahlen je Stufe sind exakt:
+    /// Bei fester Schrittweite und durchgereichtem Akku ergeben 120 Frames
+    /// 48, 240 und 960 Ticks; ein Zusatz-Tick beim Wechsel fiele auf.
     #[test]
     fn bridge_ticks_match_headless() {
         let registry = registry();
         let mut app = bridge_app(self::registry(), new_sim(&registry));
+        let mut expected_sent = Vec::new();
 
+        expected_sent.push((now(&app), TimeScale::Headless));
         request(&mut app, TimeScale::Headless);
         let mut frames = 0;
         while now(&app) < SimTime::at(1, 0, 0) {
+            let before = now(&app);
             app.update();
+            let n = now(&app).ticks() - before.ticks();
+            assert!(
+                n > 0 && n % MAX_CHUNK_TICKS == 0,
+                "Max: {n} Ticks im Frame {frames}"
+            );
             frames += 1;
             assert!(frames < 100_000, "Max kommt nicht voran");
         }
-        // Je 120 Frames (2 s) bei 1×, 5× und 20×, dazu kurz Pause.
-        let mut expected = Vec::new();
-        for scale in [TimeScale::X1, TimeScale::X5, TimeScale::X20] {
-            request(&mut app, scale);
+        assert_eq!(app.world().resource::<Clockwork>().acc, 0, "Max nullt");
+
+        // Je 120 Frames (2 s) bei 1×, 5× und 20×: genau 2 s × Ticks/s.
+        for (scale, want) in [
+            (TimeScale::X1, 48),
+            (TimeScale::X5, 240),
+            (TimeScale::X20, 960),
+        ] {
             let before = now(&app);
+            expected_sent.push((before, scale));
+            request(&mut app, scale);
             for _ in 0..120 {
                 app.update();
             }
-            expected.push((scale, now(&app).ticks() - before.ticks()));
+            let ticks = now(&app).ticks() - before.ticks();
+            assert_eq!(ticks, want, "{scale:?}");
+            assert_eq!(want, 2 * u64::from(scale.ticks_per_real_second().unwrap()));
         }
+
+        // Pause: 30 Frames ohne Tick; der erste Frame danach rechnet nur
+        // sein eigenes dt.
+        let acc = app.world().resource::<Clockwork>().acc;
         app.world_mut().resource_mut::<Clockwork>().paused = true;
         let paused_at = now(&app);
         for _ in 0..30 {
             app.update();
         }
         assert_eq!(now(&app), paused_at, "Pause rechnet keine Ticks");
-
-        // 2 s bei 24/120/480 Ticks je Echtsekunde, ±1 für den Akku und den
-        // ersten Frame nach dem Wechsel.
-        for (scale, ticks) in &expected {
-            let want = 2 * u64::from(scale.ticks_per_real_second().unwrap());
-            assert!(ticks.abs_diff(want) <= 1, "{scale:?}: {ticks} statt {want}");
-        }
+        assert_eq!(app.world().resource::<Clockwork>().acc, acc);
+        app.world_mut().resource_mut::<Clockwork>().paused = false;
+        app.update();
+        let want = (acc + u128::from(FRAME_NS) * 480) / NS_PER_SECOND;
+        assert_eq!(u128::from(now(&app).ticks() - paused_at.ticks()), want);
 
         let clock = app.world().resource::<Clockwork>().clone();
         assert_eq!(
-            clock.sent.iter().map(|(_, s)| *s).collect::<Vec<_>>(),
-            [
-                TimeScale::Headless,
-                TimeScale::X1,
-                TimeScale::X5,
-                TimeScale::X20
-            ]
+            clock.sent, expected_sent,
+            "Intents mit dem Tick des Wechsels"
         );
+        assert_eq!(clock.dropped, 0);
         let end = now(&app);
         let bridge_hash = app.world_mut().resource_mut::<Sim>().0.state_hash();
 
         let mut reference = new_sim(&registry);
-        for (tick, scale) in &clock.sent {
+        for (tick, scale) in &expected_sent {
             reference
                 .push_intent(*tick, Intent::SetTimeScale(*scale))
                 .unwrap();
