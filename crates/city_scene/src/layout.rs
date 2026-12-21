@@ -76,7 +76,8 @@ pub struct SceneLayout {
     portals: BTreeMap<(PlaceId, PlaceId), ScenePortal>,
     /// Günstigste Kante je gerichtetem Ortspaar.
     edges: BTreeMap<(PlaceId, PlaceId), SceneEdge>,
-    /// Befunde aus `city_graybox::spaces` (Orte ohne Layout-Eintrag).
+    /// Befunde aus `city_graybox` (`spaces`, `walls::openings`,
+    /// `stairs::stairs`), sortiert; leer für `mini`.
     pub findings: Vec<Finding>,
 }
 

@@ -261,8 +261,9 @@ fn run_shots(
     }
     state.requested = true;
     // Die Folgekamera bleibt stehen, solange der Bewohner unsichtbar ist
-    // (Außenwelt, Tram); das Bild zeigt dann nicht, was die Zeile verlangt.
-    if let &ShotCam::Follow { agent, .. } = &shot.cam
+    // (Außenwelt, Tram); das Bild zeigt dann nicht, was verlangt ist. Gilt
+    // für `folge:` in der Serie und für `--screenshot --cam folge:NAME`.
+    if let Some(agent) = follow.agent
         && !scene.0.agents.iter().any(|v| v.agent == agent)
     {
         error!(
