@@ -569,15 +569,17 @@ mod tests {
         assert_eq!(standpoint(AgentId(1), area), rect.center());
     }
 
-    /// Kosten aus `tools/edges.py` (Entwurf M3 §1.4, gleiche Formel wie
-    /// `compute_portal_cost`) für Kanten auf dem Weg des Bäckers. Der
+    /// Kosten für die Kanten auf dem Weg des Bäckers aus `a_flat_5` in die
+    /// Backstube, gleiche Formel wie `compute_portal_cost`, mit den
+    /// Rechtecken von `mini` nach der Teilung der Außenzonen (Issue #115,
+    /// Kantentabelle im Snapshot `mini_edge_costs` in `city_content`). Der
     /// Abgleich mit allen Kanten des Ortsgraphen von `mini` steht in
     /// `city_scene` (`edge_cost_matches_execution` in `tests/mini_scene.rs`).
     #[test]
     fn portal_cost_matches_reference_values() {
         let sidewalk_a = grid(0, 0, 44, 6, 0);
-        let main_street = grid(0, 6, 132, 14, 0);
-        let sidewalk_d = grid(0, 20, 46, 6, 0);
+        let main_street_west = grid(0, 6, 44, 14, 0);
+        let sidewalk_d = grid(0, 20, 44, 6, 0);
         let bakehouse = grid(16, 26, 12, 14, 0);
         let stairs_0 = grid(16, -24, 8, 24, 0);
         let stairs_1 = grid(16, -24, 8, 24, 1);
@@ -585,19 +587,26 @@ mod tests {
         let walk = EdgeKind::Sidewalk;
         let cost = |k, a, b, p| portal_cost_ticks(k, a, b, Some(p)).unwrap();
         assert_eq!(cost(door, &stairs_0, &sidewalk_a, (10.0, 0.0)), 125);
-        assert_eq!(cost(walk, &sidewalk_a, &main_street, (11.0, 3.0)), 380);
-        assert_eq!(cost(walk, &main_street, &sidewalk_d, (11.0, 10.0)), 382);
-        assert_eq!(cost(door, &sidewalk_d, &bakehouse, (11.0, 13.0)), 81);
+        // Querung: 1,5 m + 3,5 m, je 5 m bis zum Mittelpunkt.
+        assert_eq!(cost(walk, &sidewalk_a, &main_street_west, (11.0, 3.0)), 80);
+        assert_eq!(cost(walk, &main_street_west, &sidewalk_d, (11.0, 10.0)), 80);
+        assert_eq!(cost(door, &sidewalk_d, &bakehouse, (11.0, 13.0)), 80);
         // Treppe: nur die Lauflänge (Portal im Mittelpunkt), 6,5 m bei 60 %.
         assert_eq!(
             cost(EdgeKind::Stairs, &stairs_1, &stairs_0, (10.0, -6.0)),
             173
         );
+        // Längs zwischen zwei Abschnitten: 22 m von Mittelpunkt zu Mittelpunkt.
+        let main_street = grid(44, 6, 44, 14, 0);
+        assert_eq!(
+            cost(walk, &main_street_west, &main_street, (22.0, 6.5)),
+            352
+        );
         // Richtung egal.
-        assert_eq!(cost(walk, &main_street, &sidewalk_a, (11.0, 3.0)), 380);
+        assert_eq!(cost(walk, &main_street_west, &sidewalk_a, (11.0, 3.0)), 80);
         // Ohne Portal-Geometrie keine Kosten.
         assert_eq!(
-            portal_cost_ticks(EdgeKind::Tram, &sidewalk_a, &main_street, None),
+            portal_cost_ticks(EdgeKind::Tram, &sidewalk_a, &main_street_west, None),
             None
         );
         assert_eq!(
@@ -605,14 +614,14 @@ mod tests {
             None
         );
         assert_eq!(
-            portal_cost_ticks(EdgeKind::Stairs, &sidewalk_a, &main_street, None),
+            portal_cost_ticks(EdgeKind::Stairs, &sidewalk_a, &main_street_west, None),
             None
         );
         // Ohne Position: Gerade zwischen den Mittelpunkten (11 | 1,5) und
-        // (11,5 | 11,5).
+        // (11 | 11,5).
         assert_eq!(
             portal_cost_ticks(walk, &sidewalk_a, &sidewalk_d, None),
-            Some(walk_cost_ticks((0.25_f64 + 100.0).sqrt()))
+            Some(walk_cost_ticks(10.0))
         );
     }
 

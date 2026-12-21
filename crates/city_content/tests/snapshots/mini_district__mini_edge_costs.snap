@@ -2,7 +2,7 @@
 source: crates/city_content/tests/mini_district.rs
 expression: out
 ---
-80 Kanten (ungerichtet, je Paar die billigste)
+83 Kanten (ungerichtet, je Paar die billigste)
 a_cellar             ↔ a_stairs_0           Stairs     173
 a_flat_1_bath        ↔ a_flat_1_living      Door       109
 a_flat_1_bedroom     ↔ a_flat_1_living      Door       101
@@ -22,7 +22,7 @@ a_flat_6_bath        ↔ a_flat_6_living      Door       109
 a_flat_6_bedroom     ↔ a_flat_6_living      Door       101
 a_flat_6_living      ↔ a_stairs_2           Door       115
 a_stairs_0           ↔ a_stairs_1           Stairs     173
-a_stairs_0           ↔ backyard             Door       298
+a_stairs_0           ↔ backyard             Door       162
 a_stairs_0           ↔ sidewalk_a           Door       125
 a_stairs_1           ↔ a_stairs_2           Stairs     173
 agency_office        ↔ sidewalk_b           Door       211
@@ -45,14 +45,15 @@ b_flat_6_bath        ↔ b_flat_6_living      Door       109
 b_flat_6_bedroom     ↔ b_flat_6_living      Door       101
 b_flat_6_living      ↔ b_stairs_3           Door       115
 b_stairs_0           ↔ b_stairs_1           Stairs     173
-b_stairs_0           ↔ backyard             Door       268
+b_stairs_0           ↔ backyard_east        Door       162
 b_stairs_0           ↔ sidewalk_b           Door       125
 b_stairs_1           ↔ b_stairs_2           Stairs     173
 b_stairs_2           ↔ b_stairs_3           Stairs     173
+backyard             ↔ backyard_east        Sidewalk   352
 bakehouse            ↔ bakery_shop          Door       112
 bakehouse            ↔ bakery_staff_room    Door        96
-bakehouse            ↔ sidewalk_d           Door        81
-bakery_shop          ↔ sidewalk_d           Door       178
+bakehouse            ↔ sidewalk_d           Door        80
+bakery_shop          ↔ sidewalk_d           Door       171
 c_flat_1_bath        ↔ c_flat_1_living      Door       109
 c_flat_1_bedroom     ↔ c_flat_1_living      Door       101
 c_flat_1_living      ↔ c_stairs_0           Door       115
@@ -66,20 +67,22 @@ c_stairs_0           ↔ c_stairs_1           Stairs     173
 c_stairs_0           ↔ sidewalk_c           Door       125
 community_hall       ↔ food_bank            Door       144
 community_hall       ↔ shelter_dorm         Door       104
-community_hall       ↔ sidewalk_e           Door       132
+community_hall       ↔ sidewalk_e           Door       124
 craft_shop           ↔ tram_stop            Tram      1800
 kiosk_shop           ↔ kiosk_storage        Door        80
-kiosk_shop           ↔ sidewalk_d           Door       163
-main_street          ↔ sidewalk_a           Sidewalk   380
+kiosk_shop           ↔ sidewalk_d           Door       170
+main_street          ↔ main_street_east     Sidewalk   352
+main_street          ↔ main_street_west     Sidewalk   352
 main_street          ↔ sidewalk_b           Sidewalk    80
-main_street          ↔ sidewalk_c           Sidewalk   380
-main_street          ↔ sidewalk_d           Sidewalk   382
-main_street          ↔ sidewalk_e           Sidewalk    81
-main_street          ↔ tram_stop            Sidewalk   380
+main_street          ↔ sidewalk_e           Sidewalk    80
+main_street_east     ↔ sidewalk_c           Sidewalk    80
+main_street_east     ↔ tram_stop            Sidewalk    80
+main_street_west     ↔ sidewalk_a           Sidewalk    80
+main_street_west     ↔ sidewalk_d           Sidewalk    80
 outside_work         ↔ tram_stop            Tram      1800
 shelter_bath         ↔ shelter_dorm         Door       112
 sidewalk_a           ↔ sidewalk_b           Sidewalk   352
 sidewalk_b           ↔ sidewalk_c           Sidewalk   352
 sidewalk_d           ↔ sidewalk_e           Sidewalk   352
-sidewalk_e           ↔ tram_stop            Sidewalk   344
+sidewalk_e           ↔ tram_stop            Sidewalk   352
 tram_stop            ↔ wholesale            Tram      2400

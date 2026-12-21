@@ -1080,10 +1080,19 @@ DistrictDef(
         ),
     ],
     outdoor: [
+        // Außenzonen sind Abschnitte von höchstens 22 m (Issue #115, Notiz 0039):
+        // Die Wegkosten laufen über den Mittelpunkt jeder Zone; bei längeren Zonen
+        // läge er weit von den Übergängen. Straße und Hof sind deshalb geteilt, die
+        // Abschnitte über `Sidewalk`-Portale verbunden.
         OutdoorZoneDef(
-            id: "backyard",
+            id: "backyard", // West, hinter Haus A
             kind: Courtyard,
-            rect: GridRect(x: 0, y: -40, w: 88, h: 16),
+            rect: GridRect(x: 0, y: -40, w: 44, h: 16),
+        ),
+        OutdoorZoneDef(
+            id: "backyard_east", // hinter Haus B
+            kind: Courtyard,
+            rect: GridRect(x: 44, y: -40, w: 44, h: 16),
         ),
         OutdoorZoneDef(
             id: "sidewalk_a",
@@ -1101,19 +1110,29 @@ DistrictDef(
             rect: GridRect(x: 88, y: 0, w: 44, h: 6),
         ),
         OutdoorZoneDef(
-            id: "main_street",
+            id: "main_street_west", // vor Haus A und der Bäckerei
             kind: Street,
-            rect: GridRect(x: 0, y: 6, w: 132, h: 14),
+            rect: GridRect(x: 0, y: 6, w: 44, h: 14),
+        ),
+        OutdoorZoneDef(
+            id: "main_street", // Mitte, vor Haus B und dem Gemeindezentrum
+            kind: Street,
+            rect: GridRect(x: 44, y: 6, w: 44, h: 14),
+        ),
+        OutdoorZoneDef(
+            id: "main_street_east", // vor Haus C und der Haltestelle
+            kind: Street,
+            rect: GridRect(x: 88, y: 6, w: 44, h: 14),
         ),
         OutdoorZoneDef(
             id: "sidewalk_d",
             kind: Sidewalk,
-            rect: GridRect(x: 0, y: 20, w: 46, h: 6),
+            rect: GridRect(x: 0, y: 20, w: 44, h: 6),
         ),
         OutdoorZoneDef(
             id: "sidewalk_e",
             kind: Sidewalk,
-            rect: GridRect(x: 46, y: 20, w: 42, h: 6),
+            rect: GridRect(x: 44, y: 20, w: 44, h: 6),
         ),
         OutdoorZoneDef(
             id: "tram_stop",
@@ -1209,7 +1228,7 @@ DistrictDef(
         PortalDef(a: "b_flat_6_living", b: "b_stairs_3", kind: Door(lockable: true), position: Some((34.0, -8.5))),
         PortalDef(a: "b_flat_6_living", b: "b_flat_6_bedroom", kind: Door(lockable: false), position: Some((39.5, -5.0))),
         PortalDef(a: "b_flat_6_living", b: "b_flat_6_bath", kind: Door(lockable: false), position: Some((35.5, -5.0))),
-        PortalDef(a: "b_stairs_0", b: "backyard", kind: Door(lockable: true), position: Some((32.0, -12.0))),
+        PortalDef(a: "b_stairs_0", b: "backyard_east", kind: Door(lockable: true), position: Some((32.0, -12.0))),
         PortalDef(a: "c_stairs_0", b: "c_stairs_1", kind: Stairs, position: Some((54.0, -6.0))),
         PortalDef(a: "c_stairs_0", b: "sidewalk_c", kind: Door(lockable: true), position: Some((54.0, 0.0))),
         PortalDef(a: "c_flat_1_living", b: "c_stairs_0", kind: Door(lockable: true), position: Some((52.0, -8.5))),
@@ -1233,14 +1252,17 @@ DistrictDef(
         PortalDef(a: "shelter_dorm", b: "shelter_bath", kind: Door(lockable: false), position: Some((34.0, 23.0))),
         PortalDef(a: "sidewalk_a", b: "sidewalk_b", kind: Sidewalk, position: Some((22.0, 1.5))),
         PortalDef(a: "sidewalk_b", b: "sidewalk_c", kind: Sidewalk, position: Some((44.0, 1.5))),
-        PortalDef(a: "sidewalk_d", b: "sidewalk_e", kind: Sidewalk, position: Some((23.0, 11.5))),
+        PortalDef(a: "sidewalk_d", b: "sidewalk_e", kind: Sidewalk, position: Some((22.0, 11.5))),
         PortalDef(a: "sidewalk_e", b: "tram_stop", kind: Sidewalk, position: Some((44.0, 11.5))),
-        PortalDef(a: "sidewalk_a", b: "main_street", kind: Sidewalk, position: Some((11.0, 3.0))),
+        PortalDef(a: "sidewalk_a", b: "main_street_west", kind: Sidewalk, position: Some((11.0, 3.0))),
         PortalDef(a: "sidewalk_b", b: "main_street", kind: Sidewalk, position: Some((33.0, 3.0))),
-        PortalDef(a: "sidewalk_c", b: "main_street", kind: Sidewalk, position: Some((55.0, 3.0))),
-        PortalDef(a: "main_street", b: "sidewalk_d", kind: Sidewalk, position: Some((11.0, 10.0))),
+        PortalDef(a: "sidewalk_c", b: "main_street_east", kind: Sidewalk, position: Some((55.0, 3.0))),
+        PortalDef(a: "main_street_west", b: "sidewalk_d", kind: Sidewalk, position: Some((11.0, 10.0))),
         PortalDef(a: "main_street", b: "sidewalk_e", kind: Sidewalk, position: Some((33.0, 10.0))),
-        PortalDef(a: "main_street", b: "tram_stop", kind: Sidewalk, position: Some((55.0, 10.0))),
+        PortalDef(a: "main_street_east", b: "tram_stop", kind: Sidewalk, position: Some((55.0, 10.0))),
+        PortalDef(a: "main_street_west", b: "main_street", kind: Sidewalk, position: Some((22.0, 6.5))),
+        PortalDef(a: "main_street", b: "main_street_east", kind: Sidewalk, position: Some((44.0, 6.5))),
+        PortalDef(a: "backyard", b: "backyard_east", kind: Sidewalk, position: Some((22.0, -16.0))),
         PortalDef(a: "tram_stop", b: "outside_work", kind: Tram(minutes: 15), position: None),
         PortalDef(a: "tram_stop", b: "wholesale", kind: Tram(minutes: 20), position: None),
         PortalDef(a: "tram_stop", b: "craft_shop", kind: Tram(minutes: 15), position: None),

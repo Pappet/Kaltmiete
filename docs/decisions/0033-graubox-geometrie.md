@@ -72,8 +72,8 @@ ginge die Grundfläche von 3,4 m nicht auf.
 
 ### Mini-Viertel
 
-521 Boxen, 60 Türöffnungen, 7 Treppen und 5 Lücken (25, 96, 96, 40 und
-24 m²), 0 Befunde. Keine zwei Wände gleicher Richtung überlappen sich;
+524 Boxen, 60 Türöffnungen, 7 Treppen und 5 Lücken (25, 96, 96, 40 und
+24 m²), 0 Befunde (seit #115 mit 11 statt 8 Außenzonen; vorher 521 Boxen). Keine zwei Wände gleicher Richtung überlappen sich;
 Wände verschiedener Richtung berühren sich nur an Ecken und T-Stößen. Der `insta`-Snapshot
 `crates/city_graybox/tests/snapshots/mini_graybox__mini_boxes.snap` hält die
 Liste fest.

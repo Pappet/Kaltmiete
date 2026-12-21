@@ -2,15 +2,18 @@
 source: crates/city_graybox/tests/mini_graybox.rs
 expression: out
 ---
-521 Boxen: ceiling 79, filler 5, floor 86, landing 7, roof 6, stairs 112, wall 226
+524 Boxen: ceiling 79, filler 5, floor 89, landing 7, roof 6, stairs 112, wall 226
 60 Öffnungen, 7 Treppen, 5 Lücken, 0 Befunde
-floor   -                +0 backyard             (0.00, -0.10, -20.00) .. (44.00, 0.00, -12.00)
+floor   -                +0 backyard             (0.00, -0.10, -20.00) .. (22.00, 0.00, -12.00)
 floor   -                +0 sidewalk_a           (0.00, -0.10, 0.00) .. (22.00, 0.00, 3.00)
-floor   -                +0 main_street          (0.00, -0.10, 3.00) .. (66.00, 0.00, 10.00)
-floor   -                +0 sidewalk_d           (0.00, -0.10, 10.00) .. (23.00, 0.00, 13.00)
+floor   -                +0 main_street_west     (0.00, -0.10, 3.00) .. (22.00, 0.00, 10.00)
+floor   -                +0 sidewalk_d           (0.00, -0.10, 10.00) .. (22.00, 0.00, 13.00)
+floor   -                +0 backyard_east        (22.00, -0.10, -20.00) .. (44.00, 0.00, -12.00)
 floor   -                +0 sidewalk_b           (22.00, -0.10, 0.00) .. (44.00, 0.00, 3.00)
-floor   -                +0 sidewalk_e           (23.00, -0.10, 10.00) .. (44.00, 0.00, 13.00)
+floor   -                +0 main_street          (22.00, -0.10, 3.00) .. (44.00, 0.00, 10.00)
+floor   -                +0 sidewalk_e           (22.00, -0.10, 10.00) .. (44.00, 0.00, 13.00)
 floor   -                +0 sidewalk_c           (44.00, -0.10, 0.00) .. (66.00, 0.00, 3.00)
+floor   -                +0 main_street_east     (44.00, -0.10, 3.00) .. (66.00, 0.00, 10.00)
 floor   -                +0 tram_stop            (44.00, -0.10, 10.00) .. (66.00, 0.00, 13.00)
 floor   bakery_house     +0 bakery_shop          (0.00, -0.10, 13.00) .. (8.00, 0.00, 20.00)
 floor   bakery_house     +0 bakehouse            (8.00, -0.10, 13.00) .. (14.00, 0.00, 20.00)

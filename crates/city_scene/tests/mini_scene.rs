@@ -183,9 +183,9 @@ fn leg_position_is_continuous() {
 /// unterwegs (`InterruptedBy`/`Aborted` im selben Tick): Die Simulation lässt
 /// den Agenten am Ausgangsort (`Location`), die Kapsel springt von der Kante
 /// auf ihren Standpunkt dort (Notiz 0034, „Folgen“). Mit Seed 1 geschieht
-/// das bei Drucklegung genau einmal (Mi 07:50, Peter Schwarz, auf dem Weg
-/// zum Ofen von einer wartenden Kundin unterbrochen); der Test verlangt nur
-/// mindestens einen solchen Fall, damit er Änderungen der Wegzeiten (#115)
+/// das seit #115 zweimal (Di 07:50, Bäcker Peter Schwarz; Di 12:04,
+/// Verkäufer Peter Petrović; vorher einmal, Mi 07:50); der Test verlangt nur
+/// mindestens einen solchen Fall, damit er Änderungen der Wegzeiten
 /// übersteht.
 #[test]
 fn every_capsule_is_continuous_across_ticks() {
@@ -236,7 +236,8 @@ fn every_capsule_is_continuous_across_ticks() {
         }
     }
     assert!(moved > 10_000, "zu wenig Bewegung: {moved}");
-    // Die Ausnahme wird wirklich geprüft (mit Seed 1 heute: Tick 402 056).
+    // Die Ausnahme wird wirklich geprüft (mit Seed 1 heute: Ticks 229 283
+    // und 259 759).
     assert!(
         !aborted_jumps.is_empty(),
         "kein Abbruch unterwegs in drei Tagen"
@@ -299,7 +300,7 @@ fn standpoints_keep_off_the_stairs() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 72 * ids.len());
+    assert_eq!(checked, 75 * ids.len());
 }
 
 /// Nr. 2: Ab `t = leg_arrival` steht die Kapsel am Standpunkt des Zielorts.
@@ -416,13 +417,14 @@ fn edge_cost_matches_execution() {
             portals += 1;
         }
     }
-    // Jede gerichtete Kante genau einmal; 80 Portale in mini.ron, davon 3
-    // Tram (beide Richtungen).
+    // Jede gerichtete Kante genau einmal; 83 Portale in mini.ron, davon 3
+    // Tram (beide Richtungen). 75 Orte mit Rechteck (Issue #115: Straße in
+    // drei, Hof in zwei Abschnitten).
     let def = registry.district(DISTRICT).unwrap();
     assert_eq!(edges, 2 * def.portals.len());
     assert_eq!(portals, 2 * (def.portals.len() - 3));
     assert_eq!(layout.portals().count(), portals);
-    assert_eq!(layout.places().count(), 72);
+    assert_eq!(layout.places().count(), 75);
     assert!(layout.findings.is_empty(), "{:?}", layout.findings);
 }
 

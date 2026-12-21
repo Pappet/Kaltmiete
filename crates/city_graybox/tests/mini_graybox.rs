@@ -37,9 +37,9 @@ fn floors_cover_every_rect() {
     let gb = graybox(&reg);
     let (spaces, findings) = city_graybox::spaces(def, layout);
     assert!(findings.is_empty(), "{findings:?}");
-    // 64 Räume und 8 Außenzonen (content/districts/README.md).
+    // 64 Räume und 11 Außenzonen (content/districts/README.md).
     assert_eq!(spaces.iter().filter(|s| !s.is_outdoor()).count(), 64);
-    assert_eq!(spaces.iter().filter(|s| s.is_outdoor()).count(), 8);
+    assert_eq!(spaces.iter().filter(|s| s.is_outdoor()).count(), 11);
     for s in &spaces {
         let floors: Vec<_> = gb
             .boxes
