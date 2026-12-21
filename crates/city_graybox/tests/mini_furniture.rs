@@ -1,10 +1,11 @@
 //! Möbel-Platzierung im Mini-Viertel (Aufgabe 3.1b, Notiz 0035).
 
 use city_content::{DistrictDef, DistrictLayout, PlacedObjectDef, PoseDef, Registry};
-use city_graybox::placement::{SIDE_GAP_MM, rotate};
-use city_graybox::walls::WALL_THICKNESS_MM;
+use city_graybox::placement::{SIDE_GAP_MM, STAIR_APPROACH_MM, rotate};
+use city_graybox::walls::{WALL_THICKNESS_MM, WallAxis};
 use city_graybox::{
-    BoxKind, ColliderKind, ColliderShape, Furnishing, Graybox, PoseSource, Side, colliders,
+    BoxKind, ColliderKind, ColliderShape, Furnishing, Graybox, PlanRect, PoseSource, Side,
+    colliders,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -70,8 +71,8 @@ fn every_object_with_rect_has_one_pose() {
     );
 }
 
-/// Zwei Läufe ergeben dasselbe; die Reihenfolge der Objekte und Orte in der
-/// Definition spielt keine Rolle.
+/// Zwei Läufe ergeben dasselbe; die Reihenfolge der Objekte, Orte und
+/// Portale in der Definition spielt keine Rolle.
 #[test]
 fn placement_is_deterministic() {
     let reg = registry();
@@ -94,6 +95,8 @@ fn placement_is_deterministic() {
     for zone in &mut def.outdoor {
         zone.objects.reverse();
     }
+    // Die Portal-Reihenfolge bestimmt die Reihenfolge der Zugangspunkte.
+    def.portals.reverse();
     let layout = DistrictLayout::compile(&def).unwrap();
     let gb = city_graybox::build(&def, &layout);
     let c = city_graybox::furnish(&def, &layout, &reg.objects, &gb);
@@ -102,7 +105,8 @@ fn placement_is_deterministic() {
 }
 
 /// Grundflächen überlappen nicht (mit dem Seitenabstand der Automatik),
-/// liegen in der Innenfläche und frei von Türvorzonen und Treppen.
+/// liegen in der Innenfläche und frei von Türvorzonen und Treppenzonen
+/// (Treppe, 1,2 m Antritt bzw. Austritt davor, Durchgang daneben).
 #[test]
 fn no_overlaps_in_mini() {
     let reg = registry();
@@ -144,6 +148,12 @@ fn no_overlaps_in_mini() {
             .filter(|st| st.lower == p.place || st.upper == p.place)
         {
             assert!(!st.footprint.overlaps(&f), "{} auf der Treppe", p.object);
+            let (t, well) = (st.footprint, st.stairwell.grow(-half_wall));
+            let zone = match st.axis {
+                WallAxis::AlongX => PlanRect::new(t.x0 - STAIR_APPROACH_MM, well.y0, t.x1, well.y1),
+                WallAxis::AlongZ => PlanRect::new(well.x0, t.y0 - STAIR_APPROACH_MM, well.x1, t.y1),
+            };
+            assert!(!zone.overlaps(&f), "{} in der Treppenzone", p.object);
         }
         for q in &furn.placements[i + 1..] {
             if q.place != p.place {

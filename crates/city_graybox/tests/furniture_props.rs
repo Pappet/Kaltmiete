@@ -1,14 +1,20 @@
 //! Eigenschaftstest der Möbel-Platzierung (Aufgabe 3.1b, Notiz 0035).
 //!
 //! Zufällige Räume von 3 × 3 bis 10 × 8 m mit 1–3 Türen und 0–8 Objekten aus
-//! `content/objects.ron`. Geprüft wird mit **eigener** Rechteck- und
-//! Flutfüllungs-Logik, nicht mit dem Validator: Die Automatik überlappt nie
-//! hart (Rückfall-Posen ausgenommen), jeder Slot ist erreichbar, sonst gibt
-//! es einen Befund, und dieselbe Eingabe ergibt dasselbe Ergebnis.
+//! `content/objects.ron`, bis zu zwei davon mit zufälliger Pose aus dem
+//! Content. Geprüft wird mit **eigener** Rechteck- und Flutfüllungs-Logik,
+//! nicht mit dem Validator: Die Automatik überlappt nie hart (Rückfall-Posen
+//! ausgenommen); jede Verletzung durch eine Content-Pose (Innenfläche,
+//! Türvorzone, Überlappung), jeder unerreichbare Slot und jedes unbegehbare
+//! Portal hat einen Befund; dieselbe Eingabe ergibt dasselbe Ergebnis.
+//!
+//! Die Zugangspunkte der Slots (`access_mm`) übernimmt das Orakel aus der
+//! Platzierung; Treppen und Außenzonen prüfen die Fixtures in
+//! `furniture_findings.rs`.
 
 mod common;
 
-use city_content::{DistrictLayout, GridRect, Registry};
+use city_content::{DistrictLayout, GridRect, PoseDef, Registry};
 use city_graybox::{PlacementFinding, PlanRect, PoseSource, WallAxis};
 use common::{district, door, object, room};
 use proptest::prelude::*;
@@ -97,7 +103,21 @@ impl Oracle {
     }
 }
 
-fn case() -> impl Strategy<Value = (u32, u32, u32, Option<u32>, Option<u32>, Vec<usize>)> {
+/// Pose im Rechteck des Raums (x 0–w, y −d…0 in 0,1-m-Schritten).
+type RawPose = (u32, u32, usize);
+
+#[allow(clippy::type_complexity)]
+fn case() -> impl Strategy<
+    Value = (
+        u32,
+        u32,
+        u32,
+        Option<u32>,
+        Option<u32>,
+        Vec<usize>,
+        Vec<RawPose>,
+    ),
+> {
     (6_u32..=20, 6_u32..=16).prop_flat_map(|(w, d)| {
         (
             Just(w),
@@ -106,6 +126,7 @@ fn case() -> impl Strategy<Value = (u32, u32, u32, Option<u32>, Option<u32>, Vec
             proptest::option::of(2..=d - 2),
             proptest::option::of(2..=d - 2),
             proptest::collection::vec(0_usize..64, 0..=8),
+            proptest::collection::vec((0..=w * 5, 0..=d * 5, 0_usize..4), 0..=2),
         )
     })
 }
@@ -115,17 +136,24 @@ proptest! {
 
     #[test]
     fn placement_never_overlaps_and_reports_every_violation(
-        (w, d, south, west, east, picks) in case()
+        (w, d, south, west, east, picks, poses) in case()
     ) {
         let reg = registry();
         let types: Vec<&String> = reg.objects.keys().collect();
         // Raum x 0–w, y −d…0 (halbe Meter); Nachbarräume im Westen und Osten.
+        // Die ersten Objekte bekommen die zufälligen Posen.
         let mut main = room("main", 0, GridRect::new(0, -(d as i32), w, d));
         main.objects = picks
             .iter()
             .enumerate()
-            .map(|(i, &k)| object(&format!("obj_{i}"), types[k % types.len()], None))
+            .map(|(i, &k)| {
+                let pose = poses.get(i).map(|&(x, y, r)| {
+                    (f64::from(x) / 10.0, -f64::from(y) / 10.0, PoseDef::ROTATIONS[r])
+                });
+                object(&format!("obj_{i}"), types[k % types.len()], pose)
+            })
             .collect();
+        let posed = picks.len().min(poses.len());
         let half = |cells: u32| cells as f32 * 0.5;
         let mut rooms = vec![main];
         let mut portals = vec![door("main", "street", half(south), 0.0)];
@@ -169,13 +197,49 @@ proptest! {
                 prop_assert!(furn.findings.contains(&expected), "{} ohne Befund", p.object);
             }
         }
-        // Harte Überlappungen: keine.
-        let feet: Vec<PlanRect> = placed.iter().filter_map(|p| p.footprint).collect();
-        for (i, f) in feet.iter().enumerate() {
-            prop_assert!(inner.contains_rect(f));
-            prop_assert!(aprons.iter().all(|a| !a.overlaps(f)));
-            prop_assert!(feet[i + 1..].iter().all(|g| !g.overlaps(f)));
+        prop_assert_eq!(
+            furn.placements.iter().filter(|p| p.source == PoseSource::Content).count(),
+            posed
+        );
+        // Harte Überlappungen: keine durch die Automatik; jede durch eine
+        // Content-Pose hat ihren Befund.
+        for (i, p) in placed.iter().enumerate() {
+            let Some(f) = p.footprint else {
+                continue;
+            };
+            let content = p.source == PoseSource::Content;
+            let has = |want: &dyn Fn(&PlacementFinding) -> bool| furn.findings.iter().any(want);
+            if !inner.contains_rect(&f) {
+                prop_assert!(content, "{} ragt aus der Innenfläche", p.object);
+                prop_assert!(
+                    has(&|x| matches!(x, PlacementFinding::OutsideInner { object, .. } if *object == p.object)),
+                    "{} ragt ohne Befund aus der Innenfläche", p.object
+                );
+            }
+            if aprons.iter().any(|a| a.overlaps(&f)) {
+                prop_assert!(content, "{} in der Türvorzone", p.object);
+                prop_assert!(
+                    has(&|x| matches!(x, PlacementFinding::InDoorApron { object, .. } if *object == p.object)),
+                    "{} ohne Befund in der Türvorzone", p.object
+                );
+            }
+            for q in &placed[i + 1..] {
+                if !q.footprint.is_some_and(|g| g.overlaps(&f)) {
+                    continue;
+                }
+                prop_assert!(
+                    content && q.source == PoseSource::Content,
+                    "{} überlappt {}", p.object, q.object
+                );
+                prop_assert!(
+                    has(&|x| matches!(x, PlacementFinding::Overlap { object, other }
+                        if (*object == p.object && *other == q.object)
+                            || (*object == q.object && *other == p.object))),
+                    "{} überlappt {} ohne Befund", p.object, q.object
+                );
+            }
         }
+        let feet: Vec<PlanRect> = placed.iter().filter_map(|p| p.footprint).collect();
         // Erreichbarkeit mit eigener Flutfüllung.
         let oracle = Oracle::new(inner, &feet);
         let mut starts = Vec::new();
@@ -191,11 +255,21 @@ proptest! {
                 }
             }
         }
-        let floods: Vec<Vec<bool>> = starts
-            .iter()
-            .filter_map(|&p| oracle.cell(p))
-            .map(|c| oracle.reach(c))
-            .collect();
+        let with_slots = furn.placements.iter().any(|p| !p.slots.is_empty());
+        let mut floods: Vec<Vec<bool>> = Vec::new();
+        for &p in &starts {
+            match oracle.cell(p) {
+                Some(c) => floods.push(oracle.reach(c)),
+                None => prop_assert!(
+                    !with_slots
+                        || furn
+                            .findings
+                            .iter()
+                            .any(|f| matches!(f, PlacementFinding::PortalNotWalkable { .. })),
+                    "Portal-Zugangspunkt {p:?} nicht begehbar, ohne Befund"
+                ),
+            }
+        }
         for p in &placed {
             for slot in &p.slots {
                 let ok = slot.access_mm.iter().any(|&a| {
@@ -210,9 +284,11 @@ proptest! {
             }
         }
         // Die Automatik allein erzeugt nur Rückfall-Befunde.
-        prop_assert!(furn
-            .findings
-            .iter()
-            .all(|f| matches!(f, PlacementFinding::NoPlace { .. })), "{:?}", furn.findings);
+        if posed == 0 {
+            prop_assert!(furn
+                .findings
+                .iter()
+                .all(|f| matches!(f, PlacementFinding::NoPlace { .. })), "{:?}", furn.findings);
+        }
     }
 }

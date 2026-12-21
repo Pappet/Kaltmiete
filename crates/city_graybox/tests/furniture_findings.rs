@@ -95,6 +95,68 @@ fn faucet_enclosed_by_beds() {
     );
 }
 
+/// Ein Herd per Pose halb in der Westwand: genau ein Befund, die Grundfläche
+/// ragt aus der Innenfläche (x ab 0,1 m).
+#[test]
+fn stove_in_the_wall() {
+    let found = findings(living(
+        4.0,
+        vec![object("stove", "stove", Some((0.25, -3.0, 90)))],
+    ));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = &found[0];
+    assert_eq!((f.rule, f.id.as_str()), (Rule::Placement, "stove"));
+    assert!(
+        f.message
+            .contains("Grundfläche von `stove` ragt aus der Innenfläche von `living`"),
+        "{}",
+        f.message
+    );
+}
+
+/// Das Freiquadrat vor dem Herd (x 2,7–3,3 m, y −2,6…−2,0 m) schneidet einen
+/// Heizkörper um 25 mm. Beide Zugangspunkte bleiben begehbar: genau ein
+/// Befund.
+#[test]
+fn radiator_in_front_of_the_stove() {
+    let found = findings(living(
+        4.0,
+        vec![
+            object("stove", "stove", Some((3.0, -3.0, 0))),
+            object("radiator", "radiator", Some((2.6, -2.1, 90))),
+        ],
+    ));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = &found[0];
+    assert_eq!((f.rule, f.id.as_str()), (Rule::Placement, "stove"));
+    assert!(
+        f.message
+            .contains("Freiquadrat vor Slot `stove.cook` schneidet die Grundfläche von `radiator`"),
+        "{}",
+        f.message
+    );
+}
+
+/// Der Herd steht frei vor der Tür, sein Freiquadrat (y −1,45…−0,85 m) reicht
+/// 0,05 m in die Vorzone (y −0,9…0 m): genau ein Befund.
+#[test]
+fn stove_clearance_in_door_apron() {
+    let found = findings(living(
+        4.0,
+        vec![object("stove", "stove", Some((4.0, -1.85, 0)))],
+    ));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = &found[0];
+    assert_eq!((f.rule, f.id.as_str()), (Rule::Placement, "stove"));
+    assert!(
+        f.message.contains(
+            "Freiquadrat vor Slot `stove.cook` liegt in der Vorzone der Tür `living ↔ street`"
+        ),
+        "{}",
+        f.message
+    );
+}
+
 #[test]
 fn overlapping_poses() {
     let found = findings(living(
@@ -162,10 +224,14 @@ fn objects_on_the_stairs() {
 }
 
 /// Ohne Pose meidet die Automatik Treppe, Antritt, Austritt und Durchgang.
+/// Die Treppe steht im Norden (y −10,6…−7,2 m, Antritt 1,3 m vor der
+/// Nordwand), ihre Zone deckt die ganze Nordwand ab: Ohne die Zone stünden
+/// die Objekte dort (kleinste Belegung, bei Gleichstand Nord zuerst).
 #[test]
 fn automatic_placement_avoids_the_stairs() {
     let reg = registry();
-    let def = stairwell(
+    let def = stairwell_at(
+        -8.9,
         vec![object("radiator_low", "radiator", None)],
         vec![
             object("radiator_high", "radiator", None),
@@ -175,7 +241,7 @@ fn automatic_placement_avoids_the_stairs() {
     let furn = furnish(&reg, &def);
     assert!(furn.findings.is_empty(), "{:#?}", furn.findings);
     assert_eq!(furn.placements.len(), 3);
-    let zone = city_graybox::PlanRect::new(100, -8_900, 3_900, -4_300);
+    let zone = city_graybox::PlanRect::new(100, -11_800, 3_900, -7_200);
     for p in &furn.placements {
         assert_ne!(p.source, PoseSource::Fallback);
         assert!(
