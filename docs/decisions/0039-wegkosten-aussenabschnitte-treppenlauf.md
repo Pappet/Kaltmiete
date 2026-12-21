@@ -112,8 +112,8 @@ von etwa 12 auf etwa 13 Minuten.
   - Seed 14, Pendler aus `c_flat_1`, Hygiene: Der Küchenhahn der Wohnung ist
     im Szenario ausgefallen. Am Fr 06:38 gewinnt im gewichteten Wurf
     `faucet.drink` im Bad der Notunterkunft (9 min Weg, Anteil 0,22) vor der
-    Dusche (0,43). Danach kocht er zu Hause und fährt 07:38 ohne Dusche zur
-    Arbeit; die letzte Dusche war Do 06:33. In der Schicht liegt Hygiene
+    Dusche (0,43), um 06:50 das Kochen zu Hause vor der Dusche (0,55). Er
+    fährt 07:38 ohne Dusche zur Arbeit; die letzte Dusche war Do 06:33. In der Schicht liegt Hygiene
     bis 11:30 länger als 120 min unter 10.
   - Seed 17, Handwerker aus `a_flat_5`, Hunger: Mi nach der Arbeit direkt
     ins Bett, Do 06:00 gewinnt die Dusche (0,39) vor dem Kochen (0,31),
@@ -121,10 +121,11 @@ von etwa 12 auf etwa 13 Minuten.
     Arbeit; in den harten Arbeitsblöcken gibt es kein Essen, Hunger liegt
     bis 16:20 unter 10.
 
-  Beide hängen an einem einzelnen Wurf und nicht unmittelbar an einer
-  Wegzeit; die Wegkosten verschieben nur, welche Würfe fallen. Sie zeigen
-  eine Fragilität, die schon vorher bestand (eine verpasste Dusche bzw.
-  ein verpasstes Frühstück vor einer langen Schicht reicht).
+  Beide hängen an gewichteten Würfen (Seed 14 an zweien, Seed 17 an einem)
+  und nicht unmittelbar an einer Wegzeit; die Wegkosten verschieben, welche
+  Würfe fallen. Vermutlich bestand die Fragilität schon vorher (eine
+  verpasste Dusche bzw. ein verpasstes Frühstück vor einer langen Schicht
+  reicht); die Läufe vor #115 sind dafür nicht verfolgt.
 - **Nachkalibrierung: Wasserhahn und Toilette im Kiosk-Lager**
   (`kiosk_staff_faucet`, `kiosk_staff_toilet`), wie im Pausenraum der
   Bäckerei. Das kehrt die Alternative aus Notiz 0016 um („probiert, nicht
@@ -134,7 +135,7 @@ von etwa 12 auf etwa 13 Minuten.
   0025, E2) bleiben, Toilette und Trinken zählen weiter nicht als
   Schichtzeit; sie dauern im Lager nur wenige Minuten. Danach sind alle 144
   Läufe grün, auch die Seeds 14 und 17 (dort laufen die Tage danach
-  anders, die beiden Würfe fallen nicht mehr so). Die Schichtzeit der
+  anders, die Würfe fallen nicht mehr so). Die Schichtzeit der
   Verkäufer liegt über die Seeds 1–36 bei mindestens 94 % (Mittel 98,6 %
   statt 95,5 % vor #115). `heizung_reparatur` und `last_300` (je Seeds 1–36)
   bleiben grün, `baeckerei_ohne_personal` ist wie vorher auf allen Seeds rot
