@@ -26,8 +26,9 @@
 //!
 //! `--validate` prüft den Content (`--content`, Standard `content`) mit dem
 //! Gebäude- und Content-Validator (Issue #59, Notiz 0020) und der Geometrie
-//! der Graybox (Möbel, Türen, Treppen; Issue #116) und simuliert nicht. Alle Befunde stehen auf stdout; Exit-Code 1 bei mindestens einem
-//! Fehler, Warnungen allein ergeben 0.
+//! der Graubox (Möbel, Türen, Treppen; Issue #116) und simuliert nicht. Alle
+//! Befunde stehen auf stdout; Exit-Code 1 bei mindestens einem Fehler,
+//! Warnungen allein ergeben 0.
 //!
 //! Profiling (Issue #42, `docs/perf/m1.md`, „Profil“): Mit Feature `profile`
 //! steht am Ende eine Tabelle der Spans auf stderr, mit Feature `tracy`
