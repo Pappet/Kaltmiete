@@ -1,0 +1,680 @@
+//! Standpunkte und Kantenwege (Entwurf M3 §1.4, Aufgabe 3.3).
+//!
+//! Reine Geometrie auf Rechtecken im Grundriss und Punkten in
+//! [`Vec3`] (Welt: `x` → `+X`, Grundriss-`y` → `+Z`, Höhe
+//! `floor × FLOOR_HEIGHT_METERS` → `+Y`; Notiz 0033). Ohne `DistrictDef`,
+//! damit dieselben Formeln in der Darstellung (`city_scene`) und ab 3.5 beim
+//! Aufstufen in der Simulation gelten.
+//!
+//! - **Standpunkt** [`standpoint`]: je (Agent, Ort) ein fester Punkt nahe dem
+//!   Mittelpunkt des Rechtecks, unabhängig davon, wer sonst im Raum ist.
+//! - **Kantenweg** [`leg_polyline`]: Standpunkt → Portalpunkt → Standpunkt.
+//!   Das ist bis auf den Versatz die Strecke, nach der die Kante bezahlt wird
+//!   (Mittelpunkt → Portal → Mittelpunkt, [`portal_distance_m`]).
+//! - **Portal je Ortspaar** [`cheapest_portal`]: Eine Kante des Ortsgraphen
+//!   trägt kein Portal; gewählt wird das mit den kleinsten Kosten
+//!   ([`portal_cost_ticks`]), bei Gleichstand der kleinste Index.
+//!
+//! Keine Winkelfunktionen: Die Blickrichtung kommt als Richtungsvektor
+//! ([`LegPoint::direction`]); den Winkel rechnet erst die Darstellung (R16).
+
+use crate::backend::Vec3;
+use crate::graph::{EdgeKind, FLOOR_HEIGHT_METERS, stairs_cost_ticks, walk_cost_ticks};
+use city_core::{AgentId, PlaceId};
+
+/// Größter Versatz des Standpunkts vom Mittelpunkt je Achse.
+pub const STANDPOINT_MAX_OFFSET_M: f32 = 1.5;
+
+/// Raster des Versatzes.
+pub const STANDPOINT_STEP_M: f32 = 0.25;
+
+/// Mindestabstand des Standpunkts vom Rand des Rechtecks: Kapselradius 0,3 m
+/// plus halbe Wanddicke 0,1 m, aufgerundet auf das Raster.
+pub const STANDPOINT_MARGIN_M: f32 = 0.5;
+
+/// Höhe der Bodenoberkante eines Stockwerks in Metern.
+pub fn floor_y(floor: i8) -> f32 {
+    (f64::from(floor) * FLOOR_HEIGHT_METERS) as f32
+}
+
+/// Rechteck eines Orts im Grundriss (Meter; `x` nach Osten, `z` nach Süden)
+/// mit seinem Stockwerk.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaceRect {
+    pub min_x: f32,
+    pub min_z: f32,
+    pub max_x: f32,
+    pub max_z: f32,
+    pub floor: i8,
+}
+
+impl PlaceRect {
+    pub const fn new(min_x: f32, min_z: f32, max_x: f32, max_z: f32, floor: i8) -> Self {
+        Self {
+            min_x,
+            min_z,
+            max_x,
+            max_z,
+            floor,
+        }
+    }
+
+    /// Mittelpunkt im Grundriss, in `f64` wie `GridRect::center_meters`.
+    pub fn center_plan(&self) -> (f64, f64) {
+        (
+            (f64::from(self.min_x) + f64::from(self.max_x)) * 0.5,
+            (f64::from(self.min_z) + f64::from(self.max_z)) * 0.5,
+        )
+    }
+
+    /// Mittelpunkt auf der Bodenoberkante.
+    pub fn center(&self) -> Vec3 {
+        let (x, z) = self.center_plan();
+        Vec3::new(x as f32, floor_y(self.floor), z as f32)
+    }
+
+    /// Liegt `p` im Grundriss im Rechteck (Rand eingeschlossen, mit
+    /// Toleranz `tol` in Metern)? Die Höhe wird nicht geprüft.
+    pub fn contains_plan(&self, p: Vec3, tol: f32) -> bool {
+        p.x >= self.min_x - tol
+            && p.x <= self.max_x + tol
+            && p.z >= self.min_z - tol
+            && p.z <= self.max_z + tol
+    }
+}
+
+/// SplitMix64 als zustandslose Hash-Funktion (lokale Kopie von
+/// `city_sim::determinism::splitmix64`, Entwurf M3 E22). Kein Zufallsstrom:
+/// Sie verbraucht nichts aus `agent_rng` und verschiebt keinen Hash. Mit 3.5
+/// wandert die Funktion nach `city_core`.
+pub const fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+/// Versatz in Rasterschritten für eine Achse mit halber Ausdehnung `half`:
+/// gleichverteilt in `[-n, n]`, `n` so groß, dass der Standpunkt höchstens
+/// [`STANDPOINT_MAX_OFFSET_M`] vom Mittelpunkt und mindestens
+/// [`STANDPOINT_MARGIN_M`] vom Rand entfernt liegt.
+fn axis_offset(bits: u32, half: f64) -> f32 {
+    let room = (half - f64::from(STANDPOINT_MARGIN_M))
+        .min(f64::from(STANDPOINT_MAX_OFFSET_M))
+        .max(0.0);
+    let n = (room / f64::from(STANDPOINT_STEP_M)).floor() as u32;
+    let k = i64::from(bits % (2 * n + 1)) - i64::from(n);
+    k as f32 * STANDPOINT_STEP_M
+}
+
+/// Fester Standpunkt `p(agent, place)` im Rechteck auf der Bodenoberkante:
+/// Mittelpunkt plus ein Versatz von höchstens 1,5 m je Achse, auf 0,25 m
+/// gerastert, aus SplitMix64 über `(AgentId, PlaceId)`. Er hängt nicht davon
+/// ab, wer sonst im Raum ist.
+pub fn standpoint(agent: AgentId, place: PlaceId, rect: &PlaceRect) -> Vec3 {
+    let h = splitmix64((u64::from(agent.raw()) << 32) | u64::from(place.raw()));
+    let (cx, cz) = rect.center_plan();
+    let half_x = (f64::from(rect.max_x) - f64::from(rect.min_x)) * 0.5;
+    let half_z = (f64::from(rect.max_z) - f64::from(rect.min_z)) * 0.5;
+    let dx = axis_offset(h as u32, half_x);
+    let dz = axis_offset((h >> 32) as u32, half_z);
+    Vec3::new(cx as f32 + dx, floor_y(rect.floor), cz as f32 + dz)
+}
+
+/// Euklidischer Abstand über `sqrt` (korrekt gerundet), nicht `hypot`, wie
+/// `city_content::district::euclid`.
+fn euclid(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let dx = a.0 - b.0;
+    let dy = a.1 - b.1;
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Waagerechte Strecke Mittelpunkt `a` → Portal → Mittelpunkt `b` in Metern;
+/// ohne Position die Gerade zwischen den Mittelpunkten. Dieselbe Rechnung
+/// wie `horizontal_distance` in `city_content` (`district.rs`), Operation für
+/// Operation, damit die Rundung auf Ticks gleich ausfällt.
+pub fn portal_distance_m(a: &PlaceRect, b: &PlaceRect, position: Option<(f32, f32)>) -> f64 {
+    let ca = a.center_plan();
+    let cb = b.center_plan();
+    match position {
+        Some((px, py)) => {
+            let p = (f64::from(px), f64::from(py));
+            euclid(ca, p) + euclid(p, cb)
+        }
+        None => euclid(ca, cb),
+    }
+}
+
+/// Kosten eines Portals in Ticks wie `compute_portal_cost` in `city_content`:
+/// Tür, Durchgang und Gehweg über [`walk_cost_ticks`], Treppen über
+/// [`stairs_cost_ticks`] mit `|Δfloor| × FLOOR_HEIGHT_METERS` dazu. `None` für
+/// Tram (Fahrzeit statt Geometrie) und für Portale, die das Stockwerk nicht
+/// passend wechseln (dann gibt es auch keine Kante im Ortsgraphen).
+pub fn portal_cost_ticks(
+    kind: EdgeKind,
+    a: &PlaceRect,
+    b: &PlaceRect,
+    position: Option<(f32, f32)>,
+) -> Option<u64> {
+    match kind {
+        EdgeKind::Tram => None,
+        EdgeKind::Door | EdgeKind::Passage | EdgeKind::Sidewalk => {
+            (a.floor == b.floor).then(|| walk_cost_ticks(portal_distance_m(a, b, position)))
+        }
+        EdgeKind::Stairs => (a.floor != b.floor).then(|| {
+            let horiz = portal_distance_m(a, b, position);
+            let vert = f64::from(a.floor.abs_diff(b.floor)) * FLOOR_HEIGHT_METERS;
+            stairs_cost_ticks(horiz + vert)
+        }),
+    }
+}
+
+/// Ein Portal zwischen zwei Orten als Kandidat für [`cheapest_portal`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PortalOption {
+    /// Index in `DistrictDef::portals` (Tie-Break).
+    pub index: usize,
+    pub kind: EdgeKind,
+    /// Position im Grundriss in Metern.
+    pub position: Option<(f32, f32)>,
+}
+
+/// Das Portal mit den kleinsten Kosten zwischen `a` und `b` samt Kosten; bei
+/// gleichen Kosten der kleinste Index. Portale ohne Kosten (Tram, falsches
+/// Stockwerk) zählen nicht.
+pub fn cheapest_portal(
+    a: &PlaceRect,
+    b: &PlaceRect,
+    options: impl IntoIterator<Item = PortalOption>,
+) -> Option<(PortalOption, u64)> {
+    options
+        .into_iter()
+        .filter_map(|o| portal_cost_ticks(o.kind, a, b, o.position).map(|c| (o, c)))
+        .min_by_key(|&(o, c)| (c, o.index))
+}
+
+/// Weg einer Kante: Standpunkt im Ausgangsort → Portalpunkt → Standpunkt im
+/// Zielort.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Leg {
+    pub kind: EdgeKind,
+    /// Start, Portalpunkt, Ziel.
+    pub points: [Vec3; 3],
+    /// Waagerechte Länge der beiden Stücke in Metern.
+    pub lengths: [f32; 2],
+}
+
+/// Ein Punkt auf einem [`Leg`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LegPoint {
+    pub position: Vec3,
+    /// Waagerechte Laufrichtung als Einheitsvektor (`y = 0`); Nullvektor,
+    /// wenn das Stück keine waagerechte Länge hat.
+    pub direction: Vec3,
+    /// Stück 0 (zum Portal) oder 1 (vom Portal zum Ziel).
+    pub segment: u8,
+}
+
+fn horizontal_length(a: Vec3, b: Vec3) -> f32 {
+    let dx = b.x - a.x;
+    let dz = b.z - a.z;
+    (dx * dx + dz * dz).sqrt()
+}
+
+fn lerp(a: f32, b: f32, s: f32) -> f32 {
+    a + (b - a) * s
+}
+
+/// Kantenweg von `from` nach `to` für `agent` über das Portal an `portal`
+/// (Grundriss, Meter). Ohne Portalposition liegt der Portalpunkt mittig
+/// zwischen den beiden Standpunkten. Bei Treppen steigt die Höhe linear über
+/// den ganzen Weg; der Portalpunkt liegt auf dieser Geraden.
+pub fn leg_polyline(
+    agent: AgentId,
+    (from, from_rect): (PlaceId, &PlaceRect),
+    (to, to_rect): (PlaceId, &PlaceRect),
+    kind: EdgeKind,
+    portal: Option<(f32, f32)>,
+) -> Leg {
+    let start = standpoint(agent, from, from_rect);
+    let end = standpoint(agent, to, to_rect);
+    let (px, pz) = portal.unwrap_or(((start.x + end.x) * 0.5, (start.z + end.z) * 0.5));
+    let mut mid = Vec3::new(px, start.y, pz);
+    let lengths = [horizontal_length(start, mid), horizontal_length(mid, end)];
+    if kind == EdgeKind::Stairs || start.y != end.y {
+        let total = lengths[0] + lengths[1];
+        let s = if total > 0.0 { lengths[0] / total } else { 0.5 };
+        mid.y = lerp(start.y, end.y, s);
+    }
+    Leg {
+        kind,
+        points: [start, mid, end],
+        lengths,
+    }
+}
+
+/// Punkt bei Anteil `f` (0 = Start, 1 = Ziel; außerhalb wird begrenzt). Der
+/// Anteil wird nach der waagerechten Länge der Stücke aufgeteilt; die Höhe
+/// folgt linear dem Anteil (eben: konstant, Treppe: eine Schräge).
+pub fn point_on_leg(leg: &Leg, f: f32) -> LegPoint {
+    let f = if f.is_nan() { 0.0 } else { f.clamp(0.0, 1.0) };
+    let [a, m, b] = leg.points;
+    let total = leg.lengths[0] + leg.lengths[1];
+    let y = lerp(a.y, b.y, f);
+    let (segment, p0, p1, s) = if total <= 0.0 {
+        (u8::from(f >= 0.5), a, b, f)
+    } else {
+        let along = f * total;
+        if along < leg.lengths[0] || leg.lengths[1] <= 0.0 {
+            let s = if leg.lengths[0] > 0.0 {
+                (along / leg.lengths[0]).min(1.0)
+            } else {
+                1.0
+            };
+            (0, a, m, s)
+        } else {
+            let s = ((along - leg.lengths[0]) / leg.lengths[1]).clamp(0.0, 1.0);
+            (1, m, b, s)
+        }
+    };
+    let position = Vec3::new(lerp(p0.x, p1.x, s), y, lerp(p0.z, p1.z, s));
+    let len = horizontal_length(p0, p1);
+    let direction = if len > 0.0 {
+        Vec3::new((p1.x - p0.x) / len, 0.0, (p1.z - p0.z) / len)
+    } else {
+        Vec3::ZERO
+    };
+    LegPoint {
+        position,
+        direction,
+        segment,
+    }
+}
+
+/// Anteil einer Kante zur Zeit `t` (Ticks als Kommazahl): Abfahrt
+/// `d = leg_arrival − cost_ticks`, `f = clamp((t − d) / cost_ticks, 0, 1)`.
+/// Bei `t ≥ leg_arrival` ist der Anteil 1.
+pub fn leg_fraction(t: f64, leg_arrival: u64, cost_ticks: u64) -> f32 {
+    let cost = cost_ticks.max(1);
+    let depart = leg_arrival.saturating_sub(cost) as f64;
+    ((t - depart) / cost as f64).clamp(0.0, 1.0) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graph::PlaceGraph;
+
+    const AGENT: AgentId = AgentId(7);
+
+    fn dist(a: Vec3, b: Vec3) -> f32 {
+        let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
+        (dx * dx + dy * dy + dz * dz).sqrt()
+    }
+
+    /// Rechteck aus Rasterzellen (0,5 m) wie in `mini.ron`.
+    fn grid(x: i32, y: i32, w: i32, h: i32, floor: i8) -> PlaceRect {
+        let m = |c: i32| c as f32 * 0.5;
+        PlaceRect::new(m(x), m(y), m(x + w), m(y + h), floor)
+    }
+
+    #[test]
+    fn splitmix64_reference_vector() {
+        // Referenzfolge von SplitMix64 ab Zustand 0 (Vigna); dieselben Werte
+        // wie `city_sim::determinism::splitmix64` (Abgleich in `city_scene`).
+        assert_eq!(splitmix64(0), 0xE220_A839_7B1D_CDAF);
+        assert_eq!(splitmix64(0x9E37_79B9_7F4A_7C15), 0x6E78_9E6A_A1B9_65F4);
+    }
+
+    #[test]
+    fn standpoint_stays_in_rect_on_grid() {
+        let rects = [
+            grid(10, -10, 6, 10, 2),  // Bad a_flat_5: 3 × 5 m
+            grid(0, -24, 16, 14, 2),  // Wohnzimmer a_flat_5: 8 × 7 m
+            grid(16, -24, 8, 24, 0),  // Treppenhaus: 4 × 12 m
+            grid(0, 6, 132, 14, 0),   // Straße: 66 × 7 m
+            grid(0, 0, 2, 2, 0),      // 1 × 1 m: kein Platz für Versatz
+            grid(-20, 30, 3, 40, -1), // 1,5 × 20 m im Keller
+        ];
+        for (i, rect) in rects.iter().enumerate() {
+            let c = rect.center();
+            let mut seen = std::collections::BTreeSet::new();
+            for agent in 0..200 {
+                let place = PlaceId(i as u32 * 31 + 5);
+                let p = standpoint(AgentId(agent), place, rect);
+                // Fest und zustandslos.
+                assert_eq!(p, standpoint(AgentId(agent), place, rect));
+                assert_eq!(p.y, floor_y(rect.floor));
+                let (dx, dz) = (p.x - c.x, p.z - c.z);
+                assert!(dx.abs() <= STANDPOINT_MAX_OFFSET_M && dz.abs() <= STANDPOINT_MAX_OFFSET_M);
+                assert!(
+                    p.x >= rect.min_x + STANDPOINT_MARGIN_M || dx == 0.0,
+                    "{rect:?} {p:?}"
+                );
+                assert!(
+                    p.x <= rect.max_x - STANDPOINT_MARGIN_M || dx == 0.0,
+                    "{rect:?} {p:?}"
+                );
+                assert!(
+                    p.z >= rect.min_z + STANDPOINT_MARGIN_M || dz == 0.0,
+                    "{rect:?} {p:?}"
+                );
+                assert!(
+                    p.z <= rect.max_z - STANDPOINT_MARGIN_M || dz == 0.0,
+                    "{rect:?} {p:?}"
+                );
+                assert!(rect.contains_plan(p, 0.0));
+                assert_eq!((dx / STANDPOINT_STEP_M).fract(), 0.0);
+                assert_eq!((dz / STANDPOINT_STEP_M).fract(), 0.0);
+                seen.insert(((dx * 4.0) as i32, (dz * 4.0) as i32));
+            }
+            // Der Versatz streut, wo Platz ist.
+            if i < 4 {
+                assert!(seen.len() > 20, "{rect:?}: {}", seen.len());
+            } else if i == 4 {
+                assert_eq!(seen.len(), 1);
+            }
+        }
+        // Der Versatz nutzt die volle Breite: ±1,5 m in großen Rechtecken,
+        // ±1,0 m im 3 m breiten Bad.
+        let street = grid(0, 6, 132, 14, 0);
+        let max = (0..500)
+            .map(|a| (standpoint(AgentId(a), PlaceId(1), &street).x - street.center().x).abs())
+            .fold(0.0_f32, f32::max);
+        assert_eq!(max, 1.5);
+        let bath = grid(10, -10, 6, 10, 2);
+        let max = (0..500)
+            .map(|a| (standpoint(AgentId(a), PlaceId(1), &bath).x - bath.center().x).abs())
+            .fold(0.0_f32, f32::max);
+        assert_eq!(max, 1.0);
+    }
+
+    #[test]
+    fn standpoint_depends_on_agent_and_place() {
+        let rect = grid(0, -24, 16, 14, 2);
+        let a = standpoint(AgentId(1), PlaceId(10), &rect);
+        let distinct_agents = (2..40)
+            .filter(|&n| standpoint(AgentId(n), PlaceId(10), &rect) != a)
+            .count();
+        let distinct_places = (11..50)
+            .filter(|&n| standpoint(AgentId(1), PlaceId(n), &rect) != a)
+            .count();
+        assert!(distinct_agents > 30 && distinct_places > 30);
+    }
+
+    /// Kosten aus `tools/edges.py` (Entwurf M3 §1.4, gleiche Formel wie
+    /// `compute_portal_cost`) für Kanten auf dem Weg des Bäckers. Der
+    /// Abgleich mit allen Kanten des Ortsgraphen von `mini` steht in
+    /// `city_scene` (`portal_costs_match_place_graph`).
+    #[test]
+    fn portal_cost_matches_reference_values() {
+        let sidewalk_a = grid(0, 0, 44, 6, 0);
+        let main_street = grid(0, 6, 132, 14, 0);
+        let sidewalk_d = grid(0, 20, 46, 6, 0);
+        let bakehouse = grid(16, 26, 12, 14, 0);
+        let stairs_0 = grid(16, -24, 8, 24, 0);
+        let stairs_1 = grid(16, -24, 8, 24, 1);
+        let door = EdgeKind::Door;
+        let walk = EdgeKind::Sidewalk;
+        let cost = |k, a, b, p| portal_cost_ticks(k, a, b, Some(p)).unwrap();
+        assert_eq!(cost(door, &stairs_0, &sidewalk_a, (10.0, 0.0)), 125);
+        assert_eq!(cost(walk, &sidewalk_a, &main_street, (11.0, 3.0)), 380);
+        assert_eq!(cost(walk, &main_street, &sidewalk_d, (11.0, 10.0)), 382);
+        assert_eq!(cost(door, &sidewalk_d, &bakehouse, (11.0, 13.0)), 81);
+        // Treppe: nur die Höhe (Portal im Mittelpunkt), 3 m bei 60 %.
+        assert_eq!(
+            cost(EdgeKind::Stairs, &stairs_1, &stairs_0, (10.0, -6.0)),
+            80
+        );
+        // Richtung egal.
+        assert_eq!(cost(walk, &main_street, &sidewalk_a, (11.0, 3.0)), 380);
+        // Ohne Portal-Geometrie keine Kosten.
+        assert_eq!(
+            portal_cost_ticks(EdgeKind::Tram, &sidewalk_a, &main_street, None),
+            None
+        );
+        assert_eq!(
+            portal_cost_ticks(door, &stairs_0, &stairs_1, Some((10.0, -6.0))),
+            None
+        );
+        assert_eq!(
+            portal_cost_ticks(EdgeKind::Stairs, &sidewalk_a, &main_street, None),
+            None
+        );
+        // Ohne Position: Gerade zwischen den Mittelpunkten (11 | 1,5) und
+        // (11,5 | 11,5).
+        assert_eq!(
+            portal_cost_ticks(walk, &sidewalk_a, &sidewalk_d, None),
+            Some(walk_cost_ticks((0.25_f64 + 100.0).sqrt()))
+        );
+    }
+
+    /// Die Kosten des gewählten Portals sind das Minimum der Kanten, die ein
+    /// Ortsgraph mit denselben Kosten je Portal bekäme (`connect` je Portal
+    /// wie in `DistrictLayout::compile`).
+    #[test]
+    fn cheapest_portal_matches_graph_minimum() {
+        let a = grid(0, 0, 20, 10, 0);
+        let b = grid(20, 0, 20, 10, 0);
+        let options = [
+            PortalOption {
+                index: 0,
+                kind: EdgeKind::Door,
+                position: Some((10.0, 0.5)),
+            },
+            PortalOption {
+                index: 1,
+                kind: EdgeKind::Door,
+                position: Some((10.0, 2.5)),
+            },
+            PortalOption {
+                index: 2,
+                kind: EdgeKind::Passage,
+                position: Some((10.0, 4.5)),
+            },
+        ];
+        let (pa, pb) = (PlaceId(1), PlaceId(2));
+        let mut graph = PlaceGraph::new();
+        for o in &options {
+            let c = portal_cost_ticks(o.kind, &a, &b, o.position).unwrap();
+            graph.connect(pa, pb, o.kind, c);
+        }
+        let min = graph
+            .neighbors(pa)
+            .iter()
+            .filter(|e| e.to == pb)
+            .map(|e| e.cost_ticks)
+            .min();
+        let (best, cost) = cheapest_portal(&a, &b, options).unwrap();
+        assert_eq!(Some(cost), min);
+        assert_eq!(
+            best.index, 1,
+            "Portal auf Höhe der Mittelpunkte ist am kürzesten"
+        );
+    }
+
+    #[test]
+    fn cheapest_portal_tie_break_is_smallest_index() {
+        let a = grid(0, 0, 20, 10, 0);
+        let b = grid(20, 0, 20, 10, 0);
+        // Spiegelbildlich zur Mittellinie z = 2,5: gleiche Kosten.
+        let north = PortalOption {
+            index: 4,
+            kind: EdgeKind::Door,
+            position: Some((10.0, 1.0)),
+        };
+        let south = PortalOption {
+            index: 9,
+            kind: EdgeKind::Door,
+            position: Some((10.0, 4.0)),
+        };
+        assert_eq!(
+            portal_cost_ticks(north.kind, &a, &b, north.position),
+            portal_cost_ticks(south.kind, &a, &b, south.position)
+        );
+        assert_eq!(cheapest_portal(&a, &b, [south, north]).unwrap().0.index, 4);
+        assert_eq!(cheapest_portal(&a, &b, [north, south]).unwrap().0.index, 4);
+        // Tram zählt nicht, auch nicht als einziger Kandidat.
+        let tram = PortalOption {
+            index: 0,
+            kind: EdgeKind::Tram,
+            position: None,
+        };
+        assert_eq!(cheapest_portal(&a, &b, [tram, south]).unwrap().0.index, 9);
+        assert_eq!(cheapest_portal(&a, &b, [tram]), None);
+    }
+
+    fn door_leg() -> Leg {
+        let living = grid(0, -24, 16, 14, 2);
+        let bath = grid(10, -10, 6, 10, 2);
+        leg_polyline(
+            AGENT,
+            (PlaceId(3), &living),
+            (PlaceId(4), &bath),
+            EdgeKind::Door,
+            Some((6.5, -5.0)),
+        )
+    }
+
+    #[test]
+    fn leg_starts_and_ends_at_standpoints() {
+        let living = grid(0, -24, 16, 14, 2);
+        let bath = grid(10, -10, 6, 10, 2);
+        let leg = door_leg();
+        let start = standpoint(AGENT, PlaceId(3), &living);
+        let end = standpoint(AGENT, PlaceId(4), &bath);
+        assert_eq!(point_on_leg(&leg, 0.0).position, start);
+        assert_eq!(point_on_leg(&leg, 1.0).position, end);
+        // Begrenzt außerhalb von [0, 1].
+        assert_eq!(point_on_leg(&leg, 1.5).position, end);
+        assert_eq!(point_on_leg(&leg, -0.5).position, start);
+        assert_eq!(leg.points[1], Vec3::new(6.5, floor_y(2), -5.0));
+        // Am Übergang der Stücke liegt der Portalpunkt.
+        let total = leg.lengths[0] + leg.lengths[1];
+        let at_portal = point_on_leg(&leg, leg.lengths[0] / total);
+        assert!(dist(at_portal.position, leg.points[1]) < 1e-4);
+    }
+
+    #[test]
+    fn leg_position_is_continuous_and_uniform() {
+        let leg = door_leg();
+        let total = leg.lengths[0] + leg.lengths[1];
+        let n = 1000;
+        let mut prev = point_on_leg(&leg, 0.0);
+        for i in 1..=n {
+            let p = point_on_leg(&leg, i as f32 / n as f32);
+            let step = dist(prev.position, p.position);
+            // Stetig: kein Sprung, auch nicht am Portal (dort schneidet der
+            // Schritt die Ecke ab und ist etwas kürzer).
+            assert!(step <= total / n as f32 + 1e-4, "Schritt {i}: {step}");
+            // Gleiches Tempo auf beiden Stücken: Schrittweite = Länge / n.
+            if p.segment == prev.segment {
+                assert!(
+                    (step - total / n as f32).abs() < 1e-4,
+                    "Schritt {i}: {step}"
+                );
+            }
+            prev = p;
+        }
+    }
+
+    #[test]
+    fn direction_follows_segment() {
+        let leg = door_leg();
+        let first = point_on_leg(&leg, 0.01);
+        let second = point_on_leg(&leg, 0.99);
+        assert_eq!((first.segment, second.segment), (0, 1));
+        for lp in [first, second] {
+            let len = (lp.direction.x * lp.direction.x + lp.direction.z * lp.direction.z).sqrt();
+            assert!((len - 1.0).abs() < 1e-5);
+            assert_eq!(lp.direction.y, 0.0);
+        }
+        // Zweites Stück: vom Portal (6,5 | −5) nach Süden ins Bad.
+        assert!(second.direction.z > 0.0);
+    }
+
+    #[test]
+    fn stairs_change_height_linearly() {
+        let upper = grid(16, -24, 8, 24, 2);
+        let lower = grid(16, -24, 8, 24, 1);
+        let leg = leg_polyline(
+            AGENT,
+            (PlaceId(20), &upper),
+            (PlaceId(21), &lower),
+            EdgeKind::Stairs,
+            Some((10.0, -6.0)),
+        );
+        assert_eq!(leg.points[0].y, 6.0);
+        assert_eq!(leg.points[2].y, 3.0);
+        let n = 100;
+        let mut prev = f32::INFINITY;
+        for i in 0..=n {
+            let f = i as f32 / n as f32;
+            let y = point_on_leg(&leg, f).position.y;
+            assert!((y - (6.0 - 3.0 * f)).abs() < 1e-5, "f = {f}: {y}");
+            assert!(y <= prev);
+            prev = y;
+        }
+        // Der Portalpunkt liegt auf der Schräge.
+        let total = leg.lengths[0] + leg.lengths[1];
+        let s = if total > 0.0 {
+            leg.lengths[0] / total
+        } else {
+            0.5
+        };
+        assert!((leg.points[1].y - (6.0 - 3.0 * s)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn stairs_without_horizontal_length_still_climb() {
+        // Ein Rechteck ohne Platz für Versatz: beide Standpunkte im
+        // Mittelpunkt, Portal ebenda.
+        let lower = grid(0, 0, 2, 2, 0);
+        let upper = grid(0, 0, 2, 2, 1);
+        let leg = leg_polyline(
+            AGENT,
+            (PlaceId(1), &lower),
+            (PlaceId(2), &upper),
+            EdgeKind::Stairs,
+            Some((0.5, 0.5)),
+        );
+        assert_eq!(leg.lengths, [0.0, 0.0]);
+        assert_eq!(point_on_leg(&leg, 0.25).position, Vec3::new(0.5, 0.75, 0.5));
+        assert_eq!(point_on_leg(&leg, 1.0).position, Vec3::new(0.5, 3.0, 0.5));
+        assert_eq!(point_on_leg(&leg, 0.25).direction, Vec3::ZERO);
+    }
+
+    #[test]
+    fn leg_without_portal_position_goes_straight() {
+        let a = grid(0, 0, 20, 10, 0);
+        let b = grid(20, 0, 20, 10, 0);
+        let leg = leg_polyline(
+            AGENT,
+            (PlaceId(1), &a),
+            (PlaceId(2), &b),
+            EdgeKind::Sidewalk,
+            None,
+        );
+        let [s, m, e] = leg.points;
+        assert!((m.x - (s.x + e.x) * 0.5).abs() < 1e-6 && (m.z - (s.z + e.z) * 0.5).abs() < 1e-6);
+        assert!((leg.lengths[0] - leg.lengths[1]).abs() < 1e-4);
+    }
+
+    #[test]
+    fn leg_ends_at_destination() {
+        // Kante mit 100 Ticks, Ankunft bei Tick 1 000: Abfahrt 900.
+        assert_eq!(leg_fraction(900.0, 1_000, 100), 0.0);
+        assert_eq!(leg_fraction(850.0, 1_000, 100), 0.0);
+        assert_eq!(leg_fraction(950.0, 1_000, 100), 0.5);
+        assert_eq!(leg_fraction(1_000.0, 1_000, 100), 1.0);
+        assert_eq!(leg_fraction(1_000.5, 1_000, 100), 1.0);
+        assert_eq!(leg_fraction(5_000.0, 1_000, 100), 1.0);
+        // Kosten 0 zählen wie 1 (`leg_ticks.max(1)` in der Ausführung),
+        // Abfahrt vor Tick 0 wird nicht negativ.
+        assert_eq!(leg_fraction(9.5, 10, 0), 0.5);
+        assert_eq!(leg_fraction(0.0, 5, 100), 0.0);
+        let leg = door_leg();
+        let f = leg_fraction(1_000.0, 1_000, 100);
+        assert_eq!(point_on_leg(&leg, f).position, leg.points[2]);
+    }
+}

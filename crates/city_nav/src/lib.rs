@@ -3,9 +3,12 @@
 //! - **Ebene A:** [`PlaceGraph`] – Räume als Knoten, Türen/Treppen/Tram als Kanten.
 //! - **Ebene B:** lokales Navmesh hinter dem Trait [`NavBackend`]. Das konkrete
 //!   Backend kommt als Adapter-Crate `city_nav_<backend>` nach dem Spike in Phase 0.
+//! - [`motion`]: Standpunkte je (Agent, Ort) und Kantenwege über den
+//!   Portalpunkt, reine Geometrie für Darstellung und Simulation (M3).
 
 mod backend;
 mod graph;
+pub mod motion;
 
 pub use backend::{
     AgentShape, NavBackend, NavBuildInput, NavError, NavMeshData, NavPath, NavSettings, TileId,
