@@ -443,3 +443,85 @@ fn one_roof_per_building() {
         }
     }
 }
+
+/// Meter mit zwei Nachkommastellen aus ganzen Zentimetern.
+fn meters(mm: i32) -> String {
+    let cm = (f64::from(mm) / 10.0).round() as i64;
+    let sign = if cm < 0 { "-" } else { "" };
+    format!("{sign}{}.{:02}", cm.abs() / 100, cm.abs() % 100)
+}
+
+/// Box-Liste von `mini` als Text: Art, Gebäude, Stockwerk, Ort, min, max
+/// (Welt X, Y, Z in Metern, auf cm gerundet). Jede Änderung der Geometrie
+/// wird so im PR sichtbar.
+#[test]
+fn mini_boxes_snapshot() {
+    let reg = registry();
+    let (_, layout) = mini(&reg);
+    let gb = graybox(&reg);
+    let mut counts = std::collections::BTreeMap::new();
+    for b in &gb.boxes {
+        *counts.entry(b.kind.name()).or_insert(0_usize) += 1;
+    }
+    let mut out = format!("{} Boxen:", gb.boxes.len());
+    for (kind, n) in &counts {
+        out.push_str(&format!(" {kind} {n},"));
+    }
+    out.pop();
+    out.push('\n');
+    out.push_str(&format!(
+        "{} Öffnungen, {} Treppen, {} Lücken, {} Befunde\n",
+        gb.openings.len(),
+        gb.stairs.len(),
+        gb.holes.len(),
+        gb.findings.len()
+    ));
+    for f in &gb.findings {
+        out.push_str(&format!("Befund: {f}\n"));
+    }
+    for b in &gb.boxes {
+        let place = b
+            .place
+            .map(|p| layout.place_key(p).expect("Ort im Layout"))
+            .unwrap_or("-");
+        let [x0, y0, z0] = b.min_mm.map(meters);
+        let [x1, y1, z1] = b.max_mm.map(meters);
+        out.push_str(&format!(
+            "{:<7} {:<16} {:+} {:<20} ({x0}, {y0}, {z0}) .. ({x1}, {y1}, {z1})\n",
+            b.kind.name(),
+            b.building.as_deref().unwrap_or("-"),
+            b.floor,
+            place,
+        ));
+    }
+    insta::assert_snapshot!("mini_boxes", out);
+}
+
+/// Zweimal erzeugt ergibt dieselbe Liste; sie ist sortiert und hängt nicht
+/// von der Reihenfolge der Räume und Portale in der Definition ab.
+#[test]
+fn boxes_are_sorted_and_deterministic() {
+    let reg = registry();
+    let (def, layout) = mini(&reg);
+    let first = city_graybox::build(def, layout);
+    let second = city_graybox::build(def, layout);
+    assert_eq!(first, second);
+
+    let mut sorted = first.boxes.clone();
+    city_graybox::boxes::sort_boxes(&mut sorted);
+    assert_eq!(sorted, first.boxes);
+
+    let mut reversed = def.clone();
+    reversed.buildings.reverse();
+    for b in &mut reversed.buildings {
+        b.units.reverse();
+        for u in &mut b.units {
+            u.rooms.reverse();
+        }
+    }
+    reversed.outdoor.reverse();
+    reversed.portals.reverse();
+    let other = city_graybox::build(&reversed, layout);
+    assert_eq!(other.boxes, first.boxes);
+    assert_eq!(other.findings, first.findings);
+}
