@@ -479,14 +479,21 @@ fn mini_without_household_tasks_stays_default() {
     // Unterwegs kann ein Bewohner auf eigene Faust einkaufen
     // (`shop.buy_bread` hat kein `household`) und satt einlagern
     // (`satiated_buyer_stores_bread_hungry_buyer_eats`). Was ein Haushalt
-    // danach besitzt, ist deshalb höchstens das Bezahlte.
-    let mut paid: BTreeMap<String, u32> = BTreeMap::new();
+    // danach besitzt, ist deshalb je Ware höchstens das, was seine
+    // Mitglieder bezahlt haben.
+    let mut paid: BTreeMap<(HouseholdId, String), u32> = BTreeMap::new();
     for hour in 1..=30 {
         sim.run_until(SimTime::at(0, hour, 0), true);
         for event in sim.drain_task_events() {
             if let TaskEventKind::GoodsPaid { goods, .. } = event.kind {
+                let entity = sim.world().resource::<AgentIndex>().0[&event.agent];
+                let Some(AccountId::Household(hh)) =
+                    crate::economy::household_account(sim.world(), entity)
+                else {
+                    panic!("Käufer {} ohne Haushalt", event.agent);
+                };
                 for (good, qty) in goods {
-                    *paid.entry(good).or_default() += qty;
+                    *paid.entry((hh, good)).or_default() += qty;
                 }
             }
         }
@@ -494,18 +501,25 @@ fn mini_without_household_tasks_stays_default() {
     assert!(sim.world().resource::<ChoreRules>().kinds.is_empty());
     assert_eq!(chores(&sim), &HouseholdChores::default());
     let (own, equipment) = split_equipment(&sim);
-    let mut owned: BTreeMap<String, u32> = BTreeMap::new();
-    for (_, _, item) in &own {
-        *owned.entry(item.good.clone()).or_default() += item.qty;
+    let mut owned: BTreeMap<(HouseholdId, String), u32> = BTreeMap::new();
+    for (_, hh, item) in &own {
+        *owned.entry((*hh, item.good.clone())).or_default() += item.qty;
     }
-    for (good, qty) in &owned {
+    for (key, qty) in &owned {
         assert!(
-            *qty <= paid.get(good).copied().unwrap_or(0),
-            "{good}: {qty} im Besitz, bezahlt {paid:?}"
+            *qty <= paid.get(key).copied().unwrap_or(0),
+            "{key:?}: {qty} im Besitz, bezahlt {paid:?}"
         );
     }
-    // Gekaufte Posten haben neuere IDs als die Ausrüstung.
+    // Jeder Posten im Besitz ist erst nach dem Bevölkern entstanden, also
+    // neuer als die Ausrüstung des Handwerkers.
     assert_equipment(&sim, &Vec::new(), &equipment);
+    for (id, _, item) in &own {
+        assert!(
+            equipment.iter().all(|(e, ..)| e < id),
+            "{item:?} älter als die Ausrüstung"
+        );
+    }
 }
 
 /// Der Zustand geht in `state_hash` ein.
