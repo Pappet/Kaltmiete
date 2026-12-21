@@ -39,8 +39,9 @@ und `--tick` setzen eine andere Startzeit.
    Darstellung (`scene_time = now − 1 + Anteil`).
 4. „Max“ (`TimeScale::Headless`) rechnet in Stücken von 600 Ticks
    (5 Spielminuten), bis 8 ms Wanduhr je Frame verbraucht sind.
-5. Höchstens 4 s Spielzeit-Gegenwert je Frame; der Überschuss nach einem
-   Hänger wird verworfen und gezählt.
+5. Höchstens `4 × ticks_per_real_second` Ticks je Frame (4 s Echtzeit,
+   bei 1× also 96 Ticks); der Überschuss nach einem Hänger wird verworfen
+   und gezählt.
 
 **Abweichung vom Projektplan:** Der Takt läuft in `Update`, nicht im
 `FixedUpdate`. Die Tickzahl folgt aus Wanduhr und Zeitfaktor;
@@ -88,16 +89,17 @@ endet mit einer Flug- oder Kamerapunkt-Taste.
 - **egui für Overlay und Beschriftung:** schneller gebaut, landet aber nicht
   im Aufnahme-Bild und widerspricht 3.9.
 - **Start 04:30 (E18):** Der Bäcker mit Seed 1 steht um 03:46 auf und geht
-  um 04:47 los. 03:30 zeigt Aufstehen, Bad und Aufbruch bei 5× nach etwa
-  4 Minuten; bei 04:30 sähe man nur noch den Weg.
+  um 04:47 los. Bei 5× ist eine Sekunde eine Spielminute; ab 03:30 steht er
+  nach etwa 16 s auf und bricht nach etwa 77 s auf. Bei 04:30 sähe man
+  vom Morgen in der Wohnung nur noch die letzten Minuten.
 
 ## Folgen
 
 - Die Simulation bleibt unverändert; Hashes und Snapshots sind gleich.
 - Erkenntnisse aus der Serie:
   - Der Treppenabschnitt ist in LOD 2 ein gerader Weg durch die
-    Treppengeometrie; zeitweise steckt die Kapsel unter dem Lauf. Erst
-    3.4 (Wege über `city_nav_grid`) löst das.
+    Treppengeometrie; zeitweise steckt die Kapsel unter dem Lauf. Weil
+    LOD 0 in 3.4 derselben Polylinie folgt, bleibt das offen (F7).
   - Der Umweg über die Straßenmitte (#115, F7) ist deutlich sichtbar: Für
     7 m Querung läuft der Bäcker zur Mitte bei x = 33,5 und zurück.
   - Zwei Bewohner heißen Peter; die Beschriftung zeigt nur Vornamen.

@@ -106,8 +106,8 @@ den Bild-Tasten; nur in der Aufnahmeserie folgt er mit `auto` dem Agenten.
 
 Das Overlay oben links zeigt Wochentag, Uhrzeit, Zeitfaktor, Schnitt,
 sichtbare Bewohner, unterwegs, in der Außenwelt, Tick und FPS. Max rechnet
-je Frame höchstens 8 ms; nach einem Hänger werden mehr als 4 s Spielzeit je
-Frame verworfen.
+je Frame höchstens 8 ms; nach einem Hänger werden mehr Ticks als 4 s
+Echtzeit beim gewählten Zeitfaktor je Frame verworfen.
 
 **Aufnahmeserie** (Simulation steht zwischen den Bildern, jede Zeile setzt
 Zeit, Kamera und Schnitt):
