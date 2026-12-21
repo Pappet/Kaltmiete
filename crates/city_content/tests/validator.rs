@@ -181,6 +181,8 @@ fn rule_numbers_follow_projektplan() {
     assert_eq!(Rule::StaffRooms.number(), Some(8));
     assert_eq!(Rule::Duties.number(), Some(9));
     assert_eq!(Rule::Capacity.number(), Some(12));
+    assert_eq!(Rule::Placement.number(), Some(10));
+    assert_eq!(Rule::Placement.to_string(), "Regel 10");
     assert_eq!(Rule::Schema.number(), None);
     assert_eq!(Rule::Capacity.to_string(), "Regel 12");
 }
@@ -486,6 +488,7 @@ fn rule_6_unknown_object_type() {
             object_type: "ghost_object".into(),
             condition: None,
             broken: None,
+            pose: None,
         });
     let report = report_for(def);
     assert_only(&report, Rule::ObjectTypes, &["fx_ghost"]);
@@ -597,6 +600,7 @@ fn rule_9_business_without_staff_is_a_warning() {
                 object_type: "bakery_display".into(),
                 condition: None,
                 broken: None,
+                pose: None,
             });
         let mut v = validator();
         let produced = |good: &str| city_content::OfferDef {
@@ -896,6 +900,7 @@ fn placed_object_start_state_is_checked() {
         object_type: "standing_table".into(),
         condition: Some(100),
         broken: Some(false),
+        pose: None,
     });
     // Die Toilette führt `broken`, hat aber keine Reparatur; heil ist sie
     // erlaubt.
@@ -904,12 +909,14 @@ fn placed_object_start_state_is_checked() {
         object_type: "toilet".into(),
         condition: None,
         broken: Some(true),
+        pose: None,
     });
     living.objects.push(PlacedObjectDef {
         id: "fx_toilet_whole".into(),
         object_type: "toilet".into(),
         condition: None,
         broken: Some(false),
+        pose: None,
     });
     let report = report_for(def);
     assert_only(

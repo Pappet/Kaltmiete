@@ -894,14 +894,20 @@ DistrictDef(
                             capacity: 10,
                             objects: [
                                 PlacedObjectDef(id: "bakery_radiator", object_type: "radiator"),
-                                PlacedObjectDef(id: "bakery_counter_1", object_type: "bakery_counter"),
+                                // Posen (Issue #116): Theken als Reihe vor der Südwand, Kundenseite nach
+                                // Norden; das Personal steht zwischen Theke und Wand und kommt an der
+                                // Ostseite aus der Backstube. Alles ohne Pose stellt die Automatik.
+                                PlacedObjectDef(id: "bakery_counter_1", object_type: "bakery_counter", pose: Some(PoseDef(x: 1.5, y: 18.4, rot: 180))),
                                 // Zweite Theke (Issue #51, O8): Füllarbeit für beide Bäcker,
                                 // wenn nichts zu backen ist (`ShiftAttendance`).
-                                PlacedObjectDef(id: "bakery_counter_2", object_type: "bakery_counter"),
-                                PlacedObjectDef(id: "bakery_queue_1", object_type: "queue"),
+                                PlacedObjectDef(id: "bakery_counter_2", object_type: "bakery_counter", pose: Some(PoseDef(x: 3.7, y: 18.4, rot: 180))),
+                                // Schlange quer vor den Theken, w1 im Osten (x 5,2) bis w6 (x 1,7), y 16,6;
+                                // längs reichte sie bei 7 m Tiefe bis in die Straßentür.
+                                PlacedObjectDef(id: "bakery_queue_1", object_type: "queue", pose: Some(PoseDef(x: 6.4, y: 16.6, rot: 270))),
                                 // Ware und Essplätze (Issue #49, F7).
-                                PlacedObjectDef(id: "bakery_display_1", object_type: "bakery_display"),
-                                PlacedObjectDef(id: "bakery_display_2", object_type: "bakery_display"),
+                                // Brotregale an der Westwand, Kundenseite nach Osten.
+                                PlacedObjectDef(id: "bakery_display_1", object_type: "bakery_display", pose: Some(PoseDef(x: 0.35, y: 14.8, rot: 90))),
+                                PlacedObjectDef(id: "bakery_display_2", object_type: "bakery_display", pose: Some(PoseDef(x: 0.35, y: 16.2, rot: 90))),
                                 PlacedObjectDef(id: "bakery_table_1", object_type: "standing_table"),
                                 PlacedObjectDef(id: "bakery_table_2", object_type: "standing_table"),
                             ],
@@ -965,9 +971,12 @@ DistrictDef(
                             capacity: 6,
                             objects: [
                                 PlacedObjectDef(id: "kiosk_radiator", object_type: "radiator"),
-                                PlacedObjectDef(id: "kiosk_counter_1", object_type: "kiosk_counter"),
-                                PlacedObjectDef(id: "kiosk_counter_2", object_type: "kiosk_counter"),
-                                PlacedObjectDef(id: "kiosk_queue_1", object_type: "queue"),
+                                // Posen (Issue #116): Theken links und rechts der Lagertür vor der
+                                // Südwand, der Gang zum Lager bleibt frei.
+                                PlacedObjectDef(id: "kiosk_counter_1", object_type: "kiosk_counter", pose: Some(PoseDef(x: 16.3, y: 17.6, rot: 180))),
+                                PlacedObjectDef(id: "kiosk_counter_2", object_type: "kiosk_counter", pose: Some(PoseDef(x: 20.7, y: 17.6, rot: 180))),
+                                // Schlange quer, w1 bei x 16,4 an Theke 1 bis w6 bei x 19,9, y 15,6.
+                                PlacedObjectDef(id: "kiosk_queue_1", object_type: "queue", pose: Some(PoseDef(x: 15.2, y: 15.6, rot: 90))),
                                 // Ware und Essplatz (Issue #49, F7); zwei Stehtische
                                 // gegen den Abbruch nach dem Bezahlen (O25, E4 in
                                 // Notiz 0025).

@@ -54,11 +54,15 @@ cargo run --release -p city_view -- --cam haus_a --floor 0
 | F1–F6 | Kamerapunkte `uebersicht`, `haus_a`, `strasse`, `baeckerei`, `hof`, `treppenhaus` (senkrecht von oben); die Ziffern bleiben für den Zeitfaktor (3.3) frei |
 | Bild↓ / Bild↑ (oder F / R) | Stockwerk-Schnitt: alle → 3. OG → … → EG → Keller und zurück |
 | C | Decken und Dächer ein- und ausblenden |
+| M | Möbel ein- und ausblenden (ab 3.1b) |
+| N | Slot-Marker ein- und ausblenden (ab 3.1b) |
+| G | Kollider als Drahtgitter ein- und ausblenden (ab 3.1b) |
 
 Optionen: `--cam NAME|x,y,z,yaw,pitch` (Meter, Grad; `yaw` 0° = Blick nach
 Norden), `--floor N|alle`, `--decken` (Decken und Dächer von Anfang an),
 `--size BxH`, `--msaa 1|4`, `--no-shadows`, `--frames N` (Mindestzahl Frames
-vor der Aufnahme, höchstens 10 000).
+vor der Aufnahme, höchstens 10 000), `--keine-moebel`, `--slots`, `--kollider`
+(siehe unten).
 
 **Aufnahme ohne Fenster** (Container, CI; Lavapipe aus `mesa-vulkan-drivers`):
 
@@ -94,7 +98,7 @@ cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
 | --- | --- |
 | 1 / 2 / 3 / 4 / 5 | Zeitfaktor 1× / 5× / 20× / 120× / Max (als `SetTimeScale`-Intent) |
 | Leertaste | Pause und weiter (kein Intent) |
-| L | Beschriftungen ein- und ausblenden |
+| L | Beschriftungen ein- und ausblenden (Bewohner und Möbel) |
 | F1–F6, W A S D Q E | wie oben; beenden auch die Folgekamera |
 
 Weitere Optionen: `--content ORDNER`, `--scenario DATEI` (sonst Mini-Viertel
@@ -133,3 +137,30 @@ nicht und werden abgelehnt.
 `opt-level 3`, 1280 × 720, MSAA 4, Schatten an): etwa 90 ms je Frame in der
 Übersicht, 110 ms nah an der Bäckerei. Für echte GPUs sagt das nichts; die
 Messung nach F9 folgt in 3.9.
+
+## `city_view`: Möbel, Slot-Marker und Kollider (ab 3.1b)
+
+Die Möbel kommen aus der automatischen Platzierung in `city_graybox`
+(Notiz 0035): je Objekt ein Quader in der Farbe seiner Möbelart (Schlafen,
+Sanitär, Küche, Sitzen, Laden, Heizung, Straße) mit einer dunklen Leiste oben
+an der Vorderseite. Sie folgen dem Stockwerk-Schnitt; in der Nähe (bis 15 m)
+steht der Name des Objekttyps darüber, geschaltet mit Taste `L`. Eine
+Möbel-Beschriftung, die die eines Bewohners überdecken würde, entfällt;
+Punktobjekte ohne Quader (Warteschlange) sind nur mit den Slot-Markern
+beschriftet.
+
+| Taste | Schalter | Wirkung |
+| --- | --- | --- |
+| M | `--keine-moebel` | Möbel und ihre Beschriftungen aus- und einblenden (Standard: an) |
+| N | `--slots` | Slot-Marker: flache Platte mit Nase in Blickrichtung, grau = alle, blau = Personal, grün = Kundschaft; Slots auf einem Objekt (Bett, Sofa) sitzen auf seiner Oberkante (Standard: aus) |
+| G | `--kollider` | statische Kollider als Drahtgitter (Avian), nur für die Stockwerke, die der Schnitt zeigt; Treppen als Rampen (Standard: aus) |
+
+Die Schalter gelten auch für Aufnahmen und Serien. Die Serie „Möbel“
+(`shots/moebel.txt`, 11 Bilder: Übersicht, Haus A bis EG, 1. und 2. OG,
+Bäckerwohnung A5 von oben, Bäckerei und Kiosk von oben, Haltestelle,
+Treppenhaus A):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --shots crates/city_view/shots/moebel.txt --out bilder/ --slots
+```

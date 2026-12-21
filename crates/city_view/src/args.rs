@@ -6,6 +6,7 @@
 //!           [--floor N|alle] [--decken] [--cam NAME|x,y,z,yaw,pitch]
 //!           [--headless] [--screenshot PFAD.png | --shots DATEI [--out DIR]]
 //!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
+//!           [--keine-moebel] [--slots] [--kollider]
 //! ```
 //!
 //! Start (Entwurf §1.5, E18): Tag 2 (Dienstag) um 03:30, kurz bevor die
@@ -56,6 +57,12 @@ pub struct Args {
     pub tick: Option<u64>,
     /// Zeitfaktor beim Start.
     pub scale: TimeScale,
+    /// Möbel zeigen (sonst `--keine-moebel`; Taste `M`).
+    pub furniture: bool,
+    /// Slot-Marker zeigen (`--slots`; Taste `N`).
+    pub slots: bool,
+    /// Kollider als Drahtgitter zeigen (`--kollider`; Taste `G`).
+    pub colliders: bool,
 }
 
 impl Args {
@@ -120,6 +127,9 @@ impl Default for Args {
             at: None,
             tick: None,
             scale: TimeScale::X5,
+            furniture: true,
+            slots: false,
+            colliders: false,
         }
     }
 }
@@ -131,7 +141,7 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day
 [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max] [--floor N|alle] [--decken] \
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
-[--frames N]";
+[--frames N] [--keine-moebel] [--slots] [--kollider]";
 
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -182,6 +192,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 };
             }
             "--no-shadows" => out.shadows = false,
+            "--keine-moebel" => out.furniture = false,
+            "--slots" => out.slots = true,
+            "--kollider" => out.colliders = true,
             "--frames" => {
                 let v = value("--frames")?;
                 out.frames = v
@@ -294,6 +307,17 @@ mod tests {
         assert_eq!(a.msaa, 1);
         assert!(!a.shadows);
         assert_eq!(p(&["--floor", "alle"]).unwrap().floor, None);
+    }
+
+    #[test]
+    fn furniture_switches() {
+        let a = p(&[]).unwrap();
+        assert!(a.furniture && !a.slots && !a.colliders);
+        let a = p(&["--keine-moebel", "--slots", "--kollider"]).unwrap();
+        assert!(!a.furniture && a.slots && a.colliders);
+        // Gelten auch mit einer Serie.
+        let a = p(&["--headless", "--shots", "a.txt", "--slots"]).unwrap();
+        assert!(a.slots);
     }
 
     #[test]

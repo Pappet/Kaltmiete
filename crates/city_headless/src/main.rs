@@ -25,9 +25,10 @@
 //! Tick-Dauern gegen das Budget `--tick-budget-ms` (Standard 8).
 //!
 //! `--validate` prüft den Content (`--content`, Standard `content`) mit dem
-//! Gebäude- und Content-Validator (Issue #59, Notiz 0020) und simuliert
-//! nicht. Alle Befunde stehen auf stdout; Exit-Code 1 bei mindestens einem
-//! Fehler, Warnungen allein ergeben 0.
+//! Gebäude- und Content-Validator (Issue #59, Notiz 0020) und der Geometrie
+//! der Graubox (Möbel, Türen, Treppen; Issue #116) und simuliert nicht. Alle
+//! Befunde stehen auf stdout; Exit-Code 1 bei mindestens einem Fehler,
+//! Warnungen allein ergeben 0.
 //!
 //! Profiling (Issue #42, `docs/perf/m1.md`, „Profil“): Mit Feature `profile`
 //! steht am Ende eine Tabelle der Spans auf stderr, mit Feature `tracy`
@@ -150,7 +151,7 @@ fn parse_args() -> Result<Args, String> {
 
 /// Content-Validierung: alle Befunde, Exit-Code 1 bei Fehlern.
 fn run_validate(content: &str) -> ExitCode {
-    let report = city_content::validate_dir(content);
+    let report = city_headless::validation_report(content);
     println!("{report}");
     if report.has_errors() {
         eprintln!("Content-Validierung fehlgeschlagen: {content}");

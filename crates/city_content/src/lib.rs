@@ -24,6 +24,7 @@ pub use balance::{
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, SHOP_LEAVE_TASK, Supply};
 pub use defs::{NeedDef, NeedsFile};
+pub use district::PoseDef;
 pub use district::{
     AbstractPlaceDef, AccessContext, AccessPurpose, AccessRule, BuildingDef, CustomerHours,
     CustomerWindow, DistrictDef, DistrictLayout, GRID_CELL_METERS, GridRect, HomeNeed,
@@ -40,6 +41,10 @@ pub use objects::{
     Interruptibility, ObjectType, ObjectsFile, Slot, SlotBinding, SlotPose, StateValue,
     WearProfile,
 };
+pub use objects::{
+    DEFAULT_FOOTPRINT_HEIGHT_METERS, Footprint, MAX_FOOTPRINT_HEIGHT_METERS,
+    MAX_FOOTPRINT_SIDE_METERS,
+};
 pub use registry::{ContentError, FOOD_STORE_TAG, HEATING_TAG, Registry};
 pub use roles::{
     IncomeKind, MAX_AGE, MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_AGE,
@@ -50,6 +55,7 @@ pub use tasks::{
     BINDING_PREFIX, BindingSource, CompensationDef, HouseholdKind, StepDef, TaskCondition, TaskDef,
     TasksFile, WaitCondition, binding_name,
 };
+pub use validator::district_scope;
 pub use validator::{
     ContentValidator, Finding, RequiredTag, Rule, Severity, ValidationReport, ValidationRules,
     validate_dir, validate_registry,

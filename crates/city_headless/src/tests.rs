@@ -3894,3 +3894,77 @@ fn weekend_worst_case_sparsam_within_72_hours() {
         );
     }
 }
+
+/// `--validate` (Issue #116): Content- und Geometrie-Befunde zusammen; der
+/// ausgelieferte Content hat keinen Fehler.
+#[test]
+fn validation_report_of_content_has_no_errors() {
+    let report = validation_report(repo("content"));
+    let errors: Vec<String> = report.errors().map(ToString::to_string).collect();
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// `--validate` sortiert Content- und Geometrie-Befunde gemeinsam nach
+/// (Regel, Bereich, ID, Meldung). Fixture: Der Herd von `a_flat_1` hat einen
+/// unbekannten Typ (Regel 6 aus `city_content`), der Kühlschrank steht vor
+/// der Wohnungstür (Regeln 5 und 10 aus `city_graybox`). Aneinandergehängt
+/// stünde Regel 6 vor Regel 5.
+#[test]
+fn validation_report_sorts_content_and_geometry_findings() {
+    let dir =
+        std::env::temp_dir().join(format!("kaltmiete-validation-sort-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    copy_dir(&repo("content"), &dir);
+    let mini = dir.join("districts/mini.ron");
+    let text = std::fs::read_to_string(&mini).unwrap();
+    let edited = text
+        .replacen(
+            "PlacedObjectDef(id: \"a_flat_1_stove\", object_type: \"stove\"),",
+            "PlacedObjectDef(id: \"a_flat_1_stove\", object_type: \"stove_unbekannt\"),",
+            1,
+        )
+        .replacen(
+            "PlacedObjectDef(id: \"a_flat_1_fridge\", object_type: \"fridge\"),",
+            "PlacedObjectDef(id: \"a_flat_1_fridge\", object_type: \"fridge\", pose: Some(PoseDef(x: 7.5, y: -8.5, rot: 270))),",
+            1,
+        );
+    assert_ne!(edited, text);
+    std::fs::write(&mini, edited).unwrap();
+
+    let validator = city_content::ContentValidator::load_dir(&dir);
+    let mut raw = validator.report().findings;
+    raw.extend(city_graybox::validate(validator.registry()));
+    let report = validation_report(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let key =
+        |f: &city_content::Finding| (f.rule, f.scope.clone(), f.id.clone(), f.message.clone());
+    let keys: Vec<_> = report.findings.iter().map(key).collect();
+    let mut sorted = keys.clone();
+    sorted.sort();
+    assert_eq!(keys, sorted);
+    let rules: Vec<_> = keys.iter().map(|k| k.0).collect();
+    for rule in [
+        city_content::Rule::Slots,
+        city_content::Rule::ObjectTypes,
+        city_content::Rule::Placement,
+    ] {
+        assert!(rules.contains(&rule), "{rule:?} fehlt: {keys:#?}");
+    }
+    let raw_keys: Vec<_> = raw.iter().map(key).collect();
+    assert_ne!(raw_keys, keys, "ohne Sortierung stünden die Befunde anders");
+    assert_eq!(raw_keys.len(), keys.len());
+}

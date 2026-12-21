@@ -17,7 +17,7 @@ Headless-Viertel (M1) läuft mit 30 Bewohnern; offen sind dort die
 Monitor-Abnahme (#16) und das Tracy-Profiling (#42). In M2 sind Einkauf,
 Betriebe, Haushalt/Tafel und Mängel umgesetzt; Mietverträge, Zufriedenheit und
 Status-Effekte folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
-Mini-Viertel als Graubox, in der die Bewohner als beschriftete Kapseln ihren
+Mini-Viertel als Graubox mit Möbeln, in der die Bewohner als beschriftete Kapseln ihren
 Tag leben, mit Zeitfaktor, Beobachter- und Folgekamera und Aufnahmeserie
 „Bäcker-Morgen“ (3.3; Start und Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und Fortschritt:
 [`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md).

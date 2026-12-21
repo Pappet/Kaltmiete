@@ -1,0 +1,236 @@
+# 0035 – Objekt-Posen und Grundflächen
+
+- **Status:** vorgeschlagen
+- **Datum:** 2026-12-21
+- **Phase:** 3 (M3, Aufgabe 3.1b, Issue #116)
+- **Bezug:** 0010 (Möblierung und Belegung im Viertel-Format), 0020
+  (Gebäude- und Content-Validator), 0033 (Graubox-Geometrie), 0034 (Brücke
+  und Darstellung); Entwurf M3: F6, F8, E15, E21
+
+## Kontext
+
+Notiz 0010 hat die Pose eines Objekts im Raum auf „mit der Darstellung“
+verschoben: Bis M2 kennt ein Objekt nur seinen Ort. Seit 3.1a steht die
+Graubox (Notiz 0033), und ab 3.4 sollen Bewohner an einem Slot stehen, ab 3.7
+geht der Spieler durch die Räume. Dafür braucht jedes Objekt mit Rechteck
+eine Pose, eine Grundfläche und Kollider, und der Validator muss die beiden
+Regeln prüfen, die nur mit Geometrie gehen: Regel 5 (Slot begehbar und
+erreichbar) und Regel 10 (keine Überlappung mit Möbeln, Wänden, Türöffnungen
+und Treppen).
+
+Peter hat F6 entschieden: (a) automatische Platzierung an den Wänden mit
+optionaler Pose je Objekt im Content. Ein neues Viertel braucht so keine
+Handarbeit (Leitprinzip „neue Viertel ohne neuen Code“, Notiz 0010).
+
+## Entscheidung
+
+### Schema (`city_content`, nur angehängt)
+
+- **Grundfläche je Objekttyp:** `ObjectType.footprint: Option<Footprint {
+  width, depth, height }>` in Metern; Breite entlang Objekt-x, Tiefe entlang
+  Objekt-z (Vorderseite +Z), Mitte im Ursprung. Die 18 Typen mit Modell haben
+  Werte aus den Sculta-Quellen; die drei ohne Modell (`outside_workplace`,
+  `craft_bench`, `queue`) keine. Sie sind Punktobjekte ohne Quader und
+  Kollider. Ladeprüfung: endlich, größer 0, Breite und Tiefe bis 10 m, Höhe
+  bis 2,8 m; ohne Angabe ist die Höhe 1,0 m
+  (`DEFAULT_FOOTPRINT_HEIGHT_METERS`).
+  - **Abweichung von #116:** Statt einer Standardtabelle je Objekt-Tag steht
+    die Grundfläche am Typ. Sieben Typen haben keinen Tag (Sofa, Fernseher,
+    beide Theken, Backofen, Personaltisch, Haltestelle), Wasserhahn und
+    Dusche haben zwei; eine Tag-Tabelle trägt deshalb nicht.
+  - Die Toilette hat 0,4 × 0,7 × 0,8 m. Die Quelle nennt keine Maßvariablen,
+    aus ihrer Geometrie folgen aber 0,40 × 0,58 × 0,84 m (Becken bis −0,30,
+    Spülkasten bis +0,28). Eingetragen ist der großzügigere Planwert; ob die
+    Quelle gilt, ist offen, denn eine andere Tiefe verschiebt die Posen in
+    `mini`.
+- **Pose je Objekt:** `PlacedObjectDef.pose: Option<PoseDef { x, y, rot }>`.
+  Im RON in Metern wie die Portalpositionen, intern ganze mm (damit `Eq`
+  bleibt und Vergleiche ohne Gleitkomma-Rauschen gehen); NaN, ∞ und Beträge
+  über der Portal-Grenze lehnt das Laden ab. `rot` in Grad, nur 0, 90, 180,
+  270, gegen den Uhrzeigersinn von oben wie `PlayerPose.yaw`; bei 0 zeigt die
+  Vorderseite nach Süden. Eine Pose nur in Räumen und Außenzonen, ihr
+  Mittelpunkt im Rechteck des Orts. Ob die ganze Grundfläche passt, prüft
+  erst Regel 10.
+- **Regel 10** ist die neue Variante `Rule::Placement` am Ende des Enums.
+  Ihre Befunde sortieren deshalb hinter Regel 12; das ist gewollt (nur
+  anhängen).
+
+### Automatik (`city_graybox::placement`)
+
+`furnish(def, layout, objects, graybox)` gibt je Objekt mit Rechteck genau
+eine Pose. Je Ort, Objekte nach Schlüssel, alles in ganzen mm:
+
+1. **Posen aus dem Content** zuerst und ungeprüft. Sie zählen danach als
+   belegt; kollidiert eine, meldet das Regel 10.
+2. **Wände:** Rücken bündig an die Innenfläche (Rechteck um die halbe
+   Wandstärke von 0,1 m verkleinert). Zuerst die Wand mit der **kleinsten
+   belegten Länge**, bei Gleichstand N, O, S, W; entlang der Wand im
+   Uhrzeigersinn in 0,1-m-Schritten.
+3. **Frei:** alle Drehungen, zeilenweise ab Nordwest im 0,5-m-Raster.
+   Punktobjekte (Warteschlange) kennen nur diesen Durchgang.
+4. Ein Kandidat gilt, wenn die Grundfläche in der Innenfläche liegt, keine
+   Türvorzone und keine Treppenzone schneidet, zu anderen Grundflächen 0,1 m
+   Abstand hält, kein fremdes Freiquadrat (0,6 × 0,6 m vor einem Slot)
+   schneidet, die eigenen Freiquadrate frei bleiben und danach **jeder Slot
+   des Orts von jedem Portal aus erreichbar** ist. Regel 5 ist also schon in
+   die Platzierung eingebaut.
+5. **Rückfall:** ohne gültigen Kandidaten die Mitte der Innenfläche mit rot 0
+   und ein Befund (Regel 10). Jedes Objekt mit Rechteck hat damit eine Pose.
+
+Einzelheiten:
+
+- **Außenzonen** haben keine Wände. Als Wand gelten nur **freie Kanten**,
+  an denen kein Raum und keine andere Außenzone desselben Stockwerks
+  anliegt; nur an Kanten zu einem Raum schrumpft die Innenfläche um 0,1 m.
+  So stehen die drei Haltestellen an der Südkante von `tram_stop`, Rücken
+  zum Gelände, Wartende mit Blick auf die Straße.
+- **Treppenzone:** Treppe, Antritt bzw. Austritt (1,2 m vor dem Ende) und
+  der Durchgang daneben, im unteren und im oberen Raum. Sie sperrt **Möbel,
+  nicht Personen**: Die Breitensuche sperrt nur die Treppengrundfläche
+  (unten die Läufe, oben das Loch), denn Antritt, Austritt und Durchgang
+  sind Wege.
+- **Zugangspunkte:** Ein Slot neben dem Objekt ist über seinen Punkt
+  zugänglich (zu nah an der Grundfläche: auf Fläche + 0,35 m geschoben). Ein
+  Slot **auf** dem Objekt (Bett, Dusche, Sofa, Haltestelle) hat drei
+  Kandidaten, vorn, links und rechts; einer reicht (Projektplan Regel 5:
+  „freier Zugang von mindestens einer Seite“). In `mini` wäre das mit der
+  Verteilung nicht nötig, es macht die Automatik für neue Viertel aber
+  robuster (in der Reihe ab Nordwest passte das vierte Bett der
+  Bäckerwohnung nur so).
+- **Portal-Zugangspunkte:** Mitte der Öffnung 0,45 m im Ort, bei Treppen
+  0,45 m vor dem Antritt bzw. Austritt. Der Treppenpunkt zählt immer, auch
+  wenn er bei einer Treppe bündig an der Stirnwand hinter der Wand läge;
+  dann ist er nicht begehbar, und Regel 5 meldet das Portal, sobald der Ort
+  Objekte mit Slots hat. Tram-Portale und Portale ohne Position haben
+  keinen.
+- **Slot-Lage:** Drehung per Tabelle (kein `sin`/`cos`), Blickrichtung
+  ganzzahlig in Hundertstel Grad: `yaw = rot + facing + 180°`, dieselbe
+  Regel wie `slot_facing_to_yaw`. Der Slot-Punkt liegt auf der
+  Bodenoberkante plus Offset.
+- Objekte mit unbekanntem Typ, Typen mit ungültiger Grundfläche und
+  Objekte mit ungültiger Pose (Drehung, Mittelpunkt) werden übersprungen;
+  Regel 6 bzw. die Ladeprüfung melden sie schon, platziert ergäben sie nur
+  Folgebefunde.
+
+**Warum die kleinste Belegung zuerst?** „Uhrzeigersinn ab Nordwest“ allein,
+wie im Entwurf, stellt fast alles an die Nordwand (im Nachbau vor #115 168
+von 186 Objekten); im Wohnzimmer stünden Wasserhahn, Kühlschrank, Heizkörper, Sofa,
+Herd und Fernseher in einer Reihe. Verteilt ergibt `mini` N 67, O 62, S 30,
+W 21. Beide Varianten sind gültig; die Regel ist gleich einfach und gleich
+deterministisch.
+
+**Ergebnis für `mini`:** 201 Objekte, 188 mit Pose (8 aus dem Content, 180
+automatisch), 13 an abstrakten Orten ohne Pose (Außenwelt, Werkbank), kein
+Rückfall, kein Befund. Ohne eine einzige Pose ist `mini` ebenso gültig. Die
+8 Posen stehen in den Läden (Peters Entscheidung zum Ladenaufbau): Theken als
+Reihe vor der Rückwand mit dem Personal dahinter, Kundschaft von der
+Straßenseite, die Schlange quer durch den Laden, die Brotregale an der
+Westwand. Erwartet waren 10–20 Posen; es wird nichts aufgefüllt.
+
+### Regeln 5 und 10 in `city_graybox` (E21)
+
+**Abweichung von Notiz 0020:** Die Regeln 5 und 10 stehen nicht im Validator
+von `city_content`, sondern in `city_graybox::validate`, denn sie brauchen
+Treppen, Öffnungen und Posen, und `city_content → city_graybox` wäre ein
+Zyklus. Die Befunde nutzen den `Finding`-Typ von `city_content`;
+`city_headless --validate` meldet beide Listen zusammen, sortiert nach
+(Regel, Bereich, ID, Meldung). CI prüft damit ab jetzt auch die Geometrie.
+
+- Regel 5 unter der vorhandenen Variante `Rule::Slots` (keine zweite
+  Variante mit derselben Nummer): Jeder Slot ist begehbar und von jedem
+  Portal seines Orts erreichbar. Raster 0,1 m und Radius 0,3 m aus
+  `city_nav::NavSettings`, damit Validator und Navigation (3.2) sich nicht
+  widersprechen; das Quadrat statt des Kreises ist etwas strenger.
+- Regel 10 als `Rule::Placement`: Grundfläche außerhalb der Innenfläche, in
+  einer Türvorzone (0,8 m ab Wandfläche frei) oder Treppenzone,
+  Überlappungen, Freiquadrat in einer fremden Grundfläche, Rückfall-Pose:
+  Fehler. Typ mit Modell ohne Grundfläche: Warnung, das Objekt wird als
+  Punkt platziert.
+- Die Befunde der Graubox selbst werden Regel 2 (Portale, Treppen) bzw.
+  Regel 10 (Öffnung an der Ecke, Treppendurchgang, Treppe vor einer Tür).
+  **Eine Tür oder ein Durchgang ohne Position ist ein Fehler** (Regel 2,
+  Peters Entscheidung): Ohne Öffnung ist der Raum in 3D geschlossen.
+- Hat ein Viertel Graubox-Befunde, läuft die Platzierung dort nicht; auf
+  einem kaputten Grundriss entstünden nur Folgebefunde. Die Kehrseite: Eine
+  Tür ohne Position verdeckt die Möbel-Befunde des Viertels, bis sie
+  behoben ist.
+- Auch wenn alle Objekte eines Orts in den Rückfall fallen, prüft Regel 5
+  die Portale des Orts. So nennt der Befund die Ursache (etwa einen
+  gesperrten Treppenantritt) und nicht nur „kein gültiger Platz“.
+
+### Nicht im Hash (E15)
+
+Posen und Grundflächen sind statischer Content wie die Rechtecke.
+`state_hash` hasht nur Laufzeit-Zustand, und `city_sim` liest beides bis 3.4
+nicht. Zustands-Hash und Tagesablauf-Snapshots bleiben gleich (geprüft).
+Ab 3.4 gehen die Slots als `NavGeometry` in die Simulation; die ganzzahligen
+`point_mm` und `yaw_cdeg` sind dafür schon die passende Form. Werden Möbel in
+M5 beweglich, wandert die Pose in den Zustand und dann in den Hash.
+
+### Kollider
+
+`city_graybox::colliders` beschreibt die Kollider ohne Physik-Engine, in
+ganzen mm; `city_physics` baut daraus Avian-Kollider, `city_view` legt je
+(Gebäude, Stockwerk) einen statischen Körper mit Verbund-Kollider an.
+
+- Böden, Decken, Wände, Füller, Dächer und Podeste: je Box ein Quader.
+  Wände sind an den Öffnungen unterbrochen, **Türen bleiben offen** (F8).
+- **Rampen statt Stufen:** je Treppenlauf eine schräge Platte von 1,2 m
+  Breite und 0,2 m Dicke, deren Oberkante durch die Vorderkanten der Stufen
+  läuft (31,2°). Lauf 1 beginnt eine Auftrittstiefe vor der Treppe auf dem
+  Boden und endet auf dem Podest, Lauf 2 beginnt auf dem Podest und endet
+  bündig an der Lochkante. Ob der Controller (3.7) das hinaufkommt, ist
+  offen; die Stufen-Boxen bleiben in der Beschreibung, eine Alternative mit
+  Stufen-Kollidern und Schritthöhe ist also möglich.
+- Möbel: je Quader ein Kollider; die Beschreibung (`ColliderDesc.object`)
+  trägt den Objekt-Schlüssel. Punktobjekte haben keinen.
+- `city_view` bündelt heute alle Teile eines (Gebäude, Stockwerk) in einen
+  Verbund-Kollider. Ein Strahl liefert dann nur diesen Körper, nicht das
+  getroffene Möbel. Wie 3.8 den Hinweis im Fadenkreuz („Bett: Schlafen“)
+  auflöst, ist offen: Möbel als eigene Kind-Kollider mit Schlüssel, oder der
+  Treffpunkt wird über `Furnishing.boxes` nachgeschlagen.
+- `mini`: 612 Kollider (412 Gebäude, 14 Rampen, 186 Möbel).
+
+### Darstellung
+
+`city_view` zeigt die Möbel als Quader je (Gebäude, Stockwerk, Möbelart) mit
+einer dunklen Leiste oben an der Vorderseite, damit die Drehung im Bild
+prüfbar ist, dazu Slot-Marker mit Nase in Blickrichtung (Taste `N`,
+`--slots`), Beschriftungen bis 15 m (Taste `L`) und die Kollider als
+Drahtgitter (Taste `G`, `--kollider`). Möbel verdecken keine Beschriftungen;
+eine Möbel-Beschriftung, die eine nähere oder die eines Bewohners
+überdecken würde, entfällt. Punktobjekte ohne Quader (Warteschlange) sind
+nur zusammen mit den Slot-Markern beschriftet.
+
+## Alternativen
+
+- **Alle Posen von Hand in `mini.ron`** (F6 b): 188 Einträge (201 Objekte,
+  13 davon an abstrakten Orten), und jedes neue Viertel wieder Handarbeit.
+- **Möbel-Vorlagen je Raumart** (F6 c): passt zu den Innenraum-Varianten des
+  Projektplans, lohnt sich aber erst mit mehr Grundrissen.
+- **Grundfläche je Tag** (#116): trägt nicht, siehe oben.
+- **Pose als `f32`**: verliert `Eq` und bringt Rundungsrauschen in Vergleiche
+  und Snapshots.
+- **Regeln 5 und 10 in `city_content`** (Notiz 0020): ohne Geometrie nicht
+  prüfbar, und die Geometrie in `city_content` hieße, `city_graybox` dorthin
+  zu verschieben.
+- **Stufen-Kollider:** genauer, aber ohne Schritthöhe im Controller nicht
+  begehbar; die Rampe ist für 3.7 der einfachere Anfang.
+
+## Folgen
+
+- Kapseln stehen bis 3.4 auf ihren Standpunkten aus 3.3 (Mittelpunkt
+  ±1,5 m) und damit sichtbar auch in Betten und Duschen. Erst 3.4 setzt sie
+  an den Slot.
+- Content-Änderungen, die Regel 5 oder 10 verletzen, machen CI rot; die
+  Meldung nennt Objekt, Slot und Portal. Fremde Content-Stände mit Türen
+  ohne Position werden rot.
+- Eine gesperrte Tür kann eine Kaskade auslösen: Die Automatik findet für
+  die übrigen Objekte des Orts keinen erreichbaren Platz mehr und meldet
+  jedes einzeln (offene Frage an Peter).
+- Snapshots in `city_graybox`: `mini_placements` (eine Zeile je Pose) und
+  `mini_colliders` (Zähler und die 14 Rampen); `mini_boxes` aus 3.1a bleibt
+  unverändert, weil die Möbel eine eigene Liste sind. Ändert sich ein
+  Grundriss, ändern sich die Posen der Automatik in diesem Ort mit.
+- Die Maße aus den Sculta-Quellen sind gegen die gebauten Modelle zu prüfen,
+  sobald die GLBs vorliegen.

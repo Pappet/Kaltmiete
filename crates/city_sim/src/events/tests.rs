@@ -181,6 +181,7 @@ fn object_type(id: &str, slot: &str, binding: SlotBinding, interactions: &[&str]
         }],
         interactions: interactions.iter().map(|&i| i.into()).collect(),
         price: 0,
+        footprint: None,
     }
 }
 

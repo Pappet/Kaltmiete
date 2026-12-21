@@ -1,74 +1,10 @@
 //! Geometrie-Befunde an kleinen, im Code gebauten Grundrissen.
 
-use city_content::{
-    AccessRule, BuildingDef, DistrictDef, DistrictLayout, GridRect, OutdoorZoneDef,
-    OutdoorZoneKind, PortalDef, PortalKind, RoomDef, UnitDef, UnitKind,
-};
-use city_graybox::{Finding, Graybox};
+mod common;
 
-fn room(id: &str, floor: i8, rect: GridRect) -> RoomDef {
-    RoomDef {
-        id: id.into(),
-        kind: "room".into(),
-        floor,
-        rect,
-        access: AccessRule::default(),
-        opening_hours: None,
-        capacity: 8,
-        heat_loss_per_hour: None,
-        objects: Vec::new(),
-    }
-}
-
-fn door(a: &str, b: &str, x: f32, y: f32) -> PortalDef {
-    PortalDef {
-        a: a.into(),
-        b: b.into(),
-        kind: PortalKind::Door { lockable: false },
-        position: Some((x, y)),
-    }
-}
-
-/// Straße y 0–5 m; Haus nördlich davon mit `rooms`, verbunden über `portals`.
-fn district(rooms: Vec<RoomDef>, portals: Vec<PortalDef>) -> DistrictDef {
-    DistrictDef {
-        id: "test".into(),
-        name: "Test".into(),
-        buildings: vec![BuildingDef {
-            id: "house".into(),
-            name: "Haus".into(),
-            address: String::new(),
-            owner: String::new(),
-            floors: 4,
-            heat_loss_per_hour: None,
-            units: vec![UnitDef {
-                id: "common".into(),
-                kind: UnitKind::Common,
-                name: String::new(),
-                rooms,
-                occupancy: None,
-                business: None,
-                start: Default::default(),
-            }],
-        }],
-        outdoor: vec![OutdoorZoneDef {
-            id: "street".into(),
-            kind: OutdoorZoneKind::Street,
-            rect: GridRect::new(0, 0, 40, 10),
-            access: AccessRule::default(),
-            opening_hours: None,
-            capacity: 64,
-            objects: Vec::new(),
-        }],
-        outside_world: Vec::new(),
-        portals,
-    }
-}
-
-fn build(def: &DistrictDef) -> Graybox {
-    let layout = DistrictLayout::compile(def).expect("Testviertel muss kompilieren");
-    city_graybox::build(def, &layout)
-}
+use city_content::{DistrictDef, GridRect, PortalDef, PortalKind};
+use city_graybox::Finding;
+use common::{build, district, door, room, stairs};
 
 /// Zwei Räume nebeneinander (x 0–4 und 4–8 m, y −6–0 m), Tür zur Straße.
 fn two_rooms(inner: PortalDef) -> DistrictDef {
@@ -152,15 +88,6 @@ fn door_in_a_corner_is_a_finding() {
             b: "street".into(),
         }]
     );
-}
-
-fn stairs(a: &str, b: &str, x: f32, y: f32) -> PortalDef {
-    PortalDef {
-        a: a.into(),
-        b: b.into(),
-        kind: PortalKind::Stairs,
-        position: Some((x, y)),
-    }
 }
 
 /// Treppenhaus x 0–`w` m, y −12–0 m auf den Stockwerken 0 bis `top`, mit

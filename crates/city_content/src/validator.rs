@@ -20,6 +20,10 @@ use std::path::Path;
 
 /// Regel eines Befunds. Die Nummern folgen dem Projektplan („Gebäude-Validator:
 /// Regeln“); Prüfungen ohne Regelnummer heißen [`Rule::Load`] und [`Rule::Schema`].
+///
+/// Varianten werden nur angehängt. Die Sortierung folgt der
+/// Variantenreihenfolge (`Ord`), deshalb stehen Befunde zu Regel 10 hinter
+/// denen zu Regel 12.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Rule {
     /// Datei fehlt oder ist kein gültiges RON für ihr Schema.
@@ -35,7 +39,9 @@ pub enum Rule {
     Units,
     /// Regel 4: Pflichtobjekte jeder Wohnung, Straßenzugang jeder Ladenfläche.
     RequiredObjects,
-    /// Regel 5 (reduziert): Slots der Interaktionen existieren und passen zur Bindung.
+    /// Regel 5: Slots der Interaktionen existieren und passen zur Bindung.
+    /// Der geometrische Teil (Slot begehbar, von jedem Portal des Raums
+    /// erreichbar) steht in `city_graybox::validate`.
     Slots,
     /// Regel 6: Jeder Objekttyp der Möblierung existiert.
     ObjectTypes,
@@ -47,6 +53,10 @@ pub enum Rule {
     Duties,
     /// Regel 12: Die Kapazität jedes Raums passt zu seiner Fläche.
     Capacity,
+    /// Regel 10: Platzierung, keine Überlappung mit Möbeln, Wänden,
+    /// Türöffnungen und Treppen (geprüft in `city_graybox::validate`,
+    /// Notiz 0035).
+    Placement,
 }
 
 impl Rule {
@@ -64,6 +74,7 @@ impl Rule {
             Rule::StaffRooms => Some(8),
             Rule::Duties => Some(9),
             Rule::Capacity => Some(12),
+            Rule::Placement => Some(10),
         }
     }
 }
@@ -245,8 +256,9 @@ impl Issues {
     }
 }
 
-/// Bereichsname eines Viertels in Befunden.
-pub(crate) fn district_scope(district_id: &str) -> String {
+/// Bereichsname eines Viertels in Befunden (auch für die Geometrie-Befunde
+/// aus `city_graybox`).
+pub fn district_scope(district_id: &str) -> String {
     format!("Viertel `{district_id}`")
 }
 

@@ -8,7 +8,8 @@
 //!   Zähler, Tick und (mit Fenster) FPS.
 //! - Über jeder Kapsel „Vorname · Tätigkeit“, nur auf gezeigten Stockwerken
 //!   und bis [`LABEL_RANGE`] Abstand zur Kamera; Taste `L` schaltet sie aus
-//!   und ein. Nähere Beschriftungen liegen über ferneren.
+//!   und ein. Nähere Beschriftungen liegen über ferneren. Dieselbe Taste
+//!   schaltet die Möbel-Beschriftungen (`furniture`, ab 3.1b).
 //! - Schrift: Hack aus `epaint_default_fonts` (MIT/Bitstream Vera, steht
 //!   schon im Lockfile). Bevys eingebaute Schrift hat nur ASCII; Umlaute,
 //!   „·“, „→“ und „—“ fehlen ihr.
@@ -27,6 +28,12 @@ pub const LABEL_RANGE: f32 = 40.0;
 
 /// Schriftgröße der Beschriftungen und des Overlays (logische Pixel).
 const LABEL_SIZE: f32 = 13.0;
+
+/// Hilfezeile am unteren Rand (nur im Fenster, nicht in Aufnahmen). Sie
+/// muss in einer Zeile in das Standardfenster von 1280 px passen.
+pub const HELP_LINE: &str = "1–5 Zeit · Leertaste Pause · L Namen · F1–F6 Kamera · \
+     Bild↑/↓ Stockwerk · C Decken · M/N/G Möbel/Slots/Kollider · \
+     rechte Maustaste + WASD/QE fliegen";
 const OVERLAY_SIZE: f32 = 16.0;
 
 /// Hintergrund der Texte: dunkel und halbtransparent, denn Himmel und
@@ -59,16 +66,18 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Fps>().add_systems(
-            Update,
-            (
-                label_keys,
-                place_labels.after(crate::graybox::apply_cut),
-                update_overlay
-                    .after(crate::bridge::BridgeSet::Scene)
-                    .after(crate::graybox::apply_cut),
-            ),
-        );
+        app.init_resource::<Fps>()
+            .init_resource::<AgentLabelRects>()
+            .add_systems(
+                Update,
+                (
+                    label_keys,
+                    place_labels.after(crate::graybox::apply_cut),
+                    update_overlay
+                        .after(crate::bridge::BridgeSet::Scene)
+                        .after(crate::graybox::apply_cut),
+                ),
+            );
     }
 }
 
@@ -116,11 +125,7 @@ pub fn spawn(
     ));
     if !clock.held {
         commands.spawn((
-            Text::new(
-                "1–5 Zeitfaktor (1× 5× 20× 120× Max) · Leertaste Pause · L Beschriftung · \
-                 F1–F6 Kamerapunkte · Bild↑/↓ Stockwerk · C Decken · \
-                 rechte Maustaste + W A S D / Q E fliegen",
-            ),
+            Text::new(HELP_LINE),
             TextFont {
                 font: font.clone().into(),
                 font_size: FontSize::Px(LABEL_SIZE),
@@ -143,24 +148,45 @@ pub fn spawn(
     commands.insert_resource(Labels { on: true, font });
 }
 
-/// Neuer, noch leerer Beschriftungs-Knoten unter der Wurzel.
+/// Neuer, noch leerer Beschriftungs-Knoten einer Kapsel unter der Wurzel.
 pub fn spawn_label(
     commands: &mut Commands,
     root: &HudRoot,
     labels: &Labels,
     agent: city_core::AgentId,
 ) -> Entity {
+    let e = spawn_text_label(
+        commands,
+        root,
+        labels,
+        format!("Beschriftung {agent}"),
+        String::new(),
+        Color::WHITE,
+    );
+    commands.entity(e).insert(AgentLabel);
+    e
+}
+
+/// Verborgener Beschriftungs-Knoten mit festem Text unter der Wurzel, im
+/// Stil der Kapsel-Beschriftungen (auch für Möbel).
+pub fn spawn_text_label(
+    commands: &mut Commands,
+    root: &HudRoot,
+    labels: &Labels,
+    name: String,
+    text: String,
+    color: Color,
+) -> Entity {
     commands
         .spawn((
-            AgentLabel,
-            Name::new(format!("Beschriftung {agent}")),
-            Text::new(""),
+            Name::new(name),
+            Text::new(text),
             TextFont {
                 font: labels.font.clone().into(),
                 font_size: FontSize::Px(LABEL_SIZE),
                 ..default()
             },
-            TextColor(Color::WHITE),
+            TextColor(color),
             TextLayout::no_wrap(),
             Node {
                 position_type: PositionType::Absolute,
@@ -187,12 +213,19 @@ fn label_keys(keys: Option<Res<ButtonInput<KeyCode>>>, mut labels: ResMut<Labels
 /// Kamera und Kopf keine gezeigte Box der Graubox liegt. Überlappt sie eine
 /// nähere, rückt sie nach oben.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
+/// Bildrechtecke der Bewohner-Beschriftungen dieses Frames; die
+/// Möbel-Beschriftungen weichen ihnen aus.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct AgentLabelRects(pub Vec<Rect>);
+
+#[allow(clippy::too_many_arguments)]
 pub fn place_labels(
     scene: Res<CurrentScene>,
     capsules: Res<Capsules>,
     labels: Res<Labels>,
     cut: Res<ViewCut>,
     occluders: Res<Occluders>,
+    mut rects: ResMut<AgentLabelRects>,
     cams: Query<(&Camera, &Transform), With<FlyCam>>,
     mut nodes: Query<
         (
@@ -279,6 +312,7 @@ pub fn place_labels(
             vis.set_if_neq(Visibility::Hidden);
         }
     }
+    rects.0 = placed;
 }
 
 /// Tick mit Leerzeichen als Tausendertrenner („432 610“).
@@ -365,6 +399,15 @@ mod tests {
     use super::*;
     use city_core::TimeScale;
     use city_scene::{Scene, SceneCounters};
+
+    /// Hack ist dicktengleich (Vorschub 0,602 em): Die Hilfezeile passt mit
+    /// Rand und Innenabstand in eine Zeile des 1280 px breiten Fensters.
+    #[test]
+    fn help_line_fits_the_default_window() {
+        let chars = HELP_LINE.chars().count() as f32;
+        let width = chars * 0.602 * LABEL_SIZE + 8.0 + 2.0 * 8.0;
+        assert!(width <= 1280.0, "{chars} Zeichen, {width} px");
+    }
 
     #[test]
     fn thousands_are_grouped() {
