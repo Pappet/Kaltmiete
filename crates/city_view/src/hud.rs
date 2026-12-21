@@ -64,7 +64,9 @@ impl Plugin for HudPlugin {
             (
                 label_keys,
                 place_labels.after(crate::graybox::apply_cut),
-                update_overlay,
+                update_overlay
+                    .after(crate::bridge::BridgeSet::Scene)
+                    .after(crate::graybox::apply_cut),
             ),
         );
     }
@@ -308,9 +310,15 @@ pub fn overlay_text(
         scale_text(clock.scale).to_owned()
     };
     let c = scene.0.counters;
+    // In Aufnahmen mit Sekunden: Bilder derselben Minute unterscheiden sich.
+    let time = if clock.held {
+        city_scene::clock_text_seconds(city_core::SimTime::from_ticks(tick))
+    } else {
+        scene.0.clock.clone()
+    };
     let mut text = format!(
         "{} · {} · {} · sichtbar {} · unterwegs {} · Außenwelt {} · Tick {}",
-        scene.0.clock,
+        time,
         scale,
         cut.label(),
         c.visible,
@@ -392,6 +400,8 @@ mod tests {
         clock.paused = true;
         assert!(overlay_text(&scene, &clock, &cut, 1, None).contains("Pause (5×)"));
         clock.held = true;
-        assert!(overlay_text(&scene, &clock, &cut, 1, None).contains(" · Aufnahme · "));
+        let tick = city_core::SimTime::at(1, 4, 47).ticks() + 11;
+        let text = overlay_text(&scene, &clock, &cut, tick, None);
+        assert!(text.starts_with("Di 04:47:05 · Aufnahme · "), "{text}");
     }
 }

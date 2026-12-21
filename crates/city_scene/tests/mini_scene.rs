@@ -539,14 +539,15 @@ fn one_day_every_visible_capsule_is_inside() {
 }
 
 /// Nr. 7: Beim Schlafen lautet die Beschriftung „Vorname · Schlafen“
-/// (`Interaction.name` von `bed.sleep`).
+/// (`Interaction.name` von `bed.sleep`); bei doppeltem Vornamen mit dem
+/// Anfangsbuchstaben des Nachnamens („Peter S. · Schlafen“).
 #[test]
 fn labels_use_interaction_names() {
     let (registry, mut sim, layout) = setup();
     sim.run_until(SimTime::at(1, 2, 0), true);
     let s = at(&registry, &sim, &layout, scene_time(sim.now(), 0.0));
     let world = sim.world();
-    let mut sleepers = 0;
+    let (mut sleepers, mut doubled) = (0, 0);
     for (&agent, &entity) in &world.resource::<AgentIndex>().0 {
         let Some(active) = world.get::<ActiveInteraction>(entity) else {
             continue;
@@ -554,13 +555,31 @@ fn labels_use_interaction_names() {
         if active.interaction_id != "bed.sleep" {
             continue;
         }
-        let name = &world.get::<Identity>(entity).unwrap().first_name;
+        let id = world.get::<Identity>(entity).unwrap();
+        let same = world
+            .resource::<AgentIndex>()
+            .0
+            .values()
+            .filter(|&&e| world.get::<Identity>(e).unwrap().first_name == id.first_name)
+            .count();
+        let name = if same > 1 {
+            format!(
+                "{} {}.",
+                id.first_name,
+                id.last_name.chars().next().unwrap()
+            )
+        } else {
+            id.first_name.clone()
+        };
         let v = visual(&s, agent).expect("Schlafende sind sichtbar");
         assert_eq!(v.label, format!("{name} · Schlafen"));
+        doubled += usize::from(same > 1);
         assert_eq!(v.state, VisualState::Interacting);
         sleepers += 1;
     }
     assert!(sleepers > 10, "{sleepers} Schlafende");
+    // Darunter der Bäcker Peter Schwarz („Peter S.“).
+    assert!(doubled >= 1, "{doubled} mit doppeltem Vornamen");
     assert_eq!(s.clock, "Di 02:00");
 }
 

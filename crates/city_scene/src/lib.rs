@@ -36,6 +36,7 @@ use city_nav::EdgeKind;
 use city_nav::motion::{floor_y, leg_fraction, point_on_leg, standpoint};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{ActiveInteraction, CurrentTask, Identity, Location, Role, SimWorld, TaskPhase};
+use std::collections::BTreeMap;
 
 /// Rollenfarbe einer Kapsel (sRGB, 8 Bit je Kanal).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,7 +103,8 @@ pub struct AgentVisual {
     /// Aktueller Ort (`Location`).
     pub place: PlaceId,
     pub color: RoleColor,
-    /// „Vorname · Tätigkeit“.
+    /// „Vorname · Tätigkeit“ ([`display_name`]: „Peter S.“, wenn zwei
+    /// Bewohner Peter heißen).
     pub label: String,
     pub state: VisualState,
 }
@@ -157,6 +159,13 @@ pub fn clock_text(time: SimTime) -> String {
     )
 }
 
+/// Uhrtext mit Sekunden für Aufnahmen: „Di 04:47:05“ (halbe Sekunden
+/// abgeschnitten).
+pub fn clock_text_seconds(time: SimTime) -> String {
+    let seconds = (time.ticks() % SimTime::TICKS_PER_MINUTE) / SimTime::TICKS_PER_SECOND;
+    format!("{}:{seconds:02}", clock_text(time))
+}
+
 /// Blickrichtung eines waagerechten Vektors in Grad (Konvention von
 /// [`AgentVisual::yaw`]); `None` beim Nullvektor. Winkelfunktionen nur hier
 /// in der Darstellung, nicht in `city_nav::motion`.
@@ -180,6 +189,15 @@ fn sub(a: Vec3, b: Vec3) -> Vec3 {
 fn floor_of_height(y: f32) -> i8 {
     let h = f64::from(floor_y(1));
     ((f64::from(y) + 0.001) / h).floor() as i8
+}
+
+/// Name für die Beschriftung: der Vorname, bei mehrfach vergebenem Vornamen
+/// mit dem Anfangsbuchstaben des Nachnamens („Peter S.“).
+pub fn display_name(identity: &Identity, ambiguous: bool) -> String {
+    match identity.last_name.chars().next() {
+        Some(initial) if ambiguous => format!("{} {initial}.", identity.first_name),
+        _ => identity.first_name.clone(),
+    }
 }
 
 /// Tätigkeit für die Beschriftung.
@@ -238,9 +256,18 @@ pub fn scene(
         "SceneLayout gehört zu einem anderen Viertel"
     );
     let world = sim.world();
+    let index = &world.resource::<AgentIndex>().0;
     let mut agents = Vec::new();
     let mut counters = SceneCounters::default();
-    for (&agent, &entity) in &world.resource::<AgentIndex>().0 {
+    // Vornamen, die mehrfach vorkommen, bekommen den Anfangsbuchstaben des
+    // Nachnamens dazu („Peter S.“).
+    let mut first_names: BTreeMap<&str, u32> = BTreeMap::new();
+    for &entity in index.values() {
+        if let Some(id) = world.get::<Identity>(entity) {
+            *first_names.entry(id.first_name.as_str()).or_default() += 1;
+        }
+    }
+    for (&agent, &entity) in index {
         let Some(place) = world.get::<Location>(entity).map(|l| l.place) else {
             continue;
         };
@@ -303,13 +330,11 @@ pub fn scene(
         if matches!(state, VisualState::Travelling { .. }) {
             counters.travelling += 1;
         }
-        let first_name = world
-            .get::<Identity>(entity)
-            .map_or_else(|| agent.to_string(), |i| i.first_name.clone());
-        let label = format!(
-            "{first_name} · {}",
-            activity(registry, layout, task, interaction)
+        let name = world.get::<Identity>(entity).map_or_else(
+            || agent.to_string(),
+            |i| display_name(i, first_names.get(i.first_name.as_str()) > Some(&1)),
         );
+        let label = format!("{name} · {}", activity(registry, layout, task, interaction));
         agents.push(AgentVisual {
             agent,
             position,
@@ -364,6 +389,9 @@ mod tests {
         assert_eq!(clock_text(SimTime::at(1, 4, 52)), "Di 04:52");
         assert_eq!(clock_text(SimTime::at(0, 0, 0)), "Mo 00:00");
         assert_eq!(clock_text(SimTime::at(6, 23, 59)), "So 23:59");
+        let t = SimTime::from_ticks(SimTime::at(1, 4, 47).ticks() + 11);
+        assert_eq!(clock_text_seconds(t), "Di 04:47:05");
+        assert_eq!(clock_text_seconds(SimTime::at(1, 4, 47)), "Di 04:47:00");
     }
 
     #[test]

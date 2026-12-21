@@ -5,7 +5,8 @@
 //! Farbe und Text kommen fertig aus `city_scene` ([`CurrentScene`]); hier
 //! werden sie nur auf Entities übertragen:
 //!
-//! - angelegt beim ersten Erscheinen in der Szene;
+//! - angelegt beim ersten Erscheinen in der Szene, danach Pose, Sichtbarkeit
+//!   und Rollenfarbe je Frame nachgeführt;
 //! - verborgen, solange der Agent unsichtbar ist (Außenwelt, Tram) oder sein
 //!   Stockwerk über dem Schnitt liegt;
 //! - entfernt, wenn der Agent nicht mehr im `AgentIndex` steht (Räumung
@@ -132,7 +133,14 @@ fn sync_capsules(
     mut assets: ResMut<CapsuleAssets>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut capsules: ResMut<Capsules>,
-    mut poses: Query<(&mut Transform, &mut Visibility), With<Capsule>>,
+    mut poses: Query<
+        (
+            &mut Transform,
+            &mut Visibility,
+            &mut MeshMaterial3d<StandardMaterial>,
+        ),
+        With<Capsule>,
+    >,
 ) {
     let mut seen = BTreeSet::new();
     for v in &scene.0.agents {
@@ -145,9 +153,14 @@ fn sync_capsules(
         };
         match capsules.0.get(&v.agent) {
             Some(e) => {
-                if let Ok((mut t, mut vis)) = poses.get_mut(e.capsule) {
+                if let Ok((mut t, mut vis, mut mat)) = poses.get_mut(e.capsule) {
                     *t = tf;
                     vis.set_if_neq(visibility);
+                    // Die Rolle kann wechseln (#55); dann auch die Farbe.
+                    let material = role_material(&mut assets, &mut materials, v.color);
+                    if mat.0 != material {
+                        mat.0 = material;
+                    }
                 }
             }
             None => {
@@ -182,7 +195,7 @@ fn sync_capsules(
             continue;
         }
         if index.contains_key(agent) {
-            if let Ok((_, mut vis)) = poses.get_mut(e.capsule) {
+            if let Ok((_, mut vis, _)) = poses.get_mut(e.capsule) {
                 vis.set_if_neq(Visibility::Hidden);
             }
         } else {

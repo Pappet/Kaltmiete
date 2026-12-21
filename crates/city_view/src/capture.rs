@@ -40,7 +40,7 @@ use bevy::{
 };
 use city_core::{AgentId, SimTime};
 
-use crate::bridge::{BridgeSet, Sim};
+use crate::bridge::{BridgeSet, CurrentScene, Sim};
 use crate::camera::{CamPoint, FlyCam, Follow};
 use crate::graybox::ViewCut;
 use crate::shots::FloorSpec;
@@ -200,6 +200,7 @@ fn run_shots(
     pending: Res<PendingPipelines>,
     mut state: ResMut<CaptureState>,
     mut sim: ResMut<Sim>,
+    scene: Res<CurrentScene>,
     mut cut: ResMut<ViewCut>,
     mut follow: ResMut<Follow>,
     mut cams: Query<(&mut FlyCam, &mut Transform)>,
@@ -259,6 +260,18 @@ fn run_shots(
         return;
     }
     state.requested = true;
+    // Die Folgekamera bleibt stehen, solange der Bewohner unsichtbar ist
+    // (Außenwelt, Tram); das Bild zeigt dann nicht, was die Zeile verlangt.
+    if let &ShotCam::Follow { agent, .. } = &shot.cam
+        && !scene.0.agents.iter().any(|v| v.agent == agent)
+    {
+        error!(
+            "{agent} ist zur Aufnahme nicht sichtbar (Außenwelt oder Tram), die \
+             Folgekamera steht: {}",
+            shot.path.display()
+        );
+        state.failed.push(shot.path.clone());
+    }
     let screenshot = match target {
         Some(t) => Screenshot::image(t.0.clone()),
         None => Screenshot::primary_window(),

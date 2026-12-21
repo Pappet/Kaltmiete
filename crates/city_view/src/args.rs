@@ -136,6 +136,7 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut out = Args::default();
+    let mut scale_given = false;
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| {
@@ -221,12 +222,22 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 out.scale = parse_scale(&v).ok_or_else(|| {
                     format!("--scale erwartet 1, 5, 20, 120 oder max, nicht `{v}`")
                 })?;
+                scale_given = true;
             }
             other => return Err(format!("unbekannte Option: {other}")),
         }
     }
     if out.tick.is_some() && (out.day.is_some() || out.at.is_some()) {
         return Err("--tick oder --day/--at, nicht beides".into());
+    }
+    if out.shots.is_some()
+        && (out.day.is_some() || out.at.is_some() || out.tick.is_some() || scale_given)
+    {
+        return Err(
+            "--shots legt Tag und Uhrzeit je Zeile fest; --day, --at, --tick und --scale \
+             gelten dort nicht"
+                .into(),
+        );
     }
     if out.screenshot.is_some() && out.shots.is_some() {
         return Err("--screenshot oder --shots, nicht beides".into());
@@ -302,6 +313,16 @@ mod tests {
         assert!(p(&["--tick", "5", "--day", "2"]).is_err());
         assert!(p(&["--shots", "a.txt", "--screenshot", "b.png"]).is_err());
         assert!(p(&["--out", "x"]).is_err());
+        for extra in [
+            ["--day", "2"],
+            ["--at", "04:30"],
+            ["--tick", "9"],
+            ["--scale", "5"],
+        ] {
+            let mut args = vec!["--shots", "a.txt"];
+            args.extend(extra);
+            assert!(p(&args).is_err(), "{extra:?}");
+        }
         let a = p(&["--headless", "--shots", "a.txt", "--out", "x"]).unwrap();
         assert!(a.captures());
     }
