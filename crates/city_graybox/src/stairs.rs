@@ -82,7 +82,7 @@ pub struct Stair {
 
 impl Stair {
     /// Grundriss-Rechteck aus Koordinaten entlang (`u`) und quer (`v`) zur Achse.
-    fn rect(&self, u0: i32, u1: i32, v0: i32, v1: i32) -> PlanRect {
+    pub(crate) fn rect(&self, u0: i32, u1: i32, v0: i32, v1: i32) -> PlanRect {
         match self.axis {
             WallAxis::AlongX => PlanRect::new(u0, v0, u1, v1),
             WallAxis::AlongZ => PlanRect::new(v0, u0, v1, u1),
