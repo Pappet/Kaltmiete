@@ -88,9 +88,14 @@ impl ViewCut {
         if part.look.is_cover() && !self.covers {
             return false;
         }
-        match (self.floor, &part.building) {
-            (Some(n), Some(_)) => part.floor <= n,
-            // Außenzonen und Gelände sind immer zu sehen.
+        self.shows_level(part.building.is_some(), part.floor)
+    }
+
+    /// Ist ein Stockwerk zu sehen? Außenzonen und Gelände (`in_building =
+    /// false`) sind immer zu sehen. Gilt auch für Kapseln (3.3).
+    pub fn shows_level(&self, in_building: bool, floor: i8) -> bool {
+        match self.floor {
+            Some(n) if in_building => floor <= n,
             _ => true,
         }
     }
@@ -276,6 +281,46 @@ fn ground_boxes(gb: &Graybox) -> Vec<Cuboid> {
         .collect()
 }
 
+/// Boxen der Graubox für die Sichtprüfung der Beschriftungen (`hud`): eine
+/// Beschriftung erscheint nur, wenn zwischen Kamera und Kopf keine gezeigte
+/// Box liegt.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct Occluders(pub Vec<(GrayPart, Vec3, Vec3)>);
+
+impl Occluders {
+    /// Schneidet die Strecke `a → b` eine bei `cut` gezeigte Box?
+    pub fn blocks(&self, cut: &ViewCut, a: Vec3, b: Vec3) -> bool {
+        self.0
+            .iter()
+            .any(|(part, min, max)| cut.shows(part) && segment_hits_box(a, b, *min, *max))
+    }
+}
+
+/// Schnitt einer Strecke mit einer achsparallelen Box (Slab-Verfahren).
+pub fn segment_hits_box(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> bool {
+    let d = b - a;
+    let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
+    for axis in 0..3 {
+        let (o, v, lo, hi) = (a[axis], d[axis], min[axis], max[axis]);
+        if v.abs() < 1e-9 {
+            if o < lo || o > hi {
+                return false;
+            }
+            continue;
+        }
+        let (mut ta, mut tb) = ((lo - o) / v, (hi - o) / v);
+        if ta > tb {
+            std::mem::swap(&mut ta, &mut tb);
+        }
+        t0 = t0.max(ta);
+        t1 = t1.min(tb);
+        if t0 > t1 {
+            return false;
+        }
+    }
+    true
+}
+
 /// Erzeugt die Meshes der Graubox. `cut` gibt den Anfangsschnitt vor
 /// (Stockwerk, Decken); zurück kommt er mit den Stockwerken des Viertels.
 pub fn spawn(
@@ -295,9 +340,22 @@ pub fn spawn(
     let mut levels: Vec<i8> = Vec::new();
     let mut triangles = 0usize;
     let mut mesh_count = 0usize;
+    let mut occluders = Occluders::default();
     for ((building, floor, look), boxes) in parts {
         if building.is_some() && !levels.contains(&floor) {
             levels.push(floor);
+        }
+        if look != Look::Ground {
+            let part = GrayPart {
+                building: building.clone(),
+                floor,
+                look,
+            };
+            occluders.0.extend(
+                boxes
+                    .iter()
+                    .map(|[lo, hi]| (part.clone(), Vec3::from(*lo), Vec3::from(*hi))),
+            );
         }
         let material = mats
             .entry(look)
@@ -338,6 +396,7 @@ pub fn spawn(
     }
     levels.sort_unstable();
     cut.levels = levels;
+    commands.insert_resource(occluders);
     info!(
         "Graubox: {} Boxen, {} Meshes, {} Dreiecke, {} Befunde",
         gb.boxes.len(),
@@ -435,6 +494,38 @@ mod tests {
         assert!(keller.shows(&part(None, 0, Look::Ground)));
         assert!(!keller.shows(&part(Some("house_a"), 0, Look::Floor)));
         assert!(keller.shows(&part(None, 0, Look::Sidewalk)));
+    }
+
+    #[test]
+    fn segments_hit_boxes() {
+        let (min, max) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 3.0, 0.2));
+        // Quer durch eine Wand.
+        assert!(segment_hits_box(
+            Vec3::new(0.5, 1.0, -2.0),
+            Vec3::new(0.5, 1.0, 2.0),
+            min,
+            max
+        ));
+        // Über die Wand hinweg und davor endend.
+        assert!(!segment_hits_box(
+            Vec3::new(0.5, 4.0, -2.0),
+            Vec3::new(0.5, 3.5, 2.0),
+            min,
+            max
+        ));
+        assert!(!segment_hits_box(
+            Vec3::new(0.5, 1.0, -2.0),
+            Vec3::new(0.5, 1.0, -0.1),
+            min,
+            max
+        ));
+        // Parallel zur Wand daneben.
+        assert!(!segment_hits_box(
+            Vec3::new(2.0, 1.0, -2.0),
+            Vec3::new(2.0, 1.0, 2.0),
+            min,
+            max
+        ));
     }
 
     #[test]

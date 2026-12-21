@@ -29,6 +29,9 @@ avian3d = "=0.8.0"
 # --- Tools ---
 eframe = "=0.38.0"
 egui = "=0.38.0"
+# Schrift Hack für die Beschriftungen in city_view (Bevys eingebaute Schrift
+# hat nur ASCII); dieselbe Version wie in egui.
+epaint_default_fonts = "=0.38.0"
 
 # --- Allgemein ---
 serde = { version = "1", features = ["derive"] }

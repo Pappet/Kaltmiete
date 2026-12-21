@@ -10,11 +10,13 @@
 //! Aufnahme aus dem Container (Lavapipe, ohne X-Server):
 //! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`.
 
+mod agents;
 mod args;
 mod bridge;
 mod camera;
 mod capture;
 mod graybox;
+mod hud;
 
 use std::{
     path::{Path, PathBuf},
@@ -213,9 +215,9 @@ fn main() -> ExitCode {
         .insert_resource(Sim(sim))
         .insert_resource(content)
         .insert_resource(clock)
-        .add_plugins(BridgePlugin)
+        .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
         .insert_resource(Start { args, cam })
-        .add_systems(Startup, setup)
+        .add_systems(Startup, (setup, hud::spawn).chain())
         .add_systems(
             Update,
             (

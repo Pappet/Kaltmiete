@@ -15,6 +15,7 @@ city_graybox.workspace = true
 city_physics.workspace = true
 city_scene.workspace = true
 city_sim.workspace = true
+epaint_default_fonts.workspace = true
 
 [lints]
 workspace = true
