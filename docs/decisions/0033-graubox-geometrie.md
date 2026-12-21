@@ -52,19 +52,19 @@ Quelle für Meshes, Kollider und Nav-Eingabe. Geometrie-Befunde sammelt sie in
 | Element | Regel |
 | --- | --- |
 | Boden | je Raum und Außenzone eine Platte über das ganze Rechteck, 0,1 m dick, Oberkante bei `Y = floor × 3,0`; Außenzonen bei `Y = 0` |
-| Decke | je Raum eine Platte von 2,8 bis 2,9 m über dem Boden, also 0,1 m dick. Lichte Höhe 2,8 m. Im Beobachtermodus ausgeblendet |
-| Wand | 0,2 m dick, **mittig auf jeder Rechteckkante**, von der Bodenoberkante bis zur Oberkante der Decke (2,9 m), damit bei ausgeblendeten Decken kein Schlitz bleibt. Kanten werden je (Gebäude, Stockwerk) vereinigt; eine gemeinsame Kante zweier Räume ergibt eine Wand. Zwischen Außenzonen steht keine Wand |
+| Decke | je Raum eine Platte von 2,8 bis 2,9 m über dem Boden, also 0,1 m dick, **innerhalb der Wände** (Rechteck um 0,1 m eingerückt, keine Überdeckung mit den Wandoberseiten). Lichte Höhe 2,8 m. Im Beobachtermodus ausgeblendet (`C` oder `--decken` blendet sie ein) |
+| Wand | 0,2 m dick, **mittig auf jeder Rechteckkante**, von der Unterkante der Bodenplatte (−0,1 m) bis zur Oberkante der Decke (2,9 m), also genau ein Stockwerk hoch. So schließen die Wände übereinanderliegender Stockwerke lückenlos aneinander (keine Fuge in der Fassade), und bei ausgeblendeten Decken bleibt kein Schlitz. Kanten werden je (Gebäude, Stockwerk) vereinigt; eine gemeinsame Kante zweier Räume ergibt eine Wand. Zwischen Außenzonen steht keine Wand |
 | Ecken | Abschnitte entlang Welt-X ragen an den Linienenden 0,1 m über, Abschnitte entlang Welt-Z nicht |
-| Türöffnung | 1,0 × 2,1 m je `Door`- und `Passage`-Portal, mittig auf der Portalposition, auf der gemeinsamen Kante; Sturz von 2,1 bis 2,9 m. Liegt die Position auf keiner gemeinsamen Kante, ist das ein Befund. Ragt die Öffnung über das Kantenende, wird sie gekürzt (Befund) |
+| Türöffnung | 1,0 × 2,1 m je `Door`- und `Passage`-Portal, mittig auf der Portalposition, auf der gemeinsamen Kante, ab der Bodenoberkante; Sturz von 2,1 bis 2,9 m. Unter der Öffnung schließen die Bodenplatten der beiden Orte die Wandlinie (kein eigenes Schwellenstück, dessen Oberseite mit den Böden flimmern würde). Liegt die Position auf keiner gemeinsamen Kante, ist das ein Befund. Ragt die Öffnung über das Kantenende, wird sie gekürzt (Befund). Liegt sie bündig am Ende einer Wandlinie oder schneidet eine Querwand sie an, ist das ebenfalls ein Befund (Tür in der Ecke) |
 | Treppe | je `Stairs`-Portal eine zweiläufige Podesttreppe, Grundfläche 2,4 × 3,4 m. Je Lauf 9 Steigungen zu 1,5/9 m (auf mm gerundet, unter `max_step_height` 0,25 m) und 8 Auftritte zu 0,275 m, Laufbreite 1,2 m, Podest 1,2 m tief und 0,2 m dick. Jede Stufe ist ein Block von einer Steigung Höhe, damit unter der nächsten Treppe ≥ 2,1 m Kopfhöhe bleiben |
 | Lage der Treppe | im Schnitt der Rechtecke beider Räume (Treppenhaus), Längsachse entlang der langen Seite, an einer Längswand (Vorrang Ost bzw. Süd), entlang der Achse auf der Portalposition. Antritt und Austritt am Nord- bzw. Westende, Podest am anderen Ende; Lauf 1 an der Wand, Lauf 2 innen. So liegen gestapelte Treppen deckungsgleich übereinander, die Kellertreppe unter der Treppe EG → 1. OG. Schneidet die Treppe die 0,9-m-Vorzone einer Tür, wird sie in 0,1-m-Schritten verschoben, die kleinste Verschiebung zuerst. Bleibt kein Durchgang von 1,2 m, ist das ein Befund |
 | Aussparung | über jeder Treppe ihre Grundfläche in der Decke des unteren und im Boden des oberen Stockwerks |
-| Lücke | Fläche der Gebäudehülle ohne Raum, je Stockwerk ein geschlossener Block (`filler`) von −0,1 bis 2,9 m; ihre Kanten gehen wie Raumkanten in die Wände ein. Die Hülle ist das Hüllrechteck aller Raumrechtecke des Gebäudes über alle Stockwerke |
+| Lücke | Fläche der Gebäudehülle ohne Raum, je Stockwerk ein geschlossener Block (`filler`) von −0,1 bis 2,9 m innerhalb der Wände (um 0,1 m eingerückt); ihre Kanten gehen wie Raumkanten in die Wände ein. Die Hülle ist das Hüllrechteck aller Raumrechtecke des Gebäudes über alle Stockwerke |
 | Dach | flache Platte über dem obersten Stockwerk je Gebäude, 0,2 m dick, Hüllrechteck plus 0,1 m (deckt die Außenwände) |
 | Bordstein, Fenster | keine (Straße und Gehwege liegen gleich hoch; Fenster frühestens mit 3.11) |
 
-Abweichungen vom Entwurf: Die Decke liegt bei 2,8–2,9 m statt 2,8–3,0 m.
-Wände reichen bis zur Oberkante der Decke statt „bis zur Decke“. Ausgespart
+Abweichungen vom Entwurf: Wände reichen von der Unterkante der Bodenplatte
+bis zur Oberkante der Decke statt „bis zur Decke“. Ausgespart
 sind die Decke des unteren und der Boden des oberen Stockwerks. Der
 Wortlaut „Boden und Decke des oberen Stockwerks“ hätte das oberste
 Stockwerk zum Dach hin geöffnet. Die Treppe hat 8 statt 9 Auftritte, sonst
@@ -72,8 +72,9 @@ ginge die Grundfläche von 3,4 m nicht auf.
 
 ### Mini-Viertel
 
-534 Boxen, 60 Türöffnungen, 7 Treppen und 5 Lücken (25, 96, 96, 40 und
-24 m²), 0 Befunde. Der `insta`-Snapshot
+528 Boxen, 60 Türöffnungen, 7 Treppen und 5 Lücken (25, 96, 96, 40 und
+24 m²), 0 Befunde. Keine zwei Wände gleicher Richtung überlappen sich;
+Wände verschiedener Richtung berühren sich nur an Ecken und T-Stößen. Der `insta`-Snapshot
 `crates/city_graybox/tests/snapshots/mini_graybox__mini_boxes.snap` hält die
 Liste fest.
 
@@ -83,8 +84,10 @@ Je (Gebäude, Stockwerk, Darstellungsart) entsteht ein Mesh. Im
 Beobachtermodus sind Decken und Dächer ausgeblendet; dazu kommt der
 Stockwerk-Schnitt (alle Stockwerke bis N). Der Aufnahme-Modus
 `--headless --screenshot` rendert ohne Fenster über Lavapipe, mit synchroner
-Pipeline-Kompilierung und Bereitschaftsprüfung. Start und Tasten stehen in
-`docs/compat.md`.
+Pipeline-Kompilierung und Bereitschaftsprüfung. Zeigen weniger als 10 % der
+Pixel etwas anderes als den Himmel, endet er mit Exit-Code 3 (Grobprüfung
+aus dem Entwurf, §2.5). Kamerapunkte liegen auf F1–F6; die Ziffern bleiben
+für den Zeitfaktor (PR B) frei. Start und Tasten stehen in `docs/compat.md`.
 
 ## Alternativen
 

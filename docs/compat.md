@@ -51,12 +51,14 @@ cargo run --release -p city_view -- --cam haus_a --floor 0
 | W A S D | fliegen in Blickrichtung |
 | Q / E | ab / auf |
 | Umschalt | 4× so schnell; Mausrad: Grundtempo |
-| 1–6 bzw. F1–F6 | Kamerapunkte `uebersicht`, `haus_a`, `baeckerei`, `hof`, `treppenhaus`, `strasse` |
+| F1–F6 | Kamerapunkte `uebersicht`, `haus_a`, `strasse`, `baeckerei`, `hof`, `treppenhaus` (senkrecht von oben); die Ziffern bleiben für den Zeitfaktor (3.3) frei |
 | Bild↓ / Bild↑ (oder F / R) | Stockwerk-Schnitt: alle → 3. OG → … → EG → Keller und zurück |
 | C | Decken und Dächer ein- und ausblenden |
 
 Optionen: `--cam NAME|x,y,z,yaw,pitch` (Meter, Grad; `yaw` 0° = Blick nach
-Norden), `--floor N|alle`, `--size BxH`, `--msaa 1|4`, `--no-shadows`.
+Norden), `--floor N|alle`, `--decken` (Decken und Dächer von Anfang an),
+`--size BxH`, `--msaa 1|4`, `--no-shadows`, `--frames N` (Mindestzahl Frames
+vor der Aufnahme, höchstens 10 000).
 
 **Aufnahme ohne Fenster** (Container, CI; Lavapipe aus `mesa-vulkan-drivers`):
 
@@ -66,7 +68,10 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 ```
 
 Die Pipelines werden immer synchron kompiliert, und die Aufnahme wartet, bis
-3 Frames lang keine Pipeline mehr aussteht. Ohne geschriebenes Bild endet das
-Programm mit Exit-Code 3 (nach 600 Frames, bei Render- oder Schreibfehlern),
-bei falschen Optionen mit 2. MSAA 8 wird abgelehnt, weil Lavapipe es nicht
-kann. Unter Lavapipe dauert ein Bild 2–3 s vom Start bis zur Datei.
+3 Frames lang keine Pipeline mehr aussteht. Exit-Code 3, wenn kein Bild
+geschrieben wurde (600 Frames über `--frames` hinaus, Render- oder
+Schreibfehler) oder wenn weniger als 10 % der Pixel etwas anderes als den
+Himmel zeigen (falsche Kamera oder falscher Schnitt; das Bild bleibt zur
+Ansicht liegen). Bei falschen Optionen Exit-Code 2. MSAA 8 wird abgelehnt,
+weil Lavapipe es nicht kann. Unter Lavapipe dauert ein Bild 2–3 s vom Start
+bis zur Datei.
