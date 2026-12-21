@@ -129,9 +129,8 @@ von etwa 12 auf etwa 13 Minuten.
 - **Nachkalibrierung: Wasserhahn und Toilette im Kiosk-Lager**
   (`kiosk_staff_faucet`, `kiosk_staff_toilet`), wie im Pausenraum der
   Bäckerei. Das kehrt die Alternative aus Notiz 0016 um („probiert, nicht
-  nötig“) und ist eine inhaltliche Entscheidung, die Peters Zustimmung
-  braucht (deshalb Status „vorgeschlagen“). Ohne sie bleiben 11 von 144
-  Läufen rot. Die Schwelle 90 % und die Wertung des Personalessens (Notiz
+  nötig“) und ist eine inhaltliche Entscheidung. **Festgelegt (Peter,
+  2026-12-21):** übernommen. Ohne sie blieben 11 von 144 Läufen rot. Die Schwelle 90 % und die Wertung des Personalessens (Notiz
   0025, E2) bleiben, Toilette und Trinken zählen weiter nicht als
   Schichtzeit; sie dauern im Lager nur wenige Minuten. Danach sind alle 144
   Läufe grün, auch die Seeds 14 und 17 (dort laufen die Tage danach
