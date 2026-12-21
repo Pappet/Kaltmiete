@@ -62,6 +62,49 @@ pub struct Slot {
     pub binding: SlotBinding,
 }
 
+/// Standardhöhe einer Grundfläche ohne Angabe (Meter).
+pub const DEFAULT_FOOTPRINT_HEIGHT_METERS: f32 = 1.0;
+/// Größte Breite bzw. Tiefe einer Grundfläche (Meter, Ladeprüfung).
+pub const MAX_FOOTPRINT_SIDE_METERS: f32 = 10.0;
+/// Größte Höhe einer Grundfläche: die lichte Raumhöhe der Graubox (Meter).
+pub const MAX_FOOTPRINT_HEIGHT_METERS: f32 = 2.8;
+
+/// Grundfläche und Höhe eines Objekts in Metern (Notiz 0035). Die Breite
+/// liegt entlang Objekt-x, die Tiefe entlang Objekt-z (Vorderseite +Z), die
+/// Mitte im Objektursprung, wie die Sculta-Quellen ihre Modelle setzen.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Footprint {
+    pub width: f32,
+    pub depth: f32,
+    #[serde(default = "default_footprint_height")]
+    pub height: f32,
+}
+
+fn default_footprint_height() -> f32 {
+    DEFAULT_FOOTPRINT_HEIGHT_METERS
+}
+
+impl Footprint {
+    /// Ladeprüfung (`Rule::Schema`): alle Maße endlich und positiv, Breite
+    /// und Tiefe höchstens [`MAX_FOOTPRINT_SIDE_METERS`], Höhe höchstens
+    /// [`MAX_FOOTPRINT_HEIGHT_METERS`].
+    pub fn check(&self) -> Result<(), String> {
+        let ok = |v: f32, max: f32| v.is_finite() && v > 0.0 && v <= max;
+        if ok(self.width, MAX_FOOTPRINT_SIDE_METERS)
+            && ok(self.depth, MAX_FOOTPRINT_SIDE_METERS)
+            && ok(self.height, MAX_FOOTPRINT_HEIGHT_METERS)
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "ungültige Grundfläche {} × {} × {} m (erwartet > 0, Breite und Tiefe \
+                 ≤ {MAX_FOOTPRINT_SIDE_METERS} m, Höhe ≤ {MAX_FOOTPRINT_HEIGHT_METERS} m)",
+                self.width, self.depth, self.height
+            ))
+        }
+    }
+}
+
 /// Definition eines Smart-Object-Typs in `content/objects.ron`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ObjectType {
@@ -85,6 +128,10 @@ pub struct ObjectType {
     pub interactions: Vec<String>,
     #[serde(default)]
     pub price: u32,
+    /// Grundfläche (Notiz 0035); `None`: Punktobjekt ohne Kollision und
+    /// ohne Quader (Außenwelt, Warteschlange).
+    #[serde(default)]
+    pub footprint: Option<Footprint>,
 }
 
 impl ObjectType {

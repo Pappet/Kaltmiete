@@ -40,6 +40,10 @@ pub use objects::{
     Interruptibility, ObjectType, ObjectsFile, Slot, SlotBinding, SlotPose, StateValue,
     WearProfile,
 };
+pub use objects::{
+    DEFAULT_FOOTPRINT_HEIGHT_METERS, Footprint, MAX_FOOTPRINT_HEIGHT_METERS,
+    MAX_FOOTPRINT_SIDE_METERS,
+};
 pub use registry::{ContentError, FOOD_STORE_TAG, HEATING_TAG, Registry};
 pub use roles::{
     IncomeKind, MAX_AGE, MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_AGE,

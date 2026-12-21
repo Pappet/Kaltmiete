@@ -5,7 +5,7 @@ use crate::district::{AccessRule, DistrictDef, DistrictLayout, Occupancy, UnitDe
 use crate::goods::{GoodsDef, GoodsFile, check_goods};
 use crate::names::NameLists;
 use crate::objects::{
-    Interaction, InteractionsFile, ObjectType, ObjectsFile, StateValue, WearProfile,
+    Footprint, Interaction, InteractionsFile, ObjectType, ObjectsFile, StateValue, WearProfile,
 };
 use crate::roles::{RoleDef, RolesFile};
 use crate::scenario::ObjectOverride;
@@ -676,6 +676,16 @@ impl Registry {
         const OBJECTS: &str = "objects.ron";
         for object in self.objects.values() {
             issues.check(Rule::Schema, OBJECTS, check_heating_state(object));
+            if let Some(Err(reason)) = object.footprint.as_ref().map(Footprint::check) {
+                issues.push(
+                    Rule::Schema,
+                    OBJECTS,
+                    ContentError::Invalid {
+                        id: object.id.clone(),
+                        reason,
+                    },
+                );
+            }
             for error in wear_findings(&object.id, &object.wear) {
                 issues.push(Rule::Schema, OBJECTS, error);
             }
@@ -1529,6 +1539,60 @@ mod tests {
         assert!(bakery_counter.slot("customer").is_some());
     }
 
+    /// Notiz 0035: Jeder Typ mit Modell hat eine Grundfläche, die Typen ohne
+    /// Modell (Außenwelt, Werkbank, Warteschlange) haben keine.
+    #[test]
+    fn objects_with_model_have_footprint() {
+        let registry = Registry::load_dir(content_dir()).unwrap();
+        let mut with = 0;
+        for object in registry.objects.values() {
+            assert_eq!(
+                object.footprint.is_some(),
+                !object.model.is_empty(),
+                "Grundfläche von `{}`",
+                object.id
+            );
+            with += usize::from(object.footprint.is_some());
+        }
+        assert_eq!(with, 18);
+        let bed = registry.objects["bed"].footprint.unwrap();
+        assert_eq!((bed.width, bed.depth, bed.height), (1.2, 2.1, 0.55));
+    }
+
+    #[test]
+    fn footprint_rejects_nonpositive_or_huge() {
+        let ron_ok = "Footprint(width: 0.6, depth: 0.6)";
+        let ok: Footprint = ron::from_str(ron_ok).unwrap();
+        assert_eq!(ok.height, crate::objects::DEFAULT_FOOTPRINT_HEIGHT_METERS);
+        assert!(ok.check().is_ok());
+        for (width, depth, height) in [
+            (0.0, 0.6, 1.0),
+            (-0.6, 0.6, 1.0),
+            (0.6, f32::NAN, 1.0),
+            (0.6, 0.6, f32::INFINITY),
+            (10.5, 0.6, 1.0),
+            (0.6, 0.6, 2.9),
+        ] {
+            let mut reg = Registry::load_dir(content_dir()).unwrap();
+            let mut stove = reg.objects["stove"].clone();
+            stove.footprint = Some(Footprint {
+                width,
+                depth,
+                height,
+            });
+            reg.objects.insert("stove".into(), stove);
+            let err = reg.validate().unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ContentError::Invalid { ref id, ref reason }
+                        if id == "stove" && reason.contains("Grundfläche")
+                ),
+                "{width} × {depth} × {height}: {err}"
+            );
+        }
+    }
+
     #[test]
     fn rejects_unknown_interaction_id_on_object() {
         let mut reg = Registry::load_dir(content_dir()).unwrap();
@@ -1548,6 +1612,7 @@ mod tests {
             }],
             interactions: vec!["does.not.exist".into()],
             price: 0,
+            footprint: None,
         })
         .unwrap();
         let err = reg.validate().unwrap_err();
@@ -1589,6 +1654,7 @@ mod tests {
             slots: vec![],
             interactions: vec!["custom.needs_special_slot".into()],
             price: 0,
+            footprint: None,
         })
         .unwrap();
         let err = reg.validate().unwrap_err();
