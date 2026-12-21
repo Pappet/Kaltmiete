@@ -8,7 +8,8 @@
 //! Ressource und wird nach Zeitfaktor getaktet ([`bridge`]).
 //!
 //! Aufnahme aus dem Container (Lavapipe, ohne X-Server):
-//! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`.
+//! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`,
+//! Serien mit `--shots crates/city_view/shots/m3.txt --out DIR` ([`shots`]).
 
 mod agents;
 mod args;
@@ -17,6 +18,7 @@ mod camera;
 mod capture;
 mod graybox;
 mod hud;
+mod shots;
 
 use std::{
     path::{Path, PathBuf},
@@ -35,14 +37,15 @@ use bevy::{
     winit::WinitPlugin,
 };
 use city_content::{Registry, ScenarioDef};
+use city_core::SimTime;
 use city_physics::prelude::*;
 use city_scene::SceneLayout;
 use city_sim::SimWorld;
 
 use args::Args;
 use bridge::{BridgePlugin, BridgeSet, Clockwork, Content, Sim};
-use camera::CamPoint;
-use capture::{CapturePlugin, CaptureRequest, OffscreenTarget};
+use camera::{CamPoint, CamSpec, Follow};
+use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
 
 /// Himmel: hell, damit Kanten der Häuser vor ihm gut zu sehen sind.
 const SKY: Color = Color::srgb(0.70, 0.80, 0.90);
@@ -68,8 +71,8 @@ fn content_dir(args: &Args) -> PathBuf {
     }
 }
 
-/// Content, Szenario und Simulation laden und bis zum Start vorspulen.
-fn load(args: &Args) -> Result<(Content, SimWorld), String> {
+/// Content, Szenario und Simulation laden und bis `start` vorspulen.
+fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld), String> {
     let dir = content_dir(args);
     let mut registry = Registry::load_dir(&dir)
         .map_err(|e| format!("Content-Fehler in {}: {e}", dir.display()))?;
@@ -89,7 +92,6 @@ fn load(args: &Args) -> Result<(Content, SimWorld), String> {
         sim.populate_district(&registry, &d)
             .map_err(|e| format!("Viertel `{d}`: {e}"))?;
     }
-    let start = args.start_time();
     let t0 = std::time::Instant::now();
     sim.run_until(start, true);
     eprintln!(
@@ -117,34 +119,111 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let cam = match args.cam.as_deref() {
-        Some(text) => match camera::parse_cam(text) {
-            Ok(p) => p,
-            Err(e) => {
-                eprintln!("{e}");
-                return ExitCode::from(2);
-            }
-        },
-        None => camera::named_points()[0].1,
+    let cam_spec = match args.cam.as_deref().map(camera::parse_cam_spec) {
+        Some(Ok(c)) => c,
+        Some(Err(e)) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+        None => CamSpec::Point(camera::named_points()[0].1),
     };
-    let (content, mut sim) = match load(&args) {
+    let series = match &args.shots {
+        Some(path) => {
+            let out = args.out.clone().unwrap_or_default();
+            match std::fs::read_to_string(path)
+                .map_err(|e| format!("{}: {e}", path.display()))
+                .and_then(|text| shots::parse(&text, &out))
+            {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    eprintln!("--shots {}: {e}", path.display());
+                    return ExitCode::from(2);
+                }
+            }
+        }
+        None => None,
+    };
+    // Eine Serie spult selbst vor; sonst bis zum Start.
+    let start = if series.is_some() {
+        SimTime::ZERO
+    } else {
+        args.start_time()
+    };
+    let (content, mut sim) = match load(&args, start) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(2);
         }
     };
+    let resolve =
+        |spec: &CamSpec| -> Result<(CamPoint, Option<(city_core::AgentId, Vec3)>), String> {
+            match spec {
+                CamSpec::Point(p) => Ok((*p, None)),
+                CamSpec::Follow { name, offset } => camera::find_agent(&sim, name)
+                    .map(|a| (camera::named_points()[0].1, Some((a, *offset))))
+                    .ok_or_else(|| {
+                        format!("--cam folge:{name}: kein Bewohner mit diesem Vornamen")
+                    }),
+            }
+        };
+    let (cam, follow_start) = match resolve(&cam_spec) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut follow = Follow {
+        agent: follow_start.map(|(a, _)| a),
+        offset: follow_start.map_or(Vec3::ZERO, |(_, o)| o),
+        auto_floor: false,
+    };
+    let shot_list: Option<Vec<Shot>> = match (&args.screenshot, &series) {
+        (Some(path), _) => Some(vec![Shot {
+            at: None,
+            cam: ShotCam::Keep,
+            floor: None,
+            path: path.clone(),
+        }]),
+        (None, Some(lines)) => {
+            let mut list = Vec::new();
+            for l in lines {
+                let cam = match resolve(&l.cam) {
+                    Ok((p, None)) => ShotCam::Point(p),
+                    Ok((_, Some((agent, offset)))) => ShotCam::Follow { agent, offset },
+                    Err(e) => {
+                        eprintln!("--shots, Zeile {}: {e}", l.line);
+                        return ExitCode::from(2);
+                    }
+                };
+                list.push(Shot {
+                    at: Some(l.at),
+                    cam,
+                    floor: Some(l.floor),
+                    path: l.path.clone(),
+                });
+            }
+            Some(list)
+        }
+        (None, None) => None,
+    };
+    if shot_list.is_some() {
+        // Die Serie stellt die Kamera selbst ein.
+        follow.agent = follow.agent.filter(|_| args.screenshot.is_some());
+    }
     // Im Aufnahme-Modus steht die Simulation (Entwurf §1.7): kein Takt und
     // kein Intent. Sonst geht der Start-Zeitfaktor als Intent an die
     // Simulation.
     let mut clock = Clockwork::new(args.scale);
-    if args.screenshot.is_some() {
+    if shot_list.is_some() {
         clock.held = true;
     } else {
         clock.set_scale(&mut sim, args.scale);
     }
     // Ein altes Bild darf nicht als neues durchgehen.
-    if let Some(path) = &args.screenshot {
+    for shot in shot_list.iter().flatten() {
+        let path = &shot.path;
         if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty())
             && let Err(e) = std::fs::create_dir_all(dir)
         {
@@ -193,15 +272,15 @@ fn main() -> ExitCode {
             ..default()
         }));
     }
-    if let Some(path) = &args.screenshot {
+    let paths: Vec<PathBuf> = shot_list.iter().flatten().map(|s| s.path.clone()).collect();
+    if let Some(shots) = shot_list {
         app.add_plugins(CapturePlugin(CaptureRequest {
-            path: path.clone(),
+            shots,
             min_frames: args.frames,
             started: std::time::Instant::now(),
             sky: SKY,
         }));
     }
-    let shot = args.screenshot.clone();
     app.add_plugins(CityPhysicsPlugin)
         .insert_resource(ClearColor(SKY))
         // 2048 statt 4096, mit Blick auf 60 FPS auf der integrierten
@@ -215,6 +294,7 @@ fn main() -> ExitCode {
         .insert_resource(Sim(sim))
         .insert_resource(content)
         .insert_resource(clock)
+        .insert_resource(follow)
         .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
         .insert_resource(Start { args, cam })
         .add_systems(Startup, (setup, hud::spawn).chain())
@@ -222,29 +302,43 @@ fn main() -> ExitCode {
             Update,
             (
                 bridge::clock_keys.in_set(BridgeSet::Input),
-                (graybox::cut_keys, graybox::apply_cut).chain(),
-                camera::fly,
+                (
+                    graybox::cut_keys,
+                    camera::fly,
+                    camera::follow,
+                    graybox::apply_cut,
+                )
+                    .chain()
+                    .after(BridgeSet::Scene),
             ),
         );
     let exit = app.run();
 
-    match shot {
-        Some(path) => finish_capture(&path, &exit),
-        None if exit.is_success() => ExitCode::SUCCESS,
-        None => ExitCode::FAILURE,
+    if paths.is_empty() {
+        return if exit.is_success() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
     }
+    finish_capture(&paths, &exit)
 }
 
-/// Exit-Code der Aufnahme: nur mit geschriebenem, nicht leerem Bild 0.
-fn finish_capture(path: &Path, exit: &AppExit) -> ExitCode {
-    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    match (exit.is_success(), size) {
-        (true, n) if n > 0 => ExitCode::SUCCESS,
-        (true, _) => {
-            eprintln!(
-                "Kein Bild in {} (Render-Fehler oder nicht schreibbar)",
-                path.display()
-            );
+/// Exit-Code der Aufnahme: nur mit allen Bildern geschrieben und nicht leer 0.
+fn finish_capture(paths: &[PathBuf], exit: &AppExit) -> ExitCode {
+    let missing: Vec<_> = paths
+        .iter()
+        .filter(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) == 0)
+        .collect();
+    match (exit.is_success(), missing.is_empty()) {
+        (true, true) => ExitCode::SUCCESS,
+        (true, false) => {
+            for p in missing {
+                eprintln!(
+                    "Kein Bild in {} (Render-Fehler oder nicht schreibbar)",
+                    p.display()
+                );
+            }
             ExitCode::from(3)
         }
         (false, _) => {

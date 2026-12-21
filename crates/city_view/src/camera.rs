@@ -10,6 +10,9 @@
 //!   Ziffern 1–5 schalten den Zeitfaktor (`bridge::clock_keys`, Entwurf
 //!   §2.3).
 //!
+//! - `--cam folge:VORNAME[@dx,dy,dz]`: Die Kamera folgt einem Bewohner
+//!   ([`Follow`]), schräg von oben; jede Flug- oder Punkt-Taste beendet das.
+//!
 //! Winkel wie `PlayerPose` (Notiz 0033, §1.2 des Entwurfs): `yaw` 0° = Blick
 //! entlang −Z (Norden), positiv gegen den Uhrzeigersinn von oben; `pitch`
 //! positiv nach oben.
@@ -18,6 +21,11 @@ use bevy::{
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     prelude::*,
 };
+use city_core::AgentId;
+use city_sim::{Identity, SimWorld, scheduler::AgentIndex};
+
+use crate::bridge::CurrentScene;
+use crate::graybox::ViewCut;
 
 /// Position und Blickrichtung der Kamera (Meter, Grad).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,6 +99,108 @@ pub fn named_points() -> Vec<(&'static str, CamPoint)> {
     ]
 }
 
+/// Versatz der Folgekamera vom Fußpunkt (Meter): 13 m hoch, 9,5 m südlich,
+/// Blick schräg nach Norden; so sieht sie über die Wände des Stockwerks und
+/// zeigt die Nachbarräume mit.
+pub const FOLLOW_OFFSET: Vec3 = Vec3::new(0.0, 13.0, 9.5);
+
+/// Kamera aus `--cam` oder einer Zeile von `--shots`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CamSpec {
+    Point(CamPoint),
+    /// Folgt dem Bewohner `name` (Vorname oder Nummer der `AgentId`).
+    Follow {
+        name: String,
+        offset: Vec3,
+    },
+}
+
+/// Name, `x,y,z,yaw,pitch` oder `folge:VORNAME[@dx,dy,dz]`.
+pub fn parse_cam_spec(text: &str) -> Result<CamSpec, String> {
+    let Some(rest) = text.strip_prefix("folge:") else {
+        return parse_cam(text).map(CamSpec::Point);
+    };
+    let (name, offset) = match rest.split_once('@') {
+        None => (rest, FOLLOW_OFFSET),
+        Some((name, v)) => {
+            let xyz: Vec<f32> = v
+                .split(',')
+                .map(|x| x.trim().parse::<f32>())
+                .collect::<Result<_, _>>()
+                .map_err(|_| format!("--cam `{text}`: Versatz dx,dy,dz erwartet"))?;
+            let [x, y, z] = xyz[..] else {
+                return Err(format!("--cam `{text}`: Versatz dx,dy,dz erwartet"));
+            };
+            (name, Vec3::new(x, y, z))
+        }
+    };
+    if name.is_empty() {
+        return Err(format!("--cam `{text}`: Vorname fehlt"));
+    }
+    Ok(CamSpec::Follow {
+        name: name.to_owned(),
+        offset,
+    })
+}
+
+/// Bewohner nach Nummer der `AgentId`, `Vorname_Nachname` oder Vorname
+/// (der erste nach `AgentId`; Vornamen sind nicht eindeutig, in `mini` mit
+/// Seed 1 gibt es zwei „Peter“).
+pub fn find_agent(sim: &SimWorld, name: &str) -> Option<AgentId> {
+    let index = &sim.world().resource::<AgentIndex>().0;
+    if let Ok(n) = name.parse::<u32>() {
+        return index.contains_key(&AgentId(n)).then_some(AgentId(n));
+    }
+    let matches = |i: &Identity| match name.split_once('_') {
+        Some((first, last)) => i.first_name == first && i.last_name == last,
+        None => i.first_name == name,
+    };
+    index
+        .iter()
+        .find(|&(_, &e)| sim.world().get::<Identity>(e).is_some_and(matches))
+        .map(|(&id, _)| id)
+}
+
+/// Ziel der Folgekamera.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct Follow {
+    pub agent: Option<AgentId>,
+    pub offset: Vec3,
+    /// Stockwerk-Schnitt auf das Stockwerk des Bewohners setzen.
+    pub auto_floor: bool,
+}
+
+/// Kamerapunkt der Folgekamera für den Fußpunkt `foot`.
+pub fn follow_point(foot: Vec3, offset: Vec3) -> CamPoint {
+    CamPoint::looking(foot + offset, foot + Vec3::Y)
+}
+
+/// Stellt die Kamera hinter den verfolgten Bewohner. Ist er gerade
+/// unsichtbar (Außenwelt, Tram), bleibt sie stehen.
+pub fn follow(
+    scene: Res<CurrentScene>,
+    follow: Res<Follow>,
+    mut cut: ResMut<ViewCut>,
+    mut cams: Query<(&mut FlyCam, &mut Transform)>,
+) {
+    let Some(agent) = follow.agent else {
+        return;
+    };
+    let Some(v) = scene.0.agents.iter().find(|v| v.agent == agent) else {
+        return;
+    };
+    let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
+    let p = follow_point(foot, follow.offset);
+    for (mut cam, mut tf) in &mut cams {
+        cam.yaw_deg = p.yaw_deg;
+        cam.pitch_deg = p.pitch_deg;
+        *tf = p.transform();
+    }
+    if follow.auto_floor && cut.floor != Some(v.floor) {
+        cut.floor = Some(v.floor);
+    }
+}
+
 /// Flugkamera; Winkel in Grad wie [`CamPoint`].
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct FlyCam {
@@ -133,8 +243,22 @@ pub fn fly(
     buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
+    mut follow: ResMut<Follow>,
     mut cams: Query<(&mut FlyCam, &mut Transform)>,
 ) {
+    if follow.agent.is_some()
+        && keys.any_just_pressed(POINT_KEYS.into_iter().chain([
+            KeyCode::KeyW,
+            KeyCode::KeyA,
+            KeyCode::KeyS,
+            KeyCode::KeyD,
+            KeyCode::KeyQ,
+            KeyCode::KeyE,
+        ]))
+    {
+        info!("Folgekamera aus");
+        follow.agent = None;
+    }
     let points = named_points();
     for (mut cam, mut tf) in &mut cams {
         if let Some((name, p)) = POINT_KEYS
@@ -255,6 +379,41 @@ mod tests {
         assert_eq!(names.len(), points.len());
         let order: Vec<_> = points.iter().map(|(n, _)| *n).collect();
         assert_eq!(order[..4], ["uebersicht", "haus_a", "strasse", "baeckerei"]);
+    }
+
+    #[test]
+    fn parse_follow_specs() {
+        assert_eq!(
+            parse_cam_spec("folge:Peter").unwrap(),
+            CamSpec::Follow {
+                name: "Peter".into(),
+                offset: FOLLOW_OFFSET
+            }
+        );
+        assert_eq!(
+            parse_cam_spec("folge:17@0,5,-3").unwrap(),
+            CamSpec::Follow {
+                name: "17".into(),
+                offset: Vec3::new(0.0, 5.0, -3.0)
+            }
+        );
+        assert_eq!(
+            parse_cam_spec("haus_a").unwrap(),
+            CamSpec::Point(parse_cam("haus_a").unwrap())
+        );
+        assert!(parse_cam_spec("folge:").is_err());
+        assert!(parse_cam_spec("folge:Peter@1,2").is_err());
+    }
+
+    #[test]
+    fn follow_camera_looks_at_the_agent() {
+        let foot = Vec3::new(4.0, 6.0, -2.0);
+        let p = follow_point(foot, FOLLOW_OFFSET);
+        assert_eq!(p.pos, foot + FOLLOW_OFFSET);
+        let dir = p.transform().forward().as_vec3();
+        let want = (foot + Vec3::Y - p.pos).normalize();
+        assert!((dir - want).length() < 1e-4);
+        assert!(p.pitch_deg < -45.0, "{}", p.pitch_deg);
     }
 
     #[test]

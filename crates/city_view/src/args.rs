@@ -4,8 +4,8 @@
 //! city_view [--content DIR] [--scenario DATEI.ron]
 //!           [--day TAG] [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max]
 //!           [--floor N|alle] [--decken] [--cam NAME|x,y,z,yaw,pitch]
-//!           [--headless] [--screenshot PFAD.png] [--size BxH]
-//!           [--msaa 1|4] [--no-shadows] [--frames N]
+//!           [--headless] [--screenshot PFAD.png | --shots DATEI [--out DIR]]
+//!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
 //! ```
 //!
 //! Start (Entwurf §1.5, E18): Tag 2 (Dienstag) um 03:30, kurz bevor die
@@ -34,6 +34,9 @@ pub struct Args {
     pub headless: bool,
     /// Bild speichern und beenden.
     pub screenshot: Option<PathBuf>,
+    /// Aufnahmeserie (`shots`), Bilder relativ zu `out`.
+    pub shots: Option<PathBuf>,
+    pub out: Option<PathBuf>,
     pub width: u32,
     pub height: u32,
     /// 1 oder 4 (Lavapipe kann kein MSAA 8).
@@ -56,6 +59,11 @@ pub struct Args {
 }
 
 impl Args {
+    /// Aufnahme-Modus (Bild oder Serie)?
+    pub fn captures(&self) -> bool {
+        self.screenshot.is_some() || self.shots.is_some()
+    }
+
     /// Startzeitpunkt der Simulation.
     pub fn start_time(&self) -> SimTime {
         if let Some(t) = self.tick {
@@ -99,6 +107,8 @@ impl Default for Args {
             cam: None,
             headless: false,
             screenshot: None,
+            shots: None,
+            out: None,
             width: 1280,
             height: 720,
             msaa: 4,
@@ -119,8 +129,9 @@ pub const MAX_MIN_FRAMES: u32 = 10_000;
 
 pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day TAG] \
 [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max] [--floor N|alle] [--decken] \
-[--cam NAME|x,y,z,yaw,pitch] [--headless] [--screenshot PFAD.png] [--size BxH] [--msaa 1|4] \
-[--no-shadows] [--frames N]";
+[--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
+[--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
+[--frames N]";
 
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -145,6 +156,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--cam" => out.cam = Some(value("--cam")?),
             "--headless" => out.headless = true,
             "--screenshot" => out.screenshot = Some(PathBuf::from(value("--screenshot")?)),
+            "--shots" => out.shots = Some(PathBuf::from(value("--shots")?)),
+            "--out" => out.out = Some(PathBuf::from(value("--out")?)),
             "--size" => {
                 let v = value("--size")?;
                 let (w, h) = v
@@ -215,8 +228,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     if out.tick.is_some() && (out.day.is_some() || out.at.is_some()) {
         return Err("--tick oder --day/--at, nicht beides".into());
     }
-    if out.headless && out.screenshot.is_none() {
-        return Err("--headless braucht --screenshot".into());
+    if out.screenshot.is_some() && out.shots.is_some() {
+        return Err("--screenshot oder --shots, nicht beides".into());
+    }
+    if out.out.is_some() && out.shots.is_none() {
+        return Err("--out gilt nur mit --shots".into());
+    }
+    if out.headless && !out.captures() {
+        return Err("--headless braucht --screenshot oder --shots".into());
     }
     Ok(out)
 }
@@ -281,6 +300,10 @@ mod tests {
         assert!(p(&["--at", "4:5:6:7"]).is_err());
         assert!(p(&["--scale", "2"]).is_err());
         assert!(p(&["--tick", "5", "--day", "2"]).is_err());
+        assert!(p(&["--shots", "a.txt", "--screenshot", "b.png"]).is_err());
+        assert!(p(&["--out", "x"]).is_err());
+        let a = p(&["--headless", "--shots", "a.txt", "--out", "x"]).unwrap();
+        assert!(a.captures());
     }
 
     #[test]

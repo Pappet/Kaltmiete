@@ -74,6 +74,7 @@ impl Plugin for AgentsPlugin {
                 Update,
                 sync_capsules
                     .after(BridgeSet::Scene)
+                    .after(crate::graybox::apply_cut)
                     .before(hud::place_labels),
             );
     }

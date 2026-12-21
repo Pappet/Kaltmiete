@@ -63,7 +63,7 @@ impl Plugin for HudPlugin {
             Update,
             (
                 label_keys,
-                place_labels.after(crate::camera::fly),
+                place_labels.after(crate::graybox::apply_cut),
                 update_overlay,
             ),
         );
