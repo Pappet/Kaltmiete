@@ -3894,3 +3894,20 @@ fn weekend_worst_case_sparsam_within_72_hours() {
         );
     }
 }
+
+/// `--validate` (Issue #116): Content- und Geometrie-Befunde zusammen; der
+/// ausgelieferte Content hat keinen Fehler, und die Befunde sind sortiert.
+#[test]
+fn validation_report_of_content_has_no_errors() {
+    let report = validation_report(repo("content"));
+    let errors: Vec<String> = report.errors().map(ToString::to_string).collect();
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+    let keys: Vec<_> = report
+        .findings
+        .iter()
+        .map(|f| (f.rule, f.scope.clone(), f.id.clone(), f.message.clone()))
+        .collect();
+    let mut sorted = keys.clone();
+    sorted.sort();
+    assert_eq!(keys, sorted);
+}

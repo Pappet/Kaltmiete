@@ -2371,5 +2371,21 @@ fn check_opening(
     }
 }
 
+/// Vollständige Content-Validierung für `--validate` (Issue #59, #116):
+/// Lade-, Schema- und Regel-Befunde des Content-Validators, dazu die
+/// Geometrie-Befunde der Graybox (Möbel, Türen, Treppen; Regeln 2, 5 und 10).
+/// Die Befunde sind stabil sortiert nach Regel, Bereich, ID und Meldung.
+pub fn validation_report(content: impl AsRef<std::path::Path>) -> city_content::ValidationReport {
+    let validator = city_content::ContentValidator::load_dir(content);
+    let mut report = validator.report();
+    report
+        .findings
+        .extend(city_graybox::validate(validator.registry()));
+    report.findings.sort_by(|a, b| {
+        (a.rule, &a.scope, &a.id, &a.message).cmp(&(b.rule, &b.scope, &b.id, &b.message))
+    });
+    report
+}
+
 #[cfg(test)]
 mod tests;

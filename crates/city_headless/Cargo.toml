@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 city_core.workspace = true
 city_content.workspace = true
+city_graybox.workspace = true
 city_sim.workspace = true
 serde.workspace = true
 serde_json.workspace = true
