@@ -316,7 +316,7 @@ fn main() -> ExitCode {
                     camera::follow,
                     graybox::apply_cut,
                     furniture::apply_view,
-                    colliders::apply_cut,
+                    colliders::apply_cut.before(ColliderGizmoSet),
                     furniture::place_labels,
                 )
                     .chain()

@@ -46,6 +46,10 @@ pub fn static_ramp(
 ) -> (avian3d::prelude::Collider, Transform) {
     let run = to - from;
     let length = run.length();
+    debug_assert!(
+        length > 0.0 && run.x.hypot(run.z) > 0.0,
+        "Rampe ohne waagerechten Lauf: {from} → {to}"
+    );
     let along = run / length;
     // Waagerecht quer zum Lauf; `normal` steht senkrecht auf der Oberkante
     // und zeigt nach oben. Die Spalten (along, normal, across) bilden ein
@@ -88,6 +92,12 @@ pub struct ColliderGizmo {
     pub shown: bool,
 }
 
+/// Systeme, die [`ColliderGizmos`] und [`ColliderGizmo`] auf Avians
+/// Debug-Darstellung übertragen (`Update`). Wer `ColliderGizmo` ändert, ordnet
+/// sich davor ein, damit die Änderung im selben Frame wirkt.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ColliderGizmoSet;
+
 /// Bindet Avians Debug-Darstellung ein. Sie ist anfangs aus
 /// (`ColliderGizmos::default()`) oder wie die schon eingefügte Ressource.
 pub struct CityPhysicsDebugPlugin;
@@ -100,18 +110,16 @@ impl Plugin for CityPhysicsDebugPlugin {
             .copied()
             .unwrap_or_default();
         app.insert_resource(on)
-            .add_plugins(avian3d::prelude::PhysicsDebugPlugin)
-            .insert_gizmo_config(
-                avian3d::prelude::PhysicsGizmos {
-                    axis_lengths: None,
-                    ..default()
-                },
-                GizmoConfig {
-                    enabled: on.on,
-                    ..default()
-                },
-            )
-            .add_systems(Update, (apply_collider_gizmos, apply_body_gizmos));
+            .add_plugins(avian3d::prelude::PhysicsDebugPlugin);
+        // Nur ändern, was die Ansicht braucht; Avians Linienbreite bleibt.
+        let mut store = app.world_mut().resource_mut::<GizmoConfigStore>();
+        let (config, gizmos) = store.config_mut::<avian3d::prelude::PhysicsGizmos>();
+        config.enabled = on.on;
+        gizmos.axis_lengths = None;
+        app.add_systems(
+            Update,
+            (apply_collider_gizmos, apply_body_gizmos).in_set(ColliderGizmoSet),
+        );
     }
 }
 
@@ -142,8 +150,8 @@ fn apply_collider_gizmos(show: Res<ColliderGizmos>, mut store: ResMut<GizmoConfi
 /// Re-Exporte, die das Frontend für Kollider braucht – ohne direkt von Avian abzuhängen.
 pub mod prelude {
     pub use super::{
-        CityPhysicsDebugPlugin, CityPhysicsPlugin, ColliderGizmo, ColliderGizmos, static_compound,
-        static_cuboid, static_ramp,
+        CityPhysicsDebugPlugin, CityPhysicsPlugin, ColliderGizmo, ColliderGizmoSet, ColliderGizmos,
+        static_compound, static_cuboid, static_ramp,
     };
     pub use avian3d::prelude::{Collider, RigidBody};
 }
@@ -261,6 +269,46 @@ mod tests {
         let aabb = collider.aabb(tf.translation, tf.rotation, 0.0);
         assert!((aabb.min - min).abs().max_element() <= MM, "{aabb:?}");
         assert!((aabb.max - max).abs().max_element() <= MM, "{aabb:?}");
+    }
+
+    /// Die Ansicht startet aus, behält Avians Linienbreite, folgt
+    /// [`ColliderGizmos`] und blendet einzelne Körper über [`ColliderGizmo`]
+    /// aus.
+    #[test]
+    fn debug_plugin_switches_gizmos() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            bevy::asset::AssetPlugin::default(),
+            bevy::mesh::MeshPlugin,
+            bevy::gizmos::GizmoPlugin,
+            CityPhysicsPlugin,
+            CityPhysicsDebugPlugin,
+        ));
+        let config = |app: &App| {
+            let store = app.world().resource::<GizmoConfigStore>();
+            let (config, gizmos) = store.config::<avian3d::prelude::PhysicsGizmos>();
+            (config.enabled, config.line.width, gizmos.axis_lengths)
+        };
+        assert_eq!(config(&app), (false, 1.5, None));
+        let body = app.world_mut().spawn(ColliderGizmo { shown: true }).id();
+        app.world_mut().resource_mut::<ColliderGizmos>().on = true;
+        app.update();
+        assert!(config(&app).0);
+        let render = |app: &App| {
+            app.world()
+                .get::<avian3d::prelude::DebugRender>(body)
+                .cloned()
+                .expect("DebugRender gesetzt")
+        };
+        assert!(render(&app).collider_color.is_some());
+        app.world_mut()
+            .get_mut::<ColliderGizmo>(body)
+            .unwrap()
+            .shown = false;
+        app.update();
+        assert!(render(&app).collider_color.is_none());
     }
 
     /// Ein Verbund aus Quader und Rampe trifft wie die Teile einzeln.
