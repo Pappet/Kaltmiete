@@ -15,6 +15,7 @@ pub use backend::{
     Vec3,
 };
 pub use graph::{
-    CostSearch, EdgeKind, FLOOR_HEIGHT_METERS, PlaceEdge, PlaceGraph, Route, STAIRS_SPEED_FACTOR,
-    WALK_TICKS_PER_METER, stairs_cost_ticks, tram_cost_ticks, walk_cost_ticks,
+    CostSearch, EdgeKind, FLOOR_HEIGHT_METERS, PlaceEdge, PlaceGraph, Route,
+    STAIR_PATH_METERS_PER_FLOOR, STAIRS_SPEED_FACTOR, WALK_TICKS_PER_METER, stairs_cost_ticks,
+    stairs_path_meters, tram_cost_ticks, walk_cost_ticks,
 };

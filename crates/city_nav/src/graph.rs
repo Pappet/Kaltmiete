@@ -10,8 +10,24 @@ pub const WALK_TICKS_PER_METER: f64 = 16.0;
 /// Treppen werden mit 60 % der normalen Gehgeschwindigkeit begangen.
 pub const STAIRS_SPEED_FACTOR: f64 = 0.6;
 
-/// Standard-Stockwerkshöhe in Metern für die Treppen-Wegkostenberechnung.
+/// Stockwerkshöhe in Metern: Graubox, Darstellung und Treppenhöhe (Notiz 0033).
+/// Die Wegkosten der Treppen rechnen mit [`STAIR_PATH_METERS_PER_FLOOR`].
 pub const FLOOR_HEIGHT_METERS: f64 = 3.0;
+
+/// Lauflänge der zweiläufigen Podesttreppe je Stockwerk in Metern (Issue #115,
+/// Notiz 0039): zwei Läufe zu je 8 Auftritten à 0,275 m (2,2 m) und 1,5 m Höhe,
+/// je √(2,2² + 1,5²) ≈ 2,66 m, dazu die Querung des Podests von Laufmitte zu
+/// Laufmitte (1,2 m). Zusammen 6,53 m, abgerundet. `city_graybox` prüft den
+/// Wert gegen die Maße der Treppe.
+pub const STAIR_PATH_METERS_PER_FLOOR: f64 = 6.5;
+
+/// Weglänge einer Treppenkante in Metern: waagerechte Strecke Mittelpunkt →
+/// Portal → Mittelpunkt plus die Lauflänge je überwundenes Stockwerk.
+/// Gemeinsame Rechnung für `compute_portal_cost` (`city_content`) und
+/// [`crate::motion::portal_cost_ticks`].
+pub fn stairs_path_meters(horizontal_m: f64, floor_diff: u8) -> f64 {
+    horizontal_m + f64::from(floor_diff) * STAIR_PATH_METERS_PER_FLOOR
+}
 
 /// Kantenkosten in Ticks für ebenerdiges Gehen über `distance_meters`.
 pub fn walk_cost_ticks(distance_meters: f64) -> u64 {
@@ -221,6 +237,16 @@ mod tests {
 
     fn p(n: u32) -> PlaceId {
         PlaceId(n)
+    }
+
+    /// Eine Treppenkante ohne waagerechte Strecke: 6,5 m bei 60 % Tempo,
+    /// 6,5 × 16 / 0,6 = 173,3 → 173 Ticks (Issue #115).
+    #[test]
+    fn stair_edge_pays_the_flight_length() {
+        assert_eq!(stairs_path_meters(0.0, 1), STAIR_PATH_METERS_PER_FLOOR);
+        assert_eq!(stairs_cost_ticks(stairs_path_meters(0.0, 1)), 173);
+        assert_eq!(stairs_cost_ticks(stairs_path_meters(0.0, 2)), 347);
+        assert_eq!(stairs_path_meters(1.5, 1), 8.0);
     }
 
     #[test]

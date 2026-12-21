@@ -280,4 +280,20 @@ mod tests {
         assert_eq!(riser_height_mm(RISERS_PER_FLIGHT), 1_500);
         assert_eq!(riser_height_mm(2 * RISERS_PER_FLIGHT), FLOOR_HEIGHT_MM);
     }
+
+    /// Die Wegkosten der Treppen (`city_nav::STAIR_PATH_METERS_PER_FLOOR`,
+    /// Issue #115) folgen aus dieser Geometrie: zwei schräge Läufe und die
+    /// Querung des Podests von Laufmitte zu Laufmitte (eine Laufbreite).
+    #[test]
+    fn stair_path_constant_matches_geometry() {
+        let run = f64::from(TREADS_PER_FLIGHT * TREAD_MM) / 1000.0;
+        let rise = f64::from(riser_height_mm(RISERS_PER_FLIGHT)) / 1000.0;
+        let landing = f64::from(FLIGHT_WIDTH_MM) / 1000.0;
+        assert_eq!((run, rise, landing), (2.2, 1.5, 1.2));
+        let path = 2.0 * (run * run + rise * rise).sqrt() + landing;
+        assert!(
+            (path - city_nav::STAIR_PATH_METERS_PER_FLOOR).abs() <= 0.05,
+            "Lauflänge {path} m"
+        );
+    }
 }

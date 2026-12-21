@@ -11,18 +11,27 @@ Verweise auf Objekttypen und Rollen (Notiz 0010).
 ## Mini-Viertel „Ackerstraße“
 
 Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
-0,5 m groß; die Häuser sind 20 × 12 m groß, die Straße ist 66 m lang.
+0,5 m groß; die Häuser sind 20 × 12 m groß, die Straße („Ackerstraße“) ist
+66 m lang. Alle Außenzonen sind Abschnitte von 22 m (Issue #115, Notiz 0039):
+Die Straße besteht aus drei Abschnitten (`main_street_west`, `main_street`
+in der Mitte, `main_street_east`), der Hinterhof aus zwei (`backyard` hinter
+Haus A, `backyard_east` hinter Haus B), die Gehwege je Straßenseite aus drei.
+Die Grenzen liegen bei x = 22 m und x = 44 m, in allen Reihen übereinander
+(Gehweg Nord, Fahrbahn, Gehweg Süd; der Hof hat nur die Grenze bei x = 22 m;
+die Skizze zeichnet die Südseite breiter); die Abschnitte sind über
+`Sidewalk`-Portale verbunden. Wegkosten laufen über den Mittelpunkt jeder
+Zone, deshalb quert der Weg die Straße an der Stelle, an der er sie betritt.
 
 ```text
  y (Zellen)
- -40 ┌──────────────────── Hinterhof (backyard) ──────────────────┐
+ -40 ┌─ Hof West (backyard) ──┬ Hof Ost (backyard_east) ┐
  -24 ├──────── Haus A ───────┐ ├──────── Haus B ───────┐ ┌──────── Haus C ───────┐
      │ 3 Etagen + Keller     │ │ 4 Etagen              │ │ 2 Etagen              │
      │ EG: a_flat_1, a_flat_2│ │ EG: Maklerbüro        │ │ EG: c_flat_1, c_flat_2│
      │     (Bruchbude)       │ │ 1.–3.: b_flat_1..6    │ │ 1.: c_flat_3 (leer)   │
      │ 1.–2.: a_flat_3..6    │ │                       │ │                       │
    0 ├──── sidewalk_a ───────┴─┴──── sidewalk_b ───────┴─┴──── sidewalk_c ───────┤
-   6 │                         Hauptstraße (main_street)                         │
+   6 │ main_street_west       │ main_street (Mitte)     │ main_street_east       │
   20 ├──── sidewalk_d ──────────────┬──── sidewalk_e ─────────┬──── tram_stop ───┤
   26 │ Bäckerei │Backstube│ │ Kiosk │ │ Saal      │ Tafel     │    Tram 15/20 min
      │ (Laden)  │         │ │       │ │ (Gemeinde-│ (Di/Do/Sa)│    → outside_work
@@ -33,7 +42,8 @@ Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
 ```
 
 - **Häuser A–C** haben je ein Treppenhaus pro Etage (`{h}_stairs_{n}`,
-  öffentlich). Es hat eine Tür zum Gehweg und, bei A und B, eine zum Hinterhof.
+  öffentlich). Es hat eine Tür zum Gehweg und, bei A und B, eine zu ihrer
+  Hälfte des Hinterhofs.
   Wohnungen öffnen ins Treppenhaus. Normale Wohnungen haben Wohnraum (Herd,
   Wasserhahn, Sofa, Fernseher), Schlafzimmer (ein Bett je Bewohner) und Bad
   (Toilette, Dusche). Alle Räume sind `HouseholdOnly`.
@@ -51,7 +61,10 @@ Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
   Öffnungszeit endet mit der Bäckerschicht (Notiz 0026, O1).
 - **Kiosk** (Mo–Sa 08:00–18:00, Betrieb `kiosk`) mit zwei Theken, eine für
   jeden der beiden Verkäufer, zwei Auslagen, einem Stehtisch und
-  `StaffOnly`-Lager.
+  `StaffOnly`-Lager. Im Lager stehen die zwei Personaltische, ein
+  Wasserhahn und eine Toilette fürs Personal (`kiosk_staff_faucet`,
+  `kiosk_staff_toilet`, seit #115, Notiz 0039), wie im Pausenraum der
+  Bäckerei.
 - **Betriebe** (2.5, Notiz 0026): Bäckerei und Kiosk verweisen mit
   `business` auf einen Typ in `content/businesses.ron`. Für Kundschaft sind
   sie nur offen, solange Personal im Dienst ist; Bestand, Lieferung bzw.
@@ -102,8 +115,13 @@ Darüber hinaus `crates/city_content/tests/mini_district.rs`:
 
 - Von jedem Raum jeder Wohnung sind Bäckerei, Kiosk, Gemeindezentrum, Tafel,
   Notunterkunft und Tram erreichbar, hin und zurück, in unter 34 Spielminuten.
-  Der längste Weg dauert etwa 12 Minuten.
+  Der längste Weg dauert etwa 13 Minuten (Bad `a_flat_5` ↔ Haltestelle).
 - Kein Weg führt durch einen Ort mit Öffnungszeiten.
+- Jede Außenzone ist höchstens 22 m lang, und kein Weg zwischen zwei Orten,
+  die selbst keine Straßen- oder Hofabschnitte sind, läuft längs über zwei
+  Straßen- oder zwei Hofabschnitte: Die Straße wird gequert, längs geht es
+  über die Gehwege (Issue #115).
+- Der Snapshot `mini_edge_costs` hält die Kosten aller Kanten fest.
 - Türen liegen auf der gemeinsamen Kante beider Räume, kein Portal steht doppelt.
 - Betten reichen für alle Bewohner.
 - Personalräume sind nur für das Personal zugänglich.

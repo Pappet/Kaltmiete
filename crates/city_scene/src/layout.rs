@@ -290,10 +290,8 @@ impl SceneLayout {
 /// (`PlaceMeta::kind`); sonst der Schlüssel. Reine Darstellung, deshalb im
 /// Code und nicht im Content.
 pub fn place_name<'a>(key: &'a str, kind: &str) -> &'a str {
-    match key {
-        "tram_stop" => return "Haltestelle",
-        "backyard" => return "Hof",
-        _ => {}
+    if key == "tram_stop" {
+        return "Haltestelle";
     }
     match kind {
         "bath" => "Bad",

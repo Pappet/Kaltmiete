@@ -2608,6 +2608,7 @@ version = "0.0.1"
 dependencies = [
  "city_core",
  "city_nav",
+ "insta",
  "ron",
  "serde",
  "thiserror 2.0.21",

@@ -37,8 +37,11 @@ Quelle für Meshes, Kollider und Nav-Eingabe. Geometrie-Befunde sammelt sie in
 | Höhe | `floor` | `Y = floor × FLOOR_HEIGHT_METERS` (3,0 m) |
 | Norden | `−y` | `−Z` |
 
-- **Stockwerkshöhe:** Einzige Quelle bleibt `city_nav::FLOOR_HEIGHT_METERS`,
-  weil die Wegkosten der Treppen davon abhängen.
+- **Stockwerkshöhe:** Einzige Quelle bleibt `city_nav::FLOOR_HEIGHT_METERS`.
+  Die Wegkosten der Treppen hängen seit #115 an
+  `city_nav::STAIR_PATH_METERS_PER_FLOOR` (Lauflänge der Podesttreppe), die aus
+  denselben Maßen folgt (Test `stair_path_constant_matches_geometry` in
+  `city_graybox`, Notiz 0039).
 - **Blickrichtung:** Slots haben `facing` 0° als Blick entlang +Z, der Spieler
   hat `yaw` 0° als Blick entlang −Z. Beide drehen positiv gegen den
   Uhrzeigersinn, von oben gesehen. Für ein Objekt ohne eigene Drehung gilt
@@ -72,8 +75,8 @@ ginge die Grundfläche von 3,4 m nicht auf.
 
 ### Mini-Viertel
 
-521 Boxen, 60 Türöffnungen, 7 Treppen und 5 Lücken (25, 96, 96, 40 und
-24 m²), 0 Befunde. Keine zwei Wände gleicher Richtung überlappen sich;
+524 Boxen, 60 Türöffnungen, 7 Treppen und 5 Lücken (25, 96, 96, 40 und
+24 m²), 0 Befunde (seit #115 mit 11 statt 8 Außenzonen; vorher 521 Boxen). Keine zwei Wände gleicher Richtung überlappen sich;
 Wände verschiedener Richtung berühren sich nur an Ecken und T-Stößen. Der `insta`-Snapshot
 `crates/city_graybox/tests/snapshots/mini_graybox__mini_boxes.snap` hält die
 Liste fest.

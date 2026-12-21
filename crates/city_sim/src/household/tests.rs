@@ -470,15 +470,56 @@ fn mini_without_household_tasks_stays_default() {
     }
     let mut sim = SimWorld::new(1, &reg);
     sim.populate_district(&reg, "mini").unwrap();
-    sim.run_until(SimTime::at(1, 6, 0), true);
-    assert!(sim.world().resource::<ChoreRules>().kinds.is_empty());
-    assert_eq!(chores(&sim), &HouseholdChores::default());
-    // Ohne Einkaufsaufgabe kein Startvorrat in den Wohnungen; im Besitz
-    // eines Haushalts ist nur die getragene Ausrüstung des Handwerkers
-    // (Issue #54).
+    // Ohne Einkaufsaufgabe kein Startvorrat in den Wohnungen (er entsteht
+    // beim Bevölkern); im Besitz eines Haushalts ist nur die getragene
+    // Ausrüstung des Handwerkers (Issue #54).
     let (own, equipment) = split_equipment(&sim);
     assert!(own.is_empty(), "{own:?}");
     assert_equipment(&sim, &own, &equipment);
+    // Unterwegs kann ein Bewohner auf eigene Faust einkaufen
+    // (`shop.buy_bread` hat kein `household`) und satt einlagern
+    // (`satiated_buyer_stores_bread_hungry_buyer_eats`). Was ein Haushalt
+    // danach besitzt, ist deshalb je Ware höchstens das, was seine
+    // Mitglieder bezahlt haben.
+    let mut paid: BTreeMap<(HouseholdId, String), u32> = BTreeMap::new();
+    for hour in 1..=30 {
+        sim.run_until(SimTime::at(0, hour, 0), true);
+        for event in sim.drain_task_events() {
+            if let TaskEventKind::GoodsPaid { goods, .. } = event.kind {
+                let entity = sim.world().resource::<AgentIndex>().0[&event.agent];
+                let Some(AccountId::Household(hh)) =
+                    crate::economy::household_account(sim.world(), entity)
+                else {
+                    panic!("Käufer {} ohne Haushalt", event.agent);
+                };
+                for (good, qty) in goods {
+                    *paid.entry((hh, good)).or_default() += qty;
+                }
+            }
+        }
+    }
+    assert!(sim.world().resource::<ChoreRules>().kinds.is_empty());
+    assert_eq!(chores(&sim), &HouseholdChores::default());
+    let (own, equipment) = split_equipment(&sim);
+    let mut owned: BTreeMap<(HouseholdId, String), u32> = BTreeMap::new();
+    for (_, hh, item) in &own {
+        *owned.entry((*hh, item.good.clone())).or_default() += item.qty;
+    }
+    for (key, qty) in &owned {
+        assert!(
+            *qty <= paid.get(key).copied().unwrap_or(0),
+            "{key:?}: {qty} im Besitz, bezahlt {paid:?}"
+        );
+    }
+    // Jeder Posten im Besitz ist erst nach dem Bevölkern entstanden, also
+    // neuer als die Ausrüstung des Handwerkers.
+    assert_equipment(&sim, &Vec::new(), &equipment);
+    for (id, _, item) in &own {
+        assert!(
+            equipment.iter().all(|(e, ..)| e < id),
+            "{item:?} älter als die Ausrüstung"
+        );
+    }
 }
 
 /// Der Zustand geht in `state_hash` ein.

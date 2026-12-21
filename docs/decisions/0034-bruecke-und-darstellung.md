@@ -124,7 +124,9 @@ endet mit einer Flug- oder Kamerapunkt-Taste.
 - **Start 04:30 (E18):** Der Bäcker mit Seed 1 steht um 03:46 auf und geht
   um 04:47 los. Bei 5× ist eine Sekunde eine Spielminute; ab 03:30 steht er
   nach etwa 16 s auf und bricht nach etwa 77 s auf. Bei 04:30 sähe man
-  vom Morgen in der Wohnung nur noch die letzten Minuten.
+  vom Morgen in der Wohnung nur noch die letzten Minuten. (Nachtrag #115,
+  Notiz 0039: Mit den neuen Wegkosten steht er um 03:49 auf und geht um
+  04:50 los, ab 03:30 also nach etwa 20 s bzw. 80 s.)
 
 ## Folgen
 
@@ -149,12 +151,18 @@ endet mit einer Flug- oder Kamerapunkt-Taste.
     `InterruptedBy`/`Aborted`, die Kapsel steht danach wieder auf ihrem
     Standpunkt dort. Mit Seed 1 geschieht das in drei Tagen einmal (Mi
     07:50, Peter Schwarz, auf dem Weg zum Ofen von einer wartenden Kundin
-    unterbrochen, 1,5 m). `every_capsule_is_continuous_across_ticks` prüft
-    Mo–Mi an jeder Tick-Grenze und lässt nur diesen Fall zu. Für 3.5
-    vorgemerkt: Wo steht der Körper nach einem Abbruch mitten in der
-    Kante, an der erreichten Stelle oder wieder am Ausgangsort?
-  - Der Umweg über die Straßenmitte (#115, F7) ist deutlich sichtbar: Für
-    7 m Querung läuft der Bäcker zur Mitte bei x = 33,5 und zurück.
+    unterbrochen, 1,5 m; seit #115 ebenfalls einmal, Di 12:38, Tobias
+    Becker auf dem Weg zum Personalessen).
+    `every_capsule_is_continuous_across_ticks` prüft Mo–Mi an jeder
+    Tick-Grenze, lässt als Sprung nur einen solchen Abbruch zu und
+    verlangt mindestens einen, damit die Ausnahme wirklich geprüft wird.
+    Für 3.5 vorgemerkt: Wo steht der Körper nach einem Abbruch mitten in
+    der Kante, an der erreichten Stelle oder wieder am Ausgangsort?
+  - Der Umweg über die Straßenmitte (#115, F7) war deutlich sichtbar: Für
+    7 m Querung lief der Bäcker zur Mitte bei x = 33,5 und zurück. Behoben
+    mit #115 (Notiz 0039): Die Straße ist in Abschnitte von 22 m geteilt,
+    der Bäcker quert bei x = 11; die Serie `m3.txt` zeigt das in den Bildern
+    09–11.
   - Zwei Bewohner heißen Peter (ebenso Jasmin). Die Beschriftung hängt bei
     doppeltem Vornamen den Anfangsbuchstaben des Nachnamens an („Peter
     S.“), `folge:` nimmt auch `Vorname_Nachname` oder eine `AgentId`.

@@ -37,3 +37,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0032 | Hungerfalle: Samstagseinkauf, Wiedervorlage und Wocheneinkauf | vorgeschlagen |
 | 0033 | Graubox-Geometrie und Koordinaten | vorgeschlagen |
 | 0034 | Brücke und Darstellung in LOD 2 | vorgeschlagen |
+| 0039 | Wegkosten über Außenabschnitte und Treppenlauf | vorgeschlagen |
+
+Die Nummern 0035–0038 sind für die Notizen aus dem M3-Entwurf reserviert
+(3.1b, 3.2, 3.4, 3.10).

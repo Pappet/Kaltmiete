@@ -21,7 +21,8 @@ pub const MM_PER_METER: i32 = 1000;
 pub const GRID_CELL_MM: i32 = (GRID_CELL_METERS * 1000.0) as i32;
 
 /// Stockwerkshöhe in Millimetern. Einzige Quelle bleibt
-/// [`FLOOR_HEIGHT_METERS`] in `city_nav` (Wegkosten der Treppen).
+/// [`FLOOR_HEIGHT_METERS`] in `city_nav` (Höhe der Stockwerke; die
+/// Treppen-Wegkosten rechnen mit `STAIR_PATH_METERS_PER_FLOOR`).
 pub const FLOOR_HEIGHT_MM: i32 = (FLOOR_HEIGHT_METERS * 1000.0) as i32;
 
 /// Norden in Weltkoordinaten (`PlayerPose.yaw = 0`).
