@@ -3,7 +3,9 @@
 use city_content::{DistrictDef, DistrictLayout, PlacedObjectDef, PoseDef, Registry};
 use city_graybox::placement::{SIDE_GAP_MM, rotate};
 use city_graybox::walls::WALL_THICKNESS_MM;
-use city_graybox::{Furnishing, Graybox, PoseSource, Side};
+use city_graybox::{
+    BoxKind, ColliderKind, ColliderShape, Furnishing, Graybox, PoseSource, Side, colliders,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -263,4 +265,76 @@ fn mini_placements_snapshot() {
         .unwrap();
     }
     insta::assert_snapshot!("mini_placements", out);
+}
+
+/// Kollider: Gebäude ohne die Stufen-Boxen, je Lauf eine Rampe, je Möbel
+/// mit Grundfläche ein Quader. Der Snapshot hält die Zähler je (Gebäude,
+/// Stockwerk, Art) und die Rampen mit ihren Endpunkten fest.
+#[test]
+fn mini_colliders_snapshot() {
+    let reg = registry();
+    let (gb, furn) = furnish(&reg);
+    let all = colliders(&gb, &furn);
+    let steps = gb
+        .boxes
+        .iter()
+        .filter(|b| b.kind == BoxKind::Stairs)
+        .count();
+    let points = furn
+        .placements
+        .iter()
+        .filter(|p| p.footprint.is_none())
+        .count();
+    assert_eq!(points, 2, "die zwei Warteschlangen");
+    assert_eq!(furn.boxes.len(), furn.placements.len() - points);
+    assert_eq!(
+        all.len(),
+        gb.boxes.len() - steps + 2 * gb.stairs.len() + furn.boxes.len()
+    );
+    for f in &furn.boxes {
+        assert!(f.max_mm[1] > f.min_mm[1], "{} hat Höhe", f.object);
+    }
+    let mut counts: BTreeMap<(Option<&str>, i8, &str), usize> = BTreeMap::new();
+    let mut total: BTreeMap<&str, usize> = BTreeMap::new();
+    for c in &all {
+        *counts
+            .entry((c.building.as_deref(), c.floor, c.kind.name()))
+            .or_default() += 1;
+        *total.entry(c.kind.name()).or_default() += 1;
+        assert_eq!(c.object.is_some(), c.kind == ColliderKind::Furniture);
+    }
+    let mut out = String::new();
+    let summary: Vec<String> = total.iter().map(|(k, v)| format!("{k} {v}")).collect();
+    writeln!(out, "{} Kollider: {}", all.len(), summary.join(", ")).unwrap();
+    for ((building, floor, kind), n) in &counts {
+        writeln!(
+            out,
+            "{:<16} {floor:>2} {kind:<9} {n:>3}",
+            building.unwrap_or("außen")
+        )
+        .unwrap();
+    }
+    for c in &all {
+        if let ColliderShape::Ramp {
+            from_mm,
+            to_mm,
+            width_mm,
+            thickness_mm,
+        } = c.shape
+        {
+            let p = |v: [i32; 3]| format!("({}, {}, {})", meters(v[0]), meters(v[1]), meters(v[2]));
+            writeln!(
+                out,
+                "rampe {:<12} {:>2} {} → {} breit {} dick {}",
+                c.building.as_deref().unwrap_or("außen"),
+                c.floor,
+                p(from_mm),
+                p(to_mm),
+                meters(width_mm),
+                meters(thickness_mm)
+            )
+            .unwrap();
+        }
+    }
+    insta::assert_snapshot!("mini_colliders", out);
 }

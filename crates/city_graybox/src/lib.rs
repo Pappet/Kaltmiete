@@ -11,13 +11,17 @@
 //! gerechnet ([`coords`]); Ausgabe in Metern über [`GrayBox::min`]/[`GrayBox::max`].
 
 pub mod boxes;
+pub mod colliders;
 pub mod coords;
+pub mod furniture;
 pub mod hull;
 pub mod placement;
 pub mod stairs;
 pub mod walls;
 
 pub use boxes::{BoxKind, GrayBox, PlanRect};
+pub use colliders::{ColliderDesc, ColliderKind, ColliderShape, colliders};
+pub use furniture::FurnitureBox;
 pub use hull::Hole;
 pub use placement::{
     Furnishing, Placement, PlacementFinding, PoseSource, Side, SlotPlacement, furnish,

@@ -27,6 +27,7 @@
 
 use crate::boxes::PlanRect;
 use crate::coords::{floor_elevation_mm, meters_to_mm};
+use crate::furniture::{FurnitureBox, furniture_boxes};
 use crate::stairs::{FLIGHT_WIDTH_MM, STAIR_LENGTH_MM, STAIR_WIDTH_MM};
 use crate::walls::{DOOR_APRON_MM, DOOR_WIDTH_MM, Edge, WALL_THICKNESS_MM, WallAxis, shared_edges};
 use crate::{Graybox, Space, spaces};
@@ -321,6 +322,8 @@ pub struct Furnishing {
     /// Objekte an abstrakten Orten (Außenwelt) und mit unbekanntem Typ
     /// fehlen.
     pub placements: Vec<Placement>,
+    /// Möbel-Quader (Welt, mm), sortiert nach (Gebäude, Stockwerk, Objekt).
+    pub boxes: Vec<FurnitureBox>,
     /// Befunde der Prüfung (Regeln 5 und 10), sortiert.
     pub findings: Vec<PlacementFinding>,
 }
@@ -1198,8 +1201,10 @@ pub fn furnish(
     placements.sort_by(|a, b| a.object.cmp(&b.object));
     findings.sort();
     findings.dedup();
+    let boxes = furniture_boxes(&placements);
     Furnishing {
         placements,
+        boxes,
         findings,
     }
 }
