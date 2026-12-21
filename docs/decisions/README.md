@@ -35,3 +35,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0028 | Verschleiß, Mängel und Handwerker | vorgeschlagen |
 | 0030 | Gleichartige Kandidaten und Kunden-Slots für Personal | vorgeschlagen |
 | 0032 | Hungerfalle: Samstagseinkauf, Wiedervorlage und Wocheneinkauf | vorgeschlagen |
+| 0033 | Graubox-Geometrie und Koordinaten | vorgeschlagen |
