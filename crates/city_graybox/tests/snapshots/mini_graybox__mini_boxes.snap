@@ -2,7 +2,7 @@
 source: crates/city_graybox/tests/mini_graybox.rs
 expression: out
 ---
-528 Boxen: ceiling 79, filler 5, floor 93, landing 7, roof 6, stairs 112, wall 226
+521 Boxen: ceiling 79, filler 5, floor 86, landing 7, roof 6, stairs 112, wall 226
 60 Öffnungen, 7 Treppen, 5 Lücken, 0 Befunde
 floor   -                +0 backyard             (0.00, -0.10, -20.00) .. (44.00, 0.00, -12.00)
 floor   -                +0 sidewalk_a           (0.00, -0.10, 0.00) .. (22.00, 0.00, 3.00)
@@ -91,7 +91,6 @@ floor   house_a          +0 a_flat_1_bath        (5.00, -0.10, -5.00) .. (8.00, 
 floor   house_a          +0 a_stairs_0           (8.00, -0.10, -12.00) .. (12.00, 0.00, -7.70)
 floor   house_a          +0 a_stairs_0           (8.00, -0.10, -7.70) .. (9.50, 0.00, -4.30)
 floor   house_a          +0 a_stairs_0           (8.00, -0.10, -4.30) .. (12.00, 0.00, 0.00)
-floor   house_a          +0 a_stairs_0           (11.90, -0.10, -7.70) .. (12.00, 0.00, -4.30)
 floor   house_a          +0 a_flat_2_room        (12.00, -0.10, -12.00) .. (20.00, 0.00, -5.00)
 floor   house_a          +0 a_flat_2_bath        (12.00, -0.10, -5.00) .. (15.00, 0.00, 0.00)
 ceiling house_a          +0 a_flat_1_living      (0.10, 2.80, -11.90) .. (7.90, 2.90, -5.10)
@@ -150,7 +149,6 @@ floor   house_a          +1 a_flat_3_bath        (5.00, 2.90, -5.00) .. (8.00, 3
 floor   house_a          +1 a_stairs_1           (8.00, 2.90, -12.00) .. (12.00, 3.00, -7.70)
 floor   house_a          +1 a_stairs_1           (8.00, 2.90, -7.70) .. (9.50, 3.00, -4.30)
 floor   house_a          +1 a_stairs_1           (8.00, 2.90, -4.30) .. (12.00, 3.00, 0.00)
-floor   house_a          +1 a_stairs_1           (11.90, 2.90, -7.70) .. (12.00, 3.00, -4.30)
 floor   house_a          +1 a_flat_4_living      (12.00, 2.90, -12.00) .. (20.00, 3.00, -5.00)
 floor   house_a          +1 a_flat_4_bath        (12.00, 2.90, -5.00) .. (15.00, 3.00, 0.00)
 floor   house_a          +1 a_flat_4_bedroom     (15.00, 2.90, -5.00) .. (20.00, 3.00, 0.00)
@@ -208,7 +206,6 @@ floor   house_a          +2 a_flat_5_bath        (5.00, 5.90, -5.00) .. (8.00, 6
 floor   house_a          +2 a_stairs_2           (8.00, 5.90, -12.00) .. (12.00, 6.00, -7.70)
 floor   house_a          +2 a_stairs_2           (8.00, 5.90, -7.70) .. (9.50, 6.00, -4.30)
 floor   house_a          +2 a_stairs_2           (8.00, 5.90, -4.30) .. (12.00, 6.00, 0.00)
-floor   house_a          +2 a_stairs_2           (11.90, 5.90, -7.70) .. (12.00, 6.00, -4.30)
 floor   house_a          +2 a_flat_6_living      (12.00, 5.90, -12.00) .. (20.00, 6.00, -5.00)
 floor   house_a          +2 a_flat_6_bath        (12.00, 5.90, -5.00) .. (15.00, 6.00, 0.00)
 floor   house_a          +2 a_flat_6_bedroom     (15.00, 5.90, -5.00) .. (20.00, 6.00, 0.00)
@@ -284,7 +281,6 @@ floor   house_b          +1 b_flat_1_bath        (27.00, 2.90, -5.00) .. (30.00,
 floor   house_b          +1 b_stairs_1           (30.00, 2.90, -12.00) .. (34.00, 3.00, -7.70)
 floor   house_b          +1 b_stairs_1           (30.00, 2.90, -7.70) .. (31.50, 3.00, -4.30)
 floor   house_b          +1 b_stairs_1           (30.00, 2.90, -4.30) .. (34.00, 3.00, 0.00)
-floor   house_b          +1 b_stairs_1           (33.90, 2.90, -7.70) .. (34.00, 3.00, -4.30)
 floor   house_b          +1 b_flat_2_living      (34.00, 2.90, -12.00) .. (42.00, 3.00, -5.00)
 floor   house_b          +1 b_flat_2_bath        (34.00, 2.90, -5.00) .. (37.00, 3.00, 0.00)
 floor   house_b          +1 b_flat_2_bedroom     (37.00, 2.90, -5.00) .. (42.00, 3.00, 0.00)
@@ -342,7 +338,6 @@ floor   house_b          +2 b_flat_3_bath        (27.00, 5.90, -5.00) .. (30.00,
 floor   house_b          +2 b_stairs_2           (30.00, 5.90, -12.00) .. (34.00, 6.00, -7.70)
 floor   house_b          +2 b_stairs_2           (30.00, 5.90, -7.70) .. (31.50, 6.00, -4.30)
 floor   house_b          +2 b_stairs_2           (30.00, 5.90, -4.30) .. (34.00, 6.00, 0.00)
-floor   house_b          +2 b_stairs_2           (33.90, 5.90, -7.70) .. (34.00, 6.00, -4.30)
 floor   house_b          +2 b_flat_4_living      (34.00, 5.90, -12.00) .. (42.00, 6.00, -5.00)
 floor   house_b          +2 b_flat_4_bath        (34.00, 5.90, -5.00) .. (37.00, 6.00, 0.00)
 floor   house_b          +2 b_flat_4_bedroom     (37.00, 5.90, -5.00) .. (42.00, 6.00, 0.00)
@@ -400,7 +395,6 @@ floor   house_b          +3 b_flat_5_bath        (27.00, 8.90, -5.00) .. (30.00,
 floor   house_b          +3 b_stairs_3           (30.00, 8.90, -12.00) .. (34.00, 9.00, -7.70)
 floor   house_b          +3 b_stairs_3           (30.00, 8.90, -7.70) .. (31.50, 9.00, -4.30)
 floor   house_b          +3 b_stairs_3           (30.00, 8.90, -4.30) .. (34.00, 9.00, 0.00)
-floor   house_b          +3 b_stairs_3           (33.90, 8.90, -7.70) .. (34.00, 9.00, -4.30)
 floor   house_b          +3 b_flat_6_living      (34.00, 8.90, -12.00) .. (42.00, 9.00, -5.00)
 floor   house_b          +3 b_flat_6_bath        (34.00, 8.90, -5.00) .. (37.00, 9.00, 0.00)
 floor   house_b          +3 b_flat_6_bedroom     (37.00, 8.90, -5.00) .. (42.00, 9.00, 0.00)
@@ -497,7 +491,6 @@ floor   house_c          +1 c_flat_3_bath        (49.00, 2.90, -5.00) .. (52.00,
 floor   house_c          +1 c_stairs_1           (52.00, 2.90, -12.00) .. (56.00, 3.00, -7.70)
 floor   house_c          +1 c_stairs_1           (52.00, 2.90, -7.70) .. (53.50, 3.00, -4.30)
 floor   house_c          +1 c_stairs_1           (52.00, 2.90, -4.30) .. (56.00, 3.00, 0.00)
-floor   house_c          +1 c_stairs_1           (55.90, 2.90, -7.70) .. (56.00, 3.00, -4.30)
 ceiling house_c          +1 c_flat_3_living      (44.10, 5.80, -11.90) .. (51.90, 5.90, -5.10)
 ceiling house_c          +1 c_flat_3_bedroom     (44.10, 5.80, -4.90) .. (48.90, 5.90, -0.10)
 ceiling house_c          +1 c_flat_3_bath        (49.10, 5.80, -4.90) .. (51.90, 5.90, -0.10)

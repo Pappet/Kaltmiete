@@ -25,9 +25,11 @@ fn graybox(reg: &Registry) -> Graybox {
     city_graybox::build(def, layout)
 }
 
-/// Je Raum und Außenzone deckt der Boden das Rechteck (ohne die Aussparungen
-/// über Treppen, siehe `floor_cutout_above_every_stair`), 0,1 m dick mit
-/// Oberkante auf der Stockwerkshöhe; Außenzonen liegen bei `Y = 0`.
+/// Je Raum und Außenzone deckt der Boden das Rechteck innerhalb der Wände
+/// ganz (ohne die Aussparungen über Treppen, siehe
+/// `floor_cutout_above_every_stair`) und bleibt im Rechteck, 0,1 m dick mit
+/// Oberkante auf der Stockwerkshöhe; Außenzonen liegen bei `Y = 0`. Kein
+/// Bodenstück liegt ganz im Wandband.
 #[test]
 fn floors_cover_every_rect() {
     let reg = registry();
@@ -44,17 +46,23 @@ fn floors_cover_every_rect() {
             .iter()
             .filter(|b| b.kind == BoxKind::Floor && b.place == Some(s.place))
             .collect();
-        let area: i64 = floors.iter().map(|b| b.plan().area()).sum();
+        let inner = s.rect.grow(-WALL_THICKNESS_MM / 2);
+        let area: i64 = floors
+            .iter()
+            .filter_map(|b| b.plan().intersect(&inner))
+            .map(|r| r.area())
+            .sum();
         let cut: i64 = gb
             .stairs
             .iter()
             .filter(|st| st.floor + 1 == s.floor)
-            .filter_map(|st| st.footprint.intersect(&s.rect))
+            .filter_map(|st| st.footprint.intersect(&inner))
             .map(|r| r.area())
             .sum();
-        assert_eq!(area, s.rect.area() - cut, "Bodenfläche von {}", s.key);
+        assert_eq!(area, inner.area() - cut, "Bodenfläche von {}", s.key);
         for b in &floors {
             assert!(s.rect.contains_rect(&b.plan()), "{} {b:?}", s.key);
+            assert!(b.plan().overlaps(&inner), "Boden im Wandband {b:?}");
             assert_eq!(b.floor, s.floor);
             assert_eq!(b.building, s.building);
             assert_eq!(b.max_mm[1], floor_elevation_mm(s.floor));
@@ -376,34 +384,36 @@ fn floor_cutout_above_every_stair() {
             if s.is_outdoor() && kind == BoxKind::Ceiling {
                 continue;
             }
-            // Die Decke liegt innerhalb der Wände, der Boden auf dem ganzen
-            // Rechteck.
-            let rect = if kind == BoxKind::Ceiling {
-                s.rect.grow(-WALL_THICKNESS_MM / 2)
-            } else {
-                s.rect
-            };
+            // Verglichen wird innerhalb der Wände: Die Decke liegt nur dort,
+            // der Boden reicht bis zur Kante (Schwellen unter den Türen).
+            let inner = s.rect.grow(-WALL_THICKNESS_MM / 2);
             let area: i64 = gb
                 .boxes
                 .iter()
                 .filter(|b| b.kind == kind && b.place == Some(s.place))
-                .map(|b| b.plan().area())
+                .filter_map(|b| b.plan().intersect(&inner))
+                .map(|r| r.area())
                 .sum();
             let cut: i64 = gb
                 .stairs
                 .iter()
                 .filter(|st| st.floor == floor)
-                .filter_map(|st| st.footprint.intersect(&rect))
+                .filter_map(|st| st.footprint.intersect(&inner))
                 .map(|r| r.area())
                 .sum();
             cut_rooms += usize::from(cut > 0);
-            assert_eq!(area, rect.area() - cut, "{kind:?} {}", s.key);
+            assert_eq!(area, inner.area() - cut, "{kind:?} {}", s.key);
+            let bound = if kind == BoxKind::Ceiling {
+                inner
+            } else {
+                s.rect
+            };
             for b in gb
                 .boxes
                 .iter()
                 .filter(|b| b.kind == kind && b.place == Some(s.place))
             {
-                assert!(rect.contains_rect(&b.plan()), "{b:?}");
+                assert!(bound.contains_rect(&b.plan()), "{b:?}");
             }
         }
     }

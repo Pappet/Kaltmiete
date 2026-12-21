@@ -51,7 +51,7 @@ Quelle für Meshes, Kollider und Nav-Eingabe. Geometrie-Befunde sammelt sie in
 
 | Element | Regel |
 | --- | --- |
-| Boden | je Raum und Außenzone eine Platte über das ganze Rechteck, 0,1 m dick, Oberkante bei `Y = floor × 3,0`; Außenzonen bei `Y = 0` |
+| Boden | je Raum und Außenzone eine Platte über das ganze Rechteck (sie schließt unter den Türöffnungen die Wandlinie), 0,1 m dick, Oberkante bei `Y = floor × 3,0`; Außenzonen bei `Y = 0`. Bodenstücke, die nach dem Abzug des Treppenlochs ganz im Wandband liegen, entfallen (ihre Seitenfläche läge auf der Wandinnenseite) |
 | Decke | je Raum eine Platte von 2,8 bis 2,9 m über dem Boden, also 0,1 m dick, **innerhalb der Wände** (Rechteck um 0,1 m eingerückt, keine Überdeckung mit den Wandoberseiten). Lichte Höhe 2,8 m. Im Beobachtermodus ausgeblendet (`C` oder `--decken` blendet sie ein) |
 | Wand | 0,2 m dick, **mittig auf jeder Rechteckkante**, von der Unterkante der Bodenplatte (−0,1 m) bis zur Oberkante der Decke (2,9 m), also genau ein Stockwerk hoch. So schließen die Wände übereinanderliegender Stockwerke lückenlos aneinander (keine Fuge in der Fassade), und bei ausgeblendeten Decken bleibt kein Schlitz. Kanten werden je (Gebäude, Stockwerk) vereinigt; eine gemeinsame Kante zweier Räume ergibt eine Wand. Zwischen Außenzonen steht keine Wand |
 | Ecken | Abschnitte entlang Welt-X ragen an den Linienenden 0,1 m über, Abschnitte entlang Welt-Z nicht |
@@ -72,7 +72,7 @@ ginge die Grundfläche von 3,4 m nicht auf.
 
 ### Mini-Viertel
 
-528 Boxen, 60 Türöffnungen, 7 Treppen und 5 Lücken (25, 96, 96, 40 und
+521 Boxen, 60 Türöffnungen, 7 Treppen und 5 Lücken (25, 96, 96, 40 und
 24 m²), 0 Befunde. Keine zwei Wände gleicher Richtung überlappen sich;
 Wände verschiedener Richtung berühren sich nur an Ecken und T-Stößen. Der `insta`-Snapshot
 `crates/city_graybox/tests/snapshots/mini_graybox__mini_boxes.snap` hält die

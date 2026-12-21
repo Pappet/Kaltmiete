@@ -211,7 +211,9 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
     // unteren, Boden des oberen Stockwerks. Der Boden deckt das ganze
     // Rechteck (er schließt die Wandlinie unter den Türöffnungen), die Decke
     // nur die Fläche innerhalb der Wände, damit sich ihre Oberseite nicht mit
-    // der Wandoberkante überdeckt.
+    // der Wandoberkante überdeckt. Bodenstücke, die ganz im Wandband liegen
+    // (der Streifen zwischen Treppenloch und Wand), entfallen: Ihre
+    // Seitenfläche läge deckungsgleich auf der Wandinnenseite.
     for s in &spaces {
         let top = floor_elevation_mm(s.floor);
         // Sortiert, damit die Zerlegung nicht von der Portal-Reihenfolge
@@ -226,7 +228,11 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
             cuts.dedup();
             cuts
         };
+        let inner = s.rect.grow(-half_wall);
         for rect in s.rect.subtract(&cut(s.floor - 1)) {
+            if !s.is_outdoor() && !rect.overlaps(&inner) {
+                continue;
+            }
             boxes.push(GrayBox::over(
                 BoxKind::Floor,
                 s.building.as_deref(),
