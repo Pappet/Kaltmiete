@@ -13,6 +13,8 @@ city_content.workspace = true
 city_core.workspace = true
 city_graybox.workspace = true
 city_physics.workspace = true
+city_scene.workspace = true
+city_sim.workspace = true
 
 [lints]
 workspace = true

@@ -1,20 +1,26 @@
-//! 3D-Frontend: das Mini-Viertel als statische Graubox (Aufgabe 3.1a).
+//! 3D-Frontend: das Mini-Viertel als Graubox mit der laufenden Simulation
+//! (Aufgaben 3.1a und 3.3).
 //!
-//! Lädt den Content wie `city_monitor` (`Registry::load_dir("content")`,
-//! Start im Repository-Wurzelverzeichnis), baut mit `city_graybox` die
-//! Geometrie und zeigt sie im Beobachtermodus: ohne Decken und Dächer, mit
-//! Stockwerk-Schnitt (siehe [`graybox`]). Simulation und Bewohner folgen mit
-//! der Brücke (3.3).
+//! Lädt Content und Szenario wie `city_monitor` (`Registry::load_dir`,
+//! `ScenarioDef::load` oder `ad_hoc("mini", 1, 1)`), baut mit `city_graybox`
+//! die Geometrie und zeigt sie im Beobachtermodus: ohne Decken und Dächer,
+//! mit Stockwerk-Schnitt (siehe [`graybox`]). Die Simulation läuft als
+//! Ressource und wird nach Zeitfaktor getaktet ([`bridge`]).
 //!
 //! Aufnahme aus dem Container (Lavapipe, ohne X-Server):
 //! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`.
 
 mod args;
+mod bridge;
 mod camera;
 mod capture;
 mod graybox;
 
-use std::{path::Path, process::ExitCode, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::Duration,
+};
 
 use bevy::{
     app::ScheduleRunnerPlugin,
@@ -22,18 +28,19 @@ use bevy::{
     light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap},
     prelude::*,
     render::{RenderPlugin, render_resource::TextureFormat},
+    time::TimeUpdateStrategy,
     window::{ExitCondition, WindowResolution},
     winit::WinitPlugin,
 };
-use city_content::Registry;
+use city_content::{Registry, ScenarioDef};
 use city_physics::prelude::*;
+use city_scene::SceneLayout;
+use city_sim::SimWorld;
 
 use args::Args;
+use bridge::{BridgePlugin, BridgeSet, Clockwork, Content, Sim};
 use camera::CamPoint;
 use capture::{CapturePlugin, CaptureRequest, OffscreenTarget};
-
-/// Viertel, das gezeigt wird.
-const DISTRICT: &str = "mini";
 
 /// Himmel: hell, damit Kanten der Häuser vor ihm gut zu sehen sind.
 const SKY: Color = Color::srgb(0.70, 0.80, 0.90);
@@ -43,7 +50,61 @@ const SKY: Color = Color::srgb(0.70, 0.80, 0.90);
 struct Start {
     args: Args,
     cam: CamPoint,
-    registry: Registry,
+}
+
+/// Content-Verzeichnis: `--content`, sonst `content` im Workspace (damit
+/// `cargo run -p city_view` aus jedem Verzeichnis läuft), sonst `content`.
+fn content_dir(args: &Args) -> PathBuf {
+    if let Some(dir) = &args.content {
+        return dir.clone();
+    }
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+    if workspace.is_dir() {
+        workspace
+    } else {
+        PathBuf::from("content")
+    }
+}
+
+/// Content, Szenario und Simulation laden und bis zum Start vorspulen.
+fn load(args: &Args) -> Result<(Content, SimWorld), String> {
+    let dir = content_dir(args);
+    let mut registry = Registry::load_dir(&dir)
+        .map_err(|e| format!("Content-Fehler in {}: {e}", dir.display()))?;
+    let scenario = match &args.scenario {
+        Some(path) => ScenarioDef::load(path)
+            .map_err(|e| format!("Szenario-Fehler in {}: {e}", path.display()))?,
+        None => ScenarioDef::ad_hoc("mini", 1, 1),
+    };
+    scenario
+        .apply(&mut registry)
+        .map_err(|e| format!("Szenario-Fehler: {e}"))?;
+    let district = scenario.district.clone();
+    let layout = SceneLayout::from_registry(&registry, &district)
+        .ok_or_else(|| format!("Viertel `{district}` fehlt im Content"))?;
+    let mut sim = SimWorld::new(scenario.seed, &registry);
+    for d in scenario.districts() {
+        sim.populate_district(&registry, &d)
+            .map_err(|e| format!("Viertel `{d}`: {e}"))?;
+    }
+    let start = args.start_time();
+    let t0 = std::time::Instant::now();
+    sim.run_until(start, true);
+    eprintln!(
+        "Szenario `{}`, Seed {}, vorgespult bis {} in {:?}",
+        scenario.name,
+        scenario.seed,
+        city_scene::clock_text(sim.now()),
+        t0.elapsed()
+    );
+    Ok((
+        Content {
+            registry,
+            district,
+            layout,
+        },
+        sim,
+    ))
 }
 
 fn main() -> ExitCode {
@@ -64,16 +125,21 @@ fn main() -> ExitCode {
         },
         None => camera::named_points()[0].1,
     };
-    let registry = match Registry::load_dir("content") {
-        Ok(r) => r,
+    let (content, mut sim) = match load(&args) {
+        Ok(x) => x,
         Err(e) => {
-            eprintln!("Content-Fehler: {e}\n(city_view im Repository-Wurzelverzeichnis starten)");
+            eprintln!("{e}");
             return ExitCode::from(2);
         }
     };
-    if registry.district(DISTRICT).is_none() {
-        eprintln!("Viertel `{DISTRICT}` fehlt im Content");
-        return ExitCode::from(2);
+    // Im Aufnahme-Modus steht die Simulation (Entwurf §1.7): kein Takt und
+    // kein Intent. Sonst geht der Start-Zeitfaktor als Intent an die
+    // Simulation.
+    let mut clock = Clockwork::new(args.scale);
+    if args.screenshot.is_some() {
+        clock.held = true;
+    } else {
+        clock.set_scale(&mut sim, args.scale);
     }
     // Ein altes Bild darf nicht als neues durchgehen.
     if let Some(path) = &args.screenshot {
@@ -109,7 +175,12 @@ fn main() -> ExitCode {
                 })
                 .disable::<WinitPlugin>(),
         )
-        .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO));
+        .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
+        // Feste Schrittweite statt Wanduhr: Ohne Fenster hängt so kein Bild
+        // davon ab, wie schnell Lavapipe rendert.
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(
+            16_666_667,
+        )));
     } else {
         app.add_plugins(DefaultPlugins.set(render).set(WindowPlugin {
             primary_window: Some(Window {
@@ -139,15 +210,19 @@ fn main() -> ExitCode {
             brightness: 500.0,
             ..default()
         })
-        .insert_resource(Start {
-            args,
-            cam,
-            registry,
-        })
+        .insert_resource(Sim(sim))
+        .insert_resource(content)
+        .insert_resource(clock)
+        .add_plugins(BridgePlugin)
+        .insert_resource(Start { args, cam })
         .add_systems(Startup, setup)
         .add_systems(
             Update,
-            ((graybox::cut_keys, graybox::apply_cut).chain(), camera::fly),
+            (
+                bridge::clock_keys.in_set(BridgeSet::Input),
+                (graybox::cut_keys, graybox::apply_cut).chain(),
+                camera::fly,
+            ),
         );
     let exit = app.run();
 
@@ -183,10 +258,12 @@ fn setup(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
     start: Res<Start>,
+    content: Res<Content>,
 ) {
-    let reg = &start.registry;
-    let (Some(def), Some(layout)) = (reg.district(DISTRICT), reg.district_layout(DISTRICT)) else {
-        unreachable!("in main geprüft");
+    let reg = &content.registry;
+    let district = content.district.as_str();
+    let (Some(def), Some(layout)) = (reg.district(district), reg.district_layout(district)) else {
+        unreachable!("in `load` geprüft");
     };
     let gb = city_graybox::build(def, layout);
     let cut = graybox::spawn(

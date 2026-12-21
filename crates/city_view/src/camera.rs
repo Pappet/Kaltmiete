@@ -7,8 +7,8 @@
 //! - W A S D: fliegen in Blickrichtung, Q/E: ab und auf, Umschalt: 4× so
 //!   schnell, Mausrad: Grundtempo;
 //! - F1–F6: Kamerapunkte aus [`named_points`], auch `--cam NAME`. Die
-//!   Ziffern bleiben frei; sie schalten ab PR B (3.3) den Zeitfaktor
-//!   (Entwurf §2.3).
+//!   Ziffern 1–5 schalten den Zeitfaktor (`bridge::clock_keys`, Entwurf
+//!   §2.3).
 //!
 //! Winkel wie `PlayerPose` (Notiz 0033, §1.2 des Entwurfs): `yaw` 0° = Blick
 //! entlang −Z (Norden), positiv gegen den Uhrzeigersinn von oben; `pitch`

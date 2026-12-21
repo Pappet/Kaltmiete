@@ -2753,6 +2753,8 @@ dependencies = [
  "city_core",
  "city_graybox",
  "city_physics",
+ "city_scene",
+ "city_sim",
 ]
 
 [[package]]

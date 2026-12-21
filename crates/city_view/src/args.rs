@@ -1,12 +1,25 @@
 //! Kommandozeile von `city_view`.
 //!
 //! ```text
-//! city_view [--floor N|alle] [--decken] [--cam NAME|x,y,z,yaw,pitch]
+//! city_view [--content DIR] [--scenario DATEI.ron]
+//!           [--day TAG] [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max]
+//!           [--floor N|alle] [--decken] [--cam NAME|x,y,z,yaw,pitch]
 //!           [--headless] [--screenshot PFAD.png] [--size BxH]
 //!           [--msaa 1|4] [--no-shadows] [--frames N]
 //! ```
+//!
+//! Start (Entwurf §1.5, E18): Tag 2 (Dienstag) um 03:30, kurz bevor die
+//! Bäcker aufstehen (Seed 1: Tobias 03:40, Peter aus `a_flat_5` 03:46),
+//! bei 5×. `--day` zählt ab 1 wie im Monitor; `--tick` setzt den Tick direkt.
 
 use std::path::PathBuf;
+
+use city_core::{SimTime, TimeScale};
+
+/// Standard-Starttag (1-basiert, Dienstag).
+pub const START_DAY: u64 = 2;
+/// Standard-Startzeit (Stunde, Minute, Sekunde).
+pub const START_AT: (u64, u64, u64) = (3, 30, 0);
 
 /// Aufrufparameter.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +41,54 @@ pub struct Args {
     pub shadows: bool,
     /// Mindestzahl Frames vor der Aufnahme (nur für Messungen).
     pub frames: u32,
+    /// Content-Verzeichnis; sonst `content` neben dem Workspace.
+    pub content: Option<PathBuf>,
+    /// Szenario (RON); sonst `mini` mit Seed 1.
+    pub scenario: Option<PathBuf>,
+    /// Starttag, 1-basiert.
+    pub day: Option<u64>,
+    /// Startzeit (Stunde, Minute, Sekunde).
+    pub at: Option<(u64, u64, u64)>,
+    /// Starttick (statt `--day`/`--at`).
+    pub tick: Option<u64>,
+    /// Zeitfaktor beim Start.
+    pub scale: TimeScale,
+}
+
+impl Args {
+    /// Startzeitpunkt der Simulation.
+    pub fn start_time(&self) -> SimTime {
+        if let Some(t) = self.tick {
+            return SimTime::from_ticks(t);
+        }
+        let day = self.day.unwrap_or(START_DAY);
+        let (h, m, s) = self.at.unwrap_or(START_AT);
+        SimTime::at(day - 1, h, m) + s * SimTime::TICKS_PER_SECOND
+    }
+}
+
+/// `HH:MM` oder `HH:MM:SS`.
+pub fn parse_clock(text: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = text.split(':');
+    let h: u64 = parts.next()?.parse().ok()?;
+    let m: u64 = parts.next()?.parse().ok()?;
+    let s: u64 = match parts.next() {
+        Some(p) => p.parse().ok()?,
+        None => 0,
+    };
+    (parts.next().is_none() && h < 24 && m < 60 && s < 60).then_some((h, m, s))
+}
+
+/// `1`, `5`, `20`, `120` oder `max`.
+pub fn parse_scale(text: &str) -> Option<TimeScale> {
+    Some(match text {
+        "1" => TimeScale::X1,
+        "5" => TimeScale::X5,
+        "20" => TimeScale::X20,
+        "120" => TimeScale::X120,
+        "max" | "Max" => TimeScale::Headless,
+        _ => return None,
+    })
 }
 
 impl Default for Args {
@@ -43,6 +104,12 @@ impl Default for Args {
             msaa: 4,
             shadows: true,
             frames: 3,
+            content: None,
+            scenario: None,
+            day: None,
+            at: None,
+            tick: None,
+            scale: TimeScale::X5,
         }
     }
 }
@@ -50,8 +117,10 @@ impl Default for Args {
 /// Größte Mindestzahl Frames vor der Aufnahme (`--frames`).
 pub const MAX_MIN_FRAMES: u32 = 10_000;
 
-pub const USAGE: &str = "city_view [--floor N|alle] [--decken] [--cam NAME|x,y,z,yaw,pitch] \
-[--headless] [--screenshot PFAD.png] [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]";
+pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day TAG] \
+[--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max] [--floor N|alle] [--decken] \
+[--cam NAME|x,y,z,yaw,pitch] [--headless] [--screenshot PFAD.png] [--size BxH] [--msaa 1|4] \
+[--no-shadows] [--frames N]";
 
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -109,8 +178,42 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                         format!("--frames erwartet eine Zahl bis {MAX_MIN_FRAMES}, nicht `{v}`")
                     })?;
             }
+            "--content" => out.content = Some(PathBuf::from(value("--content")?)),
+            "--scenario" => out.scenario = Some(PathBuf::from(value("--scenario")?)),
+            "--day" => {
+                let v = value("--day")?;
+                out.day = Some(
+                    v.parse()
+                        .ok()
+                        .filter(|&d| d >= 1)
+                        .ok_or_else(|| format!("--day erwartet einen Tag ab 1, nicht `{v}`"))?,
+                );
+            }
+            "--at" => {
+                let v = value("--at")?;
+                out.at =
+                    Some(parse_clock(&v).ok_or_else(|| {
+                        format!("--at erwartet HH:MM oder HH:MM:SS, nicht `{v}`")
+                    })?);
+            }
+            "--tick" => {
+                let v = value("--tick")?;
+                out.tick = Some(
+                    v.parse()
+                        .map_err(|_| format!("--tick erwartet eine Zahl, nicht `{v}`"))?,
+                );
+            }
+            "--scale" => {
+                let v = value("--scale")?;
+                out.scale = parse_scale(&v).ok_or_else(|| {
+                    format!("--scale erwartet 1, 5, 20, 120 oder max, nicht `{v}`")
+                })?;
+            }
             other => return Err(format!("unbekannte Option: {other}")),
         }
+    }
+    if out.tick.is_some() && (out.day.is_some() || out.at.is_some()) {
+        return Err("--tick oder --day/--at, nicht beides".into());
     }
     if out.headless && out.screenshot.is_none() {
         return Err("--headless braucht --screenshot".into());
@@ -173,5 +276,27 @@ mod tests {
         assert!(p(&["--cam"]).is_err());
         assert!(p(&["--frames", "10001"]).is_err());
         assert!(p(&["--frames", "-1"]).is_err());
+        assert!(p(&["--day", "0"]).is_err());
+        assert!(p(&["--at", "24:00"]).is_err());
+        assert!(p(&["--at", "4:5:6:7"]).is_err());
+        assert!(p(&["--scale", "2"]).is_err());
+        assert!(p(&["--tick", "5", "--day", "2"]).is_err());
+    }
+
+    #[test]
+    fn start_time() {
+        // Standard: Dienstag (Tag-Index 1) 03:30.
+        assert_eq!(p(&[]).unwrap().start_time(), SimTime::at(1, 3, 30));
+        let a = p(&["--day", "3", "--at", "06:45:30", "--scale", "max"]).unwrap();
+        assert_eq!(a.start_time(), SimTime::at(2, 6, 45) + 60);
+        assert_eq!(a.scale, TimeScale::Headless);
+        assert_eq!(
+            p(&["--tick", "1234"]).unwrap().start_time(),
+            SimTime::from_ticks(1234)
+        );
+        assert_eq!(
+            p(&["--at", "07:05"]).unwrap().start_time(),
+            SimTime::at(1, 7, 5)
+        );
     }
 }
