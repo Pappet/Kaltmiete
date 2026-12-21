@@ -319,8 +319,8 @@ impl fmt::Display for PlacementFinding {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Furnishing {
     /// Je Objekt mit Rechteck eine Pose, sortiert nach Objekt-Schlüssel.
-    /// Objekte an abstrakten Orten (Außenwelt) und mit unbekanntem Typ
-    /// fehlen.
+    /// Objekte an abstrakten Orten (Außenwelt), mit unbekanntem Typ und mit
+    /// ungültiger Grundfläche oder Pose (Ladeprüfung) fehlen.
     pub placements: Vec<Placement>,
     /// Möbel-Quader (Welt, mm), sortiert nach (Gebäude, Stockwerk, Objekt).
     pub boxes: Vec<FurnitureBox>,
@@ -1164,10 +1164,21 @@ fn check_room(
     }
 }
 
+/// Pose, die die Ladeprüfung zulässt: Drehung in 90°-Schritten, Mittelpunkt
+/// im Rechteck des Orts (Rand eingeschlossen).
+fn pose_is_valid(pose: PoseDef, rect: Option<&PlanRect>) -> bool {
+    PoseDef::ROTATIONS.contains(&pose.rot)
+        && rect.is_some_and(|r| {
+            (r.x0..=r.x1).contains(&pose.x_mm) && (r.y0..=r.y1).contains(&pose.y_mm)
+        })
+}
+
 /// Platziert alle Objekte eines Viertels an Orten mit Rechteck und prüft die
 /// Posen (Regeln 5 und 10). `objects` ist der Objektkatalog
 /// (`Registry::objects`), `gb` die Graubox aus [`crate::build`]. Die Pose liest
-/// sie nur aus dem kompilierten Layout (`PlacedObject::pose`).
+/// sie nur aus dem kompilierten Layout (`PlacedObject::pose`). Wie Objekte mit
+/// unbekanntem Typ fehlen auch Objekte, deren Typ eine ungültige Grundfläche
+/// oder die selbst eine ungültige Pose haben (Befund der Ladeprüfung).
 pub fn furnish(
     def: &DistrictDef,
     layout: &DistrictLayout,
@@ -1175,12 +1186,23 @@ pub fn furnish(
     gb: &Graybox,
 ) -> Furnishing {
     let (all, _) = spaces(def, layout);
+    let rects: BTreeMap<PlaceId, PlanRect> = all.iter().map(|s| (s.place, s.rect)).collect();
     let mut shapes: BTreeMap<&str, Shape> = BTreeMap::new();
     let mut by_place: BTreeMap<PlaceId, Vec<(&PlacedObject, Shape)>> = BTreeMap::new();
     for obj in layout.placed_objects() {
         let Some(ty) = objects.get(&obj.object_type) else {
             continue;
         };
+        // Ungültige Grundflächen und Posen meldet schon die Ladeprüfung
+        // (Schema). Platziert ergäben sie nur Folgebefunde, und Maße außerhalb
+        // der Grenzen ließen die Rechnung in mm überlaufen.
+        if ty.footprint.is_some_and(|f| f.check().is_err())
+            || obj
+                .pose
+                .is_some_and(|p| !pose_is_valid(p, rects.get(&obj.place)))
+        {
+            continue;
+        }
         let shape = shapes
             .entry(obj.object_type.as_str())
             .or_insert_with(|| Shape::of(ty))
