@@ -12,7 +12,7 @@ set -euo pipefail
 FORBIDDEN='^(bevy|bevy_render|bevy_winit|bevy_window|bevy_pbr|bevy_asset|egui|eframe|winit|wgpu|avian3d) v'
 NO_TRACING='^(tracing|tracing-[a-z-]+|tracy-[a-z-]+) v'
 NO_TRACY='^(tracing-tracy|tracy-[a-z-]+) v'
-CRATES=(city_core city_content city_nav city_sim city_save)
+CRATES=(city_core city_content city_nav city_graybox city_sim city_save)
 
 status=0
 

@@ -42,12 +42,12 @@ jobs:
       - name: Clippy
         run: >-
           cargo clippy --all-targets
-          -p city_core -p city_content -p city_nav -p city_sim -p city_save -p city_headless
+          -p city_core -p city_content -p city_nav -p city_graybox -p city_sim -p city_save -p city_headless
           -- -D warnings
       - name: Tests
         run: >-
           cargo test
-          -p city_core -p city_content -p city_nav -p city_sim -p city_save -p city_headless
+          -p city_core -p city_content -p city_nav -p city_graybox -p city_sim -p city_save -p city_headless
       - name: Content-Validierung
         run: cargo run --release -p city_headless -- --validate
       - name: Profiling-Features (Issue #42, ohne Tracy-Server)
