@@ -37,8 +37,11 @@ Quelle für Meshes, Kollider und Nav-Eingabe. Geometrie-Befunde sammelt sie in
 | Höhe | `floor` | `Y = floor × FLOOR_HEIGHT_METERS` (3,0 m) |
 | Norden | `−y` | `−Z` |
 
-- **Stockwerkshöhe:** Einzige Quelle bleibt `city_nav::FLOOR_HEIGHT_METERS`,
-  weil die Wegkosten der Treppen davon abhängen.
+- **Stockwerkshöhe:** Einzige Quelle bleibt `city_nav::FLOOR_HEIGHT_METERS`.
+  Die Wegkosten der Treppen hängen seit #115 an
+  `city_nav::STAIR_PATH_METERS_PER_FLOOR` (Lauflänge der Podesttreppe), die aus
+  denselben Maßen folgt (Test `stair_path_constant_matches_geometry` in
+  `city_graybox`, Notiz 0039).
 - **Blickrichtung:** Slots haben `facing` 0° als Blick entlang +Z, der Spieler
   hat `yaw` 0° als Blick entlang −Z. Beide drehen positiv gegen den
   Uhrzeigersinn, von oben gesehen. Für ein Objekt ohne eigene Drehung gilt

@@ -1,0 +1,116 @@
+# 0039 – Wegkosten über Außenabschnitte und Treppenlauf
+
+- **Status:** vorgeschlagen
+- **Datum:** 2026-12-21
+- **Phase:** 3 (M3, Issue #115, vor 3.4)
+- **Bezug:** 0004 (Raster-Navigation), 0006 (Ortsgraph), 0033 (Graubox,
+  Podesttreppe), 0034 (Brücke, Kantenwege in LOD 2)
+
+## Kontext
+
+Jede Kante des Ortsgraphen kostet die Strecke Mittelpunkt → Portal →
+Mittelpunkt (`compute_portal_cost` in `city_content`, Notiz 0006). Seit 3.3
+läuft eine Kapsel in LOD 2 genau diese Strecke (`city_nav::motion`), und 3.4
+soll in LOD 0 dieselbe Zeit brauchen. Zwei Stellen passten nicht dazu:
+
+- **Lange Außenzonen.** Die `main_street` war 66 m lang, ihr Mittelpunkt lag bei
+  x = 33. Der Bäcker aus Haus A zahlte für 7 m Querung bei x = 11 rund 48 m
+  (380 + 382 Ticks) und lief in 3D sichtbar zur Straßenmitte und zurück
+  (Notiz 0034). Der Bäcker aus Haus B zahlte dagegen für 21 m nach Westen nur
+  5 m, weil die Mitte vor seiner Haustür lag. Der Hof (44 m) war eine
+  Abkürzung von Haus A nach Haus B.
+- **Treppen.** Eine Treppenkante zahlte nur die Stockwerkshöhe (3 m, 80 Ticks).
+  Gelaufen wird die zweiläufige Podesttreppe aus 3.1a (Notiz 0033).
+
+Das Issue legt fest, dass das Modell Mittelpunkt → Portal → Mittelpunkt
+bleibt. Peter hat F7 entschieden: korrigieren vor 3.4.
+
+## Entscheidung
+
+- **Außenzonen sind Abschnitte von höchstens 22 m.** In `mini` ist die Straße
+  in drei Abschnitte geteilt (`main_street_west`, `main_street` in der Mitte
+  mit dem bisherigen Mittelpunkt, `main_street_east`), der Hof in zwei
+  (`backyard` hinter Haus A, `backyard_east` hinter Haus B). Die Grenze der
+  Gehwege `sidewalk_d`/`sidewalk_e` liegt jetzt bei x = 22 m statt 23 m. Alle
+  elf Außenzonen sind 22 m lang und liegen in drei Reihen genau übereinander
+  (Grenzen bei x = 22 und 44 m). Verbunden sind die Abschnitte über
+  `Sidewalk`-Portale in der Mitte der gemeinsamen Kante, wie die Außen-Chunks
+  des Projektplans. Bestehende Schlüssel bleiben und werden nur kleiner;
+  Verweise und Speicherstände brauchen keine Migration.
+- **Treppen zahlen die Lauflänge.** `city_nav::STAIR_PATH_METERS_PER_FLOOR =
+  6,5 m` je Stockwerk: zwei Läufe zu je √(2,2² + 1,5²) ≈ 2,66 m und die Querung
+  des Podests von Laufmitte zu Laufmitte (1,2 m), zusammen 6,53 m, abgerundet.
+  Eine Treppenkante kostet damit 173 statt 80 Ticks (86,5 s statt 40 s). Die
+  gemeinsame Funktion `stairs_path_meters` nutzen `compute_portal_cost` und
+  `motion::portal_cost_ticks`, sodass der Abgleich in `city_scene`
+  (`edge_cost_matches_execution`) nur eine Formel kennt. Ein Test in
+  `city_graybox` (`stair_path_constant_matches_geometry`) hält die Konstante an
+  Auftritten, Steigungen und Laufbreite der Treppe fest.
+  `FLOOR_HEIGHT_METERS` bleibt die Höhe der Stockwerke für Graubox und
+  Darstellung.
+- **Gleich teure Routen bleiben deterministisch.** Nach der Teilung kosten Gehweg
+  längs, Fahrbahn längs und Querung 352, 352 und 80 Ticks, viele Wege haben
+  mehrere gleich teure Routen. `find_route` entscheidet über `(Kosten,
+  PlaceId)` und legt den Vorgänger bei der ersten Entspannung fest. Kein Weg
+  zwischen zwei Orten, die selbst keine Straßen- oder Hofabschnitte sind, läuft
+  längs über zwei Fahrbahn- oder zwei Hofabschnitte; die Straße wird gequert,
+  längs geht es über die Gehwege. `no_route_walks_along_the_roadway` sichert
+  das, damit ein künftiger Umbau nicht still umroutet.
+- **Abnahme im Code:** Der Snapshot `mini_edge_costs` (`city_content`) hält
+  alle Kanten von `mini` mit Kosten fest; `baker_route_costs` den Bäcker-Weg.
+
+Wirkung auf den Bäcker-Weg Schlafzimmer → Backstube:
+
+| Bäcker | vorher | nachher |
+| --- | ---: | ---: |
+| `a_flat_5` (Haus A, 2. OG) | 1344 Ticks = 11,2 min | 927 Ticks = 7,7 min |
+| `b_flat_4` (Haus B, 2. OG) | 1044 Ticks = 8,7 min | 1279 Ticks = 10,7 min |
+
+Haus A kommt 3,4 bis 5,1 min schneller an Bäckerei und Kiosk und läuft 0,8 bis
+2,4 min länger zur Tram. Haus B läuft zu jedem Ziel 0,7 bis 2,8 min länger,
+Haus C ist 5 min schneller an der Tram. Der längste Weg Wohnung ↔ Ziel steigt
+von etwa 12 auf etwa 13 Minuten.
+
+## Alternativen
+
+- **Kostenmodell Portal zu Portal (F7 b):** ein Graph über Kanten statt Orte,
+  der Weg zahlt die Strecke von Tür zu Tür. Genauer, aber ein größerer Umbau
+  von `city_nav::graph` und dem Planer. Im Issue ausdrücklich nicht Teil.
+- **Neue Schlüssel `main_street_1..3`, `backyard_1..2`:** wäre eine Umbenennung
+  bestehender IDs. Auf die Wegwahl hätte sie keinen Einfluss, das Ergebnis der
+  Längswege ist von den Namen unabhängig.
+- **Grenze d/e bei 23 m lassen:** `sidewalk_d` bliebe 1 m über der Grenze; die
+  Kosten unterscheiden sich um höchstens 8 Ticks. Mit 22 m liegen alle Reihen
+  übereinander.
+- **Treppe exakt (6,525 m, 174 Ticks) oder mit eigenem Tempo fürs Podest:**
+  `const` kann keine Wurzel ziehen, die Graubox rundet die Steigungen ohnehin
+  auf mm, und der Unterschied liegt bei 1 bzw. 13 Ticks je Stockwerk.
+
+## Folgen
+
+- **Restabweichung auf der Treppe:** Der Weg vom Standpunkt im Treppenhaus zum
+  Antritt und vom Austritt zum Standpunkt bleibt unbezahlt (`horiz` = 0, grob 2
+  bis 3 m je Seite). In LOD 0 ergibt das auf einer Treppenkante etwa 1,6 m/s
+  bei 1×. Eine Regel dafür gehört zur Tempo-Tabelle aller Kanten in 3.4.
+- **Wirkung auf die kalibrierten Szenarien (gemessen, Release, Seeds 1–36,
+  `mini_7_tage`, `maengel_7_tage`, `maengel_14_tage`, `ohne_geld_14_tage`):**
+  vor #115 0 von 144 Läufen rot, nur mit der Treppe 4, mit Treppe und
+  Abschnitten 11. Neun der elf sind die Regel „Schichtzeit“ der beiden
+  Verkäufer aus Haus B (89,7–90 % statt mindestens 90 %): Sie gehen in der
+  Schicht zum Trinken und zur Toilette nach Hause, und der Weg Kiosk ↔ Wohnung
+  ist für `b_flat_1` 1,2 min und für `b_flat_6` 2,8 min länger (Treppe und
+  Gehweg statt Straßenmitte). Schon vorher lagen sie mit Seed 2 nur bei
+  93,7–94,2 %. Zwei Läufe verletzen „kritische Bedürfnisse“
+  (`maengel_14_tage`, Seeds 14 und 17), noch nicht zurückverfolgt. Die
+  Abnahme des Issues („alle vier Szenarien auf 1–36 grün“) ist damit offen;
+  die Nachkalibrierung (Inhalt oder Schwelle) braucht eine eigene Entscheidung.
+- Tagesabläufe, Tages-Hashes und der Graubox-Snapshot ändern sich einmalig (524
+  statt 521 Boxen). Die `PlaceId`s verschieben sich ab `bakehouse`, weil die
+  drei neuen Schlüssel alphabetisch einsortiert werden; die Reihenfolge der
+  alten Orte untereinander bleibt.
+- Neue Viertel sollten ihre Außenzonen ebenso teilen. Eine Warnung des
+  Validators („Außenzone länger als 22 m“) ist möglich, aber nicht Teil von
+  #115; für `mini` prüft `outdoor_sections_at_most_22_m`.
+- 3.2 (`city_nav_grid`) bekommt je Abschnitt eine Kachel, verbunden über die
+  neuen `Sidewalk`-Portale. Für 2.15 (Pfand) gibt es 11 statt 8 Außenzonen; die
+  Hofhälften passen zu den Parzellen von Haus A und B.
