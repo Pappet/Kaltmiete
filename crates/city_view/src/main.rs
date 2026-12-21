@@ -1,10 +1,11 @@
-//! 3D-Frontend: das Mini-Viertel als Graubox mit der laufenden Simulation
-//! (Aufgaben 3.1a und 3.3).
+//! 3D-Frontend: das Mini-Viertel als Graubox mit Möbeln und der laufenden
+//! Simulation (Aufgaben 3.1a, 3.1b und 3.3).
 //!
 //! Lädt Content und Szenario wie `city_monitor` (`Registry::load_dir`,
 //! `ScenarioDef::load` oder `ad_hoc("mini", 1, 1)`), baut mit `city_graybox`
 //! die Geometrie und zeigt sie im Beobachtermodus: ohne Decken und Dächer,
-//! mit Stockwerk-Schnitt (siehe [`graybox`]). Die Simulation läuft als
+//! mit Stockwerk-Schnitt (siehe [`graybox`]), dazu Möbel und Slot-Marker
+//! ([`furniture`]) und die statischen Kollider ([`colliders`]). Die Simulation läuft als
 //! Ressource und wird nach Zeitfaktor getaktet ([`bridge`]).
 //!
 //! Aufnahme aus dem Container (Lavapipe, ohne X-Server):
@@ -16,6 +17,8 @@ mod args;
 mod bridge;
 mod camera;
 mod capture;
+mod colliders;
+mod furniture;
 mod graybox;
 mod hud;
 mod shots;
@@ -281,7 +284,12 @@ fn main() -> ExitCode {
             sky: SKY,
         }));
     }
-    app.add_plugins(CityPhysicsPlugin)
+    app.insert_resource(ColliderGizmos { on: args.colliders })
+        .insert_resource(furniture::FurnitureView {
+            furniture: args.furniture,
+            slots: args.slots,
+        })
+        .add_plugins((CityPhysicsPlugin, CityPhysicsDebugPlugin))
         .insert_resource(ClearColor(SKY))
         // 2048 statt 4096, mit Blick auf 60 FPS auf der integrierten
         // Radeon 890M; für die Graubox reicht die Auflösung.
@@ -297,16 +305,19 @@ fn main() -> ExitCode {
         .insert_resource(follow)
         .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
         .insert_resource(Start { args, cam })
-        .add_systems(Startup, (setup, hud::spawn).chain())
+        .add_systems(Startup, (setup, hud::spawn, furniture::spawn).chain())
         .add_systems(
             Update,
             (
                 bridge::clock_keys.in_set(BridgeSet::Input),
                 (
-                    graybox::cut_keys,
+                    (graybox::cut_keys, furniture::keys, colliders::keys),
                     camera::fly,
                     camera::follow,
                     graybox::apply_cut,
+                    furniture::apply_view,
+                    colliders::apply_cut,
+                    furniture::place_labels,
                 )
                     .chain()
                     .after(BridgeSet::Scene),
@@ -361,7 +372,12 @@ fn setup(
     let (Some(def), Some(layout)) = (reg.district(district), reg.district_layout(district)) else {
         unreachable!("in `load` geprüft");
     };
-    let gb = city_graybox::build(def, layout);
+    // Graubox und Möbel in einem Aufruf (`build` und `furnish`).
+    let Some((gb, furnishing)) = city_graybox::furnish_registry(reg, district) else {
+        unreachable!("in `load` geprüft");
+    };
+    colliders::spawn(&mut commands, &city_graybox::colliders(&gb, &furnishing));
+    commands.insert_resource(furniture::Furniture(furnishing));
     let cut = graybox::spawn(
         &mut commands,
         &mut meshes,

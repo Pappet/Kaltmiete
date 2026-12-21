@@ -8,7 +8,8 @@
 //!   Zähler, Tick und (mit Fenster) FPS.
 //! - Über jeder Kapsel „Vorname · Tätigkeit“, nur auf gezeigten Stockwerken
 //!   und bis [`LABEL_RANGE`] Abstand zur Kamera; Taste `L` schaltet sie aus
-//!   und ein. Nähere Beschriftungen liegen über ferneren.
+//!   und ein. Nähere Beschriftungen liegen über ferneren. Dieselbe Taste
+//!   schaltet die Möbel-Beschriftungen (`furniture`, ab 3.1b).
 //! - Schrift: Hack aus `epaint_default_fonts` (MIT/Bitstream Vera, steht
 //!   schon im Lockfile). Bevys eingebaute Schrift hat nur ASCII; Umlaute,
 //!   „·“, „→“ und „—“ fehlen ihr.
@@ -118,8 +119,8 @@ pub fn spawn(
         commands.spawn((
             Text::new(
                 "1–5 Zeitfaktor (1× 5× 20× 120× Max) · Leertaste Pause · L Beschriftung · \
-                 F1–F6 Kamerapunkte · Bild↑/↓ Stockwerk · C Decken · \
-                 rechte Maustaste + W A S D / Q E fliegen",
+                 F1–F6 Kamerapunkte · Bild↑/↓ Stockwerk · C Decken · M Möbel · N Slots · \
+                 G Kollider · rechte Maustaste + W A S D / Q E fliegen",
             ),
             TextFont {
                 font: font.clone().into(),
@@ -143,24 +144,45 @@ pub fn spawn(
     commands.insert_resource(Labels { on: true, font });
 }
 
-/// Neuer, noch leerer Beschriftungs-Knoten unter der Wurzel.
+/// Neuer, noch leerer Beschriftungs-Knoten einer Kapsel unter der Wurzel.
 pub fn spawn_label(
     commands: &mut Commands,
     root: &HudRoot,
     labels: &Labels,
     agent: city_core::AgentId,
 ) -> Entity {
+    let e = spawn_text_label(
+        commands,
+        root,
+        labels,
+        format!("Beschriftung {agent}"),
+        String::new(),
+        Color::WHITE,
+    );
+    commands.entity(e).insert(AgentLabel);
+    e
+}
+
+/// Verborgener Beschriftungs-Knoten mit festem Text unter der Wurzel, im
+/// Stil der Kapsel-Beschriftungen (auch für Möbel).
+pub fn spawn_text_label(
+    commands: &mut Commands,
+    root: &HudRoot,
+    labels: &Labels,
+    name: String,
+    text: String,
+    color: Color,
+) -> Entity {
     commands
         .spawn((
-            AgentLabel,
-            Name::new(format!("Beschriftung {agent}")),
-            Text::new(""),
+            Name::new(name),
+            Text::new(text),
             TextFont {
                 font: labels.font.clone().into(),
                 font_size: FontSize::Px(LABEL_SIZE),
                 ..default()
             },
-            TextColor(Color::WHITE),
+            TextColor(color),
             TextLayout::no_wrap(),
             Node {
                 position_type: PositionType::Absolute,
