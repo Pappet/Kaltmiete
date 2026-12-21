@@ -1,0 +1,318 @@
+//! [`SceneLayout`]: einmal je Viertel vorberechnet aus `city_graybox` und
+//! [`DistrictLayout`].
+//!
+//! Treppen sperren ihre Grundfläche für Standpunkte
+//! ([`ScenePlace::blocked`]): im unteren Ort stehen dort die Stufen, im
+//! oberen ist dort das Loch im Boden.
+
+use city_content::{DistrictDef, DistrictLayout, Registry};
+use city_core::{AgentId, PlaceId, Vec3};
+use city_graybox::coords::mm_to_meters;
+use city_graybox::{Finding, PlanRect};
+use city_nav::EdgeKind;
+use city_nav::motion::{
+    Leg, PlaceArea, PlaceRect, PortalOption, cheapest_portal, leg_polyline, standpoint,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Ein Ort mit Rechteck (Raum oder Außenzone).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScenePlace {
+    pub place: PlaceId,
+    /// Schlüssel aus dem Content (`a_flat_5_bath`).
+    pub key: String,
+    /// Gebäude; `None` bei Außenzonen.
+    pub building: Option<String>,
+    pub floor: i8,
+    pub rect: PlaceRect,
+    /// Grundflächen der Treppen, die diesen Ort berühren (Stufen oder Loch
+    /// im Boden), sortiert und ohne Doppelte; kein Standpunkt liegt darauf.
+    pub blocked: Vec<PlaceRect>,
+    /// Deutscher Name für die Beschriftung („Bad“, „Backstube“).
+    pub name: String,
+}
+
+impl ScenePlace {
+    /// Ort für `city_nav::motion` (Standpunkt, Kantenweg).
+    pub fn area(&self) -> PlaceArea<'_> {
+        PlaceArea {
+            place: self.place,
+            rect: &self.rect,
+            blocked: &self.blocked,
+        }
+    }
+}
+
+/// Das Portal, über das eine Kante zwischen zwei Orten mit Rechteck gelaufen
+/// wird ([`cheapest_portal`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScenePortal {
+    /// Index in `DistrictDef::portals`.
+    pub index: usize,
+    pub kind: EdgeKind,
+    /// Position im Grundriss in Metern.
+    pub position: Option<(f32, f32)>,
+    /// Kosten nach `city_nav::motion::portal_cost_ticks`.
+    pub cost_ticks: u64,
+}
+
+/// Kante des Ortsgraphen: Art und Kosten der günstigsten Kante
+/// (`min(e.cost_ticks)` über `graph().neighbors(from)` mit `e.to == to`),
+/// derselbe Wert wie `PlaceIndex::leg_ticks` in der Ausführung.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneEdge {
+    pub kind: EdgeKind,
+    pub cost_ticks: u64,
+}
+
+/// Vorberechnete Geometrie eines Viertels für die Darstellung.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneLayout {
+    pub district: String,
+    places: BTreeMap<PlaceId, ScenePlace>,
+    /// Abstrakte Orte (Außenwelt) mit ihrem Namen aus dem Content.
+    abstract_places: BTreeMap<PlaceId, String>,
+    /// Gewähltes Portal je gerichtetem Ortspaar (beide Richtungen).
+    portals: BTreeMap<(PlaceId, PlaceId), ScenePortal>,
+    /// Günstigste Kante je gerichtetem Ortspaar.
+    edges: BTreeMap<(PlaceId, PlaceId), SceneEdge>,
+    /// Befunde aus `city_graybox` (`spaces`, `walls::openings`,
+    /// `stairs::stairs`), sortiert; leer für `mini`.
+    pub findings: Vec<Finding>,
+}
+
+fn place_rect(rect: &PlanRect, floor: i8) -> PlaceRect {
+    PlaceRect::new(
+        mm_to_meters(rect.x0),
+        mm_to_meters(rect.y0),
+        mm_to_meters(rect.x1),
+        mm_to_meters(rect.y1),
+        floor,
+    )
+}
+
+impl SceneLayout {
+    /// Baut die Szene eines Viertels: Rechtecke aus `city_graybox::spaces`,
+    /// Portalpunkte je Ortspaar aus `DistrictDef::portals`, Kanten aus dem
+    /// Ortsgraphen.
+    pub fn new(def: &DistrictDef, layout: &DistrictLayout) -> Self {
+        let (spaces, mut findings) = city_graybox::spaces(def, layout);
+        let (openings, opening_findings) = city_graybox::walls::openings(def, &spaces);
+        let (stairs, stair_findings) = city_graybox::stairs::stairs(def, &spaces, &openings);
+        findings.extend(opening_findings);
+        findings.extend(stair_findings);
+        findings.sort();
+        findings.dedup();
+        let mut footprints: BTreeMap<PlaceId, BTreeSet<PlanRect>> = BTreeMap::new();
+        for st in &stairs {
+            for place in [st.lower, st.upper] {
+                footprints.entry(place).or_default().insert(st.footprint);
+            }
+        }
+        let mut places = BTreeMap::new();
+        for s in spaces {
+            let kind = layout.place_meta(s.place).map_or("", |m| m.kind.as_str());
+            let blocked = footprints
+                .remove(&s.place)
+                .unwrap_or_default()
+                .iter()
+                .map(|r| place_rect(r, s.floor))
+                .collect();
+            places.insert(
+                s.place,
+                ScenePlace {
+                    place: s.place,
+                    name: place_name(&s.key, kind).to_owned(),
+                    rect: place_rect(&s.rect, s.floor),
+                    blocked,
+                    key: s.key,
+                    building: s.building,
+                    floor: s.floor,
+                },
+            );
+        }
+        let abstract_places = def
+            .outside_world
+            .iter()
+            .filter_map(|p| Some((layout.place_id(&p.id)?, p.name.clone())))
+            .collect();
+
+        // Kandidaten je ungeordnetem Paar in Portal-Reihenfolge.
+        let mut candidates: BTreeMap<(PlaceId, PlaceId), Vec<PortalOption>> = BTreeMap::new();
+        for (index, portal) in def.portals.iter().enumerate() {
+            let (Some(a), Some(b)) = (layout.place_id(&portal.a), layout.place_id(&portal.b))
+            else {
+                continue;
+            };
+            if !places.contains_key(&a) || !places.contains_key(&b) {
+                continue;
+            }
+            candidates
+                .entry((a.min(b), a.max(b)))
+                .or_default()
+                .push(PortalOption {
+                    index,
+                    kind: portal.kind.edge_kind(),
+                    position: portal.position,
+                });
+        }
+        let mut portals = BTreeMap::new();
+        for ((a, b), options) in candidates {
+            let (ra, rb) = (&places[&a].rect, &places[&b].rect);
+            if let Some((o, cost_ticks)) = cheapest_portal(ra, rb, options) {
+                let portal = ScenePortal {
+                    index: o.index,
+                    kind: o.kind,
+                    position: o.position,
+                    cost_ticks,
+                };
+                portals.insert((a, b), portal);
+                portals.insert((b, a), portal);
+            }
+        }
+
+        let graph = layout.graph();
+        let mut edges: BTreeMap<(PlaceId, PlaceId), SceneEdge> = BTreeMap::new();
+        for from in graph.nodes() {
+            for e in graph.neighbors(from) {
+                let edge = SceneEdge {
+                    kind: e.kind,
+                    cost_ticks: e.cost_ticks,
+                };
+                edges
+                    .entry((from, e.to))
+                    .and_modify(|old| {
+                        if edge.cost_ticks < old.cost_ticks {
+                            *old = edge;
+                        }
+                    })
+                    .or_insert(edge);
+            }
+        }
+
+        Self {
+            district: def.id.clone(),
+            places,
+            abstract_places,
+            portals,
+            edges,
+            findings,
+        }
+    }
+
+    /// Wie [`Self::new`] für ein geladenes Viertel.
+    pub fn from_registry(registry: &Registry, district: &str) -> Option<Self> {
+        Some(Self::new(
+            registry.district(district)?,
+            registry.district_layout(district)?,
+        ))
+    }
+
+    /// Ort mit Rechteck.
+    pub fn place(&self, place: PlaceId) -> Option<&ScenePlace> {
+        self.places.get(&place)
+    }
+
+    /// Alle Orte mit Rechteck, nach `PlaceId` sortiert.
+    pub fn places(&self) -> impl Iterator<Item = &ScenePlace> {
+        self.places.values()
+    }
+
+    /// Abstrakter Ort des Viertels (Außenwelt, ohne Rechteck)?
+    pub fn is_abstract(&self, place: PlaceId) -> bool {
+        self.abstract_places.contains_key(&place)
+    }
+
+    /// Gehört `place` zu diesem Viertel (mit oder ohne Rechteck)?
+    pub fn contains(&self, place: PlaceId) -> bool {
+        self.places.contains_key(&place) || self.is_abstract(place)
+    }
+
+    /// Name für die Beschriftung: Raumart deutsch, bei abstrakten Orten der
+    /// Name aus dem Content.
+    pub fn place_name(&self, place: PlaceId) -> Option<&str> {
+        self.places
+            .get(&place)
+            .map(|p| p.name.as_str())
+            .or_else(|| self.abstract_places.get(&place).map(String::as_str))
+    }
+
+    /// Gewähltes Portal der Kante `from → to` (nur zwischen Orten mit
+    /// Rechteck).
+    pub fn portal(&self, from: PlaceId, to: PlaceId) -> Option<&ScenePortal> {
+        self.portals.get(&(from, to))
+    }
+
+    /// Alle gewählten Portale, nach gerichtetem Ortspaar sortiert.
+    pub fn portals(&self) -> impl Iterator<Item = (&(PlaceId, PlaceId), &ScenePortal)> {
+        self.portals.iter()
+    }
+
+    /// Fester Standpunkt von `agent` an `place` (mit Rechteck), frei von
+    /// Treppen.
+    pub fn standpoint(&self, agent: AgentId, place: PlaceId) -> Option<Vec3> {
+        Some(standpoint(agent, self.places.get(&place)?.area()))
+    }
+
+    /// Günstigste Kante `from → to` des Ortsgraphen.
+    pub fn edge(&self, from: PlaceId, to: PlaceId) -> Option<SceneEdge> {
+        self.edges.get(&(from, to)).copied()
+    }
+
+    /// Alle Kanten des Ortsgraphen, nach gerichtetem Ortspaar sortiert.
+    pub fn edges(&self) -> impl Iterator<Item = (&(PlaceId, PlaceId), &SceneEdge)> {
+        self.edges.iter()
+    }
+
+    /// Weg von `agent` über die Kante `from → to`, wenn beide Orte ein
+    /// Rechteck haben. Art aus dem Ortsgraphen; ohne gewähltes Portal geht
+    /// der Weg geradeaus.
+    pub fn leg(&self, agent: AgentId, from: PlaceId, to: PlaceId) -> Option<Leg> {
+        let a = self.places.get(&from)?;
+        let b = self.places.get(&to)?;
+        let portal = self.portal(from, to);
+        let kind = self
+            .edge(from, to)
+            .map(|e| e.kind)
+            .or(portal.map(|p| p.kind))
+            .unwrap_or(EdgeKind::Door);
+        Some(leg_polyline(
+            agent,
+            a.area(),
+            b.area(),
+            kind,
+            portal.and_then(|p| p.position),
+        ))
+    }
+}
+
+/// Deutscher Name eines Orts nach Schlüssel (Sonderfälle) oder Art
+/// (`PlaceMeta::kind`); sonst der Schlüssel. Reine Darstellung, deshalb im
+/// Code und nicht im Content.
+pub fn place_name<'a>(key: &'a str, kind: &str) -> &'a str {
+    match key {
+        "tram_stop" => return "Haltestelle",
+        "backyard" => return "Hof",
+        _ => {}
+    }
+    match kind {
+        "bath" => "Bad",
+        "bedroom" => "Schlafzimmer",
+        "living" => "Wohnzimmer",
+        "stairwell" => "Treppenhaus",
+        "cellar" => "Keller",
+        "bakehouse" => "Backstube",
+        "bakery" => "Bäckerei",
+        "kiosk" => "Kiosk",
+        "storage" => "Lager",
+        "staff_room" => "Personalraum",
+        "hall" => "Gemeindesaal",
+        "food_bank" => "Tafel",
+        "shelter" => "Notunterkunft",
+        "estate_agency" => "Maklerbüro",
+        "sidewalk" => "Gehweg",
+        "street" => "Straße",
+        "courtyard" => "Hof",
+        _ => key,
+    }
+}

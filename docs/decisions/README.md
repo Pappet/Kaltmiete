@@ -36,3 +36,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0030 | Gleichartige Kandidaten und Kunden-Slots für Personal | vorgeschlagen |
 | 0032 | Hungerfalle: Samstagseinkauf, Wiedervorlage und Wocheneinkauf | vorgeschlagen |
 | 0033 | Graubox-Geometrie und Koordinaten | vorgeschlagen |
+| 0034 | Brücke und Darstellung in LOD 2 | vorgeschlagen |

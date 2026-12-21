@@ -1,0 +1,32 @@
+# Aufnahmeserie „Bäcker-Morgen“ für 3.3 (#118, Entwurf M3 §2.5).
+#
+# Mini-Viertel, Seed 1, Dienstag (Tag 2). Gezeigt wird der Bäcker Peter
+# Schwarz aus Wohnung A5 (Haus A, 2. OG). Sein Morgen nach dem Tageslauf
+# (city_scene, Seed 1): auf 03:46, Duschen 03:47–04:01, Toilette 04:05–04:10,
+# Aufbruch 04:46:50, Treppenhaus 04:47:48–04:49:08, Gehweg 04:50:10,
+# Straße 04:53:20–04:56:31 (Umweg über die Straßenmitte x = 33, Kantenkosten
+# über die Mittelpunkte, Korrektur in #115), Backstube ab 04:57:12,
+# Theke ab 06:24.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster):
+#   city_view --headless --shots crates/city_view/shots/m3.txt --out DIR
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei
+#   Kamera: Name, x,y,z,yaw,pitch oder folge:NAME (Vorname_Nachname)
+#   Stockwerk: alle, Zahl oder auto (Stockwerk des verfolgten Bewohners)
+
+2 02:00    uebersicht            alle  m3_01_nacht.png            # alle im Bett
+2 03:45    folge:Peter_Schwarz   auto  m3_02_schlafzimmer.png     # schläft noch
+2 03:52    folge:Peter_Schwarz   auto  m3_03_bad.png              # duscht
+2 04:30    haus_a                2     m3_04_haus_a.png           # Haus A bis zum 2. OG, Wohnung A5 wach
+2 04:47:05 folge:Peter_Schwarz   auto  m3_05_wohnung.png          # im Wohnzimmer auf dem Weg zur Wohnungstür
+2 04:47:55 folge:Peter_Schwarz   auto  m3_06_treppe_oben.png      # oben an der Treppe (Schnitt 1. OG)
+2 04:49:00 folge:Peter_Schwarz   auto  m3_07_treppe_unten.png     # unten im Treppenhaus (EG)
+2 04:50:15 folge:Peter_Schwarz   auto  m3_08_gehweg.png           # aus der Haustür auf den Gehweg
+2 04:51:30 22,26,28,0,-48.5      alle  m3_09_strasse_hin.png      # über die Straße Richtung Mitte
+2 04:53:20 22,26,28,0,-48.5      alle  m3_10_strassenmitte.png    # Wendepunkt bei x = 33
+2 04:55:30 22,26,28,0,-48.5      alle  m3_11_strasse_zurueck.png  # zurück zur Bäckerei
+2 04:56:50 folge:Peter_Schwarz   auto  m3_12_backstube_tuer.png   # Gehweg → Backstube
+2 05:00    9,16,31,12.1,-48.2    0     m3_13_backstube.png        # backt
+2 06:30    9,16,31,12.1,-48.2    0     m3_14_theke.png            # bedient an der Theke
+2 07:05    9,16,31,12.1,-48.2    0     m3_15_laden.png            # Laden mit Kundschaft

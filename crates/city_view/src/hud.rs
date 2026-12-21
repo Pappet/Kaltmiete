@@ -1,0 +1,407 @@
+//! Overlay und Beschriftungen als Bevy-UI (Aufgabe 3.3, Entwurf M3 §1.6,
+//! E8; kein egui im Spiel).
+//!
+//! - Die UI-Wurzel trägt `UiTargetCamera` der Beobachterkamera. So landet
+//!   sie auch im Aufnahme-Bild, das die Kamera ohne Fenster in ein `Image`
+//!   rendert.
+//! - Oben links das Overlay: Wochentag und Uhrzeit, Zeitfaktor, Schnitt,
+//!   Zähler, Tick und (mit Fenster) FPS.
+//! - Über jeder Kapsel „Vorname · Tätigkeit“, nur auf gezeigten Stockwerken
+//!   und bis [`LABEL_RANGE`] Abstand zur Kamera; Taste `L` schaltet sie aus
+//!   und ein. Nähere Beschriftungen liegen über ferneren.
+//! - Schrift: Hack aus `epaint_default_fonts` (MIT/Bitstream Vera, steht
+//!   schon im Lockfile). Bevys eingebaute Schrift hat nur ASCII; Umlaute,
+//!   „·“, „→“ und „—“ fehlen ihr.
+
+use bevy::prelude::*;
+
+use crate::agents::{CAPSULE_HEIGHT, Capsules, capsule_shown};
+use crate::bridge::{Clockwork, CurrentScene, Sim, scale_text};
+use crate::camera::FlyCam;
+use crate::graybox::{Occluders, ViewCut};
+
+/// Beschriftungen nur bis zu diesem Abstand zur Kamera (Meter). Der Entwurf
+/// nennt 30 m; die Kamerapunkte „Haus A“ und „Bäckerei“ liegen 30–35 m vor
+/// den Räumen.
+pub const LABEL_RANGE: f32 = 40.0;
+
+/// Schriftgröße der Beschriftungen und des Overlays (logische Pixel).
+const LABEL_SIZE: f32 = 13.0;
+const OVERLAY_SIZE: f32 = 16.0;
+
+/// Hintergrund der Texte: dunkel und halbtransparent, denn Himmel und
+/// Wände sind hell.
+const TEXT_BACKGROUND: Color = Color::srgba(0.05, 0.05, 0.08, 0.62);
+
+/// UI-Wurzel (an der Beobachterkamera).
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct HudRoot(pub Entity);
+
+/// Schrift und Schalter der Beschriftungen.
+#[derive(Resource, Clone, Debug)]
+pub struct Labels {
+    pub on: bool,
+    pub font: Handle<Font>,
+}
+
+/// Beschriftung einer Kapsel.
+#[derive(Component)]
+pub struct AgentLabel;
+
+#[derive(Component)]
+struct OverlayText;
+
+/// Geglättete Bildrate für das Overlay.
+#[derive(Resource, Default)]
+struct Fps(f32);
+
+pub struct HudPlugin;
+
+impl Plugin for HudPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Fps>().add_systems(
+            Update,
+            (
+                label_keys,
+                place_labels.after(crate::graybox::apply_cut),
+                update_overlay
+                    .after(crate::bridge::BridgeSet::Scene)
+                    .after(crate::graybox::apply_cut),
+            ),
+        );
+    }
+}
+
+/// Startup (nach dem Anlegen der Kamera): Schrift, UI-Wurzel, Overlay.
+pub fn spawn(
+    mut commands: Commands,
+    mut fonts: ResMut<Assets<Font>>,
+    cams: Query<Entity, With<FlyCam>>,
+    clock: Res<Clockwork>,
+) {
+    let font = fonts.add(Font::from_bytes(
+        epaint_default_fonts::HACK_REGULAR.to_vec(),
+    ));
+    let cam = cams.single().expect("genau eine Beobachterkamera");
+    let root = commands
+        .spawn((
+            Node {
+                width: percent(100),
+                height: percent(100),
+                position_type: PositionType::Absolute,
+                ..default()
+            },
+            UiTargetCamera(cam),
+        ))
+        .id();
+    commands.spawn((
+        OverlayText,
+        Text::new(""),
+        TextFont {
+            font: font.clone().into(),
+            font_size: FontSize::Px(OVERLAY_SIZE),
+            ..default()
+        },
+        TextColor(Color::WHITE),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(8),
+            top: px(8),
+            padding: UiRect::axes(px(8), px(4)),
+            ..default()
+        },
+        BackgroundColor(TEXT_BACKGROUND),
+        GlobalZIndex(10),
+        ChildOf(root),
+    ));
+    if !clock.held {
+        commands.spawn((
+            Text::new(
+                "1–5 Zeitfaktor (1× 5× 20× 120× Max) · Leertaste Pause · L Beschriftung · \
+                 F1–F6 Kamerapunkte · Bild↑/↓ Stockwerk · C Decken · \
+                 rechte Maustaste + W A S D / Q E fliegen",
+            ),
+            TextFont {
+                font: font.clone().into(),
+                font_size: FontSize::Px(LABEL_SIZE),
+                ..default()
+            },
+            TextColor(Color::srgb(0.9, 0.9, 0.9)),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(8),
+                bottom: px(8),
+                padding: UiRect::axes(px(6), px(3)),
+                ..default()
+            },
+            BackgroundColor(TEXT_BACKGROUND),
+            GlobalZIndex(10),
+            ChildOf(root),
+        ));
+    }
+    commands.insert_resource(HudRoot(root));
+    commands.insert_resource(Labels { on: true, font });
+}
+
+/// Neuer, noch leerer Beschriftungs-Knoten unter der Wurzel.
+pub fn spawn_label(
+    commands: &mut Commands,
+    root: &HudRoot,
+    labels: &Labels,
+    agent: city_core::AgentId,
+) -> Entity {
+    commands
+        .spawn((
+            AgentLabel,
+            Name::new(format!("Beschriftung {agent}")),
+            Text::new(""),
+            TextFont {
+                font: labels.font.clone().into(),
+                font_size: FontSize::Px(LABEL_SIZE),
+                ..default()
+            },
+            TextColor(Color::WHITE),
+            TextLayout::no_wrap(),
+            Node {
+                position_type: PositionType::Absolute,
+                padding: UiRect::axes(px(4), px(1)),
+                ..default()
+            },
+            BackgroundColor(TEXT_BACKGROUND),
+            Visibility::Hidden,
+            ChildOf(root.0),
+        ))
+        .id()
+}
+
+fn label_keys(keys: Option<Res<ButtonInput<KeyCode>>>, mut labels: ResMut<Labels>) {
+    if keys.is_some_and(|k| k.just_pressed(KeyCode::KeyL)) {
+        labels.on = !labels.on;
+    }
+}
+
+/// Setzt Text und Bildposition jeder Beschriftung (über dem Kopf, mittig).
+///
+/// Gezeigt wird eine Beschriftung nur, wenn ihre Kapsel auf einem gezeigten
+/// Stockwerk steht, höchstens [`LABEL_RANGE`] entfernt ist und zwischen
+/// Kamera und Kopf keine gezeigte Box der Graubox liegt. Überlappt sie eine
+/// nähere, rückt sie nach oben.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn place_labels(
+    scene: Res<CurrentScene>,
+    capsules: Res<Capsules>,
+    labels: Res<Labels>,
+    cut: Res<ViewCut>,
+    occluders: Res<Occluders>,
+    cams: Query<(&Camera, &Transform), With<FlyCam>>,
+    mut nodes: Query<
+        (
+            &mut Node,
+            &mut Text,
+            &mut Visibility,
+            &mut ZIndex,
+            &ComputedNode,
+        ),
+        With<AgentLabel>,
+    >,
+) {
+    let Ok((camera, cam_tf)) = cams.single() else {
+        return;
+    };
+    // Die Kamera hat sich in diesem Frame vielleicht bewegt; ihr
+    // `GlobalTransform` folgt erst in `PostUpdate`.
+    let cam_global = GlobalTransform::from(*cam_tf);
+    let eye = cam_tf.translation;
+    let viewport = camera.logical_viewport_size().unwrap_or(Vec2::ZERO);
+
+    // Kandidaten mit Abstand, nächste zuerst (bei Gleichstand nach AgentId).
+    let mut candidates = Vec::new();
+    for v in &scene.0.agents {
+        let Some(e) = capsules.0.get(&v.agent) else {
+            continue;
+        };
+        let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
+        let head = foot + Vec3::Y * (CAPSULE_HEIGHT - 0.2);
+        let anchor = foot + Vec3::Y * (CAPSULE_HEIGHT + 0.25);
+        let distance = anchor.distance(eye);
+        if !labels.on || !capsule_shown(&cut, v) || distance > LABEL_RANGE {
+            continue;
+        }
+        let Some(p) = camera
+            .world_to_viewport(&cam_global, anchor)
+            .ok()
+            .filter(|p| p.x >= 0.0 && p.y >= 0.0 && p.x <= viewport.x && p.y <= viewport.y)
+        else {
+            continue;
+        };
+        if occluders.blocks(&cut, eye, head) {
+            continue;
+        }
+        candidates.push((distance, v, e.label, p));
+    }
+    candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.agent.cmp(&b.1.agent)));
+
+    let mut shown = std::collections::BTreeSet::new();
+    let mut placed: Vec<Rect> = Vec::new();
+    for (distance, v, label, p) in candidates {
+        let Ok((mut node, mut text, mut vis, mut z, computed)) = nodes.get_mut(label) else {
+            continue;
+        };
+        shown.insert(v.agent);
+        if text.0 != v.label {
+            text.0.clone_from(&v.label);
+        }
+        let size = computed.size() * computed.inverse_scale_factor();
+        let mut rect = Rect::from_corners(
+            Vec2::new(p.x - size.x / 2.0, p.y - size.y),
+            Vec2::new(p.x + size.x / 2.0, p.y),
+        );
+        for _ in 0..6 {
+            if !placed.iter().any(|r| !r.intersect(rect).is_empty()) {
+                break;
+            }
+            rect.min.y -= size.y + 1.0;
+            rect.max.y -= size.y + 1.0;
+        }
+        if size.x > 0.0 {
+            placed.push(rect);
+        }
+        node.left = px(rect.min.x);
+        node.top = px(rect.min.y);
+        // Nähere Beschriftungen oben.
+        z.set_if_neq(ZIndex(-(distance * 10.0) as i32));
+        vis.set_if_neq(Visibility::Inherited);
+    }
+    for (agent, e) in &capsules.0 {
+        if !shown.contains(agent)
+            && let Ok((_, _, mut vis, _, _)) = nodes.get_mut(e.label)
+        {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+    }
+}
+
+/// Tick mit Leerzeichen als Tausendertrenner („432 610“).
+pub fn group_thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Zeile des Overlays.
+pub fn overlay_text(
+    scene: &CurrentScene,
+    clock: &Clockwork,
+    cut: &ViewCut,
+    tick: u64,
+    fps: Option<f32>,
+) -> String {
+    let scale = if clock.held {
+        "Aufnahme".to_owned()
+    } else if clock.paused {
+        format!("Pause ({})", scale_text(clock.scale))
+    } else {
+        scale_text(clock.scale).to_owned()
+    };
+    let c = scene.0.counters;
+    // In Aufnahmen mit Sekunden: Bilder derselben Minute unterscheiden sich.
+    let time = if clock.held {
+        city_scene::clock_text_seconds(city_core::SimTime::from_ticks(tick))
+    } else {
+        scene.0.clock.clone()
+    };
+    let mut text = format!(
+        "{} · {} · {} · sichtbar {} · unterwegs {} · Außenwelt {} · Tick {}",
+        time,
+        scale,
+        cut.label(),
+        c.visible,
+        c.travelling,
+        c.outside,
+        group_thousands(tick)
+    );
+    if let Some(fps) = fps {
+        text.push_str(&format!(" · {fps:.0} FPS"));
+    }
+    text
+}
+
+fn update_overlay(
+    time: Res<Time<Real>>,
+    scene: Res<CurrentScene>,
+    clock: Res<Clockwork>,
+    cut: Res<ViewCut>,
+    sim: Res<Sim>,
+    mut fps: ResMut<Fps>,
+    mut overlay: Query<&mut Text, With<OverlayText>>,
+) {
+    let dt = time.delta_secs();
+    if dt > 0.0 {
+        let now = 1.0 / dt;
+        fps.0 = if fps.0 == 0.0 {
+            now
+        } else {
+            fps.0 + (now - fps.0) * 0.05
+        };
+    }
+    // Ohne Fenster hängt die Bildrate an Lavapipe; im Bild steht sie nicht.
+    let shown_fps = (!clock.held).then_some(fps.0);
+    let text = overlay_text(&scene, &clock, &cut, sim.0.now().ticks(), shown_fps);
+    for mut t in &mut overlay {
+        if t.0 != text {
+            t.0.clone_from(&text);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use city_core::TimeScale;
+    use city_scene::{Scene, SceneCounters};
+
+    #[test]
+    fn thousands_are_grouped() {
+        assert_eq!(group_thousands(0), "0");
+        assert_eq!(group_thousands(999), "999");
+        assert_eq!(group_thousands(1_000), "1 000");
+        assert_eq!(group_thousands(432_610), "432 610");
+        assert_eq!(group_thousands(1_234_567), "1 234 567");
+    }
+
+    #[test]
+    fn overlay_shows_clock_scale_and_counters() {
+        let scene = CurrentScene(Scene {
+            agents: Vec::new(),
+            counters: SceneCounters {
+                visible: 23,
+                travelling: 3,
+                outside: 7,
+            },
+            clock: "Di 04:52".into(),
+        });
+        let cut = ViewCut {
+            floor: Some(2),
+            covers: false,
+            levels: vec![0, 1, 2],
+        };
+        let mut clock = Clockwork::new(TimeScale::X5);
+        assert_eq!(
+            overlay_text(&scene, &clock, &cut, 432_610, Some(58.4)),
+            "Di 04:52 · 5× · bis 2. OG · sichtbar 23 · unterwegs 3 · Außenwelt 7 · \
+             Tick 432 610 · 58 FPS"
+        );
+        clock.paused = true;
+        assert!(overlay_text(&scene, &clock, &cut, 1, None).contains("Pause (5×)"));
+        clock.held = true;
+        let tick = city_core::SimTime::at(1, 4, 47).ticks() + 11;
+        let text = overlay_text(&scene, &clock, &cut, tick, None);
+        assert!(text.starts_with("Di 04:47:05 · Aufnahme · "), "{text}");
+    }
+}

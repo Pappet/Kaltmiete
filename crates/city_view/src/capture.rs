@@ -1,21 +1,24 @@
-//! Aufnahme-Modus: `--screenshot PFAD.png`, mit `--headless` ohne Fenster.
+//! Aufnahme-Modus: `--screenshot PFAD.png` und `--shots DATEI`, mit
+//! `--headless` ohne Fenster.
 //!
 //! Nach `render.md` (M3, Machbarkeit im Container):
 //!
 //! - Headless rendert die Kamera in ein `Image` ([`OffscreenTarget`]); ohne
 //!   `--headless` wird das Fenster aufgenommen.
-//! - Die Pipelines werden immer synchron kompiliert (`main.rs`), und die
-//!   Aufnahme wird erst ausgelöst, wenn 3 Frames lang keine Pipeline mehr
-//!   wartet (Bereitschaftsprüfung). Eine feste Frame-Zahl liefert mit
-//!   asynchroner Kompilierung stille Schwarz- oder Leerbilder.
-//! - Nach [`MAX_FRAMES`] Frames über `--frames` hinaus ohne gespeichertes
-//!   Bild endet das Programm mit Exit-Code ≠ 0. `main` prüft nach dem Ende
-//!   zusätzlich, ob die Datei existiert (ein Render-Fehler beendet Bevy sonst
-//!   mit Exit 0 ohne Bild).
+//! - Die Pipelines werden immer synchron kompiliert (`main.rs`), und eine
+//!   Aufnahme wird erst ausgelöst, wenn nach dem Einstellen von Zeitpunkt,
+//!   Kamera und Schnitt 3 Frames lang keine Pipeline mehr wartet
+//!   (Bereitschaftsprüfung). Eine feste Frame-Zahl liefert mit asynchroner
+//!   Kompilierung stille Schwarz- oder Leerbilder.
+//! - Die Simulation steht (der Takt ist gehalten); für jede Aufnahme spult
+//!   der Ablauf sie mit `run_until(…, true)` bis zum Zeitpunkt vor. Die
+//!   nächste Aufnahme beginnt erst, wenn das Bild zurückgelesen ist.
+//! - Nach [`MAX_FRAMES`] Frames ohne Bild endet das Programm mit Exit-Code
+//!   ≠ 0. `main` prüft nach dem Ende zusätzlich, ob jede Datei existiert
+//!   (ein Render-Fehler beendet Bevy sonst mit Exit 0 ohne Bild).
 //! - Grobprüfung (Entwurf §2.5): Zeigen weniger als [`MIN_CONTENT_SHARE`]
-//!   der Pixel etwas anderes als den Himmel, endet das Programm mit
-//!   Exit-Code ≠ 0. Eine falsche Kamera liefert so kein stilles Leerbild.
-//!   Das Bild bleibt zur Ansicht liegen.
+//!   der Pixel etwas anderes als den Himmel, endet das Programm nach der
+//!   Serie mit Exit-Code ≠ 0. Das Bild bleibt zur Ansicht liegen.
 
 use std::{
     path::PathBuf,
@@ -35,8 +38,15 @@ use bevy::{
         view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
     },
 };
+use city_core::{AgentId, SimTime};
 
-/// Frames nach `min_frames`, nach denen ohne Bild abgebrochen wird.
+use crate::bridge::{BridgeSet, CurrentScene, Sim};
+use crate::camera::{CamPoint, FlyCam, Follow};
+use crate::graybox::ViewCut;
+use crate::shots::FloorSpec;
+
+/// Frames je Aufnahme (nach `min_frames` bei der ersten), nach denen ohne
+/// Bild abgebrochen wird.
 pub const MAX_FRAMES: u32 = 600;
 
 /// Mindestanteil der Pixel, die nicht Himmel sind.
@@ -52,11 +62,35 @@ const READY_FRAMES: u32 = 3;
 #[derive(Resource)]
 pub struct OffscreenTarget(pub Handle<Image>);
 
+/// Kamera einer Aufnahme (Folgekamera schon zum Agenten aufgelöst).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShotCam {
+    /// Kamera bleibt, wie sie ist (`--screenshot`).
+    Keep,
+    Point(CamPoint),
+    Follow {
+        agent: AgentId,
+        offset: Vec3,
+    },
+}
+
+/// Eine Aufnahme.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shot {
+    /// Zeitpunkt; `None` = wie gestartet.
+    pub at: Option<SimTime>,
+    pub cam: ShotCam,
+    /// `None` = Schnitt wie gestartet.
+    pub floor: Option<FloorSpec>,
+    pub path: PathBuf,
+}
+
 /// Was aufgenommen wird.
 #[derive(Resource, Clone, Debug)]
 pub struct CaptureRequest {
-    pub path: PathBuf,
-    /// Mindestzahl Frames vor der Aufnahme (Messung der Frame-Zeit).
+    /// Nach Zeit sortiert.
+    pub shots: Vec<Shot>,
+    /// Mindestzahl Frames vor der ersten Aufnahme (Messung der Frame-Zeit).
     pub min_frames: u32,
     /// Programmstart, für die Zeitangaben im Log.
     pub started: Instant,
@@ -85,11 +119,19 @@ pub fn content_share(image: &Image, sky: Color) -> Option<f32> {
 #[derive(Resource, Clone)]
 struct PendingPipelines(Arc<AtomicU32>);
 
-/// Zustand der Auslösung.
-#[derive(Default)]
+/// Ablauf der Serie.
+#[derive(Resource, Debug, Default)]
 struct CaptureState {
+    /// Index der aktuellen Aufnahme.
+    index: usize,
+    /// Frame, in dem die aktuelle Aufnahme eingestellt wurde.
+    prepared_at: Option<u32>,
     ready_since: Option<u32>,
     requested: bool,
+    /// Bild der aktuellen Aufnahme zurückgelesen.
+    captured: bool,
+    /// Aufnahmen, deren Grobprüfung fehlschlug.
+    failed: Vec<PathBuf>,
 }
 
 /// Bindet den Aufnahme-Modus ein.
@@ -100,7 +142,8 @@ impl Plugin for CapturePlugin {
         let pending = PendingPipelines(Arc::new(AtomicU32::new(u32::MAX)));
         app.insert_resource(self.0.clone())
             .insert_resource(pending.clone())
-            .add_systems(Update, take_screenshot);
+            .init_resource::<CaptureState>()
+            .add_systems(Update, run_shots.in_set(BridgeSet::Input));
         app.sub_app_mut(RenderApp)
             .insert_resource(pending)
             .add_systems(Render, count_pending_pipelines);
@@ -112,50 +155,144 @@ fn count_pending_pipelines(cache: Res<PipelineCache>, pending: Res<PendingPipeli
     pending.0.store(n, Ordering::Relaxed);
 }
 
-fn take_screenshot(
+/// Stellt Zeitpunkt, Kamera und Schnitt einer Aufnahme ein.
+fn prepare(
+    shot: &Shot,
+    sim: &mut Sim,
+    cut: &mut ViewCut,
+    follow: &mut Follow,
+    cams: &mut Query<(&mut FlyCam, &mut Transform)>,
+) {
+    if let Some(at) = shot.at
+        && at > sim.0.now()
+    {
+        sim.0.run_until(at, true);
+    }
+    follow.auto_floor = shot.floor == Some(FloorSpec::Auto);
+    match &shot.cam {
+        ShotCam::Keep => {}
+        ShotCam::Point(p) => {
+            follow.agent = None;
+            for (mut cam, mut tf) in cams.iter_mut() {
+                cam.yaw_deg = p.yaw_deg;
+                cam.pitch_deg = p.pitch_deg;
+                *tf = p.transform();
+            }
+        }
+        ShotCam::Follow { agent, offset } => {
+            follow.agent = Some(*agent);
+            follow.offset = *offset;
+        }
+    }
+    match shot.floor {
+        None | Some(FloorSpec::Auto) => {}
+        Some(FloorSpec::All) => cut.floor = None,
+        Some(FloorSpec::Level(n)) => cut.floor = Some(n),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_shots(
     mut commands: Commands,
     request: Res<CaptureRequest>,
     frames: Res<FrameCount>,
     target: Option<Res<OffscreenTarget>>,
     pending: Res<PendingPipelines>,
-    mut state: Local<CaptureState>,
+    mut state: ResMut<CaptureState>,
+    mut sim: ResMut<Sim>,
+    scene: Res<CurrentScene>,
+    mut cut: ResMut<ViewCut>,
+    mut follow: ResMut<Follow>,
+    mut cams: Query<(&mut FlyCam, &mut Transform)>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let limit = request.min_frames.saturating_add(MAX_FRAMES);
-    if frames.0 > limit {
-        error!("Kein Bild nach {limit} Frames, Abbruch");
+    let Some(shot) = request.shots.get(state.index) else {
+        return;
+    };
+    if state.captured {
+        state.index += 1;
+        state.prepared_at = None;
+        state.ready_since = None;
+        state.requested = false;
+        state.captured = false;
+        if state.index == request.shots.len() {
+            if state.failed.is_empty() {
+                exit.write(AppExit::Success);
+            } else {
+                error!("Grobprüfung fehlgeschlagen: {:?}", state.failed);
+                exit.write(AppExit::error());
+            }
+        }
+        return;
+    }
+    let prepared_at = match state.prepared_at {
+        Some(f) => f,
+        None => {
+            if frames.0 < request.min_frames {
+                return;
+            }
+            prepare(shot, &mut sim, &mut cut, &mut follow, &mut cams);
+            state.prepared_at = Some(frames.0);
+            frames.0
+        }
+    };
+    if frames.0 > prepared_at.saturating_add(MAX_FRAMES) {
+        error!(
+            "Kein Bild nach {MAX_FRAMES} Frames für {}, Abbruch",
+            shot.path.display()
+        );
         exit.write(AppExit::error());
         return;
     }
-    if state.requested || frames.0 < request.min_frames {
+    if state.requested {
         return;
     }
     if pending.0.load(Ordering::Relaxed) != 0 {
         state.ready_since = None;
         return;
     }
-    let since = *state.ready_since.get_or_insert(frames.0);
+    // Erst ab dem Frame nach dem Einstellen zählen: Szene, Kapseln und
+    // Beschriftungen brauchen je einen Frame.
+    let since = *state
+        .ready_since
+        .get_or_insert(frames.0.max(prepared_at + 1));
     if frames.0 < since + READY_FRAMES {
         return;
     }
     state.requested = true;
-    let shot = match target {
+    // Die Folgekamera bleibt stehen, solange der Bewohner unsichtbar ist
+    // (Außenwelt, Tram); das Bild zeigt dann nicht, was verlangt ist. Gilt
+    // für `folge:` in der Serie und für `--screenshot --cam folge:NAME`.
+    if let Some(agent) = follow.agent
+        && !scene.0.agents.iter().any(|v| v.agent == agent)
+    {
+        error!(
+            "{agent} ist zur Aufnahme nicht sichtbar (Außenwelt oder Tram), die \
+             Folgekamera steht: {}",
+            shot.path.display()
+        );
+        state.failed.push(shot.path.clone());
+    }
+    let screenshot = match target {
         Some(t) => Screenshot::image(t.0.clone()),
         None => Screenshot::primary_window(),
     };
     info!(
-        "Aufnahme angefordert bei Frame {} nach {:?}",
+        "Aufnahme {}/{} ({}) angefordert bei Frame {} nach {:?}",
+        state.index + 1,
+        request.shots.len(),
+        shot.path.display(),
         frames.0,
         request.started.elapsed()
     );
-    let (t0, sky) = (request.started, request.sky);
+    let (t0, sky, path) = (request.started, request.sky, shot.path.clone());
     commands
-        .spawn(shot)
-        .observe(save_to_disk(request.path.clone()))
+        .spawn(screenshot)
+        .observe(save_to_disk(shot.path.clone()))
         .observe(
             move |captured: On<ScreenshotCaptured>,
                   frames: Res<FrameCount>,
-                  mut exit: MessageWriter<AppExit>| {
+                  mut state: ResMut<CaptureState>| {
                 info!(
                     "Aufnahme zurückgelesen bei Frame {} nach {:?}",
                     frames.0,
@@ -164,22 +301,23 @@ fn take_screenshot(
                 match content_share(&captured.image, sky) {
                     Some(share) if share >= MIN_CONTENT_SHARE => {
                         info!("Bildinhalt: {:.1} % der Pixel nicht Himmel", share * 100.0);
-                        exit.write(AppExit::Success);
                     }
                     Some(share) => {
                         error!(
                             "Bild fast nur Himmel: {:.1} % Inhalt, mindestens {:.0} % verlangt \
-                             (Kamera oder Schnitt prüfen)",
+                             (Kamera oder Schnitt prüfen): {}",
                             share * 100.0,
-                            MIN_CONTENT_SHARE * 100.0
+                            MIN_CONTENT_SHARE * 100.0,
+                            path.display()
                         );
-                        exit.write(AppExit::error());
+                        state.failed.push(path.clone());
                     }
                     None => {
                         error!("Bildformat für die Grobprüfung nicht lesbar");
-                        exit.write(AppExit::error());
+                        state.failed.push(path.clone());
                     }
                 }
+                state.captured = true;
             },
         );
 }

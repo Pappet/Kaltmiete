@@ -17,8 +17,9 @@ Headless-Viertel (M1) läuft mit 30 Bewohnern; offen sind dort die
 Monitor-Abnahme (#16) und das Tracy-Profiling (#42). In M2 sind Einkauf,
 Betriebe, Haushalt/Tafel und Mängel umgesetzt; Mietverträge, Zufriedenheit und
 Status-Effekte folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
-Mini-Viertel bisher als statische Graubox mit Beobachterkamera (Start und
-Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und Fortschritt:
+Mini-Viertel als Graubox, in der die Bewohner als beschriftete Kapseln ihren
+Tag leben, mit Zeitfaktor, Beobachter- und Folgekamera und Aufnahmeserie
+„Bäcker-Morgen“ (3.3; Start und Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und Fortschritt:
 [`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md).
 
 ## Aufbau
@@ -29,6 +30,8 @@ crates/
   city_content       RON-Definitionen laden, Registry, Validierung
   city_nav           Ortsgraph, Wegesuche, Trait NavBackend
   city_sim           Simulation mit bevy_ecs – headless, deterministisch
+  city_graybox       Graubox-Geometrie des Viertels (Boxen, Treppen)
+  city_scene         Darstellungsmodell: Kapsel-Posen, Beschriftung (LOD 2)
   city_save          Speicherstände (MessagePack + zstd), Replays
   city_physics       Adapter für Avian 3D
   city_tools_common  SPECTRUM-Look für die egui-Tools
@@ -63,7 +66,7 @@ cargo test --workspace                       # alle Tests
 cargo run -p city_headless -- --days 7       # Mini-Viertel 7 Spieltage headless, Hash pro Tag
 cargo run -p city_headless -- --check-determinism --days 3
 cargo run -p city_monitor                    # Viertel-Monitor mit eingebetteter Simulation
-cargo run --release -p city_view             # Graubox des Mini-Viertels, Tasten: docs/compat.md
+cargo run --release -p city_view             # Mini-Viertel in 3D ab Di 03:30, Tasten: docs/compat.md
 cargo bench -p city_sim                      # Schedule-Overhead und Ereignissprung
 ./scripts/check-sim-deps.sh                  # Abhängigkeitsregel prüfen
 ```
