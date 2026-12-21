@@ -120,12 +120,12 @@ für den Zeitfaktor (PR B) frei. Start und Tasten stehen in `docs/compat.md`.
   könnten dadurch auseinanderlaufen; im Mini-Viertel ist die Verschiebung
   überall 0. Zwei Gebäude mit gemeinsamer Kante bekämen doppelte Wände.
 
+**Festgelegt (Peter, 2026-12-21, F4):** Stockwerk 3,0 m, lichte Höhe 2,8 m,
+Wände 0,2 m mittig, Türöffnung 1,0 × 2,1 m (Option a, umgesetzt).
+
 **Offen (Peter, bei der Abnahme von 3.1a):**
 
 - **F2, Einblick in Gebäude:** (a) keine Decken und Dächer, dazu der
-  Stockwerk-Schnitt („Puppenhaus“, umgesetzt); (b) Wände und Decken zwischen
-  Kamera und Blickpunkt ausblenden („Röntgen“); (c) geschlossene Häuser. In
-  First-Person sind Decken immer da.
-- **F4, Maße:** (a) Stockwerk 3,0 m, lichte Höhe 2,8 m, Wände 0,2 m mittig,
-  Türöffnung 1,0 × 2,1 m (umgesetzt); (b) Stockwerk 3,2 m wie im Baukasten,
-  mit neuen Hashes und Snapshots. Muss vor dem Merge von 3.1a feststehen.
+  Stockwerk-Schnitt („Puppenhaus“, umgesetzt und bis auf Weiteres festgelegt);
+  (b) Wände und Decken zwischen Kamera und Blickpunkt ausblenden („Röntgen“);
+  (c) geschlossene Häuser. In First-Person sind Decken immer da.
