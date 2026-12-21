@@ -1315,11 +1315,14 @@ fn nobody_repeats_a_meal_while_fed() {
 /// von drinnen, also bis Ladenschluss, `CustomerHoursView::admits`). Sieben
 /// Tage, alle 5 Minuten. Seeds 4, 7 und 13: Ohne die Sperre in `score_agent`
 /// isst dort Personal mit eigener Ware am Stehtisch des eigenen, geschlossenen
-/// Ladens (`food.eat_out`; Seed 4 Tag 2 07:38, Seed 7 Tag 6 18:53, Seed 13
-/// Tag 6 07:18, gezählt ab Tag 1), und der Test ist rot. Die Seeds hängen am
-/// Ablauf: Nach einer Änderung an der Aktionswahl ist die Rot-Probe zu
-/// wiederholen (vor E1 B waren es die Seeds 16, 26, 28 und 31). Die Abnahme
-/// tragen die Einheitstests in `ai`, `tasks` und `business`.
+/// Ladens (`food.eat_out`), und der Test ist rot. Gefunden wurde das auf den
+/// Seeds 4 (Tag 2 07:38), 7 (Tag 6 18:53) und 13 (Tag 6 07:18, gezählt ab
+/// Tag 1). Rot-Probe zu #115 (Seeds 1–36): Auf dem Stand davor wurde kein
+/// Seed mehr rot, seit #115 (Wegkosten, Wasser und Toilette im Kiosk-Lager)
+/// nur Seed 7 (Tag 2 07:14, ein Verkäufer). Die Seeds hängen am Ablauf: Nach
+/// einer Änderung an der Aktionswahl ist die Rot-Probe zu wiederholen (vor
+/// E1 B waren es die Seeds 16, 26, 28 und 31). Die Abnahme tragen die
+/// Einheitstests in `ai`, `tasks` und `business`.
 #[test]
 fn staff_uses_no_customer_slot_outside_customer_hours() {
     use crate::business::CustomerHoursView;
