@@ -26,6 +26,20 @@ Speicherständen referenziert), IDs nie umbenennen ohne Migration.
 Prüfen: `cargo run -p city_headless -- --validate` meldet alle Verstöße
 gegen die Regeln des Gebäude-Validators (Notiz 0020), auch in CI.
 
+Möbel (Issue #116): Objekttypen mit Modell tragen in `objects.ron` eine
+Grundfläche `footprint: Some(Footprint(width: …, depth: …, height: …))` in
+Metern (`height` optional, Standard 1,0), Mitte im
+Ursprung, Breite entlang x, Tiefe entlang z, Vorderseite nach +z. Ein
+platziertes Objekt kann in `districts/` eine Pose bekommen:
+`pose: Some(PoseDef(x: <m>, y: <m>, rot: 0|90|180|270))`, Mitte in
+Plan-Metern (x Ost, y Süd) innerhalb des Raum-Rechtecks, `rot` gegen den
+Uhrzeigersinn von oben (0: Vorderseite nach Süden, 90: Osten, 180: Norden,
+270: Westen). Objekte ohne Pose stellt `city_graybox` automatisch an die
+Wände und in den Raum. Posen sind Feinarbeit, der Validator prüft sie wie
+die Automatik: keine Möbel in Türvorzonen, auf Treppen oder übereinander
+(Regel 10), jeder Slot von jedem Portal des Orts erreichbar (Regel 5).
+Türen und Durchgänge brauchen eine `position`, sonst Regel 2.
+
 Szenarien (`scenarios/`, Format `ScenarioDef` in `city_content`) können
 Wohnungen überschreiben (Notiz 0027):
 `households: { "<einheit>": (members: Some([...]), balance: Some(<cent>),

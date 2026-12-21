@@ -2,7 +2,7 @@
 source: crates/city_graybox/tests/mini_furniture.rs
 expression: out
 ---
-188 Posen: N 67, O 62, S 30, W 23, frei 6; 0 Befunde
+188 Posen: N 67, O 62, S 30, W 21, pose 8; 0 Befunde
 a_flat_1_bed_1             bed                N     x   0.70 y  -3.85 rot   0
 a_flat_1_bed_2             bed                O     x   3.85 y  -3.50 rot 270
 a_flat_1_bed_3             bed                S     x   4.30 y  -1.15 rot 180
@@ -122,21 +122,21 @@ b_flat_6_sofa              sofa               W     x  34.55 y  -6.03 rot  90
 b_flat_6_stove             stove              O     x  41.60 y -10.90 rot 270
 b_flat_6_toilet            toilet             O     x  36.55 y  -3.80 rot 270
 b_flat_6_tv                tv                 N     x  35.50 y -11.68 rot   0
-bakery_counter_1           bakery_counter     frei  x   1.10 y  14.53 rot   0
-bakery_counter_2           bakery_counter     frei  x   5.10 y  14.53 rot   0
-bakery_display_1           bakery_display     N     x   6.40 y  13.35 rot   0
-bakery_display_2           bakery_display     O     x   7.65 y  13.90 rot 270
+bakery_counter_1           bakery_counter     pose  x   1.50 y  18.40 rot 180
+bakery_counter_2           bakery_counter     pose  x   3.70 y  18.40 rot 180
+bakery_display_1           bakery_display     pose  x   0.35 y  14.80 rot  90
+bakery_display_2           bakery_display     pose  x   0.35 y  16.20 rot  90
 bakery_oven_1              bakery_oven        N     x   8.85 y  13.57 rot   0
 bakery_oven_2              bakery_oven        O     x  13.43 y  13.85 rot 270
-bakery_queue_1             queue              frei  x   2.60 y  13.10 rot   0
-bakery_radiator            radiator           S     x   7.40 y  19.77 rot 180
+bakery_queue_1             queue              pose  x   6.40 y  16.60 rot 270
+bakery_radiator            radiator           N     x   0.60 y  13.22 rot   0
 bakery_staff_faucet        faucet             N     x   8.43 y  20.35 rot   0
 bakery_staff_sofa          sofa               O     x  13.45 y  21.02 rot 270
 bakery_staff_table         staff_table        S     x  13.53 y  24.52 rot 180
 bakery_staff_table_2       staff_table        W     x   8.47 y  24.52 rot  90
 bakery_staff_toilet        toilet             N     x   9.10 y  20.45 rot   0
-bakery_table_1             standing_table     W     x   0.47 y  19.52 rot  90
-bakery_table_2             standing_table     W     x   0.47 y  18.62 rot  90
+bakery_table_1             standing_table     O     x   7.53 y  13.47 rot 270
+bakery_table_2             standing_table     S     x   7.53 y  19.52 rot 180
 c_flat_1_bed_1             bed                N     x  44.70 y  -3.85 rot   0
 c_flat_1_bed_2             bed                O     x  47.85 y  -3.50 rot 270
 c_flat_1_bed_3             bed                S     x  48.30 y  -1.15 rot 180
@@ -169,18 +169,18 @@ community_radiator         radiator           N     x  24.60 y  13.22 rot   0
 community_sofa             sofa               O     x  33.45 y  14.03 rot 270
 food_bank_counter_1        food_bank_counter  N     x  35.30 y  13.50 rot   0
 food_bank_counter_2        food_bank_counter  O     x  41.50 y  14.30 rot 270
-kiosk_counter_1            kiosk_counter      frei  x  16.00 y  14.50 rot   0
-kiosk_counter_2            kiosk_counter      frei  x  19.50 y  14.50 rot   0
-kiosk_display_1            kiosk_display      N     x  20.73 y  13.32 rot   0
-kiosk_display_2            kiosk_display      O     x  21.68 y  13.93 rot 270
-kiosk_queue_1              queue              frei  x  17.60 y  13.10 rot   0
-kiosk_radiator             radiator           S     x  21.40 y  18.77 rot 180
+kiosk_counter_1            kiosk_counter      pose  x  16.30 y  17.60 rot 180
+kiosk_counter_2            kiosk_counter      pose  x  20.70 y  17.60 rot 180
+kiosk_display_1            kiosk_display      N     x  15.72 y  13.32 rot   0
+kiosk_display_2            kiosk_display      O     x  21.68 y  13.72 rot 270
+kiosk_queue_1              queue              pose  x  15.20 y  15.60 rot  90
+kiosk_radiator             radiator           S     x  17.50 y  18.77 rot 180
 kiosk_staff_faucet         faucet             N     x  15.43 y  19.35 rot   0
 kiosk_staff_table          staff_table        O     x  21.52 y  19.48 rot 270
 kiosk_staff_table_2        staff_table        S     x  21.52 y  22.52 rot 180
 kiosk_staff_toilet         toilet             W     x  15.45 y  22.50 rot  90
 kiosk_table_1              standing_table     W     x  15.47 y  18.52 rot  90
-kiosk_table_2              standing_table     W     x  15.47 y  17.62 rot  90
+kiosk_table_2              standing_table     W     x  15.47 y  16.73 rot  90
 shelter_bed_1              bed                N     x  24.70 y  21.15 rot   0
 shelter_bed_2              bed                O     x  32.85 y  20.70 rot 270
 shelter_bed_3              bed                S     x  33.30 y  24.85 rot 180
