@@ -3,7 +3,7 @@ source: crates/city_content/tests/mini_district.rs
 expression: out
 ---
 80 Kanten (ungerichtet, je Paar die billigste)
-a_cellar             ↔ a_stairs_0           Stairs      80
+a_cellar             ↔ a_stairs_0           Stairs     173
 a_flat_1_bath        ↔ a_flat_1_living      Door       109
 a_flat_1_bedroom     ↔ a_flat_1_living      Door       101
 a_flat_1_living      ↔ a_stairs_0           Door       115
@@ -21,10 +21,10 @@ a_flat_5_living      ↔ a_stairs_2           Door       115
 a_flat_6_bath        ↔ a_flat_6_living      Door       109
 a_flat_6_bedroom     ↔ a_flat_6_living      Door       101
 a_flat_6_living      ↔ a_stairs_2           Door       115
-a_stairs_0           ↔ a_stairs_1           Stairs      80
+a_stairs_0           ↔ a_stairs_1           Stairs     173
 a_stairs_0           ↔ backyard             Door       298
 a_stairs_0           ↔ sidewalk_a           Door       125
-a_stairs_1           ↔ a_stairs_2           Stairs      80
+a_stairs_1           ↔ a_stairs_2           Stairs     173
 agency_office        ↔ sidewalk_b           Door       211
 b_flat_1_bath        ↔ b_flat_1_living      Door       109
 b_flat_1_bedroom     ↔ b_flat_1_living      Door       101
@@ -44,11 +44,11 @@ b_flat_5_living      ↔ b_stairs_3           Door       115
 b_flat_6_bath        ↔ b_flat_6_living      Door       109
 b_flat_6_bedroom     ↔ b_flat_6_living      Door       101
 b_flat_6_living      ↔ b_stairs_3           Door       115
-b_stairs_0           ↔ b_stairs_1           Stairs      80
+b_stairs_0           ↔ b_stairs_1           Stairs     173
 b_stairs_0           ↔ backyard             Door       268
 b_stairs_0           ↔ sidewalk_b           Door       125
-b_stairs_1           ↔ b_stairs_2           Stairs      80
-b_stairs_2           ↔ b_stairs_3           Stairs      80
+b_stairs_1           ↔ b_stairs_2           Stairs     173
+b_stairs_2           ↔ b_stairs_3           Stairs     173
 bakehouse            ↔ bakery_shop          Door       112
 bakehouse            ↔ bakery_staff_room    Door        96
 bakehouse            ↔ sidewalk_d           Door        81
@@ -62,7 +62,7 @@ c_flat_2_living      ↔ c_stairs_0           Door       115
 c_flat_3_bath        ↔ c_flat_3_living      Door       109
 c_flat_3_bedroom     ↔ c_flat_3_living      Door       101
 c_flat_3_living      ↔ c_stairs_1           Door       115
-c_stairs_0           ↔ c_stairs_1           Stairs      80
+c_stairs_0           ↔ c_stairs_1           Stairs     173
 c_stairs_0           ↔ sidewalk_c           Door       125
 community_hall       ↔ food_bank            Door       144
 community_hall       ↔ shelter_dorm         Door       104

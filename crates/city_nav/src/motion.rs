@@ -20,7 +20,9 @@
 //! ([`LegPoint::direction`]); den Winkel rechnet erst die Darstellung (R16).
 
 use crate::backend::Vec3;
-use crate::graph::{EdgeKind, FLOOR_HEIGHT_METERS, stairs_cost_ticks, walk_cost_ticks};
+use crate::graph::{
+    EdgeKind, FLOOR_HEIGHT_METERS, stairs_cost_ticks, stairs_path_meters, walk_cost_ticks,
+};
 use city_core::{AgentId, PlaceId};
 
 /// Größter Versatz des Standpunkts vom Mittelpunkt je Achse.
@@ -234,7 +236,8 @@ pub fn portal_distance_m(a: &PlaceRect, b: &PlaceRect, position: Option<(f32, f3
 
 /// Kosten eines Portals in Ticks wie `compute_portal_cost` in `city_content`:
 /// Tür, Durchgang und Gehweg über [`walk_cost_ticks`], Treppen über
-/// [`stairs_cost_ticks`] mit `|Δfloor| × FLOOR_HEIGHT_METERS` dazu. `None` für
+/// [`stairs_cost_ticks`] über [`stairs_path_meters`] (waagerechte Strecke plus
+/// Lauflänge der Treppe je Stockwerk, Issue #115). `None` für
 /// Tram (Fahrzeit statt Geometrie) und für Portale, die das Stockwerk nicht
 /// passend wechseln (dann gibt es auch keine Kante im Ortsgraphen).
 pub fn portal_cost_ticks(
@@ -250,8 +253,7 @@ pub fn portal_cost_ticks(
         }
         EdgeKind::Stairs => (a.floor != b.floor).then(|| {
             let horiz = portal_distance_m(a, b, position);
-            let vert = f64::from(a.floor.abs_diff(b.floor)) * FLOOR_HEIGHT_METERS;
-            stairs_cost_ticks(horiz + vert)
+            stairs_cost_ticks(stairs_path_meters(horiz, a.floor.abs_diff(b.floor)))
         }),
     }
 }
@@ -586,10 +588,10 @@ mod tests {
         assert_eq!(cost(walk, &sidewalk_a, &main_street, (11.0, 3.0)), 380);
         assert_eq!(cost(walk, &main_street, &sidewalk_d, (11.0, 10.0)), 382);
         assert_eq!(cost(door, &sidewalk_d, &bakehouse, (11.0, 13.0)), 81);
-        // Treppe: nur die Höhe (Portal im Mittelpunkt), 3 m bei 60 %.
+        // Treppe: nur die Lauflänge (Portal im Mittelpunkt), 6,5 m bei 60 %.
         assert_eq!(
             cost(EdgeKind::Stairs, &stairs_1, &stairs_0, (10.0, -6.0)),
-            80
+            173
         );
         // Richtung egal.
         assert_eq!(cost(walk, &main_street, &sidewalk_a, (11.0, 3.0)), 380);

@@ -9,7 +9,7 @@ use crate::registry::ContentError;
 use crate::validator::{Issues, Rule, district_scope};
 use city_core::{Money, PlaceId, SimTime, Weekday};
 use city_nav::{
-    CostSearch, EdgeKind, FLOOR_HEIGHT_METERS, PlaceEdge, PlaceGraph, Route, stairs_cost_ticks,
+    CostSearch, EdgeKind, PlaceEdge, PlaceGraph, Route, stairs_cost_ticks, stairs_path_meters,
     tram_cost_ticks, walk_cost_ticks,
 };
 use serde::{Deserialize, Serialize};
@@ -1335,9 +1335,10 @@ fn compute_portal_cost(
                 });
             }
             let horiz = horizontal_distance(portal, a, b)?;
-            let floor_diff = f64::from(a.floor.abs_diff(b.floor));
-            let vert = floor_diff * FLOOR_HEIGHT_METERS;
-            Ok(stairs_cost_ticks(horiz + vert))
+            Ok(stairs_cost_ticks(stairs_path_meters(
+                horiz,
+                a.floor.abs_diff(b.floor),
+            )))
         }
     }
 }
@@ -1554,11 +1555,11 @@ DistrictDef(
         let mut ctx = AccessContext::default();
         ctx.household_units.insert("apt_1".into());
 
-        // Treppe: gleicher Mittelpunkt (2, 2), 1 Stockwerk = 3,0 m bei 60 % Tempo
-        // 3,0 * (16 / 0,6) = 80 Ticks.
+        // Treppe: gleicher Mittelpunkt (2, 2), 1 Stockwerk = 6,5 m Lauflänge
+        // (STAIR_PATH_METERS_PER_FLOOR) bei 60 % Tempo: 6,5 * (16 / 0,6) = 173 Ticks.
         let stairs_route = layout.find_route(room_ground, room_upper, &ctx).unwrap();
         assert_eq!(stairs_route.places, vec![room_ground, room_upper]);
-        assert_eq!(stairs_route.cost_ticks, 80);
+        assert_eq!(stairs_route.cost_ticks, 173);
 
         // Tür: room_ground Zentrum (2, 2) -> Tür (2, 4) = 2,0 m,
         // Tür (2, 4) -> street_main Zentrum (4, 6) = sqrt(8) m.
@@ -1572,10 +1573,10 @@ DistrictDef(
         assert_eq!(tram_route.places, vec![street, outside]);
         assert_eq!(tram_route.cost_ticks, 2400);
 
-        // Kombinierte Route: OG -> EG (80) -> Straße (77) -> Außenwelt (2400).
+        // Kombinierte Route: OG -> EG (173) -> Straße (77) -> Außenwelt (2400).
         let full = layout.find_route(room_upper, outside, &ctx).unwrap();
         assert_eq!(full.places, vec![room_upper, room_ground, street, outside]);
-        assert_eq!(full.cost_ticks, 80 + door_route.cost_ticks + 2400);
+        assert_eq!(full.cost_ticks, 173 + door_route.cost_ticks + 2400);
     }
 
     #[test]

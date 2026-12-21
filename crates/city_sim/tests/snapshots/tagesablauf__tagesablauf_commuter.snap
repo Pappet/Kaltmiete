@@ -5,25 +5,23 @@ expression: log
 Markus Petrović (Pendler), agent#2262005354, Seed 1
 
 Tag 1 (Monday)
-  00:00–06:26  bed.sleep              b_flat_1_bedroom
-  06:26–06:41  shower.use             b_flat_1_bath  Weg 1 min
-  06:41–06:44  faucet.drink           b_flat_1_living
-  06:44–06:47  toilet.use             b_flat_1_bath
-  06:47–07:09  food.cook              b_flat_1_living
-  07:27–10:00  work.commuter_shift    outside_work  Weg 21 min
+  00:00–06:25  bed.sleep              b_flat_1_bedroom
+  06:25–06:40  shower.use             b_flat_1_bath  Weg 1 min
+  06:40–06:43  faucet.drink           b_flat_1_living
+  06:43–06:46  toilet.use             b_flat_1_bath
+  06:46–07:08  food.cook              b_flat_1_living
+  07:26–10:00  work.commuter_shift    outside_work  Weg 22 min
   10:00–13:38  work.commuter_shift    outside_work
   13:38–16:24  work.commuter_shift    outside_work
-  16:24–00:26  bed.sleep              b_flat_1_bedroom  Weg 22 min
+  16:24–00:26  bed.sleep              b_flat_1_bedroom  Weg 23 min
 
 Tag 2 (Tuesday)
-  00:26–06:27  bed.sleep              b_flat_1_bedroom
-  06:27–06:29  faucet.drink           b_flat_1_living
-  06:29–06:42  shower.use             b_flat_1_bath
-  06:42–07:00  food.cook              b_flat_1_living
-  07:00–07:04  toilet.use             b_flat_1_bath
-  07:27–10:14  work.commuter_shift    outside_work  Weg 22 min
-  10:14–13:41  work.commuter_shift    outside_work
-  13:41–15:53  work.commuter_shift    outside_work
-  15:53–16:25  work.commuter_shift    outside_work
-  16:25–17:35  tv.watch               b_flat_1_living  Weg 21 min
-  17:35–läuft  bed.sleep              b_flat_1_bedroom
+  00:26–06:26  bed.sleep              b_flat_1_bedroom
+  06:26–06:28  faucet.drink           b_flat_1_living
+  06:28–06:42  shower.use             b_flat_1_bath
+  06:42–06:45  toilet.use             b_flat_1_bath
+  07:26–09:59  work.commuter_shift    outside_work  Weg 23 min
+  09:59–12:52  work.commuter_shift    outside_work
+  12:52–15:07  work.commuter_shift    outside_work
+  15:07–16:25  work.commuter_shift    outside_work
+  16:25–läuft  bed.sleep              b_flat_1_bedroom  Weg 23 min
