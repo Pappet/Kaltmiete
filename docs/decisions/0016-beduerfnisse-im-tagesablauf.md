@@ -95,11 +95,11 @@ Gründe:
 - **Personaltoilette und Wasser im Kiosk:** Probiert. Für die Erwartung über
   Seeds 1–12 war das nicht nötig, also bleibt das Viertel unverändert.
   Verkäufer gehen zum Trinken nach Hause.
-  *Nachtrag:* Seit #115 (Notiz 0039) stehen Wasserhahn und Toilette im
-  Kiosk-Lager. Mit den längeren Wegen nach Haus B fiel die Schichtzeit der
-  Verkäufer auf 88–90 % und verletzte auf 9 von 144 Läufen (Seeds 1–36) die
-  Schwelle 90 %. Die Schwelle und die Wertung des Personalessens (Notiz
-  0025, E2) bleiben unverändert.
+  *Nachtrag:* Seit #115 (Notiz 0039, vorgeschlagen) stehen Wasserhahn und
+  Toilette im Kiosk-Lager. Mit den längeren Wegen nach Haus B fiel die
+  Schichtzeit der Verkäufer auf 88–90 % und verletzte auf 9 von 144 Läufen
+  (Seeds 1–36) die Schwelle 90 %. Die Schwelle und die Wertung des
+  Personalessens (Notiz 0025, E2) bleiben unverändert.
 
 ## Folgen
 

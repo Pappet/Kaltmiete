@@ -3,8 +3,9 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-21
 - **Phase:** 3 (M3, Issue #115, vor 3.4)
-- **Bezug:** 0004 (Raster-Navigation), 0006 (Ortsgraph), 0033 (Graubox,
-  Podesttreppe), 0034 (Brücke, Kantenwege in LOD 2)
+- **Bezug:** 0004 (Raster-Navigation), 0006 (Ortsgraph), 0016 (Bedürfnisse im
+  Tagesablauf, Personalräume), 0025 (Kasse, E2 Personalessen), 0033
+  (Graubox, Podesttreppe), 0034 (Brücke, Kantenwege in LOD 2)
 
 ## Kontext
 
@@ -32,8 +33,9 @@ bleibt. Peter hat F7 entschieden: korrigieren vor 3.4.
   mit dem bisherigen Mittelpunkt, `main_street_east`), der Hof in zwei
   (`backyard` hinter Haus A, `backyard_east` hinter Haus B). Die Grenze der
   Gehwege `sidewalk_d`/`sidewalk_e` liegt jetzt bei x = 22 m statt 23 m. Alle
-  elf Außenzonen sind 22 m lang und liegen in drei Reihen genau übereinander
-  (Grenzen bei x = 22 und 44 m). Verbunden sind die Abschnitte über
+  elf Außenzonen sind 22 m lang; die Grenzen bei x = 22 und 44 m liegen in
+  allen Reihen übereinander (Gehweg Nord, Fahrbahn, Gehweg Süd; der Hof hat
+  nur die Grenze bei x = 22 m). Verbunden sind die Abschnitte über
   `Sidewalk`-Portale in der Mitte der gemeinsamen Kante, wie die Außen-Chunks
   des Projektplans. Bestehende Schlüssel bleiben und werden nur kleiner;
   Verweise und Speicherstände brauchen keine Migration.
@@ -94,29 +96,58 @@ von etwa 12 auf etwa 13 Minuten.
   bei 1×. Eine Regel dafür gehört zur Tempo-Tabelle aller Kanten in 3.4.
 - **Wirkung auf die kalibrierten Szenarien (gemessen, Release, Seeds 1–36,
   `mini_7_tage`, `maengel_7_tage`, `maengel_14_tage`, `ohne_geld_14_tage`):**
-  vor #115 0 von 144 Läufen rot, nur mit der Treppe 4, mit Treppe und
-  Abschnitten 11. Die Mengen sind nicht ineinander enthalten: Die vier
-  Läufe nur mit der Treppe betreffen andere Seeds (17, 19, 20, 23), drei davon
-  sind mit den Abschnitten wieder grün. Neun der elf sind die Regel
-  „Schichtzeit“ der beiden Verkäufer aus Haus B (88–90 % statt mindestens
-  90 %): Sie gingen in der Schicht zum Trinken und zur Toilette nach Hause,
-  und der Weg Kiosk ↔ Wohnung ist für `b_flat_1` 1,2 min und für `b_flat_6`
-  2,8 min länger (Treppe und Gehweg statt Straßenmitte). Schon vorher lag
-  ihr Minimum über die Seeds 1–36 nur bei 91–92 %. Zwei Läufe verletzten
-  „kritische Bedürfnisse“ (`maengel_14_tage`, Seeds 14 und 17).
+  vor #115 0 von 144 Läufen rot, nur mit der Treppe (Binary und Content von
+  Commit 2) 4, mit Treppe und Abschnitten 11. Die Mengen sind nicht
+  ineinander enthalten: Die vier Läufe nur mit der Treppe sind `mini_7_tage`
+  Seed 19 (Schichtzeit Handwerker, 89 %), `maengel_7_tage` Seed 23
+  (Schichtzeit Verkäufer, 90 % gerundet), `maengel_14_tage` Seed 17 (Durst
+  eines Pendlers) und `ohne_geld_14_tage` Seed 20 (Durst eines Verkäufers);
+  drei davon sind mit den Abschnitten wieder grün. Neun der elf sind die
+  Regel „Schichtzeit“ der beiden Verkäufer aus Haus B (88–90 % statt
+  mindestens 90 %): Sie gingen in der Schicht zum Trinken und zur Toilette
+  nach Hause, und der Weg Kiosk ↔ Wohnung ist für `b_flat_1` 1,2 min und für
+  `b_flat_6` 2,8 min länger (Treppe und Gehweg statt Straßenmitte). Schon
+  vorher lag ihr Minimum über die Seeds 1–36 nur bei 91–92 %. Zwei Läufe
+  verletzten „kritische Bedürfnisse“ (`maengel_14_tage`):
+  - Seed 14, Pendler aus `c_flat_1`, Hygiene: Der Küchenhahn der Wohnung ist
+    im Szenario ausgefallen. Am Fr 06:38 gewinnt im gewichteten Wurf
+    `faucet.drink` im Bad der Notunterkunft (9 min Weg, Anteil 0,22) vor der
+    Dusche (0,43). Danach kocht er zu Hause und fährt 07:38 ohne Dusche zur
+    Arbeit; die letzte Dusche war Do 06:33. In der Schicht liegt Hygiene
+    bis 11:30 länger als 120 min unter 10.
+  - Seed 17, Handwerker aus `a_flat_5`, Hunger: Mi nach der Arbeit direkt
+    ins Bett, Do 06:00 gewinnt die Dusche (0,39) vor dem Kochen (0,31),
+    danach steht `food.cook` nicht mehr zur Wahl. Er geht mit Hunger 21 zur
+    Arbeit; in den harten Arbeitsblöcken gibt es kein Essen, Hunger liegt
+    bis 16:20 unter 10.
+
+  Beide hängen an einem einzelnen Wurf und nicht unmittelbar an einer
+  Wegzeit; die Wegkosten verschieben nur, welche Würfe fallen. Sie zeigen
+  eine Fragilität, die schon vorher bestand (eine verpasste Dusche bzw.
+  ein verpasstes Frühstück vor einer langen Schicht reicht).
 - **Nachkalibrierung: Wasserhahn und Toilette im Kiosk-Lager**
   (`kiosk_staff_faucet`, `kiosk_staff_toilet`), wie im Pausenraum der
-  Bäckerei. Notiz 0016 hatte das als Alternative probiert und nicht
-  gebraucht; jetzt ist es nötig. Die Schwelle 90 % und die Wertung des
-  Personalessens (Notiz 0025, E2) bleiben, Toilette und Trinken zählen
-  weiter nicht als Schichtzeit; sie dauern im Lager nur wenige Minuten.
-  Danach sind alle 144 Läufe grün, auch die Seeds 14 und 17 (deren Ursache
-  nicht zurückverfolgt ist, die Abläufe sind danach andere). Die Schichtzeit
-  der Verkäufer liegt über die Seeds 1–36 bei mindestens 94 % (Mittel 98,6 %
+  Bäckerei. Das kehrt die Alternative aus Notiz 0016 um („probiert, nicht
+  nötig“) und ist eine inhaltliche Entscheidung, die Peters Zustimmung
+  braucht (deshalb Status „vorgeschlagen“). Ohne sie bleiben 11 von 144
+  Läufen rot. Die Schwelle 90 % und die Wertung des Personalessens (Notiz
+  0025, E2) bleiben, Toilette und Trinken zählen weiter nicht als
+  Schichtzeit; sie dauern im Lager nur wenige Minuten. Danach sind alle 144
+  Läufe grün, auch die Seeds 14 und 17 (dort laufen die Tage danach
+  anders, die beiden Würfe fallen nicht mehr so). Die Schichtzeit der
+  Verkäufer liegt über die Seeds 1–36 bei mindestens 94 % (Mittel 98,6 %
   statt 95,5 % vor #115). `heizung_reparatur` und `last_300` (je Seeds 1–36)
   bleiben grün, `baeckerei_ohne_personal` ist wie vorher auf allen Seeds rot
   (Öffnungszeit, gewollt). Die längste Reparatur in `maengel_14_tage` dauert
   53,1 h (vorher 49,8 h, Grenze 72 h); Messtabelle im PR.
+- **Knappe Abstände nachher:** `weekend_worst_case_sparsam_within_72_hours`
+  misst für `c_flat_2_stove` 71,1 h bei einer Grenze von 72 h (vorher 70,9 h).
+  Die Tagesminima der Bedürfnisse (`min_bedarf`, ohne Dauer) liegen teils
+  näher an den Grenzen der Regel „kritische Bedürfnisse“: Hygiene in
+  `ohne_geld_14_tage` 7,9 → 4,2 und in `maengel_14_tage` 5,7 → 4,5 (Minimum
+  über die Seeds), in `last_300` Hunger 4,2 → 3,3 und Hygiene 0,0 an Tag 8
+  der Seeds 19 und 31 (vorher nirgends unter 1; `last_300` prüft Hygiene
+  nicht). Durst unter 3 in `last_300` dagegen auf 2 statt 8 Seeds.
 - Tagesabläufe, Tages-Hashes und der Graubox-Snapshot ändern sich einmalig (524
   statt 521 Boxen). Die `PlaceId`s verschieben sich ab `bakehouse`, weil die
   drei neuen Schlüssel alphabetisch einsortiert werden; die Reihenfolge der

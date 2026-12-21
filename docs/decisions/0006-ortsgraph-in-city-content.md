@@ -36,3 +36,8 @@ als Abhängigkeit vor.
 - `city_editor` zieht transitiv `city_nav` mit (reines Rust, vernachlässigbarer
   Build-Aufwand), kann dadurch aber künftig auch Wegzeiten und Erreichbarkeit
   direkt prüfen.
+- *Nachtrag (#115, Notiz 0039):* Die Kantenkosten bleiben Mittelpunkt →
+  Portal → Mittelpunkt. Damit sie zur gelaufenen Strecke passen, sind lange
+  Außenzonen in Abschnitte von höchstens 22 m geteilt, und Treppenkanten
+  zahlen die Lauflänge der Podesttreppe (`stairs_path_meters`) statt der
+  Stockwerkshöhe.
