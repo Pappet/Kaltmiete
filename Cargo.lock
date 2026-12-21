@@ -2710,6 +2710,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "city_scene"
+version = "0.0.1"
+dependencies = [
+ "city_content",
+ "city_core",
+ "city_graybox",
+ "city_nav",
+ "city_sim",
+]
+
+[[package]]
 name = "city_sim"
 version = "0.0.1"
 dependencies = [
