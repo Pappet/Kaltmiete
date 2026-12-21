@@ -16,8 +16,9 @@ Der vollständige Plan liegt in [`docs/projektplan.md`](docs/projektplan.md).
 Headless-Viertel (M1) läuft mit 30 Bewohnern; offen sind dort die
 Monitor-Abnahme (#16) und das Tracy-Profiling (#42). In M2 sind Einkauf,
 Betriebe, Haushalt/Tafel und Mängel umgesetzt; Mietverträge, Zufriedenheit und
-Status-Effekte folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt bis
-dahin eine Testszene. Meilensteine und Fortschritt:
+Status-Effekte folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
+Mini-Viertel bisher als statische Graubox mit Beobachterkamera (Start und
+Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und Fortschritt:
 [`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md).
 
 ## Aufbau
@@ -62,7 +63,7 @@ cargo test --workspace                       # alle Tests
 cargo run -p city_headless -- --days 7       # Mini-Viertel 7 Spieltage headless, Hash pro Tag
 cargo run -p city_headless -- --check-determinism --days 3
 cargo run -p city_monitor                    # Viertel-Monitor mit eingebetteter Simulation
-cargo run -p city_view                       # 3D-Testszene (Gehweg + Theke)
+cargo run --release -p city_view             # Graubox des Mini-Viertels, Tasten: docs/compat.md
 cargo bench -p city_sim                      # Schedule-Overhead und Ereignissprung
 ./scripts/check-sim-deps.sh                  # Abhängigkeitsregel prüfen
 ```

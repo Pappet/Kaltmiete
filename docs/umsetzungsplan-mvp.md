@@ -270,7 +270,7 @@ Reduzierte Fassung von Phase 3a.
 
 | Nr. | Aufgabe | Art |
 | --- | --- | --- |
-| 3.1 | Graubox-Generator: Wände, Böden, Türöffnungen, Treppen aus den RON-Grundrissen (Rastermaß 0,5 m); erzeugt Render-Meshes und Kollider | [H] Geometrie-Tests / [P] Ansicht |
+| 3.1 | Graubox-Generator: Wände, Böden, Türöffnungen, Treppen aus den RON-Grundrissen (Rastermaß 0,5 m); erzeugt Render-Meshes und Kollider – 3.1a umgesetzt (Notiz 0033): Crate `city_graybox` mit Böden, Wänden und Türöffnungen, Podesttreppen, Decken mit Aussparung, Lückenfüllern und Dach, `insta`-Snapshot der Box-Liste; `city_view` zeigt das leere Viertel ohne Decken mit Stockwerk-Schnitt, Flugkamera, Kamerapunkten und `--headless --screenshot`. Offen: 3.1b Möbel-Posen, Kollider, Validator-Regeln 5 und 10; Rückmeldung zu Einblick und Maßen (F2, F4) | [H] Geometrie-Tests / [P] Ansicht |
 | 3.2 | `city_nav_grid`: Raster-Navigation pro Raum hinter `NavBackend`, deterministisch; Portale = Türen | [H] |
 | 3.3 | Brücke in `city_view`: Simulation als Bevy-Ressource, feste Ticks pro Frame nach Zeitfaktor, Interpolation, Events → Render-Entities | [P] |
 | 3.4 | NPCs als Kapseln mit Blickrichtung und Tätigkeitsbeschriftung; Bewegung in LOD 0 über `city_nav_grid` | [H] Bewegung / [P] Ansicht |
