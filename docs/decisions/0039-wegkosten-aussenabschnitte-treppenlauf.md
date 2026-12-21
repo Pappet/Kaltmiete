@@ -95,15 +95,19 @@ von etwa 12 auf etwa 13 Minuten.
 - **Wirkung auf die kalibrierten Szenarien (gemessen, Release, Seeds 1–36,
   `mini_7_tage`, `maengel_7_tage`, `maengel_14_tage`, `ohne_geld_14_tage`):**
   vor #115 0 von 144 Läufen rot, nur mit der Treppe 4, mit Treppe und
-  Abschnitten 11. Neun der elf sind die Regel „Schichtzeit“ der beiden
-  Verkäufer aus Haus B (89,7–90 % statt mindestens 90 %): Sie gehen in der
+  Abschnitten 11. Die Mengen sind nicht ineinander enthalten: Die vier
+  Läufe nur mit der Treppe betreffen andere Seeds (17, 19, 20, 23), drei davon
+  sind mit den Abschnitten wieder grün. Neun der elf sind die Regel
+  „Schichtzeit“ der beiden Verkäufer aus Haus B (88–90 % statt mindestens
+  90 %): Sie gehen in der
   Schicht zum Trinken und zur Toilette nach Hause, und der Weg Kiosk ↔ Wohnung
   ist für `b_flat_1` 1,2 min und für `b_flat_6` 2,8 min länger (Treppe und
   Gehweg statt Straßenmitte). Schon vorher lagen sie mit Seed 2 nur bei
   93,7–94,2 %. Zwei Läufe verletzen „kritische Bedürfnisse“
   (`maengel_14_tage`, Seeds 14 und 17), noch nicht zurückverfolgt. Die
   Abnahme des Issues („alle vier Szenarien auf 1–36 grün“) ist damit offen;
-  die Nachkalibrierung (Inhalt oder Schwelle) braucht eine eigene Entscheidung.
+  die Nachkalibrierung (Inhalt oder Schwelle) braucht eine eigene Entscheidung
+  und eine neue Messung auf 1–36.
 - Tagesabläufe, Tages-Hashes und der Graubox-Snapshot ändern sich einmalig (524
   statt 521 Boxen). Die `PlaceId`s verschieben sich ab `bakehouse`, weil die
   drei neuen Schlüssel alphabetisch einsortiert werden; die Reihenfolge der

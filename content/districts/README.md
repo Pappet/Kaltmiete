@@ -15,12 +15,11 @@ Draufsicht, Norden oben, schematisch (nicht maßstäblich). Rasterzellen sind
 66 m lang. Alle Außenzonen sind Abschnitte von 22 m (Issue #115, Notiz 0039):
 Die Straße besteht aus drei Abschnitten (`main_street_west`, `main_street`
 in der Mitte, `main_street_east`), der Hinterhof aus zwei (`backyard` hinter
-Haus A, `backyard_east` hinter Haus B), jeder Gehweg aus einem. Die Grenzen
-liegen bei x = 22 m und x = 44 m, in allen drei Reihen gleich (die Skizze
-zeichnet die Südseite breiter); die
-Abschnitte sind über `Sidewalk`-Portale verbunden. Wegkosten laufen über den
-Mittelpunkt jeder Zone, deshalb quert der Weg die Straße an der Stelle, an
-der er sie betritt.
+Haus A, `backyard_east` hinter Haus B), die Gehwege je Straßenseite aus drei.
+Die Grenzen liegen bei x = 22 m und x = 44 m, in allen drei Reihen gleich
+(die Skizze zeichnet die Südseite breiter); die Abschnitte sind über
+`Sidewalk`-Portale verbunden. Wegkosten laufen über den Mittelpunkt jeder
+Zone, deshalb quert der Weg die Straße an der Stelle, an der er sie betritt.
 
 ```text
  y (Zellen)
