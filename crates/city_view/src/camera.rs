@@ -1,10 +1,21 @@
-//! Beobachterkamera: benannte Kamerapunkte (`--cam`).
+//! Beobachterkamera: kleine Flugkamera und benannte Kamerapunkte.
+//!
+//! Tasten (Entwurf §1.6, Entscheidung E7: eigene Kamera statt Bevys
+//! `FreeCamera`, kein neues Feature):
+//!
+//! - rechte Maustaste halten und Maus bewegen: umsehen;
+//! - W A S D: fliegen in Blickrichtung, Q/E: ab und auf, Umschalt: 4× so
+//!   schnell, Mausrad: Grundtempo;
+//! - 1–6 bzw. F1–F6: Kamerapunkte aus [`named_points`], auch `--cam NAME`.
 //!
 //! Winkel wie `PlayerPose` (Notiz 0033, §1.2 des Entwurfs): `yaw` 0° = Blick
 //! entlang −Z (Norden), positiv gegen den Uhrzeigersinn von oben; `pitch`
 //! positiv nach oben.
 
-use bevy::prelude::*;
+use bevy::{
+    input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
+    prelude::*,
+};
 
 /// Position und Blickrichtung der Kamera (Meter, Grad).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,7 +63,123 @@ pub fn named_points() -> Vec<(&'static str, CamPoint)> {
             "haus_a",
             CamPoint::looking(Vec3::new(10.0, 24.0, 17.0), Vec3::new(10.0, 1.0, -6.0)),
         ),
+        (
+            "baeckerei",
+            CamPoint::looking(Vec3::new(17.0, 19.0, 37.0), Vec3::new(7.0, 0.0, 19.0)),
+        ),
+        (
+            "hof",
+            CamPoint::looking(Vec3::new(26.0, 30.0, -40.0), Vec3::new(22.0, 0.0, -13.0)),
+        ),
+        (
+            "treppenhaus",
+            CamPoint::looking(Vec3::new(9.0, 17.0, -1.0), Vec3::new(10.7, 3.0, -6.0)),
+        ),
+        (
+            "strasse",
+            CamPoint::looking(Vec3::new(1.0, 1.7, 6.5), Vec3::new(40.0, 1.2, 6.5)),
+        ),
     ]
+}
+
+/// Flugkamera; Winkel in Grad wie [`CamPoint`].
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct FlyCam {
+    pub yaw_deg: f32,
+    pub pitch_deg: f32,
+    /// Grundtempo in m/s.
+    pub speed: f32,
+}
+
+impl FlyCam {
+    pub const fn new(p: &CamPoint) -> Self {
+        Self {
+            yaw_deg: p.yaw_deg,
+            pitch_deg: p.pitch_deg,
+            speed: 8.0,
+        }
+    }
+}
+
+/// Grad je Pixel Mausbewegung.
+const MOUSE_DEG_PER_PX: f32 = 0.15;
+/// Tempo-Schritt je Raste des Mausrads.
+const WHEEL_FACTOR: f32 = 1.2;
+const SPEED_RANGE: (f32, f32) = (1.0, 120.0);
+const FAST: f32 = 4.0;
+
+const POINT_KEYS: [(KeyCode, KeyCode); 6] = [
+    (KeyCode::Digit1, KeyCode::F1),
+    (KeyCode::Digit2, KeyCode::F2),
+    (KeyCode::Digit3, KeyCode::F3),
+    (KeyCode::Digit4, KeyCode::F4),
+    (KeyCode::Digit5, KeyCode::F5),
+    (KeyCode::Digit6, KeyCode::F6),
+];
+
+/// Steuert die Flugkamera; ohne Fenster (Aufnahme) kommt keine Eingabe an.
+pub fn fly(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<AccumulatedMouseScroll>,
+    mut cams: Query<(&mut FlyCam, &mut Transform)>,
+) {
+    let points = named_points();
+    for (mut cam, mut tf) in &mut cams {
+        if let Some((name, p)) = POINT_KEYS
+            .iter()
+            .zip(&points)
+            .find(|((digit, f), _)| keys.any_just_pressed([*digit, *f]))
+            .map(|(_, point)| point)
+        {
+            info!("Kamerapunkt {name}");
+            *cam = FlyCam {
+                speed: cam.speed,
+                ..FlyCam::new(p)
+            };
+            *tf = p.transform();
+            continue;
+        }
+        if buttons.pressed(MouseButton::Right) && motion.delta != Vec2::ZERO {
+            cam.yaw_deg = (cam.yaw_deg - motion.delta.x * MOUSE_DEG_PER_PX).rem_euclid(360.0);
+            cam.pitch_deg = (cam.pitch_deg - motion.delta.y * MOUSE_DEG_PER_PX).clamp(-89.0, 89.0);
+        }
+        if scroll.delta.y != 0.0 {
+            cam.speed = (cam.speed * WHEEL_FACTOR.powf(scroll.delta.y.signum()))
+                .clamp(SPEED_RANGE.0, SPEED_RANGE.1);
+        }
+        let point = CamPoint {
+            pos: tf.translation,
+            yaw_deg: cam.yaw_deg,
+            pitch_deg: cam.pitch_deg,
+        };
+        tf.rotation = point.rotation();
+        let forward = tf.forward().as_vec3();
+        let right = tf.right().as_vec3();
+        let mut dir = Vec3::ZERO;
+        for (key, d) in [
+            (KeyCode::KeyW, forward),
+            (KeyCode::KeyS, -forward),
+            (KeyCode::KeyD, right),
+            (KeyCode::KeyA, -right),
+            (KeyCode::KeyE, Vec3::Y),
+            (KeyCode::KeyQ, Vec3::NEG_Y),
+        ] {
+            if keys.pressed(key) {
+                dir += d;
+            }
+        }
+        if dir != Vec3::ZERO {
+            let fast = if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+                FAST
+            } else {
+                1.0
+            };
+            tf.translation += dir.normalize() * cam.speed * fast * time.delta_secs();
+        }
+    }
 }
 
 /// Name oder `x,y,z,yaw,pitch` (Meter, Grad).
@@ -107,6 +234,17 @@ mod tests {
         let p = CamPoint::looking(eye, target);
         let dir = p.transform().forward().as_vec3();
         assert!((dir - (target - eye).normalize()).length() < 1e-4);
+    }
+
+    #[test]
+    fn named_points_are_unique_and_keyed() {
+        let points = named_points();
+        assert_eq!(points.len(), POINT_KEYS.len());
+        let mut names: Vec<_> = points.iter().map(|(n, _)| *n).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), points.len());
+        assert_eq!(points[0].0, "uebersicht");
     }
 
     #[test]

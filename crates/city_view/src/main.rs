@@ -142,7 +142,10 @@ fn main() -> ExitCode {
             registry,
         })
         .add_systems(Startup, setup)
-        .add_systems(Update, (graybox::cut_keys, graybox::apply_cut).chain());
+        .add_systems(
+            Update,
+            ((graybox::cut_keys, graybox::apply_cut).chain(), camera::fly),
+        );
     let exit = app.run();
 
     match shot {
@@ -214,12 +217,27 @@ fn setup(
         }
         .build(),
     ));
+    // Schwaches Gegenlicht aus Nordost ohne Schatten, damit Nordwände
+    // (Hofseite, Südseite der Straße) nicht nur vom Umgebungslicht leben.
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 1_200.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(20.0, 30.0, -40.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
 
     let msaa = match start.args.msaa {
         1 => Msaa::Off,
         _ => Msaa::Sample4,
     };
-    let mut cam = commands.spawn((Camera3d::default(), msaa, start.cam.transform()));
+    let mut cam = commands.spawn((
+        Camera3d::default(),
+        msaa,
+        start.cam.transform(),
+        camera::FlyCam::new(&start.cam),
+    ));
     if start.args.headless {
         let image = Image::new_target_texture(
             start.args.width,

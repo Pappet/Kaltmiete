@@ -177,13 +177,23 @@ pub fn group(
 ) -> BTreeMap<PartKey, Vec<Cuboid>> {
     let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for b in &gb.boxes {
-        let (min, max) = (b.min(), b.max());
-        out.entry((b.building.clone(), b.floor, look_of(b, zones)))
+        let look = look_of(b, zones);
+        let (min, mut max) = (b.min(), b.max());
+        if look == Look::Filler {
+            // Nur in der Darstellung: Der Füller endet auf Höhe der
+            // Wandoberkante und überdeckt die halbe Wanddicke; ohne den
+            // Abstand flimmern die gemeinsamen Oberseiten (Z-Fighting).
+            max.y -= FILLER_TOP_GAP_M;
+        }
+        out.entry((b.building.clone(), b.floor, look))
             .or_default()
             .push([[min.x, min.y, min.z], [max.x, max.y, max.z]]);
     }
     out
 }
+
+/// Abstand der Füller-Oberseite unter der Wandoberkante (nur Darstellung).
+const FILLER_TOP_GAP_M: f32 = 0.01;
 
 /// Ein Mesh aus achsparallelen Quadern (je 6 Flächen mit eigenen Normalen).
 pub fn cuboids_mesh(boxes: &[Cuboid]) -> Mesh {
