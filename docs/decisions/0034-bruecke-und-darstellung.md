@@ -151,11 +151,13 @@ endet mit einer Flug- oder Kamerapunkt-Taste.
     `InterruptedBy`/`Aborted`, die Kapsel steht danach wieder auf ihrem
     Standpunkt dort. Mit Seed 1 geschieht das in drei Tagen einmal (Mi
     07:50, Peter Schwarz, auf dem Weg zum Ofen von einer wartenden Kundin
-    unterbrochen, 1,5 m; seit #115 zweimal, Di 07:50 Peter Schwarz und Di
-    12:04 Peter Petrović). `every_capsule_is_continuous_across_ticks` prüft
-    Mo–Mi an jeder Tick-Grenze und lässt nur diesen Fall zu. Für 3.5
-    vorgemerkt: Wo steht der Körper nach einem Abbruch mitten in der
-    Kante, an der erreichten Stelle oder wieder am Ausgangsort?
+    unterbrochen, 1,5 m; seit #115 ebenfalls einmal, Di 12:38, Tobias
+    Becker auf dem Weg zum Personalessen).
+    `every_capsule_is_continuous_across_ticks` prüft Mo–Mi an jeder
+    Tick-Grenze, lässt als Sprung nur einen solchen Abbruch zu und
+    verlangt mindestens einen, damit die Ausnahme wirklich geprüft wird.
+    Für 3.5 vorgemerkt: Wo steht der Körper nach einem Abbruch mitten in
+    der Kante, an der erreichten Stelle oder wieder am Ausgangsort?
   - Der Umweg über die Straßenmitte (#115, F7) war deutlich sichtbar: Für
     7 m Querung lief der Bäcker zur Mitte bei x = 33,5 und zurück. Behoben
     mit #115 (Notiz 0039): Die Straße ist in Abschnitte von 22 m geteilt,
