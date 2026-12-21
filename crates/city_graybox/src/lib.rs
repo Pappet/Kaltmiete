@@ -11,9 +11,13 @@
 
 pub mod boxes;
 pub mod coords;
+pub mod hull;
+pub mod stairs;
 pub mod walls;
 
 pub use boxes::{BoxKind, GrayBox, PlanRect};
+pub use hull::Hole;
+pub use stairs::Stair;
 pub use walls::{Edge, Opening, WallAxis};
 
 use city_content::{DistrictDef, DistrictLayout};
@@ -27,6 +31,10 @@ pub const SLAB_MM: i32 = 100;
 
 /// Lichte Höhe eines Raums: Bodenoberkante bis Deckenunterkante.
 pub const CLEAR_HEIGHT_MM: i32 = coords::FLOOR_HEIGHT_MM - 2 * SLAB_MM;
+
+/// Dicke des Flachdachs; es liegt auf der Wandoberkante des obersten
+/// Stockwerks und reicht über die Außenwände.
+pub const ROOF_THICKNESS_MM: i32 = 200;
 
 /// Ein begehbarer Ort mit Rechteck: Raum oder Außenzone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +78,20 @@ pub enum Finding {
     OpeningExceedsEdge { a: String, b: String },
     /// Eine Öffnung liegt in keiner Wand (z. B. Tür zwischen Außenzonen).
     OpeningWithoutWall { a: String, b: String },
+    /// Treppe zwischen nicht benachbarten Stockwerken (keine Geometrie).
+    StairsSkipFloors { a: String, b: String },
+    /// Die Rechtecke der beiden Räume einer Treppe überlappen nicht.
+    StairsWithoutStairwell { a: String, b: String },
+    /// Die Treppe (2,4 × 3,4 m) passt nicht ins Treppenhaus (keine Geometrie).
+    StairsDoNotFit { a: String, b: String },
+    /// Neben der Treppe bleibt kein Durchgang von 1,2 m.
+    StairsPassageTooNarrow {
+        a: String,
+        b: String,
+        passage_mm: i32,
+    },
+    /// Keine Lage entlang der Achse hält die Vorzonen der Türen frei.
+    StairsBlockDoor { a: String, b: String },
 }
 
 impl fmt::Display for Finding {
@@ -92,6 +114,25 @@ impl fmt::Display for Finding {
             Finding::OpeningWithoutWall { a, b } => {
                 write!(f, "Öffnung {a} ↔ {b} liegt in keiner Wand")
             }
+            Finding::StairsSkipFloors { a, b } => {
+                write!(
+                    f,
+                    "Treppe {a} ↔ {b} verbindet keine benachbarten Stockwerke"
+                )
+            }
+            Finding::StairsWithoutStairwell { a, b } => {
+                write!(f, "Treppe {a} ↔ {b}: Rechtecke überlappen nicht")
+            }
+            Finding::StairsDoNotFit { a, b } => {
+                write!(f, "Treppe {a} ↔ {b} passt nicht ins Treppenhaus")
+            }
+            Finding::StairsPassageTooNarrow { a, b, passage_mm } => write!(
+                f,
+                "Treppe {a} ↔ {b}: Durchgang {passage_mm} mm statt 1200 mm"
+            ),
+            Finding::StairsBlockDoor { a, b } => {
+                write!(f, "Treppe {a} ↔ {b} liegt in der Vorzone einer Tür")
+            }
         }
     }
 }
@@ -103,6 +144,10 @@ pub struct Graybox {
     pub boxes: Vec<GrayBox>,
     /// Türöffnungen in Portal-Reihenfolge.
     pub openings: Vec<Opening>,
+    /// Treppen in Portal-Reihenfolge.
+    pub stairs: Vec<Stair>,
+    /// Lücken der Gebäudehüllen (als `Filler` gefüllt).
+    pub holes: Vec<Hole>,
     /// Stockwerke mit Räumen je Gebäude, aufsteigend.
     pub floors_by_building: BTreeMap<String, Vec<i8>>,
     /// Befunde, sortiert.
@@ -149,22 +194,88 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
         }
     }
 
+    let (openings, opening_findings) = walls::openings(def, &spaces);
+    findings.extend(opening_findings);
+    let (stairs, stair_findings) = stairs::stairs(def, &spaces, &openings);
+    findings.extend(stair_findings);
+
     let mut boxes = Vec::new();
+    // Böden und Decken je Ort, ausgespart über den Treppen: Decke des
+    // unteren, Boden des oberen Stockwerks.
     for s in &spaces {
         let top = floor_elevation_mm(s.floor);
+        let cut = |floor: i8| -> Vec<PlanRect> {
+            stairs
+                .iter()
+                .filter(|st| st.floor == floor)
+                .filter_map(|st| st.footprint.intersect(&s.rect))
+                .collect()
+        };
+        for rect in s.rect.subtract(&cut(s.floor - 1)) {
+            boxes.push(GrayBox::over(
+                BoxKind::Floor,
+                s.building.as_deref(),
+                s.floor,
+                Some(s.place),
+                rect,
+                top - SLAB_MM,
+                top,
+            ));
+        }
+        if s.is_outdoor() {
+            continue;
+        }
+        let ceiling = top + CLEAR_HEIGHT_MM;
+        for rect in s.rect.subtract(&cut(s.floor)) {
+            boxes.push(GrayBox::over(
+                BoxKind::Ceiling,
+                s.building.as_deref(),
+                s.floor,
+                Some(s.place),
+                rect,
+                ceiling,
+                ceiling + SLAB_MM,
+            ));
+        }
+    }
+
+    for stair in &stairs {
+        boxes.extend(stair.boxes());
+    }
+
+    // Lücken: geschlossene Blöcke, ihre Kanten gehen in die Wände ein.
+    let hulls = hull::hulls(&spaces);
+    let holes = hull::holes(&spaces, &hulls);
+    for hole in &holes {
+        let base = floor_elevation_mm(hole.floor);
         boxes.push(GrayBox::over(
-            BoxKind::Floor,
-            s.building.as_deref(),
-            s.floor,
-            Some(s.place),
-            s.rect,
-            top - SLAB_MM,
-            top,
+            BoxKind::Filler,
+            Some(&hole.building),
+            hole.floor,
+            None,
+            hole.rect,
+            base - SLAB_MM,
+            base + walls::WALL_HEIGHT_MM,
         ));
     }
 
-    let (openings, opening_findings) = walls::openings(def, &spaces);
-    findings.extend(opening_findings);
+    // Flachdach über dem obersten Stockwerk, über die Außenwände hinweg.
+    for (building, hull) in &hulls {
+        let Some(&top) = floors.get(building).and_then(|f| f.last()) else {
+            continue;
+        };
+        let y = floor_elevation_mm(top) + walls::WALL_HEIGHT_MM;
+        boxes.push(GrayBox::over(
+            BoxKind::Roof,
+            Some(building),
+            top,
+            None,
+            hull.grow(walls::WALL_THICKNESS_MM / 2),
+            y,
+            y + ROOF_THICKNESS_MM,
+        ));
+    }
+
     let sources: Vec<walls::WallSource<'_>> = spaces
         .iter()
         .filter_map(|s| {
@@ -174,6 +285,11 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
                 rect: s.rect,
             })
         })
+        .chain(holes.iter().map(|h| walls::WallSource {
+            building: &h.building,
+            floor: h.floor,
+            rect: h.rect,
+        }))
         .collect();
     let (wall_boxes, wall_findings) = walls::walls(&sources, &openings);
     boxes.extend(wall_boxes);
@@ -185,6 +301,8 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
     Graybox {
         boxes,
         openings,
+        stairs,
+        holes,
         floors_by_building: floors
             .into_iter()
             .map(|(b, f)| (b, f.into_iter().collect()))

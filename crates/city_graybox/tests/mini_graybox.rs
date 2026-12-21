@@ -1,9 +1,11 @@
 //! Graubox des Mini-Viertels (`content/districts/mini.ron`, Aufgabe 3.1a).
 
 use city_content::{DistrictDef, DistrictLayout, PortalKind, Registry};
-use city_graybox::coords::floor_elevation_mm;
-use city_graybox::walls::{DOOR_HEIGHT_MM, DOOR_WIDTH_MM, shared_edges};
+use city_graybox::coords::{FLOOR_HEIGHT_MM, floor_elevation_mm};
+use city_graybox::stairs::{MIN_PASSAGE_MM, STAIR_LENGTH_MM, STAIR_WIDTH_MM};
+use city_graybox::walls::{DOOR_HEIGHT_MM, DOOR_WIDTH_MM, WALL_THICKNESS_MM, shared_edges};
 use city_graybox::{BoxKind, Edge, Graybox, PlanRect, SLAB_MM, WallAxis};
+use city_nav::NavSettings;
 use std::path::Path;
 
 fn registry() -> Registry {
@@ -23,7 +25,8 @@ fn graybox(reg: &Registry) -> Graybox {
     city_graybox::build(def, layout)
 }
 
-/// Je Raum und Außenzone deckt der Boden genau das Rechteck, 0,1 m dick mit
+/// Je Raum und Außenzone deckt der Boden das Rechteck (ohne die Aussparungen
+/// über Treppen, siehe `floor_cutout_above_every_stair`), 0,1 m dick mit
 /// Oberkante auf der Stockwerkshöhe; Außenzonen liegen bei `Y = 0`.
 #[test]
 fn floors_cover_every_rect() {
@@ -42,7 +45,14 @@ fn floors_cover_every_rect() {
             .filter(|b| b.kind == BoxKind::Floor && b.place == Some(s.place))
             .collect();
         let area: i64 = floors.iter().map(|b| b.plan().area()).sum();
-        assert_eq!(area, s.rect.area(), "Bodenfläche von {}", s.key);
+        let cut: i64 = gb
+            .stairs
+            .iter()
+            .filter(|st| st.floor + 1 == s.floor)
+            .filter_map(|st| st.footprint.intersect(&s.rect))
+            .map(|r| r.area())
+            .sum();
+        assert_eq!(area, s.rect.area() - cut, "Bodenfläche von {}", s.key);
         for b in &floors {
             assert!(s.rect.contains_rect(&b.plan()), "{} {b:?}", s.key);
             assert_eq!(b.floor, s.floor);
@@ -204,4 +214,232 @@ fn walls_are_closed_except_openings() {
     }
     // Gehwege untereinander und zur Straße (content/districts/README.md).
     assert!(shared >= 10, "{shared}");
+}
+
+/// Alle sieben Treppen liegen im Treppenhaus beider Stockwerke, überwinden
+/// genau ein Stockwerk mit Steigungen unter `max_step_height`, lassen neben
+/// sich 1,2 m Durchgang und berühren keine Türvorzone.
+#[test]
+fn stairs_fit_in_stairwell() {
+    let reg = registry();
+    let (def, layout) = mini(&reg);
+    let gb = graybox(&reg);
+    let (spaces, _) = city_graybox::spaces(def, layout);
+    let space = |p| spaces.iter().find(|s| s.place == p).unwrap();
+    let max_step = (NavSettings::default().max_step_height * 1000.0).round() as i32;
+    assert_eq!(gb.stairs.len(), 7);
+    for st in &gb.stairs {
+        let (lower, upper) = (space(st.lower), space(st.upper));
+        assert_eq!(upper.floor - lower.floor, 1, "{st:?}");
+        assert_eq!(st.floor, lower.floor);
+        for room in [lower, upper] {
+            let inner = room.rect.grow(-WALL_THICKNESS_MM / 2);
+            assert!(inner.contains_rect(&st.footprint), "{} {st:?}", room.key);
+        }
+        let (w, d) = (st.footprint.width(), st.footprint.depth());
+        let (along, across) = match st.axis {
+            WallAxis::AlongX => (w, d),
+            WallAxis::AlongZ => (d, w),
+        };
+        assert_eq!((along, across), (STAIR_LENGTH_MM, STAIR_WIDTH_MM), "{st:?}");
+        // Lange Seite des Treppenhauses, Ostwand (alle Treppenhäuser 4 × 12 m).
+        assert_eq!(st.axis, WallAxis::AlongZ);
+        assert_eq!(st.footprint.x1, st.stairwell.x1 - WALL_THICKNESS_MM / 2);
+        assert!(st.passage_mm >= MIN_PASSAGE_MM, "{st:?}");
+        assert_eq!(st.passage_mm, 1_400);
+        assert_eq!(st.shift_mm, 0, "{st:?}");
+
+        // Stufenhöhen aus den Boxen: von Boden zu Boden ein Stockwerk.
+        let base = floor_elevation_mm(st.floor);
+        let mut tops: Vec<i32> = gb
+            .boxes
+            .iter()
+            .filter(|b| {
+                matches!(b.kind, BoxKind::Stairs | BoxKind::Landing)
+                    && b.plan().overlaps(&st.footprint)
+                    && b.floor == st.floor
+            })
+            .map(|b| b.max_mm[1] - base)
+            .collect();
+        tops.push(0);
+        tops.push(FLOOR_HEIGHT_MM);
+        tops.sort_unstable();
+        tops.dedup();
+        assert_eq!(tops.len(), 19, "{tops:?}");
+        for pair in tops.windows(2) {
+            assert!(pair[1] - pair[0] <= max_step, "{tops:?}");
+        }
+
+        for o in &gb.openings {
+            if o.floor == lower.floor || o.floor == upper.floor {
+                assert!(
+                    !o.apron().overlaps(&st.footprint),
+                    "Treppe {}–{} in der Vorzone von {} ↔ {}",
+                    st.lower_key,
+                    st.upper_key,
+                    o.a_key,
+                    o.b_key
+                );
+            }
+        }
+    }
+    // Nachrechnung im Entwurf (§1.3): Haus A, x 9,5–11,9, y −7,7 bis −4,3.
+    let a = gb
+        .stairs
+        .iter()
+        .find(|s| s.upper_key == "a_stairs_1")
+        .unwrap();
+    assert_eq!(a.footprint, PlanRect::new(9_500, -7_700, 11_900, -4_300));
+    // Kellertreppe gestapelt unter der Treppe EG → 1. OG. Im Keller steht sie
+    // frei: Das Treppenhaus ist dort der Schnitt mit `a_stairs_0`, der Keller
+    // selbst hat an dieser Stelle keine Wand.
+    let cellar = gb
+        .stairs
+        .iter()
+        .find(|s| s.lower_key == "a_cellar")
+        .unwrap();
+    assert_eq!(cellar.footprint, a.footprint);
+    assert_eq!(cellar.floor, -1);
+}
+
+/// Stufen und Podeste schneiden keine andere Box, und über jedem Auftritt
+/// bleiben mindestens 2,1 m bis zur nächsten Box darüber (gestapelte Treppen).
+#[test]
+fn stairs_have_headroom() {
+    let reg = registry();
+    let gb = graybox(&reg);
+    let steps: Vec<_> = gb
+        .boxes
+        .iter()
+        .filter(|b| matches!(b.kind, BoxKind::Stairs | BoxKind::Landing))
+        .collect();
+    assert_eq!(steps.len(), 7 * 17);
+    for s in &steps {
+        let mut clearance = i32::MAX;
+        for b in &gb.boxes {
+            if std::ptr::eq(*s, b) {
+                continue;
+            }
+            assert!(!s.intersects(b), "{s:?} schneidet {b:?}");
+            if b.plan().overlaps(&s.plan()) && b.min_mm[1] >= s.max_mm[1] {
+                clearance = clearance.min(b.min_mm[1] - s.max_mm[1]);
+            }
+        }
+        assert!(clearance >= DOOR_HEIGHT_MM, "{clearance} über {s:?}");
+    }
+}
+
+/// Über jeder Treppe sind die Decke des unteren und der Boden des oberen
+/// Stockwerks ausgespart, sonst nirgends.
+#[test]
+fn floor_cutout_above_every_stair() {
+    let reg = registry();
+    let (def, layout) = mini(&reg);
+    let gb = graybox(&reg);
+    let (spaces, _) = city_graybox::spaces(def, layout);
+    for st in &gb.stairs {
+        for b in &gb.boxes {
+            let slab = (b.kind == BoxKind::Ceiling && b.floor == st.floor)
+                || (b.kind == BoxKind::Floor && b.floor == st.floor + 1);
+            assert!(
+                !(slab && b.plan().overlaps(&st.footprint)),
+                "{b:?} über {st:?}"
+            );
+        }
+    }
+    let mut cut_rooms = 0;
+    for s in &spaces {
+        for (kind, floor) in [(BoxKind::Floor, s.floor - 1), (BoxKind::Ceiling, s.floor)] {
+            if s.is_outdoor() && kind == BoxKind::Ceiling {
+                continue;
+            }
+            let area: i64 = gb
+                .boxes
+                .iter()
+                .filter(|b| b.kind == kind && b.place == Some(s.place))
+                .map(|b| b.plan().area())
+                .sum();
+            let cut: i64 = gb
+                .stairs
+                .iter()
+                .filter(|st| st.floor == floor)
+                .filter_map(|st| st.footprint.intersect(&s.rect))
+                .map(|r| r.area())
+                .sum();
+            cut_rooms += usize::from(cut > 0);
+            assert_eq!(area, s.rect.area() - cut, "{kind:?} {}", s.key);
+        }
+    }
+    // Je Treppe eine Decke und ein Boden.
+    assert_eq!(cut_rooms, 2 * gb.stairs.len());
+}
+
+/// Die fünf Lücken aus dem Ist-Stand werden genau als `Filler` erzeugt
+/// (25, 96, 96, 40 und 24 m²) und sind ringsum von Wänden umschlossen.
+#[test]
+fn holes_are_filled() {
+    let reg = registry();
+    let gb = graybox(&reg);
+    let fillers: Vec<_> = gb
+        .boxes
+        .iter()
+        .filter(|b| b.kind == BoxKind::Filler)
+        .map(|b| {
+            let area_m2 = b.plan().area() / 1_000_000;
+            (b.building.clone().unwrap(), b.floor, area_m2)
+        })
+        .collect();
+    let expected = [
+        ("bakery_house", 0, 40),
+        ("community_center", 0, 24),
+        ("house_a", 0, 25),
+        ("house_b", 0, 96),
+        ("house_c", 1, 96),
+    ]
+    .map(|(b, f, a)| (b.to_owned(), f, a));
+    assert_eq!(fillers, expected);
+    assert_eq!(gb.holes.len(), 5);
+    let h = gb.holes.iter().find(|h| h.building == "house_a").unwrap();
+    assert_eq!(h.rect, PlanRect::new(15_000, -5_000, 20_000, 0));
+    for hole in &gb.holes {
+        let base = floor_elevation_mm(hole.floor);
+        for edge in rect_edges(&hole.rect) {
+            for along in (edge.from + 150..=edge.to - 150).step_by(50) {
+                assert!(
+                    in_wall(&gb, on_edge(&edge, along, base + 1_000)),
+                    "{hole:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Je Gebäude ein Flachdach über dem obersten Stockwerk, über die Hülle.
+#[test]
+fn one_roof_per_building() {
+    let reg = registry();
+    let gb = graybox(&reg);
+    let roofs: Vec<_> = gb
+        .boxes
+        .iter()
+        .filter(|b| b.kind == BoxKind::Roof)
+        .collect();
+    assert_eq!(roofs.len(), 6);
+    for r in roofs {
+        let building = r.building.as_ref().unwrap();
+        let top = *gb.floors_by_building[building].last().unwrap();
+        assert_eq!(r.floor, top);
+        assert_eq!(r.min_mm[1], floor_elevation_mm(top + 1) - SLAB_MM);
+        let below = gb
+            .boxes
+            .iter()
+            .filter(|b| b.building.as_ref() == Some(building) && b.kind != BoxKind::Roof);
+        for b in below {
+            assert!(
+                r.plan().contains_rect(&b.plan()),
+                "{b:?} ragt unter {r:?} hervor"
+            );
+            assert!(b.max_mm[1] <= r.min_mm[1], "{b:?}");
+        }
+    }
 }
