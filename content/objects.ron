@@ -40,7 +40,9 @@ ObjectsFile(
             ],
             interactions: ["toilet.use"],
             price: 160,
-            // toilet.sculta: Becken und Spülkasten ≈ 0,40 × 0,6 (geschätzt).
+            // toilet.sculta: Becken vorn bis −0,30, Spülkasten hinten bis
+            // +0,28, Deckel 0,40 breit, Spültaste bei 0,84: 0,40 × 0,58 × 0,84.
+            // Eingetragen ist der großzügigere Planwert (Tiefe 0,7).
             footprint: Some(Footprint(width: 0.4, depth: 0.7, height: 0.8)),
         ),
         ObjectType(
@@ -135,8 +137,9 @@ ObjectsFile(
             ],
             interactions: ["tv.watch"],
             price: 290,
-            // tv.sculta: Lowboard 1,18 × 0,42, Gerät bis ≈ 1,04.
-            footprint: Some(Footprint(width: 1.2, depth: 0.45, height: 1.05)),
+            // tv.sculta: Lowboard 1,18 × 0,42; Oberkante des Geräts bei
+            // 0,46 + 0,09 + 0,58 = 1,13 m.
+            footprint: Some(Footprint(width: 1.2, depth: 0.45, height: 1.15)),
         ),
         ObjectType(
             id: "bakery_counter",

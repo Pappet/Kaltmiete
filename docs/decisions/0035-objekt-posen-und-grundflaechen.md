@@ -37,8 +37,11 @@ Handarbeit (Leitprinzip „neue Viertel ohne neuen Code“, Notiz 0010).
     die Grundfläche am Typ. Sieben Typen haben keinen Tag (Sofa, Fernseher,
     beide Theken, Backofen, Personaltisch, Haltestelle), Wasserhahn und
     Dusche haben zwei; eine Tag-Tabelle trägt deshalb nicht.
-  - Die Toilette (0,4 × 0,7 × 0,8 m) ist geschätzt, die Quelle nennt keine
-    Maße.
+  - Die Toilette hat 0,4 × 0,7 × 0,8 m. Die Quelle nennt keine Maßvariablen,
+    aus ihrer Geometrie folgen aber 0,40 × 0,58 × 0,84 m (Becken bis −0,30,
+    Spülkasten bis +0,28). Eingetragen ist der großzügigere Planwert; ob die
+    Quelle gilt, ist offen, denn eine andere Tiefe verschiebt die Posen in
+    `mini`.
 - **Pose je Objekt:** `PlacedObjectDef.pose: Option<PoseDef { x, y, rot }>`.
   Im RON in Metern wie die Portalpositionen, intern ganze mm (damit `Eq`
   bleibt und Vergleiche ohne Gleitkomma-Rauschen gehen); NaN, ∞ und Beträge
