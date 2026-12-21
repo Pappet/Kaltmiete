@@ -1,13 +1,19 @@
 //! [`SceneLayout`]: einmal je Viertel vorberechnet aus `city_graybox` und
 //! [`DistrictLayout`].
+//!
+//! Treppen sperren ihre Grundfläche für Standpunkte
+//! ([`ScenePlace::blocked`]): im unteren Ort stehen dort die Stufen, im
+//! oberen ist dort das Loch im Boden.
 
 use city_content::{DistrictDef, DistrictLayout, Registry};
-use city_core::{AgentId, PlaceId};
+use city_core::{AgentId, PlaceId, Vec3};
 use city_graybox::coords::mm_to_meters;
 use city_graybox::{Finding, PlanRect};
 use city_nav::EdgeKind;
-use city_nav::motion::{Leg, PlaceRect, PortalOption, cheapest_portal, leg_polyline};
-use std::collections::BTreeMap;
+use city_nav::motion::{
+    Leg, PlaceArea, PlaceRect, PortalOption, cheapest_portal, leg_polyline, standpoint,
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Ein Ort mit Rechteck (Raum oder Außenzone).
 #[derive(Clone, Debug, PartialEq)]
@@ -19,8 +25,22 @@ pub struct ScenePlace {
     pub building: Option<String>,
     pub floor: i8,
     pub rect: PlaceRect,
+    /// Grundflächen der Treppen, die diesen Ort berühren (Stufen oder Loch
+    /// im Boden), sortiert und ohne Doppelte; kein Standpunkt liegt darauf.
+    pub blocked: Vec<PlaceRect>,
     /// Deutscher Name für die Beschriftung („Bad“, „Backstube“).
     pub name: String,
+}
+
+impl ScenePlace {
+    /// Ort für `city_nav::motion` (Standpunkt, Kantenweg).
+    pub fn area(&self) -> PlaceArea<'_> {
+        PlaceArea {
+            place: self.place,
+            rect: &self.rect,
+            blocked: &self.blocked,
+        }
+    }
 }
 
 /// Das Portal, über das eine Kante zwischen zwei Orten mit Rechteck gelaufen
@@ -75,16 +95,35 @@ impl SceneLayout {
     /// Portalpunkte je Ortspaar aus `DistrictDef::portals`, Kanten aus dem
     /// Ortsgraphen.
     pub fn new(def: &DistrictDef, layout: &DistrictLayout) -> Self {
-        let (spaces, findings) = city_graybox::spaces(def, layout);
+        let (spaces, mut findings) = city_graybox::spaces(def, layout);
+        let (openings, opening_findings) = city_graybox::walls::openings(def, &spaces);
+        let (stairs, stair_findings) = city_graybox::stairs::stairs(def, &spaces, &openings);
+        findings.extend(opening_findings);
+        findings.extend(stair_findings);
+        findings.sort();
+        findings.dedup();
+        let mut footprints: BTreeMap<PlaceId, BTreeSet<PlanRect>> = BTreeMap::new();
+        for st in &stairs {
+            for place in [st.lower, st.upper] {
+                footprints.entry(place).or_default().insert(st.footprint);
+            }
+        }
         let mut places = BTreeMap::new();
         for s in spaces {
             let kind = layout.place_meta(s.place).map_or("", |m| m.kind.as_str());
+            let blocked = footprints
+                .remove(&s.place)
+                .unwrap_or_default()
+                .iter()
+                .map(|r| place_rect(r, s.floor))
+                .collect();
             places.insert(
                 s.place,
                 ScenePlace {
                     place: s.place,
                     name: place_name(&s.key, kind).to_owned(),
                     rect: place_rect(&s.rect, s.floor),
+                    blocked,
                     key: s.key,
                     building: s.building,
                     floor: s.floor,
@@ -208,6 +247,12 @@ impl SceneLayout {
         self.portals.iter()
     }
 
+    /// Fester Standpunkt von `agent` an `place` (mit Rechteck), frei von
+    /// Treppen.
+    pub fn standpoint(&self, agent: AgentId, place: PlaceId) -> Option<Vec3> {
+        Some(standpoint(agent, self.places.get(&place)?.area()))
+    }
+
     /// Günstigste Kante `from → to` des Ortsgraphen.
     pub fn edge(&self, from: PlaceId, to: PlaceId) -> Option<SceneEdge> {
         self.edges.get(&(from, to)).copied()
@@ -232,8 +277,8 @@ impl SceneLayout {
             .unwrap_or(EdgeKind::Door);
         Some(leg_polyline(
             agent,
-            (from, &a.rect),
-            (to, &b.rect),
+            a.area(),
+            b.area(),
             kind,
             portal.and_then(|p| p.position),
         ))

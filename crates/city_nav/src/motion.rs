@@ -7,7 +7,8 @@
 //! Aufstufen in der Simulation gelten.
 //!
 //! - **Standpunkt** [`standpoint`]: je (Agent, Ort) ein fester Punkt nahe dem
-//!   Mittelpunkt des Rechtecks, unabhängig davon, wer sonst im Raum ist.
+//!   Mittelpunkt des Rechtecks, unabhängig davon, wer sonst im Raum ist, und
+//!   nie auf einer gesperrten Fläche ([`PlaceArea::blocked`], Treppen).
 //! - **Kantenweg** [`leg_polyline`]: Standpunkt → Portalpunkt → Standpunkt.
 //!   Das ist bis auf den Versatz die Strecke, nach der die Kante bezahlt wird
 //!   (Mittelpunkt → Portal → Mittelpunkt, [`portal_distance_m`]).
@@ -31,6 +32,10 @@ pub const STANDPOINT_STEP_M: f32 = 0.25;
 /// Mindestabstand des Standpunkts vom Rand des Rechtecks: Kapselradius 0,3 m
 /// plus halbe Wanddicke 0,1 m, aufgerundet auf das Raster.
 pub const STANDPOINT_MARGIN_M: f32 = 0.5;
+
+/// Mindestabstand des Standpunkts von einer gesperrten Fläche
+/// ([`PlaceArea::blocked`]): der Kapselradius.
+pub const STANDPOINT_CLEARANCE_M: f32 = 0.3;
 
 /// Höhe der Bodenoberkante eines Stockwerks in Metern.
 pub fn floor_y(floor: i8) -> f32 {
@@ -94,31 +99,113 @@ pub const fn splitmix64(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-/// Versatz in Rasterschritten für eine Achse mit halber Ausdehnung `half`:
-/// gleichverteilt in `[-n, n]`, `n` so groß, dass der Standpunkt höchstens
-/// [`STANDPOINT_MAX_OFFSET_M`] vom Mittelpunkt und mindestens
-/// [`STANDPOINT_MARGIN_M`] vom Rand entfernt liegt.
-fn axis_offset(bits: u32, half: f64) -> f32 {
-    let room = (half - f64::from(STANDPOINT_MARGIN_M))
-        .min(f64::from(STANDPOINT_MAX_OFFSET_M))
-        .max(0.0);
-    let n = (room / f64::from(STANDPOINT_STEP_M)).floor() as u32;
-    let k = i64::from(bits % (2 * n + 1)) - i64::from(n);
-    k as f32 * STANDPOINT_STEP_M
+/// Ein Ort für [`standpoint`] und [`leg_polyline`]: Rechteck und die
+/// Flächen darin, auf denen niemand steht.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaceArea<'a> {
+    pub place: PlaceId,
+    pub rect: &'a PlaceRect,
+    /// Grundflächen, auf denen kein Standpunkt liegen darf (Treppenläufe
+    /// und Treppenlöcher im Boden); ihr Stockwerk zählt nicht. Leer für die
+    /// meisten Orte.
+    pub blocked: &'a [PlaceRect],
+}
+
+impl<'a> PlaceArea<'a> {
+    /// Ort ohne gesperrte Flächen.
+    pub const fn open(place: PlaceId, rect: &'a PlaceRect) -> Self {
+        Self {
+            place,
+            rect,
+            blocked: &[],
+        }
+    }
+}
+
+/// Halbe Zahl der Rasterschritte für eine Achse mit halber Ausdehnung
+/// `half`: höchstens [`STANDPOINT_MAX_OFFSET_M`] vom Mittelpunkt (ohne
+/// Grenze mit `limit = None`) und mindestens [`STANDPOINT_MARGIN_M`] vom
+/// Rand.
+fn axis_steps(half: f64, limit: Option<f32>) -> i64 {
+    let mut room = half - f64::from(STANDPOINT_MARGIN_M);
+    if let Some(limit) = limit {
+        room = room.min(f64::from(limit));
+    }
+    (room.max(0.0) / f64::from(STANDPOINT_STEP_M)).floor() as i64
+}
+
+/// Rasterschritt `k` in `[-n, n]` aus 32 Bit, gleichverteilt.
+fn axis_pick(bits: u32, n: i64) -> i64 {
+    i64::from(bits) % (2 * n + 1) - n
+}
+
+/// Liegt `(x, z)` frei, also mehr als [`STANDPOINT_CLEARANCE_M`] von jeder
+/// gesperrten Fläche entfernt (je Achse, wie ein Quadrat um die Kapsel)?
+fn is_free(x: f64, z: f64, blocked: &[PlaceRect]) -> bool {
+    let c = f64::from(STANDPOINT_CLEARANCE_M);
+    blocked.iter().all(|b| {
+        x <= f64::from(b.min_x) - c
+            || x >= f64::from(b.max_x) + c
+            || z <= f64::from(b.min_z) - c
+            || z >= f64::from(b.max_z) + c
+    })
 }
 
 /// Fester Standpunkt `p(agent, place)` im Rechteck auf der Bodenoberkante:
 /// Mittelpunkt plus ein Versatz von höchstens 1,5 m je Achse, auf 0,25 m
 /// gerastert, aus SplitMix64 über `(AgentId, PlaceId)`. Er hängt nicht davon
 /// ab, wer sonst im Raum ist.
-pub fn standpoint(agent: AgentId, place: PlaceId, rect: &PlaceRect) -> Vec3 {
-    let h = splitmix64((u64::from(agent.raw()) << 32) | u64::from(place.raw()));
+///
+/// Gesperrte Flächen ([`PlaceArea::blocked`]): Liegt der Rasterpunkt aus dem
+/// Hash zu nah an einer, fällt die Wahl gleichverteilt (zweiter
+/// SplitMix64-Schritt) auf einen freien Rasterpunkt im selben Feld von
+/// ±1,5 m. Ist dort keiner frei, nimmt er den freien Rasterpunkt im ganzen
+/// Rechteck, der dem Mittelpunkt am nächsten liegt (Gleichstand: kleineres
+/// `z`, dann kleineres `x`); gibt es keinen, den Mittelpunkt. Ohne gesperrte
+/// Fläche ist das Ergebnis dasselbe wie ohne diese Regel.
+pub fn standpoint(agent: AgentId, area: PlaceArea<'_>) -> Vec3 {
+    let rect = area.rect;
+    let h = splitmix64((u64::from(agent.raw()) << 32) | u64::from(area.place.raw()));
     let (cx, cz) = rect.center_plan();
     let half_x = (f64::from(rect.max_x) - f64::from(rect.min_x)) * 0.5;
     let half_z = (f64::from(rect.max_z) - f64::from(rect.min_z)) * 0.5;
-    let dx = axis_offset(h as u32, half_x);
-    let dz = axis_offset((h >> 32) as u32, half_z);
-    Vec3::new(cx as f32 + dx, floor_y(rect.floor), cz as f32 + dz)
+    let step = f64::from(STANDPOINT_STEP_M);
+    let at = |kx: i64, kz: i64| (cx + kx as f64 * step, cz + kz as f64 * step);
+    let point = |kx: i64, kz: i64| {
+        // Versatz in `f32` wie vor der Regel für gesperrte Flächen.
+        Vec3::new(
+            cx as f32 + kx as f32 * STANDPOINT_STEP_M,
+            floor_y(rect.floor),
+            cz as f32 + kz as f32 * STANDPOINT_STEP_M,
+        )
+    };
+    let limit = Some(STANDPOINT_MAX_OFFSET_M);
+    let (nx, nz) = (axis_steps(half_x, limit), axis_steps(half_z, limit));
+    let (kx, kz) = (axis_pick(h as u32, nx), axis_pick((h >> 32) as u32, nz));
+    let free = |(kx, kz): (i64, i64)| {
+        let (x, z) = at(kx, kz);
+        is_free(x, z, area.blocked)
+    };
+    if area.blocked.is_empty() || free((kx, kz)) {
+        return point(kx, kz);
+    }
+    // Freie Rasterpunkte im Feld, Zeile für Zeile.
+    let cells =
+        |nx: i64, nz: i64| (-nz..=nz).flat_map(move |kz| (-nx..=nx).map(move |kx| (kx, kz)));
+    let count = cells(nx, nz).filter(|&c| free(c)).count() as u64;
+    if count > 0 {
+        let pick = splitmix64(h) % count;
+        let (kx, kz) = cells(nx, nz)
+            .filter(|&c| free(c))
+            .nth(pick as usize)
+            .expect("pick < count");
+        return point(kx, kz);
+    }
+    let (wx, wz) = (axis_steps(half_x, None), axis_steps(half_z, None));
+    cells(wx, wz)
+        .filter(|&c| free(c))
+        .min_by_key(|&(kx, kz)| (kx * kx + kz * kz, kz, kx))
+        .map_or_else(|| point(0, 0), |(kx, kz)| point(kx, kz))
 }
 
 /// Euklidischer Abstand über `sqrt` (korrekt gerundet), nicht `hypot`, wie
@@ -231,13 +318,13 @@ fn lerp(a: f32, b: f32, s: f32) -> f32 {
 /// den ganzen Weg; der Portalpunkt liegt auf dieser Geraden.
 pub fn leg_polyline(
     agent: AgentId,
-    (from, from_rect): (PlaceId, &PlaceRect),
-    (to, to_rect): (PlaceId, &PlaceRect),
+    from: PlaceArea<'_>,
+    to: PlaceArea<'_>,
     kind: EdgeKind,
     portal: Option<(f32, f32)>,
 ) -> Leg {
-    let start = standpoint(agent, from, from_rect);
-    let end = standpoint(agent, to, to_rect);
+    let start = standpoint(agent, from);
+    let end = standpoint(agent, to);
     let (px, pz) = portal.unwrap_or(((start.x + end.x) * 0.5, (start.z + end.z) * 0.5));
     let mut mid = Vec3::new(px, start.y, pz);
     let lengths = [horizontal_length(start, mid), horizontal_length(mid, end)];
@@ -341,9 +428,9 @@ mod tests {
             let mut seen = std::collections::BTreeSet::new();
             for agent in 0..200 {
                 let place = PlaceId(i as u32 * 31 + 5);
-                let p = standpoint(AgentId(agent), place, rect);
+                let p = standpoint(AgentId(agent), PlaceArea::open(place, rect));
                 // Fest und zustandslos.
-                assert_eq!(p, standpoint(AgentId(agent), place, rect));
+                assert_eq!(p, standpoint(AgentId(agent), PlaceArea::open(place, rect)));
                 assert_eq!(p.y, floor_y(rect.floor));
                 let (dx, dz) = (p.x - c.x, p.z - c.z);
                 assert!(dx.abs() <= STANDPOINT_MAX_OFFSET_M && dz.abs() <= STANDPOINT_MAX_OFFSET_M);
@@ -379,12 +466,18 @@ mod tests {
         // ±1,0 m im 3 m breiten Bad.
         let street = grid(0, 6, 132, 14, 0);
         let max = (0..500)
-            .map(|a| (standpoint(AgentId(a), PlaceId(1), &street).x - street.center().x).abs())
+            .map(|a| {
+                (standpoint(AgentId(a), PlaceArea::open(PlaceId(1), &street)).x - street.center().x)
+                    .abs()
+            })
             .fold(0.0_f32, f32::max);
         assert_eq!(max, 1.5);
         let bath = grid(10, -10, 6, 10, 2);
         let max = (0..500)
-            .map(|a| (standpoint(AgentId(a), PlaceId(1), &bath).x - bath.center().x).abs())
+            .map(|a| {
+                (standpoint(AgentId(a), PlaceArea::open(PlaceId(1), &bath)).x - bath.center().x)
+                    .abs()
+            })
             .fold(0.0_f32, f32::max);
         assert_eq!(max, 1.0);
     }
@@ -392,14 +485,86 @@ mod tests {
     #[test]
     fn standpoint_depends_on_agent_and_place() {
         let rect = grid(0, -24, 16, 14, 2);
-        let a = standpoint(AgentId(1), PlaceId(10), &rect);
+        let a = standpoint(AgentId(1), PlaceArea::open(PlaceId(10), &rect));
         let distinct_agents = (2..40)
-            .filter(|&n| standpoint(AgentId(n), PlaceId(10), &rect) != a)
+            .filter(|&n| standpoint(AgentId(n), PlaceArea::open(PlaceId(10), &rect)) != a)
             .count();
         let distinct_places = (11..50)
-            .filter(|&n| standpoint(AgentId(1), PlaceId(n), &rect) != a)
+            .filter(|&n| standpoint(AgentId(1), PlaceArea::open(PlaceId(n), &rect)) != a)
             .count();
         assert!(distinct_agents > 30 && distinct_places > 30);
+    }
+
+    /// Treppenhaus 4 × 12 m mit der Treppe von Haus A (x 9,5–11,9,
+    /// z −7,7…−4,3): Kein Standpunkt liegt auf der Treppe oder näher als der
+    /// Kapselradius daran; wer ohnehin frei stand, bleibt, wo er war.
+    #[test]
+    fn standpoint_avoids_blocked_areas() {
+        let well = grid(16, -24, 8, 24, 0);
+        let stairs = [PlaceRect::new(9.5, -7.7, 11.9, -4.3, 0)];
+        let c = well.center();
+        let (mut kept, mut moved) = (0, 0);
+        for agent in 0..1_000 {
+            let open = standpoint(AgentId(agent), PlaceArea::open(PlaceId(9), &well));
+            let area = PlaceArea {
+                place: PlaceId(9),
+                rect: &well,
+                blocked: &stairs,
+            };
+            let p = standpoint(AgentId(agent), area);
+            assert_eq!(p, standpoint(AgentId(agent), area), "zustandslos");
+            let s = &stairs[0];
+            let r = STANDPOINT_CLEARANCE_M;
+            assert!(
+                p.x <= s.min_x - r
+                    || p.x >= s.max_x + r
+                    || p.z <= s.min_z - r
+                    || p.z >= s.max_z + r,
+                "{agent}: {p:?} auf der Treppe"
+            );
+            assert!(well.contains_plan(p, 0.0));
+            let (dx, dz) = (p.x - c.x, p.z - c.z);
+            assert!(dx.abs() <= STANDPOINT_MAX_OFFSET_M && dz.abs() <= STANDPOINT_MAX_OFFSET_M);
+            assert_eq!((dx / STANDPOINT_STEP_M).fract(), 0.0);
+            assert_eq!((dz / STANDPOINT_STEP_M).fract(), 0.0);
+            assert_eq!(p.y, open.y);
+            let open_is_free = open.x <= s.min_x - r
+                || open.x >= s.max_x + r
+                || open.z <= s.min_z - r
+                || open.z >= s.max_z + r;
+            if open_is_free {
+                assert_eq!(p, open, "{agent}: frei und trotzdem versetzt");
+                kept += 1;
+            } else {
+                moved += 1;
+            }
+        }
+        assert!(kept > 100 && moved > 100, "{kept} / {moved}");
+    }
+
+    #[test]
+    fn standpoint_falls_back_outside_the_offset_field() {
+        // 1 × 8 m, die Mitte z 2…6 ganz gesperrt: Im Feld ±1,5 m ist nichts
+        // frei. Nächster freier Rasterpunkt: z = 4 ∓ 2,5, bei Gleichstand das
+        // kleinere z.
+        let rect = grid(0, 0, 2, 16, 0);
+        let block = [PlaceRect::new(0.0, 2.0, 1.0, 6.0, 0)];
+        for agent in 0..50 {
+            let area = PlaceArea {
+                place: PlaceId(3),
+                rect: &rect,
+                blocked: &block,
+            };
+            assert_eq!(standpoint(AgentId(agent), area), Vec3::new(0.5, 0.0, 1.5));
+        }
+        // Alles gesperrt: Mittelpunkt.
+        let all = [PlaceRect::new(-1.0, -1.0, 2.0, 9.0, 0)];
+        let area = PlaceArea {
+            place: PlaceId(3),
+            rect: &rect,
+            blocked: &all,
+        };
+        assert_eq!(standpoint(AgentId(1), area), rect.center());
     }
 
     /// Kosten aus `tools/edges.py` (Entwurf M3 §1.4, gleiche Formel wie
@@ -529,8 +694,8 @@ mod tests {
         let bath = grid(10, -10, 6, 10, 2);
         leg_polyline(
             AGENT,
-            (PlaceId(3), &living),
-            (PlaceId(4), &bath),
+            PlaceArea::open(PlaceId(3), &living),
+            PlaceArea::open(PlaceId(4), &bath),
             EdgeKind::Door,
             Some((6.5, -5.0)),
         )
@@ -541,8 +706,8 @@ mod tests {
         let living = grid(0, -24, 16, 14, 2);
         let bath = grid(10, -10, 6, 10, 2);
         let leg = door_leg();
-        let start = standpoint(AGENT, PlaceId(3), &living);
-        let end = standpoint(AGENT, PlaceId(4), &bath);
+        let start = standpoint(AGENT, PlaceArea::open(PlaceId(3), &living));
+        let end = standpoint(AGENT, PlaceArea::open(PlaceId(4), &bath));
         assert_eq!(point_on_leg(&leg, 0.0).position, start);
         assert_eq!(point_on_leg(&leg, 1.0).position, end);
         // Begrenzt außerhalb von [0, 1].
@@ -599,8 +764,8 @@ mod tests {
         let lower = grid(16, -24, 8, 24, 1);
         let leg = leg_polyline(
             AGENT,
-            (PlaceId(20), &upper),
-            (PlaceId(21), &lower),
+            PlaceArea::open(PlaceId(20), &upper),
+            PlaceArea::open(PlaceId(21), &lower),
             EdgeKind::Stairs,
             Some((10.0, -6.0)),
         );
@@ -633,8 +798,8 @@ mod tests {
         let upper = grid(0, 0, 2, 2, 1);
         let leg = leg_polyline(
             AGENT,
-            (PlaceId(1), &lower),
-            (PlaceId(2), &upper),
+            PlaceArea::open(PlaceId(1), &lower),
+            PlaceArea::open(PlaceId(2), &upper),
             EdgeKind::Stairs,
             Some((0.5, 0.5)),
         );
@@ -650,8 +815,8 @@ mod tests {
         let b = grid(20, 0, 20, 10, 0);
         let leg = leg_polyline(
             AGENT,
-            (PlaceId(1), &a),
-            (PlaceId(2), &b),
+            PlaceArea::open(PlaceId(1), &a),
+            PlaceArea::open(PlaceId(2), &b),
             EdgeKind::Sidewalk,
             None,
         );

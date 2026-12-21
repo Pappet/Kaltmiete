@@ -6,13 +6,14 @@
 use city_content::{AccessContext, Registry};
 use city_core::{AgentId, PlaceId, SimTime, Vec3};
 use city_nav::EdgeKind;
-use city_nav::motion::{Leg, floor_y, standpoint};
+use city_nav::motion::{Leg, STANDPOINT_CLEARANCE_M, STANDPOINT_MAX_OFFSET_M, floor_y, standpoint};
 use city_scene::{AgentVisual, Scene, SceneLayout, VisualState, scene, scene_time};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    ActiveInteraction, CurrentTask, Identity, Location, PlaceIndex, SimWorld, TaskPhase,
+    ActiveInteraction, CurrentTask, Identity, Location, PlaceIndex, SimWorld, TaskEventKind,
+    TaskPhase,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const DISTRICT: &str = "mini";
@@ -156,7 +157,7 @@ fn leg_position_is_continuous() {
         let before = at(&registry, &sim, &layout, scene_time(sim.now(), 1.0 - EPS));
         let before = visual(&before, agent).expect("sichtbar").position;
         // Kurz vor der Ankunft fast am Standpunkt des Zielorts.
-        let target = standpoint(agent, tr.next, &layout.place(tr.next).unwrap().rect);
+        let target = layout.standpoint(agent, tr.next).unwrap();
         assert!(
             dist(before, target) < 0.01,
             "Kante {edge}: {before:?} statt {target:?}"
@@ -177,38 +178,134 @@ fn leg_position_is_continuous() {
     }
 }
 
-/// Zusatz zu Nr. 1: An jeder Tick-Grenze eines Morgens (Aufbruch, Kanten,
-/// Ankunft) bleiben alle sichtbaren Kapseln stetig, sofern sie im Ort
-/// bleiben oder über eine Kante wechseln.
+/// Zusatz zu Nr. 1: An jeder Tick-Grenze der ersten drei Tage (Mo–Mi)
+/// bleiben alle sichtbaren Kapseln stetig. Einzige Ausnahme ist ein Abbruch
+/// unterwegs (`InterruptedBy`/`Aborted` im selben Tick): Die Simulation lässt
+/// den Agenten am Ausgangsort (`Location`), die Kapsel springt von der Kante
+/// auf ihren Standpunkt dort (Notiz 0034, „Folgen“). Mit Seed 1 geschieht
+/// das genau einmal: Mi 07:50, Peter Schwarz, auf dem Weg zum Ofen von einer
+/// wartenden Kundin unterbrochen.
 #[test]
 fn every_capsule_is_continuous_across_ticks() {
     let (registry, mut sim, layout) = setup();
-    sim.run_until(SimTime::at(1, 4, 0), true);
-    let end = SimTime::at(1, 6, 0);
-    let mut moved = 0;
+    let end = SimTime::at(3, 0, 0);
+    sim.drain_task_events();
+    let (mut moved, mut aborted_jumps) = (0_u64, Vec::new());
     while sim.now() < end {
         let before = at(&registry, &sim, &layout, scene_time(sim.now(), 1.0 - EPS));
         sim.step();
+        let events = sim.drain_task_events();
         let after = at(&registry, &sim, &layout, scene_time(sim.now(), EPS));
+        // Je Agent: Abbruch in diesem Tick?
+        let aborted: BTreeSet<AgentId> = events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.kind,
+                    TaskEventKind::Aborted(_) | TaskEventKind::InterruptedBy { .. }
+                )
+            })
+            .map(|e| e.agent)
+            .collect();
         for a in &after.agents {
             let Some(b) = visual(&before, a.agent) else {
                 continue;
             };
             let d = dist(a.position, b.position);
-            assert!(
-                d < 0.01,
-                "{} bei Tick {}: Sprung um {d} m ({} → {})",
-                a.agent,
-                sim.now().ticks(),
-                b.label,
-                a.label
-            );
+            if d >= 0.01 {
+                assert!(
+                    aborted.contains(&a.agent)
+                        && matches!(b.state, VisualState::Travelling { .. })
+                        && !matches!(a.state, VisualState::Travelling { .. }),
+                    "{} bei Tick {}: Sprung um {d} m ({} → {})",
+                    a.agent,
+                    sim.now().ticks(),
+                    b.label,
+                    a.label
+                );
+                // Nach dem Abbruch am Standpunkt des Ausgangsorts.
+                assert_eq!(a.place, b.place);
+                assert_eq!(Some(a.position), layout.standpoint(a.agent, a.place));
+                aborted_jumps.push((sim.now().ticks(), a.agent));
+            }
             if a.position != b.position {
                 moved += 1;
             }
         }
     }
-    assert!(moved > 1_000, "zu wenig Bewegung: {moved}");
+    assert!(moved > 10_000, "zu wenig Bewegung: {moved}");
+    let baker = agents(&sim)
+        .into_iter()
+        .find(|&a| {
+            let world = sim.world();
+            let id = world
+                .get::<Identity>(world.resource::<AgentIndex>().0[&a])
+                .unwrap();
+            id.first_name == "Peter" && id.last_name == "Schwarz"
+        })
+        .unwrap();
+    // Tick 402 056 ist der Zustand nach dem Tick Mi 07:50:27,5.
+    assert_eq!(aborted_jumps, [(402_056, baker)]);
+    assert_eq!(SimTime::from_ticks(402_056).hour(), 7);
+}
+
+/// Standpunkte liegen nie auf einer Treppe (Stufen im unteren, Loch im
+/// oberen Ort) und nie näher als der Kapselradius daran; geprüft für alle
+/// Orte mit den Agenten von `mini` und weiteren IDs. Dafür reicht überall
+/// das Feld von ±1,5 m um den Mittelpunkt.
+#[test]
+fn standpoints_keep_off_the_stairs() {
+    let (registry, sim, layout) = setup();
+    let def = registry.district(DISTRICT).unwrap();
+    let graybox = city_graybox::build(def, registry.district_layout(DISTRICT).unwrap());
+    let m = |mm: i32| mm as f32 / 1000.0;
+    // Übereinanderliegende Treppen eines Treppenhauses haben dieselbe
+    // Grundfläche; sie zählt einmal.
+    let mut footprints: BTreeMap<PlaceId, Vec<[f32; 4]>> = BTreeMap::new();
+    for st in &graybox.stairs {
+        let f = st.footprint;
+        let rect = [m(f.x0), m(f.y0), m(f.x1), m(f.y1)];
+        for place in [st.lower, st.upper] {
+            let list = footprints.entry(place).or_default();
+            if !list.contains(&rect) {
+                list.push(rect);
+            }
+        }
+    }
+    assert_eq!(footprints.len(), 10, "Treppenhäuser und Keller");
+    let mut ids = agents(&sim);
+    ids.extend((0..500).map(AgentId));
+    let r = STANDPOINT_CLEARANCE_M;
+    let mut checked = 0;
+    for place in layout.places() {
+        let c = place.rect.center();
+        let stairs = footprints.get(&place.place).map_or(&[][..], Vec::as_slice);
+        assert_eq!(place.blocked.len(), stairs.len(), "{}", place.key);
+        for &agent in &ids {
+            let p = layout.standpoint(agent, place.place).unwrap();
+            assert!(place.rect.contains_plan(p, 0.0));
+            assert!(
+                (p.x - c.x).abs() <= STANDPOINT_MAX_OFFSET_M
+                    && (p.z - c.z).abs() <= STANDPOINT_MAX_OFFSET_M,
+                "{}: {agent} weicht bis an den Rand aus: {p:?}",
+                place.key
+            );
+            for &[x0, z0, x1, z1] in stairs {
+                assert!(
+                    p.x <= x0 - r || p.x >= x1 + r || p.z <= z0 - r || p.z >= z1 + r,
+                    "{}: {agent} bei {p:?} auf der Treppe",
+                    place.key
+                );
+            }
+            if stairs.is_empty() {
+                // Ohne Treppe wie die Formel ohne Sperrflächen.
+                let open = city_nav::motion::PlaceArea::open(place.place, &place.rect);
+                assert_eq!(p, standpoint(agent, open));
+            }
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 72 * ids.len());
 }
 
 /// Nr. 2: Ab `t = leg_arrival` steht die Kapsel am Standpunkt des Zielorts.
@@ -222,7 +319,7 @@ fn leg_ends_at_destination() {
             .find(|(_, tr)| drawn(&layout, tr.from, tr.next))
     });
     let (agent, tr) = found.expect("ein Agent unterwegs");
-    let target = standpoint(agent, tr.next, &layout.place(tr.next).unwrap().rect);
+    let target = layout.standpoint(agent, tr.next).unwrap();
     let arrival = tr.leg_arrival.ticks() as f64;
     for t in [arrival, arrival + 0.5, arrival + 100.0] {
         let s = at(&registry, &sim, &layout, t);
@@ -325,7 +422,7 @@ fn edge_cost_matches_execution() {
             portals += 1;
         }
     }
-    // Jede gerichtete Kante genau einmal; 89 Portale in mini.ron, davon 3
+    // Jede gerichtete Kante genau einmal; 80 Portale in mini.ron, davon 3
     // Tram (beide Richtungen).
     let def = registry.district(DISTRICT).unwrap();
     assert_eq!(edges, 2 * def.portals.len());

@@ -9,9 +9,9 @@
 //! - **Rein und ohne Zustand.** Gelesen wird wie im Monitor über
 //!   `AgentIndex` und `world.get` (`Location`, `CurrentTask`,
 //!   `ActiveInteraction`, `Identity`, `Role`); geschrieben wird nichts.
-//! - **Geometrie aus `city_nav::motion`.** Standpunkt je (Agent, Ort) und
-//!   Kantenweg Standpunkt → Portalpunkt → Standpunkt; dieselben Formeln
-//!   nutzt ab 3.5 die Simulation beim Aufstufen.
+//! - **Geometrie aus `city_nav::motion`.** Standpunkt je (Agent, Ort), nie
+//!   auf einer Treppe, und Kantenweg Standpunkt → Portalpunkt → Standpunkt;
+//!   dieselben Formeln nutzt ab 3.5 die Simulation beim Aufstufen.
 //! - **Unsichtbar** sind Agenten an abstrakten Orten (Außenwelt) und auf
 //!   Tram-Kanten; sie zählen in [`SceneCounters::outside`].
 //!
@@ -255,7 +255,7 @@ pub fn scene(
         let interaction = world.get::<ActiveInteraction>(entity);
 
         let at_rest = |state| {
-            let position = standpoint(agent, place, &here.rect);
+            let position = standpoint(agent, here.area());
             let yaw = yaw_of(sub(here.rect.center(), position)).unwrap_or(0.0);
             (position, yaw, here.floor, here.building.clone(), state)
         };
