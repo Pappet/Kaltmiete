@@ -78,6 +78,9 @@ pub enum Finding {
     OpeningExceedsEdge { a: String, b: String },
     /// Eine Öffnung liegt in keiner Wand (z. B. Tür zwischen Außenzonen).
     OpeningWithoutWall { a: String, b: String },
+    /// Eine Öffnung liegt bündig am Ende einer Wandlinie oder wird von einer
+    /// Querwand angeschnitten (Tür in der Ecke).
+    OpeningAtCorner { a: String, b: String },
     /// Treppe zwischen nicht benachbarten Stockwerken (keine Geometrie).
     StairsSkipFloors { a: String, b: String },
     /// Die Rechtecke der beiden Räume einer Treppe überlappen nicht.
@@ -113,6 +116,9 @@ impl fmt::Display for Finding {
             }
             Finding::OpeningWithoutWall { a, b } => {
                 write!(f, "Öffnung {a} ↔ {b} liegt in keiner Wand")
+            }
+            Finding::OpeningAtCorner { a, b } => {
+                write!(f, "Öffnung {a} ↔ {b} stößt an eine Ecke oder Querwand")
             }
             Finding::StairsSkipFloors { a, b } => {
                 write!(
@@ -200,16 +206,25 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
     findings.extend(stair_findings);
 
     let mut boxes = Vec::new();
+    let half_wall = walls::WALL_THICKNESS_MM / 2;
     // Böden und Decken je Ort, ausgespart über den Treppen: Decke des
-    // unteren, Boden des oberen Stockwerks.
+    // unteren, Boden des oberen Stockwerks. Der Boden deckt das ganze
+    // Rechteck (er schließt die Wandlinie unter den Türöffnungen), die Decke
+    // nur die Fläche innerhalb der Wände, damit sich ihre Oberseite nicht mit
+    // der Wandoberkante überdeckt.
     for s in &spaces {
         let top = floor_elevation_mm(s.floor);
+        // Sortiert, damit die Zerlegung nicht von der Portal-Reihenfolge
+        // abhängt.
         let cut = |floor: i8| -> Vec<PlanRect> {
-            stairs
+            let mut cuts: Vec<PlanRect> = stairs
                 .iter()
                 .filter(|st| st.floor == floor)
                 .filter_map(|st| st.footprint.intersect(&s.rect))
-                .collect()
+                .collect();
+            cuts.sort_unstable();
+            cuts.dedup();
+            cuts
         };
         for rect in s.rect.subtract(&cut(s.floor - 1)) {
             boxes.push(GrayBox::over(
@@ -226,7 +241,7 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
             continue;
         }
         let ceiling = top + CLEAR_HEIGHT_MM;
-        for rect in s.rect.subtract(&cut(s.floor)) {
+        for rect in s.rect.grow(-half_wall).subtract(&cut(s.floor)) {
             boxes.push(GrayBox::over(
                 BoxKind::Ceiling,
                 s.building.as_deref(),
@@ -243,7 +258,8 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
         boxes.extend(stair.boxes());
     }
 
-    // Lücken: geschlossene Blöcke, ihre Kanten gehen in die Wände ein.
+    // Lücken: geschlossene Blöcke innerhalb der Wände, ihre Kanten gehen in
+    // die Wände ein. Höhe wie die Wände: ein Stockwerk.
     let hulls = hull::hulls(&spaces);
     let holes = hull::holes(&spaces, &hulls);
     for hole in &holes {
@@ -253,8 +269,8 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
             Some(&hole.building),
             hole.floor,
             None,
-            hole.rect,
-            base - SLAB_MM,
+            hole.rect.grow(-half_wall),
+            base + walls::WALL_BOTTOM_MM,
             base + walls::WALL_HEIGHT_MM,
         ));
     }

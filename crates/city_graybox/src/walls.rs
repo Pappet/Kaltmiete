@@ -1,7 +1,9 @@
 //! Wände mit Türöffnungen (Notiz 0033, Entwurf M3 §1.3).
 //!
 //! Wände stehen **mittig auf jeder Rechteckkante** eines Raums, 0,2 m dick,
-//! von der Bodenoberkante bis zur Oberkante der Decke. Je Gebäude und
+//! von der Unterkante der Bodenplatte bis zur Oberkante der Decke. So
+//! schließen die Wände übereinanderliegender Stockwerke lückenlos aneinander
+//! (keine Fuge in der Fassade auf Höhe der Bodenplatte). Je Gebäude und
 //! Stockwerk werden die Kanten aller Räume (und der Lücken, siehe `hull`)
 //! auf derselben Linie vereinigt; eine gemeinsame Kante zweier Räume ergibt so
 //! **eine** Wand. Außenzonen tragen keine Kanten bei: Zwischen zwei
@@ -11,6 +13,10 @@
 //! Je Portal der Art `Door` oder `Passage` entsteht eine Öffnung von
 //! 1,0 × 2,1 m, mittig auf der Portalposition, auf der gemeinsamen Kante der
 //! beiden Rechtecke. Über der Öffnung liegt ein Sturz bis zur Wandoberkante.
+//! Die Öffnung beginnt an der Bodenoberkante; darunter schließen die
+//! Bodenplatten der beiden Orte, die bis zur Kante reichen, die Wandlinie
+//! (kein eigenes Schwellenstück, dessen Oberseite mit den Böden flimmern
+//! würde).
 //!
 //! **Eckregel:** Wandabschnitte entlang Welt-X reichen an den Enden einer
 //! vereinigten Linie um die halbe Wandstärke darüber hinaus, Abschnitte
@@ -37,6 +43,10 @@ pub const DOOR_APRON_MM: i32 = 900;
 /// damit bei ausgeblendeten Decken kein Schlitz unter dem nächsten Boden
 /// bleibt.
 pub const WALL_HEIGHT_MM: i32 = crate::coords::FLOOR_HEIGHT_MM - SLAB_MM;
+
+/// Wandunterkante relativ zur Bodenoberkante: die Unterkante der Bodenplatte.
+/// Zusammen mit [`WALL_HEIGHT_MM`] ist eine Wand genau ein Stockwerk hoch.
+pub const WALL_BOTTOM_MM: i32 = -SLAB_MM;
 
 /// Richtung einer Wand (und ihrer Öffnungen) in der Welt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -246,7 +256,10 @@ fn merge(mut intervals: Vec<(i32, i32)>) -> Vec<(i32, i32)> {
 }
 
 /// Wand- und Sturz-Boxen je Gebäude und Stockwerk. Meldet Öffnungen, die in
-/// keiner Wand liegen (z. B. eine Tür zwischen zwei Außenzonen).
+/// keiner Wand liegen (z. B. eine Tür zwischen zwei Außenzonen), und
+/// Öffnungen an einer Ecke: bündig am Ende einer Wandlinie (dort fehlte die
+/// Eckverlängerung, es bliebe ein senkrechter Spalt) oder von einer Querwand
+/// angeschnitten.
 pub fn walls(sources: &[WallSource<'_>], openings: &[Opening]) -> (Vec<GrayBox>, Vec<Finding>) {
     type LineKey<'a> = (&'a str, i8, WallAxis, i32);
     let mut lines: BTreeMap<LineKey<'_>, Vec<(i32, i32)>> = BTreeMap::new();
@@ -268,9 +281,10 @@ pub fn walls(sources: &[WallSource<'_>], openings: &[Opening]) -> (Vec<GrayBox>,
     let half = WALL_THICKNESS_MM / 2;
     let mut boxes = Vec::new();
     let mut used = vec![false; openings.len()];
+    let mut at_corner = vec![false; openings.len()];
     for ((building, floor, axis, line), intervals) in lines {
         let base = floor_elevation_mm(floor);
-        let top = base + WALL_HEIGHT_MM;
+        let (bottom, top) = (base + WALL_BOTTOM_MM, base + WALL_HEIGHT_MM);
         let mut push = |from: i32, to: i32, y0: i32| {
             let edge = Edge {
                 axis,
@@ -312,28 +326,38 @@ pub fn walls(sources: &[WallSource<'_>], openings: &[Opening]) -> (Vec<GrayBox>,
             let mut cursor = start;
             for (i, from, to) in cuts {
                 used[i] = true;
+                at_corner[i] = from == start || to == end;
                 if from > cursor {
-                    push(ext(cursor, start, -half), from, base);
+                    push(ext(cursor, start, -half), from, bottom);
                 }
                 if to > cursor.max(from) {
-                    push(cursor.max(from), to, base + openings[i].height_mm);
+                    // Auch der Sturz bekommt an den Linienenden die
+                    // Eckverlängerung.
+                    push(
+                        ext(cursor.max(from), start, -half),
+                        ext(to, end, half),
+                        base + openings[i].height_mm,
+                    );
                 }
                 cursor = cursor.max(to);
             }
             if cursor < end {
-                push(ext(cursor, start, -half), ext(end, end, half), base);
+                push(ext(cursor, start, -half), ext(end, end, half), bottom);
             }
         }
     }
-    let findings = openings
-        .iter()
-        .zip(used)
-        .filter(|(_, used)| !used)
-        .map(|(o, _)| Finding::OpeningWithoutWall {
-            a: o.a_key.clone(),
-            b: o.b_key.clone(),
-        })
-        .collect();
+    let mut findings = Vec::new();
+    for (i, o) in openings.iter().enumerate() {
+        let (a, b) = (o.a_key.clone(), o.b_key.clone());
+        if !used[i] {
+            findings.push(Finding::OpeningWithoutWall { a, b });
+            continue;
+        }
+        let clearance = o.clearance();
+        if at_corner[i] || boxes.iter().any(|w| w.intersects(&clearance)) {
+            findings.push(Finding::OpeningAtCorner { a, b });
+        }
+    }
     (boxes, findings)
 }
 

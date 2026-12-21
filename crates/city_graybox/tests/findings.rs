@@ -106,18 +106,52 @@ fn door_off_the_shared_edge_is_a_finding() {
 #[test]
 fn door_at_the_end_of_the_edge_is_shortened() {
     let gb = build(&two_rooms(door("west", "east", 4.0, -0.2)));
+    // Gekürzt bis ans Ende der Wandlinie: Dort stößt die Öffnung an die
+    // Außenwand zur Straße.
     assert_eq!(
         gb.findings,
-        vec![Finding::OpeningExceedsEdge {
-            a: "west".into(),
-            b: "east".into(),
-        }]
+        vec![
+            Finding::OpeningExceedsEdge {
+                a: "west".into(),
+                b: "east".into(),
+            },
+            Finding::OpeningAtCorner {
+                a: "west".into(),
+                b: "east".into(),
+            },
+        ]
     );
     let o = gb
         .openings
         .iter()
         .find(|o| o.a_key == "west" && o.b_key == "east");
     assert_eq!(o.unwrap().width_mm(), 700);
+}
+
+/// Eine Tür bündig an der Hausecke (Öffnung x 0–1 m auf der Südwand) ergibt
+/// einen Befund, ebenso eine Tür bündig an einer Querwand.
+#[test]
+fn door_in_a_corner_is_a_finding() {
+    let mut def = two_rooms(door("west", "east", 4.0, -3.0));
+    def.portals[0] = door("west", "street", 0.5, 0.0);
+    let gb = build(&def);
+    assert_eq!(
+        gb.findings,
+        vec![Finding::OpeningAtCorner {
+            a: "west".into(),
+            b: "street".into(),
+        }]
+    );
+    let mut def = two_rooms(door("west", "east", 4.0, -3.0));
+    def.portals[0] = door("west", "street", 3.5, 0.0);
+    let gb = build(&def);
+    assert_eq!(
+        gb.findings,
+        vec![Finding::OpeningAtCorner {
+            a: "west".into(),
+            b: "street".into(),
+        }]
+    );
 }
 
 fn stairs(a: &str, b: &str, x: f32, y: f32) -> PortalDef {

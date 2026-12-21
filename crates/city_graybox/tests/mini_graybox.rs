@@ -80,10 +80,20 @@ fn on_edge(edge: &Edge, along: i32, y: i32) -> [i32; 3] {
     }
 }
 
+fn in_kind(gb: &Graybox, kind: BoxKind, p: [i32; 3]) -> bool {
+    gb.boxes.iter().any(|b| b.kind == kind && b.contains_mm(p))
+}
+
 fn in_wall(gb: &Graybox, p: [i32; 3]) -> bool {
-    gb.boxes
-        .iter()
-        .any(|b| b.kind == BoxKind::Wall && b.contains_mm(p))
+    in_kind(gb, BoxKind::Wall, p)
+}
+
+/// Punkt `along` auf der Kante, `off` mm quer zur Kante versetzt.
+fn beside_edge(edge: &Edge, along: i32, off: i32, y: i32) -> [i32; 3] {
+    match edge.axis {
+        WallAxis::AlongX => [along, y, edge.line + off],
+        WallAxis::AlongZ => [edge.line + off, y, along],
+    }
 }
 
 /// Die vier Kanten eines Rechtecks.
@@ -152,7 +162,20 @@ fn every_door_has_an_opening_on_a_shared_wall() {
         for along in [o.edge.from - 50, o.edge.to + 50] {
             if o.shared.from < along && along < o.shared.to {
                 assert!(in_wall(&gb, on_edge(&o.edge, along, base + 1_000)), "{o:?}");
+                // Die Wand reicht bis zur Unterkante der Bodenplatte.
+                assert!(in_wall(&gb, on_edge(&o.edge, along, base - 50)), "{o:?}");
             }
+        }
+        // Unter der Öffnung schließen die Böden beider Orte die Wandlinie.
+        for off in [-50, 50] {
+            assert!(
+                in_kind(
+                    &gb,
+                    BoxKind::Floor,
+                    beside_edge(&o.edge, mid, off, base - 50)
+                ),
+                "Schwelle {o:?}"
+            );
         }
     }
     assert_eq!(doors, 60);
@@ -353,6 +376,13 @@ fn floor_cutout_above_every_stair() {
             if s.is_outdoor() && kind == BoxKind::Ceiling {
                 continue;
             }
+            // Die Decke liegt innerhalb der Wände, der Boden auf dem ganzen
+            // Rechteck.
+            let rect = if kind == BoxKind::Ceiling {
+                s.rect.grow(-WALL_THICKNESS_MM / 2)
+            } else {
+                s.rect
+            };
             let area: i64 = gb
                 .boxes
                 .iter()
@@ -363,11 +393,18 @@ fn floor_cutout_above_every_stair() {
                 .stairs
                 .iter()
                 .filter(|st| st.floor == floor)
-                .filter_map(|st| st.footprint.intersect(&s.rect))
+                .filter_map(|st| st.footprint.intersect(&rect))
                 .map(|r| r.area())
                 .sum();
             cut_rooms += usize::from(cut > 0);
-            assert_eq!(area, s.rect.area() - cut, "{kind:?} {}", s.key);
+            assert_eq!(area, rect.area() - cut, "{kind:?} {}", s.key);
+            for b in gb
+                .boxes
+                .iter()
+                .filter(|b| b.kind == kind && b.place == Some(s.place))
+            {
+                assert!(rect.contains_rect(&b.plan()), "{b:?}");
+            }
         }
     }
     // Je Treppe eine Decke und ein Boden.
@@ -384,10 +421,18 @@ fn holes_are_filled() {
         .boxes
         .iter()
         .filter(|b| b.kind == BoxKind::Filler)
-        .map(|b| {
-            let area_m2 = b.plan().area() / 1_000_000;
-            (b.building.clone().unwrap(), b.floor, area_m2)
-        })
+        .collect();
+    assert_eq!(fillers.len(), gb.holes.len());
+    // Der Block liegt innerhalb der Wände und ist ein Stockwerk hoch.
+    for (b, hole) in fillers.iter().zip(&gb.holes) {
+        assert_eq!(b.plan(), hole.rect.grow(-WALL_THICKNESS_MM / 2), "{hole:?}");
+        let base = floor_elevation_mm(hole.floor);
+        assert_eq!((b.min_mm[1], b.max_mm[1]), (base - SLAB_MM, base + 2_900));
+    }
+    let fillers: Vec<_> = gb
+        .holes
+        .iter()
+        .map(|h| (h.building.clone(), h.floor, h.rect.area() / 1_000_000))
         .collect();
     let expected = [
         ("bakery_house", 0, 40),
@@ -442,6 +487,121 @@ fn one_roof_per_building() {
             assert!(b.max_mm[1] <= r.min_mm[1], "{b:?}");
         }
     }
+}
+
+/// Hüllrechteck je Gebäude aus den Böden (alle Räume liegen in der Hülle).
+fn hulls(gb: &Graybox) -> std::collections::BTreeMap<String, PlanRect> {
+    let mut out: std::collections::BTreeMap<String, PlanRect> = Default::default();
+    for b in gb.boxes.iter().filter(|b| b.kind == BoxKind::Floor) {
+        if let Some(name) = &b.building {
+            out.entry(name.clone())
+                .and_modify(|r| *r = r.union_bounds(&b.plan()))
+                .or_insert_with(|| b.plan());
+        }
+    }
+    for h in &gb.holes {
+        let r = out.get_mut(&h.building).unwrap();
+        *r = r.union_bounds(&h.rect);
+    }
+    out
+}
+
+/// Die Fassade hat keine Fuge: Die Außenhälfte der Wand ist auf jeder Höhe
+/// besetzt, auch auf Höhe der Bodenplatte zwischen zwei Stockwerken
+/// (`(floor + 1) × 3,0 − 0,05 m`), und die vier Außenecken jeder Hülle sind
+/// auf jedem Stockwerk geschlossen. Über dem obersten Stockwerk liegt das Dach.
+#[test]
+fn facade_is_closed_between_floors_and_at_corners() {
+    let reg = registry();
+    let gb = graybox(&reg);
+    let hulls = hulls(&gb);
+    assert_eq!(hulls.len(), 6);
+    let mut samples = 0;
+    for (building, hull) in &hulls {
+        let floors = &gb.floors_by_building[building];
+        let top = *floors.last().unwrap();
+        for &floor in floors {
+            let base = floor_elevation_mm(floor);
+            // Außenecken, 5 cm außerhalb der Kanten.
+            for (x, z) in [
+                (hull.x0 - 50, hull.y0 - 50),
+                (hull.x1 + 50, hull.y0 - 50),
+                (hull.x0 - 50, hull.y1 + 50),
+                (hull.x1 + 50, hull.y1 + 50),
+            ] {
+                for y in [base - 50, base + 1_000, base + 2_850] {
+                    assert!(in_wall(&gb, [x, y, z]), "{building} Ecke {x}|{z} bei {y}");
+                }
+            }
+            // Außenhälfte der Wand auf Höhe der Bodenplatte darüber.
+            let y = floor_elevation_mm(floor + 1) - 50;
+            for (edge, off) in rect_edges(hull).into_iter().zip([-50, 50, -50, 50]) {
+                for along in (edge.from..=edge.to).step_by(250) {
+                    samples += 1;
+                    let p = beside_edge(&edge, along, off, y);
+                    let kind = if floor == top {
+                        BoxKind::Roof
+                    } else {
+                        BoxKind::Wall
+                    };
+                    let door = gb.openings.iter().any(|o| {
+                        o.floor == floor + 1
+                            && o.edge.axis == edge.axis
+                            && o.edge.line == edge.line
+                            && o.edge.from <= along
+                            && along <= o.edge.to
+                    });
+                    // Unter einer Haustür liegt dort der Boden der Außenzone.
+                    let ok = in_kind(&gb, kind, p) || (door && in_kind(&gb, BoxKind::Floor, p));
+                    assert!(ok, "{building} Fuge bei {p:?} über Stockwerk {floor}");
+                }
+            }
+        }
+    }
+    assert!(samples > 1_000, "{samples}");
+}
+
+/// Eine gemeinsame Kante ergibt genau eine Wand: Keine zwei Wand-Boxen
+/// gleicher Richtung schneiden sich. Wände verschiedener Richtung schneiden
+/// sich nur an Ecken und T-Stößen (höchstens 0,2 × 0,2 m im Grundriss).
+#[test]
+fn walls_do_not_overlap_along_a_line() {
+    let reg = registry();
+    let gb = graybox(&reg);
+    let walls: Vec<_> = gb
+        .boxes
+        .iter()
+        .filter(|b| b.kind == BoxKind::Wall)
+        .collect();
+    // Richtung aus der Grundfläche: die Seite mit Wandstärke liegt quer.
+    let axis = |b: &city_graybox::GrayBox| {
+        let (w, d) = (b.plan().width(), b.plan().depth());
+        match (w == WALL_THICKNESS_MM, d == WALL_THICKNESS_MM) {
+            (false, true) => Some(WallAxis::AlongX),
+            (true, false) => Some(WallAxis::AlongZ),
+            _ => None,
+        }
+    };
+    let mut crossings = 0;
+    for (i, a) in walls.iter().enumerate() {
+        for b in &walls[i + 1..] {
+            if !a.intersects(b) {
+                continue;
+            }
+            crossings += 1;
+            let (ax, bx) = (axis(a), axis(b));
+            assert!(
+                ax.is_none() || bx.is_none() || ax != bx,
+                "doppelte Wand {a:?} {b:?}"
+            );
+            let both = a.plan().intersect(&b.plan()).unwrap();
+            assert!(
+                both.width() <= WALL_THICKNESS_MM && both.depth() <= WALL_THICKNESS_MM,
+                "{a:?} {b:?}"
+            );
+        }
+    }
+    assert!(crossings > 100, "{crossings}");
 }
 
 /// Meter mit zwei Nachkommastellen aus ganzen Zentimetern.

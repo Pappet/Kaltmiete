@@ -3,8 +3,9 @@
 //! Die **Hülle** eines Gebäudes ist das Hüllrechteck aller seiner
 //! Raumrechtecke über alle Stockwerke. Flächen der Hülle ohne Raum werden je
 //! Stockwerk als geschlossener Block (`Filler`) gefüllt, von der Unterkante
-//! der Bodenplatte bis zur Oberkante der Decke; ihre Kanten gehen wie
-//! Raumkanten in die Wände ein. Kein Raum, kein Portal, nicht begehbar.
+//! der Bodenplatte bis zur Oberkante der Decke und innerhalb der Wände (um
+//! die halbe Wandstärke eingerückt); ihre Kanten gehen wie Raumkanten in die
+//! Wände ein. Kein Raum, kein Portal, nicht begehbar.
 
 use crate::Space;
 use crate::boxes::PlanRect;
