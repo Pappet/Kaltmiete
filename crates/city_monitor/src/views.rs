@@ -691,10 +691,15 @@ pub fn lod_summary(rows: &[AgentRow]) -> String {
         .join(" · ")
 }
 
-/// Festhänger seit dem Start, z. B. `Festhänger: 0`; gibt es welche, mit
-/// Bewohner, Ort, Zeit und Grund des letzten.
+/// Festhänger seit dem Start und wie viele Wege Körper gingen, z. B.
+/// `Festhänger: 0 · Wege 120`; gibt es welche, mit Bewohner, Ort, Zeit und
+/// Grund des letzten. Ging niemand, steht dort `–`: Dann ist nichts geprüft.
 pub fn stuck_summary(sim: &SimWorld, stats: &NavStats) -> String {
-    let count = format!("Festhänger: {}", stats.stuck());
+    let walks = stats.edges + stats.inner;
+    if walks == 0 && stats.stuck() == 0 {
+        return "Festhänger: –".into();
+    }
+    let count = format!("Festhänger: {} · Wege {walks}", stats.stuck());
     let Some(last) = stats.last_stuck else {
         return count;
     };
