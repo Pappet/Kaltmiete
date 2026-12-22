@@ -1729,7 +1729,7 @@ fn treppe_abstand_zu_waenden() {
             continue;
         }
         edges += 1;
-        let (leg, _) = sim
+        let (leg, ..) = sim
             .leg_path_for_test(id, from, to, LegEnd::Standpoint, 173)
             .unwrap();
         for t in leg.depart.ticks()..=leg.arrive.ticks() {
