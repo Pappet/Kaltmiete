@@ -99,7 +99,7 @@ impl Footprint {
     /// und Tiefe größer als [`MIN_FOOTPRINT_SIDE_MM`] (auf mm gerundet, wie die
     /// Geometrie rechnet) und höchstens [`MAX_FOOTPRINT_SIDE_METERS`], Höhe höchstens
     /// [`MAX_FOOTPRINT_HEIGHT_METERS`]. Der Versatz ist endlich und je Achse
-    /// höchstens die halbe Seite: Der Ursprung bleibt in der Grundfläche.
+    /// kleiner als die halbe Seite: Der Ursprung liegt echt in der Grundfläche.
     pub fn check(&self) -> Result<(), String> {
         let ok = |v: f32, max: f32| v.is_finite() && v > 0.0 && v <= max;
         let side = |v: f32| {
@@ -121,15 +121,20 @@ impl Footprint {
         }
     }
 
+    /// Technische Schranke: Auf welcher Seite der Zugang eines Slots liegt und
+    /// ob er auf dem Objekt liegt, entscheidet `city_graybox` am Ursprung.
+    /// Gerechnet in ganzen mm mit abgerundeter Hälfte wie dort, sonst läge der
+    /// Ursprung bei ungerader Seite auf der Kante oder daneben.
     fn check_offset(&self) -> Result<(), String> {
-        let ok = |v: f32, side: f32| v.is_finite() && v.abs() <= side / 2.0;
+        let mm = |v: f32| (f64::from(v) * 1000.0).round();
+        let ok = |v: f32, side: f32| v.is_finite() && mm(v).abs() < (mm(side) / 2.0).floor();
         let (x, z) = self.offset;
         if ok(x, self.width) && ok(z, self.depth) {
             Ok(())
         } else {
             Err(format!(
                 "ungültiger Versatz ({x} | {z}) m der Grundfläche {} × {} m (endlich, je Achse \
-                 höchstens die halbe Seite)",
+                 kleiner als die halbe Seite, in ganzen mm)",
                 self.width, self.depth
             ))
         }

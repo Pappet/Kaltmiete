@@ -1618,19 +1618,31 @@ mod tests {
         }
     }
 
-    /// Versatz (Issue #141): ohne Angabe 0; endlich und je Achse höchstens die
-    /// halbe Seite, sonst ein Befund der Ladeprüfung.
+    /// Versatz (Issue #141): ohne Angabe 0; endlich und je Achse kleiner als die
+    /// halbe Seite (ganze mm), sonst ein Befund der Ladeprüfung. Der Ursprung
+    /// liegt damit nie auf der Kante, auch nicht bei ungerader Seite: 601 mm
+    /// teilt die Geometrie in 300 und 301 mm.
     #[test]
     fn footprint_offset_is_optional_and_bounded() {
         let plain: Footprint = ron::from_str("Footprint(width: 0.6, depth: 1.0)").unwrap();
         assert_eq!(plain.offset, (0.0, 0.0));
         let with: Footprint =
-            ron::from_str("Footprint(width: 0.6, depth: 1.0, offset: (0.3, -0.5))").unwrap();
-        assert_eq!(with.offset, (0.3, -0.5));
+            ron::from_str("Footprint(width: 0.6, depth: 1.0, offset: (0.299, -0.499))").unwrap();
+        assert_eq!(with.offset, (0.299, -0.499));
         assert!(with.check().is_ok());
+        for (x, ok) in [(0.299, true), (-0.299, true), (0.3, false), (0.3005, false)] {
+            let odd = Footprint {
+                width: 0.601,
+                offset: (x, 0.0),
+                ..plain
+            };
+            assert_eq!(odd.check().is_ok(), ok, "{x}");
+        }
         for offset in [
-            (0.31, 0.0),
-            (0.0, -0.51),
+            (0.3, 0.0),
+            (-0.3, 0.0),
+            (0.0, -0.5),
+            (0.0, -1e30),
             (f32::NAN, 0.0),
             (0.0, f32::INFINITY),
         ] {
