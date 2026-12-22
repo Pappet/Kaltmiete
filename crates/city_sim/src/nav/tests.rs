@@ -1618,6 +1618,24 @@ fn untaetiger_weicht_stehenden_aus() {
     assert_eq!(run(rests), (true, false));
 }
 
+/// Wen ein Abbruch stehen ließ, der bleibt auch dann, wenn jemand dicht neben
+/// ihm steht, der selbst nicht ausweicht (Notiz 0037).
+#[test]
+fn gestrandeter_bleibt_stehen() {
+    let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+    let (home, ids) = same_standpoint(&p, 2);
+    let entities = idlers(&mut sim, &p, &ids);
+    let counter = Binding::Object(object_id("ai_test", "counter"));
+    let _ = begin_task_as(&mut sim, (ids[0], entities[0]), WAIT, "counter", counter);
+    let aside = [home[0] + 130, 0, home[2] - 70];
+    let body = Body::standing(aside, 0, Some(tile(p.bakery)));
+    sim.world_mut().entity_mut(entities[1]).insert(body);
+    step_all(&mut sim, 5 * REST_CHECK_TICKS);
+    assert_eq!(points(&sim, &ids), [home, aside]);
+    let stats = sim.nav_stats();
+    assert_eq!((stats.sidesteps, stats.crowded), (0, 0));
+}
+
 /// Ausgewichen wird nur an einen Punkt, zu dem ein Weg führt. Gibt es keinen,
 /// bleibt der Agent stehen; das zählt.
 #[test]
