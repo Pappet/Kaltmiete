@@ -7,11 +7,12 @@
 
 use city_content::{DistrictDef, DistrictLayout, Registry};
 use city_core::{AgentId, PlaceId, Vec3};
-use city_graybox::coords::mm_to_meters;
+use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
 use city_graybox::{Finding, Furnishing, PlanRect};
 use city_nav::geometry::{NavGeometry, NavSlotPose};
 use city_nav::motion::{
-    Leg, PlaceArea, PlaceRect, PortalOption, cheapest_portal, leg_polyline, standpoint,
+    Leg, PlaceArea, PlaceBox, PlaceRect, PortalOption, cheapest_portal, leg_polyline, place_at,
+    standpoint,
 };
 use city_nav::{EdgeKind, TileId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -85,6 +86,8 @@ pub enum Posture {
 pub struct SceneLayout {
     pub district: String,
     places: BTreeMap<PlaceId, ScenePlace>,
+    /// Grundrisse derselben Orte in mm für [`Self::building_at`].
+    boxes: Vec<PlaceBox>,
     /// Abstrakte Orte (Außenwelt) mit ihrem Namen aus dem Content.
     abstract_places: BTreeMap<PlaceId, String>,
     /// Gewähltes Portal je gerichtetem Ortspaar (beide Richtungen).
@@ -129,7 +132,13 @@ impl SceneLayout {
             }
         }
         let mut places = BTreeMap::new();
+        let mut boxes = Vec::new();
         for s in spaces {
+            boxes.push(PlaceBox {
+                place: s.place,
+                floor_mm: floor_elevation_mm(s.floor),
+                rect_mm: [s.rect.x0, s.rect.y0, s.rect.x1, s.rect.y1],
+            });
             let kind = layout.place_meta(s.place).map_or("", |m| m.kind.as_str());
             let blocked = footprints
                 .remove(&s.place)
@@ -212,6 +221,7 @@ impl SceneLayout {
         Self {
             district: def.id.clone(),
             places,
+            boxes,
             abstract_places,
             portals,
             edges,
@@ -273,6 +283,14 @@ impl SceneLayout {
     /// Ort mit Rechteck.
     pub fn place(&self, place: PlaceId) -> Option<&ScenePlace> {
         self.places.get(&place)
+    }
+
+    /// Gebäude an einem Weltpunkt in mm, auf jedem Stockwerk; `None` heißt
+    /// draußen. Dieselbe Regel, nach der die Simulation das Haus eines Fokus
+    /// bestimmt ([`place_at`]).
+    pub fn building_at(&self, pos_mm: [i32; 3]) -> Option<&str> {
+        let place = place_at(pos_mm, self.boxes.iter().copied())?;
+        self.places.get(&place)?.building.as_deref()
     }
 
     /// Alle Orte mit Rechteck, nach `PlaceId` sortiert.

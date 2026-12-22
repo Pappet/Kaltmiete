@@ -131,11 +131,12 @@ Alle vier sind **vorläufig**, siehe Fragen.
 
 ### Vorläufig umgesetzt, Fragen an Peter
 
-1. **Soll ein Untätiger nach einem Abbruch auf der Kante heimgehen?** Nicht gebaut,
-   denn 0037 legt fest, dass er stehen bleibt. Ungestört steht er dort genau 1 Tick,
-   weil er sofort eine neue Aufgabe bekommt. Werden Läden im Lauf gesperrt, waren es
-   bis zu 12,7 Minuten bei 1× (Messwerte unten). Empfehlung: so lassen und mit den
-   Türen (3.8) neu entscheiden, denn erst dann geht im Spiel etwas zu.
+1. **Soll ein Untätiger nach einem Abbruch auf der Kante heimgehen?** **Festgelegt
+   (Peter, 2026-12-22):** Ja, wer nach dem Abbruch nichts zu tun hat, geht nach rund
+   2 s zu seinem Platz. Das ändert die Festlegung aus 0037, dass er stehen bleibt.
+   Hier ist es noch nicht gebaut, es folgt als eigener PR. Ungestört steht er dort
+   genau 1 Tick, weil er sofort eine neue Aufgabe bekommt. Werden Läden im Lauf
+   gesperrt, waren es bis zu 12,7 Minuten bei 1× (Messwerte unten).
 2. **Sollen Untätige einander ausweichen?** Vorläufig ja, mit 0,6 m und nur in LOD 0.
    Beim Abstufen springt die Figur dafür bis zu 1 m. Empfehlung: so lassen.
 3. **Entfallen Wächter und Abbruch aus LOD 0?** Vorläufig ja. Empfehlung: ja, und das

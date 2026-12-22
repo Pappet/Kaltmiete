@@ -7,7 +7,7 @@ use city_graybox::nav_geometry;
 use city_nav::geometry::NavSlotPose;
 use city_nav::motion::floor_y;
 use city_nav_grid::GridBackend;
-use city_scene::{Posture, Scene, SceneLayout, VisualState, scene, scene_time};
+use city_scene::{Posture, Scene, SceneCounters, SceneLayout, VisualState, scene, scene_time};
 use city_sim::SimWorld;
 use city_sim::body::mm_to_world;
 use city_sim::scheduler::AgentIndex;
@@ -127,7 +127,13 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
     while m.full.now() < SimTime::at(1, 8, 0) {
         let [full, plain] = m.scenes(0.5);
         let later = m.scenes(0.75)[0].agents.clone();
-        assert_eq!(full.counters, plain.counters, "{:?}", m.full.now());
+        // Nur die Zahl der Körper unterscheidet die Zähler.
+        let bodies = SceneCounters {
+            full: full.agents.len(),
+            ..plain.counters
+        };
+        assert_eq!(full.counters, bodies, "{:?}", m.full.now());
+        assert_eq!(plain.counters.full, 0);
         assert_eq!(full.agents.len(), plain.agents.len());
         hidden += full.counters.outside;
         let mut current = BTreeMap::new();
@@ -196,6 +202,37 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
     assert!(hidden > 0 && stairs > 0 && sitting > 0 && apart > 0 && idle > 0);
     // Neben dem Standpunkt zu stehen ist die Ausnahme.
     assert!(moving > 0 && beside * 10 < idle, "{beside} von {idle}");
+}
+
+/// Gezählt werden nur sichtbare Bewohner mit Körper: Von dreien, die nachts in
+/// LOD 0 kommen, ist mittags einer in der Außenwelt.
+#[test]
+fn zaehlt_lod0() {
+    let mut m = setup();
+    let [night, noon] = [2, 11].map(|hour| SimTime::at(1, hour, 0));
+    m.plain.run_until(noon, true);
+    let [_, plain] = m.scenes(0.0);
+    let visible: Vec<AgentId> = plain.agents.iter().map(|v| v.agent).collect();
+    let agents = &m.plain.world().resource::<AgentIndex>().0;
+    let away = *(agents.keys())
+        .find(|id| !visible.contains(id))
+        .expect("jemand arbeitet auswärts");
+
+    let mut sim = SimWorld::new(1, &m.registry);
+    sim.populate_district(&m.registry, DISTRICT).unwrap();
+    let geometry = city_graybox::registry_nav_geometry(&m.registry, DISTRICT).unwrap();
+    sim.set_nav(Arc::new(GridBackend), geometry).unwrap();
+    sim.run_until(night, true);
+    for id in [visible[0], visible[1], away] {
+        sim.set_full_for_test(id).unwrap();
+    }
+    for (time, full) in [(night, 3), (noon, 2)] {
+        sim.run_until(time, true);
+        let t = scene_time(sim.now(), 0.0);
+        let counters = scene(&sim, &m.registry, DISTRICT, &m.layout, t).counters;
+        assert_eq!(counters.full, full, "{time}");
+    }
+    assert!(sim.body(away).is_some(), "er behält seinen Körper");
 }
 
 /// Haltung je Slot: Wer steht oder kniet, bleibt aufrecht; nur Sitzen und

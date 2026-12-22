@@ -26,7 +26,8 @@ pub enum LogEntry {
 pub struct IntentLog {
     pub entries: Vec<LogEntry>,
     /// `false` (Spiel): nur Zeitfaktoren und Fokus, damit die Liste nicht mit
-    /// jedem Tick wächst. `true` (Aufnahme): alles, mit Hashes.
+    /// jedem Tick wächst. `true` (Aufnahme): alles, mit Hashes; `recorder`
+    /// leert die Liste in jedem Frame in die Datei.
     pub full: bool,
 }
 

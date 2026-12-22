@@ -412,15 +412,21 @@ fn camera(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bridge::{BridgePlugin, Content, Sim};
+    use crate::bridge::{BridgePlugin, Content, CurrentScene, Sim};
+    use crate::focus::{FocusPlugin, followed_foot};
     use crate::keys::KeysPlugin;
+    use crate::recorder::{self, Recorder, RecorderPlugin};
     use crate::walk_tests::{physics_app, registry, spawn_mini};
+    use bevy::app::OnAppExitSystems;
     use bevy::input::keyboard::{Key, KeyboardInput};
     use bevy::input::mouse::{MouseButtonInput, MouseMotion};
     use bevy::input::{ButtonState, InputPlugin};
     use bevy::time::TimeUpdateStrategy;
+    use city_core::SimTime;
+    use city_save::replay::{ReplayEntry, ReplayReader};
     use city_scene::SceneLayout;
     use city_sim::SimWorld;
+    use city_sim::scheduler::AgentIndex;
     use std::time::Duration;
 
     /// Mitten auf der Straße, weit weg von Möbeln und Wänden.
@@ -434,6 +440,11 @@ mod tests {
 
     /// Wie [`view_app`]; `start` wie mit `--fp`.
     fn view_app_from(hz: f64, ground: bool, start: bool) -> App {
+        view_app_with(hz, ground, start, |_| {})
+    }
+
+    /// Wie [`view_app_from`]; `more` ergänzt die App vor dem ersten Frame.
+    fn view_app_with(hz: f64, ground: bool, start: bool, more: impl FnOnce(&mut App)) -> App {
         let registry = registry();
         let mut sim = SimWorld::new(1, &registry);
         sim.populate_district(&registry, "mini").unwrap();
@@ -443,6 +454,7 @@ mod tests {
             InputPlugin,
             BridgePlugin,
             KeysPlugin,
+            FocusPlugin,
             PlayerPlugin { start },
         ))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
@@ -475,6 +487,7 @@ mod tests {
             district: "mini".into(),
             layout,
         });
+        more(&mut app);
         app.finish();
         app.cleanup();
         // Der erste Frame hat noch keine Dauer.
@@ -539,6 +552,17 @@ mod tests {
             crate::intent_log::LogEntry::Hash(..) => None,
         });
         sent.filter(is_pose).collect()
+    }
+
+    /// Punkte aller gesendeten Fokusse.
+    fn focuses(app: &App) -> Vec<Vec3> {
+        let sent = clock(app).log.entries.iter().filter_map(|e| match e {
+            crate::intent_log::LogEntry::Intent(_, city_core::Intent::SetFocus { position }) => {
+                Some(Vec3::new(position.x, position.y, position.z))
+            }
+            _ => None,
+        });
+        sent.collect()
     }
 
     /// Setzt den Spieler auf die Straße, mit Blick nach Osten.
@@ -771,6 +795,102 @@ mod tests {
         assert_eq!(*app.world().resource::<ViewMode>(), ViewMode::FirstPerson);
     }
 
+    /// Nach Tab liegt der Fokus noch im selben Frame am Auge, die Simulation
+    /// kennt ihn nach ihrem nächsten Tick. Ein anderes Haus und Tab zurück setzen
+    /// ihn neu.
+    #[test]
+    fn fokus_am_spieler() {
+        let mut app = view_app(60.0, true);
+        app.world_mut().resource_mut::<Follow>().agent = None;
+        // Senkrecht über einer Wohnung von Haus B, Schnitt auf dem Erdgeschoss.
+        let over_b = CamPoint {
+            pos: Vec3::new(26.0, 20.0, -6.0),
+            yaw_deg: 0.0,
+            pitch_deg: -89.0,
+        };
+        let mut cams = app.world_mut().query::<(&mut Transform, &mut FlyCam)>();
+        let (mut transform, mut fly) = cams.single_mut(app.world_mut()).unwrap();
+        (*transform, *fly) = (over_b.transform(), FlyCam::new(&over_b));
+        app.world_mut().resource_mut::<ViewCut>().floor = Some(0);
+        app.update();
+        let seen = *focuses(&app).last().unwrap();
+        assert!(seen.distance(Vec3::new(26.0, 0.0, -6.0)) < 0.5, "{seen}");
+
+        let known = |app: &App| {
+            let focus = app.world().resource::<Sim>().0.inputs().focus;
+            focus.map(|p| Vec3::new(p.x, p.y, p.z))
+        };
+        let eye = START_FOOT + Vec3::Y * EYE_HEIGHT;
+        let (sent, ticks) = (focuses(&app).len(), now(&app));
+        key(&mut app, KeyCode::Tab, true);
+        app.update();
+        key(&mut app, KeyCode::Tab, false);
+        assert_eq!(focuses(&app)[sent..], [eye]);
+        assert_eq!(now(&app), ticks, "dieser Frame rechnet keinen Tick");
+        assert_ne!(known(&app), Some(eye));
+        while now(&app) == ticks {
+            app.update();
+        }
+        assert_eq!(known(&app), Some(eye));
+        frames(&mut app, 60);
+        assert_eq!(focuses(&app).len(), sent + 1, "im Stand kein neuer");
+
+        // Hinaus auf die Straße.
+        app.world_mut().resource_mut::<Player>().walk = WalkState::at(STREET);
+        frames(&mut app, 10);
+        assert_eq!(focuses(&app).len(), sent + 2);
+        let street = STREET + Vec3::Y * EYE_HEIGHT;
+        assert!(focuses(&app)[sent + 1].distance(street) < 0.02);
+        tap(&mut app, KeyCode::Tab);
+        assert_eq!(focuses(&app)[sent + 2..], [seen]);
+    }
+
+    /// Der Fokus des Beobachters folgt Schnitt und Folgeziel. Ein Verfolgter gilt
+    /// vom ersten Frame an: Der Blickpunkt der Startkamera geht nie hinaus.
+    #[test]
+    fn fokus_des_beobachters() {
+        let mut app = view_app(60.0, false);
+        app.world_mut().resource_mut::<Follow>().agent = None;
+        // Senkrecht über Haus B, das bis zum 3. OG reicht.
+        let over_b = CamPoint {
+            pos: Vec3::new(26.0, 20.0, -6.0),
+            yaw_deg: 0.0,
+            pitch_deg: -89.0,
+        };
+        let mut cams = app.world_mut().query::<(&mut Transform, &mut FlyCam)>();
+        let (mut transform, mut fly) = cams.single_mut(app.world_mut()).unwrap();
+        (*transform, *fly) = (over_b.transform(), FlyCam::new(&over_b));
+        for (floor, y) in [(None, 9.0), (Some(0), 0.0), (Some(1), 3.0)] {
+            app.world_mut().resource_mut::<ViewCut>().floor = floor;
+            app.update();
+            let wish = clock(&app).focus.as_ref().unwrap().position;
+            assert_eq!(wish.y, y, "{floor:?}");
+        }
+
+        let mut foot = None;
+        let app = view_app_with(60.0, false, false, |app| {
+            let world = app.world();
+            let (sim, content) = (&world.resource::<Sim>().0, world.resource::<Content>());
+            let scene = CurrentScene::at(sim, content, 0.0);
+            let agents = sim.world().resource::<AgentIndex>().0.keys();
+            let follow = agents
+                .map(|&agent| Follow {
+                    agent: Some(agent),
+                    ..default()
+                })
+                .find(|follow| followed_foot(&scene.0, follow).is_some())
+                .expect("ein sichtbarer Bewohner");
+            foot = followed_foot(&scene.0, &follow);
+            app.insert_resource(follow).insert_resource(scene);
+        });
+        let sent = focuses(&app);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(
+            sent[0].distance(foot.unwrap()) < 0.001,
+            "{sent:?}, {foot:?}"
+        );
+    }
+
     /// Schneller als 1× steht der Spieler. Eine gehaltene Taste und die Maus
     /// ändern das nicht, eine neu gedrückte geht auf 1× zurück. Pause beendet
     /// nur die Leertaste.
@@ -813,6 +933,63 @@ mod tests {
         tap(&mut app, KeyCode::Space);
         frames(&mut app, 30);
         assert_ne!(player(&app).walk, stand);
+    }
+
+    /// Beendet die Fahrt am Ende des nächsten Frames, wie wenn das Fenster zugeht.
+    #[derive(Resource, Default)]
+    struct Quit(bool);
+
+    /// Die Aufnahme endet im selben Frame wie die App: Danach gibt es keinen
+    /// mehr. Die letzte Zeile ist der Hash des letzten Ticks.
+    #[test]
+    fn aufnahme_endet_mit_der_app() {
+        let path = std::env::temp_dir().join(format!("fahrt-ende-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut app = view_app_with(60.0, true, false, |app| {
+            let scenario = city_content::ScenarioDef::ad_hoc("mini", 1, 1);
+            let header = recorder::header(&scenario, 0, SimTime::ZERO).unwrap();
+            let out = Box::new(recorder::create(&path).unwrap());
+            let command = recorder::replay_command(&path, None);
+            let recorder = app
+                .world_mut()
+                .resource_scope(|world, mut clock: Mut<Clockwork>| {
+                    let sim = &mut world.resource_mut::<Sim>().0;
+                    Recorder::begin(&path, command, out, &header, &mut clock, sim).unwrap()
+                });
+            let quit = |quit: Res<Quit>, mut exit: MessageWriter<AppExit>| {
+                if quit.0 {
+                    exit.write(AppExit::Success);
+                }
+            };
+            app.insert_resource(recorder)
+                .add_plugins(RecorderPlugin)
+                .init_resource::<Quit>()
+                .add_systems(Last, quit.before(OnAppExitSystems));
+        });
+        tap(&mut app, KeyCode::Tab);
+        frames(&mut app, 30);
+        app.world_mut().resource_mut::<Quit>().0 = true;
+        app.update();
+        assert_eq!(app.should_exit(), Some(AppExit::Success));
+
+        let file = std::io::BufReader::new(std::fs::File::open(&path).unwrap());
+        let (lines, _) = ReplayReader::new(file).unwrap();
+        let lines: Vec<_> = lines.collect::<Result<_, _>>().unwrap();
+        let sent = lines
+            .iter()
+            .filter(|l| {
+                matches!(
+                    l.entry,
+                    ReplayEntry::Intent(city_core::Intent::PlayerPose { .. })
+                )
+            })
+            .count();
+        assert!(sent > 8, "{sent} Posen");
+        let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+        let last = lines.last().unwrap();
+        assert_eq!(last.tick, sim.now());
+        assert_eq!(last.entry, ReplayEntry::Hash(sim.state_hash()));
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// Wer unter die Welt fällt, steht sofort wieder oben: Die Kamera zieht

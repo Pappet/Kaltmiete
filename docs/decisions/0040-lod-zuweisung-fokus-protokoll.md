@@ -67,7 +67,8 @@ Häusern, aber auch die fünf Lücken der Gebäudehüllen, in denen kein Raum li
 - Gemeindezentrum, Erdgeschoss, x 38 bis 42 m, z 20 bis 26 m
 
 Das sind geschlossene Blöcke, zu Fuß kommt dort niemand hin. Treffen kann es nur
-den Blickpunkt einer schwebenden Kamera; dann bleibt das Haus in LOD 2.
+den Blick einer schwebenden Kamera. Trifft er auch auf keinem anderen Stockwerk
+einen Raum, bleibt das Haus in LOD 2.
 
 ### Kein Ereignissprung mit Fokus
 
@@ -132,17 +133,40 @@ wieder.
   das Szenario Intents, setzt er die Navigation und reiht sie ein. Mit Kopien des
   Viertels lehnt er sie ab.
 
-### Ansicht: Stand und nächster Schritt
+### Fokus aus der Ansicht (`city_view::focus`)
 
-- **First-Person bei 1× hat LOD 0 schon jetzt.** `city_view` setzt die Navigation
-  beim Laden und sendet mit jedem Tick die Pose (Notiz 0041), und die Pose ist
-  ein Fokuspunkt. Nach `Tab` in den Beobachter bleibt die letzte Pose Fokus. Das
-  folgt aus dem Code; ein Test der Ansicht mit Körpern in First-Person fehlt noch.
-- **Der Beobachter allein hat noch keinen Fokus.** Wer nie in First-Person war,
-  sieht alle in LOD 2. `SetFocus` aus der Kamera, die Zahl der Bewohner in LOD 0
-  im Overlay und die Aufnahme einer Fahrt in eine Datei folgen im nächsten PR.
-- `city_view` wendet die Intents eines Szenarios nicht an und meldet das noch
-  nicht.
+`city_view` setzt die Navigation beim Laden. In First-Person sendet der Takt je
+Tick die Pose (Notiz 0041), die schon ein Fokuspunkt ist, und dazu den Fokus am
+Auge. Ohne ihn bliebe nach dem Wechsel aus dem Beobachter dessen alter Punkt als
+zweiter Fokus stehen.
+
+Beim Beobachter gilt das Erste, das zutrifft:
+
+1. der verfolgte Bewohner, an seinem Fußpunkt
+2. die Kamera, wenn sie in einem gezeigten Stockwerk eines Hauses steht oder
+   höchstens 2,5 m über dem Boden draußen
+3. der erste Boden in einem Haus, den der Blick trifft, vom höchsten gezeigten
+   Stockwerk abwärts
+4. der Boden draußen, wo der Blick ihn trifft, sonst unter der Kamera
+
+Der Boden draußen ist der des Erdgeschosses, beim Schnitt auf den Keller der des
+Kellers. Ein Blick zählt bis 80 m, waagerecht gemessen.
+
+- **Gesendet** wird vor jedem Wechsel auf 1×, auch unverändert. Bei 1× geht der
+  Fokus nur hinaus, wenn er die Zelle (16 m im Grundriss) oder das Haus wechselt.
+  Bei Pause, im Zeitraffer und in Aufnahmeserien ruht er.
+- **Kein Bruch mit der Regel oben:** Der Fokus ist ein Intent und steht im
+  Protokoll. Die Kamera bestimmt, welcher Intent kommt; die Stufe folgt nur aus
+  dem Intent.
+- **Kamera und Verfolgter** stammen beim Beobachter aus dem Frame davor, weil
+  beide sich erst nach dem Takt bewegen.
+- **Nach `Tab` in den Beobachter** bleibt die letzte Pose Fokus. Dann gelten zwei
+  Punkte: der Spieler und der Blick.
+- **Overlay:** „LOD 0: n“ zählt die sichtbaren Bewohner, die gerade echte Wege
+  gehen. Bei null fehlt die Angabe.
+- **Grenze:** Es zählen nur Böden, keine Wände. Geht ein flacher Blick durch die
+  Fassade und trifft im Haus keinen Boden, liegt der Fokus dahinter.
+- **Szenario-Intents** wendet `city_view` nicht an und meldet das beim Start.
 
 ### Vorläufig umgesetzt, Fragen an Peter
 
@@ -168,6 +192,8 @@ wieder.
    einstellige Stunde erlaubt (`"2 4:00"`). Der CSV-Bericht nennt LOD-Werte nur an
    Tagen mit LOD 0. `city_monitor` setzt die Navigation nur, wenn das Szenario
    Intents hat. Empfehlung: so lassen.
+5. **Wo liegt der Fokus beim Beobachter?** Vorläufig dort, wo er hinsieht, nicht
+   unter der Kamera: Unter ihr liegt oft kein Haus. Empfehlung: so lassen.
 
 ## Messwerte
 
@@ -221,6 +247,27 @@ nichts geändert. Betroffen wäre ein einzelner Tick beim Zurückschalten auf 1�
 Das Betreten eines Hauses hebt ähnlich viele Bewohner auf einmal, ist aber nicht
 eigens gemessen.
 
+**Blickpunkt des Beobachters** (alle Häuser, 4 Richtungen; Blicke durch ein
+anderes Haus zählen nicht mit). „Zuerst“ ist die erste Fassung, die ohne Schnitt
+nur den Boden des Erdgeschosses kannte und mit Schnitt nur den des gewählten
+Stockwerks:
+
+| Probe | zuerst | jetzt |
+| --- | --- | --- |
+| Blick auf den obersten Boden, falsches oder kein Haus: 30° geneigt | 7 162 von 15 494 | 0 |
+| 45° | 5 048 von 17 280 | 0 |
+| 60° | 3 598 von 17 792 | 0 |
+| 75° | 2 764 von 18 024 | 0 |
+| Kamera auf Augenhöhe in Haus A, kein Schnitt: Fokus nicht in Haus A | 25 von 48 | 0 |
+| Bäckerei Di 07:05, Schnitt 1. oder 2. OG: Bewohner darin in LOD 0 | 0 von 3 | 3 von 3 |
+
+Den Blickpunkt zu bestimmen kostet 0,8 bis 2,4 µs je Frame. Die Messprobe ist
+nicht eingecheckt; die Regel sichert der Test `oberstes_stockwerk_von_aussen`.
+
+**Kosten in der Ansicht:** In der Bäckerei Di 07:00 bei 1×, mit im Mittel 5,5
+Bewohnern in LOD 0, braucht der Takt je Frame im Mittel 0,06 statt 0,008 ms,
+höchstens 4 ms. Gemessen ohne Bild, vor der Änderung am Blickpunkt.
+
 **Dauerlast** von 07:30 bis 08:30 je Tick: Median 5–13 µs mit Fokus gegen
 1,5–2,7 µs in LOD 2, 99 % der Ticks unter 0,34 ms, der größte 2,1 ms.
 
@@ -248,6 +295,6 @@ eigens gemessen.
 - Haupt-Hashes, Snapshots und vorhandene Szenarien sind unverändert.
 - **3.6 (Festhänger, Notiz 0042):** Kein Körper löst in der Simulation einen Umweg
   oder Abbruch aus. Der Vergleich mit LOD 2 gilt deshalb weiter für jeden Lauf.
-- **Offen:** der Fokus aus der Ansicht und die Aufnahme einer Fahrt (nächster PR)
-  und die vier Fragen oben. Ein Zwischenspeicher für geöffnete Kacheln in
+- **Offen:** die fünf Fragen oben. Die Aufnahme einer Fahrt steht in Notiz 0041.
+  Ein Zwischenspeicher für geöffnete Kacheln in
   `city_nav_grid` lohnt sich nach diesen Medianen noch nicht.
