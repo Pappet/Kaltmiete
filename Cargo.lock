@@ -2777,12 +2777,15 @@ dependencies = [
  "city_content",
  "city_core",
  "city_graybox",
+ "city_headless",
  "city_nav",
  "city_nav_grid",
  "city_physics",
+ "city_save",
  "city_scene",
  "city_sim",
  "epaint_default_fonts",
+ "serde_json",
 ]
 
 [[package]]

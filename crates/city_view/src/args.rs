@@ -6,7 +6,7 @@
 //!           [--floor N|alle] [--decken] [--cam NAME|x,y,z,yaw,pitch]
 //!           [--headless] [--screenshot PFAD.png | --shots DATEI [--out DIR]]
 //!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
-//!           [--keine-moebel] [--slots] [--kollider] [--fp]
+//!           [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI]
 //! ```
 //!
 //! Start (Entwurf §1.5, E18): Tag 2 (Dienstag) um 03:30, kurz bevor die
@@ -65,6 +65,8 @@ pub struct Args {
     pub colliders: bool,
     /// In First-Person beginnen, bei 1× (`--fp`; Taste `Tab`).
     pub first_person: bool,
+    /// Fahrt für ein Replay in diese neue Datei schreiben (`--record`).
+    pub record: Option<PathBuf>,
 }
 
 impl Args {
@@ -133,6 +135,7 @@ impl Default for Args {
             slots: false,
             colliders: false,
             first_person: false,
+            record: None,
         }
     }
 }
@@ -144,7 +147,7 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day
 [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max] [--floor N|alle] [--decken] \
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
-[--frames N] [--keine-moebel] [--slots] [--kollider] [--fp]";
+[--frames N] [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI]";
 
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -201,6 +204,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--slots" => out.slots = true,
             "--kollider" => out.colliders = true,
             "--fp" => out.first_person = true,
+            "--record" => out.record = Some(PathBuf::from(value("--record")?)),
             "--frames" => {
                 let v = value("--frames")?;
                 out.frames = v
@@ -276,6 +280,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             return Err("--fp läuft bei 1×, ein anderes --scale gilt dort nicht".into());
         }
         out.scale = TimeScale::X1;
+    }
+    if out.record.is_some() && (out.headless || out.captures()) {
+        return Err(
+            "--record nimmt eine Fahrt im Fenster auf; --headless, --screenshot und --shots \
+             gelten dort nicht"
+                .into(),
+        );
     }
     if out.headless && !out.captures() {
         return Err("--headless braucht --screenshot oder --shots".into());
@@ -358,6 +369,24 @@ mod tests {
         ] {
             let args = [&["--fp"], extra].concat();
             assert!(p(&args).unwrap_err().starts_with("--fp"), "{extra:?}");
+        }
+    }
+
+    #[test]
+    fn record_optionen() {
+        let a = p(&["--record", "a.jsonl"]).unwrap();
+        assert_eq!(a.record, Some(PathBuf::from("a.jsonl")));
+        let a = p(&["--fp", "--at", "04:40", "--record", "a.jsonl"]).unwrap();
+        assert!(a.first_person && a.record.is_some());
+        assert!(p(&["--record"]).is_err());
+        for extra in [
+            &["--headless"][..],
+            &["--headless", "--screenshot", "x.png"],
+            &["--screenshot", "x.png"],
+            &["--shots", "a.txt"],
+        ] {
+            let args = [&["--record", "a.jsonl"], extra].concat();
+            assert!(p(&args).unwrap_err().starts_with("--record"), "{extra:?}");
         }
     }
 

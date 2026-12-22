@@ -154,8 +154,9 @@ impl Clockwork {
         Ok(())
     }
 
-    /// Trägt den Hash des aktuellen Ticks ein: am Anfang einer Aufnahme, an
-    /// jedem Vielfachen von [`HASH_EVERY`] und am Ende.
+    /// Trägt den Hash des aktuellen Ticks ein. Der Takt tut das an jedem
+    /// Vielfachen von [`HASH_EVERY`], am Anfang und am Ende einer Aufnahme
+    /// `recorder`.
     pub fn log_hash(&mut self, sim: &mut SimWorld) {
         let entry = LogEntry::Hash(sim.now(), sim.state_hash());
         self.log.entries.push(entry);

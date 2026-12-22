@@ -10,6 +10,8 @@
 //! oder der Beobachter hinsieht, gehen die Bewohner echte Wege ([`focus`]).
 //!
 //! `Tab` oder `--fp` wechselt in First-Person ([`player`], Aufgabe 3.7).
+//! `--record DATEI` schreibt die Fahrt auf, `city_headless --replay` spielt sie
+//! nach ([`recorder`]).
 //!
 //! Aufnahme aus dem Container (Lavapipe, ohne X-Server):
 //! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`,
@@ -28,6 +30,7 @@ mod hud;
 mod intent_log;
 mod keys;
 mod player;
+mod recorder;
 mod shots;
 #[cfg(test)]
 mod walk_tests;
@@ -49,7 +52,7 @@ use bevy::{
     window::{ExitCondition, WindowResolution},
     winit::WinitPlugin,
 };
-use city_content::{Registry, ScenarioDef};
+use city_content::{Registry, ScenarioDef, content_checksum};
 use city_core::SimTime;
 use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
@@ -60,6 +63,7 @@ use args::Args;
 use bridge::{BridgePlugin, Clockwork, Content, Sim};
 use camera::{CamPoint, CamSpec, Follow};
 use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
+use recorder::{Recorder, RecorderPlugin};
 
 /// Himmel: hell, damit Kanten der Häuser vor ihm gut zu sehen sind.
 const SKY: Color = Color::srgb(0.70, 0.80, 0.90);
@@ -86,7 +90,7 @@ fn content_dir(args: &Args) -> PathBuf {
 }
 
 /// Content, Szenario und Simulation laden und bis `start` vorspulen.
-fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld), String> {
+fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld, ScenarioDef), String> {
     let dir = content_dir(args);
     let mut registry = Registry::load_dir(&dir)
         .map_err(|e| format!("Content-Fehler in {}: {e}", dir.display()))?;
@@ -142,6 +146,7 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld), String> {
             layout,
         },
         sim,
+        scenario,
     ))
 }
 
@@ -208,7 +213,7 @@ fn main() -> ExitCode {
         Some(s) => s.shots[0].at,
         None => args.start_time(),
     };
-    let (content, mut sim) = match load(&args, start) {
+    let (content, mut sim, scenario) = match load(&args, start) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
@@ -286,6 +291,21 @@ fn main() -> ExitCode {
     // kein Intent. Sonst geht der Start-Zeitfaktor als Intent an die
     // Simulation, mit dem Fokus der ersten Ansicht davor.
     let mut clock = Clockwork::new(args.scale);
+    // Vor dem ersten Intent, denn der Hash eines Ticks steht vor seinen Intents.
+    let recorder = args.record.as_deref().map(|path| {
+        let checksum = content_checksum(content_dir(&args)).map_err(|e| format!("Content: {e}"))?;
+        let header = recorder::header(&scenario, checksum, sim.now())?;
+        let out = Box::new(recorder::create(path)?);
+        Recorder::begin(path, out, &header, &mut clock, &mut sim)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    });
+    let recorder = match recorder.transpose() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("--record: {e}");
+            return ExitCode::from(2);
+        }
+    };
     if shot_list.is_some() {
         clock.held = true;
     } else {
@@ -365,6 +385,9 @@ fn main() -> ExitCode {
             covers: args.covers,
             sky: SKY,
         }));
+    }
+    if let Some(recorder) = recorder {
+        app.insert_resource(recorder).add_plugins(RecorderPlugin);
     }
     app.insert_resource(ColliderGizmos { on: args.colliders })
         .insert_resource(furniture::FurnitureView {

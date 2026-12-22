@@ -415,11 +415,15 @@ mod tests {
     use crate::bridge::{BridgePlugin, Content, Sim};
     use crate::focus::FocusPlugin;
     use crate::keys::KeysPlugin;
+    use crate::recorder::{self, Recorder, RecorderPlugin};
     use crate::walk_tests::{physics_app, registry, spawn_mini};
+    use bevy::app::OnAppExitSystems;
     use bevy::input::keyboard::{Key, KeyboardInput};
     use bevy::input::mouse::{MouseButtonInput, MouseMotion};
     use bevy::input::{ButtonState, InputPlugin};
     use bevy::time::TimeUpdateStrategy;
+    use city_core::SimTime;
+    use city_save::replay::{ReplayEntry, ReplayReader};
     use city_scene::SceneLayout;
     use city_sim::SimWorld;
     use std::time::Duration;
@@ -435,6 +439,11 @@ mod tests {
 
     /// Wie [`view_app`]; `start` wie mit `--fp`.
     fn view_app_from(hz: f64, ground: bool, start: bool) -> App {
+        view_app_with(hz, ground, start, |_| {})
+    }
+
+    /// Wie [`view_app_from`]; `more` ergänzt die App vor dem ersten Frame.
+    fn view_app_with(hz: f64, ground: bool, start: bool, more: impl FnOnce(&mut App)) -> App {
         let registry = registry();
         let mut sim = SimWorld::new(1, &registry);
         sim.populate_district(&registry, "mini").unwrap();
@@ -477,6 +486,7 @@ mod tests {
             district: "mini".into(),
             layout,
         });
+        more(&mut app);
         app.finish();
         app.cleanup();
         // Der erste Frame hat noch keine Dauer.
@@ -876,6 +886,62 @@ mod tests {
         tap(&mut app, KeyCode::Space);
         frames(&mut app, 30);
         assert_ne!(player(&app).walk, stand);
+    }
+
+    /// Beendet die Fahrt am Ende des nächsten Frames, wie wenn das Fenster zugeht.
+    #[derive(Resource, Default)]
+    struct Quit(bool);
+
+    /// Die Aufnahme endet im selben Frame wie die App: Danach gibt es keinen
+    /// mehr. Die letzte Zeile ist der Hash des letzten Ticks.
+    #[test]
+    fn aufnahme_endet_mit_der_app() {
+        let path = std::env::temp_dir().join(format!("fahrt-ende-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut app = view_app_with(60.0, true, false, |app| {
+            let scenario = city_content::ScenarioDef::ad_hoc("mini", 1, 1);
+            let header = recorder::header(&scenario, 0, SimTime::ZERO).unwrap();
+            let out = Box::new(recorder::create(&path).unwrap());
+            let recorder = app
+                .world_mut()
+                .resource_scope(|world, mut clock: Mut<Clockwork>| {
+                    let sim = &mut world.resource_mut::<Sim>().0;
+                    Recorder::begin(&path, out, &header, &mut clock, sim).unwrap()
+                });
+            let quit = |quit: Res<Quit>, mut exit: MessageWriter<AppExit>| {
+                if quit.0 {
+                    exit.write(AppExit::Success);
+                }
+            };
+            app.insert_resource(recorder)
+                .add_plugins(RecorderPlugin)
+                .init_resource::<Quit>()
+                .add_systems(Last, quit.before(OnAppExitSystems));
+        });
+        tap(&mut app, KeyCode::Tab);
+        frames(&mut app, 30);
+        app.world_mut().resource_mut::<Quit>().0 = true;
+        app.update();
+        assert_eq!(app.should_exit(), Some(AppExit::Success));
+
+        let file = std::io::BufReader::new(std::fs::File::open(&path).unwrap());
+        let (lines, _) = ReplayReader::new(file).unwrap();
+        let lines: Vec<_> = lines.collect::<Result<_, _>>().unwrap();
+        let sent = lines
+            .iter()
+            .filter(|l| {
+                matches!(
+                    l.entry,
+                    ReplayEntry::Intent(city_core::Intent::PlayerPose { .. })
+                )
+            })
+            .count();
+        assert!(sent > 8, "{sent} Posen");
+        let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+        let last = lines.last().unwrap();
+        assert_eq!(last.tick, sim.now());
+        assert_eq!(last.entry, ReplayEntry::Hash(sim.state_hash()));
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// Wer unter die Welt fällt, steht sofort wieder oben: Die Kamera zieht
