@@ -246,14 +246,16 @@ pub fn marker_mesh() -> Mesh {
     ])
 }
 
-/// Ankerpunkt der Beschriftung: über der Mitte der Oberkante.
+/// Ankerpunkt der Beschriftung: über der Mitte der Oberkante (mit Versatz
+/// nicht der Objektursprung), bei Punktobjekten über dem Ursprung.
 pub fn label_anchor(p: &Placement) -> Vec3 {
     let y = city_graybox::coords::floor_elevation_mm(p.floor) + p.height_mm;
-    Vec3::new(
-        p.pose.x_mm as f32 / 1000.0,
-        y as f32 / 1000.0 + 0.35,
-        p.pose.y_mm as f32 / 1000.0,
-    )
+    let (x, z) = p
+        .footprint
+        .map_or((p.pose.x_mm as f32, p.pose.y_mm as f32), |f| {
+            ((f.x0 + f.x1) as f32 / 2.0, (f.y0 + f.y1) as f32 / 2.0)
+        });
+    Vec3::new(x / 1000.0, y as f32 / 1000.0 + 0.35, z / 1000.0)
 }
 
 /// Startup (nach `hud::spawn`): Meshes, Marker und Beschriftungen.
@@ -659,6 +661,29 @@ mod tests {
             assert!((c.y - 0.88).abs() < 0.02, "oben: {c}");
         }
         assert!((n.x - 1.3).abs() < 1e-4 && (w.z - 2.3).abs() < 1e-4);
+    }
+
+    /// Die Beschriftung sitzt über der Mitte des Quaders, auch bei Typen mit
+    /// Versatz (Backofen 9 cm); bei Punktobjekten über dem Ursprung.
+    #[test]
+    fn label_sits_over_the_middle_of_the_box() {
+        let (_, furn) = mini();
+        let mut shifted = 0;
+        for p in &furn.placements {
+            let a = label_anchor(p);
+            let origin = Vec2::new(p.pose.x_mm as f32, p.pose.y_mm as f32) / 1000.0;
+            let Some(b) = furn.boxes.iter().find(|b| b.object == p.object) else {
+                assert_eq!(Vec2::new(a.x, a.z), origin, "{}", p.object);
+                continue;
+            };
+            let [min, max] = cuboid(b).map(Vec3::from);
+            let mid = (min + max) / 2.0;
+            assert!((a.x - mid.x).abs() < 1e-3, "{} {a} {mid}", p.object);
+            assert!((a.z - mid.z).abs() < 1e-3, "{} {a} {mid}", p.object);
+            assert!(a.y > max.y);
+            shifted += usize::from(Vec2::new(a.x, a.z).distance(origin) > 0.08);
+        }
+        assert_eq!(shifted, 2, "die zwei Backöfen");
     }
 
     /// Herd mit rot 90 (Vorderseite nach Osten): der Slot `cook` liegt

@@ -1,6 +1,6 @@
 //! Möbel-Platzierung im Mini-Viertel (Aufgabe 3.1b, Notiz 0035).
 
-use city_content::{DistrictDef, DistrictLayout, PlacedObjectDef, PoseDef, Registry};
+use city_content::{DistrictDef, DistrictLayout, PlacedObjectDef, PoseDef, Registry, SlotBinding};
 use city_graybox::placement::{SIDE_GAP_MM, STAIR_APPROACH_MM, rotate};
 use city_graybox::walls::{WALL_THICKNESS_MM, WallAxis};
 use city_graybox::{
@@ -171,8 +171,109 @@ fn no_overlaps_in_mini() {
     }
 }
 
-/// Herd mit allen vier Drehungen: Der Slot `cook` liegt 0,7 m vor der Mitte
-/// (0,4 m vor der Front) und blickt zum Herd.
+/// Mindestabstand (Issue #140): Zugangspunkte verschiedener Objekte im selben
+/// Ort liegen auf mindestens einer Achse 0,6 m auseinander, soweit beide Slots
+/// ein Freiquadrat haben. Auch ganz ohne Content-Posen ist `mini` lösbar.
+#[test]
+fn clearances_in_mini_keep_their_distance() {
+    let reg = registry();
+    let mut bare = reg.district("mini").unwrap().clone();
+    for obj in bare
+        .buildings
+        .iter_mut()
+        .flat_map(|b| b.units.iter_mut())
+        .flat_map(|u| u.rooms.iter_mut())
+        .flat_map(|r| r.objects.iter_mut())
+    {
+        obj.pose = None;
+    }
+    let layout = DistrictLayout::compile(&bare).unwrap();
+    let gb = city_graybox::build(&bare, &layout);
+    let without_poses = city_graybox::furnish(&bare, &layout, &reg.objects, &gb);
+    for furn in [furnish(&reg).1, without_poses] {
+        assert!(furn.findings.is_empty(), "{:#?}", furn.findings);
+        assert!(
+            furn.placements
+                .iter()
+                .all(|p| p.source != PoseSource::Fallback)
+        );
+        let mut pairs = 0;
+        for (i, p) in furn.placements.iter().enumerate() {
+            for q in furn.placements[i + 1..]
+                .iter()
+                .filter(|q| q.place == p.place)
+            {
+                for s in p.slots.iter().filter(|s| s.clearance.is_some()) {
+                    for t in q.slots.iter().filter(|t| t.clearance.is_some()) {
+                        let ([ax, ay], [bx, by]) = (s.access_mm[0], t.access_mm[0]);
+                        assert!(
+                            (ax - bx).abs() >= 600 || (ay - by).abs() >= 600,
+                            "{}.{} und {}.{}",
+                            p.object,
+                            s.slot,
+                            q.object,
+                            t.slot
+                        );
+                        pairs += 1;
+                    }
+                }
+            }
+        }
+        assert!(pairs > 100, "nur {pairs} Paare verglichen");
+    }
+}
+
+/// Kiosk (Issue #140): Kein Stehtisch und kein Gast hinter den Theken. Die
+/// Theken stehen mit der Kundenseite nach Norden; alles für Kunden liegt
+/// nördlich ihrer Vorderkante, die Personalplätze südlich davon. Dass das
+/// Personal seinen Platz erreicht, prüft Regel 5 (keine Befunde).
+#[test]
+fn kiosk_customers_stay_in_front_of_the_counters() {
+    let (_, furn) = furnish(&registry());
+    assert!(furn.findings.is_empty(), "{:#?}", furn.findings);
+    let shop: Vec<_> = furn
+        .placements
+        .iter()
+        .filter(|p| p.place_key == "kiosk_shop")
+        .collect();
+    let counters: Vec<_> = shop
+        .iter()
+        .filter(|p| p.object_type == "kiosk_counter")
+        .collect();
+    assert_eq!(counters.len(), 2);
+    assert!(counters.iter().all(|c| c.pose.rot == 180));
+    let front = counters
+        .iter()
+        .map(|c| c.footprint.unwrap().y0)
+        .min()
+        .unwrap();
+    let tables: Vec<_> = shop
+        .iter()
+        .filter(|p| p.object_type == "standing_table")
+        .collect();
+    assert_eq!(tables.len(), 2);
+    for t in tables {
+        assert!(
+            t.footprint.unwrap().y1 <= front,
+            "{} {:?}",
+            t.object,
+            t.pose
+        );
+    }
+    for p in &shop {
+        for s in &p.slots {
+            let y = s.access_mm[0][1];
+            match s.binding {
+                SlotBinding::Customer => assert!(y < front, "{}.{}", p.object, s.slot),
+                SlotBinding::Staff => assert!(y > front, "{}.{}", p.object, s.slot),
+                SlotBinding::Any => {}
+            }
+        }
+    }
+}
+
+/// Herd mit allen vier Drehungen: Der Slot `cook` liegt 0,7 m vor dem
+/// Ursprung (0,342 m vor der Front) und blickt zum Herd.
 #[test]
 fn slot_yaw_follows_rotation() {
     let reg = registry();

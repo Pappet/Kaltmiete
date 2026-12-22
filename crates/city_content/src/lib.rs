@@ -43,7 +43,7 @@ pub use objects::{
 };
 pub use objects::{
     DEFAULT_FOOTPRINT_HEIGHT_METERS, Footprint, MAX_FOOTPRINT_HEIGHT_METERS,
-    MAX_FOOTPRINT_SIDE_METERS,
+    MAX_FOOTPRINT_SIDE_METERS, MIN_FOOTPRINT_SIDE_MM,
 };
 pub use registry::{ContentError, FOOD_STORE_TAG, HEATING_TAG, Registry};
 pub use roles::{

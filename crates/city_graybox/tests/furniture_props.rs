@@ -4,9 +4,14 @@
 //! `content/objects.ron`, bis zu zwei davon mit zufälliger Pose aus dem
 //! Content. Geprüft wird mit **eigener** Rechteck- und Flutfüllungs-Logik,
 //! nicht mit dem Validator: Die Automatik überlappt nie hart (Rückfall-Posen
-//! ausgenommen); jede Verletzung durch eine Content-Pose (Innenfläche,
-//! Türvorzone, Überlappung), jeder unerreichbare Slot und jedes unbegehbare
+//! ausgenommen) und hält Freiquadrate verschiedener Objekte auseinander
+//! (Issue #140); jede Verletzung durch eine Content-Pose (Innenfläche,
+//! Türvorzone, Überlappung, Freiquadrate), jeder unerreichbare Slot und jedes unbegehbare
 //! Portal hat einen Befund; dieselbe Eingabe ergibt dasselbe Ergebnis.
+//!
+//! Zwei Content-Posen mit überlappenden Freiquadraten entstehen hier nur
+//! zufällig: Ohne die Prüfregel würde der Test nur in einem Teil der Läufe rot.
+//! Verlässlich sichern die Meldung die Fixtures in `furniture_findings.rs`.
 //!
 //! Die Zugangspunkte der Slots (`access_mm`) übernimmt das Orakel aus der
 //! Platzierung; Treppen und Außenzonen prüfen die Fixtures in
@@ -237,6 +242,34 @@ proptest! {
                             || (*object == q.object && *other == p.object))),
                     "{} überlappt {} ohne Befund", p.object, q.object
                 );
+            }
+        }
+        // Freiquadrate: ±0,3 m um den ersten Zugangspunkt, verglichen nur
+        // zwischen verschiedenen Objekten.
+        for (i, p) in placed.iter().enumerate() {
+            for q in &placed[i + 1..] {
+                for s in p.slots.iter().filter(|s| s.clearance.is_some()) {
+                    for t in q.slots.iter().filter(|t| t.clearance.is_some()) {
+                        let ([ax, ay], [bx, by]) = (s.access_mm[0], t.access_mm[0]);
+                        let overlap = (ax - bx).abs() < 600 && (ay - by).abs() < 600;
+                        let reported = furn.findings.iter().any(|x| matches!(x,
+                            PlacementFinding::ClearanceOverlap { object, slot, other, other_slot }
+                                if (object, slot, other, other_slot)
+                                    == (&p.object, &s.slot, &q.object, &t.slot)
+                                    || (object, slot, other, other_slot)
+                                        == (&q.object, &t.slot, &p.object, &s.slot)));
+                        prop_assert_eq!(
+                            overlap, reported,
+                            "{}.{} und {}.{}", p.object, s.slot, q.object, t.slot
+                        );
+                        prop_assert!(
+                            !overlap
+                                || (p.source == PoseSource::Content
+                                    && q.source == PoseSource::Content),
+                            "Automatik: {}.{} und {}.{}", p.object, s.slot, q.object, t.slot
+                        );
+                    }
+                }
             }
         }
         let feet: Vec<PlanRect> = placed.iter().filter_map(|p| p.footprint).collect();

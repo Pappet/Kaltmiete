@@ -906,9 +906,9 @@ DistrictDef(
                                 PlacedObjectDef(id: "bakery_queue_1", object_type: "queue", pose: Some(PoseDef(x: 6.4, y: 16.6, rot: 270))),
                                 // Ware und Essplätze (Issue #49, F7).
                                 // Brotregale an der Westwand, Kundenseite nach Osten; Rücken bündig an
-                                // der Wandfläche (x 0,1 + halbe Tiefe 0,26, Issue #137).
-                                PlacedObjectDef(id: "bakery_display_1", object_type: "bakery_display", pose: Some(PoseDef(x: 0.36, y: 14.8, rot: 90))),
-                                PlacedObjectDef(id: "bakery_display_2", object_type: "bakery_display", pose: Some(PoseDef(x: 0.36, y: 16.2, rot: 90))),
+                                // der Wandfläche (x 0,1 + 0,25 bis zum Ursprung, Issue #141).
+                                PlacedObjectDef(id: "bakery_display_1", object_type: "bakery_display", pose: Some(PoseDef(x: 0.35, y: 14.8, rot: 90))),
+                                PlacedObjectDef(id: "bakery_display_2", object_type: "bakery_display", pose: Some(PoseDef(x: 0.35, y: 16.2, rot: 90))),
                                 PlacedObjectDef(id: "bakery_table_1", object_type: "standing_table"),
                                 PlacedObjectDef(id: "bakery_table_2", object_type: "standing_table"),
                             ],

@@ -352,10 +352,11 @@ impl PlacedObjectDef {
 /// Millimeter: deterministisch, ohne Gleitkomma-Rauschen, mit `Eq`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PoseDef {
-    /// Mittelpunkt der Grundfläche, Grundriss-x (Osten), mm.
+    /// Objektursprung, Grundriss-x (Osten), mm. Ohne Versatz
+    /// (`Footprint::offset`) die Mitte der Grundfläche.
     #[serde(rename = "x", with = "meters_as_mm")]
     pub x_mm: i32,
-    /// Mittelpunkt der Grundfläche, Grundriss-y (Süden), mm.
+    /// Objektursprung, Grundriss-y (Süden), mm.
     #[serde(rename = "y", with = "meters_as_mm")]
     pub y_mm: i32,
     /// Drehung um die Hochachse in Grad, gegen den Uhrzeigersinn von oben
@@ -1342,7 +1343,7 @@ fn ensure_non_empty(id: &str, kind: &'static str) -> Result<(), ContentError> {
 
 /// Ladeprüfung der Posen (Notiz 0035, Regel Schema): Drehung in
 /// 90°-Schritten, nur an Orten mit Rechteck (Räume und Außenzonen), der
-/// Mittelpunkt im Rechteck des Orts (Rand eingeschlossen). Ob die ganze
+/// Objektursprung im Rechteck des Orts (Rand eingeschlossen). Ob die ganze
 /// Grundfläche frei steht, prüft `city_graybox` (Regel 10): Treppen und
 /// Öffnungen entstehen erst dort.
 fn check_poses(
@@ -1388,7 +1389,7 @@ fn check_poses(
         let (x, y) = (i64::from(pose.x_mm), i64::from(pose.y_mm));
         if !(x0 <= x && x <= x1 && y0 <= y && y <= y1) {
             invalid(format!(
-                "Mittelpunkt der Pose ({} m | {} m) liegt außerhalb von `{place}`",
+                "Ursprung der Pose ({} m | {} m) liegt außerhalb von `{place}`",
                 f64::from(pose.x_mm) / 1000.0,
                 f64::from(pose.y_mm) / 1000.0
             ));
