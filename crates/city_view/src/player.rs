@@ -413,6 +413,7 @@ fn camera(
 mod tests {
     use super::*;
     use crate::bridge::{BridgePlugin, Content, Sim};
+    use crate::focus::FocusPlugin;
     use crate::keys::KeysPlugin;
     use crate::walk_tests::{physics_app, registry, spawn_mini};
     use bevy::input::keyboard::{Key, KeyboardInput};
@@ -443,6 +444,7 @@ mod tests {
             InputPlugin,
             BridgePlugin,
             KeysPlugin,
+            FocusPlugin,
             PlayerPlugin { start },
         ))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
@@ -539,6 +541,17 @@ mod tests {
             crate::intent_log::LogEntry::Hash(..) => None,
         });
         sent.filter(is_pose).collect()
+    }
+
+    /// Punkte aller gesendeten Fokusse.
+    fn focuses(app: &App) -> Vec<Vec3> {
+        let sent = clock(app).log.entries.iter().filter_map(|e| match e {
+            crate::intent_log::LogEntry::Intent(_, city_core::Intent::SetFocus { position }) => {
+                Some(Vec3::new(position.x, position.y, position.z))
+            }
+            _ => None,
+        });
+        sent.collect()
     }
 
     /// Setzt den Spieler auf die Straße, mit Blick nach Osten.
@@ -769,6 +782,56 @@ mod tests {
         key(&mut app, KeyCode::AltLeft, true);
         tap(&mut app, KeyCode::Tab);
         assert_eq!(*app.world().resource::<ViewMode>(), ViewMode::FirstPerson);
+    }
+
+    /// Nach Tab liegt der Fokus noch im selben Frame am Auge, die Simulation
+    /// kennt ihn nach ihrem nächsten Tick. Ein anderes Haus und Tab zurück setzen
+    /// ihn neu.
+    #[test]
+    fn fokus_am_spieler() {
+        let mut app = view_app(60.0, true);
+        app.world_mut().resource_mut::<Follow>().agent = None;
+        // Senkrecht über einer Wohnung von Haus B, Schnitt auf dem Erdgeschoss.
+        let over_b = CamPoint {
+            pos: Vec3::new(26.0, 20.0, -6.0),
+            yaw_deg: 0.0,
+            pitch_deg: -89.0,
+        };
+        let mut cams = app.world_mut().query::<(&mut Transform, &mut FlyCam)>();
+        let (mut transform, mut fly) = cams.single_mut(app.world_mut()).unwrap();
+        (*transform, *fly) = (over_b.transform(), FlyCam::new(&over_b));
+        app.world_mut().resource_mut::<ViewCut>().floor = Some(0);
+        app.update();
+        let seen = *focuses(&app).last().unwrap();
+        assert!(seen.distance(Vec3::new(26.0, 0.0, -6.0)) < 0.5, "{seen}");
+
+        let known = |app: &App| {
+            let focus = app.world().resource::<Sim>().0.inputs().focus;
+            focus.map(|p| Vec3::new(p.x, p.y, p.z))
+        };
+        let eye = START_FOOT + Vec3::Y * EYE_HEIGHT;
+        let (sent, ticks) = (focuses(&app).len(), now(&app));
+        key(&mut app, KeyCode::Tab, true);
+        app.update();
+        key(&mut app, KeyCode::Tab, false);
+        assert_eq!(focuses(&app)[sent..], [eye]);
+        assert_eq!(now(&app), ticks, "dieser Frame rechnet keinen Tick");
+        assert_ne!(known(&app), Some(eye));
+        while now(&app) == ticks {
+            app.update();
+        }
+        assert_eq!(known(&app), Some(eye));
+        frames(&mut app, 60);
+        assert_eq!(focuses(&app).len(), sent + 1, "im Stand kein neuer");
+
+        // Hinaus auf die Straße.
+        app.world_mut().resource_mut::<Player>().walk = WalkState::at(STREET);
+        frames(&mut app, 10);
+        assert_eq!(focuses(&app).len(), sent + 2);
+        let street = STREET + Vec3::Y * EYE_HEIGHT;
+        assert!(focuses(&app)[sent + 1].distance(street) < 0.02);
+        tap(&mut app, KeyCode::Tab);
+        assert_eq!(focuses(&app)[sent + 2..], [seen]);
     }
 
     /// Schneller als 1× steht der Spieler. Eine gehaltene Taste und die Maus

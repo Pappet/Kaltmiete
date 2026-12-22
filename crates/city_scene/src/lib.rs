@@ -130,6 +130,8 @@ pub struct SceneCounters {
     pub travelling: usize,
     /// Unsichtbar: an abstrakten Orten oder auf einer Tram-Kante.
     pub outside: usize,
+    /// Sichtbare mit Körper, also in LOD 0.
+    pub full: usize,
 }
 
 /// Alles, was die Darstellung zu einem Zeitpunkt braucht.
@@ -355,6 +357,7 @@ pub fn scene(
             let pose = body::pose(body, layout, rest().1, t);
             (position, yaw, posture) = (pose.position, pose.yaw, pose.posture);
             (floor, building) = (here.floor, here.building.clone());
+            counters.full += 1;
         }
         if matches!(state, VisualState::Travelling { .. }) {
             counters.travelling += 1;

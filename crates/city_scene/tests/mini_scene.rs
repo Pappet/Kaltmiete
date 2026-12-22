@@ -6,7 +6,10 @@
 use city_content::{AccessContext, Registry};
 use city_core::{AgentId, PlaceId, SimTime, Vec3};
 use city_nav::EdgeKind;
-use city_nav::motion::{Leg, STANDPOINT_CLEARANCE_M, STANDPOINT_MAX_OFFSET_M, floor_y, standpoint};
+use city_nav::geometry::NavPlace;
+use city_nav::motion::{
+    Leg, STANDPOINT_CLEARANCE_M, STANDPOINT_MAX_OFFSET_M, floor_y, place_at, standpoint,
+};
 use city_scene::{AgentVisual, Scene, SceneLayout, VisualState, scene, scene_time};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
@@ -590,4 +593,38 @@ fn scene_does_not_touch_state() {
     }
     let _ = city_scene::agent_visuals(&sim, &registry, DISTRICT, &layout, 1e12);
     assert_eq!(sim.state_hash(), before);
+}
+
+/// Das Gebäude an einem Punkt ist das, das die Simulation für einen Fokus dort
+/// nimmt, im ganzen Viertel und rundherum: am Boden jedes Stockwerks, 85 mm
+/// darunter (so tief liegen Zellen des Netzes) und auf Augenhöhe.
+#[test]
+fn gebaeude_wie_simulation() {
+    let registry = registry();
+    let layout = SceneLayout::from_registry(&registry, DISTRICT).unwrap();
+    let geometry = city_graybox::registry_nav_geometry(&registry, DISTRICT).unwrap();
+    let district = registry.district_layout(DISTRICT).unwrap();
+    let rects = || geometry.places.iter().map(|p| p.rect_mm);
+    let low = |k: usize| rects().map(|r| r[k]).min().unwrap() - 1_000;
+    let high = |k: usize| rects().map(|r| r[k]).max().unwrap() + 1_000;
+    let mut seen = BTreeMap::new();
+    for floor in -2..=4 {
+        for above in [-85, 0, 1_650] {
+            for x in (low(0)..=high(2)).step_by(500) {
+                for z in (low(1)..=high(3)).step_by(500) {
+                    let at = [x, floor * 3_000 + above, z];
+                    let place = place_at(at, geometry.places.iter().map(NavPlace::place_box));
+                    let want = place.and_then(|p| district.place_meta(p)?.building_id.as_deref());
+                    assert_eq!(layout.building_at(at), want, "{at:?}");
+                    *seen.entry((floor, want)).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    println!("{seen:?}");
+    // Drei Wohnhäuser mit Keller und zwei Obergeschossen, drei Häuser an der
+    // Straße.
+    let houses: BTreeSet<_> = seen.keys().filter_map(|(_, b)| *b).collect();
+    assert_eq!(houses.len(), 6, "{houses:?}");
+    assert!(seen.contains_key(&(-1, Some("house_a"))) && seen.contains_key(&(2, Some("house_a"))));
 }

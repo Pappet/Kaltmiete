@@ -6,7 +6,8 @@
 //! die Geometrie und zeigt sie im Beobachtermodus: ohne Decken und Dächer,
 //! mit Stockwerk-Schnitt (siehe [`graybox`]), dazu Möbel und Slot-Marker
 //! ([`furniture`]) und die statischen Kollider ([`colliders`]). Die Simulation läuft als
-//! Ressource und wird nach Zeitfaktor getaktet ([`bridge`]).
+//! Ressource und wird nach Zeitfaktor getaktet ([`bridge`]). Wo der Spieler ist
+//! oder der Beobachter hinsieht, gehen die Bewohner echte Wege ([`focus`]).
 //!
 //! `Tab` oder `--fp` wechselt in First-Person ([`player`], Aufgabe 3.7).
 //!
@@ -20,6 +21,7 @@ mod bridge;
 mod camera;
 mod capture;
 mod colliders;
+mod focus;
 mod furniture;
 mod graybox;
 mod hud;
@@ -127,6 +129,12 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld), String> {
         city_scene::clock_text(sim.now()),
         t0.elapsed()
     );
+    if !scenario.intents.is_empty() {
+        eprintln!(
+            "{} Intent(s) des Szenarios wendet die Ansicht nicht an",
+            scenario.intents.len()
+        );
+    }
     Ok((
         Content {
             registry,
@@ -276,11 +284,25 @@ fn main() -> ExitCode {
     }
     // Im Aufnahme-Modus steht die Simulation (Entwurf §1.7): kein Takt und
     // kein Intent. Sonst geht der Start-Zeitfaktor als Intent an die
-    // Simulation.
+    // Simulation, mit dem Fokus der ersten Ansicht davor.
     let mut clock = Clockwork::new(args.scale);
     if shot_list.is_some() {
         clock.held = true;
     } else {
+        let point = if args.first_person {
+            player::START_FOOT + Vec3::Y * player::EYE_HEIGHT
+        } else {
+            let scene = city_scene::scene(
+                &sim,
+                &content.registry,
+                &content.district,
+                &content.layout,
+                city_scene::scene_time(sim.now(), 0.0),
+            );
+            let followed = focus::followed_foot(&scene, &follow);
+            focus::observer_point(&cam.transform(), args.floor, followed)
+        };
+        clock.focus = focus::FocusWish::at(point, &content.layout);
         clock.set_scale(&mut sim, args.scale);
     }
     // Ein altes Bild darf nicht als neues durchgehen.
@@ -366,6 +388,7 @@ fn main() -> ExitCode {
         .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
         .add_plugins((
             keys::KeysPlugin,
+            focus::FocusPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
             },

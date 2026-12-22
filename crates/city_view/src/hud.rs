@@ -5,7 +5,8 @@
 //!   sie auch im Aufnahme-Bild, das die Kamera ohne Fenster in ein `Image`
 //!   rendert.
 //! - Oben links das Overlay: Wochentag und Uhrzeit, Zeitfaktor, Schnitt,
-//!   Zähler, Tick und (mit Fenster) FPS.
+//!   Zähler, Tick, die Zahl der Bewohner in LOD 0 (wenn es welche gibt) und
+//!   (mit Fenster) FPS.
 //! - Über jeder Kapsel „Vorname · Tätigkeit“, nur auf gezeigten Stockwerken
 //!   und bis [`LABEL_RANGE`] Abstand zur Kamera; Taste `L` schaltet sie aus
 //!   und ein. Nähere Beschriftungen liegen über ferneren. Dieselbe Taste
@@ -448,6 +449,9 @@ pub fn overlay_text(
         c.outside,
         group_thousands(tick)
     );
+    if c.full > 0 {
+        text.push_str(&format!(" · LOD 0: {}", c.full));
+    }
     if let Some(fps) = fps {
         text.push_str(&format!(" · {fps:.0} FPS"));
     }
@@ -522,12 +526,13 @@ mod tests {
 
     #[test]
     fn overlay_shows_clock_scale_and_counters() {
-        let scene = CurrentScene(Scene {
+        let mut scene = CurrentScene(Scene {
             agents: Vec::new(),
             counters: SceneCounters {
                 visible: 23,
                 travelling: 3,
                 outside: 7,
+                full: 0,
             },
             clock: "Di 04:52".into(),
         });
@@ -541,6 +546,12 @@ mod tests {
             overlay_text(&scene, &clock, &cut, 432_610, Some(58.4)),
             "Di 04:52 · 5× · bis 2. OG · sichtbar 23 · unterwegs 3 · Außenwelt 7 · \
              Tick 432 610 · 58 FPS"
+        );
+        scene.0.counters.full = 5;
+        let text = overlay_text(&scene, &clock, &cut, 432_610, Some(58.4));
+        assert!(
+            text.ends_with(" · Tick 432 610 · LOD 0: 5 · 58 FPS"),
+            "{text}"
         );
         clock.paused = true;
         assert!(overlay_text(&scene, &clock, &cut, 1, None).contains("Pause (5×)"));

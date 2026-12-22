@@ -16,6 +16,9 @@
 //! - In First-Person geht mit jedem gerechneten Tick bei 1× eine
 //!   `PlayerPose` hinaus ([`OutgoingPose`], Notiz 0041). [`Clockwork::send`] ist
 //!   die einzige Sendestelle der Ansicht und führt das Protokoll.
+//! - Der Fokus der LOD-Zuweisung ist ein Wunsch ([`Clockwork::focus`], gesetzt
+//!   von `focus`); der Takt sendet ihn vor jedem Wechsel auf 1× und bei 1×, wenn
+//!   er Zelle oder Gebäude wechselt.
 //! - Nach dem Takt entsteht einmal je Frame die [`CurrentScene`] aus
 //!   `city_scene`; alle Darstellungssysteme lesen nur sie.
 
@@ -28,6 +31,7 @@ use city_core::{Intent, SimTime, TimeScale};
 use city_scene::{Scene, SceneCounters, SceneLayout, scene, scene_time};
 use city_sim::{IntentError, SimWorld};
 
+use crate::focus::FocusWish;
 use crate::intent_log::{HASH_EVERY, IntentLog, LogEntry, OutgoingPose, ViewPose};
 
 /// Nanosekunden je Sekunde, Einheit des Akkus.
@@ -81,6 +85,11 @@ pub struct Clockwork {
     pub held: bool,
     /// Gewünschter Zeitfaktor (Taste); das Takt-System sendet den Intent.
     pub request: Option<TimeScale>,
+    /// Punkt, um den Bewohner in LOD 0 gehen sollen; der Takt sendet ihn. In
+    /// Aufnahmen und ohne Ansicht `None`.
+    pub focus: Option<FocusWish>,
+    /// Zuletzt gesendeter Fokus.
+    focus_sent: Option<FocusWish>,
     /// Wanduhr-Budget je Frame bei „Max“.
     pub frame_budget: Duration,
     /// Akku in Nanosekunden × Ticks je Sekunde, stets kleiner als 10⁹.
@@ -100,6 +109,8 @@ impl Clockwork {
             paused: false,
             held: false,
             request: None,
+            focus: None,
+            focus_sent: None,
             frame_budget: FRAME_BUDGET,
             acc: 0,
             log: IntentLog::default(),
@@ -150,10 +161,39 @@ impl Clockwork {
         self.log.entries.push(entry);
     }
 
+    /// Sendet den gewünschten Fokus für den aktuellen Tick.
+    fn send_focus(&mut self, sim: &mut SimWorld) {
+        let Some(wish) = self.focus.clone() else {
+            return;
+        };
+        let intent = Intent::SetFocus {
+            position: wish.position,
+        };
+        if let Err(e) = self.send(sim, sim.now(), intent) {
+            error!("Fokus nicht gesendet: {e} ({wish:?})");
+        }
+        // Auch nach einem Fehler, sonst käme er in jedem Frame wieder.
+        self.focus_sent = Some(wish);
+    }
+
+    /// Weicht der gewünschte Fokus in Zelle oder Gebäude vom gesendeten ab?
+    fn focus_moved(&self) -> bool {
+        match (&self.focus, &self.focus_sent) {
+            (Some(wish), Some(sent)) => !wish.same_spot(sent),
+            (wish, _) => wish.is_some(),
+        }
+    }
+
     /// Setzt den Zeitfaktor und sendet ihn als Intent für den aktuellen Tick.
     /// Der Akku bleibt: Sein Wert ist ein Tick-Anteil und hängt nicht vom
     /// Zeitfaktor ab.
+    ///
+    /// Vor 1× geht der Fokus hinaus, auch ein unveränderter: Im ersten Tick bei
+    /// 1× weist die Simulation die Stufen zu.
     pub fn set_scale(&mut self, sim: &mut SimWorld, scale: TimeScale) {
+        if scale == TimeScale::X1 {
+            self.send_focus(sim);
+        }
         let now = sim.now();
         self.send(sim, now, Intent::SetTimeScale(scale))
             .expect("Intent für den aktuellen Tick ist immer erlaubt");
@@ -194,9 +234,9 @@ impl Clockwork {
         }
     }
 
-    /// Ein Frame: Intent bei Wechsel, dann Ticks nach Zeitfaktor. `pose` geht
-    /// bei 1× mit jedem Tick hinaus, sonst nicht. Gibt die Zahl der gerechneten
-    /// Ticks zurück.
+    /// Ein Frame: Intents bei Wechsel von Zeitfaktor und Fokus, dann Ticks nach
+    /// Zeitfaktor. `pose` geht bei 1× mit jedem Tick hinaus, sonst nicht. Gibt
+    /// die Zahl der gerechneten Ticks zurück.
     pub fn frame(&mut self, sim: &mut SimWorld, dt: Duration, pose: Option<&ViewPose>) -> u64 {
         if self.held {
             return 0;
@@ -208,6 +248,9 @@ impl Clockwork {
         }
         if self.paused {
             return 0;
+        }
+        if self.scale == TimeScale::X1 && self.focus_moved() {
+            self.send_focus(sim);
         }
         let start = sim.now();
         match self.scale.ticks_per_real_second() {
@@ -665,6 +708,99 @@ mod tests {
             .filter(|t| t.is_multiple_of(HASH_EVERY))
             .collect();
         assert_eq!(hashes, want);
+    }
+
+    /// Gesendete Fokuspunkte und Zeitfaktoren mit ihrem Tick.
+    fn sent(clock: &Clockwork) -> Vec<(SimTime, Intent)> {
+        let entry = |e: &LogEntry| match e {
+            LogEntry::Intent(_, Intent::PlayerPose { .. }) | LogEntry::Hash(..) => None,
+            LogEntry::Intent(tick, intent) => Some((*tick, intent.clone())),
+        };
+        clock.log.entries.iter().filter_map(entry).collect()
+    }
+
+    /// Der Fokus geht nur hinaus, wenn er Zelle oder Gebäude wechselt, und dann
+    /// einmal. Schneller als 1×, bei gehaltenem Takt und in der Pause ruht er.
+    #[test]
+    fn fokus_bei_zelle_und_haus() {
+        let registry = registry();
+        let layout = SceneLayout::from_registry(&registry, "mini").unwrap();
+        let mut sim = new_sim(&registry);
+        let mut clock = Clockwork::new(TimeScale::X1);
+        let mut look = |clock: &mut Clockwork, x: f32, z: f32| {
+            clock.focus = FocusWish::at(Vec3::new(x, 0.0, z), &layout);
+            assert!(clock.focus.is_some());
+            let before = sent(clock).len();
+            for _ in 0..3 {
+                clock.frame(&mut sim, Duration::from_nanos(FRAME_NS), None);
+            }
+            sent(clock).split_off(before)
+        };
+        let focus = |x: f32, z: f32| Intent::SetFocus {
+            position: city_core::Vec3::new(x, 0.0, z),
+        };
+        let intents = |sent: Vec<(SimTime, Intent)>| -> Vec<Intent> {
+            sent.into_iter().map(|(_, intent)| intent).collect()
+        };
+        assert_eq!(intents(look(&mut clock, 3.0, -6.0)), [focus(3.0, -6.0)]);
+        assert_eq!(look(&mut clock, 9.0, -2.0), [], "gleiche Zelle");
+        // Aus dem Haus auf den Hof und zurück, in derselben Zelle.
+        assert_eq!(intents(look(&mut clock, 9.0, -13.0)), [focus(9.0, -13.0)]);
+        assert_eq!(intents(look(&mut clock, 9.0, -2.0)), [focus(9.0, -2.0)]);
+        // Im selben Haus in die nächste Zelle.
+        assert_eq!(intents(look(&mut clock, 17.0, -2.0)), [focus(17.0, -2.0)]);
+
+        clock.paused = true;
+        assert_eq!(look(&mut clock, 3.0, 6.0), [], "Pause");
+        clock.paused = false;
+        clock.held = true;
+        assert_eq!(look(&mut clock, 3.0, 6.0), [], "gehalten");
+        clock.held = false;
+        clock.request = Some(TimeScale::X5);
+        let fast = intents(look(&mut clock, 3.0, 6.0));
+        assert_eq!(fast, [Intent::SetTimeScale(TimeScale::X5)]);
+        assert_eq!(look(&mut clock, 9.0, -13.0), [], "5×");
+    }
+
+    /// Vor 1× steht der Fokus im selben Tick, auch wenn er sich nicht geändert
+    /// hat: Danach weist die Simulation die Stufen zu. Das volle Protokoll bleibt
+    /// in Ordnung.
+    #[test]
+    fn fokus_vor_1x() {
+        let registry = registry();
+        let layout = SceneLayout::from_registry(&registry, "mini").unwrap();
+        let mut sim = new_sim(&registry);
+        let mut clock = recording(TimeScale::X1);
+        clock.focus = FocusWish::at(Vec3::new(3.0, 1.65, -6.0), &layout);
+        let focus = Intent::SetFocus {
+            position: city_core::Vec3::new(3.0, 1.65, -6.0),
+        };
+        let start = sim.now();
+        let mut want = Vec::new();
+        for scale in [TimeScale::X1, TimeScale::X5, TimeScale::X1] {
+            if want.is_empty() {
+                clock.set_scale(&mut sim, scale);
+            } else {
+                clock.request = Some(scale);
+            }
+            if scale == TimeScale::X1 {
+                want.push((sim.now(), focus.clone()));
+            }
+            want.push((sim.now(), Intent::SetTimeScale(scale)));
+            // 5× bis genau auf einen Hash: Er steht vor den Intents seines Ticks.
+            let ticks = match scale {
+                TimeScale::X5 => 2 * HASH_EVERY - sim.now().ticks(),
+                _ => 5,
+            };
+            for _ in 0..ticks {
+                clock.acc = NS_PER_SECOND - 1;
+                clock.frame(&mut sim, Duration::from_nanos(1), Some(&pose(0)));
+            }
+        }
+        assert_eq!(sent(&clock), want);
+        assert_eq!(sim.now().ticks(), 2 * HASH_EVERY + 5);
+        assert_eq!(sim.inputs().focus.map(|f| f.x), Some(3.0));
+        check_order(&clock, start, sim.now());
     }
 
     #[test]
