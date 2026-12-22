@@ -151,7 +151,10 @@ Zyklus. Die Befunde nutzen den `Finding`-Typ von `city_content`;
   oder (seit #137) einer Treppenzone, Rückfall-Pose: Fehler. Typ mit Modell
   ohne Grundfläche: Warnung, das Objekt wird als Punkt platziert. Ein
   Freiquadrat außerhalb der Innenfläche hat keinen eigenen Befund; sein
-  Zugangspunkt ist dann nie begehbar, und Regel 5 meldet den Slot.
+  Zugangspunkt ist dann nie begehbar, und Regel 5 meldet den Slot. Das gilt,
+  solange das Freiquadrat so groß ist wie das Quadrat der Begehbarkeit und
+  jede Innenfläche ein Vielfaches der Rasterzelle misst; ein Test in
+  `placement.rs` sichert beides ab.
 - Die Befunde der Graubox selbst werden Regel 2 (Portale, Treppen) bzw.
   Regel 10 (Öffnung an der Ecke, Treppendurchgang, Treppe vor einer Tür).
   **Eine Tür oder ein Durchgang ohne Position ist ein Fehler** (Regel 2,
@@ -237,8 +240,10 @@ nur zusammen mit den Slot-Markern beschriftet.
 - Content-Änderungen, die Regel 5 oder 10 verletzen, machen CI rot; die
   Meldung nennt Objekt, Slot und Portal. Fremde Content-Stände mit Türen
   ohne Position werden rot.
-- ~~Eine gesperrte Tür kann eine Kaskade auslösen~~: seit #137 entschieden,
-  die Automatik meldet nur den Verursacher (Nachtrag).
+- Eine gesperrte Tür löst seit #137 keine Kaskade mehr aus: Validator und
+  Automatik melden nur den Verursacher (Nachtrag). Offen bleibt die Kaskade
+  in einem Ort, den Content-Posen teilen, ohne ein Portal zu sperren
+  (Nachtrag, Umsetzung Punkt 2; offene Frage an Peter).
 - Snapshots in `city_graybox`: `mini_placements` (eine Zeile je Pose) und
   `mini_colliders` (Zähler und die 14 Rampen); `mini_boxes` aus 3.1a bleibt
   unverändert, weil die Möbel eine eigene Liste sind. Ändert sich ein
@@ -302,9 +307,26 @@ Festgelegt hat Peter:
    Slot nicht begehbar, Slot von Portal k nicht erreichbar, Slot nur von
    verschiedenen Zugangspunkten aus erreichbar). Ein Herd in der Wohnungstür
    ergibt so genau Regel 10 (Pose) und Regel 5 (Portal) statt sieben Fehlern.
-   Teilt eine Content-Pose einen Ort, ohne ein Portal zu sperren, findet die
-   Automatik weiter nur auf der erreichbaren Seite Platz; ist dort keiner,
-   bleibt der Rückfall mit Befund.
+   Das löst die Kaskade nur für gesperrte Portale. Zwei Fälle bleiben, beide
+   offene Fragen an Peter:
+   - **Geteilter Ort.** Teilen Content-Posen einen Ort, ohne ein Portal zu
+     sperren, gilt ein Kandidat nur, wenn seine Slots von allen begehbaren
+     Portalen aus erreichbar sind. Liegen alle Portale auf einer Seite,
+     findet die Automatik dort Platz. Liegen Portale auf beiden Seiten, ist
+     kein neuer Slot von allen aus erreichbar: Jedes Objekt ohne Pose fällt in
+     den Rückfall und bekommt einen eigenen Befund „kein gültiger Platz“,
+     auch wenn auf beiden Seiten Platz wäre.
+   - **Kein Portal begehbar.** Ist kein Portal des Orts begehbar, gilt
+     jeder begehbare Slot als erreichbar. Die Prüfung meldet dann nur das
+     Portal; ein Slot, den andere Grundflächen einschließen, wird erst
+     gemeldet, wenn das Portal wieder frei ist (schon seit 3.1b so). Die
+     Automatik verlangt dort von einem Kandidaten nur, dass alle Slots
+     begehbar bleiben; die Erreichbarkeit prüft sie nicht.
+
+   Freiquadrate verschiedener Objekte dürfen sich überlappen; weder die
+   Automatik noch die Prüfung vergleicht sie miteinander (im Kiosk:
+   Heizkörper neben dem Kunden-Slot von Theke 1, Stehtisch 1 neben dem
+   Kassierer-Slot; offene Frage an Peter, ob ein Mindestabstand gilt).
 
 Technisch mitgenommen: Freiquadrat in einer Treppenzone ist ein Befund zu
 Regel 10 (wie in der Automatik); Tasten `C` und `M` blenden auch die
