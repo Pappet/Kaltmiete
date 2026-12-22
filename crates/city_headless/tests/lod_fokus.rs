@@ -454,6 +454,9 @@ fn kennzahlen_je_tag() {
         "1,lod0_ticks,,7200".to_owned(),
         "2,lod0_ticks,,1200".to_owned(),
         format!("1,lod0_aufgestuft,,{}", first.promotions),
+        format!("2,lod0_ausgewichen,,{}", second.sidesteps),
+        "1,lod0_festhaenger,,0".to_owned(),
+        "1,lod0_versetzt,,0".to_owned(),
     ] {
         assert!(csv.lines().any(|l| l == line), "{line} fehlt");
     }

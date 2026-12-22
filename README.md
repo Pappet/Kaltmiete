@@ -100,7 +100,7 @@ Ein Szenario kann auch Eingaben zu festen Zeiten enthalten: einen Fokus, um den
 die Bewohner bei 1× echte Wege gehen (LOD 0, Notiz 0040), und Wechsel des
 Zeitfaktors. `at` ist Spieltag ab 1 und Uhrzeit, `place` der Schlüssel eines Orts.
 Der Fokus braucht `--nav grid`. Auch `city_monitor` wendet diese Eingaben an,
-`city_view` nicht. Die Szenarien unten haben keine.
+`city_view` nicht. Von den Szenarien unten hat nur `lod0_3_tage` welche.
 
 ```ron
 Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
@@ -118,6 +118,7 @@ Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
 | `maengel_7_tage` | 7 | Drei Ausfälle ab Start (Hahn, Bett, Heizung), Meldung, Auftrag, Reparatur, `RepairTime(72)` (#54, Notiz 0028) | ja, mit Determinismus-Prüfung |
 | `maengel_14_tage` | 14 | Ausfälle aus Verschleiß und Würfen bei abgenutzten Startwerten, mindestens ein Auftrag je Seed (#54) | ja, mit Determinismus-Prüfung |
 | `heizung_reparatur` | 2 | Heizung ab Start kaputt, Eigentümer „gewissenhaft“, `RepairTime(24)` (#54) | ja |
+| `lod0_3_tage` | 3 | Der Fokus zieht jede halbe Stunde weiter, durch alle Häuser und Außenorte: Niemand hängt fest (`NoStuckBodies`), kein Ziel ist unerreichbar (`NoUnreachable`). Nur mit `--nav grid` (#121) | ja, mit Determinismus-Prüfung; Release-Test `lod0_3_tage`, Seeds 1–3 |
 | `baeckerei_ohne_personal` | 2 | Absichtlich kaputt: Die Bäckerei öffnet nicht, der Runner meldet den Verstoß lesbar und endet mit Exit-Code 1 (#14) | Unit-Test |
 
 Die drei Mängel-Szenarien prüft zusätzlich der Release-Test `maengel` auf den

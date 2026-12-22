@@ -143,19 +143,29 @@ pub struct LodMetrics {
     /// Größter Verzug eines Körpers hinter der Simulation, in Ticks seit dem
     /// Start.
     pub max_lag_ticks: u64,
+    /// Festhänger dieses Tages (Issue #121): Körper gingen durch Wände,
+    /// sprangen oder kamen weit nach ihrem Agenten an.
+    pub stuck: u64,
+    /// Unerreichbare Anfänge und Ziele, durch einen Punkt daneben ersetzt.
+    pub displaced: u64,
+    /// Wege Untätiger, die jemandem auswichen.
+    pub sidesteps: u64,
 }
 
 impl LodMetrics {
     /// Kennzahlen des Tages, an dessen Beginn die Zähler auf `before` standen.
-    fn since(before: &LodStats, sim: &SimWorld) -> Self {
-        let now = sim.lod_stats();
+    fn since((before, nav_before): &(LodStats, NavStats), sim: &SimWorld) -> Self {
+        let (now, nav) = (sim.lod_stats(), sim.nav_stats());
         Self {
             full_ticks: now.full_ticks - before.full_ticks,
             promotions: now.promotions - before.promotions,
             demotions: now.demotions - before.demotions,
             promoted_en_route: now.promoted_en_route - before.promoted_en_route,
             max_promote_offset_mm: now.max_promote_offset_mm,
-            max_lag_ticks: sim.nav_stats().max_lag_ticks,
+            max_lag_ticks: nav.max_lag_ticks,
+            stuck: nav.stuck() - nav_before.stuck(),
+            displaced: nav.displaced - nav_before.displaced,
+            sidesteps: nav.sidesteps - nav_before.sidesteps,
         }
     }
 }
@@ -732,6 +742,9 @@ impl Report {
                     ("lod0_aufgestuft_unterwegs", lod.promoted_en_route),
                     ("lod0_abstand_max_mm", lod.max_promote_offset_mm),
                     ("lod0_verzug_max_ticks", lod.max_lag_ticks),
+                    ("lod0_festhaenger", lod.stuck),
+                    ("lod0_versetzt", lod.displaced),
+                    ("lod0_ausgewichen", lod.sidesteps),
                 ] {
                     row(d.day, metric, "", value.to_string());
                 }
@@ -1043,7 +1056,7 @@ pub(crate) fn run_with_hook(
         .collect();
     let mut repair_checked = sim.now();
     let mut lod_days: Vec<LodMetrics> = Vec::new();
-    let mut lod_before = sim.lod_stats();
+    let mut lod_before = (sim.lod_stats(), sim.nav_stats());
 
     let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
     let end = SimTime::at(config.days, 0, 0);
@@ -1212,7 +1225,7 @@ pub(crate) fn run_with_hook(
             repair_checked = now;
             maintenance_days.push(maintenance);
             lod_days.push(LodMetrics::since(&lod_before, &sim));
-            lod_before = sim.lod_stats();
+            lod_before = (sim.lod_stats(), sim.nav_stats());
         }
     }
     // „Reparaturzeit“ am Laufende: offene gemeldete Defekte (9.2).
