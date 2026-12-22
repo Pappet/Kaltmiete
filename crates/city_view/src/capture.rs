@@ -39,6 +39,7 @@ use bevy::{
     },
 };
 use city_core::{AgentId, SimTime};
+use city_sim::NavStats;
 
 use crate::bridge::{BridgeSet, CurrentScene, Sim};
 use crate::camera::{CamPoint, FlyCam, Follow};
@@ -191,6 +192,12 @@ fn prepare(
     }
 }
 
+/// Gingen alle Körper echte Wege? Eine Ersatzstrecke führt gerade durch Wände
+/// und Möbel, ein Abgleich ist ein Sprung; beides darf eine Serie nicht zeigen.
+fn bodies_walked(stats: &NavStats) -> bool {
+    stats.fallbacks == 0 && stats.resyncs == 0
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_shots(
     mut commands: Commands,
@@ -216,17 +223,23 @@ fn run_shots(
         state.requested = false;
         state.captured = false;
         if state.index == request.shots.len() {
-            // Mit Bewohnern in LOD 0: Ersatzstrecken und Abgleiche müssen 0 sein.
             let stats = sim.0.nav_stats();
             if stats != default() {
                 info!("Körperwege: {stats:?}");
             }
-            if state.failed.is_empty() {
-                exit.write(AppExit::Success);
-            } else {
+            let mut ok = state.failed.is_empty();
+            if !ok {
                 error!("Grobprüfung fehlgeschlagen: {:?}", state.failed);
-                exit.write(AppExit::error());
             }
+            if !bodies_walked(&stats) {
+                error!("Ein Bewohner in LOD 0 ging durch Wände oder sprang (siehe Körperwege)");
+                ok = false;
+            }
+            exit.write(if ok {
+                AppExit::Success
+            } else {
+                AppExit::error()
+            });
         }
         return;
     }
@@ -361,5 +374,20 @@ mod tests {
             sky,
         );
         assert_eq!(share, Some(0.1));
+    }
+
+    #[test]
+    fn replaced_paths_fail_the_series() {
+        let stats = |fallbacks, resyncs| NavStats {
+            edges: 9,
+            clamped: 2,
+            fallbacks,
+            resyncs,
+            ..default()
+        };
+        assert!(bodies_walked(&NavStats::default()));
+        assert!(bodies_walked(&stats(0, 0)));
+        assert!(!bodies_walked(&stats(1, 0)));
+        assert!(!bodies_walked(&stats(0, 1)));
     }
 }
