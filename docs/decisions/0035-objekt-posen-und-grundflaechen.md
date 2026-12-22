@@ -5,7 +5,8 @@
 - **Phase:** 3 (M3, Aufgabe 3.1b, Issue #116)
 - **Bezug:** 0010 (Möblierung und Belegung im Viertel-Format), 0020
   (Gebäude- und Content-Validator), 0033 (Graubox-Geometrie), 0034 (Brücke
-  und Darstellung); Entwurf M3: F6, F8, E15, E21
+  und Darstellung); Entwurf M3: F6, F8, E15, E21; Nacharbeit Issue #137
+  (Nachtrag am Ende)
 
 ## Kontext
 
@@ -29,7 +30,9 @@ Handarbeit (Leitprinzip „neue Viertel ohne neuen Code“, Notiz 0010).
 - **Grundfläche je Objekttyp:** `ObjectType.footprint: Option<Footprint {
   width, depth, height }>` in Metern; Breite entlang Objekt-x, Tiefe entlang
   Objekt-z (Vorderseite +Z), Mitte im Ursprung. Die 18 Typen mit Modell haben
-  Werte aus den Sculta-Quellen; die drei ohne Modell (`outside_workplace`,
+  als Grundfläche den **Hüllquader des ganzen Modells** aus der Sculta-Quelle
+  (mit Griffen, Überständen und Aufbauten), auf cm gerundet (Issue #137,
+  siehe Nachtrag); die drei ohne Modell (`outside_workplace`,
   `craft_bench`, `queue`) keine. Sie sind Punktobjekte ohne Quader und
   Kollider. Ladeprüfung: endlich, größer 0, Breite und Tiefe bis 10 m, Höhe
   bis 2,8 m; ohne Angabe ist die Höhe 1,0 m
@@ -38,11 +41,9 @@ Handarbeit (Leitprinzip „neue Viertel ohne neuen Code“, Notiz 0010).
     die Grundfläche am Typ. Sieben Typen haben keinen Tag (Sofa, Fernseher,
     beide Theken, Backofen, Personaltisch, Haltestelle), Wasserhahn und
     Dusche haben zwei; eine Tag-Tabelle trägt deshalb nicht.
-  - Die Toilette hat 0,4 × 0,7 × 0,8 m. Die Quelle nennt keine Maßvariablen,
-    aus ihrer Geometrie folgen aber 0,40 × 0,58 × 0,84 m (Becken bis −0,30,
-    Spülkasten bis +0,28). Eingetragen ist der großzügigere Planwert; ob die
-    Quelle gilt, ist offen, denn eine andere Tiefe verschiebt die Posen in
-    `mini`.
+  - Bis #137 standen dort teils Schätzwerte (Toilette 0,4 × 0,7 × 0,8 m statt
+    0,40 × 0,58 × 0,84 m aus der Quelle). Seit #137 gilt die Quelle für alle
+    Typen.
 - **Pose je Objekt:** `PlacedObjectDef.pose: Option<PoseDef { x, y, rot }>`.
   Im RON in Metern wie die Portalpositionen, intern ganze mm (damit `Eq`
   bleibt und Vergleiche ohne Gleitkomma-Rauschen gehen); NaN, ∞ und Beträge
@@ -71,9 +72,12 @@ eine Pose. Je Ort, Objekte nach Schlüssel, alles in ganzen mm:
 4. Ein Kandidat gilt, wenn die Grundfläche in der Innenfläche liegt, keine
    Türvorzone und keine Treppenzone schneidet, zu anderen Grundflächen 0,1 m
    Abstand hält, kein fremdes Freiquadrat (0,6 × 0,6 m vor einem Slot)
-   schneidet, die eigenen Freiquadrate frei bleiben und danach **jeder Slot
-   des Orts von jedem Portal aus erreichbar** ist. Regel 5 ist also schon in
-   die Platzierung eingebaut.
+   schneidet, die eigenen Freiquadrate frei bleiben und er **kein neues
+   Erreichbarkeitsproblem** schafft (Issue #137): Seine Slots sind von jedem
+   Portal aus erreichbar, und was vorher erreichbar war, bleibt es. Ohne
+   vorbestehendes Problem heißt das wie bisher: danach ist **jeder Slot des
+   Orts von jedem Portal aus erreichbar**. Regel 5 ist also schon in die
+   Platzierung eingebaut.
 5. **Rückfall:** ohne gültigen Kandidaten die Mitte der Innenfläche mit rot 0
    und ein Befund (Regel 10). Jedes Objekt mit Rechteck hat damit eine Pose.
 
@@ -116,8 +120,8 @@ Einzelheiten:
 wie im Entwurf, stellt fast alles an die Nordwand (im Nachbau vor #115 168
 von 186 Objekten); im Wohnzimmer stünden Wasserhahn, Kühlschrank, Heizkörper, Sofa,
 Herd und Fernseher in einer Reihe. Verteilt ergibt `mini` N 67, O 62, S 30,
-W 21. Beide Varianten sind gültig; die Regel ist gleich einfach und gleich
-deterministisch.
+W 21 (seit den Maßen aus #137: N 68, O 62, S 29, W 21). Beide Varianten sind
+gültig; die Regel ist gleich einfach und gleich deterministisch.
 
 **Ergebnis für `mini`:** 201 Objekte, 188 mit Pose (8 aus dem Content, 180
 automatisch), 13 an abstrakten Orten ohne Pose (Außenwelt, Werkbank), kein
@@ -143,9 +147,11 @@ Zyklus. Die Befunde nutzen den `Finding`-Typ von `city_content`;
   widersprechen; das Quadrat statt des Kreises ist etwas strenger.
 - Regel 10 als `Rule::Placement`: Grundfläche außerhalb der Innenfläche, in
   einer Türvorzone (0,8 m ab Wandfläche frei) oder Treppenzone,
-  Überlappungen, Freiquadrat in einer fremden Grundfläche, Rückfall-Pose:
-  Fehler. Typ mit Modell ohne Grundfläche: Warnung, das Objekt wird als
-  Punkt platziert.
+  Überlappungen, Freiquadrat in einer fremden Grundfläche, einer Türvorzone
+  oder (seit #137) einer Treppenzone, Rückfall-Pose: Fehler. Typ mit Modell
+  ohne Grundfläche: Warnung, das Objekt wird als Punkt platziert. Ein
+  Freiquadrat außerhalb der Innenfläche hat keinen eigenen Befund; sein
+  Zugangspunkt ist dann nie begehbar, und Regel 5 meldet den Slot.
 - Die Befunde der Graubox selbst werden Regel 2 (Portale, Treppen) bzw.
   Regel 10 (Öffnung an der Ecke, Treppendurchgang, Treppe vor einer Tür).
   **Eine Tür oder ein Durchgang ohne Position ist ein Fehler** (Regel 2,
@@ -156,7 +162,9 @@ Zyklus. Die Befunde nutzen den `Finding`-Typ von `city_content`;
   behoben ist.
 - Auch wenn alle Objekte eines Orts in den Rückfall fallen, prüft Regel 5
   die Portale des Orts. So nennt der Befund die Ursache (etwa einen
-  gesperrten Treppenantritt) und nicht nur „kein gültiger Platz“.
+  gesperrten Treppenantritt) und nicht nur „kein gültiger Platz“. Seit #137
+  fallen die übrigen Objekte dort gar nicht mehr in den Rückfall, solange
+  sie kein neues Problem schaffen: Gemeldet wird nur der Verursacher.
 
 ### Nicht im Hash (E15)
 
@@ -184,12 +192,14 @@ ganzen mm; `city_physics` baut daraus Avian-Kollider, `city_view` legt je
   Stufen-Kollidern und Schritthöhe ist also möglich.
 - Möbel: je Quader ein Kollider; die Beschreibung (`ColliderDesc.object`)
   trägt den Objekt-Schlüssel. Punktobjekte haben keinen.
-- `city_view` bündelt heute alle Teile eines (Gebäude, Stockwerk) in einen
-  Verbund-Kollider. Ein Strahl liefert dann nur diesen Körper, nicht das
-  getroffene Möbel. Wie 3.8 den Hinweis im Fadenkreuz („Bett: Schlafen“)
+- `city_view` bündelt alle Teile eines (Gebäude, Stockwerk, Schicht) in
+  einen Verbund-Kollider; Schichten sind Gebäude (mit Rampen), Decken und
+  Dächer (`ColliderKind::Cover`, seit #137) und Möbel. Ein Strahl liefert dann
+  nur diesen Körper, nicht das getroffene Möbel. Wie 3.8 den Hinweis im Fadenkreuz („Bett: Schlafen“)
   auflöst, ist offen: Möbel als eigene Kind-Kollider mit Schlüssel, oder der
   Treffpunkt wird über `Furnishing.boxes` nachgeschlagen.
-- `mini`: 612 Kollider (412 Gebäude, 14 Rampen, 186 Möbel).
+- `mini`: 612 Kollider (327 Gebäude, 85 Decken und Dächer, 14 Rampen,
+  186 Möbel).
 
 ### Darstellung
 
@@ -199,7 +209,9 @@ prüfbar ist, dazu Slot-Marker mit Nase in Blickrichtung (Taste `N`,
 `--slots`), Beschriftungen bis 15 m (Taste `L`) und die Kollider als
 Drahtgitter (Taste `G`, `--kollider`). Möbel verdecken keine Beschriftungen;
 eine Möbel-Beschriftung, die eine nähere oder die eines Bewohners
-überdecken würde, entfällt. Punktobjekte ohne Quader (Warteschlange) sind
+überdecken würde, entfällt. Die Drahtgitter folgen dem Stockwerk-Schnitt,
+die von Decken und Dächern zusätzlich der Taste `C`, die der Möbel der
+Taste `M` (#137). Punktobjekte ohne Quader (Warteschlange) sind
 nur zusammen mit den Slot-Markern beschriftet.
 
 ## Alternativen
@@ -225,12 +237,61 @@ nur zusammen mit den Slot-Markern beschriftet.
 - Content-Änderungen, die Regel 5 oder 10 verletzen, machen CI rot; die
   Meldung nennt Objekt, Slot und Portal. Fremde Content-Stände mit Türen
   ohne Position werden rot.
-- Eine gesperrte Tür kann eine Kaskade auslösen: Die Automatik findet für
-  die übrigen Objekte des Orts keinen erreichbaren Platz mehr und meldet
-  jedes einzeln (offene Frage an Peter).
+- ~~Eine gesperrte Tür kann eine Kaskade auslösen~~: seit #137 entschieden,
+  die Automatik meldet nur den Verursacher (Nachtrag).
 - Snapshots in `city_graybox`: `mini_placements` (eine Zeile je Pose) und
   `mini_colliders` (Zähler und die 14 Rampen); `mini_boxes` aus 3.1a bleibt
   unverändert, weil die Möbel eine eigene Liste sind. Ändert sich ein
   Grundriss, ändern sich die Posen der Automatik in diesem Ort mit.
-- Die Maße aus den Sculta-Quellen sind gegen die gebauten Modelle zu prüfen,
-  sobald die GLBs vorliegen.
+- Die Maße sind seit #137 an den mit Sculta 0.4.7 gebauten GLBs gemessen
+  (Hüllquader aller Knoten). Ändert sich eine Quelle, ist die Grundfläche
+  neu abzulesen.
+
+## Nachtrag: Issue #137 (Festgelegt Peter 2026-12-21)
+
+1. **Grundflächen nach den Quellen, alle Typen.** Regel: Hüllquader des
+   ganzen Modells, auf cm gerundet, Mitte im Ursprung. Gemessen an den GLBs
+   (Sculta 0.4.7), gegengerechnet an den Skripten:
+
+   | Typ | vorher | nach der Quelle (B × T × H, m) | Bemerkung |
+   | --- | --- | --- | --- |
+   | `bed` | 1,2 × 2,1 × 0,55 | 1,16 × 2,03 × 0,92 | Höhe = Kopfteil |
+   | `toilet` | 0,4 × 0,7 × 0,8 | 0,40 × 0,58 × 0,84 | Mitte z +0,01 |
+   | `shower` | 0,9 × 0,9 × 2,1 | 0,90 × 0,90 × 2,13 | Brausearm |
+   | `stove` | 0,6 × 0,6 × 0,9 | 0,60 × 0,66 × 0,91 | Griffstange vorn, Mitte z +0,028 |
+   | `faucet` | 0,65 × 0,5 × 0,9 | 0,64 × 0,49 × 1,12 | Auslaufbogen 1,115 über dem Hals (1,05) |
+   | `radiator` | 1,0 × 0,25 × 0,75 | 1,06 × 0,14 × 0,72 | Ventile, Mitte x +0,056; kein Wandabstand |
+   | `sofa` | 1,85 × 0,9 × 0,85 | 1,84 × 0,82 × 0,80 | Mitte z −0,01 |
+   | `tv` | 1,2 × 0,45 × 1,15 | 1,18 × 0,45 × 1,13 | Mitte z +0,015 |
+   | `bakery_counter` | 2,0 × 0,85 × 1,25 | 2,04 × 0,88 × 1,26 | Arbeitsplatte |
+   | `bakery_oven` | 1,5 × 0,95 × 2,0 | 1,52 × 1,12 × 2,17 | Haube vorn über, Mitte z +0,09 |
+   | `kiosk_counter` | 1,8 × 0,8 × 0,95 | 1,84 × 0,91 × 1,37 | Vorbauregal, Mitte z +0,0435; Kasse |
+   | `tram_stop` | 3,1 × 1,5 × 2,4 | 3,35 × 1,63 × 2,49 | Dach; Mast und Schild nicht |
+   | `bakery_display` | 1,2 × 0,5 × 1,95 | 1,24 × 0,52 × 1,96 | Kranz, Mitte z +0,011 |
+   | `kiosk_display` | 1,25 × 0,45 × 1,55 | 1,24 × 0,44 × 1,56 | |
+   | `standing_table`, `staff_table` | 0,75 × 0,75 × 1,1 | 0,72 × 0,72 × 1,08 | |
+   | `food_bank_counter` | 2,4 × 0,8 × 0,9 | 2,41 × 0,80 × 0,90 | |
+   | `fridge` | 0,6 × 0,65 × 1,75 | 0,60 × 0,65 × 1,74 | Griffe, Mitte z +0,026 |
+
+   Die Grundfläche bleibt mittig; einen Versatz kennt das Schema nicht. Wo
+   das Modell asymmetrisch ist, steht der Versatz im Kommentar in
+   `objects.ron` (offene Frage, ob ein Feld dafür kommt). Im Content
+   rücken die Brotregale auf x 0,36 (Rücken bündig); die übrigen sechs
+   Laden-Posen bleiben und sind gültig. Der Kiosk-Heizkörper steht nicht mehr
+   im Personalgang hinter den Theken (der Gang ist 0,845 m frei), sondern an
+   der Westwand.
+2. **Validator und Automatik melden nur den Verursacher.** Ein Kandidat gilt,
+   wenn er kein neues Erreichbarkeitsproblem schafft. Verglichen werden die
+   Probleme vor und nach dem Kandidaten als Menge (Portal nicht begehbar,
+   Slot nicht begehbar, Slot von Portal k nicht erreichbar, Slot nur von
+   verschiedenen Zugangspunkten aus erreichbar). Ein Herd in der Wohnungstür
+   ergibt so genau Regel 10 (Pose) und Regel 5 (Portal) statt sieben Fehlern.
+   Teilt eine Content-Pose einen Ort, ohne ein Portal zu sperren, findet die
+   Automatik weiter nur auf der erreichbaren Seite Platz; ist dort keiner,
+   bleibt der Rückfall mit Befund.
+3. **Backöfen bleiben bei der Automatik** (nur Optik; eine Pose erst mit
+   echten Modellen).
+
+Technisch mitgenommen: Freiquadrat in einer Treppenzone ist ein Befund zu
+Regel 10 (wie in der Automatik); Tasten `C` und `M` blenden auch die
+Kollider-Drahtgitter von Decken, Dächern und Möbeln aus.
