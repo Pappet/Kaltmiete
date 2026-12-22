@@ -22,7 +22,8 @@ würde Wegkosten, Tagesabläufe und Hashes verschieben.
 **Eine reine Crate `city_graybox`** (ohne Bevy, in `scripts/check-sim-deps.sh`
 und im CI-Job `sim`) erzeugt aus `DistrictDef` und `DistrictLayout` eine
 sortierte Liste achsparalleler Boxen. Jede Box trägt Art (`floor`, `ceiling`,
-`wall`, `stairs`, `landing`, `filler`, `roof`), Gebäude, Stockwerk und Ort.
+`wall`, `stairs`, `landing`, `stair_wall`, `filler`, `roof`), Gebäude,
+Stockwerk und Ort.
 Sortiert wird nach (Gebäude, Stockwerk, Art, Position). Intern rechnet die
 Crate in ganzen Millimetern, die Ausgabe ist in Metern. Dieselbe Liste ist die
 Quelle für Meshes, Kollider und Nav-Eingabe. Geometrie-Befunde sammelt sie in
@@ -61,6 +62,7 @@ Quelle für Meshes, Kollider und Nav-Eingabe. Geometrie-Befunde sammelt sie in
 | Türöffnung | 1,0 × 2,1 m je `Door`- und `Passage`-Portal, mittig auf der Portalposition, auf der gemeinsamen Kante, ab der Bodenoberkante; Sturz von 2,1 bis 2,9 m. Unter der Öffnung schließen die Bodenplatten der beiden Orte die Wandlinie (kein eigenes Schwellenstück, dessen Oberseite mit den Böden flimmern würde). Liegt die Position auf keiner gemeinsamen Kante, ist das ein Befund. Ragt die Öffnung über das Kantenende, wird sie gekürzt (Befund). Liegt sie bündig am Ende einer Wandlinie oder schneidet eine Querwand sie an, ist das ebenfalls ein Befund (Tür in der Ecke) |
 | Treppe | je `Stairs`-Portal eine zweiläufige Podesttreppe, Grundfläche 2,4 × 3,4 m. Je Lauf 9 Steigungen zu 1,5/9 m (auf mm gerundet, unter `max_step_height` 0,25 m) und 8 Auftritte zu 0,275 m, Laufbreite 1,2 m, Podest 1,2 m tief und 0,2 m dick. Jede Stufe ist ein Block von einer Steigung Höhe, damit unter der nächsten Treppe ≥ 2,1 m Kopfhöhe bleiben |
 | Lage der Treppe | im Schnitt der Rechtecke beider Räume (Treppenhaus), Längsachse entlang der langen Seite, an einer Längswand (Vorrang Ost bzw. Süd), entlang der Achse auf der Portalposition. Antritt und Austritt am Nord- bzw. Westende, Podest am anderen Ende; Lauf 1 an der Wand, Lauf 2 innen. So liegen gestapelte Treppen deckungsgleich übereinander, die Kellertreppe unter der Treppe EG → 1. OG. Schneidet die Treppe die 0,9-m-Vorzone einer Tür, wird sie in 0,1-m-Schritten verschoben, die kleinste Verschiebung zuerst. Bleibt kein Durchgang von 1,2 m, ist das ein Befund |
+| Wände um die Treppe | 0,1 m dick, **in der Grundfläche** der Treppe, je Stockwerk vom Boden bis zur Decke: außen an Lauf 2 (3,4 m), hinten am Podest (volle Breite) und zwischen den Läufen vom Antritt bis zum Podest (2,2 m). Liegt an einer Seite eine Raumwand an, entfällt die eigene. Vorn ist die Treppe offen, außer im obersten Stockwerk: Über Lauf 1 ist dort ein Loch, davor steht eine Wand über die Breite von Lauf 1. Die mittlere Wand steht ganz auf der Seite von Lauf 2, damit alle Wände auf dem 0,1-m-Raster der Navigation liegen (Notiz 0036). Stufen, Podest und Rampen reichen nur bis an die Wände: Lauf 1 ist licht 1,2 m breit, im Keller von Haus A 1,1 m, Lauf 2 1,0 m wie eine Tür, das Podest 1,1 m tief |
 | Aussparung | über jeder Treppe ihre Grundfläche in der Decke des unteren und im Boden des oberen Stockwerks |
 | Lücke | Fläche der Gebäudehülle ohne Raum, je Stockwerk ein geschlossener Block (`filler`) von −0,1 bis 2,9 m innerhalb der Wände (um 0,1 m eingerückt); ihre Kanten gehen wie Raumkanten in die Wände ein. Die Hülle ist das Hüllrechteck aller Raumrechtecke des Gebäudes über alle Stockwerke |
 | Dach | flache Platte über dem obersten Stockwerk je Gebäude, 0,2 m dick, Hüllrechteck plus 0,1 m (deckt die Außenwände) |
@@ -75,8 +77,9 @@ ginge die Grundfläche von 3,4 m nicht auf.
 
 ### Mini-Viertel
 
-524 Boxen, 60 Türöffnungen, 7 Treppen und 5 Lücken (25, 96, 96, 40 und
-24 m²), 0 Befunde (seit #115 mit 11 statt 8 Außenzonen; vorher 521 Boxen). Keine zwei Wände gleicher Richtung überlappen sich;
+558 Boxen, 60 Türöffnungen, 7 Treppen und 5 Lücken (25, 96, 96, 40 und
+24 m²), 0 Befunde (seit #115 mit 11 statt 8 Außenzonen, vorher 521 Boxen; 34
+Boxen sind Wände um die Treppen). Keine zwei Wände gleicher Richtung überlappen sich;
 Wände verschiedener Richtung berühren sich nur an Ecken und T-Stößen. Der `insta`-Snapshot
 `crates/city_graybox/tests/snapshots/mini_graybox__mini_boxes.snap` hält die
 Liste fest.
@@ -115,16 +118,26 @@ für den Zeitfaktor (PR B) frei. Start und Tasten stehen in `docs/compat.md`.
   Determinismus-Prüfung und die Snapshots der Tagesabläufe.
 - Wand- und Türmaße leben nur im Generator und lassen sich ohne Folgen für die
   Simulation ändern. Die Stockwerkshöhe nicht.
-- Treppenlöcher haben kein Geländer. Das wird für den First-Person-Controller
-  (3.7) wichtig.
+- Treppenlöcher haben statt eines Geländers Wände (Tabelle oben). Kein Weg
+  führt über eine offene Kante; `city_graybox/tests/stair_walls.rs` prüft das
+  für alle sieben Treppen. Die Grundfläche der Treppe ist gleich geblieben,
+  also auch Standpunkte, Möbel, Wegkosten und Ortsgraph.
+- Auf dem untersten Stockwerk (Keller von Haus A, Erdgeschoss von B und C) ist
+  unter Lauf 2 eine vorn offene Nische.
 - Flächen ohne Zone (zum Beispiel zwischen den Häusern) haben keinen Boden.
   `city_view` zeigt dort ein Gelände unter dem Viertel.
 - Verschoben wird je Treppe, nicht je Treppenstapel. Gestapelte Treppen
   könnten dadurch auseinanderlaufen; im Mini-Viertel ist die Verschiebung
-  überall 0. Zwei Gebäude mit gemeinsamer Kante bekämen doppelte Wände.
+  überall 0. Die Wände um die Treppen schlössen dann das Loch der unteren
+  Treppe nicht ganz. Zwei Gebäude mit gemeinsamer Kante bekämen doppelte Wände.
 
 **Festgelegt (Peter, 2026-12-21, F4):** Stockwerk 3,0 m, lichte Höhe 2,8 m,
 Wände 0,2 m mittig, Türöffnung 1,0 × 2,1 m (Option a, umgesetzt).
+
+**Festgelegt (Peter, 2026-12-22):** Wände an den Treppen, nach seinem Rundgang:
+an der offenen Seite, hinten am Podest und in der Mitte zwischen beiden Läufen.
+Die vordere Wand im obersten Stockwerk kam bei der Umsetzung dazu; sonst bliebe
+dort das Loch über Lauf 1 offen.
 
 **Offen (Peter, bei der Abnahme von 3.1a):**
 

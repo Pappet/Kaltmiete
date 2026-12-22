@@ -18,11 +18,25 @@
 //! Laufbreite 1,2 m, Podest 1,2 m tief. Die Stufen sind Blöcke von einer
 //! Steigung Höhe (nicht bis zum Boden), damit unter der Treppe des nächsten
 //! Stockwerks Kopfhöhe bleibt.
+//!
+//! **Wände statt Geländer** ([`Stair::walls`]): Auf jedem Stockwerk, das eine
+//! Treppe berührt, stehen Wände von [`STAIR_WALL_MM`] Dicke in ihrer
+//! Grundfläche, vom Boden bis zur Decke: außen an Lauf 2, hinten am Podest und
+//! zwischen den Läufen vom Antritt bis zum Podest. Wo eine Raumwand anliegt,
+//! entfällt die eigene. Vorn bleibt die Treppe offen; nur im obersten
+//! Stockwerk, wo über Lauf 1 kein weiterer Lauf beginnt, steht dort auch vorn
+//! eine Wand. Stufen, Podest und Rampen reichen nur bis an die Wände.
+//!
+//! Die Grundfläche ändert sich nicht, also auch nicht Standpunkte, Möbel und
+//! Wegkosten. Alle Wände liegen auf dem 0,1-m-Raster der Navigation, die
+//! mittlere ganz auf der Seite von Lauf 2: Mitten auf der Grenze der Läufe
+//! enthielte sie keine Zellmitte (Notiz 0036). Beide Läufe behalten so ihre
+//! Mittellinie.
 
 use crate::boxes::{BoxKind, GrayBox, PlanRect};
 use crate::coords::{FLOOR_HEIGHT_MM, floor_elevation_mm, meters_to_mm};
-use crate::walls::{Opening, WALL_THICKNESS_MM, WallAxis};
-use crate::{Finding, Space};
+use crate::walls::{Opening, WALL_BOTTOM_MM, WALL_HEIGHT_MM, WALL_THICKNESS_MM, WallAxis};
+use crate::{CLEAR_HEIGHT_MM, Finding, Space};
 use city_content::{DistrictDef, PortalKind};
 use city_core::PlaceId;
 use std::collections::BTreeMap;
@@ -45,6 +59,8 @@ pub const TREADS_PER_FLIGHT: i32 = RISERS_PER_FLIGHT - 1;
 pub const TREAD_MM: i32 = (STAIR_LENGTH_MM - LANDING_DEPTH_MM) / TREADS_PER_FLIGHT;
 /// Mindestbreite des Durchgangs neben der Treppe.
 pub const MIN_PASSAGE_MM: i32 = 1_200;
+/// Dicke der Wände um eine Treppe.
+pub const STAIR_WALL_MM: i32 = 100;
 /// Schrittweite, in der eine Treppe von einer Türvorzone weggeschoben wird.
 pub const SHIFT_STEP_MM: i32 = 100;
 
@@ -53,6 +69,18 @@ pub const SHIFT_STEP_MM: i32 = 100;
 pub fn riser_height_mm(j: i32) -> i32 {
     let total = 2 * RISERS_PER_FLIGHT;
     ((f64::from(j) * f64::from(FLOOR_HEIGHT_MM)) / f64::from(total)).round() as i32
+}
+
+/// Seiten der Grundfläche, an denen keine Raumwand anliegt. Dort steht eine
+/// Treppenwand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenSides {
+    /// Außen an Lauf 1.
+    pub first: bool,
+    /// Außen an Lauf 2 (zum Durchgang).
+    pub second: bool,
+    /// Hinten am Podest.
+    pub landing: bool,
 }
 
 /// Eine erzeugte Treppe.
@@ -78,6 +106,16 @@ pub struct Stair {
     pub passage_mm: i32,
     /// Verschiebung entlang der Achse gegenüber der Portalposition.
     pub shift_mm: i32,
+    /// Offene Seiten im unteren Stockwerk.
+    pub open_lower: OpenSides,
+    /// Offene Seiten im oberen Stockwerk.
+    pub open_upper: OpenSides,
+    /// Eine Treppe des unteren Stockwerks führt darunter weiter; dort ist der
+    /// Boden ausgespart.
+    pub stair_below: bool,
+    /// Im oberen Stockwerk beginnt darüber die nächste Treppe; sie bringt die
+    /// Wände dort selbst mit.
+    pub stair_above: bool,
 }
 
 impl Stair {
@@ -89,13 +127,92 @@ impl Stair {
         }
     }
 
-    /// Stufen- und Podest-Boxen.
-    pub fn boxes(&self) -> Vec<GrayBox> {
+    /// Anfang der Grundfläche entlang der Achse (Antritt) und ihr Rand quer
+    /// dazu an Lauf 1.
+    const fn origin(&self) -> (i32, i32) {
         let f = self.footprint;
-        let (u_start, v_wall) = match self.axis {
+        match self.axis {
             WallAxis::AlongX => (f.x0, f.y1),
             WallAxis::AlongZ => (f.y0, f.x1),
+        }
+    }
+
+    /// Lichte Breite der Läufe zwischen den Wänden: Lauf 1 und Lauf 2, jeweils
+    /// von–bis quer zur Achse.
+    pub fn lanes(&self) -> [(i32, i32); 2] {
+        let (_, v_wall) = self.origin();
+        let wall = |open: bool| if open { STAIR_WALL_MM } else { 0 };
+        let split = v_wall - FLIGHT_WIDTH_MM;
+        [
+            (split, v_wall - wall(self.open_lower.first)),
+            (
+                v_wall - STAIR_WIDTH_MM + wall(self.open_lower.second),
+                split - STAIR_WALL_MM,
+            ),
+        ]
+    }
+
+    /// Wände der Treppe auf ihren Stockwerken: im unteren immer, im oberen,
+    /// wenn dort keine weitere Treppe beginnt.
+    pub fn walls(&self) -> Vec<GrayBox> {
+        let mut out = self.storey_walls(false);
+        if !self.stair_above {
+            out.extend(self.storey_walls(true));
+        }
+        out
+    }
+
+    /// Wände in einem Stockwerk. Oben (`top`) kommt die vordere über Lauf 1
+    /// dazu. Über einer Aussparung reichen sie wie Raumwände bis zur Unterkante
+    /// der Bodenplatte, unter einer bis zur Oberkante der Decke; sonst enden
+    /// sie am Boden bzw. unter der Decke.
+    fn storey_walls(&self, top: bool) -> Vec<GrayBox> {
+        let (open, floor, place) = if top {
+            (self.open_upper, self.floor + 1, self.upper)
+        } else {
+            (self.open_lower, self.floor, self.lower)
         };
+        let y0 = if top || self.stair_below {
+            WALL_BOTTOM_MM
+        } else {
+            0
+        };
+        let y1 = if top { CLEAR_HEIGHT_MM } else { WALL_HEIGHT_MM };
+        let (u_start, v_wall) = self.origin();
+        let u_end = u_start + STAIR_LENGTH_MM;
+        let (v_outer, split) = (v_wall - STAIR_WIDTH_MM, v_wall - FLIGHT_WIDTH_MM);
+        let wall = |open: bool| if open { STAIR_WALL_MM } else { 0 };
+        // Rückwand und vordere Wand stoßen stumpf an die Seitenwände.
+        let v0 = v_outer + wall(open.second);
+        let v1 = v_wall - wall(open.first);
+        let run = TREADS_PER_FLIGHT * TREAD_MM;
+        [
+            (open.second, (u_start, u_end, v_outer, v0)),
+            (open.first, (u_start, u_end, v1, v_wall)),
+            (open.landing, (u_end - STAIR_WALL_MM, u_end, v0, v1)),
+            (true, (u_start, u_start + run, split - STAIR_WALL_MM, split)),
+            (top, (u_start, u_start + STAIR_WALL_MM, split, v1)),
+        ]
+        .into_iter()
+        .filter(|(stands, _)| *stands)
+        .map(|(_, (u0, u1, v0, v1))| {
+            let base = floor_elevation_mm(floor);
+            GrayBox::over(
+                BoxKind::StairWall,
+                self.building.as_deref(),
+                floor,
+                Some(place),
+                self.rect(u0, u1, v0, v1),
+                base + y0,
+                base + y1,
+            )
+        })
+        .collect()
+    }
+
+    /// Stufen- und Podest-Boxen.
+    pub fn boxes(&self) -> Vec<GrayBox> {
+        let (u_start, _) = self.origin();
         let base = floor_elevation_mm(self.floor);
         let mut out = Vec::new();
         let mut push = |kind, rect, y0, y1| {
@@ -109,8 +226,7 @@ impl Stair {
                 base + y1,
             ));
         };
-        let wall_lane = (v_wall - FLIGHT_WIDTH_MM, v_wall);
-        let inner_lane = (v_wall - STAIR_WIDTH_MM, v_wall - FLIGHT_WIDTH_MM);
+        let [wall_lane, inner_lane] = self.lanes();
         let run = TREADS_PER_FLIGHT * TREAD_MM;
         for k in 1..=TREADS_PER_FLIGHT {
             // Lauf 1 an der Wand, vom Antritt zum Podest.
@@ -132,11 +248,16 @@ impl Stair {
             );
         }
         let landing = riser_height_mm(RISERS_PER_FLIGHT);
+        let back = if self.open_lower.landing {
+            STAIR_WALL_MM
+        } else {
+            0
+        };
         push(
             BoxKind::Landing,
             self.rect(
                 u_start + run,
-                u_start + STAIR_LENGTH_MM,
+                u_start + STAIR_LENGTH_MM - back,
                 inner_lane.0,
                 wall_lane.1,
             ),
@@ -230,6 +351,10 @@ pub fn stairs(
             axis,
             passage_mm,
             shift_mm: 0,
+            open_lower: ALL_OPEN,
+            open_upper: ALL_OPEN,
+            stair_below: false,
+            stair_above: false,
         };
         let place = |stair: &mut Stair, start: i32| {
             stair.footprint = stair.rect(
@@ -259,9 +384,55 @@ pub fn stairs(
             let (a, b) = pair();
             findings.push(Finding::StairsBlockDoor { a, b });
         }
+        stair.open_lower = open_sides(&stair.footprint, axis, &lower.rect);
+        stair.open_upper = open_sides(&stair.footprint, axis, &upper.rect);
         out.push(stair);
     }
+    link_stacks(&mut out);
     (out, findings)
+}
+
+const ALL_OPEN: OpenSides = OpenSides {
+    first: true,
+    second: true,
+    landing: true,
+};
+
+/// Seiten einer Grundfläche, die nicht bündig an der Wand des Raums `room`
+/// liegen.
+fn open_sides(footprint: &PlanRect, axis: WallAxis, room: &PlanRect) -> OpenSides {
+    let inner = room.grow(-WALL_THICKNESS_MM / 2);
+    let f = footprint;
+    match axis {
+        WallAxis::AlongX => OpenSides {
+            first: f.y1 != inner.y1,
+            second: f.y0 != inner.y0,
+            landing: f.x1 != inner.x1,
+        },
+        WallAxis::AlongZ => OpenSides {
+            first: f.x1 != inner.x1,
+            second: f.x0 != inner.x0,
+            landing: f.y1 != inner.y1,
+        },
+    }
+}
+
+/// Vermerkt, welche Treppen übereinander weiterführen. Es zählt jede
+/// Überschneidung der Grundflächen: Auch eine versetzte Treppe darüber soll
+/// keine Wand der unteren in ihren Läufen haben.
+fn link_stacks(stairs: &mut [Stair]) {
+    let plans: Vec<(Option<String>, i8, PlanRect)> = stairs
+        .iter()
+        .map(|s| (s.building.clone(), s.floor, s.footprint))
+        .collect();
+    for s in stairs {
+        let meets = |floor: i8| {
+            plans
+                .iter()
+                .any(|(b, f, r)| *b == s.building && *f == floor && r.overlaps(&s.footprint))
+        };
+        (s.stair_below, s.stair_above) = (meets(s.floor - 1), meets(s.floor + 1));
+    }
 }
 
 #[cfg(test)]

@@ -293,8 +293,11 @@ fn stair_surfaces() {
             for q in pair.iter() {
                 assert!(st.stairwell.contains_rect(&q.rect));
                 assert_eq!(st.axis, WallAxis::AlongZ);
-                assert_eq!(q.rect.width(), 1_200);
             }
+            // Beide Läufe und das Podest reichen genau bis an die Treppenwände.
+            let across = |q: &Quad| (q.rect.x0, q.rect.x1);
+            let [first, second] = st.lanes();
+            assert_eq!([across(&pair[0]), across(&pair[1])], [first, second]);
             // Genau ein Podest auf e + 1,5 m, quer über beide Läufe.
             let landings: Vec<_> = qs
                 .iter()
@@ -302,7 +305,7 @@ fn stair_surfaces() {
                 .filter(|q| st.footprint.contains_rect(&q.rect))
                 .collect();
             assert_eq!(landings.len(), 1, "{}", t.key);
-            assert_eq!(landings[0].rect.width(), 2_400, "{}", t.key);
+            assert_eq!(across(landings[0]), (second.0, first.1), "{}", t.key);
         }
     }
 }

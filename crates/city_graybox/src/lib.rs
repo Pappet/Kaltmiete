@@ -2,8 +2,8 @@
 //!
 //! Aus [`DistrictDef`] und [`DistrictLayout`] entsteht eine sortierte Liste
 //! achsparalleler Boxen ([`GrayBox`]): Böden, Decken, Wände mit Türöffnungen,
-//! Treppen, Lückenfüller und Dächer. Aus derselben Liste baut `city_view` die
-//! Meshes; daraus entstehen auch die Kollider (3.1b) und die Nav-Eingabe
+//! Treppen mit ihren Wänden, Lückenfüller und Dächer. Aus derselben Liste baut
+//! `city_view` die Meshes; daraus entstehen auch die Kollider (3.1b) und die Nav-Eingabe
 //! ([`nav`], 3.2). [`nav_geometry`] fasst sie mit Portalwahl und Slots für die
 //! Simulation zusammen (3.4).
 //! Die Möbel platziert [`placement`] (3.1b, Notiz 0035).
@@ -283,6 +283,7 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
 
     for stair in &stairs {
         boxes.extend(stair.boxes());
+        boxes.extend(stair.walls());
     }
 
     // Lücken: geschlossene Blöcke innerhalb der Wände, ihre Kanten gehen in

@@ -150,7 +150,7 @@ pub fn look_of(b: &GrayBox, zones: &BTreeMap<PlaceId, OutdoorZoneKind>) -> Look 
             None => Look::Floor,
         },
         BoxKind::Ceiling => Look::Ceiling,
-        BoxKind::Wall => Look::Wall,
+        BoxKind::Wall | BoxKind::StairWall => Look::Wall,
         BoxKind::Stairs | BoxKind::Landing => Look::Stairs,
         BoxKind::Filler => Look::Filler,
         BoxKind::Roof => Look::Roof,

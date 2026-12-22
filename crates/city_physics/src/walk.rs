@@ -455,6 +455,9 @@ mod tests {
     /// Stocks (Snapshots `mini_boxes` und `mini_colliders`): Lauf 1 bei
     /// x = 33,3 an der Wand, Podest auf 1,5 m, Lauf 2 bei x = 32,1. Unter der
     /// Treppe ist Boden, unter Lauf 2 also ein Keil.
+    ///
+    /// Bewusst ohne die Wände, die seither um jede Treppe stehen: Die Tests hier
+    /// brauchen die offenen Kanten.
     fn stairwell() -> World {
         let ground = vec![
             cube([22.0, -0.1, -12.0], [30.0, 0.0, 0.0]),

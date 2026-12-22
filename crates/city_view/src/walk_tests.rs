@@ -29,6 +29,8 @@ use city_physics::prelude::*;
 
 use crate::{colliders, graybox, player};
 
+mod stairs;
+
 const HZ: f32 = 64.0;
 const MM: f32 = 0.001;
 /// So viele Schritte ohne Fortschritt gelten als Hängen: 0,5 s.
@@ -302,28 +304,32 @@ fn mini_alle_treppen() {
 }
 
 /// Jede Treppe mit gehaltener Taste statt mit Wegpunkten: bis 60° neben der
-/// Achse und bis 0,3 m neben der Mitte des Laufs. Der Kopf streift dabei die
-/// Kante des Laufs darüber, am Kopf des Laufs streift der Fuß die des Podests.
-/// Kein Halt; wer über die offene Seite hinausläuft, fällt.
-///
-/// Fortschritt zählt hier nur entlang des Laufs. Im Keller schiebt die
-/// Deckenkante den Kopf erst 0,6 s lang fast nur zur Seite, deshalb gilt die
-/// doppelte Frist.
+/// Achse und bis 0,3 m neben der Mitte des Laufs, soweit die Kapsel dort
+/// zwischen die Wände passt. Sie gleitet dabei an der Treppenwand entlang, und
+/// am Kopf des Laufs streift der Fuß die Kante des Podests. Kein Halt, und
+/// niemand fällt tiefer als eine Stufe.
 #[test]
 fn mini_treppen_schief() {
     let mut mini = Mini::new();
     let stairs = mini.gb.stairs.clone();
     let mut stuck = Vec::new();
-    let (mut runs, mut falls) = (0, 0);
+    let (mut runs, mut falls, mut longest) = (0, 0, 0);
     for st in &stairs {
         for (lane, (a, b)) in stair_ramps(st).into_iter().enumerate() {
             let (a, b) = (world(a), world(b));
+            // Alle Treppen in `mini` laufen entlang Z, quer liegt X.
+            assert_eq!(st.axis, WallAxis::AlongZ);
+            let (v0, v1) = st.lanes()[lane];
+            let fits = mm_to_meters(v0) + 0.3 - MM..=mm_to_meters(v1) - 0.3 + MM;
             for (from, to) in [(a, b), (b, a)] {
                 let ahead = (to - from).with_y(0.0).normalize();
                 let side = Vec3::new(-ahead.z, 0.0, ahead.x);
                 for offset in -6..=6 {
                     let offset = offset as f32 * 0.05;
                     let start = from + ahead * 0.1 + side * offset + Vec3::Y * 0.15;
+                    if !fits.contains(&start.x) {
+                        continue;
+                    }
                     for degrees in [
                         -60.0_f32, -45.0, -30.0, -15.0, -10.0, -5.0, -2.0, 0.0, 2.0, 5.0, 10.0,
                         15.0, 30.0, 45.0, 60.0,
@@ -338,7 +344,9 @@ fn mini_treppen_schief() {
                             let origin = state.foot;
                             let (mut best, mut since) = (0.0, 0);
                             while best < 2.3 {
-                                if !mini.step(&mut state, wish, run).grounded {
+                                let safe = state.last_safe.y;
+                                mini.step(&mut state, wish, run);
+                                if safe - state.foot.y > stairs::MAX_DROP {
                                     falls += 1;
                                     break;
                                 }
@@ -348,7 +356,8 @@ fn mini_treppen_schief() {
                                 } else {
                                     since += 1;
                                 }
-                                if since > 2 * STALL_STEPS {
+                                longest = longest.max(since);
+                                if since > STALL_STEPS {
                                     stuck.push(format!(
                                         "{} Lauf {lane} {from} → {to}, Versatz {offset}, \
                                          {degrees}°, {} m/s: {state:?}",
@@ -365,9 +374,11 @@ fn mini_treppen_schief() {
         }
     }
     eprintln!(
-        "{runs} Wege, {falls} über die offene Seite, {} hängen",
+        "{runs} Wege, {falls} Stürze, {} hängen, längste Zeit ohne Fortschritt \
+         {longest} Schritte",
         stuck.len()
     );
+    assert_eq!(falls, 0, "von der Treppe gefallen");
     assert!(stuck.is_empty(), "{}", stuck.join("\n"));
 }
 
