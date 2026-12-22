@@ -136,7 +136,9 @@ nicht und werden abgelehnt.
 
 Die Zeile `lod0 NAME` hebt einen Bewohner für die ganze Serie in LOD 0
 (Issue #119): Er geht echte Wege, steht, sitzt oder liegt an den Slots. Das
-braucht das Feature `lod0-hook`, sonst endet die Serie mit Exit-Code 2.
+braucht das Feature `lod0-hook`, sonst endet die Serie mit Exit-Code 2. Ging
+ein Körper eine Ersatzstrecke oder wurde er umgesetzt, endet sie mit
+Exit-Code 3.
 „Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
 
 ```bash
@@ -189,9 +191,9 @@ Die Möbel kommen aus der automatischen Platzierung in `city_graybox`
 (Notiz 0035): je Objekt ein Quader in der Farbe seiner Möbelart (Schlafen,
 Sanitär, Küche, Sitzen, Laden, Heizung, Straße) mit einer dunklen Leiste oben
 an der Vorderseite. Quader, in denen jemand aufrecht steht (Dusche,
-Haltestellendach), sind durchscheinend (Notiz 0037). Die Möbel folgen dem Stockwerk-Schnitt; in der Nähe (bis 15 m)
-steht der Name des Objekttyps darüber, geschaltet mit Taste `L`. Eine
-Möbel-Beschriftung, die die eines Bewohners überdecken würde, entfällt;
+Haltestellendach), sind durchscheinend (Notiz 0037). Die Möbel folgen dem
+Stockwerk-Schnitt; in der Nähe (bis 15 m) steht der Name des Objekttyps
+darüber, geschaltet mit Taste `L`. Eine Möbel-Beschriftung, die die eines Bewohners überdecken würde, entfällt;
 Punktobjekte ohne Quader (Warteschlange) sind nur mit den Slot-Markern
 beschriftet.
 

@@ -144,10 +144,10 @@ Diese drei Lesarten sind nicht festgelegt:
   künstlichen Sperren über 12 Stunden, im ungestörten Lauf nie).
 - **Durchscheinende Quader.** Liegt ein Slot zum Stehen oder Knien auf der
   eigenen Grundfläche des Objekts und unter seiner Oberkante, zeichnet
-  `city_view` den Quader durchscheinend und ohne Schatten; sonst steckte die
-  Figur unsichtbar darin. Die Regel liest nur die Möbeldaten. In `mini` trifft
-  sie Duschen und Haltestellendächer. Sie gilt auch ohne LOD 0, die Serie
-  `m3.txt` sieht dort also anders aus als bei ihrer Abnahme.
+  `city_view` den Quader durchscheinend und samt Leiste ohne Schatten; sonst
+  steckte die Figur unsichtbar darin. Die Regel liest nur die Möbeldaten. In
+  `mini` trifft sie Duschen und Haltestellendächer. Sie gilt auch ohne LOD 0,
+  die Serie `m3.txt` sieht dort also anders aus als bei ihrer Abnahme.
 - **Blick am Standpunkt.** Wer an keinem Slot steht und nicht geht, blickt wie
   in LOD 2 vom Standpunkt zur Mitte des Orts. Das rechnet nur die Ansicht;
   `Body.yaw_cdeg` behält den Blick des letzten Slots. Dieselbe Regel gilt nach
@@ -202,7 +202,9 @@ Diese drei Lesarten sind nicht festgelegt:
 
 `crates/city_headless/tests/lod0.rs` geht in jedem Tick mit jedem Körper mit:
 begehbar oder erlaubtes festes Stück, Schritt ≤ 125 mm, Höhe ≤ 80 mm neben dem
-Boden, Dauer, Ankunft und Slot. Ein Innenweg ohne Slot ist nur erlaubt, wenn der
+Boden, Dauer und Ankunft. Der Slot des Körpers (oder der, zu dem er geht) muss
+der sein, den die Simulation dem Agenten für Interaktion, Warten oder Schlange
+gibt. Ein Innenweg ohne Slot ist nur erlaubt, wenn der
 Agent untätig ist und der Weg an seinem Standpunkt endet; untätig am Slot steht
 ein Körper höchstens 2 Ticks, und nie stehen zwei am selben Slot. Orte und
 Ankunftsticks vergleicht er mit einem LOD-2-Lauf daneben. Der Verzug darf in
@@ -307,9 +309,9 @@ Schwelle, geringere bis hohe Last):
   (rund 83 mm) ab.
 - **Knappe Untergrenze:** Die langsamste Kante von Standpunkt zu Standpunkt
   (`b_flat_3_living → b_flat_3_bedroom`) hat 0,777 m/s, die Schwelle ist 0,75.
-  Der Test nimmt die Seeds 1, 42, 7 und 99, aber alle liefern dieselben 30
-  Bewohner: Die `AgentId` und damit der Standpunkt hängen nicht am Seed. Eine
-  Sonde mit 400 erdachten Bewohnern (64 000 Wege) kam auf 0,686–2,550 m/s; 14
+  Der Test rechnet nur die 30 Bewohner von `mini`; andere Seeds liefern
+  dieselben, weil die `AgentId` und damit der Standpunkt nicht am Seed hängen.
+  Eine Sonde mit 400 erdachten Bewohnern (64 000 Wege) kam auf 0,686–2,550 m/s; 14
   Wege von 11 Bewohnern lagen unter 0,75, 10 davon zwischen Kiosk und Lager. Im
   Lauf fängt die Klemme das ab, bei neuen Bewohnern kann der Test reißen.
 - Restabstand der Wege: Notiz 0036.

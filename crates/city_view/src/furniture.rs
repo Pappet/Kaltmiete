@@ -6,11 +6,11 @@
 //!
 //! - je (Gebäude, Stockwerk, Möbelart) ein zusammengeführtes Mesh
 //!   ([`group`], [`Kind`]), dazu je (Gebäude, Stockwerk) ein Mesh dunkler
-//!   Leisten oben an der Vorderseite ([`front_strip`]), damit man die
-//!   Drehung im Bild prüfen kann;
+//!   Leisten oben an der Vorderseite ([`strips`], [`front_strip`]), damit man
+//!   die Drehung im Bild prüfen kann;
 //! - Quader, in denen ein Bewohner aufrecht steht (Dusche, Haltestellendach),
-//!   durchscheinend und ohne Schatten, sonst wäre er in LOD 0 am Slot nicht
-//!   zu sehen ([`see_through`]);
+//!   durchscheinend und samt Leiste ohne Schatten, sonst wäre er in LOD 0 am
+//!   Slot nicht zu sehen ([`see_through`]);
 //! - je Slot eine flache Platte mit einer Nase in Blickrichtung
 //!   ([`markers`]), Farbe nach Bindung; Taste `N` bzw. `--slots`;
 //! - je Objekt eine Beschriftung mit dem Namen des Objekttyps, bis
@@ -214,6 +214,23 @@ pub fn front_strip(b: &FurnitureBox) -> Cuboid {
     }
 }
 
+/// Schlüssel der Leisten-Meshes: (Gebäude, Stockwerk, durchscheinender Quader).
+pub type StripKey = (Option<String>, i8, bool);
+
+/// Leisten aller Quader nach (Gebäude, Stockwerk), die der durchscheinenden
+/// ([`see_through`]) getrennt.
+pub fn strips(furn: &Furnishing) -> BTreeMap<StripKey, Vec<Cuboid>> {
+    let clear = see_through(furn);
+    let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for b in &furn.boxes {
+        let clear = clear.contains(b.object.as_str());
+        out.entry((b.building.clone(), b.floor, clear))
+            .or_default()
+            .push(front_strip(b));
+    }
+    out
+}
+
 /// Ein Slot-Marker.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Marker {
@@ -360,30 +377,28 @@ pub fn spawn(
     }
 
     let strip_material = solid(&mut materials, STRIP_COLOR);
-    let mut strips: BTreeMap<(Option<String>, i8), Vec<Cuboid>> = BTreeMap::new();
-    for b in &furn.boxes {
-        strips
-            .entry((b.building.clone(), b.floor))
-            .or_default()
-            .push(front_strip(b));
-    }
-    for ((building, floor), boxes) in strips {
+    for ((building, floor, clear), boxes) in strips(furn) {
         let item = FurnitureItem {
             building: building.clone(),
             floor,
             marker: false,
         };
-        commands.spawn((
+        let mut mesh = commands.spawn((
             Name::new(format!(
-                "moebel-leisten {} {}",
+                "moebel-leisten {} {}{}",
                 building.as_deref().unwrap_or("aussen"),
-                floor
+                floor,
+                if clear { " durchscheinend" } else { "" }
             )),
             Mesh3d(meshes.add(cuboids_mesh(&boxes))),
             MeshMaterial3d(strip_material.clone()),
             visibility(&item),
             item,
         ));
+        if clear {
+            // Der Quader wirft keinen Schatten, seine Leiste also auch nicht.
+            mesh.insert(NotShadowCaster);
+        }
         mesh_count += 1;
     }
 
@@ -665,6 +680,15 @@ mod tests {
         };
         assert_eq!(all(true), see_through(&furn).len());
         assert_eq!(all(true) + all(false), furn.boxes.len());
+        // Die Leisten sind genauso getrennt.
+        let strips_of = |clear: bool| -> usize {
+            let strips = strips(&furn).into_iter();
+            strips
+                .filter(|(k, _)| k.2 == clear)
+                .map(|(_, v)| v.len())
+                .sum()
+        };
+        assert_eq!((strips_of(true), strips_of(false)), (all(true), all(false)));
         // Die Haltung entscheidet, nicht der Typ.
         let shower = |p: &&mut Placement| p.object_type == "shower";
         for p in furn.placements.iter_mut().filter(shower) {

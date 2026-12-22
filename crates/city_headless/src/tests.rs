@@ -1388,6 +1388,25 @@ fn scenario_with_unknown_district_is_rejected() {
 /// (300 Bewohner, 14 Tage). Seit #105 (E6) prüft es auch die Grenzen der
 /// Hungerfalle: Hunger unter 5 höchstens 240 min, Energie unter 10 höchstens
 /// 120 min am Stück.
+/// `--nav grid` setzt wirklich eine Navigation: Nur damit lässt sich ein
+/// Bewohner in LOD 0 heben.
+#[test]
+fn grid_nav_reaches_the_world() {
+    let registry = registry();
+    let raise = |nav| {
+        let config = RunConfig {
+            nav,
+            ..config(1, Vec::new())
+        };
+        let (mut sim, residents) = build_world(&config, &registry).unwrap();
+        assert_eq!(residents, 30);
+        let id = first_retiree(&registry);
+        sim.set_full_for_test(id)
+    };
+    assert_eq!(raise(NavMode::Off), Err(city_sim::LodError::NoNav));
+    assert_eq!(raise(NavMode::Grid), Ok(()));
+}
+
 #[test]
 fn load_scenario_has_ten_districts() {
     let (config, registry) = scenario("last_300.ron");

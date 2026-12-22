@@ -29,7 +29,9 @@
 //! Die Aufnahmen werden nach Zeit sortiert (bei Gleichstand in Dateireihenfolge).
 //! Die Simulation spult headless mit `run_until(…, true)` bis zum Zeitpunkt
 //! vor und steht während der Aufnahme; das Bild hängt nur von Seed, Szenario,
-//! Zeitpunkt und Kamera ab, nicht von der Wanduhr.
+//! Zeitpunkt und Kamera ab, nicht von der Wanduhr. Mit `lod0` weichen zwei
+//! Läufe trotzdem in einzelnen Pixeln ab (gemessen bis 17 je Bild, Ursache
+//! offen): Solche Bilder nur mit Toleranz vergleichen.
 
 use std::path::{Path, PathBuf};
 
