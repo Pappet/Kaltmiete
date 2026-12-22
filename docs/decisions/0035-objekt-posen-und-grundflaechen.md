@@ -295,8 +295,8 @@ Festgelegt hat Peter:
    `objects.ron` (offene Frage, ob ein Feld dafür kommt). Im Content
    rücken die Brotregale auf x 0,36 (Rücken bündig); die übrigen sechs
    Laden-Posen bleiben und sind gültig. Der Kiosk-Heizkörper steht nicht mehr
-   im Personalgang hinter den Theken (der Gang ist 0,845 m frei), sondern an
-   der Westwand.
+   im Personalgang hinter den Theken (0,845 m tief; an seinem Westende steht
+   wie seit 3.1b der Stehtisch 1), sondern an der Westwand.
 2. **Nur der Verursacher.** Verglichen werden die
    Probleme vor und nach dem Kandidaten als Menge (Portal nicht begehbar,
    Slot nicht begehbar, Slot von Portal k nicht erreichbar, Slot nur von
