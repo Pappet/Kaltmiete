@@ -21,6 +21,7 @@
 
 use std::time::{Duration, Instant};
 
+use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
 use city_content::Registry;
 use city_core::{Intent, SimTime, TimeScale};
@@ -276,7 +277,12 @@ impl Plugin for BridgePlugin {
     }
 }
 
+/// Läuft im Hauptthread: `SimWorld::run_until` startet einen eigenen Ablauf
+/// im selben Thread-Vorrat und wartet darauf. Auf einem Arbeitsthread nähme der
+/// Takt ihm einen Platz weg; sind alle so belegt (ein Kern, oder zwei Apps in
+/// parallelen Tests), warteten sie ewig aufeinander.
 fn tick(
+    _main_thread: NonSendMarker,
     time: Res<Time<Real>>,
     mut sim: ResMut<Sim>,
     mut clock: ResMut<Clockwork>,
