@@ -20,10 +20,10 @@ use crate::bridge::{Clockwork, CurrentScene, Sim};
 
 /// Dauer eines Übergangs in Echtsekunden.
 pub const GLIDE_SECONDS: f32 = 0.25;
-/// Weiter gleitet niemand (Meter): Das sähe nach Flug aus. Vom
-/// Slot zum Standpunkt sind es in `mini` höchstens 6,02 m, vom Bett in die Küche
-/// auch 8 m.
-const MAX_GLIDE: f32 = 6.5;
+/// Weiter gleitet niemand (Meter): Das sähe nach Flug aus. In `mini` sind es
+/// vom Slot zum Standpunkt höchstens 6,02 m, im Wohnzimmer zum Kühlschrank oft
+/// 6,503 m.
+const MAX_GLIDE: f32 = 6.75;
 /// So weit geht ein Bewohner höchstens je Tick (Meter): das Höchsttempo der
 /// Körper mit etwas Luft für Rundung. Mehr ist ein Sprung.
 const REACH_PER_TICK: f32 = 0.125;
@@ -492,8 +492,7 @@ mod tests {
         other_slot: u32,
         /// Frames, in denen jemand ging und genau auf der Szene war.
         walking: u32,
-        /// Sprünge, die auch im Bild bleiben: weiter als [`MAX_GLIDE`], etwa vom
-        /// Bett in die Küche.
+        /// Sprünge, die auch im Bild bleiben: weiter als [`MAX_GLIDE`].
         far: u32,
         /// Größter Schritt sonst von einem Frame zum nächsten (Meter).
         largest: f32,
@@ -571,6 +570,6 @@ mod tests {
         println!("{seen:#?}");
         assert!(seen.same_slot > 20 && seen.other_slot > 50, "{seen:?}");
         assert!(seen.walking > 100_000 && seen.glides < seen.jumps);
-        assert!(seen.far < 20 && seen.largest < 0.3, "{seen:?}");
+        assert!(seen.far < 3 && seen.largest < 0.3, "{seen:?}");
     }
 }

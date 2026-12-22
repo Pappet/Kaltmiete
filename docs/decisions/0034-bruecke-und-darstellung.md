@@ -99,10 +99,19 @@ Portalpunkt).
     Simulation und `city_scene` wissen davon nichts.
   - **Zwischen zwei Aufgaben** ist jeder mindestens einen Tick ohne Task. Er
     bleibt dann bis zu zwei Ticks, wo er war, statt zum Standpunkt und zurück zu
-    zucken. Von den 1 016 Sprüngen bleiben so 745 Übergänge und 6 harte Sprünge.
-  - **Kein Gleiten** über mehr als 6,5 m (die 6: vom Bett in die Küche derselben
-    Wohnung), in ein anderes Stockwerk, beim ersten Erscheinen, in Aufnahmen und
-    bei 120×. Dort springt also weiter jeder, der ankommt oder losgeht.
+    zucken. Von den 1 016 Sprüngen bleiben so 750 Übergänge und ein harter Sprung.
+    Pausiert man genau in dieser Lücke, steht er bis zum Ende der Pause dort.
+  - **Kein Gleiten** über mehr als 6,75 m, in ein anderes Stockwerk, beim ersten
+    Erscheinen, in Aufnahmen und bei 120×. Dort springt also weiter jeder, der
+    ankommt oder losgeht.
+  - **Warum 6,75 m:** Morgens geht es im Wohnzimmer oft 6,503 m weit zum
+    Kühlschrank. Bei 6,5 m sprang dort jeder. Es bleiben bei Seed 1, 2 und 3 je
+    Tag 1, 0 und 1 harte Sprünge (8,25 m zum Kühlschrank, 6,78 m in der
+    Bäckerei). Neu erzeugen für Seed 1:
+    `cargo test -p city_view ein_tag_im_zeitraffer -- --nocapture`.
+  - **Untätige** stehen in LOD 2 am Standpunkt. Wer in LOD 0 einem anderen
+    ausweicht, rückt beim Wechsel der Stufe um dieses Stück, bis zu 1 m. Auch das
+    gleitet.
   - Der Übergang ist gerade und kann durch Möbel führen, in einer Wohnung auch
     durch eine Wand.
 
