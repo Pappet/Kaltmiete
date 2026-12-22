@@ -1,1 +1,689 @@
-//! Begehung von `mini` ohne Fenster.
+//! Begehung von `mini` ohne Fenster: alle Treppen, alle Türen, ein Rundgang
+//! durch alle Orte, das Gelände und ein Irrlauf mit zufälligen Richtungen.
+//!
+//! Die Kollider sind dieselben wie im Spiel (`colliders::spawn` und
+//! `colliders::spawn_ground`), die Wegpunkte kommen aus der Graubox und der
+//! Navigation. Hängt die Kapsel, nennt der Test Ort und Messwert.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::time::Duration;
+
+use bevy::ecs::system::SystemState;
+use bevy::prelude::*;
+use bevy::time::TimeUpdateStrategy;
+use city_content::{OutdoorZoneKind, Registry};
+use city_core::PlaceId;
+use city_core::hash::splitmix64;
+use city_graybox::colliders::stair_ramps;
+use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
+use city_graybox::{
+    Furnishing, Graybox, NavInput, NavPoint, PlanRect, Space, WallAxis, nav_point_world,
+};
+use city_nav::{AgentShape, EdgeKind, NavBackend, NavMeshData, NavSettings, TileId};
+use city_nav_grid::GridBackend;
+use city_physics::prelude::walk::{
+    WalkConfig, WalkInput, WalkReport, WalkState, player_shape, walk_step,
+};
+use city_physics::prelude::*;
+
+use crate::{colliders, graybox};
+
+const HZ: f32 = 64.0;
+const MM: f32 = 0.001;
+/// So viele Schritte ohne Fortschritt gelten als Hängen: 0,5 s.
+const STALL_STEPS: u32 = 32;
+/// Fortschritt, der den Zähler zurücksetzt (Meter).
+const PROGRESS: f32 = 0.01;
+/// Ab diesem Abstand gilt ein Wegpunkt als erreicht (Meter, Grundriss).
+const REACHED: f32 = 0.1;
+
+pub fn registry() -> Registry {
+    Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"))
+        .expect("Content lädt")
+}
+
+/// Plugins für statische Kollider ohne Fenster; feste 64 Schritte je Sekunde.
+pub fn physics_app() -> App {
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        TransformPlugin,
+        bevy::asset::AssetPlugin::default(),
+        bevy::mesh::MeshPlugin,
+        CityPhysicsPlugin,
+    ))
+    .insert_resource(TimeUpdateStrategy::ManualDuration(step_time()));
+    app
+}
+
+/// Alle Kollider des Viertels wie in `setup`.
+pub fn spawn_mini(app: &mut App, gb: &Graybox, furn: &Furnishing) {
+    let mut commands = app.world_mut().commands();
+    colliders::spawn(&mut commands, &city_graybox::colliders(gb, furn));
+    colliders::spawn_ground(&mut commands, &graybox::ground_boxes(gb));
+    app.world_mut().flush();
+}
+
+fn step_time() -> Duration {
+    Duration::from_secs_f32(1.0 / HZ)
+}
+
+/// Das begehbare Viertel und der Zugriff für [`walk_step`].
+struct Mini {
+    gb: Graybox,
+    spaces: Vec<Space>,
+    nav: NavInput,
+    streets: Vec<PlanRect>,
+    app: App,
+    query: SystemState<MoveAndSlide<'static, 'static>>,
+    shape: Collider,
+    cfg: WalkConfig,
+}
+
+/// Verlauf eines Wegs.
+#[derive(Clone, Copy, Debug, Default)]
+struct Trace {
+    steps: u32,
+    /// Schritte ohne Boden.
+    airborne: u32,
+    /// Längste Zeit ohne Fortschritt (Schritte) und ihr Ort.
+    stall: u32,
+    stall_at: Vec3,
+}
+
+impl Mini {
+    fn new() -> Self {
+        let reg = registry();
+        let def = reg.district("mini").unwrap();
+        let layout = reg.district_layout("mini").unwrap();
+        let (gb, furn) = city_graybox::furnish_registry(&reg, "mini").unwrap();
+        let (spaces, _) = city_graybox::spaces(def, layout);
+        let nav = city_graybox::nav_input(def, layout, &gb, &furn);
+        let streets = def
+            .outdoor
+            .iter()
+            .filter(|z| z.kind == OutdoorZoneKind::Street)
+            .map(|z| PlanRect::from_grid(&z.rect))
+            .collect();
+        let mut app = physics_app();
+        app.finish();
+        app.cleanup();
+        spawn_mini(&mut app, &gb, &furn);
+        let mut ray = SystemState::<SpatialQuery>::new(app.world_mut());
+        let door = gb.openings[0].center();
+        let probe = Vec3::new(door.x, door.y + 1.0, door.z);
+        let ready = (1..=5).any(|_| {
+            app.update();
+            let query = ray.get(app.world()).unwrap();
+            let filter = SpatialQueryFilter::default();
+            query
+                .cast_ray(probe, Dir3::NEG_Y, 2.0, true, &filter)
+                .is_some()
+        });
+        assert!(ready, "Kollider-Baum nach 5 Frames leer");
+        let query = SystemState::new(app.world_mut());
+        Self {
+            gb,
+            spaces,
+            nav,
+            streets,
+            app,
+            query,
+            shape: player_shape(),
+            cfg: WalkConfig::default(),
+        }
+    }
+
+    fn step(&mut self, state: &mut WalkState, wish: Vec3, run: bool) -> WalkReport {
+        let mas = self.query.get(self.app.world()).unwrap();
+        let input = WalkInput { wish, run };
+        walk_step(&mas, &self.shape, state, input, step_time(), &self.cfg)
+    }
+
+    /// Stellt den Spieler auf den Boden bei `foot`. Fehler, wenn dort kein
+    /// Platz ist: Dann schiebt ihn Avian zur Seite oder er steht zu hoch.
+    fn stand(&mut self, foot: Vec3) -> Result<WalkState, String> {
+        let mut state = WalkState::at(foot + Vec3::Y * 0.06);
+        for _ in 0..64 {
+            if self.step(&mut state, Vec3::ZERO, false).grounded {
+                let off = state.foot - foot;
+                return if off.with_y(0.0).length() < 5.0 * MM && off.y.abs() < 15.0 * MM {
+                    Ok(state)
+                } else {
+                    Err(format!("Start {foot} blockiert, steht bei {}", state.foot))
+                };
+            }
+        }
+        Err(format!("kein Boden unter {foot}: {state:?}"))
+    }
+
+    /// Geht die Wegpunkte im Grundriss ab. Fehler mit Ort, wenn es
+    /// [`STALL_STEPS`] lang nicht vorangeht. `each` sieht jeden Schritt.
+    fn follow(
+        &mut self,
+        state: &mut WalkState,
+        path: &[Vec3],
+        run: bool,
+        mut each: impl FnMut(Vec3, Vec3),
+    ) -> Result<Trace, String> {
+        let mut trace = Trace::default();
+        for (i, &target) in path.iter().enumerate() {
+            let (mut best, mut since) = (f32::MAX, 0);
+            loop {
+                let way = (target - state.foot).with_y(0.0);
+                if way.length() < REACHED {
+                    break;
+                }
+                if way.length() < best - PROGRESS {
+                    (best, since) = (way.length(), 0);
+                }
+                let from = state.foot;
+                let report = self.step(state, way.normalize(), run);
+                each(from, state.foot);
+                trace.steps += 1;
+                trace.airborne += u32::from(!report.grounded);
+                since += 1;
+                if since > trace.stall {
+                    (trace.stall, trace.stall_at) = (since, state.foot);
+                }
+                if since > STALL_STEPS || report.reset {
+                    return Err(format!(
+                        "hängt bei {} auf dem Weg zu Punkt {i} {target}, noch {:.3} m, \
+                         {} Flächen, {state:?}",
+                        state.foot,
+                        way.length(),
+                        report.hits
+                    ));
+                }
+            }
+        }
+        Ok(trace)
+    }
+}
+
+/// Länge eines Wegs in Metern.
+fn length(path: &[Vec3]) -> f32 {
+    path.windows(2).map(|w| w[0].distance(w[1])).sum()
+}
+
+/// Obergrenze der Dauer: Strecke bei vollem Tempo, Anlauf und
+/// Richtungswechsel, dazu 15 %.
+fn time_limit(path: &[Vec3], speed: f32) -> f32 {
+    let turns = path.len().saturating_sub(2) as f32;
+    1.15 * (length(path) / speed + 0.25 + 0.35 * turns)
+}
+
+const fn speed(run: bool) -> f32 {
+    if run { 3.0 } else { 1.5 }
+}
+
+fn world(p: [i32; 3]) -> Vec3 {
+    Vec3::from(p.map(mm_to_meters))
+}
+
+/// Jede Treppe hoch und runter, gehend und rennend: nie in der Luft, volles
+/// Tempo auf beiden Läufen, am Ende auf Bodenhöhe.
+#[test]
+fn mini_alle_treppen() {
+    let mut mini = Mini::new();
+    let stairs = mini.gb.stairs.clone();
+    assert_eq!(stairs.len(), 7);
+    for st in &stairs {
+        let [(f1, t1), (f2, t2)] = stair_ramps(st).map(|(a, b)| (world(a), world(b)));
+        // Entlang der Läufe, vom Antritt zum Podest.
+        let along = (t1 - f1).with_y(0.0).normalize();
+        let landing = 0.6;
+        let up = [
+            f1 - along * 0.7,
+            t1 + along * landing,
+            f2 + along * (landing - 0.275),
+            t2 - along * 0.9,
+        ];
+        let mut down = up;
+        down.reverse();
+        for (path, end_y) in [(up, t2.y), (down, f1.y)] {
+            for run in [false, true] {
+                let v = speed(run);
+                let label = format!(
+                    "{} → {}, Ziel {end_y} m, {v} m/s",
+                    st.lower_key, st.upper_key
+                );
+                let mut state = mini
+                    .stand(path[0])
+                    .unwrap_or_else(|e| panic!("{label}: {e}"));
+                let (mut slowest, mut fastest) = (f32::MAX, 0.0_f32);
+                // Auf einem Lauf, 0,3 m nach Fuß und vor Kopf (Grundriss).
+                let on_flight = |p: Vec3| {
+                    [(f1, t1), (f2, t2)].iter().any(|(a, b)| {
+                        let dir = (b - a).with_y(0.0);
+                        let rel = (p - a).with_y(0.0);
+                        let u = rel.dot(dir.normalize());
+                        let side = (rel - dir.normalize() * u).length();
+                        // Unter Lauf 1 des nächsten Stockwerks liegt derselbe
+                        // Grundriss, deshalb auch die Höhe prüfen.
+                        let y = a.y + (b.y - a.y) * u / dir.length();
+                        side < 0.5
+                            && (0.3..=dir.length() - 0.3).contains(&u)
+                            && (p.y - y).abs() < 0.1
+                    })
+                };
+                let trace = mini
+                    .follow(&mut state, &path, run, |a, b| {
+                        if on_flight(a) && on_flight(b) {
+                            let v = a.distance(b) * HZ;
+                            (slowest, fastest) = (slowest.min(v), fastest.max(v));
+                        }
+                    })
+                    .unwrap_or_else(|e| panic!("{label}: {e}"));
+                let secs = trace.steps as f32 / HZ;
+                let limit = time_limit(&path, v);
+                eprintln!(
+                    "{label}: {secs:.2} s (höchstens {limit:.2}), auf den Läufen \
+                     {slowest:.3}..{fastest:.3} m/s, Fuß {:.4}",
+                    state.foot.y
+                );
+                assert_eq!(trace.airborne, 0, "{label}: in der Luft");
+                assert!((state.foot.y - end_y).abs() <= 15.0 * MM, "{label}");
+                assert!(slowest >= v * 0.95 && fastest <= v * 1.05, "{label}");
+                assert!(secs <= limit, "{label}: {secs} s statt {limit} s");
+            }
+        }
+    }
+}
+
+/// Jede Öffnung in beide Richtungen, gehend und rennend: gerade und mit fest
+/// gehaltener Richtung 30° schräg, sodass die Kapsel am Türrahmen entlang muss.
+#[test]
+fn mini_alle_tueren() {
+    let mut mini = Mini::new();
+    let openings = mini.gb.openings.clone();
+    assert!(openings.len() >= 60, "{} Öffnungen", openings.len());
+    let mut problems = Vec::new();
+    let mut worst = (0, String::new());
+    for o in &openings {
+        let c = Vec3::from(<[f32; 3]>::from([o.center().x, o.center().y, o.center().z]));
+        let through = match o.edge.axis {
+            WallAxis::AlongX => Vec3::Z,
+            WallAxis::AlongZ => Vec3::X,
+        };
+        for normal in [through, -through] {
+            for degrees in [0.0_f32, 30.0, -30.0] {
+                for run in [false, true] {
+                    let label = format!(
+                        "{} | {} nach {normal}, {degrees}°, {} m/s",
+                        o.a_key,
+                        o.b_key,
+                        speed(run)
+                    );
+                    let mut state = match mini.stand(c - normal * 0.6) {
+                        Ok(state) => state,
+                        Err(e) => {
+                            problems.push(format!("{label}: {e}"));
+                            continue;
+                        }
+                    };
+                    let wish = Quat::from_rotation_y(degrees.to_radians()) * normal;
+                    // Durch ist, wer die Wand ganz hinter sich hat.
+                    let (mut best, mut since, mut longest) = (f32::MIN, 0, 0);
+                    let mut steps = 0;
+                    while best < 0.42 {
+                        let report = mini.step(&mut state, wish, run);
+                        steps += 1;
+                        let depth = (state.foot - c).dot(normal);
+                        if depth > best + PROGRESS {
+                            (best, since) = (depth, 0);
+                        } else {
+                            since += 1;
+                        }
+                        longest = longest.max(since);
+                        if since > STALL_STEPS || !report.grounded {
+                            problems.push(format!("{label}: hängt oder fällt, {state:?}"));
+                            break;
+                        }
+                    }
+                    if longest > worst.0 {
+                        worst = (longest, format!("{label}, {steps} Schritte"));
+                    }
+                }
+            }
+        }
+    }
+    eprintln!(
+        "{} Öffnungen, längste Zeit ohne Fortschritt {} Schritte: {}",
+        openings.len(),
+        worst.0,
+        worst.1
+    );
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Nav-Kacheln aller Orte und der Weg darin.
+struct Tiles(BTreeMap<TileId, NavMeshData>);
+
+impl Tiles {
+    fn new(nav: &NavInput) -> Self {
+        let settings = NavSettings::default();
+        let build = |t: &city_graybox::NavTile| {
+            let mesh = GridBackend.build(&t.input, &settings).unwrap();
+            (t.tile, mesh)
+        };
+        Self(nav.tiles.iter().map(build).collect())
+    }
+
+    fn path(&self, tile: TileId, from: city_nav::Vec3, to: city_nav::Vec3) -> Vec<Vec3> {
+        let settings = NavSettings::default();
+        let agent = AgentShape {
+            radius: settings.agent_radius,
+            height: settings.agent_height,
+        };
+        let path = GridBackend
+            .find_path(&self.0[&tile], from, to, &agent)
+            .unwrap_or_else(|| panic!("kein Weg in {tile:?}: {from:?} → {to:?}"));
+        path.points
+            .iter()
+            .map(|p| Vec3::new(p.x, p.y, p.z))
+            .collect()
+    }
+}
+
+/// Mitte eines Orts, auf die nächste begehbare Stelle gelegt.
+fn middle(tiles: &Tiles, space: &Space) -> city_nav::Vec3 {
+    let r = space.rect;
+    let center = city_graybox::coords::mm_to_world([
+        (r.x0 + r.x1) / 2,
+        floor_elevation_mm(space.floor),
+        (r.y0 + r.y1) / 2,
+    ]);
+    GridBackend
+        .nearest_walkable(&tiles.0[&TileId(space.place.raw())], center)
+        .unwrap()
+}
+
+/// Ein einziger Weg durch alle Orte und zurück, über die Portale der
+/// Navigation: jede Verbindung des Baums hin und her.
+#[test]
+fn mini_rundgang() {
+    let mut mini = Mini::new();
+    let tiles = Tiles::new(&mini.nav);
+    let spaces: BTreeMap<PlaceId, Space> =
+        mini.spaces.iter().map(|s| (s.place, s.clone())).collect();
+    let middles: BTreeMap<PlaceId, city_nav::Vec3> = spaces
+        .iter()
+        .map(|(&p, s)| (p, middle(&tiles, s)))
+        .collect();
+    // Teilstücke in Gehreihenfolge: (Beschriftung, Wegpunkte).
+    let mut legs: Vec<(String, Vec<Vec3>)> = Vec::new();
+    let mut seen = BTreeSet::new();
+    let first = *spaces.keys().next().unwrap();
+    tour(&mini.nav, &tiles, &middles, first, &mut seen, &mut legs);
+    assert_eq!(seen.len(), spaces.len(), "alle Orte erreichbar");
+
+    let start = middles[&first];
+    let mut state = mini.stand(Vec3::new(start.x, start.y, start.z)).unwrap();
+    let mut problems = Vec::new();
+    let (mut steps, mut airborne, mut meters) = (0, 0, 0.0);
+    let mut worst = Trace::default();
+    for (label, path) in &legs {
+        let end = *path.last().unwrap();
+        meters += length(path);
+        match mini.follow(&mut state, path, false, |_, _| {}) {
+            Ok(t) => {
+                steps += t.steps;
+                airborne += t.airborne;
+                if t.stall > worst.stall {
+                    worst = t;
+                }
+                let off = state.foot - end;
+                if off.with_y(0.0).length() > 0.3 || off.y.abs() > 0.1 {
+                    problems.push(format!("{label}: endet bei {} statt {end}", state.foot));
+                }
+            }
+            Err(e) => {
+                problems.push(format!("{label}: {e}"));
+                state = WalkState::at(end + Vec3::Y * 0.06);
+            }
+        }
+    }
+    let secs = steps as f32 / HZ;
+    eprintln!(
+        "{} Orte, {} Teilstücke, {meters:.0} m in {secs:.0} s ({:.3} m/s), {airborne} Schritte \
+         ohne Boden, längste Zeit ohne Fortschritt {} Schritte bei {}",
+        seen.len(),
+        legs.len(),
+        meters / secs,
+        worst.stall,
+        worst.stall_at
+    );
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert_eq!(airborne, 0);
+    assert!(meters / secs > 1.3, "zu langsam: {} m/s", meters / secs);
+}
+
+/// Tiefensuche ab der Mitte von `place`: je noch nicht besuchtem Nachbarn hin,
+/// weiter und zurück.
+fn tour(
+    nav: &NavInput,
+    tiles: &Tiles,
+    middles: &BTreeMap<PlaceId, city_nav::Vec3>,
+    place: PlaceId,
+    seen: &mut BTreeSet<PlaceId>,
+    legs: &mut Vec<(String, Vec<Vec3>)>,
+) {
+    seen.insert(place);
+    for p in &nav.portals {
+        let next = match (p.a == place, p.b == place) {
+            (true, _) => p.b,
+            (_, true) => p.a,
+            _ => continue,
+        };
+        if seen.contains(&next) || p.points.is_empty() {
+            continue;
+        }
+        let key = |place| &nav.tile(place).unwrap().key;
+        let leave = |points: &[&NavPoint], from: PlaceId, to: PlaceId| {
+            // Treppen haben im unteren Ort zwei Punkte: Hinauf zählt der obere
+            // auf Lauf 2, dann die Lochkante und der Austritt.
+            let handover: Vec<Vec3> = points
+                .iter()
+                .map(|p| {
+                    let v = nav_point_world(p);
+                    Vec3::new(v.x, v.y, v.z)
+                })
+                .collect();
+            let tile = |p: PlaceId| TileId(p.raw());
+            let (first, last) = (points[0], points[points.len() - 1]);
+            let mut path = tiles.path(tile(from), middles[&from], nav_point_world(first));
+            path.extend(handover);
+            path.extend(tiles.path(tile(to), nav_point_world(last), middles[&to]));
+            path
+        };
+        let mut there: Vec<&NavPoint> = match p.kind {
+            EdgeKind::Stairs => p.points[1..].iter().collect(),
+            _ => p.points.iter().collect(),
+        };
+        // Die Punkte stehen von a nach b, bei Treppen von unten nach oben.
+        let starts_here = there[0].tile == Some(TileId(place.raw()));
+        if !starts_here {
+            there.reverse();
+        }
+        let back: Vec<&NavPoint> = there.iter().rev().copied().collect();
+        legs.push((
+            format!("{} → {}", key(place), key(next)),
+            leave(&there, place, next),
+        ));
+        tour(nav, tiles, middles, next, seen, legs);
+        legs.push((
+            format!("{} → {}", key(next), key(place)),
+            leave(&back, next, place),
+        ));
+    }
+}
+
+/// Die Lücken zwischen den Häusern: vom Gehweg hinunter aufs Gelände, hinter
+/// das Haus und zurück auf den Gehweg. Wer über den Rand läuft, kommt zurück.
+#[test]
+fn mini_gelaende() {
+    let mut mini = Mini::new();
+    let ground = graybox::GROUND_TOP_MM as f32 * MM;
+    let mut plans: BTreeMap<String, PlanRect> = BTreeMap::new();
+    for b in &mini.gb.boxes {
+        if let (Some(name), 0) = (&b.building, b.floor) {
+            plans
+                .entry(name.clone())
+                .and_modify(|r| *r = r.union_bounds(&b.plan()))
+                .or_insert_with(|| b.plan());
+        }
+    }
+    let street = mini.streets[0];
+    let street_mid = (street.y0 + street.y1) / 2;
+    let mut gaps = Vec::new();
+    for (a, ra) in &plans {
+        for (b, rb) in &plans {
+            let width = rb.x0 - ra.x1;
+            let (z0, z1) = (ra.y0.max(rb.y0), ra.y1.min(rb.y1));
+            if (700..4_000).contains(&width) && z0 < z1 {
+                gaps.push((format!("{a} | {b}"), (ra.x1 + rb.x0) / 2, z0, z1));
+            }
+        }
+    }
+    eprintln!("Lücken: {gaps:?}");
+    assert!(gaps.len() >= 3, "{gaps:?}");
+    for (label, x, z0, z1) in &gaps {
+        // Gehweg vorn, Gelände oder Hof hinten.
+        let north = *z1 < street_mid;
+        let (front, back) = if north {
+            (z1 + 1_200, z0 - 1_500)
+        } else {
+            (z0 - 1_200, z1 + 1_500)
+        };
+        let at = |z: i32, y: f32| Vec3::new(mm_to_meters(*x), y, mm_to_meters(z));
+        let inside = at((z0 + z1) / 2, ground);
+        for run in [false, true] {
+            let mut state = mini
+                .stand(at(front, 0.0))
+                .unwrap_or_else(|e| panic!("{label}: {e}"));
+            let mut lowest = f32::MAX;
+            let there = [inside, at(back, ground)];
+            let trace = mini
+                .follow(&mut state, &there, run, |_, p| lowest = lowest.min(p.y))
+                .unwrap_or_else(|e| panic!("{label} hin: {e}"));
+            assert_eq!(trace.airborne, 0, "{label} hin");
+            assert!((lowest - ground).abs() <= 5.0 * MM, "{label}: {lowest}");
+            // Umkehren aus dem Stand: Beim Bremsen gibt es keinen Fortschritt.
+            state.velocity = Vec3::ZERO;
+            let home = [inside, at(front, 0.0)];
+            let trace = mini
+                .follow(&mut state, &home, run, |_, _| {})
+                .unwrap_or_else(|e| panic!("{label} zurück: {e}"));
+            assert_eq!(trace.airborne, 0, "{label} zurück");
+            assert!(state.foot.y.abs() <= 5.0 * MM, "{label}: {}", state.foot);
+            eprintln!(
+                "{label}, {} m/s: tiefster Fuß {lowest:.4}, längste Zeit ohne Fortschritt {}",
+                speed(run),
+                trace.stall
+            );
+        }
+    }
+
+    // Vom Hof aus nach Norden über den Rand des Geländes.
+    let (_, x, z0, _) = gaps.iter().min_by_key(|g| g.2).unwrap();
+    let from = Vec3::new(mm_to_meters(*x), 0.0, mm_to_meters(z0 - 1_500));
+    let mut state = WalkState::at(from + Vec3::Y * 0.06);
+    let mut resets = 0;
+    for _ in 0..(30.0 * HZ) as u32 {
+        let edge = state.foot;
+        if mini.step(&mut state, Vec3::NEG_Z, true).reset {
+            resets += 1;
+            assert!(edge.y < -7.0, "{edge}");
+            assert_eq!(state.foot, state.last_safe);
+            break;
+        }
+    }
+    assert_eq!(resets, 1, "nicht zurückgesetzt: {state:?}");
+    // Der letzte sichere Punkt darf auf der gerundeten Kante liegen.
+    assert!((state.foot.y - ground).abs() < 0.1, "{}", state.foot);
+    let back = state.foot + Vec3::Z * 2.0;
+    mini.follow(&mut state, &[back], false, |_, _| {}).unwrap();
+}
+
+/// Irrlauf: In jedem Ort wechselt ein Spieler zufällig die Richtung und läuft
+/// so an Wände, Möbel, Treppen und durch Türen. Er darf sich nirgends
+/// festlaufen: Aus jeder Lage führt eine von acht Richtungen heraus, und aus der
+/// Welt fällt nur, wer den Rand des Geländes erreicht.
+#[test]
+fn mini_irrlauf() {
+    const ROUNDS: u64 = 2;
+    const TURNS: u64 = 60;
+    let mut mini = Mini::new();
+    let rim = graybox::ground_boxes(&mini.gb)
+        .iter()
+        .map(|&[min, max]| Rect::new(min[0], min[2], max[0], max[2]))
+        .reduce(|a, b| a.union(b))
+        .unwrap();
+    let tiles = Tiles::new(&mini.nav);
+    let spaces = mini.spaces.clone();
+    let mut problems = Vec::new();
+    let (mut steps, mut falls, mut rims) = (0_u32, 0_u32, 0_u32);
+    let mut longest = (0_u32, Vec3::ZERO);
+    for space in &spaces {
+        let start = middle(&tiles, space);
+        for round in 0..ROUNDS {
+            let mut state = mini.stand(Vec3::new(start.x, start.y, start.z)).unwrap();
+            let mut seed = splitmix64(u64::from(space.place.raw()) * 1_000 + round);
+            let mut air = 0;
+            for _ in 0..TURNS {
+                seed = splitmix64(seed);
+                let wish = Quat::from_rotation_y(((seed % 360) as f32).to_radians()) * Vec3::X;
+                let run = (seed >> 32) & 1 == 1;
+                for _ in 0..16 + (seed >> 40) % 80 {
+                    let report = mini.step(&mut state, wish, run);
+                    steps += 1;
+                    if report.reset {
+                        let p = state.foot.xz();
+                        let inner = Rect::from_center_size(rim.center(), rim.size() - 1.0);
+                        if inner.contains(p) {
+                            problems.push(format!("{}: Loch bei {}", space.key, state.foot));
+                        }
+                        rims += 1;
+                        // Weiter von vorn, sonst liefe er gleich wieder hinab.
+                        state = mini.stand(Vec3::new(start.x, start.y, start.z)).unwrap();
+                        air = 0;
+                    } else if report.grounded {
+                        air = 0;
+                    } else {
+                        falls += u32::from(air == 0);
+                        air += 1;
+                        // Der Sturz über den Rand zählt nicht.
+                        if air > longest.0 && state.foot.y > -3.1 {
+                            longest = (air, state.foot);
+                        }
+                    }
+                }
+                let free = (0..8).any(|i| {
+                    let mut probe = state;
+                    if probe.ground.is_some() {
+                        probe.velocity = Vec3::ZERO;
+                    }
+                    let turn = Quat::from_rotation_y((i as f32 * 45.0).to_radians());
+                    (0..64).any(|_| {
+                        mini.step(&mut probe, turn * Vec3::X, false);
+                        (probe.foot - state.foot).length() > 0.2
+                    })
+                });
+                if !free {
+                    problems.push(format!("{}: sitzt fest, {state:?}", space.key));
+                    break;
+                }
+            }
+        }
+    }
+    eprintln!(
+        "{} Orte, {steps} Schritte, {falls} Mal in der Luft, höchstens {} Schritte bei {}, \
+         {rims} Mal über den Rand",
+        spaces.len(),
+        longest.0,
+        longest.1
+    );
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
