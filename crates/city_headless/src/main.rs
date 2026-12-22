@@ -6,6 +6,7 @@
 //! cargo run -p city_headless -- --district mini --agents 150   # plus Last-Agenten
 //! cargo run -p city_headless -- --scenario scenarios/mini_7_tage.ron --report json
 //! cargo run --release -p city_headless -- --scenario scenarios/last_300.ron --perf ticks
+//! cargo run --release -p city_headless -- --check-determinism --days 3 --nav grid
 //! cargo run -p city_headless -- --validate [--content DIR]
 //! ```
 //!
@@ -24,6 +25,10 @@
 //! pro Spieltag eine JSON-Zeile mit Echtzeit, mit `ticks` zusätzlich
 //! Tick-Dauern gegen das Budget `--tick-budget-ms` (Standard 8).
 //!
+//! `--nav grid` setzt die Raster-Navigation für Körper in LOD 0 (Issue #119).
+//! Der Runner hebt niemanden in LOD 0, deshalb bleiben alle Hashes gleich; CI
+//! prüft das. Nur für ein einzelnes Viertel, mit Kopien Exit-Code 2.
+//!
 //! `--validate` prüft den Content (`--content`, Standard `content`) mit dem
 //! Gebäude- und Content-Validator (Issue #59, Notiz 0020) und der Geometrie
 //! der Graubox (Möbel, Türen, Treppen; Issue #116) und simuliert nicht. Alle
@@ -41,7 +46,7 @@
 
 use city_content::{Registry, ScenarioDef};
 use city_headless::perf::{TickMode, measure};
-use city_headless::{Report, RunConfig, run};
+use city_headless::{NavMode, Report, RunConfig, run};
 use serde::Serialize;
 use std::process::ExitCode;
 
@@ -64,6 +69,7 @@ struct Args {
     tick_budget_ms: f64,
     check_determinism: bool,
     validate: bool,
+    nav: NavMode,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -80,6 +86,7 @@ fn parse_args() -> Result<Args, String> {
         tick_budget_ms: 8.0,
         check_determinism: false,
         validate: false,
+        nav: NavMode::Off,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -133,13 +140,20 @@ fn parse_args() -> Result<Args, String> {
                     .parse()
                     .map_err(|e| format!("--tick-budget-ms: {e}"))?
             }
+            "--nav" => {
+                args.nav = match value("--nav")?.as_str() {
+                    "off" => NavMode::Off,
+                    "grid" => NavMode::Grid,
+                    other => return Err(format!("--nav: unbekannte Navigation `{other}`")),
+                }
+            }
             "--check-determinism" => args.check_determinism = true,
             "--validate" => args.validate = true,
             "-h" | "--help" => {
                 println!(
                     "city_headless [--scenario DATEI] [--report json|csv] [--days N] [--district ID] \
                      [--copies N] [--agents N] [--seed N] [--content DIR] [--check-determinism] \
-                     [--perf days|ticks] [--tick-budget-ms MS] [--validate]"
+                     [--perf days|ticks] [--tick-budget-ms MS] [--nav off|grid] [--validate]"
                 );
                 std::process::exit(0);
             }
@@ -243,6 +257,7 @@ fn run_main() -> ExitCode {
     }
     let mut config = RunConfig::from_scenario(&scenario);
     config.load_agents = args.agents;
+    config.nav = args.nav;
 
     if let Some(mode) = args.perf {
         return run_perf(&config, &registry, mode, args.tick_budget_ms);

@@ -6,8 +6,11 @@
 //!   kommen als Adapter-Crate `city_nav_<backend>`.
 //! - [`motion`]: Standpunkte je (Agent, Ort) und Kantenwege über den
 //!   Portalpunkt, reine Geometrie für Darstellung und Simulation (M3).
+//! - [`geometry`]: Nav-Geometrie eines Viertels in ganzen mm für Körperwege in
+//!   LOD 0 (3.4), nur Daten.
 
 mod backend;
+pub mod geometry;
 mod graph;
 pub mod motion;
 

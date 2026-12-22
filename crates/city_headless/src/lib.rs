@@ -42,6 +42,7 @@
 
 use city_content::{AccessRule, Expectation, HouseholdKind, Registry, ScenarioDef, Supply};
 use city_core::{AgentId, FlowCategory, HouseholdId, Money, ObjectId, PlaceId, SimTime, Weekday};
+use city_nav_grid::GridBackend;
 use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses};
 use city_sim::climate::outside_temperature;
 use city_sim::craft::{CRAFT_JOB_TASK, CraftJobs, JobStatus, STANDBY_TAG};
@@ -57,6 +58,7 @@ use city_sim::{
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub mod perf;
 #[cfg(feature = "profile")]
@@ -698,6 +700,18 @@ pub struct RunConfig {
     /// Zusätzliche anonyme Last-Agenten ohne Ort.
     pub load_agents: u32,
     pub expectations: Vec<Expectation>,
+    /// Lokale Navigation für Körper in LOD 0 (Issue #119).
+    pub nav: NavMode,
+}
+
+/// Lokale Navigation eines Laufs. Ohne Agenten in LOD 0 ändert sie weder
+/// Verlauf noch Hash.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NavMode {
+    #[default]
+    Off,
+    /// Raster je Ort (`city_nav_grid`). Nur für ein einzelnes Viertel.
+    Grid,
 }
 
 impl RunConfig {
@@ -709,6 +723,7 @@ impl RunConfig {
             days: scenario.days,
             load_agents: 0,
             expectations: scenario.expectations.clone(),
+            nav: NavMode::Off,
         }
     }
 }
@@ -795,6 +810,50 @@ fn place_of_object(sim: &SimWorld, object: ObjectId) -> Option<PlaceId> {
         .map(|o| o.place)
 }
 
+/// Baut die Welt eines Laufs: Viertel in Reihenfolge, Last-Agenten,
+/// Navigation. Liefert sie mit der Zahl der Bewohner.
+fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld, usize), String> {
+    let mut sim = SimWorld::new(config.seed, registry);
+    let mut residents = 0;
+    for district in &config.districts {
+        residents += sim
+            .populate_district(registry, district)
+            .map_err(|e| format!("Viertel `{district}`: {e}"))?
+            .residents;
+    }
+    // Anonyme Last-Agenten; kleine IDs kollidieren nie mit generierten.
+    for i in 0..config.load_agents {
+        sim.spawn_agent(AgentId(i));
+    }
+    if config.nav == NavMode::Grid {
+        set_grid_nav(&mut sim, registry, &config.districts)?;
+    }
+    Ok((sim, residents))
+}
+
+/// Setzt die Raster-Navigation des einzigen Viertels. Eine Geometrie gilt für
+/// genau ein Viertel; Kopien lehnt sie ab.
+fn set_grid_nav(
+    sim: &mut SimWorld,
+    registry: &Registry,
+    districts: &[String],
+) -> Result<(), String> {
+    let [district] = districts else {
+        return Err(format!(
+            "Raster-Navigation: nur ein Viertel, nicht {}",
+            districts.len()
+        ));
+    };
+    let missing = || format!("Raster-Navigation: Viertel `{district}` fehlt");
+    let def = registry.district(district).ok_or_else(missing)?;
+    let layout = registry.district_layout(district).ok_or_else(missing)?;
+    let (graybox, furnishing) =
+        city_graybox::furnish_registry(registry, district).ok_or_else(missing)?;
+    let geometry = city_graybox::nav_geometry(def, layout, &graybox, &furnishing);
+    sim.set_nav(Arc::new(GridBackend), geometry)
+        .map_err(|e| format!("Raster-Navigation: {e}"))
+}
+
 /// Simuliert das Viertel und erstellt den Report. Ein Fehler betrifft nur den
 /// Aufbau (z. B. unbekanntes Viertel), nie verletzte Erwartungen.
 pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
@@ -810,18 +869,7 @@ pub(crate) fn run_with_hook(
     registry: &Registry,
     mut hook: impl FnMut(&mut SimWorld),
 ) -> Result<Report, String> {
-    let mut sim = SimWorld::new(config.seed, registry);
-    let mut resident_count = 0;
-    for district in &config.districts {
-        resident_count += sim
-            .populate_district(registry, district)
-            .map_err(|e| format!("Viertel `{district}`: {e}"))?
-            .residents;
-    }
-    // Anonyme Last-Agenten; kleine IDs kollidieren nie mit generierten.
-    for i in 0..config.load_agents {
-        sim.spawn_agent(AgentId(i));
-    }
+    let (mut sim, resident_count) = build_world(config, registry)?;
     let residents = residents_of(&sim, registry);
 
     let mut tasks: Vec<Task> = Vec::new();

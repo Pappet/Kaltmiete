@@ -998,7 +998,13 @@ fn run_steps(
                 task.place = place;
                 task.target = Some(target);
                 if here == Some(place) {
-                    match start_at_target(world, entity, &task, from_queue) {
+                    let started = start_at_target(world, entity, &task, from_queue);
+                    if let (Ok(_), Some(target)) = (&started, &task.target) {
+                        // Slot im selben Raum: Die Simulation beginnt sofort,
+                        // der Körper in LOD 0 geht hin (Issue #119).
+                        crate::nav::walk_to_slot(world, id, entity, target.object_id, &target.slot);
+                    }
+                    match started {
                         Ok(JoinOutcome::Waiting) => {
                             task.planned_route_ticks = 0;
                             if !begun {
@@ -1315,6 +1321,11 @@ fn depart(
     );
     let wake = capped(&task, leg_arrival);
     world.entity_mut(entity).insert(task);
+    // Neue Kante, auch für den Körper in LOD 0 (Issue #119); die zweite und
+    // letzte Stelle ist `continue_from`.
+    if let Some(here) = here {
+        crate::nav::start_edge(world, id, entity, here);
+    }
     schedule_wake(world, id, entity, wake);
     StepRun::Travelling {
         leg_arrival,
@@ -1328,7 +1339,7 @@ fn next_poll(now: SimTime) -> SimTime {
 }
 
 /// Der aktuelle Schritt ohne Seiteneffekte (für den Abschluss).
-fn current_step(world: &World, task: &CurrentTask) -> Option<StepDef> {
+pub(crate) fn current_step(world: &World, task: &CurrentTask) -> Option<StepDef> {
     let frame = task.frames.last()?;
     let spec = task_spec(world, &frame.task_id)?;
     let mut step = spec.def.steps.get(usize::from(frame.index))?;
@@ -1446,7 +1457,11 @@ fn first_leg(
 ///
 /// War der Task eine Haushaltsaufgabe in Arbeit (Issue #52), gibt
 /// `household::on_task_dropped` sie frei.
+///
+/// Der Körper in LOD 0 (Issue #119) bleibt auf einer Kante stehen; was er
+/// sonst tut, regelt `nav::halt`.
 pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
+    crate::nav::halt(world, entity);
     let task = world.entity_mut(entity).take::<CurrentTask>();
     // Haushaltsaufgabe in Arbeit ohne Buchung: freigeben (Issue #52).
     crate::household::on_task_dropped(world, id, entity, task.as_ref());
@@ -1924,7 +1939,9 @@ fn arrive_at(
     };
     let places = world.resource::<PlaceIndex>();
     if places.can_enter(next, &at_now) {
+        let from = world.get::<Location>(entity).map(|l| l.place);
         world.entity_mut(entity).insert(Location { place: next });
+        crate::nav::arrive_without_path(world, id, entity, from, next);
         // Raumklima (Notiz 0023): Die Abbauraten des neuen Raums gelten ab
         // diesem Tick.
         crate::climate::refresh_agent(world, entity);
@@ -2082,6 +2099,7 @@ fn continue_from(
     };
     let wake = capped(&task, leg_arrival);
     world.entity_mut(entity).insert(task);
+    crate::nav::start_edge(world, id, entity, route[0]);
     schedule_wake(world, id, entity, wake);
     true
 }

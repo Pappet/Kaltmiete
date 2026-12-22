@@ -8,11 +8,12 @@
 use city_content::{DistrictDef, DistrictLayout, Registry};
 use city_core::{AgentId, PlaceId, Vec3};
 use city_graybox::coords::mm_to_meters;
-use city_graybox::{Finding, PlanRect};
-use city_nav::EdgeKind;
+use city_graybox::{Finding, Furnishing, PlanRect};
+use city_nav::geometry::{NavGeometry, NavSlotPose};
 use city_nav::motion::{
     Leg, PlaceArea, PlaceRect, PortalOption, cheapest_portal, leg_polyline, standpoint,
 };
+use city_nav::{EdgeKind, TileId};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Ein Ort mit Rechteck (Raum oder Außenzone).
@@ -65,6 +66,20 @@ pub struct SceneEdge {
     pub cost_ticks: u64,
 }
 
+/// Haltung einer Kapsel (Peter, 2026-12-22, Notiz 0037: nur Ansicht).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Posture {
+    /// Aufrecht; auch kniend (dafür gibt es keine eigene Darstellung).
+    #[default]
+    Standing,
+    /// Sitzend.
+    Sitting,
+    /// Liegend, `surface` Meter über dem Fußpunkt. Der Körper liegt längs
+    /// der Blickrichtung, der Kopf hinten (wie im Bett, dessen Kopfteil auf
+    /// der Rückseite steht).
+    Lying { surface: f32 },
+}
+
 /// Vorberechnete Geometrie eines Viertels für die Darstellung.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneLayout {
@@ -79,6 +94,10 @@ pub struct SceneLayout {
     /// Befunde aus `city_graybox` (`spaces`, `walls::openings`,
     /// `stairs::stairs`), sortiert; leer für `mini`.
     pub findings: Vec<Finding>,
+    /// Ort je Kachel und Haltung je Slot der Nav-Geometrie; leer ohne
+    /// [`Self::with_nav`].
+    tiles: BTreeMap<TileId, PlaceId>,
+    postures: Vec<Posture>,
 }
 
 fn place_rect(rect: &PlanRect, floor: i8) -> PlaceRect {
@@ -197,7 +216,50 @@ impl SceneLayout {
             portals,
             edges,
             findings,
+            tiles: BTreeMap::new(),
+            postures: Vec::new(),
         }
+    }
+
+    /// Ergänzt, was Körper in LOD 0 brauchen. `geometry` muss dieselbe sein,
+    /// die die Simulation über `SimWorld::set_nav` bekommt: Ein Körper nennt
+    /// seinen Slot nur als Index.
+    ///
+    /// Die Liegehöhe ist die Oberkante der Grundfläche, auf der der Slot
+    /// liegt. Möbel sind Hüllquader (Bett samt Kopfteil); darunter verschwände
+    /// die Kapsel im Quader.
+    pub fn with_nav(mut self, geometry: &NavGeometry, furnishing: &Furnishing) -> Self {
+        let surface = |key: &str| {
+            let object = furnishing.placements.iter().find(|p| p.object == key);
+            object.map_or(0.0, |p| mm_to_meters(p.height_mm))
+        };
+        self.tiles = geometry.places.iter().map(|p| (p.tile, p.place)).collect();
+        self.postures = geometry
+            .slots
+            .iter()
+            .map(|s| match s.pose {
+                NavSlotPose::Stand | NavSlotPose::Kneel => Posture::Standing,
+                NavSlotPose::Sit => Posture::Sitting,
+                NavSlotPose::Lie => Posture::Lying {
+                    surface: surface(&s.object_key),
+                },
+            })
+            .collect();
+        self
+    }
+
+    /// Ort einer Kachel; `None` ohne [`Self::with_nav`].
+    pub fn place_of_tile(&self, tile: TileId) -> Option<PlaceId> {
+        self.tiles.get(&tile).copied()
+    }
+
+    /// Haltung am Slot mit diesem Index der Nav-Geometrie; aufrecht ohne
+    /// [`Self::with_nav`].
+    pub fn posture(&self, slot: u32) -> Posture {
+        self.postures
+            .get(slot as usize)
+            .copied()
+            .unwrap_or_default()
     }
 
     /// Wie [`Self::new`] für ein geladenes Viertel.

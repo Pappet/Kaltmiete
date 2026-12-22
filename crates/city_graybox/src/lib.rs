@@ -4,7 +4,8 @@
 //! achsparalleler Boxen ([`GrayBox`]): Böden, Decken, Wände mit Türöffnungen,
 //! Treppen, Lückenfüller und Dächer. Aus derselben Liste baut `city_view` die
 //! Meshes; daraus entstehen auch die Kollider (3.1b) und die Nav-Eingabe
-//! ([`nav`], 3.2).
+//! ([`nav`], 3.2). [`nav_geometry`] fasst sie mit Portalwahl und Slots für die
+//! Simulation zusammen (3.4).
 //! Die Möbel platziert [`placement`] (3.1b, Notiz 0035).
 //!
 //! Reine Rust-Logik ohne Bevy (Abhängigkeitsregel, `scripts/check-sim-deps.sh`).
@@ -15,6 +16,7 @@ pub mod boxes;
 pub mod colliders;
 pub mod coords;
 pub mod furniture;
+mod geometry;
 pub mod hull;
 pub mod nav;
 pub mod placement;
@@ -25,10 +27,11 @@ pub mod walls;
 pub use boxes::{BoxKind, GrayBox, PlanRect};
 pub use colliders::{ColliderDesc, ColliderKind, ColliderShape, colliders};
 pub use furniture::FurnitureBox;
+pub use geometry::nav_geometry;
 pub use hull::Hole;
 pub use nav::{
     NAV_APRON_MM, NAV_STAIR_FLIGHT_MM, NavInput, NavPoint, NavPortal, NavTile, blocks_nav,
-    nav_input,
+    nav_input, nav_point_world,
 };
 pub use placement::{
     Furnishing, Placement, PlacementFinding, PoseSource, Side, SlotPlacement, furnish,

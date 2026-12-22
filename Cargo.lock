@@ -2650,6 +2650,8 @@ dependencies = [
  "city_content",
  "city_core",
  "city_graybox",
+ "city_nav",
+ "city_nav_grid",
  "city_sim",
  "serde",
  "serde_json",
@@ -2735,6 +2737,7 @@ dependencies = [
  "city_core",
  "city_graybox",
  "city_nav",
+ "city_nav_grid",
  "city_sim",
 ]
 
@@ -2770,6 +2773,7 @@ dependencies = [
  "city_content",
  "city_core",
  "city_graybox",
+ "city_nav_grid",
  "city_physics",
  "city_scene",
  "city_sim",

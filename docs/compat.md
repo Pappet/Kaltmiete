@@ -133,6 +133,18 @@ der Zeile, die Wanduhr spielt keine Rolle. Das Overlay zeigt dann die Zeit
 mit Sekunden. `--day`, `--at`, `--tick` und `--scale` gelten mit `--shots`
 nicht und werden abgelehnt.
 
+Die Zeile `lod0 NAME` hebt einen Bewohner für die ganze Serie in LOD 0
+(Issue #119): Er geht echte Wege, steht, sitzt oder liegt an den Slots. Das
+braucht das Feature `lod0-hook`, sonst endet die Serie mit Exit-Code 2. Ging
+ein Körper eine Ersatzstrecke oder wurde er umgesetzt, endet sie mit
+Exit-Code 3.
+„Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view --features lod0-hook -- --headless --shots crates/city_view/shots/m3-lod0.txt --out bilder/
+```
+
 **Lavapipe** (Container, 2026-12-21; Debug-Build, Abhängigkeiten mit
 `opt-level 3`, 1280 × 720, MSAA 4, Schatten an): etwa 90 ms je Frame in der
 Übersicht, 110 ms nah an der Bäckerei. Für echte GPUs sagt das nichts; die
@@ -143,9 +155,10 @@ Messung nach F9 folgt in 3.9.
 Die Möbel kommen aus der automatischen Platzierung in `city_graybox`
 (Notiz 0035): je Objekt ein Quader in der Farbe seiner Möbelart (Schlafen,
 Sanitär, Küche, Sitzen, Laden, Heizung, Straße) mit einer dunklen Leiste oben
-an der Vorderseite. Sie folgen dem Stockwerk-Schnitt; in der Nähe (bis 15 m)
-steht der Name des Objekttyps darüber, geschaltet mit Taste `L`. Eine
-Möbel-Beschriftung, die die eines Bewohners überdecken würde, entfällt;
+an der Vorderseite. Quader, in denen jemand aufrecht steht (Dusche,
+Haltestellendach), sind durchscheinend (Notiz 0037). Die Möbel folgen dem
+Stockwerk-Schnitt; in der Nähe (bis 15 m) steht der Name des Objekttyps
+darüber, geschaltet mit Taste `L`. Eine Möbel-Beschriftung, die die eines Bewohners überdecken würde, entfällt;
 Punktobjekte ohne Quader (Warteschlange) sind nur mit den Slot-Markern
 beschriftet.
 

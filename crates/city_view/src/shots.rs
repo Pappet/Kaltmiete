@@ -5,6 +5,7 @@
 //! ```text
 //! # Tag Uhrzeit Kamera Stockwerk Datei
 //! 2 04:48:30 folge:Peter auto m3_05_treppe.png
+//! lod0 Peter_Schwarz
 //! ```
 //!
 //! - **Tag** ab 1 (2 = Dienstag), **Uhrzeit** `HH:MM` oder `HH:MM:SS`;
@@ -17,10 +18,18 @@
 //!   Stockwerk des verfolgten Bewohners);
 //! - **Datei** relativ zu `--out` (Standard: aktuelles Verzeichnis).
 //!
+//! `lod0 NAME` (`NAME` wie bei `folge:`) hebt einen Bewohner für die ganze
+//! Serie in LOD 0 (Issue #119): Seine Kapsel geht echte Wege und steht an den
+//! Slots. Die Zeile braucht das Feature `lod0-hook` und darf mehrfach und an
+//! jeder Stelle vorkommen. Gehoben wird zum Zeitpunkt der ersten Aufnahme;
+//! unterwegs darf der Bewohner dann nicht sein.
+//!
 //! Die Aufnahmen werden nach Zeit sortiert (bei Gleichstand in Dateireihenfolge).
 //! Die Simulation spult headless mit `run_until(…, true)` bis zum Zeitpunkt
 //! vor und steht während der Aufnahme; das Bild hängt nur von Seed, Szenario,
-//! Zeitpunkt und Kamera ab, nicht von der Wanduhr.
+//! Zeitpunkt und Kamera ab, nicht von der Wanduhr. Mit `lod0` weichen zwei
+//! Läufe trotzdem in einzelnen Pixeln ab (gemessen bis 17 je Bild, Ursache
+//! offen): Solche Bilder nur mit Toleranz vergleichen.
 
 use std::path::{Path, PathBuf};
 
@@ -49,9 +58,19 @@ pub struct ShotLine {
     pub path: PathBuf,
 }
 
+/// Eine gelesene Serie.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Series {
+    /// Aufnahmen nach Zeit, mindestens eine.
+    pub shots: Vec<ShotLine>,
+    /// Bewohner in LOD 0 (Zeilen `lod0`) mit Zeilennummer.
+    pub lod0: Vec<(usize, String)>,
+}
+
 /// Liest eine Serie; `out` ist das Verzeichnis für relative Dateinamen.
-pub fn parse(text: &str, out: &Path) -> Result<Vec<ShotLine>, String> {
+pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
     let mut shots = Vec::new();
+    let mut lod0 = Vec::new();
     for (i, raw) in text.lines().enumerate() {
         let line = i + 1;
         let content = raw.split('#').next().unwrap_or("").trim();
@@ -60,6 +79,13 @@ pub fn parse(text: &str, out: &Path) -> Result<Vec<ShotLine>, String> {
         }
         let err = |msg: String| format!("Zeile {line}: {msg}");
         let cols: Vec<&str> = content.split_whitespace().collect();
+        if cols[0] == "lod0" {
+            let [_, name] = cols[..] else {
+                return Err(err(format!("erwartet `lod0 NAME`, nicht `{content}`")));
+            };
+            lod0.push((line, name.to_owned()));
+            continue;
+        }
         let [day, clock, cam, floor, path] = cols[..] else {
             return Err(err(format!(
                 "erwartet `Tag Uhrzeit Kamera Stockwerk Datei`, nicht `{content}`"
@@ -106,7 +132,7 @@ pub fn parse(text: &str, out: &Path) -> Result<Vec<ShotLine>, String> {
     if let Some(w) = paths.windows(2).find(|w| w[0] == w[1]) {
         return Err(format!("Datei doppelt: {}", w[0].display()));
     }
-    Ok(shots)
+    Ok(Series { shots, lod0 })
 }
 
 #[cfg(test)]
@@ -124,7 +150,8 @@ mod tests {
 
 2 04:50 folge:Peter@1,8,-4 0 c.png
 ";
-        let shots = parse(text, Path::new("out")).unwrap();
+        let Series { shots, lod0 } = parse(text, Path::new("out")).unwrap();
+        assert!(lod0.is_empty());
         assert_eq!(shots.len(), 3);
         assert_eq!(shots[0].at, SimTime::at(1, 2, 0));
         assert_eq!(shots[0].floor, FloorSpec::All);
@@ -150,6 +177,19 @@ mod tests {
     }
 
     #[test]
+    fn parses_lod0_lines_anywhere() {
+        let text = "\
+lod0 Peter_Schwarz # Bäcker
+2 04:48 uebersicht alle a.png
+  lod0  7
+";
+        let series = parse(text, Path::new(".")).unwrap();
+        assert_eq!(series.shots.len(), 1);
+        let names = [(1, "Peter_Schwarz".to_owned()), (3, "7".to_owned())];
+        assert_eq!(series.lod0, names);
+    }
+
+    #[test]
     fn rejects_bad_lines() {
         let out = Path::new(".");
         for bad in [
@@ -162,6 +202,9 @@ mod tests {
             "2 04:48 uebersicht alle a.jpg",
             "2 04:48 uebersicht alle a.png\n2 05:00 haus_a alle a.png",
             "# nur Kommentar",
+            "lod0 Peter",
+            "lod0\n2 04:48 uebersicht alle a.png",
+            "lod0 Peter Schwarz\n2 04:48 uebersicht alle a.png",
         ] {
             assert!(parse(bad, out).is_err(), "{bad}");
         }
