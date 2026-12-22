@@ -6,7 +6,7 @@ use city_core::{AgentId, SimTime, Vec3};
 use city_graybox::nav_geometry;
 use city_nav::motion::floor_y;
 use city_nav_grid::GridBackend;
-use city_scene::{Posture, Scene, SceneLayout, scene, scene_time};
+use city_scene::{Posture, Scene, SceneLayout, VisualState, scene, scene_time};
 use city_sim::SimWorld;
 use city_sim::body::mm_to_world;
 use city_sim::scheduler::AgentIndex;
@@ -121,6 +121,7 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
     m.plain.run_until(SimTime::at(1, 3, 30), true);
     let mut last: BTreeMap<AgentId, Vec3> = BTreeMap::new();
     let (mut hidden, mut apart, mut stairs, mut sitting) = (0, 0, 0, 0);
+    let mut idle = 0;
     while m.full.now() < SimTime::at(1, 8, 0) {
         let [full, plain] = m.scenes(0.5);
         assert_eq!(full.counters, plain.counters, "{:?}", m.full.now());
@@ -151,6 +152,15 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
             stairs += usize::from(above > 0.2);
             sitting += usize::from(v.posture == Posture::Sitting);
             let here = m.layout.place(v.place).unwrap();
+            // Ohne Weg und ohne Slot steht er wie in LOD 2 am Standpunkt und
+            // blickt auch so, nicht mehr wie am letzten Slot.
+            let body = m.full.body(v.agent).unwrap();
+            if v.state == VisualState::Idle && body.leg.is_none() && body.at_slot.is_none() {
+                assert_eq!(v.yaw, w.yaw, "{} um {}", v.label, full.clock);
+                let d = dist(v.position, w.position);
+                assert!(d < 0.002, "{} steht {d} m neben LOD 2", v.label);
+                idle += 1;
+            }
             apart += usize::from(here.floor != v.floor || here.building != v.building);
         }
         last = current;
@@ -163,5 +173,6 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
     // Kapseln, deren Körper noch oder schon in einer anderen Kachel ist als
     // ihr Ort.
     println!("unsichtbar {hidden}, Treppe {stairs}, sitzend {sitting}, versetzt {apart}");
-    assert!(hidden > 0 && stairs > 0 && sitting > 0 && apart > 0);
+    println!("untätig am Standpunkt {idle}");
+    assert!(hidden > 0 && stairs > 0 && sitting > 0 && apart > 0 && idle > 0);
 }

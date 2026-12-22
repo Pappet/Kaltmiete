@@ -269,7 +269,7 @@ mod tests {
         assert!((tf.forward().as_vec3() - Vec3::NEG_X).length() < 1e-5);
     }
 
-    /// Haltungen aus Q5 (#119): Wer sitzt, steht mit den Füßen auf dem Boden
+    /// Haltungen in LOD 0 (Notiz 0037): Wer sitzt, steht mit den Füßen auf dem Boden
     /// und ist um die Sitzhöhe kleiner; wer liegt, liegt auf der Oberkante
     /// des Betts, der Kopf hinten, das Gesicht nach oben.
     #[test]

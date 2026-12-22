@@ -8,6 +8,9 @@
 //!   ([`group`], [`Kind`]), dazu je (Gebäude, Stockwerk) ein Mesh dunkler
 //!   Leisten oben an der Vorderseite ([`front_strip`]), damit man die
 //!   Drehung im Bild prüfen kann;
+//! - Quader, in denen ein Bewohner aufrecht steht (Dusche, Haltestellendach),
+//!   durchscheinend und ohne Schatten, sonst wäre er in LOD 0 am Slot nicht
+//!   zu sehen ([`see_through`]);
 //! - je Slot eine flache Platte mit einer Nase in Blickrichtung
 //!   ([`markers`]), Farbe nach Bindung; Taste `N` bzw. `--slots`;
 //! - je Objekt eine Beschriftung mit dem Namen des Objekttyps, bis
@@ -19,11 +22,11 @@
 //! keine Beschriftungen (nicht in [`crate::graybox::Occluders`]), sonst
 //! verschwänden die Namen schlafender Bewohner hinter den Betten.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use city_content::{ObjectType, SlotBinding};
+use city_content::{ObjectType, SlotBinding, SlotPose};
 use city_graybox::{Furnishing, FurnitureBox, Placement, Side};
 
 use crate::camera::FlyCam;
@@ -157,15 +160,41 @@ fn cuboid(b: &FurnitureBox) -> Cuboid {
     [[min.x, min.y, min.z], [max.x, max.y, max.z]]
 }
 
-/// Schlüssel eines Möbel-Meshes: (Gebäude, Stockwerk, Möbelart).
-pub type FurnitureKey = (Option<String>, i8, Kind);
+/// Deckkraft durchscheinender Quader ([`see_through`]).
+const SEE_THROUGH_ALPHA: f32 = 0.3;
 
-/// Gruppiert die Möbel-Quader nach (Gebäude, Stockwerk, Möbelart), in der
-/// Reihenfolge der sortierten Liste.
-pub fn group(boxes: &[FurnitureBox]) -> BTreeMap<FurnitureKey, Vec<Cuboid>> {
+/// Schlüssel der Objekte, in deren Quader ein Bewohner aufrecht steht: Ein
+/// Slot zum Stehen (oder Knien, gezeichnet wie Stehen) liegt auf der eigenen
+/// Grundfläche und unter der Oberkante.
+pub fn see_through(furn: &Furnishing) -> BTreeSet<&str> {
+    furn.placements
+        .iter()
+        .filter(|p| {
+            let top = city_graybox::coords::floor_elevation_mm(p.floor) + p.height_mm;
+            p.slots.iter().any(|s| {
+                let [x, y, z] = s.point_mm;
+                let upright = matches!(s.pose, SlotPose::Stand | SlotPose::Kneel);
+                upright && on_object(p, x, z) && y < top
+            })
+        })
+        .map(|p| p.object.as_str())
+        .collect()
+}
+
+/// Schlüssel eines Möbel-Meshes: (Gebäude, Stockwerk, Möbelart,
+/// durchscheinend).
+pub type FurnitureKey = (Option<String>, i8, Kind, bool);
+
+/// Gruppiert die Möbel-Quader nach (Gebäude, Stockwerk, Möbelart), die
+/// durchscheinenden ([`see_through`]) getrennt, in der Reihenfolge der
+/// sortierten Liste.
+pub fn group(furn: &Furnishing) -> BTreeMap<FurnitureKey, Vec<Cuboid>> {
+    let clear = see_through(furn);
     let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for b in boxes {
-        out.entry((b.building.clone(), b.floor, Kind::of(&b.object_type)))
+    for b in &furn.boxes {
+        let clear = clear.contains(b.object.as_str());
+        let kind = Kind::of(&b.object_type);
+        out.entry((b.building.clone(), b.floor, kind, clear))
             .or_default()
             .push(cuboid(b));
     }
@@ -289,29 +318,43 @@ pub fn spawn(
     };
 
     let mut mesh_count = 0usize;
-    let mut kinds: BTreeMap<Kind, Handle<StandardMaterial>> = BTreeMap::new();
-    for ((building, floor, kind), boxes) in group(&furn.boxes) {
+    let mut kinds: BTreeMap<(Kind, bool), Handle<StandardMaterial>> = BTreeMap::new();
+    for ((building, floor, kind, clear), boxes) in group(furn) {
         let material = kinds
-            .entry(kind)
-            .or_insert_with(|| solid(&mut materials, kind.color()))
+            .entry((kind, clear))
+            .or_insert_with(|| match clear {
+                false => solid(&mut materials, kind.color()),
+                true => materials.add(StandardMaterial {
+                    base_color: kind.color().with_alpha(SEE_THROUGH_ALPHA),
+                    alpha_mode: AlphaMode::Blend,
+                    perceptual_roughness: 0.8,
+                    reflectance: 0.2,
+                    ..default()
+                }),
+            })
             .clone();
         let item = FurnitureItem {
             building: building.clone(),
             floor,
             marker: false,
         };
-        commands.spawn((
+        let mut mesh = commands.spawn((
             Name::new(format!(
-                "moebel {} {} {:?}",
+                "moebel {} {} {:?}{}",
                 building.as_deref().unwrap_or("aussen"),
                 floor,
-                kind
+                kind,
+                if clear { " durchscheinend" } else { "" }
             )),
             Mesh3d(meshes.add(cuboids_mesh(&boxes))),
             MeshMaterial3d(material),
             visibility(&item),
             item,
         ));
+        if clear {
+            // Sonst stünde der Bewohner darin im Dunkeln.
+            mesh.insert(NotShadowCaster);
+        }
         mesh_count += 1;
     }
 
@@ -577,7 +620,7 @@ mod tests {
     #[test]
     fn furniture_is_grouped_by_building_floor_and_kind() {
         let (_, furn) = mini();
-        let groups = group(&furn.boxes);
+        let groups = group(&furn);
         let total: usize = groups.values().map(Vec::len).sum();
         assert_eq!(total, furn.boxes.len());
         assert!(
@@ -587,13 +630,51 @@ mod tests {
         );
         let beds = groups
             .iter()
-            .filter(|((_, _, k), _)| *k == Kind::Sleep)
+            .filter(|((_, _, k, _), _)| *k == Kind::Sleep)
             .map(|(_, v)| v.len())
             .sum::<usize>();
         assert_eq!(
             beds,
             furn.boxes.iter().filter(|b| b.object_type == "bed").count()
         );
+    }
+
+    /// Durchscheinend ist jeder Quader, in dem jemand aufrecht stünde, und
+    /// kein anderer: Betten und Sofas nicht (dort liegt oder sitzt man auf
+    /// dem Möbel), Herde nicht (der Slot liegt davor).
+    #[test]
+    fn boxes_around_standing_slots_are_see_through() {
+        let (_, mut furn) = mini();
+        let types = |furn: &Furnishing| -> BTreeSet<String> {
+            let clear = see_through(furn);
+            let of = furn.placements.iter();
+            of.filter(|p| clear.contains(p.object.as_str()))
+                .map(|p| p.object_type.clone())
+                .collect()
+        };
+        let expected = ["shower", "tram_stop"].map(str::to_owned);
+        assert_eq!(types(&furn), BTreeSet::from(expected));
+        let all = |clear: bool| -> usize {
+            let groups = group(&furn).into_iter();
+            groups
+                .filter(|(k, _)| k.3 == clear)
+                .map(|(_, v)| v.len())
+                .sum()
+        };
+        assert_eq!(all(true), see_through(&furn).len());
+        assert_eq!(all(true) + all(false), furn.boxes.len());
+        // Die Haltung entscheidet, nicht der Typ.
+        let shower = |p: &&mut Placement| p.object_type == "shower";
+        for p in furn.placements.iter_mut().filter(shower) {
+            p.slots[0].pose = SlotPose::Lie;
+        }
+        assert_eq!(types(&furn), BTreeSet::from(["tram_stop".to_owned()]));
+        for p in &mut furn.placements {
+            if p.object_type == "bed" {
+                p.slots[0].pose = SlotPose::Stand;
+            }
+        }
+        assert!(types(&furn).contains("bed"));
     }
 
     #[test]

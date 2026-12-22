@@ -17,10 +17,15 @@ pub(crate) struct Pose {
 }
 
 /// Pose zur Darstellungszeit `t` (Ticks). Unterwegs blickt der Körper in
-/// Laufrichtung, sonst nach `yaw_cdeg`. Liegen und Sitzen gibt es erst am
-/// Slot: Auf dem Weg dorthin geht der Körper aufrecht.
-pub(crate) fn pose(body: &Body, layout: &SceneLayout, t: f64) -> Pose {
-    let standing_yaw = (body.yaw_cdeg as f32 / 100.0).rem_euclid(360.0);
+/// Laufrichtung, am Slot wie dieser. `yaw_cdeg` ändert sich nur am Slot und
+/// wäre überall sonst der Blick vom letzten; dort gilt `rest_yaw`, der Blick
+/// aus LOD 2. Liegen und Sitzen gibt es erst am Slot: Auf dem Weg dorthin geht
+/// der Körper aufrecht.
+pub(crate) fn pose(body: &Body, layout: &SceneLayout, rest_yaw: f32, t: f64) -> Pose {
+    let standing_yaw = match body.at_slot {
+        Some(_) => (body.yaw_cdeg as f32 / 100.0).rem_euclid(360.0),
+        None => rest_yaw,
+    };
     match &body.leg {
         Some(leg) => {
             let (position, yaw) = on_leg(leg, t);
@@ -84,6 +89,24 @@ mod tests {
     fn leg(points: Vec<[i32; 3]>, ticks: u64) -> LegPath {
         let tiles = vec![None; points.len() - 1];
         LegPath::new(SimTime::from_ticks(100), ticks, points, tiles, None, None)
+    }
+
+    /// Am Slot zählt dessen Blick, ohne Slot der aus LOD 2 und nicht der alte
+    /// aus dem Zustand; unterwegs die Laufrichtung.
+    #[test]
+    fn yaw_of_the_last_slot_ends_with_the_slot() {
+        let registry = city_content::Registry::load_dir(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
+        )
+        .unwrap();
+        let layout = SceneLayout::from_registry(&registry, "mini").unwrap();
+        let mut body = Body::standing([0, 0, 0], 9_000, None);
+        body.at_slot = Some(0);
+        assert_eq!(pose(&body, &layout, 200.0, 105.0).yaw, 90.0);
+        body.at_slot = None;
+        assert_eq!(pose(&body, &layout, 200.0, 105.0).yaw, 200.0);
+        body.leg = Some(leg(vec![[0, 0, 0], [1000, 0, 0]], 10));
+        assert_eq!(pose(&body, &layout, 200.0, 105.0).yaw, 270.0);
     }
 
     #[test]

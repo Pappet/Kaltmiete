@@ -17,6 +17,7 @@
 //! - **In LOD 0** (Issue #119) kommen Lage, Blick, Haltung und Stockwerk aus
 //!   dem [`Body`] des Agenten statt aus den Formeln von LOD 2; dafür braucht
 //!   das Layout die Nav-Geometrie der Simulation ([`SceneLayout::with_nav`]).
+//!   Wer an keinem Slot steht, blickt auch dort wie in LOD 2.
 //!   Tätigkeit, Zähler und Unsichtbarkeit folgen weiter der Simulation.
 //!
 //! Ohne Bevy (Abhängigkeitsregel, `scripts/check-sim-deps.sh`).
@@ -298,9 +299,14 @@ pub fn scene(
         let task = world.get::<CurrentTask>(entity);
         let interaction = world.get::<ActiveInteraction>(entity);
 
-        let at_rest = |state| {
+        // Wer steht, blickt vom Standpunkt zur Mitte des Orts.
+        let rest = || {
             let position = standpoint(agent, here.area());
             let yaw = yaw_of(sub(here.rect.center(), position)).unwrap_or(0.0);
+            (position, yaw)
+        };
+        let at_rest = |state| {
+            let (position, yaw) = rest();
             (position, yaw, here.floor, here.building.clone(), state)
         };
         let (mut position, mut yaw, mut floor, mut building, state) = match task.map(|t| &t.phase) {
@@ -346,7 +352,7 @@ pub fn scene(
         };
         let mut posture = Posture::Standing;
         if let Some(body) = body {
-            let pose = body::pose(body, layout, t);
+            let pose = body::pose(body, layout, rest().1, t);
             (position, yaw, posture) = (pose.position, pose.yaw, pose.posture);
             (floor, building) = (here.floor, here.building.clone());
         }

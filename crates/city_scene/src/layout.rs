@@ -66,7 +66,7 @@ pub struct SceneEdge {
     pub cost_ticks: u64,
 }
 
-/// Haltung einer Kapsel (Peter, 2026-12-22, Q5 zu Issue #119: nur Ansicht).
+/// Haltung einer Kapsel (Peter, 2026-12-22, Notiz 0037: nur Ansicht).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Posture {
     /// Aufrecht; auch kniend (dafür gibt es keine eigene Darstellung).
