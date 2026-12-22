@@ -1559,6 +1559,97 @@ mod tests {
         assert_eq!((bed.width, bed.depth, bed.height), (1.16, 2.03, 0.92));
     }
 
+    /// Hüllquader der mit Sculta 0.4.7 gebauten Modelle (Issue #137, m):
+    /// x von/bis, z von/bis, Höhe. Ausnahmen nach Notiz 0035: Haltestelle nur
+    /// das Dach (ohne Mast bis x +2,09 und Schild bis 2,70), Wasserhahn nur bis
+    /// zum Hals (Auslaufbogen bis 1,1151).
+    const MODEL_HULLS: [(&str, [f64; 5]); 18] = [
+        ("bakery_counter", [-1.02, 1.02, -0.44, 0.44, 1.255]),
+        ("bakery_display", [-0.62, 0.62, -0.25, 0.272, 1.96]),
+        ("bakery_oven", [-0.76, 0.76, -0.47, 0.65, 2.17]),
+        ("bed", [-0.58, 0.58, -1.0125, 1.0125, 0.92]),
+        ("faucet", [-0.32, 0.32, -0.24, 0.253, 1.05]),
+        (
+            "food_bank_counter",
+            [-1.2035, 1.2035, -0.401, 0.401, 0.9048],
+        ),
+        ("fridge", [-0.3, 0.3, -0.3, 0.3527, 1.74]),
+        ("kiosk_counter", [-0.92, 0.92, -0.41, 0.497, 1.3725]),
+        ("kiosk_display", [-0.62, 0.62, -0.22, 0.219, 1.56]),
+        ("radiator", [-0.474, 0.5855, -0.07, 0.07, 0.72]),
+        ("shower", [-0.45, 0.45, -0.45, 0.45, 2.131]),
+        ("sofa", [-0.92, 0.92, -0.42, 0.4, 0.8]),
+        ("staff_table", [-0.36, 0.36, -0.36, 0.36, 1.08]),
+        ("standing_table", [-0.36, 0.36, -0.36, 0.36, 1.08]),
+        ("stove", [-0.3, 0.3, -0.3, 0.3557, 0.9095]),
+        ("toilet", [-0.2, 0.2, -0.28, 0.3001, 0.836]),
+        ("tram_stop", [-1.675, 1.675, -0.815, 0.815, 2.485]),
+        ("tv", [-0.59, 0.59, -0.21, 0.24, 1.13]),
+    ];
+
+    /// Issue #141: Mit dem Versatz ragt kein Modell weiter als die Rundung über
+    /// seine Grundfläche: halbe Seite auf cm (2,5 mm) plus Versatz auf mm
+    /// (0,5 mm), Höhe auf cm (5 mm). Umgekehrt ist auch keine zu groß.
+    #[test]
+    fn footprints_match_the_model_hulls() {
+        let registry = Registry::load_dir(content_dir()).unwrap();
+        let with_model = registry.objects.values().filter(|o| !o.model.is_empty());
+        assert_eq!(with_model.count(), MODEL_HULLS.len());
+        for (id, [x0, x1, z0, z1, h]) in MODEL_HULLS {
+            let f = registry.objects[id].footprint.unwrap();
+            let edges = |offset: f32, side: f32| {
+                let (o, half) = (f64::from(offset), f64::from(side) / 2.0);
+                [o - half, o + half]
+            };
+            let [fx0, fx1] = edges(f.offset.0, f.width);
+            let [fz0, fz1] = edges(f.offset.1, f.depth);
+            for (name, foot, model) in [
+                ("links", fx0, x0),
+                ("rechts", fx1, x1),
+                ("hinten", fz0, z0),
+                ("vorn", fz1, z1),
+            ] {
+                assert!(
+                    (foot - model).abs() <= 0.003 + 1e-6,
+                    "{id} {name}: Grundfläche {foot:.4}, Modell {model:.4}"
+                );
+            }
+            assert!((f64::from(f.height) - h).abs() <= 0.005 + 1e-6, "{id} Höhe");
+        }
+    }
+
+    /// Versatz (Issue #141): ohne Angabe 0; endlich und je Achse höchstens die
+    /// halbe Seite, sonst ein Befund der Ladeprüfung.
+    #[test]
+    fn footprint_offset_is_optional_and_bounded() {
+        let plain: Footprint = ron::from_str("Footprint(width: 0.6, depth: 1.0)").unwrap();
+        assert_eq!(plain.offset, (0.0, 0.0));
+        let with: Footprint =
+            ron::from_str("Footprint(width: 0.6, depth: 1.0, offset: (0.3, -0.5))").unwrap();
+        assert_eq!(with.offset, (0.3, -0.5));
+        assert!(with.check().is_ok());
+        for offset in [
+            (0.31, 0.0),
+            (0.0, -0.51),
+            (f32::NAN, 0.0),
+            (0.0, f32::INFINITY),
+        ] {
+            let mut reg = Registry::load_dir(content_dir()).unwrap();
+            let mut stove = reg.objects["stove"].clone();
+            stove.footprint = Some(Footprint { offset, ..plain });
+            reg.objects.insert("stove".into(), stove);
+            let err = reg.validate().unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    ContentError::Invalid { ref id, ref reason }
+                        if id == "stove" && reason.contains("Versatz")
+                ),
+                "{offset:?}: {err}"
+            );
+        }
+    }
+
     #[test]
     fn footprint_rejects_nonpositive_or_huge() {
         let ron_ok = "Footprint(width: 0.6, depth: 0.6)";
@@ -1579,6 +1670,7 @@ mod tests {
                 width,
                 depth,
                 height,
+                offset: (0.0, 0.0),
             });
             reg.objects.insert("stove".into(), stove);
             let err = reg.validate().unwrap_err();

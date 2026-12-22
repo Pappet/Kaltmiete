@@ -71,13 +71,18 @@ pub const MAX_FOOTPRINT_HEIGHT_METERS: f32 = 2.8;
 
 /// Grundfläche und Höhe eines Objekts in Metern (Notiz 0035). Die Breite
 /// liegt entlang Objekt-x, die Tiefe entlang Objekt-z (Vorderseite +Z), die
-/// Mitte im Objektursprung, wie die Sculta-Quellen ihre Modelle setzen.
+/// Mitte im Objektursprung, sofern `offset` nichts anderes sagt.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Footprint {
     pub width: f32,
     pub depth: f32,
     #[serde(default = "default_footprint_height")]
     pub height: f32,
+    /// Versatz `(x, z)` der Mitte gegen den Objektursprung (Issue #141), für
+    /// Modelle, die nicht mittig im Ursprung sitzen. Er dreht mit dem Objekt.
+    /// Pose und Slots bleiben am Ursprung, dort sitzt auch das Modell.
+    #[serde(default)]
+    pub offset: (f32, f32),
 }
 
 fn default_footprint_height() -> f32 {
@@ -87,19 +92,34 @@ fn default_footprint_height() -> f32 {
 impl Footprint {
     /// Ladeprüfung (`Rule::Schema`): alle Maße endlich und positiv, Breite
     /// und Tiefe höchstens [`MAX_FOOTPRINT_SIDE_METERS`], Höhe höchstens
-    /// [`MAX_FOOTPRINT_HEIGHT_METERS`].
+    /// [`MAX_FOOTPRINT_HEIGHT_METERS`]. Der Versatz ist endlich und je Achse
+    /// höchstens die halbe Seite: Der Ursprung bleibt in der Grundfläche.
     pub fn check(&self) -> Result<(), String> {
         let ok = |v: f32, max: f32| v.is_finite() && v > 0.0 && v <= max;
         if ok(self.width, MAX_FOOTPRINT_SIDE_METERS)
             && ok(self.depth, MAX_FOOTPRINT_SIDE_METERS)
             && ok(self.height, MAX_FOOTPRINT_HEIGHT_METERS)
         {
-            Ok(())
+            self.check_offset()
         } else {
             Err(format!(
                 "ungültige Grundfläche {} × {} × {} m (erwartet > 0, Breite und Tiefe \
                  ≤ {MAX_FOOTPRINT_SIDE_METERS} m, Höhe ≤ {MAX_FOOTPRINT_HEIGHT_METERS} m)",
                 self.width, self.depth, self.height
+            ))
+        }
+    }
+
+    fn check_offset(&self) -> Result<(), String> {
+        let ok = |v: f32, side: f32| v.is_finite() && v.abs() <= side / 2.0;
+        let (x, z) = self.offset;
+        if ok(x, self.width) && ok(z, self.depth) {
+            Ok(())
+        } else {
+            Err(format!(
+                "ungültiger Versatz ({x} | {z}) m der Grundfläche {} × {} m (endlich, je Achse \
+                 höchstens die halbe Seite)",
+                self.width, self.depth
             ))
         }
     }

@@ -124,7 +124,7 @@ fn stove_in_the_wall() {
 fn stove_facing_the_wall() {
     let found = findings(living(
         4.0,
-        vec![object("stove", "stove", Some((3.0, -5.55, 180)))],
+        vec![object("stove", "stove", Some((3.0, -5.5, 180)))],
     ));
     assert_eq!(found.len(), 1, "{found:#?}");
     let f = &found[0];
@@ -138,15 +138,15 @@ fn stove_facing_the_wall() {
 }
 
 /// Das Freiquadrat vor dem Herd (x 2,7–3,3 m, y −2,6…−2,0 m) schneidet einen
-/// Heizkörper (x 2,585–2,725 m) um 25 mm. Beide Zugangspunkte bleiben
-/// begehbar: genau ein Befund.
+/// Heizkörper (x 2,585–2,725 m, Vorderseite nach Westen) um 25 mm. Beide
+/// Zugangspunkte bleiben begehbar: genau ein Befund.
 #[test]
 fn radiator_in_front_of_the_stove() {
     let found = findings(living(
         4.0,
         vec![
             object("stove", "stove", Some((3.0, -3.0, 0))),
-            object("radiator", "radiator", Some((2.655, -2.1, 90))),
+            object("radiator", "radiator", Some((2.655, -2.1, 270))),
         ],
     ));
     assert_eq!(found.len(), 1, "{found:#?}");
@@ -160,8 +160,8 @@ fn radiator_in_front_of_the_stove() {
     );
 }
 
-/// Der Herd steht frei vor der Tür, sein Freiquadrat (y −1,45…−0,85 m) reicht
-/// 0,05 m in die Vorzone (y −0,9…0 m): genau ein Befund.
+/// Der Herd steht frei vor der Tür, sein Freiquadrat (y −1,44…−0,84 m) reicht
+/// 0,06 m in die Vorzone (y −0,9…0 m): genau ein Befund.
 #[test]
 fn stove_clearance_in_door_apron() {
     let found = findings(living(

@@ -6,7 +6,7 @@
 - **Bezug:** 0010 (Möblierung und Belegung im Viertel-Format), 0020
   (Gebäude- und Content-Validator), 0033 (Graubox-Geometrie), 0034 (Brücke
   und Darstellung); Entwurf M3: F6, F8, E15, E21; Nacharbeit Issue #137
-  (Nachtrag am Ende)
+  und Versatz Issue #141 (Nachträge am Ende)
 
 ## Kontext
 
@@ -28,8 +28,9 @@ Handarbeit (Leitprinzip „neue Viertel ohne neuen Code“, Notiz 0010).
 ### Schema (`city_content`, nur angehängt)
 
 - **Grundfläche je Objekttyp:** `ObjectType.footprint: Option<Footprint {
-  width, depth, height }>` in Metern; Breite entlang Objekt-x, Tiefe entlang
-  Objekt-z (Vorderseite +Z), Mitte im Ursprung. Die 18 Typen mit Modell haben
+  width, depth, height, offset }>` in Metern; Breite entlang Objekt-x, Tiefe
+  entlang Objekt-z (Vorderseite +Z), Mitte im Ursprung oder um das optionale
+  `offset` daneben (Issue #141, zweiter Nachtrag). Die 18 Typen mit Modell haben
   als Grundfläche Maße aus der Sculta-Quelle (Issue #137, siehe Nachtrag;
   umgesetzt als Hüllquader des ganzen Modells, auf cm gerundet); die drei
   ohne Modell (`outside_workplace`,
@@ -49,8 +50,9 @@ Handarbeit (Leitprinzip „neue Viertel ohne neuen Code“, Notiz 0010).
   bleibt und Vergleiche ohne Gleitkomma-Rauschen gehen); NaN, ∞ und Beträge
   über der Portal-Grenze lehnt das Laden ab. `rot` in Grad, nur 0, 90, 180,
   270, gegen den Uhrzeigersinn von oben wie `PlayerPose.yaw`; bei 0 zeigt die
-  Vorderseite nach Süden. Eine Pose nur in Räumen und Außenzonen, ihr
-  Mittelpunkt im Rechteck des Orts. Ob die ganze Grundfläche passt, prüft
+  Vorderseite nach Süden. Die Pose ist der **Objektursprung** (dort sitzt das
+  Modell, dort hängen die Slots), nicht die Mitte der Grundfläche. Eine Pose
+  nur in Räumen und Außenzonen, ihr Ursprung im Rechteck des Orts. Ob die ganze Grundfläche passt, prüft
   erst Regel 10.
 - **Regel 10** ist die neue Variante `Rule::Placement` am Ende des Enums.
   Ihre Befunde sortieren deshalb hinter Regel 12; das ist gewollt (nur
@@ -112,7 +114,7 @@ Einzelheiten:
   Regel wie `slot_facing_to_yaw`. Der Slot-Punkt liegt auf der
   Bodenoberkante plus Offset.
 - Objekte mit unbekanntem Typ, Typen mit ungültiger Grundfläche und
-  Objekte mit ungültiger Pose (Drehung, Mittelpunkt) werden übersprungen;
+  Objekte mit ungültiger Pose (Drehung, Ursprung) werden übersprungen;
   Regel 6 bzw. die Ladeprüfung melden sie schon, platziert ergäben sie nur
   Folgebefunde.
 
@@ -120,7 +122,8 @@ Einzelheiten:
 wie im Entwurf, stellt fast alles an die Nordwand (im Nachbau vor #115 168
 von 186 Objekten); im Wohnzimmer stünden Wasserhahn, Kühlschrank, Heizkörper, Sofa,
 Herd und Fernseher in einer Reihe. Verteilt ergibt `mini` N 67, O 62, S 30,
-W 21 (seit den Maßen aus #137: N 68, O 62, S 29, W 21). Beide Varianten sind
+W 21 (seit den Maßen aus #137: N 68, O 62, S 29, W 21; mit dem Versatz aus
+#141: N 67, O 62, S 30, W 21). Beide Varianten sind
 gültig; die Regel ist gleich einfach und gleich deterministisch.
 
 **Ergebnis für `mini`:** 201 Objekte, 188 mit Pose (8 aus dem Content, 180
@@ -295,13 +298,12 @@ Festgelegt hat Peter:
    | `food_bank_counter` | 2,4 × 0,8 × 0,9 | 2,41 × 0,80 × 0,90 | |
    | `fridge` | 0,6 × 0,65 × 1,75 | 0,60 × 0,65 × 1,74 | Griffe, Mitte z +0,026 |
 
-   Die Grundfläche bleibt mittig; einen Versatz kennt das Schema nicht. Wo
-   das Modell asymmetrisch ist, steht der Versatz im Kommentar in
-   `objects.ron` (offene Frage, ob ein Feld dafür kommt). Im Content
+   Bis #141 blieb die Grundfläche auch bei asymmetrischen Modellen mittig;
+   seitdem trägt `offset` den Versatz (zweiter Nachtrag). Im Content
    rücken die Brotregale auf x 0,36 (Rücken bündig); die übrigen sechs
-   Laden-Posen bleiben und sind gültig. Der Kiosk-Heizkörper steht nicht mehr
-   im Personalgang hinter den Theken (0,845 m tief; an seinem Westende steht
-   wie seit 3.1b der Stehtisch 1), sondern an der Westwand.
+   Laden-Posen bleiben und sind gültig. Der Kiosk-Heizkörper stand mit #137
+   an der Westwand; seit #141 steht er wieder an der Südwand (zweiter
+   Nachtrag).
 2. **Nur der Verursacher.** Verglichen werden die
    Probleme vor und nach dem Kandidaten als Menge (Portal nicht begehbar,
    Slot nicht begehbar, Slot von Portal k nicht erreichbar, Slot nur von
@@ -332,3 +334,39 @@ Festgelegt hat Peter:
 Technisch mitgenommen: Freiquadrat in einer Treppenzone ist ein Befund zu
 Regel 10 (wie in der Automatik); Tasten `C` und `M` blenden auch die
 Kollider-Drahtgitter von Decken, Dächern und Möbeln aus.
+
+## Nachtrag: Issue #141, Versatz der Grundfläche
+
+**Festgelegt (Peter, 2026-12-22):** `ObjectType.footprint` bekommt ein
+optionales Versatz-Feld. Ohne Angabe bleibt die Grundfläche im Ursprung
+zentriert; die Modelle bleiben unverändert.
+
+- **Schema:** `Footprint.offset: (x, z)` in Metern, Standard `(0, 0)`: Lage der
+  Mitte der Grundfläche gegen den Objektursprung, in Objektkoordinaten.
+  Ladeprüfung: endlich, je Achse höchstens die halbe Seite, der Ursprung liegt
+  also immer in der Grundfläche.
+- **Pose und Slots hängen am Ursprung** und bleiben dort: Der Slot-Punkt ist
+  Ursprung plus gedrehter Slot-Offset, unabhängig vom Versatz. Die
+  **Zugangspunkte** hängen dagegen an der Kante der Grundfläche (Fläche +
+  0,35 m, vorn, hinten, links und rechts) und wandern mit ihr.
+- **Eine Funktion:** Maße, Versatz und Drehung verrechnet nur
+  `Shape::rotated` in `city_graybox::placement`. Wand- und freie Kandidaten
+  legen die Nordwestecke der gedrehten Grundfläche fest und rechnen daraus den
+  Ursprung zurück; der Rücken bleibt so bündig. Quader, Kollider, Prüfung,
+  Nav-Eingabe und Ansicht lesen alle `Placement.footprint`. Die Beschriftung
+  in `city_view` sitzt über der Mitte des Quaders.
+- **Werte:** Mitte des gemessenen Hüllquaders, auf mm gerundet: Backofen
+  z +0,090, Heizkörper x +0,056, Kiosk-Theke z +0,044, Herd z +0,028,
+  Kühlschrank z +0,026, Fernseher z +0,015, Brotregal z +0,011, Toilette
+  z +0,010, Sofa z −0,010, Wasserhahn z +0,007. Das Issue nennt die ersten
+  fünf; die übrigen fünf ragten 6,5 bis 15 mm hinaus, mehr als die Rundung, und
+  haben deshalb auch einen Versatz (Lesart der Abnahme). Jetzt ragt kein Modell
+  weiter als 3 mm hinaus (Test `footprints_match_the_model_hulls`). Haltestelle
+  (nur Dach) und Wasserhahn (Hals) bleiben wie oben.
+- **Wirkung in `mini`:** Bei 112 Objekten bleibt die Grundfläche, wo sie war,
+  und der Ursprung rückt um den Versatz. Herd, Kühlschrank und Wasserhahn: Ihr
+  Slot liegt jetzt 1 bis 8 mm näher als 0,35 m vor der Grundfläche, der
+  Zugangspunkt rückt um so viel vor. Der Kiosk-Heizkörper wechselt von der
+  West- an die Südwand (zwischen Theke 1 und Lagertür), weil sein Slot
+  5,6 cm neben der Mitte der Grundfläche liegt. Die Brotregale stehen auf
+  x 0,35 (Modellrücken bündig).
