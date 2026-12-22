@@ -3,9 +3,9 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-22
 - **Phase:** 3 (M3, Issue #122)
-- **Bezug:** 0004 (Kollider aus Boxen), 0033 (Graubox, Podesttreppe), 0034
-  (Brücke und Zeitfaktor), 0035 (Möbel), 0036 (Raster-Navigation), 0037
-  (Bewegung in LOD 0)
+- **Bezug:** 0033 (Graubox, Podesttreppe), 0034 (Brücke und Zeitfaktor), 0035
+  (Möbel und Kollider), 0036 (Raster-Navigation), 0037 (Bewegung in LOD 0),
+  0039 (Lauflänge der Treppen)
 
 ## Kontext
 
