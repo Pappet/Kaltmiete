@@ -1,7 +1,6 @@
 //! Haken für Tests (Feature `test-hooks`), siehe `SimWorld::set_full_for_test`.
 
 use super::*;
-use crate::objects::ActiveInteraction;
 use crate::scheduler::AgentIndex;
 
 /// Setzt den Körper ohne Weg an den Standpunkt in `place` (Parken).

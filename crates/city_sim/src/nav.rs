@@ -8,16 +8,19 @@
 //!
 //! Neue Wege gibt es aus der Ausführung (`execution`): entlang einer Kante
 //! (Abfahrt, Folgekante, `start_edge`) und im Raum zum Slot einer Interaktion
-//! (`walk_to_slot`). Wer ansteht, rückt in `advance_bodies` mit der Schlange
-//! vor. Kanten ohne Übergabepunkte (Tram, Orte ohne Kachel) haben keinen Weg;
-//! der Körper wird bei der Ankunft umgesetzt (`arrive_without_path`).
+//! (`walk_to_slot`). In `advance_bodies` rückt vor, wer ansteht, und wer an
+//! einem Slot nichts mehr zu tun hat, geht zu seinem Standpunkt. Kanten ohne
+//! Übergabepunkte (Tram, Orte ohne Kachel) haben keinen Weg; der Körper wird
+//! bei der Ankunft umgesetzt (`arrive_without_path`).
 
 use crate::ai::{Location, PlaceIndex, Routes, agent_access};
 use crate::body::{Body, LegPath, MAX_COORD_MM, mm_to_world, world_to_mm};
 use crate::components::Agent;
 use crate::execution::{CurrentTask, TaskPhase, current_step};
+use crate::objects::ActiveInteraction;
 use crate::population::object_id;
 use crate::queues::{Queues, capacity, select_queue, waiting_slot};
+use crate::scheduler::SimLod;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::StepDef;
@@ -85,8 +88,10 @@ pub(crate) struct FullCount(pub u32);
 /// Zähler der Körperwege seit dem Start. Nur Statistik, nicht im Hash.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NavStats {
-    /// Wege innerhalb eines Raums (Slot-Wechsel, Schlange).
+    /// Wege innerhalb eines Raums zu einem Slot (Slot-Wechsel, Schlange).
     pub inner: u64,
+    /// Wege Untätiger vom Slot zu ihrem Standpunkt.
+    pub idle: u64,
     /// Wege entlang einer Kante.
     pub edges: u64,
     /// Davon mit verschobener Ankunft (Tempo-Klemme).
@@ -99,7 +104,7 @@ pub struct NavStats {
     pub fallbacks: u64,
     /// Körper ohne Weg zu ihrem Ort, die umgesetzt wurden.
     pub resyncs: u64,
-    /// Wege, die mit dem Ende ihres Tasks unterwegs aufhörten.
+    /// Wege, deren Task endete, bevor der Körper ankam.
     pub cut_short: u64,
 }
 
@@ -601,21 +606,43 @@ pub(crate) fn walk_to_slot(
     let Some(place) = world.get::<Location>(entity).map(|l| l.place) else {
         return;
     };
-    let Some(index) = world.resource::<Nav>().slot_at(object, slot, place) else {
-        return;
-    };
+    if let Some(index) = world.resource::<Nav>().slot_at(object, slot, place) {
+        walk_inside(world, id, entity, place, LegEnd::Slot(index));
+    }
+}
+
+/// Innenweg in `place` bis `end`, außer der Körper steht schon dort oder geht
+/// dorthin. Zum Standpunkt geht nur, wer an einem Slot steht oder zu einem
+/// unterwegs ist: Wer nach einem Abbruch mitten auf einer Kante steht, bleibt
+/// dort.
+fn walk_inside(world: &mut World, id: AgentId, entity: Entity, place: PlaceId, end: LegEnd) {
     with_body(world, entity, |nav, body, stats, now| {
+        let (target, count) = match end {
+            LegEnd::Slot(slot) => (Some(slot), &mut stats.inner),
+            LegEnd::Standpoint => (None, &mut stats.idle),
+        };
         let bound = body.leg.as_ref().map_or(body.at_slot, |leg| leg.end_slot);
-        if bound == Some(index) {
+        if bound == target {
             return;
         }
         body.leg = None;
-        let end = LegEnd::Slot(index);
         if let Some(built) = nav.build_leg(id, body, (place, place), end, now, inner_ticks) {
-            stats.inner += 1;
+            *count += 1;
             install(body, built, stats);
         }
     });
+}
+
+/// Hat der Agent nichts zu tun? Die Aktionswahl nach dem Ende eines Tasks
+/// läuft erst im nächsten Tick; bis dahin gilt er nicht als untätig, damit
+/// sein Körper zwischen zwei Aufgaben am Slot bleibt.
+fn is_idle(world: &World, entity: Entity) -> bool {
+    let next = world.resource::<Clock>().now + 1;
+    world.get::<CurrentTask>(entity).is_none()
+        && world.get::<ActiveInteraction>(entity).is_none()
+        && world
+            .get::<SimLod>(entity)
+            .is_none_or(|lod| lod.next_wake != next)
 }
 
 /// Dauer eines Innenwegs im Nenntempo.
@@ -649,17 +676,33 @@ impl Nav {
     }
 }
 
-/// Der Task des Agenten endet: Der Körper bleibt stehen, wo er jetzt ist. An
-/// einem erreichten Slot bleibt `at_slot` gesetzt.
+/// Der Task des Agenten endet. Mitten auf einer Kante bleibt der Körper stehen,
+/// wo er jetzt ist. Einen Weg im Raum geht er weiter, bis die Aktionswahl im
+/// nächsten Tick entschieden hat: Der Weg der neuen Aufgabe beginnt dann
+/// unterwegs, ohne neue Aufgabe geht der Körper zum Standpunkt
+/// ([`advance_bodies`]). An einem erreichten Slot bleibt `at_slot` gesetzt.
+///
+/// Ohne Task passiert nichts: Auch eine ergebnislose Aktionswahl räumt auf und
+/// darf den Weg eines Untätigen nicht anhalten.
 pub(crate) fn halt(world: &mut World, entity: Entity) {
+    let Some(task) = world.get::<CurrentTask>(entity) else {
+        return;
+    };
+    // Bei der Ankunft gilt noch die Phase der Reise.
+    let here = world.get::<Location>(entity).map(|l| l.place);
+    let on_edge = matches!(task.phase, TaskPhase::Travelling { next, .. } if here != Some(next));
     with_body(world, entity, |_, body, stats, _| {
-        stats.cut_short += u64::from(body.leg.take().is_some());
+        stats.cut_short += u64::from(body.leg.is_some());
+        if on_edge {
+            body.leg = None;
+        }
     });
 }
 
 /// Bewegt alle Körper auf den aktuellen Tick. Letztes System der Ausführung,
 /// nach `settle_queues`: Wer ansteht, geht zu seinem Warteplatz, sobald der
-/// feststeht oder sich ändert.
+/// feststeht oder sich ändert. Wer nichts zu tun hat, macht seinen Slot frei
+/// und geht zu seinem Standpunkt, wo ihn auch LOD 2 zeigt.
 /// Kein Agent liest den Körper eines anderen; die Reihenfolge nach `AgentId`
 /// ist trotzdem fest.
 pub(crate) fn advance_bodies(world: &mut World) {
@@ -673,6 +716,10 @@ pub(crate) fn advance_bodies(world: &mut World) {
         with_body(world, entity, |_, _, _, _| ());
         if let Some((queue, slot)) = waiting_place(world, id, entity) {
             walk_to_slot(world, id, entity, queue, &slot);
+        } else if is_idle(world, entity)
+            && let Some(place) = world.get::<Location>(entity).map(|l| l.place)
+        {
+            walk_inside(world, id, entity, place, LegEnd::Standpoint);
         }
     }
 }

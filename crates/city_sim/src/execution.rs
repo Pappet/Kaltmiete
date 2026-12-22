@@ -1458,7 +1458,8 @@ fn first_leg(
 /// War der Task eine Haushaltsaufgabe in Arbeit (Issue #52), gibt
 /// `household::on_task_dropped` sie frei.
 ///
-/// Der Körper in LOD 0 (Issue #119) bleibt stehen, wo er gerade ist.
+/// Der Körper in LOD 0 (Issue #119) bleibt auf einer Kante stehen; was er
+/// sonst tut, regelt `nav::halt`.
 pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
     crate::nav::halt(world, entity);
     let task = world.entity_mut(entity).take::<CurrentTask>();
