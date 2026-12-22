@@ -3,9 +3,11 @@
 //! `city_physics` macht daraus Avian-Kollider; diese Crate kennt Avian nicht
 //! (Abhängigkeitsregel). Quellen:
 //!
-//! - Böden, Decken, Wände, Lückenfüller, Dächer und Podeste: je Box ein
-//!   Quader (`Structure`). Böden sind über den Treppen schon ausgespart,
-//!   Wände an den Öffnungen unterbrochen; Türen bleiben offen (F8).
+//! - Böden, Wände, Lückenfüller und Podeste: je Box ein Quader
+//!   (`Structure`), Decken und Dächer ebenso, aber als eigene Art (`Cover`),
+//!   damit die Ansicht ihre Drahtgitter mit den Decken ausblenden kann
+//!   (Issue #137). Böden sind über den Treppen schon ausgespart, Wände an
+//!   den Öffnungen unterbrochen; Türen bleiben offen (F8).
 //! - Treppen: statt der Stufen-Boxen je Lauf eine **Rampe** (`Stairs`), deren
 //!   Oberkante durch die Vorderkanten der Stufen läuft (31,2°). Lauf 1
 //!   beginnt eine Auftrittstiefe vor der Treppe auf dem Boden und endet auf
@@ -30,12 +32,14 @@ pub const RAMP_THICKNESS_MM: i32 = LANDING_THICKNESS_MM;
 /// Herkunft eines Kolliders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ColliderKind {
-    /// Gebäude: Böden, Decken, Wände, Füller, Dächer, Podeste.
+    /// Gebäude: Böden, Wände, Füller, Podeste.
     Structure,
     /// Möbel.
     Furniture,
     /// Rampe unter einem Treppenlauf.
     Stairs,
+    /// Decken und Dächer (Issue #137; angehängt).
+    Cover,
 }
 
 impl ColliderKind {
@@ -45,6 +49,7 @@ impl ColliderKind {
             ColliderKind::Structure => "structure",
             ColliderKind::Furniture => "furniture",
             ColliderKind::Stairs => "stairs",
+            ColliderKind::Cover => "cover",
         }
     }
 }
@@ -115,8 +120,12 @@ pub fn colliders(gb: &Graybox, furn: &Furnishing) -> Vec<ColliderDesc> {
         if b.kind == BoxKind::Stairs {
             continue;
         }
+        let kind = match b.kind {
+            BoxKind::Ceiling | BoxKind::Roof => ColliderKind::Cover,
+            _ => ColliderKind::Structure,
+        };
         out.push(ColliderDesc {
-            kind: ColliderKind::Structure,
+            kind,
             shape: ColliderShape::Cuboid {
                 min_mm: b.min_mm,
                 max_mm: b.max_mm,
