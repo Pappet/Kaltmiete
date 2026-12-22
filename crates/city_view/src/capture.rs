@@ -31,6 +31,7 @@ use std::{
 
 use bevy::{
     diagnostic::FrameCount,
+    ecs::system::NonSendMarker,
     prelude::*,
     render::{
         Render, RenderApp,
@@ -208,8 +209,11 @@ fn prepare(
     }
 }
 
+/// Läuft wie der Takt im Hauptthread, denn [`prepare`] spult die Simulation
+/// vor (siehe `bridge::tick`).
 #[allow(clippy::too_many_arguments)]
 fn run_shots(
+    _main_thread: NonSendMarker,
     mut commands: Commands,
     request: Res<CaptureRequest>,
     frames: Res<FrameCount>,
