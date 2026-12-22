@@ -597,8 +597,11 @@ mod tests {
         let start = |clock: &Clockwork| {
             let text = overlay_text(&scene, clock, &cut, 263_280, Some(144.0));
             // Bis zur vollen Zeile des Fensters von 1280 px, wie bei der Hilfe.
+            // Nur in der Pause ist der Text rechnerisch länger (höchstens zwei
+            // Zeilen); darunter liegt nichts.
             let width = text.chars().count() as f32 * 0.602 * OVERLAY_SIZE + 8.0 + 2.0 * 8.0;
-            assert!(clock.paused || width <= 1280.0, "{text}: {width} px");
+            let lines = if clock.paused { 2.0 } else { 1.0 };
+            assert!(width <= lines * 1280.0, "{text}: {width} px");
             text.split_once(" · alle").unwrap().0.to_owned()
         };
         let mut clock = Clockwork::new(TimeScale::X1);

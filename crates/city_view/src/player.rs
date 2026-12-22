@@ -647,6 +647,73 @@ mod tests {
         );
     }
 
+    /// Die Stufe ändert nur Gehen und Rennen; Anlaufen, Bremsen und Fallen bleiben
+    /// Echtzeit.
+    #[test]
+    fn stufe_aendert_nur_das_tempo() {
+        for x1 in X1_STEPS {
+            let speed = x1 as f32 / 16.0;
+            let want = WalkConfig {
+                speed,
+                run_speed: 2.0 * speed,
+                ..WalkConfig::default()
+            };
+            assert_eq!(walk_config(x1), want, "{x1} Ticks/s");
+        }
+    }
+
+    /// Die Taste `X` wirkt auch in der Pause, bei 5× und bei „Max“: Sie wählt die
+    /// Stufe, ändert dort aber weder Uhr noch Ort noch Protokoll. Sobald 1× läuft,
+    /// gilt die neue Stufe.
+    #[test]
+    fn taste_x_in_pause_und_zeitraffer() {
+        let mut app = view_app(60.0, true);
+        app.world_mut().resource_mut::<Clockwork>().compare(20);
+        on_street(&mut app);
+        frames(&mut app, 7);
+        let entries = |app: &App| clock(app).log.entries.len();
+        // Ticks in zehn Echtsekunden.
+        let ten_seconds = |app: &mut App| {
+            let from = now(app);
+            frames(app, 600);
+            now(app) - from
+        };
+
+        tap(&mut app, KeyCode::Space);
+        assert!(clock(&app).paused);
+        let state = |app: &App| {
+            let c = clock(app);
+            (c.fraction(), now(app), entries(app), player(app).walk.foot)
+        };
+        let before = state(&app);
+        key(&mut app, KeyCode::KeyW, true);
+        tap(&mut app, KeyCode::KeyX);
+        frames(&mut app, 30);
+        assert_eq!(clock(&app).x1, 24, "X in der Pause");
+        assert_eq!(state(&app), before);
+        key(&mut app, KeyCode::KeyW, false);
+        tap(&mut app, KeyCode::Space);
+        let ticks = ten_seconds(&mut app);
+        assert!(ticks.abs_diff(240) <= 1, "nach der Pause {ticks}");
+
+        tap(&mut app, KeyCode::Digit2);
+        let sent = entries(&app);
+        tap(&mut app, KeyCode::KeyX);
+        assert_eq!(clock(&app).x1, 30, "X bei 5×");
+        assert_eq!(entries(&app), sent, "die Stufe ist kein Intent");
+        let ticks = ten_seconds(&mut app);
+        assert!(ticks.abs_diff(1_200) <= 1, "bei 5× {ticks}");
+
+        tap(&mut app, KeyCode::Digit5);
+        tap(&mut app, KeyCode::KeyX);
+        assert_eq!(clock(&app).scale, TimeScale::Headless);
+        assert_eq!(clock(&app).x1, 20, "X bei Max");
+        tap(&mut app, KeyCode::Digit1);
+        assert_eq!(clock(&app).scale, TimeScale::X1);
+        let ticks = ten_seconds(&mut app);
+        assert!(ticks.abs_diff(200) <= 1, "nach Max {ticks}");
+    }
+
     /// In jeder Vergleichsstufe legt der Spieler je gerechnetem Tick denselben
     /// Weg zurück wie das Nenntempo der Bewohner, rennend das Doppelte. Die Taste
     /// `X` wirkt mitten im Gehen.

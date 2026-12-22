@@ -606,8 +606,9 @@ fn round_trip(mut mini: Mini) -> Vec<String> {
 
 /// Treppen, Türen und Rundgang im Tempo der beiden anderen Vergleichsstufen von
 /// `--x1`, mit denselben Grenzen. Nur bei 1:15 zählen Wegpunkte schon ab 0,2 m:
-/// Mit 3,75 m/s meldet der Rundgang bei 0,1 m 60 Hänger in freiem Raum, wohl weil
-/// die Steuerung des Tests um die Punkte kreist (andere Werte: Notiz 0038).
+/// Mit 3,75 m/s meldet der Rundgang bei 0,1 m 60 Hänger in freiem Raum, weil die
+/// Steuerung des Tests um die Punkte kreist: Der Wendekreis wächst mit dem Quadrat
+/// des Tempos. Mit 18,75 statt 12 m/s² bleibt keiner (Notiz 0038).
 ///
 /// Nur für den Vergleich (Notiz 0038), nicht in der CI:
 /// `cargo test --release -p city_view mini_stufen_x1 -- --ignored --nocapture`.
