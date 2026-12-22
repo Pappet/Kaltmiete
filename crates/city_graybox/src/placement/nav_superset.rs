@@ -130,7 +130,7 @@ fn walk_grid_is_subset_of_nav_in_mini() {
             .collect();
         total += check(&grid, &view, &skip, &space.key).unwrap_or_else(|e| panic!("{e}"));
     }
-    // Gemessen 269 771 Zellen (Stand #138); die Schranke fängt einen
+    // Gemessen 269 728 Zellen (Stand #140); die Schranke fängt einen
     // Test ab, der still fast nichts prüft.
     assert!(total > 250_000, "nur {total} Zellen geprüft");
 }

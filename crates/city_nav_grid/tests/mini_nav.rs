@@ -4,9 +4,10 @@
 //! Stücke (Treppe oben, Zugangspunkt → Slot) sind nie Teil eines
 //! `find_path`-Wegs und werden getrennt geprüft (`stair_handover_geometry`).
 //!
-//! **Vorläufig bis Peters Bestätigung** (Notiz 0036, empfohlene Varianten):
-//! [`SLOT_POINT_FIRST`] (P2) und [`STAIR_CHECK_BEHIND_MM`] /
-//! [`CHECK_ALL_STAIRWELLS`] (P3). Ein Umschwenken ändert nur diese Konstanten.
+//! P1 bis P3 aus Notiz 0036 hat Peter am 2026-12-22 bestätigt: Das
+//! Haltestellendach ist ein Hindernis (P1), Ziel eines Slots ist der erste
+//! begehbare Zugangspunkt, den alle Portalpunkte erreichen (P2), und der
+//! Prüfpunkt hinter der Treppe gilt in allen Treppenhäusern (P3).
 
 use city_content::Registry;
 use city_graybox::coords::{floor_elevation_mm, meters_to_mm, mm_to_world};
@@ -17,20 +18,9 @@ use city_nav_grid::{CellState, GridBackend, GridView};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// **[P2, vorläufig]** Variante (a): Ziel eines Slots ist immer der erste
-/// Zugangspunkt (`access_mm`), der begehbar ist und von allen Portalpunkten
-/// der Kachel erreicht wird (wie Regel 5). `true` wäre Variante (b): erst
-/// den Slot-Punkt selbst versuchen, wenn er begehbar und erreichbar ist.
-const SLOT_POINT_FIRST: bool = false;
-
-/// **[P3, vorläufig]** Variante (a): Prüfpunkt `S` mindestens so weit hinter
-/// dem Treppen-Fußabdruck (Ende mit größerer Koordinate).
+/// **[P3]** Prüfpunkt `S` mindestens so weit hinter dem Treppen-Fußabdruck
+/// (Ende mit größerer Koordinate), in allen Orten mit Treppe.
 const STAIR_CHECK_BEHIND_MM: i32 = 500;
-
-/// **[P3, vorläufig]** Variante (a): den Prüfpunkt in allen Orten mit Treppe
-/// prüfen; `false` wäre Variante (b): nur die wörtlichen Fälle
-/// (`a_stairs_0`, `b_stairs_0`, `c_stairs_0`), die übrigen über Abnahme 1.
-const CHECK_ALL_STAIRWELLS: bool = true;
 
 struct Mini {
     gb: Graybox,
@@ -147,11 +137,12 @@ impl Mini {
             .collect()
     }
 
-    /// **[P2]** Ziel eines Slots in der Kachel (siehe [`SLOT_POINT_FIRST`]).
+    /// **[P2]** Ziel eines Slots in der Kachel: der erste Zugangspunkt
+    /// (`access_mm`), der begehbar ist und von allen Portalpunkten der Kachel
+    /// erreicht wird (wie Regel 5).
     fn slot_target(
         &self,
         tile: TileId,
-        point_mm: [i32; 3],
         access: &[[i32; 2]],
         y: i32,
         starts: &[[i32; 3]],
@@ -159,9 +150,6 @@ impl Mini {
         let reached = |p: [i32; 3]| {
             self.walkable(tile, p) && starts.iter().all(|&s| self.path(tile, s, p).is_some())
         };
-        if SLOT_POINT_FIRST && reached(point_mm) {
-            return Some(point_mm);
-        }
         access.iter().map(|&[x, z]| [x, y, z]).find(|&p| reached(p))
     }
 }
@@ -211,8 +199,7 @@ fn every_portal_reaches_every_portal_and_slot() {
             for s in &pl.slots {
                 slots += 1;
                 assert!(
-                    m.slot_target(t.tile, s.point_mm, &s.access_mm, y, &starts)
-                        .is_some(),
+                    m.slot_target(t.tile, &s.access_mm, y, &starts).is_some(),
                     "{}: Slot {}.{} ohne erreichbaren Zugangspunkt",
                     t.key,
                     pl.object,
@@ -382,11 +369,6 @@ fn stairwells_pass_the_stair() {
         let Some(st) = stair_of(&m, t.tile) else {
             continue;
         };
-        if !CHECK_ALL_STAIRWELLS
-            && !["a_stairs_0", "b_stairs_0", "c_stairs_0"].contains(&t.key.as_str())
-        {
-            continue;
-        }
         let view = &m.views[&t.tile];
         let e = floor_elevation_mm(m.space(t.tile).floor);
         let fp = st.footprint;
@@ -455,7 +437,7 @@ fn stairwells_pass_the_stair() {
         }
         checked += 1;
     }
-    assert_eq!(checked, if CHECK_ALL_STAIRWELLS { 10 } else { 3 });
+    assert_eq!(checked, 10);
 }
 
 /// Die vier Treppenpunkte je Treppe: Höhen, Lage auf `stair_ramps`, Antritt

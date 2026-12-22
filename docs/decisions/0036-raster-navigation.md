@@ -121,10 +121,11 @@ unverändert.
   Wegpunkte liegen irgendwo in einer begehbaren Zelle. Untergrenze des
   Abstands Weg ↔ Hindernis daher ≈ 0,25 m achsparallel und ≈ 0,21 m an
   einer Möbelecke (Fixture im Review: 214 mm); gemessen auf `mini` 0,26 m
-  an Wegpunkten (10-mm-Abtastung), 0,30 m an Zellmitten. Das liegt unter
-  dem Kapselradius der Ansicht (0,28 m, `city_view::agents`). Ob 3.4 den
-  Kontakt hinnimmt oder mit größerem Bau-Radius baut (bei R = 0,3 m bleiben
-  in der 1,0-m-Tür 4 Zellen), ist offen.
+  an Wegpunkten (Stand #139, 10-mm-Abtastung), 0,30 m an Zellmitten. Das
+  liegt unter dem Kapselradius der Ansicht (0,28 m, `city_view::agents`).
+  **Festgelegt (Peter, 2026-12-22):** Der Kontakt wird hingenommen, der
+  Bau-Radius bleibt 0,3 m (in der 1,0-m-Tür 4 Zellen; ein größerer kostete
+  Türzellen).
 - **Hindernisse schmaler als eine Zelle:** Ein Schnitt, der keine Zellmitte
   echt enthält (eine Seite ≤ 0,1 m, je nach Lage), leert keine Zelle und
   verschwindet aus dem Raster. Regel 5 sperrt dagegen das um R vergrößerte
@@ -146,36 +147,34 @@ unverändert.
 - **Radius:** höchstens 100 Zellen (`GridSettings`), da Zeit und Speicher
   der Erosion mit R/C wachsen; `AgentShape.radius` negativ → `None`.
 
-### Vorläufig, bis Peter bestätigt
+### P1 bis P3
 
-Umgesetzt ist jeweils die empfohlene Variante; ein Umschwenken ändert nur die
-genannte Stelle (zur Probe geprüft: P1 (b) bzw. P2/P3 (b), nicht
-committet, lassen alle Tests grün).
+**Festgelegt (Peter, 2026-12-22):** Alle drei gelten wie umgesetzt.
 
-- **P1 Haltestellendach:** (a) jede Möbel-Grundfläche ist ein Hindernis,
-  auch das Dach, gleich den Kollidern aus 3.1b. Stelle: `nav::blocks_nav`.
-  Für (b) gäbe sie für `tram_stop` `false` zurück; die Invariante gälte für
-  diesen Typ dann nur in eine Richtung.
-- **P2 Slot-Ziel der Abnahme 1:** (a) der erste Zugangspunkt in
+- **P1 Haltestellendach:** Jede Möbel-Grundfläche ist ein Hindernis, auch das
+  Dach, gleich den Kollidern aus 3.1b. Stelle: `nav::blocks_nav`.
+- **P2 Slot-Ziel der Abnahme 1:** der erste Zugangspunkt in
   `access_mm`-Reihenfolge, der begehbar ist und von allen Portalpunkten der
-  Kachel erreicht wird (wie Regel 5). Stelle: `SLOT_POINT_FIRST` in
+  Kachel erreicht wird (wie Regel 5). Stelle: `slot_target` in
   `city_nav_grid/tests/mini_nav.rs`. Auch 3.4 nimmt diese Regel, vom
   Eintrittspunkt der Kachel aus.
-- **P3 Treppenhäuser ohne Hoftür:** (a) Weg von jeder Tür bzw. (Keller) vom
+- **P3 Treppenhäuser ohne Hoftür:** Weg von jeder Tür bzw. (Keller) vom
   Antritt zu einem Prüfpunkt mindestens 0,5 m hinter dem Fußabdruck, in allen
   zehn Orten mit Treppe, dazu die Gangzeile in der Mitte des Fußabdrucks.
   Wörtlich (Haustür → Hoftür) nur in `a_stairs_0` und `b_stairs_0`, in
-  `c_stairs_0` Haustür → Wohnungstüren. Stellen: `STAIR_CHECK_BEHIND_MM`,
-  `CHECK_ALL_STAIRWELLS`.
+  `c_stairs_0` Haustür → Wohnungstüren. Stelle: `STAIR_CHECK_BEHIND_MM`.
 
 ### Messwerte (`mini`, Release, `tests/mini_nav_perf.rs`)
+
+**Festgelegt (Peter, 2026-12-22):** Die 50-ms-Grenze für den Bau aller Kacheln
+bleibt Pflicht in der CI. Zellenzahlen mit Möbeln nach #140 und #141.
 
 | Größe | Wert | vorab geschätzt (Obergrenze) |
 | --- | --- | --- |
 | Kacheln | 75 | 75 |
 | Zellen gesamt | 437 355 | ≤ 437 355 |
 | bedeckt / begehbar ohne Möbel | 370 164 / 297 925 | ≈ 371 000 / ≈ 299 000 |
-| bedeckt / begehbar mit Möbeln | 351 599 / 276 619 | – |
+| bedeckt / begehbar mit Möbeln | 351 635 / 276 578 | – |
 | `payload` gesamt | 2 188 596 B | ≤ 2,2 MB |
 | größte Kachel | `a_cellar` 23 364 Zellen, 116 846 B | 23 364, ≤ 117 kB |
 | Bau aller Kacheln (Minimum aus 5) | ≈ 10 ms (9–12 ms in Ruhe, unter Last bis 21 ms) | < 50 ms |
