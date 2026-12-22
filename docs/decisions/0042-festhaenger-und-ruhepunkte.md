@@ -1,0 +1,238 @@
+# 0042 – Festhänger und Ruhepunkte
+
+- **Status:** vorgeschlagen
+- **Datum:** 2026-12-22
+- **Phase:** 3 (M3, Aufgabe 3.6, Issue #121)
+- **Bezug:** 0008 (Umweg und „Ziel unerreichbar“), 0036 (Raster-Navigation),
+  0037 (Bewegung in LOD 0), 0040 (LOD-Zuweisung); Projektplan,
+  „Festhänger-Erkennung“
+
+## Kontext
+
+Issue #121 will, dass niemand in LOD 0 festhängt, und nennt dafür zwei der vier
+Stufen aus dem Projektplan: einen Ausweichpunkt suchen und sonst neu planen oder
+abbrechen. Ein Wächter soll nach 48 und 360 Ticks ohne Fortschritt eingreifen.
+
+Das Issue entstand, bevor feststand, dass der Körper der Simulation folgt (Notiz
+0037). Seitdem gilt:
+
+- Die Ankunft kommt aus dem Ortsgraphen. Die Simulation liest nie einen Körper.
+- Ein laufender Weg hängt nur von der Zeit ab, er kann nicht stocken.
+- Der Ablauf in LOD 0 ist der von LOD 2. Griffe eine Stufe aus LOD 0 in den Task
+  ein, hinge der Tag der Bewohner davon ab, wohin der Spieler schaut.
+
+Offen waren aus 0037 außerdem zwei Reste: Untätige am selben Standpunkt stehen
+ineinander, und wen ein Abbruch auf der Kante stehen lässt, der bleibt dort.
+
+## Entscheidung
+
+### Was ein Festhänger ist
+
+Ein Festhänger ist ein Körper, der sichtbar falsch ist. Es gibt genau drei Arten,
+`NavStats::stuck()` ist ihre Summe:
+
+| Art | Bedeutung |
+| --- | --- |
+| Ersatzstrecke | Kein Weg im Netz, der Körper geht gerade durch Wand oder Möbel. |
+| Abgleich | Kein Fußweg zum Ort, der Körper springt. |
+| Verspätung | Er kommt mehr als 360 Ticks (15 s bei 1×) nach der Simulation an. |
+
+`last_stuck` nennt Bewohner, Ort, Zeit und Art des letzten.
+
+**Nicht gezählt** wird, wer nach einem Abbruch auf der Kante steht („gestrandet“).
+Für einen Spieler kann das wie Festhängen aussehen. Es folgt aber aus der
+Festlegung in 0037, dass der Körper nach einem Abbruch stehen bleibt. Die Regel im
+Gate behauptet deshalb nur, dass kein Körper durch Wände geht, springt oder viel zu
+spät kommt.
+
+### Unerreichbare Ziele versetzen
+
+- Ist kein Zugangspunkt eines Slots oder der Standpunkt nicht erreichbar, geht der
+  Körper zum nächsten begehbaren Punkt höchstens **1 m** daneben. Danach folgt wie
+  immer das gerade Endstück zum Slot. Auf dem Rückweg gilt dasselbe. Das zählt als
+  `displaced`, nicht als Festhänger.
+- Gesucht wird auf dem Raster der Standpunkte (250 mm), der nächste Punkt zuerst.
+- **An einer Tür** hilft das nur halb: Der Körper kommt nah heran, geht dann aber
+  ohne Netz durch das, was die Tür versperrt. Das zählt deshalb als
+  Ersatzstrecke.
+- Findet sich nichts, geht er gerade, wie bisher (Ersatzstrecke).
+
+In geprüftem Content kommt nichts davon vor, denn `--validate` lehnt unerreichbare
+Slots und versperrte Türen ab.
+
+### Ruhepunkte: Untätige weichen aus
+
+Ein Untätiger wartet an einem **Ruhepunkt**. Das ist sein Standpunkt oder ein
+Rasterpunkt höchstens 1 m daneben, der
+
+- auf dem Netz liegt,
+- so viel Abstand zu Rand und Treppen hält wie ein Standpunkt und
+- vom Standpunkt aus gerade erreichbar ist, also nicht hinter einem Möbel liegt.
+
+Regeln (`city_sim::nav`, nur LOD 0):
+
+1. **Vom Slot weg** geht er sofort, und zwar gleich zu einem freien Ruhepunkt. Frei
+   heißt: **600 mm** Abstand zu allen, die im selben Ort stehen.
+2. **Alle 48 Ticks** (2 s bei 1×) prüft, wer an einem Ruhepunkt steht, ob ihm
+   jemand näher als 600 mm steht. Dann geht er zum nächsten freien.
+3. **Reihenfolge:** Die größte `AgentId` entscheidet zuerst. Von zwei Untätigen weicht
+   also der mit der größeren. Findet er keinen Platz, weicht der andere.
+4. **Kein Platz:** Wer schon ruht, bleibt. Wer vom Slot kommt, geht trotzdem zu seinem
+   Standpunkt, damit der Slot frei wird. Beides zählt als `crowded`.
+5. **Kein Pendeln:** Man geht nur an Punkte, die zu allen Abstand haben, und kehrt nie
+   zurück, wenn der Standpunkt frei wird.
+6. **Gestrandete rühren sich nicht.** Ihnen weichen die anderen aus wie jemandem, der
+   etwas tut.
+
+Als stehend zählt auch, wer am Slot oder in der Schlange steht, und ein Untätiger
+schon mit dem Ziel seines Wegs. Wer sonst unterwegs ist, zählt nicht. In LOD 2
+ändert sich nichts, dort stehen Untätige weiter ineinander.
+
+### Abweichungen vom Issue
+
+| Issue | umgesetzt | Grund |
+| --- | --- | --- |
+| Wächter nach 48 und 360 Ticks | kein Wächter; 48 Ticks ist der Takt für Untätige, 360 die Schwelle der Verspätung | Auf einem laufenden Weg löst er nie aus: Nach 48 Ticks ist jeder Weg zu Ende oder mindestens 1,5 m weiter (`weg_steht_nie`). |
+| Neu planen oder abbrechen aus LOD 0 | nicht gebaut | Der Ablauf hinge an der Kamera. Umweg und Abbruch gibt es in der Simulation seit 0008, in jeder Stufe gleich; `verschlossen_ohne_umweg` prüft es mit Körper. |
+| Zähler im Hash | Zähler außerhalb, versetzte Ziele und Ruhepunkte über den `Body` im Hash | Niemand liest die Zähler. Statistik gehört nicht in den Hash. |
+| Erwartung `NoUnreachable` | dazu `NoStuckBodies` | `NoUnreachable` zählt Abbrüche der Simulation, das ist dieselbe Zahl wie ohne Körper. |
+
+Alle vier sind **vorläufig**, siehe Fragen.
+
+### Gate, Bericht und Monitor
+
+- **`scenarios/lod0_3_tage.ron`:** `mini`, 3 Tage, 1×. Der Fokus springt alle 30
+  Spielminuten weiter, durch 17 Orte (ein Ort je Haus, jeder Außenort).
+- **An jedem Tagesende steht er in einem bewohnten Haus.** Die Determinismus-Prüfung
+  vergleicht nur die Hashes um Mitternacht; ohne Körper sähe sie dort nichts von LOD
+  0. `lod0_3_tage` verlangt, dass jeder Tages-Hash von dem ohne Navigation abweicht.
+- **`NoUnreachable`:** Kein Task eines Bewohners bricht mit „Ziel unerreichbar“ ab.
+  Scheitert er schon vor dem Losgehen, gibt es kein Ereignis, und die Regel sieht
+  das nicht.
+- **`NoStuckBodies(min_walks_per_day: 157)`:** kein Festhänger, und an jedem Tag
+  gehen Körper mindestens so viele Wege. Sonst wäre die Regel grün, wenn niemand in
+  LOD 0 ist. Die Zahl ist die Hälfte des kleinsten Messwerts.
+- **Versetzte Ziele** machen das Szenario nicht rot. Das tut erst der Release-Test
+  `lod0_3_tage`.
+- **Bericht:** je Tag `lod0_wege`, `lod0_festhaenger`, `lod0_versetzt` und
+  `lod0_ausgewichen`, im CSV nur an Tagen mit LOD 0.
+- **`city_monitor`** zeigt Festhänger und Wege, bei mehr als 0 rot mit Bewohner, Ort,
+  Zeit und Grund. Ging noch kein Körper, steht dort `–`.
+
+### Determinismus
+
+- Kein neues Feld im Zustand, kein Zufall. Alles in ganzen mm, in der Reihenfolge der
+  `AgentId`, Prüfung an absoluten Ticks.
+- Ohne LOD 0 bleibt jeder Hash gleich (`bdefdfdb5bdf255d`, `bdbac63275599894`,
+  `ead552cdc82e718e`), auch mit `--nav grid`. Der maskierte Hash mit LOD 0 bleibt
+  der von LOD 2.
+- **Hashes mit LOD 0 ändern sich**, sobald jemand ausweicht. Aufnahmen einer Fahrt
+  von vorher passen nicht mehr.
+
+### Vorläufig umgesetzt, Fragen an Peter
+
+1. **Soll ein Untätiger nach einem Abbruch auf der Kante heimgehen?** Nicht gebaut,
+   denn 0037 legt fest, dass er stehen bleibt. Ungestört steht er dort genau 1 Tick,
+   weil er sofort eine neue Aufgabe bekommt. Werden Läden im Lauf gesperrt, waren es
+   bis zu 12,7 Minuten bei 1× (Messwerte unten). Empfehlung: so lassen und mit den
+   Türen (3.8) neu entscheiden, denn erst dann geht im Spiel etwas zu.
+2. **Sollen Untätige einander ausweichen?** Vorläufig ja, mit 0,6 m und nur in LOD 0.
+   Beim Abstufen springt die Figur dafür bis zu 1 m. Empfehlung: so lassen.
+3. **Entfallen Wächter und Abbruch aus LOD 0?** Vorläufig ja. Empfehlung: ja, und das
+   Issue anpassen.
+4. **Bleiben die Zähler außerhalb des Hashs?** Vorläufig ja. Empfehlung: ja.
+5. **Gehört `NoStuckBodies` zum Gate?** Vorläufig ja. Empfehlung: ja.
+6. **Sollen Untätige schon beim Aufstufen auseinander stehen?** Vorläufig nein: Sie
+   erscheinen am Standpunkt wie in LOD 2, stehen bis zu 2 s ineinander, dann geht
+   einer weg. In der Kamerafahrt entstehen so die meisten Ausweichwege. Setzte man
+   sie gleich an einen freien Ruhepunkt, spränge die Figur dafür beim Aufstufen um
+   bis zu 1 m. Empfehlung: im Fenster ansehen, dann entscheiden.
+7. **Verweigerte Tür:** Der Körper geht hinein und kehrt um, weil die Simulation den
+   Zutritt erst bei der Ankunft prüft. Das bleibt bis 3.8 so. Empfehlung: ja.
+
+## Messwerte
+
+Viertel `mini`, 30 Bewohner, 3 Tage, Seeds 1–36, soweit nichts anderes dasteht. 24
+Ticks sind 1 s bei 1×. „Vorher“ ist der Stand vor diesem PR.
+
+| Kamerafahrt `lod0_3_tage` | Ergebnis |
+| --- | --- |
+| Abbrüche „Ziel unerreichbar“, Festhänger, versetzte Ziele | 0, 0, 0 |
+| Wege je Tag | 315 bis 521 |
+| Tages-Hashes ungleich denen ohne Navigation | 108 von 108 |
+| Ausweichwege | 62; auf den Seeds 1–12 begannen 19 von 22 höchstens 48 Ticks nach dem Aufstufen |
+| größter Verzug | 70 Ticks |
+
+| Alle 30 dauerhaft in LOD 0, Summe | vorher | nachher |
+| --- | --- | --- |
+| Festhänger, versetzte Ziele | 0, – | 0, 0 |
+| Paare × Ticks unter 300 mm, beide untätig und stehend | 1 644 597 | 0 |
+| Paare × Ticks unter 300 mm, beide untätig, auch gehend | 1 649 015 | 3 553 |
+| Ausweichwege | – | 201, je Bewohner höchstens 2 |
+| größter Verzug | 13 Ticks | 13 Ticks |
+
+Ein Untätiger stand höchstens 44 Ticks näher als 600 mm neben einem Stehenden.
+
+**Nach einem Abbruch auf der Kante stehen geblieben**, alle 30 dauerhaft in LOD 0:
+
+| Lauf | Fälle | davon länger als 1 Tick | Median davon | längster |
+| --- | --- | --- | --- | --- |
+| ungestört, 36 Läufe | 36 auf 23 Seeds | 0 | – | 1 Tick |
+| Läden gesperrt, 36 Läufe | 89 | 38 in 24 Läufen | 6 241 Ticks (4,3 min bei 1×) | 18 241 Ticks (12,7 min bei 1×, 2,5 Spielstunden) |
+
+„Gesperrt“ heißt: Bäckerei, Backstube und Kiosk gehen alle 5 Spielminuten auf und zu,
+in drei Mustern auf den Seeds 1–12. Das ist künstlich hart und zeigt nur, wie lange so
+ein Fall dauern kann, nicht, wie oft er im Spiel vorkäme. Auch dort gab es 0
+Festhänger.
+
+**Voller Ort**, alle 30 untätig im selben Raum, Zeit je Prüftick auf einer geteilten
+Maschine:
+
+| Ort | weichen aus | Median je Lauf | größter Wert je Lauf |
+| --- | --- | --- | --- |
+| Straße `main_street` (6 Läufe) | 16 | 0,3–0,6 ms | 2,8–9,2 ms |
+| Keller `a_cellar` (6 Läufe) | 9 | 1,3–2,2 ms | 4,6–12,8 ms |
+| Bad `a_flat_1_bath` (5 Läufe) | 4 | 0,2–0,4 ms | 0,4–0,8 ms |
+| Treppenhaus `b_stairs_0` (5 Läufe) | 4 | 0,4–0,5 ms | 1,1–8,6 ms |
+
+Über dem Projektziel von 8 ms je Tick lag nur einer der Läufe. Er lief neben
+anderen Tests und Bauten; die anderen blieben unter 6,5 ms.
+
+## Alternativen
+
+- **Task abbrechen, wenn der Körper keinen Weg hat:** Der Ablauf hinge an der Kamera,
+  die Gleichheit mit LOD 2 wäre verloren.
+- **Feste Plätze je Ort auch in LOD 2:** Dann stünde auch von Weitem niemand
+  ineinander. Größer, und es änderte den Standpunkt, der im Hash steckt.
+- **Prüfung je `AgentId` über die 48 Ticks verteilen:** glättet die Last, aber dann
+  hinge vom Tick ab, wer weicht. Nicht nötig, seit die Suche zuerst Abstand und
+  Platz prüft und das Netz zuletzt fragt.
+- **Punkte neben dem Netz auf die nächste Zelle ziehen:** ergibt etwas mehr
+  Ruhepunkte, kostet aber je Punkt eine Frage an das Netz. Es gibt auch so überall
+  mindestens zwei neben einem besetzten Standpunkt.
+- **Gestrandete als Festhänger zählen:** Das Gate wäre dann in jedem Lauf rot, denn 1
+  Tick kommt ungestört vor. Mit einer Schwelle müsste die Simulation in jedem Takt
+  für jeden Untätigen das Netz fragen, nur für eine Statistik. Das prüft jetzt der
+  Test `tempo_im_lauf`: ungestört niemand länger als 48 Ticks.
+
+## Grenzen
+
+- **Körper gehen weiter durcheinander hindurch,** auch durch Besetzte. Das ist im MVP
+  gewollt.
+- **Vor einem Slot** kann ein Ruhepunkt liegen, wie heute schon ein Standpunkt. Steht
+  jemand am Slot, weicht der Untätige aus.
+- **Der Spieler ist kein Hindernis.** Untätige weichen ihm nicht aus, sonst hinge der
+  Zustand an seiner Pose.
+- **Voller Ort:** Wer keinen Platz findet, bleibt nah bei den anderen und sucht alle 48
+  Ticks neu. In `mini` kam das im normalen Lauf nie vor.
+- **Aufnahmen in `city_view`** melden Ersatzstrecken und Abgleiche, Verspätungen noch
+  nicht.
+
+## Folgen
+
+- **Ergänzt 0037:** „geht zum Standpunkt“ heißt jetzt „geht zu einem freien
+  Ruhepunkt“.
+- Aufnahmen für das M3-Gate erst mit diesem Stand machen, und die Serie
+  `m3-lod0.txt` neu ansehen.
+- Wer Möbel zur Laufzeit verrückt (nach dem MVP), bekommt das Versetzen schon mit,
+  muss aber das Netz neu bauen.

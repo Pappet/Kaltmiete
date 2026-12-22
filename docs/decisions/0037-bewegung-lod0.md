@@ -79,7 +79,8 @@ gleich.
   (Breitensuche über die Portale). Liegt das Ziel schon auf diesem Weg, endet
   er dort. Nur wenn zu Fuß kein Weg existiert (etwa nur per Tram), setzt ihn
   ein gezählter **Abgleich** um.
-- **Kein Weg im Netz:** gerade Ersatzstrecke, gezählt.
+- **Kein Weg im Netz:** gerade Ersatzstrecke, gezählt. **Seit Notiz 0042**
+  versucht der Körper vorher einen Punkt höchstens 1 m neben dem Ziel.
 - **Innenweg:** Wechselt ein Agent den Slot im selben Raum, geht der Körper
   mit Nenntempo (16 Ticks je Meter = 1,5 m/s) hinüber, auch wenn er dort erst
   auf einen Mitakteur wartet. Die Interaktion läuft in der Simulation ab
@@ -91,7 +92,8 @@ gleich.
   Interaktion und wacht er nicht schon im nächsten Tick auf, geht der Körper
   mit Nenntempo zum Standpunkt des Agenten im selben Raum. Ein neuer Task
   bricht das ab, der nächste Weg beginnt unterwegs. Das ist vorläufig, siehe
-  unten.
+  unten. **Seit Notiz 0042:** Er geht zu einem freien Ruhepunkt, seinem
+  Standpunkt oder einem Punkt daneben, und weicht dort aus.
 - `NavStats` zählt Kanten, Innenwege, Wege Untätiger zum Standpunkt (`idle`),
   Klemmen, Verzug, Ersatzstrecken, Abgleiche und Wege, deren Task vor der
   Ankunft des Körpers endete (`cut_short`). Es ist Statistik und geht nicht in
@@ -141,7 +143,8 @@ Diese drei Lesarten sind nicht festgelegt:
   bleiben. Orte und Zeiten der Simulation ändern sich in keinem Fall.
   Offen ist auch, ob ein Untätiger zum Standpunkt gehen soll, den ein Abbruch
   auf der Kante stehen ließ; heute bleibt er dort, bis er wieder etwas tut (mit
-  künstlichen Sperren über 12 Stunden, im ungestörten Lauf nie).
+  künstlichen Sperren über 12 Stunden, im ungestörten Lauf nie). Häufigkeit und
+  Dauer stehen in Notiz 0042.
 - **Durchscheinende Quader.** Liegt ein Slot zum Stehen oder Knien auf der
   eigenen Grundfläche des Objekts und unter seiner Oberkante, zeichnet
   `city_view` den Quader durchscheinend und samt Leiste ohne Schatten; sonst
@@ -205,9 +208,9 @@ begehbar oder erlaubtes festes Stück, Schritt ≤ 125 mm, Höhe ≤ 80 mm neben
 Boden, Dauer und Ankunft. Der Slot des Körpers (oder der, zu dem er geht) muss
 der sein, den die Simulation dem Agenten für Interaktion, Warten oder Schlange
 gibt. Ein Innenweg ohne Slot ist nur erlaubt, wenn der
-Agent untätig ist und der Weg an seinem Standpunkt endet; untätig am Slot steht
-ein Körper höchstens 2 Ticks, und nie stehen zwei am selben Slot. Orte und
-Ankunftsticks vergleicht er mit einem LOD-2-Lauf daneben. Der Verzug darf in
+Agent untätig ist und der Weg an einem Ruhepunkt endet (Notiz 0042); untätig am
+Slot steht ein Körper höchstens 2 Ticks, und nie stehen zwei am selben Slot. Orte
+und Ankunftsticks vergleicht er mit einem LOD-2-Lauf daneben. Der Verzug darf in
 diesen Läufen höchstens 24 Ticks betragen (doppelter Messwert, keine Grenze der
 Simulation; mit künstlichen Abbrüchen wurden bis 234 gemessen). Läufe über drei
 Tage mit allen Bewohnern laufen nur im Release, mit eigenem CI-Schritt.
@@ -291,12 +294,12 @@ Schwelle, geringere bis hohe Last):
   Raster. 339 von 32 625 Paaren aus Bewohnern und Ort haben denselben Punkt,
   und weil die `AgentId` nicht am Seed hängt, immer dieselben. Sind beide
   zugleich untätig, stehen sie ineinander, wie in LOD 2: in zehn Tagen je nach
-  Seed 2 bis 22 631 Paar-Ticks (Seed 3, rund 3 Spielstunden). Ausweichen
-  braucht eine feste Belegung der Rasterpunkte und gehört zu 3.6.
+  Seed 2 bis 22 631 Paar-Ticks (Seed 3, rund 3 Spielstunden). **Mit Notiz 0042
+  behoben:** In LOD 0 weicht einer aus, ohne feste Belegung.
 - **Abbruch auf dem festen Stück der Treppe:** Der Körper geht erst bis zu
   0,36 m zurück zum Austritt oder aufs Netz, dann in seine Richtung.
 - **Vorbeigehen am Slot:** Körper weichen nicht aus und gehen durch Besetzte
-  hindurch (Zahlen oben), bis 3.6.
+  hindurch (Zahlen oben). Das bleibt im MVP so (Notiz 0042).
 - **Figur im Möbel:** Sitz- und Greif-Slots liegen teils knapp im Quader (Sofa
   10 cm, Backofen 13 cm, Toilette und Kiosk-Theke 8 cm, Tische 4 cm). Die Figur
   bleibt sichtbar.
@@ -344,7 +347,8 @@ Schwelle, geringere bis hohe Last):
   Aussagen oben zu Ereignissprung, `--nav grid` und Test-Haken. **Offen
   bleibt** ein Zwischenspeicher im Backend, weil `find_path` die Kachel je Aufruf
   dekodiert; nach den Messwerten dort eilt er nicht.
-- **Offen für 3.6:** Ausweichen und Festhänger. Körper gehen durcheinander
+- **Mit 3.6 erledigt (Notiz 0042):** Festhänger zählen, unerreichbare Ziele
+  versetzen, Untätige weichen einander aus. Gehende gehen weiter durcheinander
   hindurch.
 - **Offen, Frage an Peter:** die drei vorläufigen Lesarten oben und die Abnahme
   der Bilder.
