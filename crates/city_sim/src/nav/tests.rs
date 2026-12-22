@@ -98,6 +98,7 @@ fn portal(
                 point_mm,
             })
             .collect(),
+        plan_mm: points.first().map(|&(_, [x, _, z])| [x, z]),
     }
 }
 

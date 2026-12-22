@@ -454,7 +454,8 @@ fn check_range(geo: &NavGeometry) -> Result<(), NavSetupError> {
         }
     }
     for p in &geo.portals {
-        if !p.points.iter().all(|q| fits(&q.point_mm)) {
+        let plan_fits = p.plan_mm.is_none_or(|p| fits(&p));
+        if !plan_fits || !p.points.iter().all(|q| fits(&q.point_mm)) {
             return bad(format!("Portal {}", p.portal));
         }
     }

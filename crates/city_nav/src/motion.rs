@@ -15,6 +15,7 @@
 //! - **Portal je Ortspaar** [`cheapest_portal`]: Eine Kante des Ortsgraphen
 //!   trägt kein Portal; gewählt wird das mit den kleinsten Kosten
 //!   ([`portal_cost_ticks`]), bei Gleichstand der kleinste Index.
+//! - **Ort eines Punkts** [`place_at`]: in ganzen mm, für Fokuspunkte.
 //!
 //! Keine Winkelfunktionen: Die Blickrichtung kommt als Richtungsvektor
 //! ([`LegPoint::direction`]); den Winkel rechnet erst die Darstellung (R16).
@@ -43,6 +44,44 @@ pub const STANDPOINT_CLEARANCE_M: f32 = 0.3;
 /// Höhe der Bodenoberkante eines Stockwerks in Metern.
 pub fn floor_y(floor: i8) -> f32 {
     (f64::from(floor) * FLOOR_HEIGHT_METERS) as f32
+}
+
+/// Grundriss eines Orts in mm für [`place_at`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaceBox {
+    pub place: PlaceId,
+    /// Höhe der Bodenoberkante.
+    pub floor_mm: i32,
+    /// `[min_x, min_z, max_x, max_z]`.
+    pub rect_mm: [i32; 4],
+}
+
+/// So weit unter dem Boden zählt ein Punkt schon zum Stockwerk: Zellen des
+/// Netzes liegen an Kanten bis zu 85 mm unter dem Boden. Das Stockwerk darunter
+/// endet dort, wo dieses beginnt; ein Auge auf der Treppe ist deshalb immer in
+/// einem Ort.
+pub const PLACE_BELOW_MM: i32 = 100;
+
+/// Ort, in dessen Grundriss und Stockwerk `pos_mm` liegt; bei mehreren der mit
+/// der kleinsten `PlaceId`. Die Grenzen sind halboffen, ein Punkt auf der Kante
+/// zweier Räume gehört zu genau einem. `None` heißt draußen, auf Gelände
+/// ohne Ort oder über den Häusern.
+///
+/// Die eine Regel dafür in Simulation und Ansicht. Für einen Punkt in
+/// Augenhöhe stimmt das Gebäude, das Stockwerk auf der Treppe schon vor dem
+/// Fuß.
+pub fn place_at(pos_mm: [i32; 3], places: impl IntoIterator<Item = PlaceBox>) -> Option<PlaceId> {
+    let [x, y, z] = pos_mm.map(i64::from);
+    let storey = (FLOOR_HEIGHT_METERS * 1000.0) as i64;
+    places
+        .into_iter()
+        .filter(|p| {
+            let [x0, z0, x1, z1] = p.rect_mm.map(i64::from);
+            let bottom = i64::from(p.floor_mm) - i64::from(PLACE_BELOW_MM);
+            (x0..x1).contains(&x) && (z0..z1).contains(&z) && (bottom..bottom + storey).contains(&y)
+        })
+        .map(|p| p.place)
+        .min()
 }
 
 /// Rechteck eines Orts im Grundriss (Meter; `x` nach Osten, `z` nach Süden)
@@ -395,6 +434,40 @@ mod tests {
     fn grid(x: i32, y: i32, w: i32, h: i32, floor: i8) -> PlaceRect {
         let m = |c: i32| c as f32 * 0.5;
         PlaceRect::new(m(x), m(y), m(x + w), m(y + h), floor)
+    }
+
+    /// Halboffen im Grundriss, 100 mm unter dem Boden beginnt das Stockwerk,
+    /// und bei Überdeckung gewinnt die kleinere `PlaceId`.
+    #[test]
+    fn place_at_takes_floor_and_smallest_id() {
+        let room = |id, floor_mm, rect_mm| PlaceBox {
+            place: PlaceId(id),
+            floor_mm,
+            rect_mm,
+        };
+        let places = [
+            room(9, 0, [0, 0, 4_000, 4_000]),
+            room(4, 0, [4_000, 0, 8_000, 4_000]),
+            room(5, 3_000, [0, 0, 8_000, 4_000]),
+            room(2, 0, [6_000, 0, 9_000, 1_000]),
+        ];
+        let at = |p| place_at(p, places).map(|p| p.0);
+        assert_eq!(at([0, 0, 0]), Some(9));
+        assert_eq!(at([3_999, 1_650, 3_999]), Some(9));
+        assert_eq!(at([4_000, 0, 0]), Some(4));
+        assert_eq!(at([1_000, 0, 4_000]), None);
+        assert_eq!(at([-1, 0, 0]), None);
+        for (y, want) in [
+            (-101, None),
+            (-100, Some(9)),
+            (2_899, Some(9)),
+            (2_900, Some(5)),
+            (5_899, Some(5)),
+            (5_900, None),
+        ] {
+            assert_eq!(at([1_000, y, 1_000]), want, "{y}");
+        }
+        assert_eq!(at([7_000, 0, 500]), Some(2));
     }
 
     #[test]

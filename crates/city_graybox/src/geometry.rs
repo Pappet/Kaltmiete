@@ -5,9 +5,9 @@
 
 use crate::coords::{floor_elevation_mm, mm_to_meters};
 use crate::nav::nav_input;
-use crate::placement::Furnishing;
+use crate::placement::{Furnishing, furnish_registry};
 use crate::{Graybox, PlanRect, spaces};
-use city_content::{DistrictDef, DistrictLayout, SlotPose};
+use city_content::{DistrictDef, DistrictLayout, Registry, SlotPose};
 use city_core::PlaceId;
 use city_nav::geometry::{NavGeoTile, NavGeometry, NavPlace, NavSlot, NavSlotPose};
 use city_nav::motion::{PlaceRect, PortalOption, cheapest_portal};
@@ -60,6 +60,18 @@ fn pair_portals(
     }
     pairs.sort_unstable();
     pairs
+}
+
+/// [`nav_geometry`] eines geladenen Viertels mit seinen Möbeln. `None`, wenn es
+/// das Viertel nicht gibt.
+pub fn registry_nav_geometry(registry: &Registry, district: &str) -> Option<NavGeometry> {
+    let (gb, furn) = furnish_registry(registry, district)?;
+    Some(nav_geometry(
+        registry.district(district)?,
+        registry.district_layout(district)?,
+        &gb,
+        &furn,
+    ))
 }
 
 /// Nav-Geometrie eines Viertels: Kacheln und Portale aus [`nav_input`],

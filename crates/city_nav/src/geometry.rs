@@ -8,11 +8,13 @@
 //!
 //! [`standpoint_mm`] ist die ganzzahlige Fassung von
 //! [`crate::motion::standpoint`]: Der Standpunkt eines Körpers geht in den
-//! Zustands-Hash ein, deshalb rechnet sie ohne Gleitkomma.
+//! Zustands-Hash ein, deshalb rechnet sie ohne Gleitkomma. Aus demselben Grund
+//! gibt es hier [`leg_point_mm`], den Punkt eines Reisenden in LOD 2:
+//! Daran hängt, wer in LOD 0 kommt und wo sein Körper beginnt.
 
 use crate::backend::{AgentShape, NavBuildInput, NavSettings, TileId};
 use crate::graph::EdgeKind;
-use crate::motion::splitmix64;
+use crate::motion::{PlaceBox, splitmix64};
 use city_core::{AgentId, PlaceId};
 
 /// Punkt eines Portals in einer Kachel (`tile: None`: Lochkante oben an der
@@ -45,6 +47,10 @@ pub struct NavPortal {
     pub a: PlaceId,
     pub b: PlaceId,
     pub points: Vec<NavPoint>,
+    /// `PortalDef::position` im Grundriss `[x, z]`: Über diesen Punkt führt
+    /// die Linie, die LOD 2 zeigt ([`leg_point_mm`]). Bei Treppen und
+    /// Türen in der Wand ein anderer als die Übergabepunkte.
+    pub plan_mm: Option<[i32; 2]>,
 }
 
 /// Kachel eines Orts mit ihrer Bau-Eingabe.
@@ -68,6 +74,17 @@ pub struct NavPlace {
     /// Flächen ohne Standpunkt (Treppenläufe und Treppenlöcher), wie
     /// [`crate::motion::PlaceArea::blocked`].
     pub blocked_mm: Vec<[i32; 4]>,
+}
+
+impl NavPlace {
+    /// Grundriss für [`crate::motion::place_at`].
+    pub const fn place_box(&self) -> PlaceBox {
+        PlaceBox {
+            place: self.place,
+            floor_mm: self.floor_mm,
+            rect_mm: self.rect_mm,
+        }
+    }
 }
 
 /// Körperhaltung an einem Slot. Eigener Typ, weil `city_nav` nicht von
@@ -216,6 +233,88 @@ pub fn standpoint_mm(agent: AgentId, place: &NavPlace) -> [i32; 3] {
         .map_or_else(|| point((0, 0)), point)
 }
 
+/// Punkt, den LOD 2 nach `elapsed` von `cost` Ticks auf der Kante
+/// `from → to` zeigt, und ob er schon hinter dem Portal liegt. Dieselbe Regel
+/// wie [`crate::motion::leg_polyline`] mit [`crate::motion::point_on_leg`]
+/// (Standpunkt → Portalposition → Standpunkt, Höhe linear über den ganzen
+/// Weg), ganzzahlig und auf rund 2 mm genau.
+///
+/// Mit diesem Punkt entscheidet die Simulation, wer in LOD 0 kommt; er liegt
+/// oft nicht auf dem Netz, siehe [`project_leg_point`].
+pub fn leg_point_mm(
+    agent: AgentId,
+    from: &NavPlace,
+    to: &NavPlace,
+    portal: &NavPortal,
+    elapsed: u64,
+    cost: u64,
+) -> ([i32; 3], bool) {
+    let (a, b) = (standpoint_mm(agent, from), standpoint_mm(agent, to));
+    let [px, pz] = portal
+        .plan_mm
+        .unwrap_or([a[0].midpoint(b[0]), a[2].midpoint(b[2])]);
+    let cost = cost.max(1);
+    let elapsed = elapsed.min(cost);
+    let y = lerp(a[1], b[1], elapsed, cost);
+    let (plan_a, plan_b, mid) = ([a[0], a[2]], [b[0], b[2]], [px, pz]);
+    let lengths = [plan_len(plan_a, mid), plan_len(mid, plan_b)];
+    let total = lengths[0] + lengths[1];
+    let along = (u128::from(total) * u128::from(elapsed) / u128::from(cost)) as u64;
+    let (beyond, p, q, offset, len) = if total == 0 {
+        (2 * elapsed >= cost, plan_a, plan_b, 0, 1)
+    } else if along < lengths[0] || lengths[1] == 0 {
+        (false, plan_a, mid, along, lengths[0])
+    } else {
+        (true, mid, plan_b, along - lengths[0], lengths[1])
+    };
+    let [x, z] = std::array::from_fn(|k| lerp(p[k], q[k], offset, len));
+    ([x, y, z], beyond)
+}
+
+/// Startpunkt eines Körpers, der mitten auf der Kante `from → to` entsteht:
+/// der Punkt `at` aus [`leg_point_mm`], mit `nearest` auf das Netz gezogen,
+/// und seine Kachel. Tür, Durchgang und Gehweg nehmen die Kachel der
+/// Portalseite. Eine Treppe nimmt die Kachel, in der das Netz näher liegt
+/// (räumlich, bei Gleichstand `from`): Die Linie von LOD 2 geht schräg durch
+/// die Luft, der Lauf gehört ganz zur unteren Kachel. `None`, wenn `nearest`
+/// nichts findet.
+pub fn project_leg_point(
+    from: &NavPlace,
+    to: &NavPlace,
+    portal: &NavPortal,
+    (point, beyond): ([i32; 3], bool),
+    nearest: impl Fn(TileId, [i32; 3]) -> Option<[i32; 3]>,
+) -> Option<([i32; 3], TileId)> {
+    let on = |tile: TileId| nearest(tile, point).map(|p| (p, tile));
+    if portal.kind != EdgeKind::Stairs {
+        return on(if beyond { to } else { from }.tile);
+    }
+    let distance = |p: [i32; 3]| -> u64 {
+        (0..3)
+            .map(|k| u64::from(p[k].abs_diff(point[k])).pow(2))
+            .sum()
+    };
+    [on(from.tile), on(to.tile)]
+        .into_iter()
+        .flatten()
+        .min_by_key(|&(p, _)| distance(p))
+}
+
+/// Länge im Grundriss, abgerundet.
+fn plan_len(a: [i32; 2], b: [i32; 2]) -> u64 {
+    (0..2)
+        .map(|k| u64::from(a[k].abs_diff(b[k])).pow(2))
+        .sum::<u64>()
+        .isqrt()
+}
+
+/// `a + (b − a) × part / whole`, zu −∞ gerundet.
+fn lerp(a: i32, b: i32, part: u64, whole: u64) -> i32 {
+    let delta = i128::from(b) - i128::from(a);
+    let step = (delta * i128::from(part)).div_euclid(i128::from(whole));
+    (i128::from(a) + step) as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,6 +420,100 @@ mod tests {
         assert_eq!(standpoint_mm(AgentId(1), &cases[9]), [500, 0, 4_000]);
     }
 
+    /// Zwei Räume nebeneinander, Tür an der gemeinsamen Kante; der zweite
+    /// liegt bei `Stairs` ein Stockwerk höher.
+    fn edge(kind: EdgeKind) -> (NavPlace, NavPlace, NavPortal) {
+        let up = i8::from(kind == EdgeKind::Stairs);
+        let a = place(1, [0, 0, 1_000, 1_000], 0, vec![]);
+        let b = place(2, [1_000, 0, 5_000, 1_000], up, vec![]);
+        let portal = NavPortal {
+            portal: 0,
+            kind,
+            a: a.place,
+            b: b.place,
+            points: vec![],
+            plan_mm: Some([1_000, 500]),
+        };
+        (a, b, portal)
+    }
+
+    /// Anteil nach Länge über das Portal, Seite, Grenzen und Höhe.
+    #[test]
+    fn leg_point_follows_both_pieces() {
+        let (a, b, portal) = edge(EdgeKind::Stairs);
+        let agent = AgentId(3);
+        let end = standpoint_mm(agent, &b);
+        // 500 mm bis zum Portal, dahinter bis zum Standpunkt in `b`.
+        let total = u64::from(end[0].abs_diff(500));
+        assert_eq!((end[1], end[2]), (3_000, 500));
+        let at = |elapsed, cost| leg_point_mm(agent, &a, &b, &portal, elapsed, cost);
+        assert_eq!(at(0, total), ([500, 0, 500], false));
+        let y = |along: u64| (3_000 * along / total) as i32;
+        assert_eq!(at(499, total), ([999, y(499), 500], false));
+        assert_eq!(at(500, total), ([1_000, y(500), 500], true));
+        assert_eq!(at(700, total), ([1_200, y(700), 500], true));
+        assert_eq!(at(total, total), (end, true));
+        // Außerhalb begrenzt, auch bei `cost` 0.
+        assert_eq!(at(total + 9, total), (end, true));
+        assert_eq!(at(1, 0), (end, true));
+        assert_eq!(at(0, 0), ([500, 0, 500], false));
+
+        // Ohne Portalposition geradeaus; ohne Länge wechselt die Seite in der
+        // Mitte der Zeit.
+        let open = NavPortal {
+            plan_mm: None,
+            ..portal.clone()
+        };
+        let mid = leg_point_mm(agent, &a, &b, &open, 1, 2);
+        assert_eq!(mid, ([500_i32.midpoint(end[0]), 1_500, 500], true));
+        let stay = NavPortal {
+            plan_mm: Some([500, 500]),
+            ..portal
+        };
+        for (elapsed, beyond) in [(4, false), (5, true)] {
+            let (p, side) = leg_point_mm(agent, &a, &a, &stay, elapsed, 10);
+            assert_eq!((p, side), ([500, 0, 500], beyond));
+        }
+    }
+
+    /// Eben zählt die Seite des Portals, auf der Treppe die nähere Kachel
+    /// (bei Gleichstand `from`), auch wenn nur eine etwas findet.
+    #[test]
+    fn leg_point_projects_into_the_right_tile() {
+        let point = [900, 1_000, 500];
+        // Kachel 1 liegt 400 mm entfernt, Kachel 2 `gap` mm.
+        let mesh = |gap: i32| {
+            move |tile: TileId, p: [i32; 3]| {
+                let off = if tile == TileId(1) { 400 } else { gap };
+                (off < 9_000).then_some([p[0], p[1] + off, p[2]])
+            }
+        };
+        let (a, b, door) = edge(EdgeKind::Door);
+        for (beyond, tile, off) in [(false, 1, 400), (true, 2, 700)] {
+            let got = project_leg_point(&a, &b, &door, (point, beyond), mesh(700));
+            assert_eq!(got, Some(([900, 1_000 + off, 500], TileId(tile))));
+        }
+        assert_eq!(
+            project_leg_point(&a, &b, &door, (point, true), mesh(9_000)),
+            None
+        );
+
+        let (a, b, stairs) = edge(EdgeKind::Stairs);
+        for beyond in [false, true] {
+            let tile = |from, to, gap| {
+                project_leg_point(from, to, &stairs, (point, beyond), mesh(gap))
+                    .unwrap()
+                    .1
+                    .0
+            };
+            assert_eq!(tile(&a, &b, 399), 2);
+            assert_eq!(tile(&a, &b, 400), 1);
+            assert_eq!(tile(&b, &a, 400), 2);
+            assert_eq!(tile(&b, &a, 401), 1);
+            assert_eq!(tile(&a, &b, 9_000), 1);
+        }
+    }
+
     #[test]
     fn portal_lookup_uses_the_definition_index() {
         let (a, b, c) = (PlaceId(1), PlaceId(2), PlaceId(3));
@@ -330,6 +523,7 @@ mod tests {
             a,
             b,
             points: vec![],
+            plan_mm: None,
         };
         let settings = NavSettings::default();
         let geo = NavGeometry {
