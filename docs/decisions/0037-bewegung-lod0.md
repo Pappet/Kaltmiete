@@ -143,8 +143,9 @@ Diese drei Lesarten sind nicht festgelegt:
   bleiben. Orte und Zeiten der Simulation ändern sich in keinem Fall.
   Offen ist auch, ob ein Untätiger zum Standpunkt gehen soll, den ein Abbruch
   auf der Kante stehen ließ; heute bleibt er dort, bis er wieder etwas tut (mit
-  künstlichen Sperren über 12 Stunden, im ungestörten Lauf nie). Häufigkeit und
-  Dauer stehen in Notiz 0042.
+  künstlichen Sperren über 12 Stunden, im ungestörten Lauf nie). Notiz 0042 hat
+  neu gemessen: ungestört 1 Tick, also nicht zu sehen, mit einem anderen
+  Sperrmuster bis 2,5 Spielstunden.
 - **Durchscheinende Quader.** Liegt ein Slot zum Stehen oder Knien auf der
   eigenen Grundfläche des Objekts und unter seiner Oberkante, zeichnet
   `city_view` den Quader durchscheinend und samt Leiste ohne Schatten; sonst

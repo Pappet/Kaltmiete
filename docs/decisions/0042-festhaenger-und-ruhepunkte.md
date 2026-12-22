@@ -158,6 +158,7 @@ Ticks sind 1 s bei 1×. „Vorher“ ist der Stand vor diesem PR.
 | Kamerafahrt `lod0_3_tage` | Ergebnis |
 | --- | --- |
 | Abbrüche „Ziel unerreichbar“, Festhänger, versetzte Ziele | 0, 0, 0 |
+| beide Erwartungen und Determinismus-Prüfung | auf 36 von 36 Seeds erfüllt |
 | Wege je Tag | 315 bis 521 |
 | Tages-Hashes ungleich denen ohne Navigation | 108 von 108 |
 | Ausweichwege | 62; auf den Seeds 1–12 begannen 19 von 22 höchstens 48 Ticks nach dem Aufstufen |
