@@ -2686,6 +2686,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "city_nav_grid"
+version = "0.0.1"
+dependencies = [
+ "city_nav",
+ "proptest",
+ "rmp-serde",
+ "serde",
+]
+
+[[package]]
 name = "city_physics"
 version = "0.0.1"
 dependencies = [
