@@ -71,7 +71,8 @@ fn stove_in_door_apron() {
 
 /// Abnahme #116: Ein Wasserhahn, von drei Betten eingeschlossen, ergibt genau
 /// einen Befund zu Regel 5. Die Betten lassen sein Freiquadrat frei; der
-/// Spalt zum Raum ist 0,3 m breit (schmaler als 0,6 m, breiter als 0,1 m).
+/// Spalt zum Raum ist 0,355 m breit (schmaler als 0,6 m, breiter als 0,1 m;
+/// Betten 1,16 × 2,03 m).
 #[test]
 fn faucet_enclosed_by_beds() {
     let found = findings(living(
@@ -137,15 +138,15 @@ fn stove_facing_the_wall() {
 }
 
 /// Das Freiquadrat vor dem Herd (x 2,7–3,3 m, y −2,6…−2,0 m) schneidet einen
-/// Heizkörper um 25 mm. Beide Zugangspunkte bleiben begehbar: genau ein
-/// Befund.
+/// Heizkörper (x 2,585–2,725 m) um 25 mm. Beide Zugangspunkte bleiben
+/// begehbar: genau ein Befund.
 #[test]
 fn radiator_in_front_of_the_stove() {
     let found = findings(living(
         4.0,
         vec![
             object("stove", "stove", Some((3.0, -3.0, 0))),
-            object("radiator", "radiator", Some((2.6, -2.1, 90))),
+            object("radiator", "radiator", Some((2.655, -2.1, 90))),
         ],
     ));
     assert_eq!(found.len(), 1, "{found:#?}");

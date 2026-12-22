@@ -159,8 +159,8 @@ fn invalid_footprint_is_one_schema_error() {
     ] {
         let dir = fixture_in(name, "objects.ron", |text| {
             text.replacen(
-                "Footprint(width: 0.6, depth: 0.6, height: 0.9)",
-                &format!("Footprint(width: {width}, depth: 0.6, height: 0.9)"),
+                "Footprint(width: 0.6, depth: 0.66, height: 0.91)",
+                &format!("Footprint(width: {width}, depth: 0.66, height: 0.91)"),
                 1,
             )
         });
