@@ -270,13 +270,16 @@ Festgelegt hat Peter:
 3. **Backöfen bleiben bei der Automatik** (nur Optik; eine Pose erst mit
    echten Modellen).
 
-### Umsetzung (Lesart offen, Fragen an Peter)
+### Umsetzung (offene Fragen an Peter sind gekennzeichnet)
 
 1. **Maße.** Umgesetzt für die übrigen Typen als Hüllquader des ganzen
-   Modells (mit Griffen, Überständen und Aufbauten), auf cm gerundet, Mitte
-   im Ursprung. Das ist eine Lesart von „nach den Quellen“, keine
-   Festlegung; Peters Werte passen dazu bis auf zwei Stellen, an denen
-   seine Zahl gilt: Wasserhahn 1,05 (Hals; der Auslaufbogen reicht bis
+   Modells (mit Griffen, Überständen und Aufbauten), auf cm gerundet. Für
+   Breite, Tiefe und Lage ist das **festgelegt (Peter, 2026-12-22, Issue
+   #141):** „Die Werte stammen aus den gemessenen Hüllquadern der GLBs“. Die
+   Höhen nennt das Issue nicht; dort bleibt der Hüllquader eine Lesart und
+   eine offene Frage an Peter (Kiosk-Theke 1,37 bis zur Kundenanzeige, Bett
+   0,92 bis zum Kopfteil). An zwei Stellen gilt statt dessen Peters Zahl, in
+   #141 bestätigt: Wasserhahn 1,05 (Hals; der Auslaufbogen reicht bis
    1,115) und Haltestelle nur das Dach (ohne Mast und Schild bis 2,70).
    Gemessen an den GLBs (Sculta 0.4.7), gegengerechnet an den Skripten:
 
@@ -343,8 +346,9 @@ zentriert; die Modelle bleiben unverändert.
 
 - **Schema:** `Footprint.offset: (x, z)` in Metern, Standard `(0, 0)`: Lage der
   Mitte der Grundfläche gegen den Objektursprung, in Objektkoordinaten.
-  Ladeprüfung: endlich, je Achse höchstens die halbe Seite, der Ursprung liegt
-  also immer in der Grundfläche.
+  Ladeprüfung: endlich, je Achse kleiner als die halbe Seite (in ganzen mm),
+  der Ursprung liegt also immer echt in der Grundfläche. Das ist eine
+  technische Schranke, keine Entscheidung von Peter: Am Ursprung hängt, auf welcher Seite der Zugang eines Slots liegt.
 - **Pose und Slots hängen am Ursprung** und bleiben dort: Der Slot-Punkt ist
   Ursprung plus gedrehter Slot-Offset, unabhängig vom Versatz. Die
   **Zugangspunkte** hängen dagegen an der Kante der Grundfläche (Fläche +
@@ -359,16 +363,19 @@ zentriert; die Modelle bleiben unverändert.
   z +0,090, Heizkörper x +0,056, Kiosk-Theke z +0,044, Herd z +0,028,
   Kühlschrank z +0,026, Fernseher z +0,015, Brotregal z +0,011, Toilette
   z +0,010, Sofa z −0,010, Wasserhahn z +0,007. Das Issue nennt die ersten
-  fünf; die übrigen fünf ragten 6,5 bis 15 mm hinaus, mehr als die Rundung, und
+  fünf; die übrigen fünf ragten 8 bis 15 mm hinaus, mehr als die Rundung, und
   haben deshalb auch einen Versatz (Lesart der Abnahme). Jetzt ragt kein Modell
   weiter als 3 mm hinaus (Test `footprints_match_the_model_hulls`). Haltestelle
   (nur Dach) und Wasserhahn (Hals) bleiben wie oben.
 - **Wirkung in `mini`:** Bei 112 Objekten bleibt die Grundfläche, wo sie war,
   und der Ursprung rückt um den Versatz. Herd, Kühlschrank und Wasserhahn: Ihr
   Slot liegt jetzt 1 bis 8 mm näher als 0,35 m vor der Grundfläche, der
-  Zugangspunkt rückt um so viel vor. Der Kiosk-Heizkörper wechselt von der
-  West- an die Südwand (zwischen Theke 1 und Lagertür), weil sein Slot
-  5,6 cm neben der Mitte der Grundfläche liegt. Die Brotregale stehen auf
+  Zugangspunkt rückt um so viel vor. Wo der Slot schon vorher zu nah lag,
+  ändert sich der Abstand vom Slot zum Zugangspunkt: Kiosk-Theke Kunde
+  105 → 149 mm, Personal 105 → 61 mm, Backofen 110 → 200 mm, Toilette
+  140 → 150 mm, Sofa 460 → 450 mm (wichtig für das Endstück in 3.4). Der
+  Kiosk-Heizkörper wechselt von der West- an die Südwand (zwischen Theke 1 und
+  Lagertür), weil sein Slot 5,6 cm neben der Mitte der Grundfläche liegt. Die Brotregale stehen auf
   x 0,35 (Modellrücken bündig).
 
 ## Nachtrag: Issue #140, Mindestabstand und Mindestbreite

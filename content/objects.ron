@@ -13,9 +13,10 @@
 // (`mini.ron`) bleiben am Ursprung.
 // Die Maße folgen den Sculta-Quellen (Peter, 2026-12-21, Issue #137; seine
 // Werte für Toilette, Bäckertheke, Kiosk-Tiefe, Haltestellendach und
-// Wasserhahn-Höhe). Für die übrigen Typen ist umgesetzt: Hüllquader des
-// ganzen Modells (mit Griffen, Überständen und Aufbauten), auf cm gerundet;
-// diese Lesart ist eine offene Frage an Peter (Notiz 0035, Nachtrag).
+// Wasserhahn-Höhe). Für die übrigen Typen gilt der Hüllquader des ganzen
+// Modells (mit Griffen, Überständen und Aufbauten), auf cm gerundet; für
+// Breite, Tiefe und Lage so festgelegt (Peter, 2026-12-22, Issue #141). Ob er
+// auch für die Höhen gilt, ist eine offene Frage an Peter (Notiz 0035).
 // Typen ohne Modell (Außenwelt, Werkbank, Warteschlange) haben keine
 // Grundfläche: Punktobjekte ohne Quader und ohne Kollision.
 ObjectsFile(
@@ -101,8 +102,8 @@ ObjectsFile(
             interactions: ["faucet.drink", "faucet.wash_hands", "repair.faucet"],
             price: 90,
             // faucet.sculta: Becken 0,64 × 0,48, Türgriffe vorn bis +0,253
-            // (Mitte +0,0065). Höhe 1,05 (Hals, Peter); der Auslaufbogen
-            // reicht bis 1,115 (offene Frage, Notiz 0035).
+            // (Mitte +0,0065). Höhe 1,05 (Hals, Peter, bestätigt
+            // mit Issue #141); der Auslaufbogen reicht bis 1,115.
             footprint: Some(Footprint(width: 0.64, depth: 0.49, height: 1.05, offset: (0.0, 0.007))),
         ),
         // Heizquelle (Raumklima 2.7, Notiz 0023): eine je Wohnung, Laden und

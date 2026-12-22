@@ -156,8 +156,8 @@ unverändert.
 - **P2 Slot-Ziel der Abnahme 1:** der erste Zugangspunkt in
   `access_mm`-Reihenfolge, der begehbar ist und von allen Portalpunkten der
   Kachel erreicht wird (wie Regel 5). Stelle: `slot_target` in
-  `city_nav_grid/tests/mini_nav.rs`. Auch 3.4 nimmt diese Regel, vom
-  Eintrittspunkt der Kachel aus.
+  `city_nav_grid/tests/mini_nav.rs`. Absicht für 3.4 (Umsetzung, nicht
+  Teil der Festlegung): dieselbe Regel, vom Eintrittspunkt der Kachel aus.
 - **P3 Treppenhäuser ohne Hoftür:** Weg von jeder Tür bzw. (Keller) vom
   Antritt zu einem Prüfpunkt mindestens 0,5 m hinter dem Fußabdruck, in allen
   zehn Orten mit Treppe, dazu die Gangzeile in der Mitte des Fußabdrucks.
