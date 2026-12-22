@@ -186,9 +186,10 @@ fn main() -> ExitCode {
         }
         None => None,
     };
-    // Eine Serie spult bis zur ersten Aufnahme vor (danach selbst weiter),
-    // sonst bis zum Start.
+    // Eine Serie spult selbst vor; mit Bewohnern in LOD 0 schon hier bis zur
+    // ersten Aufnahme, denn dann werden sie gehoben. Sonst bis zum Start.
     let start = match &series {
+        Some(s) if s.lod0.is_empty() => SimTime::ZERO,
         Some(s) => s.shots[0].at,
         None => args.start_time(),
     };

@@ -32,7 +32,7 @@ lod0 Frank_Krüger        # Kundschaft
 2 04:53:20 folge:Peter_Schwarz@0,8,5   auto  lod0_09_treppe_eg.png         # Podest zum EG
 2 04:54:57 folge:Peter_Schwarz@-2,7,6  auto  lod0_10_haustuer.png          # in der Haustür
 2 04:55:07 folge:Peter_Schwarz@-2,7,6  auto  lod0_11_gehweg.png            # auf dem Gehweg
-2 04:55:40 11,16,22,0,-52              0     lod0_12_strasse.png           # auf der Fahrbahn
+2 04:55:40 folge:Peter_Schwarz@1,8,7   auto  lod0_12_strasse.png           # auf der Fahrbahn
 2 04:56:47 folge:Peter_Schwarz@1,8,5   auto  lod0_13_backstube_tuer.png    # in die Backstube, Tobias backt
 2 05:00    folge:Peter_Schwarz@2,8,4   auto  lod0_14_ofen.png              # an Ofen 1
 2 07:03:15 3.2,10.5,13.6,180,-65       0     lod0_15_theke.png             # Peter und Tobias hinter den Theken, Frank zahlt
