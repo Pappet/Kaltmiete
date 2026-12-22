@@ -160,7 +160,8 @@ fn door_and_sidewalk_points_in_both_tiles() {
     assert_eq!((doors, sidewalks), (60, 13));
 }
 
-/// Kein Rechteck der Eingabe schneidet eine Möbel-Grundfläche echt.
+/// Kein Rechteck der Eingabe schneidet eine sperrende Möbel-Grundfläche
+/// echt (**[P1]**: welche sperren, entscheidet allein `blocks_nav`).
 #[test]
 fn no_surface_under_furniture() {
     let reg = registry();
@@ -174,7 +175,11 @@ fn no_surface_under_furniture() {
     for t in &input.tiles {
         let floor = floor_of[&t.place];
         for q in quads(t) {
-            for f in furn.boxes.iter().filter(|f| f.floor == floor) {
+            for f in furn
+                .boxes
+                .iter()
+                .filter(|f| f.floor == floor && city_graybox::blocks_nav(f))
+            {
                 let r = PlanRect::new(f.min_mm[0], f.min_mm[2], f.max_mm[0], f.max_mm[2]);
                 assert!(
                     !q.rect.overlaps(&r),

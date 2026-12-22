@@ -40,7 +40,7 @@ use crate::stairs::{
     FLIGHT_WIDTH_MM, RISERS_PER_FLIGHT, STAIR_WIDTH_MM, Stair, TREAD_MM, TREADS_PER_FLIGHT,
     riser_height_mm,
 };
-use crate::walls::{DOOR_WIDTH_MM, Edge, WALL_THICKNESS_MM, WallAxis, shared_edges};
+use crate::walls::{Edge, WALL_THICKNESS_MM, WallAxis, sidewalk_edge};
 use crate::{Graybox, Space, spaces};
 use city_content::{DistrictDef, DistrictLayout, PortalKind};
 use city_core::PlaceId;
@@ -195,31 +195,6 @@ fn push_ramp(input: &mut NavBuildInput, from: [i32; 3], to: [i32; 3], axis: Wall
     }
 }
 
-/// 1,0 m breite Kante eines Gehweg-Übergangs um die Portalposition (wie die
-/// Gehweg-Vorzonen in `placement`).
-fn sidewalk_edge(a: &Space, b: &Space, pos: (f32, f32)) -> Option<Edge> {
-    let (px, py) = (
-        meters_to_mm(f64::from(pos.0)),
-        meters_to_mm(f64::from(pos.1)),
-    );
-    let shared = shared_edges(&a.rect, &b.rect).into_iter().find(|e| {
-        let (on, along) = match e.axis {
-            WallAxis::AlongX => (py, px),
-            WallAxis::AlongZ => (px, py),
-        };
-        on == e.line && e.from <= along && along <= e.to
-    })?;
-    let along = match shared.axis {
-        WallAxis::AlongX => px,
-        WallAxis::AlongZ => py,
-    };
-    Some(Edge {
-        from: (along - DOOR_WIDTH_MM / 2).max(shared.from),
-        to: (along + DOOR_WIDTH_MM / 2).min(shared.to),
-        ..shared
-    })
-}
-
 /// Weltpunkt einer Treppe aus Achsposition `u`, Querposition `v` und Höhe `h`.
 fn stair_point(st: &Stair, u: i32, v: i32, h: i32) -> [i32; 3] {
     match st.axis {
@@ -291,7 +266,11 @@ pub fn nav_input(
         ) else {
             continue;
         };
-        let Some(edge) = sidewalk_edge(a, b, pos) else {
+        let pos = (
+            meters_to_mm(f64::from(pos.0)),
+            meters_to_mm(f64::from(pos.1)),
+        );
+        let Some(edge) = sidewalk_edge(&a.rect, &b.rect, pos) else {
             continue;
         };
         sidewalk_edges.insert(index, edge);
@@ -444,6 +423,103 @@ mod tests {
         let nav = NavSettings::default();
         let mm = |m: f32| meters_to_mm(f64::from(m));
         assert!(NAV_APRON_MM >= mm(nav.agent_radius) + mm(nav.cell_size));
+    }
+
+    /// Gedrehte Treppe (`AlongX`), die `mini` nicht hat: die erste
+    /// `AlongZ`-Treppe aus `mini`, an der Diagonale x ↔ z gespiegelt. Treppenpunkte,
+    /// Rampen, Rampen-Dreiecke und Podest müssen gespiegelt herauskommen; im
+    /// Raster sind Antritt und Lauf 2 oben begehbar und verbunden.
+    #[test]
+    fn along_x_stair_mirrors_along_z() {
+        use city_nav::{AgentShape, NavBackend};
+        use city_nav_grid::{GridBackend, GridView};
+        let reg = city_content::Registry::load_dir(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
+        )
+        .expect("Content muss laden");
+        let gb = crate::build(
+            reg.district("mini").unwrap(),
+            reg.district_layout("mini").unwrap(),
+        );
+        let st = gb
+            .stairs
+            .iter()
+            .find(|s| s.axis == WallAxis::AlongZ)
+            .unwrap();
+        let tr = |r: PlanRect| PlanRect::new(r.y0, r.x0, r.y1, r.x1);
+        let tp = |p: [i32; 3]| [p[2], p[1], p[0]];
+        let rot = Stair {
+            axis: WallAxis::AlongX,
+            footprint: tr(st.footprint),
+            stairwell: tr(st.stairwell),
+            ..st.clone()
+        };
+        assert_eq!(stair_points(&rot), stair_points(st).map(tp));
+        let ramps = stair_ramps(st);
+        assert_eq!(stair_ramps(&rot), ramps.map(|(a, b)| (tp(a), tp(b))));
+        let corners = |input: &NavBuildInput, f: &dyn Fn([i32; 3]) -> [i32; 3]| {
+            let mut v: Vec<[i32; 3]> = input
+                .vertices
+                .iter()
+                .map(|p| f([p.x, p.y, p.z].map(|c| meters_to_mm(f64::from(c)))))
+                .collect();
+            v.sort_unstable();
+            v
+        };
+        for (from, to) in ramps {
+            let (mut z, mut x) = (NavBuildInput::default(), NavBuildInput::default());
+            push_ramp(&mut z, from, to, WallAxis::AlongZ);
+            push_ramp(&mut x, tp(from), tp(to), WallAxis::AlongX);
+            assert_eq!(corners(&z, &|p| p), corners(&x, &tp));
+            // Je Laufende zwei Ecken mit dessen Höhe.
+            for end in [from, to] {
+                let at_end = corners(&x, &|p| p)
+                    .into_iter()
+                    .filter(|q| q[0] == tp(end)[0])
+                    .collect::<Vec<_>>();
+                assert_eq!(at_end.len(), 2, "{end:?}");
+                assert!(at_end.iter().all(|q| q[1] == end[1]), "{at_end:?}");
+            }
+        }
+        let landing = |s: &Stair| {
+            s.boxes()
+                .into_iter()
+                .filter(|b| b.kind == BoxKind::Landing)
+                .map(|b| (b.plan(), b.max_mm[1]))
+                .collect::<Vec<_>>()
+        };
+        let mirrored: Vec<_> = landing(st).into_iter().map(|(r, h)| (tr(r), h)).collect();
+        assert_eq!(landing(&rot), mirrored);
+        assert_eq!(mirrored.len(), 1);
+
+        // Raster: Treppenhaus ohne Fußabdruck, beide Rampen, Podest.
+        let e = floor_elevation_mm(rot.floor);
+        let mut input = NavBuildInput::default();
+        for piece in floor_pieces(&rot.stairwell, &[rot.footprint]) {
+            push_rect(&mut input, &piece, e);
+        }
+        for (from, to) in stair_ramps(&rot) {
+            push_ramp(&mut input, from, to, rot.axis);
+        }
+        for (r, h) in landing(&rot) {
+            push_rect(&mut input, &r, h);
+        }
+        let settings = NavSettings::default();
+        let mesh = GridBackend.build(&input, &settings).unwrap();
+        let view = GridView::decode(&mesh).unwrap();
+        let [start, flight, hole, _] = stair_points(&rot);
+        assert!(view.is_walkable_point(start) && view.is_walkable_point(flight));
+        assert!(!view.is_walkable_point(hole));
+        let agent = AgentShape {
+            radius: settings.agent_radius,
+            height: settings.agent_height,
+        };
+        let to_world = crate::coords::mm_to_world;
+        assert!(
+            GridBackend
+                .find_path(&mesh, to_world(start), to_world(flight), &agent)
+                .is_some()
+        );
     }
 
     #[test]
