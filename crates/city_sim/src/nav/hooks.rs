@@ -2,58 +2,38 @@
 
 use super::*;
 use crate::scheduler::AgentIndex;
+use std::collections::BTreeSet;
 
 /// Setzt den Körper ohne Weg an den Standpunkt in `place` (Parken).
 pub(crate) fn park_body(world: &mut World, id: AgentId, entity: Entity, place: PlaceId) {
     with_body(world, entity, |nav, body, _, _| nav.put(id, body, place));
 }
 
-/// Slot, an dem der Agent laut Simulation gerade ist: der laufenden
-/// Interaktion, der Warteplatz oder des Wartens auf Mitakteure.
-fn current_slot(world: &World, id: AgentId, entity: Entity, place: PlaceId) -> Option<u32> {
-    let nav = world.resource::<Nav>();
-    if let Some(active) = world.get::<ActiveInteraction>(entity) {
-        return nav.slot_at(active.object_id, &active.slot, place);
-    }
-    if let Some((queue, slot)) = waiting_place(world, id, entity) {
-        return nav.slot_at(queue, &slot, place);
-    }
-    let task = world.get::<CurrentTask>(entity)?;
-    let target = task.target.as_ref()?;
-    matches!(task.phase, TaskPhase::AwaitingPartners { .. })
-        .then(|| nav.slot_at(target.object_id, &target.slot, place))
-        .flatten()
-}
+/// Agenten, die ein Test selbst in LOD 0 gehoben hat. Die Zuweisung stuft sie
+/// nie ab und zählt sie nicht ins Budget. Nicht im Hash.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct LodPins(pub BTreeSet<AgentId>);
 
-/// Körper für einen Agenten, der in LOD 0 wechselt.
-pub(crate) fn initial_body(world: &World, id: AgentId) -> Result<(Entity, Body), LodError> {
+/// Hebt den Agenten und hält ihn in LOD 0. Reisende lehnt der Haken ab: Die
+/// Läufe damit prüfen Körper, die von Anfang an mitgehen.
+pub(crate) fn pin(world: &mut World, id: AgentId) -> Result<(), LodError> {
     let &entity = world
         .resource::<AgentIndex>()
         .0
         .get(&id)
         .ok_or(LodError::UnknownAgent(id))?;
-    let nav = world.get_resource::<Nav>().ok_or(LodError::NoNav)?;
-    if world
+    if world.get_resource::<Nav>().is_none() {
+        return Err(LodError::NoNav);
+    }
+    let travelling = world
         .get::<CurrentTask>(entity)
-        .is_some_and(CurrentTask::is_travelling)
-    {
+        .is_some_and(CurrentTask::is_travelling);
+    if travelling && world.get::<Body>(entity).is_none() {
         return Err(LodError::Travelling);
     }
-    let place = world
-        .get::<Location>(entity)
-        .and_then(|l| nav.geometry.place(l.place))
-        .ok_or(LodError::NoTile)?;
-    let body = match current_slot(world, id, entity, place.place) {
-        Some(index) => {
-            let slot = nav.slot(index);
-            Body {
-                at_slot: Some(index),
-                ..Body::standing(slot.point_mm, slot.yaw_cdeg, Some(place.tile))
-            }
-        }
-        None => Body::standing(nav.standpoint(id, place), 0, Some(place.tile)),
-    };
-    Ok((entity, body))
+    lod::promote(world, id, entity)?;
+    world.get_resource_or_init::<LodPins>().0.insert(id);
+    Ok(())
 }
 
 /// Weg `from → to` ab dem Standpunkt in `from`, ohne Tempo-Klemme (Messung).

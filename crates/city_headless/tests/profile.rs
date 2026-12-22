@@ -23,6 +23,7 @@ fn config(days: u64) -> RunConfig {
         load_agents: 0,
         expectations: Vec::new(),
         nav: NavMode::Off,
+        intents: Vec::new(),
     }
 }
 

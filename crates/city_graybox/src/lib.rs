@@ -27,7 +27,7 @@ pub mod walls;
 pub use boxes::{BoxKind, GrayBox, PlanRect};
 pub use colliders::{ColliderDesc, ColliderKind, ColliderShape, colliders};
 pub use furniture::FurnitureBox;
-pub use geometry::nav_geometry;
+pub use geometry::{nav_geometry, registry_nav_geometry};
 pub use hull::Hole;
 pub use nav::{
     NAV_APRON_MM, NAV_STAIR_FLIGHT_MM, NavInput, NavPoint, NavPortal, NavTile, blocks_nav,

@@ -372,6 +372,9 @@ pub fn nav_input(
             a,
             b,
             points,
+            plan_mm: p
+                .position
+                .map(|(x, y)| [x, y].map(|c| meters_to_mm(f64::from(c)))),
         });
     }
     NavInput { tiles, portals }

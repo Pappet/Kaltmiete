@@ -7,6 +7,7 @@
 //! cargo run -p city_headless -- --scenario scenarios/mini_7_tage.ron --report json
 //! cargo run --release -p city_headless -- --scenario scenarios/last_300.ron --perf ticks
 //! cargo run --release -p city_headless -- --check-determinism --days 3 --nav grid
+//! cargo run --release -p city_headless -- --replay fahrt.jsonl
 //! cargo run -p city_headless -- --validate [--content DIR]
 //! ```
 //!
@@ -26,8 +27,15 @@
 //! Tick-Dauern gegen das Budget `--tick-budget-ms` (Standard 8).
 //!
 //! `--nav grid` setzt die Raster-Navigation für Körper in LOD 0 (Issue #119).
-//! Der Runner hebt niemanden in LOD 0, deshalb bleiben alle Hashes gleich; CI
-//! prüft das. Nur für ein einzelnes Viertel, mit Kopien Exit-Code 2.
+//! In LOD 0 kommt nur, wer einem Fokus aus den Intents des Szenarios nahe ist
+//! (Issue #120); ohne solche Intents bleiben alle Hashes gleich, CI prüft das.
+//! Nur für ein einzelnes Viertel, mit Kopien Exit-Code 2.
+//!
+//! `--replay <datei>` rechnet ein Intent-Protokoll nach und vergleicht seine
+//! Zustands-Hashes (Issue #120). Szenario, Seed und Navigation stehen im
+//! Protokoll, daneben ist nur `--content` erlaubt. Exit-Code 1 bei der ersten
+//! Abweichung, 2 bei falschem Aufruf, unlesbarem Protokoll, anderem Content
+//! oder einem Protokoll ohne Hash.
 //!
 //! `--validate` prüft den Content (`--content`, Standard `content`) mit dem
 //! Gebäude- und Content-Validator (Issue #59, Notiz 0020) und der Geometrie
@@ -44,8 +52,10 @@
 //! cargo run --release -p city_headless --features tracy -- --scenario scenarios/last_300.ron --days 2 --perf days
 //! ```
 
-use city_content::{Registry, ScenarioDef};
+use city_content::{Registry, ScenarioDef, ScenarioIntent, content_checksum, resolve_intents};
+use city_core::SimTime;
 use city_headless::perf::{TickMode, measure};
+use city_headless::replay::{Divergence, replay};
 use city_headless::{NavMode, Report, RunConfig, run};
 use serde::Serialize;
 use std::process::ExitCode;
@@ -70,6 +80,7 @@ struct Args {
     check_determinism: bool,
     validate: bool,
     nav: NavMode,
+    replay: Option<String>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -87,9 +98,15 @@ fn parse_args() -> Result<Args, String> {
         check_determinism: false,
         validate: false,
         nav: NavMode::Off,
+        replay: None,
     };
+    // Optionen, die neben `--replay` nichts zu suchen haben.
+    let mut others = Vec::new();
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
+        if !["--replay", "--content", "-h", "--help"].contains(&flag.as_str()) {
+            others.push(flag.clone());
+        }
         let mut value = |name: &str| it.next().ok_or(format!("{name} erwartet einen Wert"));
         match flag.as_str() {
             "--days" => {
@@ -141,24 +158,30 @@ fn parse_args() -> Result<Args, String> {
                     .map_err(|e| format!("--tick-budget-ms: {e}"))?
             }
             "--nav" => {
-                args.nav = match value("--nav")?.as_str() {
-                    "off" => NavMode::Off,
-                    "grid" => NavMode::Grid,
-                    other => return Err(format!("--nav: unbekannte Navigation `{other}`")),
-                }
+                let name = value("--nav")?;
+                args.nav = NavMode::from_name(&name)
+                    .ok_or_else(|| format!("--nav: unbekannte Navigation `{name}`"))?;
             }
+            "--replay" => args.replay = Some(value("--replay")?),
             "--check-determinism" => args.check_determinism = true,
             "--validate" => args.validate = true,
             "-h" | "--help" => {
                 println!(
                     "city_headless [--scenario DATEI] [--report json|csv] [--days N] [--district ID] \
                      [--copies N] [--agents N] [--seed N] [--content DIR] [--check-determinism] \
-                     [--perf days|ticks] [--tick-budget-ms MS] [--nav off|grid] [--validate]"
+                     [--perf days|ticks] [--tick-budget-ms MS] [--nav off|grid] [--validate]\n\
+                     city_headless --replay DATEI [--content DIR]"
                 );
                 std::process::exit(0);
             }
             other => return Err(format!("unbekannte Option: {other}")),
         }
+    }
+    if args.replay.is_some() && !others.is_empty() {
+        return Err(format!(
+            "--replay verträgt sich nicht mit {}: Das Protokoll legt den Lauf fest",
+            others.join(", ")
+        ));
     }
     Ok(args)
 }
@@ -173,6 +196,58 @@ fn run_validate(content: &str) -> ExitCode {
     } else {
         eprintln!("Content-Validierung ok: {content}");
         ExitCode::SUCCESS
+    }
+}
+
+/// Rechnet ein Intent-Protokoll nach (Issue #120).
+fn run_replay(path: &str, content: &str) -> ExitCode {
+    let result = (|| {
+        let checksum = content_checksum(content).map_err(|e| format!("{content}: {e}"))?;
+        let registry = Registry::load_dir(content).map_err(|e| format!("Content: {e}"))?;
+        let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+        replay(std::io::BufReader::new(file), registry, checksum)
+            .map_err(|e| format!("{path}: {e}"))
+    })();
+    let report = match result {
+        Ok(report) => report,
+        Err(e) => {
+            eprintln!("Replay-Fehler: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let at = |t: SimTime| format!("Tick {} ({t})", t.ticks());
+    let last = report.last_equal.map_or("keiner".into(), at);
+    if let Some(Divergence {
+        tick,
+        expected,
+        actual,
+    }) = report.divergence
+    {
+        eprintln!(
+            "Replay weicht ab: {}, Protokoll {expected:016x}, Replay {actual:016x}; \
+             letzter gleicher Hash: {last}",
+            at(tick)
+        );
+        return ExitCode::FAILURE;
+    }
+    eprintln!(
+        "Replay ok: {} Hashes gleich, {} Intents, letzter Hash: {last}",
+        report.hashes, report.intents
+    );
+    ExitCode::SUCCESS
+}
+
+/// Hinweise zu Intents, die in diesem Lauf nichts oder weniger bewirken.
+fn warn_about_intents(scenario: &ScenarioDef, registry: &Registry, nav: NavMode) {
+    let end = SimTime::at(scenario.days, 0, 0);
+    let late = resolve_intents(registry, &scenario.district, &scenario.intents)
+        .map_or(0, |all| all.iter().filter(|(tick, _)| *tick >= end).count());
+    if late > 0 {
+        eprintln!("Hinweis: {late} Intent(s) des Szenarios liegen nach dem Laufende");
+    }
+    let focus = |i: &ScenarioIntent| matches!(i, ScenarioIntent::Focus { .. });
+    if nav == NavMode::Off && scenario.intents.iter().any(focus) {
+        eprintln!("Warnung: Fokus im Szenario ohne `--nav grid`, niemand kommt in LOD 0");
     }
 }
 
@@ -229,6 +304,9 @@ fn run_main() -> ExitCode {
     if args.validate {
         return run_validate(&args.content);
     }
+    if let Some(path) = &args.replay {
+        return run_replay(path, &args.content);
+    }
     let mut registry = match Registry::load_dir(&args.content) {
         Ok(r) => r,
         Err(e) => {
@@ -258,6 +336,7 @@ fn run_main() -> ExitCode {
     let mut config = RunConfig::from_scenario(&scenario);
     config.load_agents = args.agents;
     config.nav = args.nav;
+    warn_about_intents(&scenario, &registry, args.nav);
 
     if let Some(mode) = args.perf {
         return run_perf(&config, &registry, mode, args.tick_budget_ms);

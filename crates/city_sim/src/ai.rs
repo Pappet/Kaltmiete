@@ -758,7 +758,14 @@ impl PlaceIndex {
         if !layout.can_enter(to, &static_access(ctx)) {
             return None;
         }
-        layout
+        self.edge_ticks(from, to)
+    }
+
+    /// Kosten der günstigsten Kante `from → to` ohne Zugangsprüfung. Für
+    /// jemanden, der schon unterwegs ist: Der Ort kann inzwischen
+    /// abgeschlossen sein.
+    pub(crate) fn edge_ticks(&self, from: PlaceId, to: PlaceId) -> Option<u64> {
+        self.layout_of(from)?
             .graph()
             .neighbors(from)
             .iter()

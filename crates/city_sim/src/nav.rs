@@ -12,6 +12,8 @@
 //! einem Slot nichts mehr zu tun hat, geht zu seinem Standpunkt. Kanten ohne
 //! Übergabepunkte (Tram, Orte ohne Kachel) haben keinen Weg; der Körper wird
 //! bei der Ankunft umgesetzt (`arrive_without_path`).
+//!
+//! Wer einen Körper hat, bestimmt [`lod`] (Issue #120).
 
 use crate::ai::{Location, PlaceIndex, Routes, agent_access};
 use crate::body::{Body, LegPath, MAX_COORD_MM, mm_to_world, world_to_mm};
@@ -53,6 +55,8 @@ pub enum LodError {
     NoTile,
     #[error("der Agent ist unterwegs")]
     Travelling,
+    #[error("die Kante des Agenten hat keinen Körperweg (Tram)")]
+    NoPath,
 }
 
 /// Ende eines Wegs im Zielort.
@@ -98,7 +102,9 @@ pub struct NavStats {
     pub clamped: u64,
     /// Davon mit weiterer Kante danach.
     pub clamped_with_next: u64,
-    /// Größter Verzug eines Körpers gegenüber `leg_arrival`.
+    /// Größter Verzug eines Körpers gegenüber `leg_arrival`; nach einem
+    /// Aufstufen unterwegs auch mehr, denn der Rest der Zeit reicht dann oft
+    /// nicht für den ganzen Weg.
     pub max_lag_ticks: u64,
     /// Stücke ohne Weg des Backends, gerade ersetzt.
     pub fallbacks: u64,
@@ -454,7 +460,8 @@ fn check_range(geo: &NavGeometry) -> Result<(), NavSetupError> {
         }
     }
     for p in &geo.portals {
-        if !p.points.iter().all(|q| fits(&q.point_mm)) {
+        let plan_fits = p.plan_mm.is_none_or(|p| fits(&p));
+        if !plan_fits || !p.points.iter().all(|q| fits(&q.point_mm)) {
             return bad(format!("Portal {}", p.portal));
         }
     }
@@ -724,8 +731,13 @@ pub(crate) fn advance_bodies(world: &mut World) {
     }
 }
 
-/// Haken für Tests (Feature `test-hooks`): Agenten in LOD 0 heben, parken,
-/// Wege messen. Im Spiel kommt die Stufe später über Intents.
+/// Wer in LOD 0 ist: Zuweisung aus Fokus und Zeitfaktor, Auf- und Abstufen.
+pub(crate) mod lod;
+
+pub use lod::{LOD0_BUDGET, LOD0_RADIUS_MM, LOD0_RELEASE_MM, LodStats};
+
+/// Haken für Tests (Feature `test-hooks`): Agenten in LOD 0 heben und halten,
+/// parken, Wege messen. Im Spiel kommt die Stufe nur über Intents.
 #[cfg(any(test, feature = "test-hooks"))]
 pub(crate) mod hooks;
 

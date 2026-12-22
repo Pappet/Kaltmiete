@@ -6,9 +6,10 @@
 
 use city_content::{AccessContext, Registry, SlotPose};
 use city_core::PlaceId;
+use city_graybox::colliders::stair_ramps;
 use city_graybox::{Furnishing, nav_geometry};
 use city_nav::geometry::{NavGeometry, NavPlace, NavSlotPose, standpoint_mm};
-use city_nav::motion::{PlaceRect, floor_y, portal_cost_ticks};
+use city_nav::motion::{PlaceRect, floor_y, place_at, portal_cost_ticks};
 use city_nav::{EdgeKind, NavBackend, TileId};
 use city_nav_grid::{GridBackend, GridView};
 use city_scene::SceneLayout;
@@ -254,4 +255,55 @@ fn standpoints_match_the_scene() {
             );
         }
     }
+}
+
+/// Ein Fokus in Augenhöhe nennt auf dem ganzen Weg über jede Treppe dasselbe
+/// Gebäude und nie „draußen“ (Issue #120). Am Fuß stimmt auch der Raum, und
+/// zwischen den Häusern ist draußen.
+#[test]
+fn fokus_ort() {
+    const EYE_MM: i32 = 1_650;
+    let m = setup();
+    let at = |p| place_at(p, m.geo.places.iter().map(NavPlace::place_box));
+    let building = |p| m.scene.place(at(p)?)?.building.as_deref();
+    let (gb, _) = city_graybox::furnish_registry(&m.registry, DISTRICT).unwrap();
+    assert_eq!(gb.stairs.len(), 7);
+    for stair in &gb.stairs {
+        let home = m.scene.place(stair.lower).unwrap().building.as_deref();
+        assert!(home.is_some());
+        let portal = m.geo.portal_between(stair.lower, stair.upper).unwrap();
+        let [foot, .., exit] = portal.points[..] else {
+            panic!("Treppe ohne Punkte");
+        };
+        let [first, second] = stair_ramps(stair);
+        let route = [
+            foot.point_mm,
+            first.0,
+            first.1,
+            second.0,
+            second.1,
+            exit.point_mm,
+        ];
+        let mut storeys = BTreeSet::new();
+        for pair in route.windows(2) {
+            let [a, b] = [pair[0], pair[1]];
+            let steps = (0..3).map(|k| a[k].abs_diff(b[k])).max().unwrap() as i32 / 10;
+            for i in 0..=steps {
+                let eye: [i32; 3] = std::array::from_fn(|k| {
+                    a[k] + (b[k] - a[k]) * i / steps.max(1) + if k == 1 { EYE_MM } else { 0 }
+                });
+                assert_eq!(building(eye), home, "Auge bei {eye:?}");
+                storeys.insert(at(eye).unwrap());
+            }
+        }
+        assert_eq!(storeys, BTreeSet::from([stair.lower, stair.upper]));
+    }
+    // Das Netz liegt an Kanten bis 85 mm unter dem Boden.
+    for p in &m.geo.places {
+        let [x0, z0, x1, z1] = p.rect_mm;
+        let foot = [x0.midpoint(x1), p.floor_mm - 85, z0.midpoint(z1)];
+        assert_eq!(at(foot), Some(p.place));
+    }
+    // Zwischen Haus A und B.
+    assert_eq!(at([21_000, EYE_MM, -6_000]), None);
 }
