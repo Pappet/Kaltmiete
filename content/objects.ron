@@ -5,16 +5,18 @@
 // `wear` ist das Verschleißprofil (ausgewertet ab 2.8, Issue #54), `price` folgt später.
 // `tags` beschreiben Eigenschaften der Objekte; der Validator prüft damit die
 // Pflichtobjekte jeder Wohnung (Regel 4, Liste in `validation.ron`).
-// `footprint` ist die Grundfläche in Metern (Notiz 0035): Mitte im
-// Objektursprung, Breite entlang Objekt-x, Tiefe entlang Objekt-z
-// (Vorderseite +Z, dort liegen die Slots mit positivem z), Höhe ab Boden.
+// `footprint` ist die Grundfläche in Metern (Notiz 0035): Breite entlang
+// Objekt-x, Tiefe entlang Objekt-z (Vorderseite +Z, dort liegen die Slots mit
+// positivem z), Höhe ab Boden. Die Mitte liegt im Objektursprung; sitzt das
+// Modell nicht mittig, nennt `offset: (x, z)` den Versatz (Peter, 2026-12-22,
+// Issue #141; Mitte des Hüllquaders, auf mm gerundet). Slots und Posen
+// (`mini.ron`) bleiben am Ursprung.
 // Die Maße folgen den Sculta-Quellen (Peter, 2026-12-21, Issue #137; seine
 // Werte für Toilette, Bäckertheke, Kiosk-Tiefe, Haltestellendach und
-// Wasserhahn-Höhe). Für die übrigen Typen ist umgesetzt: Hüllquader des
-// ganzen Modells (mit Griffen, Überständen und Aufbauten), auf cm gerundet;
-// diese Lesart ist eine offene Frage an Peter (Notiz 0035, Nachtrag). Liegt
-// die Mitte des Modells nicht im Ursprung, nennt der Kommentar den Versatz;
-// die Grundfläche bleibt mittig.
+// Wasserhahn-Höhe). Für die übrigen Typen gilt der Hüllquader des ganzen
+// Modells (mit Griffen, Überständen und Aufbauten), auf cm gerundet; für
+// Breite, Tiefe und Lage so festgelegt (Peter, 2026-12-22, Issue #141). Ob er
+// auch für die Höhen gilt, ist eine offene Frage an Peter (Notiz 0035).
 // Typen ohne Modell (Außenwelt, Werkbank, Warteschlange) haben keine
 // Grundfläche: Punktobjekte ohne Quader und ohne Kollision.
 ObjectsFile(
@@ -50,7 +52,7 @@ ObjectsFile(
             price: 160,
             // toilet.sculta: Becken vorn bis +0,30, Spülkasten hinten bis
             // −0,28 (Mitte +0,01), Deckel 0,40 breit, Spültaste bis 0,836.
-            footprint: Some(Footprint(width: 0.4, depth: 0.58, height: 0.84)),
+            footprint: Some(Footprint(width: 0.4, depth: 0.58, height: 0.84, offset: (0.0, 0.01))),
         ),
         ObjectType(
             id: "shower",
@@ -85,7 +87,7 @@ ObjectsFile(
             price: 340,
             // stove.sculta: Korpus 0,60 × 0,60, Griffstange vorn bis +0,356
             // (Mitte +0,028), Spritzschutz bis 0,9095.
-            footprint: Some(Footprint(width: 0.6, depth: 0.66, height: 0.91)),
+            footprint: Some(Footprint(width: 0.6, depth: 0.66, height: 0.91, offset: (0.0, 0.028))),
         ),
         ObjectType(
             id: "faucet",
@@ -100,9 +102,9 @@ ObjectsFile(
             interactions: ["faucet.drink", "faucet.wash_hands", "repair.faucet"],
             price: 90,
             // faucet.sculta: Becken 0,64 × 0,48, Türgriffe vorn bis +0,253
-            // (Mitte +0,0065). Höhe 1,05 (Hals, Peter); der Auslaufbogen
-            // reicht bis 1,115 (offene Frage, Notiz 0035).
-            footprint: Some(Footprint(width: 0.64, depth: 0.49, height: 1.05)),
+            // (Mitte +0,0065). Höhe 1,05 (Hals, Peter, bestätigt
+            // mit Issue #141); der Auslaufbogen reicht bis 1,115.
+            footprint: Some(Footprint(width: 0.64, depth: 0.49, height: 1.05, offset: (0.0, 0.007))),
         ),
         // Heizquelle (Raumklima 2.7, Notiz 0023): eine je Wohnung, Laden und
         // Gemeindezentrum; sie heizt alle Räume ihrer Einheit. Läuft sie (`on`)
@@ -124,7 +126,7 @@ ObjectsFile(
             // radiator_old.sculta: Rippen 0,14 tief, bis 0,72 hoch; Ventil
             // links bis −0,474, Thermostat rechts bis +0,5855 (Mitte x
             // +0,056). Kein Wandabstand: Das Modell steht auf Konsolen.
-            footprint: Some(Footprint(width: 1.06, depth: 0.14, height: 0.72)),
+            footprint: Some(Footprint(width: 1.06, depth: 0.14, height: 0.72, offset: (0.056, 0.0))),
         ),
         ObjectType(
             id: "sofa",
@@ -138,7 +140,7 @@ ObjectsFile(
             price: 260,
             // sofa.sculta: 1,84 breit, Armlehnen −0,42 … +0,40 (Mitte
             // −0,01), Lehne bis 0,80.
-            footprint: Some(Footprint(width: 1.84, depth: 0.82, height: 0.8)),
+            footprint: Some(Footprint(width: 1.84, depth: 0.82, height: 0.8, offset: (0.0, -0.01))),
         ),
         ObjectType(
             id: "tv",
@@ -152,7 +154,7 @@ ObjectsFile(
             price: 290,
             // tv.sculta: Lowboard 1,18 × 0,42, Griffe vorn bis +0,24 (Mitte
             // +0,015); Oberkante des Geräts bei 0,46 + 0,09 + 0,58 = 1,13 m.
-            footprint: Some(Footprint(width: 1.18, depth: 0.45, height: 1.13)),
+            footprint: Some(Footprint(width: 1.18, depth: 0.45, height: 1.13, offset: (0.0, 0.015))),
         ),
         ObjectType(
             id: "bakery_counter",
@@ -188,7 +190,7 @@ ObjectsFile(
             price: 900,
             // bakery_oven.sculta: Korpus 1,48 × 0,94; Haube 1,52 breit,
             // vorn bis +0,65 überstehend (Mitte +0,09); Abzug bis 2,17.
-            footprint: Some(Footprint(width: 1.52, depth: 1.12, height: 2.17)),
+            footprint: Some(Footprint(width: 1.52, depth: 1.12, height: 2.17, offset: (0.0, 0.09))),
         ),
         ObjectType(
             id: "kiosk_counter",
@@ -204,7 +206,7 @@ ObjectsFile(
             // kiosk_counter.sculta: Platte 1,84 breit; Vorbauregal vorn bis
             // +0,497, Platte hinten bis −0,41 (Tiefe 0,907, Mitte +0,0435);
             // Kundenanzeige der Kasse bis 1,3725.
-            footprint: Some(Footprint(width: 1.84, depth: 0.91, height: 1.37)),
+            footprint: Some(Footprint(width: 1.84, depth: 0.91, height: 1.37, offset: (0.0, 0.044))),
         ),
         ObjectType(
             id: "outside_workplace",
@@ -287,7 +289,7 @@ ObjectsFile(
             price: 350,
             // bread_rack.sculta: Kranz 1,24 breit; Schild vorn bis +0,272,
             // hinten −0,25 (Mitte +0,011); Höhe 1,96.
-            footprint: Some(Footprint(width: 1.24, depth: 0.52, height: 1.96)),
+            footprint: Some(Footprint(width: 1.24, depth: 0.52, height: 1.96, offset: (0.0, 0.011))),
         ),
         ObjectType(
             id: "kiosk_display",
@@ -372,7 +374,7 @@ ObjectsFile(
             price: 400,
             // fridge.sculta: 0,60 breit, Griffe vorn bis +0,353 (Tiefe 0,653,
             // Mitte +0,026), Höhe 1,74.
-            footprint: Some(Footprint(width: 0.6, depth: 0.65, height: 1.74)),
+            footprint: Some(Footprint(width: 0.6, depth: 0.65, height: 1.74, offset: (0.0, 0.026))),
         ),
     ],
 )

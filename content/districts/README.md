@@ -60,7 +60,7 @@ Zone, deshalb quert der Weg die Straße an der Stelle, an der er sie betritt.
   07:00 und am Sonntag (06:00–11:00, Laden zu) gleichzeitig backen. Die
   Öffnungszeit endet mit der Bäckerschicht (Notiz 0026, O1).
 - **Kiosk** (Mo–Sa 08:00–18:00, Betrieb `kiosk`) mit zwei Theken, eine für
-  jeden der beiden Verkäufer, zwei Auslagen, einem Stehtisch und
+  jeden der beiden Verkäufer, zwei Auslagen, zwei Stehtischen und
   `StaffOnly`-Lager. Im Lager stehen die zwei Personaltische, ein
   Wasserhahn und eine Toilette fürs Personal (`kiosk_staff_faucet`,
   `kiosk_staff_toilet`, seit #115, Notiz 0039), wie im Pausenraum der

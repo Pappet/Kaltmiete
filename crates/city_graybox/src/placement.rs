@@ -1,8 +1,11 @@
 //! Möbel-Platzierung (Aufgabe 3.1b, Notiz 0035).
 //!
 //! Jedes Objekt eines Orts mit Rechteck (Raum oder Außenzone) bekommt eine
-//! Pose im Grundriss: Mittelpunkt in ganzen mm und eine Drehung in
-//! 90°-Schritten. Ablauf je Ort, Objekte nach Schlüssel:
+//! Pose im Grundriss: Objektursprung in ganzen mm und eine Drehung in
+//! 90°-Schritten. Die Grundfläche liegt um den Versatz ihres Typs
+//! (`Footprint::offset`, Issue #141) neben dem Ursprung; Slots hängen am
+//! Ursprung. Alle Rechtecke kommen aus `Shape::rotated`. Ablauf je Ort,
+//! Objekte nach Schlüssel:
 //!
 //! 1. **Posen aus dem Content** zuerst und ungeprüft; sie zählen danach als
 //!    belegt. Kollidiert eine, meldet das die Prüfung (Regel 10).
@@ -16,15 +19,16 @@
 //! 4. Ein Kandidat gilt, wenn die Grundfläche in der Innenfläche liegt, keine
 //!    Sperrfläche (Türvorzone, Treppenzone), keine andere Grundfläche (mit
 //!    0,1 m Seitenabstand) und kein fremdes Freiquadrat schneidet, die eigenen
-//!    Freiquadrate frei bleiben und er **kein neues Erreichbarkeitsproblem**
+//!    Freiquadrate frei bleiben und kein fremdes schneiden (Mindestabstand
+//!    0,6 m, Issue #140) und er **kein neues Erreichbarkeitsproblem**
 //!    schafft (dieselbe Breitensuche wie Regel 5): Seine eigenen Slots sind
 //!    über einen Zugangspunkt von jedem begehbaren Portal aus erreichbar (ist
 //!    keines begehbar, genügt ein begehbarer Zugangspunkt), und was vorher
 //!    erreichbar war, bleibt es. Probleme, die schon vorher bestehen (eine Content-Pose in der Tür),
 //!    meldet die Prüfung beim Verursacher; die übrigen Objekte bekommen
 //!    trotzdem einen Platz (Peter, 2026-12-21).
-//! 5. **Rückfall:** Ohne gültigen Kandidaten steht das Objekt in der Mitte der
-//!    Innenfläche (rot 0) und bekommt einen Befund. Jedes Objekt mit Rechteck
+//! 5. **Rückfall:** Ohne gültigen Kandidaten steht die Grundfläche in der Mitte
+//!    der Innenfläche (rot 0) und bekommt einen Befund. Jedes Objekt mit Rechteck
 //!    hat damit eine Pose.
 //!
 //! Nur ganze mm, `BTreeMap` und feste Kandidatenreihenfolgen; Gleitkomma nur
@@ -48,7 +52,8 @@ use std::fmt;
 /// Seitlicher Mindestabstand zwischen zwei Grundflächen der Automatik.
 pub const SIDE_GAP_MM: i32 = 100;
 /// Kantenlänge des Freiquadrats vor einem Slot („vor jedem Slot bleibt
-/// 0,6 m frei“, Entwurf 3.1).
+/// 0,6 m frei“, Entwurf 3.1). Freiquadrate verschiedener Objekte im selben Ort
+/// überlappen nicht (Peter, 2026-12-22, Issue #140), Berührung ist erlaubt.
 pub const SLOT_CLEARANCE_MM: i32 = 600;
 /// Abstand eines Zugangspunkts von der eigenen Grundfläche.
 pub const ACCESS_OFFSET_MM: i32 = 350;
@@ -252,6 +257,15 @@ pub enum PlacementFinding {
         a: String,
         b: String,
     },
+    /// Freiquadrate zweier Objekte überlappen (Issue #140); je Slot-Paar ein
+    /// Befund. Slots desselben Objekts (Warteschlange) zählen nicht, Slots auf
+    /// dem Objekt (Bett, Dusche, Sofa, Haltestelle) haben kein Freiquadrat.
+    ClearanceOverlap {
+        object: String,
+        slot: String,
+        other: String,
+        other_slot: String,
+    },
 }
 
 impl PlacementFinding {
@@ -277,7 +291,8 @@ impl PlacementFinding {
             | PlacementFinding::ClearanceBlocked { object, .. }
             | PlacementFinding::SlotNotWalkable { object, .. }
             | PlacementFinding::SlotUnreachable { object, .. }
-            | PlacementFinding::ClearanceInStairZone { object, .. } => object,
+            | PlacementFinding::ClearanceInStairZone { object, .. }
+            | PlacementFinding::ClearanceOverlap { object, .. } => object,
             PlacementFinding::PortalNotWalkable { place, .. } => place,
         }
     }
@@ -331,6 +346,15 @@ impl fmt::Display for PlacementFinding {
                 f,
                 "Freiquadrat vor Slot `{object}.{slot}` liegt in der Zone der Treppe `{a} ↔ {b}`"
             ),
+            PlacementFinding::ClearanceOverlap {
+                object,
+                slot,
+                other,
+                other_slot,
+            } => write!(
+                f,
+                "Freiquadrat vor Slot `{object}.{slot}` überlappt das vor `{other}.{other_slot}`"
+            ),
         }
     }
 }
@@ -368,8 +392,9 @@ struct SlotShape {
 /// Form eines Objekttyps.
 #[derive(Clone, Debug)]
 struct Shape {
-    /// Halbe Breite und halbe Tiefe (mm), abgerundet.
-    half: Option<(i32, i32)>,
+    /// Grundfläche in Objektkoordinaten (mm, `x` = Objekt-x, `y` = Objekt-z)
+    /// um den Ursprung, mit dem Versatz des Typs.
+    foot: Option<PlanRect>,
     height_mm: i32,
     slots: Vec<SlotShape>,
 }
@@ -377,26 +402,37 @@ struct Shape {
 impl Shape {
     fn of(object: &ObjectType) -> Self {
         let mm = |m: f32| meters_to_mm(f64::from(m));
-        let half = object
-            .footprint
-            .map(|f| (mm(f.width).div_euclid(2), mm(f.depth).div_euclid(2)));
+        let foot = object.footprint.map(|f| {
+            let (w, d) = (mm(f.width), mm(f.depth));
+            let x0 = mm(f.offset.0) - w.div_euclid(2);
+            let z0 = mm(f.offset.1) - d.div_euclid(2);
+            PlanRect::new(x0, z0, x0 + w, z0 + d)
+        });
         let slots = object
             .slots
             .iter()
             .map(|s| {
                 let (ox, oy, oz) = (mm(s.offset.0), mm(s.offset.1), mm(s.offset.2));
-                let (access, on_object) = match half {
+                let (access, on_object) = match foot {
                     None => (vec![(ox, oz)], false),
-                    Some((hw, hd)) => {
-                        let on = ox.abs() < hw && oz.abs() < hd;
-                        let sign = if oz < 0 { -1 } else { 1 };
-                        let front = (ox.clamp(-hw, hw), sign * (hd + ACCESS_OFFSET_MM));
+                    Some(f) => {
+                        let on = strictly_inside(&f, [ox, oz]);
+                        // Zugang auf der Seite des Slots, von der Kante der
+                        // Grundfläche aus (nicht vom Ursprung).
+                        let (z, too_close) = if oz < 0 {
+                            let z = f.y0 - ACCESS_OFFSET_MM;
+                            (z, oz > z)
+                        } else {
+                            let z = f.y1 + ACCESS_OFFSET_MM;
+                            (z, oz < z)
+                        };
+                        let front = (ox.clamp(f.x0, f.x1), z);
                         if on {
                             // Projektplan Regel 5: „freier Zugang von
                             // mindestens einer Seite“ (vorn, links, rechts).
-                            let side = hw + ACCESS_OFFSET_MM;
-                            (vec![front, (-side, oz), (side, oz)], true)
-                        } else if oz.abs() < hd + ACCESS_OFFSET_MM {
+                            let (left, right) = (f.x0 - ACCESS_OFFSET_MM, f.x1 + ACCESS_OFFSET_MM);
+                            (vec![front, (left, oz), (right, oz)], true)
+                        } else if too_close {
                             (vec![front], false)
                         } else {
                             (vec![(ox, oz)], false)
@@ -414,27 +450,34 @@ impl Shape {
             })
             .collect();
         Self {
-            half,
+            foot,
             height_mm: object.footprint.map_or(0, |f| mm(f.height)),
             slots,
         }
     }
 
-    /// Halbe Maße im Grundriss nach der Drehung.
-    const fn half_rotated(&self, rot: u16) -> Option<(i32, i32)> {
-        match self.half {
-            Some((hw, hd)) if rot == 90 || rot == 270 => Some((hd, hw)),
-            other => other,
-        }
+    /// Grundfläche nach der Drehung, relativ zum Objektursprung im Grundriss.
+    /// Die einzige Stelle, die Maße, Versatz und Drehung verrechnet.
+    fn rotated(&self, rot: u16) -> Option<PlanRect> {
+        let f = self.foot?;
+        let (ax, ay) = rotate(f.x0, f.y0, rot);
+        let (bx, by) = rotate(f.x1, f.y1, rot);
+        Some(PlanRect::new(
+            ax.min(bx),
+            ay.min(by),
+            ax.max(bx),
+            ay.max(by),
+        ))
     }
 
+    /// Grundfläche im Grundriss.
     fn footprint(&self, pose: PoseDef) -> Option<PlanRect> {
-        let (hx, hy) = self.half_rotated(pose.rot)?;
+        let r = self.rotated(pose.rot)?;
         Some(PlanRect::new(
-            pose.x_mm - hx,
-            pose.y_mm - hy,
-            pose.x_mm + hx,
-            pose.y_mm + hy,
+            pose.x_mm + r.x0,
+            pose.y_mm + r.y0,
+            pose.x_mm + r.x1,
+            pose.y_mm + r.y1,
         ))
     }
 
@@ -794,6 +837,15 @@ struct Item {
     slots: Vec<SlotPlacement>,
 }
 
+impl Item {
+    /// Slot-IDs mit ihren Freiquadraten.
+    fn clearances(&self) -> impl Iterator<Item = (&str, &PlanRect)> {
+        self.slots
+            .iter()
+            .filter_map(|s| Some((s.slot.as_str(), s.clearance.as_ref()?)))
+    }
+}
+
 /// Problem der Erreichbarkeit (Indizes in `starts`, Belegung, Slots).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reach {
@@ -923,39 +975,51 @@ fn walk_grid(room: &Room, items: &[&Item]) -> WalkGrid {
 /// Kandidat: Pose und Herkunft.
 type Candidate = (PoseDef, PoseSource);
 
-/// Kandidaten an einer Wand, im Uhrzeigersinn ab ihrer Ecke.
-fn wall_candidates(inner: &PlanRect, half: (i32, i32), side: Side) -> Vec<Candidate> {
-    let (hw, hd) = half;
-    let (w, step) = (2 * hw, WALL_STEP_MM);
+/// Pose, bei der die Nordwestecke der gedrehten Grundfläche `rotated`
+/// (relativ zum Ursprung) auf `(x, y)` liegt.
+const fn pose_at_corner(rotated: &PlanRect, x: i32, y: i32, rot: u16) -> PoseDef {
+    PoseDef::new(x - rotated.x0, y - rotated.y0, rot)
+}
+
+/// Kandidaten an einer Wand, im Uhrzeigersinn ab ihrer Ecke; keine für
+/// Punktobjekte.
+fn wall_candidates(inner: &PlanRect, shape: &Shape, side: Side) -> Vec<Candidate> {
     let rot = side.back_to_wall_rot();
+    let Some(foot) = shape.rotated(rot) else {
+        return Vec::new();
+    };
+    // Breite und Tiefe im Grundriss; `push` nimmt die Nordwestecke.
+    let (w, d, step) = (foot.width(), foot.depth(), WALL_STEP_MM);
     let mut out = Vec::new();
-    let mut push = |x: i32, y: i32| out.push((PoseDef::new(x, y, rot), PoseSource::Wall(side)));
+    let mut push = |x: i32, y: i32| {
+        out.push((pose_at_corner(&foot, x, y, rot), PoseSource::Wall(side)));
+    };
     match side {
         Side::North => {
             let mut x = inner.x0;
             while x + w <= inner.x1 {
-                push(x + hw, inner.y0 + hd);
+                push(x, inner.y0);
                 x += step;
             }
         }
         Side::East => {
             let mut y = inner.y0;
-            while y + w <= inner.y1 {
-                push(inner.x1 - hd, y + hw);
+            while y + d <= inner.y1 {
+                push(inner.x1 - w, y);
                 y += step;
             }
         }
         Side::South => {
             let mut x = inner.x1;
             while x - w >= inner.x0 {
-                push(x - hw, inner.y1 - hd);
+                push(x - w, inner.y1 - d);
                 x -= step;
             }
         }
         Side::West => {
             let mut y = inner.y1;
-            while y - w >= inner.y0 {
-                push(inner.x0 + hd, y - hw);
+            while y - d >= inner.y0 {
+                push(inner.x0, y - d);
                 y -= step;
             }
         }
@@ -968,12 +1032,12 @@ fn wall_candidates(inner: &PlanRect, half: (i32, i32), side: Side) -> Vec<Candid
 fn free_candidates(inner: &PlanRect, shape: &Shape) -> Vec<Candidate> {
     let mut out = Vec::new();
     for rot in PoseDef::ROTATIONS {
-        let (hx, hy) = shape.half_rotated(rot).unwrap_or((0, 0));
+        let foot = shape.rotated(rot).unwrap_or(PlanRect::new(0, 0, 0, 0));
         let mut y = inner.y0;
-        while y + 2 * hy <= inner.y1 {
+        while y + foot.depth() <= inner.y1 {
             let mut x = inner.x0;
-            while x + 2 * hx <= inner.x1 {
-                out.push((PoseDef::new(x + hx, y + hy, rot), PoseSource::Free));
+            while x + foot.width() <= inner.x1 {
+                out.push((pose_at_corner(&foot, x, y, rot), PoseSource::Free));
                 x += FREE_STEP_MM;
             }
             y += FREE_STEP_MM;
@@ -993,25 +1057,19 @@ fn fits(room: &Room, cand: &Item, placed: &[&Item]) -> bool {
             if p.footprint.is_some_and(|g| g.overlaps(&grown)) {
                 return false;
             }
-            if p.slots
-                .iter()
-                .filter_map(|s| s.clearance.as_ref())
-                .any(|k| k.overlaps(f))
-            {
+            if p.clearances().any(|(_, k)| k.overlaps(f)) {
                 return false;
             }
         }
     }
-    cand.slots
-        .iter()
-        .filter_map(|s| s.clearance.as_ref())
-        .all(|k| {
-            room.inner.contains_rect(k)
-                && !room.hard().any(|h| h.overlaps(k))
-                && !placed
-                    .iter()
-                    .any(|p| p.footprint.is_some_and(|g| g.overlaps(k)))
-        })
+    cand.clearances().all(|(_, k)| {
+        room.inner.contains_rect(k)
+            && !room.hard().any(|h| h.overlaps(k))
+            && !placed.iter().any(|p| {
+                p.footprint.is_some_and(|g| g.overlaps(k))
+                    || p.clearances().any(|(_, c)| c.overlaps(k))
+            })
+    })
 }
 
 /// Belegte Wandlänge je Seite (Grundflächen der Wand-Posen).
@@ -1073,13 +1131,11 @@ fn place_room(
         // beim Verursacher.
         let before = reach_facts(room, &base, &obstacles);
         let mut candidates = Vec::new();
-        if let Some(half) = shape.half {
-            let used = used_lengths(&done);
-            let mut sides: Vec<usize> = (0..4).filter(|&i| room.walls[i]).collect();
-            sides.sort_by_key(|&i| (used[i], i));
-            for i in sides {
-                candidates.extend(wall_candidates(&room.inner, half, Side::ALL[i]));
-            }
+        let used = used_lengths(&done);
+        let mut sides: Vec<usize> = (0..4).filter(|&i| room.walls[i]).collect();
+        sides.sort_by_key(|&i| (used[i], i));
+        for i in sides {
+            candidates.extend(wall_candidates(&room.inner, shape, Side::ALL[i]));
         }
         candidates.extend(free_candidates(&room.inner, shape));
         let mut chosen = None;
@@ -1103,9 +1159,11 @@ fn place_room(
             Some(c) => done.push(c),
             None => {
                 let inner = room.inner;
-                let center = PoseDef::new(
-                    (inner.x0 + inner.x1).div_euclid(2),
-                    (inner.y0 + inner.y1).div_euclid(2),
+                let foot = shape.rotated(0).unwrap_or(PlanRect::new(0, 0, 0, 0));
+                let center = pose_at_corner(
+                    &foot,
+                    (inner.x0 + inner.x1 - foot.width()).div_euclid(2),
+                    (inner.y0 + inner.y1 - foot.depth()).div_euclid(2),
                     0,
                 );
                 fallbacks.push(make(obj, shape, center, PoseSource::Fallback));
@@ -1208,6 +1266,16 @@ fn check_room(
                     });
                 }
             }
+            for other in &items[i + 1..] {
+                for (other_slot, _) in other.clearances().filter(|(_, c)| c.overlaps(k)) {
+                    out.push(PlacementFinding::ClearanceOverlap {
+                        object: item.key.clone(),
+                        slot: slot.slot.clone(),
+                        other: other.key.clone(),
+                        other_slot: other_slot.to_owned(),
+                    });
+                }
+            }
         }
     }
     // Nur Orte mit Slots; Rückfall-Objekte zählen dafür mit. Fielen alle in
@@ -1244,7 +1312,7 @@ fn check_room(
     }
 }
 
-/// Pose, die die Ladeprüfung zulässt: Drehung in 90°-Schritten, Mittelpunkt
+/// Pose, die die Ladeprüfung zulässt: Drehung in 90°-Schritten, Ursprung
 /// im Rechteck des Orts (Rand eingeschlossen).
 fn pose_is_valid(pose: PoseDef, rect: Option<&PlanRect>) -> bool {
     PoseDef::ROTATIONS.contains(&pose.rot)
@@ -1354,6 +1422,91 @@ mod tests {
             let front = Side::front_of(side.back_to_wall_rot());
             let opposite = Side::ALL[(Side::ALL.iter().position(|s| *s == side).unwrap() + 2) % 4];
             assert_eq!(front, opposite);
+        }
+    }
+
+    /// Wand- und freie Kandidaten mit Versatz (Issue #141): Der Rücken der
+    /// Grundfläche liegt an jeder Wand bündig, der erste Kandidat in der Ecke,
+    /// die Schritte sind 0,1 m, und alle bleiben in der Innenfläche.
+    #[test]
+    fn candidates_are_flush_with_an_offset() {
+        let shape = Shape {
+            // 1,0 × 0,6 m, Versatz (0,15 | 0,1).
+            foot: Some(PlanRect::new(-350, -200, 650, 400)),
+            height_mm: 900,
+            slots: Vec::new(),
+        };
+        let inner = PlanRect::new(100, -5_900, 7_900, -100);
+        for side in Side::ALL {
+            let all = wall_candidates(&inner, &shape, side);
+            let feet: Vec<PlanRect> = all
+                .iter()
+                .map(|(pose, source)| {
+                    assert_eq!(*source, PoseSource::Wall(side));
+                    // Vorderseite zeigt in den Raum.
+                    assert_eq!(pose.rot, side.back_to_wall_rot());
+                    shape.footprint(*pose).unwrap()
+                })
+                .collect();
+            let (first, len) = match side {
+                Side::North => (PlanRect::new(100, -5_900, 1_100, -5_300), 7_800),
+                Side::East => (PlanRect::new(7_300, -5_900, 7_900, -4_900), 5_800),
+                Side::South => (PlanRect::new(6_900, -700, 7_900, -100), 7_800),
+                Side::West => (PlanRect::new(100, -1_100, 700, -100), 5_800),
+            };
+            assert_eq!(feet[0], first, "{side:?}");
+            assert_eq!(feet.len(), (len - 1_000) as usize / 100 + 1, "{side:?}");
+            for f in &feet {
+                assert!(inner.contains_rect(f), "{side:?} {f:?}");
+                let flush = match side {
+                    Side::North => f.y0 == inner.y0,
+                    Side::East => f.x1 == inner.x1,
+                    Side::South => f.y1 == inner.y1,
+                    Side::West => f.x0 == inner.x0,
+                };
+                assert!(flush, "{side:?} {f:?}");
+            }
+        }
+        let free = free_candidates(&inner, &shape);
+        for rot in PoseDef::ROTATIONS {
+            let (pose, _) = free.iter().find(|(p, _)| p.rot == rot).unwrap();
+            let f = shape.footprint(*pose).unwrap();
+            assert_eq!((f.x0, f.y0), (inner.x0, inner.y0), "rot {rot}");
+        }
+        for (pose, _) in &free {
+            assert!(inner.contains_rect(&shape.footprint(*pose).unwrap()));
+        }
+    }
+
+    /// Mindestbreite (Issue #140): Eine Grundfläche knapp über der Grenze der
+    /// Ladeprüfung enthält in jeder Lage und Drehung echt eine Zellmitte des
+    /// Nav-Rasters, verschwindet dort also nie. Bei genau einer Zelle Breite
+    /// gibt es eine Lage ohne Zellmitte (Notiz 0036).
+    #[test]
+    fn narrowest_footprint_never_misses_a_cell() {
+        use city_content::MIN_FOOTPRINT_SIDE_MM;
+        let cell = meters_to_mm(f64::from(NavSettings::default().cell_size));
+        assert_eq!(MIN_FOOTPRINT_SIDE_MM, cell);
+        let center_inside = |a: i32, b: i32| (a + 1..b).any(|v| v.rem_euclid(cell) == cell / 2);
+        assert!((0..cell).any(|a| !center_inside(a, a + cell)));
+
+        let reg = Registry::load_dir(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
+        )
+        .expect("Content muss laden");
+        let mut ty = reg.objects["radiator"].clone();
+        let foot = ty.footprint.as_mut().unwrap();
+        (foot.width, foot.depth, foot.offset) = (0.101, 0.101, (0.0, 0.0));
+        assert!(foot.check().is_ok());
+        let shape = Shape::of(&ty);
+        for rot in PoseDef::ROTATIONS {
+            for d in 0..cell {
+                let f = shape.footprint(PoseDef::new(d, d, rot)).unwrap();
+                assert!(
+                    center_inside(f.x0, f.x1) && center_inside(f.y0, f.y1),
+                    "rot {rot}, Lage {d}: {f:?}"
+                );
+            }
         }
     }
 

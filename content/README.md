@@ -27,18 +27,26 @@ Prüfen: `cargo run -p city_headless -- --validate` meldet alle Verstöße
 gegen die Regeln des Gebäude-Validators (Notiz 0020), auch in CI.
 
 Möbel (Issue #116): Objekttypen mit Modell tragen in `objects.ron` eine
-Grundfläche `footprint: Some(Footprint(width: …, depth: …, height: …))` in
-Metern (`height` optional, Standard 1,0), Mitte im
-Ursprung, Breite entlang x, Tiefe entlang z, Vorderseite nach +z. Ein
+Grundfläche
+`footprint: Some(Footprint(width: …, depth: …, height: …, offset: (x, z)))`
+in Metern: Breite entlang x, Tiefe entlang z, Vorderseite nach +z. Breite und
+Tiefe müssen größer als 0,1 m sein, sonst kann das Möbel im Raster der
+Navigation verschwinden (Issue #140). `height` ist optional (Standard 1,0),
+ebenso `offset` (Standard 0): Er nennt die Mitte der Grundfläche gegen den
+Objektursprung, für Modelle, die nicht mittig im Ursprung sitzen (Issue #141),
+und ist je Achse kleiner als die halbe Seite. Slots messen vom Ursprung. Ein
 platziertes Objekt kann in `districts/` eine Pose bekommen:
-`pose: Some(PoseDef(x: <m>, y: <m>, rot: 0|90|180|270))`, Mitte in
-Plan-Metern (x Ost, y Süd) innerhalb des Raum-Rechtecks, `rot` gegen den
-Uhrzeigersinn von oben (0: Vorderseite nach Süden, 90: Osten, 180: Norden,
-270: Westen). Objekte ohne Pose stellt `city_graybox` automatisch an die
+`pose: Some(PoseDef(x: <m>, y: <m>, rot: 0|90|180|270))`. Sie setzt den
+**Objektursprung** (nicht die Mitte der Grundfläche) in Plan-Metern (x Ost,
+y Süd) innerhalb des Raum-Rechtecks, `rot` gegen den Uhrzeigersinn von oben
+(0: Vorderseite nach Süden, 90: Osten, 180: Norden, 270: Westen); der Versatz
+dreht mit. Objekte ohne Pose stellt `city_graybox` automatisch an die
 Wände und in den Raum. Posen sind Feinarbeit, der Validator prüft sie wie
-die Automatik: keine Möbel in Türvorzonen, auf Treppen oder übereinander
-(Regel 10), jeder Slot von jedem Portal des Orts erreichbar (Regel 5).
-Türen und Durchgänge brauchen eine `position`, sonst Regel 2.
+die Automatik: keine Möbel in Türvorzonen, auf Treppen oder übereinander,
+Freiquadrate (±0,3 m um den Zugangspunkt eines Slots) verschiedener Objekte im
+selben Raum ohne Überlappung (Regel 10), jeder Slot von jedem Portal des Orts
+erreichbar (Regel 5). Türen und Durchgänge brauchen eine `position`, sonst
+Regel 2.
 
 Szenarien (`scenarios/`, Format `ScenarioDef` in `city_content`) können
 Wohnungen überschreiben (Notiz 0027):

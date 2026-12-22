@@ -126,12 +126,11 @@ impl NavInput {
     }
 }
 
-/// **[P1, vorläufig]** Ist eine Möbel-Grundfläche für die Navigation ein
-/// Hindernis? Empfohlene Variante (a): jede, auch das Haltestellendach,
-/// gleich den Kollidern aus 3.1b. Bis Peter bestätigt; für Variante (b)
-/// gäbe diese Funktion für `object_type == "tram_stop"` `false` zurück (dann
-/// gilt die Invariante „Regel 5 begehbar ⇒ Nav begehbar“ für diesen Typ nur
-/// noch in eine Richtung).
+/// **[P1]** Ist eine Möbel-Grundfläche für die Navigation ein Hindernis?
+/// Jede, auch das Haltestellendach, gleich den Kollidern aus 3.1b (Peter,
+/// 2026-12-22). Eine Ausnahme je Typ gehört hierher; die Invariante „Regel 5
+/// begehbar ⇒ Nav begehbar“ gälte für diesen Typ dann nur noch in eine
+/// Richtung.
 pub fn blocks_nav(furniture: &FurnitureBox) -> bool {
     let _ = furniture;
     true

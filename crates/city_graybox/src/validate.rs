@@ -10,8 +10,9 @@
 //! - Regel 5 (`Rule::Slots`): Jeder Slot ist begehbar und von jedem Portal
 //!   seines Orts erreichbar.
 //! - Regel 10 (`Rule::Placement`): keine Überlappung mit Möbeln, Wänden,
-//!   Türöffnungen und Treppen; ein Platz für jedes Objekt; Typen mit Modell
-//!   haben eine Grundfläche (Warnung).
+//!   Türöffnungen und Treppen; Freiquadrate verschiedener Objekte im selben
+//!   Ort überlappen nicht (Mindestabstand 0,6 m, Issue #140); ein Platz für
+//!   jedes Objekt; Typen mit Modell haben eine Grundfläche (Warnung).
 //! - Die Befunde der Graubox selbst ([`crate::Finding`]) werden auf Regel 2
 //!   bzw. 10 abgebildet. Hat ein Viertel solche Befunde, läuft die
 //!   Platzierung nicht: Auf einem kaputten Grundriss entstünden nur
