@@ -27,7 +27,7 @@ use city_physics::prelude::walk::{
 };
 use city_physics::prelude::*;
 
-use crate::{colliders, graybox, player};
+use crate::{args, colliders, graybox, player};
 
 const HZ: f32 = 64.0;
 const MM: f32 = 0.001;
@@ -95,6 +95,10 @@ struct Trace {
 
 impl Mini {
     fn new() -> Self {
+        Self::with(WalkConfig::default())
+    }
+
+    fn with(cfg: WalkConfig) -> Self {
         let reg = registry();
         let def = reg.district("mini").unwrap();
         let layout = reg.district_layout("mini").unwrap();
@@ -132,7 +136,16 @@ impl Mini {
             app,
             query,
             shape: player_shape(),
-            cfg: WalkConfig::default(),
+            cfg,
+        }
+    }
+
+    /// Tempo gehend oder rennend (m/s).
+    fn speed(&self, run: bool) -> f32 {
+        if run {
+            self.cfg.run_speed
+        } else {
+            self.cfg.speed
         }
     }
 
@@ -223,10 +236,6 @@ fn time_limit(path: &[Vec3], speed: f32) -> f32 {
     1.15 * (length(path) / speed + 0.25 + 0.35 * turns)
 }
 
-const fn speed(run: bool) -> f32 {
-    if run { 3.0 } else { 1.5 }
-}
-
 fn world(p: [i32; 3]) -> Vec3 {
     Vec3::from(p.map(mm_to_meters))
 }
@@ -235,7 +244,13 @@ fn world(p: [i32; 3]) -> Vec3 {
 /// Tempo auf beiden Läufen, am Ende auf Bodenhöhe.
 #[test]
 fn mini_alle_treppen() {
-    let mut mini = Mini::new();
+    let problems = stairs(Mini::new());
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Rumpf von [`mini_alle_treppen`]; gibt die Verstöße zurück.
+fn stairs(mut mini: Mini) -> Vec<String> {
+    let mut problems = Vec::new();
     let stairs = mini.gb.stairs.clone();
     assert_eq!(stairs.len(), 7);
     for st in &stairs {
@@ -253,14 +268,18 @@ fn mini_alle_treppen() {
         down.reverse();
         for (path, end_y) in [(up, t2.y), (down, f1.y)] {
             for run in [false, true] {
-                let v = speed(run);
+                let v = mini.speed(run);
                 let label = format!(
                     "{} → {}, Ziel {end_y} m, {v} m/s",
                     st.lower_key, st.upper_key
                 );
-                let mut state = mini
-                    .stand(path[0])
-                    .unwrap_or_else(|e| panic!("{label}: {e}"));
+                let mut state = match mini.stand(path[0]) {
+                    Ok(state) => state,
+                    Err(e) => {
+                        problems.push(format!("{label}: {e}"));
+                        continue;
+                    }
+                };
                 let (mut slowest, mut fastest) = (f32::MAX, 0.0_f32);
                 // Auf einem Lauf, 0,3 m nach Fuß und vor Kopf (Grundriss).
                 let on_flight = |p: Vec3| {
@@ -277,14 +296,19 @@ fn mini_alle_treppen() {
                             && (p.y - y).abs() < 0.1
                     })
                 };
-                let trace = mini
-                    .follow(&mut state, &path, run, |a, b| {
-                        if on_flight(a) && on_flight(b) {
-                            let v = a.distance(b) * HZ;
-                            (slowest, fastest) = (slowest.min(v), fastest.max(v));
-                        }
-                    })
-                    .unwrap_or_else(|e| panic!("{label}: {e}"));
+                let trace = mini.follow(&mut state, &path, run, |a, b| {
+                    if on_flight(a) && on_flight(b) {
+                        let v = a.distance(b) * HZ;
+                        (slowest, fastest) = (slowest.min(v), fastest.max(v));
+                    }
+                });
+                let trace = match trace {
+                    Ok(trace) => trace,
+                    Err(e) => {
+                        problems.push(format!("{label}: {e}"));
+                        continue;
+                    }
+                };
                 let secs = trace.steps as f32 / HZ;
                 let limit = time_limit(&path, v);
                 eprintln!(
@@ -292,13 +316,27 @@ fn mini_alle_treppen() {
                      {slowest:.3}..{fastest:.3} m/s, Fuß {:.4}",
                     state.foot.y
                 );
-                assert_eq!(trace.airborne, 0, "{label}: in der Luft");
-                assert!((state.foot.y - end_y).abs() <= 15.0 * MM, "{label}");
-                assert!(slowest >= v * 0.95 && fastest <= v * 1.05, "{label}");
-                assert!(secs <= limit, "{label}: {secs} s statt {limit} s");
+                let off = (state.foot.y - end_y).abs();
+                for (ok, what) in [
+                    (
+                        trace.airborne == 0,
+                        format!("{} Schritte in der Luft", trace.airborne),
+                    ),
+                    (off <= 15.0 * MM, format!("endet {off:.3} m daneben")),
+                    (
+                        slowest >= v * 0.95 && fastest <= v * 1.05,
+                        format!("{slowest:.3}..{fastest:.3} m/s auf den Läufen"),
+                    ),
+                    (secs <= limit, format!("{secs:.2} s statt {limit:.2} s")),
+                ] {
+                    if !ok {
+                        problems.push(format!("{label}: {what}"));
+                    }
+                }
             }
         }
     }
+    problems
 }
 
 /// Jede Treppe mit gehaltener Taste statt mit Wegpunkten: bis 60° neben der
@@ -353,7 +391,7 @@ fn mini_treppen_schief() {
                                         "{} Lauf {lane} {from} → {to}, Versatz {offset}, \
                                          {degrees}°, {} m/s: {state:?}",
                                         st.lower_key,
-                                        speed(run)
+                                        mini.speed(run)
                                     ));
                                     break;
                                 }
@@ -375,7 +413,12 @@ fn mini_treppen_schief() {
 /// gehaltener Richtung 30° schräg, sodass die Kapsel am Türrahmen entlang muss.
 #[test]
 fn mini_alle_tueren() {
-    let mut mini = Mini::new();
+    let problems = doors(Mini::new());
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Rumpf von [`mini_alle_tueren`]; gibt die Verstöße zurück.
+fn doors(mut mini: Mini) -> Vec<String> {
     let openings = mini.gb.openings.clone();
     assert!(openings.len() >= 60, "{} Öffnungen", openings.len());
     let mut problems = Vec::new();
@@ -393,7 +436,7 @@ fn mini_alle_tueren() {
                         "{} | {} nach {normal}, {degrees}°, {} m/s",
                         o.a_key,
                         o.b_key,
-                        speed(run)
+                        mini.speed(run)
                     );
                     let mut state = match mini.stand(c - normal * 0.6) {
                         Ok(state) => state,
@@ -434,7 +477,7 @@ fn mini_alle_tueren() {
         worst.0,
         worst.1
     );
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    problems
 }
 
 /// Nav-Kacheln aller Orte und der Weg darin.
@@ -480,7 +523,12 @@ fn middle(tiles: &Tiles, space: &Space) -> city_nav::Vec3 {
 /// Navigation: jede Verbindung des Baums hin und her, gehend und rennend.
 #[test]
 fn mini_rundgang() {
-    let mut mini = Mini::new();
+    let problems = round_trip(Mini::new());
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// Rumpf von [`mini_rundgang`]; gibt die Verstöße zurück.
+fn round_trip(mut mini: Mini) -> Vec<String> {
     let tiles = Tiles::new(&mini.nav);
     let spaces: BTreeMap<PlaceId, Space> =
         mini.spaces.iter().map(|s| (s.place, s.clone())).collect();
@@ -502,7 +550,7 @@ fn mini_rundgang() {
         let (mut steps, mut airborne, mut meters, mut drop) = (0, 0, 0.0, 0.0_f32);
         let mut worst = Trace::default();
         for (label, path) in &legs {
-            let label = format!("{label}, {} m/s", speed(run));
+            let label = format!("{label}, {} m/s", mini.speed(run));
             let end = *path.last().unwrap();
             meters += length(path);
             // Umkehren aus dem Stand: Beim Bremsen gibt es keinen Fortschritt.
@@ -545,8 +593,31 @@ fn mini_rundgang() {
             worst.stall,
             worst.stall_at
         );
-        if meters / secs < speed(run) * 0.85 {
+        if meters / secs < mini.speed(run) * 0.85 {
             problems.push(format!("zu langsam: {} m/s", meters / secs));
+        }
+    }
+    problems
+}
+
+/// Treppen, Türen und Rundgang im Tempo der beiden anderen Vergleichsstufen von
+/// `--x1`, mit denselben Grenzen. Nur für den Vergleich (Notiz 0038), nicht in
+/// der CI:
+/// `cargo test --release -p city_view mini_stufen_x1 -- --ignored --nocapture`.
+#[test]
+#[ignore = "nur für den Vergleich der Stufen, lange Laufzeit"]
+fn mini_stufen_x1() {
+    let mut problems = Vec::new();
+    for x1 in args::X1_STEPS.into_iter().filter(|&n| n != 24) {
+        for (what, walk) in [
+            ("Treppen", stairs as fn(Mini) -> Vec<String>),
+            ("Türen", doors),
+            ("Rundgang", round_trip),
+        ] {
+            let found = walk(Mini::with(player::walk_config(x1)));
+            eprintln!("--x1 {x1}, {what}: {} Verstöße", found.len());
+            let found = found.iter().map(|p| format!("--x1 {x1}, {what}: {p}"));
+            problems.extend(found);
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -666,7 +737,7 @@ fn mini_gelaende() {
             assert!(state.foot.y.abs() <= 5.0 * MM, "{label}: {}", state.foot);
             eprintln!(
                 "{label}, {} m/s: tiefster Fuß {lowest:.4}, längste Zeit ohne Fortschritt {}",
-                speed(run),
+                mini.speed(run),
                 trace.stall
             );
         }

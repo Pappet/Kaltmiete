@@ -23,12 +23,16 @@
 //! **Schneller als 1×** steht der Spieler; ein neuer Druck auf W, A, S oder D
 //! geht auf 1× zurück. Bei Pause steht er, bis die Leertaste sie beendet. Umsehen
 //! geht immer.
+//!
+//! **Tempo:** je Tick so weit wie die Bewohner ([`walk_config`]), auch wenn
+//! `--x1` andere Ticks je Echtsekunde wählt (Notiz 0038, vorläufig).
 
 use bevy::app::RunFixedMainLoop;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use city_core::{AgentId, TimeScale};
+use city_nav::WALK_TICKS_PER_METER;
 use city_physics::prelude::walk::{
     WalkConfig, WalkInput, WalkState, player_shape, walk_step, wish_from_yaw,
 };
@@ -131,11 +135,20 @@ impl Player {
     }
 }
 
-/// Form und Kennwerte des Spielers.
+/// Form des Spielers.
 #[derive(Resource)]
-struct PlayerBody {
-    shape: Collider,
-    cfg: WalkConfig,
+struct PlayerBody(Collider);
+
+/// Kennwerte des Spielers bei `x1` Ticks je Echtsekunde: 62,5 mm je Tick wie das
+/// Nenntempo der Bewohner, rennend das Doppelte. Anlaufen und Fallen bleiben
+/// Echtzeit.
+pub fn walk_config(x1: u32) -> WalkConfig {
+    let speed = x1 as f32 / WALK_TICKS_PER_METER as f32;
+    WalkConfig {
+        speed,
+        run_speed: 2.0 * speed,
+        ..WalkConfig::default()
+    }
 }
 
 /// First-Person-Ansicht. Braucht die Ressourcen von Takt, Schnitt, Möbeln und
@@ -154,10 +167,7 @@ impl Plugin for PlayerPlugin {
                 enter: self.start,
                 ..Player::at(START_FOOT, START_YAW)
             })
-            .insert_resource(PlayerBody {
-                shape: player_shape(),
-                cfg: WalkConfig::default(),
-            })
+            .insert_resource(PlayerBody(player_shape()))
             .add_systems(
                 RunFixedMainLoop,
                 (
@@ -352,7 +362,13 @@ fn input(
 
 /// Ein fester Schritt. Vor dem ersten Boden unter dem Startpunkt geschieht
 /// nichts.
-fn step(time: Res<Time>, mas: MoveAndSlide, body: Res<PlayerBody>, mut player: ResMut<Player>) {
+fn step(
+    time: Res<Time>,
+    clock: Res<Clockwork>,
+    mas: MoveAndSlide,
+    body: Res<PlayerBody>,
+    mut player: ResMut<Player>,
+) {
     if !player.ready {
         let from = player.walk.foot + Vec3::Y * 0.5;
         let filter = SpatialQueryFilter::default();
@@ -373,11 +389,11 @@ fn step(time: Res<Time>, mas: MoveAndSlide, body: Res<PlayerBody>, mut player: R
     player.prev = player.walk.foot;
     let report = walk_step(
         &mas,
-        &body.shape,
+        &body.0,
         &mut player.walk,
         input,
         time.delta(),
-        &body.cfg,
+        &walk_config(clock.x1),
     );
     if report.reset {
         // Sonst zöge die Kamera in einem Schritt durch die Welt.
@@ -412,6 +428,7 @@ fn camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::args::{Args, X1_STEPS};
     use crate::bridge::{BridgePlugin, Content, CurrentScene, Sim};
     use crate::focus::{FocusPlugin, followed_foot};
     use crate::keys::KeysPlugin;
@@ -618,6 +635,47 @@ mod tests {
                     assert!(off <= speed / 64.0 + 0.001, "{off} m bei {n} statt {n0}");
                 }
             }
+        }
+    }
+
+    /// Ohne `--x1` geht der Spieler bitgleich wie immer.
+    #[test]
+    fn kennwerte_ohne_vergleich() {
+        assert_eq!(
+            walk_config(Clockwork::new(TimeScale::X1).x1),
+            WalkConfig::default()
+        );
+    }
+
+    /// In jeder Vergleichsstufe legt der Spieler je gerechnetem Tick denselben
+    /// Weg zurück wie das Nenntempo der Bewohner, rennend das Doppelte. Die Taste
+    /// `X` wirkt mitten im Gehen.
+    #[test]
+    fn spieler_folgt_der_stufe() {
+        for (run, want) in [(false, 0.0625), (true, 0.125)] {
+            let mut app = view_app(60.0, true);
+            app.world_mut().resource_mut::<Clockwork>().compare(20);
+            on_street(&mut app);
+            if run {
+                key(&mut app, KeyCode::ShiftLeft, true);
+            }
+            key(&mut app, KeyCode::KeyW, true);
+            for x1 in X1_STEPS {
+                assert_eq!(clock(&app).x1, x1);
+                // Zurück an den Anfang, damit die Straße reicht; Tempo bleibt.
+                app.world_mut().resource_mut::<Player>().walk.foot = STREET;
+                frames(&mut app, 60);
+                let (foot, tick) = (player(&app).walk.foot, now(&app));
+                frames(&mut app, 8 * 60);
+                let way = player(&app).walk.foot.distance(foot);
+                let ticks = now(&app) - tick;
+                let per_tick = way / ticks as f32;
+                eprintln!("{x1} Ticks/s, rennt {run}: {way:.3} m in {ticks} Ticks");
+                assert!((per_tick / want - 1.0).abs() < 0.01, "{per_tick} m je Tick");
+                assert!(ticks.abs_diff(8 * u64::from(x1)) <= 1, "{ticks}");
+                tap(&mut app, KeyCode::KeyX);
+            }
+            assert_eq!(clock(&app).x1, X1_STEPS[0], "nach 1:15 wieder 1:10");
         }
     }
 
@@ -989,6 +1047,70 @@ mod tests {
         let last = lines.last().unwrap();
         assert_eq!(last.tick, sim.now());
         assert_eq!(last.entry, ReplayEntry::Hash(sim.state_hash()));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    /// Eine Fahrt mit `--x1` und Wechseln per Taste `X` spielt sich aus der Datei
+    /// genauso nach: Im Protokoll stehen nur Ticks, die Stufe kommt darin nicht
+    /// vor. Auf der Straße, mit Bewohnern in LOD 0 und einem Hash unterwegs.
+    #[test]
+    fn aufnahme_mit_x1_replay() {
+        let start = SimTime::at(1, 7, 38) + 20 * SimTime::TICKS_PER_SECOND;
+        let args = Args::default();
+        let checksum = city_content::content_checksum(crate::content_dir(&args)).unwrap();
+        let name = format!("fahrt-x1-{}.jsonl", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        for x1 in [20, 30] {
+            let _ = std::fs::remove_file(&path);
+            let mut app = view_app_with(60.0, true, false, |app| {
+                // Die Welt des Spiels, mit Navigation.
+                let (content, mut sim, scenario) = crate::load(&args, start).unwrap();
+                let mut clock = Clockwork::new(TimeScale::X1);
+                clock.compare(x1);
+                let header = recorder::header(&scenario, checksum, start).unwrap();
+                let out = Box::new(recorder::create(&path).unwrap());
+                let command = recorder::replay_command(&path, None);
+                let recorder =
+                    Recorder::begin(&path, command, out, &header, &mut clock, &mut sim).unwrap();
+                clock.focus = crate::focus::FocusWish::at(STREET, &content.layout);
+                clock.set_scale(&mut sim, TimeScale::X1);
+                app.insert_resource(recorder)
+                    .insert_resource(clock)
+                    .insert_resource(content)
+                    .insert_resource(Sim(sim))
+                    .add_plugins(RecorderPlugin);
+            });
+            on_street(&mut app);
+            key(&mut app, KeyCode::KeyW, true);
+            let mut seen = Vec::new();
+            for _ in 0..4 {
+                let (from, per_second) = (now(&app), clock(&app).x1);
+                frames(&mut app, 150);
+                let ticks = now(&app) - from;
+                assert!(
+                    ticks.abs_diff(5 * u64::from(per_second) / 2) <= 1,
+                    "{ticks}"
+                );
+                seen.push(per_second);
+                tap(&mut app, KeyCode::KeyX);
+            }
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen, X1_STEPS);
+            // `Last` läuft noch in diesem Frame, dort endet die Aufnahme.
+            app.world_mut().write_message(AppExit::Success);
+            app.update();
+            assert_eq!(app.should_exit(), Some(AppExit::Success));
+
+            let sim = &app.world().resource::<Sim>().0;
+            assert!(sim.lod_stats().promotions > 0, "niemand in LOD 0");
+            let text = std::fs::read_to_string(&path).unwrap();
+            let report =
+                city_headless::replay::replay(text.as_bytes(), registry(), checksum).unwrap();
+            assert_eq!(report.divergence, None);
+            assert_eq!(report.hashes, 3, "Anfang, 07:40 und Ende");
+            assert_eq!(report.last_equal, Some(sim.now()));
+        }
         std::fs::remove_file(&path).unwrap();
     }
 
