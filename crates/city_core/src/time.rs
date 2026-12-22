@@ -41,15 +41,22 @@ impl SimTime {
     }
 
     /// Liest `"2 04:00"` oder `"2 04:00:30"`: Spieltag ab 1 wie in der Anzeige,
-    /// dann die Uhrzeit.
+    /// dann die Uhrzeit. Minuten und Sekunden brauchen zwei Ziffern, damit
+    /// `"2 4:5"` nicht still zu 04:05 wird.
     pub fn parse_day_clock(text: &str) -> Option<Self> {
         let (day, clock) = text.trim().split_once(' ')?;
-        let day = day.parse::<u64>().ok()?.checked_sub(1)?;
+        // `parse` allein nähme auch ein Vorzeichen an.
+        let number = |text: &str| {
+            let digits = text.bytes().all(|b| b.is_ascii_digit());
+            digits.then(|| text.parse::<u64>().ok()).flatten()
+        };
+        let sixtieth = |text: &str| number(text).filter(|&v| text.len() == 2 && v < 60);
+        let day = number(day)?.checked_sub(1)?;
         let mut parts = clock.trim_start().split(':');
-        let mut part = |limit: u64| parts.next()?.parse::<u64>().ok().filter(|&v| v < limit);
-        let (hour, minute) = (part(24)?, part(60)?);
+        let hour = number(parts.next()?).filter(|&v| v < 24)?;
+        let minute = sixtieth(parts.next()?)?;
         let second = match parts.next() {
-            Some(text) => text.parse::<u64>().ok().filter(|&v| v < 60)?,
+            Some(text) => sixtieth(text)?,
             None => 0,
         };
         if parts.next().is_some() {
@@ -164,6 +171,7 @@ mod tests {
         let parse = SimTime::parse_day_clock;
         assert_eq!(parse("1 00:00"), Some(SimTime::ZERO));
         assert_eq!(parse("2 04:00"), Some(SimTime::at(1, 4, 0)));
+        assert_eq!(parse("2 4:00"), Some(SimTime::at(1, 4, 0)));
         assert_eq!(parse(" 2  04:00:30 "), Some(SimTime::at(1, 4, 0) + 60));
         assert_eq!(
             parse("15 23:59:59"),
@@ -182,6 +190,13 @@ mod tests {
             "2 04:00:",
             "2 04:00:00:00",
             "2 04:00 Uhr",
+            "2 4:5",
+            "2 04:000",
+            "2 04:00:5",
+            "+2 04:00",
+            "2 +4:00",
+            "2 04:+5",
+            "2 04:00:+5",
             "zwei 04:00",
             "18446744073709551615 04:00",
         ] {
