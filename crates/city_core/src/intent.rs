@@ -186,11 +186,14 @@ mod tests {
             (359.996, 0.0),
             (360.0, 0.0),
             (725.25, 5.25),
+            // Als `f32` genau 999 999 995 904°; in Hundertstelgrad zu groß für
+            // eine 32-Bit-Zahl.
+            (1.0e12, 144.0),
+            (-1.0e12, -144.0),
         ] {
             assert_eq!(angles(raw, 0.0)[0], f32::to_bits(want), "Yaw {raw}°");
         }
-        // Riesige Winkel laufen nicht über; der Rest liegt im Bereich.
-        for raw in [f32::MAX, f32::MIN, 1.0e12, -1.0e12] {
+        for raw in [f32::MAX, f32::MIN] {
             let yaw = f32::from_bits(angles(raw, 0.0)[0]);
             assert!((-180.0..180.0).contains(&yaw), "Yaw {raw}° → {yaw}°");
         }
