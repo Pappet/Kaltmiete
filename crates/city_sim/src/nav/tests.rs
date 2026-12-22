@@ -3,7 +3,7 @@ use crate::ai::{KnownPlaces, Location, agent_access};
 use crate::body::MAX_MM_PER_TICK;
 use crate::events::{EventKind, SimEvent, deliver_event_for_test};
 use crate::execution::{
-    AbortReason, BeginOutcome, TaskChoice, abort_for_test, begin_task, schedule_wake,
+    AbortReason, BeginOutcome, TaskChoice, TaskEventKind, abort_for_test, begin_task, schedule_wake,
 };
 use crate::objects::{ActiveInteraction, InteractionContext, ObjectIndex, ObjectState};
 use crate::queues::settle_queues;
@@ -30,8 +30,11 @@ const BAKER: AgentId = AgentId(100);
 const HANDOVER: &str = "counter.handover";
 const STAND_IN_LINE: &str = "test.stand_in_line";
 const SERVE: &str = "test.serve_counter";
+const WAIT: &str = "test.wait_in_shop";
+const LOCKED_OUT: &str = "test.locked_out";
 
-/// Anstehen an der Theke und Bedienen, beide nie Kandidaten der Aktionswahl.
+/// Anstehen an der Theke, Bedienen, Warten ohne Slot und ein Weg zur Bäckerei
+/// mit offener Kompensation, nie Kandidaten der Aktionswahl.
 const TASKS: &str = r#"
 #![enable(implicit_some)]
 TasksFile(
@@ -55,6 +58,27 @@ TasksFile(
                 Interact(id: "counter.handover", at: "$counter"),
             ],
             max_duration: Minutes(120),
+        ),
+        Task(
+            id: "test.wait_in_shop",
+            inputs: ["counter"],
+            advertises: { "duty": 40 },
+            allowed_in: ["eat"],
+            steps: [
+                Wait(until: ObjectFlag("$counter", "broken", true), timeout: Minutes(60)),
+            ],
+            max_duration: Minutes(120),
+        ),
+        Task(
+            id: "test.locked_out",
+            inputs: ["tap", "shop"],
+            advertises: { "hunger": 40 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "faucet.drink", at: "$tap", compensate: Test("$tap")),
+                Interact(id: "test.breakfast", at: "$shop", discharges: ["$tap"]),
+            ],
+            max_duration: Hours(3),
         ),
     ],
 )
@@ -284,6 +308,12 @@ fn len_mm(a: [i32; 3], b: [i32; 3]) -> u64 {
     LegPath::new(SimTime(0), 1, vec![a, b], vec![None], None, None).total_mm()
 }
 
+fn step_all(sim: &mut SimWorld, ticks: u64) {
+    for _ in 0..ticks {
+        sim.step();
+    }
+}
+
 /// Läuft bis `until` und prüft in jedem Tick: Der Körper springt nicht.
 fn step_smoothly(sim: &mut SimWorld, mut until: impl FnMut(&SimWorld) -> bool) {
     let limit = sim.now() + SimTime::TICKS_PER_HOUR;
@@ -358,7 +388,7 @@ fn start_am_koerper() {
     let stopped = body(&sim);
     assert_eq!((stopped.leg.as_ref(), stopped.tile), (None, street));
     quiet(&mut sim, ID, entity);
-    sim.step();
+    step_all(&mut sim, 3 * REST_CHECK_TICKS);
     assert_eq!(body(&sim), stopped);
 
     // Ins Bad: zurück durch die Haustür, dann durch die Badtür.
@@ -725,7 +755,17 @@ fn abgleich_zaehlt() {
         .entity_mut(entity)
         .insert((Location { place: p.street }, bath));
     go_to_counter(&mut sim, entity);
-    assert_eq!(sim.nav_stats().resyncs, 1);
+    let stats = sim.nav_stats();
+    assert_eq!((stats.resyncs, stats.stuck()), (1, 1));
+    assert_eq!(
+        stats.last_stuck,
+        Some(Stuck {
+            at: sim.now(),
+            agent: ID,
+            place: p.street,
+            kind: StuckKind::Resync,
+        })
+    );
     let nav = sim.world().resource::<Nav>();
     let at = nav.standpoint(ID, nav.geometry.place(p.street).unwrap());
     let leg = body(&sim).leg.unwrap();
@@ -733,20 +773,210 @@ fn abgleich_zaehlt() {
     assert_eq!(leg.tiles[0], Some(tile(p.street)));
 }
 
-/// Findet das Backend keinen Weg, geht der Körper gerade; das zählt.
+/// Backend, in dem die Fläche um den Zugangspunkt der Theke gesperrt ist, von
+/// `z0` bis 1 800 mm.
+fn verstellt(z0: i32) -> StraightBackend {
+    StraightBackend {
+        blocked: vec![BED],
+        cut_off: vec![[6_500, z0, 7_500, 1_800]],
+    }
+}
+
+/// Ist der Zugangspunkt verstellt, geht der Körper zu einem begehbaren Punkt
+/// daneben und von dort zum Slot, ebenso auf dem Rückweg. Die Interaktion
+/// läuft, nichts gilt als Festhänger, und die Simulation bleibt gleich.
+#[test]
+fn verstellter_slot_versetzt() {
+    let run = |full: bool| {
+        let (mut sim, entity, p) = fixture(verstellt(1_200), |_, _| ());
+        if full {
+            sim.set_full_for_test(ID).unwrap();
+            go_to_counter(&mut sim, entity);
+            step_smoothly(&mut sim, |s| location(s, entity) == p.street);
+            let leg = body(&sim).leg.unwrap();
+            on_mesh(&leg);
+            step_smoothly(&mut sim, |s| body(s).at_slot == Some(COUNTER_SLOT));
+            assert!(sim.world().get::<ActiveInteraction>(entity).is_some());
+            assert_eq!(body(&sim).pos_mm, [7_000, 0, 1_000]);
+            let stats = sim.nav_stats();
+            assert_eq!((stats.displaced, stats.stuck()), (1, 0));
+
+            finish(&mut sim, entity);
+            sim.step();
+            let leg = body(&sim).leg.unwrap();
+            on_mesh(&leg);
+            step_smoothly(&mut sim, |s| body(s).leg.is_none());
+            assert_eq!(body(&sim).pos_mm, standpoint(&sim, p.bakery));
+            let stats = sim.nav_stats();
+            assert_eq!((stats.displaced, stats.stuck()), (2, 0));
+            assert_eq!(stats.last_stuck, None);
+        } else {
+            go_to_counter(&mut sim, entity);
+        }
+        sim.run_until(SimTime::at(0, 9, 0), true);
+        sim.state_hash_masked()
+    };
+    // Jeder Punkt auf dem Netz liegt außerhalb der abgeschnittenen Fläche.
+    fn on_mesh(leg: &LegPath) {
+        let on = leg.tiles.iter().zip(leg.points_mm.windows(2));
+        for (_, ends) in on.filter(|(tile, _)| tile.is_some()) {
+            for &[x, _, z] in ends {
+                let inside = (6_501..7_500).contains(&x) && (1_201..1_800).contains(&z);
+                assert!(!inside, "{ends:?} in {leg:?}");
+            }
+        }
+    }
+    assert_eq!(run(true), run(false));
+}
+
+/// Wohin der Körper versetzt wird, steht im Hash; die Zähler nicht.
+#[test]
+fn versetzt_im_hash() {
+    let run = |z0| {
+        let (mut sim, entity, p) = fixture(verstellt(z0), |_, _| ());
+        sim.set_full_for_test(ID).unwrap();
+        go_to_counter(&mut sim, entity);
+        step_smoothly(&mut sim, |s| location(s, entity) == p.street);
+        assert_eq!(sim.nav_stats().displaced, 1);
+        sim
+    };
+    let (mut near, mut far) = (run(1_200), run(900));
+    assert_eq!(near.state_hash_masked(), far.state_hash_masked());
+    assert_ne!(near.state_hash(), far.state_hash());
+
+    let mut counted = run(1_200);
+    let mut stats = counted.world_mut().resource_mut::<NavStats>();
+    stats.displaced += 1;
+    stats.late += 1;
+    stats.last_stuck = Some(Stuck {
+        at: SimTime(0),
+        agent: ID,
+        place: PlaceId(1),
+        kind: StuckKind::Late,
+    });
+    assert_eq!(counted.state_hash(), near.state_hash());
+}
+
+/// Ist auch der Umkreis des Zugangspunkts zu, geht der Körper gerade; das zählt
+/// als Festhänger mit Ort, Agent und Zeit.
 #[test]
 fn unerreichbar_ersatz() {
     let backend = StraightBackend {
-        // Zugangspunkt der Theke.
-        cut_off: vec![[6_500, 1_200, 7_500, 1_800]],
+        cut_off: vec![[5_900, 400, 8_100, 2_600]],
         ..Default::default()
     };
-    let (mut sim, entity, _) = fixture(backend, |_, _| ());
+    let (mut sim, entity, p) = fixture(backend, |_, _| ());
     sim.set_full_for_test(ID).unwrap();
     go_to_counter(&mut sim, entity);
+    step_smoothly(&mut sim, |s| location(s, entity) == p.street);
+    let depart = body(&sim).leg.unwrap().depart;
     step_smoothly(&mut sim, |s| body(s).at_slot == Some(COUNTER_SLOT));
     let stats = sim.nav_stats();
-    assert_eq!((stats.fallbacks, stats.resyncs), (1, 0));
+    assert_eq!((stats.fallbacks, stats.resyncs, stats.displaced), (1, 0, 0));
+    assert_eq!(
+        stats.last_stuck,
+        Some(Stuck {
+            at: depart,
+            agent: ID,
+            place: p.bakery,
+            kind: StuckKind::Fallback,
+        })
+    );
+}
+
+/// Neben einer verstellten Tür geht der Körper bis zum nächsten begehbaren
+/// Punkt, dann aber ohne Netz durch das Hindernis. Das ist eine Ersatzstrecke,
+/// kein versetztes Ziel.
+#[test]
+fn verstellte_tuer_ist_ersatz() {
+    let backend = StraightBackend {
+        cut_off: vec![[1_500, 3_300, 2_500, 3_900]],
+        ..Default::default()
+    };
+    let (mut sim, entity, p) = fixture(backend, |geo, p| {
+        let ends = [
+            (Some(p.living), [2_000, 0, 3_600]),
+            (Some(p.street), [2_000, 0, 4_400]),
+        ];
+        geo.portals[1] = portal(1, EdgeKind::Door, (p.living, p.street), &ends);
+    });
+    sim.set_full_for_test(ID).unwrap();
+    go_to_counter(&mut sim, entity);
+    let leg = body(&sim).leg.unwrap();
+    let through = [[2_000, 0, 3_100], [2_000, 0, 4_400]];
+    let door = leg.points_mm.windows(2).position(|w| w == through);
+    assert_eq!(leg.tiles[door.expect("neben der Tür")], None, "{leg:?}");
+    let stats = sim.nav_stats();
+    assert_eq!((stats.fallbacks, stats.displaced), (1, 0));
+    let stuck = stats.last_stuck.map(|s| (s.place, s.kind));
+    assert_eq!(stuck, Some((p.living, StuckKind::Fallback)));
+}
+
+/// Versetzt wird höchstens um 1 m: Liegt der nächste begehbare Punkt weiter
+/// weg, ist es eine Ersatzstrecke.
+#[test]
+fn versetzt_nur_in_der_naehe() {
+    let run = |half: i32| {
+        let backend = StraightBackend {
+            blocked: vec![[7_000 - half, 400, 7_000 + half, 1_500 + half]],
+            ..Default::default()
+        };
+        let (mut sim, entity, p) = fixture(backend, |_, _| ());
+        sim.set_full_for_test(ID).unwrap();
+        go_to_counter(&mut sim, entity);
+        step_smoothly(&mut sim, |s| location(s, entity) == p.street);
+        let stats = sim.nav_stats();
+        (stats.displaced, stats.fallbacks)
+    };
+    assert_eq!(run(900), (1, 0));
+    assert_eq!(run(1_300), (0, 1));
+}
+
+/// Ein Umweg über eine ferne Tür: Kommt der Körper mehr als 360 Ticks nach der
+/// Simulation an, zählt das als Festhänger, genau 360 noch nicht.
+#[test]
+fn spaeter_koerper_zaehlt() {
+    let far_door = |geo: &mut NavGeometry, p: &Places, z: i32| {
+        let far = [2_000, 0, z];
+        let ends = [(Some(p.living), far), (Some(p.street), far)];
+        geo.portals[1] = portal(1, EdgeKind::Door, (p.living, p.street), &ends);
+    };
+    let (sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+    let ticks = {
+        let places = sim.world().resource::<PlaceIndex>();
+        places.edge_ticks(p.living, p.street).unwrap()
+    };
+    // Kleinste Entfernung der Tür, bei der der Weg `lag` Ticks zu lange dauert.
+    let door_for = |lag: u64| {
+        let body = Body::standing(standpoint(&sim, p.living), 0, Some(tile(p.living)));
+        let (mut low, mut high) = (4_000, 100_000);
+        while low < high {
+            let z = i32::midpoint(low, high);
+            let mut geo = geometry(&p);
+            far_door(&mut geo, &p, z);
+            let nav = Nav::new(Arc::new(StraightBackend::default()), geo).unwrap();
+            let end = LegEnd::Standpoint;
+            let built = nav.build_leg(ID, &body, (p.living, p.street), end, sim.now(), |_| 1);
+            match built.unwrap().leg.total_mm().div_ceil(MAX_MM_PER_TICK) < ticks + lag {
+                true => low = z + 1,
+                false => high = z,
+            }
+        }
+        low
+    };
+    for (lag, late) in [(LATE_TICKS, 0), (LATE_TICKS + 1, 1)] {
+        let door = door_for(lag);
+        let (mut sim, entity, _) = fixture(StraightBackend::default(), |geo, p| {
+            far_door(geo, p, door);
+        });
+        sim.set_full_for_test(ID).unwrap();
+        go_to_counter(&mut sim, entity);
+        let stats = sim.nav_stats();
+        assert_eq!((stats.max_lag_ticks, stats.late), (lag, late));
+        let stuck = stats.last_stuck.map(|s| (s.place, s.kind));
+        assert_eq!(stuck, (late > 0).then_some((p.street, StuckKind::Late)));
+        assert_eq!(stats.stuck(), late);
+    }
 }
 
 /// Ein Umweg, den die Kantenzeit nicht kennt. Der Körper hält das
@@ -1277,6 +1507,342 @@ fn volle_schlange() {
     sim.step();
     step_smoothly(&mut sim, |s| body(s).leg.is_none());
     assert_eq!(body(&sim).pos_mm, standpoint(&sim, p.bakery));
+}
+
+/// Die Bäckerei wird abgeschlossen, während der Agent auf dem Weg zu ihr ist,
+/// und einen anderen Weg gibt es nicht: Der Task bricht mit `Unreachable` ab,
+/// seine Kompensation läuft genau einmal. Der Körper bleibt stehen, wo er ist,
+/// bis zur nächsten Aufgabe, und die Simulation bleibt gleich.
+#[test]
+fn verschlossen_ohne_umweg() {
+    let run = |full: bool| {
+        let (mut sim, entity, p) = fixture(StraightBackend::default(), |_, _| ());
+        let tap = object_id("ai_test", "tap");
+        sim.spawn_object(tap, "faucet", p.living).unwrap();
+        if full {
+            sim.set_full_for_test(ID).unwrap();
+        }
+        let choice = TaskChoice {
+            task_id: LOCKED_OUT.into(),
+            bindings: BTreeMap::from([
+                ("tap".to_owned(), Binding::Object(tap)),
+                ("shop".to_owned(), Binding::Place(p.bakery)),
+            ]),
+            first_target: None,
+        };
+        let access = agent_access(sim.world(), entity);
+        let outcome = begin_task(sim.world_mut(), ID, entity, choice, &access);
+        assert!(matches!(outcome, BeginOutcome::Interacting { .. }));
+        while !travels_to(&sim, entity, p.street) {
+            sim.step();
+        }
+        step_all(&mut sim, 40);
+        sim.set_place_locked(p.bakery, true);
+        let before = full.then(|| body(&sim));
+        while sim.world().get::<CurrentTask>(entity).is_some() {
+            sim.step();
+        }
+        quiet(&mut sim, ID, entity);
+        let events = sim.drain_task_events();
+        let count = |f: fn(&TaskEventKind) -> bool| events.iter().filter(|e| f(&e.kind)).count();
+        let aborted = |k: &_| matches!(k, TaskEventKind::Aborted(AbortReason::Unreachable));
+        let compensated = |k: &_| matches!(k, TaskEventKind::CompensationRan { .. });
+        assert_eq!((count(aborted), count(compensated)), (1, 1), "{events:?}");
+
+        let stopped = full.then(|| body(&sim));
+        step_all(&mut sim, 5 * REST_CHECK_TICKS);
+        if let Some(stopped) = stopped {
+            assert!(before.unwrap().leg.is_some());
+            assert_eq!(stopped.leg, None);
+            assert_eq!(body(&sim), stopped);
+            let stats = sim.nav_stats();
+            assert_eq!((stats.idle, stats.sidesteps, stats.stuck()), (0, 0, 0));
+        }
+        sim.run_until(SimTime::at(0, 9, 0), true);
+        sim.state_hash_masked()
+    };
+    assert_eq!(run(true), run(false));
+}
+
+/// Geht der Agent gerade nach `place`?
+fn travels_to(sim: &SimWorld, entity: Entity, place: PlaceId) -> bool {
+    let task = sim.world().get::<CurrentTask>(entity);
+    task.is_some_and(|t| matches!(t.phase, TaskPhase::Travelling { next, .. } if next == place))
+}
+
+/// Die ersten `n` Agenten ab `from` mit dem Standpunkt `home` in der Bäckerei.
+fn standing_at(p: &Places, home: [i32; 3], from: u32, n: usize) -> Vec<AgentId> {
+    let geo = geometry(p);
+    let bakery = geo.place(p.bakery).unwrap();
+    let ids = (from..).map(AgentId);
+    ids.filter(|&id| standpoint_mm(id, bakery) == home)
+        .take(n)
+        .collect()
+}
+
+/// `n` Agenten mit demselben Standpunkt, und dieser. Mitten im Raum, damit
+/// rundum Platz ist.
+fn same_standpoint(p: &Places, n: usize) -> ([i32; 3], Vec<AgentId>) {
+    let home = [8_000, 0, 2_000];
+    (home, standing_at(p, home, 1_000, n))
+}
+
+/// Backend, in dem rund um `[8000, 0, 2000]` nur der Punkt selbst begehbar ist.
+fn no_room() -> StraightBackend {
+    StraightBackend {
+        cut_off: vec![
+            [6_900, 900, 9_100, 1_900],
+            [6_900, 2_100, 9_100, 3_100],
+            [6_900, 1_800, 7_900, 2_200],
+            [8_100, 1_800, 9_100, 2_200],
+        ],
+        ..Default::default()
+    }
+}
+
+/// Lässt `id` ohne Slot in der Bäckerei warten: Er steht, ist aber beschäftigt.
+fn wait_in_shop(sim: &mut SimWorld, id: AgentId, entity: Entity) {
+    let counter = Binding::Object(object_id("ai_test", "counter"));
+    let _ = begin_task_as(sim, (id, entity), WAIT, "counter", counter);
+    assert!(sim.world().get::<CurrentTask>(entity).is_some());
+}
+
+/// Setzt den Körper ohne Weg nach `pos`.
+fn stand(sim: &mut SimWorld, entity: Entity, pos: [i32; 3], tile: TileId) {
+    let body = Body::standing(pos, 0, Some(tile));
+    sim.world_mut().entity_mut(entity).insert(body);
+}
+
+/// Stellt untätige Agenten mit Körper in die Bäckerei, in dieser Reihenfolge.
+fn idlers(sim: &mut SimWorld, p: &Places, ids: &[AgentId]) -> Vec<Entity> {
+    let known = home_known(sim);
+    let spawn = |&id: &AgentId| {
+        let entity = sim.spawn_agent(id);
+        sim.place_agent(entity, p.bakery, known.clone());
+        set_needs(sim, entity, &[]);
+        quiet(sim, id, entity);
+        sim.set_full_for_test(id).unwrap();
+        entity
+    };
+    ids.iter().map(spawn).collect()
+}
+
+fn points(sim: &SimWorld, ids: &[AgentId]) -> Vec<[i32; 3]> {
+    ids.iter().map(|&id| sim.body(id).unwrap().pos_mm).collect()
+}
+
+/// Mehrere Untätige mit demselben Standpunkt: Der mit der kleinsten `AgentId`
+/// bleibt, die übrigen weichen je einmal aus. Danach halten alle Abstand, und
+/// eine Stunde lang rührt sich keiner mehr.
+#[test]
+fn gleicher_standpunkt_weicht_aus() {
+    for n in [2, 5] {
+        let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+        let (home, ids) = same_standpoint(&p, n);
+        // Wer zuerst da ist, zählt nicht.
+        let arrived: Vec<AgentId> = ids.iter().rev().copied().collect();
+        idlers(&mut sim, &p, &arrived);
+        assert_eq!(points(&sim, &ids), vec![home; n]);
+        step_all(&mut sim, 3 * REST_CHECK_TICKS);
+        let at = points(&sim, &ids);
+        assert_eq!(at[0], home);
+        for (i, a) in at.iter().enumerate() {
+            assert!(len_mm(*a, home) <= SIDE_RADIUS_MM as u64, "{at:?}");
+            for b in &at[..i] {
+                assert!(len_mm(*a, *b) >= REST_GAP_MM as u64, "{at:?}");
+            }
+        }
+        step_all(&mut sim, SimTime::TICKS_PER_HOUR);
+        assert_eq!(points(&sim, &ids), at);
+        let stats = sim.nav_stats();
+        assert_eq!(stats.sidesteps, n as u64 - 1);
+        assert_eq!((stats.crowded, stats.idle, stats.stuck()), (0, 0, 0));
+    }
+}
+
+/// Wer etwas tut oder nach einem Abbruch abseits der Ruhepunkte steht, rührt
+/// sich nicht. Ihm weicht ein Untätiger auch mit kleinerer `AgentId` aus.
+#[test]
+fn untaetiger_weicht_stehenden_aus() {
+    fn run(change: impl Fn(&mut SimWorld, AgentId, Entity, [i32; 3])) -> (bool, bool) {
+        let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+        let (home, ids) = same_standpoint(&p, 2);
+        let entities = idlers(&mut sim, &p, &ids);
+        change(&mut sim, ids[1], entities[1], home);
+        let before = points(&sim, &ids)[1];
+        step_all(&mut sim, 3 * REST_CHECK_TICKS);
+        let at = points(&sim, &ids);
+        assert!(len_mm(at[0], at[1]) >= REST_GAP_MM as u64, "{at:?}");
+        assert_eq!(sim.nav_stats().sidesteps, 1);
+        (at[0] == home, at[1] == before)
+    }
+    let aside = |sim: &mut SimWorld, entity, by: [i32; 2], [x, y, z]: [i32; 3]| {
+        let tile = sim.world().get::<Body>(entity).unwrap().tile.unwrap();
+        stand(sim, entity, [x + by[0], y, z + by[1]], tile);
+    };
+    let waits = |sim: &mut SimWorld, id, entity, _| wait_in_shop(sim, id, entity);
+    let stranded = |sim: &mut SimWorld, _, entity, home| aside(sim, entity, [130, -70], home);
+    // Gegenprobe: An einem Ruhepunkt weicht der mit der größeren `AgentId`.
+    let rests = |sim: &mut SimWorld, _, entity, home| aside(sim, entity, [250, -250], home);
+    assert_eq!(run(waits), (false, true));
+    assert_eq!(run(stranded), (false, true));
+    assert_eq!(run(rests), (true, false));
+}
+
+/// Wen ein Abbruch stehen ließ, der bleibt auch dann, wenn jemand dicht neben
+/// ihm steht, der selbst nicht ausweicht (Notiz 0037).
+#[test]
+fn gestrandeter_bleibt_stehen() {
+    let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+    let (home, ids) = same_standpoint(&p, 2);
+    let entities = idlers(&mut sim, &p, &ids);
+    wait_in_shop(&mut sim, ids[0], entities[0]);
+    let aside = [home[0] + 130, 0, home[2] - 70];
+    stand(&mut sim, entities[1], aside, tile(p.bakery));
+    step_all(&mut sim, 5 * REST_CHECK_TICKS);
+    assert_eq!(points(&sim, &ids), [home, aside]);
+    let stats = sim.nav_stats();
+    assert_eq!((stats.sidesteps, stats.crowded), (0, 0));
+}
+
+/// Findet der mit der größeren `AgentId` keinen Platz, weicht der andere.
+#[test]
+fn wer_platz_hat_weicht() {
+    let backend = StraightBackend {
+        // Alle Punkte des Rechten, die weit genug vom Linken liegen.
+        cut_off: vec![
+            [7_400, 900, 9_600, 1_800],
+            [7_400, 2_200, 9_600, 3_100],
+            [8_600, 1_700, 9_600, 2_300],
+        ],
+        ..Default::default()
+    };
+    let (mut sim, _, p) = fixture(backend, |_, _| ());
+    let (home, mut ids) = same_standpoint(&p, 1);
+    ids.extend(standing_at(&p, [8_500, 0, 2_000], ids[0].raw(), 1));
+    idlers(&mut sim, &p, &ids);
+    assert_eq!(points(&sim, &ids), [home, [8_500, 0, 2_000]]);
+    step_all(&mut sim, SimTime::TICKS_PER_HOUR);
+    assert_eq!(points(&sim, &ids), [[7_750, 0, 2_000], [8_500, 0, 2_000]]);
+    // Nur die erste Suche des Rechten blieb ohne Ergebnis.
+    let stats = sim.nav_stats();
+    assert_eq!((stats.sidesteps, stats.crowded), (1, 1));
+}
+
+/// Geprüft wird alle 48 Ticks, und zwar erst, wenn alle Körper vorgerückt sind.
+/// Wer noch zu einer Aufgabe unterwegs ist, zählt nicht.
+#[test]
+fn ausweichen_im_prueftick() {
+    // Ticks bis zur Ankunft des anderen; ausgewichen wird immer nach 96.
+    for walk in [50, 2 * REST_CHECK_TICKS] {
+        let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+        let (home, ids) = same_standpoint(&p, 2);
+        let entities = idlers(&mut sim, &p, &ids);
+        wait_in_shop(&mut sim, ids[0], entities[0]);
+        let start = sim.now();
+        assert!(start.is_aligned(REST_CHECK_TICKS));
+        let path = vec![[9_000, 0, 3_500], home];
+        let here = Some(tile(p.bakery));
+        let leg = LegPath::new(start, walk, path, vec![here], here, None);
+        let mut comes = Body::standing([9_000, 0, 3_500], 0, here);
+        comes.start_leg(leg);
+        sim.world_mut().entity_mut(entities[0]).insert(comes);
+        while sim.body(ids[1]).unwrap().leg.is_none() {
+            assert_eq!(sim.nav_stats().sidesteps, 0);
+            sim.step();
+        }
+        let leg = sim.body(ids[1]).unwrap().leg.clone().unwrap();
+        assert_eq!(leg.depart, start + 2 * REST_CHECK_TICKS, "Ankunft {walk}");
+    }
+}
+
+/// Genau 600 mm sind genug, und durch eine Wand zählt niemand.
+#[test]
+fn abstand_genau_und_wand() {
+    let run = |home: [i32; 3], at: [i32; 3], place: fn(&Places) -> PlaceId| {
+        let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+        let ids = [AgentId(500), standing_at(&p, home, 1_000, 1)[0]];
+        let entities = idlers(&mut sim, &p, &ids);
+        wait_in_shop(&mut sim, ids[0], entities[0]);
+        stand(&mut sim, entities[0], at, tile(place(&p)));
+        step_all(&mut sim, 3 * REST_CHECK_TICKS);
+        sim.nav_stats().sidesteps
+    };
+    let home = [8_000, 0, 2_000];
+    assert_eq!(run(home, [8_600, 0, 2_000], |p| p.bakery), 0);
+    assert_eq!(run(home, [8_599, 0, 2_000], |p| p.bakery), 1);
+    let wall = [6_500, 0, 2_000];
+    assert_eq!(run(wall, [5_950, 0, 2_000], |p| p.bath), 0);
+    assert_eq!(run(wall, [6_050, 0, 2_000], |p| p.bakery), 1);
+}
+
+/// Ist nirgends Platz, räumt ein Untätiger seinen Slot trotzdem: Er geht zu
+/// seinem Standpunkt, auch wenn dort schon jemand steht. Beide bleiben dann.
+#[test]
+fn voller_raum_raeumt_den_slot() {
+    let (mut sim, _, p) = fixture(no_room(), |_, _| ());
+    let (home, ids) = same_standpoint(&p, 2);
+    let entities = idlers(&mut sim, &p, &ids);
+    let mut at_counter = Body::standing([7_000, 0, 1_000], 18_000, Some(tile(p.bakery)));
+    at_counter.at_slot = Some(COUNTER_SLOT);
+    sim.world_mut().entity_mut(entities[1]).insert(at_counter);
+    sim.step();
+    let leg = sim.body(ids[1]).unwrap().leg.clone().unwrap();
+    assert_eq!((leg.end_slot, leg.points_mm.last()), (None, Some(&home)));
+    // Beide suchen vergeblich, der andere sieht schon das Ziel des ersten.
+    let stats = sim.nav_stats();
+    assert_eq!((stats.idle, stats.sidesteps, stats.crowded), (1, 0, 2));
+    step_all(&mut sim, 5 * REST_CHECK_TICKS);
+    assert_eq!(points(&sim, &ids), [home; 2]);
+    let stats = sim.nav_stats();
+    assert_eq!((stats.idle, stats.sidesteps), (1, 0));
+    assert!(stats.crowded > 2);
+}
+
+/// Ausgewichen wird nur an einen Punkt, zu dem ein Weg führt. Gibt es keinen,
+/// bleibt der Agent stehen; das zählt.
+#[test]
+fn ausweichen_nur_auf_dem_netz() {
+    let run = |cut_off: Vec<[i32; 4]>| {
+        let backend = StraightBackend {
+            cut_off,
+            ..Default::default()
+        };
+        let (mut sim, _, p) = fixture(backend, |_, _| ());
+        let (home, ids) = same_standpoint(&p, 2);
+        idlers(&mut sim, &p, &ids);
+        step_all(&mut sim, 3 * REST_CHECK_TICKS / 2);
+        let at = points(&sim, &ids)[1];
+        let stats = sim.nav_stats();
+        let moved = [at[0] - home[0], at[2] - home[2]];
+        (moved, stats.sidesteps, stats.crowded > 0)
+    };
+    assert_eq!(run(vec![]), ([-500, -500], 1, false));
+    // Links hinten ist zu, dann ganz hinten, dann rundum.
+    let near = [7_100, 1_100, 7_600, 1_600];
+    assert_eq!(run(vec![near]), ([500, -500], 1, false));
+    let back = [6_900, 900, 9_100, 1_600];
+    assert_eq!(run(vec![back]), ([-500, 500], 1, false));
+    assert_eq!(run(no_room().cut_off), ([0, 0], 0, true));
+}
+
+/// Steht am Standpunkt schon jemand, geht auch der mit der kleineren `AgentId`
+/// vom Slot gleich zu einem freien Ruhepunkt.
+#[test]
+fn vom_slot_zum_freien_ruhepunkt() {
+    let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+    let (home, ids) = same_standpoint(&p, 2);
+    let entities = idlers(&mut sim, &p, &ids);
+    let mut at_counter = Body::standing([7_000, 0, 1_000], 18_000, Some(tile(p.bakery)));
+    at_counter.at_slot = Some(COUNTER_SLOT);
+    sim.world_mut().entity_mut(entities[0]).insert(at_counter);
+    step_all(&mut sim, 1);
+    let leg = sim.body(ids[0]).unwrap().leg.clone().unwrap();
+    assert_eq!(leg.points_mm.last(), Some(&[7_500, 0, 1_500]));
+    step_all(&mut sim, 5 * REST_CHECK_TICKS);
+    assert_eq!(points(&sim, &ids), [[7_500, 0, 1_500], home]);
+    let stats = sim.nav_stats();
+    assert_eq!((stats.idle, stats.sidesteps, stats.crowded), (1, 0, 0));
 }
 
 /// Der Nächste belegt den Slot, den ein Untätiger gerade frei gemacht hat: Nie

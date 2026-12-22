@@ -60,7 +60,8 @@ use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AbortReason, AccountId, BenefitStats, BlockHardness, BlockKind, CurrentTask, DayPlans,
     GoodsCounters, Households, ItemLocation, ItemStatus, Items, KnownPlaces, Ledger, LodStats,
-    ObjectIndex, PlaceIndex, ReturnCause, Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
+    NavStats, ObjectIndex, PlaceIndex, ReturnCause, Role, SimWorld, SmartObject, StuckKind,
+    TaskEvent, TaskEventKind,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -142,21 +143,40 @@ pub struct LodMetrics {
     /// Größter Verzug eines Körpers hinter der Simulation, in Ticks seit dem
     /// Start.
     pub max_lag_ticks: u64,
+    /// Wege, die Körper an diesem Tag gingen, auf Kanten und im Raum zu einem
+    /// Slot.
+    pub walks: u64,
+    /// Festhänger dieses Tages (Issue #121): Körper gingen durch Wände,
+    /// sprangen oder kamen weit nach ihrem Agenten an.
+    pub stuck: u64,
+    /// Unerreichbare Anfänge und Ziele, durch einen Punkt daneben ersetzt.
+    pub displaced: u64,
+    /// Wege Untätiger, die jemandem auswichen.
+    pub sidesteps: u64,
 }
 
 impl LodMetrics {
     /// Kennzahlen des Tages, an dessen Beginn die Zähler auf `before` standen.
-    fn since(before: &LodStats, sim: &SimWorld) -> Self {
-        let now = sim.lod_stats();
+    fn since((before, nav_before): &(LodStats, NavStats), sim: &SimWorld) -> Self {
+        let (now, nav) = (sim.lod_stats(), sim.nav_stats());
         Self {
             full_ticks: now.full_ticks - before.full_ticks,
             promotions: now.promotions - before.promotions,
             demotions: now.demotions - before.demotions,
             promoted_en_route: now.promoted_en_route - before.promoted_en_route,
             max_promote_offset_mm: now.max_promote_offset_mm,
-            max_lag_ticks: sim.nav_stats().max_lag_ticks,
+            max_lag_ticks: nav.max_lag_ticks,
+            walks: walks(&nav) - walks(nav_before),
+            stuck: nav.stuck() - nav_before.stuck(),
+            displaced: nav.displaced - nav_before.displaced,
+            sidesteps: nav.sidesteps - nav_before.sidesteps,
         }
     }
+}
+
+/// Wege der Körper seit dem Start, ohne die Untätiger.
+const fn walks(stats: &NavStats) -> u64 {
+    stats.edges + stats.inner
 }
 
 /// Instandhaltung am Ende eines Spieltags (Issue #54, Entwurf 9.1). Zähler
@@ -731,6 +751,10 @@ impl Report {
                     ("lod0_aufgestuft_unterwegs", lod.promoted_en_route),
                     ("lod0_abstand_max_mm", lod.max_promote_offset_mm),
                     ("lod0_verzug_max_ticks", lod.max_lag_ticks),
+                    ("lod0_wege", lod.walks),
+                    ("lod0_festhaenger", lod.stuck),
+                    ("lod0_versetzt", lod.displaced),
+                    ("lod0_ausgewichen", lod.sidesteps),
                 ] {
                     row(d.day, metric, "", value.to_string());
                 }
@@ -978,6 +1002,20 @@ pub(crate) fn run_with_hook(
     let mut need_streaks: BTreeMap<(usize, AgentId, String), u64> = BTreeMap::new();
     let mut violations: Vec<Violation> = Vec::new();
     let mut hashes = Vec::new();
+    let no_unreachable = config.expectations.contains(&Expectation::NoUnreachable);
+    let min_walks: Vec<u32> = config
+        .expectations
+        .iter()
+        .filter_map(|e| match e {
+            Expectation::NoStuckBodies { min_walks_per_day } => Some(*min_walks_per_day),
+            _ => None,
+        })
+        .collect();
+    let place_key = |place: PlaceId| -> String {
+        let mut layouts = config.districts.iter();
+        let key = layouts.find_map(|d| registry.district_layout(d)?.place_key(place));
+        key.map_or_else(|| format!("{place:?}"), str::to_owned)
+    };
 
     let critical: Vec<(Vec<String>, f32, u64)> = config
         .expectations
@@ -1041,7 +1079,7 @@ pub(crate) fn run_with_hook(
         .collect();
     let mut repair_checked = sim.now();
     let mut lod_days: Vec<LodMetrics> = Vec::new();
-    let mut lod_before = sim.lod_stats();
+    let mut lod_before = (sim.lod_stats(), sim.nav_stats());
 
     let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
     let end = SimTime::at(config.days, 0, 0);
@@ -1071,6 +1109,9 @@ pub(crate) fn run_with_hook(
                 &mut aborts,
             );
             wait_stats.observe(&ev);
+            if no_unreachable {
+                violations.extend(check_unreachable(&ev, &label, &object_keys));
+            }
             if uses_shelter_with_home(&sim, &shelter, &ev) {
                 *shelter_with_home.entry(ev.at.day()).or_default() += 1;
             }
@@ -1207,7 +1248,12 @@ pub(crate) fn run_with_hook(
             repair_checked = now;
             maintenance_days.push(maintenance);
             lod_days.push(LodMetrics::since(&lod_before, &sim));
-            lod_before = sim.lod_stats();
+            for &min in &min_walks {
+                let (before, stats) = (&lod_before.1, sim.nav_stats());
+                let found = check_stuck_bodies(before, &stats, min, now, &label, &place_key);
+                violations.extend(found);
+            }
+            lod_before = (sim.lod_stats(), sim.nav_stats());
         }
     }
     // „Reparaturzeit“ am Laufende: offene gemeldete Defekte (9.2).
@@ -1392,7 +1438,9 @@ pub(crate) fn run_with_hook(
             | Expectation::MoneyConservation
             | Expectation::ItemConservation
             | Expectation::ClosingTime { .. }
-            | Expectation::RepairTime { .. } => {}
+            | Expectation::RepairTime { .. }
+            | Expectation::NoUnreachable
+            | Expectation::NoStuckBodies { .. } => {}
             Expectation::OpeningTime { max_delay_minutes } => {
                 check_opening(
                     config,
@@ -1438,6 +1486,78 @@ pub fn check_money_conservation(before: &Ledger, after: &Ledger, day: u64) -> Op
              {gap} ohne Gegenbuchung"
         ),
     })
+}
+
+/// Erreichbarkeit: Bricht der Task eines Bewohners mit „Ziel unerreichbar“ ab,
+/// ist das ein Verstoß; das Objekt am Ziel nennt er, soweit das Ereignis es
+/// kennt. Andere Ereignisse und Gründe zählen nicht.
+fn check_unreachable(
+    ev: &TaskEvent,
+    label: &impl Fn(AgentId) -> String,
+    object_keys: &BTreeMap<ObjectId, String>,
+) -> Option<Violation> {
+    let hit = ev.kind == TaskEventKind::Aborted(AbortReason::Unreachable);
+    let target = ev.object_id.and_then(|object| object_keys.get(&object));
+    let target = target.map_or_else(String::new, |key| format!(": `{key}`"));
+    hit.then(|| Violation {
+        day: ev.at.day() + 1,
+        at: ev.at,
+        agent: Some(label(ev.agent)),
+        rule: Expectation::NoUnreachable.rule().into(),
+        message: format!("`{}` bricht ab, Ziel unerreichbar{target}", ev.task_id),
+    })
+}
+
+/// Festhänger des Spieltags, der um `end` endet und an dessen Beginn die Zähler
+/// auf `before` standen: ein Verstoß für alle zusammen, mit Ort, Agent und Zeit
+/// des letzten, und einer, wenn Körper weniger als `min_walks` Wege gingen.
+fn check_stuck_bodies(
+    before: &NavStats,
+    stats: &NavStats,
+    min_walks: u32,
+    end: SimTime,
+    label: &impl Fn(AgentId) -> String,
+    place_key: &impl Fn(PlaceId) -> String,
+) -> Vec<Violation> {
+    let rule = Expectation::NoStuckBodies {
+        min_walks_per_day: min_walks,
+    };
+    let violation = |at, agent, message| Violation {
+        day: end.day(),
+        at,
+        agent,
+        rule: rule.rule().into(),
+        message,
+    };
+    let mut out = Vec::new();
+    let stuck = stats.stuck() - before.stuck();
+    if stuck > 0 {
+        let (at, agent, last) = match stats.last_stuck {
+            Some(s) => {
+                let what = match s.kind {
+                    StuckKind::Fallback => "kein Weg",
+                    StuckKind::Resync => "umgesetzt",
+                    StuckKind::Late => "zu spät",
+                };
+                let last = format!("; zuletzt {what} in `{}`", place_key(s.place));
+                (s.at, Some(label(s.agent)), last)
+            }
+            None => (end, None, String::new()),
+        };
+        let message = format!(
+            "{stuck} Festhänger: {} Ersatzstrecken, {} Abgleiche, {} Verspätungen{last}",
+            stats.fallbacks - before.fallbacks,
+            stats.resyncs - before.resyncs,
+            stats.late - before.late
+        );
+        out.push(violation(at, agent, message));
+    }
+    let walks = walks(stats) - walks(before);
+    if walks < u64::from(min_walks) {
+        let message = format!("Körper gehen {walks} Wege, erwartet sind mindestens {min_walks}");
+        out.push(violation(end, None, message));
+    }
+    out
 }
 
 /// Schlüssel eines Kontos im Report: `<viertel>/<einheit>` bei Betrieben.

@@ -37,18 +37,27 @@ pub(crate) fn pin(world: &mut World, id: AgentId) -> Result<(), LodError> {
 }
 
 /// Weg `from → to` ab dem Standpunkt in `from`, ohne Tempo-Klemme (Messung).
-/// `None` ohne Körperweg; dazu die Zahl der Ersatzstrecken.
+/// `None` ohne Körperweg; dazu die Zahl der Ersatzstrecken und der versetzten
+/// Enden.
 pub(crate) fn measured_leg(
     world: &World,
     id: AgentId,
     (from, to): (PlaceId, PlaceId),
     end: LegEnd,
     ticks: u64,
-) -> Option<(LegPath, u64)> {
+) -> Option<(LegPath, u64, u64)> {
     let nav = world.get_resource::<Nav>()?;
     let place = nav.geometry.place(from)?;
     let body = Body::standing(nav.standpoint(id, place), 0, Some(place.tile));
     let now = world.resource::<Clock>().now;
     let built = nav.build_leg(id, &body, (from, to), end, now, |_| ticks)?;
-    Some((built.leg, built.fallbacks))
+    Some((built.leg, built.fallbacks, built.displaced))
+}
+
+/// Alle Ruhepunkte des Agenten in `place`, in der Reihenfolge der Suche.
+pub(crate) fn rest_points(world: &World, id: AgentId, place: PlaceId) -> Option<Vec<[i32; 3]>> {
+    let nav = world.get_resource::<Nav>()?;
+    let place = nav.geometry.place(place)?;
+    let home = nav.standpoint(id, place);
+    Some(nav.rest_points(place, home, |_| true).collect())
 }

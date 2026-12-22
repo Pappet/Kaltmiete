@@ -81,8 +81,8 @@ pub use household::{
 pub use intents::{IntentError, SimInputs};
 pub use joint::{Joint, JointKey, JointMember, Joints, QueueRules};
 pub use nav::{
-    LOD0_BUDGET, LOD0_RADIUS_MM, LOD0_RELEASE_MM, LegEnd, LodError, LodStats, NavSetupError,
-    NavStats,
+    LATE_TICKS, LOD0_BUDGET, LOD0_RADIUS_MM, LOD0_RELEASE_MM, LegEnd, LodError, LodStats,
+    NavSetupError, NavStats, Stuck, StuckKind,
 };
 pub use needs::{ModifierSource, NeedModifiers, RateModifier};
 pub use objects::{
