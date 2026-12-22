@@ -2652,6 +2652,8 @@ dependencies = [
  "city_graybox",
  "city_nav",
  "city_nav_grid",
+ "city_save",
+ "city_scene",
  "city_sim",
  "serde",
  "serde_json",

@@ -19,12 +19,15 @@
 //! Startwert der drei Tage mit allen Bewohnern ändert `LOD0_SEED=42`.
 
 use city_content::{AccessContext, Registry};
-use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_core::geom::{mm_to_world, world_to_mm};
+use city_core::{AgentId, Intent, ObjectId, PlaceId, SimTime};
 use city_graybox::colliders::stair_ramps;
 use city_graybox::stairs::Stair;
 use city_nav::geometry::{NavGeometry, NavSlot, standpoint_mm};
+use city_nav::motion::point_on_leg;
 use city_nav::{EdgeKind, NavBackend, NavMeshData, TileId, Vec3};
 use city_nav_grid::{GridBackend, GridView};
+use city_scene::SceneLayout;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     ActiveInteraction, CurrentTask, Identity, LegEnd, LegPath, Location, LodError, NavStats,
@@ -47,6 +50,10 @@ const BAKER: &str = "Peter Schwarz";
 const MAX_STEP_MM: f64 = 125.0;
 /// Größter erlaubter Verzug eines Körpers hinter der Simulation (ohne Störung).
 const MAX_LAG_TICKS: u64 = 24;
+/// Dasselbe, wenn Körper mitten auf einer Kante entstehen: Dann reicht der Rest
+/// der Zeit oft nicht für den Weg um die Möbel. Aus Messungen (größter Wert 56,
+/// `wechsel_am_morgen` in `city_scene`), keine Regel.
+const MAX_LAG_EN_ROUTE_TICKS: u64 = 64;
 /// So viele Ticks darf ein Untätiger am Slot stehen: Die Aktionswahl nach dem
 /// Ende eines Tasks läuft erst im nächsten Tick und bei einem Fehlstart noch
 /// einmal im übernächsten.
@@ -60,6 +67,8 @@ const MAX_HEIGHT_MM: i32 = 80;
 struct City {
     registry: Registry,
     geo: NavGeometry,
+    /// Linien, auf denen die Ansicht Reisende in LOD 2 zeigt.
+    scene: SceneLayout,
     stairs: Vec<Stair>,
     meshes: BTreeMap<TileId, NavMeshData>,
     views: BTreeMap<TileId, GridView>,
@@ -99,6 +108,7 @@ fn city() -> &'static City {
             .map(|(p, i, k): (_, usize, usize)| (p.points[i].point_mm, p.points[k].point_mm))
             .collect();
         City {
+            scene: SceneLayout::from_registry(&registry, DISTRICT).unwrap(),
             registry,
             geo,
             stairs: gb.stairs,
@@ -270,6 +280,15 @@ enum Doing {
     Wait,
 }
 
+impl Doing {
+    fn slot(&self) -> Option<u32> {
+        match self {
+            Self::Interact { slot, .. } | Self::Await { slot } | Self::Queue { slot } => *slot,
+            Self::Idle | Self::Travel { .. } | Self::Wait => None,
+        }
+    }
+}
+
 /// Index der Slots nach Objekt.
 fn slot_index(object: ObjectId, slot: &str) -> Option<u32> {
     static INDEX: OnceLock<BTreeMap<(ObjectId, String), u32>> = OnceLock::new();
@@ -394,6 +413,8 @@ struct Track {
     doing: Doing,
     /// Ticks in Folge, die der Körper untätig an einem Slot steht.
     idle_at_slot: u64,
+    /// In diesem Tick aufgestuft.
+    fresh: bool,
 }
 
 impl Track {
@@ -459,6 +480,17 @@ struct Walk {
     max_height: i32,
     faults: Vec<String>,
     wall: Duration,
+    /// Größter erlaubter Verzug eines Körpers.
+    max_lag: u64,
+    /// Körper kommen und gehen mit der LOD-Zuweisung.
+    assigned: bool,
+    /// Aufstufungen in Ruhe, unterwegs und davon im Tick der Ankunft;
+    /// Abstufungen.
+    raised: [u64; 3],
+    dropped: u64,
+    /// Waagerechter Abstand in mm zwischen der Linie der Ansicht und dem
+    /// Beginn des Körpers, je Aufstufung unterwegs.
+    offsets: Vec<(f64, AgentId, PlaceId, PlaceId)>,
 }
 
 impl Walk {
@@ -485,6 +517,11 @@ impl Walk {
             max_height: 0,
             faults: Vec::new(),
             wall: Duration::ZERO,
+            max_lag: MAX_LAG_TICKS,
+            assigned: false,
+            raised: [0; 3],
+            dropped: 0,
+            offsets: Vec::new(),
         }
     }
 
@@ -514,6 +551,78 @@ impl Walk {
             place: place_of(&self.sim, id),
             doing: doing(&self.sim, id),
             idle_at_slot: 0,
+            fresh: false,
+        }
+    }
+
+    /// Reicht einen Intent für diesen Tick an beide Läufe.
+    fn push(&mut self, intent: Intent) {
+        for sim in [Some(&mut self.sim), self.twin.as_mut()]
+            .into_iter()
+            .flatten()
+        {
+            sim.push_intent(sim.now(), intent.clone()).unwrap();
+        }
+    }
+
+    /// Ort und Tätigkeit aller, die noch keinen Körper haben.
+    fn without_body(&self) -> Vec<(AgentId, PlaceId, Doing)> {
+        all_agents(&self.sim)
+            .into_iter()
+            .filter(|id| !self.tracks.contains_key(id))
+            .map(|id| (id, place_of(&self.sim, id), doing(&self.sim, id)))
+            .collect()
+    }
+
+    /// Beobachtet ab jetzt, wer im Tick `t` einen Körper bekam, und nicht mehr,
+    /// wer ihn verlor. `before` ist der Stand vor dem Tick: Daraus folgt, wo
+    /// der Körper beginnen muss.
+    fn follow_assignment(&mut self, t: SimTime, before: Vec<(AgentId, PlaceId, Doing)>) {
+        let c = city();
+        let had = self.tracks.len();
+        self.tracks.retain(|&id, _| self.sim.body(id).is_some());
+        self.dropped += (had - self.tracks.len()) as u64;
+        for (id, place, doing) in before {
+            let Some(body) = self.sim.body(id) else {
+                continue;
+            };
+            let slot = doing.slot();
+            let pos = match (&doing, slot) {
+                (Doing::Travel { next, arrival }, _) => {
+                    self.raised[1] += 1;
+                    if t == *arrival {
+                        self.raised[2] += 1;
+                    } else if edge_of(&self.sim, id) == Some((*next, *arrival)) {
+                        let cost = c.scene.edge(place, *next).unwrap().cost_ticks;
+                        let elapsed = cost - (*arrival - t);
+                        let line = c.scene.leg(id, place, *next).unwrap();
+                        let shown = point_on_leg(&line, elapsed as f32 / cost as f32);
+                        let [x, _, z] = world_to_mm(shown.position);
+                        let start = body.leg.as_ref().map_or(body.pos_mm, |l| l.points_mm[0]);
+                        let offset = dist([start[0], 0, start[2]], [x, 0, z]);
+                        self.offsets.push((offset, id, place, *next));
+                    }
+                    body.pos_mm
+                }
+                (_, Some(slot)) => {
+                    self.raised[0] += 1;
+                    c.slot(slot).point_mm
+                }
+                (_, None) => {
+                    self.raised[0] += 1;
+                    c.standpoint(id, place)
+                }
+            };
+            let track = Track {
+                pos,
+                leg: None,
+                at_slot: slot,
+                place,
+                doing,
+                idle_at_slot: 0,
+                fresh: true,
+            };
+            self.tracks.insert(id, track);
         }
     }
 
@@ -528,9 +637,13 @@ impl Walk {
     /// Ein Tick mit allen Prüfungen.
     fn step(&mut self) {
         let t = self.sim.now();
+        let before = self.assigned.then(|| self.without_body());
         let start = Instant::now();
         self.sim.step();
         self.wall += start.elapsed();
+        if let Some(before) = before {
+            self.follow_assignment(t, before);
+        }
         let ids: Vec<AgentId> = self.tracks.keys().copied().collect();
         for id in ids {
             self.observe(id, t);
@@ -653,7 +766,14 @@ impl Walk {
         }
         if let Some(leg) = new.leg.as_ref().filter(|_| started) {
             self.check_leg(id, t, leg, slot);
-            self.record_leg(id, t, leg, slot, old.bound_for(), &new);
+            // Wer im Tick seiner Ankunft aufstieg, geht die Kante noch zu Ende.
+            let arriving = match old.doing {
+                Doing::Travel { next, arrival } if old.fresh && t == arrival => {
+                    (new.place == next && leg.end_slot.is_some()).then_some(old.place)
+                }
+                _ => None,
+            };
+            self.record_leg(id, t, leg, (slot, old.bound_for()), arriving, &new);
         }
         // Wer nichts zu tun hat, macht seinen Slot frei.
         if new.doing == Doing::Idle && new.leg.is_none() && new.at_slot.is_some() {
@@ -729,19 +849,25 @@ impl Walk {
 
     /// Dauer eines neuen Wegs: Kante in der Zeit der Simulation, begrenzt auf
     /// 32 bis 120 mm je Tick; im Raum 16 Ticks je Meter. `bound` ist der
-    /// Slot, an dem der Körper vorher stand oder zu dem er ging.
+    /// Slot, an dem der Körper vorher stand oder zu dem er ging, `arriving` der
+    /// Ort, aus dem er eben ankam, wenn der Weg noch zu dieser Kante gehört.
     fn record_leg(
         &mut self,
         id: AgentId,
         t: SimTime,
         leg: &LegPath,
-        start_slot: Option<u32>,
-        bound: Option<u32>,
+        (start_slot, bound): (Option<u32>, Option<u32>),
+        arriving: Option<PlaceId>,
         now: &Track,
     ) {
         let len_mm = leg.total_mm();
         let took = leg.arrive - leg.depart;
-        if let Doing::Travel { next, arrival } = now.doing {
+        let edge = match (&now.doing, arriving) {
+            (&Doing::Travel { next, arrival }, _) => Some((now.place, next, arrival)),
+            (_, Some(from)) => Some((from, now.place, t)),
+            _ => None,
+        };
+        if let Some((from, next, arrival)) = edge {
             let ticks = arrival - t;
             let shortest = len_mm.div_ceil(120).max(1);
             let longest = (len_mm / 32).max(shortest);
@@ -749,12 +875,12 @@ impl Walk {
             if took != expected {
                 self.fault(id, t, format!("Kante dauert {took} statt {expected} Ticks"));
             }
-            let Some(portal) = city().geo.portal_between(now.place, next) else {
+            let Some(portal) = city().geo.portal_between(from, next) else {
                 return self.fault(id, t, "Weg auf einer Kante ohne Portal".into());
             };
             let walk = EdgeWalk {
                 agent: id,
-                from: now.place,
+                from,
                 to: next,
                 kind: portal.kind,
                 depart: t,
@@ -764,7 +890,7 @@ impl Walk {
                 start_slot,
                 end_slot: leg.end_slot,
             };
-            if walk.lag() > MAX_LAG_TICKS {
+            if walk.lag() > self.max_lag {
                 self.fault(
                     id,
                     t,
@@ -1443,6 +1569,88 @@ fn tramfahrt() {
     let (at, id, ..) = *walk.rides.iter().find(|r| r.3 == stop).unwrap();
     let next = walk.edges.iter().find(|e| e.agent == id && e.depart >= at);
     assert_eq!(next.unwrap().from, stop);
+}
+
+/// Ein Tag, an dem der Fokus jede Spielminute weiterzieht, durch alle Häuser
+/// und Außenorte (Issue #120). Wer unterwegs aufgestuft wird, beginnt neben
+/// dem Punkt, an dem ihn die Ansicht zeigte, und geht begehbar weiter; in Ruhe
+/// beginnt er am Slot oder Standpunkt. Orte und Ankünfte bleiben die von LOD 2.
+///
+/// Vorläufige Grenze (Frage an Peter): waagerecht in mindestens 99 % der Fälle
+/// unter 1 m, nie über 1,5 m.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn aufgestuft_unterwegs() {
+    let c = city();
+    let places = c.world();
+    let places = places.world().resource::<PlaceIndex>();
+    // Ein Ort je Haus und jeder Außenort.
+    let mut houses: BTreeSet<&str> = BTreeSet::new();
+    let stops: Vec<Intent> = (c.geo.places.iter())
+        .filter(|p| match &places.meta(p.place).unwrap().building_id {
+            Some(building) => houses.insert(building),
+            None => true,
+        })
+        .map(|p| {
+            let [x0, z0, x1, z1] = p.rect_mm;
+            let middle = [x0.midpoint(x1), p.floor_mm, z0.midpoint(z1)];
+            Intent::SetFocus {
+                position: mm_to_world(middle),
+            }
+        })
+        .collect();
+    println!("{} Häuser, {} Fokusorte", houses.len(), stops.len());
+
+    let start = SimTime::at(1, 0, 0);
+    let mut walk = Walk::new(c.world_with_nav());
+    walk.sim.run_until(start, true);
+    let mut twin = c.world();
+    twin.run_until(start, true);
+    walk.twin = Some(twin);
+    walk.assigned = true;
+    walk.max_lag = MAX_LAG_EN_ROUTE_TICKS;
+    let mut stops = stops.iter().cycle();
+    while walk.sim.now() < SimTime::at(2, 0, 0) {
+        if walk.sim.now().is_aligned(SimTime::TICKS_PER_MINUTE) {
+            walk.push(stops.next().unwrap().clone());
+        }
+        walk.step();
+    }
+
+    let (nav, lod) = (walk.stats(), walk.sim.lod_stats());
+    println!("{nav:?}\n{lod:?}");
+    let [resting, en_route, arriving] = walk.raised;
+    println!("aufgestuft: {resting} in Ruhe, {en_route} unterwegs, davon {arriving} bei Ankunft");
+    walk.offsets.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let near = walk.offsets.iter().filter(|o| o.0 < 1_000.0).count();
+    let [_, median, _] = min_median_max(walk.offsets.iter().map(|o| o.0));
+    println!(
+        "Abstand zur Linie der Ansicht: {near} von {} unter 1 m, Median {median:.0} mm, größte:",
+        walk.offsets.len()
+    );
+    for (offset, id, from, to) in walk.offsets.iter().take(5) {
+        println!("{offset:.0} mm {} → {} {id:?}", c.key(*from), c.key(*to));
+    }
+    let mut lags: Vec<&EdgeWalk> = walk.edges.iter().filter(|e| e.lag() > 0).collect();
+    lags.sort_by_key(|e| std::cmp::Reverse(e.lag()));
+    println!("{} Kanten mit Verzug, größte:", lags.len());
+    for e in lags.iter().take(5) {
+        println!("{} Ticks: {}", e.lag(), e.name());
+    }
+    walk.assert_clean();
+    assert_eq!(lod.promotions, resting + en_route);
+    assert_eq!(lod.promoted_en_route, en_route);
+    assert_eq!(lod.demotions, walk.dropped);
+    assert!(resting > 0 && en_route > 0 && walk.dropped > 0);
+    assert!(near * 100 >= walk.offsets.len() * 99);
+    let worst = walk.offsets[0].0;
+    assert!(worst <= 1_500.0, "{worst:.0} mm");
+    // Der Zähler der Simulation misst dasselbe (Ankünfte zählt nur er).
+    assert!(
+        lod.max_promote_offset_mm as f64 >= worst - 3.0,
+        "{worst:.0}"
+    );
+    assert!(lod.max_promote_offset_mm <= 1_500);
 }
 
 /// Rechenzeit (nur Ausgabe): ein Agent drei Tage und alle Bewohner einen Tag
