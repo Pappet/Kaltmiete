@@ -2690,6 +2690,8 @@ dependencies = [
 name = "city_nav_grid"
 version = "0.0.1"
 dependencies = [
+ "city_content",
+ "city_graybox",
  "city_nav",
  "proptest",
  "rmp-serde",

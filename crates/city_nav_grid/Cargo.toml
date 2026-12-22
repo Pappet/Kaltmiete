@@ -15,6 +15,11 @@ serde.workspace = true
 rmp-serde.workspace = true
 
 [dev-dependencies]
+# Abnahmetests auf `mini` (tests/mini_nav*.rs): Eingabe aus `city_graybox::nav_input`.
+# Nur Dev-Abhängigkeiten; `city_graybox` hängt seinerseits nur als
+# Dev-Abhängigkeit von dieser Crate ab.
+city_content.workspace = true
+city_graybox.workspace = true
 proptest.workspace = true
 
 [lints]
