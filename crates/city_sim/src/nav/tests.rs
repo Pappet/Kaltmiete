@@ -284,7 +284,7 @@ fn len_mm(a: [i32; 3], b: [i32; 3]) -> u64 {
 }
 
 /// Läuft bis `until` und prüft in jedem Tick: Der Körper springt nicht.
-fn step_smoothly(sim: &mut SimWorld, until: impl Fn(&SimWorld) -> bool) {
+fn step_smoothly(sim: &mut SimWorld, mut until: impl FnMut(&SimWorld) -> bool) {
     let limit = sim.now() + SimTime::TICKS_PER_HOUR;
     let mut last = body(sim).pos_mm;
     while !until(sim) {
@@ -344,8 +344,8 @@ fn walks_with_the_simulation_to_the_slot() {
     assert_eq!(run(true), run(false));
 }
 
-/// T9 (5), Q7: Abbruch in der zweiten Hälfte der Tür. Der Körper bleibt
-/// stehen; der nächste Weg beginnt dort und führt durch die Tür zurück.
+/// Abbruch in der zweiten Hälfte der Tür. Der Körper bleibt stehen, auch
+/// untätig; der nächste Weg beginnt dort und führt durch die Tür zurück.
 #[test]
 fn start_am_koerper() {
     let (mut sim, entity, p) = walker();
@@ -377,7 +377,7 @@ fn start_am_koerper() {
     assert_eq!(sim.nav_stats().resyncs, 0);
 }
 
-/// T1, T9 (3): Ein Ereignis unterbricht den Schlaf. `at_slot` bleibt; die
+/// Ein Ereignis unterbricht den Schlaf. `at_slot` bleibt; die
 /// nächste Kante beginnt mit der geraden Strecke zum Zugangspunkt, weil die
 /// Bettmitte nicht begehbar ist.
 #[test]
@@ -418,7 +418,7 @@ fn abbruch_am_slot() {
     assert_eq!((stats.fallbacks, stats.resyncs), (0, 0));
 }
 
-/// T6, T9: Der Slot ist bei Ankunft belegt, der Task bricht im Tick der
+/// Der Slot ist bei Ankunft belegt, der Task bricht im Tick der
 /// Ankunft ab. Der Körper steht trotzdem am Ende seines Wegs, und der nächste
 /// beginnt dort ohne Ersatzstrecke.
 #[test]
@@ -487,7 +487,65 @@ fn treppe_auf_und_ab() {
     assert_eq!(built.fallbacks, 0);
 }
 
-/// T9 (4): Abbruch mitten auf einem festen Stück. Der nächste Weg führt erst
+/// Wer nach einem Abbruch auf der Treppe steht und nach oben will, geht
+/// weiter hinauf, nicht erst hinunter zum Antritt: ob der Agent noch unten
+/// ist oder (abgebrochener Abstieg) noch oben. Nach unten führt der Weg direkt.
+#[test]
+fn auf_der_treppe_weiter_hinauf() {
+    let (sim, _, p) = fixture(StraightBackend::default(), with_stairs);
+    let [foot, top, edge, exit] = STAIRS;
+    let low = Some(tile(p.living));
+    let on_flight = [2_900, 2_400, 1_000];
+    let points = |start, from, to| {
+        let start = Body::standing(start, 0, low);
+        let built = plan(&sim, &start, from, to, LegEnd::Standpoint);
+        assert!(built.resync.is_none() && built.fallbacks == 0);
+        built.leg.points_mm
+    };
+    for from in [p.living, p.bath] {
+        let up = points(on_flight, from, p.bath);
+        assert_eq!(up[..4], [on_flight, top, edge, exit]);
+        // Auf dem oberen Stück, zwischen Lauf und Lochkante.
+        let up = points([3_300, 2_800, 1_000], from, p.bath);
+        assert!(!up.contains(&foot));
+    }
+    let down = points(on_flight, p.living, p.living);
+    assert_eq!(down.len(), 2);
+    // Auf ebenem Boden führt der Weg über den Antritt, auch wenn die Zelle
+    // etwas höher liegt.
+    let flat = [1_000, 80, 1_000];
+    assert_eq!(points(flat, p.living, p.bath)[..3], [flat, foot, top]);
+}
+
+/// Zwei Zugangspunkte am Bett, der erste ist abgeschnitten: Der Körper kommt
+/// und geht über den zweiten.
+#[test]
+fn zweiter_zugangspunkt() {
+    let run = |cut_off: Vec<[i32; 4]>| {
+        let backend = StraightBackend {
+            blocked: vec![BED],
+            cut_off,
+        };
+        let (sim, _, p) = fixture(backend, |geo, _| {
+            geo.slots[BED_SLOT as usize].access_mm = vec![[1_300, 1_000], [600, 2_100]];
+        });
+        let start = Body::standing([2_000, 0, 2_500], 0, Some(tile(p.living)));
+        let to_bed = plan(&sim, &start, p.living, p.living, LegEnd::Slot(BED_SLOT));
+        let in_bed = Body {
+            at_slot: Some(BED_SLOT),
+            ..Body::standing([600, 0, 1_000], 0, start.tile)
+        };
+        let away = plan(&sim, &in_bed, p.living, p.street, LegEnd::Standpoint);
+        assert_eq!((to_bed.fallbacks, away.fallbacks), (0, 0));
+        assert_eq!(away.leg.points_mm[2], HOME_DOOR);
+        [to_bed.leg.points_mm[1], away.leg.points_mm[1]]
+    };
+    assert_eq!(run(vec![]), [[1_300, 0, 1_000]; 2]);
+    let first = vec![[1_250, 900, 1_350, 1_100]];
+    assert_eq!(run(first), [[600, 0, 2_100]; 2]);
+}
+
+/// Abbruch mitten auf einem festen Stück. Der nächste Weg führt erst
 /// gerade zum nächsten begehbaren Punkt der zuletzt durchlaufenen Kachel.
 #[test]
 fn abbruch_auf_festem_stueck() {
@@ -532,12 +590,66 @@ fn abbruch_auf_festem_stueck() {
     assert!(next.fallbacks == 0 && next.resync.is_none());
 }
 
-/// T9 (5): Steht der Körper weder am Ort der Simulation noch daneben, wird er
+/// Der Körper liegt zwei Orte hinter dem Agenten, etwa nach verweigertem
+/// Eintritt und kurzen Kanten danach. Er geht durch die Orte dazwischen, statt
+/// zu springen.
+#[test]
+fn rueckweg_ueber_mehrere_orte() {
+    let (mut sim, entity, p) = walker();
+    let in_bath = Body::standing([5_000, 0, 1_000], 0, Some(tile(p.bath)));
+    // Bad → Wohnraum → Straße → Bäckerei.
+    let leg = plan(&sim, &in_bath, p.street, p.bakery, LegEnd::Standpoint);
+    assert!(leg.resync.is_none() && leg.fallbacks == 0);
+    let points = &leg.leg.points_mm;
+    assert_eq!(points[0], in_bath.pos_mm);
+    let doors: Vec<_> = [BATH_DOOR, HOME_DOOR, SHOP_DOOR]
+        .iter()
+        .map(|d| points.iter().position(|q| q == d).unwrap())
+        .collect();
+    assert!(doors.is_sorted());
+    // Liegt das Ziel auf dem Rückweg, endet er dort.
+    let leg = plan(&sim, &in_bath, p.street, p.living, LegEnd::Standpoint);
+    assert!(leg.resync.is_none() && !leg.leg.points_mm.contains(&HOME_DOOR));
+
+    sim.world_mut()
+        .entity_mut(entity)
+        .insert((Location { place: p.street }, in_bath));
+    go_to_counter(&mut sim, entity);
+    step_smoothly(&mut sim, |s| body(s).at_slot == Some(COUNTER_SLOT));
+    assert_eq!(sim.nav_stats().resyncs, 0);
+}
+
+/// Die Bäckerei schließt, während der Körper schon hinter ihrer Tür ist. Der
+/// Agent bleibt auf der Straße und geht danach ins Bett; der Körper kehrt ohne
+/// Sprung um.
+#[test]
+fn verweigerter_eintritt() {
+    let (mut sim, entity, p) = walker();
+    go_to_counter(&mut sim, entity);
+    let bakery = Some(tile(p.bakery));
+    step_smoothly(&mut sim, |s| body(s).tile == bakery);
+    sim.set_place_locked(p.bakery, true);
+    step_smoothly(&mut sim, |s| s.world().get::<CurrentTask>(entity).is_none());
+    assert_eq!(location(&sim, entity), p.street);
+    assert_eq!(body(&sim).tile, bakery);
+    set_needs(&mut sim, entity, &[("energy", 5.0)]);
+    let outcome = begin(&mut sim, entity, "bed.sleep", "bed");
+    assert!(matches!(outcome, BeginOutcome::Travelling { .. }));
+    assert!(body(&sim).leg.unwrap().points_mm.contains(&SHOP_DOOR));
+    step_smoothly(&mut sim, |s| body(s).at_slot == Some(BED_SLOT));
+    let stats = sim.nav_stats();
+    assert_eq!((stats.fallbacks, stats.resyncs), (0, 0));
+}
+
+/// Gibt es zu Fuß keinen Weg vom Körper zum Ort der Simulation, wird er
 /// gezählt umgesetzt.
 #[test]
 fn abgleich_zaehlt() {
-    let (mut sim, entity, p) = walker();
-    // Der Ort springt auf die Straße, der Körper steht im Bad: kein Portal.
+    let (mut sim, entity, p) = fixture(StraightBackend::default(), |geo, p| {
+        geo.pair_portal
+            .retain(|&((a, b), _)| a != p.bath && b != p.bath);
+    });
+    sim.set_full_for_test(ID).unwrap();
     let bath = Body::standing([5_000, 0, 1_000], 0, Some(tile(p.bath)));
     sim.world_mut()
         .entity_mut(entity)
@@ -551,7 +663,7 @@ fn abgleich_zaehlt() {
     assert_eq!(leg.tiles[0], Some(tile(p.street)));
 }
 
-/// T9 (6): Findet das Backend keinen Weg, geht der Körper gerade; das zählt.
+/// Findet das Backend keinen Weg, geht der Körper gerade; das zählt.
 #[test]
 fn unerreichbar_ersatz() {
     let backend = StraightBackend {
@@ -567,7 +679,7 @@ fn unerreichbar_ersatz() {
     assert_eq!((stats.fallbacks, stats.resyncs), (1, 0));
 }
 
-/// T8: Ein Umweg, den die Kantenzeit nicht kennt. Der Körper hält das
+/// Ein Umweg, den die Kantenzeit nicht kennt. Der Körper hält das
 /// Höchsttempo und kommt später an, die Simulation wartet nicht auf ihn. Die
 /// Folgekante beginnt am Körper und führt erst zu Ende durch die alte Tür.
 #[test]
@@ -599,7 +711,7 @@ fn klemme_haelt_das_hoechsttempo() {
     assert_eq!(sim.nav_stats().resyncs, 0);
 }
 
-/// T17: Eine Kante ohne Übergabepunkte (Tram) hat keinen Körperweg. Der
+/// Eine Kante ohne Übergabepunkte (Tram) hat keinen Körperweg. Der
 /// Körper bleibt stehen und ist bei der Ankunft am Standpunkt.
 #[test]
 fn kante_ohne_koerperweg() {
@@ -625,7 +737,51 @@ fn kante_ohne_koerperweg() {
     assert_eq!((stats.resyncs, stats.fallbacks, stats.edges), (0, 0, 1));
 }
 
-/// T17: Parken setzt den Körper mit um.
+/// Ein Ort ohne Kachel: Der Körper steht dort in keiner Kachel und an keinem
+/// Slot; auf dem Rückweg ist er wieder am Standpunkt.
+#[test]
+fn ort_ohne_kachel() {
+    let (mut sim, entity, p) = fixture(StraightBackend::default(), |geo, p| {
+        geo.places.retain(|q| q.place != p.bakery);
+        geo.tiles.retain(|t| t.place != p.bakery);
+        // Die Theke steht hier an der Straße: Der Körper kommt von einem Slot.
+        geo.slots[COUNTER_SLOT as usize].place = p.street;
+    });
+    sim.set_full_for_test(ID).unwrap();
+    go_to_counter(&mut sim, entity);
+    step_smoothly(&mut sim, |s| location(s, entity) == p.street);
+    let at_slot = Body {
+        at_slot: Some(COUNTER_SLOT),
+        ..Body::standing([7_000, 0, 5_000], 0, Some(tile(p.street)))
+    };
+    sim.world_mut().entity_mut(entity).insert(at_slot);
+    step_smoothly(&mut sim, |s| location(s, entity) == p.bakery);
+    let gone = body(&sim);
+    assert_eq!((gone.tile, gone.at_slot, gone.leg), (None, None, None));
+
+    abort_for_test(sim.world_mut(), entity, AbortReason::Interrupted);
+    set_needs(&mut sim, entity, &[("energy", 5.0)]);
+    let _ = begin(&mut sim, entity, "bed.sleep", "bed");
+    while location(&sim, entity) == p.bakery {
+        assert_eq!(body(&sim).tile, None);
+        sim.step();
+    }
+    assert_eq!(body(&sim).tile, Some(tile(p.street)));
+    assert_eq!(sim.nav_stats().resyncs, 0);
+}
+
+/// Ein Slot zählt nur, wenn er im Ort des Agenten liegt.
+#[test]
+fn slot_nur_am_eigenen_ort() {
+    let (sim, _, p) = walker();
+    let nav = sim.world().resource::<Nav>();
+    let bed = object_id("ai_test", "bed");
+    assert_eq!(nav.slot_at(bed, "sleep", p.living), Some(BED_SLOT));
+    assert_eq!(nav.slot_at(bed, "sleep", p.bath), None);
+    assert_eq!(nav.slot_at(bed, "sit", p.living), None);
+}
+
+/// Parken setzt den Körper mit um.
 #[test]
 fn parken_setzt_den_koerper() {
     let (mut sim, entity, p) = walker();
@@ -640,7 +796,7 @@ fn parken_setzt_den_koerper() {
     assert_eq!(sim.nav_stats().resyncs, 0);
 }
 
-/// T5: Der Zähler steigt nur beim Wechsel und fällt mit dem Agenten. Solange
+/// Der Zähler steigt nur beim Wechsel und fällt mit dem Agenten. Solange
 /// er nicht 0 ist, springt `run_until` nicht.
 #[test]
 fn full_count() {
@@ -660,7 +816,7 @@ fn full_count() {
     assert!(sim.schedule_runs() - runs < 50);
 }
 
-/// T5: Mit Körper ist jeder Tick ein Ereignis, sonst der nächste Termin. Der
+/// Mit Körper ist jeder Tick ein Ereignis, sonst der nächste Termin. Der
 /// Lauf mit und ohne Sprung ist gleich, auch mitten auf dem Weg.
 #[test]
 fn next_event_tick() {
@@ -686,7 +842,7 @@ fn next_event_tick() {
     assert_eq!(run(true), run(false));
 }
 
-/// T12: Ohne Navigation, ohne Kachel und unterwegs verweigert der Haken.
+/// Ohne Navigation, ohne Kachel und unterwegs verweigert der Haken.
 #[test]
 fn full_needs_nav() {
     let mut sim = busy_world(3, false);
@@ -711,7 +867,7 @@ fn full_needs_nav() {
     assert_eq!(sim.world().resource::<FullCount>().0, 0);
 }
 
-/// R5 und Austausch: Außerhalb des verlustfreien Bereichs und mit Körpern in
+/// Außerhalb des verlustfreien Bereichs und mit Körpern in
 /// der Welt lehnt `set_nav` ab.
 #[test]
 fn set_nav_checks() {
@@ -727,7 +883,7 @@ fn set_nav_checks() {
     assert!(sim.set_nav(backend(), geometry(&p)).is_ok());
 }
 
-/// T7, Q3: Slot im selben Raum. Die Interaktion beginnt sofort, der Körper
+/// Slot im selben Raum. Die Interaktion beginnt sofort, der Körper
 /// geht mit Nenntempo hin. Steht er schon dort, gibt es keinen neuen Weg.
 #[test]
 fn innenweg_zum_slot() {
@@ -764,7 +920,7 @@ fn spawn_baker(sim: &mut SimWorld, bakery: PlaceId) -> Entity {
     baker
 }
 
-/// T7: Beim Warten auf den Mitakteur geht der Körper schon zum Slot. Kommt
+/// Beim Warten auf den Mitakteur geht der Körper schon zum Slot. Kommt
 /// dieser, beginnt die Interaktion ohne neuen Weg.
 #[test]
 fn warten_auf_mitakteur() {
@@ -789,7 +945,7 @@ fn warten_auf_mitakteur() {
     assert_eq!(sim.nav_stats().inner, 1);
 }
 
-/// T18, Q9: Zwei stehen an, der Agent in LOD 0 kommt dazu. Seine letzte Kante
+/// Zwei stehen an, der Agent in LOD 0 kommt dazu. Seine letzte Kante
 /// endet am dritten Warteplatz; er rückt mit der Schlange vor und geht
 /// zuletzt an die Theke, ohne Sprung.
 #[test]
@@ -798,14 +954,8 @@ fn schlange_rueckt_vor() {
     let baker = spawn_baker(&mut sim, p.bakery);
     sim.set_full_for_test(ID).unwrap();
     let shop = Binding::Place(p.bakery);
-    for id in [2, 3].map(AgentId) {
-        let other = sim.spawn_agent(id);
-        let known = home_known(&sim);
-        sim.place_agent(other, p.bakery, known);
-        set_needs(&mut sim, other, &[]);
-        quiet(&mut sim, id, other);
-        let outcome = begin_task_as(&mut sim, (id, other), STAND_IN_LINE, "shop", shop);
-        assert!(matches!(outcome, BeginOutcome::Queued { .. }));
+    for id in [2, 3] {
+        queue_up(&mut sim, AgentId(id), p.bakery);
     }
     let outcome = begin_task_as(&mut sim, (ID, entity), STAND_IN_LINE, "shop", shop);
     assert!(matches!(outcome, BeginOutcome::Travelling { .. }));
@@ -832,4 +982,121 @@ fn schlange_rueckt_vor() {
     );
     let stats = sim.nav_stats();
     assert_eq!((stats.inner, stats.fallbacks, stats.resyncs), (3, 0, 0));
+}
+
+/// Stellt `id` in der Bäckerei an.
+fn queue_up(sim: &mut SimWorld, id: AgentId, bakery: PlaceId) -> Entity {
+    let other = sim.spawn_agent(id);
+    let known = home_known(sim);
+    sim.place_agent(other, bakery, known);
+    set_needs(sim, other, &[]);
+    quiet(sim, id, other);
+    let shop = Binding::Place(bakery);
+    let outcome = begin_task_as(sim, (id, other), STAND_IN_LINE, "shop", shop);
+    assert!(matches!(outcome, BeginOutcome::Queued { .. }));
+    other
+}
+
+/// Zwei kommen im selben Tick an die leere Schlange und haben denselben Platz
+/// vor Augen. Wer hinten landet, geht noch im Tick der Ankunft an seinen
+/// Platz.
+#[test]
+fn platz_steht_im_tick_der_ankunft_fest() {
+    let (mut sim, entity, p) = fixture(StraightBackend::default(), |_, _| ());
+    spawn_baker(&mut sim, p.bakery);
+    let first = AgentId(0);
+    let other = sim.spawn_agent(first);
+    let known = home_known(&sim);
+    sim.place_agent(other, p.living, known);
+    set_needs(&mut sim, other, &[]);
+    quiet(&mut sim, first, other);
+    sim.set_full_for_test(ID).unwrap();
+    let shop = Binding::Place(p.bakery);
+    for who in [(first, other), (ID, entity)] {
+        let outcome = begin_task_as(&mut sim, who, STAND_IN_LINE, "shop", shop);
+        assert!(matches!(outcome, BeginOutcome::Travelling { .. }));
+    }
+    step_smoothly(&mut sim, |s| location(s, entity) == p.bakery);
+    assert_eq!(sim.world().resource::<Queues>().position(ID), Some(1));
+    let leg = body(&sim).leg.unwrap();
+    assert_eq!(leg.end_slot, Some(W1 + 1));
+    assert_eq!(leg.depart + 1, sim.now());
+    step_smoothly(&mut sim, |s| body(s).at_slot == Some(W1 + 1));
+}
+
+/// Füllt sich die Schlange, während der Agent unterwegs ist, endet seine
+/// letzte Kante am letzten Warteplatz.
+#[test]
+fn volle_schlange() {
+    let (mut sim, entity, p) = fixture(StraightBackend::default(), |_, _| ());
+    spawn_baker(&mut sim, p.bakery);
+    sim.set_full_for_test(ID).unwrap();
+    let shop = Binding::Place(p.bakery);
+    let outcome = begin_task_as(&mut sim, (ID, entity), STAND_IN_LINE, "shop", shop);
+    assert!(matches!(outcome, BeginOutcome::Travelling { .. }));
+    for id in 2..=7 {
+        queue_up(&mut sim, AgentId(id), p.bakery);
+    }
+    step_smoothly(&mut sim, |s| location(s, entity) == p.street);
+    assert_eq!(body(&sim).leg.unwrap().end_slot, Some(W1 + 5));
+}
+
+/// Viele Abbrüche und verweigerte Eintritte an zufälligen Stellen, dazu eine
+/// Tür mit weitem Umweg, durch die der Körper bis zu zwei Orte zurückfällt: kein
+/// Sprung, kein Abgleich, keine Ersatzstrecke, und die Simulation bleibt gleich.
+#[test]
+fn zufaellige_stoerungen() {
+    let run = |full: bool| {
+        let backend = StraightBackend {
+            blocked: vec![BED],
+            ..Default::default()
+        };
+        let (mut sim, entity, p) = fixture(backend, |geo, p| {
+            let far = [2_000, 0, 25_000];
+            let ends = [(Some(p.living), far), (Some(p.street), far)];
+            geo.portals[1] = portal(1, EdgeKind::Door, (p.living, p.street), &ends);
+        });
+        if full {
+            sim.set_full_for_test(ID).unwrap();
+        }
+        let mut state = 1_u64;
+        let mut random = |n: u64| {
+            state = state.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
+            (state >> 33) % n
+        };
+        let (mut aborts, mut refused) = (0, 0);
+        for _ in 0..150 {
+            let _ = match random(2) {
+                0 => begin(&mut sim, entity, TEST_BREAKFAST, "counter"),
+                _ => begin(&mut sim, entity, "bed.sleep", "bed"),
+            };
+            let locked = random(2) == 0;
+            let place = [p.bakery, p.street][random(2) as usize];
+            sim.set_place_locked(place, locked);
+            let until = sim.now() + random(300);
+            let done =
+                |s: &SimWorld| s.now() >= until || s.world().get::<CurrentTask>(entity).is_none();
+            match full {
+                true => step_smoothly(&mut sim, done),
+                false => {
+                    while !done(&sim) {
+                        sim.step();
+                    }
+                }
+            }
+            sim.set_place_locked(place, false);
+            match sim.world().get::<CurrentTask>(entity) {
+                Some(_) => aborts += 1,
+                None => refused += 1,
+            }
+            abort_for_test(sim.world_mut(), entity, AbortReason::Interrupted);
+            quiet(&mut sim, ID, entity);
+        }
+        assert!(aborts > 50 && refused > 10, "{aborts} / {refused}");
+        let stats = sim.nav_stats();
+        assert_eq!((stats.fallbacks, stats.resyncs), (0, 0));
+        assert!(!full || stats.clamped_with_next > 0);
+        sim.state_hash_masked()
+    };
+    assert_eq!(run(true), run(false));
 }

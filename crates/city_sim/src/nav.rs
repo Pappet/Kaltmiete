@@ -7,11 +7,10 @@
 //! selbst.
 //!
 //! Neue Wege gibt es aus der Ausführung (`execution`): entlang einer Kante
-//! (Abfahrt, Folgekante, [`start_edge`]) und im Raum zum Slot einer Interaktion
-//! ([`walk_to_slot`]). Wer ansteht, rückt in [`advance_bodies`] mit der
-//! Schlange vor. Kanten ohne Übergabepunkte (Tram, Orte ohne Kachel)
-//! haben keinen Weg; der Körper wird bei der Ankunft umgesetzt
-//! ([`arrive_without_path`]).
+//! (Abfahrt, Folgekante, `start_edge`) und im Raum zum Slot einer Interaktion
+//! (`walk_to_slot`). Wer ansteht, rückt in `advance_bodies` mit der Schlange
+//! vor. Kanten ohne Übergabepunkte (Tram, Orte ohne Kachel) haben keinen Weg;
+//! der Körper wird bei der Ankunft umgesetzt (`arrive_without_path`).
 
 use crate::ai::{Location, PlaceIndex, Routes, agent_access};
 use crate::body::{Body, LegPath, MAX_COORD_MM, mm_to_world, world_to_mm};
@@ -24,8 +23,8 @@ use bevy_ecs::prelude::*;
 use city_content::StepDef;
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use city_nav::geometry::{NavGeometry, NavPlace, NavPortal, NavSlot, standpoint_mm};
-use city_nav::{NavBackend, NavError, NavMeshData, TileId, WALK_TICKS_PER_METER};
-use std::collections::BTreeMap;
+use city_nav::{EdgeKind, NavBackend, NavError, NavMeshData, TileId, WALK_TICKS_PER_METER};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use thiserror::Error;
 
@@ -73,6 +72,11 @@ pub(crate) struct Nav {
     slot_by_object: BTreeMap<(ObjectId, String), u32>,
 }
 
+/// Ab dieser Höhe über dem Antritt steht ein Körper auf der Treppe. Darunter
+/// kann er auch auf ebenem Boden stehen: Die Zellen eines Netzes liegen dort
+/// bis zu 80 mm neben der Bodenhöhe.
+const ON_STAIRS_MM: i32 = 100;
+
 /// Zahl der Agenten in LOD 0 (mit [`Body`]). Solange sie nicht 0 ist, springt
 /// `run_until` nicht. Nicht im Hash.
 #[derive(Resource, Clone, Copy, Debug, Default)]
@@ -93,7 +97,7 @@ pub struct NavStats {
     pub max_lag_ticks: u64,
     /// Stücke ohne Weg des Backends, gerade ersetzt.
     pub fallbacks: u64,
-    /// Körper, die nicht neben ihrem Ort lagen und umgesetzt wurden.
+    /// Körper ohne Weg zu ihrem Ort, die umgesetzt wurden.
     pub resyncs: u64,
     /// Wege, die mit dem Ende ihres Tasks unterwegs aufhörten.
     pub cut_short: u64,
@@ -162,6 +166,32 @@ impl Nav {
             .filter(|p| p.points.len() >= 2)
     }
 
+    /// Orte, durch die ein Körper von `start` nach `goal` geht, beide
+    /// eingeschlossen: die Folge mit den wenigsten Kanten mit Körperweg, unter
+    /// gleich kurzen die zuerst gefundene (`pair_portal` ist sortiert). `None`,
+    /// wenn es keine gibt, etwa weil nur eine Tram dazwischen liegt.
+    fn places_between(&self, start: PlaceId, goal: PlaceId) -> Option<Vec<PlaceId>> {
+        let pairs = &self.geometry.pair_portal;
+        let mut previous = BTreeMap::from([(start, start)]);
+        let mut open = VecDeque::from([start]);
+        while !previous.contains_key(&goal) {
+            let here = open.pop_front()?;
+            let first = pairs.partition_point(|&((from, _), _)| from < here);
+            let edges = pairs[first..].iter().map(|&(pair, _)| pair);
+            for (_, next) in edges.take_while(|&(from, _)| from == here) {
+                if !previous.contains_key(&next) && self.crossing(here, next).is_some() {
+                    previous.insert(next, here);
+                    open.push_back(next);
+                }
+            }
+        }
+        let mut route = vec![goal];
+        while route[0] != start {
+            route.insert(0, previous[&route[0]]);
+        }
+        Some(route)
+    }
+
     /// Standpunkt von `agent` auf dem Netz von `place`.
     fn standpoint(&self, agent: AgentId, place: &NavPlace) -> [i32; 3] {
         let p = standpoint_mm(agent, place);
@@ -200,39 +230,40 @@ impl Nav {
         ticks: impl FnOnce(u64) -> u64,
     ) -> Option<Built> {
         let (from_place, to_place) = (self.geometry.place(from)?, self.geometry.place(to)?);
-        let step = match from == to {
-            true => None,
-            false => Some(self.crossing(from, to)?),
-        };
-        // Der Körper kann hinter der Simulation liegen (Klemme) oder hinter
-        // dem Portal eines Orts stehen, den der Agent nicht betreten hat.
+        if from != to {
+            self.crossing(from, to)?;
+        }
+        // Der Körper kann hinter der Simulation liegen (Klemme) oder in einem
+        // Ort stehen, den der Agent nicht betreten hat. Er geht dann erst
+        // durch die Orte dazwischen; nur ohne solche Folge wird er umgesetzt.
         let mut start = body.clone();
         let mut resync = None;
-        let mut stages = Vec::new();
         let behind = body
             .tile
             .and_then(|t| self.place_by_tile.get(&t))
-            .and_then(|&place| self.crossing(place, from));
-        match body.tile {
-            Some(t) if t == from_place.tile => {
-                stages.extend(step.map(|p| (p, from_place.tile)));
-            }
-            Some(t) if t == to_place.tile => {}
-            Some(t) if behind.is_some() => {
-                stages.extend(behind.map(|p| (p, t)));
-                stages.extend(step.map(|p| (p, from_place.tile)));
-            }
-            _ => {
-                let at = self.standpoint(agent, from_place);
-                resync = Some((at, from_place.tile));
-                start.relocate(at, Some(from_place.tile));
-                stages.extend(step.map(|p| (p, from_place.tile)));
-            }
+            .and_then(|&place| self.places_between(place, from));
+        let mut route = behind.unwrap_or_else(|| {
+            let at = self.standpoint(agent, from_place);
+            resync = Some((at, from_place.tile));
+            start.relocate(at, Some(from_place.tile));
+            vec![from]
+        });
+        // Steht er schon im Zielort oder kommt er hindurch, bleibt er dort.
+        match route.iter().position(|&place| place == to) {
+            Some(i) => route.truncate(i + 1),
+            None => route.push(to),
         }
-        let mut stages: Vec<Stage> = stages
-            .into_iter()
-            .flat_map(|(portal, tile)| crossing_stages(portal, tile))
-            .collect();
+        let mut stages = Vec::new();
+        for pair in route.windows(2) {
+            let tile = self.geometry.place(pair[0])?.tile;
+            let portal = self.crossing(pair[0], pair[1])?;
+            let mut crossing = crossing_stages(portal, tile);
+            // Wer auf der Treppe steht, geht nicht erst hinunter zum Antritt.
+            if stages.is_empty() && is_on_stairs(&start, portal, tile) {
+                crossing.remove(0);
+            }
+            stages.extend(crossing);
+        }
         let (end_slot, targets) = match end {
             LegEnd::Standpoint => (None, vec![self.standpoint(agent, to_place)]),
             LegEnd::Slot(slot) => (Some(slot), self.access_points(slot)),
@@ -320,6 +351,16 @@ fn crossing_stages(portal: &NavPortal, from: TileId) -> Vec<Stage> {
         tile = p.tile;
     }
     out
+}
+
+/// Steht der Körper in der unteren Kachel `from` schon auf der Treppe, die
+/// `portal` hinaufführt?
+fn is_on_stairs(body: &Body, portal: &NavPortal, from: TileId) -> bool {
+    let foot = portal.points[0];
+    portal.kind == EdgeKind::Stairs
+        && foot.tile == Some(from)
+        && body.at_slot.is_none()
+        && body.pos_mm[1] > foot.point_mm[1] + ON_STAIRS_MM
 }
 
 /// Baut den Streckenzug eines Wegs.
@@ -603,10 +644,7 @@ impl Nav {
     fn put(&self, id: AgentId, body: &mut Body, place: PlaceId) {
         match self.geometry.place(place) {
             Some(p) => body.relocate(self.standpoint(id, p), Some(p.tile)),
-            None => {
-                body.leg = None;
-                body.tile = None;
-            }
+            None => body.relocate(body.pos_mm, None),
         }
     }
 }

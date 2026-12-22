@@ -30,7 +30,7 @@ fn max_step_mm(leg: &LegPath) -> u64 {
 mod leg_math {
     use super::*;
 
-    /// Issue #119, T8: Für jede Länge und jede Dauer gilt `arrive > depart`,
+    /// Issue #119: Für jede Länge und jede Dauer gilt `arrive > depart`,
     /// das Höchsttempo hält immer, das Mindesttempo ab 32 mm Länge. Eine
     /// Dauer dazwischen bleibt, wie die Simulation sie rechnet.
     #[test]
@@ -329,7 +329,7 @@ mod body_only_for_full {
         );
     }
 
-    /// Feste Kodierung nach T10, hier unabhängig ausgeschrieben.
+    /// Feste Kodierung im Hash, hier unabhängig ausgeschrieben.
     #[test]
     fn encoding_is_fixed() {
         let neg = |v: i64| v as u64;
