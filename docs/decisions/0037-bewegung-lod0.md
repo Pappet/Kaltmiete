@@ -121,7 +121,9 @@ Klemme.
 - **Q6 Treppe:** Der Körper verteilt die Zeit gleichmäßig über die ganze
   Treppenkante. **Abweichung vom Projektplan** (60 % der Gehgeschwindigkeit) nur
   in der Darstellung: Die Kantenzeit rechnet weiter mit 60 %.
-- **Q7 Abbruch:** Der Körper bleibt stehen, der nächste Weg beginnt dort.
+- **Q7 Abbruch:** Der Körper bleibt stehen, der nächste Weg beginnt dort. So
+  gilt es mitten auf der Kante; im Raum weicht die vorläufige Regel für
+  Untätige davon ab (nächster Abschnitt).
 - **Q8 Gate:** Serie „Bäcker-Morgen“ in LOD 0 und Tempo-Tabelle; keine Sprünge,
   keine Kapsel tief in Wand oder Möbel.
 - **Q9 Schlange:** Wartende stehen an ihrem Warteplatz, nicht am Standpunkt.
@@ -199,10 +201,10 @@ Diese drei Lesarten sind nicht festgelegt:
 begehbar oder erlaubtes festes Stück, Schritt ≤ 125 mm, Höhe ≤ 80 mm neben dem
 Boden, Dauer, Ankunft und Slot. Ein Innenweg ohne Slot ist nur erlaubt, wenn der
 Agent untätig ist und der Weg an seinem Standpunkt endet; untätig am Slot steht
-ein Körper höchstens 2 Ticks, und nie stehen zwei am selben Slot. Orte und Ankunftsticks vergleicht er mit einem
-LOD-2-Lauf daneben. Der Verzug darf in diesen Läufen höchstens 24 Ticks
-betragen (doppelter Messwert, keine Grenze der Simulation; mit künstlichen
-Abbrüchen wurden bis 234 gemessen). Läufe über drei
+ein Körper höchstens 2 Ticks, und nie stehen zwei am selben Slot. Orte und
+Ankunftsticks vergleicht er mit einem LOD-2-Lauf daneben. Der Verzug darf in
+diesen Läufen höchstens 24 Ticks betragen (doppelter Messwert, keine Grenze der
+Simulation; mit künstlichen Abbrüchen wurden bis 234 gemessen). Läufe über drei
 Tage mit allen Bewohnern laufen nur im Release, mit eigenem CI-Schritt.
 
 ### Messwerte
@@ -239,7 +241,7 @@ bleiben 251. 228-mal geht jemand auf seiner Kante an einem Besetzten vorbei
 (180 davon hinter der Bäckerei-Theke, sonst Fernseher und Kiosk-Stehtisch),
 14-mal auf dem Weg zum Nachbarslot, 9-mal als Untätiger auf dem Weg vom
 Fernseher weg. Abseits der Slots überwiegen zwei Untätige an benachbarten
-Standpunkten (49 483, wie in LOD 2) und Begegnungen auf der Kante (1752).
+Standpunkten (49 483, wie in LOD 2; in längeren Läufen auch auf demselben) und Begegnungen auf der Kante (1752).
 
 Seeds 42, 7 und 99: 23 / 29 / 23 Klemmen, gleicher größter Verzug, 0 Abgleiche.
 Dort greift auch die Untergrenze, 2 / 1 / 1 Mal zwischen Toilette und Sofa
@@ -308,7 +310,8 @@ Schwelle, geringere bis hohe Last):
 - **Wegkosten neu kalibrieren statt klemmen:** Sie sind seit 0039 festgelegt,
   und Slots und Möbel kennt der Ortsgraph auch danach nicht.
 - **Kanten nur bis zum Standpunkt, der Rest als Innenweg:** In der Sonde vor der
-  Umsetzung (noch vor der Möbelrunde) dauerten so 149 statt 36 Innenwege länger als ihre Interaktion.
+  Umsetzung (noch vor der Möbelrunde) dauerten so 149 statt 36 Innenwege länger
+  als ihre Interaktion.
 - **Bau-Radius 0,40 m gegen den Kontakt:** halbiert die begehbare Türbreite auf
   zwei Zellen.
 - **60 % nur auf dem Treppenlauf:** Der ebene Teil käme auf bis zu 3,04 m/s

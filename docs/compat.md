@@ -153,7 +153,8 @@ Messung nach F9 folgt in 3.9.
 Die Möbel kommen aus der automatischen Platzierung in `city_graybox`
 (Notiz 0035): je Objekt ein Quader in der Farbe seiner Möbelart (Schlafen,
 Sanitär, Küche, Sitzen, Laden, Heizung, Straße) mit einer dunklen Leiste oben
-an der Vorderseite. Sie folgen dem Stockwerk-Schnitt; in der Nähe (bis 15 m)
+an der Vorderseite. Quader, in denen jemand aufrecht steht (Dusche,
+Haltestellendach), sind durchscheinend (Notiz 0037). Die Möbel folgen dem Stockwerk-Schnitt; in der Nähe (bis 15 m)
 steht der Name des Objekttyps darüber, geschaltet mit Taste `L`. Eine
 Möbel-Beschriftung, die die eines Bewohners überdecken würde, entfällt;
 Punktobjekte ohne Quader (Warteschlange) sind nur mit den Slot-Markern
