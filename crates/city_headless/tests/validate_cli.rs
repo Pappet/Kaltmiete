@@ -34,7 +34,7 @@ fn shipped_content_validates_with_exit_code_zero() {
     let out = validate(&content_dir());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}");
-    assert!(stdout.contains("0 Fehler"), "{stdout}");
+    assert!(stdout.contains("0 Fehler, 0 Warnungen"), "{stdout}");
 }
 
 /// Kopie von `content/` unter `name`, in der Datei `file` verändert.
@@ -151,11 +151,13 @@ fn door_without_position_fails_with_rule_2() {
 
 /// Eine ungültige Grundfläche meldet die Ladeprüfung (Schema). Die Platzierung
 /// überspringt den Typ: kein Absturz, keine Folgebefunde (genau 1 Fehler).
+/// Genau 0,1 m ist zu schmal (Issue #140).
 #[test]
 fn invalid_footprint_is_one_schema_error() {
     for (name, width) in [
         ("validate_cli_footprint_negative", "-0.6"),
         ("validate_cli_footprint_huge", "1e9"),
+        ("validate_cli_footprint_nav_cell", "0.1"),
     ] {
         let dir = fixture_in(name, "objects.ron", |text| {
             text.replacen(

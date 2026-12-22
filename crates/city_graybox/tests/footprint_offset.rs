@@ -140,6 +140,83 @@ fn offset_acts_in_every_rotation() {
     }
 }
 
+/// Negativer Versatz (−0,15 | −0,1), Grundfläche in Objektkoordinaten
+/// x −0,65…0,35 m, z −0,4…0,2 m. Je Slot-Lage die Zugangspunkte in mm von Hand:
+/// `(Slot, Lage, Zugangspunkte, auf dem Objekt)`.
+#[allow(clippy::type_complexity)]
+const SLOT_CASES: [(&str, [i32; 2], &[[i32; 2]], bool); 6] = [
+    // Neben der Breite und zu nah: auf die Kante geklemmt, 0,35 m davor.
+    ("rechts", [800, 300], &[[350, 550]], false),
+    ("links", [-800, 300], &[[-650, 550]], false),
+    // Dahinter: zu nah bzw. weit genug weg.
+    ("hinten", [0, -500], &[[0, -750]], false),
+    ("weit", [-900, -900], &[[-900, -900]], false),
+    // Auf dem Objekt: vorn bzw. hinten, dann links und rechts.
+    (
+        "auf_vorn",
+        [100, 0],
+        &[[100, 550], [-1000, 0], [700, 0]],
+        true,
+    ),
+    (
+        "auf_hinten",
+        [100, -100],
+        &[[100, -750], [-1000, -100], [700, -100]],
+        true,
+    ),
+];
+
+/// Zugangspunkte hängen an der Kante der versetzten Grundfläche: vorn, hinten,
+/// neben der Breite und zu beiden Seiten, in allen vier Drehungen.
+#[test]
+fn access_follows_the_shifted_edges() {
+    let mut reg = registry();
+    let mut ty: ObjectType = reg.objects["stove"].clone();
+    ty.id = "skewed_back".into();
+    ty.footprint = Some(Footprint {
+        width: 1.0,
+        depth: 0.6,
+        height: 0.9,
+        offset: (-0.15, -0.1),
+    });
+    let template = ty.slots[0].clone();
+    ty.slots = SLOT_CASES
+        .iter()
+        .map(|&(id, [x, z], _, _)| {
+            let mut slot = template.clone();
+            slot.id = id.into();
+            slot.offset = (x as f32 / 1000.0, 0.0, z as f32 / 1000.0);
+            slot
+        })
+        .collect();
+    reg.objects.insert(ty.id.clone(), ty);
+    let (x, y) = (3_000, -3_000);
+    for rot in PoseDef::ROTATIONS {
+        // Drehung von Hand: 90° gegen den Uhrzeigersinn bringt vorn nach Osten.
+        let turn = |[ox, oz]: [i32; 2]| match rot {
+            0 => [x + ox, y + oz],
+            90 => [x + oz, y - ox],
+            180 => [x - ox, y - oz],
+            _ => [x - oz, y + ox],
+        };
+        let def = living(vec![object("obj", "skewed_back", Some((3.0, -3.0, rot)))]);
+        let (_, furn, _) = furnish(&reg, &def);
+        assert!(furn.findings.is_empty(), "rot {rot}: {:?}", furn.findings);
+        let slots = &furn.placements[0].slots;
+        assert_eq!(slots.len(), SLOT_CASES.len());
+        for (id, at_mm, access, on_object) in SLOT_CASES {
+            let slot = slots.iter().find(|s| s.slot == id).unwrap();
+            let [px, py] = turn(at_mm);
+            assert_eq!(slot.point_mm, [px, 0, py], "{id}, rot {rot}");
+            let want: Vec<_> = access.iter().map(|&a| turn(a)).collect();
+            assert_eq!(slot.access_mm, want, "{id}, rot {rot}");
+            let [ax, ay] = want[0];
+            let clearance = (!on_object).then(|| at([-300, -300, 300, 300], ax, ay));
+            assert_eq!(slot.clearance, clearance, "{id}, rot {rot}");
+        }
+    }
+}
+
 /// Regel 10 misst an der versetzten Grundfläche: bündig an der Innenfläche
 /// kein Befund, 1 mm weiter einer; je Wand und Drehung.
 #[test]

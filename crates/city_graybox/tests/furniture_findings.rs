@@ -259,7 +259,7 @@ fn overlapping_poses() {
 
 /// Mindestabstand 0,6 m (Issue #140): Zwei Herde stehen sich gegenüber. Bei
 /// y −1,984 m berühren sich die Freiquadrate an der Kante (y −2,992 m), das ist
-/// erlaubt; 10 mm näher überlappen sie, genau ein Befund je Paar.
+/// erlaubt; 1 mm näher überlappen sie, genau ein Befund je Paar.
 #[test]
 fn clearances_of_two_objects_must_not_overlap() {
     let facing = |y: f64| {
@@ -273,7 +273,7 @@ fn clearances_of_two_objects_must_not_overlap() {
     };
     let touching = facing(-1.984);
     assert!(touching.is_empty(), "{touching:#?}");
-    let found = facing(-1.994);
+    let found = facing(-1.985);
     assert_eq!(found.len(), 1, "{found:#?}");
     let f = &found[0];
     assert_eq!(

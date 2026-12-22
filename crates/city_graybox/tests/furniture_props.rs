@@ -9,6 +9,10 @@
 //! Türvorzone, Überlappung, Freiquadrate), jeder unerreichbare Slot und jedes unbegehbare
 //! Portal hat einen Befund; dieselbe Eingabe ergibt dasselbe Ergebnis.
 //!
+//! Zwei Content-Posen mit überlappenden Freiquadraten entstehen hier nur
+//! zufällig: Ohne die Prüfregel würde der Test nur in einem Teil der Läufe rot.
+//! Verlässlich sichern die Meldung die Fixtures in `furniture_findings.rs`.
+//!
 //! Die Zugangspunkte der Slots (`access_mm`) übernimmt das Orakel aus der
 //! Platzierung; Treppen und Außenzonen prüfen die Fixtures in
 //! `furniture_findings.rs`.

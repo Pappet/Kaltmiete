@@ -272,8 +272,8 @@ fn kiosk_customers_stay_in_front_of_the_counters() {
     }
 }
 
-/// Herd mit allen vier Drehungen: Der Slot `cook` liegt 0,7 m vor der Mitte
-/// (0,4 m vor der Front) und blickt zum Herd.
+/// Herd mit allen vier Drehungen: Der Slot `cook` liegt 0,7 m vor dem
+/// Ursprung (0,342 m vor der Front) und blickt zum Herd.
 #[test]
 fn slot_yaw_follows_rotation() {
     let reg = registry();
