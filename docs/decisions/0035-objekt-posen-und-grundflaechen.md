@@ -5,8 +5,8 @@
 - **Phase:** 3 (M3, Aufgabe 3.1b, Issue #116)
 - **Bezug:** 0010 (Möblierung und Belegung im Viertel-Format), 0020
   (Gebäude- und Content-Validator), 0033 (Graubox-Geometrie), 0034 (Brücke
-  und Darstellung); Entwurf M3: F6, F8, E15, E21; Nacharbeit Issue #137
-  und Versatz Issue #141 (Nachträge am Ende)
+  und Darstellung); Entwurf M3: F6, F8, E15, E21; Nacharbeit Issue #137,
+  Versatz Issue #141 und Mindestabstand Issue #140 (Nachträge am Ende)
 
 ## Kontext
 
@@ -74,12 +74,12 @@ eine Pose. Je Ort, Objekte nach Schlüssel, alles in ganzen mm:
 4. Ein Kandidat gilt, wenn die Grundfläche in der Innenfläche liegt, keine
    Türvorzone und keine Treppenzone schneidet, zu anderen Grundflächen 0,1 m
    Abstand hält, kein fremdes Freiquadrat (0,6 × 0,6 m vor einem Slot)
-   schneidet, die eigenen Freiquadrate frei bleiben und er **kein neues
-   Erreichbarkeitsproblem** schafft (Issue #137): Seine Slots sind von jedem
-   Portal aus erreichbar, und was vorher erreichbar war, bleibt es. Ohne
-   vorbestehendes Problem heißt das wie bisher: danach ist **jeder Slot des
-   Orts von jedem Portal aus erreichbar**. Regel 5 ist also schon in die
-   Platzierung eingebaut.
+   schneidet, die eigenen Freiquadrate frei bleiben und kein fremdes
+   schneiden (Issue #140) und er **kein neues Erreichbarkeitsproblem**
+   schafft (Issue #137): Seine Slots sind von jedem Portal aus erreichbar,
+   und was vorher erreichbar war, bleibt es. Ohne vorbestehendes Problem
+   heißt das wie bisher: danach ist **jeder Slot des Orts von jedem Portal
+   aus erreichbar**. Regel 5 ist also schon in die Platzierung eingebaut.
 5. **Rückfall:** ohne gültigen Kandidaten die Mitte der Innenfläche mit rot 0
    und ein Befund (Regel 10). Jedes Objekt mit Rechteck hat damit eine Pose.
 
@@ -123,7 +123,8 @@ wie im Entwurf, stellt fast alles an die Nordwand (im Nachbau vor #115 168
 von 186 Objekten); im Wohnzimmer stünden Wasserhahn, Kühlschrank, Heizkörper, Sofa,
 Herd und Fernseher in einer Reihe. Verteilt ergibt `mini` N 67, O 62, S 30,
 W 21 (seit den Maßen aus #137: N 68, O 62, S 29, W 21; mit dem Versatz aus
-#141: N 67, O 62, S 30, W 21). Beide Varianten sind
+#141: N 67, O 62, S 30, W 21; mit dem Mindestabstand aus #140: N 68, O 62,
+S 30, W 20). Beide Varianten sind
 gültig; die Regel ist gleich einfach und gleich deterministisch.
 
 **Ergebnis für `mini`:** 201 Objekte, 188 mit Pose (8 aus dem Content, 180
@@ -150,8 +151,9 @@ Zyklus. Die Befunde nutzen den `Finding`-Typ von `city_content`;
   widersprechen; das Quadrat statt des Kreises ist etwas strenger.
 - Regel 10 als `Rule::Placement`: Grundfläche außerhalb der Innenfläche, in
   einer Türvorzone (0,8 m ab Wandfläche frei) oder Treppenzone,
-  Überlappungen, Freiquadrat in einer fremden Grundfläche, einer Türvorzone
-  oder (seit #137) einer Treppenzone, Rückfall-Pose: Fehler. Typ mit Modell
+  Überlappungen, Freiquadrat in einer fremden Grundfläche, einer Türvorzone,
+  (seit #137) einer Treppenzone oder (seit #140) einem Freiquadrat eines
+  anderen Objekts, Rückfall-Pose: Fehler. Typ mit Modell
   ohne Grundfläche: Warnung, das Objekt wird als Punkt platziert. Ein
   Freiquadrat außerhalb der Innenfläche hat keinen eigenen Befund; sein
   Zugangspunkt ist dann nie begehbar, und Regel 5 meldet den Slot. Das gilt,
@@ -326,10 +328,8 @@ Festgelegt hat Peter:
      Slots begehbar bleiben; die Erreichbarkeit prüft sie nicht (vorher fiel
      jedes Objekt ohne Pose in den Rückfall).
 
-   Freiquadrate verschiedener Objekte dürfen sich überlappen; weder die
-   Automatik noch die Prüfung vergleicht sie miteinander (im Kiosk:
-   Heizkörper neben dem Kunden-Slot von Theke 1, Stehtisch 1 neben dem
-   Kassierer-Slot; offene Frage an Peter, ob ein Mindestabstand gilt).
+   Freiquadrate verschiedener Objekte durften sich bis #140 überlappen;
+   seitdem gilt ein Mindestabstand (dritter Nachtrag).
 
 Technisch mitgenommen: Freiquadrat in einer Treppenzone ist ein Befund zu
 Regel 10 (wie in der Automatik); Tasten `C` und `M` blenden auch die
@@ -370,3 +370,33 @@ zentriert; die Modelle bleiben unverändert.
   West- an die Südwand (zwischen Theke 1 und Lagertür), weil sein Slot
   5,6 cm neben der Mitte der Grundfläche liegt. Die Brotregale stehen auf
   x 0,35 (Modellrücken bündig).
+
+## Nachtrag: Issue #140, Mindestabstand
+
+**Festgelegt (Peter, 2026-12-22):** Zugangspunkte verschiedener Objekte halten
+0,6 m Mindestabstand: Ihre Freiquadrate im selben Raum überlappen nicht. Der
+Validator meldet Verstöße, die Automatik meidet solche Plätze. Der
+Kunden-Stehtisch steht nicht im Personalgang des Kiosks.
+
+- **Regel:** Verglichen werden nur Freiquadrate **verschiedener** Objekte
+  desselben Orts, Berührung an der Kante ist erlaubt. Zwei Zugangspunkte liegen
+  damit auf mindestens einer Achse 0,6 m auseinander. Verstöße sind Fehler zu
+  Regel 10 (`PlacementFinding::ClearanceOverlap`), ein Befund je Slot-Paar,
+  auch wenn zugleich die Grundflächen überlappen.
+- **Warteplätze** (w1–w6) haben je ein Freiquadrat und zählen gegen andere
+  Objekte, nicht gegeneinander. In `mini` reicht der Platz: Am engsten ist es
+  zwischen Brotregal 2 und w6 der Bäckerei (50 mm Luft) und zwischen
+  Kiosk-Stehtisch 1 und w1 (60 mm).
+- **Slots auf dem Objekt** (Bett, Dusche, Sofa, Haltestelle) haben kein
+  Freiquadrat, weil einer von drei Zugängen reicht. Für sie gilt die Regel
+  nicht; ein Zugangspunkt vor dem Sofa darf also näher als 0,6 m an einem
+  anderen liegen (naheliegende Lesart von „Freiquadrate“, offene Frage an
+  Peter).
+- **`mini` bleibt lösbar**, mit und ohne Content-Posen: kein Rückfall, kein
+  Befund. Es brauchte keine neue Content-Pose. Beide Kiosk-Stehtische
+  stehen jetzt vor den Theken (West- und Nordwand); ein Test hält fest, dass
+  dort hinter den Theken kein Kundenplatz liegt. Die Automatik selbst kennt
+  keinen Personalgang.
+- **Kiosk-Heizkörper:** Er steht seit #141 an der Südwand zwischen Theke 1 und
+  Lagertür, also am Personalgang (0,75 m zwischen Heizkörper und Thekenflucht).
+  Sein Freiquadrat ist frei, beide Personalplätze sind erreichbar.

@@ -19,7 +19,8 @@
 //! 4. Ein Kandidat gilt, wenn die Grundfläche in der Innenfläche liegt, keine
 //!    Sperrfläche (Türvorzone, Treppenzone), keine andere Grundfläche (mit
 //!    0,1 m Seitenabstand) und kein fremdes Freiquadrat schneidet, die eigenen
-//!    Freiquadrate frei bleiben und er **kein neues Erreichbarkeitsproblem**
+//!    Freiquadrate frei bleiben und kein fremdes schneiden (Mindestabstand
+//!    0,6 m, Issue #140) und er **kein neues Erreichbarkeitsproblem**
 //!    schafft (dieselbe Breitensuche wie Regel 5): Seine eigenen Slots sind
 //!    über einen Zugangspunkt von jedem begehbaren Portal aus erreichbar (ist
 //!    keines begehbar, genügt ein begehbarer Zugangspunkt), und was vorher
@@ -51,7 +52,8 @@ use std::fmt;
 /// Seitlicher Mindestabstand zwischen zwei Grundflächen der Automatik.
 pub const SIDE_GAP_MM: i32 = 100;
 /// Kantenlänge des Freiquadrats vor einem Slot („vor jedem Slot bleibt
-/// 0,6 m frei“, Entwurf 3.1).
+/// 0,6 m frei“, Entwurf 3.1). Freiquadrate verschiedener Objekte im selben Ort
+/// überlappen nicht (Peter, 2026-12-22, Issue #140), Berührung ist erlaubt.
 pub const SLOT_CLEARANCE_MM: i32 = 600;
 /// Abstand eines Zugangspunkts von der eigenen Grundfläche.
 pub const ACCESS_OFFSET_MM: i32 = 350;
@@ -255,6 +257,15 @@ pub enum PlacementFinding {
         a: String,
         b: String,
     },
+    /// Freiquadrate zweier Objekte überlappen (Issue #140); je Slot-Paar ein
+    /// Befund. Slots desselben Objekts (Warteschlange) zählen nicht, Slots auf
+    /// dem Objekt (Bett, Dusche, Sofa, Haltestelle) haben kein Freiquadrat.
+    ClearanceOverlap {
+        object: String,
+        slot: String,
+        other: String,
+        other_slot: String,
+    },
 }
 
 impl PlacementFinding {
@@ -280,7 +291,8 @@ impl PlacementFinding {
             | PlacementFinding::ClearanceBlocked { object, .. }
             | PlacementFinding::SlotNotWalkable { object, .. }
             | PlacementFinding::SlotUnreachable { object, .. }
-            | PlacementFinding::ClearanceInStairZone { object, .. } => object,
+            | PlacementFinding::ClearanceInStairZone { object, .. }
+            | PlacementFinding::ClearanceOverlap { object, .. } => object,
             PlacementFinding::PortalNotWalkable { place, .. } => place,
         }
     }
@@ -333,6 +345,15 @@ impl fmt::Display for PlacementFinding {
             PlacementFinding::ClearanceInStairZone { object, slot, a, b } => write!(
                 f,
                 "Freiquadrat vor Slot `{object}.{slot}` liegt in der Zone der Treppe `{a} ↔ {b}`"
+            ),
+            PlacementFinding::ClearanceOverlap {
+                object,
+                slot,
+                other,
+                other_slot,
+            } => write!(
+                f,
+                "Freiquadrat vor Slot `{object}.{slot}` überlappt das vor `{other}.{other_slot}`"
             ),
         }
     }
@@ -816,6 +837,15 @@ struct Item {
     slots: Vec<SlotPlacement>,
 }
 
+impl Item {
+    /// Slot-IDs mit ihren Freiquadraten.
+    fn clearances(&self) -> impl Iterator<Item = (&str, &PlanRect)> {
+        self.slots
+            .iter()
+            .filter_map(|s| Some((s.slot.as_str(), s.clearance.as_ref()?)))
+    }
+}
+
 /// Problem der Erreichbarkeit (Indizes in `starts`, Belegung, Slots).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reach {
@@ -1027,25 +1057,19 @@ fn fits(room: &Room, cand: &Item, placed: &[&Item]) -> bool {
             if p.footprint.is_some_and(|g| g.overlaps(&grown)) {
                 return false;
             }
-            if p.slots
-                .iter()
-                .filter_map(|s| s.clearance.as_ref())
-                .any(|k| k.overlaps(f))
-            {
+            if p.clearances().any(|(_, k)| k.overlaps(f)) {
                 return false;
             }
         }
     }
-    cand.slots
-        .iter()
-        .filter_map(|s| s.clearance.as_ref())
-        .all(|k| {
-            room.inner.contains_rect(k)
-                && !room.hard().any(|h| h.overlaps(k))
-                && !placed
-                    .iter()
-                    .any(|p| p.footprint.is_some_and(|g| g.overlaps(k)))
-        })
+    cand.clearances().all(|(_, k)| {
+        room.inner.contains_rect(k)
+            && !room.hard().any(|h| h.overlaps(k))
+            && !placed.iter().any(|p| {
+                p.footprint.is_some_and(|g| g.overlaps(k))
+                    || p.clearances().any(|(_, c)| c.overlaps(k))
+            })
+    })
 }
 
 /// Belegte Wandlänge je Seite (Grundflächen der Wand-Posen).
@@ -1239,6 +1263,16 @@ fn check_room(
                         object: item.key.clone(),
                         slot: slot.slot.clone(),
                         other: other.key.clone(),
+                    });
+                }
+            }
+            for other in &items[i + 1..] {
+                for (other_slot, _) in other.clearances().filter(|(_, c)| c.overlaps(k)) {
+                    out.push(PlacementFinding::ClearanceOverlap {
+                        object: item.key.clone(),
+                        slot: slot.slot.clone(),
+                        other: other.key.clone(),
+                        other_slot: other_slot.to_owned(),
                     });
                 }
             }

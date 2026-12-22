@@ -232,6 +232,8 @@ fn door_blocked_by_a_pose_names_only_the_cause() {
     );
 }
 
+/// Zwei Herde 0,3 m nebeneinander: Grundflächen und Freiquadrate überlappen,
+/// je ein Befund.
 #[test]
 fn overlapping_poses() {
     let found = findings(living(
@@ -241,9 +243,102 @@ fn overlapping_poses() {
             object("stove_b", "stove", Some((3.3, -3.0, 0))),
         ],
     ));
-    assert_eq!(count(&found, Rule::Placement), 1, "{found:#?}");
+    assert_eq!(count(&found, Rule::Placement), 2, "{found:#?}");
     assert_eq!(count(&found, Rule::Slots), 0, "{found:#?}");
-    assert!(found[0].message.contains("`stove_a` überlappt `stove_b`"));
+    assert!(
+        found[0]
+            .message
+            .contains("Slot `stove_a.cook` überlappt das vor `stove_b.cook`")
+    );
+    assert!(
+        found[1]
+            .message
+            .contains("Grundfläche von `stove_a` überlappt `stove_b`")
+    );
+}
+
+/// Mindestabstand 0,6 m (Issue #140): Zwei Herde stehen sich gegenüber. Bei
+/// y −1,984 m berühren sich die Freiquadrate an der Kante (y −2,992 m), das ist
+/// erlaubt; 10 mm näher überlappen sie, genau ein Befund je Paar.
+#[test]
+fn clearances_of_two_objects_must_not_overlap() {
+    let facing = |y: f64| {
+        findings(living(
+            6.0,
+            vec![
+                object("stove_a", "stove", Some((3.0, -4.0, 0))),
+                object("stove_b", "stove", Some((3.0, y, 180))),
+            ],
+        ))
+    };
+    let touching = facing(-1.984);
+    assert!(touching.is_empty(), "{touching:#?}");
+    let found = facing(-1.994);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = &found[0];
+    assert_eq!(
+        (f.rule, f.severity, f.id.as_str()),
+        (Rule::Placement, Severity::Error, "stove_a")
+    );
+    assert_eq!(
+        f.message,
+        "Freiquadrat vor Slot `stove_a.cook` überlappt das vor `stove_b.cook`"
+    );
+}
+
+/// Warteplätze zählen wie jeder Slot (Issue #140): w1 der Schlange (3,0 | −2,8)
+/// steht im Freiquadrat vor dem Herd, w2 nicht. Slots **desselben** Objekts
+/// vergleicht die Regel nicht, auch wenn sie enger stehen als 0,6 m.
+#[test]
+fn queue_slots_count_against_other_objects_only() {
+    let mut reg = registry();
+    let mut dense = reg.objects["queue"].clone();
+    dense.id = "dense_queue".into();
+    for (i, slot) in dense.slots.iter_mut().enumerate() {
+        slot.offset.2 = 1.2 + 0.4 * i as f32;
+    }
+    reg.objects.insert(dense.id.clone(), dense);
+    let def = living(6.0, vec![object("queue", "dense_queue", None)]);
+    assert!(findings_in(&mut reg, def).is_empty());
+
+    let found = findings(living(
+        7.0,
+        vec![
+            object("queue", "queue", Some((1.8, -2.8, 90))),
+            object("stove", "stove", Some((3.0, -4.0, 0))),
+        ],
+    ));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0]
+            .message
+            .contains("Slot `queue.w1` überlappt das vor `stove.cook`"),
+        "{}",
+        found[0].message
+    );
+}
+
+/// Slots auf dem Objekt (Bett, Dusche, Sofa, Haltestelle) haben kein
+/// Freiquadrat: Der Zugang des Sofas (y −3,25 m) liegt 0,54 m vor dem des Herds
+/// gegenüber (y −2,708 m), ohne Befund.
+#[test]
+fn slots_on_objects_have_no_clearance() {
+    let def = living(
+        6.0,
+        vec![
+            object("sofa", "sofa", Some((3.0, -4.0, 0))),
+            object("stove", "stove", Some((3.0, -2.0, 180))),
+        ],
+    );
+    let furn = furnish(&registry(), &def);
+    let access: Vec<_> = furn
+        .placements
+        .iter()
+        .map(|p| p.slots[0].access_mm[0])
+        .collect();
+    assert_eq!(access, [[3_000, -3_250], [3_000, -2_708]]);
+    let found = findings(def);
+    assert!(found.is_empty(), "{found:#?}");
 }
 
 /// Treppenhaus x 0–4 m, y −12…0 m auf zwei Stockwerken, Treppe an der
