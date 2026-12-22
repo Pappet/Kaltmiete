@@ -267,6 +267,53 @@ fn unbrauchbarer_intent_wird_nicht_geschrieben() {
     assert_eq!(writer.finish().unwrap(), format!("{HEADER}\n").as_bytes());
 }
 
+/// Merkt sich jeden Aufruf am Ausgabestrom.
+#[derive(Debug, Default)]
+struct Calls {
+    writes: Vec<String>,
+    flushes: usize,
+}
+
+impl Write for Calls {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.writes
+            .push(String::from_utf8(bytes.to_vec()).expect("UTF-8"));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.flushes += 1;
+        Ok(())
+    }
+}
+
+/// Ein Puffer dazwischen reicht ganze Zeilen nur weiter, wenn er sie auch
+/// ganz bekommt.
+#[test]
+fn ganze_zeilen_und_leeren_auf_wunsch() {
+    let mut writer = ReplayWriter::new(Calls::default(), &header()).unwrap();
+    writer
+        .intent(SimTime(5), &Intent::SetTimeScale(TimeScale::X1))
+        .unwrap();
+    writer.hash(SimTime(6), 0xAB).unwrap();
+    assert_eq!(writer.out.flushes, 0);
+    writer.flush().unwrap();
+    assert_eq!(writer.out.flushes, 1);
+    writer.hash(SimTime(7), 0xCD).unwrap();
+    let calls = writer.finish().unwrap();
+    assert_eq!(calls.flushes, 2);
+    assert_eq!(
+        calls.writes,
+        [
+            HEADER,
+            r#"{"tick":5,"scale":"X1"}"#,
+            r#"{"tick":6,"hash":"00000000000000ab"}"#,
+            r#"{"tick":7,"hash":"00000000000000cd"}"#,
+        ]
+        .map(|line| format!("{line}\n"))
+    );
+}
+
 /// Ein abgebrochenes Protokoll endet nie still: Jeder Schnitt mitten in einer
 /// Zeile ist ein Fehler dieser Zeile.
 #[test]
@@ -301,6 +348,21 @@ fn kopf_wird_geprueft() {
         line_error(read("{\"format\":2,\"neu\":true}\n")),
         (1, ReplayLineError::UnknownFormat(2))
     );
+    // Der Schreiber legt keinen Kopf an, den der Leser ablehnt.
+    let newer = ReplayHeader {
+        format: 2,
+        ..header()
+    };
+    let mut file = Vec::new();
+    let error = ReplayWriter::new(&mut file, &newer).unwrap_err();
+    assert!(matches!(
+        error,
+        ReplayError::Line {
+            line: 1,
+            source: ReplayLineError::UnknownFormat(2)
+        }
+    ));
+    assert!(file.is_empty());
     for (from, to, reason) in [
         ("\"nav\":\"grid\",", "", "missing field `nav`"),
         ("\"nav\"", "\"neu\":1,\"nav\"", "unknown field `neu`"),

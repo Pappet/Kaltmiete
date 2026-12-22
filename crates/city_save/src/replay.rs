@@ -20,6 +20,9 @@
 //!   dieses Ticks.
 //! - Jede Zeile endet mit einem Zeilenumbruch. Fehlt er am Dateiende, ist die
 //!   letzte Zeile unvollständig, und das Lesen meldet einen Fehler.
+//! - Zugesagt ist nur diese Schreibweise. Der Leser nimmt auch gleichwertiges
+//!   JSON mit denselben Werten an, etwa andere Leerzeichen oder Listen statt
+//!   Objekten.
 //!
 //! Neue Arten von Einträgen bekommen ein eigenes Feld. Ältere Leser lehnen sie
 //! als unbekannt ab, statt sie zu übergehen.
@@ -283,7 +286,9 @@ impl Position {
 /// einzigen Aufruf an den Ausgabestrom; puffern muss der Aufrufer.
 ///
 /// Nach einem abgelehnten Eintrag ([`ReplayError::Line`]) steht nichts davon
-/// in der Ausgabe, und das Protokoll lässt sich fortsetzen.
+/// in der Ausgabe, und das Protokoll lässt sich fortsetzen. Nach
+/// [`ReplayError::Io`] nicht: Die letzte Zeile kann halb geschrieben sein,
+/// und jede weitere hinge sich daran an.
 #[derive(Debug)]
 pub struct ReplayWriter<W: Write> {
     out: W,
@@ -319,9 +324,15 @@ impl<W: Write> ReplayWriter<W> {
         })
     }
 
+    /// Leert die Puffer des Ausgabestroms. Danach übersteht alles bisher
+    /// Geschriebene ein Ende des Programms.
+    pub fn flush(&mut self) -> Result<(), ReplayError> {
+        Ok(self.out.flush()?)
+    }
+
     /// Leert die Puffer und gibt den Ausgabestrom zurück.
     pub fn finish(mut self) -> Result<W, ReplayError> {
-        self.out.flush()?;
+        self.flush()?;
         Ok(self.out)
     }
 
