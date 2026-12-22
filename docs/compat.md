@@ -164,7 +164,7 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | --- | --- | --- |
 | Tab | zum Spieler (dort, wo er zuletzt stand; der Takt geht auf 1×) | zurück zur alten Kamera mit Schnitt, Decken, Möbeln und Folgeziel; der Takt bleibt |
 | Maus | mit rechter Taste umsehen | umsehen; nach `Esc` mit rechter Taste |
-| W A S D | fliegen (mit rechter Taste) | gehen (1,5 m/s); schneller als 1× geht ein neuer Druck auf 1× zurück |
+| W A S D | fliegen | gehen (1,5 m/s); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (3 m/s) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
 | 1–5, Leertaste, L, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
@@ -178,8 +178,10 @@ in Serien die Kamera `fp:x,y,z,yaw,pitch` mit dem **Fußpunkt** des Spielers:
 2 07:05 fp:11.3,0,-8.5,-90,0 alle start.png
 ```
 
-Kann das Fenstersystem den Zeiger nicht festhalten, steht eine Warnung im Log,
-und die Ansicht dreht sich mit gedrückter rechter Maustaste.
+Kann das Fenstersystem den Zeiger nicht festhalten, steht eine Warnung im Log.
+Ein Klick ins Fenster versucht es erneut; bis dahin dreht sich die Ansicht mit
+gedrückter rechter Maustaste. Unter X11 kann das beim Start mit `--fp` vorkommen,
+solange das Fenster noch nicht zu sehen ist.
 
 ## `city_view`: Möbel, Slot-Marker und Kollider (ab 3.1b)
 

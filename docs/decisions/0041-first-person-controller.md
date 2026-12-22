@@ -34,8 +34,10 @@ unsere Sache.
 
 ### Boden, Schräge, Fall
 
-- **Hanglimit 45°.** Steilere Flächen sind am Boden senkrechte Wände. Die
-  Treppenrampen haben 31,2°.
+- **Hanglimit 45°.** Steilere Flächen sind am Boden Wände, und zwar senkrecht
+  auf der Fläche, auf der der Spieler steht, nicht lotrecht. Der Unterschied
+  zählt auf Treppen: Der Kopf streift die Unterkante des Laufs darüber, und gegen
+  eine lotrechte Wand liefe er dort fest. Die Treppenrampen haben 31,2°.
 - **Bodenhaftung 0,10 m:** Wer stand, wird nach dem Gleiten bis zu 0,10 m nach
   unten gesetzt. Rennend treppab sind je Schritt 24 mm nötig.
 - **Tempo gilt entlang der Fläche**, damit eine Treppe so lange dauert wie bei
@@ -63,7 +65,9 @@ unsere Sache.
 - **Fugenregel:** An der Fuge zweier bündiger Wandteile meldet Avian die Kante
   des Nachbarteils als schräge Fläche, mit der Wand zusammen ein V. Flächen, die
   weniger als 15,5° von der zuerst berührten abweichen, zählen deshalb nicht
-  (geometrisch höchstens 14,6°). Dazu steht `plane_similarity_dot_threshold` auf
+  (geometrisch höchstens 14,6°). Dasselbe gilt für zu steile Flächen gegenüber
+  dem Boden, sonst hält am Kopf einer Rampe die Kante des Podests jeden auf, der
+  an der Wand entlang drückt. Dazu steht `plane_similarity_dot_threshold` auf
   1,0, sonst fasst Avian Flächen vorher selbst zusammen.
 - **Klemmenregel:** Wer in der Luft zwischen Kante und Wand aufliegt, behält
   sein waagerechtes Tempo und kommt heraus, aber **nur unterhalb des letzten
@@ -89,7 +93,9 @@ unsere Sache.
 - `Tab` wechselt, `--fp` beginnt beim Spieler im Treppenhaus vor der Bruchbude.
   In First-Person sind alle Stockwerke, Decken und Möbel zu sehen, denn ihre
   Kollider sind immer da; C und M ruhen. Der Beobachter bekommt seine Kamera und
-  seinen Schnitt zurück, der Spieler wartet am letzten Standort.
+  seinen Schnitt zurück, der Spieler wartet am letzten Standort. Wer im Fall
+  wechselt, bleibt in der Luft stehen, samt seiner Pose in der Simulation, und
+  fällt nach der Rückkehr weiter.
 - **Schneller als 1×** steht der Spieler. Ein neuer Druck auf W, A, S oder D geht
   auf 1× zurück, **Umsehen nicht** (Auslegung von „endet bei jeder
   Spielereingabe“ im Projektplan). Pause beendet nur die Leertaste.
@@ -117,11 +123,21 @@ Treppenlauf haben kein Geländer. Der Spieler **fällt bis zu 3 m, ohne Schaden*
 
 ## Folgen
 
-- Gemessen im Mini-Viertel, ohne Fenster: Auf allen 7 Treppen bleibt das Tempo
-  auf den Läufen bei 1,50 und 3,00 m/s (± 5 mm/s). Alle 60 Öffnungen sind in
-  beide Richtungen frei, auch 30° schräg. Ein Rundgang durch alle 75 Orte
-  (1 340 m) und ein zufälliger Irrlauf über 26 Stunden Gehzeit bleiben nirgends
-  hängen und finden kein Loch im Boden.
+- Gemessen im Mini-Viertel, ohne Fenster:
+  - Auf allen 7 Treppen bleibt das Tempo auf den Läufen bei 1,50 und 3,00 m/s
+    (± 5 mm/s), wenn man in der Mitte geht. Mit gehaltener Taste bis 60° neben
+    der Achse und bis 0,3 m neben der Mitte hängt auf 10 920 Wegen keiner.
+    Im Keller bremst die Deckenkante am Außenrand des Laufs etwa 0,6 s lang.
+  - Alle 60 Öffnungen sind in beide Richtungen frei, auch 30° schräg.
+  - Ein Rundgang durch alle 75 Orte (1 340 m) geht gehend und rennend ohne Halt.
+    Rennend läuft die Kapsel am Fuß mancher Treppe über die Seitenkante der
+    Rampe und ist dabei bis zu 4 Schritte in der Luft, höchstens 36 mm tief.
+  - Ein zufälliger Irrlauf über 26 Stunden Gehzeit (im Test sind es 2) läuft
+    sich nirgends fest und findet kein Loch im Boden. Am Rand eines Treppenlochs
+    kann die Kapsel auf der Kante aufliegen: Sie gleitet dann bis zu 2,5 s daran
+    entlang, bevor sie wieder steht.
+- **Die Kamera schneidet ab 30 mm.** Das Auge kommt unter der Treppe bis auf
+  44 mm an eine sichtbare Stufe heran, denn die Stufen ragen unter die Rampe.
 - **Auf einer Rampe schräg gegen die Wand gedrückt** läuft man schneller, als
   der Anteil des Wunsches entlang der Wand ergäbe: bei 85° zur Wand hin bis zu
   82 % mehr. Das volle Tempo überschreitet man nie. Das nehmen wir hin.
@@ -130,8 +146,9 @@ Treppenlauf haben kein Geländer. Der Spieler **fällt bis zu 3 m, ohne Schaden*
   Kollider zerlegt wird.
 - Die Kapsel ist nicht der Agent der Raster-Navigation (Notiz 0036). Dass der
   Spieler überall hinkommt, prüfen die Lauf-Tests, nicht das Raster.
-- Der Takt rechnet im Hauptthread. Auf einem Arbeitsthread wartete die
-  Simulation auf Threads, die sie selbst belegte.
+- Der Takt und das Vorspulen der Aufnahmeserie rechnen im Hauptthread. Auf
+  einem Arbeitsthread wartete die Simulation auf Threads, die sie selbst belegte;
+  mit nur einem Kern standen Spiel und Serie für immer.
 - Wird unter einem Stehenden der Boden entfernt, merkt er es erst beim nächsten
   Schritt. Bauen und Abreißen (nach dem MVP) müssen ihn anstoßen.
 - Offen: Aufnahme der Fahrt in eine Datei und der LOD-Fokus am Spieler.
