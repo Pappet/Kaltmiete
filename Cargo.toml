@@ -18,6 +18,7 @@ city_graybox = { path = "crates/city_graybox" }
 city_nav_grid = { path = "crates/city_nav_grid" }
 city_scene = { path = "crates/city_scene" }
 city_save = { path = "crates/city_save" }
+city_headless = { path = "crates/city_headless" }
 city_sim = { path = "crates/city_sim" }
 city_physics = { path = "crates/city_physics" }
 city_tools_common = { path = "crates/city_tools_common" }

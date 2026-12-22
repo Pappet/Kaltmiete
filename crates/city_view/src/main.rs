@@ -6,9 +6,12 @@
 //! die Geometrie und zeigt sie im Beobachtermodus: ohne Decken und Dächer,
 //! mit Stockwerk-Schnitt (siehe [`graybox`]), dazu Möbel und Slot-Marker
 //! ([`furniture`]) und die statischen Kollider ([`colliders`]). Die Simulation läuft als
-//! Ressource und wird nach Zeitfaktor getaktet ([`bridge`]).
+//! Ressource und wird nach Zeitfaktor getaktet ([`bridge`]). Wo der Spieler ist
+//! oder der Beobachter hinsieht, gehen die Bewohner echte Wege ([`focus`]).
 //!
 //! `Tab` oder `--fp` wechselt in First-Person ([`player`], Aufgabe 3.7).
+//! `--record DATEI` schreibt die Fahrt auf, `city_headless --replay` spielt sie
+//! nach ([`recorder`]).
 //!
 //! Aufnahme aus dem Container (Lavapipe, ohne X-Server):
 //! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`,
@@ -20,12 +23,14 @@ mod bridge;
 mod camera;
 mod capture;
 mod colliders;
+mod focus;
 mod furniture;
 mod graybox;
 mod hud;
 mod intent_log;
 mod keys;
 mod player;
+mod recorder;
 mod shots;
 #[cfg(test)]
 mod walk_tests;
@@ -47,7 +52,7 @@ use bevy::{
     window::{ExitCondition, WindowResolution},
     winit::WinitPlugin,
 };
-use city_content::{Registry, ScenarioDef};
+use city_content::{Registry, ScenarioDef, content_checksum};
 use city_core::SimTime;
 use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
@@ -55,9 +60,10 @@ use city_scene::SceneLayout;
 use city_sim::SimWorld;
 
 use args::Args;
-use bridge::{BridgePlugin, Clockwork, Content, Sim};
+use bridge::{BridgePlugin, Clockwork, Content, CurrentScene, Sim};
 use camera::{CamPoint, CamSpec, Follow};
 use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
+use recorder::{Recorder, RecorderPlugin};
 
 /// Himmel: hell, damit Kanten der Häuser vor ihm gut zu sehen sind.
 const SKY: Color = Color::srgb(0.70, 0.80, 0.90);
@@ -84,7 +90,7 @@ fn content_dir(args: &Args) -> PathBuf {
 }
 
 /// Content, Szenario und Simulation laden und bis `start` vorspulen.
-fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld), String> {
+fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld, ScenarioDef), String> {
     let dir = content_dir(args);
     let mut registry = Registry::load_dir(&dir)
         .map_err(|e| format!("Content-Fehler in {}: {e}", dir.display()))?;
@@ -127,6 +133,12 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld), String> {
         city_scene::clock_text(sim.now()),
         t0.elapsed()
     );
+    if !scenario.intents.is_empty() {
+        eprintln!(
+            "{} Intent(s) des Szenarios wendet die Ansicht nicht an",
+            scenario.intents.len()
+        );
+    }
     Ok((
         Content {
             registry,
@@ -134,6 +146,7 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld), String> {
             layout,
         },
         sim,
+        scenario,
     ))
 }
 
@@ -200,7 +213,7 @@ fn main() -> ExitCode {
         Some(s) => s.shots[0].at,
         None => args.start_time(),
     };
-    let (content, mut sim) = match load(&args, start) {
+    let (content, mut sim, scenario) = match load(&args, start) {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
@@ -276,11 +289,36 @@ fn main() -> ExitCode {
     }
     // Im Aufnahme-Modus steht die Simulation (Entwurf §1.7): kein Takt und
     // kein Intent. Sonst geht der Start-Zeitfaktor als Intent an die
-    // Simulation.
+    // Simulation, mit dem Fokus der ersten Ansicht davor.
     let mut clock = Clockwork::new(args.scale);
+    // Vor dem ersten Intent, denn der Hash eines Ticks steht vor seinen Intents.
+    let recorder = args.record.as_deref().map(|path| {
+        let checksum = content_checksum(content_dir(&args)).map_err(|e| format!("Content: {e}"))?;
+        let header = recorder::header(&scenario, checksum, sim.now())?;
+        let out = Box::new(recorder::create(path)?);
+        let command = recorder::replay_command(path, args.content.as_deref());
+        Recorder::begin(path, command, out, &header, &mut clock, &mut sim)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    });
+    let recorder = match recorder.transpose() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("--record: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    // Der erste Frame sucht den Verfolgten schon vor dem Takt.
+    let first_scene = CurrentScene::at(&sim, &content, 0.0);
     if shot_list.is_some() {
         clock.held = true;
     } else {
+        let point = if args.first_person {
+            player::START_FOOT + Vec3::Y * player::EYE_HEIGHT
+        } else {
+            let followed = focus::followed_foot(&first_scene.0, &follow);
+            focus::observer_point(&cam.transform(), args.floor, followed, &content.layout)
+        };
+        clock.focus = focus::FocusWish::at(point, &content.layout);
         clock.set_scale(&mut sim, args.scale);
     }
     // Ein altes Bild darf nicht als neues durchgehen.
@@ -344,6 +382,9 @@ fn main() -> ExitCode {
             sky: SKY,
         }));
     }
+    if let Some(recorder) = recorder {
+        app.insert_resource(recorder).add_plugins(RecorderPlugin);
+    }
     app.insert_resource(ColliderGizmos { on: args.colliders })
         .insert_resource(furniture::FurnitureView {
             furniture: args.furniture,
@@ -362,10 +403,12 @@ fn main() -> ExitCode {
         .insert_resource(Sim(sim))
         .insert_resource(content)
         .insert_resource(clock)
+        .insert_resource(first_scene)
         .insert_resource(follow)
         .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
         .add_plugins((
             keys::KeysPlugin,
+            focus::FocusPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
             },
