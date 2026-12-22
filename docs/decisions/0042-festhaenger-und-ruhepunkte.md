@@ -227,13 +227,12 @@ anderen Tests und Bauten; die anderen blieben unter 6,5 ms.
   Zustand an seiner Pose.
 - **Voller Ort:** Wer keinen Platz findet, bleibt nah bei den anderen und sucht alle 48
   Ticks neu. In `mini` kam das im normalen Lauf nie vor.
-- **Aufnahmen in `city_view`** melden Ersatzstrecken und Abgleiche, Verspätungen noch
-  nicht.
 
 ## Folgen
 
 - **Ergänzt 0037:** „geht zum Standpunkt“ heißt jetzt „geht zu einem freien
   Ruhepunkt“.
+- Bildserien in `city_view` schlagen bei jedem Festhänger fehl.
 - Aufnahmen für das M3-Gate erst mit diesem Stand machen, und die Serie
   `m3-lod0.txt` neu ansehen.
 - Wer Möbel zur Laufzeit verrückt (nach dem MVP), bekommt das Versetzen schon mit,
