@@ -8,10 +8,13 @@
 // `footprint` ist die Grundfläche in Metern (Notiz 0035): Mitte im
 // Objektursprung, Breite entlang Objekt-x, Tiefe entlang Objekt-z
 // (Vorderseite +Z, dort liegen die Slots mit positivem z), Höhe ab Boden.
-// Die Maße sind der Hüllquader des ganzen Modells aus der Sculta-Quelle
-// (mit Griffen, Überständen und Aufbauten), auf cm gerundet (Peter,
-// 2026-12-21, Issue #137). Liegt die Mitte des Modells nicht im Ursprung,
-// nennt der Kommentar den Versatz; die Grundfläche bleibt mittig.
+// Die Maße folgen den Sculta-Quellen (Peter, 2026-12-21, Issue #137; seine
+// Werte für Toilette, Bäckertheke, Kiosk-Tiefe, Haltestellendach und
+// Wasserhahn-Höhe). Für die übrigen Typen ist umgesetzt: Hüllquader des
+// ganzen Modells (mit Griffen, Überständen und Aufbauten), auf cm gerundet;
+// diese Lesart ist eine offene Frage an Peter (Notiz 0035, Nachtrag). Liegt
+// die Mitte des Modells nicht im Ursprung, nennt der Kommentar den Versatz;
+// die Grundfläche bleibt mittig.
 // Typen ohne Modell (Außenwelt, Werkbank, Warteschlange) haben keine
 // Grundfläche: Punktobjekte ohne Quader und ohne Kollision.
 ObjectsFile(
@@ -97,8 +100,9 @@ ObjectsFile(
             interactions: ["faucet.drink", "faucet.wash_hands", "repair.faucet"],
             price: 90,
             // faucet.sculta: Becken 0,64 × 0,48, Türgriffe vorn bis +0,253
-            // (Mitte +0,0065); Hals bis 1,05, Auslaufbogen bis 1,115.
-            footprint: Some(Footprint(width: 0.64, depth: 0.49, height: 1.12)),
+            // (Mitte +0,0065). Höhe 1,05 (Hals, Peter); der Auslaufbogen
+            // reicht bis 1,115 (offene Frage, Notiz 0035).
+            footprint: Some(Footprint(width: 0.64, depth: 0.49, height: 1.05)),
         ),
         // Heizquelle (Raumklima 2.7, Notiz 0023): eine je Wohnung, Laden und
         // Gemeindezentrum; sie heizt alle Räume ihrer Einheit. Läuft sie (`on`)

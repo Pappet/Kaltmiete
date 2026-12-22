@@ -30,9 +30,9 @@ Handarbeit (Leitprinzip „neue Viertel ohne neuen Code“, Notiz 0010).
 - **Grundfläche je Objekttyp:** `ObjectType.footprint: Option<Footprint {
   width, depth, height }>` in Metern; Breite entlang Objekt-x, Tiefe entlang
   Objekt-z (Vorderseite +Z), Mitte im Ursprung. Die 18 Typen mit Modell haben
-  als Grundfläche den **Hüllquader des ganzen Modells** aus der Sculta-Quelle
-  (mit Griffen, Überständen und Aufbauten), auf cm gerundet (Issue #137,
-  siehe Nachtrag); die drei ohne Modell (`outside_workplace`,
+  als Grundfläche Maße aus der Sculta-Quelle (Issue #137, siehe Nachtrag;
+  umgesetzt als Hüllquader des ganzen Modells, auf cm gerundet); die drei
+  ohne Modell (`outside_workplace`,
   `craft_bench`, `queue`) keine. Sie sind Punktobjekte ohne Quader und
   Kollider. Ladeprüfung: endlich, größer 0, Breite und Tiefe bis 10 m, Höhe
   bis 2,8 m; ohne Angabe ist die Höhe 1,0 m
@@ -249,9 +249,26 @@ nur zusammen mit den Slot-Markern beschriftet.
 
 ## Nachtrag: Issue #137 (Festgelegt Peter 2026-12-21)
 
-1. **Grundflächen nach den Quellen, alle Typen.** Regel: Hüllquader des
-   ganzen Modells, auf cm gerundet, Mitte im Ursprung. Gemessen an den GLBs
-   (Sculta 0.4.7), gegengerechnet an den Skripten:
+Festgelegt hat Peter:
+
+1. **Grundflächen nach den Quellen, alle Typen werden geprüft.** Seine
+   Werte: Toilette 0,40 × 0,58 × 0,84, Bäckertheke 2,04 × 0,88,
+   Kiosk-Theke 0,91 tief (asymmetrisch, Mitte prüfen), Haltestellendach
+   3,35 × 1,63 × 2,49, Wasserhahn 1,05 hoch.
+2. **Validator und Automatik melden nur den Verursacher.** Ein Kandidat
+   gilt, wenn er kein neues Erreichbarkeitsproblem schafft.
+3. **Backöfen bleiben bei der Automatik** (nur Optik; eine Pose erst mit
+   echten Modellen).
+
+### Umsetzung (Lesart offen, Fragen an Peter)
+
+1. **Maße.** Umgesetzt für die übrigen Typen als Hüllquader des ganzen
+   Modells (mit Griffen, Überständen und Aufbauten), auf cm gerundet, Mitte
+   im Ursprung. Das ist eine Lesart von „nach den Quellen“, keine
+   Festlegung; Peters Werte passen dazu bis auf zwei Stellen, an denen
+   seine Zahl gilt: Wasserhahn 1,05 (Hals; der Auslaufbogen reicht bis
+   1,115) und Haltestelle nur das Dach (ohne Mast und Schild bis 2,70).
+   Gemessen an den GLBs (Sculta 0.4.7), gegengerechnet an den Skripten:
 
    | Typ | vorher | nach der Quelle (B × T × H, m) | Bemerkung |
    | --- | --- | --- | --- |
@@ -259,13 +276,13 @@ nur zusammen mit den Slot-Markern beschriftet.
    | `toilet` | 0,4 × 0,7 × 0,8 | 0,40 × 0,58 × 0,84 | Mitte z +0,01 |
    | `shower` | 0,9 × 0,9 × 2,1 | 0,90 × 0,90 × 2,13 | Brausearm |
    | `stove` | 0,6 × 0,6 × 0,9 | 0,60 × 0,66 × 0,91 | Griffstange vorn, Mitte z +0,028 |
-   | `faucet` | 0,65 × 0,5 × 0,9 | 0,64 × 0,49 × 1,12 | Auslaufbogen 1,115 über dem Hals (1,05) |
+   | `faucet` | 0,65 × 0,5 × 0,9 | 0,64 × 0,49 × 1,05 | Höhe nach Peter (Hals); Auslaufbogen bis 1,115 |
    | `radiator` | 1,0 × 0,25 × 0,75 | 1,06 × 0,14 × 0,72 | Ventile, Mitte x +0,056; kein Wandabstand |
    | `sofa` | 1,85 × 0,9 × 0,85 | 1,84 × 0,82 × 0,80 | Mitte z −0,01 |
    | `tv` | 1,2 × 0,45 × 1,15 | 1,18 × 0,45 × 1,13 | Mitte z +0,015 |
    | `bakery_counter` | 2,0 × 0,85 × 1,25 | 2,04 × 0,88 × 1,26 | Arbeitsplatte |
    | `bakery_oven` | 1,5 × 0,95 × 2,0 | 1,52 × 1,12 × 2,17 | Haube vorn über, Mitte z +0,09 |
-   | `kiosk_counter` | 1,8 × 0,8 × 0,95 | 1,84 × 0,91 × 1,37 | Vorbauregal, Mitte z +0,0435; Kasse |
+   | `kiosk_counter` | 1,8 × 0,8 × 0,95 | 1,84 × 0,91 × 1,37 | Vorbauregal, Mitte z +0,0435; Höhe = Kundenanzeige der Kasse |
    | `tram_stop` | 3,1 × 1,5 × 2,4 | 3,35 × 1,63 × 2,49 | Dach; Mast und Schild nicht |
    | `bakery_display` | 1,2 × 0,5 × 1,95 | 1,24 × 0,52 × 1,96 | Kranz, Mitte z +0,011 |
    | `kiosk_display` | 1,25 × 0,45 × 1,55 | 1,24 × 0,44 × 1,56 | |
@@ -280,8 +297,7 @@ nur zusammen mit den Slot-Markern beschriftet.
    Laden-Posen bleiben und sind gültig. Der Kiosk-Heizkörper steht nicht mehr
    im Personalgang hinter den Theken (der Gang ist 0,845 m frei), sondern an
    der Westwand.
-2. **Validator und Automatik melden nur den Verursacher.** Ein Kandidat gilt,
-   wenn er kein neues Erreichbarkeitsproblem schafft. Verglichen werden die
+2. **Nur der Verursacher.** Verglichen werden die
    Probleme vor und nach dem Kandidaten als Menge (Portal nicht begehbar,
    Slot nicht begehbar, Slot von Portal k nicht erreichbar, Slot nur von
    verschiedenen Zugangspunkten aus erreichbar). Ein Herd in der Wohnungstür
@@ -289,8 +305,6 @@ nur zusammen mit den Slot-Markern beschriftet.
    Teilt eine Content-Pose einen Ort, ohne ein Portal zu sperren, findet die
    Automatik weiter nur auf der erreichbaren Seite Platz; ist dort keiner,
    bleibt der Rückfall mit Befund.
-3. **Backöfen bleiben bei der Automatik** (nur Optik; eine Pose erst mit
-   echten Modellen).
 
 Technisch mitgenommen: Freiquadrat in einer Treppenzone ist ein Befund zu
 Regel 10 (wie in der Automatik); Tasten `C` und `M` blenden auch die
