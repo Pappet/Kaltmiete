@@ -1,1 +1,843 @@
-//! First-Person-Ansicht: Eingabe, Kamera und Pose des Spielers.
+//! First-Person-Ansicht (Notiz 0041): Eingabe, Kamera und Pose des Spielers.
+//!
+//! `Tab` wechselt zwischen Beobachter und Spieler ([`ViewMode`]); beide steuern
+//! dieselbe Kamera. Der Spieler ist kein Körper, sondern der Zustand von
+//! `city_physics::walk`. Die Simulation erfährt nur seine Pose
+//! ([`OutgoingPose`]), die der Takt mit jedem Tick bei 1× sendet.
+//!
+//! **Ablauf je Frame**
+//!
+//! | Zeitpunkt | System |
+//! | --- | --- |
+//! | vor den festen Schritten | [`toggle`], [`grab`], [`look`], [`input`] |
+//! | `FixedUpdate`, 64 Hz | [`step`] |
+//! | nach den festen Schritten | [`camera`] |
+//! | `Update` | der Takt liest die Pose, die Beobachter-Tasten ruhen |
+//!
+//! Der Blick folgt der Maus in jedem Frame, der Ort liegt zwischen den letzten
+//! beiden Schritten. `just_pressed` lesen nur Systeme, die je Frame laufen: In
+//! `FixedUpdate` ginge ein Druck verloren oder zählte doppelt.
+//!
+//! **Schneller als 1×** steht der Spieler; ein neuer Druck auf W, A, S oder D
+//! geht auf 1× zurück. Bei Pause steht er, bis die Leertaste sie beendet. Umsehen
+//! geht immer.
+
+use bevy::app::RunFixedMainLoop;
+use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::prelude::*;
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use city_core::{AgentId, TimeScale};
+use city_physics::prelude::walk::{
+    WalkConfig, WalkInput, WalkState, player_shape, walk_step, wish_from_yaw,
+};
+use city_physics::prelude::*;
+
+use crate::bridge::Clockwork;
+use crate::camera::{CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX};
+use crate::furniture::FurnitureView;
+use crate::graybox::ViewCut;
+use crate::intent_log::{OutgoingPose, ViewPose};
+
+/// Höhe der Augen über dem Fuß (Meter).
+pub const EYE_HEIGHT: f32 = 1.65;
+/// Startpunkt des Fußes: Treppenhaus von Haus A, vor der Bruchbude
+/// `a_flat_2`.
+pub const START_FOOT: Vec3 = Vec3::new(11.3, 0.0, -8.5);
+/// Blick beim Start: auf die Wohnungstür (Osten).
+pub const START_YAW: f32 = -90.0;
+/// Sichtfeld waagerecht bei 16:9 (Grad). Noch nicht einstellbar.
+const FOV_DEG: f32 = 85.0;
+/// Vordere Grenze der Kamera (Meter). Bevys Standard 0,1 m schnitte unter der
+/// Treppe durch die Schräge über dem Kopf.
+const NEAR: f32 = 0.05;
+/// Größte Neigung des Blicks, wie in `Intent::quantized`.
+const MAX_PITCH: f32 = 89.0;
+/// Nach so vielen Sekunden ohne Boden unter dem Startpunkt kommt eine Warnung.
+const GROUND_TIMEOUT: f32 = 5.0;
+
+/// Wer die Kamera steuert.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ViewMode {
+    #[default]
+    Observer,
+    FirstPerson,
+}
+
+/// Bedingung: Beobachter.
+pub fn observer(mode: Res<ViewMode>) -> bool {
+    *mode == ViewMode::Observer
+}
+
+/// Bedingung: First-Person.
+pub fn first_person(mode: Res<ViewMode>) -> bool {
+    *mode == ViewMode::FirstPerson
+}
+
+/// Was der Beobachter beim Wechsel zurücklässt und wiederbekommt.
+#[derive(Clone, Debug)]
+struct SavedObserver {
+    transform: Transform,
+    projection: Projection,
+    floor: Option<i8>,
+    covers: bool,
+    furniture: bool,
+    follow: Option<AgentId>,
+}
+
+/// Der Spieler. Bleibt beim Wechsel in den Beobachter stehen, wo er ist.
+#[derive(Resource, Clone, Debug)]
+pub struct Player {
+    pub walk: WalkState,
+    /// Fuß vor dem letzten Schritt, für die Interpolation.
+    pub prev: Vec3,
+    /// Blick wie in `Intent::PlayerPose` (Grad), Yaw in −180…180.
+    pub yaw: f32,
+    pub pitch: f32,
+    /// Unter dem Startpunkt ist Boden. Der Kollider-Baum ist in den ersten
+    /// Schritten leer; bis dahin steht der Spieler und sendet keine Pose.
+    pub ready: bool,
+    /// Eingabe für den nächsten Schritt.
+    pub input: WalkInput,
+    /// Zeit ohne Boden (Sekunden).
+    waited: f32,
+    /// Beim nächsten Frame wechseln, ohne Taste.
+    enter: bool,
+    /// Der Zeiger soll gefangen sein.
+    capture: bool,
+    /// Der Zeiger ist gefangen.
+    captured: bool,
+    saved: Option<SavedObserver>,
+}
+
+impl Player {
+    fn at(foot: Vec3, yaw: f32) -> Self {
+        Self {
+            walk: WalkState::at(foot),
+            prev: foot,
+            yaw,
+            pitch: 0.0,
+            ready: false,
+            input: WalkInput::default(),
+            waited: 0.0,
+            enter: false,
+            capture: false,
+            captured: false,
+            saved: None,
+        }
+    }
+}
+
+/// Form und Kennwerte des Spielers.
+#[derive(Resource)]
+struct PlayerBody {
+    shape: Collider,
+    cfg: WalkConfig,
+}
+
+/// First-Person-Ansicht. Braucht die Ressourcen von Takt, Schnitt, Möbeln und
+/// Folgekamera, `CityPhysicsPlugin` und Bevys Eingabe; läuft ohne Fenster.
+#[derive(Default)]
+pub struct PlayerPlugin {
+    /// Beginnt in First-Person (`--fp`).
+    pub start: bool,
+}
+
+impl Plugin for PlayerPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<ViewMode>()
+            .init_resource::<OutgoingPose>()
+            .insert_resource(Player {
+                enter: self.start,
+                ..Player::at(START_FOOT, START_YAW)
+            })
+            .insert_resource(PlayerBody {
+                shape: player_shape(),
+                cfg: WalkConfig::default(),
+            })
+            .add_systems(
+                RunFixedMainLoop,
+                (
+                    (toggle, (grab, look, input).chain().run_if(first_person))
+                        .chain()
+                        .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+                    camera
+                        .run_if(first_person)
+                        .in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
+                ),
+            )
+            .add_systems(FixedUpdate, step.run_if(first_person));
+    }
+}
+
+/// Kamera des Spielers. Bevys `fov` ist das senkrechte Sichtfeld.
+pub fn projection() -> Projection {
+    let half_width = (FOV_DEG.to_radians() / 2.0).tan();
+    Projection::Perspective(PerspectiveProjection {
+        fov: 2.0 * (half_width * 9.0 / 16.0).atan(),
+        near: NEAR,
+        ..default()
+    })
+}
+
+/// Winkel nach −180…180.
+fn fold(deg: f32) -> f32 {
+    (deg + 180.0).rem_euclid(360.0) - 180.0
+}
+
+type MainWindow<'w, 's> =
+    Option<Single<'w, 's, (&'static Window, &'static mut CursorOptions), With<PrimaryWindow>>>;
+
+/// `Tab`: Beobachter und Spieler wechseln. In First-Person sind Decken, Möbel
+/// und alle Stockwerke zu sehen, denn ihre Kollider sind immer da.
+#[allow(clippy::too_many_arguments)]
+fn toggle(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut mode: ResMut<ViewMode>,
+    mut player: ResMut<Player>,
+    mut clock: ResMut<Clockwork>,
+    mut cut: ResMut<ViewCut>,
+    mut furniture: ResMut<FurnitureView>,
+    mut follow: ResMut<Follow>,
+    mut pose: ResMut<OutgoingPose>,
+    cam: Single<(&mut Transform, &mut Projection), With<FlyCam>>,
+    window: MainWindow,
+) {
+    let enter = std::mem::take(&mut player.enter);
+    // Alt+Tab gehört dem Fenstersystem.
+    let tab =
+        keys.just_pressed(KeyCode::Tab) && !keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
+    // In Aufnahmen steht die Kamera, wo die Serie sie haben will.
+    if !(tab || enter) || clock.held {
+        return;
+    }
+    let (mut transform, mut lens) = cam.into_inner();
+    if *mode == ViewMode::Observer {
+        info!("First-Person");
+        *mode = ViewMode::FirstPerson;
+        player.saved = Some(SavedObserver {
+            transform: *transform,
+            projection: lens.clone(),
+            floor: cut.floor,
+            covers: cut.covers,
+            furniture: furniture.furniture,
+            follow: follow.agent.take(),
+        });
+        (cut.floor, cut.covers) = (None, true);
+        furniture.furniture = true;
+        *lens = projection();
+        clock.request = Some(TimeScale::X1);
+        player.capture = true;
+        return;
+    }
+    info!("Beobachter");
+    *mode = ViewMode::Observer;
+    // Die letzte Pose bleibt in der Simulation, es kommen nur keine neuen.
+    pose.0 = None;
+    player.input = WalkInput::default();
+    player.prev = player.walk.foot;
+    if player.walk.ground.is_some() {
+        player.walk.velocity = Vec3::ZERO;
+    }
+    player.capture = false;
+    if std::mem::take(&mut player.captured)
+        && let Some(window) = window
+    {
+        release(&mut window.into_inner().1);
+    }
+    if let Some(saved) = player.saved.take() {
+        *transform = saved.transform;
+        *lens = saved.projection;
+        (cut.floor, cut.covers) = (saved.floor, saved.covers);
+        furniture.furniture = saved.furniture;
+        follow.agent = saved.follow;
+    }
+}
+
+fn release(cursor: &mut CursorOptions) {
+    cursor.grab_mode = CursorGrabMode::None;
+    cursor.visible = true;
+}
+
+/// Zeiger fangen und freigeben: `Esc` gibt ihn frei, ein Linksklick fängt ihn
+/// wieder. Ohne Fokus ist er immer frei.
+fn grab(
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut player: ResMut<Player>,
+    window: MainWindow,
+) {
+    if keys.just_pressed(KeyCode::Escape) {
+        player.capture = false;
+    } else if buttons.just_pressed(MouseButton::Left) {
+        player.capture = true;
+    }
+    let Some(window) = window else {
+        player.captured = player.capture;
+        return;
+    };
+    let (window, mut cursor) = window.into_inner();
+    let want = player.capture && window.focused;
+    if want && !player.captured {
+        // Kann das System den Zeiger nicht festhalten, sperrt `bevy_winit` ihn
+        // ersatzweise ins Fenster.
+        cursor.grab_mode = CursorGrabMode::Locked;
+        cursor.visible = false;
+        player.captured = true;
+    } else if player.captured && !want {
+        release(&mut cursor);
+        player.captured = false;
+    } else if player.captured && cursor.grab_mode == CursorGrabMode::None {
+        // `bevy_winit` meldet einen Fehlschlag nur so; der Zeiger bliebe
+        // unsichtbar.
+        warn!("Zeiger lässt sich nicht fangen: umsehen mit der rechten Maustaste");
+        release(&mut cursor);
+        (player.capture, player.captured) = (false, false);
+    }
+}
+
+/// Maus zu Blick, je Frame. Bei freiem Zeiger nur mit der rechten Taste.
+fn look(
+    motion: Res<AccumulatedMouseMotion>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    mut player: ResMut<Player>,
+) {
+    if player.captured || buttons.pressed(MouseButton::Right) {
+        player.yaw = fold(player.yaw - motion.delta.x * MOUSE_DEG_PER_PX);
+        let pitch = player.pitch - motion.delta.y * MOUSE_DEG_PER_PX;
+        player.pitch = pitch.clamp(-MAX_PITCH, MAX_PITCH);
+    }
+}
+
+const MOVE_KEYS: [KeyCode; 4] = [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD];
+
+/// Tasten zu Wunschrichtung. Steht der Takt oder läuft er schneller als 1×,
+/// steht auch der Spieler; er fällt aber zu Ende.
+fn input(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut clock: ResMut<Clockwork>,
+    mut player: ResMut<Player>,
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
+) {
+    player.input = WalkInput::default();
+    if window.is_some_and(|w| !w.focused) {
+        return;
+    }
+    if clock.scale != TimeScale::X1 {
+        // Eine gehaltene Taste zählt nicht, sonst spränge die Wahl einer
+        // anderen Stufe sofort zurück.
+        if keys.any_just_pressed(MOVE_KEYS) {
+            clock.request = Some(TimeScale::X1);
+        }
+        return;
+    }
+    if clock.paused {
+        return;
+    }
+    let axis =
+        |plus, minus| f32::from(i8::from(keys.pressed(plus)) - i8::from(keys.pressed(minus)));
+    let forward = axis(KeyCode::KeyW, KeyCode::KeyS);
+    let right = axis(KeyCode::KeyD, KeyCode::KeyA);
+    player.input = WalkInput {
+        wish: wish_from_yaw(player.yaw, forward, right),
+        run: keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]),
+    };
+}
+
+/// Ein fester Schritt. Vor dem ersten Boden unter dem Startpunkt geschieht
+/// nichts.
+fn step(time: Res<Time>, mas: MoveAndSlide, body: Res<PlayerBody>, mut player: ResMut<Player>) {
+    if !player.ready {
+        let from = player.walk.foot + Vec3::Y * 0.5;
+        let filter = SpatialQueryFilter::default();
+        let ground = mas
+            .spatial_query
+            .cast_ray(from, Dir3::NEG_Y, 1.0, true, &filter);
+        if ground.is_none() {
+            let before = player.waited;
+            player.waited += time.delta_secs();
+            if before < GROUND_TIMEOUT && player.waited >= GROUND_TIMEOUT {
+                warn!("Kein Boden unter dem Spieler bei {}", player.walk.foot);
+            }
+            return;
+        }
+        player.ready = true;
+    }
+    let input = player.input;
+    player.prev = player.walk.foot;
+    let report = walk_step(
+        &mas,
+        &body.shape,
+        &mut player.walk,
+        input,
+        time.delta(),
+        &body.cfg,
+    );
+    if report.reset {
+        // Sonst zöge die Kamera in einem Schritt durch die Welt.
+        player.prev = player.walk.foot;
+    }
+}
+
+/// Setzt die Kamera zwischen die letzten beiden Schritte und stellt dieselbe
+/// Pose für den Takt bereit.
+fn camera(
+    time: Res<Time<Fixed>>,
+    player: Res<Player>,
+    mut pose: ResMut<OutgoingPose>,
+    mut cam: Single<&mut Transform, With<FlyCam>>,
+) {
+    // Nicht `lerp`: Das rundet auch im Stand und ließe die Pose zittern.
+    let way = player.walk.foot - player.prev;
+    let foot = player.prev + way * time.overstep_fraction();
+    let view = CamPoint {
+        pos: foot + Vec3::Y * EYE_HEIGHT,
+        yaw_deg: player.yaw,
+        pitch_deg: player.pitch,
+    };
+    **cam = view.transform();
+    pose.0 = player.ready.then_some(ViewPose {
+        eye: view.pos,
+        yaw_deg: view.yaw_deg,
+        pitch_deg: view.pitch_deg,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bridge::{BridgePlugin, BridgeSet, Content, Sim, clock_keys};
+    use crate::walk_tests::{physics_app, registry, spawn_mini};
+    use crate::{furniture, graybox};
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    use bevy::input::mouse::{MouseButtonInput, MouseMotion};
+    use bevy::input::{ButtonState, InputPlugin};
+    use bevy::time::TimeUpdateStrategy;
+    use city_scene::SceneLayout;
+    use city_sim::SimWorld;
+    use std::time::Duration;
+
+    /// Mitten auf der Straße, weit weg von Möbeln und Wänden.
+    const STREET: Vec3 = Vec3::new(5.0, 0.0, 6.5);
+
+    /// Takt, Eingabe und Spieler des Spiels ohne Fenster und ohne Bild. Ohne
+    /// `ground` fehlen die Kollider.
+    fn view_app(hz: f64, ground: bool) -> App {
+        let registry = registry();
+        let mut sim = SimWorld::new(1, &registry);
+        sim.populate_district(&registry, "mini").unwrap();
+        let layout = SceneLayout::from_registry(&registry, "mini").unwrap();
+        let mut app = physics_app();
+        app.add_plugins((InputPlugin, BridgePlugin, PlayerPlugin::default()))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+                1.0 / hz,
+            )))
+            .insert_resource(Clockwork::new(TimeScale::X1))
+            .insert_resource(Sim(sim))
+            .insert_resource(ViewCut {
+                floor: Some(1),
+                covers: false,
+                levels: vec![-1, 0, 1, 2],
+            })
+            .insert_resource(FurnitureView {
+                furniture: false,
+                slots: true,
+            })
+            .insert_resource(Follow {
+                agent: Some(AgentId(3)),
+                ..default()
+            })
+            // Dieselben Bedingungen wie in `main`.
+            .add_systems(
+                Update,
+                (
+                    clock_keys.in_set(BridgeSet::Input),
+                    graybox::cut_keys.run_if(observer),
+                    furniture::keys,
+                ),
+            );
+        let start = CamPoint::looking(Vec3::new(50.0, 60.0, 50.0), Vec3::ZERO);
+        app.world_mut().spawn((
+            start.transform(),
+            FlyCam::new(&start),
+            Projection::default(),
+        ));
+        if ground {
+            add_ground(&mut app, &registry);
+        }
+        app.insert_resource(Content {
+            registry,
+            district: "mini".into(),
+            layout,
+        });
+        app.finish();
+        app.cleanup();
+        // Der erste Frame hat noch keine Dauer.
+        app.update();
+        app
+    }
+
+    fn add_ground(app: &mut App, registry: &city_content::Registry) {
+        let (gb, furn) = city_graybox::furnish_registry(registry, "mini").unwrap();
+        spawn_mini(app, &gb, &furn);
+    }
+
+    fn key(app: &mut App, key_code: KeyCode, down: bool) {
+        app.world_mut().write_message(KeyboardInput {
+            key_code,
+            logical_key: Key::Character("x".into()),
+            state: if down {
+                ButtonState::Pressed
+            } else {
+                ButtonState::Released
+            },
+            text: None,
+            repeat: false,
+            window: Entity::PLACEHOLDER,
+        });
+    }
+
+    /// Drückt eine Taste für einen Frame.
+    fn tap(app: &mut App, code: KeyCode) {
+        key(app, code, true);
+        app.update();
+        key(app, code, false);
+        app.update();
+    }
+
+    fn mouse(app: &mut App, delta: Vec2) {
+        app.world_mut().write_message(MouseMotion { delta });
+    }
+
+    fn frames(app: &mut App, n: u32) {
+        for _ in 0..n {
+            app.update();
+        }
+    }
+
+    fn player(app: &App) -> &Player {
+        app.world().resource()
+    }
+
+    fn clock(app: &App) -> &Clockwork {
+        app.world().resource()
+    }
+
+    fn now(app: &App) -> u64 {
+        app.world().resource::<Sim>().0.now().ticks()
+    }
+
+    fn poses(app: &App) -> Vec<city_core::Intent> {
+        let is_pose = |i: &city_core::Intent| matches!(i, city_core::Intent::PlayerPose { .. });
+        let sent = clock(app).log.entries.iter().filter_map(|e| match e {
+            crate::intent_log::LogEntry::Intent(_, i) => Some(i.clone()),
+            crate::intent_log::LogEntry::Hash(..) => None,
+        });
+        sent.filter(is_pose).collect()
+    }
+
+    /// Setzt den Spieler auf die Straße, mit Blick nach Osten.
+    fn on_street(app: &mut App) {
+        app.insert_resource(Player::at(STREET, -90.0));
+        tap(app, KeyCode::Tab);
+        frames(app, 10);
+        assert!(player(app).ready && player(app).walk.ground.is_some());
+    }
+
+    /// Zahl der festen Schritte mit Wunschrichtung.
+    #[derive(Resource, Default)]
+    struct Pushed(u32);
+
+    /// Die Bildrate ändert den Weg nicht: gleich viele feste Schritte mit
+    /// Taste ergeben bitgleiche Orte, und die Schrittzahl weicht höchstens um
+    /// einen Schritt ab.
+    #[test]
+    fn bildrate_egal() {
+        for run in [false, true] {
+            let mut ends = Vec::new();
+            for (hz, held) in [(30.0, 65), (60.0, 130), (144.0, 312)] {
+                let mut app = view_app(hz, true);
+                app.init_resource::<Pushed>().add_systems(
+                    FixedUpdate,
+                    |p: Res<Player>, mut n: ResMut<Pushed>| {
+                        n.0 += u32::from(p.input.wish != Vec3::ZERO);
+                    },
+                );
+                on_street(&mut app);
+                if run {
+                    key(&mut app, KeyCode::ShiftLeft, true);
+                }
+                key(&mut app, KeyCode::KeyW, true);
+                frames(&mut app, held);
+                key(&mut app, KeyCode::KeyW, false);
+                frames(&mut app, (hz * 0.5) as u32);
+                let p = player(&app);
+                assert_eq!(p.walk.velocity, Vec3::ZERO, "steht wieder");
+                let steps = app.world().resource::<Pushed>().0;
+                eprintln!("{hz} Hz, rennt {run}: {steps} Schritte, {}", p.walk.foot);
+                assert!((138..=139).contains(&steps), "{steps}");
+                ends.push((steps, p.walk.foot));
+            }
+            let speed = if run { 3.0 } else { 1.5 };
+            let (n0, first) = ends[0];
+            assert!(first.x - STREET.x > speed * 2.0, "{first}");
+            for &(n, foot) in &ends[1..] {
+                if n == n0 {
+                    assert_eq!(foot, first);
+                } else {
+                    let off = foot.distance(first);
+                    assert!(off <= speed / 64.0 + 0.001, "{off} m bei {n} statt {n0}");
+                }
+            }
+        }
+    }
+
+    /// Ohne Kollider bleibt der Spieler stehen und sendet nichts. Sobald Boden
+    /// da ist, beginnen die Posen, eine je Tick, auf Augenhöhe.
+    #[test]
+    fn wartet_auf_boden() {
+        let mut app = view_app(60.0, false);
+        app.world_mut().resource_mut::<Clockwork>().log.full = true;
+        tap(&mut app, KeyCode::Tab);
+        key(&mut app, KeyCode::KeyW, true);
+        frames(&mut app, 60);
+        assert_eq!(player(&app).walk, WalkState::at(START_FOOT));
+        assert!(!player(&app).ready);
+        assert!(poses(&app).is_empty());
+        key(&mut app, KeyCode::KeyW, false);
+        add_ground(&mut app, &registry());
+        frames(&mut app, 10);
+        assert!(player(&app).ready);
+        app.world_mut()
+            .resource_mut::<Clockwork>()
+            .log
+            .entries
+            .clear();
+        let start = now(&app);
+        frames(&mut app, 60);
+        let sent = poses(&app);
+        assert_eq!(sent.len() as u64, now(&app) - start);
+        let city_core::Intent::PlayerPose {
+            position,
+            yaw,
+            pitch,
+        } = sent[0]
+        else {
+            unreachable!()
+        };
+        assert_eq!((position.y, yaw, pitch), (1.65, -90.0, 0.0));
+        assert!((position.x - START_FOOT.x).abs() < 0.3 && position.z == START_FOOT.z);
+    }
+
+    /// Tab hin und zurück: Kamera, Schnitt, Decken, Möbel und Folgeziel sind
+    /// wieder da. In First-Person ist alles zu sehen, und C, M und F ruhen. Beim
+    /// nächsten Tab steht der Spieler, wo er zuletzt war.
+    #[test]
+    fn tab_stellt_wieder_her() {
+        let mut app = view_app(60.0, true);
+        app.world_mut().resource_mut::<Clockwork>().log.full = true;
+        app.world_mut().resource_mut::<Clockwork>().request = Some(TimeScale::X5);
+        let mut cams = app
+            .world_mut()
+            .query_filtered::<(&Transform, &Projection), With<FlyCam>>();
+        let lens = |p: &Projection| match p {
+            Projection::Perspective(p) => (p.fov, p.near),
+            _ => panic!("keine Perspektive"),
+        };
+        app.update();
+        let (before, before_lens) = {
+            let (t, p) = cams.single(app.world()).unwrap();
+            (*t, lens(p))
+        };
+        let cut = app.world().resource::<ViewCut>().clone();
+        assert_eq!(clock(&app).scale, TimeScale::X5);
+
+        on_street(&mut app);
+        assert_eq!(*app.world().resource::<ViewMode>(), ViewMode::FirstPerson);
+        assert_eq!(clock(&app).scale, TimeScale::X1);
+        for code in [KeyCode::KeyC, KeyCode::KeyM, KeyCode::KeyF, KeyCode::KeyN] {
+            tap(&mut app, code);
+        }
+        let inside = app.world().resource::<ViewCut>();
+        assert_eq!((inside.floor, inside.covers), (None, true));
+        let view = *app.world().resource::<FurnitureView>();
+        assert_eq!((view.furniture, view.slots), (true, false));
+        assert_eq!(app.world().resource::<Follow>().agent, None);
+        key(&mut app, KeyCode::KeyW, true);
+        frames(&mut app, 60);
+        let foot = player(&app).walk.foot;
+        assert!(foot.x > STREET.x + 1.0);
+        let (eye, fov) = {
+            let (t, p) = cams.single(app.world()).unwrap();
+            (t.translation, lens(p))
+        };
+        assert!((eye - foot - Vec3::Y * EYE_HEIGHT).length() < 0.03, "{eye}");
+        assert!((fov.0.to_degrees() - 54.5).abs() < 0.1 && fov.1 == NEAR);
+
+        // Zurück, noch mit W: Der Spieler bleibt stehen, die Posen enden.
+        tap(&mut app, KeyCode::Tab);
+        let (after, after_lens) = {
+            let (t, p) = cams.single(app.world()).unwrap();
+            (*t, lens(p))
+        };
+        assert_eq!((after, after_lens), (before, before_lens));
+        assert_eq!(*app.world().resource::<ViewCut>(), cut);
+        let view = *app.world().resource::<FurnitureView>();
+        assert_eq!((view.furniture, view.slots), (false, false), "N bleibt");
+        assert_eq!(app.world().resource::<Follow>().agent, Some(AgentId(3)));
+        assert_eq!(clock(&app).scale, TimeScale::X1);
+        key(&mut app, KeyCode::KeyW, false);
+        let (stand, sent) = (player(&app).walk, poses(&app).len());
+        let ticks = now(&app);
+        frames(&mut app, 60);
+        assert!(now(&app) > ticks);
+        assert_eq!((player(&app).walk, poses(&app).len()), (stand, sent));
+
+        tap(&mut app, KeyCode::Tab);
+        frames(&mut app, 5);
+        assert!(player(&app).walk.foot.distance(stand.foot) < 0.001);
+        // Alt+Tab wechselt die Ansicht nicht.
+        key(&mut app, KeyCode::AltLeft, true);
+        tap(&mut app, KeyCode::Tab);
+        assert_eq!(*app.world().resource::<ViewMode>(), ViewMode::FirstPerson);
+    }
+
+    /// Schneller als 1× steht der Spieler. Eine gehaltene Taste und die Maus
+    /// ändern das nicht, eine neu gedrückte geht auf 1× zurück. Pause beendet
+    /// nur die Leertaste.
+    #[test]
+    fn zeitraffer_endet_mit_wasd() {
+        let mut app = view_app(60.0, true);
+        on_street(&mut app);
+        key(&mut app, KeyCode::KeyW, true);
+        frames(&mut app, 30);
+        tap(&mut app, KeyCode::Digit3);
+        frames(&mut app, 30);
+        assert_eq!(clock(&app).scale, TimeScale::X20);
+        let stand = player(&app).walk;
+        assert_eq!(stand.velocity, Vec3::ZERO);
+        mouse(&mut app, Vec2::new(100.0, -20.0));
+        frames(&mut app, 30);
+        assert_eq!(clock(&app).scale, TimeScale::X20);
+        assert_eq!(player(&app).walk, stand);
+        assert!((player(&app).yaw - -105.0).abs() < 0.01);
+        assert!((player(&app).pitch - 3.0).abs() < 0.01);
+
+        key(&mut app, KeyCode::KeyW, false);
+        app.update();
+        key(&mut app, KeyCode::KeyA, true);
+        app.update();
+        assert_eq!(clock(&app).scale, TimeScale::X1);
+        frames(&mut app, 30);
+        // Links von Südost ist Nordost.
+        let way = player(&app).walk.foot - stand.foot;
+        assert!(way.x > 0.0 && way.z < -0.4, "{way}");
+
+        tap(&mut app, KeyCode::Space);
+        key(&mut app, KeyCode::KeyA, false);
+        frames(&mut app, 30);
+        let stand = player(&app).walk;
+        key(&mut app, KeyCode::KeyD, true);
+        frames(&mut app, 30);
+        assert!(clock(&app).paused);
+        assert_eq!(player(&app).walk, stand);
+        tap(&mut app, KeyCode::Space);
+        frames(&mut app, 30);
+        assert_ne!(player(&app).walk, stand);
+    }
+
+    /// Wer unter die Welt fällt, steht sofort wieder oben: Die Kamera zieht
+    /// nicht durch die Häuser.
+    #[test]
+    fn zuruecksetzen_ohne_kamerafahrt() {
+        let mut app = view_app(144.0, true);
+        on_street(&mut app);
+        let safe = player(&app).walk.foot;
+        let mut p = app.world_mut().resource_mut::<Player>();
+        p.walk.foot = Vec3::new(5.0, -7.9, 80.0);
+        p.walk.ground = None;
+        p.walk.velocity = Vec3::NEG_Y * 10.0;
+        let mut lowest = f32::MAX;
+        for _ in 0..20 {
+            app.update();
+            let eye = app.world().resource::<OutgoingPose>().0.unwrap().eye;
+            if player(&app).walk.foot == safe {
+                lowest = lowest.min(eye.y);
+                assert_eq!(eye, safe + Vec3::Y * EYE_HEIGHT);
+            }
+        }
+        assert!(lowest < f32::MAX, "nicht zurückgesetzt");
+    }
+
+    /// Der Zeiger ist nur in First-Person und nur mit Fokus gefangen; ohne
+    /// Fokus bleibt der Spieler stehen.
+    #[test]
+    fn zeiger_folgt_fokus_und_esc() {
+        let mut app = view_app(60.0, true);
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow));
+        let window = window.id();
+        let state = |app: &App| {
+            let c = app.world().get::<CursorOptions>(window).unwrap();
+            (c.grab_mode, c.visible)
+        };
+        let (free, caught) = (
+            (CursorGrabMode::None, true),
+            (CursorGrabMode::Locked, false),
+        );
+        assert_eq!(state(&app), free);
+        on_street(&mut app);
+        assert_eq!(state(&app), caught);
+
+        key(&mut app, KeyCode::KeyW, true);
+        frames(&mut app, 10);
+        assert!(player(&app).walk.velocity.length() > 1.0);
+        let focus = |app: &mut App, on| {
+            app.world_mut().get_mut::<Window>(window).unwrap().focused = on;
+        };
+        focus(&mut app, false);
+        frames(&mut app, 30);
+        assert_eq!(state(&app), free);
+        assert_eq!(player(&app).walk.velocity, Vec3::ZERO);
+        focus(&mut app, true);
+        app.update();
+        assert_eq!(state(&app), caught);
+
+        // Frei nach Esc: umsehen nur mit der rechten Taste.
+        tap(&mut app, KeyCode::Escape);
+        assert_eq!(state(&app), free);
+        let button = |app: &mut App, button, down| {
+            app.world_mut().write_message(MouseButtonInput {
+                button,
+                state: if down {
+                    ButtonState::Pressed
+                } else {
+                    ButtonState::Released
+                },
+                window,
+            });
+        };
+        mouse(&mut app, Vec2::X * 100.0);
+        app.update();
+        assert_eq!(player(&app).yaw, -90.0);
+        button(&mut app, MouseButton::Right, true);
+        mouse(&mut app, Vec2::X * 100.0);
+        app.update();
+        assert!((player(&app).yaw - -105.0).abs() < 0.01);
+        button(&mut app, MouseButton::Left, true);
+        app.update();
+        assert_eq!(state(&app), caught);
+
+        // Fehlschlag wie in `bevy_winit`: Der Zeiger wird wieder sichtbar.
+        let mut cursor = app.world_mut().get_mut::<CursorOptions>(window).unwrap();
+        cursor.grab_mode = CursorGrabMode::None;
+        app.update();
+        assert_eq!(state(&app), free);
+        assert!(!player(&app).captured);
+    }
+
+    #[test]
+    fn winkel_werden_gefaltet() {
+        for (deg, want) in [(0.0, 0.0), (180.0, -180.0), (270.0, -90.0), (-190.0, 170.0)] {
+            assert_eq!(fold(deg), want);
+        }
+    }
+}

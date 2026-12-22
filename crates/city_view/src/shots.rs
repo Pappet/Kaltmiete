@@ -13,7 +13,9 @@
 //!   `folge:NAME[@dx,dy,dz]`: folgt einem Bewohner, versetzt um `dx,dy,dz`
 //!   Meter (Standard [`crate::camera::FOLLOW_OFFSET`]). `NAME` ist
 //!   `Vorname_Nachname`, ein Vorname (der erste nach `AgentId`) oder die
-//!   Nummer der `AgentId`;
+//!   Nummer der `AgentId`. `fp:x,y,z,yaw,pitch` zeigt den Blick eines Spielers
+//!   mit dem **Fuß** bei `x,y,z`: Augenhöhe, Sichtfeld und Decken wie in
+//!   First-Person ([`crate::player`]);
 //! - **Stockwerk** `alle`, eine Zahl oder `auto` (nur mit `folge:`: das
 //!   Stockwerk des verfolgten Bewohners);
 //! - **Datei** relativ zu `--out` (Standard: aktuelles Verzeichnis).

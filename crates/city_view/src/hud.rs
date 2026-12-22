@@ -15,11 +15,13 @@
 //!   „·“, „→“ und „—“ fehlen ihr.
 
 use bevy::prelude::*;
+use city_core::TimeScale;
 
 use crate::agents::{Capsules, capsule_shown, capsule_top};
 use crate::bridge::{Clockwork, CurrentScene, Sim, scale_text};
 use crate::camera::FlyCam;
 use crate::graybox::{Occluders, ViewCut};
+use crate::player::ViewMode;
 
 /// Beschriftungen nur bis zu diesem Abstand zur Kamera (Meter). Der Entwurf
 /// nennt 30 m; die Kamerapunkte „Haus A“ und „Bäckerei“ liegen 30–35 m vor
@@ -29,11 +31,33 @@ pub const LABEL_RANGE: f32 = 40.0;
 /// Schriftgröße der Beschriftungen und des Overlays (logische Pixel).
 const LABEL_SIZE: f32 = 13.0;
 
-/// Hilfezeile am unteren Rand (nur im Fenster, nicht in Aufnahmen). Sie
-/// muss in einer Zeile in das Standardfenster von 1280 px passen.
-pub const HELP_LINE: &str = "1–5 Zeit · Leertaste Pause · L Namen · F1–F6 Kamera · \
-     Bild↑/↓ Stockwerk · C Decken · M/N/G Möbel/Slots/Kollider · \
-     rechte Maustaste + WASD/QE fliegen";
+/// Hilfezeile am unteren Rand (nur im Fenster, nicht in Aufnahmen) je
+/// Ansicht. Sie muss in einer Zeile in das Standardfenster von 1280 px passen.
+pub const fn help_line(mode: ViewMode) -> &'static str {
+    match mode {
+        ViewMode::Observer => {
+            "Tab First-Person · 1–5 Zeit · Leertaste Pause · L Namen · F1–F6 Kamera · \
+             Bild↑/↓ Stockwerk · C Decken · M/N/G Möbel/Slots/Kollider · rechte Maus + WASD/QE"
+        }
+        ViewMode::FirstPerson => {
+            "Tab Beobachter · WASD gehen · Umschalt rennen · Maus umsehen · Esc Maus frei · \
+             Linksklick fangen · 1–5 Zeit · Leertaste Pause · L Namen · N/G Slots/Kollider"
+        }
+    }
+}
+
+/// Hinweis in First-Person, solange der Spieler nicht gehen kann.
+pub fn walk_hint(mode: ViewMode, clock: &Clockwork) -> Option<&'static str> {
+    if mode == ViewMode::Observer {
+        None
+    } else if clock.paused {
+        Some("Pause – Leertaste")
+    } else if clock.scale != TimeScale::X1 {
+        Some("Zeitraffer – WASD geht wieder bei 1×")
+    } else {
+        None
+    }
+}
 const OVERLAY_SIZE: f32 = 16.0;
 
 /// Hintergrund der Texte: dunkel und halbtransparent, denn Himmel und
@@ -58,6 +82,12 @@ pub struct AgentLabel;
 #[derive(Component)]
 struct OverlayText;
 
+#[derive(Component)]
+struct HelpText;
+
+#[derive(Component)]
+struct HintText;
+
 /// Geglättete Bildrate für das Overlay.
 #[derive(Resource, Default)]
 struct Fps(f32);
@@ -72,6 +102,7 @@ impl Plugin for HudPlugin {
                 Update,
                 (
                     label_keys,
+                    update_help.after(crate::bridge::BridgeSet::Tick),
                     place_labels.after(crate::graybox::apply_cut),
                     update_overlay
                         .after(crate::bridge::BridgeSet::Scene)
@@ -87,6 +118,7 @@ pub fn spawn(
     mut fonts: ResMut<Assets<Font>>,
     cams: Query<Entity, With<FlyCam>>,
     clock: Res<Clockwork>,
+    mode: Res<ViewMode>,
 ) {
     let font = fonts.add(Font::from_bytes(
         epaint_default_fonts::HACK_REGULAR.to_vec(),
@@ -125,7 +157,8 @@ pub fn spawn(
     ));
     if !clock.held {
         commands.spawn((
-            Text::new(HELP_LINE),
+            HelpText,
+            Text::new(help_line(*mode)),
             TextFont {
                 font: font.clone().into(),
                 font_size: FontSize::Px(LABEL_SIZE),
@@ -144,8 +177,63 @@ pub fn spawn(
             ChildOf(root),
         ));
     }
+    if !clock.held {
+        // Mittig im unteren Drittel, über der ganzen Breite zentriert.
+        commands
+            .spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100),
+                    bottom: percent(25),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                ChildOf(root),
+            ))
+            .with_child((
+                HintText,
+                Text::new(""),
+                TextFont {
+                    font: font.clone().into(),
+                    font_size: FontSize::Px(OVERLAY_SIZE),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+                Node {
+                    padding: UiRect::axes(px(8), px(4)),
+                    ..default()
+                },
+                BackgroundColor(TEXT_BACKGROUND),
+                Visibility::Hidden,
+            ));
+    }
     commands.insert_resource(HudRoot(root));
     commands.insert_resource(Labels { on: true, font });
+}
+
+/// Hilfezeile und Hinweis nach Ansicht und Takt.
+fn update_help(
+    mode: Res<ViewMode>,
+    clock: Res<Clockwork>,
+    mut help: Query<&mut Text, (With<HelpText>, Without<HintText>)>,
+    mut hint: Query<(&mut Text, &mut Visibility), With<HintText>>,
+) {
+    if mode.is_changed() {
+        for mut text in &mut help {
+            help_line(*mode).clone_into(&mut text.0);
+        }
+    }
+    let now = walk_hint(*mode, &clock);
+    for (mut text, mut vis) in &mut hint {
+        if let Some(now) = now {
+            if text.0 != now {
+                now.clone_into(&mut text.0);
+            }
+            vis.set_if_neq(Visibility::Inherited);
+        } else {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+    }
 }
 
 /// Neuer, noch leerer Beschriftungs-Knoten einer Kapsel unter der Wurzel.
@@ -397,16 +485,30 @@ fn update_overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use city_core::TimeScale;
     use city_scene::{Scene, SceneCounters};
 
-    /// Hack ist dicktengleich (Vorschub 0,602 em): Die Hilfezeile passt mit
+    /// Hack ist dicktengleich (Vorschub 0,602 em): Beide Hilfezeilen passen mit
     /// Rand und Innenabstand in eine Zeile des 1280 px breiten Fensters.
     #[test]
     fn help_line_fits_the_default_window() {
-        let chars = HELP_LINE.chars().count() as f32;
-        let width = chars * 0.602 * LABEL_SIZE + 8.0 + 2.0 * 8.0;
-        assert!(width <= 1280.0, "{chars} Zeichen, {width} px");
+        for mode in [ViewMode::Observer, ViewMode::FirstPerson] {
+            let chars = help_line(mode).chars().count() as f32;
+            let width = chars * 0.602 * LABEL_SIZE + 8.0 + 2.0 * 8.0;
+            assert!(width <= 1280.0, "{mode:?}: {chars} Zeichen, {width} px");
+        }
+    }
+
+    #[test]
+    fn hint_tells_why_the_player_stands() {
+        let mut clock = Clockwork::new(TimeScale::X20);
+        assert_eq!(walk_hint(ViewMode::Observer, &clock), None);
+        let hint = walk_hint(ViewMode::FirstPerson, &clock);
+        assert!(hint.unwrap().starts_with("Zeitraffer"));
+        clock.paused = true;
+        let hint = walk_hint(ViewMode::FirstPerson, &clock);
+        assert!(hint.unwrap().starts_with("Pause"));
+        clock = Clockwork::new(TimeScale::X1);
+        assert_eq!(walk_hint(ViewMode::FirstPerson, &clock), None);
     }
 
     #[test]

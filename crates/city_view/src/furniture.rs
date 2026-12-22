@@ -32,6 +32,7 @@ use city_graybox::{Furnishing, FurnitureBox, Placement, Side};
 use crate::camera::FlyCam;
 use crate::graybox::{Cuboid, Occluders, ViewCut, cuboids_mesh};
 use crate::hud::{self, HudRoot, Labels};
+use crate::player::ViewMode;
 
 /// Beschriftungen der Möbel nur bis zu diesem Abstand zur Kamera (Meter).
 pub const LABEL_RANGE: f32 = 15.0;
@@ -455,9 +456,10 @@ pub fn spawn(
 /// bleiben.
 const LABEL_COLOR: Color = Color::srgb(1.0, 0.92, 0.70);
 
-/// Tasten `M` (Möbel) und `N` (Slot-Marker).
-pub fn keys(keys: Res<ButtonInput<KeyCode>>, mut view: ResMut<FurnitureView>) {
-    if keys.just_pressed(KeyCode::KeyM) {
+/// Tasten `M` (Möbel) und `N` (Slot-Marker). `M` wirkt nur im Beobachter: Der
+/// Spieler liefe sonst gegen unsichtbare Möbel.
+pub fn keys(keys: Res<ButtonInput<KeyCode>>, mode: Res<ViewMode>, mut view: ResMut<FurnitureView>) {
+    if keys.just_pressed(KeyCode::KeyM) && *mode == ViewMode::Observer {
         view.furniture = !view.furniture;
         info!("Möbel {}", if view.furniture { "an" } else { "aus" });
     }

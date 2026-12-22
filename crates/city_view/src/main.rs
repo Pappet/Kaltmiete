@@ -8,6 +8,8 @@
 //! ([`furniture`]) und die statischen Kollider ([`colliders`]). Die Simulation läuft als
 //! Ressource und wird nach Zeitfaktor getaktet ([`bridge`]).
 //!
+//! `Tab` oder `--fp` wechselt in First-Person ([`player`], Aufgabe 3.7).
+//!
 //! Aufnahme aus dem Container (Lavapipe, ohne X-Server):
 //! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`,
 //! Serien mit `--shots crates/city_view/shots/m3.txt --out DIR` ([`shots`]).
@@ -208,10 +210,14 @@ fn main() -> ExitCode {
         eprintln!("--shots, {e}");
         return ExitCode::from(2);
     }
+    if matches!(cam_spec, CamSpec::FirstPerson(_)) {
+        eprintln!("--cam fp:… gibt es nur in Serien (--shots); im Fenster geht --fp");
+        return ExitCode::from(2);
+    }
     let resolve =
         |spec: &CamSpec| -> Result<(CamPoint, Option<(city_core::AgentId, Vec3)>), String> {
             match spec {
-                CamSpec::Point(p) => Ok((*p, None)),
+                CamSpec::Point(p) | CamSpec::FirstPerson(p) => Ok((*p, None)),
                 CamSpec::Follow { name, offset } => camera::find_agent(&sim, name)
                     .map(|a| (camera::named_points()[0].1, Some((a, *offset))))
                     .ok_or_else(|| {
@@ -242,6 +248,9 @@ fn main() -> ExitCode {
             let mut list = Vec::new();
             for l in &series.shots {
                 let cam = match resolve(&l.cam) {
+                    Ok((p, None)) if matches!(l.cam, CamSpec::FirstPerson(_)) => {
+                        ShotCam::FirstPerson(p)
+                    }
                     Ok((p, None)) => ShotCam::Point(p),
                     Ok((_, Some((agent, offset)))) => ShotCam::Follow { agent, offset },
                     Err(e) => {
@@ -330,6 +339,7 @@ fn main() -> ExitCode {
             shots,
             min_frames: args.frames,
             started: std::time::Instant::now(),
+            covers: args.covers,
             sky: SKY,
         }));
     }
@@ -353,6 +363,9 @@ fn main() -> ExitCode {
         .insert_resource(clock)
         .insert_resource(follow)
         .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
+        .add_plugins(player::PlayerPlugin {
+            start: args.first_person,
+        })
         .insert_resource(Start { args, cam })
         .add_systems(Startup, (setup, hud::spawn, furniture::spawn).chain())
         .add_systems(
@@ -360,9 +373,14 @@ fn main() -> ExitCode {
             (
                 bridge::clock_keys.in_set(BridgeSet::Input),
                 (
-                    (graybox::cut_keys, furniture::keys, colliders::keys),
-                    camera::fly,
-                    camera::follow,
+                    (
+                        graybox::cut_keys.run_if(player::observer),
+                        furniture::keys,
+                        colliders::keys,
+                    ),
+                    (camera::fly, camera::follow)
+                        .chain()
+                        .run_if(player::observer),
                     graybox::apply_cut,
                     furniture::apply_view,
                     colliders::apply_cut.before(ColliderGizmoSet),

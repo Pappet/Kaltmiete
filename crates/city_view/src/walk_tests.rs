@@ -23,11 +23,11 @@ use city_graybox::{
 use city_nav::{AgentShape, EdgeKind, NavBackend, NavMeshData, NavSettings, TileId};
 use city_nav_grid::GridBackend;
 use city_physics::prelude::walk::{
-    WalkConfig, WalkInput, WalkReport, WalkState, player_shape, walk_step,
+    WalkConfig, WalkInput, WalkReport, WalkState, player_shape, walk_step, wish_from_yaw,
 };
 use city_physics::prelude::*;
 
-use crate::{colliders, graybox};
+use crate::{colliders, graybox, player};
 
 const HZ: f32 = 64.0;
 const MM: f32 = 0.001;
@@ -601,6 +601,23 @@ fn mini_gelaende() {
     assert!((state.foot.y - ground).abs() < 0.1, "{}", state.foot);
     let back = state.foot + Vec3::Z * 2.0;
     mini.follow(&mut state, &[back], false, |_, _| {}).unwrap();
+}
+
+/// Der Startpunkt des Spielers ist frei, und geradeaus geht es durch die Tür in
+/// die Bruchbude.
+#[test]
+fn mini_startpunkt() {
+    let mut mini = Mini::new();
+    let mut state = mini.stand(player::START_FOOT).unwrap();
+    let wish = wish_from_yaw(player::START_YAW, 1.0, 0.0);
+    for _ in 0..HZ as u32 {
+        assert!(mini.step(&mut state, wish, false).grounded);
+    }
+    let flat = mini.spaces.iter().find(|s| {
+        let [x, z] = [state.foot.x, state.foot.z].map(|v| (v * 1000.0) as i32);
+        s.floor == 0 && s.rect.contains_point(x, z)
+    });
+    assert_eq!(flat.unwrap().key, "a_flat_2_room");
 }
 
 /// Irrlauf: In jedem Ort wechselt ein Spieler zufällig die Richtung und läuft
