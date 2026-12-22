@@ -26,6 +26,7 @@ mod shots;
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::Arc,
     time::Duration,
 };
 
@@ -41,6 +42,7 @@ use bevy::{
 };
 use city_content::{Registry, ScenarioDef};
 use city_core::SimTime;
+use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
 use city_scene::SceneLayout;
 use city_sim::SimWorld;
@@ -88,13 +90,27 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld), String> {
         .apply(&mut registry)
         .map_err(|e| format!("Szenario-Fehler: {e}"))?;
     let district = scenario.district.clone();
-    let layout = SceneLayout::from_registry(&registry, &district)
-        .ok_or_else(|| format!("Viertel `{district}` fehlt im Content"))?;
+    let missing = || format!("Viertel `{district}` fehlt im Content");
+    let layout = SceneLayout::from_registry(&registry, &district).ok_or_else(missing)?;
     let mut sim = SimWorld::new(scenario.seed, &registry);
     for d in scenario.districts() {
         sim.populate_district(&registry, &d)
             .map_err(|e| format!("Viertel `{d}`: {e}"))?;
     }
+    // Navigation für Körper in LOD 0 (Issue #119), nur für das gezeigte
+    // Viertel. Solange niemand in LOD 0 ist, ändert sie nichts.
+    let (gb, furnishing) =
+        city_graybox::furnish_registry(&registry, &district).ok_or_else(missing)?;
+    let (Some(def), Some(plan)) = (
+        registry.district(&district),
+        registry.district_layout(&district),
+    ) else {
+        return Err(missing());
+    };
+    let geometry = city_graybox::nav_geometry(def, plan, &gb, &furnishing);
+    let layout = layout.with_nav(&geometry, &furnishing);
+    sim.set_nav(Arc::new(GridBackend), geometry)
+        .map_err(|e| format!("Navigation in `{district}`: {e}"))?;
     let t0 = std::time::Instant::now();
     sim.run_until(start, true);
     eprintln!(
@@ -112,6 +128,30 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld), String> {
         },
         sim,
     ))
+}
+
+/// Hebt Bewohner in LOD 0 (Zeilen `lod0` einer Serie, Feature `lod0-hook`).
+#[cfg(feature = "lod0-hook")]
+fn raise_to_lod0(sim: &mut SimWorld, names: &[(usize, String)]) -> Result<(), String> {
+    for (line, name) in names {
+        let id = camera::find_agent(sim, name)
+            .ok_or_else(|| format!("Zeile {line}: kein Bewohner `{name}`"))?;
+        sim.set_full_for_test(id).map_err(|e| {
+            let now = city_scene::clock_text_seconds(sim.now());
+            format!("Zeile {line}: {name} um {now} nicht in LOD 0: {e}")
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "lod0-hook"))]
+fn raise_to_lod0(_: &mut SimWorld, names: &[(usize, String)]) -> Result<(), String> {
+    match names.first() {
+        None => Ok(()),
+        Some((line, _)) => Err(format!(
+            "Zeile {line}: `lod0` braucht einen Build mit `--features lod0-hook`"
+        )),
+    }
 }
 
 fn main() -> ExitCode {
@@ -146,11 +186,11 @@ fn main() -> ExitCode {
         }
         None => None,
     };
-    // Eine Serie spult selbst vor; sonst bis zum Start.
-    let start = if series.is_some() {
-        SimTime::ZERO
-    } else {
-        args.start_time()
+    // Eine Serie spult bis zur ersten Aufnahme vor (danach selbst weiter),
+    // sonst bis zum Start.
+    let start = match &series {
+        Some(s) => s.shots[0].at,
+        None => args.start_time(),
     };
     let (content, mut sim) = match load(&args, start) {
         Ok(x) => x,
@@ -159,6 +199,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Some(Err(e)) = series.as_ref().map(|s| raise_to_lod0(&mut sim, &s.lod0)) {
+        eprintln!("--shots, {e}");
+        return ExitCode::from(2);
+    }
     let resolve =
         |spec: &CamSpec| -> Result<(CamPoint, Option<(city_core::AgentId, Vec3)>), String> {
             match spec {
@@ -189,9 +233,9 @@ fn main() -> ExitCode {
             floor: None,
             path: path.clone(),
         }]),
-        (None, Some(lines)) => {
+        (None, Some(series)) => {
             let mut list = Vec::new();
-            for l in lines {
+            for l in &series.shots {
                 let cam = match resolve(&l.cam) {
                     Ok((p, None)) => ShotCam::Point(p),
                     Ok((_, Some((agent, offset)))) => ShotCam::Follow { agent, offset },

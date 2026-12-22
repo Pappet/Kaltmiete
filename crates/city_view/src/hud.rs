@@ -16,7 +16,7 @@
 
 use bevy::prelude::*;
 
-use crate::agents::{CAPSULE_HEIGHT, Capsules, capsule_shown};
+use crate::agents::{Capsules, capsule_shown, capsule_top};
 use crate::bridge::{Clockwork, CurrentScene, Sim, scale_text};
 use crate::camera::FlyCam;
 use crate::graybox::{Occluders, ViewCut};
@@ -254,8 +254,8 @@ pub fn place_labels(
             continue;
         };
         let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
-        let head = foot + Vec3::Y * (CAPSULE_HEIGHT - 0.2);
-        let anchor = foot + Vec3::Y * (CAPSULE_HEIGHT + 0.25);
+        let head = foot + Vec3::Y * (capsule_top(v) - 0.2);
+        let anchor = foot + Vec3::Y * (capsule_top(v) + 0.25);
         let distance = anchor.distance(eye);
         if !labels.on || !capsule_shown(&cut, v) || distance > LABEL_RANGE {
             continue;

@@ -14,6 +14,10 @@
 //!   dieselben Formeln nutzt ab 3.5 die Simulation beim Aufstufen.
 //! - **Unsichtbar** sind Agenten an abstrakten Orten (Außenwelt) und auf
 //!   Tram-Kanten; sie zählen in [`SceneCounters::outside`].
+//! - **In LOD 0** (Issue #119) kommen Lage, Blick, Haltung und Stockwerk aus
+//!   dem [`Body`] des Agenten statt aus den Formeln von LOD 2; dafür braucht
+//!   das Layout die Nav-Geometrie der Simulation ([`SceneLayout::with_nav`]).
+//!   Tätigkeit, Zähler und Unsichtbarkeit folgen weiter der Simulation.
 //!
 //! Ohne Bevy (Abhängigkeitsregel, `scripts/check-sim-deps.sh`).
 //!
@@ -24,18 +28,23 @@
 //! die im Tick `L` beginnt, hat `leg_arrival = L + c`, steht aber erst ab
 //! `now = L + 1` im Zustand. Damit die Kapsel dort bei Anteil 0 beginnt und
 //! an jedem Kantenwechsel stetig weiterläuft, gilt `t ∈ [N − 1, N)`; die
-//! Brücke übergibt [`scene_time`]`(now, frac)` mit dem Takt-Rest `frac`.
+//! Brücke übergibt [`scene_time`]`(now, frac)` mit dem Takt-Rest `frac`. Für
+//! den Weg eines Körpers gilt dasselbe: Er beginnt im Tick `depart` und steht
+//! ab `now = depart + 1` im Zustand.
 
+mod body;
 mod layout;
 
-pub use layout::{SceneEdge, SceneLayout, ScenePlace, ScenePortal, place_name};
+pub use layout::{Posture, SceneEdge, SceneLayout, ScenePlace, ScenePortal, place_name};
 
 use city_content::Registry;
 use city_core::{AgentId, PlaceId, SimTime, Vec3, Weekday};
 use city_nav::EdgeKind;
 use city_nav::motion::{floor_y, leg_fraction, point_on_leg, standpoint};
 use city_sim::scheduler::AgentIndex;
-use city_sim::{ActiveInteraction, CurrentTask, Identity, Location, Role, SimWorld, TaskPhase};
+use city_sim::{
+    ActiveInteraction, Body, CurrentTask, Identity, Location, Role, SimWorld, TaskPhase,
+};
 use std::collections::BTreeMap;
 
 /// Rollenfarbe einer Kapsel (sRGB, 8 Bit je Kanal).
@@ -94,9 +103,11 @@ pub struct AgentVisual {
     /// Blickrichtung in Grad wie `Intent::PlayerPose`: 0° = Blick entlang
     /// −Z (Norden), positiv gegen den Uhrzeigersinn von oben; `[0°, 360°)`.
     pub yaw: f32,
+    /// Haltung; nur an einem Slot in LOD 0 anders als [`Posture::Standing`].
+    pub posture: Posture,
     /// Stockwerk für den Stockwerk-Schnitt. Auf Treppen das Höhenband der
     /// Position, sonst das Stockwerk des Orts, auf dessen Stück die Kapsel
-    /// gerade läuft.
+    /// gerade läuft. In LOD 0 das Stockwerk der Kachel des Körpers.
     pub floor: i8,
     /// Gebäude wie bei `floor`; `None` auf Außenzonen.
     pub building: Option<String>,
@@ -271,10 +282,16 @@ pub fn scene(
         let Some(place) = world.get::<Location>(entity).map(|l| l.place) else {
             continue;
         };
-        if !layout.contains(place) {
+        let body = world.get::<Body>(entity);
+        // Ein Körper kann eine Kachel hinter `Location` liegen; gezeigt wird
+        // er dort, wo er ist. Ohne Kachel (Außenwelt) gilt `Location`.
+        let shown_in = body
+            .and_then(|b| layout.place_of_tile(b.tile?))
+            .unwrap_or(place);
+        if !layout.contains(shown_in) {
             continue;
         }
-        let Some(here) = layout.place(place) else {
+        let Some(here) = layout.place(shown_in) else {
             counters.outside += 1;
             continue;
         };
@@ -286,7 +303,7 @@ pub fn scene(
             let yaw = yaw_of(sub(here.rect.center(), position)).unwrap_or(0.0);
             (position, yaw, here.floor, here.building.clone(), state)
         };
-        let (position, yaw, floor, building, state) = match task.map(|t| &t.phase) {
+        let (mut position, mut yaw, mut floor, mut building, state) = match task.map(|t| &t.phase) {
             Some(TaskPhase::Travelling {
                 next, leg_arrival, ..
             }) => {
@@ -327,6 +344,12 @@ pub fn scene(
             Some(TaskPhase::Queued { .. }) => at_rest(VisualState::Queued),
             None => at_rest(VisualState::Idle),
         };
+        let mut posture = Posture::Standing;
+        if let Some(body) = body {
+            let pose = body::pose(body, layout, t);
+            (position, yaw, posture) = (pose.position, pose.yaw, pose.posture);
+            (floor, building) = (here.floor, here.building.clone());
+        }
         if matches!(state, VisualState::Travelling { .. }) {
             counters.travelling += 1;
         }
@@ -339,6 +362,7 @@ pub fn scene(
             agent,
             position,
             yaw,
+            posture,
             floor,
             building,
             place,

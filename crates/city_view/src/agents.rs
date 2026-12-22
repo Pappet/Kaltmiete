@@ -1,4 +1,5 @@
-//! Kapseln der Bewohner in LOD 2 (Aufgabe 3.3, Entwurf M3 §1.4–§1.6).
+//! Kapseln der Bewohner (Aufgabe 3.3, Entwurf M3 §1.4–§1.6; Haltung in LOD 0
+//! nach Issue #119).
 //!
 //! Je Agent eine Kapsel in seiner Rollenfarbe mit einer dunklen „Nase“ in
 //! Blickrichtung, dazu ein Beschriftungs-Knoten in der UI (`hud`). Pose,
@@ -13,10 +14,11 @@
 //!   aus #55).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 use city_core::AgentId;
-use city_scene::{AgentVisual, RoleColor};
+use city_scene::{AgentVisual, Posture, RoleColor};
 use city_sim::scheduler::AgentIndex;
 
 use crate::bridge::{BridgeSet, CurrentScene, Sim};
@@ -26,6 +28,9 @@ use crate::hud::{self, HudRoot, Labels};
 /// Kapsel: Radius und Gesamthöhe (Meter).
 pub const CAPSULE_RADIUS: f32 = 0.28;
 pub const CAPSULE_HEIGHT: f32 = 1.8;
+
+/// Um so viel ist eine sitzende Kapsel niedriger (übliche Sitzhöhe).
+pub const SEAT_HEIGHT: f32 = 0.45;
 
 /// Eine Kapsel; `agent` verweist auf den Simulationsagenten.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,12 +57,37 @@ struct CapsuleAssets {
     colors: BTreeMap<(u8, u8, u8), Handle<StandardMaterial>>,
 }
 
-/// Was die Darstellung von der Kapsel braucht: Pose aus der Szene, sichtbar
-/// nach Schnitt.
+/// Lage der Kapsel nach Pose und Haltung.
+///
+/// - Sitzend endet sie um [`SEAT_HEIGHT`] tiefer. Sie wird dafür gestaucht
+///   statt versenkt: Sonst ragte sie unten aus der Decke des Stockwerks
+///   darunter.
+/// - Liegend ruht sie auf der Liegefläche, das Gesicht nach oben.
 pub fn capsule_transform(v: &AgentVisual) -> Transform {
     let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
-    Transform::from_translation(foot + Vec3::Y * (CAPSULE_HEIGHT / 2.0))
-        .with_rotation(Quat::from_rotation_y(v.yaw.to_radians()))
+    let yaw = Quat::from_rotation_y(v.yaw.to_radians());
+    match v.posture {
+        Posture::Standing | Posture::Sitting => {
+            let height = capsule_top(v);
+            Transform::from_translation(foot + Vec3::Y * (height / 2.0))
+                .with_rotation(yaw)
+                .with_scale(Vec3::new(1.0, height / CAPSULE_HEIGHT, 1.0))
+        }
+        Posture::Lying { surface } => {
+            Transform::from_translation(foot + Vec3::Y * (surface + CAPSULE_RADIUS))
+                .with_rotation(yaw * Quat::from_rotation_x(FRAC_PI_2))
+        }
+    }
+}
+
+/// Oberkante der Kapsel über dem Fußpunkt (Meter); darüber sitzt die
+/// Beschriftung.
+pub fn capsule_top(v: &AgentVisual) -> f32 {
+    match v.posture {
+        Posture::Standing => CAPSULE_HEIGHT,
+        Posture::Sitting => CAPSULE_HEIGHT - SEAT_HEIGHT,
+        Posture::Lying { surface } => surface + 2.0 * CAPSULE_RADIUS,
+    }
 }
 
 /// Liegt die Kapsel auf einem gezeigten Stockwerk?
@@ -221,6 +251,7 @@ mod tests {
             agent: AgentId(7),
             position: SimVec3::new(1.0, 3.0 * f32::from(floor), 2.0),
             yaw,
+            posture: Posture::Standing,
             floor,
             building: building.map(str::to_owned),
             place: PlaceId(1),
@@ -236,6 +267,32 @@ mod tests {
         assert!((tf.translation - Vec3::new(1.0, 6.9, 2.0)).length() < 1e-5);
         // 90° = Blick nach Westen (−X), wie `PlayerPose` und die Kamera.
         assert!((tf.forward().as_vec3() - Vec3::NEG_X).length() < 1e-5);
+    }
+
+    /// Haltungen aus Q5 (#119): Wer sitzt, steht mit den Füßen auf dem Boden
+    /// und ist um die Sitzhöhe kleiner; wer liegt, liegt auf der Oberkante
+    /// des Betts, der Kopf hinten, das Gesicht nach oben.
+    #[test]
+    fn posture_lowers_or_lays_down_the_capsule() {
+        let mut v = visual(Some("house_a"), 1, 0.0);
+        let ends = |v: &AgentVisual| {
+            let tf = capsule_transform(v);
+            let half = CAPSULE_HEIGHT / 2.0;
+            [-half, half].map(|y| tf.transform_point(Vec3::new(0.0, y, 0.0)))
+        };
+        v.posture = Posture::Sitting;
+        let [feet, head] = ends(&v);
+        assert!((feet - Vec3::new(1.0, 3.0, 2.0)).length() < 1e-5);
+        assert!((head - Vec3::new(1.0, 4.35, 2.0)).length() < 1e-5);
+
+        v.posture = Posture::Lying { surface: 0.92 };
+        let [feet, head] = ends(&v);
+        // Blick nach Norden: Füße im Norden, Kopf im Süden.
+        assert!((feet - Vec3::new(1.0, 4.2, 1.1)).length() < 1e-5, "{feet}");
+        assert!((head - Vec3::new(1.0, 4.2, 2.9)).length() < 1e-5, "{head}");
+        let face = capsule_transform(&v).forward().as_vec3();
+        assert!((face - Vec3::Y).length() < 1e-5, "{face}");
+        assert!((capsule_top(&v) - 1.48).abs() < 1e-5);
     }
 
     #[test]

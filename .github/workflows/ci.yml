@@ -88,4 +88,6 @@ jobs:
         with:
           key: workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy für city_view mit LOD-0-Haken (Issue #119)
+        run: cargo clippy -p city_view --features lod0-hook --all-targets -- -D warnings
       - run: cargo test --workspace

@@ -1,0 +1,167 @@
+//! Kapseln am Körper in LOD 0 am Mini-Viertel (Issue #119): Lage, Haltung
+//! und Stockwerk aus `Body`, alles Übrige wie in LOD 2.
+
+use city_content::Registry;
+use city_core::{AgentId, SimTime, Vec3};
+use city_graybox::nav_geometry;
+use city_nav::motion::floor_y;
+use city_nav_grid::GridBackend;
+use city_scene::{Posture, Scene, SceneLayout, scene, scene_time};
+use city_sim::SimWorld;
+use city_sim::body::mm_to_world;
+use city_sim::scheduler::AgentIndex;
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+
+const DISTRICT: &str = "mini";
+
+struct Mini {
+    registry: Registry,
+    layout: SceneLayout,
+    /// Nav-Slots: Punkt in Metern.
+    slots: Vec<Vec3>,
+    /// Alle Bewohner in LOD 0.
+    full: SimWorld,
+    /// Dieselbe Welt in LOD 2.
+    plain: SimWorld,
+}
+
+impl Mini {
+    fn scenes(&self, frac: f64) -> [Scene; 2] {
+        [&self.full, &self.plain].map(|sim| {
+            let t = scene_time(sim.now(), frac);
+            scene(sim, &self.registry, DISTRICT, &self.layout, t)
+        })
+    }
+}
+
+/// Beide Welten Dienstag 02:00: Alle sind zu Hause oder in der Außenwelt,
+/// niemand ist unterwegs.
+fn setup() -> Mini {
+    let registry = Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"))
+        .expect("Content muss laden und die Validierung bestehen");
+    let (gb, furn) = city_graybox::furnish_registry(&registry, DISTRICT).unwrap();
+    let geometry = nav_geometry(
+        registry.district(DISTRICT).unwrap(),
+        registry.district_layout(DISTRICT).unwrap(),
+        &gb,
+        &furn,
+    );
+    let layout = SceneLayout::from_registry(&registry, DISTRICT)
+        .unwrap()
+        .with_nav(&geometry, &furn);
+    let slots = geometry
+        .slots
+        .iter()
+        .map(|s| mm_to_world(s.point_mm))
+        .collect();
+    let start = || {
+        let mut sim = SimWorld::new(1, &registry);
+        sim.populate_district(&registry, DISTRICT).unwrap();
+        sim.run_until(SimTime::at(1, 2, 0), true);
+        sim
+    };
+    let (mut full, plain) = (start(), start());
+    full.set_nav(Arc::new(GridBackend), geometry).unwrap();
+    let agents: Vec<AgentId> = full
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .keys()
+        .copied()
+        .collect();
+    for id in agents {
+        full.set_full_for_test(id).unwrap();
+    }
+    Mini {
+        registry,
+        layout,
+        slots,
+        full,
+        plain,
+    }
+}
+
+fn dist(a: Vec3, b: Vec3) -> f32 {
+    ((b.x - a.x).powi(2) + (b.y - a.y).powi(2) + (b.z - a.z).powi(2)).sqrt()
+}
+
+/// Nachts liegen die Bewohner auf ihren Betten: Lage am Slot, Liegefläche auf
+/// der Oberkante des Betts. In LOD 2 stehen alle.
+#[test]
+fn sleepers_lie_on_their_beds() {
+    let m = setup();
+    let [full, plain] = m.scenes(0.0);
+    let mut lying = 0;
+    for v in &full.agents {
+        let body = m.full.body(v.agent).unwrap();
+        assert_eq!(v.position, mm_to_world(body.pos_mm));
+        let Some(slot) = body.at_slot else {
+            assert_eq!(v.posture, Posture::Standing, "{}", v.label);
+            continue;
+        };
+        assert_eq!(v.position, m.slots[slot as usize], "{}", v.label);
+        if v.label.ends_with("Schlafen") {
+            assert_eq!(v.posture, Posture::Lying { surface: 0.92 }, "{}", v.label);
+            lying += 1;
+        }
+    }
+    assert!(lying >= 10, "nur {lying} Schlafende");
+    assert!(plain.agents.iter().all(|v| v.posture == Posture::Standing));
+}
+
+/// Dienstag 03:30–08:00, mit Tram-Fahrten: Der Körper springt in der Ansicht
+/// auch zwischen den Ticks nie, steht im Höhenband seines Stockwerks, und
+/// Sichtbarkeit, Beschriftung, Tätigkeit und Zähler sind die von LOD 2.
+#[test]
+fn bodies_move_smoothly_and_the_rest_matches_lod2() {
+    let mut m = setup();
+    m.full.run_until(SimTime::at(1, 3, 30), true);
+    m.plain.run_until(SimTime::at(1, 3, 30), true);
+    let mut last: BTreeMap<AgentId, Vec3> = BTreeMap::new();
+    let (mut hidden, mut apart, mut stairs, mut sitting) = (0, 0, 0, 0);
+    while m.full.now() < SimTime::at(1, 8, 0) {
+        let [full, plain] = m.scenes(0.5);
+        assert_eq!(full.counters, plain.counters, "{:?}", m.full.now());
+        assert_eq!(full.agents.len(), plain.agents.len());
+        hidden += full.counters.outside;
+        let mut current = BTreeMap::new();
+        for (v, w) in full.agents.iter().zip(&plain.agents) {
+            assert_eq!(
+                (v.agent, v.place, &v.label, v.state, v.color),
+                (w.agent, w.place, &w.label, w.state, w.color)
+            );
+            // Höchsttempo 120 mm je Tick, dazu die Rundung auf mm. Wer vorher
+            // unsichtbar war (Tram, Außenwelt), taucht am Standpunkt auf.
+            if let Some(&p) = last.get(&v.agent) {
+                let d = dist(p, v.position);
+                assert!(d < 0.125, "{} springt {d} m um {}", v.label, full.clock);
+            }
+            current.insert(v.agent, v.position);
+            // Abwärts gilt das obere Stockwerk, bis der Körper auf dem Netz
+            // des unteren steht (0,36 m tiefer, Lauf 2 oben).
+            let above = v.position.y - floor_y(v.floor);
+            assert!(
+                (-0.4..=3.1).contains(&above),
+                "{} auf Stockwerk {}, {above} m über dem Boden",
+                v.label,
+                v.floor
+            );
+            stairs += usize::from(above > 0.2);
+            sitting += usize::from(v.posture == Posture::Sitting);
+            let here = m.layout.place(v.place).unwrap();
+            apart += usize::from(here.floor != v.floor || here.building != v.building);
+        }
+        last = current;
+        m.full.step();
+        m.plain.step();
+    }
+    let stats = m.full.nav_stats();
+    assert_eq!((stats.resyncs, stats.fallbacks), (0, 0), "{stats:?}");
+    // Der Test hat gesehen, worum es geht: Unsichtbare, Treppen, Sitzende und
+    // Kapseln, deren Körper noch oder schon in einer anderen Kachel ist als
+    // ihr Ort.
+    println!("unsichtbar {hidden}, Treppe {stairs}, sitzend {sitting}, versetzt {apart}");
+    assert!(hidden > 0 && stairs > 0 && sitting > 0 && apart > 0);
+}

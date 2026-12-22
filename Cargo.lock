@@ -2769,6 +2769,7 @@ dependencies = [
  "city_content",
  "city_core",
  "city_graybox",
+ "city_nav_grid",
  "city_physics",
  "city_scene",
  "city_sim",
