@@ -7,6 +7,9 @@
 //! Möbel. Sichtbar werden sie nur als Drahtgitter mit `--kollider` bzw. Taste
 //! `G`, und nur für Stockwerke, die der Schnitt zeigt; Decken und Dächer
 //! folgen zusätzlich der Taste `C`, Möbel der Taste `M` (Issue #137).
+//!
+//! Das Gelände gehört nicht zur Graubox. Es bekommt aus den Quadern seines
+//! Meshes einen eigenen Körper ([`spawn_ground`]).
 
 use std::collections::BTreeMap;
 
@@ -15,7 +18,7 @@ use city_graybox::{ColliderDesc, ColliderKind, ColliderShape};
 use city_physics::prelude::*;
 
 use crate::furniture::FurnitureView;
-use crate::graybox::ViewCut;
+use crate::graybox::{Cuboid, ViewCut};
 
 /// Was die Ansicht gemeinsam ein- und ausblendet. Die Physik unterscheidet
 /// die Schichten nicht, alle Körper sind statisch.
@@ -132,6 +135,30 @@ pub fn spawn(commands: &mut Commands, descs: &[ColliderDesc]) -> usize {
     }
     info!("Kollider: {} Teile in {bodies} Körpern", descs.len());
     bodies
+}
+
+/// Ein Körper für das Gelände aus den Quadern seines Meshes
+/// (`graybox::ground_boxes`). Ohne ihn fiele der Spieler zwischen den Häusern
+/// durch die Welt.
+pub fn spawn_ground(commands: &mut Commands, boxes: &[Cuboid]) {
+    if boxes.is_empty() {
+        return;
+    }
+    let parts = boxes
+        .iter()
+        .map(|&[min, max]| static_cuboid(min.into(), max.into()));
+    commands.spawn((
+        Name::new("kollider gelaende"),
+        ColliderLevel {
+            building: None,
+            floor: 0,
+            layer: Layer::Building,
+        },
+        ColliderGizmo { shown: true },
+        RigidBody::Static,
+        static_compound(parts),
+        Transform::IDENTITY,
+    ));
 }
 
 /// Drahtgitter nur für Stockwerke, die der Schnitt zeigt; Decken und Dächer

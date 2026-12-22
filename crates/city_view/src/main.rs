@@ -21,7 +21,11 @@ mod colliders;
 mod furniture;
 mod graybox;
 mod hud;
+mod intent_log;
+mod player;
 mod shots;
+#[cfg(test)]
+mod walk_tests;
 
 use std::{
     path::{Path, PathBuf},
@@ -422,6 +426,7 @@ fn setup(
         unreachable!("in `load` geprüft");
     };
     colliders::spawn(&mut commands, &city_graybox::colliders(&gb, &furnishing));
+    colliders::spawn_ground(&mut commands, &graybox::ground_boxes(&gb));
     commands.insert_resource(furniture::Furniture(furnishing));
     let cut = graybox::spawn(
         &mut commands,
