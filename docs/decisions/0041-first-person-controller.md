@@ -1,0 +1,137 @@
+# 0041 – First-Person-Controller
+
+- **Status:** vorgeschlagen
+- **Datum:** 2026-12-22
+- **Phase:** 3 (M3, Issue #122)
+- **Bezug:** 0004 (Kollider aus Boxen), 0033 (Graubox, Podesttreppe), 0034
+  (Brücke und Zeitfaktor), 0035 (Möbel), 0036 (Raster-Navigation), 0037
+  (Bewegung in LOD 0)
+
+## Kontext
+
+Der Spieler soll das Mini-Viertel zu Fuß begehen: Treppen, Türen, Läden. Die
+Simulation bleibt headless und erfährt nur seine Pose (`Intent::PlayerPose`).
+Avian 0.8 liefert mit `MoveAndSlide` das Gleiten an Flächen, aber keinen
+Fußgänger. Schwerkraft, Hanglimit, Bodenhaftung und Tempo auf Schrägen sind
+unsere Sache.
+
+## Entscheidung
+
+### Körper
+
+- Der Spieler ist **kein Körper** der Physik. `walk_step` in `city_physics`
+  bewegt eine Kapsel gegen die statischen Kollider und gibt den neuen Zustand
+  zurück. So bestimmt nur ein Schritt den Ort, und die Tests brauchen kein
+  Fenster.
+- Kapsel 0,6 m breit und 1,75 m hoch, **einschließlich 10 mm Haut**, die sie zu
+  jeder Fläche hält. Der Zustand nennt den **Fuß** (Unterkante mit Haut), die
+  Pose im Intent die **Augen** 1,65 m darüber.
+- Gehen 1,5 m/s wie die Bewohner, mit Umschalt 3,0 m/s, Anlaufen und Bremsen
+  12 m/s². Kein Springen, kein Ducken.
+- Fester Schritt mit **64 Hz** (`FixedUpdate`). Der Blick folgt der Maus je
+  Frame, die Kamera liegt zwischen den letzten beiden Schritten. Bei 30, 60 und
+  144 Bildern je Sekunde ergeben gleich viele Schritte bitgleiche Orte.
+
+### Boden, Schräge, Fall
+
+- **Hanglimit 45°.** Steilere Flächen sind am Boden senkrechte Wände. Die
+  Treppenrampen haben 31,2°.
+- **Bodenhaftung 0,10 m:** Wer stand, wird nach dem Gleiten bis zu 0,10 m nach
+  unten gesetzt. Rennend treppab sind je Schritt 24 mm nötig.
+- **Tempo gilt entlang der Fläche**, damit eine Treppe so lange dauert wie bei
+  den Bewohnern (Notiz 0039). Der Übergang je Schritt:
+
+  | vorher | nachher | Tempo danach |
+  | --- | --- | --- |
+  | Boden | Boden | Länge entlang der Fläche, Richtung im Grundriss |
+  | Boden | Luft | waagerechter Anteil; der Fall beginnt bei null |
+  | Luft | Boden | waagerechter Anteil; die Fallgeschwindigkeit entfällt |
+  | Luft | Luft | echte Geschwindigkeit, nie aufwärts; Ausnahme: Klemmenregel |
+
+- In der Luft 9,81 m/s², höchstens 20 m/s. Unter −8 m geht es zurück auf den
+  letzten Punkt mit Boden, mit einer Warnung im Log. Die Kamera springt dabei
+  und fährt nicht durch das Viertel.
+- **Kanten:** keine eigene Stufenlogik. Die Halbkugel rollt über Kanten bis
+  knapp 100 mm, schräg angelaufen bis 115 mm. Höheres ist eine Wand.
+- **Gelände:** Der Boden um die Häuser hat jetzt einen Kollider. Mesh und
+  Kollider liegen auf **−50 mm** (vorher nur ein Mesh auf −120 mm). 50 mm
+  steigt die Kapsel in beide Richtungen, 120 mm nicht. Am Rand des Geländes
+  steht keine Wand, wer darüber geht, fällt und kommt zurück.
+
+### Drei Regeln gegen Hängenbleiben
+
+- **Fugenregel:** An der Fuge zweier bündiger Wandteile meldet Avian die Kante
+  des Nachbarteils als schräge Fläche, mit der Wand zusammen ein V. Flächen, die
+  weniger als 15,5° von der zuerst berührten abweichen, zählen deshalb nicht
+  (geometrisch höchstens 14,6°). Dazu steht `plane_similarity_dot_threshold` auf
+  1,0, sonst fasst Avian Flächen vorher selbst zusammen.
+- **Klemmenregel:** Wer in der Luft zwischen Kante und Wand aufliegt, behält
+  sein waagerechtes Tempo und kommt heraus, aber **nur unterhalb des letzten
+  sicheren Punkts**. Ohne diese Grenze liefe er steile Flächen hinauf.
+- **`collision_distance` nicht verwenden:** Das Feld von `MoveHitData` enthält in
+  Avian 0.8.0 die Suchlänge statt des Abstands. Es zählt nur `distance`.
+
+### Pose und Protokoll
+
+- In First-Person bei 1× sendet der Takt **je gerechnetem Tick eine Pose**, auch
+  im Stand. Rechnet ein Frame mehrere Ticks, bekommen alle dieselbe Pose. Ohne
+  First-Person entsteht keine; Tests und Prüfsummen bleiben gleich.
+- Gesendet wird nur über `Clockwork::send`. Es rundet den Intent
+  (`Intent::quantized`), protokolliert den gerundeten Wert und sendet ihn. Der
+  Blick liegt danach in −180°…180° (Yaw, ohne 180°) und ±89° (Neigung).
+- Das volle Protokoll mit einem Hash alle 1 200 Ticks ist im Spiel aus und nur
+  im Speicher. Ein Test spielt damit eine Fahrt nach und vergleicht die Hashes.
+- Vor dem ersten Boden unter dem Startpunkt steht der Spieler still und sendet
+  nichts: Der Kollider-Baum ist in den ersten Schritten leer.
+
+### Ansicht und Takt
+
+- `Tab` wechselt, `--fp` beginnt beim Spieler im Treppenhaus vor der Bruchbude.
+  In First-Person sind alle Stockwerke, Decken und Möbel zu sehen, denn ihre
+  Kollider sind immer da; C und M ruhen. Der Beobachter bekommt seine Kamera und
+  seinen Schnitt zurück, der Spieler wartet am letzten Standort.
+- **Schneller als 1×** steht der Spieler. Ein neuer Druck auf W, A, S oder D geht
+  auf 1× zurück, **Umsehen nicht** (Auslegung von „endet bei jeder
+  Spielereingabe“ im Projektplan). Pause beendet nur die Leertaste.
+- Sichtfeld fest **85° waagerecht bei 16:9** (54,5° senkrecht). Der Projektplan
+  will 80–90° einstellbar; das kommt mit einem Einstellungsmenü.
+- Ohne Fokus ist der Zeiger frei und die Eingabe null.
+- Türen stehen offen (Schlösser und Türblätter folgen in 3.8 und 4.1). Bewohner
+  haben keine Kollision, man läuft durch sie hindurch.
+
+**Vorläufig, bis Peter es begangen hat:** Treppenloch, Podestkante und oberer
+Treppenlauf haben kein Geländer. Der Spieler **fällt bis zu 3 m, ohne Schaden**.
+
+## Alternativen
+
+- **Dynamischer oder kinematischer Körper:** Der Löser der Physik verschöbe den
+  Spieler zusätzlich, und der Ort hinge an der Reihenfolge der Systeme.
+- **Stufenlogik** (anheben, vor, absetzen): unnötig, weil Treppen Rampen sind
+  und keine Schwelle über 50 mm liegt.
+- **Waagerechtes Tempo auf Rampen:** Jeder Schritt verlöre auf der Treppe
+  14,5 % des Tempos.
+- **Eine Pose je Frame** statt je Tick: Dann hinge das Protokoll an der
+  Bildrate.
+- **Unsichtbare Sperre an der Treppenkante:** fühlt sich ohne sichtbares
+  Geländer wie ein Fehler an. **Sichtbare Geländer** wären ein eigener PR.
+
+## Folgen
+
+- Gemessen im Mini-Viertel, ohne Fenster: Auf allen 7 Treppen bleibt das Tempo
+  auf den Läufen bei 1,50 und 3,00 m/s (± 5 mm/s). Alle 60 Öffnungen sind in
+  beide Richtungen frei, auch 30° schräg. Ein Rundgang durch alle 75 Orte
+  (1 340 m) und ein zufälliger Irrlauf über 26 Stunden Gehzeit bleiben nirgends
+  hängen und finden kein Loch im Boden.
+- **Auf einer Rampe schräg gegen die Wand gedrückt** läuft man schneller, als
+  der Anteil des Wunsches entlang der Wand ergäbe: bei 85° zur Wand hin bis zu
+  82 % mehr. Das volle Tempo überschreitet man nie. Das nehmen wir hin.
+- Die Möbel sind Vollblöcke. Auch das **Haltestellendach** ist einer, obwohl
+  Bewohner darin stehen (Notiz 0037); der Spieler kommt erst hinein, wenn der
+  Kollider zerlegt wird.
+- Die Kapsel ist nicht der Agent der Raster-Navigation (Notiz 0036). Dass der
+  Spieler überall hinkommt, prüfen die Lauf-Tests, nicht das Raster.
+- Der Takt rechnet im Hauptthread. Auf einem Arbeitsthread wartete die
+  Simulation auf Threads, die sie selbst belegte.
+- Wird unter einem Stehenden der Boden entfernt, merkt er es erst beim nächsten
+  Schritt. Bauen und Abreißen (nach dem MVP) müssen ihn anstoßen.
+- Offen: Aufnahme der Fahrt in eine Datei und der LOD-Fokus am Spieler.
