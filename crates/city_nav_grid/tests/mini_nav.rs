@@ -10,6 +10,7 @@
 
 use city_content::Registry;
 use city_graybox::coords::{floor_elevation_mm, meters_to_mm, mm_to_world};
+use city_graybox::placement::PORTAL_ACCESS_MM;
 use city_graybox::{Furnishing, Graybox, NavInput, NavPortal, PlanRect, Space, WallAxis};
 use city_nav::{AgentShape, EdgeKind, NavBackend, NavMeshData, NavSettings, TileId, Vec3};
 use city_nav_grid::{CellState, GridBackend, GridView};
@@ -248,7 +249,7 @@ fn validator_access_points_are_walkable() {
                         Some(o) => o.edge.axis == WallAxis::AlongX,
                         None => rect.y0 == z || rect.y1 == z,
                     };
-                    for d in [-450, 450] {
+                    for d in [-PORTAL_ACCESS_MM, PORTAL_ACCESS_MM] {
                         let q = if along_x {
                             [x, y, z + d]
                         } else {
@@ -290,6 +291,34 @@ fn stair_of(m: &Mini, tile: TileId) -> Option<&city_graybox::Stair> {
         .find(|st| st.lower.raw() == tile.0 || st.upper.raw() == tile.0)
 }
 
+/// Zellen aller Teilstücke eines Wegs (Supercover, wie die Sichtlinie).
+fn path_cells(view: &GridView, path: &[[i32; 3]]) -> Vec<usize> {
+    path.windows(2)
+        .flat_map(|w| {
+            view.segment_cells([w[0][0], w[0][2]], [w[1][0], w[1][2]])
+                .expect("Teilstück im Raster")
+        })
+        .collect()
+}
+
+/// Der Weg läuft durch den Gang neben der Treppe: Alle Zellen seiner
+/// Teilstücke liegen auf Bodenhöhe `e`, und mindestens eine liegt längs der
+/// Achse im Bereich des Fußabdrucks und quer dazu auf der Gangseite (die
+/// Treppe steht an der Wand mit der größeren Querkoordinate).
+fn passes_beside(view: &GridView, st: &city_graybox::Stair, e: i32, path: &[[i32; 3]]) -> bool {
+    let fp = st.footprint;
+    let cells = path_cells(view, path);
+    let flat = cells.iter().all(|&c| view.height_mm(c) == Some(e));
+    let beside = cells.iter().any(|&c| {
+        let [x, z] = view.center_mm(c);
+        match st.axis {
+            WallAxis::AlongZ => fp.y0 < z && z < fp.y1 && x < fp.x0,
+            WallAxis::AlongX => fp.x0 < x && x < fp.x1 && z < fp.y0,
+        }
+    });
+    flat && beside
+}
+
 /// Abnahme 2: In jedem Treppenhaus ein Weg an der Treppe vorbei (**[P3]**).
 #[test]
 fn stairwells_pass_the_stair() {
@@ -319,14 +348,34 @@ fn stairwells_pass_the_stair() {
         };
         let targets = door_to(tile, yard);
         assert!(!targets.is_empty(), "{key}");
-        let fp = stair_of(&m, tile).unwrap().footprint;
+        let st = stair_of(&m, tile).unwrap();
+        let view = &m.views[&tile];
+        let e = floor_elevation_mm(m.space(tile).floor);
         for to in targets {
             let path = m
                 .path(tile, house, to)
                 .unwrap_or_else(|| panic!("{key}: {to:?}"));
-            // Der Weg läuft neben dem Fußabdruck entlang (z über dessen Bereich).
-            assert!(path.iter().any(|p| p[2] <= fp.y0) && path.iter().any(|p| p[2] >= fp.y1));
+            assert!(
+                passes_beside(view, st, e, &path),
+                "{key}: Weg {path:?} läuft nicht durch den Gang neben der Treppe"
+            );
         }
+        // Gegenprobe: Der Weg Antritt → Lauf 2 oben geht über die Treppe und
+        // erfüllt die Bedingung nicht.
+        let p = m
+            .input
+            .portals
+            .iter()
+            .find(|p| p.portal == st.portal)
+            .unwrap();
+        let (lo, start, flight) = (
+            TileId(st.lower.raw()),
+            p.points[0].point_mm,
+            p.points[1].point_mm,
+        );
+        let up_the_stair = m.path(lo, start, flight).unwrap();
+        let e_lo = floor_elevation_mm(st.floor);
+        assert!(!passes_beside(&m.views[&lo], st, e_lo, &up_the_stair));
     }
     let mut checked = 0;
     for t in &m.input.tiles {
@@ -560,13 +609,62 @@ fn nearest_walkable_from_every_furniture_box() {
                 .map(|(_, q)| q)
         };
         assert_eq!(got, expected, "{} in {}", f.object, m.key(tile));
+        // Ein anderer Punkt als der Start liegt nie echt in der Grundfläche
+        // (dort ist geschnitten).
         let r = PlanRect::new(f.min_mm[0], f.min_mm[2], f.max_mm[0], f.max_mm[2]);
         if let Some(q) = got
             && q != p
         {
-            assert!(!r.contains_point(q[0], q[2]) || r.width() <= 100 || r.depth() <= 100);
+            assert!(
+                !strictly_inside(&r, q),
+                "{} in {}: {q:?}",
+                f.object,
+                m.key(tile)
+            );
         }
         boxes += 1;
     }
     println!("{boxes} Möbel-Boxen, davon {itself} mit begehbarem Startpunkt");
+}
+
+fn strictly_inside(r: &PlanRect, q: [i32; 3]) -> bool {
+    r.x0 < q[0] && q[0] < r.x1 && r.y0 < q[2] && q[2] < r.y1
+}
+
+/// Kein sperrendes Möbel verschwindet aus dem Raster: Jede Grundfläche
+/// (**[P1]** über `blocks_nav`) enthält echt mindestens eine Zellmitte, und
+/// diese Zelle ist nicht begehbar. Ein Möbel, das keine Zellmitte enthält
+/// (eine Seite ≤ 0,1 m, je nach Lage), wäre für die Navigation unsichtbar
+/// (Notiz 0036, „Grenzen“); dann schlägt dieser Test an.
+#[test]
+fn every_blocking_furniture_box_clears_a_cell() {
+    let m = setup();
+    let mut checked = 0;
+    for f in m.furn.boxes.iter().filter(|f| city_graybox::blocks_nav(f)) {
+        let tile = TileId(f.place.raw());
+        let view = &m.views[&tile];
+        let y = floor_elevation_mm(f.floor);
+        let r = PlanRect::new(f.min_mm[0], f.min_mm[2], f.max_mm[0], f.max_mm[2]);
+        let inside: Vec<usize> = (0..view.len())
+            .filter(|&i| {
+                let [x, z] = view.center_mm(i);
+                strictly_inside(&r, [x, y, z])
+            })
+            .collect();
+        assert!(
+            !inside.is_empty(),
+            "{} in {}: {r:?} enthält keine Zellmitte",
+            f.object,
+            m.key(tile)
+        );
+        assert!(
+            inside.iter().all(|&i| view.state(i) != CellState::Walkable),
+            "{} in {}",
+            f.object,
+            m.key(tile)
+        );
+        checked += 1;
+    }
+    println!("{checked} sperrende Möbel-Boxen leeren je mindestens eine Zelle");
+    assert!(checked > 0);
 }
