@@ -136,7 +136,7 @@ nicht und werden abgelehnt.
 Die Zeile `lod0 NAME` hebt einen Bewohner für die ganze Serie in LOD 0
 (Issue #119): Er geht echte Wege, steht, sitzt oder liegt an den Slots. Das
 braucht das Feature `lod0-hook`, sonst endet die Serie mit Exit-Code 2.
-„Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`):
+„Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
 
 ```bash
 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \

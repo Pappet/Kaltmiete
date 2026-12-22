@@ -66,7 +66,7 @@ gleich.
 | Stück | Herkunft |
 | --- | --- |
 | Tür, Durchgang, Gehweg | `find_path` bis zum Portalpunkt und dahinter in der nächsten Kachel weiter |
-| Treppe | `find_path` über den Antritt bis „Lauf 2 oben“, dann festes Stück über die Lochkante zum Austritt (Notiz 0036); abwärts umgekehrt |
+| Treppe | `find_path` über den Antritt bis „Lauf 2 oben“, dann festes Stück über die Lochkante zum Austritt (Notiz 0036); abwärts umgekehrt. Steht der Körper schon mehr als 100 mm über dem Antritt und will hinauf, entfällt der Weg zum Antritt |
 | Ende am Slot | erster erreichbarer Zugangspunkt in `access_mm`-Reihenfolge, dann gerade zum Slot-Punkt |
 | Ende ohne Slot (auch wenn die Geometrie den Slot nicht kennt) | Standpunkt, auf das Netz gezogen |
 | Tram, Ort ohne Kachel | kein Weg; der Körper steht bei der Ankunft am Standpunkt bzw. in keiner Kachel |
@@ -75,8 +75,10 @@ gleich.
   dem aus der nächste Wegpunkt erreichbar ist, von einem anderen nicht
   begehbaren Punkt gerade zum nächsten begehbaren.
 - **Körper hinter dem Ort der Simulation** (Klemme, verweigerter Eintritt,
-  Abbruch): Er geht durch das Portal zurück, das seine Kachel mit dem Ort
-  verbindet. Gibt es keines, setzt ihn ein gezählter **Abgleich** um.
+  Abbruch): Er geht durch alle Orte dazwischen, auf der kürzesten Folge zu Fuß
+  (Breitensuche über die Portale). Liegt das Ziel schon auf diesem Weg, endet
+  er dort. Nur wenn zu Fuß kein Weg existiert (etwa nur per Tram), setzt ihn
+  ein gezählter **Abgleich** um.
 - **Kein Weg im Netz:** gerade Ersatzstrecke, gezählt.
 - **Innenweg:** Wechselt ein Agent den Slot im selben Raum, geht der Körper
   mit Nenntempo (16 Ticks je Meter = 1,5 m/s) hinüber, auch wenn er dort erst
@@ -84,9 +86,16 @@ gleich.
   sofort.
 - **Schlange:** Die letzte Kante endet am nächsten freien Warteplatz `w1`–`w6`.
   Rückt die Schlange vor, folgt der Körper als Innenweg.
-- **Ende eines Tasks:** Der Körper bleibt stehen, wo er gerade ist.
-- `NavStats` zählt Wege, Klemmen, Verzug, Ersatzstrecken, Abgleiche und
-  abgebrochene Wege. Es ist Statistik und geht nicht in den Hash ein.
+- **Ende eines Tasks:** Mitten auf einer Kante bleibt der Körper stehen. Im
+  Raum macht er den Slot frei: Hat sein Agent keinen neuen Task und keine
+  Interaktion und wacht er nicht schon im nächsten Tick auf, geht der Körper
+  mit Nenntempo zum Standpunkt des Agenten im selben Raum. Ein neuer Task
+  bricht das ab, der nächste Weg beginnt unterwegs. Das ist vorläufig, siehe
+  unten.
+- `NavStats` zählt Kanten, Innenwege, Wege Untätiger zum Standpunkt (`idle`),
+  Klemmen, Verzug, Ersatzstrecken, Abgleiche und Wege, deren Task vor der
+  Ankunft des Körpers endete (`cut_short`). Es ist Statistik und geht nicht in
+  den Hash ein.
 
 ### Tempo-Klemme
 
@@ -119,6 +128,25 @@ Klemme.
 - **Q10 Slot-Endstück:** Die gerade Strecke Zugangspunkt → Slot-Punkt darf durch
   das Möbel gehen. Sie ist die Ausnahme von „jeder Punkt ist begehbar“ (#119)
   und wird eigens geprüft.
+
+### Vorläufig umgesetzt, Frage an Peter
+
+Diese drei Lesarten sind nicht festgelegt:
+
+- **Untätige gehen zum Standpunkt.** Sonst stünde der Körper weiter am Slot,
+  den die Simulation schon dem Nächsten gibt, und beide stünden ineinander.
+  Alternativen: stehen bleiben, bis jemand den Slot belegt, oder immer stehen
+  bleiben. Orte und Zeiten der Simulation ändern sich in keinem Fall.
+- **Durchscheinende Quader.** Liegt ein Slot zum Stehen oder Knien auf der
+  eigenen Grundfläche des Objekts und unter seiner Oberkante, zeichnet
+  `city_view` den Quader durchscheinend und ohne Schatten; sonst steckte die
+  Figur unsichtbar darin. Die Regel liest nur die Möbeldaten. In `mini` trifft
+  sie Duschen und Haltestellendächer. Sie gilt auch ohne LOD 0, die Serie
+  `m3.txt` sieht dort also anders aus als bei ihrer Abnahme.
+- **Blick am Standpunkt.** Wer an keinem Slot steht und nicht geht, blickt wie
+  in LOD 2 vom Standpunkt zur Mitte des Orts. Das rechnet nur die Ansicht;
+  `Body.yaw_cdeg` behält den Blick des letzten Slots. Dieselbe Regel gilt nach
+  einem Abbruch auf der Kante, dann mit dem Blick, den LOD 2 dort zeigt.
 
 ### Ansicht und Werkzeuge
 
@@ -169,23 +197,27 @@ Klemme.
 
 `crates/city_headless/tests/lod0.rs` geht in jedem Tick mit jedem Körper mit:
 begehbar oder erlaubtes festes Stück, Schritt ≤ 125 mm, Höhe ≤ 80 mm neben dem
-Boden, Dauer, Ankunft und Slot. Orte und Ankunftsticks vergleicht er mit einem
+Boden, Dauer, Ankunft und Slot. Ein Innenweg ohne Slot ist nur erlaubt, wenn der
+Agent untätig ist und der Weg an seinem Standpunkt endet; untätig am Slot steht
+ein Körper höchstens 2 Ticks, und nie stehen zwei am selben Slot. Orte und Ankunftsticks vergleicht er mit einem
 LOD-2-Lauf daneben. Der Verzug darf in diesen Läufen höchstens 24 Ticks
-betragen (doppelter Messwert, keine Grenze der Simulation). Läufe über drei
+betragen (doppelter Messwert, keine Grenze der Simulation; mit künstlichen
+Abbrüchen wurden bis 234 gemessen). Läufe über drei
 Tage mit allen Bewohnern laufen nur im Release, mit eigenem CI-Schritt.
 
 ### Messwerte
 
 `mini`, Seed 1, nach #140 und #141, m/s bei 1×, ohne Klemme. Neu erzeugen:
-`cargo test --release -p city_headless --test lod0 -- --nocapture --test-threads 1`;
+`cargo test --release -p city_headless --test lod0 -- --include-ignored --nocapture --test-threads 1`;
 die Tabelle aller Kanten schreibt der Test nach
-`CARGO_TARGET_TMPDIR/lod0_tempo.csv`.
+`CARGO_TARGET_TMPDIR/lod0_tempo.csv`. `LOD0_SEED=42` stellt die Läufe über drei
+Tage auf einen anderen Seed.
 
 **Tempo (min / Median / max):**
 
 | Art | Standpunkt → Standpunkt (160 Kanten × 30 Bewohner) | 3 Tage, alle in LOD 0 (2637 Kanten, mit Slots) |
 | --- | --- | --- |
-| Tür | 0,78 / 1,59 / 2,47 | 0,92 / 1,75 / 3,21 |
+| Tür | 0,78 / 1,59 / 2,47 | 0,97 / 1,75 / 3,21 |
 | Treppe | 1,64 / 2,07 / 2,44 | 1,70 / 2,04 / 2,40 |
 | Gehweg | 0,92 / 1,52 / 2,27 | 0,97 / 1,55 / 2,27 |
 
@@ -193,25 +225,35 @@ die Tabelle aller Kanten schreibt der Test nach
 
 | Größe | Wert |
 | --- | --- |
-| geklemmte Kanten | 20 (alle zu schnell, Slot an Start oder Ziel), Verzug höchstens 12 Ticks = 6 Spielsekunden |
+| geklemmte Kanten | 18 (alle zu schnell, Slot an Start oder Ziel), Verzug höchstens 12 Ticks = 6 Spielsekunden |
 | geklemmt mit Folgekante | 0 |
 | Ersatzstrecken / Abgleiche | 0 / 0 |
-| Innenwege | 491, 0,71–8,38 m; 27 länger als ihre Interaktion (25 × `pantry.take`) |
+| Innenwege zu einem Slot | 494, 0,43–8,38 m; 37 länger als ihre Interaktion (26 × `pantry.take`, 9 × `goods.take_snack`, 2 × `checkout.pay`) |
+| Wege Untätiger zum Standpunkt | 227, 0,38–5,86 m, Median 3,00 m |
+| zwei Körper am selben Slot | nie |
 | größter Schritt je Tick / Höhe neben dem Boden | 121,3 mm / 71 mm |
 | Orte, Ankunftsticks, maskierter Hash | gleich LOD 2 |
 
-Seeds 42, 7 und 99: 28 / 36 / 28 Klemmen, gleicher größter Verzug, 0 Abgleiche.
-Dort greift auch die Untergrenze, 2 / 1 / 2 Mal zwischen Toilette und Sofa
+**Körper näher als 0,3 m** (Paare × Ticks in denselben drei Tagen): Am Slot
+bleiben 251. 228-mal geht jemand auf seiner Kante an einem Besetzten vorbei
+(180 davon hinter der Bäckerei-Theke, sonst Fernseher und Kiosk-Stehtisch),
+14-mal auf dem Weg zum Nachbarslot, 9-mal als Untätiger auf dem Weg vom
+Fernseher weg. Abseits der Slots überwiegen zwei Untätige an benachbarten
+Standpunkten (49 483, wie in LOD 2) und Begegnungen auf der Kante (1752).
+
+Seeds 42, 7 und 99: 23 / 29 / 23 Klemmen, gleicher größter Verzug, 0 Abgleiche.
+Dort greift auch die Untergrenze, 2 / 1 / 1 Mal zwischen Toilette und Sofa
 (2,9 m in 109 Ticks, 0,65 m/s): Der Körper ist 17–18 Ticks früher da.
 
 **Bäcker am Dienstag** (Peter Schwarz, Haus A, 2. OG): 16 Kanten mit
-1,32–2,77 m/s, keine geklemmt, dazu 2 Innenwege.
+1,07–2,77 m/s, keine geklemmt, dazu 2 Innenwege und 1 Weg zum Standpunkt.
 
 | Zeit | Ankunft bzw. Tätigkeit |
 | --- | --- |
 | 03:49:31 | steht auf |
 | 03:51:16 | Dusche |
 | 04:07:02 | Herd, vom Kühlschrank 0,71 m |
+| 04:30:49 | geht vom Wasserhahn zum Standpunkt (5,45 m in 88 Ticks) |
 | 04:50:21 | verlässt das Wohnzimmer |
 | 04:57:14 | Ofen 1 |
 | 05:18:17 | Theke 2 |
@@ -224,20 +266,27 @@ Schwelle, geringere bis hohe Last):
 | Größe | Wert |
 | --- | --- |
 | `set_nav` (75 Kacheln) | 9,6–18 ms |
-| Wegbau je Kante | 0,31–0,39 ms |
-| 1 Tag, jeder Tick, in LOD 2 / alle in LOD 0 | 0,45–0,81 s / 2,4–3,1 s |
+| Wegbau je Weg | 0,20–0,39 ms |
+| 1 Tag, jeder Tick, in LOD 2 / alle in LOD 0 | 0,45–0,81 s / 1,8–3,1 s |
 | längster Tick, alle in LOD 0 | 5–20 ms |
 
 ### Grenzen
 
-- **Abgleich springt sichtbar.** Er kommt vor, wenn den Körper mehr als ein
-  Portal vom Ort trennt, etwa wenn es nach einem verweigerten Eintritt in die
-  Gegenrichtung geht und der Körper zu Beginn der Folgekante noch nicht zurück
-  ist. In den gemessenen Läufen kam das nicht vor.
-- **Umweg auf der Treppe:** Wer nach einem Abbruch auf dem Lauf steht und
-  hinauf will, geht erst zum Antritt hinunter.
-- **Belegter Slot-Punkt:** Ein untätiger Körper bleibt am Slot, auch wenn ihn
-  die Simulation schon dem Nächsten gibt. Beide stehen dann ineinander.
+- **Abgleich springt sichtbar.** Er kommt nur noch vor, wenn kein Fußweg vom
+  Körper zum Ort führt. In den gemessenen Läufen kam das nicht vor.
+- **Verzug nach Störungen:** Nach Abbrüchen und verweigerten Eintritten geht der
+  Körper Umwege und hinkt der Simulation länger hinterher als die 12 Ticks im
+  ungestörten Lauf.
+- **Belegter Slot-Punkt:** Wartet ein Agent nach der Interaktion noch im selben
+  Task, bleibt sein Körper am Slot stehen, auch wenn ihn die Simulation schon
+  dem Nächsten gibt.
+- **Vorbeigehen am Slot:** Körper weichen nicht aus und gehen durch Besetzte
+  hindurch (Zahlen oben), bis 3.6.
+- **Figur im Möbel:** Sitz- und Greif-Slots liegen teils knapp im Quader (Sofa
+  10 cm, Backofen 13 cm, Toilette und Kiosk-Theke 8 cm, Tische 4 cm). Die Figur
+  bleibt sichtbar.
+- **Tram:** An den Slots der Haltestelle wartet niemand, weil die Fahrt am
+  Standpunkt beginnt. Fahrgäste verschwinden mit der Ankunft dort.
 - **Abbruch auf einem festen Stück:** Der Rückweg aufs Netz ist gerade und kann
   durch das Möbel gehen.
 - **Treppenstück oben:** Die Höhe ist zwischen den drei Punkten linear. Gegen
@@ -245,7 +294,11 @@ Schwelle, geringere bis hohe Last):
   (rund 83 mm) ab.
 - **Knappe Untergrenze:** Die langsamste Kante von Standpunkt zu Standpunkt
   (`b_flat_3_living → b_flat_3_bedroom`) hat 0,777 m/s, die Schwelle ist 0,75.
-  Der Test läuft nur mit Seed 1; andere Bewohner oder Möbel können ihn reißen.
+  Der Test nimmt die Seeds 1, 42, 7 und 99, aber alle liefern dieselben 30
+  Bewohner: Die `AgentId` und damit der Standpunkt hängen nicht am Seed. Eine
+  Sonde mit 400 erdachten Bewohnern (64 000 Wege) kam auf 0,686–2,550 m/s; 14
+  Wege von 11 Bewohnern lagen unter 0,75, 10 davon zwischen Kiosk und Lager. Im
+  Lauf fängt die Klemme das ab, bei neuen Bewohnern kann der Test reißen.
 - Restabstand der Wege: Notiz 0036.
 
 ## Alternativen
@@ -255,10 +308,11 @@ Schwelle, geringere bis hohe Last):
 - **Wegkosten neu kalibrieren statt klemmen:** Sie sind seit 0039 festgelegt,
   und Slots und Möbel kennt der Ortsgraph auch danach nicht.
 - **Kanten nur bis zum Standpunkt, der Rest als Innenweg:** In der Sonde vor der
-  Umsetzung dauerten so 149 statt 36 Innenwege länger als ihre Interaktion.
+  Umsetzung (noch vor der Möbelrunde) dauerten so 149 statt 36 Innenwege länger als ihre Interaktion.
 - **Bau-Radius 0,40 m gegen den Kontakt:** halbiert die begehbare Türbreite auf
   zwei Zellen.
-- **60 % nur auf dem Treppenlauf:** Der ebene Teil käme auf bis zu 3,04 m/s.
+- **60 % nur auf dem Treppenlauf:** Der ebene Teil käme auf bis zu 3,04 m/s
+  (dieselbe Sonde).
 - **Festes Stück im `Body` merken** (für Abbrüche darauf): mehr Zustand im Hash
   für einen seltenen Fall; die Regel „zum nächsten begehbaren Punkt“ genügt.
 
@@ -274,5 +328,5 @@ Schwelle, geringere bis hohe Last):
   Zwischenspeicher im Backend, weil `find_path` die Kachel je Aufruf dekodiert.
 - **Offen für 3.6:** Ausweichen und Festhänger. Körper gehen durcheinander
   hindurch.
-- **Offen:** Regel für untätige Körper am Slot (siehe Grenzen); Peters Abnahme
+- **Offen, Frage an Peter:** die drei vorläufigen Lesarten oben und die Abnahme
   der Bilder.
