@@ -4,7 +4,8 @@
 //! - Die UI-Wurzel trägt `UiTargetCamera` der Beobachterkamera. So landet
 //!   sie auch im Aufnahme-Bild, das die Kamera ohne Fenster in ein `Image`
 //!   rendert.
-//! - Oben links das Overlay: Wochentag und Uhrzeit, Zeitfaktor, Schnitt,
+//! - Oben links das Overlay: Wochentag und Uhrzeit, Zeitfaktor (mit `--x1`
+//!   bei 1× auch Verhältnis und Gehtempo), Schnitt,
 //!   Zähler, Tick, die Zahl der Bewohner in LOD 0 (wenn es welche gibt) und
 //!   (mit Fenster) FPS.
 //! - Über jeder Kapsel „Vorname · Tätigkeit“, nur auf gezeigten Stockwerken
@@ -16,7 +17,8 @@
 //!   „·“, „→“ und „—“ fehlen ihr.
 
 use bevy::prelude::*;
-use city_core::TimeScale;
+use city_core::{SimTime, TimeScale};
+use city_nav::WALK_TICKS_PER_METER;
 
 use crate::agents::{Capsules, capsule_shown, capsule_top};
 use crate::bridge::{Clockwork, CurrentScene, Sim, scale_text};
@@ -404,6 +406,13 @@ pub fn place_labels(
     rects.0 = placed;
 }
 
+/// Die Stufe 1× beim Vergleich: Zeitfaktor und Gehtempo, „1× = 1:10, 1,25 m/s“.
+pub fn x1_text(x1: u32) -> String {
+    let ratio = u64::from(x1) / SimTime::TICKS_PER_SECOND;
+    let speed = f64::from(x1) / WALK_TICKS_PER_METER;
+    format!("1× = 1:{ratio}, {speed} m/s").replace('.', ",")
+}
+
 /// Tick mit Leerzeichen als Tausendertrenner („432 610“).
 pub fn group_thousands(n: u64) -> String {
     let digits = n.to_string();
@@ -425,12 +434,17 @@ pub fn overlay_text(
     tick: u64,
     fps: Option<f32>,
 ) -> String {
+    let scale = if clock.compare_x1 && clock.scale == TimeScale::X1 {
+        x1_text(clock.x1)
+    } else {
+        scale_text(clock.scale).to_owned()
+    };
     let scale = if clock.held {
         "Aufnahme".to_owned()
     } else if clock.paused {
-        format!("Pause ({})", scale_text(clock.scale))
+        format!("Pause ({scale})")
     } else {
-        scale_text(clock.scale).to_owned()
+        scale
     };
     let c = scene.0.counters;
     // In Aufnahmen mit Sekunden: Bilder derselben Minute unterscheiden sich.
@@ -559,5 +573,46 @@ mod tests {
         let tick = city_core::SimTime::at(1, 4, 47).ticks() + 11;
         let text = overlay_text(&scene, &clock, &cut, tick, None);
         assert!(text.starts_with("Di 04:47:05 · Aufnahme · "), "{text}");
+    }
+
+    /// Mit `--x1` steht die Stufe im Overlay, auch in der Pause, denn auch dort
+    /// wirkt die Taste `X`. Ohne `--x1` bleibt der Text, wie er war.
+    #[test]
+    fn x1_im_overlay() {
+        let scene = CurrentScene(Scene {
+            agents: Vec::new(),
+            counters: SceneCounters {
+                visible: 23,
+                travelling: 3,
+                outside: 7,
+                full: 15,
+            },
+            clock: "Di 07:34".into(),
+        });
+        let cut = ViewCut {
+            floor: None,
+            covers: true,
+            levels: vec![0, 1, 2],
+        };
+        let start = |clock: &Clockwork| {
+            let text = overlay_text(&scene, clock, &cut, 263_280, Some(144.0));
+            // Bis zur vollen Zeile des Fensters von 1280 px, wie bei der Hilfe.
+            let width = text.chars().count() as f32 * 0.602 * OVERLAY_SIZE + 8.0 + 2.0 * 8.0;
+            assert!(clock.paused || width <= 1280.0, "{text}: {width} px");
+            text.split_once(" · alle").unwrap().0.to_owned()
+        };
+        let mut clock = Clockwork::new(TimeScale::X1);
+        assert_eq!(start(&clock), "Di 07:34 · 1×");
+        clock.compare(20);
+        assert_eq!(start(&clock), "Di 07:34 · 1× = 1:10, 1,25 m/s");
+        clock.next_x1();
+        assert_eq!(start(&clock), "Di 07:34 · 1× = 1:12, 1,5 m/s");
+        clock.next_x1();
+        assert_eq!(start(&clock), "Di 07:34 · 1× = 1:15, 1,875 m/s");
+        clock.paused = true;
+        assert_eq!(start(&clock), "Di 07:34 · Pause (1× = 1:15, 1,875 m/s)");
+        clock.paused = false;
+        clock.scale = TimeScale::X5;
+        assert_eq!(start(&clock), "Di 07:34 · 5×");
     }
 }
