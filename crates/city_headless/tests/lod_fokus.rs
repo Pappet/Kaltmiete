@@ -8,14 +8,16 @@
 //!
 //! Zähler und Rechenzeiten stehen mit `-- --nocapture` auf stdout.
 
-use city_content::{Registry, ScenarioDef, ScenarioIntent, content_checksum, resolve_intents};
+use city_content::{
+    ObjectOverride, Registry, ScenarioDef, ScenarioIntent, content_checksum, resolve_intents,
+};
 use city_core::{Intent, ObjectId, SimTime, TimeScale, Vec3};
 use city_headless::replay::{Divergence, ReplayReport, replay};
 use city_headless::{LodMetrics, NavMode, RunConfig, build_world, run};
 use city_save::replay::{REPLAY_FORMAT, ReplayHeader, ReplayWriter};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{LodStats, SimWorld};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -255,6 +257,53 @@ fn replay_gleich() {
     }
 }
 
+/// Das Replay baut die Welt nach dem Kopf: Startwert, Last-Agenten, Navigation
+/// und Überschreibungen des Szenarios. Fehlt eine Angabe oder ist sie eine
+/// andere, weicht schon ein früher Hash ab.
+#[test]
+fn replay_folgt_dem_kopf() {
+    let mut scenario = scenario(1, Vec::new());
+    scenario.seed = 7;
+    let broken = ObjectOverride {
+        broken: Some(true),
+        ..ObjectOverride::default()
+    };
+    scenario.objects = BTreeMap::from([("c_flat_1_radiator".into(), broken)]);
+    let mut content = registry();
+    scenario.apply(&mut content).unwrap();
+    let config = RunConfig {
+        load_agents: 3,
+        ..config(&scenario, NavMode::Off)
+    };
+    let (mut sim, _) = build_world(&config, &content).unwrap();
+    let home = [focus(SimTime(0), "a_flat_5_living")];
+    let intents = resolve_intents(&content, DISTRICT, &home).unwrap();
+    sim.push_intent(SimTime(0), intents[0].1.clone()).unwrap();
+    let mut hashes = vec![(sim.now(), sim.state_hash())];
+    sim.run_until(SimTime(10), true);
+    hashes.push((sim.now(), sim.state_hash()));
+    let text = protocol(&scenario, &intents, &hashes)
+        .replace("\"load_agents\":0", "\"load_agents\":3")
+        .replace("\"nav\":\"grid\"", "\"nav\":\"off\"");
+    let checksum = content_checksum(self::content()).unwrap();
+    let replayed = |text: &str| replay(text.as_bytes(), registry(), checksum).unwrap();
+    let report = replayed(&text);
+    assert_eq!((report.hashes, report.divergence), (2, None));
+
+    for (from, to, equal) in [
+        ("\"seed\":7", "\"seed\":8", 0),
+        ("\"load_agents\":3", "\"load_agents\":2", 0),
+        ("\"broken\":true", "\"broken\":false", 0),
+        // Erst mit dem Fokus gibt es Körper.
+        ("\"nav\":\"off\"", "\"nav\":\"grid\"", 1),
+    ] {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        let report = replayed(&text.replace(from, to));
+        assert!(report.divergence.is_some(), "{from}");
+        assert_eq!(report.hashes, equal, "{from}");
+    }
+}
+
 /// Ein kurzes Protokoll mit jeder Art von Intent läuft durch; unbrauchbare
 /// enden mit Exit-Code 2 und sagen, warum.
 #[test]
@@ -305,6 +354,7 @@ fn replay_fehler() {
         ("viertel", unknown_district.as_str(), vec!["maxi"]),
         ("feld", garbage.as_str(), vec!["Zeile 9", "tempo"]),
         ("leer", "", vec!["Kopf fehlt"]),
+        ("halb", good.trim_end(), vec!["Zeile 10", "unvollständig"]),
     ] {
         let (code, stderr) = replay_file(&format!("{name}.jsonl"), text, &[]);
         assert_eq!(code, Some(2), "{name}: {stderr}");
