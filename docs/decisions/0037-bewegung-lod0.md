@@ -95,6 +95,7 @@ gleich.
   unten. **Seit Notiz 0042:** Er geht zu einem freien Ruhepunkt, seinem
   Standpunkt oder einem Punkt daneben, und weicht dort aus.
 - `NavStats` zählt Kanten, Innenwege, Wege Untätiger zum Standpunkt (`idle`),
+  Heimwege nach einem Abbruch auf der Kante (`sent_home`, Notiz 0042),
   Klemmen, Verzug, Ersatzstrecken, Abgleiche und Wege, deren Task vor der
   Ankunft des Körpers endete (`cut_short`). Es ist Statistik und geht nicht in
   den Hash ein.
@@ -125,7 +126,8 @@ Klemme.
   in der Darstellung: Die Kantenzeit rechnet weiter mit 60 %.
 - **Q7 Abbruch:** Der Körper bleibt stehen, der nächste Weg beginnt dort. So
   gilt es mitten auf der Kante; im Raum weicht die vorläufige Regel für
-  Untätige davon ab (nächster Abschnitt).
+  Untätige davon ab (nächster Abschnitt). **Geändert (Peter, 2026-12-22):** Wer
+  danach nichts zu tun hat, geht nach höchstens 2 s zu seinem Platz (Notiz 0042).
 - **Q8 Gate:** Serie „Bäcker-Morgen“ in LOD 0 und Tempo-Tabelle; keine Sprünge,
   keine Kapsel tief in Wand oder Möbel.
 - **Q9 Schlange:** Wartende stehen an ihrem Warteplatz, nicht am Standpunkt.
@@ -141,11 +143,8 @@ Diese drei Lesarten sind nicht festgelegt:
   den die Simulation schon dem Nächsten gibt, und beide stünden ineinander.
   Alternativen: stehen bleiben, bis jemand den Slot belegt, oder immer stehen
   bleiben. Orte und Zeiten der Simulation ändern sich in keinem Fall.
-  Offen ist auch, ob ein Untätiger zum Standpunkt gehen soll, den ein Abbruch
-  auf der Kante stehen ließ; heute bleibt er dort, bis er wieder etwas tut (mit
-  künstlichen Sperren über 12 Stunden, im ungestörten Lauf nie). Notiz 0042 hat
-  neu gemessen: ungestört 1 Tick, also nicht zu sehen, mit einem anderen
-  Sperrmuster bis 2,5 Spielstunden.
+  Wen ein Abbruch auf der Kante stehen ließ, der geht seit Notiz 0042 auch
+  dorthin; das ist festgelegt (Q7).
 - **Durchscheinende Quader.** Liegt ein Slot zum Stehen oder Knien auf der
   eigenen Grundfläche des Objekts und unter seiner Oberkante, zeichnet
   `city_view` den Quader durchscheinend und samt Leiste ohne Schatten; sonst
@@ -155,7 +154,8 @@ Diese drei Lesarten sind nicht festgelegt:
 - **Blick am Standpunkt.** Wer an keinem Slot steht und nicht geht, blickt wie
   in LOD 2 vom Standpunkt zur Mitte des Orts. Das rechnet nur die Ansicht;
   `Body.yaw_cdeg` behält den Blick des letzten Slots. Dieselbe Regel gilt nach
-  einem Abbruch auf der Kante, dann mit dem Blick, den LOD 2 dort zeigt.
+  einem Abbruch auf der Kante, bis der Körper heimgeht, dann mit dem Blick, den
+  LOD 2 dort zeigt.
 
 ### Ansicht und Werkzeuge
 
@@ -297,8 +297,10 @@ Schwelle, geringere bis hohe Last):
   zugleich untätig, stehen sie ineinander, wie in LOD 2: in zehn Tagen je nach
   Seed 2 bis 22 631 Paar-Ticks (Seed 3, rund 3 Spielstunden). **Mit Notiz 0042
   behoben:** In LOD 0 weicht einer aus, ohne feste Belegung.
-- **Abbruch auf dem festen Stück der Treppe:** Der Körper geht erst bis zu
-  0,36 m zurück zum Austritt oder aufs Netz, dann in seine Richtung.
+- **Abbruch auf dem festen Stück der Treppe:** Der Körper geht erst zurück zum
+  Austritt oder aufs Netz, dann in seine Richtung. Im ungestörten Lauf waren das
+  bis zu 0,36 m. Auf `mini` sind es gerechnet höchstens 1,02 m, denn das Stück ist
+  1,15 m lang.
 - **Vorbeigehen am Slot:** Körper weichen nicht aus und gehen durch Besetzte
   hindurch (Zahlen oben). Das bleibt im MVP so (Notiz 0042).
 - **Figur im Möbel:** Sitz- und Greif-Slots liegen teils knapp im Quader (Sofa

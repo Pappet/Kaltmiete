@@ -11,7 +11,7 @@ use crate::scheduler::{LodLevel, SimLod};
 use crate::tasks::{Binding, OBJECT_BINDING};
 use crate::test_support::*;
 use crate::world::SimWorld;
-use city_nav::geometry::{NavGeoTile, NavPoint, NavSlotPose};
+use city_nav::geometry::{NavGeoTile, NavPoint, NavSlotPose, STANDPOINT_STEP_MM};
 use city_nav::{AgentShape, EdgeKind, NavBuildInput, NavSettings};
 
 const ID: AgentId = AgentId(1);
@@ -375,8 +375,8 @@ fn walks_with_the_simulation_to_the_slot() {
     assert_eq!(run(true), run(false));
 }
 
-/// Abbruch in der zweiten Hälfte der Tür. Der Körper bleibt stehen, auch
-/// untätig; der nächste Weg beginnt dort und führt durch die Tür zurück.
+/// Abbruch in der zweiten Hälfte der Tür. Der Körper bleibt stehen; der nächste
+/// Weg beginnt dort und führt durch die Tür zurück.
 #[test]
 fn start_am_koerper() {
     let (mut sim, entity, p) = walker();
@@ -387,10 +387,6 @@ fn start_am_koerper() {
     abort_for_test(sim.world_mut(), entity, AbortReason::Interrupted);
     let stopped = body(&sim);
     assert_eq!((stopped.leg.as_ref(), stopped.tile), (None, street));
-    quiet(&mut sim, ID, entity);
-    step_all(&mut sim, 3 * REST_CHECK_TICKS);
-    assert_eq!(body(&sim), stopped);
-
     // Ins Bad: zurück durch die Haustür, dann durch die Badtür.
     let leg = plan(&sim, &stopped, p.living, p.bath, LegEnd::Standpoint);
     assert!(leg.resync.is_none() && leg.fallbacks == 0);
@@ -1511,8 +1507,8 @@ fn volle_schlange() {
 
 /// Die Bäckerei wird abgeschlossen, während der Agent auf dem Weg zu ihr ist,
 /// und einen anderen Weg gibt es nicht: Der Task bricht mit `Unreachable` ab,
-/// seine Kompensation läuft genau einmal. Der Körper bleibt stehen, wo er ist,
-/// bis zur nächsten Aufgabe, und die Simulation bleibt gleich.
+/// seine Kompensation läuft genau einmal. Der Körper steht dann am Standpunkt
+/// auf der Straße und bleibt dort, und die Simulation bleibt gleich.
 #[test]
 fn verschlossen_ohne_umweg() {
     let run = |full: bool| {
@@ -1554,9 +1550,11 @@ fn verschlossen_ohne_umweg() {
         if let Some(stopped) = stopped {
             assert!(before.unwrap().leg.is_some());
             assert_eq!(stopped.leg, None);
+            assert_eq!(stopped.pos_mm, standpoint(&sim, p.street));
             assert_eq!(body(&sim), stopped);
             let stats = sim.nav_stats();
             assert_eq!((stats.idle, stats.sidesteps, stats.stuck()), (0, 0, 0));
+            assert_eq!(stats.sent_home, 0);
         }
         sim.run_until(SimTime::at(0, 9, 0), true);
         sim.state_hash_masked()
@@ -1660,8 +1658,8 @@ fn gleicher_standpunkt_weicht_aus() {
     }
 }
 
-/// Wer etwas tut oder nach einem Abbruch abseits der Ruhepunkte steht, rührt
-/// sich nicht. Ihm weicht ein Untätiger auch mit kleinerer `AgentId` aus.
+/// Wer etwas tut, rührt sich nicht. Ihm weicht ein Untätiger auch mit kleinerer
+/// `AgentId` aus.
 #[test]
 fn untaetiger_weicht_stehenden_aus() {
     fn run(change: impl Fn(&mut SimWorld, AgentId, Entity, [i32; 3])) -> (bool, bool) {
@@ -1676,33 +1674,259 @@ fn untaetiger_weicht_stehenden_aus() {
         assert_eq!(sim.nav_stats().sidesteps, 1);
         (at[0] == home, at[1] == before)
     }
-    let aside = |sim: &mut SimWorld, entity, by: [i32; 2], [x, y, z]: [i32; 3]| {
-        let tile = sim.world().get::<Body>(entity).unwrap().tile.unwrap();
-        stand(sim, entity, [x + by[0], y, z + by[1]], tile);
-    };
     let waits = |sim: &mut SimWorld, id, entity, _| wait_in_shop(sim, id, entity);
-    let stranded = |sim: &mut SimWorld, _, entity, home| aside(sim, entity, [130, -70], home);
     // Gegenprobe: An einem Ruhepunkt weicht der mit der größeren `AgentId`.
-    let rests = |sim: &mut SimWorld, _, entity, home| aside(sim, entity, [250, -250], home);
+    let rests = |sim: &mut SimWorld, _, entity, [x, y, z]: [i32; 3]| {
+        let tile = sim.world().get::<Body>(entity).unwrap().tile.unwrap();
+        stand(sim, entity, [x + 250, y, z - 250], tile);
+    };
     assert_eq!(run(waits), (false, true));
-    assert_eq!(run(stranded), (false, true));
     assert_eq!(run(rests), (true, false));
 }
 
-/// Wen ein Abbruch stehen ließ, der bleibt auch dann, wenn jemand dicht neben
-/// ihm steht, der selbst nicht ausweicht (Notiz 0037).
+/// Bricht die Aufgabe ab; bis zum Abend kommt keine neue.
+fn strand(sim: &mut SimWorld, entity: Entity) {
+    abort_for_test(sim.world_mut(), entity, AbortReason::Interrupted);
+    quiet(sim, ID, entity);
+}
+
+/// Der gestrandete Körper bricht nach spätestens [`REST_CHECK_TICKS`] auf und
+/// geht ohne Sprung zu seinem Standpunkt in `place`. Dort rührt er sich eine
+/// Stunde lang nicht mehr. Liefert die Punkte seines Wegs.
+fn goes_home(sim: &mut SimWorld, place: PlaceId) -> Vec<[i32; 3]> {
+    let (stopped, since) = (body(sim), sim.now());
+    assert_eq!((stopped.leg.as_ref(), stopped.at_slot), (None, None));
+    step_smoothly(sim, |s| body(s).leg.is_some());
+    assert!(sim.now() - since <= REST_CHECK_TICKS);
+    let leg = body(sim).leg.unwrap();
+    assert_eq!(leg.points_mm[0], stopped.pos_mm);
+    assert_eq!(leg.arrive - leg.depart, inner_ticks(leg.total_mm()));
+    step_smoothly(sim, |s| body(s).leg.is_none());
+    let at = body(sim);
+    assert_eq!(at.pos_mm, standpoint(sim, place));
+    assert_eq!((at.tile, at.at_slot), (Some(tile(place)), None));
+    step_all(sim, SimTime::TICKS_PER_HOUR);
+    assert_eq!(body(sim), at);
+    let stats = sim.nav_stats();
+    assert_eq!((stats.sent_home, stats.idle, stats.sidesteps), (1, 0, 0));
+    let wrong = (stats.stuck(), stats.displaced, stats.crowded);
+    assert_eq!(wrong, (0, 0, 0));
+    leg.points_mm
+}
+
+/// Wen ein Abbruch auf der Kante stehen lässt und wer nichts zu tun hat, der
+/// geht heim (Notiz 0042): durch die Tür zurück, egal auf welcher Seite er
+/// steht, ob sein Ziel ihn abwies oder sein Ort inzwischen verschlossen ist.
 #[test]
-fn gestrandeter_bleibt_stehen() {
+fn gestrandet_geht_heim() {
+    // Hinter der Haustür, der Agent ist noch im Wohnraum.
+    let (mut sim, entity, p) = walker();
+    go_to_counter(&mut sim, entity);
+    let street = Some(tile(p.street));
+    step_smoothly(&mut sim, |s| body(s).tile == street);
+    strand(&mut sim, entity);
+    assert!(goes_home(&mut sim, p.living).contains(&HOME_DOOR));
+
+    // Genau in der Tür, vor und hinter der Schwelle.
+    for side in [|p: &Places| p.living, |p: &Places| p.street] {
+        let (mut sim, entity, p) = walker();
+        stand(&mut sim, entity, HOME_DOOR, tile(side(&p)));
+        goes_home(&mut sim, p.living);
+    }
+
+    // Die Bäckerei weist ihn ab, als der Körper schon drin ist.
+    let refused = |known_slot: bool| {
+        let (mut sim, entity, p) = fixture(StraightBackend::default(), |geo, _| {
+            if !known_slot {
+                geo.slots.clear();
+            }
+        });
+        sim.set_full_for_test(ID).unwrap();
+        go_to_counter(&mut sim, entity);
+        let bakery = Some(tile(p.bakery));
+        step_smoothly(&mut sim, |s| body(s).tile == bakery);
+        sim.set_place_locked(p.bakery, true);
+        finish(&mut sim, entity);
+        quiet(&mut sim, ID, entity);
+        assert_eq!(
+            (location(&sim, entity), body(&sim).tile),
+            (p.street, bakery)
+        );
+        (sim, p)
+    };
+    let (mut sim, p) = refused(false);
+    assert!(goes_home(&mut sim, p.street).contains(&SHOP_DOOR));
+    // Steht er dort schon am Slot, macht er ihn wie jeder Untätige sofort frei.
+    let (mut sim, p) = refused(true);
+    assert_eq!(body(&sim).at_slot, Some(COUNTER_SLOT));
+    sim.step();
+    assert!(body(&sim).leg.unwrap().points_mm.contains(&SHOP_DOOR));
+    step_smoothly(&mut sim, |s| body(s).leg.is_none());
+    assert_eq!(body(&sim).pos_mm, standpoint(&sim, p.street));
+    let stats = sim.nav_stats();
+    assert_eq!((stats.idle, stats.sent_home, stats.stuck()), (1, 0, 0));
+
+    // Er verlässt die Bäckerei, und sie schließt hinter dem Körper: Laut
+    // Simulation ist er noch drin, also geht der Körper wieder hinein.
+    let (mut sim, entity, p) = fixture(StraightBackend::default(), |_, _| ());
+    settle_in(&mut sim, entity, p.bakery);
+    sim.set_full_for_test(ID).unwrap();
+    set_needs(&mut sim, entity, &[("energy", 5.0)]);
+    let outcome = begin(&mut sim, entity, "bed.sleep", "bed");
+    assert!(matches!(outcome, BeginOutcome::Travelling { .. }));
+    step_smoothly(&mut sim, |s| body(s).tile == street);
+    assert_eq!(location(&sim, entity), p.bakery);
+    set_needs(&mut sim, entity, &[]);
+    strand(&mut sim, entity);
+    sim.set_place_locked(p.bakery, true);
+    assert!(goes_home(&mut sim, p.bakery).contains(&SHOP_DOOR));
+}
+
+/// Setzt den Agenten untätig nach `place`.
+fn settle_in(sim: &mut SimWorld, entity: Entity, place: PlaceId) {
+    let known = home_known(sim);
+    sim.place_agent(entity, place, known);
+    quiet(sim, ID, entity);
+}
+
+/// Abbruch auf der Treppe: Auf dem Lauf und auf dem festen Stück darüber geht
+/// der Körper zu dem Ort, in dem der Agent noch ist, hinunter wie hinauf.
+#[test]
+fn gestrandet_auf_der_treppe() {
+    let [foot, top, edge, exit] = STAIRS;
+    let on_flight = [2_900, 2_400, 1_000];
+    let on_edge = [3_300, 2_800, 1_000];
+    type Pick = fn(&Places) -> PlaceId;
+    let (low, up): (Pick, Pick) = (|p| p.living, |p| p.bath);
+    let run = |at, on: Pick, agent: Pick| {
+        // Die Lochkante gehört in keiner Kachel zum Netz.
+        let backend = StraightBackend {
+            blocked: vec![[3_000, 500, 4_000, 1_500]],
+            ..Default::default()
+        };
+        let (mut sim, entity, p) = fixture(backend, with_stairs);
+        settle_in(&mut sim, entity, agent(&p));
+        sim.set_full_for_test(ID).unwrap();
+        stand(&mut sim, entity, at, tile(on(&p)));
+        goes_home(&mut sim, agent(&p))
+    };
+    // Aufwärts abgebrochen: hinunter.
+    let down = run(on_flight, low, low);
+    assert_eq!(down.len(), 2);
+    let down = run(on_edge, low, low);
+    assert!(!down.contains(&edge) && !down.contains(&foot));
+    // Abwärts abgebrochen: hinauf, nicht erst zum Antritt.
+    assert_eq!(run(on_flight, low, up)[1..4], [top, edge, exit]);
+    assert!(!run(on_edge, low, up).contains(&foot));
+    assert!(!run(on_edge, up, up).contains(&top));
+}
+
+/// Kommt vor dem Aufbruch eine Aufgabe, geht der Körper von dort los, wo er
+/// steht, kommt sie auf dem Heimweg, von dort, wo er gerade ist.
+#[test]
+fn aufgabe_statt_heimweg() {
+    for walks_home in [false, true] {
+        let (mut sim, entity, p) = walker();
+        go_to_counter(&mut sim, entity);
+        step_smoothly(&mut sim, |s| body(s).tile == Some(tile(p.street)));
+        strand(&mut sim, entity);
+        if walks_home {
+            step_smoothly(&mut sim, |s| body(s).leg.is_some());
+            step_all(&mut sim, 5);
+        }
+        let at = body(&sim);
+        go_to_counter(&mut sim, entity);
+        let leg = body(&sim).leg.unwrap();
+        assert!(len_mm(leg.points_mm[0], at.pos_mm) <= MAX_MM_PER_TICK);
+        assert_eq!(walks_home, leg.points_mm[0] != at.pos_mm);
+        step_smoothly(&mut sim, |s| body(s).at_slot == Some(COUNTER_SLOT));
+        let stats = sim.nav_stats();
+        assert_eq!((stats.sent_home, stats.stuck()), (walks_home.into(), 0));
+    }
+}
+
+/// Wer nach dem Abbruch etwas tut, geht nicht heim: Wer sich schlafen legt, geht
+/// ins Bett, und wer ohne Slot wartet, bleibt stehen.
+#[test]
+fn beschaeftigt_geht_nicht_heim() {
+    let (mut sim, entity, p) = walker();
+    stand(&mut sim, entity, HOME_DOOR, tile(p.street));
+    set_needs(&mut sim, entity, &[("energy", 5.0)]);
+    let outcome = begin(&mut sim, entity, "bed.sleep", "bed");
+    assert!(matches!(outcome, BeginOutcome::Interacting { .. }));
+    step_smoothly(&mut sim, |s| body(s).at_slot == Some(BED_SLOT));
+    step_all(&mut sim, 3 * REST_CHECK_TICKS);
+    assert_eq!(body(&sim).at_slot, Some(BED_SLOT));
+    assert_eq!(sim.nav_stats().sent_home, 0);
+
+    let (mut sim, entity, p) = fixture(StraightBackend::default(), |_, _| ());
+    settle_in(&mut sim, entity, p.bakery);
+    sim.set_full_for_test(ID).unwrap();
+    wait_in_shop(&mut sim, ID, entity);
+    stand(&mut sim, entity, SHOP_DOOR, tile(p.street));
+    step_all(&mut sim, 3 * REST_CHECK_TICKS);
+    assert_eq!(body(&sim).pos_mm, SHOP_DOOR);
+    assert_eq!(sim.nav_stats(), NavStats::default());
+}
+
+/// Mehrere stranden am selben Punkt: Jeder geht an einen eigenen Ruhepunkt, und
+/// wer schon ruht, weicht ihnen nicht aus, auch nicht mit der größten `AgentId`.
+#[test]
+fn mehrere_gestrandete() {
     let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+    let (home, ids) = same_standpoint(&p, 4);
+    let entities = idlers(&mut sim, &p, &ids);
+    let aside = [home[0] + 130, 0, home[2] - 70];
+    for &entity in &entities[..3] {
+        stand(&mut sim, entity, aside, tile(p.bakery));
+    }
+    step_all(&mut sim, 3 * REST_CHECK_TICKS);
+    let at = points(&sim, &ids);
+    assert_eq!(at[3], home);
+    for (i, a) in at.iter().enumerate() {
+        for b in &at[..i] {
+            assert!(len_mm(*a, *b) >= REST_GAP_MM as u64, "{at:?}");
+        }
+    }
+    step_all(&mut sim, SimTime::TICKS_PER_HOUR);
+    assert_eq!(points(&sim, &ids), at);
+    let stats = sim.nav_stats();
+    assert_eq!((stats.sent_home, stats.sidesteps), (3, 0));
+    assert_eq!((stats.crowded, stats.stuck()), (0, 0));
+}
+
+/// Ist zu Hause nirgends Platz, geht ein Gestrandeter trotzdem heim, zu seinem
+/// Standpunkt, und bleibt dort.
+#[test]
+fn gestrandet_im_vollen_raum() {
+    let (mut sim, _, p) = fixture(no_room(), |_, _| ());
     let (home, ids) = same_standpoint(&p, 2);
     let entities = idlers(&mut sim, &p, &ids);
-    wait_in_shop(&mut sim, ids[0], entities[0]);
-    let aside = [home[0] + 130, 0, home[2] - 70];
-    stand(&mut sim, entities[1], aside, tile(p.bakery));
+    stand(&mut sim, entities[1], SHOP_DOOR, tile(p.street));
     step_all(&mut sim, 5 * REST_CHECK_TICKS);
-    assert_eq!(points(&sim, &ids), [home, aside]);
+    assert_eq!(points(&sim, &ids), [home; 2]);
     let stats = sim.nav_stats();
-    assert_eq!((stats.sidesteps, stats.crowded), (0, 0));
+    assert_eq!((stats.sent_home, stats.sidesteps, stats.idle), (1, 0, 0));
+    assert!(stats.crowded > 0);
+}
+
+/// Ist der Standpunkt unerreichbar, geht ein Gestrandeter so nah wie möglich
+/// heran. Von da an geht er nicht bei jeder Prüfung wieder los.
+#[test]
+fn heimweg_neben_den_standpunkt() {
+    let backend = StraightBackend {
+        cut_off: vec![[7_900, 1_900, 8_100, 2_100]],
+        ..Default::default()
+    };
+    let (mut sim, _, p) = fixture(backend, |_, _| ());
+    let (home, ids) = same_standpoint(&p, 1);
+    let entities = idlers(&mut sim, &p, &ids);
+    stand(&mut sim, entities[0], SHOP_DOOR, tile(p.street));
+    step_all(&mut sim, SimTime::TICKS_PER_HOUR);
+    let at = points(&sim, &ids)[0];
+    assert_eq!(len_mm(at, home), STANDPOINT_STEP_MM as u64);
+    let stats = sim.nav_stats();
+    assert_eq!((stats.sent_home, stats.displaced), (1, 1));
 }
 
 /// Findet der mit der größeren `AgentId` keinen Platz, weicht der andere.

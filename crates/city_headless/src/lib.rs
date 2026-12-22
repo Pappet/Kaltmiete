@@ -153,6 +153,8 @@ pub struct LodMetrics {
     pub displaced: u64,
     /// Wege Untätiger, die jemandem auswichen.
     pub sidesteps: u64,
+    /// Wege Untätiger nach Hause, die ein Abbruch auf der Kante stehen ließ.
+    pub sent_home: u64,
 }
 
 impl LodMetrics {
@@ -170,6 +172,7 @@ impl LodMetrics {
             stuck: nav.stuck() - nav_before.stuck(),
             displaced: nav.displaced - nav_before.displaced,
             sidesteps: nav.sidesteps - nav_before.sidesteps,
+            sent_home: nav.sent_home - nav_before.sent_home,
         }
     }
 }
@@ -755,6 +758,7 @@ impl Report {
                     ("lod0_festhaenger", lod.stuck),
                     ("lod0_versetzt", lod.displaced),
                     ("lod0_ausgewichen", lod.sidesteps),
+                    ("lod0_heimgegangen", lod.sent_home),
                 ] {
                     row(d.day, metric, "", value.to_string());
                 }

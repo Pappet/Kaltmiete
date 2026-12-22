@@ -1255,6 +1255,7 @@ fn erwartungen_werden_rot() {
         displaced: 3,
         sidesteps: 3,
         crowded: 3,
+        sent_home: 3,
         cut_short: 3,
         clamped: 3,
         max_lag_ticks: 300,
