@@ -2,7 +2,7 @@
 //! hinkt einem Bevy-Upgrade hinterher, wird nur diese Crate ersetzt
 //! (Rückfallebene: Rapier 3D).
 //!
-//! Der kinematische First-Person-Controller entsteht in Aufgabe 3.7.
+//! Der kinematische First-Person-Controller liegt in [`walk`].
 //!
 //! Statische Kollider (Aufgabe 3.1b, Notiz 0035): [`static_cuboid`],
 //! [`static_ramp`] und [`static_compound`] bauen aus Weltkoordinaten in
@@ -10,6 +10,8 @@
 //! Umrechnung aus dessen Kollider-Beschreibung macht das Frontend.
 //! [`CityPhysicsDebugPlugin`] zeichnet die Kollider als Drahtgitter, ein-
 //! und ausgeschaltet über [`ColliderGizmos`].
+
+pub mod walk;
 
 use bevy::prelude::*;
 
@@ -147,13 +149,15 @@ fn apply_collider_gizmos(show: Res<ColliderGizmos>, mut store: ResMut<GizmoConfi
     }
 }
 
-/// Re-Exporte, die das Frontend für Kollider braucht – ohne direkt von Avian abzuhängen.
+/// Re-Exporte, die das Frontend für Kollider, Abfragen und den Controller braucht – ohne direkt von Avian abzuhängen.
 pub mod prelude {
     pub use super::{
         CityPhysicsDebugPlugin, CityPhysicsPlugin, ColliderGizmo, ColliderGizmoSet, ColliderGizmos,
-        static_compound, static_cuboid, static_ramp,
+        static_compound, static_cuboid, static_ramp, walk,
     };
-    pub use avian3d::prelude::{Collider, RigidBody};
+    pub use avian3d::prelude::{
+        Collider, MoveAndSlide, RigidBody, SpatialQuery, SpatialQueryFilter,
+    };
 }
 
 #[cfg(test)]
@@ -286,6 +290,9 @@ mod tests {
             CityPhysicsPlugin,
             CityPhysicsDebugPlugin,
         ));
+        // Ohne `finish` fehlen Avian je nach Reihenfolge der Systeme Ressourcen.
+        app.finish();
+        app.cleanup();
         let config = |app: &App| {
             let store = app.world().resource::<GizmoConfigStore>();
             let (config, gizmos) = store.config::<avian3d::prelude::PhysicsGizmos>();
