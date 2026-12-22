@@ -58,7 +58,9 @@ jobs:
           cargo test -p city_headless --features profile
       - name: Determinismus-Prüfung
         run: cargo run --release -p city_headless -- --check-determinism --days 3
-      - name: Determinismus-Prüfung mit Raster-Navigation (Issue #119, ohne LOD 0 dieselben Hashes)
+      # Zwei Läufe mit Navigation. Dass die Hashes denen ohne gleichen, prüfen
+      # `lod0` und `nav_cli`.
+      - name: Determinismus-Prüfung mit gesetzter Raster-Navigation (Issue #119)
         run: cargo run --release -p city_headless -- --check-determinism --days 3 --nav grid
       - name: Bewegung in LOD 0 (Issue #119, alle Bewohner über 3 Tage)
         run: cargo test --release -p city_headless --test lod0
@@ -92,6 +94,12 @@ jobs:
         with:
           key: workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Clippy für city_view mit LOD-0-Haken (Issue #119)
-        run: cargo clippy -p city_view --features lod0-hook --all-targets -- -D warnings
+      # Im ganzen Workspace, damit nur city_view neu geprüft wird: Mit
+      # `-p city_view` wählt Cargo andere Features der Abhängigkeiten.
+      - name: Clippy mit LOD-0-Haken in city_view (Issue #119)
+        run: cargo clippy --workspace --all-targets --features city_view/lod0-hook -- -D warnings
+      # `--all-targets` schaltet `city_sim/test-hooks` über Dev-Abhängigkeiten
+      # überall ein. Hier fällt auf, wenn ein Programm die Haken ohne sie braucht.
+      - name: Programme ohne Test-Haken
+        run: cargo check --workspace
       - run: cargo test --workspace

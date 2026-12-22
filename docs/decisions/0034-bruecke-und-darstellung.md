@@ -138,8 +138,8 @@ endet mit einer Flug- oder Kamerapunkt-Taste.
     bleibt gerade, und die Höhe ändert sich linear über den ganzen Weg:
     Neben der Treppe steckt die Kapsel am Anfang deshalb bis rund 1 m im
     Boden des oberen Stockwerks, am Ende schwebt sie bis rund 1 m über dem
-    unteren (Serie, Bilder 06 und 07). Weil LOD 0 in 3.4 derselben Polylinie folgt, bleibt das
-    offen (F7).
+    unteren (Serie, Bilder 06 und 07). In LOD 2 bleibt das offen (F7); in
+    LOD 0 geht der Körper seit 3.4 eigene Wege über die Treppe (Notiz 0037).
   - Beim flachen Anlauf auf eine Tür schneidet die Kapsel (Radius 0,28 m)
     die Wand neben der Öffnung, nur unterwegs (Review-Scan über drei Tage
     vor der Treppen-Regel: rund 10 000 Posen, mit der Mittellinie in der

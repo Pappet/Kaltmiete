@@ -66,7 +66,7 @@ Geprüfte Plattformen stehen in [`docs/compat.md`](docs/compat.md).
 cargo test --workspace                       # alle Tests
 cargo run -p city_headless -- --days 7       # Mini-Viertel 7 Spieltage headless, Hash pro Tag
 cargo run -p city_headless -- --check-determinism --days 3
-cargo run -p city_headless -- --days 3 --nav grid  # mit Raster-Navigation (LOD 0), gleiche Hashes
+cargo run -p city_headless -- --days 3 --nav grid  # mit Raster-Navigation, gleiche Hashes
 cargo run -p city_monitor                    # Viertel-Monitor mit eingebetteter Simulation
 cargo run --release -p city_view             # Mini-Viertel in 3D ab Di 03:30, Tasten: docs/compat.md
 cargo bench -p city_sim                      # Schedule-Overhead und Ereignissprung
