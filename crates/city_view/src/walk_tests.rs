@@ -202,6 +202,11 @@ impl Mini {
     }
 }
 
+/// Sim-Vektor als Bevy-Vektor.
+fn vec3(p: city_nav::Vec3) -> Vec3 {
+    Vec3::new(p.x, p.y, p.z)
+}
+
 /// Länge eines Wegs in Metern.
 fn length(path: &[Vec3]) -> f32 {
     path.windows(2).map(|w| w[0].distance(w[1])).sum()
@@ -302,7 +307,7 @@ fn mini_alle_tueren() {
     let mut problems = Vec::new();
     let mut worst = (0, String::new());
     for o in &openings {
-        let c = Vec3::from(<[f32; 3]>::from([o.center().x, o.center().y, o.center().z]));
+        let c = vec3(o.center());
         let through = match o.edge.axis {
             WallAxis::AlongX => Vec3::Z,
             WallAxis::AlongZ => Vec3::X,
@@ -380,10 +385,7 @@ impl Tiles {
         let path = GridBackend
             .find_path(&self.0[&tile], from, to, &agent)
             .unwrap_or_else(|| panic!("kein Weg in {tile:?}: {from:?} → {to:?}"));
-        path.points
-            .iter()
-            .map(|p| Vec3::new(p.x, p.y, p.z))
-            .collect()
+        path.points.iter().map(|&p| vec3(p)).collect()
     }
 }
 
@@ -420,7 +422,7 @@ fn mini_rundgang() {
     assert_eq!(seen.len(), spaces.len(), "alle Orte erreichbar");
 
     let start = middles[&first];
-    let mut state = mini.stand(Vec3::new(start.x, start.y, start.z)).unwrap();
+    let mut state = mini.stand(vec3(start)).unwrap();
     let mut problems = Vec::new();
     let (mut steps, mut airborne, mut meters) = (0, 0, 0.0);
     let mut worst = Trace::default();
@@ -484,13 +486,7 @@ fn tour(
         let leave = |points: &[&NavPoint], from: PlaceId, to: PlaceId| {
             // Treppen haben im unteren Ort zwei Punkte: Hinauf zählt der obere
             // auf Lauf 2, dann die Lochkante und der Austritt.
-            let handover: Vec<Vec3> = points
-                .iter()
-                .map(|p| {
-                    let v = nav_point_world(p);
-                    Vec3::new(v.x, v.y, v.z)
-                })
-                .collect();
+            let handover: Vec<Vec3> = points.iter().map(|p| vec3(nav_point_world(p))).collect();
             let tile = |p: PlaceId| TileId(p.raw());
             let (first, last) = (points[0], points[points.len() - 1]);
             let mut path = tiles.path(tile(from), middles[&from], nav_point_world(first));
@@ -627,9 +623,9 @@ fn mini_irrlauf() {
     let (mut steps, mut falls, mut rims) = (0_u32, 0_u32, 0_u32);
     let mut longest = (0_u32, Vec3::ZERO);
     for space in &spaces {
-        let start = middle(&tiles, space);
+        let start = vec3(middle(&tiles, space));
         for round in 0..ROUNDS {
-            let mut state = mini.stand(Vec3::new(start.x, start.y, start.z)).unwrap();
+            let mut state = mini.stand(start).unwrap();
             let mut seed = splitmix64(u64::from(space.place.raw()) * 1_000 + round);
             let mut air = 0;
             for _ in 0..TURNS {
@@ -647,7 +643,7 @@ fn mini_irrlauf() {
                         }
                         rims += 1;
                         // Weiter von vorn, sonst liefe er gleich wieder hinab.
-                        state = mini.stand(Vec3::new(start.x, start.y, start.z)).unwrap();
+                        state = mini.stand(start).unwrap();
                         air = 0;
                     } else if report.grounded {
                         air = 0;

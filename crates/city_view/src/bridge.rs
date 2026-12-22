@@ -13,6 +13,9 @@
 //!   [`MAX_CHUNK_TICKS`] Ticks, bis [`FRAME_BUDGET`] Wanduhr verbraucht ist.
 //! - Ein Zeitfaktor-Wechsel ist ein `SetTimeScale`-Intent für den aktuellen
 //!   Tick; Pause ist keiner, denn ohne Ticks ändert sich der Zustand nicht.
+//! - In First-Person geht mit jedem gerechneten Tick bei 1× eine
+//!   `PlayerPose` hinaus ([`OutgoingPose`], Notiz 0041). [`Clockwork::send`] ist
+//!   die einzige Sendestelle der Ansicht und führt das Protokoll.
 //! - Nach dem Takt entsteht einmal je Frame die [`CurrentScene`] aus
 //!   `city_scene`; alle Darstellungssysteme lesen nur sie.
 
@@ -22,7 +25,9 @@ use bevy::prelude::*;
 use city_content::Registry;
 use city_core::{Intent, SimTime, TimeScale};
 use city_scene::{Scene, SceneCounters, SceneLayout, scene, scene_time};
-use city_sim::SimWorld;
+use city_sim::{IntentError, SimWorld};
+
+use crate::intent_log::{HASH_EVERY, IntentLog, LogEntry, OutgoingPose, ViewPose};
 
 /// Nanosekunden je Sekunde, Einheit des Akkus.
 const NS_PER_SECOND: u128 = 1_000_000_000;
@@ -79,8 +84,10 @@ pub struct Clockwork {
     pub frame_budget: Duration,
     /// Akku in Nanosekunden × Ticks je Sekunde, stets kleiner als 10⁹.
     acc: u128,
-    /// Gesendete `SetTimeScale`-Intents (Tick, Zeitfaktor), in Reihenfolge.
-    pub sent: Vec<(SimTime, TimeScale)>,
+    /// Gesendete Intents in Reihenfolge.
+    pub log: IntentLog,
+    /// Eine unbrauchbare Pose ist schon gemeldet.
+    pose_refused: bool,
     /// Wegen [`MAX_SECONDS_PER_FRAME`] verworfene Ticks.
     pub dropped: u64,
 }
@@ -94,7 +101,8 @@ impl Clockwork {
             request: None,
             frame_budget: FRAME_BUDGET,
             acc: 0,
-            sent: Vec::new(),
+            log: IntentLog::default(),
+            pose_refused: false,
             dropped: 0,
         }
     }
@@ -120,23 +128,75 @@ impl Clockwork {
         }
     }
 
+    /// Sendet einen Intent für `tick` und trägt ihn gerundet ins Protokoll ein.
+    /// Bei einem Fehler wird weder gesendet noch protokolliert.
+    pub(crate) fn send(
+        &mut self,
+        sim: &mut SimWorld,
+        tick: SimTime,
+        intent: Intent,
+    ) -> Result<(), IntentError> {
+        let intent = intent.quantized()?;
+        sim.push_intent(tick, intent.clone())?;
+        self.log.sent(tick, intent);
+        Ok(())
+    }
+
+    /// Trägt den Hash des aktuellen Ticks ein: am Anfang einer Aufnahme, an
+    /// jedem Vielfachen von [`HASH_EVERY`] und am Ende.
+    pub fn log_hash(&mut self, sim: &mut SimWorld) {
+        let entry = LogEntry::Hash(sim.now(), sim.state_hash());
+        self.log.entries.push(entry);
+    }
+
     /// Setzt den Zeitfaktor und sendet ihn als Intent für den aktuellen Tick.
     /// Der Akku bleibt: Sein Wert ist ein Tick-Anteil und hängt nicht vom
     /// Zeitfaktor ab.
     pub fn set_scale(&mut self, sim: &mut SimWorld, scale: TimeScale) {
         let now = sim.now();
-        sim.push_intent(now, Intent::SetTimeScale(scale))
+        self.send(sim, now, Intent::SetTimeScale(scale))
             .expect("Intent für den aktuellen Tick ist immer erlaubt");
-        self.sent.push((now, scale));
         self.scale = scale;
         if scale.ticks_per_real_second().is_none() {
             self.acc = 0;
         }
     }
 
-    /// Ein Frame: Intent bei Wechsel, dann Ticks nach Zeitfaktor. Gibt die
-    /// Zahl der gerechneten Ticks zurück.
-    pub fn frame(&mut self, sim: &mut SimWorld, dt: Duration) -> u64 {
+    /// Rechnet bis ausschließlich `target`, im vollen Protokoll mit Halt an
+    /// jedem Vielfachen von [`HASH_EVERY`]. Jeder Tick bekommt dieselbe Pose.
+    fn advance(&mut self, sim: &mut SimWorld, target: SimTime, pose: Option<&ViewPose>) {
+        while sim.now() < target {
+            let now = sim.now().ticks();
+            let stop = if self.log.full {
+                target.min(sim.now().next_aligned(HASH_EVERY))
+            } else {
+                target
+            };
+            if let Some(pose) = pose {
+                for tick in now..stop.ticks() {
+                    self.send_pose(sim, SimTime::from_ticks(tick), pose);
+                }
+            }
+            sim.run_until(stop, true);
+            if self.log.full && stop.is_aligned(HASH_EVERY) {
+                self.log_hash(sim);
+            }
+        }
+    }
+
+    fn send_pose(&mut self, sim: &mut SimWorld, tick: SimTime, pose: &ViewPose) {
+        if let Err(e) = self.send(sim, tick, pose.intent())
+            && !self.pose_refused
+        {
+            self.pose_refused = true;
+            error!("Pose des Spielers nicht gesendet: {e} ({pose:?})");
+        }
+    }
+
+    /// Ein Frame: Intent bei Wechsel, dann Ticks nach Zeitfaktor. `pose` geht
+    /// bei 1× mit jedem Tick hinaus, sonst nicht. Gibt die Zahl der gerechneten
+    /// Ticks zurück.
+    pub fn frame(&mut self, sim: &mut SimWorld, dt: Duration, pose: Option<&ViewPose>) -> u64 {
         if self.held {
             return 0;
         }
@@ -153,9 +213,8 @@ impl Clockwork {
             Some(tps) => {
                 let dt_ns = u64::try_from(dt.as_nanos()).unwrap_or(u64::MAX);
                 let n = self.accumulate(dt_ns, tps);
-                if n > 0 {
-                    sim.run_until(start + n, true);
-                }
+                let pose = pose.filter(|_| self.scale == TimeScale::X1);
+                self.advance(sim, start + n, pose);
             }
             None => {
                 // „Max“: feste Stücke bis zum Wanduhr-Budget, mindestens eins.
@@ -163,7 +222,7 @@ impl Clockwork {
                 let t0 = Instant::now();
                 loop {
                     let now = sim.now();
-                    sim.run_until(now + MAX_CHUNK_TICKS, true);
+                    self.advance(sim, now + MAX_CHUNK_TICKS, None);
                     if t0.elapsed() >= self.frame_budget {
                         break;
                     }
@@ -217,9 +276,15 @@ impl Plugin for BridgePlugin {
     }
 }
 
-fn tick(time: Res<Time<Real>>, mut sim: ResMut<Sim>, mut clock: ResMut<Clockwork>) {
+fn tick(
+    time: Res<Time<Real>>,
+    mut sim: ResMut<Sim>,
+    mut clock: ResMut<Clockwork>,
+    pose: Option<Res<OutgoingPose>>,
+) {
     let dt = time.delta();
-    clock.frame(&mut sim.0, dt);
+    let pose = pose.and_then(|p| p.0);
+    clock.frame(&mut sim.0, dt, pose.as_ref());
 }
 
 fn update_scene(
@@ -347,7 +412,7 @@ mod tests {
         // Anlaufen mit Rest im Akku.
         let mut ticks = 0;
         for _ in 0..7 {
-            ticks += clock.frame(&mut sim, Duration::from_nanos(FRAME_NS));
+            ticks += clock.frame(&mut sim, Duration::from_nanos(FRAME_NS), None);
         }
         assert_eq!(ticks, 7 * FRAME_NS * 480 / 1_000_000_000);
         let acc = clock.acc;
@@ -355,24 +420,24 @@ mod tests {
         clock.paused = true;
         let at = sim.now();
         for _ in 0..10 {
-            assert_eq!(clock.frame(&mut sim, Duration::from_secs(1)), 0);
+            assert_eq!(clock.frame(&mut sim, Duration::from_secs(1), None), 0);
         }
         assert_eq!((sim.now(), clock.acc), (at, acc), "Pause zählt kein dt");
         clock.paused = false;
-        let n = clock.frame(&mut sim, Duration::from_nanos(FRAME_NS));
+        let n = clock.frame(&mut sim, Duration::from_nanos(FRAME_NS), None);
         let want = (acc + u128::from(FRAME_NS) * tps) / NS_PER_SECOND;
         assert_eq!(u128::from(n), want);
         assert_eq!(sim.now().ticks() - at.ticks(), n);
         assert_eq!(clock.dropped, 0);
-        assert!(clock.sent.is_empty(), "Pause sendet keinen Intent");
+        assert!(clock.log.entries.is_empty(), "Pause sendet keinen Intent");
     }
 
     /// Entwurf §2.4 Nr. 9: ein Spieltag bei „Max“ und danach 1× → 5× → 20×
     /// mit Pause über die Brücke ergeben denselben Hash wie dieselben
     /// Intents mit einem einzigen `run_until` außerhalb der Brücke.
     ///
-    /// Die Referenz kommt nicht aus `Clockwork::sent`: Der Test merkt sich
-    /// selbst vor jedem Wechsel den Tick (`now`), vergleicht `sent` damit und
+    /// Die Referenz kommt nicht aus `Clockwork::log`: Der Test merkt sich
+    /// selbst vor jedem Wechsel den Tick (`now`), vergleicht das Protokoll damit und
     /// spielt seine eigene Liste nach. Die Tickzahlen je Stufe sind exakt:
     /// Bei fester Schrittweite und durchgereichtem Akku ergeben 120 Frames
     /// 48, 240 und 960 Ticks; ein Zusatz-Tick beim Wechsel fiele auf.
@@ -431,8 +496,12 @@ mod tests {
         assert_eq!(u128::from(now(&app).ticks() - paused_at.ticks()), want);
 
         let clock = app.world().resource::<Clockwork>().clone();
+        let expected_log: Vec<LogEntry> = expected_sent
+            .iter()
+            .map(|&(tick, scale)| LogEntry::Intent(tick, Intent::SetTimeScale(scale)))
+            .collect();
         assert_eq!(
-            clock.sent, expected_sent,
+            clock.log.entries, expected_log,
             "Intents mit dem Tick des Wechsels"
         );
         assert_eq!(clock.dropped, 0);
@@ -448,6 +517,257 @@ mod tests {
         reference.run_until(end, true);
         assert_eq!(reference.now(), end);
         assert_eq!(reference.state_hash(), bridge_hash);
+    }
+
+    /// Eine Pose mit krummen Werten; `i` verschiebt sie ein wenig.
+    fn pose(i: u64) -> ViewPose {
+        let t = i as f32 * 0.013;
+        ViewPose {
+            eye: Vec3::new(11.3 + t.sin() * 0.7, 1.650_49, -8.5 + t.cos() * 0.7),
+            yaw_deg: 270.004_9 + t * 40.0,
+            pitch_deg: -12.345_6 * t.sin(),
+        }
+    }
+
+    fn poses(clock: &Clockwork) -> usize {
+        let is_pose = |e: &&LogEntry| matches!(e, LogEntry::Intent(_, Intent::PlayerPose { .. }));
+        clock.log.entries.iter().filter(is_pose).count()
+    }
+
+    fn recording(scale: TimeScale) -> Clockwork {
+        let mut clock = Clockwork::new(scale);
+        clock.log.full = true;
+        clock
+    }
+
+    /// Was im Protokoll steht, ist schon gerundet und genau das, was die
+    /// Simulation bekommt. Eine unbrauchbare Pose wird weder gesendet noch
+    /// protokolliert.
+    #[test]
+    fn gesendet_ist_gerundet() {
+        let registry = registry();
+        let mut sim = new_sim(&registry);
+        let mut clock = recording(TimeScale::X1);
+        for i in 0..200 {
+            clock.frame(&mut sim, Duration::from_nanos(FRAME_NS), Some(&pose(i)));
+        }
+        assert_eq!(poses(&clock), 80);
+        for entry in &clock.log.entries {
+            if let LogEntry::Intent(_, intent) = entry {
+                assert_eq!(intent.clone().quantized().as_ref(), Ok(intent));
+            }
+        }
+        let west = ViewPose {
+            yaw_deg: 270.0,
+            ..pose(0)
+        };
+        clock.frame(&mut sim, Duration::from_millis(50), Some(&west));
+        let Some(LogEntry::Intent(_, Intent::PlayerPose { yaw, position, .. })) =
+            clock.log.entries.last()
+        else {
+            panic!("keine Pose: {:?}", clock.log.entries.last());
+        };
+        assert_eq!((*yaw, position.y), (-90.0, 1.65));
+        let seen = sim.inputs().player_pose.expect("Pose angekommen");
+        assert_eq!((seen.yaw, seen.position), (*yaw, *position));
+
+        // Dieselben Ticks ohne Pose und mit unbrauchbarer Pose: gleicher Hash.
+        let (mut a, mut b) = (new_sim(&registry), new_sim(&registry));
+        let (mut plain, mut broken) = (recording(TimeScale::X1), recording(TimeScale::X1));
+        let nan = ViewPose {
+            pitch_deg: f32::NAN,
+            ..west
+        };
+        let far = ViewPose {
+            eye: Vec3::splat(9_000.0),
+            ..west
+        };
+        for bad in [nan, far] {
+            let dt = Duration::from_secs(1);
+            assert_eq!(plain.frame(&mut a, dt, None), 24);
+            assert_eq!(broken.frame(&mut b, dt, Some(&bad)), 24);
+        }
+        assert!(broken.log.entries.is_empty() && broken.pose_refused);
+        assert_eq!(b.inputs().player_pose, None);
+        assert_eq!(a.state_hash(), b.state_hash());
+    }
+
+    /// Eine Pose je gerechnetem Tick, nur bei 1×, nicht bei Pause, nicht bei
+    /// gehaltenem Takt und nicht ohne Spieler. Ohne `full` wächst das Protokoll
+    /// nicht mit.
+    #[test]
+    fn pose_je_tick() {
+        let registry = registry();
+        let mut app = bridge_app(self::registry(), new_sim(&registry));
+        app.world_mut().resource_mut::<Clockwork>().log.full = true;
+        let run = |app: &mut App, frames: u64, pose: Option<ViewPose>| {
+            app.insert_resource(OutgoingPose(pose));
+            let (ticks, sent) = (now(app).ticks(), poses(app.world().resource()));
+            for _ in 0..frames {
+                app.update();
+            }
+            (
+                now(app).ticks() - ticks,
+                (poses(app.world().resource()) - sent) as u64,
+            )
+        };
+        // Der erste Frame hat noch keine Dauer.
+        app.update();
+        assert_eq!(run(&mut app, 100, Some(pose(3))), (40, 40), "1×");
+        assert_eq!(run(&mut app, 100, None), (40, 0), "ohne Spieler");
+        app.world_mut().resource_mut::<Clockwork>().paused = true;
+        assert_eq!(run(&mut app, 50, Some(pose(3))), (0, 0), "Pause");
+        app.world_mut().resource_mut::<Clockwork>().paused = false;
+        request(&mut app, TimeScale::X5);
+        assert_eq!(run(&mut app, 100, Some(pose(3))), (200, 0), "5×");
+        app.world_mut().resource_mut::<Clockwork>().held = true;
+        assert_eq!(run(&mut app, 50, Some(pose(3))), (0, 0), "gehalten");
+        app.world_mut().resource_mut::<Clockwork>().held = false;
+        request(&mut app, TimeScale::X1);
+        app.world_mut().resource_mut::<Clockwork>().log.full = false;
+        assert_eq!(run(&mut app, 100, Some(pose(3))), (40, 0), "nicht voll");
+        let sim = &app.world().resource::<Sim>().0;
+        assert_eq!(
+            sim.inputs().last_intent_tick,
+            Some(SimTime(now(&app).ticks() - 1))
+        );
+    }
+
+    /// Ordnung im vollen Protokoll: Ticks steigen nie ab, ein Hash steht vor
+    /// den Intents seines Ticks, und jedes Vielfache von [`HASH_EVERY`] kommt
+    /// genau einmal vor.
+    fn check_order(clock: &Clockwork, from: SimTime, to: SimTime) {
+        let mut last = SimTime::ZERO;
+        let mut hashes = Vec::new();
+        let mut intents_at = None;
+        for entry in &clock.log.entries {
+            let tick = match entry {
+                LogEntry::Intent(tick, _) => {
+                    intents_at = Some(*tick);
+                    *tick
+                }
+                LogEntry::Hash(tick, _) => {
+                    assert_ne!(intents_at, Some(*tick), "Hash nach Intents");
+                    hashes.push(tick.ticks());
+                    *tick
+                }
+            };
+            assert!(tick >= last, "{tick:?} nach {last:?}");
+            last = tick;
+        }
+        let want: Vec<u64> = (from.ticks() + 1..=to.ticks())
+            .filter(|t| t.is_multiple_of(HASH_EVERY))
+            .collect();
+        assert_eq!(hashes, want);
+    }
+
+    #[test]
+    fn protokoll_an_der_grenze() {
+        let registry = registry();
+        let mut sim = new_sim(&registry);
+        sim.run_until(SimTime::from_ticks(2 * HASH_EVERY - 3), true);
+        let start = sim.now();
+        let mut clock = recording(TimeScale::X1);
+        // 5 Ticks in einem Frame, über das Vielfache hinweg.
+        let n = clock.frame(&mut sim, Duration::from_millis(210), Some(&pose(0)));
+        assert_eq!(n, 5);
+        assert_eq!(poses(&clock), 5);
+        assert_eq!(clock.log.entries.len(), 6);
+        // Weiter bis genau auf ein Vielfaches.
+        clock.acc = 0;
+        let left = 3 * HASH_EVERY - sim.now().ticks();
+        for _ in 0..left {
+            let dt = Duration::from_nanos(1_000_000_000 / 24 + 1);
+            clock.acc = 0;
+            assert_eq!(clock.frame(&mut sim, dt, Some(&pose(1))), 1);
+        }
+        assert_eq!(sim.now().ticks(), 3 * HASH_EVERY);
+        assert!(matches!(clock.log.entries.last(), Some(LogEntry::Hash(..))));
+        // „Max“ mit Stücken neben dem Raster, danach wieder 1×.
+        clock.acc = 0;
+        clock.frame(&mut sim, Duration::from_millis(300), Some(&pose(2)));
+        assert_eq!(sim.now().ticks() % MAX_CHUNK_TICKS, 7);
+        clock.frame_budget = Duration::ZERO;
+        clock.request = Some(TimeScale::Headless);
+        for _ in 0..9 {
+            assert_eq!(
+                clock.frame(&mut sim, Duration::ZERO, Some(&pose(2))),
+                MAX_CHUNK_TICKS
+            );
+        }
+        clock.request = Some(TimeScale::X1);
+        clock.frame(&mut sim, Duration::from_secs(1), Some(&pose(3)));
+        check_order(&clock, start, sim.now());
+    }
+
+    /// Spielt ein Protokoll in einer frischen Simulation nach und gibt die
+    /// Ticks der abweichenden Hashes zurück.
+    fn replay(registry: &Registry, start: SimTime, log: &IntentLog) -> Vec<u64> {
+        let mut sim = new_sim(registry);
+        sim.run_until(start, true);
+        let mut wrong = Vec::new();
+        for entry in &log.entries {
+            match entry {
+                LogEntry::Intent(tick, intent) => {
+                    sim.push_intent(*tick, intent.clone()).unwrap();
+                }
+                LogEntry::Hash(tick, hash) => {
+                    sim.run_until(*tick, true);
+                    if sim.state_hash() != *hash {
+                        wrong.push(tick.ticks());
+                    }
+                }
+            }
+        }
+        wrong
+    }
+
+    /// Eine Fahrt von zwei Minuten mit ungleichen Frames und 1× → 5× → 1×,
+    /// nur aus dem Protokoll nachgespielt: gleicher Hash am Anfang, an jedem
+    /// Vielfachen von [`HASH_EVERY`] und am Ende. Wie viele Ticks ein Frame
+    /// gerechnet hat, geht nicht ein.
+    #[test]
+    fn fahrt_im_speicher() {
+        let registry = registry();
+        let start = SimTime::at(1, 3, 30);
+        let mut sim = new_sim(&registry);
+        sim.run_until(start, true);
+        let mut clock = recording(TimeScale::X1);
+        clock.log_hash(&mut sim);
+        clock.set_scale(&mut sim, TimeScale::X1);
+        let frame_ms = [16, 17, 8, 33, 7, 250, 16, 41, 5, 100];
+        let mut elapsed = 0;
+        for i in 0.. {
+            // 60 s bei 1×, 15 s bei 5×, dann wieder 1×.
+            clock.request = match elapsed {
+                0..60_000 => None,
+                60_000..75_000 => Some(TimeScale::X5),
+                _ => Some(TimeScale::X1),
+            };
+            let ms = frame_ms[i as usize % frame_ms.len()];
+            clock.frame(&mut sim, Duration::from_millis(ms), Some(&pose(i)));
+            elapsed += ms;
+            if elapsed >= 120_000 {
+                break;
+            }
+        }
+        clock.log_hash(&mut sim);
+        let ticks = sim.now().ticks() - start.ticks();
+        assert!((4_310..=4_330).contains(&ticks), "{ticks}");
+        let hashes = clock.log.entries.iter();
+        let hashes = hashes.filter(|e| matches!(e, LogEntry::Hash(..))).count();
+        assert_eq!(hashes, 1 + 3 + 1);
+        assert!(poses(&clock) > 2_400, "{}", poses(&clock));
+        assert!(replay(&registry, start, &clock.log).is_empty());
+
+        // Gegenprobe: 1 mm in der letzten Pose fällt am Ende auf.
+        let mut forged = clock.log.clone();
+        let last = forged.entries.iter_mut().rev().find_map(|e| match e {
+            LogEntry::Intent(_, Intent::PlayerPose { position, .. }) => Some(position),
+            _ => None,
+        });
+        last.unwrap().x += 0.001;
+        assert_eq!(replay(&registry, start, &forged), [sim.now().ticks()]);
     }
 
     #[test]
