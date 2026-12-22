@@ -127,7 +127,10 @@ Treppenlauf haben kein Geländer. Der Spieler **fällt bis zu 3 m, ohne Schaden*
   - Auf allen 7 Treppen bleibt das Tempo auf den Läufen bei 1,50 und 3,00 m/s
     (± 5 mm/s), wenn man in der Mitte geht. Mit gehaltener Taste bis 60° neben
     der Achse und bis 0,3 m neben der Mitte hängt auf 10 920 Wegen keiner.
-    Im Keller bremst die Deckenkante am Außenrand des Laufs etwa 0,6 s lang.
+    Zwei Bremsen bleiben: im Keller die Deckenkante am Außenrand des Laufs
+    (etwa 0,6 s) und die Kante des oberen Laufs, wenn man genau senkrecht
+    dagegen drückt (gehend, rund 51° zur Innenseite, höchstens 2 s; 0,5°
+    daneben nicht mehr).
   - Alle 60 Öffnungen sind in beide Richtungen frei, auch 30° schräg.
   - Ein Rundgang durch alle 75 Orte (1 340 m) geht gehend und rennend ohne Halt.
     Rennend läuft die Kapsel am Fuß mancher Treppe über die Seitenkante der
@@ -136,8 +139,9 @@ Treppenlauf haben kein Geländer. Der Spieler **fällt bis zu 3 m, ohne Schaden*
     sich nirgends fest und findet kein Loch im Boden. Am Rand eines Treppenlochs
     kann die Kapsel auf der Kante aufliegen: Sie gleitet dann bis zu 2,5 s daran
     entlang, bevor sie wieder steht.
-- **Die Kamera schneidet ab 30 mm.** Das Auge kommt unter der Treppe bis auf
-  44 mm an eine sichtbare Stufe heran, denn die Stufen ragen unter die Rampe.
+- **Die Kamera schneidet ab 30 mm.** Das Auge kam unter der Treppe bis auf
+  44 mm an eine sichtbare Stufe heran, denn die Stufen ragen unter die Rampe. Das
+  reicht bei 16:9; in breiteren Fenstern können die Bildecken noch schneiden.
 - **Auf einer Rampe schräg gegen die Wand gedrückt** läuft man schneller, als
   der Anteil des Wunsches entlang der Wand ergäbe: bei 85° zur Wand hin bis zu
   82 % mehr. Das volle Tempo überschreitet man nie. Das nehmen wir hin.

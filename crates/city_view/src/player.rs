@@ -49,10 +49,10 @@ pub const START_FOOT: Vec3 = Vec3::new(11.3, 0.0, -8.5);
 pub const START_YAW: f32 = -90.0;
 /// Sichtfeld waagerecht bei 16:9 (Grad). Noch nicht einstellbar.
 const FOV_DEG: f32 = 85.0;
-/// Vordere Grenze der Kamera (Meter). Unter der Treppe kommt das Auge bis auf
-/// 44 mm an eine sichtbare Stufe heran; die Ecken des Bilds liegen bei
-/// 16:9 beim 1,45-Fachen, also 43,5 mm. Mit mehr schnitte die Kamera die Stufe
-/// auf.
+/// Vordere Grenze der Kamera (Meter). Unter der Treppe kam das Auge im
+/// Irrlauf bis auf 44 mm an eine sichtbare Stufe heran. Die Ecken des Bilds
+/// liegen bei 16:9 beim 1,45-Fachen, also 43,5 mm; mit mehr schnitte die Kamera
+/// die Stufe auf. In breiteren Fenstern kann das an den Ecken noch vorkommen.
 const NEAR: f32 = 0.03;
 /// Größte Neigung des Blicks, wie in `Intent::quantized`.
 const MAX_PITCH: f32 = 89.0;
