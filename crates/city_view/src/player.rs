@@ -18,6 +18,8 @@
 //! beiden Schritten. `just_pressed` lesen nur Systeme, die je Frame laufen: In
 //! `FixedUpdate` ginge ein Druck verloren oder zählte doppelt.
 //!
+//! `Tab` im Fall hält ihn in der Luft an; nach der Rückkehr fällt er weiter.
+//!
 //! **Schneller als 1×** steht der Spieler; ein neuer Druck auf W, A, S oder D
 //! geht auf 1× zurück. Bei Pause steht er, bis die Leertaste sie beendet. Umsehen
 //! geht immer.
@@ -47,9 +49,11 @@ pub const START_FOOT: Vec3 = Vec3::new(11.3, 0.0, -8.5);
 pub const START_YAW: f32 = -90.0;
 /// Sichtfeld waagerecht bei 16:9 (Grad). Noch nicht einstellbar.
 const FOV_DEG: f32 = 85.0;
-/// Vordere Grenze der Kamera (Meter). Bevys Standard 0,1 m schnitte unter der
-/// Treppe durch die Schräge über dem Kopf.
-const NEAR: f32 = 0.05;
+/// Vordere Grenze der Kamera (Meter). Unter der Treppe kommt das Auge bis auf
+/// 44 mm an eine sichtbare Stufe heran; die Ecken des Bilds liegen bei
+/// 16:9 beim 1,45-Fachen, also 43,5 mm. Mit mehr schnitte die Kamera die Stufe
+/// auf.
+const NEAR: f32 = 0.03;
 /// Größte Neigung des Blicks, wie in `Intent::quantized`.
 const MAX_PITCH: f32 = 89.0;
 /// Nach so vielen Sekunden ohne Boden unter dem Startpunkt kommt eine Warnung.
@@ -289,7 +293,10 @@ fn grab(
     } else if player.captured && cursor.grab_mode == CursorGrabMode::None {
         // `bevy_winit` meldet einen Fehlschlag nur so; der Zeiger bliebe
         // unsichtbar.
-        warn!("Zeiger lässt sich nicht fangen: umsehen mit der rechten Maustaste");
+        warn!(
+            "Zeiger lässt sich nicht fangen: ins Fenster klicken oder mit der rechten \
+             Maustaste umsehen"
+        );
         release(&mut cursor);
         (player.capture, player.captured) = (false, false);
     }
@@ -405,9 +412,9 @@ fn camera(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bridge::{BridgePlugin, BridgeSet, Content, Sim, clock_keys};
+    use crate::bridge::{BridgePlugin, Content, Sim};
+    use crate::keys::KeysPlugin;
     use crate::walk_tests::{physics_app, registry, spawn_mini};
-    use crate::{furniture, graybox};
     use bevy::input::keyboard::{Key, KeyboardInput};
     use bevy::input::mouse::{MouseButtonInput, MouseMotion};
     use bevy::input::{ButtonState, InputPlugin};
@@ -419,48 +426,47 @@ mod tests {
     /// Mitten auf der Straße, weit weg von Möbeln und Wänden.
     const STREET: Vec3 = Vec3::new(5.0, 0.0, 6.5);
 
-    /// Takt, Eingabe und Spieler des Spiels ohne Fenster und ohne Bild. Ohne
+    /// Takt, Tasten und Spieler des Spiels ohne Fenster und ohne Bild. Ohne
     /// `ground` fehlen die Kollider.
     fn view_app(hz: f64, ground: bool) -> App {
+        view_app_from(hz, ground, false)
+    }
+
+    /// Wie [`view_app`]; `start` wie mit `--fp`.
+    fn view_app_from(hz: f64, ground: bool, start: bool) -> App {
         let registry = registry();
         let mut sim = SimWorld::new(1, &registry);
         sim.populate_district(&registry, "mini").unwrap();
         let layout = SceneLayout::from_registry(&registry, "mini").unwrap();
         let mut app = physics_app();
-        app.add_plugins((InputPlugin, BridgePlugin, PlayerPlugin::default()))
-            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-                1.0 / hz,
-            )))
-            .insert_resource(Clockwork::new(TimeScale::X1))
-            .insert_resource(Sim(sim))
-            .insert_resource(ViewCut {
-                floor: Some(1),
-                covers: false,
-                levels: vec![-1, 0, 1, 2],
-            })
-            .insert_resource(FurnitureView {
-                furniture: false,
-                slots: true,
-            })
-            .insert_resource(Follow {
-                agent: Some(AgentId(3)),
-                ..default()
-            })
-            // Dieselben Bedingungen wie in `main`.
-            .add_systems(
-                Update,
-                (
-                    clock_keys.in_set(BridgeSet::Input),
-                    graybox::cut_keys.run_if(observer),
-                    furniture::keys,
-                ),
-            );
-        let start = CamPoint::looking(Vec3::new(50.0, 60.0, 50.0), Vec3::ZERO);
-        app.world_mut().spawn((
-            start.transform(),
-            FlyCam::new(&start),
-            Projection::default(),
-        ));
+        app.add_plugins((
+            InputPlugin,
+            BridgePlugin,
+            KeysPlugin,
+            PlayerPlugin { start },
+        ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            1.0 / hz,
+        )))
+        .insert_resource(Clockwork::new(TimeScale::X1))
+        .insert_resource(Sim(sim))
+        .insert_resource(ViewCut {
+            floor: Some(1),
+            covers: false,
+            levels: vec![-1, 0, 1, 2],
+        })
+        .insert_resource(FurnitureView {
+            furniture: false,
+            slots: true,
+        })
+        .insert_resource(Follow {
+            agent: Some(AgentId(3)),
+            ..default()
+        })
+        .init_resource::<ColliderGizmos>();
+        let cam = CamPoint::looking(Vec3::new(50.0, 60.0, 50.0), Vec3::ZERO);
+        app.world_mut()
+            .spawn((cam.transform(), FlyCam::new(&cam), Projection::default()));
         if ground {
             add_ground(&mut app, &registry);
         }
@@ -591,6 +597,68 @@ mod tests {
         }
     }
 
+    /// Das Auge gleitet: Auch zwischen den festen Schritten legt es in jedem
+    /// Frame denselben Weg zurück, im Bild wie in der Pose. Die Flugkamera
+    /// rührt es trotz `W` nicht an.
+    #[test]
+    fn auge_gleitet_bei_jeder_bildrate() {
+        for hz in [30.0_f32, 60.0, 144.0, 240.0] {
+            let mut app = view_app(hz.into(), true);
+            let mut cams = app
+                .world_mut()
+                .query_filtered::<(&Transform, &FlyCam), With<Projection>>();
+            on_street(&mut app);
+            key(&mut app, KeyCode::KeyW, true);
+            frames(&mut app, (hz * 0.5) as u32);
+            let fly = cams.single(app.world()).unwrap().1.clone();
+            let mut eye = |app: &App| {
+                let eye = app.world().resource::<OutgoingPose>().0.unwrap().eye;
+                let (cam, now) = cams.single(app.world()).unwrap();
+                assert_eq!((cam.translation, now), (eye, &fly), "{hz} Hz");
+                eye
+            };
+            let mut last = eye(&app);
+            let (mut slowest, mut fastest) = (f32::MAX, 0.0_f32);
+            for _ in 0..hz as u32 {
+                app.update();
+                let next = eye(&app);
+                let speed = next.distance(last) * hz;
+                (slowest, fastest) = (slowest.min(speed), fastest.max(speed));
+                last = next;
+            }
+            eprintln!("{hz} Hz: Auge {slowest:.4}..{fastest:.4} m/s je Frame");
+            assert!(slowest > 1.49 && fastest < 1.51, "{slowest}..{fastest}");
+        }
+    }
+
+    /// `--fp` beginnt ohne Taste beim Spieler im Treppenhaus, ohne `--fp` beim
+    /// Beobachter.
+    #[test]
+    fn start_mit_fp() {
+        for start in [false, true] {
+            let mut app = view_app_from(60.0, true, start);
+            frames(&mut app, 10);
+            let mode = *app.world().resource::<ViewMode>();
+            assert_eq!(mode == ViewMode::FirstPerson, start);
+            assert_eq!(player(&app).ready, start);
+            assert_eq!(app.world().resource::<OutgoingPose>().0.is_some(), start);
+            assert!(player(&app).walk.foot.distance(START_FOOT) < 0.001);
+        }
+    }
+
+    /// Der Blick endet bei ±89°: Weiter oben kippte er auf den Rücken, und
+    /// Kamera und gerundete Pose gingen auseinander.
+    #[test]
+    fn neigung_endet_vor_der_senkrechten() {
+        let mut app = view_app(60.0, true);
+        on_street(&mut app);
+        for (pull, want) in [(-5_000.0, MAX_PITCH), (10_000.0, -MAX_PITCH)] {
+            mouse(&mut app, Vec2::Y * pull);
+            app.update();
+            assert_eq!(player(&app).pitch, want);
+        }
+    }
+
     /// Ohne Kollider bleibt der Spieler stehen und sendet nichts. Sobald Boden
     /// da ist, beginnen die Posen, eine je Tick, auf Augenhöhe.
     #[test]
@@ -673,7 +741,10 @@ mod tests {
         assert!((eye - foot - Vec3::Y * EYE_HEIGHT).length() < 0.03, "{eye}");
         assert!((fov.0.to_degrees() - 54.5).abs() < 0.1 && fov.1 == NEAR);
 
-        // Zurück, noch mit W: Der Spieler bleibt stehen, die Posen enden.
+        // Zurück mitten im Lauf: Der Spieler bleibt stehen, die Posen enden. Mit
+        // gehaltenem W flöge der Beobachter gleich los.
+        assert!(player(&app).walk.velocity.length() > 1.4);
+        key(&mut app, KeyCode::KeyW, false);
         tap(&mut app, KeyCode::Tab);
         let (after, after_lens) = {
             let (t, p) = cams.single(app.world()).unwrap();
@@ -685,7 +756,6 @@ mod tests {
         assert_eq!((view.furniture, view.slots), (false, false), "N bleibt");
         assert_eq!(app.world().resource::<Follow>().agent, Some(AgentId(3)));
         assert_eq!(clock(&app).scale, TimeScale::X1);
-        key(&mut app, KeyCode::KeyW, false);
         let (stand, sent) = (player(&app).walk, poses(&app).len());
         let ticks = now(&app);
         frames(&mut app, 60);

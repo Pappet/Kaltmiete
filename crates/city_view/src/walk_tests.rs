@@ -1,9 +1,9 @@
 //! Begehung von `mini` ohne Fenster: alle Treppen, alle Türen, ein Rundgang
 //! durch alle Orte, das Gelände und ein Irrlauf mit zufälligen Richtungen.
 //!
-//! Die Kollider sind dieselben wie im Spiel (`colliders::spawn` und
-//! `colliders::spawn_ground`), die Wegpunkte kommen aus der Graubox und der
-//! Navigation. Hängt die Kapsel, nennt der Test Ort und Messwert.
+//! Die Kollider sind dieselben wie im Spiel (`colliders::spawn_all`), die
+//! Wegpunkte kommen aus der Graubox und der Navigation. Hängt die Kapsel, nennt
+//! der Test Ort und Messwert.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -57,11 +57,10 @@ pub fn physics_app() -> App {
     app
 }
 
-/// Alle Kollider des Viertels wie in `setup`.
+/// Alle Kollider des Viertels, mit derselben Funktion wie das Spiel.
 pub fn spawn_mini(app: &mut App, gb: &Graybox, furn: &Furnishing) {
     let mut commands = app.world_mut().commands();
-    colliders::spawn(&mut commands, &city_graybox::colliders(gb, furn));
-    colliders::spawn_ground(&mut commands, &graybox::ground_boxes(gb));
+    colliders::spawn_all(&mut commands, gb, furn);
     app.world_mut().flush();
 }
 
@@ -87,6 +86,8 @@ struct Trace {
     steps: u32,
     /// Schritte ohne Boden.
     airborne: u32,
+    /// Größte Tiefe unter dem letzten Boden dabei (Meter).
+    drop: f32,
     /// Längste Zeit ohne Fortschritt (Schritte) und ihr Ort.
     stall: u32,
     stall_at: Vec3,
@@ -182,7 +183,10 @@ impl Mini {
                 let report = self.step(state, way.normalize(), run);
                 each(from, state.foot);
                 trace.steps += 1;
-                trace.airborne += u32::from(!report.grounded);
+                if !report.grounded {
+                    trace.airborne += 1;
+                    trace.drop = trace.drop.max(state.last_safe.y - state.foot.y);
+                }
                 since += 1;
                 if since > trace.stall {
                     (trace.stall, trace.stall_at) = (since, state.foot);
@@ -297,6 +301,76 @@ fn mini_alle_treppen() {
     }
 }
 
+/// Jede Treppe mit gehaltener Taste statt mit Wegpunkten: bis 60° neben der
+/// Achse und bis 0,3 m neben der Mitte des Laufs. Der Kopf streift dabei die
+/// Kante des Laufs darüber, am Kopf des Laufs streift der Fuß die des Podests.
+/// Kein Halt; wer über die offene Seite hinausläuft, fällt.
+///
+/// Fortschritt zählt hier nur entlang des Laufs. Im Keller schiebt die
+/// Deckenkante den Kopf erst 0,6 s lang fast nur zur Seite, deshalb gilt die
+/// doppelte Frist.
+#[test]
+fn mini_treppen_schief() {
+    let mut mini = Mini::new();
+    let stairs = mini.gb.stairs.clone();
+    let mut stuck = Vec::new();
+    let (mut runs, mut falls) = (0, 0);
+    for st in &stairs {
+        for (lane, (a, b)) in stair_ramps(st).into_iter().enumerate() {
+            let (a, b) = (world(a), world(b));
+            for (from, to) in [(a, b), (b, a)] {
+                let ahead = (to - from).with_y(0.0).normalize();
+                let side = Vec3::new(-ahead.z, 0.0, ahead.x);
+                for offset in -6..=6 {
+                    let offset = offset as f32 * 0.05;
+                    let start = from + ahead * 0.1 + side * offset + Vec3::Y * 0.15;
+                    for degrees in [
+                        -60.0_f32, -45.0, -30.0, -15.0, -10.0, -5.0, -2.0, 0.0, 2.0, 5.0, 10.0,
+                        15.0, 30.0, 45.0, 60.0,
+                    ] {
+                        for run in [false, true] {
+                            let wish = Quat::from_rotation_y(degrees.to_radians()) * ahead;
+                            let mut state = WalkState::at(start);
+                            for _ in 0..40 {
+                                mini.step(&mut state, Vec3::ZERO, false);
+                            }
+                            runs += 1;
+                            let origin = state.foot;
+                            let (mut best, mut since) = (0.0, 0);
+                            while best < 2.3 {
+                                if !mini.step(&mut state, wish, run).grounded {
+                                    falls += 1;
+                                    break;
+                                }
+                                let way = (state.foot - origin).dot(ahead);
+                                if way > best + PROGRESS {
+                                    (best, since) = (way, 0);
+                                } else {
+                                    since += 1;
+                                }
+                                if since > 2 * STALL_STEPS {
+                                    stuck.push(format!(
+                                        "{} Lauf {lane} {from} → {to}, Versatz {offset}, \
+                                         {degrees}°, {} m/s: {state:?}",
+                                        st.lower_key,
+                                        speed(run)
+                                    ));
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!(
+        "{runs} Wege, {falls} über die offene Seite, {} hängen",
+        stuck.len()
+    );
+    assert!(stuck.is_empty(), "{}", stuck.join("\n"));
+}
+
 /// Jede Öffnung in beide Richtungen, gehend und rennend: gerade und mit fest
 /// gehaltener Richtung 30° schräg, sodass die Kapsel am Türrahmen entlang muss.
 #[test]
@@ -403,7 +477,7 @@ fn middle(tiles: &Tiles, space: &Space) -> city_nav::Vec3 {
 }
 
 /// Ein einziger Weg durch alle Orte und zurück, über die Portale der
-/// Navigation: jede Verbindung des Baums hin und her.
+/// Navigation: jede Verbindung des Baums hin und her, gehend und rennend.
 #[test]
 fn mini_rundgang() {
     let mut mini = Mini::new();
@@ -421,45 +495,61 @@ fn mini_rundgang() {
     tour(&mini.nav, &tiles, &middles, first, &mut seen, &mut legs);
     assert_eq!(seen.len(), spaces.len(), "alle Orte erreichbar");
 
-    let start = middles[&first];
-    let mut state = mini.stand(vec3(start)).unwrap();
+    let start = vec3(middles[&first]);
     let mut problems = Vec::new();
-    let (mut steps, mut airborne, mut meters) = (0, 0, 0.0);
-    let mut worst = Trace::default();
-    for (label, path) in &legs {
-        let end = *path.last().unwrap();
-        meters += length(path);
-        match mini.follow(&mut state, path, false, |_, _| {}) {
-            Ok(t) => {
-                steps += t.steps;
-                airborne += t.airborne;
-                if t.stall > worst.stall {
-                    worst = t;
+    for run in [false, true] {
+        let mut state = mini.stand(start).unwrap();
+        let (mut steps, mut airborne, mut meters, mut drop) = (0, 0, 0.0, 0.0_f32);
+        let mut worst = Trace::default();
+        for (label, path) in &legs {
+            let label = format!("{label}, {} m/s", speed(run));
+            let end = *path.last().unwrap();
+            meters += length(path);
+            // Umkehren aus dem Stand: Beim Bremsen gibt es keinen Fortschritt.
+            state.velocity = Vec3::ZERO;
+            match mini.follow(&mut state, path, run, |_, _| {}) {
+                Ok(t) => {
+                    steps += t.steps;
+                    airborne += t.airborne;
+                    // Rennend läuft die Kapsel am Fuß mancher Treppe über die
+                    // Seitenkante der Rampe, dort bis 62 mm hoch.
+                    if t.airborne > 0 && !(run && t.drop < 0.1) {
+                        problems.push(format!(
+                            "{label}: {} Schritte ohne Boden, {:.3} m tief",
+                            t.airborne, t.drop
+                        ));
+                    }
+                    drop = drop.max(t.drop);
+                    if t.stall > worst.stall {
+                        worst = t;
+                    }
+                    let off = state.foot - end;
+                    if off.with_y(0.0).length() > 0.3 || off.y.abs() > 0.1 {
+                        problems.push(format!("{label}: endet bei {} statt {end}", state.foot));
+                    }
                 }
-                let off = state.foot - end;
-                if off.with_y(0.0).length() > 0.3 || off.y.abs() > 0.1 {
-                    problems.push(format!("{label}: endet bei {} statt {end}", state.foot));
+                Err(e) => {
+                    problems.push(format!("{label}: {e}"));
+                    state = WalkState::at(end + Vec3::Y * 0.06);
                 }
-            }
-            Err(e) => {
-                problems.push(format!("{label}: {e}"));
-                state = WalkState::at(end + Vec3::Y * 0.06);
             }
         }
+        let secs = steps as f32 / HZ;
+        eprintln!(
+            "{} Orte, {} Teilstücke, {meters:.0} m in {secs:.0} s ({:.3} m/s), {airborne} \
+             Schritte ohne Boden (höchstens {drop:.3} m tief), längste Zeit ohne \
+             Fortschritt {} Schritte bei {}",
+            seen.len(),
+            legs.len(),
+            meters / secs,
+            worst.stall,
+            worst.stall_at
+        );
+        if meters / secs < speed(run) * 0.85 {
+            problems.push(format!("zu langsam: {} m/s", meters / secs));
+        }
     }
-    let secs = steps as f32 / HZ;
-    eprintln!(
-        "{} Orte, {} Teilstücke, {meters:.0} m in {secs:.0} s ({:.3} m/s), {airborne} Schritte \
-         ohne Boden, längste Zeit ohne Fortschritt {} Schritte bei {}",
-        seen.len(),
-        legs.len(),
-        meters / secs,
-        worst.stall,
-        worst.stall_at
-    );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
-    assert_eq!(airborne, 0);
-    assert!(meters / secs > 1.3, "zu langsam: {} m/s", meters / secs);
 }
 
 /// Tiefensuche ab der Mitte von `place`: je noch nicht besuchtem Nachbarn hin,

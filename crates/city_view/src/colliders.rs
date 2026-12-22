@@ -14,11 +14,11 @@
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use city_graybox::{ColliderDesc, ColliderKind, ColliderShape};
+use city_graybox::{ColliderDesc, ColliderKind, ColliderShape, Furnishing, Graybox};
 use city_physics::prelude::*;
 
 use crate::furniture::FurnitureView;
-use crate::graybox::{Cuboid, ViewCut};
+use crate::graybox::{self, Cuboid, ViewCut};
 
 /// Was die Ansicht gemeinsam ein- und ausblendet. Die Physik unterscheidet
 /// die Schichten nicht, alle Körper sind statisch.
@@ -109,8 +109,15 @@ pub fn group(descs: &[ColliderDesc]) -> BTreeMap<BodyKey, Vec<&ColliderDesc>> {
     out
 }
 
+/// Alles, woran der Spieler stößt: Häuser, Möbel und Gelände. Das Spiel und
+/// die Lauf-Tests rufen beide nur diese Funktion auf.
+pub fn spawn_all(commands: &mut Commands, gb: &Graybox, furn: &Furnishing) {
+    spawn(commands, &city_graybox::colliders(gb, furn));
+    spawn_ground(commands, &graybox::ground_boxes(gb));
+}
+
 /// Erzeugt die statischen Körper; gibt die Zahl der Körper zurück.
-pub fn spawn(commands: &mut Commands, descs: &[ColliderDesc]) -> usize {
+fn spawn(commands: &mut Commands, descs: &[ColliderDesc]) -> usize {
     let groups = group(descs);
     let bodies = groups.len();
     for ((building, floor, layer), parts) in groups {
@@ -140,7 +147,7 @@ pub fn spawn(commands: &mut Commands, descs: &[ColliderDesc]) -> usize {
 /// Ein Körper für das Gelände aus den Quadern seines Meshes
 /// (`graybox::ground_boxes`). Ohne ihn fiele der Spieler zwischen den Häusern
 /// durch die Welt.
-pub fn spawn_ground(commands: &mut Commands, boxes: &[Cuboid]) {
+fn spawn_ground(commands: &mut Commands, boxes: &[Cuboid]) {
     if boxes.is_empty() {
         return;
     }

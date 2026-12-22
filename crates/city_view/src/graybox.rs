@@ -249,7 +249,7 @@ pub const GROUND_TOP_MM: i32 = -50;
 /// Viertel. Flächen ohne Zone (zwischen den Häusern) zeigen sie. Über
 /// Gebäuden mit Keller ist sie ausgespart, damit der Stockwerk-Schnitt den
 /// Keller zeigt. Dieselben Quader sind der Kollider
-/// (`colliders::spawn_ground`).
+/// (`colliders::spawn_all`).
 pub(crate) fn ground_boxes(gb: &Graybox) -> Vec<Cuboid> {
     const MARGIN_MM: i32 = 12_000;
     const BOTTOM_MM: i32 = -420;

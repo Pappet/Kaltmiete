@@ -24,6 +24,7 @@ mod furniture;
 mod graybox;
 mod hud;
 mod intent_log;
+mod keys;
 mod player;
 mod shots;
 #[cfg(test)]
@@ -54,7 +55,7 @@ use city_scene::SceneLayout;
 use city_sim::SimWorld;
 
 use args::Args;
-use bridge::{BridgePlugin, BridgeSet, Clockwork, Content, Sim};
+use bridge::{BridgePlugin, Clockwork, Content, Sim};
 use camera::{CamPoint, CamSpec, Follow};
 use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
 
@@ -363,32 +364,24 @@ fn main() -> ExitCode {
         .insert_resource(clock)
         .insert_resource(follow)
         .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
-        .add_plugins(player::PlayerPlugin {
-            start: args.first_person,
-        })
+        .add_plugins((
+            keys::KeysPlugin,
+            player::PlayerPlugin {
+                start: args.first_person,
+            },
+        ))
         .insert_resource(Start { args, cam })
         .add_systems(Startup, (setup, hud::spawn, furniture::spawn).chain())
         .add_systems(
             Update,
             (
-                bridge::clock_keys.in_set(BridgeSet::Input),
-                (
-                    (
-                        graybox::cut_keys.run_if(player::observer),
-                        furniture::keys,
-                        colliders::keys,
-                    ),
-                    (camera::fly, camera::follow)
-                        .chain()
-                        .run_if(player::observer),
-                    graybox::apply_cut,
-                    furniture::apply_view,
-                    colliders::apply_cut.before(ColliderGizmoSet),
-                    furniture::place_labels.after(hud::place_labels),
-                )
-                    .chain()
-                    .after(BridgeSet::Scene),
-            ),
+                graybox::apply_cut,
+                furniture::apply_view,
+                colliders::apply_cut.before(ColliderGizmoSet),
+                furniture::place_labels.after(hud::place_labels),
+            )
+                .chain()
+                .after(keys::KeySet),
         );
     let exit = app.run();
 
@@ -443,8 +436,7 @@ fn setup(
     let Some((gb, furnishing)) = city_graybox::furnish_registry(reg, district) else {
         unreachable!("in `load` geprüft");
     };
-    colliders::spawn(&mut commands, &city_graybox::colliders(&gb, &furnishing));
-    colliders::spawn_ground(&mut commands, &graybox::ground_boxes(&gb));
+    colliders::spawn_all(&mut commands, &gb, &furnishing);
     commands.insert_resource(furniture::Furniture(furnishing));
     let cut = graybox::spawn(
         &mut commands,
