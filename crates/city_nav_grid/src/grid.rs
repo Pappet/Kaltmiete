@@ -31,6 +31,18 @@ impl CellState {
     }
 }
 
+/// Nachbarn in fester Reihenfolge nach aufsteigendem Index, als `(dx, dz)`.
+pub(crate) const NEIGHBORS: [(i64, i64); 8] = [
+    (-1, -1),
+    (0, -1),
+    (1, -1),
+    (-1, 0),
+    (1, 0),
+    (-1, 1),
+    (0, 1),
+    (1, 1),
+];
+
 /// Dekodierte Kachel (nur lesen).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GridView {
@@ -142,6 +154,27 @@ impl GridView {
     /// Punkt liegt auf einer begehbaren Zelle, `|y − h| ≤ max_step`.
     pub fn is_walkable_point(&self, p_mm: [i32; 3]) -> bool {
         self.walkable_cell(p_mm).is_some()
+    }
+
+    /// A*-Schritt von `from` zum Nachbarn mit Versatz `(dx, dz)`: Der Nachbar
+    /// ist begehbar und stufenverbunden; diagonal zusätzlich beide
+    /// orthogonalen Zwischenzellen begehbar und mit Start und Ziel des
+    /// Schritts stufenverbunden (keine Ecken schneiden).
+    pub(crate) fn step(&self, from: usize, dx: i64, dz: i64) -> Option<usize> {
+        let (i, k) = self.ik(from);
+        let to = self.index(i + dx, k + dz)?;
+        if !self.walkable(to) || !self.step_ok(from, to) {
+            return None;
+        }
+        if dx != 0 && dz != 0 {
+            for mid in [self.index(i + dx, k), self.index(i, k + dz)] {
+                let mid = mid?;
+                if !self.walkable(mid) || !self.step_ok(mid, from) || !self.step_ok(mid, to) {
+                    return None;
+                }
+            }
+        }
+        Some(to)
     }
 
     /// Zellen der Strecke `a → b` (Grundriss, mm) als Supercover nach

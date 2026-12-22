@@ -25,11 +25,14 @@
 //!
 //! Reine Rust-Logik ohne Bevy (`scripts/check-sim-deps.sh`).
 
+mod astar;
 mod erode;
 mod grid;
 mod mm;
+mod nearest;
 mod payload;
 mod raster;
+mod smooth;
 
 pub use grid::{CellState, GridView};
 pub use mm::GridSettings;
@@ -104,6 +107,13 @@ impl NavBackend for GridBackend {
         Ok(())
     }
 
+    /// Weg innerhalb der Kachel. `None`, wenn ein Endpunkt nicht auf einer
+    /// begehbaren Zelle liegt (`|y − h| ≤ max_step`), nicht endlich ist oder
+    /// über [`MAX_COORD_MM`] liegt, wenn `agent.radius` größer als der
+    /// Bau-Radius ist (das Raster ist für diesen erodiert) oder wenn es keine
+    /// Verbindung gibt. `agent.height` prüft Version 1 nicht (einlagige
+    /// Kacheln, unter den Treppenläufen ist nichts begehbar). Punkte in
+    /// Metern, `y` = Zellhöhe.
     fn find_path(
         &self,
         mesh: &NavMeshData,
@@ -111,15 +121,24 @@ impl NavBackend for GridBackend {
         to: Vec3,
         agent: &AgentShape,
     ) -> Option<NavPath> {
-        let _ = (mesh, from, to, agent);
-        // 3.2 Commit 2: A* mit Glättung.
-        None
+        let v = GridView::decode(mesh).ok()?;
+        let radius = mm::meters_to_mm(agent.radius)?;
+        if radius > v.settings().agent_radius_mm {
+            return None;
+        }
+        let points = smooth::find_path_mm(&v, mm::point_to_mm(from)?, mm::point_to_mm(to)?)?;
+        Some(NavPath {
+            points: points.into_iter().map(mm::point_to_meters).collect(),
+        })
     }
 
+    /// Nächster begehbarer Punkt: der Punkt selbst auf Zellhöhe, wenn er
+    /// begehbar ist, sonst die nächste begehbare Zellmitte nach dem
+    /// 3D-Abstand (Tie-Break Zellindex). `None` ohne begehbare Zelle oder bei
+    /// einem ungültigen Punkt.
     fn nearest_walkable(&self, mesh: &NavMeshData, point: Vec3) -> Option<Vec3> {
-        let _ = (mesh, point);
-        // 3.2 Commit 2: Ringsuche.
-        None
+        let v = GridView::decode(mesh).ok()?;
+        nearest::nearest_mm(&v, mm::point_to_mm(point)?).map(mm::point_to_meters)
     }
 }
 

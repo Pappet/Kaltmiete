@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::raster::tests::{push_quad, push_rect};
+use city_nav::Vec3;
 
 pub(crate) fn view(mesh: &NavMeshData) -> GridView {
     GridView::decode(mesh).unwrap()
@@ -12,6 +13,40 @@ pub(crate) fn view(mesh: &NavMeshData) -> GridView {
 pub(crate) fn build(input: &NavBuildInput) -> NavMeshData {
     GridBackend.build(input, &NavSettings::default()).unwrap()
 }
+
+/// Mesh mit Standard-Einstellungen, aber Radius `radius` (m).
+pub(crate) fn mesh_with(input: &NavBuildInput, radius: f32) -> NavMeshData {
+    let s = NavSettings {
+        agent_radius: radius,
+        ..NavSettings::default()
+    };
+    GridBackend.build(input, &s).unwrap()
+}
+
+/// Wie [`mesh_with`], dekodiert; `None`, wenn der Bau fehlschlägt.
+pub(crate) fn try_view_with(input: &NavBuildInput, radius: f32) -> Option<GridView> {
+    let s = NavSettings {
+        agent_radius: radius,
+        ..NavSettings::default()
+    };
+    GridBackend
+        .build(input, &s)
+        .ok()
+        .map(|m| GridView::decode(&m).unwrap())
+}
+
+pub(crate) fn view_with(input: &NavBuildInput, radius: f32) -> GridView {
+    try_view_with(input, radius).unwrap()
+}
+
+fn m(p: [i32; 3]) -> Vec3 {
+    mm::point_to_meters(p)
+}
+
+const AGENT: AgentShape = AgentShape {
+    radius: 0.3,
+    height: 1.8,
+};
 
 /// Begehbare Zellmitten (x, mm) der Zeile mit der Zellmitte `z` zwischen
 /// `x0` und `x1`.
@@ -166,4 +201,98 @@ fn rebuild_tile_uses_the_stored_settings() {
             .is_err()
     );
     assert_eq!(mesh.payload, before.payload);
+}
+
+/// Treppenhaus: Weg von Süd nach Nord durch den Gang neben der Treppe
+/// (Haustür → Hoftür) und vom Antritt über Lauf 1, Podest und Lauf 2 bis
+/// zum Übergabepunkt 0,6 m vor der Lochkante (e + 2 636).
+#[test]
+fn stairwell_paths() {
+    let mesh = build(&stairwell());
+    let v = view(&mesh);
+    let path = GridBackend
+        .find_path(&mesh, m([10_000, 0, -500]), m([10_000, 0, -11_500]), &AGENT)
+        .unwrap();
+    assert!(
+        path.points
+            .windows(2)
+            .any(|w| w[0].z > -6_000.0e-3 && w[1].z < -6_000.0e-3 && w[0].x < 9.5 && w[1].x < 9.5),
+        "der Weg führt durch den Gang: {:?}",
+        path.points
+    );
+    // Antritt (Mitte Wandlauf, 0,45 m vor der Treppe) → Lauf 2 oben.
+    let top = [10_100, 2_636, -7_100];
+    assert!(v.is_walkable_point(top));
+    let path = GridBackend
+        .find_path(&mesh, m([11_300, 0, -8_150]), m(top), &AGENT)
+        .unwrap();
+    let ys: Vec<f32> = path.points.iter().map(|p| p.y).collect();
+    assert!(
+        ys.iter().any(|&y| (y - 1.5).abs() < 0.01),
+        "über das Podest: {ys:?}"
+    );
+    for w in path.points.windows(2) {
+        let (a, b) = (
+            mm::point_to_mm(w[0]).unwrap(),
+            mm::point_to_mm(w[1]).unwrap(),
+        );
+        assert!(v.segment_walkable([a[0], a[2]], [b[0], b[2]]), "{w:?}");
+    }
+}
+
+#[test]
+fn agent_radius_and_coordinate_limits() {
+    let mesh = build(&stairwell());
+    let (a, b) = (m([10_000, 0, -500]), m([9_000, 0, -10_000]));
+    assert!(GridBackend.find_path(&mesh, a, b, &AGENT).is_some());
+    let small = AgentShape {
+        radius: 0.2,
+        height: 1.8,
+    };
+    assert!(
+        GridBackend.find_path(&mesh, a, b, &small).is_some(),
+        "kleiner geht"
+    );
+    let big = AgentShape {
+        radius: 0.31,
+        height: 1.8,
+    };
+    assert!(
+        GridBackend.find_path(&mesh, a, b, &big).is_none(),
+        "größer nicht"
+    );
+    let nan = AgentShape {
+        radius: f32::NAN,
+        height: 1.8,
+    };
+    assert!(GridBackend.find_path(&mesh, a, b, &nan).is_none());
+    // |mm| > MAX_COORD_MM bzw. nicht endlich → None; die Grenze selbst geht.
+    let far = Vec3::new(16_384.002, 0.0, -0.5);
+    assert!(GridBackend.find_path(&mesh, far, b, &AGENT).is_none());
+    assert!(GridBackend.nearest_walkable(&mesh, far).is_none());
+    let nan = Vec3::new(f32::NAN, 0.0, -0.5);
+    assert!(GridBackend.nearest_walkable(&mesh, nan).is_none());
+    let edge = Vec3::new(16_384.0, 0.0, -0.5);
+    assert!(GridBackend.nearest_walkable(&mesh, edge).is_some());
+    // Fremdes Mesh → None.
+    let foreign = NavMeshData {
+        backend: "recast".into(),
+        ..mesh.clone()
+    };
+    assert!(GridBackend.find_path(&foreign, a, b, &AGENT).is_none());
+    assert!(GridBackend.nearest_walkable(&foreign, a).is_none());
+    // Endpunkt in der Treppe, aber auf Bodenhöhe: falsche Höhe → None.
+    assert!(
+        GridBackend
+            .find_path(&mesh, a, m([10_100, 0, -7_100]), &AGENT)
+            .is_none()
+    );
+}
+
+#[test]
+fn nearest_walkable_returns_the_point_itself() {
+    let mesh = build(&stairwell());
+    let p = m([9_000, 120, -2_000]);
+    let q = GridBackend.nearest_walkable(&mesh, p).unwrap();
+    assert_eq!((q.x, q.y, q.z), (p.x, 0.0, p.z));
 }

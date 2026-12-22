@@ -5,7 +5,7 @@
 //! `f64` und `round`) und bei der Ausgabe.
 
 use crate::MAX_COORD_MM;
-use city_nav::{NavError, NavSettings};
+use city_nav::{NavError, NavSettings, Vec3};
 
 /// Obergrenze der Einstellungen in mm (Zelle, Radius, Höhe, Stufe): 1 km.
 /// Schützt die Rechnung in `i64` vor Fehleingaben.
@@ -19,6 +19,21 @@ pub(crate) fn meters_to_mm(v: f32) -> Option<i32> {
     }
     let mm = (f64::from(v) * 1000.0).round();
     (mm.abs() <= f64::from(MAX_COORD_MM)).then_some(mm as i32)
+}
+
+/// Punkt in Metern → `[x, y, z]` in mm (siehe [`meters_to_mm`]).
+pub(crate) fn point_to_mm(p: Vec3) -> Option<[i32; 3]> {
+    Some([meters_to_mm(p.x)?, meters_to_mm(p.y)?, meters_to_mm(p.z)?])
+}
+
+/// Ganze mm in Meter (Ausgabe), wie `city_graybox::coords::mm_to_meters`.
+pub(crate) fn mm_to_meters(mm: i32) -> f32 {
+    (f64::from(mm) / 1000.0) as f32
+}
+
+/// Punkt in mm → Meter.
+pub(crate) fn point_to_meters(p: [i32; 3]) -> Vec3 {
+    Vec3::new(mm_to_meters(p[0]), mm_to_meters(p[1]), mm_to_meters(p[2]))
 }
 
 /// Globaler Zellindex einer Koordinate: Zelle `i` deckt `[i·C, (i+1)·C)`.
@@ -108,8 +123,7 @@ mod tests {
             MAX_COORD_MM - 1,
             12_345_678,
         ]) {
-            let m = (f64::from(mm) / 1000.0) as f32;
-            assert_eq!(meters_to_mm(m), Some(mm), "{mm} mm");
+            assert_eq!(meters_to_mm(mm_to_meters(mm)), Some(mm), "{mm} mm");
         }
         // Erster Wert über der Grenze: abgelehnt.
         assert_eq!(meters_to_mm(16_384.002), None);
