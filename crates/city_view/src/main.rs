@@ -306,9 +306,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if shot_list.is_some() {
     // Der erste Frame sucht den Verfolgten schon vor dem Takt.
     let first_scene = CurrentScene::at(&sim, &content, 0.0);
+    if shot_list.is_some() {
         clock.held = true;
     } else {
         let point = if args.first_person {
@@ -402,8 +402,8 @@ fn main() -> ExitCode {
         .insert_resource(Sim(sim))
         .insert_resource(content)
         .insert_resource(clock)
-        .insert_resource(follow)
         .insert_resource(first_scene)
+        .insert_resource(follow)
         .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
         .add_plugins((
             keys::KeysPlugin,
