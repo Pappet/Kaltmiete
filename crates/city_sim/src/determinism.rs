@@ -1,5 +1,6 @@
 //! Hilfen für deterministische Simulation (Projektplan, „Regeln für Determinismus“).
 
+pub use city_core::hash::splitmix64;
 use city_core::{AgentId, ObjectId};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
@@ -21,14 +22,6 @@ pub fn object_rng(world_seed: u64, id: ObjectId) -> ChaCha8Rng {
     ChaCha8Rng::seed_from_u64(splitmix64(
         world_seed ^ WEAR_STREAM ^ (u64::from(id.raw()) << 1),
     ))
-}
-
-/// SplitMix64 – verteilt benachbarte IDs auf unkorrelierte Seeds.
-pub const fn splitmix64(mut x: u64) -> u64 {
-    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    x ^ (x >> 31)
 }
 
 /// FNV-1a (64 Bit). Stabil über Rust-Versionen hinweg, anders als `DefaultHasher`.

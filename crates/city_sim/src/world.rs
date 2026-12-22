@@ -248,8 +248,12 @@ impl SimWorld {
 
     /// Reiht einen Intent für `tick` ein. Erlaubt sind der aktuelle und
     /// spätere Ticks; der Intent wird zu Beginn seines Ticks angewendet.
+    ///
+    /// Posen und Fokus werden hier gerundet ([`Intent::quantized`]), gleich
+    /// woher sie kommen. Bei einem Fehler bleibt der Zustand unverändert.
     pub fn push_intent(&mut self, tick: SimTime, intent: Intent) -> Result<(), IntentError> {
         let now = self.now();
+        let intent = intent.quantized()?;
         self.world
             .resource_mut::<IntentQueue>()
             .push(now, tick, intent)

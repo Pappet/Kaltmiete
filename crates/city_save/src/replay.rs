@@ -1,0 +1,432 @@
+//! Intent-Protokoll für Replays: JSONL, eine Zeile je Eintrag.
+//!
+//! Die erste Zeile ist der Kopf ([`ReplayHeader`]), danach folgen Intents und
+//! Zustands-Hashes, jeweils mit ihrem Tick:
+//!
+//! ```json
+//! {"format":1,"scenario":{…},"content_checksum":"16 hex","load_agents":0,"nav":"grid","start_tick":0}
+//! {"tick":180000,"focus":[10000,0,-6000]}
+//! {"tick":180000,"scale":"X1"}
+//! {"tick":180001,"pose":[10000,1650,-6000,9000,-250]}
+//! {"tick":180002,"choose":{"object":17,"interaction":"sit"}}
+//! {"tick":181200,"hash":"bdefdfdb5bdf255d"}
+//! ```
+//!
+//! - Positionen sind ganze Millimeter, Winkel (Yaw, Pitch) Hundertstelgrad:
+//!   genau die Werte aus [`Intent::quantized`].
+//! - Die Dateireihenfolge ist die Reihenfolge der `push_intent`-Aufrufe;
+//!   Ticks steigen nie ab.
+//! - Ein Hash gilt für den Stand bei `now == tick`, **vor** den Intents
+//!   dieses Ticks.
+//! - Jede Zeile endet mit einem Zeilenumbruch. Fehlt er am Dateiende, ist die
+//!   letzte Zeile unvollständig, und das Lesen meldet einen Fehler.
+//! - Zugesagt ist nur diese Schreibweise. Der Leser nimmt auch gleichwertiges
+//!   JSON mit denselben Werten an, etwa andere Leerzeichen oder Listen statt
+//!   Objekten.
+//!
+//! Neue Arten von Einträgen bekommen ein eigenes Feld. Ältere Leser lehnen sie
+//! als unbekannt ab, statt sie zu übergehen.
+
+use city_core::geom::{cdeg_to_deg, deg_to_cdeg, mm_to_world, world_to_mm};
+use city_core::{Intent, IntentValueError, ObjectId, SimTime, TimeScale};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::io::{self, BufRead, Write};
+use thiserror::Error;
+
+/// Aktuelle Version des Protokollformats.
+pub const REPLAY_FORMAT: u32 = 1;
+
+/// Kopf eines Protokolls: alles, was ein Replay zum Aufbau der Welt braucht.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplayHeader {
+    /// Formatversion ([`REPLAY_FORMAT`]).
+    pub format: u32,
+    /// Das ganze Szenario als JSON-Wert, ohne seine Intents: Die stehen als
+    /// Zeilen im Protokoll und liefen sonst doppelt.
+    pub scenario: serde_json::Value,
+    /// Prüfsumme des Contents (`city_content::content_checksum`).
+    #[serde(with = "hex64")]
+    pub content_checksum: u64,
+    /// Zusätzliche Agenten für Lasttests.
+    pub load_agents: u32,
+    /// Lokale Navigation (`off`, `grid`).
+    pub nav: String,
+    /// Beginn der Aufzeichnung nach dem Vorspulen, nur zur Information: Ein
+    /// Replay rechnet ab Tick 0.
+    pub start_tick: u64,
+}
+
+/// Inhalt einer Protokollzeile.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReplayEntry {
+    /// Eingabe an die Simulation, gerundet ([`Intent::quantized`]).
+    Intent(Intent),
+    /// Erwarteter Zustands-Hash.
+    Hash(u64),
+}
+
+/// Eine Protokollzeile nach dem Kopf.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReplayLine {
+    pub tick: SimTime,
+    pub entry: ReplayEntry,
+}
+
+/// Fehler beim Schreiben oder Lesen eines Protokolls.
+#[derive(Debug, Error)]
+pub enum ReplayError {
+    #[error("E/A-Fehler: {0}")]
+    Io(#[from] io::Error),
+    /// `line` zählt ab 1, der Kopf ist Zeile 1.
+    #[error("Protokoll, Zeile {line}: {source}")]
+    Line { line: u64, source: ReplayLineError },
+}
+
+/// Was an einer Protokollzeile nicht stimmt.
+#[derive(Debug, PartialEq, Error)]
+pub enum ReplayLineError {
+    #[error("Kopf fehlt, das Protokoll ist leer")]
+    MissingHeader,
+    #[error("Format {0} ist unbekannt, lesbar ist {REPLAY_FORMAT}")]
+    UnknownFormat(u32),
+    #[error("das Szenario im Kopf enthält Intents; sie gehören als Zeilen ins Protokoll")]
+    ScenarioIntents,
+    #[error("Zeile ist unvollständig (Zeilenumbruch fehlt)")]
+    Truncated,
+    #[error("ungültiger Eintrag: {0}")]
+    Syntax(String),
+    #[error("neben `tick` steht {0}-mal ein Eintrag, erlaubt ist genau einer")]
+    EntryCount(usize),
+    #[error("Tick {tick} liegt vor dem Tick {previous} der Zeile davor")]
+    TickDescends { previous: u64, tick: u64 },
+    #[error(transparent)]
+    Value(#[from] IntentValueError),
+    #[error("Winkel außerhalb des Bereichs (Yaw −18000 bis 17999, Pitch −8900 bis 8900)")]
+    AngleOutOfRange,
+}
+
+impl From<serde_json::Error> for ReplayLineError {
+    fn from(error: serde_json::Error) -> Self {
+        // `serde_json` zählt Zeilen nur innerhalb der einen Zeile („line 1“);
+        // neben der echten Zeilennummer wäre das irreführend.
+        Self::Syntax(error.to_string().replace(" at line 1 column", ", Spalte"))
+    }
+}
+
+/// Eine Zeile, wie sie in der Datei steht: `tick` und genau ein weiteres Feld.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLine {
+    tick: SimTime,
+    /// X, Y, Z in mm.
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    focus: Option<[i32; 3]>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scale: Option<TimeScale>,
+    /// X, Y, Z in mm, Yaw und Pitch in Hundertstelgrad.
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pose: Option<[i32; 5]>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    choose: Option<RawChoose>,
+    #[serde(default, deserialize_with = "present")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hash: Option<Hex64>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawChoose {
+    object: ObjectId,
+    interaction: String,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(transparent)]
+struct Hex64(#[serde(with = "hex64")] u64);
+
+/// Ein vorhandenes Feld muss einen Wert tragen; `null` ist ein Fehler.
+fn present<'de, T: Deserialize<'de>, D: Deserializer<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+/// 64-Bit-Werte als genau 16 Hex-Ziffern (JSON-Zahlen verlieren in vielen
+/// Werkzeugen Stellen).
+mod hex64 {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(value: &u64, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&format!("{value:016x}"))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+        let text = String::deserialize(d)?;
+        // `from_str_radix` nähme auch ein Vorzeichen an.
+        if text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit()) {
+            u64::from_str_radix(&text, 16).map_err(serde::de::Error::custom)
+        } else {
+            Err(serde::de::Error::custom(format!(
+                "`{text}` hat nicht genau 16 Hex-Ziffern"
+            )))
+        }
+    }
+}
+
+impl RawLine {
+    fn from_intent(tick: SimTime, intent: &Intent) -> Result<Self, IntentValueError> {
+        let mut raw = Self {
+            tick,
+            ..Self::default()
+        };
+        match intent.clone().quantized()? {
+            Intent::PlayerPose {
+                position,
+                yaw,
+                pitch,
+            } => {
+                let [x, y, z] = world_to_mm(position);
+                raw.pose = Some([x, y, z, deg_to_cdeg(yaw), deg_to_cdeg(pitch)]);
+            }
+            Intent::SetFocus { position } => raw.focus = Some(world_to_mm(position)),
+            Intent::ChooseInteraction {
+                object,
+                interaction,
+            } => {
+                raw.choose = Some(RawChoose {
+                    object,
+                    interaction,
+                })
+            }
+            Intent::SetTimeScale(scale) => raw.scale = Some(scale),
+        }
+        Ok(raw)
+    }
+
+    fn into_entry(self) -> Result<ReplayEntry, ReplayLineError> {
+        let focus = self.focus.map(|mm| Intent::SetFocus {
+            position: mm_to_world(mm),
+        });
+        let scale = self.scale.map(Intent::SetTimeScale);
+        let pose = self.pose.map(|[x, y, z, yaw, pitch]| Intent::PlayerPose {
+            position: mm_to_world([x, y, z]),
+            yaw: cdeg_to_deg(yaw),
+            pitch: cdeg_to_deg(pitch),
+        });
+        let choose = self.choose.map(|c| Intent::ChooseInteraction {
+            object: c.object,
+            interaction: c.interaction,
+        });
+        let hash = self.hash.map(|Hex64(hash)| ReplayEntry::Hash(hash));
+        let mut entries = [focus, scale, pose, choose]
+            .into_iter()
+            .flatten()
+            .map(ReplayEntry::Intent)
+            .chain(hash);
+        let entry = match (entries.next(), entries.count()) {
+            (Some(entry), 0) => entry,
+            (None, _) => return Err(ReplayLineError::EntryCount(0)),
+            (Some(_), more) => return Err(ReplayLineError::EntryCount(more + 1)),
+        };
+        // Der Schreiber legt nur gerundete Werte ab. Alles andere stammt nicht
+        // von ihm und würde beim Einreihen still zu einem anderen Wert.
+        if let ReplayEntry::Intent(intent) = &entry
+            && intent.clone().quantized()? != *intent
+        {
+            return Err(ReplayLineError::AngleOutOfRange);
+        }
+        Ok(entry)
+    }
+}
+
+fn check_header(header: &ReplayHeader) -> Result<(), ReplayLineError> {
+    if header.format != REPLAY_FORMAT {
+        return Err(ReplayLineError::UnknownFormat(header.format));
+    }
+    match header.scenario.get("intents") {
+        None => Ok(()),
+        Some(serde_json::Value::Array(intents)) if intents.is_empty() => Ok(()),
+        Some(_) => Err(ReplayLineError::ScenarioIntents),
+    }
+}
+
+/// Zählt Zeilen und prüft, dass Ticks nie absteigen; gleich für beide
+/// Richtungen.
+#[derive(Debug, Default)]
+struct Position {
+    /// Nummer der letzten fertigen Zeile.
+    line: u64,
+    tick: SimTime,
+}
+
+impl Position {
+    fn check_tick(&self, tick: SimTime) -> Result<(), ReplayLineError> {
+        if tick < self.tick {
+            return Err(ReplayLineError::TickDescends {
+                previous: self.tick.ticks(),
+                tick: tick.ticks(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Ordnet einen Fehler der Zeile zu, die gerade bearbeitet wird.
+    fn error(&self, source: impl Into<ReplayLineError>) -> ReplayError {
+        ReplayError::Line {
+            line: self.line + 1,
+            source: source.into(),
+        }
+    }
+}
+
+/// Schreibt ein Protokoll. Jeder Eintrag geht als ganze Zeile in einem
+/// einzigen Aufruf an den Ausgabestrom; puffern muss der Aufrufer.
+///
+/// Nach einem abgelehnten Eintrag ([`ReplayError::Line`]) steht nichts davon
+/// in der Ausgabe, und das Protokoll lässt sich fortsetzen. Nach
+/// [`ReplayError::Io`] nicht: Die letzte Zeile kann halb geschrieben sein,
+/// und jede weitere hinge sich daran an.
+#[derive(Debug)]
+pub struct ReplayWriter<W: Write> {
+    out: W,
+    at: Position,
+}
+
+impl<W: Write> ReplayWriter<W> {
+    /// Beginnt ein Protokoll und schreibt den Kopf.
+    pub fn new(out: W, header: &ReplayHeader) -> Result<Self, ReplayError> {
+        let mut writer = Self {
+            out,
+            at: Position::default(),
+        };
+        check_header(header).map_err(|e| writer.at.error(e))?;
+        writer.write_line(header)?;
+        Ok(writer)
+    }
+
+    /// Protokolliert einen Intent mit den Werten, die `push_intent` daraus
+    /// macht.
+    pub fn intent(&mut self, tick: SimTime, intent: &Intent) -> Result<(), ReplayError> {
+        let raw = RawLine::from_intent(tick, intent).map_err(|e| self.at.error(e))?;
+        self.entry(&raw)
+    }
+
+    /// Protokolliert den Zustands-Hash bei `now == tick`, vor den Intents
+    /// dieses Ticks.
+    pub fn hash(&mut self, tick: SimTime, hash: u64) -> Result<(), ReplayError> {
+        self.entry(&RawLine {
+            tick,
+            hash: Some(Hex64(hash)),
+            ..RawLine::default()
+        })
+    }
+
+    /// Leert die Puffer des Ausgabestroms. Danach übersteht alles bisher
+    /// Geschriebene ein Ende des Programms.
+    pub fn flush(&mut self) -> Result<(), ReplayError> {
+        Ok(self.out.flush()?)
+    }
+
+    /// Leert die Puffer und gibt den Ausgabestrom zurück.
+    pub fn finish(mut self) -> Result<W, ReplayError> {
+        self.flush()?;
+        Ok(self.out)
+    }
+
+    fn entry(&mut self, raw: &RawLine) -> Result<(), ReplayError> {
+        self.at.check_tick(raw.tick).map_err(|e| self.at.error(e))?;
+        self.write_line(raw)?;
+        self.at.tick = raw.tick;
+        Ok(())
+    }
+
+    fn write_line(&mut self, value: &impl Serialize) -> Result<(), ReplayError> {
+        let mut line = serde_json::to_vec(value).map_err(|e| self.at.error(e))?;
+        line.push(b'\n');
+        self.out.write_all(&line)?;
+        self.at.line += 1;
+        Ok(())
+    }
+}
+
+/// Liest ein Protokoll Zeile für Zeile. Nach dem ersten Fehler endet die
+/// Folge.
+#[derive(Debug)]
+pub struct ReplayReader<R: BufRead> {
+    input: R,
+    at: Position,
+    failed: bool,
+}
+
+impl<R: BufRead> ReplayReader<R> {
+    /// Liest den Kopf und prüft seine Version.
+    pub fn new(input: R) -> Result<(Self, ReplayHeader), ReplayError> {
+        /// Nur die Version: Der Kopf eines anderen Formats darf andere Felder
+        /// haben und soll trotzdem diesen Fehler melden.
+        #[derive(Deserialize)]
+        struct FormatOnly {
+            format: u32,
+        }
+
+        let mut reader = Self {
+            input,
+            at: Position::default(),
+            failed: false,
+        };
+        let Some(line) = reader.read_line()? else {
+            return Err(reader.at.error(ReplayLineError::MissingHeader));
+        };
+        let FormatOnly { format } =
+            serde_json::from_slice(&line).map_err(|e| reader.at.error(e))?;
+        if format != REPLAY_FORMAT {
+            return Err(reader.at.error(ReplayLineError::UnknownFormat(format)));
+        }
+        let header = serde_json::from_slice(&line).map_err(|e| reader.at.error(e))?;
+        check_header(&header).map_err(|e| reader.at.error(e))?;
+        reader.at.line += 1;
+        Ok((reader, header))
+    }
+
+    /// Nächste Zeile ohne Umbruch; `None` am Dateiende.
+    fn read_line(&mut self) -> Result<Option<Vec<u8>>, ReplayError> {
+        let mut line = Vec::new();
+        self.input.read_until(b'\n', &mut line)?;
+        match line.pop() {
+            None => Ok(None),
+            Some(b'\n') => Ok(Some(line)),
+            Some(_) => Err(self.at.error(ReplayLineError::Truncated)),
+        }
+    }
+
+    fn next_line(&mut self) -> Result<Option<ReplayLine>, ReplayError> {
+        let Some(line) = self.read_line()? else {
+            return Ok(None);
+        };
+        let raw: RawLine = serde_json::from_slice(&line).map_err(|e| self.at.error(e))?;
+        let tick = raw.tick;
+        self.at.check_tick(tick).map_err(|e| self.at.error(e))?;
+        let entry = raw.into_entry().map_err(|e| self.at.error(e))?;
+        self.at.line += 1;
+        self.at.tick = tick;
+        Ok(Some(ReplayLine { tick, entry }))
+    }
+}
+
+impl<R: BufRead> Iterator for ReplayReader<R> {
+    type Item = Result<ReplayLine, ReplayError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.failed {
+            return None;
+        }
+        let line = self.next_line();
+        self.failed = line.is_err();
+        line.transpose()
+    }
+}
+
+#[cfg(test)]
+mod tests;
