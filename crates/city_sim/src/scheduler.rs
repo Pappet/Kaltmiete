@@ -120,7 +120,8 @@ pub fn wake_agents(
             continue; // Agent existiert nicht mehr.
         };
         match lods.get(entity) {
-            Ok(lod) if lod.level == LodLevel::Abstract && lod.next_wake == t => due.0.push(id),
+            // In jeder Stufe: LOD 0 entscheidet zu denselben Zeiten wie LOD 2.
+            Ok(lod) if lod.next_wake == t => due.0.push(id),
             _ => {} // veralteter Eintrag
         }
     }

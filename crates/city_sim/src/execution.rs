@@ -1315,6 +1315,11 @@ fn depart(
     );
     let wake = capped(&task, leg_arrival);
     world.entity_mut(entity).insert(task);
+    // Neue Kante, auch für den Körper in LOD 0 (Issue #119); die zweite und
+    // letzte Stelle ist `continue_from`.
+    if let Some(here) = here {
+        crate::nav::start_edge(world, id, entity, here);
+    }
     schedule_wake(world, id, entity, wake);
     StepRun::Travelling {
         leg_arrival,
@@ -1446,7 +1451,10 @@ fn first_leg(
 ///
 /// War der Task eine Haushaltsaufgabe in Arbeit (Issue #52), gibt
 /// `household::on_task_dropped` sie frei.
+///
+/// Der Körper in LOD 0 (Issue #119) bleibt stehen, wo er gerade ist.
 pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
+    crate::nav::halt(world, entity);
     let task = world.entity_mut(entity).take::<CurrentTask>();
     // Haushaltsaufgabe in Arbeit ohne Buchung: freigeben (Issue #52).
     crate::household::on_task_dropped(world, id, entity, task.as_ref());
@@ -1924,7 +1932,9 @@ fn arrive_at(
     };
     let places = world.resource::<PlaceIndex>();
     if places.can_enter(next, &at_now) {
+        let from = world.get::<Location>(entity).map(|l| l.place);
         world.entity_mut(entity).insert(Location { place: next });
+        crate::nav::arrive_without_path(world, id, entity, from, next);
         // Raumklima (Notiz 0023): Die Abbauraten des neuen Raums gelten ab
         // diesem Tick.
         crate::climate::refresh_agent(world, entity);
@@ -2082,6 +2092,7 @@ fn continue_from(
     };
     let wake = capped(&task, leg_arrival);
     world.entity_mut(entity).insert(task);
+    crate::nav::start_edge(world, id, entity, route[0]);
     schedule_wake(world, id, entity, wake);
     true
 }

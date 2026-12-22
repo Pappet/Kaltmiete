@@ -1,0 +1,561 @@
+//! Wege der Körper in LOD 0 (Issue #119): Navigation der Welt, Wegbau je
+//! Kante des Ortsgraphen und Zähler dazu.
+//!
+//! Die Simulation bestimmt Orte und Zeiten; hier entsteht nur die Strecke, die
+//! ein [`Body`] in dieser Zeit geht. Ohne Agenten in LOD 0 tut dieses Modul
+//! nichts, und nichts davon geht in den Zustands-Hash ein außer dem Körper
+//! selbst.
+//!
+//! Neue Wege gibt es nur aus der Ausführung (`execution`: Abfahrt, Folgekante)
+//! über [`start_edge`]. Kanten ohne Übergabepunkte (Tram, Orte ohne Kachel)
+//! haben keinen Weg; der Körper wird bei der Ankunft umgesetzt
+//! ([`arrive_without_path`]).
+
+use crate::body::{Body, LegPath, MAX_COORD_MM, mm_to_world, world_to_mm};
+use crate::components::Agent;
+use crate::execution::{CurrentTask, TaskPhase};
+use crate::population::object_id;
+use crate::world::Clock;
+use bevy_ecs::prelude::*;
+use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_nav::geometry::{NavGeometry, NavPlace, NavPortal, NavSlot, standpoint_mm};
+use city_nav::{NavBackend, NavError, NavMeshData, TileId};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use thiserror::Error;
+
+/// Warum [`crate::SimWorld::set_nav`] die Navigation ablehnt.
+#[derive(Debug, Error)]
+pub enum NavSetupError {
+    #[error("Kachel {tile:?}: {source}")]
+    Build { tile: TileId, source: NavError },
+    #[error("{what} liegt außerhalb von ±{MAX_COORD_MM} mm")]
+    OutOfRange { what: String },
+    #[error("Navigation lässt sich nicht wechseln, solange Agenten in LOD 0 sind")]
+    BodiesPresent,
+}
+
+/// Warum ein Agent nicht in LOD 0 wechseln kann.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum LodError {
+    #[error("unbekannter Agent {0:?}")]
+    UnknownAgent(AgentId),
+    #[error("keine Navigation gesetzt (`set_nav`)")]
+    NoNav,
+    #[error("der Ort des Agenten hat keine Nav-Kachel")]
+    NoTile,
+    #[error("der Agent ist unterwegs")]
+    Travelling,
+}
+
+/// Ende eines Wegs im Zielort.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LegEnd {
+    /// Standpunkt des Agenten ([`standpoint_mm`]).
+    Standpoint,
+    /// Slot, Index in [`NavGeometry::slots`].
+    Slot(u32),
+}
+
+/// Navigation der Welt: Geometrie und die daraus gebauten Netze. Abgeleitet,
+/// geht nicht in den Hash ein.
+#[derive(Resource)]
+pub(crate) struct Nav {
+    backend: Arc<dyn NavBackend>,
+    geometry: NavGeometry,
+    meshes: BTreeMap<TileId, NavMeshData>,
+    place_by_tile: BTreeMap<TileId, PlaceId>,
+    slot_by_object: BTreeMap<(ObjectId, String), u32>,
+}
+
+/// Zahl der Agenten in LOD 0 (mit [`Body`]). Solange sie nicht 0 ist, springt
+/// `run_until` nicht. Nicht im Hash.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub(crate) struct FullCount(pub u32);
+
+/// Zähler der Körperwege seit dem Start. Nur Statistik, nicht im Hash.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NavStats {
+    /// Wege entlang einer Kante.
+    pub edges: u64,
+    /// Davon mit verschobener Ankunft (Tempo-Klemme).
+    pub clamped: u64,
+    /// Davon mit weiterer Kante danach.
+    pub clamped_with_next: u64,
+    /// Größter Verzug eines Körpers gegenüber `leg_arrival`.
+    pub max_lag_ticks: u64,
+    /// Stücke ohne Weg des Backends, gerade ersetzt.
+    pub fallbacks: u64,
+    /// Körper, die nicht neben ihrem Ort lagen und umgesetzt wurden.
+    pub resyncs: u64,
+    /// Wege, die mit dem Ende ihres Tasks unterwegs aufhörten.
+    pub cut_short: u64,
+}
+
+/// Ergebnis des Wegbaus. `leg` beginnt am Körper bzw. nach einem Abgleich an
+/// `resync`.
+struct Built {
+    leg: LegPath,
+    resync: Option<([i32; 3], TileId)>,
+    fallbacks: u64,
+}
+
+impl Nav {
+    pub(crate) fn new(
+        backend: Arc<dyn NavBackend>,
+        geometry: NavGeometry,
+    ) -> Result<Self, NavSetupError> {
+        check_range(&geometry)?;
+        let mut meshes = BTreeMap::new();
+        for t in &geometry.tiles {
+            let mesh = backend
+                .build(&t.input, &geometry.settings)
+                .map_err(|source| NavSetupError::Build {
+                    tile: t.tile,
+                    source,
+                })?;
+            meshes.insert(t.tile, mesh);
+        }
+        let place_by_tile = geometry.places.iter().map(|p| (p.tile, p.place)).collect();
+        let slot_by_object = geometry
+            .slots
+            .iter()
+            .zip(0..)
+            .map(|(s, i)| {
+                let object = object_id(&s.district, &s.object_key);
+                ((object, s.slot.clone()), i)
+            })
+            .collect();
+        Ok(Self {
+            backend,
+            geometry,
+            meshes,
+            place_by_tile,
+            slot_by_object,
+        })
+    }
+
+    fn slot(&self, slot: u32) -> &NavSlot {
+        &self.geometry.slots[slot as usize]
+    }
+
+    /// Slot eines Objekts, sofern er in `place` liegt.
+    pub(crate) fn slot_at(&self, object: ObjectId, slot: &str, place: PlaceId) -> Option<u32> {
+        let &index = self.slot_by_object.get(&(object, slot.to_owned()))?;
+        (self.slot(index).place == place).then_some(index)
+    }
+
+    /// Portal mit Übergabepunkten für `from → to`. `None` heißt: Kante ohne
+    /// Körperweg (Tram, Ort ohne Kachel).
+    fn crossing(&self, from: PlaceId, to: PlaceId) -> Option<&NavPortal> {
+        self.geometry.place(from)?;
+        self.geometry.place(to)?;
+        self.geometry
+            .portal_between(from, to)
+            .filter(|p| p.points.len() >= 2)
+    }
+
+    /// Standpunkt von `agent` auf dem Netz von `place`.
+    fn standpoint(&self, agent: AgentId, place: &NavPlace) -> [i32; 3] {
+        let p = standpoint_mm(agent, place);
+        self.nearest(place.tile, p).unwrap_or(p)
+    }
+
+    fn nearest(&self, tile: TileId, p: [i32; 3]) -> Option<[i32; 3]> {
+        let mesh = self.meshes.get(&tile)?;
+        self.backend
+            .nearest_walkable(mesh, mm_to_world(p))
+            .map(world_to_mm)
+    }
+
+    /// Weg in einer Kachel ohne seine Endpunkte.
+    fn inner_points(&self, tile: TileId, a: [i32; 3], b: [i32; 3]) -> Option<Vec<[i32; 3]>> {
+        let mesh = self.meshes.get(&tile)?;
+        let path =
+            self.backend
+                .find_path(mesh, mm_to_world(a), mm_to_world(b), &self.geometry.agent)?;
+        let n = path.points.len();
+        let inner = path.points.get(1..n.saturating_sub(1)).unwrap_or(&[]);
+        Some(inner.iter().map(|&p| world_to_mm(p)).collect())
+    }
+
+    /// Weg des Körpers aus dem Ort `from` nach `to` (oder innerhalb von
+    /// `from`, wenn beide gleich sind) bis `end`, Dauer `ticks(länge)`. `None`,
+    /// wenn die Kante keinen Körperweg hat. Der Körper muss auf `depart`
+    /// ausgewertet sein ([`Body::settle_body`]).
+    fn build_leg(
+        &self,
+        agent: AgentId,
+        body: &Body,
+        (from, to): (PlaceId, PlaceId),
+        end: LegEnd,
+        depart: SimTime,
+        ticks: impl FnOnce(u64) -> u64,
+    ) -> Option<Built> {
+        let (from_place, to_place) = (self.geometry.place(from)?, self.geometry.place(to)?);
+        let step = match from == to {
+            true => None,
+            false => Some(self.crossing(from, to)?),
+        };
+        // Der Körper kann hinter der Simulation liegen (Klemme) oder hinter
+        // dem Portal eines Orts stehen, den der Agent nicht betreten hat.
+        let mut start = body.clone();
+        let mut resync = None;
+        let mut stages = Vec::new();
+        let behind = body
+            .tile
+            .and_then(|t| self.place_by_tile.get(&t))
+            .and_then(|&place| self.crossing(place, from));
+        match body.tile {
+            Some(t) if t == from_place.tile => {
+                stages.extend(step.map(|p| (p, from_place.tile)));
+            }
+            Some(t) if t == to_place.tile => {}
+            Some(t) if behind.is_some() => {
+                stages.extend(behind.map(|p| (p, t)));
+                stages.extend(step.map(|p| (p, from_place.tile)));
+            }
+            _ => {
+                let at = self.standpoint(agent, from_place);
+                resync = Some((at, from_place.tile));
+                start.relocate(at, Some(from_place.tile));
+                stages.extend(step.map(|p| (p, from_place.tile)));
+            }
+        }
+        let mut stages: Vec<Stage> = stages
+            .into_iter()
+            .flat_map(|(portal, tile)| crossing_stages(portal, tile))
+            .collect();
+        let (end_slot, targets) = match end {
+            LegEnd::Standpoint => (None, vec![self.standpoint(agent, to_place)]),
+            LegEnd::Slot(slot) => (Some(slot), self.access_points(slot)),
+        };
+        stages.push(Stage::Walk {
+            tile: to_place.tile,
+            targets,
+        });
+        if let Some(slot) = end_slot {
+            stages.push(Stage::Fixed(self.slot(slot).point_mm));
+        }
+
+        let mut path = PathBuilder::new(self, start.pos_mm);
+        path.leave_body(&start, &stages[0]);
+        for stage in stages {
+            match stage {
+                Stage::Walk { tile, targets } => path.walk(tile, &targets),
+                Stage::Fixed(p) => path.line(p, None),
+            }
+        }
+        let PathBuilder {
+            points,
+            tiles,
+            fallbacks,
+            ..
+        } = path;
+        let mut leg = LegPath::new(depart, 1, points, tiles, Some(to_place.tile), end_slot);
+        leg.arrive = depart + ticks(leg.total_mm()).max(1);
+        Some(Built {
+            leg,
+            resync,
+            fallbacks,
+        })
+    }
+
+    /// Zugangspunkte eines Slots auf Bodenhöhe, der erste zuerst. Ohne
+    /// Zugangspunkt der begehbare Punkt, der ihm am nächsten liegt.
+    fn access_points(&self, slot: u32) -> Vec<[i32; 3]> {
+        let slot = self.slot(slot);
+        let Some(place) = self.geometry.place(slot.place) else {
+            return vec![slot.point_mm];
+        };
+        if slot.access_mm.is_empty() {
+            let p = self.nearest(place.tile, slot.point_mm);
+            return vec![p.unwrap_or(slot.point_mm)];
+        }
+        slot.access_mm
+            .iter()
+            .map(|&[x, z]| [x, place.floor_mm, z])
+            .collect()
+    }
+}
+
+/// Abschnitt eines Wegs.
+enum Stage {
+    /// Auf dem Netz von `tile` zum ersten erreichbaren Ziel.
+    Walk {
+        tile: TileId,
+        targets: Vec<[i32; 3]>,
+    },
+    /// Gerade, ohne Netz (Treppe oben, Slot-Endstück).
+    Fixed([i32; 3]),
+}
+
+/// Abschnitte durch ein Portal aus der Kachel `from` bis zum ersten Punkt der
+/// Kachel dahinter. Eine Treppe geht aufwärts, wenn `from` die untere Kachel
+/// ist; ihr oberer Teil (Lauf 2 oben, Lochkante, Austritt) ist ein festes
+/// Stück.
+fn crossing_stages(portal: &NavPortal, from: TileId) -> Vec<Stage> {
+    let mut points = portal.points.clone();
+    if points[0].tile != Some(from) {
+        points.reverse();
+    }
+    let mut tile = Some(from);
+    let mut out = Vec::new();
+    for p in points {
+        // Auf dem Netz geht es nur zwischen zwei Punkten derselben Kachel.
+        match p.tile {
+            Some(t) if tile == Some(t) => out.push(Stage::Walk {
+                tile: t,
+                targets: vec![p.point_mm],
+            }),
+            _ => out.push(Stage::Fixed(p.point_mm)),
+        }
+        tile = p.tile;
+    }
+    out
+}
+
+/// Baut den Streckenzug eines Wegs.
+struct PathBuilder<'a> {
+    nav: &'a Nav,
+    points: Vec<[i32; 3]>,
+    tiles: Vec<Option<TileId>>,
+    fallbacks: u64,
+}
+
+impl<'a> PathBuilder<'a> {
+    fn new(nav: &'a Nav, start: [i32; 3]) -> Self {
+        Self {
+            nav,
+            points: vec![start],
+            tiles: Vec::new(),
+            fallbacks: 0,
+        }
+    }
+
+    fn at(&self) -> [i32; 3] {
+        self.points[self.points.len() - 1]
+    }
+
+    /// Gerade bis `to`. Ein Segment ohne Länge entfällt, außer es wechselt die
+    /// Kachel: Der Körper merkt sich daran, wo er zuletzt war.
+    fn line(&mut self, to: [i32; 3], tile: Option<TileId>) {
+        let known = tile.is_none() || self.tiles.last() == Some(&tile);
+        if to == self.at() && known {
+            return;
+        }
+        self.points.push(to);
+        self.tiles.push(tile);
+    }
+
+    /// Fester Anfang, wenn der Körper nicht auf dem Netz steht: vom Slot zum
+    /// ersten Zugangspunkt, von dem aus `next` erreichbar ist, sonst zum
+    /// nächsten begehbaren Punkt.
+    fn leave_body(&mut self, body: &Body, next: &Stage) {
+        let pos = self.at();
+        if let Some(slot) = body.at_slot {
+            let access = self.nav.access_points(slot);
+            let reaches = |a: &[i32; 3]| match next {
+                Stage::Walk { tile, targets } => targets
+                    .iter()
+                    .any(|&t| self.nav.inner_points(*tile, *a, t).is_some()),
+                Stage::Fixed(_) => true,
+            };
+            let first = access.iter().find(|a| reaches(a)).unwrap_or(&access[0]);
+            self.line(*first, None);
+        } else if let Some(near) = body.tile.and_then(|t| self.nav.nearest(t, pos))
+            && (near[0], near[2]) != (pos[0], pos[2])
+        {
+            self.line(near, None);
+        }
+    }
+
+    /// Auf dem Netz von `tile` zum ersten erreichbaren Ziel; ist keins
+    /// erreichbar, gerade zum ersten (gezählt).
+    fn walk(&mut self, tile: TileId, targets: &[[i32; 3]]) {
+        let from = self.at();
+        let found = targets
+            .iter()
+            .find_map(|&t| Some((self.nav.inner_points(tile, from, t)?, t)));
+        let (inner, target) = found.unwrap_or_else(|| {
+            self.fallbacks += 1;
+            (Vec::new(), targets[0])
+        });
+        for p in inner {
+            self.line(p, Some(tile));
+        }
+        self.line(target, Some(tile));
+    }
+}
+
+/// Alle Koordinaten müssen den Transport zum Backend verlustfrei überstehen.
+fn check_range(geo: &NavGeometry) -> Result<(), NavSetupError> {
+    let fits = |c: &[i32]| {
+        c.iter()
+            .all(|v| v.unsigned_abs() <= MAX_COORD_MM.unsigned_abs())
+    };
+    let bad = |what: String| Err(NavSetupError::OutOfRange { what });
+    for p in &geo.places {
+        if !fits(&p.rect_mm) || !fits(&[p.floor_mm]) {
+            return bad(format!("Ort {:?}", p.place));
+        }
+    }
+    for p in &geo.portals {
+        if !p.points.iter().all(|q| fits(&q.point_mm)) {
+            return bad(format!("Portal {}", p.portal));
+        }
+    }
+    for s in &geo.slots {
+        if !fits(&s.point_mm) || !s.access_mm.iter().all(|a| fits(a)) {
+            return bad(format!("Slot {}/{}/{}", s.district, s.object_key, s.slot));
+        }
+    }
+    Ok(())
+}
+
+/// Yaw eines Slots für [`Body::settle_body`].
+fn slot_yaw(nav: &Nav) -> impl Fn(u32) -> Option<i32> + '_ {
+    |slot| Some(nav.slot(slot).yaw_cdeg)
+}
+
+/// Wertet den Körper von `entity` jetzt aus und gibt ihn mit der Navigation an
+/// `f`. Ohne Körper passiert nichts.
+fn with_body<R>(
+    world: &mut World,
+    entity: Entity,
+    f: impl FnOnce(&Nav, &mut Body, &mut NavStats, SimTime) -> R,
+) -> Option<R> {
+    world.get::<Body>(entity)?;
+    let now = world.resource::<Clock>().now;
+    let mut stats = *world.resource::<NavStats>();
+    let out = world.resource_scope(|world, nav: Mut<Nav>| {
+        let mut body = world.get_mut::<Body>(entity).expect("Körper vorhanden");
+        body.settle_body(now, slot_yaw(&nav));
+        f(&nav, &mut body, &mut stats, now)
+    });
+    *world.resource_mut::<NavStats>() = stats;
+    Some(out)
+}
+
+/// Setzt einen gebauten Weg ein; nach einem Abgleich steht der Körper vorher
+/// an dessen Punkt.
+fn install(body: &mut Body, built: Built, stats: &mut NavStats) {
+    if let Some((at, tile)) = built.resync {
+        stats.resyncs += 1;
+        body.relocate(at, Some(tile));
+    }
+    stats.fallbacks += built.fallbacks;
+    body.start_leg(built.leg);
+}
+
+/// Neue Kante `from → next` eines Agenten (aus `execution`, nachdem der Task
+/// mit [`TaskPhase::Travelling`] eingesetzt ist): Der Körper geht sie in der
+/// Zeit der Simulation, begrenzt durch die Tempo-Klemme. Ohne Körper passiert
+/// nichts; auf einer Kante ohne Körperweg bleibt er stehen.
+pub(crate) fn start_edge(world: &mut World, id: AgentId, entity: Entity, from: PlaceId) {
+    if world.get::<Body>(entity).is_none() {
+        return;
+    }
+    let Some(task) = world.get::<CurrentTask>(entity) else {
+        return;
+    };
+    let TaskPhase::Travelling {
+        next,
+        leg_arrival,
+        ref remaining,
+    } = task.phase
+    else {
+        return;
+    };
+    let last = remaining.is_empty();
+    let end = match last {
+        true => edge_end(world, entity, next),
+        false => LegEnd::Standpoint,
+    };
+    with_body(world, entity, |nav, body, stats, now| {
+        body.leg = None;
+        let ticks = leg_arrival - now;
+        let Some(mut built) = nav.build_leg(id, body, (from, next), end, now, |_| ticks) else {
+            return;
+        };
+        stats.edges += 1;
+        if built.leg.clamp_speed() {
+            stats.clamped += 1;
+            stats.clamped_with_next += u64::from(!last);
+            let lag = built.leg.arrive.ticks().saturating_sub(leg_arrival.ticks());
+            stats.max_lag_ticks = stats.max_lag_ticks.max(lag);
+        }
+        install(body, built, stats);
+    });
+}
+
+/// Ende der letzten Kante einer Reise: der Slot des Ziels, sonst der
+/// Standpunkt.
+fn edge_end(world: &World, entity: Entity, place: PlaceId) -> LegEnd {
+    let nav = world.resource::<Nav>();
+    world
+        .get::<CurrentTask>(entity)
+        .and_then(|t| t.target.as_ref())
+        .and_then(|t| nav.slot_at(t.object_id, &t.slot, place))
+        .map_or(LegEnd::Standpoint, LegEnd::Slot)
+}
+
+/// Ankunft in `next` aus `from`: Hatte die Kante keinen Körperweg (Tram, Ort
+/// ohne Kachel), steht der Körper jetzt am Standpunkt in `next` bzw. in keiner
+/// Kachel. Das ist kein Abgleich.
+pub(crate) fn arrive_without_path(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    from: Option<PlaceId>,
+    next: PlaceId,
+) {
+    with_body(world, entity, |nav, body, _, _| {
+        if from.is_none_or(|from| nav.crossing(from, next).is_none()) {
+            nav.put(id, body, next);
+        }
+    });
+}
+
+impl Nav {
+    fn put(&self, id: AgentId, body: &mut Body, place: PlaceId) {
+        match self.geometry.place(place) {
+            Some(p) => body.relocate(self.standpoint(id, p), Some(p.tile)),
+            None => {
+                body.leg = None;
+                body.tile = None;
+            }
+        }
+    }
+}
+
+/// Der Task des Agenten endet: Der Körper bleibt stehen, wo er jetzt ist. An
+/// einem erreichten Slot bleibt `at_slot` gesetzt.
+pub(crate) fn halt(world: &mut World, entity: Entity) {
+    with_body(world, entity, |_, body, stats, _| {
+        stats.cut_short += u64::from(body.leg.take().is_some());
+    });
+}
+
+/// Bewegt alle Körper auf den aktuellen Tick. Letztes System der Ausführung.
+/// Kein Agent liest den Körper eines anderen; die Reihenfolge nach `AgentId`
+/// ist trotzdem fest.
+pub(crate) fn advance_bodies(world: &mut World) {
+    if world.resource::<FullCount>().0 == 0 {
+        return;
+    }
+    let mut query = world.query_filtered::<(Entity, &Agent), With<Body>>();
+    let mut agents: Vec<(AgentId, Entity)> = query.iter(world).map(|(e, a)| (a.id, e)).collect();
+    agents.sort_unstable_by_key(|&(id, _)| id);
+    for (_, entity) in agents {
+        with_body(world, entity, |_, _, _, _| ());
+    }
+}
+
+/// Haken für Tests (Feature `test-hooks`): Agenten in LOD 0 heben, parken,
+/// Wege messen. Im Spiel kommt die Stufe später über Intents.
+#[cfg(any(test, feature = "test-hooks"))]
+pub(crate) mod hooks;
+
+#[cfg(test)]
+mod tests;

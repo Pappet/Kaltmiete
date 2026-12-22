@@ -196,7 +196,7 @@ mod leg_math {
             radius: 0.28,
             height: 1.8,
         };
-        let found = StraightBackend
+        let found = StraightBackend::default()
             .find_path(
                 &NavMeshData::default(),
                 mm_to_world(from),

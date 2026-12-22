@@ -38,6 +38,7 @@ pub mod household;
 pub mod intents;
 pub mod joint;
 pub mod maintenance;
+pub mod nav;
 pub mod needs;
 pub mod objects;
 pub mod population;
@@ -79,6 +80,7 @@ pub use household::{
 };
 pub use intents::{IntentError, SimInputs};
 pub use joint::{Joint, JointKey, JointMember, Joints, QueueRules};
+pub use nav::{LegEnd, LodError, NavSetupError, NavStats};
 pub use needs::{ModifierSource, NeedModifiers, RateModifier};
 pub use objects::{
     ActiveInteraction, InteractionContext, InteractionError, InteractionSchedule, ObjectCatalog,

@@ -43,7 +43,8 @@ pub struct Body {
     /// Slot, auf dessen Punkt der Körper steht (Index in die Slots der
     /// Nav-Geometrie). Gesetzt nur, wenn ein Weg mit `end_slot` abläuft,
     /// gelöscht nur von [`start_leg`](Body::start_leg): Slot-Punkte sind oft
-    /// nicht begehbar, die nächste Abfahrt muss das wissen.
+    /// nicht begehbar, die nächste Abfahrt muss das wissen. Auch
+    /// [`relocate`](Body::relocate) löscht ihn.
     pub at_slot: Option<u32>,
     /// Laufender Weg; `None`, wenn der Körper steht.
     pub leg: Option<LegPath>,
@@ -81,6 +82,17 @@ impl Body {
         if let Some(yaw) = leg.end_slot.and_then(slot_yaw) {
             self.yaw_cdeg = yaw;
         }
+        self.leg = None;
+    }
+
+    /// Setzt den Körper ohne Weg um: Ankunft nach einer Kante ohne Körperweg
+    /// (Tram) oder ein Abgleich mit dem Ort der Simulation. Außer
+    /// [`settle_body`](Body::settle_body) die einzige Stelle, die `pos_mm`
+    /// ändert.
+    pub fn relocate(&mut self, pos_mm: [i32; 3], tile: Option<TileId>) {
+        self.pos_mm = pos_mm;
+        self.tile = tile;
+        self.at_slot = None;
         self.leg = None;
     }
 

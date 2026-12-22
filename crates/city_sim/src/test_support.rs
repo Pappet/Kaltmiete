@@ -652,9 +652,24 @@ pub(crate) fn household_members(sim: &SimWorld) -> (city_core::HouseholdId, Vec<
     (*id, members)
 }
 
-/// `NavBackend` ohne Netz: Jeder Punkt ist begehbar, jeder Weg ist gerade.
-/// Für Tests des Körpers, die keine echte Raster-Navigation brauchen.
-pub(crate) struct StraightBackend;
+/// `NavBackend` ohne Netz für Tests des Körpers: Jeder Weg ist gerade. Alles
+/// ist begehbar außer dem Inneren von `blocked` (Möbel); von dort weicht
+/// `nearest_walkable` zum nächsten Rand aus. In `cut_off` lässt sich stehen,
+/// aber kein Weg führt hinein oder hinaus. Rechtecke in mm
+/// `[min_x, min_z, max_x, max_z]`, für alle Kacheln und Höhen.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StraightBackend {
+    pub blocked: Vec<[i32; 4]>,
+    pub cut_off: Vec<[i32; 4]>,
+}
+
+fn strictly_inside(rects: &[[i32; 4]], p: Vec3) -> Option<[i32; 4]> {
+    let [x, _, z] = crate::body::world_to_mm(p);
+    rects
+        .iter()
+        .copied()
+        .find(|&[x0, z0, x1, z1]| x0 < x && x < x1 && z0 < z && z < z1)
+}
 
 impl NavBackend for StraightBackend {
     fn build(&self, _: &NavBuildInput, _: &NavSettings) -> Result<NavMeshData, NavError> {
@@ -671,12 +686,28 @@ impl NavBackend for StraightBackend {
     }
 
     fn find_path(&self, _: &NavMeshData, from: Vec3, to: Vec3, _: &AgentShape) -> Option<NavPath> {
-        Some(NavPath {
+        let ok = |p| {
+            strictly_inside(&self.blocked, p).is_none()
+                && strictly_inside(&self.cut_off, p).is_none()
+        };
+        (ok(from) && ok(to)).then(|| NavPath {
             points: vec![from, to],
         })
     }
 
     fn nearest_walkable(&self, _: &NavMeshData, point: Vec3) -> Option<Vec3> {
-        Some(point)
+        let Some([x0, z0, x1, z1]) = strictly_inside(&self.blocked, point) else {
+            return Some(point);
+        };
+        let [x, y, z] = crate::body::world_to_mm(point);
+        [
+            (x - x0, [x0, y, z]),
+            (x1 - x, [x1, y, z]),
+            (z - z0, [x, y, z0]),
+            (z1 - z, [x, y, z1]),
+        ]
+        .into_iter()
+        .min()
+        .map(|(_, p)| crate::body::mm_to_world(p))
     }
 }
