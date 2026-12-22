@@ -320,8 +320,9 @@ Festgelegt hat Peter:
      jeder begehbare Slot als erreichbar. Die Prüfung meldet dann nur das
      Portal; ein Slot, den andere Grundflächen einschließen, wird erst
      gemeldet, wenn das Portal wieder frei ist (schon seit 3.1b so). Die
-     Automatik verlangt dort von einem Kandidaten nur, dass alle Slots
-     begehbar bleiben; die Erreichbarkeit prüft sie nicht.
+     Automatik verlangt dort seit #137 von einem Kandidaten nur, dass alle
+     Slots begehbar bleiben; die Erreichbarkeit prüft sie nicht (vorher fiel
+     jedes Objekt ohne Pose in den Rückfall).
 
    Freiquadrate verschiedener Objekte dürfen sich überlappen; weder die
    Automatik noch die Prüfung vergleicht sie miteinander (im Kiosk:
