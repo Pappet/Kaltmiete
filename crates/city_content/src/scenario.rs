@@ -215,9 +215,11 @@ pub enum Expectation {
     NoUnreachable,
     /// Kein Körper in LOD 0 geht durch Wände, springt oder kommt weit nach
     /// seinem Agenten an (Issue #121). Damit die Regel nicht grün ist, weil
-    /// niemand geht, müssen im Lauf mindestens `min_walks` Wege von Körpern
-    /// vorkommen; ohne Navigation ist sie immer verletzt.
-    NoStuckBodies { min_walks: u32 },
+    /// niemand geht, müssen Körper an jedem Spieltag mindestens
+    /// `min_walks_per_day` Wege gehen; ohne Navigation ist sie immer verletzt.
+    /// Geprüft an jedem Tagesende. Wer nach einem Abbruch auf der Kante stehen
+    /// bleibt, zählt nicht (Notiz 0042).
+    NoStuckBodies { min_walks_per_day: u32 },
 }
 
 impl Expectation {
@@ -746,10 +748,12 @@ mod tests {
     #[test]
     fn body_expectations_parse_from_ron() {
         let all: Vec<Expectation> =
-            ron::from_str("[NoUnreachable, NoStuckBodies(min_walks: 50)]").unwrap();
+            ron::from_str("[NoUnreachable, NoStuckBodies(min_walks_per_day: 50)]").unwrap();
         let expected = [
             Expectation::NoUnreachable,
-            Expectation::NoStuckBodies { min_walks: 50 },
+            Expectation::NoStuckBodies {
+                min_walks_per_day: 50,
+            },
         ];
         assert_eq!(all, expected);
         let rules = ["Erreichbarkeit", "Festhänger"];

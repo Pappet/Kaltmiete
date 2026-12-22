@@ -455,6 +455,7 @@ fn kennzahlen_je_tag() {
         "2,lod0_ticks,,1200".to_owned(),
         format!("1,lod0_aufgestuft,,{}", first.promotions),
         format!("2,lod0_ausgewichen,,{}", second.sidesteps),
+        format!("1,lod0_wege,,{}", first.walks),
         "1,lod0_festhaenger,,0".to_owned(),
         "1,lod0_versetzt,,0".to_owned(),
     ] {

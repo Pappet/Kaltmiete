@@ -66,8 +66,8 @@ jobs:
         run: cargo test --release -p city_headless --test lod0
       - name: LOD-Zuweisung mit Kamerafahrt, Zeitfaktor-Wechsel und Replay (Issue #120)
         run: cargo test --release -p city_headless --test lod_fokus
-      - name: Szenario „LOD 0, 3 Tage“ (Issue #121, niemand hängt fest, mit Determinismus-Prüfung)
-        run: cargo run --release -p city_headless -- --scenario scenarios/lod0_3_tage.ron --nav grid --check-determinism
+      - name: Szenario „LOD 0, 3 Tage“ (Issue #121, kein Körper geht durch Wände oder springt, mit Determinismus-Prüfung)
+        run: cargo run --release -p city_headless -- --scenario scenarios/lod0_3_tage.ron --nav grid --check-determinism --report csv
       - name: Festhänger-Gate (Issue #121, Seeds 1–3)
         run: cargo test --release -p city_headless --test lod0_3_tage
       - name: Szenario „Mini-Viertel, 7 Tage“

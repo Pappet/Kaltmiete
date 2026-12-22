@@ -1,5 +1,7 @@
 //! Festhänger-Gate (Issue #121): „LOD 0, 3 Tage“ erfüllt auf den Seeds 1–3 alle
 //! Erwartungen, und seine Kamerafahrt kommt an jedem Haus und Außenort vorbei.
+//! An jedem Tagesende sind Körper da, sonst vergliche die Determinismus-Prüfung
+//! nur, was auch LOD 2 rechnet.
 //!
 //! Der Lauf ist mit `debug_assertions` ignoriert. CI führt ihn im Job
 //! „Simulation“ als eigenen Release-Schritt aus:
@@ -55,15 +57,19 @@ fn lod0_scenario_meets_expectations() {
     scenario.apply(&mut registry).unwrap();
     for seed in 1..=3 {
         scenario.seed = seed;
+        let plain = RunConfig::from_scenario(&scenario);
         let config = RunConfig {
             nav: NavMode::Grid,
-            ..RunConfig::from_scenario(&scenario)
+            ..plain.clone()
         };
         let report = run(&config, &registry).unwrap();
-        for d in &report.days {
+        let plain = run(&plain, &registry).unwrap();
+        for (d, plain) in report.days.iter().zip(&plain.days) {
             println!("Seed {seed}, Tag {}: {:?}", d.day, d.lod);
             assert!(d.lod.promotions > 0, "Seed {seed}, Tag {}", d.day);
             assert_eq!((d.lod.stuck, d.lod.displaced), (0, 0), "Seed {seed}");
+            let what = "kein Körper im Hash";
+            assert_ne!(d.hash, plain.hash, "Seed {seed}, Tag {}: {what}", d.day);
         }
         assert!(
             report.violations.is_empty(),
