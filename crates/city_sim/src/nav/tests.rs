@@ -619,6 +619,57 @@ fn rueckweg_ueber_mehrere_orte() {
     assert_eq!(sim.nav_stats().resyncs, 0);
 }
 
+/// Der Rückweg nimmt die Folge mit den wenigsten Orten, bei gleich vielen die
+/// über die kleinere `PlaceId`. Geprüft an einem Ring aus Orten.
+#[test]
+fn rueckweg_nimmt_die_kuerzeste_folge() {
+    let ring = |n: u32| {
+        let id = PlaceId;
+        let mut geo = geometry(&Places {
+            living: id(1),
+            bath: id(2),
+            bakery: id(3),
+            street: id(4),
+        });
+        let sample = geo.places[0].clone();
+        geo.places = (1..=n)
+            .map(|i| NavPlace {
+                place: id(i),
+                tile: tile(id(i)),
+                ..sample.clone()
+            })
+            .collect();
+        geo.tiles.clear();
+        geo.slots.clear();
+        geo.portals = (0..n as usize)
+            .map(|i| {
+                let (a, b) = (id(i as u32 + 1), id((i as u32 + 1) % n + 1));
+                let at = [0, 0, 0];
+                let points = [(Some(a), at), (Some(b), at)];
+                portal(i, EdgeKind::Door, (a, b), &points)
+            })
+            .collect();
+        let pairs = geo.portals.iter();
+        geo.pair_portal = pairs
+            .flat_map(|q| [((q.a, q.b), q.portal), ((q.b, q.a), q.portal)])
+            .collect();
+        geo.pair_portal.sort_unstable();
+        Nav::new(Arc::new(StraightBackend::default()), geo).unwrap()
+    };
+    let route = |nav: &Nav, a, b| -> Vec<u32> {
+        let id = PlaceId;
+        let places = nav.places_between(id(a), id(b)).unwrap();
+        places.iter().map(|p| p.raw()).collect()
+    };
+    let five = ring(5);
+    assert_eq!(route(&five, 1, 3), [1, 2, 3], "nicht über 5 und 4");
+    assert_eq!(route(&five, 1, 4), [1, 5, 4], "nicht über 2 und 3");
+    assert_eq!(route(&five, 2, 2), [2]);
+    let four = ring(4);
+    assert_eq!(route(&four, 1, 3), [1, 2, 3], "gleich lang über 4");
+    assert_eq!(route(&four, 2, 4), [2, 1, 4], "gleich lang über 3");
+}
+
 /// Die Bäckerei schließt, während der Körper schon hinter ihrer Tür ist. Der
 /// Agent bleibt auf der Straße und geht danach ins Bett; der Körper kehrt ohne
 /// Sprung um.

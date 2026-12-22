@@ -139,6 +139,9 @@ Diese drei Lesarten sind nicht festgelegt:
   den die Simulation schon dem Nächsten gibt, und beide stünden ineinander.
   Alternativen: stehen bleiben, bis jemand den Slot belegt, oder immer stehen
   bleiben. Orte und Zeiten der Simulation ändern sich in keinem Fall.
+  Offen ist auch, ob ein Untätiger zum Standpunkt gehen soll, den ein Abbruch
+  auf der Kante stehen ließ; heute bleibt er dort, bis er wieder etwas tut (mit
+  künstlichen Sperren über 12 Stunden, im ungestörten Lauf nie).
 - **Durchscheinende Quader.** Liegt ein Slot zum Stehen oder Knien auf der
   eigenen Grundfläche des Objekts und unter seiner Oberkante, zeichnet
   `city_view` den Quader durchscheinend und ohne Schatten; sonst steckte die
@@ -241,7 +244,7 @@ bleiben 251. 228-mal geht jemand auf seiner Kante an einem Besetzten vorbei
 (180 davon hinter der Bäckerei-Theke, sonst Fernseher und Kiosk-Stehtisch),
 14-mal auf dem Weg zum Nachbarslot, 9-mal als Untätiger auf dem Weg vom
 Fernseher weg. Abseits der Slots überwiegen zwei Untätige an benachbarten
-Standpunkten (49 483, wie in LOD 2; in längeren Läufen auch auf demselben) und Begegnungen auf der Kante (1752).
+Standpunkten (49 483, wie in LOD 2) und Begegnungen auf der Kante (1752).
 
 Seeds 42, 7 und 99: 23 / 29 / 23 Klemmen, gleicher größter Verzug, 0 Abgleiche.
 Dort greift auch die Untergrenze, 2 / 1 / 1 Mal zwischen Toilette und Sofa
@@ -282,6 +285,14 @@ Schwelle, geringere bis hohe Last):
 - **Belegter Slot-Punkt:** Wartet ein Agent nach der Interaktion noch im selben
   Task, bleibt sein Körper am Slot stehen, auch wenn ihn die Simulation schon
   dem Nächsten gibt.
+- **Zwei Untätige am selben Standpunkt:** Der Standpunkt ist ein Hash auf ein
+  Raster. 339 von 32 625 Paaren aus Bewohnern und Ort haben denselben Punkt,
+  und weil die `AgentId` nicht am Seed hängt, immer dieselben. Sind beide
+  zugleich untätig, stehen sie ineinander, wie in LOD 2: in zehn Tagen je nach
+  Seed 2 bis 22 631 Paar-Ticks (Seed 3, rund 3 Spielstunden). Ausweichen
+  braucht eine feste Belegung der Rasterpunkte und gehört zu 3.6.
+- **Abbruch auf dem festen Stück der Treppe:** Der Körper geht erst bis zu
+  0,36 m zurück zum Austritt oder aufs Netz, dann in seine Richtung.
 - **Vorbeigehen am Slot:** Körper weichen nicht aus und gehen durch Besetzte
   hindurch (Zahlen oben), bis 3.6.
 - **Figur im Möbel:** Sitz- und Greif-Slots liegen teils knapp im Quader (Sofa
