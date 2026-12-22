@@ -72,3 +72,5 @@ definierter Abbruch.
   Agent nicht zwischen zwei geschlossenen Durchgangsorten, sondern bricht nach
   endlich vielen Umwegen mit „Ziel unerreichbar“ ab. Öffnet ein gemiedener Ort
   während der Reise wieder, nutzt erst der nächste Task ihn.
+- **LOD 0 (Notiz 0042):** Umweg und Abbruch laufen dort genauso. Ein Körper ohne
+  Weg löst keinen Abbruch aus.

@@ -123,7 +123,7 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
     m.plain.run_until(SimTime::at(1, 3, 30), true);
     let mut last: BTreeMap<AgentId, Vec3> = BTreeMap::new();
     let (mut hidden, mut apart, mut stairs, mut sitting) = (0, 0, 0, 0);
-    let (mut idle, mut moving) = (0, 0);
+    let (mut idle, mut beside, mut moving) = (0, 0, 0);
     while m.full.now() < SimTime::at(1, 8, 0) {
         let [full, plain] = m.scenes(0.5);
         let later = m.scenes(0.75)[0].agents.clone();
@@ -161,8 +161,9 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
             stairs += usize::from(above > 0.2);
             sitting += usize::from(v.posture == Posture::Sitting);
             let here = m.layout.place(v.place).unwrap();
-            // Ohne Weg und ohne Slot steht er wie in LOD 2 am Standpunkt und
-            // blickt auch so, nicht mehr wie am letzten Slot.
+            // Ohne Weg und ohne Slot steht er wie in LOD 2 am Standpunkt oder,
+            // wenn dort schon jemand steht, höchstens 1 m daneben. Er blickt
+            // auch so, nicht mehr wie am letzten Slot.
             let body = m.full.body(v.agent).unwrap();
             // Stockwerk und Gebäude folgen dem Körper, nicht dem Ort.
             let tile = body.tile.unwrap();
@@ -181,8 +182,9 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
             if v.state == VisualState::Idle && body.leg.is_none() && body.at_slot.is_none() {
                 assert_eq!(v.yaw, w.yaw, "{} um {}", v.label, full.clock);
                 let d = dist(v.position, w.position);
-                assert!(d < 0.002, "{} steht {d} m neben LOD 2", v.label);
+                assert!(d < 1.002, "{} steht {d} m neben LOD 2", v.label);
                 idle += 1;
+                beside += usize::from(d >= 0.002);
             }
             apart += usize::from(here.floor != v.floor || here.building != v.building);
         }
@@ -191,14 +193,15 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
         m.plain.step();
     }
     let stats = m.full.nav_stats();
-    assert_eq!((stats.resyncs, stats.fallbacks), (0, 0), "{stats:?}");
+    assert_eq!((stats.stuck(), stats.displaced), (0, 0), "{stats:?}");
     // Der Test hat gesehen, worum es geht: Unsichtbare, Treppen, Sitzende und
     // Kapseln, deren Körper noch oder schon in einer anderen Kachel ist als
     // ihr Ort.
     println!("unsichtbar {hidden}, Treppe {stairs}, sitzend {sitting}, versetzt {apart}");
-    println!("untätig am Standpunkt {idle}, unterwegs im Tick {moving}");
+    println!("untätig {idle}, davon neben dem Standpunkt {beside}, unterwegs im Tick {moving}");
     assert!(hidden > 0 && stairs > 0 && sitting > 0 && apart > 0 && idle > 0);
-    assert!(moving > 0);
+    // Neben dem Standpunkt zu stehen ist die Ausnahme.
+    assert!(moving > 0 && beside * 10 < idle, "{beside} von {idle}");
 }
 
 /// Gezählt werden nur sichtbare Bewohner mit Körper: Von dreien, die nachts in
