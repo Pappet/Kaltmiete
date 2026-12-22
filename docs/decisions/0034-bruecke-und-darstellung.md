@@ -74,6 +74,9 @@ Portalpunkt).
   - Ohne Navigation (`set_nav`) kennt die Simulation keinen Slot-Punkt. Dann
     bleibt der Standpunkt.
   - Der Zähler „LOD 0“ zählt weiter nur echte Körper.
+  - Die Serie `m3.txt` sieht seitdem anders aus. Wer an der Theke bedient, steht
+    dicht vor der Rückwand des Ladens; die Kamera von Süden sah ihn nicht mehr.
+    Die beiden letzten Bilder schauen deshalb von der Straße her.
   - **Folge:** Wege führen in LOD 2 weiter von Standpunkt zu Standpunkt. An
     Ankunft und Aufbruch springt die Szene deshalb jetzt zwischen Slot und
     Standpunkt. Gemessen am Dienstag (`mini`, Seed 1) an den Tick-Grenzen, Sprünge
