@@ -25,9 +25,10 @@ nur ein Test-Haken Agenten.
 
 **Abweichung vom Projektplan** (dort dauert eine Route in LOD 0 anders als eine
 interpolierte; #128 verlangt, das hier festzuhalten): Die Bewegung bestimmt
-nicht, wann jemand ankommt. Die Simulation rechnet jede Kante wie in LOD 2 (`leg_arrival` aus den Wegkosten);
-der Körper geht seinen echten Weg in dieser Zeit. Entscheidungen,
-Reservierungen und Ankünfte sind damit in beiden Stufen gleich.
+nicht, wann jemand ankommt. Die Simulation rechnet jede Kante wie in LOD 2
+(`leg_arrival` aus den Wegkosten); der Körper geht seinen echten Weg in dieser
+Zeit. Entscheidungen, Reservierungen und Ankünfte sind damit in beiden Stufen
+gleich.
 
 ### Körper und Weg (`city_sim::body`)
 
@@ -53,7 +54,8 @@ Reservierungen und Ankünfte sind damit in beiden Stufen gleich.
 
 - `SimWorld::set_nav(Arc<dyn NavBackend>, NavGeometry)` baut die Netze aller
   Kacheln. Koordinaten müssen unter 8192 m bleiben. Ein Wechsel ist nicht
-  möglich, solange Körper da sind, denn deren Slot-Indizes zeigen in die alte Geometrie.
+  möglich, solange Körper da sind, denn deren Slot-Indizes zeigen in die alte
+  Geometrie.
 - `NavGeometry` (`city_nav::geometry`) enthält nur Daten: Kacheln, Orte,
   Portale, Portal je Ortspaar und Slots. `city_graybox::nav_geometry` erzeugt
   sie beim Aufrufer, `city_sim` hängt nicht von `city_graybox` ab. Das Portal
