@@ -38,7 +38,7 @@ pub const fn help_line(mode: ViewMode) -> &'static str {
     match mode {
         ViewMode::Observer => {
             "Tab First-Person · 1–5 Zeit · Leertaste Pause · L Namen · F1–F6 Kamera · \
-             Bild↑/↓ Stockwerk · C Decken · M/N/G Möbel/Slots/Kollider · rechte Maus + WASD/QE"
+             Bild↑/↓ Stockwerk · C Decken · M/N/G Möbel/Slots/Kollider · rechte Maus + WASD, QE Höhe"
         }
         ViewMode::FirstPerson => {
             "Tab Beobachter · WASD gehen · Umschalt rennen · Maus umsehen · Esc Maus frei · \

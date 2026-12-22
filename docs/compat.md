@@ -48,8 +48,8 @@ cargo run --release -p city_view -- --cam haus_a --floor 0
 | Taste | Wirkung |
 | --- | --- |
 | rechte Maustaste halten + Maus | umsehen |
-| W A S D | fliegen in Blickrichtung |
-| Q / E | ab / auf |
+| W A S D | waagerecht über das Viertel, W in Blickrichtung; die Höhe bleibt, auch beim Blick nach unten |
+| Q / E | ab / auf; nur diese Tasten ändern die Höhe |
 | Umschalt | 4× so schnell; Mausrad: Grundtempo |
 | F1–F6 | Kamerapunkte `uebersicht`, `haus_a`, `strasse`, `baeckerei`, `hof`, `treppenhaus` (senkrecht von oben); die Ziffern bleiben für den Zeitfaktor (3.3) frei |
 | Bild↓ / Bild↑ (oder F / R) | Stockwerk-Schnitt: alle → 3. OG → … → EG → Keller und zurück |
@@ -57,6 +57,10 @@ cargo run --release -p city_view -- --cam haus_a --floor 0
 | M | Möbel ein- und ausblenden (ab 3.1b) |
 | N | Slot-Marker ein- und ausblenden (ab 3.1b) |
 | G | Kollider als Drahtgitter ein- und ausblenden (ab 3.1b) |
+
+Das Grundtempo ist 8 m/s. Über 12 m Höhe wächst es für W A S D mit der Höhe,
+höchstens auf das Vierfache ab 48 m: Aus der Übersicht ist man so in zwei
+Sekunden am anderen Ende des Viertels. Q und E bleiben beim Grundtempo.
 
 Optionen: `--cam NAME|x,y,z,yaw,pitch` (Meter, Grad; `yaw` 0° = Blick nach
 Norden), `--floor N|alle`, `--decken` (Decken und Dächer von Anfang an),
@@ -168,7 +172,7 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | --- | --- | --- |
 | Tab | zum Spieler (dort, wo er zuletzt stand; der Takt geht auf 1×) | zurück zur alten Kamera mit Schnitt, Decken, Möbeln und Folgeziel; der Takt bleibt |
 | Maus | mit rechter Taste umsehen | umsehen; nach `Esc` mit rechter Taste |
-| W A S D | fliegen | gehen (1,5 m/s); schneller als 1× geht ein neuer Druck auf 1× zurück |
+| W A S D | waagerecht über das Viertel | gehen (1,5 m/s); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (3 m/s) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
 | 1–5, Leertaste, L, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
