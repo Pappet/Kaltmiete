@@ -23,8 +23,9 @@ nur ein Test-Haken Agenten.
 
 ### Zeitmodell: Der Körper folgt der Simulation
 
-**Abweichung nach #128:** Die Bewegung bestimmt nicht, wann jemand ankommt. Die
-Simulation rechnet jede Kante wie in LOD 2 (`leg_arrival` aus den Wegkosten);
+**Abweichung vom Projektplan** (dort dauert eine Route in LOD 0 anders als eine
+interpolierte; #128 verlangt, das hier festzuhalten): Die Bewegung bestimmt
+nicht, wann jemand ankommt. Die Simulation rechnet jede Kante wie in LOD 2 (`leg_arrival` aus den Wegkosten);
 der Körper geht seinen echten Weg in dieser Zeit. Entscheidungen,
 Reservierungen und Ankünfte sind damit in beiden Stufen gleich.
 
@@ -43,14 +44,16 @@ Reservierungen und Ankünfte sind damit in beiden Stufen gleich.
 - **`at_slot`** entsteht am Ende eines Wegs mit `end_slot` und überdauert das
   Ende des Tasks. Slot-Punkte sind oft nicht begehbar, und die nächste Abfahrt
   muss das wissen.
+- **Über #119 hinaus** gehen `tile`, `at_slot`, die Kachel je Segment und das
+  Ende des Wegs, dazu die Zähler in `NavStats`.
 - **Blick:** `yaw_cdeg` ändert sich nur am Slot. Die Laufrichtung rechnet die
   Ansicht, im Zustand steht kein Winkel aus Trigonometrie.
 
 ### Navigation in der Simulation (`city_sim::nav`)
 
 - `SimWorld::set_nav(Arc<dyn NavBackend>, NavGeometry)` baut die Netze aller
-  Kacheln. Es lehnt Koordinaten ab |x| ≥ 8192 m ab und einen Wechsel, solange
-  Körper da sind, denn deren Slot-Indizes zeigen in die alte Geometrie.
+  Kacheln. Koordinaten müssen unter 8192 m bleiben. Ein Wechsel ist nicht
+  möglich, solange Körper da sind, denn deren Slot-Indizes zeigen in die alte Geometrie.
 - `NavGeometry` (`city_nav::geometry`) enthält nur Daten: Kacheln, Orte,
   Portale, Portal je Ortspaar und Slots. `city_graybox::nav_geometry` erzeugt
   sie beim Aufrufer, `city_sim` hängt nicht von `city_graybox` ab. Das Portal
@@ -63,7 +66,7 @@ Reservierungen und Ankünfte sind damit in beiden Stufen gleich.
 | Tür, Durchgang, Gehweg | `find_path` bis zum Portalpunkt und dahinter in der nächsten Kachel weiter |
 | Treppe | `find_path` über den Antritt bis „Lauf 2 oben“, dann festes Stück über die Lochkante zum Austritt (Notiz 0036); abwärts umgekehrt |
 | Ende am Slot | erster erreichbarer Zugangspunkt in `access_mm`-Reihenfolge, dann gerade zum Slot-Punkt |
-| Ende ohne Slot | Standpunkt, auf das Netz gezogen |
+| Ende ohne Slot (auch wenn die Geometrie den Slot nicht kennt) | Standpunkt, auf das Netz gezogen |
 | Tram, Ort ohne Kachel | kein Weg; der Körper steht bei der Ankunft am Standpunkt bzw. in keiner Kachel |
 
 - **Start:** am Körper. Vom Slot geht es gerade zum ersten Zugangspunkt, von
@@ -152,8 +155,8 @@ Klemme.
   in 0034 angekündigt in `city_core`; LOD 2 nutzt weiter `standpoint` (auf
   `mini` höchstens 1 mm Unterschied).
 - **Gleitkomma:** Der Körper hängt nur an drei Stellen davon ab:
-  1. Transport zum `NavBackend` (mm → `f32`-Meter → mm), unter 8192 m
-     verlustfrei.
+  1. Transport zum `NavBackend` (mm → `f32`-Meter → mm, auch die Dreiecke der
+     Kacheln), unter 8192 m verlustfrei.
   2. `WALK_TICKS_PER_METER as u64` für Innenwege, exakt 16.
   3. Portalwahl beim Aufrufer (`cheapest_portal`), dieselbe Rechnung wie für
      die Wegkosten.
@@ -169,7 +172,7 @@ LOD-2-Lauf daneben. Der Verzug darf in diesen Läufen höchstens 24 Ticks
 betragen (doppelter Messwert, keine Grenze der Simulation). Läufe über drei
 Tage mit allen Bewohnern laufen nur im Release, mit eigenem CI-Schritt.
 
-## Messwerte
+### Messwerte
 
 `mini`, Seed 1, nach #140 und #141, m/s bei 1×, ohne Klemme. Neu erzeugen:
 `cargo test --release -p city_headless --test lod0 -- --nocapture --test-threads 1`;
@@ -223,7 +226,7 @@ Schwelle, geringere bis hohe Last):
 | 1 Tag, jeder Tick, in LOD 2 / alle in LOD 0 | 0,45–0,81 s / 2,4–3,1 s |
 | längster Tick, alle in LOD 0 | 5–20 ms |
 
-## Grenzen
+### Grenzen
 
 - **Abgleich springt sichtbar.** Er kommt vor, wenn den Körper mehr als ein
   Portal vom Ort trennt, etwa wenn es nach einem verweigerten Eintritt in die
