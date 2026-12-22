@@ -28,8 +28,8 @@ unsere Sache.
   Pose im Intent die **Augen** 1,65 m darüber.
 - Gehen 1,5 m/s wie die Bewohner, mit Umschalt 3,0 m/s, Anlaufen und Bremsen
   12 m/s². Kein Springen, kein Ducken.
-- Fester Schritt mit **64 Hz** (`FixedUpdate`). Der Blick folgt der Maus je
-  Frame, die Kamera liegt zwischen den letzten beiden Schritten. Bei 30, 60 und
+- Fester Schritt mit **64 Hz** (`FixedUpdate`). Der Blick folgt Maus und
+  Pfeiltasten je Frame, die Kamera liegt zwischen den letzten beiden Schritten. Bei 30, 60 und
   144 Bildern je Sekunde ergeben gleich viele Schritte bitgleiche Orte.
 
 ### Boden, Schräge, Fall
@@ -127,6 +127,13 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
 - Sichtfeld fest **85° waagerecht bei 16:9** (54,5° senkrecht). Der Projektplan
   will 80–90° einstellbar; das kommt mit einem Einstellungsmenü.
 - Ohne Fokus ist der Zeiger frei und die Eingabe null.
+- **Pfeiltasten** sehen um wie die Maus, mit 90°/s zur Seite und 60°/s nach oben
+  und unten in Echtzeit, bei jeder Bildrate gleich weit. Anlass: Peter hat nur
+  einen Laptop, und viele Systeme sperren das Touchpad beim Tippen; Gehen und
+  Umsehen ging nicht zugleich. Sie wirken auch bei freiem Zeiger, im Zeitraffer
+  und in der Pause, aber nicht ohne Fokus. Umschalt ändert nichts. Der Beobachter
+  hat sie auch; in der Folgekamera bleiben sie wie die rechte Maustaste ohne
+  Wirkung.
 - Türen stehen offen (Schlösser und Türblätter folgen in 3.8 und 4.1). Bewohner
   haben keine Kollision, man läuft durch sie hindurch.
 

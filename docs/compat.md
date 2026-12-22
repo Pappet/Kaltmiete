@@ -47,6 +47,7 @@ cargo run --release -p city_view -- --cam haus_a --floor 0
 
 | Taste | Wirkung |
 | --- | --- |
+| Pfeiltasten | umsehen, 90° je Sekunde zur Seite und 60° nach oben und unten; geht im Flug und ohne Maus |
 | rechte Maustaste halten + Maus | umsehen |
 | W A S D | waagerecht über das Viertel, W in Blickrichtung; die Höhe bleibt, auch beim Blick nach unten |
 | Q / E | ab / auf; nur diese Tasten ändern die Höhe |
@@ -172,11 +173,17 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | --- | --- | --- |
 | Tab | zum Spieler (dort, wo er zuletzt stand; der Takt geht auf 1×) | zurück zur alten Kamera mit Schnitt, Decken, Möbeln und Folgeziel; der Takt bleibt |
 | Maus | mit rechter Taste umsehen | umsehen; nach `Esc` mit rechter Taste |
+| Pfeiltasten | umsehen | umsehen, auch im Gehen und bei freier Maus; der Zeitraffer läuft weiter |
 | W A S D | waagerecht über das Viertel | gehen (1,5 m/s); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (3 m/s) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
 | 1–5, Leertaste, L, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | Q E, Mausrad, F1–F6, Bild↑/↓ (F R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
+
+**Am Laptop ohne Maus:** Viele Systeme sperren das Touchpad, solange man tippt.
+Dann mit W A S D gehen und mit den Pfeiltasten umsehen; beides geht zugleich, zu
+Fuß und im Flug. In der Folgekamera wirkt Umsehen nicht, weder mit den Pfeilen
+noch mit der rechten Maustaste; erst W A S D Q E lösen die Kamera.
 
 `--fp` gilt nicht mit `--headless`, `--screenshot`, `--shots`, `--cam`,
 `--floor` und einem anderen `--scale` als 1. Für Bilder aus Augenhöhe gibt es
