@@ -18,8 +18,9 @@
 //!    0,1 m Seitenabstand) und kein fremdes Freiquadrat schneidet, die eigenen
 //!    Freiquadrate frei bleiben und er **kein neues Erreichbarkeitsproblem**
 //!    schafft (dieselbe Breitensuche wie Regel 5): Seine eigenen Slots sind
-//!    von jedem Portal aus erreichbar, und was vorher erreichbar war, bleibt
-//!    es. Probleme, die schon vorher bestehen (eine Content-Pose in der Tür),
+//!    über einen Zugangspunkt von jedem begehbaren Portal aus erreichbar (ist
+//!    keines begehbar, genügt ein begehbarer Zugangspunkt), und was vorher
+//!    erreichbar war, bleibt es. Probleme, die schon vorher bestehen (eine Content-Pose in der Tür),
 //!    meldet die Prüfung beim Verursacher; die übrigen Objekte bekommen
 //!    trotzdem einen Platz (Peter, 2026-12-21).
 //! 5. **Rückfall:** Ohne gültigen Kandidaten steht das Objekt in der Mitte der
@@ -1339,6 +1340,7 @@ pub fn furnish_registry(registry: &Registry, district: &str) -> Option<(Graybox,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::coords::GRID_CELL_MM;
 
     /// Vorderseite (+Z) nach Süden, Osten, Norden, Westen.
     #[test]
@@ -1398,5 +1400,41 @@ mod tests {
         let left = grid.walkable([350, 350]).unwrap();
         let right = grid.walkable([1_650, 350]).unwrap();
         assert!(!grid.flood(left)[right], "die Wand trennt beide Hälften");
+    }
+
+    /// Notiz 0035: Ein Freiquadrat außerhalb der Innenfläche hat keinen
+    /// eigenen Befund zu Regel 10, weil sein Zugangspunkt dann nie begehbar
+    /// ist und Regel 5 den Slot meldet. Das hängt an zwei Annahmen: Das
+    /// Freiquadrat ist so groß wie das Quadrat der Begehbarkeit, und jede
+    /// Innenfläche misst ein Vielfaches der Rasterzelle (`cell_of` rundet ab;
+    /// sonst wäre am Ost- oder Südrand ein Zugangspunkt begehbar, dessen
+    /// Freiquadrat bis zu einer halben Zelle hinausragt).
+    #[test]
+    fn walkable_access_point_keeps_clearance_inside() {
+        let nav = NavSettings::default();
+        let cell = meters_to_mm(f64::from(nav.cell_size));
+        assert_eq!(
+            2 * meters_to_mm(f64::from(nav.agent_radius)),
+            SLOT_CLEARANCE_MM
+        );
+        // Rechtecke im 0,5-m-Raster, Räume um eine halbe Wandstärke
+        // eingerückt (Außenzonen nur an Kanten zu einem Raum).
+        assert_eq!(GRID_CELL_MM % cell, 0);
+        assert_eq!((WALL_THICKNESS_MM / 2) % cell, 0);
+        // Gegenprobe am Raster, je Achse millimetergenau über den Rand hinaus.
+        let half = SLOT_CLEARANCE_MM / 2;
+        let inner = PlanRect::new(-1_100, 300, 1_900, 2_400);
+        let grid = WalkGrid::new(&inner);
+        let (mx, my) = (400, 1_300);
+        for x in inner.x0 - 200..inner.x1 + 200 {
+            if grid.walkable([x, my]).is_some() {
+                assert!(x - half >= inner.x0 && x + half <= inner.x1, "x {x}");
+            }
+        }
+        for y in inner.y0 - 200..inner.y1 + 200 {
+            if grid.walkable([mx, y]).is_some() {
+                assert!(y - half >= inner.y0 && y + half <= inner.y1, "y {y}");
+            }
+        }
     }
 }
