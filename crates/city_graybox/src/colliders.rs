@@ -117,12 +117,15 @@ pub fn stair_ramps(stair: &Stair) -> [([i32; 3], [i32; 3]); 2] {
 pub fn colliders(gb: &Graybox, furn: &Furnishing) -> Vec<ColliderDesc> {
     let mut out = Vec::new();
     for b in &gb.boxes {
-        if b.kind == BoxKind::Stairs {
-            continue;
-        }
+        // Ohne Wildcard: Eine neue `BoxKind`-Variante muss hier zugeordnet
+        // werden, statt still im Gebäude zu landen.
         let kind = match b.kind {
+            // Statt der Stufen gelten die Rampen weiter unten.
+            BoxKind::Stairs => continue,
             BoxKind::Ceiling | BoxKind::Roof => ColliderKind::Cover,
-            _ => ColliderKind::Structure,
+            BoxKind::Floor | BoxKind::Wall | BoxKind::Landing | BoxKind::Filler => {
+                ColliderKind::Structure
+            }
         };
         out.push(ColliderDesc {
             kind,
