@@ -725,7 +725,17 @@ fn abgleich_zaehlt() {
         .entity_mut(entity)
         .insert((Location { place: p.street }, bath));
     go_to_counter(&mut sim, entity);
-    assert_eq!(sim.nav_stats().resyncs, 1);
+    let stats = sim.nav_stats();
+    assert_eq!((stats.resyncs, stats.stuck()), (1, 1));
+    assert_eq!(
+        stats.last_stuck,
+        Some(Stuck {
+            at: sim.now(),
+            agent: ID,
+            place: p.street,
+            kind: StuckKind::Resync,
+        })
+    );
     let nav = sim.world().resource::<Nav>();
     let at = nav.standpoint(ID, nav.geometry.place(p.street).unwrap());
     let leg = body(&sim).leg.unwrap();
@@ -733,20 +743,162 @@ fn abgleich_zaehlt() {
     assert_eq!(leg.tiles[0], Some(tile(p.street)));
 }
 
-/// Findet das Backend keinen Weg, geht der Körper gerade; das zählt.
+/// Backend, in dem die Fläche um den Zugangspunkt der Theke gesperrt ist, von
+/// `z0` bis 1 800 mm.
+fn verstellt(z0: i32) -> StraightBackend {
+    StraightBackend {
+        blocked: vec![BED],
+        cut_off: vec![[6_500, z0, 7_500, 1_800]],
+    }
+}
+
+/// Ist der Zugangspunkt verstellt, geht der Körper zu einem begehbaren Punkt
+/// daneben und von dort zum Slot, ebenso auf dem Rückweg. Die Interaktion
+/// läuft, nichts gilt als Festhänger, und die Simulation bleibt gleich.
+#[test]
+fn verstellter_slot_versetzt() {
+    let run = |full: bool| {
+        let (mut sim, entity, p) = fixture(verstellt(1_200), |_, _| ());
+        if full {
+            sim.set_full_for_test(ID).unwrap();
+            go_to_counter(&mut sim, entity);
+            step_smoothly(&mut sim, |s| location(s, entity) == p.street);
+            let leg = body(&sim).leg.unwrap();
+            on_mesh(&leg);
+            step_smoothly(&mut sim, |s| body(s).at_slot == Some(COUNTER_SLOT));
+            assert!(sim.world().get::<ActiveInteraction>(entity).is_some());
+            assert_eq!(body(&sim).pos_mm, [7_000, 0, 1_000]);
+            let stats = sim.nav_stats();
+            assert_eq!((stats.displaced, stats.stuck()), (1, 0));
+
+            finish(&mut sim, entity);
+            sim.step();
+            let leg = body(&sim).leg.unwrap();
+            on_mesh(&leg);
+            step_smoothly(&mut sim, |s| body(s).leg.is_none());
+            assert_eq!(body(&sim).pos_mm, standpoint(&sim, p.bakery));
+            let stats = sim.nav_stats();
+            assert_eq!((stats.displaced, stats.stuck()), (2, 0));
+            assert_eq!(stats.last_stuck, None);
+        } else {
+            go_to_counter(&mut sim, entity);
+        }
+        sim.run_until(SimTime::at(0, 9, 0), true);
+        sim.state_hash_masked()
+    };
+    // Jeder Punkt auf dem Netz liegt außerhalb der abgeschnittenen Fläche.
+    fn on_mesh(leg: &LegPath) {
+        let on = leg.tiles.iter().zip(leg.points_mm.windows(2));
+        for (_, ends) in on.filter(|(tile, _)| tile.is_some()) {
+            for &[x, _, z] in ends {
+                let inside = (6_501..7_500).contains(&x) && (1_201..1_800).contains(&z);
+                assert!(!inside, "{ends:?} in {leg:?}");
+            }
+        }
+    }
+    assert_eq!(run(true), run(false));
+}
+
+/// Wohin der Körper versetzt wird, steht im Hash; die Zähler nicht.
+#[test]
+fn versetzt_im_hash() {
+    let run = |z0| {
+        let (mut sim, entity, p) = fixture(verstellt(z0), |_, _| ());
+        sim.set_full_for_test(ID).unwrap();
+        go_to_counter(&mut sim, entity);
+        step_smoothly(&mut sim, |s| location(s, entity) == p.street);
+        assert_eq!(sim.nav_stats().displaced, 1);
+        sim
+    };
+    let (mut near, mut far) = (run(1_200), run(900));
+    assert_eq!(near.state_hash_masked(), far.state_hash_masked());
+    assert_ne!(near.state_hash(), far.state_hash());
+
+    let mut counted = run(1_200);
+    let mut stats = counted.world_mut().resource_mut::<NavStats>();
+    stats.displaced += 1;
+    stats.late += 1;
+    stats.last_stuck = Some(Stuck {
+        at: SimTime(0),
+        agent: ID,
+        place: PlaceId(1),
+        kind: StuckKind::Late,
+    });
+    assert_eq!(counted.state_hash(), near.state_hash());
+}
+
+/// Ist auch der Umkreis des Zugangspunkts zu, geht der Körper gerade; das zählt
+/// als Festhänger mit Ort, Agent und Zeit.
 #[test]
 fn unerreichbar_ersatz() {
     let backend = StraightBackend {
-        // Zugangspunkt der Theke.
-        cut_off: vec![[6_500, 1_200, 7_500, 1_800]],
+        cut_off: vec![[5_900, 400, 8_100, 2_600]],
         ..Default::default()
     };
-    let (mut sim, entity, _) = fixture(backend, |_, _| ());
+    let (mut sim, entity, p) = fixture(backend, |_, _| ());
     sim.set_full_for_test(ID).unwrap();
     go_to_counter(&mut sim, entity);
+    step_smoothly(&mut sim, |s| location(s, entity) == p.street);
+    let depart = body(&sim).leg.unwrap().depart;
     step_smoothly(&mut sim, |s| body(s).at_slot == Some(COUNTER_SLOT));
     let stats = sim.nav_stats();
-    assert_eq!((stats.fallbacks, stats.resyncs), (1, 0));
+    assert_eq!((stats.fallbacks, stats.resyncs, stats.displaced), (1, 0, 0));
+    assert_eq!(
+        stats.last_stuck,
+        Some(Stuck {
+            at: depart,
+            agent: ID,
+            place: p.bakery,
+            kind: StuckKind::Fallback,
+        })
+    );
+}
+
+/// Ein Umweg über eine ferne Tür: Kommt der Körper mehr als 360 Ticks nach der
+/// Simulation an, zählt das als Festhänger, genau 360 noch nicht.
+#[test]
+fn spaeter_koerper_zaehlt() {
+    let far_door = |geo: &mut NavGeometry, p: &Places, z: i32| {
+        let far = [2_000, 0, z];
+        let ends = [(Some(p.living), far), (Some(p.street), far)];
+        geo.portals[1] = portal(1, EdgeKind::Door, (p.living, p.street), &ends);
+    };
+    let (sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+    let ticks = {
+        let places = sim.world().resource::<PlaceIndex>();
+        places.edge_ticks(p.living, p.street).unwrap()
+    };
+    // Kleinste Entfernung der Tür, bei der der Weg `lag` Ticks zu lange dauert.
+    let door_for = |lag: u64| {
+        let body = Body::standing(standpoint(&sim, p.living), 0, Some(tile(p.living)));
+        let (mut low, mut high) = (4_000, 100_000);
+        while low < high {
+            let z = i32::midpoint(low, high);
+            let mut geo = geometry(&p);
+            far_door(&mut geo, &p, z);
+            let nav = Nav::new(Arc::new(StraightBackend::default()), geo).unwrap();
+            let end = LegEnd::Standpoint;
+            let built = nav.build_leg(ID, &body, (p.living, p.street), end, sim.now(), |_| 1);
+            match built.unwrap().leg.total_mm().div_ceil(MAX_MM_PER_TICK) < ticks + lag {
+                true => low = z + 1,
+                false => high = z,
+            }
+        }
+        low
+    };
+    for (lag, late) in [(LATE_TICKS, 0), (LATE_TICKS + 1, 1)] {
+        let door = door_for(lag);
+        let (mut sim, entity, _) = fixture(StraightBackend::default(), |geo, p| {
+            far_door(geo, p, door);
+        });
+        sim.set_full_for_test(ID).unwrap();
+        go_to_counter(&mut sim, entity);
+        let stats = sim.nav_stats();
+        assert_eq!((stats.max_lag_ticks, stats.late), (lag, late));
+        let stuck = stats.last_stuck.map(|s| (s.place, s.kind));
+        assert_eq!(stuck, (late > 0).then_some((p.street, StuckKind::Late)));
+        assert_eq!(stats.stuck(), late);
+    }
 }
 
 /// Ein Umweg, den die Kantenzeit nicht kennt. Der Körper hält das

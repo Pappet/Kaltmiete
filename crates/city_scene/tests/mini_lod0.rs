@@ -185,7 +185,7 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
         m.plain.step();
     }
     let stats = m.full.nav_stats();
-    assert_eq!((stats.resyncs, stats.fallbacks), (0, 0), "{stats:?}");
+    assert_eq!((stats.stuck(), stats.displaced), (0, 0), "{stats:?}");
     // Der Test hat gesehen, worum es geht: Unsichtbare, Treppen, Sitzende und
     // Kapseln, deren Körper noch oder schon in einer anderen Kachel ist als
     // ihr Ort.

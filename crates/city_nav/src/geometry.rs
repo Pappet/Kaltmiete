@@ -233,6 +233,26 @@ pub fn standpoint_mm(agent: AgentId, place: &NavPlace) -> [i32; 3] {
         .map_or_else(|| point((0, 0)), point)
 }
 
+/// Größter waagerechter Abstand eines Ausweichpunkts von dem Punkt, den er
+/// ersetzt.
+pub const SIDE_RADIUS_MM: i32 = 1_000;
+
+/// Ausweichpunkte um `center`, ohne ihn selbst: das Raster der Standpunkte
+/// ([`STANDPOINT_STEP_MM`]) bis [`SIDE_RADIUS_MM`], 48 Punkte auf der Höhe von
+/// `center`. Der nächste zuerst, bei Gleichstand nach Z, dann nach X. Ob einer
+/// begehbar ist, prüft der Aufrufer.
+pub fn side_points([x, y, z]: [i32; 3]) -> impl Iterator<Item = [i32; 3]> {
+    let n = SIDE_RADIUS_MM / STANDPOINT_STEP_MM;
+    let mut steps: Vec<(i32, i32, i32)> = (-n..=n)
+        .flat_map(|kz| (-n..=n).map(move |kx| (kx * kx + kz * kz, kz, kx)))
+        .filter(|&(d2, ..)| (1..=n * n).contains(&d2))
+        .collect();
+    steps.sort_unstable();
+    steps
+        .into_iter()
+        .map(move |(_, kz, kx)| [x + kx * STANDPOINT_STEP_MM, y, z + kz * STANDPOINT_STEP_MM])
+}
+
 /// Punkt, den LOD 2 nach `elapsed` von `cost` Ticks auf der Kante
 /// `from → to` zeigt, und ob er schon hinter dem Portal liegt. Dieselbe Regel
 /// wie [`crate::motion::leg_polyline`] mit [`crate::motion::point_on_leg`]
@@ -337,6 +357,28 @@ mod tests {
             floor_mm: i32::from(floor) * 3_000,
             blocked_mm,
         }
+    }
+
+    /// 48 verschiedene Punkte im Umkreis von 1 m, der nächste zuerst.
+    #[test]
+    fn side_points_are_sorted_and_within_reach() {
+        let center = [-3_100, 80, 7_050];
+        let points: Vec<_> = side_points(center).collect();
+        assert_eq!(points.len(), 48);
+        assert_eq!(points[0], [-3_100, 80, 6_800]);
+        assert_eq!(points[1], [-3_350, 80, 7_050]);
+        assert_eq!(points[47], [-3_100, 80, 8_050]);
+        let key = |p: &[i32; 3]| {
+            let (dx, dz) = (p[0] - center[0], p[2] - center[2]);
+            (dx * dx + dz * dz, dz, dx)
+        };
+        assert!(points.windows(2).all(|w| key(&w[0]) < key(&w[1])));
+        let reach = SIDE_RADIUS_MM * SIDE_RADIUS_MM;
+        assert!(
+            points
+                .iter()
+                .all(|p| p[1] == 80 && (1..=reach).contains(&key(p).0))
+        );
     }
 
     #[test]

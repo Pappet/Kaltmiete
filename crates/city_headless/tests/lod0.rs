@@ -986,13 +986,14 @@ impl Walk {
         }
     }
 
-    /// Keine Befunde, keine Ersatzstrecken, keine Abgleiche.
+    /// Keine Befunde, keine Festhänger, kein versetztes Ziel: In geprüftem
+    /// Content ist jeder Slot erreichbar.
     fn assert_clean(&self) {
         let head: Vec<_> = self.faults.iter().take(12).collect();
         let n = self.faults.len();
         assert!(self.faults.is_empty(), "{n} Befunde, zuerst {head:#?}");
         let stats = self.stats();
-        assert_eq!((stats.fallbacks, stats.resyncs), (0, 0), "{stats:?}");
+        assert_eq!((stats.stuck(), stats.displaced), (0, 0), "{stats:?}");
         assert!(self.segments > 0, "kein Weg beobachtet");
         assert_eq!(stats.idle, self.idle.len() as u64);
     }
@@ -1042,10 +1043,11 @@ fn tempo_je_kante() {
         let ticks = places.leg_ticks(from, to, &access).unwrap();
         for &id in &agents {
             let end = LegEnd::Standpoint;
-            let (leg, fallbacks) = (walk.sim)
+            let (leg, fallbacks, displaced) = (walk.sim)
                 .leg_path_for_test(id, from, to, end, ticks)
                 .unwrap();
-            assert_eq!(fallbacks, 0, "{} → {} {id:?}", c.key(from), c.key(to));
+            let bent = (fallbacks, displaced);
+            assert_eq!(bent, (0, 0), "{} → {} {id:?}", c.key(from), c.key(to));
             walk.check_leg(id, SimTime(0), &leg, None);
             let len = leg.total_mm();
             let (a, b) = (c.key(from), c.key(to));
@@ -1535,10 +1537,10 @@ fn treppe_aufwaerts() {
             continue;
         }
         edges += 1;
-        let (leg, fallbacks) = (walk.sim)
+        let (leg, fallbacks, displaced) = (walk.sim)
             .leg_path_for_test(id, from, to, LegEnd::Standpoint, 173)
             .unwrap();
-        assert_eq!(fallbacks, 0);
+        assert_eq!((fallbacks, displaced), (0, 0));
         walk.check_leg(id, leg.depart, &leg, None);
         for t in leg.depart.ticks()..=leg.arrive.ticks() {
             let mut at = walk.look(id);

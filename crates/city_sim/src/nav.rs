@@ -27,7 +27,9 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::StepDef;
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
-use city_nav::geometry::{NavGeometry, NavPlace, NavPortal, NavSlot, standpoint_mm};
+use city_nav::geometry::{
+    NavGeometry, NavPlace, NavPortal, NavSlot, SIDE_RADIUS_MM, side_points, standpoint_mm,
+};
 use city_nav::{EdgeKind, NavBackend, NavError, NavMeshData, TileId, WALK_TICKS_PER_METER};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -84,6 +86,9 @@ pub(crate) struct Nav {
 /// bis zu 80 mm neben der Bodenhöhe.
 const ON_STAIRS_MM: i32 = 100;
 
+/// Verzug in Ticks (15 s bei 1×), ab dem ein Körper als festhängend zählt.
+pub const LATE_TICKS: u64 = 360;
+
 /// Zahl der Agenten in LOD 0 (mit [`Body`]). Solange sie nicht 0 ist, springt
 /// `run_until` nicht. Nicht im Hash.
 #[derive(Resource, Clone, Copy, Debug, Default)]
@@ -112,6 +117,42 @@ pub struct NavStats {
     pub resyncs: u64,
     /// Wege, deren Task endete, bevor der Körper ankam.
     pub cut_short: u64,
+    /// Anfänge und Ziele, die unerreichbar waren und durch einen begehbaren
+    /// Punkt daneben ersetzt wurden.
+    pub displaced: u64,
+    /// Wege einer Kante, auf denen der Körper mehr als [`LATE_TICKS`] nach der
+    /// Simulation ankommt.
+    pub late: u64,
+    /// Der letzte Festhänger.
+    pub last_stuck: Option<Stuck>,
+}
+
+impl NavStats {
+    /// Festhänger: So oft war ein Körper sichtbar falsch, durch Wände, mit
+    /// einem Sprung oder weit hinter seinem Agenten.
+    pub const fn stuck(&self) -> u64 {
+        self.fallbacks + self.resyncs + self.late
+    }
+}
+
+/// Wo, wann und warum ein Körper festhing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stuck {
+    pub at: SimTime,
+    pub agent: AgentId,
+    pub place: PlaceId,
+    pub kind: StuckKind,
+}
+
+/// Art eines Festhängers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StuckKind {
+    /// Ersatzstrecke; der Ort ist der, in dem kein Weg führte.
+    Fallback,
+    /// Abgleich; der Ort ist der, in den der Körper gesetzt wurde.
+    Resync,
+    /// Verzug über [`LATE_TICKS`]; der Ort ist das Ziel der Kante.
+    Late,
 }
 
 /// Ergebnis des Wegbaus. `leg` beginnt am Körper bzw. nach einem Abgleich an
@@ -120,6 +161,9 @@ struct Built {
     leg: LegPath,
     resync: Option<([i32; 3], TileId)>,
     fallbacks: u64,
+    /// Kachel der letzten Ersatzstrecke.
+    fallback_in: Option<TileId>,
+    displaced: u64,
 }
 
 impl Nav {
@@ -216,6 +260,20 @@ impl Nav {
             .map(world_to_mm)
     }
 
+    /// Punkte auf dem Netz von `tile`, waagerecht höchstens
+    /// [`SIDE_RADIUS_MM`] von `center` entfernt: erst der nächste zu `center`,
+    /// dann die zu den Ausweichpunkten ([`side_points`]).
+    fn around(&self, tile: TileId, center: [i32; 3]) -> impl Iterator<Item = [i32; 3]> + '_ {
+        let reach = u64::from(SIDE_RADIUS_MM.unsigned_abs()).pow(2);
+        std::iter::once(center)
+            .chain(side_points(center))
+            .filter_map(move |p| self.nearest(tile, p))
+            .filter(move |&[x, _, z]| {
+                let [dx, dz] = [(x, center[0]), (z, center[2])].map(|(a, b)| a.abs_diff(b));
+                u64::from(dx).pow(2) + u64::from(dz).pow(2) <= reach
+            })
+    }
+
     /// Weg in einer Kachel ohne seine Endpunkte.
     fn inner_points(&self, tile: TileId, a: [i32; 3], b: [i32; 3]) -> Option<Vec<[i32; 3]>> {
         let mesh = self.meshes.get(&tile)?;
@@ -299,6 +357,8 @@ impl Nav {
             points,
             tiles,
             fallbacks,
+            fallback_in,
+            displaced,
             ..
         } = path;
         let mut leg = LegPath::new(depart, 1, points, tiles, Some(to_place.tile), end_slot);
@@ -307,6 +367,8 @@ impl Nav {
             leg,
             resync,
             fallbacks,
+            fallback_in,
+            displaced,
         })
     }
 
@@ -380,6 +442,8 @@ struct PathBuilder<'a> {
     points: Vec<[i32; 3]>,
     tiles: Vec<Option<TileId>>,
     fallbacks: u64,
+    fallback_in: Option<TileId>,
+    displaced: u64,
 }
 
 impl<'a> PathBuilder<'a> {
@@ -389,6 +453,8 @@ impl<'a> PathBuilder<'a> {
             points: vec![start],
             tiles: Vec::new(),
             fallbacks: 0,
+            fallback_in: None,
+            displaced: 0,
         }
     }
 
@@ -408,8 +474,9 @@ impl<'a> PathBuilder<'a> {
     }
 
     /// Fester Anfang, wenn der Körper nicht auf dem Netz steht: vom Slot zum
-    /// ersten Zugangspunkt, von dem aus `next` erreichbar ist, sonst zum
-    /// nächsten begehbaren Punkt.
+    /// ersten Zugangspunkt, von dem aus `next` erreichbar ist. Taugt keiner,
+    /// zu einem Punkt neben dem ersten (gezählt). Ohne Slot zum nächsten
+    /// begehbaren Punkt.
     fn leave_body(&mut self, body: &Body, next: &Stage) {
         let pos = self.at();
         if let Some(slot) = body.at_slot {
@@ -420,8 +487,14 @@ impl<'a> PathBuilder<'a> {
                     .any(|&t| self.nav.inner_points(*tile, *a, t).is_some()),
                 Stage::Fixed(_) => true,
             };
-            let first = access.iter().find(|a| reaches(a)).unwrap_or(&access[0]);
-            self.line(*first, None);
+            let found = access.iter().copied().find(&reaches);
+            let first = found.or_else(|| {
+                let place = self.nav.geometry.place(self.nav.slot(slot).place)?;
+                let beside = self.nav.around(place.tile, access[0]).find(&reaches)?;
+                self.displaced += 1;
+                Some(beside)
+            });
+            self.line(first.unwrap_or(access[0]), None);
         } else if let Some(near) = body.tile.and_then(|t| self.nav.nearest(t, pos))
             && (near[0], near[2]) != (pos[0], pos[2])
         {
@@ -429,15 +502,20 @@ impl<'a> PathBuilder<'a> {
         }
     }
 
-    /// Auf dem Netz von `tile` zum ersten erreichbaren Ziel; ist keins
-    /// erreichbar, gerade zum ersten (gezählt).
+    /// Auf dem Netz von `tile` zum ersten erreichbaren Ziel. Ist keins
+    /// erreichbar, zu einem Punkt neben dem ersten; geht auch das nicht, gerade
+    /// zum ersten (beides gezählt).
     fn walk(&mut self, tile: TileId, targets: &[[i32; 3]]) {
         let from = self.at();
-        let found = targets
-            .iter()
-            .find_map(|&t| Some((self.nav.inner_points(tile, from, t)?, t)));
+        let path_to = |t| Some((self.nav.inner_points(tile, from, t)?, t));
+        let mut found = targets.iter().copied().find_map(path_to);
+        if found.is_none() {
+            found = self.nav.around(tile, targets[0]).find_map(path_to);
+            self.displaced += u64::from(found.is_some());
+        }
         let (inner, target) = found.unwrap_or_else(|| {
             self.fallbacks += 1;
+            self.fallback_in = Some(tile);
             (Vec::new(), targets[0])
         });
         for p in inner {
@@ -497,14 +575,28 @@ fn with_body<R>(
     Some(out)
 }
 
-/// Setzt einen gebauten Weg ein; nach einem Abgleich steht der Körper vorher
-/// an dessen Punkt.
-fn install(body: &mut Body, built: Built, stats: &mut NavStats) {
-    if let Some((at, tile)) = built.resync {
+/// Setzt einen gebauten Weg von `agent` ein und zählt, was daran nicht stimmt;
+/// nach einem Abgleich steht der Körper vorher an dessen Punkt.
+fn install(nav: &Nav, agent: AgentId, body: &mut Body, built: Built, stats: &mut NavStats) {
+    let at = built.leg.depart;
+    let stuck = |tile, kind| {
+        Some(Stuck {
+            at,
+            agent,
+            place: nav.place_by_tile[&tile],
+            kind,
+        })
+    };
+    if let Some((point, tile)) = built.resync {
         stats.resyncs += 1;
-        body.relocate(at, Some(tile));
+        stats.last_stuck = stuck(tile, StuckKind::Resync);
+        body.relocate(point, Some(tile));
+    }
+    if let Some(tile) = built.fallback_in {
+        stats.last_stuck = stuck(tile, StuckKind::Fallback);
     }
     stats.fallbacks += built.fallbacks;
+    stats.displaced += built.displaced;
     body.start_leg(built.leg);
 }
 
@@ -544,8 +636,17 @@ pub(crate) fn start_edge(world: &mut World, id: AgentId, entity: Entity, from: P
             stats.clamped_with_next += u64::from(!last);
             let lag = built.leg.arrive.ticks().saturating_sub(leg_arrival.ticks());
             stats.max_lag_ticks = stats.max_lag_ticks.max(lag);
+            if lag > LATE_TICKS {
+                stats.late += 1;
+                stats.last_stuck = Some(Stuck {
+                    at: now,
+                    agent: id,
+                    place: next,
+                    kind: StuckKind::Late,
+                });
+            }
         }
-        install(body, built, stats);
+        install(nav, id, body, built, stats);
     });
 }
 
@@ -635,7 +736,7 @@ fn walk_inside(world: &mut World, id: AgentId, entity: Entity, place: PlaceId, e
         body.leg = None;
         if let Some(built) = nav.build_leg(id, body, (place, place), end, now, inner_ticks) {
             *count += 1;
-            install(body, built, stats);
+            install(nav, id, body, built, stats);
         }
     });
 }

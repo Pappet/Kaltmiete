@@ -532,8 +532,8 @@ impl SimWorld {
     }
 
     /// Weg `from → to` des Agenten `id` ab seinem Standpunkt, mit der Dauer
-    /// `ticks` und ohne Tempo-Klemme, dazu die Zahl der Ersatzstrecken.
-    /// `None` ohne Körperweg (Tram, Ort ohne Kachel). Nur für Tests (Feature
+    /// `ticks` und ohne Tempo-Klemme, dazu die Zahl der Ersatzstrecken und der
+    /// versetzten Enden. `None` ohne Körperweg (Tram, Ort ohne Kachel). Nur für Tests (Feature
     /// `test-hooks`).
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn leg_path_for_test(
@@ -543,7 +543,7 @@ impl SimWorld {
         to: PlaceId,
         end: crate::nav::LegEnd,
         ticks: u64,
-    ) -> Option<(crate::body::LegPath, u64)> {
+    ) -> Option<(crate::body::LegPath, u64, u64)> {
         crate::nav::hooks::measured_leg(&self.world, id, (from, to), end, ticks)
     }
 
