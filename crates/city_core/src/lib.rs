@@ -6,6 +6,7 @@
 pub mod calendar;
 pub mod error;
 pub mod geom;
+pub mod hash;
 pub mod ids;
 pub mod intent;
 pub mod money;
@@ -16,6 +17,6 @@ pub use calendar::{Season, Weekday};
 pub use error::CoreError;
 pub use geom::Vec3;
 pub use ids::{AgentId, ContractId, HouseholdId, ItemId, ObjectId, PlaceId};
-pub use intent::{Intent, TimeScale};
+pub use intent::{Intent, IntentValueError, TimeScale};
 pub use money::{FlowCategory, Money};
 pub use time::SimTime;

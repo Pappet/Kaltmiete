@@ -6,7 +6,7 @@
 use crate::determinism::StateHasher;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_core::{Intent, ObjectId, SimTime, TimeScale, Vec3};
+use city_core::{Intent, IntentValueError, ObjectId, SimTime, TimeScale, Vec3};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
@@ -14,6 +14,8 @@ use thiserror::Error;
 pub enum IntentError {
     #[error("Intent für {tick:?} liegt vor der aktuellen Spielzeit {now:?}")]
     TickInPast { tick: SimTime, now: SimTime },
+    #[error("Intent mit unbrauchbarem Wert: {0}")]
+    Value(#[from] IntentValueError),
 }
 
 /// Noch nicht verarbeitete Intents, sortiert nach (Tick, Eingangsnummer).
@@ -158,6 +160,8 @@ pub fn apply_intents(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::registry;
+    use crate::world::SimWorld;
 
     #[test]
     fn queue_orders_by_tick_then_arrival() {
@@ -207,5 +211,63 @@ mod tests {
             }
         );
         assert!(q.is_empty());
+    }
+
+    fn pose(position: Vec3, yaw: f32, pitch: f32) -> Intent {
+        Intent::PlayerPose {
+            position,
+            yaw,
+            pitch,
+        }
+    }
+
+    /// Unbrauchbare Werte kommen nicht bis in den Zustand, alle anderen nur
+    /// gerundet.
+    #[test]
+    fn intent_werte() {
+        let mut sim = SimWorld::new(1, &registry());
+        sim.run_until(SimTime(10), true);
+        let before = sim.state_hash();
+        let at = |x| Vec3::new(x, 0.0, 0.0);
+        for (intent, error) in [
+            (
+                Intent::SetFocus {
+                    position: at(f32::NAN),
+                },
+                IntentValueError::NotFinite,
+            ),
+            (
+                Intent::SetFocus {
+                    position: at(9_000.0),
+                },
+                IntentValueError::OutOfRange,
+            ),
+            (
+                pose(Vec3::ZERO, f32::INFINITY, 0.0),
+                IntentValueError::NotFinite,
+            ),
+            (pose(Vec3::ZERO, 0.0, f32::NAN), IntentValueError::NotFinite),
+        ] {
+            assert_eq!(
+                sim.push_intent(SimTime(10), intent),
+                Err(IntentError::Value(error))
+            );
+        }
+        assert!(sim.world().resource::<IntentQueue>().is_empty());
+        assert_eq!(*sim.inputs(), SimInputs::default());
+        assert_eq!(sim.state_hash(), before);
+
+        // Roh und schon gerundet ergeben denselben Zustand. Der Hash sieht
+        // die Bits, also auch ein −0,0.
+        let run = |intent: Intent| {
+            let mut sim = SimWorld::new(1, &registry());
+            sim.push_intent(SimTime(3), intent).unwrap();
+            sim.run_until(SimTime(10), true);
+            sim.state_hash()
+        };
+        assert_eq!(
+            run(pose(Vec3::new(10.000_4, 1.65, -0.000_2), 270.0, -0.001)),
+            run(pose(Vec3::new(10.0, 1.65, 0.0), -90.0, 0.0))
+        );
     }
 }

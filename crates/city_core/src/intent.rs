@@ -5,9 +5,10 @@
 //! Neue Varianten nur anhängen, nie umbenennen oder umsortieren – Replays und
 //! Speicherstände referenzieren sie über ihren Namen.
 
-use crate::geom::Vec3;
+use crate::geom::{MAX_COORD_MM, Vec3, cdeg_to_deg, deg_to_cdeg, mm_to_world, world_to_mm};
 use crate::ids::ObjectId;
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 /// Zeitfaktor-Stufe. Die Tick-Länge ist fest; die Stufe bestimmt nur, wie
 /// viele Ticks pro Echtsekunde gerechnet werden, und die LOD-Regeln.
@@ -64,9 +65,207 @@ pub enum Intent {
     SetTimeScale(TimeScale),
 }
 
+/// Größte Neigung des Blicks in Hundertstelgrad, wie bei der Kamera.
+const MAX_PITCH_CDEG: i32 = 8_900;
+
+/// Eine volle Drehung in Hundertstelgrad.
+const TURN_CDEG: f64 = 36_000.0;
+
+/// Ein Intent trägt eine Zahl, mit der die Simulation nicht rechnen kann.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum IntentValueError {
+    #[error("Position oder Winkel ist keine endliche Zahl")]
+    NotFinite,
+    #[error("Position liegt mehr als 8191,999 m vom Ursprung entfernt")]
+    OutOfRange,
+}
+
+impl Intent {
+    /// Der Intent mit gerundeten Werten: Positionen auf ganze Millimeter, Yaw
+    /// auf 0,01° in `[−180°, 180°)`, Pitch auf 0,01° in `[−89°, 89°]`.
+    ///
+    /// Die einzige Rundungsstelle für Posen und Fokus. Simulation und
+    /// Protokoll nutzen dieselbe, deshalb liefert ein Replay bitgleiche Werte.
+    /// Alles läuft über ganze Zahlen; so entsteht auch kein −0,0, das der
+    /// Zustands-Hash von 0,0 unterscheiden würde. Zweimal anwenden ändert
+    /// nichts.
+    pub fn quantized(self) -> Result<Intent, IntentValueError> {
+        Ok(match self {
+            Intent::PlayerPose {
+                position,
+                yaw,
+                pitch,
+            } => Intent::PlayerPose {
+                position: quantized_position(position)?,
+                yaw: quantized_yaw(yaw)?,
+                pitch: quantized_pitch(pitch)?,
+            },
+            Intent::SetFocus { position } => Intent::SetFocus {
+                position: quantized_position(position)?,
+            },
+            Intent::ChooseInteraction { .. } | Intent::SetTimeScale(_) => self,
+        })
+    }
+}
+
+fn quantized_position(p: Vec3) -> Result<Vec3, IntentValueError> {
+    if ![p.x, p.y, p.z].into_iter().all(f32::is_finite) {
+        return Err(IntentValueError::NotFinite);
+    }
+    // `world_to_mm` schneidet zu große Werte ab; auch der abgeschnittene Wert
+    // liegt außerhalb der Grenze.
+    let mm = world_to_mm(p);
+    if mm.iter().any(|c| c.unsigned_abs() > MAX_COORD_MM as u32) {
+        return Err(IntentValueError::OutOfRange);
+    }
+    Ok(mm_to_world(mm))
+}
+
+/// Erst runden, dann falten: 179,996° wird zu 180° und damit zu −180°.
+fn quantized_yaw(deg: f32) -> Result<f32, IntentValueError> {
+    if !deg.is_finite() {
+        return Err(IntentValueError::NotFinite);
+    }
+    // In `f64` falten: Ein sehr großer Winkel passt nicht in eine Ganzzahl.
+    let cdeg = (f64::from(deg) * 100.0).round().rem_euclid(TURN_CDEG) as i32;
+    let half = TURN_CDEG as i32 / 2;
+    Ok(cdeg_to_deg(if cdeg >= half {
+        cdeg - 2 * half
+    } else {
+        cdeg
+    }))
+}
+
+fn quantized_pitch(deg: f32) -> Result<f32, IntentValueError> {
+    if !deg.is_finite() {
+        return Err(IntentValueError::NotFinite);
+    }
+    Ok(cdeg_to_deg(
+        deg_to_cdeg(deg).clamp(-MAX_PITCH_CDEG, MAX_PITCH_CDEG),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pose am Ursprung mit diesen Winkeln, gerundet, als `f32`-Bits.
+    fn angles(yaw: f32, pitch: f32) -> [u32; 2] {
+        let pose = Intent::PlayerPose {
+            position: Vec3::ZERO,
+            yaw,
+            pitch,
+        };
+        let Ok(Intent::PlayerPose { yaw, pitch, .. }) = pose.quantized() else {
+            panic!("{yaw}° / {pitch}° abgelehnt");
+        };
+        [yaw.to_bits(), pitch.to_bits()]
+    }
+
+    fn focus(x: f32, y: f32, z: f32) -> Intent {
+        Intent::SetFocus {
+            position: Vec3::new(x, y, z),
+        }
+    }
+
+    #[test]
+    fn yaw_is_rounded_then_wrapped() {
+        for (raw, want) in [
+            (0.0, 0.0),
+            (-0.0, 0.0),
+            (-0.001, 0.0),
+            (12.5, 12.5),
+            (90.0, 90.0),
+            (179.99, 179.99),
+            (179.996, -180.0),
+            (180.0, -180.0),
+            (-180.0, -180.0),
+            (-180.004, -180.0),
+            (-180.01, 179.99),
+            (270.0, -90.0),
+            (359.996, 0.0),
+            (360.0, 0.0),
+            (725.25, 5.25),
+        ] {
+            assert_eq!(angles(raw, 0.0)[0], f32::to_bits(want), "Yaw {raw}°");
+        }
+        // Riesige Winkel laufen nicht über; der Rest liegt im Bereich.
+        for raw in [f32::MAX, f32::MIN, 1.0e12, -1.0e12] {
+            let yaw = f32::from_bits(angles(raw, 0.0)[0]);
+            assert!((-180.0..180.0).contains(&yaw), "Yaw {raw}° → {yaw}°");
+        }
+    }
+
+    #[test]
+    fn pitch_is_rounded_and_clamped() {
+        for (raw, want) in [
+            (-0.001, 0.0),
+            (-0.0, 0.0),
+            (-5.0, -5.0),
+            (12.345, 12.35),
+            (88.996, 89.0),
+            (90.0, 89.0),
+            (-1.0e30, -89.0),
+        ] {
+            assert_eq!(angles(0.0, raw)[1], f32::to_bits(want), "Pitch {raw}°");
+        }
+    }
+
+    #[test]
+    fn positions_are_rounded_to_millimeters() {
+        let Ok(Intent::SetFocus { position }) = focus(1.234_56, -0.000_4, -8191.999).quantized()
+        else {
+            panic!("Fokus abgelehnt");
+        };
+        assert_eq!(
+            [position.x, position.y, position.z].map(f32::to_bits),
+            [1.235, 0.0, -8191.999].map(f32::to_bits)
+        );
+    }
+
+    #[test]
+    fn unusable_values_are_rejected() {
+        let pose = |yaw, pitch| Intent::PlayerPose {
+            position: Vec3::ZERO,
+            yaw,
+            pitch,
+        };
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for intent in [
+                focus(bad, 0.0, 0.0),
+                focus(0.0, bad, 0.0),
+                focus(0.0, 0.0, bad),
+                pose(bad, 0.0),
+                pose(0.0, bad),
+            ] {
+                assert_eq!(
+                    intent.clone().quantized(),
+                    Err(IntentValueError::NotFinite),
+                    "{intent:?}"
+                );
+            }
+        }
+        for far in [8192.0, -8192.0, 9_000.0, f32::MAX, f32::MIN] {
+            assert_eq!(
+                focus(0.0, 0.0, far).quantized(),
+                Err(IntentValueError::OutOfRange),
+                "{far} m"
+            );
+        }
+    }
+
+    #[test]
+    fn intents_without_coordinates_stay_unchanged() {
+        for intent in [
+            Intent::SetTimeScale(TimeScale::X20),
+            Intent::ChooseInteraction {
+                object: ObjectId(17),
+                interaction: "sit".into(),
+            },
+        ] {
+            assert_eq!(intent.clone().quantized(), Ok(intent));
+        }
+    }
 
     #[test]
     fn x1_runs_24_ticks_per_second() {
