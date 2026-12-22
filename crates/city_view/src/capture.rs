@@ -31,6 +31,7 @@ use std::{
 
 use bevy::{
     diagnostic::FrameCount,
+    ecs::system::NonSendMarker,
     prelude::*,
     render::{
         Render, RenderApp,
@@ -44,6 +45,7 @@ use city_sim::NavStats;
 use crate::bridge::{BridgeSet, CurrentScene, Sim};
 use crate::camera::{CamPoint, FlyCam, Follow};
 use crate::graybox::ViewCut;
+use crate::player;
 use crate::shots::FloorSpec;
 
 /// Frames je Aufnahme (nach `min_frames` bei der ersten), nach denen ohne
@@ -73,6 +75,8 @@ pub enum ShotCam {
         agent: AgentId,
         offset: Vec3,
     },
+    /// Blick eines Spielers: dessen Sichtfeld, mit Decken.
+    FirstPerson(CamPoint),
 }
 
 /// Eine Aufnahme.
@@ -95,6 +99,8 @@ pub struct CaptureRequest {
     pub min_frames: u32,
     /// Programmstart, für die Zeitangaben im Log.
     pub started: Instant,
+    /// Decken in den Aufnahmen des Beobachters (`--decken`).
+    pub covers: bool,
     /// Hintergrundfarbe (`ClearColor`) für die Grobprüfung.
     pub sky: Color,
 }
@@ -162,7 +168,8 @@ fn prepare(
     sim: &mut Sim,
     cut: &mut ViewCut,
     follow: &mut Follow,
-    cams: &mut Query<(&mut FlyCam, &mut Transform)>,
+    cams: &mut Query<(&mut FlyCam, &mut Transform, &mut Projection)>,
+    covers: bool,
 ) {
     if let Some(at) = shot.at
         && at > sim.0.now()
@@ -172,9 +179,9 @@ fn prepare(
     follow.auto_floor = shot.floor == Some(FloorSpec::Auto);
     match &shot.cam {
         ShotCam::Keep => {}
-        ShotCam::Point(p) => {
+        ShotCam::Point(p) | ShotCam::FirstPerson(p) => {
             follow.agent = None;
-            for (mut cam, mut tf) in cams.iter_mut() {
+            for (mut cam, mut tf, _) in cams.iter_mut() {
                 cam.yaw_deg = p.yaw_deg;
                 cam.pitch_deg = p.pitch_deg;
                 *tf = p.transform();
@@ -183,6 +190,17 @@ fn prepare(
         ShotCam::Follow { agent, offset } => {
             follow.agent = Some(*agent);
             follow.offset = *offset;
+        }
+    }
+    if shot.cam != ShotCam::Keep {
+        let player = matches!(shot.cam, ShotCam::FirstPerson(_));
+        cut.covers = player || covers;
+        for (_, _, mut lens) in cams.iter_mut() {
+            *lens = if player {
+                player::projection()
+            } else {
+                Projection::default()
+            };
         }
     }
     match shot.floor {
@@ -198,8 +216,11 @@ fn bodies_walked(stats: &NavStats) -> bool {
     stats.fallbacks == 0 && stats.resyncs == 0
 }
 
+/// Läuft wie der Takt im Hauptthread, denn [`prepare`] spult die Simulation
+/// vor (siehe `bridge::tick`).
 #[allow(clippy::too_many_arguments)]
 fn run_shots(
+    _main_thread: NonSendMarker,
     mut commands: Commands,
     request: Res<CaptureRequest>,
     frames: Res<FrameCount>,
@@ -210,7 +231,7 @@ fn run_shots(
     scene: Res<CurrentScene>,
     mut cut: ResMut<ViewCut>,
     mut follow: ResMut<Follow>,
-    mut cams: Query<(&mut FlyCam, &mut Transform)>,
+    mut cams: Query<(&mut FlyCam, &mut Transform, &mut Projection)>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(shot) = request.shots.get(state.index) else {
@@ -249,7 +270,14 @@ fn run_shots(
             if frames.0 < request.min_frames {
                 return;
             }
-            prepare(shot, &mut sim, &mut cut, &mut follow, &mut cams);
+            prepare(
+                shot,
+                &mut sim,
+                &mut cut,
+                &mut follow,
+                &mut cams,
+                request.covers,
+            );
             state.prepared_at = Some(frames.0);
             frames.0
         }

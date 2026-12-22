@@ -41,5 +41,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0036 | Raster-Navigation und Nav-Eingabe | vorgeschlagen |
 | 0037 | Bewegung in LOD 0 | vorgeschlagen |
 | 0039 | Wegkosten über Außenabschnitte und Treppenlauf | vorgeschlagen |
+| 0041 | First-Person-Controller | vorgeschlagen |
 
-Die Nummer 0038 ist für die Notiz zu 3.10 aus dem M3-Entwurf reserviert.
+Reserviert aus dem M3-Entwurf: 0038 für die Notiz zu 3.10, 0040 für die zu
+3.5.

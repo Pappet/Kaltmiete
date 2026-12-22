@@ -240,13 +240,18 @@ pub fn cuboids_mesh(boxes: &[Cuboid]) -> Mesh {
     .with_inserted_indices(Indices::U32(indices))
 }
 
+/// Oberkante des Geländes (mm, Welt). Der Absatz zu den Außenzonen auf Höhe 0
+/// ist zu sehen, und der Spieler kommt von jeder Seite wieder hinauf
+/// (Notiz 0041).
+pub const GROUND_TOP_MM: i32 = -50;
+
 /// Gelände: eine Platte knapp unter den Außenzonen, etwas größer als das
 /// Viertel. Flächen ohne Zone (zwischen den Häusern) zeigen sie. Über
 /// Gebäuden mit Keller ist sie ausgespart, damit der Stockwerk-Schnitt den
-/// Keller zeigt.
-fn ground_boxes(gb: &Graybox) -> Vec<Cuboid> {
+/// Keller zeigt. Dieselben Quader sind der Kollider
+/// (`colliders::spawn_all`).
+pub(crate) fn ground_boxes(gb: &Graybox) -> Vec<Cuboid> {
     const MARGIN_MM: i32 = 12_000;
-    const TOP_MM: i32 = -120;
     const BOTTOM_MM: i32 = -420;
     let plan = |b: &GrayBox| b.plan();
     let Some(all) = gb.boxes.iter().map(plan).reduce(|a, b| a.union_bounds(&b)) else {
@@ -274,7 +279,7 @@ fn ground_boxes(gb: &Graybox) -> Vec<Cuboid> {
         .subtract(&cuts)
         .into_iter()
         .map(|r| {
-            let b = GrayBox::over(BoxKind::Floor, None, 0, None, r, BOTTOM_MM, TOP_MM);
+            let b = GrayBox::over(BoxKind::Floor, None, 0, None, r, BOTTOM_MM, GROUND_TOP_MM);
             let (min, max) = (b.min(), b.max());
             [[min.x, min.y, min.z], [max.x, max.y, max.z]]
         })

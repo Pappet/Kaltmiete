@@ -122,8 +122,9 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 ```
 
 Format je Zeile: `Tag HH:MM[:SS] Kamera Stockwerk Datei.png`, `#` beginnt
-einen Kommentar. Kamera ist ein Kamerapunkt, `x,y,z,yaw,pitch` oder
-`folge:NAME[@dx,dy,dz]`; Stockwerk ist `alle`, eine Zahl oder `auto` (nur
+einen Kommentar. Kamera ist ein Kamerapunkt, `x,y,z,yaw,pitch`,
+`folge:NAME[@dx,dy,dz]` oder `fp:x,y,z,yaw,pitch` (Blick eines Spielers,
+siehe unten); Stockwerk ist `alle`, eine Zahl oder `auto` (nur
 mit `folge:`). Die Serie „Bäcker-Morgen“ (`shots/m3.txt`, 15 Bilder) dauert
 unter Lavapipe etwa 22 s. Exit-Code 3, wenn ein Bild fehlt oder fast nur
 Himmel zeigt oder der Bewohner hinter `folge:` zur Aufnahme unsichtbar ist
@@ -149,6 +150,40 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 `opt-level 3`, 1280 × 720, MSAA 4, Schatten an): etwa 90 ms je Frame in der
 Übersicht, 110 ms nah an der Bäckerei. Für echte GPUs sagt das nichts; die
 Messung nach F9 folgt in 3.9.
+
+## `city_view`: First-Person (ab 3.7)
+
+`Tab` wechselt zwischen Beobachter und Spieler; `--fp` beginnt beim Spieler,
+im Treppenhaus von Haus A vor der Wohnungstür der Bruchbude, und bei 1×.
+Regeln und Kennwerte stehen in Notiz 0041.
+
+```bash
+cargo run --release -p city_view -- --fp                         # Di 03:30, 1×
+cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat Kundschaft
+```
+
+| Taste | Beobachter | First-Person |
+| --- | --- | --- |
+| Tab | zum Spieler (dort, wo er zuletzt stand; der Takt geht auf 1×) | zurück zur alten Kamera mit Schnitt, Decken, Möbeln und Folgeziel; der Takt bleibt |
+| Maus | mit rechter Taste umsehen | umsehen; nach `Esc` mit rechter Taste |
+| W A S D | fliegen | gehen (1,5 m/s); schneller als 1× geht ein neuer Druck auf 1× zurück |
+| Umschalt | schneller fliegen | rennen (3 m/s) |
+| Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
+| 1–5, Leertaste, L, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
+| Q E, Mausrad, F1–F6, Bild↑/↓ (F R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
+
+`--fp` gilt nicht mit `--headless`, `--screenshot`, `--shots`, `--cam`,
+`--floor` und einem anderen `--scale` als 1. Für Bilder aus Augenhöhe gibt es
+in Serien die Kamera `fp:x,y,z,yaw,pitch` mit dem **Fußpunkt** des Spielers:
+
+```text
+2 07:05 fp:11.3,0,-8.5,-90,0 alle start.png
+```
+
+Kann das Fenstersystem den Zeiger nicht festhalten, steht eine Warnung im Log.
+Ein Klick ins Fenster versucht es erneut; bis dahin dreht sich die Ansicht mit
+gedrückter rechter Maustaste. Unter X11 kann das beim Start mit `--fp` vorkommen,
+solange das Fenster noch nicht zu sehen ist.
 
 ## `city_view`: Möbel, Slot-Marker und Kollider (ab 3.1b)
 

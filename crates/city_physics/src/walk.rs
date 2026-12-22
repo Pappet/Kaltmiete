@@ -30,7 +30,15 @@
 //! **Fugen:** An der Fuge zweier bündiger Wandteile meldet Avian die Kante des
 //! Nachbarteils als eigene, schräge Fläche. Zusammen mit der Wand ergäbe das ein
 //! V, in dem man hängen bliebe. [`walk_step`] lässt deshalb Flächen weg, die fast
-//! wie die zuerst berührte stehen (`SEAM_DEGREES`).
+//! wie die zuerst berührte stehen (`SEAM_DEGREES`). Dasselbe gilt am Kopf einer
+//! Rampe: Wer dort an der Wand entlang drückt, bekommt die Kante des Podests
+//! gemeldet, bis zu 14,6° steiler als die Rampe und damit knapp über dem
+//! Hanglimit. Auch Flächen fast wie der Boden fallen deshalb weg.
+//!
+//! **Wände auf Schrägen:** Eine zu steile Fläche wirkt wie eine Wand senkrecht
+//! auf dem *Boden*, nicht senkrecht in der Welt. Unter der Treppe streift der
+//! Kopf die Unterkante des Laufs darüber. Stünde die Wand dort lotrecht, führte
+//! der Weg auf der Rampe weiter in die Kante hinein, und man säße fest.
 //!
 //! Von [`MoveHitData`](avian3d::prelude::MoveHitData) zählt nur `distance`:
 //! `collision_distance` enthält in Avian 0.8.0 die Suchlänge statt des Abstands.
@@ -45,8 +53,8 @@ use std::time::Duration;
 const RADIUS: f32 = 0.29;
 /// Länge des Zylinders zwischen den beiden Halbkugeln in Metern.
 const LENGTH: f32 = 1.15;
-/// Waagerechter Anteil einer Normalen, ab dem eine zu steile Fläche als Wand
-/// gilt und nicht als flache Decke.
+/// Anteil einer Normalen entlang des Bodens, ab dem eine zu steile Fläche als
+/// Wand gilt und nicht als Decke gleich über dem Boden.
 const WALL_MIN_FLAT: f32 = 0.1;
 /// So weit unter dem Fuß sucht ein Fallender nach Boden (Meter).
 const LANDING_REACH: f32 = 0.02;
@@ -245,15 +253,24 @@ pub fn walk_step(
         &filter,
         |hit| {
             let touched = *first.get_or_insert(*hit.normal);
-            if hits > 0 && touched.dot(**hit.normal) >= seam_cos {
+            let steep = hit.normal.y < cfg.max_slope_cos;
+            let seam = |n: Dir3| n.dot(**hit.normal) >= seam_cos;
+            // Fast wie der Boden und doch zu steil: die Kante am Kopf einer
+            // Rampe, über die der Boden gleich hinwegführt.
+            if hits > 0 && (seam(touched) || steep && before.is_some_and(seam)) {
                 return MoveAndSlideHitResponse::Ignore;
             }
             hits += 1;
-            // Am Boden wirkt eine zu steile Fläche wie eine senkrechte Wand:
-            // Eine schräge Unterseite drückt nicht in den Boden, eine Kante
-            // hebt nicht an. Flache Decken bleiben, wie sie sind.
-            if before.is_some() && hit.normal.y < cfg.max_slope_cos {
-                let wall = hit.normal.with_y(0.0);
+            // Am Boden wirkt eine zu steile Fläche wie eine Wand senkrecht auf
+            // dem Boden: Eine schräge Unterseite drückt nicht hinein, eine
+            // Kante hebt nicht an. Quer zur Bodennormalen, nicht quer zu Y: Auf
+            // einer Rampe steigt der Weg, und eine nur senkrechte Wand ließe ihn
+            // weiter in eine schräge Kante laufen. Flächen fast parallel zum
+            // Boden bleiben, wie sie sind.
+            if let Some(ground) = before
+                && steep
+            {
+                let wall = hit.normal.reject_from_normalized(*ground);
                 if wall.length() > WALL_MIN_FLAT
                     && let Ok(wall) = Dir3::new(wall)
                 {
@@ -557,6 +574,107 @@ mod tests {
                 assert!((state.foot.y - end_y).abs() <= 15.0 * MM, "{}", state.foot);
                 assert!(slowest >= speed * 0.99, "{slowest}");
                 assert!(fastest <= speed * 1.01, "{fastest}");
+            }
+        }
+    }
+
+    /// Beide Läufe hoch und runter mit gehaltener Taste, bis 60° neben der
+    /// Achse und bis 0,3 m neben der Mitte: Der Kopf streift dabei die
+    /// Seitenkante des anderen Laufs, und wer an der Wand entlang drückt, streift
+    /// am Kopf der Rampe die Kante des Podests. Kein Halt; wer über die offene
+    /// Seite hinausläuft, fällt.
+    #[test]
+    fn treppe_schief() {
+        let mut world = stairwell();
+        let mut stuck = Vec::new();
+        let (mut runs, mut falls) = (0, 0);
+        for (foot, head) in [
+            (Vec3::new(33.3, 0.0, -7.975), Vec3::new(33.3, 1.5, -5.5)),
+            (Vec3::new(32.1, 1.5, -5.225), Vec3::new(32.1, 3.0, -7.7)),
+        ] {
+            for (from, to) in [(foot, head), (head, foot)] {
+                let ahead = (to - from).with_y(0.0).normalize();
+                for offset in -6..=6 {
+                    let offset = offset as f32 * 0.05;
+                    let start = from + ahead * 0.1 + Vec3::X * offset + Vec3::Y * 0.1;
+                    for degrees in [
+                        -60.0_f32, -45.0, -30.0, -15.0, -10.0, -5.0, 0.0, 5.0, 10.0, 15.0, 30.0,
+                        45.0, 60.0,
+                    ] {
+                        for run in [false, true] {
+                            let wish = Quat::from_rotation_y(degrees.to_radians()) * ahead;
+                            let mut state = world.stand(start);
+                            let origin = state.foot;
+                            let (mut best, mut since) = (0.0, 0);
+                            runs += 1;
+                            while best < 2.3 {
+                                if !world.step(&mut state, wish, run).grounded {
+                                    falls += 1;
+                                    break;
+                                }
+                                let way = (state.foot - origin).dot(ahead);
+                                if way > best + 0.01 {
+                                    (best, since) = (way, 0);
+                                } else {
+                                    since += 1;
+                                }
+                                if since > 32 {
+                                    stuck.push(format!(
+                                        "{from} → {to}, Versatz {offset}, {degrees}°, \
+                                         rennt {run}: {state:?}"
+                                    ));
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "{runs} Wege, {falls} über die offene Seite, {} hängen",
+            stuck.len()
+        );
+        assert!(stuck.is_empty(), "{}", stuck.join("\n"));
+    }
+
+    /// Die Rampe hinauf bis unter eine flache Decke: Dort ist Schluss, ohne
+    /// Zittern und mit Boden unter dem Fuß. Schräg geht es quer weiter, und
+    /// zurück geht es sofort.
+    #[test]
+    fn rampe_unter_decke() {
+        let parts = vec![
+            cube([-6.0, -0.1, -1.0], [6.0, 0.0, 6.0]),
+            static_ramp(Vec3::ZERO, Vec3::new(0.0, 10.0 * RISE, -10.0), 12.0, 0.2),
+            cube([-6.0, 3.0, -9.0], [6.0, 3.1, 6.0]),
+        ];
+        let mut world = World::new(vec![parts], Vec3::new(0.0, 0.0, 3.0));
+        for run in [false, true] {
+            let speed = if run { 3.0 } else { 1.5 };
+            for degrees in [0.0_f32, 30.0, 60.0] {
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                let wish = Vec3::new(sin, 0.0, -cos);
+                let mut state = world.stand(Vec3::new(-5.0, 0.0, 1.0));
+                let mut walk = |state: &mut WalkState, wish: Vec3, steps: usize| {
+                    let from = state.foot;
+                    for i in 0..steps {
+                        let report = world.step(state, wish, run);
+                        assert!(report.grounded, "{degrees}° {i}: {state:?}");
+                    }
+                    state.foot - from
+                };
+                walk(&mut state, wish, if run { 192 } else { 384 });
+                let top = state.foot;
+                // Der Scheitel der Kapsel liegt 1,75 m über dem Fuß.
+                assert!((1.0..=1.25 + MM).contains(&top.y), "{degrees}°: {top}");
+                let along = walk(&mut state, wish, 32);
+                eprintln!("Decke {degrees}°, Tempo {speed}: oben {top}, in 0,5 s {along}");
+                // Vom Wunsch auf der Rampe bleibt der Anteil quer zum Hang.
+                let want = along_surface(wish * speed, state.ground.unwrap()).x * 0.5;
+                assert!((along.x - want).abs() <= 0.02, "{degrees}°: {along}");
+                assert!(along.yz().length() <= MM, "{degrees}°: {along}");
+                let back = walk(&mut state, Vec3::Z, 64);
+                assert!(back.z >= speed * 0.6, "{degrees}°: {back}");
             }
         }
     }

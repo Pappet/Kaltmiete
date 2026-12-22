@@ -1,4 +1,5 @@
-//! Beobachterkamera: kleine Flugkamera und benannte Kamerapunkte.
+//! Beobachterkamera: kleine Flugkamera und benannte Kamerapunkte. In
+//! First-Person steuert `player` dieselbe Kamera, die Systeme hier ruhen dann.
 //!
 //! Tasten (Entwurf §1.6, Entscheidung E7: eigene Kamera statt Bevys
 //! `FreeCamera`, kein neues Feature):
@@ -113,10 +114,18 @@ pub enum CamSpec {
         name: String,
         offset: Vec3,
     },
+    /// Augen eines Spielers, mit seinem Sichtfeld und Decken (nur in Serien).
+    FirstPerson(CamPoint),
 }
 
-/// Name, `x,y,z,yaw,pitch` oder `folge:VORNAME[@dx,dy,dz]`.
+/// Name, `x,y,z,yaw,pitch`, `folge:VORNAME[@dx,dy,dz]` oder
+/// `fp:x,y,z,yaw,pitch` mit dem **Fußpunkt** eines Spielers.
 pub fn parse_cam_spec(text: &str) -> Result<CamSpec, String> {
+    if let Some(rest) = text.strip_prefix("fp:") {
+        let mut p = parse_cam(rest)?;
+        p.pos.y += crate::player::EYE_HEIGHT;
+        return Ok(CamSpec::FirstPerson(p));
+    }
     let Some(rest) = text.strip_prefix("folge:") else {
         return parse_cam(text).map(CamSpec::Point);
     };
@@ -221,7 +230,7 @@ impl FlyCam {
 }
 
 /// Grad je Pixel Mausbewegung.
-const MOUSE_DEG_PER_PX: f32 = 0.15;
+pub const MOUSE_DEG_PER_PX: f32 = 0.15;
 /// Tempo-Schritt je Raste des Mausrads.
 const WHEEL_FACTOR: f32 = 1.2;
 const SPEED_RANGE: (f32, f32) = (1.0, 120.0);
@@ -401,6 +410,11 @@ mod tests {
             parse_cam_spec("haus_a").unwrap(),
             CamSpec::Point(parse_cam("haus_a").unwrap())
         );
+        assert_eq!(
+            parse_cam_spec("fp:11,3,-8,-90,5").unwrap(),
+            CamSpec::FirstPerson(parse_cam("11,4.65,-8,-90,5").unwrap())
+        );
+        assert!(parse_cam_spec("fp:1,2").is_err());
         assert!(parse_cam_spec("folge:").is_err());
         assert!(parse_cam_spec("folge:Peter@1,2").is_err());
     }
