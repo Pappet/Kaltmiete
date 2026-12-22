@@ -63,6 +63,30 @@ nach einer Pause nichts nachgeholt wird.
 (fester Standpunkt je Agent und Ort, Kante als zwei gerade Stücke über den
 Portalpunkt).
 
+- **Nachtrag 2026-12-22, am Slot:** Wer etwas tut, ansteht oder auf Mitakteure
+  wartet, steht, sitzt oder liegt auch in LOD 2 an seinem Slot, mit dessen Blick.
+  Am Standpunkt sind nur noch Untätige. Vorher standen dort alle, und beim
+  Wechsel zwischen 1× und 5× sprang jeder vom Slot zum Standpunkt oder zurück
+  (Peters Bäcker stand am Herd und plötzlich mitten im Raum, 3,8 m entfernt).
+  - Die Regel ist dieselbe wie beim Aufstufen (Notiz 0040): Die Szene zeigt den
+    Körper, den `promote` dort anlegen würde. `SimWorld::resting_body` liefert ihn
+    und liest nur; Zustand, Hash und LOD-Zuweisung ändern sich nicht.
+  - Ohne Navigation (`set_nav`) kennt die Simulation keinen Slot-Punkt. Dann
+    bleibt der Standpunkt.
+  - Der Zähler „LOD 0“ zählt weiter nur echte Körper.
+  - **Folge:** Wege führen in LOD 2 weiter von Standpunkt zu Standpunkt. An
+    Ankunft und Aufbruch springt die Szene deshalb jetzt zwischen Slot und
+    Standpunkt. Gemessen am Dienstag (`mini`, Seed 1) an den Tick-Grenzen, Sprünge
+    über 0,5 m:
+
+    | Szene in LOD 2 | je Spieltag | Median / größter |
+    | --- | --- | --- |
+    | alle am Standpunkt (vorher) | 1 (Abbruch unterwegs) | 5,5 m |
+    | am Slot (jetzt) | 1 016 | 3,0 / 6,0 m |
+    | beim Aufstufen, alle 2 Minuten jeder einmal, vorher → jetzt | 15 737 → 38 | – |
+
+    Neu erzeugen: `cargo test -p city_scene --test mini_lod2_slots -- --nocapture`.
+
 - **Standpunkt** (`city_nav::motion::standpoint`): Mittelpunkt plus ein
   Versatz von höchstens 1,5 m je Achse auf einem Raster von 0,25 m, aus
   einem zustandslosen SplitMix64 über `(AgentId, PlaceId)`. Das ist kein

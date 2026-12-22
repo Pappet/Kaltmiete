@@ -24,7 +24,8 @@ struct Mini {
     slots: Vec<Vec3>,
     /// Alle Bewohner in LOD 0.
     full: SimWorld,
-    /// Dieselbe Welt in LOD 2.
+    /// Dieselbe Welt in LOD 2, ohne Navigation: Alle stehen am Standpunkt. Mit
+    /// Navigation prüft `mini_lod2_slots`.
     plain: SimWorld,
 }
 
@@ -89,7 +90,7 @@ fn dist(a: Vec3, b: Vec3) -> f32 {
 }
 
 /// Nachts liegen die Bewohner auf ihren Betten: Lage am Slot, Liegefläche auf
-/// der Oberkante des Betts. In LOD 2 stehen alle.
+/// der Oberkante des Betts. Ohne Navigation stehen alle.
 #[test]
 fn sleepers_lie_on_their_beds() {
     let m = setup();
