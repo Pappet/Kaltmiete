@@ -9,7 +9,9 @@
 //! Neue Wege gibt es aus der Ausführung (`execution`): entlang einer Kante
 //! (Abfahrt, Folgekante, `start_edge`) und im Raum zum Slot einer Interaktion
 //! (`walk_to_slot`). In `advance_bodies` rückt vor, wer ansteht, und wer an
-//! einem Slot nichts mehr zu tun hat, geht zu seinem Standpunkt. Kanten ohne
+//! einem Slot nichts mehr zu tun hat, geht zu einem freien Ruhepunkt: seinem
+//! Standpunkt oder einem Punkt daneben. Steht ein Untätiger dort jemandem zu
+//! nah, weicht er aus. Kanten ohne
 //! Übergabepunkte (Tram, Orte ohne Kachel) haben keinen Weg; der Körper wird
 //! bei der Ankunft umgesetzt (`arrive_without_path`).
 //!
@@ -68,6 +70,9 @@ pub enum LegEnd {
     Standpoint,
     /// Slot, Index in [`NavGeometry::slots`].
     Slot(u32),
+    /// Ruhepunkt eines Untätigen auf dem Netz: sein Standpunkt oder ein Punkt
+    /// daneben.
+    Rest([i32; 3]),
 }
 
 /// Navigation der Welt: Geometrie und die daraus gebauten Netze. Abgeleitet,
@@ -89,6 +94,13 @@ const ON_STAIRS_MM: i32 = 100;
 /// Verzug in Ticks (15 s bei 1×), ab dem ein Körper als festhängend zählt.
 pub const LATE_TICKS: u64 = 360;
 
+/// Abstand, den Untätige zu Stehenden halten: zwei Kapseln (Radius 0,28 m) und
+/// etwas Luft.
+pub const REST_GAP_MM: i32 = 600;
+
+/// So oft prüfen Untätige, ob ihnen jemand zu nah steht (2 s bei 1×).
+pub const REST_CHECK_TICKS: u64 = 48;
+
 /// Zahl der Agenten in LOD 0 (mit [`Body`]). Solange sie nicht 0 ist, springt
 /// `run_until` nicht. Nicht im Hash.
 #[derive(Resource, Clone, Copy, Debug, Default)]
@@ -99,7 +111,7 @@ pub(crate) struct FullCount(pub u32);
 pub struct NavStats {
     /// Wege innerhalb eines Raums zu einem Slot (Slot-Wechsel, Schlange).
     pub inner: u64,
-    /// Wege Untätiger vom Slot zu ihrem Standpunkt.
+    /// Wege Untätiger vom Slot zu einem Ruhepunkt.
     pub idle: u64,
     /// Wege entlang einer Kante.
     pub edges: u64,
@@ -125,6 +137,10 @@ pub struct NavStats {
     pub late: u64,
     /// Der letzte Festhänger.
     pub last_stuck: Option<Stuck>,
+    /// Wege Untätiger, die jemandem ausweichen.
+    pub sidesteps: u64,
+    /// Suchen Untätiger nach einem Ruhepunkt, bei denen keiner frei war.
+    pub crowded: u64,
 }
 
 impl NavStats {
@@ -274,6 +290,31 @@ impl Nav {
             })
     }
 
+    /// Darf jemand mit dem Standpunkt `home` auch an `p` warten? Dort muss
+    /// Platz sein wie an einem Standpunkt, und der Weg dorthin gerade: Sonst
+    /// läge der Punkt hinter einem Möbel.
+    fn may_rest(&self, place: &NavPlace, home: [i32; 3], p: [i32; 3]) -> bool {
+        let path = || self.inner_points(place.tile, home, p);
+        p == home || place.has_room_at(p) && path().is_some_and(|inner| inner.is_empty())
+    }
+
+    /// Ruht jemand, der untätig an `p` steht? Sonst ließ ihn ein Abbruch auf
+    /// der Kante dort stehen.
+    fn is_rest_point(&self, agent: AgentId, place: &NavPlace, p: [i32; 3]) -> bool {
+        let home = self.standpoint(agent, place);
+        p == home || self.around(place.tile, home).any(|q| q == p) && self.may_rest(place, home, p)
+    }
+
+    /// Standpunkt des Agenten, sonst der nächste Punkt daneben, der
+    /// [`REST_GAP_MM`] Abstand zu allen in `taken` hält.
+    fn rest_point(&self, agent: AgentId, place: &NavPlace, taken: &[Standing]) -> Option<[i32; 3]> {
+        let home = self.standpoint(agent, place);
+        std::iter::once(home)
+            .chain(self.around(place.tile, home))
+            .filter(|&p| !taken.iter().any(|t| t.is_near(p)))
+            .find(|&p| self.may_rest(place, home, p))
+    }
+
     /// Weg in einer Kachel ohne seine Endpunkte.
     fn inner_points(&self, tile: TileId, a: [i32; 3], b: [i32; 3]) -> Option<Vec<[i32; 3]>> {
         let mesh = self.meshes.get(&tile)?;
@@ -336,6 +377,7 @@ impl Nav {
         let (end_slot, targets) = match end {
             LegEnd::Standpoint => (None, vec![self.standpoint(agent, to_place)]),
             LegEnd::Slot(slot) => (Some(slot), self.access_points(slot)),
+            LegEnd::Rest(point) => (None, vec![point]),
         };
         stages.push(Stage::Walk {
             tile: to_place.tile,
@@ -714,31 +756,40 @@ pub(crate) fn walk_to_slot(
     let Some(place) = world.get::<Location>(entity).map(|l| l.place) else {
         return;
     };
-    if let Some(index) = world.resource::<Nav>().slot_at(object, slot, place) {
-        walk_inside(world, id, entity, place, LegEnd::Slot(index));
+    if let Some(index) = world.resource::<Nav>().slot_at(object, slot, place)
+        && world.get::<Body>(entity).and_then(bound_slot) != Some(index)
+    {
+        let end = LegEnd::Slot(index);
+        walk_inside(world, id, entity, place, end, |stats| &mut stats.inner);
     }
 }
 
-/// Innenweg in `place` bis `end`, außer der Körper steht schon dort oder geht
-/// dorthin. Zum Standpunkt geht nur, wer an einem Slot steht oder zu einem
-/// unterwegs ist: Wer nach einem Abbruch mitten auf einer Kante steht, bleibt
-/// dort.
-fn walk_inside(world: &mut World, id: AgentId, entity: Entity, place: PlaceId, end: LegEnd) {
+/// Slot, an dem der Körper steht oder zu dem er geht.
+fn bound_slot(body: &Body) -> Option<u32> {
+    body.leg.as_ref().map_or(body.at_slot, |leg| leg.end_slot)
+}
+
+/// Innenweg in `place` bis `end`, gezählt in `count`.
+fn walk_inside(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    place: PlaceId,
+    end: LegEnd,
+    count: fn(&mut NavStats) -> &mut u64,
+) {
     with_body(world, entity, |nav, body, stats, now| {
-        let (target, count) = match end {
-            LegEnd::Slot(slot) => (Some(slot), &mut stats.inner),
-            LegEnd::Standpoint => (None, &mut stats.idle),
-        };
-        let bound = body.leg.as_ref().map_or(body.at_slot, |leg| leg.end_slot);
-        if bound == target {
-            return;
-        }
         body.leg = None;
         if let Some(built) = nav.build_leg(id, body, (place, place), end, now, inner_ticks) {
-            *count += 1;
+            *count(stats) += 1;
             install(nav, id, body, built, stats);
         }
     });
+}
+
+/// Hat der Agent weder Task noch Interaktion?
+fn is_unoccupied(world: &World, entity: Entity) -> bool {
+    world.get::<CurrentTask>(entity).is_none() && world.get::<ActiveInteraction>(entity).is_none()
 }
 
 /// Hat der Agent nichts zu tun? Die Aktionswahl nach dem Ende eines Tasks
@@ -746,11 +797,102 @@ fn walk_inside(world: &mut World, id: AgentId, entity: Entity, place: PlaceId, e
 /// sein Körper zwischen zwei Aufgaben am Slot bleibt.
 fn is_idle(world: &World, entity: Entity) -> bool {
     let next = world.resource::<Clock>().now + 1;
-    world.get::<CurrentTask>(entity).is_none()
-        && world.get::<ActiveInteraction>(entity).is_none()
+    is_unoccupied(world, entity)
         && world
             .get::<SimLod>(entity)
             .is_none_or(|lod| lod.next_wake != next)
+}
+
+/// Wo ein anderer Körper steht oder als Untätiger gleich stehen wird.
+struct Standing {
+    agent: AgentId,
+    entity: Entity,
+    at: [i32; 3],
+}
+
+impl Standing {
+    /// Weniger als [`REST_GAP_MM`] von `p` entfernt?
+    fn is_near(&self, p: [i32; 3]) -> bool {
+        let gap = u64::from(REST_GAP_MM.unsigned_abs());
+        let apart2 = (0..3).map(|k| u64::from(self.at[k].abs_diff(p[k])).pow(2));
+        apart2.sum::<u64>() < gap * gap
+    }
+}
+
+/// Alle Körper in `tile` außer dem von `id`: Wer steht, mit seinem Punkt, auch
+/// am Slot; ein Untätiger auf dem Weg zu einem Ruhepunkt mit diesem. Wer sonst
+/// unterwegs ist, zählt nicht.
+fn standing_in(
+    world: &World,
+    bodies: &[(AgentId, Entity)],
+    id: AgentId,
+    tile: TileId,
+) -> Vec<Standing> {
+    let others = bodies.iter().filter(|&&(other, _)| other != id);
+    others
+        .filter_map(|&(agent, entity)| {
+            let body = world.get::<Body>(entity)?;
+            let (at, on) = match &body.leg {
+                None => (body.pos_mm, body.tile),
+                Some(leg) => {
+                    let resting = leg.end_slot.is_none() && is_unoccupied(world, entity);
+                    (*leg.points_mm.last().filter(|_| resting)?, leg.end_tile)
+                }
+            };
+            (on == Some(tile)).then_some(Standing { agent, entity, at })
+        })
+        .collect()
+}
+
+/// Ein Untätiger verlässt seinen Slot sofort und geht zu einem freien
+/// Ruhepunkt, ohne freien zu seinem Standpunkt. Steht er schon an einem, prüft
+/// er alle [`REST_CHECK_TICKS`], ob ihm jemand zu nah steht, und weicht dann
+/// aus; ist nichts frei, bleibt er. Von zwei Ruhenden weicht nur der mit der
+/// größeren `AgentId`, und niemand kehrt zurück: So pendelt keiner.
+///
+/// Wen ein Abbruch auf der Kante stehen ließ, der rührt sich nicht. Ihm weichen
+/// alle aus wie jemandem, der etwas tut.
+fn rest(world: &mut World, bodies: &[(AgentId, Entity)], id: AgentId, entity: Entity) {
+    let Some(place) = world.get::<Location>(entity).map(|l| l.place) else {
+        return;
+    };
+    let (nav, now) = (world.resource::<Nav>(), world.resource::<Clock>().now);
+    let (Some(here), Some(body)) = (nav.geometry.place(place), world.get::<Body>(entity)) else {
+        return;
+    };
+    let leaves_slot = bound_slot(body).is_some();
+    if !leaves_slot {
+        let checks = now.is_aligned(REST_CHECK_TICKS) && body.leg.is_none();
+        if !checks || body.tile != Some(here.tile) {
+            return;
+        }
+    }
+    let others = standing_in(world, bodies, id, here.tile);
+    if !leaves_slot {
+        let gives_way = |o: &Standing| {
+            o.agent > id
+                && is_unoccupied(world, o.entity)
+                && world.get::<Body>(o.entity).and_then(bound_slot).is_none()
+                && world.get::<Location>(o.entity).map(|l| l.place) == Some(place)
+                && nav.is_rest_point(o.agent, here, o.at)
+        };
+        let crowds = |o: &Standing| o.is_near(body.pos_mm) && !gives_way(o);
+        if !others.iter().any(crowds) || !nav.is_rest_point(id, here, body.pos_mm) {
+            return;
+        }
+    }
+    let free = nav.rest_point(id, here, &others);
+    let home = nav.standpoint(id, here);
+    if free.is_none() {
+        world.resource_mut::<NavStats>().crowded += 1;
+    }
+    let count: fn(&mut NavStats) -> &mut u64 = match leaves_slot {
+        true => |stats| &mut stats.idle,
+        false => |stats| &mut stats.sidesteps,
+    };
+    if let Some(point) = free.or(leaves_slot.then_some(home)) {
+        walk_inside(world, id, entity, place, LegEnd::Rest(point), count);
+    }
 }
 
 /// Dauer eines Innenwegs im Nenntempo.
@@ -787,7 +929,7 @@ impl Nav {
 /// Der Task des Agenten endet. Mitten auf einer Kante bleibt der Körper stehen,
 /// wo er jetzt ist. Einen Weg im Raum geht er weiter, bis die Aktionswahl im
 /// nächsten Tick entschieden hat: Der Weg der neuen Aufgabe beginnt dann
-/// unterwegs, ohne neue Aufgabe geht der Körper zum Standpunkt
+/// unterwegs, ohne neue Aufgabe geht der Körper zu einem Ruhepunkt
 /// ([`advance_bodies`]). An einem erreichten Slot bleibt `at_slot` gesetzt.
 ///
 /// Ohne Task passiert nichts: Auch eine ergebnislose Aktionswahl räumt auf und
@@ -810,9 +952,9 @@ pub(crate) fn halt(world: &mut World, entity: Entity) {
 /// Bewegt alle Körper auf den aktuellen Tick. Letztes System der Ausführung,
 /// nach `settle_queues`: Wer ansteht, geht zu seinem Warteplatz, sobald der
 /// feststeht oder sich ändert. Wer nichts zu tun hat, macht seinen Slot frei
-/// und geht zu seinem Standpunkt, wo ihn auch LOD 2 zeigt.
-/// Kein Agent liest den Körper eines anderen; die Reihenfolge nach `AgentId`
-/// ist trotzdem fest.
+/// und wartet an einem Ruhepunkt ([`rest`]), möglichst dort, wo ihn auch LOD 2
+/// zeigt. Untätige sehen, wo andere stehen: Deshalb rücken erst alle vor, dann
+/// entscheiden sie nach `AgentId`, und jeder sieht die Ziele der vorigen.
 pub(crate) fn advance_bodies(world: &mut World) {
     if world.resource::<FullCount>().0 == 0 {
         return;
@@ -820,14 +962,14 @@ pub(crate) fn advance_bodies(world: &mut World) {
     let mut query = world.query_filtered::<(Entity, &Agent), With<Body>>();
     let mut agents: Vec<(AgentId, Entity)> = query.iter(world).map(|(e, a)| (a.id, e)).collect();
     agents.sort_unstable_by_key(|&(id, _)| id);
-    for (id, entity) in agents {
+    for &(_, entity) in &agents {
         with_body(world, entity, |_, _, _, _| ());
+    }
+    for &(id, entity) in &agents {
         if let Some((queue, slot)) = waiting_place(world, id, entity) {
             walk_to_slot(world, id, entity, queue, &slot);
-        } else if is_idle(world, entity)
-            && let Some(place) = world.get::<Location>(entity).map(|l| l.place)
-        {
-            walk_inside(world, id, entity, place, LegEnd::Standpoint);
+        } else if is_idle(world, entity) {
+            rest(world, &agents, id, entity);
         }
     }
 }

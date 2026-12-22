@@ -3,7 +3,7 @@ use crate::ai::{KnownPlaces, Location, agent_access};
 use crate::body::MAX_MM_PER_TICK;
 use crate::events::{EventKind, SimEvent, deliver_event_for_test};
 use crate::execution::{
-    AbortReason, BeginOutcome, TaskChoice, abort_for_test, begin_task, schedule_wake,
+    AbortReason, BeginOutcome, TaskChoice, TaskEventKind, abort_for_test, begin_task, schedule_wake,
 };
 use crate::objects::{ActiveInteraction, InteractionContext, ObjectIndex, ObjectState};
 use crate::queues::settle_queues;
@@ -30,8 +30,11 @@ const BAKER: AgentId = AgentId(100);
 const HANDOVER: &str = "counter.handover";
 const STAND_IN_LINE: &str = "test.stand_in_line";
 const SERVE: &str = "test.serve_counter";
+const WAIT: &str = "test.wait_in_shop";
+const LOCKED_OUT: &str = "test.locked_out";
 
-/// Anstehen an der Theke und Bedienen, beide nie Kandidaten der Aktionswahl.
+/// Anstehen an der Theke, Bedienen, Warten ohne Slot und ein Weg zur Bäckerei
+/// mit offener Kompensation, nie Kandidaten der Aktionswahl.
 const TASKS: &str = r#"
 #![enable(implicit_some)]
 TasksFile(
@@ -55,6 +58,27 @@ TasksFile(
                 Interact(id: "counter.handover", at: "$counter"),
             ],
             max_duration: Minutes(120),
+        ),
+        Task(
+            id: "test.wait_in_shop",
+            inputs: ["counter"],
+            advertises: { "duty": 40 },
+            allowed_in: ["eat"],
+            steps: [
+                Wait(until: ObjectFlag("$counter", "broken", true), timeout: Minutes(60)),
+            ],
+            max_duration: Minutes(120),
+        ),
+        Task(
+            id: "test.locked_out",
+            inputs: ["tap", "shop"],
+            advertises: { "hunger": 40 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "faucet.drink", at: "$tap", compensate: Test("$tap")),
+                Interact(id: "test.breakfast", at: "$shop", discharges: ["$tap"]),
+            ],
+            max_duration: Hours(3),
         ),
     ],
 )
@@ -284,6 +308,12 @@ fn len_mm(a: [i32; 3], b: [i32; 3]) -> u64 {
     LegPath::new(SimTime(0), 1, vec![a, b], vec![None], None, None).total_mm()
 }
 
+fn step_all(sim: &mut SimWorld, ticks: u64) {
+    for _ in 0..ticks {
+        sim.step();
+    }
+}
+
 /// Läuft bis `until` und prüft in jedem Tick: Der Körper springt nicht.
 fn step_smoothly(sim: &mut SimWorld, mut until: impl FnMut(&SimWorld) -> bool) {
     let limit = sim.now() + SimTime::TICKS_PER_HOUR;
@@ -358,7 +388,7 @@ fn start_am_koerper() {
     let stopped = body(&sim);
     assert_eq!((stopped.leg.as_ref(), stopped.tile), (None, street));
     quiet(&mut sim, ID, entity);
-    sim.step();
+    step_all(&mut sim, 3 * REST_CHECK_TICKS);
     assert_eq!(body(&sim), stopped);
 
     // Ins Bad: zurück durch die Haustür, dann durch die Badtür.
@@ -1429,6 +1459,215 @@ fn volle_schlange() {
     sim.step();
     step_smoothly(&mut sim, |s| body(s).leg.is_none());
     assert_eq!(body(&sim).pos_mm, standpoint(&sim, p.bakery));
+}
+
+/// Die Bäckerei wird abgeschlossen, während der Agent auf dem Weg zu ihr ist,
+/// und einen anderen Weg gibt es nicht: Der Task bricht mit `Unreachable` ab,
+/// seine Kompensation läuft genau einmal. Der Körper bleibt stehen, wo er ist,
+/// bis zur nächsten Aufgabe, und die Simulation bleibt gleich.
+#[test]
+fn verschlossen_ohne_umweg() {
+    let run = |full: bool| {
+        let (mut sim, entity, p) = fixture(StraightBackend::default(), |_, _| ());
+        let tap = object_id("ai_test", "tap");
+        sim.spawn_object(tap, "faucet", p.living).unwrap();
+        if full {
+            sim.set_full_for_test(ID).unwrap();
+        }
+        let choice = TaskChoice {
+            task_id: LOCKED_OUT.into(),
+            bindings: BTreeMap::from([
+                ("tap".to_owned(), Binding::Object(tap)),
+                ("shop".to_owned(), Binding::Place(p.bakery)),
+            ]),
+            first_target: None,
+        };
+        let access = agent_access(sim.world(), entity);
+        let outcome = begin_task(sim.world_mut(), ID, entity, choice, &access);
+        assert!(matches!(outcome, BeginOutcome::Interacting { .. }));
+        while !travels_to(&sim, entity, p.street) {
+            sim.step();
+        }
+        step_all(&mut sim, 40);
+        sim.set_place_locked(p.bakery, true);
+        let before = full.then(|| body(&sim));
+        while sim.world().get::<CurrentTask>(entity).is_some() {
+            sim.step();
+        }
+        quiet(&mut sim, ID, entity);
+        let events = sim.drain_task_events();
+        let count = |f: fn(&TaskEventKind) -> bool| events.iter().filter(|e| f(&e.kind)).count();
+        let aborted = |k: &_| matches!(k, TaskEventKind::Aborted(AbortReason::Unreachable));
+        let compensated = |k: &_| matches!(k, TaskEventKind::CompensationRan { .. });
+        assert_eq!((count(aborted), count(compensated)), (1, 1), "{events:?}");
+
+        let stopped = full.then(|| body(&sim));
+        step_all(&mut sim, 5 * REST_CHECK_TICKS);
+        if let Some(stopped) = stopped {
+            assert!(before.unwrap().leg.is_some());
+            assert_eq!(stopped.leg, None);
+            assert_eq!(body(&sim), stopped);
+            let stats = sim.nav_stats();
+            assert_eq!((stats.idle, stats.sidesteps, stats.stuck()), (0, 0, 0));
+        }
+        sim.run_until(SimTime::at(0, 9, 0), true);
+        sim.state_hash_masked()
+    };
+    assert_eq!(run(true), run(false));
+}
+
+/// Geht der Agent gerade nach `place`?
+fn travels_to(sim: &SimWorld, entity: Entity, place: PlaceId) -> bool {
+    let task = sim.world().get::<CurrentTask>(entity);
+    task.is_some_and(|t| matches!(t.phase, TaskPhase::Travelling { next, .. } if next == place))
+}
+
+/// Die ersten `n` Agenten ab 1000 mit demselben Standpunkt in der Bäckerei, und
+/// dieser. Mitten im Raum, damit rundum Platz ist.
+fn same_standpoint(p: &Places, n: usize) -> ([i32; 3], Vec<AgentId>) {
+    let geo = geometry(p);
+    let bakery = geo.place(p.bakery).unwrap();
+    let home = [8_000, 0, 2_000];
+    let ids = (1_000..).map(AgentId);
+    let same = ids.filter(|&id| standpoint_mm(id, bakery) == home);
+    (home, same.take(n).collect())
+}
+
+/// Stellt untätige Agenten mit Körper in die Bäckerei, in dieser Reihenfolge.
+fn idlers(sim: &mut SimWorld, p: &Places, ids: &[AgentId]) -> Vec<Entity> {
+    let known = home_known(sim);
+    let spawn = |&id: &AgentId| {
+        let entity = sim.spawn_agent(id);
+        sim.place_agent(entity, p.bakery, known.clone());
+        set_needs(sim, entity, &[]);
+        quiet(sim, id, entity);
+        sim.set_full_for_test(id).unwrap();
+        entity
+    };
+    ids.iter().map(spawn).collect()
+}
+
+fn points(sim: &SimWorld, ids: &[AgentId]) -> Vec<[i32; 3]> {
+    ids.iter().map(|&id| sim.body(id).unwrap().pos_mm).collect()
+}
+
+/// Mehrere Untätige mit demselben Standpunkt: Der mit der kleinsten `AgentId`
+/// bleibt, die übrigen weichen je einmal aus. Danach halten alle Abstand, und
+/// eine Stunde lang rührt sich keiner mehr.
+#[test]
+fn gleicher_standpunkt_weicht_aus() {
+    for n in [2, 5] {
+        let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+        let (home, ids) = same_standpoint(&p, n);
+        // Wer zuerst da ist, zählt nicht.
+        let arrived: Vec<AgentId> = ids.iter().rev().copied().collect();
+        idlers(&mut sim, &p, &arrived);
+        assert_eq!(points(&sim, &ids), vec![home; n]);
+        step_all(&mut sim, 3 * REST_CHECK_TICKS);
+        let at = points(&sim, &ids);
+        assert_eq!(at[0], home);
+        for (i, a) in at.iter().enumerate() {
+            assert!(len_mm(*a, home) <= SIDE_RADIUS_MM as u64, "{at:?}");
+            for b in &at[..i] {
+                assert!(len_mm(*a, *b) >= REST_GAP_MM as u64, "{at:?}");
+            }
+        }
+        step_all(&mut sim, SimTime::TICKS_PER_HOUR);
+        assert_eq!(points(&sim, &ids), at);
+        let stats = sim.nav_stats();
+        assert_eq!(stats.sidesteps, n as u64 - 1);
+        assert_eq!((stats.crowded, stats.idle, stats.stuck()), (0, 0, 0));
+    }
+}
+
+/// Wer etwas tut oder nach einem Abbruch abseits der Ruhepunkte steht, rührt
+/// sich nicht. Ihm weicht ein Untätiger auch mit kleinerer `AgentId` aus.
+#[test]
+fn untaetiger_weicht_stehenden_aus() {
+    fn run(change: impl Fn(&mut SimWorld, AgentId, Entity, [i32; 3])) -> (bool, bool) {
+        let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+        let (home, ids) = same_standpoint(&p, 2);
+        let entities = idlers(&mut sim, &p, &ids);
+        change(&mut sim, ids[1], entities[1], home);
+        let before = points(&sim, &ids)[1];
+        step_all(&mut sim, 3 * REST_CHECK_TICKS);
+        let at = points(&sim, &ids);
+        assert!(len_mm(at[0], at[1]) >= REST_GAP_MM as u64, "{at:?}");
+        assert_eq!(sim.nav_stats().sidesteps, 1);
+        (at[0] == home, at[1] == before)
+    }
+    let waits = |sim: &mut SimWorld, id, entity, _| {
+        let counter = Binding::Object(object_id("ai_test", "counter"));
+        let _ = begin_task_as(sim, (id, entity), WAIT, "counter", counter);
+        assert!(sim.world().get::<CurrentTask>(entity).is_some());
+    };
+    let stand = |sim: &mut SimWorld, entity, [x, y, z]: [i32; 3]| {
+        let tile = sim.world().get::<Body>(entity).unwrap().tile;
+        let body = Body::standing([x, y, z], 0, tile);
+        sim.world_mut().entity_mut(entity).insert(body);
+    };
+    let stranded = |sim: &mut SimWorld, _, entity, [x, y, z]: [i32; 3]| {
+        stand(sim, entity, [x + 130, y, z - 70]);
+    };
+    // Gegenprobe: An einem Ruhepunkt weicht der mit der größeren `AgentId`.
+    let rests = |sim: &mut SimWorld, _, entity, [x, y, z]: [i32; 3]| {
+        stand(sim, entity, [x + 250, y, z - 250]);
+    };
+    assert_eq!(run(waits), (false, true));
+    assert_eq!(run(stranded), (false, true));
+    assert_eq!(run(rests), (true, false));
+}
+
+/// Ausgewichen wird nur an einen Punkt, zu dem ein Weg führt. Gibt es keinen,
+/// bleibt der Agent stehen; das zählt.
+#[test]
+fn ausweichen_nur_auf_dem_netz() {
+    let run = |cut_off: Vec<[i32; 4]>| {
+        let backend = StraightBackend {
+            cut_off,
+            ..Default::default()
+        };
+        let (mut sim, _, p) = fixture(backend, |_, _| ());
+        let (home, ids) = same_standpoint(&p, 2);
+        idlers(&mut sim, &p, &ids);
+        step_all(&mut sim, 3 * REST_CHECK_TICKS / 2);
+        let at = points(&sim, &ids)[1];
+        let stats = sim.nav_stats();
+        let moved = [at[0] - home[0], at[2] - home[2]];
+        (moved, stats.sidesteps, stats.crowded > 0)
+    };
+    assert_eq!(run(vec![]), ([-500, -500], 1, false));
+    // Links hinten ist zu, dann ganz hinten, dann rundum.
+    let near = [7_100, 1_100, 7_600, 1_600];
+    assert_eq!(run(vec![near]), ([500, -500], 1, false));
+    let back = [6_900, 900, 9_100, 1_600];
+    assert_eq!(run(vec![back]), ([-500, 500], 1, false));
+    let sides = [
+        back,
+        [6_900, 1_500, 7_600, 3_100],
+        [8_400, 1_500, 9_100, 3_100],
+        [7_500, 2_400, 8_500, 3_100],
+    ];
+    assert_eq!(run(sides.to_vec()), ([0, 0], 0, true));
+}
+
+/// Steht am Standpunkt schon jemand, geht auch der mit der kleineren `AgentId`
+/// vom Slot gleich zu einem freien Ruhepunkt.
+#[test]
+fn vom_slot_zum_freien_ruhepunkt() {
+    let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+    let (home, ids) = same_standpoint(&p, 2);
+    let entities = idlers(&mut sim, &p, &ids);
+    let mut at_counter = Body::standing([7_000, 0, 1_000], 18_000, Some(tile(p.bakery)));
+    at_counter.at_slot = Some(COUNTER_SLOT);
+    sim.world_mut().entity_mut(entities[0]).insert(at_counter);
+    step_all(&mut sim, 1);
+    let leg = sim.body(ids[0]).unwrap().leg.clone().unwrap();
+    assert_eq!(leg.points_mm.last(), Some(&[7_500, 0, 1_500]));
+    step_all(&mut sim, 5 * REST_CHECK_TICKS);
+    assert_eq!(points(&sim, &ids), [[7_500, 0, 1_500], home]);
+    let stats = sim.nav_stats();
+    assert_eq!((stats.idle, stats.sidesteps, stats.crowded), (1, 0, 0));
 }
 
 /// Der Nächste belegt den Slot, den ein Untätiger gerade frei gemacht hat: Nie

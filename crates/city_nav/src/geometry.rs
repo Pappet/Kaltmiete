@@ -85,6 +85,19 @@ impl NavPlace {
             rect_mm: self.rect_mm,
         }
     }
+
+    /// Hält `p` im Grundriss so viel Abstand zum Rand und zu den gesperrten
+    /// Flächen wie ein Standpunkt ([`STANDPOINT_MARGIN_MM`],
+    /// [`STANDPOINT_CLEARANCE_MM`])?
+    pub fn has_room_at(&self, [x, _, z]: [i32; 3]) -> bool {
+        let inside = |[x0, z0, x1, z1]: [i32; 4], margin: i32| {
+            (x0 + margin..=x1 - margin).contains(&x) && (z0 + margin..=z1 - margin).contains(&z)
+        };
+        // Genau im Abstand ist frei, wie beim Standpunkt.
+        let mut blocked = self.blocked_mm.iter();
+        inside(self.rect_mm, STANDPOINT_MARGIN_MM)
+            && !blocked.any(|&b| inside(b, 1 - STANDPOINT_CLEARANCE_MM))
+    }
 }
 
 /// Körperhaltung an einem Slot. Eigener Typ, weil `city_nav` nicht von
@@ -379,6 +392,22 @@ mod tests {
                 .iter()
                 .all(|p| p[1] == 80 && (1..=reach).contains(&key(p).0))
         );
+    }
+
+    /// Rand 500 mm, gesperrte Fläche 300 mm, genau im Abstand ist frei. Ein
+    /// Standpunkt, der nicht auf die Mitte zurückfällt, hat immer Platz.
+    #[test]
+    fn room_like_a_standpoint() {
+        let stairs = vec![[9_500, -7_710, 11_900, -4_310]];
+        let hall = place(9, [8_000, -12_000, 12_000, 0], 0, stairs);
+        let at = |x, z| hall.has_room_at([x, 0, z]);
+        assert!(at(8_500, -11_500) && at(11_500, -500));
+        assert!(!at(8_499, -11_500) && !at(8_500, -11_501));
+        assert!(!at(11_501, -500) && !at(11_500, -499));
+        assert!(at(9_200, -6_000) && !at(9_201, -6_000));
+        assert!(at(10_000, -4_010) && !at(10_000, -4_011));
+        assert!(at(10_000, -8_010) && !at(10_000, -8_009));
+        assert!((0..500).all(|a| hall.has_room_at(standpoint_mm(AgentId(a), &hall))));
     }
 
     #[test]
