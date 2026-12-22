@@ -195,7 +195,7 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
     println!("untätig {idle}, davon neben dem Standpunkt {beside}, unterwegs im Tick {moving}");
     assert!(hidden > 0 && stairs > 0 && sitting > 0 && apart > 0 && idle > 0);
     // Neben dem Standpunkt zu stehen ist die Ausnahme.
-    assert!(moving > 0 && beside * 4 < idle, "{beside} von {idle}");
+    assert!(moving > 0 && beside * 10 < idle, "{beside} von {idle}");
 }
 
 /// Haltung je Slot: Wer steht oder kniet, bleibt aufrecht; nur Sitzen und

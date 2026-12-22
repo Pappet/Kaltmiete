@@ -533,8 +533,8 @@ impl SimWorld {
 
     /// Weg `from → to` des Agenten `id` ab seinem Standpunkt, mit der Dauer
     /// `ticks` und ohne Tempo-Klemme, dazu die Zahl der Ersatzstrecken und der
-    /// versetzten Enden. `None` ohne Körperweg (Tram, Ort ohne Kachel). Nur für Tests (Feature
-    /// `test-hooks`).
+    /// versetzten Enden. `None` ohne Körperweg (Tram, Ort ohne Kachel). Nur für
+    /// Tests (Feature `test-hooks`).
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn leg_path_for_test(
         &self,
@@ -545,6 +545,14 @@ impl SimWorld {
         ticks: u64,
     ) -> Option<(crate::body::LegPath, u64, u64)> {
         crate::nav::hooks::measured_leg(&self.world, id, (from, to), end, ticks)
+    }
+
+    /// Alle Punkte, an denen der Agent `id` in `place` untätig warten darf, der
+    /// Standpunkt zuerst. `None` ohne Kachel. Nur für Tests (Feature
+    /// `test-hooks`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn rest_points_for_test(&self, id: AgentId, place: PlaceId) -> Option<Vec<[i32; 3]>> {
+        crate::nav::hooks::rest_points(&self.world, id, place)
     }
 
     /// Schaltet das Protokoll der Aktionswahl ein oder aus. Ändert weder

@@ -75,6 +75,17 @@ pub enum LegEnd {
     Rest([i32; 3]),
 }
 
+/// Grundriss eines Weltpunkts.
+const fn plan([x, _, z]: [i32; 3]) -> [i32; 2] {
+    [x, z]
+}
+
+/// Quadrat des waagerechten Abstands.
+fn plan_distance2(a: [i32; 3], b: [i32; 3]) -> u64 {
+    let [dx, dz] = [0, 2].map(|k| u64::from(a[k].abs_diff(b[k])));
+    dx * dx + dz * dz
+}
+
 /// Navigation der Welt: Geometrie und die daraus gebauten Netze. Abgeleitet,
 /// geht nicht in den Hash ein.
 #[derive(Resource)]
@@ -123,14 +134,15 @@ pub struct NavStats {
     /// Aufstufen unterwegs auch mehr, denn der Rest der Zeit reicht dann oft
     /// nicht für den ganzen Weg.
     pub max_lag_ticks: u64,
-    /// Stücke ohne Weg des Backends, gerade ersetzt.
+    /// Stücke ohne Weg des Backends, gerade ersetzt, auch wenn nur das letzte
+    /// Stück durch eine Tür fehlt.
     pub fallbacks: u64,
     /// Körper ohne Weg zu ihrem Ort, die umgesetzt wurden.
     pub resyncs: u64,
     /// Wege, deren Task endete, bevor der Körper ankam.
     pub cut_short: u64,
-    /// Anfänge und Ziele, die unerreichbar waren und durch einen begehbaren
-    /// Punkt daneben ersetzt wurden.
+    /// Zugangspunkte und Ziele, die unerreichbar waren und durch einen
+    /// begehbaren Punkt daneben ersetzt wurden.
     pub displaced: u64,
     /// Wege einer Kante, auf denen der Körper mehr als [`LATE_TICKS`] nach der
     /// Simulation ankommt.
@@ -280,39 +292,48 @@ impl Nav {
     /// [`SIDE_RADIUS_MM`] von `center` entfernt: erst der nächste zu `center`,
     /// dann die zu den Ausweichpunkten ([`side_points`]).
     fn around(&self, tile: TileId, center: [i32; 3]) -> impl Iterator<Item = [i32; 3]> + '_ {
-        let reach = u64::from(SIDE_RADIUS_MM.unsigned_abs()).pow(2);
+        let reach = u64::from(SIDE_RADIUS_MM.unsigned_abs());
         std::iter::once(center)
             .chain(side_points(center))
             .filter_map(move |p| self.nearest(tile, p))
-            .filter(move |&[x, _, z]| {
-                let [dx, dz] = [(x, center[0]), (z, center[2])].map(|(a, b)| a.abs_diff(b));
-                u64::from(dx).pow(2) + u64::from(dz).pow(2) <= reach
-            })
+            .filter(move |&p| plan_distance2(p, center) <= reach * reach)
     }
 
-    /// Darf jemand mit dem Standpunkt `home` auch an `p` warten? Dort muss
-    /// Platz sein wie an einem Standpunkt, und der Weg dorthin gerade: Sonst
-    /// läge der Punkt hinter einem Möbel.
-    fn may_rest(&self, place: &NavPlace, home: [i32; 3], p: [i32; 3]) -> bool {
-        let path = || self.inner_points(place.tile, home, p);
-        p == home || place.has_room_at(p) && path().is_some_and(|inner| inner.is_empty())
+    /// Ruhepunkte eines Untätigen mit dem Standpunkt `home`, für die `free` gilt,
+    /// der nächste zuerst: `home` und die Rasterpunkte daneben
+    /// ([`side_points`]), die auf dem Netz liegen, Platz haben wie ein
+    /// Standpunkt und von `home` gerade erreichbar sind. Sonst läge der Punkt
+    /// hinter einem Möbel. Das Netz fragt die Suche zuletzt, denn jede Frage
+    /// dekodiert die Kachel.
+    fn rest_points<'a>(
+        &'a self,
+        place: &'a NavPlace,
+        home: [i32; 3],
+        free: impl Fn([i32; 3]) -> bool + Copy + 'a,
+    ) -> impl Iterator<Item = [i32; 3]> + 'a {
+        let on_mesh = move |p: [i32; 3]| {
+            let near = self.nearest(place.tile, p)?;
+            (plan(near) == plan(p)).then_some(near)
+        };
+        let beside = side_points(home)
+            .filter(move |&p| place.has_room_at(p) && free(p))
+            .filter_map(on_mesh)
+            .filter(move |&p| self.is_straight(place.tile, home, p));
+        std::iter::once(home)
+            .filter(move |&p| free(p))
+            .chain(beside)
     }
 
     /// Ruht jemand, der untätig an `p` steht? Sonst ließ ihn ein Abbruch auf
     /// der Kante dort stehen.
-    fn is_rest_point(&self, agent: AgentId, place: &NavPlace, p: [i32; 3]) -> bool {
-        let home = self.standpoint(agent, place);
-        p == home || self.around(place.tile, home).any(|q| q == p) && self.may_rest(place, home, p)
+    fn is_rest_point(&self, place: &NavPlace, home: [i32; 3], p: [i32; 3]) -> bool {
+        let beside = || side_points(home).any(|q| plan(q) == plan(p)) && place.has_room_at(p);
+        p == home || beside() && self.is_straight(place.tile, home, p)
     }
 
-    /// Standpunkt des Agenten, sonst der nächste Punkt daneben, der
-    /// [`REST_GAP_MM`] Abstand zu allen in `taken` hält.
-    fn rest_point(&self, agent: AgentId, place: &NavPlace, taken: &[Standing]) -> Option<[i32; 3]> {
-        let home = self.standpoint(agent, place);
-        std::iter::once(home)
-            .chain(self.around(place.tile, home))
-            .filter(|&p| !taken.iter().any(|t| t.is_near(p)))
-            .find(|&p| self.may_rest(place, home, p))
+    fn is_straight(&self, tile: TileId, a: [i32; 3], b: [i32; 3]) -> bool {
+        self.inner_points(tile, a, b)
+            .is_some_and(|inner| inner.is_empty())
     }
 
     /// Weg in einer Kachel ohne seine Endpunkte.
@@ -389,10 +410,15 @@ impl Nav {
 
         let mut path = PathBuilder::new(self, start.pos_mm);
         path.leave_body(&start, &stages[0]);
-        for stage in stages {
+        for (i, stage) in stages.iter().enumerate() {
             match stage {
-                Stage::Walk { tile, targets } => path.walk(tile, &targets),
-                Stage::Fixed(p) => path.line(p, None),
+                // Auf eine Tür folgt der Weg dahinter, auf das Endstück zum
+                // Slot nichts mehr.
+                Stage::Walk { tile, targets } => {
+                    let crosses = matches!(stages[i + 1..], [Stage::Fixed(_), _, ..]);
+                    path.walk(*tile, targets, crosses);
+                }
+                Stage::Fixed(p) => path.line(*p, None),
             }
         }
         let PathBuilder {
@@ -545,21 +571,24 @@ impl<'a> PathBuilder<'a> {
     }
 
     /// Auf dem Netz von `tile` zum ersten erreichbaren Ziel. Ist keins
-    /// erreichbar, zu einem Punkt neben dem ersten; geht auch das nicht, gerade
-    /// zum ersten (beides gezählt).
-    fn walk(&mut self, tile: TileId, targets: &[[i32; 3]]) {
+    /// erreichbar, zu einem Punkt neben dem ersten (gezählt); geht auch das
+    /// nicht, gerade zum ersten. Das ist eine Ersatzstrecke, ebenso ein Punkt
+    /// neben einer Tür (`crosses`): Von dort geht es ohne Netz durch das, was
+    /// die Tür versperrt.
+    fn walk(&mut self, tile: TileId, targets: &[[i32; 3]], crosses: bool) {
         let from = self.at();
         let path_to = |t| Some((self.nav.inner_points(tile, from, t)?, t));
         let mut found = targets.iter().copied().find_map(path_to);
         if found.is_none() {
             found = self.nav.around(tile, targets[0]).find_map(path_to);
-            self.displaced += u64::from(found.is_some());
+            if found.is_some() && !crosses {
+                self.displaced += 1;
+            } else {
+                self.fallbacks += 1;
+                self.fallback_in = Some(tile);
+            }
         }
-        let (inner, target) = found.unwrap_or_else(|| {
-            self.fallbacks += 1;
-            self.fallback_in = Some(tile);
-            (Vec::new(), targets[0])
-        });
+        let (inner, target) = found.unwrap_or_else(|| (Vec::new(), targets[0]));
         for p in inner {
             self.line(p, Some(tile));
         }
@@ -803,34 +832,18 @@ fn is_idle(world: &World, entity: Entity) -> bool {
             .is_none_or(|lod| lod.next_wake != next)
 }
 
-/// Wo ein anderer Körper steht oder als Untätiger gleich stehen wird.
-struct Standing {
-    agent: AgentId,
-    entity: Entity,
-    at: [i32; 3],
-}
-
-impl Standing {
-    /// Weniger als [`REST_GAP_MM`] von `p` entfernt?
-    fn is_near(&self, p: [i32; 3]) -> bool {
-        let gap = u64::from(REST_GAP_MM.unsigned_abs());
-        let apart2 = (0..3).map(|k| u64::from(self.at[k].abs_diff(p[k])).pow(2));
-        apart2.sum::<u64>() < gap * gap
-    }
-}
-
-/// Alle Körper in `tile` außer dem von `id`: Wer steht, mit seinem Punkt, auch
-/// am Slot; ein Untätiger auf dem Weg zu einem Ruhepunkt mit diesem. Wer sonst
-/// unterwegs ist, zählt nicht.
+/// Wo die anderen Körper in `tile` stehen: Wer steht, zählt mit seinem Punkt,
+/// auch am Slot; ein Untätiger auf dem Weg zu einem Ruhepunkt mit diesem. Wer
+/// sonst unterwegs ist, zählt nicht.
 fn standing_in(
     world: &World,
     bodies: &[(AgentId, Entity)],
     id: AgentId,
     tile: TileId,
-) -> Vec<Standing> {
+) -> Vec<[i32; 3]> {
     let others = bodies.iter().filter(|&&(other, _)| other != id);
     others
-        .filter_map(|&(agent, entity)| {
+        .filter_map(|&(_, entity)| {
             let body = world.get::<Body>(entity)?;
             let (at, on) = match &body.leg {
                 None => (body.pos_mm, body.tile),
@@ -839,7 +852,7 @@ fn standing_in(
                     (*leg.points_mm.last().filter(|_| resting)?, leg.end_tile)
                 }
             };
-            (on == Some(tile)).then_some(Standing { agent, entity, at })
+            (on == Some(tile)).then_some(at)
         })
         .collect()
 }
@@ -847,8 +860,8 @@ fn standing_in(
 /// Ein Untätiger verlässt seinen Slot sofort und geht zu einem freien
 /// Ruhepunkt, ohne freien zu seinem Standpunkt. Steht er schon an einem, prüft
 /// er alle [`REST_CHECK_TICKS`], ob ihm jemand zu nah steht, und weicht dann
-/// aus; ist nichts frei, bleibt er. Von zwei Ruhenden weicht nur der mit der
-/// größeren `AgentId`, und niemand kehrt zurück: So pendelt keiner.
+/// aus; ist nichts frei, bleibt er. Er geht nur dorthin, wo er zu allen Abstand
+/// hat, und kehrt nicht zurück: So pendelt keiner.
 ///
 /// Wen ein Abbruch auf der Kante stehen ließ, der rührt sich nicht. Ihm weichen
 /// alle aus wie jemandem, der etwas tut.
@@ -861,36 +874,28 @@ fn rest(world: &mut World, bodies: &[(AgentId, Entity)], id: AgentId, entity: En
         return;
     };
     let leaves_slot = bound_slot(body).is_some();
-    if !leaves_slot {
-        let checks = now.is_aligned(REST_CHECK_TICKS) && body.leg.is_none();
-        if !checks || body.tile != Some(here.tile) {
-            return;
-        }
+    if !leaves_slot && (body.leg.is_some() || !now.is_aligned(REST_CHECK_TICKS)) {
+        return;
     }
     let others = standing_in(world, bodies, id, here.tile);
-    if !leaves_slot {
-        let gives_way = |o: &Standing| {
-            o.agent > id
-                && is_unoccupied(world, o.entity)
-                && world.get::<Body>(o.entity).and_then(bound_slot).is_none()
-                && world.get::<Location>(o.entity).map(|l| l.place) == Some(place)
-                && nav.is_rest_point(o.agent, here, o.at)
-        };
-        let crowds = |o: &Standing| o.is_near(body.pos_mm) && !gives_way(o);
-        if !others.iter().any(crowds) || !nav.is_rest_point(id, here, body.pos_mm) {
-            return;
-        }
+    let gap = u64::from(REST_GAP_MM.unsigned_abs());
+    let free = |p| others.iter().all(|&o| plan_distance2(o, p) >= gap * gap);
+    if !leaves_slot && free(body.pos_mm) {
+        return;
     }
-    let free = nav.rest_point(id, here, &others);
     let home = nav.standpoint(id, here);
-    if free.is_none() {
+    if !leaves_slot && !nav.is_rest_point(here, home, body.pos_mm) {
+        return;
+    }
+    let point = nav.rest_points(here, home, &free).next();
+    if point.is_none() {
         world.resource_mut::<NavStats>().crowded += 1;
     }
     let count: fn(&mut NavStats) -> &mut u64 = match leaves_slot {
         true => |stats| &mut stats.idle,
         false => |stats| &mut stats.sidesteps,
     };
-    if let Some(point) = free.or(leaves_slot.then_some(home)) {
+    if let Some(point) = point.or(leaves_slot.then_some(home)) {
         walk_inside(world, id, entity, place, LegEnd::Rest(point), count);
     }
 }
@@ -954,7 +959,9 @@ pub(crate) fn halt(world: &mut World, entity: Entity) {
 /// feststeht oder sich ändert. Wer nichts zu tun hat, macht seinen Slot frei
 /// und wartet an einem Ruhepunkt ([`rest`]), möglichst dort, wo ihn auch LOD 2
 /// zeigt. Untätige sehen, wo andere stehen: Deshalb rücken erst alle vor, dann
-/// entscheiden sie nach `AgentId`, und jeder sieht die Ziele der vorigen.
+/// entscheiden sie, die größte `AgentId` zuerst, und jeder sieht die Ziele der
+/// vorigen. Von zwei Untätigen weicht so der mit der größeren, und findet er
+/// keinen Platz, der andere.
 pub(crate) fn advance_bodies(world: &mut World) {
     if world.resource::<FullCount>().0 == 0 {
         return;
@@ -965,7 +972,7 @@ pub(crate) fn advance_bodies(world: &mut World) {
     for &(_, entity) in &agents {
         with_body(world, entity, |_, _, _, _| ());
     }
-    for &(id, entity) in &agents {
+    for &(id, entity) in agents.iter().rev() {
         if let Some((queue, slot)) = waiting_place(world, id, entity) {
             walk_to_slot(world, id, entity, queue, &slot);
         } else if is_idle(world, entity) {

@@ -53,3 +53,11 @@ pub(crate) fn measured_leg(
     let built = nav.build_leg(id, &body, (from, to), end, now, |_| ticks)?;
     Some((built.leg, built.fallbacks, built.displaced))
 }
+
+/// Alle Ruhepunkte des Agenten in `place`, in der Reihenfolge der Suche.
+pub(crate) fn rest_points(world: &World, id: AgentId, place: PlaceId) -> Option<Vec<[i32; 3]>> {
+    let nav = world.get_resource::<Nav>()?;
+    let place = nav.geometry.place(place)?;
+    let home = nav.standpoint(id, place);
+    Some(nav.rest_points(place, home, |_| true).collect())
+}

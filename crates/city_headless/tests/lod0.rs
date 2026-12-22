@@ -67,6 +67,9 @@ const REST_GAP_MM: f64 = 600.0;
 const REST_RADIUS_MM: f64 = 1_000.0;
 /// So lange dürfen zwei näher beieinander stehen: bis zur nächsten Prüfung.
 const MAX_CLOSE_TICKS: u64 = 48;
+/// So lange darf jemand im ungestörten Lauf nach einem Abbruch auf der Kante
+/// stehen (2 s bei 1×; gemessen 1 Tick).
+const MAX_STRANDED_TICKS: u64 = 48;
 /// Größte Höhenabweichung eines Körpers vom Boden bzw. von der Rampe (0036).
 const MAX_HEIGHT_MM: i32 = 80;
 
@@ -169,12 +172,12 @@ impl City {
     fn is_rest_point(&self, place: PlaceId, home: [i32; 3], p: [i32; 3]) -> bool {
         let place = self.geo.place(place).unwrap();
         let [home2, p2] = [home, p].map(|[x, _, z]| [x, z]);
-        // Der Rasterpunkt, zu dem `p` gehört, kann neben dem Netz liegen.
-        let on_raster = || side_points(home).any(|q| self.nearest(place.tile, q) == p);
+        let on_raster = || side_points(home).any(|[x, _, z]| [x, z] == p2);
         p == home
             || dist([home[0], 0, home[2]], [p[0], 0, p[2]]) <= REST_RADIUS_MM
                 && place.has_room_at(p)
                 && self.views[&place.tile].segment_walkable(home2, p2)
+                && self.nearest(place.tile, p) == p
                 && on_raster()
     }
 
@@ -503,9 +506,11 @@ struct Walk {
     stranded: Vec<Stranded>,
     stranded_now: BTreeMap<AgentId, usize>,
     /// Ticks in Folge, die ein Ruhender näher als [`REST_GAP_MM`] bei einem
-    /// anderen Körper steht, und das längste Mal.
+    /// anderen Körper steht, und das längste Mal. Eine Suche ohne freien Punkt
+    /// (`crowded`) beginnt die Zählung neu.
     close: BTreeMap<[AgentId; 2], u64>,
     max_close: u64,
+    crowded: u64,
     /// Ankünfte ohne Körperweg: Agent, alter und neuer Ort.
     rides: Vec<(SimTime, AgentId, PlaceId, PlaceId)>,
     /// Netz-Segmente aller Wege und feste Stücke (Treppe, Slot, zurück aufs
@@ -556,6 +561,7 @@ impl Walk {
             stranded_now: BTreeMap::new(),
             close: BTreeMap::new(),
             max_close: 0,
+            crowded: 0,
             rides: Vec::new(),
             segments: 0,
             fixed: [0; 3],
@@ -762,11 +768,14 @@ impl Walk {
         }
         let longest = close.values().copied().max().unwrap_or(0);
         self.max_close = self.max_close.max(longest);
-        if self.stats().crowded == 0 {
-            for (&[id, other], &ticks) in &close {
-                if ticks == MAX_CLOSE_TICKS + 1 {
-                    double.push((id, format!("steht zu lange zu nah an {other:?}")));
-                }
+        let crowded = self.stats().crowded;
+        if crowded > self.crowded {
+            self.crowded = crowded;
+            close.clear();
+        }
+        for (&[id, other], &ticks) in &close {
+            if ticks == MAX_CLOSE_TICKS + 1 {
+                double.push((id, format!("steht zu lange zu nah an {other:?}")));
             }
         }
         self.close = close;
@@ -1460,6 +1469,10 @@ fn tempo_im_lauf() {
         println!("{a} | {b} | {n}");
     }
     walk.print_resting();
+    // Ungestört hat jeder nach einem Abbruch gleich eine neue Aufgabe.
+    let long = |s: &&Stranded| s.until - s.from >= MAX_STRANDED_TICKS;
+    let stuck: Vec<_> = walk.stranded.iter().filter(long).collect();
+    assert!(stuck.is_empty(), "lange gestrandet: {stuck:#?}");
     let stats = walk.stats();
     assert!(!walk.idle.is_empty(), "kein Untätiger verlässt seinen Slot");
     assert_eq!(stats.edges, walk.edges.len() as u64);
@@ -1820,6 +1833,92 @@ fn aufgestuft_unterwegs() {
         "{worst:.0}"
     );
     assert!(lod.max_promote_offset_mm <= 1_500);
+}
+
+/// Wo Untätige warten dürfen, für jeden Bewohner an jedem Ort: Die Punkte der
+/// Simulation sind genau die, die auch der Beobachter gelten lässt. Neben einem
+/// besetzten Standpunkt ist immer einer frei.
+#[test]
+fn ruhepunkte_ueberall() {
+    let c = city();
+    let sim = c.world_with_nav();
+    let (mut all, mut fewest) = (0, usize::MAX);
+    for place in &c.geo.places {
+        for id in all_agents(&sim) {
+            let (home, what) = (c.standpoint(id, place.place), c.key(place.place));
+            let found = sim.rest_points_for_test(id, place.place).unwrap();
+            // Der Weg dorthin ist gerade. Das Netz knickt ihn an manchen Ecken
+            // auch, wo die Sichtlinie frei wäre; solche Punkte entfallen.
+            let direct = |p: [i32; 3]| {
+                let (mesh, ends) = (&c.meshes[&place.tile], [home, p].map(mm_to_world));
+                let path = GridBackend.find_path(mesh, ends[0], ends[1], &c.geo.agent);
+                path.is_some_and(|path| path.points.len() == 2)
+            };
+            let on_mesh = side_points(home).map(|p| c.nearest(place.tile, p));
+            let allowed = on_mesh.filter(|&p| c.is_rest_point(place.place, home, p) && direct(p));
+            let expected: BTreeSet<[i32; 3]> = allowed.chain([home]).collect();
+            assert_eq!(found[0], home);
+            assert_eq!(BTreeSet::from_iter(found.clone()), expected, "{id} {what}");
+            assert_eq!(found.len(), expected.len());
+            let free = found.iter().filter(|&&p| dist(home, p) >= REST_GAP_MM);
+            fewest = fewest.min(free.count());
+            all += found.len();
+        }
+    }
+    println!("{all} Ruhepunkte, mindestens {fewest} neben einem besetzten Standpunkt frei");
+    assert!(fewest > 0);
+}
+
+/// Alle Bewohner untätig am selben Ort: Wer Platz findet, weicht aus, dann
+/// rührt sich keiner mehr. Der Ablauf bleibt der von LOD 2. Dazu die
+/// Rechenzeit der Ticks, in denen Untätige prüfen (nur Ausgabe).
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn voller_raum() {
+    let c = city();
+    for room in ["a_flat_1_bath", "b_stairs_0", "main_street", "a_cellar"] {
+        let place = c.geo.places.iter().find(|p| c.key(p.place) == room);
+        let place = place.unwrap().place;
+        let run = |full: bool| {
+            let mut sim = c.world_with_nav();
+            sim.run_until(SimTime::at(0, 3, 0), true);
+            for id in all_agents(&sim) {
+                sim.park_agent_for_test(id, place, SimTime::at(0, 6, 0));
+                if full {
+                    sim.set_full_for_test(id).unwrap();
+                }
+            }
+            let mut checks = Vec::new();
+            let mut sidesteps = Vec::new();
+            while sim.now() < SimTime::at(0, 4, 0) {
+                let check = sim.now().is_aligned(MAX_CLOSE_TICKS);
+                let start = Instant::now();
+                sim.step();
+                if check {
+                    checks.push(start.elapsed());
+                    sidesteps.push(sim.nav_stats().sidesteps);
+                }
+            }
+            if full {
+                let moved = sidesteps[sidesteps.len() - 1];
+                checks.sort_unstable();
+                println!(
+                    "{room}: {moved} von {} weichen aus, {} Suchen vergeblich, Prüftick p50 {:?}, \
+                     max {:?}",
+                    all_agents(&sim).len(),
+                    sim.nav_stats().crowded,
+                    checks[checks.len() / 2],
+                    checks[checks.len() - 1]
+                );
+                // Die erste Runde genügt; wer dann nichts fand, findet nie etwas.
+                assert_eq!(sidesteps[1], moved, "{room}");
+            }
+            let hash = sim.state_hash_masked();
+            sim.run_until(SimTime::at(0, 12, 0), true);
+            (hash, sim.state_hash_masked())
+        };
+        assert_eq!(run(true), run(false), "{room}");
+    }
 }
 
 /// Rechenzeit (nur Ausgabe): ein Agent drei Tage und alle Bewohner einen Tag
