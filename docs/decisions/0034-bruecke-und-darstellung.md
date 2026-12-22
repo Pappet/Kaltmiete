@@ -87,6 +87,22 @@ Portalpunkt).
 
     Neu erzeugen: `cargo test -p city_scene --test mini_lod2_slots -- --nocapture`.
 
+- **Nachtrag 2026-12-22, weiche Übergänge** (`city_view::glide`): Springt die Lage
+  eines Bewohners in der Szene weiter, als er in den seither gerechneten Ticks
+  gehen kann, gleitet er in 0,25 Echtsekunden vom letzten Bild zur neuen Stelle,
+  stehend, und endet genau auf der Szene. Das gilt für Ankunft und Aufbruch in
+  LOD 2 und für Gehende beim Wechsel der Stufe (Notiz 0040).
+  - Kapseln, Schilder und Folgekamera sehen dieselbe geglättete Lage. Die
+    Simulation und `city_scene` wissen davon nichts.
+  - **Zwischen zwei Aufgaben** ist jeder mindestens einen Tick ohne Task. Er
+    bleibt dann bis zu zwei Ticks, wo er war, statt zum Standpunkt und zurück zu
+    zucken. Von den 1 016 Sprüngen bleiben so 745 Übergänge und 6 harte Sprünge.
+  - **Kein Gleiten** über mehr als 6,5 m (die 6: vom Bett in die Küche derselben
+    Wohnung), in ein anderes Stockwerk, beim ersten Erscheinen, in Aufnahmen und
+    bei 120×. Dort springt also weiter jeder, der ankommt oder losgeht.
+  - Der Übergang ist gerade und kann durch Möbel führen, in einer Wohnung auch
+    durch eine Wand.
+
 - **Standpunkt** (`city_nav::motion::standpoint`): Mittelpunkt plus ein
   Versatz von höchstens 1,5 m je Achse auf einem Raster von 0,25 m, aus
   einem zustandslosen SplitMix64 über `(AgentId, PlaceId)`. Das ist kein

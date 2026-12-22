@@ -20,7 +20,8 @@
 //!   von `focus`); der Takt sendet ihn vor jedem Wechsel auf 1× und bei 1×, wenn
 //!   er Zelle oder Gebäude wechselt.
 //! - Nach dem Takt entsteht einmal je Frame die [`CurrentScene`] aus
-//!   `city_scene`; alle Darstellungssysteme lesen nur sie.
+//!   `city_scene`, und `glide` glättet darin Sprünge; alle Darstellungssysteme
+//!   lesen nur sie.
 
 use std::time::{Duration, Instant};
 
@@ -32,6 +33,7 @@ use city_scene::{Scene, SceneCounters, SceneLayout, scene, scene_time};
 use city_sim::{IntentError, SimWorld};
 
 use crate::focus::FocusWish;
+use crate::glide::{self, Glide};
 use crate::intent_log::{HASH_EVERY, IntentLog, LogEntry, OutgoingPose, ViewPose};
 
 /// Nanosekunden je Sekunde, Einheit des Akkus.
@@ -309,7 +311,7 @@ pub enum BridgeSet {
     Input,
     /// Takt der Simulation.
     Tick,
-    /// [`CurrentScene`] aus dem Zustand.
+    /// [`CurrentScene`] aus dem Zustand, Sprünge geglättet.
     Scene,
 }
 
@@ -320,6 +322,7 @@ pub struct BridgePlugin;
 impl Plugin for BridgePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CurrentScene>()
+            .init_resource::<Glide>()
             .configure_sets(
                 Update,
                 (BridgeSet::Input, BridgeSet::Tick, BridgeSet::Scene).chain(),
@@ -328,7 +331,9 @@ impl Plugin for BridgePlugin {
                 Update,
                 (
                     tick.in_set(BridgeSet::Tick),
-                    update_scene.in_set(BridgeSet::Scene),
+                    (update_scene, glide::soften)
+                        .chain()
+                        .in_set(BridgeSet::Scene),
                 ),
             );
     }

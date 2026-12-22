@@ -180,6 +180,10 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | 1–5, Leertaste, L, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | Q E, Mausrad, F1–F6, Bild↑/↓ (F R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
+**Wechsel des Zeitfaktors:** Wer etwas tut, bleibt bei jedem Zeitfaktor an seinem
+Platz. Wer im Zeitraffer ankommt oder losgeht, gleitet kurz zwischen Platz und
+Weg; bei 120× springt er.
+
 **Am Laptop ohne Maus:** Viele Systeme sperren das Touchpad, solange man tippt.
 Dann mit W A S D gehen und mit den Pfeiltasten umsehen; beides geht zugleich, zu
 Fuß und im Flug. In der Folgekamera wirkt Umsehen nicht, weder mit den Pfeilen

@@ -175,7 +175,8 @@ Kellers. Ein Blick zählt bis 80 m, waagerecht gemessen.
    schaltet das ganze Haus jedes Mal um. Zu sehen ist davon wenig: Wer ruht,
    steht in LOD 2 schon dort, wo ihn das Aufstufen hinstellt (Nachtrag in Notiz
    0034); vorher sprang er vom Standpunkt an Bett, Herd oder Theke. Nur wer gerade
-   geht, wechselt von der Linie auf seinen echten Weg. **Abweichung vom
+   geht, wechselt von der Linie auf seinen echten Weg, und die Ansicht lässt ihn
+   in 0,25 s hinübergleiten. **Abweichung vom
    Projektplan** (dort schon ab dem Grundstück). Alternative: 3 m vor der Wand
    aufstufen und erst ab 5 m wieder ab; dann hebt jeder Gang auf dem Gehweg
    ganze Häuser. Empfehlung: so lassen, der Anlass für eine Spanne ist entfallen.
