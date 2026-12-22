@@ -15,6 +15,10 @@ city_content.workspace = true
 city_nav.workspace = true
 
 [dev-dependencies]
+# Nur für den Invariantentest `placement::nav_superset` (Regel 5 begehbar ⇒
+# Nav begehbar). Keine normale Abhängigkeit: `city_nav_grid` hängt seinerseits
+# nur als Dev-Abhängigkeit von dieser Crate ab, doppelte Typen gibt es nicht.
+city_nav_grid.workspace = true
 insta.workspace = true
 proptest.workspace = true
 

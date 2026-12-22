@@ -42,12 +42,14 @@ jobs:
       - name: Clippy
         run: >-
           cargo clippy --all-targets
-          -p city_core -p city_content -p city_nav -p city_graybox -p city_sim -p city_scene -p city_save -p city_headless
+          -p city_core -p city_content -p city_nav -p city_graybox -p city_nav_grid -p city_sim -p city_scene -p city_save -p city_headless
           -- -D warnings
       - name: Tests
         run: >-
           cargo test
-          -p city_core -p city_content -p city_nav -p city_graybox -p city_sim -p city_scene -p city_save -p city_headless
+          -p city_core -p city_content -p city_nav -p city_graybox -p city_nav_grid -p city_sim -p city_scene -p city_save -p city_headless
+      - name: Navigation – Bau aller Kacheln von mini im Release (Issue #117)
+        run: cargo test --release -p city_nav_grid --test mini_nav_perf
       - name: Content-Validierung
         run: cargo run --release -p city_headless -- --validate
       - name: Profiling-Features (Issue #42, ohne Tracy-Server)

@@ -3,7 +3,8 @@
 //! Aus [`DistrictDef`] und [`DistrictLayout`] entsteht eine sortierte Liste
 //! achsparalleler Boxen ([`GrayBox`]): Böden, Decken, Wände mit Türöffnungen,
 //! Treppen, Lückenfüller und Dächer. Aus derselben Liste baut `city_view` die
-//! Meshes, später entstehen daraus Kollider (3.1b) und die Nav-Eingabe (3.2).
+//! Meshes; daraus entstehen auch die Kollider (3.1b) und die Nav-Eingabe
+//! ([`nav`], 3.2).
 //! Die Möbel platziert [`placement`] (3.1b, Notiz 0035).
 //!
 //! Reine Rust-Logik ohne Bevy (Abhängigkeitsregel, `scripts/check-sim-deps.sh`).
@@ -15,6 +16,7 @@ pub mod colliders;
 pub mod coords;
 pub mod furniture;
 pub mod hull;
+pub mod nav;
 pub mod placement;
 pub mod stairs;
 pub mod validate;
@@ -24,6 +26,10 @@ pub use boxes::{BoxKind, GrayBox, PlanRect};
 pub use colliders::{ColliderDesc, ColliderKind, ColliderShape, colliders};
 pub use furniture::FurnitureBox;
 pub use hull::Hole;
+pub use nav::{
+    NAV_APRON_MM, NAV_STAIR_FLIGHT_MM, NavInput, NavPoint, NavPortal, NavTile, blocks_nav,
+    nav_input,
+};
 pub use placement::{
     Furnishing, Placement, PlacementFinding, PoseSource, Side, SlotPlacement, furnish,
     furnish_registry,

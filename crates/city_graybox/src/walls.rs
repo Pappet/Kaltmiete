@@ -80,6 +80,30 @@ impl Edge {
     }
 }
 
+/// 1,0 m breite Kante eines Gehweg-Übergangs um die Portalposition
+/// `(x, z)` in mm, auf der gemeinsamen Kante der Rechtecke `a` und `b`
+/// geklemmt. Eine Stelle für Regel 5 (Gehweg-Vorzonen in `placement`) und
+/// die Nav-Schwellen (`nav`). `None`, wenn die Position auf keiner
+/// gemeinsamen Kante liegt.
+pub(crate) fn sidewalk_edge(a: &PlanRect, b: &PlanRect, (px, py): (i32, i32)) -> Option<Edge> {
+    let shared = shared_edges(a, b).into_iter().find(|e| {
+        let (on, along) = match e.axis {
+            WallAxis::AlongX => (py, px),
+            WallAxis::AlongZ => (px, py),
+        };
+        on == e.line && e.from <= along && along <= e.to
+    })?;
+    let along = match shared.axis {
+        WallAxis::AlongX => px,
+        WallAxis::AlongZ => py,
+    };
+    Some(Edge {
+        from: (along - DOOR_WIDTH_MM / 2).max(shared.from),
+        to: (along + DOOR_WIDTH_MM / 2).min(shared.to),
+        ..shared
+    })
+}
+
 /// Gemeinsame Kanten zweier Rechtecke (Berührung auf positiver Länge).
 pub fn shared_edges(a: &PlanRect, b: &PlanRect) -> Vec<Edge> {
     let mut out = Vec::new();

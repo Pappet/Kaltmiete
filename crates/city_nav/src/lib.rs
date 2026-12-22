@@ -1,8 +1,9 @@
 //! Navigation in zwei Ebenen (Projektplan, Kapitel „Navigation“):
 //!
 //! - **Ebene A:** [`PlaceGraph`] – Räume als Knoten, Türen/Treppen/Tram als Kanten.
-//! - **Ebene B:** lokales Navmesh hinter dem Trait [`NavBackend`]. Das konkrete
-//!   Backend kommt als Adapter-Crate `city_nav_<backend>` nach dem Spike in Phase 0.
+//! - **Ebene B:** lokales Navmesh hinter dem Trait [`NavBackend`]. Das Backend im
+//!   MVP ist die Crate `city_nav_grid` (Raster je Ort, Notiz 0036); weitere Backends
+//!   kommen als Adapter-Crate `city_nav_<backend>`.
 //! - [`motion`]: Standpunkte je (Agent, Ort) und Kantenwege über den
 //!   Portalpunkt, reine Geometrie für Darstellung und Simulation (M3).
 

@@ -2638,6 +2638,7 @@ dependencies = [
  "city_content",
  "city_core",
  "city_nav",
+ "city_nav_grid",
  "insta",
  "proptest",
 ]
@@ -2683,6 +2684,18 @@ dependencies = [
  "city_core",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "city_nav_grid"
+version = "0.0.1"
+dependencies = [
+ "city_content",
+ "city_graybox",
+ "city_nav",
+ "proptest",
+ "rmp-serde",
+ "serde",
 ]
 
 [[package]]

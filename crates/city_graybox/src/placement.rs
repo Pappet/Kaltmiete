@@ -34,7 +34,7 @@ use crate::boxes::PlanRect;
 use crate::coords::{floor_elevation_mm, meters_to_mm};
 use crate::furniture::{FurnitureBox, furniture_boxes};
 use crate::stairs::{FLIGHT_WIDTH_MM, STAIR_LENGTH_MM, STAIR_WIDTH_MM};
-use crate::walls::{DOOR_APRON_MM, DOOR_WIDTH_MM, Edge, WALL_THICKNESS_MM, WallAxis, shared_edges};
+use crate::walls::{DOOR_APRON_MM, Edge, WALL_THICKNESS_MM, WallAxis, shared_edges, sidewalk_edge};
 use crate::{Graybox, Space, spaces};
 use city_content::{
     DistrictDef, DistrictLayout, ObjectType, PlacedObject, PortalKind, PoseDef, Registry,
@@ -576,25 +576,9 @@ impl Room {
             ) else {
                 continue;
             };
-            let (px, py) = (meters_to_mm(f64::from(px)), meters_to_mm(f64::from(py)));
-            let hit = shared_edges(&a.rect, &b.rect).into_iter().find(|e| {
-                let (on, along) = match e.axis {
-                    WallAxis::AlongX => (py, px),
-                    WallAxis::AlongZ => (px, py),
-                };
-                on == e.line && e.from <= along && along <= e.to
-            });
-            let Some(shared) = hit else {
+            let pos = (meters_to_mm(f64::from(px)), meters_to_mm(f64::from(py)));
+            let Some(edge) = sidewalk_edge(&a.rect, &b.rect, pos) else {
                 continue;
-            };
-            let along = match shared.axis {
-                WallAxis::AlongX => px,
-                WallAxis::AlongZ => py,
-            };
-            let edge = Edge {
-                from: (along - DOOR_WIDTH_MM / 2).max(shared.from),
-                to: (along + DOOR_WIDTH_MM / 2).min(shared.to),
-                ..shared
             };
             push_portal(&edge, index);
         }
@@ -1336,6 +1320,9 @@ pub fn furnish_registry(registry: &Registry, district: &str) -> Option<(Graybox,
     let furnishing = furnish(def, layout, &registry.objects, &gb);
     Some((gb, furnishing))
 }
+
+#[cfg(test)]
+mod nav_superset;
 
 #[cfg(test)]
 mod tests {
