@@ -389,6 +389,68 @@ mod tests {
         assert!(away > 3.0, "der Standpunkt ist {away} m weg");
     }
 
+    /// Im Spiel gleitet jeder, der im Zeitraffer an seinem Platz ankommt: Nach
+    /// dem Sprung der Szene kommt er von seiner letzten gezeigten Lage her näher
+    /// und steht nach [`GLIDE_SECONDS`] genau dort, wo die Szene ihn zeigt.
+    #[test]
+    fn ankunft_gleitet_im_spiel() {
+        let mut app = app(SimTime::at(1, 7, 0), Clockwork::new(TimeScale::X5));
+        let raw = |app: &App| {
+            let (sim, clock) = (
+                app.world().resource::<Sim>(),
+                app.world().resource::<Clockwork>(),
+            );
+            let content = app.world().resource::<Content>();
+            CurrentScene::at(&sim.0, content, clock.fraction()).0
+        };
+        let find = |scene: &Scene, id| scene.agents.iter().find(|v| v.agent == id).cloned();
+        let end = (GLIDE_SECONDS * 60.0).ceil() as u32 + 1;
+        let (mut last_raw, mut last_shown) = (raw(&app), scene(&app).clone());
+        // Bewohner nach der Ankunft: Platz, Abstand dahin, Frames seither.
+        let mut arriving: BTreeMap<AgentId, (AgentVisual, f32, u32)> = BTreeMap::new();
+        let mut arrived = 0;
+        for _ in 0..1_800 {
+            app.update();
+            let (raw, shown) = (raw(&app), scene(&app).clone());
+            for (v, s) in raw.agents.iter().zip(&shown.agents) {
+                let rest = at(s).distance(at(v));
+                if let Some((slot, before, frames)) = arriving.remove(&v.agent) {
+                    // Geht er schon wieder, zählt er nicht.
+                    if v.position != slot.position {
+                        continue;
+                    }
+                    assert!(rest < before, "{}: {rest} m nach {before} m", v.label);
+                    if s == v {
+                        arrived += 1;
+                        continue;
+                    }
+                    assert!(frames < end, "{} kommt nicht an", v.label);
+                    arriving.insert(v.agent, (slot, rest, frames + 1));
+                    continue;
+                }
+                let (Some(old), Some(old_shown)) =
+                    (find(&last_raw, v.agent), find(&last_shown, v.agent))
+                else {
+                    continue;
+                };
+                let way = at(&old).distance(at(v));
+                let walked = matches!(old.state, VisualState::Travelling { .. });
+                if walked
+                    && v.state == VisualState::Interacting
+                    && old.floor == v.floor
+                    && way > 1.0
+                {
+                    let step = at(&old_shown).distance(at(s));
+                    assert!(step < 0.5 && rest > 0.5, "{} springt {step} m", v.label);
+                    arriving.insert(v.agent, (v.clone(), rest, 1));
+                }
+            }
+            (last_raw, last_shown) = (raw, shown);
+        }
+        println!("{arrived} Ankünfte");
+        assert!(arrived >= 3, "{arrived} Ankünfte");
+    }
+
     /// Aufnahmen rechnen zwischen zwei Bildern vor. Jedes zeigt genau die Szene
     /// seines Zeitpunkts.
     #[test]
