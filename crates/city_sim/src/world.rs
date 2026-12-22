@@ -2,6 +2,7 @@ use crate::ai::{
     DecisionLog, DecisionLogging, KnownPlaces, Location, NeedCurves, Personality, PlaceIndex,
     decide_actions, hash_ai_state,
 };
+use crate::body::{Body, hash_body};
 use crate::climate::{ClimateRules, RoomClimate, hash_climate, update_climate};
 use crate::components::{Agent, Needs};
 use crate::day_plan::{
@@ -32,8 +33,8 @@ use crate::population::{
 use crate::queues::{Queues, settle_queues};
 use crate::reservations::Reservations;
 use crate::scheduler::{
-    AgentIndex, AgentRng, DueAgents, SimLod, WakeCounter, WakeQueue, WakeStats, hash_agent,
-    initial_wake, next_periodic_tick, wake_agents,
+    AgentIndex, AgentRng, DueAgents, LodLevel, SimLod, WakeCounter, WakeQueue, WakeStats,
+    hash_agent, initial_wake, next_periodic_tick, wake_agents,
 };
 use crate::tasks::{TaskCatalog, TaskPenalties};
 use bevy_ecs::prelude::*;
@@ -1105,6 +1106,19 @@ impl SimWorld {
     /// Hash über den deterministischen Zustand, nach stabiler ID sortiert.
     /// Debug-Daten (`DecisionLog`, Monitor-Statistiken) gehen nicht ein.
     pub fn state_hash(&mut self) -> u64 {
+        self.state_hash_with(false)
+    }
+
+    /// Wie [`state_hash`](Self::state_hash), aber ohne LOD 0: Körper fehlen,
+    /// `LodLevel::Full` zählt als `Abstract`. Gleich dem Hash desselben Laufs
+    /// ohne LOD-0-Agenten, solange der Körper die Simulation nicht verändert.
+    /// Nur für Tests (Feature `test-hooks`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn state_hash_masked(&mut self) -> u64 {
+        self.state_hash_with(true)
+    }
+
+    fn state_hash_with(&mut self, mask_lod0: bool) -> u64 {
         crate::trace_span!("state_hash");
         let mut h = StateHasher::default();
         h.write_u64(self.now().ticks());
@@ -1170,7 +1184,7 @@ impl SimWorld {
                 Option<&HouseholdMember>,
                 Option<&TaskPenalties>,
             ),
-            (Option<&Inbox>, Option<&Interrupted>),
+            (Option<&Inbox>, Option<&Interrupted>, Option<&Body>),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
         rows.sort_by_key(|(a, ..)| a.id);
@@ -1185,7 +1199,7 @@ impl SimWorld {
             active,
             ai,
             (identity, member, penalties),
-            (inbox, interrupted),
+            (inbox, interrupted, body),
         ) in rows
         {
             h.write_u64(u64::from(agent.id.raw()));
@@ -1194,7 +1208,15 @@ impl SimWorld {
                 h.write_f32(*value);
             }
             h.write_u64(needs.updated_at.ticks());
-            hash_agent(&mut h, lod, rng, stats);
+            let lod = if mask_lod0 {
+                SimLod {
+                    level: LodLevel::Abstract,
+                    ..*lod
+                }
+            } else {
+                *lod
+            };
+            hash_agent(&mut h, &lod, rng, stats);
             match role {
                 Some(r) => {
                     h.write_u64(1);
@@ -1266,6 +1288,8 @@ impl SimWorld {
                 }
                 None => h.write_u64(0),
             }
+            // Körper in LOD 0 (Issue #119): ohne ihn wird nichts geschrieben.
+            hash_body(&mut h, body.filter(|_| !mask_lod0));
         }
 
         let mut obj_query = self.world.query::<(&SmartObject, &ObjectState)>();
