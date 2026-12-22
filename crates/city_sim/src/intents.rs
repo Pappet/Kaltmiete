@@ -269,5 +269,10 @@ mod tests {
             run(pose(Vec3::new(10.000_4, 1.65, -0.000_2), 270.0, -0.001)),
             run(pose(Vec3::new(10.0, 1.65, 0.0), -90.0, 0.0))
         );
+        let focus = |position| run(Intent::SetFocus { position });
+        assert_eq!(
+            focus(Vec3::new(10.000_4, 0.0, -0.000_2)),
+            focus(Vec3::new(10.0, 0.0, 0.0))
+        );
     }
 }

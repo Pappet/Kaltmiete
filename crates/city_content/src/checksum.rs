@@ -3,7 +3,7 @@
 
 use city_core::hash::splitmix64;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Prüfsumme über alle `*.ron`-Dateien unter `dir`, auch in Unterordnern.
 ///
@@ -12,20 +12,23 @@ use std::path::{Path, PathBuf};
 pub fn content_checksum(dir: impl AsRef<Path>) -> io::Result<u64> {
     let mut files = Vec::new();
     collect_ron_files(dir.as_ref(), "", &mut files)?;
-    files.sort();
-    let mut hash = 0;
-    for (name, path) in &files {
-        hash = fold(hash, name.as_bytes());
-        hash = fold(hash, &std::fs::read(path)?);
-    }
-    Ok(hash)
+    Ok(checksum(files))
 }
 
-/// Sammelt (relativer Pfad mit `/`, Pfad) aller `*.ron`-Dateien unter `dir`.
+/// Prüfsumme über (relativer Pfad, Bytes), unabhängig von der Reihenfolge.
+/// `read_dir` liefert sie je nach Dateisystem anders.
+fn checksum(mut files: Vec<(String, Vec<u8>)>) -> u64 {
+    files.sort();
+    files.iter().fold(0, |hash, (name, bytes)| {
+        fold(fold(hash, name.as_bytes()), bytes)
+    })
+}
+
+/// Sammelt (relativer Pfad mit `/`, Bytes) aller `*.ron`-Dateien unter `dir`.
 fn collect_ron_files(
     dir: &Path,
     prefix: &str,
-    files: &mut Vec<(String, PathBuf)>,
+    files: &mut Vec<(String, Vec<u8>)>,
 ) -> io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
@@ -41,7 +44,7 @@ fn collect_ron_files(
         if is_dir {
             collect_ron_files(&path, &format!("{name}/"), files)?;
         } else {
-            files.push((name, path));
+            files.push((name, std::fs::read(&path)?));
         }
     }
     Ok(())
@@ -62,6 +65,7 @@ fn fold(hash: u64, bytes: &[u8]) -> u64 {
 mod tests {
     use super::*;
     use std::fs;
+    use std::path::PathBuf;
 
     /// Eigenes leeres Verzeichnis je Test, am Ende gelöscht.
     struct TempDir(PathBuf);
@@ -105,8 +109,8 @@ mod tests {
     fn every_change_to_ron_files_counts() {
         let files = [("a.ron", "()"), ("districts/mini.ron", "(id: 1)")];
         let base = checksum_of("base", &files);
-        // Anderer Ort und andere Anlegereihenfolge: gleicher Wert.
-        assert_eq!(checksum_of("copy", &[files[1], files[0]]), base);
+        // Anderer Ort: gleicher Wert.
+        assert_eq!(checksum_of("copy", &files), base);
         // Hält das Verfahren fest: Protokolle tragen diesen Wert.
         assert_eq!(base, 0x9C39_BC95_F2B9_FAA8);
 
@@ -129,6 +133,19 @@ mod tests {
             ),
         ] {
             assert_ne!(checksum_of("changed", &changed), base, "{what}");
+        }
+    }
+
+    /// Über Dateien ließe sich das nicht prüfen: Welche Reihenfolge `read_dir`
+    /// liefert, bestimmt das Dateisystem.
+    #[test]
+    fn order_does_not_count() {
+        let file = |name: &str, text: &str| (name.to_owned(), text.as_bytes().to_vec());
+        let sorted = [file("a.ron", "()"), file("districts/mini.ron", "(id: 1)")];
+        let reversed = [sorted[1].clone(), sorted[0].clone()];
+        for files in [sorted, reversed] {
+            // Derselbe Wert wie für die Dateien im Test oben.
+            assert_eq!(checksum(files.to_vec()), 0x9C39_BC95_F2B9_FAA8);
         }
     }
 

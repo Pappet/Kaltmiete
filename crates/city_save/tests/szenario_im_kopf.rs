@@ -29,9 +29,16 @@ fn szenarien_ueberstehen_den_kopf() {
             .finish()
             .unwrap();
         let (_, back) = ReplayReader::new(file.as_slice()).unwrap();
-        assert_eq!(back, header, "{}", path.display());
-        let back: ScenarioDef = serde_json::from_value(back.scenario).unwrap();
-        assert_eq!(back, scenario, "{}", path.display());
+        // Als JSON-Wert darf das Szenario abweichen: Eine Kommazahl steht dort
+        // mit 64 Bit und verliert beim Lesen manchmal die letzte Stelle. Zählen
+        // müssen die 32-Bit-Werte im `ScenarioDef`.
+        let read: ScenarioDef = serde_json::from_value(back.scenario.clone()).unwrap();
+        assert_eq!(read, scenario, "{}", path.display());
+        let rest = ReplayHeader {
+            scenario: header.scenario.clone(),
+            ..back
+        };
+        assert_eq!(rest, header, "{}", path.display());
         count += 1;
     }
     assert!(count > 0, "keine Szenarien gefunden");
