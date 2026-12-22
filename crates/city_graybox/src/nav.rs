@@ -44,8 +44,10 @@ use crate::walls::{Edge, WALL_THICKNESS_MM, WallAxis, sidewalk_edge};
 use crate::{Graybox, Space, spaces};
 use city_content::{DistrictDef, DistrictLayout, PortalKind};
 use city_core::PlaceId;
-use city_nav::{EdgeKind, NavBuildInput, TileId, Vec3};
+use city_nav::{NavBuildInput, TileId, Vec3};
 use std::collections::BTreeMap;
+
+pub use city_nav::geometry::{NavPoint, NavPortal};
 
 /// Vorzone der Schwellen in die Nachbarkachel, ab Wandfläche bzw.
 /// Zonengrenze. Bindend ist der Gehweg-Übergang (ohne Wand):
@@ -58,43 +60,9 @@ pub const NAV_APRON_MM: i32 = 500;
 /// (Lochkante). Begehbar ab 0,4 m, Reserve 0,2 m.
 pub const NAV_STAIR_FLIGHT_MM: i32 = 600;
 
-/// Punkt eines Portals in einer Kachel (`tile: None`: Lochkante oben an der
-/// Treppe, in keiner Kachel begehbar).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NavPoint {
-    pub tile: Option<TileId>,
-    /// Weltpunkt `[X, Y, Z]` in mm.
-    pub point_mm: [i32; 3],
-}
-
-impl NavPoint {
-    /// Punkt in Metern.
-    pub fn point(&self) -> Vec3 {
-        crate::coords::mm_to_world(self.point_mm)
-    }
-}
-
-/// Übergabepunkte eines Portals.
-///
-/// | Art | Punkte |
-/// | --- | --- |
-/// | Tür, Durchgang | `[(a, Türmitte), (b, Türmitte)]` |
-/// | Gehweg | `[(a, Position), (b, Position)]` auf Höhe 0 |
-/// | Treppe | `[(unten, Antritt), (unten, Lauf 2 oben), (None, Lochkante), (oben, Austritt)]` |
-/// | Tram | keine |
-///
-/// **Feste Stücke außerhalb von `find_path`:** Lauf 2 oben → Lochkante →
-/// Austritt (und rückwärts) sowie das Endstück Zugangspunkt → Slot. Sie
-/// liegen nicht auf begehbaren Zellen; 3.4 prüft sie getrennt (gegen
-/// `stair_ramps` bzw. die Slot-Pose).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NavPortal {
-    /// Index in `DistrictDef::portals`.
-    pub portal: usize,
-    pub kind: EdgeKind,
-    pub a: PlaceId,
-    pub b: PlaceId,
-    pub points: Vec<NavPoint>,
+/// Punkt eines Portals in Metern.
+pub fn nav_point_world(point: &NavPoint) -> Vec3 {
+    crate::coords::mm_to_world(point.point_mm)
 }
 
 /// Kachel eines Orts.
