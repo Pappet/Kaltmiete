@@ -43,5 +43,6 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0039 | Wegkosten über Außenabschnitte und Treppenlauf | vorgeschlagen |
 | 0040 | LOD-Zuweisung, Fokus und Protokoll | vorgeschlagen |
 | 0041 | First-Person-Controller | vorgeschlagen |
+| 0042 | Festhänger und Ruhepunkte | vorgeschlagen |
 
 Reserviert aus dem M3-Entwurf: 0038 für die Notiz zu 3.10.

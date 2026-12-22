@@ -293,9 +293,8 @@ höchstens 4 ms. Gemessen ohne Bild, vor der Änderung am Blickpunkt.
   einem Körper. `city_headless --nav grid` hebt Bewohner, wenn das Szenario einen
   Fokus setzt. `set_full_for_test` hält sie in LOD 0.
 - Haupt-Hashes, Snapshots und vorhandene Szenarien sind unverändert.
-- **3.6 (Festhänger):** Ein Umweg, den die Simulation wegen eines Körpers geht,
-  ändert den Ablauf. Der Vergleich mit LOD 2 gilt dann nur für Läufe ohne solche
-  Umwege.
+- **3.6 (Festhänger, Notiz 0042):** Kein Körper löst in der Simulation einen Umweg
+  oder Abbruch aus. Der Vergleich mit LOD 2 gilt deshalb weiter für jeden Lauf.
 - **Offen:** die fünf Fragen oben. Die Aufnahme einer Fahrt steht in Notiz 0041.
   Ein Zwischenspeicher für geöffnete Kacheln in
   `city_nav_grid` lohnt sich nach diesen Medianen noch nicht.

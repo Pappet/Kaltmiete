@@ -29,6 +29,7 @@ fn max_step_mm(leg: &LegPath) -> u64 {
 
 mod leg_math {
     use super::*;
+    use proptest::prelude::*;
 
     /// Issue #119: Für jede Länge und jede Dauer gilt `arrive > depart`,
     /// das Höchsttempo hält immer, das Mindesttempo ab 32 mm Länge. Eine
@@ -51,6 +52,35 @@ mod leg_math {
                     assert_eq!(d, ticks, "L={len}: gültige Dauer verändert");
                 }
             }
+        }
+    }
+
+    proptest! {
+        /// Ein Weg steht nie: Nach 48 Ticks ist er zu Ende oder auf seiner
+        /// Strecke mindestens 1,5 m weiter, auf einer Kante wie im Raum. Ein
+        /// Wächter, der laufende Wege auf Fortschritt prüft, fände nichts.
+        #[test]
+        fn weg_steht_nie(
+            points in prop::collection::vec([-40_000..40_000_i32, 0..6_000, -40_000..40_000], 1..8),
+            ticks in 1..20_000_u64,
+            inside: bool,
+            at in 0..1_000_u64,
+        ) {
+            let mut leg = path(ticks, &points);
+            match inside {
+                true => leg.arrive = leg.depart + (leg.total_mm() * 16).div_ceil(1_000).max(1),
+                false => drop(leg.clamp_speed()),
+            }
+            let walked = |t: SimTime| match leg.progress(t) {
+                Progress::Segment { index, offset_mm } => leg.cum_len_mm[index] + offset_mm,
+                Progress::End => leg.total_mm(),
+            };
+            let now = leg.depart + (leg.arrive - leg.depart) * at / 1_000;
+            let later = now + 48;
+            prop_assert!(
+                later >= leg.arrive || walked(later) >= walked(now) + 1_500,
+                "{} → {} mm von {:?}", walked(now), walked(later), leg
+            );
         }
     }
 
