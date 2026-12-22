@@ -9,7 +9,8 @@
 use bevy::prelude::*;
 use city_core::{Intent, SimTime};
 
-/// Abstand der Hash-Einträge in Ticks: 10 Spielminuten, 50 s bei 1×.
+/// Abstand der Hash-Einträge in Ticks: 10 Spielminuten, bei 1× 50 s (ohne
+/// `--x1`).
 pub const HASH_EVERY: u64 = 1_200;
 
 /// Eintrag des Protokolls.
