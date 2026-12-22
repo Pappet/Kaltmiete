@@ -71,7 +71,8 @@ fn stove_in_door_apron() {
 
 /// Abnahme #116: Ein Wasserhahn, von drei Betten eingeschlossen, ergibt genau
 /// einen Befund zu Regel 5. Die Betten lassen sein Freiquadrat frei; der
-/// Spalt zum Raum ist 0,3 m breit (schmaler als 0,6 m, breiter als 0,1 m).
+/// Spalt zum Raum ist 0,355 m breit (schmaler als 0,6 m, breiter als 0,1 m;
+/// Betten 1,16 × 2,03 m).
 #[test]
 fn faucet_enclosed_by_beds() {
     let found = findings(living(
@@ -114,16 +115,38 @@ fn stove_in_the_wall() {
     );
 }
 
+/// Herd per Pose mit der Vorderseite zur Nordwand: Sein Slot liegt hinter der
+/// Wand, das Freiquadrat ragt aus der Innenfläche. Dafür gibt es keinen
+/// eigenen Befund zu Regel 10 (Issue #137): Ein Zugangspunkt, dessen
+/// Quadrat ±0,3 m nicht in der Innenfläche liegt, ist nicht begehbar, und
+/// Regel 5 nennt den Slot. Genau ein Befund.
+#[test]
+fn stove_facing_the_wall() {
+    let found = findings(living(
+        4.0,
+        vec![object("stove", "stove", Some((3.0, -5.55, 180)))],
+    ));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = &found[0];
+    assert_eq!((f.rule, f.id.as_str()), (Rule::Slots, "stove"));
+    assert!(
+        f.message
+            .contains("Slot `stove.cook`: kein Zugangspunkt begehbar"),
+        "{}",
+        f.message
+    );
+}
+
 /// Das Freiquadrat vor dem Herd (x 2,7–3,3 m, y −2,6…−2,0 m) schneidet einen
-/// Heizkörper um 25 mm. Beide Zugangspunkte bleiben begehbar: genau ein
-/// Befund.
+/// Heizkörper (x 2,585–2,725 m) um 25 mm. Beide Zugangspunkte bleiben
+/// begehbar: genau ein Befund.
 #[test]
 fn radiator_in_front_of_the_stove() {
     let found = findings(living(
         4.0,
         vec![
             object("stove", "stove", Some((3.0, -3.0, 0))),
-            object("radiator", "radiator", Some((2.6, -2.1, 90))),
+            object("radiator", "radiator", Some((2.655, -2.1, 90))),
         ],
     ));
     assert_eq!(found.len(), 1, "{found:#?}");
@@ -154,6 +177,58 @@ fn stove_clearance_in_door_apron() {
         ),
         "{}",
         f.message
+    );
+}
+
+/// Herd per Pose vor der Tür, auf ihrem Zugangspunkt (4,0 | −0,45): gemeldet
+/// wird nur der Verursacher, Regel 10 für den Herd (Vorzone) und Regel 5 für
+/// das Portal. Die übrigen Objekte schaffen kein neues Problem und stehen an
+/// der Wand, ohne Folgebefunde „kein gültiger Platz“ (Peter, 2026-12-21).
+#[test]
+fn door_blocked_by_a_pose_names_only_the_cause() {
+    let def = living(
+        4.0,
+        vec![
+            object("stove", "stove", Some((4.0, -0.5, 180))),
+            object("bed", "bed", None),
+            object("faucet", "faucet", None),
+            object("fridge", "fridge", None),
+            object("radiator", "radiator", None),
+        ],
+    );
+    let furn = furnish(&registry(), &def);
+    assert_eq!(furn.placements.len(), 5);
+    for p in furn.placements.iter().filter(|p| p.object != "stove") {
+        assert!(
+            matches!(p.source, PoseSource::Wall(_)),
+            "{}: {:?}",
+            p.object,
+            p.source
+        );
+    }
+    let found = findings(def);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert_eq!(
+        (found[0].rule, found[0].id.as_str()),
+        (Rule::Slots, "living")
+    );
+    assert!(
+        found[0]
+            .message
+            .contains("Portal `living ↔ street`: Zugangspunkt im Ort nicht begehbar"),
+        "{}",
+        found[0].message
+    );
+    assert_eq!(
+        (found[1].rule, found[1].id.as_str()),
+        (Rule::Placement, "stove")
+    );
+    assert!(
+        found[1]
+            .message
+            .contains("Vorzone der Tür `living ↔ street`"),
+        "{}",
+        found[1].message
     );
 }
 
@@ -200,8 +275,9 @@ fn stairwell_at(
     )
 }
 
-/// Oben auf dem Loch der Treppe und unten im Antritt: je ein Befund zu
-/// Regel 10, die Slots bleiben erreichbar.
+/// Oben auf dem Loch der Treppe und unten im Antritt: Befunde zu Regel 10,
+/// die Slots bleiben erreichbar. Oben liegt auch das Freiquadrat vor dem Herd
+/// in der Zone (Issue #137), unten zeigt es von der Treppe weg.
 #[test]
 fn objects_on_the_stairs() {
     let found = findings(stairwell(
@@ -209,18 +285,40 @@ fn objects_on_the_stairs() {
         vec![object("stove_high", "stove", Some((1.8, -6.0, 270)))],
     ));
     assert_eq!(count(&found, Rule::Slots), 0, "{found:#?}");
-    for id in ["stove_low", "stove_high"] {
+    for (id, n) in [("stove_low", 1), ("stove_high", 2)] {
         let mine: Vec<_> = found.iter().filter(|f| f.id == id).collect();
-        assert_eq!(mine.len(), 1, "{id}: {found:#?}");
-        assert_eq!(mine[0].rule, Rule::Placement);
-        assert!(
-            mine[0]
-                .message
-                .contains("Zone der Treppe `stairs_0 ↔ stairs_1`"),
-            "{}",
-            mine[0].message
-        );
+        assert_eq!(mine.len(), n, "{id}: {found:#?}");
+        for f in mine {
+            assert_eq!(f.rule, Rule::Placement);
+            assert!(
+                f.message.contains("Zone der Treppe `stairs_0 ↔ stairs_1`"),
+                "{}",
+                f.message
+            );
+        }
     }
+}
+
+/// Der Herd steht südlich der Treppenzone (Zone ab y −8,9 m), sein Slot zeigt
+/// zur Treppe: Die Grundfläche ist frei, das Freiquadrat (y −9,2…−8,6 m)
+/// reicht in die Zone. Die Automatik verbietet das, die Prüfung meldet es
+/// seit Issue #137 ebenso: genau ein Befund zu Regel 10.
+#[test]
+fn clearance_in_stair_zone() {
+    let found = findings(stairwell(
+        vec![object("stove", "stove", Some((1.0, -9.6, 0)))],
+        Vec::new(),
+    ));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = &found[0];
+    assert_eq!((f.rule, f.id.as_str()), (Rule::Placement, "stove"));
+    assert!(
+        f.message.contains(
+            "Freiquadrat vor Slot `stove.cook` liegt in der Zone der Treppe `stairs_0 ↔ stairs_1`"
+        ),
+        "{}",
+        f.message
+    );
 }
 
 /// Ohne Pose meidet die Automatik Treppe, Antritt, Austritt und Durchgang.
@@ -275,27 +373,22 @@ fn stairs_flush_with_the_wall_block_their_portal() {
 }
 
 /// Antritt 0,5 m vor der Nordwand: Der Zugangspunkt liegt im Raum, ist aber
-/// nicht begehbar. Die Automatik findet für den Heizkörper keinen Platz
-/// (Rückfall); der Befund nennt trotzdem die Ursache, das Treppenportal.
+/// nicht begehbar. Gemeldet wird nur die Ursache, das Treppenportal; der
+/// Heizkörper schafft kein neues Problem und bekommt einen Platz (Peter,
+/// 2026-12-21: ein Kandidat gilt, wenn er kein neues Erreichbarkeitsproblem
+/// schafft).
 #[test]
 fn stairs_too_close_to_the_wall_name_the_portal() {
-    let found = findings(stairwell_at(
-        -9.7,
-        vec![object("radiator", "radiator", None)],
-        Vec::new(),
-    ));
-    assert!(
-        found
-            .iter()
-            .any(|f| f.rule == Rule::Slots && f.message.contains(STAIR_PORTAL_BLOCKED)),
-        "{found:#?}"
-    );
-    assert!(
-        found
-            .iter()
-            .any(|f| f.rule == Rule::Placement && f.message.contains("kein gültiger Platz")),
-        "{found:#?}"
-    );
+    let reg = registry();
+    let def = stairwell_at(-9.7, vec![object("radiator", "radiator", None)], Vec::new());
+    let furn = furnish(&reg, &def);
+    assert_eq!(furn.placements.len(), 1);
+    assert_ne!(furn.placements[0].source, PoseSource::Fallback);
+    let found = findings(def);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = &found[0];
+    assert_eq!((f.rule, f.id.as_str()), (Rule::Slots, "stairs_0"));
+    assert!(f.message.contains(STAIR_PORTAL_BLOCKED), "{}", f.message);
 }
 
 /// Ein Bett passt nicht in einen Raum von 1,5 × 1,5 m: Rückfall-Pose in der

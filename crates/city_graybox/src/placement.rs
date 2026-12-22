@@ -16,8 +16,13 @@
 //! 4. Ein Kandidat gilt, wenn die Grundfläche in der Innenfläche liegt, keine
 //!    Sperrfläche (Türvorzone, Treppenzone), keine andere Grundfläche (mit
 //!    0,1 m Seitenabstand) und kein fremdes Freiquadrat schneidet, die eigenen
-//!    Freiquadrate frei bleiben und danach **jeder Slot** im Ort von **jedem**
-//!    Portal aus erreichbar ist (dieselbe Breitensuche wie Regel 5).
+//!    Freiquadrate frei bleiben und er **kein neues Erreichbarkeitsproblem**
+//!    schafft (dieselbe Breitensuche wie Regel 5): Seine eigenen Slots sind
+//!    über einen Zugangspunkt von jedem begehbaren Portal aus erreichbar (ist
+//!    keines begehbar, genügt ein begehbarer Zugangspunkt), und was vorher
+//!    erreichbar war, bleibt es. Probleme, die schon vorher bestehen (eine Content-Pose in der Tür),
+//!    meldet die Prüfung beim Verursacher; die übrigen Objekte bekommen
+//!    trotzdem einen Platz (Peter, 2026-12-21).
 //! 5. **Rückfall:** Ohne gültigen Kandidaten steht das Objekt in der Mitte der
 //!    Innenfläche (rot 0) und bekommt einen Befund. Jedes Objekt mit Rechteck
 //!    hat damit eine Pose.
@@ -37,7 +42,7 @@ use city_content::{
 };
 use city_core::PlaceId;
 use city_nav::NavSettings;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 /// Seitlicher Mindestabstand zwischen zwei Grundflächen der Automatik.
@@ -237,6 +242,16 @@ pub enum PlacementFinding {
         a: String,
         b: String,
     },
+    /// Das Freiquadrat eines Slots liegt in der Zone einer Treppe (Issue
+    /// #137: so streng wie die Automatik). Ein Freiquadrat außerhalb der
+    /// Innenfläche braucht keinen eigenen Befund: Sein Zugangspunkt ist dann
+    /// nicht begehbar, das meldet Regel 5 ([`Self::SlotNotWalkable`]).
+    ClearanceInStairZone {
+        object: String,
+        slot: String,
+        a: String,
+        b: String,
+    },
 }
 
 impl PlacementFinding {
@@ -261,7 +276,8 @@ impl PlacementFinding {
             | PlacementFinding::ClearanceInDoorApron { object, .. }
             | PlacementFinding::ClearanceBlocked { object, .. }
             | PlacementFinding::SlotNotWalkable { object, .. }
-            | PlacementFinding::SlotUnreachable { object, .. } => object,
+            | PlacementFinding::SlotUnreachable { object, .. }
+            | PlacementFinding::ClearanceInStairZone { object, .. } => object,
             PlacementFinding::PortalNotWalkable { place, .. } => place,
         }
     }
@@ -310,6 +326,10 @@ impl fmt::Display for PlacementFinding {
             PlacementFinding::SlotUnreachable { object, slot, a, b } => write!(
                 f,
                 "Slot `{object}.{slot}` von Portal `{a} ↔ {b}` nicht erreichbar"
+            ),
+            PlacementFinding::ClearanceInStairZone { object, slot, a, b } => write!(
+                f,
+                "Freiquadrat vor Slot `{object}.{slot}` liegt in der Zone der Treppe `{a} ↔ {b}`"
             ),
         }
     }
@@ -798,24 +818,25 @@ enum Reach {
     SlotUnreachable(usize, usize, usize),
 }
 
+/// Breitensuchen von allen Portal-Zugangspunkten; `None` für Punkte, die
+/// nicht begehbar sind.
+fn floods(room: &Room, grid: &WalkGrid) -> Vec<Option<Vec<bool>>> {
+    room.starts
+        .iter()
+        .map(|start| grid.walkable(start.point).map(|c| grid.flood(c)))
+        .collect()
+}
+
 /// Regel 5 für einen Ort: Jeder Slot ist über mindestens einen Zugangspunkt
-/// von jedem (begehbaren) Portal-Zugangspunkt erreichbar. Mit `first_only`
-/// endet die Suche beim ersten Problem.
-fn reach(room: &Room, grid: &WalkGrid, items: &[&Item], first_only: bool) -> Vec<Reach> {
-    let mut out = Vec::new();
-    let mut floods: Vec<Option<Vec<bool>>> = Vec::with_capacity(room.starts.len());
-    for (k, start) in room.starts.iter().enumerate() {
-        match grid.walkable(start.point) {
-            Some(c) => floods.push(Some(grid.flood(c))),
-            None => {
-                out.push(Reach::PortalNotWalkable(k));
-                if first_only {
-                    return out;
-                }
-                floods.push(None);
-            }
-        }
-    }
+/// von jedem (begehbaren) Portal-Zugangspunkt erreichbar.
+fn reach(room: &Room, grid: &WalkGrid, items: &[&Item]) -> Vec<Reach> {
+    let floods = floods(room, grid);
+    let mut out: Vec<Reach> = floods
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.is_none())
+        .map(|(k, _)| Reach::PortalNotWalkable(k))
+        .collect();
     for (i, item) in items.iter().enumerate() {
         for (s, slot) in item.slots.iter().enumerate() {
             let mut problem = None;
@@ -835,11 +856,65 @@ fn reach(room: &Room, grid: &WalkGrid, items: &[&Item], first_only: bool) -> Vec
                     }
                 }
             }
-            if let Some(p) = problem {
-                out.push(p);
-                if first_only {
-                    return out;
+            out.extend(problem);
+        }
+    }
+    out
+}
+
+/// Kleinste Einheit eines Erreichbarkeitsproblems, für den Vergleich vor und
+/// nach einem Kandidaten (Indizes in `starts`, Belegung, Slots).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ReachFact {
+    /// Portal-Zugangspunkt nicht begehbar.
+    Portal(usize),
+    /// Kein Zugangspunkt des Slots begehbar.
+    SlotNotWalkable(usize, usize),
+    /// Kein Zugangspunkt des Slots ist von diesem Portal aus erreichbar.
+    SlotFrom(usize, usize, usize),
+    /// Jedes Portal erreicht einen Zugangspunkt, aber keiner ist von allen
+    /// aus erreichbar.
+    SlotSplit(usize, usize),
+}
+
+/// Alle Erreichbarkeitsprobleme eines Orts als Menge kleinster Einheiten.
+/// Leer genau dann, wenn [`reach`] nichts meldet. Mehr Sperrfläche kann
+/// Einheiten nur hinzufügen (oder eine Teilung in `SlotFrom` verwandeln), so
+/// zeigt der Vergleich mit dem Stand vor einem Kandidaten, ob er ein neues
+/// Problem schafft.
+fn reach_facts(room: &Room, grid: &WalkGrid, items: &[&Item]) -> BTreeSet<ReachFact> {
+    let floods = floods(room, grid);
+    let mut out: BTreeSet<ReachFact> = floods
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.is_none())
+        .map(|(k, _)| ReachFact::Portal(k))
+        .collect();
+    for (i, item) in items.iter().enumerate() {
+        for (s, slot) in item.slots.iter().enumerate() {
+            let cells: Vec<usize> = slot
+                .access_mm
+                .iter()
+                .filter_map(|&p| grid.walkable(p))
+                .collect();
+            if cells.is_empty() {
+                out.insert(ReachFact::SlotNotWalkable(i, s));
+                continue;
+            }
+            let from_all = |c: usize| floods.iter().flatten().all(|f| f[c]);
+            if cells.iter().any(|&c| from_all(c)) {
+                continue;
+            }
+            let before = out.len();
+            for (k, f) in floods.iter().enumerate() {
+                if let Some(f) = f
+                    && !cells.iter().any(|&c| f[c])
+                {
+                    out.insert(ReachFact::SlotFrom(i, s, k));
                 }
+            }
+            if out.len() == before {
+                out.insert(ReachFact::SlotSplit(i, s));
             }
         }
     }
@@ -1008,6 +1083,11 @@ fn place_room(
     for (obj, shape) in objects.iter().filter(|(o, _)| o.pose.is_none()) {
         let obstacles: Vec<&Item> = done.iter().map(|(_, i)| i).collect();
         let base = walk_grid(room, &obstacles);
+        // Probleme, die schon vor diesem Objekt bestehen (etwa eine
+        // Content-Pose in der Tür): Ein Kandidat gilt, wenn er kein neues
+        // schafft (Peter, 2026-12-21). Die vorhandenen meldet die Prüfung
+        // beim Verursacher.
+        let before = reach_facts(room, &base, &obstacles);
         let mut candidates = Vec::new();
         if let Some(half) = shape.half {
             let used = used_lengths(&done);
@@ -1030,7 +1110,7 @@ fn place_room(
             }
             let mut trial = obstacles.clone();
             trial.push(&cand.1);
-            if reach(room, &grid, &trial, true).is_empty() {
+            if reach_facts(room, &grid, &trial).is_subset(&before) {
                 chosen = Some(cand);
                 break;
             }
@@ -1117,6 +1197,15 @@ fn check_room(
             let Some(k) = &slot.clearance else {
                 continue;
             };
+            for z in room.stair_zones.iter().filter(|z| z.rect.overlaps(k)) {
+                let (pa, pb) = pair(z.portal);
+                out.push(PlacementFinding::ClearanceInStairZone {
+                    object: item.key.clone(),
+                    slot: slot.slot.clone(),
+                    a: pa,
+                    b: pb,
+                });
+            }
             for a in room.aprons.iter().filter(|a| a.rect.overlaps(k)) {
                 let (pa, pb) = pair(a.portal);
                 out.push(PlacementFinding::ClearanceInDoorApron {
@@ -1144,7 +1233,7 @@ fn check_room(
         return;
     }
     let grid = walk_grid(room, &items);
-    for problem in reach(room, &grid, &items, false) {
+    for problem in reach(room, &grid, &items) {
         out.push(match problem {
             Reach::PortalNotWalkable(k) => {
                 let (a, b) = pair(room.starts[k].portal);
@@ -1251,6 +1340,7 @@ pub fn furnish_registry(registry: &Registry, district: &str) -> Option<(Graybox,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::coords::GRID_CELL_MM;
 
     /// Vorderseite (+Z) nach Süden, Osten, Norden, Westen.
     #[test]
@@ -1310,5 +1400,41 @@ mod tests {
         let left = grid.walkable([350, 350]).unwrap();
         let right = grid.walkable([1_650, 350]).unwrap();
         assert!(!grid.flood(left)[right], "die Wand trennt beide Hälften");
+    }
+
+    /// Notiz 0035: Ein Freiquadrat außerhalb der Innenfläche hat keinen
+    /// eigenen Befund zu Regel 10, weil sein Zugangspunkt dann nie begehbar
+    /// ist und Regel 5 den Slot meldet. Das hängt an zwei Annahmen: Das
+    /// Freiquadrat ist so groß wie das Quadrat der Begehbarkeit, und jede
+    /// Innenfläche misst ein Vielfaches der Rasterzelle (`cell_of` rundet ab;
+    /// sonst wäre am Ost- oder Südrand ein Zugangspunkt begehbar, dessen
+    /// Freiquadrat bis zu einer halben Zelle hinausragt).
+    #[test]
+    fn walkable_access_point_keeps_clearance_inside() {
+        let nav = NavSettings::default();
+        let cell = meters_to_mm(f64::from(nav.cell_size));
+        assert_eq!(
+            2 * meters_to_mm(f64::from(nav.agent_radius)),
+            SLOT_CLEARANCE_MM
+        );
+        // Rechtecke im 0,5-m-Raster, Räume um eine halbe Wandstärke
+        // eingerückt (Außenzonen nur an Kanten zu einem Raum).
+        assert_eq!(GRID_CELL_MM % cell, 0);
+        assert_eq!((WALL_THICKNESS_MM / 2) % cell, 0);
+        // Gegenprobe am Raster, je Achse millimetergenau über den Rand hinaus.
+        let half = SLOT_CLEARANCE_MM / 2;
+        let inner = PlanRect::new(-1_100, 300, 1_900, 2_400);
+        let grid = WalkGrid::new(&inner);
+        let (mx, my) = (400, 1_300);
+        for x in inner.x0 - 200..inner.x1 + 200 {
+            if grid.walkable([x, my]).is_some() {
+                assert!(x - half >= inner.x0 && x + half <= inner.x1, "x {x}");
+            }
+        }
+        for y in inner.y0 - 200..inner.y1 + 200 {
+            if grid.walkable([mx, y]).is_some() {
+                assert!(y - half >= inner.y0 && y + half <= inner.y1, "y {y}");
+            }
+        }
     }
 }

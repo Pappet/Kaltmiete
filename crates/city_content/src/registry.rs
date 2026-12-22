@@ -1556,7 +1556,7 @@ mod tests {
         }
         assert_eq!(with, 18);
         let bed = registry.objects["bed"].footprint.unwrap();
-        assert_eq!((bed.width, bed.depth, bed.height), (1.2, 2.1, 0.55));
+        assert_eq!((bed.width, bed.depth, bed.height), (1.16, 2.03, 0.92));
     }
 
     #[test]

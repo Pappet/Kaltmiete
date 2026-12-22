@@ -1,25 +1,75 @@
 //! Statische Kollider des Viertels (Aufgabe 3.1b, Notiz 0035).
 //!
 //! `city_graybox::colliders` beschreibt Böden, Wände, Decken, Rampen und
-//! Möbel in ganzen mm; hier entsteht daraus je (Gebäude, Stockwerk) ein
-//! statischer Körper mit einem Verbund-Kollider (`city_physics`). Sichtbar
-//! werden sie nur als Drahtgitter mit `--kollider` bzw. Taste `G`, und nur
-//! für Stockwerke, die der Schnitt zeigt.
+//! Möbel in ganzen mm; hier entsteht daraus je (Gebäude, Stockwerk, Schicht)
+//! ein statischer Körper mit einem Verbund-Kollider (`city_physics`).
+//! Schichten sind das Gebäude (mit Rampen), Decken und Dächer, und die
+//! Möbel. Sichtbar werden sie nur als Drahtgitter mit `--kollider` bzw. Taste
+//! `G`, und nur für Stockwerke, die der Schnitt zeigt; Decken und Dächer
+//! folgen zusätzlich der Taste `C`, Möbel der Taste `M` (Issue #137).
 
 use std::collections::BTreeMap;
 
 use bevy::prelude::*;
-use city_graybox::{ColliderDesc, ColliderShape};
+use city_graybox::{ColliderDesc, ColliderKind, ColliderShape};
 use city_physics::prelude::*;
 
+use crate::furniture::FurnitureView;
 use crate::graybox::ViewCut;
 
-/// Gebäude und Stockwerk eines Kollider-Körpers (für den Schnitt).
+/// Was die Ansicht gemeinsam ein- und ausblendet. Die Physik unterscheidet
+/// die Schichten nicht, alle Körper sind statisch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Layer {
+    /// Böden, Wände, Füller, Podeste und Rampen.
+    Building,
+    /// Decken und Dächer (Taste `C`).
+    Cover,
+    /// Möbel (Taste `M`).
+    Furniture,
+}
+
+impl Layer {
+    pub const fn of(kind: ColliderKind) -> Self {
+        match kind {
+            ColliderKind::Cover => Layer::Cover,
+            ColliderKind::Furniture => Layer::Furniture,
+            ColliderKind::Structure | ColliderKind::Stairs => Layer::Building,
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Layer::Building => "gebaeude",
+            Layer::Cover => "decken",
+            Layer::Furniture => "moebel",
+        }
+    }
+}
+
+/// Gebäude, Stockwerk und Schicht eines Kollider-Körpers (für den Schnitt).
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
 pub struct ColliderLevel {
     pub building: Option<String>,
     pub floor: i8,
+    pub layer: Layer,
 }
+
+impl ColliderLevel {
+    /// Drahtgitter zeigen? Stockwerk nach dem Schnitt, Decken und Dächer nur
+    /// mit `C`, Möbel nur mit `M` – wie ihre Meshes.
+    pub fn shown(&self, cut: &ViewCut, view: &FurnitureView) -> bool {
+        let on = match self.layer {
+            Layer::Building => true,
+            Layer::Cover => cut.covers,
+            Layer::Furniture => view.furniture,
+        };
+        on && cut.shows_level(self.building.is_some(), self.floor)
+    }
+}
+
+/// Schlüssel eines Körpers: (Gebäude, Stockwerk, Schicht).
+pub type BodyKey = (Option<String>, i8, Layer);
 
 /// Meter aus ganzen mm.
 fn meters(p: [i32; 3]) -> Vec3 {
@@ -44,11 +94,12 @@ pub fn part(desc: &ColliderDesc) -> (Collider, Transform) {
     }
 }
 
-/// Teile je (Gebäude, Stockwerk), in der Reihenfolge der Beschreibung.
-pub fn group(descs: &[ColliderDesc]) -> BTreeMap<(Option<String>, i8), Vec<&ColliderDesc>> {
+/// Teile je (Gebäude, Stockwerk, Schicht), in der Reihenfolge der
+/// Beschreibung.
+pub fn group(descs: &[ColliderDesc]) -> BTreeMap<BodyKey, Vec<&ColliderDesc>> {
     let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for d in descs {
-        out.entry((d.building.clone(), d.floor))
+        out.entry((d.building.clone(), d.floor, Layer::of(d.kind)))
             .or_default()
             .push(d);
     }
@@ -59,15 +110,20 @@ pub fn group(descs: &[ColliderDesc]) -> BTreeMap<(Option<String>, i8), Vec<&Coll
 pub fn spawn(commands: &mut Commands, descs: &[ColliderDesc]) -> usize {
     let groups = group(descs);
     let bodies = groups.len();
-    for ((building, floor), parts) in groups {
+    for ((building, floor, layer), parts) in groups {
         let name = format!(
-            "kollider {} {}",
+            "kollider {} {} {}",
             building.as_deref().unwrap_or("aussen"),
-            floor
+            floor,
+            layer.name()
         );
         commands.spawn((
             Name::new(name),
-            ColliderLevel { building, floor },
+            ColliderLevel {
+                building,
+                floor,
+                layer,
+            },
             ColliderGizmo { shown: true },
             RigidBody::Static,
             static_compound(parts.into_iter().map(part)),
@@ -78,13 +134,18 @@ pub fn spawn(commands: &mut Commands, descs: &[ColliderDesc]) -> usize {
     bodies
 }
 
-/// Drahtgitter nur für Stockwerke, die der Schnitt zeigt.
-pub fn apply_cut(cut: Res<ViewCut>, mut bodies: Query<(&ColliderLevel, &mut ColliderGizmo)>) {
-    if !cut.is_changed() {
+/// Drahtgitter nur für Stockwerke, die der Schnitt zeigt; Decken und Dächer
+/// folgen `C`, Möbel `M` ([`ColliderLevel::shown`]).
+pub fn apply_cut(
+    cut: Res<ViewCut>,
+    view: Res<FurnitureView>,
+    mut bodies: Query<(&ColliderLevel, &mut ColliderGizmo)>,
+) {
+    if !cut.is_changed() && !view.is_changed() {
         return;
     }
     for (level, mut gizmo) in &mut bodies {
-        let shown = cut.shows_level(level.building.is_some(), level.floor);
+        let shown = level.shown(&cut, &view);
         if gizmo.shown != shown {
             gizmo.shown = shown;
         }
@@ -111,8 +172,9 @@ mod tests {
         city_graybox::colliders(&gb, &furn)
     }
 
-    /// `spawn` legt je (Gebäude, Stockwerk) einen statischen Körper an, und
-    /// der Stockwerk-Schnitt schaltet deren Drahtgitter (Außenzonen bleiben).
+    /// `spawn` legt je (Gebäude, Stockwerk, Schicht) einen statischen Körper
+    /// an, und der Stockwerk-Schnitt schaltet deren Drahtgitter (Außenzonen
+    /// bleiben).
     #[test]
     fn spawned_bodies_follow_the_cut() {
         let descs = mini_descs();
@@ -132,6 +194,10 @@ mod tests {
             covers: true,
             levels: vec![-1, 0, 1, 2],
         });
+        world.insert_resource(FurnitureView {
+            furniture: true,
+            slots: false,
+        });
         world.run_system_cached(apply_cut).unwrap();
         for (level, _, gizmo) in q.iter(&world) {
             let want = level.building.is_none() || level.floor <= 0;
@@ -148,20 +214,68 @@ mod tests {
         );
     }
 
+    /// Taste `C` blendet die Drahtgitter von Decken und Dächern aus, Taste
+    /// `M` die der Möbel (Issue #137); das Gebäude bleibt.
+    #[test]
+    fn covers_and_furniture_follow_their_keys() {
+        let descs = mini_descs();
+        let mut world = World::new();
+        spawn(&mut world.commands(), &descs);
+        world.flush();
+        let layers: BTreeMap<Layer, usize> =
+            group(&descs)
+                .keys()
+                .fold(BTreeMap::new(), |mut m, (_, _, layer)| {
+                    *m.entry(*layer).or_default() += 1;
+                    m
+                });
+        assert!(
+            layers.len() == 3,
+            "alle drei Schichten in `mini`: {layers:?}"
+        );
+
+        let mut q = world.query::<(&ColliderLevel, &ColliderGizmo)>();
+        for (covers, furniture) in [(false, true), (true, false), (false, false), (true, true)] {
+            world.insert_resource(ViewCut {
+                floor: None,
+                covers,
+                levels: vec![-1, 0, 1, 2],
+            });
+            world.insert_resource(FurnitureView {
+                furniture,
+                slots: true,
+            });
+            world.run_system_cached(apply_cut).unwrap();
+            for (level, gizmo) in q.iter(&world) {
+                let want = match level.layer {
+                    Layer::Building => true,
+                    Layer::Cover => covers,
+                    Layer::Furniture => furniture,
+                };
+                assert_eq!(gizmo.shown, want, "C {covers}, M {furniture}: {level:?}");
+            }
+        }
+
+        // Nur `M` ändert sich, der Schnitt nicht: Die Möbel gehen trotzdem aus.
+        world.resource_mut::<FurnitureView>().furniture = false;
+        world.run_system_cached(apply_cut).unwrap();
+        for (level, gizmo) in q.iter(&world) {
+            assert_eq!(gizmo.shown, level.layer != Layer::Furniture, "{level:?}");
+        }
+    }
+
     /// Alle Kollider aus `mini` landen in genau einem Körper; je
-    /// (Gebäude, Stockwerk) einer.
+    /// (Gebäude, Stockwerk, Schicht) einer.
     #[test]
     fn mini_colliders_are_grouped_completely() {
         let descs = mini_descs();
         let groups = group(&descs);
         let total: usize = groups.values().map(Vec::len).sum();
         assert_eq!(total, descs.len());
-        for ((building, floor), parts) in &groups {
-            assert!(
-                parts
-                    .iter()
-                    .all(|d| &d.building == building && d.floor == *floor)
-            );
+        for ((building, floor, layer), parts) in &groups {
+            assert!(parts.iter().all(|d| &d.building == building
+                && d.floor == *floor
+                && Layer::of(d.kind) == *layer));
         }
         // Rampen werden zu gedrehten Quadern, Quader bleiben achsparallel.
         for d in &descs {

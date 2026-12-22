@@ -89,8 +89,10 @@ fn broken_fixture_fails_with_all_findings() {
 }
 
 /// Möbel in der Tür (Issue #116): Der Herd steht direkt vor der Wohnungstür
-/// `a_flat_1_living ↔ a_stairs_0` (8 | −8,5). Regel 10, Exit-Code 1; dazu kann
-/// Regel 5 kommen, weil der Herd den Zugang sperrt.
+/// `a_flat_1_living ↔ a_stairs_0` (8 | −8,5). Gemeldet wird nur der
+/// Verursacher (Issue #137, Peter 2026-12-21): Regel 10 für den Herd und
+/// Regel 5 für das gesperrte Portal, keine Folgebefunde „kein gültiger
+/// Platz“ für die übrigen Objekte der Wohnung. Exit-Code 1.
 #[test]
 fn furniture_in_the_door_fails() {
     let dir = fixture("validate_cli_door_blocked", |text| {
@@ -105,9 +107,21 @@ fn furniture_in_the_door_fails() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{stdout}");
     assert!(
-        stdout.contains("Fehler [Regel 10] Viertel `mini` › a_flat_1_stove"),
+        stdout.contains(
+            "Fehler [Regel 10] Viertel `mini` › a_flat_1_stove: Grundfläche von \
+             `a_flat_1_stove` liegt in der Vorzone der Tür `a_flat_1_living ↔ a_stairs_0`"
+        ),
         "{stdout}"
     );
+    assert!(
+        stdout.contains(
+            "Fehler [Regel 5] Viertel `mini` › a_flat_1_living: Portal \
+             `a_flat_1_living ↔ a_stairs_0`: Zugangspunkt im Ort nicht begehbar"
+        ),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("kein gültiger Platz"), "{stdout}");
+    assert!(stdout.contains("2 Fehler, 0 Warnungen"), "{stdout}");
 }
 
 /// Tür ohne Position (Issue #116, Entscheidung Peter): Die Badtür der Wohnung
@@ -145,8 +159,8 @@ fn invalid_footprint_is_one_schema_error() {
     ] {
         let dir = fixture_in(name, "objects.ron", |text| {
             text.replacen(
-                "Footprint(width: 0.6, depth: 0.6, height: 0.9)",
-                &format!("Footprint(width: {width}, depth: 0.6, height: 0.9)"),
+                "Footprint(width: 0.6, depth: 0.66, height: 0.91)",
+                &format!("Footprint(width: {width}, depth: 0.66, height: 0.91)"),
                 1,
             )
         });
