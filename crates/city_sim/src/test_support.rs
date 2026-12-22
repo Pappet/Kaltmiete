@@ -11,6 +11,10 @@ use crate::world::SimWorld;
 use bevy_ecs::prelude::*;
 use city_content::Registry;
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
+use city_nav::{
+    AgentShape, NavBackend, NavBuildInput, NavError, NavMeshData, NavPath, NavSettings, TileId,
+    Vec3,
+};
 use std::path::Path;
 
 /// Kleines Testviertel: Wohnung (Wohnraum, Bad) und Bäckerei (Mo–Sa 07:00–18:00)
@@ -646,4 +650,33 @@ pub(crate) fn household_members(sim: &SimWorld) -> (city_core::HouseholdId, Vec<
     let mut members = hh.members.clone();
     members.sort_unstable();
     (*id, members)
+}
+
+/// `NavBackend` ohne Netz: Jeder Punkt ist begehbar, jeder Weg ist gerade.
+/// Für Tests des Körpers, die keine echte Raster-Navigation brauchen.
+pub(crate) struct StraightBackend;
+
+impl NavBackend for StraightBackend {
+    fn build(&self, _: &NavBuildInput, _: &NavSettings) -> Result<NavMeshData, NavError> {
+        Ok(NavMeshData::default())
+    }
+
+    fn rebuild_tile(
+        &self,
+        _: &mut NavMeshData,
+        _: TileId,
+        _: &NavBuildInput,
+    ) -> Result<(), NavError> {
+        Ok(())
+    }
+
+    fn find_path(&self, _: &NavMeshData, from: Vec3, to: Vec3, _: &AgentShape) -> Option<NavPath> {
+        Some(NavPath {
+            points: vec![from, to],
+        })
+    }
+
+    fn nearest_walkable(&self, _: &NavMeshData, point: Vec3) -> Option<Vec3> {
+        Some(point)
+    }
 }
