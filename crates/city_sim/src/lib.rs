@@ -80,7 +80,10 @@ pub use household::{
 };
 pub use intents::{IntentError, SimInputs};
 pub use joint::{Joint, JointKey, JointMember, Joints, QueueRules};
-pub use nav::{LegEnd, LodError, NavSetupError, NavStats};
+pub use nav::{
+    LOD0_BUDGET, LOD0_RADIUS_MM, LOD0_RELEASE_MM, LegEnd, LodError, LodStats, NavSetupError,
+    NavStats,
+};
 pub use needs::{ModifierSource, NeedModifiers, RateModifier};
 pub use objects::{
     ActiveInteraction, InteractionContext, InteractionError, InteractionSchedule, ObjectCatalog,

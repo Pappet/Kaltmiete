@@ -19,6 +19,7 @@ use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_t
 use crate::goods::{GoodsCatalog, GoodsRules, Items};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::joint::{Joints, QueueRules};
+use crate::nav::lod::{LodStats, assign_lod, lod0_active};
 use crate::nav::{FullCount, Nav, NavSetupError, NavStats, advance_bodies};
 use crate::needs::{NeedRates, agent_rates, needs_at};
 use crate::objects::{
@@ -98,6 +99,7 @@ impl SimWorld {
         // selbst kommt mit `set_nav`.
         world.insert_resource(FullCount::default());
         world.insert_resource(NavStats::default());
+        world.insert_resource(LodStats::default());
         world.insert_resource(WakeCounter::default());
         world.insert_resource(RoleCatalog::from_registry(registry));
         world.insert_resource(DayPlanTracker::default());
@@ -181,7 +183,10 @@ impl SimWorld {
             )
                 .chain(),
         );
-        schedule.add_systems(apply_intents.in_set(SimSet::Intents));
+        // Die LOD-Zuweisung liest nur Intents und den Zustand am Tickbeginn
+        // (Issue #120); ein Ortswechsel in der Ausführung wirkt im nächsten
+        // Tick.
+        schedule.add_systems((apply_intents, assign_lod).chain().in_set(SimSet::Intents));
         schedule.add_systems(wake_agents.in_set(SimSet::Wake));
         schedule.add_systems(decide_actions.in_set(SimSet::Decide));
         schedule.add_systems(
@@ -499,6 +504,17 @@ impl SimWorld {
         *self.world.resource::<NavStats>()
     }
 
+    /// Zähler der LOD-Zuweisung seit dem Start (nur Statistik).
+    pub fn lod_stats(&self) -> LodStats {
+        *self.world.resource::<LodStats>()
+    }
+
+    /// Detailstufe eines Agenten.
+    pub fn lod_level(&self, id: AgentId) -> Option<LodLevel> {
+        let &entity = self.world.resource::<AgentIndex>().0.get(&id)?;
+        self.world.get::<SimLod>(entity).map(|lod| lod.level)
+    }
+
     /// Körper eines Agenten in LOD 0.
     pub fn body(&self, id: AgentId) -> Option<&Body> {
         let &entity = self.world.resource::<AgentIndex>().0.get(&id)?;
@@ -506,21 +522,13 @@ impl SimWorld {
     }
 
     /// Hebt den Agenten `id` in LOD 0: `LodLevel::Full` mit [`Body`] am Slot
-    /// seiner laufenden Interaktion, sonst am Standpunkt. Ein Agent, der schon
-    /// in LOD 0 ist, bleibt unverändert. Unterwegs geht es nicht. Nur für
-    /// Tests (Feature `test-hooks`): Im Spiel kommt die Stufe über Intents.
+    /// seiner laufenden Interaktion, sonst am Standpunkt. Die LOD-Zuweisung
+    /// lässt ihn dort, auch ohne Fokus. Ein Körper, den er schon hat, bleibt
+    /// unverändert. Unterwegs geht es nicht. Nur für Tests (Feature
+    /// `test-hooks`): Im Spiel kommt die Stufe nur über Intents.
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn set_full_for_test(&mut self, id: AgentId) -> Result<(), crate::nav::LodError> {
-        if self.body(id).is_some() {
-            return Ok(());
-        }
-        let (entity, body) = crate::nav::hooks::initial_body(&self.world, id)?;
-        self.world.entity_mut(entity).insert(body);
-        if let Some(mut lod) = self.world.get_mut::<SimLod>(entity) {
-            lod.level = LodLevel::Full;
-        }
-        self.world.resource_mut::<FullCount>().0 += 1;
-        Ok(())
+        crate::nav::hooks::pin(&mut self.world, id)
     }
 
     /// Weg `from → to` des Agenten `id` ab seinem Standpunkt, mit der Dauer
@@ -1102,8 +1110,9 @@ impl SimWorld {
     /// nächster Interaktionsabschluss, nächster Verfall einer Reservierung,
     /// nächstes 04:00-Tagesplan-Fenster (falls
     /// Rollen-Agenten vorhanden), `target`. Das Ergebnis ist identisch zum Lauf
-    /// ohne Sprung. Solange es Agenten in LOD 0 gibt, wird nicht gesprungen:
-    /// Ihre Körper bewegen sich in jedem Tick.
+    /// ohne Sprung. Solange es Agenten in LOD 0 gibt oder ein Fokus welche
+    /// heben kann, wird nicht gesprungen: Körper bewegen sich in jedem Tick,
+    /// und wer unterwegs ist, kommt dem Fokus auch ohne Ereignis näher.
     pub fn run_until(&mut self, target: SimTime, fast_path: bool) {
         while self.now() < target {
             let now = self.now();
@@ -1118,13 +1127,18 @@ impl SimWorld {
         }
     }
 
-    /// Frühester Tick ab `now` (einschließlich), an dem etwas passiert. Mit
-    /// Agenten in LOD 0 immer `now`.
+    /// Frühester Tick ab `now` (einschließlich), den der Ereignissprung rechnen
+    /// muss: immer `now`, solange es LOD 0 gibt oder geben kann.
     pub(crate) fn next_event_tick(&self, now: SimTime) -> SimTime {
         crate::trace_span!("next_event_tick");
-        if self.world.resource::<FullCount>().0 > 0 {
+        if self.world.resource::<FullCount>().0 > 0 || lod0_active(&self.world) {
             return now;
         }
+        self.next_due_tick(now)
+    }
+
+    /// Frühester Tick ab `now` (einschließlich), an dem in LOD 2 etwas passiert.
+    pub(crate) fn next_due_tick(&self, now: SimTime) -> SimTime {
         let wake = self.world.resource::<WakeQueue>().next_wake();
         let expiry = self.world.resource::<Reservations>().next_expiry();
         let intent = self.world.resource::<IntentQueue>().next_tick();
