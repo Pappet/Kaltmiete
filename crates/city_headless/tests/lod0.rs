@@ -15,7 +15,8 @@
 //!   cargo test --release -p city_headless --test lod0
 //!
 //! Messwerte (Tabellen) stehen mit `-- --nocapture` auf stdout, die
-//! Tempo-Tabelle je Kante in `CARGO_TARGET_TMPDIR/lod0_tempo.csv`.
+//! Tempo-Tabelle je Kante in `CARGO_TARGET_TMPDIR/lod0_tempo.csv`. Den
+//! Startwert der drei Tage mit allen Bewohnern ändert `LOD0_SEED=42`.
 
 use city_content::{AccessContext, Registry};
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
@@ -38,12 +39,20 @@ use std::time::{Duration, Instant};
 /// Viertel und Startwert aller Läufe (wie `city_headless` ohne Optionen).
 const DISTRICT: &str = "mini";
 const SEED: u64 = 1;
+/// Startwerte, deren Bewohner `tempo_je_kante` abdeckt.
+const TEMPO_SEEDS: [u64; 4] = [SEED, 42, 7, 99];
 /// Peter Schwarz, der Bäcker aus `a_flat_5`.
 const BAKER: &str = "Peter Schwarz";
 /// Größter Schritt je Tick (3,0 m/s bei 1×).
 const MAX_STEP_MM: f64 = 125.0;
-/// Größter erlaubter Verzug eines Körpers hinter der Simulation (Q2 b).
+/// Größter erlaubter Verzug eines Körpers hinter der Simulation (ohne Störung).
 const MAX_LAG_TICKS: u64 = 24;
+/// So viele Ticks darf ein Untätiger am Slot stehen: Die Aktionswahl nach dem
+/// Ende eines Tasks läuft erst im nächsten Tick und bei einem Fehlstart noch
+/// einmal im übernächsten.
+const MAX_IDLE_AT_SLOT: u64 = 2;
+/// Näher als so kommen zwei Körper einander zu nah (nur Messung).
+const NEAR_MM: f64 = 300.0;
 /// Größte Höhenabweichung eines Körpers vom Boden bzw. von der Rampe (0036).
 const MAX_HEIGHT_MM: i32 = 80;
 
@@ -138,13 +147,20 @@ impl City {
     }
 
     fn world(&self) -> SimWorld {
-        let mut sim = SimWorld::new(SEED, &self.registry);
+        self.world_of(SEED)
+    }
+
+    fn world_of(&self, seed: u64) -> SimWorld {
+        let mut sim = SimWorld::new(seed, &self.registry);
         sim.populate_district(&self.registry, DISTRICT).unwrap();
         sim
     }
 
     fn world_with_nav(&self) -> SimWorld {
-        let mut sim = self.world();
+        self.with_nav(self.world())
+    }
+
+    fn with_nav(&self, mut sim: SimWorld) -> SimWorld {
         sim.set_nav(Arc::new(GridBackend), self.geo.clone())
             .unwrap();
         sim
@@ -339,7 +355,7 @@ impl EdgeWalk {
     }
 }
 
-/// Ein Weg im Raum.
+/// Ein Weg im Raum zu einem Slot.
 #[derive(Clone, Debug)]
 struct InnerWalk {
     agent: AgentId,
@@ -349,6 +365,15 @@ struct InnerWalk {
     arrive: SimTime,
     end_slot: u32,
     doing: Doing,
+}
+
+/// Weg eines Untätigen vom Slot zu seinem Standpunkt.
+#[derive(Clone, Debug)]
+struct IdleWalk {
+    place: PlaceId,
+    depart: SimTime,
+    len_mm: u64,
+    arrive: SimTime,
 }
 
 /// Wechsel in dem, was ein Agent tut.
@@ -367,6 +392,38 @@ struct Track {
     at_slot: Option<u32>,
     place: PlaceId,
     doing: Doing,
+    /// Ticks in Folge, die der Körper untätig an einem Slot steht.
+    idle_at_slot: u64,
+}
+
+impl Track {
+    /// Slot, an dem der Körper steht oder zu dem er geht.
+    fn bound_for(&self) -> Option<u32> {
+        self.leg.as_ref().map_or(self.at_slot, |leg| leg.end_slot)
+    }
+
+    /// Fährt gerade Tram oder ist in der Außenwelt: im Bild nicht zu sehen.
+    fn hidden(&self) -> bool {
+        let geo = &city().geo;
+        let rides = match self.doing {
+            Doing::Travel { next, .. } => geo.portal_between(self.place, next).is_none(),
+            _ => false,
+        };
+        rides || geo.place(self.place).is_none()
+    }
+
+    /// Was der Körper tut, für die Zählung der Überdeckungen.
+    fn kind(&self) -> &'static str {
+        match (&self.doing, self.bound_for(), &self.leg) {
+            (Doing::Travel { .. }, ..) => "Kante",
+            (Doing::Idle, _, Some(_)) => "untätig, geht",
+            (Doing::Idle, Some(_), None) => "untätig am Slot",
+            (Doing::Idle, None, None) => "untätig am Standpunkt",
+            (_, Some(_), Some(_)) => "zum Slot",
+            (_, Some(_), None) => "am Slot",
+            (_, None, _) => "ohne Slot",
+        }
+    }
 }
 
 /// Welt mit Körpern unter Beobachtung.
@@ -378,6 +435,7 @@ struct Walk {
     events: Vec<Event>,
     edges: Vec<EdgeWalk>,
     inner: Vec<InnerWalk>,
+    idle: Vec<IdleWalk>,
     /// Ankünfte ohne Körperweg: Agent, alter und neuer Ort.
     rides: Vec<(SimTime, AgentId, PlaceId, PlaceId)>,
     /// Netz-Segmente aller Wege und feste Stücke (Treppe, Slot, zurück aufs
@@ -389,6 +447,12 @@ struct Walk {
     cut: u64,
     /// Agenten-Ticks, in denen Körper an einem Warteplatz stehen.
     queue_ticks: u64,
+    /// Längste Zeit eines Untätigen am Slot.
+    max_idle_at_slot: u64,
+    /// Paar-Ticks mit weniger als [`NEAR_MM`] Abstand, nach dem, was die
+    /// beiden tun, und davon die auf demselben Punkt.
+    near: BTreeMap<[&'static str; 2], u64>,
+    same_point: u64,
     /// Punkte aller Körper, nur mit einem einzelnen Agenten.
     passed: Vec<(SimTime, [i32; 3])>,
     max_step: f64,
@@ -406,12 +470,16 @@ impl Walk {
             events: Vec::new(),
             edges: Vec::new(),
             inner: Vec::new(),
+            idle: Vec::new(),
             rides: Vec::new(),
             segments: 0,
             fixed: [0; 3],
             replaced: 0,
             cut: 0,
             queue_ticks: 0,
+            max_idle_at_slot: 0,
+            near: BTreeMap::new(),
+            same_point: 0,
             passed: Vec::new(),
             max_step: 0.0,
             max_height: 0,
@@ -445,6 +513,7 @@ impl Walk {
             at_slot: body.at_slot,
             place: place_of(&self.sim, id),
             doing: doing(&self.sim, id),
+            idle_at_slot: 0,
         }
     }
 
@@ -466,6 +535,7 @@ impl Walk {
         for id in ids {
             self.observe(id, t);
         }
+        self.count_near(t);
         if let Some(mut twin) = self.twin.take() {
             twin.run_until(t + 1, true);
             for id in all_agents(&twin) {
@@ -487,6 +557,35 @@ impl Walk {
         }
     }
 
+    /// Zählt Körper, die einander zu nah kommen. Zwei am selben Slot sind ein
+    /// Befund: Die Simulation vergibt ihn nur einmal.
+    fn count_near(&mut self, t: SimTime) {
+        let tracks: Vec<(&AgentId, &Track)> = self.tracks.iter().collect();
+        let mut double = Vec::new();
+        for (i, (id, a)) in tracks.iter().enumerate() {
+            for (_, b) in &tracks[i + 1..] {
+                // Billige Vorprüfung, die Paare sind viele.
+                let apart = |k: usize| f64::from((a.pos[k] - b.pos[k]).abs()) >= NEAR_MM;
+                if apart(0) || apart(1) || apart(2) || dist(a.pos, b.pos) >= NEAR_MM {
+                    continue;
+                }
+                if a.hidden() || b.hidden() {
+                    continue;
+                }
+                let mut kinds = [a.kind(), b.kind()];
+                kinds.sort_unstable();
+                *self.near.entry(kinds).or_default() += 1;
+                self.same_point += u64::from(a.pos == b.pos);
+                if a.at_slot.is_some() && a.at_slot == b.at_slot {
+                    double.push((**id, format!("zwei Körper an Slot {:?}", a.at_slot)));
+                }
+            }
+        }
+        for (id, what) in double {
+            self.fault(id, t, what);
+        }
+    }
+
     fn run_to(&mut self, end: SimTime) {
         while self.sim.now() < end {
             self.step();
@@ -495,7 +594,7 @@ impl Walk {
 
     fn observe(&mut self, id: AgentId, t: SimTime) {
         let c = city();
-        let new = self.look(id);
+        let mut new = self.look(id);
         let old = self.tracks.remove(&id).unwrap();
         let body = self.sim.body(id).unwrap().clone();
 
@@ -554,7 +653,15 @@ impl Walk {
         }
         if let Some(leg) = new.leg.as_ref().filter(|_| started) {
             self.check_leg(id, t, leg, slot);
-            self.record_leg(id, t, leg, slot, &new);
+            self.record_leg(id, t, leg, slot, old.bound_for(), &new);
+        }
+        // Wer nichts zu tun hat, macht seinen Slot frei.
+        if new.doing == Doing::Idle && new.leg.is_none() && new.at_slot.is_some() {
+            new.idle_at_slot = old.idle_at_slot + 1;
+            self.max_idle_at_slot = self.max_idle_at_slot.max(new.idle_at_slot);
+            if new.idle_at_slot == MAX_IDLE_AT_SLOT + 1 {
+                self.fault(id, t, format!("bleibt untätig an {:?}", new.at_slot));
+            }
         }
         self.check_position(id, t, &new, new.leg.as_ref().or(old.leg.as_ref()));
 
@@ -621,13 +728,15 @@ impl Walk {
     }
 
     /// Dauer eines neuen Wegs: Kante in der Zeit der Simulation, begrenzt auf
-    /// 32 bis 120 mm je Tick; im Raum 16 Ticks je Meter.
+    /// 32 bis 120 mm je Tick; im Raum 16 Ticks je Meter. `bound` ist der
+    /// Slot, an dem der Körper vorher stand oder zu dem er ging.
     fn record_leg(
         &mut self,
         id: AgentId,
         t: SimTime,
         leg: &LegPath,
         start_slot: Option<u32>,
+        bound: Option<u32>,
         now: &Track,
     ) {
         let len_mm = leg.total_mm();
@@ -673,7 +782,21 @@ impl Walk {
                 );
             }
             let Some(end_slot) = leg.end_slot else {
-                return self.fault(id, t, "Innenweg ohne Slot".into());
+                // Nur ein Untätiger geht im Raum ohne Slot als Ziel: von
+                // seinem Slot (oder dem Weg dorthin) zu seinem Standpunkt.
+                let end = *leg.points_mm.last().unwrap();
+                let home = city().standpoint(id, now.place);
+                if now.doing != Doing::Idle || bound.is_none() || end != home {
+                    let what = format!("Innenweg ohne Slot: {:?} von {bound:?}", now.doing);
+                    self.fault(id, t, format!("{what} nach {end:?}, Standpunkt {home:?}"));
+                }
+                self.idle.push(IdleWalk {
+                    place: now.place,
+                    depart: t,
+                    len_mm,
+                    arrive: leg.arrive,
+                });
+                return;
             };
             self.inner.push(InnerWalk {
                 agent: id,
@@ -733,6 +856,7 @@ impl Walk {
         let stats = self.stats();
         assert_eq!((stats.fallbacks, stats.resyncs), (0, 0), "{stats:?}");
         assert!(self.segments > 0, "kein Weg beobachtet");
+        assert_eq!(stats.idle, self.idle.len() as u64);
     }
 
     fn events_of(&self, id: AgentId) -> impl Iterator<Item = &Event> {
@@ -757,13 +881,21 @@ const KINDS: [(EdgeKind, &str); 4] = [
 /// Abnahme 2 und 4: jede Kante mit jedem Bewohner von Standpunkt zu
 /// Standpunkt, ohne Klemme: echter Weg durch die Dauer der Simulation, 0,75
 /// bis 3,0 m/s bei 1×. Alle Wege liegen auf dem Netz.
+///
+/// Der Weg hängt nur über die `AgentId` (Standpunkt) am Bewohner und am
+/// Startwert der Welt gar nicht. Gerechnet wird deshalb jeder Bewohner aus
+/// [`TEMPO_SEEDS`] einmal.
 #[test]
 fn tempo_je_kante() {
     let c = city();
     let mut walk = Walk::new(c.world_with_nav());
-    let agents: Vec<AgentId> = (all_agents(&walk.sim).into_iter())
-        .filter(|&id| component!(walk.sim, id, Identity).is_some())
-        .collect();
+    let mut agents: BTreeSet<AgentId> = BTreeSet::new();
+    for seed in TEMPO_SEEDS {
+        let sim = c.world_of(seed);
+        let ids = all_agents(&sim).into_iter();
+        agents.extend(ids.filter(|&id| component!(sim, id, Identity).is_some()));
+        println!("Seed {seed}: bis hier {} Bewohner", agents.len());
+    }
     let mut rows: Vec<(&str, String, u64, AgentId, u64)> = Vec::new();
     let mut csv = String::from("von;nach;art;ticks;agent;mm;m_je_s\n");
     for &((from, to), _) in &c.geo.pair_portal {
@@ -833,8 +965,11 @@ fn tempo_je_kante() {
 fn three_days() -> &'static Walk {
     static RUN: OnceLock<Walk> = OnceLock::new();
     RUN.get_or_init(|| {
-        let mut walk = Walk::new(city().world_with_nav());
-        walk.twin = Some(city().world());
+        let seed = std::env::var("LOD0_SEED").map_or(SEED, |s| s.parse().unwrap());
+        println!("Seed {seed}");
+        let c = city();
+        let mut walk = Walk::new(c.with_nav(c.world_of(seed)));
+        walk.twin = Some(c.world_of(seed));
         // Zu Beginn ist niemand unterwegs.
         for id in all_agents(&walk.sim) {
             walk.raise(id).unwrap();
@@ -905,6 +1040,11 @@ fn baecker_dienstag() {
             i.len_mm as f64 / 1000.0
         );
     }
+    println!("Untätig zum Standpunkt: Zeit | Ort | m | Ticks");
+    for i in &walk.idle {
+        let (at, place, ticks) = (clock(i.depart), c.key(i.place), i.arrive - i.depart);
+        println!("{at} | {place} | {:.2} | {ticks}", i.len_mm as f64 / 1000.0);
+    }
     println!(
         "{:?}, Schritt {:.1} mm, Höhe {} mm",
         walk.stats(),
@@ -947,7 +1087,7 @@ fn baecker_dienstag() {
     assert!(walk.fixed[0] > 0 && walk.fixed[1] > 0, "{:?}", walk.fixed);
 }
 
-/// Abnahme 2 (Q2 b): das Tempo der wirklich gegangenen Kanten, mit Slots an
+/// Abnahme 2: das Tempo der wirklich gegangenen Kanten, mit Slots an
 /// den Enden. Schneller als 2,88 m/s wird geklemmt, der Verzug bleibt klein.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
@@ -982,6 +1122,12 @@ fn tempo_im_lauf() {
             "Innenwege {}: {min:.2} / {median:.2} / {max:.2} m",
             inner().count()
         );
+        let idle = || walk.idle.iter().filter(|i| i.depart < end);
+        let [min, median, max] = min_median_max(idle().map(|i| i.len_mm as f64 / 1000.0));
+        println!(
+            "Untätig zum Standpunkt {}: {min:.2} / {median:.2} / {max:.2} m",
+            idle().count()
+        );
     }
     let mut edges: Vec<&EdgeWalk> = walk.edges.iter().collect();
     edges.sort_by(|a, b| a.speed().total_cmp(&b.speed()));
@@ -1011,7 +1157,16 @@ fn tempo_im_lauf() {
         walk.max_step,
         walk.max_height
     );
+    println!(
+        "Untätig am Slot höchstens {} Tick(s); Paar-Ticks auf demselben Punkt {}, näher als \
+         {NEAR_MM} mm:",
+        walk.max_idle_at_slot, walk.same_point
+    );
+    for ([a, b], n) in &walk.near {
+        println!("{a} | {b} | {n}");
+    }
     let stats = walk.stats();
+    assert!(!walk.idle.is_empty(), "kein Untätiger verlässt seinen Slot");
     assert_eq!(stats.edges, walk.edges.len() as u64);
     assert_eq!(stats.inner, walk.inner.len() as u64);
     let clamped = || walk.edges.iter().filter(|e| e.clamped());
@@ -1033,9 +1188,10 @@ fn ankunft_wie_lod2() {
     let walk = three_days();
     walk.assert_clean();
     let (mut exact, mut open) = (0, 0);
-    for e in walk.edges.iter().filter(|e| !e.clamped()) {
-        // Wo der Agent bei der Ankunft ist: in `to`, außer nach einem Abbruch
-        // oder am Ende des Laufs.
+    // Wer am Ende des Laufs noch unterwegs ist, zählt nicht.
+    let ended = |e: &&EdgeWalk| e.arrive < walk.sim.now();
+    for e in walk.edges.iter().filter(|e| !e.clamped()).filter(ended) {
+        // Wo der Agent bei der Ankunft ist: in `to`, außer nach einem Abbruch.
         let arrived = walk
             .events_of(e.agent)
             .any(|v| v.at == e.arrive && v.place == e.to);
@@ -1096,7 +1252,7 @@ fn sprung_gleich_einzelschritt() {
     assert_eq!(jump.sim.schedule_runs() - runs, end - start);
 }
 
-/// T7: Wechselt der Bäcker den Ofen, geht sein Körper im Nenntempo hinüber,
+/// Wechselt der Bäcker den Ofen, geht sein Körper im Nenntempo hinüber,
 /// während die Interaktion schon läuft.
 #[test]
 fn innenweg_backstube() {
@@ -1120,7 +1276,7 @@ fn innenweg_backstube() {
     }
 }
 
-/// T7: Fehlt der Mitakteur noch, geht der Körper schon beim Warten zum Slot;
+/// Fehlt der Mitakteur noch, geht der Körper schon beim Warten zum Slot;
 /// der spätere gemeinsame Beginn löst keinen zweiten Weg aus.
 #[test]
 fn joint_im_raum() {
@@ -1154,7 +1310,7 @@ fn joint_im_raum() {
     assert!(joined > 0, "kein gemeinsamer Beginn");
 }
 
-/// T18: Beide Verkäufer der Bäckerei sind am Montagmorgen fort, die Schlange
+/// Beide Verkäufer der Bäckerei sind am Montagmorgen fort, die Schlange
 /// wächst. Eine Kundin rückt von Platz 3 über 2 und 1 an die Theke, jeder
 /// Schritt als Innenweg ohne Sprung.
 #[test]
@@ -1269,7 +1425,7 @@ fn treppe_aufwaerts() {
     assert!(went.windows(3).any(|w| w == up), "{went:?}");
 }
 
-/// T17: Mit der Tram fährt der Körper nicht, er steht bei der Ankunft am
+/// Mit der Tram fährt der Körper nicht, er steht bei der Ankunft am
 /// Standpunkt. `Walk::observe` prüft jede Fahrt; hier kommt eine vor, hin und
 /// zurück.
 #[test]
@@ -1324,7 +1480,7 @@ fn lod0_perf() {
             at(500),
             at(999),
             at(1000),
-            sim.nav_stats().edges + sim.nav_stats().inner
+            sim.nav_stats().edges + sim.nav_stats().inner + sim.nav_stats().idle
         );
     }
     let sim = c.world_with_nav();

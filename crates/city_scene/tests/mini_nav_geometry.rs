@@ -219,7 +219,7 @@ fn every_slot_has_a_walkable_access_point() {
     }
     assert!(lying > 0);
 
-    // Schlange (T18): Objekt ohne Grundfläche, Zugangspunkt = Slot-Punkt.
+    // Schlange: Objekt ohne Grundfläche, Zugangspunkt = Slot-Punkt.
     for slot in ["w1", "w2", "w3", "w4", "w5", "w6"] {
         let s = geo
             .slots

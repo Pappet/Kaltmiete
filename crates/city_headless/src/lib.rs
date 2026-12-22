@@ -810,8 +810,6 @@ fn place_of_object(sim: &SimWorld, object: ObjectId) -> Option<PlaceId> {
         .map(|o| o.place)
 }
 
-/// Simuliert das Viertel und erstellt den Report. Ein Fehler betrifft nur den
-/// Aufbau (z. B. unbekanntes Viertel), nie verletzte Erwartungen.
 /// Baut die Welt eines Laufs: Viertel in Reihenfolge, Last-Agenten,
 /// Navigation. Liefert sie mit der Zahl der Bewohner.
 fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld, usize), String> {
@@ -856,6 +854,8 @@ fn set_grid_nav(
         .map_err(|e| format!("Raster-Navigation: {e}"))
 }
 
+/// Simuliert das Viertel und erstellt den Report. Ein Fehler betrifft nur den
+/// Aufbau (z. B. unbekanntes Viertel), nie verletzte Erwartungen.
 pub fn run(config: &RunConfig, registry: &Registry) -> Result<Report, String> {
     run_with_hook(config, registry, |_| {})
 }
