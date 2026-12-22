@@ -39,7 +39,7 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0034 | Brücke und Darstellung in LOD 2 | vorgeschlagen |
 | 0035 | Objekt-Posen und Grundflächen | vorgeschlagen |
 | 0036 | Raster-Navigation und Nav-Eingabe | vorgeschlagen |
+| 0037 | Bewegung in LOD 0 | vorgeschlagen |
 | 0039 | Wegkosten über Außenabschnitte und Treppenlauf | vorgeschlagen |
 
-Die Nummern 0037–0038 sind für die Notizen aus dem M3-Entwurf reserviert
-(3.4, 3.10).
+Die Nummer 0038 ist für die Notiz zu 3.10 aus dem M3-Entwurf reserviert.
