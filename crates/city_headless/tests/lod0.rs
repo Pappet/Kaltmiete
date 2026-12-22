@@ -39,12 +39,13 @@ use std::time::{Duration, Instant};
 /// Viertel und Startwert aller Läufe (wie `city_headless` ohne Optionen).
 const DISTRICT: &str = "mini";
 const SEED: u64 = 1;
-/// Startwerte, deren Bewohner `tempo_je_kante` abdeckt.
-const TEMPO_SEEDS: [u64; 4] = [SEED, 42, 7, 99];
 /// Peter Schwarz, der Bäcker aus `a_flat_5`.
 const BAKER: &str = "Peter Schwarz";
 /// Größter Schritt je Tick (3,0 m/s bei 1×).
 const MAX_STEP_MM: f64 = 125.0;
+/// Längste Gerade zurück aufs Netz nach einem Abbruch neben dem Netz (0,36 m
+/// auf dem festen Stück der Treppe).
+const MAX_BACK_MM: f64 = 500.0;
 /// Größter erlaubter Verzug eines Körpers hinter der Simulation (ohne Störung).
 const MAX_LAG_TICKS: u64 = 24;
 /// So viele Ticks darf ein Untätiger am Slot stehen: Die Aktionswahl nach dem
@@ -663,6 +664,15 @@ impl Walk {
                 self.fault(id, t, format!("bleibt untätig an {:?}", new.at_slot));
             }
         }
+        // Der Slot der Simulation, nicht nur das Ende des eigenen Wegs.
+        if let Doing::Interact { slot, .. } | Doing::Await { slot } | Doing::Queue { slot } =
+            &new.doing
+            && c.geo.place(new.place).is_some()
+            && (slot.is_none() || new.bound_for() != *slot)
+        {
+            let what = format!("{:?}, Körper an/nach {:?}", new.doing, new.bound_for());
+            self.fault(id, t, what);
+        }
         self.check_position(id, t, &new, new.leg.as_ref().or(old.leg.as_ref()));
 
         if let Some(s) = body.at_slot
@@ -709,7 +719,9 @@ impl Walk {
             let to_slot = || {
                 (leg.end_slot).is_some_and(|s| b == c.slot(s).point_mm && c.access(s).contains(&a))
             };
-            let back_on_net = || slot.is_none() && c.views.values().any(|v| v.is_walkable_point(b));
+            let on_net = |p| c.views.values().any(|v| v.is_walkable_point(p));
+            let back_on_net =
+                || slot.is_none() && !on_net(a) && on_net(b) && dist(a, b) <= MAX_BACK_MM;
             if c.stair_pieces.contains(&(a, b)) {
                 self.fixed[0] += 1;
             } else if i == last && to_slot() || i == 0 && from_slot() {
@@ -882,20 +894,14 @@ const KINDS: [(EdgeKind, &str); 4] = [
 /// Standpunkt, ohne Klemme: echter Weg durch die Dauer der Simulation, 0,75
 /// bis 3,0 m/s bei 1×. Alle Wege liegen auf dem Netz.
 ///
-/// Der Weg hängt nur über die `AgentId` (Standpunkt) am Bewohner und am
-/// Startwert der Welt gar nicht. Gerechnet wird deshalb jeder Bewohner aus
-/// [`TEMPO_SEEDS`] einmal.
+/// Der Weg hängt nur über die `AgentId` (Standpunkt) am Bewohner, und die
+/// hängt nicht am Startwert der Welt: Ein Startwert deckt alle Bewohner ab.
 #[test]
 fn tempo_je_kante() {
     let c = city();
     let mut walk = Walk::new(c.world_with_nav());
-    let mut agents: BTreeSet<AgentId> = BTreeSet::new();
-    for seed in TEMPO_SEEDS {
-        let sim = c.world_of(seed);
-        let ids = all_agents(&sim).into_iter();
-        agents.extend(ids.filter(|&id| component!(sim, id, Identity).is_some()));
-        println!("Seed {seed}: bis hier {} Bewohner", agents.len());
-    }
+    let mut agents = all_agents(&walk.sim);
+    agents.retain(|&id| component!(walk.sim, id, Identity).is_some());
     let mut rows: Vec<(&str, String, u64, AgentId, u64)> = Vec::new();
     let mut csv = String::from("von;nach;art;ticks;agent;mm;m_je_s\n");
     for &((from, to), _) in &c.geo.pair_portal {

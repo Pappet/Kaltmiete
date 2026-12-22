@@ -1,9 +1,10 @@
-//! Kapseln am Körper in LOD 0 am Mini-Viertel (Issue #119): Lage, Haltung
-//! und Stockwerk aus `Body`, alles Übrige wie in LOD 2.
+//! Kapseln am Körper in LOD 0 am Mini-Viertel (Issue #119): Lage, Haltung,
+//! Stockwerk und Gebäude aus `Body`, alles Übrige wie in LOD 2.
 
 use city_content::Registry;
 use city_core::{AgentId, SimTime, Vec3};
 use city_graybox::nav_geometry;
+use city_nav::geometry::NavSlotPose;
 use city_nav::motion::floor_y;
 use city_nav_grid::GridBackend;
 use city_scene::{Posture, Scene, SceneLayout, VisualState, scene, scene_time};
@@ -112,7 +113,8 @@ fn sleepers_lie_on_their_beds() {
 }
 
 /// Dienstag 03:30–08:00, mit Tram-Fahrten: Der Körper springt in der Ansicht
-/// auch zwischen den Ticks nie, steht im Höhenband seines Stockwerks, und
+/// auch zwischen den Ticks nie, geht innerhalb eines Ticks weiter, steht im
+/// Höhenband seines Stockwerks, das wie das Gebäude aus seiner Kachel kommt, und
 /// Sichtbarkeit, Beschriftung, Tätigkeit und Zähler sind die von LOD 2.
 #[test]
 fn bodies_move_smoothly_and_the_rest_matches_lod2() {
@@ -121,14 +123,15 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
     m.plain.run_until(SimTime::at(1, 3, 30), true);
     let mut last: BTreeMap<AgentId, Vec3> = BTreeMap::new();
     let (mut hidden, mut apart, mut stairs, mut sitting) = (0, 0, 0, 0);
-    let mut idle = 0;
+    let (mut idle, mut moving) = (0, 0);
     while m.full.now() < SimTime::at(1, 8, 0) {
         let [full, plain] = m.scenes(0.5);
+        let later = m.scenes(0.75)[0].agents.clone();
         assert_eq!(full.counters, plain.counters, "{:?}", m.full.now());
         assert_eq!(full.agents.len(), plain.agents.len());
         hidden += full.counters.outside;
         let mut current = BTreeMap::new();
-        for (v, w) in full.agents.iter().zip(&plain.agents) {
+        for ((v, w), next) in full.agents.iter().zip(&plain.agents).zip(&later) {
             assert_eq!(
                 (v.agent, v.place, &v.label, v.state, v.color),
                 (w.agent, w.place, &w.label, w.state, w.color)
@@ -155,6 +158,20 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
             // Ohne Weg und ohne Slot steht er wie in LOD 2 am Standpunkt und
             // blickt auch so, nicht mehr wie am letzten Slot.
             let body = m.full.body(v.agent).unwrap();
+            // Stockwerk und Gebäude folgen dem Körper, nicht dem Ort.
+            let tile = body.tile.unwrap();
+            let on = m.layout.place(m.layout.place_of_tile(tile).unwrap());
+            let on = on.unwrap();
+            assert_eq!((v.floor, &v.building), (on.floor, &on.building));
+            // Mitten auf dem Weg ist er einen viertel Tick später weiter.
+            if let Some(leg) = &body.leg
+                && leg.depart + 1 < m.full.now()
+                && m.full.now() < leg.arrive
+            {
+                let d = dist(v.position, next.position);
+                assert!(d > 0.0, "{} steht im Tick um {}", v.label, full.clock);
+                moving += 1;
+            }
             if v.state == VisualState::Idle && body.leg.is_none() && body.at_slot.is_none() {
                 assert_eq!(v.yaw, w.yaw, "{} um {}", v.label, full.clock);
                 let d = dist(v.position, w.position);
@@ -173,6 +190,33 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
     // Kapseln, deren Körper noch oder schon in einer anderen Kachel ist als
     // ihr Ort.
     println!("unsichtbar {hidden}, Treppe {stairs}, sitzend {sitting}, versetzt {apart}");
-    println!("untätig am Standpunkt {idle}");
+    println!("untätig am Standpunkt {idle}, unterwegs im Tick {moving}");
     assert!(hidden > 0 && stairs > 0 && sitting > 0 && apart > 0 && idle > 0);
+    assert!(moving > 0);
+}
+
+/// Haltung je Slot: Wer steht oder kniet, bleibt aufrecht; nur Sitzen und
+/// Liegen ändern die Kapsel. In `mini` kniet noch niemand.
+#[test]
+fn posture_follows_the_slot() {
+    let registry = Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"))
+        .expect("Content muss laden und die Validierung bestehen");
+    let (gb, furn) = city_graybox::furnish_registry(&registry, DISTRICT).unwrap();
+    let mut geometry = nav_geometry(
+        registry.district(DISTRICT).unwrap(),
+        registry.district_layout(DISTRICT).unwrap(),
+        &gb,
+        &furn,
+    );
+    let mut posture = |pose| {
+        geometry.slots[0].pose = pose;
+        SceneLayout::from_registry(&registry, DISTRICT)
+            .unwrap()
+            .with_nav(&geometry, &furn)
+            .posture(0)
+    };
+    assert_eq!(posture(NavSlotPose::Stand), Posture::Standing);
+    assert_eq!(posture(NavSlotPose::Kneel), Posture::Standing);
+    assert_eq!(posture(NavSlotPose::Sit), Posture::Sitting);
+    assert!(matches!(posture(NavSlotPose::Lie), Posture::Lying { surface } if surface > 0.0));
 }

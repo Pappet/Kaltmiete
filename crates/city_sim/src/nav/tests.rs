@@ -5,7 +5,7 @@ use crate::events::{EventKind, SimEvent, deliver_event_for_test};
 use crate::execution::{
     AbortReason, BeginOutcome, TaskChoice, abort_for_test, begin_task, schedule_wake,
 };
-use crate::objects::{ActiveInteraction, ObjectState};
+use crate::objects::{ActiveInteraction, InteractionContext, ObjectIndex, ObjectState};
 use crate::queues::settle_queues;
 use crate::scheduler::{LodLevel, SimLod};
 use crate::tasks::{Binding, OBJECT_BINDING};
@@ -515,6 +515,24 @@ fn auf_der_treppe_weiter_hinauf() {
     // etwas höher liegt.
     let flat = [1_000, 80, 1_000];
     assert_eq!(points(flat, p.living, p.bath)[..3], [flat, foot, top]);
+}
+
+/// Höher als der Antritt zu stehen heißt noch nicht, auf der Treppe zu sein:
+/// Wer von einem hohen Slot kommt oder erst durch einen anderen Ort muss, geht
+/// über den Antritt.
+#[test]
+fn hoch_neben_der_treppe() {
+    let (sim, _, p) = fixture(StraightBackend::default(), with_stairs);
+    let foot = STAIRS[0];
+    let mut on_bed = Body::standing([600, 500, 1_000], 0, Some(tile(p.living)));
+    on_bed.at_slot = Some(BED_SLOT);
+    let leg = plan(&sim, &on_bed, p.living, p.bath, LegEnd::Standpoint).leg;
+    assert_eq!(leg.points_mm[2], foot);
+
+    let outside = Body::standing([2_000, 500, 5_000], 0, Some(tile(p.street)));
+    let leg = plan(&sim, &outside, p.living, p.bath, LegEnd::Standpoint).leg;
+    assert_eq!(leg.points_mm[1], HOME_DOOR);
+    assert!(leg.points_mm.contains(&foot));
 }
 
 /// Zwei Zugangspunkte am Bett, der erste ist abgeschnitten: Der Körper kommt
@@ -1092,6 +1110,30 @@ fn untaetig_zum_standpunkt() {
         sim.state_hash_masked()
     };
     assert_eq!(run(true), run(false));
+}
+
+/// Auch eine Interaktion ohne Task beschäftigt den Agenten: Der Körper bleibt
+/// am Slot, bis sie endet.
+#[test]
+fn interaktion_ohne_task_haelt_am_slot() {
+    let (mut sim, entity, _) = walker();
+    let bed = sim.world().resource::<ObjectIndex>().0[&object_id("ai_test", "bed")];
+    let npc = InteractionContext::npc(true, false);
+    let ends_at = sim
+        .start_interaction_with_duration(entity, bed, "bed.sleep", npc, Some(100))
+        .unwrap();
+    let mut lying = Body::standing([600, 0, 1_000], 9_000, body(&sim).tile);
+    lying.at_slot = Some(BED_SLOT);
+    sim.world_mut().entity_mut(entity).insert(lying.clone());
+    quiet(&mut sim, ID, entity);
+    while sim.now() < ends_at {
+        sim.step();
+        assert_eq!(body(&sim), lying, "{:?}", sim.now());
+    }
+    for _ in 0..3 {
+        sim.step();
+    }
+    assert_eq!((sim.nav_stats().idle, body(&sim).at_slot), (1, None));
 }
 
 /// Bekommt der Agent gleich eine neue Aufgabe, geht der Körper nicht erst los:
