@@ -24,6 +24,41 @@ const HOME_DOOR: [i32; 3] = [2_000, 0, 4_000];
 const SHOP_DOOR: [i32; 3] = [8_000, 0, 4_000];
 const BED_SLOT: u32 = 0;
 const COUNTER_SLOT: u32 = 1;
+/// Warteplatz `w1`; `w2` bis `w6` folgen.
+const W1: u32 = 3;
+const BAKER: AgentId = AgentId(100);
+const HANDOVER: &str = "counter.handover";
+const STAND_IN_LINE: &str = "test.stand_in_line";
+const SERVE: &str = "test.serve_counter";
+
+/// Anstehen an der Theke und Bedienen, beide nie Kandidaten der Aktionswahl.
+const TASKS: &str = r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.stand_in_line",
+            inputs: ["shop"],
+            advertises: { "hunger": 40 },
+            allowed_in: ["eat"],
+            steps: [ SubTask(task: "shop.queue_at_counter", pass: { "shop": "$shop" }) ],
+            max_duration: Hours(3),
+        ),
+        Task(
+            id: "test.serve_counter",
+            inputs: ["counter"],
+            advertises: { "duty": 40 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "counter.handover", at: "$counter"),
+                Interact(id: "counter.handover", at: "$counter"),
+                Interact(id: "counter.handover", at: "$counter"),
+            ],
+            max_duration: Minutes(120),
+        ),
+    ],
+)
+"#;
 
 fn tile(place: PlaceId) -> TileId {
     TileId(place.raw())
@@ -117,6 +152,26 @@ fn geometry(p: &Places) -> NavGeometry {
         access_mm: vec![access],
         pose: NavSlotPose::Stand,
     };
+    let bakery_slot = |key, name: &str, [x, y, z]: [i32; 3], access| {
+        slot(key, name, p.bakery, [x, y, z], 18_000, access)
+    };
+    let mut slots = vec![
+        slot(
+            "bed",
+            "sleep",
+            p.living,
+            [600, 0, 1_000],
+            9_000,
+            [1_300, 1_000],
+        ),
+        bakery_slot("counter", "customer", [7_000, 0, 1_000], [7_000, 1_500]),
+        bakery_slot("counter", "staff", [7_000, 0, 200], [7_500, 200]),
+    ];
+    // Warteschlange: `w1` vorn, je 0,5 m Abstand.
+    slots.extend((1..=6).map(|i| {
+        let z = 500 * i;
+        bakery_slot("queue", &format!("w{i}"), [8_500, 0, z], [8_500, z])
+    }));
     NavGeometry {
         agent: AgentShape {
             radius: settings.agent_radius,
@@ -134,24 +189,7 @@ fn geometry(p: &Places) -> NavGeometry {
         places: nav_places,
         portals,
         pair_portal,
-        slots: vec![
-            slot(
-                "bed",
-                "sleep",
-                p.living,
-                [600, 0, 1_000],
-                9_000,
-                [1_300, 1_000],
-            ),
-            slot(
-                "counter",
-                "customer",
-                p.bakery,
-                [7_000, 0, 1_000],
-                18_000,
-                [7_000, 1_500],
-            ),
-        ],
+        slots,
     }
 }
 
@@ -161,12 +199,15 @@ fn fixture(
     backend: StraightBackend,
     change: impl FnOnce(&mut NavGeometry, &Places),
 ) -> (SimWorld, Entity, Places) {
-    let mut sim = SimWorld::new(3, &registry());
+    let mut reg = registry();
+    reg.load_tasks_str(TASKS).unwrap();
+    let mut sim = SimWorld::new(3, &reg);
     sim.run_until(SimTime::at(0, 7, 30), true);
     let p = places(&sim);
     for (key, ty, at) in [
         ("bed", "bed", p.living),
         ("counter", "bakery_counter", p.bakery),
+        ("queue", "queue", p.bakery),
     ] {
         sim.spawn_object(object_id("ai_test", key), ty, at).unwrap();
     }
@@ -175,7 +216,7 @@ fn fixture(
     known.remember(p.bakery);
     sim.place_agent(entity, p.living, known);
     set_needs(&mut sim, entity, &[]);
-    quiet(&mut sim, entity);
+    quiet(&mut sim, ID, entity);
     let mut geo = geometry(&p);
     change(&mut geo, &p);
     sim.set_nav(Arc::new(backend), geo).unwrap();
@@ -192,20 +233,32 @@ fn walker() -> (SimWorld, Entity, Places) {
     (sim, entity, p)
 }
 
-fn quiet(sim: &mut SimWorld, entity: Entity) {
-    schedule_wake(sim.world_mut(), ID, entity, SimTime::at(0, 23, 0));
+fn quiet(sim: &mut SimWorld, id: AgentId, entity: Entity) {
+    schedule_wake(sim.world_mut(), id, entity, SimTime::at(0, 23, 0));
 }
 
 /// Beginnt `interaction` am Objekt `key` als Ein-Schritt-Task.
 fn begin(sim: &mut SimWorld, entity: Entity, interaction: &str, key: &str) -> BeginOutcome {
-    let access = agent_access(sim.world(), entity);
     let object = Binding::Object(object_id("ai_test", key));
+    begin_task_as(sim, (ID, entity), interaction, OBJECT_BINDING, object)
+}
+
+/// Beginnt den Task `task` mit einem Binding und schließt die Schlangen ab,
+/// wie es `settle_queues` am Tickende täte.
+fn begin_task_as(
+    sim: &mut SimWorld,
+    (id, entity): (AgentId, Entity),
+    task: &str,
+    name: &str,
+    binding: Binding,
+) -> BeginOutcome {
+    let access = agent_access(sim.world(), entity);
     let choice = TaskChoice {
-        task_id: interaction.into(),
-        bindings: BTreeMap::from([(OBJECT_BINDING.to_owned(), object)]),
+        task_id: task.into(),
+        bindings: BTreeMap::from([(name.to_owned(), binding)]),
         first_target: None,
     };
-    let outcome = begin_task(sim.world_mut(), ID, entity, choice, &access);
+    let outcome = begin_task(sim.world_mut(), id, entity, choice, &access);
     settle_queues(sim.world_mut());
     outcome
 }
@@ -303,7 +356,7 @@ fn start_am_koerper() {
     abort_for_test(sim.world_mut(), entity, AbortReason::Interrupted);
     let stopped = body(&sim);
     assert_eq!((stopped.leg.as_ref(), stopped.tile), (None, street));
-    quiet(&mut sim, entity);
+    quiet(&mut sim, ID, entity);
     sim.step();
     assert_eq!(body(&sim), stopped);
 
@@ -672,4 +725,111 @@ fn set_nav_checks() {
     let result = sim.set_nav(backend(), geo);
     assert!(matches!(result, Err(NavSetupError::OutOfRange { .. })));
     assert!(sim.set_nav(backend(), geometry(&p)).is_ok());
+}
+
+/// T7, Q3: Slot im selben Raum. Die Interaktion beginnt sofort, der Körper
+/// geht mit Nenntempo hin. Steht er schon dort, gibt es keinen neuen Weg.
+#[test]
+fn innenweg_zum_slot() {
+    let (mut sim, entity, p) = walker();
+    set_needs(&mut sim, entity, &[("energy", 5.0)]);
+    let from = body(&sim).pos_mm;
+    let outcome = begin(&mut sim, entity, "bed.sleep", "bed");
+    assert!(matches!(outcome, BeginOutcome::Interacting { .. }));
+    let leg = body(&sim).leg.unwrap();
+    assert_eq!(leg.points_mm, [from, [1_300, 0, 1_000], [600, 0, 1_000]]);
+    assert_eq!(leg.tiles, [Some(tile(p.living)), None]);
+    assert_eq!(leg.depart, sim.now());
+    let ticks = (leg.total_mm() * 16).div_ceil(1_000);
+    assert_eq!(leg.arrive, leg.depart + ticks);
+    step_smoothly(&mut sim, |s| body(s).leg.is_none());
+    assert_eq!(sim.now(), leg.arrive + 1);
+    assert_eq!(body(&sim).at_slot, Some(BED_SLOT));
+
+    abort_for_test(sim.world_mut(), entity, AbortReason::Interrupted);
+    let outcome = begin(&mut sim, entity, "bed.sleep", "bed");
+    assert!(matches!(outcome, BeginOutcome::Interacting { .. }));
+    let at = body(&sim);
+    assert_eq!((at.leg, at.at_slot), (None, Some(BED_SLOT)));
+    let stats = sim.nav_stats();
+    assert_eq!((stats.inner, stats.cut_short), (1, 0));
+    assert_eq!((stats.fallbacks, stats.resyncs), (0, 0));
+}
+
+fn spawn_baker(sim: &mut SimWorld, bakery: PlaceId) -> Entity {
+    let baker = spawn_role_agent(sim, BAKER.raw(), "baker", Some(bakery), bakery);
+    set_needs(sim, baker, &[]);
+    off_duty(sim, baker);
+    quiet(sim, BAKER, baker);
+    baker
+}
+
+/// T7: Beim Warten auf den Mitakteur geht der Körper schon zum Slot. Kommt
+/// dieser, beginnt die Interaktion ohne neuen Weg.
+#[test]
+fn warten_auf_mitakteur() {
+    let (mut sim, entity, p) = fixture(StraightBackend::default(), |_, _| ());
+    let baker = spawn_baker(&mut sim, p.bakery);
+    let known = home_known(&sim);
+    sim.place_agent(entity, p.bakery, known);
+    sim.set_full_for_test(ID).unwrap();
+    let outcome = begin(&mut sim, entity, HANDOVER, "counter");
+    assert!(matches!(outcome, BeginOutcome::AwaitingPartners { .. }));
+    let leg = body(&sim).leg.unwrap();
+    assert_eq!(leg.end_slot, Some(COUNTER_SLOT));
+    sim.step();
+    sim.step();
+
+    let counter = Binding::Object(object_id("ai_test", "counter"));
+    let baker = (BAKER, baker);
+    let outcome = begin_task_as(&mut sim, baker, HANDOVER, OBJECT_BINDING, counter);
+    assert!(matches!(outcome, BeginOutcome::Interacting { .. }));
+    assert!(sim.world().get::<ActiveInteraction>(entity).is_some());
+    assert_eq!(body(&sim).leg, Some(leg));
+    assert_eq!(sim.nav_stats().inner, 1);
+}
+
+/// T18, Q9: Zwei stehen an, der Agent in LOD 0 kommt dazu. Seine letzte Kante
+/// endet am dritten Warteplatz; er rückt mit der Schlange vor und geht
+/// zuletzt an die Theke, ohne Sprung.
+#[test]
+fn schlange_rueckt_vor() {
+    let (mut sim, entity, p) = fixture(StraightBackend::default(), |_, _| ());
+    let baker = spawn_baker(&mut sim, p.bakery);
+    sim.set_full_for_test(ID).unwrap();
+    let shop = Binding::Place(p.bakery);
+    for id in [2, 3].map(AgentId) {
+        let other = sim.spawn_agent(id);
+        let known = home_known(&sim);
+        sim.place_agent(other, p.bakery, known);
+        set_needs(&mut sim, other, &[]);
+        quiet(&mut sim, id, other);
+        let outcome = begin_task_as(&mut sim, (id, other), STAND_IN_LINE, "shop", shop);
+        assert!(matches!(outcome, BeginOutcome::Queued { .. }));
+    }
+    let outcome = begin_task_as(&mut sim, (ID, entity), STAND_IN_LINE, "shop", shop);
+    assert!(matches!(outcome, BeginOutcome::Travelling { .. }));
+    step_smoothly(&mut sim, |s| location(s, entity) == p.bakery);
+    // Schon die Kante endet am Warteplatz: kein Umweg über die Raummitte.
+    assert_eq!(body(&sim).at_slot, Some(W1 + 2));
+    assert_eq!(sim.nav_stats().inner, 0);
+
+    let counter = Binding::Object(object_id("ai_test", "counter"));
+    let _ = begin_task_as(&mut sim, (BAKER, baker), SERVE, "counter", counter);
+    let mut stops = Vec::new();
+    for slot in [W1 + 2, W1 + 1, W1, COUNTER_SLOT] {
+        step_smoothly(&mut sim, |s| body(s).at_slot == Some(slot));
+        stops.push(body(&sim).pos_mm);
+    }
+    assert_eq!(
+        stops,
+        [
+            [8_500, 0, 1_500],
+            [8_500, 0, 1_000],
+            [8_500, 0, 500],
+            [7_000, 0, 1_000]
+        ]
+    );
+    let stats = sim.nav_stats();
+    assert_eq!((stats.inner, stats.fallbacks, stats.resyncs), (3, 0, 0));
 }

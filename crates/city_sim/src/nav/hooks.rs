@@ -1,7 +1,6 @@
 //! Haken für Tests (Feature `test-hooks`), siehe `SimWorld::set_full_for_test`.
 
 use super::*;
-use crate::ai::Location;
 use crate::objects::ActiveInteraction;
 use crate::scheduler::AgentIndex;
 
@@ -11,11 +10,14 @@ pub(crate) fn park_body(world: &mut World, id: AgentId, entity: Entity, place: P
 }
 
 /// Slot, an dem der Agent laut Simulation gerade ist: der laufenden
-/// Interaktion oder des Wartens auf Mitakteure.
-fn current_slot(world: &World, entity: Entity, place: PlaceId) -> Option<u32> {
+/// Interaktion, der Warteplatz oder des Wartens auf Mitakteure.
+fn current_slot(world: &World, id: AgentId, entity: Entity, place: PlaceId) -> Option<u32> {
     let nav = world.resource::<Nav>();
     if let Some(active) = world.get::<ActiveInteraction>(entity) {
         return nav.slot_at(active.object_id, &active.slot, place);
+    }
+    if let Some((queue, slot)) = waiting_place(world, id, entity) {
+        return nav.slot_at(queue, &slot, place);
     }
     let task = world.get::<CurrentTask>(entity)?;
     let target = task.target.as_ref()?;
@@ -42,7 +44,7 @@ pub(crate) fn initial_body(world: &World, id: AgentId) -> Result<(Entity, Body),
         .get::<Location>(entity)
         .and_then(|l| nav.geometry.place(l.place))
         .ok_or(LodError::NoTile)?;
-    let body = match current_slot(world, entity, place.place) {
+    let body = match current_slot(world, id, entity, place.place) {
         Some(index) => {
             let slot = nav.slot(index);
             Body {

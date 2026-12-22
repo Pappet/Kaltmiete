@@ -998,7 +998,13 @@ fn run_steps(
                 task.place = place;
                 task.target = Some(target);
                 if here == Some(place) {
-                    match start_at_target(world, entity, &task, from_queue) {
+                    let started = start_at_target(world, entity, &task, from_queue);
+                    if let (Ok(_), Some(target)) = (&started, &task.target) {
+                        // Slot im selben Raum: Die Simulation beginnt sofort,
+                        // der Körper in LOD 0 geht hin (Issue #119).
+                        crate::nav::walk_to_slot(world, id, entity, target.object_id, &target.slot);
+                    }
+                    match started {
                         Ok(JoinOutcome::Waiting) => {
                             task.planned_route_ticks = 0;
                             if !begun {
@@ -1333,7 +1339,7 @@ fn next_poll(now: SimTime) -> SimTime {
 }
 
 /// Der aktuelle Schritt ohne Seiteneffekte (für den Abschluss).
-fn current_step(world: &World, task: &CurrentTask) -> Option<StepDef> {
+pub(crate) fn current_step(world: &World, task: &CurrentTask) -> Option<StepDef> {
     let frame = task.frames.last()?;
     let spec = task_spec(world, &frame.task_id)?;
     let mut step = spec.def.steps.get(usize::from(frame.index))?;

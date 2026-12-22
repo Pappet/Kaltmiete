@@ -6,20 +6,25 @@
 //! nichts, und nichts davon geht in den Zustands-Hash ein außer dem Körper
 //! selbst.
 //!
-//! Neue Wege gibt es nur aus der Ausführung (`execution`: Abfahrt, Folgekante)
-//! über [`start_edge`]. Kanten ohne Übergabepunkte (Tram, Orte ohne Kachel)
+//! Neue Wege gibt es aus der Ausführung (`execution`): entlang einer Kante
+//! (Abfahrt, Folgekante, [`start_edge`]) und im Raum zum Slot einer Interaktion
+//! ([`walk_to_slot`]). Wer ansteht, rückt in [`advance_bodies`] mit der
+//! Schlange vor. Kanten ohne Übergabepunkte (Tram, Orte ohne Kachel)
 //! haben keinen Weg; der Körper wird bei der Ankunft umgesetzt
 //! ([`arrive_without_path`]).
 
+use crate::ai::{Location, PlaceIndex, Routes, agent_access};
 use crate::body::{Body, LegPath, MAX_COORD_MM, mm_to_world, world_to_mm};
 use crate::components::Agent;
-use crate::execution::{CurrentTask, TaskPhase};
+use crate::execution::{CurrentTask, TaskPhase, current_step};
 use crate::population::object_id;
+use crate::queues::{Queues, capacity, select_queue, waiting_slot};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
+use city_content::StepDef;
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use city_nav::geometry::{NavGeometry, NavPlace, NavPortal, NavSlot, standpoint_mm};
-use city_nav::{NavBackend, NavError, NavMeshData, TileId};
+use city_nav::{NavBackend, NavError, NavMeshData, TileId, WALK_TICKS_PER_METER};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use thiserror::Error;
@@ -76,6 +81,8 @@ pub(crate) struct FullCount(pub u32);
 /// Zähler der Körperwege seit dem Start. Nur Statistik, nicht im Hash.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NavStats {
+    /// Wege innerhalb eines Raums (Slot-Wechsel, Schlange).
+    pub inner: u64,
     /// Wege entlang einer Kante.
     pub edges: u64,
     /// Davon mit verschobener Ankunft (Tempo-Klemme).
@@ -489,15 +496,90 @@ pub(crate) fn start_edge(world: &mut World, id: AgentId, entity: Entity, from: P
     });
 }
 
-/// Ende der letzten Kante einer Reise: der Slot des Ziels, sonst der
-/// Standpunkt.
+/// Ende der letzten Kante einer Reise: der Slot des Ziels, bei einem
+/// `Queue`-Schritt der nächste freie Warteplatz, sonst der Standpunkt.
 fn edge_end(world: &World, entity: Entity, place: PlaceId) -> LegEnd {
-    let nav = world.resource::<Nav>();
-    world
+    let slot = world
         .get::<CurrentTask>(entity)
-        .and_then(|t| t.target.as_ref())
-        .and_then(|t| nav.slot_at(t.object_id, &t.slot, place))
+        .and_then(|task| match &task.target {
+            Some(t) => Some((t.object_id, t.slot.clone())),
+            None => free_waiting_place(world, entity, task, place),
+        });
+    slot.and_then(|(object, slot)| world.resource::<Nav>().slot_at(object, &slot, place))
         .map_or(LegEnd::Standpoint, LegEnd::Slot)
+}
+
+/// Warteplatz, den ein `Queue`-Schritt nach dem jetzigen Stand in `place`
+/// bekäme: dieselbe Schlange, die die Ankunft wählt, hinter allen Wartenden,
+/// höchstens der letzte. Den wirklichen Platz bestimmt die Ankunft; der Körper
+/// rückt dann nach.
+fn free_waiting_place(
+    world: &World,
+    entity: Entity,
+    task: &CurrentTask,
+    place: PlaceId,
+) -> Option<(ObjectId, String)> {
+    let StepDef::Queue { at, serves, .. } = current_step(world, task)? else {
+        return None;
+    };
+    let at = task.frames.last()?.resolve(&at)?;
+    let mut access = agent_access(world, entity);
+    access.locked_places.extend(task.avoided.iter().copied());
+    let routes = Routes::direct(world.resource::<PlaceIndex>(), &access);
+    let now = world.resource::<Clock>().now;
+    let (queue, ..) = select_queue(world, place, now, at, &serves, &routes)?;
+    let last = capacity(world, queue).checked_sub(1)?;
+    let position = world.resource::<Queues>().len(queue).min(last);
+    Some((queue, waiting_slot(world, queue, position)?))
+}
+
+/// Warteplatz eines Agenten, der in einer Schlange steht.
+fn waiting_place(world: &World, id: AgentId, entity: Entity) -> Option<(ObjectId, String)> {
+    let TaskPhase::Queued { queue, .. } = world.get::<CurrentTask>(entity)?.phase else {
+        return None;
+    };
+    let position = world.resource::<Queues>().position(id)?;
+    Some((queue, waiting_slot(world, queue, position)?))
+}
+
+/// Innenweg zum Slot `slot` am Objekt `object` im Raum des Agenten, mit
+/// Nenntempo und ohne Klemme. Die Simulation wartet nicht darauf: Eine kurze
+/// Interaktion endet womöglich vor der Ankunft, der nächste Weg beginnt dann
+/// unterwegs. Ohne Körper passiert nichts, ebenso, wenn der Körper schon dort
+/// steht oder dorthin geht.
+pub(crate) fn walk_to_slot(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    object: ObjectId,
+    slot: &str,
+) {
+    if world.get::<Body>(entity).is_none() {
+        return;
+    }
+    let Some(place) = world.get::<Location>(entity).map(|l| l.place) else {
+        return;
+    };
+    let Some(index) = world.resource::<Nav>().slot_at(object, slot, place) else {
+        return;
+    };
+    with_body(world, entity, |nav, body, stats, now| {
+        let bound = body.leg.as_ref().map_or(body.at_slot, |leg| leg.end_slot);
+        if bound == Some(index) {
+            return;
+        }
+        body.leg = None;
+        let end = LegEnd::Slot(index);
+        if let Some(built) = nav.build_leg(id, body, (place, place), end, now, inner_ticks) {
+            stats.inner += 1;
+            install(body, built, stats);
+        }
+    });
+}
+
+/// Dauer eines Innenwegs im Nenntempo.
+fn inner_ticks(total_mm: u64) -> u64 {
+    (total_mm * WALK_TICKS_PER_METER as u64).div_ceil(1_000)
 }
 
 /// Ankunft in `next` aus `from`: Hatte die Kante keinen Körperweg (Tram, Ort
@@ -537,7 +619,9 @@ pub(crate) fn halt(world: &mut World, entity: Entity) {
     });
 }
 
-/// Bewegt alle Körper auf den aktuellen Tick. Letztes System der Ausführung.
+/// Bewegt alle Körper auf den aktuellen Tick. Letztes System der Ausführung,
+/// nach `settle_queues`: Wer ansteht, geht zu seinem Warteplatz, sobald der
+/// feststeht oder sich ändert.
 /// Kein Agent liest den Körper eines anderen; die Reihenfolge nach `AgentId`
 /// ist trotzdem fest.
 pub(crate) fn advance_bodies(world: &mut World) {
@@ -547,8 +631,11 @@ pub(crate) fn advance_bodies(world: &mut World) {
     let mut query = world.query_filtered::<(Entity, &Agent), With<Body>>();
     let mut agents: Vec<(AgentId, Entity)> = query.iter(world).map(|(e, a)| (a.id, e)).collect();
     agents.sort_unstable_by_key(|&(id, _)| id);
-    for (_, entity) in agents {
+    for (id, entity) in agents {
         with_body(world, entity, |_, _, _, _| ());
+        if let Some((queue, slot)) = waiting_place(world, id, entity) {
+            walk_to_slot(world, id, entity, queue, &slot);
+        }
     }
 }
 
