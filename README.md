@@ -67,6 +67,7 @@ cargo test --workspace                       # alle Tests
 cargo run -p city_headless -- --days 7       # Mini-Viertel 7 Spieltage headless, Hash pro Tag
 cargo run -p city_headless -- --check-determinism --days 3
 cargo run -p city_headless -- --days 3 --nav grid  # mit Raster-Navigation, gleiche Hashes
+cargo run --release -p city_headless -- --replay fahrt.jsonl  # Intent-Protokoll nachrechnen, Hashes vergleichen
 cargo run -p city_monitor                    # Viertel-Monitor mit eingebetteter Simulation
 cargo run --release -p city_view             # Mini-Viertel in 3D ab Di 03:30, Tasten: docs/compat.md
 cargo bench -p city_sim                      # Schedule-Overhead und Ereignissprung
@@ -75,6 +76,12 @@ cargo bench -p city_sim                      # Schedule-Overhead und Ereignisspr
 
 Programme aus dem Repository-Wurzelverzeichnis starten, damit `content/`
 gefunden wird.
+
+`--replay` nimmt Szenario, Seed und Navigation aus dem Protokoll; daneben ist nur
+`--content` erlaubt. Exit-Code 0: alle Hashes gleich, 1: erste Abweichung, 2:
+falscher Aufruf, unlesbares Protokoll, anderer Content oder kein Hash (Notiz
+0040). Protokolle schreiben bisher nur die Tests, die Aufnahme aus `city_view`
+folgt.
 
 ## Szenarien
 
@@ -87,6 +94,20 @@ Viertel, Seed und Dauer, können Wohnungen, Objekte und Eigentümer-Politik
 ```bash
 cargo run --release -p city_headless -- --scenario scenarios/mini_7_tage.ron --report csv
 cargo run --release -p city_headless -- --scenario scenarios/maengel_7_tage.ron --seed 7 --check-determinism
+```
+
+Ein Szenario kann auch Eingaben zu festen Zeiten enthalten: einen Fokus, um den
+die Bewohner bei 1× echte Wege gehen (LOD 0, Notiz 0040), und Wechsel des
+Zeitfaktors. `at` ist Spieltag ab 1 und Uhrzeit, `place` der Schlüssel eines Orts.
+Der Fokus braucht `--nav grid`. Auch `city_monitor` wendet diese Eingaben an,
+`city_view` nicht. Die Szenarien unten haben keine.
+
+```ron
+Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
+    Focus(at: "2 04:00", place: "a_flat_5_living"),
+    TimeScale(at: "2 05:30", scale: X5),
+    TimeScale(at: "2 06:00", scale: X1),
+])
 ```
 
 | Szenario | Tage | Zweck | In CI |
