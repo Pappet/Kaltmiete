@@ -2718,9 +2718,11 @@ dependencies = [
 name = "city_save"
 version = "0.0.1"
 dependencies = [
+ "city_content",
  "city_core",
  "rmp-serde",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "zstd",
 ]

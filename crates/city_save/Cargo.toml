@@ -10,9 +10,13 @@ rust-version.workspace = true
 [dependencies]
 city_core.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 rmp-serde.workspace = true
 zstd.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+city_content.workspace = true
 
 [lints]
 workspace = true
