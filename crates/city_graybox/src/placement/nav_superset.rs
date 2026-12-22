@@ -1,4 +1,4 @@
-//! Invariante Regel 5 ⇒ Navigation (Plan 3.2 §10, Notiz 0036): Jede Zelle,
+//! Invariante Regel 5 ⇒ Navigation (Notiz 0036): Jede Zelle,
 //! die im Raster von Regel 5 ([`WalkGrid`]) begehbar ist, ist auch im
 //! Nav-Raster (`city_nav_grid`) begehbar, und jede 4er-Kante zwischen zwei
 //! solchen Zellen ist dort ein erlaubter Schritt. Meldet der Validator keine

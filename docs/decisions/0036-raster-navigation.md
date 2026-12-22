@@ -47,8 +47,19 @@ unverändert.
   Supercover-Sichtlinie (Amanatides–Woo, an exakten Ecken beide Seitenzellen)
   mit Stufen- und **eigener Höhentoleranz 50 mm**. Aufeinanderfolgende
   Rohpunkte werden nie geprüft (der A\*-Schritt ist schon gültig). Endpunkte
-  tragen die Zellhöhe. 3.4 interpoliert `y` linear: gemessen höchstens 57 mm
-  Abweichung von der Fläche, geschlossene Schranke ≈ 12 cm (Plan §6.3).
+  tragen die Zellhöhe, liegen auf einem Treppenlauf also bis S·C/2 ≈ 30 mm
+  neben der Rampe (S = Steigung 1500/2475): „Lauf 2 oben“ kommt als e + 2606
+  zurück (Zellmitte), der Portalpunkt liegt bei e + 2636. Start und Ziel in
+  derselben Zelle ergeben zwei Punkte `[from′, to′]`, auch wenn sie gleich
+  sind; 3.4 muss Teilstücke der Länge 0 vertragen.
+- Höhe zwischen den Punkten: 3.4 interpoliert `y` linear. Gemessen (1 500
+  Zufallsstrecken im Modell, auf `mini` nachgeprüft) weicht die Gerade
+  höchstens 57 mm von der Fläche ab (Knick Podest → Lauf). Geschlossene
+  Schranke ≈ 12 cm: Längs der Strecke liegt alle ≤ 50 mm eine geprüfte
+  Zellmitte, die Abweichung ändert sich dazwischen höchstens mit S, also
+  ≤ 50 mm + S·C/2 ≈ 80 mm; bei schrägen Strecken kommt der Rasterfehler der
+  Zellmitten dazu, ≤ (C/2)·(1 + √2)/2·S ≈ 37 mm. Mit der Toleranz
+  `max_step` (250 mm) wären es bis 259 mm.
 - `nearest_walkable`: Punkt selbst, wenn er begehbar ist; sonst Ringsuche
   um die ungeklemmte Zelle, 3D-Abstand in `i64`, Abbruch bei
   `(r·C − C/2)² > best`, Tie-Break `(d², idx)`.
@@ -91,14 +102,51 @@ unverändert.
   bzw. die Slot-Pose). Standpunkte gehen vor `find_path` immer durch
   `nearest_walkable`.
 - **Invariante:** Jede Zelle, die Regel 5 als begehbar wertet, ist auch im
-  Nav-Raster begehbar, und jede Kante zwischen zwei solchen Zellen ist ein
-  erlaubter Schritt (`placement/nav_superset.rs`, mini mit Möbeln und
+  Nav-Raster begehbar, und jede 4er-Kante zwischen zwei solchen Zellen ist
+  ein erlaubter Schritt (`placement/nav_superset.rs`, mini mit Möbeln und
   Zufallsräume). Meldet der Validator nichts, gibt es die Wege.
+  **Voraussetzungen** (so auch im Test): Radius ein Vielfaches der Zelle
+  (300 = 3 × 100), Innenflächen auf dem Zellraster (beide Raster haben dann
+  dieselben Zellmitten, das Quadrat ±R von Regel 5 ist strenger als die
+  Scheibe); ausgenommen sind die Treppen-Fußabdrücke (dort tragen die
+  möbelfreie Treppenzone aus Regel 10 und `stairwells_pass_the_stair`) und
+  Möbel mit Rückfall-Pose (`PoseSource::Fallback`, in `mini` keine). Die
+  Invariante hängt an der Schnittregel: Boden-Stücke werden geschlossen
+  gerastert, eine Zellmitte auf einer Möbelkante zählt als bedeckt.
 
-### Vorläufig, bis Peter bestätigt (Plan §17)
+### Grenzen
+
+- **Restabstand kleiner als R:** Erodiert wird gegen ganze Hinderniszellen.
+  Ein Möbel darf bis an die Mitte einer freien Nachbarzelle reichen, und
+  Wegpunkte liegen irgendwo in einer begehbaren Zelle. Untergrenze des
+  Abstands Weg ↔ Hindernis daher ≈ 0,25 m achsparallel und ≈ 0,21 m an
+  einer Möbelecke (Fixture im Review: 214 mm); gemessen auf `mini` 0,26 m
+  an Wegpunkten (10-mm-Abtastung), 0,30 m an Zellmitten. Das liegt unter
+  dem Kapselradius der Ansicht (0,28 m, `city_view::agents`). Ob 3.4 den
+  Kontakt hinnimmt oder mit größerem Bau-Radius baut (bei R = 0,3 m bleiben
+  in der 1,0-m-Tür 4 Zellen), ist offen.
+- **Hindernisse schmaler als eine Zelle:** Ein Schnitt, der keine Zellmitte
+  echt enthält (eine Seite ≤ 0,1 m, je nach Lage), leert keine Zelle und
+  verschwindet aus dem Raster. Regel 5 sperrt dagegen das um R vergrößerte
+  Rechteck und sieht solche Möbel; die Invariante bleibt (das Nav-Raster
+  ist dann großzügiger), aber Agenten liefen hindurch. In `mini` ist die kleinste Grundflächenseite 0,14 m (Heizkörper); der Test
+  `every_blocking_furniture_box_clears_a_cell` schlägt an, sobald ein
+  Möbel keine Zelle leert. Eine Kachel ganz ohne bedeckte Zelle ist ein
+  Baufehler.
+- **Stufenregel asymmetrisch:** Nur die höhere Zelle einer Stufe ist
+  Hindernis. Für den Boden daneben wirkt die Stufe wie eine Wand an der
+  Stufenkante (der Gang neben der Treppe behält 8 Zellen; wäre auch die
+  untere Zelle Hindernis, verlöre er eine). Die erhöhte Seite verliert
+  dafür ihre Randzellen samt Erosion, schmale Rampen schrumpfen: Lauf 2
+  (1,2 m) behält 4 Zellen, Lauf 1 an der Wand 6 (Keller 5).
+- **Radius:** höchstens 100 Zellen (`GridSettings`), da Zeit und Speicher
+  der Erosion mit R/C wachsen; `AgentShape.radius` negativ → `None`.
+
+### Vorläufig, bis Peter bestätigt
 
 Umgesetzt ist jeweils die empfohlene Variante; ein Umschwenken ändert nur die
-genannte Stelle.
+genannte Stelle (zur Probe geprüft: P1 (b) bzw. P2/P3 (b), nicht
+committet, lassen alle Tests grün).
 
 - **P1 Haltestellendach:** (a) jede Möbel-Grundfläche ist ein Hindernis,
   auch das Dach, gleich den Kollidern aus 3.1b. Stelle: `nav::blocks_nav`.
@@ -118,7 +166,7 @@ genannte Stelle.
 
 ### Messwerte (`mini`, Release, `tests/mini_nav_perf.rs`)
 
-| Größe | Wert | Plan (obere Grenze) |
+| Größe | Wert | vorab geschätzt (Obergrenze) |
 | --- | --- | --- |
 | Kacheln | 75 | 75 |
 | Zellen gesamt | 437 355 | ≤ 437 355 |
@@ -126,8 +174,8 @@ genannte Stelle.
 | bedeckt / begehbar mit Möbeln | 351 599 / 276 619 | – |
 | `payload` gesamt | 2 188 596 B | ≤ 2,2 MB |
 | größte Kachel | `a_cellar` 23 364 Zellen, 116 846 B | 23 364, ≤ 117 kB |
-| Bau aller Kacheln (Minimum aus 5) | 9–15 ms | < 50 ms |
-| Dekodieren der größten Kachel | 0,04–0,07 ms | – |
+| Bau aller Kacheln (Minimum aus 5) | ≈ 10 ms (9–12 ms in Ruhe, unter Last bis 21 ms) | < 50 ms |
+| Dekodieren der größten Kachel | 0,04–0,09 ms | – |
 
 ## Alternativen
 
@@ -145,7 +193,8 @@ genannte Stelle.
 - **Erosion mit Quadrat wie Regel 5:** strenger; die Scheibe ist näher am
   Kapselradius und hält die Invariante.
 - **Schnitte geschlossen statt Stücke geschlossen:** bricht die Invariante
-  (im Modell 138 von 2 981 Fällen).
+  (im Modell 138 bzw. 2 981 Verstöße bei beliebigen Möbelkanten bzw. Kanten
+  auf Zellmitten).
 - **Naive Erosion:** etwa fünfmal teurer; sie bleibt als Referenz im Test.
 - **Glättungstoleranz `max_step` (250 mm):** Die Glättung hätte den Knick
   Boden → Lauf überspringen können (bis 259 mm Abweichung).
@@ -153,7 +202,11 @@ genannte Stelle.
 ## Folgen
 
 - 3.4 nutzt `NavPortal.points` und hängt das Treppenstück zwischen zwei
-  Kachelwege; das Slot-Endstück kommt dazu.
+  Kachelwege; das Slot-Endstück kommt dazu. Die Endpunkthöhe von
+  `find_path` ist die Zellhöhe (oben), nicht die des Portalpunkts.
+- `NavPoint` und `NavPortal` liegen vorerst in `city_graybox`. Legt 3.4
+  `NavGeometry` in `city_nav` an, zieht es die beiden Typen dorthin um,
+  statt sie zu doppeln.
 - Validator ohne Befunde ⇒ Wege vorhanden (Invariante oben).
 - Kein Neuaufbau zur Laufzeit im MVP; `rebuild_tile` ist nur getestet.
 - Keine Änderung der Simulation: Die Determinismus-Hashes bleiben gleich.

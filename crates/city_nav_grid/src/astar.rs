@@ -1,4 +1,4 @@
-//! A* über die begehbaren Zellen einer Kachel (Plan §6.2).
+//! A* über die begehbaren Zellen einer Kachel (Notiz 0036).
 //!
 //! - 8 Nachbarn in fester Reihenfolge ([`NEIGHBORS`]), Schrittregel
 //!   [`GridView::step`] (stufenverbunden, keine Ecken schneiden).

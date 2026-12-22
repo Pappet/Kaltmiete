@@ -1,4 +1,4 @@
-//! `payload` der Version 1 (Plan §4.3): Einstellungen in mm, Ausschnitt,
+//! `payload` der Version 1 (Notiz 0036): Einstellungen in mm, Ausschnitt,
 //! Zustand und Höhe je Zelle.
 //!
 //! Kodiert mit `rmp_serde::to_vec` (Felder als Array, ohne Namen; `version`

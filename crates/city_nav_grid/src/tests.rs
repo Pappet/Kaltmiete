@@ -74,7 +74,7 @@ pub(crate) fn door_tile(w: i32) -> NavBuildInput {
     input
 }
 
-/// Plan §5.3: In einer Öffnung bleiben bei R = 0,3 m und C = 0,1 m
+/// Notiz 0036: In einer Öffnung bleiben bei R = 0,3 m und C = 0,1 m
 /// `w/C − 6` Zellen, in der 1,0-m-Tür also 4 (äußere Mitten 0,3 m).
 #[test]
 fn door_table() {
@@ -120,7 +120,7 @@ pub(crate) fn stairwell() -> NavBuildInput {
     input
 }
 
-/// Plan §5.4: Gang 8 Zellen (x 8,45 … 9,15), Lauf 1 6 Zellen, Lauf 2
+/// Notiz 0036 („Grenzen“): Gang 8 Zellen (x 8,45 … 9,15), Lauf 1 6 Zellen, Lauf 2
 /// 4 Zellen, Podest 17 Zellen.
 #[test]
 fn stairwell_matches_the_model() {

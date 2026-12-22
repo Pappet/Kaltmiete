@@ -1,10 +1,10 @@
-//! Abnahmetests auf `mini` mit Möbeln (Aufgabe 3.2, Issue #117, Plan §12).
+//! Abnahmetests auf `mini` mit Möbeln (Aufgabe 3.2, Issue #117).
 //!
 //! Eingabe aus `city_graybox::nav_input`, gebaut mit [`GridBackend`]. Feste
 //! Stücke (Treppe oben, Zugangspunkt → Slot) sind nie Teil eines
 //! `find_path`-Wegs und werden getrennt geprüft (`stair_handover_geometry`).
 //!
-//! **Vorläufig bis Peters Bestätigung** (Plan §17, empfohlene Varianten):
+//! **Vorläufig bis Peters Bestätigung** (Notiz 0036, empfohlene Varianten):
 //! [`SLOT_POINT_FIRST`] (P2) und [`STAIR_CHECK_BEHIND_MM`] /
 //! [`CHECK_ALL_STAIRWELLS`] (P3). Ein Umschwenken ändert nur diese Konstanten.
 
@@ -120,7 +120,7 @@ impl Mini {
         )?;
         let pts: Vec<[i32; 3]> = p.points.iter().map(|&v| mm(v)).collect();
         let label = format!("{} {a:?} → {b:?}", self.key(tile));
-        // Endpunkte im Grundriss exakt, Höhe = Zellhöhe (Plan §6.3).
+        // Endpunkte im Grundriss exakt, Höhe = Zellhöhe (Notiz 0036).
         let view = &self.views[&tile];
         let on_cell = |q: [i32; 3]| {
             let h = view.height_mm(view.cell_at(q[0], q[2]).unwrap());
@@ -167,7 +167,7 @@ impl Mini {
 }
 
 /// Jeder Punkt liegt auf einer begehbaren Zelle, jedes Teilstück auf
-/// begehbaren, stufenverbundenen Zellen (Plan §12).
+/// begehbaren, stufenverbundenen Zellen.
 fn assert_path_on_walkable(view: &GridView, path: &[[i32; 3]], label: &str) {
     for &p in path {
         assert!(view.is_walkable_point(p), "{label}: Punkt {p:?}");
@@ -222,7 +222,7 @@ fn every_portal_reaches_every_portal_and_slot() {
         }
     }
     println!("{points} Portalpunkte {by_kind:?}, {pairs} Paare, {slots} Slots");
-    // Plan §12 (`checks.py`): 120 Tür-, 26 Gehweg-, 21 Treppenpunkte.
+    // Vorab gezählt: 120 Tür-, 26 Gehweg-, 21 Treppenpunkte.
     assert_eq!(points, 167);
     assert_eq!(by_kind["Door"] + by_kind.get("Passage").unwrap_or(&0), 120);
     assert_eq!(by_kind["Sidewalk"], 26);
@@ -450,7 +450,7 @@ fn stairwells_pass_the_stair() {
         println!("{}: S {s:?}, Gangzeile {row} Zellen", t.key);
         assert!(row >= 1, "{}: kein Gang neben der Treppe", t.key);
         if t.key.contains("_stairs_") {
-            // Gang 1,4 m zwischen Westwand und Treppe: 8 Zellen (Plan §5.4).
+            // Gang 1,4 m zwischen Westwand und Treppe: 8 Zellen (Notiz 0036).
             assert_eq!(row, 8, "{}", t.key);
         }
         checked += 1;
@@ -575,7 +575,7 @@ fn rebuild_tile_equals_build() {
 
 /// Abnahme 5: `nearest_walkable` aus jeder Möbel-Box heraus gleich der
 /// Brute-Force-Suche nach `(d², idx)` über alle begehbaren Zellen; ist der
-/// Startpunkt selbst begehbar, der Punkt selbst (Plan §7).
+/// Startpunkt selbst begehbar, der Punkt selbst (Vertrag von `nearest_walkable`).
 #[test]
 fn nearest_walkable_from_every_furniture_box() {
     let m = setup();

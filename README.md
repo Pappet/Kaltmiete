@@ -29,6 +29,7 @@ crates/
   city_core          IDs, SimTime, Kalender, Bedingungen, Effekte
   city_content       RON-Definitionen laden, Registry, Validierung
   city_nav           Ortsgraph, Wegesuche, Trait NavBackend
+  city_nav_grid      Raster-Navigation je Ort hinter NavBackend (Notiz 0036)
   city_sim           Simulation mit bevy_ecs – headless, deterministisch
   city_graybox       Graubox-Geometrie des Viertels (Boxen, Treppen)
   city_scene         Darstellungsmodell: Kapsel-Posen, Beschriftung (LOD 2)

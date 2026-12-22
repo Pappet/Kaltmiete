@@ -1,4 +1,4 @@
-//! Hindernisse und Erosion (Plan §5.1–§5.2).
+//! Hindernisse und Erosion (Notiz 0036).
 //!
 //! - **Hindernis:** Zelle ohne Fläche, oder bedeckt und mehr als `max_step`
 //!   höher als eine bedeckte 8er-Nachbarzelle (Stufenregel: die höhere Seite

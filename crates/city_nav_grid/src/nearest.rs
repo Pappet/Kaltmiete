@@ -1,4 +1,4 @@
-//! Nächster begehbarer Punkt (Plan §7).
+//! Nächster begehbarer Punkt (Notiz 0036).
 //!
 //! - Liegt der Punkt auf einer begehbaren Zelle mit `|y − h| ≤ max_step`,
 //!   ist das Ergebnis der Punkt selbst auf Zellhöhe.

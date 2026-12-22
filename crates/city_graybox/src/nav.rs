@@ -55,7 +55,7 @@ use std::collections::BTreeMap;
 pub const NAV_APRON_MM: i32 = 500;
 
 /// Übergabepunkt auf Lauf 2 im unteren Ort, Abstand vom oberen Laufende
-/// (Lochkante). Begehbar ab 0,4 m (Plan §9.5), Reserve 0,2 m.
+/// (Lochkante). Begehbar ab 0,4 m, Reserve 0,2 m.
 pub const NAV_STAIR_FLIGHT_MM: i32 = 600;
 
 /// Punkt eines Portals in einer Kachel (`tile: None`: Lochkante oben an der
@@ -415,7 +415,7 @@ mod tests {
     use super::*;
     use city_nav::NavSettings;
 
-    /// Plan §9.2/§9.3: Die Vorzone liegt in der Türvorzone und reicht am
+    /// Notiz 0036 (Schwellen): Die Vorzone liegt in der Türvorzone und reicht am
     /// Gehweg-Übergang (ohne Wand) für den Radius plus eine Zelle.
     #[test]
     fn apron_constants() {

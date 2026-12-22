@@ -1,4 +1,4 @@
-//! Abnahme 6 (Issue #117, Plan §11): Bau aller Kacheln von `mini` im Release
+//! Abnahme 6 (Issue #117): Bau aller Kacheln von `mini` im Release
 //! unter 50 ms. Gemessen wird nur `GridBackend::build` über die vorbereiteten
 //! Eingaben; `graybox::build`, `furnish` und `nav_input` sind Importschritte.
 //! Im Debug-Build ignoriert; CI startet den Test mit `--release`.

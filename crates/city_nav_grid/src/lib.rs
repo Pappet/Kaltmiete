@@ -55,7 +55,7 @@ pub const MAX_COORD_MM: i32 = 16_384_000;
 /// Höhentoleranz der Glättung: Jede Zelle einer übersprungenen Strecke liegt
 /// höchstens so weit von der linearen Höhe zwischen den Endpunkten (halbe
 /// Zelle bei 0,1 m). Kleiner als `max_step`, damit die Gerade nicht über den
-/// Knick Boden → Treppenlauf springt (Plan §6.3).
+/// Knick Boden → Treppenlauf springt (Notiz 0036).
 pub const SMOOTH_HEIGHT_TOL_MM: i32 = 50;
 /// Orthogonale Schrittkosten.
 pub const COST_STRAIGHT: u32 = 10;

@@ -1,4 +1,4 @@
-//! Dreiecke → Zellen: Abdeckung und Höhe je Zelle, ganzzahlig (Plan §5.1).
+//! Dreiecke → Zellen: Abdeckung und Höhe je Zelle, ganzzahlig (Notiz 0036).
 //!
 //! - Eine Zelle ist bedeckt, wenn ihre Mitte im **geschlossenen** Dreieck
 //!   liegt (alle drei Kantenfunktionen `≥ 0`, in `i64`).

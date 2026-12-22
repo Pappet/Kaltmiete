@@ -11,7 +11,7 @@ Wird bei jedem Bevy-Upgrade und am Ende jeder Phase aktualisiert
 | Avian 3D | =0.8.0 | `city_physics` (Adapter) | Rückfallebene Rapier 3D |
 | egui / eframe | =0.38.0 | Tools, `city_tools_common` | eframe-API ab 0.38: `App::ui` statt `App::update` |
 | bevy_egui | – | noch nicht eingebunden | 0.43.1 passt zu Bevy 0.20 |
-| Navigations-Backend | offen | `city_nav_<backend>` | Ergebnis des Spikes in Phase 0 |
+| Navigations-Backend | eigenes Raster, Format-Version 1 | `city_nav_grid` | keine Drittcrate; Notizen 0004 und 0036 |
 
 **Letzte Prüfung:** 2026-12-19 (Aufgabe 0.2, lokaler Start der Fensterprogramme)
 

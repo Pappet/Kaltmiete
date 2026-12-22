@@ -307,7 +307,7 @@ fn stair_surfaces() {
     }
 }
 
-/// Plan §9.2: Vorzone in der Türvorzone, mindestens Radius plus Zelle.
+/// Notiz 0036 (Schwellen): Vorzone in der Türvorzone, mindestens Radius plus Zelle.
 #[test]
 fn apron_constants() {
     const { assert!(WALL_THICKNESS_MM / 2 + NAV_APRON_MM <= DOOR_APRON_MM) };

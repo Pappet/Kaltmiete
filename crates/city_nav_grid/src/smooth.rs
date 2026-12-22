@@ -1,4 +1,4 @@
-//! Glättung des Zellwegs von vorne nach hinten (Plan §6.3).
+//! Glättung des Zellwegs von vorne nach hinten (Notiz 0036).
 //!
 //! - Rohpunkte: `P0 = (from.x, h0, from.z)` exakt in mm, dann die Zellmitten
 //!   der Zwischenzellen, dann `Pn = (to.x, hn, to.z)`; `y` ist jeweils die
