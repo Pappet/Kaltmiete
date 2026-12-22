@@ -1,10 +1,11 @@
 use crate::history::{History, SAMPLE_MINUTES, TaskBar};
+use crate::setup::build_world;
 use crate::views::*;
-use city_content::Registry;
-use city_core::{ObjectId, SimTime, Weekday};
+use city_content::{Registry, ScenarioDef, ScenarioIntent};
+use city_core::{ObjectId, SimTime, TimeScale, Weekday};
 use city_sim::ai::LOG_CAPACITY;
 use city_sim::{
-    ABORT_PENALTY, AbortReason, BlockHardness, BlockKind, DayPlan, PlanBlock, SimWorld,
+    ABORT_PENALTY, AbortReason, BlockHardness, BlockKind, DayPlan, LodLevel, PlanBlock, SimWorld,
 };
 use std::path::PathBuf;
 
@@ -1129,4 +1130,71 @@ fn goods_counters_daily_and_total_summary() {
         .expect("snack-Rückgabe vorhanden");
     assert_eq!(safety.qty, 1);
     assert!(safety.safety_net);
+}
+
+/// Mit einem Fokus im Szenario zeigt der Monitor alle im Haus in LOD 0, in
+/// Liste, Steckbrief und Summenzeile, bis die Zeit schneller läuft. Ohne
+/// Intents bleiben alle in LOD 2.
+#[test]
+fn monitor_zeigt_stufe() {
+    let registry = registry();
+    let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+    scenario.intents = vec![
+        ScenarioIntent::Focus {
+            at: "1 04:00".into(),
+            place: "a_flat_5_living".into(),
+        },
+        ScenarioIntent::TimeScale {
+            at: "1 04:10".into(),
+            scale: TimeScale::X5,
+        },
+    ];
+    let mut sim = build_world(&registry, &scenario).unwrap();
+    let mut history = History::start(&mut sim);
+    let full = |rows: &[AgentRow]| rows.iter().filter(|r| r.lod == LodLevel::Full).count();
+
+    history.advance(&mut sim, SimTime::at(0, 4, 0));
+    assert_eq!(full(&agent_rows(&sim, &registry)), 0);
+    history.advance(&mut sim, SimTime::at(0, 4, 5));
+    let rows = agent_rows(&sim, &registry);
+    let focused = (rows.iter()).find(|r| r.place.starts_with("a_flat_5"));
+    let building = focused.unwrap().building.clone();
+    let inside = rows.iter().filter(|r| r.building == building).count();
+    assert!(inside > 0 && inside < rows.len());
+    for row in &rows {
+        // Nachts ist niemand auf der Straße.
+        assert_eq!(
+            row.lod == LodLevel::Full,
+            row.building == building,
+            "{row:?}"
+        );
+        let detail = agent_detail(&sim, &registry, row.id).unwrap();
+        assert_eq!(detail.lod, row.lod);
+    }
+    let summary = format!("LOD 0: {inside} · LOD 2: {}", rows.len() - inside);
+    assert_eq!(lod_summary(&rows), summary);
+    history.advance(&mut sim, SimTime::at(0, 4, 11));
+    assert_eq!(full(&agent_rows(&sim, &registry)), 0);
+
+    scenario.intents.clear();
+    let mut plain = build_world(&registry, &scenario).unwrap();
+    History::start(&mut plain).advance(&mut plain, SimTime::at(0, 4, 5));
+    assert_eq!(full(&agent_rows(&plain, &registry)), 0);
+    assert!(plain.schedule_runs() < 1_000 && sim.schedule_runs() > 1_200);
+}
+
+/// Intents und Kopien des Viertels zusammen lehnt der Monitor ab.
+#[test]
+fn intents_with_copies_are_rejected() {
+    let mut registry = registry();
+    let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+    scenario.copies = 2;
+    scenario.apply(&mut registry).unwrap();
+    assert!(build_world(&registry, &scenario).is_ok());
+    scenario.intents = vec![ScenarioIntent::TimeScale {
+        at: "1 04:00".into(),
+        scale: TimeScale::X5,
+    }];
+    let error = build_world(&registry, &scenario).err().unwrap();
+    assert!(error.contains("nur mit einem Viertel"), "{error}");
 }

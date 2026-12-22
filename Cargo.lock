@@ -2676,6 +2676,8 @@ version = "0.0.1"
 dependencies = [
  "city_content",
  "city_core",
+ "city_graybox",
+ "city_nav_grid",
  "city_sim",
  "city_tools_common",
  "eframe",
