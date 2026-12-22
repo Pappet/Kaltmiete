@@ -83,10 +83,35 @@ unsere Sache.
 - Gesendet wird nur über `Clockwork::send`. Es rundet den Intent
   (`Intent::quantized`), protokolliert den gerundeten Wert und sendet ihn. Der
   Blick liegt danach in −180°…180° (Yaw, ohne 180°) und ±89° (Neigung).
-- Das volle Protokoll mit einem Hash alle 1 200 Ticks ist im Spiel aus und nur
-  im Speicher. Ein Test spielt damit eine Fahrt nach und vergleicht die Hashes.
+- Das volle Protokoll mit einem Hash alle 1 200 Ticks führt das Spiel nur mit
+  `--record` (nächster Abschnitt).
 - Vor dem ersten Boden unter dem Startpunkt steht der Spieler still und sendet
   nichts: Der Kollider-Baum ist in den ersten Schritten leer.
+
+### Aufnahme (`city_view --record DATEI`)
+
+Die Aufnahme schreibt das volle Protokoll in eine Datei;
+`city_headless --replay` rechnet sie nach (Format und Exit-Codes in Notiz 0040).
+
+- **Abschnitte:** Geschrieben wird von Hash zu Hash, also alle 1 200 Ticks. Bei
+  1× sind das 50 s und rund 63 KiB. Nach einem Absturz oder `kill` fehlt
+  höchstens der letzte Abschnitt.
+- **Ende:** Die letzte Zeile ist immer ein Hash. Steht am letzten Tick schon ein
+  neuer Intent, rechnet die Aufnahme noch einen Tick weiter. Sonst ändert sie an
+  der Simulation nichts.
+- **Schreibfehler:** Das Spiel läuft weiter und endet mit Exit-Code 1. Der
+  angefangene Abschnitt wird abgeschnitten, der Rest lässt sich nachspielen.
+- **Exit-Code 2 vor der Fahrt:** Die Datei gibt es schon, für Kopf und ersten
+  Hash ist kein Platz, oder das Szenario hat mehrere Kopien des Viertels (dafür
+  kennt das Replay keine Navigation).
+- **Gültigkeit:** Jede Änderung an Content oder Simulation macht eine Aufnahme
+  ungültig. Sie belegt einen Stand und taugt nicht als dauerhafte Prüfung in der
+  CI. Dafür stehen die Tests `fahrt_datei_replay` und `replay_gleich`.
+- **Strg+C** endet mit Exit-Code 1, mit und ohne Aufnahme. Die Datei ist trotzdem
+  vollständig.
+
+**Vorläufig, Fragen an Peter:** Die Fahrt für das M3-Gate wird einmal
+nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
 
 ### Ansicht und Takt
 
@@ -155,4 +180,6 @@ Treppenlauf haben kein Geländer. Der Spieler **fällt bis zu 3 m, ohne Schaden*
   mit nur einem Kern standen Spiel und Serie für immer.
 - Wird unter einem Stehenden der Boden entfernt, merkt er es erst beim nächsten
   Schritt. Bauen und Abreißen (nach dem MVP) müssen ihn anstoßen.
-- Offen: Aufnahme der Fahrt in eine Datei und der LOD-Fokus am Spieler.
+- Der LOD-Fokus am Spieler steht in Notiz 0040.
+- Offen: Peters aufgezeichnete Fahrt und der Rundgang im Fenster. Auf Wayland
+  und einer echten Grafikkarte ist noch nichts geprüft.

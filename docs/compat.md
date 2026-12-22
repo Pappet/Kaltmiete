@@ -109,7 +109,9 @@ die kleinste `AgentId`, die Beschriftung zeigt dann „Peter S.“). Interaktiv 
 den Bild-Tasten; nur in der Aufnahmeserie folgt er mit `auto` dem Agenten.
 
 Das Overlay oben links zeigt Wochentag, Uhrzeit, Zeitfaktor, Schnitt,
-sichtbare Bewohner, unterwegs, in der Außenwelt, Tick und FPS. Max rechnet
+sichtbare Bewohner, unterwegs, in der Außenwelt, Tick und FPS, dazu „LOD 0: n“,
+sobald Bewohner echte Wege gehen. Das tun sie bei 1× dort, wo der Beobachter
+hinsieht oder wen er verfolgt, und um den Spieler (Notiz 0040). Max rechnet
 je Frame höchstens 8 ms; nach einem Hänger werden mehr Ticks als 4 s
 Echtzeit beim gewählten Zeitfaktor je Frame verworfen.
 
@@ -184,6 +186,29 @@ Kann das Fenstersystem den Zeiger nicht festhalten, steht eine Warnung im Log.
 Ein Klick ins Fenster versucht es erneut; bis dahin dreht sich die Ansicht mit
 gedrückter rechter Maustaste. Unter X11 kann das beim Start mit `--fp` vorkommen,
 solange das Fenster noch nicht zu sehen ist.
+
+## `city_view`: Fahrt aufzeichnen und nachspielen (ab 3.7)
+
+`--record DATEI` schreibt alle Eingaben und regelmäßig einen Hash der Simulation
+auf. Den Befehl zum Nachspielen druckt das Spiel beim Beenden:
+
+```bash
+cargo run --release -p city_view -- --fp --day 2 --at 04:40 --record replays/gate.jsonl
+cargo run --release -p city_headless -- --replay 'replays/gate.jsonl'
+```
+
+- Exit-Code 0 beim Nachspielen heißt: alle Hashes gleich. Das gilt nur mit
+  demselben Stand des Repositorys und unverändertem `content/`; am besten
+  `git rev-parse --short HEAD` mit notieren.
+- Fenster schließen oder Strg+C beenden die Aufnahme vollständig (Strg+C mit
+  Exit-Code 1). Nach `kill` oder einem Absturz reicht die Datei bis zum letzten
+  regelmäßigen Hash, bei 1× fehlen höchstens 50 s.
+- Eine vorhandene Datei bleibt unberührt, der Start endet dann mit Exit-Code 2.
+  Kommt das Fenster gar nicht erst auf, bleibt eine kurze Datei liegen: löschen
+  oder einen anderen Namen nehmen.
+- `--record` gilt nicht mit `--headless`, `--screenshot` und `--shots` und nicht
+  für Szenarien mit Kopien des Viertels.
+- Der Ordner `replays/` steht in `.gitignore`.
 
 ## `city_view`: Möbel, Slot-Marker und Kollider (ab 3.1b)
 
