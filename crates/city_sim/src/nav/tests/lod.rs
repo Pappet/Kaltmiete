@@ -115,6 +115,101 @@ fn gebaeude_und_zwei_fokuspunkte() {
     assert_eq!(levels(&mut sim), [true, true]);
 }
 
+/// Testviertel mit einer Straße, die 100 m tief ist, der Agent darin mitten auf
+/// der Kante von der Wohnung zur Straße: weit vom Haus und noch dort gemeldet.
+/// Dazu der Punkt, den LOD 2 im nächsten Tick zeigt.
+fn far_out() -> (SimWorld, Entity, Places, [i32; 3]) {
+    let backend = StraightBackend {
+        blocked: vec![BED],
+        ..Default::default()
+    };
+    let (mut sim, entity, p) = fixture(backend, |geo, p| {
+        let street = geo.places.iter_mut().find(|q| q.place == p.street);
+        street.unwrap().rect_mm[3] = 104_000;
+    });
+    let depart = sim.now();
+    let cost = go_to_counter(&mut sim, entity) - depart;
+    sim.run_until(depart + (cost - 2), true);
+    assert_eq!(location(&sim, entity), p.living);
+    let geo = &sim.world().resource::<Nav>().geometry;
+    let ends = (geo.place(p.living).unwrap(), geo.place(p.street).unwrap());
+    let portal = geo.portal_between(p.living, p.street).unwrap();
+    let shown = leg_point_mm(ID, ends.0, ends.1, portal, cost - 2, cost).0;
+    // Weiter weg vom Haus als beide Grenzen.
+    assert!(shown[2] - 4_000 > 46_000, "{shown:?}");
+    (sim, entity, p, shown)
+}
+
+/// Unterwegs zählt auch der Ort, aus dem jemand kommt: Wer das Haus des Fokus
+/// verlässt, behält den Körper bis zur Ankunft draußen, wie weit er auch geht.
+/// Auf dem Rückweg bekommt er ihn mit der Abfahrt.
+#[test]
+fn beide_orte_der_kante_zaehlen() {
+    let (mut sim, entity, p, _) = far_out();
+    focus(&mut sim, IN_SHOP);
+    let mut seen = [0; 2];
+    loop {
+        // Die Zuweisung sieht den Stand vor dem Tick.
+        let from = location(&sim, entity);
+        let phase = sim.world().get::<CurrentTask>(entity).map(|t| &t.phase);
+        let Some(&TaskPhase::Travelling { next, .. }) = phase else {
+            break;
+        };
+        sim.step();
+        assert!(is_full(&sim, ID), "{from:?} → {next:?}");
+        seen[usize::from(from == p.street)] += 1;
+    }
+    assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+    assert_eq!(location(&sim, entity), p.bakery);
+}
+
+/// Die Spanne von 35 bis 45 m gilt auch unterwegs.
+#[test]
+fn hysterese_unterwegs() {
+    for (before, distance, want) in [
+        (None, 34_000, true),
+        (None, 40_000, false),
+        (Some(30_000), 40_000, true),
+        (Some(30_000), 46_000, false),
+    ] {
+        let (mut sim, _, _, [x, _, z]) = far_out();
+        if let Some(before) = before {
+            focus(&mut sim, [x + before, 0, z]);
+            sim.step();
+            assert!(is_full(&sim, ID));
+        }
+        focus(&mut sim, [x + distance, 0, z]);
+        sim.step();
+        assert_eq!(is_full(&sim, ID), want, "{before:?}, dann {distance} mm");
+    }
+}
+
+/// Der Zielort wird abgeschlossen, während jemand schon dorthin geht: Er behält
+/// seinen Körper, und wer ihn erst dann bekommt, beginnt auf der Kante.
+#[test]
+fn abgeschlossen_waehrend_der_reise() {
+    let (mut sim, entity, p) = town();
+    focus(&mut sim, IN_SHOP);
+    go_to_counter(&mut sim, entity);
+    while location(&sim, entity) != p.street {
+        sim.step();
+    }
+    sim.set_place_locked(p.bakery, true);
+    for (time, want) in [
+        (TimeScale::X1, true),
+        (TimeScale::X5, false),
+        (TimeScale::X1, true),
+    ] {
+        scale(&mut sim, time);
+        sim.step();
+        assert_eq!(is_full(&sim, ID), want, "{time:?}");
+    }
+    let phase = sim.world().get::<CurrentTask>(entity).map(|t| &t.phase);
+    assert!(matches!(phase, Some(TaskPhase::Travelling { next, .. }) if *next == p.bakery));
+    // Beim Losgehen und nach dem Tick bei 5×.
+    assert_eq!(sim.lod_stats().promoted_en_route, 2);
+}
+
 /// 90 Geeignete: Die 80 nächsten bekommen LOD 0, bei gleichem Abstand die mit
 /// der kleineren `AgentId`. Gehaltene zählen nicht.
 #[test]
@@ -211,7 +306,7 @@ fn radius_ohne_ereignis() {
     assert_eq!(fast.lod_stats().promoted_en_route, 1);
 }
 
-/// Bei 5× gibt es keine Körper, und die Simulation springt wieder; ebenso ohne
+/// Über 1× gibt es keine Körper, und die Simulation springt wieder; ebenso ohne
 /// Navigation oder ohne Fokus. Zurück bei 1× kommen die Körper wieder.
 #[test]
 fn fuenffach_ohne_lod0() {
@@ -224,22 +319,31 @@ fn fuenffach_ohne_lod0() {
     sim.step();
     assert!(is_full(&sim, ID));
     let far = |sim: &SimWorld| sim.now() + SimTime::TICKS_PER_HOUR;
-    scale(&mut sim, TimeScale::X5);
-    sim.step();
-    assert!(!is_full(&sim, ID));
-    assert_eq!(count(&sim), 0);
-    let runs = sim.schedule_runs();
-    sim.run_until(far(&sim), true);
-    assert!(sim.schedule_runs() - runs < 50);
-    assert_eq!(sim.lod_stats().full_ticks, 1);
+    let fast = [
+        TimeScale::X5,
+        TimeScale::X20,
+        TimeScale::X120,
+        TimeScale::Headless,
+    ];
+    for (time, round) in fast.into_iter().zip(1..) {
+        let ticks = sim.lod_stats().full_ticks;
+        scale(&mut sim, time);
+        sim.step();
+        assert!(!is_full(&sim, ID), "{time:?}");
+        assert_eq!(count(&sim), 0);
+        let runs = sim.schedule_runs();
+        sim.run_until(far(&sim), true);
+        assert!(sim.schedule_runs() - runs < 50, "{time:?}");
+        assert_eq!(sim.lod_stats().full_ticks, ticks);
 
-    scale(&mut sim, TimeScale::X1);
-    let runs = sim.schedule_runs();
-    sim.run_until(far(&sim), true);
-    assert!(is_full(&sim, ID));
-    assert_eq!(sim.schedule_runs() - runs, SimTime::TICKS_PER_HOUR);
-    let stats = sim.lod_stats();
-    assert_eq!((stats.promotions, stats.demotions), (2, 1));
+        scale(&mut sim, TimeScale::X1);
+        let runs = sim.schedule_runs();
+        sim.run_until(far(&sim), true);
+        assert!(is_full(&sim, ID));
+        assert_eq!(sim.schedule_runs() - runs, SimTime::TICKS_PER_HOUR);
+        let stats = sim.lod_stats();
+        assert_eq!((stats.promotions, stats.demotions), (round + 1, round));
+    }
 
     let (mut sim, _, _) = town();
     sim.world_mut().remove_resource::<Nav>();

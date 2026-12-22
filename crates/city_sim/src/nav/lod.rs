@@ -16,6 +16,8 @@
 //!   berührt man beide Orte der Kante.
 //! - **Vorläufig (Frage an Peter):** Ein Haus wechselt, wenn ein Fokus es
 //!   betritt, nicht schon davor. Andere Häuser im Umkreis bleiben in LOD 2.
+//!   An der Hauswand gibt es keine Spanne wie draußen: Pendelt ein Fokus dort
+//!   hin und her, wechselt das ganze Haus jedes Mal mit.
 //! - **Nie geeignet** ist, wo es keine Kachel und keinen Körperweg gibt:
 //!   Außenwelt, Tram, Kopien des Viertels.
 //! - **Budget:** Die [`LOD0_BUDGET`] Nächsten bekommen LOD 0.
