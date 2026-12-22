@@ -5,7 +5,8 @@ use city_content::{Registry, ScenarioDef, ScenarioIntent};
 use city_core::{ObjectId, SimTime, TimeScale, Weekday};
 use city_sim::ai::LOG_CAPACITY;
 use city_sim::{
-    ABORT_PENALTY, AbortReason, BlockHardness, BlockKind, DayPlan, LodLevel, PlanBlock, SimWorld,
+    ABORT_PENALTY, AbortReason, BlockHardness, BlockKind, DayPlan, LodLevel, NavStats, PlanBlock,
+    SimWorld, Stuck, StuckKind,
 };
 use std::path::PathBuf;
 
@@ -1181,6 +1182,43 @@ fn monitor_zeigt_stufe() {
     History::start(&mut plain).advance(&mut plain, SimTime::at(0, 4, 5));
     assert_eq!(full(&agent_rows(&plain, &registry)), 0);
     assert!(plain.schedule_runs() < 1_000 && sim.schedule_runs() > 1_200);
+}
+
+/// Der Monitor zeigt die Festhänger, bei mehr als 0 mit Bewohner, Ort, Zeit und
+/// Grund des letzten (Issue #121).
+#[test]
+fn monitor_zeigt_festhaenger() {
+    let registry = registry();
+    let mut scenario = ScenarioDef::ad_hoc("mini", 1, 1);
+    scenario.intents = vec![ScenarioIntent::Focus {
+        at: "1 06:00".into(),
+        place: "a_flat_5_living".into(),
+    }];
+    let mut sim = build_world(&registry, &scenario).unwrap();
+    History::start(&mut sim).advance(&mut sim, SimTime::at(0, 7, 0));
+    let stats = sim.nav_stats();
+    assert!(stats.edges > 0);
+    assert_eq!(stuck_summary(&sim, &stats), "Festhänger: 0");
+
+    let who = agent_rows(&sim, &registry).remove(0);
+    let layout = registry.district_layout("mini").unwrap();
+    let stats = NavStats {
+        fallbacks: 1,
+        late: 1,
+        last_stuck: Some(Stuck {
+            at: SimTime::at(1, 7, 30),
+            agent: who.id,
+            place: layout.place_id("bakehouse").unwrap(),
+            kind: StuckKind::Late,
+        }),
+        ..stats
+    };
+    let expected = format!(
+        "Festhänger: 2 · zuletzt {} in bakehouse, {}: zu spät",
+        who.name,
+        SimTime::at(1, 7, 30)
+    );
+    assert_eq!(stuck_summary(&sim, &stats), expected);
 }
 
 /// Intents und Kopien des Viertels zusammen lehnt der Monitor ab.

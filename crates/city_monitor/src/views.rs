@@ -10,8 +10,9 @@ use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AccountId, BlockHardness, BlockKind, CandidateTier, CarrySlot, CurrentTask, DayPlan, Decision,
     DecisionOutcome, DecisionTrigger, GoodsCounters, HouseholdMember, Households, Identity, Item,
-    ItemLocation, ItemStatus, Items, KnownPlaces, Location, LodLevel, ObjectIndex, Personality,
-    PlaceIndex, ReturnCause, Role, SimLod, SimWorld, SmartObject, TaskPhase,
+    ItemLocation, ItemStatus, Items, KnownPlaces, Location, LodLevel, NavStats, ObjectIndex,
+    Personality, PlaceIndex, ReturnCause, Role, SimLod, SimWorld, SmartObject, StuckKind,
+    TaskPhase,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -688,6 +689,26 @@ pub fn lod_summary(rows: &[AgentRow]) -> String {
             format!("{}: {count}", lod_label(level))
         })
         .join(" · ")
+}
+
+/// Festhänger seit dem Start, z. B. `Festhänger: 0`; gibt es welche, mit
+/// Bewohner, Ort, Zeit und Grund des letzten.
+pub fn stuck_summary(sim: &SimWorld, stats: &NavStats) -> String {
+    let count = format!("Festhänger: {}", stats.stuck());
+    let Some(last) = stats.last_stuck else {
+        return count;
+    };
+    let world = sim.world();
+    let name = (world.resource::<AgentIndex>().0.get(&last.agent))
+        .and_then(|&e| world.get::<Identity>(e))
+        .map_or_else(|| last.agent.to_string(), Identity::full_name);
+    let place = place_name(sim, last.place);
+    let why = match last.kind {
+        StuckKind::Fallback => "kein Weg",
+        StuckKind::Resync => "umgesetzt",
+        StuckKind::Late => "zu spät",
+    };
+    format!("{count} · zuletzt {name} in {place}, {}: {why}", last.at)
 }
 
 /// Liest die Agentenliste aus der Simulation, nach `AgentId` sortiert.

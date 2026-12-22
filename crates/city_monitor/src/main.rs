@@ -23,6 +23,7 @@ use city_monitor::setup::build_world;
 use city_monitor::views::{
     self, AgentDetail, AgentFilter, AgentRow, BarKind, CRITICAL_NEED, CandidateRow, DaySummary,
     GanttBar, GoodsCounterSummary, InventoryOverview, ItemRow, clock, lod_label, lod_summary,
+    stuck_summary,
 };
 use city_sim::scheduler::AgentIndex;
 use city_sim::{BlockHardness, ItemStatus, Items, LodLevel, SimWorld};
@@ -337,6 +338,20 @@ impl App {
                 .color(tokens::ON_SURFACE_VARIANT),
         )
         .on_hover_text("Detailstufe aller Bewohner: LOD 0 geht mit Körper, LOD 2 nur gerechnet");
+        let nav = self.sim.nav_stats();
+        let color = match nav.stuck() {
+            0 => tokens::ON_SURFACE_VARIANT,
+            _ => tokens::ERROR,
+        };
+        ui.label(
+            RichText::new(stuck_summary(&self.sim, &nav))
+                .monospace()
+                .size(10.0)
+                .color(color),
+        )
+        .on_hover_text(
+            "Körper in LOD 0, die durch Wände gingen, umgesetzt wurden oder viel zu spät ankamen",
+        );
         ui.add_space(4.0);
         let mut clicked = None;
         egui::ScrollArea::vertical()
