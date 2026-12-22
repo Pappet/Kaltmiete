@@ -16,7 +16,7 @@ stehen. Raster und Übergabepunkte gibt es seit 0036, die Zeit je Kante seit
 0039.
 
 Der Ablauf darf dabei nicht von der Stufe abhängen, und ohne Agenten in LOD 0
-müssen alle Hashes bleiben. Wer wann in LOD 0 ist, regelt erst 3.5; hier hebt
+müssen alle Hashes bleiben. Wer wann in LOD 0 ist, regelt Notiz 0040; hier hebt
 nur ein Test-Haken Agenten.
 
 ## Entscheidung
@@ -339,9 +339,11 @@ Schwelle, geringere bis hohe Last):
   der Geometrie.
 - Lange Läufe mit LOD 0 kosten jeden Tick; der Ereignissprung wirkt erst
   wieder, wenn kein Körper mehr da ist.
-- **Offen für 3.5:** Stufen über Intents statt über den Haken; Aufstufen
-  mitten auf der Kante (Projektplan, „Übergänge“) und Abstufen; ein
-  Zwischenspeicher im Backend, weil `find_path` die Kachel je Aufruf dekodiert.
+- **Mit 3.5 erledigt (Notiz 0040):** Stufen über Intents statt über den Haken,
+  Aufstufen mitten auf der Kante und Abstufen. Die Notiz ergänzt auch die
+  Aussagen oben zu Ereignissprung, `--nav grid` und Test-Haken. **Offen
+  bleibt** ein Zwischenspeicher im Backend, weil `find_path` die Kachel je Aufruf
+  dekodiert; nach den Messwerten dort eilt er nicht.
 - **Offen für 3.6:** Ausweichen und Festhänger. Körper gehen durcheinander
   hindurch.
 - **Offen, Frage an Peter:** die drei vorläufigen Lesarten oben und die Abnahme

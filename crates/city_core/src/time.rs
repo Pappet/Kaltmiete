@@ -40,6 +40,34 @@ impl SimTime {
         )
     }
 
+    /// Liest `"2 04:00"` oder `"2 04:00:30"`: Spieltag ab 1 wie in der Anzeige,
+    /// dann die Uhrzeit. Minuten und Sekunden brauchen zwei Ziffern, damit
+    /// `"2 4:5"` nicht still zu 04:05 wird.
+    pub fn parse_day_clock(text: &str) -> Option<Self> {
+        let (day, clock) = text.trim().split_once(' ')?;
+        // `parse` allein nähme auch ein Vorzeichen an.
+        let number = |text: &str| {
+            let digits = text.bytes().all(|b| b.is_ascii_digit());
+            digits.then(|| text.parse::<u64>().ok()).flatten()
+        };
+        let sixtieth = |text: &str| number(text).filter(|&v| text.len() == 2 && v < 60);
+        let day = number(day)?.checked_sub(1)?;
+        let mut parts = clock.trim_start().split(':');
+        let hour = number(parts.next()?).filter(|&v| v < 24)?;
+        let minute = sixtieth(parts.next()?)?;
+        let second = match parts.next() {
+            Some(text) => sixtieth(text)?,
+            None => 0,
+        };
+        if parts.next().is_some() {
+            return None;
+        }
+        let of_day = Self::at(0, hour, minute) + second * Self::TICKS_PER_SECOND;
+        day.checked_mul(Self::TICKS_PER_DAY)?
+            .checked_add(of_day.0)
+            .map(Self)
+    }
+
     pub const fn ticks(self) -> u64 {
         self.0
     }
@@ -136,6 +164,44 @@ mod tests {
         assert_eq!(t.minute(), 35);
         assert_eq!(t.weekday(), Weekday::Tuesday);
         assert_eq!(t.season(), Season::Spring);
+    }
+
+    #[test]
+    fn parse_day_clock_reads_day_from_one() {
+        let parse = SimTime::parse_day_clock;
+        assert_eq!(parse("1 00:00"), Some(SimTime::ZERO));
+        assert_eq!(parse("2 04:00"), Some(SimTime::at(1, 4, 0)));
+        assert_eq!(parse("2 4:00"), Some(SimTime::at(1, 4, 0)));
+        assert_eq!(parse(" 2  04:00:30 "), Some(SimTime::at(1, 4, 0) + 60));
+        assert_eq!(
+            parse("15 23:59:59"),
+            Some(SimTime::at(15, 0, 0)).map(|t| SimTime(t.0 - 2))
+        );
+        for bad in [
+            "",
+            "2",
+            "04:00",
+            "0 04:00",
+            "-1 04:00",
+            "2 4",
+            "2 24:00",
+            "2 04:60",
+            "2 04:00:60",
+            "2 04:00:",
+            "2 04:00:00:00",
+            "2 04:00 Uhr",
+            "2 4:5",
+            "2 04:000",
+            "2 04:00:5",
+            "+2 04:00",
+            "2 +4:00",
+            "2 04:+5",
+            "2 04:00:+5",
+            "zwei 04:00",
+            "18446744073709551615 04:00",
+        ] {
+            assert_eq!(parse(bad), None, "`{bad}`");
+        }
     }
 
     #[test]

@@ -62,8 +62,10 @@ jobs:
       # `lod0` und `nav_cli`.
       - name: Determinismus-Prüfung mit gesetzter Raster-Navigation (Issue #119)
         run: cargo run --release -p city_headless -- --check-determinism --days 3 --nav grid
-      - name: Bewegung in LOD 0 (Issue #119, alle Bewohner über 3 Tage)
+      - name: Bewegung in LOD 0 (Issue #119, alle Bewohner über 3 Tage; Issue #120, ein Tag mit wanderndem Fokus)
         run: cargo test --release -p city_headless --test lod0
+      - name: LOD-Zuweisung mit Kamerafahrt, Zeitfaktor-Wechsel und Replay (Issue #120)
+        run: cargo test --release -p city_headless --test lod_fokus
       - name: Szenario „Mini-Viertel, 7 Tage“
         run: cargo run --release -p city_headless -- --scenario scenarios/mini_7_tage.ron --report csv
       - name: Szenario „Ohne Geld, 14 Tage“ (Issue #52, Seeds 1–3)

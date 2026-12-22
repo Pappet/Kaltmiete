@@ -20,6 +20,9 @@
 //! Tages die Zähler in `GoodsCounters` und die Posten in `Items` (Zustand),
 //! nicht die Waren-Ereignisse.
 //!
+//! LOD-Kennzahlen (Issue #120) kommen aus den Zählern der Zuweisung und der
+//! Körperwege (Statistik, nicht im Hash).
+//!
 //! Betriebs-Kennzahlen (Issue #51) sind Tagesdifferenzen der Zähler in
 //! `BusinessCounters` und der Bestand des Betriebs in `Items` am Tagesende;
 //! „heute geschlossen“ liest den Öffnungsplan des Tages. Die Erwartung
@@ -40,7 +43,10 @@
 //! „Reparaturzeit“ prüft je Tag die an diesem Tag behobenen gemeldeten
 //! Defekte und am Laufende die noch offenen (9.2).
 
-use city_content::{AccessRule, Expectation, HouseholdKind, Registry, ScenarioDef, Supply};
+use city_content::{
+    AccessRule, Expectation, HouseholdKind, Registry, ScenarioDef, ScenarioIntent, Supply,
+    resolve_intents,
+};
 use city_core::{AgentId, FlowCategory, HouseholdId, Money, ObjectId, PlaceId, SimTime, Weekday};
 use city_nav_grid::GridBackend;
 use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses};
@@ -53,8 +59,8 @@ use city_sim::objects::ObjectState;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AbortReason, AccountId, BenefitStats, BlockHardness, BlockKind, CurrentTask, DayPlans,
-    GoodsCounters, Households, ItemLocation, ItemStatus, Items, KnownPlaces, Ledger, ObjectIndex,
-    PlaceIndex, ReturnCause, Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
+    GoodsCounters, Households, ItemLocation, ItemStatus, Items, KnownPlaces, Ledger, LodStats,
+    ObjectIndex, PlaceIndex, ReturnCause, Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,6 +69,7 @@ use std::sync::Arc;
 pub mod perf;
 #[cfg(feature = "profile")]
 pub mod profile;
+pub mod replay;
 
 /// Messraster für Bedürfnisse und steckende Agenten.
 pub const SAMPLE_MINUTES: u64 = 10;
@@ -115,6 +122,41 @@ pub struct DayMetrics {
     pub household: HouseholdMetrics,
     /// Verschleiß, Defekte und Aufträge (Issue #54).
     pub maintenance: MaintenanceMetrics,
+    /// Agenten in LOD 0 (Issue #120); ohne Fokus alles 0.
+    pub lod: LodMetrics,
+}
+
+/// LOD-Zuweisung eines Spieltags (Issue #120).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct LodMetrics {
+    /// Ticks dieses Tages mit mindestens einem Agenten in LOD 0.
+    pub full_ticks: u64,
+    /// Auf- und Abstufungen dieses Tages.
+    pub promotions: u64,
+    pub demotions: u64,
+    /// Aufstufungen mitten auf einer Kante.
+    pub promoted_en_route: u64,
+    /// Größter waagerechter Abstand beim Aufstufen unterwegs zwischen dem
+    /// Punkt aus LOD 2 und dem Körper, in mm seit dem Start.
+    pub max_promote_offset_mm: u64,
+    /// Größter Verzug eines Körpers hinter der Simulation, in Ticks seit dem
+    /// Start.
+    pub max_lag_ticks: u64,
+}
+
+impl LodMetrics {
+    /// Kennzahlen des Tages, an dessen Beginn die Zähler auf `before` standen.
+    fn since(before: &LodStats, sim: &SimWorld) -> Self {
+        let now = sim.lod_stats();
+        Self {
+            full_ticks: now.full_ticks - before.full_ticks,
+            promotions: now.promotions - before.promotions,
+            demotions: now.demotions - before.demotions,
+            promoted_en_route: now.promoted_en_route - before.promoted_en_route,
+            max_promote_offset_mm: now.max_promote_offset_mm,
+            max_lag_ticks: sim.nav_stats().max_lag_ticks,
+        }
+    }
 }
 
 /// Instandhaltung am Ende eines Spieltags (Issue #54, Entwurf 9.1). Zähler
@@ -679,6 +721,20 @@ impl Report {
                     balance.cents().to_string(),
                 );
             }
+            // LOD 0 (Issue #120): nur an Tagen, an denen es vorkam.
+            let lod = &d.lod;
+            if (lod.full_ticks, lod.promotions, lod.demotions) != (0, 0, 0) {
+                for (metric, value) in [
+                    ("lod0_ticks", lod.full_ticks),
+                    ("lod0_aufgestuft", lod.promotions),
+                    ("lod0_abgestuft", lod.demotions),
+                    ("lod0_aufgestuft_unterwegs", lod.promoted_en_route),
+                    ("lod0_abstand_max_mm", lod.max_promote_offset_mm),
+                    ("lod0_verzug_max_ticks", lod.max_lag_ticks),
+                ] {
+                    row(d.day, metric, "", value.to_string());
+                }
+            }
         }
         for v in &self.violations {
             let key = v.agent.clone().unwrap_or_default().replace(',', ";");
@@ -702,6 +758,8 @@ pub struct RunConfig {
     pub expectations: Vec<Expectation>,
     /// Lokale Navigation für Körper in LOD 0 (Issue #119).
     pub nav: NavMode,
+    /// Eingaben zu festen Zeiten für das erste Viertel (Issue #120).
+    pub intents: Vec<ScenarioIntent>,
 }
 
 /// Lokale Navigation eines Laufs. Ohne Agenten in LOD 0 ändert sie weder
@@ -714,6 +772,23 @@ pub enum NavMode {
     Grid,
 }
 
+impl NavMode {
+    /// Name auf der Kommandozeile und im Protokollkopf.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Grid => "grid",
+        }
+    }
+
+    /// Umkehrung von [`name`](Self::name); `None` für einen unbekannten Namen.
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Off, Self::Grid]
+            .into_iter()
+            .find(|mode| mode.name() == name)
+    }
+}
+
 impl RunConfig {
     pub fn from_scenario(scenario: &ScenarioDef) -> Self {
         Self {
@@ -724,6 +799,7 @@ impl RunConfig {
             load_agents: 0,
             expectations: scenario.expectations.clone(),
             nav: NavMode::Off,
+            intents: scenario.intents.clone(),
         }
     }
 }
@@ -811,8 +887,9 @@ fn place_of_object(sim: &SimWorld, object: ObjectId) -> Option<PlaceId> {
 }
 
 /// Baut die Welt eines Laufs: Viertel in Reihenfolge, Last-Agenten,
-/// Navigation. Liefert sie mit der Zahl der Bewohner.
-fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld, usize), String> {
+/// Navigation. Reiht die Intents ein, auch die nach dem Ende des Laufs; die
+/// bleiben ungenutzt. Liefert die Welt mit der Zahl der Bewohner.
+pub fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld, usize), String> {
     let mut sim = SimWorld::new(config.seed, registry);
     let mut residents = 0;
     for district in &config.districts {
@@ -827,6 +904,14 @@ fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld, usi
     }
     if config.nav == NavMode::Grid {
         set_grid_nav(&mut sim, registry, &config.districts)?;
+    }
+    if let Some(district) = config.districts.first() {
+        let intents =
+            resolve_intents(registry, district, &config.intents).map_err(|e| e.to_string())?;
+        for (tick, intent) in intents {
+            sim.push_intent(tick, intent)
+                .map_err(|e| format!("Intent für {tick}: {e}"))?;
+        }
     }
     Ok((sim, residents))
 }
@@ -844,12 +929,8 @@ fn set_grid_nav(
             districts.len()
         ));
     };
-    let missing = || format!("Raster-Navigation: Viertel `{district}` fehlt");
-    let def = registry.district(district).ok_or_else(missing)?;
-    let layout = registry.district_layout(district).ok_or_else(missing)?;
-    let (graybox, furnishing) =
-        city_graybox::furnish_registry(registry, district).ok_or_else(missing)?;
-    let geometry = city_graybox::nav_geometry(def, layout, &graybox, &furnishing);
+    let geometry = city_graybox::registry_nav_geometry(registry, district)
+        .ok_or_else(|| format!("Raster-Navigation: Viertel `{district}` fehlt"))?;
     sim.set_nav(Arc::new(GridBackend), geometry)
         .map_err(|e| format!("Raster-Navigation: {e}"))
 }
@@ -959,6 +1040,8 @@ pub(crate) fn run_with_hook(
         })
         .collect();
     let mut repair_checked = sim.now();
+    let mut lod_days: Vec<LodMetrics> = Vec::new();
+    let mut lod_before = sim.lod_stats();
 
     let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
     let end = SimTime::at(config.days, 0, 0);
@@ -1123,6 +1206,8 @@ pub(crate) fn run_with_hook(
             }
             repair_checked = now;
             maintenance_days.push(maintenance);
+            lod_days.push(LodMetrics::since(&lod_before, &sim));
+            lod_before = sim.lod_stats();
         }
     }
     // „Reparaturzeit“ am Laufende: offene gemeldete Defekte (9.2).
@@ -1257,6 +1342,7 @@ pub(crate) fn run_with_hook(
                     })
                     .collect(),
             },
+            lod: lod_days.get(day as usize).copied().unwrap_or_default(),
         });
     }
 

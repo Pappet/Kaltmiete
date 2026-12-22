@@ -13,6 +13,9 @@ eframe.workspace = true
 city_sim.workspace = true
 city_content.workspace = true
 city_core.workspace = true
+# Navigation für Szenarien mit Fokus (LOD 0).
+city_graybox.workspace = true
+city_nav_grid.workspace = true
 
 [lints]
 workspace = true

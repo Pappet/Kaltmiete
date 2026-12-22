@@ -98,6 +98,7 @@ fn portal(
                 point_mm,
             })
             .collect(),
+        plan_mm: points.first().map(|&(_, [x, _, z])| [x, z]),
     }
 }
 
@@ -1365,3 +1366,6 @@ fn zufaellige_stoerungen() {
     };
     assert_eq!(run(true), run(false));
 }
+
+/// Zuweisung der Stufen aus Fokus und Zeitfaktor (Issue #120).
+mod lod;

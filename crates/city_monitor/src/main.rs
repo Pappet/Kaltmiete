@@ -8,6 +8,9 @@
 //! cargo run -p city_monitor -- --day 2 --at 09:30 --search rentner
 //! ```
 //!
+//! Intents im Szenario (Fokus, Zeitfaktor) wendet der Monitor an; die
+//! Detailstufe jedes Bewohners steht in der Liste und im Steckbrief.
+//!
 //! Die Simulation läuft eingebettet; die Live-Kopplung an das Spiel folgt ab
 //! Phase 4. Aufzeichnung und Datenaufbereitung liegen testbar in der
 //! Bibliothek (`city_monitor::history`, `city_monitor::views`), hier steht nur
@@ -16,12 +19,13 @@
 use city_content::{Registry, ScenarioDef};
 use city_core::{AgentId, SimTime};
 use city_monitor::history::{AgentHistory, History};
+use city_monitor::setup::build_world;
 use city_monitor::views::{
     self, AgentDetail, AgentFilter, AgentRow, BarKind, CRITICAL_NEED, CandidateRow, DaySummary,
-    GanttBar, GoodsCounterSummary, InventoryOverview, ItemRow, clock,
+    GanttBar, GoodsCounterSummary, InventoryOverview, ItemRow, clock, lod_label, lod_summary,
 };
 use city_sim::scheduler::AgentIndex;
-use city_sim::{BlockHardness, ItemStatus, Items, SimWorld};
+use city_sim::{BlockHardness, ItemStatus, Items, LodLevel, SimWorld};
 use city_tools_common::{apply_spectrum, section_label, status_pill, studio_header, tokens};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
@@ -71,13 +75,10 @@ struct App {
 
 impl App {
     fn new(registry: Registry, scenario: &ScenarioDef, start: Start) -> Self {
-        let mut sim = SimWorld::new(scenario.seed, &registry);
-        for district in scenario.districts() {
-            if let Err(e) = sim.populate_district(&registry, &district) {
-                eprintln!("Viertel `{district}`: {e}");
-                std::process::exit(2);
-            }
-        }
+        let mut sim = build_world(&registry, scenario).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(2);
+        });
         let history = History::start(&mut sim);
         let rows = views::agent_rows(&sim, &registry);
         let selected = rows.first().map(|r| r.id);
@@ -329,6 +330,13 @@ impl App {
                 });
             }
         });
+        ui.label(
+            RichText::new(lod_summary(&self.rows))
+                .monospace()
+                .size(10.0)
+                .color(tokens::ON_SURFACE_VARIANT),
+        )
+        .on_hover_text("Detailstufe aller Bewohner: LOD 0 geht mit Körper, LOD 2 nur gerechnet");
         ui.add_space(4.0);
         let mut clicked = None;
         egui::ScrollArea::vertical()
@@ -356,6 +364,21 @@ impl App {
                                     RichText::new(&row.role_name)
                                         .size(11.0)
                                         .color(tokens::ON_SURFACE_VARIANT),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let color = match row.lod {
+                                            LodLevel::Full => tokens::PRIMARY,
+                                            LodLevel::Abstract => tokens::ON_SURFACE_VARIANT,
+                                        };
+                                        ui.label(
+                                            RichText::new(lod_label(row.lod))
+                                                .monospace()
+                                                .size(10.0)
+                                                .color(color),
+                                        );
+                                    },
                                 );
                             });
                             ui.horizontal(|ui| {
@@ -769,6 +792,12 @@ fn draw_profile(ui: &mut egui::Ui, detail: &AgentDetail, summary: &DaySummary) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("STATUS").size(10.0).color(tokens::ON_SURFACE_VARIANT));
                 ui.label(RichText::new(&detail.task_status).monospace().size(11.0));
+                ui.label(
+                    RichText::new(format!("· {}", lod_label(detail.lod)))
+                        .monospace()
+                        .size(11.0)
+                        .color(tokens::ON_SURFACE_VARIANT),
+                );
                 if let Some(wake) = detail.next_wake {
                     ui.label(
                         RichText::new(format!("· WECK {}", clock(wake)))

@@ -3,6 +3,7 @@
 //! Aufgabe 1.13; Issue #16). Das Fenster steht in `main.rs`.
 
 pub mod history;
+pub mod setup;
 pub mod views;
 
 #[cfg(test)]
