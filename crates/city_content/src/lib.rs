@@ -5,6 +5,7 @@
 
 mod balance;
 mod business;
+mod checksum;
 mod defs;
 mod district;
 mod goods;
@@ -23,6 +24,7 @@ pub use balance::{
     PolicyDef, QueueBalance, RepairDef, SocialBenefitDef, StartBalances, WagesDef, WalkInDef,
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, SHOP_LEAVE_TASK, Supply};
+pub use checksum::content_checksum;
 pub use defs::{NeedDef, NeedsFile};
 pub use district::PoseDef;
 pub use district::{
