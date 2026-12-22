@@ -209,6 +209,15 @@ pub enum Expectation {
     /// Entwurf 9.2). Geprüft an jedem Tagesende; ungemeldete Defekte zählen
     /// nicht.
     RepairTime { max_hours: u32 },
+    /// Kein Task eines Bewohners bricht ab, weil sein Ziel unerreichbar wurde.
+    /// Findet ein Task schon vor dem Losgehen keinen Weg, beginnt er nicht und
+    /// zählt nicht.
+    NoUnreachable,
+    /// Kein Körper in LOD 0 geht durch Wände, springt oder kommt weit nach
+    /// seinem Agenten an (Issue #121). Damit die Regel nicht grün ist, weil
+    /// niemand geht, müssen im Lauf mindestens `min_walks` Wege von Körpern
+    /// vorkommen; ohne Navigation ist sie immer verletzt.
+    NoStuckBodies { min_walks: u32 },
 }
 
 impl Expectation {
@@ -223,6 +232,8 @@ impl Expectation {
             Expectation::ItemConservation => "Waren-Erhaltung",
             Expectation::ClosingTime { .. } => "Ladenschluss",
             Expectation::RepairTime { .. } => "Reparaturzeit",
+            Expectation::NoUnreachable => "Erreichbarkeit",
+            Expectation::NoStuckBodies { .. } => "Festhänger",
         }
     }
 }
@@ -728,5 +739,20 @@ mod tests {
         let e: Expectation = ron::from_str("RepairTime(max_hours: 72)").unwrap();
         assert_eq!(e, Expectation::RepairTime { max_hours: 72 });
         assert_eq!(e.rule(), "Reparaturzeit");
+    }
+
+    /// Die Erwartungen an LOD 0 lesen sich aus RON wie in `lod0_3_tage`
+    /// (Issue #121).
+    #[test]
+    fn body_expectations_parse_from_ron() {
+        let all: Vec<Expectation> =
+            ron::from_str("[NoUnreachable, NoStuckBodies(min_walks: 50)]").unwrap();
+        let expected = [
+            Expectation::NoUnreachable,
+            Expectation::NoStuckBodies { min_walks: 50 },
+        ];
+        assert_eq!(all, expected);
+        let rules = ["Erreichbarkeit", "Festhänger"];
+        assert_eq!(all.iter().map(Expectation::rule).collect::<Vec<_>>(), rules);
     }
 }

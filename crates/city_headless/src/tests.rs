@@ -1218,6 +1218,99 @@ fn every_rule_can_fail() {
     assert!(report.violations.windows(2).all(|w| w[0].at <= w[1].at));
 }
 
+/// Issue #121: „Festhänger“ ist rot ohne Navigation, bei jeder Art von
+/// Festhänger und wenn zu wenige gehen; „Erreichbarkeit“ nur bei einem Abbruch
+/// aus diesem Grund.
+#[test]
+fn erwartungen_werden_rot() {
+    let walks = Expectation::NoStuckBodies { min_walks: 1 };
+    let expectations = vec![Expectation::NoUnreachable, walks];
+    let report = run(&config(1, expectations), &registry()).unwrap();
+    assert_eq!(rules(&report), BTreeSet::from(["Festhänger"]));
+    let v = &report.violations[0];
+    assert_eq!((v.day, v.at), (1, SimTime::at(1, 0, 0)));
+    assert!(v.message.contains("Körper gehen 0 Wege"), "{v}");
+
+    let end = SimTime::at(3, 0, 0);
+    let label = |id: AgentId| format!("Bewohner {}", id.raw());
+    let check = |stats: &NavStats| {
+        let key = |place: PlaceId| format!("ort_{}", place.raw());
+        check_stuck_bodies(stats, 50, end, &label, &key)
+    };
+    let fine = NavStats {
+        edges: 30,
+        inner: 20,
+        // Nichts davon ist ein Festhänger.
+        displaced: 3,
+        sidesteps: 3,
+        crowded: 3,
+        cut_short: 3,
+        clamped: 3,
+        max_lag_ticks: 300,
+        ..NavStats::default()
+    };
+    assert!(check(&fine).is_empty());
+    let few = NavStats { edges: 29, ..fine };
+    assert!(check(&few)[0].message.contains("49 Wege"));
+    let last = |kind| {
+        Some(city_sim::Stuck {
+            at: SimTime::at(1, 7, 30),
+            agent: AgentId(7),
+            place: PlaceId(9),
+            kind,
+        })
+    };
+    for (stats, word) in [
+        (
+            NavStats {
+                fallbacks: 1,
+                last_stuck: last(StuckKind::Fallback),
+                ..fine
+            },
+            "kein Weg",
+        ),
+        (
+            NavStats {
+                resyncs: 1,
+                last_stuck: last(StuckKind::Resync),
+                ..fine
+            },
+            "umgesetzt",
+        ),
+        (
+            NavStats {
+                late: 1,
+                last_stuck: last(StuckKind::Late),
+                ..fine
+            },
+            "zu spät",
+        ),
+    ] {
+        let found = check(&stats);
+        assert_eq!(found.len(), 1);
+        let v = &found[0];
+        assert_eq!((v.day, v.at), (2, SimTime::at(1, 7, 30)));
+        assert_eq!(v.agent.as_deref(), Some("Bewohner 7"));
+        assert!(v.message.starts_with("1 Festhänger: "), "{v}");
+        let ends = format!("zuletzt {word} in `ort_9`");
+        assert!(v.message.ends_with(&ends), "{v}");
+    }
+
+    let event = |kind| TaskEvent {
+        at: SimTime::at(1, 7, 30),
+        agent: AgentId(7),
+        task_id: "test".into(),
+        step: 0,
+        object_id: None,
+        interaction_id: None,
+        kind,
+    };
+    let red = |kind| check_unreachable(&event(kind), &label).is_some();
+    assert!(red(TaskEventKind::Aborted(AbortReason::Unreachable)));
+    assert!(!red(TaskEventKind::Aborted(AbortReason::Impatience)));
+    assert!(!red(TaskEventKind::Finished));
+}
+
 /// Notiz 0025, E2: Personalessen am eigenen Arbeitsort zählt für die
 /// Schichtzeit als Anwesenheit (Pause im Laden), ab der Ankunft am Tisch.
 /// Nicht zählen: Personalessen im anderen Betrieb, anderes Essen im eigenen

@@ -60,7 +60,8 @@ use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AbortReason, AccountId, BenefitStats, BlockHardness, BlockKind, CurrentTask, DayPlans,
     GoodsCounters, Households, ItemLocation, ItemStatus, Items, KnownPlaces, Ledger, LodStats,
-    ObjectIndex, PlaceIndex, ReturnCause, Role, SimWorld, SmartObject, TaskEvent, TaskEventKind,
+    NavStats, ObjectIndex, PlaceIndex, ReturnCause, Role, SimWorld, SmartObject, StuckKind,
+    TaskEvent, TaskEventKind,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -978,6 +979,7 @@ pub(crate) fn run_with_hook(
     let mut need_streaks: BTreeMap<(usize, AgentId, String), u64> = BTreeMap::new();
     let mut violations: Vec<Violation> = Vec::new();
     let mut hashes = Vec::new();
+    let no_unreachable = config.expectations.contains(&Expectation::NoUnreachable);
 
     let critical: Vec<(Vec<String>, f32, u64)> = config
         .expectations
@@ -1071,6 +1073,9 @@ pub(crate) fn run_with_hook(
                 &mut aborts,
             );
             wait_stats.observe(&ev);
+            if no_unreachable {
+                violations.extend(check_unreachable(&ev, &label));
+            }
             if uses_shelter_with_home(&sim, &shelter, &ev) {
                 *shelter_with_home.entry(ev.at.day()).or_default() += 1;
             }
@@ -1392,7 +1397,22 @@ pub(crate) fn run_with_hook(
             | Expectation::MoneyConservation
             | Expectation::ItemConservation
             | Expectation::ClosingTime { .. }
-            | Expectation::RepairTime { .. } => {}
+            | Expectation::RepairTime { .. }
+            | Expectation::NoUnreachable => {}
+            Expectation::NoStuckBodies { min_walks } => {
+                let place_key = |place| {
+                    let mut layouts = config.districts.iter();
+                    let key = layouts.find_map(|d| registry.district_layout(d)?.place_key(place));
+                    key.map_or_else(|| format!("{place:?}"), str::to_owned)
+                };
+                violations.extend(check_stuck_bodies(
+                    &sim.nav_stats(),
+                    *min_walks,
+                    sim.now(),
+                    &label,
+                    &place_key,
+                ));
+            }
             Expectation::OpeningTime { max_delay_minutes } => {
                 check_opening(
                     config,
@@ -1438,6 +1458,68 @@ pub fn check_money_conservation(before: &Ledger, after: &Ledger, day: u64) -> Op
              {gap} ohne Gegenbuchung"
         ),
     })
+}
+
+/// Erreichbarkeit: Bricht der Task eines Bewohners mit „Ziel unerreichbar“ ab,
+/// ist das ein Verstoß. Andere Ereignisse und Gründe zählen nicht.
+fn check_unreachable(ev: &TaskEvent, label: &impl Fn(AgentId) -> String) -> Option<Violation> {
+    let hit = ev.kind == TaskEventKind::Aborted(AbortReason::Unreachable);
+    hit.then(|| Violation {
+        day: ev.at.day() + 1,
+        at: ev.at,
+        agent: Some(label(ev.agent)),
+        rule: Expectation::NoUnreachable.rule().into(),
+        message: format!("`{}` bricht ab, Ziel unerreichbar", ev.task_id),
+    })
+}
+
+/// Festhänger über den ganzen Lauf bis `end`: ein Verstoß für alle zusammen,
+/// mit Ort, Agent und Zeit des letzten, und einer, wenn Körper weniger als
+/// `min_walks` Wege gingen.
+fn check_stuck_bodies(
+    stats: &NavStats,
+    min_walks: u32,
+    end: SimTime,
+    label: &impl Fn(AgentId) -> String,
+    place_key: &impl Fn(PlaceId) -> String,
+) -> Vec<Violation> {
+    let violation = |at: SimTime, agent, message| Violation {
+        // Das Laufende gehört zum letzten Tag.
+        day: SimTime(at.ticks().saturating_sub(u64::from(at == end))).day() + 1,
+        at,
+        agent,
+        rule: Expectation::NoStuckBodies { min_walks }.rule().into(),
+        message,
+    };
+    let mut out = Vec::new();
+    if stats.stuck() > 0 {
+        let (at, agent, last) = match stats.last_stuck {
+            Some(s) => {
+                let what = match s.kind {
+                    StuckKind::Fallback => "kein Weg",
+                    StuckKind::Resync => "umgesetzt",
+                    StuckKind::Late => "zu spät",
+                };
+                let last = format!("; zuletzt {what} in `{}`", place_key(s.place));
+                (s.at, Some(label(s.agent)), last)
+            }
+            None => (end, None, String::new()),
+        };
+        let message = format!(
+            "{} Festhänger: {} Ersatzstrecken, {} Abgleiche, {} Verspätungen{last}",
+            stats.stuck(),
+            stats.fallbacks,
+            stats.resyncs,
+            stats.late
+        );
+        out.push(violation(at, agent, message));
+    }
+    let walks = stats.edges + stats.inner;
+    if walks < u64::from(min_walks) {
+        let message = format!("Körper gehen {walks} Wege, erwartet sind mindestens {min_walks}");
+        out.push(violation(end, None, message));
+    }
+    out
 }
 
 /// Schlüssel eines Kontos im Report: `<viertel>/<einheit>` bei Betrieben.
