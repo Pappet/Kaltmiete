@@ -114,6 +114,28 @@ fn stove_in_the_wall() {
     );
 }
 
+/// Herd per Pose mit der Vorderseite zur Nordwand: Sein Slot liegt hinter der
+/// Wand, das Freiquadrat ragt aus der Innenfläche. Dafür gibt es keinen
+/// eigenen Befund zu Regel 10 (Issue #137): Ein Zugangspunkt, dessen
+/// Quadrat ±0,3 m nicht in der Innenfläche liegt, ist nicht begehbar, und
+/// Regel 5 nennt den Slot. Genau ein Befund.
+#[test]
+fn stove_facing_the_wall() {
+    let found = findings(living(
+        4.0,
+        vec![object("stove", "stove", Some((3.0, -5.55, 180)))],
+    ));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = &found[0];
+    assert_eq!((f.rule, f.id.as_str()), (Rule::Slots, "stove"));
+    assert!(
+        f.message
+            .contains("Slot `stove.cook`: kein Zugangspunkt begehbar"),
+        "{}",
+        f.message
+    );
+}
+
 /// Das Freiquadrat vor dem Herd (x 2,7–3,3 m, y −2,6…−2,0 m) schneidet einen
 /// Heizkörper um 25 mm. Beide Zugangspunkte bleiben begehbar: genau ein
 /// Befund.
@@ -252,8 +274,9 @@ fn stairwell_at(
     )
 }
 
-/// Oben auf dem Loch der Treppe und unten im Antritt: je ein Befund zu
-/// Regel 10, die Slots bleiben erreichbar.
+/// Oben auf dem Loch der Treppe und unten im Antritt: Befunde zu Regel 10,
+/// die Slots bleiben erreichbar. Oben liegt auch das Freiquadrat vor dem Herd
+/// in der Zone (Issue #137), unten zeigt es von der Treppe weg.
 #[test]
 fn objects_on_the_stairs() {
     let found = findings(stairwell(
@@ -261,18 +284,40 @@ fn objects_on_the_stairs() {
         vec![object("stove_high", "stove", Some((1.8, -6.0, 270)))],
     ));
     assert_eq!(count(&found, Rule::Slots), 0, "{found:#?}");
-    for id in ["stove_low", "stove_high"] {
+    for (id, n) in [("stove_low", 1), ("stove_high", 2)] {
         let mine: Vec<_> = found.iter().filter(|f| f.id == id).collect();
-        assert_eq!(mine.len(), 1, "{id}: {found:#?}");
-        assert_eq!(mine[0].rule, Rule::Placement);
-        assert!(
-            mine[0]
-                .message
-                .contains("Zone der Treppe `stairs_0 ↔ stairs_1`"),
-            "{}",
-            mine[0].message
-        );
+        assert_eq!(mine.len(), n, "{id}: {found:#?}");
+        for f in mine {
+            assert_eq!(f.rule, Rule::Placement);
+            assert!(
+                f.message.contains("Zone der Treppe `stairs_0 ↔ stairs_1`"),
+                "{}",
+                f.message
+            );
+        }
     }
+}
+
+/// Der Herd steht südlich der Treppenzone (Zone ab y −8,9 m), sein Slot zeigt
+/// zur Treppe: Die Grundfläche ist frei, das Freiquadrat (y −9,2…−8,6 m)
+/// reicht in die Zone. Die Automatik verbietet das, die Prüfung meldet es
+/// seit Issue #137 ebenso: genau ein Befund zu Regel 10.
+#[test]
+fn clearance_in_stair_zone() {
+    let found = findings(stairwell(
+        vec![object("stove", "stove", Some((1.0, -9.6, 0)))],
+        Vec::new(),
+    ));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = &found[0];
+    assert_eq!((f.rule, f.id.as_str()), (Rule::Placement, "stove"));
+    assert!(
+        f.message.contains(
+            "Freiquadrat vor Slot `stove.cook` liegt in der Zone der Treppe `stairs_0 ↔ stairs_1`"
+        ),
+        "{}",
+        f.message
+    );
 }
 
 /// Ohne Pose meidet die Automatik Treppe, Antritt, Austritt und Durchgang.

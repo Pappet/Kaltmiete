@@ -241,6 +241,16 @@ pub enum PlacementFinding {
         a: String,
         b: String,
     },
+    /// Das Freiquadrat eines Slots liegt in der Zone einer Treppe (Issue
+    /// #137: so streng wie die Automatik). Ein Freiquadrat außerhalb der
+    /// Innenfläche braucht keinen eigenen Befund: Sein Zugangspunkt ist dann
+    /// nicht begehbar, das meldet Regel 5 ([`Self::SlotNotWalkable`]).
+    ClearanceInStairZone {
+        object: String,
+        slot: String,
+        a: String,
+        b: String,
+    },
 }
 
 impl PlacementFinding {
@@ -265,7 +275,8 @@ impl PlacementFinding {
             | PlacementFinding::ClearanceInDoorApron { object, .. }
             | PlacementFinding::ClearanceBlocked { object, .. }
             | PlacementFinding::SlotNotWalkable { object, .. }
-            | PlacementFinding::SlotUnreachable { object, .. } => object,
+            | PlacementFinding::SlotUnreachable { object, .. }
+            | PlacementFinding::ClearanceInStairZone { object, .. } => object,
             PlacementFinding::PortalNotWalkable { place, .. } => place,
         }
     }
@@ -314,6 +325,10 @@ impl fmt::Display for PlacementFinding {
             PlacementFinding::SlotUnreachable { object, slot, a, b } => write!(
                 f,
                 "Slot `{object}.{slot}` von Portal `{a} ↔ {b}` nicht erreichbar"
+            ),
+            PlacementFinding::ClearanceInStairZone { object, slot, a, b } => write!(
+                f,
+                "Freiquadrat vor Slot `{object}.{slot}` liegt in der Zone der Treppe `{a} ↔ {b}`"
             ),
         }
     }
@@ -1181,6 +1196,15 @@ fn check_room(
             let Some(k) = &slot.clearance else {
                 continue;
             };
+            for z in room.stair_zones.iter().filter(|z| z.rect.overlaps(k)) {
+                let (pa, pb) = pair(z.portal);
+                out.push(PlacementFinding::ClearanceInStairZone {
+                    object: item.key.clone(),
+                    slot: slot.slot.clone(),
+                    a: pa,
+                    b: pb,
+                });
+            }
             for a in room.aprons.iter().filter(|a| a.rect.overlaps(k)) {
                 let (pa, pb) = pair(a.portal);
                 out.push(PlacementFinding::ClearanceInDoorApron {
