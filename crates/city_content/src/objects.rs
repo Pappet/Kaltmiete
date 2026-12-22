@@ -64,6 +64,11 @@ pub struct Slot {
 
 /// Standardhöhe einer Grundfläche ohne Angabe (Meter).
 pub const DEFAULT_FOOTPRINT_HEIGHT_METERS: f32 = 1.0;
+/// Untere Grenze für Breite und Tiefe einer Grundfläche (mm, **größer als**
+/// dieser Wert; Peter, 2026-12-22, Issue #140): die Rasterzelle der Navigation.
+/// Eine Seite von genau 0,1 m kann zwischen zwei Zellmitten liegen, das Möbel
+/// verschwände dann aus dem Nav-Raster (Notiz 0036).
+pub const MIN_FOOTPRINT_SIDE_MM: i32 = 100;
 /// Größte Breite bzw. Tiefe einer Grundfläche (Meter, Ladeprüfung).
 pub const MAX_FOOTPRINT_SIDE_METERS: f32 = 10.0;
 /// Größte Höhe einer Grundfläche: die lichte Raumhöhe der Graubox (Meter).
@@ -91,21 +96,27 @@ fn default_footprint_height() -> f32 {
 
 impl Footprint {
     /// Ladeprüfung (`Rule::Schema`): alle Maße endlich und positiv, Breite
-    /// und Tiefe höchstens [`MAX_FOOTPRINT_SIDE_METERS`], Höhe höchstens
+    /// und Tiefe größer als [`MIN_FOOTPRINT_SIDE_MM`] (auf mm gerundet, wie die
+    /// Geometrie rechnet) und höchstens [`MAX_FOOTPRINT_SIDE_METERS`], Höhe höchstens
     /// [`MAX_FOOTPRINT_HEIGHT_METERS`]. Der Versatz ist endlich und je Achse
     /// höchstens die halbe Seite: Der Ursprung bleibt in der Grundfläche.
     pub fn check(&self) -> Result<(), String> {
         let ok = |v: f32, max: f32| v.is_finite() && v > 0.0 && v <= max;
-        if ok(self.width, MAX_FOOTPRINT_SIDE_METERS)
-            && ok(self.depth, MAX_FOOTPRINT_SIDE_METERS)
-            && ok(self.height, MAX_FOOTPRINT_HEIGHT_METERS)
-        {
+        let side = |v: f32| {
+            ok(v, MAX_FOOTPRINT_SIDE_METERS)
+                && (f64::from(v) * 1000.0).round() > f64::from(MIN_FOOTPRINT_SIDE_MM)
+        };
+        if side(self.width) && side(self.depth) && ok(self.height, MAX_FOOTPRINT_HEIGHT_METERS) {
             self.check_offset()
         } else {
             Err(format!(
-                "ungültige Grundfläche {} × {} × {} m (erwartet > 0, Breite und Tiefe \
-                 ≤ {MAX_FOOTPRINT_SIDE_METERS} m, Höhe ≤ {MAX_FOOTPRINT_HEIGHT_METERS} m)",
-                self.width, self.depth, self.height
+                "ungültige Grundfläche {} × {} × {} m (erwartet Breite und Tiefe \
+                 > {} m und ≤ {MAX_FOOTPRINT_SIDE_METERS} m, Höhe > 0 und \
+                 ≤ {MAX_FOOTPRINT_HEIGHT_METERS} m)",
+                self.width,
+                self.depth,
+                self.height,
+                f64::from(MIN_FOOTPRINT_SIDE_MM) / 1000.0
             ))
         }
     }

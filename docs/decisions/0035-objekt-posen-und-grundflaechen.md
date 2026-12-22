@@ -35,8 +35,8 @@ Handarbeit (Leitprinzip „neue Viertel ohne neuen Code“, Notiz 0010).
   umgesetzt als Hüllquader des ganzen Modells, auf cm gerundet); die drei
   ohne Modell (`outside_workplace`,
   `craft_bench`, `queue`) keine. Sie sind Punktobjekte ohne Quader und
-  Kollider. Ladeprüfung: endlich, größer 0, Breite und Tiefe bis 10 m, Höhe
-  bis 2,8 m; ohne Angabe ist die Höhe 1,0 m
+  Kollider. Ladeprüfung: endlich, Breite und Tiefe größer als 0,1 m (Issue
+  #140) und bis 10 m, Höhe größer 0 und bis 2,8 m; ohne Angabe ist die Höhe 1,0 m
   (`DEFAULT_FOOTPRINT_HEIGHT_METERS`).
   - **Abweichung von #116:** Statt einer Standardtabelle je Objekt-Tag steht
     die Grundfläche am Typ. Sieben Typen haben keinen Tag (Sofa, Fernseher,
@@ -371,12 +371,13 @@ zentriert; die Modelle bleiben unverändert.
   5,6 cm neben der Mitte der Grundfläche liegt. Die Brotregale stehen auf
   x 0,35 (Modellrücken bündig).
 
-## Nachtrag: Issue #140, Mindestabstand
+## Nachtrag: Issue #140, Mindestabstand und Mindestbreite
 
 **Festgelegt (Peter, 2026-12-22):** Zugangspunkte verschiedener Objekte halten
 0,6 m Mindestabstand: Ihre Freiquadrate im selben Raum überlappen nicht. Der
 Validator meldet Verstöße, die Automatik meidet solche Plätze. Der
-Kunden-Stehtisch steht nicht im Personalgang des Kiosks.
+Kunden-Stehtisch steht nicht im Personalgang des Kiosks. Jede
+Grundflächenseite ist größer als 0,1 m.
 
 - **Regel:** Verglichen werden nur Freiquadrate **verschiedener** Objekte
   desselben Orts, Berührung an der Kante ist erlaubt. Zwei Zugangspunkte liegen
@@ -400,3 +401,7 @@ Kunden-Stehtisch steht nicht im Personalgang des Kiosks.
 - **Kiosk-Heizkörper:** Er steht seit #141 an der Südwand zwischen Theke 1 und
   Lagertür, also am Personalgang (0,75 m zwischen Heizkörper und Thekenflucht).
   Sein Freiquadrat ist frei, beide Personalplätze sind erreichbar.
+- **Mindestbreite:** Eine Seite bis 0,1 m kann zwischen zwei Zellmitten des
+  Nav-Rasters liegen; das Möbel verschwände dort (Notiz 0036). Die Ladeprüfung
+  (Schema) lehnt solche Grundflächen ab, gerechnet in ganzen mm: ab 101 mm ist
+  eine Seite gültig (`MIN_FOOTPRINT_SIDE_MM`).

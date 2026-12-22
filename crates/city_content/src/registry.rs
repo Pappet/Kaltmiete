@@ -1650,6 +1650,43 @@ mod tests {
         }
     }
 
+    /// Mindestbreite (Issue #140): Breite und Tiefe größer als 0,1 m, gerechnet
+    /// in ganzen mm. 0,1 m und 0,1004 m (gerundet 100 mm) sind ein Befund,
+    /// 0,101 m nicht; die Höhe darf kleiner sein.
+    #[test]
+    fn footprint_sides_must_exceed_a_nav_cell() {
+        for (width, depth, height, ok) in [
+            (0.1, 0.6, 1.0, false),
+            (0.6, 0.1, 1.0, false),
+            (0.05, 0.6, 1.0, false),
+            (0.6, 0.1004, 1.0, false),
+            (0.101, 0.101, 1.0, true),
+            (0.6, 0.6, 0.02, true),
+        ] {
+            let mut reg = Registry::load_dir(content_dir()).unwrap();
+            let mut stove = reg.objects["stove"].clone();
+            stove.footprint = Some(Footprint {
+                width,
+                depth,
+                height,
+                offset: (0.0, 0.0),
+            });
+            reg.objects.insert("stove".into(), stove);
+            let result = reg.validate();
+            assert_eq!(result.is_ok(), ok, "{width} × {depth}: {result:?}");
+            if let Err(err) = result {
+                assert!(
+                    matches!(
+                        err,
+                        ContentError::Invalid { ref id, ref reason }
+                            if id == "stove" && reason.contains("> 0.1 m")
+                    ),
+                    "{err}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn footprint_rejects_nonpositive_or_huge() {
         let ron_ok = "Footprint(width: 0.6, depth: 0.6)";

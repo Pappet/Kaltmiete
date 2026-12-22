@@ -129,9 +129,13 @@ unverändert.
   echt enthält (eine Seite ≤ 0,1 m, je nach Lage), leert keine Zelle und
   verschwindet aus dem Raster. Regel 5 sperrt dagegen das um R vergrößerte
   Rechteck und sieht solche Möbel; die Invariante bleibt (das Nav-Raster
-  ist dann großzügiger), aber Agenten liefen hindurch. In `mini` ist die kleinste Grundflächenseite 0,14 m (Heizkörper); der Test
-  `every_blocking_furniture_box_clears_a_cell` schlägt an, sobald ein
-  Möbel keine Zelle leert. Eine Kachel ganz ohne bedeckte Zelle ist ein
+  ist dann großzügiger), aber Agenten liefen hindurch. **Festgelegt (Peter,
+  2026-12-22):** Jede Grundflächenseite ist größer als 0,1 m. Die Ladeprüfung
+  lehnt schmalere ab (`MIN_FOOTPRINT_SIDE_MM`, gerechnet in ganzen mm, Issue
+  #140); ab 101 mm enthält jede Lage echt eine Zellmitte. In `mini` ist die
+  kleinste Seite 0,14 m (Heizkörper); der Test
+  `every_blocking_furniture_box_clears_a_cell` prüft weiter die Folge am
+  Raster. Eine Kachel ganz ohne bedeckte Zelle ist ein
   Baufehler.
 - **Stufenregel asymmetrisch:** Nur die höhere Zelle einer Stufe ist
   Hindernis. Für den Boden daneben wirkt die Stufe wie eine Wand an der

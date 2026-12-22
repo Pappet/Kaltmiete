@@ -1478,6 +1478,38 @@ mod tests {
         }
     }
 
+    /// Mindestbreite (Issue #140): Eine Grundfläche knapp über der Grenze der
+    /// Ladeprüfung enthält in jeder Lage und Drehung echt eine Zellmitte des
+    /// Nav-Rasters, verschwindet dort also nie. Bei genau einer Zelle Breite
+    /// gibt es eine Lage ohne Zellmitte (Notiz 0036).
+    #[test]
+    fn narrowest_footprint_never_misses_a_cell() {
+        use city_content::MIN_FOOTPRINT_SIDE_MM;
+        let cell = meters_to_mm(f64::from(NavSettings::default().cell_size));
+        assert_eq!(MIN_FOOTPRINT_SIDE_MM, cell);
+        let center_inside = |a: i32, b: i32| (a + 1..b).any(|v| v.rem_euclid(cell) == cell / 2);
+        assert!((0..cell).any(|a| !center_inside(a, a + cell)));
+
+        let reg = Registry::load_dir(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content"),
+        )
+        .expect("Content muss laden");
+        let mut ty = reg.objects["radiator"].clone();
+        let foot = ty.footprint.as_mut().unwrap();
+        (foot.width, foot.depth, foot.offset) = (0.101, 0.101, (0.0, 0.0));
+        assert!(foot.check().is_ok());
+        let shape = Shape::of(&ty);
+        for rot in PoseDef::ROTATIONS {
+            for d in 0..cell {
+                let f = shape.footprint(PoseDef::new(d, d, rot)).unwrap();
+                assert!(
+                    center_inside(f.x0, f.x1) && center_inside(f.y0, f.y1),
+                    "rot {rot}, Lage {d}: {f:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn yaw_matches_slot_facing_to_yaw() {
         for facing in [0.0_f32, 90.0, 180.0, 270.0] {

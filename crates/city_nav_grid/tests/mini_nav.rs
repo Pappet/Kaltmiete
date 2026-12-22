@@ -635,7 +635,8 @@ fn strictly_inside(r: &PlanRect, q: [i32; 3]) -> bool {
 /// (**[P1]** über `blocks_nav`) enthält echt mindestens eine Zellmitte, und
 /// diese Zelle ist nicht begehbar. Ein Möbel, das keine Zellmitte enthält
 /// (eine Seite ≤ 0,1 m, je nach Lage), wäre für die Navigation unsichtbar
-/// (Notiz 0036, „Grenzen“); dann schlägt dieser Test an.
+/// (Notiz 0036, „Grenzen“). Die Ladeprüfung lehnt solche Maße seit #140 ab
+/// (`MIN_FOOTPRINT_SIDE_MM`); dieser Test prüft die Folge am Raster.
 #[test]
 fn every_blocking_furniture_box_clears_a_cell() {
     let m = setup();
