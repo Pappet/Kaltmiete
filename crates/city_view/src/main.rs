@@ -60,7 +60,7 @@ use city_scene::SceneLayout;
 use city_sim::SimWorld;
 
 use args::Args;
-use bridge::{BridgePlugin, Clockwork, Content, Sim};
+use bridge::{BridgePlugin, Clockwork, Content, CurrentScene, Sim};
 use camera::{CamPoint, CamSpec, Follow};
 use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
 use recorder::{Recorder, RecorderPlugin};
@@ -307,20 +307,15 @@ fn main() -> ExitCode {
         }
     };
     if shot_list.is_some() {
+    // Der erste Frame sucht den Verfolgten schon vor dem Takt.
+    let first_scene = CurrentScene::at(&sim, &content, 0.0);
         clock.held = true;
     } else {
         let point = if args.first_person {
             player::START_FOOT + Vec3::Y * player::EYE_HEIGHT
         } else {
-            let scene = city_scene::scene(
-                &sim,
-                &content.registry,
-                &content.district,
-                &content.layout,
-                city_scene::scene_time(sim.now(), 0.0),
-            );
-            let followed = focus::followed_foot(&scene, &follow);
-            focus::observer_point(&cam.transform(), args.floor, followed)
+            let followed = focus::followed_foot(&first_scene.0, &follow);
+            focus::observer_point(&cam.transform(), args.floor, followed, &content.layout)
         };
         clock.focus = focus::FocusWish::at(point, &content.layout);
         clock.set_scale(&mut sim, args.scale);
@@ -408,6 +403,7 @@ fn main() -> ExitCode {
         .insert_resource(content)
         .insert_resource(clock)
         .insert_resource(follow)
+        .insert_resource(first_scene)
         .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
         .add_plugins((
             keys::KeysPlugin,

@@ -74,6 +74,19 @@ impl Default for CurrentScene {
     }
 }
 
+impl CurrentScene {
+    /// Szene am aktuellen Tick; `fraction` ist der Anteil des nächsten.
+    pub fn at(sim: &SimWorld, content: &Content, fraction: f64) -> Self {
+        Self(scene(
+            sim,
+            &content.registry,
+            &content.district,
+            &content.layout,
+            scene_time(sim.now(), fraction),
+        ))
+    }
+}
+
 /// Takt der Simulation.
 #[derive(Resource, Debug, Clone, PartialEq)]
 pub struct Clockwork {
@@ -343,14 +356,7 @@ fn update_scene(
     clock: Res<Clockwork>,
     mut current: ResMut<CurrentScene>,
 ) {
-    let t = scene_time(sim.0.now(), clock.fraction());
-    current.0 = scene(
-        &sim.0,
-        &content.registry,
-        &content.district,
-        &content.layout,
-        t,
-    );
+    *current = CurrentScene::at(&sim.0, &content, clock.fraction());
 }
 
 /// Tasten 1–5 (Zeitfaktor) und Leertaste (Pause); Entwurf §2.3.
@@ -748,8 +754,11 @@ mod tests {
         // Aus dem Haus auf den Hof und zurück, in derselben Zelle.
         assert_eq!(intents(look(&mut clock, 9.0, -13.0)), [focus(9.0, -13.0)]);
         assert_eq!(intents(look(&mut clock, 9.0, -2.0)), [focus(9.0, -2.0)]);
-        // Im selben Haus in die nächste Zelle.
-        assert_eq!(intents(look(&mut clock, 17.0, -2.0)), [focus(17.0, -2.0)]);
+        // Auf der Straße in die nächste Zelle, beide Male draußen.
+        let outside = |x| layout.building_at([x, 0, 6_500]).is_none();
+        assert!(outside(3_000) && outside(19_000));
+        assert_eq!(intents(look(&mut clock, 3.0, 6.5)), [focus(3.0, 6.5)]);
+        assert_eq!(intents(look(&mut clock, 19.0, 6.5)), [focus(19.0, 6.5)]);
 
         clock.paused = true;
         assert_eq!(look(&mut clock, 3.0, 6.0), [], "Pause");

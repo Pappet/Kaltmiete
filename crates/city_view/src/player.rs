@@ -412,8 +412,8 @@ fn camera(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bridge::{BridgePlugin, Content, Sim};
-    use crate::focus::FocusPlugin;
+    use crate::bridge::{BridgePlugin, Content, CurrentScene, Sim};
+    use crate::focus::{FocusPlugin, followed_foot};
     use crate::keys::KeysPlugin;
     use crate::recorder::{self, Recorder, RecorderPlugin};
     use crate::walk_tests::{physics_app, registry, spawn_mini};
@@ -426,6 +426,7 @@ mod tests {
     use city_save::replay::{ReplayEntry, ReplayReader};
     use city_scene::SceneLayout;
     use city_sim::SimWorld;
+    use city_sim::scheduler::AgentIndex;
     use std::time::Duration;
 
     /// Mitten auf der Straße, weit weg von Möbeln und Wänden.
@@ -842,6 +843,52 @@ mod tests {
         assert!(focuses(&app)[sent + 1].distance(street) < 0.02);
         tap(&mut app, KeyCode::Tab);
         assert_eq!(focuses(&app)[sent + 2..], [seen]);
+    }
+
+    /// Der Fokus des Beobachters folgt Schnitt und Folgeziel. Ein Verfolgter gilt
+    /// vom ersten Frame an: Der Blickpunkt der Startkamera geht nie hinaus.
+    #[test]
+    fn fokus_des_beobachters() {
+        let mut app = view_app(60.0, false);
+        app.world_mut().resource_mut::<Follow>().agent = None;
+        // Senkrecht über Haus B, das bis zum 3. OG reicht.
+        let over_b = CamPoint {
+            pos: Vec3::new(26.0, 20.0, -6.0),
+            yaw_deg: 0.0,
+            pitch_deg: -89.0,
+        };
+        let mut cams = app.world_mut().query::<(&mut Transform, &mut FlyCam)>();
+        let (mut transform, mut fly) = cams.single_mut(app.world_mut()).unwrap();
+        (*transform, *fly) = (over_b.transform(), FlyCam::new(&over_b));
+        for (floor, y) in [(None, 9.0), (Some(0), 0.0), (Some(1), 3.0)] {
+            app.world_mut().resource_mut::<ViewCut>().floor = floor;
+            app.update();
+            let wish = clock(&app).focus.as_ref().unwrap().position;
+            assert_eq!(wish.y, y, "{floor:?}");
+        }
+
+        let mut foot = None;
+        let app = view_app_with(60.0, false, false, |app| {
+            let world = app.world();
+            let (sim, content) = (&world.resource::<Sim>().0, world.resource::<Content>());
+            let scene = CurrentScene::at(sim, content, 0.0);
+            let agents = sim.world().resource::<AgentIndex>().0.keys();
+            let follow = agents
+                .map(|&agent| Follow {
+                    agent: Some(agent),
+                    ..default()
+                })
+                .find(|follow| followed_foot(&scene.0, follow).is_some())
+                .expect("ein sichtbarer Bewohner");
+            foot = followed_foot(&scene.0, &follow);
+            app.insert_resource(follow).insert_resource(scene);
+        });
+        let sent = focuses(&app);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert!(
+            sent[0].distance(foot.unwrap()) < 0.001,
+            "{sent:?}, {foot:?}"
+        );
     }
 
     /// Schneller als 1× steht der Spieler. Eine gehaltene Taste und die Maus
