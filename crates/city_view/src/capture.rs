@@ -216,6 +216,11 @@ fn run_shots(
         state.requested = false;
         state.captured = false;
         if state.index == request.shots.len() {
+            // Mit Bewohnern in LOD 0: Ersatzstrecken und Abgleiche müssen 0 sein.
+            let stats = sim.0.nav_stats();
+            if stats != default() {
+                info!("Körperwege: {stats:?}");
+            }
             if state.failed.is_empty() {
                 exit.write(AppExit::Success);
             } else {

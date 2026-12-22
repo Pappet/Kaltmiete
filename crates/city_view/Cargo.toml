@@ -12,10 +12,17 @@ bevy.workspace = true
 city_content.workspace = true
 city_core.workspace = true
 city_graybox.workspace = true
+city_nav_grid.workspace = true
 city_physics.workspace = true
 city_scene.workspace = true
 city_sim.workspace = true
 epaint_default_fonts.workspace = true
+
+[features]
+# Zeile `lod0 NAME` in Aufnahmeserien: hebt einen Bewohner über den Test-Haken
+# der Simulation in LOD 0 (Issue #119). Im Spiel kommt die Stufe über Intents
+# (3.5); deshalb nicht in `default`.
+lod0-hook = ["city_sim/test-hooks"]
 
 [lints]
 workspace = true

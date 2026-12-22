@@ -18,6 +18,8 @@ city_sim.workspace = true
 
 [dev-dependencies]
 city_nav_grid.workspace = true
+# Testhilfe: Agenten in LOD 0 heben (`SimWorld::set_full_for_test`).
+city_sim = { workspace = true, features = ["test-hooks"] }
 
 [lints]
 workspace = true
