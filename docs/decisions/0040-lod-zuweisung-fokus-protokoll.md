@@ -158,6 +158,10 @@ wieder.
    Am gemessenen Tag kamen drei Körper zu spät, um 35, 19 und 6 Ticks, also
    höchstens rund 1,5 s bei 1×. Ohne Aufstufen unterwegs sind es bis 12 Ticks
    (Notiz 0037). Empfehlung: so lassen.
+4. **Passen drei kleine Lesarten bei den Werkzeugen?** Im Szenario ist eine
+   einstellige Stunde erlaubt (`"2 4:00"`). Der CSV-Bericht nennt LOD-Werte nur an
+   Tagen mit LOD 0. `city_monitor` setzt die Navigation nur, wenn das Szenario
+   Intents hat. Empfehlung: so lassen.
 
 ## Messwerte
 
@@ -240,5 +244,5 @@ hebt ähnlich viele Bewohner auf einmal, ist aber nicht eigens gemessen.
   ändert den Ablauf. Der Vergleich mit LOD 2 gilt dann nur für Läufe ohne solche
   Umwege.
 - **Offen:** der Fokus aus der Ansicht und die Aufnahme einer Fahrt (nächster PR)
-  und die drei Fragen oben. Ein Zwischenspeicher für geöffnete Kacheln in
+  und die vier Fragen oben. Ein Zwischenspeicher für geöffnete Kacheln in
   `city_nav_grid` lohnt sich nach diesen Medianen noch nicht.
