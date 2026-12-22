@@ -157,6 +157,58 @@ fn stove_clearance_in_door_apron() {
     );
 }
 
+/// Herd per Pose vor der Tür, auf ihrem Zugangspunkt (4,0 | −0,45): gemeldet
+/// wird nur der Verursacher, Regel 10 für den Herd (Vorzone) und Regel 5 für
+/// das Portal. Die übrigen Objekte schaffen kein neues Problem und stehen an
+/// der Wand, ohne Folgebefunde „kein gültiger Platz“ (Peter, 2026-12-21).
+#[test]
+fn door_blocked_by_a_pose_names_only_the_cause() {
+    let def = living(
+        4.0,
+        vec![
+            object("stove", "stove", Some((4.0, -0.5, 180))),
+            object("bed", "bed", None),
+            object("faucet", "faucet", None),
+            object("fridge", "fridge", None),
+            object("radiator", "radiator", None),
+        ],
+    );
+    let furn = furnish(&registry(), &def);
+    assert_eq!(furn.placements.len(), 5);
+    for p in furn.placements.iter().filter(|p| p.object != "stove") {
+        assert!(
+            matches!(p.source, PoseSource::Wall(_)),
+            "{}: {:?}",
+            p.object,
+            p.source
+        );
+    }
+    let found = findings(def);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert_eq!(
+        (found[0].rule, found[0].id.as_str()),
+        (Rule::Slots, "living")
+    );
+    assert!(
+        found[0]
+            .message
+            .contains("Portal `living ↔ street`: Zugangspunkt im Ort nicht begehbar"),
+        "{}",
+        found[0].message
+    );
+    assert_eq!(
+        (found[1].rule, found[1].id.as_str()),
+        (Rule::Placement, "stove")
+    );
+    assert!(
+        found[1]
+            .message
+            .contains("Vorzone der Tür `living ↔ street`"),
+        "{}",
+        found[1].message
+    );
+}
+
 #[test]
 fn overlapping_poses() {
     let found = findings(living(
@@ -275,27 +327,22 @@ fn stairs_flush_with_the_wall_block_their_portal() {
 }
 
 /// Antritt 0,5 m vor der Nordwand: Der Zugangspunkt liegt im Raum, ist aber
-/// nicht begehbar. Die Automatik findet für den Heizkörper keinen Platz
-/// (Rückfall); der Befund nennt trotzdem die Ursache, das Treppenportal.
+/// nicht begehbar. Gemeldet wird nur die Ursache, das Treppenportal; der
+/// Heizkörper schafft kein neues Problem und bekommt einen Platz (Peter,
+/// 2026-12-21: ein Kandidat gilt, wenn er kein neues Erreichbarkeitsproblem
+/// schafft).
 #[test]
 fn stairs_too_close_to_the_wall_name_the_portal() {
-    let found = findings(stairwell_at(
-        -9.7,
-        vec![object("radiator", "radiator", None)],
-        Vec::new(),
-    ));
-    assert!(
-        found
-            .iter()
-            .any(|f| f.rule == Rule::Slots && f.message.contains(STAIR_PORTAL_BLOCKED)),
-        "{found:#?}"
-    );
-    assert!(
-        found
-            .iter()
-            .any(|f| f.rule == Rule::Placement && f.message.contains("kein gültiger Platz")),
-        "{found:#?}"
-    );
+    let reg = registry();
+    let def = stairwell_at(-9.7, vec![object("radiator", "radiator", None)], Vec::new());
+    let furn = furnish(&reg, &def);
+    assert_eq!(furn.placements.len(), 1);
+    assert_ne!(furn.placements[0].source, PoseSource::Fallback);
+    let found = findings(def);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    let f = &found[0];
+    assert_eq!((f.rule, f.id.as_str()), (Rule::Slots, "stairs_0"));
+    assert!(f.message.contains(STAIR_PORTAL_BLOCKED), "{}", f.message);
 }
 
 /// Ein Bett passt nicht in einen Raum von 1,5 × 1,5 m: Rückfall-Pose in der

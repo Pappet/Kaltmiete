@@ -16,8 +16,12 @@
 //! 4. Ein Kandidat gilt, wenn die Grundfläche in der Innenfläche liegt, keine
 //!    Sperrfläche (Türvorzone, Treppenzone), keine andere Grundfläche (mit
 //!    0,1 m Seitenabstand) und kein fremdes Freiquadrat schneidet, die eigenen
-//!    Freiquadrate frei bleiben und danach **jeder Slot** im Ort von **jedem**
-//!    Portal aus erreichbar ist (dieselbe Breitensuche wie Regel 5).
+//!    Freiquadrate frei bleiben und er **kein neues Erreichbarkeitsproblem**
+//!    schafft (dieselbe Breitensuche wie Regel 5): Seine eigenen Slots sind
+//!    von jedem Portal aus erreichbar, und was vorher erreichbar war, bleibt
+//!    es. Probleme, die schon vorher bestehen (eine Content-Pose in der Tür),
+//!    meldet die Prüfung beim Verursacher; die übrigen Objekte bekommen
+//!    trotzdem einen Platz (Peter, 2026-12-21).
 //! 5. **Rückfall:** Ohne gültigen Kandidaten steht das Objekt in der Mitte der
 //!    Innenfläche (rot 0) und bekommt einen Befund. Jedes Objekt mit Rechteck
 //!    hat damit eine Pose.
@@ -37,7 +41,7 @@ use city_content::{
 };
 use city_core::PlaceId;
 use city_nav::NavSettings;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 /// Seitlicher Mindestabstand zwischen zwei Grundflächen der Automatik.
@@ -798,24 +802,25 @@ enum Reach {
     SlotUnreachable(usize, usize, usize),
 }
 
+/// Breitensuchen von allen Portal-Zugangspunkten; `None` für Punkte, die
+/// nicht begehbar sind.
+fn floods(room: &Room, grid: &WalkGrid) -> Vec<Option<Vec<bool>>> {
+    room.starts
+        .iter()
+        .map(|start| grid.walkable(start.point).map(|c| grid.flood(c)))
+        .collect()
+}
+
 /// Regel 5 für einen Ort: Jeder Slot ist über mindestens einen Zugangspunkt
-/// von jedem (begehbaren) Portal-Zugangspunkt erreichbar. Mit `first_only`
-/// endet die Suche beim ersten Problem.
-fn reach(room: &Room, grid: &WalkGrid, items: &[&Item], first_only: bool) -> Vec<Reach> {
-    let mut out = Vec::new();
-    let mut floods: Vec<Option<Vec<bool>>> = Vec::with_capacity(room.starts.len());
-    for (k, start) in room.starts.iter().enumerate() {
-        match grid.walkable(start.point) {
-            Some(c) => floods.push(Some(grid.flood(c))),
-            None => {
-                out.push(Reach::PortalNotWalkable(k));
-                if first_only {
-                    return out;
-                }
-                floods.push(None);
-            }
-        }
-    }
+/// von jedem (begehbaren) Portal-Zugangspunkt erreichbar.
+fn reach(room: &Room, grid: &WalkGrid, items: &[&Item]) -> Vec<Reach> {
+    let floods = floods(room, grid);
+    let mut out: Vec<Reach> = floods
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.is_none())
+        .map(|(k, _)| Reach::PortalNotWalkable(k))
+        .collect();
     for (i, item) in items.iter().enumerate() {
         for (s, slot) in item.slots.iter().enumerate() {
             let mut problem = None;
@@ -835,11 +840,65 @@ fn reach(room: &Room, grid: &WalkGrid, items: &[&Item], first_only: bool) -> Vec
                     }
                 }
             }
-            if let Some(p) = problem {
-                out.push(p);
-                if first_only {
-                    return out;
+            out.extend(problem);
+        }
+    }
+    out
+}
+
+/// Kleinste Einheit eines Erreichbarkeitsproblems, für den Vergleich vor und
+/// nach einem Kandidaten (Indizes in `starts`, Belegung, Slots).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ReachFact {
+    /// Portal-Zugangspunkt nicht begehbar.
+    Portal(usize),
+    /// Kein Zugangspunkt des Slots begehbar.
+    SlotNotWalkable(usize, usize),
+    /// Kein Zugangspunkt des Slots ist von diesem Portal aus erreichbar.
+    SlotFrom(usize, usize, usize),
+    /// Jedes Portal erreicht einen Zugangspunkt, aber keiner ist von allen
+    /// aus erreichbar.
+    SlotSplit(usize, usize),
+}
+
+/// Alle Erreichbarkeitsprobleme eines Orts als Menge kleinster Einheiten.
+/// Leer genau dann, wenn [`reach`] nichts meldet. Mehr Sperrfläche kann
+/// Einheiten nur hinzufügen (oder eine Teilung in `SlotFrom` verwandeln), so
+/// zeigt der Vergleich mit dem Stand vor einem Kandidaten, ob er ein neues
+/// Problem schafft.
+fn reach_facts(room: &Room, grid: &WalkGrid, items: &[&Item]) -> BTreeSet<ReachFact> {
+    let floods = floods(room, grid);
+    let mut out: BTreeSet<ReachFact> = floods
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.is_none())
+        .map(|(k, _)| ReachFact::Portal(k))
+        .collect();
+    for (i, item) in items.iter().enumerate() {
+        for (s, slot) in item.slots.iter().enumerate() {
+            let cells: Vec<usize> = slot
+                .access_mm
+                .iter()
+                .filter_map(|&p| grid.walkable(p))
+                .collect();
+            if cells.is_empty() {
+                out.insert(ReachFact::SlotNotWalkable(i, s));
+                continue;
+            }
+            let from_all = |c: usize| floods.iter().flatten().all(|f| f[c]);
+            if cells.iter().any(|&c| from_all(c)) {
+                continue;
+            }
+            let before = out.len();
+            for (k, f) in floods.iter().enumerate() {
+                if let Some(f) = f
+                    && !cells.iter().any(|&c| f[c])
+                {
+                    out.insert(ReachFact::SlotFrom(i, s, k));
                 }
+            }
+            if out.len() == before {
+                out.insert(ReachFact::SlotSplit(i, s));
             }
         }
     }
@@ -1008,6 +1067,11 @@ fn place_room(
     for (obj, shape) in objects.iter().filter(|(o, _)| o.pose.is_none()) {
         let obstacles: Vec<&Item> = done.iter().map(|(_, i)| i).collect();
         let base = walk_grid(room, &obstacles);
+        // Probleme, die schon vor diesem Objekt bestehen (etwa eine
+        // Content-Pose in der Tür): Ein Kandidat gilt, wenn er kein neues
+        // schafft (Peter, 2026-12-21). Die vorhandenen meldet die Prüfung
+        // beim Verursacher.
+        let before = reach_facts(room, &base, &obstacles);
         let mut candidates = Vec::new();
         if let Some(half) = shape.half {
             let used = used_lengths(&done);
@@ -1030,7 +1094,7 @@ fn place_room(
             }
             let mut trial = obstacles.clone();
             trial.push(&cand.1);
-            if reach(room, &grid, &trial, true).is_empty() {
+            if reach_facts(room, &grid, &trial).is_subset(&before) {
                 chosen = Some(cand);
                 break;
             }
@@ -1144,7 +1208,7 @@ fn check_room(
         return;
     }
     let grid = walk_grid(room, &items);
-    for problem in reach(room, &grid, &items, false) {
+    for problem in reach(room, &grid, &items) {
         out.push(match problem {
             Reach::PortalNotWalkable(k) => {
                 let (a, b) = pair(room.starts[k].portal);
