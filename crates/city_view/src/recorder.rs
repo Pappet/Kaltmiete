@@ -3,16 +3,17 @@
 //! vergleicht die Zustands-Hashes (Issue #122).
 //!
 //! Die Aufnahme liest nur das volle Protokoll des Takts ([`Clockwork::log`]) und
-//! leert es in jedem Frame in die Datei, in derselben Reihenfolge. Nach jedem
-//! Hash geht der Puffer hinaus: Stürzt das Programm ab, fehlen höchstens 50 s bei
-//! 1×, und die Datei endet mit einem Hash.
+//! gibt es in jedem Frame weiter, in derselben Reihenfolge. In die Datei kommt
+//! es in Abschnitten, die mit einem Hash enden ([`Sections`]): Stürzt das Programm
+//! ab oder ist der Datenträger voll, fehlen höchstens 50 s bei 1×, und der Rest
+//! lässt sich nachspielen.
 //!
 //! Am Ende steht immer ein Hash, sonst prüfte das Replay die letzten Ticks
 //! nicht. Dafür rechnet die Aufnahme beim Beenden manchmal einen Tick mehr
 //! ([`Recorder::close`]); sonst ändert sie an der Simulation nichts.
 
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use bevy::app::OnAppExitSystems;
@@ -26,23 +27,74 @@ use city_sim::SimWorld;
 use crate::bridge::{BridgeSet, Clockwork, Sim};
 use crate::intent_log::LogEntry;
 
-/// Puffer vor der Datei. Zwischen zwei Hashes fallen bei 1× rund 63 KiB an, in
-/// die Datei geschrieben wird also nur an den Hashes.
-const BUFFER: usize = 256 * 1024;
-
 /// Ziel der Aufnahme; im Spiel eine Datei.
-type Target = Box<dyn Write + Send + Sync>;
+pub trait Target: Write + Send + Sync {
+    /// Behält nur die ersten `len` Bytes.
+    fn shorten(&mut self, len: u64) -> io::Result<()>;
+}
+
+impl Target for File {
+    fn shorten(&mut self, len: u64) -> io::Result<()> {
+        self.set_len(len)
+    }
+}
+
+/// Sammelt einen Abschnitt und schreibt ihn mit `flush` als Ganzes; bei 1× sind
+/// das rund 63 KiB von Hash zu Hash. Passt er nicht mehr hinein, kommt sein
+/// Anfang wieder weg, denn eine halbe Zeile machte die ganze Datei unlesbar. Ein
+/// `BufWriter` taugt dafür nicht: Er schreibt seinen Rest auch beim Aufräumen.
+struct Sections {
+    out: Box<dyn Target>,
+    section: Vec<u8>,
+    /// Bytes der fertigen Abschnitte.
+    done: u64,
+}
+
+impl Write for Sections {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.section.write(data)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let section = std::mem::take(&mut self.section);
+        let written = self.out.write_all(&section).and_then(|()| self.out.flush());
+        let Err(e) = written else {
+            self.done += section.len() as u64;
+            return Ok(());
+        };
+        Err(match self.out.shorten(self.done) {
+            Ok(()) => e,
+            Err(e2) => io::Error::new(
+                e.kind(),
+                format!("{e}; die Datei endet mitten in einer Zeile, Kürzen ging nicht: {e2}"),
+            ),
+        })
+    }
+}
 
 /// Laufende Aufnahme.
 #[derive(Resource)]
 pub struct Recorder {
     /// `None` nach dem Ende oder einem Schreibfehler.
-    out: Option<ReplayWriter<BufWriter<Target>>>,
+    out: Option<ReplayWriter<Sections>>,
     /// Tick der letzten Zeile, und ob sie ein Hash ist.
     last: Option<(SimTime, bool)>,
+    /// Tick des letzten Hashes in der Datei.
+    saved: SimTime,
     failed: bool,
     start: SimTime,
     path: PathBuf,
+    /// Befehl zum Nachspielen, für die Meldung am Ende.
+    command: String,
+}
+
+/// Befehl, der `path` nachspielt; `content` ist der Wert von `--content`.
+pub fn replay_command(path: &Path, content: Option<&Path>) -> String {
+    // Einfache Anführungszeichen: Darin gilt für die Shell jedes Zeichen selbst.
+    let quoted = |path: &Path| format!("'{}'", path.display().to_string().replace('\'', r"'\''"));
+    let content = content.map_or(String::new(), |dir| format!(" --content {}", quoted(dir)));
+    let path = quoted(path);
+    format!("cargo run --release -p city_headless -- --replay {path}{content}")
 }
 
 /// Legt die Datei an, mit ihrem Ordner. Eine vorhandene bleibt, wie sie ist.
@@ -93,39 +145,55 @@ pub fn header(
 
 impl Recorder {
     /// Schreibt den Kopf und den Hash des ersten Ticks und schaltet das volle
-    /// Protokoll ein. Muss vor dem ersten Intent laufen.
+    /// Protokoll ein. Muss vor dem ersten Intent laufen. `command` steht in der
+    /// Meldung am Ende ([`replay_command`]).
+    ///
+    /// # Errors
+    /// Auch ein voller Datenträger: Das soll vor der Fahrt auffallen.
     pub fn begin(
         path: &Path,
-        out: Target,
+        command: String,
+        out: Box<dyn Target>,
         header: &ReplayHeader,
         clock: &mut Clockwork,
         sim: &mut SimWorld,
     ) -> Result<Self, ReplayError> {
         debug_assert!(clock.log.entries.is_empty(), "vor dem ersten Intent");
-        let mut out = ReplayWriter::new(BufWriter::with_capacity(BUFFER, out), header)?;
-        // Ein voller Datenträger soll vor der Fahrt auffallen.
-        out.flush()?;
+        let out = Sections {
+            out,
+            section: Vec::new(),
+            done: 0,
+        };
         clock.log.full = true;
         clock.log_hash(sim);
         let mut recorder = Self {
-            out: Some(out),
+            out: Some(ReplayWriter::new(out, header)?),
             last: None,
+            saved: sim.now(),
             failed: false,
             start: sim.now(),
             path: path.to_owned(),
+            command,
         };
-        recorder.drain(clock);
+        recorder.write_log(clock)?;
         Ok(recorder)
     }
 
     /// Leert das Protokoll in die Datei. Nach einem Fehler endet die Aufnahme,
     /// und das Protokoll wächst nicht mehr mit.
     fn drain(&mut self, clock: &mut Clockwork) {
+        if let Err(e) = self.write_log(clock) {
+            error!("Aufnahme in {} abgebrochen: {e}", self.path.display());
+            (self.out, self.failed) = (None, true);
+            clock.log.full = false;
+        }
+    }
+
+    fn write_log(&mut self, clock: &mut Clockwork) -> Result<(), ReplayError> {
         let Some(out) = &mut self.out else {
-            return;
+            return Ok(());
         };
-        let last = &mut self.last;
-        let result = clock.log.entries.drain(..).try_for_each(|entry| {
+        for entry in clock.log.entries.drain(..) {
             let (tick, hash) = match entry {
                 LogEntry::Intent(tick, intent) => {
                     out.intent(tick, &intent)?;
@@ -134,24 +202,13 @@ impl Recorder {
                 LogEntry::Hash(tick, hash) => {
                     out.hash(tick, hash)?;
                     out.flush()?;
+                    self.saved = tick;
                     (tick, true)
                 }
             };
-            *last = Some((tick, hash));
-            Ok(())
-        });
-        if let Err(e) = result {
-            self.fail(clock, &e);
+            self.last = Some((tick, hash));
         }
-    }
-
-    fn fail(&mut self, clock: &mut Clockwork, e: &ReplayError) {
-        error!(
-            "Aufnahme abgebrochen, {} ist unvollständig: {e}",
-            self.path.display()
-        );
-        (self.out, self.failed) = (None, true);
-        clock.log.full = false;
+        Ok(())
     }
 
     /// Beendet die Aufnahme mit einem Hash und gibt zurück, ob die Datei
@@ -172,20 +229,20 @@ impl Recorder {
             clock.log_hash(sim);
             self.drain(clock);
         }
-        if let Some(out) = self.out.take() {
-            clock.log.full = false;
-            match out.finish() {
-                Ok(_) => eprintln!(
-                    "Fahrt in {}: {} Ticks bis {}\nNachspielen: cargo run --release -p \
-                     city_headless -- --replay {}",
-                    self.path.display(),
-                    sim.now().ticks() - self.start.ticks(),
-                    city_scene::clock_text(sim.now()),
-                    self.path.display()
-                ),
-                Err(e) => self.fail(clock, &e),
-            }
-        }
+        // Der letzte Hash hat den letzten Abschnitt schon hinausgeschrieben.
+        self.out = None;
+        clock.log.full = false;
+        let note = match self.failed {
+            true => ", danach abgebrochen (Fehler siehe oben)",
+            false => "",
+        };
+        eprintln!(
+            "Fahrt in {}: {} Ticks bis {}{note}\nNachspielen: {}",
+            self.path.display(),
+            self.saved.ticks() - self.start.ticks(),
+            city_scene::clock_text(self.saved),
+            self.command
+        );
         !self.failed
     }
 }
@@ -238,7 +295,6 @@ mod tests {
     use city_headless::replay::{ReplayReport, replay};
     use city_save::replay::{ReplayEntry, ReplayLine, ReplayReader};
     use city_sim::scheduler::AgentIndex;
-    use std::io;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -266,15 +322,24 @@ mod tests {
 
     impl Write for Memory {
         fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            // Wie eine Datei: Was noch passt, wird geschrieben.
             let mut bytes = self.bytes.lock().unwrap();
-            if bytes.len() + data.len() > self.limit {
+            let n = data.len().min(self.limit - bytes.len());
+            if n == 0 && !data.is_empty() {
                 return Err(io::ErrorKind::StorageFull.into());
             }
-            bytes.extend_from_slice(data);
-            Ok(data.len())
+            bytes.extend_from_slice(&data[..n]);
+            Ok(n)
         }
 
         fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Target for Memory {
+        fn shorten(&mut self, len: u64) -> io::Result<()> {
+            self.bytes.lock().unwrap().truncate(len as usize);
             Ok(())
         }
     }
@@ -287,11 +352,15 @@ mod tests {
         sim
     }
 
-    fn begin(out: &Memory, clock: &mut Clockwork, sim: &mut SimWorld) -> Recorder {
+    fn begin(
+        out: &Memory,
+        clock: &mut Clockwork,
+        sim: &mut SimWorld,
+    ) -> Result<Recorder, ReplayError> {
         let scenario = ScenarioDef::ad_hoc("mini", 1, 1);
         let header = header(&scenario, 0, sim.now()).unwrap();
-        let out = Box::new(out.clone());
-        Recorder::begin(Path::new("speicher"), out, &header, clock, sim).unwrap()
+        let (path, out) = (Path::new("speicher"), Box::new(out.clone()));
+        Recorder::begin(path, String::new(), out, &header, clock, sim)
     }
 
     /// Rechnet genau `n` Ticks bei 1×.
@@ -323,7 +392,7 @@ mod tests {
             let start = SimTime::from_ticks(2 * HASH_EVERY);
             let (mut sim, out) = (sim_at(start), Memory::new(usize::MAX));
             let mut clock = Clockwork::new(TimeScale::X1);
-            let mut recorder = begin(&out, &mut clock, &mut sim);
+            let mut recorder = begin(&out, &mut clock, &mut sim).unwrap();
             clock.set_scale(&mut sim, TimeScale::X1);
             ticks(&mut clock, &mut sim, run, Some(&POSE));
             if intent && run > 0 {
@@ -360,12 +429,14 @@ mod tests {
 
     /// Ein voller Datenträger beendet nur die Aufnahme: Die Fahrt geht weiter,
     /// das Protokoll wächst nicht mehr, und das Programm endet mit einem Fehler.
+    /// Die Datei behält ihre fertigen Abschnitte und bleibt lesbar.
     #[test]
     fn schreibfehler_beendet_nur_die_aufnahme() {
         let mut sim = sim_at(SimTime::ZERO);
         let mut clock = Clockwork::new(TimeScale::X1);
-        // Kopf und Anfang passen hinein, der erste volle Abschnitt nicht.
-        let recorder = begin(&Memory::new(10_000), &mut clock, &mut sim);
+        // Der erste volle Abschnitt passt hinein, der zweite nur zum Teil.
+        let out = Memory::new(100_000);
+        let recorder = begin(&out, &mut clock, &mut sim).unwrap();
         assert!(!recorder.failed);
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, RecorderPlugin))
@@ -384,18 +455,91 @@ mod tests {
         while !failed(&app) {
             app.update();
             frames += 1;
-            assert!(frames <= 50, "der Schreiber wird nie voll");
+            assert!(frames <= 100, "der Schreiber wird nie voll");
         }
-        assert_eq!(frames, 50, "geschrieben wird erst am Hash");
+        assert_eq!(frames, 100, "geschrieben wird erst am Hash");
+        let lines = out.lines();
+        let last = lines.last().unwrap();
+        assert_eq!(last.tick, SimTime::from_ticks(HASH_EVERY));
+        assert!(matches!(last.entry, ReplayEntry::Hash(_)));
+        assert!(lines.len() as u64 > HASH_EVERY, "{} Zeilen", lines.len());
         for _ in 0..10 {
             app.update();
         }
         let now = app.world().resource::<Sim>().0.now();
-        assert_eq!(now.ticks(), 60 * 24, "die Fahrt geht weiter");
+        assert_eq!(now.ticks(), 110 * 24, "die Fahrt geht weiter");
         assert!(app.world().resource::<Clockwork>().log.entries.is_empty());
         app.world_mut().write_message(AppExit::Success);
         app.update();
         assert!(app.should_exit().is_some_and(|exit| exit.is_error()));
+        assert_eq!(out.lines(), lines);
+    }
+
+    /// Kein Platz schon für Kopf und ersten Hash: Die Fahrt beginnt nicht.
+    #[test]
+    fn voller_datentraeger_beim_start() {
+        let mut sim = sim_at(SimTime::ZERO);
+        let mut clock = Clockwork::new(TimeScale::X1);
+        let out = Memory::new(100);
+        assert!(begin(&out, &mut clock, &mut sim).is_err());
+        assert!(out.bytes.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn befehl_zum_nachspielen() {
+        let command = |path: &str, content: Option<&str>| {
+            let all = replay_command(Path::new(path), content.map(Path::new));
+            let start = "cargo run --release -p city_headless -- --replay ";
+            all.strip_prefix(start).unwrap().to_owned()
+        };
+        assert_eq!(command("a.jsonl", None), "'a.jsonl'");
+        assert_eq!(
+            command("mit leer/Peter's.jsonl", Some("mein inhalt")),
+            r"'mit leer/Peter'\''s.jsonl' --content 'mein inhalt'"
+        );
+    }
+
+    /// Überschreibungen des Szenarios kommen über den Kopf ins Replay.
+    #[test]
+    fn szenario_im_kopf() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let args = Args {
+            scenario: Some(path.join("../../scenarios/heizung_reparatur.ron")),
+            ..Args::default()
+        };
+        let (_, mut sim, scenario) = crate::load(&args, SimTime::at(0, 3, 0)).unwrap();
+        let header = header(&scenario, 0, sim.now()).unwrap();
+        let (mut clock, out) = (Clockwork::new(TimeScale::X1), Memory::new(usize::MAX));
+        let target = Box::new(out.clone());
+        let mut recorder = Recorder::begin(
+            Path::new("speicher"),
+            String::new(),
+            target,
+            &header,
+            &mut clock,
+            &mut sim,
+        )
+        .unwrap();
+        clock.set_scale(&mut sim, TimeScale::X1);
+        ticks(&mut clock, &mut sim, 50, Some(&POSE));
+        assert!(recorder.close(&mut clock, &mut sim));
+
+        let text = String::from_utf8(out.bytes.lock().unwrap().clone()).unwrap();
+        let report = replay(text.as_bytes(), registry(), 0).unwrap();
+        assert_eq!((report.hashes, report.divergence), (2, None));
+        // Gegenprobe: ohne die kaputte Heizung schon am ersten Hash anders.
+        let broken = r#""c_flat_1_radiator""#;
+        assert!(text.contains(broken));
+        let mut lines = text.lines();
+        let mut plain: serde_json::Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        plain["scenario"]["objects"] = serde_json::json!({});
+        let rest: Vec<_> = lines.collect();
+        let forged = format!("{plain}\n{}\n", rest.join("\n"));
+        let report = replay(forged.as_bytes(), registry(), 0).unwrap();
+        assert_eq!(
+            report.divergence.map(|d| d.tick),
+            Some(SimTime::at(0, 3, 0))
+        );
     }
 
     #[test]
@@ -450,7 +594,9 @@ mod tests {
         let header = header(&scenario, checksum, sim.now()).unwrap();
         let mut clock = Clockwork::new(TimeScale::X1);
         let out = Box::new(create(&path).unwrap());
-        let mut recorder = Recorder::begin(&path, out, &header, &mut clock, &mut sim).unwrap();
+        let command = replay_command(&path, None);
+        let mut recorder =
+            Recorder::begin(&path, command, out, &header, &mut clock, &mut sim).unwrap();
 
         let pose_at = |way: f32, i: u64| ViewPose {
             eye: on_the_way(way) + Vec3::Y * EYE_HEIGHT,

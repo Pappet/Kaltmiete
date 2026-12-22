@@ -949,11 +949,12 @@ mod tests {
             let scenario = city_content::ScenarioDef::ad_hoc("mini", 1, 1);
             let header = recorder::header(&scenario, 0, SimTime::ZERO).unwrap();
             let out = Box::new(recorder::create(&path).unwrap());
+            let command = recorder::replay_command(&path, None);
             let recorder = app
                 .world_mut()
                 .resource_scope(|world, mut clock: Mut<Clockwork>| {
                     let sim = &mut world.resource_mut::<Sim>().0;
-                    Recorder::begin(&path, out, &header, &mut clock, sim).unwrap()
+                    Recorder::begin(&path, command, out, &header, &mut clock, sim).unwrap()
                 });
             let quit = |quit: Res<Quit>, mut exit: MessageWriter<AppExit>| {
                 if quit.0 {

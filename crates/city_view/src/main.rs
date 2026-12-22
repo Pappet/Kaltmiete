@@ -296,7 +296,8 @@ fn main() -> ExitCode {
         let checksum = content_checksum(content_dir(&args)).map_err(|e| format!("Content: {e}"))?;
         let header = recorder::header(&scenario, checksum, sim.now())?;
         let out = Box::new(recorder::create(path)?);
-        Recorder::begin(path, out, &header, &mut clock, &mut sim)
+        let command = recorder::replay_command(path, args.content.as_deref());
+        Recorder::begin(path, command, out, &header, &mut clock, &mut sim)
             .map_err(|e| format!("{}: {e}", path.display()))
     });
     let recorder = match recorder.transpose() {
