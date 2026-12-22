@@ -3,8 +3,8 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-22
 - **Phase:** 3 (M3, Aufgabe 3.5, Issue #120)
-- **Bezug:** 0003 (Intents), 0034 (Brücke und LOD 2), 0036 (Raster-Navigation),
-  0037 (Bewegung in LOD 0), 0041 (First-Person-Controller); Umsetzungsplan,
+- **Bezug:** 0034 (Brücke und LOD 2), 0036 (Raster-Navigation), 0037
+  (Bewegung in LOD 0), 0041 (First-Person-Controller); Umsetzungsplan,
   Abschnitt 2.1; Projektplan, „LOD-Fokus und Zeitfaktor“ und „Übergänge“
 
 ## Kontext
@@ -50,19 +50,24 @@ Simulation, die Stufe würde flackern.
 ### Ort eines Fokuspunkts (`city_nav::motion::place_at`)
 
 Ein Punkt gehört zu dem Ort, in dessen Grundriss und Stockwerk er liegt, in
-ganzen mm. Ein Stockwerk beginnt **100 mm unter seinem Boden**. Ohne diese
-Zugabe läge das Auge auf der Treppe kurz in keinem Ort, und das ganze Haus fiele
-für einige Ticks auf LOD 2.
+ganzen mm. Ein Stockwerk beginnt **100 mm unter seinem Boden** und endet, wo das
+nächste beginnt. Die Zugabe ist nötig, weil Zellen des Netzes an Kanten bis zu
+85 mm unter dem Boden liegen: Ein Punkt dort gehörte sonst zum Stockwerk darunter
+oder zu keinem Ort. Zwischen den Stockwerken bleibt keine Lücke, das Auge ist
+deshalb auf der ganzen Treppe im selben Haus.
 
 Ohne Treffer gilt der Fokus als **draußen**. Das trifft das Gelände zwischen den
-Häusern, aber auch die leeren Reste im Grundriss, in denen kein Raum liegt:
+Häusern, aber auch die fünf Lücken der Gebäudehüllen, in denen kein Raum liegt
+(Notiz 0033):
 
-- Haus A, Erdgeschoss, x 15–20 m, z −5–0 m
-- Haus B, Erdgeschoss, x 34–42 m
-- Haus C, 1. Stock, x 56–64 m
+- Haus A, Erdgeschoss, x 15 bis 20 m, z −5 bis 0 m
+- Haus B, Erdgeschoss, x 34 bis 42 m, z −12 bis 0 m
+- Haus C, 1. Stock, x 56 bis 64 m, z −12 bis 0 m
+- Bäckerei, Erdgeschoss, x 0 bis 8 m, z 20 bis 25 m
+- Gemeindezentrum, Erdgeschoss, x 38 bis 42 m, z 20 bis 26 m
 
-Zu Fuß kommt dort niemand hin. Treffen kann es nur den Blickpunkt einer
-schwebenden Kamera; dann bleibt das Haus in LOD 2.
+Das sind geschlossene Blöcke, zu Fuß kommt dort niemand hin. Treffen kann es nur
+den Blickpunkt einer schwebenden Kamera; dann bleibt das Haus in LOD 2.
 
 ### Kein Ereignissprung mit Fokus
 
@@ -156,8 +161,9 @@ wieder.
 3. **Darf jemand kurz hinterhereilen?** Wer kurz vor der Ankunft aufgestuft wird,
    geht mit Höchsttempo (2,88 m/s) weiter, während seine Tätigkeit schon läuft.
    Am gemessenen Tag kamen drei Körper zu spät, um 35, 19 und 6 Ticks, also
-   höchstens rund 1,5 s bei 1×. Ohne Aufstufen unterwegs sind es bis 12 Ticks
-   (Notiz 0037). Empfehlung: so lassen.
+   höchstens rund 1,5 s bei 1×; mit künstlich häufigen Wechseln waren es bis 56
+   Ticks (2,3 s). Bis 12 Ticks kommen auch ohne Aufstufen unterwegs vor (Notiz
+   0037). Empfehlung: so lassen.
 4. **Passen drei kleine Lesarten bei den Werkzeugen?** Im Szenario ist eine
    einstellige Stunde erlaubt (`"2 4:00"`). Der CSV-Bericht nennt LOD-Werte nur an
    Tagen mit LOD 0. `city_monitor` setzt die Navigation nur, wenn das Szenario
@@ -185,7 +191,7 @@ und `cargo test -p city_scene --test mini_leg_points --test mini_lod_wechsel -- 
 | --- | --- | --- | --- |
 | Kamerafahrt der Abnahme, 04:00–08:00, 05:30–06:00 bei 5× | 667 (41) | 0,518 m | – |
 | ein Tag, der Fokus wechselt jede Spielminute | 2 256 (142) | 0,556 m, Median 1 mm | 35 Ticks |
-| ein Morgen, dazu alle 40 Ticks ab und wieder auf | 4 531 (608) | 0,905 m | 56 Ticks |
+| ein Morgen, 03:30–09:00, der Fokus wechselt alle 10 Spielminuten, dazu alle 40 Ticks alle ab und wieder auf | 4 531 (608) | 0,905 m | 56 Ticks |
 
 - **Kamerafahrt:** Zwei volle Läufe und einer mit Ereignissprung haben an allen 25
   Stellen denselben Hash. Bei 5× läuft der Schedule in 30 Spielminuten 44-mal
@@ -193,8 +199,7 @@ und `cargo test -p city_scene --test mini_leg_points --test mini_lod_wechsel -- 
   Hashes.
 - **Gleicher Ablauf:** Über einen Tag mit 17 Fokusorten ist der maskierte Hash an
   allen 25 Stellen gleich dem Lauf ohne Navigation.
-- In den beiden Läufen mit wanderndem Fokus gab es keinen Abgleich und keine
-  Ersatzstrecke.
+- In den beiden unteren Läufen gab es keinen Abgleich und keine Ersatzstrecke.
 - Die Grenze von 64 Ticks Verzug im Test stammt aus diesen Messungen, sie ist
   keine Regel der Simulation.
 
@@ -208,12 +213,13 @@ Lagen von Fokus und Spieler; im Mittel 3,5–19,5 Aufstufungen je Wechsel):
 | Tests parallel, früherer Lauf | 0,37–1,24 ms | **14,1 ms** (Straße) und 8,5 ms (Bäckerei) |
 
 Die Mediane liegen weit unter dem Projektziel „Tick-Spitze höchstens 8 ms“. Zwei
-Einzelwerte lagen **darüber**. Sie traten nur in einem Lauf auf, in dem mehrere
-Tests zugleich rechneten; kurz davor brauchte auf derselben Maschine auch ein Tick
-ganz ohne LOD 0 20 ms. Das spricht für Last auf der Maschine, bewiesen ist es
-nicht. Am gemessenen Code hat sich zwischen den Läufen nichts geändert. Betroffen
-wäre ein einzelner Tick beim Zurückschalten auf 1×. Das Betreten eines Hauses
-hebt ähnlich viele Bewohner auf einmal, ist aber nicht eigens gemessen.
+Einzelwerte lagen **darüber**, beide in demselben der zwei parallelen Läufe. Kurz
+davor brauchte dort auch ein Tick ganz ohne LOD 0 20 ms; in sieben anderen
+Läufen derselben Messung waren es höchstens 4,4 ms. Das spricht für Last auf der
+Maschine, bewiesen ist es nicht. Am gemessenen Code hat sich zwischen den Läufen
+nichts geändert. Betroffen wäre ein einzelner Tick beim Zurückschalten auf 1×.
+Das Betreten eines Hauses hebt ähnlich viele Bewohner auf einmal, ist aber nicht
+eigens gemessen.
 
 **Dauerlast** von 07:30 bis 08:30 je Tick: Median 5–13 µs mit Fokus gegen
 1,5–2,7 µs in LOD 2, 99 % der Ticks unter 0,34 ms, der größte 2,1 ms.

@@ -79,8 +79,9 @@ gefunden wird.
 
 `--replay` nimmt Szenario, Seed und Navigation aus dem Protokoll; daneben ist nur
 `--content` erlaubt. Exit-Code 0: alle Hashes gleich, 1: erste Abweichung, 2:
-unlesbares Protokoll, anderer Content oder kein Hash (Notiz 0040). Protokolle
-schreiben bisher nur die Tests, die Aufnahme aus `city_view` folgt.
+falscher Aufruf, unlesbares Protokoll, anderer Content oder kein Hash (Notiz
+0040). Protokolle schreiben bisher nur die Tests, die Aufnahme aus `city_view`
+folgt.
 
 ## Szenarien
 
