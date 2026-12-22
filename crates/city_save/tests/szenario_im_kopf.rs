@@ -1,5 +1,5 @@
 //! Der Protokollkopf trägt ein ganzes Szenario als JSON. Jedes vorhandene
-//! Szenario muss diesen Weg unverändert überstehen.
+//! Szenario muss diesen Weg, ohne seine Intents, unverändert überstehen.
 
 use city_content::{ScenarioDef, content_checksum};
 use city_save::replay::{REPLAY_FORMAT, ReplayHeader, ReplayReader, ReplayWriter};
@@ -15,7 +15,11 @@ fn szenarien_ueberstehen_den_kopf() {
         if path.extension().is_none_or(|ext| ext != "ron") {
             continue;
         }
-        let scenario = ScenarioDef::load(&path).unwrap();
+        // Intents stehen als Zeilen im Protokoll, nie im Kopf.
+        let scenario = ScenarioDef {
+            intents: Vec::new(),
+            ..ScenarioDef::load(&path).unwrap()
+        };
         let header = ReplayHeader {
             format: REPLAY_FORMAT,
             scenario: serde_json::to_value(&scenario).unwrap(),
