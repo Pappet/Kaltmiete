@@ -14,6 +14,12 @@
 //! den waagerechten Anteil weitertrüge, verlöre auf einer Treppenrampe in jedem
 //! Schritt 14,5 %.
 //!
+//! **In der Luft** gibt es kein Hanglimit: Wer an einer zu steilen Fläche
+//! aufliegt, gleitet daran ab. Zwischen Kante und Wand geht das nicht. Damit der
+//! Spieler dort nicht festsitzt, behält ein Aufliegender sein waagerechtes Tempo,
+//! aber nur unterhalb des letzten sicheren Punkts. Sonst liefe er so jede steile
+//! Fläche hinauf.
+//!
 //! **Kanten:** Eine eigene Stufenlogik gibt es nicht. Die Halbkugel rollt über
 //! Kanten, solange die Normale dort innerhalb des Hanglimits liegt; rechnerisch
 //! sind das 88 mm. Drückt man dagegen, hebt das Auflösen des Eindringens die
@@ -202,6 +208,7 @@ pub fn walk_step(
         .with_y(0.0)
         .move_towards(target, cfg.accel * secs);
     let before = state.ground;
+    let start_y = state.foot.y;
     if before.is_some() && target == Vec3::ZERO && flat == Vec3::ZERO {
         state.velocity = Vec3::ZERO;
         return WalkReport {
@@ -293,6 +300,15 @@ pub fn walk_step(
         (None, Some(_)) => pv_flat.clamp_length_max(v_in.with_y(0.0).length()),
         // Der Fall beginnt bei null.
         (Some(_), None) => pv_flat,
+        // Fällt weniger als halb so tief wie frei: Er liegt auf. Aus einer
+        // Klemme kommt er nur mit dem vollen waagerechten Tempo, denn die Kante
+        // nimmt in jedem Schritt mehr weg, als ein Schritt Beschleunigen bringt.
+        // Höher als der letzte sichere Punkt trägt ihn das nicht.
+        (None, None)
+            if state.foot.y - start_y > 0.5 * v_in.y * secs && state.foot.y < state.last_safe.y =>
+        {
+            flat
+        }
         // Wer zwischen Kante und Wand aufliegt, sammelt so keine
         // Fallgeschwindigkeit an. Aufwärts geht es nie: Springen gibt es nicht.
         (None, None) => pv.with_y(pv.y.min(0.0)),
@@ -794,5 +810,412 @@ mod tests {
                 assert!(stuck.z - out.z >= want, "{stuck} → {out}");
             }
         }
+    }
+    /// Auf der Schräge anhalten und zehn Sekunden stehen: Der Fuß bleibt
+    /// bitgenau, wo er ist.
+    #[test]
+    fn ruhe_auf_rampe() {
+        let mut world = stairwell();
+        for (name, start, wish) in [
+            ("hoch", Vec3::new(33.3, 0.0, -8.5), Vec3::Z),
+            ("runter", Vec3::new(33.3, 1.5, -5.0), Vec3::NEG_Z),
+            (
+                "runter an der Wand",
+                Vec3::new(33.55, 1.5, -5.0),
+                Vec3::new(0.6, 0.0, -0.8),
+            ),
+        ] {
+            for run in [false, true] {
+                let mut state = world.stand(start);
+                while !(-7.0..-6.0).contains(&state.foot.z) {
+                    assert!(world.step(&mut state, wish, run).grounded, "{state:?}");
+                }
+                let braking = (0..64)
+                    .find(|_| {
+                        world.step(&mut state, Vec3::ZERO, run);
+                        state.velocity == Vec3::ZERO
+                    })
+                    .expect("hält nicht an");
+                let rest = state.foot;
+                assert!(state.ground.unwrap().y < 0.9, "steht auf der Schräge");
+                for _ in 0..640 {
+                    let report = world.step(&mut state, Vec3::ZERO, run);
+                    assert!(report.grounded && report.hits == 0, "{report:?} {state:?}");
+                    assert_eq!(state.foot, rest, "{name}");
+                }
+                eprintln!("Ruhe {name}, rennen {run}: {braking} Schritte Bremsweg");
+            }
+        }
+    }
+
+    /// Türöffnung 1,0 × 2,1 m in einer Wand mit Sturz. Die Bahn schneidet die
+    /// Wandmitte bis 0,15 m neben der Türmitte und bis 45° schräg.
+    #[test]
+    fn tuer_versatz() {
+        let parts = vec![
+            cube([-5.0, -0.1, -4.0], [5.0, 0.0, 0.0]),
+            cube([-5.0, -0.1, 0.0], [5.0, 0.0, 4.0]),
+            cube([-5.0, -0.1, -0.1], [-0.5, 2.9, 0.1]),
+            cube([-0.5, 2.1, -0.1], [0.5, 2.9, 0.1]),
+            cube([0.5, -0.1, -0.1], [5.0, 2.9, 0.1]),
+        ];
+        let mut world = World::new(vec![parts], Vec3::new(0.0, 0.0, 2.0));
+        let mut longest = 0;
+        for run in [false, true] {
+            for offset in [-0.15, 0.0, 0.15] {
+                for degrees in [-45.0_f32, -30.0, -15.0, 0.0, 15.0, 30.0, 45.0] {
+                    let (sin, cos) = degrees.to_radians().sin_cos();
+                    let wish = Vec3::new(sin, 0.0, cos);
+                    let aim = Vec3::new(offset, 0.0, 0.0);
+                    let mut state = world.stand(aim - wish * 2.0);
+                    let (mut steps, mut stalled) = (0, 0);
+                    while state.foot.z < 0.6 {
+                        let from = state.foot;
+                        let report = world.step(&mut state, wish, run);
+                        steps += 1;
+                        assert!(report.grounded, "{offset} {degrees}°: {state:?}");
+                        assert!(state.foot.y.abs() <= 15.0 * MM, "{state:?}");
+                        assert!(steps < 400, "{offset} {degrees}° bleibt hängen: {state:?}");
+                        // Langsamer als ein Zehntel des Wunsches gilt als Halt.
+                        let slow = state.foot.z - from.z < 0.1 * cos * 1.5 / HZ;
+                        stalled = if slow { stalled + 1 } else { 0 };
+                        longest = longest.max(stalled);
+                    }
+                }
+            }
+        }
+        eprintln!("Tür: höchstens {longest} Schritte in Folge ohne Fortschritt");
+        assert!(longest <= 32, "{longest} Schritte Halt");
+    }
+
+    /// In eine Ecke drücken, stumpf, rechtwinklig und spitz: kein Zittern, und
+    /// rückwärts geht es sofort wieder heraus.
+    #[test]
+    fn ecke_v() {
+        for opening in [120.0_f32, 90.0, 60.0, 40.0] {
+            // Zwei Wände, deren Innenseiten sich im Ursprung treffen; die
+            // Ecke öffnet sich nach +Z.
+            let half = (opening / 2.0).to_radians();
+            let wall = |side: f32| {
+                let along = Quat::from_rotation_y(side * half);
+                let center = along * Vec3::new(side * 0.1, 1.4, 2.0);
+                (
+                    Collider::cuboid(0.2, 3.0, 4.0),
+                    Transform::from_translation(center).with_rotation(along),
+                )
+            };
+            let floor = cube([-6.0, -0.1, -2.0], [6.0, 0.0, 6.0]);
+            let mut world = World::new(
+                vec![vec![floor, wall(1.0), wall(-1.0)]],
+                Vec3::new(0.0, 0.0, 2.0),
+            );
+            for run in [false, true] {
+                for x in [-0.3, 0.0, 0.3] {
+                    let mut state = world.stand(Vec3::new(x, 0.0, 2.5));
+                    let mut jitter = 0.0_f32;
+                    for i in 0..256 {
+                        let from = state.foot;
+                        assert!(
+                            world.step(&mut state, Vec3::NEG_Z, run).grounded,
+                            "{state:?}"
+                        );
+                        assert!(state.foot.y.abs() <= 15.0 * MM, "{state:?}");
+                        if i >= 192 {
+                            jitter = jitter.max((state.foot - from).length());
+                        }
+                    }
+                    let inside = state.foot;
+                    for _ in 0..64 {
+                        world.step(&mut state, Vec3::Z, run);
+                    }
+                    let out = state.foot.z - inside.z;
+                    eprintln!(
+                        "Ecke {opening}°, rennen {run}, x {x}: {inside}, Zittern {:.3} mm, \
+                         heraus {out:.3} m",
+                        jitter / MM
+                    );
+                    assert!(jitter <= MM, "{opening}°: {jitter}");
+                    assert!(out >= if run { 2.5 } else { 1.3 }, "{opening}°: {out}");
+                }
+            }
+        }
+    }
+
+    /// Über die Kante eines 3 m hohen Bodens: fallen, unten geerdet landen und
+    /// weitergehen.
+    #[test]
+    fn kante_faellt() {
+        let parts = vec![
+            cube([-5.0, -0.1, -3.0], [20.0, 0.0, 3.0]),
+            cube([-5.0, 2.9, -3.0], [0.0, 3.0, 3.0]),
+        ];
+        let mut world = World::new(vec![parts], Vec3::new(5.0, 0.0, 0.0));
+        for run in [false, true] {
+            let speed = if run { 3.0 } else { 1.5 };
+            let mut state = world.stand(Vec3::new(-1.5, 3.0, 0.0));
+            let (mut air, mut fastest) = (0, 0.0_f32);
+            for _ in 0..192 {
+                let from = state.foot;
+                if world.step(&mut state, Vec3::X, run).grounded {
+                    assert!(air == 0 || state.foot.y < 1.0, "Zwischenlandung: {state:?}");
+                } else {
+                    air += 1;
+                    fastest = fastest.max((from.y - state.foot.y) * HZ);
+                }
+                // Der Fall schiebt nicht nach vorn.
+                assert!((state.foot.x - from.x) * HZ <= speed * 1.01, "{state:?}");
+            }
+            eprintln!(
+                "Fall 3 m, Tempo {speed}: {air} Schritte in der Luft, {fastest:.2} m/s, \
+                 gelandet {}",
+                state.foot
+            );
+            assert!(
+                state.ground.is_some() && state.foot.y.abs() <= 15.0 * MM,
+                "{state:?}"
+            );
+            // Freier Fall aus 3 m: 0,78 s; dazu das Abrollen an der Kante.
+            assert!((45..=64).contains(&air), "{air}");
+            assert!(fastest < 7.8, "{fastest}");
+            assert!(
+                (state.velocity.length() - speed).abs() <= 0.01 * speed,
+                "{state:?}"
+            );
+        }
+    }
+
+    /// Kante von 50 mm hinauf und hinunter, gerade und schräg. Dazu die höchste
+    /// Kante, die vom Boden aus noch geht; je nach Winkel und Startphase sind das
+    /// bis 115 mm (siehe Modulkommentar).
+    #[test]
+    fn kante_50mm() {
+        // Je Höhe ein Streifen von 4 m Breite; unten liegt x < 0.
+        let heights: Vec<i32> = (20..=160).step_by(5).collect();
+        let mut parts = Vec::new();
+        for (i, &h) in heights.iter().enumerate() {
+            let z = i as f32 * 4.0;
+            parts.push(cube([-4.0, -0.5, z], [0.0, 0.0, z + 4.0]));
+            parts.push(cube([0.0, -0.5, z], [4.0, h as f32 * MM, z + 4.0]));
+        }
+        let mut world = World::new(vec![parts], Vec3::new(-1.0, 0.0, 1.0));
+        for run in [false, true] {
+            for degrees in [0.0_f32, 45.0, 60.0] {
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                let (mut highest_up, mut highest_down) = (0, 0);
+                for (i, &h) in heights.iter().enumerate() {
+                    let top = h as f32 * MM;
+                    let z = i as f32 * 4.0;
+                    let mut cross = |from: Vec3, wish: Vec3| {
+                        let mut state = world.stand(from);
+                        let mut grounded = true;
+                        for _ in 0..if run { 64 } else { 112 } {
+                            grounded &= world.step(&mut state, wish, run).grounded;
+                        }
+                        (state, grounded)
+                    };
+                    let (up, on) = cross(Vec3::new(-0.8, 0.0, z + 1.0), Vec3::new(cos, 0.0, sin));
+                    let climbed = up.foot.x > 0.4 && (up.foot.y - top).abs() <= 15.0 * MM;
+                    if climbed && on {
+                        highest_up = h;
+                    }
+                    let (down, stays) =
+                        cross(Vec3::new(0.8, top, z + 3.0), Vec3::new(-cos, 0.0, -sin));
+                    assert!(
+                        down.ground.is_some() && down.foot.y.abs() <= 15.0 * MM,
+                        "{down:?}"
+                    );
+                    if stays {
+                        highest_down = h;
+                    }
+                    if h <= 50 {
+                        assert!(climbed && on, "{h} mm hinauf: {up:?}");
+                        assert!(stays, "{h} mm hinunter: {down:?}");
+                    }
+                }
+                eprintln!(
+                    "Kanten {degrees}°, rennen {run}: hinauf bis {highest_up} mm, \
+                     ohne Luft hinunter bis {highest_down} mm"
+                );
+                // Darüber ist die Kante vom Boden aus eine Wand.
+                assert!(highest_up <= 120, "{highest_up}");
+            }
+        }
+    }
+
+    /// Ohne Boden darunter geht es zurück auf den letzten sicheren Punkt.
+    #[test]
+    fn void_reset() {
+        let slab = cube([-3.0, -0.1, -2.0], [0.0, 0.0, 2.0]);
+        let mut world = World::new(vec![vec![slab]], Vec3::new(-1.0, 0.0, 0.0));
+        let mut state = world.stand(Vec3::new(-1.0, 0.0, 0.0));
+        let mut safe = state.foot;
+        let mut fastest = 0.0_f32;
+        let steps = (0..640)
+            .find(|_| {
+                let from = state.foot;
+                let report = world.step(&mut state, Vec3::X, true);
+                if report.grounded {
+                    safe = state.foot;
+                }
+                fastest = fastest.max((from.y - state.foot.y) * HZ);
+                report.reset
+            })
+            .expect("fällt endlos");
+        eprintln!("Zurück nach {steps} Schritten, {fastest:.2} m/s, auf {safe}");
+        assert_eq!((state.foot, state.velocity), (safe, Vec3::ZERO));
+        assert_eq!(state.last_safe, safe);
+        // Dort ist wieder Boden, und es geht weiter.
+        for _ in 0..8 {
+            world.step(&mut state, Vec3::ZERO, false);
+        }
+        assert!(state.ground.is_some(), "{state:?}");
+        for _ in 0..64 {
+            world.step(&mut state, Vec3::NEG_X, false);
+        }
+        assert!(state.ground.is_some() && state.foot.x < -1.0, "{state:?}");
+        // Ohne je Boden gehabt zu haben: zurück an den Start.
+        let start = Vec3::new(5.0, 0.0, 0.0);
+        let mut state = WalkState::at(start);
+        assert!((0..640).any(|_| world.step(&mut state, Vec3::ZERO, false).reset));
+        assert_eq!(state.foot, start);
+    }
+
+    /// Drei Meter tiefer landen, auf Boden und auf der Schräge bergauf und
+    /// bergab: danach geerdet und nie schneller als vorher.
+    #[test]
+    fn landen_ohne_schub() {
+        let run_z = 10.0 / (1.0 + RISE * RISE).sqrt();
+        let parts = vec![
+            static_ramp(Vec3::ZERO, Vec3::new(0.0, run_z * RISE, -run_z), 4.0, 0.2),
+            cube([10.0, -0.1, -10.0], [14.0, 0.0, 0.0]),
+        ];
+        let mut world = World::new(vec![parts], Vec3::new(12.0, 0.0, -5.0));
+        let cfg = world.cfg.clone();
+        for (name, x, floor, wish) in [
+            ("Boden", 12.0, 0.0, Vec3::NEG_Z),
+            ("bergauf", 0.0, 4.0 * RISE, Vec3::NEG_Z),
+            ("bergab", 0.0, 4.0 * RISE, Vec3::Z),
+            ("quer", -1.5, 4.0 * RISE, Vec3::X),
+        ] {
+            for held in [true, false] {
+                let mut state = WalkState::at(Vec3::new(x, floor + 3.0, -4.0));
+                state.velocity = wish * 1.5;
+                let input = if held { wish } else { Vec3::ZERO };
+                // Ohne Eingabe bremst schon die Luft; der Fall bleibt.
+                let mut landed = None;
+                let mut fastest = 0.0_f32;
+                for i in 0..96 {
+                    let from = state.foot;
+                    let falling = cfg.gravity / HZ - state.velocity.y;
+                    let report = world.step(&mut state, input, false);
+                    if landed.is_some() {
+                        assert!(report.grounded, "{name} Schritt {i}: {state:?}");
+                        fastest = fastest.max(covered(from, state.foot));
+                    } else if report.grounded {
+                        // Gelandet wird erst, wer fast aufliegt.
+                        let fall = falling / HZ + 21.0 * MM;
+                        let sunk = from.y - state.foot.y;
+                        assert!(sunk <= fall, "{name}: {sunk} statt {fall}");
+                        landed = Some(i);
+                        fastest = state.velocity.length();
+                    }
+                }
+                eprintln!(
+                    "Landen {name}, Taste {held}: Schritt {landed:?}, danach höchstens \
+                     {fastest:.4} m/s"
+                );
+                assert!(landed.is_some(), "{name}: {state:?}");
+                assert!(fastest <= 1.5 * 1.01, "{name}: {fastest}");
+            }
+        }
+    }
+
+    /// Eingeklemmt zwischen einer Kante steiler als das Hanglimit und einer
+    /// Wand: Die Fallgeschwindigkeit wächst nicht an, und weg von der Wand
+    /// kommt man frei.
+    #[test]
+    fn kante_und_wand() {
+        for degrees in [50.0_f32, 60.0, 70.0] {
+            // Lücke, in der die Kante unter diesem Winkel trägt.
+            let gap = 0.3 + 0.3 * degrees.to_radians().sin();
+            let parts = vec![
+                cube([-4.0, 0.0, -2.0], [0.0, 1.0, 2.0]),
+                cube([gap, 0.0, -2.0], [gap + 0.2, 4.0, 2.0]),
+                cube([-4.0, -0.1, -2.0], [2.0, 0.0, 2.0]),
+            ];
+            let mut world = World::new(vec![parts], Vec3::new(-2.0, 1.0, 0.0));
+            let mut state = WalkState::at(Vec3::new(gap - 0.3, 1.2, 0.0));
+            for _ in 0..320 {
+                world.step(&mut state, Vec3::ZERO, false);
+            }
+            let rest = state;
+            for _ in 0..64 {
+                world.step(&mut state, Vec3::NEG_X, false);
+            }
+            eprintln!(
+                "Klemme {degrees}°: Fuß {}, {}; danach {} auf {:?}",
+                rest.foot, rest.velocity, state.foot, state.ground
+            );
+            assert!(rest.foot.y > 0.5, "liegt nicht auf der Kante: {rest:?}");
+            assert!(rest.velocity.y > -1.0, "{rest:?}");
+            assert!(
+                state.ground.is_some() && state.foot.x < -0.3,
+                "{degrees}°: kommt nicht frei: {state:?}"
+            );
+            assert!((state.foot.y - 1.0).abs() <= 15.0 * MM, "{state:?}");
+        }
+    }
+    /// Aus der Luft und vom Boden gegen eine zu steile Fläche, mit gedrückter
+    /// Taste bergauf: Sie trägt nicht, und niemand kommt mehr als 0,12 m höher, als er war.
+    #[test]
+    fn steile_rampe_aus_der_luft() {
+        for slope in [50.0_f32, 60.0] {
+            let mut world = steep_ramp(slope);
+            for run in [false, true] {
+                for degrees in [0.0_f32, 30.0, 60.0, 80.0] {
+                    let (sin, cos) = degrees.to_radians().sin_cos();
+                    let wish = Vec3::new(sin, 0.0, -cos);
+                    // Knapp über der Fläche, die hier 1 m hoch ist.
+                    let air = Vec3::new(-6.0, 1.8, -1.0 / slope.to_radians().tan());
+                    let ground = world.stand(Vec3::new(-6.0, 0.0, 1.0));
+                    for (name, mut state) in [("Luft", WalkState::at(air)), ("Boden", ground)] {
+                        let limit = state.foot.y + 0.12;
+                        let mut top = f32::MIN;
+                        for _ in 0..320 {
+                            let report = world.step(&mut state, wish, run);
+                            assert!(!report.grounded || state.foot.y <= MM, "{state:?}");
+                            assert!(state.velocity.y <= 0.0, "{state:?}");
+                            top = top.max(state.foot.y);
+                        }
+                        eprintln!("Steil {slope}° {degrees}° {name}, rennen {run}: bis {top:.3} m");
+                        assert!(top <= limit, "{slope}° {degrees}° {name}: {top}");
+                        // Loslassen: Er gleitet ab und steht wieder.
+                        for _ in 0..320 {
+                            world.step(&mut state, Vec3::ZERO, false);
+                        }
+                        assert!(
+                            state.ground.is_some(),
+                            "{slope}° {degrees}° {name}: {state:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Die Fallgeschwindigkeit endet bei [`WalkConfig::max_fall`].
+    #[test]
+    fn fall_hat_ein_hoechsttempo() {
+        let floor = cube([-1.0, -0.1, -1.0], [1.0, 0.0, 1.0]);
+        let mut world = World::new(vec![vec![floor]], Vec3::ZERO);
+        world.cfg.max_fall = 5.0;
+        let mut state = WalkState::at(Vec3::Y * 6.0);
+        let mut fastest = 0.0_f32;
+        while state.ground.is_none() {
+            let from = state.foot;
+            world.step(&mut state, Vec3::ZERO, false);
+            fastest = fastest.max(covered(from, state.foot));
+        }
+        assert!((fastest - 5.0).abs() <= 0.01, "{fastest}");
     }
 }
