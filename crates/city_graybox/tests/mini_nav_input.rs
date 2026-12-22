@@ -297,7 +297,7 @@ fn stair_surfaces() {
             // Beide Läufe und das Podest reichen genau bis an die Treppenwände.
             let across = |q: &Quad| (q.rect.x0, q.rect.x1);
             let [first, second] = st.lanes();
-            assert_eq!([across(&pair[0]), across(&pair[1])], [first, second]);
+            assert_eq!([across(pair[0]), across(pair[1])], [first, second]);
             // Genau ein Podest auf e + 1,5 m, quer über beide Läufe.
             let landings: Vec<_> = qs
                 .iter()

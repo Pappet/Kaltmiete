@@ -159,8 +159,9 @@ und oberem Lauf bis zu 3 m, ohne Schaden.
     niemand kommt länger als 0,1 s nicht voran. Die zwei Bremsen aus der Zeit
     ohne Treppenwände (Deckenkante im Keller, Kante des oberen Laufs) sind weg.
     Neu ist das Ende der mittleren Wand am Podest: Wer vom Podest aus genau
-    darauf zudrückt (rund 66° neben der Achse des oberen Laufs), bleibt dort
-    stehen; 0,5° daneben gleitet er vorbei.
+    darauf zudrückt (rund 66° neben der Achse des oberen Laufs), kann dort
+    stehen bleiben. 0,5° weiter innen kommt er ohne Bremse hinauf, 0,5° weiter
+    außen gleitet er nach höchstens 1,5 s vorbei.
   - Aus rund 1 900 Plätzen in den sieben Treppenhäusern gegen jede Kante und
     Wand gelaufen (30 304 Wege): kein Fall tiefer als 25 mm, niemand sitzt fest.
   - Alle 60 Öffnungen sind in beide Richtungen frei, auch 30° schräg.
