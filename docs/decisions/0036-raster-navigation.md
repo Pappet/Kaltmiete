@@ -207,9 +207,9 @@ bleibt Pflicht in der CI. Zellenzahlen mit Möbeln nach #140 und #141.
 - 3.4 nutzt `NavPortal.points` und hängt das Treppenstück zwischen zwei
   Kachelwege; das Slot-Endstück kommt dazu. Die Endpunkthöhe von
   `find_path` ist die Zellhöhe (oben), nicht die des Portalpunkts.
-- `NavPoint` und `NavPortal` liegen vorerst in `city_graybox`. Legt 3.4
-  `NavGeometry` in `city_nav` an, zieht es die beiden Typen dorthin um,
-  statt sie zu doppeln.
+- `NavPoint` und `NavPortal` liegen seit 3.4 neben `NavGeometry` in
+  `city_nav::geometry` (Notiz 0037). `city_graybox` exportiert sie weiter
+  unter dem alten Pfad.
 - Validator ohne Befunde ⇒ Wege vorhanden (Invariante oben).
 - Kein Neuaufbau zur Laufzeit im MVP; `rebuild_tile` ist nur getestet.
 - Keine Änderung der Simulation: Die Determinismus-Hashes bleiben gleich.

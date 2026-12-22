@@ -736,10 +736,10 @@ impl SimWorld {
             .collect()
     }
 
-    /// Sperrt einen Ort oder hebt die Sperre auf. Nur für Tests, bis es einen
-    /// Intent zum Auf- und Abschließen gibt.
-    #[cfg(test)]
-    pub(crate) fn set_place_locked(&mut self, place: PlaceId, locked: bool) {
+    /// Sperrt einen Ort oder hebt die Sperre auf. Nur für Tests (Feature
+    /// `test-hooks`), bis es einen Intent zum Auf- und Abschließen gibt.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn set_place_locked(&mut self, place: PlaceId, locked: bool) {
         let mut locks = self.world.resource_mut::<PlaceLocks>();
         if locked {
             locks.0.insert(place);
