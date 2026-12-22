@@ -254,7 +254,9 @@ fn run_shots(
                 error!("Grobprüfung fehlgeschlagen: {:?}", state.failed);
             }
             if !bodies_walked(&stats) {
-                error!("Ein Bewohner in LOD 0 ging durch Wände, sprang oder kam viel zu spät (siehe Körperwege)");
+                error!(
+                    "Ein Bewohner in LOD 0 ging durch Wände, sprang oder kam viel zu spät (siehe Körperwege)"
+                );
                 ok = false;
             }
             exit.write(if ok {
