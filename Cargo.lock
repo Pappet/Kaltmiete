@@ -2638,6 +2638,7 @@ dependencies = [
  "city_content",
  "city_core",
  "city_nav",
+ "city_nav_grid",
  "insta",
  "proptest",
 ]

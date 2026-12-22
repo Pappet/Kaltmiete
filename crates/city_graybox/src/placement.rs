@@ -1338,6 +1338,9 @@ pub fn furnish_registry(registry: &Registry, district: &str) -> Option<(Graybox,
 }
 
 #[cfg(test)]
+mod nav_superset;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::coords::GRID_CELL_MM;
