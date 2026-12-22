@@ -1,0 +1,1339 @@
+//! Bewegung in LOD 0 (Issue #119, Notiz 0037): Abnahmetests auf `mini` mit
+//! der Raster-Navigation und den echten Wegkosten.
+//!
+//! Der Beobachter [`Walk`] geht Tick für Tick mit den Körpern mit und prüft in
+//! jedem Tick jeden Körper: kein Sprung, jeder Punkt auf dem Netz oder auf
+//! einem festen Stück (Treppe oben, Slot-Endstück), Dauer und Ankunft jedes
+//! Wegs. Klemme und Fortschritt rechnet er selbst nach, statt die Funktionen
+//! der Simulation zu fragen.
+//!
+//! Nach `step()` steht ein Körper dort, wo er zum eben gerechneten Tick `t`
+//! ist (nicht `t + 1`).
+//!
+//! Läufe mit allen Bewohnern über mehrere Tage sind mit `debug_assertions`
+//! ignoriert; CI führt sie im Release aus:
+//!   cargo test --release -p city_headless --test lod0
+//!
+//! Messwerte (Tabellen) stehen mit `-- --nocapture` auf stdout, die
+//! Tempo-Tabelle je Kante in `CARGO_TARGET_TMPDIR/lod0_tempo.csv`.
+
+use city_content::{AccessContext, Registry};
+use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use city_graybox::colliders::stair_ramps;
+use city_graybox::stairs::Stair;
+use city_nav::geometry::{NavGeometry, NavSlot, standpoint_mm};
+use city_nav::{EdgeKind, NavBackend, NavMeshData, TileId, Vec3};
+use city_nav_grid::{GridBackend, GridView};
+use city_sim::scheduler::AgentIndex;
+use city_sim::{
+    ActiveInteraction, CurrentTask, Identity, LegEnd, LegPath, Location, LodError, NavStats,
+    PlaceIndex, Queues, SimWorld, TaskPhase, object_id,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+/// Viertel und Startwert aller Läufe (wie `city_headless` ohne Optionen).
+const DISTRICT: &str = "mini";
+const SEED: u64 = 1;
+/// Peter Schwarz, der Bäcker aus `a_flat_5`.
+const BAKER: &str = "Peter Schwarz";
+/// Größter Schritt je Tick (3,0 m/s bei 1×).
+const MAX_STEP_MM: f64 = 125.0;
+/// Größter erlaubter Verzug eines Körpers hinter der Simulation (Q2 b).
+const MAX_LAG_TICKS: u64 = 24;
+/// Größte Höhenabweichung eines Körpers vom Boden bzw. von der Rampe (0036).
+const MAX_HEIGHT_MM: i32 = 80;
+
+/// Viertel mit Nav-Geometrie und eigenen Netzen zum Nachprüfen.
+struct City {
+    registry: Registry,
+    geo: NavGeometry,
+    stairs: Vec<Stair>,
+    meshes: BTreeMap<TileId, NavMeshData>,
+    views: BTreeMap<TileId, GridView>,
+    /// Feste Stücke der Treppen, beide Richtungen.
+    stair_pieces: BTreeSet<([i32; 3], [i32; 3])>,
+}
+
+fn city() -> &'static City {
+    static CITY: OnceLock<City> = OnceLock::new();
+    CITY.get_or_init(|| {
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let registry = Registry::load_dir(content).unwrap();
+        let (gb, furn) = city_graybox::furnish_registry(&registry, DISTRICT).unwrap();
+        let geo = city_graybox::nav_geometry(
+            registry.district(DISTRICT).unwrap(),
+            registry.district_layout(DISTRICT).unwrap(),
+            &gb,
+            &furn,
+        );
+        let meshes: BTreeMap<_, _> = geo
+            .tiles
+            .iter()
+            .map(|t| {
+                let mesh = GridBackend.build(&t.input, &geo.settings).unwrap();
+                (t.tile, mesh)
+            })
+            .collect();
+        let views = meshes
+            .iter()
+            .map(|(&t, m)| (t, GridView::decode(m).unwrap()))
+            .collect();
+        let stair_pieces = geo
+            .portals
+            .iter()
+            .filter(|p| p.kind == EdgeKind::Stairs)
+            .flat_map(|p| [[1, 2], [2, 3], [2, 1], [3, 2]].map(|[i, k]| (p, i, k)))
+            .map(|(p, i, k): (_, usize, usize)| (p.points[i].point_mm, p.points[k].point_mm))
+            .collect();
+        City {
+            registry,
+            geo,
+            stairs: gb.stairs,
+            meshes,
+            views,
+            stair_pieces,
+        }
+    })
+}
+
+impl City {
+    fn place(&self, key: &str) -> PlaceId {
+        let layout = self.registry.district_layout(DISTRICT).unwrap();
+        layout.place_id(key).unwrap_or_else(|| panic!("Ort {key}"))
+    }
+
+    fn key(&self, place: PlaceId) -> &str {
+        let layout = self.registry.district_layout(DISTRICT).unwrap();
+        layout.place_key(place).unwrap()
+    }
+
+    fn slot(&self, index: u32) -> &NavSlot {
+        &self.geo.slots[index as usize]
+    }
+
+    fn slot_name(&self, index: u32) -> String {
+        let s = self.slot(index);
+        format!("{}/{}", s.object_key, s.slot)
+    }
+
+    /// Zugangspunkte eines Slots auf Bodenhöhe.
+    fn access(&self, slot: u32) -> Vec<[i32; 3]> {
+        let slot = self.slot(slot);
+        let y = self.geo.place(slot.place).unwrap().floor_mm;
+        slot.access_mm.iter().map(|&[x, z]| [x, y, z]).collect()
+    }
+
+    /// Standpunkt eines Agenten auf dem Netz.
+    fn standpoint(&self, agent: AgentId, place: PlaceId) -> [i32; 3] {
+        let place = self.geo.place(place).unwrap();
+        let p = standpoint_mm(agent, place).map(|v| v as f32 / 1000.0);
+        let mesh = &self.meshes[&place.tile];
+        let near = GridBackend.nearest_walkable(mesh, Vec3::new(p[0], p[1], p[2]));
+        let near = near.unwrap();
+        [near.x, near.y, near.z].map(|v| (f64::from(v) * 1000.0).round() as i32)
+    }
+
+    fn world(&self) -> SimWorld {
+        let mut sim = SimWorld::new(SEED, &self.registry);
+        sim.populate_district(&self.registry, DISTRICT).unwrap();
+        sim
+    }
+
+    fn world_with_nav(&self) -> SimWorld {
+        let mut sim = self.world();
+        sim.set_nav(Arc::new(GridBackend), self.geo.clone())
+            .unwrap();
+        sim
+    }
+
+    /// Abweichung der Höhe von `p` von der Rampe, auf der er steht; auf dem
+    /// oberen Boden von diesem.
+    fn stair_deviation(&self, p: [i32; 3]) -> i32 {
+        let off = |(a, b): ([i32; 3], [i32; 3])| {
+            let axis = if a[0] == b[0] { 2 } else { 0 };
+            let lane = 2 - axis;
+            let along = f64::from(p[axis] - a[axis]) / f64::from(b[axis] - a[axis]);
+            if p[lane] != a[lane] {
+                return i32::MAX;
+            }
+            // Hinter dem oberen Ende: der Boden darüber.
+            let h = f64::from(a[1]) + f64::from(b[1] - a[1]) * along.clamp(0.0, 1.0);
+            if along < 0.0 || along > 1.5 {
+                return i32::MAX;
+            }
+            (f64::from(p[1]) - h).abs().ceil() as i32
+        };
+        self.stairs
+            .iter()
+            .map(|st| off(stair_ramps(st)[1]))
+            .min()
+            .unwrap()
+    }
+}
+
+fn dist(a: [i32; 3], b: [i32; 3]) -> f64 {
+    (0..3)
+        .map(|k| (f64::from(a[k]) - f64::from(b[k])).powi(2))
+        .sum::<f64>()
+        .sqrt()
+}
+
+/// Tempo in m/s bei 1× (24 Ticks je Sekunde).
+fn speed(len_mm: u64, ticks: u64) -> f64 {
+    len_mm as f64 / ticks as f64 * 24.0 / 1000.0
+}
+
+fn clock(t: SimTime) -> String {
+    let secs = t.ticks() % SimTime::TICKS_PER_DAY / SimTime::TICKS_PER_SECOND;
+    format!(
+        "Tag {} {:02}:{:02}:{:02}",
+        t.day() + 1,
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    )
+}
+
+/// Komponente eines Agenten (ohne den Entity-Typ aus `bevy_ecs` zu nennen).
+macro_rules! component {
+    ($sim:expr, $id:expr, $t:ty) => {{
+        let world = $sim.world();
+        world.get::<$t>(world.resource::<AgentIndex>().0[&$id])
+    }};
+}
+
+fn place_of(sim: &SimWorld, id: AgentId) -> PlaceId {
+    component!(sim, id, Location).unwrap().place
+}
+
+/// Ziel und Ankunft der laufenden Kante.
+fn edge_of(sim: &SimWorld, id: AgentId) -> Option<(PlaceId, SimTime)> {
+    match component!(sim, id, CurrentTask)?.phase {
+        TaskPhase::Travelling {
+            next, leg_arrival, ..
+        } => Some((next, leg_arrival)),
+        _ => None,
+    }
+}
+
+fn resident(sim: &SimWorld, name: &str) -> AgentId {
+    let ids = sim.world().resource::<AgentIndex>().0.keys();
+    ids.copied()
+        .find(|&id| component!(sim, id, Identity).is_some_and(|i| i.full_name() == name))
+        .unwrap_or_else(|| panic!("{name} wohnt nicht in {DISTRICT}"))
+}
+
+fn all_agents(sim: &SimWorld) -> Vec<AgentId> {
+    let index = sim.world().resource::<AgentIndex>();
+    index.0.keys().copied().collect()
+}
+
+/// Was ein Agent laut Simulation gerade tut.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Doing {
+    Idle,
+    /// Unterwegs zur Ankunft in `next`.
+    Travel {
+        next: PlaceId,
+        arrival: SimTime,
+    },
+    Interact {
+        interaction: String,
+        slot: Option<u32>,
+    },
+    Await {
+        slot: Option<u32>,
+    },
+    Queue {
+        slot: Option<u32>,
+    },
+    Wait,
+}
+
+/// Index der Slots nach Objekt.
+fn slot_index(object: ObjectId, slot: &str) -> Option<u32> {
+    static INDEX: OnceLock<BTreeMap<(ObjectId, String), u32>> = OnceLock::new();
+    let index = INDEX.get_or_init(|| {
+        let slots = city().geo.slots.iter().zip(0..);
+        slots
+            .map(|(s, i)| ((object_id(&s.district, &s.object_key), s.slot.clone()), i))
+            .collect()
+    });
+    index.get(&(object, slot.to_owned())).copied()
+}
+
+fn doing(sim: &SimWorld, id: AgentId) -> Doing {
+    if let Some(a) = component!(sim, id, ActiveInteraction) {
+        return Doing::Interact {
+            interaction: a.interaction_id.clone(),
+            slot: slot_index(a.object_id, &a.slot),
+        };
+    }
+    let Some(task) = component!(sim, id, CurrentTask) else {
+        return Doing::Idle;
+    };
+    match task.phase {
+        TaskPhase::Travelling {
+            next, leg_arrival, ..
+        } => Doing::Travel {
+            next,
+            arrival: leg_arrival,
+        },
+        TaskPhase::AwaitingPartners { .. } => Doing::Await {
+            slot: (task.target.as_ref()).and_then(|t| slot_index(t.object_id, &t.slot)),
+        },
+        TaskPhase::Queued { queue, .. } => {
+            let position = sim.world().resource::<Queues>().position(id);
+            Doing::Queue {
+                slot: position.and_then(|p| slot_index(queue, &format!("w{}", p + 1))),
+            }
+        }
+        _ => Doing::Wait,
+    }
+}
+
+/// Eine Kante, die ein Körper geht.
+#[derive(Clone, Debug)]
+struct EdgeWalk {
+    agent: AgentId,
+    from: PlaceId,
+    to: PlaceId,
+    kind: EdgeKind,
+    depart: SimTime,
+    /// Dauer in der Simulation.
+    ticks: u64,
+    len_mm: u64,
+    /// Ankunft des Körpers.
+    arrive: SimTime,
+    start_slot: Option<u32>,
+    end_slot: Option<u32>,
+}
+
+impl EdgeWalk {
+    fn arrival(&self) -> SimTime {
+        self.depart + self.ticks
+    }
+
+    fn speed(&self) -> f64 {
+        speed(self.len_mm, self.ticks)
+    }
+
+    fn clamped(&self) -> bool {
+        self.arrive != self.arrival()
+    }
+
+    fn lag(&self) -> u64 {
+        (self.arrive.ticks()).saturating_sub(self.arrival().ticks())
+    }
+
+    fn early(&self) -> u64 {
+        (self.arrival().ticks()).saturating_sub(self.arrive.ticks())
+    }
+
+    fn name(&self) -> String {
+        format!("{} → {}", city().key(self.from), city().key(self.to))
+    }
+}
+
+/// Ein Weg im Raum.
+#[derive(Clone, Debug)]
+struct InnerWalk {
+    agent: AgentId,
+    place: PlaceId,
+    depart: SimTime,
+    len_mm: u64,
+    arrive: SimTime,
+    end_slot: u32,
+    doing: Doing,
+}
+
+/// Wechsel in dem, was ein Agent tut.
+#[derive(Clone, Debug)]
+struct Event {
+    at: SimTime,
+    agent: AgentId,
+    place: PlaceId,
+    doing: Doing,
+}
+
+/// Zuletzt gesehener Stand eines Körpers.
+struct Track {
+    pos: [i32; 3],
+    leg: Option<LegPath>,
+    at_slot: Option<u32>,
+    place: PlaceId,
+    doing: Doing,
+}
+
+/// Welt mit Körpern unter Beobachtung.
+struct Walk {
+    sim: SimWorld,
+    /// Derselbe Lauf ohne Körper (LOD 2), Tick für Tick verglichen.
+    twin: Option<SimWorld>,
+    tracks: BTreeMap<AgentId, Track>,
+    events: Vec<Event>,
+    edges: Vec<EdgeWalk>,
+    inner: Vec<InnerWalk>,
+    /// Ankünfte ohne Körperweg: Agent, alter und neuer Ort.
+    rides: Vec<(SimTime, AgentId, PlaceId, PlaceId)>,
+    /// Netz-Segmente aller Wege und feste Stücke (Treppe, Slot, zurück aufs
+    /// Netz).
+    segments: u64,
+    fixed: [u64; 3],
+    /// Wege, die vor ihrer Ankunft ersetzt wurden oder mit dem Task endeten.
+    replaced: u64,
+    cut: u64,
+    /// Agenten-Ticks, in denen Körper an einem Warteplatz stehen.
+    queue_ticks: u64,
+    /// Punkte aller Körper, nur mit einem einzelnen Agenten.
+    passed: Vec<(SimTime, [i32; 3])>,
+    max_step: f64,
+    max_height: i32,
+    faults: Vec<String>,
+    wall: Duration,
+}
+
+impl Walk {
+    fn new(sim: SimWorld) -> Self {
+        Self {
+            sim,
+            twin: None,
+            tracks: BTreeMap::new(),
+            events: Vec::new(),
+            edges: Vec::new(),
+            inner: Vec::new(),
+            rides: Vec::new(),
+            segments: 0,
+            fixed: [0; 3],
+            replaced: 0,
+            cut: 0,
+            queue_ticks: 0,
+            passed: Vec::new(),
+            max_step: 0.0,
+            max_height: 0,
+            faults: Vec::new(),
+            wall: Duration::ZERO,
+        }
+    }
+
+    /// Ein Agent in LOD 0 ab `from`, mit Sprung bis dahin.
+    fn single(name: &str, from: SimTime) -> (Self, AgentId) {
+        let mut sim = city().world_with_nav();
+        sim.run_until(from, true);
+        let id = resident(&sim, name);
+        let mut walk = Self::new(sim);
+        walk.raise(id).unwrap();
+        (walk, id)
+    }
+
+    fn raise(&mut self, id: AgentId) -> Result<(), LodError> {
+        self.sim.set_full_for_test(id)?;
+        let track = self.look(id);
+        self.tracks.insert(id, track);
+        Ok(())
+    }
+
+    fn look(&self, id: AgentId) -> Track {
+        let body = self.sim.body(id).unwrap();
+        Track {
+            pos: body.pos_mm,
+            leg: body.leg.clone(),
+            at_slot: body.at_slot,
+            place: place_of(&self.sim, id),
+            doing: doing(&self.sim, id),
+        }
+    }
+
+    fn stats(&self) -> NavStats {
+        self.sim.nav_stats()
+    }
+
+    fn fault(&mut self, id: AgentId, t: SimTime, what: String) {
+        self.faults.push(format!("{} {id:?}: {what}", clock(t)));
+    }
+
+    /// Ein Tick mit allen Prüfungen.
+    fn step(&mut self) {
+        let t = self.sim.now();
+        let start = Instant::now();
+        self.sim.step();
+        self.wall += start.elapsed();
+        let ids: Vec<AgentId> = self.tracks.keys().copied().collect();
+        for id in ids {
+            self.observe(id, t);
+        }
+        if let Some(mut twin) = self.twin.take() {
+            twin.run_until(t + 1, true);
+            for id in all_agents(&twin) {
+                let of = |sim: &SimWorld| {
+                    component!(sim, id, Location).map(|l| (l.place, edge_of(sim, id)))
+                };
+                if of(&twin) != of(&self.sim) {
+                    let what = format!("LOD 2 {:?}, LOD 0 {:?}", of(&twin), of(&self.sim));
+                    self.fault(id, t, what);
+                }
+            }
+            if (t + 1).ticks().is_multiple_of(SimTime::TICKS_PER_DAY)
+                && twin.state_hash() != self.sim.state_hash_masked()
+            {
+                self.faults
+                    .push(format!("{}: maskierter Hash anders", clock(t)));
+            }
+            self.twin = Some(twin);
+        }
+    }
+
+    fn run_to(&mut self, end: SimTime) {
+        while self.sim.now() < end {
+            self.step();
+        }
+    }
+
+    fn observe(&mut self, id: AgentId, t: SimTime) {
+        let c = city();
+        let new = self.look(id);
+        let old = self.tracks.remove(&id).unwrap();
+        let body = self.sim.body(id).unwrap().clone();
+
+        let ride = new.place != old.place && c.geo.portal_between(old.place, new.place).is_none();
+        if ride {
+            self.rides.push((t, id, old.place, new.place));
+            if c.geo.place(new.place).is_some() && old.leg.is_none() {
+                let at = c.standpoint(id, new.place);
+                let start = body.leg.as_ref().map_or(body.pos_mm, |l| l.points_mm[0]);
+                if start != at || body.at_slot.is_some() {
+                    self.fault(id, t, format!("nach der Fahrt an {start:?} statt {at:?}"));
+                }
+            }
+        } else {
+            let step = dist(old.pos, new.pos);
+            self.max_step = self.max_step.max(step);
+            if step > MAX_STEP_MM {
+                self.fault(id, t, format!("Sprung um {step:.0} mm"));
+            }
+        }
+        if c.geo.place(new.place).is_none() && (body.tile.is_some() || body.leg.is_some()) {
+            self.fault(id, t, "Körper in einem Ort ohne Kachel".into());
+        }
+
+        // Ende des alten Wegs. `slot` ist der Slot, an dem der Körper steht,
+        // bevor ein neuer Weg beginnt.
+        let started = new.leg != old.leg && new.leg.is_some();
+        let mut slot = old.at_slot;
+        if let Some(leg) = old.leg.as_ref().filter(|_| new.leg != old.leg) {
+            if t >= leg.arrive {
+                slot = leg.end_slot;
+                let end = *leg.points_mm.last().unwrap();
+                if !ride && new.pos != end {
+                    self.fault(id, t, format!("Weg endet an {:?} statt {end:?}", new.pos));
+                }
+            } else {
+                slot = None;
+                match started {
+                    true => self.replaced += 1,
+                    false => self.cut += 1,
+                }
+            }
+        } else if old.leg.is_none() && !ride && new.pos != old.pos {
+            self.fault(id, t, "Körper bewegt sich ohne Weg".into());
+        }
+        if !started && new.leg.is_none() && !ride {
+            if body.at_slot != slot {
+                self.fault(id, t, format!("at_slot {:?} statt {slot:?}", body.at_slot));
+            }
+            if let Some(s) = slot {
+                let s = c.slot(s);
+                if body.pos_mm != s.point_mm || body.yaw_cdeg != s.yaw_cdeg {
+                    self.fault(id, t, format!("steht nicht richtig an {}", s.object_key));
+                }
+            }
+        }
+        if let Some(leg) = new.leg.as_ref().filter(|_| started) {
+            self.check_leg(id, t, leg, slot);
+            self.record_leg(id, t, leg, slot, &new);
+        }
+        self.check_position(id, t, &new, new.leg.as_ref().or(old.leg.as_ref()));
+
+        if let Some(s) = body.at_slot
+            && c.slot(s).object_key.contains("queue")
+        {
+            self.queue_ticks += 1;
+        }
+        if self.tracks.is_empty() {
+            self.passed.push((t, new.pos));
+        }
+        if new.doing != old.doing || new.place != old.place {
+            self.events.push(Event {
+                at: t,
+                agent: id,
+                place: new.place,
+                doing: new.doing.clone(),
+            });
+        }
+        self.tracks.insert(id, new);
+    }
+
+    /// Jedes Segment liegt auf dem Netz oder ist ein erlaubtes festes Stück.
+    fn check_leg(&mut self, id: AgentId, t: SimTime, leg: &LegPath, slot: Option<u32>) {
+        let c = city();
+        if leg.depart != t {
+            self.fault(id, t, format!("Weg beginnt um {:?}", leg.depart));
+        }
+        let last = leg.tiles.len() - 1;
+        for (i, tile) in leg.tiles.iter().enumerate() {
+            let (a, b) = (leg.points_mm[i], leg.points_mm[i + 1]);
+            if let Some(tile) = tile {
+                self.segments += 1;
+                let view = &c.views[tile];
+                let on = view.segment_walkable([a[0], a[2]], [b[0], b[2]])
+                    && view.is_walkable_point(a)
+                    && view.is_walkable_point(b);
+                if !on {
+                    self.fault(id, t, format!("nicht begehbar in {tile:?}: {a:?} → {b:?}"));
+                }
+                continue;
+            }
+            let from_slot =
+                || slot.is_some_and(|s| a == c.slot(s).point_mm && c.access(s).contains(&b));
+            let to_slot = || {
+                (leg.end_slot).is_some_and(|s| b == c.slot(s).point_mm && c.access(s).contains(&a))
+            };
+            let back_on_net = || slot.is_none() && c.views.values().any(|v| v.is_walkable_point(b));
+            if c.stair_pieces.contains(&(a, b)) {
+                self.fixed[0] += 1;
+            } else if i == last && to_slot() || i == 0 && from_slot() {
+                self.fixed[1] += 1;
+            } else if i == 0 && back_on_net() {
+                self.fixed[2] += 1;
+            } else {
+                self.fault(id, t, format!("unerlaubtes festes Stück {a:?} → {b:?}"));
+            }
+        }
+        if let Some(s) = leg.end_slot
+            && leg.points_mm.last() != Some(&c.slot(s).point_mm)
+        {
+            self.fault(id, t, format!("Weg endet nicht an {}", c.slot_name(s)));
+        }
+    }
+
+    /// Dauer eines neuen Wegs: Kante in der Zeit der Simulation, begrenzt auf
+    /// 32 bis 120 mm je Tick; im Raum 16 Ticks je Meter.
+    fn record_leg(
+        &mut self,
+        id: AgentId,
+        t: SimTime,
+        leg: &LegPath,
+        start_slot: Option<u32>,
+        now: &Track,
+    ) {
+        let len_mm = leg.total_mm();
+        let took = leg.arrive - leg.depart;
+        if let Doing::Travel { next, arrival } = now.doing {
+            let ticks = arrival - t;
+            let shortest = len_mm.div_ceil(120).max(1);
+            let longest = (len_mm / 32).max(shortest);
+            let expected = ticks.max(shortest).min(longest);
+            if took != expected {
+                self.fault(id, t, format!("Kante dauert {took} statt {expected} Ticks"));
+            }
+            let Some(portal) = city().geo.portal_between(now.place, next) else {
+                return self.fault(id, t, "Weg auf einer Kante ohne Portal".into());
+            };
+            let walk = EdgeWalk {
+                agent: id,
+                from: now.place,
+                to: next,
+                kind: portal.kind,
+                depart: t,
+                ticks,
+                len_mm,
+                arrive: leg.arrive,
+                start_slot,
+                end_slot: leg.end_slot,
+            };
+            if walk.lag() > MAX_LAG_TICKS {
+                self.fault(
+                    id,
+                    t,
+                    format!("Verzug {} Ticks: {}", walk.lag(), walk.name()),
+                );
+            }
+            self.edges.push(walk);
+        } else {
+            let expected = (len_mm * 16).div_ceil(1000).max(1);
+            if took != expected {
+                self.fault(
+                    id,
+                    t,
+                    format!("Innenweg dauert {took} statt {expected} Ticks"),
+                );
+            }
+            let Some(end_slot) = leg.end_slot else {
+                return self.fault(id, t, "Innenweg ohne Slot".into());
+            };
+            self.inner.push(InnerWalk {
+                agent: id,
+                place: now.place,
+                depart: t,
+                len_mm,
+                arrive: leg.arrive,
+                end_slot,
+                doing: now.doing.clone(),
+            });
+        }
+    }
+
+    /// Der Körper steht jetzt auf dem Netz oder über einem festen Stück.
+    fn check_position(&mut self, id: AgentId, t: SimTime, now: &Track, leg: Option<&LegPath>) {
+        let Some(leg) = leg else { return };
+        let c = city();
+        let p = now.pos;
+        // Segment zur gelaufenen Länge, unabhängig von `LegPath::position`.
+        let (took, all) = (t.min(leg.arrive) - leg.depart, leg.arrive - leg.depart);
+        let walked = leg.total_mm() * took / all;
+        let i = (0..leg.tiles.len())
+            .find(|&i| walked < leg.cum_len_mm[i + 1])
+            .unwrap_or(leg.tiles.len() - 1);
+        let (a, b) = (leg.points_mm[i], leg.points_mm[i + 1]);
+        let off = dist(a, p) + dist(p, b) - dist(a, b);
+        if off > 4.0 {
+            self.fault(id, t, format!("{p:?} liegt nicht auf {a:?} → {b:?}"));
+        }
+        let height = match leg.tiles[i] {
+            Some(tile) => {
+                let view = &c.views[&tile];
+                if !view.is_walkable_point(p) {
+                    self.fault(id, t, format!("{p:?} nicht begehbar in {tile:?}"));
+                }
+                (view
+                    .cell_at(p[0], p[2])
+                    .and_then(|cell| view.height_mm(cell)))
+                .map(|h| (h - p[1]).abs())
+            }
+            None if c.stair_pieces.contains(&(a, b)) => Some(c.stair_deviation(p)),
+            None => None,
+        };
+        if let Some(h) = height {
+            self.max_height = self.max_height.max(h);
+            if h > MAX_HEIGHT_MM {
+                self.fault(id, t, format!("{p:?} {h} mm neben dem Boden"));
+            }
+        }
+    }
+
+    /// Keine Befunde, keine Ersatzstrecken, keine Abgleiche.
+    fn assert_clean(&self) {
+        let head: Vec<_> = self.faults.iter().take(12).collect();
+        let n = self.faults.len();
+        assert!(self.faults.is_empty(), "{n} Befunde, zuerst {head:#?}");
+        let stats = self.stats();
+        assert_eq!((stats.fallbacks, stats.resyncs), (0, 0), "{stats:?}");
+        assert!(self.segments > 0, "kein Weg beobachtet");
+    }
+
+    fn events_of(&self, id: AgentId) -> impl Iterator<Item = &Event> {
+        self.events.iter().filter(move |e| e.agent == id)
+    }
+}
+
+/// Kleinster, mittlerer und größter Wert.
+fn min_median_max(values: impl Iterator<Item = f64>) -> [f64; 3] {
+    let mut v: Vec<f64> = values.collect();
+    v.sort_unstable_by(f64::total_cmp);
+    [v[0], v[v.len() / 2], v[v.len() - 1]]
+}
+
+const KINDS: [(EdgeKind, &str); 4] = [
+    (EdgeKind::Door, "Tür"),
+    (EdgeKind::Passage, "Durchgang"),
+    (EdgeKind::Stairs, "Treppe"),
+    (EdgeKind::Sidewalk, "Gehweg"),
+];
+
+/// Abnahme 2 und 4: jede Kante mit jedem Bewohner von Standpunkt zu
+/// Standpunkt, ohne Klemme: echter Weg durch die Dauer der Simulation, 0,75
+/// bis 3,0 m/s bei 1×. Alle Wege liegen auf dem Netz.
+#[test]
+fn tempo_je_kante() {
+    let c = city();
+    let mut walk = Walk::new(c.world_with_nav());
+    let agents: Vec<AgentId> = (all_agents(&walk.sim).into_iter())
+        .filter(|&id| component!(walk.sim, id, Identity).is_some())
+        .collect();
+    let mut rows: Vec<(&str, String, u64, AgentId, u64)> = Vec::new();
+    let mut csv = String::from("von;nach;art;ticks;agent;mm;m_je_s\n");
+    for &((from, to), _) in &c.geo.pair_portal {
+        let kind = c.geo.portal_between(from, to).unwrap().kind;
+        let kind = KINDS.iter().find(|(k, _)| *k == kind).unwrap().1;
+        // Wegkosten der Kante, für jeden Ort mit Zutritt.
+        let access = AccessContext {
+            unlocked_places: [to].into_iter().collect(),
+            ..AccessContext::default()
+        };
+        let places = walk.sim.world().resource::<PlaceIndex>();
+        let ticks = places.leg_ticks(from, to, &access).unwrap();
+        for &id in &agents {
+            let end = LegEnd::Standpoint;
+            let (leg, fallbacks) = (walk.sim)
+                .leg_path_for_test(id, from, to, end, ticks)
+                .unwrap();
+            assert_eq!(fallbacks, 0, "{} → {} {id:?}", c.key(from), c.key(to));
+            walk.check_leg(id, SimTime(0), &leg, None);
+            let len = leg.total_mm();
+            let (a, b) = (c.key(from), c.key(to));
+            let v = speed(len, ticks);
+            writeln!(csv, "{a};{b};{kind};{ticks};{};{len};{v:.3}", id.raw()).unwrap();
+            rows.push((kind, format!("{a} → {b}"), ticks, id, len));
+        }
+    }
+    walk.assert_clean();
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lod0_tempo.csv");
+    std::fs::write(&path, csv).unwrap();
+    println!(
+        "Tempo je Kante, Standpunkt zu Standpunkt: {}",
+        path.display()
+    );
+    println!(
+        "{} Kanten × {} Bewohner",
+        c.geo.pair_portal.len(),
+        agents.len()
+    );
+    for (_, kind) in KINDS {
+        let of_kind = || rows.iter().filter(|r| r.0 == kind);
+        if of_kind().count() > 0 {
+            let [min, median, max] = min_median_max(of_kind().map(|r| speed(r.4, r.2)));
+            println!(
+                "{kind}: {} Wege, {min:.2} / {median:.2} / {max:.2} m/s",
+                of_kind().count()
+            );
+        }
+    }
+    rows.sort_by(|a, b| speed(a.4, a.2).total_cmp(&speed(b.4, b.2)));
+    for (kind, name, ticks, id, len) in rows.iter().take(8).chain(rows.iter().rev().take(8)) {
+        println!(
+            "{kind} {name}: {ticks} Ticks, {len} mm, {:.3} m/s, {id:?}",
+            speed(*len, *ticks)
+        );
+    }
+    assert_eq!(rows.len(), c.geo.pair_portal.len() * agents.len());
+    // 0,75 m/s = 31,25 mm je Tick, 3,0 m/s = 125 mm je Tick.
+    let wrong: Vec<_> = rows
+        .iter()
+        .filter(|(_, _, ticks, _, len)| 4 * len <= 125 * ticks || *len >= 125 * ticks)
+        .collect();
+    assert!(wrong.is_empty(), "außerhalb 0,75–3,0 m/s: {wrong:?}");
+}
+
+/// Alle Bewohner drei Tage in LOD 0, dazu derselbe Lauf in LOD 2. Einmal
+/// gerechnet, von mehreren Tests gelesen.
+fn three_days() -> &'static Walk {
+    static RUN: OnceLock<Walk> = OnceLock::new();
+    RUN.get_or_init(|| {
+        let mut walk = Walk::new(city().world_with_nav());
+        walk.twin = Some(city().world());
+        // Zu Beginn ist niemand unterwegs.
+        for id in all_agents(&walk.sim) {
+            walk.raise(id).unwrap();
+        }
+        for day in 1..=3 {
+            walk.run_to(SimTime::at(day, 0, 0));
+            println!("bis {}: {:?}", clock(walk.sim.now()), walk.stats());
+        }
+        walk
+    })
+}
+
+/// Peter Schwarz am Dienstag ab 03:30 in LOD 0, bis er das zweite Mal hinter
+/// der Theke steht.
+fn baker_tuesday() -> &'static (Walk, AgentId) {
+    static RUN: OnceLock<(Walk, AgentId)> = OnceLock::new();
+    RUN.get_or_init(|| {
+        let (mut walk, id) = Walk::single(BAKER, SimTime::at(1, 3, 30));
+        walk.run_to(SimTime::at(1, 7, 30));
+        (walk, id)
+    })
+}
+
+fn print_edge(e: &EdgeWalk) {
+    let slot = |s: Option<u32>| s.map_or("–".into(), |s| city().slot_name(s));
+    println!(
+        "{} | {} | {} | {} | {:.2} | {:.2} | {} | {} | {}",
+        clock(e.depart),
+        e.name(),
+        e.ticks,
+        e.arrive - e.depart,
+        e.len_mm as f64 / 1000.0,
+        e.speed(),
+        slot(e.start_slot),
+        slot(e.end_slot),
+        e.agent.raw(),
+    );
+}
+
+/// Abnahme 1: Der Bäcker geht am Dienstag vom Bett über Bad, Treppenhaus,
+/// Gehweg und Straße zum Ofen und zur Theke. Jeder Punkt liegt auf dem Netz
+/// oder auf einem festen Stück, an jedem Slot steht er richtig.
+#[test]
+fn baecker_dienstag() {
+    let c = city();
+    let (walk, id) = baker_tuesday();
+    println!("Bäcker: Zeit | Ort | Tätigkeit | Platz");
+    for e in walk.events_of(*id) {
+        let (what, slot) = match &e.doing {
+            Doing::Interact { interaction, slot } => (interaction.clone(), *slot),
+            Doing::Travel { next, .. } => (format!("geht nach {}", c.key(*next)), None),
+            Doing::Await { slot } => ("wartet auf Mitakteur".into(), *slot),
+            Doing::Queue { slot } => ("steht an".into(), *slot),
+            Doing::Wait => ("wartet".into(), None),
+            Doing::Idle => ("untätig".into(), None),
+        };
+        let slot = slot.map_or("–".into(), |s| c.slot_name(s));
+        println!("{} | {} | {what} | {slot}", clock(e.at), c.key(e.place));
+    }
+    println!("Kanten: Zeit | Kante | Ticks | Ticks Körper | m | m/s | Start | Ende | Agent");
+    walk.edges.iter().for_each(print_edge);
+    println!("Innenwege: Zeit | Ort | m | Ticks | Ziel");
+    for i in &walk.inner {
+        let (at, place, slot) = (clock(i.depart), c.key(i.place), c.slot_name(i.end_slot));
+        let ticks = i.arrive - i.depart;
+        println!(
+            "{at} | {place} | {:.2} | {ticks} | {slot}",
+            i.len_mm as f64 / 1000.0
+        );
+    }
+    println!(
+        "{:?}, Schritt {:.1} mm, Höhe {} mm",
+        walk.stats(),
+        walk.max_step,
+        walk.max_height
+    );
+    walk.assert_clean();
+
+    // Er liegt beim Start im Bett.
+    let first = &walk.edges[0];
+    let bed = first.start_slot.map(|s| c.slot_name(s)).unwrap();
+    assert!(bed.starts_with("a_flat_5_bed"), "{bed}");
+    // Orte in dieser Reihenfolge, andere dürfen dazwischen liegen.
+    let mut places = walk.edges.iter().map(|e| c.key(e.to));
+    for wanted in [
+        "a_flat_5_living",
+        "a_flat_5_bath",
+        "a_flat_5_living",
+        "a_stairs_2",
+        "a_stairs_1",
+        "a_stairs_0",
+        "sidewalk_a",
+        "main_street_west",
+        "sidewalk_d",
+        "bakehouse",
+        "bakery_shop",
+    ] {
+        assert!(places.any(|p| p == wanted), "{wanted} fehlt im Weg");
+    }
+    // Ofen und Theke sind Ziele, der Körper kommt an ihnen an (`observe`
+    // prüft dann Punkt und Blickrichtung).
+    for wanted in ["bakery_oven_", "bakery_counter_"] {
+        let ends = walk.edges.iter().filter_map(|e| Some((e, e.end_slot?)));
+        let arrived = ends
+            .filter(|(_, s)| c.slot(*s).object_key.starts_with(wanted))
+            .count();
+        assert!(arrived > 0, "kein Weg zu {wanted}*");
+    }
+    // Treppen und Slots kamen vor.
+    assert!(walk.fixed[0] > 0 && walk.fixed[1] > 0, "{:?}", walk.fixed);
+}
+
+/// Abnahme 2 (Q2 b): das Tempo der wirklich gegangenen Kanten, mit Slots an
+/// den Enden. Schneller als 2,88 m/s wird geklemmt, der Verzug bleibt klein.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn tempo_im_lauf() {
+    let walk = three_days();
+    walk.assert_clean();
+    for days in [1, 3] {
+        let end = SimTime::at(days, 0, 0);
+        let edges = || walk.edges.iter().filter(|e| e.depart < end);
+        println!("Tempo über {days} Tag(e), ungeklemmt, min / median / max m/s:");
+        for (kind, name) in KINDS {
+            let n = edges().filter(|e| e.kind == kind).count();
+            if n > 0 {
+                let of_kind = edges().filter(|e| e.kind == kind);
+                let [min, median, max] = min_median_max(of_kind.map(EdgeWalk::speed));
+                println!("{name}: {n} Kanten, {min:.2} / {median:.2} / {max:.2}");
+            }
+        }
+        let clamped: Vec<_> = edges().filter(|e| e.clamped()).collect();
+        let late = clamped.iter().filter(|e| e.lag() > 0).count();
+        let (lag, early) = clamped
+            .iter()
+            .fold((0, 0), |m, e| (m.0.max(e.lag()), m.1.max(e.early())));
+        println!(
+            "geklemmt {}: {late} zu schnell (Verzug ≤ {lag}), {} zu langsam (≤ {early} zu früh)",
+            clamped.len(),
+            clamped.len() - late
+        );
+        let inner = || walk.inner.iter().filter(|i| i.depart < end);
+        let [min, median, max] = min_median_max(inner().map(|i| i.len_mm as f64 / 1000.0));
+        println!(
+            "Innenwege {}: {min:.2} / {median:.2} / {max:.2} m",
+            inner().count()
+        );
+    }
+    let mut edges: Vec<&EdgeWalk> = walk.edges.iter().collect();
+    edges.sort_by(|a, b| a.speed().total_cmp(&b.speed()));
+    println!("Zeit | Kante | Ticks | Ticks Körper | m | m/s | Start | Ende | Agent");
+    edges.iter().take(8).copied().for_each(print_edge);
+    println!("…");
+    edges.iter().rev().take(24).copied().for_each(print_edge);
+    // Innenwege, die länger dauern als das, wofür der Körper sie geht.
+    let mut short: BTreeMap<String, u64> = BTreeMap::new();
+    for i in &walk.inner {
+        let next = (walk.events_of(i.agent)).find(|e| e.at > i.depart && e.doing != i.doing);
+        if let (Doing::Interact { interaction, .. }, Some(next)) = (&i.doing, next)
+            && next.at < i.arrive
+        {
+            *short.entry(interaction.clone()).or_default() += 1;
+        }
+    }
+    println!("Innenwege länger als ihre Interaktion: {short:?}");
+    println!(
+        "Segmente {}, feste Stücke {:?} (Treppe, Slot, zurück aufs Netz), ersetzt {}, \
+         abgebrochen {}, an Warteplätzen {} Ticks, Schritt {:.1} mm, Höhe {} mm",
+        walk.segments,
+        walk.fixed,
+        walk.replaced,
+        walk.cut,
+        walk.queue_ticks,
+        walk.max_step,
+        walk.max_height
+    );
+    let stats = walk.stats();
+    assert_eq!(stats.edges, walk.edges.len() as u64);
+    assert_eq!(stats.inner, walk.inner.len() as u64);
+    let clamped = || walk.edges.iter().filter(|e| e.clamped());
+    assert_eq!(stats.clamped, clamped().count() as u64);
+    let lag = clamped().map(EdgeWalk::lag).max().unwrap_or(0);
+    assert_eq!(stats.max_lag_ticks, lag);
+    // Nur Kanten mit einem Slot am Ende oder Anfang werden geklemmt.
+    for e in clamped() {
+        assert!(e.start_slot.or(e.end_slot).is_some(), "{}", e.name());
+    }
+}
+
+/// Abnahme 3: Orte und Ankunftsticks sind in jedem Tick gleich LOD 2, der
+/// Hash ohne Körper an jedem Tagesende auch (`Walk::step`). Der Körper kommt
+/// auf jeder Kante ohne Klemme genau mit der Simulation an.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn ankunft_wie_lod2() {
+    let walk = three_days();
+    walk.assert_clean();
+    let (mut exact, mut open) = (0, 0);
+    for e in walk.edges.iter().filter(|e| !e.clamped()) {
+        // Wo der Agent bei der Ankunft ist: in `to`, außer nach einem Abbruch
+        // oder am Ende des Laufs.
+        let arrived = walk
+            .events_of(e.agent)
+            .any(|v| v.at == e.arrive && v.place == e.to);
+        match arrived {
+            true => exact += 1,
+            false => open += 1,
+        }
+    }
+    println!("Körper mit der Simulation angekommen: {exact}, abgebrochen: {open}");
+    assert!(exact > 0);
+    assert!(
+        open <= walk.cut,
+        "{open} Kanten ohne Ankunft, {} Abbrüche",
+        walk.cut
+    );
+}
+
+/// Abnahme 5b: Mit Navigation, aber ohne LOD 0 bleibt jeder Tages-Hash
+/// gleich.
+#[test]
+fn nav_ohne_lod0_gleich() {
+    let (mut plain, mut nav) = (city().world(), city().world_with_nav());
+    for day in 1..=3 {
+        let end = SimTime::at(day, 0, 0);
+        plain.run_until(end, true);
+        nav.run_until(end, true);
+        assert_eq!(nav.state_hash(), plain.state_hash(), "Tag {day}");
+    }
+    assert_eq!(nav.schedule_runs(), plain.schedule_runs());
+    assert_eq!(nav.nav_stats(), NavStats::default());
+}
+
+/// Abnahme 5c: Ein Lauf mit Ereignissprung zu Zeiten mitten in Bewegungen ist
+/// gleich dem Einzelschritt. Solange ein Agent in LOD 0 ist, läuft jeder Tick.
+#[test]
+fn sprung_gleich_einzelschritt() {
+    let start = SimTime::at(1, 3, 30);
+    let (mut jump, id) = Walk::single(BAKER, start);
+    let (mut single, _) = Walk::single(BAKER, start);
+    let runs = jump.sim.schedule_runs();
+    let hour = (SimTime::at(1, 4, 0).ticks()..SimTime::at(1, 5, 0).ticks()).step_by(7);
+    // Im Dev-Profil reicht der Morgen.
+    let end = match cfg!(debug_assertions) {
+        true => SimTime::at(1, 6, 0),
+        false => SimTime::at(2, 0, 0),
+    };
+    let mut moving = 0;
+    for target in hour.map(SimTime).chain([end]) {
+        jump.sim.run_until(target, true);
+        while single.sim.now() < target {
+            single.sim.step();
+        }
+        moving += u64::from(jump.sim.body(id).unwrap().leg.is_some());
+        assert_eq!(jump.sim.body(id), single.sim.body(id), "{target:?}");
+        assert_eq!(jump.sim.state_hash(), single.sim.state_hash(), "{target:?}");
+    }
+    assert!(moving > 10, "nur {moving} Zielzeiten in Bewegung");
+    assert_eq!(jump.sim.schedule_runs() - runs, end - start);
+}
+
+/// T7: Wechselt der Bäcker den Ofen, geht sein Körper im Nenntempo hinüber,
+/// während die Interaktion schon läuft.
+#[test]
+fn innenweg_backstube() {
+    let c = city();
+    let (walk, id) = baker_tuesday();
+    walk.assert_clean();
+    let ovens: Vec<&InnerWalk> = walk
+        .inner
+        .iter()
+        .filter(|i| c.key(i.place) == "bakehouse" && c.slot_name(i.end_slot).contains("oven"))
+        .collect();
+    assert!(!ovens.is_empty(), "kein Weg von Ofen zu Ofen");
+    for i in ovens {
+        assert_eq!(i.arrive - i.depart, (i.len_mm * 16).div_ceil(1000).max(1));
+        // Beginn der Interaktion und Aufbruch fallen zusammen.
+        let begun = walk.events_of(*id).find(|e| e.at == i.depart).unwrap();
+        let Doing::Interact { slot, .. } = &begun.doing else {
+            panic!("{begun:?}");
+        };
+        assert_eq!(*slot, Some(i.end_slot));
+    }
+}
+
+/// T7: Fehlt der Mitakteur noch, geht der Körper schon beim Warten zum Slot;
+/// der spätere gemeinsame Beginn löst keinen zweiten Weg aus.
+#[test]
+fn joint_im_raum() {
+    let mut sim = city().world_with_nav();
+    sim.run_until(SimTime::at(0, 7, 0), true);
+    let mut walk = Walk::new(sim);
+    let mut open = all_agents(&walk.sim);
+    while walk.sim.now() < SimTime::at(0, 8, 0) {
+        open.retain(|&id| walk.raise(id) == Err(LodError::Travelling));
+        walk.step();
+    }
+    walk.assert_clean();
+    let waiting: Vec<&InnerWalk> = (walk.inner.iter())
+        .filter(|i| matches!(i.doing, Doing::Await { .. }))
+        .collect();
+    assert!(!waiting.is_empty(), "niemand wartet auf einen Mitakteur");
+    let mut joined = 0;
+    for i in waiting {
+        let mut later = walk.events_of(i.agent).filter(|e| e.at > i.depart);
+        let Some(start) = later.next() else { continue };
+        let Doing::Interact { slot, .. } = &start.doing else {
+            continue;
+        };
+        assert_eq!(*slot, Some(i.end_slot), "{start:?}");
+        let end = later.next().map_or(walk.sim.now(), |e| e.at);
+        let during = |t: SimTime| t > i.depart && t < end;
+        let second = walk.inner.iter().filter(|k| k.agent == i.agent);
+        assert_eq!(second.filter(|k| during(k.depart)).count(), 0, "{i:?}");
+        joined += 1;
+    }
+    assert!(joined > 0, "kein gemeinsamer Beginn");
+}
+
+/// T18: Beide Verkäufer der Bäckerei sind am Montagmorgen fort, die Schlange
+/// wächst. Eine Kundin rückt von Platz 3 über 2 und 1 an die Theke, jeder
+/// Schritt als Innenweg ohne Sprung.
+#[test]
+fn schlange_baeckerei() {
+    let c = city();
+    let mut sim = c.world_with_nav();
+    sim.run_until(SimTime::at(0, 7, 39), true);
+    for name in [BAKER, "Tobias Becker"] {
+        let id = resident(&sim, name);
+        let home = c.place("a_flat_5_bedroom");
+        assert!(sim.park_agent_for_test(id, home, SimTime::at(0, 7, 55)));
+    }
+    let mut walk = Walk::new(sim);
+    let mut open = all_agents(&walk.sim);
+    while walk.sim.now() < SimTime::at(0, 8, 10) {
+        open.retain(|&id| walk.raise(id) == Err(LodError::Travelling));
+        walk.step();
+    }
+    walk.assert_clean();
+    let mut stops: BTreeMap<AgentId, Vec<String>> = BTreeMap::new();
+    for i in &walk.inner {
+        stops
+            .entry(i.agent)
+            .or_default()
+            .push(c.slot_name(i.end_slot));
+    }
+    let queue = ["w3", "w2", "w1"].map(|w| format!("bakery_queue_1/{w}"));
+    let advanced = stops.values().any(|s| {
+        s.windows(4)
+            .any(|s| s[..3] == queue && s[3].starts_with("bakery_counter_"))
+    });
+    assert!(
+        advanced,
+        "niemand rückt von w3 bis zur Theke vor: {stops:#?}"
+    );
+    assert!(walk.queue_ticks > 0);
+}
+
+/// Wird der Zielort gesperrt, während der Körper schon hinter dem Portal ist,
+/// geht er über das Portal zurück: kein Sprung, kein Abgleich.
+#[test]
+fn eintritt_verweigert() {
+    let c = city();
+    let (mut walk, id) = Walk::single(BAKER, SimTime::at(1, 3, 30));
+    let bakehouse = c.place("bakehouse");
+    let door = c
+        .geo
+        .portal_between(c.place("sidewalk_d"), bakehouse)
+        .unwrap();
+    let inside = c.geo.place(bakehouse).unwrap().tile;
+    // Bis der Körper auf dem Weg in die Backstube hinter der Tür ist.
+    while walk.sim.body(id).unwrap().tile != Some(inside) {
+        assert!(walk.sim.now() < SimTime::at(1, 6, 0), "kommt nicht an");
+        walk.step();
+    }
+    let (next, arrival) = edge_of(&walk.sim, id).unwrap();
+    assert_eq!(next, bakehouse);
+    assert!(place_of(&walk.sim, id) != bakehouse && walk.sim.now() < arrival);
+    walk.sim.set_place_locked(bakehouse, true);
+    let before = walk.edges.len();
+    walk.run_to(arrival + 10 * SimTime::TICKS_PER_MINUTE);
+    assert_ne!(place_of(&walk.sim, id), bakehouse);
+    walk.assert_clean();
+    let back = walk.edges.get(before).expect("kein Weg nach der Sperre");
+    print_edge(back);
+    // Der erste Weg danach beginnt in der Backstube und führt durch die Tür.
+    let at_door = walk.passed.iter().any(|&(t, p)| {
+        t >= back.depart && t <= back.arrive && dist(p, door.points[0].point_mm) <= MAX_STEP_MM
+    });
+    assert!(at_door, "Rückweg nicht durch die Tür");
+}
+
+/// Treppen auf und ab, auch in den Keller: jeder Punkt jeder Treppenkante
+/// liegt auf dem Netz bzw. auf der Rampe. Dazu geht der Bäcker am Abend
+/// wirklich aus dem Keller hinauf und später nach Hause in den zweiten
+/// Stock.
+#[test]
+fn treppe_aufwaerts() {
+    let c = city();
+    let mut sim = c.world_with_nav();
+    let until = SimTime::at(0, 20, 0);
+    sim.run_until(SimTime(until.ticks() - 1), true);
+    let id = resident(&sim, BAKER);
+    assert!(sim.park_agent_for_test(id, c.place("a_cellar"), until));
+    let mut walk = Walk::new(sim);
+    walk.raise(id).unwrap();
+    let mut edges = 0;
+    for &((from, to), _) in &c.geo.pair_portal {
+        if c.geo.portal_between(from, to).unwrap().kind != EdgeKind::Stairs {
+            continue;
+        }
+        edges += 1;
+        let (leg, fallbacks) = (walk.sim)
+            .leg_path_for_test(id, from, to, LegEnd::Standpoint, 173)
+            .unwrap();
+        assert_eq!(fallbacks, 0);
+        walk.check_leg(id, leg.depart, &leg, None);
+        for t in leg.depart.ticks()..=leg.arrive.ticks() {
+            let mut at = walk.look(id);
+            at.pos = leg.position(SimTime(t));
+            walk.check_position(id, SimTime(t), &at, Some(&leg));
+        }
+    }
+    assert!(edges > 0 && walk.fixed[0] == 2 * edges, "{:?}", walk.fixed);
+    walk.run_to(until + 40 * SimTime::TICKS_PER_MINUTE);
+    walk.assert_clean();
+    println!("{edges} Treppenkanten, Höhe {} mm", walk.max_height);
+    walk.edges.iter().for_each(print_edge);
+    let went: Vec<&str> = walk.edges.iter().map(|e| c.key(e.to)).collect();
+    let up = ["a_stairs_0", "a_stairs_1", "a_stairs_2"];
+    assert_eq!(went.first(), Some(&up[0]), "nicht aus dem Keller");
+    assert!(went.windows(3).any(|w| w == up), "{went:?}");
+}
+
+/// T17: Mit der Tram fährt der Körper nicht, er steht bei der Ankunft am
+/// Standpunkt. `Walk::observe` prüft jede Fahrt; hier kommt eine vor, hin und
+/// zurück.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn tramfahrt() {
+    let c = city();
+    let walk = three_days();
+    walk.assert_clean();
+    let stop = c.place("tram_stop");
+    let away = walk.rides.iter().filter(|r| r.2 == stop).count();
+    let back = walk.rides.iter().filter(|r| r.3 == stop).count();
+    println!("Tramfahrten {away} hin, {back} zurück");
+    assert!(away > 0 && back > 0);
+    // Nach der Rückkehr geht es zu Fuß weiter.
+    let (at, id, ..) = *walk.rides.iter().find(|r| r.3 == stop).unwrap();
+    let next = walk.edges.iter().find(|e| e.agent == id && e.depart >= at);
+    assert_eq!(next.unwrap().from, stop);
+}
+
+/// Rechenzeit (nur Ausgabe): ein Agent drei Tage und alle Bewohner einen Tag
+/// in LOD 0, dazu derselbe Tag in LOD 2 mit Einzelschritten.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn lod0_perf() {
+    let c = city();
+    let start = Instant::now();
+    let mut sim = c.world();
+    let built = start.elapsed();
+    let start = Instant::now();
+    sim.set_nav(Arc::new(GridBackend), c.geo.clone()).unwrap();
+    println!("Welt {built:?}, set_nav {:?}", start.elapsed());
+    for (what, full, days) in [
+        ("LOD 2, jeder Tick", 0, 1),
+        ("ein Agent in LOD 0", 1, 3),
+        ("alle in LOD 0", usize::MAX, 1),
+    ] {
+        let mut sim = c.world_with_nav();
+        for id in all_agents(&sim).into_iter().take(full) {
+            sim.set_full_for_test(id).unwrap();
+        }
+        let mut ticks = Vec::new();
+        while sim.now() < SimTime::at(days, 0, 0) {
+            let start = Instant::now();
+            sim.step();
+            ticks.push(start.elapsed());
+        }
+        let total: Duration = ticks.iter().sum();
+        ticks.sort_unstable();
+        let at = |q: usize| ticks[(ticks.len() - 1) * q / 1000];
+        println!(
+            "{what}, {days} Tag(e): {total:.2?}, Tick p50 {:?}, p99,9 {:?}, max {:?}, {} Wege",
+            at(500),
+            at(999),
+            at(1000),
+            sim.nav_stats().edges + sim.nav_stats().inner
+        );
+    }
+    let sim = c.world_with_nav();
+    let id = all_agents(&sim)[0];
+    let start = Instant::now();
+    for &((from, to), _) in &c.geo.pair_portal {
+        sim.leg_path_for_test(id, from, to, LegEnd::Standpoint, 100)
+            .unwrap();
+    }
+    let edges = c.geo.pair_portal.len() as u32;
+    println!("Wegbau je Kante im Mittel {:?}", start.elapsed() / edges);
+}

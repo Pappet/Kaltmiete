@@ -15,7 +15,7 @@
 
 use crate::RunConfig;
 use city_content::Registry;
-use city_core::{AgentId, SimTime};
+use city_core::SimTime;
 use city_sim::SimWorld;
 use serde::Serialize;
 use std::time::{Duration, Instant};
@@ -73,17 +73,7 @@ pub fn measure(
     budget: Duration,
 ) -> Result<PerfReport, String> {
     let setup = Instant::now();
-    let mut sim = SimWorld::new(config.seed, registry);
-    let mut residents = 0;
-    for district in &config.districts {
-        residents += sim
-            .populate_district(registry, district)
-            .map_err(|e| format!("Viertel `{district}`: {e}"))?
-            .residents;
-    }
-    for i in 0..config.load_agents {
-        sim.spawn_agent(AgentId(i));
-    }
+    let (mut sim, residents) = crate::build_world(config, registry)?;
     let setup_ms = ms(setup.elapsed());
 
     let mut days = Vec::new();
