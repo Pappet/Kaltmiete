@@ -256,7 +256,19 @@ pub(crate) mod tests {
             let (a, b) = (v.cell_at(from[0], from[2]).unwrap(), v.cell_at(to[0], to[2]).unwrap());
             let raw = search(&v, a, b);
             prop_assert_eq!(raw.is_some(), bfs(&v, a, b));
-            let Some(raw) = raw else { return Ok(()); };
+            let m = crate::tests::mesh_with(&input, radius);
+            let path = city_nav::NavBackend::find_path(
+                &crate::GridBackend,
+                &m,
+                crate::mm::point_to_meters(from),
+                crate::mm::point_to_meters(to),
+                &city_nav::AgentShape { radius: 0.0, height: 1.8 },
+            );
+            // Ohne Weg liefert auch die öffentliche Schnittstelle `None`.
+            let Some(raw) = raw else {
+                prop_assert!(path.is_none());
+                return Ok(());
+            };
             // Rohweg: gültige Schritte, Kosten wie Dijkstra.
             let mut cost = 0;
             for w in raw.windows(2) {
@@ -283,14 +295,6 @@ pub(crate) mod tests {
                 j = k;
             }
             // Die öffentliche Schnittstelle liefert dieselben Punkte.
-            let m = crate::tests::mesh_with(&input, radius);
-            let path = city_nav::NavBackend::find_path(
-                &crate::GridBackend,
-                &m,
-                crate::mm::point_to_meters(from),
-                crate::mm::point_to_meters(to),
-                &city_nav::AgentShape { radius: 0.0, height: 1.8 },
-            );
             let expected: Vec<city_nav::Vec3> = out.iter().map(|&p| crate::mm::point_to_meters(p)).collect();
             prop_assert_eq!(path.map(|p| p.points), Some(expected));
         }

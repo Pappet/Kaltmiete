@@ -11,6 +11,12 @@ use city_nav::{NavError, NavSettings, Vec3};
 /// Schützt die Rechnung in `i64` vor Fehleingaben.
 pub(crate) const MAX_SETTING_MM: i32 = 1_000_000;
 
+/// Obergrenze von Radius / Zelle. Die Erosion kostet je Halbbreite der
+/// Scheibe eine Dilatation über alle Zellen (Zeit und Speicher ∝ R/C); ein
+/// Tippfehler wie 30 m statt 0,3 m soll mit einem Fehler enden, nicht mit
+/// Gigabytes. Standard: 300 / 100 = 3.
+pub(crate) const MAX_RADIUS_CELLS: i32 = 100;
+
 /// Meter in ganze mm, gerundet (wie `city_graybox::coords::meters_to_mm`).
 /// `None`, wenn der Wert nicht endlich ist oder `|mm| > MAX_COORD_MM` gilt.
 pub(crate) fn meters_to_mm(v: f32) -> Option<i32> {
@@ -95,6 +101,12 @@ impl GridSettings {
                 "Einstellungen außerhalb des Bereichs: {self:?}"
             )));
         }
+        if i64::from(self.agent_radius_mm) > i64::from(MAX_RADIUS_CELLS) * i64::from(self.cell_mm) {
+            return Err(NavError::Build(format!(
+                "Radius {} mm ist größer als {MAX_RADIUS_CELLS} Zellen zu {} mm",
+                self.agent_radius_mm, self.cell_mm
+            )));
+        }
         Ok(())
     }
 }
@@ -162,5 +174,9 @@ mod tests {
         assert!(bad(|n| n.agent_radius = f32::NAN));
         assert!(bad(|n| n.max_step_height = -0.01));
         assert!(bad(|n| n.agent_height = 2_000.0));
+        // Radius höchstens 100 Zellen: 10 m bei 0,1 m geht, 10,001 m nicht.
+        assert!(!bad(|n| n.agent_radius = 10.0));
+        assert!(bad(|n| n.agent_radius = 10.001));
+        assert!(bad(|n| n.agent_radius = 30.0));
     }
 }

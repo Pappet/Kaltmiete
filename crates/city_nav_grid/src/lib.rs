@@ -102,15 +102,16 @@ impl NavBackend for GridBackend {
         let settings = payload::decode(mesh)
             .map_err(|e| NavError::Build(format!("Kachel {tile:?}: {e}")))?
             .settings;
-        let fresh = build_mm(input, settings)?;
+        let fresh = build_mm(input, settings)
+            .map_err(|e| NavError::Build(format!("Kachel {tile:?}: {e}")))?;
         *mesh = fresh;
         Ok(())
     }
 
     /// Weg innerhalb der Kachel. `None`, wenn ein Endpunkt nicht auf einer
     /// begehbaren Zelle liegt (`|y − h| ≤ max_step`), nicht endlich ist oder
-    /// über [`MAX_COORD_MM`] liegt, wenn `agent.radius` größer als der
-    /// Bau-Radius ist (das Raster ist für diesen erodiert) oder wenn es keine
+    /// über [`MAX_COORD_MM`] liegt, wenn `agent.radius` negativ oder größer
+    /// als der Bau-Radius ist (das Raster ist für diesen erodiert) oder wenn es keine
     /// Verbindung gibt. `agent.height` prüft Version 1 nicht (einlagige
     /// Kacheln, unter den Treppenläufen ist nichts begehbar). Punkte in
     /// Metern, `y` = Zellhöhe.
@@ -123,7 +124,7 @@ impl NavBackend for GridBackend {
     ) -> Option<NavPath> {
         let v = GridView::decode(mesh).ok()?;
         let radius = mm::meters_to_mm(agent.radius)?;
-        if radius > v.settings().agent_radius_mm {
+        if radius < 0 || radius > v.settings().agent_radius_mm {
             return None;
         }
         let points = smooth::find_path_mm(&v, mm::point_to_mm(from)?, mm::point_to_mm(to)?)?;

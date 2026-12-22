@@ -173,6 +173,14 @@ pub(crate) fn rasterize(input: &NavBuildInput, s: &GridSettings) -> Result<Heigh
             }
         }
     }
+    // Ein Dreieck ohne Zellmitte (z. B. schmaler als eine Zelle) bedeckt
+    // nichts; eine Kachel ganz ohne bedeckte Zelle ist ein Fehler wie eine
+    // ohne begehbares Dreieck.
+    if height.iter().all(|&h| h == NO_HEIGHT) {
+        return Err(NavError::Build(
+            "keine begehbare Fläche (keine Zellmitte bedeckt)".into(),
+        ));
+    }
     Ok(HeightField {
         origin: [i0 as i32, k0 as i32],
         size: [nx as u32, nz as u32],
@@ -306,6 +314,11 @@ pub(crate) mod tests {
         bad.vertices[0].x = f32::NAN;
         assert!(rasterize(&bad, &settings()).is_err(), "NaN");
         assert!(rasterize(&NavBuildInput::default(), &settings()).is_err());
+        // Ein Streifen ohne Zellmitte (z 951 … 1049) bedeckt keine Zelle.
+        let mut thin = NavBuildInput::default();
+        push_rect(&mut thin, [0, 951, 1_000, 1_049], 0);
+        let err = rasterize(&thin, &settings()).unwrap_err();
+        assert!(err.to_string().contains("keine Zellmitte"), "{err}");
         // MAX_COORD_MM: 16 384 000 geht, 16 384 001 nicht.
         let mut edge_ok = NavBuildInput::default();
         push_rect(

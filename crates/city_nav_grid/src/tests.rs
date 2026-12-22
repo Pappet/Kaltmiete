@@ -195,10 +195,12 @@ fn rebuild_tile_uses_the_stored_settings() {
             .is_err()
     );
     assert_eq!(old.payload, before.payload);
+    let err = backend
+        .rebuild_tile(&mut mesh, TileId(7), &NavBuildInput::default())
+        .unwrap_err();
     assert!(
-        backend
-            .rebuild_tile(&mut mesh, TileId(7), &NavBuildInput::default())
-            .is_err()
+        err.to_string().contains("TileId(7)"),
+        "Kachel im Fehler: {err}"
     );
     assert_eq!(mesh.payload, before.payload);
 }
@@ -266,6 +268,11 @@ fn agent_radius_and_coordinate_limits() {
         height: 1.8,
     };
     assert!(GridBackend.find_path(&mesh, a, b, &nan).is_none());
+    let negative = AgentShape {
+        radius: -1.0,
+        height: 1.8,
+    };
+    assert!(GridBackend.find_path(&mesh, a, b, &negative).is_none());
     // |mm| > MAX_COORD_MM bzw. nicht endlich → None; die Grenze selbst geht.
     let far = Vec3::new(16_384.002, 0.0, -0.5);
     assert!(GridBackend.find_path(&mesh, far, b, &AGENT).is_none());
