@@ -20,8 +20,9 @@ Gehweg, neben Bewohnern in LOD 0, bis an die Theke der Bäckerei.
 
 ## Entscheidung
 
-1. **Fest ist das Tempo in Spielzeit:** 0,125 m je Spielsekunde, also 62,5 mm je
-   Tick. So verlangt es Issue #125.
+1. **Vorläufig, siehe Frage 1: Fest ist das Tempo in Spielzeit,** 0,125 m je
+   Spielsekunde, also 62,5 mm je Tick. So rechnet die Simulation heute, und so
+   verlangt es Issue #125.
 2. **Der Zeitfaktor bei 1× bestimmt nur, wie viele Ticks auf eine Echtsekunde
    kommen.** Er ist kein Intent und steht nicht im Protokoll. Abläufe, Hashes und
    Aufnahmen hängen nicht an ihm.
@@ -41,15 +42,24 @@ Szene, Weg und Befehle stehen in `docs/compat.md`, „Tempo vergleichen“.
 
 ### Vorläufig umgesetzt, Fragen an Peter
 
-1. **Folgt das Tempo des Spielers der Stufe?** Vorläufig ja: Er geht 62,5 mm je
-   Tick wie das Nenntempo der Bewohner und rennt doppelt so schnell. Anlaufen,
-   Bremsen und Fallen bleiben in Echtzeit. **Widerspruch in den Quellen:** Issue
-   #125 hält das Tempo in Spielzeit fest, dann ändert sich das sichtbare. Der
-   Projektplan will im Spike alle drei Stufen bei sichtbar festen 1,5 m/s
-   vergleichen. Bliebe nur der Spieler bei 1,5 m/s, überholte er die Bewohner bei
-   1:10 und fiele bei 1:15 zurück. Sollen auch sie bei 1,5 m/s bleiben, braucht
-   jede Stufe eigene Wegkosten (13,3 oder 20 Ticks je Meter), mit neuen
-   Tagesabläufen, Snapshots und Hashes. Empfehlung: so lassen.
+1. **Folgt das sichtbare Tempo der Stufe, beim Spieler und bei den Bewohnern?**
+   Vorläufig ja: Bewohner gehen im Nenntempo 62,5 mm je Tick, der Spieler auch,
+   und er rennt doppelt so schnell.
+   - **Widerspruch in den Quellen:** Issue #125 hält das Tempo in Spielzeit fest,
+     dann ändert sich das sichtbare. Der Projektplan will die drei Stufen im Spike
+     bei 1,5 m je Echtsekunde vergleichen. In seiner Tabelle zur Raum-Zeit-Skala
+     nennt er beides, 1,5 m je Echtsekunde und 0,125 m je Spielsekunde. Zusammen
+     geht das nur bei 1:12.
+   - **Bliebe nur der Spieler bei 1,5 m/s,** überholte er die Bewohner bei 1:10 und
+     fiele bei 1:15 zurück.
+   - **Blieben alle bei 1,5 m/s,** bräuchte jede Stufe eigene Wegkosten (13,3 oder
+     20 Ticks je Meter), mit neuen Tagesabläufen, Snapshots und Hashes.
+   - **Anlaufen, Bremsen und Fallen** des Spielers bleiben vorläufig in Echtzeit
+     (12 m/s²). Sein Bremsweg wächst deshalb mit dem Quadrat des Tempos, siehe
+     Vergleich. Bei 1:15 könnte man ihn mit kräftigerem Bremsen ausgleichen
+     (18,75 m/s²).
+
+   Empfehlung: so lassen und erst vergleichen.
 2. **Welcher Wert gilt bei 1×?** Erst nach dem Vergleich. Empfehlung vorab: 24
    behalten, außer eine andere Stufe ist beim eigenen Tempo **und** beim Tempo
    der anderen klar besser. Ein zu langer oder zu kurzer Tag allein reicht nicht,
@@ -67,6 +77,7 @@ Gerechnet, soweit nicht anders gesagt:
 | | 1:10 (`--x1 20`) | 1:12 (`--x1 24`) | 1:15 (`--x1 30`) |
 | --- | --- | --- | --- |
 | Gehen / Rennen | 1,25 / 2,5 m/s | 1,5 / 3,0 m/s | 1,875 / 3,75 m/s |
+| Bremsweg des Spielers gehend / rennend | 0,07 / 0,26 m | 0,09 / 0,38 m | 0,15 / 0,59 m |
 | Spieltag | 2,4 h | 2,0 h | 1,6 h |
 | erstes Haus (28–42 Spieltage) | 67–101 h | 56–84 h | 45–67 h |
 | Startpunkt → Theke der Bäckerei (gemessen: 251 Spielsekunden) | 25 s | 21 s | 17 s |
@@ -89,12 +100,19 @@ Gerechnet, soweit nicht anders gesagt:
   - **Rundgang rennend bei 1:15 (3,75 m/s):** Mit der üblichen Schwelle des Tests
     (ein Wegpunkt gilt ab 0,1 m als erreicht) meldete der erste Lauf 60 Hänger.
     Alle lagen höchstens 0,32 m vor einem Wegpunkt, ohne Berührung und mit 2,3 bis
-    2,6 m/s in Bewegung. Wir deuten das als Kreisen der Teststeuerung um den Punkt.
-    Danach haben wir die Schwelle für 1:15 auf 0,2 m gesetzt, damit bleibt kein
-    Verstoß. Das Ergebnis hängt an dieser Wahl: 0,15 m ergibt 21 Verstöße,
-    0,25 m keinen, 0,3 m 6 (beim Gehen kurz ohne Boden, höchstens 18 mm tief). **Ob man
-    rennend bei 1:15 gut durch Türen und über Treppen kommt, zeigt erst Peters
-    Vergleich.**
+    2,6 m/s in Bewegung.
+    - **Ursache:** Die Teststeuerung kreist um den Punkt, weil Wendekreis und
+      Bremsweg bei gleicher Beschleunigung mit dem Quadrat des Tempos wachsen.
+      Zwei Gegenproben mit der üblichen Schwelle: Wächst die Beschleunigung
+      genauso mit (18,75 statt 12 m/s²), bleibt kein Verstoß. Bremst die
+      Steuerung stattdessen vor jedem Punkt, hängt auch niemand mehr; der Test
+      meldet dann nur das Bremsen selbst als zu langsam.
+    - **Schwelle im Test:** Für 1:15 gilt seitdem 0,2 m, damit bleibt kein
+      Verstoß. Das Ergebnis hängt an dieser Wahl: 0,15 m ergibt 21 Verstöße,
+      0,25 m keinen, 0,3 m 6 (beim Gehen kurz ohne Boden, höchstens 18 mm tief).
+    - **Kosten von 1:15:** Auch der Spieler lenkt und bremst rennend träger als bei
+      1:12. Das kommt vom Tempo, nicht von der schnelleren Uhr. **Ob man so noch
+      gut durch Türen und über Treppen kommt, zeigt erst Peters Vergleich.**
 - **Aufnahmen** mit `--x1 20` und `30` und Wechseln per `X` unterwegs ergeben beim
   Nachspielen dieselben Hashes (Test `aufnahme_mit_x1_replay`).
 
