@@ -38,7 +38,7 @@ use crate::walls::{DOOR_APRON_MM, Edge, WALL_THICKNESS_MM, WallAxis, shared_edge
 use crate::{Graybox, Space, spaces};
 use city_content::{
     DistrictDef, DistrictLayout, ObjectType, PlacedObject, PortalKind, PoseDef, Registry,
-    SlotBinding,
+    SlotBinding, SlotPose,
 };
 use city_core::PlaceId;
 use city_nav::NavSettings;
@@ -168,6 +168,8 @@ pub struct SlotPlacement {
     /// Zugangspunkte im Grundriss `[x, y]` (mm), der erste zuerst; einer muss
     /// erreichbar sein (Regel 5).
     pub access_mm: Vec<[i32; 2]>,
+    /// Körperhaltung (nur Ansicht).
+    pub pose: SlotPose,
     pub binding: SlotBinding,
     /// Freiquadrat (0,6 × 0,6 m um den ersten Zugangspunkt), das andere
     /// Möbel nicht schneiden dürfen; `None` bei Slots auf dem Objekt (Bett,
@@ -358,6 +360,7 @@ struct SlotShape {
     id: String,
     offset: [i32; 3],
     facing: f32,
+    pose: SlotPose,
     binding: SlotBinding,
     /// Zugangspunkte `(ox, oz)` in Objektkoordinaten.
     access: Vec<(i32, i32)>,
@@ -407,6 +410,7 @@ impl Shape {
                     id: s.id.clone(),
                     offset: [ox, oy, oz],
                     facing: s.facing,
+                    pose: s.pose,
                     binding: s.binding,
                     access,
                     on_object,
@@ -458,6 +462,7 @@ impl Shape {
                     point_mm: [p[0], floor_elevation_mm(floor) + s.offset[1], p[1]],
                     yaw_cdeg: slot_yaw_cdeg(s.facing, pose.rot),
                     access_mm,
+                    pose: s.pose,
                     binding: s.binding,
                     clearance,
                 }

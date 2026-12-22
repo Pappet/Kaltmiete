@@ -16,5 +16,8 @@ city_nav.workspace = true
 city_graybox.workspace = true
 city_sim.workspace = true
 
+[dev-dependencies]
+city_nav_grid.workspace = true
+
 [lints]
 workspace = true
