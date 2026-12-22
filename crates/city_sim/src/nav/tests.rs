@@ -1819,6 +1819,14 @@ fn gestrandet_auf_der_treppe() {
     assert_eq!(run(on_flight, low, up)[1..4], [top, edge, exit]);
     assert!(!run(on_edge, low, up).contains(&foot));
     assert!(!run(on_edge, up, up).contains(&top));
+
+    // Ein Stockwerk höher genau über seinem Standpunkt ist nicht zu Hause.
+    let (mut sim, entity, p) = fixture(StraightBackend::default(), with_stairs);
+    settle_in(&mut sim, entity, p.living);
+    sim.set_full_for_test(ID).unwrap();
+    let [x, _, z] = standpoint(&sim, p.living);
+    stand(&mut sim, entity, [x, 3_000, z], tile(p.bath));
+    assert!(goes_home(&mut sim, p.living).contains(&top));
 }
 
 /// Kommt vor dem Aufbruch eine Aufgabe, geht der Körper von dort los, wo er
@@ -1925,6 +1933,21 @@ fn heimweg_neben_den_standpunkt() {
     step_all(&mut sim, SimTime::TICKS_PER_HOUR);
     let at = points(&sim, &ids)[0];
     assert_eq!(len_mm(at, home), STANDPOINT_STEP_MM as u64);
+    let stats = sim.nav_stats();
+    assert_eq!((stats.sent_home, stats.displaced), (1, 1));
+
+    // Erreichbar ist nur der Rand des Raums. Dort liegt kein Ruhepunkt, der
+    // Körper gilt also weiter als gestrandet, geht aber nicht auf der Stelle.
+    let backend = StraightBackend {
+        cut_off: vec![[6_400, 400, 9_600, 3_600]],
+        ..Default::default()
+    };
+    let (mut sim, _, p) = fixture(backend, |_, _| ());
+    let ids = standing_at(&p, [9_500, 0, 2_000], 1_000, 1);
+    let entities = idlers(&mut sim, &p, &ids);
+    stand(&mut sim, entities[0], SHOP_DOOR, tile(p.street));
+    step_all(&mut sim, SimTime::TICKS_PER_HOUR);
+    assert_eq!(points(&sim, &ids), [[9_750, 0, 2_000]]);
     let stats = sim.nav_stats();
     assert_eq!((stats.sent_home, stats.displaced), (1, 1));
 }
