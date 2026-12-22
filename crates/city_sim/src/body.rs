@@ -12,7 +12,10 @@
 
 use crate::determinism::StateHasher;
 use bevy_ecs::prelude::*;
-use city_core::{SimTime, Vec3};
+use city_core::SimTime;
+/// Transport zum `NavBackend` und zurück, dieselbe Rechnung wie beim Runden
+/// der Intents.
+pub use city_core::geom::{MAX_COORD_MM, mm_to_world, world_to_mm};
 use city_nav::TileId;
 
 /// Höchsttempo eines Wegs in mm je Tick (2,88 m/s in der Ansicht bei 1×).
@@ -20,11 +23,6 @@ pub const MAX_MM_PER_TICK: u64 = 120;
 
 /// Mindesttempo eines Wegs in mm je Tick (0,768 m/s in der Ansicht bei 1×).
 pub const MIN_MM_PER_TICK: u64 = 32;
-
-/// Größter Betrag einer Koordinate. Bis hierhin (|x| < 8192 m) liegen
-/// benachbarte `f32`-Meter höchstens 0,49 mm auseinander, der Transport zum
-/// `NavBackend` verliert also keinen Millimeter.
-pub const MAX_COORD_MM: i32 = 8_191_999;
 
 /// Lage und Bewegung eines Agenten mit `LodLevel::Full`. Andere Agenten haben
 /// diese Komponente nicht.
@@ -289,18 +287,6 @@ pub fn clamp_ticks(total_mm: u64, sim_ticks: u64) -> u64 {
     let lo = total_mm.div_ceil(MAX_MM_PER_TICK).max(1);
     let hi = (total_mm / MIN_MM_PER_TICK).max(lo);
     sim_ticks.clamp(lo, hi)
-}
-
-/// Punkt in mm → Meter für das `NavBackend`. Verlustfrei umkehrbar bis
-/// ±[`MAX_COORD_MM`].
-pub fn mm_to_world(p: [i32; 3]) -> Vec3 {
-    let [x, y, z] = p.map(|c| c as f32 / 1000.0);
-    Vec3::new(x, y, z)
-}
-
-/// Punkt des `NavBackend` in Metern → mm, kaufmännisch gerundet.
-pub fn world_to_mm(p: Vec3) -> [i32; 3] {
-    [p.x, p.y, p.z].map(|c| (f64::from(c) * 1000.0).round() as i32)
 }
 
 /// Schreibt den Körper eines Agenten in den Hash. Ohne Körper wird **nichts**
