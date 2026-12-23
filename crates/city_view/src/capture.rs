@@ -17,7 +17,8 @@
 //!   ≠ 0. `main` prüft nach dem Ende zusätzlich, ob jede Datei existiert
 //!   (ein Render-Fehler beendet Bevy sonst mit Exit 0 ohne Bild).
 //! - Grobprüfung (Entwurf §2.5): Zeigen weniger als [`MIN_CONTENT_SHARE`]
-//!   der Pixel etwas anderes als den Himmel, endet das Programm nach der
+//!   der Pixel etwas anderes als den Himmel (`ClearColor` zum Zeitpunkt des
+//!   Bildes), endet das Programm nach der
 //!   Serie mit Exit-Code ≠ 0. Das Bild bleibt zur Ansicht liegen.
 
 use std::{
@@ -112,8 +113,6 @@ pub struct CaptureRequest {
     pub started: Instant,
     /// Decken in den Aufnahmen des Beobachters (`--decken`).
     pub covers: bool,
-    /// Hintergrundfarbe (`ClearColor`) für die Grobprüfung.
-    pub sky: Color,
 }
 
 /// Anteil der Pixel, die nicht die Farbe `sky` haben (±[`SKY_TOLERANCE`] je
@@ -249,6 +248,7 @@ fn run_shots(
     mut follow: ResMut<Follow>,
     mut cams: Query<(&mut FlyCam, &mut Transform, &mut Projection)>,
     mut doors: ResMut<Doors>,
+    clear: Res<ClearColor>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(shot) = request.shots.get(state.index) else {
@@ -351,7 +351,9 @@ fn run_shots(
         frames.0,
         request.started.elapsed()
     );
-    let (t0, sky, path) = (request.started, request.sky, shot.path.clone());
+    // Der Himmel folgt der Uhr. Sie steht seit mehreren Frames, er gehört also schon
+    // zu diesem Zeitpunkt.
+    let (t0, sky, path) = (request.started, clear.0, shot.path.clone());
     commands
         .spawn(screenshot)
         .observe(save_to_disk(shot.path.clone()))
@@ -393,9 +395,8 @@ mod tests {
     use super::*;
     use crate::bridge::Clockwork;
     use crate::camera::{CamSpec, parse_cam_spec};
-    use crate::doors::DoorsPlugin;
+    use crate::doors::{DoorsPlugin, tests::mini as mini_doors};
     use crate::player::tests::view_app_with;
-    use crate::walk_tests::registry;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::{asset::RenderAssetUsages, render::render_resource::TextureFormat};
 
@@ -434,10 +435,7 @@ mod tests {
     /// `--fp`; in der nächsten Aufnahme von außen ist sie wieder zu.
     #[test]
     fn aus_augenhoehe_ist_die_tuer_offen() {
-        let reg = registry();
-        let (def, layout) = (reg.district("mini"), reg.district_layout("mini"));
-        let (gb, _) = city_graybox::furnish_registry(&reg, "mini").unwrap();
-        let doors = Doors::new(def.unwrap(), layout.unwrap(), &gb);
+        let doors = mini_doors();
         let home = |o: &city_graybox::Opening| {
             [&o.a_key, &o.b_key].map(String::as_str) == ["a_flat_2_room", "a_stairs_0"]
         };
@@ -474,6 +472,57 @@ mod tests {
                 assert_eq!(doors.all[i].state.open(), open);
             }
         }
+    }
+
+    /// Der Himmel der Grobprüfung ist der des Bildes: Ein leeres Bild fällt bei Nacht
+    /// so auf wie am Tag.
+    #[test]
+    fn leeres_bild_faellt_auch_nachts_auf() {
+        let (day, night) = (Color::srgb(0.70, 0.80, 0.90), Color::srgb(0.07, 0.09, 0.16));
+        let name = format!("grobpruefung-{}.png", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        for (sky, seen, empty) in [(night, night, true), (night, day, false), (day, day, true)] {
+            let shot = Shot {
+                at: None,
+                cam: ShotCam::Keep,
+                floor: None,
+                path: path.clone(),
+            };
+            let mut app = view_app_with(60.0, false, false, |app| {
+                app.insert_resource(mini_doors())
+                    .insert_resource(ClearColor(sky))
+                    .insert_resource(CaptureRequest {
+                        shots: vec![shot],
+                        min_frames: 0,
+                        started: Instant::now(),
+                        covers: false,
+                    })
+                    .insert_resource(PendingPipelines(Arc::new(AtomicU32::new(0))))
+                    .init_resource::<CaptureState>()
+                    .add_systems(Update, run_shots.in_set(BridgeSet::Input));
+            });
+            app.world_mut().resource_mut::<Clockwork>().held = true;
+            app.world_mut().resource_mut::<Follow>().agent = None;
+            let world = app.world_mut();
+            let mut shots = world.query_filtered::<Entity, With<Screenshot>>();
+            let mut waited = 0;
+            let entity = loop {
+                app.update();
+                if let Ok(entity) = shots.single(app.world()) {
+                    break entity;
+                }
+                waited += 1;
+                assert!(waited < 20, "keine Aufnahme angefordert");
+            };
+            let [r, g, b, a] = seen.to_srgba().to_u8_array();
+            let image = image(&[[r, g, b, a]; 8]);
+            app.world_mut()
+                .trigger(ScreenshotCaptured { entity, image });
+            let state = app.world().resource::<CaptureState>();
+            assert!(state.captured);
+            assert_eq!(!state.failed.is_empty(), empty, "{sky:?} {seen:?}");
+        }
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
