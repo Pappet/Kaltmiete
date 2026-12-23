@@ -461,6 +461,7 @@ fn main() -> ExitCode {
                 captures: args.info,
                 cursor: args.measure.is_none(),
             }),
+            inspect::PathPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
             },

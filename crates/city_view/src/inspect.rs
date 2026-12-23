@@ -4,7 +4,7 @@
 //! unter dem Mauszeiger, in First-Person den in der Bildmitte, sonst den
 //! Verfolgten. Unten rechts steht dann, wer das ist, was er tut und wohin er
 //! will (`city_scene::agent_lines`). Taste `L` schaltet das Feld mit den Namen
-//! ab.
+//! ab. Sein Weg liegt als Linie im Viertel ([`draw_path`]).
 //!
 //! Zeigen ändert nichts: Hier wird nur gelesen, den Fokus setzt erst das
 //! Folgen (`camera`).
@@ -13,7 +13,7 @@
 
 use bevy::prelude::*;
 use city_core::AgentId;
-use city_scene::{Scene, agent_lines};
+use city_scene::{PathAhead, Scene, agent_lines, path_ahead, scene_time};
 
 use crate::agents::{CAPSULE_RADIUS, capsule_axis, capsule_shown};
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim};
@@ -217,6 +217,79 @@ fn show_field(
     }
 }
 
+/// Linien zum gewählten Bewohner.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+struct InspectGizmos;
+
+/// Laufende Kante und, blasser, die Kanten danach.
+const WALKED: Color = Color::srgb(1.0, 0.78, 0.05);
+const PLANNED: Color = Color::srgba(1.0, 0.78, 0.05, 0.4);
+/// Linienbreite (Pixel) und Höhe über dem Boden (Meter).
+const LINE_WIDTH: f32 = 3.0;
+const LINE_HEIGHT: f32 = 0.1;
+/// So viele Frames lang wird am Anfang eine unsichtbare Linie gezeichnet. Damit
+/// entsteht die Pipeline beim Start und nicht, wenn der erste Weg erscheint, in
+/// einer Messung also vor dem Messfenster.
+const WARM_UP_FRAMES: u32 = 60;
+
+/// Zeichnet den Weg. Eigenes Plugin, denn es braucht Bevys Gizmos.
+pub struct PathPlugin;
+
+impl Plugin for PathPlugin {
+    fn build(&self, app: &mut App) {
+        let config = GizmoConfig {
+            line: GizmoLineConfig {
+                width: LINE_WIDTH,
+                ..default()
+            },
+            // Durch Wände und Böden zu sehen.
+            depth_bias: -1.0,
+            ..default()
+        };
+        app.insert_gizmo_config(InspectGizmos, config)
+            .add_systems(Update, draw_path.after(select));
+    }
+}
+
+fn draw_path(
+    inspected: Res<Inspected>,
+    labels: Res<Labels>,
+    clock: Res<Clockwork>,
+    (sim, content): (Res<Sim>, Res<Content>),
+    scene: Res<CurrentScene>,
+    mut frame: Local<u32>,
+    mut gizmos: Gizmos<InspectGizmos>,
+) {
+    let mut draw = |path: PathAhead, walked: Color, planned: Color| {
+        for (line, color) in [(path.walked, walked), (path.planned, planned)] {
+            if line.len() > 1 {
+                let points = line.iter().map(|p| Vec3::new(p.x, p.y + LINE_HEIGHT, p.z));
+                gizmos.linestrip(points, color);
+            }
+        }
+    };
+    if *frame < WARM_UP_FRAMES && !clock.held {
+        *frame += 1;
+        let line = vec![
+            city_core::Vec3::new(0.0, 0.0, 0.0),
+            city_core::Vec3::new(1.0, 0.0, 0.0),
+        ];
+        let path = PathAhead {
+            walked: line,
+            planned: Vec::new(),
+        };
+        draw(path, Color::NONE, Color::NONE);
+    }
+    let Some(id) = inspected.agent.filter(|_| labels.on) else {
+        return;
+    };
+    // In der Außenwelt und in der Tram ist er nicht in der Szene.
+    if let Some(v) = scene.0.agents.iter().find(|v| v.agent == id) {
+        let t = scene_time(sim.0.now(), clock.fraction());
+        draw(path_ahead(&sim.0, &content.layout, v, t), WALKED, PLANNED);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,9 +299,11 @@ mod tests {
     use crate::player::Player;
     use crate::player::tests::tap;
     use bevy::camera::RenderTargetInfo;
+    use bevy::gizmos::GizmoHandles;
     use bevy::window::PrimaryWindow;
     use city_core::Vec3 as SimVec3;
     use city_scene::{AgentVisual, Posture};
+    use std::any::TypeId;
 
     /// Stehender Bewohner im Freien, Füße bei `foot`, Blick nach Norden.
     fn at(id: u32, foot: [f32; 3]) -> AgentVisual {
@@ -359,6 +434,8 @@ mod tests {
         let mut app = drawn_app();
         // Die App ist schon fertig gebaut und nimmt keine Plugins mehr an.
         InspectPlugin(InspectRules { captures, cursor }).build(&mut app);
+        app.init_asset::<GizmoAsset>();
+        PathPlugin.build(&mut app);
         app.world_mut().run_system_cached(spawn).unwrap();
         app.world_mut().resource_mut::<Clockwork>().paused = true;
         app.world_mut().resource_mut::<Follow>().agent = None;
@@ -457,6 +534,35 @@ mod tests {
         (player.yaw, player.pitch) = (look.yaw_deg, look.pitch_deg);
         app.update();
         assert_eq!(inspected(&app), (Some(v.agent.0), true));
+    }
+
+    /// Sobald jemand mit einem Weg gewählt ist, erscheint die Linie, mit `L`
+    /// verschwindet sie. Am Anfang wird unsichtbar gezeichnet, in Aufnahmen nie:
+    /// Dort käme sonst eine Zeichnung ins Bild, die es ohne `--info` nicht gibt.
+    #[test]
+    fn line_warms_up_and_follows_the_selection() {
+        for held in [false, true] {
+            let mut app = field_app(true, true);
+            app.world_mut().resource_mut::<Clockwork>().held = held;
+            let drawn = |app: &mut App| {
+                app.update();
+                let handles = app.world().resource::<GizmoHandles>().handles();
+                handles[&TypeId::of::<InspectGizmos>()].is_some()
+            };
+            // Den ersten Frame hatte die App schon.
+            for _ in 1..WARM_UP_FRAMES {
+                assert_eq!(drawn(&mut app), !held);
+            }
+            assert!(!drawn(&mut app), "niemand gewählt");
+            // Um 04:52 ist der Bäcker unterwegs.
+            let mut sim = app.world_mut().resource_mut::<Sim>();
+            sim.0.run_until(city_core::SimTime::at(1, 4, 52), true);
+            let baker = crate::camera::find_agent(&sim.0, "Peter_Schwarz");
+            app.world_mut().resource_mut::<Follow>().agent = baker;
+            assert!(drawn(&mut app));
+            app.world_mut().resource_mut::<Labels>().on = false;
+            assert!(!drawn(&mut app));
+        }
     }
 
     /// Aufnahmen: ohne `--info` niemand, mit `--info` der Verfolgte. Bei einem

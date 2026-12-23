@@ -1,12 +1,21 @@
-//! Feld zu einem Bewohner am Mini-Viertel (Issue #124): Peter Schwarz, der
-//! Bäcker, am Dienstagmorgen.
+//! Feld und Weg zu einem Bewohner am Mini-Viertel (Issue #124): Peter Schwarz,
+//! der Bäcker, am Dienstagmorgen.
 
 use city_content::Registry;
-use city_core::{AgentId, SimTime};
-use city_scene::{SceneLayout, agent_lines};
+use city_core::{AgentId, SimTime, Vec3};
+use city_graybox::nav_geometry;
+use city_nav::EdgeKind;
+use city_nav::motion::floor_y;
+use city_nav_grid::GridBackend;
+use city_scene::{
+    AgentVisual, PathAhead, SceneLayout, VisualState, agent_lines, agent_visuals, path_ahead,
+    scene_time,
+};
+use city_sim::body::mm_to_world;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{CurrentTask, Identity, SimWorld, TaskPhase};
 use std::path::Path;
+use std::sync::Arc;
 
 const DISTRICT: &str = "mini";
 
@@ -60,6 +69,30 @@ impl Mini {
             assert!(self.sim.now() < end, "kommt nicht vor");
             self.sim.step();
         }
+    }
+
+    /// Gibt der Simulation die Navigation, wie im Spiel.
+    fn with_nav(mut self) -> Self {
+        let (gb, furn) = city_graybox::furnish_registry(&self.registry, DISTRICT).unwrap();
+        let geometry = nav_geometry(
+            self.registry.district(DISTRICT).unwrap(),
+            self.registry.district_layout(DISTRICT).unwrap(),
+            &gb,
+            &furn,
+        );
+        self.layout = self.layout.with_nav(&geometry, &furn);
+        self.sim.set_nav(Arc::new(GridBackend), geometry).unwrap();
+        self
+    }
+
+    /// Kapsel und Weg zum Bruchteil `frac` des Ticks; `None`, wenn unsichtbar.
+    fn path(&self, id: AgentId, frac: f64) -> Option<(AgentVisual, PathAhead)> {
+        let t = scene_time(self.sim.now(), frac);
+        let v = agent_visuals(&self.sim, &self.registry, DISTRICT, &self.layout, t)
+            .into_iter()
+            .find(|v| v.agent == id)?;
+        let path = path_ahead(&self.sim, &self.layout, &v, t);
+        Some((v, path))
     }
 
     fn lines(&self, id: AgentId) -> Vec<String> {
@@ -117,4 +150,143 @@ fn agent_lines_outside_and_unknown() {
     assert!(away >= 3, "{away}");
     let nobody = AgentId(all.iter().map(|id| id.0).max().unwrap() + 1);
     assert_eq!(agent_lines(&m.sim, &m.registry, &m.layout, nobody), None);
+}
+
+fn dist(a: Vec3, b: Vec3) -> f32 {
+    ((b.x - a.x).powi(2) + (b.y - a.y).powi(2) + (b.z - a.z).powi(2)).sqrt()
+}
+
+fn length(line: &[Vec3]) -> f32 {
+    line.windows(2).map(|w| dist(w[0], w[1])).sum()
+}
+
+/// LOD 0, von der Haustür bis zur Backstube: Die Linie beginnt am Körper, endet
+/// am Ende seines Wegs und ist so lang wie der Rest davon. Wer nicht geht, hat
+/// keine.
+#[test]
+fn path_starts_at_the_body() {
+    let mut m = setup(4, 40).with_nav();
+    let baker = m.baker;
+    assert_eq!(m.path(baker, 0.5).unwrap().1, PathAhead::default());
+    m.sim.set_full_for_test(baker).unwrap();
+    let (mut walking, mut middle) = (0, 0);
+    while m.sim.now() < SimTime::at(1, 5, 0) {
+        let (v, path) = m.path(baker, 0.5).unwrap();
+        let Some(leg) = &m.sim.body(baker).unwrap().leg else {
+            assert!(path.walked.is_empty());
+            m.sim.step();
+            continue;
+        };
+        walking += 1;
+        assert_eq!(path.walked[0], v.position);
+        let end = mm_to_world(*leg.points_mm.last().unwrap());
+        assert!(dist(*path.walked.last().unwrap(), end) < 1e-4);
+        let done = (scene_time(m.sim.now(), 0.5) - leg.depart.ticks() as f64)
+            / (leg.arrive - leg.depart) as f64;
+        let rest = (1.0 - done.clamp(0.0, 1.0)) * leg.total_mm() as f64 / 1_000.0;
+        assert!((f64::from(length(&path.walked)) - rest).abs() < 0.02);
+        middle += u32::from(path.walked.len() < leg.points_mm.len());
+        m.sim.step();
+    }
+    // Der Weg hat Ecken, und hinter manchen ist er schon.
+    assert!(walking > 500 && middle > 100, "{walking}, {middle}");
+}
+
+/// LOD 2, sieben Kanten bis zur Backstube: Die laufende Kante beginnt an der
+/// Kapsel, die geplanten schließen an und enden im Zielort. Treppen steigen
+/// gleichmäßig.
+#[test]
+fn path_reaches_the_target() {
+    let mut m = setup(4, 49).with_nav();
+    let baker = m.baker;
+    m.step_until(|p| matches!(p, Some(TaskPhase::Travelling { .. })));
+    let target = m
+        .layout
+        .places()
+        .find(|p| p.name == "Backstube")
+        .unwrap()
+        .clone();
+    let mut legs = Vec::new();
+    while let Some(TaskPhase::Travelling { remaining, .. }) = m.phase().cloned() {
+        let (v, path) = m.path(baker, 0.5).unwrap();
+        assert_eq!(path.walked[0], v.position);
+        let end = path.planned.last().or(path.walked.last()).unwrap();
+        let r = &target.rect;
+        assert!((r.min_x..=r.max_x).contains(&end.x) && (r.min_z..=r.max_z).contains(&end.z));
+        assert_eq!(path.planned.is_empty(), remaining.is_empty());
+        if let Some(first) = path.planned.first() {
+            assert_eq!(first, path.walked.last().unwrap());
+        }
+        legs.push(remaining.len());
+        m.sim.step();
+    }
+    legs.dedup();
+    assert_eq!(legs, [6, 5, 4, 3, 2, 1, 0]);
+    assert_eq!(m.path(baker, 0.5).unwrap().1, PathAhead::default());
+}
+
+/// Auf der Treppe steigt die Linie vor und hinter dem Knick gleich steil, wie die
+/// Kapsel geht, auch auf den Treppen, die noch kommen.
+#[test]
+fn path_follows_the_stairs() {
+    let mut m = setup(4, 49);
+    let baker = m.baker;
+    let slope = |a: Vec3, b: Vec3| {
+        let way = ((b.x - a.x).powi(2) + (b.z - a.z).powi(2)).sqrt();
+        (b.y - a.y) / way
+    };
+    let (mut now, mut later) = (0, 0);
+    while m.sim.now() < SimTime::at(1, 4, 54) {
+        let (v, path) = m.path(baker, 0.5).unwrap();
+        let stairs = matches!(
+            v.state,
+            VisualState::Travelling {
+                kind: EdgeKind::Stairs,
+                ..
+            }
+        );
+        if let ([a, b, c], true) = (path.walked.as_slice(), stairs) {
+            assert!((slope(*a, *b) - slope(*b, *c)).abs() < 1e-3, "{path:?}");
+            now += 1;
+        }
+        for w in path.planned.windows(3).filter(|w| w[0].y != w[2].y) {
+            // In der Mitte ein Knick und kein Standpunkt auf einem Stockwerk.
+            if w[1].y % floor_y(1) != 0.0 {
+                assert!((slope(w[0], w[1]) - slope(w[1], w[2])).abs() < 1e-3);
+                later += 1;
+            }
+        }
+        m.sim.step();
+    }
+    assert!(now > 100 && later > 100, "{now} {later}");
+}
+
+/// Wer mit der Tram fährt, dessen Linie endet an der Haltestelle.
+#[test]
+fn path_ends_before_the_tram() {
+    let mut m = setup(7, 0);
+    let stop = m
+        .layout
+        .places()
+        .find(|p| p.name == "Haltestelle")
+        .unwrap()
+        .place;
+    let mut seen = 0;
+    while m.sim.now() < SimTime::at(1, 7, 40) {
+        for id in agents(&m.sim) {
+            let lines = m.lines(id);
+            if lines.len() < 3 || !lines[2].ends_with("Arbeitsplätze außerhalb") {
+                continue;
+            }
+            // In der Tram ist er unsichtbar und hat keine Linie.
+            let Some((_, path)) = m.path(id, 0.0) else {
+                continue;
+            };
+            let end = path.planned.last().or(path.walked.last());
+            assert_eq!(end, m.layout.standpoint(id, stop).as_ref());
+            seen += 1;
+        }
+        m.sim.run_until(m.sim.now() + 60, true);
+    }
+    assert!(seen > 20, "{seen}");
 }

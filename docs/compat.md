@@ -139,8 +139,13 @@ dann gibt er auf. Es zählen nur Bewohner, die zu sehen sind; Wände, Decken und
 Türen verdecken, Möbel nicht. Aus der Ferne reicht knapp daneben. `L` schaltet
 das Feld mit den Namen ab. In Aufnahmen fehlt es, außer mit `--info`: Dann gilt
 es dem Bewohner hinter `folge:` oder bei `fp:` dem in der Bildmitte. In der
-Messung zählt der Mauszeiger nicht, das Fadenkreuz schon. Vorläufig, Frage an
-Peter: Platz und Wortlaut des Felds.
+Messung zählt der Mauszeiger nicht, das Fadenkreuz schon.
+
+Dazu liegt sein Weg als Linie im Viertel, auch durch Wände und Böden zu sehen:
+kräftig bis zum Ende der laufenden Kante (in LOD 0 der echte Weg um die Möbel),
+blass die Kanten danach. Der blasse Teil ist nur ungefähr, denn die Simulation
+plant erst, wenn eine Kante beginnt. Vor der Tram und der Außenwelt endet die
+Linie. Vorläufig, Frage an Peter: Platz und Wortlaut des Felds, Farbe der Linie.
 
 **Aufnahmeserie** (Simulation steht zwischen den Bildern, jede Zeile setzt
 Zeit, Kamera und Schnitt):

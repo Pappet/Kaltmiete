@@ -46,20 +46,26 @@ pub(crate) fn pose(body: &Body, layout: &SceneLayout, rest_yaw: f32, t: f64) -> 
     }
 }
 
+/// Stück des Wegs zur Zeit `t` und die Strecke bis dorthin (mm): zwischen Punkt
+/// `i` und `i + 1`, am Ende des Wegs das letzte Stück mit Länge.
+pub(crate) fn segment(leg: &LegPath, t: f64) -> (usize, f64) {
+    let depart = leg.depart.ticks() as f64;
+    let duration = (leg.arrive - leg.depart) as f64;
+    let s = leg.total_mm() as f64 * ((t - depart) / duration).clamp(0.0, 1.0);
+    let i = leg
+        .cum_len_mm
+        .partition_point(|&c| c as f64 <= s && c < leg.total_mm())
+        .saturating_sub(1)
+        .min(leg.points_mm.len() - 2);
+    (i, s)
+}
+
 /// Punkt des Wegs und Laufrichtung zur Zeit `t`, wie
 /// [`LegPath::position`] zwischen den Ticks. Ohne Richtung nur, wenn der
 /// ganze Weg auf einem Punkt bleibt.
 fn on_leg(leg: &LegPath, t: f64) -> (Vec3, Option<f32>) {
     let points = &leg.points_mm;
-    let depart = leg.depart.ticks() as f64;
-    let duration = (leg.arrive - leg.depart) as f64;
-    let s = leg.total_mm() as f64 * ((t - depart) / duration).clamp(0.0, 1.0);
-    // Letzter Punkt vor `s`; am Ende des Wegs das letzte Segment mit Länge.
-    let i = leg
-        .cum_len_mm
-        .partition_point(|&c| c as f64 <= s && c < leg.total_mm())
-        .saturating_sub(1)
-        .min(points.len() - 2);
+    let (i, s) = segment(leg, t);
     let (from, to) = (leg.cum_len_mm[i] as f64, leg.cum_len_mm[i + 1] as f64);
     let f = if to > from {
         (s - from) / (to - from)
