@@ -3,7 +3,8 @@
 //! Je Frame geht ein Strahl von der Kamera nach vorn, höchstens [`REACH`] weit.
 //! Trifft er zuerst einen Möbel-Körper, nennt der Treffpunkt das Möbel
 //! (`Furnishing::box_at`, Notiz 0035). Wände, Böden, Decken und Türblätter
-//! halten ihn auf, auch ein offenes Blatt, das im Blick steht.
+//! halten ihn auf, auch ein offenes Blatt, das im Blick steht. An einer gesperrten
+//! Tür (`locks`) steht „Abgeschlossen“.
 //!
 //! Unter dem Fadenkreuz stehen dann der Name und **alle** Interaktionen des
 //! Objekttyps, grau und mit „ab M4“: Ohne Spieler-Agenten lässt sich noch keine
@@ -24,10 +25,14 @@ use crate::furniture::Furniture;
 use crate::graybox::Occluders;
 use crate::hud::{HudRoot, Labels};
 use crate::keys::KeySet;
+use crate::locks::LockFace;
 use crate::player::ViewMode;
 
 /// Reichweite des Strahls ab dem Auge (Meter, Projektplan).
 pub const REACH: f32 = 2.0;
+
+/// Hinweis an einer gesperrten Tür. Den Grund nennt er in M3 nicht.
+pub const LOCKED: &str = "Abgeschlossen";
 
 /// Warum die Interaktionen grau sind.
 const NOT_YET: &str = "ab M4";
@@ -39,6 +44,8 @@ pub enum Aim {
     Nothing,
     /// Ein Möbel mit diesem Objekttyp.
     Object(String),
+    /// Die gesperrte Tür dieses Portals.
+    Locked(usize),
 }
 
 #[derive(Component)]
@@ -68,30 +75,45 @@ impl Plugin for AimPlugin {
     }
 }
 
-/// Möbel, das ein Strahl zuerst trifft. Türblätter haben keinen Körper und
-/// halten ihn trotzdem auf.
+/// Was ein Strahl zuerst trifft.
+enum Target<'a> {
+    Object(&'a FurnitureBox),
+    Locked(usize),
+}
+
+/// Möbel oder gesperrte Tür, die ein Strahl zuerst trifft. Türblätter haben keinen
+/// Körper und halten ihn trotzdem auf.
 fn target<'a>(
     query: &SpatialQuery,
     bodies: &Query<&ColliderLevel>,
+    faces: &Query<&LockFace>,
     occluders: &Occluders,
     furn: &'a Furnishing,
     eye: Vec3,
     dir: Dir3,
-) -> Option<&'a FurnitureBox> {
+) -> Option<Target<'a>> {
     let hit = first_hit(query, eye, dir, REACH)?;
+    if let Ok(face) = faces.get(hit.body) {
+        // Ihr eigenes Blatt und ihre Zarge gehören dazu.
+        let free = !occluders.door_between(eye, hit.point, Some(face.portal));
+        return free.then_some(Target::Locked(face.portal));
+    }
     // Sonst zählte die Wand dicht neben einem Schrank als Schrank.
     if bodies.get(hit.body).ok()?.layer != Layer::Furniture
-        || occluders.door_between(eye, hit.point)
+        || occluders.door_between(eye, hit.point, None)
     {
         return None;
     }
-    furn.box_at((hit.point * 1000.0).round().as_ivec3().to_array())
+    let at = (hit.point * 1000.0).round().as_ivec3();
+    furn.box_at(at.to_array()).map(Target::Object)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn aim(
     mode: Res<ViewMode>,
     query: SpatialQuery,
     bodies: Query<&ColliderLevel>,
+    faces: Query<&LockFace>,
     occluders: Res<Occluders>,
     furniture: Res<Furniture>,
     cam: Single<&Transform, With<FlyCam>>,
@@ -100,11 +122,12 @@ fn aim(
     let found = (*mode == ViewMode::FirstPerson)
         .then(|| {
             let (eye, dir) = (cam.translation, cam.forward());
-            target(&query, &bodies, &occluders, &furniture.0, eye, dir)
+            target(&query, &bodies, &faces, &occluders, &furniture.0, eye, dir)
         })
         .flatten();
     aim.set_if_neq(match found {
-        Some(b) => Aim::Object(b.object_type.clone()),
+        Some(Target::Object(b)) => Aim::Object(b.object_type.clone()),
+        Some(Target::Locked(portal)) => Aim::Locked(portal),
         None => Aim::Nothing,
     });
 }
@@ -216,7 +239,7 @@ fn show_crosshair(
     for (mut color, mut vis) in &mut dots {
         color.set_if_neq(BackgroundColor(match *aim {
             Aim::Nothing => DOT_IDLE,
-            Aim::Object(_) => DOT_HIT,
+            Aim::Object(_) | Aim::Locked(_) => DOT_HIT,
         }));
         vis.set_if_neq(shown(*mode == ViewMode::FirstPerson));
     }
@@ -231,9 +254,13 @@ fn show_hint(
     if !aim.is_changed() {
         return;
     }
+    let text = match &*aim {
+        Aim::Nothing => Vec::new(),
+        Aim::Object(object_type) => hint_lines(&content.registry, object_type),
+        Aim::Locked(_) => vec![LOCKED.to_owned()],
+    };
     for (mut name, mut vis) in &mut hints {
-        if let Aim::Object(object_type) = &*aim {
-            let text = hint_lines(&content.registry, object_type);
+        if !text.is_empty() {
             name.0.clone_from(&text[0]);
             for mut span in &mut lines {
                 span.0 = text[1..].iter().map(|line| format!("\n{line}")).collect();
@@ -250,6 +277,8 @@ mod tests {
     use crate::doors::tests::drawn_app;
     use crate::doors::{Doors, DoorsPlugin};
     use crate::graybox::segment_hits_box;
+    use crate::locks::Locks;
+    use crate::locks::tests::{beside, door};
     use crate::player::tests::{frames, tap, view_app_with};
     use crate::player::{EYE_HEIGHT, Player};
     use crate::walk_tests::{physics_app, registry, spawn_mini};
@@ -279,12 +308,19 @@ mod tests {
         /// er meldet.
         fn cast(&mut self, rays: Vec<(Vec3, Dir3)>) -> Vec<(Option<RayHit>, Option<String>)> {
             let furn = self.furn.clone();
-            let system = move |query: SpatialQuery, bodies: Query<&ColliderLevel>| {
+            let system = move |query: SpatialQuery,
+                               bodies: Query<&ColliderLevel>,
+                               faces: Query<&LockFace>| {
+                let none = Occluders::default();
                 rays.iter()
                     .map(|&(eye, dir)| {
-                        let found = target(&query, &bodies, &Occluders::default(), &furn, eye, dir);
+                        let found = target(&query, &bodies, &faces, &none, &furn, eye, dir);
                         let hit = first_hit(&query, eye, dir, REACH);
-                        (hit, found.map(|b| b.object.clone()))
+                        let object = found.map(|t| match t {
+                            Target::Object(b) => b.object.clone(),
+                            Target::Locked(portal) => panic!("Portal {portal} gesperrt"),
+                        });
+                        (hit, object)
                     })
                     .collect::<Vec<_>>()
             };
@@ -492,12 +528,16 @@ mod tests {
         let mut hints = world.query_filtered::<(&Visibility, &Text), With<AimHint>>();
         let (hint, name) = hints.single(world).unwrap();
         assert_eq!(*hint, shown(aim != Aim::Nothing), "Hinweis");
-        if let Aim::Object(object_type) = &aim {
+        if aim != Aim::Nothing {
             let name = name.0.clone();
             let mut spans = world.query_filtered::<&TextSpan, With<AimHintLines>>();
             let text = name + &spans.single(world).unwrap().0;
-            let want = hint_lines(&world.resource::<Content>().registry, object_type);
-            assert_eq!(text, want.join("\n"));
+            let registry = &world.resource::<Content>().registry;
+            let want = match &aim {
+                Aim::Object(object_type) => hint_lines(registry, object_type).join("\n"),
+                _ => "Abgeschlossen".to_owned(),
+            };
+            assert_eq!(text, want);
         }
         aim
     }
@@ -549,6 +589,78 @@ mod tests {
             now.rotation.angle_between(eye.rotation) < 0.01 && now.translation == eye.translation
         );
         assert_eq!(shown_aim(&mut app), Aim::Nothing, "zurück im Beobachter");
+    }
+
+    /// An einer gesperrten Tür steht nur „Abgeschlossen“, auch wenn der Blick auf ihrer
+    /// Zarge liegt, und nur bis 2 m. Ohne Sperre hält ihr Blatt den Blick auf, und nach
+    /// einem Möbel bleibt keine Zeile stehen.
+    #[test]
+    fn gesperrte_tuer_meldet_sich() {
+        let mut app = drawn_app();
+        let locks = Locks::new(true, app.world().resource());
+        app.insert_resource(locks);
+        let o = door(&app, "a_stairs_0", "a_flat_1_living");
+        let furn = app.world().resource::<Furniture>().0.clone();
+        let bed = furn.boxes.iter().find(|b| b.object == "a_flat_2_bed");
+        let bed = (vec3(bed.unwrap().min()) + vec3(bed.unwrap().max())) / 2.0;
+        tap(&mut app, KeyCode::Tab);
+        let look = |app: &mut App, foot: Vec3, goal: Vec3| {
+            let dir = goal - foot - Vec3::Y * EYE_HEIGHT;
+            let mut p = app.world_mut().resource_mut::<Player>();
+            p.walk = WalkState::at(foot);
+            (p.prev, p.yaw) = (foot, (-dir.x).atan2(-dir.z).to_degrees());
+            p.pitch = dir.y.atan2(dir.xz().length()).to_degrees();
+            frames(app, 3);
+            shown_aim(app)
+        };
+        let shut = Aim::Locked(o.portal);
+        let at = |depth: f32, along: f32| beside(&o, o.a, depth, along);
+        assert_eq!(
+            (o.a_key.as_str(), o.b_key.as_str()),
+            ("a_flat_1_living", "a_stairs_0")
+        );
+        let hall = |depth: f32| beside(&o, o.b, depth, 0.0);
+        let goal = |along: f32, up: f32| at(0.0, along) + Vec3::Y * up;
+        assert_eq!(look(&mut app, hall(1.2), goal(0.0, 1.0)), shut);
+        // Zarge: neben dem Blatt und darüber. Sie steht 1 cm vor der Fläche, ohne die
+        // Ausnahme hielte sie den Blick auf.
+        let occluders = app.world().resource::<Occluders>().clone();
+        for (along, up) in [(0.475, 1.0), (-0.475, 1.0), (0.0, 2.075)] {
+            let eye = hall(1.2) + Vec3::Y * EYE_HEIGHT;
+            let front = beside(&o, o.b, 0.105, along) + Vec3::Y * up;
+            let to = eye + (front - eye) * 1.2;
+            let name = format!("{along}, {up}");
+            assert!(occluders.door_between(eye, front, None), "{name}");
+            assert!(!occluders.door_between(eye, to, Some(o.portal)), "{name}");
+            assert!(
+                occluders.door_between(eye, to, Some(o.portal + 1)),
+                "{name}"
+            );
+            assert_eq!(look(&mut app, hall(1.2), to), shut, "{name}");
+        }
+        assert_eq!(
+            look(&mut app, hall(2.2), goal(0.0, 1.65)),
+            Aim::Nothing,
+            "zu weit"
+        );
+        // Auf und ab vor dem Bett der Bruchbude und zurück zur Tür.
+        let beside_bed = bed.with_y(0.0) + Vec3::X * 0.9;
+        assert_eq!(look(&mut app, beside_bed, bed), Aim::Object("bed".into()));
+        assert_eq!(look(&mut app, hall(1.2), goal(0.0, 1.0)), shut);
+        tap(&mut app, KeyCode::KeyK);
+        assert_eq!(
+            look(&mut app, hall(1.2), goal(0.0, 1.0)),
+            Aim::Nothing,
+            "ohne Sperre"
+        );
+        tap(&mut app, KeyCode::KeyK);
+        assert_eq!(look(&mut app, hall(1.2), goal(0.0, 1.0)), shut);
+        // Von innen ist sie frei.
+        assert_eq!(
+            look(&mut app, at(1.2, 0.0), goal(0.0, 1.0)),
+            Aim::Nothing,
+            "von innen"
+        );
     }
 
     /// Ein Türblatt hält den Blick auf, wo es steht, zu wie offen. Durch die offene
