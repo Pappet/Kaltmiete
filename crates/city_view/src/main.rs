@@ -29,6 +29,7 @@ mod bridge;
 mod camera;
 mod capture;
 mod colliders;
+mod daylight;
 mod doors;
 mod focus;
 mod frames;
@@ -57,7 +58,7 @@ use std::{
 use bevy::{
     app::ScheduleRunnerPlugin,
     camera::RenderTarget,
-    light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap},
+    light::DirectionalLightShadowMap,
     prelude::*,
     render::{RenderPlugin, render_resource::TextureFormat},
     time::TimeUpdateStrategy,
@@ -77,9 +78,6 @@ use camera::{CamPoint, CamSpec, Follow};
 use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
 use measure::run::MeasurePlugin;
 use recorder::{Recorder, RecorderPlugin};
-
-/// Himmel: hell, damit Kanten der Häuser vor ihm gut zu sehen sind.
-const SKY: Color = Color::srgb(0.70, 0.80, 0.90);
 
 /// Startparameter für `setup`.
 #[derive(Resource)]
@@ -423,7 +421,6 @@ fn main() -> ExitCode {
             min_frames: args.frames,
             started: std::time::Instant::now(),
             covers: args.covers,
-            sky: SKY,
         }));
     }
     if let Some(recorder) = recorder {
@@ -438,15 +435,9 @@ fn main() -> ExitCode {
             slots: args.slots,
         })
         .add_plugins((CityPhysicsPlugin, CityPhysicsDebugPlugin))
-        .insert_resource(ClearColor(SKY))
         // 2048 statt 4096, mit Blick auf 60 FPS auf der integrierten
         // Radeon 890M; für die Graubox reicht die Auflösung.
         .insert_resource(DirectionalLightShadowMap { size: 2048 })
-        .insert_resource(GlobalAmbientLight {
-            color: light::AMBIENT_COLOR,
-            brightness: light::AMBIENT_BRIGHTNESS,
-            ..default()
-        })
         .insert_resource(Sim(sim))
         .insert_resource(locks::Locks::new(args.locks, &content))
         .insert_resource(content)
@@ -458,6 +449,7 @@ fn main() -> ExitCode {
             keys::KeysPlugin,
             focus::FocusPlugin,
             aim::AimPlugin,
+            daylight::DaylightPlugin,
             doors::DoorsPlugin,
             locks::LocksPlugin,
             player::PlayerPlugin {
@@ -559,37 +551,9 @@ fn setup(
     );
     commands.insert_resource(cut);
     commands.insert_resource(light);
+    commands.insert_resource(daylight::Rooms(rooms));
 
-    // Sonne steil aus Westsüdwest, nicht achsparallel, damit Wände beider
-    // Richtungen verschieden hell sind und Schatten in die Räume fallen.
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 4_000.0,
-            shadow_maps_enabled: start.args.shadows,
-            ..default()
-        },
-        Transform::from_xyz(-28.0, 80.0, 18.0).looking_at(Vec3::new(0.0, 0.0, 0.0), Vec3::Y),
-        // Das ganze Viertel (etwa 66 × 46 m) liegt aus jedem Kamerapunkt
-        // innerhalb von 180 m; zwei Stufen reichen.
-        CascadeShadowConfigBuilder {
-            num_cascades: 2,
-            minimum_distance: 0.5,
-            first_cascade_far_bound: 60.0,
-            maximum_distance: 180.0,
-            ..default()
-        }
-        .build(),
-    ));
-    // Schwaches Gegenlicht aus Nordost ohne Schatten, damit Nordwände
-    // (Hofseite, Südseite der Straße) nicht nur vom Umgebungslicht leben.
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 1_200.0,
-            shadow_maps_enabled: false,
-            ..default()
-        },
-        Transform::from_xyz(20.0, 30.0, -40.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
+    daylight::spawn(&mut commands, start.args.shadows);
 
     let msaa = match start.args.msaa {
         1 => Msaa::Off,

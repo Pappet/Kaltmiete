@@ -17,7 +17,8 @@
 //!   ≠ 0. `main` prüft nach dem Ende zusätzlich, ob jede Datei existiert
 //!   (ein Render-Fehler beendet Bevy sonst mit Exit 0 ohne Bild).
 //! - Grobprüfung (Entwurf §2.5): Zeigen weniger als [`MIN_CONTENT_SHARE`]
-//!   der Pixel etwas anderes als den Himmel, endet das Programm nach der
+//!   der Pixel etwas anderes als den Himmel (`ClearColor` zum Zeitpunkt des
+//!   Bildes), endet das Programm nach der
 //!   Serie mit Exit-Code ≠ 0. Das Bild bleibt zur Ansicht liegen.
 
 use std::{
@@ -112,8 +113,6 @@ pub struct CaptureRequest {
     pub started: Instant,
     /// Decken in den Aufnahmen des Beobachters (`--decken`).
     pub covers: bool,
-    /// Hintergrundfarbe (`ClearColor`) für die Grobprüfung.
-    pub sky: Color,
 }
 
 /// Anteil der Pixel, die nicht die Farbe `sky` haben (±[`SKY_TOLERANCE`] je
@@ -249,6 +248,7 @@ fn run_shots(
     mut follow: ResMut<Follow>,
     mut cams: Query<(&mut FlyCam, &mut Transform, &mut Projection)>,
     mut doors: ResMut<Doors>,
+    clear: Res<ClearColor>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(shot) = request.shots.get(state.index) else {
@@ -351,7 +351,9 @@ fn run_shots(
         frames.0,
         request.started.elapsed()
     );
-    let (t0, sky, path) = (request.started, request.sky, shot.path.clone());
+    // Der Himmel folgt der Uhr. Sie steht seit mehreren Frames, er gehört also schon
+    // zu diesem Zeitpunkt.
+    let (t0, sky, path) = (request.started, clear.0, shot.path.clone());
     commands
         .spawn(screenshot)
         .observe(save_to_disk(shot.path.clone()))

@@ -440,6 +440,12 @@ impl Doors {
             .collect();
         Self { all, ..default() }
     }
+
+    /// Fuß des Spielers in First-Person, oder dessen, aus dessen Augen eine Aufnahme
+    /// ist. Gilt nach [`update`] für den laufenden Frame.
+    pub fn player(&self) -> Option<Vec3> {
+        self.player
+    }
 }
 
 /// Türen; braucht Takt, Szene und Spieler.

@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use bevy::{
     asset::RenderAssetUsages,
+    camera::visibility::RenderLayers,
     light::NotShadowCaster,
     math::Affine3A,
     mesh::{Indices, PrimitiveTopology},
@@ -28,6 +29,7 @@ use city_graybox::lit::{LitFace, lit_faces};
 use city_graybox::windows::{panes, view_boxes};
 use city_graybox::{BoxKind, GrayBox, Graybox, PlanRect, Space};
 
+use crate::daylight::LightMode;
 use crate::light::LightMap;
 
 /// Darstellungsart: [`BoxKind`] plus die Art der Außenzone bei Böden.
@@ -74,6 +76,12 @@ impl Look {
 
     const fn is_cover(self) -> bool {
         matches!(self, Look::Ceiling | Look::Roof)
+    }
+
+    /// Wirft das Teil Schatten, auch wenn der Schnitt es verbirgt? Scheiben werfen
+    /// nie einen, und Türen stecken in den Wänden.
+    const fn keeps_shadow(self) -> bool {
+        !matches!(self, Look::Glass | Look::Door)
     }
 }
 
@@ -532,23 +540,49 @@ pub fn cut_keys(keys: Res<ButtonInput<KeyCode>>, mut cut: ResMut<ViewCut>) {
     }
 }
 
+/// Ebene der Teile, die der Schnitt aus dem Bild nimmt und die trotzdem Schatten
+/// werfen. Die Sonne leuchtet auch auf sie ([`crate::daylight::Sun`]), die Kamera
+/// zeigt nur Ebene 0.
+pub const SHADOW_LAYER: usize = 1;
+
 /// Setzt die Sichtbarkeit nach dem Schnitt.
-pub fn apply_cut(cut: Res<ViewCut>, mut parts: Query<(&GrayPart, &mut Visibility)>) {
-    if !cut.is_changed() {
+///
+/// Am Tag ([`LightMode::Day`]) werfen verborgene Decken und Stockwerke weiter
+/// Schatten, sonst schiene die Sonne durch das fehlende Dach auf jeden Boden. Im
+/// Arbeitslicht soll sie das.
+pub fn apply_cut(
+    mut commands: Commands,
+    cut: Res<ViewCut>,
+    mode: Res<LightMode>,
+    mut parts: Query<(Entity, &GrayPart, &mut Visibility, Option<&RenderLayers>)>,
+) {
+    if !cut.is_changed() && !mode.is_changed() {
         return;
     }
-    info!(
-        "Schnitt: {}{}",
-        cut.label(),
-        if cut.covers { ", mit Decken" } else { "" }
-    );
-    for (part, mut vis) in &mut parts {
-        let want = if cut.shows(part) {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        vis.set_if_neq(want);
+    if cut.is_changed() {
+        info!(
+            "Schnitt: {}{}",
+            cut.label(),
+            if cut.covers { ", mit Decken" } else { "" }
+        );
+    }
+    for (entity, part, mut vis, layers) in &mut parts {
+        let shown = cut.shows(part);
+        let shadow = !shown && *mode == LightMode::Day && part.look.keeps_shadow();
+        vis.set_if_neq(match shown || shadow {
+            true => Visibility::Inherited,
+            false => Visibility::Hidden,
+        });
+        match (shadow, layers.is_some()) {
+            (true, false) => {
+                let shadow_only = RenderLayers::layer(SHADOW_LAYER);
+                commands.entity(entity).insert(shadow_only);
+            }
+            (false, true) => {
+                commands.entity(entity).remove::<RenderLayers>();
+            }
+            _ => {}
+        }
     }
 }
 

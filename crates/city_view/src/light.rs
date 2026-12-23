@@ -117,10 +117,6 @@ impl LightMap {
     ///
     /// Größe und Format bleiben gleich. Bevy schreibt dann in dieselbe Textur
     /// (`GpuImage::prepare_asset`), und kein Material wird neu gebaut.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "das Spiel zeigt noch das Umgebungslicht")
-    )]
     pub fn paint(
         &self,
         images: &mut Assets<Image>,
@@ -257,4 +253,4 @@ fn ambient_reflection(material: &StandardMaterial) -> LinearRgba {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

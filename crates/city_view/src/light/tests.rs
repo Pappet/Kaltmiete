@@ -41,6 +41,7 @@ use crate::agents::{AgentsPlugin, Capsules};
 use crate::args::Args;
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim};
 use crate::camera::{CamPoint, FlyCam, named_points};
+use crate::daylight::DaylightPlugin;
 use crate::doors::{DoorsPlugin, Leaf};
 use crate::furniture::Furniture;
 use crate::graybox::{GrayPart, Look, ViewCut, segment_hits_box};
@@ -121,7 +122,7 @@ fn uv_liegt_auf_der_mitte_des_texels() {
 }
 
 /// `mini` ab `at` mit allem, was `setup` und die Kapseln anlegen, ohne zu zeichnen.
-fn town(at: SimTime, scale: TimeScale) -> App {
+pub(crate) fn town(at: SimTime, scale: TimeScale) -> App {
     view_app_with(60.0, false, false, |app| {
         // `setup` bringt seine eigene Kamera mit.
         let mut cams = app.world_mut().query_filtered::<Entity, With<FlyCam>>();
@@ -140,7 +141,7 @@ fn town(at: SimTime, scale: TimeScale) -> App {
                 args: Args::default(),
                 cam: CamPoint::looking(Vec3::new(50.0, 60.0, 50.0), Vec3::ZERO),
             })
-            .add_plugins((DoorsPlugin, AgentsPlugin))
+            .add_plugins((DoorsPlugin, AgentsPlugin, DaylightPlugin))
             .add_systems(
                 Startup,
                 (crate::setup, crate::hud::spawn, crate::furniture::spawn).chain(),
@@ -382,7 +383,7 @@ impl Studio {
                 // Die Render-Welt bleibt so nach jedem Frame lesbar.
                 .disable::<PipelinedRenderingPlugin>(),
         )
-        .insert_resource(ClearColor(crate::SKY))
+        .insert_resource(ClearColor(crate::daylight::SKY_DAY))
         .insert_resource(ambient)
         .init_resource::<Captured>()
         .add_systems(Update, graybox::apply_cut);
