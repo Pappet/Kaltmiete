@@ -37,7 +37,7 @@ pub enum Look {
     Courtyard,
     /// Gelände unter dem Viertel (kein Teil der Graubox).
     Ground,
-    /// Türblatt (`doors`, kein Teil der Graubox).
+    /// Tür (`doors`, kein Teil der Graubox).
     Door,
 }
 
@@ -56,7 +56,7 @@ impl Look {
             Look::Sidewalk => Color::srgb(0.60, 0.60, 0.58),
             Look::Courtyard => Color::srgb(0.46, 0.58, 0.36),
             Look::Ground => Color::srgb(0.33, 0.38, 0.30),
-            Look::Door => Color::srgb(0.46, 0.31, 0.19),
+            Look::Door => Color::srgb(0.74, 0.52, 0.32),
         }
     }
 

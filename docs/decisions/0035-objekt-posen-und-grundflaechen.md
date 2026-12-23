@@ -203,9 +203,10 @@ ganzen mm; `city_physics` baut daraus Avian-Kollider, `city_view` legt je
 - `city_view` bündelt alle Teile eines (Gebäude, Stockwerk, Schicht) in
   einen Verbund-Kollider; Schichten sind Gebäude (mit Rampen), Decken und
   Dächer (`ColliderKind::Cover`, seit #137) und Möbel. Ein Strahl liefert dann
-  nur diesen Körper, nicht das getroffene Möbel. Wie 3.8 den Hinweis im Fadenkreuz („Bett: Schlafen“)
-  auflöst, ist offen: Möbel als eigene Kind-Kollider mit Schlüssel, oder der
-  Treffpunkt wird über `Furnishing.boxes` nachgeschlagen.
+  nur diesen Körper, nicht das getroffene Möbel. Das Möbel für den Hinweis im
+  Fadenkreuz nennt der Treffpunkt: `Furnishing::box_at` sucht den nächsten
+  Quader, höchstens 5 mm entfernt (Issue #123). Eigene Kind-Kollider je Möbel
+  braucht es dafür nicht.
 - `mini`: 612 Kollider (327 Gebäude, 85 Decken und Dächer, 14 Rampen,
   186 Möbel).
 

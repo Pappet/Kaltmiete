@@ -507,7 +507,8 @@ fn setup(
             levels: Vec::new(),
         },
     );
-    commands.insert_resource(doors::Doors::new(def, layout, &gb));
+    let doors = doors::Doors::new(def, layout, &gb);
+    doors::spawn(&mut commands, &mut meshes, &mut materials, doors, &cut);
     commands.insert_resource(cut);
 
     // Sonne steil aus Westsüdwest, nicht achsparallel, damit Wände beider

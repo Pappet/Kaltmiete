@@ -127,8 +127,14 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
 - Sichtfeld fest **85° waagerecht bei 16:9** (54,5° senkrecht). Der Projektplan
   will 80–90° einstellbar; das kommt mit einem Einstellungsmenü.
 - Ohne Fokus ist der Zeiger frei und die Eingabe null.
-- Türen stehen offen (Schlösser und Türblätter folgen in 3.8 und 4.1). Bewohner
-  haben keine Kollision, man läuft durch sie hindurch.
+- Türblätter sind **nur Bild**, ohne Kollision (Issue #123). Eine Tür öffnet, wenn
+  der Spieler oder ein Bewohner 0,9 m vor ihr ist, schwingt in 0,25 s vom
+  Gehenden weg und schließt 2 s nach dem Letzten (Echtzeit). Ladeneingänge haben
+  Schiebetüren. Schlösser fehlen noch. Bewohner haben keine Kollision, man läuft
+  durch sie hindurch.
+- Das Fadenkreuz nennt das Möbel bis 2 m vor dem Auge und seine Interaktionen.
+  Sie sind grau, weil es noch keinen Spieler-Agenten gibt. Wände und geschlossene
+  Türen halten den Blick auf.
 
 **Vorläufig, bis Peter es begangen hat:** Treppenloch, Podestkante und oberer
 Treppenlauf haben kein Geländer. Der Spieler **fällt bis zu 3 m, ohne Schaden**.

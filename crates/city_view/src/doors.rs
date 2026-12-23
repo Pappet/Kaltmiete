@@ -9,22 +9,24 @@
 //!   Spieler.
 //! - **Zu** geht sie [`CLOSE_AFTER`] Echtsekunden, nachdem das Feld frei ist, auch
 //!   in Pause und Zeitraffer.
-//! - Sie schwingt vom Gehenden **weg** ([`DoorState::step`]).
+//! - Sie schwingt vom Gehenden **weg** ([`DoorState::step`]). Schwingt sie gerade,
+//!   weicht sie dem Spieler schon aus größerem Abstand aus ([`EARLY`]).
 //! - Zwischen zwei Frames zählt die Strecke, denn bei 120× geht ein Bewohner etwa
 //!   3 m je Frame ([`Walker`]).
 //! - Eine geschlossene Tür verdeckt Namensschilder und den Strahl des Fadenkreuzes
 //!   wie eine Wand (`Occluders::doors`).
 
 use std::collections::BTreeMap;
+use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 use city_content::{AccessRule, DistrictDef, DistrictLayout, PortalKind, UnitKind};
 use city_core::{AgentId, PlaceId};
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
-use city_graybox::{Graybox, Opening};
+use city_graybox::{Graybox, Opening, WallAxis};
 
 use crate::bridge::{BridgeSet, Clockwork, CurrentScene};
-use crate::graybox::{GrayPart, Look, Occluders, segment_hits_box};
+use crate::graybox::{Cuboid, GrayPart, Look, Occluders, ViewCut, cuboids_mesh, segment_hits_box};
 use crate::player::{Player, ViewMode};
 
 /// So lange bleibt eine Tür offen, nachdem ihr Feld frei ist (Echtsekunden).
@@ -34,12 +36,26 @@ pub const SWING_TIME: f32 = 0.25;
 /// Ab diesem Anteil ist ein Blatt aus dem Weg: Bei 60° liegt es neben der Mitte
 /// der Öffnung.
 const CLEAR: f32 = 2.0 / 3.0;
+/// So nah muss der Spieler einer schwingenden Tür kommen, damit sie ihm ausweicht
+/// (Meter bis zur Mitte der Öffnung).
+const EARLY: f32 = 1.6;
 /// Weiter kommt niemand gehend in einem Frame (Meter): Bei 120× und 30 Bildern/s
 /// sind es bis zu 7,7 m. Darüber war es ein Sprung
 /// (Tram, „Max“), und nur das Ziel zählt.
 const MAX_STEP: f32 = 8.0;
 /// Weniger offen verdeckt eine Tür, was dahinter liegt.
 const HIDES_BELOW: f32 = 0.5;
+
+/// Türblatt: Breite, Höhe und Dicke (Meter). Auch ganz offen bleibt es im
+/// möbelfreien Feld von 0,9 m.
+const LEAF_WIDTH: f32 = 0.9;
+const LEAF_HEIGHT: f32 = 2.05;
+const LEAF_THICKNESS: f32 = 0.04;
+/// Zarge: füllt den Rest der Öffnung und steht so weit aus der Wand vor.
+const FRAME_WIDTH: f32 = 0.05;
+const FRAME_DEPTH: f32 = 0.22;
+/// Hell, damit die Zarge sich vom Blatt und von der Wand abhebt.
+const FRAME_COLOR: Color = Color::srgb(0.93, 0.91, 0.86);
 
 /// Fuß eines Gehenden im letzten und in diesem Frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,19 +88,19 @@ fn field(o: &Opening) -> (Vec3, Vec3) {
     (Vec3::new(x0, y - 1.0, z0), Vec3::new(x1, y + 1.0, z1))
 }
 
+/// Auf welcher Seite der Tür dieser Fuß steht.
+fn side_of(o: &Opening, foot: Vec3) -> DoorSide {
+    if o.from_to(city_core::Vec3::new(foot.x, foot.y, foot.z)).0 == o.a {
+        DoorSide::A
+    } else {
+        DoorSide::B
+    }
+}
+
 /// Berührt der Gehende das Feld der Tür? Dann die Seite, von der er kommt.
 pub fn enters(o: &Opening, w: &Walker) -> Option<DoorSide> {
     let (min, max) = field(o);
-    segment_hits_box(w.from, w.to, min, max).then(|| {
-        let here = o
-            .from_to(city_core::Vec3::new(w.from.x, w.from.y, w.from.z))
-            .0;
-        if here == o.a {
-            DoorSide::A
-        } else {
-            DoorSide::B
-        }
-    })
+    segment_hits_box(w.from, w.to, min, max).then(|| side_of(o, w.from))
 }
 
 /// Wer eine Tür in diesem Frame offen hält.
@@ -190,6 +206,97 @@ pub struct Door {
     hides: bool,
 }
 
+impl Door {
+    /// Öffnet der Spieler diese Tür?
+    ///
+    /// Schwingt sie gerade, zählt er schon ab [`EARLY`], wenn er auf sie zugeht.
+    /// Sonst träfe ihn beim Rennen ein Blatt, das auf seiner Seite schließt oder
+    /// für einen Entgegenkommenden aufgeht.
+    fn for_player(&self, w: &Walker) -> Option<Entry> {
+        let o = &self.opening;
+        let c = o.center();
+        let ahead = Vec3::new(c.x, c.y, c.z) - w.from;
+        let way = w.to - w.from;
+        let moving = self.state.swing != self.state.target;
+        let early = moving
+            && ahead.length() <= EARLY
+            && way.dot(ahead) > 0.7 * way.length() * ahead.length();
+        let side = enters(o, w).or_else(|| early.then(|| side_of(o, w.from)))?;
+        let stood = Walker {
+            from: w.from,
+            to: w.from,
+        };
+        Some(Entry {
+            side,
+            leads: enters(o, &stood).is_none(),
+        })
+    }
+
+    /// Richtung der Wand (Welt) und quer dazu von `a` nach `b`.
+    fn axes(&self) -> (Vec3, Vec3) {
+        let (along, across) = match self.opening.edge.axis {
+            WallAxis::AlongX => (Vec3::X, Vec3::Z),
+            WallAxis::AlongZ => (Vec3::Z, Vec3::X),
+        };
+        let sign = if self.opening.a_first { 1.0 } else { -1.0 };
+        (along, across * sign)
+    }
+
+    /// Lage des Blatts. Das Mesh reicht vom Band aus nach +X ([`leaf_mesh`]). Eine
+    /// Drehtür dreht sich um das Band. Eine Schiebetür fährt in die Wand: Sie
+    /// wird schmaler, denn im Wandstück daneben sitzt später ein Schaufenster.
+    fn leaf(&self) -> Transform {
+        let (along, across) = self.axes();
+        let c = self.opening.center();
+        let hinge = Vec3::new(c.x, c.y, c.z) - along * (LEAF_WIDTH / 2.0);
+        let angle = if self.sliding {
+            0.0
+        } else {
+            self.state.swing * FRAC_PI_2
+        };
+        let dir = along * angle.cos() + across * angle.sin();
+        // Ein Blatt der Breite null hätte keine Normalen; offen ist es verborgen.
+        let width = if self.sliding {
+            (1.0 - self.state.open()).max(0.01)
+        } else {
+            1.0
+        };
+        Transform::from_translation(hinge)
+            .with_rotation(Quat::from_rotation_y((-dir.z).atan2(dir.x)))
+            .with_scale(Vec3::new(width, 1.0, 1.0))
+    }
+
+    /// Ist das Blatt bei diesem Schnitt zu sehen?
+    fn leaf_shown(&self, cut: &ViewCut) -> bool {
+        cut.shows(&self.part) && !(self.sliding && self.state.open() == 1.0)
+    }
+
+    /// Zarge: zwei Pfosten und ein Riegel.
+    fn frame(&self) -> [Cuboid; 3] {
+        let (along, across) = self.axes();
+        let across = across.abs();
+        let c = self.opening.center();
+        let c = Vec3::new(c.x, c.y, c.z);
+        let half = LEAF_WIDTH / 2.0;
+        let bar = |from: f32, to: f32, bottom: f32, top: f32| {
+            let deep = across * (FRAME_DEPTH / 2.0);
+            let min = c + along * from + Vec3::Y * bottom - deep;
+            let max = c + along * to + Vec3::Y * top + deep;
+            [min.to_array(), max.to_array()]
+        };
+        [
+            bar(-half - FRAME_WIDTH, -half, 0.0, LEAF_HEIGHT),
+            bar(half, half + FRAME_WIDTH, 0.0, LEAF_HEIGHT),
+            bar(
+                -half - FRAME_WIDTH,
+                half + FRAME_WIDTH,
+                LEAF_HEIGHT,
+                LEAF_HEIGHT + FRAME_WIDTH,
+            ),
+        ]
+    }
+}
+
 /// Alle Türen, in der Reihenfolge der Portale.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Doors {
@@ -238,11 +345,102 @@ impl Plugin for DoorsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Occluders>().add_systems(
             Update,
-            update
+            (
+                update.before(crate::hud::place_labels),
+                draw.after(crate::graybox::apply_cut),
+            )
+                .chain()
                 .run_if(resource_exists::<Doors>)
-                .after(BridgeSet::Scene)
-                .before(crate::hud::place_labels),
+                .after(BridgeSet::Scene),
         );
+    }
+}
+
+/// Blatt der Tür mit dieser Nummer in [`Doors::all`].
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Leaf(usize);
+
+/// Ein gemeinsames Mesh: vom Band aus nach +X, auf dem Boden stehend.
+fn leaf_mesh() -> Mesh {
+    let t = LEAF_THICKNESS / 2.0;
+    cuboids_mesh(&[[[0.0, 0.0, -t], [LEAF_WIDTH, LEAF_HEIGHT, t]]])
+}
+
+/// Türen des Viertels: je Tür ein Blatt, je Gebäude und Stockwerk ein Mesh mit
+/// den Zargen. Die Sichtbarkeit setzen [`draw`] und `graybox::apply_cut`.
+pub fn spawn(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    doors: Doors,
+    cut: &ViewCut,
+) {
+    let mut paint = |base_color| {
+        materials.add(StandardMaterial {
+            base_color,
+            perceptual_roughness: 0.8,
+            reflectance: 0.2,
+            ..default()
+        })
+    };
+    let (wood, frame_paint) = (paint(Look::Door.color()), paint(FRAME_COLOR));
+    let visibility = |on: bool| {
+        if on {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        }
+    };
+    let mesh = meshes.add(leaf_mesh());
+    let mut frames: BTreeMap<_, Vec<Cuboid>> = BTreeMap::new();
+    for (i, door) in doors.all.iter().enumerate() {
+        let (a, b) = (&door.opening.a_key, &door.opening.b_key);
+        commands.spawn((
+            Name::new(format!("tür {a} {b}")),
+            Leaf(i),
+            Mesh3d(mesh.clone()),
+            MeshMaterial3d(wood.clone()),
+            door.leaf(),
+            visibility(door.leaf_shown(cut)),
+        ));
+        let key = (door.part.building.clone(), door.part.floor);
+        frames.entry(key).or_default().extend(door.frame());
+    }
+    for ((building, floor), boxes) in frames {
+        let part = GrayPart {
+            building,
+            floor,
+            look: Look::Door,
+        };
+        commands.spawn((
+            Name::new(format!(
+                "zargen {} {floor}",
+                part.building.as_deref().unwrap_or("aussen")
+            )),
+            Mesh3d(meshes.add(cuboids_mesh(&boxes))),
+            MeshMaterial3d(frame_paint.clone()),
+            visibility(cut.shows(&part)),
+            part,
+        ));
+    }
+    commands.insert_resource(doors);
+}
+
+/// Lage und Sichtbarkeit der Blätter. Sie tragen kein `GrayPart`, denn eine
+/// offene Schiebetür ist auch auf einem gezeigten Stockwerk verborgen.
+pub fn draw(
+    doors: Res<Doors>,
+    cut: Res<ViewCut>,
+    mut leaves: Query<(&Leaf, &mut Transform, &mut Visibility)>,
+) {
+    for (leaf, mut transform, mut vis) in &mut leaves {
+        let door = &doors.all[leaf.0];
+        transform.set_if_neq(door.leaf());
+        vis.set_if_neq(if door.leaf_shown(&cut) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 
@@ -277,16 +475,7 @@ pub fn update(
         let o = &door.opening;
         // Der Spieler zuerst: Kommt ihm jemand entgegen, weicht das Blatt ihm aus.
         let entry = player
-            .and_then(|w| {
-                let stood = Walker {
-                    from: w.from,
-                    to: w.from,
-                };
-                Some(Entry {
-                    side: enters(o, &w)?,
-                    leads: enters(o, &stood).is_none(),
-                })
-            })
+            .and_then(|w| door.for_player(&w))
             .or_else(|| {
                 let side = walkers.iter().find_map(|w| enters(o, w))?;
                 Some(Entry { side, leads: false })
@@ -329,11 +518,10 @@ mod tests {
     use super::*;
     use crate::args::Args;
     use crate::camera::Follow;
-    use crate::graybox::ViewCut;
     use crate::player::tests::{frames, tap, view_app_with};
     use crate::walk_tests::registry;
+    use bevy::ecs::system::RunSystemOnce;
     use city_core::{SimTime, TimeScale};
-    use city_graybox::WallAxis;
     use city_physics::prelude::walk::WalkState;
     use city_sim::scheduler::AgentIndex;
     use city_sim::{Body, SimWorld};
@@ -722,5 +910,237 @@ mod tests {
             frames(&mut app, 20);
             assert!(!blocks(&app, o, None), "{} | {}", o.a_key, o.b_key);
         }
+    }
+
+    /// Ecken des Blatts auf dem Boden (Welt).
+    fn corners(leaf: &Transform) -> [Vec3; 4] {
+        let t = LEAF_THICKNESS / 2.0;
+        [(0.0, -t), (0.0, t), (LEAF_WIDTH, -t), (LEAF_WIDTH, t)]
+            .map(|(x, z)| leaf.transform_point(Vec3::new(x, 0.0, z)))
+    }
+
+    /// Abstand eines Punkts zur Fläche des Blatts (Meter).
+    fn off_leaf(leaf: &Transform, p: Vec3) -> f32 {
+        let q = leaf.to_matrix().inverse().transform_point3(p);
+        let t = LEAF_THICKNESS / 2.0;
+        let beside = Vec2::new(
+            (q.x - LEAF_WIDTH).max(-q.x).max(0.0),
+            (q.z.abs() - t).max(0.0),
+        );
+        beside.length()
+    }
+
+    /// Jedes Blatt füllt geschlossen seine Öffnung und bleibt beim Schwingen im
+    /// Feld vor der Tür: Es berührt kein Möbel und keine Treppe. Offen steht es auf
+    /// der Seite, zu der der Gehende will.
+    #[test]
+    fn blatt_schwingt_im_freien_feld() {
+        let reg = registry();
+        let (gb, furn) = city_graybox::furnish_registry(&reg, "mini").unwrap();
+        for mut door in mini().all {
+            let o = door.opening.clone();
+            let name = format!("{} | {}", o.a_key, o.b_key);
+            let (min, max) = field(&o);
+            for (side, there) in [(DoorSide::A, o.b), (DoorSide::B, o.a)] {
+                for open in 0..=20_u8 {
+                    let share = f32::from(open) / 20.0;
+                    door.state.swing = away(side) * share;
+                    let points = corners(&door.leaf());
+                    for p in points {
+                        let inside = p.cmpge(min - 0.001).all() && p.cmple(max + 0.001).all();
+                        assert!(inside, "{name}: {p} bei {share}");
+                    }
+                    if door.sliding {
+                        continue;
+                    }
+                    let tip = (points[2] + points[3]) / 2.0;
+                    let at = o.from_to(city_core::Vec3::new(tip.x, tip.y, tip.z)).0;
+                    assert!(share < 0.05 || at == there, "{name}: falsche Seite");
+                    let mm = points.map(|p| (p * 1000.0).round().as_ivec3());
+                    let lo = mm.into_iter().reduce(IVec3::min).unwrap() + 1;
+                    let hi = mm.into_iter().reduce(IVec3::max).unwrap() - 1;
+                    for b in furn.boxes.iter().filter(|b| b.floor == o.floor) {
+                        let gap = (b.min_mm[0] - hi.x)
+                            .max(lo.x - b.max_mm[0])
+                            .max(b.min_mm[2] - hi.z)
+                            .max(lo.z - b.max_mm[2]);
+                        assert!(gap >= 0, "{name}: {} im Weg", b.object);
+                    }
+                    for s in gb.stairs.iter().filter(|s| s.floor == o.floor) {
+                        let f = s.footprint;
+                        let apart = f.x1 <= lo.x || hi.x <= f.x0 || f.y1 <= lo.z || hi.z <= f.y0;
+                        assert!(apart, "{name}: Treppe im Weg");
+                    }
+                }
+            }
+            door.state.swing = 0.0;
+            let [from, _, to, _] = corners(&door.leaf());
+            let mid = (from + to) / 2.0;
+            assert!(mid.distance(near(&o, 0.0, 0.0)) < 0.03, "{name}: {mid}");
+        }
+    }
+
+    /// Wege eines Spielers durch eine Tür, von der Seite `a`: gerade und schräg,
+    /// mittig und am Rahmen, und an der Wand entlang. Je Weg Anfang, Knick, Ende
+    /// als (quer zur Mitte, Tiefe).
+    fn paths() -> Vec<[Vec2; 3]> {
+        let mut out = Vec::new();
+        for x in [-0.2, -0.1, 0.0, 0.1, 0.2] {
+            for degrees in [-40.0_f32, -30.0, -15.0, 0.0, 15.0, 30.0, 40.0] {
+                let dir = Vec2::new(degrees.to_radians().sin(), degrees.to_radians().cos());
+                let mid = Vec2::new(x, 0.0);
+                out.push([mid - dir * 2.0, mid, mid + dir * 1.5]);
+            }
+            for side in [-1.0, 1.0] {
+                let turn = Vec2::new(x, -0.42);
+                out.push([Vec2::new(2.0 * side, -0.42), turn, Vec2::new(x, 1.5)]);
+            }
+        }
+        out
+    }
+
+    /// Geht einen Weg mit `speed` und gibt den kleinsten Abstand vom Auge zum Blatt
+    /// zurück und wie weit die Tür offen ist, wenn die Kapsel die Wandlinie
+    /// erreicht. Der Fuß springt mit 64 Hz, das Auge gleitet bis zu einen Schritt
+    /// dahinter, die Tür rechnet je Frame.
+    fn walk(door: &Door, path: [Vec2; 3], speed: f32, hz: f32, phase: f32) -> (f32, f32) {
+        const STEP: f32 = 1.0 / 64.0;
+        let mut door = door.clone();
+        let (first, second) = (path[0].distance(path[1]), path[1].distance(path[2]));
+        let sign = if door.opening.a_first { 1.0 } else { -1.0 };
+        let at = |t: f32| {
+            let way = (speed * t).max(0.0);
+            let p = if way < first {
+                path[0].lerp(path[1], way / first)
+            } else {
+                path[1].lerp(path[2], ((way - first) / second).min(1.0))
+            };
+            (p, near(&door.opening, p.y * sign, p.x))
+        };
+        let (mut least, mut open, mut arrived) = (f32::MAX, None, false);
+        let mut last = at(0.0).1;
+        for frame in 0..(((first + second) / speed + STEP) * hz) as u32 {
+            let t = (frame as f32 + phase) / hz;
+            let (p, foot) = at((t / STEP).floor() * STEP);
+            let w = Walker {
+                from: last,
+                to: foot,
+            };
+            let entry = door.for_player(&w);
+            last = foot;
+            // Bis er das Feld betritt, wartet die Tür in ihrer Lage.
+            arrived |= entry.is_some();
+            if arrived {
+                door.state.step(entry, 1.0 / hz);
+            }
+            // Durch ein Blatt, das schon still steht, geht man (ohne Kollision)
+            // höchstens selbst.
+            if door.state.swing != door.state.target {
+                least = least.min(off_leaf(&door.leaf(), at(t - STEP).1));
+            }
+            if p.y >= 0.0 && open.is_none() {
+                open = Some(door.state.open());
+            }
+        }
+        (least, open.unwrap())
+    }
+
+    /// Gehend und rennend, auch bei 1:15, kommt ein schwingendes Blatt dem Auge nie
+    /// nahe: wenn die Tür zu ist, wenn sie auf der Seite des Spielers schließt und
+    /// wenn sie dort gerade für einen Entgegenkommenden aufgeht.
+    #[test]
+    fn nichts_schwingt_ins_gesicht() {
+        let door = mini().all.into_iter().find(|d| !d.sliding).unwrap();
+        let mut states = vec![("zu", 0.0, 0.0)];
+        for swing in 1..20_u8 {
+            // Auf der Seite des Spielers.
+            let swing = -f32::from(swing) / 20.0;
+            states.push(("schließt", swing, 0.0));
+            states.push(("öffnet für einen anderen", swing, -1.0));
+        }
+        let mut worst: BTreeMap<&str, (f32, f32, String)> = BTreeMap::new();
+        for (name, swing, target) in states {
+            let mut door = door.clone();
+            (door.state.swing, door.state.target) = (swing, target);
+            for speed in [1.5, 1.875, 3.0, 3.75] {
+                for hz in [30.0, 60.0, 144.0] {
+                    for (path, phase) in paths().iter().flat_map(|p| [(p, 0.0), (p, 0.5)]) {
+                        let (least, open) = walk(&door, *path, speed, hz, phase);
+                        let w = worst.entry(name).or_insert((f32::MAX, 1.0, String::new()));
+                        if least < w.0 {
+                            w.0 = least;
+                            w.2 = format!("Schwung {swing}, {speed} m/s, {hz} Bilder/s, {path:?}");
+                        }
+                        w.1 = w.1.min(open);
+                    }
+                }
+            }
+        }
+        for (name, (least, open, at)) in &worst {
+            eprintln!("{name}: Auge–Blatt {least:.3} m, offen {open:.2} an der Wandlinie; {at}");
+        }
+        for (least, _, at) in worst.values() {
+            assert!(*least > 0.05, "{least} m: {at}");
+        }
+        assert!(worst["zu"].1 > 0.5, "zu spät: {}", worst["zu"].1);
+    }
+
+    /// Im Bild: 60 Blätter und ihre Zargen. Der Stockwerk-Schnitt nimmt die Türen
+    /// darüber mit, und eine offene Schiebetür ist weg.
+    #[test]
+    fn schnitt_und_schiebetueren_im_bild() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>();
+        let cut = |floor| ViewCut {
+            floor,
+            covers: false,
+            levels: vec![-1, 0, 1, 2, 3],
+        };
+        let mut opened = mini();
+        for door in &mut opened.all {
+            door.state.settle(entry(DoorSide::A));
+        }
+        let first = cut(Some(1));
+        let spawn = move |mut commands: Commands,
+                          mut meshes: ResMut<Assets<Mesh>>,
+                          mut materials: ResMut<Assets<StandardMaterial>>| {
+            super::spawn(&mut commands, &mut meshes, &mut materials, mini(), &first);
+        };
+        app.world_mut().run_system_once(spawn).unwrap();
+        for (floor, doors) in [
+            (Some(1), None),
+            (Some(0), Some(mini())),
+            (None, Some(opened)),
+            (Some(-1), None),
+        ] {
+            app.insert_resource(cut(floor));
+            if let Some(doors) = doors {
+                app.insert_resource(doors);
+            }
+            app.world_mut().run_system_once(draw).unwrap();
+            let mut leaves = app.world_mut().query::<(&Leaf, &Transform, &Visibility)>();
+            let doors = app.world().resource::<Doors>();
+            assert_eq!(leaves.iter(app.world()).count(), 60);
+            for (leaf, transform, vis) in leaves.iter(app.world()) {
+                let door = &doors.all[leaf.0];
+                let below = floor.is_none_or(|f| door.opening.floor <= f);
+                let gone = door.sliding && door.state.open() == 1.0;
+                assert_eq!(vis == Visibility::Inherited, below && !gone);
+                assert_eq!(*transform, door.leaf());
+            }
+        }
+        let mut frames = app.world_mut().query::<&GrayPart>();
+        let levels: std::collections::BTreeSet<_> = frames
+            .iter(app.world())
+            .map(|p| (p.building.clone(), p.floor))
+            .collect();
+        assert_eq!(levels.len(), frames.iter(app.world()).count());
+        assert!(
+            mini()
+                .all
+                .iter()
+                .all(|d| { levels.contains(&(d.part.building.clone(), d.part.floor)) })
+        );
     }
 }
