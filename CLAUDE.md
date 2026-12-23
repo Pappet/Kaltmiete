@@ -11,6 +11,8 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 - Abhängigkeitsregel: `./scripts/check-sim-deps.sh`
 - Determinismus: `cargo run -p city_headless -- --check-determinism --days 3`
 - Szenario mit Kennzahlen: `cargo run -p city_headless -- --scenario scenarios/mini_7_tage.ron --report json`
+- Spielstand: `cargo run --release -p city_headless -- --days 2 --save stand.kalt`, weiter mit
+  `--load stand.kalt --days 5` (alle Szenarien: `cargo test --release -p city_headless --test speicherstand`)
 - Profil (Tabelle der Spans auf stderr; `--features tracy` für den Tracy-Profiler):
   `cargo run --release -p city_headless --features profile -- --scenario scenarios/last_300.ron --days 2 --perf days`
 - Prozedurale Basic-Assets bauen: `./scripts/build-assets.sh` (mit Vorschauen: `./scripts/build-assets.sh --render assets/sources/previews`)
@@ -40,6 +42,8 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 - Content-Dauern immer in Spielzeit. Stabile String-IDs, nie ohne Migration umbenennen.
 - Enum-Varianten in `city_core::rules` und `city_core::intent` nur anhängen, nie umbenennen.
 - Eingaben an die Simulation nur als `Intent` mit Tick-Stempel (`SimWorld::push_intent`).
+- Neue Komponenten und Ressourcen in `crates/city_sim/src/save/classes.rs` einordnen, neuen
+  Zustand in `save.rs` speichern (Notiz 0051). Varianten von Zustands-Enums nur anhängen.
 - Neue Architekturentscheidungen als Notiz in `docs/decisions/` (Vorlage `0000-vorlage.md`).
 - Neue prozedurale 3D-Props nach dem Leitfaden in `docs/sculta-assets.md` erstellen.
 - Tools im SPECTRUM-Look über `city_tools_common`.

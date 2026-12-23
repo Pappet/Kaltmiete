@@ -21,8 +21,8 @@ Drei Dinge machen das schwierig:
 2. **Zustand wächst.** Miete, Status-Effekte, Gegenstände und der Spieler-Agent
    bringen neue Felder, Komponenten und Ressourcen. Vergessenes muss auffallen.
 3. **Laufende Nummern.** `PlaceId` ist die Stelle in der sortierten Liste aller
-   Orte: Ein neuer Raum verschiebt alle folgenden. `Entity`, Kachel- und
-   Slot-Nummern gelten nur in einer Welt.
+   Orte: Ein neuer Raum verschiebt alle folgenden. Die Nummern der Einheiten,
+   `Entity`, Kacheln und Slots gelten ebenso nur in einer Welt.
 
 ## Entscheidung
 
@@ -34,7 +34,7 @@ Drei Dinge machen das schwierig:
 | Klasse | Was |
 | --- | --- |
 | gespeichert | alle Felder, von denen der Verlauf abhängt: Uhr, Seed, Eingaben und anstehende Intents, je Agent und Objekt seine Komponenten, Reservierungen, Schlangen, Joints, Rufe, Haushalte, Konten, Daueraufträge, Waren, Betriebe, Haushaltsaufgaben, Sozialleistung, Defekte, Aufträge, Temperaturen, Ortssperren, Weckwarteschlange, Weckzähler |
-| gespeichert, obwohl nicht im Hash | Personal und Ort des Handwerksbetriebs und die Einheiten mit möglichem Melder: Sie hängen davon ab, wann jemand ein- oder auszog, und lassen sich aus dem jetzigen Stand nicht sicher neu bauen. Dazu die Reihenfolge der bevölkerten Viertel (neue Ressource `Districts`) |
+| gespeichert, obwohl nicht im Hash | Personal und Ort des Handwerksbetriebs die Einheiten mit möglichem Melder (über ihren Namen) und die Defekte, die auf einen warten: Sie hängen davon ab, wann jemand ein- oder auszog, und lassen sich aus dem jetzigen Stand nicht sicher neu bauen. Dazu die Reihenfolge der bevölkerten Viertel (neue Ressource `Districts`) |
 | neu abgeleitet | Kataloge und Regeln aus dem Content; Indizes (nach Ort, Agent, Objekt, Slot, Verfall); Kundenfenster-Sicht und Fahrplan der Betriebe; Personal je Laden; Zähler der Agenten mit Rolle und in LOD 0; Wärmeverlust der Räume; Navigation |
 | ausgelassen | Debug-Daten und Statistik: `DecisionLog`, Task-, Buchungs- und Instandhaltungsereignisse, Zähler von LOD, Navigation und Schedule-Läufen; Testhaken |
 
@@ -71,21 +71,26 @@ Determinismus-Regeln schon heute zu.
   schreiben.
 - Körper in LOD 0 nennen Kacheln und Slots der Nav-Geometrie. Der Stand trägt
   deren Prüfsumme. Passt sie nicht oder ist keine Navigation gesetzt, verlieren
-  alle ihren Körper und gehen in LOD 2. Das ändert den Ablauf nicht (0040); die
-  LOD-Zuweisung hebt sie im nächsten Tick wieder.
+  alle ihren Körper und gehen in LOD 2. Das ändert den Ablauf nicht (0040). Die
+  LOD-Zuweisung hebt im nächsten Tick wieder, wer nah genug ist; draußen zwischen
+  35 und 45 m bleibt man unten, bis der Fokus näher kommt.
 
 ### Datei
 
-`MAGIC`, dann zstd mit Prüfsumme über MessagePack: Kopf, Aufbau, Zustand.
+`MAGIC`, Version (u32), dann zstd mit Prüfsumme über MessagePack: Kopf, Aufbau,
+Zustand. Die Version steht außerhalb, damit eine neuere Datei auch mit geändertem
+Kopf einen klaren Fehler gibt.
 
 - **Kopf:** wie bisher, dazu der Zustands-Hash. Er lässt sich allein lesen (Liste
   der Spielstände).
-- **Aufbau:** das Szenario als JSON-Wert (wie im Protokoll) und die Navigation.
+- **Aufbau:** das Szenario als JSON-Wert mit den Werten der Kommandozeile und die
+  Navigation. Ohne Intents, wie im Protokoll: Die anstehenden stehen im Zustand.
   Szenarien ändern den Content nach dem Laden (Rollen, Eigentümer, Kopien); ohne
   sie entstünde ein anderer Katalog.
 - **Versionen:** `SAVE_VERSION` bleibt 1, es gibt noch keine Datei. Die Version
   wird geprüft, bevor der Zustand gelesen wird; eine neuere oder unbekannte ist
-  ein klarer Fehler. Neue Felder tragen `#[serde(default)]`. Eine strukturelle
+  ein klarer Fehler. Neue Felder tragen `#[serde(default)]`,
+  unbekannte in den Hauptstrukturen sind ein Fehler. Eine strukturelle
   Änderung erhöht die Version und bringt eine Funktion mit, die das Dokument der
   Vorgängerversion umschreibt. **Bis zum ersten Spieltest (4.14) gilt Version 1
   als beweglich**, damit die parallelen Aufgaben keine Migrationen für
@@ -100,6 +105,10 @@ Einmal je Spieltag nach Abschluss der Tagesplanung, also ab dem Tick nach dem Ba
 des nächsten Betriebstags (04:00:08). Drei Plätze, der neueste ist immer
 `autosave_1`: neuen Stand fertig schreiben, 2 → 3, 1 → 2, neu → 1. So braucht die
 Reihenfolge keine Uhr und bleibt auch nach dem Laden eines älteren Stands richtig.
+Ein Absturz beim Umbenennen lässt höchstens eine Lücke; dann ist der erste
+vorhandene Platz der neueste. Ein gescheiterter Autosave ist eine Warnung und
+beendet den Lauf nicht. `city_headless` schreibt am ersten Messpunkt danach
+(04:10).
 Der Autosave vor einem Hauskauf kommt mit dem Hauskauf.
 
 ### Geänderter Content
@@ -107,16 +116,20 @@ Der Autosave vor einem Hauskauf kommt mit dem Hauskauf.
 Die Prüfsumme im Kopf entscheidet nur, ob ein Hinweis nötig ist. Geprüft wird
 immer, was der Stand braucht:
 
-- **Fehlendes Objekt** (nicht mehr platziert, anderer Ort oder Typ): Wer es nutzt,
-  reserviert hat oder dort ansteht, bricht mit den normalen Regeln ab, ohne Malus.
-  Defekt und Auftrag enden ohne Kosten („anders heil“). Danach fällt das Objekt
-  weg.
-- **Neues Objekt:** wird mit seinem Startzustand aufgestellt.
+- **Fehlendes Objekt** (nicht mehr platziert, anderer Ort oder Typ), in dieser
+  Reihenfolge: Defekt und Auftrag enden ohne Kosten („anders heil“; die Kennzahlen
+  zählen das als Behebung). Wer es nutzt, reserviert hat, dort ansteht, es gebunden
+  hat oder unbezahlte Ware daraus trägt, bricht mit den normalen Regeln ab, ohne
+  Malus. Rufe und Ereignisse dazu verfallen, die Ware darin geht ab. Dann fällt das
+  Objekt weg, und wer am Ort noch ansteht, wird neu geprüft.
+- **Neues Objekt:** wird mit seinem Startzustand aufgestellt, ein kaputtes mit
+  Defekt. Behält es die ID eines anderen, ist jener Verweis vorher schon getilgt.
 - **Geänderter oder fehlender Task, Interaktion:** Der Stand trägt eine Prüfsumme
   jeder Definition, die gerade läuft. Weicht sie ab, bricht der Task ab. Eine
   Schrittnummer in einer geänderten Folge hätte sonst eine andere Bedeutung.
 - **Alles andere** (Ort, Rolle, Ware, Bedürfnis, Betrieb oder Eigentümer fehlt oder
-  ist neu): Laden scheitert mit einer Liste dessen, was nicht passt. Der
+  ist neu): Laden scheitert mit einer Liste dessen, was nicht passt. Ein neuer Ort,
+  den der Stand nicht nennt, stört nicht. Der
   Umsetzungsplan sieht für das MVP nur fehlende Objekte vor.
 
 Jede Korrektur steht im Ladebericht. Ohne Änderung am Content gibt es keine.
@@ -138,9 +151,14 @@ Jede Korrektur steht im Ladebericht. Ohne Änderung am Content gibt es keine.
 - **Zeitpunkte:** ein krummes Raster, dazu jeder Tick, an dem eine Lage zum ersten
   Mal auftritt (Kante, Interaktion, Schlange, Warten auf Mitakteure, laufender
   Joint, Ladenschluss, Reparatur, unbezahlte Ware, Körper auf dem Weg …). Der Test
-  verlangt, dass jede Lage vorkam.
+  verlangt, dass jede Lage vorkam. Ladenschluss mit Kundschaft, abgelehnter Ruf und
+  `Wait` kommen in den Szenarien nicht vor; ein eigener Test stellt sie nach.
 - **Läufe:** alle Szenarien im Ordner, mit und ohne Ereignissprung.
 - **Abgeleitetes:** Nach dem Laden gleichen die Indizes denen der alten Welt.
+- **Geänderter Content:** Bett, Schlange, Theke und Auslage fehlen mitten in der
+  Nutzung oder kommen mit anderem Typ zurück; danach läuft die Welt weiter.
+- **Datei:** jedes gekippte Byte und jede Kürzung ist ein Fehler; Rotation mit
+  Lücken; Rundreise über die Kommandozeile mit Kopien und Last-Agenten.
 - **Verschobene Orte:** Laden mit einem zusätzlichen Viertel vor dem ersten,
   weiterrechnen, zurückübersetzen, vergleichen.
 
@@ -176,7 +194,9 @@ Jede Korrektur steht im Ladebericht. Ohne Änderung am Content gibt es keine.
 - Wer eine Komponente, eine Ressource oder ein Feld ergänzt, muss sich
   entscheiden: Compiler oder Test halten an, bis der Eintrag steht.
 - Varianten von Zustands-Enums sind jetzt Teil des Formats: nur anhängen, nie
-  umbenennen.
+  umbenennen. Eine eingecheckte Referenzdatei, die das prüft, lohnt sich erst mit
+  festem Format (ab 4.14).
 - `city_view` lädt und speichert noch nicht; Menü, Taste und der Neuaufbau der
-  Darstellung sind eine eigene Aufgabe. Ebenso der RON-Export zum Vergleichen und
+  Darstellung sind eine eigene Aufgabe. Ebenso die Anzeige des Ladeberichts im
+  Viertel-Monitor, der RON-Export zum Vergleichen und
   Protokolle, die an einem Speicherstand beginnen.
