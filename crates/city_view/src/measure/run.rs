@@ -10,6 +10,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use bevy::ecs::system::NonSendMarker;
 use bevy::input::InputSystems;
 use bevy::input::keyboard::Key;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
@@ -19,7 +20,7 @@ use bevy::window::{
     Monitor, MonitorSelection, OnMonitor, PresentMode, PrimaryWindow, WindowCloseRequested,
     WindowFocused, WindowMode, WindowOccluded, WindowResolution,
 };
-use bevy::winit::WinitSettings;
+use bevy::winit::{WINIT_WINDOWS, WinitSettings};
 use city_core::SimTime;
 use city_sim::SimWorld;
 
@@ -39,6 +40,8 @@ const FOCUS_WAIT: Duration = Duration::from_secs(10);
 /// So viele Pixel darf ein Fenster von `--size` abweichen: Bei gebrochener
 /// Skalierung rundet das Fenstersystem.
 pub const ROUNDING: u32 = 2;
+/// So oft verlangt eine Szene ihre Größe noch einmal.
+const SIZE_REQUESTS: u32 = 3;
 /// Um diese Zeit kommen alle in LOD 0: Fast alle sind zu Hause, und der Haken
 /// lehnt Reisende ab.
 const RAISE_AT: (u64, u64) = (3, 30);
@@ -69,6 +72,11 @@ enum Phase {
     Done,
 }
 
+/// Gleich groß bis auf [`ROUNDING`]?
+fn near(got: (u32, u32), want: (u32, u32)) -> bool {
+    got.0.abs_diff(want.0) <= ROUNDING && got.1.abs_diff(want.1) <= ROUNDING
+}
+
 /// Ablauf einer Messung.
 #[derive(Debug)]
 struct Run {
@@ -83,6 +91,9 @@ struct Run {
     covered: bool,
     unfocused: bool,
     size: (u32, u32),
+    /// So oft wurde die Größe schon noch einmal verlangt, zuletzt bei dieser.
+    requests: u32,
+    asked_at: Option<(u32, u32)>,
     times: FrameTimes,
     tick_sum: Duration,
     tick_max: Duration,
@@ -103,6 +114,8 @@ impl Run {
             covered: false,
             unfocused: false,
             size: (0, 0),
+            requests: 0,
+            asked_at: None,
             times: FrameTimes::default(),
             tick_sum: Duration::ZERO,
             tick_max: Duration::ZERO,
@@ -158,6 +171,22 @@ impl Run {
         }
     }
 
+    /// Größe, die das Fenster noch einmal verlangen soll, vor dem Messfenster und
+    /// je falscher Größe `now` einmal. Unter Wayland erfährt ein neues Fenster
+    /// die Skalierung oft erst nach dem Anlegen und ist dann zu groß.
+    fn size_request(&mut self, now: (u32, u32)) -> Option<(u32, u32)> {
+        let want = self.want.filter(|&want| !near(now, want))?;
+        let early = matches!(self.phase, Phase::Waiting(_) | Phase::WarmUp(..));
+        if !early || self.requests == SIZE_REQUESTS || self.asked_at == Some(now) {
+            return None;
+        }
+        (self.requests, self.asked_at) = (self.requests + 1, Some(now));
+        if let Phase::WarmUp(..) = self.phase {
+            self.phase = Phase::WarmUp(Duration::ZERO, 0);
+        }
+        Some(want)
+    }
+
     fn count(&mut self, f: &Frame, lost: bool) {
         self.times.push(1_000.0 * f.dt.as_secs_f32());
         self.tick_sum += f.tick;
@@ -178,9 +207,7 @@ impl Run {
     /// gebrochene Skalierung rundet.
     fn wrong_size(&self, screen: Option<(u32, u32)>) -> Option<Invalid> {
         if let Some(want) = self.want {
-            let near = |got: u32, want: u32| got.abs_diff(want) <= ROUNDING;
-            let fits = near(self.size.0, want.0) && near(self.size.1, want.1);
-            return (!fits).then_some(Invalid::WrongSize { want });
+            return (!near(self.size, want)).then_some(Invalid::WrongSize { want });
         }
         let screen = screen?;
         let edges = |(w, h): (u32, u32)| (w.min(h) as f32, w.max(h) as f32);
@@ -348,11 +375,27 @@ fn mute(
 }
 
 /// Hauptfenster und sein Bildschirm.
-type MainWindow<'w, 's> =
-    Option<Single<'w, 's, (&'static Window, Option<&'static OnMonitor>), With<PrimaryWindow>>>;
+type MainWindow<'w, 's> = Option<
+    Single<'w, 's, (Entity, &'static mut Window, Option<&'static OnMonitor>), With<PrimaryWindow>>,
+>;
+
+/// Verlangt eine Größe in echten Pixeln direkt beim Fenstersystem. Gibt die neue
+/// Größe zurück, wenn sie sofort gilt (Wayland); sonst meldet sie das System.
+/// Über [`Window`] ginge es nicht ehrlich: Dort stünde die verlangte Größe auch,
+/// wenn das System sie ablehnt. Nur im Hauptthread.
+fn request_size(window: Entity, (width, height): (u32, u32)) -> Option<(u32, u32)> {
+    WINIT_WINDOWS.with_borrow(|windows| {
+        let window = windows.get_window(window)?;
+        let mut size = window.inner_size();
+        (size.width, size.height) = (width, height);
+        let new = window.request_inner_size(size)?;
+        Some((new.width, new.height))
+    })
+}
 
 #[allow(clippy::too_many_arguments)]
 fn drive(
+    _main_thread: NonSendMarker,
     time: Res<Time<Real>>,
     spent: Res<TickSpent>,
     scene: Res<CurrentScene>,
@@ -368,11 +411,16 @@ fn drive(
     let Some(window) = window.filter(|_| !session.over) else {
         return;
     };
-    let (window, on) = window.into_inner();
+    let (id, mut window, on) = window.into_inner();
     // Unter Wayland ist der Bildschirm des Fensters nicht immer bekannt.
     let monitor = on
         .and_then(|on| monitors.get(on.0).ok())
         .or_else(|| monitors.single().ok());
+    if let Some(want) = session.run.size_request(window.physical_size().into())
+        && let Some((width, height)) = request_size(id, want)
+    {
+        window.resolution.set_physical_resolution(width, height);
+    }
     session.run.frame(&Frame {
         dt: time.delta(),
         focused: focus.read().last().map(|m| m.focused),
@@ -605,6 +653,31 @@ mod tests {
         };
         assert_eq!(run_with(None, ok, covered), Some(Invalid::Covered));
         assert_eq!(run_with(None, covered, ok), Some(Invalid::Covered));
+    }
+
+    /// Eine falsche Größe wird vor dem Messfenster noch einmal verlangt, je Größe
+    /// einmal und nicht endlos.
+    #[test]
+    fn wrong_size_is_asked_again() {
+        let double = (3_840, 2_160);
+        let mut run = Run::new(1, Some(SIZE));
+        assert_eq!(run.size_request((1_921, 1_080)), None);
+        assert_eq!(run.size_request(double), Some(SIZE));
+        assert_eq!(run.size_request(double), None);
+        // Im Einlaufen beginnt es von vorn.
+        run.frame(&with_focus(true));
+        frames_until(&mut run, |p| matches!(p, Phase::WarmUp(_, 150)));
+        assert_eq!(run.size_request((960, 540)), Some(SIZE));
+        assert_eq!(run.phase, Phase::WarmUp(Duration::ZERO, 0));
+        assert_eq!(run.size_request(double), Some(SIZE));
+        assert_eq!(run.size_request((960, 540)), None);
+
+        // Im Messfenster nicht mehr, im Vollbild nie.
+        let mut run = Run::new(1, Some(SIZE));
+        run.frame(&with_focus(true));
+        frames_until(&mut run, measuring);
+        assert_eq!(run.size_request(double), None);
+        assert_eq!(Run::new(1, None).size_request(double), None);
     }
 
     /// Eine Szene ohne Fenster, mit Startweg und Takt des Spiels.
