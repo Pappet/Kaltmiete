@@ -87,7 +87,7 @@ fn mini_kein_absturz() {
                             problems.push(format!(
                                 "{label}: von {} nach {wish}, {} m/s: {drop:.3} m tief bei {}",
                                 start.foot,
-                                speed(run),
+                                mini.speed(run),
                                 state.foot
                             ));
                             break;
