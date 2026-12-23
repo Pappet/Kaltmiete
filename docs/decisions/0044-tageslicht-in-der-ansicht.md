@@ -56,8 +56,10 @@ unter 150 ‰ an. Das Gate misst mit festem Licht und Schatten, Tageslicht zusä
 - **Ein verborgenes Dach wirft Schatten wie eines von 0,8 m Dicke** (`RoofShadow`),
   sonst 0,2 m. Bevy sieht im Schatten etwas über der Fläche nach (`shadow_normal_bias`).
   Auf Mauerkronen und Füllern gleich unter dem Dach wanderten deshalb helle Streifen.
-  Dafür ist der Schatten eines Hauses mittags rund 1,7 m länger, solange das Dach
-  verborgen ist. Ein kleinerer Bias half auch, machte aber Streifen auf Hauswände und
+  Dafür ist der Schatten eines Hauses länger, solange das Dach verborgen ist: mittags
+  rund 1,7 m, um 09:00 und 15:00 rund 3,7 m. Mit `C` springt er. Erprobt ist die Dicke
+  bei 16:9 und einer Schattenkarte von 2048; der Abstand hängt an deren Auflösung.
+  Vorläufig, Frage 6. Ein kleinerer Bias half auch, machte aber Streifen auf Hauswände und
   Rasen.
 
 ### Lampen blenden über
@@ -71,7 +73,7 @@ gilt der Zustand sofort.
 `--licht fest`, Taste `T` und die Zeile `licht fest` einer Serie zeigen das Bild von
 vorher: gleich helles Umgebungslicht, feste Sonne, Gegenlicht, Textur schwarz. Die
 Serien `m3`, `m3-lod0` und `moebel` haben die Zeile; ihre Bilder wichen beim Umbau
-nur in einzelnen Kantenpixeln ab (höchstens 92 von 921 600).
+nur in einzelnen Kantenpixeln ab (höchstens 83 von 921 600).
 
 ### Bei „Max“ steht das Arbeitslicht
 
@@ -163,7 +165,9 @@ Grafikkarten zählen nur die Verhältnisse, und auch die nur grob.
 4. **Soll `--no-shadows` bei Tag auch die Sonne abschalten?** Vorläufig nicht.
 5. **Passt das Arbeitslicht bei „Max“?** Vorläufig ja. Ohne Blitzen ginge auch ein
    festes Mittagslicht; die Uhrzeit sähe man in beiden Fällen nur an der Uhr.
-6. Aus Notiz 0034 weiter offen: Datum und Breite der Sonnenbahn, Tafel und Maklerbüro
+6. **Ist der längere Schatten verborgener Dächer in Ordnung?** Vorläufig ja. Ohne ihn
+   wandern auf Mauerkronen und Füllern Streifen.
+7. Aus Notiz 0034 weiter offen: Datum und Breite der Sonnenbahn, Tafel und Maklerbüro
    als Läden, Licht auf Treppen. Aus Notiz 0033: Tageslichtanteil außerhalb der
    Simulation.
 
