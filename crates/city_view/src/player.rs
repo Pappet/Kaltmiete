@@ -118,7 +118,7 @@ pub struct Player {
 }
 
 impl Player {
-    fn at(foot: Vec3, yaw: f32) -> Self {
+    pub fn at(foot: Vec3, yaw: f32) -> Self {
         Self {
             walk: WalkState::at(foot),
             prev: foot,
