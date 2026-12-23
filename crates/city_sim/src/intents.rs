@@ -6,6 +6,7 @@
 use crate::determinism::StateHasher;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
+use city_core::intent::quality_permille;
 use city_core::{Intent, IntentValueError, ObjectId, SimTime, TimeScale, Vec3};
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -78,6 +79,8 @@ pub enum PlayerCommand {
     },
     /// Abbrechen, was gerade läuft.
     Abort,
+    /// Aktiv ausgeführt und fertig: Qualität in Promille, gebrauchte Ticks.
+    Complete { quality: u16, elapsed: u64 },
 }
 
 /// Zustand, der aus Intents entsteht. Gehört zum deterministischen Zustand
@@ -127,6 +130,11 @@ impl SimInputs {
                 }
                 // Größer als jede `ObjectId`.
                 PlayerCommand::Abort => h.write_u64(u64::MAX),
+                PlayerCommand::Complete { quality, elapsed } => {
+                    h.write_u64(u64::MAX - 1);
+                    h.write_u64(u64::from(*quality));
+                    h.write_u64(*elapsed);
+                }
             }
         }
         match self.last_intent_tick {
@@ -177,6 +185,14 @@ pub fn apply_intents(
                 interaction,
             }),
             Intent::AbortInteraction => inputs.pending_choices.push(PlayerCommand::Abort),
+            Intent::CompleteInteraction { quality, elapsed } => {
+                // `push_intent` hat unbrauchbare Werte schon abgelehnt.
+                if let Ok(quality) = quality_permille(quality) {
+                    inputs
+                        .pending_choices
+                        .push(PlayerCommand::Complete { quality, elapsed });
+                }
+            }
             Intent::SetTimeScale(scale) => inputs.time_scale = scale,
         }
     }

@@ -605,7 +605,10 @@ pub(crate) fn admissible_targets(
     let Some(objects) = world.resource::<ObjectsByPlace>().0.get(&place) else {
         return Vec::new();
     };
-    let ctx = InteractionContext::npc(true, is_staff);
+    let ctx = InteractionContext {
+        mode: crate::player::auto_mode_of(world, actor.agent),
+        ..InteractionContext::npc(true, is_staff)
+    };
     objects
         .iter()
         .filter_map(|&(object_id, entity)| {
@@ -717,7 +720,10 @@ pub(crate) fn admission_failure(
     let catalog = world.resource::<ObjectCatalog>();
     let interaction = catalog.interactions.get(&serves)?;
     let is_staff = agent_is_staff_at(world, entity, place);
-    let ctx = InteractionContext::npc(true, is_staff);
+    let ctx = InteractionContext {
+        mode: crate::player::auto_mode_of(world, agent),
+        ..InteractionContext::npc(true, is_staff)
+    };
     let objects = world.resource::<ObjectsByPlace>().0.get(&place)?;
     objects.iter().find_map(|&(_, object_entity)| {
         let smart = world.get::<SmartObject>(object_entity)?;
