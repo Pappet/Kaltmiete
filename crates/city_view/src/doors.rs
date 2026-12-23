@@ -47,9 +47,11 @@ const CLEAR: f32 = 2.0 / 3.0;
 /// (Meter bis zur Mitte der Öffnung).
 const EARLY: f32 = 1.6;
 /// Weiter kommt niemand gehend in einem Frame (Meter): Bei 120× und 30 Bildern/s
-/// sind es bis zu 7,7 m. Darüber war es ein Sprung (Tram, „Max“), und nur das
-/// Ziel zählt. Mit weniger Bildern/s bleibt bei 120× manche Tür zu.
-const MAX_STEP: f32 = 8.0;
+/// sind es bis zu 7,7 m. Dazu kommt in LOD 2 der Schritt vom Möbel zum
+/// Standpunkt, wenn er in denselben Frame fällt, in Wohnungen knapp 5 m
+/// (zusammen gemessen: 9,1 m). Darüber war es ein Sprung (Tram, „Max“), und nur
+/// das Ziel zählt. Mit weniger Bildern/s bleibt bei 120× manche Tür zu.
+const MAX_STEP: f32 = 12.5;
 
 /// Türblatt: Breite, Höhe und Dicke (Meter). Auch ganz offen bleibt es im
 /// möbelfreien Feld von 0,9 m.
