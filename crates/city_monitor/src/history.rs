@@ -1,19 +1,22 @@
 //! Aufzeichnung des Monitors: Tasks, Entscheidungen, Tagespläne und
-//! Bedürfnisse jedes Bewohners über den ganzen Lauf.
+//! Bedürfnisse jedes Bewohners über den ganzen Lauf, dazu Buchungen und
+//! Kontostände je Spieltag.
 //!
 //! Die Simulation hält nur kurze Ringpuffer (`DecisionLog` mit 16 Einträgen,
-//! Task-Ereignisse bis zum Abholen). Der Monitor rückt deshalb in Abschnitten
+//! `Bookings`, Task-Ereignisse bis zum Abholen). Der Monitor rückt deshalb in Abschnitten
 //! von höchstens [`SAMPLE_MINUTES`] Spielminuten vor und sammelt nach jedem
 //! Abschnitt ein. Alles hier ist Debug-Datenhaltung des Monitors: nicht im
 //! Hash, nicht im Speicherstand. Die Simulation wird nur gelesen.
 
-use city_core::{AgentId, ObjectId, SimTime};
+use city_core::{AgentId, Money, ObjectId, SimTime};
+use city_sim::business::{BusinessCounters, Businesses};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    AbortReason, DayPlan, DayPlans, Decision, GoodsCounters, Items, SimWorld, TaskEvent,
-    TaskEventKind,
+    AbortReason, AccountId, Booking, BookingPurpose, DayPlan, DayPlans, Decision, GoodsCounters,
+    Items, Ledger, Party, SimWorld, TaskEvent, TaskEventKind,
 };
 use std::collections::BTreeMap;
+use std::fmt;
 
 /// Raster der Bedürfnis-Abtastung und größter Vorlauf am Stück.
 pub const SAMPLE_MINUTES: u64 = 10;
@@ -100,6 +103,113 @@ pub struct AgentHistory {
     pub needs: Vec<NeedSample>,
 }
 
+/// Art einer Buchung im Monitor: [`BookingPurpose`] ohne die IDs darin.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FlowKind {
+    Wage,
+    Pension,
+    SocialBenefit,
+    Interaction,
+    MovingAway,
+    Purchase,
+    Wholesale,
+    Ingredients,
+    WalkIn,
+    Repair,
+    CallOut,
+    /// Zweck ohne eigene Art, unter seinem Variantennamen.
+    Other(String),
+}
+
+/// Art zum Zweck einer Buchung. Ein Zweck, den der Monitor nicht kennt, geht
+/// nicht verloren, sondern erscheint unter seinem Namen.
+pub fn flow_kind(purpose: &BookingPurpose) -> FlowKind {
+    match purpose {
+        BookingPurpose::Wage(_) => FlowKind::Wage,
+        BookingPurpose::Pension(_) => FlowKind::Pension,
+        BookingPurpose::SocialBenefit => FlowKind::SocialBenefit,
+        BookingPurpose::Interaction(_) => FlowKind::Interaction,
+        BookingPurpose::MovingAway => FlowKind::MovingAway,
+        BookingPurpose::Purchase { .. } => FlowKind::Purchase,
+        BookingPurpose::Wholesale { .. } => FlowKind::Wholesale,
+        BookingPurpose::Ingredients { .. } => FlowKind::Ingredients,
+        BookingPurpose::WalkIn => FlowKind::WalkIn,
+        BookingPurpose::Repair { .. } => FlowKind::Repair,
+        BookingPurpose::CallOut { .. } => FlowKind::CallOut,
+        other => FlowKind::Other(variant_name(other)),
+    }
+}
+
+/// Name der Enum-Variante aus der Debug-Ausgabe, ohne ihre Felder.
+fn variant_name(value: &impl fmt::Debug) -> String {
+    let text = format!("{value:?}");
+    let end = text.find(['(', '{', ' ']).unwrap_or(text.len());
+    text[..end].to_owned()
+}
+
+impl FlowKind {
+    /// Etikett in den Tabellen.
+    pub fn label(&self) -> &str {
+        match self {
+            FlowKind::Wage => "Löhne",
+            FlowKind::Pension => "Renten",
+            FlowKind::SocialBenefit => "Sozialleistung",
+            FlowKind::Interaction => "Interaktionen",
+            FlowKind::MovingAway => "Wegzug",
+            FlowKind::Purchase => "Einkäufe",
+            FlowKind::Wholesale => "Großhandel",
+            FlowKind::Ingredients => "Zutaten",
+            FlowKind::WalkIn => "Laufkundschaft",
+            FlowKind::Repair => "Reparaturen",
+            FlowKind::CallOut => "Anfahrten",
+            FlowKind::Other(name) => name,
+        }
+    }
+}
+
+/// Schlüssel einer Summe in [`MoneyDay::flows`].
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FlowKey {
+    pub kind: FlowKind,
+    pub from: Party,
+    pub to: Party,
+}
+
+/// Summe und Anzahl gleichartiger Buchungen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlowSum {
+    pub amount: Money,
+    pub count: u64,
+}
+
+/// Buchungen eines Spieltags.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MoneyDay {
+    /// Angenommene Buchungen nach (Art, Zahler, Empfänger).
+    pub flows: BTreeMap<FlowKey, FlowSum>,
+    /// Abgelehnte Buchungen in zeitlicher Reihenfolge.
+    pub rejected: Vec<Booking>,
+}
+
+impl MoneyDay {
+    /// Sortiert eine Buchung ein. Abgelehnte haben kein Geld bewegt und
+    /// zählen in keiner Summe.
+    pub fn record(&mut self, booking: &Booking) {
+        if booking.result.is_err() {
+            self.rejected.push(booking.clone());
+            return;
+        }
+        let key = FlowKey {
+            kind: flow_kind(&booking.purpose),
+            from: booking.from.clone(),
+            to: booking.to.clone(),
+        };
+        let sum = self.flows.entry(key).or_default();
+        sum.amount += booking.amount;
+        sum.count += 1;
+    }
+}
+
 /// Aufzeichnung aller Bewohner und täglicher Zählerstände.
 #[derive(Clone, Debug, Default)]
 pub struct History {
@@ -107,6 +217,15 @@ pub struct History {
     /// Stand der `GoodsCounters` zu Beginn jedes Spieltags (0-basiert), für
     /// Tagesdifferenzen im Warenzähler-Panel.
     pub goods_at_day_start: BTreeMap<u64, GoodsCounters>,
+    /// Kontenbuch zu Beginn jedes Spieltags.
+    pub ledger_at_day_start: BTreeMap<u64, Ledger>,
+    /// Betriebszähler zu Beginn jedes Spieltags.
+    pub business_at_day_start: BTreeMap<u64, BTreeMap<AccountId, BusinessCounters>>,
+    /// Buchungen je Spieltag, zusammengefasst.
+    pub money: BTreeMap<u64, MoneyDay>,
+    /// Buchungen, die der Ringpuffer vor dem Abholen verdrängt hat (soll 0
+    /// sein).
+    pub lost_bookings: u64,
 }
 
 impl History {
@@ -134,6 +253,13 @@ impl History {
         for event in sim.drain_task_events() {
             self.apply_event(&event);
         }
+        for booking in sim.drain_bookings() {
+            self.money
+                .entry(booking.at.day())
+                .or_default()
+                .record(&booking);
+        }
+        self.lost_bookings = sim.bookings().dropped;
         let now = sim.now();
         let sample = now
             .ticks()
@@ -142,6 +268,20 @@ impl History {
         self.goods_at_day_start
             .entry(now.day())
             .or_insert_with(|| world.resource::<Items>().counters().clone());
+        // `run_until` rechnet exklusiv: Dieser Stand liegt vor dem Tick 00:00,
+        // und dessen Buchungen tragen schon den neuen Tag.
+        self.ledger_at_day_start
+            .entry(now.day())
+            .or_insert_with(|| sim.ledger().clone());
+        self.business_at_day_start
+            .entry(now.day())
+            .or_insert_with(|| {
+                let businesses = &world.resource::<Businesses>().by_account;
+                businesses
+                    .iter()
+                    .map(|(account, state)| (account.clone(), state.counters.clone()))
+                    .collect()
+            });
         for (&id, &entity) in &world.resource::<AgentIndex>().0 {
             let agent = self.agents.entry(id).or_default();
             if let Some(log) = sim.decision_log(entity) {
