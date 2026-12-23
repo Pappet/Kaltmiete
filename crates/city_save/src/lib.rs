@@ -1,11 +1,20 @@
-//! Speicherstände: Header plus MessagePack mit Feldnamen, komprimiert mit zstd.
+//! Speicherstände: Kopf und Zustand als MessagePack mit Feldnamen, komprimiert
+//! mit zstd (Notiz 0051).
+//!
+//! Datei: [`MAGIC`], [`SAVE_VERSION`] (u32, Little Endian), dann ein zstd-Block
+//! mit Prüfsumme. Die Version steht außerhalb, damit eine neuere Datei einen
+//! klaren Fehler gibt, auch wenn sich der Kopf geändert hat.
 //!
 //! Jede strukturelle Formatänderung erhöht [`SAVE_VERSION`] und bringt eine
 //! Migrationsfunktion von der Vorgängerversion mit. Neue optionale Felder mit
 //! `#[serde(default)]` brauchen keine Migration.
 //!
-//! Das Intent-Protokoll für Replays hat ein eigenes Format, siehe [`replay`].
+//! [`game`] legt fest, was ein Spielstand enthält, [`file`] schreibt ihn sicher
+//! auf den Datenträger. Das Intent-Protokoll für Replays hat ein eigenes Format,
+//! siehe [`replay`].
 
+pub mod file;
+pub mod game;
 pub mod replay;
 
 use city_core::SimTime;
@@ -15,17 +24,19 @@ use thiserror::Error;
 
 /// Dateikennung am Anfang jedes Speicherstands.
 pub const MAGIC: [u8; 4] = *b"KALT";
-/// Aktuelle Version des Speicherformats.
+/// Aktuelle Version des Speicherformats. Bis zum ersten Spieltest darf sich
+/// Version 1 noch ändern (Notiz 0051).
 pub const SAVE_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SaveHeader {
-    pub save_version: u32,
     pub game_version: String,
     pub seed: u64,
     pub sim_time: SimTime,
     /// Prüfsumme über alle geladenen Content-Dateien.
     pub content_checksum: u64,
+    /// Zustands-Hash beim Speichern; nach dem Laden bei gleichem Content gleich.
+    pub state_hash: u64,
 }
 
 #[derive(Debug, Error)]
@@ -34,6 +45,8 @@ pub enum SaveError {
     BadMagic,
     #[error("Speicherstand-Version {0} ist neuer als diese Spielversion")]
     TooNew(u32),
+    #[error("Speicherstand-Version {0} gibt es nicht")]
+    UnknownVersion(u32),
     #[error("E/A-Fehler: {0}")]
     Io(#[from] std::io::Error),
     #[error("Kodierfehler: {0}")]
@@ -42,43 +55,66 @@ pub enum SaveError {
     Decode(#[from] rmp_serde::decode::Error),
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
+struct EnvelopeRef<'a, T> {
+    header: &'a SaveHeader,
+    state: &'a T,
+}
+
+#[derive(Deserialize)]
 struct Envelope<T> {
     header: SaveHeader,
     state: T,
 }
 
-/// Schreibt einen Speicherstand: `MAGIC` + zstd(MessagePack{header, state}).
+/// Schreibt einen Speicherstand.
 pub fn write_save<T: Serialize>(
     mut out: impl Write,
     header: &SaveHeader,
     state: &T,
 ) -> Result<(), SaveError> {
     out.write_all(&MAGIC)?;
-    let bytes = rmp_serde::to_vec_named(&Envelope {
-        header: header.clone(),
-        state,
-    })?;
+    out.write_all(&SAVE_VERSION.to_le_bytes())?;
+    let bytes = rmp_serde::to_vec_named(&EnvelopeRef { header, state })?;
     let mut encoder = zstd::Encoder::new(out, 3)?;
+    encoder.include_checksum(true)?;
     encoder.write_all(&bytes)?;
-    encoder.finish()?;
+    encoder.finish()?.flush()?;
     Ok(())
 }
 
-/// Liest einen Speicherstand. Ältere Versionen werden hier später migriert.
-pub fn read_save<T: DeserializeOwned>(mut input: impl Read) -> Result<(SaveHeader, T), SaveError> {
-    let mut magic = [0u8; 4];
-    input.read_exact(&mut magic)?;
+/// Prüft Kennung und Version und entpackt den Rest. Ältere Versionen werden
+/// hier später auf den heutigen Stand gebracht.
+fn read_document(mut input: impl Read) -> Result<Vec<u8>, SaveError> {
+    let mut magic = [0; 4];
+    match input.read_exact(&mut magic) {
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Err(SaveError::BadMagic),
+        other => other?,
+    }
     if magic != MAGIC {
         return Err(SaveError::BadMagic);
     }
+    let mut version = [0; 4];
+    input.read_exact(&mut version)?;
+    match u32::from_le_bytes(version) {
+        SAVE_VERSION => {}
+        newer if newer > SAVE_VERSION => return Err(SaveError::TooNew(newer)),
+        unknown => return Err(SaveError::UnknownVersion(unknown)),
+    }
     let mut bytes = Vec::new();
     zstd::Decoder::new(input)?.read_to_end(&mut bytes)?;
-    let envelope: Envelope<T> = rmp_serde::from_slice(&bytes)?;
-    if envelope.header.save_version > SAVE_VERSION {
-        return Err(SaveError::TooNew(envelope.header.save_version));
-    }
-    Ok((envelope.header, envelope.state))
+    Ok(bytes)
+}
+
+/// Liest einen Speicherstand.
+pub fn read_save<T: DeserializeOwned>(input: impl Read) -> Result<(SaveHeader, T), SaveError> {
+    let Envelope { header, state } = rmp_serde::from_slice(&read_document(input)?)?;
+    Ok((header, state))
+}
+
+/// Liest nur den Kopf, etwa für eine Liste der Spielstände.
+pub fn read_header(input: impl Read) -> Result<SaveHeader, SaveError> {
+    Ok(read_save::<serde::de::IgnoredAny>(input)?.0)
 }
 
 #[cfg(test)]
@@ -95,11 +131,11 @@ mod tests {
     #[test]
     fn roundtrip() {
         let header = SaveHeader {
-            save_version: SAVE_VERSION,
             game_version: env!("CARGO_PKG_VERSION").into(),
             seed: 42,
             sim_time: SimTime::at(3, 8, 0),
             content_checksum: 0xABCD,
+            state_hash: 0xFEDC_BA98_7654_3210,
         };
         let state = Dummy {
             agents: vec![1, 2, 3],
@@ -110,6 +146,7 @@ mod tests {
         let (h, s): (SaveHeader, Dummy) = read_save(buf.as_slice()).unwrap();
         assert_eq!(h, header);
         assert_eq!(s, state);
+        assert_eq!(read_header(buf.as_slice()).unwrap(), header);
     }
 
     /// Intents gehen später ins Replay-Log; sie müssen das Speicherformat
@@ -142,11 +179,11 @@ mod tests {
             (SimTime(4), Intent::SetTimeScale(TimeScale::X120)),
         ];
         let header = SaveHeader {
-            save_version: SAVE_VERSION,
             game_version: "test".into(),
             seed: 1,
             sim_time: SimTime(5),
             content_checksum: 0,
+            state_hash: 0,
         };
         let mut buf = Vec::new();
         write_save(&mut buf, &header, &log).unwrap();
@@ -158,5 +195,47 @@ mod tests {
     fn rejects_foreign_files() {
         let err = read_save::<Dummy>(&b"PNG\x00rest"[..]).unwrap_err();
         assert!(matches!(err, SaveError::BadMagic));
+    }
+
+    fn saved() -> Vec<u8> {
+        let header = SaveHeader {
+            game_version: "test".into(),
+            seed: 1,
+            sim_time: SimTime(5),
+            content_checksum: 0,
+            state_hash: 0,
+        };
+        let mut buf = Vec::new();
+        write_save(&mut buf, &header, &vec![7_u32; 100]).unwrap();
+        buf
+    }
+
+    /// Die Version entscheidet vor dem Inhalt: Der darf beliebig anders sein.
+    #[test]
+    fn other_versions_are_named() {
+        let with = |version: u32| {
+            let mut file = saved();
+            file[4..8].copy_from_slice(&version.to_le_bytes());
+            file.truncate(12);
+            read_save::<Vec<u32>>(file.as_slice()).unwrap_err()
+        };
+        assert!(matches!(with(SAVE_VERSION + 1), SaveError::TooNew(2)));
+        assert!(matches!(with(0), SaveError::UnknownVersion(0)));
+    }
+
+    /// Jedes gekippte Byte und jede Kürzung fällt auf.
+    #[test]
+    fn damaged_files_are_errors() {
+        let file = saved();
+        read_save::<Vec<u32>>(file.as_slice()).unwrap();
+        for i in 0..file.len() {
+            let mut damaged = file.clone();
+            damaged[i] ^= 0x10;
+            assert!(
+                read_save::<Vec<u32>>(damaged.as_slice()).is_err(),
+                "Byte {i}"
+            );
+            assert!(read_save::<Vec<u32>>(&file[..i]).is_err(), "Länge {i}");
+        }
     }
 }
