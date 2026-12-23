@@ -1218,6 +1218,70 @@ fn every_rule_can_fail() {
     assert!(report.violations.windows(2).all(|w| w[0].at <= w[1].at));
 }
 
+/// Jede Kennzahl eines Tages kommt aus ihrem eigenen Zähler. Zähler zählen seit
+/// dem Beginn des Tages, größte Werte seit dem Start.
+#[test]
+fn lod_kennzahlen_eines_tages() {
+    let before = LodStats {
+        full_ticks: 1_000,
+        promotions: 1_000,
+        demotions: 1_000,
+        promoted_en_route: 1_000,
+        over_budget: 1_000,
+        max_promote_offset_mm: 1_000,
+    };
+    let nav_before = NavStats {
+        inner: 1_000,
+        idle: 1_000,
+        edges: 1_000,
+        fallbacks: 1_000,
+        resyncs: 1_000,
+        late: 1_000,
+        displaced: 1_000,
+        sidesteps: 1_000,
+        crowded: 1_000,
+        sent_home: 1_000,
+        ..NavStats::default()
+    };
+    let now = LodStats {
+        full_ticks: 1_001,
+        promotions: 1_002,
+        demotions: 1_003,
+        promoted_en_route: 1_004,
+        over_budget: 1_005,
+        max_promote_offset_mm: 1_006,
+    };
+    let nav = NavStats {
+        inner: 1_010,
+        idle: 1_020,
+        edges: 1_040,
+        fallbacks: 1_100,
+        resyncs: 1_200,
+        late: 1_400,
+        displaced: 1_007,
+        sidesteps: 1_008,
+        crowded: 1_009,
+        sent_home: 1_011,
+        max_lag_ticks: 12,
+        ..nav_before
+    };
+    let expected = LodMetrics {
+        full_ticks: 1,
+        promotions: 2,
+        demotions: 3,
+        promoted_en_route: 4,
+        max_promote_offset_mm: 1_006,
+        max_lag_ticks: 12,
+        walks: 50,
+        stuck: 700,
+        displaced: 7,
+        sidesteps: 8,
+        sent_home: 11,
+    };
+    let day = LodMetrics::since(&(before, nav_before), &(now, nav));
+    assert_eq!(day, expected);
+}
+
 /// Issue #121: „Festhänger“ ist rot ohne Navigation, bei jeder Art von
 /// Festhänger und wenn an einem Tag zu wenige gehen; „Erreichbarkeit“ nur bei
 /// einem Abbruch aus diesem Grund.
@@ -1255,6 +1319,7 @@ fn erwartungen_werden_rot() {
         displaced: 3,
         sidesteps: 3,
         crowded: 3,
+        sent_home: 3,
         cut_short: 3,
         clamped: 3,
         max_lag_ticks: 300,
