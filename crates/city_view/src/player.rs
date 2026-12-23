@@ -433,7 +433,7 @@ fn camera(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::args::{Args, X1_STEPS};
     use crate::bridge::{BridgePlugin, Content, CurrentScene, Sim};
@@ -468,7 +468,12 @@ mod tests {
     }
 
     /// Wie [`view_app_from`]; `more` ergänzt die App vor dem ersten Frame.
-    fn view_app_with(hz: f64, ground: bool, start: bool, more: impl FnOnce(&mut App)) -> App {
+    pub(crate) fn view_app_with(
+        hz: f64,
+        ground: bool,
+        start: bool,
+        more: impl FnOnce(&mut App),
+    ) -> App {
         let registry = registry();
         let mut sim = SimWorld::new(1, &registry);
         sim.populate_district(&registry, "mini").unwrap();
@@ -524,7 +529,7 @@ mod tests {
         spawn_mini(app, &gb, &furn);
     }
 
-    fn key(app: &mut App, key_code: KeyCode, down: bool) {
+    pub(crate) fn key(app: &mut App, key_code: KeyCode, down: bool) {
         app.world_mut().write_message(KeyboardInput {
             key_code,
             logical_key: Key::Character("x".into()),
@@ -540,7 +545,7 @@ mod tests {
     }
 
     /// Drückt eine Taste für einen Frame.
-    fn tap(app: &mut App, code: KeyCode) {
+    pub(crate) fn tap(app: &mut App, code: KeyCode) {
         key(app, code, true);
         app.update();
         key(app, code, false);
@@ -551,7 +556,7 @@ mod tests {
         app.world_mut().write_message(MouseMotion { delta });
     }
 
-    fn frames(app: &mut App, n: u32) {
+    pub(crate) fn frames(app: &mut App, n: u32) {
         for _ in 0..n {
             app.update();
         }

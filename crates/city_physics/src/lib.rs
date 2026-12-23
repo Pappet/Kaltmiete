@@ -79,6 +79,31 @@ pub fn static_compound(
     )
 }
 
+/// Erster Treffer eines Strahls: der Körper und der Punkt auf ihm (Welt).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RayHit {
+    pub body: Entity,
+    pub point: Vec3,
+}
+
+/// Was liegt von `eye` aus in Richtung `dir` zuerst im Weg, höchstens `reach`
+/// Meter weit? Jeder Kollider hält den Strahl auf, auch Wände und Decken.
+pub fn first_hit(
+    query: &avian3d::prelude::SpatialQuery,
+    eye: Vec3,
+    dir: Dir3,
+    reach: f32,
+) -> Option<RayHit> {
+    let filter = avian3d::prelude::SpatialQueryFilter::default();
+    // Nicht `cast_ray`: Das zeichnete den Strahl in der Kollider-Ansicht mit,
+    // und er beginnt im Auge.
+    let hit = query.cast_ray_predicate(eye, dir, reach, true, &filter, &|_| true)?;
+    Some(RayHit {
+        body: hit.entity,
+        point: eye + dir * hit.distance,
+    })
+}
+
 /// Kollider-Ansicht: Drahtgitter aller Kollider (Avians Debug-Darstellung,
 /// ohne Achsenkreuze).
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -153,7 +178,7 @@ fn apply_collider_gizmos(show: Res<ColliderGizmos>, mut store: ResMut<GizmoConfi
 pub mod prelude {
     pub use super::{
         CityPhysicsDebugPlugin, CityPhysicsPlugin, ColliderGizmo, ColliderGizmoSet, ColliderGizmos,
-        static_compound, static_cuboid, static_ramp, walk,
+        RayHit, first_hit, static_compound, static_cuboid, static_ramp, walk,
     };
     pub use avian3d::prelude::{
         Collider, MoveAndSlide, RigidBody, SpatialQuery, SpatialQueryFilter,
@@ -344,5 +369,37 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    /// Der Strahl nennt den ersten Körper und den Punkt auf seiner Oberfläche;
+    /// was dahinter liegt, trifft er nicht. Er endet nach seiner Reichweite.
+    #[test]
+    fn ray_stops_at_the_first_body() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            bevy::asset::AssetPlugin::default(),
+            bevy::mesh::MeshPlugin,
+            CityPhysicsPlugin,
+        ));
+        app.finish();
+        app.cleanup();
+        let mut spawn = |x: f32| {
+            let part = static_cuboid(Vec3::new(x, -1.0, -1.0), Vec3::new(x + 0.2, 1.0, 1.0));
+            let body = (prelude::RigidBody::Static, static_compound([part]));
+            app.world_mut().spawn((body, Transform::IDENTITY)).id()
+        };
+        let (wall, bed) = (spawn(1.0), spawn(1.5));
+        app.update();
+        let mut state =
+            bevy::ecs::system::SystemState::<prelude::SpatialQuery>::new(app.world_mut());
+        let query = state.get(app.world()).unwrap();
+        let ray = |x: f32, reach: f32| first_hit(&query, Vec3::X * x, Dir3::X, reach);
+        let hit = ray(0.0, 2.0).expect("Wand");
+        assert_eq!(hit.body, wall);
+        assert!(hit.point.distance(Vec3::X) <= MM, "{}", hit.point);
+        assert_eq!(ray(1.3, 2.0).map(|h| h.body), Some(bed));
+        assert_eq!(ray(0.0, 0.9), None, "außer Reichweite");
     }
 }

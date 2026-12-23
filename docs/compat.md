@@ -198,6 +198,16 @@ in Serien die Kamera `fp:x,y,z,yaw,pitch` mit dem **Fußpunkt** des Spielers:
 2 07:05 fp:11.3,0,-8.5,-90,0 alle start.png
 ```
 
+**Fadenkreuz:** Der Punkt in der Bildmitte wird heller, wenn er ein Möbel trifft
+(bis 2 m). Durch Wände und Türblätter geht der Blick nicht. Darunter stehen Name
+und Interaktionen, grau mit „ab M4“: Ausführen lassen sie sich noch nicht. In
+Pause und Zeitraffer geht das weiter, im Beobachter gibt es keinen Punkt.
+
+**Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
+Letzten zu, auch für Bewohner und in der Beobachteransicht. Beim Start mit `--fp`
+und in Bildern mit `fp:…` steht die Tür vor dem Spieler deshalb schon offen.
+Keine Tür ist verschlossen, auch die Bäckerei nachts nicht.
+
 Kann das Fenstersystem den Zeiger nicht festhalten, steht eine Warnung im Log.
 Ein Klick ins Fenster versucht es erneut; bis dahin dreht sich die Ansicht mit
 gedrückter rechter Maustaste. Unter X11 kann das beim Start mit `--fp` vorkommen,

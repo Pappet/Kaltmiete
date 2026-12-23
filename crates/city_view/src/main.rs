@@ -10,6 +10,9 @@
 //! oder der Beobachter hinsieht, gehen die Bewohner echte Wege ([`focus`]).
 //!
 //! `Tab` oder `--fp` wechselt in First-Person ([`player`], Aufgabe 3.7).
+//! Dort nennt ein Fadenkreuz das Möbel im Blick ([`aim`]). Türen öffnen vor jedem,
+//! der kommt ([`doors`]).
+//!
 //! `--record DATEI` schreibt die Fahrt auf, `city_headless --replay` spielt sie
 //! nach ([`recorder`]).
 //!
@@ -19,11 +22,13 @@
 //! `--messen` misst die Bildrate in festen Szenen ([`measure`]).
 
 mod agents;
+mod aim;
 mod args;
 mod bridge;
 mod camera;
 mod capture;
 mod colliders;
+mod doors;
 mod focus;
 mod frames;
 mod furniture;
@@ -448,12 +453,17 @@ fn main() -> ExitCode {
         .add_plugins((
             keys::KeysPlugin,
             focus::FocusPlugin,
+            aim::AimPlugin,
+            doors::DoorsPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
             },
         ))
         .insert_resource(Start { args, cam })
-        .add_systems(Startup, (setup, hud::spawn, furniture::spawn).chain())
+        .add_systems(
+            Startup,
+            (setup, hud::spawn, furniture::spawn, aim::spawn).chain(),
+        )
         .add_systems(
             Update,
             (
@@ -529,6 +539,8 @@ fn setup(
             levels: Vec::new(),
         },
     );
+    let doors = doors::Doors::new(def, layout, &gb);
+    doors::spawn(&mut commands, &mut meshes, &mut materials, doors, &cut);
     commands.insert_resource(cut);
 
     // Sonne steil aus Westsüdwest, nicht achsparallel, damit Wände beider
