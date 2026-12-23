@@ -15,9 +15,10 @@
 //! zwischen ihren beiden Stockwerken.
 //!
 //! Je Lauf 9 Steigungen (1,5 m / 9 ≈ 0,167 m) und 8 Auftritte zu 0,275 m,
-//! Laufbreite 1,2 m, Podest 1,2 m tief. Die Stufen sind Blöcke von einer
-//! Steigung Höhe (nicht bis zum Boden), damit unter der Treppe des nächsten
-//! Stockwerks Kopfhöhe bleibt.
+//! Laufbreite 1,2 m, Podest 1,2 m tief. Das sind Rohmaße: Wo eine Treppenwand
+//! steht, geht sie davon ab. Die Stufen sind Blöcke von einer Steigung Höhe
+//! (nicht bis zum Boden), damit unter der Treppe des nächsten Stockwerks
+//! Kopfhöhe bleibt.
 //!
 //! **Wände statt Geländer** ([`Stair::walls`]): Auf jedem Stockwerk, das eine
 //! Treppe berührt, stehen Wände von [`STAIR_WALL_MM`] Dicke in ihrer
@@ -25,7 +26,9 @@
 //! zwischen den Läufen vom Antritt bis zum Podest. Wo eine Raumwand anliegt,
 //! entfällt die eigene. Vorn bleibt die Treppe offen; nur im obersten
 //! Stockwerk, wo über Lauf 1 kein weiterer Lauf beginnt, steht dort auch vorn
-//! eine Wand. Stufen, Podest und Rampen reichen nur bis an die Wände.
+//! eine Wand. Stufen, Podest und Rampen reichen nur bis an die Wände. Licht
+//! bleiben in `mini` 1,2 m an Lauf 1 (Kellertreppe 1,1 m), 1,0 m an Lauf 2 und
+//! 1,1 m Tiefe am Podest.
 //!
 //! Die Grundfläche ändert sich nicht, also auch nicht Standpunkte, Möbel und
 //! Wegkosten. Alle Wände liegen auf dem 0,1-m-Raster der Navigation, die
@@ -43,11 +46,11 @@ use std::collections::BTreeMap;
 
 /// Breite der Treppe quer zur Achse (zwei Läufe).
 pub const STAIR_WIDTH_MM: i32 = 2_400;
-/// Breite eines Laufs.
+/// Breite eines Laufs, Rohmaß ohne Abzug der Wände (licht: [`Stair::lanes`]).
 pub const FLIGHT_WIDTH_MM: i32 = STAIR_WIDTH_MM / 2;
 /// Länge der Treppe entlang der Achse (Läufe und Podest).
 pub const STAIR_LENGTH_MM: i32 = 3_400;
-/// Tiefe des Zwischenpodests entlang der Achse.
+/// Tiefe des Zwischenpodests entlang der Achse, Rohmaß.
 pub const LANDING_DEPTH_MM: i32 = 1_200;
 /// Dicke des Podests.
 pub const LANDING_THICKNESS_MM: i32 = 200;

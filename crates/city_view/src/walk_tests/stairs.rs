@@ -8,7 +8,9 @@ use city_graybox::stairs::{RISERS_PER_FLIGHT, riser_height_mm};
 pub(super) const MAX_DROP: f32 = 0.167 + 0.015;
 
 /// Standplätze rund um eine Treppe auf beiden Stockwerken: Boden ringsum und
-/// darunter, beide Läufe, Podest. Belegtes fällt heraus.
+/// darunter, beide Läufe, Podest. Belegtes fällt heraus, auf den Läufen auch
+/// die Plätze an ihren Enden, wo die Kapsel schon den Boden oder das Podest
+/// berührt.
 fn standing_places(mini: &mut Mini, st: &city_graybox::Stair) -> Vec<WalkState> {
     let f = st.footprint;
     let base = floor_elevation_mm(st.floor);
@@ -21,7 +23,12 @@ fn standing_places(mini: &mut Mini, st: &city_graybox::Stair) -> Vec<WalkState> 
             for ((from, to), (v0, v1)) in ramps.iter().zip(st.lanes()) {
                 let t = f64::from(z - from[2]) / f64::from(to[2] - from[2]);
                 if (0.0..=1.0).contains(&t) && (v0..=v1).contains(&x) {
-                    heights.push(from[1] + (t * f64::from(to[1] - from[1])).round() as i32);
+                    // Die runde Kapsel (0,3 m Radius samt Haut) berührt die Rampe
+                    // neben dem Fuß, der Fuß schwebt rund 50 mm darüber.
+                    let slope = f64::from(to[1] - from[1]) / f64::from(to[2] - from[2]);
+                    let lift = 300.0 * (slope.hypot(1.0) - 1.0);
+                    let y = t * f64::from(to[1] - from[1]) + lift;
+                    heights.push(from[1] + y.round() as i32);
                 }
             }
             for y in heights {
@@ -56,18 +63,26 @@ fn mini_kein_absturz() {
     let mut mini = Mini::new();
     let stairs = mini.gb.stairs.clone();
     let mut problems = Vec::new();
-    let (mut runs, mut airborne, mut deepest) = (0_u32, 0_u32, 0.0_f32);
+    let (mut total, mut runs, mut airborne, mut deepest) = (0, 0_u32, 0_u32, 0.0_f32);
     for st in &stairs {
         let places = standing_places(&mut mini, st);
-        let count = |y: f32| {
-            let near = |s: &&WalkState| (s.foot.y - y).abs() < 0.02;
-            places.iter().filter(near).count()
-        };
         let base = mm_to_meters(floor_elevation_mm(st.floor));
+        let count = |from: f32, to: f32| {
+            let within = |s: &&WalkState| (from..to).contains(&(s.foot.y - base));
+            places.iter().filter(within).count()
+        };
         let label = format!("{} → {}", st.lower_key, st.upper_key);
-        let at = [base, base + 1.5, base + 3.0].map(count);
-        eprintln!("{label}: {} Plätze, unten/Podest/oben {at:?}", places.len());
-        assert!(at[0] > 40 && at[1] >= 8 && at[2] > 40, "{label}: {at:?}");
+        let level = [0.0, 1.5, 3.0].map(|y| count(y - 0.02, y + 0.02));
+        let flights = [0.0, 1.5].map(|y| count(y + 0.02, y + 1.48));
+        eprintln!(
+            "{label}: {} Plätze, unten/Podest/oben {level:?}, Lauf 1/2 {flights:?}",
+            places.len()
+        );
+        assert!(
+            level[0] > 40 && level[1] >= 8 && level[2] > 40 && flights.iter().all(|&n| n >= 12),
+            "{label}: {level:?} {flights:?}"
+        );
+        total += places.len();
         let f = st.footprint;
         for (i, start) in places.into_iter().enumerate() {
             for turn in 0..8 {
@@ -101,7 +116,10 @@ fn mini_kein_absturz() {
             }
         }
     }
-    eprintln!("{runs} Wege, {airborne} Schritte in der Luft, tiefster Fall {deepest:.3} m");
+    eprintln!(
+        "{total} Plätze, {runs} Wege, {airborne} Schritte in der Luft, tiefster Fall \
+         {deepest:.3} m"
+    );
     let some = &problems[..problems.len().min(10)];
     assert!(
         problems.is_empty(),

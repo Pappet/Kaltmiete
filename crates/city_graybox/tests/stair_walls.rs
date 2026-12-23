@@ -128,8 +128,9 @@ fn walls_per_stair() {
     );
 }
 
-/// Alle Treppenwände liegen in der Grundfläche ihrer Treppe, sind 100 mm dick,
-/// liegen auf dem 0,1-m-Raster und durchdringen keine andere Box. Beide Läufe
+/// Alle Treppenwände liegen in der Grundfläche ihrer Treppe, gehören zum Raum
+/// ihres Stockwerks, sind 100 mm dick, liegen auf dem 0,1-m-Raster und
+/// durchdringen keine andere Box. Beide Läufe
 /// bleiben mindestens 1,0 m breit wie eine Tür, die Mitte von Lauf 2 bleibt.
 #[test]
 fn walls_stay_in_the_footprint() {
@@ -146,8 +147,9 @@ fn walls_stay_in_the_footprint() {
         let edges = [plan.x0, plan.y0, plan.x1, plan.y1];
         assert!(edges.iter().all(|e| e % 100 == 0), "{w:?}");
         let home = gb.stairs.iter().any(|st| {
+            let rooms = [(st.floor, Some(st.lower)), (st.floor + 1, Some(st.upper))];
             st.building == w.building
-                && (st.floor == w.floor || st.floor + 1 == w.floor)
+                && rooms.contains(&(w.floor, w.place))
                 && st.footprint.contains_rect(&plan)
         });
         assert!(home, "{w:?}");
