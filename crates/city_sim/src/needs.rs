@@ -40,7 +40,7 @@ pub struct NeedRates(pub BTreeMap<String, f32>);
 pub enum ModifierSource {
     /// Temperatur des Raums, in dem der Agent ist (Raumklima 2.7).
     RoomClimate,
-    /// Laufende Status-Effekte ([`crate::status::refresh_modifiers`]). Ihr
+    /// Laufende Status-Effekte (`status::refresh_modifiers`). Ihr
     /// Faktor gilt auch für den Zuschlag aus dem Raumklima.
     StatusEffects,
 }

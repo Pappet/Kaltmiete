@@ -19,8 +19,8 @@
 //! 3. **Bewerten**: `Σ w_b · s_b · u_b(Wert_b) · Δ_b − Wegkosten − Planabweichung
 //!    + Vorlieben`. `w` kommt aus der Persönlichkeit, `s` aus den Status-Effekten
 //!    (Faktor je Tag des Kandidaten, sonst 1; als eigener Teilscore
-//!    [`CandidateScore::status_bonus`]), `u` ist die Dringlichkeitskurve, `Δ` der beworbene Gewinn
-//!    (gedeckelt auf das, was bis 100 fehlt). Pflichtaufgaben der eigenen Rolle
+//!    [`CandidateScore::status_bonus`]), `u` ist die Dringlichkeitskurve, `Δ` der
+//!    beworbene Gewinn (gedeckelt auf das, was bis 100 fehlt). Pflichtaufgaben der eigenen Rolle
 //!    am eigenen Arbeitsplatz bewerten den Pflichtdruck (`needs::duty_urgency`).
 //! 4. **Auswählen**: je Task nur die beste Instanz (gleicher Task an mehreren
 //!    Objekten oder Orten zählt einmal, bei gleichem Score die kleinste
