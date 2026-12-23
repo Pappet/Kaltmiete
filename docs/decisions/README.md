@@ -46,4 +46,5 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0041 | First-Person-Controller | vorgeschlagen |
 | 0042 | Festhänger und Ruhepunkte | vorgeschlagen |
 | 0043 | Zugangssperren für den Spieler | vorgeschlagen |
+| 0044 | Tageslicht in der Ansicht | vorgeschlagen |
 | 0051 | Speichern und Laden | vorgeschlagen |

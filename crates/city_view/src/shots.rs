@@ -6,6 +6,7 @@
 //! # Tag Uhrzeit Kamera Stockwerk Datei
 //! 2 04:48:30 folge:Peter auto m3_05_treppe.png
 //! lod0 Peter_Schwarz
+//! licht fest
 //! ```
 //!
 //! - **Tag** ab 1 (2 = Dienstag), **Uhrzeit** `HH:MM` oder `HH:MM:SS`;
@@ -26,6 +27,10 @@
 //! jeder Stelle vorkommen. Gehoben wird zum Zeitpunkt der ersten Aufnahme;
 //! unterwegs darf der Bewohner dann nicht sein.
 //!
+//! `licht fest` zeigt die ganze Serie im Arbeitslicht, zu jeder Uhrzeit gleich hell
+//! (Issue #126); ohne die Zeile und mit `licht tag` gilt das Licht der Uhr. Die
+//! Option `--licht` geht vor.
+//!
 //! Die Aufnahmen werden nach Zeit sortiert (bei Gleichstand in Dateireihenfolge).
 //! Die Simulation spult headless mit `run_until(…, true)` bis zum Zeitpunkt
 //! vor und steht während der Aufnahme; das Bild hängt nur von Seed, Szenario,
@@ -39,6 +44,7 @@ use city_core::SimTime;
 
 use crate::args::parse_clock;
 use crate::camera::{CamSpec, parse_cam_spec};
+use crate::daylight::LightMode;
 
 /// Stockwerk-Schnitt einer Aufnahme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,12 +73,15 @@ pub struct Series {
     pub shots: Vec<ShotLine>,
     /// Bewohner in LOD 0 (Zeilen `lod0`) mit Zeilennummer.
     pub lod0: Vec<(usize, String)>,
+    /// Licht der Serie (Zeile `licht`).
+    pub light: Option<LightMode>,
 }
 
 /// Liest eine Serie; `out` ist das Verzeichnis für relative Dateinamen.
 pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
     let mut shots = Vec::new();
     let mut lod0 = Vec::new();
+    let mut light = None;
     for (i, raw) in text.lines().enumerate() {
         let line = i + 1;
         let content = raw.split('#').next().unwrap_or("").trim();
@@ -86,6 +95,18 @@ pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
                 return Err(err(format!("erwartet `lod0 NAME`, nicht `{content}`")));
             };
             lod0.push((line, name.to_owned()));
+            continue;
+        }
+        if cols[0] == "licht" {
+            let [_, mode] = cols[..] else {
+                return Err(err(format!(
+                    "erwartet `licht tag` oder `licht fest`, nicht `{content}`"
+                )));
+            };
+            if light.is_some() {
+                return Err(err("`licht` gilt für die ganze Serie, nur einmal".into()));
+            }
+            light = Some(LightMode::parse(mode).map_err(err)?);
             continue;
         }
         let [day, clock, cam, floor, path] = cols[..] else {
@@ -134,7 +155,7 @@ pub fn parse(text: &str, out: &Path) -> Result<Series, String> {
     if let Some(w) = paths.windows(2).find(|w| w[0] == w[1]) {
         return Err(format!("Datei doppelt: {}", w[0].display()));
     }
-    Ok(Series { shots, lod0 })
+    Ok(Series { shots, lod0, light })
 }
 
 #[cfg(test)]
@@ -142,6 +163,32 @@ mod tests {
     use super::*;
     use crate::camera::FOLLOW_OFFSET;
     use bevy::math::Vec3;
+
+    /// Die Zeile `licht` gilt für die ganze Serie. Die älteren Serien haben sie, damit
+    /// ihre Bilder vergleichbar bleiben.
+    #[test]
+    fn licht_der_serie() {
+        let shot = "2 02:00 uebersicht alle a.png";
+        let light =
+            |head: &str| parse(&format!("{head}\n{shot}\n"), Path::new("")).map(|s| s.light);
+        assert_eq!(light(""), Ok(None));
+        assert_eq!(light("licht tag"), Ok(Some(LightMode::Day)));
+        assert_eq!(light("licht fest # immer hell"), Ok(Some(LightMode::Fixed)));
+        for bad in [
+            "licht",
+            "licht aus",
+            "licht fest fest",
+            "licht fest\nlicht tag",
+        ] {
+            assert!(light(bad).unwrap_err().starts_with("Zeile "), "{bad}");
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("shots");
+        for name in ["m3", "m3-lod0", "moebel"] {
+            let text = std::fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap();
+            let series = parse(&text, Path::new("")).unwrap();
+            assert_eq!(series.light, Some(LightMode::Fixed), "{name}");
+        }
+    }
 
     #[test]
     fn parses_lines_and_sorts_by_time() {
@@ -152,7 +199,7 @@ mod tests {
 
 2 04:50 folge:Peter@1,8,-4 0 c.png
 ";
-        let Series { shots, lod0 } = parse(text, Path::new("out")).unwrap();
+        let Series { shots, lod0, .. } = parse(text, Path::new("out")).unwrap();
         assert!(lod0.is_empty());
         assert_eq!(shots.len(), 3);
         assert_eq!(shots[0].at, SimTime::at(1, 2, 0));

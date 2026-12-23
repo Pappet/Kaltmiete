@@ -105,6 +105,7 @@ cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
 | Leertaste | Pause und weiter (kein Intent) |
 | L | Beschriftungen ein- und ausblenden (Bewohner und Möbel), auch Feld und Linie zum Bewohner im Blick (vorläufig, siehe unten) |
 | F | dem Bewohner unter dem Mauszeiger folgen; noch einmal oder neben allen: aufhören |
+| T | Tageslicht oder Arbeitslicht, in beiden Ansichten (siehe „Tageslicht“) |
 | F1–F6, W A S D Q E | wie oben; beenden auch die Folgekamera |
 
 Beschriftungen sind auch durch Fenster zu lesen, durch Wände nicht (Issue #126).
@@ -193,6 +194,10 @@ Die Zeile `lod0 NAME` hebt einen Bewohner für die ganze Serie in LOD 0
 braucht das Feature `lod0-hook`, sonst endet die Serie mit Exit-Code 2. Ging
 ein Körper eine Ersatzstrecke oder wurde er umgesetzt, endet sie mit
 Exit-Code 3.
+
+Die Zeile `licht fest` zeigt die ganze Serie im Arbeitslicht, `licht tag` oder keine
+Zeile im Licht der Uhr. Die Option `--licht` geht vor.
+
 „Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
 
 ```bash
@@ -224,7 +229,7 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | W A S D | waagerecht über das Viertel | gehen (1,5 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
-| 1–5, Leertaste, L, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
+| 1–5, Leertaste, L, T, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
 | K | – | Zugangssperren an und aus |
 | Q E, Mausrad, F1–F6, Bild↑/↓ (V R), F, C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
@@ -363,6 +368,28 @@ der Spieler hinter der Uhr und den Bewohnern zurück.
 Beim Betreten der Bäckerei können Untätige bis zu 1 m zur Seite rücken. Das
 liegt an ihrem Abstand in LOD 0 (Notiz 0042), nicht an der Stufe.
 
+## `city_view`: Tageslicht (ab 3.11)
+
+Sonne, Himmel und Raumlicht folgen der Uhr (Notiz 0044): Aufgang 07:43, Untergang
+16:17, dunkel von 17:00 bis 07:00. In Räumen brennt Licht, wenn jemand wach darin ist
+und zu wenig Tageslicht hereinkommt, in Läden zu den Öffnungszeiten. In First-Person
+macht auch der Spieler Licht, im Beobachter nicht.
+
+- **`--licht fest`** oder Taste **`T`**: Arbeitslicht, zu jeder Uhrzeit gleich hell wie
+  vor dem Tageslicht. `T` schaltet auch zurück. Standard ist `--licht tag`.
+- Das Spiel beginnt um 03:30, also im Dunkeln.
+- Bei laufendem „Max“ steht immer das Arbeitslicht, sonst blitzte das Bild im Takt der
+  Tage.
+- `--no-shadows` passt nur zu `--licht fest`: Bei Tag schiene die Sonne sonst durch
+  die Wände.
+
+Die Serie „Tageslicht“ (`shots/licht.txt`, 19 Bilder von 07:30 bis 23:30):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --shots crates/city_view/shots/licht.txt --out bilder/
+```
+
 ## `city_view`: Bildrate messen (`--messen`)
 
 ```bash
@@ -387,6 +414,11 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 | Übersicht | 07:00 | Max | ja |
 | Übersicht, alle Bewohner in LOD 0 | 07:00 | 1× | nein, zur Information |
 
+- **Licht:** Alle fünf Szenen laufen mit festem Licht, damit Messungen vergleichbar
+  bleiben. `--messen licht` (oder `--messen 60 licht`) misst danach sechs weitere:
+  Übersicht 12:00, Übersicht 08:00 und Treppenhaus 08:00 in First-Person, je mit
+  Tageslicht und mit festem Licht, zusammen etwa zwölf Minuten. Sie zählen nicht fürs
+  Gate. Der Kopf der Tabelle nennt das Licht.
 - **Ziel:** 1-%-Tief mindestens 55 FPS in den vier Gate-Szenen. Das 1-%-Tief ist
   das Mittel der langsamsten 1 % aller Bilder.
 - **Bedingungen:** Release, mindestens 1920 × 1080, MSAA 4, Schatten, volle 60 s.
