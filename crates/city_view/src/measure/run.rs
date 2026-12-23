@@ -756,7 +756,8 @@ mod tests {
         }
     }
 
-    /// Wände, Decken und Treppen des Viertels, alle sichtbar.
+    /// Wände, Decken und Treppen des Viertels, alle sichtbar. Türen fehlen: Im
+    /// Treppenhaus stehen sie nicht vor dem Weg und gehen vor jedem auf.
     fn occluders(content: &Content) -> (Occluders, ViewCut) {
         let (reg, mini) = (&content.registry, content.district.as_str());
         let (gb, _) = city_graybox::furnish_registry(reg, mini).unwrap();
