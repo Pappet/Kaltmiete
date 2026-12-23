@@ -37,7 +37,7 @@ unter 150 ‰ an. Das Gate misst mit festem Licht und Schatten, Tageslicht zusä
 
 | Was | Spalte |
 | --- | --- |
-| Wände, Böden, Decken, Laibungen, Scheiben | der Raum vor der Fläche (`lit_faces`, Notiz 0033) |
+| Wände, Böden, Decken, Laibungen, Scheiben | der Raum vor der Fläche (`lit_faces`, Notiz 0033); verdeckte Flächen fehlen (`drawn_faces`) |
 | Möbel | der Raum des Objekts |
 | Zargen | je Hälfte der Raum auf ihrer Seite |
 | Türblätter | je Seite der Raum, zu dem sie bei geschlossener Tür zeigt |
@@ -136,21 +136,49 @@ Gemessen am 2026-12-23 im Container mit 4 geteilten Kernen und Lavapipe, 1280 ×
 MSAA 4, Schatten, Debug-Build mit optimierten Abhängigkeiten. Für echte
 Grafikkarten zählen nur die Verhältnisse, und auch die nur grob.
 
-| Szene (30 s, 1×) | Mittel mit Tageslicht | Mittel mit festem Licht |
+| Szene (30 s, 1×, ein Lauf) | Mittel mit Tageslicht | Mittel mit festem Licht |
 | --- | ---: | ---: |
-| Übersicht 12:00 | 6,9 FPS | 7,0 FPS |
-| Übersicht 08:00 | 7,2 FPS | 6,9 FPS |
-| Treppenhaus 08:00, First-Person | 2,8 FPS | 3,0 FPS |
+| Übersicht 12:00 | 6,8 FPS | 6,4 FPS |
+| Übersicht 08:00 | 6,5 FPS | 6,6 FPS |
+| Treppenhaus 08:00, First-Person | 2,8 FPS | 3,1 FPS |
 
 - Tageslicht und festes Licht liegen im Rauschen der Messung.
-- **Beide sind langsamer als vor dem Umbau**, auf Lavapipe um etwa 5 bis 20 % der
-  Bildrate (zwei Wechsel zwischen altem und neuem Stand, fünf Gate-Szenen mit festem
-  Licht). Jeder Bildpunkt liest jetzt eine Textur mehr. Das erklärt nicht alles: Bei
-  320 × 180 bleibt die Übersicht rund 10 % langsamer, Treppenhaus und Bäckerei liegen
-  dort im Rauschen. Was der Rest ist, ist nicht belegt; mögliche Ursache sind die
-  eigenen Meshes je Türblatt und je Raum. Ob es auf einer Grafikkarte zählt, zeigt
-  erst eine Messung auf Peters Rechnern: `--messen` vor und nach dem Umbau, dazu
-  `--messen licht`.
+- **Festes Licht ist etwa so schnell wie vor dem Umbau.** Zuerst war es 5 bis 8 %
+  langsamer. Bildzeit gegen den Stand davor, ohne Fenster gemessen, Median aus 10
+  Paaren abwechselnder Läufe, in Klammern das kleinste und größte Paar:
+
+| Szene | zuerst | mit `drawn_faces` |
+| --- | ---: | ---: |
+| Treppenhaus | +7,5 % (+0,8 bis +27,4) | −2,3 % (−8,3 bis +12,4) |
+| Übersicht 5× | +5,9 % (−4,9 bis +9,5) | −0,4 % (−8,1 bis +6,3) |
+| Bäckerei | +4,8 % (−0,3 bis +19,6) | +2,1 % (−3,7 bis +13,0) |
+| Treppenhaus, 320 × 180 | +8,4 % (+2,4 bis +10,4) | −1,8 % (−8,2 bis +1,1) |
+| Übersicht 5×, 320 × 180 | +5,2 % (−2,9 bis +9,6) | +0,3 % (−5,0 bis +6,4) |
+
+- **Hauptursache waren mehr Flächen.** `lit_faces` teilt Wände an den Raumgrenzen
+  (7 442 statt 5 472 Flächen), und die Zargen bestehen aus Hälften. Das Hauptbild
+  hatte 21 bis 30 % mehr Ecken. In einem Programm, das die Teile blockweise abschaltet
+  (20 Runden, in Klammern der 95-%-Bereich des Medians), sank die Bildzeit so:
+
+| Abgeschaltet | Übersicht | Treppenhaus | Übersicht, 320 × 180 | Treppenhaus, 320 × 180 |
+| --- | ---: | ---: | ---: | ---: |
+| Teilung der Wände und Zargen | −3,3 % (−5,4 bis −2,0) | −4,4 % (−9,4 bis +0,5) | −6,4 % (−7,8 bis −4,6) | −5,4 % (−7,8 bis −3,8) |
+| Lichttextur und UV | −0,8 % (−2,4 bis +0,3) | −5,2 % (−7,2 bis −0,3) | −1,2 % (−5,0 bis +1,7) | −0,7 % (−1,8 bis +0,6) |
+| eigene Meshes je Türblatt und Raum, Schattenebene der Sonne | −1,7 % (−3,1 bis −0,4) | +0,7 % (−2,8 bis +3,6) | −1,2 % (−2,5 bis +0,8) | −1,0 % (−2,0 bis +1,1) |
+
+- In der Bäckerei bringt kein Teil allein einen Gewinn über dem Rauschen. Textur und UV
+  heben sich nur im großen Treppenhaus ab, vermutlich weil dort die meisten Bildpunkte
+  mehrfach gezeichnet werden (2,5 Millionen für 0,9 Millionen).
+- **Abhilfe:** `drawn_faces` lässt Flächen weg, die in einer Nachbarbox stecken, und
+  legt Teilstücke zusammen. Es bleiben 4 337 Flächen, weniger als ohne Teilung.
+  Es zählen nur Nachbarn, die jeder Schnitt mitzeigt. Bei Tageslicht sind die Meshes
+  dieselben; gemessen ist der Gewinn nur bei festem Licht.
+- Die Zahl der Meshes stieg von 172 auf rund 280, je nach Räumen mit Kapseln.
+  Materialien (32) und Sammelaufrufe (2 im Hauptbild, 2 je Schattenstufe) blieben
+  gleich.
+- Dass Ecken so viel kosten, liegt vermutlich an Lavapipe, das alles auf der CPU
+  rechnet. Ob vom Umbau auf einer Grafikkarte etwas zu merken ist, zeigt erst
+  `--messen` auf Peters Rechnern, vor und nach dem Umbau, dazu `--messen licht`.
 - Auf der CPU kostet das Licht je Bild rund 0,25 ms bei voller Optimierung (Raumlicht,
   Sonne, Vergleich mit dem letzten Stand). Kommt ein Neumalen der Textur dazu, sind
   es 0,07 ms mehr. Bei 55 FPS hat ein Bild 18 ms. Festes Licht kostet nichts.
@@ -173,6 +201,8 @@ Grafikkarten zählen nur die Verhältnisse, und auch die nur grob.
 
 ## Folgen
 
+- Zeigt der Schnitt künftig Wände oder Böden einzeln, muss `drawn_faces` das wissen,
+  sonst fehlen dort Flächen. Der Test `gezeichnet_ist_alles_was_frei_liegt` prüft es.
 - Die Simulation liest nichts davon; Hashes und Snapshots bleiben gleich.
 - Neue Körper in der Ansicht brauchen ein Material aus der `LightMap` und eine
   Spalte. Ohne sie sind sie bei Tag nur dort hell, wo die Sonne hinscheint.
