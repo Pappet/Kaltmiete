@@ -399,6 +399,7 @@ pub(crate) fn check_contract(
             | Condition::InventoryHasTag(_)
             | Condition::MoneyCoversGoods
             | Condition::FoodBankEligible
+            | Condition::HasStatus(_)
                 if !pay => {}
             Condition::MoneyAtLeast(min) => {
                 if !crate::economy::money_condition_met(*min, actor.balance) {
@@ -415,6 +416,11 @@ pub(crate) fn check_contract(
                 if !crate::economy::money_condition_met(price, actor.balance) {
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
+            }
+            // Status-Effekte (Issue #57): Solange die Sicht des Akteurs sie
+            // nicht kennt, gilt die Bedingung nie.
+            Condition::HasStatus(_) => {
+                return Err(InteractionError::ConditionFailed(cond.clone()));
             }
             // Tafel (Issue #52, Entwurf 1.5): Kasse unter der Schwelle je
             // Mitglied mal Mitglieder; ohne Haushalt nie.
@@ -543,6 +549,8 @@ pub fn apply_completion_effects(
             Effect::ProduceGoods { .. } => {}
             // Bucht `economy::apply_money_effects` über das Kontenbuch.
             Effect::TransferMoney { .. } => {}
+            // Status-Effekte (Issue #57): setzt `advance_interactions`.
+            Effect::SetStatus { .. } => {}
         }
     }
 }

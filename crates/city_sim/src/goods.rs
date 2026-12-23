@@ -1488,7 +1488,8 @@ pub(crate) fn plan_effects(
             | Effect::SetCondition { .. }
             | Effect::ChangeNeed(..)
             | Effect::ChangeNeedOverTime(..)
-            | Effect::TransferMoney { .. } => {}
+            | Effect::TransferMoney { .. }
+            | Effect::SetStatus { .. } => {}
             // Haushalt (Issue #52, Entwurf 1.4): eine Portion eigener Ware
             // aus dem Objekt (Kühlschrank) in die Tasche. Kleinste ID zuerst.
             Effect::TakeOwnGoods(tag) => {

@@ -7,11 +7,14 @@
 
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
+use city_core::rules::{Condition, Effect};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Bereich der Befunde zu Status-Effekten.
 const STATUS_EFFECTS: &str = "status_effects.ron";
+/// Bereich der Befunde zu Interaktionen.
+const INTERACTIONS: &str = "interactions.ron";
 
 /// Inhalt von `content/status_effects.ron`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -229,15 +232,16 @@ impl StatusEffectDef {
 }
 
 /// Ladeprüfung der Status-Effekte (aus `Registry::check`): Schema, Verweise
-/// (Regel 7) und das Verbot von Abbaufaktoren auf Bedürfnisse mit
-/// Weckschwelle. Teile, deren Datei in einer Test-Registry fehlt, bleiben
-/// ungeprüft.
+/// (Regel 7, auch aus `HasStatus` und `SetStatus` der Interaktionen) und das
+/// Verbot von Abbaufaktoren auf Bedürfnisse mit Weckschwelle. Bedürfnisse und
+/// Tags bleiben ungeprüft, wenn deren Datei in einer Test-Registry fehlt.
 ///
 /// Zum Verbot: Endet der Effekt mitten im Schlaf, sinkt die Abbaurate, und der
 /// Weckreiz läge später. `rewake_after_rate_change` in der Simulation
 /// verlängert eine laufende Interaktion aber nicht (Notiz 0023), der Schläfer
 /// würde also zu früh geweckt.
 pub(crate) fn check_status_effects(registry: &Registry, issues: &mut Issues) {
+    check_interactions(registry, issues);
     let wake_needs: BTreeSet<&str> = registry
         .interactions
         .values()
@@ -294,6 +298,51 @@ pub(crate) fn check_status_effects(registry: &Registry, issues: &mut Issues) {
                     invalid(format!(
                         "Tag `{tag}` in `utility_by_tag` gehört zu keiner Interaktion"
                     )),
+                );
+            }
+        }
+    }
+}
+
+/// `HasStatus` und `SetStatus` nennen einen bekannten Effekt; die gesetzte
+/// Intensität liegt über null und höchstens bei 1.
+fn check_interactions(registry: &Registry, issues: &mut Issues) {
+    for interaction in registry.interactions.values() {
+        let mut push = |rule: Rule, reason: String| {
+            issues.push(
+                rule,
+                INTERACTIONS,
+                ContentError::Invalid {
+                    id: interaction.id.clone(),
+                    reason,
+                },
+            );
+        };
+        let known = |status: &str| registry.status_effects.contains_key(status);
+        for condition in &interaction.conditions {
+            if let Condition::HasStatus(status) = condition
+                && !known(status)
+            {
+                push(
+                    Rule::References,
+                    format!("unbekannter Status-Effekt `{status}` in HasStatus"),
+                );
+            }
+        }
+        for effect in &interaction.effects {
+            let Effect::SetStatus { status, intensity } = effect else {
+                continue;
+            };
+            if !known(status) {
+                push(
+                    Rule::References,
+                    format!("unbekannter Status-Effekt `{status}` in SetStatus"),
+                );
+            }
+            if !(*intensity > 0.0 && *intensity <= 1.0) {
+                push(
+                    Rule::Schema,
+                    format!("SetStatus: Intensität {intensity} für `{status}` liegt nicht in 0–1"),
                 );
             }
         }
@@ -427,6 +476,21 @@ mod tests {
                 found[0].starts_with("Schema status_effects.ron") && found[0].contains(needle),
                 "{needle}: {found:?}"
             );
+        }
+    }
+
+    #[test]
+    fn set_status_intensity_is_checked() {
+        for (intensity, ok) in [(0.0, false), (0.5, true), (1.0, true), (1.5, false)] {
+            let mut reg = fixture();
+            let sleep = reg.interactions.get_mut("bed.sleep").unwrap();
+            sleep.effects.push(Effect::SetStatus {
+                status: "exhaustion".into(),
+                intensity,
+            });
+            let found = findings(&reg);
+            assert_eq!(found.is_empty(), ok, "{intensity}: {found:?}");
+            assert!(ok || found[0].starts_with("Schema interactions.ron"));
         }
     }
 
