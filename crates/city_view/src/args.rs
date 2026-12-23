@@ -399,8 +399,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     }
     if out.locks && (out.headless || out.captures()) {
         return Err(
-            "--locks sperrt Türen für den Spieler; --headless, --screenshot und --shots gelten \
-             dort nicht, denn in Aufnahmen geht niemand"
+            "--locks gilt nicht mit --headless, --screenshot und --shots: Dort geht niemand durch \
+             eine Tür"
                 .into(),
         );
     }
@@ -573,6 +573,7 @@ mod tests {
             &["--record", "a.jsonl"],
             &["--x1", "24"],
             &["--at", "07:00"],
+            &["--locks"],
         ] {
             let e = p(&[&["--messen"], extra].concat()).unwrap_err();
             assert!(e.contains(&format!("{} gilt dort nicht", extra[0])), "{e}");
