@@ -46,3 +46,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0041 | First-Person-Controller | vorgeschlagen |
 | 0042 | Festhänger und Ruhepunkte | vorgeschlagen |
 | 0043 | Zugangssperren für den Spieler | vorgeschlagen |
+| 0052 | Nacharbeiten zu Kühlschrank, Ruf und Freigabe | vorgeschlagen |
