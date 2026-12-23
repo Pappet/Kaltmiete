@@ -1506,6 +1506,19 @@ mod tests {
         reg.validate().unwrap();
     }
 
+    /// Issue #57, #61 Q20: Nur Pendler verlieren bei Krankheit Lohn.
+    #[test]
+    fn only_commuters_lose_pay_when_sick() {
+        let reg = Registry::load_dir(content_dir()).unwrap();
+        let unpaid: Vec<&str> = reg
+            .roles
+            .values()
+            .filter(|r| r.sick_pay == crate::roles::SickPay::Unpaid)
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(unpaid, ["commuter"]);
+    }
+
     #[test]
     fn rejects_invalid_role_shift() {
         let mut reg = Registry::load_dir(content_dir()).unwrap();
@@ -1523,6 +1536,7 @@ mod tests {
             staff_access: vec![],
             weekly_wage: 0,
             income: Default::default(),
+            sick_pay: Default::default(),
             age_range: (18, 64),
         })
         .unwrap();
