@@ -1104,9 +1104,11 @@ pub(crate) mod tests {
         point(&mut app, Some(second), false);
         tap(&mut app, KeyCode::KeyF);
         assert_eq!(followed(&app), None);
-        point(&mut app, None, false);
-        tap(&mut app, KeyCode::KeyF);
-        assert_eq!(followed(&app), None);
+        for agent in [None, Some(first)] {
+            point(&mut app, agent, false);
+            tap(&mut app, KeyCode::KeyF);
+            assert_eq!(followed(&app), None, "kein Treffer");
+        }
 
         for code in [KeyCode::KeyW, KeyCode::KeyQ, KeyCode::F1] {
             point(&mut app, Some(first), true);

@@ -134,12 +134,22 @@ fn select(
     doors: Option<Res<Doors>>,
     window: ViewWindow,
     cam: Single<(&Transform, Option<&Camera>), With<FlyCam>>,
+    mut parked: Local<Option<Vec2>>,
     mut inspected: ResMut<Inspected>,
 ) {
     if clock.held && !rules.captures {
         return;
     }
     let (tf, camera) = *cam;
+    let cursor = window.and_then(|w| w.cursor_position());
+    // Beim Folgen zieht das Bild unter dem Zeiger vorbei. Er zählt erst wieder,
+    // wenn er sich bewegt; sonst träfe er Fremde, und das nächste `F` spränge zu
+    // ihnen, statt aufzuhören.
+    if follow.is_changed() {
+        *parked = follow.agent.and(cursor);
+    } else if *parked != cursor {
+        *parked = None;
+    }
     // Eine Serie kennt den Spieler nur aus `fp:`, wie die Türen.
     let first_person = if clock.held {
         doors.is_some_and(|d| d.viewer.is_some())
@@ -151,8 +161,8 @@ fn select(
     } else if clock.held || !rules.cursor {
         None
     } else {
-        window
-            .and_then(|w| w.cursor_position())
+        cursor
+            .filter(|_| parked.is_none())
             .zip(camera)
             .and_then(|(at, camera)| {
                 // Die Kamera hat kein Elternteil; `GlobalTransform` hinge einen
@@ -522,6 +532,36 @@ mod tests {
             app.update();
         }
         assert_eq!(field(&mut app), None);
+    }
+
+    /// Nach `F` steht der Verfolgte in der Bildmitte, unter dem Zeiger. Solange der
+    /// ruht, zählt er nicht, und `F` beendet das Folgen, wer auch immer dort
+    /// vorbeikommt. Bewegt er sich, gilt er wieder.
+    #[test]
+    fn resting_cursor_does_not_count_while_following() {
+        let mut app = field_app(false, true);
+        let id = look_at_someone(&mut app);
+        point_at_centre(&mut app);
+        app.update();
+        let followed = |app: &App| app.world().resource::<Follow>().agent.map(|id| id.0);
+        tap(&mut app, KeyCode::KeyF);
+        assert_eq!(
+            (followed(&app), inspected(&app)),
+            (Some(id), (Some(id), false))
+        );
+        tap(&mut app, KeyCode::KeyF);
+        // Ohne Folgen zählt auch der ruhende Zeiger.
+        assert_eq!((followed(&app), inspected(&app)), (None, (Some(id), true)));
+
+        tap(&mut app, KeyCode::KeyF);
+        assert_eq!(inspected(&app), (Some(id), false));
+        let mut windows = app.world_mut().query::<&mut Window>();
+        let mut window = windows.single_mut(app.world_mut()).unwrap();
+        window.set_cursor_position(Some(Vec2::new(641.0, 361.0)));
+        for _ in 0..3 {
+            app.update();
+            assert_eq!(inspected(&app), (Some(id), true));
+        }
     }
 
     /// In First-Person gilt die Bildmitte, der Zeiger nicht.

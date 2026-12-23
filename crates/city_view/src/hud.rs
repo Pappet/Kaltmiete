@@ -617,6 +617,11 @@ mod tests {
         assert!((3..=4).contains(&changes), "{changes}");
         let (mean, low) = fps.shown.unwrap();
         assert!(mean > 80.0 && mean < 95.0 && (low - 50.0).abs() < 0.1);
+        // Zehn Sekunden später ist die schnelle Zeit vergessen.
+        for _ in 0..550 {
+            fps.frame(0.02);
+        }
+        assert!((fps.shown.unwrap().0 - 50.0).abs() < 0.1);
     }
 
     /// Mit `--x1` steht die Stufe im Overlay, auch in der Pause, denn auch dort
