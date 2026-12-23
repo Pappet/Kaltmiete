@@ -1,0 +1,182 @@
+//! Der Spieler-Agent im Mini-Viertel (Notiz 0050): Szenario, Determinismus, Ort
+//! aus der Pose mit und ohne Navigation.
+
+use city_content::{PlayerStartDef, Registry, ScenarioDef};
+use city_core::geom::mm_to_world;
+use city_core::{Intent, SimTime, Vec3};
+use city_headless::{NavMode, RunConfig, build_world, run};
+use city_nav::geometry::NavPlace;
+use city_nav::motion::place_at;
+use city_sim::scheduler::AgentIndex;
+use city_sim::{Location, SimWorld};
+use std::path::{Path, PathBuf};
+
+const EYE_MM: i32 = 1_650;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn registry() -> Registry {
+    Registry::load_dir(root().join("content")).unwrap()
+}
+
+fn scenario() -> ScenarioDef {
+    ScenarioDef::load(root().join("scenarios/spieler_8_tage.ron")).unwrap()
+}
+
+/// Mini-Viertel mit Spieler ohne Erwartungen.
+fn world(registry: &Registry, nav: NavMode, player: bool) -> SimWorld {
+    let scenario = ScenarioDef {
+        player: player.then(PlayerStartDef::default),
+        ..ScenarioDef::ad_hoc("mini", 1, 1)
+    };
+    let config = RunConfig {
+        nav,
+        ..RunConfig::from_scenario(&scenario)
+    };
+    build_world(&config, registry).unwrap().0
+}
+
+fn pose(position: Vec3) -> Intent {
+    Intent::PlayerPose {
+        position,
+        yaw: 0.0,
+        pitch: 0.0,
+    }
+}
+
+fn nav_places(registry: &Registry) -> Vec<NavPlace> {
+    city_graybox::registry_nav_geometry(registry, "mini")
+        .unwrap()
+        .places
+}
+
+/// Augen in der Mitte eines Orts.
+fn eye_in(place: &NavPlace) -> Vec3 {
+    let [x0, z0, x1, z1] = place.rect_mm;
+    mm_to_world([(x0 + x1) / 2, place.floor_mm + EYE_MM, (z0 + z1) / 2])
+}
+
+/// Das Szenario erfüllt seine Erwartungen, und zwei Läufe sind gleich. Der Spieler
+/// zählt nicht als Bewohner: Mit seinen leeren Bedürfnissen wären die kritischen
+/// Bedürfnisse sonst verletzt.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn szenario_spieler() {
+    let mut registry = registry();
+    let scenario = scenario();
+    scenario.apply(&mut registry).unwrap();
+    let config = RunConfig::from_scenario(&scenario);
+    let report = run(&config, &registry).unwrap();
+    assert!(report.violations.is_empty(), "{:?}", report.violations);
+    assert_eq!(report, run(&config, &registry).unwrap());
+    let without = RunConfig {
+        player: None,
+        ..config
+    };
+    let other = run(&without, &registry).unwrap();
+    assert_ne!(report.days[0].hash, other.days[0].hash);
+}
+
+/// Der Ort aus der Pose ist der, den die Navigation dem Fokus gäbe: an Mitte und
+/// Ecken jedes Raums, knapp innen und außen, und auf jedem Stockwerk.
+#[test]
+fn ort_wie_in_der_navigation() {
+    let registry = registry();
+    let mut sim = world(&registry, NavMode::Off, true);
+    let entity = sim.world().resource::<AgentIndex>().0[&sim.player().unwrap()];
+    let places = nav_places(&registry);
+    let mut last = sim.world().get::<Location>(entity).unwrap().place;
+    let mut missed = 0;
+    for p in &places {
+        let [x0, z0, x1, z1] = p.rect_mm;
+        for (x, z) in [
+            ((x0 + x1) / 2, (z0 + z1) / 2),
+            (x0, z0),
+            (x1 - 1, z1 - 1),
+            (x0 - 1, z0),
+            (x1, z1),
+        ] {
+            for y in [p.floor_mm - 100, p.floor_mm + EYE_MM, p.floor_mm + 2_900] {
+                let point = [x, y, z];
+                sim.push_intent(sim.now(), pose(mm_to_world(point)))
+                    .unwrap();
+                sim.step();
+                let want = place_at(point, places.iter().map(NavPlace::place_box));
+                missed += u32::from(want.is_none());
+                last = want.unwrap_or(last);
+                let got = sim.world().get::<Location>(entity).unwrap().place;
+                assert_eq!(got, last, "{point:?}");
+            }
+        }
+    }
+    assert!(missed > 0, "kein Punkt außerhalb aller Orte");
+}
+
+/// Ein Gang durch alle Orte ergibt mit und ohne Ereignissprung denselben Hash.
+/// Mit Navigation ist er bis auf die Körper der Bewohner gleich, und der Spieler
+/// selbst bekommt nie einen.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn gang_durch_alle_orte() {
+    let registry = registry();
+    let places = nav_places(&registry);
+    let start = SimTime::at(0, 5, 0);
+    let end = SimTime::at(0, 13, 0);
+    let mut worlds = [
+        (world(&registry, NavMode::Off, true), false),
+        (world(&registry, NavMode::Off, true), true),
+        (world(&registry, NavMode::Grid, true), true),
+    ];
+    for (sim, _) in &mut worlds {
+        for (i, place) in places.iter().cycle().take(150).enumerate() {
+            let at = start + i as u64 * 700;
+            sim.push_intent(at, pose(eye_in(place))).unwrap();
+        }
+    }
+    let mut bodies = 0;
+    for hour in 1..=end.ticks() / SimTime::TICKS_PER_HOUR {
+        let at = SimTime(hour * SimTime::TICKS_PER_HOUR);
+        for (sim, fast) in &mut worlds {
+            sim.run_until(at, *fast);
+        }
+        let [(full, _), (fast, _), (nav, _)] = &mut worlds;
+        assert_eq!(full.state_hash(), fast.state_hash(), "{at}");
+        assert_eq!(full.state_hash_masked(), nav.state_hash_masked(), "{at}");
+        assert!(nav.body(nav.player().unwrap()).is_none(), "{at}");
+        let agents = nav.world().resource::<AgentIndex>().0.keys();
+        bodies += agents.filter(|&&id| nav.body(id).is_some()).count();
+    }
+    assert!(bodies > 0, "niemand in LOD 0");
+}
+
+/// Ohne Wohnung für den Spieler scheitert das Szenario schon beim Anwenden.
+#[test]
+fn szenario_braucht_eine_wohnung() {
+    let mut registry = registry();
+    let mut def = registry.district("mini").unwrap().clone();
+    for unit in def.buildings.iter_mut().flat_map(|b| &mut b.units) {
+        if unit.id == "a_flat_2" {
+            unit.occupancy = Some(city_content::Occupancy::Vacant);
+        }
+    }
+    def.id = "ohne_spielerwohnung".into();
+    let homeless = ScenarioDef {
+        district: def.id.clone(),
+        ..scenario()
+    };
+    registry.insert_district(def).unwrap();
+    let error = homeless.apply(&mut registry).unwrap_err().to_string();
+    assert!(error.contains("Spieler ohne Wohnung"), "{error}");
+
+    let negative = ScenarioDef {
+        player: Some(PlayerStartDef {
+            balance: Some(city_core::Money(-1)),
+            pantry: None,
+        }),
+        ..scenario()
+    };
+    let error = negative.apply(&mut self::registry()).unwrap_err();
+    assert!(error.to_string().contains("nicht negativ"), "{error}");
+}

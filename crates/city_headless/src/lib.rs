@@ -44,13 +44,14 @@
 //! Defekte und am Laufende die noch offenen (9.2).
 
 use city_content::{
-    AccessRule, Expectation, HouseholdKind, Registry, ScenarioDef, ScenarioIntent, Supply,
-    resolve_intents,
+    AccessRule, Expectation, HouseholdKind, PlayerStartDef, Registry, ScenarioDef, ScenarioIntent,
+    Supply, resolve_intents,
 };
 use city_core::{AgentId, FlowCategory, HouseholdId, Money, ObjectId, PlaceId, SimTime, Weekday};
 use city_nav_grid::GridBackend;
 use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses};
 use city_sim::climate::outside_temperature;
+use city_sim::components::PlayerControlled;
 use city_sim::craft::{CRAFT_JOB_TASK, CraftJobs, JobStatus, STANDBY_TAG};
 use city_sim::day_plan::generate_day_plan;
 use city_sim::household::{ChoreCounters, HouseholdChores, pantry_stock};
@@ -791,6 +792,8 @@ pub struct RunConfig {
     pub nav: NavMode,
     /// Eingaben zu festen Zeiten für das erste Viertel (Issue #120).
     pub intents: Vec<ScenarioIntent>,
+    /// Spieler im ersten Viertel (Notiz 0050).
+    pub player: Option<PlayerStartDef>,
 }
 
 /// Lokale Navigation eines Laufs. Ohne Agenten in LOD 0 ändert sie weder
@@ -831,6 +834,7 @@ impl RunConfig {
             expectations: scenario.expectations.clone(),
             nav: NavMode::Off,
             intents: scenario.intents.clone(),
+            player: scenario.player,
         }
     }
 }
@@ -872,7 +876,8 @@ struct Resident {
     workplace: BTreeSet<PlaceId>,
 }
 
-/// Bewohner mit Ort (ohne Last-Agenten ohne `Location`), je mit Rolle,
+/// Bewohner mit Ort (ohne Last-Agenten ohne `Location` und ohne Spieler, denn
+/// der entscheidet nicht selbst), je mit Rolle,
 /// Pflicht-Tags und den Orten der Einheit des Arbeitsorts.
 fn residents_of(sim: &SimWorld, registry: &Registry) -> BTreeMap<AgentId, Resident> {
     let world = sim.world();
@@ -883,6 +888,9 @@ fn residents_of(sim: &SimWorld, registry: &Registry) -> BTreeMap<AgentId, Reside
         .iter()
         .filter_map(|(&id, &e)| {
             world.get::<city_sim::Location>(e)?;
+            if world.get::<PlayerControlled>(e).is_some() {
+                return None;
+            }
             let role_component = world.get::<Role>(e);
             let role = role_component.map(|r| r.role_id.clone());
             let duty_tags = role
@@ -917,7 +925,7 @@ fn place_of_object(sim: &SimWorld, object: ObjectId) -> Option<PlaceId> {
         .map(|o| o.place)
 }
 
-/// Baut die Welt eines Laufs: Viertel in Reihenfolge, Last-Agenten,
+/// Baut die Welt eines Laufs: Viertel in Reihenfolge, Spieler, Last-Agenten,
 /// Navigation. Reiht die Intents ein, auch die nach dem Ende des Laufs; die
 /// bleiben ungenutzt. Liefert die Welt mit der Zahl der Bewohner.
 pub fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld, usize), String> {
@@ -928,6 +936,10 @@ pub fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld,
             .populate_district(registry, district)
             .map_err(|e| format!("Viertel `{district}`: {e}"))?
             .residents;
+    }
+    if let (Some(player), Some(district)) = (&config.player, config.districts.first()) {
+        sim.spawn_player(registry, district, player)
+            .map_err(|e| format!("Spieler: {e}"))?;
     }
     // Anonyme Last-Agenten; kleine IDs kollidieren nie mit generierten.
     for i in 0..config.load_agents {

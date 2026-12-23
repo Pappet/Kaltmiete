@@ -22,6 +22,10 @@ pub fn build_world(registry: &Registry, scenario: &ScenarioDef) -> Result<SimWor
         sim.populate_district(registry, district)
             .map_err(|e| format!("Viertel `{district}`: {e}"))?;
     }
+    if let Some(player) = &scenario.player {
+        sim.spawn_player(registry, &scenario.district, player)
+            .map_err(|e| format!("Spieler: {e}"))?;
+    }
     if scenario.intents.is_empty() {
         return Ok(sim);
     }

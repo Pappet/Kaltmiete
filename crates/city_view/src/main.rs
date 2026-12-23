@@ -108,7 +108,7 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld, ScenarioDef),
     let dir = content_dir(args);
     let mut registry = Registry::load_dir(&dir)
         .map_err(|e| format!("Content-Fehler in {}: {e}", dir.display()))?;
-    let scenario = match &args.scenario {
+    let mut scenario = match &args.scenario {
         Some(path) => ScenarioDef::load(path)
             .map_err(|e| format!("Szenario-Fehler in {}: {e}", path.display()))?,
         None => ScenarioDef::ad_hoc("mini", 1, 1),
@@ -116,6 +116,11 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld, ScenarioDef),
     scenario
         .apply(&mut registry)
         .map_err(|e| format!("Szenario-Fehler: {e}"))?;
+    // Die Ansicht kennt den Spieler-Agenten noch nicht (Notiz 0050). Er darf
+    // dann auch nicht im Kopf einer Aufnahme stehen.
+    if scenario.player.take().is_some() {
+        eprintln!("Den Spieler des Szenarios wendet die Ansicht nicht an");
+    }
     let district = scenario.district.clone();
     let missing = || format!("Viertel `{district}` fehlt im Content");
     let layout = SceneLayout::from_registry(&registry, &district).ok_or_else(missing)?;
