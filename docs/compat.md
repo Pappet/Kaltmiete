@@ -117,12 +117,15 @@ Schnitt bei `--floor` und den Bild-Tasten; in der Aufnahmeserie folgt er mit
 
 **Folgen mit `F`:** Mauszeiger auf einen Bewohner, dann `F`. Die Kamera folgt ihm
 schräg von oben, und der Schnitt geht mit seinem Stockwerk; Bild↑/↓ wirken
-solange nicht. `F`, W A S D Q E und F1–F6 beenden es. Ein ruhender Mauszeiger
-zählt beim Folgen nicht; wer ihn auf einen anderen bewegt, folgt mit `F` dem.
+solange nicht. `F`, W A S D Q E und F1–F6 beenden es. Beim Folgen zählt der
+Mauszeiger nur bis 2 s nach seiner letzten Bewegung: Wer ihn auf einen anderen
+bewegt und gleich `F` drückt, folgt dem; danach gilt wieder der Verfolgte, und
+`F` beendet das Folgen, wer auch immer unter dem ruhenden Zeiger vorbeizieht.
 Fährt der Verfolgte mit der Tram oder arbeitet auswärts, bleibt die Kamera
 stehen, bis er zurück ist. Bei 1× geht er echte Wege (LOD 0), denn der Fokus
 liegt auf ihm; Zeigen allein ändert daran nichts. `F` senkte früher den Schnitt,
-das macht jetzt `V`. Vorläufig, Frage an Peter: `V` als Ersatz.
+das macht jetzt `V`. Vorläufig, Fragen an Peter: `V` als Ersatz, die 2 s und ob
+das Zeigen am Touchpad gut genug geht.
 
 Das Overlay oben links zeigt Wochentag, Uhrzeit, Zeitfaktor, Schnitt,
 sichtbare Bewohner, unterwegs, in der Außenwelt und Tick, dazu „LOD 0: n“,

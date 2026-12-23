@@ -31,6 +31,9 @@ const CENTRE_RANGE: f32 = crate::hud::LABEL_RANGE;
 /// Mindestens dieser Anteil des Abstands zählt neben der Achse noch als Treffer.
 /// Aus der Übersicht ist eine Kapsel nur wenige Pixel breit.
 const TOLERANCE: f32 = 0.01;
+/// So lange zählt der Mauszeiger beim Folgen nach der letzten Bewegung
+/// (Sekunden Echtzeit): Zeit genug für `F`, aber kein vergessener Zeiger.
+const CURSOR_COUNTS: f32 = 2.0;
 
 /// Wen das Overlay beschreibt.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -125,6 +128,7 @@ pub fn pick(
 /// Wählt den Bewohner des Frames.
 #[allow(clippy::too_many_arguments)]
 fn select(
+    time: Res<Time<Real>>,
     rules: Res<InspectRules>,
     mode: Res<ViewMode>,
     clock: Res<Clockwork>,
@@ -134,7 +138,7 @@ fn select(
     doors: Option<Res<Doors>>,
     window: ViewWindow,
     cam: Single<(&Transform, Option<&Camera>), With<FlyCam>>,
-    mut parked: Local<Option<Vec2>>,
+    mut pointer: Local<(Option<Vec2>, f32)>,
     mut inspected: ResMut<Inspected>,
 ) {
     if clock.held && !rules.captures {
@@ -142,14 +146,19 @@ fn select(
     }
     let (tf, camera) = *cam;
     let cursor = window.and_then(|w| w.cursor_position());
-    // Beim Folgen zieht das Bild unter dem Zeiger vorbei. Er zählt erst wieder,
-    // wenn er sich bewegt; sonst träfe er Fremde, und das nächste `F` spränge zu
+    // Beim Folgen zieht das Bild unter dem Zeiger vorbei. Er zählt nur kurz nach
+    // einer Bewegung; sonst träfe er Fremde, und das nächste `F` spränge zu
     // ihnen, statt aufzuhören.
-    if follow.is_changed() {
-        *parked = follow.agent.and(cursor);
-    } else if *parked != cursor {
-        *parked = None;
+    let (last, resting) = &mut *pointer;
+    *resting += time.delta_secs();
+    if *last != cursor {
+        *resting = 0.0;
     }
+    if follow.is_changed() {
+        *resting = CURSOR_COUNTS;
+    }
+    *last = cursor;
+    let counts = follow.agent.is_none() || *resting < CURSOR_COUNTS;
     // Eine Serie kennt den Spieler nur aus `fp:`, wie die Türen.
     let first_person = if clock.held {
         doors.is_some_and(|d| d.viewer.is_some())
@@ -162,7 +171,7 @@ fn select(
         None
     } else {
         cursor
-            .filter(|_| parked.is_none())
+            .filter(|_| counts)
             .zip(camera)
             .and_then(|(at, camera)| {
                 // Die Kamera hat kein Elternteil; `GlobalTransform` hinge einen
@@ -536,7 +545,7 @@ mod tests {
 
     /// Nach `F` steht der Verfolgte in der Bildmitte, unter dem Zeiger. Solange der
     /// ruht, zählt er nicht, und `F` beendet das Folgen, wer auch immer dort
-    /// vorbeikommt. Bewegt er sich, gilt er wieder.
+    /// vorbeikommt. Bewegt er sich, gilt er wieder eine Weile.
     #[test]
     fn resting_cursor_does_not_count_while_following() {
         let mut app = field_app(false, true);
@@ -562,6 +571,46 @@ mod tests {
             app.update();
             assert_eq!(inspected(&app), (Some(id), true));
         }
+    }
+
+    /// Einmal bewegt und liegen gelassen: Kurz gilt noch der Fremde unter dem
+    /// Zeiger, danach wieder der Verfolgte, und `F` beendet das Folgen.
+    #[test]
+    fn moved_cursor_comes_to_rest_again() {
+        let mut app = field_app(false, true);
+        point_at_centre(&mut app);
+        let people = app.world().resource::<CurrentScene>().0.agents.clone();
+        // Zwei, die im selben Bild zu sehen sind; der Zeiger liegt auf dem zweiten.
+        let mut pairs = people
+            .iter()
+            .flat_map(|v| people.iter().map(move |o| (v.agent, o)))
+            .filter(|(followed, other)| *followed != other.agent);
+        let (id, stranger) = pairs
+            .find_map(|(followed, other)| {
+                app.insert_resource(Follow {
+                    agent: Some(followed),
+                    offset: crate::camera::FOLLOW_OFFSET,
+                    auto_floor: true,
+                });
+                app.update();
+                let mut cams = app.world_mut().query::<(&Camera, &Transform)>();
+                let (camera, tf) = cams.single(app.world()).unwrap();
+                let (a, b) = capsule_axis(other);
+                let at = camera.world_to_viewport(&GlobalTransform::from(*tf), (a + b) / 2.0);
+                let mut windows = app.world_mut().query::<&mut Window>();
+                let mut window = windows.single_mut(app.world_mut()).unwrap();
+                window.set_cursor_position(at.ok());
+                app.update();
+                let ids = (followed.0, other.agent.0);
+                (inspected(&app) == (Some(ids.1), true)).then_some(ids)
+            })
+            .expect("zwei in einem Bild");
+        crate::player::tests::frames(&mut app, 60);
+        assert_eq!(inspected(&app), (Some(stranger), true), "nach 1 s");
+        crate::player::tests::frames(&mut app, 65);
+        assert_eq!(inspected(&app), (Some(id), false), "nach gut 2 s");
+        tap(&mut app, KeyCode::KeyF);
+        assert_eq!(app.world().resource::<Follow>().agent, None);
     }
 
     /// In First-Person gilt die Bildmitte, der Zeiger nicht.
