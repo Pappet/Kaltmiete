@@ -136,7 +136,7 @@ pub struct AgentVisual {
     pub asleep: bool,
 }
 
-/// Zähler für das Overlay.
+/// Zähler für das Wertefeld.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SceneCounters {
     /// Sichtbare Kapseln.

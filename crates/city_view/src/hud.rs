@@ -1,4 +1,4 @@
-//! Overlay und Beschriftungen als Bevy-UI (Aufgabe 3.3, Entwurf M3 §1.6,
+//! Felder und Beschriftungen als Bevy-UI (Aufgabe 3.3, Entwurf M3 §1.6,
 //! E8; kein egui im Spiel).
 //!
 //! - Die UI-Wurzel trägt `UiTargetCamera` der Beobachterkamera. So landet
@@ -36,15 +36,17 @@ use crate::player::ViewMode;
 /// den Räumen.
 pub const LABEL_RANGE: f32 = 40.0;
 
-/// Schriftgröße der Beschriftungen und des Overlays (logische Pixel).
+/// Schriftgröße der Beschriftungen und der Felder (logische Pixel).
 pub const LABEL_SIZE: f32 = 13.0;
 
-/// Tasten je Ansicht mit ihrer Wirkung, für die Liste unten links.
+/// Tasten je Ansicht mit ihrer Wirkung, für die Liste unten links. Die Prüftasten
+/// `N` und `G` und das `X` von `--x1` stehen nur in `docs/compat.md`.
 pub const fn key_list(mode: ViewMode) -> &'static [(&'static str, &'static str)] {
     match mode {
         ViewMode::Observer => &[
             ("Tab", "zu Fuß gehen"),
-            ("WASD Q E", "fliegen, tiefer und höher"),
+            ("WASD Q E", "fliegen, mit Umschalt schneller"),
+            ("Mausrad", "Flugtempo"),
             ("Pfeile", "umsehen, auch rechte Maustaste"),
             ("F1–F6", "feste Kamerapunkte"),
             ("F", "Bewohner unter der Maus folgen"),
@@ -66,7 +68,7 @@ pub const fn key_list(mode: ViewMode) -> &'static [(&'static str, &'static str)]
             ("Leertaste", "Pause"),
             ("T", "Tageslicht oder Arbeitslicht"),
             ("L", "Namen"),
-            ("K", "Sperre der Tür"),
+            ("K", "Zugangssperren an und aus"),
             ("F7", "Werte"),
         ],
     }
@@ -102,8 +104,12 @@ pub fn walk_hint(mode: ViewMode, clock: &Clockwork) -> Option<&'static str> {
 /// Schriftgröße der Uhr und des Hinweises (logische Pixel).
 const CLOCK_SIZE: f32 = 22.0;
 const HINT_SIZE: f32 = 16.0;
+/// Abstand des Hinweises vom unteren Rand.
+const HINT_BOTTOM: f32 = 230.0;
 /// Abstand der Felder vom Bildrand.
 pub const MARGIN: f32 = 8.0;
+/// Platz der offenen Tastenliste; rechts davon beginnt der des Bewohnerfelds.
+pub const HELP_WIDTH: f32 = 376.0;
 /// Höchste Breite des Wertefelds; längere Zeilen brechen um.
 const VALUES_WIDTH: f32 = 252.0;
 
@@ -292,13 +298,13 @@ pub fn spawn(
         ));
     }
     if !clock.held {
-        // Mittig im unteren Drittel, über der ganzen Breite zentriert.
+        // Mittig, auch in niedrigen Fenstern über der offenen Tastenliste.
         commands
             .spawn((
                 Node {
                     position_type: PositionType::Absolute,
                     width: percent(100),
-                    bottom: percent(25),
+                    bottom: px(HINT_BOTTOM),
                     justify_content: JustifyContent::Center,
                     ..default()
                 },
@@ -594,9 +600,18 @@ fn update_status(
     }
 }
 
-/// Die Werte oben rechts. In Aufnahmen stehen sie immer da, aber ohne Bildrate und
-/// Festhänger: Die Bildrate hängt dort an Lavapipe, und die Bilder einer Serie
-/// bleiben vergleichbar.
+/// Text des Wertefelds, `None` heißt zu. In Aufnahmen ist es immer offen, aber ohne
+/// Bildrate und Festhänger: Die Bildrate hängt dort an Lavapipe, und die Bilder
+/// einer Serie bleiben vergleichbar.
+fn values_text(open: bool, held: bool, values: ValueData) -> Option<String> {
+    let shown = ValueData {
+        fps: values.fps.filter(|_| !held),
+        stuck: values.stuck.filter(|_| !held),
+        ..values
+    };
+    (open || held).then(|| value_lines(&shown).join("\n"))
+}
+
 fn update_values(
     time: Res<Time<Real>>,
     (scene, clock, panels): (Res<CurrentScene>, Res<Clockwork>, Res<Panels>),
@@ -605,20 +620,20 @@ fn update_values(
     mut values: Query<(&mut Text, &mut Visibility), With<ValuesText>>,
 ) {
     fps.frame(time.delta_secs());
-    let shown = panels.values || clock.held;
+    let stuck = stuck_text(&sim.0.nav_stats(), &sim.0, &content.layout);
+    let data = ValueData {
+        counters: scene.0.counters,
+        tick: sim.0.now().ticks(),
+        fps: fps.shown,
+        stuck: stuck.as_deref(),
+    };
+    let now = values_text(panels.values, clock.held, data);
     for (mut text, mut vis) in &mut values {
-        if !shown {
+        let Some(now) = &now else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
-        }
-        let stuck = stuck_text(&sim.0.nav_stats(), &sim.0, &content.layout);
-        let lines = value_lines(&ValueData {
-            counters: scene.0.counters,
-            tick: sim.0.now().ticks(),
-            fps: fps.shown.filter(|_| !clock.held),
-            stuck: stuck.as_deref().filter(|_| !clock.held),
-        });
-        set_text(&mut text, lines.join("\n"));
+        };
+        set_text(&mut text, now.clone());
         vis.set_if_neq(Visibility::Inherited);
     }
 }
@@ -641,9 +656,10 @@ mod tests {
     /// Schmalstes Fenster, in dem sich oben nichts überdeckt.
     const NARROW: f32 = 800.0;
 
-    /// Tasten der Liste sind nicht doppelt vergeben, und jede passt in ihre Spalte.
+    /// Tasten der Liste sind nicht doppelt vergeben, und die Liste passt in ihren
+    /// Platz, auch unter den Hinweis in der Bildmitte.
     #[test]
-    fn key_list_is_complete() {
+    fn key_list_fits() {
         for mode in [ViewMode::Observer, ViewMode::FirstPerson] {
             let mut keys: Vec<_> = key_list(mode).iter().map(|(key, _)| *key).collect();
             assert!(keys.iter().all(|k| k.chars().count() < 12), "{mode:?}");
@@ -654,7 +670,15 @@ mod tests {
             keys.sort_unstable();
             keys.dedup();
             assert_eq!(keys.len(), n, "{mode:?}");
-            assert_eq!(help_text(mode, true).lines().count(), n + 1);
+            let open = help_text(mode, true);
+            assert_eq!(open.lines().count(), n + 1);
+            let width = text_width(&open, LABEL_SIZE) + 16.0;
+            assert!(width <= HELP_WIDTH, "{mode:?}: {width} px");
+            if mode == ViewMode::FirstPerson {
+                // Bevys Zeilenhöhe ist das 1,2-Fache der Schriftgröße.
+                let height = (n + 1) as f32 * 1.2 * LABEL_SIZE + 8.0;
+                assert!(MARGIN + height <= HINT_BOTTOM, "{height} px");
+            }
             // Das Spiel beginnt im Dunkeln: Das Arbeitslicht muss dabeistehen.
             assert!(help_text(mode, false).ends_with(" T Licht"), "{mode:?}");
         }
@@ -703,6 +727,24 @@ mod tests {
         let tick = SimTime::at(1, 4, 47).ticks() + 11;
         assert_eq!(clock_line(&scene, &clock, tick), "Di 04:47:05");
         assert_eq!(state_text(&clock, Some(&cut), 2), "Aufnahme\nbis 2. OG");
+    }
+
+    /// Aufnahmen zeigen die Werte immer, aber nichts, was am Rechner hängt.
+    #[test]
+    fn values_in_captures_do_not_depend_on_the_machine() {
+        let data = ValueData {
+            counters: SceneCounters::default(),
+            tick: 1,
+            fps: Some((143.4, 96.7)),
+            stuck: Some("Festhänger 2"),
+        };
+        assert_eq!(values_text(false, false, data), None);
+        let window = values_text(true, false, data).unwrap();
+        assert!(window.contains("FPS 143") && window.contains("Festhänger 2"));
+        let held = "sichtbar 0 · unterwegs 0\nAußenwelt 0 · LOD 0: 0\nTick 1";
+        for open in [false, true] {
+            assert_eq!(values_text(open, true, data).as_deref(), Some(held));
+        }
     }
 
     /// Mittel und 1-%-Tief stehen für die letzten zehn Sekunden da und wechseln

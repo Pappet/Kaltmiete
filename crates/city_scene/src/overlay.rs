@@ -1,4 +1,4 @@
-//! Texte des Debug-Overlays als reine Funktionen (Issue #124).
+//! Texte der Anzeige (Werte, Bewohner im Blick) als reine Funktionen (Issue #124).
 
 use crate::{SceneCounters, SceneLayout, activity, clock_text, clock_text_seconds};
 use city_content::Registry;

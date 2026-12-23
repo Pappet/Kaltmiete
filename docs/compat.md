@@ -138,7 +138,7 @@ das Zeigen am Touchpad gut genug geht.
 | oben links | Wochentag und Uhrzeit, darunter der Zeitfaktor, im Beobachter der Schnitt |
 | oben Mitte | Kompass |
 | oben rechts | Werte für die Fehlersuche, mit `F7` auf und zu, anfangs zu |
-| unten links | die wichtigsten Tasten; `H` öffnet und schließt die ganze Liste |
+| unten links | drei Tasten; `H` öffnet und schließt die Liste (ohne die Prüftasten `N`, `G` und `X`) |
 | unten rechts | Bewohner im Blick (siehe unten) |
 
 **Werte (`F7`):** Bildrate der letzten zehn Sekunden als Mittel und 1-%-Tief (Mittel
@@ -247,7 +247,7 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | W A S D | waagerecht über das Viertel | gehen (1,5 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
-| 1–5, Leertaste, L, T, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
+| 1–5, Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
 | K | – | Zugangssperren an und aus |
 | Q E, Mausrad, F1–F6, Bild↑/↓ (V R), F, C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
