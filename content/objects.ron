@@ -83,7 +83,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "cook", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
             ],
-            interactions: ["stove.cook", "stove.cook_player", "repair.stove"],
+            interactions: ["stove.cook", "stove.cook_player", "stove.eat_cold", "repair.stove"],
             price: 340,
             // stove.sculta: Korpus 0,60 × 0,60, Griffstange vorn bis +0,356
             // (Mitte +0,028), Spritzschutz bis 0,9095.

@@ -1748,6 +1748,44 @@ fn no_cook_candidate_without_pantry() {
     );
 }
 
+/// Issue #111 (Notiz 0053): Ist der Herd kaputt, isst der Bewohner eine
+/// Zutat kalt und wird davon halb satt. Bei heilem Herd ist das nie Kandidat,
+/// mit einer Zutat in der Tasche auch nicht am Herd selbst; ohne Vorrat gibt
+/// es auch am kaputten Herd nichts.
+#[test]
+fn cold_meal_only_with_a_broken_stove() {
+    let cold = |ids: &[String]| {
+        ids.iter()
+            .any(|t| t == "food.eat_cold" || t == "stove.eat_cold")
+    };
+    let break_stove = |sim: &mut SimWorld| {
+        let stove = sim.world().resource::<crate::objects::ObjectIndex>().0[&COOK_STOVE];
+        sim.world_mut()
+            .get_mut::<ObjectState>(stove)
+            .unwrap()
+            .set_flag("broken", true);
+    };
+    let (mut sim, id, entity) = cook_world(2);
+    assert!(!cold(&candidate_ids(&sim, id)), "Herd heil");
+    break_stove(&mut sim);
+    let ids = candidate_ids(&sim, id);
+    assert!(ids.iter().any(|t| t == "food.eat_cold"), "{ids:?}");
+    assert!(!ids.iter().any(|t| t == "food.cook"), "{ids:?}");
+    begin_candidate_for_test(sim.world_mut(), id, "food.eat_cold").unwrap();
+    let mut events = Vec::new();
+    run_until_event(&mut sim, &mut events, |e| {
+        e.agent == id && e.task_id == "food.eat_cold" && matches!(e.kind, TaskEventKind::Finished)
+    });
+    assert_eq!(fridge_qty(&sim), 1);
+    assert_eq!(consumed_groceries(&sim), 1);
+    let hunger = sim.world().get::<Needs>(entity).unwrap().values["hunger"];
+    assert!((40.0..=50.0).contains(&hunger), "Hunger {hunger}");
+
+    let (mut empty, id, _) = cook_world(0);
+    break_stove(&mut empty);
+    assert!(!cold(&candidate_ids(&empty, id)), "ohne Vorrat");
+}
+
 /// Der Herd verbraucht die in `pantry.take` gebundene Zutat aus der Tasche,
 /// nicht den Rest im Kühlschrank (Entwurf 3.1: Task-Ware zuerst).
 #[test]

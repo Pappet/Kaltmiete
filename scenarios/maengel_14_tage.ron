@@ -1,20 +1,11 @@
 // Szenario „Mängel, 14 Tage“ (Issue #54, Entwurf 2.7, Kritik 2 W7):
-// Ausfälle aus echten Würfen statt ab Start. Drei Objekte beginnen an oder
+// Ausfälle aus echten Würfen statt ab Start. Vier Objekte beginnen an oder
 // unter ihrer Ausfallschwelle, ohne `broken`; Verschleiß und `failure_roll`
 // entscheiden, wann sie ausfallen. „Bruchbude Haus C“ (`landlord_c`,
 // „sparsam“, 24 h), Haus B zum Vergleich (`landlord_b`, „normal“, 8 h).
 // Abgenutzte Startwerte gibt es nur in diesem Szenario (O7); `mini_7_tage`
 // bleibt die Grundlinie.
 // Abweichung von Entwurf 2.7 (gemessen, Seeds 1–36):
-// - Kein abgenutzter Herd in `c_flat_2`. Bleibt der Herd über den Sonntag
-//   kaputt, hat der Haushalt bis zur Reparatur am Montag kein Essen: Läden
-//   sonntags zu, der Vorrat sind nur Zutaten (Befund zu Entwurf 8.3). Bei
-//   „sparsam“ (24 h) gilt das für jede Meldung ab etwa Freitag 10:30. Mit Herd
-//   waren Seed 9 (Ausfall Samstag) und Seed 12 (Sonntag früh) bei
-//   `CriticalNeeds` rot, die Sonntagsausfälle auf den Seeds 10 und 35 nicht;
-//   `weekend_worst_case_sparsam_within_72_hours` zeigt Hunger und Energie
-//   schon nach einem Ausfall am Freitagvormittag. Der Rückfall ohne Herd ist
-//   offen; die Grenze bleibt.
 // - Hahn in Haus B bei 20 statt 35. Gemessen wird ein Hahn rund 6-mal am Tag
 //   genutzt, nicht 17-mal (2.7); mit 35 gab es auf drei Seeds keinen Auftrag.
 // Läuft in CI im Job „Simulation“, mit Determinismus-Prüfung:
@@ -29,6 +20,10 @@ Scenario(
         "c_flat_1_faucet": (condition: Some(34)),
         // Schwelle 40: würfelt im Tagestakt um 04:xx.
         "c_flat_2_radiator": (condition: Some(39)),
+        // Schwelle 35: würfelt ab der ersten Nutzung. Fällt der Herd vor dem
+        // Sonntag aus, isst der Haushalt bis zur Reparatur kalt (Issue #111,
+        // Notiz 0053); ohne diese Regel waren die Seeds 1 und 15 rot.
+        "c_flat_2_stove": (condition: Some(34)),
         // Haus B („normal“, 8 h), deutlich unter der Schwelle 35: würfelt ab
         // der ersten Nutzung mit 3,75 %. Gemessen fällt er auf 34 der Seeds 1–36
         // aus und wird gemeldet; auf den Seeds 2 und 11 hält er 14 Tage. Einen

@@ -1603,6 +1603,10 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // keinen Auftrag; die Werkbank trägt dort nur die Bereitschaft.
             // Den Ausschluss prüft `craft::tests::prepare_and_report_are_never_chosen_alone`.
             .filter(|id| !["craft.prepare", "craft.report"].contains(&id.as_str()))
+            // Kalt essen (Issue #111) gibt es nur am kaputten Herd; in
+            // `mini_7_tage` fällt keiner aus. Den Weg prüft
+            // `ai::tests::cold_meal_only_with_a_broken_stove`.
+            .filter(|id| id.as_str() != "stove.eat_cold")
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft
