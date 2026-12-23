@@ -1,0 +1,134 @@
+# 0043 – Zugangssperren für den Spieler
+
+- **Status:** vorgeschlagen
+- **Datum:** 2026-12-23
+- **Phase:** 3 (M3, Aufgabe 3.8, Issue #123)
+- **Bezug:** 0035 (Kollider), 0040 (Protokoll), 0041 (First-Person, Türblätter);
+  Issue #114 (Schlösser knacken); Projektplan, „Abgeschlossene Türen“
+
+## Kontext
+
+Bewohner prüfen den Zugang im Ortsgraphen: fremde Wohnung, nur Personal,
+Öffnungszeiten. Der Spieler läuft mit einem Körper durch das Viertel, und seine
+Türen waren immer offen, auch die der Bäckerei nachts. Der Projektplan will
+abgeschlossene Türen über den Portal-Zustand und eine unsichtbare Fläche in der
+Öffnung, nie über das Türblatt.
+
+Der Spieler ist bis 4.1 kein Agent. Er hat keinen Haushalt, keine Rolle und
+keinen Schlüssel.
+
+**Festgelegt (Peter, 2026-12-21):** In M3 sind die Türen für den Spieler
+standardmäßig offen. Sperren gibt es nur mit `--locks` oder Taste `K`, fest an ab
+4.1.
+
+**Festgelegt (Peter, 2026-12-22):** Eine gesperrte Tür zeigt in M3 nur
+„Abgeschlossen“.
+
+## Entscheidung
+
+### Wer darf durch welche Tür
+
+- `city_sim::access` fragt dieselbe Regel wie für Bewohner
+  (`DistrictLayout::can_enter_from`) mit demselben Kontext. Der Spieler zählt als
+  **Haushalt der Bruchbude**, ohne Rolle, ohne Auftrag und ohne Mangel. Das Modul
+  liest nur; am Verhalten der Simulation ändert sich nichts.
+- **Ausnahme:** Wer an einem Ort steht, den er zu keiner Uhrzeit betreten dürfte,
+  kommt durch jede Tür hinaus. Ohne sie säße der Spieler im Personalraum der
+  Bäckerei fest: Der Weg hinaus führt durch die Backstube, und auch die ist nur
+  für Personal. Hinein kommt er mit `K`.
+- In `mini` sperren so höchstens **22 von 60 Türen, alle nur hinein**. Die Tabelle
+  aller Türen zu sechs Zeiten liegt als Snapshot in
+  `crates/city_sim/tests/zugang_spieler.rs`.
+
+| Türen | Zahl | hinein | hinaus |
+| --- | --- | --- | --- |
+| Häuser, Höfe, eigene Wohnung, Gemeindesaal, Zimmertüren, Notbad, Personalraum | 38 | frei | frei |
+| fremde Wohnungen (A 5, B 6, C 3) | 14 | zu | frei |
+| Backstube (von der Straße und aus dem Laden), Kiosk-Lager, Schlafsaal | 4 | zu | frei |
+| Agentur, Bäckerei, Kiosk, Tafel | 4 | nach Uhrzeit | frei |
+
+Von außen gilt der letzte Einlass, nicht der Ladenschluss: Die Bäckerei ist um
+12:50 schon zu, wer drin ist, kommt hinaus.
+
+### Sperrflächen
+
+- In jeder der 60 Öffnungen steht ein unsichtbarer Quader, genau so groß wie ihr
+  Lichtraum. Er ist **anfangs abgeschaltet** und wird je Frame vor den festen
+  Schritten geschaltet.
+- **Je Seite:** Eine Fläche kann nicht nur eine Richtung sperren. Es zählt, auf
+  welcher Seite der Tür der Spieler steht. Wer drinnen steht, hat keine Fläche
+  vor sich.
+- **Nie auf dem Spieler:** Eine Fläche schließt erst, wenn sein Fuß 0,32 m vom
+  Lichtraum entfernt ist (halbe Kapsel mit Haut 0,30 m, dazu 2 cm). Das gilt bei
+  Ladenschluss, `K` in der Tür, nach dem Zeitraffer und nach der Rückkehr aus dem
+  Beobachter. Öffnen geht immer. Eine geschlossene Fläche bleibt zu, auch wenn er
+  dagegen drückt.
+- Im Beobachter ruht alles. Nach der Rückkehr gilt der neue Stand vor dem ersten
+  Schritt.
+- **Eine Quelle:** Ob die Fläche wirklich steht, entscheidet auch über Türblatt,
+  Fadenkreuz und Kollider-Ansicht (`G`). So sagt nie ein Teil „zu“ und ein
+  anderer „offen“.
+
+**Abgeschaltet heißt nicht im Suchbaum** (`switchable_cuboid`). Leere
+Kollisionsschichten halten den Spieler auch nicht auf, der Quader bleibt dann aber
+in Avians Baum. Der ist dann anders gebaut, und bei Gleichstand kann eine andere
+Fläche zuerst zählen: In einem Vorversuch wichen 5 von 251 912 Schritten eines
+Irrlaufs ab. In der jetzigen Form wäre es auch mit Schichten keiner, darauf ist
+aber kein Verlass. Abgeschaltet sind alle Schritte bitgleich mit einer Welt ohne
+Flächen (`offene_sperren_bitgleich`).
+
+### Bild und Bedienung
+
+- Das **Blatt** einer gesperrten Tür öffnet nicht für den Spieler, für Bewohner
+  schon. Die Fläche bleibt dabei stehen.
+- Das **Fadenkreuz** zeigt bis 2 m „Abgeschlossen“, mehr nicht. Blatt und Zarge
+  derselben Tür verdecken das nicht, andere Türen schon.
+- `--locks` schaltet beim Start ein, `K` in First-Person um. `K` tut im Beobachter
+  nichts. Mit `--headless`, `--screenshot` und `--shots` gilt `--locks` nicht, denn
+  dort geht niemand.
+- **Aufnahmen:** Sperren sind kein Intent. Eine Aufnahme enthält, wo der Spieler
+  war, und das reicht zum Nachspielen. `--record` geht deshalb mit `--locks` und
+  mit `K`.
+
+## Alternativen
+
+- **Türblätter mit Kollision:** Der Projektplan schließt sie aus. Ein schwingendes
+  Blatt schiebt den Spieler oder klemmt ihn ein.
+- **Flächen erst beim Einschalten erzeugen und beim Ausschalten löschen:** Beim
+  Löschen eines abgeschalteten Kolliders trägt Avian ihn kurz in den Baum ein.
+  Umschalten ist einfacher und wirkt sofort.
+- **Nur die Türen auf dem Stockwerk des Spielers prüfen:** spart nichts Messbares,
+  und auf der Treppe wäre der Stand für einen Moment veraltet.
+- **Spieler ohne Haushalt:** Er gälte als wohnungslos, und die Notunterkunft
+  stünde ihm offen.
+
+## Grenzen
+
+- **`K` dicht vor der Tür:** Wer weniger als 2 cm vor der Fläche steht und
+  einschaltet, findet die Tür offen, bis er einen Schritt zurücktritt. Er kann
+  also noch hinein. Hinaus kommt er von dort immer.
+- **Offene Tür mit „Abgeschlossen“:** Geht ein Bewohner durch eine gesperrte Tür,
+  steht ihr Blatt kurz offen und der Spieler läuft gegen die Fläche.
+- **Gesperrter Durchgangsraum:** Eine Sperre aus der Simulation (`PlaceLocks`) auf
+  einem Raum, durch den man aus einem anderen hinaus muss, hielte den Spieler
+  dahinter fest. Heute setzen nur Tests solche Sperren.
+
+## Haken für #114 (Schlösser knacken)
+
+`Aim::Locked(portal)` sagt, vor welcher gesperrten Tür der Spieler steht. Der
+Kontext kennt schon `unlocked_places`, aber je Ort: Eine geknackte Tür öffnete
+alle Türen zu diesem Ort. Soll nur die eine offen sein, braucht #114 einen
+Zustand je Portal.
+
+## Offene Fragen
+
+1. **Reicht „Abgeschlossen“, wenn die Tür gerade für einen Bewohner offen steht?**
+   Vorläufig ja. Alternativ hinge der Hinweis am Blatt.
+2. **Soll der Spieler als Bewohner der Bruchbude überall hinaus dürfen, auch aus
+   Räumen, die nur für Personal sind?** Vorläufig ja, sonst säße er fest.
+
+## Folgen
+
+- Ab 4.1 bekommt der Spieler einen Agenten mit Haushalt. Dann ersetzt dessen
+  Kontext `household_access`, und die Sperren sind fest an.
+- Wer Orte, Öffnungszeiten oder Zugangsregeln ändert, muss den Snapshot ansehen.

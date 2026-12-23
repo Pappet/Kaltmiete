@@ -192,6 +192,8 @@ ganzen mm; `city_physics` baut daraus Avian-Kollider, `city_view` legt je
 - Böden, Decken, Wände (auch die um Treppen, Notiz 0033), Füller, Dächer und
   Podeste: je Box ein Quader. Wände sind an den Öffnungen unterbrochen, **die
   Kollider bleiben an Türen offen** (F8); Türblätter sind nur Bild (Notiz 0041).
+  Ist eine Tür für den Spieler gesperrt, steht dort eine eigene Fläche außerhalb
+  dieser Beschreibung (Notiz 0043).
 - **Rampen statt Stufen:** je Treppenlauf eine schräge Platte von Wand zu Wand
   (Lauf 1 1,2 m, im Keller 1,1 m, Lauf 2 1,0 m) und 0,2 m Dicke, deren
   Oberkante durch die Vorderkanten der Stufen läuft (31,2°). Lauf 1 beginnt eine Auftrittstiefe vor der Treppe auf dem

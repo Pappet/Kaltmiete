@@ -179,6 +179,7 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
 | 1–5, Leertaste, L, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
+| K | – | Zugangssperren an und aus |
 | Q E, Mausrad, F1–F6, Bild↑/↓ (F R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
 **Wechsel des Zeitfaktors:** Wer etwas tut, bleibt bei jedem Zeitfaktor an seinem
@@ -206,7 +207,20 @@ Pause und Zeitraffer geht das weiter, im Beobachter gibt es keinen Punkt.
 **Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
 Letzten zu, auch für Bewohner und in der Beobachteransicht. Beim Start mit `--fp`
 und in Bildern mit `fp:…` steht die Tür vor dem Spieler deshalb schon offen.
-Keine Tür ist verschlossen, auch die Bäckerei nachts nicht.
+Ohne Sperren ist keine Tür verschlossen, auch die Bäckerei nachts nicht.
+
+**Sperren** (`--locks` oder Taste `K`, Notiz 0043): Der Spieler kommt dann nur noch
+hinein, wo der Haushalt der Bruchbude hinein darf. Fremde Wohnungen und Räume für
+Personal sind zu, Läden nach Öffnungszeit; an der Tür steht „Abgeschlossen“.
+Hinaus geht es immer. Wer beim Einschalten in einer Tür steht, kommt noch vor und
+zurück, sie schließt erst hinter ihm. Bewohner gehen weiter überall durch, wo sie
+dürfen. `--locks` gilt nicht mit `--headless`, `--screenshot` und `--shots`, wohl
+aber mit `--record`; Sperren stehen nicht in der Aufnahme und stören das
+Nachspielen nicht.
+
+```bash
+cargo run --release -p city_view -- --fp --locks --day 2 --at 07:30   # Bäckerei offen, Kiosk zu
+```
 
 Kann das Fenstersystem den Zeiger nicht festhalten, steht eine Warnung im Log.
 Ein Klick ins Fenster versucht es erneut; bis dahin dreht sich die Ansicht mit
