@@ -344,6 +344,10 @@ pub fn scale_text(scale: TimeScale) -> &'static str {
     }
 }
 
+/// Rechenzeit des Takts im letzten Bild, für die Messung (`measure`).
+#[derive(Resource, Default)]
+pub struct TickSpent(pub Duration);
+
 /// Reihenfolge der Brücken-Systeme in `Update`.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum BridgeSet {
@@ -363,6 +367,7 @@ impl Plugin for BridgePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CurrentScene>()
             .init_resource::<Glide>()
+            .init_resource::<TickSpent>()
             .configure_sets(
                 Update,
                 (BridgeSet::Input, BridgeSet::Tick, BridgeSet::Scene).chain(),
@@ -388,11 +393,14 @@ fn tick(
     time: Res<Time<Real>>,
     mut sim: ResMut<Sim>,
     mut clock: ResMut<Clockwork>,
+    mut spent: ResMut<TickSpent>,
     pose: Option<Res<OutgoingPose>>,
 ) {
     let dt = time.delta();
     let pose = pose.and_then(|p| p.0);
+    let start = Instant::now();
     clock.frame(&mut sim.0, dt, pose.as_ref());
+    spent.0 = start.elapsed();
 }
 
 fn update_scene(
@@ -495,6 +503,19 @@ mod tests {
             .insert_resource(Clockwork::new(TimeScale::X1))
             .add_plugins(BridgePlugin);
         app
+    }
+
+    /// Bei „Max“ rechnet der Takt mindestens sein Budget lang.
+    #[test]
+    fn tick_reports_its_time() {
+        let registry = registry();
+        let sim = new_sim(&registry);
+        let mut app = bridge_app(registry, sim);
+        app.world_mut().resource_mut::<Clockwork>().request = Some(TimeScale::Headless);
+        app.update();
+        app.update();
+        let spent = app.world().resource::<TickSpent>().0;
+        assert!(spent >= FRAME_BUDGET, "{spent:?}");
     }
 
     fn now(app: &App) -> SimTime {
