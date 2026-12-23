@@ -162,12 +162,17 @@ fn summary(rows: &[Row], void: &[&str]) -> String {
     let gate = || rows.iter().filter(|(s, _)| s.gate);
     let valid = gate().all(|(_, r)| r.as_ref().is_ok_and(|r| r.invalid.is_none()));
     let missed = |(s, r): &Row| r.as_ref().is_ok_and(|r| verdict(s, r, false) == "nein");
-    if gate().any(missed) {
-        "nicht erfüllt".into()
+    let met = if gate().any(missed) {
+        "nicht erfüllt"
     } else if valid {
-        "erfüllt".into()
+        "erfüllt"
     } else {
-        "offen, nicht jede Gate-Szene ist gültig gemessen".into()
+        "offen, nicht jede Gate-Szene ist gültig gemessen"
+    };
+    let unfocused = |(_, r): &&Row| r.as_ref().is_ok_and(|r| r.unfocused);
+    match gate().filter(unfocused).count() {
+        0 => met.into(),
+        n => format!("{met} (Gate-Szenen ohne Fokus gemessen: {n})"),
     }
 }
 
@@ -387,6 +392,7 @@ pub(super) mod tests {
         });
         let text = table(&head(), &all);
         assert!(row(&text, 0).ends_with("| ja | am Bildtakt begrenzt, ohne Fokus gemessen |"));
+        assert!(text.contains("Gate-Szenen: erfüllt (Gate-Szenen ohne Fokus gemessen: 1).**"));
         assert!(row(&text, 4).ends_with("| nur Info | 2 Bewohner nicht in LOD 0 |"));
         assert!(text.contains("- Grafik: AMD Radeon 890M / Karte / mit Umbruch, radv"));
     }

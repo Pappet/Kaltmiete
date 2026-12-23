@@ -1,9 +1,11 @@
 //! Eine Szene messen: eigenes Programm, eigenes Fenster (`--messszene`).
 //!
 //! Der Takt steht, bis das Fenster den Fokus hat, sonst wären Treppe und
-//! Ladenöffnung schon vorbei. Nach [`FOCUS_WAIT`] geht es ohne Fokus weiter:
-//! Gedrosselt wird auch dann nicht (`WinitSettings::continuous`), und niemand
-//! muss etwas anklicken. Nach dem Einlaufen zählt jedes Bild.
+//! Ladenöffnung schon vorbei. Bekommt es ihn nie, geht es nach [`FOCUS_WAIT`]
+//! ohne weiter: Gedrosselt wird auch dann nicht (`WinitSettings::continuous`),
+//! und niemand muss etwas anklicken. Hatte es ihn und bekommt ihn nicht zurück,
+//! liegt etwas davor; die Szene läuft durch, ist aber ungültig. Nach dem
+//! Einlaufen zählt jedes Bild.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -76,6 +78,8 @@ struct Run {
     want: Option<(u32, u32)>,
     phase: Phase,
     focused: bool,
+    /// Das Fenster hatte den Fokus schon einmal.
+    had_focus: bool,
     covered: bool,
     unfocused: bool,
     size: (u32, u32),
@@ -95,6 +99,7 @@ impl Run {
             want,
             phase: Phase::Waiting(Duration::ZERO),
             focused: false,
+            had_focus: false,
             covered: false,
             unfocused: false,
             size: (0, 0),
@@ -116,6 +121,7 @@ impl Run {
     fn frame(&mut self, f: &Frame) {
         let lost = self.focused && f.focused == Some(false);
         self.focused = f.focused.unwrap_or(self.focused);
+        self.had_focus |= self.focused;
         self.covered = f.covered.unwrap_or(self.covered);
         match &mut self.phase {
             Phase::Waiting(waited) => {
@@ -131,10 +137,14 @@ impl Run {
                 *frames += 1;
                 if *time >= WARM_UP && *frames >= WARM_UP_FRAMES {
                     self.phase = Phase::Measuring(Duration::ZERO);
-                    self.unfocused = !self.focused;
+                    self.unfocused = !self.had_focus;
                     self.size = f.size;
                     self.dropped_before = f.dropped;
-                    self.invalid = self.wrong_size(f.screen);
+                    self.invalid = if self.had_focus && !self.focused {
+                        Some(Invalid::FocusLost)
+                    } else {
+                        self.wrong_size(f.screen)
+                    };
                 }
             }
             Phase::Measuring(time) => {
@@ -515,11 +525,34 @@ mod tests {
         assert!(run.holds());
         run.frame(&with_focus(true));
         assert_eq!(frames_until(&mut run, measuring), 200);
+        assert_eq!(run.invalid, None);
         // Im Messfenster: ungültig, auch wenn er wiederkommt.
         run.frame(&with_focus(false));
         run.frame(&with_focus(true));
         frames_until(&mut run, |p| p == Phase::Done);
         assert_eq!(run.result().unwrap().invalid, Some(Invalid::FocusLost));
+    }
+
+    /// Geht der Fokus im Einlaufen verloren und kommt nicht zurück, liegt etwas vor
+    /// dem Fenster: Die Szene läuft durch, ist aber ungültig. Kommt er im zweiten
+    /// Einlaufen doch zurück, gilt sie.
+    #[test]
+    fn focus_lost_for_good() {
+        for back in [false, true] {
+            let mut run = Run::new(1, None);
+            run.frame(&with_focus(true));
+            run.frame(&with_focus(false));
+            let waits = |p| !matches!(p, Phase::Waiting(_));
+            assert_eq!(frames_until(&mut run, waits), 400);
+            run.frame(&Frame {
+                focused: back.then_some(true),
+                ..frame()
+            });
+            frames_until(&mut run, |p| p == Phase::Done);
+            let r = run.result().unwrap();
+            let why = (!back).then_some(Invalid::FocusLost);
+            assert_eq!((r.unfocused, r.invalid), (false, why));
+        }
     }
 
     #[test]

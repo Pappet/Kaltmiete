@@ -322,8 +322,12 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1` und `--no-shadows` gehen
   zur Fehlersuche. Alle anderen Optionen lehnt `--messen` ab.
 - **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
-  10 s nicht, läuft die Messung trotzdem, mit Vermerk in der Tabelle. Geht er
-  während der Messung verloren, ist die Szene ungültig.
+  10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
+  und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er
+  binnen 10 s zurückkommen, dann beginnt sie von vorn.
+- **Verdeckte Fenster** meldet nur X11 selbst. Unter Wayland und Windows fällt es
+  nur auf, wenn dabei der Fokus verloren geht. Steht im Ergebnis „ohne Fokus
+  gemessen“, lag das Fenster vielleicht hinter einem anderen.
 - **Abbruch:** `Esc` oder das Schließen des Fensters beendet die ganze Messung; die
   Tabelle zeigt, was schon gemessen ist. Strg+C im Terminal beendet sie ohne
   Tabelle. Andere Tasten und die Maus wirken nicht.
