@@ -11,13 +11,13 @@ use city_core::HouseholdId;
 
 const BAKERY: &str = "mini/bakery";
 const KIOSK: &str = "mini/kiosk";
-const DISPLAY: ObjectId = ObjectId(10);
-const FRIDGE: ObjectId = ObjectId(20);
-const AGENT: AgentId = AgentId(1);
+pub(super) const DISPLAY: ObjectId = ObjectId(10);
+pub(super) const FRIDGE: ObjectId = ObjectId(20);
+pub(super) const AGENT: AgentId = AgentId(1);
 const BREAD_CENTS: i64 = 350;
 const GROCERIES_CENTS: i64 = 250;
 
-fn bakery() -> AccountId {
+pub(super) fn bakery() -> AccountId {
     AccountId::Business(BAKERY.into())
 }
 
@@ -25,11 +25,11 @@ fn kiosk() -> AccountId {
     AccountId::Business(KIOSK.into())
 }
 
-fn home() -> AccountId {
+pub(super) fn home() -> AccountId {
     AccountId::Household(HouseholdId(1))
 }
 
-fn good(id: &str, tags: &[&str], cents: i64, gains: &[(&str, i32)]) -> GoodsDef {
+pub(super) fn good(id: &str, tags: &[&str], cents: i64, gains: &[(&str, i32)]) -> GoodsDef {
     GoodsDef {
         id: id.into(),
         name: id.into(),
@@ -105,12 +105,12 @@ fn interaction(
     }
 }
 
-fn npc_only(effects: Vec<Effect>) -> Interaction {
+pub(super) fn npc_only(effects: Vec<Effect>) -> Interaction {
     interaction(Vec::new(), effects, vec![ExecutionMode::Npc], false)
 }
 
 /// Kasse wie `checkout.pay`: Bedingungen und `PayForGoods` an der Kundin.
-fn checkout() -> Interaction {
+pub(super) fn checkout() -> Interaction {
     interaction(
         vec![
             Condition::InventoryHasTag(UNPAID_GOODS_TAG.into()),
@@ -129,7 +129,16 @@ fn held(item: Option<u32>, good: &str, owner: AccountId, status: ItemStatus) -> 
         qty: 1,
         owner: Some(owner),
         status,
+        slot: Some(CarrySlot::Bag),
         from_task: false,
+    }
+}
+
+/// Bestand im Objekt: wie [`held`], ohne Tragplatz.
+fn stocked(item: u32, good: &str, owner: AccountId) -> HeldGoods {
+    HeldGoods {
+        slot: None,
+        ..held(Some(item), good, owner, ItemStatus::Owned)
     }
 }
 
@@ -142,7 +151,7 @@ fn unpaid(item: Option<u32>, good: &str, business: AccountId) -> HeldGoods {
     )
 }
 
-fn actor<'a>(
+pub(super) fn actor<'a>(
     household: Option<&'a AccountId>,
     cents: Option<i64>,
     held: &'a [HeldGoods],
@@ -152,13 +161,14 @@ fn actor<'a>(
         household,
         balance: cents.map(Money::from_cents),
         held,
+        capacity: CarryCapacity { bag_volume: 6 },
         members: u32::from(household.is_some()),
         pantry_need: 0,
         rights: ActorRights::default(),
     }
 }
 
-fn object<'a>(
+pub(super) fn object<'a>(
     id: ObjectId,
     business: Option<&'a AccountId>,
     stock: &'a [HeldGoods],
@@ -201,7 +211,7 @@ fn contract(
 }
 
 /// Sicht ohne `item` (Vergleich echter und geschätzter Tasche).
-fn without_ids(held: &[HeldGoods]) -> Vec<HeldGoods> {
+pub(super) fn without_ids(held: &[HeldGoods]) -> Vec<HeldGoods> {
     held.iter()
         .map(|h| HeldGoods {
             item: None,
@@ -216,10 +226,7 @@ fn without_ids(held: &[HeldGoods]) -> Vec<HeldGoods> {
 fn take_uses_stock_with_smallest_id_or_is_out_of_stock() {
     let take = npc_only(vec![Effect::TakeGoods("bread".into())]);
     let b = bakery();
-    let stock = [
-        held(Some(4), "bread", bakery(), ItemStatus::Owned),
-        held(Some(7), "bread", bakery(), ItemStatus::Owned),
-    ];
+    let stock = [stocked(4, "bread", bakery()), stocked(7, "bread", bakery())];
     let plan = plan_effects(
         &take,
         &actor(None, None, &[]),
@@ -273,7 +280,7 @@ fn plan_agrees_for_real_and_estimated_bag() {
     let store = npc_only(vec![Effect::StoreGoods("food".into())]);
     // Bestand in der Auslage (Issue #51: kein Nachfüllen beim Nehmen); die
     // Schätzung sieht ihn ohne IDs.
-    let stock = [held(Some(9), "bread", bakery(), ItemStatus::Owned)];
+    let stock = [stocked(9, "bread", bakery())];
     let stock_estimated = without_ids(&stock);
     let display = object(DISPLAY, Some(&b), &stock);
     let display_estimated = object(DISPLAY, Some(&b), &stock_estimated);
@@ -510,7 +517,7 @@ fn own_goods_need_a_household() {
 fn consume_prefers_task_item_then_carried_then_object() {
     let h = home();
     let eat = npc_only(vec![Effect::ConsumeTag("food".into())]);
-    let fridge_stock = [held(Some(9), "bread", home(), ItemStatus::Owned)];
+    let fridge_stock = [stocked(9, "bread", home())];
     let fridge = object(FRIDGE, None, &fridge_stock);
     let plan = |bag: &[HeldGoods]| {
         plan_effects(&eat, &actor(Some(&h), None, bag), &fridge, &catalog()).unwrap()
@@ -716,7 +723,7 @@ fn bag() -> ItemLocation {
 fn post(item: u32, good: &str, owner: AccountId, qty: u32) -> HeldGoods {
     HeldGoods {
         qty,
-        ..held(Some(item), good, owner, ItemStatus::Owned)
+        ..stocked(item, good, owner)
     }
 }
 
@@ -759,6 +766,7 @@ fn take_own_goods_moves_one_portion() {
             qty: 1,
             owner: Some(home()),
             status: ItemStatus::Owned,
+            slot: Some(CarrySlot::Bag),
             from_task: true,
         }]
     );

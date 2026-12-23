@@ -16,7 +16,7 @@ use crate::economy::{
 };
 use crate::events::{Calls, Inbox, Interrupted};
 use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_tasks};
-use crate::goods::{GoodsCatalog, GoodsRules, Items};
+use crate::goods::{CarryCapacity, GoodsCatalog, GoodsRules, ItemRules, Items};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::joint::{Joints, QueueRules};
 use crate::nav::lod::{LodStats, assign_lod, lod0_active};
@@ -136,6 +136,7 @@ impl SimWorld {
         world.insert_resource(crate::goods::BusinessStaff::default());
         world.insert_resource(GoodsCatalog::from_registry(registry));
         world.insert_resource(GoodsRules::from_registry(registry));
+        world.insert_resource(ItemRules::from_registry(registry));
         // Tafel-Schwelle (Issue #52).
         world.insert_resource(crate::household::EligibilityRules::from_registry(registry));
         // Haushaltsaufgaben (Issue #52): Zustand und Regeln.
@@ -307,6 +308,7 @@ impl SimWorld {
                 WakeStats::default(),
                 Personality::generate(seed, id),
                 DecisionLog::default(),
+                CarryCapacity::for_role(&self.world.resource::<ItemRules>().0, None),
             ))
             .id();
         self.world.resource_mut::<AgentIndex>().0.insert(id, entity);
@@ -355,7 +357,11 @@ impl SimWorld {
             .resource_scope(|world, mut staff: Mut<crate::goods::BusinessStaff>| {
                 staff.insert(world.resource::<PlaceIndex>(), id, (&role, &role_def));
             });
-        self.world.entity_mut(entity).insert((role, plans));
+        let capacity =
+            CarryCapacity::for_role(&self.world.resource::<ItemRules>().0, Some(&role_def));
+        self.world
+            .entity_mut(entity)
+            .insert((role, plans, capacity));
         self.world.resource_mut::<DayPlanTracker>().role_agents += 1;
         // Kundenfenster der Betriebe, zu deren Personal er gehört (Issue #51).
         crate::business::staff_changed(&mut self.world, id);

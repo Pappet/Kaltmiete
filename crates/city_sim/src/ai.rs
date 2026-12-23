@@ -64,7 +64,9 @@ use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
     interaction_wake, schedule_wake,
 };
-use crate::goods::{self, ActorGoods, ActorRights, HeldGoods, ObjectInWorld, held_in_world};
+use crate::goods::{
+    self, ActorGoods, ActorRights, CarryCapacity, HeldGoods, ObjectInWorld, held_in_world,
+};
 use crate::household::{
     self as household, ChoreRules, HouseholdChores, INGREDIENT_TAG, PANTRY_TAG, pantry_need,
     pantry_stock,
@@ -1003,6 +1005,8 @@ struct AgentView<'a> {
     /// (Issue #49). Start der virtuellen Tasche der Schätzung
     /// ([`TaskEstimate::held`], Entwurf 6.1).
     carried: Vec<HeldGoods>,
+    /// Tragkapazität (Issue #79).
+    capacity: CarryCapacity,
     /// Abbauraten des Agenten mit seinen Modifikatoren (Raumklima, Notiz 0023).
     rates: Cow<'a, NeedRates>,
     /// Rechte am Objekt aus dem eigenen Auftrag (Issue #54).
@@ -1027,6 +1031,7 @@ impl AgentView<'_> {
             household: self.household.as_ref(),
             balance,
             held: &self.carried,
+            capacity: self.capacity,
             members: self.members,
             pantry_need: self.pantry_need,
             rights: self.rights,
@@ -1936,6 +1941,7 @@ impl TaskEstimate {
             household: view.household.as_ref(),
             balance: view.money.map(|m| m - self.price),
             held: &self.held,
+            capacity: view.capacity,
             members: view.members,
             pantry_need: view.pantry_need,
             rights: view.rights,
@@ -2786,6 +2792,7 @@ fn evaluate(
             _ => 0,
         },
         carried: held_in_world(world, id, &[]),
+        capacity: CarryCapacity::of(world, entity),
         rates,
         rights: ActorRights::of(world, id),
         job,

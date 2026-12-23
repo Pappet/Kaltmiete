@@ -22,14 +22,17 @@ use crate::economy::AccountId;
 use crate::execution::AbortReason;
 use bevy_ecs::prelude::*;
 use city_content::{
-    GoodsBalance, GoodsDef, Interaction, PAID_GOODS_TAG, Registry, UNPAID_GOODS_TAG, taken_good,
+    GoodsBalance, GoodsDef, Interaction, ItemSize, PAID_GOODS_TAG, Registry, UNPAID_GOODS_TAG,
+    taken_good,
 };
 use city_core::rules::{Condition, Effect};
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod carry;
 pub mod loose;
+pub use carry::{CarryCapacity, ItemRules};
 pub use loose::LoosePose;
 
 // ---------------------------------------------------------------------------
@@ -1070,6 +1073,11 @@ impl GoodsCatalog {
             goods: registry.goods.clone(),
         }
     }
+
+    /// Größe des Warentyps; `None` für Portionsware und unbekannte Typen.
+    pub fn size(&self, good: &str) -> Option<ItemSize> {
+        self.goods.get(good)?.size
+    }
 }
 
 /// Abschnitt `goods` aus `balance.ron` (wie `QueueRules`).
@@ -1097,6 +1105,8 @@ pub struct HeldGoods {
     pub qty: u32,
     pub owner: Option<AccountId>,
     pub status: ItemStatus,
+    /// Tragplatz; `None` nur bei Bestand im Objekt.
+    pub slot: Option<CarrySlot>,
     /// Gehört zum laufenden Task (in der Welt: ein Waren-Binding im Rahmen
     /// des Aufrufers; in der Schätzung jeder erwartete Posten).
     /// `ConsumeTag` nimmt solche Posten zuerst.
@@ -1111,6 +1121,10 @@ impl HeldGoods {
             qty: item.qty,
             owner: item.owner.clone(),
             status: item.status,
+            slot: match item.location {
+                ItemLocation::Carried { slot, .. } => Some(slot),
+                ItemLocation::InObject { .. } | ItemLocation::Loose { .. } => None,
+            },
             from_task,
         }
     }
@@ -1165,6 +1179,8 @@ pub struct ActorGoods<'a> {
     pub balance: Option<Money>,
     /// Getragene Ware (echt oder erwartet).
     pub held: &'a [HeldGoods],
+    /// Tragkapazität (Issue #79).
+    pub capacity: CarryCapacity,
     /// Mitglieder des Haushalts (mindestens 1 mit Haushalt, sonst 0; Issue
     /// #52).
     pub members: u32,
@@ -1214,6 +1230,7 @@ impl ActorGoods<'_> {
             household: None,
             balance,
             held: &[],
+            capacity: CarryCapacity { bag_volume: 6 },
             members: 0,
             pantry_need: 0,
             rights: ActorRights { commission: None },
@@ -1254,8 +1271,8 @@ pub struct ProductionView {
 pub struct GoodsPlan {
     /// Änderungen am Warenzustand; nur für Posten mit bekannter ID (in der
     /// Schätzung entsteht für erwartete Ware keine Änderung) und für
-    /// Erzeugungen (`ProduceGoods`, `ReceiveGoods`). Nie aus einer Schätzung
-    /// an [`Items::check`] oder [`Items::apply`] geben.
+    /// Erzeugungen (`ProduceGoods`, `ReceiveGoods`, Reste). Nie aus einer
+    /// Schätzung an [`Items::check`] oder [`Items::apply`] geben.
     pub changes: Vec<ItemChange>,
     /// Preis an den Betrieb (`PayForGoods`), sonst 0.
     pub price: Money,
@@ -1311,6 +1328,9 @@ pub enum GoodsError {
     /// Die Haushaltskasse reicht nicht für ein Stück (Issue #52).
     #[error("Kasse reicht nicht für ein Stück `{good}`")]
     CannotAfford { good: String },
+    /// Weder Tasche noch Hände fassen das Stück (Issue #79).
+    #[error("kein Platz zum Tragen für `{good}`")]
+    NoCarrySpace { good: String },
 }
 
 /// Hat die Interaktion Waren-Effekte (`TakeGoods`, `PayForGoods`,
@@ -1471,9 +1491,17 @@ pub(crate) fn plan_effects(
     object: &ObjectGoods<'_>,
     catalog: &GoodsCatalog,
 ) -> Result<GoodsPlan, GoodsError> {
-    let bag = ItemLocation::Carried {
+    let carried = |slot| ItemLocation::Carried {
         agent: actor.agent,
-        slot: CarrySlot::Bag,
+        slot,
+    };
+    // Platz für ein weiteres Stück neben der Ware `held`.
+    let slot_for = |held: &[HeldGoods], good: &str| {
+        carry::choose_slot(held, catalog.size(good), actor.capacity, catalog).ok_or_else(|| {
+            GoodsError::NoCarrySpace {
+                good: good.to_owned(),
+            }
+        })
     };
     let mut plan = GoodsPlan {
         held_after: actor.held.to_vec(),
@@ -1497,24 +1525,18 @@ pub(crate) fn plan_effects(
                         && s.status == ItemStatus::Owned
                         && s.qty > 0
                 });
-                let change = match from_stock {
-                    Some(s) => {
-                        s.qty -= 1;
-                        s.item.map(|item| ItemChange::Move {
-                            item,
-                            qty: 1,
-                            to: bag,
-                            owner: Some(business.clone()),
-                            status: unpaid,
-                        })
-                    }
-                    None => {
-                        return Err(GoodsError::OutOfStock { good: good.clone() });
-                    }
-                };
-                if let Some(change) = change {
+                let s = from_stock.ok_or_else(|| GoodsError::OutOfStock { good: good.clone() })?;
+                let slot = slot_for(&plan.held_after, good)?;
+                s.qty -= 1;
+                if let Some(item) = s.item {
                     plan.bind_change = Some(plan.changes.len());
-                    plan.changes.push(change);
+                    plan.changes.push(ItemChange::Move {
+                        item,
+                        qty: 1,
+                        to: carried(slot),
+                        owner: Some(business.clone()),
+                        status: unpaid,
+                    });
                 }
                 stock.retain(|s| s.qty > 0);
                 plan.held_after.push(HeldGoods {
@@ -1523,6 +1545,7 @@ pub(crate) fn plan_effects(
                     qty: 1,
                     owner: Some(business.clone()),
                     status: unpaid,
+                    slot: Some(slot),
                     from_task: true,
                 });
             }
@@ -1539,12 +1562,13 @@ pub(crate) fn plan_effects(
                     plan.price += price_of(catalog, &h.good, h.qty)?;
                     plan.paid.push(h.clone());
                     if let Some(item) = h.item {
-                        // Gleicher Ort: Die ID bleibt (Bindings zeigen weiter
-                        // auf den Posten).
+                        // Gleicher Platz und gleiche ID: Bindings zeigen
+                        // weiter auf den Posten, und Ware in der Hand bleibt
+                        // dort.
                         plan.changes.push(ItemChange::Move {
                             item,
                             qty: h.qty,
-                            to: bag,
+                            to: carried(h.slot.unwrap_or(CarrySlot::Bag)),
                             owner: Some(household.clone()),
                             status: ItemStatus::Owned,
                         });
@@ -1603,8 +1627,8 @@ pub(crate) fn plan_effects(
                     });
                 let eaten = if let Some(i) = held {
                     let h = &mut plan.held_after[i];
-                    let eaten = (h.item, h.good.clone());
                     h.qty -= 1;
+                    let eaten = h.clone();
                     if h.qty == 0 {
                         plan.held_after.remove(i);
                     }
@@ -1616,20 +1640,43 @@ pub(crate) fn plan_effects(
                         .ok_or_else(|| GoodsError::NothingOwned { tag: tag.clone() })?;
                     let s = &mut stock[i];
                     s.qty -= 1;
-                    let eaten = (s.item, s.good.clone());
+                    let eaten = s.clone();
                     stock.retain(|s| s.qty > 0);
                     eaten
                 };
-                let (item, good) = eaten;
                 let def = catalog
                     .goods
-                    .get(&good)
-                    .ok_or_else(|| GoodsError::UnknownGood(good.clone()))?;
+                    .get(&eaten.good)
+                    .ok_or_else(|| GoodsError::UnknownGood(eaten.good.clone()))?;
                 for (need, gain) in &def.gains {
                     *plan.gains.entry(need.clone()).or_default() += gain;
                 }
-                if let Some(item) = item {
+                // Rest (Issue #79) am Platz des verbrauchten Stücks. In der
+                // Schätzung steht er nur in der Sicht.
+                let at = match eaten.slot {
+                    Some(slot) => carried(slot),
+                    None => ItemLocation::InObject {
+                        object: object.object,
+                    },
+                };
+                let rest = carry::remains_change(&eaten.good, eaten.owner.as_ref(), at, catalog);
+                if let Some(ItemChange::Create { good, .. }) = &rest {
+                    let view = HeldGoods {
+                        item: None,
+                        good: good.clone(),
+                        qty: 1,
+                        // Kein Binding zeigt auf ihn.
+                        from_task: false,
+                        ..eaten.clone()
+                    };
+                    match eaten.slot {
+                        Some(_) => plan.held_after.push(view),
+                        None => stock.push(view),
+                    }
+                }
+                if let Some(item) = eaten.item {
                     plan.changes.push(ItemChange::Consume { item, qty: 1 });
+                    plan.changes.extend(rest);
                 }
             }
             Effect::SetFlag(..)
@@ -1651,14 +1698,15 @@ pub(crate) fn plan_effects(
                     })
                     .ok_or_else(|| GoodsError::NothingOwned { tag: tag.clone() })?;
                 let s = &mut stock[i];
-                s.qty -= 1;
                 let good = s.good.clone();
+                let slot = slot_for(&plan.held_after, &good)?;
+                s.qty -= 1;
                 if let Some(item) = s.item {
                     plan.bind_change = Some(plan.changes.len());
                     plan.changes.push(ItemChange::Move {
                         item,
                         qty: 1,
-                        to: bag,
+                        to: carried(slot),
                         owner: Some(household.clone()),
                         status: ItemStatus::Owned,
                     });
@@ -1670,12 +1718,14 @@ pub(crate) fn plan_effects(
                     qty: 1,
                     owner: Some(household.clone()),
                     status: ItemStatus::Owned,
+                    slot: Some(slot),
                     from_task: true,
                 });
             }
             // Einkauf auf Vorrat (Entwurf 1.4): unbezahlt aus der Auslage,
             // Menge nach Bedarf, Haushaltsgröße, Posten und Kasse. Ein Posten,
-            // ein Move; den Rest fängt ein Folgekauf.
+            // ein Move; den Rest fängt ein Folgekauf. Nur Portionsware
+            // (Ladeprüfung), also immer in die Tasche.
             Effect::TakeGoodsForPantry {
                 good,
                 max_per_member,
@@ -1711,7 +1761,7 @@ pub(crate) fn plan_effects(
                     plan.changes.push(ItemChange::Move {
                         item,
                         qty,
-                        to: bag,
+                        to: carried(CarrySlot::Bag),
                         owner: Some(business.clone()),
                         status: unpaid,
                     });
@@ -1723,6 +1773,7 @@ pub(crate) fn plan_effects(
                     qty,
                     owner: Some(business.clone()),
                     status: unpaid,
+                    slot: Some(CarrySlot::Bag),
                     from_task: true,
                 });
             }
@@ -1744,7 +1795,7 @@ pub(crate) fn plan_effects(
                     qty,
                     owner: Some(household.clone()),
                     status: ItemStatus::Owned,
-                    at: bag,
+                    at: carried(CarrySlot::Bag),
                     reason: CreateReason::FoodBank,
                 });
                 plan.held_after.push(HeldGoods {
@@ -1753,6 +1804,7 @@ pub(crate) fn plan_effects(
                     qty,
                     owner: Some(household.clone()),
                     status: ItemStatus::Owned,
+                    slot: Some(CarrySlot::Bag),
                     from_task: true,
                 });
             }
@@ -1905,6 +1957,8 @@ pub(crate) struct ActorInWorld {
     pub household: Option<AccountId>,
     pub balance: Option<Money>,
     pub held: Vec<HeldGoods>,
+    /// Tragkapazität (Issue #79).
+    pub capacity: CarryCapacity,
     /// Mitglieder des Haushalts (Issue #52), 0 ohne Haushalt.
     pub members: u32,
     /// Fehlmenge bis zum Ziel der aktiven Haushaltsaufgabe (Issue #52).
@@ -1927,6 +1981,7 @@ impl ActorInWorld {
             household,
             balance,
             held: held_in_world(world, agent, task_items),
+            capacity: CarryCapacity::of(world, entity),
             members: crate::economy::household_members(world, entity),
             pantry_need: crate::household::pantry_need_of(world, entity),
             rights: ActorRights::of(world, agent),
@@ -1939,6 +1994,7 @@ impl ActorInWorld {
             household: self.household.as_ref(),
             balance: self.balance,
             held: &self.held,
+            capacity: self.capacity,
             members: self.members,
             pantry_need: self.pantry_need,
             rights: self.rights,
@@ -2036,15 +2092,23 @@ pub(crate) struct CraftedGoodsForTest;
 
 /// Welt-Invarianten der Waren, die [`Items`] allein nicht kennt (Entwurf
 /// 1.2): Jeder Träger lebt (`AgentIndex`), jedes Objekt steht
-/// (`ObjectIndex`), und niemand ohne Task trägt unbezahlte Ware. Die Verstöße
-/// als Text, leer, wenn alles stimmt. `despawn_agent` verletzt sie kurz;
+/// (`ObjectIndex`), und niemand ohne Task trägt unbezahlte Ware. Dazu die
+/// Größen und Lagen aus Issue #79: Jedes Stück passt auf seinen Tragplatz,
+/// Taschen und Behälter sind nicht überfüllt, lose Gegenstände liegen in
+/// einem Raum mit Grundriss und innerhalb davon. Die Verstöße als Text,
+/// leer, wenn alles stimmt. `despawn_agent` verletzt sie kurz;
 /// geprüft wird deshalb nicht in [`Items::apply`], sondern am Tickende
 /// (Debug-Builds), in Tests und am Tagesende.
 pub fn world_invariant_violations(world: &World) -> Vec<String> {
     let agents = world.resource::<crate::scheduler::AgentIndex>();
     let objects = world.resource::<crate::objects::ObjectIndex>();
+    let places = world.resource::<crate::ai::PlaceIndex>();
+    let catalog = world.resource::<GoodsCatalog>();
     let mut found = Vec::new();
+    let mut bags: BTreeMap<AgentId, u32> = BTreeMap::new();
+    let mut contents: BTreeMap<ObjectId, u32> = BTreeMap::new();
     for (id, item) in world.resource::<Items>().iter() {
+        let size = catalog.size(&item.good);
         match item.location {
             ItemLocation::Carried { agent, .. } if !agents.0.contains_key(&agent) => {
                 found.push(format!(
@@ -2058,7 +2122,56 @@ pub fn world_invariant_violations(world: &World) -> Vec<String> {
                     item.good
                 ));
             }
-            _ => {}
+            ItemLocation::Carried { agent, slot } => {
+                if !carry::size_fits(slot, size) {
+                    found.push(format!(
+                        "{id} ({}, Größe {size:?}) bei {agent} auf {slot:?}",
+                        item.good
+                    ));
+                }
+                if slot == CarrySlot::Bag {
+                    *bags.entry(agent).or_default() += carry::volume_in_bag(size, item.qty);
+                }
+            }
+            ItemLocation::InObject { object } => {
+                let volume = size.map_or(0, carry::container_volume);
+                *contents.entry(object).or_default() += volume.saturating_mul(item.qty);
+            }
+            ItemLocation::Loose { room, pose, .. } => {
+                match places.meta(room).and_then(|m| m.rect) {
+                    None => found.push(format!(
+                        "{id} ({}) lose in {room}, einem Ort ohne Grundriss",
+                        item.good
+                    )),
+                    Some(rect) if !pose.is_inside(&rect) => found.push(format!(
+                        "{id} ({}) liegt mit {pose:?} außerhalb von {room}",
+                        item.good
+                    )),
+                    Some(_) => {}
+                }
+            }
+        }
+    }
+    for (agent, used) in bags {
+        let capacity = CarryCapacity::of(world, agents.0[&agent]).bag_volume;
+        if used > capacity {
+            found.push(format!(
+                "Tasche von {agent} überfüllt: Volumen {used} von {capacity}"
+            ));
+        }
+    }
+    for (object, used) in contents {
+        let volume = world
+            .get::<crate::objects::SmartObject>(objects.0[&object])
+            .and_then(|o| {
+                let types = &world.resource::<crate::objects::ObjectCatalog>().objects;
+                types.get(&o.type_id)?.container.as_ref()
+            })
+            .map(|c| c.volume);
+        if let Some(volume) = volume.filter(|v| used > *v) {
+            found.push(format!(
+                "Behälter {object} überfüllt: Volumen {used} von {volume}"
+            ));
         }
     }
     let unpaid = unpaid_without_task(world);
@@ -2313,6 +2426,8 @@ impl BusinessStaff {
     }
 }
 
+#[cfg(test)]
+mod carry_tests;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]

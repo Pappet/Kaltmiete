@@ -72,9 +72,9 @@ pub use execution::{
     AbortReason, CurrentTask, PlaceLocks, TaskEvent, TaskEventKind, TaskEvents, TaskPhase,
 };
 pub use goods::{
-    Applied, BusinessStaff, CarrySlot, CreateReason, DepartReason, GoodsCatalog, GoodsCounters,
-    GoodsRules, Item, ItemChange, ItemError, ItemLocation, ItemStatus, Items, LoosePose,
-    ReturnCause,
+    Applied, BusinessStaff, CarryCapacity, CarrySlot, CreateReason, DepartReason, GoodsCatalog,
+    GoodsCounters, GoodsRules, Item, ItemChange, ItemError, ItemLocation, ItemStatus, Items,
+    LoosePose, ReturnCause,
 };
 pub use household::{
     Chore, ChoreCounters, ChoreRules, ChoreStatus, EligibilityRules, ExpireReason, HouseholdChores,

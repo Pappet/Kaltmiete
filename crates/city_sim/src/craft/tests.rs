@@ -1,6 +1,6 @@
 use super::*;
 use crate::economy::{Bookings, Ledger};
-use crate::goods::{CreateReason, Items};
+use crate::goods::{CarrySlot, CreateReason, Items};
 use crate::maintenance::{DefectReport, MaintenanceEvent, RequeueCause};
 use crate::test_support::{DISTRICT, place};
 use crate::world::{Clock, SimWorld};
@@ -848,6 +848,112 @@ fn equipment_is_topped_up_once() {
     assert_eq!(CreateReason::Equipment.hash_tag(), 5);
     let catalog = sim.world().resource::<CraftCatalog>();
     assert_eq!(catalog.equipment, ["spare_parts", "tools"]);
+}
+
+/// Testviertel mit festen Größen, unabhängig vom ausgelieferten Content.
+fn sized_craft_fixture() -> SimWorld {
+    use city_content::ItemSize::{Large, Medium, Small};
+    let mut reg = craft_registry(&["craftsman"]);
+    for (good, size) in [
+        ("tools", Large),
+        ("spare_parts", Medium),
+        ("bread", Medium),
+        ("breakfast", Small),
+    ] {
+        reg.goods.get_mut(good).unwrap().size = Some(size);
+    }
+    craft_world(&reg, 1)
+}
+
+/// Getragene Posten als (Ware, Platz).
+fn slots(sim: &SimWorld, agent: AgentId) -> BTreeMap<String, CarrySlot> {
+    crate::goods::held_in_world(sim.world(), agent, &[])
+        .into_iter()
+        .map(|h| (h.good, h.slot.unwrap()))
+        .collect()
+}
+
+/// Issue #79: Der Werkzeugkasten (`Large`) liegt in der rechten Hand, das
+/// Ersatzteil in der Tasche.
+#[test]
+fn equipment_uses_hand_for_large() {
+    let sim = sized_craft_fixture();
+    assert_eq!(
+        slots(&sim, craftsman(&sim)),
+        BTreeMap::from([
+            ("spare_parts".into(), CarrySlot::Bag),
+            ("tools".into(), CarrySlot::RightHand),
+        ])
+    );
+}
+
+/// Issue #79: Ohne freien Platz entsteht keine Ausrüstung und nichts wird
+/// verdrängt. Der Auftrag ist dann nicht ausführbar und geht zurück; mit
+/// Platz füllt der nächste Auftrag auf und wird erledigt.
+#[test]
+fn equipment_without_space_creates_nothing() {
+    let mut sim = sized_craft_fixture();
+    let agent = craftsman(&sim);
+    let created = |sim: &SimWorld| sim.world().resource::<Items>().counters().created.clone();
+    // Fremde Ware füllt Tasche und Hände; niemand verbraucht sie.
+    let other = AccountId::Household(city_core::HouseholdId(99));
+    let load = |good: &str, qty, slot| ItemChange::Create {
+        good: good.into(),
+        qty,
+        owner: Some(other.clone()),
+        status: ItemStatus::Owned,
+        at: ItemLocation::Carried { agent, slot },
+        reason: CreateReason::Initial,
+    };
+    let carried = |sim: &SimWorld| -> Vec<city_core::ItemId> {
+        let items = sim.world().resource::<Items>();
+        items.carried_by(agent).map(|(id, _)| id).collect()
+    };
+    let mut changes: Vec<_> = carried(&sim)
+        .into_iter()
+        .map(|item| ItemChange::Consume { item, qty: 1 })
+        .collect();
+    changes.extend([
+        load("bread", 3, CarrySlot::Bag),
+        load("breakfast", 1, CarrySlot::LeftHand),
+        load("breakfast", 1, CarrySlot::RightHand),
+    ]);
+    let mut items = sim.world_mut().resource_mut::<Items>();
+    items.apply(&changes).unwrap();
+    let (load_ids, before) = (carried(&sim), created(&sim));
+    ensure_equipment(sim.world_mut(), agent);
+    assert_eq!(carried(&sim), load_ids);
+    assert_eq!(created(&sim), before);
+
+    // Im Ablauf: Zuteilung ohne Ausrüstung, der Auftrag kommt zurück.
+    sim.run_until(SimTime::at(0, 8, 2), true);
+    sim.fail_object_for_test(FAUCET);
+    order(&mut sim, FAUCET).unwrap();
+    run_checked(&mut sim, SimTime::at(0, 11, 0), |s| {
+        s.craft_jobs().counters.assign_expired > 0
+    });
+    assert_eq!(sim.craft_jobs().counters.assign_expired, 1);
+    assert_eq!(carried(&sim), load_ids);
+    assert_eq!(created(&sim), before);
+
+    // Mit Platz entsteht sie beim nächsten Auftrag.
+    let depart: Vec<_> = load_ids
+        .into_iter()
+        .map(|item| ItemChange::Depart {
+            item,
+            reason: crate::goods::DepartReason::MovingAway,
+        })
+        .collect();
+    let mut items = sim.world_mut().resource_mut::<Items>();
+    items.apply(&depart).unwrap();
+    run_checked(&mut sim, SimTime::at(1, 16, 0), |s| {
+        s.craft_jobs().counters.done == 1
+    });
+    assert_eq!(sim.craft_jobs().counters.done, 1);
+    assert_eq!(
+        slots(&sim, agent),
+        BTreeMap::from([("tools".into(), CarrySlot::RightHand)])
+    );
 }
 
 /// 13.2 (1.7): `MayModify` nur mit Auftrag am Objekt (oder als Eigentümer);

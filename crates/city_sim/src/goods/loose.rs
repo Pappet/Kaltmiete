@@ -4,6 +4,7 @@
 //! immer ein einzelnes Stück und wird nie zusammengefasst.
 
 use super::{Item, ItemChange, ItemStatus};
+use city_content::{GRID_CELL_METERS, GridRect};
 use city_core::ItemId;
 #[cfg(any(test, feature = "test-hooks"))]
 use {
@@ -34,6 +35,17 @@ impl LoosePose {
             // Erst runden, dann falten: 359,6° ist 0°.
             yaw_deg: yaw_deg.round().rem_euclid(360.0) as u16,
         }
+    }
+
+    /// Liegt die Pose im Grundriss `rect` (Kanten gehören dazu)?
+    pub fn is_inside(&self, rect: &GridRect) -> bool {
+        const CELL_CM: i64 = (GRID_CELL_METERS * 100.0) as i64;
+        let within = |cm: i32, from: i32, cells: u32| {
+            let from = i64::from(from);
+            let range = from * CELL_CM..=(from + i64::from(cells)) * CELL_CM;
+            range.contains(&i64::from(cm))
+        };
+        within(self.x_cm, rect.x, rect.w) && within(self.y_cm, rect.y, rect.h)
     }
 }
 

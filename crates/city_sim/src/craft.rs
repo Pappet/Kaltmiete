@@ -12,7 +12,11 @@ use crate::day_plan::{BlockHardness, BlockKind, DayPlans};
 use crate::determinism::StateHasher;
 use crate::economy::{AccountId, BookingPurpose, Bookings, Ledger, Party, post};
 use crate::execution::{AbortReason, CurrentTask};
-use crate::goods::{CarrySlot, CreateReason, ItemChange, ItemLocation, ItemStatus, Items};
+use crate::goods::carry::choose_slot;
+use crate::goods::{
+    CarryCapacity, CreateReason, GoodsCatalog, HeldGoods, ItemChange, ItemLocation, ItemStatus,
+    Items,
+};
 use crate::maintenance::{
     DefectId, Defects, MaintenanceEventKind, MaintenanceEvents, RequeueCause, UnitIndex, UnitKey,
 };
@@ -1258,7 +1262,9 @@ pub(crate) fn assign_jobs(world: &mut World, now: SimTime) {
 
 /// Füllt die Ausrüstung des Handwerkers auf je ein Stück auf (6.5):
 /// getragene, eigene Posten des Haushalts, entstanden mit
-/// `CreateReason::Equipment`. Idempotent; ohne Haushalt ein No-op.
+/// `CreateReason::Equipment`. Idempotent; ohne Haushalt ein No-op. Ein
+/// Stück ohne freien Tragplatz entsteht nicht (Issue #79); der nächste
+/// Auftrag versucht es wieder.
 pub(crate) fn ensure_equipment(world: &mut World, agent: AgentId) {
     let Some(&entity) = world.resource::<AgentIndex>().0.get(&agent) else {
         return;
@@ -1266,30 +1272,39 @@ pub(crate) fn ensure_equipment(world: &mut World, agent: AgentId) {
     let Some(household) = crate::economy::household_account(world, entity) else {
         return;
     };
-    let held = crate::goods::held_in_world(world, agent, &[]);
-    let changes: Vec<ItemChange> = world
-        .resource::<CraftCatalog>()
-        .equipment
-        .iter()
-        .filter(|good| {
-            !held.iter().any(|h| {
-                &h.good == *good
-                    && h.status == ItemStatus::Owned
-                    && h.owner.as_ref() == Some(&household)
-            })
-        })
-        .map(|good| ItemChange::Create {
+    let capacity = CarryCapacity::of(world, entity);
+    let catalog = world.resource::<GoodsCatalog>();
+    // Sicht, die mit jedem neuen Stück wächst.
+    let mut held = crate::goods::held_in_world(world, agent, &[]);
+    let mut changes = Vec::new();
+    for good in &world.resource::<CraftCatalog>().equipment {
+        let has = held.iter().any(|h| {
+            &h.good == good && h.status == ItemStatus::Owned && h.owner.as_ref() == Some(&household)
+        });
+        if has {
+            continue;
+        }
+        let Some(slot) = choose_slot(&held, catalog.size(good), capacity, catalog) else {
+            continue;
+        };
+        held.push(HeldGoods {
+            item: None,
             good: good.clone(),
             qty: 1,
             owner: Some(household.clone()),
             status: ItemStatus::Owned,
-            at: ItemLocation::Carried {
-                agent,
-                slot: CarrySlot::Bag,
-            },
+            slot: Some(slot),
+            from_task: false,
+        });
+        changes.push(ItemChange::Create {
+            good: good.clone(),
+            qty: 1,
+            owner: Some(household.clone()),
+            status: ItemStatus::Owned,
+            at: ItemLocation::Carried { agent, slot },
             reason: CreateReason::Equipment,
-        })
-        .collect();
+        });
+    }
     if changes.is_empty() {
         return;
     }
