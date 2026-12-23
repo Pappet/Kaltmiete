@@ -247,6 +247,7 @@ fn show_hint(
 mod tests {
     use super::*;
     use crate::camera::CamPoint;
+    use crate::doors::tests::drawn_app;
     use crate::doors::{Doors, DoorsPlugin};
     use crate::graybox::segment_hits_box;
     use crate::player::tests::{frames, tap, view_app_with};
@@ -354,6 +355,32 @@ mod tests {
         assert_eq!(seen.len(), mini.furn.boxes.len());
     }
 
+    /// Was aus 1,95 m zu sehen ist, ist aus 2,05 m zu weit weg.
+    #[test]
+    fn reicht_zwei_meter() {
+        let mut mini = Mini::new();
+        let mut rays = Vec::new();
+        for b in &mini.furn.boxes {
+            for (_, outward) in OUTWARD {
+                for away in [1.95, 2.05] {
+                    let eye = face(b, outward) + outward * away;
+                    rays.push((eye, Dir3::new(-outward).unwrap()));
+                }
+            }
+        }
+        let results = mini.cast(rays.clone());
+        let mut seen = 0;
+        for (pair, ray) in results.chunks(2).zip(rays.chunks(2)) {
+            // Frei steht ein Möbel, wenn nichts davor getroffen wird.
+            let hit = pair[0].0.filter(|_| pair[0].1.is_some());
+            if hit.is_some_and(|h| h.point.distance(ray[0].0) > 1.94) {
+                assert_eq!(pair[1].1, None, "{}", ray[1].0);
+                seen += 1;
+            }
+        }
+        assert!(seen > 50, "{seen}");
+    }
+
     /// Rundblick in Augenhöhe aus der Mitte jedes Orts und von vor jeder Wand:
     /// Zwischen Auge und gemeldetem Möbel liegt nie eine Wand, ein Boden oder
     /// eine Decke. Der Test zählt mit, wie oft dahinter eins läge.
@@ -452,14 +479,34 @@ mod tests {
         }
     }
 
+    /// Was im Fadenkreuz liegt. Punkt und Hinweis im Bild müssen dazu passen.
+    fn shown_aim(app: &mut App) -> Aim {
+        let aim = app.world().resource::<Aim>().clone();
+        let world = app.world_mut();
+        let first_person = *world.resource::<ViewMode>() == ViewMode::FirstPerson;
+        let mut dots = world.query_filtered::<(&Visibility, &BackgroundColor), With<Crosshair>>();
+        let (dot, color) = dots.single(world).unwrap();
+        assert_eq!(*dot, shown(first_person), "Punkt");
+        let bright = color.0 == DOT_HIT;
+        assert_eq!(bright, aim != Aim::Nothing, "Farbe des Punkts");
+        let mut hints = world.query_filtered::<(&Visibility, &Text), With<AimHint>>();
+        let (hint, name) = hints.single(world).unwrap();
+        assert_eq!(*hint, shown(aim != Aim::Nothing), "Hinweis");
+        if let Aim::Object(object_type) = &aim {
+            let name = name.0.clone();
+            let mut spans = world.query_filtered::<&TextSpan, With<AimHintLines>>();
+            let text = name + &spans.single(world).unwrap().0;
+            let want = hint_lines(&world.resource::<Content>().registry, object_type);
+            assert_eq!(text, want.join("\n"));
+        }
+        aim
+    }
+
     /// Im laufenden Spiel: Der Hinweis kommt mit dem Blick aufs Bett, bleibt bei
     /// Pause und Zeitraffer, folgt der Drehung und endet im Beobachter.
     #[test]
     fn nur_in_first_person() {
-        let mut app = view_app_with(60.0, true, false, |app| {
-            let (_, furn) = city_graybox::furnish_registry(&registry(), "mini").unwrap();
-            app.insert_resource(Furniture(furn)).add_plugins(AimPlugin);
-        });
+        let mut app = drawn_app();
         let furn = app.world().resource::<Furniture>().0.clone();
         let bed = furn.boxes.iter().find(|b| b.object == "a_flat_2_bed");
         let bed = bed.expect("Bett der Bruchbude").clone();
@@ -476,19 +523,18 @@ mod tests {
             (p.prev, p.yaw, p.pitch) = (foot, yaw, -45.0);
             frames(app, 3);
         };
-        let aim = |app: &App| app.world().resource::<Aim>().clone();
         let on_bed = Aim::Object("bed".into());
         set(&mut app, yaw);
-        assert_eq!(aim(&app), Aim::Nothing, "Beobachter");
+        assert_eq!(shown_aim(&mut app), Aim::Nothing, "Beobachter");
         tap(&mut app, KeyCode::Tab);
         set(&mut app, yaw);
-        assert_eq!(aim(&app), on_bed);
+        assert_eq!(shown_aim(&mut app), on_bed);
         for code in [KeyCode::Space, KeyCode::Digit3] {
             tap(&mut app, code);
             set(&mut app, yaw + 180.0);
-            assert_ne!(aim(&app), on_bed, "umgedreht, {code:?}");
+            assert_ne!(shown_aim(&mut app), on_bed, "umgedreht, {code:?}");
             set(&mut app, yaw);
-            assert_eq!(aim(&app), on_bed, "{code:?}");
+            assert_eq!(shown_aim(&mut app), on_bed, "{code:?}");
         }
         // Auch wenn die Beobachterkamera genau dort steht.
         let mut cams = app.world_mut().query::<(&mut Transform, &mut FlyCam)>();
@@ -502,7 +548,7 @@ mod tests {
         assert!(
             now.rotation.angle_between(eye.rotation) < 0.01 && now.translation == eye.translation
         );
-        assert_eq!(aim(&app), Aim::Nothing, "zurück im Beobachter");
+        assert_eq!(shown_aim(&mut app), Aim::Nothing, "zurück im Beobachter");
     }
 
     /// Ein Türblatt hält den Blick auf, wo es steht, zu wie offen. Durch die offene

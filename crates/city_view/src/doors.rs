@@ -240,6 +240,24 @@ impl Door {
         })
     }
 
+    /// Wer sie offen hält. Der Spieler zuerst: Kommt ihm jemand entgegen, weicht
+    /// das Blatt ihm aus.
+    fn entry(&self, player: Option<&Walker>, agents: &[Walker]) -> Option<Entry> {
+        let entry = player.and_then(|w| self.for_player(w)).or_else(|| {
+            let side = agents.iter().find_map(|w| enters(&self.opening, w))?;
+            Some(Entry { side, leads: false })
+        })?;
+        // Eine Schiebetür kennt nur eine Richtung.
+        Some(if self.sliding {
+            Entry {
+                side: DoorSide::A,
+                leads: false,
+            }
+        } else {
+            entry
+        })
+    }
+
     /// Richtung der Wand (Welt) und quer dazu von `a` nach `b`.
     fn axes(&self) -> (Vec3, Vec3) {
         let (along, across) = match self.opening.edge.axis {
@@ -505,22 +523,7 @@ pub fn update(
     let (dt, haste) = (time.delta_secs(), haste(clock.scale));
     let mut changed = occluders.doors.is_empty();
     for door in &mut doors.all {
-        let o = &door.opening;
-        // Der Spieler zuerst: Kommt ihm jemand entgegen, weicht das Blatt ihm aus.
-        let entry = player
-            .and_then(|w| door.for_player(&w))
-            .or_else(|| {
-                let side = walkers.iter().find_map(|w| enters(o, w))?;
-                Some(Entry { side, leads: false })
-            })
-            // Eine Schiebetür kennt nur eine Richtung.
-            .map(|e| match door.sliding {
-                true => Entry {
-                    side: DoorSide::A,
-                    leads: false,
-                },
-                false => e,
-            });
+        let entry = door.entry(player.as_ref(), &walkers);
         let before = door.state.swing;
         if clock.held {
             door.state.settle(entry);
@@ -535,10 +538,11 @@ pub fn update(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::aim::AimPlugin;
     use crate::args::Args;
-    use crate::camera::Follow;
+    use crate::camera::{CamPoint, FlyCam, Follow};
     use crate::player::tests::{frames, tap, view_app_with};
     use crate::walk_tests::registry;
     use bevy::ecs::system::RunSystemOnce;
@@ -554,6 +558,47 @@ mod tests {
         let (def, layout) = (reg.district("mini"), reg.district_layout("mini"));
         let (gb, _) = city_graybox::furnish_registry(&reg, "mini").unwrap();
         Doors::new(def.unwrap(), layout.unwrap(), &gb)
+    }
+
+    /// Das Viertel mit Bild und Fadenkreuz: `setup` aus `main.rs`, HUD und
+    /// Fadenkreuz wie beim Start, ohne Fenster und ohne zu zeichnen.
+    pub(crate) fn drawn_app() -> App {
+        view_app_with(60.0, false, false, |app| {
+            // `setup` bringt seine eigene Kamera mit.
+            let mut cams = app.world_mut().query_filtered::<Entity, With<FlyCam>>();
+            let old = cams.single(app.world()).unwrap();
+            app.world_mut().despawn(old);
+            let start = crate::Start {
+                args: Args::default(),
+                cam: CamPoint::looking(Vec3::new(50.0, 60.0, 50.0), Vec3::ZERO),
+            };
+            app.init_asset::<StandardMaterial>()
+                .init_asset::<Image>()
+                .init_asset::<Font>()
+                .insert_resource(start)
+                .add_plugins((DoorsPlugin, AimPlugin))
+                .add_systems(
+                    Startup,
+                    (crate::setup, crate::hud::spawn, crate::aim::spawn).chain(),
+                );
+        })
+    }
+
+    /// Ecken eines gespawnten Meshs (Welt).
+    fn vertices(app: &App, mesh: &Mesh3d, at: &Transform) -> Vec<Vec3> {
+        let mesh = app.world().resource::<Assets<Mesh>>().get(&mesh.0).unwrap();
+        let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+        let points = points.as_float3().unwrap().iter();
+        points.map(|&p| at.transform_point(Vec3::from(p))).collect()
+    }
+
+    /// Lage zu einer Tür: neben der Mitte, über dem Boden, hinter der Wandlinie.
+    fn local(o: &Opening, p: Vec3) -> Vec3 {
+        let d = p - near(o, 0.0, 0.0);
+        match o.edge.axis {
+            WallAxis::AlongX => d,
+            WallAxis::AlongZ => Vec3::new(d.z, d.y, d.x),
+        }
     }
 
     /// Punkt auf Bodenhöhe: `depth` vor der Wandlinie (auf der Seite mit der
@@ -575,6 +620,30 @@ mod tests {
     fn run(state: &mut DoorState, entry: Option<Entry>, seconds: f32) {
         for _ in 0..(seconds / FRAME).round() as u32 {
             state.step(entry, FRAME, 1.0);
+        }
+    }
+
+    /// Kommen Spieler und Bewohner im selben Frame von zwei Seiten, schwingt das
+    /// Blatt vom Spieler weg.
+    #[test]
+    fn spieler_geht_vor() {
+        for door in mini().all {
+            let o = &door.opening;
+            let walker = |from: f32, to: f32| Walker {
+                from: near(o, from, 0.0),
+                to: near(o, to, 0.0),
+            };
+            let (me, other) = (walker(-1.0, -0.8), walker(1.0, 0.8));
+            let entry = door.entry(Some(&me), &[other]).unwrap();
+            let alone = door.entry(None, &[other]).unwrap();
+            assert!(!alone.leads);
+            if door.sliding {
+                assert_eq!((entry, alone.side), (alone, DoorSide::A));
+            } else {
+                assert!(entry.leads && entry.side == side_of(o, me.from));
+                assert_eq!(alone.side, side_of(o, other.from));
+            }
+            assert_eq!(door.entry(None, &[]), None);
         }
     }
 
@@ -1118,6 +1187,75 @@ mod tests {
             assert!(*least > 0.05, "{least} m: {at}");
         }
         assert!(worst["zu"].1 > 0.5, "zu spät: {}", worst["zu"].1);
+    }
+
+    /// Im laufenden Spiel: Das gezeichnete Blatt füllt geschlossen die Öffnung und
+    /// steht offen quer auf der anderen Seite. Die Zargen lassen 0,9 × 2,05 m frei.
+    #[test]
+    fn gezeichnet_wie_gerechnet() {
+        let mut app = drawn_app();
+        app.world_mut().resource_mut::<Clockwork>().paused = true;
+        frames(&mut app, 200);
+        // Kleinste und größte Ecke des Blatts, von der Tür aus gesehen.
+        let leaf = |app: &mut App, i: usize| {
+            let mut leaves = app
+                .world_mut()
+                .query::<(&Leaf, &Mesh3d, &Transform, &Visibility)>();
+            let mut found = leaves.iter(app.world()).filter(|(leaf, ..)| leaf.0 == i);
+            let (_, mesh, at, vis) = found.next().expect("kein Blatt im Bild");
+            assert!(found.next().is_none());
+            let o = &doors(app).all[i].opening;
+            let points = vertices(app, mesh, at).into_iter().map(|p| local(o, p));
+            let min = points.clone().reduce(Vec3::min).unwrap();
+            (min, points.reduce(Vec3::max).unwrap(), *vis)
+        };
+        let same = |a: Vec3, x: f32, y: f32, z: f32| a.distance(Vec3::new(x, y, z)) < 0.001;
+        tap(&mut app, KeyCode::Tab);
+        let all = doors(&app).all.clone();
+        let mut opened = 0;
+        for (i, door) in all.iter().enumerate() {
+            if door.state.open() > 0.0 {
+                continue;
+            }
+            let (min, max, vis) = leaf(&mut app, i);
+            assert!(same(min, -0.45, 0.0, -0.02), "{i}: {min}");
+            assert!(same(max, 0.45, 2.05, 0.02), "{i}: {max}");
+            assert_eq!(vis, Visibility::Inherited);
+            // Er steht auf einmal da, auf der Seite mit der größeren Koordinate.
+            app.world_mut().resource_mut::<Doors>().player = None;
+            let foot = near(&door.opening, 0.7, 0.0);
+            let mut p = app.world_mut().resource_mut::<Player>();
+            (p.walk, p.prev) = (WalkState::at(foot), foot);
+            frames(&mut app, 20);
+            let (min, max, vis) = leaf(&mut app, i);
+            if door.sliding {
+                assert_eq!(vis, Visibility::Hidden);
+            } else {
+                assert!(same(min, -0.47, 0.0, -0.9), "{i}: {min}");
+                assert!(same(max, -0.43, 2.05, 0.0), "{i}: {max}");
+            }
+            opened += 1;
+        }
+        assert!(opened > 50, "{opened}");
+
+        let mut frames = app
+            .world_mut()
+            .query::<(&GrayPart, &Mesh3d, &Transform, Option<&Leaf>)>();
+        let frames: Vec<Vec3> = frames
+            .iter(app.world())
+            .filter(|(part, _, _, leaf)| part.look == Look::Door && leaf.is_none())
+            .flat_map(|(_, mesh, at, _)| vertices(&app, mesh, at))
+            .collect();
+        for door in &all {
+            let near = frames
+                .iter()
+                .map(|&p| local(&door.opening, p))
+                .filter(|p| p.x.abs() < 0.501 && (-0.001..2.101).contains(&p.y) && p.z.abs() < 0.2);
+            // Drei Balken zu 24 Ecken, keine davon in der Öffnung.
+            assert_eq!(near.clone().count(), 72, "{}", door.opening.a_key);
+            let free = |p: Vec3| p.x.abs() > 0.449 || p.y > 2.049;
+            assert!(near.clone().all(free), "{}", door.opening.a_key);
+        }
     }
 
     /// Im Bild: 60 Blätter und ihre Zargen. Der Stockwerk-Schnitt nimmt die Türen
