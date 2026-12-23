@@ -1853,6 +1853,45 @@ fn aufgabe_statt_heimweg() {
     }
 }
 
+/// Ein Abbruch genau im Tick einer Prüfung: Die Aktionswahl folgt erst im
+/// nächsten Tick, bis dahin bleibt der Körper stehen. Findet sie eine Aufgabe,
+/// geht er von dort los, sonst nach der nächsten Prüfung heim.
+#[test]
+fn abbruch_im_tick_der_pruefung() {
+    let aborted = || {
+        let (mut sim, entity, p) = walker();
+        go_to_counter(&mut sim, entity);
+        sim.step();
+        step_smoothly(&mut sim, |s| s.now().is_aligned(REST_CHECK_TICKS));
+        assert!(travels_to(&sim, entity, p.street) && body(&sim).leg.is_some());
+        abort_for_test(sim.world_mut(), entity, AbortReason::Interrupted);
+        let stopped = body(&sim);
+        (sim, entity, stopped)
+    };
+    // Gegenprobe: Kommt keine Aufgabe mehr, geht er in diesem Tick heim.
+    let (mut sim, entity, _) = aborted();
+    quiet(&mut sim, ID, entity);
+    sim.step();
+    assert!(body(&sim).leg.is_some());
+    assert_eq!(sim.nav_stats().sent_home, 1);
+
+    for finds_task in [true, false] {
+        let (mut sim, entity, stopped) = aborted();
+        sim.step();
+        assert_eq!(body(&sim), stopped);
+        if finds_task {
+            go_to_counter(&mut sim, entity);
+            assert_eq!(body(&sim).leg.unwrap().points_mm[0], stopped.pos_mm);
+        } else {
+            step_all(&mut sim, REST_CHECK_TICKS - 1);
+            assert_eq!(body(&sim), stopped);
+        }
+        assert_eq!(sim.nav_stats().sent_home, 0);
+        sim.step();
+        assert_eq!(sim.nav_stats().sent_home, u64::from(!finds_task));
+    }
+}
+
 /// Wer nach dem Abbruch etwas tut, geht nicht heim: Wer sich schlafen legt, geht
 /// ins Bett, und wer ohne Slot wartet, bleibt stehen.
 #[test]
@@ -1877,30 +1916,57 @@ fn beschaeftigt_geht_nicht_heim() {
     assert_eq!(sim.nav_stats(), NavStats::default());
 }
 
-/// Mehrere stranden am selben Punkt: Jeder geht an einen eigenen Ruhepunkt, und
-/// wer schon ruht, weicht ihnen nicht aus, auch nicht mit der größten `AgentId`.
+/// Mehrere stranden am selben Punkt, im Raum oder vor der Tür: Jeder geht gleich
+/// an einen eigenen Ruhepunkt, der mit der größten `AgentId` an den nächsten
+/// freien. Wer schon ruht, weicht ihnen nicht aus, auch nicht mit einer
+/// größeren.
 #[test]
 fn mehrere_gestrandete() {
-    let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
-    let (home, ids) = same_standpoint(&p, 4);
-    let entities = idlers(&mut sim, &p, &ids);
-    let aside = [home[0] + 130, 0, home[2] - 70];
-    for &entity in &entities[..3] {
-        stand(&mut sim, entity, aside, tile(p.bakery));
-    }
-    step_all(&mut sim, 3 * REST_CHECK_TICKS);
-    let at = points(&sim, &ids);
-    assert_eq!(at[3], home);
-    for (i, a) in at.iter().enumerate() {
-        for b in &at[..i] {
-            assert!(len_mm(*a, *b) >= REST_GAP_MM as u64, "{at:?}");
+    for outside in [false, true] {
+        let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+        let (home, ids) = same_standpoint(&p, 4);
+        let entities = idlers(&mut sim, &p, &ids);
+        let (from, on) = match outside {
+            true => (SHOP_DOOR, p.street),
+            false => ([home[0] + 130, 0, home[2] - 70], p.bakery),
+        };
+        for &entity in &entities[..3] {
+            stand(&mut sim, entity, from, tile(on));
         }
+        let nav = sim.world().resource::<Nav>();
+        let bakery = nav.geometry.place(p.bakery).unwrap();
+        let free = |q| has_gap(&[home], q);
+        let nearest = nav.rest_points(bakery, home, free).next().unwrap();
+        step_all(&mut sim, 5 * REST_CHECK_TICKS);
+        let at = points(&sim, &ids);
+        assert_eq!((at[3], at[2]), (home, nearest));
+        for (i, a) in at.iter().enumerate() {
+            for b in &at[..i] {
+                assert!(len_mm(*a, *b) >= REST_GAP_MM as u64, "{at:?}");
+            }
+        }
+        step_all(&mut sim, SimTime::TICKS_PER_HOUR);
+        assert_eq!(points(&sim, &ids), at);
+        let stats = sim.nav_stats();
+        assert_eq!((stats.sent_home, stats.sidesteps), (3, 0));
+        assert_eq!((stats.crowded, stats.stuck()), (0, 0));
     }
-    step_all(&mut sim, SimTime::TICKS_PER_HOUR);
-    assert_eq!(points(&sim, &ids), at);
-    let stats = sim.nav_stats();
-    assert_eq!((stats.sent_home, stats.sidesteps), (3, 0));
-    assert_eq!((stats.crowded, stats.stuck()), (0, 0));
+}
+
+/// Am Rand des Raums ist kein Ruhepunkt, auch nicht auf dem Raster neben dem
+/// Standpunkt: Wer dort strandet, geht heim.
+#[test]
+fn gestrandet_am_rand() {
+    let (mut sim, _, p) = fixture(StraightBackend::default(), |_, _| ());
+    let home = [9_500, 0, 2_000];
+    let ids = standing_at(&p, home, 1_000, 1);
+    let entities = idlers(&mut sim, &p, &ids);
+    let edge = [home[0] + STANDPOINT_STEP_MM, 0, home[2]];
+    assert!(side_points(home).any(|q| q == edge));
+    stand(&mut sim, entities[0], edge, tile(p.bakery));
+    step_all(&mut sim, 2 * REST_CHECK_TICKS);
+    assert_eq!(points(&sim, &ids), [home]);
+    assert_eq!(sim.nav_stats().sent_home, 1);
 }
 
 /// Ist zu Hause nirgends Platz, geht ein Gestrandeter trotzdem heim, zu seinem
