@@ -40,6 +40,9 @@ const BODY_ROWS: u32 = 16;
 /// Zeilen der Textur.
 const ROWS: u32 = Facing::ALL.len() as u32 + BODY_ROWS;
 
+/// Licht je Seite eines Quaders: der Raum und die Richtung, in die sie blickt.
+pub type Sides = [Option<(Option<PlaceId>, Facing)>; 6];
+
 /// Die Lichttextur. Spalte 0 ist draußen, danach kommen die Räume nach `PlaceId`.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct LightMap {
@@ -168,24 +171,25 @@ impl LightMap {
     /// Wie [`graybox::cuboids_mesh`], jeder Quader ganz im Licht seines Orts. Für
     /// alles, was nicht an Raumgrenzen geteilt wird.
     pub fn cuboids_mesh(&self, boxes: impl IntoIterator<Item = (Cuboid, Option<PlaceId>)>) -> Mesh {
-        let sides = |(b, place)| (b, Facing::ALL.map(|facing| (place, facing)));
+        let sides = |(b, place)| (b, Facing::ALL.map(|facing| Some((place, facing))));
         self.sided_mesh(boxes.into_iter().map(sides))
     }
 
     /// Quader, deren Seiten jede ihr eigenes Licht haben, in der Reihenfolge von
-    /// [`Facing::ALL`].
-    pub fn sided_mesh(
-        &self,
-        boxes: impl IntoIterator<Item = (Cuboid, [(Option<PlaceId>, Facing); 6])>,
-    ) -> Mesh {
-        let (boxes, sides): (Vec<Cuboid>, Vec<_>) = boxes.into_iter().unzip();
-        // `cuboids_mesh` legt je Quader die Seiten in dieser Reihenfolge an, jede
-        // mit vier eigenen Ecken.
-        let uvs = sides.into_iter().flatten();
-        let uvs: Vec<[f32; 2]> = uvs
-            .flat_map(|(place, facing)| [self.uv(place, facing); 4])
+    /// [`Facing::ALL`]. `None` lässt eine Seite weg, die nie zu sehen ist.
+    pub fn sided_mesh(&self, boxes: impl IntoIterator<Item = (Cuboid, Sides)>) -> Mesh {
+        let boxes: Vec<(Cuboid, Sides)> = boxes.into_iter().collect();
+        // `sides_mesh` legt je Quader die Seiten in dieser Reihenfolge an, jede mit
+        // vier eigenen Ecken.
+        let uvs: Vec<[f32; 2]> = boxes
+            .iter()
+            .flat_map(|(_, sides)| sides.iter().flatten())
+            .flat_map(|&(place, facing)| [self.uv(place, facing); 4])
             .collect();
-        graybox::cuboids_mesh(&boxes).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        let drawn = boxes
+            .into_iter()
+            .map(|(b, sides)| (b, sides.map(|side| side.is_some())));
+        graybox::sides_mesh(drawn).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
     }
 
     /// `mesh` im Verlauf für runde Körper, oben hell und unten dunkel. `y` ist seine

@@ -32,7 +32,7 @@ use city_graybox::{Graybox, Opening, WallAxis};
 
 use crate::bridge::{BridgeSet, Clockwork, CurrentScene};
 use crate::graybox::{Cuboid, DoorPart, GrayPart, Look, Occluders, ViewCut, segment_hits_box};
-use crate::light::LightMap;
+use crate::light::{LightMap, Sides};
 use crate::locks::Locks;
 use crate::player::{Player, ViewMode};
 
@@ -353,13 +353,22 @@ impl Door {
         ]
     }
 
-    /// Die Zarge an der Wandlinie geteilt: Jede Hälfte liegt im Licht ihres Raums.
-    fn frame_halves(&self) -> impl Iterator<Item = (Cuboid, Option<PlaceId>)> {
+    /// Die Zarge an der Wandlinie geteilt: Jede Hälfte liegt im Licht ihres Raums. Wo
+    /// sich zwei Teile berühren und unter den Pfosten fehlen die Flächen.
+    fn frame_halves(&self) -> impl Iterator<Item = (Cuboid, Sides)> {
         let (_, across) = self.axes();
         let c = self.opening.center();
         let wall = Vec3::new(c.x, c.y, c.z);
         let (a, b) = (self.opening.a, self.opening.b);
-        self.frame().into_iter().flat_map(move |[min, max]| {
+        let sides = move |place, inward: Vec3, post: bool| {
+            Facing::ALL.map(|facing| {
+                let normal = Vec3::from(facing.normal().map(|n| n as f32));
+                let ends = post && normal.y != 0.0;
+                (!ends && normal.dot(inward) < 0.5).then_some((Some(place), facing))
+            })
+        };
+        let bars = self.frame().into_iter().zip([true, true, false]);
+        bars.flat_map(move |([min, max], post)| {
             // Die Seite mit der kleineren Koordinate zuerst.
             let (low, high) = if across.max_element() > 0.5 {
                 (a, b)
@@ -370,13 +379,16 @@ impl Door {
             let (mut until, mut from) = (max, min);
             until[axis] = wall[axis];
             from[axis] = wall[axis];
-            [([min, until], Some(low)), ([from, max], Some(high))]
+            [
+                ([min, until], sides(low, across.abs(), post)),
+                ([from, max], sides(high, -across.abs(), post)),
+            ]
         })
     }
 
     /// Licht des Blatts: jede Seite wie ihr Raum bei geschlossener Tür, auch wenn es
     /// gerade in den anderen schwingt. Die Kanten zählen zu `a`.
-    fn leaf_sides(&self) -> [(Option<PlaceId>, Facing); 6] {
+    fn leaf_sides(&self) -> Sides {
         let (_, across) = self.axes();
         let shut = Door {
             state: DoorState::default(),
@@ -391,10 +403,8 @@ impl Door {
                 self.opening.a
             };
             let is = |f: &Facing| normal.dot(Vec3::from(f.normal().map(|n| n as f32))) > 0.5;
-            (
-                Some(place),
-                Facing::ALL.into_iter().find(is).unwrap_or(side),
-            )
+            let facing = Facing::ALL.into_iter().find(is).unwrap_or(side);
+            Some((Some(place), facing))
         })
     }
 }
@@ -521,7 +531,7 @@ pub fn spawn(
                 "zargen {} {floor}",
                 part.building.as_deref().unwrap_or("aussen")
             )),
-            Mesh3d(meshes.add(light.cuboids_mesh(boxes))),
+            Mesh3d(meshes.add(light.sided_mesh(boxes))),
             MeshMaterial3d(frame_paint.clone()),
             visibility(cut.shows(&part)),
             part,
@@ -1342,8 +1352,14 @@ pub(crate) mod tests {
                 .iter()
                 .map(|&p| local(&door.opening, p))
                 .filter(|p| p.x.abs() < 0.501 && (-0.001..2.101).contains(&p.y) && p.z.abs() < 0.2);
-            // Drei Balken aus zwei Hälften zu 24 Ecken, keine davon in der Öffnung.
-            assert_eq!(near.clone().count(), 144, "{}", door.opening.a_key);
+            // Vier Pfostenhälften zu drei Seiten, zwei Riegelhälften zu fünf, keine Ecke
+            // davon in der Öffnung.
+            assert_eq!(
+                near.clone().count(),
+                4 * (4 * 3 + 2 * 5),
+                "{}",
+                door.opening.a_key
+            );
             let free = |p: Vec3| p.x.abs() > 0.449 || p.y > 2.049;
             assert!(near.clone().all(free), "{}", door.opening.a_key);
         }

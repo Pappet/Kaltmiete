@@ -25,7 +25,7 @@ use bevy::{
 };
 use city_content::{DistrictDef, DistrictLayout, OutdoorZoneKind};
 use city_core::PlaceId;
-use city_graybox::lit::{LitFace, lit_faces};
+use city_graybox::lit::{LitFace, drawn_faces, lit_faces};
 use city_graybox::windows::{panes, view_boxes};
 use city_graybox::{BoxKind, GrayBox, Graybox, PlanRect, Space};
 use city_scene::floor_name;
@@ -237,15 +237,21 @@ fn drawn_boxes(
     boxes.chain(panes(gb).into_iter().map(|b| (Look::Glass, b)))
 }
 
-/// Wie [`group`], nur als Flächen, an den Raumgrenzen geteilt.
+/// Wie [`group`], nur als Flächen, an den Raumgrenzen geteilt und ohne die Stellen, an
+/// denen sich Boxen berühren.
 fn group_faces(
     gb: &Graybox,
     zones: &BTreeMap<PlaceId, OutdoorZoneKind>,
     spaces: &[Space],
 ) -> BTreeMap<PartKey, Vec<LitFace>> {
     let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    let solid = view_boxes(gb);
     for (look, b) in drawn_boxes(gb, zones) {
-        let faces = lit_faces(&b, spaces);
+        let faces = match look {
+            // Eine Scheibe steht frei im Fenster, und durch sie sieht man hindurch.
+            Look::Glass => lit_faces(&b, spaces),
+            _ => drawn_faces(&b, spaces, &solid),
+        };
         out.entry((b.building, b.floor, look))
             .or_default()
             .extend(faces);
@@ -255,10 +261,17 @@ fn group_faces(
 
 /// Ein Mesh aus achsparallelen Quadern (je 6 Flächen mit eigenen Normalen).
 pub fn cuboids_mesh(boxes: &[Cuboid]) -> Mesh {
+    sides_mesh(boxes.iter().map(|b| (*b, [true; 6])))
+}
+
+/// Wie [`cuboids_mesh`], je Quader nur die gewählten Seiten, in der Reihenfolge von
+/// [`Facing::ALL`](city_graybox::lit::Facing::ALL).
+pub fn sides_mesh(boxes: impl IntoIterator<Item = (Cuboid, [bool; 6])>) -> Mesh {
+    let boxes: Vec<_> = boxes.into_iter().collect();
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(boxes.len() * 24);
     let mut normals: Vec<[f32; 3]> = Vec::with_capacity(boxes.len() * 24);
     let mut indices: Vec<u32> = Vec::with_capacity(boxes.len() * 36);
-    for &[[x0, y0, z0], [x1, y1, z1]] in boxes {
+    for ([[x0, y0, z0], [x1, y1, z1]], drawn) in boxes {
         // Je Fläche vier Ecken gegen den Uhrzeigersinn von außen gesehen.
         let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
             (
@@ -286,7 +299,8 @@ pub fn cuboids_mesh(boxes: &[Cuboid]) -> Mesh {
                 [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
             ),
         ];
-        for (normal, corners) in faces {
+        let faces = faces.into_iter().zip(drawn).filter(|(_, drawn)| *drawn);
+        for ((normal, corners), _) in faces {
             let base = positions.len() as u32;
             positions.extend(corners);
             normals.extend([normal; 4]);
@@ -482,7 +496,6 @@ pub fn spawn(
                 })
             })
             .clone();
-        triangles += boxes.len() * 12;
         let bottom = boxes.iter().map(|b| b[0][1]).fold(f32::MAX, f32::min);
         mesh_count += 1;
         let part = GrayPart {
@@ -509,6 +522,7 @@ pub fn spawn(
                 None => light.cuboids_mesh(boxes.into_iter().map(|b| (b, None))),
             },
         };
+        triangles += shape.indices().map_or(0, |i| i.len() / 3);
         let mut mesh = commands.spawn((
             Name::new(name),
             Mesh3d(meshes.add(shape)),

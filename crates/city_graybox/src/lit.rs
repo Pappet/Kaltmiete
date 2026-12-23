@@ -14,9 +14,9 @@
 //!   Eine Brüstung liegt tiefer und gehört zum Raum.
 //! - Außenzonen sind draußen.
 //!
-//! Auch Flächen, die in einer Nachbarbox stecken, kommen zurück. Gedacht ist das
-//! für [`crate::windows::view_boxes`] und [`crate::windows::panes`], einmal beim
-//! Aufbau der Ansicht.
+//! Auch Flächen, die in einer Nachbarbox stecken, kommen zurück. [`drawn_faces`]
+//! spart sie ein. Gedacht ist das für [`crate::windows::view_boxes`] und
+//! [`crate::windows::panes`], einmal beim Aufbau der Ansicht.
 
 use crate::boxes::{BoxKind, GrayBox, PlanRect};
 use crate::coords::floor_elevation_mm;
@@ -96,6 +96,111 @@ pub fn lit_faces(b: &GrayBox, spaces: &[Space]) -> Vec<LitFace> {
         out.extend(rest.iter().map(|r| face(b, facing, r, None)));
     }
     out
+}
+
+/// Wie [`lit_faces`], aber sparsam: Was eine andere Box aus `boxes` verdeckt, kostet
+/// keine eigene Fläche. Steckt eine ganze Seite in Nachbarn, fehlt sie. Steckt nur ein
+/// Stück darin, etwa wo eine Wand anstößt, geht es im Nachbarstück auf. Was man sieht,
+/// bleibt gleich.
+///
+/// Als Nachbar zählt nur, was die Ansicht immer mit `b` zusammen zeigt: Außenzonen und
+/// Boxen desselben Hauses bis zu diesem Stockwerk, Decken und Dächer nur für
+/// ihresgleichen.
+pub fn drawn_faces(b: &GrayBox, spaces: &[Space], boxes: &[GrayBox]) -> Vec<LitFace> {
+    let mut faces = lit_faces(b, spaces);
+    // Die Ansicht streckt verborgene Dächer nach oben, über ihre Nachbarn hinaus.
+    if b.kind == BoxKind::Roof {
+        return faces;
+    }
+    let cover = |b: &GrayBox| matches!(b.kind, BoxKind::Ceiling | BoxKind::Roof);
+    let touches =
+        |o: &GrayBox| (0..3).all(|k| o.min_mm[k] <= b.max_mm[k] && b.min_mm[k] <= o.max_mm[k]);
+    let near: Vec<&GrayBox> = boxes
+        .iter()
+        .filter(|o| o.building.is_none() || o.building == b.building && o.floor <= b.floor)
+        .filter(|o| *o != b && touches(o) && (cover(b) || !cover(o)))
+        .collect();
+    let mut out = Vec::with_capacity(faces.len());
+    for facing in Facing::ALL {
+        let side = faces.extract_if(.., |f| f.facing == facing);
+        let (mut hidden, mut seen): (Vec<_>, Vec<_>) = side.partition(|f| is_hidden(f, &near));
+        if seen.is_empty() {
+            continue;
+        }
+        while let Some((i, j, quad)) = first_join(&hidden, &seen, |_, _| true) {
+            hidden.remove(i);
+            seen[j].quad = quad;
+        }
+        while let Some((i, j, quad)) = first_join(&seen, &seen, |f, g| f.place == g.place) {
+            seen[j].quad = quad;
+            seen.remove(i);
+        }
+        out.extend(seen);
+        out.extend(hidden);
+    }
+    out
+}
+
+/// Achse der Normalen und die beiden quer dazu.
+fn axes(facing: Facing) -> [usize; 3] {
+    match facing {
+        Facing::East | Facing::West => [0, 1, 2],
+        Facing::Up | Facing::Down => [1, 0, 2],
+        Facing::South | Facing::North => [2, 0, 1],
+    }
+}
+
+/// Ausdehnung eines Stücks quer zu seiner Normalen.
+fn across(f: &LitFace) -> PlanRect {
+    let [_, u, v] = axes(f.facing);
+    let [a, _, c, _] = f.quad;
+    PlanRect::new(
+        a[u].min(c[u]),
+        a[v].min(c[v]),
+        a[u].max(c[u]),
+        a[v].max(c[v]),
+    )
+}
+
+/// Liegt der Streifen 1 mm vor dem Stück ganz in den Boxen `near`?
+fn is_hidden(f: &LitFace, near: &[&GrayBox]) -> bool {
+    let [n, u, v] = axes(f.facing);
+    let at = f.quad[0][n];
+    let (from, to) = (
+        at.min(at + f.facing.normal()[n]),
+        at.max(at + f.facing.normal()[n]),
+    );
+    let cuts: Vec<PlanRect> = near
+        .iter()
+        .filter(|o| o.min_mm[n] <= from && to <= o.max_mm[n])
+        .map(|o| PlanRect::new(o.min_mm[u], o.min_mm[v], o.max_mm[u], o.max_mm[v]))
+        .collect();
+    across(f).subtract(&cuts).is_empty()
+}
+
+/// Das erste Paar aus `a` und `b`, das zusammen ein Rechteck ergibt, mit dessen Ecken.
+fn first_join(
+    a: &[LitFace],
+    b: &[LitFace],
+    fits: impl Fn(&LitFace, &LitFace) -> bool,
+) -> Option<(usize, usize, [[i32; 3]; 4])> {
+    a.iter().enumerate().find_map(|(i, f)| {
+        let mut others = b.iter().enumerate();
+        others.find_map(|(j, g)| {
+            let ([r, q], [_, u, v]) = ([across(f), across(g)], axes(f.facing));
+            let all = r.union_bounds(&q);
+            let joins = !std::ptr::eq(f, g) && all.area() == r.area() + q.area() && fits(f, g);
+            joins.then(|| {
+                // Jede Ecke bleibt an ihrer Seite, so bleibt auch der Umlaufsinn.
+                let quad = f.quad.map(|mut c| {
+                    c[u] = if c[u] == r.x0 { all.x0 } else { all.x1 };
+                    c[v] = if c[v] == r.y0 { all.y0 } else { all.y1 };
+                    c
+                });
+                (i, j, quad)
+            })
+        })
+    })
 }
 
 /// Grundriss des Streifens vor einer Seite: 1 mm tief, bei Ober- und Unterseite

@@ -32,7 +32,7 @@ use bevy::{
     winit::WinitPlugin,
 };
 use city_graybox::windows::{panes, view_boxes};
-use city_graybox::{GrayBox, Graybox, Space, lit_faces};
+use city_graybox::{GrayBox, Graybox, Space, drawn_faces, lit_faces};
 
 use city_core::{SimTime, TimeScale};
 use city_graybox::coords::meters_to_mm;
@@ -122,6 +122,96 @@ fn uv_liegt_auf_der_mitte_des_texels() {
     }
 }
 
+/// Achse der Normalen und Ausdehnung eines Stücks.
+fn extent(f: &LitFace) -> (usize, [i32; 3], [i32; 3]) {
+    let axis = f.facing.normal().iter().position(|n| *n != 0).unwrap();
+    let corner = |pick: fn(i32, i32) -> i32| {
+        std::array::from_fn(|k| f.quad.iter().map(|c| c[k]).reduce(pick).unwrap())
+    };
+    (axis, corner(i32::min), corner(i32::max))
+}
+
+/// Die eingesparten Flächen fehlen nirgends: Was bei irgendeinem Schnitt frei liegt,
+/// hat genau eine Fläche, im Licht seines Raums.
+#[test]
+fn gezeichnet_ist_alles_was_frei_liegt() {
+    let (gb, spaces) = mini();
+    let boxes = view_boxes(&gb);
+    let zones = BTreeMap::new();
+    let mut cuts = Vec::new();
+    for floor in [None, Some(-1), Some(0), Some(1), Some(2), Some(3)] {
+        cuts.extend([true, false].map(|covers| ViewCut {
+            floor,
+            covers,
+            levels: Vec::new(),
+        }));
+    }
+    // Je Box ein Bit für jeden Schnitt, der sie zeigt.
+    let shown = |b: &GrayBox| -> u32 {
+        let part = GrayPart {
+            building: b.building.clone(),
+            floor: b.floor,
+            look: graybox::look_of(b, &zones),
+        };
+        let bits = cuts.iter().enumerate();
+        bits.map(|(i, cut)| u32::from(cut.shows(&part)) << i).sum()
+    };
+    let masks: Vec<u32> = boxes.iter().map(shown).collect();
+    let (mut lit, mut drawn, mut open, mut covered) = (0, 0, 0, 0);
+    for (b, &mask) in boxes.iter().zip(&masks) {
+        let (all, used) = (lit_faces(b, &spaces), drawn_faces(b, &spaces, &boxes));
+        (lit, drawn) = (lit + all.len(), drawn + used.len());
+        for f in &all {
+            let (n, mut lo, mut hi) = extent(f);
+            // 1 mm vor der Fläche.
+            lo[n] = lo[n].min(lo[n] + f.facing.normal()[n]);
+            hi[n] = lo[n] + 1;
+            let near = boxes.iter().zip(&masks).filter(|(o, _)| {
+                (0..3).all(|k| o.min_mm[k] <= hi[k] && lo[k] <= o.max_mm[k])
+                    && (o.min_mm[n] <= lo[n] && hi[n] <= o.max_mm[n])
+            });
+            let near: Vec<_> = near.collect();
+            // Zwischen zwei Kanten von Nachbarn ist alles gleich.
+            let [us, vs] = match n {
+                0 => [1, 2],
+                1 => [0, 2],
+                _ => [0, 1],
+            }
+            .map(|k| {
+                let edges = near.iter().flat_map(|(o, _)| [o.min_mm[k], o.max_mm[k]]);
+                let mut at: Vec<i32> = edges.chain([lo[k], hi[k]]).collect();
+                at.retain(|x| (lo[k]..=hi[k]).contains(x));
+                at.sort_unstable();
+                at.dedup();
+                at.windows(2)
+                    .map(|w| (k, (w[0] + w[1]) / 2))
+                    .collect::<Vec<_>>()
+            });
+            for (&(u, x), &(v, y)) in us.iter().flat_map(|a| vs.iter().map(move |b| (a, b))) {
+                let holds = |lo: [i32; 3], hi: [i32; 3]| {
+                    lo[u] < x + 1 && x < hi[u] && lo[v] < y + 1 && y < hi[v]
+                };
+                let over = near.iter().filter(|(o, _)| holds(o.min_mm, o.max_mm));
+                if mask & !over.fold(0, |all, (_, m)| all | **m) == 0 {
+                    covered += 1;
+                    continue;
+                }
+                open += 1;
+                let here = used.iter().filter(|g| {
+                    let (_, lo, hi) = extent(g);
+                    g.facing == f.facing && holds(lo, hi)
+                });
+                let places: Vec<_> = here.map(|g| g.place).collect();
+                assert_eq!(places, [f.place], "{b:?} {f:?} bei {x} {y}");
+            }
+        }
+    }
+    println!("{lit} Flächen, gezeichnet {drawn}; {open} Stellen frei, {covered} verdeckt");
+    assert!(open > 1_000 && covered > 1_000);
+    // Weniger als ohne die Teilung an den Räumen.
+    assert!(drawn < 6 * boxes.len(), "{drawn}");
+}
+
 /// `mini` ab `at` mit allem, was `setup` und die Kapseln anlegen, ohne zu zeichnen.
 pub(crate) fn town(at: SimTime, scale: TimeScale) -> App {
     view_app_with(60.0, false, false, |app| {
@@ -193,6 +283,28 @@ fn texel_je_raum() {
         if what == "graubox" {
             continue;
         }
+        if what == "zargen" {
+            // Kurz hinter der Fläche liegt die Hälfte, zu der sie gehört.
+            let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap();
+            let normals = normals.as_float3().unwrap();
+            let quads = points
+                .chunks(4)
+                .zip(normals.chunks(4))
+                .zip(uvs(mesh).chunks(4));
+            for ((quad, normal), uvs) in quads {
+                let middle = quad.iter().copied().map(Vec3::from).sum::<Vec3>() / 4.0;
+                let normal = Vec3::from(normal[0]);
+                let (place, row) = texel_at(map, uvs[0]);
+                assert!(uvs.iter().all(|uv| *uv == uvs[0]), "{name}");
+                assert_eq!(place, room_at(middle - 0.01 * normal), "{name}");
+                // Davor auch: Zwischen den Hälften steckt keine Fläche.
+                assert_eq!(place, room_at(middle + 0.01 * normal), "{name}");
+                let facing = Facing::ALL[row].normal().map(|n| n as f32);
+                assert_eq!(normal, Vec3::from(facing), "{name}");
+                *seen.entry(what).or_default() += 1;
+            }
+            continue;
+        }
         let world_points: Vec<Vec3> = points
             .iter()
             .map(|&p| at.transform_point(Vec3::from(p)))
@@ -225,7 +337,7 @@ fn texel_je_raum() {
             ("moebel", boxes),
             ("moebel-leisten", boxes),
             ("tür", 60),
-            ("zargen", 60 * 6),
+            ("zargen", 60 * (4 * 3 + 2 * 5)),
         ]
     );
 }
