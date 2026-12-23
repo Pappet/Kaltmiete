@@ -7,7 +7,7 @@
 //!           [--headless] [--screenshot PFAD.png | --shots DATEI [--out DIR]]
 //!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
 //!           [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI]
-//!           [--x1 20|24|30]
+//!           [--x1 20|24|30] [--locks]
 //! ```
 //!
 //! Start (Entwurf §1.5, E18): Tag 2 (Dienstag) um 03:30, kurz bevor die
@@ -75,6 +75,8 @@ pub struct Args {
     /// Ticks je Echtsekunde bei 1× (`--x1`, Vergleich der Stufen); schaltet auch
     /// die Taste `X` ein. `None` = Wert des Spiels.
     pub x1: Option<u32>,
+    /// Türen sperren den Spieler nach den Zugangsregeln (`--locks`; Taste `K`).
+    pub locks: bool,
 }
 
 impl Args {
@@ -145,6 +147,7 @@ impl Default for Args {
             first_person: false,
             record: None,
             x1: None,
+            locks: false,
         }
     }
 }
@@ -156,7 +159,8 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day
 [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max] [--floor N|alle] [--decken] \
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
-[--frames N] [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI] [--x1 20|24|30]";
+[--frames N] [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI] [--x1 20|24|30] \
+[--locks]";
 
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -223,6 +227,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                         .ok_or_else(|| format!("--x1 erwartet 20, 24 oder 30, nicht `{v}`"))?,
                 );
             }
+            "--locks" => out.locks = true,
             "--frames" => {
                 let v = value("--frames")?;
                 out.frames = v
@@ -310,6 +315,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         return Err(
             "--x1 vergleicht Tempi im Fenster; --headless, --screenshot und --shots gelten \
              dort nicht, denn in Aufnahmen steht der Takt"
+                .into(),
+        );
+    }
+    if out.locks && (out.headless || out.captures()) {
+        return Err(
+            "--locks sperrt Türen für den Spieler; --headless, --screenshot und --shots gelten \
+             dort nicht, denn in Aufnahmen geht niemand"
                 .into(),
         );
     }
@@ -439,6 +451,23 @@ mod tests {
         ] {
             let args = [&["--x1", "20"], extra].concat();
             assert!(p(&args).unwrap_err().starts_with("--x1"), "{extra:?}");
+        }
+    }
+
+    #[test]
+    fn sperren_nur_im_fenster() {
+        assert!(!p(&[]).unwrap().locks);
+        assert!(p(&["--locks"]).unwrap().locks);
+        let a = p(&["--fp", "--locks", "--record", "a.jsonl"]).unwrap();
+        assert!(a.first_person && a.locks && a.record.is_some());
+        for extra in [
+            &["--headless"][..],
+            &["--headless", "--screenshot", "x.png"],
+            &["--screenshot", "x.png"],
+            &["--shots", "a.txt"],
+        ] {
+            let args = [&["--locks"], extra].concat();
+            assert!(p(&args).unwrap_err().starts_with("--locks"), "{extra:?}");
         }
     }
 

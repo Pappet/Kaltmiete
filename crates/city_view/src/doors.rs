@@ -1,12 +1,12 @@
 //! Türen: wann sie öffnen und schließen (Issue #123, Notiz 0041).
 //!
-//! Nur Ansicht: Türen haben keine Kollision, stehen nicht in der Navigation und
+//! Nur Ansicht: Türblätter haben keine Kollision, stehen nicht in der Navigation und
 //! ändern die Simulation nicht.
 //!
 //! - **Auf** geht eine Tür, sobald jemand in ihr Feld kommt: 0,9 m vor und hinter
 //!   der Wandlinie, so breit wie die Öffnung (`Opening::apron`). Dort steht kein
 //!   Möbel. Das gilt für jeden sichtbaren Bewohner und in First-Person für den
-//!   Spieler.
+//!   Spieler, außer eine Sperre hält ihn auf (`locks`).
 //! - **Zu** geht sie [`CLOSE_AFTER`] Echtsekunden, nachdem das Feld frei ist, auch
 //!   in Pause und Zeitraffer.
 //! - Im Zeitraffer öffnet sie um den Faktor schneller, mit dem auch die Bewohner
@@ -32,6 +32,7 @@ use crate::bridge::{BridgeSet, Clockwork, CurrentScene};
 use crate::graybox::{
     Cuboid, DoorPart, GrayPart, Look, Occluders, ViewCut, cuboids_mesh, segment_hits_box,
 };
+use crate::locks::Locks;
 use crate::player::{Player, ViewMode};
 
 /// So lange bleibt eine Tür offen, nachdem ihr Feld frei ist (Echtsekunden).
@@ -308,6 +309,7 @@ impl Door {
         let frame = self.frame().map(|bar| (Affine3A::IDENTITY, bar));
         let all = frame.into_iter().chain(leaf);
         all.map(|(to_local, cuboid)| DoorPart {
+            portal: self.opening.portal,
             part: self.part.clone(),
             to_local,
             cuboid,
@@ -492,12 +494,14 @@ fn haste(scale: TimeScale) -> f32 {
 }
 
 /// Führt alle Türen nach.
+#[allow(clippy::too_many_arguments)]
 pub fn update(
     time: Res<Time<Real>>,
     clock: Res<Clockwork>,
     mode: Res<ViewMode>,
     player: Res<Player>,
     scene: Res<CurrentScene>,
+    locks: Option<Res<Locks>>,
     mut doors: ResMut<Doors>,
     mut occluders: ResMut<Occluders>,
 ) {
@@ -523,7 +527,11 @@ pub fn update(
     let (dt, haste) = (time.delta_secs(), haste(clock.scale));
     let mut changed = occluders.doors.is_empty();
     for door in &mut doors.all {
-        let entry = door.entry(player.as_ref(), &walkers);
+        // Wer nicht hindurch darf, öffnet sie auch nicht.
+        let shut = locks
+            .as_ref()
+            .is_some_and(|l| l.blocks(door.opening.portal));
+        let entry = door.entry(player.as_ref().filter(|_| !shut), &walkers);
         let before = door.state.swing;
         if clock.held {
             door.state.settle(entry);
@@ -543,6 +551,7 @@ pub(crate) mod tests {
     use crate::aim::AimPlugin;
     use crate::args::Args;
     use crate::camera::{CamPoint, FlyCam, Follow};
+    use crate::locks::LocksPlugin;
     use crate::player::tests::{frames, tap, view_app_with};
     use crate::walk_tests::registry;
     use bevy::ecs::system::RunSystemOnce;
@@ -553,7 +562,7 @@ pub(crate) mod tests {
 
     const FRAME: f32 = 1.0 / 60.0;
 
-    fn mini() -> Doors {
+    pub(crate) fn mini() -> Doors {
         let reg = registry();
         let (def, layout) = (reg.district("mini"), reg.district_layout("mini"));
         let (gb, _) = city_graybox::furnish_registry(&reg, "mini").unwrap();
@@ -576,7 +585,7 @@ pub(crate) mod tests {
                 .init_asset::<Image>()
                 .init_asset::<Font>()
                 .insert_resource(start)
-                .add_plugins((DoorsPlugin, AimPlugin))
+                .add_plugins((DoorsPlugin, AimPlugin, LocksPlugin))
                 .add_systems(
                     Startup,
                     (crate::setup, crate::hud::spawn, crate::aim::spawn).chain(),

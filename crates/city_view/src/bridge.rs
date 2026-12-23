@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
-use city_content::Registry;
+use city_content::{DistrictDef, DistrictLayout, Registry};
 use city_core::{Intent, SimTime, TimeScale};
 use city_scene::{Scene, SceneCounters, SceneLayout, scene, scene_time};
 use city_sim::{IntentError, SimWorld};
@@ -70,6 +70,17 @@ pub struct Content {
     pub registry: Registry,
     pub district: String,
     pub layout: SceneLayout,
+}
+
+impl Content {
+    /// Das gezeigte Viertel und sein Ortsgraph.
+    pub fn plan(&self) -> Option<(&DistrictDef, &DistrictLayout)> {
+        let reg = &self.registry;
+        Some((
+            reg.district(&self.district)?,
+            reg.district_layout(&self.district)?,
+        ))
+    }
 }
 
 /// Szene des aktuellen Frames (nach dem Takt berechnet).

@@ -11,7 +11,8 @@
 //!
 //! `Tab` oder `--fp` wechselt in First-Person ([`player`], Aufgabe 3.7).
 //! Dort nennt ein Fadenkreuz das Möbel im Blick ([`aim`]). Türen öffnen vor jedem,
-//! der kommt ([`doors`]).
+//! der kommt ([`doors`]). Mit `--locks` oder Taste `K` sperren fremde Wohnungen und
+//! geschlossene Läden den Spieler aus ([`locks`]).
 //!
 //! `--record DATEI` schreibt die Fahrt auf, `city_headless --replay` spielt sie
 //! nach ([`recorder`]).
@@ -35,6 +36,7 @@ mod graybox;
 mod hud;
 mod intent_log;
 mod keys;
+mod locks;
 mod player;
 mod recorder;
 mod shots;
@@ -410,6 +412,7 @@ fn main() -> ExitCode {
             ..default()
         })
         .insert_resource(Sim(sim))
+        .insert_resource(locks::Locks::new(args.locks, &content))
         .insert_resource(content)
         .insert_resource(clock)
         .insert_resource(first_scene)
@@ -420,6 +423,7 @@ fn main() -> ExitCode {
             focus::FocusPlugin,
             aim::AimPlugin,
             doors::DoorsPlugin,
+            locks::LocksPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
             },

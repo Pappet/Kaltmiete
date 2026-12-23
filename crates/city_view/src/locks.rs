@@ -1,0 +1,724 @@
+//! Zugangssperren für den Spieler (Issue #123, Notiz 0043).
+//!
+//! Anfangs aus: Ohne `--locks` und Taste `K` ist jede Tür offen. Sind die Sperren
+//! an, steht in jeder Tür, die der Haushalt der Bruchbude nicht nehmen darf, eine
+//! unsichtbare Fläche. Ob er darf, sagt `city_sim::access`, also dieselbe Regel wie
+//! für Bewohner. Bewohner stoßen an keine Fläche, sie prüft die Simulation.
+//!
+//! - **Je Seite:** Eine Fläche kann nicht nur eine Richtung sperren. Es zählt,
+//!   auf welcher Seite der Tür der Spieler steht. Hinaus geht es so immer.
+//! - **Nie auf dem Spieler:** Eine Fläche schließt erst, wenn er [`CLOSE_DISTANCE`]
+//!   entfernt ist. Wer in der Tür steht, kommt vor und zurück, auch bei Ladenschluss
+//!   oder wenn er dort `K` drückt. Öffnen geht immer.
+//! - **Eine Quelle:** [`Locks::blocks`] sagt, ob die Fläche wirklich steht. Danach
+//!   richten sich Türblatt, Fadenkreuz und Kollider-Ansicht.
+//!
+//! Sperren sind kein Intent und stehen in keiner Aufnahme. Die enthält nur, wo der
+//! Spieler war.
+
+use std::collections::BTreeSet;
+
+use bevy::app::RunFixedMainLoop;
+use bevy::prelude::*;
+use city_core::PlaceId;
+use city_graybox::coords::mm_to_meters;
+use city_graybox::{Graybox, Opening};
+use city_physics::prelude::*;
+use city_sim::access::{door_blocked, household_access, player_home};
+
+use crate::bridge::{Content, Sim};
+use crate::doors::Doors;
+use crate::graybox::ViewCut;
+use crate::keys::KeySet;
+use crate::player::{Player, first_person, toggle};
+
+/// So weit muss der Fuß waagerecht vom Lichtraum der Tür weg sein, damit ihre Fläche
+/// schließt (Meter): die halbe Kapsel mit Haut und 2 cm. Wer schon gegen eine
+/// geschlossene Fläche drückt, steht näher und öffnet sie damit nicht.
+pub const CLOSE_DISTANCE: f32 = 0.32;
+
+/// Zustand der Sperren.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct Locks {
+    /// Mit `--locks` und Taste `K`.
+    on: bool,
+    /// Wohnung, für deren Haushalt die Regeln gelten.
+    home: Option<PlaceId>,
+    /// Portale, deren Fläche gerade steht.
+    closed: BTreeSet<usize>,
+}
+
+impl Locks {
+    pub fn new(on: bool, content: &Content) -> Self {
+        let mut locks = Self {
+            home: content
+                .plan()
+                .and_then(|(def, plan)| player_home(def, plan)),
+            ..default()
+        };
+        locks.switch(on);
+        locks
+    }
+
+    /// Schaltet an oder aus. Ohne Wohnung des Spielers gibt es keine Sperren.
+    fn switch(&mut self, on: bool) {
+        self.on = on && self.home.is_some();
+        if on && !self.on {
+            warn!("Keine Wohnung des Spielers in diesem Viertel, Sperren bleiben aus");
+        }
+    }
+
+    /// Steht der Spieler an der Tür dieses Portals vor einer Fläche?
+    pub fn blocks(&self, portal: usize) -> bool {
+        self.closed.contains(&portal)
+    }
+}
+
+/// Fläche in der Tür dieses Portals.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct LockFace {
+    pub portal: usize,
+    floor: i8,
+}
+
+/// Je Öffnung eine Fläche mit genau ihrem Lichtraum. Anfangs ist keine da.
+pub fn spawn(commands: &mut Commands, gb: &Graybox) {
+    for o in &gb.openings {
+        let space = o.clearance();
+        let [min, max] = [space.min(), space.max()].map(|p| Vec3::new(p.x, p.y, p.z));
+        commands.spawn((
+            Name::new(format!("sperre {} {}", o.a_key, o.b_key)),
+            LockFace {
+                portal: o.portal,
+                floor: o.floor,
+            },
+            ColliderGizmo { shown: false },
+            switchable_cuboid(min, max),
+        ));
+    }
+}
+
+/// Sperren; braucht Spieler, Simulation und Türen.
+pub struct LocksPlugin;
+
+impl Plugin for LocksPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Locks>()
+            .add_systems(
+                RunFixedMainLoop,
+                // Nach dem Wechsel der Ansicht und vor dem nächsten Schritt.
+                (keys, update.run_if(resource_exists::<Doors>))
+                    .chain()
+                    .run_if(first_person)
+                    .after(toggle)
+                    .in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+            )
+            .add_systems(Update, show.after(KeySet).before(ColliderGizmoSet));
+    }
+}
+
+/// Taste `K`: Sperren an und aus, nur in First-Person.
+fn keys(keys: Res<ButtonInput<KeyCode>>, mut locks: ResMut<Locks>) {
+    if keys.just_pressed(KeyCode::KeyK) {
+        let on = !locks.on;
+        locks.switch(on);
+        info!("Sperren {}", if locks.on { "an" } else { "aus" });
+    }
+}
+
+/// Waagerechter Abstand eines Fußes vom Lichtraum einer Tür (Meter).
+fn distance(o: &Opening, foot: Vec3) -> f32 {
+    let r = o.clearance().plan();
+    let [x0, z0, x1, z1] = [r.x0, r.y0, r.x1, r.y1].map(mm_to_meters);
+    let beside = |v: f32, min: f32, max: f32| (min - v).max(v - max).max(0.0);
+    beside(foot.x, x0, x1).hypot(beside(foot.z, z0, z1))
+}
+
+/// Stellt und öffnet die Flächen, je Frame vor den festen Schritten und auch in Pause
+/// und Zeitraffer. Im Beobachter ruht das; nach der Rückkehr gilt es vor dem ersten
+/// Schritt.
+///
+/// Geprüft werden alle Türen, nicht nur die auf dem Stockwerk des Spielers. So ist
+/// auf der Treppe keine Fläche veraltet.
+fn update(
+    mut commands: Commands,
+    mut locks: ResMut<Locks>,
+    player: Res<Player>,
+    doors: Res<Doors>,
+    sim: Res<Sim>,
+    content: Res<Content>,
+    faces: Query<(Entity, &LockFace)>,
+) {
+    let foot = player.walk.foot;
+    let mut closed = BTreeSet::new();
+    if let (true, Some(home), Some((_, plan))) = (locks.on, locks.home, content.plan()) {
+        let ctx = household_access(sim.0.world(), home);
+        for o in doors.all.iter().map(|d| &d.opening) {
+            let (here, there) = o.from_to(city_core::Vec3::new(foot.x, foot.y, foot.z));
+            if door_blocked(plan, here, there, &ctx)
+                && (locks.blocks(o.portal) || distance(o, foot) >= CLOSE_DISTANCE)
+            {
+                closed.insert(o.portal);
+            }
+        }
+    }
+    if closed == locks.closed {
+        return;
+    }
+    for (body, face) in &faces {
+        let shut = closed.contains(&face.portal);
+        if shut != locks.blocks(face.portal) {
+            set_blocking(&mut commands.entity(body), shut);
+        }
+    }
+    locks.closed = closed;
+}
+
+/// Die Kollider-Ansicht (Taste `G`) zeigt nur Flächen, die gerade stehen.
+fn show(locks: Res<Locks>, cut: Res<ViewCut>, mut faces: Query<(&LockFace, &mut ColliderGizmo)>) {
+    for (face, mut gizmo) in &mut faces {
+        let shown = locks.blocks(face.portal) && cut.shows_level(true, face.floor);
+        gizmo.set_if_neq(ColliderGizmo { shown });
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::aim::{Aim, AimPlugin};
+    use crate::args::Args;
+    use crate::bridge::Clockwork;
+    use crate::doors::DoorsPlugin;
+    use crate::doors::tests::{drawn_app, mini};
+    use crate::furniture::Furniture;
+    use crate::player::tests::{frames, key, tap, view_app_with};
+    use crate::recorder::{self, Recorder, RecorderPlugin};
+    use crate::walk_tests::{registry, route};
+    use bevy::ecs::system::RunSystemOnce;
+    use city_core::{SimTime, TimeScale};
+    use city_graybox::WallAxis;
+    use city_physics::prelude::walk::WalkState;
+
+    const MM: f32 = 0.001;
+    /// So nah kommt der Fuß an eine Fläche: halbe Kapsel mit Haut.
+    const BODY: f32 = 0.3;
+
+    /// Tür zwischen zwei Orten.
+    pub(crate) fn door(app: &App, a: &str, b: &str) -> Opening {
+        let all = app.world().resource::<Doors>().all.iter();
+        let mut openings = all.map(|d| &d.opening);
+        let found = openings.find(|o| {
+            let keys = [o.a_key.as_str(), o.b_key.as_str()];
+            keys == [a, b] || keys == [b, a]
+        });
+        found
+            .unwrap_or_else(|| panic!("keine Tür {a} | {b}"))
+            .clone()
+    }
+
+    /// Fußpunkt auf der Seite von `place`: `depth` vor der Wandlinie, `along` neben
+    /// der Mitte.
+    pub(crate) fn beside(o: &Opening, place: PlaceId, depth: f32, along: f32) -> Vec3 {
+        let c = o.center();
+        let depth = if (place == o.a) == o.a_first {
+            -depth
+        } else {
+            depth
+        };
+        Vec3::new(c.x, c.y, c.z)
+            + match o.edge.axis {
+                WallAxis::AlongX => Vec3::new(along, 0.0, depth),
+                WallAxis::AlongZ => Vec3::new(depth, 0.0, along),
+            }
+    }
+
+    /// Das Viertel in First-Person ab `at`, Sperren an oder aus.
+    fn town(hz: f64, at: SimTime, on: bool) -> App {
+        view_app_with(hz, true, true, |app| {
+            let (content, sim, _) = crate::load(&Args::default(), at).unwrap();
+            let (_, furn) = city_graybox::furnish_registry(&content.registry, "mini").unwrap();
+            app.insert_resource(Locks::new(on, &content))
+                .insert_resource(content)
+                .insert_resource(Sim(sim))
+                .insert_resource(mini())
+                .insert_resource(Furniture(furn))
+                .add_plugins((DoorsPlugin, AimPlugin, LocksPlugin));
+        })
+    }
+
+    fn foot(app: &App) -> Vec3 {
+        app.world().resource::<Player>().walk.foot
+    }
+
+    fn now(app: &App) -> SimTime {
+        app.world().resource::<Sim>().0.now()
+    }
+
+    /// Stellt den Spieler hin, mit Blick zu `goal`.
+    fn put(app: &mut App, at: Vec3, goal: Vec3) {
+        let mut p = app.world_mut().resource_mut::<Player>();
+        (p.walk, p.prev) = (WalkState::at(at), at);
+        turn(app, goal);
+    }
+
+    /// Versetzt den Fuß, mitten im Lauf.
+    fn place(app: &mut App, at: Vec3) {
+        let mut p = app.world_mut().resource_mut::<Player>();
+        (p.walk.foot, p.prev) = (at, at);
+    }
+
+    fn turn(app: &mut App, goal: Vec3) {
+        let dir = goal - foot(app);
+        app.world_mut().resource_mut::<Player>().yaw = (-dir.x).atan2(-dir.z).to_degrees();
+    }
+
+    /// Steht die Fläche dieser Tür in der Physik? Ein Strahl beginnt in ihr. Die
+    /// Ansicht muss dasselbe sagen.
+    fn stands(app: &mut App, o: &Opening) -> bool {
+        let c = o.center();
+        let from = Vec3::new(c.x, c.y + 1.0, c.z);
+        let ray = move |q: SpatialQuery| first_hit(&q, from, Dir3::NEG_Y, 0.5).is_some();
+        let stands = app.world_mut().run_system_once(ray).unwrap();
+        assert_eq!(app.world().resource::<Locks>().blocks(o.portal), stands);
+        stands
+    }
+
+    /// Hält `W` für `n` Frames.
+    fn walk(app: &mut App, n: u32) {
+        key(app, KeyCode::KeyW, true);
+        frames(app, n);
+        key(app, KeyCode::KeyW, false);
+        frames(app, 15);
+    }
+
+    /// Geht die Wegpunkte ab. `false`, wenn es eine Sekunde nicht weitergeht.
+    fn follow(app: &mut App, path: &[Vec3]) -> bool {
+        key(app, KeyCode::KeyW, true);
+        let mut arrived = true;
+        for &goal in path {
+            let away = |app: &App| (goal - foot(app)).with_y(0.0).length();
+            let (mut best, mut since) = (f32::MAX, 0);
+            while away(app) > 0.1 {
+                turn(app, goal);
+                app.update();
+                if away(app) < best - 0.01 {
+                    (best, since) = (away(app), 0);
+                }
+                since += 1;
+                if since > 60 {
+                    arrived = false;
+                    break;
+                }
+            }
+            if !arrived {
+                break;
+            }
+        }
+        key(app, KeyCode::KeyW, false);
+        frames(app, 15);
+        arrived
+    }
+
+    /// Ohne Schalter steht nirgends eine Fläche. `K` wirkt vor dem nächsten Schritt,
+    /// in beide Richtungen, auch rennend und bei wenigen Bildern je Sekunde.
+    #[test]
+    fn k_gilt_vor_dem_naechsten_schritt() {
+        for hz in [30.0, 144.0] {
+            let mut app = town(hz, SimTime::at(1, 3, 30), false);
+            frames(&mut app, 5);
+            for o in mini().all.iter().map(|d| &d.opening) {
+                assert!(!stands(&mut app, o), "{} | {}", o.a_key, o.b_key);
+            }
+            let o = door(&app, "a_stairs_0", "a_flat_1_living");
+            // Rennend, 1 cm vor der Grenze: Ein einziger Frame ginge weiter.
+            let line = beside(&o, o.a, 0.0, 0.0);
+            put(&mut app, beside(&o, o.b, 3.0, 0.0), line);
+            key(&mut app, KeyCode::ShiftLeft, true);
+            key(&mut app, KeyCode::KeyW, true);
+            frames(&mut app, hz as u32 / 2);
+            let near = beside(&o, o.b, 0.1 + CLOSE_DISTANCE + 0.01, 0.0);
+            place(&mut app, near);
+            key(&mut app, KeyCode::KeyK, true);
+            app.update();
+            key(&mut app, KeyCode::KeyK, false);
+            assert!(distance(&o, foot(&app)) > BODY - 2.0 * MM, "{hz} Hz");
+            assert!(stands(&mut app, &o), "{hz} Hz");
+            // Zwei Sekunden dagegen drücken: Sie bleibt zu.
+            for _ in 0..(2.0 * hz) as u32 {
+                app.update();
+                assert!(app.world().resource::<Locks>().blocks(o.portal));
+                assert!(distance(&o, foot(&app)) > BODY - 2.0 * MM);
+            }
+            assert!(distance(&o, foot(&app)) < BODY + 5.0 * MM);
+            assert!(stands(&mut app, &o));
+            key(&mut app, KeyCode::KeyK, true);
+            app.update();
+            key(&mut app, KeyCode::KeyK, false);
+            assert!(!stands(&mut app, &o));
+            if hz < 64.0 {
+                let went = BODY - distance(&o, foot(&app));
+                assert!(went > 0.005, "{hz} Hz: {went} m im selben Frame");
+            }
+            frames(&mut app, hz as u32 / 2);
+            assert_eq!(side(&o, foot(&app)), o.a, "drinnen");
+        }
+    }
+
+    fn side(o: &Opening, foot: Vec3) -> PlaceId {
+        o.from_to(city_core::Vec3::new(foot.x, foot.y, foot.z)).0
+    }
+
+    /// Jede Tür in beide Richtungen, angelaufen aus 0,6 m: Sie hält genau dann auf,
+    /// wenn die Regel es sagt. Dann steht auch „Abgeschlossen“ im Fadenkreuz.
+    #[test]
+    fn jede_tuer_sperrt_nach_der_regel() {
+        let mut app = town(60.0, SimTime::at(1, 7, 10), true);
+        let home = app.world().resource::<Locks>().home.unwrap();
+        let mut shut = 0;
+        for o in mini().all.into_iter().map(|d| d.opening) {
+            for (here, there) in [(o.a, o.b), (o.b, o.a)] {
+                put(
+                    &mut app,
+                    beside(&o, here, 0.6, 0.0),
+                    beside(&o, there, 0.6, 0.0),
+                );
+                frames(&mut app, 3);
+                let ctx = household_access(app.world().resource::<Sim>().0.world(), home);
+                let (_, plan) = app.world().resource::<Content>().plan().unwrap();
+                let blocked = door_blocked(plan, here, there, &ctx);
+                let name = format!(
+                    "{} → {}",
+                    plan.place_key(here).unwrap(),
+                    plan.place_key(there).unwrap()
+                );
+                assert_eq!(stands(&mut app, &o), blocked, "{name}");
+                let aim = app.world().resource::<Aim>().clone();
+                assert_eq!(aim == Aim::Locked(o.portal), blocked, "{name}: {aim:?}");
+                walk(&mut app, 50);
+                let at = side(&o, foot(&app));
+                assert_eq!(at == here, blocked, "{name}: {}", foot(&app));
+                shut += u32::from(blocked);
+            }
+        }
+        // Alle 22 aus der Tabelle ohne die Bäckerei, die schon offen hat.
+        assert_eq!(shut, 21, "bis {:?}", now(&app));
+    }
+
+    /// `K` in der Tür und dicht davor: Niemand rückt von selbst, auf beiden Seiten geht
+    /// es hinaus, und die Fläche schließt erst hinter ihm.
+    #[test]
+    fn k_in_der_tuer_schiebt_niemanden() {
+        let mut app = town(60.0, SimTime::at(1, 3, 30), false);
+        for keys in [
+            ["a_stairs_0", "a_flat_1_living"],
+            ["sidewalk_d", "bakery_shop"],
+            ["sidewalk_b", "agency_office"],
+        ] {
+            let o = door(&app, keys[0], keys[1]);
+            let (_, plan) = app.world().resource::<Content>().plan().unwrap();
+            let [out, inn] = keys.map(|k| plan.place_id(k).unwrap());
+            for step in -5..=5_i8 {
+                for along in [-0.19, 0.0, 0.19] {
+                    let start = beside(&o, inn, f32::from(step) * 0.08, along);
+                    for goal in [out, inn] {
+                        let name = format!("{keys:?}, {step}, {along}, nach {goal:?}");
+                        let far = |place| beside(&o, place, 3.0, along);
+                        put(&mut app, start, far(goal));
+                        frames(&mut app, 3);
+                        assert!(!stands(&mut app, &o));
+                        let rest = foot(&app);
+                        assert!(rest.distance(start) < MM, "{name}: {rest}");
+                        tap(&mut app, KeyCode::KeyK);
+                        frames(&mut app, 5);
+                        assert_eq!(foot(&app), rest, "{name}: gerückt");
+                        let near = distance(&o, start) < CLOSE_DISTANCE;
+                        let inside = side(&o, start) == inn;
+                        assert_eq!(stands(&mut app, &o), !near && !inside, "{name}");
+
+                        key(&mut app, KeyCode::KeyW, true);
+                        for _ in 0..50 {
+                            let from = foot(&app);
+                            app.update();
+                            // Bei 60 Hz höchstens zwei Schritte je Frame.
+                            let way = foot(&app).distance(from);
+                            assert!(way <= 2.0 * 1.5 / 64.0 + MM, "{name}: {way} m");
+                        }
+                        key(&mut app, KeyCode::KeyW, false);
+                        frames(&mut app, 15);
+                        let through = near || inside || goal == out;
+                        let at = side(&o, foot(&app));
+                        assert_eq!(at == goal, through, "{name}: {}", foot(&app));
+                        assert_eq!(stands(&mut app, &o), at == out, "{name}: danach");
+                        tap(&mut app, KeyCode::KeyK);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Die Bäckerei schließt, während der Spieler drinnen, davor oder in der Tür steht,
+    /// im Zeitraffer und im Beobachter. Er rückt nicht, kommt hinaus und nicht wieder
+    /// hinein.
+    #[test]
+    fn ladenschluss_sperrt_niemanden_ein() {
+        for observer in [false, true] {
+            for depth in [1.0, 0.3, 0.0, -0.3, -1.0] {
+                let name = format!("Beobachter {observer}, {depth} m drinnen");
+                let mut app = town(60.0, SimTime::at(1, 12, 40), true);
+                let o = door(&app, "sidewalk_d", "bakery_shop");
+                let (_, plan) = app.world().resource::<Content>().plan().unwrap();
+                let [out, shop] = ["sidewalk_d", "bakery_shop"].map(|k| plan.place_id(k).unwrap());
+                let street = beside(&o, out, 1.5, 0.0);
+                put(&mut app, beside(&o, shop, depth, 0.0), street);
+                frames(&mut app, 5);
+                assert!(!stands(&mut app, &o), "{name}: offen");
+                let rest = foot(&app);
+                if observer {
+                    tap(&mut app, KeyCode::Tab);
+                }
+                tap(&mut app, KeyCode::Digit4);
+                assert_eq!(app.world().resource::<Clockwork>().scale, TimeScale::X120);
+                while now(&app) < SimTime::at(1, 13, 5) {
+                    app.update();
+                    assert_eq!(foot(&app), rest, "{name}: gerückt");
+                }
+                if observer {
+                    tap(&mut app, KeyCode::Tab);
+                }
+                assert_eq!(foot(&app), rest, "{name}: gerückt");
+                assert_eq!(stands(&mut app, &o), depth == -1.0, "{name}");
+                // Ein neuer Druck auf W geht auf 1× zurück.
+                turn(&mut app, street);
+                walk(&mut app, 120);
+                assert_eq!(side(&o, foot(&app)), out, "{name}: hinaus");
+                assert!(distance(&o, foot(&app)) > CLOSE_DISTANCE);
+                assert!(stands(&mut app, &o), "{name}: hinter ihm zu");
+                put(&mut app, street, beside(&o, shop, 1.5, 0.0));
+                walk(&mut app, 120);
+                assert_eq!(side(&o, foot(&app)), out, "{name}: wieder drinnen");
+            }
+        }
+    }
+
+    /// Schließt der Laden, während man im Beobachter ist, gilt das nach der Rückkehr
+    /// schon für den ersten Schritt.
+    #[test]
+    fn rueckkehr_gilt_vor_dem_ersten_schritt() {
+        let mut app = town(30.0, SimTime::at(1, 12, 40), true);
+        let o = door(&app, "sidewalk_d", "bakery_shop");
+        let (_, plan) = app.world().resource::<Content>().plan().unwrap();
+        let [out, shop] = ["sidewalk_d", "bakery_shop"].map(|k| plan.place_id(k).unwrap());
+        put(
+            &mut app,
+            beside(&o, out, 3.0, 0.0),
+            beside(&o, shop, 1.0, 0.0),
+        );
+        frames(&mut app, 5);
+        assert!(!stands(&mut app, &o), "offen");
+        tap(&mut app, KeyCode::Tab);
+        tap(&mut app, KeyCode::Digit4);
+        while now(&app) < SimTime::at(1, 13, 5) {
+            app.update();
+        }
+        let near = beside(&o, out, 0.1 + CLOSE_DISTANCE + 0.01, 0.0);
+        let dir = (beside(&o, shop, 1.0, 0.0) - near).normalize();
+        place(&mut app, near);
+        // Mit vollem Tempo, damit schon der erste Schritt zählt.
+        app.world_mut().resource_mut::<Player>().walk.velocity = dir * 3.0;
+        key(&mut app, KeyCode::ShiftLeft, true);
+        key(&mut app, KeyCode::KeyW, true);
+        key(&mut app, KeyCode::Tab, true);
+        for _ in 0..30 {
+            app.update();
+            key(&mut app, KeyCode::Tab, false);
+            assert!(distance(&o, foot(&app)) > BODY - 2.0 * MM);
+        }
+        assert!(stands(&mut app, &o));
+        assert!(
+            distance(&o, foot(&app)) < BODY + 5.0 * MM,
+            "er drückt dagegen"
+        );
+    }
+
+    /// Mit Sperren geht der Weg von der Bruchbude zur Theke der Bäckerei. In die
+    /// Backstube geht es von dort nicht.
+    #[test]
+    fn weg_zur_baeckerei() {
+        let mut app = town(60.0, SimTime::at(1, 7, 30), true);
+        let furn = app.world().resource::<Furniture>().0.clone();
+        let counter = furn
+            .boxes
+            .iter()
+            .find(|b| b.object_type == "bakery_counter");
+        let counter = counter.unwrap();
+        let goal = Vec3::new(counter.min().x, 0.0, counter.min().z);
+        let keys = [
+            "a_flat_2_room",
+            "a_stairs_0",
+            "sidewalk_a",
+            "main_street_west",
+            "sidewalk_d",
+            "bakery_shop",
+        ];
+        let path = route(&keys, goal);
+        put(&mut app, path[0], path[1]);
+        assert!(follow(&mut app, &path), "hängt bei {}", foot(&app));
+        eprintln!("an der Theke um {}", city_scene::clock_text(now(&app)));
+        let bakehouse = door(&app, "bakery_shop", "bakehouse");
+        assert!(stands(&mut app, &bakehouse));
+        let mut home = path;
+        home.reverse();
+        assert!(follow(&mut app, &home), "zurück: {}", foot(&app));
+    }
+
+    /// Wer ohne Sperren in den Personalraum der Bäckerei geht und dort `K` drückt,
+    /// kommt hinaus und nicht wieder hinein.
+    #[test]
+    fn personalraum_ist_keine_falle() {
+        let mut app = town(60.0, SimTime::at(1, 3, 30), false);
+        let keys = ["bakery_staff_room", "bakehouse", "sidewalk_d"];
+        let o = door(&app, "bakehouse", "sidewalk_d");
+        let (_, plan) = app.world().resource::<Content>().plan().unwrap();
+        let out = plan.place_id("sidewalk_d").unwrap();
+        let path = route(&keys, beside(&o, out, 1.5, 0.0));
+        put(&mut app, path[0], path[1]);
+        frames(&mut app, 5);
+        tap(&mut app, KeyCode::KeyK);
+        assert!(follow(&mut app, &path), "hängt bei {}", foot(&app));
+        assert!(stands(&mut app, &o));
+        let mut back = path;
+        back.reverse();
+        assert!(!follow(&mut app, &back));
+        assert_eq!(side(&o, foot(&app)), out);
+    }
+
+    /// Das Blatt einer gesperrten Tür öffnet nicht für den Spieler davor. Ein Bewohner
+    /// öffnet es, die Fläche bleibt dabei stehen, und durch die offene Tür steht noch
+    /// „Abgeschlossen“ da.
+    #[test]
+    fn blatt_oeffnet_nur_fuer_bewohner() {
+        let mut app = town(60.0, SimTime::at(1, 4, 0), true);
+        let o = door(&app, "a_stairs_2", "a_flat_5_living");
+        let i = mini().all.iter().position(|d| d.opening == o).unwrap();
+        let hall = side(&o, beside(&o, o.b, 1.0, 0.0));
+        put(
+            &mut app,
+            beside(&o, hall, 0.6, 0.0),
+            beside(&o, o.a, 1.0, 0.0),
+        );
+        tap(&mut app, KeyCode::Digit3);
+        let open = |app: &App| app.world().resource::<Doors>().all[i].state.open();
+        let mut closed = 0;
+        while open(&app) == 0.0 {
+            app.update();
+            closed += 1;
+            assert!(now(&app) < SimTime::at(1, 6, 0), "niemand ging hinaus");
+        }
+        eprintln!(
+            "{closed} Frames zu, offen um {}",
+            city_scene::clock_text(now(&app))
+        );
+        assert!(closed > 60, "{closed}");
+        let mut seen = 0;
+        for _ in 0..30 {
+            app.update();
+            assert!(app.world().resource::<Locks>().blocks(o.portal));
+            seen += u32::from(*app.world().resource::<Aim>() == Aim::Locked(o.portal));
+        }
+        assert_eq!(open(&app), 1.0);
+        assert!(stands(&mut app, &o));
+        assert_eq!(seen, 30, "Hinweis");
+        frames(&mut app, 200);
+        // Ohne Sperre öffnet er sie selbst.
+        tap(&mut app, KeyCode::KeyK);
+        frames(&mut app, 20);
+        assert_eq!(open(&app), 1.0);
+    }
+
+    /// Die Kollider-Ansicht zeigt genau die Flächen, die stehen, im Beobachter nur bis
+    /// zum Schnitt. Der Schnitt der übrigen Kollider rührt sie nicht an.
+    #[test]
+    fn kollider_ansicht_zeigt_nur_geschlossene() {
+        let mut app = drawn_app();
+        let locks = Locks::new(true, app.world().resource());
+        app.insert_resource(locks);
+        let shown = |app: &mut App| -> BTreeSet<(usize, i8)> {
+            let system = crate::colliders::apply_cut;
+            app.world_mut().run_system_once(system).unwrap();
+            let mut faces = app.world_mut().query::<(&LockFace, &ColliderGizmo)>();
+            let shown = faces.iter(app.world()).filter(|(_, g)| g.shown);
+            shown.map(|(f, _)| (f.portal, f.floor)).collect()
+        };
+        frames(&mut app, 3);
+        assert!(shown(&mut app).is_empty(), "im Beobachter noch nie geprüft");
+        tap(&mut app, KeyCode::Tab);
+        let all = shown(&mut app);
+        let portals: BTreeSet<usize> = all.iter().map(|f| f.0).collect();
+        assert_eq!(portals, app.world().resource::<Locks>().closed);
+        assert!(all.len() > 5 && all.iter().any(|f| f.1 > 0), "{all:?}");
+        tap(&mut app, KeyCode::Tab);
+        app.world_mut().resource_mut::<ViewCut>().floor = Some(0);
+        app.update();
+        let cut = all.into_iter().filter(|f| f.1 <= 0).collect();
+        assert_eq!(shown(&mut app), cut);
+        // `K` ruht im Beobachter.
+        tap(&mut app, KeyCode::KeyK);
+        assert_eq!(shown(&mut app), cut);
+        tap(&mut app, KeyCode::Tab);
+        tap(&mut app, KeyCode::KeyK);
+        assert!(shown(&mut app).is_empty());
+    }
+
+    /// Eine Aufnahme mit Sperren und `K` spielt sich gleich nach, obwohl beides nicht
+    /// darin steht.
+    #[test]
+    fn aufnahme_mit_sperren_replay() {
+        let start = SimTime::at(1, 7, 38) + 20 * SimTime::TICKS_PER_SECOND;
+        let args = Args::default();
+        let checksum = city_content::content_checksum(crate::content_dir(&args)).unwrap();
+        let name = format!("fahrt-sperren-{}.jsonl", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_file(&path);
+        let mut app = view_app_with(60.0, true, true, |app| {
+            let (content, mut sim, scenario) = crate::load(&args, start).unwrap();
+            let mut clock = Clockwork::new(TimeScale::X1);
+            let header = recorder::header(&scenario, checksum, start).unwrap();
+            let out = Box::new(recorder::create(&path).unwrap());
+            let command = recorder::replay_command(&path, None);
+            let recorder =
+                Recorder::begin(&path, command, out, &header, &mut clock, &mut sim).unwrap();
+            let eye = crate::player::START_FOOT;
+            clock.focus = crate::focus::FocusWish::at(eye, &content.layout);
+            clock.set_scale(&mut sim, TimeScale::X1);
+            app.insert_resource(recorder)
+                .insert_resource(clock)
+                .insert_resource(Locks::new(true, &content))
+                .insert_resource(content)
+                .insert_resource(Sim(sim))
+                .insert_resource(mini())
+                .add_plugins((RecorderPlugin, DoorsPlugin, LocksPlugin));
+        });
+        let o = door(&app, "a_stairs_0", "a_flat_1_living");
+        put(
+            &mut app,
+            beside(&o, o.b, 1.0, 0.0),
+            beside(&o, o.a, 1.0, 0.0),
+        );
+        walk(&mut app, 240);
+        assert_eq!(side(&o, foot(&app)), o.b, "steht davor");
+        tap(&mut app, KeyCode::KeyK);
+        walk(&mut app, 120);
+        assert_eq!(side(&o, foot(&app)), o.a, "ist drin");
+        tap(&mut app, KeyCode::KeyK);
+        frames(&mut app, 120);
+        app.world_mut().write_message(AppExit::Success);
+        app.update();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        let report = city_headless::replay::replay(text.as_bytes(), registry(), checksum).unwrap();
+        assert_eq!(report.divergence, None);
+        assert!(report.hashes >= 2, "{}", report.hashes);
+        assert_eq!(report.last_equal, Some(now(&app)));
+        std::fs::remove_file(&path).unwrap();
+    }
+}
