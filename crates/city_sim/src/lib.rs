@@ -22,6 +22,7 @@ macro_rules! trace_span {
 
 pub(crate) use trace_span;
 
+pub mod access;
 pub mod ai;
 pub mod body;
 pub mod business;

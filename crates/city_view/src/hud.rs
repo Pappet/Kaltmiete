@@ -43,8 +43,8 @@ pub const fn help_line(mode: ViewMode) -> &'static str {
              Bild↑/↓ Stockwerk · C Decken · M/N/G Möbel/Slots/Kollider · WASD, QE Höhe, Pfeile Blick"
         }
         ViewMode::FirstPerson => {
-            "Tab Beobachter · WASD gehen · Umschalt rennen · Maus/Pfeile umsehen · Esc Maus frei · \
-             Klick fangen · 1–5 Zeit · Leertaste Pause · L Namen · N/G Slots/Kollider"
+            "Tab Beobachter · WASD gehen · Umschalt rennen · Maus/Pfeile umsehen · Esc/Klick Maus · \
+             1–5 Zeit · Leertaste Pause · L Namen · N/G Slots/Kollider · K Sperren"
         }
     }
 }

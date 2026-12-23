@@ -45,3 +45,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0040 | LOD-Zuweisung, Fokus und Protokoll | vorgeschlagen |
 | 0041 | First-Person-Controller | vorgeschlagen |
 | 0042 | Festhänger und Ruhepunkte | vorgeschlagen |
+| 0043 | Zugangssperren für den Spieler | vorgeschlagen |
