@@ -168,10 +168,11 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | --- | --- | --- |
 | Tab | zum Spieler (dort, wo er zuletzt stand; der Takt geht auf 1×) | zurück zur alten Kamera mit Schnitt, Decken, Möbeln und Folgeziel; der Takt bleibt |
 | Maus | mit rechter Taste umsehen | umsehen; nach `Esc` mit rechter Taste |
-| W A S D | fliegen | gehen (1,5 m/s); schneller als 1× geht ein neuer Druck auf 1× zurück |
-| Umschalt | schneller fliegen | rennen (3 m/s) |
+| W A S D | fliegen | gehen (1,5 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
+| Umschalt | schneller fliegen | rennen (doppelt so schnell) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
 | 1–5, Leertaste, L, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
+| X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
 | Q E, Mausrad, F1–F6, Bild↑/↓ (F R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
 `--fp` gilt nicht mit `--headless`, `--screenshot`, `--shots`, `--cam`,
@@ -202,13 +203,75 @@ cargo run --release -p city_headless -- --replay 'replays/gate.jsonl'
   `git rev-parse --short HEAD` mit notieren.
 - Fenster schließen oder Strg+C beenden die Aufnahme vollständig (Strg+C mit
   Exit-Code 1). Nach `kill` oder einem Absturz reicht die Datei bis zum letzten
-  regelmäßigen Hash, bei 1× fehlen höchstens 50 s.
+  regelmäßigen Hash, bei 1× fehlen höchstens 50 s (mit `--x1 20` 60 s).
 - Eine vorhandene Datei bleibt unberührt, der Start endet dann mit Exit-Code 2.
   Kommt das Fenster gar nicht erst auf, bleibt eine kurze Datei liegen: löschen
   oder einen anderen Namen nehmen.
 - `--record` gilt nicht mit `--headless`, `--screenshot` und `--shots` und nicht
   für Szenarien mit Kopien des Viertels.
 - Der Ordner `replays/` steht in `.gitignore`.
+
+## `city_view`: Tempo vergleichen (`--x1`)
+
+Für die Entscheidung über den Zeitfaktor bei 1× (Notiz 0038). `--x1 20`, `24`
+oder `30` stellt 1:10, 1:12 oder 1:15 ein, die Taste `X` schaltet unterwegs zur
+nächsten Stufe. Bewohner und Spieler gehen dann 1,25, 1,5 oder 1,875 m/s. Das
+Overlay nennt die Stufe: „1× = 1:10, 1,25 m/s“. Ohne `--x1` tut `X` nichts.
+In der Pause und bei 5× bis Max wirkt `X` auch, aber erst, wenn 1× wieder läuft.
+Bei 5× bis Max nennt nur das Log die neue Stufe, das Overlay nicht.
+`--x1` gilt nicht mit `--headless`, `--screenshot` und `--shots`, wohl aber mit
+`--record`.
+
+**Szene:** Dienstag ab 07:33, Seed 1. In Spielzeit läuft sie in allen drei
+Stufen gleich ab. „Links“ und „rechts“ gelten mit Blick aus der Haustür von
+Haus A.
+
+| Uhr | Was passiert |
+| --- | --- |
+| 07:33:00 | Start im Treppenhaus. Wer sofort losgeht, ist um 07:34:20 an der Haustür und um 07:35:55 auf dem Gehweg gegenüber |
+| 07:34–07:37 | Ingrid kommt auf dem Gehweg gegenüber von links und geht zur Bäckerei. Piotr geht vom Haus aus vorweg über die Straße, dann ihr entgegen nach links |
+| 07:36–07:38:30 | Monika geht denselben Weg wie Ingrid, um 07:37 ist sie 6 m links von der Haustür: **neben ihr hergehen** |
+| 07:39–07:40 | Ingrid bezahlt |
+| 07:40–07:40:50 | Monika bezahlt |
+| 07:41:40–07:49 | Anna kommt aus Haus A und geht auf dem Gehweg gegenüber nach links zur Haltestelle |
+
+**1. Dreimal dieselbe Szene,** bis Monika bezahlt hat (47, 39 und 31 s):
+
+```bash
+cargo build --release -p city_view
+cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 24   # zuerst das Bekannte
+cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 20
+cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 30
+```
+
+Weg: von der Wohnungstür wegdrehen, durch den Flur zur Haustür (die Treppe
+bleibt links) und geradeaus über die Straße. Auf dem Gehweg links Monika
+entgegen, mit ihr nach rechts und durch die **rechte** Bäckereitür bis vor die
+Theke. Die linke Tür führt in die Backstube.
+
+**2. Direkt umschalten:** Im letzten Fenster um 07:42 hinausgehen, neben Anna zur
+Haltestelle (rund 45 m) und alle paar Sekunden `X` drücken. Einmal rennen, einmal
+eine Treppe gehen.
+
+**3. Von außen:** `Tab`, `F4` (Kamera Bäckerei), wieder `X`.
+
+Worauf achten:
+
+- **Mein Tempo:** zäh, natürlich oder gehetzt?
+- **Die anderen:** Schlendern, gehen oder hasten sie? Ihr Tempo schwankt je
+  Wegstück, Monika geht die letzten 12 m vor dem Laden ein Fünftel schneller. Also
+  dieselbe Person auf demselben Stück in drei Stufen vergleichen.
+- **Kasse:** Kann man dem Bezahlen folgen?
+- **Drinnen:** Trifft man bei 1:15 Türen und Treppen noch, auch rennend? Rennend
+  rutscht man dort weiter, bis man steht: rund 0,6 m statt 0,4 m bei 1:12. Das
+  liegt am eigenen Tempo, nicht an der Uhr (Notiz 0038, Frage 1).
+- **Nur rechenbar:** Der Spieltag dauert 2,4, 2,0 oder 1,6 Stunden.
+
+Der Vergleich braucht eine flüssige Anzeige: Unter 4 Bildern je Sekunde bleibt
+der Spieler hinter der Uhr und den Bewohnern zurück.
+
+Beim Betreten der Bäckerei springen die Leute darin einmal an ihren Platz. Das
+liegt an der LOD-Zuweisung (Notiz 0040, Frage 1), nicht an der Stufe.
 
 ## `city_view`: Möbel, Slot-Marker und Kollider (ab 3.1b)
 
