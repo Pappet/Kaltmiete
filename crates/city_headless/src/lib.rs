@@ -153,12 +153,17 @@ pub struct LodMetrics {
     pub displaced: u64,
     /// Wege Untätiger, die jemandem auswichen.
     pub sidesteps: u64,
+    /// Wege Untätiger nach Hause, die ein Abbruch auf der Kante stehen ließ.
+    pub sent_home: u64,
 }
 
 impl LodMetrics {
-    /// Kennzahlen des Tages, an dessen Beginn die Zähler auf `before` standen.
-    fn since((before, nav_before): &(LodStats, NavStats), sim: &SimWorld) -> Self {
-        let (now, nav) = (sim.lod_stats(), sim.nav_stats());
+    /// Kennzahlen des Tages, an dessen Beginn die Zähler auf `before` standen und
+    /// an dessen Ende auf `now`.
+    fn since(
+        (before, nav_before): &(LodStats, NavStats),
+        (now, nav): &(LodStats, NavStats),
+    ) -> Self {
         Self {
             full_ticks: now.full_ticks - before.full_ticks,
             promotions: now.promotions - before.promotions,
@@ -166,10 +171,11 @@ impl LodMetrics {
             promoted_en_route: now.promoted_en_route - before.promoted_en_route,
             max_promote_offset_mm: now.max_promote_offset_mm,
             max_lag_ticks: nav.max_lag_ticks,
-            walks: walks(&nav) - walks(nav_before),
+            walks: walks(nav) - walks(nav_before),
             stuck: nav.stuck() - nav_before.stuck(),
             displaced: nav.displaced - nav_before.displaced,
             sidesteps: nav.sidesteps - nav_before.sidesteps,
+            sent_home: nav.sent_home - nav_before.sent_home,
         }
     }
 }
@@ -755,6 +761,7 @@ impl Report {
                     ("lod0_festhaenger", lod.stuck),
                     ("lod0_versetzt", lod.displaced),
                     ("lod0_ausgewichen", lod.sidesteps),
+                    ("lod0_heimgegangen", lod.sent_home),
                 ] {
                     row(d.day, metric, "", value.to_string());
                 }
@@ -1247,13 +1254,14 @@ pub(crate) fn run_with_hook(
             }
             repair_checked = now;
             maintenance_days.push(maintenance);
-            lod_days.push(LodMetrics::since(&lod_before, &sim));
+            let lod_now = (sim.lod_stats(), sim.nav_stats());
+            lod_days.push(LodMetrics::since(&lod_before, &lod_now));
             for &min in &min_walks {
-                let (before, stats) = (&lod_before.1, sim.nav_stats());
-                let found = check_stuck_bodies(before, &stats, min, now, &label, &place_key);
+                let (before, stats) = (&lod_before.1, &lod_now.1);
+                let found = check_stuck_bodies(before, stats, min, now, &label, &place_key);
                 violations.extend(found);
             }
-            lod_before = (sim.lod_stats(), sim.nav_stats());
+            lod_before = lod_now;
         }
     }
     // „Reparaturzeit“ am Laufende: offene gemeldete Defekte (9.2).

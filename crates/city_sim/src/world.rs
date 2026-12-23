@@ -683,6 +683,24 @@ impl SimWorld {
         true
     }
 
+    /// Bricht den Task des Agenten `id` ab, wo er gerade ist, auch mitten auf der
+    /// Kante, und lässt ihn bis `until` untätig (Issue #121). Nur für Tests
+    /// (Feature `test-hooks`). `false`, wenn es den Agenten nicht gibt.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn strand_agent_for_test(&mut self, id: AgentId, until: SimTime) -> bool {
+        let Some(&entity) = self.world.resource::<AgentIndex>().0.get(&id) else {
+            return false;
+        };
+        crate::execution::abort_for_test(
+            &mut self.world,
+            entity,
+            crate::execution::AbortReason::Interrupted,
+        );
+        crate::execution::schedule_wake(&mut self.world, id, entity, until);
+        settle_queues(&mut self.world);
+        true
+    }
+
     /// Setzt ein Flag am Objekt `object` (z. B. die Heizung auf `broken`),
     /// wie es ab 2.8 Verschleiß und Reparatur tun. `false`, wenn es das
     /// Objekt nicht gibt. Nur für Tests (Feature `test-hooks`): Eingaben von
