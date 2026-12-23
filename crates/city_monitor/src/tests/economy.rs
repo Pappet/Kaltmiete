@@ -1,0 +1,447 @@
+use super::{mini, registry};
+use crate::economy::*;
+use crate::history::{FlowKind, FlowSum, History, MoneyDay};
+use city_core::{AgentId, FlowCategory, HouseholdId, Money, SimTime};
+use city_sim::economy::post;
+use city_sim::{
+    AccountId, BookingPurpose, Bookings, Households, ItemLocation, ItemStatus, Items, Ledger,
+    Party, SimWorld,
+};
+use std::collections::BTreeMap;
+
+fn cents(cents: i64) -> Money {
+    Money::from_cents(cents)
+}
+
+fn account(id: &AccountId) -> Party {
+    Party::Account(id.clone())
+}
+
+/// Kontenbuch von Hand, dessen Buchungen wie im Lauf in einem [`MoneyDay`]
+/// landen.
+#[derive(Default)]
+struct Book {
+    ledger: Ledger,
+    log: Bookings,
+}
+
+impl Book {
+    fn post(&mut self, from: Party, to: Party, amount: i64, purpose: BookingPurpose) -> bool {
+        let at = SimTime::at(0, 9, 0);
+        let (ledger, log) = (&mut self.ledger, &mut self.log);
+        post(ledger, log, at, from, to, cents(amount), purpose).is_ok()
+    }
+
+    fn day(&mut self) -> MoneyDay {
+        let mut day = MoneyDay::default();
+        for booking in self.log.drain() {
+            day.record(&booking);
+        }
+        day
+    }
+}
+
+fn flow(direction: Direction, category: &str, amount: i64, count: u64) -> FlowRow {
+    FlowRow {
+        direction,
+        category: category.into(),
+        amount: cents(amount),
+        count,
+    }
+}
+
+/// Ein Lauf über den ersten Zahltag: acht Tage `mini`.
+fn week(registry: &city_content::Registry) -> (SimWorld, History) {
+    let mut sim = mini(registry);
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, SimTime::at(8, 0, 0));
+    (sim, history)
+}
+
+/// Netto-Bewegung eines Kontos aus den Buchungen.
+fn net(days: &[&MoneyDay], id: &AccountId) -> Money {
+    let party = account(id);
+    let mut net = Money::ZERO;
+    for (key, sum) in days.iter().flat_map(|d| &d.flows) {
+        if key.to == party {
+            net += sum.amount;
+        }
+        if key.from == party {
+            net -= sum.amount;
+        }
+    }
+    net
+}
+
+/// Stände, Änderungen und Flüsse auf den Cent, für einen Tag und seit dem
+/// Start.
+#[test]
+fn economy_rows_from_hand_built_ledger() {
+    use Direction::{Inflow, Internal, Outflow};
+    let home = AccountId::Household(HouseholdId(1));
+    let shop = AccountId::Business("x/shop".into());
+    let landlord = AccountId::Owner("x/landlord".into());
+    let outside = Party::OutsideWorld;
+    let buy = || BookingPurpose::Purchase {
+        interaction: "shop.pay".into(),
+    };
+    let wage = || BookingPurpose::Wage(AgentId(7));
+
+    let mut book = Book::default();
+    let ledger = &mut book.ledger;
+    ledger
+        .open_account(home.clone(), cents(10_000), false)
+        .unwrap();
+    ledger
+        .open_account(shop.clone(), cents(5_000), true)
+        .unwrap();
+
+    // Erster Tag.
+    assert!(book.post(account(&home), account(&shop), 350, buy()));
+    let first = book.day();
+    let before = book.ledger.clone();
+
+    // Zweiter Tag; der Eigentümer kommt erst jetzt dazu.
+    book.ledger
+        .open_account(landlord.clone(), cents(2_000), false)
+        .unwrap();
+    assert!(book.post(account(&home), account(&shop), 350, buy()));
+    assert!(book.post(account(&home), account(&shop), 125, buy()));
+    assert!(book.post(account(&shop), account(&home), 6_001, wage()));
+    assert!(book.post(
+        outside(FlowCategory::CommuterWage),
+        account(&home),
+        4_000,
+        wage(),
+    ));
+    assert!(book.post(
+        outside(FlowCategory::Pension),
+        account(&home),
+        9_000,
+        BookingPurpose::Pension(AgentId(8)),
+    ));
+    assert!(book.post(
+        account(&shop),
+        outside(FlowCategory::Wholesale),
+        777,
+        BookingPurpose::Ingredients {
+            interaction: "oven.bake".into(),
+        },
+    ));
+    // Ohne Deckung: abgelehnt, bewegt also kein Geld.
+    assert!(!book.post(account(&landlord), account(&home), 2_001, buy()));
+    let second = book.day();
+    let after = &book.ledger;
+
+    assert_eq!(
+        flow_rows(Some(&before), after, &[&second]),
+        [
+            flow(Inflow, "Renten", 9_000, 1),
+            flow(Inflow, "Löhne (Pendeljobs)", 4_000, 1),
+            flow(Outflow, "Großhandel", 777, 1),
+            flow(Internal, "Löhne", 6_001, 1),
+            flow(Internal, "Einkäufe", 475, 2),
+        ]
+    );
+    let total = flow_rows(None, after, &[&first, &second]);
+    assert_eq!(total[4], flow(Internal, "Einkäufe", 825, 3));
+    assert_eq!(total.len(), 5);
+    assert_eq!(second.rejected.len(), 1);
+    assert_eq!(second.rejected[0].amount, cents(2_001));
+
+    // Stände und Änderungen: gegen den Vortag, sonst gegen das Startguthaben.
+    assert_eq!(after.balance(&home), Some(cents(28_176)));
+    assert_eq!(after.balance(&shop), Some(cents(-953)));
+    let day = |id| account_change(Some(&before), after, id);
+    let all = |id| account_change(None, after, id);
+    assert_eq!((day(&home), all(&home)), (cents(18_526), cents(18_176)));
+    assert_eq!((day(&shop), all(&shop)), (cents(-6_303), cents(-5_953)));
+    assert_eq!((day(&landlord), all(&landlord)), (Money::ZERO, Money::ZERO));
+
+    // Ampel: grün, und mit Geld aus dem Nichts rot mit Betrag.
+    assert!(conservation(after).ok());
+    assert_eq!(conservation(after).text(), "ERHALTUNG OK · 0 CENT");
+    let mut broken = after.clone();
+    broken
+        .credit_without_counter_booking(&home, cents(500))
+        .unwrap();
+    let light = conservation(&broken);
+    assert_eq!((light.ok(), light.gap), (false, cents(500)));
+    assert_eq!(light.text(), "ERHALTUNG VERLETZT · +500 CENT");
+}
+
+/// Ein Zweck, den der Monitor nicht kennt, behält Namen und Betrag.
+#[test]
+fn unknown_purpose_keeps_its_name() {
+    let home = AccountId::Household(HouseholdId(1));
+    let landlord = AccountId::Owner("x/landlord".into());
+    let mut book = Book::default();
+    let ledger = &mut book.ledger;
+    ledger
+        .open_account(home.clone(), cents(1_000), false)
+        .unwrap();
+    ledger
+        .open_account(landlord.clone(), Money::ZERO, false)
+        .unwrap();
+    let order = || BookingPurpose::StandingOrder("x".into());
+    assert!(book.post(account(&home), account(&landlord), 300, order()));
+    assert!(book.post(
+        account(&home),
+        Party::OutsideWorld(FlowCategory::Utilities),
+        200,
+        order(),
+    ));
+    let day = book.day();
+    let kinds: Vec<_> = day.flows.keys().map(|k| k.kind.clone()).collect();
+    assert_eq!(kinds, vec![FlowKind::Other("StandingOrder".into()); 2]);
+    assert_eq!(
+        flow_rows(None, &book.ledger, &[&day]),
+        [
+            flow(Direction::Outflow, "versorger", 200, 1),
+            flow(Direction::Internal, "StandingOrder", 300, 1),
+        ]
+    );
+    assert_eq!(net(&[&day], &home), cents(-500));
+}
+
+/// Je Tag und Kategorie zeigen Kontenbuch und Buchungen dasselbe, und die
+/// Tage ergeben zusammen den ganzen Lauf.
+#[test]
+fn economy_day_matches_ledger_and_bookings() {
+    let registry = registry();
+    let (sim, history) = week(&registry);
+    assert_eq!(history.lost_bookings, 0);
+    let view = |scope| economy_view(&sim, &registry, &history, scope);
+
+    let mut summed: BTreeMap<(Direction, String), FlowSum> = BTreeMap::new();
+    let mut changes = Money::ZERO;
+    for day in 0..8 {
+        let shown = view(Scope::Day(day));
+        assert!(shown.conservation.ok(), "Tag {day}");
+        assert!(shown.rejected.is_empty(), "Tag {day}: {:?}", shown.rejected);
+        // Erwartung nur aus den Buchungen; die Ansicht nimmt die
+        // Außenwelt-Beträge aus dem Kontenbuch.
+        let mut booked: BTreeMap<(Direction, String), FlowSum> = BTreeMap::new();
+        for (key, sum) in &history.money[&day].flows {
+            let row = match (&key.from, &key.to) {
+                (Party::OutsideWorld(c), _) => (Direction::Inflow, flow_label(*c).to_owned()),
+                (_, Party::OutsideWorld(c)) => (Direction::Outflow, flow_label(*c).to_owned()),
+                _ => (Direction::Internal, key.kind.label().to_owned()),
+            };
+            for target in [&mut booked, &mut summed] {
+                let entry = target.entry(row.clone()).or_default();
+                entry.amount += sum.amount;
+                entry.count += sum.count;
+            }
+        }
+        assert_eq!(by_category(&shown.flows), booked, "Tag {day}");
+        changes += shown.total_change;
+    }
+    // Der Zahltag (Tag 7, 08:00) ist dabei: Lohn vom Betrieb und Rente.
+    let payday = by_category(&view(Scope::Day(7)).flows);
+    assert!(payday.contains_key(&(Direction::Internal, "Löhne".into())));
+    assert!(payday.contains_key(&(Direction::Inflow, "Renten".into())));
+
+    let total = view(Scope::Total);
+    assert!(total.conservation.ok());
+    assert_eq!(by_category(&total.flows), summed);
+    assert_eq!(total.total_change, changes);
+    assert_eq!(total.total, sim.ledger().total_balance());
+    assert_eq!(total.total - sim.ledger().total_opening(), changes);
+
+    // Ein Tag ohne Aufzeichnung zeigt die jetzigen Stände ohne Bewegung.
+    let unknown = view(Scope::Day(99));
+    assert_eq!((unknown.total, unknown.flows.len()), (total.total, 0));
+    assert_eq!(unknown.total_change, Money::ZERO);
+}
+
+fn by_category(rows: &[FlowRow]) -> BTreeMap<(Direction, String), FlowSum> {
+    let map: BTreeMap<_, _> = rows
+        .iter()
+        .map(|r| {
+            let sum = FlowSum {
+                amount: r.amount,
+                count: r.count,
+            };
+            ((r.direction, r.category.clone()), sum)
+        })
+        .collect();
+    assert_eq!(map.len(), rows.len(), "Kategorie doppelt");
+    map
+}
+
+/// Jedes Konto ändert sich um genau seine Buchungen, und die Betriebszeilen
+/// stimmen mit den Zählern der Simulation und dem Bestand überein.
+#[test]
+fn business_rows_add_up() {
+    let registry = registry();
+    let (sim, history) = week(&registry);
+    let live = sim.world().resource::<Items>();
+    let scopes = (0..8).map(Scope::Day).chain([Scope::Total]);
+    for scope in scopes {
+        let view = economy_view(&sim, &registry, &history, scope);
+        let days: Vec<&MoneyDay> = match scope {
+            Scope::Day(day) => vec![&history.money[&day]],
+            Scope::Total => history.money.values().collect(),
+        };
+        for row in &view.households {
+            let id = AccountId::Household(row.id);
+            assert_eq!(row.change, net(&days, &id), "{scope:?} {}", row.home);
+        }
+        for row in &view.owners {
+            let id = AccountId::Owner(row.key.clone());
+            assert_eq!(row.change, net(&days, &id), "{scope:?} {}", row.key);
+        }
+        for row in &view.businesses {
+            let id = AccountId::Business(row.key.clone());
+            assert_eq!(row.change, net(&days, &id), "{scope:?} {}", row.key);
+            assert_eq!(
+                row.change,
+                row.sales + row.walk_in - row.purchases - row.wages + row.other
+            );
+
+            let revenue = |day: u64| {
+                let counters = history.goods_at_day_start.get(&day);
+                let counters = counters.unwrap_or(live.counters());
+                counters.revenue.get(&id).copied().unwrap_or_default()
+            };
+            let sold = match scope {
+                Scope::Day(day) => revenue(day + 1) - revenue(day),
+                Scope::Total => revenue(8),
+            };
+            assert_eq!(row.sales, sold, "{scope:?} {}", row.key);
+
+            for cell in &row.stock {
+                let qty: u64 = live
+                    .iter()
+                    .map(|(_, item)| item)
+                    .filter(|i| i.good == cell.good && i.owner.as_ref() == Some(&id))
+                    .filter(|i| i.status == ItemStatus::Owned)
+                    .filter(|i| matches!(i.location, ItemLocation::InObject { .. }))
+                    .map(|i| u64::from(i.qty))
+                    .sum();
+                assert_eq!(cell.qty, qty, "{} {}", row.key, cell.good);
+                assert!(cell.sold_out_minutes <= row.open_minutes);
+            }
+        }
+    }
+
+    let total = economy_view(&sim, &registry, &history, Scope::Total);
+    let row = |key: &str| total.businesses.iter().find(|b| b.key == key).unwrap();
+    let bakery = row("mini/bakery");
+    assert_eq!(bakery.name, "Bäckerei");
+    assert!(bakery.sales.is_positive() && bakery.walk_in.is_positive());
+    assert!(bakery.purchases.is_positive() && bakery.wages.is_positive());
+    assert!(!bakery.stock.is_empty() && bakery.open_minutes > 0);
+    assert!(bakery.closed_today.is_some());
+    // Ein Laden ohne Betriebstyp hat ein Konto, aber weder Sortiment noch
+    // Öffnungsplan.
+    let agency = row("mini/estate_agency");
+    assert_eq!(agency.name, "Maklerbüro");
+    assert!(agency.stock.is_empty());
+    assert_eq!((agency.open_minutes, agency.closed_today), (0, None));
+}
+
+/// Jedes Konto steht in genau einer Tabelle, auch eines ohne eigene Tabelle
+/// und eines, dessen Haushalt weggezogen ist.
+#[test]
+fn every_account_is_listed_once() {
+    let person = AccountId::Person(AgentId(5));
+    assert_eq!(account_group(&person), AccountGroup::Other);
+    let mut book = Book::default();
+    let ledger = &mut book.ledger;
+    ledger
+        .open_account(person.clone(), cents(1_234), false)
+        .unwrap();
+    ledger
+        .open_account(AccountId::Owner("x/y".into()), cents(1), false)
+        .unwrap();
+    assert_eq!(
+        other_account_rows(None, ledger),
+        [AccountRow {
+            name: person.to_string(),
+            balance: cents(1_234),
+            change: Money::ZERO,
+        }]
+    );
+
+    let registry = registry();
+    let mut sim = mini(&registry);
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, SimTime::at(0, 12, 0));
+    let household = {
+        let households = &sim.world().resource::<Households>().0;
+        households.values().next().unwrap().clone()
+    };
+    let home = format!("{}/{}", household.district, household.unit);
+    let members = household.members.len();
+    let row = |sim: &SimWorld, history: &History| {
+        let view = economy_view(sim, &registry, history, Scope::Day(0));
+        assert_complete(&view, sim.ledger());
+        let mut rows = view.households.into_iter();
+        rows.find(|h| h.id == household.id).unwrap()
+    };
+    let before = row(&sim, &history);
+    assert_eq!((&before.home, before.members), (&home, members));
+    assert!(before.balance.is_positive());
+
+    for id in &household.members {
+        assert!(sim.despawn_agent(*id));
+    }
+    // Die Buchung „Wegzug“ holt erst der nächste Abschnitt ab.
+    history.advance(&mut sim, SimTime::at(0, 12, 10));
+    let after = row(&sim, &history);
+    assert_eq!((&after.home, after.members), (&home, 0));
+    assert_eq!(after.balance, Money::ZERO);
+    assert_eq!(after.change, before.change - before.balance);
+    let view = economy_view(&sim, &registry, &history, Scope::Day(0));
+    let moved = by_category(&view.flows)[&(Direction::Outflow, "Wegzug".into())];
+    assert_eq!((moved.amount, moved.count), (before.balance, 1));
+}
+
+fn assert_complete(view: &EconomyView, ledger: &Ledger) {
+    let mut balances: Vec<Money> = Vec::new();
+    balances.extend(view.businesses.iter().map(|r| r.balance));
+    balances.extend(view.owners.iter().map(|r| r.balance));
+    balances.extend(view.households.iter().map(|r| r.balance));
+    balances.extend(view.other_accounts.iter().map(|r| r.balance));
+    assert_eq!(balances.len(), ledger.accounts().count());
+    assert_eq!(balances.iter().sum::<Money>(), ledger.total_balance());
+    assert_eq!(view.total, ledger.total_balance());
+}
+
+/// Eine abgelehnte Buchung steht mit lesbaren Namen und Grund in der Liste
+/// und in keiner Summe.
+#[test]
+fn rejected_bookings_are_listed_but_not_counted() {
+    let registry = registry();
+    let mut sim = mini(&registry);
+    let mut history = History::start(&mut sim);
+    let quiet = economy_view(&sim, &registry, &history, Scope::Day(0));
+
+    let flat = AccountId::Household(city_sim::household_id("mini", "c_flat_1"));
+    let mut book = Book::default();
+    let ledger = &mut book.ledger;
+    ledger.open_account(flat.clone(), cents(5), false).unwrap();
+    assert!(!book.post(
+        account(&flat),
+        Party::OutsideWorld(FlowCategory::Utilities),
+        600,
+        BookingPurpose::StandingOrder("strom".into()),
+    ));
+    history.money.insert(0, book.day());
+
+    let view = economy_view(&sim, &registry, &history, Scope::Day(0));
+    assert_eq!(
+        view.rejected,
+        [RejectedRow {
+            at: SimTime::at(0, 9, 0),
+            category: "StandingOrder".into(),
+            from: "mini/c_flat_1".into(),
+            to: "Außenwelt (versorger)".into(),
+            amount: cents(600),
+            reason: "Stand 0,05 € reicht nicht".into(),
+        }]
+    );
+    assert_eq!((view.total, view.flows), (quiet.total, quiet.flows));
+}

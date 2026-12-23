@@ -1,4 +1,5 @@
-use crate::history::{History, SAMPLE_MINUTES, TaskBar};
+use crate::economy::{Scope, economy_view};
+use crate::history::{FlowKind, History, SAMPLE_MINUTES, TaskBar};
 use crate::setup::build_world;
 use crate::views::*;
 use city_content::{Registry, ScenarioDef, ScenarioIntent};
@@ -9,6 +10,8 @@ use city_sim::{
     SimWorld, Stuck, StuckKind,
 };
 use std::path::PathBuf;
+
+mod economy;
 
 fn registry() -> Registry {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../content");
@@ -257,7 +260,8 @@ fn history_is_complete_beyond_the_ring_buffer() {
     assert!(most > LOG_CAPACITY, "{most}");
 }
 
-/// Der Monitor beobachtet nur: gleicher Hash wie ein Lauf ohne Monitor.
+/// Der Monitor beobachtet nur: gleicher Hash wie ein Lauf ohne Monitor, auch
+/// über einen Zahltag und mit allen Ansichten nach jedem Abschnitt.
 #[test]
 fn monitor_does_not_change_the_simulation() {
     let registry = registry();
@@ -268,11 +272,19 @@ fn monitor_does_not_change_the_simulation() {
         SimTime::at(0, 7, 3),
         SimTime::at(1, 0, 0),
         SimTime::at(2, 0, 0),
+        SimTime::at(7, 8, 0),
+        SimTime::at(7, 12, 0),
     ] {
         history.advance(&mut watched, end);
+        for scope in [Scope::Day(end.day()), Scope::Total] {
+            economy_view(&watched, &registry, &history, scope);
+        }
         plain.run_until(end, true);
         assert_eq!(watched.state_hash(), plain.state_hash(), "{end}");
     }
+    // Der Zahltag lag im letzten Abschnitt.
+    let payday = history.money[&7].flows.keys();
+    assert!(payday.map(|k| &k.kind).any(|k| *k == FlowKind::Pension));
 }
 
 /// Agentenliste: Filter nach Rolle, Gebäude, Text und kritischem Bedürfnis.
