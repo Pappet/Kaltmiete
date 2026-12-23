@@ -89,6 +89,7 @@ fn test_registry() -> Registry {
         interactions: vec![THREE.into()],
         price: 0,
         footprint: None,
+        container: None,
     })
     .unwrap();
     reg.validate().unwrap();

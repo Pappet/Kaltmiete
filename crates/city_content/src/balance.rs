@@ -22,8 +22,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 mod climate;
+mod items;
 pub(crate) use climate::check_heat_loss;
 pub use climate::{ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR};
+pub use items::ItemsBalance;
 
 /// Inhalt von `content/balance.ron`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -53,6 +55,10 @@ pub struct BalanceDef {
     /// (2.8, Issue #54, Notiz 0028).
     #[serde(default)]
     pub maintenance: MaintenanceBalance,
+    /// Gegenstände in der Welt: Taschen, Räumfrist, Obergrenzen (2.15, Issue
+    /// #79).
+    #[serde(default)]
+    pub items: ItemsBalance,
 }
 
 /// Abschnitt „Instandhaltung“ (2.8, Issue #54, Notiz 0028). Zeiten in
@@ -396,7 +402,7 @@ impl BusinessBalance {
 
 /// Abschnitt „Waren“ (2.3, Issue #49). Seit Issue #51 leer: Bestand kommt
 /// aus Startbestand, Lieferung und Backen, eine leere Auslage ist
-/// ausverkauft. 2.15 füllt ihn (Tragkapazität).
+/// ausverkauft. Die Tragkapazität steht im Abschnitt `items` (2.15).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GoodsBalance {}
@@ -530,6 +536,7 @@ impl BalanceDef {
             .into_iter()
             .chain(self.businesses.findings())
             .chain(self.household.findings())
+            .chain(self.items.findings())
             .next()
             .map_or(Ok(()), Err)
     }

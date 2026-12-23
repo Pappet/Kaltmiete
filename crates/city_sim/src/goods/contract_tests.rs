@@ -37,6 +37,9 @@ fn good(id: &str, tags: &[&str], cents: i64, gains: &[(&str, i32)]) -> GoodsDef 
         price: Money::from_cents(cents),
         purchase_price: Money::from_cents(cents / 2),
         gains: gains.iter().map(|(n, g)| ((*n).to_owned(), *g)).collect(),
+        size: None,
+        remains: None,
+        model: None,
     }
 }
 

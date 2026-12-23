@@ -5,6 +5,7 @@
 //! gegessen wird. Wo ein Posten liegt, wem er gehört und ob er bezahlt ist,
 //! ist Zustand der Simulation (`city_sim::goods`), nicht Content.
 
+use crate::items::ItemSize;
 use crate::objects::{ExecutionMode, Interaction, SlotBinding};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
@@ -22,8 +23,8 @@ pub const PAID_GOODS_TAG: &str = "paid_goods";
 /// Die vom Status abgeleiteten Tags.
 pub const RESERVED_GOODS_TAGS: [&str; 2] = [UNPAID_GOODS_TAG, PAID_GOODS_TAG];
 
-/// Warentyp aus `content/goods.ron` (in RON `Good(...)`). Felder für 2.15
-/// (Größe, Pfand, Reste, Modell) kommen dort mit `#[serde(default)]` dazu.
+/// Warentyp aus `content/goods.ron` (in RON `Good(...)`). Das Pfand (2.15,
+/// Teil B) kommt mit `#[serde(default)]` dazu.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename = "Good")]
 pub struct GoodsDef {
@@ -41,6 +42,17 @@ pub struct GoodsDef {
     /// Bedürfnisgewinn beim Verzehr eines Stücks (`ConsumeTag`).
     #[serde(default)]
     pub gains: BTreeMap<String, i32>,
+    /// Größe als einzelner Gegenstand (Issue #79). Ohne sie ist die Ware
+    /// Portionsware: nur in Tasche oder Objekt, ohne Volumen, nicht einzeln
+    /// ablegbar.
+    #[serde(default)]
+    pub size: Option<ItemSize>,
+    /// Warentyp, der nach dem Verbrauch eines Stücks übrig bleibt.
+    #[serde(default)]
+    pub remains: Option<String>,
+    /// Modell für die Darstellung (3.12); ohne Wirkung in der Simulation.
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// Inhalt von `content/goods.ron`.
@@ -50,7 +62,7 @@ pub struct GoodsFile {
 }
 
 /// Bereich der Befunde zu Warentypen.
-const GOODS: &str = "goods.ron";
+pub(crate) const GOODS: &str = "goods.ron";
 /// Bereich der Befunde zu Interaktionen.
 const INTERACTIONS: &str = "interactions.ron";
 
@@ -92,11 +104,15 @@ pub(crate) fn pays_for_goods(interaction: &Interaction) -> bool {
 
 /// Ist `tag` ein Tag eines Warentyps oder ein vom Status abgeleiteter Tag?
 fn known_goods_tag(registry: &Registry, tag: &str) -> bool {
-    RESERVED_GOODS_TAGS.contains(&tag)
-        || registry
-            .goods
-            .values()
-            .any(|g| g.tags.iter().any(|t| t == tag))
+    RESERVED_GOODS_TAGS.contains(&tag) || content_goods_tag(registry, tag)
+}
+
+/// Führt ein Warentyp den Tag `tag`?
+pub(crate) fn content_goods_tag(registry: &Registry, tag: &str) -> bool {
+    registry
+        .goods
+        .values()
+        .any(|g| g.tags.iter().any(|t| t == tag))
 }
 
 /// Ladeprüfungen der Warentypen und der Waren-Regeln in Interaktionen

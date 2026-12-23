@@ -1747,6 +1747,9 @@ fn goods_registry_priced(price: Money) -> Registry {
             price,
             purchase_price: Money::from_cents(120),
             gains: BTreeMap::from([("hunger".to_owned(), 35)]),
+            size: None,
+            remains: None,
+            model: None,
         },
     );
     let base = Interaction {

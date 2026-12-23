@@ -9,6 +9,7 @@ mod checksum;
 mod defs;
 mod district;
 mod goods;
+mod items;
 mod maintenance;
 mod names;
 mod objects;
@@ -20,8 +21,9 @@ mod validator;
 
 pub use balance::{
     BalanceDef, BusinessBalance, ClimateBalance, ComfortClimateDef, CraftBalance, GoodsBalance,
-    HOURS_PER_DAY, HouseholdBalance, MAX_CLIMATE_RATE_PER_HOUR, MaintenanceBalance, MoneyBalance,
-    PolicyDef, QueueBalance, RepairDef, SocialBenefitDef, StartBalances, WagesDef, WalkInDef,
+    HOURS_PER_DAY, HouseholdBalance, ItemsBalance, MAX_CLIMATE_RATE_PER_HOUR, MaintenanceBalance,
+    MoneyBalance, PolicyDef, QueueBalance, RepairDef, SocialBenefitDef, StartBalances, WagesDef,
+    WalkInDef,
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, SHOP_LEAVE_TASK, Supply};
 pub use checksum::content_checksum;
@@ -36,6 +38,7 @@ pub use district::{
 pub use goods::{
     GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG, taken_good,
 };
+pub use items::{ContainerDef, ItemSize};
 pub use maintenance::{REPAIR_TAG, TOOLBOX_TAG};
 pub use names::{Gender, NameLists};
 pub use objects::{

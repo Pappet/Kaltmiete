@@ -541,6 +541,9 @@ impl Registry {
         for error in self.balance.household.findings() {
             issues.push(Rule::Schema, "balance.ron", error);
         }
+        for error in self.balance.items.findings() {
+            issues.push(Rule::Schema, "balance.ron", error);
+        }
 
         const INTERACTIONS: &str = "interactions.ron";
         for interaction in self.interactions.values() {
@@ -664,6 +667,7 @@ impl Registry {
         }
 
         check_goods(self, issues);
+        crate::items::check_items(self, issues);
         check_businesses(self, issues);
         check_tasks(self, issues);
         crate::maintenance::check_maintenance(self, issues);
@@ -1498,6 +1502,7 @@ mod tests {
             weekly_wage: 0,
             income: Default::default(),
             age_range: (18, 64),
+            gear_bag: false,
         })
         .unwrap();
         assert!(reg.validate().is_err());
@@ -1754,6 +1759,7 @@ mod tests {
             interactions: vec!["does.not.exist".into()],
             price: 0,
             footprint: None,
+            container: None,
         })
         .unwrap();
         let err = reg.validate().unwrap_err();
@@ -1796,6 +1802,7 @@ mod tests {
             interactions: vec!["custom.needs_special_slot".into()],
             price: 0,
             footprint: None,
+            container: None,
         })
         .unwrap();
         let err = reg.validate().unwrap_err();
