@@ -374,6 +374,31 @@ pub struct Furnishing {
     pub findings: Vec<PlacementFinding>,
 }
 
+/// So weit darf ein Treffpunkt neben seinem Quader liegen (mm): Rundung und
+/// `f32` des Strahls.
+const HIT_TOLERANCE_MM: i64 = 5;
+
+impl Furnishing {
+    /// Möbel am Treffpunkt eines Strahls (Welt, mm): der nächste Quader,
+    /// höchstens 5 mm entfernt, bei Gleichstand der erste der Liste.
+    ///
+    /// Nur für Punkte auf einem Möbel-Kollider: Auch die Wand 3 mm neben einem
+    /// Schrank läge nah genug.
+    pub fn box_at(&self, p_mm: [i32; 3]) -> Option<&FurnitureBox> {
+        let off_squared = |b: &FurnitureBox| -> i64 {
+            (0..3)
+                .map(|i| i64::from(p_mm[i] - p_mm[i].clamp(b.min_mm[i], b.max_mm[i])).pow(2))
+                .sum()
+        };
+        let (off, b) = self
+            .boxes
+            .iter()
+            .map(|b| (off_squared(b), b))
+            .min_by_key(|(off, _)| *off)?;
+        (off <= HIT_TOLERANCE_MM.pow(2)).then_some(b)
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Objektform je Typ (einmal aus `f32` gerundet)
 // ---------------------------------------------------------------------------
