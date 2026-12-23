@@ -134,10 +134,11 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
   Schiebetüren. Schlösser fehlen noch. Bewohner haben keine Kollision, man läuft
   durch sie hindurch.
 - Das Fadenkreuz nennt das Möbel bis 2 m vor dem Auge und seine Interaktionen.
-  Sie sind grau, weil es noch keinen Spieler-Agenten gibt. Wände und geschlossene
-  Türen halten den Blick auf.
+  Sie sind grau, weil es noch keinen Spieler-Agenten gibt. Wände und
+  Türblätter halten den Blick auf, auch ein offenes Blatt dort, wo es steht. Für
+  Namensschilder gilt dasselbe.
 - **Vorläufig, bis Peter es im Fenster gesehen hat:** Maße und Tempo der Türen,
-  Schiebetüren an den Läden, die Zarge und dass geschlossene Türen den Hinweis
+  Schiebetüren an den Läden, die Zarge und dass Türblätter den Hinweis
   sperren.
 
 **Vorläufig, bis Peter es begangen hat:** Treppenloch, Podestkante und oberer

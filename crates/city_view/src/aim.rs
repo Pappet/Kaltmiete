@@ -2,8 +2,8 @@
 //!
 //! Je Frame geht ein Strahl von der Kamera nach vorn, höchstens [`REACH`] weit.
 //! Trifft er zuerst einen Möbel-Körper, nennt der Treffpunkt das Möbel
-//! (`Furnishing::box_at`, Notiz 0035). Wände, Böden, Decken und geschlossene
-//! Türen halten ihn auf.
+//! (`Furnishing::box_at`, Notiz 0035). Wände, Böden, Decken und Türblätter
+//! halten ihn auf, auch ein offenes Blatt, das im Blick steht.
 //!
 //! Unter dem Fadenkreuz stehen dann der Name und **alle** Interaktionen des
 //! Objekttyps, grau und mit „ab M4“: Ohne Spieler-Agenten lässt sich noch keine
@@ -68,8 +68,8 @@ impl Plugin for AimPlugin {
     }
 }
 
-/// Möbel, das ein Strahl zuerst trifft. Türblätter haben keinen Körper;
-/// geschlossene halten ihn trotzdem auf.
+/// Möbel, das ein Strahl zuerst trifft. Türblätter haben keinen Körper und
+/// halten ihn trotzdem auf.
 fn target<'a>(
     query: &SpatialQuery,
     bodies: &Query<&ColliderLevel>,
@@ -249,8 +249,8 @@ mod tests {
     use crate::camera::CamPoint;
     use crate::doors::{Doors, DoorsPlugin};
     use crate::graybox::segment_hits_box;
-    use crate::player::Player;
     use crate::player::tests::{frames, tap, view_app_with};
+    use crate::player::{EYE_HEIGHT, Player};
     use crate::walk_tests::{physics_app, registry, spawn_mini};
     use bevy::ecs::system::RunSystemOnce;
     use city_graybox::{BoxKind, Graybox, Side, WallAxis};
@@ -366,7 +366,7 @@ mod tests {
                 for away in [0.6, 1.0, 1.5] {
                     let at = face(b, outward) + outward * away;
                     let floor = f32::from(b.floor) * 3.0;
-                    eyes.push(at.with_y(floor + crate::player::EYE_HEIGHT));
+                    eyes.push(at.with_y(floor + EYE_HEIGHT));
                 }
             }
         }
@@ -505,45 +505,69 @@ mod tests {
         assert_eq!(aim(&app), Aim::Nothing, "zurück im Beobachter");
     }
 
-    /// Eine geschlossene Tür hält den Blick auf, eine offene nicht: die Dusche im
-    /// Bad, von knapp außerhalb des Türfelds gesehen.
+    /// Ein Türblatt hält den Blick auf, wo es steht, zu wie offen. Durch die offene
+    /// Tür sieht man daran vorbei. Geprüft am Bad: Die Dusche liegt hinter dem
+    /// offenen Blatt, die Toilette frei daneben.
     #[test]
-    fn nicht_durch_geschlossene_tueren() {
+    fn nicht_durch_tuerblaetter() {
         let reg = registry();
-        let (gb, furn) = city_graybox::furnish_registry(&reg, "mini").unwrap();
-        let o = gb.openings.iter().find(|o| {
+        let mut mini = Mini::new();
+        let o = mini.gb.openings.iter().find(|o| {
             [&o.a_key, &o.b_key].map(String::as_str) == ["a_flat_1_living", "a_flat_1_bath"]
         });
         let o = o.unwrap().clone();
-        let shower = furn.boxes.iter().find(|b| b.object == "a_flat_1_shower");
-        let (min, max) = (vec3(shower.unwrap().min()), vec3(shower.unwrap().max()));
+        let c = vec3(o.center());
+        let bounds = |object: &str| {
+            let b = mini.furn.boxes.iter().find(|b| b.object == object).unwrap();
+            (vec3(b.min()), vec3(b.max()))
+        };
+        let (min, max) = bounds("a_flat_1_shower");
+        // Das Bad liegt südlich der Wand, die Dusche westlich der Tür und das Band
+        // auf derselben Seite. Er steht im Wohnraum und sieht schräg hinein.
+        assert!(o.edge.axis == WallAxis::AlongX && min.z > c.z && max.x < c.x);
+        let shower = Vec3::new(max.x - 0.1, c.y + EYE_HEIGHT, (min.z + max.z) / 2.0);
+        let (min, max) = bounds("a_flat_1_toilet");
+        let toilet = Vec3::new(min.x + 0.1, max.y - 0.05, min.z);
+        let (outside, inside) = (Vec3::new(0.35, 0.0, -0.95), Vec3::new(0.35, 0.0, -0.8));
+        let close = Vec3::new(-0.1, 0.0, -0.2);
+
+        // Ohne Türblätter lägen beide im Blick.
+        let ray = |foot: Vec3, goal: Vec3| {
+            let eye = c + foot + Vec3::Y * EYE_HEIGHT;
+            (eye, Dir3::new(goal - eye).unwrap())
+        };
+        let rays = [(outside, shower), (inside, shower), (close, toilet)];
+        let seen = mini.cast(rays.map(|(foot, goal)| ray(foot, goal)).to_vec());
+        let seen = seen.into_iter().map(|(_, object)| object.unwrap());
+        assert_eq!(
+            seen.collect::<Vec<_>>(),
+            ["a_flat_1_shower", "a_flat_1_shower", "a_flat_1_toilet"]
+        );
+
         let (def, layout) = (reg.district("mini"), reg.district_layout("mini"));
-        let doors = Doors::new(def.unwrap(), layout.unwrap(), &gb);
+        let doors = Doors::new(def.unwrap(), layout.unwrap(), &mini.gb);
         let mut app = view_app_with(60.0, true, true, |app| {
-            app.insert_resource(Furniture(furn))
+            app.insert_resource(Furniture(mini.furn.clone()))
                 .insert_resource(doors)
                 .add_plugins((AimPlugin, DoorsPlugin));
         });
-        let c = vec3(o.center());
-        // Das Bad liegt südlich der Wand, die Dusche westlich der Tür: Er steht im
-        // Wohnraum am östlichen Pfosten und sieht schräg hinein.
-        assert!(o.edge.axis == WallAxis::AlongX && min.z > c.z && max.x < c.x);
-        let goal = Vec3::new(max.x - 0.1, 0.0, (min.z + max.z) / 2.0);
-        let mut look = |back: f32, n: usize| {
-            let foot = c + Vec3::new(0.35, 0.0, -back);
-            let to = goal - foot;
+        let mut look = |foot: Vec3, goal: Vec3, n: usize| {
+            let dir = ray(foot, goal).1;
             for _ in 0..n {
                 let mut p = app.world_mut().resource_mut::<Player>();
-                p.walk = WalkState::at(foot);
-                (p.prev, p.yaw, p.pitch) = (foot, (-to.x).atan2(-to.z).to_degrees(), 0.0);
+                p.walk = WalkState::at(c + foot);
+                (p.prev, p.yaw) = (c + foot, (-dir.x).atan2(-dir.z).to_degrees());
+                p.pitch = dir.y.asin().to_degrees();
                 app.update();
             }
             app.world().resource::<Aim>().clone()
         };
-        let shower = Aim::Object("shower".into());
-        assert_eq!(look(0.95, 10), Aim::Nothing, "zu");
-        assert_eq!(look(0.8, 20), shower, "offen");
-        assert_eq!(look(0.95, 60), shower, "noch offen");
-        assert_eq!(look(0.95, 90), Aim::Nothing, "wieder zu");
+        let free = Aim::Object("toilet".into());
+        assert_eq!(look(outside, shower, 10), Aim::Nothing, "zu");
+        assert_eq!(look(close, toilet, 1), Aim::Nothing, "noch fast zu");
+        assert_eq!(look(close, toilet, 20), free, "offen, am Blatt vorbei");
+        assert_eq!(look(inside, shower, 1), Aim::Nothing, "offen, Blatt davor");
+        assert_eq!(look(close, toilet, 1), free);
+        assert_eq!(look(outside, shower, 150), Aim::Nothing, "wieder zu");
     }
 }

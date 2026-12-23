@@ -15,12 +15,13 @@
 //!   weicht sie dem Spieler schon aus größerem Abstand aus ([`EARLY`]).
 //! - Zwischen zwei Frames zählt die Strecke, denn bei 120× geht ein Bewohner etwa
 //!   3 m je Frame ([`Walker`]).
-//! - Eine geschlossene Tür verdeckt Namensschilder und den Strahl des Fadenkreuzes
-//!   wie eine Wand (`Occluders::doors`).
+//! - Blatt und Zarge verdecken Namensschilder und den Strahl des Fadenkreuzes dort,
+//!   wo sie gerade stehen, offen wie geschlossen (`Occluders::doors`).
 
 use std::collections::BTreeMap;
 use std::f32::consts::FRAC_PI_2;
 
+use bevy::math::Affine3A;
 use bevy::prelude::*;
 use city_content::{AccessRule, DistrictDef, DistrictLayout, PortalKind, UnitKind};
 use city_core::{AgentId, PlaceId, TimeScale};
@@ -28,7 +29,9 @@ use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
 use city_graybox::{Graybox, Opening, WallAxis};
 
 use crate::bridge::{BridgeSet, Clockwork, CurrentScene};
-use crate::graybox::{Cuboid, GrayPart, Look, Occluders, ViewCut, cuboids_mesh, segment_hits_box};
+use crate::graybox::{
+    Cuboid, DoorPart, GrayPart, Look, Occluders, ViewCut, cuboids_mesh, segment_hits_box,
+};
 use crate::player::{Player, ViewMode};
 
 /// So lange bleibt eine Tür offen, nachdem ihr Feld frei ist (Echtsekunden).
@@ -45,14 +48,17 @@ const EARLY: f32 = 1.6;
 /// sind es bis zu 7,7 m. Darüber war es ein Sprung (Tram, „Max“), und nur das
 /// Ziel zählt. Mit weniger Bildern/s bleibt bei 120× manche Tür zu.
 const MAX_STEP: f32 = 8.0;
-/// Weniger offen verdeckt eine Tür, was dahinter liegt.
-const HIDES_BELOW: f32 = 0.5;
 
 /// Türblatt: Breite, Höhe und Dicke (Meter). Auch ganz offen bleibt es im
 /// möbelfreien Feld von 0,9 m.
 const LEAF_WIDTH: f32 = 0.9;
 const LEAF_HEIGHT: f32 = 2.05;
 const LEAF_THICKNESS: f32 = 0.04;
+/// Das Blatt in seinem Raum: vom Band aus nach +X, auf dem Boden stehend.
+const LEAF: Cuboid = [
+    [0.0, 0.0, -LEAF_THICKNESS / 2.0],
+    [LEAF_WIDTH, LEAF_HEIGHT, LEAF_THICKNESS / 2.0],
+];
 /// Zarge: füllt den Rest der Öffnung und steht so weit aus der Wand vor.
 const FRAME_WIDTH: f32 = 0.05;
 const FRAME_DEPTH: f32 = 0.22;
@@ -206,8 +212,6 @@ pub struct Door {
     pub sliding: bool,
     /// Gebäude und Stockwerk, für den Schnitt.
     pub part: GrayPart,
-    /// Steht in `Occluders::doors`.
-    hides: bool,
 }
 
 impl Door {
@@ -246,7 +250,7 @@ impl Door {
         (along, across * sign)
     }
 
-    /// Lage des Blatts. Das Mesh reicht vom Band aus nach +X ([`leaf_mesh`]). Eine
+    /// Lage des Blatts. Das Mesh reicht vom Band aus nach +X ([`LEAF`]). Eine
     /// Drehtür dreht sich um das Band. Eine Schiebetür fährt in die Wand: Sie
     /// wird schmaler, denn im Wandstück daneben sitzt später ein Schaufenster.
     fn leaf(&self) -> Transform {
@@ -270,9 +274,26 @@ impl Door {
             .with_scale(Vec3::new(width, 1.0, 1.0))
     }
 
+    /// Eine offene Schiebetür steckt in der Wand.
+    fn leaf_gone(&self) -> bool {
+        self.sliding && self.state.open() == 1.0
+    }
+
     /// Ist das Blatt bei diesem Schnitt zu sehen?
     fn leaf_shown(&self, cut: &ViewCut) -> bool {
-        cut.shows(&self.part) && !(self.sliding && self.state.open() == 1.0)
+        cut.shows(&self.part) && !self.leaf_gone()
+    }
+
+    /// Zarge und Blatt, wie sie gerade stehen, als Hindernisse für Blicke.
+    fn blocks(&self) -> impl Iterator<Item = DoorPart> {
+        let leaf = (!self.leaf_gone()).then(|| (self.leaf().compute_affine().inverse(), LEAF));
+        let frame = self.frame().map(|bar| (Affine3A::IDENTITY, bar));
+        let all = frame.into_iter().chain(leaf);
+        all.map(|(to_local, cuboid)| DoorPart {
+            part: self.part.clone(),
+            to_local,
+            cuboid,
+        })
     }
 
     /// Zarge: zwei Pfosten und ein Riegel.
@@ -334,7 +355,6 @@ impl Doors {
                     },
                     opening: o.clone(),
                     state: DoorState::default(),
-                    hides: false,
                 }
             })
             .collect();
@@ -364,12 +384,6 @@ impl Plugin for DoorsPlugin {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct Leaf(usize);
 
-/// Ein gemeinsames Mesh: vom Band aus nach +X, auf dem Boden stehend.
-fn leaf_mesh() -> Mesh {
-    let t = LEAF_THICKNESS / 2.0;
-    cuboids_mesh(&[[[0.0, 0.0, -t], [LEAF_WIDTH, LEAF_HEIGHT, t]]])
-}
-
 /// Türen des Viertels: je Tür ein Blatt, je Gebäude und Stockwerk ein Mesh mit
 /// den Zargen. Die Sichtbarkeit setzen [`draw`] und `graybox::apply_cut`.
 pub fn spawn(
@@ -395,7 +409,7 @@ pub fn spawn(
             Visibility::Hidden
         }
     };
-    let mesh = meshes.add(leaf_mesh());
+    let mesh = meshes.add(cuboids_mesh(&[LEAF]));
     let mut frames: BTreeMap<_, Vec<Cuboid>> = BTreeMap::new();
     for (i, door) in doors.all.iter().enumerate() {
         let (a, b) = (&door.opening.a_key, &door.opening.b_key);
@@ -482,7 +496,7 @@ pub fn update(
     doors.agents = agents;
 
     let (dt, haste) = (time.delta_secs(), haste(clock.scale));
-    let mut changed = false;
+    let mut changed = occluders.doors.is_empty();
     for door in &mut doors.all {
         let o = &door.opening;
         // Der Spieler zuerst: Kommt ihm jemand entgegen, weicht das Blatt ihm aus.
@@ -500,29 +514,17 @@ pub fn update(
                 },
                 false => e,
             });
+        let before = door.state.swing;
         if clock.held {
             door.state.settle(entry);
         } else {
             door.state.step(entry, dt, haste);
         }
-        let hides = door.state.open() < HIDES_BELOW;
-        changed |= hides != door.hides;
-        door.hides = hides;
+        changed |= before != door.state.swing;
     }
     if changed {
-        occluders.doors = doors.all.iter().filter(|d| d.hides).map(closed).collect();
+        occluders.doors = doors.all.iter().flat_map(Door::blocks).collect();
     }
-}
-
-/// Die geschlossene Tür als Hindernis für Blicke.
-fn closed(door: &Door) -> (GrayPart, Vec3, Vec3) {
-    let b = door.opening.clearance();
-    let (min, max) = (b.min(), b.max());
-    (
-        door.part.clone(),
-        Vec3::new(min.x, min.y, min.z),
-        Vec3::new(max.x, max.y, max.z),
-    )
 }
 
 #[cfg(test)]
@@ -889,39 +891,52 @@ mod tests {
         assert!(opened > 5, "{opened}");
     }
 
-    /// Eine geschlossene Tür verdeckt wie eine Wand, eine offene nicht. Über dem
-    /// Schnitt verdeckt keine.
+    /// Eine geschlossene Tür verdeckt wie eine Wand, eine offene nur dort, wo ihr
+    /// Blatt steht. Über dem Schnitt verdeckt keine.
     #[test]
-    fn geschlossene_tuer_verdeckt() {
+    fn blatt_verdeckt_wo_es_steht() {
         let mut app = town(60.0, SimTime::at(1, 3, 30), TimeScale::X1, 24);
         app.world_mut().resource_mut::<Clockwork>().paused = true;
         frames(&mut app, 200);
-        let blocks = |app: &App, o: &Opening, floor: Option<i8>| {
+        let blocks = |app: &App, floor: Option<i8>, a: Vec3, b: Vec3| {
             let cut = ViewCut {
                 floor,
                 covers: true,
                 levels: vec![-1, 0, 1, 2, 3],
             };
             let head = Vec3::Y * 1.6;
-            let (a, b) = (near(o, -1.2, 0.0) + head, near(o, 1.2, 0.0) + head);
-            app.world().resource::<Occluders>().blocks(&cut, a, b)
+            let occluders = app.world().resource::<Occluders>();
+            occluders.blocks(&cut, a + head, b + head)
         };
+        // Quer durch die Öffnung, und davor von Laibung zu Laibung.
+        let through = |o: &Opening| (near(o, -1.2, 0.0), near(o, 1.2, 0.0));
+        let beside = |o: &Opening, depth: f32| (near(o, depth, -0.6), near(o, depth, 0.6));
         let closed: Vec<_> = doors(&app)
             .all
             .iter()
             .filter(|d| d.state.open() == 0.0)
-            .map(|d| d.opening.clone())
+            .cloned()
             .collect();
         assert!(closed.len() > 50, "{}", closed.len());
         tap(&mut app, KeyCode::Tab);
-        for o in closed.iter().step_by(6) {
-            assert!(blocks(&app, o, None), "{} | {}", o.a_key, o.b_key);
-            assert!(!blocks(&app, o, Some(o.floor - 1)));
+        for door in closed
+            .iter()
+            .filter(|d| d.sliding)
+            .chain(closed.iter().step_by(6))
+        {
+            let o = &door.opening;
+            let name = format!("{} | {}", o.a_key, o.b_key);
+            let ((a, b), (c, d)) = (through(o), beside(o, -0.5));
+            assert!(blocks(&app, None, a, b), "{name}: zu");
+            assert!(!blocks(&app, Some(o.floor - 1), a, b), "{name}: Schnitt");
+            assert!(!blocks(&app, None, c, d), "{name}: zu, davor");
             let foot = near(o, 0.7, 0.0);
             let mut p = app.world_mut().resource_mut::<Player>();
             (p.walk, p.prev) = (WalkState::at(foot), foot);
             frames(&mut app, 20);
-            assert!(!blocks(&app, o, None), "{} | {}", o.a_key, o.b_key);
+            assert!(!blocks(&app, None, a, b), "{name}: offen");
+            // Das Blatt steht jetzt auf der anderen Seite quer vor der Wand.
+            assert_eq!(blocks(&app, None, c, d), !door.sliding, "{name}: Blatt");
         }
     }
 

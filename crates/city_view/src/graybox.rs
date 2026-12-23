@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use bevy::{
     asset::RenderAssetUsages,
+    math::Affine3A,
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
@@ -295,24 +296,40 @@ pub(crate) fn ground_boxes(gb: &Graybox) -> Vec<Cuboid> {
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Occluders {
     pub boxes: Vec<(GrayPart, Vec3, Vec3)>,
-    /// Geschlossene Türen, geführt von `doors`.
-    pub doors: Vec<(GrayPart, Vec3, Vec3)>,
+    /// Blätter und Zargen der Türen, geführt von `doors`.
+    pub doors: Vec<DoorPart>,
+}
+
+/// Blatt oder Zargenstück einer Tür als Hindernis für Blicke: ein Quader in
+/// seinem eigenen Raum.
+#[derive(Clone, Debug)]
+pub struct DoorPart {
+    pub part: GrayPart,
+    /// Von der Welt in den Raum des Quaders.
+    pub to_local: Affine3A,
+    pub cuboid: Cuboid,
+}
+
+impl DoorPart {
+    fn hit_by(&self, a: Vec3, b: Vec3) -> bool {
+        let [a, b] = [a, b].map(|p| self.to_local.transform_point3(p));
+        let [min, max] = self.cuboid.map(Vec3::from);
+        segment_hits_box(a, b, min, max)
+    }
 }
 
 impl Occluders {
     /// Schneidet die Strecke `a → b` eine bei `cut` gezeigte Box?
     pub fn blocks(&self, cut: &ViewCut, a: Vec3, b: Vec3) -> bool {
-        self.boxes
-            .iter()
-            .chain(&self.doors)
-            .any(|(part, min, max)| cut.shows(part) && segment_hits_box(a, b, *min, *max))
+        let mut boxes = self.boxes.iter();
+        let mut doors = self.doors.iter();
+        boxes.any(|(part, min, max)| cut.shows(part) && segment_hits_box(a, b, *min, *max))
+            || doors.any(|d| cut.shows(&d.part) && d.hit_by(a, b))
     }
 
-    /// Geht die Strecke `a → b` durch eine geschlossene Tür?
+    /// Geht die Strecke `a → b` durch ein Türblatt, offen oder zu, oder eine Zarge?
     pub fn door_between(&self, a: Vec3, b: Vec3) -> bool {
-        self.doors
-            .iter()
-            .any(|(_, min, max)| segment_hits_box(a, b, *min, *max))
+        self.doors.iter().any(|d| d.hit_by(a, b))
     }
 }
 
