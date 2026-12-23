@@ -429,7 +429,9 @@ fn main() -> ExitCode {
     if let Some(plugin) = measuring {
         app.add_plugins(plugin);
     }
-    app.insert_resource(ColliderGizmos { on: args.colliders })
+    let light = args.light.or(series.as_ref().and_then(|s| s.light));
+    app.insert_resource(light.unwrap_or_default())
+        .insert_resource(ColliderGizmos { on: args.colliders })
         .insert_resource(furniture::FurnitureView {
             furniture: args.furniture,
             slots: args.slots,

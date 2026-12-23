@@ -3,6 +3,8 @@ use city_core::TimeScale;
 
 use crate::graybox::{GrayPart, Look, ViewCut, apply_cut};
 use crate::light::tests::town;
+use crate::player::ViewMode;
+use crate::player::tests::{key, tap};
 
 fn times() -> impl Iterator<Item = SimTime> {
     (0..=24 * 60).map(|minute| SimTime::at(1, 0, minute))
@@ -77,19 +79,17 @@ fn sonne_und_himmel_laufen_glatt() {
 /// Zehntel, denn Bevys Farbkurve dunkelt Dunkles weiter ab.
 #[test]
 fn helligkeit_je_raum() {
-    let place = PlaceId(1);
-    let room = |share, on| RoomLight { place, share, on };
-    let (bright, dark, lamp) = (room(1_000, false), room(0, false), room(0, true));
+    let (bright, dark, lamp) = ((1_000, 0.0), (0, 0.0), (0, 1.0));
     for facing in Facing::ALL {
         let light = |outside, room| texel(outside, room, facing).luminance();
         let (day, night) = (light(1_000, None), light(0, None));
         assert!(night > 0.2 * day && night < 0.3 * day);
-        assert!(light(1_000, Some(&bright)) < 0.7 * day);
+        assert!(light(1_000, Some(bright)) < 0.7 * day);
         // Ohne Fenster ist es am Tag so dunkel wie nachts.
-        assert_eq!(light(1_000, Some(&dark)), night);
-        assert!(light(0, Some(&lamp)) > 3.5 * night, "{facing:?}");
+        assert_eq!(light(1_000, Some(dark)), night);
+        assert!(light(0, Some(lamp)) > 3.5 * night, "{facing:?}");
         // Nur das Licht der Lampe ist warm.
-        let [cold, warm] = [&dark, &lamp].map(|r| texel(0, Some(r), facing));
+        let [cold, warm] = [dark, lamp].map(|r| texel(0, Some(r), facing));
         assert!(cold.blue > cold.red && warm.red > warm.blue);
     }
     // Bevy teilt die Lux einer Sonne durch π, wenn sie auf eine matte Fläche fällt.
@@ -98,6 +98,45 @@ fn helligkeit_je_raum() {
     let up = |outside| texel(outside, None, Facing::Up).luminance() * AMBIENT_BRIGHTNESS;
     let share = up(0) / (up(1_000) + sun);
     assert!((0.11..0.14).contains(&share), "{share}");
+}
+
+/// Im Zeitraffer blinkt keine Lampe: Schaltet sie fünfmal je Sekunde, schwankt sie nur
+/// wenig um die Mitte. Ein einzelner Druck auf den Schalter wirkt trotzdem gleich,
+/// in Aufnahmen sofort.
+#[test]
+fn lampen_blinken_nicht() {
+    let light = |on| {
+        [RoomLight {
+            place: PlaceId(1),
+            share: 0,
+            on,
+        }]
+    };
+    let frame = Some(1.0 / 60.0);
+    let mut lamps = Lamps::default();
+    // Beim Start gleich richtig.
+    lamps.step(&light(true), frame);
+    assert_eq!(lamps.of(PlaceId(1)), 1.0);
+    let mut seen = Vec::new();
+    for i in 0..240 {
+        lamps.step(&light(i / 6 % 2 == 0), frame);
+        seen.push(lamps.of(PlaceId(1)));
+    }
+    let late = &seen[120..];
+    let max = late.iter().copied().fold(0.0, f32::max);
+    let min = late.iter().copied().fold(1.0, f32::min);
+    assert!(max - min < 0.25, "{min} bis {max}");
+
+    lamps.step(&light(false), None);
+    assert_eq!(lamps.of(PlaceId(1)), 0.0);
+    for _ in 0..30 {
+        lamps.step(&light(true), frame);
+    }
+    assert!(lamps.of(PlaceId(1)) > 0.85);
+    for _ in 0..120 {
+        lamps.step(&light(true), frame);
+    }
+    assert_eq!(lamps.of(PlaceId(1)), 1.0);
 }
 
 /// Setzt den Modus und lässt einen Frame laufen.
@@ -154,16 +193,16 @@ fn schnitt_wirft_schatten() {
 }
 
 /// Arbeitslicht ist das Bild von vor dem Tageslicht: dieselben Zahlen, zu jeder
-/// Uhrzeit, auch nach einem Umweg über den Tag.
+/// Uhrzeit, auch nach einem Umweg über den Tag mit zweimal `T`.
 #[test]
 fn licht_fest_wie_frueher() {
     for (hour, detour) in [(12, false), (23, true)] {
         let mut app = town_with_cut(SimTime::at(1, hour, 0));
         switch(&mut app, LightMode::Fixed);
         if detour {
-            switch(&mut app, LightMode::Day);
+            tap(&mut app, KeyCode::KeyT);
             assert_eq!(app.world().resource::<GlobalAmbientLight>().brightness, 0.0);
-            switch(&mut app, LightMode::Fixed);
+            tap(&mut app, KeyCode::KeyT);
         }
         let world = app.world_mut();
         let clear = world.resource::<ClearColor>().0;
@@ -216,4 +255,30 @@ fn licht_folgt_der_uhr() {
     let mut suns = world.query_filtered::<(&DirectionalLight, &Visibility), With<Sun>>();
     let (sun, vis) = suns.single(world).unwrap();
     assert_eq!((sun.illuminance, *vis), (SUN_LUX, Visibility::Inherited));
+}
+
+/// `T` schaltet in beiden Ansichten zwischen Tag und Arbeitslicht, und zwar noch im
+/// selben Frame und nur einmal je Druck. Sonst ändert die Taste nichts.
+#[test]
+fn taste_t_in_beiden_ansichten() {
+    let mut app = town_with_cut(SimTime::at(1, 23, 30));
+    let ambient = |app: &App| app.world().resource::<GlobalAmbientLight>().brightness;
+    for view in [ViewMode::Observer, ViewMode::FirstPerson] {
+        app.insert_resource(view);
+        app.update();
+        let cut = app.world().resource::<ViewCut>().clone();
+        for (mode, want) in [(LightMode::Fixed, 500.0), (LightMode::Day, 0.0)] {
+            key(&mut app, KeyCode::KeyT, true);
+            app.update();
+            assert_eq!(*app.world().resource::<LightMode>(), mode, "{view:?}");
+            assert_eq!(ambient(&app), want);
+            // Gehalten zählt sie nicht noch einmal.
+            app.update();
+            key(&mut app, KeyCode::KeyT, false);
+            app.update();
+            assert_eq!(*app.world().resource::<LightMode>(), mode);
+        }
+        assert_eq!(*app.world().resource::<ViewMode>(), view);
+        assert_eq!(*app.world().resource::<ViewCut>(), cut);
+    }
 }

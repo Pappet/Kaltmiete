@@ -9,11 +9,13 @@
 //! - je Raum und Blickrichtung ein Texel der Lichttextur ([`texel`]). Sie ersetzt das
 //!   Umgebungslicht; Lampen sind keine eigenen Lichtquellen.
 //!
-//! [`LightMode::Fixed`] ist das Arbeitslicht: überall gleich hell, zu jeder Uhrzeit.
+//! [`LightMode::Fixed`] ist das Arbeitslicht (Taste `T`, `--licht fest`): überall gleich hell, zu jeder Uhrzeit.
 //! Mit ihm sind Messungen und ältere Aufnahmen vergleichbar.
 //!
 //! Nur Ansicht: Die Simulation liest nichts davon. Alle Farben und Stärken sind
 //! vorläufig.
+
+use std::collections::BTreeMap;
 
 use bevy::{camera::visibility::RenderLayers, light::CascadeShadowConfigBuilder, prelude::*};
 use city_core::{PlaceId, SimTime};
@@ -22,7 +24,7 @@ use city_graybox::coords::meters_to_mm;
 use city_graybox::lit::Facing;
 use city_scene::light::{RoomLight, Sky, room_lights, sky};
 
-use crate::bridge::{BridgeSet, Content, CurrentScene, Sim};
+use crate::bridge::{BridgeSet, Clockwork, Content, CurrentScene, Sim};
 use crate::doors::Doors;
 use crate::graybox::SHADOW_LAYER;
 use crate::keys::KeySet;
@@ -36,6 +38,35 @@ pub enum LightMode {
     Day,
     /// Arbeitslicht: immer gleich hell.
     Fixed,
+}
+
+impl LightMode {
+    /// Name in `--licht`, in der Zeile `licht` einer Serie und im Log.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        match text {
+            "tag" => Ok(Self::Day),
+            "fest" => Ok(Self::Fixed),
+            _ => Err(format!("Licht `tag` oder `fest` erwartet, nicht `{text}`")),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Day => "nach der Uhr",
+            Self::Fixed => "Arbeitslicht",
+        }
+    }
+}
+
+/// Taste `T`: Tageslicht oder Arbeitslicht, in beiden Ansichten.
+pub fn keys(keys: Res<ButtonInput<KeyCode>>, mut mode: ResMut<LightMode>) {
+    if keys.just_pressed(KeyCode::KeyT) {
+        *mode = match *mode {
+            LightMode::Day => LightMode::Fixed,
+            LightMode::Fixed => LightMode::Day,
+        };
+        info!("Licht: {}", mode.label());
+    }
 }
 
 /// Himmel im Arbeitslicht und am hellen Tag, damit Kanten der Häuser vor ihm gut zu
@@ -71,6 +102,10 @@ const SKY_SHARE: f32 = 1.0 - NIGHT_SHARE;
 const INDOOR_SHARE: f32 = 0.5;
 /// Lampen: warmes Licht, linear.
 const LAMP: LinearRgba = LinearRgba::rgb(0.92, 0.74, 0.50);
+
+/// Nach dieser Zeit (Echtsekunden) hat eine Lampe beim Ein- und Ausschalten zwei
+/// Drittel des Wegs hinter sich.
+const LAMP_SECONDS: f32 = 0.25;
 
 /// Sonne und Gegenlicht im Arbeitslicht (Lux).
 const FIXED_SUN_LUX: f32 = 4_000.0;
@@ -148,18 +183,44 @@ const fn shade(facing: Facing) -> f32 {
     }
 }
 
-/// Licht einer Fläche: Restlicht, Himmel und Lampe; `room` ist `None` für draußen.
-pub fn texel(outside: u16, room: Option<&RoomLight>, facing: Facing) -> LinearRgba {
-    let through = room.map_or(1.0, |r| INDOOR_SHARE * f32::from(r.share) / 1_000.0);
+/// Licht einer Fläche: Restlicht, Himmel und Lampe. `room` ist der Tageslichtanteil
+/// in ‰ und die Stärke der Lampe von 0 bis 1, `None` für draußen.
+pub fn texel(outside: u16, room: Option<(u16, f32)>, facing: Facing) -> LinearRgba {
+    let through = room.map_or(1.0, |(share, _)| INDOOR_SHARE * f32::from(share) / 1_000.0);
     let day = SKY_SHARE * f32::from(outside) / 1_000.0 * through;
-    let lamp = match room {
-        Some(r) if r.on => LAMP,
-        _ => LinearRgba::BLACK,
-    };
+    let lamp = LAMP * room.map_or(0.0, |(_, lamp)| lamp);
     let night = AMBIENT_COLOR.to_linear() * NIGHT_SHARE;
     let sum = night + SKY_LIGHT.to_linear() * day + lamp;
     let [r, g, b] = [sum.red, sum.green, sum.blue].map(|c| (c * shade(facing)).min(1.0));
     LinearRgba::rgb(r, g, b)
+}
+
+/// Stärke der Lampen im Bild, von 0 bis 1.
+///
+/// Im Zeitraffer laufen Bewohner in Sekundenbruchteilen durch ein Treppenhaus: Bei
+/// 120× ginge das Licht dort bis zu fünfmal je Sekunde an und aus. Deshalb folgt die
+/// Lampe weich.
+#[derive(Default, Debug)]
+pub struct Lamps(BTreeMap<PlaceId, f32>);
+
+impl Lamps {
+    /// Ein Frame von `dt` Echtsekunden; `None` schaltet sofort, für Aufnahmen.
+    fn step(&mut self, lights: &[RoomLight], dt: Option<f32>) {
+        for l in lights {
+            let want = f32::from(l.on);
+            let level = self.0.entry(l.place).or_insert(want);
+            let left = dt.map_or(0.0, |dt| (-dt / LAMP_SECONDS).exp());
+            *level = want + (*level - want) * left;
+            // Den Rest sieht man nicht; so kommt die Textur zur Ruhe.
+            if (*level - want).abs() < 0.002 {
+                *level = want;
+            }
+        }
+    }
+
+    fn of(&self, place: PlaceId) -> f32 {
+        self.0.get(&place).copied().unwrap_or(0.0)
+    }
 }
 
 /// Tageslichtanteil je Raum.
@@ -216,6 +277,7 @@ impl Plugin for DaylightPlugin {
                 brightness: now.ambient,
                 ..default()
             })
+            .add_systems(Update, keys.in_set(KeySet))
             .add_systems(
                 Update,
                 apply
@@ -232,6 +294,8 @@ impl Plugin for DaylightPlugin {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn apply(
     mode: Res<LightMode>,
+    (time, clock): (Res<Time<Real>>, Res<Clockwork>),
+    mut lamps: Local<Lamps>,
     sim: Res<Sim>,
     scene: Res<CurrentScene>,
     content: Res<Content>,
@@ -274,9 +338,10 @@ pub fn apply(
     let (layout, registry) = (&content.layout, &content.registry);
     let lights = room_lights(&scene.0, layout, registry, &rooms.0, now, player);
     let outside = sky(now).outside;
+    lamps.step(&lights, (!clock.held).then(|| time.delta_secs()));
     let room = |place: PlaceId| {
         let i = lights.binary_search_by_key(&place, |l| l.place).ok()?;
-        Some(&lights[i])
+        Some((lights[i].share, lamps.of(place)))
     };
     map.paint(&mut images, |place, facing| {
         texel(outside, place.and_then(room), facing)

@@ -19,6 +19,9 @@
 # Spalten wie in m3.txt. `lod0 NAME` hebt einen Bewohner für die ganze Serie
 # in LOD 0; alle anderen stehen wie bisher an ihren Standpunkten.
 
+# Immer gleich hell: Die Serie prüft Lage und Form, nicht das Tageslicht.
+licht fest
+
 lod0 Peter_Schwarz
 lod0 Petra_Schwarz       # Familie im selben Schlafzimmer
 lod0 Florian_Schwarz
