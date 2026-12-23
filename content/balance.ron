@@ -205,4 +205,13 @@ Balance(
         // Typen, deren Meldung als dringend gilt (Report, Monitor).
         urgent: ["radiator", "faucet"],
     ),
+    // Abschnitt Spieler (Notiz 0050): Startausstattung. Wirkt nur in Läufen mit
+    // Spieler (Szenario-Feld `player`).
+    player: (
+        // Etwa eine Wochenmiete und Lebensmittel für einige Tage. Vorläufig,
+        // Frage an Peter: nachstellen, sobald die Miete feststeht.
+        balance: 25_000,  // 250,00 €
+        // Portionen im Kühlschrank der Bruchbude, knapp drei Tage.
+        pantry: 6,
+    ),
 )

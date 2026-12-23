@@ -602,6 +602,7 @@ fn fill(sim: &mut SimWorld, registry: &Registry, state: SimState) -> Result<usiz
         }
         restore_agent(world, seed, agent);
     }
+    crate::player::relink_player(world);
     // Fenster der Kundschaft und Fahrplan; der Tick `now` steht noch aus.
     if !world.resource::<Businesses>().by_account.is_empty() {
         crate::business::refresh_derived(world, now);

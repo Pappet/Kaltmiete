@@ -1,0 +1,346 @@
+use super::*;
+use crate::ai::{DecisionLog, PlaceIndex};
+use crate::climate::PlaceClimate;
+use crate::components::Needs;
+use crate::day_plan::Role;
+use crate::execution::CurrentTask;
+use crate::goods::{ItemLocation, Items};
+use crate::household::HouseholdChores;
+use crate::maintenance::{Defects, UnitIndex, units_with_reporter};
+use crate::needs::NeedModifiers;
+use crate::population::object_id;
+use crate::scheduler::WakeStats;
+use city_content::ObjectOverride;
+use city_core::{Intent, Money, SimTime, Vec3};
+
+const START: PlayerStartDef = PlayerStartDef {
+    balance: None,
+    pantry: None,
+};
+
+fn registry() -> Registry {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+    Registry::load_dir(dir).unwrap()
+}
+
+fn mini(registry: &Registry) -> SimWorld {
+    let mut sim = SimWorld::new(1, registry);
+    sim.populate_district(registry, "mini").unwrap();
+    sim
+}
+
+fn with_player(registry: &Registry, start: &PlayerStartDef) -> (SimWorld, Entity) {
+    let mut sim = mini(registry);
+    let id = sim.spawn_player(registry, "mini", start).unwrap();
+    let entity = sim.world().resource::<AgentIndex>().0[&id];
+    (sim, entity)
+}
+
+fn place(sim: &SimWorld, key: &str) -> PlaceId {
+    sim.world().resource::<PlaceIndex>().place_id(key).unwrap()
+}
+
+/// Pose in Augenhöhe in der Mitte des Orts `key`, jetzt.
+fn stand_in(sim: &mut SimWorld, key: &str) {
+    let at = place(sim, key);
+    let meta = sim.world().resource::<PlaceIndex>().meta(at).unwrap();
+    let (x, z) = meta.rect.unwrap().center_meters();
+    let y = f32::from(meta.floor) * FLOOR_HEIGHT_METERS as f32 + 1.65;
+    pose(sim, Vec3::new(x as f32, y, z as f32));
+}
+
+fn pose(sim: &mut SimWorld, position: Vec3) {
+    let intent = Intent::PlayerPose {
+        position,
+        yaw: 0.0,
+        pitch: 0.0,
+    };
+    sim.push_intent(sim.now(), intent).unwrap();
+}
+
+fn pantry(sim: &SimWorld) -> u32 {
+    let fridge = object_id("mini", "a_flat_2_fridge");
+    let items = sim.world().resource::<Items>();
+    let account = household(sim).map(AccountId::Household);
+    let own = |(_, i): &(_, &crate::goods::Item)| {
+        i.owner == account && i.location == ItemLocation::InObject { object: fridge }
+    };
+    items
+        .in_object(fridge)
+        .filter(own)
+        .map(|(_, i)| i.qty)
+        .sum()
+}
+
+fn household(sim: &SimWorld) -> Option<HouseholdId> {
+    sim.player_household()
+}
+
+/// Startausstattung aus `balance.ron`, sonst alles wie bei jedem Bewohner.
+#[test]
+fn spieler_beginnt_in_der_bruchbude() {
+    let reg = registry();
+    let (sim, entity) = with_player(&reg, &START);
+    let world = sim.world();
+    assert_eq!(
+        world.get::<Location>(entity).unwrap().place,
+        place(&sim, "a_flat_2_room")
+    );
+    assert!(world.get::<PlayerControlled>(entity).is_some());
+    assert!(world.get::<Role>(entity).is_none());
+    let needs = &world.get::<Needs>(entity).unwrap().values;
+    let start: Vec<_> = reg
+        .needs
+        .values()
+        .map(|n| (n.id.clone(), n.start))
+        .collect();
+    assert_eq!(needs.clone().into_iter().collect::<Vec<_>>(), start);
+
+    let hh = &world.resource::<Households>().0[&household(&sim).unwrap()];
+    assert_eq!((hh.unit.as_str(), hh.members.len()), ("a_flat_2", 1));
+    let account = AccountId::Household(hh.id);
+    let ledger = world.resource::<Ledger>();
+    assert_eq!(ledger.balance(&account), Some(Money::from_euros(250)));
+    assert!(!ledger.get(&account).unwrap().overdraft);
+    assert_eq!(ledger.conservation_gap(), Money::ZERO);
+    assert_eq!(
+        world.get::<Personality>(entity),
+        Some(&Personality::default())
+    );
+    // Ortswissen wie bei den Nachbarn im Haus.
+    let known = world.get::<KnownPlaces>(entity).unwrap();
+    assert_eq!(known.home, Some(hh.home));
+    let mut all = world.resource::<Households>().0.values();
+    let neighbour = all.find(|h| h.unit == "a_flat_1").unwrap().members[0];
+    let neighbour = world.resource::<AgentIndex>().0[&neighbour];
+    let theirs = &world.get::<KnownPlaces>(neighbour).unwrap().permanent;
+    assert!(!theirs.is_empty());
+    assert_eq!(&known.permanent, theirs);
+    assert_eq!(pantry(&sim), 6);
+
+    let poor = PlayerStartDef {
+        balance: Some(Money::ZERO),
+        pantry: Some(0),
+    };
+    let (sim, _) = with_player(&reg, &poor);
+    let account = AccountId::Household(household(&sim).unwrap());
+    assert_eq!(sim.ledger().balance(&account), Some(Money::ZERO));
+    assert_eq!(pantry(&sim), 0);
+}
+
+/// Bei jedem Fehler bleibt die Welt, wie sie war.
+#[test]
+fn fehler_aendern_nichts() {
+    let reg = registry();
+    let mut empty = SimWorld::new(1, &reg);
+    let before = empty.state_hash();
+    for (district, error) in [
+        ("mond", PlayerError::UnknownDistrict("mond".into())),
+        ("mini", PlayerError::NotPopulated("mini".into())),
+    ] {
+        assert_eq!(empty.spawn_player(&reg, district, &START), Err(error));
+    }
+    assert_eq!(empty.state_hash(), before);
+    assert_eq!(empty.player(), None);
+
+    let (mut sim, _) = with_player(&reg, &START);
+    let before = sim.state_hash();
+    let id = sim.player().unwrap();
+    assert_eq!(
+        sim.spawn_player(&reg, "mini", &START),
+        Err(PlayerError::AlreadyExists(id))
+    );
+    assert_eq!(sim.state_hash(), before);
+}
+
+/// Die Mitte jedes Orts in Augenhöhe gehört zu diesem Ort. Ohne Navigation.
+#[test]
+fn pose_bestimmt_den_ort() {
+    let reg = registry();
+    let (mut sim, entity) = with_player(&reg, &START);
+    let layout = reg.district_layout("mini").unwrap();
+    let mut seen = 0;
+    for (key, &want) in layout.place_ids() {
+        if layout.place_meta(want).unwrap().rect.is_none() {
+            continue;
+        }
+        stand_in(&mut sim, key);
+        sim.step();
+        let got = sim.world().get::<Location>(entity).unwrap().place;
+        assert_eq!(layout.place_key(got), Some(key.as_str()));
+        seen += 1;
+    }
+    assert_eq!(seen, 75);
+
+    // Weit draußen liegt kein Ort: Der letzte bleibt.
+    stand_in(&mut sim, "backyard");
+    sim.step();
+    pose(&mut sim, Vec3::new(500.0, 1.65, 500.0));
+    sim.step();
+    let got = sim.world().get::<Location>(entity).unwrap().place;
+    assert_eq!(layout.place_key(got), Some("backyard"));
+}
+
+/// Im Tick des Ortswechsels gelten die Abbauraten des neuen Raums.
+#[test]
+fn raumklima_gilt_sofort() {
+    let reg = registry();
+    let (mut sim, entity) = with_player(&reg, &START);
+    let bakery = place(&sim, "kiosk_shop");
+    let climate = *sim.room_climate().place(bakery).unwrap();
+    let cold = PlaceClimate {
+        temp: 5.0,
+        ..climate
+    };
+    sim.world_mut()
+        .resource_mut::<crate::RoomClimate>()
+        .set_temperature(bakery, cold);
+    sim.run_until(SimTime(1), true);
+    let modified = |sim: &SimWorld| {
+        let mods = sim.world().get::<NeedModifiers>(entity);
+        mods.is_some_and(|m| !m.0.is_empty())
+    };
+    assert!(!modified(&sim), "Wohnung ist warm");
+    stand_in(&mut sim, "kiosk_shop");
+    sim.step();
+    assert!(modified(&sim), "Laden ist kalt");
+}
+
+/// Acht Tage ohne Eingabe: keine Wahl, kein Task, keine Haushaltsaufgabe. Die
+/// Bedürfnisse enden bei 0, die Sozialleistung kommt am ersten Zahltag.
+#[test]
+fn niemand_entscheidet_fuer_den_spieler() {
+    let reg = registry();
+    let (mut sim, entity) = with_player(&reg, &START);
+    sim.set_decision_logging(true);
+    let hh = household(&sim).unwrap();
+    for day in 1..=7 {
+        sim.run_until(SimTime::at(day, 12, 0), true);
+        let world = sim.world();
+        assert!(world.get::<CurrentTask>(entity).is_none());
+        let days = &world.resource::<HouseholdChores>().days;
+        assert!(!days.contains_key(&hh), "Tag {day}: Haushaltsaufgabe");
+        assert!(days.len() > 1, "Tag {day}: die Nachbarn haben welche");
+    }
+    let world = sim.world();
+    assert!(world.get::<DecisionLog>(entity).unwrap().entries.is_empty());
+    assert_eq!(world.get::<WakeStats>(entity).unwrap().wakes, 1);
+    let needs = sim.needs_now(entity).unwrap().values;
+    assert_eq!([needs["hunger"], needs["energy"]], [0.0, 0.0]);
+    let account = AccountId::Household(hh);
+    let benefit = reg.balance.money.social_benefit.basic_need_per_member;
+    assert_eq!(
+        sim.ledger().balance(&account),
+        Some(Money::from_euros(250) + benefit)
+    );
+}
+
+/// Der Marker steht im Hash.
+#[test]
+fn marker_im_hash() {
+    let reg = registry();
+    let (mut sim, entity) = with_player(&reg, &START);
+    let before = sim.state_hash();
+    sim.world_mut()
+        .entity_mut(entity)
+        .remove::<PlayerControlled>();
+    assert_ne!(sim.state_hash(), before);
+
+    // Ohne Marker schreibt er nichts: Läufe ohne Spieler behalten ihren Hash.
+    let hash = |write: &dyn Fn(&mut StateHasher)| {
+        let mut h = StateHasher::default();
+        h.write_u64(1);
+        write(&mut h);
+        h.finish()
+    };
+    assert_eq!(hash(&|h| hash_marker(h, false)), hash(&|_| {}));
+}
+
+/// Ein Mangel ab Start wartet auf eine Meldung, sobald jemand dort wohnt.
+#[test]
+fn startmangel_ist_meldbar() {
+    let mut reg = registry();
+    let broken = ObjectOverride {
+        broken: Some(true),
+        ..ObjectOverride::default()
+    };
+    reg.override_placed_object("mini", "a_flat_2_radiator", &broken)
+        .unwrap();
+    let mut sim = mini(&reg);
+    let unreported = |sim: &SimWorld| sim.world().resource::<Defects>().unreported.len();
+    assert_eq!(unreported(&sim), 0);
+    sim.spawn_player(&reg, "mini", &START).unwrap();
+    assert_eq!(unreported(&sim), 1);
+    let expected = units_with_reporter(sim.world_mut());
+    let world = sim.world();
+    let units = world.resource::<UnitIndex>();
+    assert_eq!(units.with_reporter, expected);
+    let defects = world.resource::<Defects>();
+    let rebuilt = defects.rebuilt_indexes(units);
+    assert_eq!(
+        (&defects.by_object, &defects.unreported),
+        (&rebuilt.0, &rebuilt.1)
+    );
+}
+
+/// Wird der Spieler entfernt, ist sein Haushalt fort, und die Pose stört nicht.
+#[test]
+fn entfernter_spieler() {
+    let reg = registry();
+    let (mut sim, _) = with_player(&reg, &START);
+    let (id, hh) = (sim.player().unwrap(), household(&sim).unwrap());
+    assert!(sim.despawn_agent(id));
+    assert_eq!(sim.player(), None);
+    assert!(!sim.world().resource::<Households>().0.contains_key(&hh));
+    stand_in(&mut sim, "backyard");
+    sim.step();
+    assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+
+    // Sein Konto steht noch, ein zweiter Spieler entsteht nicht.
+    let before = sim.state_hash();
+    assert_eq!(
+        sim.spawn_player(&reg, "mini", &START),
+        Err(PlayerError::IdCollision("mini/a_flat_2".into()))
+    );
+    assert_eq!(sim.state_hash(), before);
+}
+
+/// Eine Pose von vorher gilt sofort: Sonst käme der Spieler mit Ereignissprung
+/// später an als ohne.
+#[test]
+fn pose_vor_dem_spieler() {
+    let reg = registry();
+    let mut worlds = [false, true].map(|fast| {
+        let mut sim = mini(&reg);
+        stand_in(&mut sim, "kiosk_shop");
+        sim.run_until(SimTime(7_201), true);
+        let id = sim.spawn_player(&reg, "mini", &START).unwrap();
+        let entity = sim.world().resource::<AgentIndex>().0[&id];
+        let at = sim.world().get::<Location>(entity).unwrap().place;
+        assert_eq!(at, place(&sim, "kiosk_shop"));
+        (sim, fast)
+    });
+    for tick in 7_201..7_260 {
+        for (sim, fast) in &mut worlds {
+            sim.run_until(SimTime(tick), *fast);
+        }
+        let [(full, _), (fast, _)] = &mut worlds;
+        assert_eq!(full.state_hash(), fast.state_hash(), "Tick {tick}");
+    }
+}
+
+/// In einer Kopie des Viertels liegen die Räume an denselben Stellen. Der Ort
+/// kommt trotzdem aus dem Viertel des Spielers.
+#[test]
+fn ort_im_eigenen_viertel() {
+    let mut reg = registry();
+    reg.copy_district("mini", 2).unwrap();
+    let mut sim = mini(&reg);
+    sim.populate_district(&reg, "mini_2").unwrap();
+    let id = sim.spawn_player(&reg, "mini_2", &START).unwrap();
+    let entity = sim.world().resource::<AgentIndex>().0[&id];
+    stand_in(&mut sim, "kiosk_shop");
+    sim.step();
+    let at = sim.world().get::<Location>(entity).unwrap().place;
+    assert_eq!(reg.place_key("mini_2", at), Some("kiosk_shop"));
+}

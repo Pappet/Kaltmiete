@@ -80,6 +80,7 @@ fn table() -> Vec<Entry> {
             objects::InteractionSchedule, day_plan::DayPlanTracker, nav::FullCount,
             goods::BusinessStaff, maintenance::WearSlots,
             business::CustomerHoursView, business::BusinessSchedule,
+            player::Player,
             // Nur innerhalb eines Ticks gefüllt
             scheduler::DueAgents,
         }
@@ -104,8 +105,8 @@ fn registered_types_are_classified() {
     let known: BTreeSet<TypeId> = table.iter().map(|e| e.type_id).collect();
     assert_eq!(known.len(), table.len(), "Typ doppelt eingetragen");
 
-    let (_, mut sim) = mini();
-    busy_days(&mut sim);
+    let (registry, mut sim) = mini();
+    busy_days(&registry, &mut sim);
     let mut registered = BTreeSet::new();
     let mut unknown = Vec::new();
     for (_, info) in sim.world().components().iter_registered() {
@@ -181,7 +182,7 @@ const FLEETING: [&str; 3] = ["Inbox", "Interrupted", "Body"];
 #[test]
 fn saved_types_occur_and_survive() {
     let (registry, mut sim) = mini();
-    busy_days(&mut sim);
+    busy_days(&registry, &mut sim);
     let world = sim.world();
     let absent: Vec<&str> = table()
         .iter()

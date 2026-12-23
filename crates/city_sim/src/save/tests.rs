@@ -24,11 +24,18 @@ pub(super) fn mini() -> (Registry, SimWorld) {
     (registry, sim)
 }
 
-/// Zwei Spieltage mit Ausfällen, dazu ein Agent als Spieler: Danach hat die Welt
+fn spawn_player(registry: &Registry, sim: &mut SimWorld) -> AgentId {
+    let start = city_content::PlayerStartDef {
+        balance: None,
+        pantry: None,
+    };
+    sim.spawn_player(registry, "mini", &start).unwrap()
+}
+
+/// Zwei Spieltage mit Ausfällen, dazu der Spieler: Danach hat die Welt
 /// jede Komponente gesehen.
-pub(super) fn busy_days(sim: &mut SimWorld) {
-    let player = sim.spawn_agent(AgentId(1));
-    sim.world_mut().entity_mut(player).insert(PlayerControlled);
+pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
+    spawn_player(registry, sim);
     for key in ["a_flat_1_radiator", "a_flat_1_faucet", "b_flat_5_bed_1"] {
         assert!(sim.fail_object_for_test(object_id("mini", key)));
     }
@@ -107,8 +114,7 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
 #[test]
 fn reload_changes_nothing() {
     let (registry, mut sim) = mini();
-    let player = sim.spawn_agent(AgentId(1));
-    sim.world_mut().entity_mut(player).insert(PlayerControlled);
+    spawn_player(&registry, &mut sim);
     for key in ["a_flat_1_radiator", "a_flat_1_faucet", "b_flat_5_bed_1"] {
         assert!(sim.fail_object_for_test(object_id("mini", key)));
     }
@@ -311,6 +317,51 @@ fn forced_situations() {
     crate::execution::schedule_wake(sim.world_mut(), owner, entity, poll.min(until));
     assert!(sim.craft_jobs().for_object(bed).is_some());
     check(&sim, "Warten", 40);
+}
+
+/// Der Spieler mitten in einer Interaktion: Marker, Interaktion und Haushalt kommen
+/// zurück, und die nächste Pose bewegt ihn wie ohne Laden.
+#[test]
+fn player_survives() {
+    let (registry, mut sim) = mini();
+    let id = spawn_player(&registry, &mut sim);
+    let toilet = keys()
+        .into_iter()
+        .find(|(_, key)| key.starts_with("a_flat_2_toilet"))
+        .unwrap()
+        .0;
+    let use_toilet = Intent::ChooseInteraction {
+        object: toilet,
+        interaction: "toilet.use".into(),
+    };
+    sim.push_intent(SimTime(5), use_toilet).unwrap();
+    sim.run_until(SimTime(20), true);
+    let entity_of = |sim: &SimWorld| sim.world().resource::<AgentIndex>().0[&id];
+    let world = sim.world();
+    assert!(world.get::<ActiveInteraction>(entity_of(&sim)).is_some());
+
+    let mut loaded = reload(&sim, &registry);
+    same_indexes(&sim, &loaded);
+    assert_eq!(loaded.player(), Some(id));
+    assert_eq!(loaded.player_household(), sim.player_household());
+    assert_eq!(loaded.state_hash(), sim.state_hash());
+
+    let index = sim.world().resource::<PlaceIndex>();
+    let street = index.place_id("main_street").unwrap();
+    let (x, z) = index.meta(street).unwrap().rect.unwrap().center_meters();
+    let pose = Intent::PlayerPose {
+        position: Vec3::new(x as f32, 1.65, z as f32),
+        yaw: 0.0,
+        pitch: 0.0,
+    };
+    for sim in [&mut sim, &mut loaded] {
+        sim.push_intent(SimTime(9_001), pose.clone()).unwrap();
+        sim.run_until(SimTime::at(1, 12, 0), true);
+        let location = sim.world().get::<Location>(entity_of(sim)).unwrap();
+        assert_eq!(location.place, street);
+    }
+    assert!(bytes(&loaded) == bytes(&sim));
+    assert_eq!(reload(&loaded, &registry).state_hash(), sim.state_hash());
 }
 
 /// Ein Agent weniger, auch der einzige Handwerker: Personal und Melder folgen
