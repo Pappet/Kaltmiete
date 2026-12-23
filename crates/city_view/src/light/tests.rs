@@ -42,10 +42,11 @@ use crate::args::Args;
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim};
 use crate::camera::{CamPoint, FlyCam, named_points};
 use crate::daylight::{DaylightPlugin, LightMode};
-use crate::doors::{DoorsPlugin, Leaf};
+use crate::doors::{Doors, DoorsPlugin, Leaf};
 use crate::furniture::Furniture;
 use crate::graybox::{GrayPart, Look, ViewCut, segment_hits_box};
 use crate::player::tests::view_app_with;
+use crate::player::{Player, ViewMode};
 use crate::walk_tests::registry;
 
 const ROOM: &str = "a_flat_4_living";
@@ -227,6 +228,108 @@ fn texel_je_raum() {
             ("zargen", 60 * 6),
         ]
     );
+}
+
+/// Jedes beleuchtete Material nimmt sein Umgebungslicht aus der Lichttextur, auch
+/// das von Türen, Scheiben und Kapseln. Sonst wäre es bei Tag nur in der Sonne hell.
+#[test]
+fn jedes_material_hat_die_lichttextur() {
+    let mut app = town(SimTime::at(1, 6, 25), TimeScale::X1);
+    app.update();
+    let world = app.world_mut();
+    let mut used = world.query::<(&MeshMaterial3d<StandardMaterial>, Option<&Name>)>();
+    let map = world.resource::<LightMap>();
+    let materials = world.resource::<Assets<StandardMaterial>>();
+    let mut count = 0;
+    for (material, name) in used.iter(world) {
+        let material = materials.get(&material.0).unwrap();
+        if !material.unlit {
+            assert_eq!(
+                material.emissive_texture.as_ref(),
+                Some(&map.image),
+                "{name:?}"
+            );
+            assert_ne!(material.emissive, LinearRgba::BLACK, "{name:?}");
+            count += 1;
+        }
+    }
+    let capsules = world.resource::<Capsules>().0.len();
+    assert!(
+        capsules > 5 && count > 150 + 2 * capsules,
+        "{count}, {capsules}"
+    );
+}
+
+/// Farbe eines Bodens in der fertigen Textur; `None` ist draußen.
+pub(crate) fn painted(app: &App, key: Option<&str>) -> [u8; 3] {
+    let world = app.world();
+    let map = world.resource::<LightMap>();
+    let registry = &world.resource::<Content>().registry;
+    let place = key.map(|k| registry.place_id("mini", k).unwrap());
+    let [u, v] = map.uv(place, Facing::Up);
+    let image = world.resource::<Assets<Image>>().get(&map.image).unwrap();
+    let at = UVec3::new((u * 65.0) as u32, (v * ROWS as f32) as u32, 0);
+    let bytes = image.pixel_bytes(at).unwrap();
+    [bytes[0], bytes[1], bytes[2]]
+}
+
+/// Das Raumlicht kommt im richtigen Texel an: Am Dienstag um 06:00 steht der Bäcker
+/// in der Backstube, und Jasmin schläft. Mittags sind Räume dunkler als draußen,
+/// auch hinter Fenstern.
+#[test]
+fn raumlicht_kommt_in_der_textur_an() {
+    let mut app = town(SimTime::at(1, 6, 0), TimeScale::X1);
+    app.update();
+    let night = painted(&app, None);
+    let warm = |[r, _, b]: [u8; 3]| r > b && r > 2 * night[0];
+    assert!(night[0] < night[2] && night[0] > 80, "{night:?}");
+    assert!(warm(painted(&app, Some("bakehouse"))));
+    for dark in ["a_flat_4_bedroom", "a_flat_4_living", "a_cellar"] {
+        assert_eq!(painted(&app, Some(dark)), night, "{dark}");
+    }
+
+    let mut app = town(SimTime::at(1, 12, 0), TimeScale::X1);
+    app.update();
+    let outside = painted(&app, None);
+    // Eine Wohnung, in der niemand ist, und der Keller ohne Fenster.
+    let [room, cellar] = ["a_flat_2_room", "a_cellar"].map(|k| painted(&app, Some(k)));
+    for i in 0..3 {
+        assert!(outside[i] > room[i] + 60 && room[i] > cellar[i] + 20);
+    }
+    assert_eq!(cellar, night);
+}
+
+/// Wer in First-Person in einem dunklen Raum steht, macht dort Licht. Im Spiel blendet
+/// die Lampe auf, in Aufnahmen brennt sie im ersten Bild ganz.
+#[test]
+fn spieler_macht_licht() {
+    let (_, spaces) = mini();
+    let cellar = spaces.iter().find(|s| s.key == "a_cellar").unwrap();
+    let (r, floor) = (&cellar.rect, f32::from(cellar.floor));
+    let mid = |a, b| mm_to_meters((a + b) / 2);
+    let foot = Vec3::new(mid(r.x0, r.x1), 3.0 * floor, mid(r.y0, r.y1));
+    let mut seen = Vec::new();
+    for held in [false, true] {
+        let mut app = town(SimTime::at(1, 12, 0), TimeScale::X1);
+        app.update();
+        let dark = painted(&app, Some("a_cellar"));
+        app.world_mut().resource_mut::<Clockwork>().held = held;
+        if held {
+            app.world_mut().resource_mut::<Doors>().viewer = Some(foot);
+        } else {
+            app.insert_resource(ViewMode::FirstPerson);
+            app.world_mut().resource_mut::<Player>().walk.foot = foot;
+        }
+        app.update();
+        let first = painted(&app, Some("a_cellar"));
+        assert!(first[0] > dark[0], "{held}: {first:?}");
+        crate::player::tests::frames(&mut app, 200);
+        let last = painted(&app, Some("a_cellar"));
+        assert_eq!(first == last, held, "{first:?} {last:?}");
+        assert!(last[0] > last[2] && last[0] > 2 * dark[0], "{last:?}");
+        seen.push(last);
+    }
+    assert_eq!(seen[0], seen[1]);
 }
 
 /// An der Tür wechseln Kapsel und Nase in das Licht des nächsten Raums, in dem

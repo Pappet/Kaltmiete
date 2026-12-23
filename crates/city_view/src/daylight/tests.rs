@@ -282,3 +282,20 @@ fn taste_t_in_beiden_ansichten() {
         assert_eq!(*app.world().resource::<ViewCut>(), cut);
     }
 }
+
+/// Option vor Serie, sonst Tageslicht.
+#[test]
+fn licht_beim_start() {
+    let (day, fixed) = (Some(LightMode::Day), Some(LightMode::Fixed));
+    for (option, series, want) in [
+        (None, None, day),
+        (None, day, day),
+        (None, fixed, fixed),
+        (fixed, None, fixed),
+        (fixed, day, fixed),
+        (day, fixed, day),
+    ] {
+        let mode = LightMode::at_start(option, series);
+        assert_eq!(Some(mode), want, "{option:?} {series:?}");
+    }
+}

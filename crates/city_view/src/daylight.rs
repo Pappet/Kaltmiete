@@ -50,6 +50,12 @@ impl LightMode {
         }
     }
 
+    /// Licht beim Start: `--licht` geht vor der Zeile `licht` der Serie, ohne beide
+    /// gilt die Uhr.
+    pub fn at_start(option: Option<Self>, series: Option<Self>) -> Self {
+        option.or(series).unwrap_or_default()
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Day => "nach der Uhr",
