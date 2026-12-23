@@ -192,6 +192,60 @@ fn schnitt_wirft_schatten() {
     }
 }
 
+/// Ein verborgenes Dach über gezeigten Wänden ist am Tag 0,8 m dick, bei gleicher
+/// Unterkante. Zu sehen ist es nie so, und über verborgenen Stockwerken, im
+/// Arbeitslicht und mit Decken behält es seine 0,2 m.
+#[test]
+fn verborgenes_dach_ist_dicker() {
+    let mut app = town_with_cut(SimTime::at(1, 12, 0));
+    let mut roofs = |mode, floor, covers| {
+        app.insert_resource(mode);
+        let mut cut = app.world_mut().resource_mut::<ViewCut>();
+        (cut.floor, cut.covers) = (floor, covers);
+        app.update();
+        let world = app.world_mut();
+        let mut parts = world.query::<(&GrayPart, &Mesh3d, &Transform)>();
+        let meshes = world.resource::<Assets<Mesh>>();
+        let mut out = Vec::new();
+        for (part, mesh, at) in parts.iter(world) {
+            let mesh = meshes.get(&mesh.0).unwrap();
+            let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+            let y = points.as_float3().unwrap().iter();
+            let y = y.map(|&p| at.transform_point(Vec3::from(p)).y);
+            let (min, max) = y.fold((f32::MAX, f32::MIN), |(a, b), y| (a.min(y), b.max(y)));
+            if part.look == Look::Roof {
+                out.push((part.floor, min, max - min));
+            } else {
+                assert_eq!(*at, Transform::IDENTITY, "{part:?}");
+            }
+        }
+        out.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        out
+    };
+    let plain = roofs(LightMode::Fixed, None, false);
+    assert!(plain.len() > 4 && plain[0].0 == 0 && plain.last().unwrap().0 > 1);
+    let (day, fixed) = (LightMode::Day, LightMode::Fixed);
+    for (mode, floor, covers) in [
+        (day, None, false),
+        (day, Some(0), false),
+        (day, None, true),
+        (fixed, Some(0), false),
+        (day, Some(0), true),
+    ] {
+        let now = roofs(mode, floor, covers);
+        assert_eq!(now.len(), plain.len());
+        for (now, plain) in now.iter().zip(&plain) {
+            let over_walls = floor.is_none_or(|n| now.0 <= n);
+            let want = match mode == day && !covers && over_walls {
+                true => 0.8,
+                false => 0.2,
+            };
+            assert!((now.1 - plain.1).abs() < 1e-3, "{now:?} {plain:?}");
+            assert!((now.2 - want).abs() < 1e-3, "{now:?} statt {want}");
+        }
+    }
+}
+
 /// Arbeitslicht ist das Bild von vor dem Tageslicht: dieselben Zahlen, zu jeder
 /// Uhrzeit, auch nach einem Umweg über den Tag mit zweimal `T`.
 #[test]

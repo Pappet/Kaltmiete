@@ -53,6 +53,12 @@ unter 150 ‰ an. Das Gate misst mit festem Licht und Schatten, Tageslicht zusä
   bei Tag auf einer Ebene (`SHADOW_LAYER`), die nur die Sonne sieht. Klick, Kollider
   und Beschriftungen fragen den Schnitt, nicht die Sichtbarkeit; für sie ändert
   sich nichts. Verborgene Scheiben, Türen und Möbel werfen keinen Schatten.
+- **Ein verborgenes Dach wirft Schatten wie eines von 0,8 m Dicke** (`RoofShadow`),
+  sonst 0,2 m. Bevy sieht im Schatten etwas über der Fläche nach (`shadow_normal_bias`).
+  Auf Mauerkronen und Füllern gleich unter dem Dach wanderten deshalb helle Streifen.
+  Dafür ist der Schatten eines Hauses mittags rund 1,7 m länger, solange das Dach
+  verborgen ist. Ein kleinerer Bias half auch, machte aber Streifen auf Hauswände und
+  Rasen.
 
 ### Lampen blenden über
 
@@ -109,6 +115,14 @@ Alle vorläufig, Frage 1.
 - Raumlicht ist flach: kein Ort der Lampe, keine Schatten von Möbeln, eine harte
   Kante an der Türlinie. Licht fällt nicht durch Türen und Fenster nach draußen.
 - Draußen gibt es keine Laternen.
+- Im Schnitt liegen Schatten und Fensterflecken der verborgenen Stockwerke auf dem
+  Boden, im Schnitt „Keller“ also Schatten ohne Haus.
+- Im Schnitt liegen mittags helle Flecken auf Mauerkronen über Türen.
+  Wahrscheinlich fällt dort Sonne durch das verborgene Stockwerk darüber auf die
+  Türschwelle, denn verborgene Türblätter werfen keinen Schatten.
+- Weiter als 180 m von der Kamera weg gibt es keine Schatten, Räume liegen dann ganz
+  in der Sonne. Alle benannten Kamerapunkte sind näher, nur im freien Flug kommt man
+  so weit weg.
 - `--no-shadows` lässt die Sonne bei Tag durch Wände scheinen. Die Option ist für die
   Fehlersuche; dort passt `--licht fest`.
 - Geprüft ist das Bild nur mit Lavapipe. Auf einer echten Karte noch ansehen:

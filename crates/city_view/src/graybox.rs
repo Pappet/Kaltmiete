@@ -94,6 +94,27 @@ pub struct GrayPart {
     pub look: Look,
 }
 
+/// Lage eines Dachs, solange es verborgen ist und nur Schatten wirft: nach oben
+/// viermal so dick.
+///
+/// Gegen Streifen verschiebt Bevy den Punkt, für den es im Schatten nachsieht, um
+/// einige Texel nach oben. Bei Mauerkronen und Füllern gleich unter dem Dach reicht
+/// das durch die 0,2 m des Dachs hindurch, und die Sonne scheint in Streifen darauf.
+/// 0,6 m genügten aus der Nähe, 0,8 m auch in der Übersicht.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct RoofShadow(Transform);
+
+impl RoofShadow {
+    const THICKER: f32 = 4.0;
+
+    /// `bottom` ist die Unterkante des Dachs. Sie bleibt, wo sie ist.
+    fn new(bottom: f32) -> Self {
+        let up = bottom * (1.0 - Self::THICKER);
+        let scale = Vec3::new(1.0, Self::THICKER, 1.0);
+        Self(Transform::from_xyz(0.0, up, 0.0).with_scale(scale))
+    }
+}
+
 /// Was gezeigt wird.
 #[derive(Resource, Clone, Debug, PartialEq, Eq)]
 pub struct ViewCut {
@@ -470,6 +491,7 @@ pub fn spawn(
             })
             .clone();
         triangles += boxes.len() * 12;
+        let bottom = boxes.iter().map(|b| b[0][1]).fold(f32::MAX, f32::min);
         mesh_count += 1;
         let part = GrayPart {
             building: building.clone(),
@@ -502,6 +524,9 @@ pub fn spawn(
             part,
             visibility,
         ));
+        if look == Look::Roof {
+            mesh.insert(RoofShadow::new(bottom));
+        }
         if look == Look::Glass {
             // Sonst fiele durch das Fenster kein Licht: Durchscheinende Flächen
             // werfen einen vollen Schatten. Die Reihenfolge zu durchscheinenden
@@ -549,12 +574,14 @@ pub const SHADOW_LAYER: usize = 1;
 ///
 /// Am Tag ([`LightMode::Day`]) werfen verborgene Decken und Stockwerke weiter
 /// Schatten, sonst schiene die Sonne durch das fehlende Dach auf jeden Boden. Im
-/// Arbeitslicht soll sie das.
+/// Arbeitslicht soll sie das. Ein verborgenes Dach über gezeigten Wänden ist dabei
+/// dicker ([`RoofShadow`]).
 pub fn apply_cut(
     mut commands: Commands,
     cut: Res<ViewCut>,
     light: Res<ShownLight>,
     mut parts: Query<(Entity, &GrayPart, &mut Visibility, Option<&RenderLayers>)>,
+    mut roofs: Query<(&GrayPart, &RoofShadow, &mut Transform)>,
 ) {
     if !cut.is_changed() && !light.is_changed() {
         return;
@@ -583,6 +610,14 @@ pub fn apply_cut(
             }
             _ => {}
         }
+    }
+    for (part, thicker, mut transform) in &mut roofs {
+        let hidden = light.0 == LightMode::Day && !cut.shows(part);
+        let over_walls = cut.shows_level(part.building.is_some(), part.floor);
+        transform.set_if_neq(match hidden && over_walls {
+            true => thicker.0,
+            false => Transform::IDENTITY,
+        });
     }
 }
 
