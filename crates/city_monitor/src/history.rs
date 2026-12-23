@@ -1,7 +1,7 @@
 //! Aufzeichnung des Monitors: Tasks, Entscheidungen, Tagespläne und
 //! Bedürfnisse jedes Bewohners über den ganzen Lauf, dazu Buchungen und
-//! Kontostände je Spieltag, Raumtemperaturen und die Zeitleiste der
-//! Instandhaltung.
+//! Kontostände je Spieltag, Raumtemperaturen, die Zeitleiste der
+//! Instandhaltung und die Warnungen.
 //!
 //! Die Simulation hält nur kurze Ringpuffer (`DecisionLog` mit 16 Einträgen,
 //! `Bookings`, Task- und Instandhaltungs-Ereignisse bis zum Abholen). Der
@@ -10,6 +10,7 @@
 //! Debug-Datenhaltung des Monitors: nicht im Hash, nicht im Speicherstand.
 //! Die Simulation wird nur gelesen.
 
+use crate::warnings::{WarningLog, conditions};
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use city_sim::business::{BusinessCounters, Businesses};
 use city_sim::craft::JobId;
@@ -272,6 +273,7 @@ pub struct History {
     pub climate: ClimateHistory,
     /// Zeitleiste der Instandhaltung in zeitlicher Reihenfolge.
     pub maintenance: Vec<ObjectEvent>,
+    pub warnings: WarningLog,
     /// Objekt je Auftrag, auch nach dessen Ende.
     job_objects: BTreeMap<JobId, ObjectId>,
 }
@@ -369,6 +371,11 @@ impl History {
                 });
             }
         }
+        // Erst jetzt: Die Warnungen lesen die Bedürfnisse dieses Punkts.
+        if sample {
+            let conditions = conditions(sim, self);
+            self.warnings.update(now, conditions);
+        }
     }
 
     /// Ordnet abgeholte Ereignisse der Instandhaltung ihrem Objekt zu.
@@ -400,6 +407,10 @@ impl History {
     }
 
     pub(crate) fn apply_event(&mut self, event: &TaskEvent) {
+        if let TaskEventKind::Aborted(reason) = event.kind {
+            self.warnings
+                .record_abort(event.at, event.agent, &event.task_id, reason);
+        }
         let tasks = &mut self.agents.entry(event.agent).or_default().tasks;
         let close_phase = |task: &mut TaskBar, at: SimTime| {
             if let Some(phase) = task.phases.last_mut().filter(|p| p.end.is_none()) {

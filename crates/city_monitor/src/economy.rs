@@ -467,11 +467,7 @@ fn business_rows(sim: &SimWorld, registry: &Registry, period: &Period) -> Vec<Bu
         let assortment = spec.map_or(&[][..], |s| &s.def.assortment);
         rows.push(BusinessRow {
             key: key.clone(),
-            name: spec
-                .map(|s| s.def.name.clone())
-                .filter(|name| !name.is_empty())
-                .or_else(|| unit_name(registry, key))
-                .unwrap_or_else(|| key.clone()),
+            name: business_name(sim, registry, id),
             balance: account.balance,
             change,
             sales,
@@ -504,6 +500,20 @@ fn business_rows(sim: &SimWorld, registry: &Registry, period: &Period) -> Vec<Bu
         });
     }
     rows
+}
+
+/// Name eines Betriebs, sonst der seiner Einheit oder der Schlüssel.
+pub(crate) fn business_name(sim: &SimWorld, registry: &Registry, id: &AccountId) -> String {
+    let AccountId::Business(key) = id else {
+        return id.to_string();
+    };
+    let catalog = &sim.world().resource::<BusinessCatalog>().0;
+    catalog
+        .get(id)
+        .map(|s| s.def.name.clone())
+        .filter(|name| !name.is_empty())
+        .or_else(|| unit_name(registry, key))
+        .unwrap_or_else(|| key.clone())
 }
 
 /// Name der Einheit `<viertel>/<einheit>`, falls sie einen hat.

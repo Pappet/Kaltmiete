@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 mod buildings;
 mod economy;
+mod warnings;
 
 fn registry() -> Registry {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../content");

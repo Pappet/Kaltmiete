@@ -295,7 +295,7 @@ fn unit_of_place(sim: &SimWorld, place: PlaceId) -> UnitRef {
 }
 
 /// Einheit des Orts, an dem ein Objekt steht.
-fn unit_of_object(sim: &SimWorld, object: ObjectId) -> Option<UnitRef> {
+pub(crate) fn unit_of_object(sim: &SimWorld, object: ObjectId) -> Option<UnitRef> {
     let world = sim.world();
     let &entity = world.resource::<ObjectIndex>().0.get(&object)?;
     let place = world.get::<SmartObject>(entity)?.place;

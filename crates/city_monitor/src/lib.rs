@@ -7,6 +7,7 @@ pub mod economy;
 pub mod history;
 pub mod setup;
 pub mod views;
+pub mod warnings;
 
 #[cfg(test)]
 mod tests;
