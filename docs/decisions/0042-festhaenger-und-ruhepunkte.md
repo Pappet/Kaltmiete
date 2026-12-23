@@ -103,8 +103,9 @@ im Zustand, denn der Körper merkt sich nicht, seit wann er steht.
 - **Ziel** ist der nächste freie Ruhepunkt in dem Ort, in dem der Bewohner laut
   Simulation ist. Ist keiner frei, geht er zu seinem Standpunkt (`crowded`).
 - **Weg:** wie jeder Weg vom Körper aus durch Türen und über Treppen, auch durch
-  mehrere Orte, nie durch Wände. Vom festen Stück der Treppe geht es erst zurück
-  aufs Netz (0037).
+  mehrere Orte, nie durch Wände. Von einem festen Stück, auf der Treppe oder vor
+  einem Slot, geht es erst gerade zurück aufs Netz. Das kann durch das Möbel führen,
+  etwa quer durchs Bett (Grenze in 0037, „Abbruch auf einem festen Stück“).
 - **Verschlossen:** Eine inzwischen gesperrte Tür hält den Körper nicht auf. Laut
   Simulation ist er schon auf der anderen Seite.
 - **Neue Aufgabe unterwegs:** Der nächste Weg beginnt dort, wo der Körper gerade ist.
@@ -158,8 +159,9 @@ Alle vier sind **vorläufig**, siehe Fragen.
 1. **Soll ein Untätiger nach einem Abbruch auf der Kante heimgehen?** **Festgelegt
    (Peter, 2026-12-22):** Ja, wer nach dem Abbruch nichts zu tun hat, geht nach rund
    2 s zu seinem Platz. Das ändert die Festlegung aus 0037, dass er stehen bleibt.
-   Umgesetzt wie oben: spätestens nach 2 s, im Mittel nach 1 s. Ungestört steht er
-   dort genau 1 Tick, weil er sofort eine neue Aufgabe bekommt.
+   Umgesetzt wie oben: spätestens nach 2 s, rechnerisch im Mittel nach 1 s (gemessen
+   im Median 1,4 s, unten). Ungestört steht er dort genau 1 Tick, weil er sofort eine
+   neue Aufgabe bekommt.
 2. **Sollen Untätige einander ausweichen?** Vorläufig ja, mit 0,6 m und nur in LOD 0.
    Beim Abstufen springt die Figur dafür bis zu 1 m. Empfehlung: so lassen.
 3. **Entfallen Wächter und Abbruch aus LOD 0?** Vorläufig ja. Empfehlung: ja, und das
@@ -216,6 +218,15 @@ LOD 2.
 Der Test `gestrandet_geht_heim` bricht dazu sechs Spielstunden lang immer wieder alle
 ab, die unterwegs sind: 191-mal blieb jemand stehen, davon 116-mal in einem anderen
 Ort und 28-mal auf einer Treppe. Keiner stand länger als 48 Ticks, keiner sprang.
+Heimwege waren es 198: Sieben Abbrüche trafen genau einen Prüftick, da ging der Körper
+sofort los. In 24 weiteren Läufen über 8 Spielstunden mit zufälligen Abbrüchen und
+Sperren (Seeds 1–12 und 21–32) gab es ebenfalls keinen Befund; der maskierte Hash war
+alle 600 Ticks der von LOD 2.
+
+**Kosten:** Bei 1 bis 9 Heimwegen im selben Tick dauerte der Tick höchstens 1,5 ms
+(bester von 5 Läufen). Gehen alle 30 im selben Tick heim, über mehrere Orte hinweg,
+sind es einmalig 15 bis 52 ms auf einer belegten Maschine. Das liegt über dem Ziel von
+8 ms, ist aber künstlich.
 
 **Voller Ort**, alle 30 untätig im selben Raum, Zeit je Prüftick auf einer geteilten
 Maschine:
@@ -263,6 +274,15 @@ anderen Tests und Bauten; die anderen blieben unter 6,5 ms.
   keinen Slot hat (etwa auf den Handwerker), ist er nicht untätig. Sein Körper bleibt
   dann auf der Kante stehen, bis der Task weitergeht. In den Messläufen kam das nicht
   vor.
+- **Körper verschwindet statt heimzugehen:** Nach dem Abbruch zählt für die Stufe nur
+  noch der Ort des Bewohners (0040). Liegt er in einem Haus ohne Fokus, wird der
+  Bewohner im nächsten Tick abgestuft, auch wenn sein Körper vor dem Spieler auf der
+  Straße steht. Mit künstlichen Abbrüchen und festem Fokus an vier Orten traf das 32
+  von 755 Fällen, in 12 stand der Körper in einem anderen Ort als der Bewohner.
+- **Zufällig auf dem Raster:** Strandet jemand genau auf einem Rasterpunkt neben
+  seinem Standpunkt, aber hinter einem Möbel, gilt er als ruhend und bleibt dort. Die
+  genaue Prüfung fragte bei jedem Takt das Netz. Von 33 415 Stellen auf allen Kanten
+  traf es keine.
 - **Voller Ort:** Wer keinen Platz findet, bleibt nah bei den anderen und sucht alle 48
   Ticks neu. In `mini` kam das im normalen Lauf nie vor.
 
