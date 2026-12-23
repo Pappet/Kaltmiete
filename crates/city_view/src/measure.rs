@@ -11,6 +11,7 @@ use city_core::TimeScale;
 use serde::{Deserialize, Serialize};
 
 use crate::args::{Args, START_DAY};
+use crate::daylight::LightMode::{self, Day, Fixed};
 use crate::frames::FrameStats;
 
 /// So lange zählt die Messung je Szene (Sekunden); kürzer ist eine Probe.
@@ -31,6 +32,8 @@ pub struct MeasureScene {
     pub all_lod0: bool,
     /// Zählt für das Gate, sonst nur zur Information.
     pub gate: bool,
+    /// Das Gate misst mit festem Licht (Peter, 2026-12-22).
+    pub light: LightMode,
 }
 
 #[derive(Debug, PartialEq)]
@@ -46,12 +49,18 @@ pub enum SceneView {
     },
 }
 
+/// Aus der Ecke an der Hoftür durch den Flur von Haus A.
+const HALLWAY: SceneView = SceneView::FirstPerson {
+    foot: Vec3::new(8.6, 0.0, -10.5),
+    yaw: -160.0,
+};
+
 const OVERVIEW: SceneView = SceneView::Point {
     cam: "uebersicht",
     floor: None,
 };
 
-/// Alle Szenen in der Reihenfolge der Messung.
+/// Szenen von `--messen`, in dieser Reihenfolge, alle mit festem Licht.
 pub const SCENES: [MeasureScene; 5] = [
     // Aus der Ecke an der Hoftür durch den Flur: die Treppe und der Weg an ihr
     // vorbei zur Haustür. Peter Schwarz geht ab 04:51:19 aus dem 2. OG hinunter
@@ -61,12 +70,10 @@ pub const SCENES: [MeasureScene; 5] = [
         title: "Treppenhaus Haus A, First-Person",
         at: (4, 49, 0),
         scale: TimeScale::X1,
-        view: SceneView::FirstPerson {
-            foot: Vec3::new(8.6, 0.0, -10.5),
-            yaw: -160.0,
-        },
+        view: HALLWAY,
         all_lod0: false,
         gate: true,
+        light: Fixed,
     },
     // Bei 1×, denn nur dort gehen Bewohner echte Wege.
     MeasureScene {
@@ -80,6 +87,7 @@ pub const SCENES: [MeasureScene; 5] = [
         },
         all_lod0: false,
         gate: true,
+        light: Fixed,
     },
     MeasureScene {
         key: "uebersicht_5x",
@@ -89,6 +97,7 @@ pub const SCENES: [MeasureScene; 5] = [
         view: OVERVIEW,
         all_lod0: false,
         gate: true,
+        light: Fixed,
     },
     MeasureScene {
         key: "uebersicht_max",
@@ -98,6 +107,7 @@ pub const SCENES: [MeasureScene; 5] = [
         view: OVERVIEW,
         all_lod0: false,
         gate: true,
+        light: Fixed,
     },
     MeasureScene {
         key: "alle_lod0",
@@ -107,8 +117,82 @@ pub const SCENES: [MeasureScene; 5] = [
         view: OVERVIEW,
         all_lod0: true,
         gate: false,
+        light: Fixed,
     },
 ];
+
+/// Weitere Szenen von `--messen licht`, je einmal mit Tageslicht und mit festem
+/// Licht. Sie liegen in den teuren Stunden: Die Sonne wirft Schatten, und um 08:00
+/// gehen Lampen an und aus. Nachts ist die Sonne aus und das Bild billiger.
+pub const LIGHT_SCENES: [MeasureScene; 6] = [
+    light_scene(
+        "licht_mittag_tag",
+        "Übersicht 12:00, Tageslicht",
+        12,
+        OVERVIEW,
+        Day,
+    ),
+    light_scene(
+        "licht_mittag_fest",
+        "Übersicht 12:00, festes Licht",
+        12,
+        OVERVIEW,
+        Fixed,
+    ),
+    light_scene(
+        "licht_morgen_tag",
+        "Übersicht 08:00, Tageslicht",
+        8,
+        OVERVIEW,
+        Day,
+    ),
+    light_scene(
+        "licht_morgen_fest",
+        "Übersicht 08:00, festes Licht",
+        8,
+        OVERVIEW,
+        Fixed,
+    ),
+    light_scene(
+        "licht_treppe_tag",
+        "Treppenhaus 08:00, First-Person, Tageslicht",
+        8,
+        HALLWAY,
+        Day,
+    ),
+    light_scene(
+        "licht_treppe_fest",
+        "Treppenhaus 08:00, First-Person, festes Licht",
+        8,
+        HALLWAY,
+        Fixed,
+    ),
+];
+
+const fn light_scene(
+    key: &'static str,
+    title: &'static str,
+    hour: u64,
+    view: SceneView,
+    light: LightMode,
+) -> MeasureScene {
+    MeasureScene {
+        key,
+        title,
+        at: (hour, 0, 0),
+        scale: TimeScale::X1,
+        view,
+        all_lod0: false,
+        gate: false,
+        light,
+    }
+}
+
+/// Alle Szenen eines Laufs, `daylight` wie in `args::Measure`.
+pub fn scenes(daylight: bool) -> Vec<&'static MeasureScene> {
+    let more: &[MeasureScene] = if daylight { &LIGHT_SCENES } else { &[] };
+    SCENES.iter().chain(more).collect()
+}
 
 impl MeasureScene {
     /// Startparameter der Szene. Die Ansicht startet damit wie von der
@@ -125,6 +209,7 @@ impl MeasureScene {
             first_person: matches!(self.view, SceneView::FirstPerson { .. }),
             cam,
             floor,
+            light: Some(self.light),
             ..base
         }
     }

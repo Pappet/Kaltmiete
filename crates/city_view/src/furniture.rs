@@ -27,11 +27,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use city_content::{ObjectType, SlotBinding, SlotPose};
+use city_core::PlaceId;
 use city_graybox::{Furnishing, FurnitureBox, Placement, Side};
 
 use crate::camera::FlyCam;
 use crate::graybox::{Cuboid, Occluders, ViewCut, cuboids_mesh};
 use crate::hud::{self, HudRoot, Labels};
+use crate::light::LightMap;
 use crate::player::ViewMode;
 
 /// Beschriftungen der Möbel nur bis zu diesem Abstand zur Kamera (Meter).
@@ -188,8 +190,8 @@ pub type FurnitureKey = (Option<String>, i8, Kind, bool);
 
 /// Gruppiert die Möbel-Quader nach (Gebäude, Stockwerk, Möbelart), die
 /// durchscheinenden ([`see_through`]) getrennt, in der Reihenfolge der
-/// sortierten Liste.
-pub fn group(furn: &Furnishing) -> BTreeMap<FurnitureKey, Vec<Cuboid>> {
+/// sortierten Liste. Jeder Quader kennt seinen Ort, für dessen Licht.
+pub fn group(furn: &Furnishing) -> BTreeMap<FurnitureKey, Vec<(Cuboid, PlaceId)>> {
     let clear = see_through(furn);
     let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for b in &furn.boxes {
@@ -197,7 +199,7 @@ pub fn group(furn: &Furnishing) -> BTreeMap<FurnitureKey, Vec<Cuboid>> {
         let kind = Kind::of(&b.object_type);
         out.entry((b.building.clone(), b.floor, kind, clear))
             .or_default()
-            .push(cuboid(b));
+            .push((cuboid(b), b.place));
     }
     out
 }
@@ -219,14 +221,14 @@ pub type StripKey = (Option<String>, i8, bool);
 
 /// Leisten aller Quader nach (Gebäude, Stockwerk), die der durchscheinenden
 /// ([`see_through`]) getrennt.
-pub fn strips(furn: &Furnishing) -> BTreeMap<StripKey, Vec<Cuboid>> {
+pub fn strips(furn: &Furnishing) -> BTreeMap<StripKey, Vec<(Cuboid, PlaceId)>> {
     let clear = see_through(furn);
     let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for b in &furn.boxes {
         let clear = clear.contains(b.object.as_str());
         out.entry((b.building.clone(), b.floor, clear))
             .or_default()
-            .push(front_strip(b));
+            .push((front_strip(b), b.place));
     }
     out
 }
@@ -315,10 +317,14 @@ pub fn spawn(
     content: Res<crate::bridge::Content>,
     view: Res<FurnitureView>,
     cut: Res<ViewCut>,
+    light: Res<LightMap>,
     root: Res<HudRoot>,
     labels: Res<Labels>,
 ) {
     let furn = &furniture.0;
+    let in_rooms = |boxes: Vec<(Cuboid, PlaceId)>| {
+        light.cuboids_mesh(boxes.into_iter().map(|(b, place)| (b, Some(place))))
+    };
     let visibility = |item: &FurnitureItem| {
         if view.shows(&cut, item) {
             Visibility::Inherited
@@ -327,12 +333,12 @@ pub fn spawn(
         }
     };
     let solid = |materials: &mut Assets<StandardMaterial>, color: Color| {
-        materials.add(StandardMaterial {
+        materials.add(light.lit(StandardMaterial {
             base_color: color,
             perceptual_roughness: 0.8,
             reflectance: 0.2,
             ..default()
-        })
+        }))
     };
 
     let mut mesh_count = 0usize;
@@ -342,13 +348,13 @@ pub fn spawn(
             .entry((kind, clear))
             .or_insert_with(|| match clear {
                 false => solid(&mut materials, kind.color()),
-                true => materials.add(StandardMaterial {
+                true => materials.add(light.lit(StandardMaterial {
                     base_color: kind.color().with_alpha(SEE_THROUGH_ALPHA),
                     alpha_mode: AlphaMode::Blend,
                     perceptual_roughness: 0.8,
                     reflectance: 0.2,
                     ..default()
-                }),
+                })),
             })
             .clone();
         let item = FurnitureItem {
@@ -364,7 +370,7 @@ pub fn spawn(
                 kind,
                 if clear { " durchscheinend" } else { "" }
             )),
-            Mesh3d(meshes.add(cuboids_mesh(&boxes))),
+            Mesh3d(meshes.add(in_rooms(boxes))),
             MeshMaterial3d(material),
             visibility(&item),
             item,
@@ -390,7 +396,7 @@ pub fn spawn(
                 floor,
                 if clear { " durchscheinend" } else { "" }
             )),
-            Mesh3d(meshes.add(cuboids_mesh(&boxes))),
+            Mesh3d(meshes.add(in_rooms(boxes))),
             MeshMaterial3d(strip_material.clone()),
             visibility(&item),
             item,
