@@ -11,7 +11,9 @@
 //! 2. keins an einer Kante, vor der näher als [`ALLEY_MM`] ein anderes Haus
 //!    steht, das auf demselben Stockwerk Räume hat (Gasse);
 //! 3. Abstand [`CORNER_MM`] zu den Raumecken, [`DOOR_GAP_MM`] neben jeder
-//!    Türöffnung;
+//!    Türöffnung, und keins dort, wo im selben Raum eine Treppe steht: Ihre
+//!    Breite sperrt jede Außenwand des Raums ohne Zusatzabstand, auch die
+//!    gegenüber. Sonst kreuzten Stufen, Podest oder Treppenwand das Glas;
 //! 4. auf jedem Reststück eins je volle [`PITCH_MM`], mindestens eins, wenn es
 //!    passt; gleichmäßig verteilt, Mitten auf [`GRID_MM`] gerundet;
 //! 5. Maße [`HOME`], in Räumen mit Öffnungszeiten [`SHOP`].
@@ -21,7 +23,7 @@
 use crate::boxes::{BoxKind, GrayBox, PlanRect, sort_boxes};
 use crate::coords::floor_elevation_mm;
 use crate::walls::{DOOR_HEIGHT_MM, Edge, Opening, WALL_THICKNESS_MM, WallAxis};
-use crate::{Graybox, Space, hull};
+use crate::{Graybox, Space, Stair, hull};
 use city_content::DistrictDef;
 use city_core::PlaceId;
 use std::collections::BTreeSet;
@@ -164,7 +166,12 @@ fn centers(from: i32, to: i32, width: i32) -> Vec<i32> {
 }
 
 /// Fenster aller Räume, sortiert nach (Gebäude, Stockwerk, Kante).
-pub fn windows(def: &DistrictDef, spaces: &[Space], openings: &[Opening]) -> Vec<Window> {
+pub fn windows(
+    def: &DistrictDef,
+    spaces: &[Space],
+    openings: &[Opening],
+    stairs: &[Stair],
+) -> Vec<Window> {
     let shops: BTreeSet<&str> = def
         .buildings
         .iter()
@@ -197,14 +204,21 @@ pub fn windows(def: &DistrictDef, spaces: &[Space], openings: &[Opening]) -> Vec
             if alley {
                 continue;
             }
-            let mut doors: Vec<(i32, i32)> = openings
+            let doors = openings
                 .iter()
                 .filter(|o| {
                     o.floor == s.floor && o.edge.axis == edge.axis && o.edge.line == edge.line
                 })
-                .map(|o| (o.edge.from - DOOR_GAP_MM, o.edge.to + DOOR_GAP_MM))
-                .collect();
-            doors.sort_unstable();
+                .map(|o| (o.edge.from - DOOR_GAP_MM, o.edge.to + DOOR_GAP_MM));
+            let stairs = stairs
+                .iter()
+                .filter(|st| [st.lower, st.upper].contains(&s.place))
+                .map(|st| match edge.axis {
+                    WallAxis::AlongX => (st.footprint.x0, st.footprint.x1),
+                    WallAxis::AlongZ => (st.footprint.y0, st.footprint.y1),
+                });
+            let mut blocked: Vec<(i32, i32)> = doors.chain(stairs).collect();
+            blocked.sort_unstable();
             let (mut cursor, end) = (edge.from + CORNER_MM, edge.to - CORNER_MM);
             let mut place = |from: i32, to: i32| {
                 for mid in centers(from, to, size.width_mm) {
@@ -222,7 +236,7 @@ pub fn windows(def: &DistrictDef, spaces: &[Space], openings: &[Opening]) -> Vec
                     });
                 }
             };
-            for (from, to) in doors {
+            for (from, to) in blocked {
                 place(cursor, from.min(end));
                 cursor = cursor.max(to);
             }

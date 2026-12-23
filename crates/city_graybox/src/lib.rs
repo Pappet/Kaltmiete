@@ -345,7 +345,7 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
     boxes.extend(wall_boxes);
     findings.extend(wall_findings);
 
-    let windows = windows::windows(def, &spaces, &openings);
+    let windows = windows::windows(def, &spaces, &openings, &stairs);
 
     boxes::sort_boxes(&mut boxes);
     findings.sort();

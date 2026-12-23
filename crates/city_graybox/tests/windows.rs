@@ -1,12 +1,16 @@
-//! Fenster und Tageslichtanteil im Mini-Viertel (Issue #126).
+//! Fenster und Tageslichtanteil im Mini-Viertel und in kleinen, im Code
+//! gebauten Grundrissen (Issue #126).
 
-use city_content::{DistrictDef, DistrictLayout, Registry};
+mod common;
+
+use city_content::{DistrictDef, DistrictLayout, GridRect, Registry};
 use city_graybox::coords::floor_elevation_mm;
 use city_graybox::windows::{ALLEY_MM, CORNER_MM, DOOR_GAP_MM, PANE_MM, panes, view_boxes};
 use city_graybox::{
     BoxKind, ColliderShape, Edge, GrayBox, Graybox, PlanRect, Space, WallAxis, Window,
     room_daylight,
 };
+use common::{district, door, room, stairs};
 use std::path::Path;
 
 fn registry() -> Registry {
@@ -25,6 +29,15 @@ fn build(reg: &Registry) -> (Graybox, Vec<Space>) {
     let (def, layout) = mini(reg);
     let (spaces, _) = city_graybox::spaces(def, layout);
     (city_graybox::build(def, layout), spaces)
+}
+
+/// Graubox und Räume eines im Code gebauten Viertels, ohne Befunde.
+fn build_def(def: &DistrictDef) -> (Graybox, Vec<Space>) {
+    let layout = DistrictLayout::compile(def).expect("Testviertel muss kompilieren");
+    let (spaces, _) = city_graybox::spaces(def, &layout);
+    let gb = city_graybox::build(def, &layout);
+    assert!(gb.findings.is_empty(), "{:?}", gb.findings);
+    (gb, spaces)
 }
 
 /// Streifen neben der Kante von `near` bis `far` mm Abstand zur Wandlinie, auf
@@ -49,6 +62,22 @@ fn inside(w: &Window, spaces: &[Space]) -> i32 {
     }
 }
 
+/// Fenster eines Raums als „Himmelsrichtung Mitte (m)“.
+fn placed(gb: &Graybox, space: &Space, spaces: &[Space]) -> Vec<String> {
+    let own = gb.windows.iter().filter(|w| w.place == space.place);
+    own.map(|w| {
+        let side = match (w.edge.axis, inside(w, spaces)) {
+            (WallAxis::AlongX, 1) => 'N',
+            (WallAxis::AlongX, _) => 'S',
+            (WallAxis::AlongZ, 1) => 'W',
+            (WallAxis::AlongZ, _) => 'O',
+        };
+        let mid = f64::from(w.edge.from + w.edge.to) / 2_000.0;
+        format!("{side} {mid:.1}")
+    })
+    .collect()
+}
+
 /// Je Raum: Fenster mit Himmelsrichtung und Mitte, Glas, Boden, Anteil.
 #[test]
 fn mini_daylight() {
@@ -66,19 +95,7 @@ fn mini_daylight() {
     for r in &rooms {
         let key = layout.place_key(r.place).unwrap();
         let space = spaces.iter().find(|s| s.place == r.place).unwrap();
-        let own = gb.windows.iter().filter(|w| w.place == r.place);
-        let at: Vec<String> = own
-            .map(|w| {
-                let side = match (w.edge.axis, inside(w, &spaces)) {
-                    (WallAxis::AlongX, 1) => 'N',
-                    (WallAxis::AlongX, _) => 'S',
-                    (WallAxis::AlongZ, 1) => 'W',
-                    (WallAxis::AlongZ, _) => 'O',
-                };
-                let mid = f64::from(w.edge.from + w.edge.to) / 2_000.0;
-                format!("{side} {mid:.1}")
-            })
-            .collect();
+        let at = placed(&gb, space, &spaces);
         assert_eq!(at.len(), usize::from(r.windows), "{key}");
         let m2 = |mm2: i64| mm2 as f64 / 1e6;
         let line = format!(
@@ -98,12 +115,9 @@ fn mini_daylight() {
 
 /// Jedes Fenster liegt ganz in **einer** Wand-Box. Auf der einen Seite ist sein
 /// Raum, auf der anderen nichts vom Viertel: kein Raum, kein Füller und auf 3 m
-/// Tiefe kein Haus. Es hält Abstand zu Ecken und Türen, und keins liegt im
-/// Keller.
-#[test]
-fn windows_sit_in_outer_walls() {
-    let (gb, spaces) = build(&registry());
-    assert!(gb.windows.len() > 100);
+/// Tiefe kein Haus. Es hält Abstand zu Ecken und Türen, keins liegt im Keller,
+/// und im ganzen Raum steht keine Treppe davor.
+fn check_placement(gb: &Graybox, spaces: &[Space]) {
     for w in &gb.windows {
         let hole = w.hole();
         assert!(w.floor >= 0, "{w:?}");
@@ -115,7 +129,7 @@ fn windows_sit_in_outer_walls() {
         };
         assert_eq!(gb.boxes.iter().filter(within).count(), 1, "{w:?}");
 
-        let sign = inside(w, &spaces);
+        let sign = inside(w, spaces);
         let base = floor_elevation_mm(w.floor);
         let front = GrayBox::over(
             BoxKind::Wall,
@@ -131,9 +145,9 @@ fn windows_sit_in_outer_walls() {
         }
 
         let room = spaces.iter().find(|s| s.place == w.place).unwrap();
-        let (from, to) = match w.edge.axis {
-            WallAxis::AlongX => (room.rect.x0, room.rect.x1),
-            WallAxis::AlongZ => (room.rect.y0, room.rect.y1),
+        let (from, to, depth) = match w.edge.axis {
+            WallAxis::AlongX => (room.rect.x0, room.rect.x1, room.rect.depth()),
+            WallAxis::AlongZ => (room.rect.y0, room.rect.y1, room.rect.width()),
         };
         assert!(w.edge.from - from >= CORNER_MM, "Ecke {w:?}");
         assert!(to - w.edge.to >= CORNER_MM, "Ecke {w:?}");
@@ -145,9 +159,65 @@ fn windows_sit_in_outer_walls() {
             let gap = (o.edge.from - w.edge.to).max(w.edge.from - o.edge.to);
             assert!(gap >= DOOR_GAP_MM, "{w:?} neben {o:?}");
         }
+        let view = beside(&w.edge, sign, 0, depth);
+        for st in &gb.stairs {
+            let here = [st.lower, st.upper].contains(&w.place);
+            assert!(!(here && view.overlaps(&st.footprint)), "{w:?} vor {st:?}");
+        }
         let twins = gb.windows.iter().filter(|v| v.hole().intersects(&hole));
         assert_eq!(twins.count(), 1, "{w:?}");
     }
+}
+
+#[test]
+fn windows_sit_in_outer_walls() {
+    let (gb, spaces) = build(&registry());
+    assert_eq!(gb.windows.len(), 118);
+    check_placement(&gb, &spaces);
+}
+
+/// Prüft die Lage und vergleicht die Fenster der genannten Räume.
+fn expect(def: &DistrictDef, rooms: &[(&str, &[&str])]) {
+    let (gb, spaces) = build_def(def);
+    check_placement(&gb, &spaces);
+    for (key, want) in rooms {
+        let space = spaces.iter().find(|s| s.key == *key).unwrap();
+        assert_eq!(placed(&gb, space, &spaces), *want, "{key}");
+    }
+}
+
+/// Steht die Treppe an einer Außenwand, liegt kein Fenster davor, auch nicht
+/// gegenüber: am Ostgiebel (Läufe von Norden nach Süden) und quer an der
+/// Straße (von Westen nach Osten).
+#[test]
+fn stairs_at_outer_walls_get_no_windows() {
+    let house = |rect: GridRect, entry: f32, (x, y): (f32, f32)| {
+        let rooms = [0, 1, 2].map(|f| room(&format!("stairs_{f}"), f, rect));
+        let portals = vec![
+            door("stairs_0", "street", entry, 0.0),
+            stairs("stairs_0", "stairs_1", x, y),
+            stairs("stairs_1", "stairs_2", x, y),
+        ];
+        district(rooms.to_vec(), portals)
+    };
+    // Grundfläche x 1,5–3,9 m, y −6,7 bis −3,3 m.
+    expect(
+        &house(GridRect::new(0, -16, 8, 16), 1.0, (2.7, -5.0)),
+        &[
+            ("stairs_0", &["N 1.0", "W -1.9", "O -1.9"]),
+            ("stairs_1", &["N 1.0", "S 1.0", "W -1.9", "O -1.9"]),
+            ("stairs_2", &["N 1.0", "S 1.0", "W -1.9", "O -1.9"]),
+        ],
+    );
+    // Grundfläche x 2,5–5,9 m, y −2,5 bis −0,1 m.
+    expect(
+        &house(GridRect::new(0, -8, 12, 8), 1.0, (4.2, -1.3)),
+        &[
+            ("stairs_0", &["N 1.5", "W -3.0", "O -3.0"]),
+            ("stairs_1", &["N 1.5", "S 1.5", "W -3.0", "O -3.0"]),
+            ("stairs_2", &["N 1.5", "S 1.5", "W -3.0", "O -3.0"]),
+        ],
+    );
 }
 
 /// Der Kollider der Wand bleibt am Fenster zu: Durch ein Fenster geht niemand.
@@ -169,30 +239,6 @@ fn windows_do_not_open_the_colliders() {
             .any(|(lo, hi)| (0..3).all(|i| lo[i] <= hole.min_mm[i] && hole.max_mm[i] <= hi[i]));
         assert!(closed, "{w:?}");
     }
-}
-
-/// Hinter keinem Fenster steht dicht eine Treppe. Im Treppenhaus liegen beide
-/// Fenster der Treppe gegenüber: das im Süden der Rückwand am Podest, das im
-/// Norden dem Antritt, beide mit 4,2 m freiem Boden dazwischen.
-#[test]
-fn stairs_keep_clear_of_windows() {
-    let (gb, spaces) = build(&registry());
-    let mut seen = 0;
-    for w in &gb.windows {
-        let sign = inside(w, &spaces);
-        let room = spaces.iter().find(|s| s.place == w.place).unwrap();
-        for st in &gb.stairs {
-            if ![st.lower, st.upper].contains(&w.place) {
-                continue;
-            }
-            seen += 1;
-            let free = beside(&w.edge, sign, 100, 4_300);
-            assert!(room.rect.contains_rect(&free), "{w:?}");
-            assert!(!free.overlaps(&st.footprint), "{w:?} vor {st:?}");
-        }
-    }
-    // Je Fenster und Treppe ein Paar; ein mittleres Stockwerk hat zwei Treppen.
-    assert_eq!(seen, 19);
 }
 
 /// Rauminhalt einer Box in mm³.
