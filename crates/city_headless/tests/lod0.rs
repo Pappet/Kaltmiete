@@ -32,7 +32,7 @@ use city_scene::SceneLayout;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     ActiveInteraction, CurrentTask, Identity, LegEnd, LegPath, Location, LodError, NavStats,
-    PlaceIndex, Queues, SimWorld, TaskPhase, object_id,
+    PlaceIndex, Queues, Role, SimWorld, TaskPhase, object_id,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -1631,11 +1631,24 @@ fn sprung_gleich_einzelschritt() {
 }
 
 /// Wechselt der Bäcker den Ofen, geht sein Körper im Nenntempo hinüber,
-/// während die Interaktion schon läuft.
+/// während die Interaktion schon läuft. Auf Seed 2: Auf Seed 1 wechselt seit
+/// Issue #99 kein Bäcker mehr den Ofen.
 #[test]
 fn innenweg_backstube() {
     let c = city();
-    let (walk, id) = baker_tuesday();
+    let mut sim = c.with_nav(c.world_of(2));
+    sim.run_until(SimTime::at(1, 3, 30), true);
+    let is_baker = |&id: &AgentId| {
+        let world = sim.world();
+        let entity = world.resource::<AgentIndex>().0[&id];
+        world
+            .get::<Role>(entity)
+            .is_some_and(|r| r.role_id == "baker")
+    };
+    let id = all_agents(&sim).into_iter().find(is_baker).unwrap();
+    let mut walk = Walk::new(sim);
+    walk.raise(id).unwrap();
+    walk.run_to(SimTime::at(1, 6, 0));
     walk.assert_clean();
     let ovens: Vec<&InnerWalk> = walk
         .inner
@@ -1646,7 +1659,7 @@ fn innenweg_backstube() {
     for i in ovens {
         assert_eq!(i.arrive - i.depart, (i.len_mm * 16).div_ceil(1000).max(1));
         // Beginn der Interaktion und Aufbruch fallen zusammen.
-        let begun = walk.events_of(*id).find(|e| e.at == i.depart).unwrap();
+        let begun = walk.events_of(id).find(|e| e.at == i.depart).unwrap();
         let Doing::Interact { slot, .. } = &begun.doing else {
             panic!("{begun:?}");
         };
