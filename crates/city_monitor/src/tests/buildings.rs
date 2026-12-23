@@ -362,7 +362,7 @@ fn cancelled_job_keeps_its_object() {
     let (registry, mut sim) = broken_heating(1, None);
     let mut history = History::start(&mut sim);
     // Der Auftrag ist vergeben, die Schicht hat noch nicht begonnen.
-    history.advance(&mut sim, SimTime::at(1, 2, 0));
+    history.advance(&mut sim, SimTime::at(1, 7, 0));
     let radiator = object_id("mini", "c_flat_1_radiator");
     assert!(sim.craft_jobs().for_object(radiator).is_some());
     assert!(sim.set_object_flag(radiator, "broken", false));
