@@ -174,6 +174,12 @@ fn gezeichnet_ist_alles_was_frei_liegt() {
             };
             assert_eq!(area(&used), area(&all), "{b:?} {facing:?}");
         }
+        for f in &used {
+            // Von außen gegen den Uhrzeigersinn, sonst zeichnet Bevy die Fläche nicht.
+            let [p, q, _, r] = f.quad.map(|c| Vec3::from(c.map(mm_to_meters)));
+            let normal = Vec3::from(f.facing.normal().map(|n| n as f32));
+            assert!((q - p).cross(r - p).dot(normal) > 0.0, "{b:?} {f:?}");
+        }
         for f in &all {
             let (n, mut lo, mut hi) = extent(f);
             // 1 mm vor der Fläche.
@@ -260,6 +266,51 @@ fn texel_at(map: &LightMap, [u, v]: [f32; 2]) -> (Option<PlaceId>, usize) {
     let (x, y) = (u * map.places().count() as f32, v * ROWS as f32);
     assert!(on_center(x) && on_center(y), "{x} {y}");
     (map.places().nth(x as usize).unwrap(), y as usize)
+}
+
+/// Die fertigen Meshes der Graubox bestehen genau aus den Flächen, die der Test oben
+/// prüft: die Wände mit ihren Fensterlöchern, die Scheiben ganz.
+#[test]
+fn graubox_zeichnet_die_geprueften_flaechen() {
+    let (gb, spaces) = mini();
+    let solid = view_boxes(&gb);
+    let mut app = town(SimTime::at(1, 3, 30), TimeScale::X1);
+    let world = app.world_mut();
+    let mut parts = world.query::<(&Name, &GrayPart, &Mesh3d)>();
+    let map = world.resource::<LightMap>();
+    let meshes = world.resource::<Assets<Mesh>>();
+    let key = |quad: &[[f32; 3]], uv: [f32; 2]| -> Vec<u32> {
+        let values = quad.iter().flatten().chain(&uv);
+        values.map(|x| x.to_bits()).collect()
+    };
+    let mut drawn = Vec::new();
+    for (name, part, mesh) in parts.iter(world) {
+        // Türen und das Gelände kommen nicht aus der Graubox.
+        if matches!(part.look, Look::Door | Look::Ground) {
+            continue;
+        }
+        let mesh = meshes.get(&mesh.0).unwrap();
+        let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+        let points = points.as_float3().unwrap();
+        for (quad, uvs) in points.chunks(4).zip(uvs(mesh).chunks(4)) {
+            assert!(uvs.iter().all(|uv| *uv == uvs[0]), "{name}");
+            drawn.push(key(quad, uvs[0]));
+        }
+    }
+    let walls = solid.iter().flat_map(|b| drawn_faces(b, &spaces, &solid));
+    let panes = panes(&gb);
+    let glass = panes.iter().flat_map(|b| lit_faces(b, &spaces));
+    let quad = |f: LitFace| {
+        key(
+            &f.quad.map(|c| c.map(mm_to_meters)),
+            map.uv(f.place, f.facing),
+        )
+    };
+    let mut want: Vec<_> = walls.chain(glass).map(quad).collect();
+    want.sort_unstable();
+    drawn.sort_unstable();
+    assert!(want.len() > 5_000, "{}", want.len());
+    assert!(drawn == want, "{} statt {}", drawn.len(), want.len());
 }
 
 /// Möbel, Leisten, Zargen und Blätter liegen im Licht des Raums, in dem sie stehen.
