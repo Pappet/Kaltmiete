@@ -221,7 +221,7 @@ mod tests {
     /// Größen des ausgelieferten Contents (Größentabelle im Projektplan).
     #[test]
     fn shipped_goods_have_their_sizes() {
-        use ItemSize::{Medium, Small};
+        use ItemSize::{Large, Medium, Small};
         let sizes: Vec<_> = fixture()
             .goods
             .values()
@@ -234,7 +234,7 @@ mod tests {
             ("groceries", None),
             ("snack", Some(Small)),
             ("spare_parts", Some(Medium)),
-            ("tools", None),
+            ("tools", Some(Large)),
         ];
         assert_eq!(sizes, expected.map(|(id, size)| (id.to_owned(), size)));
     }

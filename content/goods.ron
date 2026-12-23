@@ -73,6 +73,7 @@ GoodsFile(
             price: 1500,
             purchase_price: 900,
             gains: {},
+            size: Some(Large), // Werkzeugkasten: nur in der Hand
         ),
         Good(
             id: "spare_parts",
