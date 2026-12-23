@@ -46,7 +46,7 @@ fn round_trip(sim: &SimWorld) -> SimState {
     rmp_serde::from_slice(&bytes(sim)).unwrap()
 }
 
-fn reload(sim: &SimWorld, registry: &Registry) -> SimWorld {
+pub(super) fn reload(sim: &SimWorld, registry: &Registry) -> SimWorld {
     let (loaded, report) = SimWorld::restore(round_trip(sim), registry, None).unwrap();
     assert_eq!(report, LoadReport::default());
     loaded
@@ -63,6 +63,7 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         assert_eq!(a, b);
     }
     let (a, b) = (a.world(), b.world());
+    super::classes::same_presence(a, b);
     same::<Reservations>(a, b);
     same::<Queues>(a, b);
     same::<Joints>(a, b);
@@ -660,6 +661,67 @@ fn changed_definitions_abort_their_users() {
     registry.interactions.get_mut("tv.watch").unwrap().name = "Glotzen".into();
     let (_, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
     assert_eq!(report, LoadReport::default());
+}
+
+/// Kann ein Typ erst nach dem Speichern ausfallen und führt er einen neuen
+/// Zustand, bekommen seine Objekte beides; umgekehrt endet der Zufall.
+#[test]
+fn objects_follow_their_type() {
+    let (_, mut sim) = mini();
+    sim.run_until(SimTime::at(0, 12, 0), true);
+    let state_of = |sim: &SimWorld, key: &str| {
+        let world = sim.world();
+        let entity = world.resource::<ObjectIndex>().0[&object_id("mini", key)];
+        world.get::<ObjectState>(entity).unwrap().clone()
+    };
+    assert!(state_of(&sim, "a_flat_1_tv").wear_rng.is_none());
+    assert!(state_of(&sim, "a_flat_1_faucet").wear_rng.is_some());
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    let faucet = registry.objects["faucet"].wear;
+    let tv = registry.objects.get_mut("tv").unwrap();
+    tv.wear = faucet;
+    tv.state.insert("staub".into(), StateValue::Int(3));
+    registry.objects.get_mut("faucet").unwrap().wear = Default::default();
+    let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
+    let updated: BTreeSet<&str> = report
+        .corrections
+        .iter()
+        .map(|c| match c {
+            Correction::ObjectUpdated { type_id, .. } => type_id.as_str(),
+            other => panic!("{other}"),
+        })
+        .collect();
+    assert_eq!(updated, BTreeSet::from(["faucet", "tv"]));
+    let tv = state_of(&loaded, "a_flat_1_tv");
+    assert!(tv.wear_rng.is_some());
+    assert_eq!(tv.values["staub"], StateValue::Int(3));
+    assert!(state_of(&loaded, "a_flat_1_faucet").wear_rng.is_none());
+    runs_on(&loaded, &registry);
+}
+
+/// Eine geänderte Definition kostet weder den Handwerker einen Versuch noch
+/// jemanden eine Anfahrt.
+#[test]
+fn changed_craft_job_is_free() {
+    let (_, mut sim) = mini();
+    let bed = object_id("mini", "b_flat_5_bed_1");
+    assert!(sim.fail_object_for_test(bed));
+    run_until_found(&mut sim, |world| {
+        let mut jobs = world.resource::<CraftJobs>().active.values();
+        jobs.any(|j| matches!(j.status, crate::craft::JobStatus::Underway { .. }))
+            .then_some(())
+    });
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    registry.tasks.get_mut("craft.job").unwrap().name = "Anders".into();
+    let before = sim.craft_jobs().for_object(bed).unwrap().clone();
+    let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
+    assert_eq!(aborted(&report), [before.status.agent().unwrap()]);
+    let after = loaded.craft_jobs().for_object(bed).unwrap();
+    assert_eq!(after.attempts, before.attempts);
+    assert_eq!(after.status, crate::craft::JobStatus::Queued);
+    assert_eq!(loaded.craft_jobs().counters.call_outs, 0);
+    assert_eq!(loaded.ledger(), sim.ledger());
+    runs_on(&loaded, &registry);
 }
 
 /// Was das Laden nicht richten kann, nennt der Fehler beim Namen.

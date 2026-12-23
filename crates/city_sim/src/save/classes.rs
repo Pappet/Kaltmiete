@@ -9,7 +9,8 @@
 //! - [`Class::Omitted`]: Debug-Daten, Statistik, Testhaken. Nichts entscheidet
 //!   danach.
 
-use super::tests::{busy_days, mini};
+use super::tests::{busy_days, mini, reload};
+use bevy_ecs::prelude::World;
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -141,6 +142,65 @@ fn types_in_the_source_are_classified() {
     assert!(missing.is_empty(), "{HINT}: {missing:?}");
     let gone: Vec<_> = known.iter().filter(|n| !found.contains_key(*n)).collect();
     assert!(gone.is_empty(), "steht nur noch in der Tabelle: {gone:?}");
+}
+
+/// Was in der Tabelle als gespeichert oder abgeleitet steht, ist nach dem Laden
+/// auch da: gleich viele Entities je Komponente, dieselben Ressourcen.
+pub(super) fn same_presence(before: &World, after: &World) {
+    let count = |world: &World, type_id| {
+        let Some(id) = world.components().get_id(type_id) else {
+            return (0, false);
+        };
+        let holders = world.archetypes().iter().filter(|a| a.contains(id));
+        let entities: usize = holders.map(|a| a.len() as usize).sum();
+        (entities, world.contains_resource_by_id(id))
+    };
+    for entry in table().iter().filter(|e| e.class != Class::Omitted) {
+        let [had, has] = [before, after].map(|w| count(w, entry.type_id));
+        assert_eq!(
+            has,
+            had,
+            "`{}` ist nach dem Laden nicht wieder da (Zahl der Entities, Ressource). {}",
+            entry.name,
+            match entry.class {
+                Class::Saved =>
+                    "In `save.rs` speichern: Komponente als Feld von `SavedAgent` oder \
+                     `SavedObject`, Ressource als Feld von `SimState`",
+                _ => "In `SimWorld::restore` neu bauen (`derive_district` oder `fill`)",
+            }
+        );
+    }
+}
+
+/// Gespeicherte Komponenten, die nur für Augenblicke oder nur mit Navigation
+/// bestehen; `rare_state_survives` und `city_headless` prüfen sie.
+const FLEETING: [&str; 3] = ["Inbox", "Interrupted", "Body"];
+
+/// In der vollen Testwelt kommt alles Gespeicherte wirklich vor, sonst liefe
+/// [`same_presence`] für einen neuen Typ leer.
+#[test]
+fn saved_types_occur_and_survive() {
+    let (registry, mut sim) = mini();
+    busy_days(&mut sim);
+    let world = sim.world();
+    let absent: Vec<&str> = table()
+        .iter()
+        .filter(|e| e.class == Class::Saved && !FLEETING.contains(&e.name))
+        .filter(|e| {
+            let id = world.components().get_id(e.type_id).unwrap();
+            let on_entities = world
+                .archetypes()
+                .iter()
+                .any(|a| a.contains(id) && !a.is_empty());
+            !on_entities && !world.contains_resource_by_id(id)
+        })
+        .map(|e| e.name)
+        .collect();
+    assert!(
+        absent.is_empty(),
+        "kommt in `tests::busy_days` nicht vor, dort anlegen: {absent:?}"
+    );
+    same_presence(sim.world(), reload(&sim, &registry).world());
 }
 
 /// Name → Datei aller Typen mit `Component` oder `Resource` im `derive`.

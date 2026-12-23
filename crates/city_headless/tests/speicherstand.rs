@@ -514,6 +514,43 @@ fn messung() {
     }
 }
 
+/// Das Szenario setzt Startwerte für Objekte, die der Content nicht mehr hat:
+/// Laden berichtigt das, statt am Szenario zu scheitern.
+#[test]
+fn scenario_objects_may_be_gone() {
+    let dir = TempDir::new("szenario");
+    std::fs::create_dir_all(dir.0.join("districts")).unwrap();
+    let case = Case::file("maengel_7_tage.ron");
+    let key = case.scenario.objects.keys().next().unwrap().clone();
+    for sub in ["", "districts/"] {
+        for entry in std::fs::read_dir(root().join("content").join(sub)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "ron") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let keep = |l: &&str| !l.contains(&format!("PlacedObjectDef(id: \"{key}\""));
+                let text: Vec<&str> = text.lines().filter(keep).collect();
+                let name = path.file_name().unwrap();
+                std::fs::write(dir.0.join(sub).join(name), text.join("\n")).unwrap();
+            }
+        }
+    }
+    let mut sim = case.start();
+    sim.run_until(SimTime::at(0, 5, 0), true);
+    let (header, game) = SavedGame::read(case.save(&mut sim).as_slice()).unwrap();
+    let mut changed = Registry::load_dir(&dir.0).unwrap();
+    assert!(
+        case.scenario
+            .apply(&mut Registry::load_dir(&dir.0).unwrap())
+            .is_err()
+    );
+    let loaded = load(header, game, &mut changed, 0).unwrap();
+    let object = city_sim::object_id("mini", &key);
+    assert!(loaded.report.corrections.iter().any(
+        |c| matches!(c, city_sim::Correction::ObjectRemoved { object: o, .. } if *o == object)
+    ));
+    assert!(!loaded.is_broken());
+}
+
 #[test]
 fn command_line_errors() {
     let dir = TempDir::new("errors");
@@ -531,6 +568,7 @@ fn command_line_errors() {
         (vec!["--load", &foreign], "keine Speicherstand-Datei"),
         (vec!["--load", &missing], "fehlt/stand.kalt"),
         (vec!["--save", &missing], "fehlt/stand.kalt"),
+        (vec!["--days", "0", "--save", &save], "ohne Spieltag"),
         (
             vec!["--save", &save, "--perf", "days"],
             "--perf schreibt keine Spielstände",

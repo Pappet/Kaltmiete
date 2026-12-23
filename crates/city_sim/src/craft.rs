@@ -1340,6 +1340,31 @@ pub(crate) fn note_abort(
     requeue_aborted(world, agent, task, Some(reason));
 }
 
+/// Der Task von `agent` bricht gleich ab, weil sich beim Laden eines
+/// Speicherstands (Notiz 0051) seine Definition geändert hat. Daran ist niemand
+/// schuld: Sein Auftrag als Handwerker geht ohne Fehlversuch zurück in die
+/// Schlange, seine Aufträge als Auftraggeber enden ohne Anfahrt.
+pub(crate) fn release_before_abort(world: &mut World, agent: AgentId, now: SimTime) {
+    let jobs = world.resource::<CraftJobs>();
+    let own = jobs.by_agent.get(&agent).copied().filter(|id| {
+        let job = jobs.active.get(id);
+        job.is_some_and(|j| matches!(j.status, JobStatus::Underway { .. }))
+    });
+    let ordered: Vec<JobId> = jobs
+        .active
+        .values()
+        .filter(|j| j.origin == JobOrigin::Task(agent))
+        .map(|j| j.id)
+        .collect();
+    if let Some(id) = own {
+        world.resource_mut::<CraftJobs>().counters.requeued += 1;
+        requeue(world, id, RequeueCause::TaskAborted, false, now);
+    }
+    for id in ordered {
+        cancel_stale(world, id, now);
+    }
+}
+
 /// Aus `drop_task`, dem gemeinsamen Ausgang (7.3): Endet `craft.job`, während
 /// der Auftrag noch `Underway` ist, geht er zurück in die Schlange
 /// (`attempts + 1`). Nach der Reparatur gibt es keinen Auftrag mehr.

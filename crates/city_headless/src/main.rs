@@ -298,20 +298,24 @@ fn run_load(path: &str, args: &Args) -> ExitCode {
         for correction in &loaded.report.corrections {
             eprintln!("Ladebericht: {correction}");
         }
-        let broken = loaded.same_content && !loaded.same_hash;
-        if broken {
-            eprintln!("Fehler: Der Zustands-Hash ist nach dem Laden ein anderer als gespeichert");
+        if loaded.is_broken() {
+            // Nicht weiterrechnen: Sonst überschriebe ein Stand mit Verlust gute.
+            return Ok(None);
         }
         let days = args.days.unwrap_or(loaded.scenario.days);
         let days = continue_run(loaded, days, checksum, args.targets.clone())?;
-        Ok::<_, String>((days, broken))
+        Ok::<_, String>(Some(days))
     })();
     match result {
-        Ok((days, broken)) => {
+        Ok(None) => {
+            eprintln!("Fehler: Der Zustands-Hash ist nach dem Laden ein anderer als gespeichert");
+            ExitCode::FAILURE
+        }
+        Ok(Some(days)) => {
             for d in &days {
                 print_day(d.day, &d.hash, d.schedule_runs);
             }
-            ExitCode::from(u8::from(broken))
+            ExitCode::SUCCESS
         }
         Err(e) => {
             eprintln!("Fehler: {e}");

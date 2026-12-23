@@ -60,6 +60,18 @@ Determinismus-Regeln schon heute zu.
 - **Zur Laufzeit:** Der Kopf trägt den Zustands-Hash beim Speichern. Weicht er
   nach dem Laden bei gleichem Content ab, steht das im Ladebericht.
 
+### Neuen Zustand anmelden
+
+1. Typ in `save/classes.rs` eintragen: gespeichert, abgeleitet oder ausgelassen.
+2. Gespeichert: Komponente als Feld in `SavedAgent` (oder `SavedObject`),
+   Ressource als Feld in `SimState`; in `snapshot` schreiben, in `fill` bzw.
+   `restore_agent` setzen. Abgeleitet: in `restore` neu bauen. Indizes in einer
+   gespeicherten Ressource bekommen ein Paar `saved()`/`restored()`.
+3. Neue Typen und Felder in `save/relink.rs` aufzählen; ohne das übersetzt es
+   nicht.
+4. In `save::tests::busy_days` so anlegen, dass der Zustand vorkommt. Der Test
+   zählt danach je Typ die Entities vor und nach dem Laden.
+
 ### Verweise
 
 - Agenten, Objekte, Haushalte, Posten, Defekte und Aufträge haben stabile IDs und
@@ -126,7 +138,14 @@ immer, was der Stand braucht:
   Defekt. Behält es die ID eines anderen, ist jener Verweis vorher schon getilgt.
 - **Geänderter oder fehlender Task, Interaktion:** Der Stand trägt eine Prüfsumme
   jeder Definition, die gerade läuft. Weicht sie ab, bricht der Task ab. Eine
-  Schrittnummer in einer geänderten Folge hätte sonst eine andere Bedeutung.
+  Schrittnummer in einer geänderten Folge hätte sonst eine andere Bedeutung. Ein
+  laufender Auftrag kostet dabei weder Versuch noch Anfahrt. Die Prüfsumme entsteht
+  aus der Debug-Ausgabe: Auch ein neues **Feld** in `TaskDef` oder `Interaction`
+  bricht beim ersten Laden danach laufende Tasks ab. Von Objekttypen zählen nur
+  Slots und Interaktionen.
+- **Objekttyp mit neuem Zustand oder geändertem Verschleiß:** Fehlende Zustände
+  bekommen ihren Startwert, der eigene Zufall folgt derselben Regel wie beim
+  Aufstellen.
 - **Alles andere** (Ort, Rolle, Ware, Bedürfnis, Betrieb oder Eigentümer fehlt oder
   ist neu): Laden scheitert mit einer Liste dessen, was nicht passt. Ein neuer Ort,
   den der Stand nicht nennt, stört nicht. Der
@@ -162,6 +181,10 @@ Jede Korrektur steht im Ladebericht. Ohne Änderung am Content gibt es keine.
   Lücken; Rundreise über die Kommandozeile mit Kopien und Last-Agenten.
 - **Verschobene Orte:** Laden mit einem zusätzlichen Viertel vor dem ersten,
   weiterrechnen, zurückübersetzen, vergleichen.
+
+**Gemessen** (Release, Cloud-Container mit 4 Kernen, Tag 4 um 10:00, ohne das
+Schreiben auf den Datenträger): Mini-Viertel 13 KB, 0,8 ms zum Schreiben (mit
+Zustands-Hash), 2,0 ms zum Laden. Zehn Kopien 101 KB, 7,6 ms und 14,3 ms.
 
 ## Alternativen
 

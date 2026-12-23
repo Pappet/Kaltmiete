@@ -28,6 +28,10 @@ pub const MAGIC: [u8; 4] = *b"KALT";
 /// Version 1 noch ändern (Notiz 0051).
 pub const SAVE_VERSION: u32 = 1;
 
+/// So groß darf ein Stand entpackt sein. Zehn Kopien des Mini-Viertels brauchen
+/// wenige MiB; eine kaputte oder fremde Datei soll nicht den Speicher füllen.
+pub const MAX_BYTES: u64 = 256 * 1024 * 1024;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SaveHeader {
     pub game_version: String,
@@ -47,6 +51,8 @@ pub enum SaveError {
     TooNew(u32),
     #[error("Speicherstand-Version {0} gibt es nicht")]
     UnknownVersion(u32),
+    #[error("Speicherstand ist entpackt größer als {MAX_BYTES} Byte")]
+    TooLarge,
     #[error("E/A-Fehler: {0}")]
     Io(#[from] std::io::Error),
     #[error("Kodierfehler: {0}")]
@@ -102,7 +108,11 @@ fn read_document(mut input: impl Read) -> Result<Vec<u8>, SaveError> {
         unknown => return Err(SaveError::UnknownVersion(unknown)),
     }
     let mut bytes = Vec::new();
-    zstd::Decoder::new(input)?.read_to_end(&mut bytes)?;
+    let mut decoder = zstd::Decoder::new(input)?.take(MAX_BYTES + 1);
+    decoder.read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(SaveError::TooLarge);
+    }
     Ok(bytes)
 }
 
@@ -221,6 +231,17 @@ mod tests {
         };
         assert!(matches!(with(SAVE_VERSION + 1), SaveError::TooNew(2)));
         assert!(matches!(with(0), SaveError::UnknownVersion(0)));
+    }
+
+    /// Eine kleine Datei, die sich auf mehr als erlaubt entpackt.
+    #[test]
+    fn huge_content_is_refused() {
+        let mut file = [&MAGIC[..], &SAVE_VERSION.to_le_bytes()].concat();
+        let zeros = std::io::repeat(0).take(MAX_BYTES + 1);
+        zstd::stream::copy_encode(zeros, &mut file, 1).unwrap();
+        assert!(file.len() < 100_000);
+        let error = read_header(file.as_slice()).unwrap_err();
+        assert!(matches!(error, SaveError::TooLarge), "{error}");
     }
 
     /// Kein gekipptes Bit und keine Kürzung führt unbemerkt zu anderem Inhalt.

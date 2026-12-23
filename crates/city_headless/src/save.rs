@@ -10,6 +10,7 @@ use city_save::file::{Autosaves, write_atomic};
 use city_save::game::{SavedGame, Setup};
 use city_save::{SaveError, SaveHeader};
 use city_sim::{LoadReport, SimWorld, autosave_tick};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 /// Wohin ein Lauf seine Stände schreibt.
@@ -111,6 +112,9 @@ pub fn run_saving(
     content_checksum: u64,
     targets: Targets,
 ) -> Result<Report, String> {
+    if config.days == 0 {
+        return Err("ohne Spieltag gibt es keinen Stand zu schreiben".into());
+    }
     let end = SimTime::at(config.days, 0, 0);
     let mut saver = Saver::new(targets, setup, content_checksum, SimTime::ZERO, end);
     let report = run_with_hook(config, registry, |sim| saver.after_step(sim))?;
@@ -131,6 +135,14 @@ pub struct Loaded {
     pub same_hash: bool,
 }
 
+impl Loaded {
+    /// Ohne Änderung und ohne Korrektur ein anderer Hash: Das Laden hat Zustand
+    /// verloren.
+    pub fn is_broken(&self) -> bool {
+        self.same_content && self.report.corrections.is_empty() && !self.same_hash
+    }
+}
+
 /// Baut die Welt aus einem Spielstand. `registry` ist der frisch geladene
 /// Content, `content_checksum` seine Prüfsumme; das Szenario aus dem Stand wird
 /// hier angewendet.
@@ -145,7 +157,9 @@ pub fn load(
         .ok_or_else(|| format!("unbekannte Navigation `{}`", setup.nav))?;
     let scenario: ScenarioDef = serde_json::from_value(setup.scenario.clone())
         .map_err(|e| format!("Szenario unlesbar: {e}"))?;
-    scenario.apply(registry).map_err(|e| e.to_string())?;
+    without_missing_objects(&scenario, registry)
+        .apply(registry)
+        .map_err(|e| e.to_string())?;
     let nav = match nav {
         NavMode::Off => None,
         NavMode::Grid => Some(grid_nav(registry, &scenario.districts())?),
@@ -160,6 +174,19 @@ pub fn load(
         setup,
         scenario,
     })
+}
+
+/// Das Szenario ohne Startwerte für Objekte, die es nicht mehr gibt.
+/// [`ScenarioDef::apply`] lehnte sie ab, bevor das Laden sie berichtigen kann.
+fn without_missing_objects(scenario: &ScenarioDef, registry: &Registry) -> ScenarioDef {
+    let mut scenario = scenario.clone();
+    if let Some(layout) = registry.district_layout(&scenario.district) {
+        let present: BTreeSet<&str> = layout.placed_objects().iter().map(|o| &*o.key).collect();
+        scenario
+            .objects
+            .retain(|object, _| present.contains(object.as_str()));
+    }
+    scenario
 }
 
 /// Ende eines Spieltags in einem geladenen Lauf.

@@ -838,21 +838,23 @@ impl SimWorld {
             .get(type_id)
             .cloned()
             .ok_or_else(|| InteractionError::UnknownObjectType(type_id.to_owned()))?;
-        let can_fail = self
-            .world
-            .resource::<crate::maintenance::WearCatalog>()
-            .0
-            .get(type_id)
-            .is_some_and(crate::maintenance::WearSpec::can_fail);
-        let owned = self
-            .world
-            .resource::<crate::maintenance::OwnerDirectory>()
-            .owner_of(place)
-            .is_some();
-        let rng = (can_fail && owned).then(|| object_rng(self.world.resource::<WorldSeed>().0, id));
+        let rng = self
+            .has_wear_rng(type_id, place)
+            .then(|| object_rng(self.seed(), id));
         let state = ObjectState::new(&def, start, rng);
         let type_id = def.id;
         Ok(self.insert_object(SmartObject { id, type_id, place }, state))
+    }
+
+    /// Bekommt ein Objekt dieses Typs an diesem Ort einen eigenen Zufall
+    /// (`ObjectState::wear_rng`)? Nur, wenn der Typ ausfallen kann und der Ort ein
+    /// Eigentümerkonto hat.
+    pub(crate) fn has_wear_rng(&self, type_id: &str, place: PlaceId) -> bool {
+        let wear = &self.world.resource::<crate::maintenance::WearCatalog>().0;
+        let owners = self.world.resource::<crate::maintenance::OwnerDirectory>();
+        wear.get(type_id)
+            .is_some_and(crate::maintenance::WearSpec::can_fail)
+            && owners.owner_of(place).is_some()
     }
 
     /// Stellt ein Objekt mit fertigem Zustand auf und trägt es in alle Indizes

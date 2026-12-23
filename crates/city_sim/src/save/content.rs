@@ -15,7 +15,7 @@ use crate::ai::PlaceIndex;
 use crate::business::{BusinessCatalog, Businesses};
 use crate::climate::RoomClimate;
 use crate::day_plan::RoleCatalog;
-use crate::determinism::fingerprint;
+use crate::determinism::{fingerprint, object_rng};
 use crate::economy::{AccountId, Ledger, plan_accounts};
 use crate::events::{CallKey, Calls, Inbox, Interrupted, withdraw};
 use crate::execution::{AbortReason, CurrentTask, TaskPhase, abort_task};
@@ -24,8 +24,8 @@ use crate::intents::SimInputs;
 use crate::joint::{Joints, leave_joint};
 use crate::maintenance::{FailureOrigin, WearSlots, register_failure, wear_slot};
 use crate::objects::{
-    ActiveInteraction, ObjectCatalog, ObjectIndex, ObjectStart, ObjectsByPlace, SmartObject,
-    cancel_interaction,
+    ActiveInteraction, ObjectCatalog, ObjectIndex, ObjectStart, ObjectState, ObjectsByPlace,
+    SmartObject, cancel_interaction,
 };
 use crate::population::{GENERATED_ID_BIT, object_id};
 use crate::queues::{Queues, settle_queues};
@@ -34,7 +34,7 @@ use crate::scheduler::AgentIndex;
 use crate::tasks::{Binding, TaskCatalog};
 use crate::world::{Clock, Districts, SimWorld};
 use bevy_ecs::prelude::*;
-use city_content::Registry;
+use city_content::{ObjectType, Registry};
 use city_core::{AgentId, ItemId, ObjectId, PlaceId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -68,6 +68,9 @@ pub enum Correction {
     /// So viele Agenten verloren ihren Körper, weil die Navigation fehlt oder
     /// eine andere ist. Am Ablauf ändert das nichts.
     BodiesDropped { count: usize },
+    /// Der Objekttyp führt neue Zustände oder kann jetzt ausfallen (oder nicht
+    /// mehr); das Objekt ist angepasst.
+    ObjectUpdated { object: ObjectId, type_id: String },
 }
 
 impl fmt::Display for Correction {
@@ -93,6 +96,9 @@ impl fmt::Display for Correction {
             Self::TaskAborted { agent, task } => write!(f, "{agent}: `{task}` abgebrochen"),
             Self::BodiesDropped { count } => {
                 write!(f, "{count} Körper entfernt, andere oder keine Navigation")
+            }
+            Self::ObjectUpdated { object, type_id } => {
+                write!(f, "{object}: Zustand an den Typ `{type_id}` angepasst")
             }
         }
     }
@@ -271,7 +277,12 @@ fn bound_objects<'a>(
 fn definition(world: &World, key: &str) -> Option<u64> {
     let catalog = world.resource::<ObjectCatalog>();
     if let Some(id) = key.strip_prefix("typ:") {
-        return catalog.objects.get(id).map(fingerprint);
+        // Nur, woran ein laufender Task hängt. Name, Verschleiß oder Größe
+        // dürfen sich ändern, ohne jemanden zu wecken.
+        return catalog.objects.get(id).map(|def| {
+            let slots: Vec<_> = def.slots.iter().map(|s| (&s.id, s.binding)).collect();
+            fingerprint(&(slots, &def.interactions))
+        });
     }
     let id = key.strip_prefix("task:")?;
     let task = world.resource::<TaskCatalog>().tasks.get(id);
@@ -360,6 +371,14 @@ pub(super) fn correct(
         .cloned()
         .collect();
     let lost_ids: BTreeSet<ObjectId> = lost.iter().map(|o| o.id).collect();
+    let outdated: Vec<(ObjectId, Entity)> = world
+        .resource::<ObjectIndex>()
+        .0
+        .iter()
+        .filter(|(id, _)| !lost_ids.contains(id))
+        .map(|(&id, &entity)| (id, entity))
+        .filter(|&(_, entity)| is_outdated(sim, entity))
+        .collect();
     let index = &world.resource::<ObjectIndex>().0;
     let new: Vec<(ObjectId, Placed)> = placed
         .into_iter()
@@ -370,6 +389,9 @@ pub(super) fn correct(
         .filter(|&(key, &sum)| definition(world, key) != Some(sum))
         .map(|(key, _)| key.clone())
         .collect();
+    for (object, entity) in outdated {
+        report.corrections.push(update_object(sim, object, entity));
+    }
     if lost.is_empty() && new.is_empty() && changed.is_empty() {
         return;
     }
@@ -396,6 +418,7 @@ pub(super) fn correct(
         crate::craft::on_repaired(world, None, object.id, now);
     }
     for (id, entity, task) in users {
+        crate::craft::release_before_abort(world, id, now);
         match world.get::<CurrentTask>(entity).cloned() {
             Some(task) => abort_task(world, id, entity, &task, AbortReason::Interrupted),
             // Ohne Task (Spieler) nur die Interaktion.
@@ -432,6 +455,48 @@ pub(super) fn correct(
         });
     }
     settle_queues(sim.world_mut());
+}
+
+/// Typ und Zustandsteil eines Objekts, dazu ob es einen eigenen Zufall braucht.
+fn object_parts(sim: &SimWorld, entity: Entity) -> Option<(&ObjectType, &ObjectState, bool)> {
+    let world = sim.world();
+    let object = world.get::<SmartObject>(entity)?;
+    let catalog = world.resource::<ObjectCatalog>();
+    Some((
+        catalog.objects.get(&object.type_id)?,
+        world.get::<ObjectState>(entity)?,
+        sim.has_wear_rng(&object.type_id, object.place),
+    ))
+}
+
+/// Führt der Typ Zustände, die dem Objekt fehlen, oder passt sein eigener Zufall
+/// nicht zur Regel des Aufstellens?
+fn is_outdated(sim: &SimWorld, entity: Entity) -> bool {
+    object_parts(sim, entity).is_some_and(|(def, state, wears_out)| {
+        state.wear_rng.is_some() != wears_out
+            || def.state.keys().any(|key| !state.values.contains_key(key))
+    })
+}
+
+/// Ergänzt fehlende Zustände mit ihrem Startwert und richtet den Zufall ein.
+/// Zustände, die der Typ nicht mehr führt, bleiben stehen.
+fn update_object(sim: &mut SimWorld, object: ObjectId, entity: Entity) -> Correction {
+    let (def, _, wears_out) = object_parts(sim, entity).expect("gerade geprüft");
+    let (type_id, defaults) = (def.id.clone(), def.state.clone());
+    let seed = sim.seed();
+    let mut state = sim
+        .world_mut()
+        .get_mut::<ObjectState>(entity)
+        .expect("gerade geprüft");
+    for (key, value) in defaults {
+        state.values.entry(key).or_insert(value);
+    }
+    if !wears_out {
+        state.wear_rng = None;
+    } else if state.wear_rng.is_none() {
+        state.wear_rng = Some(object_rng(seed, object));
+    }
+    Correction::ObjectUpdated { object, type_id }
 }
 
 /// Rufe, eingereihte Ereignisse und Marken zu verschwundenen Objekten oder
