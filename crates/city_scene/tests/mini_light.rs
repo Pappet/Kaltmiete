@@ -220,7 +220,9 @@ fn licht_folgt_der_position() {
 
 /// Ein Tag lang, alle zwei Minuten, in LOD 2 und mit allen in LOD 0: Jede
 /// Kapsel steht in einem Ort des Viertels, und zwar in dem, woher sie kommt,
-/// oder dem nächsten. Wer in der Außenwelt ist, macht nirgends Licht.
+/// oder dem nächsten. In LOD 0 darf es auch ein Nachbarort sein: Nach einem
+/// Abbruch unterwegs steht der Körper noch dort, `place` ist schon wieder der
+/// Ausgangsort. Wer in der Außenwelt ist, macht nirgends Licht.
 #[test]
 fn jede_kapsel_steht_in_einem_ort() {
     let mini = Mini::new();
@@ -247,8 +249,9 @@ fn jede_kapsel_steht_in_einem_ort() {
                     _ => vec![v.place],
                 };
                 travelling += usize::from(near.len() == 2);
+                let next_door = full && mini.layout.edge(v.place, here).is_some();
                 assert!(
-                    near.contains(&here),
+                    near.contains(&here) || next_door,
                     "{} {}: {here:?} statt {near:?}",
                     s.clock,
                     v.label
