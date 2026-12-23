@@ -176,6 +176,7 @@ Alle vier sind **vorläufig**, siehe Fragen.
    bis zu 1 m. Empfehlung: im Fenster ansehen, dann entscheiden.
 7. **Verweigerte Tür:** Der Körper geht hinein und kehrt um, weil die Simulation den
    Zutritt erst bei der Ankunft prüft. Das bleibt bis 3.8 so. Empfehlung: ja.
+   **Seit #158** hält er vor der Tür (Nachtrag in Notiz 0037).
 8. **Soll auch heimgehen, wer nach dem Abbruch ohne Slot wartet?** Vorläufig nein, er
    ist nicht untätig (siehe Grenzen). Empfehlung: so lassen.
 

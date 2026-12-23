@@ -358,3 +358,49 @@ Schwelle, geringere bis hohe Last):
   hindurch.
 - **Offen, Frage an Peter:** die drei vorläufigen Lesarten oben und die Abnahme
   der Bilder.
+
+## Nachtrag: Abgewiesene kehren vor der Tür um (Issue #158)
+
+Die Simulation prüft den Zutritt erst am Ende der Kante. Der Körper war dann
+schon durch die Tür und drehte drinnen um.
+
+**Ankunft und Ablauf bleiben gleich LOD 2.** Die Simulation ändert sich nicht.
+Nur der Körper fragt früher: Auf den letzten 0,6 m vor einer Tür macht er in jedem
+Tick dieselbe Prüfung wie die Ankunft, mit deren Uhrzeit (`leg_arrival`). So
+entscheidet er auch dann wie die Simulation, wenn der Laden dazwischen öffnet oder
+schließt.
+
+- **Abgewiesen:** Der Weg endet vor der Tür. Der Körper steht dort, bis die
+  Simulation die Kante abbricht oder umleitet, und geht dann von dort los.
+- **Doch noch offen:** Er geht weiter, auch wenn die Tür erst im Tick der Ankunft
+  aufgeht (`enter_after_all`). Dafür gilt die Tempo-Klemme, er kommt also später an.
+- **Tür geht hinter ihm zu:** Er ist schon drin und kehrt wie bisher dort um
+  (`eintritt_verweigert`). Das lässt sich ohne Vorwissen nicht vermeiden.
+- **Gilt für Türen und Durchgänge.** Auf Treppen, Gehwegen und in LOD 2 bleibt es,
+  wie es war.
+- **Zustand:** nichts Neues im `Body`. Der Hash ändert sich nur in Läufen mit
+  LOD 0, in denen jemand abgewiesen wird. `NavStats::turned_away` zählt mit.
+
+**Ansicht:** Das Blatt bleibt für Abgewiesene zu, auch während sie sich abwenden,
+bis sie das Feld vor der Tür verlassen. Für alle anderen öffnet es wie bisher. Wer
+davor wartet, blickt auf die Tür.
+
+**Vorläufig, Frage an Peter:**
+
+- **Abstand:** Er hält 0,48 bis 0,6 m vor der Mitte der Tür. Empfehlung: so lassen.
+- **Wartezeit:** Er steht so lange davor, wie der Weg von der Tür zum Ziel gedauert
+  hätte: gemessen 1,0 / 1,7 / 6,1 s bei 1× (min / Median / max, Test
+  `abgewiesen_bleibt_draussen`). Kürzer ginge nur, wenn die Simulation früher
+  abbräche; dann änderten sich alle Hashes. Empfehlung: so lassen.
+
+**Verworfen:** den Zutritt in der Simulation an der Tür prüfen (ändert Ankünfte und
+Haupt-Hashes); beim Aufbruch entscheiden (die Sperre kommt meist erst unterwegs).
+
+**Häufigkeit:** In drei ungestörten Tagen mit allen Bewohnern in LOD 0 (Seed 1) wird
+niemand abgewiesen, denn schon die Aktionswahl prüft die Uhrzeit der Ankunft. Es
+passiert nur, wenn unterwegs etwas zugeht.
+
+**Grenzen:** Geht dieselbe Tür für einen anderen auf, steht der Abgewiesene vor der
+offenen Tür, und ein Drehblatt kann durch ihn schwingen. Geht sie auf seinen letzten
+0,6 m zu, hält er auf der Stelle, auch in der Zarge. Wer erst hinter der Tür
+in LOD 0 aufsteigt, beginnt dort, wo LOD 2 ihn zeigte, also drinnen.
