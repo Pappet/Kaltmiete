@@ -269,6 +269,86 @@ fn tag_mit_eingaben() {
     assert_eq!(events, full.drain_player_events());
     assert_eq!(events, nav.drain_player_events());
 
+    assert_replay(&day, end, full.state_hash());
+}
+
+/// Ein Einkauf mit Eingaben: nehmen, anstehen, bezahlen, zu Hause aktiv einräumen;
+/// danach mit unbezahlter Ware hinaus. Ohne und mit Ereignissprung, mit Navigation
+/// und nachgespielt gleich.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn einkauf_mit_eingaben() {
+    let registry = registry();
+    let places = nav_places(&registry);
+    let layout = registry.district_layout("mini").unwrap();
+    let stand = |key: &str, yaw: f32| {
+        let id = layout.place_id(key).unwrap();
+        let position = eye_in(places.iter().find(|p| p.place == id).unwrap());
+        Intent::PlayerPose {
+            position,
+            yaw,
+            pitch: 0.0,
+        }
+    };
+    let choose = |key: &str, interaction: &str| Intent::ChooseInteraction {
+        object: city_sim::population::object_id("mini", key),
+        interaction: interaction.into(),
+    };
+    let at = |hour, minute| SimTime::at(0, hour, minute);
+    let day = [
+        (at(12, 0), stand("kiosk_shop", 0.0)),
+        (at(12, 0), choose("kiosk_display_1", "goods.take_groceries")),
+        (at(12, 1), choose("kiosk_display_1", "goods.take_snack")),
+        (at(12, 2), choose("kiosk_counter_1", "checkout.pay")),
+        // Umsehen hält den Platz.
+        (at(12, 6), stand("kiosk_shop", 0.5)),
+        (at(12, 10), stand("kiosk_shop", 1.0)),
+        (at(13, 0), stand("a_flat_2_room", 0.0)),
+        (at(13, 0), choose("a_flat_2_fridge", "pantry.store")),
+        (
+            at(13, 0) + 10,
+            Intent::CompleteInteraction {
+                quality: 0.9,
+                elapsed: 40,
+            },
+        ),
+        (at(14, 0), stand("kiosk_shop", 0.0)),
+        (at(14, 0), choose("kiosk_display_1", "goods.take_snack")),
+        (at(14, 2), stand("main_street", 0.0)),
+    ];
+    let end = at(14, 30);
+    let run = |nav: NavMode, fast: bool| {
+        let mut sim = world(&registry, nav, true);
+        for (tick, intent) in &day {
+            sim.push_intent(*tick, intent.clone()).unwrap();
+        }
+        sim.run_until(end, fast);
+        sim
+    };
+    let mut full = run(NavMode::Off, false);
+    let mut fast = run(NavMode::Off, true);
+    let mut nav = run(NavMode::Grid, true);
+    assert_eq!(full.state_hash(), fast.state_hash());
+    assert_eq!(full.state_hash_masked(), nav.state_hash_masked());
+    let events = fast.drain_player_events();
+    let count =
+        |want: fn(&PlayerEventKind) -> bool| events.iter().filter(|e| want(&e.kind)).count();
+    assert_eq!(count(|k| matches!(k, PlayerEventKind::Queued { .. })), 1);
+    assert_eq!(count(|k| matches!(k, PlayerEventKind::Started { .. })), 5);
+    assert_eq!(count(|k| matches!(k, PlayerEventKind::Finished)), 5);
+    let last = &events.last().unwrap().kind;
+    assert!(
+        matches!(last, PlayerEventKind::GoodsReturned { good, qty: 1, .. } if good == "snack"),
+        "{events:?}"
+    );
+    assert_eq!(events.len(), 12, "{events:?}");
+    assert_eq!(events, full.drain_player_events());
+    assert_eq!(events, nav.drain_player_events());
+    assert_replay(&day, end, full.state_hash());
+}
+
+/// Das Protokoll der Eingaben ergibt beim Nachspielen denselben Hash.
+fn assert_replay(day: &[(SimTime, Intent)], end: SimTime, hash: u64) {
     let scenario = ScenarioDef {
         player: Some(PlayerStartDef::default()),
         ..ScenarioDef::ad_hoc("mini", 1, 1)
@@ -282,12 +362,12 @@ fn tag_mit_eingaben() {
         start_tick: 0,
     };
     let mut writer = ReplayWriter::new(Vec::new(), &header).unwrap();
-    for (tick, intent) in &day {
+    for (tick, intent) in day {
         writer.intent(*tick, intent).unwrap();
     }
-    writer.hash(end, full.state_hash()).unwrap();
+    writer.hash(end, hash).unwrap();
     let file = writer.finish().unwrap();
-    let report = replay(file.as_slice(), self::registry(), 7).unwrap();
+    let report = replay(file.as_slice(), registry(), 7).unwrap();
     assert_eq!(report.divergence, None);
-    assert_eq!((report.intents, report.hashes), (11, 1));
+    assert_eq!((report.intents, report.hashes), (day.len() as u64, 1));
 }
