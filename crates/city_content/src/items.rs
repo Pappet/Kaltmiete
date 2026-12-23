@@ -8,6 +8,7 @@
 use crate::goods::{GOODS, content_goods_tag};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
+use city_core::rules::Effect;
 use serde::{Deserialize, Serialize};
 
 /// Größenklasse eines Gegenstands; sie bestimmt, wo er getragen wird. Die
@@ -38,10 +39,38 @@ pub struct ContainerDef {
     pub public: bool,
 }
 
-/// Ladeprüfungen zu Resten und Behältern (aus `Registry::check`).
+/// Ladeprüfungen zu Resten, Behältern und Portionsware (aus
+/// `Registry::check`).
 pub(crate) fn check_items(registry: &Registry, issues: &mut Issues) {
     check_remains(registry, issues);
     check_containers(registry, issues);
+    check_portions(registry, issues);
+}
+
+/// Mehrere Stück auf einmal in die Tasche gibt es nur als Portionsware: Ware
+/// mit `size` belegt Volumen und braucht je Stück einen Platz.
+fn check_portions(registry: &Registry, issues: &mut Issues) {
+    for interaction in registry.interactions.values() {
+        for effect in &interaction.effects {
+            let (name, good) = match effect {
+                Effect::TakeGoodsForPantry { good, .. } => ("TakeGoodsForPantry", good),
+                Effect::ReceiveGoods { good, .. } => ("ReceiveGoods", good),
+                _ => continue,
+            };
+            if registry.goods.get(good).is_some_and(|g| g.size.is_some()) {
+                issues.push(
+                    Rule::References,
+                    "interactions.ron",
+                    ContentError::Invalid {
+                        id: interaction.id.clone(),
+                        reason: format!(
+                            "{name}: `{good}` hat eine `size`, erlaubt ist nur Portionsware"
+                        ),
+                    },
+                );
+            }
+        }
+    }
 }
 
 /// `remains` nennt einen bekannten Typ mit Größe, der höchstens so groß ist
@@ -263,6 +292,24 @@ mod tests {
         }
         let fits = [good("full", Some(Medium), Some("rest")), rest(Some(Medium))];
         assert_eq!(findings(&with_goods(&fits.concat())), Vec::<String>::new());
+    }
+
+    /// Vorratskauf und Tafel tragen viele Stück in einem Posten; mit einer
+    /// Größe passten sie nicht in die Tasche.
+    #[test]
+    fn pantry_goods_have_no_size() {
+        for (good, name) in [
+            ("groceries", "TakeGoodsForPantry"),
+            ("food_parcel", "ReceiveGoods"),
+        ] {
+            let mut reg = fixture();
+            assert_eq!(reg.goods[good].size, None);
+            reg.goods.get_mut(good).unwrap().size = Some(ItemSize::Small);
+            let found = findings(&reg);
+            assert_eq!(found.len(), 1, "{found:#?}");
+            let text = format!("{name}: `{good}` hat eine `size`");
+            assert!(found[0].contains(&text), "{found:#?}");
+        }
     }
 
     #[test]
