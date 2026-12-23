@@ -171,13 +171,16 @@ Kellers. Ein Blick zählt bis 80 m, waagerecht gemessen.
 ### Vorläufig umgesetzt, Fragen an Peter
 
 1. **Wann wechselt ein Haus?** Vorläufig in dem Tick, in dem ein Fokus es
-   betritt, und **ohne Spanne an der Hauswand**. Beim Wechsel springen die
-   Bewohner vom Standpunkt an Bett, Herd oder Theke. In Wohnhäusern sieht man das
-   kaum, weil man zuerst im Treppenhaus steht, in der Bäckerei schon. Wer in der
-   Tür hin und her geht, schaltet das ganze Haus jedes Mal um. **Abweichung vom
+   betritt, und **ohne Spanne an der Hauswand**. Wer in der Tür hin und her geht,
+   schaltet das ganze Haus jedes Mal um. Zu sehen ist davon wenig: Wer ruht,
+   steht in LOD 2 schon dort, wo ihn das Aufstufen hinstellt (Nachtrag in Notiz
+   0034); vorher sprang er vom Standpunkt an Bett, Herd oder Theke. Nur wer gerade
+   geht, wechselt von der Linie auf seinen echten Weg, und die Ansicht lässt ihn
+   in 0,25 s hinübergleiten, außer über eine Stockwerksgrenze: Auf der Treppe
+   springt er dann, gemessen 1,4 bis 2,8 m. **Abweichung vom
    Projektplan** (dort schon ab dem Grundstück). Alternative: 3 m vor der Wand
    aufstufen und erst ab 5 m wieder ab; dann hebt jeder Gang auf dem Gehweg
-   ganze Häuser. Empfehlung: so lassen und nach dem ersten Rundgang entscheiden.
+   ganze Häuser. Empfehlung: so lassen, der Anlass für eine Spanne ist entfallen.
 2. **Wie streng gilt „weniger als 1 m“ beim Aufstufen unterwegs?** Vorläufig
    waagerecht, in mindestens 99 % der Fälle, nie über 1,5 m. Räumlich gemessen
    hielte die Treppe die 99 % nicht (98,4 %). Hart unter 1 m hieße, dass schon die

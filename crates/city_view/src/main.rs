@@ -25,6 +25,7 @@ mod capture;
 mod colliders;
 mod focus;
 mod furniture;
+mod glide;
 mod graybox;
 mod hud;
 mod intent_log;

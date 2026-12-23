@@ -159,6 +159,9 @@ Diese drei Lesarten sind nicht festgelegt:
 
 ### Ansicht und Werkzeuge
 
+- **Slots auch in LOD 2:** Lage, Blick und Haltung am Slot zeigt die Ansicht seit
+  dem Nachtrag in Notiz 0034 auch ohne Körper. Q5 und Q9 gelten damit in beiden
+  Stufen.
 - **`city_scene`:** Bei Agenten in LOD 0 wertet `scene()` den Weg zur
   gebrochenen Zeit des Frames aus; Stockwerk und Gebäude kommen aus
   `Body.tile` statt aus `Location`. Tätigkeit und Unsichtbarkeit (Tram,

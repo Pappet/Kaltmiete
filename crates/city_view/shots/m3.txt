@@ -28,5 +28,5 @@
 2 04:56:15 11,26,28,0,-48.5      alle  m3_11_strasse_sued.png     # weiter zum Gehweg der Südseite
 2 04:56:55 folge:Peter_Schwarz   auto  m3_12_backstube_tuer.png   # Gehweg → Backstube
 2 05:00    9,16,31,12.1,-48.2    0     m3_13_backstube.png        # backt
-2 06:45    9,16,31,12.1,-48.2    0     m3_14_theke.png            # bedient an der Theke
-2 07:05    9,16,31,12.1,-48.2    0     m3_15_laden.png            # Laden mit Kundschaft
+2 06:45    4.5,11,8,180,-48     0     m3_14_theke.png            # bedient an der Theke, von der Straße her
+2 07:05    4.5,11,8,180,-48     0     m3_15_laden.png            # erste Kundschaft kommt

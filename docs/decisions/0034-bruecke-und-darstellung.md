@@ -63,6 +63,58 @@ nach einer Pause nichts nachgeholt wird.
 (fester Standpunkt je Agent und Ort, Kante als zwei gerade Stücke über den
 Portalpunkt).
 
+- **Nachtrag 2026-12-22, am Slot:** Wer etwas tut, ansteht oder auf Mitakteure
+  wartet, steht, sitzt oder liegt auch in LOD 2 an seinem Slot, mit dessen Blick.
+  Am Standpunkt sind nur noch Untätige. Vorher standen dort alle, und beim
+  Wechsel zwischen 1× und 5× sprang jeder vom Slot zum Standpunkt oder zurück
+  (Peters Bäcker stand am Herd und plötzlich mitten im Raum, 3,8 m entfernt).
+  - Die Regel ist dieselbe wie beim Aufstufen (Notiz 0040): Die Szene zeigt den
+    Körper, den `promote` dort anlegen würde. `SimWorld::resting_body` liefert ihn
+    und liest nur; Zustand, Hash und LOD-Zuweisung ändern sich nicht.
+  - Ohne Navigation (`set_nav`) kennt die Simulation keinen Slot-Punkt. Dann
+    bleibt der Standpunkt.
+  - Der Zähler „LOD 0“ zählt weiter nur echte Körper.
+  - Die Serie `m3.txt` sieht seitdem anders aus. Wer an der Theke bedient, steht
+    dicht vor der Rückwand des Ladens; die Kamera von Süden sah ihn nicht mehr.
+    Die beiden letzten Bilder schauen deshalb von der Straße her.
+  - **Folge:** Wege führen in LOD 2 weiter von Standpunkt zu Standpunkt. An
+    Ankunft und Aufbruch springt die Szene deshalb jetzt zwischen Slot und
+    Standpunkt. Gemessen am Dienstag (`mini`, Seed 1) an den Tick-Grenzen, Sprünge
+    über 0,5 m:
+
+    | Szene in LOD 2 | je Spieltag | Median / größter |
+    | --- | --- | --- |
+    | alle am Standpunkt (vorher) | 1 (Abbruch unterwegs) | 5,5 m |
+    | am Slot (jetzt) | 1 016 | 3,0 / 6,0 m |
+    | beim Aufstufen, alle 2 Minuten jeder einmal, vorher → jetzt | 15 737 → 38 | – |
+
+    Neu erzeugen: `cargo test -p city_scene --test mini_lod2_slots -- --nocapture`.
+
+- **Nachtrag 2026-12-22, weiche Übergänge** (`city_view::glide`): Springt die Lage
+  eines Bewohners in der Szene weiter, als er in den seither gerechneten Ticks
+  gehen kann, gleitet er in 0,25 Echtsekunden vom letzten Bild zur neuen Stelle,
+  stehend, und endet genau auf der Szene. Das gilt für Ankunft und Aufbruch in
+  LOD 2 und für Gehende beim Wechsel der Stufe (Notiz 0040).
+  - Kapseln, Schilder und Folgekamera sehen dieselbe geglättete Lage. Die
+    Simulation und `city_scene` wissen davon nichts.
+  - **Zwischen zwei Aufgaben** ist jeder mindestens einen Tick ohne Task. Er
+    bleibt dann bis zu zwei Ticks, wo er war, statt zum Standpunkt und zurück zu
+    zucken. Von den 1 016 Sprüngen bleiben so 750 Übergänge und ein harter Sprung.
+    Pausiert man genau in dieser Lücke, steht er bis zum Ende der Pause dort.
+  - **Kein Gleiten** über mehr als 6,75 m, in ein anderes Stockwerk, beim ersten
+    Erscheinen, in Aufnahmen und bei 120×. Dort springt also weiter jeder, der
+    ankommt oder losgeht.
+  - **Warum 6,75 m:** Morgens geht es im Wohnzimmer oft 6,503 m weit zum
+    Kühlschrank. Bei 6,5 m sprang dort jeder. Es bleiben bei Seed 1, 2 und 3 je
+    Tag 1, 0 und 1 harte Sprünge (8,25 m zum Kühlschrank, 6,78 m in der
+    Bäckerei). Neu erzeugen für Seed 1:
+    `cargo test -p city_view ein_tag_im_zeitraffer -- --nocapture`.
+  - **Untätige** stehen in LOD 2 am Standpunkt. Wer in LOD 0 einem anderen
+    ausweicht, rückt beim Wechsel der Stufe um dieses Stück, bis zu 1 m. Auch das
+    gleitet.
+  - Der Übergang ist gerade und kann durch Möbel führen, in einer Wohnung auch
+    durch eine Wand.
+
 - **Standpunkt** (`city_nav::motion::standpoint`): Mittelpunkt plus ein
   Versatz von höchstens 1,5 m je Achse auf einem Raster von 0,25 m, aus
   einem zustandslosen SplitMix64 über `(AgentId, PlaceId)`. Das ist kein
