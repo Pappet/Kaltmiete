@@ -191,6 +191,8 @@ pub(crate) mod tests {
     use crate::doors::DoorsPlugin;
     use crate::doors::tests::{drawn_app, mini};
     use crate::furniture::Furniture;
+    use crate::graybox::Occluders;
+    use crate::player::EYE_HEIGHT;
     use crate::player::tests::{frames, key, tap, view_app_with};
     use crate::recorder::{self, Recorder, RecorderPlugin};
     use crate::walk_tests::{registry, route};
@@ -369,7 +371,8 @@ pub(crate) mod tests {
     }
 
     /// Jede Tür in beide Richtungen, angelaufen aus 0,6 m: Sie hält genau dann auf,
-    /// wenn die Regel es sagt. Dann steht auch „Abgeschlossen“ im Fadenkreuz.
+    /// wenn `door_blocked` es sagt. Ob diese Regel stimmt, prüft die Tabelle in
+    /// `city_sim` (`zugang_spieler`). Dann steht auch „Abgeschlossen“ im Fadenkreuz.
     #[test]
     fn jede_tuer_sperrt_nach_der_regel() {
         let mut app = town(60.0, SimTime::at(1, 7, 10), true);
@@ -635,6 +638,93 @@ pub(crate) mod tests {
         assert_eq!(open(&app), 1.0);
     }
 
+    /// Anteil, um den diese Tür offen steht, und ob ihr Blatt dem Auge des Spielers
+    /// näher als 5 cm ist.
+    fn leaf(app: &App, o: &Opening) -> (f32, bool) {
+        let mut all = app.world().resource::<Doors>().all.iter();
+        let door = all.find(|d| d.opening == *o).unwrap();
+        let eye = foot(app) + Vec3::Y * EYE_HEIGHT;
+        let occluders = app.world().resource::<Occluders>();
+        let hit = [Vec3::X, Vec3::Z]
+            .map(|d| d * 0.05)
+            .iter()
+            .any(|&d| occluders.door_between(eye - d, eye + d, None));
+        (door.state.open(), hit)
+    }
+
+    /// Wer aus einer fremden Wohnung kommt und dicht davor stehen bleibt, hat das
+    /// Blatt auf seiner Seite: Es wartet, bis er weggeht, statt durch ihn zu schwingen.
+    /// Die Fläche steht da schon. Schaltet er vor der offenen Tür ein, steht das Blatt
+    /// drinnen und schließt vor ihm.
+    #[test]
+    fn blatt_schwingt_nicht_durch_den_spieler() {
+        let mut app = town(60.0, SimTime::at(1, 3, 30), true);
+        let o = door(&app, "a_stairs_0", "a_flat_1_living");
+        let (flat, hall) = (o.a, o.b);
+        for stop in [0.45, 0.6, 0.8] {
+            let away = beside(&o, hall, 3.0, 0.0);
+            put(&mut app, beside(&o, flat, 1.5, 0.0), away);
+            frames(&mut app, 200);
+            // Die halbe Wand ist 0,1 m dick.
+            let past =
+                |app: &App| side(&o, foot(app)) == hall && distance(&o, foot(app)) > stop - 0.1;
+            key(&mut app, KeyCode::KeyW, true);
+            while !past(&app) {
+                app.update();
+            }
+            key(&mut app, KeyCode::KeyW, false);
+            for i in 0..240 {
+                app.update();
+                assert_eq!(leaf(&app, &o), (1.0, false), "{stop} m, Frame {i}");
+            }
+            assert!(stands(&mut app, &o));
+            key(&mut app, KeyCode::KeyW, true);
+            for i in 0..200 {
+                app.update();
+                assert!(!leaf(&app, &o).1, "{stop} m, beim Weggehen, Frame {i}");
+            }
+            key(&mut app, KeyCode::KeyW, false);
+            assert_eq!(leaf(&app, &o).0, 0.0, "{stop} m: schließt hinter ihm");
+        }
+
+        tap(&mut app, KeyCode::KeyK);
+        put(
+            &mut app,
+            beside(&o, hall, 0.6, 0.0),
+            beside(&o, flat, 1.0, 0.0),
+        );
+        frames(&mut app, 30);
+        assert_eq!(leaf(&app, &o).0, 1.0);
+        tap(&mut app, KeyCode::KeyK);
+        for i in 0..150 {
+            app.update();
+            assert!(!leaf(&app, &o).1, "nach K, Frame {i}");
+        }
+        assert_eq!(leaf(&app, &o).0, 0.0, "nach K schließt sie vor ihm");
+    }
+
+    /// Geht ein Bewohner durch eine gesperrte Tür hinaus, während der Spieler davor
+    /// steht, schwingt das Blatt vom Spieler weg und nicht zu ihm.
+    #[test]
+    fn blatt_oeffnet_vom_spieler_weg() {
+        let mut app = town(60.0, SimTime::at(1, 4, 0), true);
+        let o = door(&app, "a_stairs_2", "a_flat_5_living");
+        put(
+            &mut app,
+            beside(&o, o.b, 0.55, 0.0),
+            beside(&o, o.a, 1.0, 0.0),
+        );
+        tap(&mut app, KeyCode::Digit3);
+        let mut opened = 0;
+        while now(&app) < SimTime::at(1, 6, 0) {
+            app.update();
+            let (open, hit) = leaf(&app, &o);
+            assert!(!hit, "um {}", city_scene::clock_text(now(&app)));
+            opened += u32::from(open == 1.0);
+        }
+        assert!(opened > 100, "{opened}");
+    }
+
     /// Die Kollider-Ansicht zeigt genau die Flächen, die stehen, im Beobachter nur bis
     /// zum Schnitt. Der Schnitt der übrigen Kollider rührt sie nicht an.
     #[test]
@@ -669,8 +759,9 @@ pub(crate) mod tests {
         assert!(shown(&mut app).is_empty());
     }
 
-    /// Eine Aufnahme mit Sperren und `K` spielt sich gleich nach, obwohl beides nicht
-    /// darin steht.
+    /// Eine Fahrt mit Sperren und `K` lässt sich aufnehmen und spielt sich gleich nach.
+    /// Die Sperren selbst prüft das Nachspielen nicht: In der Aufnahme steht nur, wo
+    /// der Spieler war.
     #[test]
     fn aufnahme_mit_sperren_replay() {
         let start = SimTime::at(1, 7, 38) + 20 * SimTime::TICKS_PER_SECOND;

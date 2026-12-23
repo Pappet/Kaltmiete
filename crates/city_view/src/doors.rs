@@ -6,7 +6,8 @@
 //! - **Auf** geht eine Tür, sobald jemand in ihr Feld kommt: 0,9 m vor und hinter
 //!   der Wandlinie, so breit wie die Öffnung (`Opening::apron`). Dort steht kein
 //!   Möbel. Das gilt für jeden sichtbaren Bewohner und in First-Person für den
-//!   Spieler, außer eine Sperre hält ihn auf (`locks`).
+//!   Spieler. Hält ihn eine Sperre auf (`locks`), öffnet er sie nicht, aber das
+//!   Blatt weicht ihm weiter aus ([`Door::entry`]).
 //! - **Zu** geht sie [`CLOSE_AFTER`] Echtsekunden, nachdem das Feld frei ist, auch
 //!   in Pause und Zeitraffer.
 //! - Im Zeitraffer öffnet sie um den Faktor schneller, mit dem auch die Bewohner
@@ -241,13 +242,24 @@ impl Door {
         })
     }
 
+    /// Steht das Blatt auf dieser Seite der Wand, und sei es nur einen Spalt? Eine
+    /// Schiebetür bleibt in der Wand.
+    fn leans_to(&self, side: DoorSide) -> bool {
+        !self.sliding && self.state.swing * away(side) < 0.0
+    }
+
     /// Wer sie offen hält. Der Spieler zuerst: Kommt ihm jemand entgegen, weicht
     /// das Blatt ihm aus.
-    fn entry(&self, player: Option<&Walker>, agents: &[Walker]) -> Option<Entry> {
-        let entry = player.and_then(|w| self.for_player(w)).or_else(|| {
-            let side = agents.iter().find_map(|w| enters(&self.opening, w))?;
-            Some(Entry { side, leads: false })
-        })?;
+    ///
+    /// Eine gesperrte Tür (`locked`) öffnet er nicht. Er zählt dort nur, damit ihn
+    /// das Blatt nicht trifft: wenn sie gerade für einen Bewohner aufgeht und wenn
+    /// das Blatt schon auf seiner Seite steht und sich durch ihn schlösse.
+    fn entry(&self, player: Option<&Walker>, agents: &[Walker], locked: bool) -> Option<Entry> {
+        let agent = agents.iter().find_map(|w| enters(&self.opening, w));
+        let entry = player
+            .and_then(|w| self.for_player(w))
+            .filter(|me| !locked || agent.is_some() || self.leans_to(me.side))
+            .or(agent.map(|side| Entry { side, leads: false }))?;
         // Eine Schiebetür kennt nur eine Richtung.
         Some(if self.sliding {
             Entry {
@@ -527,11 +539,10 @@ pub fn update(
     let (dt, haste) = (time.delta_secs(), haste(clock.scale));
     let mut changed = occluders.doors.is_empty();
     for door in &mut doors.all {
-        // Wer nicht hindurch darf, öffnet sie auch nicht.
-        let shut = locks
+        let locked = locks
             .as_ref()
             .is_some_and(|l| l.blocks(door.opening.portal));
-        let entry = door.entry(player.as_ref().filter(|_| !shut), &walkers);
+        let entry = door.entry(player.as_ref(), &walkers, locked);
         let before = door.state.swing;
         if clock.held {
             door.state.settle(entry);
@@ -643,16 +654,19 @@ pub(crate) mod tests {
                 to: near(o, to, 0.0),
             };
             let (me, other) = (walker(-1.0, -0.8), walker(1.0, 0.8));
-            let entry = door.entry(Some(&me), &[other]).unwrap();
-            let alone = door.entry(None, &[other]).unwrap();
+            let entry = door.entry(Some(&me), &[other], false).unwrap();
+            let alone = door.entry(None, &[other], false).unwrap();
             assert!(!alone.leads);
+            // Gesperrt öffnet er sie nicht, das Blatt weicht ihm aber aus.
+            assert_eq!(door.entry(Some(&me), &[other], true), Some(entry));
+            assert_eq!(door.entry(Some(&me), &[], true), None);
             if door.sliding {
                 assert_eq!((entry, alone.side), (alone, DoorSide::A));
             } else {
                 assert!(entry.leads && entry.side == side_of(o, me.from));
                 assert_eq!(alone.side, side_of(o, other.from));
             }
-            assert_eq!(door.entry(None, &[]), None);
+            assert_eq!(door.entry(None, &[], false), None);
         }
     }
 
@@ -1114,9 +1128,17 @@ pub(crate) mod tests {
 
     /// Geht einen Weg mit `speed` und gibt den kleinsten Abstand vom Auge zum Blatt
     /// zurück und wie weit die Tür offen ist, wenn die Kapsel die Wandlinie
-    /// erreicht. Der Fuß springt mit 64 Hz, das Auge gleitet bis zu einen Schritt
-    /// dahinter, die Tür rechnet je Frame.
-    fn walk(door: &Door, path: [Vec2; 3], speed: f32, hz: f32, phase: f32) -> (f32, f32) {
+    /// erreicht. Eine gesperrte Tür (`locked`) öffnet er nicht. Der Fuß springt mit
+    /// 64 Hz, das Auge gleitet bis zu einen Schritt dahinter, die Tür rechnet je
+    /// Frame.
+    fn walk(
+        door: &Door,
+        locked: bool,
+        path: [Vec2; 3],
+        speed: f32,
+        hz: f32,
+        phase: f32,
+    ) -> (f32, f32) {
         const STEP: f32 = 1.0 / 64.0;
         let mut door = door.clone();
         let (first, second) = (path[0].distance(path[1]), path[1].distance(path[2]));
@@ -1139,7 +1161,7 @@ pub(crate) mod tests {
                 from: last,
                 to: foot,
             };
-            let entry = door.for_player(&w);
+            let entry = door.entry(Some(&w), &[], locked);
             last = foot;
             // Bis er das Feld betritt, wartet die Tür in ihrer Lage.
             arrived |= entry.is_some();
@@ -1160,7 +1182,8 @@ pub(crate) mod tests {
 
     /// Gehend und rennend, auch bei 1:15, kommt ein schwingendes Blatt dem Auge nie
     /// nahe: wenn die Tür zu ist, wenn sie auf der Seite des Spielers schließt und
-    /// wenn sie dort gerade für einen Entgegenkommenden aufgeht.
+    /// wenn sie dort gerade für einen Entgegenkommenden aufgeht. Das gilt auch, wenn
+    /// sie für ihn gesperrt ist.
     #[test]
     fn nichts_schwingt_ins_gesicht() {
         let door = mini().all.into_iter().find(|d| !d.sliding).unwrap();
@@ -1171,15 +1194,19 @@ pub(crate) mod tests {
             states.push(("schließt", swing, 0.0));
             states.push(("öffnet für einen anderen", swing, -1.0));
         }
-        let mut worst: BTreeMap<&str, (f32, f32, String)> = BTreeMap::new();
-        for (name, swing, target) in states {
+        let mut worst: BTreeMap<_, (f32, f32, String)> = BTreeMap::new();
+        let all = states.iter().flat_map(|&s| [(false, s), (true, s)]);
+        for (locked, (name, swing, target)) in all {
             let mut door = door.clone();
             (door.state.swing, door.state.target) = (swing, target);
             for speed in [1.5, 1.875, 3.0, 3.75] {
                 for hz in [30.0, 60.0, 144.0] {
                     for (path, phase) in paths().iter().flat_map(|p| [(p, 0.0), (p, 0.5)]) {
-                        let (least, open) = walk(&door, *path, speed, hz, phase);
-                        let w = worst.entry(name).or_insert((f32::MAX, 1.0, String::new()));
+                        let (least, open) = walk(&door, locked, *path, speed, hz, phase);
+                        let w =
+                            worst
+                                .entry((locked, name))
+                                .or_insert((f32::MAX, 1.0, String::new()));
                         if least < w.0 {
                             w.0 = least;
                             w.2 = format!("Schwung {swing}, {speed} m/s, {hz} Bilder/s, {path:?}");
@@ -1189,13 +1216,17 @@ pub(crate) mod tests {
                 }
             }
         }
-        for (name, (least, open, at)) in &worst {
-            eprintln!("{name}: Auge–Blatt {least:.3} m, offen {open:.2} an der Wandlinie; {at}");
+        for ((locked, name), (least, open, at)) in &worst {
+            eprintln!(
+                "{name}, gesperrt {locked}: Auge–Blatt {least:.3} m, offen {open:.2} an der Wandlinie; {at}"
+            );
         }
         for (least, _, at) in worst.values() {
             assert!(*least > 0.05, "{least} m: {at}");
         }
-        assert!(worst["zu"].1 > 0.5, "zu spät: {}", worst["zu"].1);
+        let open = worst[&(false, "zu")].1;
+        assert!(open > 0.5, "zu spät: {open}");
+        assert_eq!(worst[&(true, "zu")].1, 0.0, "gesperrt bleibt sie zu");
     }
 
     /// Im laufenden Spiel: Das gezeichnete Blatt füllt geschlossen die Öffnung und
