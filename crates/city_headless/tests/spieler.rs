@@ -3,7 +3,7 @@
 
 use city_content::{PlayerStartDef, Registry, ScenarioDef};
 use city_core::geom::mm_to_world;
-use city_core::{Intent, SimTime, Vec3};
+use city_core::{Intent, Money, SimTime, Vec3};
 use city_headless::replay::replay;
 use city_headless::{NavMode, RunConfig, build_world, run};
 use city_nav::geometry::NavPlace;
@@ -11,7 +11,7 @@ use city_nav::motion::place_at;
 use city_save::replay::{REPLAY_FORMAT, ReplayHeader, ReplayWriter};
 use city_sim::player::PlayerEventKind;
 use city_sim::scheduler::AgentIndex;
-use city_sim::{Location, SimWorld};
+use city_sim::{Households, Location, SimWorld};
 use std::path::{Path, PathBuf};
 
 const EYE_MM: i32 = 1_650;
@@ -80,6 +80,19 @@ fn szenario_spieler() {
     };
     let other = run(&without, &registry).unwrap();
     assert_ne!(report.days[0].hash, other.days[0].hash);
+    // Den Bewohnern ist er egal, und in ihren Kennzahlen kommt er nicht vor. In der
+    // Geldmenge schon: am Zahltag 250 € Startgeld und 150 € Sozialleistung.
+    for (with, without) in report.days.iter().zip(&other.days) {
+        assert_eq!(with.min_needs, without.min_needs);
+        assert_eq!(with.money.household_min, without.money.household_min);
+        assert_eq!(with.money.household_median, without.money.household_median);
+        assert_eq!(
+            with.household.benefit_recipients,
+            without.household.benefit_recipients
+        );
+    }
+    let more = |day: usize| report.days[day].money.total - other.days[day].money.total;
+    assert_eq!([more(6), more(7)], [250, 400].map(Money::from_euros));
 }
 
 /// Der Ort aus der Pose ist der, den die Navigation dem Fokus gäbe: an Mitte und
@@ -154,6 +167,23 @@ fn gang_durch_alle_orte() {
     assert!(bodies > 0, "niemand in LOD 0");
 }
 
+/// Mit Kopien des Viertels wohnt der Spieler im ersten Exemplar.
+#[test]
+fn spieler_im_ersten_exemplar() {
+    let mut registry = registry();
+    let scenario = ScenarioDef {
+        copies: 2,
+        ..scenario()
+    };
+    scenario.apply(&mut registry).unwrap();
+    let config = RunConfig::from_scenario(&scenario);
+    let (sim, residents) = build_world(&config, &registry).unwrap();
+    let household = sim.player_household().unwrap();
+    let households = &sim.world().resource::<Households>().0;
+    assert_eq!(households[&household].district, "mini");
+    assert_eq!(residents, 60, "der Spieler ist kein Bewohner");
+}
+
 /// Ohne Wohnung für den Spieler scheitert das Szenario schon beim Anwenden.
 #[test]
 fn szenario_braucht_eine_wohnung() {
@@ -175,7 +205,7 @@ fn szenario_braucht_eine_wohnung() {
 
     let negative = ScenarioDef {
         player: Some(PlayerStartDef {
-            balance: Some(city_core::Money(-1)),
+            balance: Some(Money(-1)),
             pantry: None,
         }),
         ..scenario()

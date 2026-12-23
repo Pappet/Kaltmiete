@@ -24,7 +24,7 @@ use crate::{Personality, access::player_home};
 use bevy_ecs::prelude::*;
 use city_content::{GRID_CELL_METERS, PlayerStartDef, Registry};
 use city_core::geom::world_to_mm;
-use city_core::{AgentId, PlaceId};
+use city_core::{AgentId, HouseholdId, PlaceId};
 use city_nav::FLOOR_HEIGHT_METERS;
 use city_nav::motion::{PlaceBox, place_at};
 use thiserror::Error;
@@ -44,7 +44,9 @@ pub enum PlayerError {
     NoHome(String),
     #[error("es gibt schon einen Spieler: {0}")]
     AlreadyExists(AgentId),
-    #[error("ID-Kollision bei {0}")]
+    /// Auch, wenn der Spieler schon einmal entfernt wurde: Sein Konto bleibt mit
+    /// Stand null stehen (Notiz 0019), ein zweiter kommt nicht.
+    #[error("Agent, Haushalt oder Konto zu `{0}` gibt es schon")]
     IdCollision(String),
 }
 
@@ -133,6 +135,9 @@ impl SimWorld {
         let (_, unreported) = world.resource::<Defects>().rebuilt_indexes(units);
         world.resource_mut::<Defects>().unreported = unreported;
         world.insert_resource(Player { id, entity, boxes });
+        // Gibt es schon eine Pose, gilt sie ab jetzt und nicht erst im nächsten
+        // gerechneten Tick: Den dürfte der Ereignissprung verschieben.
+        follow_pose(world);
         Ok(id)
     }
 
@@ -141,6 +146,13 @@ impl SimWorld {
         let id = self.world().get_resource::<Player>()?.id;
         let agents = &self.world().resource::<AgentIndex>().0;
         agents.contains_key(&id).then_some(id)
+    }
+
+    /// Haushalt des Spielers, falls es einen gibt.
+    pub fn player_household(&self) -> Option<HouseholdId> {
+        let id = self.player()?;
+        let entity = self.world().resource::<AgentIndex>().0.get(&id)?;
+        self.world().get::<HouseholdMember>(*entity).map(|m| m.0)
     }
 }
 

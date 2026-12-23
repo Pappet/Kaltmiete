@@ -72,9 +72,8 @@ fn pantry(sim: &SimWorld) -> u32 {
         .sum()
 }
 
-fn household(sim: &SimWorld) -> Option<city_core::HouseholdId> {
-    let entity = sim.world().resource::<AgentIndex>().0[&sim.player()?];
-    sim.world().get::<HouseholdMember>(entity).map(|m| m.0)
+fn household(sim: &SimWorld) -> Option<HouseholdId> {
+    sim.player_household()
 }
 
 /// Startausstattung aus `balance.ron`, sonst alles wie bei jedem Bewohner.
@@ -102,7 +101,21 @@ fn spieler_beginnt_in_der_bruchbude() {
     let account = AccountId::Household(hh.id);
     let ledger = world.resource::<Ledger>();
     assert_eq!(ledger.balance(&account), Some(Money::from_euros(250)));
-    assert!(ledger.conservation_gap() == Money::ZERO);
+    assert!(!ledger.get(&account).unwrap().overdraft);
+    assert_eq!(ledger.conservation_gap(), Money::ZERO);
+    assert_eq!(
+        world.get::<Personality>(entity),
+        Some(&Personality::default())
+    );
+    // Ortswissen wie bei den Nachbarn im Haus.
+    let known = world.get::<KnownPlaces>(entity).unwrap();
+    assert_eq!(known.home, Some(hh.home));
+    let mut all = world.resource::<Households>().0.values();
+    let neighbour = all.find(|h| h.unit == "a_flat_1").unwrap().members[0];
+    let neighbour = world.resource::<AgentIndex>().0[&neighbour];
+    let theirs = &world.get::<KnownPlaces>(neighbour).unwrap().permanent;
+    assert!(!theirs.is_empty());
+    assert_eq!(&known.permanent, theirs);
     assert_eq!(pantry(&sim), 6);
 
     let poor = PlayerStartDef {
@@ -232,6 +245,15 @@ fn marker_im_hash() {
         .entity_mut(entity)
         .remove::<PlayerControlled>();
     assert_ne!(sim.state_hash(), before);
+
+    // Ohne Marker schreibt er nichts: Läufe ohne Spieler behalten ihren Hash.
+    let hash = |write: &dyn Fn(&mut StateHasher)| {
+        let mut h = StateHasher::default();
+        h.write_u64(1);
+        write(&mut h);
+        h.finish()
+    };
+    assert_eq!(hash(&|h| hash_marker(h, false)), hash(&|_| {}));
 }
 
 /// Ein Mangel ab Start wartet auf eine Meldung, sobald jemand dort wohnt.
@@ -273,4 +295,52 @@ fn entfernter_spieler() {
     stand_in(&mut sim, "backyard");
     sim.step();
     assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+
+    // Sein Konto steht noch, ein zweiter Spieler entsteht nicht.
+    let before = sim.state_hash();
+    assert_eq!(
+        sim.spawn_player(&reg, "mini", &START),
+        Err(PlayerError::IdCollision("mini/a_flat_2".into()))
+    );
+    assert_eq!(sim.state_hash(), before);
+}
+
+/// Eine Pose von vorher gilt sofort: Sonst käme der Spieler mit Ereignissprung
+/// später an als ohne.
+#[test]
+fn pose_vor_dem_spieler() {
+    let reg = registry();
+    let mut worlds = [false, true].map(|fast| {
+        let mut sim = mini(&reg);
+        stand_in(&mut sim, "kiosk_shop");
+        sim.run_until(SimTime(7_201), true);
+        let id = sim.spawn_player(&reg, "mini", &START).unwrap();
+        let entity = sim.world().resource::<AgentIndex>().0[&id];
+        let at = sim.world().get::<Location>(entity).unwrap().place;
+        assert_eq!(at, place(&sim, "kiosk_shop"));
+        (sim, fast)
+    });
+    for tick in 7_201..7_260 {
+        for (sim, fast) in &mut worlds {
+            sim.run_until(SimTime(tick), *fast);
+        }
+        let [(full, _), (fast, _)] = &mut worlds;
+        assert_eq!(full.state_hash(), fast.state_hash(), "Tick {tick}");
+    }
+}
+
+/// In einer Kopie des Viertels liegen die Räume an denselben Stellen. Der Ort
+/// kommt trotzdem aus dem Viertel des Spielers.
+#[test]
+fn ort_im_eigenen_viertel() {
+    let mut reg = registry();
+    reg.copy_district("mini", 2).unwrap();
+    let mut sim = mini(&reg);
+    sim.populate_district(&reg, "mini_2").unwrap();
+    let id = sim.spawn_player(&reg, "mini_2", &START).unwrap();
+    let entity = sim.world().resource::<AgentIndex>().0[&id];
+    stand_in(&mut sim, "kiosk_shop");
+    sim.step();
+    let at = sim.world().get::<Location>(entity).unwrap().place;
+    assert_eq!(reg.place_key("mini_2", at), Some("kiosk_shop"));
 }

@@ -247,6 +247,34 @@ mod tests {
         }
     }
 
+    /// Wahl und Abbruch stehen mit ihrer Reihenfolge im Hash.
+    #[test]
+    fn abbruch_und_reihenfolge_im_hash() {
+        let choose = PlayerCommand::Choose {
+            object: ObjectId(1),
+            interaction: "sit".into(),
+        };
+        let hash = |pending_choices: Vec<PlayerCommand>| {
+            let mut h = StateHasher::default();
+            let inputs = SimInputs {
+                pending_choices,
+                ..SimInputs::default()
+            };
+            inputs.hash_into(&mut h);
+            h.finish()
+        };
+        let abort = PlayerCommand::Abort;
+        let hashes = [
+            hash(vec![]),
+            hash(vec![choose.clone()]),
+            hash(vec![abort.clone()]),
+            hash(vec![abort.clone(), choose.clone()]),
+            hash(vec![choose, abort]),
+        ];
+        let distinct: std::collections::BTreeSet<u64> = hashes.into_iter().collect();
+        assert_eq!(distinct.len(), hashes.len());
+    }
+
     /// Unbrauchbare Werte kommen nicht bis in den Zustand, alle anderen nur
     /// gerundet.
     #[test]

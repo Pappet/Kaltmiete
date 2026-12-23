@@ -74,6 +74,13 @@ mod tests {
         let negative: BalanceDef = ron::from_str("Balance(player: (balance: -1))").unwrap();
         let error = negative.validate().unwrap_err().to_string();
         assert!(error.contains("balance.player.balance"), "{error}");
+
+        // Auch die Prüfung des ganzen Contents meldet ihn.
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../content");
+        let mut registry = crate::Registry::load_dir(dir).unwrap();
+        registry.balance.player.balance = Money(-1);
+        let error = registry.validate().unwrap_err().to_string();
+        assert!(error.contains("balance.player.balance"), "{error}");
     }
 
     /// `player: Some(())` nimmt alles aus `balance.ron`, gesetzte Werte gehen
