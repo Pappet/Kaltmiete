@@ -1062,10 +1062,10 @@ pub(crate) mod tests {
                             (other.agent, other.state) = (AgentId(0), VisualState::Idle);
                             let mut away = TurnedAway::default();
                             assert!(away.first(sim, &o, &[(&other, w), (&v, w)]).is_some());
-                            assert_eq!(away.first(sim, &o, &[(&v, w)]), None);
                             let mut later = v.clone();
                             later.state = VisualState::Idle;
                             assert_eq!(away.first(sim, &o, &[(&later, w)]), None);
+                            assert_eq!(away.first(sim, &o, &[(&v, w)]), None);
                             // Laut Simulation im Tick der Ankunft doch hinein.
                             later.place = bakehouse;
                             assert!(away.first(sim, &o, &[(&later, w)]).is_some());
