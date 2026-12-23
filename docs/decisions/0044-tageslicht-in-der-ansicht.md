@@ -67,6 +67,13 @@ bleiben warm, die Nacht bleibt so dunkel, wie sie ist.
   bei 16:9 und einer Schattenkarte von 2048; der Abstand hängt an deren Auflösung.
   Vorläufig, Frage 6. Ein kleinerer Bias half auch, machte aber Streifen auf Hauswände und
   Rasen.
+- **Der Schatten der Sonne beginnt 0,5 m hinter dem Auge** (`SHADOW_START`), zuerst
+  0,5 m davor. Was nicht in der Schattenkarte liegt, hält Bevy für besonnt, und der
+  Spieler kommt mit dem Auge bis auf 0,3 m an eine Wand heran. Auf Innenseiten nach
+  Osten und Süden lag vormittags deshalb ein heller Keil mit scharfer Kante, der wie
+  eine aufgeschnittene Wand aussah. Genau am Auge zu beginnen reicht nicht: Bevy sieht
+  bis zu 0,2 m vor der Fläche nach, und mit der Sonne im Rücken liegt dieser Punkt
+  hinter der Kamera.
 
 ### Lampen blenden über
 
@@ -139,7 +146,11 @@ Morgen, Nacht und Lampen sind festgelegt (siehe oben), der Rest ist vorläufig.
 
 ## Kosten
 
-Gemessen am 2026-12-23 im Container mit 4 geteilten Kernen und Lavapipe, ohne Fenster,
+**Auf einer echten Grafikkarte** (Radeon 890M, 2880 × 1800, 2026-12-23) kostet das
+Tageslicht gegenüber dem Arbeitslicht in der Übersicht 4 bis 5 % der mittleren Bildrate
+und nichts Sichtbares im 1-%-Tief; im Treppenhaus bremst es nicht (`docs/perf/m3.md`).
+
+Davor gemessen am 2026-12-23 im Container mit 4 geteilten Kernen und Lavapipe, ohne Fenster,
 1280 × 720, MSAA 4, Schatten, Debug-Build mit optimierten Abhängigkeiten. Für echte
 Grafikkarten zählen nur die Verhältnisse, und auch die nur grob. Angegeben ist die
 Zeit je Bild als Median aus Paaren abwechselnder Läufe, in Klammern sein

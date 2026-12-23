@@ -145,6 +145,11 @@ EG, Mo 07:12“. Das sind Bewohner in LOD 0, die durch eine Wand gingen, versetz
 wurden oder viel zu spät ankamen (Notiz 0042), gezählt seit dem Programmstart. In
 Aufnahmen fehlt diese Zeile.
 
+**Kompass:** Oben rechts steht in beiden Ansichten, wohin die Kamera blickt, als
+Streifen mit den acht Himmelsrichtungen und darunter in Worten, etwa „NO 43°“.
+Norden ist −Z: Von der Hauptstraße aus liegen die Häuser A bis C im Norden,
+Bäckerei und Kiosk im Süden. Der Kompass ist auch in Aufnahmen zu sehen.
+
 **Bewohner im Blick:** Wer unter dem Mauszeiger steht oder in First-Person im
 Fadenkreuz, den beschreibt ein Feld unten rechts; sonst gilt es dem Verfolgten.
 
