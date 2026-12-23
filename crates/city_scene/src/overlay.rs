@@ -8,12 +8,9 @@ use city_sim::{
     ActiveInteraction, CurrentTask, Identity, LodLevel, NavStats, Role, SimWorld, TaskPhase,
 };
 
-/// Was das Overlay zeigt. Uhr, Zeitfaktor und Schnitt sind Texte der Ansicht.
+/// Werte für die Fehlersuche. Uhr und Zeitfaktor zeigt die Ansicht selbst.
 #[derive(Clone, Copy, Debug)]
-pub struct OverlayData<'a> {
-    pub clock: &'a str,
-    pub speed: &'a str,
-    pub cut: &'a str,
+pub struct ValueData<'a> {
     pub counters: SceneCounters,
     pub tick: u64,
     /// Mittel und 1-%-Tief der letzten zehn Sekunden.
@@ -22,26 +19,18 @@ pub struct OverlayData<'a> {
     pub stuck: Option<&'a str>,
 }
 
-/// Beide Zeilen des Overlays. Die zweite ist leer, wenn Bildrate und Festhänger
-/// fehlen.
-pub fn overlay_lines(d: &OverlayData) -> [String; 2] {
+/// Zeilen des Wertefelds. Ohne Bildrate oder Festhänger fehlt deren Zeile.
+pub fn value_lines(d: &ValueData) -> Vec<String> {
     let c = d.counters;
-    let mut first = format!(
-        "{} · {} · {} · sichtbar {} · unterwegs {} · Außenwelt {} · Tick {}",
-        d.clock,
-        d.speed,
-        d.cut,
-        c.visible,
-        c.travelling,
-        c.outside,
-        group_thousands(d.tick)
-    );
-    if c.full > 0 {
-        first.push_str(&format!(" · LOD 0: {}", c.full));
-    }
-    let fps = (d.fps).map(|(mean, low)| format!("FPS {mean:.0}, 1-%-Tief {low:.0} (10 s)"));
-    let second: Vec<_> = fps.into_iter().chain(d.stuck.map(str::to_owned)).collect();
-    [first, second.join(" · ")]
+    let fps = (d.fps).map(|(mean, low)| format!("FPS {mean:.0} · 1-%-Tief {low:.0}"));
+    let mut lines: Vec<_> = fps.into_iter().collect();
+    lines.extend([
+        format!("sichtbar {} · unterwegs {}", c.visible, c.travelling),
+        format!("Außenwelt {} · LOD 0: {}", c.outside, c.full),
+        format!("Tick {}", group_thousands(d.tick)),
+    ]);
+    lines.extend(d.stuck.map(str::to_owned));
+    lines
 }
 
 /// Tick mit Leerzeichen als Tausendertrenner („432 610“).
@@ -195,11 +184,8 @@ mod tests {
     }
 
     #[test]
-    fn overlay_lines_wording() {
-        let mut d = OverlayData {
-            clock: "Di 04:52",
-            speed: "5×",
-            cut: "bis 2. OG",
+    fn value_lines_wording() {
+        let mut d = ValueData {
             counters: SceneCounters {
                 visible: 23,
                 travelling: 3,
@@ -210,17 +196,19 @@ mod tests {
             fps: None,
             stuck: None,
         };
-        let first = "Di 04:52 · 5× · bis 2. OG · sichtbar 23 · unterwegs 3 · Außenwelt 7 · \
-                     Tick 432 610";
-        assert_eq!(overlay_lines(&d), [first, ""]);
+        let counters = ["sichtbar 23 · unterwegs 3", "Außenwelt 7 · LOD 0: 0"];
+        let tick = "Tick 432 610";
+        assert_eq!(value_lines(&d), [counters[0], counters[1], tick]);
         d.counters.full = 5;
         d.fps = Some((143.4, 96.7));
-        let fps = "FPS 143, 1-%-Tief 97 (10 s)";
-        let first = format!("{first} · LOD 0: 5");
-        assert_eq!(overlay_lines(&d), [first.as_str(), fps]);
         d.stuck = Some("Festhänger 2");
-        assert_eq!(overlay_lines(&d)[1], format!("{fps} · Festhänger 2"));
-        d.fps = None;
-        assert_eq!(overlay_lines(&d)[1], "Festhänger 2");
+        let want = [
+            "FPS 143 · 1-%-Tief 97",
+            counters[0],
+            "Außenwelt 7 · LOD 0: 5",
+            tick,
+            "Festhänger 2",
+        ];
+        assert_eq!(value_lines(&d), want);
     }
 }

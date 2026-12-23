@@ -193,7 +193,7 @@ fn select(
     });
 }
 
-/// Startup (nach `hud::spawn`): das leere Feld, über der Hilfezeile.
+/// Startup (nach `hud::spawn`): das leere Feld unten rechts.
 pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
     commands.spawn((
         AgentField,
@@ -207,7 +207,7 @@ pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
         Node {
             position_type: PositionType::Absolute,
             right: px(8),
-            bottom: px(40),
+            bottom: px(8),
             padding: UiRect::axes(px(8), px(4)),
             ..default()
         },
