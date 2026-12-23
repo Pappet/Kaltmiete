@@ -1,15 +1,19 @@
 //! Aufzeichnung des Monitors: Tasks, Entscheidungen, Tagespläne und
 //! Bedürfnisse jedes Bewohners über den ganzen Lauf, dazu Buchungen und
-//! Kontostände je Spieltag.
+//! Kontostände je Spieltag, Raumtemperaturen und die Zeitleiste der
+//! Instandhaltung.
 //!
 //! Die Simulation hält nur kurze Ringpuffer (`DecisionLog` mit 16 Einträgen,
-//! `Bookings`, Task-Ereignisse bis zum Abholen). Der Monitor rückt deshalb in Abschnitten
-//! von höchstens [`SAMPLE_MINUTES`] Spielminuten vor und sammelt nach jedem
-//! Abschnitt ein. Alles hier ist Debug-Datenhaltung des Monitors: nicht im
-//! Hash, nicht im Speicherstand. Die Simulation wird nur gelesen.
+//! `Bookings`, Task- und Instandhaltungs-Ereignisse bis zum Abholen). Der
+//! Monitor rückt deshalb in Abschnitten von höchstens [`SAMPLE_MINUTES`]
+//! Spielminuten vor und sammelt nach jedem Abschnitt ein. Alles hier ist
+//! Debug-Datenhaltung des Monitors: nicht im Hash, nicht im Speicherstand.
+//! Die Simulation wird nur gelesen.
 
-use city_core::{AgentId, Money, ObjectId, SimTime};
+use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use city_sim::business::{BusinessCounters, Businesses};
+use city_sim::craft::JobId;
+use city_sim::maintenance::{DefectId, MaintenanceEvent, MaintenanceEventKind, UnitIndex};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AbortReason, AccountId, Booking, BookingPurpose, DayPlan, DayPlans, Decision, GoodsCounters,
@@ -141,7 +145,7 @@ pub fn flow_kind(purpose: &BookingPurpose) -> FlowKind {
 }
 
 /// Name der Enum-Variante aus der Debug-Ausgabe, ohne ihre Felder.
-fn variant_name(value: &impl fmt::Debug) -> String {
+pub(crate) fn variant_name(value: &impl fmt::Debug) -> String {
     let text = format!("{value:?}");
     let end = text.find(['(', '{', ' ']).unwrap_or(text.len());
     text[..end].to_owned()
@@ -210,6 +214,45 @@ impl MoneyDay {
     }
 }
 
+/// Temperaturen auf dem Raster der Abtastung.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClimateHistory {
+    pub times: Vec<SimTime>,
+    pub outside: Vec<f32>,
+    /// Nur Innenräume; je Ort ein Wert je Eintrag in `times`.
+    pub rooms: BTreeMap<PlaceId, Vec<f32>>,
+}
+
+impl ClimateHistory {
+    /// Hängt die jetzigen Temperaturen an, je Zeitpunkt höchstens einmal.
+    fn record(&mut self, sim: &SimWorld) {
+        let now = sim.now();
+        if self.times.last().is_some_and(|&t| t >= now) {
+            return;
+        }
+        let climate = sim.room_climate();
+        self.times.push(now);
+        self.outside.push(climate.outside());
+        // Innenräume gehören immer zu einer Einheit.
+        for &place in sim.world().resource::<UnitIndex>().by_place.keys() {
+            if let Some(room) = climate.place(place).filter(|c| c.indoor) {
+                self.rooms.entry(place).or_default().push(room.temp);
+            }
+        }
+    }
+}
+
+/// Ereignis der Instandhaltung mit seinem Objekt. Die Simulation nennt je
+/// nach Art nur den Defekt oder den Auftrag, und beide verschwinden dort
+/// später.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectEvent {
+    pub at: SimTime,
+    /// `None` nur, wenn das Ereignis sich keinem Objekt zuordnen ließ.
+    pub object: Option<ObjectId>,
+    pub kind: MaintenanceEventKind,
+}
+
 /// Aufzeichnung aller Bewohner und täglicher Zählerstände.
 #[derive(Clone, Debug, Default)]
 pub struct History {
@@ -226,6 +269,11 @@ pub struct History {
     /// Buchungen, die der Ringpuffer vor dem Abholen verdrängt hat (soll 0
     /// sein).
     pub lost_bookings: u64,
+    pub climate: ClimateHistory,
+    /// Zeitleiste der Instandhaltung in zeitlicher Reihenfolge.
+    pub maintenance: Vec<ObjectEvent>,
+    /// Objekt je Auftrag, auch nach dessen Ende.
+    job_objects: BTreeMap<JobId, ObjectId>,
 }
 
 impl History {
@@ -260,10 +308,15 @@ impl History {
                 .record(&booking);
         }
         self.lost_bookings = sim.bookings().dropped;
+        let events = sim.drain_maintenance_events();
+        self.collect_maintenance(sim, events);
         let now = sim.now();
         let sample = now
             .ticks()
             .is_multiple_of(SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE);
+        if sample {
+            self.climate.record(sim);
+        }
         let world = sim.world();
         self.goods_at_day_start
             .entry(now.day())
@@ -315,6 +368,34 @@ impl History {
                     values: needs.values,
                 });
             }
+        }
+    }
+
+    /// Ordnet abgeholte Ereignisse der Instandhaltung ihrem Objekt zu.
+    fn collect_maintenance(&mut self, sim: &SimWorld, events: Vec<MaintenanceEvent>) {
+        // Behobene Defekte bleiben Tage in `closed`, abgeholt wird alle zehn
+        // Minuten: Jeder Defekt eines Ereignisses ist noch da.
+        let defects = sim.defects();
+        let of_defect = |id| {
+            let defect = defects.open.get(&id).or_else(|| defects.closed.get(&id));
+            defect.map(|d| d.object)
+        };
+        let active = &sim.craft_jobs().active;
+        self.job_objects
+            .extend(active.iter().map(|(&id, job)| (id, job.object)));
+        for MaintenanceEvent { at, kind } in events {
+            let named = match &kind {
+                MaintenanceEventKind::Failed { object, .. }
+                | MaintenanceEventKind::Repaired { object, .. } => Some(*object),
+                other => event_defect(other).and_then(of_defect),
+            };
+            let job = event_job(&kind);
+            // Der Auftrag kann beim Abholen schon beendet sein.
+            if let (Some(job), Some(object)) = (job, named) {
+                self.job_objects.insert(job, object);
+            }
+            let object = named.or_else(|| self.job_objects.get(&job?).copied());
+            self.maintenance.push(ObjectEvent { at, object, kind });
         }
     }
 
@@ -484,6 +565,32 @@ impl History {
                 }
             }
         }
+    }
+}
+
+/// Defekt, den ein Ereignis der Instandhaltung nennt.
+fn event_defect(kind: &MaintenanceEventKind) -> Option<DefectId> {
+    match kind {
+        MaintenanceEventKind::Failed { defect, .. }
+        | MaintenanceEventKind::Reported { defect, .. }
+        | MaintenanceEventKind::Deferred { defect, .. } => Some(*defect),
+        MaintenanceEventKind::Ordered { defect, .. } => *defect,
+        _ => None,
+    }
+}
+
+/// Auftrag, den ein Ereignis der Instandhaltung nennt.
+fn event_job(kind: &MaintenanceEventKind) -> Option<JobId> {
+    match kind {
+        MaintenanceEventKind::Ordered { job, .. }
+        | MaintenanceEventKind::Assigned { job, .. }
+        | MaintenanceEventKind::Underway { job, .. }
+        | MaintenanceEventKind::Requeued { job, .. }
+        | MaintenanceEventKind::GaveUp { job, .. }
+        | MaintenanceEventKind::Cancelled { job, .. }
+        | MaintenanceEventKind::Unpaid { job, .. } => Some(*job),
+        MaintenanceEventKind::Repaired { job, .. } => *job,
+        _ => None,
     }
 }
 
