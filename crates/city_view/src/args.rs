@@ -7,7 +7,7 @@
 //!           [--headless] [--screenshot PFAD.png | --shots DATEI [--out DIR]]
 //!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
 //!           [--keine-moebel] [--slots] [--kollider] [--info] [--fp]
-//!           [--record DATEI] [--x1 20|24|30]
+//!           [--record DATEI] [--x1 20|24|30] [--locks]
 //! city_view --messen [SEKUNDEN] [--size BxH] [--msaa 1|4] [--no-shadows]
 //! ```
 //!
@@ -81,6 +81,8 @@ pub struct Args {
     /// Ticks je Echtsekunde bei 1× (`--x1`, Vergleich der Stufen); schaltet auch
     /// die Taste `X` ein. `None` = Wert des Spiels.
     pub x1: Option<u32>,
+    /// Türen sperren den Spieler nach den Zugangsregeln (`--locks`; Taste `K`).
+    pub locks: bool,
     /// Bildrate messen (`--messen`).
     pub measure: Option<Measure>,
 }
@@ -176,6 +178,7 @@ impl Default for Args {
             first_person: false,
             record: None,
             x1: None,
+            locks: false,
             measure: None,
         }
     }
@@ -189,7 +192,7 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
 [--frames N] [--keine-moebel] [--slots] [--kollider] [--info] [--fp] [--record DATEI] \
-[--x1 20|24|30]\n\
+[--x1 20|24|30] [--locks]\n\
 city_view --messen [SEKUNDEN] [--size BxH] [--msaa 1|4] [--no-shadows]";
 
 /// Liest die Parameter (ohne Programmnamen).
@@ -262,6 +265,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                         .ok_or_else(|| format!("--x1 erwartet 20, 24 oder 30, nicht `{v}`"))?,
                 );
             }
+            "--locks" => out.locks = true,
             "--frames" => {
                 let v = value("--frames")?;
                 out.frames = v
@@ -400,6 +404,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     }
     if out.info && !out.captures() {
         return Err("--info gilt nur mit --screenshot oder --shots; im Fenster ist es an".into());
+    }
+    if out.locks && (out.headless || out.captures()) {
+        return Err(
+            "--locks gilt nicht mit --headless, --screenshot und --shots: Dort geht niemand durch \
+             eine Tür"
+                .into(),
+        );
     }
     if out.headless && !out.captures() {
         return Err("--headless braucht --screenshot oder --shots".into());
@@ -546,6 +557,23 @@ mod tests {
     }
 
     #[test]
+    fn sperren_nur_im_fenster() {
+        assert!(!p(&[]).unwrap().locks);
+        assert!(p(&["--locks"]).unwrap().locks);
+        let a = p(&["--fp", "--locks", "--record", "a.jsonl"]).unwrap();
+        assert!(a.first_person && a.locks && a.record.is_some());
+        for extra in [
+            &["--headless"][..],
+            &["--headless", "--screenshot", "x.png"],
+            &["--screenshot", "x.png"],
+            &["--shots", "a.txt"],
+        ] {
+            let args = [&["--locks"], extra].concat();
+            assert!(p(&args).unwrap_err().starts_with("--locks"), "{extra:?}");
+        }
+    }
+
+    #[test]
     fn messen_optionen() {
         let measure = |args: &[&str]| p(args).unwrap().measure.unwrap();
         assert_eq!(p(&[]).unwrap().measure, None);
@@ -568,6 +596,7 @@ mod tests {
             &["--record", "a.jsonl"],
             &["--x1", "24"],
             &["--at", "07:00"],
+            &["--locks"],
         ] {
             let e = p(&[&["--messen"], extra].concat()).unwrap_err();
             assert!(e.contains(&format!("{} gilt dort nicht", extra[0])), "{e}");

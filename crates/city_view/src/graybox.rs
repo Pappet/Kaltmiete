@@ -296,6 +296,8 @@ pub struct Occluders {
 /// seinem eigenen Raum.
 #[derive(Clone, Debug)]
 pub struct DoorPart {
+    /// Portal der Tür.
+    pub portal: usize,
     pub part: GrayPart,
     /// Von der Welt in den Raum des Quaders.
     pub to_local: Affine3A,
@@ -320,8 +322,10 @@ impl Occluders {
     }
 
     /// Geht die Strecke `a → b` durch ein Türblatt, offen oder zu, oder eine Zarge?
-    pub fn door_between(&self, a: Vec3, b: Vec3) -> bool {
-        self.doors.iter().any(|d| d.hit_by(a, b))
+    /// Die Tür des Portals `but` zählt nicht.
+    pub fn door_between(&self, a: Vec3, b: Vec3, but: Option<usize>) -> bool {
+        let mut others = self.doors.iter().filter(|d| Some(d.portal) != but);
+        others.any(|d| d.hit_by(a, b))
     }
 }
 

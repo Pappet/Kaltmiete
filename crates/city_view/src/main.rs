@@ -11,8 +11,9 @@
 //!
 //! `Tab` oder `--fp` wechselt in First-Person ([`player`], Aufgabe 3.7).
 //! Dort nennt ein Fadenkreuz das Möbel im Blick ([`aim`]). Türen öffnen vor jedem,
-//! der kommt ([`doors`]). Wer unter der Maus oder im Fadenkreuz steht, den
-//! beschreibt ein Feld ([`inspect`]).
+//! der kommt ([`doors`]). Mit `--locks` oder Taste `K` sperren fremde Wohnungen und
+//! geschlossene Läden den Spieler aus ([`locks`]). Wer unter der Maus oder im
+//! Fadenkreuz steht, den beschreibt ein Feld ([`inspect`]).
 //!
 //! `--record DATEI` schreibt die Fahrt auf, `city_headless --replay` spielt sie
 //! nach ([`recorder`]).
@@ -39,6 +40,7 @@ mod hud;
 mod inspect;
 mod intent_log;
 mod keys;
+mod locks;
 mod measure;
 mod player;
 mod recorder;
@@ -447,6 +449,7 @@ fn main() -> ExitCode {
             ..default()
         })
         .insert_resource(Sim(sim))
+        .insert_resource(locks::Locks::new(args.locks, &content))
         .insert_resource(content)
         .insert_resource(clock)
         .insert_resource(first_scene)
@@ -462,6 +465,7 @@ fn main() -> ExitCode {
                 cursor: args.measure.is_none(),
             }),
             inspect::PathPlugin,
+            locks::LocksPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
             },
