@@ -529,6 +529,14 @@ impl SimWorld {
         crate::nav::lod::resting_body(&self.world, id)
     }
 
+    /// Kante `(von, nach)`, an deren Tür der Agent `id` abgewiesen wird (Issue
+    /// #158): Sein Körper geht auf sie zu oder steht davor, die Simulation lässt
+    /// ihn bei der Ankunft aber nicht hinein. Sonst `None`, auch ohne Körper. Für
+    /// die Darstellung.
+    pub fn refused_door(&self, id: AgentId) -> Option<(PlaceId, PlaceId)> {
+        crate::nav::refused_door(&self.world, id)
+    }
+
     /// Hebt den Agenten `id` in LOD 0: `LodLevel::Full` mit [`Body`] am Slot
     /// seiner laufenden Interaktion, sonst am Standpunkt. Die LOD-Zuweisung
     /// lässt ihn dort, auch ohne Fokus. Ein Körper, den er schon hat, bleibt

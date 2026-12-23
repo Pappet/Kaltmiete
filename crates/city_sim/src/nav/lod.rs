@@ -26,7 +26,7 @@
 
 use super::*;
 use crate::intents::SimInputs;
-use crate::scheduler::{AgentIndex, LodLevel};
+use crate::scheduler::LodLevel;
 use city_core::TimeScale;
 use city_nav::geometry::{leg_point_mm, project_leg_point};
 use city_nav::motion::place_at;
