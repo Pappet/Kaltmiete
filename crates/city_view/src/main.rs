@@ -30,6 +30,7 @@ mod bridge;
 mod camera;
 mod capture;
 mod colliders;
+mod compass;
 mod daylight;
 mod doors;
 mod focus;
@@ -456,6 +457,7 @@ fn main() -> ExitCode {
         .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
         .add_plugins((
             keys::KeysPlugin,
+            compass::CompassPlugin,
             focus::FocusPlugin,
             aim::AimPlugin,
             daylight::DaylightPlugin,
@@ -476,6 +478,7 @@ fn main() -> ExitCode {
             (
                 setup,
                 hud::spawn,
+                compass::spawn,
                 furniture::spawn,
                 aim::spawn,
                 inspect::spawn,
