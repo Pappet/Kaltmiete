@@ -15,6 +15,7 @@ mod objects;
 mod registry;
 mod roles;
 mod scenario;
+mod status;
 mod tasks;
 mod validator;
 
@@ -55,6 +56,7 @@ pub use roles::{
 pub use scenario::{
     Expectation, HouseholdOverride, ObjectOverride, ScenarioDef, ScenarioIntent, resolve_intents,
 };
+pub use status::{IntensityDef, StatusEffectDef, StatusEffectsFile, StatusEnd, StatusTrigger};
 pub use tasks::{
     BINDING_PREFIX, BindingSource, CompensationDef, HouseholdKind, StepDef, TaskCondition, TaskDef,
     TasksFile, WaitCondition, binding_name,

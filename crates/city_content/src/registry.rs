@@ -9,6 +9,7 @@ use crate::objects::{
 };
 use crate::roles::{RoleDef, RolesFile};
 use crate::scenario::ObjectOverride;
+use crate::status::{StatusEffectDef, StatusEffectsFile, check_status_effects};
 use crate::tasks::{HouseholdKind, TaskDef, TasksFile, check_tasks};
 use crate::validator::{Issues, Rule, ValidationRules, district_scope};
 use city_core::PlaceId;
@@ -54,6 +55,8 @@ pub struct Registry {
     /// Zusammengesetzte Tasks (`tasks.ron`, optional). Jede Interaktion ist
     /// zusätzlich ein impliziter Task mit einem Schritt (Notiz 0021).
     pub tasks: BTreeMap<String, TaskDef>,
+    /// Status-Effekte (`status_effects.ron`, optional; Issue #57).
+    pub status_effects: BTreeMap<String, StatusEffectDef>,
     /// Namenslisten (`names.ron`), optional wie Objekte und Interaktionen.
     pub names: Option<NameLists>,
     /// Balancing-Profil (`balance.ron`); fehlt die Datei, gelten die
@@ -126,6 +129,17 @@ impl Registry {
         if let Some(file) = read_collecting::<TasksFile>(root, "tasks.ron", false, issues) {
             for task in file.tasks {
                 issues.check(Rule::Schema, "tasks.ron", registry.insert_task(task));
+            }
+        }
+        if let Some(file) =
+            read_collecting::<StatusEffectsFile>(root, "status_effects.ron", false, issues)
+        {
+            for effect in file.effects {
+                issues.check(
+                    Rule::Schema,
+                    "status_effects.ron",
+                    registry.insert_status_effect(effect),
+                );
             }
         }
         registry.names = read_collecting(root, "names.ron", false, issues);
@@ -227,6 +241,17 @@ impl Registry {
             });
         }
         self.tasks.insert(task.id.clone(), task);
+        Ok(())
+    }
+
+    pub fn insert_status_effect(&mut self, effect: StatusEffectDef) -> Result<(), ContentError> {
+        if self.status_effects.contains_key(&effect.id) {
+            return Err(ContentError::DuplicateId {
+                kind: "status_effects",
+                id: effect.id,
+            });
+        }
+        self.status_effects.insert(effect.id.clone(), effect);
         Ok(())
     }
 
@@ -667,6 +692,7 @@ impl Registry {
         check_businesses(self, issues);
         check_tasks(self, issues);
         crate::maintenance::check_maintenance(self, issues);
+        check_status_effects(self, issues);
         self.check_district_references(issues);
         self.check_households(issues);
         if let Some(names) = &self.names {

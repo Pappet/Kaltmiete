@@ -1,0 +1,20 @@
+// Status-Effekte der Bewohner (Issue #57, Umsetzungsplan 2.11). Auslöser- und
+// Endarten stehen im Code (`city_content::StatusTrigger`, `StatusEnd`), die
+// Werte hier. Dauern in Spielstunden, Intensität 0–1.
+StatusEffectsFile(
+    effects: [
+        // Erschöpfung: Energie 4 h am Stück unter 15. Endet nach 6 h Schlaf, seit
+        // dem Beginn zusammengezählt.
+        StatusEffectDef(
+            id: "exhaustion",
+            name: "Erschöpfung",
+            trigger: LowNeed(need: "energy", below: 15.0, hours: 4.0),
+            intensity: (start: 1.0),
+            end: Sleep(hours: 6.0),
+            // Der Bedürfnisanteil in der Bewertung von Schlaf zählt doppelt.
+            utility_by_tag: { "sleep": 2.0 },
+            // Ohne Wirkung, bis NPCs mit Qualität arbeiten (M4).
+            work_quality: -0.4,
+        ),
+    ],
+)
