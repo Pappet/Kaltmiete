@@ -1,0 +1,22 @@
+// Szenario „Spieler, 8 Tage“ (Notiz 0050): Der Spieler wohnt in der Bruchbude und
+// tut nichts. Seine Bedürfnisse laufen auf 0, am achten Tag (Montag) bekommt er
+// Sozialleistung. Das Viertel lebt daneben weiter, und Geld und Waren bleiben
+// erhalten. Geprüft im Test `spieler` (`city_headless`):
+//   cargo run --release -p city_headless -- --scenario scenarios/spieler_8_tage.ron --check-determinism
+Scenario(
+    name: "Spieler, 8 Tage",
+    district: "mini",
+    seed: 1,
+    days: 8,
+    player: Some(()),
+    expectations: [
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        // Gilt für die Bewohner, nicht für den Spieler.
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+    ],
+)
