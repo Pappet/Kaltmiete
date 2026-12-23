@@ -115,9 +115,14 @@ Grafikkarten zählen nur die Verhältnisse, und auch die nur grob.
 | Treppenhaus 08:00, First-Person | 2,8 FPS | 3,0 FPS |
 
 - Tageslicht und festes Licht liegen im Rauschen der Messung.
-- Beide lesen je Bildpunkt eine Textur mehr als vor dem Umbau. Auf Lavapipe kostet
-  das etwa 5 bis 20 % der Bildrate, auf einer Grafikkarte vermutlich fast nichts.
-  Belegt ist das erst mit einer Messung auf Peters Rechnern: `--messen licht`.
+- **Beide sind langsamer als vor dem Umbau**, auf Lavapipe um etwa 5 bis 20 % der
+  Bildrate (zwei Wechsel zwischen altem und neuem Stand, fünf Gate-Szenen mit festem
+  Licht). Jeder Bildpunkt liest jetzt eine Textur mehr. Das erklärt nicht alles: Bei
+  320 × 180 bleibt die Übersicht rund 10 % langsamer, Treppenhaus und Bäckerei liegen
+  dort im Rauschen. Was der Rest ist, ist nicht belegt; mögliche Ursache sind die
+  eigenen Meshes je Türblatt und je Raum. Ob es auf einer Grafikkarte zählt, zeigt
+  erst eine Messung auf Peters Rechnern: `--messen` vor und nach dem Umbau, dazu
+  `--messen licht`.
 - Auf der CPU kostet das Licht je Bild rund 0,25 ms bei voller Optimierung (Raumlicht,
   Sonne, Vergleich mit dem letzten Stand). Kommt ein Neumalen der Textur dazu, sind
   es 0,07 ms mehr. Bei 55 FPS hat ein Bild 18 ms. Festes Licht kostet nichts.
