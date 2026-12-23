@@ -16,16 +16,22 @@ fn altitude(at: SimTime) -> f32 {
 }
 
 /// Unter dem Horizont ist die Sonne aus. Mittags kommt ihr Licht aus Süden (+Z),
-/// morgens aus Osten (+X), abends aus Westen, immer von oben.
+/// morgens aus Osten (+X), abends aus Westen, immer von oben und nie aus Norden. Darauf
+/// verlässt sich `drawn_faces`, auch beim Arbeitslicht.
 #[test]
 fn sonne_nie_von_unten() {
+    let fixed = -*Lighting::at(LightMode::Fixed, SimTime::ZERO).sun.forward();
+    assert!(fixed.y > 0.0 && fixed.z > 0.0, "{fixed}");
     for at in times() {
         let l = Lighting::at(LightMode::Day, at);
         assert_eq!(l.sun_lux == 0.0, altitude(at) <= 0.0, "{at:?}: {l:?}");
         assert!(l.sun_lux >= 0.0 && l.sun_lux <= SUN_LUX);
         // Das Licht fällt nach vorn.
         let from = -*l.sun.forward();
-        assert!(l.sun_lux == 0.0 || from.y > 0.0, "{at:?}: {from}");
+        assert!(
+            l.sun_lux == 0.0 || from.y > 0.0 && from.z > 0.0,
+            "{at:?}: {from}"
+        );
         assert_eq!((l.ambient, l.fill_lux), (0.0, 0.0));
     }
     let from = |h, m| {

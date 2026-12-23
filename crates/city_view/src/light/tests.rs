@@ -132,7 +132,8 @@ fn extent(f: &LitFace) -> (usize, [i32; 3], [i32; 3]) {
 }
 
 /// Die eingesparten Flächen fehlen nirgends: Was bei irgendeinem Schnitt frei liegt,
-/// hat genau eine Fläche, im Licht seines Raums.
+/// hat genau eine Fläche, im Licht seines Raums. Seiten zur Sonne bleiben geschlossen,
+/// auch verdeckt, sonst fällt an den Fugen Licht in die Räume.
 #[test]
 fn gezeichnet_ist_alles_was_frei_liegt() {
     let (gb, spaces) = mini();
@@ -161,6 +162,18 @@ fn gezeichnet_ist_alles_was_frei_liegt() {
     for (b, &mask) in boxes.iter().zip(&masks) {
         let (all, used) = (lit_faces(b, &spaces), drawn_faces(b, &spaces, &boxes));
         (lit, drawn) = (lit + all.len(), drawn + used.len());
+        for facing in [Facing::East, Facing::West, Facing::Up, Facing::South] {
+            let area = |faces: &[LitFace]| -> i64 {
+                let side = faces.iter().filter(|f| f.facing == facing);
+                side.map(|f| {
+                    let (n, lo, hi) = extent(f);
+                    let across = (0..3).filter(|k| *k != n);
+                    across.map(|k| i64::from(hi[k] - lo[k])).product::<i64>()
+                })
+                .sum()
+            };
+            assert_eq!(area(&used), area(&all), "{b:?} {facing:?}");
+        }
         for f in &all {
             let (n, mut lo, mut hi) = extent(f);
             // 1 mm vor der Fläche.
@@ -208,8 +221,9 @@ fn gezeichnet_ist_alles_was_frei_liegt() {
     }
     println!("{lit} Flächen, gezeichnet {drawn}; {open} Stellen frei, {covered} verdeckt");
     assert!(open > 1_000 && covered > 1_000);
-    // Weniger als ohne die Teilung an den Räumen.
-    assert!(drawn < 6 * boxes.len(), "{drawn}");
+    // Der Mehraufwand der Teilung an den Räumen ist fast weg.
+    let whole = 6 * boxes.len();
+    assert!(drawn - whole < (lit - whole) / 5, "{drawn}");
 }
 
 /// `mini` ab `at` mit allem, was `setup` und die Kapseln anlegen, ohne zu zeichnen.
@@ -337,7 +351,7 @@ fn texel_je_raum() {
             ("moebel", boxes),
             ("moebel-leisten", boxes),
             ("tür", 60),
-            ("zargen", 60 * (4 * 3 + 2 * 5)),
+            ("zargen", 60 * (4 * 4 + 2 * 5)),
         ]
     );
 }

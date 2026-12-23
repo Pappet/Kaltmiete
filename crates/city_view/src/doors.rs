@@ -353,8 +353,10 @@ impl Door {
         ]
     }
 
-    /// Die Zarge an der Wandlinie geteilt: Jede Hälfte liegt im Licht ihres Raums. Wo
-    /// sich zwei Teile berühren und unter den Pfosten fehlen die Flächen.
+    /// Die Zarge an der Wandlinie geteilt: Jede Hälfte liegt im Licht ihres Raums. An der
+    /// Wandlinie, wo sich die Hälften mit gleichen Ecken berühren, und unter den Pfosten
+    /// fehlen die Flächen. Oben bleiben die Pfosten zu, sonst fiele an der Fuge zum
+    /// Riegel Sonne hindurch.
     fn frame_halves(&self) -> impl Iterator<Item = (Cuboid, Sides)> {
         let (_, across) = self.axes();
         let c = self.opening.center();
@@ -363,8 +365,8 @@ impl Door {
         let sides = move |place, inward: Vec3, post: bool| {
             Facing::ALL.map(|facing| {
                 let normal = Vec3::from(facing.normal().map(|n| n as f32));
-                let ends = post && normal.y != 0.0;
-                (!ends && normal.dot(inward) < 0.5).then_some((Some(place), facing))
+                let foot = post && normal.y < 0.0;
+                (!foot && normal.dot(inward) < 0.5).then_some((Some(place), facing))
             })
         };
         let bars = self.frame().into_iter().zip([true, true, false]);
@@ -1352,11 +1354,11 @@ pub(crate) mod tests {
                 .iter()
                 .map(|&p| local(&door.opening, p))
                 .filter(|p| p.x.abs() < 0.501 && (-0.001..2.101).contains(&p.y) && p.z.abs() < 0.2);
-            // Vier Pfostenhälften zu drei Seiten, zwei Riegelhälften zu fünf, keine Ecke
+            // Vier Pfostenhälften zu vier Seiten, zwei Riegelhälften zu fünf, keine Ecke
             // davon in der Öffnung.
             assert_eq!(
                 near.clone().count(),
-                4 * (4 * 3 + 2 * 5),
+                4 * (4 * 4 + 2 * 5),
                 "{}",
                 door.opening.a_key
             );

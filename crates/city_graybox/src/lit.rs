@@ -103,6 +103,11 @@ pub fn lit_faces(b: &GrayBox, spaces: &[Space]) -> Vec<LitFace> {
 /// Stück darin, etwa wo eine Wand anstößt, geht es im Nachbarstück auf. Was man sieht,
 /// bleibt gleich.
 ///
+/// Seiten, auf die die Sonne scheinen kann, bleiben auch verdeckt ganz geschlossen. Für
+/// die Schatten zählen nur sie, und wo zwei Boxen bündig aneinanderstoßen, bliebe sonst
+/// eine Fuge, durch die Licht in den Raum fällt. Ganz weg fallen deshalb nur Seiten
+/// nach unten und nach Norden: Von dort kommt die Sonne nie.
+///
 /// Als Nachbar zählt nur, was die Ansicht immer mit `b` zusammen zeigt: Außenzonen und
 /// Boxen desselben Hauses bis zu diesem Stockwerk, Decken und Dächer nur für
 /// ihresgleichen.
@@ -125,7 +130,14 @@ pub fn drawn_faces(b: &GrayBox, spaces: &[Space], boxes: &[GrayBox]) -> Vec<LitF
         let side = faces.extract_if(.., |f| f.facing == facing);
         let (mut hidden, mut seen): (Vec<_>, Vec<_>) = side.partition(|f| is_hidden(f, &near));
         if seen.is_empty() {
-            continue;
+            if matches!(facing, Facing::Down | Facing::North) {
+                continue;
+            }
+            // Ohne freies Stück zählt der Raum davor nicht, eine Fläche genügt.
+            while let Some((i, j, quad)) = first_join(&hidden, &hidden, |_, _| true) {
+                hidden[j].quad = quad;
+                hidden.remove(i);
+            }
         }
         while let Some((i, j, quad)) = first_join(&hidden, &seen, |_, _| true) {
             hidden.remove(i);
