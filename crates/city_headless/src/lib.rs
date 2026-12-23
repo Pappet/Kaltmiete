@@ -1222,6 +1222,7 @@ pub(crate) fn run_with_hook(
                 &money_before,
                 &ledger,
                 sim.world().resource::<Households>(),
+                sim.player_household(),
             ));
             money_before = ledger;
             let goods = goods_metrics(&goods_before, &sim);
@@ -1664,7 +1665,11 @@ fn household_metrics(
 ) -> HouseholdMetrics {
     let world = sim.world();
     let mut m = chore_metrics(before, &world.resource::<HouseholdChores>().counters, keys);
-    m.benefit_recipients = world.resource::<BenefitStats>().count_on(day) as u32;
+    let stats = world.resource::<BenefitStats>();
+    // Der Spieler ist kein Bewohner und zählt nicht als Bezieher (Notiz 0050).
+    let paid = |hh: &HouseholdId| stats.recipients.get(&day).is_some_and(|r| r.contains(hh));
+    let player = usize::from(sim.player_household().as_ref().is_some_and(paid));
+    m.benefit_recipients = (stats.count_on(day) - player) as u32;
     for (good, &n) in &goods.consumed {
         let tags = registry.goods.get(good).map_or(&[][..], |g| &g.tags[..]);
         let has = |tag: &str| tags.iter().any(|t| t == tag);
@@ -2098,8 +2103,14 @@ pub fn check_item_conservation(
 /// Geld-Kennzahlen am Ende eines Tages; Ströme als Differenz zum Vortag.
 /// Minimum und Median zählen nur Kassen bestehender Haushalte: Die Kasse
 /// eines weggezogenen Haushalts bleibt mit Stand null im Kontenbuch stehen
-/// (Entscheidungsnotiz 0019).
-fn money_metrics(before: &Ledger, after: &Ledger, current: &Households) -> MoneyMetrics {
+/// (Entscheidungsnotiz 0019). Der Haushalt `player` des Spielers zählt dabei nicht
+/// mit, in der Geldmenge schon (Notiz 0050).
+fn money_metrics(
+    before: &Ledger,
+    after: &Ledger,
+    current: &Households,
+    player: Option<HouseholdId>,
+) -> MoneyMetrics {
     let diff = |now: &BTreeMap<FlowCategory, Money>, then: &BTreeMap<FlowCategory, Money>| {
         now.iter()
             .map(|(cat, sum)| {
@@ -2114,7 +2125,7 @@ fn money_metrics(before: &Ledger, after: &Ledger, current: &Households) -> Money
     let mut owners = BTreeMap::new();
     for (id, account) in after.accounts() {
         match id {
-            AccountId::Household(hh) if current.0.contains_key(hh) => {
+            AccountId::Household(hh) if current.0.contains_key(hh) && Some(*hh) != player => {
                 households.push(account.balance);
             }
             AccountId::Business(key) => {

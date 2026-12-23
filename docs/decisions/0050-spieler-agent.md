@@ -185,7 +185,9 @@ Zu lösen bleibt dort:
 
 ### Aufteilung
 
-1. **Agent:** Entstehung, Startausstattung, Ort aus der Pose, Ausnahmen, Hash.
+1. **Agent:** Entstehung, Startausstattung, Ort aus der Pose, Ausnahmen, Hash. Bis
+   Teil 2 prüft `ChooseInteraction` weder Ort noch Zugang, und Weggehen bricht
+   nichts ab. Kein ausgelieferter Weg sendet bis dahin eine Wahl.
 2. **Interaktionen:** starten, abbrechen, Antwort, `PlayerAuto`, Kochen mit Zutat.
 3. **Einkaufen:** Ware nehmen, anstehen, bezahlen, zurückgeben.
 4. **Ansicht:** Spieler anlegen, eigene Kapsel ausblenden, Sperren fest an mit dem
@@ -235,8 +237,10 @@ Zu lösen bleibt dort:
 ## Folgen
 
 - Erwartungen und Kennzahlen je Bewohner lassen den Spieler aus: Er entscheidet
-  nicht selbst. Summen über Haushalte (Geld, Vorrat, Sozialleistung) enthalten
-  seinen, sonst ginge die Erhaltung nicht auf.
+  nicht selbst. Das gilt auch für Minimum und Median der Haushaltskassen und die
+  Zahl der Bezieher von Sozialleistung. Geldmenge und Geldströme enthalten ihn,
+  sonst ginge die Erhaltung nicht auf; sein Vorrat steht in der Liste je Haushalt
+  unter seiner Wohnung.
 - Ein Szenario mit Spieler ohne Eingaben ist gültig: Er steht in der Wohnung, und
   seine Bedürfnisse sinken auf 0.
 - Entfernte oder umbenannte Interaktionen machen alte Aufnahmen ungültig, wie jede

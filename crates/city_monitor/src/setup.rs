@@ -13,7 +13,7 @@ use std::sync::Arc;
 /// Intents bleibt alles in LOD 2.
 ///
 /// # Errors
-/// Unbekanntes Viertel, oder Intents zusammen mit Kopien des Viertels: Die
+/// Unbekanntes Viertel, ein Spieler ohne Wohnung, oder Intents zusammen mit Kopien des Viertels: Die
 /// Navigation gilt für genau eines.
 pub fn build_world(registry: &Registry, scenario: &ScenarioDef) -> Result<SimWorld, String> {
     let mut sim = SimWorld::new(scenario.seed, registry);
