@@ -15,7 +15,7 @@ const HOUR: u64 = SimTime::TICKS_PER_HOUR;
 
 /// Erkältung mit den geplanten Werten; der echte Content enthält sie noch
 /// nicht.
-fn cold() -> StatusEffectDef {
+pub(super) fn cold() -> StatusEffectDef {
     StatusEffectDef {
         id: "cold".into(),
         name: "Erkältung".into(),
@@ -45,7 +45,7 @@ fn cold() -> StatusEffectDef {
     }
 }
 
-fn registry_with_cold() -> Registry {
+pub(super) fn registry_with_cold() -> Registry {
     let mut reg = registry();
     reg.insert_status_effect(cold()).unwrap();
     reg.validate().unwrap();
@@ -59,7 +59,7 @@ fn world_with(n: u32) -> (SimWorld, Vec<Entity>) {
     (sim, agents)
 }
 
-fn active(sim: &SimWorld, entity: Entity, id: &str) -> Option<ActiveStatus> {
+pub(super) fn active(sim: &SimWorld, entity: Entity, id: &str) -> Option<ActiveStatus> {
     sim.world()
         .get::<StatusEffects>(entity)?
         .active
@@ -496,7 +496,7 @@ fn has_status_filters_candidates() {
 // ---------------------------------------------------------------------------
 
 /// Raum mit fester Temperatur (Wärmeverlust 0, keine Heizung).
-fn fixed_room(sim: &mut SimWorld, key: &str, temp: f32) -> PlaceId {
+pub(super) fn fixed_room(sim: &mut SimWorld, key: &str, temp: f32) -> PlaceId {
     let p = place(sim, key);
     sim.world_mut()
         .resource_mut::<RoomClimate>()
@@ -513,14 +513,22 @@ fn fixed_room(sim: &mut SimWorld, key: &str, temp: f32) -> PlaceId {
 
 /// Agent ohne Rolle an `at`: Er entscheidet nichts, seine Bedürfnisse sinken
 /// nur.
-fn idle_at(sim: &mut SimWorld, id: u32, at: PlaceId) -> Entity {
+pub(super) fn idle_at(sim: &mut SimWorld, id: u32, at: PlaceId) -> Entity {
     let agent = sim.spawn_agent(AgentId(id));
     sim.place_agent(agent, at, crate::ai::KnownPlaces::default());
     agent
 }
 
-fn need(sim: &SimWorld, agent: Entity, id: &str) -> f32 {
+pub(super) fn need(sim: &SimWorld, agent: Entity, id: &str) -> f32 {
     sim.needs_now(agent).unwrap().values[id]
+}
+
+/// Agenten 1 bis `n` im Wohnraum mit der festen Temperatur `temp`.
+pub(super) fn room_with(n: u32, temp: f32) -> (SimWorld, Vec<Entity>) {
+    let mut sim = SimWorld::new(1, &registry_with_cold());
+    let room = fixed_room(&mut sim, "apt_1_living", temp);
+    let agents = (1..=n).map(|i| idle_at(&mut sim, i, room)).collect();
+    (sim, agents)
 }
 
 /// Mit Erkältung sinkt die Energie um 4 · 1,5 = 6 je Stunde. Beginn und Ende

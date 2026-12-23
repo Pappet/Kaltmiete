@@ -214,7 +214,8 @@ impl SimWorld {
         // sehen die frischen Tagespläne und die Wochenzahlungen, die
         // Haushaltsaufgaben (Issue #52) dazu die Kundenfenster von heute.
         // Die Instandhaltung (Issue #54) läuft davor, damit das Klima eine
-        // ausgefallene Heizung im selben Takt sieht.
+        // ausgefallene Heizung im selben Takt sieht. Die Status-Effekte (Issue
+        // #57) zuletzt: Sie sehen die Temperatur desselben Takts.
         schedule.add_systems(
             (
                 generate_day_plans_system,
@@ -223,6 +224,7 @@ impl SimWorld {
                 crate::household::household_tick,
                 crate::maintenance::maintenance_tick,
                 update_climate,
+                crate::status::status_tick,
             )
                 .chain()
                 .in_set(SimSet::Periodic),

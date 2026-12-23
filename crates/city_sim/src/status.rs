@@ -8,6 +8,8 @@
 //! - Ein Effekt beginnt nur über [`set_status`] und endet nur über
 //!   [`end_status`]. Beide passen die Abbauraten sofort an
 //!   ([`refresh_modifiers`]), auch außerhalb des 5-Minuten-Takts.
+//! - Der Takt [`status_tick`] zählt Auslöser und schreibt laufende Effekte
+//!   fort.
 //! - [`StatusEvents`] ist die Zeitleiste für Tests, Monitor und Report und
 //!   geht nicht in den Hash.
 
@@ -22,6 +24,10 @@ use city_core::rules::Effect;
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use rand_chacha::rand_core::Rng;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+mod tick;
+
+pub(crate) use tick::status_tick;
 
 /// Definitionen der Status-Effekte nach ID, abgeleitet aus der `Registry`.
 #[derive(Resource, Clone, Debug, Default)]

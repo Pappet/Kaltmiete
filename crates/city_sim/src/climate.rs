@@ -291,7 +291,7 @@ pub fn update_climate(world: &mut World) {
 }
 
 /// Temperatur am Ort des Agenten, wenn er in einem Innenraum ist.
-fn indoor_temperature(world: &World, entity: Entity) -> Option<f32> {
+pub(crate) fn indoor_temperature(world: &World, entity: Entity) -> Option<f32> {
     let place = world.get::<Location>(entity)?.place;
     world
         .resource::<RoomClimate>()

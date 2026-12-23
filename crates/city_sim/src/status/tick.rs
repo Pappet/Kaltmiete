@@ -1,0 +1,245 @@
+//! Verlauf der Status-Effekte im 5-Minuten-Takt (Issue #57): laufende Effekte
+//! fortschreiben und beenden, Auslöser zählen.
+//!
+//! Je Agent und Takt gibt es eine Stichprobe ([`Sample`]). Ein Abschnitt
+//! zwischen zwei Takten zählt für einen Auslöser und als Schlaf gegen die
+//! Erschöpfung nur, wenn die Bedingung an **beiden** Enden gilt; sonst käme ein
+//! Effekt bis zu 5 Minuten zu früh. Restdauer und Intensität folgen der
+//! Stichprobe am Ende des Abschnitts. Alle Zähler sind ganze Ticks.
+
+use super::{ActiveStatus, StatusCatalog, StatusEffects, StatusSource, TriggerProgress};
+use super::{end_status, hours_to_ticks, set_status};
+use crate::ai::Location;
+use crate::climate::{indoor_temperature, is_asleep};
+use crate::components::Needs;
+use crate::needs::{agent_rates, need_value_at};
+use crate::objects::{ActiveInteraction, ObjectCatalog, active_gains};
+use crate::scheduler::AgentIndex;
+use crate::world::Clock;
+use bevy_ecs::prelude::*;
+use city_content::{StatusEffectDef, StatusEnd, StatusTrigger};
+use city_core::{PlaceId, SimTime};
+use std::collections::BTreeMap;
+
+/// Länge eines Abschnitts in Ticks.
+const PERIOD: u64 = SimTime::NEEDS_PERIOD;
+
+/// Schreibt die Status-Effekte aller Agenten fort (`SimSet::Periodic`, absolute
+/// Ticks, nach `AgentId`). Läuft nach dem Raumklima und sieht damit die
+/// Temperatur desselben Takts.
+pub(crate) fn status_tick(world: &mut World) {
+    let now = world.resource::<Clock>().now;
+    if !now.is_aligned(PERIOD) || world.resource::<StatusCatalog>().0.is_empty() {
+        return;
+    }
+    crate::trace_span!("status");
+    let catalog = world.resource::<StatusCatalog>().0.clone();
+    let agents: Vec<Entity> = world.resource::<AgentIndex>().0.values().copied().collect();
+    for entity in agents {
+        tick_agent(world, entity, &catalog, now);
+    }
+}
+
+/// Stichprobe eines Agenten zum Takt.
+#[derive(Clone, Copy, Debug)]
+struct Sample {
+    now: SimTime,
+    /// Raum und Temperatur, nur in Innenräumen.
+    room: Option<(PlaceId, f32)>,
+    asleep: bool,
+}
+
+/// Wärme am Ort des Agenten nach den Schwellen eines Kälte-Auslösers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Warmth {
+    /// Innenraum unter der Auslösetemperatur.
+    Cold(PlaceId),
+    /// Dazwischen, draußen, in der Außenwelt oder ohne Kälte-Auslöser.
+    Neutral,
+    /// Innenraum ab der Wärmeschwelle.
+    Warm,
+}
+
+impl Sample {
+    fn warmth(&self, trigger: &StatusTrigger) -> Warmth {
+        let StatusTrigger::ColdExposure {
+            below_c,
+            warm_from_c,
+            ..
+        } = trigger
+        else {
+            return Warmth::Neutral;
+        };
+        match self.room {
+            Some((place, temp)) if temp < *below_c => Warmth::Cold(place),
+            Some((_, temp)) if temp >= *warm_from_c => Warmth::Warm,
+            _ => Warmth::Neutral,
+        }
+    }
+}
+
+fn tick_agent(
+    world: &mut World,
+    entity: Entity,
+    catalog: &BTreeMap<String, StatusEffectDef>,
+    now: SimTime,
+) {
+    let sample = Sample {
+        now,
+        room: world
+            .get::<Location>(entity)
+            .map(|l| l.place)
+            .zip(indoor_temperature(world, entity)),
+        asleep: is_asleep(world, entity),
+    };
+    let before = world.get::<StatusEffects>(entity).cloned();
+    let mut effects = before.clone().unwrap_or_default();
+
+    let mut ended = Vec::new();
+    for (id, active) in &mut effects.active {
+        if let Some(def) = catalog.get(id)
+            && advance(def, active, &sample)
+        {
+            ended.push(id.as_str().to_owned());
+        }
+    }
+    // Während ein Effekt läuft, ruht sein Auslöser; endet er jetzt, beginnt mit
+    // dieser Stichprobe ein neuer Zähler.
+    let mut started = Vec::new();
+    for (id, def) in catalog {
+        if effects.active.contains_key(id) && !ended.contains(id) {
+            continue;
+        }
+        let old = effects.progress.remove(id).unwrap_or_default();
+        let (progress, source) = count(world, entity, &def.trigger, old, &sample);
+        if let Some(source) = source {
+            started.push((id, def.intensity.start, source));
+        }
+        if progress != TriggerProgress::default() {
+            effects.progress.insert(id.clone(), progress);
+        }
+    }
+
+    // Erst den fortgeschriebenen Stand ablegen: `end_status` und `set_status`
+    // lesen und schreiben die Komponente selbst.
+    if effects == StatusEffects::default() {
+        if before.is_some() {
+            world.entity_mut(entity).remove::<StatusEffects>();
+        }
+    } else if before.as_ref() != Some(&effects) {
+        world.entity_mut(entity).insert(effects);
+    }
+    for id in ended {
+        end_status(world, entity, &id);
+    }
+    for (id, intensity, source) in started {
+        set_status(world, entity, id, intensity, source);
+    }
+}
+
+/// Schreibt einen laufenden Effekt um einen Abschnitt fort. `true`, wenn er
+/// damit endet.
+fn advance(def: &StatusEffectDef, active: &mut ActiveStatus, sample: &Sample) -> bool {
+    let slept = active.asleep && sample.asleep;
+    active.asleep = sample.asleep;
+    // Ein Effekt kann zwischen zwei Takten beginnen: Nur volle Abschnitte zählen.
+    if active.since + PERIOD > sample.now {
+        return false;
+    }
+    let warmth = sample.warmth(&def.trigger);
+    let i = &def.intensity;
+    let per_hour = match warmth {
+        Warmth::Cold(_) => i.rise_cold,
+        Warmth::Neutral => 0.0,
+        Warmth::Warm if sample.asleep => -i.fall_warm_asleep,
+        Warmth::Warm => -i.fall_warm,
+    };
+    let share = PERIOD as f32 / SimTime::TICKS_PER_HOUR as f32;
+    active.intensity = (active.intensity + per_hour * share).clamp(i.min, 1.0);
+
+    let elapsed = match &def.end {
+        // In der Kälte heilt nichts, auch nicht im Schlaf.
+        StatusEnd::Duration { .. } if matches!(warmth, Warmth::Cold(_)) => 0,
+        StatusEnd::Duration {
+            warm_percent,
+            asleep_percent,
+            ..
+        } => {
+            let base = if warmth == Warmth::Warm {
+                *warm_percent
+            } else {
+                100
+            };
+            let asleep = if sample.asleep { *asleep_percent } else { 0 };
+            PERIOD * (u64::from(base) + u64::from(asleep)) / 100
+        }
+        StatusEnd::Sleep { .. } if slept => PERIOD,
+        StatusEnd::Sleep { .. } => 0,
+    };
+    active.remaining = active.remaining.saturating_sub(elapsed);
+    active.remaining == 0
+}
+
+/// Zählt einen Auslöser um einen Abschnitt weiter. Dazu die Quelle, wenn der
+/// Effekt jetzt ausbricht.
+fn count(
+    world: &World,
+    entity: Entity,
+    trigger: &StatusTrigger,
+    old: TriggerProgress,
+    sample: &Sample,
+) -> (TriggerProgress, Option<StatusSource>) {
+    let counting = |hours: f32, source: StatusSource| {
+        let ticks = old.ticks + if old.sampled { PERIOD } else { 0 };
+        let progress = TriggerProgress {
+            ticks,
+            sampled: true,
+        };
+        (progress, (ticks >= hours_to_ticks(hours)).then_some(source))
+    };
+    let pausing = |ticks: u64| {
+        let progress = TriggerProgress {
+            ticks,
+            sampled: false,
+        };
+        (progress, None)
+    };
+    match trigger {
+        StatusTrigger::ColdExposure {
+            hours, recovery, ..
+        } => match sample.warmth(trigger) {
+            Warmth::Cold(place) => counting(*hours, StatusSource::Cold(place)),
+            Warmth::Neutral => pausing(old.ticks),
+            Warmth::Warm => {
+                let recovered = (PERIOD as f64 * f64::from(*recovery)).round() as u64;
+                pausing(old.ticks.saturating_sub(recovered))
+            }
+        },
+        StatusTrigger::LowNeed { need, below, hours } => {
+            if need_value(world, entity, need, sample.now).is_some_and(|value| value < *below) {
+                counting(*hours, StatusSource::LowNeed)
+            } else {
+                pausing(0)
+            }
+        }
+    }
+}
+
+/// Wert eines Bedürfnisses jetzt, mit den Raten und Gewinnen des Agenten. Liest
+/// nur: Ein Fortschreiben im Takt würde die Rundung aller Läufe ändern.
+fn need_value(world: &World, entity: Entity, need: &str, now: SimTime) -> Option<f32> {
+    let gains = active_gains(
+        world.resource::<ObjectCatalog>(),
+        world.get::<ActiveInteraction>(entity),
+    );
+    need_value_at(
+        world.get::<Needs>(entity)?,
+        need,
+        now,
+        &agent_rates(world, entity),
+        &gains,
+    )
+}
+
+#[cfg(test)]
+mod tests;
