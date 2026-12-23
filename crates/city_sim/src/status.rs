@@ -1,17 +1,19 @@
 //! Status-Effekte der Bewohner (Umsetzungsplan 2.11, Issue #57; Projektplan
-//! „Status-Effekte“): Zustand, Beginn und Ende.
+//! „Status-Effekte“): Zustand, Beginn, Ende und Wirkung.
 //!
 //! - **Zustand** je Agent: laufende Effekte und Auslösezähler
 //!   ([`StatusEffects`]), krankgemeldete Spieltage ([`SickLeave`]). Beide
 //!   gehen in den Hash; eine fehlende Komponente zählt wie eine leere.
 //! - **Regeln** aus `content/status_effects.ron` ([`StatusCatalog`]).
 //! - Ein Effekt beginnt nur über [`set_status`] und endet nur über
-//!   [`end_status`].
+//!   [`end_status`]. Beide passen die Abbauraten sofort an
+//!   ([`refresh_modifiers`]), auch außerhalb des 5-Minuten-Takts.
 //! - [`StatusEvents`] ist die Zeitleiste für Tests, Monitor und Report und
 //!   geht nicht in den Hash.
 
 use crate::components::Agent;
 use crate::determinism::StateHasher;
+use crate::needs::{ModifierSource, RateModifier, set_rate_modifier};
 use crate::scheduler::{AgentIndex, AgentRng};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
@@ -187,6 +189,7 @@ pub fn set_status(
     if let Some(active) = effects.active.get_mut(id) {
         active.intensity = active.intensity.max(intensity);
         world.entity_mut(entity).insert(effects);
+        refresh_modifiers(world, entity);
         return true;
     }
     let remaining = match end {
@@ -217,6 +220,7 @@ pub fn set_status(
         },
     );
     world.entity_mut(entity).insert(effects);
+    refresh_modifiers(world, entity);
     world.resource_mut::<StatusEvents>().push(
         now,
         agent,
@@ -244,6 +248,7 @@ pub fn end_status(world: &mut World, entity: Entity, id: &str) -> bool {
     if effects.active.is_empty() && effects.progress.is_empty() {
         world.entity_mut(entity).remove::<StatusEffects>();
     }
+    refresh_modifiers(world, entity);
     let now = world.resource::<Clock>().now;
     world.resource_mut::<StatusEvents>().push(
         now,
@@ -254,6 +259,39 @@ pub fn end_status(world: &mut World, entity: Entity, id: &str) -> bool {
         },
     );
     true
+}
+
+/// Setzt die Abbauraten-Modifikatoren aus den laufenden Effekten von `entity`:
+/// je Bedürfnis das Produkt der Faktoren (`need_decay`). Aufgerufen bei jedem
+/// Beginn und Ende. [`set_rate_modifier`] schreibt die Bedürfnisse vorher mit
+/// den alten Raten bis zum Wechseltick fort.
+fn refresh_modifiers(world: &mut World, entity: Entity) {
+    let factors = factors(world, entity, |def| &def.need_decay);
+    let modifier = factors
+        .into_iter()
+        .map(|(need, factor)| (need, RateModifier::factor(factor)))
+        .collect();
+    set_rate_modifier(world, entity, ModifierSource::StatusEffects, modifier);
+}
+
+/// Produkt der Faktoren `of` über alle laufenden Effekte von `entity`, je
+/// Schlüssel. Leer ohne Effekt.
+fn factors(
+    world: &World,
+    entity: Entity,
+    of: fn(&StatusEffectDef) -> &BTreeMap<String, f32>,
+) -> BTreeMap<String, f32> {
+    let mut out = BTreeMap::new();
+    let Some(effects) = world.get::<StatusEffects>(entity) else {
+        return out;
+    };
+    let catalog = &world.resource::<StatusCatalog>().0;
+    for def in effects.active.keys().filter_map(|id| catalog.get(id)) {
+        for (key, factor) in of(def) {
+            *out.entry(key.clone()).or_insert(1.0) *= factor;
+        }
+    }
+    out
 }
 
 /// IDs der laufenden Effekte von `entity`, aufsteigend (`HasStatus`).

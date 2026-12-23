@@ -1,4 +1,7 @@
 use super::*;
+use crate::climate::{PlaceClimate, RoomClimate};
+use crate::components::Needs;
+use crate::needs::NeedModifiers;
 use crate::objects::InteractionContext;
 use crate::objects::InteractionError;
 use crate::test_support::{home_known, place, registry, set_needs};
@@ -485,5 +488,173 @@ fn has_status_filters_candidates() {
     assert_eq!(
         offered(&sim),
         [REMEDY.to_owned(), "test.remedy_task".to_owned()].into()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Wirkung auf die Abbauraten
+// ---------------------------------------------------------------------------
+
+/// Raum mit fester Temperatur (Wärmeverlust 0, keine Heizung).
+fn fixed_room(sim: &mut SimWorld, key: &str, temp: f32) -> PlaceId {
+    let p = place(sim, key);
+    sim.world_mut()
+        .resource_mut::<RoomClimate>()
+        .set_temperature(
+            p,
+            PlaceClimate {
+                indoor: true,
+                heat_loss_per_hour: 0.0,
+                temp,
+            },
+        );
+    p
+}
+
+/// Agent ohne Rolle an `at`: Er entscheidet nichts, seine Bedürfnisse sinken
+/// nur.
+fn idle_at(sim: &mut SimWorld, id: u32, at: PlaceId) -> Entity {
+    let agent = sim.spawn_agent(AgentId(id));
+    sim.place_agent(agent, at, crate::ai::KnownPlaces::default());
+    agent
+}
+
+fn need(sim: &SimWorld, agent: Entity, id: &str) -> f32 {
+    sim.needs_now(agent).unwrap().values[id]
+}
+
+/// Mit Erkältung sinkt die Energie um 4 · 1,5 = 6 je Stunde. Beginn und Ende
+/// liegen auf krummen Ticks und ändern den Wert zu diesem Zeitpunkt nicht, auch
+/// nicht zusammen mit dem Komfort-Abbau aus dem Raumklima. Zwei Effekte
+/// multiplizieren sich.
+#[test]
+fn need_decay_changes_the_rate_exactly_at_start_and_end() {
+    let mut reg = registry_with_cold();
+    reg.status_effects
+        .get_mut("exhaustion")
+        .unwrap()
+        .need_decay
+        .insert("energy".into(), 2.0);
+    let (start, both, end) = (
+        SimTime::at(0, 1, 0) + 7,
+        SimTime::at(0, 3, 2) + 11,
+        SimTime::at(0, 5, 4) + 13,
+    );
+    let hours = |from: SimTime, to: SimTime| (to - from) as f32 / HOUR as f32;
+    for temp in [21.0, 17.0] {
+        let run = |step: Option<u64>, fast: bool| {
+            let mut sim = SimWorld::new(1, &reg);
+            let room = fixed_room(&mut sim, "apt_1_living", temp);
+            let agent = idle_at(&mut sim, 1, room);
+            set_needs(&mut sim, agent, &[("energy", 90.0), ("comfort", 70.0)]);
+            // In einem Zug oder in vielen kurzen Läufen.
+            let run_to = |sim: &mut SimWorld, to: SimTime| {
+                while let Some(step) = step.filter(|s| sim.now() + *s < to) {
+                    sim.run_until(sim.now() + step, fast);
+                }
+                sim.run_until(to, fast);
+            };
+            let mut change = |to: SimTime, change: &dyn Fn(&mut SimWorld)| {
+                run_to(&mut sim, to);
+                let before = sim.needs_now(agent).unwrap();
+                change(&mut sim);
+                let stored = sim.world().get::<Needs>(agent).unwrap().clone();
+                assert_eq!(stored.updated_at, to, "bis zum Wechsel fortgeschrieben");
+                assert_eq!(stored.values, before.values);
+                assert_eq!(sim.needs_now(agent).unwrap().values, before.values);
+                before.values
+            };
+            let id = AgentId(1);
+            let at_start = change(start, &|sim| {
+                assert!(sim.set_status_for_test(id, "cold", 0.4));
+            });
+            let at_both = change(both, &|sim| {
+                assert!(sim.set_status_for_test(id, "exhaustion", 1.0));
+            });
+            let at_end = change(end, &|sim| {
+                assert!(end_status(sim.world_mut(), agent, "cold"));
+                assert!(end_status(sim.world_mut(), agent, "exhaustion"));
+            });
+            run_to(&mut sim, SimTime::at(0, 7, 0));
+            let last = sim.needs_now(agent).unwrap().values;
+            let (a, b, c) = (
+                hours(SimTime(0), start),
+                hours(start, both),
+                hours(both, end),
+            );
+            let d = hours(end, SimTime::at(0, 7, 0));
+            for (values, expected) in [
+                (&at_start, 90.0 - 4.0 * a),
+                (&at_both, 90.0 - 4.0 * a - 6.0 * b),
+                (&at_end, 90.0 - 4.0 * a - 6.0 * b - 12.0 * c),
+                (&last, 90.0 - 4.0 * a - 6.0 * b - 12.0 * c - 4.0 * d),
+            ] {
+                let energy = values["energy"];
+                assert!(
+                    (energy - expected).abs() < 1e-3,
+                    "{energy} statt {expected}"
+                );
+            }
+            // Das Raumklima wirkt daneben unverändert weiter.
+            let cool = if temp < 18.0 {
+                reg.balance.climate.comfort.cool_decay_per_hour
+            } else {
+                0.0
+            };
+            let comfort = last["comfort"];
+            assert!((comfort - (70.0 - 7.0 * cool)).abs() < 1e-3, "{comfort}");
+            let mods = &sim.world().get::<NeedModifiers>(agent).unwrap().0;
+            assert_eq!(mods.contains_key(&ModifierSource::RoomClimate), temp < 18.0);
+            assert!(!mods.contains_key(&ModifierSource::StatusEffects));
+            sim.state_hash()
+        };
+        let once = run(None, true);
+        assert_eq!(run(None, false), once, "voller Lauf");
+        assert_eq!(run(Some(SimTime::NEEDS_PERIOD), true), once, "in Schritten");
+        assert_eq!(run(Some(101), true), once, "in krummen Schritten");
+    }
+}
+
+/// `SetStatus` am Ende einer Interaktion setzt die Abbaurate sofort, nicht
+/// erst im nächsten Takt; ein Effekt mitten in einer laufenden Interaktion
+/// verliert deren Gewinne nicht.
+#[test]
+fn status_changes_apply_between_two_samples() {
+    let mut sim = SimWorld::new(1, &remedy_registry());
+    let agent = sim.spawn_agent(AgentId(1));
+    set_needs(&mut sim, agent, &[("energy", 50.0)]);
+    let bed = sim.spawn_object(ObjectId(9), "bed", PlaceId(0)).unwrap();
+    assert!(sim.set_status_for_test(AgentId(1), "exhaustion", 1.0));
+    sim.run_until(SimTime(7), true);
+    let ctx = InteractionContext::npc(true, false);
+    let ends_at = sim.start_interaction(agent, bed, REMEDY, ctx).unwrap();
+    assert!(!ends_at.is_aligned(SimTime::NEEDS_PERIOD));
+    sim.run_until(ends_at + 1, true);
+    let at_end = sim.world().get::<Needs>(agent).unwrap().clone();
+    assert_eq!(at_end.updated_at, ends_at);
+    let modifiers = sim.world().get::<NeedModifiers>(agent).unwrap();
+    assert_eq!(
+        modifiers.0[&ModifierSource::StatusEffects],
+        [("energy".to_owned(), RateModifier::factor(1.5))].into()
+    );
+    let to = ends_at + 100;
+    sim.run_until(to, true);
+    let expected = at_end.values["energy"] - 6.0 * 100.0 / HOUR as f32;
+    assert!((need(&sim, agent, "energy") - expected).abs() < 1e-4);
+
+    // Im Schlaf: +12 −6 je Stunde mit Erkältung, danach +12 −4.
+    let before = need(&sim, agent, "energy");
+    sim.start_interaction_with_duration(agent, bed, "bed.sleep", ctx, Some(4 * HOUR))
+        .unwrap();
+    sim.run_until(to + HOUR, true);
+    let asleep = need(&sim, agent, "energy");
+    assert!((asleep - before - 6.0).abs() < 1e-3, "{before} → {asleep}");
+    assert!(end_status(sim.world_mut(), agent, "cold"));
+    assert_eq!(need(&sim, agent, "energy"), asleep);
+    sim.run_until(to + 2 * HOUR, true);
+    let healthy = need(&sim, agent, "energy");
+    assert!(
+        (healthy - asleep - 8.0).abs() < 1e-3,
+        "{asleep} → {healthy}"
     );
 }
