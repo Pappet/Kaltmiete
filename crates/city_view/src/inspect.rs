@@ -58,10 +58,10 @@ pub struct InspectPlugin(pub InspectRules);
 
 impl Plugin for InspectPlugin {
     fn build(&self, app: &mut App) {
+        // `Inspected` legt `KeysPlugin` an, denn `F` liest es.
         // Nach Kamera, Schnitt und Türen dieses Frames: Das Feld passt so zum
         // Bild, das er zeigt.
         app.insert_resource(self.0)
-            .init_resource::<Inspected>()
             .init_resource::<Occluders>()
             .add_systems(
                 Update,
@@ -514,6 +514,14 @@ mod tests {
         app.update();
         assert_eq!(inspected(&app), (Some(someone.0), false));
         assert!(field(&mut app).is_some());
+        // Gibt es ihn nicht mehr, ist das Feld leer und die Kamera steht.
+        let mut sim = app.world_mut().resource_mut::<Sim>();
+        assert!(sim.0.despawn_agent(someone));
+        app.world_mut().resource_mut::<Clockwork>().paused = false;
+        for _ in 0..10 {
+            app.update();
+        }
+        assert_eq!(field(&mut app), None);
     }
 
     /// In First-Person gilt die Bildmitte, der Zeiger nicht.

@@ -42,8 +42,8 @@ pub const LABEL_SIZE: f32 = 13.0;
 pub const fn help_line(mode: ViewMode) -> &'static str {
     match mode {
         ViewMode::Observer => {
-            "Tab First-Person · 1–5 Zeit · Leertaste Pause · L Namen · F1–F6 Kamera · \
-             Bild↑/↓ Stockwerk · C Decken · M/N/G Möbel/Slots/Kollider · WASD, QE Höhe, Pfeile Blick"
+            "Tab zu Fuß · 1–5 Zeit · Leertaste Pause · L Namen · F folgen · F1–F6 Kamera · \
+             Bild↑/↓ Stock · C Decken · M/N/G Möbel/Slots/Kollider · WASD/QE Flug, Pfeile Blick"
         }
         ViewMode::FirstPerson => {
             "Tab Beobachter · WASD gehen · Umschalt rennen · Maus/Pfeile umsehen · Esc Maus frei · \
@@ -527,6 +527,9 @@ mod tests {
             let width = chars * 0.602 * LABEL_SIZE + 8.0 + 2.0 * 8.0;
             assert!(width <= 1280.0, "{mode:?}: {chars} Zeichen, {width} px");
         }
+        // `F` folgt nur im Beobachter.
+        assert!(help_line(ViewMode::Observer).contains(" F folgen "));
+        assert!(!help_line(ViewMode::FirstPerson).contains("folgen"));
     }
 
     #[test]

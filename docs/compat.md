@@ -53,7 +53,7 @@ cargo run --release -p city_view -- --cam haus_a --floor 0
 | Q / E | ab / auf; nur diese Tasten ändern die Höhe |
 | Umschalt | 4× so schnell; Mausrad: Grundtempo |
 | F1–F6 | Kamerapunkte `uebersicht`, `haus_a`, `strasse`, `baeckerei`, `hof`, `treppenhaus` (senkrecht von oben); die Ziffern bleiben für den Zeitfaktor (3.3) frei |
-| Bild↓ / Bild↑ (oder F / R) | Stockwerk-Schnitt: alle → 3. OG → … → EG → Keller und zurück |
+| Bild↓ / Bild↑ (oder V / R) | Stockwerk-Schnitt: alle → 3. OG → … → EG → Keller und zurück |
 | C | Decken und Dächer ein- und ausblenden |
 | M | Möbel ein- und ausblenden (ab 3.1b) |
 | N | Slot-Marker ein- und ausblenden (ab 3.1b) |
@@ -103,15 +103,25 @@ cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
 | --- | --- |
 | 1 / 2 / 3 / 4 / 5 | Zeitfaktor 1× / 5× / 20× / 120× / Max (als `SetTimeScale`-Intent) |
 | Leertaste | Pause und weiter (kein Intent) |
-| L | Beschriftungen ein- und ausblenden (Bewohner und Möbel) |
+| L | Beschriftungen ein- und ausblenden (Bewohner und Möbel), auch Feld und Linie zum Bewohner im Blick |
+| F | dem Bewohner unter dem Mauszeiger folgen; noch einmal oder neben allen: aufhören |
 | F1–F6, W A S D Q E | wie oben; beenden auch die Folgekamera |
 
 Weitere Optionen: `--content ORDNER`, `--scenario DATEI` (sonst Mini-Viertel
 mit Seed 1), `--day N` und `--at HH:MM[:SS]` oder `--tick N` (Startzeit),
 `--scale 1|5|20|120|max`, `--cam folge:NAME[@dx,dy,dz]` (NAME ist ein
 Vorname, `Vorname_Nachname` oder eine `AgentId`; bei gleichen Vornamen gilt
-die kleinste `AgentId`, die Beschriftung zeigt dann „Peter S.“). Interaktiv bleibt der Schnitt bei `--floor` und
-den Bild-Tasten; nur in der Aufnahmeserie folgt er mit `auto` dem Agenten.
+die kleinste `AgentId`, die Beschriftung zeigt dann „Peter S.“). Damit bleibt der
+Schnitt bei `--floor` und den Bild-Tasten; in der Aufnahmeserie folgt er mit
+`auto` dem Agenten.
+
+**Folgen mit `F`:** Mauszeiger auf einen Bewohner, dann `F`. Die Kamera folgt ihm
+schräg von oben, und der Schnitt geht mit seinem Stockwerk; Bild↑/↓ wirken
+solange nicht. `F`, W A S D Q E und F1–F6 beenden es. Fährt er mit der Tram oder
+arbeitet auswärts, bleibt die Kamera stehen, bis er zurück ist. Bei 1× geht er
+echte Wege (LOD 0), denn der Fokus liegt auf ihm; Zeigen allein ändert daran
+nichts. `F` senkte früher den Schnitt, das macht jetzt `V`. Vorläufig, Frage an
+Peter: `V` als Ersatz.
 
 Das Overlay oben links zeigt Wochentag, Uhrzeit, Zeitfaktor, Schnitt,
 sichtbare Bewohner, unterwegs, in der Außenwelt und Tick, dazu „LOD 0: n“,
@@ -137,9 +147,9 @@ nächster Ort Treppenhaus 1. OG · Ziel Backstube EG
 In Klammern steht die ID des Tasks. „höchstens bis“ heißt: So lange wartet er,
 dann gibt er auf. Es zählen nur Bewohner, die zu sehen sind; Wände, Decken und
 Türen verdecken, Möbel nicht. Aus der Ferne reicht knapp daneben. `L` schaltet
-das Feld mit den Namen ab. In Aufnahmen fehlt es, außer mit `--info`: Dann gilt
-es dem Bewohner hinter `folge:` oder bei `fp:` dem in der Bildmitte. In der
-Messung zählt der Mauszeiger nicht, das Fadenkreuz schon.
+Feld und Linie mit den Namen ab. In Aufnahmen fehlen beide, außer mit `--info`:
+Dann gelten sie dem Bewohner hinter `folge:` oder bei `fp:` dem in der
+Bildmitte. In der Messung zählt der Mauszeiger nicht, das Fadenkreuz schon.
 
 Dazu liegt sein Weg als Linie im Viertel, auch durch Wände und Böden zu sehen:
 kräftig bis zum Ende der laufenden Kante (in LOD 0 der echte Weg um die Möbel),
@@ -206,7 +216,7 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
 | 1–5, Leertaste, L, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
-| Q E, Mausrad, F1–F6, Bild↑/↓ (F R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
+| Q E, Mausrad, F1–F6, Bild↑/↓ (V R), F, C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
 **Wechsel des Zeitfaktors:** Wer etwas tut, bleibt bei jedem Zeitfaktor an seinem
 Platz. Wer im Zeitraffer ankommt oder losgeht, gleitet kurz zwischen Platz und

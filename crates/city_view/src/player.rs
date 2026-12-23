@@ -438,6 +438,7 @@ pub(crate) mod tests {
     use crate::args::{Args, X1_STEPS};
     use crate::bridge::{BridgePlugin, Content, CurrentScene, Sim};
     use crate::focus::{FocusPlugin, followed_foot};
+    use crate::inspect::Inspected;
     use crate::keys::KeysPlugin;
     use crate::recorder::{self, Recorder, RecorderPlugin};
     use crate::walk_tests::{physics_app, registry, spawn_mini};
@@ -858,7 +859,7 @@ pub(crate) mod tests {
     }
 
     /// Tab hin und zurück: Kamera, Schnitt, Decken, Möbel und Folgeziel sind
-    /// wieder da. In First-Person ist alles zu sehen, und C, M und F ruhen. Beim
+    /// wieder da. In First-Person ist alles zu sehen, und C, M, V und F ruhen. Beim
     /// nächsten Tab steht der Spieler, wo er zuletzt war.
     #[test]
     fn tab_stellt_wieder_her() {
@@ -883,7 +884,18 @@ pub(crate) mod tests {
         on_street(&mut app);
         assert_eq!(*app.world().resource::<ViewMode>(), ViewMode::FirstPerson);
         assert_eq!(clock(&app).scale, TimeScale::X1);
-        for code in [KeyCode::KeyC, KeyCode::KeyM, KeyCode::KeyF, KeyCode::KeyN] {
+        // `C`, `M`, `V` und `F` ruhen, auch über einem Bewohner.
+        app.insert_resource(Inspected {
+            agent: Some(AgentId(3)),
+            hit: true,
+        });
+        for code in [
+            KeyCode::KeyC,
+            KeyCode::KeyM,
+            KeyCode::KeyV,
+            KeyCode::KeyF,
+            KeyCode::KeyN,
+        ] {
             tap(&mut app, code);
         }
         let inside = app.world().resource::<ViewCut>();
@@ -1026,6 +1038,126 @@ pub(crate) mod tests {
             sent[0].distance(foot.unwrap()) < 0.001,
             "{sent:?}, {foot:?}"
         );
+    }
+
+    /// `F` folgt dem Bewohner unter der Maus, schräg von oben und mit seinem
+    /// Stockwerk; noch einmal `F`, `F` ohne Treffer und W A S D beenden es. Zeigen
+    /// allein setzt keinen Fokus, das Folgen schon. Das Stockwerk hinunter geht
+    /// `V`.
+    #[test]
+    fn f_toggles_follow() {
+        let mut app = view_app(60.0, false);
+        app.insert_resource(Follow::default());
+        app.update();
+        let people: Vec<(AgentId, i8, Vec3)> = {
+            let scene = &app.world().resource::<CurrentScene>().0.agents;
+            let foot =
+                |v: &city_scene::AgentVisual| Vec3::new(v.position.x, v.position.y, v.position.z);
+            scene.iter().map(|v| (v.agent, v.floor, foot(v))).collect()
+        };
+        let (first, floor, foot) = people[0];
+        let &(second, other_floor, _) = people.iter().find(|p| p.1 != floor).unwrap();
+        let point = |app: &mut App, agent, hit| {
+            app.insert_resource(Inspected { agent, hit });
+        };
+        let followed = |app: &App| app.world().resource::<Follow>().agent;
+        let cut = |app: &App| app.world().resource::<ViewCut>().floor;
+
+        // Zeigen allein ändert nichts.
+        let sent = focuses(&app).len();
+        point(&mut app, Some(first), true);
+        frames(&mut app, 30);
+        assert_eq!((followed(&app), focuses(&app).len()), (None, sent));
+        tap(&mut app, KeyCode::KeyV);
+        assert_eq!(cut(&app), Some(0));
+        tap(&mut app, KeyCode::KeyR);
+        assert_eq!(cut(&app), Some(1));
+
+        tap(&mut app, KeyCode::KeyF);
+        assert_eq!((followed(&app), cut(&app)), (Some(first), Some(floor)));
+        let mut cams = app.world_mut().query_filtered::<&Transform, With<FlyCam>>();
+        let cam = cams.single(app.world()).unwrap().translation;
+        assert!(
+            cam.distance(foot + crate::camera::FOLLOW_OFFSET) < 0.2,
+            "{cam}"
+        );
+        frames(&mut app, 30);
+        let last = *focuses(&app).last().unwrap();
+        assert!(focuses(&app).len() > sent && last.distance(foot) < 1.0);
+        // Der Schnitt gehört solange dem Bewohner.
+        tap(&mut app, KeyCode::PageUp);
+        assert_eq!(cut(&app), Some(floor));
+
+        // Auf einem anderen: dem folgen. Danach auf ihm selbst: Schluss.
+        point(&mut app, Some(second), true);
+        tap(&mut app, KeyCode::KeyF);
+        assert_eq!(
+            (followed(&app), cut(&app)),
+            (Some(second), Some(other_floor))
+        );
+        tap(&mut app, KeyCode::KeyF);
+        assert_eq!(followed(&app), None);
+
+        // Neben allen: Das Feld zeigt den Verfolgten, `F` beendet trotzdem.
+        tap(&mut app, KeyCode::KeyF);
+        assert_eq!(followed(&app), Some(second));
+        point(&mut app, Some(second), false);
+        tap(&mut app, KeyCode::KeyF);
+        assert_eq!(followed(&app), None);
+        point(&mut app, None, false);
+        tap(&mut app, KeyCode::KeyF);
+        assert_eq!(followed(&app), None);
+
+        for code in [KeyCode::KeyW, KeyCode::KeyQ, KeyCode::F1] {
+            point(&mut app, Some(first), true);
+            tap(&mut app, KeyCode::KeyF);
+            assert_eq!(followed(&app), Some(first));
+            tap(&mut app, code);
+            assert_eq!(followed(&app), None, "{code:?}");
+        }
+    }
+
+    /// Folgt die Kamera jemandem, der in die Tram steigt, bleibt sie stehen und
+    /// `F` beendet das Folgen. Kommt er wieder, geht es weiter.
+    #[test]
+    fn follow_waits_while_he_is_away() {
+        let mut app = view_app(60.0, false);
+        let away = SimTime::at(1, 9, 0);
+        app.world_mut()
+            .resource_mut::<Sim>()
+            .0
+            .run_until(away, true);
+        app.world_mut().resource_mut::<Clockwork>().paused = true;
+        app.update();
+        let sim = &app.world().resource::<Sim>().0;
+        let scene = &app.world().resource::<CurrentScene>().0;
+        let mut ids = sim.world().resource::<AgentIndex>().0.keys().copied();
+        let gone = ids
+            .find(|id| scene.agents.iter().all(|v| v.agent != *id))
+            .expect("jemand arbeitet auswärts");
+        app.insert_resource(Follow {
+            agent: Some(gone),
+            offset: crate::camera::FOLLOW_OFFSET,
+            auto_floor: true,
+        });
+        let mut cams = app.world_mut().query_filtered::<&Transform, With<FlyCam>>();
+        let before = *cams.single(app.world()).unwrap();
+        frames(&mut app, 10);
+        assert_eq!(*cams.single(app.world()).unwrap(), before);
+        // Das Stockwerk lässt sich solange wählen.
+        assert_eq!(app.world().resource::<ViewCut>().floor, Some(1));
+        tap(&mut app, KeyCode::PageDown);
+        assert_eq!(app.world().resource::<ViewCut>().floor, Some(0));
+        let back = SimTime::at(1, 20, 0);
+        app.world_mut()
+            .resource_mut::<Sim>()
+            .0
+            .run_until(back, true);
+        frames(&mut app, 2);
+        assert_ne!(*cams.single(app.world()).unwrap(), before);
+        assert_eq!(app.world().resource::<Follow>().agent, Some(gone));
+        tap(&mut app, KeyCode::KeyF);
+        assert_eq!(app.world().resource::<Follow>().agent, None);
     }
 
     /// Schneller als 1× steht der Spieler. Eine gehaltene Taste und die Maus

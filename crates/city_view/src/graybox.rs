@@ -7,7 +7,7 @@
 //!
 //! Beobachtermodus (F2, Empfehlung a): keine Decken und Dächer
 //! (Taste `C` oder `--decken` blendet sie ein), dazu der Stockwerk-Schnitt: gezeigt werden
-//! alle Stockwerke bis einschließlich N (`Bild↑`/`Bild↓` bzw. `R`/`F`,
+//! alle Stockwerke bis einschließlich N (`Bild↑`/`Bild↓` bzw. `R`/`V`,
 //! `--floor N`). Außenzonen bleiben immer sichtbar.
 
 use std::collections::BTreeMap;
@@ -439,9 +439,9 @@ pub fn spawn(
     cut
 }
 
-/// Tasten für den Schnitt: `Bild↓`/`F` tiefer, `Bild↑`/`R` höher, `C` Decken.
+/// Tasten für den Schnitt: `Bild↓`/`V` tiefer, `Bild↑`/`R` höher, `C` Decken.
 pub fn cut_keys(keys: Res<ButtonInput<KeyCode>>, mut cut: ResMut<ViewCut>) {
-    if keys.any_just_pressed([KeyCode::PageDown, KeyCode::KeyF]) {
+    if keys.any_just_pressed([KeyCode::PageDown, KeyCode::KeyV]) {
         cut.down();
     }
     if keys.any_just_pressed([KeyCode::PageUp, KeyCode::KeyR]) {
