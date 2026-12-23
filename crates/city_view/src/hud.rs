@@ -38,16 +38,17 @@ pub const LABEL_RANGE: f32 = 40.0;
 pub const LABEL_SIZE: f32 = 13.0;
 
 /// Hilfezeile am unteren Rand (nur im Fenster, nicht in Aufnahmen) je
-/// Ansicht. Sie muss in einer Zeile in das Standardfenster von 1280 px passen.
+/// Ansicht. Sie muss in einer Zeile in das Standardfenster von 1280 px passen;
+/// die Prüftasten `N` und `G` stehen deshalb nur in `docs/compat.md`.
 pub const fn help_line(mode: ViewMode) -> &'static str {
     match mode {
         ViewMode::Observer => {
-            "Tab zu Fuß · 1–5 Zeit · Leertaste Pause · L Namen · F folgen · F1–F6 Kamera · \
-             Bild↑/↓ Stock · C Decken · M/N/G Möbel/Slots/Kollider · WASD/QE Flug, Pfeile Blick"
+            "Tab zu Fuß · 1–5 Zeit · Leertaste Pause · T Licht · L Namen · F folgen · F1–F6 Kamera · \
+             Bild↑/↓ Stock · C Decken · M Möbel · WASD/QE Flug, Pfeile Blick"
         }
         ViewMode::FirstPerson => {
             "Tab Beobachter · WASD gehen · Umschalt rennen · Maus/Pfeile umsehen · Esc/Klick Maus · \
-             1–5 Zeit · Leertaste Pause · L Namen · N/G Slots/Kollider · K Sperren"
+             1–5 Zeit · Leertaste Pause · T Licht · L Namen · K Sperren"
         }
     }
 }
@@ -534,6 +535,8 @@ mod tests {
             let chars = help_line(mode).chars().count() as f32;
             let width = chars * 0.602 * LABEL_SIZE + 8.0 + 2.0 * 8.0;
             assert!(width <= 1280.0, "{mode:?}: {chars} Zeichen, {width} px");
+            // Das Spiel beginnt im Dunkeln: Das Arbeitslicht muss dabeistehen.
+            assert!(help_line(mode).contains(" T Licht "), "{mode:?}");
         }
         // `F` folgt nur im Beobachter.
         assert!(help_line(ViewMode::Observer).contains(" F folgen "));

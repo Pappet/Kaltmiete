@@ -21,6 +21,8 @@ pub struct Header {
     pub seconds: u32,
     pub msaa: u32,
     pub shadows: bool,
+    /// Nach den Szenen mit festem Licht kommen welche mit Tageslicht.
+    pub daylight: bool,
 }
 
 impl Header {
@@ -198,6 +200,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          - Datum: {} (UTC), Commit {}{}, {}-Build\n\
          - Grafik: {}, {}, {}\n\
          - Auflösung: {} echte Pixel, Bildschirm {refresh}\n\
+         - Licht {}\n\
          - MSAA {}, Schatten {}, VSync aus (angefordert), {} s je Szene, 1× mit {x1} Ticks je Sekunde\n\n",
         summary(rows, &void),
         head.date,
@@ -208,6 +211,11 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
         distinct(rows, |r| plain(&r.driver)),
         distinct(rows, |r| plain(&r.backend)),
         distinct(rows, |r| format!("{}×{}", r.width, r.height)),
+        if head.daylight {
+            "fest, in den Szenen „Tageslicht“ nach der Uhr"
+        } else {
+            "fest"
+        },
         if head.msaa == 1 {
             "aus".into()
         } else {
@@ -274,6 +282,7 @@ pub(super) mod tests {
             seconds: 60,
             msaa: 4,
             shadows: true,
+            daylight: false,
         }
     }
 
