@@ -270,6 +270,45 @@ fn rare_state_survives() {
     assert!(bytes(&loaded) == bytes(&sim));
 }
 
+/// Ein Bewohner lässt sein kaputtes Bett reparieren und wartet darauf.
+fn order_repair(sim: &mut SimWorld) -> (AgentId, ObjectId) {
+    let bed = object_id("mini", "b_flat_5_bed_1");
+    let owner = {
+        let households = &sim.world().resource::<Households>().0;
+        let mut homes = households.values();
+        homes.find(|h| h.unit == "b_flat_5").unwrap().members[0]
+    };
+    assert!(sim.fail_object_for_test(bed));
+    let until = sim.now() + SimTime::TICKS_PER_DAY;
+    let entity = sim.world().resource::<AgentIndex>().0[&owner];
+    let home = {
+        let world = sim.world();
+        world.resource::<Households>().0[&world.get::<HouseholdMember>(entity).unwrap().0].home
+    };
+    assert!(sim.park_agent_for_test(owner, home, until));
+    let world = sim.world_mut();
+    let access = crate::ai::agent_access(world, entity);
+    let choice = crate::execution::TaskChoice {
+        task_id: "defect.order_repair".into(),
+        bindings: BTreeMap::from([("object".to_owned(), Binding::Object(bed))]),
+        first_target: None,
+    };
+    let BeginOutcome::Waiting { until } =
+        crate::execution::begin_task(world, owner, entity, choice, &access)
+    else {
+        panic!("wartet nicht");
+    };
+    let poll = SimTime(
+        sim.now()
+            .ticks()
+            .next_multiple_of(SimTime::TICKS_PER_MINUTE)
+            + 1,
+    );
+    crate::execution::schedule_wake(sim.world_mut(), owner, entity, poll.min(until));
+    assert!(sim.craft_jobs().for_object(bed).is_some());
+    (owner, bed)
+}
+
 /// Lagen, die in den Szenarien nicht vorkommen: Kundschaft über den
 /// Ladenschluss hinaus, ein abgelehnter Ruf und ein `Wait`-Schritt.
 #[test]
@@ -338,41 +377,7 @@ fn forced_situations() {
     assert!(closing(&sim));
     check(&sim, "Ladenschluss", 30);
 
-    // Ein Bewohner lässt sein Bett reparieren und wartet darauf.
-    let bed = object_id("mini", "b_flat_5_bed_1");
-    let owner = {
-        let households = &sim.world().resource::<Households>().0;
-        let mut homes = households.values();
-        homes.find(|h| h.unit == "b_flat_5").unwrap().members[0]
-    };
-    assert!(sim.fail_object_for_test(bed));
-    let until = sim.now() + SimTime::TICKS_PER_DAY;
-    let entity = sim.world().resource::<AgentIndex>().0[&owner];
-    let home = {
-        let world = sim.world();
-        world.resource::<Households>().0[&world.get::<HouseholdMember>(entity).unwrap().0].home
-    };
-    assert!(sim.park_agent_for_test(owner, home, until));
-    let world = sim.world_mut();
-    let access = crate::ai::agent_access(world, entity);
-    let choice = crate::execution::TaskChoice {
-        task_id: "defect.order_repair".into(),
-        bindings: BTreeMap::from([("object".to_owned(), Binding::Object(bed))]),
-        first_target: None,
-    };
-    let BeginOutcome::Waiting { until } =
-        crate::execution::begin_task(world, owner, entity, choice, &access)
-    else {
-        panic!("wartet nicht");
-    };
-    let poll = SimTime(
-        sim.now()
-            .ticks()
-            .next_multiple_of(SimTime::TICKS_PER_MINUTE)
-            + 1,
-    );
-    crate::execution::schedule_wake(sim.world_mut(), owner, entity, poll.min(until));
-    assert!(sim.craft_jobs().for_object(bed).is_some());
+    order_repair(&mut sim);
     check(&sim, "Warten", 40);
 }
 
@@ -815,9 +820,11 @@ fn objects_follow_their_type() {
 #[test]
 fn changed_interaction_drops_its_calls() {
     let (_, mut sim) = mini();
-    let key = run_until_found(&mut sim, |world| {
-        let (key, _) = world.resource::<Calls>().iter().next()?;
-        Some(key.clone())
+    // Nicht im Tick des Rufs, sonst gliche ein neuer dem alten.
+    let (key, raised_at) = run_until_found(&mut sim, |world| {
+        let now = world.resource::<Clock>().now;
+        let mut calls = world.resource::<Calls>().iter();
+        calls.find_map(|(key, call)| (call.raised_at < now).then(|| (key.clone(), call.raised_at)))
     });
     let name = format!("task:{}", key.interaction);
     assert!(sim.snapshot().definitions.contains_key(&name));
@@ -825,17 +832,49 @@ fn changed_interaction_drops_its_calls() {
     let interaction = registry.interactions.get_mut(&key.interaction).unwrap();
     interaction.tags.push("neu".into());
     let (loaded, _) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
-    let recipient = |sim: &SimWorld| {
-        let calls = sim.world().resource::<Calls>();
-        calls.get(&key).and_then(|c| c.recipient)
-    };
-    assert!(recipient(&sim).is_some());
-    // Der Ruf von vorher ist weg oder durch einen neuen ersetzt.
-    let raised = |sim: &SimWorld| {
-        let calls = sim.world().resource::<Calls>();
-        calls.get(&key).map(|c| c.raised_at)
-    };
-    assert!(raised(&loaded).is_none_or(|at| at == loaded.now()));
+    let calls = loaded.world().resource::<Calls>();
+    assert!(calls.get(&key).is_none_or(|c| c.raised_at > raised_at));
+    runs_on(&loaded, &registry);
+}
+
+/// Wer auf die Reparatur wartet, steht nicht am Objekt, ist aber daran gebunden:
+/// Fehlt es oder ändert sich der Task, endet das Warten, ohne dass die Anfahrt
+/// etwas kostet.
+#[test]
+fn waiting_customer_is_released_for_free() {
+    let (_, mut sim) = mini();
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    let (owner, bed) = order_repair(&mut sim);
+    run_until_found(&mut sim, |world| {
+        let job = world.resource::<CraftJobs>().for_object(bed)?;
+        matches!(job.status, crate::craft::JobStatus::Underway { .. }).then_some(())
+    });
+    let gone = without("ordered", "b_flat_5_bed_1", "");
+    let mut changed = Registry::load_dir(content_dir()).unwrap();
+    let task = changed.tasks.get_mut("defect.order_repair").unwrap();
+    task.max_duration = city_content::GameDuration::Hours(95);
+    for registry in [gone, changed] {
+        let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
+        assert!(aborted(&report).contains(&owner));
+        assert_eq!(loaded.ledger(), sim.ledger());
+        assert_eq!(loaded.craft_jobs().counters.call_outs, 0);
+        assert!(loaded.craft_jobs().for_object(bed).is_none());
+        runs_on(&loaded, &registry);
+    }
+}
+
+/// Eine fehlende Heizung heizt nicht mehr und steht in keinem Index.
+#[test]
+fn missing_radiator_is_gone_from_the_climate() {
+    let (_, mut sim) = mini();
+    sim.run_until(SimTime::at(0, 12, 0), true);
+    let id = object_id("mini", "a_flat_1_radiator");
+    let heaters = |sim: &SimWorld| sim.world().resource::<RoomClimate>().heater_ids();
+    assert!(heaters(&sim).contains(&id));
+    let registry = without("radiator", "a_flat_1_radiator", "");
+    let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
+    assert_eq!(removed(&report), [id]);
+    assert!(!heaters(&loaded).contains(&id));
     runs_on(&loaded, &registry);
 }
 
