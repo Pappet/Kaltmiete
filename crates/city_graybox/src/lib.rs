@@ -33,7 +33,7 @@ pub use colliders::{ColliderDesc, ColliderKind, ColliderShape, colliders};
 pub use furniture::FurnitureBox;
 pub use geometry::{nav_geometry, registry_nav_geometry};
 pub use hull::Hole;
-pub use lit::{Facing, LitFace, lit_faces};
+pub use lit::{Facing, LitFace, drawn_faces, lit_faces};
 pub use nav::{
     NAV_APRON_MM, NAV_STAIR_FLIGHT_MM, NavInput, NavPoint, NavPortal, NavTile, blocks_nav,
     nav_input, nav_point_world,
