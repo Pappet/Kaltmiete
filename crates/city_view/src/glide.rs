@@ -227,7 +227,8 @@ mod tests {
     fn gleitet_und_endet_auf_der_szene() {
         for hz in [30.0_f32, 60.0, 144.0] {
             let seconds = 1.0 / hz;
-            let ticks = f64::from(120.0 / hz);
+            let tps = TimeScale::X5.ticks_per_real_second().unwrap();
+            let ticks = f64::from(tps as f32 / hz);
             let mut glide = Glide::default();
             show(&mut glide, visual(START, 350.0), 100.0, seconds);
             let mut bed = visual(START + Vec3::new(3.0, 0.0, 0.0), 20.0);
@@ -286,7 +287,12 @@ mod tests {
         let mut up = near.clone();
         up.floor = 2;
         let far = visual(START + Vec3::X * 7.0, 0.0);
-        for (next, ticks, seconds) in [(&up, 2.0, 0.02), (&far, 2.0, 0.02), (&near, 14.4, 0.005)] {
+        let fast = f64::from(TimeScale::X120.ticks_per_real_second().unwrap());
+        for (next, ticks, seconds) in [
+            (&up, 2.0, 0.02),
+            (&far, 2.0, 0.02),
+            (&near, fast * 0.005, 0.005),
+        ] {
             let mut glide = Glide::default();
             let first = visual(START, 0.0);
             assert_eq!(show(&mut glide, first.clone(), 5.0, 0.02), first);

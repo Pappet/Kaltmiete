@@ -452,12 +452,15 @@ mod tests {
             );
         let failed = |app: &App| app.world().resource::<Recorder>().failed;
         let mut frames = 0;
+        let per_frame = u64::from(TimeScale::X1.ticks_per_real_second().unwrap());
+        // Bis zum zweiten Hash.
+        let full = 2 * HASH_EVERY / per_frame;
         while !failed(&app) {
             app.update();
             frames += 1;
-            assert!(frames <= 100, "der Schreiber wird nie voll");
+            assert!(frames <= full, "der Schreiber wird nie voll");
         }
-        assert_eq!(frames, 100, "geschrieben wird erst am Hash");
+        assert_eq!(frames, full, "geschrieben wird erst am Hash");
         let lines = out.lines();
         let last = lines.last().unwrap();
         assert_eq!(last.tick, SimTime::from_ticks(HASH_EVERY));
@@ -467,7 +470,11 @@ mod tests {
             app.update();
         }
         let now = app.world().resource::<Sim>().0.now();
-        assert_eq!(now.ticks(), 110 * 24, "die Fahrt geht weiter");
+        assert_eq!(
+            now.ticks(),
+            (full + 10) * per_frame,
+            "die Fahrt geht weiter"
+        );
         assert!(app.world().resource::<Clockwork>().log.entries.is_empty());
         app.world_mut().write_message(AppExit::Success);
         app.update();
@@ -645,10 +652,13 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         let replayed = |text: &str| replay(text.as_bytes(), registry(), checksum).unwrap();
         let end = sim.now();
-        let intents = text.lines().count() as u64 - 1 - 5;
+        // Regelmäßige Hashes unterwegs.
+        let regular = (end.ticks() - start.ticks()) / HASH_EVERY;
+        assert!(regular >= 3, "{regular}");
+        let intents = text.lines().count() as u64 - 1 - (1 + regular + 1);
         let want = ReplayReport {
             intents,
-            hashes: 1 + 3 + 1,
+            hashes: 1 + regular + 1,
             last_equal: Some(end),
             divergence: None,
         };
@@ -673,7 +683,7 @@ mod tests {
             (
                 "1 mm in der letzten Pose",
                 moved,
-                start + 3 * HASH_EVERY,
+                start + regular * HASH_EVERY,
                 end,
             ),
             ("ohne Navigation", no_nav, start, first),

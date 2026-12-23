@@ -13,8 +13,8 @@ use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 use city_content::{OutdoorZoneKind, Registry};
-use city_core::PlaceId;
 use city_core::hash::splitmix64;
+use city_core::{PlaceId, TimeScale};
 use city_graybox::colliders::stair_ramps;
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
 use city_graybox::{
@@ -639,8 +639,10 @@ fn round_trip(mut mini: Mini) -> Vec<String> {
 #[test]
 #[ignore = "nur für den Vergleich der Stufen (Notiz 0038)"]
 fn mini_stufen_x1() {
+    let game = TimeScale::X1.ticks_per_real_second().unwrap();
+    let others = args::X1_STEPS.into_iter().filter(|&n| n != game);
     let mut problems = Vec::new();
-    for x1 in args::X1_STEPS.into_iter().filter(|&n| n != 24) {
+    for x1 in others {
         for (what, walk) in [
             ("Treppen", stairs as fn(Mini) -> Vec<String>),
             ("Türen", doors),

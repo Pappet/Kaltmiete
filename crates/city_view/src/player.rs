@@ -637,7 +637,8 @@ pub(crate) mod tests {
                 assert!((138..=139).contains(&steps), "{steps}");
                 ends.push((steps, p.walk.foot));
             }
-            let speed = if run { 3.0 } else { 1.5 };
+            let game = WalkConfig::default();
+            let speed = if run { game.run_speed } else { game.speed };
             let (n0, first) = ends[0];
             assert!(first.x - STREET.x > speed * 2.0, "{first}");
             for &(n, foot) in &ends[1..] {
@@ -715,7 +716,8 @@ pub(crate) mod tests {
         assert_eq!(clock(&app).x1, 30, "X bei 5×");
         assert_eq!(entries(&app), sent, "die Stufe ist kein Intent");
         let ticks = ten_seconds(&mut app);
-        assert!(ticks.abs_diff(1_200) <= 1, "bei 5× {ticks}");
+        let want = 10 * u64::from(TimeScale::X5.ticks_per_real_second().unwrap());
+        assert!(ticks.abs_diff(want) <= 1, "bei 5× {ticks}");
 
         tap(&mut app, KeyCode::Digit5);
         tap(&mut app, KeyCode::KeyX);
@@ -789,7 +791,11 @@ pub(crate) mod tests {
                 last = next;
             }
             eprintln!("{hz} Hz: Auge {slowest:.4}..{fastest:.4} m/s je Frame");
-            assert!(slowest > 1.49 && fastest < 1.51, "{slowest}..{fastest}");
+            let speed = WalkConfig::default().speed;
+            assert!(
+                slowest > speed - 0.01 && fastest < speed + 0.01,
+                "{slowest}..{fastest}"
+            );
         }
     }
 

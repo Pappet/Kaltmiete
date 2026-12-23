@@ -830,6 +830,11 @@ pub(crate) mod tests {
         }
     }
 
+    /// Ticks je Echtsekunde bei 1× im Spiel.
+    fn game_x1() -> u32 {
+        TimeScale::X1.ticks_per_real_second().unwrap()
+    }
+
     /// Das Viertel wie im Spiel ab `at`, mit Türen, ohne Fenster.
     fn town(hz: f64, at: SimTime, scale: TimeScale, x1: u32) -> App {
         view_app_with(hz, true, false, |app| {
@@ -944,7 +949,7 @@ pub(crate) mod tests {
             (TimeScale::X120, 60.0),
             (TimeScale::X120, 30.0),
         ] {
-            let mut app = town(hz, SimTime::at(1, 6, 55), scale, 24);
+            let mut app = town(hz, SimTime::at(1, 6, 55), scale, game_x1());
             app.world_mut().resource_mut::<Follow>().agent = None;
             let mut last: Vec<_> = mini().all.iter().map(|d| (d.state, 0)).collect();
             let (mut cycles, mut shortest, mut frame) = (0, u32::MAX, 0);
@@ -1031,7 +1036,7 @@ pub(crate) mod tests {
     /// Feld steht, sonst zu. Der Weg seit dem vorigen Bild zählt nicht.
     #[test]
     fn aufnahmen_ohne_bewegung() {
-        let mut app = town(60.0, SimTime::at(1, 7, 0), TimeScale::X1, 24);
+        let mut app = town(60.0, SimTime::at(1, 7, 0), TimeScale::X1, game_x1());
         app.world_mut().resource_mut::<Clockwork>().held = true;
         let mut opened = 0;
         for step in 1..=80_u64 {
@@ -1057,7 +1062,7 @@ pub(crate) mod tests {
     /// Blatt steht. Über dem Schnitt verdeckt keine.
     #[test]
     fn blatt_verdeckt_wo_es_steht() {
-        let mut app = town(60.0, SimTime::at(1, 3, 30), TimeScale::X1, 24);
+        let mut app = town(60.0, SimTime::at(1, 3, 30), TimeScale::X1, game_x1());
         app.world_mut().resource_mut::<Clockwork>().paused = true;
         frames(&mut app, 200);
         let blocks = |app: &App, floor: Option<i8>, a: Vec3, b: Vec3| {

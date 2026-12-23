@@ -199,7 +199,7 @@ pub(crate) mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use city_core::{SimTime, TimeScale};
     use city_graybox::WallAxis;
-    use city_physics::prelude::walk::WalkState;
+    use city_physics::prelude::walk::{WalkConfig, WalkState};
 
     const MM: f32 = 0.001;
     /// So nah kommt der Fuß an eine Fläche: halbe Kapsel mit Haut.
@@ -444,7 +444,10 @@ pub(crate) mod tests {
                             app.update();
                             // Bei 60 Hz höchstens zwei Schritte je Frame.
                             let way = foot(&app).distance(from);
-                            assert!(way <= 2.0 * 1.5 / 64.0 + MM, "{name}: {way} m");
+                            assert!(
+                                way <= 2.0 * WalkConfig::default().speed / 64.0 + MM,
+                                "{name}: {way} m"
+                            );
                         }
                         key(&mut app, KeyCode::KeyW, false);
                         frames(&mut app, 15);
@@ -527,7 +530,8 @@ pub(crate) mod tests {
         let dir = (beside(&o, shop, 1.0, 0.0) - near).normalize();
         place(&mut app, near);
         // Mit vollem Tempo, damit schon der erste Schritt zählt.
-        app.world_mut().resource_mut::<Player>().walk.velocity = dir * 3.0;
+        app.world_mut().resource_mut::<Player>().walk.velocity =
+            dir * WalkConfig::default().run_speed;
         key(&mut app, KeyCode::ShiftLeft, true);
         key(&mut app, KeyCode::KeyW, true);
         key(&mut app, KeyCode::Tab, true);

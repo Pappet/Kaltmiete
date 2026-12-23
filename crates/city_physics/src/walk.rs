@@ -446,6 +446,28 @@ mod tests {
         }
     }
 
+    /// Tempo des Spiels, gehend oder rennend (m/s).
+    fn tempo(run: bool) -> f32 {
+        let cfg = WalkConfig::default();
+        if run { cfg.run_speed } else { cfg.speed }
+    }
+
+    /// Schritte vom Stand bis zum vollen Tempo.
+    fn speed_up(run: bool) -> usize {
+        (tempo(run) / WalkConfig::default().accel * HZ).round() as usize
+    }
+
+    /// Weg in einer Sekunde aus dem Stand (Meter).
+    fn first_second(run: bool) -> f32 {
+        let speed = tempo(run);
+        speed - speed * speed / (2.0 * WalkConfig::default().accel)
+    }
+
+    /// Schritte für `way` Meter bei vollem Tempo.
+    fn steps_for(way: f32, run: bool) -> usize {
+        (way / tempo(run) * HZ).round() as usize
+    }
+
     /// Tempo aus dem zurückgelegten Weg, nicht aus dem Zustand.
     fn covered(from: Vec3, to: Vec3) -> f32 {
         (to - from).length() * HZ
@@ -546,7 +568,7 @@ mod tests {
         down.reverse();
         for (path, start_y, end_y) in [(up, 0.0, 3.0), (down, 3.0, 0.0)] {
             for run in [false, true] {
-                let speed = if run { 3.0 } else { 1.5 };
+                let speed = tempo(run);
                 let mut state = world.stand(Vec3::new(path[0].0, start_y, path[0].1));
                 assert!((state.foot.y - start_y).abs() <= MM, "{}", state.foot);
                 let (mut steps, mut slowest, mut fastest) = (0, f32::MAX, 0.0_f32);
@@ -653,7 +675,7 @@ mod tests {
         ];
         let mut world = World::new(vec![parts], Vec3::new(0.0, 0.0, 3.0));
         for run in [false, true] {
-            let speed = if run { 3.0 } else { 1.5 };
+            let speed = tempo(run);
             for degrees in [0.0_f32, 30.0, 60.0] {
                 let (sin, cos) = degrees.to_radians().sin_cos();
                 let wish = Vec3::new(sin, 0.0, -cos);
@@ -666,7 +688,7 @@ mod tests {
                     }
                     state.foot - from
                 };
-                walk(&mut state, wish, if run { 192 } else { 384 });
+                walk(&mut state, wish, steps_for(9.0, run));
                 let top = state.foot;
                 // Der Scheitel der Kapsel liegt 1,75 m über dem Fuß.
                 assert!((1.0..=1.25 + MM).contains(&top.y), "{degrees}°: {top}");
@@ -694,7 +716,7 @@ mod tests {
         let ramp = static_ramp(Vec3::ZERO, Vec3::new(0.0, run_z * RISE, -run_z), 12.0, 0.2);
         let mut world = World::new(vec![vec![ramp]], Vec3::new(0.0, 0.5 * RISE, -0.5));
         for run in [false, true] {
-            let speed = if run { 3.0 } else { 1.5 };
+            let speed = tempo(run);
             for (name, x, z, wish) in [
                 ("hoch", 0.0, -1.5, Vec3::NEG_Z),
                 ("runter", 0.0, -7.5, Vec3::Z),
@@ -702,7 +724,7 @@ mod tests {
                 ("schräg", -3.0, -2.0, Vec3::new(1.0, 0.0, -1.0).normalize()),
             ] {
                 let mut state = world.stand(Vec3::new(x, -z * RISE, z));
-                for _ in 0..20 {
+                for _ in 0..speed_up(run) {
                     world.step(&mut state, wish, run);
                 }
                 let (mut worst, mut path, mut hits) = (0.0_f32, 0.0, 0);
@@ -749,7 +771,7 @@ mod tests {
         }
         let mut world = World::new(vec![a, b], Vec3::new(0.5, 0.0, 1.0));
         for run in [false, true] {
-            let speed = if run { 3.0 } else { 1.5 };
+            let speed = tempo(run);
             for (x, z, wish) in [
                 (0.5, 1.3, Vec3::X),
                 (0.5, 0.0, Vec3::X),
@@ -764,7 +786,7 @@ mod tests {
                     let report = world.step(&mut state, wish, run);
                     assert!(report.grounded, "Schritt {i}: {state:?}");
                     off = off.max(state.foot.y.abs());
-                    if i >= 16 {
+                    if i >= speed_up(run) {
                         let v = covered(from, state.foot);
                         assert!((v - speed).abs() <= speed * 0.01, "Schritt {i}: {v}");
                     }
@@ -796,7 +818,7 @@ mod tests {
         let mut world = World::new(vec![parts], Vec3::new(0.5, 0.0, 1.0));
         let mut stops = Vec::new();
         for run in [false, true] {
-            let speed = if run { 3.0 } else { 1.5 };
+            let speed = tempo(run);
             for degrees in [10.0_f32, 30.0, 45.0, 60.0, 75.0, 80.0, 85.0, 87.0, 89.0] {
                 let (sin, cos) = degrees.to_radians().sin_cos();
                 // An der Wand bleibt vom Wunsch der Anteil entlang.
@@ -855,7 +877,7 @@ mod tests {
                         assert!(state.foot.y.abs() <= MM, "{slope}° {degrees}°: {state:?}");
                     }
                     // Der Anteil entlang der Rampe bleibt.
-                    let want = if run { 3.0 } else { 1.5 } * sin * 3.8;
+                    let want = tempo(run) * sin * 3.8;
                     assert!(
                         state.foot.x + 6.0 >= want - MM,
                         "{slope}° {degrees}°: {state:?}"
@@ -875,7 +897,7 @@ mod tests {
             world.step(&mut state, Vec3::X * 2.0, false);
         }
         let v = state.velocity.length();
-        assert!((v - 1.5).abs() <= 1e-4, "{v}");
+        assert!((v - tempo(false)).abs() <= 1e-4, "{v}");
         for bad in [f32::NAN, f32::INFINITY] {
             for _ in 0..16 {
                 world.step(&mut state, Vec3::new(bad, 0.0, 0.0), false);
@@ -884,7 +906,10 @@ mod tests {
             for _ in 0..16 {
                 world.step(&mut state, Vec3::NEG_X, false);
             }
-            assert!((state.velocity.x + 1.5).abs() <= 1e-4, "{bad}: {state:?}");
+            assert!(
+                (state.velocity.x + tempo(false)).abs() <= 1e-4,
+                "{bad}: {state:?}"
+            );
         }
     }
 
@@ -927,7 +952,7 @@ mod tests {
                     off / MM
                 );
                 assert!(off <= 15.0 * MM, "{off}");
-                let want = if run { 2.3 } else { 1.2 };
+                let want = 0.88 * first_second(run);
                 assert!(stuck.z - out.z >= want, "{stuck} → {out}");
             }
         }
@@ -998,7 +1023,7 @@ mod tests {
                         assert!(state.foot.y.abs() <= 15.0 * MM, "{state:?}");
                         assert!(steps < 400, "{offset} {degrees}° bleibt hängen: {state:?}");
                         // Langsamer als ein Zehntel des Wunsches gilt als Halt.
-                        let slow = state.foot.z - from.z < 0.1 * cos * 1.5 / HZ;
+                        let slow = state.foot.z - from.z < 0.1 * cos * tempo(run) / HZ;
                         stalled = if slow { stalled + 1 } else { 0 };
                         longest = longest.max(stalled);
                     }
@@ -1056,7 +1081,8 @@ mod tests {
                         jitter / MM
                     );
                     assert!(jitter <= MM, "{opening}°: {jitter}");
-                    assert!(out >= if run { 2.5 } else { 1.3 }, "{opening}°: {out}");
+                    let want = if run { 0.953 } else { 0.925 } * first_second(run);
+                    assert!(out >= want, "{opening}°: {out}");
                 }
             }
         }
@@ -1072,7 +1098,7 @@ mod tests {
         ];
         let mut world = World::new(vec![parts], Vec3::new(5.0, 0.0, 0.0));
         for run in [false, true] {
-            let speed = if run { 3.0 } else { 1.5 };
+            let speed = tempo(run);
             let mut state = world.stand(Vec3::new(-1.5, 3.0, 0.0));
             let (mut air, mut fastest) = (0, 0.0_f32);
             for _ in 0..192 {
@@ -1129,7 +1155,7 @@ mod tests {
                     let mut cross = |from: Vec3, wish: Vec3| {
                         let mut state = world.stand(from);
                         let mut grounded = true;
-                        for _ in 0..if run { 64 } else { 112 } {
+                        for _ in 0..steps_for(if run { 3.0 } else { 2.625 }, run) {
                             grounded &= world.step(&mut state, wish, run).grounded;
                         }
                         (state, grounded)
@@ -1220,7 +1246,7 @@ mod tests {
         ] {
             for held in [true, false] {
                 let mut state = WalkState::at(Vec3::new(x, floor + 3.0, -4.0));
-                state.velocity = wish * 1.5;
+                state.velocity = wish * tempo(false);
                 let input = if held { wish } else { Vec3::ZERO };
                 // Ohne Eingabe bremst schon die Luft; der Fall bleibt.
                 let mut landed = None;
@@ -1246,7 +1272,7 @@ mod tests {
                      {fastest:.4} m/s"
                 );
                 assert!(landed.is_some(), "{name}: {state:?}");
-                assert!(fastest <= 1.5 * 1.01, "{name}: {fastest}");
+                assert!(fastest <= tempo(false) * 1.01, "{name}: {fastest}");
             }
         }
     }
