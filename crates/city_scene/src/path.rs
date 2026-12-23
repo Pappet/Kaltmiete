@@ -3,7 +3,7 @@
 use crate::{AgentVisual, SceneLayout, VisualState, body};
 use city_core::{PlaceId, Vec3};
 use city_nav::EdgeKind;
-use city_nav::motion::{Leg, point_on_leg};
+use city_nav::motion::point_on_leg;
 use city_sim::body::mm_to_world;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{CurrentTask, SimWorld, TaskPhase};
@@ -28,17 +28,6 @@ fn extend(line: &mut Vec<Vec3>, points: impl IntoIterator<Item = Vec3>) {
     }
 }
 
-/// Punkte einer Kante. Auf Treppen steigt der Weg gleichmäßig, wie die Kapsel
-/// ihn geht, der Knick also auch.
-fn points(leg: &Leg) -> [Vec3; 3] {
-    let [a, mut bend, b] = leg.points;
-    let total = leg.lengths[0] + leg.lengths[1];
-    if total > 0.0 {
-        bend.y = point_on_leg(leg, leg.lengths[0] / total).position.y;
-    }
-    [a, bend, b]
-}
-
 /// Weg zur Darstellungszeit `t` (Ticks) für einen Bewohner der Szene. Vor der
 /// Außenwelt und der Tram endet er am letzten Ort im Viertel.
 pub fn path_ahead(sim: &SimWorld, layout: &SceneLayout, v: &AgentVisual, t: f64) -> PathAhead {
@@ -60,7 +49,7 @@ pub fn path_ahead(sim: &SimWorld, layout: &SceneLayout, v: &AgentVisual, t: f64)
     {
         let done = usize::from(point_on_leg(&leg, fraction).segment) + 1;
         extend(&mut path.walked, [v.position]);
-        extend(&mut path.walked, points(&leg).into_iter().skip(done));
+        extend(&mut path.walked, leg.points.into_iter().skip(done));
     }
     let phase = world.get::<CurrentTask>(entity).map(|task| &task.phase);
     if let Some(TaskPhase::Travelling {
@@ -75,7 +64,7 @@ pub fn path_ahead(sim: &SimWorld, layout: &SceneLayout, v: &AgentVisual, t: f64)
             if path.planned.is_empty() {
                 path.planned.extend(path.walked.last());
             }
-            extend(&mut path.planned, points(&leg));
+            extend(&mut path.planned, leg.points);
             from = to;
         }
     }
