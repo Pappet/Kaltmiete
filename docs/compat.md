@@ -306,7 +306,7 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 
 | Szene | Start (Dienstag) | Tempo | zählt fürs Gate |
 | --- | --- | --- | --- |
-| Treppenhaus Haus A, First-Person, Blick auf die Treppe | 04:49 | 1× | ja |
+| Treppenhaus Haus A, First-Person, Blick aus der Ecke an der Hoftür auf Treppe und Flur | 04:49 | 1× | ja |
 | Bäckerei zur Öffnung, Schnitt EG | 06:58 | 1× | ja |
 | Übersicht | 07:00 | 5× | ja |
 | Übersicht | 07:00 | Max | ja |

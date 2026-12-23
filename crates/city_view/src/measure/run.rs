@@ -22,6 +22,7 @@ use bevy::window::{
 };
 use bevy::winit::{WINIT_WINDOWS, WinitSettings};
 use city_core::SimTime;
+use city_physics::prelude::walk::WalkState;
 use city_sim::SimWorld;
 
 use super::{Invalid, SceneResult, SceneView};
@@ -327,8 +328,8 @@ impl Plugin for MeasurePlugin {
         };
         let start = |mut clock: ResMut<Clockwork>, mut player: ResMut<Player>| {
             clock.paused = true;
-            if let SceneView::FirstPerson { yaw } = scene.view {
-                player.yaw = yaw;
+            if let SceneView::FirstPerson { foot, yaw } = scene.view {
+                (player.walk, player.prev, player.yaw) = (WalkState::at(foot), foot, yaw);
             }
         };
         app.insert_resource(WinitSettings::continuous())
@@ -461,9 +462,10 @@ mod tests {
     use super::*;
     use crate::bridge::Content;
     use crate::camera::{CamPoint, CamSpec, find_agent, named_points, parse_cam_spec};
+    use crate::graybox::{self, Occluders, ViewCut};
     use crate::intent_log::ViewPose;
     use crate::measure::{MeasureScene, SCENES};
-    use crate::player::{EYE_HEIGHT, START_FOOT};
+    use crate::player::{EYE_HEIGHT, projection};
     use bevy::input::InputPlugin;
     use bevy::input::mouse::MouseMotion;
     use city_core::TimeScale;
@@ -702,8 +704,8 @@ mod tests {
             clock.focus = crate::first_focus(&args, &cam, None, &content.layout);
             clock.set_scale(&mut sim, args.scale);
             let pose = match scene.view {
-                SceneView::FirstPerson { yaw } => Some(ViewPose {
-                    eye: START_FOOT + Vec3::Y * EYE_HEIGHT,
+                SceneView::FirstPerson { foot, yaw } => Some(ViewPose {
+                    eye: foot + Vec3::Y * EYE_HEIGHT,
                     yaw_deg: yaw,
                     pitch_deg: 0.0,
                 }),
@@ -752,14 +754,47 @@ mod tests {
         }
     }
 
-    /// Peter Schwarz geht im Messfenster als Körper durch das ganze Treppenhaus,
-    /// auch wenn 1× einmal langsamer oder schneller wird. Der Spieler sieht zur
-    /// Treppe hin.
+    /// Wände, Decken und Treppen des Viertels, alle sichtbar.
+    fn occluders(content: &Content) -> (Occluders, ViewCut) {
+        let (reg, mini) = (&content.registry, content.district.as_str());
+        let (gb, _) = city_graybox::furnish_registry(reg, mini).unwrap();
+        let mut world = World::new();
+        let cut = graybox::spawn(
+            &mut world.commands(),
+            &mut Assets::default(),
+            &mut Assets::default(),
+            reg.district(mini).unwrap(),
+            reg.district_layout(mini).unwrap(),
+            &gb,
+            ViewCut {
+                floor: None,
+                covers: true,
+                levels: Vec::new(),
+            },
+        );
+        world.flush();
+        (world.remove_resource().unwrap(), cut)
+    }
+
+    /// Peter Schwarz geht im Messfenster als Körper durch das ganze Treppenhaus
+    /// und ist mindestens 5 s lang im Bild, nicht hinter Wand oder Treppe. Das
+    /// gilt auch, wenn 1× einmal langsamer oder schneller wird.
     #[test]
     fn someone_is_on_the_stairs() {
+        let Projection::Perspective(lens) = projection() else {
+            panic!("die Kamera des Spielers ist perspektivisch");
+        };
+        let up = (lens.fov / 2.0).tan();
         for x1 in crate::args::X1_STEPS {
             let mut stage = Stage::new(&SCENES[0], x1);
+            let (walls, cut) = occluders(&stage.content);
             let peter = find_agent(&stage.sim, "Peter_Schwarz").unwrap();
+            let eye = stage.pose.unwrap();
+            let look = CamPoint {
+                pos: eye.eye,
+                yaw_deg: eye.yaw_deg,
+                pitch_deg: eye.pitch_deg,
+            };
             let (mut floors, mut in_view) = (BTreeSet::new(), 0);
             stage.play(60, |stage| {
                 let scene = CurrentScene::at(&stage.sim, &stage.content, 0.0);
@@ -772,19 +807,15 @@ mod tests {
                     return;
                 };
                 floors.insert(place.floor);
-                // Im Sichtfeld, Wände und Höhe zählen hier nicht.
-                let eye = stage.pose.unwrap();
-                let ahead = CamPoint {
-                    pos: eye.eye,
-                    yaw_deg: eye.yaw_deg,
-                    pitch_deg: 0.0,
-                };
-                let ahead = ahead.rotation() * Vec3::NEG_Z;
-                let way = Vec2::new(v.position.x - eye.eye.x, v.position.z - eye.eye.z);
-                in_view += u32::from(ahead.xz().angle_to(way).abs() < 40_f32.to_radians());
+                // Die Brust: Sie ist zu sehen, wenn man jemanden erkennt.
+                let chest = Vec3::new(v.position.x, v.position.y + 1.2, v.position.z);
+                let p = look.rotation().inverse() * (chest - eye.eye);
+                let framed =
+                    p.z < 0.0 && p.y.abs() < -p.z * up && p.x.abs() < -p.z * up * 16.0 / 9.0;
+                in_view += u32::from(framed && !walls.blocks(&cut, eye.eye, chest));
             });
             assert_eq!(floors, BTreeSet::from([0, 1, 2]), "{x1} Ticks je Sekunde");
-            println!("{x1} Ticks je Sekunde: {in_view} Bilder im Sichtfeld");
+            println!("{x1} Ticks je Sekunde: {in_view} Bilder zu 25 ms im Bild");
             assert!(in_view > 200, "{x1} Ticks je Sekunde: {in_view}");
         }
     }

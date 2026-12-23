@@ -6,6 +6,7 @@ pub mod parent;
 pub mod run;
 mod table;
 
+use bevy::math::Vec3;
 use city_core::TimeScale;
 use serde::{Deserialize, Serialize};
 
@@ -34,9 +35,10 @@ pub struct MeasureScene {
 
 #[derive(Debug, PartialEq)]
 pub enum SceneView {
-    /// Am Startpunkt des Spielers, unbewegt. `yaw` wie in `Intent::PlayerPose`:
-    /// Geradeaus steht dort nur die Wohnungstür.
-    FirstPerson { yaw: f32 },
+    /// Der Spieler steht unbewegt bei `foot`, nicht an seinem Startpunkt: Dort
+    /// verdecken die Wände der Treppe fast alles. `yaw` wie in
+    /// `Intent::PlayerPose`.
+    FirstPerson { foot: Vec3, yaw: f32 },
     /// Benannter Kamerapunkt mit Stockwerk-Schnitt.
     Point {
         cam: &'static str,
@@ -51,14 +53,18 @@ const OVERVIEW: SceneView = SceneView::Point {
 
 /// Alle Szenen in der Reihenfolge der Messung.
 pub const SCENES: [MeasureScene; 5] = [
-    // Blick nach Süden auf die Treppe. Peter Schwarz geht dort um 04:51:19 aus dem
-    // 2. OG hinunter zur Schicht.
+    // Aus der Ecke an der Hoftür durch den Flur: die Treppe und der Weg an ihr
+    // vorbei zur Haustür. Peter Schwarz geht ab 04:51:19 aus dem 2. OG hinunter
+    // zur Schicht; zu sehen ist er erst auf dem letzten Lauf und im Flur.
     MeasureScene {
         key: "treppenhaus",
         title: "Treppenhaus Haus A, First-Person",
         at: (4, 49, 0),
         scale: TimeScale::X1,
-        view: SceneView::FirstPerson { yaw: 180.0 },
+        view: SceneView::FirstPerson {
+            foot: Vec3::new(8.6, 0.0, -10.5),
+            yaw: -160.0,
+        },
         all_lod0: false,
         gate: true,
     },
