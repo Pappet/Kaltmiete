@@ -30,14 +30,14 @@ use bevy::prelude::*;
 use city_content::{AccessRule, DistrictDef, DistrictLayout, PortalKind, UnitKind};
 use city_core::{AgentId, PlaceId, TimeScale};
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
+use city_graybox::lit::Facing;
 use city_graybox::{Graybox, Opening, WallAxis};
 use city_scene::{AgentVisual, VisualState};
 use city_sim::SimWorld;
 
 use crate::bridge::{BridgeSet, Clockwork, CurrentScene, Sim};
-use crate::graybox::{
-    Cuboid, DoorPart, GrayPart, Look, Occluders, ViewCut, cuboids_mesh, segment_hits_box,
-};
+use crate::graybox::{Cuboid, DoorPart, GrayPart, Look, Occluders, ViewCut, segment_hits_box};
+use crate::light::{LightMap, Sides};
 use crate::locks::Locks;
 use crate::player::{Player, ViewMode};
 
@@ -398,6 +398,63 @@ impl Door {
             ),
         ]
     }
+
+    /// Die Zarge an der Wandlinie geteilt: Jede Hälfte liegt im Licht ihres Raums. An der
+    /// Wandlinie, wo sich die Hälften mit gleichen Ecken berühren, und unter den Pfosten
+    /// fehlen die Flächen. Oben bleiben die Pfosten zu, sonst fiele an der Fuge zum
+    /// Riegel Sonne hindurch.
+    fn frame_halves(&self) -> impl Iterator<Item = (Cuboid, Sides)> {
+        let (_, across) = self.axes();
+        let c = self.opening.center();
+        let wall = Vec3::new(c.x, c.y, c.z);
+        let (a, b) = (self.opening.a, self.opening.b);
+        let sides = move |place, inward: Vec3, post: bool| {
+            Facing::ALL.map(|facing| {
+                let normal = Vec3::from(facing.normal().map(|n| n as f32));
+                let foot = post && normal.y < 0.0;
+                (!foot && normal.dot(inward) < 0.5).then_some((Some(place), facing))
+            })
+        };
+        let bars = self.frame().into_iter().zip([true, true, false]);
+        bars.flat_map(move |([min, max], post)| {
+            // Die Seite mit der kleineren Koordinate zuerst.
+            let (low, high) = if across.max_element() > 0.5 {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            let axis = across.abs().max_position();
+            let (mut until, mut from) = (max, min);
+            until[axis] = wall[axis];
+            from[axis] = wall[axis];
+            [
+                ([min, until], sides(low, across.abs(), post)),
+                ([from, max], sides(high, -across.abs(), post)),
+            ]
+        })
+    }
+
+    /// Licht des Blatts: jede Seite wie ihr Raum bei geschlossener Tür, auch wenn es
+    /// gerade in den anderen schwingt. Die Kanten zählen zu `a`.
+    fn leaf_sides(&self) -> Sides {
+        let (_, across) = self.axes();
+        let shut = Door {
+            state: DoorState::default(),
+            ..self.clone()
+        };
+        let turned = shut.leaf().rotation;
+        Facing::ALL.map(|side| {
+            let normal = turned * Vec3::from(side.normal().map(|n| n as f32));
+            let place = if normal.dot(across) > 0.5 {
+                self.opening.b
+            } else {
+                self.opening.a
+            };
+            let is = |f: &Facing| normal.dot(Vec3::from(f.normal().map(|n| n as f32))) > 0.5;
+            let facing = Facing::ALL.into_iter().find(is).unwrap_or(side);
+            Some((Some(place), facing))
+        })
+    }
 }
 
 /// Alle Türen, in der Reihenfolge der Portale.
@@ -442,6 +499,12 @@ impl Doors {
             .collect();
         Self { all, ..default() }
     }
+
+    /// Fuß des Spielers in First-Person, oder dessen, aus dessen Augen eine Aufnahme
+    /// ist. Gilt nach [`update`] für den laufenden Frame.
+    pub fn player(&self) -> Option<Vec3> {
+        self.player
+    }
 }
 
 /// Türen; braucht Takt, Szene und Spieler.
@@ -467,21 +530,22 @@ impl Plugin for DoorsPlugin {
 pub struct Leaf(usize);
 
 /// Türen des Viertels: je Tür ein Blatt, je Gebäude und Stockwerk ein Mesh mit
-/// den Zargen. Die Sichtbarkeit setzen [`draw`] und `graybox::apply_cut`.
+/// den Zargen, alle im Licht ihrer Räume. Die Sichtbarkeit setzen [`draw`] und `graybox::apply_cut`.
 pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     doors: Doors,
     cut: &ViewCut,
+    light: &LightMap,
 ) {
     let mut paint = |base_color| {
-        materials.add(StandardMaterial {
+        materials.add(light.lit(StandardMaterial {
             base_color,
             perceptual_roughness: 0.8,
             reflectance: 0.2,
             ..default()
-        })
+        }))
     };
     let (wood, frame_paint) = (paint(Look::Door.color()), paint(FRAME_COLOR));
     let visibility = |on: bool| {
@@ -491,20 +555,19 @@ pub fn spawn(
             Visibility::Hidden
         }
     };
-    let mesh = meshes.add(cuboids_mesh(&[LEAF]));
-    let mut frames: BTreeMap<_, Vec<Cuboid>> = BTreeMap::new();
+    let mut frames: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for (i, door) in doors.all.iter().enumerate() {
         let (a, b) = (&door.opening.a_key, &door.opening.b_key);
         commands.spawn((
             Name::new(format!("tür {a} {b}")),
             Leaf(i),
-            Mesh3d(mesh.clone()),
+            Mesh3d(meshes.add(light.sided_mesh([(LEAF, door.leaf_sides())]))),
             MeshMaterial3d(wood.clone()),
             door.leaf(),
             visibility(door.leaf_shown(cut)),
         ));
         let key = (door.part.building.clone(), door.part.floor);
-        frames.entry(key).or_default().extend(door.frame());
+        frames.entry(key).or_default().extend(door.frame_halves());
     }
     for ((building, floor), boxes) in frames {
         let part = GrayPart {
@@ -517,7 +580,7 @@ pub fn spawn(
                 "zargen {} {floor}",
                 part.building.as_deref().unwrap_or("aussen")
             )),
-            Mesh3d(meshes.add(cuboids_mesh(&boxes))),
+            Mesh3d(meshes.add(light.sided_mesh(boxes))),
             MeshMaterial3d(frame_paint.clone()),
             visibility(cut.shows(&part)),
             part,
@@ -1426,8 +1489,14 @@ pub(crate) mod tests {
                 .iter()
                 .map(|&p| local(&door.opening, p))
                 .filter(|p| p.x.abs() < 0.501 && (-0.001..2.101).contains(&p.y) && p.z.abs() < 0.2);
-            // Drei Balken zu 24 Ecken, keine davon in der Öffnung.
-            assert_eq!(near.clone().count(), 72, "{}", door.opening.a_key);
+            // Vier Pfostenhälften zu vier Seiten, zwei Riegelhälften zu fünf, keine Ecke
+            // davon in der Öffnung.
+            assert_eq!(
+                near.clone().count(),
+                4 * (4 * 4 + 2 * 5),
+                "{}",
+                door.opening.a_key
+            );
             let free = |p: Vec3| p.x.abs() > 0.449 || p.y > 2.049;
             assert!(near.clone().all(free), "{}", door.opening.a_key);
         }
@@ -1453,7 +1522,15 @@ pub(crate) mod tests {
         let spawn = move |mut commands: Commands,
                           mut meshes: ResMut<Assets<Mesh>>,
                           mut materials: ResMut<Assets<StandardMaterial>>| {
-            super::spawn(&mut commands, &mut meshes, &mut materials, mini(), &first);
+            let light = LightMap::default();
+            super::spawn(
+                &mut commands,
+                &mut meshes,
+                &mut materials,
+                mini(),
+                &first,
+                &light,
+            );
         };
         app.world_mut().run_system_once(spawn).unwrap();
         for (floor, doors) in [

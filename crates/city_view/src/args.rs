@@ -7,8 +7,8 @@
 //!           [--headless] [--screenshot PFAD.png | --shots DATEI [--out DIR]]
 //!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
 //!           [--keine-moebel] [--slots] [--kollider] [--info] [--fp]
-//!           [--record DATEI] [--x1 20|24|30] [--locks]
-//! city_view --messen [SEKUNDEN] [--size BxH] [--msaa 1|4] [--no-shadows]
+//!           [--record DATEI] [--x1 20|24|30] [--locks] [--licht tag|fest]
+//! city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows]
 //! ```
 //!
 //! Start (Entwurf §1.5, E18): Tag 2 (Dienstag) um 03:30, kurz bevor die
@@ -19,7 +19,8 @@ use std::path::PathBuf;
 
 use city_core::{SimTime, TimeScale};
 
-use crate::measure::{FULL_SECONDS, MeasureScene, SCENES};
+use crate::daylight::LightMode;
+use crate::measure::{FULL_SECONDS, LIGHT_SCENES, MeasureScene, SCENES};
 
 /// Standard-Starttag (1-basiert, Dienstag).
 pub const START_DAY: u64 = 2;
@@ -83,6 +84,9 @@ pub struct Args {
     pub x1: Option<u32>,
     /// Türen sperren den Spieler nach den Zugangsregeln (`--locks`; Taste `K`).
     pub locks: bool,
+    /// Licht beim Start (`--licht`; Taste `T`). `None` = was die Serie verlangt,
+    /// sonst Tageslicht.
+    pub light: Option<LightMode>,
     /// Bildrate messen (`--messen`).
     pub measure: Option<Measure>,
 }
@@ -92,6 +96,8 @@ pub struct Args {
 pub struct Measure {
     /// Länge des Messfensters je Szene.
     pub seconds: u32,
+    /// Danach auch die Szenen mit Tageslicht (`--messen licht`).
+    pub daylight: bool,
     /// Fenster mit so vielen echten Pixeln (`--size`), sonst Vollbild.
     pub size: Option<(u32, u32)>,
     /// Nur diese Szene, Ergebnis in die Datei (`--messszene`, `--messdatei`). So
@@ -179,6 +185,7 @@ impl Default for Args {
             record: None,
             x1: None,
             locks: false,
+            light: None,
             measure: None,
         }
     }
@@ -192,8 +199,8 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
 [--frames N] [--keine-moebel] [--slots] [--kollider] [--info] [--fp] [--record DATEI] \
-[--x1 20|24|30] [--locks]\n\
-city_view --messen [SEKUNDEN] [--size BxH] [--msaa 1|4] [--no-shadows]";
+[--x1 20|24|30] [--locks] [--licht tag|fest]\n\
+city_view --messen [SEKUNDEN] [licht] [--size BxH] [--msaa 1|4] [--no-shadows]";
 
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -201,7 +208,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut scale_given = false;
     let mut floor_given = false;
     let mut seen: Vec<String> = Vec::new();
-    let mut seconds = None;
+    let (mut seconds, mut daylight) = (None, false);
     let (mut scene, mut scene_out) = (None, None);
     let mut it = args.into_iter().peekable();
     while let Some(arg) = it.next() {
@@ -266,6 +273,10 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 );
             }
             "--locks" => out.locks = true,
+            "--licht" => {
+                let v = value("--licht")?;
+                out.light = Some(LightMode::parse(&v).map_err(|e| format!("--licht: {e}"))?);
+            }
             "--frames" => {
                 let v = value("--frames")?;
                 out.frames = v
@@ -309,7 +320,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 scale_given = true;
             }
             "--messen" => {
-                let given = it.next_if(|v| !v.starts_with("--"));
+                let given = it.next_if(|v| !v.starts_with("--") && v != "licht");
+                daylight = it.next_if(|v| v == "licht").is_some();
                 let valid = 1..=FULL_SECONDS;
                 seconds = Some(match given {
                     None => FULL_SECONDS,
@@ -320,14 +332,14 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                         .ok_or_else(|| {
                             format!(
                                 "--messen erwartet Sekunden je Szene von 1 bis \
-                                     {FULL_SECONDS}, nicht `{v}`"
+                                     {FULL_SECONDS}, danach `licht`, nicht `{v}`"
                             )
                         })?,
                 });
             }
             "--messszene" => {
                 let v = value("--messszene")?;
-                let found = SCENES.iter().find(|s| s.key == v);
+                let found = SCENES.iter().chain(&LIGHT_SCENES).find(|s| s.key == v);
                 scene = Some(found.ok_or_else(|| format!("--messszene: `{v}` gibt es nicht"))?);
             }
             "--messdatei" => scene_out = Some(PathBuf::from(value("--messdatei")?)),
@@ -342,7 +354,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     if let Some(seconds) = seconds {
         if let Some(other) = seen.iter().find(|o| !MEASURE_OPTIONS.contains(&o.as_str())) {
             return Err(format!(
-                "--messen legt Zeit, Tempo und Kamera selbst fest; {other} gilt dort nicht \
+                "--messen legt Zeit, Tempo, Kamera und Licht selbst fest; {other} gilt dort nicht \
                  (nur --size, --msaa und --no-shadows)"
             ));
         }
@@ -352,6 +364,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         }
         out.measure = Some(Measure {
             seconds,
+            daylight,
             size: size.then_some((out.width, out.height)),
             scene,
         });
@@ -573,6 +586,20 @@ mod tests {
         }
     }
 
+    /// `--licht` gilt überall, auch in Aufnahmen; ohne die Option bleibt es offen.
+    #[test]
+    fn licht_option() {
+        assert_eq!(p(&[]).unwrap().light, None);
+        for (text, mode) in [("tag", LightMode::Day), ("fest", LightMode::Fixed)] {
+            for more in [&[][..], &["--fp"], &["--headless", "--shots", "a.txt"]] {
+                let args = p(&[&["--licht", text], more].concat()).unwrap();
+                assert_eq!(args.light, Some(mode));
+            }
+        }
+        assert!(p(&["--licht"]).is_err());
+        assert!(p(&["--licht", "nacht"]).unwrap_err().contains("`nacht`"));
+    }
+
     #[test]
     fn messen_optionen() {
         let measure = |args: &[&str]| p(args).unwrap().measure.unwrap();
@@ -587,6 +614,15 @@ mod tests {
             let e = p(&["--messen", bad]).unwrap_err();
             assert!(e.starts_with("--messen erwartet"), "{e}");
         }
+        // `licht` steht hinter den Sekunden, die auch hier fehlen dürfen.
+        for (args, seconds) in [
+            (&["--messen", "licht"][..], 60),
+            (&["--messen", "5", "licht", "--msaa", "1"], 5),
+        ] {
+            let m = measure(args);
+            assert_eq!((m.seconds, m.daylight), (seconds, true));
+        }
+        assert!(!measure(&["--messen", "5"]).daylight);
         // Auch ein Wert, der dem Standard gleicht, gilt nicht.
         for extra in [
             &["--scale", "5"][..],
@@ -597,6 +633,7 @@ mod tests {
             &["--x1", "24"],
             &["--at", "07:00"],
             &["--locks"],
+            &["--licht", "fest"],
         ] {
             let e = p(&[&["--messen"], extra].concat()).unwrap_err();
             assert!(e.contains(&format!("{} gilt dort nicht", extra[0])), "{e}");

@@ -16,7 +16,7 @@ use bevy::log::DEFAULT_FILTER;
 
 use super::run::ABORTED;
 use super::table::{Header, Row, table};
-use super::{FULL_SECONDS, Gap, MeasureScene, SCENES, SceneResult};
+use super::{FULL_SECONDS, Gap, MeasureScene, SceneResult, scenes};
 use crate::args::{Args, Measure};
 
 /// So lange darf eine Szene über ihr Messfenster hinaus brauchen: Laden, Warten
@@ -26,15 +26,16 @@ const PATIENCE: Duration = Duration::from_secs(300);
 /// Misst alle Szenen und druckt die Tabelle. Exit-Code 0, wenn jede Gate-Szene
 /// gültig gemessen ist, auch bei verfehltem Ziel.
 pub fn run_all(args: &Args, measure: &Measure) -> ExitCode {
-    let minutes = (SCENES.len() as u32 * (measure.seconds + 12)).div_ceil(60);
+    let scenes = scenes(measure.daylight);
+    let count = scenes.len();
+    let minutes = (count as u32 * (measure.seconds + 12)).div_ceil(60);
     eprintln!(
         "Messung der Bildrate: {} Szenen zu {} s, etwa {minutes} Minuten.\n\
          Es ist nichts zu tun. Bitte nichts anderes starten und das Fenster im Vordergrund \
          lassen.\n\
          Der Bildschirm darf in dieser Zeit nicht ausgehen (Energieeinstellungen).\n\
          Esc bricht ab.",
-        SCENES.len(),
-        measure.seconds,
+        count, measure.seconds,
     );
     let scratch = std::env::temp_dir().join(format!("kaltmiete-messen-{}", std::process::id()));
     if let Err(e) = fs::create_dir_all(&scratch) {
@@ -43,8 +44,8 @@ pub fn run_all(args: &Args, measure: &Measure) -> ExitCode {
     }
     // Vor der Messung: Danach kann schon ein anderer Commit ausgecheckt sein.
     let head = header(args, measure, &root());
-    let rows = measure_all(|i, scene| {
-        eprintln!("\nSzene {} von {}: {}", i + 1, SCENES.len(), scene.title);
+    let rows = measure_all(&scenes, |i, scene| {
+        eprintln!("\nSzene {} von {count}: {}", i + 1, scene.title);
         let out = scratch.join(format!("{}.json", scene.key));
         let row = measure_scene(args, measure, scene, &out);
         match &row {
@@ -86,10 +87,11 @@ fn complete(rows: &[Row]) -> bool {
 /// Alle Szenen der Reihe nach. Nach einem Abbruch startet keine mehr, nach einem
 /// Absturz schon. Jede bekommt eine Zeile.
 fn measure_all(
+    scenes: &[&'static MeasureScene],
     mut one: impl FnMut(usize, &'static MeasureScene) -> Result<SceneResult, Gap>,
 ) -> Vec<Row<'static>> {
     let mut aborted = false;
-    let row = |(i, scene)| {
+    let row = |(i, &scene): (usize, &&'static MeasureScene)| {
         let row = if aborted {
             Err(Gap::Aborted)
         } else {
@@ -98,7 +100,7 @@ fn measure_all(
         aborted |= row == Err(Gap::Aborted);
         (scene, row)
     };
-    SCENES.iter().enumerate().map(row).collect()
+    scenes.iter().enumerate().map(row).collect()
 }
 
 fn measure_scene(
@@ -200,6 +202,7 @@ fn header(args: &Args, measure: &Measure, repo: &Path) -> Header {
         seconds: measure.seconds,
         msaa: args.msaa,
         shadows: args.shadows,
+        daylight: measure.daylight,
     }
 }
 
@@ -253,6 +256,7 @@ mod tests {
     use super::super::table::tests::{head, result};
     use super::*;
     use crate::args;
+    use crate::daylight::LightMode;
 
     #[test]
     fn outcomes_of_a_child() {
@@ -276,7 +280,7 @@ mod tests {
     fn crash_goes_on_and_abort_stops() {
         for (gap, want) in [(Gap::Failed(None), 5), (Gap::Aborted, 2)] {
             let mut started = 0;
-            let rows = measure_all(|i, _| {
+            let rows = measure_all(&scenes(false), |i, _| {
                 started += 1;
                 if i == 1 { Err(gap) } else { Ok(result(60.0)) }
             });
@@ -285,7 +289,7 @@ mod tests {
             assert!(table(&head(), &rows).contains(&gap.text()));
         }
         // Verfehlt, aber gültig; die Szene zur Information darf fehlen.
-        let rows = measure_all(|i, _| {
+        let rows = measure_all(&scenes(false), |i, _| {
             if i == 4 {
                 Err(Gap::NoHook)
             } else {
@@ -295,26 +299,63 @@ mod tests {
         assert!(complete(&rows));
     }
 
-    /// Das Kind versteht genau, was die Eltern verlangen.
+    /// Das Kind versteht genau, was die Eltern verlangen, auch das Licht der Szene.
     #[test]
     fn child_gets_the_options() {
         for extra in [
             &[][..],
             &["--size", "640x360", "--msaa", "1", "--no-shadows"],
         ] {
-            let list = [&["--messen", "5"], extra].concat();
+            let list = [&["--messen", "5", "licht"], extra].concat();
             let given = args::parse(list.into_iter().map(str::to_owned)).unwrap();
             let measure = given.measure.clone().unwrap();
-            let list = child_args(&given, &measure, &SCENES[1], Path::new("a.json"));
-            let child = args::parse(list.into_iter().map(|a| a.into_string().unwrap())).unwrap();
-            let want = Args {
-                measure: Some(Measure {
-                    scene: Some((&SCENES[1], "a.json".into())),
-                    ..measure
-                }),
-                ..SCENES[1].args(given)
-            };
-            assert_eq!(child, want);
+            for scene in scenes(measure.daylight) {
+                let list = child_args(&given, &measure, scene, Path::new("a.json"));
+                let list = list.into_iter().map(|a| a.into_string().unwrap());
+                let child = args::parse(list).unwrap();
+                let want = Args {
+                    measure: Some(Measure {
+                        scene: Some((scene, "a.json".into())),
+                        daylight: false,
+                        ..measure
+                    }),
+                    ..scene.args(given.clone())
+                };
+                assert_eq!(child, want);
+                assert_eq!(child.light, Some(scene.light));
+            }
+        }
+    }
+
+    /// Ohne `licht` sind es die fünf alten Szenen mit festem Licht. Mit `licht` kommen
+    /// danach andere dazu, jede mit Tageslicht und zum Vergleich mit festem.
+    #[test]
+    fn licht_misst_zusaetzlich() {
+        let keys = |s: &[&MeasureScene]| s.iter().map(|s| s.key).collect::<Vec<_>>();
+        let gate = scenes(false);
+        assert_eq!(gate.len(), 5);
+        assert!(gate.iter().all(|s| s.light == LightMode::Fixed));
+        let all = scenes(true);
+        assert_eq!(keys(&all[..5]), keys(&gate));
+        for pair in all[5..].chunks(2) {
+            let [day, fixed] = pair else { panic!() };
+            let lights = [day.light, fixed.light];
+            assert_eq!(lights, [LightMode::Day, LightMode::Fixed]);
+            assert_eq!((day.at, &day.view), (fixed.at, &fixed.view));
+            assert!(!day.gate && !fixed.gate);
+        }
+        let mut names = keys(&all);
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), all.len());
+        // Der Kopf nennt das Licht.
+        for daylight in [false, true] {
+            let rows = measure_all(&scenes(daylight), |_, _| Ok(result(60.0)));
+            let text = table(&Header { daylight, ..head() }, &rows);
+            assert!(text.contains("- Licht fest"), "{text}");
+            assert_eq!(text.contains("nach der Uhr"), daylight, "{text}");
+            assert_eq!(text.contains("Übersicht 12:00, Tageslicht"), daylight);
+            assert!(text.contains("Gate-Szenen: erfüllt.**"), "{text}");
         }
     }
 
@@ -383,7 +424,7 @@ mod tests {
     fn table_names_no_person() {
         let args = args::parse(["--messen".to_owned()]).unwrap();
         let head = header(&args, args.measure.as_ref().unwrap(), &root());
-        let rows = measure_all(|i, _| match i {
+        let rows = measure_all(&scenes(false), |i, _| match i {
             0 => Err(Gap::Failed(Some(101))),
             1 => Err(Gap::NoResult),
             _ => Ok(result(60.0)),
