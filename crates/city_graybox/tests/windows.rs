@@ -1,13 +1,20 @@
 //! Fenster und Tageslichtanteil im Mini-Viertel und in kleinen, im Code
 //! gebauten Grundrissen (Issue #126).
+//!
+//! Maße und Abstände stehen hier als Zahlen und nicht über die Konstanten aus
+//! `windows`: So hat Peter sie festgelegt, und wer dort einen Wert ändert, soll
+//! hier rot sehen.
 
 mod common;
 
-use city_content::{DistrictDef, DistrictLayout, GridRect, Registry};
+use city_content::{
+    DistrictDef, DistrictLayout, GridRect, OpeningHours, PortalDef, PortalKind, Registry,
+};
 use city_graybox::coords::floor_elevation_mm;
-use city_graybox::windows::{ALLEY_MM, CORNER_MM, DOOR_GAP_MM, PANE_MM, panes, view_boxes};
+use city_graybox::hull::hulls;
+use city_graybox::windows::{panes, view_boxes};
 use city_graybox::{
-    BoxKind, ColliderShape, Edge, GrayBox, Graybox, PlanRect, Space, WallAxis, Window,
+    BoxKind, ColliderShape, Edge, Finding, GrayBox, Graybox, PlanRect, Space, WallAxis, Window,
     room_daylight,
 };
 use common::{district, door, room, stairs};
@@ -31,12 +38,25 @@ fn build(reg: &Registry) -> (Graybox, Vec<Space>) {
     (city_graybox::build(def, layout), spaces)
 }
 
-/// Graubox und Räume eines im Code gebauten Viertels, ohne Befunde.
+/// Verbindung ohne Ort und damit ohne Öffnung oder Treppe im Bau: Jeder Raum
+/// muss erreichbar sein, auch wenn der Test keine Tür braucht.
+fn link(a: &str, b: &str, kind: PortalKind) -> PortalDef {
+    PortalDef {
+        a: a.into(),
+        b: b.into(),
+        kind,
+        position: None,
+    }
+}
+
+/// Graubox und Räume eines im Code gebauten Viertels, ohne Befunde außer den
+/// fehlenden Orten aus [`link`].
 fn build_def(def: &DistrictDef) -> (Graybox, Vec<Space>) {
     let layout = DistrictLayout::compile(def).expect("Testviertel muss kompilieren");
     let (spaces, _) = city_graybox::spaces(def, &layout);
     let gb = city_graybox::build(def, &layout);
-    assert!(gb.findings.is_empty(), "{:?}", gb.findings);
+    let linked = |f: &Finding| matches!(f, Finding::PortalWithoutPosition { .. });
+    assert!(gb.findings.iter().all(linked), "{:?}", gb.findings);
     (gb, spaces)
 }
 
@@ -113,12 +133,32 @@ fn mini_daylight() {
     insta::assert_snapshot!("mini_daylight", out);
 }
 
-/// Jedes Fenster liegt ganz in **einer** Wand-Box. Auf der einen Seite ist sein
-/// Raum, auf der anderen nichts vom Viertel: kein Raum, kein Füller und auf 3 m
-/// Tiefe kein Haus. Es hält Abstand zu Ecken und Türen, keins liegt im Keller,
-/// und im ganzen Raum steht keine Treppe davor.
-fn check_placement(gb: &Graybox, spaces: &[Space]) {
+/// Jedes Fenster hat die festgelegten Maße und liegt ganz in **einer** Wand-Box.
+/// Auf der einen Seite ist sein Raum, auf der anderen nichts vom Viertel: kein
+/// Raum, kein Füller und auf 3 m Tiefe kein Haus mit Räumen auf demselben
+/// Stockwerk. Es hält Abstand zu Ecken und Türen, keins liegt im Keller, und im
+/// ganzen Raum steht keine Treppe davor.
+fn check_placement(def: &DistrictDef, gb: &Graybox, spaces: &[Space]) {
+    let rooms = def.buildings.iter().flat_map(|b| &b.units);
+    let shops: Vec<&str> = rooms
+        .flat_map(|u| &u.rooms)
+        .filter(|r| r.opening_hours.is_some())
+        .map(|r| r.id.as_str())
+        .collect();
+    let hulls = hulls(spaces);
     for w in &gb.windows {
+        let room = spaces.iter().find(|s| s.place == w.place).unwrap();
+        let size = if shops.contains(&room.key.as_str()) {
+            (1_500, 500, 2_100)
+        } else {
+            (1_000, 900, 2_100)
+        };
+        assert_eq!(
+            (w.edge.to - w.edge.from, w.sill_mm, w.top_mm),
+            size,
+            "{w:?}"
+        );
+
         let hole = w.hole();
         assert!(w.floor >= 0, "{w:?}");
         let within = |b: &&GrayBox| {
@@ -136,28 +176,33 @@ fn check_placement(gb: &Graybox, spaces: &[Space]) {
             None,
             w.floor,
             None,
-            beside(&w.edge, -sign, 101, ALLEY_MM),
+            // Bis an die Außenwand eines Nachbarn in genau 3 m Abstand.
+            beside(&w.edge, -sign, 101, 2_900),
             base + w.sill_mm,
             base + w.top_mm,
         );
         for b in &gb.boxes {
             assert!(!b.intersects(&front), "{b:?} vor {w:?}");
         }
+        let near = beside(&w.edge, -sign, 0, 3_000);
+        for s in spaces.iter().filter(|s| s.floor == w.floor) {
+            let other = s.building.as_ref().filter(|b| **b != w.building);
+            assert!(!other.is_some_and(|b| hulls[b].overlaps(&near)), "{w:?}");
+        }
 
-        let room = spaces.iter().find(|s| s.place == w.place).unwrap();
         let (from, to, depth) = match w.edge.axis {
             WallAxis::AlongX => (room.rect.x0, room.rect.x1, room.rect.depth()),
             WallAxis::AlongZ => (room.rect.y0, room.rect.y1, room.rect.width()),
         };
-        assert!(w.edge.from - from >= CORNER_MM, "Ecke {w:?}");
-        assert!(to - w.edge.to >= CORNER_MM, "Ecke {w:?}");
+        assert!(w.edge.from - from >= 500, "Ecke {w:?}");
+        assert!(to - w.edge.to >= 500, "Ecke {w:?}");
         for o in gb
             .openings
             .iter()
             .filter(|o| (o.floor, o.edge.axis, o.edge.line) == (w.floor, w.edge.axis, w.edge.line))
         {
             let gap = (o.edge.from - w.edge.to).max(w.edge.from - o.edge.to);
-            assert!(gap >= DOOR_GAP_MM, "{w:?} neben {o:?}");
+            assert!(gap >= 300, "{w:?} neben {o:?}");
         }
         let view = beside(&w.edge, sign, 0, depth);
         for st in &gb.stairs {
@@ -171,15 +216,17 @@ fn check_placement(gb: &Graybox, spaces: &[Space]) {
 
 #[test]
 fn windows_sit_in_outer_walls() {
-    let (gb, spaces) = build(&registry());
+    let reg = registry();
+    let (gb, spaces) = build(&reg);
     assert_eq!(gb.windows.len(), 118);
-    check_placement(&gb, &spaces);
+    check_placement(mini(&reg).0, &gb, &spaces);
 }
 
-/// Prüft die Lage und vergleicht die Fenster der genannten Räume.
+/// Prüft Lage und Wandstücke und vergleicht die Fenster der genannten Räume.
 fn expect(def: &DistrictDef, rooms: &[(&str, &[&str])]) {
     let (gb, spaces) = build_def(def);
-    check_placement(&gb, &spaces);
+    check_placement(def, &gb, &spaces);
+    check_view(&gb);
     for (key, want) in rooms {
         let space = spaces.iter().find(|s| s.key == *key).unwrap();
         assert_eq!(placed(&gb, space, &spaces), *want, "{key}");
@@ -218,6 +265,84 @@ fn stairs_at_outer_walls_get_no_windows() {
             ("stairs_2", &["N 1.5", "S 1.5", "W -3.0", "O -3.0"]),
         ],
     );
+}
+
+/// Ein Haus mit Keller, Laden und zurückgesetztem Obergeschoss: Wo die Hülle
+/// weiter reicht als der Raum, steht ein Füller und kein Fenster.
+#[test]
+fn set_back_walls_get_no_windows() {
+    let mut shop = room("shop", 0, GridRect::new(0, -16, 12, 16));
+    shop.opening_hours = Some(OpeningHours {
+        days: Vec::new(),
+        open_minute: 420,
+        close_minute: 1_140,
+    });
+    let rooms = vec![
+        room("cellar", -1, GridRect::new(0, -16, 28, 16)),
+        shop,
+        room("flat", 0, GridRect::new(12, -16, 12, 16)),
+        room("upper", 1, GridRect::new(0, -16, 16, 16)),
+    ];
+    let links = vec![
+        link("shop", "street", PortalKind::Passage),
+        link("flat", "street", PortalKind::Passage),
+        link("cellar", "shop", PortalKind::Stairs),
+        link("shop", "upper", PortalKind::Stairs),
+    ];
+    let upper = ["N 2.2", "N 5.8", "S 2.2", "S 5.8", "W -5.8", "W -2.2"];
+    expect(
+        &district(rooms, links),
+        &[
+            ("cellar", &[]),
+            ("shop", &["N 3.0", "S 3.0", "W -5.8", "W -2.2"]),
+            ("flat", &["N 9.0", "S 9.0"]),
+            ("upper", &upper),
+        ],
+    );
+}
+
+/// Zwei Häuser, das zweite nur mit Erdgeschoss: Bei 2,5 m Abstand ist es eine
+/// Gasse, bei 3,0 m nicht mehr, in jeder Himmelsrichtung. Das erste
+/// Obergeschoss sieht über den Nachbarn hinweg.
+#[test]
+fn alley_ends_at_three_metres() {
+    // Lage des zweiten Hauses, seine Seite am ersten und umgekehrt.
+    let sides = [
+        (0, -1, 'N', 'S'),
+        (0, 1, 'S', 'N'),
+        (-1, 0, 'W', 'O'),
+        (1, 0, 'O', 'W'),
+    ];
+    for (dx, dy, toward, back) in sides {
+        for (gap, open) in [(5, false), (6, true)] {
+            // Beide 6 × 6 m, in Rasterzellen von 0,5 m.
+            let (x, y, step) = (28, -34, 12 + gap);
+            let low = GridRect::new(x, y, 12, 12);
+            let next = GridRect::new(x + dx * step, y + dy * step, 12, 12);
+            let links = vec![
+                link("low", "street", PortalKind::Passage),
+                link("next", "street", PortalKind::Passage),
+                link("low", "high", PortalKind::Stairs),
+            ];
+            let mut def = district(vec![room("low", 0, low), room("high", 1, low)], links);
+            let mut other = def.buildings[0].clone();
+            other.id = "other".into();
+            other.units = vec![common::unit("other_unit", vec![room("next", 0, next)])];
+            def.buildings.push(other);
+            let (gb, spaces) = build_def(&def);
+            check_placement(&def, &gb, &spaces);
+            // Jede Wand ist 6 m lang und hat genau ein Fenster in der Mitte.
+            let on = |key: &str| -> String {
+                let space = spaces.iter().find(|s| s.key == key).unwrap();
+                let at = placed(&gb, space, &spaces);
+                at.iter().filter_map(|a| a.chars().next()).collect()
+            };
+            let want = |shut: char| "NSWO".replace(|c| c == shut && !open, "");
+            assert_eq!(on("low"), want(toward), "{gap}");
+            assert_eq!(on("next"), want(back), "{gap}");
+            assert_eq!(on("high"), "NSWO", "{gap}");
+        }
+    }
 }
 
 /// Der Kollider der Wand bleibt am Fenster zu: Durch ein Fenster geht niemand.
@@ -264,10 +389,8 @@ fn shared(walls: &[GrayBox]) -> i64 {
 /// Die Wandstücke der Ansicht und die Löcher ergeben zusammen genau die alte
 /// Wand, ohne neue Überlappung. Alle anderen Boxen sind dieselben, und jede
 /// Scheibe steht mittig in ihrem Loch.
-#[test]
-fn view_walls_and_holes_add_up() {
-    let (gb, _) = build(&registry());
-    let view = view_boxes(&gb);
+fn check_view(gb: &Graybox) {
+    let view = view_boxes(gb);
     let split = |boxes: &[GrayBox]| -> (Vec<GrayBox>, Vec<GrayBox>) {
         boxes.iter().cloned().partition(|b| b.kind == BoxKind::Wall)
     };
@@ -281,7 +404,7 @@ fn view_walls_and_holes_add_up() {
     assert_eq!(sum(&new) + sum(&holes), sum(&old));
     assert_eq!(shared(&new), shared(&old));
 
-    let panes = panes(&gb);
+    let panes = panes(gb);
     assert_eq!(panes.len(), holes.len());
     for (hole, pane) in holes.iter().zip(&panes) {
         assert!(view.iter().all(|b| !b.intersects(hole)), "{hole:?}");
@@ -295,6 +418,11 @@ fn view_walls_and_holes_add_up() {
             )
         };
         let ((_, x, y), pane) = (front(hole), front(pane));
-        assert_eq!(pane, (PANE_MM, x, y), "{hole:?}");
+        assert_eq!(pane, (20, x, y), "{hole:?}");
     }
+}
+
+#[test]
+fn view_walls_and_holes_add_up() {
+    check_view(&build(&registry()).0);
 }
