@@ -32,8 +32,8 @@ standardmäßig offen. Sperren gibt es nur mit `--locks` oder Taste `K`, fest an
   (`DistrictLayout::can_enter_from`) mit demselben Kontext. Der Spieler zählt als
   **Haushalt der Bruchbude**, ohne Rolle, ohne Auftrag und ohne Mangel. Das Modul
   liest nur; am Verhalten der Simulation ändert sich nichts.
-- **Ausnahme:** Wer an einem Ort steht, den er zu keiner Uhrzeit betreten dürfte,
-  kommt durch jede Tür hinaus. Ohne sie säße der Spieler im Personalraum der
+- **Ausnahme (vorläufig, Frage 2):** Wer an einem Ort steht, den er zu keiner
+  Uhrzeit betreten dürfte, kommt durch jede Tür hinaus. Ohne sie säße der Spieler im Personalraum der
   Bäckerei fest: Der Weg hinaus führt durch die Backstube, und auch die ist nur
   für Personal. Hinein kommt er mit `K`.
 - In `mini` sperren so höchstens **22 von 60 Türen, alle nur hinein**. Die Tabelle
@@ -65,9 +65,10 @@ Von außen gilt der letzte Einlass, nicht der Ladenschluss: Die Bäckerei ist um
   dagegen drückt.
 - Im Beobachter ruht alles. Nach der Rückkehr gilt der neue Stand vor dem ersten
   Schritt.
-- **Eine Quelle:** Ob die Fläche wirklich steht, entscheidet auch über Türblatt,
-  Fadenkreuz und Kollider-Ansicht (`G`). So sagt nie ein Teil „zu“ und ein
-  anderer „offen“.
+- **Eine Quelle:** Ob die Fläche wirklich steht, entscheidet auch über Fadenkreuz,
+  Kollider-Ansicht (`G`) und darüber, ob das Türblatt für den Spieler aufgeht. Das
+  Fadenkreuz widerspricht der Fläche deshalb nie. Das Blatt kann trotzdem noch
+  offen stehen (siehe Grenzen).
 
 **Abgeschaltet heißt nicht im Suchbaum** (`switchable_cuboid`). Leere
 Kollisionsschichten halten den Spieler auch nicht auf, der Quader bleibt dann aber
@@ -81,6 +82,9 @@ Flächen (`offene_sperren_bitgleich`).
 
 - Das **Blatt** einer gesperrten Tür öffnet nicht für den Spieler, für Bewohner
   schon. Die Fläche bleibt dabei stehen.
+- **Nichts schwingt durch ihn hindurch (vorläufig, Frage 1):** Öffnet ein Bewohner,
+  schwingt das Blatt vom Spieler davor weg. Steht es schon auf seiner Seite, etwa
+  weil er gerade herausgekommen ist, wartet es, bis er weggeht.
 - Das **Fadenkreuz** zeigt bis 2 m „Abgeschlossen“, mehr nicht. Blatt und Zarge
   derselben Tür verdecken das nicht, andere Türen schon.
 - `--locks` schaltet beim Start ein, `K` in First-Person um. `K` tut im Beobachter
@@ -107,8 +111,13 @@ Flächen (`offene_sperren_bitgleich`).
 - **`K` dicht vor der Tür:** Wer weniger als 2 cm vor der Fläche steht und
   einschaltet, findet die Tür offen, bis er einen Schritt zurücktritt. Er kann
   also noch hinein. Hinaus kommt er von dort immer.
-- **Offene Tür mit „Abgeschlossen“:** Geht ein Bewohner durch eine gesperrte Tür,
-  steht ihr Blatt kurz offen und der Spieler läuft gegen die Fläche.
+- **Offene Tür mit „Abgeschlossen“:** Das Blatt schließt später als die Fläche. So
+  lange läuft der Spieler durch eine sichtbar offene Tür gegen nichts:
+  - Er kommt heraus: Die Fläche schließt 0,32 m hinter ihm, das Blatt erst 2 s,
+    nachdem er 0,9 m weit weg ist. Bleibt er näher stehen, bleibt es offen.
+  - Er drückt `K` vor einer offenen Tür, oder ein Laden schließt, während er davor
+    steht: noch 2 s.
+  - Ein Bewohner geht hindurch: bis 2 s nach ihm.
 - **Kollider-Ansicht (`G`):** Sie zeichnet nur Flächen, die stehen. Deren Kanten
   liegen aber genau auf denen der Wandöffnung und meist hinter der Zarge. Mit
   bloßem Auge sieht man deshalb keinen Unterschied; ob eine Tür gesperrt ist, sagt
@@ -126,10 +135,15 @@ Zustand je Portal.
 
 ## Offene Fragen
 
-1. **Reicht „Abgeschlossen“, wenn die Tür gerade für einen Bewohner offen steht?**
-   Vorläufig ja. Alternativ hinge der Hinweis am Blatt.
+1. **Reicht „Abgeschlossen“, wenn die Tür noch sichtbar offen steht** (Grenzen,
+   zweiter Punkt)? Vorläufig ja. Alternativ schlösse die Fläche hinter dem Spieler
+   erst mit dem Blatt: Er könnte noch umkehren, solange die Tür offen steht, und
+   stünde nie vor einer offenen Tür, die ihn aufhält, außer wenn ein Bewohner sie
+   öffnet.
 2. **Soll der Spieler als Bewohner der Bruchbude überall hinaus dürfen, auch aus
    Räumen, die nur für Personal sind?** Vorläufig ja, sonst säße er fest.
+3. **Soll die Kollider-Ansicht (`G`) gesperrte Türen deutlich markieren**, zum
+   Beispiel mit einem Kreuz? Vorläufig nicht, denn das Fadenkreuz sagt es schon.
 
 ## Folgen
 

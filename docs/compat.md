@@ -199,9 +199,10 @@ in Serien die Kamera `fp:x,y,z,yaw,pitch` mit dem **Fußpunkt** des Spielers:
 2 07:05 fp:11.3,0,-8.5,-90,0 alle start.png
 ```
 
-**Fadenkreuz:** Der Punkt in der Bildmitte wird heller, wenn er ein Möbel trifft
-(bis 2 m). Durch Wände und Türblätter geht der Blick nicht. Darunter stehen Name
-und Interaktionen, grau mit „ab M4“: Ausführen lassen sie sich noch nicht. In
+**Fadenkreuz:** Der Punkt in der Bildmitte wird heller, wenn er ein Möbel oder eine
+gesperrte Tür trifft (bis 2 m). Durch Wände und Türblätter geht der Blick nicht.
+Am Möbel stehen darunter Name und Interaktionen, grau mit „ab M4“: Ausführen
+lassen sie sich noch nicht. An der Tür steht „Abgeschlossen“. In
 Pause und Zeitraffer geht das weiter, im Beobachter gibt es keinen Punkt.
 
 **Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
@@ -211,7 +212,8 @@ Ohne Sperren ist keine Tür verschlossen, auch die Bäckerei nachts nicht.
 
 **Sperren** (`--locks` oder Taste `K`, Notiz 0043): Der Spieler kommt dann nur noch
 hinein, wo der Haushalt der Bruchbude hinein darf. Fremde Wohnungen und Räume für
-Personal sind zu, Läden nach Öffnungszeit; an der Tür steht „Abgeschlossen“.
+Personal sind zu, Läden nach Öffnungszeit; an der Tür steht „Abgeschlossen“, auch
+wenn ihr Blatt noch offen ist, weil gerade jemand hindurchging.
 Hinaus geht es immer. Wer beim Einschalten in einer Tür steht, kommt noch vor und
 zurück, sie schließt erst hinter ihm. Bewohner gehen weiter überall durch, wo sie
 dürfen. `--locks` gilt nicht mit `--headless`, `--screenshot` und `--shots`, wohl
