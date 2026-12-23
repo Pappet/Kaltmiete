@@ -8,6 +8,7 @@
 //!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
 //!           [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI]
 //!           [--x1 20|24|30] [--locks]
+//! city_view --messen [SEKUNDEN] [--size BxH] [--msaa 1|4] [--no-shadows]
 //! ```
 //!
 //! Start (Entwurf §1.5, E18): Tag 2 (Dienstag) um 03:30, kurz bevor die
@@ -17,6 +18,8 @@
 use std::path::PathBuf;
 
 use city_core::{SimTime, TimeScale};
+
+use crate::measure::{FULL_SECONDS, MeasureScene, SCENES};
 
 /// Standard-Starttag (1-basiert, Dienstag).
 pub const START_DAY: u64 = 2;
@@ -77,7 +80,31 @@ pub struct Args {
     pub x1: Option<u32>,
     /// Türen sperren den Spieler nach den Zugangsregeln (`--locks`; Taste `K`).
     pub locks: bool,
+    /// Bildrate messen (`--messen`).
+    pub measure: Option<Measure>,
 }
+
+/// Messung der Bildrate (`measure`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Measure {
+    /// Länge des Messfensters je Szene.
+    pub seconds: u32,
+    /// Fenster mit so vielen echten Pixeln (`--size`), sonst Vollbild.
+    pub size: Option<(u32, u32)>,
+    /// Nur diese Szene, Ergebnis in die Datei (`--messszene`, `--messdatei`). So
+    /// ruft sich `--messen` je Szene selbst auf.
+    pub scene: Option<(&'static MeasureScene, PathBuf)>,
+}
+
+/// Was neben `--messen` gilt; den Rest legen die Szenen fest.
+const MEASURE_OPTIONS: [&str; 6] = [
+    "--messen",
+    "--messszene",
+    "--messdatei",
+    "--size",
+    "--msaa",
+    "--no-shadows",
+];
 
 impl Args {
     /// Aufnahme-Modus (Bild oder Serie)?
@@ -148,6 +175,7 @@ impl Default for Args {
             record: None,
             x1: None,
             locks: false,
+            measure: None,
         }
     }
 }
@@ -160,15 +188,20 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
 [--frames N] [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI] [--x1 20|24|30] \
-[--locks]";
+[--locks]\n\
+city_view --messen [SEKUNDEN] [--size BxH] [--msaa 1|4] [--no-shadows]";
 
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut out = Args::default();
     let mut scale_given = false;
     let mut floor_given = false;
-    let mut it = args.into_iter();
+    let mut seen: Vec<String> = Vec::new();
+    let mut seconds = None;
+    let (mut scene, mut scene_out) = (None, None);
+    let mut it = args.into_iter().peekable();
     while let Some(arg) = it.next() {
+        seen.push(arg.clone());
         let mut value = |name: &str| {
             it.next()
                 .ok_or_else(|| format!("{name} erwartet einen Wert"))
@@ -270,8 +303,54 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 })?;
                 scale_given = true;
             }
+            "--messen" => {
+                let given = it.next_if(|v| !v.starts_with("--"));
+                let valid = 1..=FULL_SECONDS;
+                seconds = Some(match given {
+                    None => FULL_SECONDS,
+                    Some(v) => v
+                        .parse()
+                        .ok()
+                        .filter(|n| valid.contains(n))
+                        .ok_or_else(|| {
+                            format!(
+                                "--messen erwartet Sekunden je Szene von 1 bis \
+                                     {FULL_SECONDS}, nicht `{v}`"
+                            )
+                        })?,
+                });
+            }
+            "--messszene" => {
+                let v = value("--messszene")?;
+                let found = SCENES.iter().find(|s| s.key == v);
+                scene = Some(found.ok_or_else(|| format!("--messszene: `{v}` gibt es nicht"))?);
+            }
+            "--messdatei" => scene_out = Some(PathBuf::from(value("--messdatei")?)),
             other => return Err(format!("unbekannte Option: {other}")),
         }
+    }
+    let scene = match (scene, scene_out, seconds) {
+        (None, None, _) => None,
+        (Some(scene), Some(out), Some(_)) => Some((scene, out)),
+        _ => return Err("--messszene und --messdatei gelten nur zusammen mit --messen".into()),
+    };
+    if let Some(seconds) = seconds {
+        if let Some(other) = seen.iter().find(|o| !MEASURE_OPTIONS.contains(&o.as_str())) {
+            return Err(format!(
+                "--messen legt Zeit, Tempo und Kamera selbst fest; {other} gilt dort nicht \
+                 (nur --size, --msaa und --no-shadows)"
+            ));
+        }
+        let size = seen.iter().any(|o| o == "--size");
+        if let Some((scene, _)) = &scene {
+            out = scene.args(out);
+        }
+        out.measure = Some(Measure {
+            seconds,
+            size: size.then_some((out.width, out.height)),
+            scene,
+        });
+        return Ok(out);
     }
     if out.tick.is_some() && (out.day.is_some() || out.at.is_some()) {
         return Err("--tick oder --day/--at, nicht beides".into());
@@ -469,6 +548,60 @@ mod tests {
             let args = [&["--locks"], extra].concat();
             assert!(p(&args).unwrap_err().starts_with("--locks"), "{extra:?}");
         }
+    }
+
+    #[test]
+    fn messen_optionen() {
+        let measure = |args: &[&str]| p(args).unwrap().measure.unwrap();
+        assert_eq!(p(&[]).unwrap().measure, None);
+        let m = measure(&["--messen"]);
+        assert_eq!((m.seconds, m.size, m.scene), (60, None, None));
+        // Die Sekunden dürfen fehlen, auch vor einer Option.
+        let m = measure(&["--messen", "--size", "1280x720"]);
+        assert_eq!((m.seconds, m.size), (60, Some((1280, 720))));
+        assert_eq!(measure(&["--msaa", "1", "--messen", "5"]).seconds, 5);
+        for bad in ["0", "61", "x", "-5", ""] {
+            let e = p(&["--messen", bad]).unwrap_err();
+            assert!(e.starts_with("--messen erwartet"), "{e}");
+        }
+        // Auch ein Wert, der dem Standard gleicht, gilt nicht.
+        for extra in [
+            &["--scale", "5"][..],
+            &["--floor", "alle"],
+            &["--fp"],
+            &["--headless", "--screenshot", "x.png"],
+            &["--record", "a.jsonl"],
+            &["--x1", "24"],
+            &["--at", "07:00"],
+        ] {
+            let e = p(&[&["--messen"], extra].concat()).unwrap_err();
+            assert!(e.contains(&format!("{} gilt dort nicht", extra[0])), "{e}");
+        }
+    }
+
+    /// Aufruf einer einzelnen Szene: Sie startet mit den Parametern der Szene.
+    #[test]
+    fn messszene_setzt_den_start() {
+        let one = [
+            "--messen",
+            "5",
+            "--messszene",
+            "treppenhaus",
+            "--messdatei",
+            "a",
+        ];
+        let a = p(&one).unwrap();
+        assert!(a.first_person);
+        assert_eq!(
+            (a.start_time(), a.scale),
+            (SimTime::at(1, 4, 49), TimeScale::X1)
+        );
+        let (scene, out) = a.measure.unwrap().scene.unwrap();
+        assert_eq!((scene.key, out), ("treppenhaus", PathBuf::from("a")));
+        for bad in [&one[..4], &one[2..], &["--messen", "--messdatei", "a"]] {
+            assert!(p(bad).unwrap_err().starts_with("--messszene"), "{bad:?}");
+        }
+        assert!(p(&["--messen", "--messszene", "x", "--messdatei", "a"]).is_err());
     }
 
     #[test]

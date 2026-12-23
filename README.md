@@ -71,6 +71,7 @@ cargo run --release -p city_headless -- --replay fahrt.jsonl  # Intent-Protokoll
 cargo run -p city_monitor                    # Viertel-Monitor mit eingebetteter Simulation
 cargo run --release -p city_view             # Mini-Viertel in 3D ab Di 03:30, Tasten: docs/compat.md
 cargo run --release -p city_view -- --fp --record fahrt.jsonl  # zu Fuß, Fahrt für --replay aufzeichnen
+cargo run --release -p city_view --features lod0-hook -- --messen  # Bildrate in fünf Szenen, 6 Minuten
 cargo bench -p city_sim                      # Schedule-Overhead und Ereignissprung
 ./scripts/check-sim-deps.sh                  # Abhängigkeitsregel prüfen
 ```

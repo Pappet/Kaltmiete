@@ -20,6 +20,7 @@
 //! Aufnahme aus dem Container (Lavapipe, ohne X-Server):
 //! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`,
 //! Serien mit `--shots crates/city_view/shots/m3.txt --out DIR` ([`shots`]).
+//! `--messen` misst die Bildrate in festen Szenen ([`measure`]).
 
 mod agents;
 mod aim;
@@ -30,6 +31,7 @@ mod capture;
 mod colliders;
 mod doors;
 mod focus;
+mod frames;
 mod furniture;
 mod glide;
 mod graybox;
@@ -37,6 +39,7 @@ mod hud;
 mod intent_log;
 mod keys;
 mod locks;
+mod measure;
 mod player;
 mod recorder;
 mod shots;
@@ -45,7 +48,7 @@ mod walk_tests;
 
 use std::{
     path::{Path, PathBuf},
-    process::ExitCode,
+    process::{ExitCode, Termination},
     sync::Arc,
     time::Duration,
 };
@@ -71,6 +74,7 @@ use args::Args;
 use bridge::{BridgePlugin, Clockwork, Content, CurrentScene, Sim};
 use camera::{CamPoint, CamSpec, Follow};
 use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
+use measure::run::MeasurePlugin;
 use recorder::{Recorder, RecorderPlugin};
 
 /// Himmel: hell, damit Kanten der Häuser vor ihm gut zu sehen sind.
@@ -182,6 +186,22 @@ fn raise_to_lod0(_: &mut SimWorld, names: &[(usize, String)]) -> Result<(), Stri
     }
 }
 
+/// Fokus der ersten Ansicht: am Auge des Spielers oder dort, wohin der
+/// Beobachter sieht.
+fn first_focus(
+    args: &Args,
+    cam: &CamPoint,
+    followed: Option<Vec3>,
+    layout: &SceneLayout,
+) -> Option<focus::FocusWish> {
+    let point = if args.first_person {
+        player::START_FOOT + Vec3::Y * player::EYE_HEIGHT
+    } else {
+        focus::observer_point(&cam.transform(), args.floor, followed, layout)
+    };
+    focus::FocusWish::at(point, layout)
+}
+
 fn main() -> ExitCode {
     let args = match args::parse(std::env::args().skip(1)) {
         Ok(a) => a,
@@ -190,6 +210,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Some(measure) = args.measure.as_ref().filter(|m| m.scene.is_none()) {
+        return measure::parent::run_all(&args, measure);
+    }
     let cam_spec = match args.cam.as_deref().map(camera::parse_cam_spec) {
         Some(Ok(c)) => c,
         Some(Err(e)) => {
@@ -219,7 +242,7 @@ fn main() -> ExitCode {
     let start = match &series {
         Some(s) if s.lod0.is_empty() => SimTime::ZERO,
         Some(s) => s.shots[0].at,
-        None => args.start_time(),
+        None => measure::run::load_time(&args),
     };
     let (content, mut sim, scenario) = match load(&args, start) {
         Ok(x) => x,
@@ -232,6 +255,16 @@ fn main() -> ExitCode {
         eprintln!("--shots, {e}");
         return ExitCode::from(2);
     }
+    let measuring = match measure::run::prepare(&args, &mut sim) {
+        Ok(refused) => args
+            .measure
+            .clone()
+            .map(|measure| MeasurePlugin { measure, refused }),
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
     if matches!(cam_spec, CamSpec::FirstPerson(_)) {
         eprintln!("--cam fp:… gibt es nur in Serien (--shots); im Fenster geht --fp");
         return ExitCode::from(2);
@@ -323,13 +356,8 @@ fn main() -> ExitCode {
     if shot_list.is_some() {
         clock.held = true;
     } else {
-        let point = if args.first_person {
-            player::START_FOOT + Vec3::Y * player::EYE_HEIGHT
-        } else {
-            let followed = focus::followed_foot(&first_scene.0, &follow);
-            focus::observer_point(&cam.transform(), args.floor, followed, &content.layout)
-        };
-        clock.focus = focus::FocusWish::at(point, &content.layout);
+        let followed = focus::followed_foot(&first_scene.0, &follow);
+        clock.focus = first_focus(&args, &cam, followed, &content.layout);
         clock.set_scale(&mut sim, args.scale);
     }
     // Ein altes Bild darf nicht als neues durchgehen.
@@ -374,11 +402,15 @@ fn main() -> ExitCode {
             16_666_667,
         )));
     } else {
+        let window = Window {
+            title: "Kaltmiete – Graubox".into(),
+            resolution: WindowResolution::new(args.width, args.height),
+            ..default()
+        };
         app.add_plugins(DefaultPlugins.set(render).set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Kaltmiete – Graubox".into(),
-                resolution: WindowResolution::new(args.width, args.height),
-                ..default()
+            primary_window: Some(match &args.measure {
+                Some(measure) => measure::run::window(measure, window),
+                None => window,
             }),
             ..default()
         }));
@@ -395,6 +427,9 @@ fn main() -> ExitCode {
     }
     if let Some(recorder) = recorder {
         app.insert_resource(recorder).add_plugins(RecorderPlugin);
+    }
+    if let Some(plugin) = measuring {
+        app.add_plugins(plugin);
     }
     app.insert_resource(ColliderGizmos { on: args.colliders })
         .insert_resource(furniture::FurnitureView {
@@ -445,13 +480,9 @@ fn main() -> ExitCode {
                 .after(keys::KeySet),
         );
     let exit = app.run();
-
     if paths.is_empty() {
-        return if exit.is_success() {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        };
+        // Eine abgebrochene Messung hat einen eigenen Code.
+        return exit.report();
     }
     finish_capture(&paths, &exit)
 }
