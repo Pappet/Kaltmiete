@@ -2378,6 +2378,50 @@ fn closing_breakpoints_do_not_change_the_simulation() {
     }
 }
 
+/// Issue #100, Punkt 4: `restkunden_max_min` löst auf die Minute auf. Nach
+/// einem Ladenschluss wird jede Minute gehalten, bis die Einheit leer ist,
+/// auch ohne die Erwartung „Ladenschluss“; der gemessene Rest ist die Minute,
+/// in der sie leer war.
+#[test]
+fn rest_after_closing_is_measured_by_the_minute() {
+    let registry = registry();
+    let (mut sim, _) = build_world(&config(1, Vec::new()), &registry).unwrap();
+    sim.run_until(SimTime::at(0, 12, 0), true);
+    let (account, _, closes) = sim
+        .business_closings(0)
+        .into_iter()
+        .filter(|(_, _, closes)| *closes > sim.now())
+        .min_by_key(|(_, _, closes)| *closes)
+        .expect("ein Ladenschluss am Nachmittag");
+    let retiree = first_retiree(&registry);
+    let unit = {
+        let catalog = sim.world().resource::<BusinessCatalog>();
+        *catalog.0[&account].sales.keys().next().unwrap()
+    };
+    sim.run_until(SimTime::from_ticks(closes.ticks() - 1), true);
+    // Er steht bis gut vier Minuten nach dem Schluss im Laden.
+    let minute = SimTime::TICKS_PER_MINUTE;
+    let mut watch = ClosingWatch::new(&[]);
+    let target = closes + 10 * minute;
+    let stops = watch.plan(&sim, target);
+    let mut expected: Vec<SimTime> = (0..10).map(|m| closes + 1 + m * minute).collect();
+    expected.push(target);
+    assert_eq!(stops, expected);
+    let home = sim.world().resource::<AgentIndex>().0[&retiree];
+    let home = sim.world().get::<city_sim::Location>(home).unwrap().place;
+    for stop in stops {
+        sim.run_until(stop, true);
+        let place = if stop < closes + 4 * minute {
+            unit
+        } else {
+            home
+        };
+        assert!(sim.park_agent_for_test(retiree, place, target + minute));
+        watch.observe(&sim, &|id| id.to_string(), &mut Vec::new());
+    }
+    assert_eq!(watch.rest_max[&0][&account_key(&account)], 4);
+}
+
 /// Entwurf 9: Betriebs-Kennzahlen je Tag aus den Zählern und dem Bestand;
 /// in der CSV nur für Betriebe (ohne Betriebstypen gibt es keine).
 #[test]
