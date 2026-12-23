@@ -118,6 +118,8 @@ Flächen (`offene_sperren_bitgleich`).
   - Er drückt `K` vor einer offenen Tür, oder ein Laden schließt, während er davor
     steht: noch 2 s.
   - Ein Bewohner geht hindurch: bis 2 s nach ihm.
+  - Er kommt auf ein Blatt zu, das gerade auf seiner Seite schließt: Es weicht auf
+    die andere Seite aus und steht dort 2 s offen.
 - **Kollider-Ansicht (`G`):** Sie zeichnet nur Flächen, die stehen. Deren Kanten
   liegen aber genau auf denen der Wandöffnung und meist hinter der Zarge. Mit
   bloßem Auge sieht man deshalb keinen Unterschied; ob eine Tür gesperrt ist, sagt
