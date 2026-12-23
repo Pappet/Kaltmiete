@@ -450,6 +450,7 @@ fn candidate(total: f32) -> CandidateScore {
         abort_penalty: 0.0,
         event_bonus: 0.0,
         event: None,
+        status_bonus: 0.0,
     }
 }
 

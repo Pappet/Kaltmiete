@@ -280,6 +280,13 @@ fn refresh_modifiers(world: &mut World, entity: Entity) {
     set_rate_modifier(world, entity, ModifierSource::StatusEffects, modifier);
 }
 
+/// Faktoren auf den Bedürfnisanteil der Bewertung je Interaktions-Tag
+/// (`utility_by_tag`) aus den laufenden Effekten von `entity`. Leer ohne
+/// Effekt.
+pub(crate) fn utility_factors(world: &World, entity: Entity) -> BTreeMap<String, f32> {
+    factors(world, entity, |def| &def.utility_by_tag)
+}
+
 /// Produkt der Faktoren `of` über alle laufenden Effekte von `entity`, je
 /// Schlüssel. Leer ohne Effekt.
 fn factors(

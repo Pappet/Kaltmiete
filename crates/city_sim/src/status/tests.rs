@@ -666,3 +666,112 @@ fn status_changes_apply_between_two_samples() {
         "{asleep} → {healthy}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Wirkung auf die Aktionswahl
+// ---------------------------------------------------------------------------
+
+/// Abnahme: Mit Erschöpfung zählt der Bedürfnisanteil von Schlaf doppelt. Der
+/// Zuschlag steht im `DecisionLog` als eigener Teilscore, nur bei `sleep`; alle
+/// übrigen Teilscores und Kandidaten bleiben gleich.
+#[test]
+fn exhaustion_doubles_the_need_score_of_sleep_only() {
+    use crate::ai::CandidateScore;
+    let is_sleep = |c: &CandidateScore| c.interaction_id == "bed.sleep";
+    let mut sim = SimWorld::new(1, &registry_with_cold());
+    sim.set_decision_logging(true);
+    let living = place(&sim, "apt_1_living");
+    for (id, ty) in [(1, "bed"), (2, "sofa"), (3, "tv"), (4, "faucet")] {
+        sim.spawn_object(ObjectId(id), ty, living).unwrap();
+    }
+    let agent = sim.spawn_agent(AgentId(1));
+    let known = home_known(&sim);
+    sim.place_agent(agent, living, known);
+    let tired = [("energy", 30.0), ("fun", 20.0), ("thirst", 30.0)];
+    set_needs(&mut sim, agent, &tired);
+    let candidates = |sim: &SimWorld| crate::ai::candidates_for_test(sim.world(), AgentId(1));
+    let by_task = |list: Vec<CandidateScore>| -> BTreeMap<(String, ObjectId), CandidateScore> {
+        list.into_iter()
+            .map(|c| ((c.task_id.clone(), c.object_id), c))
+            .collect()
+    };
+
+    let healthy = by_task(candidates(&sim));
+    assert!(healthy.values().all(|c| c.status_bonus == 0.0));
+    assert!(healthy.values().any(is_sleep));
+    assert!(healthy.values().filter(|c| !is_sleep(c)).count() >= 2);
+    // Eine Erkältung hat keinen Einfluss auf die Bewertung.
+    assert!(sim.set_status_for_test(AgentId(1), "cold", 0.9));
+    assert_eq!(by_task(candidates(&sim)), healthy);
+
+    assert!(sim.set_status_for_test(AgentId(1), "exhaustion", 1.0));
+    let exhausted = by_task(candidates(&sim));
+    assert_eq!(
+        exhausted.keys().collect::<Vec<_>>(),
+        healthy.keys().collect::<Vec<_>>()
+    );
+    for (key, c) in &exhausted {
+        let before = &healthy[key];
+        let need_score: f32 = c.need_terms.iter().map(|t| t.score).sum();
+        let expected = if is_sleep(c) { need_score } else { 0.0 };
+        assert_eq!(c.status_bonus, expected, "{key:?}");
+        assert_eq!(c.status_bonus > 0.0, is_sleep(c), "{key:?}");
+        assert!((c.total - before.total - expected).abs() < 1e-3, "{key:?}");
+        assert_eq!(
+            CandidateScore {
+                status_bonus: 0.0,
+                total: before.total,
+                ..c.clone()
+            },
+            *before,
+            "{key:?}: nur Zuschlag und Summe ändern sich"
+        );
+    }
+
+    // Dieselben Werte im Protokoll der Entscheidung.
+    crate::test_support::decide_now(&mut sim, agent);
+    let decision = sim.decision_log(agent).unwrap().latest().unwrap();
+    let logged: Vec<_> = decision
+        .candidates
+        .iter()
+        .map(|c| (is_sleep(c), c.status_bonus > 0.0))
+        .collect();
+    assert!(logged.contains(&(true, true)), "{logged:?}");
+    assert!(logged.contains(&(false, false)), "{logged:?}");
+    assert!(
+        logged.iter().all(|&(sleep, bonus)| sleep == bonus),
+        "{logged:?}"
+    );
+}
+
+/// Bei mehreren Effekten multiplizieren sich die Faktoren je Tag; unter den
+/// Tags eines Kandidaten zählt der größte.
+#[test]
+fn utility_factors_multiply_per_tag_and_the_largest_applies() {
+    let mut reg = registry_with_cold();
+    // `bed.sleep` hat die Tags `sleep` und `rest`.
+    reg.status_effects.get_mut("cold").unwrap().utility_by_tag =
+        [("sleep".to_owned(), 1.5), ("rest".to_owned(), 0.5)].into();
+    let mut sim = SimWorld::new(1, &reg);
+    let living = place(&sim, "apt_1_living");
+    sim.spawn_object(ObjectId(1), "bed", living).unwrap();
+    let agent = sim.spawn_agent(AgentId(1));
+    let known = home_known(&sim);
+    sim.place_agent(agent, living, known);
+    set_needs(&mut sim, agent, &[("energy", 30.0)]);
+    assert_eq!(utility_factors(sim.world(), agent), BTreeMap::new());
+    for status in ["cold", "exhaustion"] {
+        assert!(sim.set_status_for_test(AgentId(1), status, 1.0));
+    }
+    assert_eq!(
+        utility_factors(sim.world(), agent),
+        [("sleep".to_owned(), 3.0), ("rest".to_owned(), 0.5)].into()
+    );
+    let candidates = crate::ai::candidates_for_test(sim.world(), AgentId(1));
+    let sleep = candidates
+        .iter()
+        .find(|c| c.interaction_id == "bed.sleep")
+        .unwrap();
+    let need_score: f32 = sleep.need_terms.iter().map(|t| t.score).sum();
+    assert_eq!(sleep.status_bonus, 2.0 * need_score);
+}
