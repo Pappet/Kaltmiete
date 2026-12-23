@@ -1433,7 +1433,7 @@ fn staff_on_duty(
 /// eigenen Auftrags (Issue #54, Entwurf 1.9: `job_places` gelten vor Sperren,
 /// Kundenfenster und `HouseholdOnly`).
 #[allow(clippy::too_many_arguments)]
-fn access_context(
+pub(crate) fn access_context(
     places: &PlaceIndex,
     locks: &PlaceLocks,
     customer: &CustomerHoursView,
