@@ -37,8 +37,8 @@ standardmäßig offen. Sperren gibt es nur mit `--locks` oder Taste `K`, fest an
   Bäckerei fest: Der Weg hinaus führt durch die Backstube, und auch die ist nur
   für Personal. Hinein kommt er mit `K`.
 - In `mini` sperren so höchstens **22 von 60 Türen, alle nur hinein**. Die Tabelle
-  aller Türen zu sechs Zeiten liegt als Snapshot in
-  `crates/city_sim/tests/zugang_spieler.rs`.
+  aller Türen zu sechs Zeiten ist ein Snapshot des Tests `zugang_spieler`
+  (`crates/city_sim/tests/snapshots/`).
 
 | Türen | Zahl | hinein | hinaus |
 | --- | --- | --- | --- |
@@ -109,6 +109,10 @@ Flächen (`offene_sperren_bitgleich`).
   also noch hinein. Hinaus kommt er von dort immer.
 - **Offene Tür mit „Abgeschlossen“:** Geht ein Bewohner durch eine gesperrte Tür,
   steht ihr Blatt kurz offen und der Spieler läuft gegen die Fläche.
+- **Kollider-Ansicht (`G`):** Sie zeichnet nur Flächen, die stehen. Deren Kanten
+  liegen aber genau auf denen der Wandöffnung und meist hinter der Zarge. Mit
+  bloßem Auge sieht man deshalb keinen Unterschied; ob eine Tür gesperrt ist, sagt
+  das Fadenkreuz.
 - **Gesperrter Durchgangsraum:** Eine Sperre aus der Simulation (`PlaceLocks`) auf
   einem Raum, durch den man aus einem anderen hinaus muss, hielte den Spieler
   dahinter fest. Heute setzen nur Tests solche Sperren.
