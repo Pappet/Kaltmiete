@@ -115,12 +115,7 @@ fn agent_lines_follow_the_phase() {
     let who = "Peter Schwarz · Bäcker · LOD 2";
     let baker = m.baker;
     // Ein-Schritt-Tasks tragen die ID ihrer Interaktion.
-    assert_eq!(m.lines(baker), [who, "Duschen (shower.use) · bis 04:05:53"]);
-    // Ein Task mit mehreren Schritten nennt auch den laufenden.
-    m.sim.run_until(SimTime::at(1, 4, 10), true);
-    let cooking = "Kochen (food.cook) · Kochen und essen bis 04:24:25";
-    assert_eq!(m.lines(baker), [who, cooking]);
-
+    assert_eq!(m.lines(baker), [who, "Duschen (shower.use) · bis 04:01:02"]);
     m.sim.run_until(SimTime::at(1, 4, 40), true);
     assert_eq!(m.lines(baker), [who, "—"]);
 
@@ -136,6 +131,17 @@ fn agent_lines_follow_the_phase() {
     // Draußen gibt es kein Stockwerk.
     m.sim.run_until(SimTime::at(1, 4, 55), true);
     assert_eq!(m.lines(baker)[2], "nächster Ort Gehweg · Ziel Backstube EG");
+
+    // Ein Task mit mehreren Schritten nennt auch den laufenden. Der
+    // Handwerker derselben Wohnung kocht.
+    m.sim.run_until(SimTime::at(1, 6, 20), true);
+    let cook = agents(&m.sim)
+        .into_iter()
+        .map(|id| m.lines(id))
+        .find(|l| l[0].contains("Handwerker"))
+        .unwrap();
+    let cooking = "Kochen (food.cook) · Kochen und essen bis 06:38:02";
+    assert_eq!(cook[1..], [cooking]);
 
     // Der Bäcker wartet an der Kasse auf Kundschaft.
     m.step_until(|p| matches!(p, Some(TaskPhase::AwaitingPartners { .. })));
@@ -242,7 +248,7 @@ fn path_starts_at_the_body() {
     assert!(ahead > 400, "{ahead}");
 }
 
-/// LOD 2, sieben Kanten bis zur Backstube: Die laufende Kante beginnt an der
+/// LOD 2, acht Kanten bis zur Backstube: Die laufende Kante beginnt an der
 /// Kapsel, die geplanten schließen an und enden im Zielort. Treppen steigen
 /// gleichmäßig.
 #[test]
@@ -264,7 +270,7 @@ fn path_reaches_the_target() {
         m.sim.step();
     }
     legs.dedup();
-    assert_eq!(legs, [6, 5, 4, 3, 2, 1, 0]);
+    assert_eq!(legs, [7, 6, 5, 4, 3, 2, 1, 0]);
     assert_eq!(m.path(baker, 0.5).unwrap().1, PathAhead::default());
 }
 

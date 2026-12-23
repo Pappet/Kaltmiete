@@ -1630,27 +1630,32 @@ fn sprung_gleich_einzelschritt() {
 }
 
 /// Wechselt der Bäcker den Ofen, geht sein Körper im Nenntempo hinüber,
-/// während die Interaktion schon läuft.
+/// während die Interaktion schon läuft. Ob er an einem Morgen wechselt,
+/// entscheidet ein Wurf, deshalb die Morgen von Dienstag bis Freitag.
 #[test]
 fn innenweg_backstube() {
     let c = city();
-    let (walk, id) = baker_tuesday();
-    walk.assert_clean();
-    let ovens: Vec<&InnerWalk> = walk
-        .inner
-        .iter()
-        .filter(|i| c.key(i.place) == "bakehouse" && c.slot_name(i.end_slot).contains("oven"))
-        .collect();
-    assert!(!ovens.is_empty(), "kein Weg von Ofen zu Ofen");
-    for i in ovens {
-        assert_eq!(i.arrive - i.depart, (i.len_mm * 16).div_ceil(1000).max(1));
-        // Beginn der Interaktion und Aufbruch fallen zusammen.
-        let begun = walk.events_of(*id).find(|e| e.at == i.depart).unwrap();
-        let Doing::Interact { slot, .. } = &begun.doing else {
-            panic!("{begun:?}");
-        };
-        assert_eq!(*slot, Some(i.end_slot));
+    let mut changes = 0;
+    for day in 1..=4 {
+        let (mut walk, id) = Walk::single(BAKER, SimTime::at(day, 3, 30));
+        walk.run_to(SimTime::at(day, 8, 0));
+        walk.assert_clean();
+        let ovens = walk
+            .inner
+            .iter()
+            .filter(|i| c.key(i.place) == "bakehouse" && c.slot_name(i.end_slot).contains("oven"));
+        for i in ovens {
+            changes += 1;
+            assert_eq!(i.arrive - i.depart, (i.len_mm * 16).div_ceil(1000).max(1));
+            // Beginn der Interaktion und Aufbruch fallen zusammen.
+            let begun = walk.events_of(id).find(|e| e.at == i.depart).unwrap();
+            let Doing::Interact { slot, .. } = &begun.doing else {
+                panic!("{begun:?}");
+            };
+            assert_eq!(*slot, Some(i.end_slot));
+        }
     }
+    assert!(changes > 0, "kein Weg von Ofen zu Ofen");
 }
 
 /// Fehlt der Mitakteur noch, geht der Körper schon beim Warten zum Slot;
