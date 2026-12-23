@@ -9,10 +9,10 @@
 //!
 //! **Determinismus:** IDs vergibt ein Zähler im Zustand, nie wiederverwendet.
 //! Zusammengefasst wird nur in Objekten (kleinere ID bleibt); ein abgeteilter
-//! Teil bekommt eine neue ID, der Rest behält die alte. Getragene Posten
-//! werden nie zusammengefasst. Alles läuft in sequentiellen Systemen; die
-//! Reihenfolge von Rückgaben (Bewegungen ganzer Posten in eine Auslage)
-//! ändert das Ergebnis nicht.
+//! Teil bekommt eine neue ID, der Rest behält die alte. Getragene, lose und
+//! herrenlose Posten werden nie zusammengefasst. Alles läuft in sequentiellen
+//! Systemen; die Reihenfolge von Rückgaben (Bewegungen ganzer Posten in eine
+//! Auslage) ändert das Ergebnis nicht.
 //!
 //! Enum-Varianten hier nur anhängen; jede hat eine feste Hash-Kennung
 //! (`hash_tag`).
@@ -25,36 +25,72 @@ use city_content::{
     GoodsBalance, GoodsDef, Interaction, PAID_GOODS_TAG, Registry, UNPAID_GOODS_TAG, taken_good,
 };
 use city_core::rules::{Condition, Effect};
-use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId};
+use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+
+pub mod loose;
+pub use loose::LoosePose;
 
 // ---------------------------------------------------------------------------
 // Ort, Status, Posten
 // ---------------------------------------------------------------------------
 
-/// Tragplatz. Varianten nur anhängen (2.15: Hände).
+/// Tragplatz. Varianten nur anhängen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CarrySlot {
-    /// Tasche (unbegrenzt bis 2.15).
+    /// Tasche.
     Bag,
+    /// Ein Handplatz trägt genau ein Stück (Issue #79).
+    LeftHand,
+    RightHand,
+    /// Schließt jeden anderen Posten in der Hand aus.
+    BothHands,
 }
 
 impl CarrySlot {
     pub const fn hash_tag(self) -> u64 {
         match self {
             CarrySlot::Bag => 0,
+            CarrySlot::LeftHand => 1,
+            CarrySlot::RightHand => 2,
+            CarrySlot::BothHands => 3,
         }
+    }
+
+    pub const fn is_hand(self) -> bool {
+        !matches!(self, CarrySlot::Bag)
     }
 }
 
-/// Wo ein Posten liegt. Varianten nur anhängen (2.15: lose im Raum).
+/// Erster Handplatz, der nicht gilt, wenn ein Agent Posten auf den Plätzen
+/// `slots` trägt: doppelt belegt oder neben `BothHands`.
+fn hand_conflict(slots: impl Iterator<Item = CarrySlot>) -> Option<CarrySlot> {
+    let mut used: BTreeSet<CarrySlot> = BTreeSet::new();
+    for slot in slots.filter(|s| s.is_hand()) {
+        let both = slot == CarrySlot::BothHands || used.contains(&CarrySlot::BothHands);
+        if used.contains(&slot) || (both && !used.is_empty()) {
+            return Some(slot);
+        }
+        used.insert(slot);
+    }
+    None
+}
+
+/// Wo ein Posten liegt. Varianten nur anhängen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ItemLocation {
     /// Bei einer Person, auf einem Tragplatz.
     Carried { agent: AgentId, slot: CarrySlot },
     /// In einem Smart Object (Auslage, Kühlschrank).
     InObject { object: ObjectId },
+    /// Lose in einem Raum, seit dem Tick `since` (Issue #79). Immer ein
+    /// Stück.
+    Loose {
+        room: PlaceId,
+        pose: LoosePose,
+        since: SimTime,
+    },
 }
 
 impl ItemLocation {
@@ -62,6 +98,16 @@ impl ItemLocation {
         match self {
             ItemLocation::Carried { .. } => 0,
             ItemLocation::InObject { .. } => 1,
+            ItemLocation::Loose { .. } => 2,
+        }
+    }
+
+    /// Hier liegt nur ein einzelnes Stück: lose oder in einer Hand.
+    fn is_single(self) -> bool {
+        match self {
+            ItemLocation::Carried { slot, .. } => slot.is_hand(),
+            ItemLocation::InObject { .. } => false,
+            ItemLocation::Loose { .. } => true,
         }
     }
 
@@ -73,6 +119,13 @@ impl ItemLocation {
                 h.write_u64(slot.hash_tag());
             }
             ItemLocation::InObject { object } => h.write_u64(u64::from(object.raw())),
+            ItemLocation::Loose { room, pose, since } => {
+                h.write_u64(u64::from(room.raw()));
+                h.write_u64(i64::from(pose.x_cm) as u64);
+                h.write_u64(i64::from(pose.y_cm) as u64);
+                h.write_u64(u64::from(pose.yaw_deg));
+                h.write_u64(since.ticks());
+            }
         }
     }
 }
@@ -111,8 +164,7 @@ pub struct Item {
     pub good: String,
     /// Menge, immer mindestens 1 (ein Posten mit 0 wird entfernt).
     pub qty: u32,
-    /// Haushalt oder Betrieb (Notiz 0019); `None` heißt herrenlos (erst 2.15,
-    /// in #49 entsteht kein solcher Posten).
+    /// Haushalt oder Betrieb (Notiz 0019); `None` heißt herrenlos.
     pub owner: Option<AccountId>,
     pub status: ItemStatus,
     pub location: ItemLocation,
@@ -166,6 +218,8 @@ pub enum CreateReason {
     /// Ausrüstung eines Handwerkers: Werkzeug und Ersatzteil, ohne Kauf
     /// (Issue #54, Entwurf 6.5).
     Equipment,
+    /// Rest eines verbrauchten Stücks (`GoodsDef::remains`, Issue #79).
+    Remains,
 }
 
 impl CreateReason {
@@ -177,11 +231,12 @@ impl CreateReason {
             CreateReason::Initial => 3,
             CreateReason::FoodBank => 4,
             CreateReason::Equipment => 5,
+            CreateReason::Remains => 6,
         }
     }
 }
 
-/// Warum Ware das Viertel verlässt. Nur anhängen (2.15: Entsorgung u. a.).
+/// Warum Ware das Viertel verlässt. Nur anhängen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DepartReason {
     /// Mit dem Haushalt weggezogen.
@@ -189,6 +244,10 @@ pub enum DepartReason {
     /// Pauschaler Abgang an Laufkundschaft von außerhalb (Issue #51; #79
     /// nutzt denselben Grund).
     WalkIn,
+    /// Von der Stadtreinigung geräumt (Issue #79).
+    Disposal,
+    /// Leergut an den Großhandel (Issue #79, Teil B).
+    Wholesale,
 }
 
 impl DepartReason {
@@ -196,6 +255,8 @@ impl DepartReason {
         match self {
             DepartReason::MovingAway => 0,
             DepartReason::WalkIn => 1,
+            DepartReason::Disposal => 2,
+            DepartReason::Wholesale => 3,
         }
     }
 
@@ -204,6 +265,8 @@ impl DepartReason {
         match self {
             DepartReason::MovingAway => "Wegzug",
             DepartReason::WalkIn => "Laufkundschaft",
+            DepartReason::Disposal => "Entsorgung",
+            DepartReason::Wholesale => "Großhandel",
         }
     }
 }
@@ -391,6 +454,10 @@ pub enum ItemError {
     UnpaidNotCarried,
     #[error("unbezahlte Ware gehört einem Betrieb")]
     UnpaidWithoutBusiness,
+    #[error("lose und in der Hand liegt nur ein einzelnes Stück")]
+    NotSingle,
+    #[error("Handplatz {slot:?} von {agent} ist belegt")]
+    HandOccupied { agent: AgentId, slot: CarrySlot },
 }
 
 // ---------------------------------------------------------------------------
@@ -404,9 +471,10 @@ pub struct Items {
     posts: BTreeMap<ItemId, Item>,
     /// Zuletzt vergebene ID; 0 heißt „noch keine“, die erste ID ist also 1.
     last_id: u32,
-    /// Abgeleitet: Posten je Träger bzw. je Objekt.
+    /// Abgeleitet: Posten je Träger, je Objekt und lose je Raum.
     by_agent: BTreeMap<AgentId, BTreeSet<ItemId>>,
     by_object: BTreeMap<ObjectId, BTreeSet<ItemId>>,
+    by_room: BTreeMap<PlaceId, BTreeSet<ItemId>>,
     counters: GoodsCounters,
 }
 
@@ -429,6 +497,16 @@ impl Items {
     /// Posten im Objekt nach `ItemId`.
     pub fn in_object(&self, object: ObjectId) -> impl Iterator<Item = (ItemId, &Item)> {
         self.indexed(self.by_object.get(&object))
+    }
+
+    /// Lose Gegenstände im Raum nach `ItemId`.
+    pub fn loose_in(&self, room: PlaceId) -> impl Iterator<Item = (ItemId, &Item)> {
+        self.indexed(self.by_room.get(&room))
+    }
+
+    /// Räume mit losen Gegenständen und deren Zahl, nach `PlaceId`.
+    pub fn loose_rooms(&self) -> impl Iterator<Item = (PlaceId, usize)> {
+        self.by_room.iter().map(|(room, ids)| (*room, ids.len()))
     }
 
     /// Unbezahlte Posten des Betriebs `business`, die der Agent trägt.
@@ -469,9 +547,13 @@ impl Items {
         id
     }
 
-    /// Posten ohne Eigentümer (in #49 immer 0).
+    /// Posten ohne Eigentümer, die nicht lose liegen (herrenlos ist sonst nur
+    /// der Inhalt öffentlicher Behälter).
     pub fn ownerless_count(&self) -> usize {
-        self.posts.values().filter(|i| i.owner.is_none()).count()
+        self.posts
+            .values()
+            .filter(|i| i.owner.is_none() && !matches!(i.location, ItemLocation::Loose { .. }))
+            .count()
     }
 
     /// `Σ Menge − (Σ erzeugt − verbraucht − Σ abgegangen)` des Warentyps über
@@ -521,12 +603,19 @@ impl Items {
 
     /// Innere Invarianten: Mengen ≥ 1, unbezahlte Ware getragen und im Besitz
     /// eines Betriebs, keine ID über dem Zähler, Indizes gleich dem Neuaufbau
-    /// aus den Posten, gleiche Posten in einem Objekt zusammengefasst.
+    /// aus den Posten, gleiche Posten in einem Objekt zusammengefasst (außer
+    /// herrenlosen), lose und in der Hand nur einzelne Stücke, kein Handplatz
+    /// doppelt belegt.
     pub fn check_invariants(&self) -> bool {
         let mut by_agent: BTreeMap<AgentId, BTreeSet<ItemId>> = BTreeMap::new();
         let mut by_object: BTreeMap<ObjectId, BTreeSet<ItemId>> = BTreeMap::new();
+        let mut by_room: BTreeMap<PlaceId, BTreeSet<ItemId>> = BTreeMap::new();
+        let mut slots: BTreeMap<AgentId, Vec<CarrySlot>> = BTreeMap::new();
         for (&id, item) in &self.posts {
             if item.qty == 0 || id.raw() == 0 || id.raw() > self.last_id {
+                return false;
+            }
+            if item.location.is_single() && item.qty != 1 {
                 return false;
             }
             if let ItemStatus::Unpaid { .. } = item.status
@@ -536,22 +625,39 @@ impl Items {
                 return false;
             }
             match item.location {
-                ItemLocation::Carried { agent, .. } => {
+                ItemLocation::Carried { agent, slot } => {
                     by_agent.entry(agent).or_default().insert(id);
+                    slots.entry(agent).or_default().push(slot);
                 }
                 ItemLocation::InObject { object } => {
                     let same = by_object.entry(object).or_default();
-                    let merged = same.iter().all(|other| {
-                        !self.posts[other].same_kind(&item.good, item.owner.as_ref(), item.status)
-                    });
+                    let merged = item.owner.is_none()
+                        || same.iter().all(|other| {
+                            !self.posts[other].same_kind(
+                                &item.good,
+                                item.owner.as_ref(),
+                                item.status,
+                            )
+                        });
                     if !merged {
                         return false;
                     }
                     same.insert(id);
                 }
+                ItemLocation::Loose { room, pose, .. } => {
+                    if pose.yaw_deg >= 360 {
+                        return false;
+                    }
+                    by_room.entry(room).or_default().insert(id);
+                }
             }
         }
-        by_agent == self.by_agent && by_object == self.by_object
+        slots
+            .values()
+            .all(|slots| hand_conflict(slots.iter().copied()).is_none())
+            && by_agent == self.by_agent
+            && by_object == self.by_object
+            && by_room == self.by_room
     }
 
     pub fn hash_into(&self, h: &mut StateHasher) {
@@ -587,6 +693,7 @@ impl Items {
             let id = draft.change(change)?;
             draft.ids.push(id);
         }
+        draft.check_hands()?;
         Ok(Staged {
             touched: draft.touched,
             last_id: draft.last_id,
@@ -623,6 +730,9 @@ impl Items {
             ItemLocation::InObject { object } => {
                 self.by_object.entry(object).or_default().insert(id);
             }
+            ItemLocation::Loose { room, .. } => {
+                self.by_room.entry(room).or_default().insert(id);
+            }
         }
     }
 
@@ -638,6 +748,7 @@ impl Items {
         match location {
             ItemLocation::Carried { agent, .. } => remove(&mut self.by_agent, agent, id),
             ItemLocation::InObject { object } => remove(&mut self.by_object, object, id),
+            ItemLocation::Loose { room, .. } => remove(&mut self.by_room, room, id),
         }
     }
 
@@ -717,8 +828,40 @@ impl Draft<'_> {
         ItemId(next)
     }
 
+    /// Handplätze am Ende des Batches: Nur der Endzustand zählt, damit
+    /// „verbrauchen, dann den Rest an denselben Platz“ in einem Batch geht.
+    /// Prüft nur Agenten, denen der Batch etwas in die Hand gibt.
+    fn check_hands(&self) -> Result<(), ItemError> {
+        let carrier = |id: &ItemId| match self.get(*id)?.location {
+            ItemLocation::Carried { agent, slot } => Some((agent, slot)),
+            _ => None,
+        };
+        let agents: BTreeSet<AgentId> = self
+            .touched
+            .keys()
+            .filter_map(carrier)
+            .filter(|(_, slot)| slot.is_hand())
+            .map(|(agent, _)| agent)
+            .collect();
+        for agent in agents {
+            let before = self.base.by_agent.get(&agent).into_iter().flatten();
+            let ids: BTreeSet<&ItemId> = before.chain(self.touched.keys()).collect();
+            let slots = ids
+                .into_iter()
+                .filter_map(carrier)
+                .filter(|(a, _)| *a == agent)
+                .map(|(_, slot)| slot);
+            if let Some(slot) = hand_conflict(slots) {
+                return Err(ItemError::HandOccupied { agent, slot });
+            }
+        }
+        Ok(())
+    }
+
     /// Gleicher Posten (Warentyp, Eigentümer, Status) im Objekt, ohne
-    /// `exclude`; bei mehreren der mit der kleinsten ID.
+    /// `exclude`; bei mehreren der mit der kleinsten ID. Herrenlose Posten
+    /// haben keinen: Der Inhalt öffentlicher Behälter bleibt so je Stück mit
+    /// fester ID nehmbar.
     fn partner(
         &self,
         object: ObjectId,
@@ -727,6 +870,7 @@ impl Draft<'_> {
         status: ItemStatus,
         exclude: Option<ItemId>,
     ) -> Option<ItemId> {
+        owner?;
         let indexed = self.base.by_object.get(&object).into_iter().flatten();
         indexed
             .chain(self.touched.keys())
@@ -804,8 +948,8 @@ impl Draft<'_> {
                         self.partner(object, &src.good, owner.as_ref(), *status, exclude)
                     }
                     // Getragene Posten werden nie zusammengefasst: Ein
-                    // Binding auf die ID bleibt gültig.
-                    ItemLocation::Carried { .. } => None,
+                    // Binding auf die ID bleibt gültig. Lose auch nicht.
+                    ItemLocation::Carried { .. } | ItemLocation::Loose { .. } => None,
                 };
                 if !whole {
                     let mut rest = src;
@@ -884,7 +1028,8 @@ impl Draft<'_> {
     }
 }
 
-/// Menge > 0; unbezahlte Ware nur getragen und im Besitz eines Betriebs.
+/// Menge > 0; unbezahlte Ware nur getragen und im Besitz eines Betriebs;
+/// lose und in der Hand nur einzelne Stücke.
 fn check_target(
     qty: u32,
     owner: Option<&AccountId>,
@@ -901,6 +1046,9 @@ fn check_target(
         if !matches!(owner, Some(AccountId::Business(_))) {
             return Err(ItemError::UnpaidWithoutBusiness);
         }
+    }
+    if at.is_single() && qty != 1 {
+        return Err(ItemError::NotSingle);
     }
     Ok(())
 }
@@ -1874,7 +2022,7 @@ pub fn unpaid_without_task(world: &World) -> usize {
                 .0
                 .get(&agent)
                 .is_none_or(|&entity| world.get::<crate::execution::CurrentTask>(entity).is_none()),
-            ItemLocation::InObject { .. } => false,
+            ItemLocation::InObject { .. } | ItemLocation::Loose { .. } => false,
         })
         .count()
 }

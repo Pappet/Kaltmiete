@@ -1422,6 +1422,9 @@ fn item_row(
                 .map_or_else(|| agent.to_string(), Identity::full_name);
             let slot_name = match slot {
                 CarrySlot::Bag => "Tasche",
+                CarrySlot::LeftHand => "linke Hand",
+                CarrySlot::RightHand => "rechte Hand",
+                CarrySlot::BothHands => "beide Hände",
             };
             format!("{name} ({slot_name})")
         }
@@ -1432,6 +1435,7 @@ fn item_row(
                 None => label,
             }
         }
+        ItemLocation::Loose { room, .. } => format!("{} (lose)", place_name(sim, room)),
     };
     ItemRow {
         id,

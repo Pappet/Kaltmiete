@@ -73,7 +73,8 @@ pub use execution::{
 };
 pub use goods::{
     Applied, BusinessStaff, CarrySlot, CreateReason, DepartReason, GoodsCatalog, GoodsCounters,
-    GoodsRules, Item, ItemChange, ItemError, ItemLocation, ItemStatus, Items, ReturnCause,
+    GoodsRules, Item, ItemChange, ItemError, ItemLocation, ItemStatus, Items, LoosePose,
+    ReturnCause,
 };
 pub use household::{
     Chore, ChoreCounters, ChoreRules, ChoreStatus, EligibilityRules, ExpireReason, HouseholdChores,

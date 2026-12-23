@@ -546,9 +546,8 @@ pub(crate) fn select_object(
 }
 
 /// Ort eines Bindings (bei einem Objekt dessen Ort; bei einem Warenposten
-/// der Ort, an dem er liegt: Objekt oder Träger). Der erwartete Posten der
-/// Schätzung ([`ItemId::ESTIMATED`]) hat keinen Ort. In #49 liest kein
-/// Schritt ein Waren-Binding als Ort (Validator); 2.15 braucht es so.
+/// der Ort, an dem er liegt: Objekt, Träger oder Raum). Der erwartete Posten
+/// der Schätzung ([`ItemId::ESTIMATED`]) hat keinen Ort.
 pub(crate) fn binding_place(world: &World, binding: Binding) -> Option<PlaceId> {
     match binding {
         Binding::Place(p) => Some(p),
@@ -562,6 +561,7 @@ pub(crate) fn binding_place(world: &World, binding: Binding) -> Option<PlaceId> 
                 let &e = world.resource::<AgentIndex>().0.get(&agent)?;
                 world.get::<crate::ai::Location>(e).map(|l| l.place)
             }
+            ItemLocation::Loose { room, .. } => Some(room),
         },
     }
 }

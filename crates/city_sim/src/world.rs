@@ -659,6 +659,24 @@ impl SimWorld {
             })
     }
 
+    /// Legt ein Stück `good` des Eigentümers `owner` (`None`: herrenlos) lose
+    /// in die Mitte des Raums `place`, abgelegt im Tick `since`. Es zählt als
+    /// Startbestand, die Erhaltung stimmt also. Nur für Tests (Feature
+    /// `test-hooks`).
+    ///
+    /// # Panics
+    /// Wenn `place` keinen Grundriss hat.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn place_loose_for_test(
+        &mut self,
+        good: &str,
+        owner: Option<AccountId>,
+        place: PlaceId,
+        since: SimTime,
+    ) -> city_core::ItemId {
+        crate::goods::loose::place_for_test(&mut self.world, good, owner, place, since)
+    }
+
     /// Parkt den Agenten `id` untätig am Ort `place` bis `until` (Issue #51,
     /// Entwurf 8): Ein laufender Task bricht ab („Unterbrochen“), der Agent
     /// steht ohne Weg an `place`, in LOD 0 auch sein Körper, und wird erst um
@@ -1826,7 +1844,7 @@ mod tests {
         use crate::execution::AbortReason;
         use crate::goods::{
             CarrySlot, CreateReason, DepartReason, ItemChange, ItemLocation, ItemStatus, Items,
-            ReturnCause,
+            LoosePose, ReturnCause,
         };
         use city_core::{HouseholdId, ItemId, Money};
 
@@ -1835,6 +1853,20 @@ mod tests {
         let bag = |agent| ItemLocation::Carried {
             agent: AgentId(agent),
             slot: CarrySlot::Bag,
+        };
+        let hand = |slot| ItemLocation::Carried {
+            agent: AgentId(1),
+            slot,
+        };
+        // Lose; jede Abweichung ist genau ein Feld.
+        let loose = |room, x_cm, y_cm, yaw_deg, since| ItemLocation::Loose {
+            room: PlaceId(room),
+            pose: LoosePose {
+                x_cm,
+                y_cm,
+                yaw_deg,
+            },
+            since: SimTime(since),
         };
         /// Ein Posten mit allen Feldern; `base()` ist der Bezugsposten.
         struct Post {
@@ -1930,6 +1962,104 @@ mod tests {
                     ..base()
                 }),
             ),
+            (
+                "linke Hand",
+                applied(Post {
+                    at: hand(CarrySlot::LeftHand),
+                    ..base()
+                }),
+            ),
+            (
+                "rechte Hand",
+                applied(Post {
+                    at: hand(CarrySlot::RightHand),
+                    ..base()
+                }),
+            ),
+            (
+                "beide Hände",
+                applied(Post {
+                    at: hand(CarrySlot::BothHands),
+                    ..base()
+                }),
+            ),
+            (
+                "lose",
+                applied(Post {
+                    at: loose(1, 10, 20, 30, 40),
+                    ..base()
+                }),
+            ),
+            (
+                "lose: Raum",
+                applied(Post {
+                    at: loose(2, 10, 20, 30, 40),
+                    ..base()
+                }),
+            ),
+            (
+                "lose: x",
+                applied(Post {
+                    at: loose(1, -10, 20, 30, 40),
+                    ..base()
+                }),
+            ),
+            (
+                "lose: y",
+                applied(Post {
+                    at: loose(1, 10, 21, 30, 40),
+                    ..base()
+                }),
+            ),
+            (
+                "lose: Drehung",
+                applied(Post {
+                    at: loose(1, 10, 20, 31, 40),
+                    ..base()
+                }),
+            ),
+            (
+                "lose: seit",
+                applied(Post {
+                    at: loose(1, 10, 20, 30, 41),
+                    ..base()
+                }),
+            ),
+            (
+                "lose, herrenlos",
+                applied(Post {
+                    owner: None,
+                    at: loose(1, 10, 20, 30, 40),
+                    ..base()
+                }),
+            ),
+            ("erzeugt als Rest", {
+                let mut items = applied(base());
+                items
+                    .raw_mut()
+                    .1
+                    .created
+                    .insert(("bread".into(), CreateReason::Remains), 1);
+                items
+            }),
+            ("Abgang Entsorgung", {
+                let mut items = applied(base());
+                items
+                    .raw_mut()
+                    .1
+                    .departed
+                    .insert(("bread".into(), DepartReason::Disposal), 1);
+                items
+            }),
+            ("Abgang Großhandel", {
+                let mut items = applied(base());
+                items
+                    .raw_mut()
+                    .1
+                    .departed
+                    .insert(("bread".into(), DepartReason::Wholesale), 1);
+                items
+            }),
             ("ID-Zähler", {
                 let mut items = applied(base());
                 *items.raw_mut().0 += 1;
