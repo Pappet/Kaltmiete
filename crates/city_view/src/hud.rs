@@ -520,6 +520,10 @@ fn update_overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use city_nav::{
+        AgentShape, NavBackend, NavBuildInput, NavError, NavMeshData, NavPath, NavSettings, TileId,
+    };
+    use city_nav_grid::GridBackend;
     use city_scene::{Scene, SceneCounters};
 
     /// Hack ist dicktengleich (Vorschub 0,602 em): Beide Hilfezeilen passen mit
@@ -621,6 +625,82 @@ mod tests {
             fps.frame(0.02);
         }
         assert!((fps.shown.unwrap().0 - 50.0).abs() < 0.1);
+    }
+
+    /// Findet nirgends einen Weg.
+    struct NoWay;
+
+    impl NavBackend for NoWay {
+        fn build(
+            &self,
+            input: &NavBuildInput,
+            settings: &NavSettings,
+        ) -> Result<NavMeshData, NavError> {
+            GridBackend.build(input, settings)
+        }
+        fn rebuild_tile(
+            &self,
+            _: &mut NavMeshData,
+            _: TileId,
+            _: &NavBuildInput,
+        ) -> Result<(), NavError> {
+            unreachable!("die Möbel bleiben stehen")
+        }
+        fn find_path(
+            &self,
+            _: &NavMeshData,
+            _: city_core::Vec3,
+            _: city_core::Vec3,
+            _: &AgentShape,
+        ) -> Option<NavPath> {
+            None
+        }
+        fn nearest_walkable(
+            &self,
+            mesh: &NavMeshData,
+            point: city_core::Vec3,
+        ) -> Option<city_core::Vec3> {
+            GridBackend.nearest_walkable(mesh, point)
+        }
+    }
+
+    /// Die Bilder der App und die Festhänger ihrer Simulation kommen im Overlay an.
+    #[test]
+    fn overlay_gets_frames_and_stuck_walkers() {
+        let mut app = crate::doors::tests::drawn_app();
+        app.init_resource::<RecentFps>()
+            .add_systems(Update, update_overlay);
+        app.world_mut().resource_mut::<Clockwork>().paused = true;
+        let second = |app: &mut App| {
+            let mut texts = app.world_mut().query_filtered::<&Text, With<OverlayText>>();
+            let text = &texts.single(app.world()).unwrap().0;
+            text.lines().nth(1).map(str::to_owned)
+        };
+        app.update();
+        assert_eq!(second(&mut app), None);
+        crate::player::tests::frames(&mut app, 40);
+        let fps = "FPS 60, 1-%-Tief 60 (10 s)";
+        assert_eq!(second(&mut app).unwrap(), fps);
+
+        // Wer nahe am Fokus in LOD 0 geht, findet keinen Weg.
+        app.world_mut()
+            .resource_scope(|world, content: Mut<Content>| {
+                let registry = &content.registry;
+                let (gb, furn) = city_graybox::furnish_registry(registry, "mini").unwrap();
+                let (def, plan) = (registry.district("mini"), registry.district_layout("mini"));
+                let geometry = city_graybox::nav_geometry(def.unwrap(), plan.unwrap(), &gb, &furn);
+                let sim = &mut world.resource_mut::<Sim>().0;
+                sim.set_nav(std::sync::Arc::new(NoWay), geometry).unwrap();
+                while sim.nav_stats().stuck() == 0 {
+                    assert!(sim.now() < SimTime::at(1, 12, 0), "kein Festhänger");
+                    sim.step();
+                }
+            });
+        app.update();
+        let line = second(&mut app).unwrap();
+        let n = app.world().resource::<Sim>().0.nav_stats().stuck();
+        let start = format!("{fps} · Festhänger {n} · zuletzt ");
+        assert!(line.starts_with(&start), "{line}");
     }
 
     /// Mit `--x1` steht die Stufe im Overlay, auch in der Pause, denn auch dort

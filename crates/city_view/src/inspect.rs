@@ -667,6 +667,19 @@ mod tests {
         (player.yaw, player.pitch) = (look.yaw_deg, look.pitch_deg);
         app.update();
         assert_eq!(inspected(&app), (Some(v.agent.0), true));
+
+        // So weit wie die Namen, auch ohne Wände dazwischen.
+        *app.world_mut().resource_mut::<Occluders>() = default();
+        for (away, seen) in [(38.0, true), (42.0, false)] {
+            let mut player = app.world_mut().resource_mut::<Player>();
+            *player = Player::at(foot + Vec3::Z * away, 0.0);
+            let eye = foot + Vec3::new(0.0, crate::player::EYE_HEIGHT, away);
+            let look = CamPoint::looking(eye, (a + b) / 2.0);
+            (player.yaw, player.pitch) = (look.yaw_deg, look.pitch_deg);
+            app.update();
+            let want = (seen.then_some(v.agent.0), seen);
+            assert_eq!(inspected(&app), want, "{away} m");
+        }
     }
 
     /// Sobald jemand mit einem Weg gewählt ist, erscheint die Linie, mit `L`
@@ -677,11 +690,15 @@ mod tests {
         for held in [false, true] {
             let mut app = field_app(true, true);
             app.world_mut().resource_mut::<Clockwork>().held = held;
-            let drawn = |app: &mut App| {
+            // Farben der Linien im Bild.
+            let colors = |app: &mut App| {
                 app.update();
                 let handles = app.world().resource::<GizmoHandles>().handles();
-                handles[&TypeId::of::<InspectGizmos>()].is_some()
+                let handle = handles[&TypeId::of::<InspectGizmos>()].as_ref()?;
+                let lines = app.world().resource::<Assets<GizmoAsset>>().get(handle);
+                Some(lines.unwrap().buffer().strip_colors.clone())
             };
+            let drawn = |app: &mut App| colors(app).is_some();
             // Den ersten Frame hatte die App schon.
             for _ in 1..WARM_UP_FRAMES {
                 assert_eq!(drawn(&mut app), !held);
@@ -692,7 +709,9 @@ mod tests {
             sim.0.run_until(city_core::SimTime::at(1, 4, 52), true);
             let baker = crate::camera::find_agent(&sim.0, "Peter_Schwarz");
             app.world_mut().resource_mut::<Follow>().agent = baker;
-            assert!(drawn(&mut app));
+            // Die laufende Kante kräftig, die danach blass.
+            let colors = colors(&mut app).unwrap();
+            assert!(colors.contains(&WALKED.into()) && colors.contains(&PLANNED.into()));
             app.world_mut().resource_mut::<Labels>().on = false;
             assert!(!drawn(&mut app));
         }

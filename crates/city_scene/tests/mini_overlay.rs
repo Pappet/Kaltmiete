@@ -95,6 +95,13 @@ impl Mini {
         Some((v, path))
     }
 
+    /// Liegt `p` im Ort `name`?
+    fn inside(&self, name: &str, p: Vec3) -> bool {
+        let place = self.layout.places().find(|p| p.name == name).unwrap();
+        let r = &place.rect;
+        (r.min_x..=r.max_x).contains(&p.x) && (r.min_z..=r.max_z).contains(&p.z)
+    }
+
     fn lines(&self, id: AgentId) -> Vec<String> {
         agent_lines(&self.sim, &self.registry, &self.layout, id).unwrap()
     }
@@ -195,15 +202,16 @@ fn length(line: &[Vec3]) -> f32 {
 }
 
 /// LOD 0, von der Haustür bis zur Backstube: Die Linie beginnt am Körper, endet
-/// am Ende seines Wegs und ist so lang wie der Rest davon. Wer nicht geht, hat
-/// keine.
+/// am Ende seines Wegs und ist so lang wie der Rest davon; die Kanten danach
+/// führen bis ans Ziel. Wer nicht geht, hat keine. Das Feld nennt LOD 0.
 #[test]
 fn path_starts_at_the_body() {
     let mut m = setup(4, 40).with_nav();
     let baker = m.baker;
     assert_eq!(m.path(baker, 0.5).unwrap().1, PathAhead::default());
     m.sim.set_full_for_test(baker).unwrap();
-    let (mut walking, mut middle) = (0, 0);
+    assert_eq!(m.lines(baker)[0], "Peter Schwarz · Bäcker · LOD 0");
+    let (mut walking, mut middle, mut ahead) = (0, 0, 0);
     while m.sim.now() < SimTime::at(1, 5, 0) {
         let (v, path) = m.path(baker, 0.5).unwrap();
         let Some(leg) = &m.sim.body(baker).unwrap().leg else {
@@ -220,10 +228,18 @@ fn path_starts_at_the_body() {
         let rest = (1.0 - done.clamp(0.0, 1.0)) * leg.total_mm() as f64 / 1_000.0;
         assert!((f64::from(length(&path.walked)) - rest).abs() < 0.02);
         middle += u32::from(path.walked.len() < leg.points_mm.len());
+        if let Some(TaskPhase::Travelling { remaining, .. }) = m.phase()
+            && !remaining.is_empty()
+        {
+            assert_eq!(path.planned.first(), path.walked.last());
+            assert!(m.inside("Backstube", *path.planned.last().unwrap()));
+            ahead += 1;
+        }
         m.sim.step();
     }
     // Der Weg hat Ecken, und hinter manchen ist er schon.
     assert!(walking > 500 && middle > 100, "{walking}, {middle}");
+    assert!(ahead > 400, "{ahead}");
 }
 
 /// LOD 2, sieben Kanten bis zur Backstube: Die laufende Kante beginnt an der
@@ -234,19 +250,12 @@ fn path_reaches_the_target() {
     let mut m = setup(4, 49).with_nav();
     let baker = m.baker;
     m.step_until(|p| matches!(p, Some(TaskPhase::Travelling { .. })));
-    let target = m
-        .layout
-        .places()
-        .find(|p| p.name == "Backstube")
-        .unwrap()
-        .clone();
     let mut legs = Vec::new();
     while let Some(TaskPhase::Travelling { remaining, .. }) = m.phase().cloned() {
         let (v, path) = m.path(baker, 0.5).unwrap();
         assert_eq!(path.walked[0], v.position);
         let end = path.planned.last().or(path.walked.last()).unwrap();
-        let r = &target.rect;
-        assert!((r.min_x..=r.max_x).contains(&end.x) && (r.min_z..=r.max_z).contains(&end.z));
+        assert!(m.inside("Backstube", *end));
         assert_eq!(path.planned.is_empty(), remaining.is_empty());
         if let Some(first) = path.planned.first() {
             assert_eq!(first, path.walked.last().unwrap());
