@@ -134,8 +134,19 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
   und in der Pause, aber nicht ohne Fokus. Umschalt ändert nichts. Der Beobachter
   hat sie auch; in der Folgekamera bleiben sie wie die rechte Maustaste ohne
   Wirkung.
-- Türen stehen offen (Schlösser und Türblätter folgen in 3.8 und 4.1). Bewohner
-  haben keine Kollision, man läuft durch sie hindurch.
+- Türblätter sind **nur Bild**, ohne Kollision (Issue #123). Eine Tür öffnet, wenn
+  der Spieler oder ein Bewohner 0,9 m vor ihr ist, schwingt in 0,25 s vom
+  Gehenden weg und schließt 2 s nach dem Letzten (Echtzeit). Im Zeitraffer öffnet
+  sie um dessen Faktor schneller, das Schließen bleibt gleich. Ladeneingänge haben
+  Schiebetüren. Schlösser fehlen noch. Bewohner haben keine Kollision, man läuft
+  durch sie hindurch.
+- Das Fadenkreuz nennt das Möbel bis 2 m vor dem Auge und seine Interaktionen.
+  Sie sind grau, weil es noch keinen Spieler-Agenten gibt. Wände und
+  Türblätter halten den Blick auf, auch ein offenes Blatt dort, wo es steht. Für
+  Namensschilder gilt dasselbe.
+- **Vorläufig, bis Peter es im Fenster gesehen hat:** Maße und Tempo der Türen,
+  Schiebetüren an den Läden, die Zarge und dass Türblätter den Hinweis
+  sperren.
 
 **Festgelegt (Peter, 2026-12-22):** An den Treppen stehen Wände (Notiz 0033):
 außen, hinten am Podest und zwischen den Läufen. Im Treppenhaus fällt der

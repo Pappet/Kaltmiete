@@ -190,8 +190,8 @@ ganzen mm; `city_physics` baut daraus Avian-Kollider, `city_view` legt je
 (Gebäude, Stockwerk) einen statischen Körper mit Verbund-Kollider an.
 
 - Böden, Decken, Wände (auch die um Treppen, Notiz 0033), Füller, Dächer und
-  Podeste: je Box ein Quader. Wände sind an den Öffnungen unterbrochen,
-  **Türen bleiben offen** (F8).
+  Podeste: je Box ein Quader. Wände sind an den Öffnungen unterbrochen, **die
+  Kollider bleiben an Türen offen** (F8); Türblätter sind nur Bild (Notiz 0041).
 - **Rampen statt Stufen:** je Treppenlauf eine schräge Platte von Wand zu Wand
   (Lauf 1 1,2 m, im Keller 1,1 m, Lauf 2 1,0 m) und 0,2 m Dicke, deren
   Oberkante durch die Vorderkanten der Stufen läuft (31,2°). Lauf 1 beginnt eine Auftrittstiefe vor der Treppe auf dem
@@ -204,9 +204,10 @@ ganzen mm; `city_physics` baut daraus Avian-Kollider, `city_view` legt je
 - `city_view` bündelt alle Teile eines (Gebäude, Stockwerk, Schicht) in
   einen Verbund-Kollider; Schichten sind Gebäude (mit Rampen), Decken und
   Dächer (`ColliderKind::Cover`, seit #137) und Möbel. Ein Strahl liefert dann
-  nur diesen Körper, nicht das getroffene Möbel. Wie 3.8 den Hinweis im Fadenkreuz („Bett: Schlafen“)
-  auflöst, ist offen: Möbel als eigene Kind-Kollider mit Schlüssel, oder der
-  Treffpunkt wird über `Furnishing.boxes` nachgeschlagen.
+  nur diesen Körper, nicht das getroffene Möbel. Das Möbel für den Hinweis im
+  Fadenkreuz nennt der Treffpunkt: `Furnishing::box_at` sucht den nächsten
+  Quader, höchstens 5 mm entfernt (Issue #123). Eigene Kind-Kollider je Möbel
+  braucht es dafür nicht.
 - `mini`: 646 Kollider (361 Gebäude, 85 Decken und Dächer, 14 Rampen,
   186 Möbel).
 
