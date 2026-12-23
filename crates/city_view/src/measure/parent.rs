@@ -318,6 +318,44 @@ mod tests {
         }
     }
 
+    /// Der Kopf nennt, was gilt, nicht was gelten soll. Ein Testbau ist kein
+    /// Release-Build.
+    #[test]
+    fn header_tells_the_conditions() {
+        let head_of = |list: &[&str], repo: &Path| {
+            let args = args::parse(list.iter().map(|&s| s.to_owned())).unwrap();
+            header(&args, args.measure.as_ref().unwrap(), repo)
+        };
+        let full = head_of(&["--messen"], &root());
+        assert_eq!((full.seconds, full.msaa, full.shadows), (60, 4, true));
+        assert_eq!(full.release, !cfg!(debug_assertions));
+        let probe = ["--messen", "5", "--msaa", "1", "--no-shadows"];
+        let probe = head_of(&probe, &root());
+        assert_eq!((probe.seconds, probe.msaa, probe.shadows), (5, 1, false));
+
+        let repo = std::env::temp_dir().join(format!("messen-git-{}", std::process::id()));
+        fs::create_dir_all(&repo).unwrap();
+        let git = |list: &[&str]| {
+            let who = ["-c", "user.name=Test", "-c", "user.email=test@example.org"];
+            let mut git = Command::new("git");
+            let out = git.arg("-C").arg(&repo).args(who).args(list).output();
+            let out = out.unwrap();
+            assert!(out.status.success(), "{list:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-q"]);
+        fs::write(repo.join("a"), "1").unwrap();
+        git(&["add", "a"]);
+        git(&["-c", "commit.gpgsign=false", "commit", "-qm", "a"]);
+        let clean = head_of(&["--messen"], &repo);
+        assert_eq!(clean.commit, git(&["rev-parse", "--short", "HEAD"]));
+        fs::write(repo.join("a"), "22").unwrap();
+        let changed = head_of(&["--messen"], &repo);
+        fs::remove_dir_all(&repo).unwrap();
+        assert_eq!((clean.dirty, changed.dirty), (false, true));
+        assert_eq!(changed.commit, clean.commit);
+    }
+
     #[test]
     fn dates() {
         assert_eq!(date(0), "1970-01-01");

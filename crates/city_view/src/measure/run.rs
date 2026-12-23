@@ -465,9 +465,11 @@ mod tests {
     use crate::graybox::{self, Occluders, ViewCut};
     use crate::intent_log::ViewPose;
     use crate::measure::{MeasureScene, SCENES};
-    use crate::player::{EYE_HEIGHT, projection};
+    use crate::player::{EYE_HEIGHT, START_FOOT, START_YAW, projection};
     use bevy::input::InputPlugin;
     use bevy::input::mouse::MouseMotion;
+    use bevy::time::TimeUpdateStrategy;
+    use bevy::winit::UpdateMode;
     use city_core::TimeScale;
     use std::collections::BTreeSet;
 
@@ -820,19 +822,150 @@ mod tests {
         }
     }
 
-    /// App mit den Eingabe-Systemen der Messung.
-    fn input_app() -> App {
+    /// Fenster der Messung: ohne VSync, im Vollbild oder in echten Pixeln.
+    #[test]
+    fn window_settings() {
+        let with = |size| {
+            let measure = Measure {
+                seconds: 60,
+                size,
+                scene: None,
+            };
+            window(&measure, Window::default())
+        };
+        let full = with(None);
+        assert_eq!(full.present_mode, PresentMode::AutoNoVsync);
+        let borderless = WindowMode::BorderlessFullscreen(MonitorSelection::Current);
+        assert_eq!(full.mode, borderless);
+        let sized = with(Some(SIZE));
+        assert_eq!(sized.present_mode, PresentMode::AutoNoVsync);
+        assert_eq!(sized.mode, WindowMode::Windowed);
+        assert_eq!(sized.resolution.scale_factor_override(), Some(1.0));
+        assert_eq!(sized.physical_size(), UVec2::from(SIZE));
+    }
+
+    /// Der Haken hebt alle in LOD 0, und wen er ablehnt, der steht im Ergebnis.
+    /// Danach steht die Szene an ihrem Start.
+    #[cfg(feature = "lod0-hook")]
+    #[test]
+    fn everyone_is_raised() {
+        use city_sim::scheduler::AgentIndex;
+        let measure = Measure {
+            seconds: 1,
+            size: None,
+            scene: Some((&SCENES[4], PathBuf::new())),
+        };
+        let args = SCENES[4].args(Args {
+            measure: Some(measure),
+            ..Args::default()
+        });
+        let (_, mut sim, _) = crate::load(&args, load_time(&args)).unwrap();
+        assert_eq!(prepare(&args, &mut sim), Ok(0));
+        assert_eq!(sim.now(), args.start_time());
+        let ids: Vec<_> = {
+            let index = sim.world().resource::<AgentIndex>();
+            index.0.keys().copied().collect()
+        };
+        let bodies = ids.iter().filter(|&&id| sim.body(id).is_some()).count();
+        assert_eq!((bodies, ids.len()), (30, 30));
+        // Wer unterwegs ist, wird abgelehnt.
+        let (_, mut sim, _) = crate::load(&args, SimTime::at(START_DAY - 1, 7, 30)).unwrap();
+        assert!(raise_all(&mut sim).unwrap() > 0);
+    }
+
+    /// Die Messung, wie `main` sie einhängt, ohne Fenstersystem und Ansicht:
+    /// Szene 1 im Treppenhaus, 1 s lang. `out` heißt die Ergebnisdatei.
+    fn plugin_app(out: &str) -> (App, PathBuf) {
+        let name = format!("messen-{}-{out}.json", std::process::id());
+        let out = std::env::temp_dir().join(name);
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, InputPlugin))
             .add_message::<WindowCloseRequested>()
-            .insert_resource(Session {
-                run: Run::new(1, None),
-                refused: 0,
-                out: PathBuf::new(),
-                over: false,
-            })
-            .add_systems(PreUpdate, (abort, mute).chain().after(InputSystems));
-        app
+            .add_message::<WindowFocused>()
+            .add_message::<WindowOccluded>()
+            .insert_resource(TimeUpdateStrategy::ManualDuration(frame().dt))
+            .insert_resource(Clockwork::new(TimeScale::X1))
+            .insert_resource(Player::at(START_FOOT, START_YAW))
+            .init_resource::<TickSpent>()
+            .init_resource::<CurrentScene>()
+            .add_plugins(MeasurePlugin {
+                measure: Measure {
+                    seconds: 1,
+                    size: Some(SIZE),
+                    scene: Some((&SCENES[0], out.clone())),
+                },
+                refused: 4,
+            });
+        let resolution = WindowResolution::new(SIZE.0, SIZE.1);
+        app.world_mut().spawn((
+            Window {
+                resolution,
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        (app, out)
+    }
+
+    /// Eine ganze Szene: nie gedrosselt, der Spieler steht und sieht, wie die
+    /// Szene es will, der Takt wartet auf den Fokus, und jeder Messwert kommt in
+    /// der Datei an.
+    #[test]
+    fn scene_reaches_the_file() {
+        /// Stand der Pause, wenn der Takt an der Reihe ist.
+        #[derive(Resource, Default)]
+        struct Paused(Vec<bool>);
+        let (mut app, out) = plugin_app("ganz");
+        app.init_resource::<Paused>().add_systems(
+            Update,
+            |mut seen: ResMut<Paused>, mut clock: ResMut<Clockwork>| {
+                seen.0.push(clock.paused);
+                clock.dropped += 1;
+            },
+        );
+        app.world_mut().resource_mut::<TickSpent>().0 = Duration::from_millis(3);
+        app.world_mut()
+            .resource_mut::<CurrentScene>()
+            .0
+            .counters
+            .full = 7;
+        for _ in 0..20 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let settings = world.resource::<WinitSettings>();
+        assert_eq!(settings.focused_mode, UpdateMode::Continuous);
+        assert_eq!(settings.unfocused_mode, UpdateMode::Continuous);
+        let player = world.resource::<Player>();
+        let stands = SceneView::FirstPerson {
+            foot: player.walk.foot,
+            yaw: player.yaw,
+        };
+        assert_eq!(stands, SCENES[0].view);
+        assert_eq!(player.prev, player.walk.foot);
+        assert_eq!(world.resource::<Paused>().0, [true; 20]);
+
+        let window = world.spawn_empty().id();
+        world.write_message(WindowFocused {
+            window,
+            focused: true,
+        });
+        // Ein Bild noch in Pause, dann 200 zum Einlaufen und 40 im Messfenster.
+        for _ in 0..241 {
+            assert_eq!(app.should_exit(), None);
+            app.update();
+        }
+        assert_eq!(app.should_exit(), Some(AppExit::Success));
+        let seen = &app.world().resource::<Paused>().0;
+        assert!(seen[20] && !seen[21..].contains(&true));
+        let json = std::fs::read(&out).unwrap();
+        std::fs::remove_file(&out).unwrap();
+        let r: SceneResult = serde_json::from_slice(&json).unwrap();
+        assert_eq!((r.stats.frames, r.stats.mean_fps), (40, 40.0));
+        assert!((r.sim_ms_mean - 3.0).abs() < 1e-3 && r.sim_ms_max == 3.0);
+        assert_eq!((r.lod0_mean, r.dropped, r.refused), (7.0, 40, 4));
+        assert_eq!((r.width, r.height), SIZE);
+        assert_eq!((r.unfocused, r.invalid), (false, None));
     }
 
     fn press(app: &mut App, key: KeyCode) {
@@ -851,7 +984,7 @@ mod tests {
     /// Andere Eingaben kommen in der Ansicht nicht an.
     #[test]
     fn inputs_are_muted() {
-        let mut app = input_app();
+        let (mut app, _) = plugin_app("eingabe");
         press(&mut app, KeyCode::Tab);
         let delta = Vec2::ONE;
         app.world_mut().write_message(MouseMotion { delta });
@@ -868,12 +1001,12 @@ mod tests {
     /// zusätzlich als Erfolg meldet.
     #[test]
     fn escape_and_close_abort() {
-        let mut app = input_app();
+        let (mut app, _) = plugin_app("eingabe");
         press(&mut app, KeyCode::Escape);
         app.update();
         assert_eq!(app.should_exit(), Some(AppExit::from_code(ABORTED)));
 
-        let mut app = input_app();
+        let (mut app, _) = plugin_app("eingabe");
         let window = app.world_mut().spawn_empty().id();
         app.world_mut().write_message(AppExit::Success);
         app.world_mut()

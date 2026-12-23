@@ -421,7 +421,6 @@ fn main() -> ExitCode {
     if let Some(recorder) = recorder {
         app.insert_resource(recorder).add_plugins(RecorderPlugin);
     }
-    let measured = measuring.is_some();
     if let Some(plugin) = measuring {
         app.add_plugins(plugin);
     }
@@ -467,17 +466,9 @@ fn main() -> ExitCode {
                 .after(keys::KeySet),
         );
     let exit = app.run();
-    if measured {
-        // Nicht nur Erfolg oder Fehler: Ein Abbruch hat einen eigenen Code.
-        return exit.report();
-    }
-
     if paths.is_empty() {
-        return if exit.is_success() {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        };
+        // Eine abgebrochene Messung hat einen eigenen Code.
+        return exit.report();
     }
     finish_capture(&paths, &exit)
 }

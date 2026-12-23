@@ -505,6 +505,19 @@ mod tests {
         app
     }
 
+    /// Bei „Max“ rechnet der Takt mindestens sein Budget lang.
+    #[test]
+    fn tick_reports_its_time() {
+        let registry = registry();
+        let sim = new_sim(&registry);
+        let mut app = bridge_app(registry, sim);
+        app.world_mut().resource_mut::<Clockwork>().request = Some(TimeScale::Headless);
+        app.update();
+        app.update();
+        let spent = app.world().resource::<TickSpent>().0;
+        assert!(spent >= FRAME_BUDGET, "{spent:?}");
+    }
+
     fn now(app: &App) -> SimTime {
         app.world().resource::<Sim>().0.now()
     }
