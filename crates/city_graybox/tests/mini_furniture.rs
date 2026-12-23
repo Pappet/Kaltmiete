@@ -449,3 +449,40 @@ fn mini_colliders_snapshot() {
     }
     insta::assert_snapshot!("mini_colliders", out);
 }
+
+/// Der Treffpunkt eines Strahls nennt sein Möbel: jede freie Seite und die
+/// Oberkante aller Quader, auf den mm gerundet und bis 5 mm daneben. Weiter
+/// weg, etwa in Brusthöhe über dem Bett, ist nichts.
+#[test]
+fn hit_points_name_their_furniture() {
+    let (_, furn) = furnish(&registry());
+    let mut faces = 0;
+    for b in &furn.boxes {
+        let mid: [i32; 3] = std::array::from_fn(|i| (b.min_mm[i] + b.max_mm[i]) / 2);
+        for (axis, up) in [(0, false), (0, true), (1, true), (2, false), (2, true)] {
+            let at = |off: i32| {
+                let mut p = mid;
+                p[axis] = if up {
+                    b.max_mm[axis] + off
+                } else {
+                    b.min_mm[axis] - off
+                };
+                p
+            };
+            let near_other = furn.boxes.iter().any(|o| {
+                let p = at(5);
+                o != b && (0..3).all(|i| (o.min_mm[i] - 10..=o.max_mm[i] + 10).contains(&p[i]))
+            });
+            if near_other {
+                continue;
+            }
+            faces += 1;
+            for off in [-1, 0, 1, 5] {
+                let hit = furn.box_at(at(off)).map(|h| h.object.as_str());
+                assert_eq!(hit, Some(b.object.as_str()), "Achse {axis}, {off} mm");
+            }
+            assert_eq!(furn.box_at(at(6)), None, "{}, Achse {axis}", b.object);
+        }
+    }
+    assert!(faces > 4 * furn.boxes.len(), "nur {faces} freie Seiten");
+}

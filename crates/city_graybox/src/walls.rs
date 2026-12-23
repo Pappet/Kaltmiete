@@ -24,7 +24,7 @@
 //! Kerbe.
 
 use crate::boxes::{BoxKind, GrayBox, PlanRect};
-use crate::coords::{floor_elevation_mm, meters_to_mm, mm_to_world};
+use crate::coords::{floor_elevation_mm, meters_to_mm, mm_to_meters, mm_to_world};
 use crate::{Finding, SLAB_MM, Space};
 use city_content::{DistrictDef, PortalKind};
 use city_core::{PlaceId, Vec3};
@@ -154,6 +154,9 @@ pub struct Opening {
     pub shared: Edge,
     /// Lichte Höhe der Öffnung (mm).
     pub height_mm: i32,
+    /// `a` liegt auf der Seite der Wandlinie mit der kleineren Koordinate
+    /// (Norden oder Westen), `b` gegenüber.
+    pub a_first: bool,
 }
 
 impl Opening {
@@ -183,6 +186,21 @@ impl Opening {
             y,
             y + self.height_mm,
         )
+    }
+
+    /// Der Ort, auf dessen Seite der Wandlinie `foot` liegt, und der andere. Zählt
+    /// nur nah an der Öffnung; genau auf der Linie gilt die Seite mit der
+    /// größeren Koordinate.
+    pub fn from_to(&self, foot: Vec3) -> (PlaceId, PlaceId) {
+        let across = match self.edge.axis {
+            WallAxis::AlongX => foot.z,
+            WallAxis::AlongZ => foot.x,
+        };
+        if (across < mm_to_meters(self.edge.line)) == self.a_first {
+            (self.a, self.b)
+        } else {
+            (self.b, self.a)
+        }
     }
 
     /// Vorzone: beidseits der Öffnung 0,9 m tief, so breit wie die Öffnung.
@@ -253,6 +271,10 @@ pub fn openings(def: &DistrictDef, spaces: &[Space]) -> (Vec<Opening>, Vec<Findi
             },
             shared,
             height_mm: DOOR_HEIGHT_MM,
+            a_first: match shared.axis {
+                WallAxis::AlongX => a.rect.y1 == shared.line,
+                WallAxis::AlongZ => a.rect.x1 == shared.line,
+            },
         });
     }
     (out, findings)

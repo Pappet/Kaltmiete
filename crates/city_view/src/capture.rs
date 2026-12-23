@@ -44,6 +44,7 @@ use city_sim::NavStats;
 
 use crate::bridge::{BridgeSet, CurrentScene, Sim};
 use crate::camera::{CamPoint, FlyCam, Follow};
+use crate::doors::Doors;
 use crate::graybox::ViewCut;
 use crate::player;
 use crate::shots::FloorSpec;
@@ -77,6 +78,16 @@ pub enum ShotCam {
     },
     /// Blick eines Spielers: dessen Sichtfeld, mit Decken.
     FirstPerson(CamPoint),
+}
+
+impl ShotCam {
+    /// Fuß des Spielers, aus dessen Augen das Bild ist.
+    fn viewer(&self) -> Option<Vec3> {
+        match self {
+            Self::FirstPerson(p) => Some(p.pos - Vec3::Y * player::EYE_HEIGHT),
+            Self::Keep | Self::Point(_) | Self::Follow { .. } => None,
+        }
+    }
 }
 
 /// Eine Aufnahme.
@@ -162,13 +173,16 @@ fn count_pending_pipelines(cache: Res<PipelineCache>, pending: Res<PendingPipeli
     pending.0.store(n, Ordering::Relaxed);
 }
 
-/// Stellt Zeitpunkt, Kamera und Schnitt einer Aufnahme ein.
+/// Stellt Zeitpunkt, Kamera und Schnitt einer Aufnahme ein, und wer in ihr vor den
+/// Türen steht.
+#[allow(clippy::too_many_arguments)]
 fn prepare(
     shot: &Shot,
     sim: &mut Sim,
     cut: &mut ViewCut,
     follow: &mut Follow,
     cams: &mut Query<(&mut FlyCam, &mut Transform, &mut Projection)>,
+    doors: &mut Doors,
     covers: bool,
 ) {
     if let Some(at) = shot.at
@@ -177,6 +191,7 @@ fn prepare(
         sim.0.run_until(at, true);
     }
     follow.auto_floor = shot.floor == Some(FloorSpec::Auto);
+    doors.viewer = shot.cam.viewer();
     match &shot.cam {
         ShotCam::Keep => {}
         ShotCam::Point(p) | ShotCam::FirstPerson(p) => {
@@ -233,6 +248,7 @@ fn run_shots(
     mut cut: ResMut<ViewCut>,
     mut follow: ResMut<Follow>,
     mut cams: Query<(&mut FlyCam, &mut Transform, &mut Projection)>,
+    mut doors: ResMut<Doors>,
     mut exit: MessageWriter<AppExit>,
 ) {
     let Some(shot) = request.shots.get(state.index) else {
@@ -279,6 +295,7 @@ fn run_shots(
                 &mut cut,
                 &mut follow,
                 &mut cams,
+                &mut doors,
                 request.covers,
             );
             state.prepared_at = Some(frames.0);
@@ -374,6 +391,12 @@ fn run_shots(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge::Clockwork;
+    use crate::camera::{CamSpec, parse_cam_spec};
+    use crate::doors::DoorsPlugin;
+    use crate::player::tests::view_app_with;
+    use crate::walk_tests::registry;
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::{asset::RenderAssetUsages, render::render_resource::TextureFormat};
 
     fn image(pixels: &[[u8; 4]]) -> Image {
@@ -405,6 +428,52 @@ mod tests {
             sky,
         );
         assert_eq!(share, Some(0.1));
+    }
+
+    /// Aus Augenhöhe vor der Tür der Bruchbude steht sie offen, wie beim Start mit
+    /// `--fp`; in der nächsten Aufnahme von außen ist sie wieder zu.
+    #[test]
+    fn aus_augenhoehe_ist_die_tuer_offen() {
+        let reg = registry();
+        let (def, layout) = (reg.district("mini"), reg.district_layout("mini"));
+        let (gb, _) = city_graybox::furnish_registry(&reg, "mini").unwrap();
+        let doors = Doors::new(def.unwrap(), layout.unwrap(), &gb);
+        let home = |o: &city_graybox::Opening| {
+            [&o.a_key, &o.b_key].map(String::as_str) == ["a_flat_2_room", "a_stairs_0"]
+        };
+        let i = doors.all.iter().position(|d| home(&d.opening)).unwrap();
+        let mut app = view_app_with(60.0, false, false, |app| {
+            app.insert_resource(doors).add_plugins(DoorsPlugin);
+        });
+        app.world_mut().resource_mut::<Clockwork>().held = true;
+        for (cam, open) in [("fp:11.3,0,-8.5,-90,0", 1.0), ("11.3,1.6,-8.5,-90,0", 0.0)] {
+            let cam = match parse_cam_spec(cam).unwrap() {
+                CamSpec::FirstPerson(p) => ShotCam::FirstPerson(p),
+                CamSpec::Point(p) => ShotCam::Point(p),
+                CamSpec::Follow { .. } => unreachable!(),
+            };
+            let shot = Shot {
+                at: None,
+                cam,
+                floor: None,
+                path: PathBuf::new(),
+            };
+            let set = move |mut sim: ResMut<Sim>,
+                            mut cut: ResMut<ViewCut>,
+                            mut follow: ResMut<Follow>,
+                            mut cams: Query<(&mut FlyCam, &mut Transform, &mut Projection)>,
+                            mut doors: ResMut<Doors>| {
+                let (cut, follow) = (&mut cut, &mut follow);
+                prepare(&shot, &mut sim, cut, follow, &mut cams, &mut doors, false);
+            };
+            app.world_mut().run_system_once(set).unwrap();
+            // Bis zum Bild vergehen mehrere Frames.
+            for _ in 0..5 {
+                app.update();
+                let doors = app.world().resource::<Doors>();
+                assert_eq!(doors.all[i].state.open(), open);
+            }
+        }
     }
 
     #[test]
