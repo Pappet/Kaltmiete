@@ -38,6 +38,8 @@
 //! den Weg eines Körpers gilt dasselbe: Er beginnt im Tick `depart` und steht
 //! ab `now = depart + 1` im Zustand.
 
+pub mod light;
+
 mod body;
 mod layout;
 mod overlay;
@@ -53,6 +55,7 @@ use city_content::Registry;
 use city_core::{AgentId, PlaceId, SimTime, Vec3, Weekday};
 use city_nav::EdgeKind;
 use city_nav::motion::{floor_y, leg_fraction, point_on_leg, standpoint};
+use city_sim::climate::SLEEP_TAG;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     ActiveInteraction, Body, CurrentTask, Identity, Location, Role, SimWorld, TaskPhase,
@@ -130,6 +133,9 @@ pub struct AgentVisual {
     /// Bewohner Peter heißen).
     pub label: String,
     pub state: VisualState,
+    /// Schläft: führt gerade eine Interaktion mit dem Tag `sleep` aus. Die
+    /// Haltung taugt dafür nicht, ohne Navigation liegt niemand.
+    pub asleep: bool,
 }
 
 /// Zähler für das Overlay.
@@ -395,6 +401,9 @@ pub fn scene(
             color: role_color(world.get::<Role>(entity).map(|r| r.role_id.as_str())),
             label,
             state,
+            asleep: interaction
+                .and_then(|a| registry.interactions.get(&a.interaction_id))
+                .is_some_and(|i| i.tags.iter().any(|t| t == SLEEP_TAG)),
         });
     }
     counters.visible = agents.len();

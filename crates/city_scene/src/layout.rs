@@ -86,7 +86,7 @@ pub enum Posture {
 pub struct SceneLayout {
     pub district: String,
     places: BTreeMap<PlaceId, ScenePlace>,
-    /// Grundrisse derselben Orte in mm für [`Self::building_at`].
+    /// Grundrisse derselben Orte in mm für [`Self::place_at_mm`].
     boxes: Vec<PlaceBox>,
     /// Abstrakte Orte (Außenwelt) mit ihrem Namen aus dem Content.
     abstract_places: BTreeMap<PlaceId, String>,
@@ -285,11 +285,21 @@ impl SceneLayout {
         self.places.get(&place)
     }
 
+    /// Raum oder Außenzone an einem Weltpunkt in mm; `None` heißt auf Gelände
+    /// ohne Ort oder über den Häusern. Dieselbe Regel, nach der die Simulation
+    /// den Ort eines Fokus bestimmt ([`place_at`]).
+    ///
+    /// Auf der Türlinie gilt die Seite mit der größeren Koordinate. Treppe und
+    /// Podest gehören bis 10 cm unter dem oberen Boden zum unteren Ort;
+    /// [`crate::AgentVisual::floor`] wechselt erst am Boden selbst.
+    pub fn place_at_mm(&self, pos_mm: [i32; 3]) -> Option<PlaceId> {
+        place_at(pos_mm, self.boxes.iter().copied())
+    }
+
     /// Gebäude an einem Weltpunkt in mm, auf jedem Stockwerk; `None` heißt
-    /// draußen. Dieselbe Regel, nach der die Simulation das Haus eines Fokus
-    /// bestimmt ([`place_at`]).
+    /// draußen ([`Self::place_at_mm`]).
     pub fn building_at(&self, pos_mm: [i32; 3]) -> Option<&str> {
-        let place = place_at(pos_mm, self.boxes.iter().copied())?;
+        let place = self.place_at_mm(pos_mm)?;
         self.places.get(&place)?.building.as_deref()
     }
 

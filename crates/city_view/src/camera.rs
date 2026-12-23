@@ -655,6 +655,7 @@ mod tests {
             color: role_color(None),
             label: String::new(),
             state: VisualState::Idle,
+            asleep: false,
         };
         let mut scene = app.world_mut().resource_mut::<CurrentScene>();
         scene.0.agents.push(visual);

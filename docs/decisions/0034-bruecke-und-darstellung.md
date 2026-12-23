@@ -167,6 +167,31 @@ Aufnahme unsichtbar ist (Außenwelt, Tram; die Kamera bliebe stehen).
 07:05). Die Folgekamera gibt es auch interaktiv (`--cam folge:NAME`), sie
 endet mit einer Flug- oder Kamerapunkt-Taste.
 
+**Sonnenbahn und Raumlicht** (Nachtrag 2026-12-23, Issue #126,
+`city_scene::light`): Regeln in ganzen Zahlen, noch ohne Wirkung im Bild. Die
+Simulation liest sie nicht.
+
+- `sky` gibt zu jeder Uhrzeit Helligkeit draußen, Höhe und Richtung der Sonne
+  aus einer festen Tabelle, jeden Tag gleich: Mitte November auf 52,5° Nord,
+  Mittag genau um 12:00 (wahre Sonnenzeit, nicht die Uhr in Berlin). Aufgang
+  07:43, Untergang 16:17, dunkel von 17:00 bis 07:00.
+- `room_lights` sagt je Raum, ob Licht brennt: wenn jemand Waches darin steht und
+  Helligkeit draußen × Tageslichtanteil (Notiz 0033) unter 150 ‰ liegt, oder
+  wenn ein Laden offen ist, auch leer. Laden ist jeder öffentliche Raum mit
+  Öffnungszeiten.
+- Es zählt, wo der Fuß steht (`SceneLayout::place_at_mm`), nicht der Ort im
+  Zustand: Der ist unterwegs noch der alte. Auf Treppe und Podest gilt der untere
+  Ort, erst auf den letzten 10 cm der obere.
+
+**Festgelegt (Peter, 2026-12-22):** Schlafende zählen nicht als Belegung; Schwelle
+150 ‰. Vorläufig, Frage an Peter:
+
+- Datum und Breite der Sonnenbahn, Mittag genau um 12:00
+- Tafel und Maklerbüro als Läden
+- Ladenlicht nach den Öffnungszeiten, auch wenn die Simulation einmal einige
+  Minuten früher für Kunden schließt
+- Wer auf einer Treppe ist, macht nur unten Licht, bis kurz vor dem oberen Boden
+
 ## Alternativen
 
 - **`FixedUpdate` wie im Projektplan:** ein Takt je Zeitfaktor oder viele

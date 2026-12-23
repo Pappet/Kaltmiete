@@ -202,6 +202,7 @@ mod tests {
             color: role_color(None),
             label: String::new(),
             state: VisualState::Interacting,
+            asleep: false,
         }
     }
 
