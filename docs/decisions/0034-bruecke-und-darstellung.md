@@ -166,8 +166,8 @@ Aufnahme unsichtbar ist (Außenwelt, Tram; die Kamera bliebe stehen).
 endet mit einer Flug- oder Kamerapunkt-Taste.
 
 **Sonnenbahn und Raumlicht** (Nachtrag 2026-12-23, Issue #126,
-`city_scene::light`): Regeln in ganzen Zahlen, noch ohne Wirkung im Bild. Die
-Simulation liest sie nicht.
+`city_scene::light`): Regeln in ganzen Zahlen; wie sie ins Bild kommen,
+steht in Notiz 0044. Die Simulation liest sie nicht.
 
 - `sky` gibt zu jeder Uhrzeit Helligkeit draußen, Höhe und Richtung der Sonne
   aus einer festen Tabelle, jeden Tag gleich: Mitte November auf 52,5° Nord,
