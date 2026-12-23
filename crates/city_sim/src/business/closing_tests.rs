@@ -2183,6 +2183,82 @@ fn interaction_end(sim: &SimWorld, agent: AgentId) -> Option<SimTime> {
         .map(|a| a.ends_at)
 }
 
+/// #100, Punkt 1: Ein gehaltener Bäcker beginnt zu backen, geklemmt auf das
+/// gehaltene Blockende. Mit der Freigabe zum Schluss endet das Backen mit dem
+/// neuen Planende, regulär und mit Ware; danach ist Feierabend. Voller Lauf
+/// und Ereignissprung gleich.
+#[test]
+fn release_ends_running_duty_at_the_new_block_end() {
+    let run = |fast: bool| {
+        let (mut sim, w) = held_baker_world(11, fast);
+        let close_minute = minute_of(w.closes);
+        let BeginOutcome::Interacting { ends_at } =
+            begin_single(&mut sim, BAKER, BAKE, BAKERY_OVEN)
+        else {
+            panic!("Backen beginnt nicht");
+        };
+        // Geklemmt auf das gehaltene Ende, nach dem Schluss.
+        assert!(ends_at > w.closes + minutes(1), "{ends_at:?} {w:?}");
+        let mut events = run_collect(&mut sim, w.closes + 1, fast);
+        assert!(state(&sim).held.is_empty(), "freigegeben");
+        assert_eq!(live_work_end(&sim, close_minute - 1), close_minute);
+        // Planende ist der Schluss-Tick selbst: Ende im nächsten Tick.
+        assert_eq!(interaction_end(&sim, BAKER), Some(w.closes + 1));
+        events.extend(run_collect(&mut sim, w.closes + minutes(30), fast));
+        let ended: Vec<SimTime> = of(&events, BAKER)
+            .iter()
+            .filter(|e| e.task_id == BAKE && e.kind == TaskEventKind::Finished)
+            .map(|e| e.at)
+            .collect();
+        assert_eq!(ended.len(), 1, "{events:#?}");
+        assert!(ended[0] <= w.closes + 2, "{ended:?}");
+        assert!(state(&sim).counters.produced["bread"] > 0);
+        assert_eq!(state(&sim).counters.extension_minutes, 0);
+        assert_conserved(&sim);
+        (events, sim.state_hash())
+    };
+    assert_eq!(run(false), run(true));
+}
+
+/// #100, Punkt 1, Freigabe mitten in der Minute nach dem Schluss: Die Pflicht
+/// endet zur aufgerundeten Minute, und genau die zählt als Verlängerung.
+#[test]
+fn release_after_closing_ends_duty_at_the_rounded_minute() {
+    let (mut sim, w) = closing_with_queue();
+    let close_minute = minute_of(w.closes);
+    let bakery_floor = place(&sim, "bakery_floor");
+    sim.spawn_object(BAKERY_OVEN, "bakery_oven", bakery_floor)
+        .unwrap();
+    sell_out(&mut sim, BAKERY_DISPLAY, "bread");
+    // Die Wartenden ziehen weg; im selben Tick beginnt er zu backen.
+    let e = entity(&sim, BAKER);
+    let known = sim.world().get::<KnownPlaces>(e).cloned().unwrap();
+    sim.place_agent(e, bakery_floor, known);
+    assert!(sim.despawn_agent(CUSTOMER));
+    assert!(sim.despawn_agent(AgentId(8)));
+    let BeginOutcome::Interacting { ends_at } = begin_single(&mut sim, BAKER, BAKE, BAKERY_OVEN)
+    else {
+        panic!("Backen beginnt nicht");
+    };
+    let released = sim.now();
+    sim.step();
+    assert_eq!(bakery_phase(&sim), WindowPhase::Done);
+    let end = live_work_end(&sim, close_minute - 1);
+    assert_eq!(end, minute_ceil(released));
+    let end_tick = at_minute(0, end);
+    assert!(
+        end_tick < ends_at,
+        "gekürzt: {end_tick:?} gegen {ends_at:?}"
+    );
+    assert_eq!(interaction_end(&sim, BAKER), Some(end_tick));
+    let task = sim.world().get::<CurrentTask>(e).unwrap();
+    assert_eq!(task.expected_end, end_tick);
+    assert_eq!(
+        state(&sim).counters.extension_minutes,
+        u64::from(end - close_minute)
+    );
+}
+
 /// #100, Punkt 3 (Bäcker auf der Toilette während des Haltens), mit echter
 /// Interaktion: Er wird gehalten, und die Freigabe kürzt nur Pflichten. Die
 /// Toilette endet, wann sie enden sollte.
