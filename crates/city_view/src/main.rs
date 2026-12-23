@@ -18,6 +18,7 @@
 //! Serien mit `--shots crates/city_view/shots/m3.txt --out DIR` ([`shots`]).
 
 mod agents;
+mod aim;
 mod args;
 mod bridge;
 mod camera;
@@ -412,12 +413,16 @@ fn main() -> ExitCode {
         .add_plugins((
             keys::KeysPlugin,
             focus::FocusPlugin,
+            aim::AimPlugin,
             player::PlayerPlugin {
                 start: args.first_person,
             },
         ))
         .insert_resource(Start { args, cam })
-        .add_systems(Startup, (setup, hud::spawn, furniture::spawn).chain())
+        .add_systems(
+            Startup,
+            (setup, hud::spawn, furniture::spawn, aim::spawn).chain(),
+        )
         .add_systems(
             Update,
             (

@@ -65,7 +65,7 @@ const OVERLAY_SIZE: f32 = 16.0;
 
 /// Hintergrund der Texte: dunkel und halbtransparent, denn Himmel und
 /// Wände sind hell.
-const TEXT_BACKGROUND: Color = Color::srgba(0.05, 0.05, 0.08, 0.62);
+pub const TEXT_BACKGROUND: Color = Color::srgba(0.05, 0.05, 0.08, 0.62);
 
 /// UI-Wurzel (an der Beobachterkamera).
 #[derive(Resource, Clone, Copy, Debug)]
