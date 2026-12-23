@@ -797,6 +797,7 @@ mod tests {
                 covers: true,
                 levels: Vec::new(),
             },
+            None,
         );
         world.flush();
         (world.remove_resource().unwrap(), cut)

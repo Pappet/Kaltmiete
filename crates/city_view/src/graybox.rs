@@ -24,8 +24,11 @@ use bevy::{
 };
 use city_content::{DistrictDef, DistrictLayout, OutdoorZoneKind};
 use city_core::PlaceId;
+use city_graybox::lit::{LitFace, lit_faces};
 use city_graybox::windows::{panes, view_boxes};
-use city_graybox::{BoxKind, GrayBox, Graybox, PlanRect};
+use city_graybox::{BoxKind, GrayBox, Graybox, PlanRect, Space};
+
+use crate::light::LightMap;
 
 /// Darstellungsart: [`BoxKind`] plus die Art der Außenzone bei Böden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -194,13 +197,37 @@ pub fn group(
     zones: &BTreeMap<PlaceId, OutdoorZoneKind>,
 ) -> BTreeMap<PartKey, Vec<Cuboid>> {
     let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    let boxes = view_boxes(gb).into_iter().map(|b| (look_of(&b, zones), b));
-    let glass = panes(gb).into_iter().map(|b| (Look::Glass, b));
-    for (look, b) in boxes.chain(glass) {
+    for (look, b) in drawn_boxes(gb, zones) {
         let (min, max) = (b.min(), b.max());
         out.entry((b.building.clone(), b.floor, look))
             .or_default()
             .push([[min.x, min.y, min.z], [max.x, max.y, max.z]]);
+    }
+    out
+}
+
+/// Alle Boxen der Ansicht mit ihrer Darstellungsart, erst die Boxen mit
+/// Fensterlöchern, dann die Scheiben.
+fn drawn_boxes(
+    gb: &Graybox,
+    zones: &BTreeMap<PlaceId, OutdoorZoneKind>,
+) -> impl Iterator<Item = (Look, GrayBox)> {
+    let boxes = view_boxes(gb).into_iter().map(|b| (look_of(&b, zones), b));
+    boxes.chain(panes(gb).into_iter().map(|b| (Look::Glass, b)))
+}
+
+/// Wie [`group`], nur als Flächen, an den Raumgrenzen geteilt.
+fn group_faces(
+    gb: &Graybox,
+    zones: &BTreeMap<PlaceId, OutdoorZoneKind>,
+    spaces: &[Space],
+) -> BTreeMap<PartKey, Vec<LitFace>> {
+    let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (look, b) in drawn_boxes(gb, zones) {
+        let faces = lit_faces(&b, spaces);
+        out.entry((b.building, b.floor, look))
+            .or_default()
+            .extend(faces);
     }
     out
 }
@@ -373,7 +400,9 @@ pub fn segment_hits_box(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> bool {
 }
 
 /// Erzeugt die Meshes der Graubox. `cut` gibt den Anfangsschnitt vor
-/// (Stockwerk, Decken); zurück kommt er mit den Stockwerken des Viertels.
+/// (Stockwerk, Decken); zurück kommt er mit den Stockwerken des Viertels. Mit
+/// `light` nehmen alle Flächen ihr Umgebungslicht aus der Lichttextur.
+#[allow(clippy::too_many_arguments)]
 pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -382,17 +411,20 @@ pub fn spawn(
     layout: &DistrictLayout,
     gb: &Graybox,
     mut cut: ViewCut,
+    light: Option<&LightMap>,
 ) -> ViewCut {
     let zones = zone_kinds(def, layout);
     let mut parts = group(gb, &zones);
     parts.insert((None, 0, Look::Ground), ground_boxes(gb));
+    let faces = light.map(|_| group_faces(gb, &zones, &city_graybox::spaces(def, layout).0));
 
     let mut mats: BTreeMap<Look, Handle<StandardMaterial>> = BTreeMap::new();
     let mut levels: Vec<i8> = Vec::new();
     let mut triangles = 0usize;
     let mut mesh_count = 0usize;
     let mut occluders = Occluders::default();
-    for ((building, floor, look), boxes) in parts {
+    for (key, boxes) in parts {
+        let (building, floor, look) = key.clone();
         if building.is_some() && !levels.contains(&floor) {
             levels.push(floor);
         }
@@ -412,7 +444,7 @@ pub fn spawn(
         let material = mats
             .entry(look)
             .or_insert_with(|| {
-                materials.add(StandardMaterial {
+                let material = StandardMaterial {
                     base_color: look.color(),
                     alpha_mode: match look {
                         Look::Glass => AlphaMode::Blend,
@@ -421,6 +453,10 @@ pub fn spawn(
                     perceptual_roughness: 0.9,
                     reflectance: 0.2,
                     ..default()
+                };
+                materials.add(match light {
+                    Some(light) => light.lit(material),
+                    None => material,
                 })
             })
             .clone();
@@ -442,9 +478,17 @@ pub fn spawn(
             floor,
             look
         );
+        let shape = match light {
+            None => cuboids_mesh(&boxes),
+            Some(light) => match faces.as_ref().and_then(|f| f.get(&key)) {
+                Some(faces) => light.faces_mesh(faces),
+                // Das Gelände liegt ganz draußen.
+                None => light.cuboids_mesh(&boxes, None),
+            },
+        };
         let mut mesh = commands.spawn((
             Name::new(name),
-            Mesh3d(meshes.add(cuboids_mesh(&boxes))),
+            Mesh3d(meshes.add(shape)),
             MeshMaterial3d(material),
             part,
             visibility,
@@ -582,6 +626,7 @@ mod tests {
                 covers: false,
                 levels: Vec::new(),
             },
+            None,
         );
         world.flush();
         (world, gb, cut, materials)

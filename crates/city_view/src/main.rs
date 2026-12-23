@@ -38,6 +38,7 @@ mod graybox;
 mod hud;
 mod intent_log;
 mod keys;
+mod light;
 mod locks;
 mod measure;
 mod player;
@@ -442,8 +443,8 @@ fn main() -> ExitCode {
         // Radeon 890M; für die Graubox reicht die Auflösung.
         .insert_resource(DirectionalLightShadowMap { size: 2048 })
         .insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.85, 0.90, 1.0),
-            brightness: 500.0,
+            color: light::AMBIENT_COLOR,
+            brightness: light::AMBIENT_BRIGHTNESS,
             ..default()
         })
         .insert_resource(Sim(sim))
@@ -542,6 +543,7 @@ fn setup(
             covers: start.args.covers,
             levels: Vec::new(),
         },
+        None,
     );
     let doors = doors::Doors::new(def, layout, &gb);
     doors::spawn(&mut commands, &mut meshes, &mut materials, doors, &cut);
