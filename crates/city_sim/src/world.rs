@@ -521,6 +521,14 @@ impl SimWorld {
         self.world.get::<Body>(entity)
     }
 
+    /// Körper, den der Agent `id` beim Aufstufen am Slot bekäme, solange er in
+    /// LOD 2 ruht: der laufenden Interaktion, am Warteplatz oder beim Warten auf
+    /// Mitakteure. Sonst `None`, auch wenn er schon einen Körper hat, ohne Slot
+    /// und ohne Navigation. Für die Darstellung.
+    pub fn resting_body(&self, id: AgentId) -> Option<Body> {
+        crate::nav::lod::resting_body(&self.world, id)
+    }
+
     /// Hebt den Agenten `id` in LOD 0: `LodLevel::Full` mit [`Body`] am Slot
     /// seiner laufenden Interaktion, sonst am Standpunkt. Die LOD-Zuweisung
     /// lässt ihn dort, auch ohne Fokus. Ein Körper, den er schon hat, bleibt
