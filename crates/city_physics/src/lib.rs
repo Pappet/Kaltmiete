@@ -79,6 +79,33 @@ pub fn static_compound(
     )
 }
 
+/// Quader von `min` bis `max` (Meter, Welt), der sich an- und abschalten lässt
+/// ([`set_blocking`]). Anfangs ist er aus.
+///
+/// Aus steht er nicht in Avians Suchbaum. Alle anderen Abfragen rechnen dann
+/// bitgleich, als gäbe es ihn nicht. Leere Kollisionsschichten sichern das nicht: Mit
+/// ihnen bleibt er im Baum, und dessen Aufbau kann bei Gleichstand entscheiden,
+/// welche Fläche zuerst zählt.
+pub fn switchable_cuboid(min: Vec3, max: Vec3) -> impl Bundle {
+    let (collider, at) = static_cuboid(min, max);
+    (
+        avian3d::prelude::RigidBody::Static,
+        collider,
+        at,
+        avian3d::prelude::ColliderDisabled,
+    )
+}
+
+/// Schaltet einen [`switchable_cuboid`]. Das gilt sofort für die nächste Abfrage,
+/// ohne einen Physikschritt dazwischen.
+pub fn set_blocking(body: &mut EntityCommands, on: bool) {
+    if on {
+        body.remove::<avian3d::prelude::ColliderDisabled>();
+    } else {
+        body.insert(avian3d::prelude::ColliderDisabled);
+    }
+}
+
 /// Erster Treffer eines Strahls: der Körper und der Punkt auf ihm (Welt).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RayHit {
@@ -178,7 +205,8 @@ fn apply_collider_gizmos(show: Res<ColliderGizmos>, mut store: ResMut<GizmoConfi
 pub mod prelude {
     pub use super::{
         CityPhysicsDebugPlugin, CityPhysicsPlugin, ColliderGizmo, ColliderGizmoSet, ColliderGizmos,
-        RayHit, first_hit, static_compound, static_cuboid, static_ramp, walk,
+        RayHit, first_hit, set_blocking, static_compound, static_cuboid, static_ramp,
+        switchable_cuboid, walk,
     };
     pub use avian3d::prelude::{
         Collider, MoveAndSlide, RigidBody, SpatialQuery, SpatialQueryFilter,
@@ -401,5 +429,47 @@ mod tests {
         assert!(hit.point.distance(Vec3::X) <= MM, "{}", hit.point);
         assert_eq!(ray(1.3, 2.0).map(|h| h.body), Some(bed));
         assert_eq!(ray(0.0, 0.9), None, "außer Reichweite");
+    }
+
+    /// Ein schaltbarer Quader beginnt aus und steht dann nicht im Suchbaum. Umschalten
+    /// gilt für den nächsten Strahl, ohne einen Frame dazwischen, auch gleich nach dem
+    /// Erzeugen und ohne dass er je an war.
+    #[test]
+    fn switchable_cuboid_leaves_the_tree() {
+        for frames in [0, 3] {
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                TransformPlugin,
+                bevy::asset::AssetPlugin::default(),
+                bevy::mesh::MeshPlugin,
+                CityPhysicsPlugin,
+            ));
+            app.finish();
+            app.cleanup();
+            let cuboid = switchable_cuboid(Vec3::new(5.0, -1.0, -1.0), Vec3::new(5.2, 1.0, 1.0));
+            let body = app.world_mut().spawn(cuboid).id();
+            for _ in 0..frames {
+                app.update();
+            }
+            let mut state =
+                bevy::ecs::system::SystemState::<prelude::SpatialQuery>::new(app.world_mut());
+            let mut check = |app: &mut App, on: bool| {
+                let trees = app
+                    .world()
+                    .resource::<avian3d::collider_tree::ColliderTrees>();
+                let entries: usize = trees.iter_trees().map(|t| t.proxies.len()).sum();
+                assert_eq!(entries, usize::from(on), "nach {frames} Frames");
+                let query = state.get(app.world()).unwrap();
+                let hit = first_hit(&query, Vec3::X * 4.0, Dir3::X, 2.0);
+                assert_eq!(hit.map(|h| h.body), on.then_some(body), "{frames} Frames");
+            };
+            check(&mut app, false);
+            for on in [true, false, true] {
+                set_blocking(&mut app.world_mut().commands().entity(body), on);
+                app.world_mut().flush();
+                check(&mut app, on);
+            }
+        }
     }
 }

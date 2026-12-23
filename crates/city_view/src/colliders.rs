@@ -19,6 +19,7 @@ use city_physics::prelude::*;
 
 use crate::furniture::FurnitureView;
 use crate::graybox::{self, Cuboid, ViewCut};
+use crate::locks;
 
 /// Was die Ansicht gemeinsam ein- und ausblendet. Die Physik unterscheidet
 /// die Schichten nicht, alle Körper sind statisch.
@@ -109,9 +110,16 @@ pub fn group(descs: &[ColliderDesc]) -> BTreeMap<BodyKey, Vec<&ColliderDesc>> {
     out
 }
 
-/// Alles, woran der Spieler stößt: Häuser, Möbel und Gelände. Das Spiel und
-/// die Lauf-Tests rufen beide nur diese Funktion auf.
+/// Alles, woran der Spieler stößt: Häuser, Möbel, Gelände und die Flächen für
+/// gesperrte Türen (anfangs aus, [`locks`]). Das Spiel und die Lauf-Tests rufen beide
+/// nur diese Funktion auf.
 pub fn spawn_all(commands: &mut Commands, gb: &Graybox, furn: &Furnishing) {
+    spawn_solid(commands, gb, furn);
+    locks::spawn(commands, gb);
+}
+
+/// Was immer im Weg steht: [`spawn_all`] ohne die Flächen.
+pub fn spawn_solid(commands: &mut Commands, gb: &Graybox, furn: &Furnishing) {
     spawn(commands, &city_graybox::colliders(gb, furn));
     spawn_ground(commands, &graybox::ground_boxes(gb));
 }

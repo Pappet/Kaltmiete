@@ -204,7 +204,7 @@ type MainWindow<'w, 's> =
 /// `Tab`: Beobachter und Spieler wechseln. In First-Person sind Decken, Möbel
 /// und alle Stockwerke zu sehen, denn ihre Kollider sind immer da.
 #[allow(clippy::too_many_arguments)]
-fn toggle(
+pub fn toggle(
     keys: Res<ButtonInput<KeyCode>>,
     mut mode: ResMut<ViewMode>,
     mut player: ResMut<Player>,

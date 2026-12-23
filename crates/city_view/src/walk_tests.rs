@@ -27,6 +27,7 @@ use city_physics::prelude::walk::{
 };
 use city_physics::prelude::*;
 
+use crate::locks::LockFace;
 use crate::{args, colliders, graybox, player};
 
 mod stairs;
@@ -104,6 +105,11 @@ impl Mini {
     }
 
     fn with(cfg: WalkConfig) -> Self {
+        Self::build(cfg, true)
+    }
+
+    /// `faces`: mit den Flächen für gesperrte Türen, wie im Spiel.
+    fn build(cfg: WalkConfig, faces: bool) -> Self {
         let reg = registry();
         let def = reg.district("mini").unwrap();
         let layout = reg.district_layout("mini").unwrap();
@@ -119,7 +125,14 @@ impl Mini {
         let mut app = physics_app();
         app.finish();
         app.cleanup();
-        spawn_mini(&mut app, &gb, &furn);
+        if faces {
+            spawn_mini(&mut app, &gb, &furn);
+        } else {
+            // Nicht erst erzeugen und löschen: Beim Löschen trägt Avian einen
+            // abgeschalteten Kollider kurz in den Suchbaum ein.
+            colliders::spawn_solid(&mut app.world_mut().commands(), &gb, &furn);
+            app.world_mut().flush();
+        }
         let mut ray = SystemState::<SpatialQuery>::new(app.world_mut());
         let door = gb.openings[0].center();
         let probe = Vec3::new(door.x, door.y + 1.0, door.z);
@@ -802,6 +815,74 @@ fn mini_startpunkt() {
         s.floor == 0 && s.rect.contains_point(x, z)
     });
     assert_eq!(flat.unwrap().key, "a_flat_2_room");
+}
+
+/// Offene Sperren ändern nichts: Mit und ohne ihre Flächen ist jeder Schritt eines
+/// Irrlaufs bitgleich.
+#[test]
+fn offene_sperren_bitgleich() {
+    let mut worlds = [true, false].map(|faces| Mini::build(WalkConfig::default(), faces));
+    let [with, without] = [0, 1].map(|i| {
+        let world = worlds[i].app.world_mut();
+        world.query::<&LockFace>().iter(world).count()
+    });
+    assert_eq!((with, without), (worlds[0].gb.openings.len(), 0));
+    let tiles = Tiles::new(&worlds[0].nav);
+    let (mut steps, mut other) = (0_u32, 0_u32);
+    for space in worlds[0].spaces.clone() {
+        let start = vec3(middle(&tiles, &space)) + Vec3::Y * 0.06;
+        let mut seed = splitmix64(u64::from(space.place.raw()));
+        let mut state = WalkState::at(start);
+        for _ in 0..60 {
+            seed = splitmix64(seed);
+            let wish = Quat::from_rotation_y(((seed % 360) as f32).to_radians()) * Vec3::X;
+            for _ in 0..16 + (seed >> 40) % 80 {
+                let mut without = state;
+                worlds[0].step(&mut state, wish, (seed >> 32) & 1 == 1);
+                worlds[1].step(&mut without, wish, (seed >> 32) & 1 == 1);
+                steps += 1;
+                other += u32::from(state != without);
+            }
+        }
+    }
+    assert!(steps > 200_000, "{steps}");
+    assert_eq!(other, 0, "von {steps} Schritten");
+}
+
+/// Wegpunkte durch die Orte `keys`, die nacheinander aneinander grenzen, bis `goal`
+/// (Grundriss, auf die nächste begehbare Stelle gelegt).
+pub fn route(keys: &[&str], goal: Vec3) -> Vec<Vec3> {
+    let reg = registry();
+    let (def, layout) = (reg.district("mini"), reg.district_layout("mini"));
+    let (gb, furn) = city_graybox::furnish_registry(&reg, "mini").unwrap();
+    let (def, layout) = (def.unwrap(), layout.unwrap());
+    let nav = city_graybox::nav_input(def, layout, &gb, &furn);
+    let (spaces, _) = city_graybox::spaces(def, layout);
+    let tiles = Tiles::new(&nav);
+    let place = |key: &str| layout.place_id(key).unwrap();
+    let tile = |key: &str| TileId(place(key).raw());
+    let first = spaces.iter().find(|s| s.key == keys[0]).unwrap();
+    let mut at = middle(&tiles, first);
+    let mut path = vec![vec3(at)];
+    for pair in keys.windows(2) {
+        let [from, to] = [place(pair[0]), place(pair[1])];
+        let portal = nav
+            .portals
+            .iter()
+            .find(|p| [p.a, p.b] == [from, to] || [p.a, p.b] == [to, from]);
+        let mut points: Vec<_> = portal.unwrap().points.iter().map(nav_point_world).collect();
+        if portal.unwrap().a != from {
+            points.reverse();
+        }
+        path.extend(tiles.path(tile(pair[0]), at, points[0]));
+        path.extend(points.iter().map(|&p| vec3(p)));
+        at = points[points.len() - 1];
+    }
+    let last = tile(keys[keys.len() - 1]);
+    let goal = city_nav::Vec3::new(goal.x, goal.y, goal.z);
+    let goal = GridBackend.nearest_walkable(&tiles.0[&last], goal).unwrap();
+    path.extend(tiles.path(last, at, goal));
+    path
 }
 
 /// Irrlauf: In jedem Ort wechselt ein Spieler zufällig die Richtung und läuft
