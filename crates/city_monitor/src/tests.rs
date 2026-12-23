@@ -3,13 +3,14 @@ use crate::economy::{Scope, economy_view};
 use crate::history::{FlowKind, History, SAMPLE_MINUTES, TaskBar};
 use crate::setup::build_world;
 use crate::views::*;
+use crate::warnings::{WarningKind, conditions, warning_rows};
 use city_content::{Registry, ScenarioDef, ScenarioIntent};
-use city_core::{ObjectId, SimTime, TimeScale, Weekday};
+use city_core::{Money, ObjectId, SimTime, TimeScale, Weekday};
 use city_sim::ai::LOG_CAPACITY;
 use city_sim::maintenance::MaintenanceEventKind;
 use city_sim::{
-    ABORT_PENALTY, AbortReason, BlockHardness, BlockKind, DayPlan, LodLevel, NavStats, PlanBlock,
-    SimWorld, Stuck, StuckKind,
+    ABORT_PENALTY, AbortReason, AccountId, BlockHardness, BlockKind, DayPlan, LodLevel, NavStats,
+    PlanBlock, SimWorld, Stuck, StuckKind,
 };
 use std::path::PathBuf;
 
@@ -265,8 +266,9 @@ fn history_is_complete_beyond_the_ring_buffer() {
 }
 
 /// Der Monitor beobachtet nur: gleicher Hash wie ein Lauf ohne Monitor, auch
-/// über einen Zahltag, mit Mängeln und mit allen Ansichten nach jedem
-/// Abschnitt.
+/// über einen Zahltag, mit Mängeln, mit einer Warnung und mit allen Ansichten
+/// nach jedem Abschnitt. Den Lauf mit einem alten Mangel vergleicht
+/// `neglected_defect_warns_from_day_four`.
 #[test]
 fn monitor_does_not_change_the_simulation() {
     let (registry, mut watched) = buildings::broken_heating(1, None);
@@ -289,6 +291,8 @@ fn monitor_does_not_change_the_simulation() {
         chain_rows(&watched, &registry, &history, Some(&units[0].key), 0..1);
         temperature_series(&history, units[0].rooms[0].place, end.day());
         outside_series(&history, end.day());
+        conditions(&watched, &history);
+        warning_rows(&watched, &registry, &history.warnings, None);
         plain.run_until(end, true);
         assert_eq!(watched.state_hash(), plain.state_hash(), "{end}");
         // Ein zweiter Mangel mitten im Lauf, in beiden Welten.
@@ -297,7 +301,22 @@ fn monitor_does_not_change_the_simulation() {
             assert!(watched.fail_object_for_test(faucet));
             assert!(plain.fail_object_for_test(faucet));
         }
+        // Ab Tag 2 fehlt das Gegenstück einer Buchung, in beiden Welten.
+        if end == SimTime::at(1, 0, 0) {
+            let bakery = AccountId::Business("mini/bakery".into());
+            for sim in [&mut watched, &mut plain] {
+                sim.inject_unbalanced_booking(&bakery, Money::from_cents(500))
+                    .unwrap();
+            }
+        }
     }
+    let warnings = warning_rows(&watched, &registry, &history.warnings, None);
+    let [warning] = warnings.as_slice() else {
+        panic!("{warnings:#?}");
+    };
+    assert_eq!(warning.kind, WarningKind::MoneyNotConserved);
+    assert_eq!(warning.raised, SimTime::at(1, 0, 10));
+    assert_eq!(warning.ended, None);
     // Der Zahltag lag im letzten Abschnitt.
     let payday = history.money[&7].flows.keys();
     assert!(payday.map(|k| &k.kind).any(|k| *k == FlowKind::Pension));
