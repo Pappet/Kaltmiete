@@ -6,7 +6,7 @@
 //! keine Tür einsperrt.
 
 use bevy_ecs::world::World;
-use city_content::{AccessContext, DistrictDef, DistrictLayout, Occupancy};
+use city_content::{AccessContext, DistrictDef, DistrictLayout};
 use city_core::PlaceId;
 use std::collections::BTreeSet;
 
@@ -64,9 +64,8 @@ pub fn door_blocked(
 
 /// Erster Raum der Startwohnung des Spielers.
 pub fn player_home(def: &DistrictDef, layout: &DistrictLayout) -> Option<PlaceId> {
-    let units = def.buildings.iter().flat_map(|b| &b.units);
-    let mut homes = units.filter(|u| u.occupancy == Some(Occupancy::Player));
-    layout.place_id(&homes.next()?.rooms.first()?.id)
+    let (_, unit) = def.player_unit()?;
+    layout.place_id(&unit.rooms.first()?.id)
 }
 
 #[cfg(test)]
