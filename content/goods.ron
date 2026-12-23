@@ -2,8 +2,9 @@
 // `gains` wirkt beim Verzehr (`ConsumeTag`), nicht beim Kauf.
 // `unpaid_goods` und `paid_goods` sind keine Content-Tags, sie folgen aus dem
 // Status eines Postens (unbezahlt in der Tasche bzw. eigene Ware).
-// Felder für 2.15 (Größe, Pfand, Rest nach Verbrauch, Modell) kommen mit
-// Standardwerten dazu.
+// `size` (Issue #79): Small und Medium passen in Tasche oder Hand (Volumen 1
+// und 2), Large nur in eine Hand, Bulky nur in beide Hände. Ohne `size` ist
+// die Ware Portionsware: nur in Tasche oder Objekt, ohne Volumen.
 GoodsFile(
     goods: [
         Good(
@@ -14,6 +15,7 @@ GoodsFile(
             price: 350,          // 3,50 €
             purchase_price: 120, // Großhandel (Lieferung, Zutaten; 2.5)
             gains: { "hunger": 35 },
+            size: Some(Medium),
         ),
         Good(
             id: "breakfast",
@@ -22,6 +24,7 @@ GoodsFile(
             price: 380,
             purchase_price: 140,
             gains: { "hunger": 55, "thirst": 20 },
+            size: Some(Small),
         ),
         Good(
             id: "snack",
@@ -30,11 +33,14 @@ GoodsFile(
             price: 300,
             purchase_price: 110,
             gains: { "hunger": 35, "thirst": 35 },
+            size: Some(Small),
         ),
         // Vorrat für das Kochen (Issue #52, 2.6): eine Portion ist eine
         // gekochte Mahlzeit. `ingredient` verbraucht `stove.cook`, `pantry`
         // darf in den Kühlschrank. Nie `food`: roh gegessen wird sie nicht.
         // Preis 2,50 € (O1): Kochen (Hunger +65) ist billiger als Brot.
+        // Ohne `size`: Ein Wocheneinkauf hätte sonst keinen Platz in der Tasche
+        // (#79; ebenso `food_parcel`).
         Good(
             id: "groceries",
             name: "Lebensmittel (Vorrat)",
@@ -75,6 +81,7 @@ GoodsFile(
             price: 800,
             purchase_price: 450,
             gains: {},
+            size: Some(Medium),
         ),
     ],
 )

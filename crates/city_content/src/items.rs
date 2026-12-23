@@ -218,6 +218,27 @@ mod tests {
         assert!(plain.model.is_none());
     }
 
+    /// Größen des ausgelieferten Contents (Größentabelle im Projektplan).
+    #[test]
+    fn shipped_goods_have_their_sizes() {
+        use ItemSize::{Medium, Small};
+        let sizes: Vec<_> = fixture()
+            .goods
+            .values()
+            .map(|g| (g.id.clone(), g.size))
+            .collect();
+        let expected = [
+            ("bread", Some(Medium)),
+            ("breakfast", Some(Small)),
+            ("food_parcel", None),
+            ("groceries", None),
+            ("snack", Some(Small)),
+            ("spare_parts", Some(Medium)),
+            ("tools", None),
+        ];
+        assert_eq!(sizes, expected.map(|(id, size)| (id.to_owned(), size)));
+    }
+
     /// Abnahme #79: Ein Kreis wird einmal gemeldet, mit der ganzen Kette ab
     /// dem kleinsten Namen; eine Kette, die in ihn hineinführt, meldet
     /// nichts.

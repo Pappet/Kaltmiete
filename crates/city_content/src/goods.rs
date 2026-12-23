@@ -809,8 +809,8 @@ mod tests {
             "ReceiveGoods: per_member für `test_parcel` muss mindestens 1 sein",
         );
         only(
-            &with("pantry.store", receive("snack", 3)),
-            "ReceiveGoods: `snack` steht im Sortiment von `kiosk`",
+            &with("pantry.store", receive("groceries", 3)),
+            "ReceiveGoods: `groceries` steht im Sortiment von `kiosk`",
         );
         // Waren-Effekte werben keine Bedürfnisse.
         let mut reg = with("pantry.store", receive("test_parcel", 12));
