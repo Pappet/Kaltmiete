@@ -116,7 +116,7 @@ Grafikkarten zählen nur die Verhältnisse, und auch die nur grob.
 
 - Tageslicht und festes Licht liegen im Rauschen der Messung.
 - Beide lesen je Bildpunkt eine Textur mehr als vor dem Umbau. Auf Lavapipe kostet
-  das etwa 5 bis 15 % der Bildrate, auf einer Grafikkarte vermutlich fast nichts.
+  das etwa 5 bis 20 % der Bildrate, auf einer Grafikkarte vermutlich fast nichts.
   Belegt ist das erst mit einer Messung auf Peters Rechnern: `--messen licht`.
 - Auf der CPU kostet das Licht je Bild rund 0,25 ms bei voller Optimierung (Raumlicht,
   Sonne, Vergleich mit dem letzten Stand). Kommt ein Neumalen der Textur dazu, sind

@@ -41,7 +41,7 @@ use crate::agents::{AgentsPlugin, Capsules};
 use crate::args::Args;
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim};
 use crate::camera::{CamPoint, FlyCam, named_points};
-use crate::daylight::DaylightPlugin;
+use crate::daylight::{DaylightPlugin, LightMode};
 use crate::doors::{DoorsPlugin, Leaf};
 use crate::furniture::Furniture;
 use crate::graybox::{GrayPart, Look, ViewCut, segment_hits_box};
@@ -386,6 +386,8 @@ impl Studio {
         .insert_resource(ClearColor(crate::daylight::SKY_DAY))
         .insert_resource(ambient)
         .init_resource::<Captured>()
+        // Hier leuchtet nur die Textur, ohne Sonne wirft auch nichts Schatten.
+        .insert_resource(LightMode::Fixed)
         .add_systems(Update, graybox::apply_cut);
 
         let reg = registry();
