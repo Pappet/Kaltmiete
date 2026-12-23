@@ -1,0 +1,328 @@
+//! Wahl und Abbruch in der Bruchbude von `mini`.
+
+use super::super::tests::{START, pose, registry, stand_in, with_player};
+use super::*;
+use crate::components::Needs;
+use crate::goods::Items;
+use crate::objects::{ActiveInteraction, ObjectState};
+use crate::population::object_id;
+use crate::tasks::TaskPenalties;
+use city_core::rules::Condition;
+use city_core::{Intent, Vec3};
+
+/// Dienstagmittag: Läden offen, Bewohner unterwegs.
+const NOON: SimTime = SimTime::at(1, 12, 0);
+
+fn obj(key: &str) -> ObjectId {
+    object_id("mini", key)
+}
+
+fn choose(sim: &mut SimWorld, at: SimTime, object: ObjectId, interaction: &str) {
+    let intent = Intent::ChooseInteraction {
+        object,
+        interaction: interaction.into(),
+    };
+    sim.push_intent(at, intent).unwrap();
+}
+
+fn abort_at(sim: &mut SimWorld, at: SimTime) {
+    sim.push_intent(at, Intent::AbortInteraction).unwrap();
+}
+
+fn kinds(sim: &mut SimWorld) -> Vec<PlayerEventKind> {
+    let events = sim.drain_player_events();
+    events.into_iter().map(|e| e.kind).collect()
+}
+
+/// Wählt jetzt und liefert die Antwort.
+fn answer(sim: &mut SimWorld, object: ObjectId, interaction: &str) -> PlayerEventKind {
+    choose(sim, sim.now(), object, interaction);
+    sim.step();
+    let mut events = sim.drain_player_events();
+    assert_eq!(events.len(), 1, "genau eine Antwort: {events:?}");
+    let event = events.remove(0);
+    assert_eq!(
+        (event.object, event.interaction.as_str()),
+        (object, interaction)
+    );
+    event.kind
+}
+
+/// Beginnt eine Interaktion und liefert ihr Ende.
+fn start(sim: &mut SimWorld, object: ObjectId, interaction: &str) -> SimTime {
+    match answer(sim, object, interaction) {
+        PlayerEventKind::Started { ends_at } => ends_at,
+        other => panic!("`{interaction}`: {other:?}"),
+    }
+}
+
+fn at_noon() -> (SimWorld, Entity) {
+    let (mut sim, player) = with_player(&registry(), &START);
+    sim.run_until(NOON, true);
+    (sim, player)
+}
+
+fn slots_used(sim: &SimWorld, object: ObjectId) -> usize {
+    let entity = sim.world().resource::<ObjectIndex>().0[&object];
+    let state = sim.world().get::<ObjectState>(entity).unwrap();
+    state.occupied_slots.len()
+}
+
+/// Zutat holen und kochen: dieselbe Wirkung wie bei Bewohnern, eine Portion
+/// weniger.
+#[test]
+fn kochen_mit_zutat() {
+    let (mut sim, player) = at_noon();
+    let (fridge, stove) = (obj("a_flat_2_fridge"), obj("a_flat_2_stove"));
+    assert!(matches!(
+        answer(&mut sim, stove, "stove.cook"),
+        PlayerEventKind::Rejected(InteractionError::Goods(_))
+    ));
+    let end = start(&mut sim, fridge, "pantry.take");
+    sim.run_until(end + 1, true);
+    assert_eq!(kinds(&mut sim), [PlayerEventKind::Finished]);
+    let before = sim.needs_now(player).unwrap().values["hunger"];
+    let end = start(&mut sim, stove, "stove.cook");
+    sim.run_until(end + 1, true);
+    assert_eq!(kinds(&mut sim), [PlayerEventKind::Finished]);
+    let gain = sim.needs_now(player).unwrap().values["hunger"] - before;
+    assert!((60.0..=65.0).contains(&gain), "Hunger +{gain}");
+    let items = sim.world().resource::<Items>();
+    assert_eq!(items.carried_by(sim.player().unwrap()).count(), 0);
+    let left: u32 = items.in_object(fridge).map(|(_, i)| i.qty).sum();
+    assert_eq!(left, 5);
+    assert_eq!(slots_used(&sim, stove), 0);
+}
+
+/// Abbruch im Schlaf: Erholung anteilig, kein Abschluss, Bett frei, kein Malus.
+#[test]
+fn abbruch_wirkt_anteilig() {
+    let (mut sim, player) = at_noon();
+    let bed = obj("a_flat_2_bed");
+    sim.world_mut()
+        .get_mut::<Needs>(player)
+        .unwrap()
+        .values
+        .extend([("energy".to_owned(), 20.0), ("comfort".to_owned(), 30.0)]);
+    let before = sim.needs_now(player).unwrap().values;
+    start(&mut sim, bed, "bed.sleep");
+    let wake = sim.now() + 2 * SimTime::TICKS_PER_HOUR;
+    abort_at(&mut sim, wake);
+    sim.run_until(wake + 1, true);
+    assert_eq!(
+        kinds(&mut sim),
+        [PlayerEventKind::Aborted(AbortReason::PlayerAborted)]
+    );
+    let after = sim.needs_now(player).unwrap().values;
+    // +12 je Stunde im Schlaf, −4 Abbau.
+    let gain = after["energy"] - before["energy"];
+    assert!((15.0..=17.0).contains(&gain), "Energie +{gain}");
+    assert!(after["comfort"] <= before["comfort"], "Abschlusswirkung");
+    assert_eq!(slots_used(&sim, bed), 0);
+    let world = sim.world();
+    assert!(world.get::<CurrentTask>(player).is_none());
+    assert!(world.get::<ActiveInteraction>(player).is_none());
+    assert!(world.get::<TaskPenalties>(player).is_none());
+
+    // Ohne laufende Interaktion ohne Wirkung und ohne Antwort.
+    abort_at(&mut sim, wake + 5);
+    sim.run_until(wake + 6, true);
+    assert_eq!(kinds(&mut sim), []);
+}
+
+/// Jede Ablehnung nennt ihren Grund und ändert nichts.
+#[test]
+fn ablehnungen_mit_grund() {
+    use PlayerEventKind::Rejected;
+    let (mut sim, player) = at_noon();
+    let toilet = obj("a_flat_2_toilet");
+    let bed = obj("a_flat_2_bed");
+    let id = sim.player().unwrap();
+    assert_eq!(
+        answer(&mut sim, ObjectId(1), "bed.sleep"),
+        Rejected(InteractionError::ObjectNotFound)
+    );
+    assert_eq!(
+        answer(&mut sim, obj("kiosk_counter_1"), "checkout.pay"),
+        Rejected(InteractionError::OutOfReach)
+    );
+    assert!(matches!(
+        answer(&mut sim, bed, "stove.cook"),
+        Rejected(InteractionError::InteractionNotOffered { .. })
+    ));
+    assert!(matches!(
+        answer(&mut sim, obj("a_flat_2_radiator"), "repair.radiator"),
+        Rejected(InteractionError::ModeNotAllowed { .. })
+    ));
+    assert!(sim.world().get::<CurrentTask>(player).is_none());
+
+    // Beschäftigt: Die neue Wahl ersetzt die laufende nicht.
+    let end = start(&mut sim, bed, "bed.sleep");
+    assert_eq!(
+        answer(&mut sim, bed, "bed.sleep"),
+        Rejected(InteractionError::AgentBusy(id))
+    );
+    let active = sim.world().get::<ActiveInteraction>(player).unwrap();
+    assert_eq!(active.ends_at, end);
+    let now = sim.now();
+    abort_at(&mut sim, now);
+    sim.step();
+    kinds(&mut sim);
+
+    // Defekt.
+    assert!(sim.set_object_flag(bed, "broken", true));
+    assert_eq!(
+        answer(&mut sim, bed, "bed.sleep"),
+        Rejected(InteractionError::ConditionFailed(Condition::NotObjectFlag(
+            "broken".into()
+        )))
+    );
+
+    // Von jemand anderem belegt.
+    stand_in(&mut sim, "a_flat_2_bath");
+    let entity = sim.world().resource::<ObjectIndex>().0[&toilet];
+    let mut state = sim.world_mut().get_mut::<ObjectState>(entity).unwrap();
+    state.occupied_slots.insert("use".into(), AgentId(7));
+    assert_eq!(
+        answer(&mut sim, toilet, "toilet.use"),
+        Rejected(InteractionError::SlotOccupied {
+            slot: "use".into(),
+            by: AgentId(7)
+        })
+    );
+}
+
+/// Der Zugang gilt wie für Bewohner: nichts in fremden Wohnungen und
+/// Personalräumen, im Laden nur zu Öffnungszeiten, auch wer schon drin steht.
+#[test]
+fn zugang_wie_bewohner() {
+    let (mut sim, _) = at_noon();
+    let closed = PlayerEventKind::Rejected(InteractionError::RoomInaccessible);
+    stand_in(&mut sim, "a_flat_1_bath");
+    assert_eq!(
+        answer(&mut sim, obj("a_flat_1_toilet"), "toilet.use"),
+        closed
+    );
+    stand_in(&mut sim, "bakery_staff_room");
+    let table = obj("bakery_staff_table");
+    assert_eq!(answer(&mut sim, table, "staff.meal"), closed);
+
+    stand_in(&mut sim, "kiosk_shop");
+    let table = object_with(&sim, "kiosk_shop", "standing_table");
+    let open = answer(&mut sim, table, "food.eat_out");
+    assert_ne!(open, closed, "mittags offen, es fehlt nur die Ware");
+    sim.run_until(SimTime::at(2, 1, 0), true);
+    assert_eq!(answer(&mut sim, table, "food.eat_out"), closed);
+}
+
+/// Objekt des Typs `type_id` im Raum `key`.
+fn object_with(sim: &SimWorld, key: &str, type_id: &str) -> ObjectId {
+    let world = sim.world();
+    let place = world.resource::<PlaceIndex>().place_id(key).unwrap();
+    let mut objects = world.resource::<ObjectIndex>().0.values();
+    let found = objects.find_map(|&e| {
+        let o = world.get::<SmartObject>(e)?;
+        (o.place == place && o.type_id == type_id).then_some(o.id)
+    });
+    found.unwrap_or_else(|| panic!("kein `{type_id}` in `{key}`"))
+}
+
+/// Eingangsreihenfolge im selben Tick, auch im Tick des Endes: Was dort endet,
+/// ist fertig, der Abbruch findet nichts, die neue Wahl gilt.
+#[test]
+fn reihenfolge_im_tick() {
+    use PlayerEventKind::{Aborted, Finished, Started};
+    let (mut sim, _) = at_noon();
+    let faucet = obj("a_flat_2_faucet");
+    start(&mut sim, faucet, "faucet.drink");
+    let now = sim.now();
+    abort_at(&mut sim, now);
+    choose(&mut sim, now, faucet, "faucet.wash_hands");
+    sim.step();
+    let got = kinds(&mut sim);
+    let [Aborted(AbortReason::PlayerAborted), Started { ends_at }] = got[..] else {
+        panic!("{got:?}");
+    };
+
+    abort_at(&mut sim, ends_at);
+    choose(&mut sim, ends_at, faucet, "faucet.drink");
+    sim.run_until(ends_at + 1, true);
+    let got = kinds(&mut sim);
+    assert!(matches!(got[..], [Finished, Started { .. }]), "{got:?}");
+
+    // Umgekehrt: erst wählen, dann abbrechen beendet die neue Wahl.
+    let now = sim.now();
+    abort_at(&mut sim, now);
+    choose(&mut sim, now, faucet, "faucet.drink");
+    abort_at(&mut sim, now);
+    sim.step();
+    let got = kinds(&mut sim);
+    assert!(
+        matches!(got[..], [Aborted(_), Started { .. }, Aborted(_)]),
+        "{got:?}"
+    );
+}
+
+/// Den Raum verlassen bricht ab, sich darin bewegen nicht.
+#[test]
+fn weggehen_bricht_ab() {
+    let (mut sim, player) = at_noon();
+    stand_in(&mut sim, "a_flat_2_room");
+    start(&mut sim, obj("a_flat_2_bed"), "bed.sleep");
+    let eye = sim.inputs().player_pose.unwrap().position;
+    pose(&mut sim, Vec3::new(eye.x + 1.0, eye.y, eye.z));
+    sim.step();
+    assert_eq!(kinds(&mut sim), []);
+    assert!(sim.world().get::<CurrentTask>(player).is_some());
+    stand_in(&mut sim, "a_stairs_0");
+    sim.step();
+    assert_eq!(
+        kinds(&mut sim),
+        [PlayerEventKind::Aborted(AbortReason::PlayerAborted)]
+    );
+    assert_eq!(slots_used(&sim, obj("a_flat_2_bed")), 0);
+}
+
+/// `player_options` sagt vorher, was eine Wahl ergäbe, und lässt aus, was es für
+/// Spieler nicht gibt.
+#[test]
+fn auswahl_sagt_antwort_voraus() {
+    let (mut sim, _) = at_noon();
+    let mut free = 0;
+    let mut blocked = 0;
+    let keys = ["bed", "stove", "fridge", "faucet", "radiator", "toilet"];
+    for key in keys {
+        let object = obj(&format!("a_flat_2_{key}"));
+        for option in sim.player_options(object) {
+            assert!(!option.interaction.starts_with("repair."));
+            let got = answer(&mut sim, object, &option.interaction);
+            match option.blocked {
+                None => {
+                    free += 1;
+                    assert!(matches!(got, PlayerEventKind::Started { .. }), "{got:?}");
+                    let now = sim.now();
+                    abort_at(&mut sim, now);
+                    sim.step();
+                    kinds(&mut sim);
+                }
+                Some(reason) => {
+                    blocked += 1;
+                    assert_eq!(got, PlayerEventKind::Rejected(reason));
+                }
+            }
+        }
+    }
+    assert!(free >= 4 && blocked >= 2, "{free} frei, {blocked} gesperrt");
+    assert_eq!(sim.player_options(ObjectId(1)), []);
+}
+
+/// Die Antworten sind Anzeige, kein Zustand.
+#[test]
+fn antworten_nicht_im_hash() {
+    let (mut sim, _) = at_noon();
+    choose(&mut sim, NOON, obj("a_flat_2_bed"), "bed.sleep");
+    sim.step();
+    let before = sim.state_hash();
+    assert_eq!(sim.drain_player_events().len(), 1);
+    assert_eq!(sim.state_hash(), before);
+}

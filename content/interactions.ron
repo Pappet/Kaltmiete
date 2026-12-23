@@ -67,8 +67,8 @@ InteractionsFile(
         ),
         // Kochen verbraucht eine Zutat (Issue #52, #61 Q6): eine Portion je
         // Person (O15), zuerst die Zutat des laufenden Tasks, dann andere
-        // getragene. Nur NPCs: `food.cook` (`tasks.ron`) holt die Zutat aus
-        // dem Kühlschrank. Den Spieler bedient `stove.cook_player`.
+        // getragene. Bewohner holen sie mit `food.cook` (`tasks.ron`) aus dem
+        // Kühlschrank, der Spieler wählt vorher selbst `pantry.take`.
         Interaction(
             id: "stove.cook",
             name: "Kochen und essen",
@@ -76,28 +76,10 @@ InteractionsFile(
             actors: [ Actor(slot: "cook", animation: "cook_stand") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Minutes(15), Minutes(30)),
-            modes: [Npc],
+            modes: [Npc, PlayerActive, PlayerAuto],
             interruptible: Priority(40),
             effects: [
                 ConsumeTag("ingredient"),
-                ChangeNeed("hunger", 65),
-                ChangeNeed("energy", -3),
-            ],
-            advertises: { "hunger": 65 },
-        ),
-        // Kochen für den Spieler ohne Zutat (Issue #52, O5): Der Spieler hat
-        // bis 4.1 keinen Haushalt, keine Kasse und keinen Vorrat. Fällt mit
-        // 4.1 weg.
-        Interaction(
-            id: "stove.cook_player",
-            name: "Kochen und essen",
-            tags: ["eat", "cook", "dinner"],
-            actors: [ Actor(slot: "cook", animation: "cook_stand") ],
-            conditions: [ NotObjectFlag("broken") ],
-            duration: Range(Minutes(15), Minutes(30)),
-            modes: [PlayerActive, PlayerAuto],
-            interruptible: Priority(40),
-            effects: [
                 ChangeNeed("hunger", 65),
                 ChangeNeed("energy", -3),
             ],
@@ -421,7 +403,7 @@ InteractionsFile(
             actors: [ Actor(slot: "use", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeOwnGoods("ingredient") ],
             advertises: {},

@@ -1623,10 +1623,10 @@ fn bread_is_not_counted_as_pantry() {
     );
 }
 
-/// Der Spieler kocht ohne Zutat über `stove.cook_player`; `stove.cook` ist
-/// nur für NPCs (Entwurf 3.4).
+/// Der Spieler kocht wie ein Bewohner mit einer Zutat: ohne geht es nicht, mit
+/// ihr wird genau eine verbraucht (vorher Entwurf 3.4, `stove.cook_player`).
 #[test]
-fn player_cooks_without_ingredient() {
+fn player_cooks_with_ingredient() {
     use crate::components::PlayerControlled;
     use crate::objects::{InteractionContext, InteractionError};
     let reg = registry();
@@ -1637,6 +1637,10 @@ fn player_cooks_without_ingredient() {
     sim.world_mut().entity_mut(player).insert(PlayerControlled);
     let known = home_known(&sim);
     sim.place_agent(player, living, known);
+    let household = HouseholdId(1);
+    sim.world_mut()
+        .entity_mut(player)
+        .insert(HouseholdMember(household));
     set_needs(&mut sim, player, &[("hunger", 15.0)]);
     let ctx = InteractionContext {
         mode: ExecutionMode::PlayerActive,
@@ -1644,27 +1648,41 @@ fn player_cooks_without_ingredient() {
         is_staff: false,
         from_queue: false,
     };
-    assert_eq!(
+    assert!(matches!(
         sim.start_interaction(player, stove, "stove.cook", ctx),
-        Err(InteractionError::ModeNotAllowed {
-            interaction: "stove.cook".into(),
-            mode: ExecutionMode::PlayerActive,
-        })
-    );
-    sim.start_interaction(player, stove, "stove.cook_player", ctx)
+        Err(InteractionError::Goods(_))
+    ));
+    let groceries = ItemChange::Create {
+        good: "groceries".into(),
+        qty: 2,
+        owner: Some(AccountId::Household(household)),
+        status: ItemStatus::Owned,
+        at: ItemLocation::Carried {
+            agent: AgentId(1),
+            slot: CarrySlot::Bag,
+        },
+        reason: CreateReason::Initial,
+    };
+    let mut items = sim.world_mut().resource_mut::<Items>();
+    items.apply(&[groceries]).unwrap();
+    sim.start_interaction(player, stove, "stove.cook", ctx)
         .unwrap();
     sim.run_until(sim.now() + SimTime::TICKS_PER_HOUR, true);
     let hunger = sim.world().get::<Needs>(player).unwrap().values["hunger"];
     assert!(hunger > 70.0, "Hunger {hunger}");
+    let items = sim.world().resource::<Items>();
     assert_eq!(
-        sim.world().resource::<Items>().counters().consumed.len(),
-        0,
-        "ohne Ware gekocht"
+        items
+            .carried_by(AgentId(1))
+            .map(|(_, i)| i.qty)
+            .sum::<u32>(),
+        1,
+        "genau eine Portion verbraucht"
     );
 }
 
-/// Der Kühlschrank bietet `pantry.take` an (B2), der Herd beide
-/// Kochvarianten.
+/// Der Kühlschrank bietet `pantry.take` an (B2), der Herd
+/// das Kochen mit Zutat.
 #[test]
 fn fridge_offers_pantry_take() {
     let reg = registry();
@@ -1676,7 +1694,7 @@ fn fridge_offers_pantry_take() {
     );
     let stove = &reg.objects["stove"].interactions;
     assert!(stove.iter().any(|i| i == "stove.cook"));
-    assert!(stove.iter().any(|i| i == "stove.cook_player"));
+    assert!(!stove.iter().any(|i| i == "stove.cook_player"));
 }
 
 /// Issue #88: Die vorberechneten Tabellen des `PlaceIndex` liefern dasselbe

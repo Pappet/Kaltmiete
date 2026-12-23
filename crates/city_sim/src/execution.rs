@@ -297,6 +297,8 @@ pub enum AbortReason {
     ShopClosing,
     /// Der Auftrag dieses Handwerker-Tasks wurde storniert (Issue #54).
     OrderCancelled,
+    /// Der Spieler hat abgebrochen oder den Raum verlassen (Notiz 0050).
+    PlayerAborted,
 }
 
 impl AbortReason {
@@ -315,6 +317,7 @@ impl AbortReason {
             AbortReason::InsufficientFunds => 9,
             AbortReason::ShopClosing => 10,
             AbortReason::OrderCancelled => 11,
+            AbortReason::PlayerAborted => 12,
         }
     }
 
@@ -332,6 +335,7 @@ impl AbortReason {
             AbortReason::InsufficientFunds => "Geld reicht nicht",
             AbortReason::ShopClosing => "Laden schließt",
             AbortReason::OrderCancelled => "Auftrag storniert",
+            AbortReason::PlayerAborted => "Vom Spieler abgebrochen",
         }
     }
 
@@ -354,11 +358,13 @@ impl AbortReason {
     /// - `InsufficientFunds`: ja; sonst stünde der Agent sofort wieder an
     ///   (Issue #49).
     /// - `ShopClosing`: nein, der Grund liegt beim Laden (Issue #49, #51).
+    /// - `PlayerAborted`: nein, der Spieler wollte es so.
     pub fn penalizes(self, phase: &TaskPhase) -> bool {
         match self {
-            AbortReason::Interrupted | AbortReason::ShopClosing | AbortReason::OrderCancelled => {
-                false
-            }
+            AbortReason::Interrupted
+            | AbortReason::ShopClosing
+            | AbortReason::OrderCancelled
+            | AbortReason::PlayerAborted => false,
             AbortReason::PartnerMissing => matches!(phase, TaskPhase::AwaitingPartners { .. }),
             AbortReason::Unreachable
             | AbortReason::SlotTaken
@@ -487,6 +493,7 @@ impl TaskEvents {
 
 pub(crate) fn emit(world: &mut World, agent: AgentId, task: &CurrentTask, kind: TaskEventKind) {
     let at = world.resource::<Clock>().now;
+    crate::player::note_task_event(world, agent, task, &kind);
     world.resource_mut::<TaskEvents>().push(TaskEvent {
         at,
         agent,
@@ -1520,6 +1527,7 @@ fn start_at_target(
         Some(&target.slot),
         InteractionContext {
             from_queue,
+            mode: crate::player::auto_mode(world, entity),
             ..InteractionContext::npc(true, task.is_staff)
         },
     )

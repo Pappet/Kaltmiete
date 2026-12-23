@@ -68,6 +68,18 @@ pub struct PlayerPose {
     pub pitch: f32,
 }
 
+/// Eine Eingabe des Spielers an seinen Agenten.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlayerCommand {
+    /// Interaktion an einem Objekt beginnen.
+    Choose {
+        object: ObjectId,
+        interaction: String,
+    },
+    /// Abbrechen, was gerade läuft.
+    Abort,
+}
+
 /// Zustand, der aus Intents entsteht. Gehört zum deterministischen Zustand
 /// (geht in den Hash), weil LOD-Zuweisung und Spieler-Aktionen davon abhängen.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
@@ -75,9 +87,10 @@ pub struct SimInputs {
     pub time_scale: TimeScale,
     pub player_pose: Option<PlayerPose>,
     pub focus: Option<Vec3>,
-    /// Gewählte Interaktionen des Spielers. Platzhalter, bis der Spieler-Agent
-    /// existiert (Umsetzungsplan, Aufgabe 4.2); bis dahin nur gesammelt.
-    pub pending_choices: Vec<(ObjectId, String)>,
+    /// Wahl und Abbruch des Spielers in der Reihenfolge des Eingangs.
+    /// `player::act` arbeitet sie im selben Tick ab; ohne Spieler-Agenten
+    /// bleiben sie liegen.
+    pub pending_choices: Vec<PlayerCommand>,
     /// Tick, zu dem zuletzt ein Intent angewendet wurde.
     pub last_intent_tick: Option<SimTime>,
 }
@@ -103,9 +116,18 @@ impl SimInputs {
             None => h.write_u64(0),
         }
         h.write_u64(self.pending_choices.len() as u64);
-        for (object, interaction) in &self.pending_choices {
-            h.write_u64(u64::from(object.raw()));
-            h.write_str(interaction);
+        for command in &self.pending_choices {
+            match command {
+                PlayerCommand::Choose {
+                    object,
+                    interaction,
+                } => {
+                    h.write_u64(u64::from(object.raw()));
+                    h.write_str(interaction);
+                }
+                // Größer als jede `ObjectId`.
+                PlayerCommand::Abort => h.write_u64(u64::MAX),
+            }
         }
         match self.last_intent_tick {
             Some(t) => {
@@ -150,7 +172,11 @@ pub fn apply_intents(
             Intent::ChooseInteraction {
                 object,
                 interaction,
-            } => inputs.pending_choices.push((object, interaction)),
+            } => inputs.pending_choices.push(PlayerCommand::Choose {
+                object,
+                interaction,
+            }),
+            Intent::AbortInteraction => inputs.pending_choices.push(PlayerCommand::Abort),
             Intent::SetTimeScale(scale) => inputs.time_scale = scale,
         }
     }

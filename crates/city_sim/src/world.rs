@@ -25,7 +25,6 @@ use crate::needs::{NeedRates, agent_rates, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionError, InteractionSchedule, ObjectCatalog, ObjectIndex,
     ObjectStart, ObjectState, ObjectsByPlace, SmartObject, active_gains, advance_interactions,
-    dispatch_player_interaction_intents,
 };
 #[cfg(test)]
 use crate::objects::{InteractionContext, start_interaction_in_world};
@@ -119,6 +118,7 @@ impl SimWorld {
         world.insert_resource(crate::business::Businesses::default());
         world.insert_resource(crate::business::BusinessSchedule::default());
         world.insert_resource(TaskEvents::default());
+        world.insert_resource(crate::player::PlayerEvents::default());
         world.insert_resource(Reservations::default());
         world.insert_resource(Queues::default());
         world.insert_resource(Joints::default());
@@ -197,11 +197,13 @@ impl SimWorld {
             // Die Sammelstelle der Warteschlangen schließt die Ausführung ab
             // (Issue #48): Ankünfte aus allen drei Pfaden (Aktionswahl,
             // Ankunft, Ende einer Interaktion) werden gemeinsam eingereiht.
+            // Der Spieler kommt nach dem Abschluss (Notiz 0050): Was in diesem
+            // Tick endet, ist fertig, bevor er abbricht oder neu wählt.
             // Danach rücken die Körper in LOD 0 auf diesen Tick vor.
             (
                 advance_tasks,
-                dispatch_player_interaction_intents,
                 advance_interactions,
+                crate::player::act,
                 settle_queues,
                 advance_bodies,
             )

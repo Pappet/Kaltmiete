@@ -252,7 +252,7 @@ impl InteractionContext {
 }
 
 /// Grund, warum eine Interaktion nicht gestartet werden darf.
-#[derive(Debug, Error, PartialEq)]
+#[derive(Clone, Debug, Error, PartialEq)]
 pub enum InteractionError {
     #[error("Objekt {0} existiert bereits")]
     DuplicateObjectId(ObjectId),
@@ -296,6 +296,9 @@ pub enum InteractionError {
     /// bezahlen, keine eigene Ware, kein Betrieb.
     #[error("Ware: {0}")]
     Goods(GoodsError),
+    /// Das Objekt steht nicht im Raum des Spielers (Notiz 0050).
+    #[error("Das Objekt ist nicht in diesem Raum")]
+    OutOfReach,
 }
 
 /// Prüft die Vertragsbedingungen einer Interaktion: Ausführungsmodus,
@@ -1195,6 +1198,26 @@ fn prepare_start(
     })
 }
 
+/// Dürfte `agent_entity` die Interaktion jetzt beginnen? Der Slot, den er bekäme,
+/// oder der Grund dagegen. Ohne Seiteneffekte, dieselbe Prüfung wie beim Start.
+pub(crate) fn check_start(
+    world: &World,
+    agent_entity: Entity,
+    object_entity: Entity,
+    interaction_id: &str,
+    ctx: InteractionContext,
+) -> Result<String, InteractionError> {
+    prepare_start(
+        world,
+        agent_entity,
+        object_entity,
+        interaction_id,
+        None,
+        ctx,
+    )
+    .map(|p| p.slot_id)
+}
+
 /// Ende einer Interaktion eines Agenten: das gezogene Ende `ends_at`,
 /// gekürzt durch Wecker vor der Schicht, planmäßige Weckzeit, Weckreiz und
 /// Feierabend (nur NPCs). `place` ist der Ort des Objekts.
@@ -1425,55 +1448,6 @@ pub(crate) fn start_or_join(
         .collect();
     crate::execution::joint_started(world, &partners, ends_at);
     Ok(JoinOutcome::Started(ends_at))
-}
-
-/// Verarbeitet eingegangene `Intent::ChooseInteraction`-Einträge für einen
-/// `PlayerControlled`-Agenten über den regulären Interaktionsvertrag.
-///
-/// Existiert noch kein `PlayerControlled`-Agent (z. B. in reinen NPC-Läufen
-/// oder Intent-Puffer-Tests), bleiben `pending_choices` unverändert erhalten.
-pub fn dispatch_player_interaction_intents(world: &mut World) {
-    let player_entity = {
-        let mut q = world.query_filtered::<Entity, (With<Agent>, With<PlayerControlled>)>();
-        q.iter(world).next()
-    };
-    let Some(player_entity) = player_entity else {
-        return;
-    };
-
-    let choices = std::mem::take(
-        &mut world
-            .resource_mut::<crate::intents::SimInputs>()
-            .pending_choices,
-    );
-    for (object_id, interaction_id) in choices {
-        let Some(&object_entity) = world.resource::<ObjectIndex>().0.get(&object_id) else {
-            continue;
-        };
-        let ctx = InteractionContext {
-            mode: ExecutionMode::PlayerAuto,
-            room_accessible: true,
-            is_staff: false,
-            from_queue: false,
-        };
-        // Mehrpersonen-Interaktionen über denselben Weg wie für NPCs (Issue
-        // #48). Warten kann der Spieler noch nicht (ohne Task gäbe es keine
-        // Frist, sein Slot bliebe belegt): Fehlen Mitakteure, gilt der Start
-        // als gescheitert (Warten am Slot folgt mit M4).
-        let outcome = start_or_join(
-            world,
-            player_entity,
-            object_entity,
-            &interaction_id,
-            None,
-            ctx,
-        );
-        if outcome == Ok(JoinOutcome::Waiting)
-            && let Some(player) = world.get::<Agent>(player_entity).map(|a| a.id)
-        {
-            crate::joint::leave_joint(world, player);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1893,7 +1867,14 @@ mod tests {
         let mut sim = SimWorld::new(13, &reg);
         let player = sim.spawn_agent(AgentId(1));
         sim.world_mut().entity_mut(player).insert(PlayerControlled);
-        let bed = sim.spawn_object(ObjectId(7), "bed", PlaceId(0)).unwrap();
+        // Der Spieler muss beim Bett stehen und dort wohnen.
+        let home = PlaceId(0);
+        let known = crate::ai::KnownPlaces {
+            home: Some(home),
+            ..Default::default()
+        };
+        sim.place_agent(player, home, known);
+        let bed = sim.spawn_object(ObjectId(7), "bed", home).unwrap();
 
         sim.push_intent(
             SimTime(10),

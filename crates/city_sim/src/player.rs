@@ -29,6 +29,10 @@ use city_nav::FLOOR_HEIGHT_METERS;
 use city_nav::motion::{PlaceBox, place_at};
 use thiserror::Error;
 
+mod interact;
+pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption};
+pub(crate) use interact::{act, auto_mode, note_task_event};
+
 /// Warum kein Spieler entstand. Die Welt ist dann unverändert.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum PlayerError {
