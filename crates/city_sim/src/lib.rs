@@ -42,6 +42,7 @@ pub mod maintenance;
 pub mod nav;
 pub mod needs;
 pub mod objects;
+pub mod player;
 pub mod population;
 pub mod queues;
 pub mod rent;

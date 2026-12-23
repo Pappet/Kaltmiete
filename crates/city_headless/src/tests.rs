@@ -39,6 +39,7 @@ fn config(days: u64, expectations: Vec<Expectation>) -> RunConfig {
         expectations,
         nav: NavMode::Off,
         intents: Vec::new(),
+        player: None,
     }
 }
 
@@ -1555,7 +1556,7 @@ fn money_metrics_skip_households_that_moved_away() {
     sim.populate_district(&registry, "mini").unwrap();
     let start = registry.balance.money.start_balance.household;
     let before = sim.ledger().clone();
-    let metrics = money_metrics(&before, &before, sim.world().resource::<Households>());
+    let metrics = money_metrics(&before, &before, sim.world().resource::<Households>(), None);
     assert_eq!(metrics.household_min, start);
 
     let (&gone, household) = sim
@@ -1574,7 +1575,7 @@ fn money_metrics_skip_households_that_moved_away() {
         Some(Money::ZERO)
     );
     assert!(!sim.world().resource::<Households>().0.contains_key(&gone));
-    let metrics = money_metrics(&before, &after, sim.world().resource::<Households>());
+    let metrics = money_metrics(&before, &after, sim.world().resource::<Households>(), None);
     assert_eq!(metrics.household_min, start);
     assert_eq!(metrics.household_median, start);
     // Das Restguthaben ging als Wegzug an die Außenwelt.

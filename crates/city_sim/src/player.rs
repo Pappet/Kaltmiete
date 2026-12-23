@@ -1,0 +1,222 @@
+//! Der Spieler als Agent (Notiz 0050).
+//!
+//! Er ist ein gewöhnlicher Agent mit dem Marker [`PlayerControlled`] und einem
+//! eigenen Haushalt: Bedürfnisse, Kasse, Vorrat, Raumklima und Vertrag gelten
+//! wie für jeden Bewohner. Anders ist nur, wer entscheidet (Intents statt
+//! Aktionswahl) und wo er ist ([`follow_pose`]).
+//!
+//! Ohne [`SimWorld::spawn_player`] gibt es keinen Spieler, und kein
+//! Zustands-Hash ändert sich.
+
+use crate::ai::{KnownPlaces, Location, PlaceIndex};
+use crate::components::PlayerControlled;
+use crate::determinism::StateHasher;
+use crate::economy::{AccountId, Ledger};
+use crate::household::stock_start_pantry;
+use crate::intents::SimInputs;
+use crate::maintenance::{Defects, UnitIndex, units_with_reporter};
+use crate::population::{
+    Household, HouseholdMember, Households, household_id, resident_id, street_of, street_shops,
+};
+use crate::scheduler::AgentIndex;
+use crate::world::SimWorld;
+use crate::{Personality, access::player_home};
+use bevy_ecs::prelude::*;
+use city_content::{GRID_CELL_METERS, PlayerStartDef, Registry};
+use city_core::geom::world_to_mm;
+use city_core::{AgentId, HouseholdId, PlaceId};
+use city_nav::FLOOR_HEIGHT_METERS;
+use city_nav::motion::{PlaceBox, place_at};
+use thiserror::Error;
+
+/// Warum kein Spieler entstand. Die Welt ist dann unverändert.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum PlayerError {
+    #[error("unbekanntes Viertel `{0}`")]
+    UnknownDistrict(String),
+    #[error("Viertel `{0}` ist noch nicht bevölkert")]
+    NotPopulated(String),
+    #[error("Viertel `{0}` hat keine Wohnung für den Spieler (`occupancy: Player`)")]
+    NoHome(String),
+    #[error("es gibt schon einen Spieler: {0}")]
+    AlreadyExists(AgentId),
+    /// Auch, wenn der Spieler schon einmal entfernt wurde: Sein Konto bleibt mit
+    /// Stand null stehen (Notiz 0019), ein zweiter kommt nicht.
+    #[error("Agent, Haushalt oder Konto zu `{0}` gibt es schon")]
+    IdCollision(String),
+}
+
+/// Der Spieler-Agent und die Grundrisse, in denen seine Pose einen Ort findet.
+/// Beides ist aus dem Content abgeleitet und steht nicht im Hash.
+#[derive(Resource, Clone, Debug)]
+struct Player {
+    id: AgentId,
+    entity: Entity,
+    boxes: Vec<PlaceBox>,
+}
+
+impl SimWorld {
+    /// Erzeugt den Spieler in seiner Wohnung im bevölkerten Viertel `district`.
+    /// `start` ersetzt Werte der Startausstattung aus `balance.ron`.
+    ///
+    /// # Errors
+    /// Siehe [`PlayerError`]. Alle Prüfungen laufen vor der ersten Änderung.
+    pub fn spawn_player(
+        &mut self,
+        registry: &Registry,
+        district: &str,
+        start: &PlayerStartDef,
+    ) -> Result<AgentId, PlayerError> {
+        let unknown = || PlayerError::UnknownDistrict(district.to_owned());
+        let def = registry.district(district).ok_or_else(unknown)?;
+        let layout = registry.district_layout(district).ok_or_else(unknown)?;
+        let no_home = || PlayerError::NoHome(district.to_owned());
+        let (building, unit) = def.player_unit().ok_or_else(no_home)?;
+        let home = player_home(def, layout).ok_or_else(no_home)?;
+        if let Some(id) = self.player() {
+            return Err(PlayerError::AlreadyExists(id));
+        }
+        let households = &self.world().resource::<Households>().0;
+        if !households.values().any(|h| h.district == district) {
+            return Err(PlayerError::NotPopulated(district.to_owned()));
+        }
+        let id = resident_id(district, &unit.id, 0);
+        let household = household_id(district, &unit.id);
+        let account = AccountId::Household(household);
+        if self.world().resource::<AgentIndex>().0.contains_key(&id)
+            || households.contains_key(&household)
+            || self.world().resource::<Ledger>().get(&account).is_some()
+        {
+            return Err(PlayerError::IdCollision(format!("{district}/{}", unit.id)));
+        }
+        let start = registry.balance.player.with(start);
+        let known = KnownPlaces {
+            home: Some(home),
+            recent: Vec::new(),
+            permanent: street_shops(def, layout, street_of(&building.address)),
+        };
+
+        let entity = self.spawn_agent(id);
+        self.place_agent(entity, home, known);
+        let boxes = place_boxes(self.world().resource::<PlaceIndex>(), district);
+        let world = self.world_mut();
+        world.entity_mut(entity).insert((
+            PlayerControlled,
+            HouseholdMember(household),
+            // Neutral. Vorläufig, Frage an Peter (Notiz 0050).
+            Personality::default(),
+        ));
+        world.resource_mut::<Households>().0.insert(
+            household,
+            Household {
+                id: household,
+                district: district.to_owned(),
+                unit: unit.id.clone(),
+                home,
+                members: vec![id],
+            },
+        );
+        world
+            .resource_mut::<Ledger>()
+            .open_account(account, start.balance, false)
+            .expect("Konto wurde vorab geprüft");
+        // Andockstelle (Issue #55): Hier entsteht der Mietvertrag, mit derselben
+        // Funktion wie für die Haushalte aus `populate_district`.
+        stock_start_pantry(world, &[(household, Some(start.pantry))]);
+        // Seine Wohnung hat jetzt jemanden, der Defekte melden kann; auch die,
+        // die schon ab Start kaputt sind.
+        let with_reporter = units_with_reporter(world);
+        world.resource_mut::<UnitIndex>().with_reporter = with_reporter;
+        let units = world.resource::<UnitIndex>();
+        let (_, unreported) = world.resource::<Defects>().rebuilt_indexes(units);
+        world.resource_mut::<Defects>().unreported = unreported;
+        world.insert_resource(Player { id, entity, boxes });
+        // Gibt es schon eine Pose, gilt sie ab jetzt und nicht erst im nächsten
+        // gerechneten Tick: Den dürfte der Ereignissprung verschieben.
+        follow_pose(world);
+        Ok(id)
+    }
+
+    /// Der Spieler-Agent, falls es einen gibt.
+    pub fn player(&self) -> Option<AgentId> {
+        let id = self.world().get_resource::<Player>()?.id;
+        let agents = &self.world().resource::<AgentIndex>().0;
+        agents.contains_key(&id).then_some(id)
+    }
+
+    /// Haushalt des Spielers, falls es einen gibt.
+    pub fn player_household(&self) -> Option<HouseholdId> {
+        let id = self.player()?;
+        let entity = self.world().resource::<AgentIndex>().0.get(&id)?;
+        self.world().get::<HouseholdMember>(*entity).map(|m| m.0)
+    }
+}
+
+/// Grundrisse aller Orte des Viertels mit Rechteck. Sie kommen aus dem Viertel
+/// und nicht aus der Navigation, damit der Ort des Spielers nicht davon abhängt,
+/// ob eine gesetzt ist.
+fn place_boxes(places: &PlaceIndex, district: &str) -> Vec<PlaceBox> {
+    let cell_mm = (GRID_CELL_METERS * 1000.0) as i32;
+    let floor_mm = (FLOOR_HEIGHT_METERS * 1000.0) as i32;
+    places
+        .places()
+        .filter(|&p| places.district_id(p) == Some(district))
+        .filter_map(|place| {
+            let meta = places.meta(place)?;
+            let r = meta.rect?;
+            Some(PlaceBox {
+                place,
+                floor_mm: i32::from(meta.floor) * floor_mm,
+                rect_mm: [r.x, r.y, r.x + r.w as i32, r.y + r.h as i32].map(|c| c * cell_mm),
+            })
+        })
+        .collect()
+}
+
+/// Setzt den Ort des Spielers nach seiner Pose, gleich nach den Intents.
+///
+/// Der Ort hängt nur an der Pose, der Ereignissprung darf Ticks ohne neue Pose
+/// also auslassen. Trifft sie keinen Ort (Gelände, Lücken der Gebäudehüllen),
+/// bleibt der letzte. Bewegt die Simulation den Spieler selbst, muss sie die Pose
+/// löschen, sonst holt sie ihn hier zurück.
+pub(crate) fn follow_pose(world: &mut World) {
+    let Some(pose) = world.resource::<SimInputs>().player_pose else {
+        return;
+    };
+    let Some(player) = world.get_resource::<Player>() else {
+        return;
+    };
+    let entity = player.entity;
+    let found = place_at(world_to_mm(pose.position), player.boxes.iter().copied());
+    let (Some(place), Some(here)) = (found, place_of(world, entity)) else {
+        return;
+    };
+    if place == here {
+        return;
+    }
+    world.entity_mut(entity).insert(Location { place });
+    crate::climate::refresh_agent(world, entity);
+}
+
+/// Ort des Agenten; `None` auch, wenn es ihn nicht mehr gibt.
+fn place_of(world: &World, entity: Entity) -> Option<PlaceId> {
+    world.get::<Location>(entity).map(|l| l.place)
+}
+
+/// Ist das der Haushalt des Spielers?
+pub(crate) fn is_player_household(world: &World, household: &Household) -> bool {
+    world
+        .get_resource::<Player>()
+        .is_some_and(|p| household.members.contains(&p.id))
+}
+
+/// Schreibt den Marker in den Hash eines Agenten. Ohne Marker wird nichts
+/// geschrieben, damit Läufe ohne Spieler gleich bleiben.
+pub(crate) fn hash_marker(h: &mut StateHasher, is_player: bool) {
+    if is_player {
+        h.write_str("player");
+    }
+}
+
+#[cfg(test)]
+mod tests;

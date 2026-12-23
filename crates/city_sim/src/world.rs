@@ -4,7 +4,7 @@ use crate::ai::{
 };
 use crate::body::{Body, hash_body};
 use crate::climate::{ClimateRules, RoomClimate, hash_climate, update_climate};
-use crate::components::{Agent, Needs};
+use crate::components::{Agent, Needs, PlayerControlled};
 use crate::day_plan::{
     DayPlanTracker, DayPlans, Role, RoleCatalog, RoleError, day_plan_generation_tick,
     generate_day_plan, generate_day_plans_system, next_day_plan_window_tick,
@@ -194,8 +194,12 @@ impl SimWorld {
         );
         // Die LOD-Zuweisung liest nur Intents und den Zustand am Tickbeginn
         // (Issue #120); ein Ortswechsel in der Ausführung wirkt im nächsten
-        // Tick.
-        schedule.add_systems((apply_intents, assign_lod).chain().in_set(SimSet::Intents));
+        // Tick. Davor folgt der Ort des Spielers seiner Pose (Notiz 0050).
+        schedule.add_systems(
+            (apply_intents, crate::player::follow_pose, assign_lod)
+                .chain()
+                .in_set(SimSet::Intents),
+        );
         schedule.add_systems(wake_agents.in_set(SimSet::Wake));
         schedule.add_systems(decide_actions.in_set(SimSet::Decide));
         schedule.add_systems(
@@ -261,7 +265,6 @@ impl SimWorld {
         &self.world
     }
 
-    #[cfg(test)]
     pub(crate) fn world_mut(&mut self) -> &mut World {
         &mut self.world
     }
@@ -1265,7 +1268,12 @@ impl SimWorld {
                 Option<&HouseholdMember>,
                 Option<&TaskPenalties>,
             ),
-            (Option<&Inbox>, Option<&Interrupted>, Option<&Body>),
+            (
+                Option<&Inbox>,
+                Option<&Interrupted>,
+                Option<&Body>,
+                Has<PlayerControlled>,
+            ),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
         rows.sort_by_key(|(a, ..)| a.id);
@@ -1280,7 +1288,7 @@ impl SimWorld {
             active,
             ai,
             (identity, member, penalties),
-            (inbox, interrupted, body),
+            (inbox, interrupted, body, is_player),
         ) in rows
         {
             h.write_u64(u64::from(agent.id.raw()));
@@ -1371,6 +1379,7 @@ impl SimWorld {
             }
             // Körper in LOD 0 (Issue #119): ohne ihn wird nichts geschrieben.
             hash_body(&mut h, body.filter(|_| !mask_lod0));
+            crate::player::hash_marker(&mut h, is_player);
         }
 
         let mut obj_query = self.world.query::<(&SmartObject, &ObjectState)>();

@@ -75,8 +75,8 @@ pub struct SimInputs {
     pub time_scale: TimeScale,
     pub player_pose: Option<PlayerPose>,
     pub focus: Option<Vec3>,
-    /// Gewählte Interaktionen des Spielers. Platzhalter, bis der Spieler-Agent
-    /// existiert (Umsetzungsplan, Aufgabe 4.2); bis dahin nur gesammelt.
+    /// Gewählte Interaktionen des Spielers. Ohne Spieler-Agenten bleiben sie
+    /// liegen.
     pub pending_choices: Vec<(ObjectId, String)>,
     /// Tick, zu dem zuletzt ein Intent angewendet wurde.
     pub last_intent_tick: Option<SimTime>,

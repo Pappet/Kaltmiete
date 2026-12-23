@@ -234,6 +234,16 @@ pub struct DistrictDef {
     pub portals: Vec<PortalDef>,
 }
 
+impl DistrictDef {
+    /// Erste Wohnung des Spielers (`occupancy: Player`) mit ihrem Gebäude.
+    pub fn player_unit(&self) -> Option<(&BuildingDef, &UnitDef)> {
+        self.buildings
+            .iter()
+            .flat_map(|b| b.units.iter().map(move |u| (b, u)))
+            .find(|(_, u)| u.occupancy == Some(Occupancy::Player))
+    }
+}
+
 /// Definition eines Gebäudes innerhalb eines Viertels.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BuildingDef {

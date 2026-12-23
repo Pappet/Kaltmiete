@@ -22,8 +22,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 mod climate;
+mod player;
 pub(crate) use climate::check_heat_loss;
 pub use climate::{ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR};
+pub use player::{PlayerBalance, PlayerStartDef};
 
 /// Inhalt von `content/balance.ron`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -57,6 +59,9 @@ pub struct BalanceDef {
     /// Issue #55, Notiz 0031). Ohne Abschnitt gibt es keine Miete.
     #[serde(default)]
     pub rent: RentBalance,
+    /// Spieler: Startausstattung (Notiz 0050).
+    #[serde(default)]
+    pub player: PlayerBalance,
 }
 
 /// Abschnitt „Miete“ (2.9, Issue #55, Notiz 0031). Beträge in Cent, Fristen
@@ -664,6 +669,7 @@ impl BalanceDef {
             .chain(self.businesses.findings())
             .chain(self.household.findings())
             .chain(self.rent.findings())
+            .chain(self.player.findings())
             .next()
             .map_or(Ok(()), Err)
     }
