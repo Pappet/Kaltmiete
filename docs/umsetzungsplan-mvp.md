@@ -297,7 +297,7 @@ Ziel: Das Spiel ist als Mieter spielbar. Reduzierte Fassung von Phase 4.
 
 | Nr. | Aufgabe | Art |
 | --- | --- | --- |
-| 4.1 | Spieler-Agent in der Simulation: Bedürfnisse, Status-Effekte, Inventar, Konto, Mietvertrag der Bruchbude; Startausstattung aus `balance.ron` | [H] |
+| 4.1 | Spieler-Agent in der Simulation: Bedürfnisse, Status-Effekte, Inventar, Konto, Mietvertrag der Bruchbude; Startausstattung aus `balance.ron` – begonnen (Notiz 0050): Agent mit eigenem Haushalt, Kasse, Vorrat und Bedürfnissen über das Szenario-Feld `player`, Ort aus der Pose, Szenario `spieler_8_tage`; ohne das Feld bleiben alle Hashes gleich. Offen: Mietvertrag (#55), Status-Effekte (#57), Spieler in der Ansicht. Vorläufig, Frage an Peter: 250 € und 6 Portionen zum Start, Sozialleistung ohne Wohnkostenanteil, keine Folge leerer Bedürfnisse | [H] |
 | 4.2 | Spieler-Interaktionen über denselben Vertrag; automatischer Modus für alle | [H] |
 | 4.3 | HUD: Uhrzeit, Geld, Bedürfnisse, aktive Interaktion mit Fortschritt; Overlay mit Nachrichten (Mahnung, Lohn, Defekt) | [P] |
 | 4.4 | Zeitraffer: Warten (bis 20×), Schlafen (bis 120× mit Ereignissprung), automatisches Ende bei Ereignissen | [H] Regeln / [P] Gefühl |
