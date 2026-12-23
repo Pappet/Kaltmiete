@@ -18,7 +18,11 @@
 
 use std::collections::BTreeMap;
 
-use bevy::{camera::visibility::RenderLayers, light::CascadeShadowConfigBuilder, prelude::*};
+use bevy::{
+    camera::visibility::RenderLayers,
+    light::{CascadeShadowConfig, CascadeShadowConfigBuilder},
+    prelude::*,
+};
 use city_core::{PlaceId, SimTime, TimeScale};
 use city_graybox::RoomDaylight;
 use city_graybox::coords::meters_to_mm;
@@ -286,6 +290,15 @@ pub struct Sun;
 #[require(DirectionalLight)]
 pub struct Fill;
 
+/// So weit vor dem Auge beginnt der Schatten der Sonne (Meter): **hinter** ihm.
+///
+/// Was nicht in der Schattenkarte liegt, gilt als besonnt, auch mitten im Haus. Der
+/// Spieler kommt bis auf 0,3 m an die Wände, und Bevy sieht im Schatten nicht auf der
+/// Fläche nach, sondern bis zu 0,2 m davor. Steht die Sonne im Rücken, liegt dieser
+/// Punkt hinter dem Auge. Der Bauer lässt nur Werte ab null zu, gerechnet wird mit
+/// negativen richtig.
+const SHADOW_START: f32 = -0.5;
+
 /// Sonne und Gegenlicht; Stärke und Richtung setzt [`apply`].
 pub fn spawn(commands: &mut Commands, shadows: bool) {
     commands.spawn((
@@ -299,14 +312,16 @@ pub fn spawn(commands: &mut Commands, shadows: bool) {
         // Das ganze Viertel (etwa 66 × 46 m) liegt aus jedem benannten Kamerapunkt
         // innerhalb von 180 m; zwei Stufen reichen. Wer weiter weg fliegt, sieht
         // keine Schatten.
-        CascadeShadowConfigBuilder {
-            num_cascades: 2,
-            minimum_distance: 0.5,
-            first_cascade_far_bound: 60.0,
-            maximum_distance: 180.0,
-            ..default()
-        }
-        .build(),
+        CascadeShadowConfig {
+            minimum_distance: SHADOW_START,
+            ..CascadeShadowConfigBuilder {
+                num_cascades: 2,
+                first_cascade_far_bound: 60.0,
+                maximum_distance: 180.0,
+                ..default()
+            }
+            .build()
+        },
     ));
     commands.spawn((
         Fill,

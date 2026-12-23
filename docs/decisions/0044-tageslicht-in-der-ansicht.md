@@ -67,6 +67,13 @@ bleiben warm, die Nacht bleibt so dunkel, wie sie ist.
   bei 16:9 und einer Schattenkarte von 2048; der Abstand hängt an deren Auflösung.
   Vorläufig, Frage 6. Ein kleinerer Bias half auch, machte aber Streifen auf Hauswände und
   Rasen.
+- **Der Schatten der Sonne beginnt 0,5 m hinter dem Auge** (`SHADOW_START`), zuerst
+  0,5 m davor. Was nicht in der Schattenkarte liegt, hält Bevy für besonnt, und der
+  Spieler kommt mit dem Auge bis auf 0,3 m an eine Wand heran. Auf Innenseiten nach
+  Osten und Süden lag vormittags deshalb ein heller Keil mit scharfer Kante, der wie
+  eine aufgeschnittene Wand aussah. Genau am Auge zu beginnen reicht nicht: Bevy sieht
+  bis zu 0,2 m vor der Fläche nach, und mit der Sonne im Rücken liegt dieser Punkt
+  hinter der Kamera.
 
 ### Lampen blenden über
 
