@@ -34,8 +34,17 @@ use bevy::{
 use city_graybox::windows::{panes, view_boxes};
 use city_graybox::{GrayBox, Graybox, Space, lit_faces};
 
-use crate::camera::{CamPoint, named_points};
+use city_core::{SimTime, TimeScale};
+use city_graybox::coords::meters_to_mm;
+
+use crate::agents::{AgentsPlugin, Capsules};
+use crate::args::Args;
+use crate::bridge::{Clockwork, Content, CurrentScene, Sim};
+use crate::camera::{CamPoint, FlyCam, named_points};
+use crate::doors::{DoorsPlugin, Leaf};
+use crate::furniture::Furniture;
 use crate::graybox::{GrayPart, Look, ViewCut, segment_hits_box};
+use crate::player::tests::view_app_with;
 use crate::walk_tests::registry;
 
 const ROOM: &str = "a_flat_4_living";
@@ -72,7 +81,10 @@ fn uv_liegt_auf_der_mitte_des_texels() {
     let texel = |place: Option<PlaceId>, row: usize| {
         let room = place.and_then(|p| sorted.iter().position(|&s| s == p));
         let column = room.map_or(0, |i| i + 1);
-        [(column as f32 + 0.5) / 65.0, (row as f32 + 0.5) / 6.0]
+        [
+            (column as f32 + 0.5) / 65.0,
+            (row as f32 + 0.5) / ROWS as f32,
+        ]
     };
     let row = |n: [f32; 3]| {
         let normals = Facing::ALL.map(|f| f.normal().map(|n| n as f32));
@@ -94,7 +106,8 @@ fn uv_liegt_auf_der_mitte_des_texels() {
     // Quader am Stück: die Zeile passt zur Normalen. Außenzonen sind draußen.
     let street = spaces.iter().find(|s| s.is_outdoor()).unwrap().place;
     for (place, want) in [(Some(sorted[7]), Some(sorted[7])), (Some(street), None)] {
-        let mesh = map.cuboids_mesh(&[[[0.0; 3], [1.0; 3]], [[2.0; 3], [3.0; 3]]], place);
+        let boxes = [[[0.0; 3], [1.0; 3]], [[2.0; 3], [3.0; 3]]];
+        let mesh = map.cuboids_mesh(boxes.map(|b| (b, place)));
         let Some(VertexAttributeValues::Float32x3(normals)) =
             mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
         else {
@@ -105,6 +118,196 @@ fn uv_liegt_auf_der_mitte_des_texels() {
             assert_eq!(*uv, texel(want, row(*n)));
         }
     }
+}
+
+/// `mini` ab `at` mit allem, was `setup` und die Kapseln anlegen, ohne zu zeichnen.
+fn town(at: SimTime, scale: TimeScale) -> App {
+    view_app_with(60.0, false, false, |app| {
+        // `setup` bringt seine eigene Kamera mit.
+        let mut cams = app.world_mut().query_filtered::<Entity, With<FlyCam>>();
+        let old = cams.single(app.world()).unwrap();
+        app.world_mut().despawn(old);
+        let (content, mut sim, _) = crate::load(&Args::default(), at).unwrap();
+        let mut clock = Clockwork::new(scale);
+        clock.set_scale(&mut sim, scale);
+        app.init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .init_asset::<Font>()
+            .insert_resource(content)
+            .insert_resource(Sim(sim))
+            .insert_resource(clock)
+            .insert_resource(crate::Start {
+                args: Args::default(),
+                cam: CamPoint::looking(Vec3::new(50.0, 60.0, 50.0), Vec3::ZERO),
+            })
+            .add_plugins((DoorsPlugin, AgentsPlugin))
+            .add_systems(
+                Startup,
+                (crate::setup, crate::hud::spawn, crate::furniture::spawn).chain(),
+            );
+    })
+}
+
+/// Ort und Zeile, auf die eine Ecke zeigt. Sie liegt auf der Mitte des Texels.
+fn texel_at(map: &LightMap, [u, v]: [f32; 2]) -> (Option<PlaceId>, usize) {
+    let on_center = |x: f32| ((x - 0.5) - (x - 0.5).round()).abs() < 1e-3;
+    let (x, y) = (u * map.places().count() as f32, v * ROWS as f32);
+    assert!(on_center(x) && on_center(y), "{x} {y}");
+    (map.places().nth(x as usize).unwrap(), y as usize)
+}
+
+/// Möbel, Leisten, Zargen und Blätter liegen im Licht des Raums, in dem sie stehen.
+/// Der Ort kommt hier aus der Lage der fertigen Quader.
+#[test]
+fn texel_je_raum() {
+    let mut app = town(SimTime::at(1, 3, 30), TimeScale::X1);
+    let world = app.world_mut();
+    let mut things = world.query::<(
+        &Name,
+        &Mesh3d,
+        &MeshMaterial3d<StandardMaterial>,
+        &Transform,
+        Has<Leaf>,
+    )>();
+    let map = world.resource::<LightMap>();
+    let layout = &world.resource::<Content>().layout;
+    let meshes = world.resource::<Assets<Mesh>>();
+    let materials = world.resource::<Assets<StandardMaterial>>();
+    let room_at = |p: Vec3| {
+        let mm = p.to_array().map(|m| meters_to_mm(f64::from(m)));
+        map.room(layout.place_at_mm(mm))
+    };
+    let mut seen = std::collections::BTreeMap::<&str, usize>::new();
+    for (name, mesh, material, at, leaf) in things.iter(world) {
+        let mesh = meshes.get(&mesh.0).unwrap();
+        if materials.get(&material.0).unwrap().unlit {
+            continue;
+        }
+        let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap();
+        let points = points.as_float3().unwrap();
+        // Ohne UVs leuchtete es voll.
+        assert_eq!(uvs(mesh).len(), points.len(), "{name}");
+        let what = name.split(' ').next().unwrap();
+        if what == "graubox" {
+            continue;
+        }
+        let world_points: Vec<Vec3> = points
+            .iter()
+            .map(|&p| at.transform_point(Vec3::from(p)))
+            .collect();
+        for (corners, uvs) in world_points.chunks(24).zip(uvs(mesh).chunks(24)) {
+            let middle = corners.iter().sum::<Vec3>() / 24.0;
+            for (quad, uvs) in corners.chunks(4).zip(uvs.chunks(4)) {
+                let outward = (quad.iter().sum::<Vec3>() / 4.0 - middle).normalize();
+                // Ein Blatt steht in der Wand; seine Seiten zeigen in die Räume.
+                let want = match leaf {
+                    true => room_at(middle.with_y(middle.y - 1.0) + outward * 0.3),
+                    false => room_at(middle),
+                };
+                let (place, row) = texel_at(map, uvs[0]);
+                assert!(uvs.iter().all(|uv| *uv == uvs[0]), "{name}");
+                let normal = Facing::ALL[row].normal().map(|n| n as f32);
+                assert!((outward - Vec3::from(normal)).length() < 1e-3, "{name}");
+                // Oben, unten und an den Kanten liegt das Blatt in der Zarge.
+                let edge = leaf && at.rotation.inverse().mul_vec3(outward).z.abs() < 0.5;
+                assert!(edge || place == want, "{name}: {place:?} statt {want:?}");
+            }
+            *seen.entry(what).or_default() += 1;
+        }
+    }
+    let seen: Vec<_> = seen.into_iter().collect();
+    let boxes = world.resource::<Furniture>().0.boxes.len();
+    assert_eq!(
+        seen,
+        [
+            ("moebel", boxes),
+            ("moebel-leisten", boxes),
+            ("tür", 60),
+            ("zargen", 60 * 6),
+        ]
+    );
+}
+
+/// An der Tür wechseln Kapsel und Nase in das Licht des nächsten Raums, in dem
+/// Frame, in dem ihre gezeigte Mitte die Wandlinie quert. Auch im Gleiten nach
+/// einem Sprung, bei Zeitraffer und nach einem Tempowechsel.
+#[test]
+fn kapsel_wechselt_das_licht_an_der_tuer() {
+    let mut app = town(SimTime::at(1, 6, 25), TimeScale::X1);
+    let mut last = std::collections::BTreeMap::new();
+    let mut changes = 0;
+    let paces = [
+        TimeScale::X5,
+        TimeScale::X20,
+        TimeScale::X120,
+        TimeScale::X1,
+    ];
+    for i in 0..4 * 400 {
+        if i % 400 == 0 {
+            let scale = paces[i / 400];
+            app.world_mut()
+                .resource_scope(|world, mut clock: Mut<Clockwork>| {
+                    clock.set_scale(&mut world.resource_mut::<Sim>().0, scale);
+                });
+        }
+        app.update();
+        let world = app.world();
+        let map = world.resource::<LightMap>();
+        let layout = &world.resource::<Content>().layout;
+        let meshes = world.resource::<Assets<Mesh>>();
+        let column = |e: Entity| {
+            let mesh = meshes.get(&world.get::<Mesh3d>(e).unwrap().0).unwrap();
+            let u = uvs(mesh)[0][0];
+            let places = map.places().count() as f32;
+            assert!(uvs(mesh).iter().all(|uv| uv[0] == u));
+            map.places().nth((u * places) as usize).unwrap()
+        };
+        for v in &world.resource::<CurrentScene>().0.agents {
+            let e = world.resource::<Capsules>().0[&v.agent].capsule;
+            let p = [v.position.x, v.position.y, v.position.z];
+            let foot = p.map(|m| meters_to_mm(f64::from(m)));
+            let here = map.room(layout.place_at_mm(foot));
+            assert_eq!(column(e), here, "{} in {}", v.label, v.place.0);
+            for nose in world.get::<Children>(e).unwrap() {
+                assert_eq!(column(*nose), here, "Nase von {}", v.label);
+            }
+            let before = last.insert(v.agent, here);
+            changes += usize::from(before.is_some_and(|b| b != here));
+        }
+    }
+    assert!(changes > 40, "nur {changes} Wechsel");
+}
+
+/// Der Verlauf runder Körper läuft von oben nach unten und bleibt in den Zeilen
+/// unter denen der Flächen.
+#[test]
+fn koerper_sind_oben_hell_und_unten_dunkel() {
+    let (_, spaces) = mini();
+    let mut images = Assets::default();
+    let map = LightMap::new(&mut images, rooms(&spaces));
+    map.paint(&mut images, |_, facing| match facing {
+        Facing::Up => LinearRgba::WHITE,
+        Facing::Down => LinearRgba::rgb(0.6, 0.6, 0.6),
+        _ => LinearRgba::RED,
+    });
+    let image = images.get(&map.image).unwrap();
+    let place = Some(spaces[3].place);
+    let at = |height| {
+        let [u, v] = map.body_uv(place, height);
+        let (x, y) = (u * 65.0, v * ROWS as f32);
+        let bytes = image.pixel_bytes(UVec3::new(x as u32, y as u32, 0));
+        let [r, g, ..] = *bytes.unwrap() else {
+            panic!()
+        };
+        assert_eq!(r, g, "Zeile einer Fläche");
+        r
+    };
+    let shades: Vec<u8> = (0..=100).map(|i| at(i as f32 / 100.0)).collect();
+    assert!(shades.is_sorted(), "{shades:?}");
+    assert_eq!((shades[0], shades[100]), (203, 255));
+    // Eine Stufe ist nicht zu sehen.
+    let step = shades.windows(2).map(|w| w[1] - w[0]).max();
+    assert!(step < Some(5), "{step:?}");
 }
 
 /// `paint` trifft das richtige Texel und meldet nur echte Änderungen.
@@ -123,7 +326,7 @@ fn paint_schreibt_nur_aenderungen() {
     assert!(!map.paint(&mut images, one));
     let image = images.get(&map.image).unwrap();
     let [u, v] = map.uv(Some(room), Facing::Down);
-    let at = UVec2::new((u * 65.0) as u32, (v * 6.0) as u32);
+    let at = UVec2::new((u * 65.0) as u32, (v * ROWS as f32) as u32);
     for y in 0..6 {
         for x in 0..65 {
             let want = match UVec2::new(x, y) == at {

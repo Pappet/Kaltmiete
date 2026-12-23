@@ -11,12 +11,8 @@
 //! [`AMBIENT_BRIGHTNESS`]. Das Umgebungslicht des Spiels ist bläulich; ihm
 //! entspricht ein Texel in [`AMBIENT_COLOR`]. So bleibt Platz für warmes Licht.
 //!
-//! Im Spiel ist die Textur noch nicht eingeschaltet (`graybox::spawn` bekommt
-//! `None`).
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "wird mit dem Raumlicht eingeschaltet")
-)]
+//! Jedes Mesh, dessen Material aus [`LightMap::lit`] kommt, braucht UVs aus dieser
+//! Textur. Ohne sie leuchtet es voll, und Bevy meldet nichts.
 
 use std::collections::BTreeMap;
 
@@ -38,11 +34,14 @@ pub const AMBIENT_COLOR: Color = Color::srgb(0.85, 0.90, 1.0);
 /// Stärke des Umgebungslichts.
 pub const AMBIENT_BRIGHTNESS: f32 = 500.0;
 
-/// Zeilen der Textur: eine je [`Facing`].
-const ROWS: u32 = Facing::ALL.len() as u32;
+/// Zeilen für runde Körper unter denen je [`Facing`]: ein Verlauf von oben nach
+/// unten. Die Stufen sind so fein, dass man sie nicht sieht.
+const BODY_ROWS: u32 = 16;
+/// Zeilen der Textur.
+const ROWS: u32 = Facing::ALL.len() as u32 + BODY_ROWS;
 
 /// Die Lichttextur. Spalte 0 ist draußen, danach kommen die Räume nach `PlaceId`.
-#[derive(Resource, Clone, Debug)]
+#[derive(Resource, Clone, Debug, Default)]
 pub struct LightMap {
     image: Handle<Image>,
     columns: BTreeMap<PlaceId, u32>,
@@ -86,6 +85,16 @@ impl LightMap {
             .unwrap_or(0)
     }
 
+    /// Orte mit eigener Spalte; `None` ist draußen.
+    pub fn places(&self) -> impl Iterator<Item = Option<PlaceId>> {
+        std::iter::once(None).chain(self.columns.keys().copied().map(Some))
+    }
+
+    /// `place`, wenn er eine eigene Spalte hat, sonst `None` für draußen.
+    pub fn room(&self, place: Option<PlaceId>) -> Option<PlaceId> {
+        place.filter(|p| self.columns.contains_key(p))
+    }
+
     /// Mitte des Texels einer Fläche.
     pub fn uv(&self, place: Option<PlaceId>, facing: Facing) -> [f32; 2] {
         let width = self.columns.len() as f32 + 1.0;
@@ -93,25 +102,43 @@ impl LightMap {
         [(x + 0.5) / width, (y + 0.5) / ROWS as f32]
     }
 
+    /// Stelle im Verlauf für runde Körper; `height` läuft von 0 (unten) bis 1.
+    fn body_uv(&self, place: Option<PlaceId>, height: f32) -> [f32; 2] {
+        let [u, _] = self.uv(place, Facing::Up);
+        let last = (BODY_ROWS - 1) as f32;
+        let row = Facing::ALL.len() as f32 + (1.0 - height.clamp(0.0, 1.0)) * last;
+        [u, (row + 0.5) / ROWS as f32]
+    }
+
     /// Schreibt alle Texel neu: `light` nennt das Licht je Raum (`None` =
-    /// draußen) und Blickrichtung, linear von 0 bis 1. Ändert sich kein Byte,
+    /// draußen) und Blickrichtung, linear von 0 bis 1. Runde Körper bekommen den
+    /// Verlauf von [`Facing::Up`] nach [`Facing::Down`]. Ändert sich kein Byte,
     /// geht nichts an die Grafikkarte; zurück kommt, ob sich etwas änderte.
     ///
     /// Größe und Format bleiben gleich. Bevy schreibt dann in dieselbe Textur
     /// (`GpuImage::prepare_asset`), und kein Material wird neu gebaut.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "das Spiel zeigt noch das Umgebungslicht")
+    )]
     pub fn paint(
         &self,
         images: &mut Assets<Image>,
         light: impl Fn(Option<PlaceId>, Facing) -> LinearRgba,
     ) -> bool {
-        let columns = || std::iter::once(None).chain(self.columns.keys().copied().map(Some));
-        let texels = Facing::ALL
+        let sides = Facing::ALL
             .into_iter()
-            .flat_map(|facing| columns().map(move |place| (place, facing)));
-        let data: Vec<u8> = texels
-            .flat_map(|(place, facing)| {
-                Srgba::from(light(place, facing).with_alpha(1.0)).to_u8_array()
-            })
+            .flat_map(|facing| self.places().map(move |place| (place, facing)))
+            .map(|(place, facing)| light(place, facing));
+        let bodies = (0..BODY_ROWS).flat_map(|row| {
+            let down = row as f32 / (BODY_ROWS - 1) as f32;
+            self.places()
+                .map(|place| (light(place, Facing::Up), light(place, Facing::Down)))
+                .map(move |(top, bottom)| top.mix(&bottom, down))
+        });
+        let data: Vec<u8> = sides
+            .chain(bodies)
+            .flat_map(|color| Srgba::from(color.with_alpha(1.0)).to_u8_array())
             .collect();
         let Some(mut image) = images.get_mut(&self.image) else {
             return false;
@@ -142,16 +169,40 @@ impl LightMap {
         }
     }
 
-    /// Wie [`graybox::cuboids_mesh`], ganz im Licht eines Orts. Für alles, was
-    /// nicht an Raumgrenzen geteilt wird.
-    pub fn cuboids_mesh(&self, boxes: &[Cuboid], place: Option<PlaceId>) -> Mesh {
-        // `cuboids_mesh` legt je Quader die Seiten in der Reihenfolge von
-        // `Facing::ALL` an, jede mit vier eigenen Ecken.
-        let sides = Facing::ALL.map(|facing| [self.uv(place, facing); 4]);
-        graybox::cuboids_mesh(boxes).with_inserted_attribute(
-            Mesh::ATTRIBUTE_UV_0,
-            sides.as_flattened().repeat(boxes.len()),
-        )
+    /// Wie [`graybox::cuboids_mesh`], jeder Quader ganz im Licht seines Orts. Für
+    /// alles, was nicht an Raumgrenzen geteilt wird.
+    pub fn cuboids_mesh(&self, boxes: impl IntoIterator<Item = (Cuboid, Option<PlaceId>)>) -> Mesh {
+        let sides = |(b, place)| (b, Facing::ALL.map(|facing| (place, facing)));
+        self.sided_mesh(boxes.into_iter().map(sides))
+    }
+
+    /// Quader, deren Seiten jede ihr eigenes Licht haben, in der Reihenfolge von
+    /// [`Facing::ALL`].
+    pub fn sided_mesh(
+        &self,
+        boxes: impl IntoIterator<Item = (Cuboid, [(Option<PlaceId>, Facing); 6])>,
+    ) -> Mesh {
+        let (boxes, sides): (Vec<Cuboid>, Vec<_>) = boxes.into_iter().unzip();
+        // `cuboids_mesh` legt je Quader die Seiten in dieser Reihenfolge an, jede
+        // mit vier eigenen Ecken.
+        let uvs = sides.into_iter().flatten();
+        let uvs: Vec<[f32; 2]> = uvs
+            .flat_map(|(place, facing)| [self.uv(place, facing); 4])
+            .collect();
+        graybox::cuboids_mesh(&boxes).with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    }
+
+    /// `mesh` im Verlauf für runde Körper, oben hell und unten dunkel. `y` ist seine
+    /// Ausdehnung nach unten und oben.
+    pub fn body_mesh(&self, mesh: Mesh, y: [f32; 2], place: Option<PlaceId>) -> Mesh {
+        let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION);
+        let positions = positions.and_then(|p| p.as_float3()).unwrap_or_default();
+        let height = |p: &[f32; 3]| (p[1] - y[0]) / (y[1] - y[0]);
+        let uvs: Vec<[f32; 2]> = positions
+            .iter()
+            .map(|p| self.body_uv(place, height(p)))
+            .collect();
+        mesh.with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
     }
 
     /// Ein Mesh aus Flächen, jede mit dem Licht ihres Raums.

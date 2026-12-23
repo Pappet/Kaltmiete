@@ -10,6 +10,8 @@
 //!   und Rollenfarbe je Frame nachgeführt;
 //! - verborgen, solange der Agent unsichtbar ist (Außenwelt, Tram) oder sein
 //!   Stockwerk über dem Schnitt liegt;
+//! - hell wie der Raum, in dem die Kapsel zu sehen ist: Je Raum gibt es ein Mesh
+//!   ([`LightMap`]), beim Wechsel wird nur das Mesh getauscht;
 //! - entfernt, wenn der Agent nicht mehr im `AgentIndex` steht (Räumung
 //!   aus #55).
 
@@ -17,13 +19,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
-use city_core::AgentId;
-use city_scene::{AgentVisual, Posture, RoleColor};
+use city_core::{AgentId, PlaceId};
+use city_graybox::coords::meters_to_mm;
+use city_scene::{AgentVisual, Posture, RoleColor, SceneLayout};
 use city_sim::scheduler::AgentIndex;
 
-use crate::bridge::{BridgeSet, CurrentScene, Sim};
+use crate::bridge::{BridgeSet, Content, CurrentScene, Sim};
 use crate::graybox::ViewCut;
 use crate::hud::{self, HudRoot, Labels};
+use crate::light::LightMap;
 
 /// Kapsel: Radius und Gesamthöhe (Meter).
 pub const CAPSULE_RADIUS: f32 = 0.28;
@@ -31,6 +35,9 @@ pub const CAPSULE_HEIGHT: f32 = 1.8;
 
 /// Um so viel ist eine sitzende Kapsel niedriger (übliche Sitzhöhe).
 pub const SEAT_HEIGHT: f32 = 0.45;
+
+/// Mitte der Nase über der Mitte der Kapsel (Meter).
+const NOSE_Y: f32 = 0.62;
 
 /// Eine Kapsel; `agent` verweist auf den Simulationsagenten.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,10 +58,24 @@ pub struct CapsuleEntities {
 /// Gemeinsame Meshes und eine Material-Instanz je Rollenfarbe.
 #[derive(Resource)]
 struct CapsuleAssets {
-    body: Handle<Mesh>,
-    nose: Handle<Mesh>,
+    /// Je Raum ein Mesh, das dessen Licht zeigt, `None` für draußen.
+    shapes: BTreeMap<Option<PlaceId>, Shape>,
     nose_material: Handle<StandardMaterial>,
     colors: BTreeMap<(u8, u8, u8), Handle<StandardMaterial>>,
+}
+
+#[derive(Clone, Debug)]
+struct Shape {
+    body: Handle<Mesh>,
+    nose: Handle<Mesh>,
+}
+
+/// Raum, in dem eine Kapsel gerade zu sehen ist, für ihr Licht. Es zählt die Lage im
+/// Bild, auch mitten im Gleiten, wie bei `city_scene::light::room_lights`.
+fn room_of(v: &AgentVisual, layout: &SceneLayout, light: &LightMap) -> Option<PlaceId> {
+    let foot = [v.position.x, v.position.y, v.position.z];
+    let foot = foot.map(|m| meters_to_mm(f64::from(m)));
+    light.room(layout.place_at_mm(foot))
 }
 
 /// Lage der Kapsel nach Pose und Haltung.
@@ -100,7 +121,7 @@ pub struct AgentsPlugin;
 impl Plugin for AgentsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Capsules>()
-            .add_systems(Startup, init_assets)
+            .add_systems(Startup, init_assets.after(crate::setup))
             .add_systems(
                 Update,
                 sync_capsules
@@ -115,20 +136,29 @@ fn init_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    light: Res<LightMap>,
 ) {
-    let body = meshes.add(Capsule3d::new(
-        CAPSULE_RADIUS,
-        CAPSULE_HEIGHT - 2.0 * CAPSULE_RADIUS,
-    ));
-    let nose = meshes.add(Cuboid::new(0.16, 0.10, 0.22));
-    let nose_material = materials.add(StandardMaterial {
+    let body = Capsule3d::new(CAPSULE_RADIUS, CAPSULE_HEIGHT - 2.0 * CAPSULE_RADIUS);
+    let body = Mesh::from(body);
+    let nose = Mesh::from(Cuboid::new(0.16, 0.10, 0.22));
+    let half = CAPSULE_HEIGHT / 2.0;
+    let shapes = light.places().map(|place| {
+        let mut lit = |mesh: &Mesh, y| meshes.add(light.body_mesh(mesh.clone(), y, place));
+        let shape = Shape {
+            body: lit(&body, [-half, half]),
+            // Sie sitzt vor dem Körper und ist auf seiner Höhe so hell wie er.
+            nose: lit(&nose, [-half - NOSE_Y, half - NOSE_Y]),
+        };
+        (place, shape)
+    });
+    let shapes = shapes.collect();
+    let nose_material = materials.add(light.lit(StandardMaterial {
         base_color: Color::srgb(0.12, 0.12, 0.14),
         perceptual_roughness: 0.8,
         ..default()
-    });
+    }));
     commands.insert_resource(CapsuleAssets {
-        body,
-        nose,
+        shapes,
         nose_material,
         colors: BTreeMap::new(),
     });
@@ -137,20 +167,30 @@ fn init_assets(
 fn role_material(
     assets: &mut CapsuleAssets,
     materials: &mut Assets<StandardMaterial>,
+    light: &LightMap,
     c: RoleColor,
 ) -> Handle<StandardMaterial> {
     assets
         .colors
         .entry((c.r, c.g, c.b))
         .or_insert_with(|| {
-            materials.add(StandardMaterial {
+            materials.add(light.lit(StandardMaterial {
                 base_color: Color::srgb_u8(c.r, c.g, c.b),
                 perceptual_roughness: 0.55,
                 ..default()
-            })
+            }))
         })
         .clone()
 }
+
+/// Was sich an einer Kapsel je Frame ändern kann; das Kind ist ihre Nase.
+type CapsuleParts = (
+    &'static mut Transform,
+    &'static mut Visibility,
+    &'static mut MeshMaterial3d<StandardMaterial>,
+    &'static mut Mesh3d,
+    &'static Children,
+);
 
 #[allow(clippy::too_many_arguments)]
 fn sync_capsules(
@@ -158,19 +198,14 @@ fn sync_capsules(
     scene: Res<CurrentScene>,
     sim: Res<Sim>,
     cut: Res<ViewCut>,
+    (content, light): (Res<Content>, Res<LightMap>),
     root: Res<HudRoot>,
     labels: Res<Labels>,
     mut assets: ResMut<CapsuleAssets>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut capsules: ResMut<Capsules>,
-    mut poses: Query<
-        (
-            &mut Transform,
-            &mut Visibility,
-            &mut MeshMaterial3d<StandardMaterial>,
-        ),
-        With<Capsule>,
-    >,
+    mut poses: Query<CapsuleParts, With<Capsule>>,
+    mut noses: Query<&mut Mesh3d, Without<Capsule>>,
 ) {
     let mut seen = BTreeSet::new();
     for v in &scene.0.agents {
@@ -181,32 +216,43 @@ fn sync_capsules(
         } else {
             Visibility::Hidden
         };
+        let room = room_of(v, &content.layout, &light);
+        let shape = assets.shapes[&room].clone();
         match capsules.0.get(&v.agent) {
             Some(e) => {
-                if let Ok((mut t, mut vis, mut mat)) = poses.get_mut(e.capsule) {
+                if let Ok((mut t, mut vis, mut mat, mut mesh, children)) = poses.get_mut(e.capsule)
+                {
                     *t = tf;
                     vis.set_if_neq(visibility);
                     // Die Rolle kann wechseln (#55); dann auch die Farbe.
-                    let material = role_material(&mut assets, &mut materials, v.color);
+                    let material = role_material(&mut assets, &mut materials, &light, v.color);
                     if mat.0 != material {
                         mat.0 = material;
+                    }
+                    if mesh.0 != shape.body {
+                        mesh.0 = shape.body;
+                        for &nose in children {
+                            if let Ok(mut mesh) = noses.get_mut(nose) {
+                                mesh.0 = shape.nose.clone();
+                            }
+                        }
                     }
                 }
             }
             None => {
-                let material = role_material(&mut assets, &mut materials, v.color);
+                let material = role_material(&mut assets, &mut materials, &light, v.color);
                 let capsule = commands
                     .spawn((
                         Capsule { agent: v.agent },
-                        Mesh3d(assets.body.clone()),
+                        Mesh3d(shape.body),
                         MeshMaterial3d(material),
                         tf,
                         visibility,
                         children![(
-                            Mesh3d(assets.nose.clone()),
+                            Mesh3d(shape.nose),
                             MeshMaterial3d(assets.nose_material.clone()),
                             // Vorne ist −Z (Blickrichtung 0° = Norden).
-                            Transform::from_xyz(0.0, 0.62, -CAPSULE_RADIUS + 0.02),
+                            Transform::from_xyz(0.0, NOSE_Y, -CAPSULE_RADIUS + 0.02),
                         )],
                     ))
                     .id();
@@ -225,7 +271,7 @@ fn sync_capsules(
             continue;
         }
         if index.contains_key(agent) {
-            if let Ok((_, mut vis, _)) = poses.get_mut(e.capsule) {
+            if let Ok((_, mut vis, ..)) = poses.get_mut(e.capsule) {
                 vis.set_if_neq(Visibility::Hidden);
             }
         } else {

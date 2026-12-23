@@ -401,7 +401,8 @@ pub fn segment_hits_box(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> bool {
 
 /// Erzeugt die Meshes der Graubox. `cut` gibt den Anfangsschnitt vor
 /// (Stockwerk, Decken); zurück kommt er mit den Stockwerken des Viertels. Mit
-/// `light` nehmen alle Flächen ihr Umgebungslicht aus der Lichttextur.
+/// `light` nehmen alle Flächen ihr Umgebungslicht aus der Lichttextur, wie immer im
+/// Spiel; `None` ist für den Vergleich in den Tests.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn(
     commands: &mut Commands,
@@ -483,7 +484,7 @@ pub fn spawn(
             Some(light) => match faces.as_ref().and_then(|f| f.get(&key)) {
                 Some(faces) => light.faces_mesh(faces),
                 // Das Gelände liegt ganz draußen.
-                None => light.cuboids_mesh(&boxes, None),
+                None => light.cuboids_mesh(boxes.into_iter().map(|b| (b, None))),
             },
         };
         let mut mesh = commands.spawn((

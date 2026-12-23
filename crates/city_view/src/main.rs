@@ -531,6 +531,9 @@ fn setup(
     };
     colliders::spawn_all(&mut commands, &gb, &furnishing);
     commands.insert_resource(furniture::Furniture(furnishing));
+    let (spaces, _) = city_graybox::spaces(def, layout);
+    let rooms = city_graybox::room_daylight(&spaces, &gb.windows);
+    let light = light::LightMap::new(&mut images, rooms.iter().map(|r| r.place));
     let cut = graybox::spawn(
         &mut commands,
         &mut meshes,
@@ -543,11 +546,19 @@ fn setup(
             covers: start.args.covers,
             levels: Vec::new(),
         },
-        None,
+        Some(&light),
     );
     let doors = doors::Doors::new(def, layout, &gb);
-    doors::spawn(&mut commands, &mut meshes, &mut materials, doors, &cut);
+    doors::spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        doors,
+        &cut,
+        &light,
+    );
     commands.insert_resource(cut);
+    commands.insert_resource(light);
 
     // Sonne steil aus Westsüdwest, nicht achsparallel, damit Wände beider
     // Richtungen verschieden hell sind und Schatten in die Räume fallen.
