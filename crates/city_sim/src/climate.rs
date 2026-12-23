@@ -300,6 +300,19 @@ fn indoor_temperature(world: &World, entity: Entity) -> Option<f32> {
         .map(|c| c.temp)
 }
 
+/// Läuft gerade eine Interaktion mit dem Tag [`SLEEP_TAG`]?
+pub(crate) fn is_asleep(world: &World, entity: Entity) -> bool {
+    world
+        .get::<ActiveInteraction>(entity)
+        .and_then(|a| {
+            world
+                .resource::<ObjectCatalog>()
+                .interactions
+                .get(&a.interaction_id)
+        })
+        .is_some_and(|i| i.tags.iter().any(|t| t == SLEEP_TAG))
+}
+
 /// Zählt einen 5-Minuten-Takt Kälte-Exposition.
 fn count_exposure(world: &mut World, entity: Entity, rules: &ClimateBalance) {
     let Some(temp) = indoor_temperature(world, entity) else {
@@ -310,15 +323,7 @@ fn count_exposure(world: &mut World, entity: Entity, rules: &ClimateBalance) {
     if !cool {
         return;
     }
-    let asleep = world
-        .get::<ActiveInteraction>(entity)
-        .and_then(|a| {
-            world
-                .resource::<ObjectCatalog>()
-                .interactions
-                .get(&a.interaction_id)
-        })
-        .is_some_and(|i| i.tags.iter().any(|t| t == SLEEP_TAG));
+    let asleep = is_asleep(world, entity);
     let mut exposure = world
         .get::<ClimateExposure>(entity)
         .copied()

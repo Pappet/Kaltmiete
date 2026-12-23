@@ -163,6 +163,10 @@ impl SimWorld {
         // Preise abgeleitet.
         world.insert_resource(crate::craft::CraftJobs::default());
         world.insert_resource(crate::craft::CraftCatalog::from_registry(registry));
+        // Status-Effekte (Issue #57): Katalog abgeleitet, Zeitleiste nicht im
+        // Hash; der Zustand liegt an den Agenten.
+        world.insert_resource(crate::status::StatusCatalog::from_registry(registry));
+        world.insert_resource(crate::status::StatusEvents::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -780,6 +784,33 @@ impl SimWorld {
             .0
             .drain(..)
             .collect()
+    }
+
+    /// Nimmt die gesammelten Ereignisse der Status-Effekte (Issue #57). Ändert
+    /// den Zustands-Hash nicht.
+    pub fn drain_status_events(&mut self) -> Vec<crate::status::StatusEvent> {
+        self.world
+            .resource_mut::<crate::status::StatusEvents>()
+            .0
+            .drain(..)
+            .collect()
+    }
+
+    /// Setzt beim Agenten `id` den Status-Effekt `status` (Issue #57). `false`,
+    /// wenn es den Agenten oder den Effekt nicht gibt. Nur für Tests (Feature
+    /// `test-hooks`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn set_status_for_test(&mut self, id: AgentId, status: &str, intensity: f32) -> bool {
+        let Some(&entity) = self.world.resource::<AgentIndex>().0.get(&id) else {
+            return false;
+        };
+        crate::status::set_status(
+            &mut self.world,
+            entity,
+            status,
+            intensity,
+            crate::status::StatusSource::Test,
+        )
     }
 
     /// Sperrt einen Ort oder hebt die Sperre auf. Nur für Tests (Feature
@@ -1437,6 +1468,8 @@ impl SimWorld {
         }
         // Raumtemperaturen, Abbauraten-Modifikatoren und Kälte-Exposition.
         hash_climate(&self.world, &mut h);
+        // Status-Effekte, Auslösezähler und Krankheitstage (Issue #57).
+        crate::status::hash_status(&self.world, &mut h);
 
         h.finish()
     }

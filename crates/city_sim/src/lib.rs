@@ -46,6 +46,7 @@ pub mod population;
 pub mod queues;
 pub mod reservations;
 pub mod scheduler;
+pub mod status;
 pub mod tasks;
 pub mod world;
 
@@ -97,6 +98,10 @@ pub use population::{
 pub use queues::{QueueMember, QueueState, Queues};
 pub use reservations::{RESERVATION_TOLERANCE, Reservation, Reservations, SlotKey};
 pub use scheduler::{LodLevel, SimLod};
+pub use status::{
+    ActiveStatus, SickLeave, StatusCatalog, StatusEffects, StatusEvent, StatusEventKind,
+    StatusEvents, StatusSource, TriggerProgress,
+};
 pub use tasks::{
     ABORT_PENALTY, ABORT_PENALTY_TICKS, Binding, CompensationKind, RegisteredCompensation,
     StepTarget, TaskCatalog, TaskFrame, TaskPenalties, TaskSpec,

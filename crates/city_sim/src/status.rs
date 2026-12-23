@@ -1,0 +1,299 @@
+//! Status-Effekte der Bewohner (Umsetzungsplan 2.11, Issue #57; Projektplan
+//! „Status-Effekte“): Zustand, Beginn und Ende.
+//!
+//! - **Zustand** je Agent: laufende Effekte und Auslösezähler
+//!   ([`StatusEffects`]), krankgemeldete Spieltage ([`SickLeave`]). Beide
+//!   gehen in den Hash; eine fehlende Komponente zählt wie eine leere.
+//! - **Regeln** aus `content/status_effects.ron` ([`StatusCatalog`]).
+//! - Ein Effekt beginnt nur über [`set_status`] und endet nur über
+//!   [`end_status`].
+//! - [`StatusEvents`] ist die Zeitleiste für Tests, Monitor und Report und
+//!   geht nicht in den Hash.
+
+use crate::components::Agent;
+use crate::determinism::StateHasher;
+use crate::scheduler::{AgentIndex, AgentRng};
+use crate::world::Clock;
+use bevy_ecs::prelude::*;
+use city_content::{Registry, StatusEffectDef, StatusEnd};
+use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
+use rand_chacha::rand_core::Rng;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+/// Definitionen der Status-Effekte nach ID, abgeleitet aus der `Registry`.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct StatusCatalog(pub BTreeMap<String, StatusEffectDef>);
+
+impl StatusCatalog {
+    pub fn from_registry(registry: &Registry) -> Self {
+        Self(registry.status_effects.clone())
+    }
+}
+
+/// Status-Effekte eines Agenten, nach Effekt-ID sortiert. Gehört zum Zustand;
+/// die Komponente gibt es nur, solange etwas darin steht.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct StatusEffects {
+    /// Laufende Effekte.
+    pub active: BTreeMap<String, ActiveStatus>,
+    /// Auslösezähler. Nur Einträge, die zählen oder deren Bedingung bei der
+    /// letzten Stichprobe galt, damit gleiche Zustände gleich hashen.
+    pub progress: BTreeMap<String, TriggerProgress>,
+}
+
+/// Laufender Status-Effekt.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActiveStatus {
+    /// Intensität, 0–1.
+    pub intensity: f32,
+    /// Restdauer in Ticks: verbleibende Zeit (`StatusEnd::Duration`) bzw.
+    /// fehlender Schlaf (`StatusEnd::Sleep`).
+    pub remaining: u64,
+    pub since: SimTime,
+    pub source: StatusSource,
+    /// Eine Krankmeldung läuft; sie gilt bis zum Ende des Effekts.
+    pub sick_note: bool,
+    /// Schlief der Agent bei der letzten Stichprobe? Ein Abschnitt zählt als
+    /// Schlaf nur, wenn der Agent an beiden Enden schläft.
+    pub asleep: bool,
+}
+
+/// Woher ein Status-Effekt kommt. Varianten nur anhängen, nie umbenennen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StatusSource {
+    /// Kälte in diesem Raum.
+    Cold(PlaceId),
+    /// Anhaltend niedriges Bedürfnis.
+    LowNeed,
+    /// Effekt `SetStatus` einer Interaktion an diesem Objekt.
+    Interaction(ObjectId),
+    /// Gesetzt durch einen Test.
+    Test,
+}
+
+impl StatusSource {
+    fn hash_into(self, h: &mut StateHasher) {
+        let (tag, id) = match self {
+            StatusSource::Cold(place) => (1, u64::from(place.raw())),
+            StatusSource::LowNeed => (2, 0),
+            StatusSource::Interaction(object) => (3, u64::from(object.raw())),
+            StatusSource::Test => (4, 0),
+        };
+        h.write_u64(tag);
+        h.write_u64(id);
+    }
+}
+
+/// Stand eines Auslösezählers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TriggerProgress {
+    pub ticks: u64,
+    /// Galt die Bedingung bei der letzten Stichprobe? Ein Abschnitt zählt nur,
+    /// wenn sie an beiden Enden gilt.
+    pub sampled: bool,
+}
+
+/// Spieltage, an denen der Agent seine Schicht wegen Krankmeldung auslässt.
+/// Gehört zum Zustand; die Komponente gibt es nur, solange etwas darin steht.
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SickLeave {
+    pub days: BTreeSet<u64>,
+}
+
+/// Ereignis der Status-Effekte.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusEvent {
+    pub at: SimTime,
+    pub agent: AgentId,
+    pub kind: StatusEventKind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum StatusEventKind {
+    Started {
+        status: String,
+        intensity: f32,
+        source: StatusSource,
+    },
+    Ended {
+        status: String,
+        since: SimTime,
+    },
+    /// Die Schicht am Spieltag `day` fällt aus.
+    SickNote {
+        day: u64,
+        intensity: f32,
+    },
+    /// Nicht gezahlter Lohn für `days` krankgemeldete Schichten in der Woche
+    /// `week`.
+    WageLost {
+        week: u64,
+        days: u32,
+        amount: Money,
+    },
+}
+
+/// Höchstens so viele Ereignisse im Puffer; ältere fallen heraus.
+pub const STATUS_EVENTS_CAP: usize = 4096;
+
+/// Zeitleiste der Status-Effekte nach dem Muster von `MaintenanceEvents`.
+/// Nicht im Hash.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct StatusEvents(pub VecDeque<StatusEvent>);
+
+impl StatusEvents {
+    pub(crate) fn push(&mut self, at: SimTime, agent: AgentId, kind: StatusEventKind) {
+        if self.0.len() >= STATUS_EVENTS_CAP {
+            self.0.pop_front();
+        }
+        self.0.push_back(StatusEvent { at, agent, kind });
+    }
+}
+
+/// Spielstunden aus dem Content in ganzen Ticks.
+fn hours_to_ticks(hours: f32) -> u64 {
+    (f64::from(hours) * SimTime::TICKS_PER_HOUR as f64).round() as u64
+}
+
+/// Beginnt den Effekt `id` bei `entity`. Einziger Weg zu einem laufenden
+/// Effekt.
+///
+/// Die Restdauer folgt aus der Endbedingung; bei `Duration` wird sie
+/// gleichverteilt in ganzen Ticks aus dem Zufall des Agenten gezogen, nur
+/// dann. Der Auslösezähler des Effekts beginnt von vorn. Läuft der Effekt
+/// schon, gilt die höhere Intensität; Restdauer, Beginn und Quelle bleiben.
+///
+/// `false` ohne Änderung, wenn es den Agenten oder den Effekt nicht gibt.
+pub fn set_status(
+    world: &mut World,
+    entity: Entity,
+    id: &str,
+    intensity: f32,
+    source: StatusSource,
+) -> bool {
+    let Some(agent) = world.get::<Agent>(entity).map(|a| a.id) else {
+        return false;
+    };
+    let Some(def) = world.resource::<StatusCatalog>().0.get(id) else {
+        return false;
+    };
+    let intensity = intensity.clamp(def.intensity.min, 1.0);
+    let end = def.end.clone();
+    let mut effects = world
+        .get::<StatusEffects>(entity)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(active) = effects.active.get_mut(id) {
+        active.intensity = active.intensity.max(intensity);
+        world.entity_mut(entity).insert(effects);
+        return true;
+    }
+    let remaining = match end {
+        StatusEnd::Duration {
+            min_hours,
+            max_hours,
+            ..
+        } => {
+            let (min, max) = (hours_to_ticks(min_hours), hours_to_ticks(max_hours));
+            let Some(mut rng) = world.get_mut::<AgentRng>(entity) else {
+                return false;
+            };
+            min + rng.0.next_u64() % (max.saturating_sub(min) + 1)
+        }
+        StatusEnd::Sleep { hours } => hours_to_ticks(hours),
+    };
+    let now = world.resource::<Clock>().now;
+    effects.progress.remove(id);
+    effects.active.insert(
+        id.to_owned(),
+        ActiveStatus {
+            intensity,
+            remaining,
+            since: now,
+            source,
+            sick_note: false,
+            asleep: crate::climate::is_asleep(world, entity),
+        },
+    );
+    world.entity_mut(entity).insert(effects);
+    world.resource_mut::<StatusEvents>().push(
+        now,
+        agent,
+        StatusEventKind::Started {
+            status: id.to_owned(),
+            intensity,
+            source,
+        },
+    );
+    true
+}
+
+/// Beendet den Effekt `id` bei `entity`. Einziger Weg aus einem laufenden
+/// Effekt. `false`, wenn er nicht läuft.
+pub fn end_status(world: &mut World, entity: Entity, id: &str) -> bool {
+    let Some(agent) = world.get::<Agent>(entity).map(|a| a.id) else {
+        return false;
+    };
+    let Some(mut effects) = world.get_mut::<StatusEffects>(entity) else {
+        return false;
+    };
+    let Some(ended) = effects.active.remove(id) else {
+        return false;
+    };
+    if effects.active.is_empty() && effects.progress.is_empty() {
+        world.entity_mut(entity).remove::<StatusEffects>();
+    }
+    let now = world.resource::<Clock>().now;
+    world.resource_mut::<StatusEvents>().push(
+        now,
+        agent,
+        StatusEventKind::Ended {
+            status: id.to_owned(),
+            since: ended.since,
+        },
+    );
+    true
+}
+
+/// Schreibt Status-Effekte und Krankheitstage aller Agenten (nach `AgentId`)
+/// in den Hash.
+pub(crate) fn hash_status(world: &World, h: &mut StateHasher) {
+    let index = &world.resource::<AgentIndex>().0;
+    h.write_u64(index.len() as u64);
+    for (id, &entity) in index {
+        h.write_u64(u64::from(id.raw()));
+        match world.get::<StatusEffects>(entity) {
+            Some(effects) => effects.hash_into(h),
+            None => StatusEffects::default().hash_into(h),
+        }
+        let days = world.get::<SickLeave>(entity).map(|s| &s.days);
+        h.write_u64(days.map_or(0, BTreeSet::len) as u64);
+        for &day in days.into_iter().flatten() {
+            h.write_u64(day);
+        }
+    }
+}
+
+impl StatusEffects {
+    fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.active.len() as u64);
+        for (id, a) in &self.active {
+            h.write_str(id);
+            h.write_f32(a.intensity);
+            h.write_u64(a.remaining);
+            h.write_u64(a.since.ticks());
+            a.source.hash_into(h);
+            h.write_u64(u64::from(a.sick_note));
+            h.write_u64(u64::from(a.asleep));
+        }
+        h.write_u64(self.progress.len() as u64);
+        for (id, p) in &self.progress {
+            h.write_str(id);
+            h.write_u64(p.ticks);
+            h.write_u64(u64::from(p.sampled));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
