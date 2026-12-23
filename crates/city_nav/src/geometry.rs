@@ -85,6 +85,19 @@ impl NavPlace {
             rect_mm: self.rect_mm,
         }
     }
+
+    /// Hält `p` im Grundriss so viel Abstand zum Rand und zu den gesperrten
+    /// Flächen wie ein Standpunkt ([`STANDPOINT_MARGIN_MM`],
+    /// [`STANDPOINT_CLEARANCE_MM`])?
+    pub fn has_room_at(&self, [x, _, z]: [i32; 3]) -> bool {
+        let inside = |[x0, z0, x1, z1]: [i32; 4], margin: i32| {
+            (x0 + margin..=x1 - margin).contains(&x) && (z0 + margin..=z1 - margin).contains(&z)
+        };
+        // Genau im Abstand ist frei, wie beim Standpunkt.
+        let mut blocked = self.blocked_mm.iter();
+        inside(self.rect_mm, STANDPOINT_MARGIN_MM)
+            && !blocked.any(|&b| inside(b, 1 - STANDPOINT_CLEARANCE_MM))
+    }
 }
 
 /// Körperhaltung an einem Slot. Eigener Typ, weil `city_nav` nicht von
@@ -233,6 +246,26 @@ pub fn standpoint_mm(agent: AgentId, place: &NavPlace) -> [i32; 3] {
         .map_or_else(|| point((0, 0)), point)
 }
 
+/// Größter waagerechter Abstand eines Ausweichpunkts von dem Punkt, den er
+/// ersetzt.
+pub const SIDE_RADIUS_MM: i32 = 1_000;
+
+/// Ausweichpunkte um `center`, ohne ihn selbst: das Raster der Standpunkte
+/// ([`STANDPOINT_STEP_MM`]) bis [`SIDE_RADIUS_MM`], 48 Punkte auf der Höhe von
+/// `center`. Der nächste zuerst, bei Gleichstand nach Z, dann nach X. Ob einer
+/// begehbar ist, prüft der Aufrufer.
+pub fn side_points([x, y, z]: [i32; 3]) -> impl Iterator<Item = [i32; 3]> {
+    let n = SIDE_RADIUS_MM / STANDPOINT_STEP_MM;
+    let mut steps: Vec<(i32, i32, i32)> = (-n..=n)
+        .flat_map(|kz| (-n..=n).map(move |kx| (kx * kx + kz * kz, kz, kx)))
+        .filter(|&(d2, ..)| (1..=n * n).contains(&d2))
+        .collect();
+    steps.sort_unstable();
+    steps
+        .into_iter()
+        .map(move |(_, kz, kx)| [x + kx * STANDPOINT_STEP_MM, y, z + kz * STANDPOINT_STEP_MM])
+}
+
 /// Punkt, den LOD 2 nach `elapsed` von `cost` Ticks auf der Kante
 /// `from → to` zeigt, und ob er schon hinter dem Portal liegt. Dieselbe Regel
 /// wie [`crate::motion::leg_polyline`] mit [`crate::motion::point_on_leg`]
@@ -337,6 +370,44 @@ mod tests {
             floor_mm: i32::from(floor) * 3_000,
             blocked_mm,
         }
+    }
+
+    /// 48 verschiedene Punkte im Umkreis von 1 m, der nächste zuerst.
+    #[test]
+    fn side_points_are_sorted_and_within_reach() {
+        let center = [-3_100, 80, 7_050];
+        let points: Vec<_> = side_points(center).collect();
+        assert_eq!(points.len(), 48);
+        assert_eq!(points[0], [-3_100, 80, 6_800]);
+        assert_eq!(points[1], [-3_350, 80, 7_050]);
+        assert_eq!(points[47], [-3_100, 80, 8_050]);
+        let key = |p: &[i32; 3]| {
+            let (dx, dz) = (p[0] - center[0], p[2] - center[2]);
+            (dx * dx + dz * dz, dz, dx)
+        };
+        assert!(points.windows(2).all(|w| key(&w[0]) < key(&w[1])));
+        let reach = SIDE_RADIUS_MM * SIDE_RADIUS_MM;
+        assert!(
+            points
+                .iter()
+                .all(|p| p[1] == 80 && (1..=reach).contains(&key(p).0))
+        );
+    }
+
+    /// Rand 500 mm, gesperrte Fläche 300 mm, genau im Abstand ist frei. Ein
+    /// Standpunkt, der nicht auf die Mitte zurückfällt, hat immer Platz.
+    #[test]
+    fn room_like_a_standpoint() {
+        let stairs = vec![[9_500, -7_710, 11_900, -4_310]];
+        let hall = place(9, [8_000, -12_000, 12_000, 0], 0, stairs);
+        let at = |x, z| hall.has_room_at([x, 0, z]);
+        assert!(at(8_500, -11_500) && at(11_500, -500));
+        assert!(!at(8_499, -11_500) && !at(8_500, -11_501));
+        assert!(!at(11_501, -500) && !at(11_500, -499));
+        assert!(at(9_200, -6_000) && !at(9_201, -6_000));
+        assert!(at(10_000, -4_010) && !at(10_000, -4_011));
+        assert!(at(10_000, -8_010) && !at(10_000, -8_009));
+        assert!((0..500).all(|a| hall.has_room_at(standpoint_mm(AgentId(a), &hall))));
     }
 
     #[test]

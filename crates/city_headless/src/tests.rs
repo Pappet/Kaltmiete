@@ -1218,6 +1218,145 @@ fn every_rule_can_fail() {
     assert!(report.violations.windows(2).all(|w| w[0].at <= w[1].at));
 }
 
+/// Issue #121: „Festhänger“ ist rot ohne Navigation, bei jeder Art von
+/// Festhänger und wenn an einem Tag zu wenige gehen; „Erreichbarkeit“ nur bei
+/// einem Abbruch aus diesem Grund.
+#[test]
+fn erwartungen_werden_rot() {
+    let walks = Expectation::NoStuckBodies {
+        min_walks_per_day: 1,
+    };
+    let expectations = vec![Expectation::NoUnreachable, walks];
+    let report = run(&config(1, expectations), &registry()).unwrap();
+    assert_eq!(rules(&report), BTreeSet::from(["Festhänger"]));
+    let v = &report.violations[0];
+    assert_eq!((v.day, v.at), (1, SimTime::at(1, 0, 0)));
+    assert!(v.message.contains("Körper gehen 0 Wege"), "{v}");
+
+    // Der zweite Tag; was am ersten war, zählt nicht mehr.
+    let end = SimTime::at(2, 0, 0);
+    let before = NavStats {
+        edges: 100,
+        inner: 100,
+        fallbacks: 5,
+        resyncs: 5,
+        late: 5,
+        ..NavStats::default()
+    };
+    let label = |id: AgentId| format!("Bewohner {}", id.raw());
+    let check = |stats: &NavStats| {
+        let key = |place: PlaceId| format!("ort_{}", place.raw());
+        check_stuck_bodies(&before, stats, 50, end, &label, &key)
+    };
+    let fine = NavStats {
+        edges: 130,
+        inner: 120,
+        // Nichts davon ist ein Festhänger.
+        displaced: 3,
+        sidesteps: 3,
+        crowded: 3,
+        cut_short: 3,
+        clamped: 3,
+        max_lag_ticks: 300,
+        ..before
+    };
+    assert!(check(&fine).is_empty());
+    let few = NavStats { edges: 129, ..fine };
+    assert!(check(&few)[0].message.contains("49 Wege"));
+    let last = |kind| {
+        Some(city_sim::Stuck {
+            at: SimTime::at(1, 7, 30),
+            agent: AgentId(7),
+            place: PlaceId(9),
+            kind,
+        })
+    };
+    for (stats, word) in [
+        (
+            NavStats {
+                fallbacks: 6,
+                last_stuck: last(StuckKind::Fallback),
+                ..fine
+            },
+            "kein Weg",
+        ),
+        (
+            NavStats {
+                resyncs: 6,
+                last_stuck: last(StuckKind::Resync),
+                ..fine
+            },
+            "umgesetzt",
+        ),
+        (
+            NavStats {
+                late: 6,
+                last_stuck: last(StuckKind::Late),
+                ..fine
+            },
+            "zu spät",
+        ),
+    ] {
+        let found = check(&stats);
+        assert_eq!(found.len(), 1);
+        let v = &found[0];
+        assert_eq!((v.day, v.at), (2, SimTime::at(1, 7, 30)));
+        assert_eq!(v.agent.as_deref(), Some("Bewohner 7"));
+        assert!(v.message.starts_with("1 Festhänger: "), "{v}");
+        let ends = format!("zuletzt {word} in `ort_9`");
+        assert!(v.message.ends_with(&ends), "{v}");
+    }
+
+    let counter = ObjectId(3);
+    let keys = BTreeMap::from([(counter, "mini/theke".to_owned())]);
+    let message = |object_id, kind| {
+        let event = TaskEvent {
+            at: SimTime::at(1, 7, 30),
+            agent: AgentId(7),
+            task_id: "test".into(),
+            step: 0,
+            object_id,
+            interaction_id: None,
+            kind,
+        };
+        check_unreachable(&event, &label, &keys).map(|v| v.message)
+    };
+    let unreachable = TaskEventKind::Aborted(AbortReason::Unreachable);
+    let text = "`test` bricht ab, Ziel unerreichbar";
+    assert_eq!(message(None, unreachable.clone()).as_deref(), Some(text));
+    let at = format!("{text}: `mini/theke`");
+    assert_eq!(message(Some(counter), unreachable), Some(at));
+    let other = TaskEventKind::Aborted(AbortReason::Impatience);
+    assert_eq!(message(None, other), None);
+    assert_eq!(message(None, TaskEventKind::Finished), None);
+}
+
+/// Sperrt jemand die Läden, während Bewohner dorthin unterwegs sind, bricht
+/// deren Task ab: Der ganze Lauf verletzt „Erreichbarkeit“, ohne Sperren nicht
+/// (Issue #121).
+#[test]
+fn gesperrter_laden_verletzt_erreichbarkeit() {
+    let registry = registry();
+    let layout = registry.district_layout("mini").unwrap();
+    let shops = ["bakery_shop", "kiosk_shop"].map(|key| layout.place_id(key).unwrap());
+    let run = |locks: bool| {
+        let config = config(1, vec![Expectation::NoUnreachable]);
+        let mut calls = 0_u64;
+        run_with_hook(&config, &registry, |sim| {
+            calls += 1;
+            for shop in shops {
+                sim.set_place_locked(shop, locks && calls.is_multiple_of(2));
+            }
+        })
+        .unwrap()
+    };
+    let report = run(true);
+    assert_eq!(rules(&report), BTreeSet::from(["Erreichbarkeit"]));
+    let v = &report.violations[0];
+    assert!(v.message.contains("Ziel unerreichbar"), "{v}");
+    assert!(run(false).violations.is_empty());
+}
+
 /// Notiz 0025, E2: Personalessen am eigenen Arbeitsort zählt für die
 /// Schichtzeit als Anwesenheit (Pause im Laden), ab der Ankunft am Tisch.
 /// Nicht zählen: Personalessen im anderen Betrieb, anderes Essen im eigenen

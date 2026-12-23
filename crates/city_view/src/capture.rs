@@ -210,10 +210,11 @@ fn prepare(
     }
 }
 
-/// Gingen alle Körper echte Wege? Eine Ersatzstrecke führt gerade durch Wände
-/// und Möbel, ein Abgleich ist ein Sprung; beides darf eine Serie nicht zeigen.
+/// Gingen alle Körper echte Wege und kamen rechtzeitig an? Eine Ersatzstrecke
+/// führt gerade durch Wände und Möbel, ein Abgleich ist ein Sprung; beides und
+/// eine große Verspätung darf eine Serie nicht zeigen.
 fn bodies_walked(stats: &NavStats) -> bool {
-    stats.fallbacks == 0 && stats.resyncs == 0
+    stats.stuck() == 0
 }
 
 /// Läuft wie der Takt im Hauptthread, denn [`prepare`] spult die Simulation
@@ -253,7 +254,9 @@ fn run_shots(
                 error!("Grobprüfung fehlgeschlagen: {:?}", state.failed);
             }
             if !bodies_walked(&stats) {
-                error!("Ein Bewohner in LOD 0 ging durch Wände oder sprang (siehe Körperwege)");
+                error!(
+                    "Ein Bewohner in LOD 0 ging durch Wände, sprang oder kam viel zu spät (siehe Körperwege)"
+                );
                 ok = false;
             }
             exit.write(if ok {
@@ -406,16 +409,18 @@ mod tests {
 
     #[test]
     fn replaced_paths_fail_the_series() {
-        let stats = |fallbacks, resyncs| NavStats {
+        let stats = |fallbacks, resyncs, late| NavStats {
             edges: 9,
             clamped: 2,
             fallbacks,
             resyncs,
+            late,
             ..default()
         };
         assert!(bodies_walked(&NavStats::default()));
-        assert!(bodies_walked(&stats(0, 0)));
-        assert!(!bodies_walked(&stats(1, 0)));
-        assert!(!bodies_walked(&stats(0, 1)));
+        assert!(bodies_walked(&stats(0, 0, 0)));
+        assert!(!bodies_walked(&stats(1, 0, 0)));
+        assert!(!bodies_walked(&stats(0, 1, 0)));
+        assert!(!bodies_walked(&stats(0, 0, 1)));
     }
 }

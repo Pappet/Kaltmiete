@@ -234,7 +234,7 @@ fn wechsel_am_morgen() {
     }
     let (nav, lod) = (sim.nav_stats(), sim.lod_stats());
     println!("{seen:?}\n{nav:?}\n{lod:?}");
-    assert_eq!((nav.resyncs, nav.fallbacks), (0, 0));
+    assert_eq!((nav.stuck(), nav.displaced), (0, 0));
     // Neben die Möbel, die im Weg des Punkts aus LOD 2 stehen.
     assert!((1..=1_500).contains(&lod.max_promote_offset_mm));
     assert!(seen.up_from_flight > 0 && seen.down > 0 && seen.tram > 0);

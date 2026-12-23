@@ -12,6 +12,7 @@ bevy.workspace = true
 city_content.workspace = true
 city_core.workspace = true
 city_graybox.workspace = true
+city_nav.workspace = true
 city_nav_grid.workspace = true
 city_physics.workspace = true
 city_save.workspace = true
@@ -23,8 +24,6 @@ serde_json.workspace = true
 [dev-dependencies]
 # Spielt eine aufgenommene Fahrt nach.
 city_headless.workspace = true
-# Wege durch `mini` für die Lauf-Tests.
-city_nav.workspace = true
 
 [features]
 # Zeile `lod0 NAME` in Aufnahmeserien: hebt einen Bewohner über den Test-Haken

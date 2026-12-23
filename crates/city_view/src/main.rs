@@ -292,6 +292,9 @@ fn main() -> ExitCode {
     // kein Intent. Sonst geht der Start-Zeitfaktor als Intent an die
     // Simulation, mit dem Fokus der ersten Ansicht davor.
     let mut clock = Clockwork::new(args.scale);
+    if let Some(x1) = args.x1 {
+        clock.compare(x1);
+    }
     // Vor dem ersten Intent, denn der Hash eines Ticks steht vor seinen Intents.
     let recorder = args.record.as_deref().map(|path| {
         let checksum = content_checksum(content_dir(&args)).map_err(|e| format!("Content: {e}"))?;
