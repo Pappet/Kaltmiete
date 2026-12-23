@@ -951,8 +951,9 @@ fn ein_texel_aendert_genau_einen_raum() {
     }
 }
 
-/// Weiße Texel sind so hell wie weißes Umgebungslicht, Texel in seiner Farbe so
-/// hell wie das Umgebungslicht des Spiels. Auch Scheiben.
+/// Weiße Texel sind so hell wie weißes Umgebungslicht der Stärke
+/// [`TEXEL_BRIGHTNESS`], Texel in der Farbe des Spiels wie solches in dieser Farbe.
+/// Auch Scheiben.
 #[test]
 #[ignore = "zeichnet, braucht Grafikkarte oder Lavapipe"]
 fn weisses_texel_ist_so_hell_wie_umgebungslicht() {
@@ -960,7 +961,7 @@ fn weisses_texel_ist_so_hell_wie_umgebungslicht() {
     for (label, color) in [("weiss", Color::WHITE), ("spiel", AMBIENT_COLOR)] {
         let ambient = GlobalAmbientLight {
             color,
-            brightness: AMBIENT_BRIGHTNESS,
+            brightness: TEXEL_BRIGHTNESS,
             ..default()
         };
         let mut plain = Studio::new(false, true, ambient);

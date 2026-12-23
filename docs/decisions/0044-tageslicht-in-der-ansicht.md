@@ -22,6 +22,10 @@ bleiben draußen rund 10 % Restlicht, sodass man den Weg noch sieht. Taste `T`
 schaltet das Arbeitslicht. Schlafende zählen nicht als Belegung, Raumlicht geht
 unter 150 ‰ an. Das Gate misst mit festem Licht und Schatten, Tageslicht zusätzlich.
 
+**Festgelegt (Peter, 2026-12-23), nach Vergleichsbildern:** Das Licht folgt der Uhr.
+Um 07:45 ist der Boden deutlich heller als zuerst gebaut, Lampen sind heller und
+bleiben warm, die Nacht bleibt so dunkel, wie sie ist.
+
 ## Entscheidung
 
 ### Eine Textur mit der Helligkeit je Raum
@@ -89,15 +93,16 @@ Vorläufig, Frage 5.
 
 ### Werte
 
-Alle vorläufig, Frage 1.
+Morgen, Nacht und Lampen sind festgelegt (siehe oben), der Rest ist vorläufig.
 
 | Größe | Wert |
 | --- | --- |
 | Himmel | Tag sRGB 0,70 / 0,80 / 0,90, Nacht 0,07 / 0,09 / 0,16, Dämmerung ±7° mit 0,90 / 0,66 / 0,48 |
 | Sonne | 4 000 lx × Helligkeit draußen; am Horizont sRGB 1,0 / 0,66 / 0,40, ab 15° fast weiß |
-| Himmelslicht | 0,72 × Helligkeit draußen; innen davon die Hälfte × Tageslichtanteil |
+| Himmelslicht | 0,72 × 1,25 · h / (h + 0,25), h ist die Helligkeit draußen von 0 bis 1. Um 07:45 sind das rund 60 % des Mittags statt 23 %, am Abend spiegelbildlich; innen davon die Hälfte × Tageslichtanteil |
 | Restlicht | 0,28, immer und überall. Im Bild ist die Nacht damit rund 7 bis 9 % so hell wie der Mittag, weil Bevys Farbkurve dunkle Töne drückt |
-| Lampe | linear 0,92 / 0,74 / 0,50 |
+| Lampe | linear 1,56 / 1,26 / 0,85, also heller als das volle Himmelslicht |
+| Weißes Texel | 900 cd/m² statt 500 im Umgebungslicht, damit die Lampen in die Textur passen |
 | Richtung einer Fläche | oben 1,0, Süd 0,95, Ost 0,88, West 0,84, Nord 0,78, unten 0,6 |
 
 ## Alternativen
@@ -189,10 +194,10 @@ Zeit je Bild als Median aus Paaren abwechselnder Läufe, in Klammern sein
 
 ## Offene Fragen an Peter
 
-1. **Gefallen Farben und Helligkeiten?** Die Nacht, die Dämmerung, der Abstand
-   zwischen drinnen und draußen und die warmen Lampen sind nach Bildern gewählt.
-2. **Reicht das Restlicht auf der Fahrbahn?** Gehwege und Häuser heben sich nachts ab,
-   die Fahrbahn ist fast schwarz. Vorläufig ja; heller würde alles.
+1. **Gefallen Farben und Helligkeiten?** Beantwortet am 2026-12-23, siehe oben.
+2. **Reicht das Restlicht auf der Fahrbahn?** Die Nacht bleibt, wie sie ist (Peter,
+   2026-12-23). Die Fahrbahn ist fast schwarz, weil ihr Asphalt so dunkel ist; wenn
+   das stört, wird der Asphalt heller, nicht die Nacht.
 3. **Sollen Lampen überblenden?** Vorläufig ja, eine Viertelsekunde.
 4. **Soll `--no-shadows` bei Tag auch die Sonne abschalten?** Vorläufig nicht.
 5. **Passt das Arbeitslicht bei „Max“?** Vorläufig ja. Ohne Blitzen ginge auch ein

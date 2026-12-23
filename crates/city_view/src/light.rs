@@ -8,8 +8,8 @@
 //! Blickrichtung, die Materialien bleiben unberührt.
 //!
 //! Ein weißes Texel ist so hell wie weißes Umgebungslicht der Stärke
-//! [`AMBIENT_BRIGHTNESS`]. Das Umgebungslicht des Spiels ist bläulich; ihm
-//! entspricht ein Texel in [`AMBIENT_COLOR`]. So bleibt Platz für warmes Licht.
+//! [`TEXEL_BRIGHTNESS`]. Das ist mehr als der helle Tag braucht, denn Lampen sind
+//! drinnen heller als das Himmelslicht.
 //!
 //! Jedes Mesh, dessen Material aus [`LightMap::lit`] kommt, braucht UVs aus dieser
 //! Textur. Ohne sie leuchtet es voll, und Bevy meldet nichts.
@@ -33,6 +33,9 @@ use crate::graybox::{self, Cuboid};
 pub const AMBIENT_COLOR: Color = Color::srgb(0.85, 0.90, 1.0);
 /// Stärke des Umgebungslichts.
 pub const AMBIENT_BRIGHTNESS: f32 = 500.0;
+/// So hell ist ein weißes Texel, gemessen wie [`AMBIENT_BRIGHTNESS`]. Heller kann
+/// die Textur nichts zeigen.
+pub const TEXEL_BRIGHTNESS: f32 = 900.0;
 
 /// Zeilen für runde Körper unter denen je [`Facing`]: ein Verlauf von oben nach
 /// unten. Die Stufen sind so fein, dass man sie nicht sieht.
@@ -161,7 +164,7 @@ impl LightMap {
             _ => 1.0,
         };
         StandardMaterial {
-            emissive: ambient_reflection(&material) * (AMBIENT_BRIGHTNESS / alpha),
+            emissive: ambient_reflection(&material) * (TEXEL_BRIGHTNESS / alpha),
             emissive_exposure_weight: 1.0,
             emissive_texture: Some(self.image.clone()),
             ..material
