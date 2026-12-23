@@ -132,8 +132,11 @@ Echtzeit beim gewählten Zeitfaktor je Frame verworfen.
 
 Die zweite Zeile nennt die Bildrate der letzten zehn Sekunden: „FPS 143,
 1-%-Tief 97 (10 s)“, also das Mittel und das Mittel der langsamsten 1 % aller
-Bilder, wie bei `--messen`. Sie wechselt zweimal je Sekunde. In Aufnahmen fehlt
-diese Zeile.
+Bilder, wie bei `--messen`. Sie wechselt zweimal je Sekunde. Dahinter stehen
+Festhänger, sobald es welche gibt: „Festhänger 2 · zuletzt Mira Yılmaz in Bäckerei
+EG, Mo 07:12“. Das sind Bewohner in LOD 0, die durch eine Wand gingen, versetzt
+wurden oder viel zu spät ankamen (Notiz 0042), gezählt seit dem Programmstart. In
+Aufnahmen fehlt diese Zeile.
 
 **Bewohner im Blick:** Wer unter dem Mauszeiger steht oder in First-Person im
 Fadenkreuz, den beschreibt ein Feld unten rechts; sonst gilt es dem Verfolgten.

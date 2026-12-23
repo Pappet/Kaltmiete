@@ -1,10 +1,12 @@
 //! Texte des Debug-Overlays als reine Funktionen (Issue #124).
 
-use crate::{SceneCounters, SceneLayout, activity, clock_text_seconds};
+use crate::{SceneCounters, SceneLayout, activity, clock_text, clock_text_seconds};
 use city_content::Registry;
 use city_core::{AgentId, PlaceId, SimTime};
 use city_sim::scheduler::AgentIndex;
-use city_sim::{ActiveInteraction, CurrentTask, Identity, LodLevel, Role, SimWorld, TaskPhase};
+use city_sim::{
+    ActiveInteraction, CurrentTask, Identity, LodLevel, NavStats, Role, SimWorld, TaskPhase,
+};
 
 /// Was das Overlay zeigt. Uhr, Zeitfaktor und Schnitt sind Texte der Ansicht.
 #[derive(Clone, Copy, Debug)]
@@ -16,7 +18,7 @@ pub struct OverlayData<'a> {
     pub tick: u64,
     /// Mittel und 1-%-Tief der letzten zehn Sekunden.
     pub fps: Option<(f32, f32)>,
-    /// Fertiger Text zu Festhängern.
+    /// Text aus [`stuck_text`].
     pub stuck: Option<&'a str>,
 }
 
@@ -77,6 +79,31 @@ fn place_text(layout: &SceneLayout, id: PlaceId) -> String {
     }
 }
 
+/// Voller Name eines Bewohners, sonst seine Nummer.
+fn full_name(sim: &SimWorld, id: AgentId) -> String {
+    let world = sim.world();
+    let entity = world.resource::<AgentIndex>().0.get(&id);
+    entity
+        .and_then(|&e| world.get::<Identity>(e))
+        .map_or_else(|| id.to_string(), Identity::full_name)
+}
+
+/// Festhänger seit dem Programmstart und der letzte davon: „Festhänger 2 ·
+/// zuletzt Mira Yılmaz in Bäckerei EG, Mo 07:12“. `None` ohne Festhänger.
+pub fn stuck_text(stats: &NavStats, sim: &SimWorld, layout: &SceneLayout) -> Option<String> {
+    let n = Some(stats.stuck()).filter(|&n| n > 0)?;
+    let mut text = format!("Festhänger {}", group_thousands(n));
+    if let Some(last) = stats.last_stuck {
+        text.push_str(&format!(
+            " · zuletzt {} in {}, {}",
+            full_name(sim, last.agent),
+            place_text(layout, last.place),
+            clock_text(last.at)
+        ));
+    }
+    Some(text)
+}
+
 /// Uhrzeit mit Sekunden, an einem anderen Tag als `now` mit Wochentag.
 fn time_text(now: SimTime, time: SimTime) -> String {
     let text = clock_text_seconds(time);
@@ -97,7 +124,7 @@ pub fn agent_lines(
 ) -> Option<Vec<String>> {
     let world = sim.world();
     let &entity = world.resource::<AgentIndex>().0.get(&id)?;
-    let name = (world.get::<Identity>(entity)).map_or_else(|| id.to_string(), Identity::full_name);
+    let name = full_name(sim, id);
     let role = world.get::<Role>(entity).map(|r| r.role_id.as_str());
     let role = role.map_or("ohne Rolle", |id| {
         registry.roles.get(id).map_or(id, |r| &r.name)

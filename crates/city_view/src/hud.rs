@@ -7,8 +7,8 @@
 //! - Oben links das Overlay: Wochentag und Uhrzeit, Zeitfaktor (mit `--x1`
 //!   bei 1× auch Verhältnis und Gehtempo), Schnitt,
 //!   Zähler, Tick und die Zahl der Bewohner in LOD 0 (wenn es welche gibt).
-//!   Darunter, nur mit Fenster, die Bildrate ([`RecentFps`]). Den Wortlaut gibt
-//!   `city_scene::overlay_lines` vor.
+//!   Darunter, nur mit Fenster, die Bildrate ([`RecentFps`]) und die Festhänger.
+//!   Den Wortlaut gibt `city_scene::overlay_lines` vor.
 //! - Über jeder Kapsel „Vorname · Tätigkeit“, nur auf gezeigten Stockwerken
 //!   und bis [`LABEL_RANGE`] Abstand zur Kamera; Taste `L` schaltet sie aus
 //!   und ein. Nähere Beschriftungen liegen über ferneren. Dieselbe Taste
@@ -20,10 +20,10 @@
 use bevy::prelude::*;
 use city_core::{SimTime, TimeScale};
 use city_nav::WALK_TICKS_PER_METER;
-use city_scene::{OverlayData, overlay_lines};
+use city_scene::{OverlayData, overlay_lines, stuck_text};
 
 use crate::agents::{Capsules, capsule_shown, capsule_top};
-use crate::bridge::{Clockwork, CurrentScene, Sim, scale_text};
+use crate::bridge::{Clockwork, Content, CurrentScene, Sim, scale_text};
 use crate::camera::FlyCam;
 use crate::frames::FrameTimes;
 use crate::graybox::{Occluders, ViewCut};
@@ -452,14 +452,16 @@ pub fn x1_text(x1: u32) -> String {
     format!("1× = 1:{ratio}, {speed} m/s").replace('.', ",")
 }
 
-/// Text des Overlays: eine Zeile, mit Bildrate zwei. In Aufnahmen steht nur die
-/// erste, denn die Bildrate hängt dort an Lavapipe.
+/// Text des Overlays: eine Zeile, mit Bildrate oder Festhängern zwei. In
+/// Aufnahmen steht nur die erste: Die Bildrate hängt dort an Lavapipe, und die
+/// Bilder einer Serie bleiben vergleichbar.
 pub fn overlay_text(
     scene: &CurrentScene,
     clock: &Clockwork,
     cut: &ViewCut,
     tick: u64,
     fps: Option<(f32, f32)>,
+    stuck: Option<&str>,
 ) -> String {
     let scale = if clock.compare_x1 && clock.scale == TimeScale::X1 {
         x1_text(clock.x1)
@@ -486,7 +488,7 @@ pub fn overlay_text(
         counters: scene.0.counters,
         tick,
         fps: fps.filter(|_| !clock.held),
-        stuck: None,
+        stuck: stuck.filter(|_| !clock.held),
     });
     if second.is_empty() {
         first
@@ -501,11 +503,14 @@ fn update_overlay(
     clock: Res<Clockwork>,
     cut: Res<ViewCut>,
     sim: Res<Sim>,
+    content: Res<Content>,
     mut fps: ResMut<RecentFps>,
     mut overlay: Query<&mut Text, With<OverlayText>>,
 ) {
     fps.frame(time.delta_secs());
-    let text = overlay_text(&scene, &clock, &cut, sim.0.now().ticks(), fps.shown);
+    let stuck = stuck_text(&sim.0.nav_stats(), &sim.0, &content.layout);
+    let tick = sim.0.now().ticks();
+    let text = overlay_text(&scene, &clock, &cut, tick, fps.shown, stuck.as_deref());
     for mut t in &mut overlay {
         if t.0 != text {
             t.0.clone_from(&text);
@@ -576,18 +581,18 @@ mod tests {
         let mut clock = Clockwork::new(TimeScale::X5);
         let fps = Some((143.4, 96.7));
         assert_eq!(
-            overlay_text(&scene, &clock, &cut, 432_610, fps),
+            overlay_text(&scene, &clock, &cut, 432_610, fps, None),
             "Di 04:52 · 5× · bis 2. OG · sichtbar 23 · unterwegs 3 · Außenwelt 7 · \
              Tick 432 610 · LOD 0: 5\nFPS 143, 1-%-Tief 97 (10 s)"
         );
         clock.paused = true;
-        let text = overlay_text(&scene, &clock, &cut, 1, None);
+        let text = overlay_text(&scene, &clock, &cut, 1, None, None);
         assert!(text.contains("Pause (5×)") && !text.contains('\n'));
         // Aufnahmen haben eine Zeile, so breit und hoch wie immer.
         clock.held = true;
         let tick = SimTime::at(1, 4, 47).ticks() + 11;
         assert_eq!(
-            overlay_text(&scene, &clock, &cut, tick, fps),
+            overlay_text(&scene, &clock, &cut, tick, fps, Some("Festhänger 2")),
             "Di 04:47:05 · Aufnahme · bis 2. OG · sichtbar 23 · unterwegs 3 · Außenwelt 7 · \
              Tick 207 251 · LOD 0: 5"
         );
@@ -632,8 +637,20 @@ mod tests {
             covers: true,
             levels: vec![0, 1, 2],
         };
+        // Der längste mögliche Name am Ort mit dem längsten Namen.
+        let names = crate::walk_tests::registry().names.unwrap();
+        let longest = |names: &mut dyn Iterator<Item = String>| {
+            let name = names.max_by_key(|n| n.chars().count());
+            name.unwrap()
+        };
+        let stuck = format!(
+            "Festhänger 1 000 · zuletzt {} {} in Arbeitsplätze außerhalb, Mo 07:12",
+            longest(&mut names.female.iter().chain(&names.male).cloned()),
+            longest(&mut names.family.iter().cloned()),
+        );
         let start = |clock: &Clockwork| {
-            let text = overlay_text(&scene, clock, &cut, 9_263_280, Some((1_440.0, 1_100.0)));
+            let fps = Some((1_440.0, 1_100.0));
+            let text = overlay_text(&scene, clock, &cut, 9_263_280, fps, Some(&stuck));
             text.lines().for_each(assert_fits);
             text.split_once(" · alle").unwrap().0.to_owned()
         };

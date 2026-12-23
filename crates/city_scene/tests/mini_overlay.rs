@@ -9,11 +9,11 @@ use city_nav::motion::floor_y;
 use city_nav_grid::GridBackend;
 use city_scene::{
     AgentVisual, PathAhead, SceneLayout, VisualState, agent_lines, agent_visuals, path_ahead,
-    scene_time,
+    scene_time, stuck_text,
 };
 use city_sim::body::mm_to_world;
 use city_sim::scheduler::AgentIndex;
-use city_sim::{CurrentTask, Identity, SimWorld, TaskPhase};
+use city_sim::{CurrentTask, Identity, NavStats, SimWorld, Stuck, StuckKind, TaskPhase};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -150,6 +150,40 @@ fn agent_lines_outside_and_unknown() {
     assert!(away >= 3, "{away}");
     let nobody = AgentId(all.iter().map(|id| id.0).max().unwrap() + 1);
     assert_eq!(agent_lines(&m.sim, &m.registry, &m.layout, nobody), None);
+}
+
+/// Zahl und letzter Festhänger, mit Ort und Zeit wie im übrigen Overlay. Ohne
+/// Festhänger steht nichts da.
+#[test]
+fn stuck_text_names_the_last_one() {
+    let m = setup(0, 0);
+    let text = |stats: &NavStats| stuck_text(stats, &m.sim, &m.layout);
+    let walks = NavStats {
+        edges: 900,
+        inner: 30,
+        cut_short: 4,
+        ..NavStats::default()
+    };
+    assert_eq!(text(&walks), None);
+    let place = m.layout.places().find(|p| p.name == "Bäckerei").unwrap();
+    let mut stuck = NavStats {
+        fallbacks: 1,
+        late: 1,
+        last_stuck: Some(Stuck {
+            at: SimTime::at(0, 7, 12),
+            agent: m.baker,
+            place: place.place,
+            kind: StuckKind::Late,
+        }),
+        ..walks
+    };
+    assert_eq!(
+        text(&stuck).unwrap(),
+        "Festhänger 2 · zuletzt Peter Schwarz in Bäckerei EG, Mo 07:12"
+    );
+    // Wer nicht mehr da ist, steht mit seiner Nummer da.
+    stuck.last_stuck.as_mut().unwrap().agent = AgentId(7);
+    assert!(text(&stuck).unwrap().contains("zuletzt agent#7 in"));
 }
 
 fn dist(a: Vec3, b: Vec3) -> f32 {
