@@ -2,6 +2,7 @@
 //! Bedingungen des M3-Gates (native Auflösung oder 1080p, MSAA 4, Schatten,
 //! 1-%-Tief mindestens 55 FPS).
 
+pub mod parent;
 pub mod run;
 mod table;
 

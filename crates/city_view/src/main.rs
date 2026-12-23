@@ -16,6 +16,7 @@
 //! Aufnahme aus dem Container (Lavapipe, ohne X-Server):
 //! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`,
 //! Serien mit `--shots crates/city_view/shots/m3.txt --out DIR` ([`shots`]).
+//! `--messen` misst die Bildrate in festen Szenen ([`measure`]).
 
 mod agents;
 mod args;
@@ -31,7 +32,6 @@ mod graybox;
 mod hud;
 mod intent_log;
 mod keys;
-#[allow(dead_code)]
 mod measure;
 mod player;
 mod recorder;
@@ -203,6 +203,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    if let Some(measure) = args.measure.as_ref().filter(|m| m.scene.is_none()) {
+        return measure::parent::run_all(&args, measure);
+    }
     let cam_spec = match args.cam.as_deref().map(camera::parse_cam_spec) {
         Some(Ok(c)) => c,
         Some(Err(e)) => {

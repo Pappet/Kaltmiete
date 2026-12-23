@@ -8,6 +8,7 @@
 //!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
 //!           [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI]
 //!           [--x1 20|24|30]
+//! city_view --messen [SEKUNDEN] [--size BxH] [--msaa 1|4] [--no-shadows]
 //! ```
 //!
 //! Start (Entwurf §1.5, E18): Tag 2 (Dienstag) um 03:30, kurz bevor die
@@ -183,7 +184,8 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day
 [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max] [--floor N|alle] [--decken] \
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
-[--frames N] [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI] [--x1 20|24|30]";
+[--frames N] [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI] [--x1 20|24|30]\n\
+city_view --messen [SEKUNDEN] [--size BxH] [--msaa 1|4] [--no-shadows]";
 
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -323,7 +325,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         }
     }
     let scene = match (scene, scene_out, seconds) {
-        (None, None, None) => None,
+        (None, None, _) => None,
         (Some(scene), Some(out), Some(_)) => Some((scene, out)),
         _ => return Err("--messszene und --messdatei gelten nur zusammen mit --messen".into()),
     };
@@ -516,6 +518,35 @@ mod tests {
         ] {
             let args = [&["--x1", "20"], extra].concat();
             assert!(p(&args).unwrap_err().starts_with("--x1"), "{extra:?}");
+        }
+    }
+
+    #[test]
+    fn messen_optionen() {
+        let measure = |args: &[&str]| p(args).unwrap().measure.unwrap();
+        assert_eq!(p(&[]).unwrap().measure, None);
+        let m = measure(&["--messen"]);
+        assert_eq!((m.seconds, m.size, m.scene), (60, None, None));
+        // Die Sekunden dürfen fehlen, auch vor einer Option.
+        let m = measure(&["--messen", "--size", "1280x720"]);
+        assert_eq!((m.seconds, m.size), (60, Some((1280, 720))));
+        assert_eq!(measure(&["--msaa", "1", "--messen", "5"]).seconds, 5);
+        for bad in ["0", "61", "x", "-5", ""] {
+            let e = p(&["--messen", bad]).unwrap_err();
+            assert!(e.starts_with("--messen erwartet"), "{e}");
+        }
+        // Auch ein Wert, der dem Standard gleicht, gilt nicht.
+        for extra in [
+            &["--scale", "5"][..],
+            &["--floor", "alle"],
+            &["--fp"],
+            &["--headless", "--screenshot", "x.png"],
+            &["--record", "a.jsonl"],
+            &["--x1", "24"],
+            &["--at", "07:00"],
+        ] {
+            let e = p(&[&["--messen"], extra].concat()).unwrap_err();
+            assert!(e.contains(&format!("{} gilt dort nicht", extra[0])), "{e}");
         }
     }
 

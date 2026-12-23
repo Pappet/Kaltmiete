@@ -155,8 +155,8 @@ VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
 
 **Lavapipe** (Container, 2026-12-21; Debug-Build, Abhängigkeiten mit
 `opt-level 3`, 1280 × 720, MSAA 4, Schatten an): etwa 90 ms je Frame in der
-Übersicht, 110 ms nah an der Bäckerei. Für echte GPUs sagt das nichts; die
-Messung nach F9 folgt in 3.9.
+Übersicht, 110 ms nah an der Bäckerei. Für echte GPUs sagt das nichts; die misst
+`--messen` (siehe unten).
 
 ## `city_view`: First-Person (ab 3.7)
 
@@ -287,6 +287,53 @@ der Spieler hinter der Uhr und den Bewohnern zurück.
 
 Beim Betreten der Bäckerei können Untätige bis zu 1 m zur Seite rücken. Das
 liegt an ihrem Abstand in LOD 0 (Notiz 0042), nicht an der Stufe.
+
+## `city_view`: Bildrate messen (`--messen`)
+
+```bash
+cargo build --release -p city_view --features lod0-hook
+cargo run --release -p city_view --features lod0-hook -- --messen
+```
+
+Fünf Szenen laufen von selbst nacheinander, je 60 s, zusammen etwa sechs
+Minuten. Danach steht die Tabelle im Terminal und in `reports/m3-<commit>.md`
+(nicht im Repository). Ein zweiter Lauf legt eine neue Datei daneben.
+
+**Vorher:** Netzteil anschließen, andere Programme schließen. In den
+Energieeinstellungen Abschalten, Abdunkeln und Sperren des Bildschirms auf
+mindestens zehn Minuten stellen: Das Programm verhindert es nicht, und die
+gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
+
+| Szene | Start (Dienstag) | Tempo | zählt fürs Gate |
+| --- | --- | --- | --- |
+| Treppenhaus Haus A, First-Person, Blick auf die Treppe | 04:49 | 1× | ja |
+| Bäckerei zur Öffnung, Schnitt EG | 06:58 | 1× | ja |
+| Übersicht | 07:00 | 5× | ja |
+| Übersicht | 07:00 | Max | ja |
+| Übersicht, alle Bewohner in LOD 0 | 07:00 | 1× | nein, zur Information |
+
+- **Ziel:** 1-%-Tief mindestens 55 FPS in den vier Gate-Szenen. Das 1-%-Tief ist
+  das Mittel der langsamsten 1 % aller Bilder.
+- **Bedingungen:** Release, Vollbild in nativer Auflösung, MSAA 4, Schatten, ohne
+  VSync, auch ohne Fokus ungedrosselt. Weicht etwas davon ab, steht „zählt nicht“
+  in der Tabelle.
+- `--size 1920x1080` misst in einem Fenster mit genau so vielen echten Pixeln, für
+  den Fall, dass die native Auflösung zu viel ist.
+- `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1` und `--no-shadows` gehen
+  zur Fehlersuche. Alle anderen Optionen lehnt `--messen` ab.
+- **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
+  10 s nicht, läuft die Messung trotzdem, mit Vermerk in der Tabelle. Geht er
+  während der Messung verloren, ist die Szene ungültig.
+- **Abbruch:** `Esc` oder das Schließen des Fensters beendet die ganze Messung; die
+  Tabelle zeigt, was schon gemessen ist. Strg+C im Terminal beendet sie ohne
+  Tabelle. Andere Tasten und die Maus wirken nicht.
+- Stürzt eine Szene ab, laufen die übrigen weiter. Die Meldung steht im Terminal,
+  in der Tabelle „nicht gemessen“.
+- Exit-Code 0, wenn alle Gate-Szenen gültig gemessen sind, auch bei verfehltem
+  Ziel, sonst 1.
+- Ohne das Feature `lod0-hook` entfällt nur die letzte Szene.
+- Die Tabelle nennt Grafikkarte und Treiber, aber weder Rechner noch Nutzer noch
+  Pfade.
 
 ## `city_view`: Möbel, Slot-Marker und Kollider (ab 3.1b)
 
