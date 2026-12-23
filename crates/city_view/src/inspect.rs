@@ -254,8 +254,8 @@ const LINE_WIDTH: f32 = 3.0;
 const LINE_HEIGHT: f32 = 0.1;
 /// So viele Frames lang wird am Anfang eine unsichtbare Linie gezeichnet. Damit
 /// entsteht die Pipeline beim Start und nicht, wenn der erste Weg erscheint, in
-/// einer Messung also vor dem Messfenster.
-const WARM_UP_FRAMES: u32 = 60;
+/// einer Messung also vor dem Messfenster. So hält es auch die Sonne mit ihren Schatten.
+pub const WARM_UP_FRAMES: u32 = 60;
 
 /// Zeichnet den Weg. Eigenes Plugin, denn es braucht Bevys Gizmos.
 pub struct PathPlugin;
