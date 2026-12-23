@@ -27,7 +27,9 @@ use std::collections::{BTreeMap, VecDeque};
 /// Höchstzahl gepufferter [`PlayerEvent`]s; ältere fallen heraus.
 const EVENT_CAPACITY: usize = 256;
 
-/// Was aus einer Wahl des Spielers wurde.
+/// Was aus einer Wahl des Spielers wurde. Jede Wahl bekommt genau eine erste
+/// Antwort; eine begonnene endet mit `Finished` oder `Aborted`, außer der Spieler
+/// wird entfernt (`SimWorld::despawn_agent`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerEventKind {
     /// Die Interaktion läuft bis `ends_at`.
@@ -86,7 +88,8 @@ impl SimWorld {
 
     /// Alle Interaktionen von `object`, die es für den Spieler gibt, in der
     /// Reihenfolge des Objekttyps, je mit dem Grund, falls sie gerade nicht geht.
-    /// Dieselbe Prüfung wie beim Start. Leer ohne Spieler oder ohne Objekt.
+    /// Dieselbe Prüfung wie beim Start. Leer ohne Spieler aus
+    /// [`SimWorld::spawn_player`] oder ohne Objekt.
     pub fn player_options(&self, object: ObjectId) -> Vec<PlayerOption> {
         let world = self.world();
         let index = &world.resource::<AgentIndex>().0;

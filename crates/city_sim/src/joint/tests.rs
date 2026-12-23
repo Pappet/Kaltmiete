@@ -744,6 +744,67 @@ fn player_waits_for_partner() {
     assert_eq!(kinds, [Kind::Finished]);
 }
 
+/// Bricht der Spieler eine laufende Übergabe ab, endet sie auch für das Personal.
+/// Geht er beim Warten aus dem Laden, wird sein Slot frei.
+#[test]
+fn player_abort_frees_partner_and_slot() {
+    use crate::AbortReason::{PartnerMissing, PlayerAborted};
+    use city_core::Intent;
+    let reg = test_registry();
+    let (mut sim, _, baker) = setup(&reg, 15);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    let player = AgentId(9);
+    let bakery = place(&sim, "bakery_floor");
+    let street = place(&sim, "street_main");
+    let known = home_known(&sim);
+    let entity = sim.spawn_agent(player);
+    sim.world_mut()
+        .entity_mut(entity)
+        .insert(crate::components::PlayerControlled);
+    sim.place_agent(entity, bakery, known.clone());
+    let choose = Intent::ChooseInteraction {
+        object: COUNTER,
+        interaction: HANDOVER.into(),
+    };
+    let aborts = |sim: &mut SimWorld| -> Vec<_> {
+        let events = sim.drain_task_events().into_iter();
+        events
+            .filter_map(|e| match e.kind {
+                TaskEventKind::Aborted(reason) => Some((e.agent, reason)),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // Der Bäcker folgt dem Ruf, die Übergabe läuft.
+    sim.push_intent(sim.now(), choose.clone()).unwrap();
+    sim.run_until(sim.now() + 3, true);
+    assert_eq!(occupant(&sim, COUNTER, "staff"), Some(BAKER));
+    aborts(&mut sim);
+    sim.push_intent(sim.now(), Intent::AbortInteraction)
+        .unwrap();
+    sim.step();
+    assert_eq!(
+        aborts(&mut sim),
+        [(player, PlayerAborted), (BAKER, PartnerMissing)]
+    );
+    assert!(joints(&sim).is_empty());
+    for slot in ["customer", "staff"] {
+        assert_eq!(occupant(&sim, COUNTER, slot), None, "{slot}");
+    }
+
+    // Der Bäcker ist fort, der Spieler wartet und geht.
+    sim.place_agent(baker, street, known.clone());
+    sim.push_intent(sim.now(), choose).unwrap();
+    sim.step();
+    assert_eq!(occupant(&sim, COUNTER, "customer"), Some(player));
+    sim.place_agent(entity, street, known);
+    sim.step();
+    assert_eq!(aborts(&mut sim), [(player, PlayerAborted)]);
+    assert_eq!(occupant(&sim, COUNTER, "customer"), None);
+    assert!(joints(&sim).is_empty());
+}
+
 /// Das gemeinsame Ende ist das Minimum der Klemmen je Mitglied: Kurz vor
 /// Feierabend des Bäckers endet die Übergabe für beide mit seinem
 /// Arbeitsblock, obwohl die Kundin sie startet und keine Klemme hat.

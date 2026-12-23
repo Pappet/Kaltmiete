@@ -118,7 +118,8 @@ Abschlusswirkung, Slot frei, Kompensationen genau einmal. Neu ist der Grund
 
 **Ergebnis:** Jede Wahl bekommt genau eine Antwort (`PlayerEvent`): begonnen,
 wartet auf Mitakteure oder abgelehnt mit Grund. Nach dem Warten folgt „begonnen“,
-am Ende „fertig“ oder „abgebrochen“ mit Grund. Die Liste ist wie `TaskEvents` ein Ringpuffer außerhalb
+am Ende „fertig“ oder „abgebrochen“ mit Grund. Nur wer mitten in einer
+Interaktion aus dem Viertel entfernt wird, bekommt keine Schlussantwort. Die Liste ist wie `TaskEvents` ein Ringpuffer außerhalb
 des Hashes. `SimWorld::player_options(object)` nennt dem Fadenkreuz alle
 Interaktionen eines Objekts mit dem Grund, falls eine gerade nicht geht. Beide
 nutzen dieselbe Prüfung.

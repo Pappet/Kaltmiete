@@ -207,6 +207,18 @@ fn zugang_wie_bewohner() {
     let table = obj("bakery_staff_table");
     assert_eq!(answer(&mut sim, table, "staff.meal"), closed);
 
+    // Das Nachbarbett durch die Wand.
+    stand_in(&mut sim, "a_flat_2_room");
+    assert_eq!(
+        answer(&mut sim, obj("a_flat_1_bed_1"), "bed.sleep"),
+        PlayerEventKind::Rejected(InteractionError::OutOfReach)
+    );
+    // Abgeschlossen gilt auch für die eigene Wohnung, wie bei Bewohnern.
+    let home = place_of_player(&sim);
+    sim.set_place_locked(home, true);
+    assert_eq!(answer(&mut sim, obj("a_flat_2_bed"), "bed.sleep"), closed);
+    sim.set_place_locked(home, false);
+
     stand_in(&mut sim, "kiosk_shop");
     let table = object_with(&sim, "kiosk_shop", "standing_table");
     let open = answer(&mut sim, table, "food.eat_out");
@@ -325,4 +337,25 @@ fn antworten_nicht_im_hash() {
     let before = sim.state_hash();
     assert_eq!(sim.drain_player_events().len(), 1);
     assert_eq!(sim.state_hash(), before);
+}
+
+fn place_of_player(sim: &SimWorld) -> city_core::PlaceId {
+    let entity = sim.world().resource::<AgentIndex>().0[&sim.player().unwrap()];
+    place_of(sim.world(), entity).unwrap()
+}
+
+/// Ohne Abnehmer fällt das Älteste heraus.
+#[test]
+fn antworten_sind_begrenzt() {
+    let mut events = PlayerEvents::default();
+    for tick in 0..EVENT_CAPACITY as u64 + 44 {
+        events.push(PlayerEvent {
+            at: SimTime(tick),
+            object: ObjectId(1),
+            interaction: "sit".into(),
+            kind: PlayerEventKind::Finished,
+        });
+    }
+    assert_eq!(events.0.len(), EVENT_CAPACITY);
+    assert_eq!(events.0[0].at, SimTime(44));
 }
