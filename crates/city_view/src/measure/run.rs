@@ -34,6 +34,9 @@ const WARM_UP: Duration = Duration::from_secs(5);
 const WARM_UP_FRAMES: u32 = 120;
 /// So lange wartet eine Szene auf den Fokus.
 const FOCUS_WAIT: Duration = Duration::from_secs(10);
+/// So viele Pixel darf ein Fenster von `--size` abweichen: Bei gebrochener
+/// Skalierung rundet das Fenstersystem.
+pub const ROUNDING: u32 = 2;
 /// Um diese Zeit kommen alle in LOD 0: Fast alle sind zu Hause, und der Haken
 /// lehnt Reisende ab.
 const RAISE_AT: (u64, u64) = (3, 30);
@@ -165,7 +168,9 @@ impl Run {
     /// gebrochene Skalierung rundet.
     fn wrong_size(&self, screen: Option<(u32, u32)>) -> Option<Invalid> {
         if let Some(want) = self.want {
-            return (self.size != want).then_some(Invalid::WrongSize { want });
+            let near = |got: u32, want: u32| got.abs_diff(want) <= ROUNDING;
+            let fits = near(self.size.0, want.0) && near(self.size.1, want.1);
+            return (!fits).then_some(Invalid::WrongSize { want });
         }
         let screen = screen?;
         let edges = |(w, h): (u32, u32)| (w.min(h) as f32, w.max(h) as f32);
@@ -556,6 +561,7 @@ mod tests {
         let screen = SIZE;
         let why = Some(Invalid::NotFullscreen { screen });
         assert_eq!(run_with(None, small, small), why);
+        assert_eq!(run_with(Some((1_921, 1_078)), ok, ok), None);
         let want = (2_560, 1_440);
         let why = Some(Invalid::WrongSize { want });
         assert_eq!(run_with(Some(want), ok, ok), why);

@@ -317,7 +317,7 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 - **Bedingungen:** Release, Vollbild in nativer Auflösung, MSAA 4, Schatten, ohne
   VSync, auch ohne Fokus ungedrosselt. Weicht etwas davon ab, steht „zählt nicht“
   in der Tabelle.
-- `--size 1920x1080` misst in einem Fenster mit genau so vielen echten Pixeln, für
+- `--size 1920x1080` misst in einem Fenster mit so vielen echten Pixeln, für
   den Fall, dass die native Auflösung zu viel ist.
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1` und `--no-shadows` gehen
   zur Fehlersuche. Alle anderen Optionen lehnt `--messen` ab.

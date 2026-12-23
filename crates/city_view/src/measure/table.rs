@@ -2,6 +2,7 @@
 
 use city_core::TimeScale;
 
+use super::run::ROUNDING;
 use super::{FULL_SECONDS, Gap, Invalid, MeasureScene, SceneResult, TARGET_FPS};
 use crate::bridge::scale_text;
 
@@ -25,7 +26,7 @@ pub struct Header {
 impl Header {
     /// Warum die ganze Messung nicht für das Gate zählt.
     fn void(&self, rows: &[Row]) -> Vec<&'static str> {
-        let small = |r: &SceneResult| r.width < 1_920 || r.height < 1_080;
+        let small = |r: &SceneResult| r.width + ROUNDING < 1_920 || r.height + ROUNDING < 1_080;
         let mut why = Vec::new();
         if self.seconds < FULL_SECONDS {
             why.push("Probe");
@@ -358,6 +359,17 @@ pub(super) mod tests {
             assert!(text.contains(&summary), "{text}");
             assert!((0..4).all(|i| row(&text, i).contains("| zählt nicht |")));
         }
+    }
+
+    /// Ein gerundetes Fenster in 1080p zählt.
+    #[test]
+    fn rounded_window_counts() {
+        let mut all = rows([90.0; 5]);
+        for (_, row) in &mut all {
+            let r = row.as_mut().unwrap();
+            (r.width, r.height) = (1_919, 1_079);
+        }
+        assert!(table(&head(), &all).contains("Gate-Szenen: erfüllt.**"));
     }
 
     #[test]
