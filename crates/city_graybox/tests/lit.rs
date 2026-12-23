@@ -2,38 +2,44 @@
 //! der Ansicht: Wandstücke um die Fenster, Treppenwände und Scheiben
 //! eingeschlossen.
 
-use city_content::Registry;
+mod common;
+
+use city_content::{DistrictDef, DistrictLayout, GridRect, Registry};
 use city_core::PlaceId;
 use city_graybox::windows::{panes, view_boxes};
 use city_graybox::{
     BoxKind, Edge, Facing, GrayBox, Graybox, LitFace, Space, WallAxis, lit_faces, spaces,
 };
 use city_nav::motion::{PlaceBox, place_at};
+use common::{district, door, room};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-struct Mini {
+struct Town {
     gb: Graybox,
     spaces: Vec<Space>,
     /// Boxen und Scheiben der Ansicht mit ihren Flächen.
     faces: Vec<(GrayBox, Vec<LitFace>)>,
 }
 
-fn mini() -> Mini {
+fn mini() -> Town {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
     let reg = Registry::load_dir(dir).expect("Content muss laden");
-    let (def, layout) = (
+    town(
         reg.district("mini").unwrap(),
         reg.district_layout("mini").unwrap(),
-    );
+    )
+}
+
+fn town(def: &DistrictDef, layout: &DistrictLayout) -> Town {
     let gb = city_graybox::build(def, layout);
     let (spaces, _) = spaces(def, layout);
     let boxes = view_boxes(&gb).into_iter().chain(panes(&gb));
     let faces = boxes.map(|b| (b.clone(), lit_faces(&b, &spaces))).collect();
-    Mini { gb, spaces, faces }
+    Town { gb, spaces, faces }
 }
 
-impl Mini {
+impl Town {
     /// Raum an einem Punkt nach der Regel der Simulation; Außenzonen und alles
     /// ohne Ort sind draußen.
     fn room_at(&self, p: [i32; 3]) -> Option<PlaceId> {
@@ -101,17 +107,49 @@ fn is_plan_top(b: &GrayBox, f: &LitFace) -> bool {
     f.facing == Facing::Up && b.max_mm[1] >= top && !stairs
 }
 
+/// Der 1 mm dicke Streifen vor dem Stück liegt ganz in dem Raum, den es nennt,
+/// und berührt keinen anderen, auch nicht in der Mitte.
+fn assert_in_front(town: &Town, b: &GrayBox, f: &LitFace) {
+    let (mut lo, mut hi) = extent(f);
+    let i = axis(f.facing);
+    if f.facing.normal()[i] > 0 {
+        hi[i] += 1;
+    } else {
+        lo[i] -= 1;
+    }
+    let volume = |lo: [i32; 3], hi: [i32; 3]| -> i64 {
+        (0..3).map(|k| i64::from((hi[k] - lo[k]).max(0))).product()
+    };
+    for s in town.spaces.iter().filter(|s| !s.is_outdoor()) {
+        let y = 3_000 * i32::from(s.floor) - 100;
+        let (from, to) = ([s.rect.x0, y, s.rect.y0], [s.rect.x1, y + 3_000, s.rect.y1]);
+        let shared = volume(
+            std::array::from_fn(|k| lo[k].max(from[k])),
+            std::array::from_fn(|k| hi[k].min(to[k])),
+        );
+        let want = if f.place == Some(s.place) {
+            volume(lo, hi)
+        } else {
+            0
+        };
+        assert_eq!(shared, want, "{} vor {b:?} {f:?}", s.key);
+    }
+}
+
 /// Die Stücke decken jede Seite genau einmal, blicken nach außen und liegen vor
-/// dem Raum, den sie nennen.
-#[test]
-fn flaechen_kennen_ihren_raum() {
-    let mini = mini();
+/// dem Raum, den sie nennen. Je Seite kommen die Räume nach `PlaceId`, dann der
+/// Rest. Gibt die Zahl der geteilten Seiten zurück.
+fn assert_faces(town: &Town) -> usize {
     let mut split = 0;
-    for (b, faces) in &mini.faces {
+    for (b, faces) in &town.faces {
         for facing in Facing::ALL {
             let i = axis(facing);
             let own: Vec<&LitFace> = faces.iter().filter(|f| f.facing == facing).collect();
             split += usize::from(own.len() > 1);
+            assert!(
+                own.is_sorted_by_key(|f| (f.place.is_none(), f.place)),
+                "{b:?} {facing:?}"
+            );
             let sum: i64 = own
                 .iter()
                 .map(|f| {
@@ -163,12 +201,24 @@ fn flaechen_kennen_ihren_raum() {
                 let want = if is_plan_top(b, f) {
                     None
                 } else {
-                    mini.room_at(probe)
+                    town.room_at(probe)
                 };
                 assert_eq!(f.place, want, "{b:?} {f:?}");
             }
+            if is_plan_top(b, f) {
+                assert_eq!(f.place, None, "{b:?} {f:?}");
+            } else {
+                assert_in_front(town, b, f);
+            }
         }
     }
+    split
+}
+
+#[test]
+fn flaechen_kennen_ihren_raum() {
+    let mini = mini();
+    let split = assert_faces(&mini);
     let count: usize = mini.faces.iter().map(|(_, f)| f.len()).sum();
     println!(
         "{} Boxen, {count} Flächen, {split} geteilte Seiten",
@@ -177,12 +227,51 @@ fn flaechen_kennen_ihren_raum() {
     assert!(split > 200, "{split}");
 }
 
+/// Zwei Häuser Wand an Wand: Das Dach des niedrigen ragt in die Wand des hohen
+/// und bekommt dort das Licht des Raums auf seiner Höhe, nicht das des Raums
+/// darunter. Sind beide gleich hoch, ist die Kante draußen.
+#[test]
+fn dachkante_am_nachbarhaus() {
+    for upper in [false, true] {
+        let mut def = district(
+            vec![room("low", 0, GridRect::new(0, -12, 12, 12))],
+            vec![
+                door("low", "street", 3.0, 0.0),
+                door("high", "street", 9.0, 0.0),
+            ],
+        );
+        let mut rooms = vec![room("high", 0, GridRect::new(12, -12, 12, 12))];
+        if upper {
+            rooms.push(room("high_up", 1, GridRect::new(12, -12, 12, 12)));
+            def.portals
+                .push(common::stairs("high", "high_up", 9.0, -3.0));
+        }
+        let mut house = district(rooms, Vec::new()).buildings.remove(0);
+        house.id = "house_2".into();
+        house.units[0].id = "common_2".into();
+        def.buildings.push(house);
+        let layout = DistrictLayout::compile(&def).expect("Testviertel muss kompilieren");
+        let town = town(&def, &layout);
+        assert_faces(&town);
+
+        let is_low_roof =
+            |b: &GrayBox| b.kind == BoxKind::Roof && b.building.as_deref() == Some("house");
+        let (roof, faces) = town.faces.iter().find(|(b, _)| is_low_roof(b)).unwrap();
+        assert_eq!(roof.max_mm[0], 6_100, "10 cm im Nachbarhaus");
+        let edge = faces.iter().filter(|f| f.facing == Facing::East);
+        let got: Vec<_> = edge.filter_map(|f| f.place).collect();
+        let want: Vec<_> = layout.place_id("high_up").into_iter().collect();
+        assert_eq!(got, want);
+        assert_eq!(want.len(), usize::from(upper));
+    }
+}
+
 /// Ort nördlich bzw. westlich der Wandlinie, dann der andere.
 type Sides = [Option<PlaceId>; 2];
 
 /// Die Laibungen eines Lochs enden auf der Wandlinie, jede Hälfte gehört zu
 /// ihrer Seite. `rims` ist die Zahl der Laibungen.
-fn assert_reveals(mini: &Mini, hole: &GrayBox, edge: &Edge, sides: Sides, rims: usize) {
+fn assert_reveals(mini: &Town, hole: &GrayBox, edge: &Edge, sides: Sides, rims: usize) {
     let across = match edge.axis {
         WallAxis::AlongX => 2,
         WallAxis::AlongZ => 0,

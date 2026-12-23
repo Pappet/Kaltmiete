@@ -6,7 +6,9 @@
 //! von Türen und Fenstern teilen sich so auf der Wandlinie.
 //!
 //! - Seiten und Oberseiten gehören zum Stockwerk der Box, Unterseiten von
-//!   Bodenplatten zum Raum darunter.
+//!   Bodenplatten zum Raum darunter. Die Seiten des Dachs liegen ein Stockwerk
+//!   höher: Es ragt 10 cm über, bei einem angebauten höheren Haus bis in dessen
+//!   Wand.
 //! - Oberseiten von Wand, Treppenwand, Decke, Füller und Dach gelten als
 //!   draußen. So bleibt der Grundriss im Stockwerk-Schnitt auch nachts lesbar.
 //!   Eine Brüstung liegt tiefer und gehört zum Raum.
@@ -118,6 +120,8 @@ fn lit_storey(b: &GrayBox, facing: Facing) -> Option<i32> {
     match facing {
         Facing::Up if !walked_on && b.max_mm[1] >= base + CLEAR_HEIGHT_MM => None,
         Facing::Down if b.min_mm[1] <= base - SLAB_MM => Some(floor - 1),
+        Facing::Down => Some(floor),
+        _ if b.kind == BoxKind::Roof => Some(floor + 1),
         _ => Some(floor),
     }
 }
