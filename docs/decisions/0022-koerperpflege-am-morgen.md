@@ -4,6 +4,7 @@
 - **Datum:** 2026-12-15, nach dem Merge von main (Task-Schicht, Raumklima,
   Konten) neu gemessen am 2026-12-16
 - **Phase:** 1 (M1, Issue #64, Folge von #46)
+- **Ergänzt durch:** 0053 (Vorrang und Wiedervorlage vor der Schicht)
 
 ## Kontext
 

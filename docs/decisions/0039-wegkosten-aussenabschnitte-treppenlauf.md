@@ -148,6 +148,10 @@ von etwa 12 auf etwa 13 Minuten.
   über die Seeds), in `last_300` Hunger 4,2 → 3,3 und Hygiene 0,0 an Tag 8
   der Seeds 19 und 31 (vorher nirgends unter 1; `last_300` prüft Hygiene
   nicht). Durst unter 3 in `last_300` dagegen auf 2 statt 8 Seeds.
+  *Nachtrag (#132, Notiz 0053):* Über die Seeds 1–36 sind es höchstens 71,4 h,
+  davon 68 h Warten auf Reaktion und Montag. Ein einzelner Auftrag bleibt unter
+  72 h, ein zweiter am selben Montag nicht. Ob „sparsam“ auf 20 h sinkt,
+  entscheidet Peter.
 - Tagesabläufe, Tages-Hashes und der Graubox-Snapshot ändern sich einmalig (524
   statt 521 Boxen). Die `PlaceId`s verschieben sich ab `bakehouse`, weil die
   drei neuen Schlüssel alphabetisch einsortiert werden; die Reihenfolge der

@@ -352,6 +352,8 @@ Samstags-Halbschicht). Ob `CriticalNeeds` rot wird, hängt vom Seed ab:
   Montag) und Seed 35 (Meldung gegen 23:00).
 
 Der Rückfall ohne Herd ist offen.
+*Nachtrag:* Gelöst mit Notiz 0053 (#111): Am kaputten Herd isst der Haushalt
+kalt, und der abgenutzte Herd steht wieder in `maengel_14_tage`.
 
 **Ausblick #58** (56-Tage-Lauf; gerechnet, nicht gemessen). Entwurf 15.1 und
 R2 rechneten mit 17 Nutzungen je Hahn und Tag und einer Ausfallwelle ab
