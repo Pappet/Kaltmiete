@@ -130,6 +130,11 @@ nutzen dieselbe Prüfung.
 bleiben den Bewohnern vorbehalten, bis ihre Aufgaben kommen. Ware nehmen kommt mit
 dem Einkauf.
 
+**Theke:** Die Übergabe `counter.handover` ist nur für Bewohner. Sie teilt sich die
+Slots mit `checkout.pay`, aber die Schlangen bedienen nur das Bezahlen. Der Spieler
+käme sonst an der Schlange vorbei, und das gerufene Personal wartete allein, wenn er
+abbricht. Er wird über `checkout.pay` und die Schlange bedient.
+
 ### Einkaufen (eigener PR)
 
 Der Spieler geht selbst vom Regal zur Kasse. Zwischen beiden trägt er unbezahlte

@@ -154,6 +154,13 @@ fn ablehnungen_mit_grund() {
         answer(&mut sim, obj("a_flat_2_radiator"), "repair.radiator"),
         Rejected(InteractionError::ModeNotAllowed { .. })
     ));
+    // An der Theke ginge er damit an der Schlange der Kasse vorbei.
+    stand_in(&mut sim, "kiosk_shop");
+    assert!(matches!(
+        answer(&mut sim, obj("kiosk_counter_1"), "counter.handover"),
+        Rejected(InteractionError::ModeNotAllowed { .. })
+    ));
+    stand_in(&mut sim, "a_flat_2_room");
     assert!(sim.world().get::<CurrentTask>(player).is_none());
 
     // Beschäftigt: Die neue Wahl ersetzt die laufende nicht.
