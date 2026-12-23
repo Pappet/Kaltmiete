@@ -5,6 +5,9 @@
 //! ein Stockwerk als Ganzes aus- und eingeblendet werden kann und die Zahl
 //! der Draw-Calls klein bleibt.
 //!
+//! Fenster sind nur hier Löcher in der Wand, mit durchscheinenden Scheiben. Die
+//! Kollider bleiben dort zu; Taste `G` zeigt deshalb eine volle Wand.
+//!
 //! Beobachtermodus (F2, Empfehlung a): keine Decken und Dächer
 //! (Taste `C` oder `--decken` blendet sie ein), dazu der Stockwerk-Schnitt: gezeigt werden
 //! alle Stockwerke bis einschließlich N (`Bild↑`/`Bild↓` bzw. `R`/`F`,
@@ -14,11 +17,13 @@ use std::collections::BTreeMap;
 
 use bevy::{
     asset::RenderAssetUsages,
+    light::NotShadowCaster,
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
 use city_content::{DistrictDef, DistrictLayout, OutdoorZoneKind};
 use city_core::PlaceId;
+use city_graybox::windows::{panes, view_boxes};
 use city_graybox::{BoxKind, GrayBox, Graybox, PlanRect};
 
 /// Darstellungsart: [`BoxKind`] plus die Art der Außenzone bei Böden.
@@ -32,6 +37,8 @@ pub enum Look {
     Stairs,
     Filler,
     Roof,
+    /// Fensterscheibe, durchscheinend.
+    Glass,
     Street,
     Sidewalk,
     Courtyard,
@@ -50,6 +57,7 @@ impl Look {
             Look::Stairs => Color::srgb(0.90, 0.52, 0.20),
             Look::Filler => Color::srgb(0.50, 0.30, 0.32),
             Look::Roof => Color::srgb(0.55, 0.36, 0.30),
+            Look::Glass => Color::srgba(0.55, 0.75, 0.88, 0.25),
             Look::Street => Color::srgb(0.24, 0.24, 0.27),
             Look::Sidewalk => Color::srgb(0.60, 0.60, 0.58),
             Look::Courtyard => Color::srgb(0.46, 0.58, 0.36),
@@ -174,15 +182,17 @@ pub type Cuboid = [[f32; 3]; 2];
 /// Schlüssel eines Meshes: (Gebäude, Stockwerk, Darstellungsart).
 pub type PartKey = (Option<String>, i8, Look);
 
-/// Gruppiert die Boxen nach (Gebäude, Stockwerk, Darstellungsart). Die
-/// Reihenfolge folgt der sortierten Box-Liste, ist also stabil.
+/// Gruppiert die Boxen nach (Gebäude, Stockwerk, Darstellungsart), die Wände
+/// mit Fensterlöchern, dazu die Scheiben. Die Reihenfolge folgt den sortierten
+/// Listen, ist also stabil.
 pub fn group(
     gb: &Graybox,
     zones: &BTreeMap<PlaceId, OutdoorZoneKind>,
 ) -> BTreeMap<PartKey, Vec<Cuboid>> {
     let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for b in &gb.boxes {
-        let look = look_of(b, zones);
+    let boxes = view_boxes(gb).into_iter().map(|b| (look_of(&b, zones), b));
+    let glass = panes(gb).into_iter().map(|b| (Look::Glass, b));
+    for (look, b) in boxes.chain(glass) {
         let (min, max) = (b.min(), b.max());
         out.entry((b.building.clone(), b.floor, look))
             .or_default()
@@ -350,7 +360,8 @@ pub fn spawn(
         if building.is_some() && !levels.contains(&floor) {
             levels.push(floor);
         }
-        if look != Look::Ground {
+        // Durch Fenster sind Beschriftungen zu lesen, wie die Leute zu sehen sind.
+        if !matches!(look, Look::Ground | Look::Glass) {
             let part = GrayPart {
                 building: building.clone(),
                 floor,
@@ -367,6 +378,10 @@ pub fn spawn(
             .or_insert_with(|| {
                 materials.add(StandardMaterial {
                     base_color: look.color(),
+                    alpha_mode: match look {
+                        Look::Glass => AlphaMode::Blend,
+                        _ => AlphaMode::Opaque,
+                    },
                     perceptual_roughness: 0.9,
                     reflectance: 0.2,
                     ..default()
@@ -391,20 +406,28 @@ pub fn spawn(
             floor,
             look
         );
-        commands.spawn((
+        let mut mesh = commands.spawn((
             Name::new(name),
             Mesh3d(meshes.add(cuboids_mesh(&boxes))),
             MeshMaterial3d(material),
             part,
             visibility,
         ));
+        if look == Look::Glass {
+            // Sonst fiele durch das Fenster kein Licht: Durchscheinende Flächen
+            // werfen einen vollen Schatten. Die Reihenfolge zu durchscheinenden
+            // Möbeln folgt den Mitten der Meshes; steht sie einmal falsch, ändert
+            // das nur den Farbton ein wenig, denn beide schreiben keine Tiefe.
+            mesh.insert(NotShadowCaster);
+        }
     }
     levels.sort_unstable();
     cut.levels = levels;
     commands.insert_resource(occluders);
     info!(
-        "Graubox: {} Boxen, {} Meshes, {} Dreiecke, {} Befunde",
+        "Graubox: {} Boxen, {} Fenster, {} Meshes, {} Dreiecke, {} Befunde",
         gb.boxes.len(),
+        gb.windows.len(),
         mesh_count,
         triangles,
         gb.findings.len()
@@ -501,11 +524,8 @@ mod tests {
         assert!(keller.shows(&part(None, 0, Look::Sidewalk)));
     }
 
-    /// Jede Wand um eine Treppe wird gezeichnet wie eine Raumwand: Im Schnitt
-    /// ihres Stockwerks steht sie auch ohne Decken und verdeckt Beschriftungen,
-    /// ein Stockwerk tiefer nicht mehr.
-    #[test]
-    fn stair_walls_follow_the_cut_and_hide_labels() {
+    /// Die Graubox von `mini`, gezeichnet ohne Decken, mit ihren Materialien.
+    fn mini() -> (World, Graybox, ViewCut, Assets<StandardMaterial>) {
         let reg = crate::walk_tests::registry();
         let (def, layout) = (
             reg.district("mini").unwrap(),
@@ -513,10 +533,11 @@ mod tests {
         );
         let gb = city_graybox::build(def, layout);
         let mut world = World::new();
+        let mut materials = Assets::default();
         let cut = spawn(
             &mut world.commands(),
             &mut Assets::default(),
-            &mut Assets::default(),
+            &mut materials,
             def,
             layout,
             &gb,
@@ -527,6 +548,78 @@ mod tests {
             },
         );
         world.flush();
+        (world, gb, cut, materials)
+    }
+
+    /// Scheiben: ein Mesh je Haus und Stockwerk mit Fenstern, durchscheinend und
+    /// ohne Schatten. Alles andere ist undurchsichtig und wirft Schatten.
+    #[test]
+    fn only_glass_is_see_through() {
+        let (mut world, _, cut, materials) = mini();
+        let mut glass = 0;
+        let mut parts = world.query::<(
+            &GrayPart,
+            &MeshMaterial3d<StandardMaterial>,
+            Has<NotShadowCaster>,
+        )>();
+        for (part, material, no_shadow) in parts.iter(&world) {
+            let material = materials.get(&material.0).unwrap();
+            let is_glass = part.look == Look::Glass;
+            glass += usize::from(is_glass);
+            assert_eq!(no_shadow, is_glass, "{part:?}");
+            assert_eq!(material.alpha_mode == AlphaMode::Blend, is_glass);
+            assert_eq!(material.base_color.alpha() < 1.0, is_glass);
+            if is_glass {
+                // Die Scheiben folgen dem Schnitt wie die Wände.
+                let at = |floor| ViewCut {
+                    floor: Some(floor),
+                    ..cut.clone()
+                };
+                assert!(at(part.floor).shows(part) && !at(part.floor - 1).shows(part));
+            }
+        }
+        assert_eq!(glass, 12);
+    }
+
+    /// Durch jedes Fenster ist eine Beschriftung zu lesen, durch Brüstung und
+    /// Sturz nicht. Unter dem Schnitt verdeckt auch die Brüstung nichts.
+    #[test]
+    fn labels_show_through_windows_only() {
+        let (world, gb, cut, _) = mini();
+        let occluders = world.resource::<Occluders>();
+        assert_eq!(gb.windows.len(), 118);
+        for w in &gb.windows {
+            let pane = w.pane();
+            let (min, max) = (pane.min(), pane.max());
+            let mid = Vec3::new(min.x + max.x, 0.0, min.z + max.z) / 2.0;
+            let across = match w.edge.axis {
+                city_graybox::WallAxis::AlongX => Vec3::Z,
+                city_graybox::WallAxis::AlongZ => Vec3::X,
+            } * 0.3;
+            let blocked = |y: f32, cut: &ViewCut| {
+                let at = mid + Vec3::Y * y;
+                occluders.blocks(cut, at - across, at + across)
+            };
+            for y in [min.y + 0.01, max.y - 0.01] {
+                assert!(!blocked(y, &cut), "{w:?}");
+            }
+            for y in [min.y - 0.01, max.y + 0.01] {
+                assert!(blocked(y, &cut), "{w:?}");
+                let below = ViewCut {
+                    floor: Some(w.floor - 1),
+                    ..cut.clone()
+                };
+                assert!(!blocked(y, &below), "{w:?}");
+            }
+        }
+    }
+
+    /// Jede Wand um eine Treppe wird gezeichnet wie eine Raumwand: Im Schnitt
+    /// ihres Stockwerks steht sie auch ohne Decken und verdeckt Beschriftungen,
+    /// ein Stockwerk tiefer nicht mehr.
+    #[test]
+    fn stair_walls_follow_the_cut_and_hide_labels() {
+        let (world, gb, cut, _) = mini();
         let occluders = world.resource::<Occluders>();
         let walls = gb.boxes.iter().filter(|b| b.kind == BoxKind::StairWall);
         let mut count = 0;

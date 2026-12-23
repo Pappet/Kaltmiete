@@ -2,7 +2,7 @@
 
 use city_content::{DistrictDef, DistrictLayout, Registry};
 use city_graybox::coords::floor_elevation_mm;
-use city_graybox::windows::{ALLEY_MM, CORNER_MM, DOOR_GAP_MM};
+use city_graybox::windows::{ALLEY_MM, CORNER_MM, DOOR_GAP_MM, PANE_MM, panes, view_boxes};
 use city_graybox::{
     BoxKind, ColliderShape, Edge, GrayBox, Graybox, PlanRect, Space, WallAxis, Window,
     room_daylight,
@@ -193,4 +193,62 @@ fn stairs_keep_clear_of_windows() {
     }
     // Je Fenster und Treppe ein Paar; ein mittleres Stockwerk hat zwei Treppen.
     assert_eq!(seen, 19);
+}
+
+/// Rauminhalt einer Box in mm³.
+fn volume(b: &GrayBox) -> i64 {
+    (0..3)
+        .map(|i| i64::from(b.max_mm[i] - b.min_mm[i]))
+        .product()
+}
+
+/// Gemeinsamer Rauminhalt aller Paare von Wänden: Ecken und T-Stöße.
+fn shared(walls: &[GrayBox]) -> i64 {
+    let mut sum = 0;
+    for (i, a) in walls.iter().enumerate() {
+        for b in walls[i + 1..].iter().filter(|b| b.intersects(a)) {
+            sum += (0..3)
+                .map(|k| i64::from(a.max_mm[k].min(b.max_mm[k]) - a.min_mm[k].max(b.min_mm[k])))
+                .product::<i64>();
+        }
+    }
+    sum
+}
+
+/// Die Wandstücke der Ansicht und die Löcher ergeben zusammen genau die alte
+/// Wand, ohne neue Überlappung. Alle anderen Boxen sind dieselben, und jede
+/// Scheibe steht mittig in ihrem Loch.
+#[test]
+fn view_walls_and_holes_add_up() {
+    let (gb, _) = build(&registry());
+    let view = view_boxes(&gb);
+    let split = |boxes: &[GrayBox]| -> (Vec<GrayBox>, Vec<GrayBox>) {
+        boxes.iter().cloned().partition(|b| b.kind == BoxKind::Wall)
+    };
+    let ((old, old_rest), (new, new_rest)) = (split(&gb.boxes), split(&view));
+    assert_eq!(old_rest, new_rest);
+    // Je Fenster drei Stücke mehr: ein Pfeiler, Brüstung und Sturz.
+    assert_eq!(new.len(), old.len() + 3 * gb.windows.len());
+
+    let holes: Vec<GrayBox> = gb.windows.iter().map(Window::hole).collect();
+    let sum = |boxes: &[GrayBox]| boxes.iter().map(volume).sum::<i64>();
+    assert_eq!(sum(&new) + sum(&holes), sum(&old));
+    assert_eq!(shared(&new), shared(&old));
+
+    let panes = panes(&gb);
+    assert_eq!(panes.len(), holes.len());
+    for (hole, pane) in holes.iter().zip(&panes) {
+        assert!(view.iter().all(|b| !b.intersects(hole)), "{hole:?}");
+        assert!(hole.contains_mm(pane.min_mm) && hole.contains_mm(pane.max_mm));
+        let front = |b: &GrayBox| {
+            let plan = b.plan();
+            (
+                plan.width().min(plan.depth()),
+                plan.x0 + plan.x1,
+                plan.y0 + plan.y1,
+            )
+        };
+        let ((_, x, y), pane) = (front(hole), front(pane));
+        assert_eq!(pane, (PANE_MM, x, y), "{hole:?}");
+    }
 }

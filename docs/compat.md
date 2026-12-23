@@ -106,6 +106,8 @@ cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
 | L | Beschriftungen ein- und ausblenden (Bewohner und Möbel) |
 | F1–F6, W A S D Q E | wie oben; beenden auch die Folgekamera |
 
+Beschriftungen sind auch durch Fenster zu lesen, durch Wände nicht (Issue #126).
+
 Weitere Optionen: `--content ORDNER`, `--scenario DATEI` (sonst Mini-Viertel
 mit Seed 1), `--day N` und `--at HH:MM[:SS]` oder `--tick N` (Startzeit),
 `--scale 1|5|20|120|max`, `--cam folge:NAME[@dx,dy,dz]` (NAME ist ein
@@ -304,7 +306,7 @@ beschriftet.
 | --- | --- | --- |
 | M | `--keine-moebel` | Möbel und ihre Beschriftungen aus- und einblenden (Standard: an) |
 | N | `--slots` | Slot-Marker: flache Platte mit Nase in Blickrichtung, grau = alle, blau = Personal, grün = Kundschaft; Slots auf einem Objekt (Bett, Sofa) sitzen auf seiner Oberkante (Standard: aus) |
-| G | `--kollider` | statische Kollider als Drahtgitter (Avian), nur für die Stockwerke, die der Schnitt zeigt; Treppen als Rampen (Standard: aus) |
+| G | `--kollider` | statische Kollider als Drahtgitter (Avian), nur für die Stockwerke, die der Schnitt zeigt; Treppen als Rampen, Fenster als volle Wand (Standard: aus) |
 
 Die Schalter gelten auch für Aufnahmen und Serien. Die Serie „Möbel“
 (`shots/moebel.txt`, 11 Bilder: Übersicht, Haus A bis EG, 1. und 2. OG,

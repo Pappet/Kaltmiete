@@ -1,9 +1,9 @@
 //! Fenster in Außenwänden und Tageslichtanteil je Raum (Issue #126).
 //!
-//! Fenster stehen in [`crate::Graybox::windows`], **nicht** in [`crate::Graybox::boxes`]: Dort
+//! Fenster stehen in [`Graybox::windows`], **nicht** in [`Graybox::boxes`]: Dort
 //! bleibt die Wand geschlossen. Kollider, Navigation und Möbelposen kennen
-//! deshalb keine Fenster, und durch ein Fenster geht niemand. Die Löcher
-//! gehören der Ansicht.
+//! deshalb keine Fenster, und durch ein Fenster geht niemand. Nur die Ansicht
+//! schneidet die Löcher ([`view_boxes`]) und setzt Scheiben ein ([`panes`]).
 //!
 //! **Regel**, in fester Reihenfolge und ganzen Millimetern:
 //!
@@ -18,10 +18,10 @@
 //!
 //! Möbel zählen nicht: Ein Fenster kann hinter einem Backofen liegen.
 
-use crate::boxes::{BoxKind, GrayBox, PlanRect};
+use crate::boxes::{BoxKind, GrayBox, PlanRect, sort_boxes};
 use crate::coords::floor_elevation_mm;
 use crate::walls::{DOOR_HEIGHT_MM, Edge, Opening, WALL_THICKNESS_MM, WallAxis};
-use crate::{Space, hull};
+use crate::{Graybox, Space, hull};
 use city_content::DistrictDef;
 use city_core::PlaceId;
 use std::collections::BTreeSet;
@@ -36,6 +36,8 @@ pub const DOOR_GAP_MM: i32 = 300;
 pub const PITCH_MM: i32 = 3_000;
 /// Raster der Fenstermitten.
 pub const GRID_MM: i32 = 100;
+/// Dicke einer Scheibe.
+pub const PANE_MM: i32 = 20;
 /// Glasfläche mal diesem Wert gleich Bodenfläche heißt voll hell.
 pub const FULL_DAYLIGHT_RATIO: i64 = 8;
 
@@ -83,13 +85,22 @@ impl Window {
 
     /// Loch in der Wand, über die ganze Wandstärke.
     pub fn hole(&self) -> GrayBox {
+        self.slab(WALL_THICKNESS_MM / 2)
+    }
+
+    /// Scheibe, mittig in der Wand.
+    pub fn pane(&self) -> GrayBox {
+        self.slab(PANE_MM / 2)
+    }
+
+    fn slab(&self, half: i32) -> GrayBox {
         let base = floor_elevation_mm(self.floor);
         GrayBox::over(
             BoxKind::Wall,
             Some(&self.building),
             self.floor,
             Some(self.place),
-            self.edge.band(WALL_THICKNESS_MM / 2),
+            self.edge.band(half),
             base + self.sill_mm,
             base + self.top_mm,
         )
@@ -258,6 +269,58 @@ pub fn room_daylight(spaces: &[Space], windows: &[Window]) -> Vec<RoomDaylight> 
         .collect();
     out.sort_by_key(|r| r.place);
     out
+}
+
+/// Boxen für die Ansicht: wie [`Graybox::boxes`], nur sind die Wände an den
+/// Fenstern in Pfeiler, Brüstung und Sturz geteilt.
+pub fn view_boxes(gb: &Graybox) -> Vec<GrayBox> {
+    let mut out = Vec::with_capacity(gb.boxes.len() + 3 * gb.windows.len());
+    for b in &gb.boxes {
+        let mut parts = vec![b.clone()];
+        for w in &gb.windows {
+            if b.kind == BoxKind::Wall && b.building.as_ref() == Some(&w.building) {
+                let hole = w.hole();
+                parts = parts
+                    .into_iter()
+                    .flat_map(|p| cut(p, &hole, w.edge.axis))
+                    .collect();
+            }
+        }
+        out.extend(parts);
+    }
+    sort_boxes(&mut out);
+    out
+}
+
+/// Scheiben aller Fenster, in der Reihenfolge von [`Graybox::windows`].
+pub fn panes(gb: &Graybox) -> Vec<GrayBox> {
+    gb.windows.iter().map(Window::pane).collect()
+}
+
+/// Wandstück ohne das Loch: zwei Pfeiler in voller Höhe, dazwischen Brüstung
+/// und Sturz. Liegt das Loch nicht ganz im Stück, bleibt es, wie es ist.
+fn cut(wall: GrayBox, hole: &GrayBox, axis: WallAxis) -> Vec<GrayBox> {
+    if !(wall.contains_mm(hole.min_mm) && wall.contains_mm(hole.max_mm)) {
+        return vec![wall];
+    }
+    let along = match axis {
+        WallAxis::AlongX => 0,
+        WallAxis::AlongZ => 2,
+    };
+    let mut rest = wall;
+    let mut parts = Vec::with_capacity(4);
+    for i in [along, 1] {
+        let (mut before, mut after) = (rest.clone(), rest.clone());
+        before.max_mm[i] = hole.min_mm[i];
+        after.min_mm[i] = hole.max_mm[i];
+        parts.extend(
+            [before, after]
+                .into_iter()
+                .filter(|p| p.min_mm[i] < p.max_mm[i]),
+        );
+        (rest.min_mm[i], rest.max_mm[i]) = (hole.min_mm[i], hole.max_mm[i]);
+    }
+    parts
 }
 
 #[cfg(test)]
