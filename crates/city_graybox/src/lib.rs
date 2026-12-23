@@ -6,6 +6,7 @@
 //! `city_view` die Meshes; daraus entstehen auch die Kollider (3.1b) und die Nav-Eingabe
 //! ([`nav`], 3.2). [`nav_geometry`] fasst sie mit Portalwahl und Slots für die
 //! Simulation zusammen (3.4).
+//! Fenster stehen daneben in einer eigenen Liste ([`mod@windows`], Issue #126).
 //! Die Möbel platziert [`placement`] (3.1b, Notiz 0035).
 //!
 //! Reine Rust-Logik ohne Bevy (Abhängigkeitsregel, `scripts/check-sim-deps.sh`).
@@ -23,6 +24,7 @@ pub mod placement;
 pub mod stairs;
 pub mod validate;
 pub mod walls;
+pub mod windows;
 
 pub use boxes::{BoxKind, GrayBox, PlanRect};
 pub use colliders::{ColliderDesc, ColliderKind, ColliderShape, colliders};
@@ -40,6 +42,7 @@ pub use placement::{
 pub use stairs::Stair;
 pub use validate::validate;
 pub use walls::{Edge, Opening, WallAxis};
+pub use windows::{RoomDaylight, Window, room_daylight};
 
 use city_content::{DistrictDef, DistrictLayout};
 use city_core::PlaceId;
@@ -173,6 +176,9 @@ pub struct Graybox {
     pub openings: Vec<Opening>,
     /// Treppen in Portal-Reihenfolge.
     pub stairs: Vec<Stair>,
+    /// Fenster der Außenwände. In `boxes` bleibt die Wand dort geschlossen
+    /// ([`windows`]).
+    pub windows: Vec<Window>,
     /// Lücken der Gebäudehüllen (als `Filler` gefüllt).
     pub holes: Vec<Hole>,
     /// Stockwerke mit Räumen je Gebäude, aufsteigend.
@@ -339,6 +345,8 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
     boxes.extend(wall_boxes);
     findings.extend(wall_findings);
 
+    let windows = windows::windows(def, &spaces, &openings);
+
     boxes::sort_boxes(&mut boxes);
     findings.sort();
     findings.dedup();
@@ -346,6 +354,7 @@ pub fn build(def: &DistrictDef, layout: &DistrictLayout) -> Graybox {
         boxes,
         openings,
         stairs,
+        windows,
         holes,
         floors_by_building: floors
             .into_iter()

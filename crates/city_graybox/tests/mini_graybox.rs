@@ -693,5 +693,6 @@ fn boxes_are_sorted_and_deterministic() {
     reversed.portals.reverse();
     let other = city_graybox::build(&reversed, layout);
     assert_eq!(other.boxes, first.boxes);
+    assert_eq!(other.windows, first.windows);
     assert_eq!(other.findings, first.findings);
 }
