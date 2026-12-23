@@ -201,9 +201,11 @@ in Serien die Kamera `fp:x,y,z,yaw,pitch` mit dem **Fußpunkt** des Spielers:
 ```
 
 **Fadenkreuz:** Der Punkt in der Bildmitte wird heller, wenn er ein Möbel trifft
-(bis 2 m). Durch Wände und Türblätter geht der Blick nicht. Darunter stehen Name
-und Interaktionen, grau mit „ab M4“: Ausführen lassen sie sich noch nicht. In
-Pause und Zeitraffer geht das weiter, im Beobachter gibt es keinen Punkt.
+(bis 2 m). Durch Wände und Türblätter geht der Blick nicht, auch nicht durch
+Fenster: Der Kollider ist dort eine volle Wand. Beschriftungen dahinter sind
+trotzdem zu lesen. Unter dem Punkt stehen Name und Interaktionen, grau mit
+„ab M4“: Ausführen lassen sie sich noch nicht. In Pause und Zeitraffer geht das
+weiter, im Beobachter gibt es keinen Punkt.
 
 **Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
 Letzten zu, auch für Bewohner und in der Beobachteransicht. Beim Start mit `--fp`
