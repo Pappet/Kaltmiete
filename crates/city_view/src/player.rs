@@ -14,7 +14,7 @@
 //! | nach den festen Schritten | [`camera`] |
 //! | `Update` | der Takt liest die Pose, die Beobachter-Tasten ruhen |
 //!
-//! Der Blick folgt der Maus in jedem Frame, der Ort liegt zwischen den letzten
+//! Der Blick folgt Maus und Pfeiltasten in jedem Frame, der Ort liegt zwischen den letzten
 //! beiden Schritten. `just_pressed` lesen nur Systeme, die je Frame laufen: In
 //! `FixedUpdate` ginge ein Druck verloren oder zählte doppelt.
 //!
@@ -23,19 +23,23 @@
 //! **Schneller als 1×** steht der Spieler; ein neuer Druck auf W, A, S oder D
 //! geht auf 1× zurück. Bei Pause steht er, bis die Leertaste sie beendet. Umsehen
 //! geht immer.
+//!
+//! **Tempo:** je Tick so weit wie die Bewohner ([`walk_config`]), auch wenn
+//! `--x1` andere Ticks je Echtsekunde wählt (Notiz 0038, vorläufig).
 
 use bevy::app::RunFixedMainLoop;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use city_core::{AgentId, TimeScale};
+use city_nav::WALK_TICKS_PER_METER;
 use city_physics::prelude::walk::{
     WalkConfig, WalkInput, WalkState, player_shape, walk_step, wish_from_yaw,
 };
 use city_physics::prelude::*;
 
 use crate::bridge::Clockwork;
-use crate::camera::{CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX};
+use crate::camera::{CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX, ViewWindow, arrow_turn};
 use crate::furniture::FurnitureView;
 use crate::graybox::ViewCut;
 use crate::intent_log::{OutgoingPose, ViewPose};
@@ -131,11 +135,20 @@ impl Player {
     }
 }
 
-/// Form und Kennwerte des Spielers.
+/// Form des Spielers.
 #[derive(Resource)]
-struct PlayerBody {
-    shape: Collider,
-    cfg: WalkConfig,
+struct PlayerBody(Collider);
+
+/// Kennwerte des Spielers bei `x1` Ticks je Echtsekunde: 62,5 mm je Tick wie das
+/// Nenntempo der Bewohner, rennend das Doppelte. Anlaufen und Fallen bleiben
+/// Echtzeit.
+pub fn walk_config(x1: u32) -> WalkConfig {
+    let speed = x1 as f32 / WALK_TICKS_PER_METER as f32;
+    WalkConfig {
+        speed,
+        run_speed: 2.0 * speed,
+        ..WalkConfig::default()
+    }
 }
 
 /// First-Person-Ansicht. Braucht die Ressourcen von Takt, Schnitt, Möbeln und
@@ -154,10 +167,7 @@ impl Plugin for PlayerPlugin {
                 enter: self.start,
                 ..Player::at(START_FOOT, START_YAW)
             })
-            .insert_resource(PlayerBody {
-                shape: player_shape(),
-                cfg: WalkConfig::default(),
-            })
+            .insert_resource(PlayerBody(player_shape()))
             .add_systems(
                 RunFixedMainLoop,
                 (
@@ -302,16 +312,23 @@ fn grab(
     }
 }
 
-/// Maus zu Blick, je Frame. Bei freiem Zeiger nur mit der rechten Taste.
+/// Maus und Pfeiltasten zu Blick, je Frame. Die Maus zählt bei freiem Zeiger nur
+/// mit der rechten Taste, die Pfeile immer.
 fn look(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
     buttons: Res<ButtonInput<MouseButton>>,
+    window: ViewWindow,
     mut player: ResMut<Player>,
 ) {
+    let mut turn = arrow_turn(&keys, &window, time.delta_secs());
     if player.captured || buttons.pressed(MouseButton::Right) {
-        player.yaw = fold(player.yaw - motion.delta.x * MOUSE_DEG_PER_PX);
-        let pitch = player.pitch - motion.delta.y * MOUSE_DEG_PER_PX;
-        player.pitch = pitch.clamp(-MAX_PITCH, MAX_PITCH);
+        turn -= motion.delta * MOUSE_DEG_PER_PX;
+    }
+    if turn != Vec2::ZERO {
+        player.yaw = fold(player.yaw + turn.x);
+        player.pitch = (player.pitch + turn.y).clamp(-MAX_PITCH, MAX_PITCH);
     }
 }
 
@@ -352,7 +369,13 @@ fn input(
 
 /// Ein fester Schritt. Vor dem ersten Boden unter dem Startpunkt geschieht
 /// nichts.
-fn step(time: Res<Time>, mas: MoveAndSlide, body: Res<PlayerBody>, mut player: ResMut<Player>) {
+fn step(
+    time: Res<Time>,
+    clock: Res<Clockwork>,
+    mas: MoveAndSlide,
+    body: Res<PlayerBody>,
+    mut player: ResMut<Player>,
+) {
     if !player.ready {
         let from = player.walk.foot + Vec3::Y * 0.5;
         let filter = SpatialQueryFilter::default();
@@ -373,11 +396,11 @@ fn step(time: Res<Time>, mas: MoveAndSlide, body: Res<PlayerBody>, mut player: R
     player.prev = player.walk.foot;
     let report = walk_step(
         &mas,
-        &body.shape,
+        &body.0,
         &mut player.walk,
         input,
         time.delta(),
-        &body.cfg,
+        &walk_config(clock.x1),
     );
     if report.reset {
         // Sonst zöge die Kamera in einem Schritt durch die Welt.
@@ -412,6 +435,7 @@ fn camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::args::{Args, X1_STEPS};
     use crate::bridge::{BridgePlugin, Content, CurrentScene, Sim};
     use crate::focus::{FocusPlugin, followed_foot};
     use crate::keys::KeysPlugin;
@@ -618,6 +642,114 @@ mod tests {
                     assert!(off <= speed / 64.0 + 0.001, "{off} m bei {n} statt {n0}");
                 }
             }
+        }
+    }
+
+    /// Ohne `--x1` geht der Spieler bitgleich wie immer.
+    #[test]
+    fn kennwerte_ohne_vergleich() {
+        assert_eq!(
+            walk_config(Clockwork::new(TimeScale::X1).x1),
+            WalkConfig::default()
+        );
+    }
+
+    /// Die Stufe ändert nur Gehen und Rennen; Anlaufen, Bremsen und Fallen bleiben
+    /// Echtzeit.
+    #[test]
+    fn stufe_aendert_nur_das_tempo() {
+        for x1 in X1_STEPS {
+            let speed = x1 as f32 / 16.0;
+            let want = WalkConfig {
+                speed,
+                run_speed: 2.0 * speed,
+                ..WalkConfig::default()
+            };
+            assert_eq!(walk_config(x1), want, "{x1} Ticks/s");
+        }
+    }
+
+    /// Die Taste `X` wirkt auch in der Pause, bei 5× und bei „Max“: Sie wählt die
+    /// Stufe, ändert dort aber weder Uhr noch Ort noch Protokoll. Sobald 1× läuft,
+    /// gilt die neue Stufe.
+    #[test]
+    fn taste_x_in_pause_und_zeitraffer() {
+        let mut app = view_app(60.0, true);
+        app.world_mut().resource_mut::<Clockwork>().compare(20);
+        on_street(&mut app);
+        frames(&mut app, 7);
+        let entries = |app: &App| clock(app).log.entries.len();
+        // Ticks in zehn Echtsekunden.
+        let ten_seconds = |app: &mut App| {
+            let from = now(app);
+            frames(app, 600);
+            now(app) - from
+        };
+
+        tap(&mut app, KeyCode::Space);
+        assert!(clock(&app).paused);
+        let state = |app: &App| {
+            let c = clock(app);
+            (c.fraction(), now(app), entries(app), player(app).walk.foot)
+        };
+        let before = state(&app);
+        key(&mut app, KeyCode::KeyW, true);
+        tap(&mut app, KeyCode::KeyX);
+        frames(&mut app, 30);
+        assert_eq!(clock(&app).x1, 24, "X in der Pause");
+        assert_eq!(state(&app), before);
+        key(&mut app, KeyCode::KeyW, false);
+        tap(&mut app, KeyCode::Space);
+        let ticks = ten_seconds(&mut app);
+        assert!(ticks.abs_diff(240) <= 1, "nach der Pause {ticks}");
+
+        tap(&mut app, KeyCode::Digit2);
+        let sent = entries(&app);
+        tap(&mut app, KeyCode::KeyX);
+        assert_eq!(clock(&app).x1, 30, "X bei 5×");
+        assert_eq!(entries(&app), sent, "die Stufe ist kein Intent");
+        let ticks = ten_seconds(&mut app);
+        assert!(ticks.abs_diff(1_200) <= 1, "bei 5× {ticks}");
+
+        tap(&mut app, KeyCode::Digit5);
+        tap(&mut app, KeyCode::KeyX);
+        assert_eq!(clock(&app).scale, TimeScale::Headless);
+        assert_eq!(clock(&app).x1, 20, "X bei Max");
+        tap(&mut app, KeyCode::Digit1);
+        assert_eq!(clock(&app).scale, TimeScale::X1);
+        let ticks = ten_seconds(&mut app);
+        assert!(ticks.abs_diff(200) <= 1, "nach Max {ticks}");
+    }
+
+    /// In jeder Vergleichsstufe legt der Spieler je gerechnetem Tick denselben
+    /// Weg zurück wie das Nenntempo der Bewohner, rennend das Doppelte. Die Taste
+    /// `X` wirkt mitten im Gehen.
+    #[test]
+    fn spieler_folgt_der_stufe() {
+        for (run, want) in [(false, 0.0625), (true, 0.125)] {
+            let mut app = view_app(60.0, true);
+            app.world_mut().resource_mut::<Clockwork>().compare(20);
+            on_street(&mut app);
+            if run {
+                key(&mut app, KeyCode::ShiftLeft, true);
+            }
+            key(&mut app, KeyCode::KeyW, true);
+            for x1 in X1_STEPS {
+                assert_eq!(clock(&app).x1, x1);
+                // Zurück an den Anfang, damit die Straße reicht; Tempo bleibt.
+                app.world_mut().resource_mut::<Player>().walk.foot = STREET;
+                frames(&mut app, 60);
+                let (foot, tick) = (player(&app).walk.foot, now(&app));
+                frames(&mut app, 8 * 60);
+                let way = player(&app).walk.foot.distance(foot);
+                let ticks = now(&app) - tick;
+                let per_tick = way / ticks as f32;
+                eprintln!("{x1} Ticks/s, rennt {run}: {way:.3} m in {ticks} Ticks");
+                assert!((per_tick / want - 1.0).abs() < 0.01, "{per_tick} m je Tick");
+                assert!(ticks.abs_diff(8 * u64::from(x1)) <= 1, "{ticks}");
+                tap(&mut app, KeyCode::KeyX);
+            }
+            assert_eq!(clock(&app).x1, X1_STEPS[0], "nach 1:15 wieder 1:10");
         }
     }
 
@@ -992,6 +1124,70 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
+    /// Eine Fahrt mit `--x1` und Wechseln per Taste `X` spielt sich aus der Datei
+    /// genauso nach: Im Protokoll stehen nur Ticks, die Stufe kommt darin nicht
+    /// vor. Auf der Straße, mit Bewohnern in LOD 0 und einem Hash unterwegs.
+    #[test]
+    fn aufnahme_mit_x1_replay() {
+        let start = SimTime::at(1, 7, 38) + 20 * SimTime::TICKS_PER_SECOND;
+        let args = Args::default();
+        let checksum = city_content::content_checksum(crate::content_dir(&args)).unwrap();
+        let name = format!("fahrt-x1-{}.jsonl", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        for x1 in [20, 30] {
+            let _ = std::fs::remove_file(&path);
+            let mut app = view_app_with(60.0, true, false, |app| {
+                // Die Welt des Spiels, mit Navigation.
+                let (content, mut sim, scenario) = crate::load(&args, start).unwrap();
+                let mut clock = Clockwork::new(TimeScale::X1);
+                clock.compare(x1);
+                let header = recorder::header(&scenario, checksum, start).unwrap();
+                let out = Box::new(recorder::create(&path).unwrap());
+                let command = recorder::replay_command(&path, None);
+                let recorder =
+                    Recorder::begin(&path, command, out, &header, &mut clock, &mut sim).unwrap();
+                clock.focus = crate::focus::FocusWish::at(STREET, &content.layout);
+                clock.set_scale(&mut sim, TimeScale::X1);
+                app.insert_resource(recorder)
+                    .insert_resource(clock)
+                    .insert_resource(content)
+                    .insert_resource(Sim(sim))
+                    .add_plugins(RecorderPlugin);
+            });
+            on_street(&mut app);
+            key(&mut app, KeyCode::KeyW, true);
+            let mut seen = Vec::new();
+            for _ in 0..4 {
+                let (from, per_second) = (now(&app), clock(&app).x1);
+                frames(&mut app, 150);
+                let ticks = now(&app) - from;
+                assert!(
+                    ticks.abs_diff(5 * u64::from(per_second) / 2) <= 1,
+                    "{ticks}"
+                );
+                seen.push(per_second);
+                tap(&mut app, KeyCode::KeyX);
+            }
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen, X1_STEPS);
+            // `Last` läuft noch in diesem Frame, dort endet die Aufnahme.
+            app.world_mut().write_message(AppExit::Success);
+            app.update();
+            assert_eq!(app.should_exit(), Some(AppExit::Success));
+
+            let sim = &app.world().resource::<Sim>().0;
+            assert!(sim.lod_stats().promotions > 0, "niemand in LOD 0");
+            let text = std::fs::read_to_string(&path).unwrap();
+            let report =
+                city_headless::replay::replay(text.as_bytes(), registry(), checksum).unwrap();
+            assert_eq!(report.divergence, None);
+            assert_eq!(report.hashes, 3, "Anfang, 07:40 und Ende");
+            assert_eq!(report.last_equal, Some(sim.now()));
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
     /// Wer unter die Welt fällt, steht sofort wieder oben: Die Kamera zieht
     /// nicht durch die Häuser.
     #[test]
@@ -1086,5 +1282,58 @@ mod tests {
         for (deg, want) in [(0.0, 0.0), (180.0, -180.0), (270.0, -90.0), (-190.0, 170.0)] {
             assert_eq!(fold(deg), want);
         }
+    }
+
+    /// Mit den Pfeiltasten sieht man sich im Gehen um, auch bei freiem Zeiger. Bei
+    /// 30 und 144 Bildern je Sekunde dreht man gleich weit und kommt gleich weit.
+    #[test]
+    fn pfeile_drehen_im_gehen() {
+        let mut ends = Vec::new();
+        for hz in [30.0, 144.0] {
+            let mut app = view_app(hz, true);
+            on_street(&mut app);
+            tap(&mut app, KeyCode::Escape);
+            assert!(!player(&app).captured);
+            for code in [KeyCode::KeyW, KeyCode::ArrowLeft, KeyCode::ArrowUp] {
+                key(&mut app, code, true);
+            }
+            frames(&mut app, hz as u32);
+            let p = player(&app);
+            assert!((p.yaw - 0.0).abs() < 0.01, "{}", p.yaw);
+            assert!((p.pitch - 60.0).abs() < 0.01, "{}", p.pitch);
+            assert!(p.walk.velocity.length() > 1.4, "geht dabei weiter");
+            // Von Ost nach Nord: ein Viertelkreis.
+            let way = p.walk.foot - STREET;
+            assert!(way.x > 0.6 && way.z < -0.6, "{way}");
+            ends.push(p.walk.foot);
+        }
+        let off = ends[0].distance(ends[1]);
+        assert!(off < 0.05, "{off} m Unterschied");
+    }
+
+    /// Umsehen mit den Pfeilen beendet den Zeitraffer nicht, Pause und freier
+    /// Zeiger hindern es nicht. Ohne Fokus dreht sich nichts.
+    #[test]
+    fn pfeile_im_zeitraffer_und_ohne_fokus() {
+        let mut app = view_app(60.0, true);
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow));
+        let window = window.id();
+        on_street(&mut app);
+        tap(&mut app, KeyCode::Digit3);
+        let stand = player(&app).walk;
+        key(&mut app, KeyCode::ArrowRight, true);
+        frames(&mut app, 30);
+        assert_eq!(clock(&app).scale, TimeScale::X20);
+        assert_eq!(player(&app).walk, stand);
+        assert!((player(&app).yaw - -135.0).abs() < 0.01);
+        tap(&mut app, KeyCode::Space);
+        let yaw = player(&app).yaw;
+        frames(&mut app, 10);
+        assert!(clock(&app).paused && player(&app).yaw < yaw - 14.0);
+
+        let yaw = player(&app).yaw;
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        frames(&mut app, 30);
+        assert_eq!(player(&app).yaw, yaw);
     }
 }

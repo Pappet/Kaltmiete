@@ -7,6 +7,7 @@
 //!           [--headless] [--screenshot PFAD.png | --shots DATEI [--out DIR]]
 //!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
 //!           [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI]
+//!           [--x1 20|24|30]
 //! ```
 //!
 //! Start (Entwurf §1.5, E18): Tag 2 (Dienstag) um 03:30, kurz bevor die
@@ -21,6 +22,10 @@ use city_core::{SimTime, TimeScale};
 pub const START_DAY: u64 = 2;
 /// Standard-Startzeit (Stunde, Minute, Sekunde).
 pub const START_AT: (u64, u64, u64) = (3, 30, 0);
+
+/// Vergleichsstufen für `--x1` in Ticks je Echtsekunde: 1:10, 1:12 und 1:15
+/// (Notiz 0038).
+pub const X1_STEPS: [u32; 3] = [20, 24, 30];
 
 /// Aufrufparameter.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +72,9 @@ pub struct Args {
     pub first_person: bool,
     /// Fahrt für ein Replay in diese neue Datei schreiben (`--record`).
     pub record: Option<PathBuf>,
+    /// Ticks je Echtsekunde bei 1× (`--x1`, Vergleich der Stufen); schaltet auch
+    /// die Taste `X` ein. `None` = Wert des Spiels.
+    pub x1: Option<u32>,
 }
 
 impl Args {
@@ -136,6 +144,7 @@ impl Default for Args {
             colliders: false,
             first_person: false,
             record: None,
+            x1: None,
         }
     }
 }
@@ -147,7 +156,7 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day
 [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max] [--floor N|alle] [--decken] \
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
-[--frames N] [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI]";
+[--frames N] [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI] [--x1 20|24|30]";
 
 /// Liest die Parameter (ohne Programmnamen).
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
@@ -205,6 +214,15 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--kollider" => out.colliders = true,
             "--fp" => out.first_person = true,
             "--record" => out.record = Some(PathBuf::from(value("--record")?)),
+            "--x1" => {
+                let v = value("--x1")?;
+                out.x1 = Some(
+                    v.parse()
+                        .ok()
+                        .filter(|n| X1_STEPS.contains(n))
+                        .ok_or_else(|| format!("--x1 erwartet 20, 24 oder 30, nicht `{v}`"))?,
+                );
+            }
             "--frames" => {
                 let v = value("--frames")?;
                 out.frames = v
@@ -285,6 +303,13 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         return Err(
             "--record nimmt eine Fahrt im Fenster auf; --headless, --screenshot und --shots \
              gelten dort nicht"
+                .into(),
+        );
+    }
+    if out.x1.is_some() && (out.headless || out.captures()) {
+        return Err(
+            "--x1 vergleicht Tempi im Fenster; --headless, --screenshot und --shots gelten \
+             dort nicht, denn in Aufnahmen steht der Takt"
                 .into(),
         );
     }
@@ -387,6 +412,33 @@ mod tests {
         ] {
             let args = [&["--record", "a.jsonl"], extra].concat();
             assert!(p(&args).unwrap_err().starts_with("--record"), "{extra:?}");
+        }
+    }
+
+    #[test]
+    fn x1_werte() {
+        for n in X1_STEPS {
+            let a = p(&["--fp", "--x1", &n.to_string()]).unwrap();
+            assert_eq!((a.x1, a.scale), (Some(n), TimeScale::X1));
+        }
+        // Wirkt, sobald 1× läuft, deshalb mit jedem Zeitfaktor.
+        let a = p(&["--scale", "20", "--x1", "30", "--record", "a.jsonl"]).unwrap();
+        assert_eq!((a.x1, a.scale), (Some(30), TimeScale::X20));
+        for bad in ["25", "0", "x", "-20", ""] {
+            assert!(
+                p(&["--x1", bad]).unwrap_err().starts_with("--x1"),
+                "{bad:?}"
+            );
+        }
+        assert!(p(&["--x1"]).is_err());
+        for extra in [
+            &["--headless"][..],
+            &["--headless", "--screenshot", "x.png"],
+            &["--screenshot", "x.png"],
+            &["--shots", "a.txt"],
+        ] {
+            let args = [&["--x1", "20"], extra].concat();
+            assert!(p(&args).unwrap_err().starts_with("--x1"), "{extra:?}");
         }
     }
 

@@ -19,8 +19,12 @@
 //! - Der Fokus der LOD-Zuweisung ist ein Wunsch ([`Clockwork::focus`], gesetzt
 //!   von `focus`); der Takt sendet ihn vor jedem Wechsel auf 1× und bei 1×, wenn
 //!   er Zelle oder Gebäude wechselt.
+//! - Zum Vergleich der Tempi (Notiz 0038) lässt sich mit `--x1` und der Taste
+//!   `X` wählen, wie viele Ticks je Echtsekunde 1× sind ([`Clockwork::x1`]). Das
+//!   ist kein Intent: Es ändert nur, wie schnell die Ticks kommen.
 //! - Nach dem Takt entsteht einmal je Frame die [`CurrentScene`] aus
-//!   `city_scene`; alle Darstellungssysteme lesen nur sie.
+//!   `city_scene`, und `glide` glättet darin Sprünge; alle Darstellungssysteme
+//!   lesen nur sie.
 
 use std::time::{Duration, Instant};
 
@@ -31,7 +35,9 @@ use city_core::{Intent, SimTime, TimeScale};
 use city_scene::{Scene, SceneCounters, SceneLayout, scene, scene_time};
 use city_sim::{IntentError, SimWorld};
 
+use crate::args::X1_STEPS;
 use crate::focus::FocusWish;
+use crate::glide::{self, Glide};
 use crate::intent_log::{HASH_EVERY, IntentLog, LogEntry, OutgoingPose, ViewPose};
 
 /// Nanosekunden je Sekunde, Einheit des Akkus.
@@ -43,6 +49,12 @@ pub const MAX_CHUNK_TICKS: u64 = 600;
 
 /// Wanduhr-Budget je Frame bei „Max“.
 pub const FRAME_BUDGET: Duration = Duration::from_millis(8);
+
+/// Ticks je Echtsekunde bei 1× im Spiel.
+const X1_TICKS: u32 = match TimeScale::X1.ticks_per_real_second() {
+    Some(n) => n,
+    None => unreachable!(),
+};
 
 /// Höchstens so viele Echtsekunden an Ticks je Frame (Schutz gegen die
 /// Todesspirale nach einem Hänger); der Rest wird verworfen.
@@ -98,6 +110,10 @@ pub struct Clockwork {
     pub held: bool,
     /// Gewünschter Zeitfaktor (Taste); das Takt-System sendet den Intent.
     pub request: Option<TimeScale>,
+    /// Ticks je Echtsekunde bei 1×; ohne `--x1` der Wert des Spiels.
+    pub x1: u32,
+    /// `--x1` war angegeben: Taste `X` und Anzeige sind an.
+    pub compare_x1: bool,
     /// Punkt, um den Bewohner in LOD 0 gehen sollen; der Takt sendet ihn. In
     /// Aufnahmen und ohne Ansicht `None`.
     pub focus: Option<FocusWish>,
@@ -122,6 +138,8 @@ impl Clockwork {
             paused: false,
             held: false,
             request: None,
+            x1: X1_TICKS,
+            compare_x1: false,
             focus: None,
             focus_sent: None,
             frame_budget: FRAME_BUDGET,
@@ -129,6 +147,30 @@ impl Clockwork {
             log: IntentLog::default(),
             pose_refused: false,
             dropped: 0,
+        }
+    }
+
+    /// Wählt die Ticks je Echtsekunde bei 1× und schaltet den Vergleich ein
+    /// (`--x1`).
+    pub fn compare(&mut self, x1: u32) {
+        (self.x1, self.compare_x1) = (x1, true);
+    }
+
+    /// Nächste Vergleichsstufe (Taste `X`), nach der letzten wieder die erste.
+    /// Ohne `--x1` geschieht nichts. Der Akku bleibt wie bei
+    /// [`set_scale`](Self::set_scale).
+    pub fn next_x1(&mut self) {
+        if self.compare_x1 {
+            let next = X1_STEPS.iter().find(|&&n| n > self.x1);
+            self.x1 = *next.unwrap_or(&X1_STEPS[0]);
+        }
+    }
+
+    /// Ticks je Echtsekunde beim aktuellen Zeitfaktor; `None` bei „Max“.
+    pub fn ticks_per_second(&self) -> Option<u32> {
+        match self.scale {
+            TimeScale::X1 => Some(self.x1),
+            scale => scale.ticks_per_real_second(),
         }
     }
 
@@ -267,7 +309,7 @@ impl Clockwork {
             self.send_focus(sim);
         }
         let start = sim.now();
-        match self.scale.ticks_per_real_second() {
+        match self.ticks_per_second() {
             Some(tps) => {
                 let dt_ns = u64::try_from(dt.as_nanos()).unwrap_or(u64::MAX);
                 let n = self.accumulate(dt_ns, tps);
@@ -309,7 +351,7 @@ pub enum BridgeSet {
     Input,
     /// Takt der Simulation.
     Tick,
-    /// [`CurrentScene`] aus dem Zustand.
+    /// [`CurrentScene`] aus dem Zustand, Sprünge geglättet.
     Scene,
 }
 
@@ -320,6 +362,7 @@ pub struct BridgePlugin;
 impl Plugin for BridgePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CurrentScene>()
+            .init_resource::<Glide>()
             .configure_sets(
                 Update,
                 (BridgeSet::Input, BridgeSet::Tick, BridgeSet::Scene).chain(),
@@ -328,7 +371,9 @@ impl Plugin for BridgePlugin {
                 Update,
                 (
                     tick.in_set(BridgeSet::Tick),
-                    update_scene.in_set(BridgeSet::Scene),
+                    (update_scene, glide::soften)
+                        .chain()
+                        .in_set(BridgeSet::Scene),
                 ),
             );
     }
@@ -359,7 +404,8 @@ fn update_scene(
     *current = CurrentScene::at(&sim.0, &content, clock.fraction());
 }
 
-/// Tasten 1–5 (Zeitfaktor) und Leertaste (Pause); Entwurf §2.3.
+/// Tasten 1–5 (Zeitfaktor), Leertaste (Pause) und mit `--x1` die Taste `X`
+/// (nächste Vergleichsstufe); Entwurf §2.3.
 pub fn clock_keys(keys: Res<ButtonInput<KeyCode>>, mut clock: ResMut<Clockwork>) {
     for (key, scale) in [
         (KeyCode::Digit1, TimeScale::X1),
@@ -376,6 +422,10 @@ pub fn clock_keys(keys: Res<ButtonInput<KeyCode>>, mut clock: ResMut<Clockwork>)
     if keys.just_pressed(KeyCode::Space) {
         clock.paused = !clock.paused;
         info!("{}", if clock.paused { "Pause" } else { "weiter" });
+    }
+    if clock.compare_x1 && keys.just_pressed(KeyCode::KeyX) {
+        clock.next_x1();
+        info!("{}", crate::hud::x1_text(clock.x1));
     }
 }
 
@@ -453,6 +503,100 @@ mod tests {
 
     fn request(app: &mut App, scale: TimeScale) {
         app.world_mut().resource_mut::<Clockwork>().request = Some(scale);
+    }
+
+    /// `--x1` ändert nur die Stufe 1×: 600 Frames ergeben genau 200, 240 und 300
+    /// Ticks, bei 5× immer 1 200. Ein Wechsel unterwegs behält den Tick-Anteil.
+    #[test]
+    fn x1_stellt_nur_die_stufe_1() {
+        let registry = registry();
+        let mut sim = new_sim(&registry);
+        let mut run = |clock: &mut Clockwork, frames: u32| -> u64 {
+            let dt = Duration::from_nanos(FRAME_NS);
+            (0..frames).map(|_| clock.frame(&mut sim, dt, None)).sum()
+        };
+        for (x1, want) in [(20, 200), (24, 240), (30, 300)] {
+            let mut clock = Clockwork::new(TimeScale::X1);
+            clock.compare(x1);
+            assert_eq!(run(&mut clock, 600), want, "{x1} Ticks/s");
+            clock = Clockwork::new(TimeScale::X5);
+            clock.compare(x1);
+            assert_eq!(run(&mut clock, 600), 1_200, "5× mit {x1} Ticks/s");
+        }
+        // Je Stufe 50 Frames, vier volle Runden: Aus den Anteilen aller Stufen
+        // werden zusammen ganze Ticks.
+        let mut clock = Clockwork::new(TimeScale::X1);
+        clock.compare(20);
+        let (mut ticks, mut carried, mut acc) = (0, 0, 0);
+        for i in 0..12 {
+            assert_eq!(clock.x1, X1_STEPS[i % 3]);
+            ticks += run(&mut clock, 50);
+            acc += 50 * u128::from(FRAME_NS) * u128::from(clock.x1);
+            carried += u32::from(clock.acc > 0);
+            clock.next_x1();
+        }
+        assert!(carried > 6, "{carried} Wechsel mit Rest im Akku");
+        assert_eq!(u128::from(ticks), acc / NS_PER_SECOND);
+        assert_eq!(clock.acc, acc % NS_PER_SECOND);
+        assert_eq!(clock.dropped, 0);
+    }
+
+    #[test]
+    fn x1_ohne_flag_wie_bisher() {
+        for scale in [
+            TimeScale::X1,
+            TimeScale::X5,
+            TimeScale::X20,
+            TimeScale::X120,
+            TimeScale::Headless,
+        ] {
+            let mut clock = Clockwork::new(scale);
+            let before = clock.clone();
+            assert_eq!(Some(clock.x1), TimeScale::X1.ticks_per_real_second());
+            assert_eq!(clock.ticks_per_second(), scale.ticks_per_real_second());
+            clock.next_x1();
+            assert_eq!(clock, before, "ohne --x1 tut X nichts");
+        }
+    }
+
+    /// Bis zum selben Tick gerechnet, ergeben alle Stufen denselben Zustand und
+    /// dasselbe Protokoll, auch mit Wechseln unterwegs und mit Bewohnern in
+    /// LOD 0.
+    #[test]
+    fn x1_aendert_den_zustand_nicht() {
+        let start = SimTime::at(1, 7, 34);
+        let end = start + HASH_EVERY;
+        let run = |x1: Option<u32>, switch: bool| {
+            let (content, mut sim, _) = crate::load(&crate::args::Args::default(), start).unwrap();
+            let mut clock = recording(TimeScale::X1);
+            if let Some(x1) = x1 {
+                clock.compare(x1);
+            }
+            // Auf dem Gehweg vor der Bäckerei.
+            clock.focus = FocusWish::at(Vec3::new(4.0, 1.65, 11.5), &content.layout);
+            clock.set_scale(&mut sim, TimeScale::X1);
+            let (mut frames, mut full) = (0, 0);
+            while sim.now() < end {
+                // Höchstens ein Tick je Frame, damit alle genau bei `end` stehen.
+                clock.frame(&mut sim, Duration::from_millis(33), None);
+                frames += 1;
+                if switch && frames % 100 == 0 {
+                    clock.next_x1();
+                }
+                let agents = &sim.world().resource::<AgentIndex>().0;
+                full = full.max(agents.keys().filter(|&&id| sim.body(id).is_some()).count());
+            }
+            assert_eq!(sim.now(), end);
+            assert!(full > 0, "niemand in LOD 0");
+            (frames, sim.state_hash(), clock.log)
+        };
+        let (frames, hash, log) = run(None, false);
+        assert_eq!(log.entries.len(), 3, "Fokus, 1× und ein Hash");
+        for (x1, switch) in [(20, false), (24, false), (30, false), (20, true)] {
+            let (n, h, l) = run(Some(x1), switch);
+            assert_eq!((h, &l), (hash, &log), "{x1} Ticks/s, Wechsel: {switch}");
+            assert_eq!(n == frames, x1 == 24, "{n} statt {frames} Frames");
+        }
     }
 
     /// Pause rechnet nichts und holt danach nichts nach: Der erste Frame
