@@ -28,6 +28,7 @@ use city_scene::light::{RoomLight, Sky, room_lights, sky};
 use crate::bridge::{BridgeSet, Clockwork, Content, CurrentScene, Sim};
 use crate::doors::Doors;
 use crate::graybox::{self, SHADOW_LAYER};
+use crate::inspect::WARM_UP_FRAMES;
 use crate::keys::KeySet;
 use crate::light::{AMBIENT_BRIGHTNESS, AMBIENT_COLOR, LightMap};
 
@@ -338,7 +339,7 @@ impl Plugin for DaylightPlugin {
 pub fn apply(
     shown: Res<ShownLight>,
     (time, clock): (Res<Time<Real>>, Res<Clockwork>),
-    mut lamps: Local<Lamps>,
+    (mut lamps, mut frame): (Local<Lamps>, Local<u32>),
     sim: Res<Sim>,
     scene: Res<CurrentScene>,
     content: Res<Content>,
@@ -360,18 +361,22 @@ pub fn apply(
     let light = Lighting::at(mode, now);
     clear.0 = light.sky;
     ambient.brightness = light.ambient;
-    // Ein Licht ohne Stärke ist aus: Es kostet dann keine Schatten.
-    let lit = |lux: f32| match lux > 0.0 {
+    // Ein Licht ohne Stärke ist aus: Es kostet dann keine Schatten. Nur in den ersten
+    // Bildern bleibt die Sonne an, auch nachts. So entsteht die Pipeline der Schatten beim
+    // Start und nicht mitten im Spiel, bei Sonnenaufgang oder mit `T`.
+    let warm_up = *frame < WARM_UP_FRAMES && !clock.held;
+    *frame += u32::from(warm_up);
+    let lit = |on: bool| match on {
         true => Visibility::Inherited,
         false => Visibility::Hidden,
     };
     let (lamp, transform, visibility) = &mut *sun;
     (lamp.illuminance, lamp.color) = (light.sun_lux, light.sun_color);
     transform.set_if_neq(light.sun);
-    visibility.set_if_neq(lit(light.sun_lux));
+    visibility.set_if_neq(lit(warm_up || light.sun_lux > 0.0));
     let (lamp, visibility) = &mut *fill;
     lamp.illuminance = light.fill_lux;
-    visibility.set_if_neq(lit(light.fill_lux));
+    visibility.set_if_neq(lit(light.fill_lux > 0.0));
 
     if mode == LightMode::Fixed {
         map.paint(&mut images, |_, _| LinearRgba::BLACK);

@@ -47,7 +47,9 @@ unter 150 ‰ an. Das Gate misst mit festem Licht und Schatten, Tageslicht zusä
 
 - Eine Richtungslampe mit Schatten steht nach der Tabelle, bruchteilgenau zwischen
   den Minuten, und blendet unter 6° Höhe aus. Steht sie auf 0, ist sie abgeschaltet
-  und kostet keine Schatten.
+  und kostet keine Schatten. Nur in den ersten 60 Bildern bleibt sie an, ohne Licht:
+  Sonst entstünde die Pipeline der Schatten nach einem Start in der Nacht erst bei
+  Sonnenaufgang oder beim ersten `T`, mitten im Spiel.
 - **Verborgenes wirft Schatten:** Der Schnitt blendet Decken, Dächer und obere
   Stockwerke aus. Sonst schiene die Sonne von oben in die Räume. Diese Teile liegen
   bei Tag auf einer Ebene (`SHADOW_LAYER`), die nur die Sonne sieht. Klick, Kollider

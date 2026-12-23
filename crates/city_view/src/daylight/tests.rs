@@ -317,6 +317,31 @@ fn licht_folgt_der_uhr() {
     assert_eq!((sun.illuminance, *vis), (SUN_LUX, Visibility::Inherited));
 }
 
+/// Nachts ist die Sonne aus und kostet keine Schatten. Nur in den ersten Bildern ist sie
+/// an, ohne Licht: Dann baut Bevy die Pipeline der Schatten beim Start. In Aufnahmen gilt
+/// das nicht.
+#[test]
+fn schatten_sind_vor_der_ersten_sonne_bereit() {
+    for held in [false, true] {
+        let mut app = town(SimTime::at(1, 3, 30), TimeScale::X1);
+        app.world_mut().resource_mut::<Clockwork>().held = held;
+        let mut on = Vec::new();
+        for _ in 0..WARM_UP_FRAMES + 5 {
+            app.update();
+            let world = app.world_mut();
+            let mut suns = world.query_filtered::<(&DirectionalLight, &Visibility), With<Sun>>();
+            let (sun, vis) = suns.single(world).unwrap();
+            assert_eq!(sun.illuminance, 0.0);
+            on.push(*vis == Visibility::Inherited);
+        }
+        let count = on.iter().filter(|&&on| on).count();
+        assert!(on.is_sorted_by(|a, b| a >= b), "{on:?}");
+        // `town` hat schon einzelne Frames hinter sich.
+        let want = if held { 0 } else { WARM_UP_FRAMES as usize };
+        assert!(count <= want && count + 5 >= want, "{count} statt {want}");
+    }
+}
+
 /// `T` schaltet in beiden Ansichten zwischen Tag und Arbeitslicht, und zwar noch im
 /// selben Frame und nur einmal je Druck. Sonst ändert die Taste nichts.
 #[test]
