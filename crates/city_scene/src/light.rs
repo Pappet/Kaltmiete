@@ -1,9 +1,13 @@
 //! Sonnenbahn und Raumlicht (Issue #126): Zahlen für das Licht der Ansicht.
 //!
 //! Alles rein und in ganzen Zahlen. Das Ergebnis hängt nur vom Zeitpunkt und
-//! von den Positionen ab, nie vom Weg dorthin; es gibt keinen Nachlauf. Die
-//! Simulation liest nichts davon, deshalb stehen Tabelle und Schwelle hier und
-//! nicht in `balance.ron`.
+//! von den Positionen ab, nie vom Weg dorthin; die Regel kennt keinen Nachlauf.
+//! Die Simulation liest nichts davon, deshalb stehen Tabelle und Schwelle hier
+//! und nicht in `balance.ron`.
+//!
+//! In `city_view` gleiten die Kapseln der `CurrentScene` nach einem Sprung in
+//! 0,25 s zur neuen Stelle. Mit dieser Szene brennt das Licht also dort, wo man
+//! die Kapsel sieht.
 //!
 //! [`sky`] und [`room_lights`] sind für jedes Bild gedacht. Der Tageslichtanteil
 //! aus `city_graybox::room_daylight` ändert sich nie und wird einmal gerechnet.
@@ -40,6 +44,8 @@ const CIRCLE_CDEG: i32 = 36_000;
 /// Gerechnet für 52,5° Nord und die Deklination −18,4° (Mitte November), in
 /// wahrer Sonnenzeit und ohne Brechung der Luft. Die Helligkeit steigt weich
 /// von 0 bei 6° unter dem Horizont auf 1000 bei 15° darüber.
+///
+/// Vorläufig, Frage an Peter: Datum, Breite und Mittag genau um 12:00.
 const MORNING: [(i32, i32, i32); 25] = [
     (0, -5_590, 0),
     (0, -5_540, 1_260),
@@ -119,7 +125,9 @@ pub struct RoomLight {
 ///   Ort, von dem sie kommt. Schlafende zählen nicht (Peter, 2026-12-22), wer
 ///   in der Außenwelt ist, auch nicht.
 /// - **Laden** ist wie bei den Betrieben ein öffentlicher Raum mit
-///   Öffnungszeiten. Ob er offen ist, sagt `OpeningHours::is_open`.
+///   Öffnungszeiten. Ob er offen ist, sagt `OpeningHours::is_open`, auch wenn
+///   die Simulation einmal früher für Kunden schließt. Vorläufig, Frage an
+///   Peter: diese Zeiten sowie Tafel und Maklerbüro als Läden.
 /// - `player_mm` ist der **Fußpunkt** des Spielers in First-Person, sonst
 ///   `None`. Er zählt wie eine Kapsel.
 pub fn room_lights(
@@ -212,6 +220,36 @@ mod tests {
         }
         for (h, m, outside) in [(7, 30, 110), (8, 15, 465), (15, 45, 465), (16, 30, 110)] {
             assert_eq!(sky(SimTime::at(1, h, m)).outside, outside, "{h}:{m}");
+        }
+    }
+
+    /// Jede halbe Stunde des Tages gegen die Formeln für Höhe und Azimut, auf
+    /// 0,01°. Die Helligkeit folgt der Höhe über `smoothstep`, auf 10 ‰ gerundet.
+    #[test]
+    fn stuetzpunkte_nach_formel() {
+        let (lat, decl) = (52.5_f64.to_radians(), (-18.4_f64).to_radians());
+        for i in 0..48_u64 {
+            let hour_angle = (i as f64 * 7.5 - 180.0).to_radians();
+            // Richtung zur Sonne nach Osten, Norden und oben.
+            let east = -decl.cos() * hour_angle.sin();
+            let north = lat.cos() * decl.sin() - lat.sin() * decl.cos() * hour_angle.cos();
+            let up = lat.sin() * decl.sin() + lat.cos() * decl.cos() * hour_angle.cos();
+            let altitude = up.asin().to_degrees();
+            let azimuth = east.atan2(north).to_degrees();
+            let x = ((altitude + 6.0) / 21.0).clamp(0.0, 1.0);
+            let outside = 1_000.0 * x * x * (3.0 - 2.0 * x);
+
+            let s = sky(SimTime::from_ticks(i * STEP));
+            let clock = format!("{}:{:02}", i / 2, i % 2 * 30);
+            let high = f64::from(s.altitude_cdeg) - 100.0 * altitude;
+            assert!(high.abs() <= 1.0, "{clock}: {s:?}, Höhe {altitude}");
+            // Auch über Norden hinweg der kurze Weg.
+            let turn = (f64::from(s.azimuth_cdeg) - 100.0 * azimuth + 18_000.0)
+                .rem_euclid(f64::from(CIRCLE_CDEG))
+                - 18_000.0;
+            assert!(turn.abs() <= 1.0, "{clock}: {s:?}, Azimut {azimuth}");
+            let bright = f64::from(s.outside) - outside;
+            assert!(bright.abs() <= 5.0, "{clock}: {s:?}, außen {outside}");
         }
     }
 

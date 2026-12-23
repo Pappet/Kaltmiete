@@ -1,7 +1,7 @@
 //! Raumlicht und Ort einer Position im Mini-Viertel (Issue #126), in LOD 2 und
 //! mit allen Bewohnern in LOD 0.
 
-use city_content::Registry;
+use city_content::{AccessRule, Registry};
 use city_core::{AgentId, PlaceId, SimTime, Vec3};
 use city_graybox::{Graybox, RoomDaylight, WallAxis, nav_geometry, room_daylight};
 use city_nav_grid::GridBackend;
@@ -179,6 +179,39 @@ fn raumlicht_in_mini() {
     }
 }
 
+/// Öffnungszeiten allein machen keinen Laden: Darf nur Personal in den Kiosk,
+/// bleibt er leer dunkel, die Bäckerei nicht.
+#[test]
+fn laden_ist_oeffentlich() {
+    let mini = Mini::new();
+    let mut def = mini.registry.district(DISTRICT).unwrap().clone();
+    let units = def.buildings.iter_mut().flat_map(|b| &mut b.units);
+    let kiosk = units
+        .flat_map(|u| &mut u.rooms)
+        .find(|r| r.id == "kiosk_shop")
+        .unwrap();
+    assert!(kiosk.opening_hours.is_some());
+    kiosk.access = AccessRule::StaffOnly;
+    let mut registry = Registry::default();
+    registry.insert_district(def).unwrap();
+    let (def, district) = (
+        registry.district(DISTRICT).unwrap(),
+        registry.district_layout(DISTRICT).unwrap(),
+    );
+    let layout = SceneLayout::new(def, district);
+    let (spaces, _) = city_graybox::spaces(def, district);
+    let daylight = room_daylight(&spaces, &mini.graybox.windows);
+    let empty = Scene {
+        agents: Vec::new(),
+        counters: Default::default(),
+        clock: String::new(),
+    };
+    let noon = SimTime::at(DAY, 12, 0);
+    let lights = room_lights(&empty, &layout, &registry, &daylight, noon, None);
+    let on = |key: &str| lit(&lights, district.place_id(key).unwrap());
+    assert!(!on("kiosk_shop") && on("bakery_shop"));
+}
+
 /// Licht brennt dort, wo jemand steht, nicht dort, woher er kommt: Gesucht wird
 /// morgens der erste Moment, in dem einer allein in einem anderen Zimmer steht,
 /// als sein `place` sagt, und dieser Ort leer ist.
@@ -220,9 +253,11 @@ fn licht_folgt_der_position() {
 
 /// Ein Tag lang, alle zwei Minuten, in LOD 2 und mit allen in LOD 0: Jede
 /// Kapsel steht in einem Ort des Viertels, und zwar in dem, woher sie kommt,
-/// oder dem nächsten. In LOD 0 darf es auch ein Nachbarort sein: Nach einem
-/// Abbruch unterwegs steht der Körper noch dort, `place` ist schon wieder der
-/// Ausgangsort. Wer in der Außenwelt ist, macht nirgends Licht.
+/// oder dem nächsten. In LOD 0 darf es selten auch ein Nachbarort sein: Nach
+/// einem Abbruch unterwegs steht der Körper noch dort, `place` ist schon wieder
+/// der Ausgangsort. Wer in der Außenwelt ist, macht nirgends Licht. Es schläft
+/// genau, wer „Schlafen“ im Schild hat: nicht, wer sich ausruht oder erst zum
+/// Bett geht.
 #[test]
 fn jede_kapsel_steht_in_einem_ort() {
     let mini = Mini::new();
@@ -236,6 +271,7 @@ fn jede_kapsel_steht_in_einem_ort() {
             }
         }
         let (mut seen, mut travelling, mut outside) = (0, 0, 0);
+        let (mut relaxing, mut to_bedroom, mut next_door) = (0, 0, 0);
         while sim.now() < SimTime::at(DAY + 1, 3, 30) {
             let s = mini.scene(&sim);
             assert_eq!(s.counters.full, if full { s.agents.len() } else { 0 });
@@ -249,13 +285,19 @@ fn jede_kapsel_steht_in_einem_ort() {
                     _ => vec![v.place],
                 };
                 travelling += usize::from(near.len() == 2);
-                let next_door = full && mini.layout.edge(v.place, here).is_some();
-                assert!(
-                    near.contains(&here) || next_door,
-                    "{} {}: {here:?} statt {near:?}",
-                    s.clock,
-                    v.label
-                );
+                if !near.contains(&here) {
+                    assert!(
+                        full && mini.layout.edge(v.place, here).is_some(),
+                        "{} {}: {here:?} statt {near:?}",
+                        s.clock,
+                        v.label
+                    );
+                    next_door += 1;
+                }
+                let sleeps = v.label.ends_with("· Schlafen");
+                assert_eq!(v.asleep, sleeps, "{} {}", s.clock, v.label);
+                relaxing += usize::from(v.label.ends_with("· Ausruhen"));
+                to_bedroom += usize::from(v.label.ends_with("· unterwegs → Schlafzimmer"));
                 if !v.asleep {
                     rooms.insert(here);
                 }
@@ -271,7 +313,10 @@ fn jede_kapsel_steht_in_einem_ort() {
             sim.run_until(next, true);
         }
         println!("LOD 0: {full}, {seen} Kapseln, {travelling} unterwegs, {outside} auswärts");
+        println!("{relaxing} ruhen aus, {to_bedroom} zum Schlafzimmer, {next_door} im Nachbarort");
         assert!(seen > 10_000 && travelling > 100 && outside > 1_000);
+        assert!(relaxing > 0 && to_bedroom > 0);
+        assert!(next_door <= 3, "{next_door} Kapseln im Nachbarort");
     }
 }
 
