@@ -6,7 +6,8 @@
 //! `city_view` die Meshes; daraus entstehen auch die Kollider (3.1b) und die Nav-Eingabe
 //! ([`nav`], 3.2). [`nav_geometry`] fasst sie mit Portalwahl und Slots für die
 //! Simulation zusammen (3.4).
-//! Fenster stehen daneben in einer eigenen Liste ([`mod@windows`], Issue #126).
+//! Fenster stehen daneben in einer eigenen Liste ([`mod@windows`], Issue #126);
+//! welcher Raum vor welcher Fläche liegt, sagt [`lit`].
 //! Die Möbel platziert [`placement`] (3.1b, Notiz 0035).
 //!
 //! Reine Rust-Logik ohne Bevy (Abhängigkeitsregel, `scripts/check-sim-deps.sh`).
@@ -19,6 +20,7 @@ pub mod coords;
 pub mod furniture;
 mod geometry;
 pub mod hull;
+pub mod lit;
 pub mod nav;
 pub mod placement;
 pub mod stairs;
@@ -31,6 +33,7 @@ pub use colliders::{ColliderDesc, ColliderKind, ColliderShape, colliders};
 pub use furniture::FurnitureBox;
 pub use geometry::{nav_geometry, registry_nav_geometry};
 pub use hull::Hole;
+pub use lit::{Facing, LitFace, lit_faces};
 pub use nav::{
     NAV_APRON_MM, NAV_STAIR_FLIGHT_MM, NavInput, NavPoint, NavPortal, NavTile, blocks_nav,
     nav_input, nav_point_world,
