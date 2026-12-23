@@ -182,8 +182,13 @@ Simulation liest sie nicht.
   Ort, erst auf den letzten 10 cm der obere.
 
 **Festgelegt (Peter, 2026-12-22):** Schlafende zählen nicht als Belegung; Schwelle
-150 ‰. Vorläufig, Frage an Peter: Datum und Breite der Sonnenbahn, Tafel und
-Maklerbüro als Läden.
+150 ‰. Vorläufig, Frage an Peter:
+
+- Datum und Breite der Sonnenbahn, Mittag genau um 12:00
+- Tafel und Maklerbüro als Läden
+- Ladenlicht nach den Öffnungszeiten, auch wenn die Simulation einmal einige
+  Minuten früher für Kunden schließt
+- Wer auf einer Treppe ist, macht nur unten Licht, bis kurz vor dem oberen Boden
 
 ## Alternativen
 
