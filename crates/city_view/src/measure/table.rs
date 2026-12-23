@@ -222,7 +222,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::SCENES;
     use super::*;
     use crate::frames::FrameStats;
@@ -252,7 +252,7 @@ mod tests {
         }
     }
 
-    fn head() -> Header {
+    pub fn head() -> Header {
         Header {
             date: "2026-12-23".into(),
             commit: "982d862".into(),

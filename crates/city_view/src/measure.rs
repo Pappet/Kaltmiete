@@ -2,7 +2,8 @@
 //! Bedingungen des M3-Gates (native Auflösung oder 1080p, MSAA 4, Schatten,
 //! 1-%-Tief mindestens 55 FPS).
 
-pub mod table;
+pub mod run;
+mod table;
 
 use city_core::TimeScale;
 use serde::{Deserialize, Serialize};
@@ -32,8 +33,9 @@ pub struct MeasureScene {
 
 #[derive(Debug, PartialEq)]
 pub enum SceneView {
-    /// Am Startpunkt des Spielers, unbewegt.
-    FirstPerson,
+    /// Am Startpunkt des Spielers, unbewegt. `yaw` wie in `Intent::PlayerPose`:
+    /// Geradeaus steht dort nur die Wohnungstür.
+    FirstPerson { yaw: f32 },
     /// Benannter Kamerapunkt mit Stockwerk-Schnitt.
     Point {
         cam: &'static str,
@@ -48,13 +50,14 @@ const OVERVIEW: SceneView = SceneView::Point {
 
 /// Alle Szenen in der Reihenfolge der Messung.
 pub const SCENES: [MeasureScene; 5] = [
-    // Peter Schwarz geht um 04:51:19 die Treppe hinunter zur Schicht.
+    // Blick nach Süden auf die Treppe. Peter Schwarz geht dort um 04:51:19 aus dem
+    // 2. OG hinunter zur Schicht.
     MeasureScene {
         key: "treppenhaus",
         title: "Treppenhaus Haus A, First-Person",
         at: (4, 49, 0),
         scale: TimeScale::X1,
-        view: SceneView::FirstPerson,
+        view: SceneView::FirstPerson { yaw: 180.0 },
         all_lod0: false,
         gate: true,
     },
@@ -105,14 +108,14 @@ impl MeasureScene {
     /// Kommandozeile.
     pub fn args(&self, base: Args) -> Args {
         let (cam, floor) = match self.view {
-            SceneView::FirstPerson => (None, None),
+            SceneView::FirstPerson { .. } => (None, None),
             SceneView::Point { cam, floor } => (Some(cam.to_owned()), floor),
         };
         Args {
             day: Some(START_DAY),
             at: Some(self.at),
             scale: self.scale,
-            first_person: self.view == SceneView::FirstPerson,
+            first_person: matches!(self.view, SceneView::FirstPerson { .. }),
             cam,
             floor,
             ..base
