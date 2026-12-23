@@ -408,7 +408,8 @@ schneller. #58 misst das nach und entscheidet über gestreute Startwerte
 **Entschieden von Peter (nach 2.8b):**
 
 - Rückfall ohne Herd über den Sonntag: Das Szenario bleibt ohne Herd. Der
-  Rückfall kommt im Folge-Issue #111.
+  Rückfall kommt im Folge-Issue #111. *Nachtrag:* umgesetzt in Notiz 0053, der
+  Herd ist wieder im Szenario.
 - Der Hahn in Haus B startet im Szenario bei 20, angenommen.
 - Notdusche (Punkt 13) freigegeben.
 - Messregel 15.2: Bei kleinen Werten gilt die Grenze absolut, höchstens

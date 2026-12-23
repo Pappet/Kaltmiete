@@ -43,10 +43,10 @@ Bedürfnis unter `PRE_SHIFT_FLOOR` = 30 abhilft, solange es so etwas gibt.
 
 - Es gilt für Hunger, Durst, Blase und Hygiene. Unter mehreren entscheidet
   weiter der gewichtete Wurf.
-- „Abhelfen“ heißt: mindestens die Hälfte des Fehlbetrags bis 100. Duschen,
-  Kochen, Trinken und Toilette zählen, Händewaschen nicht. Ohne diese
-  Bedingung wuschen sich Wartende ein Drittel öfter die Hände.
-- Rufe (Ereignis-Kandidaten) bleiben immer in der Wahl.
+- „Abhelfen“ heißt: mindestens `PRE_SHIFT_MIN_GAIN` = 30 Punkte Gewinn. Dusche,
+  jede Mahlzeit, Wasser und Toilette zählen, Händewaschen (+15) nicht. Ohne
+  diese Bedingung wuschen sich Wartende ein Drittel öfter die Hände.
+- Rufe sind nicht betroffen, sie gibt es nur im harten Arbeitsblock.
 
 **2. Wiedervorlage vor dem Aufbruch (#134).** Wer in dieser Stunde untätig ist,
 obwohl eines dieser Bedürfnisse spürbar ist (`MIN_OCCASION_URGENCY`, Notiz
@@ -86,6 +86,12 @@ Ablauf. Der Kommentar im Szenario nennt jetzt 34 von 36 Seeds.
 - **Schwelle 25, 40 oder 50 statt 30** (36 bzw. 72 Seeds): 25 lässt mehr
   Hungrige durch. 40 und 50 bringen nicht weniger Schichten mit Hunger unter 20
   und greifen an mehr Morgen ein.
+- **Abhilfe am halben Fehlbetrag messen:** war die erste Fassung. Kaltes Essen
+  (+35) galt damit nie als Abhilfe, und Personalessen (+45) verlor den Vorrang
+  gerade unter Hunger 10. Das Review hat es gefunden.
+- **Kürzerer Leerlauf für alle am Morgen** hat Notiz 0022 verworfen, weil er
+  jeden Untätigen öfter weckt. Hier trifft er nur, wer in der Stunde vor dem
+  Aufbruch noch etwas braucht; gemessen sind es 0,3 % mehr Schritte.
 - **Genau warten, bis der Herd frei ist** (wie bei der Dusche): Die Schätzung
   zusammengesetzter Tasks kennt den Belegten nicht (Notiz 0022). Der Umbau wäre
   größer und deckte Reservierungen und Läden vor der Öffnung nicht ab.
@@ -105,22 +111,24 @@ Ablauf. Der Kommentar im Szenario nennt jetzt 34 von 36 Seeds.
 | Mittlerer Hunger der Pendler zu Schichtbeginn | 86,3 | 90,0 |
 | Pendlerschichten ohne Dusche in den 5 h davor | 0,3 % | 0,1 % |
 | Minuten unter Hunger 10 je Lauf, alle Bewohner | 2,6 | 0,7 |
-| Minuten unter Hygiene 10 je Lauf, alle Bewohner | 11,4 | 8,2 |
-| Schlaf je Bewohner und Tag | 14,711 h | 14,717 h |
+| Minuten unter Hygiene 10 je Lauf, alle Bewohner | 11,4 | 7,5 |
+| Schlaf je Bewohner und Tag | 14,711 h | 14,716 h |
 
-In `maengel_14_tage` (gleiche Seeds, noch ohne Herd) fallen die Schichten mit
-Hunger unter 20 von 49 auf 10, und der Verstoß bei Durst auf Seed 49 ist weg.
+In `maengel_14_tage` (gleiche Seeds, nachher mit Herd) fallen die Schichten mit
+Hunger unter 20 von 49 auf 7, und der Verstoß bei Durst auf Seed 49 ist weg.
+Neu sind dort zwei Verkäufer, die sonntags früh 65 und 70 min unter Hygiene 10
+schlafen (Seeds 59 und 95), unter der Grenze von 120 min.
 
 **Gates** (Release, Seeds 1–36, alle Szenarien; Minimum über Bewohner, Tage und
 Seeds, vorher → nachher):
 
 | Szenario | rote Läufe | Hunger | Durst | Hygiene | Energie |
 | --- | --- | --- | --- | --- | --- |
-| `mini_7_tage` | 0 → 0 | 10,0 → 12,3 | 9,3 → 9,3 | 8,8 → 8,5 | 18,0 → 16,7 |
+| `mini_7_tage` | 0 → 0 | 10,0 → 11,0 | 9,3 → 9,3 | 8,8 → 8,5 | 18,0 → 16,7 |
 | `maengel_7_tage` | 0 → 0 | 11,8 → 11,8 | 7,5 → 0,0 | 8,6 → 8,1 | 19,1 → 19,0 |
-| `maengel_14_tage` (nachher mit Herd) | 0 → 0 | 8,8 → 12,0 | 7,8 → 9,5 | 4,5 → 5,9 | 18,0 → 16,7 |
+| `maengel_14_tage` (nachher mit Herd) | 0 → 0 | 8,8 → 12,0 | 7,8 → 6,5 | 4,5 → 5,9 | 18,0 → 16,7 |
 | `ohne_geld_14_tage` | 0 → 0 | 8,8 → 7,7 | 8,1 → 2,6 | 4,2 → 7,0 | 17,8 → 17,6 |
-| `heizung_reparatur` | 0 → 0 | 10,0 → 15,1 | 9,5 → 9,5 | 10,9 → 11,7 | 23,2 → 20,2 |
+| `heizung_reparatur` | 0 → 0 | 10,0 → 15,1 | 9,5 → 9,5 | 10,9 → 11,7 | 23,2 → 20,1 |
 | `last_300` | 0 → 0 | 3,3 → 5,1 | 0,0 → 2,5 | 0,0 → 4,3 | 15,8 → 15,5 |
 | `lod0_3_tage` | 0 → 0 | 10,0 → 12,3 | 9,5 → 9,5 | 10,5 → 10,5 | 18,0 → 16,7 |
 | `baeckerei_ohne_personal` | 36 → 36, gewollt | 10,0 → 6,0 | 12,9 → 12,9 | 10,7 → 11,1 | 21,5 → 20,9 |
@@ -165,6 +173,9 @@ hingen, sind angepasst.
   Fernsehen weiter gegen Durst 9 gewinnen (`maengel_7_tage` Seed 10, Tag 4).
 - Wird der Herd erst 25 min vor dem Aufbruch frei, passt Kochen (bis 30 min)
   nicht mehr.
+- Kalt gegessen wird am Slot, an dem auch repariert wird. Isst gerade jemand,
+  wenn der Handwerker seinen Auftrag wählt, nimmt er noch eine Bereitschaft;
+  im nachgestellten Fall kam die Reparatur 35 min später.
 - `verbrauch_quelle` zählt kalt gegessene Zutaten als „gekocht“.
 
 ## Fragen an Peter
