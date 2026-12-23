@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 
 use bevy::{
     asset::RenderAssetUsages,
+    camera::visibility::RenderLayers,
     light::NotShadowCaster,
     math::Affine3A,
     mesh::{Indices, PrimitiveTopology},
@@ -24,9 +25,13 @@ use bevy::{
 };
 use city_content::{DistrictDef, DistrictLayout, OutdoorZoneKind};
 use city_core::PlaceId;
+use city_graybox::lit::{LitFace, drawn_faces, lit_faces};
 use city_graybox::windows::{panes, view_boxes};
-use city_graybox::{BoxKind, GrayBox, Graybox, PlanRect};
+use city_graybox::{BoxKind, GrayBox, Graybox, PlanRect, Space};
 use city_scene::floor_name;
+
+use crate::daylight::{LightMode, ShownLight};
+use crate::light::LightMap;
 
 /// Darstellungsart: [`BoxKind`] plus die Art der Außenzone bei Böden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -73,6 +78,12 @@ impl Look {
     const fn is_cover(self) -> bool {
         matches!(self, Look::Ceiling | Look::Roof)
     }
+
+    /// Wirft das Teil Schatten, auch wenn der Schnitt es verbirgt? Scheiben werfen
+    /// nie einen, und Türen stecken in den Wänden.
+    const fn keeps_shadow(self) -> bool {
+        !matches!(self, Look::Glass | Look::Door)
+    }
 }
 
 /// Ein Mesh der Graubox.
@@ -82,6 +93,27 @@ pub struct GrayPart {
     pub building: Option<String>,
     pub floor: i8,
     pub look: Look,
+}
+
+/// Lage eines Dachs, solange es verborgen ist und nur Schatten wirft: nach oben
+/// viermal so dick.
+///
+/// Gegen Streifen verschiebt Bevy den Punkt, für den es im Schatten nachsieht, um
+/// einige Texel nach oben. Bei Mauerkronen und Füllern gleich unter dem Dach reicht
+/// das durch die 0,2 m des Dachs hindurch, und die Sonne scheint in Streifen darauf.
+/// 0,6 m genügten aus der Nähe, 0,8 m auch in der Übersicht.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct RoofShadow(Transform);
+
+impl RoofShadow {
+    const THICKER: f32 = 4.0;
+
+    /// `bottom` ist die Unterkante des Dachs. Sie bleibt, wo sie ist.
+    fn new(bottom: f32) -> Self {
+        let up = bottom * (1.0 - Self::THICKER);
+        let scale = Vec3::new(1.0, Self::THICKER, 1.0);
+        Self(Transform::from_xyz(0.0, up, 0.0).with_scale(scale))
+    }
 }
 
 /// Was gezeigt wird.
@@ -186,9 +218,7 @@ pub fn group(
     zones: &BTreeMap<PlaceId, OutdoorZoneKind>,
 ) -> BTreeMap<PartKey, Vec<Cuboid>> {
     let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    let boxes = view_boxes(gb).into_iter().map(|b| (look_of(&b, zones), b));
-    let glass = panes(gb).into_iter().map(|b| (Look::Glass, b));
-    for (look, b) in boxes.chain(glass) {
+    for (look, b) in drawn_boxes(gb, zones) {
         let (min, max) = (b.min(), b.max());
         out.entry((b.building.clone(), b.floor, look))
             .or_default()
@@ -197,12 +227,51 @@ pub fn group(
     out
 }
 
+/// Alle Boxen der Ansicht mit ihrer Darstellungsart, erst die Boxen mit
+/// Fensterlöchern, dann die Scheiben.
+fn drawn_boxes(
+    gb: &Graybox,
+    zones: &BTreeMap<PlaceId, OutdoorZoneKind>,
+) -> impl Iterator<Item = (Look, GrayBox)> {
+    let boxes = view_boxes(gb).into_iter().map(|b| (look_of(&b, zones), b));
+    boxes.chain(panes(gb).into_iter().map(|b| (Look::Glass, b)))
+}
+
+/// Wie [`group`], nur als Flächen, an den Raumgrenzen geteilt und sparsamer, wo sich
+/// Boxen berühren.
+fn group_faces(
+    gb: &Graybox,
+    zones: &BTreeMap<PlaceId, OutdoorZoneKind>,
+    spaces: &[Space],
+) -> BTreeMap<PartKey, Vec<LitFace>> {
+    let mut out: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    let solid = view_boxes(gb);
+    for (look, b) in drawn_boxes(gb, zones) {
+        let faces = match look {
+            // Eine Scheibe steht frei im Fenster, und durch sie sieht man hindurch.
+            Look::Glass => lit_faces(&b, spaces),
+            _ => drawn_faces(&b, spaces, &solid),
+        };
+        out.entry((b.building, b.floor, look))
+            .or_default()
+            .extend(faces);
+    }
+    out
+}
+
 /// Ein Mesh aus achsparallelen Quadern (je 6 Flächen mit eigenen Normalen).
 pub fn cuboids_mesh(boxes: &[Cuboid]) -> Mesh {
+    sides_mesh(boxes.iter().map(|b| (*b, [true; 6])))
+}
+
+/// Wie [`cuboids_mesh`], je Quader nur die gewählten Seiten, in der Reihenfolge von
+/// [`Facing::ALL`](city_graybox::lit::Facing::ALL).
+pub fn sides_mesh(boxes: impl IntoIterator<Item = (Cuboid, [bool; 6])>) -> Mesh {
+    let boxes: Vec<_> = boxes.into_iter().collect();
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(boxes.len() * 24);
     let mut normals: Vec<[f32; 3]> = Vec::with_capacity(boxes.len() * 24);
     let mut indices: Vec<u32> = Vec::with_capacity(boxes.len() * 36);
-    for &[[x0, y0, z0], [x1, y1, z1]] in boxes {
+    for ([[x0, y0, z0], [x1, y1, z1]], drawn) in boxes {
         // Je Fläche vier Ecken gegen den Uhrzeigersinn von außen gesehen.
         let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
             (
@@ -230,7 +299,8 @@ pub fn cuboids_mesh(boxes: &[Cuboid]) -> Mesh {
                 [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
             ),
         ];
-        for (normal, corners) in faces {
+        let faces = faces.into_iter().zip(drawn).filter(|(_, drawn)| *drawn);
+        for ((normal, corners), _) in faces {
             let base = positions.len() as u32;
             positions.extend(corners);
             normals.extend([normal; 4]);
@@ -365,7 +435,10 @@ pub fn segment_hits_box(a: Vec3, b: Vec3, min: Vec3, max: Vec3) -> bool {
 }
 
 /// Erzeugt die Meshes der Graubox. `cut` gibt den Anfangsschnitt vor
-/// (Stockwerk, Decken); zurück kommt er mit den Stockwerken des Viertels.
+/// (Stockwerk, Decken); zurück kommt er mit den Stockwerken des Viertels. Mit
+/// `light` nehmen alle Flächen ihr Umgebungslicht aus der Lichttextur, wie immer im
+/// Spiel; `None` ist für den Vergleich in den Tests.
+#[allow(clippy::too_many_arguments)]
 pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -374,17 +447,20 @@ pub fn spawn(
     layout: &DistrictLayout,
     gb: &Graybox,
     mut cut: ViewCut,
+    light: Option<&LightMap>,
 ) -> ViewCut {
     let zones = zone_kinds(def, layout);
     let mut parts = group(gb, &zones);
     parts.insert((None, 0, Look::Ground), ground_boxes(gb));
+    let faces = light.map(|_| group_faces(gb, &zones, &city_graybox::spaces(def, layout).0));
 
     let mut mats: BTreeMap<Look, Handle<StandardMaterial>> = BTreeMap::new();
     let mut levels: Vec<i8> = Vec::new();
     let mut triangles = 0usize;
     let mut mesh_count = 0usize;
     let mut occluders = Occluders::default();
-    for ((building, floor, look), boxes) in parts {
+    for (key, boxes) in parts {
+        let (building, floor, look) = key.clone();
         if building.is_some() && !levels.contains(&floor) {
             levels.push(floor);
         }
@@ -404,7 +480,7 @@ pub fn spawn(
         let material = mats
             .entry(look)
             .or_insert_with(|| {
-                materials.add(StandardMaterial {
+                let material = StandardMaterial {
                     base_color: look.color(),
                     alpha_mode: match look {
                         Look::Glass => AlphaMode::Blend,
@@ -413,10 +489,14 @@ pub fn spawn(
                     perceptual_roughness: 0.9,
                     reflectance: 0.2,
                     ..default()
+                };
+                materials.add(match light {
+                    Some(light) => light.lit(material),
+                    None => material,
                 })
             })
             .clone();
-        triangles += boxes.len() * 12;
+        let bottom = boxes.iter().map(|b| b[0][1]).fold(f32::MAX, f32::min);
         mesh_count += 1;
         let part = GrayPart {
             building: building.clone(),
@@ -434,13 +514,25 @@ pub fn spawn(
             floor,
             look
         );
+        let shape = match light {
+            None => cuboids_mesh(&boxes),
+            Some(light) => match faces.as_ref().and_then(|f| f.get(&key)) {
+                Some(faces) => light.faces_mesh(faces),
+                // Das Gelände liegt ganz draußen.
+                None => light.cuboids_mesh(boxes.into_iter().map(|b| (b, None))),
+            },
+        };
+        triangles += shape.indices().map_or(0, |i| i.len() / 3);
         let mut mesh = commands.spawn((
             Name::new(name),
-            Mesh3d(meshes.add(cuboids_mesh(&boxes))),
+            Mesh3d(meshes.add(shape)),
             MeshMaterial3d(material),
             part,
             visibility,
         ));
+        if look == Look::Roof {
+            mesh.insert(RoofShadow::new(bottom));
+        }
         if look == Look::Glass {
             // Sonst fiele durch das Fenster kein Licht: Durchscheinende Flächen
             // werfen einen vollen Schatten. Die Reihenfolge zu durchscheinenden
@@ -479,23 +571,59 @@ pub fn cut_keys(keys: Res<ButtonInput<KeyCode>>, mut cut: ResMut<ViewCut>) {
     }
 }
 
+/// Ebene der Teile, die der Schnitt aus dem Bild nimmt und die trotzdem Schatten
+/// werfen. Die Sonne leuchtet auch auf sie ([`crate::daylight::Sun`]), die Kamera
+/// zeigt nur Ebene 0.
+pub const SHADOW_LAYER: usize = 1;
+
 /// Setzt die Sichtbarkeit nach dem Schnitt.
-pub fn apply_cut(cut: Res<ViewCut>, mut parts: Query<(&GrayPart, &mut Visibility)>) {
-    if !cut.is_changed() {
+///
+/// Am Tag ([`LightMode::Day`]) werfen verborgene Decken und Stockwerke weiter
+/// Schatten, sonst schiene die Sonne durch das fehlende Dach auf jeden Boden. Im
+/// Arbeitslicht soll sie das. Ein verborgenes Dach über gezeigten Wänden ist dabei
+/// dicker ([`RoofShadow`]).
+pub fn apply_cut(
+    mut commands: Commands,
+    cut: Res<ViewCut>,
+    light: Res<ShownLight>,
+    mut parts: Query<(Entity, &GrayPart, &mut Visibility, Option<&RenderLayers>)>,
+    mut roofs: Query<(&GrayPart, &RoofShadow, &mut Transform)>,
+) {
+    if !cut.is_changed() && !light.is_changed() {
         return;
     }
-    info!(
-        "Schnitt: {}{}",
-        cut.label(),
-        if cut.covers { ", mit Decken" } else { "" }
-    );
-    for (part, mut vis) in &mut parts {
-        let want = if cut.shows(part) {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        vis.set_if_neq(want);
+    if cut.is_changed() {
+        info!(
+            "Schnitt: {}{}",
+            cut.label(),
+            if cut.covers { ", mit Decken" } else { "" }
+        );
+    }
+    for (entity, part, mut vis, layers) in &mut parts {
+        let shown = cut.shows(part);
+        let shadow = !shown && light.0 == LightMode::Day && part.look.keeps_shadow();
+        vis.set_if_neq(match shown || shadow {
+            true => Visibility::Inherited,
+            false => Visibility::Hidden,
+        });
+        match (shadow, layers.is_some()) {
+            (true, false) => {
+                let shadow_only = RenderLayers::layer(SHADOW_LAYER);
+                commands.entity(entity).insert(shadow_only);
+            }
+            (false, true) => {
+                commands.entity(entity).remove::<RenderLayers>();
+            }
+            _ => {}
+        }
+    }
+    for (part, thicker, mut transform) in &mut roofs {
+        let hidden = light.0 == LightMode::Day && !cut.shows(part);
+        let over_walls = cut.shows_level(part.building.is_some(), part.floor);
+        transform.set_if_neq(match hidden && over_walls {
+            true => thicker.0,
+            false => Transform::IDENTITY,
+        });
     }
 }
 
@@ -574,6 +702,7 @@ mod tests {
                 covers: false,
                 levels: Vec::new(),
             },
+            None,
         );
         world.flush();
         (world, gb, cut, materials)
