@@ -330,6 +330,9 @@ pub struct Doors {
     agents: BTreeMap<AgentId, Vec3>,
     /// Fuß des Spielers im letzten Frame, nur in First-Person.
     player: Option<Vec3>,
+    /// In Aufnahmen aus Augenhöhe (`fp:…`): Fuß dessen, der dort steht. Er öffnet
+    /// Türen wie der Spieler, sonst zeigte das Bild vor einer Tür nur ihr Blatt.
+    pub viewer: Option<Vec3>,
 }
 
 impl Doors {
@@ -483,7 +486,11 @@ pub fn update(
     let doors = &mut *doors;
     // In Aufnahmen liegen zwischen zwei Bildern keine Wege, sondern Stunden.
     let last = |foot: Option<Vec3>| foot.filter(|_| !clock.held);
-    let me = (*mode == ViewMode::FirstPerson).then_some(player.walk.foot);
+    let me = if clock.held {
+        doors.viewer
+    } else {
+        (*mode == ViewMode::FirstPerson).then_some(player.walk.foot)
+    };
     let player = me.map(|foot| Walker::since(last(doors.player), foot));
     doors.player = me;
     let feet = |v: &city_scene::AgentVisual| Vec3::new(v.position.x, v.position.y, v.position.z);
