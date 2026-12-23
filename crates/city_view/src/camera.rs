@@ -14,8 +14,9 @@
 //!   Ziffern 1–5 schalten den Zeitfaktor (`bridge::clock_keys`, Entwurf
 //!   §2.3).
 //!
-//! - `--cam folge:VORNAME[@dx,dy,dz]`: Die Kamera folgt einem Bewohner
-//!   ([`Follow`]), schräg von oben; jede Flug- oder Punkt-Taste beendet das.
+//! - `F` oder `--cam folge:VORNAME[@dx,dy,dz]`: Die Kamera folgt einem Bewohner
+//!   ([`Follow`]), schräg von oben; `F` ([`follow_key`]) und jede Flug- oder
+//!   Punkt-Taste beendet das.
 //!
 //! Winkel wie `PlayerPose` (Notiz 0033, §1.2 des Entwurfs): `yaw` 0° = Blick
 //! entlang −Z (Norden), positiv gegen den Uhrzeigersinn von oben; `pitch`
@@ -32,6 +33,7 @@ use city_sim::{Identity, SimWorld, scheduler::AgentIndex};
 
 use crate::bridge::CurrentScene;
 use crate::graybox::ViewCut;
+use crate::inspect::Inspected;
 
 /// Position und Blickrichtung der Kamera (Meter, Grad).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -187,6 +189,32 @@ pub struct Follow {
 /// Kamerapunkt der Folgekamera für den Fußpunkt `foot`.
 pub fn follow_point(foot: Vec3, offset: Vec3) -> CamPoint {
     CamPoint::looking(foot + offset, foot + Vec3::Y)
+}
+
+/// `F` folgt dem Bewohner unter der Maus und beendet das Folgen, wenn dort
+/// niemand oder schon der Verfolgte ist. Es gilt die Auswahl des letzten Frames,
+/// denn die war zu sehen. Der Schnitt geht mit dem Bewohner, die Tasten für das
+/// Stockwerk wirken solange nicht.
+pub fn follow_key(
+    keys: Res<ButtonInput<KeyCode>>,
+    inspected: Res<Inspected>,
+    mut follow: ResMut<Follow>,
+) {
+    if !keys.just_pressed(KeyCode::KeyF) {
+        return;
+    }
+    let target = inspected.agent.filter(|_| inspected.hit);
+    if target.is_none() || target == follow.agent {
+        info!("Folgekamera aus");
+        follow.agent = None;
+    } else {
+        info!("Folgekamera an");
+        *follow = Follow {
+            agent: target,
+            offset: FOLLOW_OFFSET,
+            auto_floor: true,
+        };
+    }
 }
 
 /// Stellt die Kamera hinter den verfolgten Bewohner. Ist er gerade
