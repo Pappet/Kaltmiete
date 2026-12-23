@@ -1,0 +1,489 @@
+//! Rundreise durch den Speicherstand in allen Szenarien (Notiz 0051).
+//!
+//! Ein ununterbrochener Lauf legt an vielen Zeitpunkten seinen Stand ab. Von
+//! jedem wird geladen und bis zum nächsten gerechnet; dort müssen die
+//! geschriebenen Bytes gleich sein. Das ist strenger als der Zustands-Hash, der
+//! nicht alles enthält, wovon der Verlauf abhängt. Einzelne Stände laufen bis zum
+//! Ende durch.
+//!
+//! Lange Läufe sind mit `debug_assertions` ignoriert; CI führt sie im Release aus:
+//!   cargo test --release -p city_headless --test speicherstand
+
+use city_content::{Registry, ScenarioDef, content_checksum};
+use city_core::{AgentId, SimTime};
+use city_headless::save::{Loaded, load, setup};
+use city_headless::{NavMode, RunConfig, build_world};
+use city_save::game::SavedGame;
+use city_sim::business::{Businesses, WindowPhase};
+use city_sim::craft::JobStatus;
+use city_sim::events::{Calls, Inbox, Interrupted};
+use city_sim::scheduler::AgentIndex;
+use city_sim::{
+    Body, CurrentTask, ItemStatus, Items, Joints, LoadReport, SimWorld, TaskPenalties, TaskPhase,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn registry() -> Registry {
+    Registry::load_dir(root().join("content")).unwrap()
+}
+
+/// Ein Szenario mit allem, was ein Laden braucht.
+struct Case {
+    scenario: ScenarioDef,
+    nav: NavMode,
+    checksum: u64,
+}
+
+impl Case {
+    fn new(scenario: ScenarioDef) -> Self {
+        // Fokus wirkt nur mit Navigation.
+        let nav = if scenario.intents.is_empty() {
+            NavMode::Off
+        } else {
+            NavMode::Grid
+        };
+        Self {
+            scenario,
+            nav,
+            checksum: content_checksum(root().join("content")).unwrap(),
+        }
+    }
+
+    fn file(name: &str) -> Self {
+        let path = root().join("scenarios").join(name);
+        Self::new(ScenarioDef::load(path).unwrap())
+    }
+
+    fn start(&self) -> SimWorld {
+        let mut registry = registry();
+        self.scenario.apply(&mut registry).unwrap();
+        let config = RunConfig {
+            nav: self.nav,
+            ..RunConfig::from_scenario(&self.scenario)
+        };
+        build_world(&config, &registry).unwrap().0
+    }
+
+    fn save(&self, sim: &mut SimWorld) -> Vec<u8> {
+        let setup = setup(&self.scenario, self.nav);
+        let (header, game) = SavedGame::capture(sim, setup, self.checksum);
+        let mut bytes = Vec::new();
+        game.write(&header, &mut bytes).unwrap();
+        bytes
+    }
+
+    /// Lädt aus Bytes; ohne Änderung am Content gibt es nichts zu berichten.
+    fn load(&self, bytes: &[u8]) -> SimWorld {
+        let (header, game) = SavedGame::read(bytes).unwrap();
+        let Loaded {
+            sim,
+            report,
+            same_content,
+            same_hash,
+            ..
+        } = load(header, game, &mut registry(), self.checksum).unwrap();
+        assert_eq!(report, LoadReport::default());
+        assert!(
+            same_content && same_hash,
+            "Hash nach dem Laden bei {}",
+            sim.now()
+        );
+        sim
+    }
+
+    /// Rechnet `sim` bis `points` und hält an jedem den Stand fest.
+    fn record(&self, sim: &mut SimWorld, points: &[SimTime], fast: bool) -> Vec<Vec<u8>> {
+        let mut record = |&t| {
+            sim.run_until(t, fast);
+            self.save(sim)
+        };
+        points.iter().map(&mut record).collect()
+    }
+
+    /// Kette: von jedem Stand zum nächsten. `fast` gilt für die geladenen Läufe.
+    fn check_chain(&self, points: &[SimTime], saves: &[Vec<u8>], fast: bool) {
+        for (i, pair) in saves.windows(2).enumerate() {
+            let (from, to) = (points[i], points[i + 1]);
+            let mut sim = self.load(&pair[0]);
+            assert_eq!(sim.now(), from);
+            sim.run_until(to, fast);
+            assert!(
+                self.save(&mut sim) == pair[1],
+                "Stand von {from}, Bytes bei {to}"
+            );
+        }
+    }
+}
+
+/// Zeitpunkte bis zum Ende von Tag `days`, nie auf einem periodischen Takt.
+fn crooked_points(days: u64, minutes: u64) -> Vec<SimTime> {
+    let step = minutes * SimTime::TICKS_PER_MINUTE + 7;
+    let end = SimTime::at(days, 0, 0);
+    let mut points: Vec<_> = (0..)
+        .map(|i| SimTime(i * step))
+        .take_while(|&t| t < end)
+        .collect();
+    points.push(end);
+    points
+}
+
+/// Ein Szenario über seine ganze Dauer. Ohne `through` nur die Kette.
+fn check_scenario(name: &str, minutes: u64, through: bool) {
+    let case = Case::file(name);
+    let points = crooked_points(case.scenario.days, minutes);
+    let mut straight = case.start();
+    let saves = case.record(&mut straight, &points, true);
+    case.check_chain(&points, &saves, true);
+    if !through {
+        return;
+    }
+    // Bis zum Ende durch: Ein falscher Index wirkt vielleicht erst später.
+    let last = saves.last().unwrap();
+    for i in [1, points.len() / 2] {
+        let mut sim = case.load(&saves[i]);
+        sim.run_until(*points.last().unwrap(), true);
+        assert!(
+            case.save(&mut sim) == *last,
+            "{name}: Stand von {}",
+            points[i]
+        );
+    }
+    // Der Lauf selbst bleibt vom Speichern unberührt.
+    let mut unsaved = case.start();
+    unsaved.run_until(*points.last().unwrap(), true);
+    assert_eq!(unsaved.state_hash(), straight.state_hash(), "{name}");
+}
+
+macro_rules! scenarios {
+    ($($test:ident: $file:literal, $minutes:literal, $through:literal;)*) => {
+        $(
+            #[test]
+            #[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
+            fn $test() {
+                check_scenario($file, $minutes, $through);
+            }
+        )*
+
+        /// Ein neues Szenario kommt hier dazu.
+        #[test]
+        fn every_scenario_is_listed() {
+            let listed = BTreeSet::from([$($file.to_owned()),*]);
+            let files = std::fs::read_dir(root().join("scenarios")).unwrap();
+            let names = files.map(|f| f.unwrap().file_name().into_string().unwrap());
+            let present: BTreeSet<String> = names.filter(|n| n.ends_with(".ron")).collect();
+            assert_eq!(listed, present);
+        }
+    };
+}
+
+scenarios! {
+    baeckerei_ohne_personal: "baeckerei_ohne_personal.ron", 47, true;
+    heizung_reparatur: "heizung_reparatur.ron", 47, true;
+    last_300: "last_300.ron", 1_111, false;
+    lod0_3_tage: "lod0_3_tage.ron", 47, true;
+    maengel_14_tage: "maengel_14_tage.ron", 97, true;
+    maengel_7_tage: "maengel_7_tage.ron", 97, true;
+    mini_7_tage: "mini_7_tage.ron", 47, true;
+    ohne_geld_14_tage: "ohne_geld_14_tage.ron", 97, true;
+}
+
+/// Lagen, in denen ein Stand etwas Besonderes trägt.
+fn situations(sim: &SimWorld) -> BTreeSet<&'static str> {
+    let world = sim.world();
+    let mut seen = BTreeSet::new();
+    let mut note = |name, there: bool| {
+        if there {
+            seen.insert(name);
+        }
+    };
+    let joints = world.resource::<Joints>();
+    note(
+        "Joint läuft",
+        joints.iter().any(|(_, j)| j.ends_at.is_some()),
+    );
+    note(
+        "Joint wartet",
+        joints.iter().any(|(_, j)| j.ends_at.is_none()),
+    );
+    let calls = world.resource::<Calls>();
+    note("Ruf", !calls.is_empty());
+    note(
+        "Ruf abgelehnt",
+        calls.iter().any(|(_, c)| !c.declined.is_empty()),
+    );
+    let businesses = world.resource::<Businesses>();
+    let mut days = businesses.by_account.values().flat_map(|b| b.days.values());
+    note(
+        "Ladenschluss",
+        days.any(|d| {
+            d.windows
+                .values()
+                .flatten()
+                .any(|w| w.phase == WindowPhase::Closing)
+        }),
+    );
+    note(
+        "Personal gehalten",
+        businesses.by_account.values().any(|b| !b.held.is_empty()),
+    );
+    note("Lieferung offen", !businesses.pending.is_empty());
+    note("Defekt ungemeldet", !sim.defects().unreported.is_empty());
+    note("Defekt offen", !sim.defects().open.is_empty());
+    for job in sim.craft_jobs().active.values() {
+        match job.status {
+            JobStatus::Queued => note("Auftrag wartet", true),
+            JobStatus::Assigned { .. } => note("Auftrag zugeteilt", true),
+            JobStatus::Underway { .. } => note("Reparatur", true),
+        }
+    }
+    let unpaid = |status: &ItemStatus| matches!(status, ItemStatus::Unpaid { .. });
+    let items = world.resource::<Items>();
+    note(
+        "Ware unbezahlt",
+        items.iter().any(|(_, i)| unpaid(&i.status)),
+    );
+    for &entity in world.resource::<AgentIndex>().0.values() {
+        note("Ereignis eingereiht", world.get::<Inbox>(entity).is_some());
+        note("Unterbrochen", world.get::<Interrupted>(entity).is_some());
+        note("Malus", world.get::<TaskPenalties>(entity).is_some());
+        if let Some(body) = world.get::<Body>(entity) {
+            note("Körper steht", body.leg.is_none());
+            note("Körper geht", body.leg.is_some());
+            note("Körper am Slot", body.at_slot.is_some());
+        }
+        let Some(task) = world.get::<CurrentTask>(entity) else {
+            continue;
+        };
+        note("Untertask", task.frames.len() > 1);
+        note(
+            "Kompensation",
+            task.compensations.iter().any(|c| !c.discharged),
+        );
+        note(
+            match task.phase {
+                TaskPhase::Travelling { .. } => "Kante",
+                TaskPhase::Interacting { .. } => "Interaktion",
+                TaskPhase::Waiting { .. } => "Warten",
+                TaskPhase::AwaitingPartners { .. } => "Wartet auf Mitakteure",
+                TaskPhase::Queued { .. } => "Schlange",
+            },
+            true,
+        );
+    }
+    seen
+}
+
+/// Jede Lage eines Tages, Tick für Tick gesucht: An den ersten Ticks, an denen
+/// eine auftritt, wird gespeichert, geladen und weitergerechnet, mit und ohne
+/// Ereignissprung. Fokus und Zeitfaktor wechseln dabei LOD 0.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release (CI-Job „Simulation“)")]
+fn every_situation() {
+    /// So viele Auftritte je Lage.
+    const EACH: usize = 3;
+    /// Diese kommen vor; fehlt eine, prüft der Test sie nicht mehr. Ladenschluss
+    /// mit Kundschaft, abgelehnter Ruf und `Wait` kommen in den Szenarien nicht
+    /// vor; sie stellt `city_sim::save::tests::forced_situations` nach.
+    const EXPECTED: [&str; 23] = [
+        "Joint läuft",
+        "Joint wartet",
+        "Ruf",
+        "Personal gehalten",
+        "Lieferung offen",
+        "Defekt ungemeldet",
+        "Defekt offen",
+        "Auftrag wartet",
+        "Auftrag zugeteilt",
+        "Reparatur",
+        "Ware unbezahlt",
+        "Ereignis eingereiht",
+        "Unterbrochen",
+        "Malus",
+        "Körper steht",
+        "Körper geht",
+        "Körper am Slot",
+        "Kompensation",
+        "Kante",
+        "Interaktion",
+        "Wartet auf Mitakteure",
+        "Schlange",
+        "Untertask",
+    ];
+    let mut scenario = ScenarioDef::load(root().join("scenarios/maengel_7_tage.ron")).unwrap();
+    let focus = ScenarioDef::load(root().join("scenarios/lod0_3_tage.ron")).unwrap();
+    scenario.intents = focus.intents;
+    let case = Case::new(scenario);
+    let end = SimTime::at(2, 0, 0);
+
+    let mut straight = case.start();
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut before = BTreeSet::new();
+    let mut points = Vec::new();
+    let mut saves = Vec::new();
+    while straight.now() < end {
+        straight.run_until(straight.now() + 1, false);
+        let seen = situations(&straight);
+        let mut wanted = false;
+        for &name in seen.difference(&before) {
+            let count = counts.entry(name).or_default();
+            *count += 1;
+            wanted |= *count <= EACH;
+        }
+        before = seen;
+        if wanted || straight.now() == end {
+            points.push(straight.now());
+            saves.push(case.save(&mut straight));
+        }
+    }
+    println!("{} Stände, Auftritte: {counts:?}", points.len());
+    let missing: Vec<_> = EXPECTED
+        .iter()
+        .filter(|&n| !counts.contains_key(n))
+        .collect();
+    assert!(missing.is_empty(), "nie vorgekommen: {missing:?}");
+
+    case.check_chain(&points, &saves, true);
+    case.check_chain(&points, &saves, false);
+    for (from, save) in points.iter().zip(&saves).step_by(5) {
+        let mut sim = case.load(save);
+        sim.run_until(end, true);
+        assert!(
+            case.save(&mut sim) == *saves.last().unwrap(),
+            "Stand von {from}"
+        );
+    }
+}
+
+/// Ohne die Navigation, mit der gespeichert wurde, fallen die Körper weg. Die
+/// Bewohner tun dasselbe wie zuvor.
+#[test]
+fn without_nav_bodies_are_dropped() {
+    let case = Case::file("lod0_3_tage.ron");
+    let mut sim = case.start();
+    sim.run_until(SimTime::at(0, 6, 40), true);
+    let body = |sim: &SimWorld, id: AgentId| sim.body(id).is_some();
+    let ids: Vec<AgentId> = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .keys()
+        .copied()
+        .collect();
+    let count = ids.iter().filter(|&&id| body(&sim, id)).count();
+    assert!(count > 0);
+    let (_, game) = SavedGame::read(case.save(&mut sim).as_slice()).unwrap();
+    let mut registry = registry();
+    case.scenario.apply(&mut registry).unwrap();
+    let (mut loaded, report) = SimWorld::restore(game.state, &registry, None).unwrap();
+    let dropped = city_sim::Correction::BodiesDropped { count };
+    assert_eq!(report.corrections, [dropped]);
+    assert!(ids.iter().all(|&id| !body(&loaded, id)));
+    for sim in [&mut sim, &mut loaded] {
+        sim.run_until(SimTime::at(0, 9, 0), true);
+    }
+    assert_eq!(loaded.state_hash_masked(), sim.state_hash_masked());
+}
+
+// ---------------------------------------------------------------------------
+// Kommandozeile
+// ---------------------------------------------------------------------------
+
+/// Eigener leerer Ordner je Test, am Ende gelöscht.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let name = format!("kaltmiete-stand-{}-{name}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).to_str().unwrap().to_owned()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn headless(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_city_headless"))
+        .arg("--content")
+        .arg(root().join("content"))
+        .args(args)
+        .output()
+        .expect("city_headless startet")
+}
+
+fn lines(output: &Output) -> Vec<String> {
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout.clone()).unwrap();
+    text.lines().map(str::to_owned).collect()
+}
+
+/// Werte der Kommandozeile stehen im Stand, auch Kopien und Last-Agenten; der
+/// geladene Lauf gibt dieselben Zeilen aus wie der ununterbrochene.
+#[test]
+fn command_line_round_trip() {
+    let dir = TempDir::new("cli");
+    let save = dir.path("stand.kalt");
+    let again = dir.path("weiter.kalt");
+    let autosaves = dir.path("auto");
+    let world = ["--seed", "7", "--copies", "2", "--agents", "3"];
+    let run = |more: &[&str]| headless(&[&world[..], more].concat());
+    let whole = lines(&run(&["--days", "3"]));
+    assert_eq!(whole.len(), 3);
+    let first = run(&["--days", "1", "--save", &save, "--autosave", &autosaves]);
+    assert_eq!(lines(&first), whole[..1]);
+    let second = headless(&["--load", &save, "--days", "2", "--save", &again]);
+    assert_eq!(lines(&second), whole[1..2]);
+    let third = headless(&["--load", &again, "--days", "3"]);
+    assert_eq!(lines(&third), whole[2..]);
+
+    // Der Autosave von 04:10; der erste Tag zählt nur seinen Rest.
+    let auto = format!("{autosaves}/autosave_1.kalt");
+    let from_auto = lines(&headless(&["--load", &auto, "--days", "2"]));
+    let hash = |line: &String| line.split('"').nth(5).unwrap().to_owned();
+    assert_eq!(hash(&from_auto[0]), hash(&whole[0]));
+    assert_eq!(from_auto[1], whole[1]);
+}
+
+#[test]
+fn command_line_errors() {
+    let dir = TempDir::new("errors");
+    let save = dir.path("stand.kalt");
+    lines(&headless(&["--days", "1", "--save", &save]));
+    let foreign = dir.path("fremd.kalt");
+    std::fs::write(&foreign, "kein Stand").unwrap();
+    let missing = dir.path("fehlt/stand.kalt");
+    for (args, message) in [
+        (vec!["--load", &save], "endet nach Spieltag 1"),
+        (
+            vec!["--load", &save, "--seed", "2"],
+            "verträgt sich nicht mit --seed",
+        ),
+        (vec!["--load", &foreign], "keine Speicherstand-Datei"),
+        (vec!["--load", &missing], "fehlt/stand.kalt"),
+        (vec!["--save", &missing], "fehlt/stand.kalt"),
+        (
+            vec!["--save", &save, "--perf", "days"],
+            "--perf schreibt keine Spielstände",
+        ),
+    ] {
+        let out = headless(&args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains(message), "{args:?}: {stderr}");
+    }
+}
