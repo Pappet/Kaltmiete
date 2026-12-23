@@ -28,8 +28,10 @@ InteractionsFile(
             // Wecker: endet rechtzeitig vor der nächsten Schicht (Notiz 0012).
             ends_before_work: true,
             // Weckreiz: endet, bevor Hunger, Durst oder Blase kritisch werden
-            // (Notiz 0016).
-            wake_below: { "hunger": 15.0, "thirst": 15.0, "bladder": 15.0 },
+            // (Notiz 0016), und bei Hygiene unter 10 für die Notdusche
+            // (Issue #54, Nachtrag zu Notiz 0022; gleiche Schwelle wie
+            // `NIGHT_HYGIENE_FLOOR` in `ai.rs`).
+            wake_below: { "hunger": 15.0, "thirst": 15.0, "bladder": 15.0, "hygiene": 10.0 },
         ),
         Interaction(
             id: "toilet.use",
@@ -568,7 +570,10 @@ InteractionsFile(
             advertises: { "duty": 50 },
         ),
         // Vorbereiten und Abschluss eines Auftrags in der Werkstatt: erster und
-        // letzter Schritt von `craft.job` (Issue #54).
+        // letzter Schritt von `craft.job` (Issue #54). Ohne Werbung: Allein
+        // (als impliziter Kandidat) bringen sie keinen Gewinn und keine
+        // Pflicht, ihr Score bleibt höchstens 0, und gewählt wird nur, was
+        // mehr als 0 bringt. Die Pflicht trägt der Task (`duty` 60).
         Interaction(
             id: "craft.prepare",
             name: "Auftrag vorbereiten",
@@ -584,7 +589,7 @@ InteractionsFile(
                 ChangeNeedOverTime("bladder", 8.0),
                 ChangeNeedOverTime("energy", -3.0),
             ],
-            advertises: { "duty": 10 },
+            advertises: {},
         ),
         Interaction(
             id: "craft.report",
@@ -601,7 +606,7 @@ InteractionsFile(
                 ChangeNeedOverTime("bladder", 8.0),
                 ChangeNeedOverTime("energy", -3.0),
             ],
-            advertises: { "duty": 10 },
+            advertises: {},
         ),
     ],
 )

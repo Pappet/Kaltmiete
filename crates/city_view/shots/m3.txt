@@ -1,0 +1,32 @@
+# Aufnahmeserie „Bäcker-Morgen“ für 3.3 (#118, Entwurf M3 §2.5).
+#
+# Mini-Viertel, Seed 1, Dienstag (Tag 2). Gezeigt wird der Bäcker Peter
+# Schwarz aus Wohnung A5 (Haus A, 2. OG). Sein Morgen nach dem Tageslauf
+# (city_scene, Seed 1, Wegkosten nach #115): auf 03:49, Duschen 03:51–04:06,
+# Kochen und Essen 04:07–04:24, Toilette 04:25–04:28, Aufbruch 04:50:22,
+# Treppenhaus 04:51:19–04:54:12 (zwei Stockwerke zu je 86,5 s), Gehweg 04:55:15,
+# Querung der Straße bei x = 11 (Abschnitt main_street_west)
+# 04:55:15–04:56:35, Backstube ab 04:57:15, Theke 05:18–05:41 und ab 06:38.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster):
+#   city_view --headless --shots crates/city_view/shots/m3.txt --out DIR
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei
+#   Kamera: Name, x,y,z,yaw,pitch oder folge:NAME (Vorname_Nachname)
+#   Stockwerk: alle, Zahl oder auto (Stockwerk des verfolgten Bewohners)
+
+2 02:00    uebersicht            alle  m3_01_nacht.png            # alle im Bett
+2 03:45    folge:Peter_Schwarz   auto  m3_02_schlafzimmer.png     # schläft noch
+2 03:52    folge:Peter_Schwarz   auto  m3_03_bad.png              # duscht
+2 04:30    haus_a                2     m3_04_haus_a.png           # Haus A bis zum 2. OG, Wohnung A5 wach
+2 04:50:50 folge:Peter_Schwarz   auto  m3_05_wohnung.png          # im Wohnzimmer auf dem Weg zur Wohnungstür
+2 04:51:35 folge:Peter_Schwarz   auto  m3_06_treppe_oben.png      # oben an der Treppe (Schnitt 1. OG)
+2 04:53:55 folge:Peter_Schwarz   auto  m3_07_treppe_unten.png     # unten im Treppenhaus (EG)
+2 04:55:20 folge:Peter_Schwarz   auto  m3_08_gehweg.png           # aus der Haustür auf den Gehweg
+2 04:55:35 11,26,28,0,-48.5      alle  m3_09_strasse_hin.png      # vom Gehweg auf die Fahrbahn, Querung bei x = 11
+2 04:55:55 11,26,28,0,-48.5      alle  m3_10_strassenmitte.png    # Mitte der Fahrbahn (Mittelpunkt main_street_west)
+2 04:56:15 11,26,28,0,-48.5      alle  m3_11_strasse_sued.png     # weiter zum Gehweg der Südseite
+2 04:56:55 folge:Peter_Schwarz   auto  m3_12_backstube_tuer.png   # Gehweg → Backstube
+2 05:00    9,16,31,12.1,-48.2    0     m3_13_backstube.png        # backt
+2 06:45    4.5,11,8,180,-48     0     m3_14_theke.png            # bedient an der Theke, von der Straße her
+2 07:05    4.5,11,8,180,-48     0     m3_15_laden.png            # erste Kundschaft kommt

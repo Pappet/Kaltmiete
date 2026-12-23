@@ -1,0 +1,51 @@
+# Aufnahmeserie „Bäcker-Morgen“ in LOD 0 (#119): Die Kapseln stehen, sitzen
+# und liegen an den Slots und gehen echte Wege um die Möbel.
+#
+# Mini-Viertel, Seed 1, Dienstag (Tag 2), wie m3.txt. Gezeigt wird der Bäcker
+# Peter Schwarz aus Wohnung A5 (Haus A, 2. OG): auf 03:49:31, Dusche
+# 03:51:17–04:05, Herd 04:07–04:24, Toilette 04:25:20–04:28:29, danach ohne
+# Aufgabe am Standpunkt im Wohnzimmer, Aufbruch 04:50:22, Treppe
+# 04:51:19–04:54:12, Haustür 04:54:57, Backstube ab 04:56:47, Ofen 1
+# 04:57:15–05:17, Theke 05:18–05:41 und 06:38–07:21.
+#
+# An den Slots der Haltestelle wartet im Seed 1 niemand: Wer mit der Tram
+# fährt, geht zum Standpunkt und steigt sofort ein. Deshalb zeigen die letzten
+# beiden Bilder den Augenblick davor.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster):
+#   city_view --headless --shots crates/city_view/shots/m3-lod0.txt --out DIR
+# mit einem Build mit `--features lod0-hook`.
+#
+# Spalten wie in m3.txt. `lod0 NAME` hebt einen Bewohner für die ganze Serie
+# in LOD 0; alle anderen stehen wie bisher an ihren Standpunkten.
+
+lod0 Peter_Schwarz
+lod0 Petra_Schwarz       # Familie im selben Schlafzimmer
+lod0 Florian_Schwarz
+lod0 Elif_Schwarz
+lod0 Tobias_Becker       # zweiter Bäcker
+lod0 Frank_Krüger        # Kundschaft
+lod0 Amira_Ferrari       # fahren mit der Tram
+lod0 Karin_Şahin
+lod0 Anna_Schulz
+
+2 03:45    2.3,14.5,-0.6,0,-72         2     lod0_01_bett.png              # die ganze Familie schläft
+2 03:50:00 folge:Peter_Schwarz@1,8,4   auto  lod0_02_schlafzimmertuer.png  # aus dem Schlafzimmer
+2 03:51:06 folge:Peter_Schwarz@1,8,3   auto  lod0_03_bad.png               # im Bad auf dem Weg zur Dusche
+2 03:55    folge:Peter_Schwarz@1,8,3   auto  lod0_03b_dusche.png           # duscht, durch den Quader zu sehen
+2 04:15    folge:Peter_Schwarz@-3,8,4  auto  lod0_04_herd.png              # kocht, Blick zum Herd
+2 04:27    folge:Peter_Schwarz@-1,8,3  auto  lod0_05_toilette.png          # sitzt
+2 04:40    folge:Peter_Schwarz@-3,8,4  auto  lod0_05b_standpunkt.png       # ohne Aufgabe: vom Slot zum Standpunkt gegangen, Blick zur Raummitte
+2 04:51:06 folge:Peter_Schwarz@3,7,3   auto  lod0_06_wohnungstuer.png      # aus der Wohnungstür ins Treppenhaus
+2 04:51:38 folge:Peter_Schwarz@0,8,5   auto  lod0_07_treppe_oben.png       # erste Stufen im 2. OG
+2 04:52:00 folge:Peter_Schwarz@0,8,5   auto  lod0_08_treppe_podest.png     # Podest zum 1. OG
+2 04:53:20 folge:Peter_Schwarz@0,8,5   auto  lod0_09_treppe_eg.png         # Podest zum EG
+2 04:54:57 folge:Peter_Schwarz@-2,7,6  auto  lod0_10_haustuer.png          # in der Haustür
+2 04:55:07 folge:Peter_Schwarz@-2,7,6  auto  lod0_11_gehweg.png            # auf dem Gehweg
+2 04:55:40 folge:Peter_Schwarz@1,8,7   auto  lod0_12_strasse.png           # auf der Fahrbahn
+2 04:56:47 folge:Peter_Schwarz@1,8,5   auto  lod0_13_backstube_tuer.png    # in die Backstube, Tobias backt
+2 05:00    folge:Peter_Schwarz@2,8,4   auto  lod0_14_ofen.png              # an Ofen 1
+2 07:03:15 3.2,10.5,13.6,180,-65       0     lod0_15_theke.png             # Peter und Tobias hinter den Theken, Frank zahlt
+2 07:25:45 folge:Petra_Schwarz@0,8,4   auto  lod0_16_schlange.png          # Petra am ersten Warteplatz, Tobias kommt zur Theke
+2 07:29:59 folge:Amira_Ferrari@1,8,7   auto  lod0_17_unter_dach.png        # Amira unter dem Dach, durch den Quader zu sehen
+2 07:48:55 folge:Karin_Şahin@1,9,8     auto  lod0_18_haltestelle.png       # Karin und Anna kommen zur Tram, vor den Dächern

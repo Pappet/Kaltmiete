@@ -1,0 +1,26 @@
+# Aufnahmeserie „Möbel“ für 3.1b (#116, Notiz 0035).
+#
+# Mini-Viertel, Seed 1, Dienstag (Tag 2). Möbel als Quader nach Möbelart,
+# dunkle Leiste oben an der Vorderseite (Drehung). Slot-Marker und
+# Kollider-Drahtgitter sind Schalter für den ganzen Lauf:
+#
+#   city_view --headless --shots crates/city_view/shots/moebel.txt --out DIR
+#   city_view --headless --shots crates/city_view/shots/moebel.txt --out DIR --slots
+#   city_view --headless --shots crates/city_view/shots/moebel.txt --out DIR --kollider
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei (wie shots/m3.txt).
+# Koordinaten: Bäckerwohnung A5, Schlafzimmer x 0–5, z −5–0 (Haus A, 2. OG);
+# Bäckerei x 0–8, z 13–20; Kiosk x 15–22, z 13–19; Haltestelle x 44–66,
+# z 10–13 (Kante zur Straße im Norden).
+
+2 03:30    uebersicht               alle  moebel_01_uebersicht.png    # ganzes Viertel
+2 03:30    haus_a                   0     moebel_02_haus_a_eg.png     # Haus A bis EG
+2 03:30    haus_a                   1     moebel_03_haus_a_1og.png    # bis 1. OG
+2 03:30    haus_a                   2     moebel_04_haus_a_2og.png    # bis 2. OG
+2 03:30    2.5,16,-2.5,0,-89        2     moebel_05_a5_schlafzimmer.png  # Bäckerwohnung von oben, vier Betten
+2 03:30    4.0,21,-6.0,0,-89        2     moebel_06_a5_wohnung.png    # ganze Wohnung A5 von oben
+2 07:05    4.0,10.5,16.5,0,-89      0     moebel_07_baeckerei.png     # Bäckerei von oben, Theken-Reihe
+2 07:05    18.5,10.0,16.0,0,-89     0     moebel_08_kiosk.png         # Kiosk von oben
+2 07:05    11.0,17.0,17.5,0,-89     0     moebel_09_laeden.png        # Bäckerei, Backstube und Kiosk
+2 07:05    60,8,1.5,180,-34         alle  moebel_10_haltestelle.png   # Haltestelle von der Straße
+2 03:30    10.7,8,3,0,-35           0     moebel_11_treppe_a.png      # Treppenhaus A bis EG (mit --kollider: Rampen)

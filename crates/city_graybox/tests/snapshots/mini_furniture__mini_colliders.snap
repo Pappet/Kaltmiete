@@ -1,0 +1,65 @@
+---
+source: crates/city_graybox/tests/mini_furniture.rs
+expression: out
+---
+646 Kollider: cover 85, furniture 186, stairs 14, structure 361
+außen             0 furniture   3
+außen             0 structure  11
+bakery_house      0 cover       4
+bakery_house      0 furniture  14
+bakery_house      0 structure  18
+community_center  0 cover       5
+community_center  0 furniture  11
+community_center  0 structure  20
+house_a          -1 cover       4
+house_a          -1 stairs      2
+house_a          -1 structure  10
+house_a           0 cover       8
+house_a           0 furniture  17
+house_a           0 stairs      2
+house_a           0 structure  37
+house_a           1 cover       9
+house_a           1 furniture  19
+house_a           1 stairs      2
+house_a           1 structure  35
+house_a           2 cover       8
+house_a           2 furniture  22
+house_a           2 structure  35
+house_b           0 cover       4
+house_b           0 stairs      2
+house_b           0 structure  19
+house_b           1 cover       9
+house_b           1 furniture  20
+house_b           1 stairs      2
+house_b           1 structure  35
+house_b           2 cover       9
+house_b           2 furniture  21
+house_b           2 stairs      2
+house_b           2 structure  35
+house_b           3 cover       8
+house_b           3 furniture  20
+house_b           3 structure  35
+house_c           0 cover       9
+house_c           0 furniture  21
+house_c           0 stairs      2
+house_c           0 structure  35
+house_c           1 cover       5
+house_c           1 furniture   7
+house_c           1 structure  25
+kiosk_house       0 cover       3
+kiosk_house       0 furniture  11
+kiosk_house       0 structure  11
+rampe house_a      -1 (11.25, -3.00, -7.97) → (11.25, -1.50, -5.50) breit 1.10 dick 0.20
+rampe house_a      -1 (10.10, -1.50, -5.22) → (10.10, 0.00, -7.70) breit 1.00 dick 0.20
+rampe house_a       0 (11.30, 0.00, -7.97) → (11.30, 1.50, -5.50) breit 1.20 dick 0.20
+rampe house_a       0 (10.10, 1.50, -5.22) → (10.10, 3.00, -7.70) breit 1.00 dick 0.20
+rampe house_a       1 (11.30, 3.00, -7.97) → (11.30, 4.50, -5.50) breit 1.20 dick 0.20
+rampe house_a       1 (10.10, 4.50, -5.22) → (10.10, 6.00, -7.70) breit 1.00 dick 0.20
+rampe house_b       0 (33.30, 0.00, -7.97) → (33.30, 1.50, -5.50) breit 1.20 dick 0.20
+rampe house_b       0 (32.10, 1.50, -5.22) → (32.10, 3.00, -7.70) breit 1.00 dick 0.20
+rampe house_b       1 (33.30, 3.00, -7.97) → (33.30, 4.50, -5.50) breit 1.20 dick 0.20
+rampe house_b       1 (32.10, 4.50, -5.22) → (32.10, 6.00, -7.70) breit 1.00 dick 0.20
+rampe house_b       2 (33.30, 6.00, -7.97) → (33.30, 7.50, -5.50) breit 1.20 dick 0.20
+rampe house_b       2 (32.10, 7.50, -5.22) → (32.10, 9.00, -7.70) breit 1.00 dick 0.20
+rampe house_c       0 (55.30, 0.00, -7.97) → (55.30, 1.50, -5.50) breit 1.20 dick 0.20
+rampe house_c       0 (54.10, 1.50, -5.22) → (54.10, 3.00, -7.70) breit 1.00 dick 0.20

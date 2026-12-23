@@ -10,6 +10,9 @@ rust-version.workspace = true
 [dependencies]
 city_core.workspace = true
 city_content.workspace = true
+city_graybox.workspace = true
+city_nav_grid.workspace = true
+city_save.workspace = true
 city_sim.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -27,6 +30,10 @@ tracy = ["city_sim/trace", "dep:tracing", "dep:tracing-subscriber", "dep:tracing
 [dev-dependencies]
 # Testhilfe: absichtlich unausgeglichene Buchung für die Geld-Erhaltung.
 city_sim = { workspace = true, features = ["test-hooks"] }
+# Typen der Nav-Geometrie in tests/lod0.rs.
+city_nav.workspace = true
+# Linie der Ansicht in LOD 2, gegen die tests/lod0.rs aufgestufte Körper misst.
+city_scene.workspace = true
 
 [lints]
 workspace = true

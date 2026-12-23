@@ -10,8 +10,9 @@ use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AccountId, BlockHardness, BlockKind, CandidateTier, CarrySlot, CurrentTask, DayPlan, Decision,
     DecisionOutcome, DecisionTrigger, GoodsCounters, HouseholdMember, Households, Identity, Item,
-    ItemLocation, ItemStatus, Items, KnownPlaces, Location, ObjectIndex, Personality, PlaceIndex,
-    ReturnCause, Role, SimLod, SimWorld, SmartObject, TaskPhase,
+    ItemLocation, ItemStatus, Items, KnownPlaces, Location, LodLevel, NavStats, ObjectIndex,
+    Personality, PlaceIndex, ReturnCause, Role, SimLod, SimWorld, SmartObject, StuckKind,
+    TaskPhase,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -668,6 +669,51 @@ pub struct AgentRow {
     pub unpaid_qty: u32,
     /// Kurztext unbezahlter Ware für die Anzeige (z. B. `1× Brot`).
     pub unpaid_summary: Option<String>,
+    /// Detailstufe der Simulation.
+    pub lod: LodLevel,
+}
+
+/// Anzeigename einer Detailstufe.
+pub const fn lod_label(level: LodLevel) -> &'static str {
+    match level {
+        LodLevel::Full => "LOD 0",
+        LodLevel::Abstract => "LOD 2",
+    }
+}
+
+/// Summenzeile der Detailstufen, z. B. `LOD 0: 4 · LOD 2: 26`.
+pub fn lod_summary(rows: &[AgentRow]) -> String {
+    [LodLevel::Full, LodLevel::Abstract]
+        .map(|level| {
+            let count = rows.iter().filter(|r| r.lod == level).count();
+            format!("{}: {count}", lod_label(level))
+        })
+        .join(" · ")
+}
+
+/// Festhänger seit dem Start und wie viele Wege Körper gingen, z. B.
+/// `Festhänger: 0 · Wege 120`; gibt es welche, mit Bewohner, Ort, Zeit und
+/// Grund des letzten. Ging niemand, steht dort `–`: Dann ist nichts geprüft.
+pub fn stuck_summary(sim: &SimWorld, stats: &NavStats) -> String {
+    let walks = stats.edges + stats.inner;
+    if walks == 0 && stats.stuck() == 0 {
+        return "Festhänger: –".into();
+    }
+    let count = format!("Festhänger: {} · Wege {walks}", stats.stuck());
+    let Some(last) = stats.last_stuck else {
+        return count;
+    };
+    let world = sim.world();
+    let name = (world.resource::<AgentIndex>().0.get(&last.agent))
+        .and_then(|&e| world.get::<Identity>(e))
+        .map_or_else(|| last.agent.to_string(), Identity::full_name);
+    let place = place_name(sim, last.place);
+    let why = match last.kind {
+        StuckKind::Fallback => "kein Weg",
+        StuckKind::Resync => "umgesetzt",
+        StuckKind::Late => "zu spät",
+    };
+    format!("{count} · zuletzt {name} in {place}, {}: {why}", last.at)
 }
 
 /// Liest die Agentenliste aus der Simulation, nach `AgentId` sortiert.
@@ -732,6 +778,9 @@ pub fn agent_rows(sim: &SimWorld, registry: &Registry) -> Vec<AgentRow> {
                 bag_qty,
                 unpaid_qty,
                 unpaid_summary,
+                lod: world
+                    .get::<SimLod>(e)
+                    .map_or(LodLevel::Abstract, |lod| lod.level),
             }
         })
         .collect()
@@ -752,6 +801,8 @@ pub struct AgentDetail {
     pub household_size: usize,
     pub task_status: String,
     pub next_wake: Option<SimTime>,
+    /// Detailstufe der Simulation.
+    pub lod: LodLevel,
     pub personality: Option<Personality>,
     pub known_permanent: Vec<String>,
     pub known_recent: Vec<String>,
@@ -815,7 +866,9 @@ pub fn agent_detail(sim: &SimWorld, registry: &Registry, id: AgentId) -> Option<
         }
         None => "Leerlauf".into(),
     };
-    let next_wake = world.get::<SimLod>(entity).map(|l| l.next_wake);
+    let sim_lod = world.get::<SimLod>(entity);
+    let next_wake = sim_lod.map(|l| l.next_wake);
+    let lod = sim_lod.map_or(LodLevel::Abstract, |l| l.level);
     let personality = world.get::<Personality>(entity).copied();
     let known_permanent = known
         .map(|k| k.permanent.iter().map(|&p| place_name(sim, p)).collect())
@@ -838,6 +891,7 @@ pub fn agent_detail(sim: &SimWorld, registry: &Registry, id: AgentId) -> Option<
         household_size,
         task_status,
         next_wake,
+        lod,
         personality,
         known_permanent,
         known_recent,

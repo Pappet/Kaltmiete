@@ -88,7 +88,8 @@ RolesFile(
         // Pendler aus der Außenwelt (`CommuterWage`). Kein Zutritt zu
         // Wohnungen über `staff_access`: Den gibt nur der Auftrag. Samstags
         // eine Halbschicht (O8), damit ein Mangel vom Freitag nicht bis Montag
-        // liegt. Einen Inhaber gibt es erst mit der Werkstatt in `mini`.
+        // liegt. In `mini` wohnt er in `a_flat_5`, die Werkstatt ist
+        // `craft_shop` in der Außenwelt.
         RoleDef(
             id: "craftsman",
             name: "Handwerker",

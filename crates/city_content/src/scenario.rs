@@ -5,9 +5,11 @@
 //! Absichtlich kaputte Szenarien verändern den Content vor dem Start, z. B.
 //! eine Bäckerei ohne Personal über [`ScenarioDef::role_replacements`].
 
-use crate::district::Occupancy;
+use crate::district::{GRID_CELL_METERS, Occupancy};
 use crate::registry::{ContentError, Registry, read_ron};
-use city_core::Money;
+use city_core::geom::mm_to_world;
+use city_core::{Intent, Money, SimTime, TimeScale};
+use city_nav::FLOOR_HEIGHT_METERS;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -49,6 +51,88 @@ pub struct ScenarioDef {
     /// (Abschnitt `maintenance`, #56, #57).
     #[serde(default)]
     pub owners: BTreeMap<String, String>,
+    /// Eingaben zu festen Zeiten (Issue #120), z. B. ein Fokus, um den Agenten
+    /// in LOD 0 gehen. Wer den Lauf startet, löst sie mit [`resolve_intents`]
+    /// auf und reiht sie ein.
+    #[serde(default)]
+    pub intents: Vec<ScenarioIntent>,
+}
+
+/// Eingabe an die Simulation zu einer Spielzeit (Issue #120). `at` ist Spieltag
+/// ab 1 und Uhrzeit, `"2 04:00"` oder `"2 04:00:30"`. Neue Varianten nur
+/// anhängen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScenarioIntent {
+    /// Fokus in der Mitte eines Orts, auf Bodenhöhe. `place` ist sein
+    /// Schlüssel im Viertel.
+    Focus {
+        at: String,
+        place: String,
+    },
+    TimeScale {
+        at: String,
+        scale: TimeScale,
+    },
+}
+
+/// Löst die Eingaben eines Szenarios für das Viertel `district` auf: nach Tick
+/// sortiert, im selben Tick in der Reihenfolge des Szenarios.
+///
+/// Zeiten nach dem Ende eines Laufs sind kein Fehler; ein kürzerer Lauf
+/// desselben Szenarios soll möglich bleiben.
+///
+/// # Errors
+/// Unlesbare Zeit, unbekanntes Viertel, unbekannter Ort, Ort ohne Rechteck oder
+/// zu weit vom Ursprung.
+pub fn resolve_intents(
+    registry: &Registry,
+    district: &str,
+    intents: &[ScenarioIntent],
+) -> Result<Vec<(SimTime, Intent)>, ContentError> {
+    let time = |at: &str| {
+        SimTime::parse_day_clock(at).ok_or_else(|| ContentError::Invalid {
+            id: at.to_owned(),
+            reason: "Zeit ist nicht lesbar, erwartet wird `2 04:00` oder `2 04:00:30` \
+                     (Spieltag ab 1)"
+                .into(),
+        })
+    };
+    let mut resolved = intents
+        .iter()
+        .map(|intent| match intent {
+            ScenarioIntent::Focus { at, place } => {
+                Ok((time(at)?, focus_on(registry, district, place)?))
+            }
+            ScenarioIntent::TimeScale { at, scale } => {
+                Ok((time(at)?, Intent::SetTimeScale(*scale)))
+            }
+        })
+        .collect::<Result<Vec<_>, ContentError>>()?;
+    resolved.sort_by_key(|&(tick, _)| tick);
+    Ok(resolved)
+}
+
+/// Fokus in der Mitte des Orts `key`.
+fn focus_on(registry: &Registry, district: &str, key: &str) -> Result<Intent, ContentError> {
+    let invalid = |reason: String| ContentError::Invalid {
+        id: key.to_owned(),
+        reason: format!("Fokus: {reason}"),
+    };
+    let meta = registry
+        .district_layout(district)
+        .and_then(|layout| layout.place_meta(layout.place_id(key)?))
+        .ok_or_else(|| invalid(format!("unbekannter Ort im Viertel `{district}`")))?;
+    let rect = meta
+        .rect
+        .ok_or_else(|| invalid("der Ort hat kein Rechteck im Grundriss".into()))?;
+    // Halbe Zellen sind ganze Viertelmeter.
+    let half_mm = (GRID_CELL_METERS * 500.0) as i32;
+    let middle = |start: i32, extent: u32| (2 * start + extent as i32) * half_mm;
+    let floor_mm = i32::from(meta.floor) * (FLOOR_HEIGHT_METERS * 1000.0) as i32;
+    let position = mm_to_world([middle(rect.x, rect.w), floor_mm, middle(rect.y, rect.h)]);
+    Intent::SetFocus { position }
+        .quantized()
+        .map_err(|e| invalid(e.to_string()))
 }
 
 /// Überschreibung des Startzustands eines platzierten Objekts (Issue #54,
@@ -124,6 +208,22 @@ pub enum Expectation {
     /// eingeschlossen). Ladenschluss ist das Ende eines Kundenfensters aus dem
     /// Simulationszustand (Issue #51). Spieler zählen nicht.
     ClosingTime { max_minutes_after_close: u32 },
+    /// Jeder gemeldete Mangel ist spätestens `max_hours` nach der Meldung
+    /// behoben, und am Laufende ist kein gemeldeter Mangel älter (Issue #54,
+    /// Entwurf 9.2). Geprüft an jedem Tagesende; ungemeldete Defekte zählen
+    /// nicht.
+    RepairTime { max_hours: u32 },
+    /// Kein Task eines Bewohners bricht ab, weil sein Ziel unerreichbar wurde.
+    /// Findet ein Task schon vor dem Losgehen keinen Weg, beginnt er nicht und
+    /// zählt nicht.
+    NoUnreachable,
+    /// Kein Körper in LOD 0 geht durch Wände, springt oder kommt weit nach
+    /// seinem Agenten an (Issue #121). Damit die Regel nicht grün ist, weil
+    /// niemand geht, müssen Körper an jedem Spieltag mindestens
+    /// `min_walks_per_day` Wege gehen; ohne Navigation ist sie immer verletzt.
+    /// Geprüft an jedem Tagesende. Wer nach einem Abbruch auf der Kante stehen
+    /// bleibt, zählt nicht (Notiz 0042).
+    NoStuckBodies { min_walks_per_day: u32 },
 }
 
 impl Expectation {
@@ -137,6 +237,9 @@ impl Expectation {
             Expectation::MoneyConservation => "Geld-Erhaltung",
             Expectation::ItemConservation => "Waren-Erhaltung",
             Expectation::ClosingTime { .. } => "Ladenschluss",
+            Expectation::RepairTime { .. } => "Reparaturzeit",
+            Expectation::NoUnreachable => "Erreichbarkeit",
+            Expectation::NoStuckBodies { .. } => "Festhänger",
         }
     }
 }
@@ -170,7 +273,11 @@ impl ScenarioDef {
         self.apply_owners(registry)?;
         // Kopien nach den Ersetzungen, damit sie für alle Exemplare gelten.
         registry.copy_district(&self.district, self.copies)?;
-        registry.validate()
+        registry.validate()?;
+        // Nur prüfen: Einreihen muss sie, wer die Simulation baut.
+        resolve_intents(registry, &self.district, &self.intents)
+            .map(|_| ())
+            .map_err(|e| self.invalid_in_scenario(e))
     }
 
     /// Fehler einer Überschreibung mit dem Namen des Szenarios.
@@ -283,6 +390,7 @@ impl ScenarioDef {
             households: BTreeMap::new(),
             objects: BTreeMap::new(),
             owners: BTreeMap::new(),
+            intents: Vec::new(),
         }
     }
 }
@@ -351,6 +459,66 @@ mod tests {
                 Some(Occupancy::Household { members }) if members == &["retiree", "retiree"]
             ));
         }
+    }
+
+    /// Eingaben aus RON: nach Tick sortiert, im selben Tick in der Reihenfolge
+    /// des Szenarios. Unlesbare Zeit, unbekannter Ort und Ort ohne Rechteck
+    /// sind Fehler schon in `apply`; eine Zeit nach dem Laufende ist keiner.
+    #[test]
+    fn szenario_intents() {
+        let parse = |intents: &str| -> ScenarioDef {
+            let text = format!(
+                r#"Scenario(name: "x", district: "mini", seed: 1, days: 1, intents: [{intents}])"#
+            );
+            ron::from_str(&text).unwrap()
+        };
+        let scenario = parse(
+            r#"TimeScale(at: "9 12:00", scale: X1),
+               Focus(at: "2 04:00:30", place: "a_flat_4_living"),
+               TimeScale(at: "2 04:00", scale: X5),
+               Focus(at: "2 04:00", place: "tram_stop")"#,
+        );
+        let mut reg = content();
+        scenario.apply(&mut reg).unwrap();
+        let got = resolve_intents(&reg, "mini", &scenario.intents).unwrap();
+        let at = SimTime::at(1, 4, 0);
+        let focus = |key: &str, floor: i8| {
+            let layout = reg.district_layout("mini").unwrap();
+            let meta = layout.place_meta(layout.place_id(key).unwrap()).unwrap();
+            assert_eq!(meta.floor, floor, "{key}");
+            let (x, z) = meta.rect.unwrap().center_meters();
+            let y = f32::from(floor) * 3.0;
+            Intent::SetFocus {
+                position: city_core::Vec3::new(x as f32, y, z as f32),
+            }
+        };
+        assert_eq!(
+            got,
+            [
+                (at, Intent::SetTimeScale(TimeScale::X5)),
+                (at, focus("tram_stop", 0)),
+                (at + 60, focus("a_flat_4_living", 1)),
+                (SimTime::at(8, 12, 0), Intent::SetTimeScale(TimeScale::X1)),
+            ]
+        );
+
+        for (intents, expected) in [
+            (r#"Focus(at: "2 04:00", place: "mond")"#, "unbekannter Ort"),
+            (
+                r#"Focus(at: "2 04:00", place: "outside_work")"#,
+                "kein Rechteck",
+            ),
+            (r#"Focus(at: "4 Uhr", place: "tram_stop")"#, "nicht lesbar"),
+            (r#"TimeScale(at: "0 04:00", scale: X1)"#, "nicht lesbar"),
+        ] {
+            let error = parse(intents).apply(&mut content()).unwrap_err();
+            let error = error.to_string();
+            assert!(
+                error.contains(expected) && error.contains("Szenario `x`"),
+                "{error}"
+            );
+        }
+        assert!(parse("").intents.is_empty());
     }
 
     /// Ohne `members` bleiben die Rollen; nur gesetzte Startwerte wirken.
@@ -615,5 +783,30 @@ mod tests {
             }
         );
         assert_eq!(e.rule(), "Ladenschluss");
+    }
+
+    /// `RepairTime` liest sich aus RON wie in den Mängel-Szenarien (#54).
+    #[test]
+    fn repair_time_parses_from_ron() {
+        let e: Expectation = ron::from_str("RepairTime(max_hours: 72)").unwrap();
+        assert_eq!(e, Expectation::RepairTime { max_hours: 72 });
+        assert_eq!(e.rule(), "Reparaturzeit");
+    }
+
+    /// Die Erwartungen an LOD 0 lesen sich aus RON wie in `lod0_3_tage`
+    /// (Issue #121).
+    #[test]
+    fn body_expectations_parse_from_ron() {
+        let all: Vec<Expectation> =
+            ron::from_str("[NoUnreachable, NoStuckBodies(min_walks_per_day: 50)]").unwrap();
+        let expected = [
+            Expectation::NoUnreachable,
+            Expectation::NoStuckBodies {
+                min_walks_per_day: 50,
+            },
+        ];
+        assert_eq!(all, expected);
+        let rules = ["Erreichbarkeit", "Festhänger"];
+        assert_eq!(all.iter().map(Expectation::rule).collect::<Vec<_>>(), rules);
     }
 }

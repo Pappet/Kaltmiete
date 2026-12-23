@@ -1,55 +1,616 @@
-//! 3D-Frontend (Gerüst). Startet ein Fenster mit Boden, Licht und Kamera.
+//! 3D-Frontend: das Mini-Viertel als Graubox mit Möbeln und der laufenden
+//! Simulation (Aufgaben 3.1a, 3.1b und 3.3).
 //!
-//! Die Brücke zur Simulation, der First-Person-Controller und der Testraum
-//! entstehen in den Spikes von Phase 0.
+//! Lädt Content und Szenario wie `city_monitor` (`Registry::load_dir`,
+//! `ScenarioDef::load` oder `ad_hoc("mini", 1, 1)`), baut mit `city_graybox`
+//! die Geometrie und zeigt sie im Beobachtermodus: ohne Decken und Dächer,
+//! mit Stockwerk-Schnitt (siehe [`graybox`]), dazu Möbel und Slot-Marker
+//! ([`furniture`]) und die statischen Kollider ([`colliders`]). Die Simulation läuft als
+//! Ressource und wird nach Zeitfaktor getaktet ([`bridge`]). Wo der Spieler ist
+//! oder der Beobachter hinsieht, gehen die Bewohner echte Wege ([`focus`]).
+//!
+//! `Tab` oder `--fp` wechselt in First-Person ([`player`], Aufgabe 3.7).
+//! Dort nennt ein Fadenkreuz das Möbel im Blick ([`aim`]). Türen öffnen vor jedem,
+//! der kommt ([`doors`]). Mit `--locks` oder Taste `K` sperren fremde Wohnungen und
+//! geschlossene Läden den Spieler aus ([`locks`]). Wer unter der Maus oder im
+//! Fadenkreuz steht, den beschreibt ein Feld ([`inspect`]).
+//!
+//! `--record DATEI` schreibt die Fahrt auf, `city_headless --replay` spielt sie
+//! nach ([`recorder`]).
+//!
+//! Aufnahme aus dem Container (Lavapipe, ohne X-Server):
+//! `city_view --headless --screenshot bild.png --cam uebersicht --size 1280x720`,
+//! Serien mit `--shots crates/city_view/shots/m3.txt --out DIR` ([`shots`]).
+//! `--messen` misst die Bildrate in festen Szenen ([`measure`]).
 
-use bevy::prelude::*;
+mod agents;
+mod aim;
+mod args;
+mod bridge;
+mod camera;
+mod capture;
+mod colliders;
+mod doors;
+mod focus;
+mod frames;
+mod furniture;
+mod glide;
+mod graybox;
+mod hud;
+mod inspect;
+mod intent_log;
+mod keys;
+mod locks;
+mod measure;
+mod player;
+mod recorder;
+mod shots;
+#[cfg(test)]
+mod walk_tests;
+
+use std::{
+    path::{Path, PathBuf},
+    process::{ExitCode, Termination},
+    sync::Arc,
+    time::Duration,
+};
+
+use bevy::{
+    app::ScheduleRunnerPlugin,
+    camera::RenderTarget,
+    light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap},
+    prelude::*,
+    render::{RenderPlugin, render_resource::TextureFormat},
+    time::TimeUpdateStrategy,
+    window::{ExitCondition, WindowResolution},
+    winit::WinitPlugin,
+};
+use city_content::{Registry, ScenarioDef, content_checksum};
+use city_core::SimTime;
+use city_nav_grid::GridBackend;
 use city_physics::prelude::*;
+use city_scene::SceneLayout;
+use city_sim::SimWorld;
 
-fn main() {
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Kaltmiete".into(),
-                ..default()
-            }),
-            ..default()
-        }))
-        .add_plugins(CityPhysicsPlugin)
-        .add_systems(Startup, setup_test_scene)
-        .run();
+use args::Args;
+use bridge::{BridgePlugin, Clockwork, Content, CurrentScene, Sim};
+use camera::{CamPoint, CamSpec, Follow};
+use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
+use measure::run::MeasurePlugin;
+use recorder::{Recorder, RecorderPlugin};
+
+/// Himmel: hell, damit Kanten der Häuser vor ihm gut zu sehen sind.
+const SKY: Color = Color::srgb(0.70, 0.80, 0.90);
+
+/// Startparameter für `setup`.
+#[derive(Resource)]
+struct Start {
+    args: Args,
+    cam: CamPoint,
 }
 
-fn setup_test_scene(
+/// Content-Verzeichnis: `--content`, sonst `content` im Workspace (damit
+/// `cargo run -p city_view` aus jedem Verzeichnis läuft), sonst `content`.
+fn content_dir(args: &Args) -> PathBuf {
+    if let Some(dir) = &args.content {
+        return dir.clone();
+    }
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+    if workspace.is_dir() {
+        workspace
+    } else {
+        PathBuf::from("content")
+    }
+}
+
+/// Content, Szenario und Simulation laden und bis `start` vorspulen.
+fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld, ScenarioDef), String> {
+    let dir = content_dir(args);
+    let mut registry = Registry::load_dir(&dir)
+        .map_err(|e| format!("Content-Fehler in {}: {e}", dir.display()))?;
+    let scenario = match &args.scenario {
+        Some(path) => ScenarioDef::load(path)
+            .map_err(|e| format!("Szenario-Fehler in {}: {e}", path.display()))?,
+        None => ScenarioDef::ad_hoc("mini", 1, 1),
+    };
+    scenario
+        .apply(&mut registry)
+        .map_err(|e| format!("Szenario-Fehler: {e}"))?;
+    let district = scenario.district.clone();
+    let missing = || format!("Viertel `{district}` fehlt im Content");
+    let layout = SceneLayout::from_registry(&registry, &district).ok_or_else(missing)?;
+    let mut sim = SimWorld::new(scenario.seed, &registry);
+    for d in scenario.districts() {
+        sim.populate_district(&registry, &d)
+            .map_err(|e| format!("Viertel `{d}`: {e}"))?;
+    }
+    // Navigation für Körper in LOD 0 (Issue #119), nur für das gezeigte
+    // Viertel. Solange niemand in LOD 0 ist, ändert sie nichts.
+    let (gb, furnishing) =
+        city_graybox::furnish_registry(&registry, &district).ok_or_else(missing)?;
+    let (Some(def), Some(plan)) = (
+        registry.district(&district),
+        registry.district_layout(&district),
+    ) else {
+        return Err(missing());
+    };
+    let geometry = city_graybox::nav_geometry(def, plan, &gb, &furnishing);
+    let layout = layout.with_nav(&geometry, &furnishing);
+    sim.set_nav(Arc::new(GridBackend), geometry)
+        .map_err(|e| format!("Navigation in `{district}`: {e}"))?;
+    let t0 = std::time::Instant::now();
+    sim.run_until(start, true);
+    eprintln!(
+        "Szenario `{}`, Seed {}, vorgespult bis {} in {:?}",
+        scenario.name,
+        scenario.seed,
+        city_scene::clock_text(sim.now()),
+        t0.elapsed()
+    );
+    if !scenario.intents.is_empty() {
+        eprintln!(
+            "{} Intent(s) des Szenarios wendet die Ansicht nicht an",
+            scenario.intents.len()
+        );
+    }
+    Ok((
+        Content {
+            registry,
+            district,
+            layout,
+        },
+        sim,
+        scenario,
+    ))
+}
+
+/// Hebt Bewohner in LOD 0 (Zeilen `lod0` einer Serie, Feature `lod0-hook`).
+#[cfg(feature = "lod0-hook")]
+fn raise_to_lod0(sim: &mut SimWorld, names: &[(usize, String)]) -> Result<(), String> {
+    for (line, name) in names {
+        let id = camera::find_agent(sim, name)
+            .ok_or_else(|| format!("Zeile {line}: kein Bewohner `{name}`"))?;
+        sim.set_full_for_test(id).map_err(|e| {
+            let now = city_scene::clock_text_seconds(sim.now());
+            format!("Zeile {line}: {name} um {now} nicht in LOD 0: {e}")
+        })?;
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "lod0-hook"))]
+fn raise_to_lod0(_: &mut SimWorld, names: &[(usize, String)]) -> Result<(), String> {
+    match names.first() {
+        None => Ok(()),
+        Some((line, _)) => Err(format!(
+            "Zeile {line}: `lod0` braucht einen Build mit `--features lod0-hook`"
+        )),
+    }
+}
+
+/// Fokus der ersten Ansicht: am Auge des Spielers oder dort, wohin der
+/// Beobachter sieht.
+fn first_focus(
+    args: &Args,
+    cam: &CamPoint,
+    followed: Option<Vec3>,
+    layout: &SceneLayout,
+) -> Option<focus::FocusWish> {
+    let point = if args.first_person {
+        player::START_FOOT + Vec3::Y * player::EYE_HEIGHT
+    } else {
+        focus::observer_point(&cam.transform(), args.floor, followed, layout)
+    };
+    focus::FocusWish::at(point, layout)
+}
+
+fn main() -> ExitCode {
+    let args = match args::parse(std::env::args().skip(1)) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}\n{}", args::USAGE);
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(measure) = args.measure.as_ref().filter(|m| m.scene.is_none()) {
+        return measure::parent::run_all(&args, measure);
+    }
+    let cam_spec = match args.cam.as_deref().map(camera::parse_cam_spec) {
+        Some(Ok(c)) => c,
+        Some(Err(e)) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+        None => CamSpec::Point(camera::named_points()[0].1),
+    };
+    let series = match &args.shots {
+        Some(path) => {
+            let out = args.out.clone().unwrap_or_default();
+            match std::fs::read_to_string(path)
+                .map_err(|e| format!("{}: {e}", path.display()))
+                .and_then(|text| shots::parse(&text, &out))
+            {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    eprintln!("--shots {}: {e}", path.display());
+                    return ExitCode::from(2);
+                }
+            }
+        }
+        None => None,
+    };
+    // Eine Serie spult selbst vor; mit Bewohnern in LOD 0 schon hier bis zur
+    // ersten Aufnahme, denn dann werden sie gehoben. Sonst bis zum Start.
+    let start = match &series {
+        Some(s) if s.lod0.is_empty() => SimTime::ZERO,
+        Some(s) => s.shots[0].at,
+        None => measure::run::load_time(&args),
+    };
+    let (content, mut sim, scenario) = match load(&args, start) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    if let Some(Err(e)) = series.as_ref().map(|s| raise_to_lod0(&mut sim, &s.lod0)) {
+        eprintln!("--shots, {e}");
+        return ExitCode::from(2);
+    }
+    let measuring = match measure::run::prepare(&args, &mut sim) {
+        Ok(refused) => args
+            .measure
+            .clone()
+            .map(|measure| MeasurePlugin { measure, refused }),
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    if matches!(cam_spec, CamSpec::FirstPerson(_)) {
+        eprintln!("--cam fp:… gibt es nur in Serien (--shots); im Fenster geht --fp");
+        return ExitCode::from(2);
+    }
+    let resolve =
+        |spec: &CamSpec| -> Result<(CamPoint, Option<(city_core::AgentId, Vec3)>), String> {
+            match spec {
+                CamSpec::Point(p) | CamSpec::FirstPerson(p) => Ok((*p, None)),
+                CamSpec::Follow { name, offset } => camera::find_agent(&sim, name)
+                    .map(|a| (camera::named_points()[0].1, Some((a, *offset))))
+                    .ok_or_else(|| {
+                        format!("--cam folge:{name}: kein Bewohner mit diesem Vornamen")
+                    }),
+            }
+        };
+    let (cam, follow_start) = match resolve(&cam_spec) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut follow = Follow {
+        agent: follow_start.map(|(a, _)| a),
+        offset: follow_start.map_or(Vec3::ZERO, |(_, o)| o),
+        auto_floor: false,
+    };
+    let shot_list: Option<Vec<Shot>> = match (&args.screenshot, &series) {
+        (Some(path), _) => Some(vec![Shot {
+            at: None,
+            cam: ShotCam::Keep,
+            floor: None,
+            path: path.clone(),
+        }]),
+        (None, Some(series)) => {
+            let mut list = Vec::new();
+            for l in &series.shots {
+                let cam = match resolve(&l.cam) {
+                    Ok((p, None)) if matches!(l.cam, CamSpec::FirstPerson(_)) => {
+                        ShotCam::FirstPerson(p)
+                    }
+                    Ok((p, None)) => ShotCam::Point(p),
+                    Ok((_, Some((agent, offset)))) => ShotCam::Follow { agent, offset },
+                    Err(e) => {
+                        eprintln!("--shots, Zeile {}: {e}", l.line);
+                        return ExitCode::from(2);
+                    }
+                };
+                list.push(Shot {
+                    at: Some(l.at),
+                    cam,
+                    floor: Some(l.floor),
+                    path: l.path.clone(),
+                });
+            }
+            Some(list)
+        }
+        (None, None) => None,
+    };
+    if shot_list.is_some() {
+        // Die Serie stellt die Kamera selbst ein.
+        follow.agent = follow.agent.filter(|_| args.screenshot.is_some());
+    }
+    // Im Aufnahme-Modus steht die Simulation (Entwurf §1.7): kein Takt und
+    // kein Intent. Sonst geht der Start-Zeitfaktor als Intent an die
+    // Simulation, mit dem Fokus der ersten Ansicht davor.
+    let mut clock = Clockwork::new(args.scale);
+    if let Some(x1) = args.x1 {
+        clock.compare(x1);
+    }
+    // Vor dem ersten Intent, denn der Hash eines Ticks steht vor seinen Intents.
+    let recorder = args.record.as_deref().map(|path| {
+        let checksum = content_checksum(content_dir(&args)).map_err(|e| format!("Content: {e}"))?;
+        let header = recorder::header(&scenario, checksum, sim.now())?;
+        let out = Box::new(recorder::create(path)?);
+        let command = recorder::replay_command(path, args.content.as_deref());
+        Recorder::begin(path, command, out, &header, &mut clock, &mut sim)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    });
+    let recorder = match recorder.transpose() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("--record: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    // Der erste Frame sucht den Verfolgten schon vor dem Takt.
+    let first_scene = CurrentScene::at(&sim, &content, 0.0);
+    if shot_list.is_some() {
+        clock.held = true;
+    } else {
+        let followed = focus::followed_foot(&first_scene.0, &follow);
+        clock.focus = first_focus(&args, &cam, followed, &content.layout);
+        clock.set_scale(&mut sim, args.scale);
+    }
+    // Ein altes Bild darf nicht als neues durchgehen.
+    for shot in shot_list.iter().flatten() {
+        let path = &shot.path;
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty())
+            && let Err(e) = std::fs::create_dir_all(dir)
+        {
+            eprintln!("Verzeichnis {} nicht anlegbar: {e}", dir.display());
+            return ExitCode::from(2);
+        }
+        if path.exists()
+            && let Err(e) = std::fs::remove_file(path)
+        {
+            eprintln!("Altes Bild {} nicht löschbar: {e}", path.display());
+            return ExitCode::from(2);
+        }
+    }
+
+    let mut app = App::new();
+    // Immer synchron kompilieren: Mit asynchroner Kompilierung zeigen die
+    // ersten Frames ohne Fehlermeldung ein Schwarz- oder Leerbild (render.md).
+    let render = RenderPlugin {
+        synchronous_pipeline_compilation: true,
+        ..default()
+    };
+    if args.headless {
+        app.add_plugins(
+            DefaultPlugins
+                .set(render)
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: ExitCondition::DontExit,
+                    ..default()
+                })
+                .disable::<WinitPlugin>(),
+        )
+        .add_plugins(ScheduleRunnerPlugin::run_loop(Duration::ZERO))
+        // Feste Schrittweite statt Wanduhr: Ohne Fenster hängt so kein Bild
+        // davon ab, wie schnell Lavapipe rendert.
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_nanos(
+            16_666_667,
+        )));
+    } else {
+        let window = Window {
+            title: "Kaltmiete – Graubox".into(),
+            resolution: WindowResolution::new(args.width, args.height),
+            ..default()
+        };
+        app.add_plugins(DefaultPlugins.set(render).set(WindowPlugin {
+            primary_window: Some(match &args.measure {
+                Some(measure) => measure::run::window(measure, window),
+                None => window,
+            }),
+            ..default()
+        }));
+    }
+    let paths: Vec<PathBuf> = shot_list.iter().flatten().map(|s| s.path.clone()).collect();
+    if let Some(shots) = shot_list {
+        app.add_plugins(CapturePlugin(CaptureRequest {
+            shots,
+            min_frames: args.frames,
+            started: std::time::Instant::now(),
+            covers: args.covers,
+            sky: SKY,
+        }));
+    }
+    if let Some(recorder) = recorder {
+        app.insert_resource(recorder).add_plugins(RecorderPlugin);
+    }
+    if let Some(plugin) = measuring {
+        app.add_plugins(plugin);
+    }
+    app.insert_resource(ColliderGizmos { on: args.colliders })
+        .insert_resource(furniture::FurnitureView {
+            furniture: args.furniture,
+            slots: args.slots,
+        })
+        .add_plugins((CityPhysicsPlugin, CityPhysicsDebugPlugin))
+        .insert_resource(ClearColor(SKY))
+        // 2048 statt 4096, mit Blick auf 60 FPS auf der integrierten
+        // Radeon 890M; für die Graubox reicht die Auflösung.
+        .insert_resource(DirectionalLightShadowMap { size: 2048 })
+        .insert_resource(GlobalAmbientLight {
+            color: Color::srgb(0.85, 0.90, 1.0),
+            brightness: 500.0,
+            ..default()
+        })
+        .insert_resource(Sim(sim))
+        .insert_resource(locks::Locks::new(args.locks, &content))
+        .insert_resource(content)
+        .insert_resource(clock)
+        .insert_resource(first_scene)
+        .insert_resource(follow)
+        .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
+        .add_plugins((
+            keys::KeysPlugin,
+            focus::FocusPlugin,
+            aim::AimPlugin,
+            doors::DoorsPlugin,
+            inspect::InspectPlugin(inspect::InspectRules {
+                captures: args.info,
+                cursor: args.measure.is_none(),
+            }),
+            inspect::PathPlugin,
+            locks::LocksPlugin,
+            player::PlayerPlugin {
+                start: args.first_person,
+            },
+        ))
+        .insert_resource(Start { args, cam })
+        .add_systems(
+            Startup,
+            (
+                setup,
+                hud::spawn,
+                furniture::spawn,
+                aim::spawn,
+                inspect::spawn,
+            )
+                .chain(),
+        )
+        .add_systems(
+            Update,
+            (
+                graybox::apply_cut,
+                furniture::apply_view,
+                colliders::apply_cut.before(ColliderGizmoSet),
+                furniture::place_labels.after(hud::place_labels),
+            )
+                .chain()
+                .after(keys::KeySet),
+        );
+    let exit = app.run();
+    if paths.is_empty() {
+        // Eine abgebrochene Messung hat einen eigenen Code.
+        return exit.report();
+    }
+    finish_capture(&paths, &exit)
+}
+
+/// Exit-Code der Aufnahme: nur mit allen Bildern geschrieben und nicht leer 0.
+fn finish_capture(paths: &[PathBuf], exit: &AppExit) -> ExitCode {
+    let missing: Vec<_> = paths
+        .iter()
+        .filter(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) == 0)
+        .collect();
+    match (exit.is_success(), missing.is_empty()) {
+        (true, true) => ExitCode::SUCCESS,
+        (true, false) => {
+            for p in missing {
+                eprintln!(
+                    "Kein Bild in {} (Render-Fehler oder nicht schreibbar)",
+                    p.display()
+                );
+            }
+            ExitCode::from(3)
+        }
+        (false, _) => {
+            eprintln!("Aufnahme fehlgeschlagen ({exit:?})");
+            ExitCode::from(3)
+        }
+    }
+}
+
+fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    start: Res<Start>,
+    content: Res<Content>,
 ) {
-    // Boden: 100 m Gehweg-Test aus dem Spike „Raum-Zeit-Skala“.
-    commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(100.0, 4.0))),
-        MeshMaterial3d(materials.add(Color::srgb(0.55, 0.55, 0.52))),
-        RigidBody::Static,
-        Collider::cuboid(100.0, 0.01, 4.0),
-    ));
-    // Ladentheke am Ende des Gehwegs.
-    commands.spawn((
-        Mesh3d(meshes.add(Cuboid::new(2.0, 1.0, 0.6))),
-        MeshMaterial3d(materials.add(Color::srgb(0.45, 0.30, 0.20))),
-        Transform::from_xyz(48.0, 0.5, 0.0),
-        RigidBody::Static,
-        Collider::cuboid(2.0, 1.0, 0.6),
-    ));
+    let reg = &content.registry;
+    let district = content.district.as_str();
+    let (Some(def), Some(layout)) = (reg.district(district), reg.district_layout(district)) else {
+        unreachable!("in `load` geprüft");
+    };
+    // Graubox und Möbel in einem Aufruf (`build` und `furnish`).
+    let Some((gb, furnishing)) = city_graybox::furnish_registry(reg, district) else {
+        unreachable!("in `load` geprüft");
+    };
+    colliders::spawn_all(&mut commands, &gb, &furnishing);
+    commands.insert_resource(furniture::Furniture(furnishing));
+    let cut = graybox::spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        def,
+        layout,
+        &gb,
+        graybox::ViewCut {
+            floor: start.args.floor,
+            covers: start.args.covers,
+            levels: Vec::new(),
+        },
+    );
+    let doors = doors::Doors::new(def, layout, &gb);
+    doors::spawn(&mut commands, &mut meshes, &mut materials, doors, &cut);
+    commands.insert_resource(cut);
+
+    // Sonne steil aus Westsüdwest, nicht achsparallel, damit Wände beider
+    // Richtungen verschieden hell sind und Schatten in die Räume fallen.
     commands.spawn((
         DirectionalLight {
-            shadow_maps_enabled: true,
+            illuminance: 4_000.0,
+            shadow_maps_enabled: start.args.shadows,
             ..default()
         },
-        Transform::from_xyz(10.0, 20.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(-28.0, 80.0, 18.0).looking_at(Vec3::new(0.0, 0.0, 0.0), Vec3::Y),
+        // Das ganze Viertel (etwa 66 × 46 m) liegt aus jedem Kamerapunkt
+        // innerhalb von 180 m; zwei Stufen reichen.
+        CascadeShadowConfigBuilder {
+            num_cascades: 2,
+            minimum_distance: 0.5,
+            first_cascade_far_bound: 60.0,
+            maximum_distance: 180.0,
+            ..default()
+        }
+        .build(),
     ));
-    // Augenhöhe 1,7 m am Anfang des Gehwegs, Blick zur Theke.
+    // Schwaches Gegenlicht aus Nordost ohne Schatten, damit Nordwände
+    // (Hofseite, Südseite der Straße) nicht nur vom Umgebungslicht leben.
     commands.spawn((
-        Camera3d::default(),
-        Transform::from_xyz(-48.0, 1.7, 0.0).looking_at(Vec3::new(48.0, 1.0, 0.0), Vec3::Y),
+        DirectionalLight {
+            illuminance: 1_200.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(20.0, 30.0, -40.0).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+
+    let msaa = match start.args.msaa {
+        1 => Msaa::Off,
+        _ => Msaa::Sample4,
+    };
+    let mut cam = commands.spawn((
+        Camera3d::default(),
+        msaa,
+        start.cam.transform(),
+        camera::FlyCam::new(&start.cam),
+    ));
+    if start.args.headless {
+        let image = Image::new_target_texture(
+            start.args.width,
+            start.args.height,
+            TextureFormat::Rgba8UnormSrgb,
+            None,
+        );
+        let handle = images.add(image);
+        cam.insert(RenderTarget::Image(handle.clone().into()));
+        commands.insert_resource(OffscreenTarget(handle));
+    }
 }

@@ -2608,6 +2608,7 @@ version = "0.0.1"
 dependencies = [
  "city_core",
  "city_nav",
+ "insta",
  "ron",
  "serde",
  "thiserror 2.0.21",
@@ -2631,11 +2632,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "city_graybox"
+version = "0.0.1"
+dependencies = [
+ "city_content",
+ "city_core",
+ "city_nav",
+ "city_nav_grid",
+ "insta",
+ "proptest",
+]
+
+[[package]]
 name = "city_headless"
 version = "0.0.1"
 dependencies = [
  "city_content",
  "city_core",
+ "city_graybox",
+ "city_nav",
+ "city_nav_grid",
+ "city_save",
+ "city_scene",
  "city_sim",
  "serde",
  "serde_json",
@@ -2658,6 +2676,8 @@ version = "0.0.1"
 dependencies = [
  "city_content",
  "city_core",
+ "city_graybox",
+ "city_nav_grid",
  "city_sim",
  "city_tools_common",
  "eframe",
@@ -2670,6 +2690,18 @@ dependencies = [
  "city_core",
  "serde",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "city_nav_grid"
+version = "0.0.1"
+dependencies = [
+ "city_content",
+ "city_graybox",
+ "city_nav",
+ "proptest",
+ "rmp-serde",
+ "serde",
 ]
 
 [[package]]
@@ -2692,11 +2724,25 @@ dependencies = [
 name = "city_save"
 version = "0.0.1"
 dependencies = [
+ "city_content",
  "city_core",
  "rmp-serde",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "zstd",
+]
+
+[[package]]
+name = "city_scene"
+version = "0.0.1"
+dependencies = [
+ "city_content",
+ "city_core",
+ "city_graybox",
+ "city_nav",
+ "city_nav_grid",
+ "city_sim",
 ]
 
 [[package]]
@@ -2728,7 +2774,19 @@ name = "city_view"
 version = "0.0.1"
 dependencies = [
  "bevy",
+ "city_content",
+ "city_core",
+ "city_graybox",
+ "city_headless",
+ "city_nav",
+ "city_nav_grid",
  "city_physics",
+ "city_save",
+ "city_scene",
+ "city_sim",
+ "epaint_default_fonts",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

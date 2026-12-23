@@ -1,0 +1,163 @@
+---
+source: crates/city_graybox/tests/mini_nav_input.rs
+expression: out
+---
+75 Kacheln, 858 Dreiecke
+  0 a_cellar                14 Dreiecke   233.10 m²  y -3.00 .. 0.00
+  1 a_flat_1_bath            6 Dreiecke    14.14 m²  y 0.00 .. 0.00
+  2 a_flat_1_bedroom         6 Dreiecke    23.74 m²  y 0.00 .. 0.00
+  3 a_flat_1_living         16 Dreiecke    55.14 m²  y 0.00 .. 0.00
+  4 a_flat_2_bath            6 Dreiecke    14.14 m²  y 0.00 .. 0.00
+  5 a_flat_2_room           12 Dreiecke    54.44 m²  y 0.00 .. 0.00
+  6 a_flat_3_bath            6 Dreiecke    14.14 m²  y 3.00 .. 3.00
+  7 a_flat_3_bedroom         6 Dreiecke    23.74 m²  y 3.00 .. 3.00
+  8 a_flat_3_living         16 Dreiecke    55.14 m²  y 3.00 .. 3.00
+  9 a_flat_4_bath            6 Dreiecke    14.14 m²  y 3.00 .. 3.00
+ 10 a_flat_4_bedroom         6 Dreiecke    23.74 m²  y 3.00 .. 3.00
+ 11 a_flat_4_living         16 Dreiecke    55.14 m²  y 3.00 .. 3.00
+ 12 a_flat_5_bath            6 Dreiecke    14.14 m²  y 6.00 .. 6.00
+ 13 a_flat_5_bedroom         6 Dreiecke    23.74 m²  y 6.00 .. 6.00
+ 14 a_flat_5_living         16 Dreiecke    55.14 m²  y 6.00 .. 6.00
+ 15 a_flat_6_bath            6 Dreiecke    14.14 m²  y 6.00 .. 6.00
+ 16 a_flat_6_bedroom         6 Dreiecke    23.74 m²  y 6.00 .. 6.00
+ 17 a_flat_6_living         16 Dreiecke    55.14 m²  y 6.00 .. 6.00
+ 18 a_stairs_0              32 Dreiecke    47.45 m²  y 0.00 .. 3.00
+ 19 a_stairs_1              24 Dreiecke    46.05 m²  y 3.00 .. 6.00
+ 20 a_stairs_2              18 Dreiecke    38.08 m²  y 6.00 .. 6.00
+ 21 agency_office            6 Dreiecke    92.74 m²  y 0.00 .. 0.00
+ 22 b_flat_1_bath            6 Dreiecke    14.14 m²  y 3.00 .. 3.00
+ 23 b_flat_1_bedroom         6 Dreiecke    23.74 m²  y 3.00 .. 3.00
+ 24 b_flat_1_living         16 Dreiecke    55.14 m²  y 3.00 .. 3.00
+ 25 b_flat_2_bath            6 Dreiecke    14.14 m²  y 3.00 .. 3.00
+ 26 b_flat_2_bedroom         6 Dreiecke    23.74 m²  y 3.00 .. 3.00
+ 27 b_flat_2_living         16 Dreiecke    55.14 m²  y 3.00 .. 3.00
+ 28 b_flat_3_bath            6 Dreiecke    14.14 m²  y 6.00 .. 6.00
+ 29 b_flat_3_bedroom         6 Dreiecke    23.74 m²  y 6.00 .. 6.00
+ 30 b_flat_3_living         16 Dreiecke    55.14 m²  y 6.00 .. 6.00
+ 31 b_flat_4_bath            6 Dreiecke    14.14 m²  y 6.00 .. 6.00
+ 32 b_flat_4_bedroom         6 Dreiecke    23.74 m²  y 6.00 .. 6.00
+ 33 b_flat_4_living         16 Dreiecke    55.14 m²  y 6.00 .. 6.00
+ 34 b_flat_5_bath            6 Dreiecke    14.14 m²  y 9.00 .. 9.00
+ 35 b_flat_5_bedroom         6 Dreiecke    23.74 m²  y 9.00 .. 9.00
+ 36 b_flat_5_living         16 Dreiecke    55.14 m²  y 9.00 .. 9.00
+ 37 b_flat_6_bath            6 Dreiecke    14.14 m²  y 9.00 .. 9.00
+ 38 b_flat_6_bedroom         6 Dreiecke    23.74 m²  y 9.00 .. 9.00
+ 39 b_flat_6_living         16 Dreiecke    55.14 m²  y 9.00 .. 9.00
+ 40 b_stairs_0              20 Dreiecke    46.05 m²  y 0.00 .. 3.00
+ 41 b_stairs_1              24 Dreiecke    46.05 m²  y 3.00 .. 6.00
+ 42 b_stairs_2              24 Dreiecke    46.05 m²  y 6.00 .. 9.00
+ 43 b_stairs_3              18 Dreiecke    38.08 m²  y 9.00 .. 9.00
+ 44 backyard                10 Dreiecke   175.18 m²  y 0.00 .. 0.00
+ 45 backyard_east           10 Dreiecke   175.18 m²  y 0.00 .. 0.00
+ 46 bakehouse               16 Dreiecke    41.54 m²  y 0.00 .. 0.00
+ 47 bakery_shop             12 Dreiecke    54.44 m²  y 0.00 .. 0.00
+ 48 bakery_staff_room        6 Dreiecke    28.54 m²  y 0.00 .. 0.00
+ 49 c_flat_1_bath            6 Dreiecke    14.14 m²  y 0.00 .. 0.00
+ 50 c_flat_1_bedroom         6 Dreiecke    23.74 m²  y 0.00 .. 0.00
+ 51 c_flat_1_living         16 Dreiecke    55.14 m²  y 0.00 .. 0.00
+ 52 c_flat_2_bath            6 Dreiecke    14.14 m²  y 0.00 .. 0.00
+ 53 c_flat_2_bedroom         6 Dreiecke    23.74 m²  y 0.00 .. 0.00
+ 54 c_flat_2_living         16 Dreiecke    55.14 m²  y 0.00 .. 0.00
+ 55 c_flat_3_bath            6 Dreiecke    14.14 m²  y 3.00 .. 3.00
+ 56 c_flat_3_bedroom         6 Dreiecke    23.74 m²  y 3.00 .. 3.00
+ 57 c_flat_3_living         16 Dreiecke    55.14 m²  y 3.00 .. 3.00
+ 58 c_stairs_0              28 Dreiecke    46.76 m²  y 0.00 .. 3.00
+ 59 c_stairs_1              16 Dreiecke    37.38 m²  y 3.00 .. 3.00
+ 60 community_hall          16 Dreiecke    68.74 m²  y 0.00 .. 0.00
+ 62 food_bank                8 Dreiecke    53.74 m²  y 0.00 .. 0.00
+ 63 kiosk_shop              10 Dreiecke    40.84 m²  y 0.00 .. 0.00
+ 64 kiosk_storage            6 Dreiecke    26.54 m²  y 0.00 .. 0.00
+ 65 main_street             10 Dreiecke   156.00 m²  y 0.00 .. 0.00
+ 66 main_street_east         8 Dreiecke   155.50 m²  y 0.00 .. 0.00
+ 67 main_street_west         8 Dreiecke   155.50 m²  y 0.00 .. 0.00
+ 69 shelter_bath             8 Dreiecke    22.74 m²  y 0.00 .. 0.00
+ 70 shelter_dorm            12 Dreiecke    58.24 m²  y 0.00 .. 0.00
+ 71 sidewalk_a              12 Dreiecke    65.68 m²  y 0.00 .. 0.00
+ 72 sidewalk_b              18 Dreiecke    66.88 m²  y 0.00 .. 0.00
+ 73 sidewalk_c              12 Dreiecke    65.69 m²  y 0.00 .. 0.00
+ 74 sidewalk_d              20 Dreiecke    66.98 m²  y 0.00 .. 0.00
+ 75 sidewalk_e              16 Dreiecke    66.37 m²  y 0.00 .. 0.00
+ 76 tram_stop                6 Dreiecke    67.00 m²  y 0.00 .. 0.00
+treppe    a_stairs_0 ↔ a_stairs_1: 18:(11.30, 0.00, -8.15) 18:(10.10, 2.64, -7.10) –:(10.10, 3.00, -7.70) 19:(10.10, 3.00, -8.15)
+treppe    a_stairs_1 ↔ a_stairs_2: 19:(11.30, 3.00, -8.15) 19:(10.10, 5.64, -7.10) –:(10.10, 6.00, -7.70) 20:(10.10, 6.00, -8.15)
+treppe    a_cellar ↔ a_stairs_0: 0:(11.30, -3.00, -8.15) 0:(10.10, -0.36, -7.10) –:(10.10, 0.00, -7.70) 18:(10.10, 0.00, -8.15)
+tür       a_stairs_0 ↔ sidewalk_a: 18:(10.00, 0.00, 0.00) 71:(10.00, 0.00, 0.00)
+tür       a_flat_1_living ↔ a_stairs_0: 3:(8.00, 0.00, -8.50) 18:(8.00, 0.00, -8.50)
+tür       a_flat_1_living ↔ a_flat_1_bedroom: 3:(2.50, 0.00, -5.00) 2:(2.50, 0.00, -5.00)
+tür       a_flat_1_living ↔ a_flat_1_bath: 3:(6.50, 0.00, -5.00) 1:(6.50, 0.00, -5.00)
+tür       a_flat_2_room ↔ a_stairs_0: 5:(12.00, 0.00, -8.50) 18:(12.00, 0.00, -8.50)
+tür       a_flat_2_room ↔ a_flat_2_bath: 5:(13.50, 0.00, -5.00) 4:(13.50, 0.00, -5.00)
+tür       a_flat_3_living ↔ a_stairs_1: 8:(8.00, 3.00, -8.50) 19:(8.00, 3.00, -8.50)
+tür       a_flat_3_living ↔ a_flat_3_bedroom: 8:(2.50, 3.00, -5.00) 7:(2.50, 3.00, -5.00)
+tür       a_flat_3_living ↔ a_flat_3_bath: 8:(6.50, 3.00, -5.00) 6:(6.50, 3.00, -5.00)
+tür       a_flat_4_living ↔ a_stairs_1: 11:(12.00, 3.00, -8.50) 19:(12.00, 3.00, -8.50)
+tür       a_flat_4_living ↔ a_flat_4_bedroom: 11:(17.50, 3.00, -5.00) 10:(17.50, 3.00, -5.00)
+tür       a_flat_4_living ↔ a_flat_4_bath: 11:(13.50, 3.00, -5.00) 9:(13.50, 3.00, -5.00)
+tür       a_flat_5_living ↔ a_stairs_2: 14:(8.00, 6.00, -8.50) 20:(8.00, 6.00, -8.50)
+tür       a_flat_5_living ↔ a_flat_5_bedroom: 14:(2.50, 6.00, -5.00) 13:(2.50, 6.00, -5.00)
+tür       a_flat_5_living ↔ a_flat_5_bath: 14:(6.50, 6.00, -5.00) 12:(6.50, 6.00, -5.00)
+tür       a_flat_6_living ↔ a_stairs_2: 17:(12.00, 6.00, -8.50) 20:(12.00, 6.00, -8.50)
+tür       a_flat_6_living ↔ a_flat_6_bedroom: 17:(17.50, 6.00, -5.00) 16:(17.50, 6.00, -5.00)
+tür       a_flat_6_living ↔ a_flat_6_bath: 17:(13.50, 6.00, -5.00) 15:(13.50, 6.00, -5.00)
+tür       a_stairs_0 ↔ backyard: 18:(10.00, 0.00, -12.00) 44:(10.00, 0.00, -12.00)
+treppe    b_stairs_0 ↔ b_stairs_1: 40:(33.30, 0.00, -8.15) 40:(32.10, 2.64, -7.10) –:(32.10, 3.00, -7.70) 41:(32.10, 3.00, -8.15)
+treppe    b_stairs_1 ↔ b_stairs_2: 41:(33.30, 3.00, -8.15) 41:(32.10, 5.64, -7.10) –:(32.10, 6.00, -7.70) 42:(32.10, 6.00, -8.15)
+treppe    b_stairs_2 ↔ b_stairs_3: 42:(33.30, 6.00, -8.15) 42:(32.10, 8.64, -7.10) –:(32.10, 9.00, -7.70) 43:(32.10, 9.00, -8.15)
+tür       b_stairs_0 ↔ sidewalk_b: 40:(32.00, 0.00, 0.00) 72:(32.00, 0.00, 0.00)
+tür       agency_office ↔ sidewalk_b: 21:(26.00, 0.00, 0.00) 72:(26.00, 0.00, 0.00)
+tür       b_flat_1_living ↔ b_stairs_1: 24:(30.00, 3.00, -8.50) 41:(30.00, 3.00, -8.50)
+tür       b_flat_1_living ↔ b_flat_1_bedroom: 24:(24.50, 3.00, -5.00) 23:(24.50, 3.00, -5.00)
+tür       b_flat_1_living ↔ b_flat_1_bath: 24:(28.50, 3.00, -5.00) 22:(28.50, 3.00, -5.00)
+tür       b_flat_2_living ↔ b_stairs_1: 27:(34.00, 3.00, -8.50) 41:(34.00, 3.00, -8.50)
+tür       b_flat_2_living ↔ b_flat_2_bedroom: 27:(39.50, 3.00, -5.00) 26:(39.50, 3.00, -5.00)
+tür       b_flat_2_living ↔ b_flat_2_bath: 27:(35.50, 3.00, -5.00) 25:(35.50, 3.00, -5.00)
+tür       b_flat_3_living ↔ b_stairs_2: 30:(30.00, 6.00, -8.50) 42:(30.00, 6.00, -8.50)
+tür       b_flat_3_living ↔ b_flat_3_bedroom: 30:(24.50, 6.00, -5.00) 29:(24.50, 6.00, -5.00)
+tür       b_flat_3_living ↔ b_flat_3_bath: 30:(28.50, 6.00, -5.00) 28:(28.50, 6.00, -5.00)
+tür       b_flat_4_living ↔ b_stairs_2: 33:(34.00, 6.00, -8.50) 42:(34.00, 6.00, -8.50)
+tür       b_flat_4_living ↔ b_flat_4_bedroom: 33:(39.50, 6.00, -5.00) 32:(39.50, 6.00, -5.00)
+tür       b_flat_4_living ↔ b_flat_4_bath: 33:(35.50, 6.00, -5.00) 31:(35.50, 6.00, -5.00)
+tür       b_flat_5_living ↔ b_stairs_3: 36:(30.00, 9.00, -8.50) 43:(30.00, 9.00, -8.50)
+tür       b_flat_5_living ↔ b_flat_5_bedroom: 36:(24.50, 9.00, -5.00) 35:(24.50, 9.00, -5.00)
+tür       b_flat_5_living ↔ b_flat_5_bath: 36:(28.50, 9.00, -5.00) 34:(28.50, 9.00, -5.00)
+tür       b_flat_6_living ↔ b_stairs_3: 39:(34.00, 9.00, -8.50) 43:(34.00, 9.00, -8.50)
+tür       b_flat_6_living ↔ b_flat_6_bedroom: 39:(39.50, 9.00, -5.00) 38:(39.50, 9.00, -5.00)
+tür       b_flat_6_living ↔ b_flat_6_bath: 39:(35.50, 9.00, -5.00) 37:(35.50, 9.00, -5.00)
+tür       b_stairs_0 ↔ backyard_east: 40:(32.00, 0.00, -12.00) 45:(32.00, 0.00, -12.00)
+treppe    c_stairs_0 ↔ c_stairs_1: 58:(55.30, 0.00, -8.15) 58:(54.10, 2.64, -7.10) –:(54.10, 3.00, -7.70) 59:(54.10, 3.00, -8.15)
+tür       c_stairs_0 ↔ sidewalk_c: 58:(54.00, 0.00, 0.00) 73:(54.00, 0.00, 0.00)
+tür       c_flat_1_living ↔ c_stairs_0: 51:(52.00, 0.00, -8.50) 58:(52.00, 0.00, -8.50)
+tür       c_flat_1_living ↔ c_flat_1_bedroom: 51:(46.50, 0.00, -5.00) 50:(46.50, 0.00, -5.00)
+tür       c_flat_1_living ↔ c_flat_1_bath: 51:(50.50, 0.00, -5.00) 49:(50.50, 0.00, -5.00)
+tür       c_flat_2_living ↔ c_stairs_0: 54:(56.00, 0.00, -8.50) 58:(56.00, 0.00, -8.50)
+tür       c_flat_2_living ↔ c_flat_2_bedroom: 54:(61.50, 0.00, -5.00) 53:(61.50, 0.00, -5.00)
+tür       c_flat_2_living ↔ c_flat_2_bath: 54:(57.50, 0.00, -5.00) 52:(57.50, 0.00, -5.00)
+tür       c_flat_3_living ↔ c_stairs_1: 57:(52.00, 3.00, -8.50) 59:(52.00, 3.00, -8.50)
+tür       c_flat_3_living ↔ c_flat_3_bedroom: 57:(46.50, 3.00, -5.00) 56:(46.50, 3.00, -5.00)
+tür       c_flat_3_living ↔ c_flat_3_bath: 57:(50.50, 3.00, -5.00) 55:(50.50, 3.00, -5.00)
+tür       bakery_shop ↔ sidewalk_d: 47:(4.00, 0.00, 13.00) 74:(4.00, 0.00, 13.00)
+tür       bakehouse ↔ sidewalk_d: 46:(11.00, 0.00, 13.00) 74:(11.00, 0.00, 13.00)
+tür       bakery_shop ↔ bakehouse: 47:(8.00, 0.00, 16.50) 46:(8.00, 0.00, 16.50)
+tür       bakehouse ↔ bakery_staff_room: 46:(11.00, 0.00, 20.00) 48:(11.00, 0.00, 20.00)
+tür       kiosk_shop ↔ sidewalk_d: 63:(18.50, 0.00, 13.00) 74:(18.50, 0.00, 13.00)
+tür       kiosk_shop ↔ kiosk_storage: 63:(18.50, 0.00, 19.00) 64:(18.50, 0.00, 19.00)
+tür       community_hall ↔ sidewalk_e: 60:(29.00, 0.00, 13.00) 75:(29.00, 0.00, 13.00)
+tür       community_hall ↔ food_bank: 60:(34.00, 0.00, 16.50) 62:(34.00, 0.00, 16.50)
+tür       community_hall ↔ shelter_dorm: 60:(29.00, 0.00, 20.00) 70:(29.00, 0.00, 20.00)
+tür       shelter_dorm ↔ shelter_bath: 70:(34.00, 0.00, 23.00) 69:(34.00, 0.00, 23.00)
+gehweg    sidewalk_a ↔ sidewalk_b: 71:(22.00, 0.00, 1.50) 72:(22.00, 0.00, 1.50)
+gehweg    sidewalk_b ↔ sidewalk_c: 72:(44.00, 0.00, 1.50) 73:(44.00, 0.00, 1.50)
+gehweg    sidewalk_d ↔ sidewalk_e: 74:(22.00, 0.00, 11.50) 75:(22.00, 0.00, 11.50)
+gehweg    sidewalk_e ↔ tram_stop: 75:(44.00, 0.00, 11.50) 76:(44.00, 0.00, 11.50)
+gehweg    sidewalk_a ↔ main_street_west: 71:(11.00, 0.00, 3.00) 67:(11.00, 0.00, 3.00)
+gehweg    sidewalk_b ↔ main_street: 72:(33.00, 0.00, 3.00) 65:(33.00, 0.00, 3.00)
+gehweg    sidewalk_c ↔ main_street_east: 73:(55.00, 0.00, 3.00) 66:(55.00, 0.00, 3.00)
+gehweg    main_street_west ↔ sidewalk_d: 67:(11.00, 0.00, 10.00) 74:(11.00, 0.00, 10.00)
+gehweg    main_street ↔ sidewalk_e: 65:(33.00, 0.00, 10.00) 75:(33.00, 0.00, 10.00)
+gehweg    main_street_east ↔ tram_stop: 66:(55.00, 0.00, 10.00) 76:(55.00, 0.00, 10.00)
+gehweg    main_street_west ↔ main_street: 67:(22.00, 0.00, 6.50) 65:(22.00, 0.00, 6.50)
+gehweg    main_street ↔ main_street_east: 65:(44.00, 0.00, 6.50) 66:(44.00, 0.00, 6.50)
+gehweg    backyard ↔ backyard_east: 44:(22.00, 0.00, -16.00) 45:(22.00, 0.00, -16.00)
+tram      tram_stop ↔ outside_work: 
+tram      tram_stop ↔ wholesale: 
+tram      tram_stop ↔ craft_shop:

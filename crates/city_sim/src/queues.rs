@@ -426,6 +426,18 @@ pub(crate) fn capacity(world: &World, queue: ObjectId) -> usize {
         .map_or(0, |def| def.slots.len())
 }
 
+/// Slot des Warteplatzes `position` (ab 0): Die Slots des Typs sind die
+/// Warteplätze in ihrer Reihenfolge, der erste ist vorn.
+pub(crate) fn waiting_slot(world: &World, queue: ObjectId, position: usize) -> Option<String> {
+    let &entity = world.resource::<ObjectIndex>().0.get(&queue)?;
+    let object = world.get::<SmartObject>(entity)?;
+    let def = world
+        .resource::<ObjectCatalog>()
+        .objects
+        .get(&object.type_id)?;
+    Some(def.slots.get(position)?.id.clone())
+}
+
 /// Alle Warteplätze vergeben (Ankünfte mitgezählt)?
 pub(crate) fn is_full(world: &World, queue: ObjectId) -> bool {
     world.resource::<Queues>().len(queue) >= capacity(world, queue)

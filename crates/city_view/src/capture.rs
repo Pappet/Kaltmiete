@@ -1,0 +1,495 @@
+//! Aufnahme-Modus: `--screenshot PFAD.png` und `--shots DATEI`, mit
+//! `--headless` ohne Fenster.
+//!
+//! Nach `render.md` (M3, Machbarkeit im Container):
+//!
+//! - Headless rendert die Kamera in ein `Image` ([`OffscreenTarget`]); ohne
+//!   `--headless` wird das Fenster aufgenommen.
+//! - Die Pipelines werden immer synchron kompiliert (`main.rs`), und eine
+//!   Aufnahme wird erst ausgelöst, wenn nach dem Einstellen von Zeitpunkt,
+//!   Kamera und Schnitt 3 Frames lang keine Pipeline mehr wartet
+//!   (Bereitschaftsprüfung). Eine feste Frame-Zahl liefert mit asynchroner
+//!   Kompilierung stille Schwarz- oder Leerbilder.
+//! - Die Simulation steht (der Takt ist gehalten); für jede Aufnahme spult
+//!   der Ablauf sie mit `run_until(…, true)` bis zum Zeitpunkt vor. Die
+//!   nächste Aufnahme beginnt erst, wenn das Bild zurückgelesen ist.
+//! - Nach [`MAX_FRAMES`] Frames ohne Bild endet das Programm mit Exit-Code
+//!   ≠ 0. `main` prüft nach dem Ende zusätzlich, ob jede Datei existiert
+//!   (ein Render-Fehler beendet Bevy sonst mit Exit 0 ohne Bild).
+//! - Grobprüfung (Entwurf §2.5): Zeigen weniger als [`MIN_CONTENT_SHARE`]
+//!   der Pixel etwas anderes als den Himmel, endet das Programm nach der
+//!   Serie mit Exit-Code ≠ 0. Das Bild bleibt zur Ansicht liegen.
+
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Instant,
+};
+
+use bevy::{
+    diagnostic::FrameCount,
+    ecs::system::NonSendMarker,
+    prelude::*,
+    render::{
+        Render, RenderApp,
+        render_resource::PipelineCache,
+        view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    },
+};
+use city_core::{AgentId, SimTime};
+use city_sim::NavStats;
+
+use crate::bridge::{BridgeSet, CurrentScene, Sim};
+use crate::camera::{CamPoint, FlyCam, Follow};
+use crate::doors::Doors;
+use crate::graybox::ViewCut;
+use crate::player;
+use crate::shots::FloorSpec;
+
+/// Frames je Aufnahme (nach `min_frames` bei der ersten), nach denen ohne
+/// Bild abgebrochen wird.
+pub const MAX_FRAMES: u32 = 600;
+
+/// Mindestanteil der Pixel, die nicht Himmel sind.
+pub const MIN_CONTENT_SHARE: f32 = 0.10;
+
+/// Abweichung je Kanal (0–255), bis zu der ein Pixel als Himmel gilt.
+const SKY_TOLERANCE: u8 = 2;
+
+/// So viele Frames hintereinander darf keine Pipeline warten.
+const READY_FRAMES: u32 = 3;
+
+/// Ziel-Bild des Headless-Modus.
+#[derive(Resource)]
+pub struct OffscreenTarget(pub Handle<Image>);
+
+/// Kamera einer Aufnahme (Folgekamera schon zum Agenten aufgelöst).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShotCam {
+    /// Kamera bleibt, wie sie ist (`--screenshot`).
+    Keep,
+    Point(CamPoint),
+    Follow {
+        agent: AgentId,
+        offset: Vec3,
+    },
+    /// Blick eines Spielers: dessen Sichtfeld, mit Decken.
+    FirstPerson(CamPoint),
+}
+
+impl ShotCam {
+    /// Fuß des Spielers, aus dessen Augen das Bild ist.
+    fn viewer(&self) -> Option<Vec3> {
+        match self {
+            Self::FirstPerson(p) => Some(p.pos - Vec3::Y * player::EYE_HEIGHT),
+            Self::Keep | Self::Point(_) | Self::Follow { .. } => None,
+        }
+    }
+}
+
+/// Eine Aufnahme.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shot {
+    /// Zeitpunkt; `None` = wie gestartet.
+    pub at: Option<SimTime>,
+    pub cam: ShotCam,
+    /// `None` = Schnitt wie gestartet.
+    pub floor: Option<FloorSpec>,
+    pub path: PathBuf,
+}
+
+/// Was aufgenommen wird.
+#[derive(Resource, Clone, Debug)]
+pub struct CaptureRequest {
+    /// Nach Zeit sortiert.
+    pub shots: Vec<Shot>,
+    /// Mindestzahl Frames vor der ersten Aufnahme (Messung der Frame-Zeit).
+    pub min_frames: u32,
+    /// Programmstart, für die Zeitangaben im Log.
+    pub started: Instant,
+    /// Decken in den Aufnahmen des Beobachters (`--decken`).
+    pub covers: bool,
+    /// Hintergrundfarbe (`ClearColor`) für die Grobprüfung.
+    pub sky: Color,
+}
+
+/// Anteil der Pixel, die nicht die Farbe `sky` haben (±[`SKY_TOLERANCE`] je
+/// Kanal, sRGB). `None`, wenn das Bildformat nicht lesbar ist.
+pub fn content_share(image: &Image, sky: Color) -> Option<f32> {
+    let rgba = image.clone().try_into_dynamic().ok()?.to_rgba8();
+    let [r, g, b, _] = sky.to_srgba().to_u8_array();
+    let total = rgba.pixels().len();
+    if total == 0 {
+        return None;
+    }
+    let near = |a: u8, b: u8| a.abs_diff(b) <= SKY_TOLERANCE;
+    let content = rgba
+        .pixels()
+        .filter(|p| !(near(p[0], r) && near(p[1], g) && near(p[2], b)))
+        .count();
+    Some(content as f32 / total as f32)
+}
+
+/// Anzahl wartender Pipelines aus der Render-Welt (`u32::MAX` = noch unbekannt).
+#[derive(Resource, Clone)]
+struct PendingPipelines(Arc<AtomicU32>);
+
+/// Ablauf der Serie.
+#[derive(Resource, Debug, Default)]
+struct CaptureState {
+    /// Index der aktuellen Aufnahme.
+    index: usize,
+    /// Frame, in dem die aktuelle Aufnahme eingestellt wurde.
+    prepared_at: Option<u32>,
+    ready_since: Option<u32>,
+    requested: bool,
+    /// Bild der aktuellen Aufnahme zurückgelesen.
+    captured: bool,
+    /// Aufnahmen, deren Grobprüfung fehlschlug.
+    failed: Vec<PathBuf>,
+}
+
+/// Bindet den Aufnahme-Modus ein.
+pub struct CapturePlugin(pub CaptureRequest);
+
+impl Plugin for CapturePlugin {
+    fn build(&self, app: &mut App) {
+        let pending = PendingPipelines(Arc::new(AtomicU32::new(u32::MAX)));
+        app.insert_resource(self.0.clone())
+            .insert_resource(pending.clone())
+            .init_resource::<CaptureState>()
+            .add_systems(Update, run_shots.in_set(BridgeSet::Input));
+        app.sub_app_mut(RenderApp)
+            .insert_resource(pending)
+            .add_systems(Render, count_pending_pipelines);
+    }
+}
+
+fn count_pending_pipelines(cache: Res<PipelineCache>, pending: Res<PendingPipelines>) {
+    let n = cache.waiting_pipelines().count() as u32;
+    pending.0.store(n, Ordering::Relaxed);
+}
+
+/// Stellt Zeitpunkt, Kamera und Schnitt einer Aufnahme ein, und wer in ihr vor den
+/// Türen steht.
+#[allow(clippy::too_many_arguments)]
+fn prepare(
+    shot: &Shot,
+    sim: &mut Sim,
+    cut: &mut ViewCut,
+    follow: &mut Follow,
+    cams: &mut Query<(&mut FlyCam, &mut Transform, &mut Projection)>,
+    doors: &mut Doors,
+    covers: bool,
+) {
+    if let Some(at) = shot.at
+        && at > sim.0.now()
+    {
+        sim.0.run_until(at, true);
+    }
+    follow.auto_floor = shot.floor == Some(FloorSpec::Auto);
+    doors.viewer = shot.cam.viewer();
+    match &shot.cam {
+        ShotCam::Keep => {}
+        ShotCam::Point(p) | ShotCam::FirstPerson(p) => {
+            follow.agent = None;
+            for (mut cam, mut tf, _) in cams.iter_mut() {
+                cam.yaw_deg = p.yaw_deg;
+                cam.pitch_deg = p.pitch_deg;
+                *tf = p.transform();
+            }
+        }
+        ShotCam::Follow { agent, offset } => {
+            follow.agent = Some(*agent);
+            follow.offset = *offset;
+        }
+    }
+    if shot.cam != ShotCam::Keep {
+        let player = matches!(shot.cam, ShotCam::FirstPerson(_));
+        cut.covers = player || covers;
+        for (_, _, mut lens) in cams.iter_mut() {
+            *lens = if player {
+                player::projection()
+            } else {
+                Projection::default()
+            };
+        }
+    }
+    match shot.floor {
+        None | Some(FloorSpec::Auto) => {}
+        Some(FloorSpec::All) => cut.floor = None,
+        Some(FloorSpec::Level(n)) => cut.floor = Some(n),
+    }
+}
+
+/// Gingen alle Körper echte Wege und kamen rechtzeitig an? Eine Ersatzstrecke
+/// führt gerade durch Wände und Möbel, ein Abgleich ist ein Sprung; beides und
+/// eine große Verspätung darf eine Serie nicht zeigen.
+fn bodies_walked(stats: &NavStats) -> bool {
+    stats.stuck() == 0
+}
+
+/// Läuft wie der Takt im Hauptthread, denn [`prepare`] spult die Simulation
+/// vor (siehe `bridge::tick`).
+#[allow(clippy::too_many_arguments)]
+fn run_shots(
+    _main_thread: NonSendMarker,
+    mut commands: Commands,
+    request: Res<CaptureRequest>,
+    frames: Res<FrameCount>,
+    target: Option<Res<OffscreenTarget>>,
+    pending: Res<PendingPipelines>,
+    mut state: ResMut<CaptureState>,
+    mut sim: ResMut<Sim>,
+    scene: Res<CurrentScene>,
+    mut cut: ResMut<ViewCut>,
+    mut follow: ResMut<Follow>,
+    mut cams: Query<(&mut FlyCam, &mut Transform, &mut Projection)>,
+    mut doors: ResMut<Doors>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(shot) = request.shots.get(state.index) else {
+        return;
+    };
+    if state.captured {
+        state.index += 1;
+        state.prepared_at = None;
+        state.ready_since = None;
+        state.requested = false;
+        state.captured = false;
+        if state.index == request.shots.len() {
+            let stats = sim.0.nav_stats();
+            if stats != default() {
+                info!("Körperwege: {stats:?}");
+            }
+            let mut ok = state.failed.is_empty();
+            if !ok {
+                error!("Grobprüfung fehlgeschlagen: {:?}", state.failed);
+            }
+            if !bodies_walked(&stats) {
+                error!(
+                    "Ein Bewohner in LOD 0 ging durch Wände, sprang oder kam viel zu spät (siehe Körperwege)"
+                );
+                ok = false;
+            }
+            exit.write(if ok {
+                AppExit::Success
+            } else {
+                AppExit::error()
+            });
+        }
+        return;
+    }
+    let prepared_at = match state.prepared_at {
+        Some(f) => f,
+        None => {
+            if frames.0 < request.min_frames {
+                return;
+            }
+            prepare(
+                shot,
+                &mut sim,
+                &mut cut,
+                &mut follow,
+                &mut cams,
+                &mut doors,
+                request.covers,
+            );
+            state.prepared_at = Some(frames.0);
+            frames.0
+        }
+    };
+    if frames.0 > prepared_at.saturating_add(MAX_FRAMES) {
+        error!(
+            "Kein Bild nach {MAX_FRAMES} Frames für {}, Abbruch",
+            shot.path.display()
+        );
+        exit.write(AppExit::error());
+        return;
+    }
+    if state.requested {
+        return;
+    }
+    if pending.0.load(Ordering::Relaxed) != 0 {
+        state.ready_since = None;
+        return;
+    }
+    // Erst ab dem Frame nach dem Einstellen zählen: Szene, Kapseln und
+    // Beschriftungen brauchen je einen Frame.
+    let since = *state
+        .ready_since
+        .get_or_insert(frames.0.max(prepared_at + 1));
+    if frames.0 < since + READY_FRAMES {
+        return;
+    }
+    state.requested = true;
+    // Die Folgekamera bleibt stehen, solange der Bewohner unsichtbar ist
+    // (Außenwelt, Tram); das Bild zeigt dann nicht, was verlangt ist. Gilt
+    // für `folge:` in der Serie und für `--screenshot --cam folge:NAME`.
+    if let Some(agent) = follow.agent
+        && !scene.0.agents.iter().any(|v| v.agent == agent)
+    {
+        error!(
+            "{agent} ist zur Aufnahme nicht sichtbar (Außenwelt oder Tram), die \
+             Folgekamera steht: {}",
+            shot.path.display()
+        );
+        state.failed.push(shot.path.clone());
+    }
+    let screenshot = match target {
+        Some(t) => Screenshot::image(t.0.clone()),
+        None => Screenshot::primary_window(),
+    };
+    info!(
+        "Aufnahme {}/{} ({}) angefordert bei Frame {} nach {:?}",
+        state.index + 1,
+        request.shots.len(),
+        shot.path.display(),
+        frames.0,
+        request.started.elapsed()
+    );
+    let (t0, sky, path) = (request.started, request.sky, shot.path.clone());
+    commands
+        .spawn(screenshot)
+        .observe(save_to_disk(shot.path.clone()))
+        .observe(
+            move |captured: On<ScreenshotCaptured>,
+                  frames: Res<FrameCount>,
+                  mut state: ResMut<CaptureState>| {
+                info!(
+                    "Aufnahme zurückgelesen bei Frame {} nach {:?}",
+                    frames.0,
+                    t0.elapsed()
+                );
+                match content_share(&captured.image, sky) {
+                    Some(share) if share >= MIN_CONTENT_SHARE => {
+                        info!("Bildinhalt: {:.1} % der Pixel nicht Himmel", share * 100.0);
+                    }
+                    Some(share) => {
+                        error!(
+                            "Bild fast nur Himmel: {:.1} % Inhalt, mindestens {:.0} % verlangt \
+                             (Kamera oder Schnitt prüfen): {}",
+                            share * 100.0,
+                            MIN_CONTENT_SHARE * 100.0,
+                            path.display()
+                        );
+                        state.failed.push(path.clone());
+                    }
+                    None => {
+                        error!("Bildformat für die Grobprüfung nicht lesbar");
+                        state.failed.push(path.clone());
+                    }
+                }
+                state.captured = true;
+            },
+        );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bridge::Clockwork;
+    use crate::camera::{CamSpec, parse_cam_spec};
+    use crate::doors::DoorsPlugin;
+    use crate::player::tests::view_app_with;
+    use crate::walk_tests::registry;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::{asset::RenderAssetUsages, render::render_resource::TextureFormat};
+
+    fn image(pixels: &[[u8; 4]]) -> Image {
+        Image::new(
+            bevy::render::render_resource::Extent3d {
+                width: pixels.len() as u32,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            bevy::render::render_resource::TextureDimension::D2,
+            pixels.concat(),
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        )
+    }
+
+    #[test]
+    fn content_share_counts_non_sky_pixels() {
+        let sky = Color::srgb(0.70, 0.80, 0.90);
+        let [r, g, b, a] = sky.to_srgba().to_u8_array();
+        let s = [r, g, b, a];
+        // Leichte Abweichung gilt noch als Himmel.
+        let near = [r + 1, g - 1, b, a];
+        let wall = [229, 229, 234, 255];
+        assert_eq!(content_share(&image(&[s, s, near, s]), sky), Some(0.0));
+        assert_eq!(content_share(&image(&[s, wall, wall, s]), sky), Some(0.5));
+        let share = content_share(
+            &image(&[s; 9].iter().copied().chain([wall]).collect::<Vec<_>>()),
+            sky,
+        );
+        assert_eq!(share, Some(0.1));
+    }
+
+    /// Aus Augenhöhe vor der Tür der Bruchbude steht sie offen, wie beim Start mit
+    /// `--fp`; in der nächsten Aufnahme von außen ist sie wieder zu.
+    #[test]
+    fn aus_augenhoehe_ist_die_tuer_offen() {
+        let reg = registry();
+        let (def, layout) = (reg.district("mini"), reg.district_layout("mini"));
+        let (gb, _) = city_graybox::furnish_registry(&reg, "mini").unwrap();
+        let doors = Doors::new(def.unwrap(), layout.unwrap(), &gb);
+        let home = |o: &city_graybox::Opening| {
+            [&o.a_key, &o.b_key].map(String::as_str) == ["a_flat_2_room", "a_stairs_0"]
+        };
+        let i = doors.all.iter().position(|d| home(&d.opening)).unwrap();
+        let mut app = view_app_with(60.0, false, false, |app| {
+            app.insert_resource(doors).add_plugins(DoorsPlugin);
+        });
+        app.world_mut().resource_mut::<Clockwork>().held = true;
+        for (cam, open) in [("fp:11.3,0,-8.5,-90,0", 1.0), ("11.3,1.6,-8.5,-90,0", 0.0)] {
+            let cam = match parse_cam_spec(cam).unwrap() {
+                CamSpec::FirstPerson(p) => ShotCam::FirstPerson(p),
+                CamSpec::Point(p) => ShotCam::Point(p),
+                CamSpec::Follow { .. } => unreachable!(),
+            };
+            let shot = Shot {
+                at: None,
+                cam,
+                floor: None,
+                path: PathBuf::new(),
+            };
+            let set = move |mut sim: ResMut<Sim>,
+                            mut cut: ResMut<ViewCut>,
+                            mut follow: ResMut<Follow>,
+                            mut cams: Query<(&mut FlyCam, &mut Transform, &mut Projection)>,
+                            mut doors: ResMut<Doors>| {
+                let (cut, follow) = (&mut cut, &mut follow);
+                prepare(&shot, &mut sim, cut, follow, &mut cams, &mut doors, false);
+            };
+            app.world_mut().run_system_once(set).unwrap();
+            // Bis zum Bild vergehen mehrere Frames.
+            for _ in 0..5 {
+                app.update();
+                let doors = app.world().resource::<Doors>();
+                assert_eq!(doors.all[i].state.open(), open);
+            }
+        }
+    }
+
+    #[test]
+    fn replaced_paths_fail_the_series() {
+        let stats = |fallbacks, resyncs, late| NavStats {
+            edges: 9,
+            clamped: 2,
+            fallbacks,
+            resyncs,
+            late,
+            ..default()
+        };
+        assert!(bodies_walked(&NavStats::default()));
+        assert!(bodies_walked(&stats(0, 0, 0)));
+        assert!(!bodies_walked(&stats(1, 0, 0)));
+        assert!(!bodies_walked(&stats(0, 1, 0)));
+        assert!(!bodies_walked(&stats(0, 0, 1)));
+    }
+}

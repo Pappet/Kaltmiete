@@ -114,12 +114,18 @@ DistrictDef(
                             rect: GridRect(x: 24, y: -24, w: 16, h: 14),
                             access: HouseholdOnly,
                             capacity: 3,
+                            // Startwerte der Spielerwohnung (Issue #54, O7): schwache
+                            // Heizung, durchgelegenes Bett, tropfender Hahn. Alle über
+                            // ihrer Ausfallschwelle; in 7 Tagen fällt nichts aus. Die
+                            // Heizung (0,6 je Tag, Schwelle 40) liegt ab dem 14. Tag
+                            // darunter und würfelt dann täglich, ohne Melder (keine
+                            // NPC-Bewohner); `below_threshold` im Report zählt sie mit.
                             objects: [
-                                PlacedObjectDef(id: "a_flat_2_radiator", object_type: "radiator"),
-                                PlacedObjectDef(id: "a_flat_2_bed", object_type: "bed"),
+                                PlacedObjectDef(id: "a_flat_2_radiator", object_type: "radiator", condition: Some(48)),
+                                PlacedObjectDef(id: "a_flat_2_bed", object_type: "bed", condition: Some(35)),
                                 PlacedObjectDef(id: "a_flat_2_stove", object_type: "stove"),
                                 PlacedObjectDef(id: "a_flat_2_fridge", object_type: "fridge"),
-                                PlacedObjectDef(id: "a_flat_2_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "a_flat_2_faucet", object_type: "faucet", condition: Some(45)),
                             ],
                         ),
                         RoomDef(
@@ -234,7 +240,7 @@ DistrictDef(
                     id: "a_flat_5",
                     kind: Apartment,
                     name: "Wohnung A5",
-                    occupancy: Some(Household(members: ["baker", "commuter", "unemployed", "unemployed"])),
+                    occupancy: Some(Household(members: ["baker", "commuter", "craftsman", "unemployed"])),
                     rooms: [
                         RoomDef(
                             id: "a_flat_5_living",
@@ -888,14 +894,21 @@ DistrictDef(
                             capacity: 10,
                             objects: [
                                 PlacedObjectDef(id: "bakery_radiator", object_type: "radiator"),
-                                PlacedObjectDef(id: "bakery_counter_1", object_type: "bakery_counter"),
+                                // Posen (Issue #116): Theken als Reihe vor der Südwand, Kundenseite nach
+                                // Norden; das Personal steht zwischen Theke und Wand und kommt an der
+                                // Ostseite aus der Backstube. Alles ohne Pose stellt die Automatik.
+                                PlacedObjectDef(id: "bakery_counter_1", object_type: "bakery_counter", pose: Some(PoseDef(x: 1.5, y: 18.4, rot: 180))),
                                 // Zweite Theke (Issue #51, O8): Füllarbeit für beide Bäcker,
                                 // wenn nichts zu backen ist (`ShiftAttendance`).
-                                PlacedObjectDef(id: "bakery_counter_2", object_type: "bakery_counter"),
-                                PlacedObjectDef(id: "bakery_queue_1", object_type: "queue"),
+                                PlacedObjectDef(id: "bakery_counter_2", object_type: "bakery_counter", pose: Some(PoseDef(x: 3.7, y: 18.4, rot: 180))),
+                                // Schlange quer vor den Theken, w1 im Osten (x 5,2) bis w6 (x 1,7), y 16,6;
+                                // längs reichte sie bei 7 m Tiefe bis in die Straßentür.
+                                PlacedObjectDef(id: "bakery_queue_1", object_type: "queue", pose: Some(PoseDef(x: 6.4, y: 16.6, rot: 270))),
                                 // Ware und Essplätze (Issue #49, F7).
-                                PlacedObjectDef(id: "bakery_display_1", object_type: "bakery_display"),
-                                PlacedObjectDef(id: "bakery_display_2", object_type: "bakery_display"),
+                                // Brotregale an der Westwand, Kundenseite nach Osten; Rücken bündig an
+                                // der Wandfläche (x 0,1 + 0,25 bis zum Ursprung, Issue #141).
+                                PlacedObjectDef(id: "bakery_display_1", object_type: "bakery_display", pose: Some(PoseDef(x: 0.35, y: 14.8, rot: 90))),
+                                PlacedObjectDef(id: "bakery_display_2", object_type: "bakery_display", pose: Some(PoseDef(x: 0.35, y: 16.2, rot: 90))),
                                 PlacedObjectDef(id: "bakery_table_1", object_type: "standing_table"),
                                 PlacedObjectDef(id: "bakery_table_2", object_type: "standing_table"),
                             ],
@@ -959,9 +972,12 @@ DistrictDef(
                             capacity: 6,
                             objects: [
                                 PlacedObjectDef(id: "kiosk_radiator", object_type: "radiator"),
-                                PlacedObjectDef(id: "kiosk_counter_1", object_type: "kiosk_counter"),
-                                PlacedObjectDef(id: "kiosk_counter_2", object_type: "kiosk_counter"),
-                                PlacedObjectDef(id: "kiosk_queue_1", object_type: "queue"),
+                                // Posen (Issue #116): Theken links und rechts der Lagertür vor der
+                                // Südwand, der Gang zum Lager bleibt frei.
+                                PlacedObjectDef(id: "kiosk_counter_1", object_type: "kiosk_counter", pose: Some(PoseDef(x: 16.3, y: 17.6, rot: 180))),
+                                PlacedObjectDef(id: "kiosk_counter_2", object_type: "kiosk_counter", pose: Some(PoseDef(x: 20.7, y: 17.6, rot: 180))),
+                                // Schlange quer, w1 bei x 16,4 an Theke 1 bis w6 bei x 19,9, y 15,6.
+                                PlacedObjectDef(id: "kiosk_queue_1", object_type: "queue", pose: Some(PoseDef(x: 15.2, y: 15.6, rot: 90))),
                                 // Ware und Essplatz (Issue #49, F7); zwei Stehtische
                                 // gegen den Abbruch nach dem Bezahlen (O25, E4 in
                                 // Notiz 0025).
@@ -984,6 +1000,14 @@ DistrictDef(
                                 // ihn vor der Schicht, und das Essen fiel aus (Notiz 0025).
                                 PlacedObjectDef(id: "kiosk_staff_table", object_type: "staff_table"),
                                 PlacedObjectDef(id: "kiosk_staff_table_2", object_type: "staff_table"),
+                                // Wasser und Toilette des Personals wie im Personalraum
+                                // der Bäckerei (#115, Notiz 0039): Ohne sie gingen die
+                                // Verkäufer in der Schicht zum Trinken und zur Toilette
+                                // nach Hause; mit den Wegen aus #115 fiel ihre Schichtzeit
+                                // auf 88–90 % (Notiz 0016, Alternative „Personaltoilette
+                                // und Wasser im Kiosk“).
+                                PlacedObjectDef(id: "kiosk_staff_faucet", object_type: "faucet"),
+                                PlacedObjectDef(id: "kiosk_staff_toilet", object_type: "toilet"),
                             ],
                         ),
                     ],
@@ -1035,10 +1059,11 @@ DistrictDef(
                             rect: GridRect(x: 48, y: 40, w: 20, h: 12),
                             // Issue #52 (Notiz 0027): ohne Wohnung oder mit
                             // weniger heilen Betten als Mitgliedern; Durchgang
-                            // ins Notbad auch ohne heile Toilette oder Dusche.
+                            // ins Notbad auch ohne heile Toilette oder Dusche,
+                            // nach #54 (O5) auch ohne heilen Wasserhahn.
                             access: HomelessOrLacking(
                                 stay: [HomeNeed(tag: "sleep_place", per_member: true)],
-                                pass: [HomeNeed(tag: "toilet"), HomeNeed(tag: "shower")],
+                                pass: [HomeNeed(tag: "toilet"), HomeNeed(tag: "shower"), HomeNeed(tag: "water")],
                             ),
                             capacity: 6,
                             objects: [
@@ -1054,9 +1079,11 @@ DistrictDef(
                             floor: 0,
                             rect: GridRect(x: 68, y: 40, w: 8, h: 12),
                             // Issue #52: ohne Wohnung oder ohne heile
-                            // Toilette bzw. Dusche zu Hause.
+                            // Toilette bzw. Dusche zu Hause; Issue #54 (O5):
+                            // auch ohne heilen Wasserhahn, `shelter_faucet`
+                            // bietet Wasser.
                             access: HomelessOrLacking(
-                                stay: [HomeNeed(tag: "toilet"), HomeNeed(tag: "shower")],
+                                stay: [HomeNeed(tag: "toilet"), HomeNeed(tag: "shower"), HomeNeed(tag: "water")],
                             ),
                             capacity: 2,
                             objects: [
@@ -1071,10 +1098,19 @@ DistrictDef(
         ),
     ],
     outdoor: [
+        // Außenzonen sind Abschnitte von höchstens 22 m (Issue #115, Notiz 0039):
+        // Die Wegkosten laufen über den Mittelpunkt jeder Zone; bei längeren Zonen
+        // läge er weit von den Übergängen. Straße und Hof sind deshalb geteilt, die
+        // Abschnitte über `Sidewalk`-Portale verbunden.
         OutdoorZoneDef(
-            id: "backyard",
+            id: "backyard", // West, hinter Haus A
             kind: Courtyard,
-            rect: GridRect(x: 0, y: -40, w: 88, h: 16),
+            rect: GridRect(x: 0, y: -40, w: 44, h: 16),
+        ),
+        OutdoorZoneDef(
+            id: "backyard_east", // hinter Haus B
+            kind: Courtyard,
+            rect: GridRect(x: 44, y: -40, w: 44, h: 16),
         ),
         OutdoorZoneDef(
             id: "sidewalk_a",
@@ -1092,19 +1128,29 @@ DistrictDef(
             rect: GridRect(x: 88, y: 0, w: 44, h: 6),
         ),
         OutdoorZoneDef(
-            id: "main_street",
+            id: "main_street_west", // vor Haus A und der Bäckerei
             kind: Street,
-            rect: GridRect(x: 0, y: 6, w: 132, h: 14),
+            rect: GridRect(x: 0, y: 6, w: 44, h: 14),
+        ),
+        OutdoorZoneDef(
+            id: "main_street", // Mitte, vor Haus B und dem Gemeindezentrum
+            kind: Street,
+            rect: GridRect(x: 44, y: 6, w: 44, h: 14),
+        ),
+        OutdoorZoneDef(
+            id: "main_street_east", // vor Haus C und der Haltestelle
+            kind: Street,
+            rect: GridRect(x: 88, y: 6, w: 44, h: 14),
         ),
         OutdoorZoneDef(
             id: "sidewalk_d",
             kind: Sidewalk,
-            rect: GridRect(x: 0, y: 20, w: 46, h: 6),
+            rect: GridRect(x: 0, y: 20, w: 44, h: 6),
         ),
         OutdoorZoneDef(
             id: "sidewalk_e",
             kind: Sidewalk,
-            rect: GridRect(x: 46, y: 20, w: 42, h: 6),
+            rect: GridRect(x: 44, y: 20, w: 44, h: 6),
         ),
         OutdoorZoneDef(
             id: "tram_stop",
@@ -1141,6 +1187,17 @@ DistrictDef(
             id: "wholesale",
             name: "Großhandel",
             kind: "wholesale",
+        ),
+        // Handwerksbetrieb (Issue #54, #61 Q5): Werkstatt des Handwerkers aus
+        // `a_flat_5`, abstrakt wie die Arbeitsplätze der Pendler. Die Werkbank
+        // trägt Bereitschaft, Vorbereiten und Abschluss eines Auftrags.
+        AbstractPlaceDef(
+            id: "craft_shop",
+            name: "Handwerksbetrieb",
+            kind: "craft_shop",
+            objects: [
+                PlacedObjectDef(id: "craft_bench_1", object_type: "craft_bench"),
+            ],
         ),
     ],
     portals: [
@@ -1189,7 +1246,7 @@ DistrictDef(
         PortalDef(a: "b_flat_6_living", b: "b_stairs_3", kind: Door(lockable: true), position: Some((34.0, -8.5))),
         PortalDef(a: "b_flat_6_living", b: "b_flat_6_bedroom", kind: Door(lockable: false), position: Some((39.5, -5.0))),
         PortalDef(a: "b_flat_6_living", b: "b_flat_6_bath", kind: Door(lockable: false), position: Some((35.5, -5.0))),
-        PortalDef(a: "b_stairs_0", b: "backyard", kind: Door(lockable: true), position: Some((32.0, -12.0))),
+        PortalDef(a: "b_stairs_0", b: "backyard_east", kind: Door(lockable: true), position: Some((32.0, -12.0))),
         PortalDef(a: "c_stairs_0", b: "c_stairs_1", kind: Stairs, position: Some((54.0, -6.0))),
         PortalDef(a: "c_stairs_0", b: "sidewalk_c", kind: Door(lockable: true), position: Some((54.0, 0.0))),
         PortalDef(a: "c_flat_1_living", b: "c_stairs_0", kind: Door(lockable: true), position: Some((52.0, -8.5))),
@@ -1213,15 +1270,19 @@ DistrictDef(
         PortalDef(a: "shelter_dorm", b: "shelter_bath", kind: Door(lockable: false), position: Some((34.0, 23.0))),
         PortalDef(a: "sidewalk_a", b: "sidewalk_b", kind: Sidewalk, position: Some((22.0, 1.5))),
         PortalDef(a: "sidewalk_b", b: "sidewalk_c", kind: Sidewalk, position: Some((44.0, 1.5))),
-        PortalDef(a: "sidewalk_d", b: "sidewalk_e", kind: Sidewalk, position: Some((23.0, 11.5))),
+        PortalDef(a: "sidewalk_d", b: "sidewalk_e", kind: Sidewalk, position: Some((22.0, 11.5))),
         PortalDef(a: "sidewalk_e", b: "tram_stop", kind: Sidewalk, position: Some((44.0, 11.5))),
-        PortalDef(a: "sidewalk_a", b: "main_street", kind: Sidewalk, position: Some((11.0, 3.0))),
+        PortalDef(a: "sidewalk_a", b: "main_street_west", kind: Sidewalk, position: Some((11.0, 3.0))),
         PortalDef(a: "sidewalk_b", b: "main_street", kind: Sidewalk, position: Some((33.0, 3.0))),
-        PortalDef(a: "sidewalk_c", b: "main_street", kind: Sidewalk, position: Some((55.0, 3.0))),
-        PortalDef(a: "main_street", b: "sidewalk_d", kind: Sidewalk, position: Some((11.0, 10.0))),
+        PortalDef(a: "sidewalk_c", b: "main_street_east", kind: Sidewalk, position: Some((55.0, 3.0))),
+        PortalDef(a: "main_street_west", b: "sidewalk_d", kind: Sidewalk, position: Some((11.0, 10.0))),
         PortalDef(a: "main_street", b: "sidewalk_e", kind: Sidewalk, position: Some((33.0, 10.0))),
-        PortalDef(a: "main_street", b: "tram_stop", kind: Sidewalk, position: Some((55.0, 10.0))),
+        PortalDef(a: "main_street_east", b: "tram_stop", kind: Sidewalk, position: Some((55.0, 10.0))),
+        PortalDef(a: "main_street_west", b: "main_street", kind: Sidewalk, position: Some((22.0, 6.5))),
+        PortalDef(a: "main_street", b: "main_street_east", kind: Sidewalk, position: Some((44.0, 6.5))),
+        PortalDef(a: "backyard", b: "backyard_east", kind: Sidewalk, position: Some((22.0, -16.0))),
         PortalDef(a: "tram_stop", b: "outside_work", kind: Tram(minutes: 15), position: None),
         PortalDef(a: "tram_stop", b: "wholesale", kind: Tram(minutes: 20), position: None),
+        PortalDef(a: "tram_stop", b: "craft_shop", kind: Tram(minutes: 15), position: None),
     ],
 )

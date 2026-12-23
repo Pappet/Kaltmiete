@@ -42,12 +42,14 @@ jobs:
       - name: Clippy
         run: >-
           cargo clippy --all-targets
-          -p city_core -p city_content -p city_nav -p city_sim -p city_save -p city_headless
+          -p city_core -p city_content -p city_nav -p city_graybox -p city_nav_grid -p city_sim -p city_scene -p city_save -p city_headless
           -- -D warnings
       - name: Tests
         run: >-
           cargo test
-          -p city_core -p city_content -p city_nav -p city_sim -p city_save -p city_headless
+          -p city_core -p city_content -p city_nav -p city_graybox -p city_nav_grid -p city_sim -p city_scene -p city_save -p city_headless
+      - name: Navigation – Bau aller Kacheln von mini im Release (Issue #117)
+        run: cargo test --release -p city_nav_grid --test mini_nav_perf
       - name: Content-Validierung
         run: cargo run --release -p city_headless -- --validate
       - name: Profiling-Features (Issue #42, ohne Tracy-Server)
@@ -56,10 +58,30 @@ jobs:
           cargo test -p city_headless --features profile
       - name: Determinismus-Prüfung
         run: cargo run --release -p city_headless -- --check-determinism --days 3
+      # Zwei Läufe mit Navigation. Dass die Hashes denen ohne gleichen, prüfen
+      # `lod0` und `nav_cli`.
+      - name: Determinismus-Prüfung mit gesetzter Raster-Navigation (Issue #119)
+        run: cargo run --release -p city_headless -- --check-determinism --days 3 --nav grid
+      - name: Bewegung in LOD 0 (Issue #119, alle Bewohner über 3 Tage; Issue #120, ein Tag mit wanderndem Fokus)
+        run: cargo test --release -p city_headless --test lod0
+      - name: LOD-Zuweisung mit Kamerafahrt, Zeitfaktor-Wechsel und Replay (Issue #120)
+        run: cargo test --release -p city_headless --test lod_fokus
+      - name: Szenario „LOD 0, 3 Tage“ (Issue #121, kein Körper geht durch Wände oder springt, mit Determinismus-Prüfung)
+        run: cargo run --release -p city_headless -- --scenario scenarios/lod0_3_tage.ron --nav grid --check-determinism --report csv
+      - name: Festhänger-Gate (Issue #121, Seeds 1–3)
+        run: cargo test --release -p city_headless --test lod0_3_tage
       - name: Szenario „Mini-Viertel, 7 Tage“
         run: cargo run --release -p city_headless -- --scenario scenarios/mini_7_tage.ron --report csv
       - name: Szenario „Ohne Geld, 14 Tage“ (Issue #52, Seeds 1–3)
         run: cargo test --release -p city_headless --test ohne_geld
+      - name: Szenario „Mängel, 7 Tage“ (Issue #54, mit Determinismus-Prüfung)
+        run: cargo run --release -p city_headless -- --scenario scenarios/maengel_7_tage.ron --check-determinism --report csv
+      - name: Szenario „Mängel, 14 Tage“ (Issue #54, mit Determinismus-Prüfung)
+        run: cargo run --release -p city_headless -- --scenario scenarios/maengel_14_tage.ron --check-determinism --report csv
+      - name: Szenario „Heizung Reparatur“ (Issue #54)
+        run: cargo run --release -p city_headless -- --scenario scenarios/heizung_reparatur.ron --report csv
+      - name: Mängel-Szenarien (Issue #54, Seeds 1–3)
+        run: cargo test --release -p city_headless --test maengel
 
   workspace:
     name: Workspace (inkl. Bevy und Tools)
@@ -78,4 +100,12 @@ jobs:
         with:
           key: workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Im ganzen Workspace, damit nur city_view neu geprüft wird: Mit
+      # `-p city_view` wählt Cargo andere Features der Abhängigkeiten.
+      - name: Clippy mit LOD-0-Haken in city_view (Issue #119)
+        run: cargo clippy --workspace --all-targets --features city_view/lod0-hook -- -D warnings
+      # `--all-targets` schaltet `city_sim/test-hooks` über Dev-Abhängigkeiten
+      # überall ein. Hier fällt auf, wenn ein Programm die Haken ohne sie braucht.
+      - name: Programme ohne Test-Haken
+        run: cargo check --workspace
       - run: cargo test --workspace

@@ -1,0 +1,42 @@
+// Szenario „Mängel, 7 Tage“ (Issue #54, Entwurf 2.7): drei Ausfälle ab
+// Start, je einer in Haus B (Eigentümer `landlord_b`, „normal“, 8 h) und
+// Haus C (`landlord_c`, „sparsam“, 24 h). Gemeldet wird bei der ersten
+// Aktionswahl eines Haushaltsmitglieds; nach der Frist vergibt der
+// Eigentümer den Auftrag, der Handwerker aus `a_flat_5` repariert.
+// Bis dahin gelten die Rückfallregeln: Wasser und Schlaf in der
+// Notunterkunft (8.1, 8.2), kalter Raum ohne Heizung (8.4).
+// Läuft in CI im Job „Simulation“, mit Determinismus-Prüfung:
+//   cargo run --release -p city_headless -- --scenario scenarios/maengel_7_tage.ron --check-determinism --report csv
+Scenario(
+    name: "Mängel, 7 Tage",
+    district: "mini",
+    seed: 1,
+    days: 7,
+    objects: {
+        // Rentnerin allein, landlord_b (8 h).
+        "b_flat_2_faucet": (broken: Some(true)),
+        // Rentnerpaar, landlord_b (8 h).
+        "b_flat_5_bed_1": (broken: Some(true)),
+        // Zwei Pendler und eine weitere Person, landlord_c (24 h).
+        "c_flat_1_radiator": (broken: Some(true)),
+    },
+    expectations: [
+        // Wie `mini_7_tage` (dort mit Begründungen).
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        // Die Reparaturen bucht der Eigentümer an die Außenwelt (`handwerk`).
+        MoneyConservation,
+        // Werkzeug und Ersatzteil entstehen als Ausrüstung (`Equipment`).
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+        // Ab der Meldung höchstens 72 h bis zur Behebung, an jedem
+        // Tagesende geprüft (9.2). Das Szenario startet am Montag; den
+        // schlimmsten Fall über das Wochenende prüfen die Tests
+        // `friday_failure_repair_time_by_policy` (je Politik) und
+        // `weekend_worst_case_sparsam_within_72_hours` (Frist am Samstag
+        // nach der letzten Zuteilung, etwa 71 h).
+        RepairTime(max_hours: 72),
+    ],
+)

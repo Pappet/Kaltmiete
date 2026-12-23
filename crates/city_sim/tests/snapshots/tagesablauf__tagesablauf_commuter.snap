@@ -5,24 +5,24 @@ expression: log
 Markus Petrović (Pendler), agent#2262005354, Seed 1
 
 Tag 1 (Monday)
-  00:00–06:26  bed.sleep              b_flat_1_bedroom
-  06:26–06:41  shower.use             b_flat_1_bath  Weg 1 min
-  06:41–06:44  faucet.drink           b_flat_1_living
-  06:44–06:47  toilet.use             b_flat_1_bath
-  06:47–07:09  food.cook              b_flat_1_living
-  07:27–10:00  work.commuter_shift    outside_work  Weg 21 min
+  00:00–06:25  bed.sleep              b_flat_1_bedroom
+  06:25–06:40  shower.use             b_flat_1_bath  Weg 1 min
+  06:40–06:43  faucet.drink           b_flat_1_living
+  06:43–06:46  toilet.use             b_flat_1_bath
+  06:46–07:08  food.cook              b_flat_1_living
+  07:26–10:00  work.commuter_shift    outside_work  Weg 22 min
   10:00–13:38  work.commuter_shift    outside_work
   13:38–16:24  work.commuter_shift    outside_work
-  16:24–00:26  bed.sleep              b_flat_1_bedroom  Weg 22 min
+  16:24–00:27  bed.sleep              b_flat_1_bedroom  Weg 23 min
 
 Tag 2 (Tuesday)
-  00:26–06:27  bed.sleep              b_flat_1_bedroom
-  06:27–06:29  faucet.drink           b_flat_1_living
-  06:29–06:42  shower.use             b_flat_1_bath
-  06:42–06:46  toilet.use             b_flat_1_bath
-  06:46–07:16  food.cook              b_flat_1_living
-  07:28–10:42  work.commuter_shift    outside_work  Weg 21 min
+  00:27–06:26  bed.sleep              b_flat_1_bedroom
+  06:26–06:28  faucet.drink           b_flat_1_living
+  06:28–06:41  shower.use             b_flat_1_bath
+  06:41–06:45  toilet.use             b_flat_1_bath
+  06:45–07:15  food.cook              b_flat_1_living
+  07:27–10:42  work.commuter_shift    outside_work  Weg 22 min
   10:42–12:58  work.commuter_shift    outside_work
   12:58–15:04  work.commuter_shift    outside_work
   15:04–16:25  work.commuter_shift    outside_work
-  16:25–läuft  bed.sleep              b_flat_1_bedroom  Weg 22 min
+  16:25–läuft  bed.sleep              b_flat_1_bedroom  Weg 23 min

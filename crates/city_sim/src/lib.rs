@@ -22,7 +22,9 @@ macro_rules! trace_span {
 
 pub(crate) use trace_span;
 
+pub mod access;
 pub mod ai;
+pub mod body;
 pub mod business;
 pub mod climate;
 pub mod components;
@@ -37,6 +39,7 @@ pub mod household;
 pub mod intents;
 pub mod joint;
 pub mod maintenance;
+pub mod nav;
 pub mod needs;
 pub mod objects;
 pub mod population;
@@ -53,6 +56,7 @@ pub use ai::{
     CandidateScore, CandidateTier, Decision, DecisionLog, DecisionLogging, DecisionOutcome,
     DecisionTrigger, KnownPlaces, Location, NeedTerm, Personality, PlaceIndex,
 };
+pub use body::{Body, LegPath};
 pub use business::CustomerHoursView;
 pub use climate::{ClimateExposure, ClimateRules, PlaceClimate, RoomClimate};
 pub use day_plan::{
@@ -77,6 +81,10 @@ pub use household::{
 };
 pub use intents::{IntentError, SimInputs};
 pub use joint::{Joint, JointKey, JointMember, Joints, QueueRules};
+pub use nav::{
+    LATE_TICKS, LOD0_BUDGET, LOD0_RADIUS_MM, LOD0_RELEASE_MM, LegEnd, LodError, LodStats,
+    NavSetupError, NavStats, Stuck, StuckKind,
+};
 pub use needs::{ModifierSource, NeedModifiers, RateModifier};
 pub use objects::{
     ActiveInteraction, InteractionContext, InteractionError, InteractionSchedule, ObjectCatalog,

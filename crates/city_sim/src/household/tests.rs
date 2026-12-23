@@ -470,16 +470,56 @@ fn mini_without_household_tasks_stays_default() {
     }
     let mut sim = SimWorld::new(1, &reg);
     sim.populate_district(&reg, "mini").unwrap();
-    sim.run_until(SimTime::at(1, 6, 0), true);
+    // Ohne Einkaufsaufgabe kein Startvorrat in den Wohnungen (er entsteht
+    // beim Bevölkern); im Besitz eines Haushalts ist nur die getragene
+    // Ausrüstung des Handwerkers (Issue #54).
+    let (own, equipment) = split_equipment(&sim);
+    assert!(own.is_empty(), "{own:?}");
+    assert_equipment(&sim, &own, &equipment);
+    // Unterwegs kann ein Bewohner auf eigene Faust einkaufen
+    // (`shop.buy_bread` hat kein `household`) und satt einlagern
+    // (`satiated_buyer_stores_bread_hungry_buyer_eats`). Was ein Haushalt
+    // danach besitzt, ist deshalb je Ware höchstens das, was seine
+    // Mitglieder bezahlt haben.
+    let mut paid: BTreeMap<(HouseholdId, String), u32> = BTreeMap::new();
+    for hour in 1..=30 {
+        sim.run_until(SimTime::at(0, hour, 0), true);
+        for event in sim.drain_task_events() {
+            if let TaskEventKind::GoodsPaid { goods, .. } = event.kind {
+                let entity = sim.world().resource::<AgentIndex>().0[&event.agent];
+                let Some(AccountId::Household(hh)) =
+                    crate::economy::household_account(sim.world(), entity)
+                else {
+                    panic!("Käufer {} ohne Haushalt", event.agent);
+                };
+                for (good, qty) in goods {
+                    *paid.entry((hh, good)).or_default() += qty;
+                }
+            }
+        }
+    }
     assert!(sim.world().resource::<ChoreRules>().kinds.is_empty());
     assert_eq!(chores(&sim), &HouseholdChores::default());
-    // Ohne Einkaufsaufgabe kein Startvorrat in den Wohnungen.
-    assert!(
-        sim.world()
-            .resource::<crate::goods::Items>()
-            .iter()
-            .all(|(_, item)| !matches!(item.owner, Some(AccountId::Household(_))))
-    );
+    let (own, equipment) = split_equipment(&sim);
+    let mut owned: BTreeMap<(HouseholdId, String), u32> = BTreeMap::new();
+    for (_, hh, item) in &own {
+        *owned.entry((*hh, item.good.clone())).or_default() += item.qty;
+    }
+    for (key, qty) in &owned {
+        assert!(
+            *qty <= paid.get(key).copied().unwrap_or(0),
+            "{key:?}: {qty} im Besitz, bezahlt {paid:?}"
+        );
+    }
+    // Jeder Posten im Besitz ist erst nach dem Bevölkern entstanden, also
+    // neuer als die Ausrüstung des Handwerkers.
+    assert_equipment(&sim, &Vec::new(), &equipment);
+    for (id, _, item) in &own {
+        assert!(
+            equipment.iter().all(|(e, ..)| e < id),
+            "{item:?} älter als die Ausrüstung"
+        );
+    }
 }
 
 /// Der Zustand geht in `state_hash` ein.
@@ -1738,6 +1778,39 @@ fn household_items(sim: &SimWorld) -> Vec<(ItemId, HouseholdId, Item)> {
         .collect()
 }
 
+/// Posten der Haushalte in `mini`, getrennt in Vorrat und die getragene
+/// Ausrüstung der Handwerker (Issue #54, Entwurf 6.5).
+type HouseholdItems = Vec<(ItemId, HouseholdId, Item)>;
+fn split_equipment(sim: &SimWorld) -> (HouseholdItems, HouseholdItems) {
+    let staff = sim
+        .world()
+        .resource::<crate::craft::CraftCatalog>()
+        .staff_of("mini")
+        .to_vec();
+    household_items(sim).into_iter().partition(|(_, _, item)| {
+        !matches!(item.location, ItemLocation::Carried { agent, .. } if staff.contains(&agent))
+    })
+}
+
+/// Genau Werkzeug und Ersatzteil je Handwerker, nach allen Vorräten.
+fn assert_equipment(sim: &SimWorld, own: &HouseholdItems, equipment: &HouseholdItems) {
+    let catalog = sim.world().resource::<crate::craft::CraftCatalog>();
+    let staff = catalog.staff_of("mini");
+    assert_eq!(staff.len(), 1);
+    let mut goods: Vec<&str> = equipment.iter().map(|(_, _, i)| i.good.as_str()).collect();
+    goods.sort_unstable();
+    let mut expected: Vec<&str> = catalog.equipment.iter().map(String::as_str).collect();
+    expected.sort_unstable();
+    assert_eq!(goods, expected, "{equipment:?}");
+    for (id, _, item) in equipment {
+        assert_eq!((item.qty, item.status), (1, ItemStatus::Owned), "{item:?}");
+        assert!(
+            own.iter().all(|(o, ..)| o < id),
+            "Ausrüstung nach dem Vorrat"
+        );
+    }
+}
+
 /// Je Haushalt in `mini` genau ein Posten eigener Zutaten
 /// (`start_pantry_per_member` je Mitglied, in `b_flat_3` und `b_flat_6`
 /// ohne Werktagsfenster 18 nach s1, #105) im Kühlschrank der eigenen
@@ -1749,7 +1822,10 @@ fn start_pantry_lands_in_fridge_in_household_order() {
     assert!(per_member > 0);
     let world = sim.world();
     let households = world.resource::<Households>();
-    let own = household_items(&sim);
+    // Hinter dem Vorrat: die Ausrüstung des Handwerkers (Issue #54, Entwurf
+    // 6.5), je ein Stück, getragen, im Besitz seines Haushalts.
+    let (own, equipment) = split_equipment(&sim);
+    assert_equipment(&sim, &own, &equipment);
     assert_eq!(own.len(), households.0.len(), "{own:?}");
     let mut last = None;
     for ((id, hh, item), (&expected, household)) in own.iter().zip(&households.0) {
@@ -2130,8 +2206,8 @@ fn event_jump_equals_full_run_with_food_bank() {
 // Notunterkunft bei kaputter Wohnung (Commit 9, Entwurf 7, Kriterien 5 und 6)
 // ---------------------------------------------------------------------------
 
-/// Bedürfnisse wie in `mini`, dazu `water` als Pflicht-Tag, das keine
-/// Regel in `mini` nennt (#54 erweitert das Notbad um `water`, ohne Code).
+/// Bedürfnisse wie in `mini` (seit #54 mit `water` im Notbad, ohne Code),
+/// unabhängig vom Content gehalten.
 fn shelter_needs_for_test() -> ShelterNeeds {
     ShelterNeeds {
         needs: [
@@ -2194,7 +2270,8 @@ fn home_lacking_counts_members_required_and_present() {
 }
 
 /// `ShelterNeeds` aus dem ausgelieferten Content: genau die Tags der Regeln
-/// in `mini.ron`; Pflicht sind Bett und Toilette, die Dusche nicht.
+/// in `mini.ron`; Pflicht sind Bett, Toilette und Wasser (#54), die Dusche
+/// nicht.
 #[test]
 fn shelter_needs_follow_mini_rules() {
     let (reg, _) = mini_world();
@@ -2205,12 +2282,18 @@ fn shelter_needs_follow_mini_rules() {
             ("shower".to_owned(), false),
             ("sleep_place".to_owned(), true),
             ("toilet".to_owned(), false),
+            ("water".to_owned(), false),
         ])
     );
     assert_eq!(
         needs.required,
-        BTreeSet::from(["sleep_place".to_owned(), "toilet".to_owned()])
+        BTreeSet::from([
+            "sleep_place".to_owned(),
+            "toilet".to_owned(),
+            "water".to_owned()
+        ])
     );
+    assert_eq!(needs, shelter_needs_for_test());
 }
 
 /// Objekte eines Typs in der Wohnung `unit` von `mini` (nach Schlüssel).
@@ -2360,6 +2443,43 @@ fn broken_shower_admits_through_dorm_to_bath() {
             );
         }
     }
+}
+
+/// Entwurf 8.2 (Issue #54, O5): Mit kaputtem Hahn fehlt in `a_flat_4` nur
+/// `water` (Pflicht-Tag, `validation.ron`). Das Notbad mit `shelter_faucet`
+/// ist für Weg und Aktivität offen, der Schlafsaal nur als Weg dorthin;
+/// Nachbarn mit heilem Hahn kommen nicht hinein.
+#[test]
+fn broken_faucet_lacks_only_water() {
+    let (reg, mut sim) = mini_world();
+    let faucet = unit_objects(&reg, &sim, "a_flat_4", "faucet");
+    assert_eq!(faucet.len(), 1);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    assert!(sim.set_object_flag(faucet[0], BROKEN_FLAG, true));
+    let e = entity(&sim, resident("a_flat_4", 0));
+    assert_eq!(
+        home_lacking(
+            sim.world(),
+            sim.world().get::<HouseholdMember>(e).unwrap().0
+        ),
+        BTreeSet::from(["water".to_owned()])
+    );
+    let access = crate::ai::agent_access(sim.world(), e);
+    assert_eq!(access.home_lacking, BTreeSet::from(["water".to_owned()]));
+    let (dorm, bath) = shelter(&sim);
+    let places = sim.world().resource::<PlaceIndex>();
+    let now = sim.now();
+    for purpose in [AccessPurpose::Move, AccessPurpose::Activity] {
+        assert!(
+            places.can_enter(bath, &with_purpose(&access, purpose, now)),
+            "{purpose:?}"
+        );
+    }
+    assert!(places.can_enter(dorm, &with_purpose(&access, AccessPurpose::Move, now)));
+    assert!(!places.can_enter(dorm, &with_purpose(&access, AccessPurpose::Activity, now)));
+    let neighbour = crate::ai::agent_access(sim.world(), entity(&sim, resident("a_flat_3", 0)));
+    assert!(neighbour.home_lacking.is_empty());
+    assert!(!places.can_enter(bath, &with_purpose(&neighbour, AccessPurpose::Move, now)));
 }
 
 /// Entwurf 7.2 Fall 2 (`repair_while_in_bath_still_leaves`,

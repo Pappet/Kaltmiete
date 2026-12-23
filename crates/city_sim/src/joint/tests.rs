@@ -88,6 +88,7 @@ fn test_registry() -> Registry {
         slots: vec![slot("a"), slot("b"), slot("c")],
         interactions: vec![THREE.into()],
         price: 0,
+        footprint: None,
     })
     .unwrap();
     reg.validate().unwrap();

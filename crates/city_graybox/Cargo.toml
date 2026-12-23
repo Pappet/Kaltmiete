@@ -1,0 +1,26 @@
+[package]
+name = "city_graybox"
+description = "Graubox-Geometrie aus den Grundrissen: Böden, Wände, Türöffnungen, Treppen, Decken, Dächer als achsparallele Boxen"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# WICHTIG: Niemals `bevy`, `egui`, `winit`, `wgpu` oder `avian3d` hier
+# eintragen. scripts/check-sim-deps.sh prüft das in CI.
+[dependencies]
+city_core.workspace = true
+city_content.workspace = true
+city_nav.workspace = true
+
+[dev-dependencies]
+# Nur für den Invariantentest `placement::nav_superset` (Regel 5 begehbar ⇒
+# Nav begehbar). Keine normale Abhängigkeit: `city_nav_grid` hängt seinerseits
+# nur als Dev-Abhängigkeit von dieser Crate ab, doppelte Typen gibt es nicht.
+city_nav_grid.workspace = true
+insta.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

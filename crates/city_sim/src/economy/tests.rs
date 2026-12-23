@@ -409,15 +409,20 @@ fn weekly_wages_reach_every_household() {
             let payer = match role.as_str() {
                 "baker" => Party::Account(bakery.clone()),
                 "shopkeeper" => Party::Account(AccountId::business("mini", "kiosk")),
-                "commuter" => Party::OutsideWorld(FlowCategory::CommuterWage),
+                // Der Handwerker arbeitet in der Außenwelt (Issue #54).
+                "commuter" | "craftsman" => Party::OutsideWorld(FlowCategory::CommuterWage),
                 other => panic!("unerwarteter Lohn für {other}"),
             };
             assert_eq!(b.from, payer, "{agent}");
         }
     }
+    assert!(count("craftsman") > 0);
     assert_eq!(
         after.inflow(FlowCategory::CommuterWage),
-        Money(wage("commuter").cents() * count("commuter"))
+        Money(
+            wage("commuter").cents() * count("commuter")
+                + wage("craftsman").cents() * count("craftsman")
+        )
     );
     assert_eq!(
         after.inflow(FlowCategory::Pension),
@@ -433,6 +438,48 @@ fn weekly_wages_reach_every_household() {
             .iter()
             .all(|b| business_flow(&b.purpose))
     );
+}
+
+/// 13.2 `craftsman_wage_is_600_euros` (Issue #54, Kritik 1 I8): Der
+/// Handwerker aus `a_flat_5` bekommt am ersten Zahltag (Tag 7, 08:00) 600 €
+/// Wochenlohn aus der Außenwelt (`CommuterWage`), nicht 60 000 €.
+#[test]
+fn craftsman_wage_is_600_euros() {
+    let reg = registry();
+    assert_eq!(
+        reg.roles["craftsman"].weekly_income(),
+        Money::from_euros(600)
+    );
+    let mut sim = mini(&reg);
+    let craftsman = sim
+        .world()
+        .resource::<crate::craft::CraftCatalog>()
+        .staff_of("mini")[0];
+    let hh = sim
+        .world()
+        .resource::<Households>()
+        .0
+        .values()
+        .find(|h| h.members.contains(&craftsman))
+        .map(|h| h.id)
+        .unwrap();
+    assert_eq!(hh, household_id("mini", "a_flat_5"));
+    let _ = sim.drain_bookings();
+    let payday = SimTime::at(7, 8, 0);
+    sim.world_mut().resource_mut::<Clock>().now = payday;
+    weekly_payments(sim.world_mut());
+    let wages: Vec<Booking> = sim
+        .drain_bookings()
+        .into_iter()
+        .filter(|b| b.purpose == BookingPurpose::Wage(craftsman))
+        .collect();
+    assert_eq!(wages.len(), 1, "{wages:?}");
+    let wage = &wages[0];
+    assert_eq!(wage.amount, Money::from_euros(600));
+    assert_eq!(wage.from, Party::OutsideWorld(FlowCategory::CommuterWage));
+    assert_eq!(wage.to, Party::Account(AccountId::Household(hh)));
+    assert_eq!(wage.at, payday);
+    assert!(wage.result.is_ok());
 }
 
 /// Abnahme #50: Im Wochentakt werden alle Zuflüsse vor allen Abbuchungen

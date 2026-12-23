@@ -6,7 +6,7 @@
 
 use city_content::Registry;
 use city_headless::profile::ProfileLayer;
-use city_headless::{RunConfig, run};
+use city_headless::{NavMode, RunConfig, run};
 use std::path::PathBuf;
 use tracing_subscriber::layer::SubscriberExt as _;
 
@@ -22,6 +22,8 @@ fn config(days: u64) -> RunConfig {
         days,
         load_agents: 0,
         expectations: Vec::new(),
+        nav: NavMode::Off,
+        intents: Vec::new(),
     }
 }
 

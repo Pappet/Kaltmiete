@@ -3,6 +3,10 @@
 //! Jede strukturelle Formatänderung erhöht [`SAVE_VERSION`] und bringt eine
 //! Migrationsfunktion von der Vorgängerversion mit. Neue optionale Felder mit
 //! `#[serde(default)]` brauchen keine Migration.
+//!
+//! Das Intent-Protokoll für Replays hat ein eigenes Format, siehe [`replay`].
+
+pub mod replay;
 
 use city_core::SimTime;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

@@ -9,7 +9,7 @@ use crate::registry::ContentError;
 use crate::validator::{Issues, Rule, district_scope};
 use city_core::{Money, PlaceId, SimTime, Weekday};
 use city_nav::{
-    CostSearch, EdgeKind, FLOOR_HEIGHT_METERS, PlaceEdge, PlaceGraph, Route, stairs_cost_ticks,
+    CostSearch, EdgeKind, PlaceEdge, PlaceGraph, Route, stairs_cost_ticks, stairs_path_meters,
     tram_cost_ticks, walk_cost_ticks,
 };
 use serde::{Deserialize, Serialize};
@@ -353,6 +353,74 @@ pub struct PlacedObjectDef {
     /// deren `state` ein Bool `broken` führt.
     #[serde(default)]
     pub broken: Option<bool>,
+    /// Pose im Grundriss (Notiz 0035); fehlend = automatische Platzierung in
+    /// `city_graybox`. Nur in Räumen und Außenzonen.
+    #[serde(default)]
+    pub pose: Option<PoseDef>,
+}
+
+impl PlacedObjectDef {
+    /// Objekt ohne Startzustand und ohne Pose.
+    pub fn new(id: impl Into<String>, object_type: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            object_type: object_type.into(),
+            condition: None,
+            broken: None,
+            pose: None,
+        }
+    }
+}
+
+/// Pose eines Objekts im Grundriss (Notiz 0035). Im RON in Metern wie die
+/// Portalpositionen (`PoseDef(x: 1.5, y: 18.4, rot: 180)`), intern ganze
+/// Millimeter: deterministisch, ohne Gleitkomma-Rauschen, mit `Eq`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PoseDef {
+    /// Objektursprung, Grundriss-x (Osten), mm. Ohne Versatz
+    /// (`Footprint::offset`) die Mitte der Grundfläche.
+    #[serde(rename = "x", with = "meters_as_mm")]
+    pub x_mm: i32,
+    /// Objektursprung, Grundriss-y (Süden), mm.
+    #[serde(rename = "y", with = "meters_as_mm")]
+    pub y_mm: i32,
+    /// Drehung um die Hochachse in Grad, gegen den Uhrzeigersinn von oben
+    /// (wie `PlayerPose.yaw`); 0 = Vorderseite (+Z) zeigt nach Süden. Nur 0,
+    /// 90, 180 oder 270 (Ladeprüfung).
+    #[serde(default)]
+    pub rot: u16,
+}
+
+impl PoseDef {
+    /// Erlaubte Drehungen.
+    pub const ROTATIONS: [u16; 4] = [0, 90, 180, 270];
+
+    pub const fn new(x_mm: i32, y_mm: i32, rot: u16) -> Self {
+        Self { x_mm, y_mm, rot }
+    }
+}
+
+/// Meter im RON, ganze Millimeter im Speicher. Gleiche Rundung wie
+/// `city_graybox::coords::meters_to_mm`; nicht endliche Werte und Beträge
+/// über [`MAX_PORTAL_COORD_METERS`] lehnt das Lesen ab (`NaN as i32` wäre 0).
+mod meters_as_mm {
+    use super::MAX_PORTAL_COORD_METERS;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(mm: &i32, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_f64(f64::from(*mm) / 1000.0)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i32, D::Error> {
+        let meters = f64::deserialize(deserializer)?;
+        if !meters.is_finite() || meters.abs() > f64::from(MAX_PORTAL_COORD_METERS) {
+            return Err(serde::de::Error::custom(format!(
+                "ungültige Koordinate {meters} m (endlich, Betrag höchstens \
+                 {MAX_PORTAL_COORD_METERS} m)"
+            )));
+        }
+        Ok((meters * 1000.0).round() as i32)
+    }
 }
 
 /// Kompiliertes Objekt der Möblierung mit seinem Ort.
@@ -365,6 +433,9 @@ pub struct PlacedObject {
     pub condition: Option<u8>,
     /// Startflag aus [`PlacedObjectDef::broken`] (Issue #54).
     pub broken: Option<bool>,
+    /// Pose aus [`PlacedObjectDef::pose`] (Notiz 0035), geprüft beim
+    /// Kompilieren; `None`: automatische Platzierung.
+    pub pose: Option<PoseDef>,
 }
 
 /// Definition eines Innenraums mit Grundriss-Rechteck und Zugangsregeln.
@@ -1036,6 +1107,8 @@ impl DistrictLayout {
             }
         }
 
+        check_poses(&raw_objects, &place_ids, &places, scope, issues);
+
         let objects = raw_objects
             .into_iter()
             .filter_map(|(key, (obj, place))| {
@@ -1045,6 +1118,7 @@ impl DistrictLayout {
                     place,
                     condition: obj.condition,
                     broken: obj.broken,
+                    pose: obj.pose,
                 })
             })
             .collect();
@@ -1317,6 +1391,62 @@ fn ensure_non_empty(id: &str, kind: &'static str) -> Result<(), ContentError> {
     Ok(())
 }
 
+/// Ladeprüfung der Posen (Notiz 0035, Regel Schema): Drehung in
+/// 90°-Schritten, nur an Orten mit Rechteck (Räume und Außenzonen), der
+/// Objektursprung im Rechteck des Orts (Rand eingeschlossen). Ob die ganze
+/// Grundfläche frei steht, prüft `city_graybox` (Regel 10): Treppen und
+/// Öffnungen entstehen erst dort.
+fn check_poses(
+    raw_objects: &BTreeMap<String, (PlacedObjectDef, String)>,
+    place_ids: &BTreeMap<String, PlaceId>,
+    places: &BTreeMap<PlaceId, PlaceMeta>,
+    scope: &str,
+    issues: &mut Issues,
+) {
+    for (key, (obj, place)) in raw_objects {
+        let Some(pose) = obj.pose else {
+            continue;
+        };
+        let mut invalid = |reason: String| {
+            issues.push(
+                Rule::Schema,
+                scope,
+                ContentError::Invalid {
+                    id: key.clone(),
+                    reason,
+                },
+            );
+        };
+        if !PoseDef::ROTATIONS.contains(&pose.rot) {
+            invalid(format!(
+                "Drehung {}° der Pose ist kein Vielfaches von 90° (0, 90, 180, 270)",
+                pose.rot
+            ));
+        }
+        let Some(meta) = place_ids.get(place).and_then(|id| places.get(id)) else {
+            continue;
+        };
+        let Some(rect) = meta.rect else {
+            invalid(format!(
+                "Pose an `{place}`: nur Räume und Außenzonen haben einen Grundriss"
+            ));
+            continue;
+        };
+        let cell_mm = (GRID_CELL_METERS * 1000.0).round() as i64;
+        let mm = |cells: i64| cells * cell_mm;
+        let (x0, y0) = (mm(i64::from(rect.x)), mm(i64::from(rect.y)));
+        let (x1, y1) = (x0 + mm(i64::from(rect.w)), y0 + mm(i64::from(rect.h)));
+        let (x, y) = (i64::from(pose.x_mm), i64::from(pose.y_mm));
+        if !(x0 <= x && x <= x1 && y0 <= y && y <= y1) {
+            invalid(format!(
+                "Ursprung der Pose ({} m | {} m) liegt außerhalb von `{place}`",
+                f64::from(pose.x_mm) / 1000.0,
+                f64::from(pose.y_mm) / 1000.0
+            ));
+        }
+    }
+}
+
 fn validate_rect(id: &str, rect: &GridRect) -> Result<(), ContentError> {
     if rect.w == 0 || rect.h == 0 {
         return Err(ContentError::Invalid {
@@ -1385,9 +1515,10 @@ fn compute_portal_cost(
                 });
             }
             let horiz = horizontal_distance(portal, a, b)?;
-            let floor_diff = f64::from(a.floor.abs_diff(b.floor));
-            let vert = floor_diff * FLOOR_HEIGHT_METERS;
-            Ok(stairs_cost_ticks(horiz + vert))
+            Ok(stairs_cost_ticks(stairs_path_meters(
+                horiz,
+                a.floor.abs_diff(b.floor),
+            )))
         }
     }
 }
@@ -1604,11 +1735,11 @@ DistrictDef(
         let mut ctx = AccessContext::default();
         ctx.household_units.insert("apt_1".into());
 
-        // Treppe: gleicher Mittelpunkt (2, 2), 1 Stockwerk = 3,0 m bei 60 % Tempo
-        // 3,0 * (16 / 0,6) = 80 Ticks.
+        // Treppe: gleicher Mittelpunkt (2, 2), 1 Stockwerk = 6,5 m Lauflänge
+        // (STAIR_PATH_METERS_PER_FLOOR) bei 60 % Tempo: 6,5 * (16 / 0,6) = 173 Ticks.
         let stairs_route = layout.find_route(room_ground, room_upper, &ctx).unwrap();
         assert_eq!(stairs_route.places, vec![room_ground, room_upper]);
-        assert_eq!(stairs_route.cost_ticks, 80);
+        assert_eq!(stairs_route.cost_ticks, 173);
 
         // Tür: room_ground Zentrum (2, 2) -> Tür (2, 4) = 2,0 m,
         // Tür (2, 4) -> street_main Zentrum (4, 6) = sqrt(8) m.
@@ -1622,10 +1753,10 @@ DistrictDef(
         assert_eq!(tram_route.places, vec![street, outside]);
         assert_eq!(tram_route.cost_ticks, 2400);
 
-        // Kombinierte Route: OG -> EG (80) -> Straße (77) -> Außenwelt (2400).
+        // Kombinierte Route: OG -> EG (173) -> Straße (77) -> Außenwelt (2400).
         let full = layout.find_route(room_upper, outside, &ctx).unwrap();
         assert_eq!(full.places, vec![room_upper, room_ground, street, outside]);
-        assert_eq!(full.cost_ticks, 80 + door_route.cost_ticks + 2400);
+        assert_eq!(full.cost_ticks, 173 + door_route.cost_ticks + 2400);
     }
 
     #[test]
@@ -2355,12 +2486,14 @@ DistrictDef(
                 object_type: "stove".into(),
                 condition: None,
                 broken: None,
+                pose: None,
             },
             PlacedObjectDef {
                 id: "obj_bed".into(),
                 object_type: "bed".into(),
                 condition: Some(40),
                 broken: Some(true),
+                pose: None,
             },
         ];
         def.outdoor[0].objects = vec![PlacedObjectDef {
@@ -2368,6 +2501,7 @@ DistrictDef(
             object_type: "sofa".into(),
             condition: None,
             broken: None,
+            pose: None,
         }];
         let layout = DistrictLayout::compile(&def).unwrap();
         let room = layout.place_id("room_ground").unwrap();
@@ -2403,6 +2537,7 @@ DistrictDef(
             object_type: "bed".into(),
             condition: None,
             broken: None,
+            pose: None,
         };
         def.buildings[0].units[0].rooms[0].objects = vec![obj.clone()];
         def.buildings[0].units[0].rooms[1].objects = vec![obj];
@@ -2465,5 +2600,91 @@ DistrictDef(
         let mut empty = def.buildings[0].units[0].clone();
         empty.rooms.clear();
         assert_eq!(empty.floor_cells(), 0);
+    }
+
+    /// Notiz 0035: Posen stehen im RON in Metern, intern in ganzen mm.
+    #[test]
+    fn pose_reads_meters_as_mm() {
+        let pose: PoseDef = ron::from_str("PoseDef(x: 1.5, y: -0.35, rot: 90)").unwrap();
+        assert_eq!(pose, PoseDef::new(1_500, -350, 90));
+        let text = ron::to_string(&pose).unwrap();
+        assert_eq!(ron::from_str::<PoseDef>(&text).unwrap(), pose);
+        // Ganzzahlige Literale und fehlende Drehung.
+        let pose: PoseDef = ron::from_str("PoseDef(x: 4, y: 18.4)").unwrap();
+        assert_eq!(pose, PoseDef::new(4_000, 18_400, 0));
+        // Gerundet wie `city_graybox::coords::meters_to_mm`.
+        let pose: PoseDef = ron::from_str("PoseDef(x: 0.0004, y: -0.0006)").unwrap();
+        assert_eq!((pose.x_mm, pose.y_mm), (0, -1));
+    }
+
+    #[test]
+    fn pose_rejects_non_finite() {
+        for text in [
+            "PoseDef(x: NaN, y: 1.0)",
+            "PoseDef(x: inf, y: 1.0)",
+            "PoseDef(x: 1.0, y: -inf)",
+            "PoseDef(x: 1e9, y: 1.0)",
+        ] {
+            assert!(ron::from_str::<PoseDef>(text).is_err(), "{text}");
+        }
+    }
+
+    fn with_pose(place: usize, pose: PoseDef) -> DistrictDef {
+        let mut def = base_district();
+        let mut stove = PlacedObjectDef::new("obj_stove", "stove");
+        stove.pose = Some(pose);
+        match place {
+            0 => def.buildings[0].units[0].rooms[0].objects = vec![stove],
+            1 => def.outdoor[0].objects = vec![stove],
+            _ => def.outside_world[0].objects = vec![stove],
+        }
+        def
+    }
+
+    fn pose_error(def: &DistrictDef) -> String {
+        match DistrictLayout::compile(def).unwrap_err() {
+            ContentError::Invalid { id, reason } => {
+                assert_eq!(id, "obj_stove");
+                reason
+            }
+            other => panic!("unerwarteter Fehler {other}"),
+        }
+    }
+
+    #[test]
+    fn pose_rot_must_be_right_angle() {
+        for rot in PoseDef::ROTATIONS {
+            assert!(
+                DistrictLayout::compile(&with_pose(0, PoseDef::new(2_000, 2_000, rot))).is_ok()
+            );
+        }
+        let reason = pose_error(&with_pose(0, PoseDef::new(2_000, 2_000, 45)));
+        assert!(reason.contains("45°"), "{reason}");
+    }
+
+    #[test]
+    fn pose_only_for_places_with_rect() {
+        // Außenzone ja, Außenwelt nein.
+        assert!(DistrictLayout::compile(&with_pose(1, PoseDef::new(4_000, 6_000, 0))).is_ok());
+        let reason = pose_error(&with_pose(2, PoseDef::new(0, 0, 0)));
+        assert!(reason.contains("outside_work"), "{reason}");
+    }
+
+    #[test]
+    fn pose_center_inside_rect() {
+        // `room_ground`: x 0–4 m, y 0–4 m; der Rand gehört dazu.
+        assert!(DistrictLayout::compile(&with_pose(0, PoseDef::new(4_000, 0, 0))).is_ok());
+        let reason = pose_error(&with_pose(0, PoseDef::new(4_001, 2_000, 0)));
+        assert!(reason.contains("außerhalb von `room_ground`"), "{reason}");
+    }
+
+    #[test]
+    fn placed_object_keeps_pose() {
+        let pose = PoseDef::new(1_500, 2_500, 270);
+        let layout = DistrictLayout::compile(&with_pose(0, pose)).unwrap();
+        let obj = &layout.placed_objects()[0];
+        assert_eq!((obj.key.as_str(), obj.pose), ("obj_stove", Some(pose)));
+        let plain = DistrictLayout::compile(&base_district()).unwrap();
+        assert!(plain.placed_objects().iter().all(|o| o.pose.is_none()));
     }
 }

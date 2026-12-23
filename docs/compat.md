@@ -11,6 +11,437 @@ Wird bei jedem Bevy-Upgrade und am Ende jeder Phase aktualisiert
 | Avian 3D | =0.8.0 | `city_physics` (Adapter) | Rückfallebene Rapier 3D |
 | egui / eframe | =0.38.0 | Tools, `city_tools_common` | eframe-API ab 0.38: `App::ui` statt `App::update` |
 | bevy_egui | – | noch nicht eingebunden | 0.43.1 passt zu Bevy 0.20 |
-| Navigations-Backend | offen | `city_nav_<backend>` | Ergebnis des Spikes in Phase 0 |
+| Navigations-Backend | eigenes Raster, Format-Version 1 | `city_nav_grid` | keine Drittcrate; Notizen 0004 und 0036 |
 
-**Letzte Prüfung:** 2026-12-08 (Repository angelegt)
+**Letzte Prüfung:** 2026-12-19 (Aufgabe 0.2, lokaler Start der Fensterprogramme)
+
+## Geprüfte Plattformen
+
+| Datum | OS | CPU / GPU | Rust | Ergebnis |
+| --- | --- | --- | --- | --- |
+| 2026-12-19 | Fedora Linux 43, Kernel 7.3.4, Wayland | AMD Ryzen AI 9 HX 370, Radeon 890M (integriert), Vulkan über Mesa 25.3.6 (RADV) | 1.99.1 (Fedora-Paket, ohne rustup) | `city_headless`, `city_monitor` und `city_view` starten ohne Fehler; Fenster öffnen sich |
+
+Erster Build auf dieser Maschine (Debug-Profil, leerer `target/`-Ordner bis auf einen
+vorherigen Release-Build von `city_headless`): `city_monitor` 2 min 19 s,
+danach `city_view` 5 min 05 s. Bevy meldet „GPU clustering“ und „GPU
+preprocessing“ als unterstützt.
+
+Auffälligkeiten:
+
+- Unter Fedora fehlen für die Fensterprogramme die Pakete `wayland-devel` und
+  `libxkbcommon-devel` (`sudo dnf install wayland-devel libxkbcommon-devel`);
+  `alsa-lib-devel`, `systemd-devel` und `pkgconf-pkg-config` waren vorhanden.
+- Git LFS ist nicht nötig, solange keine LFS-Dateien im Repository liegen.
+- Windows ist noch nicht geprüft; die Abnahme von 0.2 erfolgte auf Peters
+  Entscheidung unter Linux.
+
+## `city_view`: Start und Tasten (ab 3.1a)
+
+Start im Repository-Wurzelverzeichnis, weil der Content aus `content/`
+geladen wird:
+
+```bash
+cargo run --release -p city_view                         # Übersicht, alle Stockwerke
+cargo run --release -p city_view -- --cam haus_a --floor 0
+```
+
+| Taste | Wirkung |
+| --- | --- |
+| Pfeiltasten | umsehen, 90° je Sekunde zur Seite und 60° nach oben und unten; geht im Flug und ohne Maus |
+| rechte Maustaste halten + Maus | umsehen |
+| W A S D | waagerecht über das Viertel, W in Blickrichtung; die Höhe bleibt, auch beim Blick nach unten |
+| Q / E | ab / auf; nur diese Tasten ändern die Höhe |
+| Umschalt | 4× so schnell; Mausrad: Grundtempo |
+| F1–F6 | Kamerapunkte `uebersicht`, `haus_a`, `strasse`, `baeckerei`, `hof`, `treppenhaus` (senkrecht von oben); die Ziffern bleiben für den Zeitfaktor (3.3) frei |
+| Bild↓ / Bild↑ (oder V / R) | Stockwerk-Schnitt: alle → 3. OG → … → EG → Keller und zurück |
+| C | Decken und Dächer ein- und ausblenden |
+| M | Möbel ein- und ausblenden (ab 3.1b) |
+| N | Slot-Marker ein- und ausblenden (ab 3.1b) |
+| G | Kollider als Drahtgitter ein- und ausblenden (ab 3.1b) |
+
+Das Grundtempo ist 8 m/s. Über 12 m Höhe wächst es für W A S D mit der Höhe,
+höchstens auf das Vierfache ab 48 m: Aus der Übersicht ist man so in zwei
+Sekunden am anderen Ende des Viertels. Q und E bleiben beim Grundtempo.
+
+Optionen: `--cam NAME|x,y,z,yaw,pitch` (Meter, Grad; `yaw` 0° = Blick nach
+Norden), `--floor N|alle`, `--decken` (Decken und Dächer von Anfang an),
+`--size BxH`, `--msaa 1|4`, `--no-shadows`, `--frames N` (Mindestzahl Frames
+vor der Aufnahme, höchstens 10 000), `--keine-moebel`, `--slots`, `--kollider`,
+`--info` (siehe unten).
+
+**Aufnahme ohne Fenster** (Container, CI; Lavapipe aus `mesa-vulkan-drivers`):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --screenshot bild.png --cam uebersicht --size 1280x720
+```
+
+Die Pipelines werden immer synchron kompiliert, und die Aufnahme wartet, bis
+3 Frames lang keine Pipeline mehr aussteht. Exit-Code 3, wenn kein Bild
+geschrieben wurde (600 Frames über `--frames` hinaus, Render- oder
+Schreibfehler) oder wenn weniger als 10 % der Pixel etwas anderes als den
+Himmel zeigen (falsche Kamera oder falscher Schnitt; das Bild bleibt zur
+Ansicht liegen). Bei falschen Optionen Exit-Code 2. MSAA 8 wird abgelehnt,
+weil Lavapipe es nicht kann. Unter Lavapipe dauert ein Bild 2–3 s vom Start
+bis zur Datei.
+
+## `city_view`: Simulation, Zeitfaktor und Aufnahmeserie (ab 3.3)
+
+Die Ansicht lädt Content und Szenario wie `city_monitor` und rechnet die
+Simulation selbst (Notiz 0034). Ohne Optionen startet sie mit dem
+Mini-Viertel (Seed 1) am Dienstag (Tag 2) um 03:30 bei 5×, kurz bevor der
+Bäcker aufsteht; das Vorspulen dauert unter einer Sekunde.
+
+```bash
+cargo run --release -p city_view                                   # Di 03:30, 5×
+cargo run --release -p city_view -- --day 2 --at 04:45 --scale 1   # andere Startzeit, 1×
+cargo run --release -p city_view -- --cam folge:Peter_Schwarz      # dem Bäcker folgen
+cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
+```
+
+| Taste | Wirkung |
+| --- | --- |
+| 1 / 2 / 3 / 4 / 5 | Zeitfaktor 1× / 5× / 20× / 120× / Max (als `SetTimeScale`-Intent) |
+| Leertaste | Pause und weiter (kein Intent) |
+| L | Beschriftungen ein- und ausblenden (Bewohner und Möbel), auch Feld und Linie zum Bewohner im Blick (vorläufig, siehe unten) |
+| F | dem Bewohner unter dem Mauszeiger folgen; noch einmal oder neben allen: aufhören |
+| F1–F6, W A S D Q E | wie oben; beenden auch die Folgekamera |
+
+Beschriftungen sind auch durch Fenster zu lesen, durch Wände nicht (Issue #126).
+
+Weitere Optionen: `--content ORDNER`, `--scenario DATEI` (sonst Mini-Viertel
+mit Seed 1), `--day N` und `--at HH:MM[:SS]` oder `--tick N` (Startzeit),
+`--scale 1|5|20|120|max`, `--cam folge:NAME[@dx,dy,dz]` (NAME ist ein
+Vorname, `Vorname_Nachname` oder eine `AgentId`; bei gleichen Vornamen gilt
+die kleinste `AgentId`, die Beschriftung zeigt dann „Peter S.“). Damit bleibt der
+Schnitt bei `--floor` und den Bild-Tasten; in der Aufnahmeserie folgt er mit
+`auto` dem Agenten.
+
+**Folgen mit `F`:** Mauszeiger auf einen Bewohner, dann `F`. Die Kamera folgt ihm
+schräg von oben, und der Schnitt geht mit seinem Stockwerk; Bild↑/↓ wirken
+solange nicht. `F`, W A S D Q E und F1–F6 beenden es. Beim Folgen zählt der
+Mauszeiger nur bis 2 s nach seiner letzten Bewegung: Wer ihn auf einen anderen
+bewegt und gleich `F` drückt, folgt dem; danach gilt wieder der Verfolgte, und
+`F` beendet das Folgen, wer auch immer unter dem ruhenden Zeiger vorbeizieht.
+Fährt der Verfolgte mit der Tram oder arbeitet auswärts, bleibt die Kamera
+stehen, bis er zurück ist. Bei 1× geht er echte Wege (LOD 0), denn der Fokus
+liegt auf ihm; Zeigen allein ändert daran nichts. `F` senkte früher den Schnitt,
+das macht jetzt `V`. Vorläufig, Fragen an Peter: `V` als Ersatz, die 2 s und ob
+das Zeigen am Touchpad gut genug geht.
+
+Das Overlay oben links zeigt Wochentag, Uhrzeit, Zeitfaktor, Schnitt,
+sichtbare Bewohner, unterwegs, in der Außenwelt und Tick, dazu „LOD 0: n“,
+sobald Bewohner echte Wege gehen. Das tun sie bei 1× dort, wo der Beobachter
+hinsieht oder wen er verfolgt, und um den Spieler (Notiz 0040). Max rechnet
+je Frame höchstens 8 ms; nach einem Hänger werden mehr Ticks als 4 s
+Echtzeit beim gewählten Zeitfaktor je Frame verworfen.
+
+Die zweite Zeile nennt die Bildrate der letzten zehn Sekunden: „FPS 143,
+1-%-Tief 97 (10 s)“, also das Mittel und das Mittel der langsamsten 1 % aller
+Bilder, wie bei `--messen`. Sie wechselt zweimal je Sekunde. Dahinter stehen
+Festhänger, sobald es welche gibt: „Festhänger 2 · zuletzt Mira Yılmaz in Bäckerei
+EG, Mo 07:12“. Das sind Bewohner in LOD 0, die durch eine Wand gingen, versetzt
+wurden oder viel zu spät ankamen (Notiz 0042), gezählt seit dem Programmstart. In
+Aufnahmen fehlt diese Zeile.
+
+**Bewohner im Blick:** Wer unter dem Mauszeiger steht oder in First-Person im
+Fadenkreuz, den beschreibt ein Feld unten rechts; sonst gilt es dem Verfolgten.
+
+```text
+Peter Schwarz · Bäcker · LOD 0
+Backen (oven.bake) · unterwegs bis 04:57:14
+nächster Ort Treppenhaus 1. OG · Ziel Backstube EG
+```
+
+In Klammern steht die ID des Tasks. „höchstens bis“ heißt: So lange wartet er,
+dann gibt er auf. Es zählen nur Bewohner, die zu sehen sind; Wände, Decken und
+Türen verdecken, Möbel nicht. Aus der Ferne reicht knapp daneben; dann gilt, wer
+im Bild am nächsten am Zeiger ist. `L` schaltet Feld und Linie mit den Namen ab
+(vorläufig, Frage an Peter: oder nur die Namen?). In Aufnahmen fehlen beide, außer
+mit `--info`: Dann gelten sie dem Bewohner hinter `folge:` oder bei `fp:` dem in
+der Bildmitte. In der Messung zählt der Mauszeiger nicht, das Fadenkreuz schon.
+
+Dazu liegt sein Weg als Linie im Viertel, auch durch Wände und Böden zu sehen:
+kräftig bis zum Ende der laufenden Kante (in LOD 0 der echte Weg um die Möbel),
+blass die Kanten danach. Der blasse Teil ist nur ungefähr, denn die Simulation
+plant erst, wenn eine Kante beginnt. Vor der Tram und der Außenwelt endet die
+Linie. Vorläufig, Frage an Peter: Platz und Wortlaut des Felds, Farbe der Linie.
+
+**Aufnahmeserie** (Simulation steht zwischen den Bildern, jede Zeile setzt
+Zeit, Kamera und Schnitt):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --shots crates/city_view/shots/m3.txt --out bilder/
+```
+
+Format je Zeile: `Tag HH:MM[:SS] Kamera Stockwerk Datei.png`, `#` beginnt
+einen Kommentar. Kamera ist ein Kamerapunkt, `x,y,z,yaw,pitch`,
+`folge:NAME[@dx,dy,dz]` oder `fp:x,y,z,yaw,pitch` (Blick eines Spielers,
+siehe unten); Stockwerk ist `alle`, eine Zahl oder `auto` (nur
+mit `folge:`). Die Serie „Bäcker-Morgen“ (`shots/m3.txt`, 15 Bilder) dauert
+unter Lavapipe etwa 22 s. Exit-Code 3, wenn ein Bild fehlt oder fast nur
+Himmel zeigt oder der Bewohner hinter `folge:` zur Aufnahme unsichtbar ist
+(Außenwelt, Tram), Exit-Code 2 bei Fehlern in der Datei. Die Uhr steht
+während der Aufnahme: Vor jedem Bild rechnet die Simulation bis zur Zeit
+der Zeile, die Wanduhr spielt keine Rolle. Das Overlay zeigt dann die Zeit
+mit Sekunden. `--day`, `--at`, `--tick` und `--scale` gelten mit `--shots`
+nicht und werden abgelehnt.
+
+Die Zeile `lod0 NAME` hebt einen Bewohner für die ganze Serie in LOD 0
+(Issue #119): Er geht echte Wege, steht, sitzt oder liegt an den Slots. Das
+braucht das Feature `lod0-hook`, sonst endet die Serie mit Exit-Code 2. Ging
+ein Körper eine Ersatzstrecke oder wurde er umgesetzt, endet sie mit
+Exit-Code 3.
+„Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view --features lod0-hook -- --headless --shots crates/city_view/shots/m3-lod0.txt --out bilder/
+```
+
+**Lavapipe** (Container, 2026-12-21; Debug-Build, Abhängigkeiten mit
+`opt-level 3`, 1280 × 720, MSAA 4, Schatten an): etwa 90 ms je Frame in der
+Übersicht, 110 ms nah an der Bäckerei. Für echte GPUs sagt das nichts; die misst
+`--messen` (siehe unten).
+
+## `city_view`: First-Person (ab 3.7)
+
+`Tab` wechselt zwischen Beobachter und Spieler; `--fp` beginnt beim Spieler,
+im Treppenhaus von Haus A vor der Wohnungstür der Bruchbude, und bei 1×.
+Regeln und Kennwerte stehen in Notiz 0041.
+
+```bash
+cargo run --release -p city_view -- --fp                         # Di 03:30, 1×
+cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat Kundschaft
+```
+
+| Taste | Beobachter | First-Person |
+| --- | --- | --- |
+| Tab | zum Spieler (dort, wo er zuletzt stand; der Takt geht auf 1×) | zurück zur alten Kamera mit Schnitt, Decken, Möbeln und Folgeziel; der Takt bleibt |
+| Maus | mit rechter Taste umsehen | umsehen; nach `Esc` mit rechter Taste |
+| Pfeiltasten | umsehen | umsehen, auch im Gehen und bei freier Maus; der Zeitraffer läuft weiter |
+| W A S D | waagerecht über das Viertel | gehen (1,5 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
+| Umschalt | schneller fliegen | rennen (doppelt so schnell) |
+| Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
+| 1–5, Leertaste, L, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
+| X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
+| K | – | Zugangssperren an und aus |
+| Q E, Mausrad, F1–F6, Bild↑/↓ (V R), F, C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
+
+**Wechsel des Zeitfaktors:** Wer etwas tut, bleibt bei jedem Zeitfaktor an seinem
+Platz. Wer im Zeitraffer ankommt oder losgeht, gleitet kurz zwischen Platz und
+Weg; bei 120× springt er.
+
+**Am Laptop ohne Maus:** Viele Systeme sperren das Touchpad, solange man tippt.
+Dann mit W A S D gehen und mit den Pfeiltasten umsehen; beides geht zugleich, zu
+Fuß und im Flug. In der Folgekamera wirkt Umsehen nicht, weder mit den Pfeilen
+noch mit der rechten Maustaste; erst W A S D Q E lösen die Kamera.
+
+`--fp` gilt nicht mit `--headless`, `--screenshot`, `--shots`, `--cam`,
+`--floor` und einem anderen `--scale` als 1. Für Bilder aus Augenhöhe gibt es
+in Serien die Kamera `fp:x,y,z,yaw,pitch` mit dem **Fußpunkt** des Spielers:
+
+```text
+2 07:05 fp:11.3,0,-8.5,-90,0 alle start.png
+```
+
+**Fadenkreuz:** Der Punkt in der Bildmitte wird heller, wenn er ein Möbel oder eine
+gesperrte Tür trifft (bis 2 m). Durch Wände und Türblätter geht der Blick nicht,
+auch nicht durch Fenster: Der Kollider ist dort eine volle Wand. Beschriftungen
+dahinter sind trotzdem zu lesen. Am Möbel stehen unter dem Punkt Name und
+Interaktionen, grau mit „ab M4“: Ausführen lassen sie sich noch nicht. An der Tür
+steht „Abgeschlossen“. In Pause und Zeitraffer geht das weiter, im Beobachter gibt
+es keinen Punkt.
+
+**Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
+Letzten zu, auch für Bewohner und in der Beobachteransicht. Beim Start mit `--fp`
+und in Bildern mit `fp:…` steht die Tür vor dem Spieler deshalb schon offen.
+Ohne Sperren ist keine Tür verschlossen, auch die Bäckerei nachts nicht.
+
+**Sperren** (`--locks` oder Taste `K`, Notiz 0043): Der Spieler kommt dann nur noch
+hinein, wo der Haushalt der Bruchbude hinein darf. Fremde Wohnungen und Räume für
+Personal sind zu, Läden nach Öffnungszeit; an der Tür steht „Abgeschlossen“, auch
+wenn ihr Blatt noch offen ist, weil gerade jemand hindurchging.
+Hinaus geht es immer. Wer beim Einschalten in einer Tür steht, kommt noch vor und
+zurück, sie schließt erst hinter ihm. Bewohner gehen weiter überall durch, wo sie
+dürfen. `--locks` gilt nicht mit `--headless`, `--screenshot` und `--shots`, wohl
+aber mit `--record`; Sperren stehen nicht in der Aufnahme und stören das
+Nachspielen nicht.
+
+```bash
+cargo run --release -p city_view -- --fp --locks --day 2 --at 07:30   # Bäckerei offen, Kiosk zu
+```
+
+Kann das Fenstersystem den Zeiger nicht festhalten, steht eine Warnung im Log.
+Ein Klick ins Fenster versucht es erneut; bis dahin dreht sich die Ansicht mit
+gedrückter rechter Maustaste. Unter X11 kann das beim Start mit `--fp` vorkommen,
+solange das Fenster noch nicht zu sehen ist.
+
+## `city_view`: Fahrt aufzeichnen und nachspielen (ab 3.7)
+
+`--record DATEI` schreibt alle Eingaben und regelmäßig einen Hash der Simulation
+auf. Den Befehl zum Nachspielen druckt das Spiel beim Beenden:
+
+```bash
+cargo run --release -p city_view -- --fp --day 2 --at 04:40 --record replays/gate.jsonl
+cargo run --release -p city_headless -- --replay 'replays/gate.jsonl'
+```
+
+- Exit-Code 0 beim Nachspielen heißt: alle Hashes gleich. Das gilt nur mit
+  demselben Stand des Repositorys und unverändertem `content/`; am besten
+  `git rev-parse --short HEAD` mit notieren.
+- Fenster schließen oder Strg+C beenden die Aufnahme vollständig (Strg+C mit
+  Exit-Code 1). Nach `kill` oder einem Absturz reicht die Datei bis zum letzten
+  regelmäßigen Hash, bei 1× fehlen höchstens 50 s (mit `--x1 20` 60 s).
+- Eine vorhandene Datei bleibt unberührt, der Start endet dann mit Exit-Code 2.
+  Kommt das Fenster gar nicht erst auf, bleibt eine kurze Datei liegen: löschen
+  oder einen anderen Namen nehmen.
+- `--record` gilt nicht mit `--headless`, `--screenshot` und `--shots` und nicht
+  für Szenarien mit Kopien des Viertels.
+- Der Ordner `replays/` steht in `.gitignore`.
+
+## `city_view`: Tempo vergleichen (`--x1`)
+
+Für die Entscheidung über den Zeitfaktor bei 1× (Notiz 0038). `--x1 20`, `24`
+oder `30` stellt 1:10, 1:12 oder 1:15 ein, die Taste `X` schaltet unterwegs zur
+nächsten Stufe. Bewohner und Spieler gehen dann 1,25, 1,5 oder 1,875 m/s. Das
+Overlay nennt die Stufe: „1× = 1:10, 1,25 m/s“. Ohne `--x1` tut `X` nichts.
+In der Pause und bei 5× bis Max wirkt `X` auch, aber erst, wenn 1× wieder läuft.
+Bei 5× bis Max nennt nur das Log die neue Stufe, das Overlay nicht.
+`--x1` gilt nicht mit `--headless`, `--screenshot` und `--shots`, wohl aber mit
+`--record`.
+
+**Szene:** Dienstag ab 07:33, Seed 1. In Spielzeit läuft sie in allen drei
+Stufen gleich ab. „Links“ und „rechts“ gelten mit Blick aus der Haustür von
+Haus A.
+
+| Uhr | Was passiert |
+| --- | --- |
+| 07:33:00 | Start im Treppenhaus. Wer sofort losgeht, ist um 07:34:20 an der Haustür und um 07:35:55 auf dem Gehweg gegenüber |
+| 07:34–07:37 | Ingrid kommt auf dem Gehweg gegenüber von links und geht zur Bäckerei. Piotr geht vom Haus aus vorweg über die Straße, dann ihr entgegen nach links |
+| 07:36–07:38:30 | Monika geht denselben Weg wie Ingrid, um 07:37 ist sie 6 m links von der Haustür: **neben ihr hergehen** |
+| 07:39–07:40 | Ingrid bezahlt |
+| 07:40–07:40:50 | Monika bezahlt |
+| 07:41:40–07:49 | Anna kommt aus Haus A und geht auf dem Gehweg gegenüber nach links zur Haltestelle |
+
+**1. Dreimal dieselbe Szene,** bis Monika bezahlt hat (47, 39 und 31 s):
+
+```bash
+cargo build --release -p city_view
+cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 24   # zuerst das Bekannte
+cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 20
+cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 30
+```
+
+Weg: von der Wohnungstür wegdrehen, durch den Flur zur Haustür (die Treppe
+bleibt links) und geradeaus über die Straße. Auf dem Gehweg links Monika
+entgegen, mit ihr nach rechts und durch die **rechte** Bäckereitür bis vor die
+Theke. Die linke Tür führt in die Backstube.
+
+**2. Direkt umschalten:** Im letzten Fenster um 07:42 hinausgehen, neben Anna zur
+Haltestelle (rund 45 m) und alle paar Sekunden `X` drücken. Einmal rennen, einmal
+eine Treppe gehen.
+
+**3. Von außen:** `Tab`, `F4` (Kamera Bäckerei), wieder `X`.
+
+Worauf achten:
+
+- **Mein Tempo:** zäh, natürlich oder gehetzt?
+- **Die anderen:** Schlendern, gehen oder hasten sie? Ihr Tempo schwankt je
+  Wegstück, Monika geht die letzten 12 m vor dem Laden ein Fünftel schneller. Also
+  dieselbe Person auf demselben Stück in drei Stufen vergleichen.
+- **Kasse:** Kann man dem Bezahlen folgen?
+- **Drinnen:** Trifft man bei 1:15 Türen und Treppen noch, auch rennend? Rennend
+  rutscht man dort weiter, bis man steht: rund 0,6 m statt 0,4 m bei 1:12. Das
+  liegt am eigenen Tempo, nicht an der Uhr (Notiz 0038, Frage 1).
+- **Nur rechenbar:** Der Spieltag dauert 2,4, 2,0 oder 1,6 Stunden.
+
+Der Vergleich braucht eine flüssige Anzeige: Unter 4 Bildern je Sekunde bleibt
+der Spieler hinter der Uhr und den Bewohnern zurück.
+
+Beim Betreten der Bäckerei können Untätige bis zu 1 m zur Seite rücken. Das
+liegt an ihrem Abstand in LOD 0 (Notiz 0042), nicht an der Stufe.
+
+## `city_view`: Bildrate messen (`--messen`)
+
+```bash
+cargo build --release -p city_view --features lod0-hook
+cargo run --release -p city_view --features lod0-hook -- --messen
+```
+
+Fünf Szenen laufen von selbst nacheinander, je 60 s, zusammen etwa sechs
+Minuten. Danach steht die Tabelle im Terminal und in `reports/m3-<commit>.md`
+(nicht im Repository). Ein zweiter Lauf legt eine neue Datei daneben.
+
+**Vorher:** Netzteil anschließen, andere Programme schließen. In den
+Energieeinstellungen Abschalten, Abdunkeln und Sperren des Bildschirms auf
+mindestens zehn Minuten stellen: Das Programm verhindert es nicht, und die
+gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
+
+| Szene | Start (Dienstag) | Tempo | zählt fürs Gate |
+| --- | --- | --- | --- |
+| Treppenhaus Haus A, First-Person, Blick aus der Ecke an der Hoftür auf Treppe und Flur | 04:49 | 1× | ja |
+| Bäckerei zur Öffnung, Schnitt EG | 06:58 | 1× | ja |
+| Übersicht | 07:00 | 5× | ja |
+| Übersicht | 07:00 | Max | ja |
+| Übersicht, alle Bewohner in LOD 0 | 07:00 | 1× | nein, zur Information |
+
+- **Ziel:** 1-%-Tief mindestens 55 FPS in den vier Gate-Szenen. Das 1-%-Tief ist
+  das Mittel der langsamsten 1 % aller Bilder.
+- **Bedingungen:** Release, mindestens 1920 × 1080, MSAA 4, Schatten, volle 60 s.
+  Weicht etwas davon ab, steht „zählt nicht“ in der Tabelle. Ohne `--size` läuft
+  die Messung im Vollbild in nativer Auflösung, auch ohne Fokus ungedrosselt.
+- **VSync** ist nur als „aus“ angefordert. Bevy sagt nicht, ob der Treiber das
+  kann. Kann er es nicht, werden die Zahlen schlechter, nie besser. Die Tabelle
+  vermerkt dann „am Bildtakt begrenzt“, wenn das Mittel an der Bildwiederholrate
+  liegt und diese bekannt ist.
+- `--size 1920x1080` misst in einem Fenster mit so vielen echten Pixeln, für
+  den Fall, dass die native Auflösung zu viel ist.
+- `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1` und `--no-shadows` gehen
+  zur Fehlersuche. Alle anderen Optionen lehnt `--messen` ab.
+- **Fokus:** Die Spielzeit steht, bis das Fenster den Fokus hat. Bekommt es ihn in
+  10 s nicht, läuft die Messung trotzdem, mit Vermerk im Ergebnis. Hatte es ihn
+  und verliert ihn, ist die Szene ungültig; nur vor dem Messfenster darf er
+  binnen 10 s zurückkommen, dann beginnt sie von vorn.
+- **Verdeckte Fenster** meldet nur X11 selbst. Unter Wayland und Windows fällt es
+  nur auf, wenn dabei der Fokus verloren geht. Steht im Ergebnis „ohne Fokus
+  gemessen“, lag das Fenster vielleicht hinter einem anderen.
+- **Abbruch:** `Esc` oder das Schließen des Fensters beendet die ganze Messung; die
+  Tabelle zeigt, was schon gemessen ist. Strg+C im Terminal beendet sie ohne
+  Tabelle. Andere Tasten und die Maus wirken nicht.
+- Stürzt eine Szene ab, laufen die übrigen weiter. Die Meldung steht im Terminal,
+  in der Tabelle „nicht gemessen“.
+- Exit-Code 0, wenn alle Gate-Szenen gültig gemessen sind, auch bei verfehltem
+  Ziel, sonst 1.
+- Ohne das Feature `lod0-hook` entfällt nur die letzte Szene.
+- Die Tabelle nennt Grafikkarte und Treiber, aber weder Rechner noch Nutzer noch
+  Pfade.
+
+## `city_view`: Möbel, Slot-Marker und Kollider (ab 3.1b)
+
+Die Möbel kommen aus der automatischen Platzierung in `city_graybox`
+(Notiz 0035): je Objekt ein Quader in der Farbe seiner Möbelart (Schlafen,
+Sanitär, Küche, Sitzen, Laden, Heizung, Straße) mit einer dunklen Leiste oben
+an der Vorderseite. Quader, in denen jemand aufrecht steht (Dusche,
+Haltestellendach), sind durchscheinend (Notiz 0037). Die Möbel folgen dem
+Stockwerk-Schnitt; in der Nähe (bis 15 m) steht der Name des Objekttyps
+darüber, geschaltet mit Taste `L`. Eine Möbel-Beschriftung, die die eines Bewohners überdecken würde, entfällt;
+Punktobjekte ohne Quader (Warteschlange) sind nur mit den Slot-Markern
+beschriftet.
+
+| Taste | Schalter | Wirkung |
+| --- | --- | --- |
+| M | `--keine-moebel` | Möbel und ihre Beschriftungen aus- und einblenden (Standard: an) |
+| N | `--slots` | Slot-Marker: flache Platte mit Nase in Blickrichtung, grau = alle, blau = Personal, grün = Kundschaft; Slots auf einem Objekt (Bett, Sofa) sitzen auf seiner Oberkante (Standard: aus) |
+| G | `--kollider` | statische Kollider als Drahtgitter (Avian), nur für die Stockwerke, die der Schnitt zeigt; Treppen als Rampen, Fenster als volle Wand (Standard: aus) |
+
+Die Schalter gelten auch für Aufnahmen und Serien. Die Serie „Möbel“
+(`shots/moebel.txt`, 11 Bilder: Übersicht, Haus A bis EG, 1. und 2. OG,
+Bäckerwohnung A5 von oben, Bäckerei und Kiosk von oben, Haltestelle,
+Treppenhaus A):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --shots crates/city_view/shots/moebel.txt --out bilder/ --slots
+```

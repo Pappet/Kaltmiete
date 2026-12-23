@@ -12,9 +12,15 @@ Der vollständige Plan liegt in [`docs/projektplan.md`](docs/projektplan.md).
 
 ## Stand
 
-**Phase 0 – Fundament und Spikes.** Der Weg zum MVP steht in
-[`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md). Der Workspace mit allen Crates steht als
-Gerüst, CI ist eingerichtet. Offen sind die Spikes (siehe [`spikes/`](spikes/README.md)).
+**M2 – Wirtschaft und Verfall** in Arbeit. M0 ist abgeschlossen, das
+Headless-Viertel (M1) läuft mit 30 Bewohnern; offen sind dort die
+Monitor-Abnahme (#16) und das Tracy-Profiling (#42). In M2 sind Einkauf,
+Betriebe, Haushalt/Tafel und Mängel umgesetzt; Mietverträge, Zufriedenheit und
+Status-Effekte folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
+Mini-Viertel als Graubox mit Möbeln, in der die Bewohner als beschriftete Kapseln ihren
+Tag leben, mit Zeitfaktor, Beobachter- und Folgekamera und Aufnahmeserie
+„Bäcker-Morgen“ (3.3; Start und Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und Fortschritt:
+[`docs/umsetzungsplan-mvp.md`](docs/umsetzungsplan-mvp.md).
 
 ## Aufbau
 
@@ -23,7 +29,10 @@ crates/
   city_core          IDs, SimTime, Kalender, Bedingungen, Effekte
   city_content       RON-Definitionen laden, Registry, Validierung
   city_nav           Ortsgraph, Wegesuche, Trait NavBackend
+  city_nav_grid      Raster-Navigation je Ort hinter NavBackend (Notiz 0036)
   city_sim           Simulation mit bevy_ecs – headless, deterministisch
+  city_graybox       Graubox-Geometrie des Viertels (Boxen, Treppen)
+  city_scene         Darstellungsmodell: Kapsel-Posen, Beschriftung (LOD 2)
   city_save          Speicherstände (MessagePack + zstd), Replays
   city_physics       Adapter für Avian 3D
   city_tools_common  SPECTRUM-Look für die egui-Tools
@@ -45,21 +54,78 @@ spikes/              Phase-0-Prototypen
 
 ## Loslegen
 
-Voraussetzungen: Rust stable (≥ 1.97.1). Unter Linux zusätzlich
-`pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`.
+Voraussetzungen: Rust stable (≥ 1.97.1). Unter Linux zusätzlich die
+Entwicklerpakete für Audio, udev, Wayland und xkbcommon:
+
+- Debian/Ubuntu: `pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev`
+- Fedora: `pkgconf-pkg-config alsa-lib-devel systemd-devel wayland-devel libxkbcommon-devel`
+
+Geprüfte Plattformen stehen in [`docs/compat.md`](docs/compat.md).
 
 ```bash
 cargo test --workspace                       # alle Tests
 cargo run -p city_headless -- --days 7       # Mini-Viertel 7 Spieltage headless, Hash pro Tag
 cargo run -p city_headless -- --check-determinism --days 3
+cargo run -p city_headless -- --days 3 --nav grid  # mit Raster-Navigation, gleiche Hashes
+cargo run --release -p city_headless -- --replay fahrt.jsonl  # Intent-Protokoll nachrechnen, Hashes vergleichen
 cargo run -p city_monitor                    # Viertel-Monitor mit eingebetteter Simulation
-cargo run -p city_view                       # 3D-Testszene (Gehweg + Theke)
+cargo run --release -p city_view             # Mini-Viertel in 3D ab Di 03:30, Tasten: docs/compat.md
+cargo run --release -p city_view -- --fp --record fahrt.jsonl  # zu Fuß, Fahrt für --replay aufzeichnen
+cargo run --release -p city_view --features lod0-hook -- --messen  # Bildrate in fünf Szenen, 6 Minuten
 cargo bench -p city_sim                      # Schedule-Overhead und Ereignissprung
 ./scripts/check-sim-deps.sh                  # Abhängigkeitsregel prüfen
 ```
 
 Programme aus dem Repository-Wurzelverzeichnis starten, damit `content/`
 gefunden wird.
+
+`--replay` nimmt Szenario, Seed und Navigation aus dem Protokoll; daneben ist nur
+`--content` erlaubt. Exit-Code 0: alle Hashes gleich, 1: erste Abweichung, 2:
+falscher Aufruf, unlesbares Protokoll, anderer Content oder kein Hash (Notiz
+0040). Protokolle schreibt `city_view --record` (Notiz 0041).
+
+## Szenarien
+
+Szenarien liegen in [`scenarios/`](scenarios/) (Format `ScenarioDef` in
+`city_content`, siehe [`content/README.md`](content/README.md)). Sie wählen
+Viertel, Seed und Dauer, können Wohnungen, Objekte und Eigentümer-Politik
+überschreiben und legen Erwartungen fest, die `city_headless` prüft
+(Exit-Code 1 bei einem Verstoß).
+
+```bash
+cargo run --release -p city_headless -- --scenario scenarios/mini_7_tage.ron --report csv
+cargo run --release -p city_headless -- --scenario scenarios/maengel_7_tage.ron --seed 7 --check-determinism
+```
+
+Ein Szenario kann auch Eingaben zu festen Zeiten enthalten: einen Fokus, um den
+die Bewohner bei 1× echte Wege gehen (LOD 0, Notiz 0040), und Wechsel des
+Zeitfaktors. `at` ist Spieltag ab 1 und Uhrzeit, `place` der Schlüssel eines Orts.
+Der Fokus braucht `--nav grid`. Auch `city_monitor` wendet diese Eingaben an,
+`city_view` nicht. Von den Szenarien unten hat nur `lod0_3_tage` welche.
+
+```ron
+Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
+    Focus(at: "2 04:00", place: "a_flat_5_living"),
+    TimeScale(at: "2 05:30", scale: X5),
+    TimeScale(at: "2 06:00", scale: X1),
+])
+```
+
+| Szenario | Tage | Zweck | In CI |
+| --- | --- | --- | --- |
+| `mini_7_tage` | 7 | Grundlinie des Mini-Viertels: feste Erwartungen der Phase-1- und M2-Systeme | ja |
+| `last_300` | 14 | Lasttest: zehn Kopien des Mini-Viertels, 300 Bewohner, `--perf days` (Notiz 0032) | nur geladen (Unit-Test) |
+| `ohne_geld_14_tage` | 14 | Zwei Haushalte ohne Geld: Tafel, Sozialleistung, Einkauf (#52, Notiz 0027) | Release-Test `ohne_geld`, Seeds 1–3 |
+| `maengel_7_tage` | 7 | Drei Ausfälle ab Start (Hahn, Bett, Heizung), Meldung, Auftrag, Reparatur, `RepairTime(72)` (#54, Notiz 0028) | ja, mit Determinismus-Prüfung |
+| `maengel_14_tage` | 14 | Ausfälle aus Verschleiß und Würfen bei abgenutzten Startwerten, mindestens ein Auftrag je Seed (#54) | ja, mit Determinismus-Prüfung |
+| `heizung_reparatur` | 2 | Heizung ab Start kaputt, Eigentümer „gewissenhaft“, `RepairTime(24)` (#54) | ja |
+| `lod0_3_tage` | 3 | Der Fokus zieht jede halbe Stunde weiter, durch alle Häuser und Außenorte: Kein Körper geht durch Wände, springt oder kommt viel zu spät, und an jedem Tag gehen genug (`NoStuckBodies`); kein Ziel ist unerreichbar (`NoUnreachable`). Nur mit `--nav grid`. Versetzte Ziele (`lod0_versetzt`) nennt der Report nur, rot macht sie der Release-Test (#121, Notiz 0042) | ja, mit Determinismus-Prüfung; Release-Test `lod0_3_tage`, Seeds 1–3 |
+| `baeckerei_ohne_personal` | 2 | Absichtlich kaputt: Die Bäckerei öffnet nicht, der Runner meldet den Verstoß lesbar und endet mit Exit-Code 1 (#14) | Unit-Test |
+
+Die drei Mängel-Szenarien prüft zusätzlich der Release-Test `maengel` auf den
+Seeds 1–3 (`cargo test --release -p city_headless --test maengel`).
+Abgenutzte Startwerte stehen nur in `maengel_14_tage`; `mini_7_tage` bleibt
+die Grundlinie für Messungen über die Seeds 1–36.
 
 ## Arbeitsweise
 

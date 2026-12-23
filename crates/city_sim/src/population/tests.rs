@@ -72,7 +72,7 @@ fn same_seed_gives_the_snapshot_resident_list() {
         "2559572228 c_flat_2 unemployed Emre Jovanović Male 62",
         "3070908836 a_flat_5 baker Peter Schwarz Male 42",
         "3070909275 a_flat_5 commuter Elif Schwarz Female 41",
-        "3070896962 a_flat_5 unemployed Florian Schwarz Male 25",
+        "3070896962 a_flat_5 craftsman Florian Schwarz Male 56",
         "3070896369 a_flat_5 unemployed Petra Schwarz Female 54",
         "2311341299 a_flat_4 unemployed Jasmin Zimmermann Female 47",
         "3959693304 a_flat_1 commuter Piotr Schulz Male 41",
@@ -326,6 +326,7 @@ fn adding_content_keeps_other_ids() {
             object_type: "sofa".into(),
             condition: None,
             broken: None,
+            pose: None,
         });
         let unit = def
             .buildings
@@ -1090,6 +1091,85 @@ fn everyone_showers_daily_but_not_twice_in_a_row() {
     });
 }
 
+/// Issue #54 (Nachtrag zu Notiz 0022): Die Weckschwelle für Hygiene in
+/// `bed.sleep` ist die Schwelle der Notdusche. Läge sie höher, legte sich der
+/// Geweckte gleich wieder hin (Planstrafe), und der Weckreiz feuerte erneut.
+#[test]
+fn hygiene_wake_matches_night_floor() {
+    let reg =
+        Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    let sleeping: Vec<_> = reg
+        .interactions
+        .values()
+        .filter(|i| i.tags.iter().any(|t| t == crate::day_plan::SLEEP_TAG))
+        .collect();
+    assert!(!sleeping.is_empty());
+    for i in sleeping {
+        assert_eq!(
+            i.wake_below.get("hygiene").copied(),
+            Some(crate::ai::NIGHT_HYGIENE_FLOOR),
+            "{}",
+            i.id
+        );
+    }
+}
+
+/// Issue #54 (Nachtrag zu Notiz 0022): Wer ohne Dusche mit wenig Hygiene ins
+/// Bett geht, wacht in der Schlafenszeit bei Hygiene unter 10 auf, duscht
+/// trotz harter Planstrafe und schläft weiter. Die Strähne unter 10 bleibt
+/// kurz, weit unter den 120 Minuten von `CriticalNeeds`.
+#[test]
+fn low_hygiene_wakes_sleeper_for_night_shower() {
+    for seed in 1..=3 {
+        let (_, mut sim) = populated(seed);
+        let (agent, e) = sim
+            .world()
+            .resource::<AgentIndex>()
+            .0
+            .iter()
+            .map(|(&id, &e)| (id, e))
+            .find(|&(_, e)| sim.world().get::<Role>(e).unwrap().role_id == "retiree")
+            .unwrap();
+        // Müde und ungewaschen: Hygiene 18 fällt mit 3 je Stunde gegen 02:40
+        // unter 10.
+        crate::test_support::set_needs(&mut sim, e, &[("energy", 10.0), ("hygiene", 18.0)]);
+        crate::test_support::decide_now(&mut sim, e);
+        assert_eq!(
+            crate::test_support::chosen(&sim, e).map(|t| t.task_id),
+            Some("bed.sleep".to_owned()),
+            "Seed {seed}"
+        );
+        let mut streak = 0;
+        let mut longest = 0;
+        let mut started: Vec<(SimTime, String)> = Vec::new();
+        while sim.now() < SimTime::at(0, 6, 0) {
+            sim.run_until(sim.now() + 10 * SimTime::TICKS_PER_MINUTE, true);
+            for ev in sim.drain_task_events() {
+                if ev.agent == agent && matches!(ev.kind, TaskEventKind::Started { .. }) {
+                    started.push((ev.at, ev.task_id));
+                }
+            }
+            let hygiene = sim.needs_now(e).unwrap().values["hygiene"];
+            streak = if hygiene < 10.0 { streak + 10 } else { 0 };
+            longest = longest.max(streak);
+        }
+        let shower = started
+            .iter()
+            .position(|(_, t)| t == "shower.use")
+            .unwrap_or_else(|| panic!("Seed {seed}: keine Notdusche: {started:?}"));
+        let at = started[shower].0;
+        assert!(
+            at > SimTime::at(0, 2, 0) && at < SimTime::at(0, 4, 0),
+            "Seed {seed}: {started:?}"
+        );
+        assert!(longest <= 30, "Seed {seed}: {longest} min unter 10");
+        assert!(
+            started[shower..].iter().any(|(_, t)| t == "bed.sleep"),
+            "Seed {seed}: danach wieder ins Bett: {started:?}"
+        );
+    }
+}
+
 /// Issue #46 (Notiz 0017): Wer eine Wohnung hat, schläft und wäscht sich nicht
 /// in der Notunterkunft (Seeds 1–3, sieben Tage, alle Bewohner).
 #[test]
@@ -1236,11 +1316,14 @@ fn nobody_repeats_a_meal_while_fed() {
 /// von drinnen, also bis Ladenschluss, `CustomerHoursView::admits`). Sieben
 /// Tage, alle 5 Minuten. Seeds 4, 7 und 13: Ohne die Sperre in `score_agent`
 /// isst dort Personal mit eigener Ware am Stehtisch des eigenen, geschlossenen
-/// Ladens (`food.eat_out`; Seed 4 Tag 2 07:38, Seed 7 Tag 6 18:53, Seed 13
-/// Tag 6 07:18, gezählt ab Tag 1), und der Test ist rot. Die Seeds hängen am
-/// Ablauf: Nach einer Änderung an der Aktionswahl ist die Rot-Probe zu
-/// wiederholen (vor E1 B waren es die Seeds 16, 26, 28 und 31). Die Abnahme
-/// tragen die Einheitstests in `ai`, `tasks` und `business`.
+/// Ladens (`food.eat_out`), und der Test ist rot. Gefunden wurde das auf den
+/// Seeds 4 (Tag 2 07:38), 7 (Tag 6 18:53) und 13 (Tag 6 07:18, gezählt ab
+/// Tag 1). Rot-Probe zu #115 (Seeds 1–36): Auf dem Stand davor wurde kein
+/// Seed mehr rot, seit #115 (Wegkosten, Wasser und Toilette im Kiosk-Lager)
+/// nur Seed 7 (Tag 2 07:14, ein Verkäufer). Die Seeds hängen am Ablauf: Nach
+/// einer Änderung an der Aktionswahl ist die Rot-Probe zu wiederholen (vor
+/// E1 B waren es die Seeds 16, 26, 28 und 31). Die Abnahme tragen die
+/// Einheitstests in `ai`, `tasks` und `business`.
 #[test]
 fn staff_uses_no_customer_slot_outside_customer_hours() {
     use crate::business::CustomerHoursView;
@@ -1435,19 +1518,37 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             .filter(|id| id.as_str() != "foodbank.take")
             // Reparaturen (Issue #54) laufen nur als Schritt von `craft.job`
             // (`MayModify`, kein impliziter Kandidat); in `mini_7_tage` fällt
-            // nichts aus, und bis 2.8b gibt es keinen Handwerker.
+            // nichts aus.
             .filter(|id| !crate::ai::modifies_object(&reg.interactions[id.as_str()]))
+            // Vorbereiten und Abschluss eines Auftrags (Issue #54) werben mit
+            // nichts (`advertises: {}`, Score höchstens 0) und laufen nur als
+            // Schritte von `craft.job`. Ohne Ausfall in `mini_7_tage` gibt es
+            // keinen Auftrag; die Werkbank trägt dort nur die Bereitschaft.
+            // Den Ausschluss prüft `craft::tests::prepare_and_report_are_never_chosen_alone`.
+            .filter(|id| !["craft.prepare", "craft.report"].contains(&id.as_str()))
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft
         // an der Interaktion). `goods.take_*` gibt es seit #49 nur als
         // Schritt (nur NPCs in Tasks, kein impliziter Kandidat).
         let mut started: BTreeSet<String> = BTreeSet::new();
+        // Die Werkbank hat einen Slot ohne Bindung (`binding: Any`); die
+        // Bereitschaft wählt trotzdem nur der Handwerker (Pflicht seiner
+        // Rolle, Ort in der Außenwelt).
+        let craftsmen = sim
+            .world()
+            .resource::<crate::craft::CraftCatalog>()
+            .staff_of("mini")
+            .to_vec();
+        assert_eq!(craftsmen.len(), 1);
         for day in 1..=7 {
             sim.run_until(SimTime::at(day, 0, 0), true);
             for ev in sim.drain_task_events() {
                 match ev.kind {
                     TaskEventKind::Started { .. } => {
+                        if ev.task_id.starts_with("craft.") {
+                            assert!(craftsmen.contains(&ev.agent), "Seed {seed}: {ev:?}");
+                        }
                         started.insert(ev.task_id.clone());
                     }
                     TaskEventKind::Arrived { .. } => {

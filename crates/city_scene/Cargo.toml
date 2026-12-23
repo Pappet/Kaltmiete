@@ -1,0 +1,25 @@
+[package]
+name = "city_scene"
+description = "Darstellungsmodell in LOD 2: Pose, Farbe und Beschriftung der Kapseln aus dem Simulationszustand"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# WICHTIG: Niemals `bevy`, `egui`, `winit`, `wgpu` oder `avian3d` hier
+# eintragen. scripts/check-sim-deps.sh prüft das in CI.
+[dependencies]
+city_core.workspace = true
+city_content.workspace = true
+city_nav.workspace = true
+city_graybox.workspace = true
+city_sim.workspace = true
+
+[dev-dependencies]
+city_nav_grid.workspace = true
+# Testhilfe: Agenten in LOD 0 heben (`SimWorld::set_full_for_test`).
+city_sim = { workspace = true, features = ["test-hooks"] }
+
+[lints]
+workspace = true

@@ -2,6 +2,7 @@ use crate::ai::{
     DecisionLog, DecisionLogging, KnownPlaces, Location, NeedCurves, Personality, PlaceIndex,
     decide_actions, hash_ai_state,
 };
+use crate::body::{Body, hash_body};
 use crate::climate::{ClimateRules, RoomClimate, hash_climate, update_climate};
 use crate::components::{Agent, Needs};
 use crate::day_plan::{
@@ -18,6 +19,8 @@ use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_t
 use crate::goods::{GoodsCatalog, GoodsRules, Items};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::joint::{Joints, QueueRules};
+use crate::nav::lod::{LodStats, assign_lod, lod0_active};
+use crate::nav::{FullCount, Nav, NavSetupError, NavStats, advance_bodies};
 use crate::needs::{NeedRates, agent_rates, needs_at};
 use crate::objects::{
     ActiveInteraction, InteractionError, InteractionSchedule, ObjectCatalog, ObjectIndex,
@@ -32,14 +35,17 @@ use crate::population::{
 use crate::queues::{Queues, settle_queues};
 use crate::reservations::Reservations;
 use crate::scheduler::{
-    AgentIndex, AgentRng, DueAgents, SimLod, WakeCounter, WakeQueue, WakeStats, hash_agent,
-    initial_wake, next_periodic_tick, wake_agents,
+    AgentIndex, AgentRng, DueAgents, LodLevel, SimLod, WakeCounter, WakeQueue, WakeStats,
+    hash_agent, initial_wake, next_periodic_tick, wake_agents,
 };
 use crate::tasks::{TaskCatalog, TaskPenalties};
 use bevy_ecs::prelude::*;
 use city_content::Registry;
 use city_core::{AgentId, FlowCategory, HouseholdId, Intent, ObjectId, PlaceId, SimTime};
+use city_nav::NavBackend;
+use city_nav::geometry::NavGeometry;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Aktuelle Spielzeit. Nur `SimWorld` verändert sie.
 #[derive(Resource, Clone, Copy, Debug, Default)]
@@ -89,6 +95,11 @@ impl SimWorld {
         world.insert_resource(WakeQueue::default());
         world.insert_resource(AgentIndex::default());
         world.insert_resource(DueAgents::default());
+        // Körper in LOD 0 (Issue #119), beide abgeleitet; die Navigation
+        // selbst kommt mit `set_nav`.
+        world.insert_resource(FullCount::default());
+        world.insert_resource(NavStats::default());
+        world.insert_resource(LodStats::default());
         world.insert_resource(WakeCounter::default());
         world.insert_resource(RoleCatalog::from_registry(registry));
         world.insert_resource(DayPlanTracker::default());
@@ -172,18 +183,23 @@ impl SimWorld {
             )
                 .chain(),
         );
-        schedule.add_systems(apply_intents.in_set(SimSet::Intents));
+        // Die LOD-Zuweisung liest nur Intents und den Zustand am Tickbeginn
+        // (Issue #120); ein Ortswechsel in der Ausführung wirkt im nächsten
+        // Tick.
+        schedule.add_systems((apply_intents, assign_lod).chain().in_set(SimSet::Intents));
         schedule.add_systems(wake_agents.in_set(SimSet::Wake));
         schedule.add_systems(decide_actions.in_set(SimSet::Decide));
         schedule.add_systems(
             // Die Sammelstelle der Warteschlangen schließt die Ausführung ab
             // (Issue #48): Ankünfte aus allen drei Pfaden (Aktionswahl,
             // Ankunft, Ende einer Interaktion) werden gemeinsam eingereiht.
+            // Danach rücken die Körper in LOD 0 auf diesen Tick vor.
             (
                 advance_tasks,
                 dispatch_player_interaction_intents,
                 advance_interactions,
                 settle_queues,
+                advance_bodies,
             )
                 .chain()
                 .in_set(SimSet::Execute),
@@ -248,8 +264,12 @@ impl SimWorld {
 
     /// Reiht einen Intent für `tick` ein. Erlaubt sind der aktuelle und
     /// spätere Ticks; der Intent wird zu Beginn seines Ticks angewendet.
+    ///
+    /// Posen und Fokus werden hier gerundet ([`Intent::quantized`]), gleich
+    /// woher sie kommen. Bei einem Fehler bleibt der Zustand unverändert.
     pub fn push_intent(&mut self, tick: SimTime, intent: Intent) -> Result<(), IntentError> {
         let now = self.now();
+        let intent = intent.quantized()?;
         self.world
             .resource_mut::<IntentQueue>()
             .push(now, tick, intent)
@@ -360,6 +380,87 @@ impl SimWorld {
         crate::climate::refresh_agent(&mut self.world, agent);
     }
 
+    /// Setzt die lokale Navigation für Körper in LOD 0 (Issue #119) und baut
+    /// die Netze aller Kacheln. Ohne LOD-0-Agenten ändert das weder den
+    /// Verlauf noch den Zustands-Hash.
+    pub fn set_nav(
+        &mut self,
+        backend: Arc<dyn NavBackend>,
+        geometry: NavGeometry,
+    ) -> Result<(), NavSetupError> {
+        // Körper merken sich Kacheln und Slots der bisherigen Geometrie.
+        if self.world.resource::<FullCount>().0 > 0 {
+            return Err(NavSetupError::BodiesPresent);
+        }
+        let nav = Nav::new(backend, geometry)?;
+        self.world.insert_resource(nav);
+        Ok(())
+    }
+
+    /// Zähler der Körperwege seit dem Start (nur Statistik).
+    pub fn nav_stats(&self) -> NavStats {
+        *self.world.resource::<NavStats>()
+    }
+
+    /// Zähler der LOD-Zuweisung seit dem Start (nur Statistik).
+    pub fn lod_stats(&self) -> LodStats {
+        *self.world.resource::<LodStats>()
+    }
+
+    /// Detailstufe eines Agenten.
+    pub fn lod_level(&self, id: AgentId) -> Option<LodLevel> {
+        let &entity = self.world.resource::<AgentIndex>().0.get(&id)?;
+        self.world.get::<SimLod>(entity).map(|lod| lod.level)
+    }
+
+    /// Körper eines Agenten in LOD 0.
+    pub fn body(&self, id: AgentId) -> Option<&Body> {
+        let &entity = self.world.resource::<AgentIndex>().0.get(&id)?;
+        self.world.get::<Body>(entity)
+    }
+
+    /// Körper, den der Agent `id` beim Aufstufen am Slot bekäme, solange er in
+    /// LOD 2 ruht: der laufenden Interaktion, am Warteplatz oder beim Warten auf
+    /// Mitakteure. Sonst `None`, auch wenn er schon einen Körper hat, ohne Slot
+    /// und ohne Navigation. Für die Darstellung.
+    pub fn resting_body(&self, id: AgentId) -> Option<Body> {
+        crate::nav::lod::resting_body(&self.world, id)
+    }
+
+    /// Hebt den Agenten `id` in LOD 0: `LodLevel::Full` mit [`Body`] am Slot
+    /// seiner laufenden Interaktion, sonst am Standpunkt. Die LOD-Zuweisung
+    /// lässt ihn dort, auch ohne Fokus. Ein Körper, den er schon hat, bleibt
+    /// unverändert. Unterwegs geht es nicht. Nur für Tests (Feature
+    /// `test-hooks`): Im Spiel kommt die Stufe nur über Intents.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn set_full_for_test(&mut self, id: AgentId) -> Result<(), crate::nav::LodError> {
+        crate::nav::hooks::pin(&mut self.world, id)
+    }
+
+    /// Weg `from → to` des Agenten `id` ab seinem Standpunkt, mit der Dauer
+    /// `ticks` und ohne Tempo-Klemme, dazu die Zahl der Ersatzstrecken und der
+    /// versetzten Enden. `None` ohne Körperweg (Tram, Ort ohne Kachel). Nur für
+    /// Tests (Feature `test-hooks`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn leg_path_for_test(
+        &self,
+        id: AgentId,
+        from: PlaceId,
+        to: PlaceId,
+        end: crate::nav::LegEnd,
+        ticks: u64,
+    ) -> Option<(crate::body::LegPath, u64, u64)> {
+        crate::nav::hooks::measured_leg(&self.world, id, (from, to), end, ticks)
+    }
+
+    /// Alle Punkte, an denen der Agent `id` in `place` untätig warten darf, der
+    /// Standpunkt zuerst. `None` ohne Kachel. Nur für Tests (Feature
+    /// `test-hooks`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn rest_points_for_test(&self, id: AgentId, place: PlaceId) -> Option<Vec<[i32; 3]>> {
+        crate::nav::hooks::rest_points(&self.world, id, place)
+    }
+
     /// Schaltet das Protokoll der Aktionswahl ein oder aus. Ändert weder
     /// Entscheidungen noch den Zustands-Hash.
     pub fn set_decision_logging(&mut self, enabled: bool) {
@@ -458,9 +559,10 @@ impl SimWorld {
 
     /// Parkt den Agenten `id` untätig am Ort `place` bis `until` (Issue #51,
     /// Entwurf 8): Ein laufender Task bricht ab („Unterbrochen“), der Agent
-    /// steht ohne Weg an `place` und wird erst um `until` wieder geweckt. Für
-    /// Tests der Erwartung „Ladenschluss“ (Feature `test-hooks`); das Spiel
-    /// kennt diesen Weg nicht. `false`, wenn es den Agenten nicht gibt.
+    /// steht ohne Weg an `place`, in LOD 0 auch sein Körper, und wird erst um
+    /// `until` wieder geweckt. Für Tests der Erwartung „Ladenschluss“ (Feature
+    /// `test-hooks`); das Spiel kennt diesen Weg nicht. `false`, wenn es den
+    /// Agenten nicht gibt.
     #[cfg(any(test, feature = "test-hooks"))]
     pub fn park_agent_for_test(&mut self, id: AgentId, place: PlaceId, until: SimTime) -> bool {
         let Some(&entity) = self.world.resource::<AgentIndex>().0.get(&id) else {
@@ -472,7 +574,26 @@ impl SimWorld {
             crate::execution::AbortReason::Interrupted,
         );
         self.world.entity_mut(entity).insert(Location { place });
+        crate::nav::hooks::park_body(&mut self.world, id, entity, place);
         crate::climate::refresh_agent(&mut self.world, entity);
+        crate::execution::schedule_wake(&mut self.world, id, entity, until);
+        settle_queues(&mut self.world);
+        true
+    }
+
+    /// Bricht den Task des Agenten `id` ab, wo er gerade ist, auch mitten auf der
+    /// Kante, und lässt ihn bis `until` untätig (Issue #121). Nur für Tests
+    /// (Feature `test-hooks`). `false`, wenn es den Agenten nicht gibt.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn strand_agent_for_test(&mut self, id: AgentId, until: SimTime) -> bool {
+        let Some(&entity) = self.world.resource::<AgentIndex>().0.get(&id) else {
+            return false;
+        };
+        crate::execution::abort_for_test(
+            &mut self.world,
+            entity,
+            crate::execution::AbortReason::Interrupted,
+        );
         crate::execution::schedule_wake(&mut self.world, id, entity, until);
         settle_queues(&mut self.world);
         true
@@ -559,10 +680,10 @@ impl SimWorld {
             .collect()
     }
 
-    /// Sperrt einen Ort oder hebt die Sperre auf. Nur für Tests, bis es einen
-    /// Intent zum Auf- und Abschließen gibt.
-    #[cfg(test)]
-    pub(crate) fn set_place_locked(&mut self, place: PlaceId, locked: bool) {
+    /// Sperrt einen Ort oder hebt die Sperre auf. Nur für Tests (Feature
+    /// `test-hooks`), bis es einen Intent zum Auf- und Abschließen gibt.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn set_place_locked(&mut self, place: PlaceId, locked: bool) {
         let mut locks = self.world.resource_mut::<PlaceLocks>();
         if locked {
             locks.0.insert(place);
@@ -921,8 +1042,9 @@ impl SimWorld {
     /// nächster Interaktionsabschluss, nächster Verfall einer Reservierung,
     /// nächstes 04:00-Tagesplan-Fenster (falls
     /// Rollen-Agenten vorhanden), `target`. Das Ergebnis ist identisch zum Lauf
-    /// ohne Sprung. (Agenten in LOD 0 gibt es noch nicht; sobald es sie gibt,
-    /// wird während ihrer Anwesenheit nicht gesprungen.)
+    /// ohne Sprung. Solange es Agenten in LOD 0 gibt oder ein Fokus welche
+    /// heben kann, wird nicht gesprungen: Körper bewegen sich in jedem Tick,
+    /// und wer unterwegs ist, kommt dem Fokus auch ohne Ereignis näher.
     pub fn run_until(&mut self, target: SimTime, fast_path: bool) {
         while self.now() < target {
             let now = self.now();
@@ -937,9 +1059,18 @@ impl SimWorld {
         }
     }
 
-    /// Frühester Tick ab `now` (einschließlich), an dem etwas passiert.
+    /// Frühester Tick ab `now` (einschließlich), den der Ereignissprung rechnen
+    /// muss: immer `now`, solange es LOD 0 gibt oder geben kann.
     pub(crate) fn next_event_tick(&self, now: SimTime) -> SimTime {
         crate::trace_span!("next_event_tick");
+        if self.world.resource::<FullCount>().0 > 0 || lod0_active(&self.world) {
+            return now;
+        }
+        self.next_due_tick(now)
+    }
+
+    /// Frühester Tick ab `now` (einschließlich), an dem in LOD 2 etwas passiert.
+    pub(crate) fn next_due_tick(&self, now: SimTime) -> SimTime {
         let wake = self.world.resource::<WakeQueue>().next_wake();
         let expiry = self.world.resource::<Reservations>().next_expiry();
         let intent = self.world.resource::<IntentQueue>().next_tick();
@@ -1006,6 +1137,19 @@ impl SimWorld {
     /// Hash über den deterministischen Zustand, nach stabiler ID sortiert.
     /// Debug-Daten (`DecisionLog`, Monitor-Statistiken) gehen nicht ein.
     pub fn state_hash(&mut self) -> u64 {
+        self.state_hash_with(false)
+    }
+
+    /// Wie [`state_hash`](Self::state_hash), aber ohne LOD 0: Körper fehlen,
+    /// `LodLevel::Full` zählt als `Abstract`. Gleich dem Hash desselben Laufs
+    /// ohne LOD-0-Agenten, solange der Körper die Simulation nicht verändert.
+    /// Nur für Tests (Feature `test-hooks`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn state_hash_masked(&mut self) -> u64 {
+        self.state_hash_with(true)
+    }
+
+    fn state_hash_with(&mut self, mask_lod0: bool) -> u64 {
         crate::trace_span!("state_hash");
         let mut h = StateHasher::default();
         h.write_u64(self.now().ticks());
@@ -1071,7 +1215,7 @@ impl SimWorld {
                 Option<&HouseholdMember>,
                 Option<&TaskPenalties>,
             ),
-            (Option<&Inbox>, Option<&Interrupted>),
+            (Option<&Inbox>, Option<&Interrupted>, Option<&Body>),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
         rows.sort_by_key(|(a, ..)| a.id);
@@ -1086,7 +1230,7 @@ impl SimWorld {
             active,
             ai,
             (identity, member, penalties),
-            (inbox, interrupted),
+            (inbox, interrupted, body),
         ) in rows
         {
             h.write_u64(u64::from(agent.id.raw()));
@@ -1095,7 +1239,15 @@ impl SimWorld {
                 h.write_f32(*value);
             }
             h.write_u64(needs.updated_at.ticks());
-            hash_agent(&mut h, lod, rng, stats);
+            let lod = if mask_lod0 {
+                SimLod {
+                    level: LodLevel::Abstract,
+                    ..*lod
+                }
+            } else {
+                *lod
+            };
+            hash_agent(&mut h, &lod, rng, stats);
             match role {
                 Some(r) => {
                     h.write_u64(1);
@@ -1167,6 +1319,8 @@ impl SimWorld {
                 }
                 None => h.write_u64(0),
             }
+            // Körper in LOD 0 (Issue #119): ohne ihn wird nichts geschrieben.
+            hash_body(&mut h, body.filter(|_| !mask_lod0));
         }
 
         let mut obj_query = self.world.query::<(&SmartObject, &ObjectState)>();
@@ -1252,6 +1406,9 @@ pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
         world
             .resource_mut::<crate::goods::BusinessStaff>()
             .remove(id);
+    }
+    if world.get::<Body>(entity).is_some() {
+        world.resource_mut::<FullCount>().0 -= 1;
     }
     // Verwaiste Einträge der Weckwarteschlange überspringt `wake_agents`.
     world.despawn(entity);

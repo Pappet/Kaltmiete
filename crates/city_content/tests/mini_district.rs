@@ -2,7 +2,7 @@
 
 use city_content::{
     AccessContext, AccessPurpose, DistrictDef, DistrictLayout, GRID_CELL_METERS, GridRect,
-    Occupancy, PortalKind, Registry, UnitDef, UnitKind,
+    Occupancy, OutdoorZoneKind, PlaceCategory, PortalKind, Registry, UnitDef, UnitKind,
 };
 use city_core::{PlaceId, SimTime};
 use city_nav::CostSearch;
@@ -227,7 +227,9 @@ fn route_cost_matches_find_route_for_all_pairs() {
     }
 }
 
-/// Die Außenwelt ist nur per Tram angebunden und von jeder Wohnung erreichbar.
+/// Die Außenwelt ist nur per Tram angebunden und von jeder Wohnung erreichbar,
+/// auch die Werkstatt des Handwerkers (Issue #54, 15 Minuten wie die
+/// Arbeitsplätze der Pendler).
 #[test]
 fn outside_world_is_reached_by_tram() {
     let reg = registry();
@@ -238,18 +240,25 @@ fn outside_world_is_reached_by_tram() {
             ..household(&unit.id)
         };
         let from = id(layout, &unit.rooms[0].id);
-        for target in ["outside_work", "wholesale"] {
+        for target in ["outside_work", "wholesale", "craft_shop"] {
             let route = layout.find_route(from, id(layout, target), &ctx);
             assert!(route.is_some(), "{} → {target}", unit.id);
         }
     }
     let stop = id(layout, "tram_stop");
-    for target in ["outside_work", "wholesale"] {
+    for target in ["outside_work", "wholesale", "craft_shop"] {
         let to = id(layout, target);
         let edges = layout.graph().neighbors(to);
         assert_eq!(edges.len(), 1, "{target}");
         assert_eq!(edges[0].to, stop);
     }
+    let tram = |target: &str| {
+        def.portals
+            .iter()
+            .find(|p| p.a == "tram_stop" && p.b == target)
+            .map(|p| p.kind)
+    };
+    assert_eq!(tram("craft_shop"), tram("outside_work"));
 }
 
 /// Jede bewohnte Wohnung hat mindestens so viele Betten wie Bewohner und eine
@@ -336,8 +345,9 @@ fn staff_rooms_and_workplaces() {
             assert!(!layout.can_enter(p, &outsider), "Fremde → {room}");
         }
     }
-    // Nur Rollen mit Inhabern in `mini` (der Handwerker bekommt seine
-    // Werkstatt erst mit 2.8b, Issue #54).
+    // Nur Rollen mit Inhabern in `mini`; seit Issue #54 (Commit 6a) gehört
+    // der Handwerker in `a_flat_5` dazu, mit der Werkstatt `craft_shop`.
+    assert!(held.contains("craftsman"));
     for role in reg.roles.values().filter(|r| held.contains(r.id.as_str())) {
         let Some(kind) = role.workplace_kind.as_deref() else {
             continue;
@@ -571,4 +581,231 @@ fn mini_households_have_beds_and_bath() {
         assert!(count("shower") >= 1, "`{}` ohne Dusche", unit.id);
     }
     assert_eq!(households, 13);
+}
+
+/// Startzustand (Issue #54, O7): In `mini` ist ab Start nur die
+/// Spielerwohnung `a_flat_2` abgenutzt (Hahn 45, Heizung 48, Bett 35), alle
+/// anderen Objekte starten bei 100. Ohne Nutzung (keine NPC-Bewohner) liegen
+/// die drei nach 7 Tagen Tagesverschleiß noch über ihrer Ausfallschwelle.
+/// In 14-Tage-Läufen erreicht die Heizung (48 − 14 · 0,6) am letzten Tag die
+/// Schwelle 40 und würfelt ab dann.
+#[test]
+fn only_player_flat_starts_worn() {
+    let reg = registry();
+    let (def, _) = mini(&reg);
+    let mut worn = BTreeMap::new();
+    let mut objects = Vec::new();
+    for building in &def.buildings {
+        for unit in &building.units {
+            for room in &unit.rooms {
+                objects.extend(room.objects.iter().map(|o| (unit.id.as_str(), o)));
+            }
+        }
+    }
+    for zone in &def.outdoor {
+        objects.extend(zone.objects.iter().map(|o| (zone.id.as_str(), o)));
+    }
+    for place in &def.outside_world {
+        objects.extend(place.objects.iter().map(|o| (place.id.as_str(), o)));
+    }
+    for (owner, obj) in objects {
+        if let Some(condition) = obj.condition {
+            assert_eq!(owner, "a_flat_2", "{} abgenutzt", obj.id);
+            worn.insert(obj.id.as_str(), (obj.object_type.as_str(), condition));
+        }
+    }
+    assert_eq!(
+        worn.iter()
+            .map(|(id, (_, c))| (*id, *c))
+            .collect::<Vec<_>>(),
+        [
+            ("a_flat_2_bed", 35),
+            ("a_flat_2_faucet", 45),
+            ("a_flat_2_radiator", 48)
+        ]
+    );
+    let player_flat = apartments(def)
+        .into_iter()
+        .find(|(_, u)| u.id == "a_flat_2")
+        .expect("a_flat_2 fehlt")
+        .1;
+    assert_eq!(player_flat.occupancy, Some(Occupancy::Player));
+    for (id, (object_type, condition)) in worn {
+        let wear = &reg.objects[object_type].wear;
+        let after_week = f32::from(condition) - 7.0 * wear.per_day;
+        assert!(
+            after_week > f32::from(wear.failure_below),
+            "{id}: nach 7 Tagen {after_week}, Schwelle {}",
+            wear.failure_below
+        );
+    }
+}
+
+/// Weg des Bäckers vom Schlafzimmer in die Backstube (Abnahme Issue #115):
+/// aus Haus A quer über die Straße bei x = 11 m (927 statt 1344 Ticks), aus
+/// Haus B über den Gehweg der Südseite (1279 statt 1044 Ticks; bisher lag
+/// die Straßenmitte vor seiner Haustür).
+#[test]
+fn baker_route_costs() {
+    let reg = registry();
+    let (_, layout) = mini(&reg);
+    let baker = |unit: &str| AccessContext {
+        staff_places: ["bakery".to_owned()].into(),
+        ..household(unit)
+    };
+    let keys = |places: &[PlaceId]| -> Vec<String> {
+        places
+            .iter()
+            .map(|&p| layout.place_key(p).unwrap().to_owned())
+            .collect()
+    };
+    let bakehouse = id(layout, "bakehouse");
+    let a = layout
+        .find_route(
+            id(layout, "a_flat_5_bedroom"),
+            bakehouse,
+            &baker("a_flat_5"),
+        )
+        .unwrap();
+    assert_eq!(a.cost_ticks, 927);
+    assert_eq!(
+        keys(&a.places),
+        [
+            "a_flat_5_bedroom",
+            "a_flat_5_living",
+            "a_stairs_2",
+            "a_stairs_1",
+            "a_stairs_0",
+            "sidewalk_a",
+            "main_street_west",
+            "sidewalk_d",
+            "bakehouse",
+        ]
+    );
+    let b = layout
+        .find_route(
+            id(layout, "b_flat_4_bedroom"),
+            bakehouse,
+            &baker("b_flat_4"),
+        )
+        .unwrap();
+    assert_eq!(b.cost_ticks, 1279);
+}
+
+/// Jede Außenzone ist ein Abschnitt von höchstens 22 m (Issue #115, Notiz
+/// 0039): Die Wegkosten laufen über den Mittelpunkt, bei längeren Zonen läge
+/// er weit von den Übergängen.
+#[test]
+fn outdoor_sections_at_most_22_m() {
+    let reg = registry();
+    let (def, _) = mini(&reg);
+    let max_cells = (22.0 / GRID_CELL_METERS) as u32;
+    assert_eq!(def.outdoor.len(), 11);
+    for zone in &def.outdoor {
+        let long = zone.rect.w.max(zone.rect.h);
+        assert!(
+            long <= max_cells,
+            "{}: {} m",
+            zone.id,
+            f64::from(long) * GRID_CELL_METERS
+        );
+    }
+}
+
+/// Kein Weg zwischen zwei Orten, die selbst keine Straßen- oder
+/// Hofabschnitte sind, läuft längs über zwei aufeinanderfolgende Straßen-
+/// oder Hofabschnitte: Die Straße wird gequert, längs geht es über die
+/// Gehwege (Issue #115, Notiz 0039). Bei gleich teuren Routen entscheidet
+/// `find_route` über `(Kosten, PlaceId)`; der Test hält fest, dass das nicht
+/// still auf die Fahrbahn umroutet. Geprüft mit allen Orten entsperrt und je
+/// Wohnung mit dem Zugang ihres Haushalts.
+#[test]
+fn no_route_walks_along_the_roadway() {
+    let reg = registry();
+    let (def, layout) = mini(&reg);
+    let lengthwise = |p: PlaceId| match layout.place_meta(p).unwrap().category {
+        PlaceCategory::Outdoor(OutdoorZoneKind::Street) => Some(OutdoorZoneKind::Street),
+        PlaceCategory::Outdoor(OutdoorZoneKind::Courtyard) => Some(OutdoorZoneKind::Courtyard),
+        _ => None,
+    };
+    let ends: Vec<PlaceId> = layout
+        .place_ids()
+        .values()
+        .copied()
+        .filter(|&p| lengthwise(p).is_none())
+        .collect();
+    let check = |from: PlaceId, ctx: &AccessContext| {
+        for &to in &ends {
+            let Some(route) = layout.find_route(from, to, ctx) else {
+                continue;
+            };
+            for w in route.places.windows(2) {
+                let (a, b) = (lengthwise(w[0]), lengthwise(w[1]));
+                assert!(
+                    a.is_none() || a != b,
+                    "{} → {}: längs über {} und {}",
+                    layout.place_key(from).unwrap(),
+                    layout.place_key(to).unwrap(),
+                    layout.place_key(w[0]).unwrap(),
+                    layout.place_key(w[1]).unwrap()
+                );
+            }
+        }
+    };
+    let open = AccessContext {
+        unlocked_places: layout.place_ids().values().copied().collect(),
+        ..AccessContext::default()
+    };
+    for &from in &ends {
+        check(from, &open);
+    }
+    let mut routes = 0;
+    for (_, unit) in apartments(def) {
+        let resident = household(&unit.id);
+        for room in &unit.rooms {
+            check(id(layout, &room.id), &resident);
+            routes += ends.len();
+        }
+    }
+    assert!(routes > 1000, "{routes}");
+}
+
+/// Alle Kanten des Ortsgraphen von `mini` mit ihren Kosten (Issue #115):
+/// je ungeordnetes Ortspaar eine Zeile mit den Schlüsseln, der Art und den
+/// Ticks der billigsten Kante, sortiert nach Schlüsseln. Ohne `PlaceId`, damit
+/// neue Orte nur ihre eigenen Zeilen ändern. Jede Änderung an Portalen,
+/// Rechtecken oder der Kostenformel wird so als Diff sichtbar.
+#[test]
+fn mini_edge_costs() {
+    let reg = registry();
+    let (_, layout) = mini(&reg);
+    let key = |p: PlaceId| layout.place_key(p).unwrap().to_owned();
+    let mut pairs: BTreeMap<(String, String), (u64, city_nav::EdgeKind)> = BTreeMap::new();
+    let graph = layout.graph();
+    for from in graph.nodes() {
+        for edge in graph.neighbors(from) {
+            let (a, b) = (key(from), key(edge.to));
+            let pair = if a <= b { (a, b) } else { (b, a) };
+            let cand = (edge.cost_ticks, edge.kind);
+            pairs
+                .entry(pair)
+                .and_modify(|best| {
+                    if cand.0 < best.0 {
+                        *best = cand;
+                    }
+                })
+                .or_insert(cand);
+        }
+    }
+    let mut out = format!(
+        "{} Kanten (ungerichtet, je Paar die billigste)\n",
+        pairs.len()
+    );
+    for ((a, b), (ticks, kind)) in &pairs {
+        out.push_str(&format!(
+            "{a:<20} ↔ {b:<20} {:<8} {ticks:>5}\n",
+            format!("{kind:?}")
+        ));
+    }
+    insta::assert_snapshot!("mini_edge_costs", out);
 }

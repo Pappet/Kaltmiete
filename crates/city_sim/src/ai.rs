@@ -121,6 +121,14 @@ pub const PLAN_BONUS_MORNING: f32 = 20.0;
 /// diesen Anteil des beworbenen Gewinns aufnehmen kann. Wer an diesem Morgen
 /// schon geduscht hat, duscht nicht noch einmal (Notiz 0022).
 pub const MORNING_MIN_GAIN_SHARE: f32 = 0.15;
+/// Notdusche in der Schlafenszeit (Issue #54, Nachtrag zu Notiz 0022): Liegt
+/// die Hygiene im harten Schlaf- oder Nachtblock unter diesem Wert, entfällt
+/// die Planstrafe für Kandidaten, die Hygiene bringen. `bed.sleep` weckt mit
+/// `wake_below` bei derselben Schwelle; die Ladeprüfung der Tests hält beide
+/// gleich, sonst legte sich der Geweckte gleich wieder hin.
+pub const NIGHT_HYGIENE_FLOOR: f32 = 10.0;
+/// Bedürfnis der Notdusche.
+const HYGIENE_NEED: &str = "hygiene";
 /// Kürzeste sinnvolle Interaktion mit Wecker (Schlaf vor der Schicht, Notiz
 /// 0012); bleibt bis zum Wecken weniger, gilt sie als Verstoß gegen die Schicht.
 pub const MIN_ALARM_WINDOW_TICKS: u64 = 60 * SimTime::TICKS_PER_MINUTE;
@@ -750,7 +758,14 @@ impl PlaceIndex {
         if !layout.can_enter(to, &static_access(ctx)) {
             return None;
         }
-        layout
+        self.edge_ticks(from, to)
+    }
+
+    /// Kosten der günstigsten Kante `from → to` ohne Zugangsprüfung. Für
+    /// jemanden, der schon unterwegs ist: Der Ort kann inzwischen
+    /// abgeschlossen sein.
+    pub(crate) fn edge_ticks(&self, from: PlaceId, to: PlaceId) -> Option<u64> {
+        self.layout_of(from)?
             .graph()
             .neighbors(from)
             .iter()
@@ -1418,7 +1433,7 @@ fn staff_on_duty(
 /// eigenen Auftrags (Issue #54, Entwurf 1.9: `job_places` gelten vor Sperren,
 /// Kundenfenster und `HouseholdOnly`).
 #[allow(clippy::too_many_arguments)]
-fn access_context(
+pub(crate) fn access_context(
     places: &PlaceIndex,
     locks: &PlaceLocks,
     customer: &CustomerHoursView,
@@ -2515,6 +2530,20 @@ fn score_task(
         }
         _ => 0.0,
     };
+    // Notdusche (Issue #54, Nachtrag zu Notiz 0022): Wer in der harten
+    // Schlafenszeit mit Hygiene unter `NIGHT_HYGIENE_FLOOR` wach ist (Weckreiz
+    // aus `bed.sleep`), darf sich waschen. Sonst bliebe die Hygiene bis zum
+    // Morgen unter 10, wenn die Morgendusche ausfiel und der Abend im Bett
+    // begann.
+    if c.plan_penalty > 0.0
+        && matches!(view.block, Some((block, _))
+            if block.kind.is_bedtime() && block.hardness == BlockHardness::Hard)
+        && c.need_terms
+            .iter()
+            .any(|t| t.need == HYGIENE_NEED && t.value < NIGHT_HYGIENE_FLOOR && t.gain > 0.0)
+    {
+        c.plan_penalty = 0.0;
+    }
     // Interaktionen mit Wecker enden rechtzeitig vor der Schicht; sie gelten
     // als Verstoß gegen den harten Arbeitsblock, wenn bis zum Wecken weniger
     // als `MIN_ALARM_WINDOW_TICKS` blieben (Notiz 0012). Alles andere, was

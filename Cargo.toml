@@ -14,6 +14,11 @@ rust-version = "1.97.1"
 city_core = { path = "crates/city_core" }
 city_content = { path = "crates/city_content" }
 city_nav = { path = "crates/city_nav" }
+city_graybox = { path = "crates/city_graybox" }
+city_nav_grid = { path = "crates/city_nav_grid" }
+city_scene = { path = "crates/city_scene" }
+city_save = { path = "crates/city_save" }
+city_headless = { path = "crates/city_headless" }
 city_sim = { path = "crates/city_sim" }
 city_physics = { path = "crates/city_physics" }
 city_tools_common = { path = "crates/city_tools_common" }
@@ -27,6 +32,9 @@ avian3d = "=0.8.0"
 # --- Tools ---
 eframe = "=0.38.0"
 egui = "=0.38.0"
+# Schrift Hack für die Beschriftungen in city_view (Bevys eingebaute Schrift
+# hat nur ASCII); dieselbe Version wie in egui.
+epaint_default_fonts = "=0.38.0"
 
 # --- Allgemein ---
 serde = { version = "1", features = ["derive"] }

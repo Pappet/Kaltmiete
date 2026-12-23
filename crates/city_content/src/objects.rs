@@ -62,6 +62,85 @@ pub struct Slot {
     pub binding: SlotBinding,
 }
 
+/// Standardhöhe einer Grundfläche ohne Angabe (Meter).
+pub const DEFAULT_FOOTPRINT_HEIGHT_METERS: f32 = 1.0;
+/// Untere Grenze für Breite und Tiefe einer Grundfläche (mm, **größer als**
+/// dieser Wert; Peter, 2026-12-22, Issue #140): die Rasterzelle der Navigation.
+/// Eine Seite von genau 0,1 m kann zwischen zwei Zellmitten liegen, das Möbel
+/// verschwände dann aus dem Nav-Raster (Notiz 0036).
+pub const MIN_FOOTPRINT_SIDE_MM: i32 = 100;
+/// Größte Breite bzw. Tiefe einer Grundfläche (Meter, Ladeprüfung).
+pub const MAX_FOOTPRINT_SIDE_METERS: f32 = 10.0;
+/// Größte Höhe einer Grundfläche: die lichte Raumhöhe der Graubox (Meter).
+pub const MAX_FOOTPRINT_HEIGHT_METERS: f32 = 2.8;
+
+/// Grundfläche und Höhe eines Objekts in Metern (Notiz 0035). Die Breite
+/// liegt entlang Objekt-x, die Tiefe entlang Objekt-z (Vorderseite +Z), die
+/// Mitte im Objektursprung, sofern `offset` nichts anderes sagt.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Footprint {
+    pub width: f32,
+    pub depth: f32,
+    #[serde(default = "default_footprint_height")]
+    pub height: f32,
+    /// Versatz `(x, z)` der Mitte gegen den Objektursprung (Issue #141), für
+    /// Modelle, die nicht mittig im Ursprung sitzen. Er dreht mit dem Objekt.
+    /// Pose und Slots bleiben am Ursprung, dort sitzt auch das Modell.
+    #[serde(default)]
+    pub offset: (f32, f32),
+}
+
+fn default_footprint_height() -> f32 {
+    DEFAULT_FOOTPRINT_HEIGHT_METERS
+}
+
+impl Footprint {
+    /// Ladeprüfung (`Rule::Schema`): alle Maße endlich und positiv, Breite
+    /// und Tiefe größer als [`MIN_FOOTPRINT_SIDE_MM`] (auf mm gerundet, wie die
+    /// Geometrie rechnet) und höchstens [`MAX_FOOTPRINT_SIDE_METERS`], Höhe höchstens
+    /// [`MAX_FOOTPRINT_HEIGHT_METERS`]. Der Versatz ist endlich und je Achse
+    /// kleiner als die halbe Seite: Der Ursprung liegt echt in der Grundfläche.
+    pub fn check(&self) -> Result<(), String> {
+        let ok = |v: f32, max: f32| v.is_finite() && v > 0.0 && v <= max;
+        let side = |v: f32| {
+            ok(v, MAX_FOOTPRINT_SIDE_METERS)
+                && (f64::from(v) * 1000.0).round() > f64::from(MIN_FOOTPRINT_SIDE_MM)
+        };
+        if side(self.width) && side(self.depth) && ok(self.height, MAX_FOOTPRINT_HEIGHT_METERS) {
+            self.check_offset()
+        } else {
+            Err(format!(
+                "ungültige Grundfläche {} × {} × {} m (erwartet Breite und Tiefe \
+                 > {} m und ≤ {MAX_FOOTPRINT_SIDE_METERS} m, Höhe > 0 und \
+                 ≤ {MAX_FOOTPRINT_HEIGHT_METERS} m)",
+                self.width,
+                self.depth,
+                self.height,
+                f64::from(MIN_FOOTPRINT_SIDE_MM) / 1000.0
+            ))
+        }
+    }
+
+    /// Technische Schranke: Auf welcher Seite der Zugang eines Slots liegt und
+    /// ob er auf dem Objekt liegt, entscheidet `city_graybox` am Ursprung.
+    /// Gerechnet in ganzen mm mit abgerundeter Hälfte wie dort, sonst läge der
+    /// Ursprung bei ungerader Seite auf der Kante oder daneben.
+    fn check_offset(&self) -> Result<(), String> {
+        let mm = |v: f32| (f64::from(v) * 1000.0).round();
+        let ok = |v: f32, side: f32| v.is_finite() && mm(v).abs() < (mm(side) / 2.0).floor();
+        let (x, z) = self.offset;
+        if ok(x, self.width) && ok(z, self.depth) {
+            Ok(())
+        } else {
+            Err(format!(
+                "ungültiger Versatz ({x} | {z}) m der Grundfläche {} × {} m (endlich, je Achse \
+                 kleiner als die halbe Seite, in ganzen mm)",
+                self.width, self.depth
+            ))
+        }
+    }
+}
+
 /// Definition eines Smart-Object-Typs in `content/objects.ron`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ObjectType {
@@ -85,6 +164,10 @@ pub struct ObjectType {
     pub interactions: Vec<String>,
     #[serde(default)]
     pub price: u32,
+    /// Grundfläche (Notiz 0035); `None`: Punktobjekt ohne Kollision und
+    /// ohne Quader (Außenwelt, Warteschlange).
+    #[serde(default)]
+    pub footprint: Option<Footprint>,
 }
 
 impl ObjectType {

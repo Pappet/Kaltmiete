@@ -32,5 +32,17 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0025 | Gegenstände, Ware im Laden und Kasse | vorgeschlagen |
 | 0026 | Betriebe, Lieferungen und Ladenschluss | vorgeschlagen |
 | 0027 | Haushaltsaufgaben, Vorrat, Tafel und Notunterkunft | vorgeschlagen |
+| 0028 | Verschleiß, Mängel und Handwerker | vorgeschlagen |
 | 0030 | Gleichartige Kandidaten und Kunden-Slots für Personal | vorgeschlagen |
 | 0032 | Hungerfalle: Samstagseinkauf, Wiedervorlage und Wocheneinkauf | vorgeschlagen |
+| 0033 | Graubox-Geometrie und Koordinaten | vorgeschlagen |
+| 0034 | Brücke und Darstellung in LOD 2 | vorgeschlagen |
+| 0035 | Objekt-Posen und Grundflächen | vorgeschlagen |
+| 0036 | Raster-Navigation und Nav-Eingabe | vorgeschlagen |
+| 0037 | Bewegung in LOD 0 | vorgeschlagen |
+| 0038 | Raum-Zeit-Skala | vorgeschlagen, Ergebnis offen |
+| 0039 | Wegkosten über Außenabschnitte und Treppenlauf | vorgeschlagen |
+| 0040 | LOD-Zuweisung, Fokus und Protokoll | vorgeschlagen |
+| 0041 | First-Person-Controller | vorgeschlagen |
+| 0042 | Festhänger und Ruhepunkte | vorgeschlagen |
+| 0043 | Zugangssperren für den Spieler | vorgeschlagen |

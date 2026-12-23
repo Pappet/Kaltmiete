@@ -255,3 +255,67 @@ abgeschätzt, nicht gemessen.
 - Der lange Schlaf direkt nach der Arbeit bleibt (Notiz 0014). Er verdrängt
   weiterhin die Abenddusche. Mit der vollen Morgendusche hängt die Hygiene
   daran aber nicht mehr.
+
+## Nachtrag: Notdusche in der Schlafenszeit (Issue #54, 2026-12-17)
+
+**Befund.** Fällt die Morgendusche aus, und beginnt der Abend direkt im Bett,
+trägt die Morgendusche des Vortags nicht bis zum nächsten Morgen. Die letzte
+Aussage oben gilt dann nicht.
+
+- Gemessen mit `mini_7_tage` auf main 0843b66, Seeds 1–236:
+  - 4 Verstöße von `CriticalNeeds` bei Hygiene, auf den Seeds 88, 107, 140
+    und 166;
+  - dazu 2 Verstöße bei Hunger (Seeds 70, 181; das ist #105).
+- Alle vier Hygiene-Fälle enden mit „`bed.sleep` im Block Schlaf“.
+- Mit dem Handwerker in `mini` (Issue #54, Entwurf Commit 6a) trifft derselbe
+  Ablauf andere Seeds, darunter Seed 7.
+- **Beispiel:** Seed 7 mit Handwerker, Verkäufer aus `b_flat_1`:
+  - Donnerstag 06:46–06:54 ist die Dusche der Wohnung belegt, nicht im
+    Leerlauf. Er geht zum Personalessen; das Warten aus dieser Notiz greift
+    nur im Leerlauf.
+  - Zurück um 07:21 passt die Dusche nicht mehr vor den Aufbruch (Notiz
+    0013).
+  - Um 18:00 gewinnt `bed.sleep` (22,6) den Zufallswurf gegen `shower.use`
+    (24,1), bei Hygiene 27.
+  - Um 23:40 fällt die Hygiene im Schlaf unter 10.
+  - Um 01:31 weckt ihn der Durst. Die Dusche bekommt die harte Planstrafe
+    (60) und liegt mit 7,2 hinter dem Bett (20,0). Er schläft weiter.
+  - Verstoß bis 01:40.
+
+**Entscheidung.** Zwei Teile, beide nötig:
+
+- **Weckreiz:** `bed.sleep` weckt zusätzlich bei Hygiene unter 10
+  (`wake_below`).
+- **Keine Planstrafe für Hygiene unter 10:** Im harten Schlaf- oder
+  Nachtblock entfällt die Planstrafe für Kandidaten, die Hygiene bringen,
+  solange die Hygiene unter `NIGHT_HYGIENE_FLOOR` = 10 liegt (`ai.rs`).
+- Der Geweckte duscht dann (Hygiene-Term um 60 gegen 20 für das Bett) und
+  schläft weiter.
+- Beide Schwellen müssen gleich sein. Sonst legt sich der Geweckte wieder hin,
+  und der Weckreiz feuert erneut. Das prüft der Test
+  `hygiene_wake_matches_night_floor`.
+- Nur der Weckreiz allein lässt ihn wieder einschlafen. Nur die Ausnahme von
+  der Planstrafe allein weckt ihn nicht; im Beispiel käme sie erst nach
+  110 Minuten unter 10 zum Zug.
+
+**Wirkung.** Gemessen auf denselben Seeds 1–236:
+
+- Ohne Handwerker: 0 statt 4 Hygiene-Verstöße. Der Hash nach Tag 7 ändert
+  sich nur auf 5 von 236 Seeds: den vier roten und Seed 187.
+- Auf den Seeds 1–36 bleibt jeder Lauf gleich, Hash eingeschlossen.
+- Mit Handwerker: 0 statt 6 Hygiene-Verstöße.
+- Die Hunger-Fälle bleiben; sie gehören zu #105.
+
+**Verworfen:**
+
+- **`hygiene` in den Tags des Schlafblocks:** Das wirkt auf jede Nacht, in
+  der jemand mit Hygiene unter etwa 40 aufwacht.
+- **Dusche am Abend erzwingen:** Das wäre die verworfene Variante „Hygiene im
+  Freizeitblock“ von oben.
+- **Warten auf die belegte Dusche auch außerhalb des Leerlaufs:** Das wäre ein
+  größerer Eingriff in die Aktionswahl. Es deckt den Fall „Abend im Bett nach
+  einem Morgen ohne Dusche aus anderem Grund“ nicht ab.
+
+Test: `low_hygiene_wakes_sleeper_for_night_shower`. Seeds 1–3, Rentner mit
+Hygiene 18 im Bett: Er wacht zwischen 02:00 und 04:00 auf, duscht und schläft
+weiter. Höchstens 30 Minuten liegt er unter 10.
