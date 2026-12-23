@@ -1,0 +1,335 @@
+//! Raumlicht und Ort einer Position im Mini-Viertel (Issue #126), in LOD 2 und
+//! mit allen Bewohnern in LOD 0.
+
+use city_content::Registry;
+use city_core::{AgentId, PlaceId, SimTime, Vec3};
+use city_graybox::{Graybox, RoomDaylight, WallAxis, nav_geometry, room_daylight};
+use city_nav_grid::GridBackend;
+use city_scene::light::{RoomLight, room_lights, sky};
+use city_scene::{AgentVisual, Scene, SceneLayout, VisualState, scene, scene_time};
+use city_sim::SimWorld;
+use city_sim::scheduler::AgentIndex;
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::Arc;
+
+const DISTRICT: &str = "mini";
+/// Dienstag.
+const DAY: u64 = 1;
+
+struct Mini {
+    registry: Registry,
+    layout: SceneLayout,
+    graybox: Graybox,
+    daylight: Vec<RoomDaylight>,
+}
+
+impl Mini {
+    fn new() -> Self {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let registry = Registry::load_dir(dir).expect("Content muss laden");
+        let (def, district) = (
+            registry.district(DISTRICT).unwrap(),
+            registry.district_layout(DISTRICT).unwrap(),
+        );
+        let (graybox, furniture) = city_graybox::furnish_registry(&registry, DISTRICT).unwrap();
+        let geometry = nav_geometry(def, district, &graybox, &furniture);
+        let layout = SceneLayout::new(def, district).with_nav(&geometry, &furniture);
+        let (spaces, _) = city_graybox::spaces(def, district);
+        let daylight = room_daylight(&spaces, &graybox.windows);
+        Self {
+            registry,
+            layout,
+            graybox,
+            daylight,
+        }
+    }
+
+    /// Welt am Dienstag um `hour:minute`, mit Navigation und allen in LOD 2.
+    fn sim(&self, hour: u64, minute: u64) -> SimWorld {
+        let mut sim = SimWorld::new(1, &self.registry);
+        sim.populate_district(&self.registry, DISTRICT).unwrap();
+        let geometry = city_graybox::registry_nav_geometry(&self.registry, DISTRICT).unwrap();
+        sim.set_nav(Arc::new(GridBackend), geometry).unwrap();
+        sim.run_until(SimTime::at(DAY, hour, minute), true);
+        sim
+    }
+
+    fn scene(&self, sim: &SimWorld) -> Scene {
+        let t = scene_time(sim.now(), 0.0);
+        scene(sim, &self.registry, DISTRICT, &self.layout, t)
+    }
+
+    fn lights(&self, scene: &Scene, at: SimTime, player: Option<[i32; 3]>) -> Vec<RoomLight> {
+        room_lights(
+            scene,
+            &self.layout,
+            &self.registry,
+            &self.daylight,
+            at,
+            player,
+        )
+    }
+
+    fn place(&self, key: &str) -> PlaceId {
+        let district = self.registry.district_layout(DISTRICT).unwrap();
+        district.place_id(key).unwrap()
+    }
+
+    fn kind(&self, place: PlaceId) -> &str {
+        let district = self.registry.district_layout(DISTRICT).unwrap();
+        &district.place_meta(place).unwrap().kind
+    }
+
+    /// Raum, in dessen Rechteck und Stockwerk die Kapsel steht, ohne
+    /// `place_at_mm`. Nur für Kapseln, die nicht auf einer Treppe sind.
+    fn room_around(&self, v: &AgentVisual) -> Option<PlaceId> {
+        let inside = |p: &&city_scene::ScenePlace| {
+            let height = v.position.y - 3.0 * f32::from(p.floor);
+            p.rect.contains_plan(v.position, 0.0) && height.abs() < 0.05
+        };
+        let mut hits = self.layout.places().filter(inside);
+        let hit = hits.next();
+        assert!(hits.next().is_none(), "{} auf einer Kante", v.label);
+        hit.map(|p| p.place)
+    }
+}
+
+fn lit(lights: &[RoomLight], place: PlaceId) -> bool {
+    lights.iter().find(|l| l.place == place).unwrap().on
+}
+
+fn mm(p: Vec3) -> [i32; 3] {
+    [p.x, p.y, p.z].map(|m| (f64::from(m) * 1_000.0).round() as i32)
+}
+
+/// Nachts sind Zimmer dunkel, in denen alle schlafen. Mittags brennt Licht in
+/// offenen Läden, auch leeren, aber nicht im Wohnzimmer an der Ecke; im Keller,
+/// sobald der Spieler dort steht.
+#[test]
+fn raumlicht_in_mini() {
+    let mini = Mini::new();
+
+    let sim = mini.sim(3, 30);
+    let night = mini.scene(&sim);
+    let lights = mini.lights(&night, sim.now(), None);
+    let keys: Vec<PlaceId> = lights.iter().map(|l| l.place).collect();
+    assert_eq!(keys.len(), 64);
+    assert!(keys.is_sorted());
+    let sleeps = |v: &AgentVisual| v.label.ends_with("· Schlafen");
+    let in_room = |place| {
+        let there = |v: &&AgentVisual| mini.room_around(v) == Some(place);
+        night.agents.iter().filter(there).collect::<Vec<_>>()
+    };
+    let mut sleepers = 0;
+    for l in &lights {
+        let people = in_room(l.place);
+        // Um 03:30 ist es draußen dunkel und jeder Laden zu.
+        let awake = people.iter().any(|v| !sleeps(v));
+        assert_eq!(l.on, awake, "{}", mini.kind(l.place));
+        sleepers += people.iter().filter(|v| sleeps(v)).count();
+        for v in people {
+            assert_eq!(v.asleep, sleeps(v), "{}", v.label);
+        }
+    }
+    assert!(sleepers > 10, "{sleepers} Schlafende");
+
+    let sim = mini.sim(12, 0);
+    let noon = mini.scene(&sim);
+    let lights = mini.lights(&noon, sim.now(), None);
+    for shop in ["bakery_shop", "kiosk_shop", "agency_office", "food_bank"] {
+        assert!(lit(&lights, mini.place(shop)), "{shop}");
+    }
+    // Offen heißt hell, auch wenn niemand im Viertel ist; am Sonntag ist alles
+    // zu. Die Tafel hat nur dienstags, donnerstags und samstags offen.
+    let empty = Scene {
+        agents: Vec::new(),
+        ..noon.clone()
+    };
+    let on = |day, hour| {
+        let lights = mini.lights(&empty, SimTime::at(day, hour, 0), None);
+        let on = lights.into_iter().filter(|l| l.on);
+        on.map(|l| mini.kind(l.place).to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(on(1, 12), ["estate_agency", "bakery", "food_bank", "kiosk"]);
+    assert_eq!(on(2, 12), ["estate_agency", "bakery", "kiosk"]);
+    assert_eq!(on(1, 17), ["kiosk"]);
+    assert_eq!(on(6, 12), [""; 0]);
+
+    // Der Spieler zählt mit, im Wohnzimmer an der Ecke reicht das Tageslicht.
+    let stand = |key: &str| {
+        let place = mini.place(key);
+        (place, mm(mini.layout.place(place).unwrap().rect.center()))
+    };
+    for (key, share, hour, want) in [
+        ("a_cellar", 0, 12, true),
+        ("a_flat_1_living", 723, 12, false),
+        ("a_flat_1_living", 723, 6, true),
+    ] {
+        let (place, foot) = stand(key);
+        let at = SimTime::at(DAY, hour, 0);
+        let lights = mini.lights(&empty, at, Some(foot));
+        let room = lights.iter().find(|l| l.place == place).unwrap();
+        assert_eq!((room.share, room.on), (share, want), "{key} {hour} Uhr");
+        assert!(!lit(&mini.lights(&empty, at, None), place), "{key} leer");
+        // Er steht in genau einem Raum.
+        let others = lights.iter().filter(|l| l.on && l.place != place);
+        assert_eq!(others.count(), on(DAY, hour).len());
+    }
+}
+
+/// Licht brennt dort, wo jemand steht, nicht dort, woher er kommt: Gesucht wird
+/// morgens der erste Moment, in dem einer allein in einem anderen Zimmer steht,
+/// als sein `place` sagt, und dieser Ort leer ist.
+#[test]
+fn licht_folgt_der_position() {
+    let mini = Mini::new();
+    let mut sim = mini.sim(3, 30);
+    let end = SimTime::at(DAY, 7, 0);
+    let found = loop {
+        assert!(sim.now() < end, "kein solcher Moment bis 07:00");
+        let s = mini.scene(&sim);
+        let stands: Vec<_> = s
+            .agents
+            .iter()
+            .filter(|v| !v.asleep)
+            .map(|v| (v, mini.layout.place_at_mm(mm(v.position))))
+            .collect();
+        let empty = |place| stands.iter().all(|(_, p)| *p != Some(place));
+        let alone = |place| stands.iter().filter(|(_, p)| *p == Some(place)).count() == 1;
+        let indoor = |place| mini.daylight.iter().any(|r| r.place == place);
+        let hit = stands.iter().find_map(|&(v, here)| {
+            let here = here?;
+            (here != v.place && alone(here) && empty(v.place) && indoor(here) && indoor(v.place))
+                .then(|| (here, v.place, v.label.clone()))
+        });
+        if let Some(hit) = hit {
+            break (hit, s);
+        }
+        let next = sim.now() + 1;
+        sim.run_until(next, true);
+    };
+    let ((here, from, label), s) = found;
+    println!("{} {label}", s.clock);
+    assert_eq!(sky(sim.now()).outside, 0);
+    let lights = mini.lights(&s, sim.now(), None);
+    assert!(lit(&lights, here), "{label}: dunkel, wo er steht");
+    assert!(!lit(&lights, from), "{label}: hell, woher er kommt");
+}
+
+/// Ein Tag lang, alle zwei Minuten, in LOD 2 und mit allen in LOD 0: Jede
+/// Kapsel steht in einem Ort des Viertels, und zwar in dem, woher sie kommt,
+/// oder dem nächsten. Wer in der Außenwelt ist, macht nirgends Licht.
+#[test]
+fn jede_kapsel_steht_in_einem_ort() {
+    let mini = Mini::new();
+    for full in [false, true] {
+        let mut sim = mini.sim(3, 30);
+        if full {
+            let agents = &sim.world().resource::<AgentIndex>().0;
+            let agents: Vec<AgentId> = agents.keys().copied().collect();
+            for a in agents {
+                sim.set_full_for_test(a).unwrap();
+            }
+        }
+        let (mut seen, mut travelling, mut outside) = (0, 0, 0);
+        while sim.now() < SimTime::at(DAY + 1, 3, 30) {
+            let s = mini.scene(&sim);
+            assert_eq!(s.counters.full, if full { s.agents.len() } else { 0 });
+            outside += s.counters.outside;
+            let mut rooms = BTreeSet::new();
+            for v in s.agents.iter() {
+                let here = mini.layout.place_at_mm(mm(v.position));
+                let here = here.unwrap_or_else(|| panic!("{} {}: nirgends", s.clock, v.label));
+                let near = match v.state {
+                    VisualState::Travelling { next, .. } => vec![v.place, next],
+                    _ => vec![v.place],
+                };
+                travelling += usize::from(near.len() == 2);
+                assert!(
+                    near.contains(&here),
+                    "{} {}: {here:?} statt {near:?}",
+                    s.clock,
+                    v.label
+                );
+                if !v.asleep {
+                    rooms.insert(here);
+                }
+                seen += 1;
+            }
+            // Um diese Uhrzeit im Dunkeln und ohne offene Läden wäre genau in
+            // den belegten Räumen Licht.
+            let midnight = SimTime::at(DAY, 0, 0);
+            for l in mini.lights(&s, midnight, None) {
+                assert_eq!(l.on, rooms.contains(&l.place), "{}", s.clock);
+            }
+            let next = sim.now() + 2 * SimTime::TICKS_PER_MINUTE;
+            sim.run_until(next, true);
+        }
+        println!("LOD 0: {full}, {seen} Kapseln, {travelling} unterwegs, {outside} auswärts");
+        assert!(seen > 10_000 && travelling > 100 && outside > 1_000);
+    }
+}
+
+/// An jeder Tür gehört der Punkt auf der Wandlinie zur Seite mit der größeren
+/// Koordinate, 1 mm daneben zur jeweiligen Seite.
+#[test]
+fn ort_auf_der_tuerlinie() {
+    let mini = Mini::new();
+    assert_eq!(mini.graybox.openings.len(), 60);
+    for o in &mini.graybox.openings {
+        let (first, second) = if o.a_first { (o.a, o.b) } else { (o.b, o.a) };
+        let mid = (o.edge.from + o.edge.to) / 2;
+        for (offset, want) in [(-1, first), (0, second), (1, second)] {
+            let across = o.edge.line + offset;
+            let y = 3_000 * i32::from(o.floor);
+            let foot = match o.edge.axis {
+                WallAxis::AlongX => [mid, y, across],
+                WallAxis::AlongZ => [across, y, mid],
+            };
+            let got = mini.layout.place_at_mm(foot);
+            assert_eq!(got, Some(want), "{} – {}: {offset} mm", o.a_key, o.b_key);
+        }
+    }
+}
+
+/// Auf jeder Treppe gehört der Fuß zum unteren Ort, auf den Stufen und auf dem
+/// Podest, und erst auf den letzten 10 cm zum oberen; im Keller zum Keller.
+#[test]
+fn ort_auf_treppe_und_podest() {
+    let mini = Mini::new();
+    let at = |foot| mini.layout.place_at_mm(foot);
+    assert_eq!(mini.graybox.stairs.len(), 7);
+    for st in &mini.graybox.stairs {
+        let name = format!("{} → {}", st.lower_key, st.upper_key);
+        let base = 3_000 * i32::from(st.floor);
+        let mut steps = 0;
+        for b in st.boxes() {
+            let mid = |i: usize| (b.min_mm[i] + b.max_mm[i]) / 2;
+            let foot = [mid(0), b.max_mm[1], mid(2)];
+            assert_eq!(at(foot), Some(st.lower), "{name}: Höhe {}", foot[1] - base);
+            steps += 1;
+        }
+        // Zwei Läufe zu acht Stufen und das Podest.
+        assert_eq!(steps, 17, "{name}");
+        let f = st.footprint;
+        let [x, z] = [(f.x0 + f.x1) / 2, (f.y0 + f.y1) / 2];
+        for (y, want) in [
+            (-100, st.lower),
+            (0, st.lower),
+            (2_899, st.lower),
+            (2_900, st.upper),
+            (3_000, st.upper),
+        ] {
+            assert_eq!(at([x, base + y, z]), Some(want), "{name}: Höhe {y}");
+        }
+    }
+    let cellar = mini.place("a_cellar");
+    let center = mm(mini.layout.place(cellar).unwrap().rect.center());
+    assert_eq!(center[1], -3_000);
+    assert_eq!(at(center), Some(cellar));
+    // Unter dem Keller und über dem Dach ist nichts.
+    assert_eq!(at([center[0], -3_101, center[2]]), None);
+    assert_eq!(at([center[0], 30_000, center[2]]), None);
+}

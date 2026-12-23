@@ -258,6 +258,7 @@ mod tests {
             color: RoleColor::new(1, 2, 3),
             label: "Peter · Duschen".into(),
             state: VisualState::Interacting,
+            asleep: false,
         }
     }
 
