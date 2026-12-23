@@ -1089,6 +1089,14 @@ fn commuter_leaves_in_time_for_the_shift() {
     );
 }
 
+/// Der erste Bewohner mit der Rolle `role`.
+fn agent_with_role(sim: &SimWorld, role: &str) -> (AgentId, Entity) {
+    let has = |e| sim.world().get::<crate::day_plan::Role>(e).unwrap().role_id == role;
+    let agents = &sim.world().resource::<AgentIndex>().0;
+    let found = agents.iter().find(|&(_, &e)| has(e));
+    found.map(|(&id, &e)| (id, e)).unwrap()
+}
+
 /// Ein Pendler zu Hause am ersten Arbeitsmorgen im Mini-Viertel (Notiz 0053).
 struct PreShift {
     sim: SimWorld,
@@ -1105,14 +1113,7 @@ fn pre_shift_morning() -> PreShift {
     let mut sim = SimWorld::new(1, &reg);
     sim.set_decision_logging(true);
     sim.populate_district(&reg, "mini").unwrap();
-    let (id, commuter) = sim
-        .world()
-        .resource::<AgentIndex>()
-        .0
-        .iter()
-        .map(|(&id, &e)| (id, e))
-        .find(|&(_, e)| sim.world().get::<Role>(e).unwrap().role_id == "commuter")
-        .unwrap();
+    let (id, commuter) = agent_with_role(&sim, "commuter");
     let world = sim.world();
     let shift = world
         .get::<DayPlans>(commuter)
@@ -1184,6 +1185,10 @@ fn urgent_needs_come_first_before_the_shift() {
     // Nur ein Bedürfnis liegt darunter: Es gewinnt sicher.
     let thirsty = [("thirst", low), ("hunger", 40.0), ("hygiene", 40.0)];
     assert_eq!(m.offered(soon, &thirsty), set(&["faucet.drink"]));
+    let bladder = [("bladder", 25.0), ("thirst", 35.0), ("hunger", 40.0)];
+    assert_eq!(m.offered(soon, &bladder), set(&["toilet.use"]));
+    let hungry = [("hunger", 25.0), ("thirst", 35.0), ("bladder", 40.0)];
+    assert_eq!(m.offered(soon, &hungry), set(&["food.cook"]));
     // Knapp über der Schwelle gilt die gewöhnliche Auswahl.
     let above = [
         ("hunger", PRE_SHIFT_FLOOR),
@@ -1206,6 +1211,79 @@ fn urgent_needs_come_first_before_the_shift() {
             at != m.departure || ids.contains("work.commuter_shift"),
             "um {at}: {ids:?}"
         );
+    }
+}
+
+/// Notiz 0053 (Issues #111, #134): Auch die kleineren Mahlzeiten haben
+/// Vorrang, gerade bei großem Hunger: kalt essen am kaputten Herd und das
+/// Personalessen des Bäckers, der vor der Schicht schon im Laden ist.
+#[test]
+fn small_meals_come_first_before_the_shift_too() {
+    let mut m = pre_shift_morning();
+    let soon = m.alarm + 5 * SimTime::TICKS_PER_MINUTE;
+    let stove = m.stove();
+    let world = m.sim.world_mut();
+    let mut state = world.get_mut::<ObjectState>(stove).unwrap();
+    state.set_flag("broken", true);
+    for hunger in [20.0, 2.0] {
+        let needs = [("hunger", hunger), ("thirst", 35.0), ("bladder", 40.0)];
+        let ids = m.offered(soon, &needs);
+        assert_eq!(
+            ids,
+            BTreeSet::from(["food.eat_cold".to_owned()]),
+            "Hunger {hunger}"
+        );
+    }
+
+    let mut sim = SimWorld::new(1, &registry());
+    sim.populate_district(&registry(), "mini").unwrap();
+    let (id, baker) = agent_with_role(&sim, "baker");
+    let shop = place(&sim, "bakery_shop");
+    sim.place_agent(baker, shop, KnownPlaces::default());
+    let shift = sim
+        .world()
+        .get::<crate::day_plan::DayPlans>(baker)
+        .unwrap()
+        .next_shift_start(sim.now())
+        .unwrap();
+    let now = SimTime(shift.ticks() - 40 * SimTime::TICKS_PER_MINUTE);
+    sim.world_mut().resource_mut::<Clock>().now = now;
+    for hunger in [20.0, 2.0] {
+        let needs = [("hunger", hunger), ("thirst", 35.0), ("bladder", 40.0)];
+        set_needs(&mut sim, baker, &needs);
+        let ids: Vec<String> = candidates_for_test(sim.world(), id)
+            .into_iter()
+            .map(|c| c.task_id)
+            .collect();
+        assert_eq!(
+            ids.iter().collect::<BTreeSet<_>>(),
+            BTreeSet::from([&"staff.meal".to_owned()]),
+            "Hunger {hunger}"
+        );
+    }
+}
+
+/// Notiz 0053: Am freien Sonntagmorgen gilt der Vorrang nicht, obwohl die
+/// Schicht am Montag schon im Plan steht.
+#[test]
+fn no_priority_on_a_free_morning() {
+    use crate::day_plan::{DayPlans, generate_day_plan};
+    let mut m = pre_shift_morning();
+    let role = registry().roles["commuter"].clone();
+    let [sunday, monday] = [6, 7].map(|day| generate_day_plan(1, m.id, day, &role));
+    let morning = sunday
+        .blocks
+        .iter()
+        .find(|b| b.kind == BlockKind::MorningRoutine)
+        .unwrap()
+        .start_minute;
+    let mut plans = m.sim.world_mut().get_mut::<DayPlans>(m.commuter).unwrap();
+    (plans.current, plans.next) = (sunday, monday);
+    let now = SimTime::at(6, 0, 0) + (u64::from(morning) + 5) * SimTime::TICKS_PER_MINUTE;
+    let needs = [("hunger", 20.0), ("thirst", 35.0), ("bladder", 40.0)];
+    let ids = m.offered(now, &needs);
+    for id in ["food.cook", "faucet.drink", "toilet.use"] {
+        assert!(ids.contains(id), "{id}: {ids:?}");
     }
 }
 

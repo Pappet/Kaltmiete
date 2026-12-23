@@ -11,7 +11,7 @@ use city_scene::{Posture, Scene, SceneCounters, SceneLayout, VisualState, scene,
 use city_sim::body::mm_to_world;
 use city_sim::nav::REST_CHECK_TICKS;
 use city_sim::scheduler::AgentIndex;
-use city_sim::{SimWorld, TaskEventKind};
+use city_sim::{AbortReason, SimWorld, TaskEventKind};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -126,7 +126,7 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
     let mut last: BTreeMap<AgentId, Vec3> = BTreeMap::new();
     let (mut hidden, mut apart, mut stairs, mut sitting) = (0, 0, 0, 0);
     let (mut idle, mut beside, mut moving) = (0, 0, 0);
-    let mut aborted: BTreeMap<AgentId, SimTime> = BTreeMap::new();
+    let mut interrupted: BTreeMap<AgentId, (SimTime, [i32; 3])> = BTreeMap::new();
     while m.full.now() < SimTime::at(1, 8, 0) {
         let [full, plain] = m.scenes(0.5);
         let later = m.scenes(0.75)[0].agents.clone();
@@ -185,11 +185,12 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
             if v.state == VisualState::Idle && body.leg.is_none() && body.at_slot.is_none() {
                 assert_eq!(v.yaw, w.yaw, "{} um {}", v.label, full.clock);
                 let d = dist(v.position, w.position);
-                // Nach einem Abbruch auf der Kante bleibt er stehen, bis er
-                // etwas tut oder heimgeht (Notiz 0042, „Heimgehen“).
-                let stranded = aborted
-                    .get(&v.agent)
-                    .is_some_and(|&at| m.full.now() - at <= REST_CHECK_TICKS);
+                // Unterbricht ihn ein Ruf auf der Kante, bleibt er genau
+                // dort stehen, bis er etwas tut oder heimgeht (Notiz 0042,
+                // „Heimgehen“).
+                let stranded = interrupted.get(&v.agent).is_some_and(|&(at, pos)| {
+                    m.full.now() - at <= REST_CHECK_TICKS && pos == body.pos_mm
+                });
                 assert!(d < 1.002 || stranded, "{} steht {d} m neben LOD 2", v.label);
                 idle += 1;
                 beside += usize::from(d >= 0.002);
@@ -200,8 +201,9 @@ fn bodies_move_smoothly_and_the_rest_matches_lod2() {
         m.full.step();
         m.plain.step();
         for e in m.full.drain_task_events() {
-            if matches!(e.kind, TaskEventKind::Aborted(_)) {
-                aborted.insert(e.agent, e.at);
+            if e.kind == TaskEventKind::Aborted(AbortReason::Interrupted) {
+                let pos = m.full.body(e.agent).unwrap().pos_mm;
+                interrupted.insert(e.agent, (e.at, pos));
             }
         }
     }

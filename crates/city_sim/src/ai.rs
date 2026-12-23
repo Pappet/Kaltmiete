@@ -142,6 +142,10 @@ const PRE_SHIFT_NEEDS: [&str; 4] = ["hunger", "thirst", "bladder", "hygiene"];
 /// (Notiz 0053): In der Schicht gibt es dafür oft keine Gelegenheit mehr.
 /// Vorläufig, Frage an Peter.
 pub const PRE_SHIFT_FLOOR: f32 = 30.0;
+/// So viel muss ein Kandidat dem Bedürfnis bringen, damit er vor der Schicht
+/// Vorrang bekommt (Notiz 0053): Dusche, Mahlzeit (auch kalt oder im
+/// Personalraum), Wasser und Toilette, nicht aber Händewaschen (+15).
+pub const PRE_SHIFT_MIN_GAIN: f32 = 30.0;
 /// Wiedervorlage vor der Schicht (Notiz 0053): Wer in der Stunde vor dem
 /// Aufbruch untätig ist, obwohl ein Bedürfnis spürbar ist
 /// ([`MIN_OCCASION_URGENCY`]), sieht spätestens nach dieser Zeit wieder nach
@@ -2635,15 +2639,14 @@ fn primary_terms<'a>(
         .filter(move |&(_, a)| largest > 0 && a as f32 >= PRIMARY_NEED_SHARE * largest as f32)
 }
 
-/// Hilft der Kandidat einem Bedürfnis unter [`PRE_SHIFT_FLOOR`] wirklich ab
-/// (Notiz 0053)? Er deckt mindestens die Hälfte dessen, was bis 100 fehlt:
-/// Dusche, Kochen, Wasser und Toilette, nicht aber Händewaschen.
+/// Hilft der Kandidat einem Bedürfnis unter [`PRE_SHIFT_FLOOR`] wirklich ab,
+/// also um mindestens [`PRE_SHIFT_MIN_GAIN`] (Notiz 0053)?
 fn relieves_before_shift(c: &CandidateScore) -> bool {
     c.total > 0.0
         && c.need_terms.iter().any(|t| {
             PRE_SHIFT_NEEDS.contains(&t.need.as_str())
                 && t.value < PRE_SHIFT_FLOOR
-                && 2.0 * t.gain >= 100.0 - t.value
+                && t.gain >= PRE_SHIFT_MIN_GAIN
         })
 }
 
@@ -2863,8 +2866,8 @@ fn evaluate(
                 .is_some_and(|(curve, &v)| curve.urgency_at(v) >= MIN_OCCASION_URGENCY)
         });
         if eval.candidates.iter().any(relieves_before_shift) {
-            eval.candidates
-                .retain(|c| c.event.is_some() || relieves_before_shift(c));
+            // Rufe gibt es nur im harten Arbeitsblock, hier also keine.
+            eval.candidates.retain(relieves_before_shift);
         }
     }
     // Nach einer Unterbrechung: nur der Ereignis-Task und das Weitermachen
