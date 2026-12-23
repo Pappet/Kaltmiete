@@ -168,9 +168,11 @@ Zeit je Bild als Median aus Paaren abwechselnder Läufe, in Klammern sein
 - **Abhilfe:** `drawn_faces` legt Teilstücke zusammen und lässt verdeckte Seiten nach
   unten und Norden weg. Es bleiben 5 719 Flächen und 5 bis 7 % mehr Ecken als vor dem
   Umbau. Gegen den ersten Stand spart das im Treppenhaus 6,4 % (5,3 bis 7,7); in
-  Übersicht und Bäckerei ist kein Gewinn gesichert. Was dort übrig bleibt, sind
-  vermutlich vor allem die verdeckten Seiten zur Sonne: Mit ihnen dauert ein Bild der
-  Übersicht bei 320 × 180 um 3,4 % länger (−0,5 bis +5,0, 12 Paare).
+  Übersicht und Bäckerei ist kein Gewinn gesichert.
+- **Woran der Rest in der Übersicht liegt, ist offen.** An den Flächen der Wände wohl
+  nicht: Mit ungeteilten Seiten wie vor dem Umbau blieben bei 320 × 180 noch 4,6 %
+  Mehrkosten (3,3 bis 6,9, 12 Paare). Die verdeckten Seiten zur Sonne kosten zwar
+  vermutlich Zeit (3,4 %, −0,5 bis +5,0, 12 Paare), es gab sie aber schon vorher.
 - **Alle verdeckten Flächen weglassen geht nicht.** Das wären 4 337, und die
   Mehrkosten waren damit nicht mehr messbar. Es fiel aber Sonne durch die Fugen
   zwischen den Boxen, als heller Fleck im Zimmer. Eigene, geschlossene Meshes nur für
