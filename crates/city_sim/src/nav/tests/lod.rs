@@ -52,6 +52,26 @@ fn town() -> (SimWorld, Entity, Places) {
     fixture(backend, |_, _| ())
 }
 
+/// Wird jemand auf dem Heimweg abgestuft, endet der Weg mit dem Körper; beim
+/// nächsten Aufstufen steht er am Standpunkt.
+#[test]
+fn abgestuft_auf_dem_heimweg() {
+    let (mut sim, entity, p) = town();
+    focus(&mut sim, IN_SHOP);
+    sim.step();
+    stand(&mut sim, entity, HOME_DOOR, tile(p.street));
+    step_smoothly(&mut sim, |s| body(s).leg.is_some());
+    sim.step();
+    focus(&mut sim, FAR);
+    sim.step();
+    assert!(!is_full(&sim, ID));
+    step_all(&mut sim, 3 * REST_CHECK_TICKS);
+    focus(&mut sim, IN_SHOP);
+    step_all(&mut sim, 3 * REST_CHECK_TICKS);
+    assert_eq!(body(&sim).pos_mm, standpoint(&sim, p.living));
+    assert_eq!(sim.nav_stats().sent_home, 1);
+}
+
 /// Setzt den Agenten untätig nach `place`.
 fn settle(sim: &mut SimWorld, id: AgentId, entity: Entity, place: PlaceId) {
     let known = home_known(sim);

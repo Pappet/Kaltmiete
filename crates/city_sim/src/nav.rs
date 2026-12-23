@@ -11,7 +11,8 @@
 //! (`walk_to_slot`). In `advance_bodies` rückt vor, wer ansteht, und wer an
 //! einem Slot nichts mehr zu tun hat, geht zu einem freien Ruhepunkt: seinem
 //! Standpunkt oder einem Punkt daneben. Steht ein Untätiger dort jemandem zu
-//! nah, weicht er aus. Kanten ohne
+//! nah, weicht er aus. Wen ein Abbruch auf der Kante stehen ließ, der geht nach
+//! kurzer Zeit heim, zu einem Ruhepunkt in seinem Ort. Kanten ohne
 //! Übergabepunkte (Tram, Orte ohne Kachel) haben keinen Weg; der Körper wird
 //! bei der Ankunft umgesetzt (`arrive_without_path`).
 //!
@@ -109,7 +110,8 @@ pub const LATE_TICKS: u64 = 360;
 /// etwas Luft.
 pub const REST_GAP_MM: i32 = 600;
 
-/// So oft prüfen Untätige, ob ihnen jemand zu nah steht (2 s bei 1×).
+/// So oft prüfen Untätige, ob ihnen jemand zu nah steht oder ein Abbruch auf
+/// der Kante sie stehen ließ (2 s bei 1×).
 pub const REST_CHECK_TICKS: u64 = 48;
 
 /// Zahl der Agenten in LOD 0 (mit [`Body`]). Solange sie nicht 0 ist, springt
@@ -153,6 +155,8 @@ pub struct NavStats {
     pub sidesteps: u64,
     /// Suchen Untätiger nach einem Ruhepunkt, bei denen keiner frei war.
     pub crowded: u64,
+    /// Wege Untätiger nach Hause, die ein Abbruch auf der Kante stehen ließ.
+    pub sent_home: u64,
 }
 
 impl NavStats {
@@ -324,11 +328,22 @@ impl Nav {
             .chain(beside)
     }
 
-    /// Ruht jemand, der untätig an `p` steht? Sonst ließ ihn ein Abbruch auf
-    /// der Kante dort stehen.
-    fn is_rest_point(&self, place: &NavPlace, home: [i32; 3], p: [i32; 3]) -> bool {
-        let beside = || side_points(home).any(|q| plan(q) == plan(p)) && place.has_room_at(p);
-        p == home || beside() && self.is_straight(place.tile, home, p)
+    /// Ließ ein Abbruch auf der Kante den Untätigen stehen? Er steht dann ohne
+    /// Weg und Slot in einem anderen Ort als sein Agent oder abseits seiner
+    /// Ruhepunkte. Ob von `home` ein gerader Weg zu ihm führt, zählt hier nicht:
+    /// Zufällig trifft kaum jemand das Raster. So fragt fast nur ein
+    /// Gestrandeter das Netz, auch wenn viele nebeneinander ruhen.
+    fn is_stranded(&self, agent: AgentId, place: &NavPlace, body: &Body) -> bool {
+        if body.leg.is_some() || body.at_slot.is_some() {
+            return false;
+        }
+        let p = body.pos_mm;
+        let rests_at = |home: [i32; 3]| {
+            let beside = || side_points(home).any(|q| plan(q) == plan(p));
+            plan(home) == plan(p) || place.has_room_at(p) && beside()
+        };
+        body.tile != Some(place.tile)
+            || !rests_at(standpoint_mm(agent, place)) && !rests_at(self.standpoint(agent, place))
     }
 
     fn is_straight(&self, tile: TileId, a: [i32; 3], b: [i32; 3]) -> bool {
@@ -798,7 +813,9 @@ fn bound_slot(body: &Body) -> Option<u32> {
     body.leg.as_ref().map_or(body.at_slot, |leg| leg.end_slot)
 }
 
-/// Innenweg in `place` bis `end`, gezählt in `count`.
+/// Innenweg in `place` bis `end`, gezählt in `count`. Steht der Körper schon
+/// dort, gibt es keinen: Ist der Standpunkt eines Untätigen unerreichbar, ginge
+/// er sonst bei jeder Prüfung auf der Stelle.
 fn walk_inside(
     world: &mut World,
     id: AgentId,
@@ -809,7 +826,11 @@ fn walk_inside(
 ) {
     with_body(world, entity, |nav, body, stats, now| {
         body.leg = None;
-        if let Some(built) = nav.build_leg(id, body, (place, place), end, now, inner_ticks) {
+        let Some(built) = nav.build_leg(id, body, (place, place), end, now, inner_ticks) else {
+            return;
+        };
+        let moves = built.leg.total_mm() > 0 || built.resync.is_some();
+        if moves || body.at_slot != built.leg.end_slot {
             *count(stats) += 1;
             install(nav, id, body, built, stats);
         }
@@ -857,45 +878,79 @@ fn standing_in(
         .collect()
 }
 
+/// Ort des Agenten, sofern er eine Kachel hat.
+fn place_of(world: &World, entity: Entity) -> Option<&NavPlace> {
+    let place = world.get::<Location>(entity)?.place;
+    world.resource::<Nav>().geometry.place(place)
+}
+
+/// Hält `p` Abstand zu allen in `others`?
+fn has_gap(others: &[[i32; 3]], p: [i32; 3]) -> bool {
+    let gap = u64::from(REST_GAP_MM.unsigned_abs());
+    others.iter().all(|&o| plan_distance2(o, p) >= gap * gap)
+}
+
 /// Ein Untätiger verlässt seinen Slot sofort und geht zu einem freien
 /// Ruhepunkt, ohne freien zu seinem Standpunkt. Steht er schon an einem, prüft
 /// er alle [`REST_CHECK_TICKS`], ob ihm jemand zu nah steht, und weicht dann
 /// aus; ist nichts frei, bleibt er. Er geht nur dorthin, wo er zu allen Abstand
 /// hat, und kehrt nicht zurück: So pendelt keiner.
-///
-/// Wen ein Abbruch auf der Kante stehen ließ, der rührt sich nicht. Ihm weichen
-/// alle aus wie jemandem, der etwas tut.
 fn rest(world: &mut World, bodies: &[(AgentId, Entity)], id: AgentId, entity: Entity) {
-    let Some(place) = world.get::<Location>(entity).map(|l| l.place) else {
+    let (Some(here), Some(body)) = (place_of(world, entity), world.get::<Body>(entity)) else {
         return;
     };
-    let (nav, now) = (world.resource::<Nav>(), world.resource::<Clock>().now);
-    let (Some(here), Some(body)) = (nav.geometry.place(place), world.get::<Body>(entity)) else {
-        return;
-    };
+    let now = world.resource::<Clock>().now;
     let leaves_slot = bound_slot(body).is_some();
     if !leaves_slot && (body.leg.is_some() || !now.is_aligned(REST_CHECK_TICKS)) {
         return;
     }
     let others = standing_in(world, bodies, id, here.tile);
-    let gap = u64::from(REST_GAP_MM.unsigned_abs());
-    let free = |p| others.iter().all(|&o| plan_distance2(o, p) >= gap * gap);
-    if !leaves_slot && free(body.pos_mm) {
-        return;
+    if leaves_slot {
+        walk_to_rest(world, id, entity, &others, true, |stats| &mut stats.idle);
+    } else if !has_gap(&others, body.pos_mm) {
+        walk_to_rest(world, id, entity, &others, false, |stats| {
+            &mut stats.sidesteps
+        });
     }
+}
+
+/// Ließ ein Abbruch auf der Kante den Untätigen stehen, geht er heim: durch die
+/// Orte dazwischen zu einem freien Ruhepunkt in dem Ort, in dem er laut
+/// Simulation ist, ohne freien zu seinem Standpunkt. Ob eine Tür dorthin
+/// inzwischen verschlossen ist, zählt nicht: Laut Simulation ist er schon dort.
+fn go_home(world: &mut World, bodies: &[(AgentId, Entity)], id: AgentId, entity: Entity) {
+    let (Some(here), Some(body)) = (place_of(world, entity), world.get::<Body>(entity)) else {
+        return;
+    };
+    if world.resource::<Nav>().is_stranded(id, here, body) {
+        let others = standing_in(world, bodies, id, here.tile);
+        walk_to_rest(world, id, entity, &others, true, |stats| {
+            &mut stats.sent_home
+        });
+    }
+}
+
+/// Weg eines Untätigen zum nächsten Ruhepunkt mit Abstand zu `others`, gezählt
+/// in `count`. Ist keiner frei, geht er zu seinem Standpunkt, wenn er
+/// `must_leave`, sonst bleibt er.
+fn walk_to_rest(
+    world: &mut World,
+    id: AgentId,
+    entity: Entity,
+    others: &[[i32; 3]],
+    must_leave: bool,
+    count: fn(&mut NavStats) -> &mut u64,
+) {
+    let Some(here) = place_of(world, entity) else {
+        return;
+    };
+    let (nav, place) = (world.resource::<Nav>(), here.place);
     let home = nav.standpoint(id, here);
-    if !leaves_slot && !nav.is_rest_point(here, home, body.pos_mm) {
-        return;
-    }
-    let point = nav.rest_points(here, home, &free).next();
+    let point = nav.rest_points(here, home, |p| has_gap(others, p)).next();
     if point.is_none() {
         world.resource_mut::<NavStats>().crowded += 1;
     }
-    let count: fn(&mut NavStats) -> &mut u64 = match leaves_slot {
-        true => |stats| &mut stats.idle,
-        false => |stats| &mut stats.sidesteps,
-    };
-    if let Some(point) = point.or(leaves_slot.then_some(home)) {
+    if let Some(point) = point.or(must_leave.then_some(home)) {
         walk_inside(world, id, entity, place, LegEnd::Rest(point), count);
     }
 }
@@ -932,7 +987,8 @@ impl Nav {
 }
 
 /// Der Task des Agenten endet. Mitten auf einer Kante bleibt der Körper stehen,
-/// wo er jetzt ist. Einen Weg im Raum geht er weiter, bis die Aktionswahl im
+/// wo er jetzt ist, bis zur nächsten Aufgabe oder bis er ohne eine heimgeht
+/// ([`go_home`]). Einen Weg im Raum geht er weiter, bis die Aktionswahl im
 /// nächsten Tick entschieden hat: Der Weg der neuen Aufgabe beginnt dann
 /// unterwegs, ohne neue Aufgabe geht der Körper zu einem Ruhepunkt
 /// ([`advance_bodies`]). An einem erreichten Slot bleibt `at_slot` gesetzt.
@@ -962,6 +1018,9 @@ pub(crate) fn halt(world: &mut World, entity: Entity) {
 /// entscheiden sie, die größte `AgentId` zuerst, und jeder sieht die Ziele der
 /// vorigen. Von zwei Untätigen weicht so der mit der größeren, und findet er
 /// keinen Platz, der andere.
+///
+/// Wen ein Abbruch auf der Kante stehen ließ, der geht heim, bevor die übrigen
+/// prüfen: Ihm muss dann keiner mehr ausweichen.
 pub(crate) fn advance_bodies(world: &mut World) {
     if world.resource::<FullCount>().0 == 0 {
         return;
@@ -971,6 +1030,13 @@ pub(crate) fn advance_bodies(world: &mut World) {
     agents.sort_unstable_by_key(|&(id, _)| id);
     for &(_, entity) in &agents {
         with_body(world, entity, |_, _, _, _| ());
+    }
+    if world.resource::<Clock>().now.is_aligned(REST_CHECK_TICKS) {
+        for &(id, entity) in agents.iter().rev() {
+            if is_idle(world, entity) {
+                go_home(world, &agents, id, entity);
+            }
+        }
     }
     for &(id, entity) in agents.iter().rev() {
         if let Some((queue, slot)) = waiting_place(world, id, entity) {

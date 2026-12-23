@@ -3,7 +3,7 @@ source: crates/city_graybox/tests/mini_nav_input.rs
 expression: out
 ---
 75 Kacheln, 858 Dreiecke
-  0 a_cellar                14 Dreiecke   234.30 m²  y -3.00 .. 0.00
+  0 a_cellar                14 Dreiecke   233.10 m²  y -3.00 .. 0.00
   1 a_flat_1_bath            6 Dreiecke    14.14 m²  y 0.00 .. 0.00
   2 a_flat_1_bedroom         6 Dreiecke    23.74 m²  y 0.00 .. 0.00
   3 a_flat_1_living         16 Dreiecke    55.14 m²  y 0.00 .. 0.00
@@ -21,8 +21,8 @@ expression: out
  15 a_flat_6_bath            6 Dreiecke    14.14 m²  y 6.00 .. 6.00
  16 a_flat_6_bedroom         6 Dreiecke    23.74 m²  y 6.00 .. 6.00
  17 a_flat_6_living         16 Dreiecke    55.14 m²  y 6.00 .. 6.00
- 18 a_stairs_0              32 Dreiecke    48.30 m²  y 0.00 .. 3.00
- 19 a_stairs_1              24 Dreiecke    46.90 m²  y 3.00 .. 6.00
+ 18 a_stairs_0              32 Dreiecke    47.45 m²  y 0.00 .. 3.00
+ 19 a_stairs_1              24 Dreiecke    46.05 m²  y 3.00 .. 6.00
  20 a_stairs_2              18 Dreiecke    38.08 m²  y 6.00 .. 6.00
  21 agency_office            6 Dreiecke    92.74 m²  y 0.00 .. 0.00
  22 b_flat_1_bath            6 Dreiecke    14.14 m²  y 3.00 .. 3.00
@@ -43,9 +43,9 @@ expression: out
  37 b_flat_6_bath            6 Dreiecke    14.14 m²  y 9.00 .. 9.00
  38 b_flat_6_bedroom         6 Dreiecke    23.74 m²  y 9.00 .. 9.00
  39 b_flat_6_living         16 Dreiecke    55.14 m²  y 9.00 .. 9.00
- 40 b_stairs_0              20 Dreiecke    46.90 m²  y 0.00 .. 3.00
- 41 b_stairs_1              24 Dreiecke    46.90 m²  y 3.00 .. 6.00
- 42 b_stairs_2              24 Dreiecke    46.90 m²  y 6.00 .. 9.00
+ 40 b_stairs_0              20 Dreiecke    46.05 m²  y 0.00 .. 3.00
+ 41 b_stairs_1              24 Dreiecke    46.05 m²  y 3.00 .. 6.00
+ 42 b_stairs_2              24 Dreiecke    46.05 m²  y 6.00 .. 9.00
  43 b_stairs_3              18 Dreiecke    38.08 m²  y 9.00 .. 9.00
  44 backyard                10 Dreiecke   175.18 m²  y 0.00 .. 0.00
  45 backyard_east           10 Dreiecke   175.18 m²  y 0.00 .. 0.00
@@ -61,7 +61,7 @@ expression: out
  55 c_flat_3_bath            6 Dreiecke    14.14 m²  y 3.00 .. 3.00
  56 c_flat_3_bedroom         6 Dreiecke    23.74 m²  y 3.00 .. 3.00
  57 c_flat_3_living         16 Dreiecke    55.14 m²  y 3.00 .. 3.00
- 58 c_stairs_0              28 Dreiecke    47.60 m²  y 0.00 .. 3.00
+ 58 c_stairs_0              28 Dreiecke    46.76 m²  y 0.00 .. 3.00
  59 c_stairs_1              16 Dreiecke    37.38 m²  y 3.00 .. 3.00
  60 community_hall          16 Dreiecke    68.74 m²  y 0.00 .. 0.00
  62 food_bank                8 Dreiecke    53.74 m²  y 0.00 .. 0.00

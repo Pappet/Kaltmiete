@@ -21,6 +21,7 @@
 use city_content::{AccessContext, Registry};
 use city_core::geom::{mm_to_world, world_to_mm};
 use city_core::{AgentId, Intent, ObjectId, PlaceId, SimTime};
+use city_graybox::BoxKind;
 use city_graybox::colliders::stair_ramps;
 use city_graybox::stairs::Stair;
 use city_nav::geometry::{NavGeometry, NavSlot, side_points, standpoint_mm};
@@ -46,9 +47,14 @@ const SEED: u64 = 1;
 const BAKER: &str = "Peter Schwarz";
 /// Größter Schritt je Tick (3,0 m/s bei 1×).
 const MAX_STEP_MM: f64 = 125.0;
-/// Längste Gerade zurück aufs Netz nach einem Abbruch neben dem Netz (0,36 m
-/// auf dem festen Stück der Treppe).
+/// Längste Gerade zurück aufs Netz nach einem Abbruch neben dem Netz.
 const MAX_BACK_MM: f64 = 500.0;
+/// Dasselbe auf dem festen Stück der Treppe: Es ist 1,15 m lang, und zurück geht
+/// es bis zu seinem Anfang (auf `mini` gerechnet höchstens 1,02 m).
+const MAX_BACK_ON_STAIRS_MM: f64 = 1_050.0;
+/// Dasselbe auf dem geraden Endstück zu einem Slot (auf `mini` gerechnet höchstens
+/// 1,14 m, an der Haltestelle).
+const MAX_BACK_FROM_SLOT_MM: f64 = 1_150.0;
 /// Größter erlaubter Verzug eines Körpers hinter der Simulation (ohne Störung).
 const MAX_LAG_TICKS: u64 = 24;
 /// Dasselbe, wenn Körper mitten auf einer Kante entstehen: Dann reicht der Rest
@@ -67,8 +73,8 @@ const REST_GAP_MM: f64 = 600.0;
 const REST_RADIUS_MM: f64 = 1_000.0;
 /// So lange dürfen zwei näher beieinander stehen: bis zur nächsten Prüfung.
 const MAX_CLOSE_TICKS: u64 = 48;
-/// So lange darf jemand im ungestörten Lauf nach einem Abbruch auf der Kante
-/// stehen (2 s bei 1×; gemessen 1 Tick).
+/// So lange darf jemand nach einem Abbruch auf der Kante untätig dort stehen: bis
+/// zur nächsten Prüfung (2 s bei 1×; ungestört gemessen 1 Tick).
 const MAX_STRANDED_TICKS: u64 = 48;
 /// Größte Höhenabweichung eines Körpers vom Boden bzw. von der Rampe (0036).
 const MAX_HEIGHT_MM: i32 = 80;
@@ -84,6 +90,8 @@ struct City {
     views: BTreeMap<TileId, GridView>,
     /// Feste Stücke der Treppen, beide Richtungen.
     stair_pieces: BTreeSet<([i32; 3], [i32; 3])>,
+    /// Gerade Endstücke vom Zugangspunkt zum Slot.
+    slot_pieces: Vec<([i32; 3], [i32; 3])>,
 }
 
 fn city() -> &'static City {
@@ -117,6 +125,11 @@ fn city() -> &'static City {
             .flat_map(|p| [[1, 2], [2, 3], [2, 1], [3, 2]].map(|[i, k]| (p, i, k)))
             .map(|(p, i, k): (_, usize, usize)| (p.points[i].point_mm, p.points[k].point_mm))
             .collect();
+        let slot_pieces = geo
+            .slots
+            .iter()
+            .flat_map(|s| access_points(&geo, s).map(|a| (a, s.point_mm)))
+            .collect();
         City {
             scene: SceneLayout::from_registry(&registry, DISTRICT).unwrap(),
             registry,
@@ -125,8 +138,15 @@ fn city() -> &'static City {
             meshes,
             views,
             stair_pieces,
+            slot_pieces,
         }
     })
+}
+
+/// Zugangspunkte eines Slots auf Bodenhöhe.
+fn access_points(geo: &NavGeometry, slot: &NavSlot) -> impl Iterator<Item = [i32; 3]> {
+    let y = geo.place(slot.place).unwrap().floor_mm;
+    slot.access_mm.iter().map(move |&[x, z]| [x, y, z])
 }
 
 impl City {
@@ -149,11 +169,26 @@ impl City {
         format!("{}/{}", s.object_key, s.slot)
     }
 
-    /// Zugangspunkte eines Slots auf Bodenhöhe.
     fn access(&self, slot: u32) -> Vec<[i32; 3]> {
-        let slot = self.slot(slot);
-        let y = self.geo.place(slot.place).unwrap().floor_mm;
-        slot.access_mm.iter().map(|&[x, z]| [x, y, z]).collect()
+        access_points(&self.geo, self.slot(slot)).collect()
+    }
+
+    /// Darf ein Körper, den ein Abbruch an `a` stehen ließ, gerade nach `b`
+    /// zurück aufs Netz? Nur, wenn er neben dem Netz steht. Auf dem festen Stück
+    /// der Treppe zählt das nicht: Seine Enden liegen auf dem Netz des anderen
+    /// Stockwerks.
+    fn is_way_back(&self, a: [i32; 3], b: [i32; 3]) -> bool {
+        let on_net = |p| self.views.values().any(|v| v.is_walkable_point(p));
+        let on_piece = |&(p, q): &_| dist(p, a) + dist(a, q) - dist(p, q) < 4.0;
+        let on_stairs = self.stair_pieces.iter().any(on_piece);
+        let max = if on_stairs {
+            MAX_BACK_ON_STAIRS_MM
+        } else if self.slot_pieces.iter().any(on_piece) {
+            MAX_BACK_FROM_SLOT_MM
+        } else {
+            MAX_BACK_MM
+        };
+        (on_stairs || !on_net(a)) && on_net(b) && dist(a, b) <= max
     }
 
     /// Standpunkt eines Agenten auf dem Netz.
@@ -411,11 +446,22 @@ struct InnerWalk {
     doing: Doing,
 }
 
-/// Weg eines Untätigen zu einem Ruhepunkt, vom Slot oder um auszuweichen.
+/// Warum ein Untätiger losgeht.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Why {
+    /// Er macht seinen Slot frei.
+    Slot,
+    /// Jemand steht ihm zu nah.
+    Sidestep,
+    /// Ein Abbruch ließ ihn abseits seiner Ruhepunkte stehen.
+    Stranded,
+}
+
+/// Weg eines Untätigen zu einem Ruhepunkt.
 #[derive(Clone, Debug)]
 struct IdleWalk {
     agent: AgentId,
-    sidestep: bool,
+    why: Why,
     /// Abstand des Ziels vom Standpunkt.
     beside_mm: f64,
     place: PlaceId,
@@ -428,6 +474,8 @@ struct IdleWalk {
 #[derive(Clone, Debug)]
 struct Stranded {
     agent: AgentId,
+    /// Ort des Agenten; der Körper kann in einem anderen stehen.
+    place: PlaceId,
     from: SimTime,
     /// Letzter Tick, in dem er so stand.
     until: SimTime,
@@ -445,6 +493,10 @@ struct Event {
     agent: AgentId,
     place: PlaceId,
     doing: Doing,
+}
+
+impl Why {
+    const ALL: [Self; 3] = [Self::Slot, Self::Sidestep, Self::Stranded];
 }
 
 /// Zuletzt gesehener Stand eines Körpers.
@@ -785,19 +837,20 @@ impl Walk {
     }
 
     /// Steht ein Untätiger abseits seiner Ruhepunkte? Dort ließ ihn ein Abbruch
-    /// stehen, bis er etwas Neues tut.
+    /// stehen, bis er etwas Neues tut oder heimgeht. Länger als bis zur nächsten
+    /// Prüfung ist ein Befund.
     fn watch_stranded(&mut self, id: AgentId, t: SimTime, new: &mut Track) {
         let c = city();
         let tile = self.sim.body(id).unwrap().tile;
         let stands = new.doing == Doing::Idle && new.leg.is_none() && new.at_slot.is_none();
-        let place = c.geo.place(new.place).filter(|_| stands);
-        let home = place.map(|_| c.standpoint(id, new.place));
-        if let (Some(place), Some(home)) = (place, home) {
+        if let Some(place) = c.geo.place(new.place).filter(|_| stands) {
+            let home = c.standpoint(id, new.place);
             new.resting = tile == Some(place.tile) && c.is_rest_point(new.place, home, new.pos);
             if !new.resting {
                 let at = *self.stranded_now.entry(id).or_insert_with(|| {
                     self.stranded.push(Stranded {
                         agent: id,
+                        place: new.place,
                         from: t,
                         until: t,
                         tile,
@@ -806,7 +859,11 @@ impl Walk {
                     });
                     self.stranded.len() - 1
                 });
-                self.stranded[at].until = t;
+                let case = &mut self.stranded[at];
+                case.until = t;
+                if t - case.from == MAX_STRANDED_TICKS {
+                    self.fault(id, t, format!("bleibt gestrandet an {:?}", new.pos));
+                }
                 return;
             }
         }
@@ -887,7 +944,14 @@ impl Walk {
                 }
                 _ => None,
             };
-            self.record_leg(id, t, leg, (slot, old.bound_for()), arriving, &new);
+            // Ein Abbruch auf der Kante löscht den Weg, auch den zu einem Slot.
+            // Ein Test kann ihn vor einem Tick auslösen, in dem der Körper schon
+            // heimgeht.
+            let halted = matches!(old.doing, Doing::Travel { .. })
+                && (new.doing == Doing::Idle && new.place == old.place)
+                && old.leg.as_ref().is_some_and(|l| t < l.arrive);
+            let bound = old.bound_for().filter(|_| !halted);
+            self.record_leg(id, t, leg, (slot, bound), arriving, &new);
         }
         // Wer nichts zu tun hat, macht seinen Slot frei.
         if new.doing == Doing::Idle && new.leg.is_none() && new.at_slot.is_some() {
@@ -953,14 +1017,11 @@ impl Walk {
             let to_slot = || {
                 (leg.end_slot).is_some_and(|s| b == c.slot(s).point_mm && c.access(s).contains(&a))
             };
-            let on_net = |p| c.views.values().any(|v| v.is_walkable_point(p));
-            let back_on_net =
-                || slot.is_none() && !on_net(a) && on_net(b) && dist(a, b) <= MAX_BACK_MM;
             if c.stair_pieces.contains(&(a, b)) {
                 self.fixed[0] += 1;
             } else if i == last && to_slot() || i == 0 && from_slot() {
                 self.fixed[1] += 1;
-            } else if i == 0 && back_on_net() {
+            } else if i == 0 && slot.is_none() && c.is_way_back(a, b) {
                 self.fixed[2] += 1;
             } else {
                 self.fault(id, t, format!("unerlaubtes festes Stück {a:?} → {b:?}"));
@@ -1035,20 +1096,23 @@ impl Walk {
             }
             let Some(end_slot) = leg.end_slot else {
                 // Nur ein Untätiger geht im Raum ohne Slot als Ziel: von
-                // seinem Slot (oder dem Weg dorthin) oder von einem Ruhepunkt
-                // zu einem anderen.
+                // seinem Slot (oder dem Weg dorthin), von einem Ruhepunkt zu
+                // einem anderen oder von dort, wo ihn ein Abbruch stehen ließ.
                 let c = city();
                 let end = *leg.points_mm.last().unwrap();
                 let home = c.standpoint(id, now.place);
-                let sidestep = bound.is_none();
-                let starts = !sidestep || c.is_rest_point(now.place, home, leg.points_mm[0]);
-                if now.doing != Doing::Idle || !starts || !c.is_rest_point(now.place, home, end) {
+                let why = match bound {
+                    Some(_) => Why::Slot,
+                    None if c.is_rest_point(now.place, home, leg.points_mm[0]) => Why::Sidestep,
+                    None => Why::Stranded,
+                };
+                if now.doing != Doing::Idle || !c.is_rest_point(now.place, home, end) {
                     let what = format!("Innenweg ohne Slot: {:?} von {bound:?}", now.doing);
                     self.fault(id, t, format!("{what} nach {end:?}, Standpunkt {home:?}"));
                 }
                 self.idle.push(IdleWalk {
                     agent: id,
-                    sidestep,
+                    why,
                     beside_mm: dist(home, end),
                     place: now.place,
                     depart: t,
@@ -1116,9 +1180,15 @@ impl Walk {
         let stats = self.stats();
         assert_eq!((stats.stuck(), stats.displaced), (0, 0), "{stats:?}");
         assert!(self.segments > 0, "kein Weg beobachtet");
-        let sidesteps = self.idle.iter().filter(|i| i.sidestep).count() as u64;
-        assert_eq!(stats.sidesteps, sidesteps);
-        assert_eq!(stats.idle + sidesteps, self.idle.len() as u64);
+        let walks = [stats.idle, stats.sidesteps, stats.sent_home];
+        assert_eq!(
+            walks,
+            Why::ALL.map(|why| self.idle_walks(why).count() as u64)
+        );
+    }
+
+    fn idle_walks(&self, why: Why) -> impl Iterator<Item = &IdleWalk> {
+        self.idle.iter().filter(move |i| i.why == why)
     }
 
     fn events_of(&self, id: AgentId) -> impl Iterator<Item = &Event> {
@@ -1131,7 +1201,7 @@ impl Walk {
     /// Ausgabe).
     fn print_resting(&self) {
         let c = city();
-        let sidesteps: Vec<&IdleWalk> = self.idle.iter().filter(|i| i.sidestep).collect();
+        let sidesteps: Vec<&IdleWalk> = self.idle_walks(Why::Sidestep).collect();
         let beside = self.idle.iter().filter(|i| i.beside_mm > 0.0).count();
         let mut per_agent: BTreeMap<AgentId, u64> = BTreeMap::new();
         for i in &sidesteps {
@@ -1146,16 +1216,17 @@ impl Walk {
             self.max_close
         );
         let ticks = |s: &Stranded| s.until - s.from + 1;
-        let long = self.stranded.iter().filter(|s| ticks(s) > MAX_CLOSE_TICKS);
+        let long = self.stranded.iter().filter(|s| ticks(s) > 1);
         let [_, median, max] = match self.stranded.is_empty() {
             true => [0.0; 3],
             false => min_median_max(self.stranded.iter().map(|s| ticks(s) as f64)),
         };
         println!(
-            "Gestrandet {}, davon {} länger als {MAX_CLOSE_TICKS} Ticks, Median {median}, \
-             höchstens {max} Ticks: Zeit | Ort des Körpers | Ticks | mm neben dem Standpunkt | Agent",
+            "Gestrandet {}, davon {} länger als 1 Tick, Median {median}, höchstens {max} Ticks, \
+             {} gehen heim: Zeit | Ort des Körpers | Ticks | mm neben dem Standpunkt | Agent",
             self.stranded.len(),
-            long.count()
+            long.count(),
+            self.stats().sent_home
         );
         for s in &self.stranded {
             let place = c.geo.places.iter().find(|p| Some(p.tile) == s.tile);
@@ -1469,11 +1540,9 @@ fn tempo_im_lauf() {
         println!("{a} | {b} | {n}");
     }
     walk.print_resting();
-    // Ungestört hat jeder nach einem Abbruch gleich eine neue Aufgabe.
-    let long = |s: &&Stranded| s.until - s.from >= MAX_STRANDED_TICKS;
-    let stuck: Vec<_> = walk.stranded.iter().filter(long).collect();
-    assert!(stuck.is_empty(), "lange gestrandet: {stuck:#?}");
     let stats = walk.stats();
+    // Ungestört hat jeder nach einem Abbruch gleich eine neue Aufgabe.
+    assert_eq!(stats.sent_home, 0);
     assert!(!walk.idle.is_empty(), "kein Untätiger verlässt seinen Slot");
     assert_eq!(stats.edges, walk.edges.len() as u64);
     assert_eq!(stats.inner, walk.inner.len() as u64);
@@ -1689,6 +1758,68 @@ fn eintritt_verweigert() {
         t >= back.depart && t <= back.arrive && dist(p, door.points[0].point_mm) <= MAX_STEP_MM
     });
     assert!(at_door, "Rückweg nicht durch die Tür");
+}
+
+/// Alle paar Minuten bricht jeder ab, der unterwegs ist, und hat dann nichts zu
+/// tun (Issue #121). Wo er auch steht, in einer Tür, auf der Treppe oder schon im
+/// nächsten Ort: Er geht binnen 48 Ticks los und auf dem Netz zu einem Ruhepunkt
+/// in seinem Ort, dann rührt er sich nicht mehr. Der Ablauf bleibt der von LOD 2.
+#[test]
+fn gestrandet_geht_heim() {
+    let c = city();
+    let start = SimTime::at(1, 5, 0);
+    let mut walk = Walk::new(c.world_with_nav());
+    walk.sim.run_until(start, true);
+    let mut twin = c.world();
+    twin.run_until(start, true);
+    walk.twin = Some(twin);
+    walk.max_lag = city_sim::LATE_TICKS;
+    let mut open = all_agents(&walk.sim);
+    // Lang genug für jeden Heimweg, und je Bewohner verschieden, damit es ihn an
+    // immer anderen Stellen seiner Kante trifft.
+    let pause = |id: AgentId| 1_300 + u64::from(id.raw() % 7) * 97;
+    while walk.sim.now() < SimTime::at(1, 11, 0) {
+        let t = walk.sim.now();
+        open.retain(|&id| walk.raise(id) == Err(LodError::Travelling));
+        // Teilerfremd zu 48: Es trifft jede Stelle zwischen zwei Prüfungen.
+        if t.is_aligned(601) {
+            let ids: Vec<AgentId> = walk.tracks.keys().copied().collect();
+            for id in ids {
+                if edge_of(&walk.sim, id).is_some() {
+                    for sim in [&mut walk.sim, walk.twin.as_mut().unwrap()] {
+                        assert!(sim.strand_agent_for_test(id, t + pause(id)));
+                    }
+                }
+            }
+        }
+        walk.step();
+    }
+    walk.assert_clean();
+    let lod2 = walk.twin.as_mut().unwrap().state_hash();
+    assert_eq!(walk.sim.state_hash_masked(), lod2);
+    let count = |f: &dyn Fn(&Stranded) -> bool| walk.stranded.iter().filter(|s| f(s)).count();
+    let abroad = count(&|s| s.tile != c.geo.place(s.place).map(|p| p.tile));
+    let off_net = count(&|s| !c.views.values().any(|v| v.is_walkable_point(s.pos)));
+    let on_stairs = count(&|s| {
+        let floor = c.geo.places.iter().find(|p| Some(p.tile) == s.tile);
+        floor.is_some_and(|p| s.pos[1] > p.floor_mm + 100)
+    });
+    println!(
+        "{} gestrandet: in einem anderen Ort {abroad}, auf der Treppe {on_stairs}, neben dem Netz \
+         {off_net}; {} gehen heim",
+        walk.stranded.len(),
+        walk.stats().sent_home
+    );
+    assert!(abroad > 0 && on_stairs > 0 && off_net > 0);
+    assert!(walk.stats().sent_home > 20, "{:?}", walk.stats());
+    // Kein Pendeln: Zwischen zwei Heimwegen liegt immer eine neue Aufgabe.
+    let mut last: BTreeMap<AgentId, SimTime> = BTreeMap::new();
+    for i in walk.idle_walks(Why::Stranded) {
+        if let Some(before) = last.insert(i.agent, i.depart) {
+            let mut since = walk.events_of(i.agent).filter(|e| e.at > before);
+            assert!(since.any(|e| e.at < i.depart && e.doing != Doing::Idle));
+        }
+    }
 }
 
 /// Treppen auf und ab, auch in den Keller: jeder Punkt jeder Treppenkante
@@ -1968,4 +2099,48 @@ fn lod0_perf() {
     }
     let edges = c.geo.pair_portal.len() as u32;
     println!("Wegbau je Kante im Mittel {:?}", start.elapsed() / edges);
+}
+
+/// Auf jeder Treppenkante hält der Körper in jedem Tick Abstand zu den Wänden um
+/// die Treppen und geht durch keine hindurch.
+#[test]
+fn treppe_abstand_zu_waenden() {
+    /// Etwas kleiner als der Radius im Netz (0,3 m), weil Wegpunkte irgendwo in
+    /// ihrer Zelle liegen (Notiz 0036).
+    const MIN_GAP_MM: f64 = 250.0;
+    let c = city();
+    let (gb, _) = city_graybox::furnish_registry(&c.registry, DISTRICT).unwrap();
+    let walls = gb.boxes.iter().filter(|b| b.kind == BoxKind::StairWall);
+    let walls: Vec<_> = walls.collect();
+    let mut sim = c.world_with_nav();
+    let id = resident(&sim, BAKER);
+    sim.set_full_for_test(id).unwrap();
+    let (mut edges, mut closest) = (0, f64::MAX);
+    for &((from, to), _) in &c.geo.pair_portal {
+        if c.geo.portal_between(from, to).unwrap().kind != EdgeKind::Stairs {
+            continue;
+        }
+        edges += 1;
+        let (leg, ..) = sim
+            .leg_path_for_test(id, from, to, LegEnd::Standpoint, 173)
+            .unwrap();
+        for t in leg.depart.ticks()..=leg.arrive.ticks() {
+            let p = leg.position(SimTime(t));
+            for w in &walls {
+                if w.max_mm[1] <= p[1] || w.min_mm[1] >= p[1] + 1_800 {
+                    continue;
+                }
+                let off = |k: usize| f64::from((w.min_mm[k] - p[k]).max(p[k] - w.max_mm[k]).max(0));
+                let gap = off(0).hypot(off(2));
+                let way = format!("{} → {}", c.key(from), c.key(to));
+                assert!(
+                    gap >= MIN_GAP_MM,
+                    "{way}: {p:?} nur {gap:.0} mm neben {w:?}"
+                );
+                closest = closest.min(gap);
+            }
+        }
+    }
+    assert_eq!(edges, 14, "sieben Treppen hin und zurück");
+    println!("kleinster Abstand zu einer Treppenwand {closest:.0} mm");
 }

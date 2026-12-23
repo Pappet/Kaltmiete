@@ -77,7 +77,9 @@ unverändert.
 - Fläche je Ort: Rechteck plus **Schwellen** in den Nachbarorten, abzüglich
   Wände und Füller (ohne Stürze), Möbel-Grundflächen und Treppen-Fußabdrücke;
   die Stücke aus `PlanRect::subtract` sind disjunkt. Im unteren Ort einer
-  Treppe beide Rampen (dieselben wie `stair_ramps`) und das Podest.
+  Treppe beide Rampen (dieselben wie `stair_ramps`) und das Podest, jeweils nur
+  bis an die Wände um die Treppe (Notiz 0033). Unter den Wänden bleibt das Netz
+  leer. Sie liegen auf dem Zellraster und enthalten so in jeder Zelle die Mitte.
 - **Schwellen mit 0,5 m Vorzone** (`NAV_APRON_MM`), ab Wandfläche: Band
   ±(0,1 + 0,5) m um die Öffnung bzw. ±0,5 m um die 1,0 m breite
   Gehweg-Kante, geschnitten mit dem Rechteck des Nachbarn. **Abweichung vom
@@ -143,7 +145,12 @@ unverändert.
   Stufenkante (der Gang neben der Treppe behält 8 Zellen; wäre auch die
   untere Zelle Hindernis, verlöre er eine). Die erhöhte Seite verliert
   dafür ihre Randzellen samt Erosion, schmale Rampen schrumpfen: Lauf 2
-  (1,2 m) behält 4 Zellen, Lauf 1 an der Wand 6 (Keller 5).
+  (1,2 m) behält 4 Zellen, Lauf 1 an der Wand 6 (Keller 5). An den Treppen
+  stehen seit den Wänden genau dort Wände, wo vorher diese Randzellen lagen.
+  Die begehbaren Zellen um alle sieben Treppen sind deshalb dieselben
+  geblieben; nur im Keller entfallen 7 Zellen neben dem Antritt. Der Abstand zu
+  den Treppenwänden ist überall mindestens 0,28 m
+  (`city_nav_grid/tests/mini_stair_walls.rs`).
 - **Radius:** höchstens 100 Zellen (`GridSettings`), da Zeit und Speicher
   der Erosion mit R/C wachsen; `AgentShape.radius` negativ → `None`.
 
@@ -167,14 +174,15 @@ unverändert.
 ### Messwerte (`mini`, Release, `tests/mini_nav_perf.rs`)
 
 **Festgelegt (Peter, 2026-12-22):** Die 50-ms-Grenze für den Bau aller Kacheln
-bleibt Pflicht in der CI. Zellenzahlen mit Möbeln nach #140 und #141.
+bleibt Pflicht in der CI. Zellenzahlen mit Möbeln nach #140 und #141 und mit
+den Wänden um die Treppen (vorher 351 635 / 276 578).
 
 | Größe | Wert | vorab geschätzt (Obergrenze) |
 | --- | --- | --- |
 | Kacheln | 75 | 75 |
 | Zellen gesamt | 437 355 | ≤ 437 355 |
-| bedeckt / begehbar ohne Möbel | 370 164 / 297 925 | ≈ 371 000 / ≈ 299 000 |
-| bedeckt / begehbar mit Möbeln | 351 635 / 276 578 | – |
+| bedeckt / begehbar ohne Möbel | 369 578 / 297 918 | ≈ 371 000 / ≈ 299 000 |
+| bedeckt / begehbar mit Möbeln | 351 049 / 276 571 | – |
 | `payload` gesamt | 2 188 596 B | ≤ 2,2 MB |
 | größte Kachel | `a_cellar` 23 364 Zellen, 116 846 B | 23 364, ≤ 117 kB |
 | Bau aller Kacheln (Minimum aus 5) | ≈ 10 ms (9–12 ms in Ruhe, unter Last bis 21 ms) | < 50 ms |
