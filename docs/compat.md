@@ -47,9 +47,10 @@ cargo run --release -p city_view -- --cam haus_a --floor 0
 
 | Taste | Wirkung |
 | --- | --- |
+| Pfeiltasten | umsehen, 90° je Sekunde zur Seite und 60° nach oben und unten; geht im Flug und ohne Maus |
 | rechte Maustaste halten + Maus | umsehen |
-| W A S D | fliegen in Blickrichtung |
-| Q / E | ab / auf |
+| W A S D | waagerecht über das Viertel, W in Blickrichtung; die Höhe bleibt, auch beim Blick nach unten |
+| Q / E | ab / auf; nur diese Tasten ändern die Höhe |
 | Umschalt | 4× so schnell; Mausrad: Grundtempo |
 | F1–F6 | Kamerapunkte `uebersicht`, `haus_a`, `strasse`, `baeckerei`, `hof`, `treppenhaus` (senkrecht von oben); die Ziffern bleiben für den Zeitfaktor (3.3) frei |
 | Bild↓ / Bild↑ (oder F / R) | Stockwerk-Schnitt: alle → 3. OG → … → EG → Keller und zurück |
@@ -57,6 +58,10 @@ cargo run --release -p city_view -- --cam haus_a --floor 0
 | M | Möbel ein- und ausblenden (ab 3.1b) |
 | N | Slot-Marker ein- und ausblenden (ab 3.1b) |
 | G | Kollider als Drahtgitter ein- und ausblenden (ab 3.1b) |
+
+Das Grundtempo ist 8 m/s. Über 12 m Höhe wächst es für W A S D mit der Höhe,
+höchstens auf das Vierfache ab 48 m: Aus der Übersicht ist man so in zwei
+Sekunden am anderen Ende des Viertels. Q und E bleiben beim Grundtempo.
 
 Optionen: `--cam NAME|x,y,z,yaw,pitch` (Meter, Grad; `yaw` 0° = Blick nach
 Norden), `--floor N|alle`, `--decken` (Decken und Dächer von Anfang an),
@@ -168,12 +173,22 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | --- | --- | --- |
 | Tab | zum Spieler (dort, wo er zuletzt stand; der Takt geht auf 1×) | zurück zur alten Kamera mit Schnitt, Decken, Möbeln und Folgeziel; der Takt bleibt |
 | Maus | mit rechter Taste umsehen | umsehen; nach `Esc` mit rechter Taste |
-| W A S D | fliegen | gehen (1,5 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
+| Pfeiltasten | umsehen | umsehen, auch im Gehen und bei freier Maus; der Zeitraffer läuft weiter |
+| W A S D | waagerecht über das Viertel | gehen (1,5 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
 | 1–5, Leertaste, L, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
 | Q E, Mausrad, F1–F6, Bild↑/↓ (F R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
+
+**Wechsel des Zeitfaktors:** Wer etwas tut, bleibt bei jedem Zeitfaktor an seinem
+Platz. Wer im Zeitraffer ankommt oder losgeht, gleitet kurz zwischen Platz und
+Weg; bei 120× springt er.
+
+**Am Laptop ohne Maus:** Viele Systeme sperren das Touchpad, solange man tippt.
+Dann mit W A S D gehen und mit den Pfeiltasten umsehen; beides geht zugleich, zu
+Fuß und im Flug. In der Folgekamera wirkt Umsehen nicht, weder mit den Pfeilen
+noch mit der rechten Maustaste; erst W A S D Q E lösen die Kamera.
 
 `--fp` gilt nicht mit `--headless`, `--screenshot`, `--shots`, `--cam`,
 `--floor` und einem anderen `--scale` als 1. Für Bilder aus Augenhöhe gibt es
@@ -280,8 +295,8 @@ Worauf achten:
 Der Vergleich braucht eine flüssige Anzeige: Unter 4 Bildern je Sekunde bleibt
 der Spieler hinter der Uhr und den Bewohnern zurück.
 
-Beim Betreten der Bäckerei springen die Leute darin einmal an ihren Platz. Das
-liegt an der LOD-Zuweisung (Notiz 0040, Frage 1), nicht an der Stufe.
+Beim Betreten der Bäckerei können Untätige bis zu 1 m zur Seite rücken. Das
+liegt an ihrem Abstand in LOD 0 (Notiz 0042), nicht an der Stufe.
 
 ## `city_view`: Möbel, Slot-Marker und Kollider (ab 3.1b)
 

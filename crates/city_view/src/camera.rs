@@ -4,9 +4,12 @@
 //! Tasten (Entwurf §1.6, Entscheidung E7: eigene Kamera statt Bevys
 //! `FreeCamera`, kein neues Feature):
 //!
+//! - Pfeiltasten: umsehen ([`arrow_turn`]), auch im Flug;
 //! - rechte Maustaste halten und Maus bewegen: umsehen;
-//! - W A S D: fliegen in Blickrichtung, Q/E: ab und auf, Umschalt: 4× so
-//!   schnell, Mausrad: Grundtempo;
+//! - W A S D: waagerecht über das Viertel, W dorthin, wohin man sieht, auch
+//!   beim Blick nach unten; je höher, desto schneller ([`height_factor`]);
+//! - Q/E: ab und auf, als Einzige ändern sie die Höhe;
+//! - Umschalt: 4× so schnell, Mausrad: Grundtempo;
 //! - F1–F6: Kamerapunkte aus [`named_points`], auch `--cam NAME`. Die
 //!   Ziffern 1–5 schalten den Zeitfaktor (`bridge::clock_keys`, Entwurf
 //!   §2.3).
@@ -21,8 +24,10 @@
 use bevy::{
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     prelude::*,
+    window::PrimaryWindow,
 };
 use city_core::AgentId;
+use city_physics::prelude::walk::wish_from_yaw;
 use city_sim::{Identity, SimWorld, scheduler::AgentIndex};
 
 use crate::bridge::CurrentScene;
@@ -231,10 +236,16 @@ impl FlyCam {
 
 /// Grad je Pixel Mausbewegung.
 pub const MOUSE_DEG_PER_PX: f32 = 0.15;
+/// Grad je Sekunde mit den Pfeiltasten, waagerecht und senkrecht.
+const ARROW_DEG_PER_S: Vec2 = Vec2::new(90.0, 60.0);
 /// Tempo-Schritt je Raste des Mausrads.
 const WHEEL_FACTOR: f32 = 1.2;
 const SPEED_RANGE: (f32, f32) = (1.0, 120.0);
 const FAST: f32 = 4.0;
+/// Bis zu dieser Höhe (Meter) gilt für W A S D das Grundtempo.
+const PAN_HEIGHT: f32 = 12.0;
+/// Höchstens so viel schneller wird W A S D mit der Höhe.
+const PAN_MAX: f32 = 4.0;
 
 const POINT_KEYS: [KeyCode; 6] = [
     KeyCode::F1,
@@ -245,13 +256,51 @@ const POINT_KEYS: [KeyCode; 6] = [
     KeyCode::F6,
 ];
 
-/// Steuert die Flugkamera; ohne Fenster (Aufnahme) kommt keine Eingabe an.
+/// Fenster der Ansicht; `None` ohne Fenster.
+pub type ViewWindow<'w, 's> = Option<Single<'w, 's, &'static Window, With<PrimaryWindow>>>;
+
+/// 1, −1 oder 0, wenn `plus`, `minus` oder keine von beiden gedrückt ist.
+fn axis(keys: &ButtonInput<KeyCode>, plus: KeyCode, minus: KeyCode) -> f32 {
+    f32::from(i8::from(keys.pressed(plus)) - i8::from(keys.pressed(minus)))
+}
+
+/// Drehung durch die Pfeiltasten in `seconds` (Grad): x nach links (Yaw), y
+/// nach oben (Neigung). Damit sieht man sich auch ohne Maus im Gehen um: Viele
+/// Laptops sperren das Touchpad, solange man tippt. Ohne Fokus dreht nichts.
+pub fn arrow_turn(keys: &ButtonInput<KeyCode>, window: &ViewWindow, seconds: f32) -> Vec2 {
+    if window.as_ref().is_some_and(|w| !w.focused) {
+        return Vec2::ZERO;
+    }
+    let left = axis(keys, KeyCode::ArrowLeft, KeyCode::ArrowRight);
+    let up = axis(keys, KeyCode::ArrowUp, KeyCode::ArrowDown);
+    Vec2::new(left, up) * ARROW_DEG_PER_S * seconds
+}
+
+/// Faktor für W A S D in der Höhe `y` über dem Boden des Erdgeschosses. Von
+/// oben sieht man mehr vom Viertel und will entsprechend weiter.
+pub fn height_factor(y: f32) -> f32 {
+    (y / PAN_HEIGHT).clamp(1.0, PAN_MAX)
+}
+
+/// Weg der Flugkamera in einem Frame, `way` Meter lang vor dem
+/// [`height_factor`]. `ahead`, `right` und `up` je −1 bis 1. Der Blick zählt nur
+/// waagerecht (`yaw_deg`), schräg ist nicht schneller als gerade.
+fn fly_step(yaw_deg: f32, height: f32, [ahead, right, up]: [f32; 3], way: f32) -> Vec3 {
+    let dir = (wish_from_yaw(yaw_deg, ahead, right) + Vec3::Y * up).normalize_or_zero();
+    let factor = height_factor(height);
+    dir * Vec3::new(factor, 1.0, factor) * way
+}
+
+/// Steuert die Flugkamera; ohne Fenster (Aufnahme) kommt keine Eingabe an. In der
+/// Folgekamera bleibt Umsehen ohne Wirkung, [`follow`] richtet sie danach aus.
+#[allow(clippy::too_many_arguments)]
 pub fn fly(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
+    window: ViewWindow,
     mut follow: ResMut<Follow>,
     mut cams: Query<(&mut FlyCam, &mut Transform)>,
 ) {
@@ -284,9 +333,13 @@ pub fn fly(
             *tf = p.transform();
             continue;
         }
-        if buttons.pressed(MouseButton::Right) && motion.delta != Vec2::ZERO {
-            cam.yaw_deg = (cam.yaw_deg - motion.delta.x * MOUSE_DEG_PER_PX).rem_euclid(360.0);
-            cam.pitch_deg = (cam.pitch_deg - motion.delta.y * MOUSE_DEG_PER_PX).clamp(-89.0, 89.0);
+        let mut turn = arrow_turn(&keys, &window, time.delta_secs());
+        if buttons.pressed(MouseButton::Right) {
+            turn -= motion.delta * MOUSE_DEG_PER_PX;
+        }
+        if turn != Vec2::ZERO {
+            cam.yaw_deg = (cam.yaw_deg + turn.x).rem_euclid(360.0);
+            cam.pitch_deg = (cam.pitch_deg + turn.y).clamp(-89.0, 89.0);
         }
         if scroll.delta.y != 0.0 {
             cam.speed = (cam.speed * WHEEL_FACTOR.powf(scroll.delta.y.signum()))
@@ -298,29 +351,19 @@ pub fn fly(
             pitch_deg: cam.pitch_deg,
         };
         tf.rotation = point.rotation();
-        let forward = tf.forward().as_vec3();
-        let right = tf.right().as_vec3();
-        let mut dir = Vec3::ZERO;
-        for (key, d) in [
-            (KeyCode::KeyW, forward),
-            (KeyCode::KeyS, -forward),
-            (KeyCode::KeyD, right),
-            (KeyCode::KeyA, -right),
-            (KeyCode::KeyE, Vec3::Y),
-            (KeyCode::KeyQ, Vec3::NEG_Y),
-        ] {
-            if keys.pressed(key) {
-                dir += d;
-            }
-        }
-        if dir != Vec3::ZERO {
-            let fast = if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
-                FAST
-            } else {
-                1.0
-            };
-            tf.translation += dir.normalize() * cam.speed * fast * time.delta_secs();
-        }
+        let axes = [
+            axis(&keys, KeyCode::KeyW, KeyCode::KeyS),
+            axis(&keys, KeyCode::KeyD, KeyCode::KeyA),
+            axis(&keys, KeyCode::KeyE, KeyCode::KeyQ),
+        ];
+        let fast = if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
+            FAST
+        } else {
+            1.0
+        };
+        let way = cam.speed * fast * time.delta_secs();
+        let step = fly_step(cam.yaw_deg, tf.translation.y, axes, way);
+        tf.translation += step;
     }
 }
 
@@ -355,6 +398,10 @@ fn unknown_cam(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::time::TimeUpdateStrategy;
+    use city_core::PlaceId;
+    use city_scene::{AgentVisual, Posture, VisualState, role_color};
+    use std::time::Duration;
 
     #[test]
     fn yaw_zero_looks_north() {
@@ -376,6 +423,234 @@ mod tests {
         let p = CamPoint::looking(eye, target);
         let dir = p.transform().forward().as_vec3();
         assert!((dir - (target - eye).normalize()).length() < 1e-4);
+    }
+
+    /// Vom Blick zählt nur die Himmelsrichtung, auch beim Blick fast senkrecht
+    /// nach unten; W A S D ändern die Höhe nie, Q und E nur sie.
+    #[test]
+    fn wasd_bleibt_waagerecht() {
+        for yaw_deg in [0.0, 37.0, 90.0, 200.0, 359.0] {
+            let level = CamPoint {
+                pos: Vec3::ZERO,
+                yaw_deg,
+                pitch_deg: 0.0,
+            }
+            .transform();
+            let (north, east) = (level.forward().as_vec3(), level.right().as_vec3());
+            for (axes, want) in [
+                ([1.0, 0.0, 0.0], north),
+                ([-1.0, 0.0, 0.0], -north),
+                ([0.0, 1.0, 0.0], east),
+                ([0.0, -1.0, 0.0], -east),
+                ([1.0, 1.0, 0.0], (north + east).normalize()),
+                ([0.0, 0.0, 1.0], Vec3::Y),
+                ([0.0, 0.0, -1.0], Vec3::NEG_Y),
+            ] {
+                let step = fly_step(yaw_deg, 5.0, axes, 2.0);
+                assert!((step - want * 2.0).length() < 1e-5, "{yaw_deg}°, {axes:?}");
+                assert_eq!(step.y, 2.0 * axes[2]);
+            }
+        }
+        assert_eq!(fly_step(30.0, 5.0, [0.0; 3], 2.0), Vec3::ZERO);
+    }
+
+    /// Aus der Höhe geht es schneller über das Viertel, höchstens viermal; auf
+    /// und ab bleibt gleich schnell.
+    #[test]
+    fn hoehe_macht_nur_wasd_schneller() {
+        for (height, want) in [
+            (-3.0, 1.0),
+            (1.7, 1.0),
+            (12.0, 1.0),
+            (24.0, 2.0),
+            (64.0, 4.0),
+        ] {
+            assert_eq!(height_factor(height), want, "{height} m");
+            let ahead = fly_step(0.0, height, [1.0, 0.0, 0.0], 0.5);
+            assert_eq!(ahead, Vec3::NEG_Z * 0.5 * want);
+            let up = fly_step(0.0, height, [0.0, 0.0, 1.0], 0.5);
+            assert_eq!(up, Vec3::Y * 0.5);
+        }
+    }
+
+    /// Flug- und Folgekamera mit Tasten, ohne Fenster, 60 Bilder je Sekunde.
+    fn key_app(cam: &CamPoint, follow: Follow) -> App {
+        key_app_at(60.0, cam, follow)
+    }
+
+    fn key_app_at(hz: f64, cam: &CamPoint, follow: Follow) -> App {
+        let frame = Duration::from_secs_f64(1.0 / hz);
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(frame))
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<AccumulatedMouseScroll>()
+            .init_resource::<CurrentScene>()
+            .insert_resource(ViewCut {
+                floor: None,
+                covers: false,
+                levels: vec![0],
+            })
+            .insert_resource(follow)
+            .add_systems(Update, (super::fly, super::follow).chain());
+        app.world_mut().spawn((cam.transform(), FlyCam::new(cam)));
+        // Der erste Frame hat noch keine Dauer.
+        app.update();
+        app
+    }
+
+    fn cam_pos(app: &mut App) -> Vec3 {
+        let mut cams = app.world_mut().query_filtered::<&Transform, With<FlyCam>>();
+        cams.single(app.world()).unwrap().translation
+    }
+
+    /// Weg der Kamera in einer Sekunde mit gehaltenen Tasten.
+    fn held(cam: &CamPoint, codes: &[KeyCode]) -> Vec3 {
+        let mut app = key_app(cam, Follow::default());
+        for &code in codes {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(code);
+        }
+        for _ in 0..60 {
+            app.update();
+        }
+        cam_pos(&mut app) - cam.pos
+    }
+
+    /// Über Tasten: Bei steilem Blick bleibt W auf seiner Höhe und zeigt nach
+    /// `yaw`, E und Q gehen nur senkrecht.
+    #[test]
+    fn tasten_bei_steilem_blick() {
+        for pitch_deg in [0.0, -55.0, -89.0, 89.0] {
+            let cam = CamPoint {
+                pos: Vec3::new(30.0, 24.0, 5.0),
+                yaw_deg: 90.0,
+                pitch_deg,
+            };
+            // 90° ist Westen; 24 m hoch, also doppelt so schnell wie 8 m/s.
+            let near = |way: Vec3, want: Vec3| (way - want).length() < 0.01;
+            let way = held(&cam, &[KeyCode::KeyW]);
+            assert!(near(way, Vec3::NEG_X * 16.0) && way.y == 0.0, "{way}");
+            let way = held(&cam, &[KeyCode::KeyD, KeyCode::ShiftLeft]);
+            assert!(near(way, Vec3::NEG_Z * 64.0) && way.y == 0.0, "{way}");
+            for (code, want) in [(KeyCode::KeyE, 8.0), (KeyCode::KeyQ, -8.0)] {
+                let way = held(&cam, &[code]);
+                assert!(near(way, Vec3::Y * want), "{way}");
+                assert_eq!((way.x, way.z), (0.0, 0.0));
+            }
+        }
+    }
+
+    /// Pfeiltasten drehen im Flug gleichmäßig nach Echtzeit, bei jeder Bildrate
+    /// und mit Umschalt gleich schnell, die Neigung endet bei ±89°. Ohne Fokus
+    /// drehen sie nicht.
+    #[test]
+    fn pfeile_drehen_im_flug() {
+        let cam = CamPoint {
+            pos: Vec3::new(30.0, 5.0, 5.0),
+            yaw_deg: 10.0,
+            pitch_deg: -20.0,
+        };
+        let turned = |hz: f64, codes: &[KeyCode], focused: Option<bool>| {
+            let mut app = key_app_at(hz, &cam, Follow::default());
+            if let Some(focused) = focused {
+                let window = Window {
+                    focused,
+                    ..default()
+                };
+                app.world_mut().spawn((window, PrimaryWindow));
+            }
+            for &code in codes {
+                app.world_mut()
+                    .resource_mut::<ButtonInput<KeyCode>>()
+                    .press(code);
+            }
+            for _ in 0..(hz / 2.0) as u32 {
+                app.update();
+            }
+            let mut cams = app.world_mut().query::<(&Transform, &FlyCam)>();
+            let (tf, cam) = cams.single(app.world()).unwrap();
+            (cam.yaw_deg, cam.pitch_deg, tf.translation)
+        };
+        use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, KeyW, ShiftLeft};
+        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+        for hz in [30.0, 144.0] {
+            for focused in [None, Some(true)] {
+                let (yaw, pitch, pos) = turned(hz, &[ArrowLeft, ArrowUp], focused);
+                assert!(near(yaw, 55.0) && near(pitch, 10.0), "{yaw}, {pitch}");
+                assert_eq!(pos, cam.pos);
+                let (yaw, pitch, _) = turned(hz, &[ArrowRight, ShiftLeft], focused);
+                assert!(near(yaw, 325.0) && pitch == -20.0, "{yaw}, {pitch}");
+            }
+            let (yaw, pitch, _) = turned(hz, &[ArrowLeft, ArrowUp], Some(false));
+            assert_eq!((yaw, pitch), (10.0, -20.0), "ohne Fokus");
+            // Im Flug beschreibt der Weg einen Bogen nach links.
+            let (yaw, _, pos) = turned(hz, &[KeyW, ArrowLeft], None);
+            let way = pos - cam.pos;
+            assert!(near(yaw, 55.0) && way.y == 0.0, "{yaw}, {way}");
+            let bow = Vec3::NEG_Z.angle_between(way).to_degrees();
+            assert!((bow - 32.5).abs() < 2.0 && way.x < 0.0, "{bow}°");
+        }
+        let mut app = key_app(&cam, Follow::default());
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(ArrowDown);
+        for _ in 0..120 {
+            app.update();
+        }
+        let mut cams = app.world_mut().query::<&FlyCam>();
+        assert_eq!(cams.single(app.world()).unwrap().pitch_deg, -89.0);
+    }
+
+    /// W beendet die Folgekamera; sie fliegt von dort los, wo sie stand. Die
+    /// Pfeile beenden sie nicht, wie die rechte Maustaste.
+    #[test]
+    fn folgekamera_endet_ohne_sprung() {
+        let start = named_points()[0].1;
+        let follow = Follow {
+            agent: Some(AgentId(7)),
+            offset: FOLLOW_OFFSET,
+            auto_floor: false,
+        };
+        let mut app = key_app(&start, follow);
+        let visual = AgentVisual {
+            agent: AgentId(7),
+            position: city_core::Vec3::new(4.0, 6.0, -2.0),
+            yaw: 0.0,
+            posture: Posture::Standing,
+            floor: 2,
+            building: None,
+            place: PlaceId(1),
+            color: role_color(None),
+            label: String::new(),
+            state: VisualState::Idle,
+        };
+        let mut scene = app.world_mut().resource_mut::<CurrentScene>();
+        scene.0.agents.push(visual);
+        app.update();
+        let followed = Vec3::new(4.0, 6.0, -2.0) + FOLLOW_OFFSET;
+        assert_eq!(cam_pos(&mut app), followed);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ArrowLeft);
+        app.update();
+        assert_eq!(app.world().resource::<Follow>().agent, Some(AgentId(7)));
+        let mut cams = app.world_mut().query::<&FlyCam>();
+        assert_eq!(cams.single(app.world()).unwrap().yaw_deg, 0.0);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::ArrowLeft);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        app.update();
+        assert_eq!(app.world().resource::<Follow>().agent, None);
+        let step = cam_pos(&mut app) - followed;
+        let way = 8.0 * height_factor(followed.y) / 60.0;
+        assert!((step - Vec3::NEG_Z * way).length() < 1e-4, "{step}");
     }
 
     #[test]

@@ -28,8 +28,8 @@ unsere Sache.
   Pose im Intent die **Augen** 1,65 m darüber.
 - Gehen 1,5 m/s wie die Bewohner, mit Umschalt 3,0 m/s, Anlaufen und Bremsen
   12 m/s². Kein Springen, kein Ducken.
-- Fester Schritt mit **64 Hz** (`FixedUpdate`). Der Blick folgt der Maus je
-  Frame, die Kamera liegt zwischen den letzten beiden Schritten. Bei 30, 60 und
+- Fester Schritt mit **64 Hz** (`FixedUpdate`). Der Blick folgt Maus und
+  Pfeiltasten je Frame, die Kamera liegt zwischen den letzten beiden Schritten. Bei 30, 60 und
   144 Bildern je Sekunde ergeben gleich viele Schritte bitgleiche Orte.
 
 ### Boden, Schräge, Fall
@@ -127,6 +127,13 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
 - Sichtfeld fest **85° waagerecht bei 16:9** (54,5° senkrecht). Der Projektplan
   will 80–90° einstellbar; das kommt mit einem Einstellungsmenü.
 - Ohne Fokus ist der Zeiger frei und die Eingabe null.
+- **Pfeiltasten** sehen um wie die Maus, mit 90°/s zur Seite und 60°/s nach oben
+  und unten in Echtzeit, bei jeder Bildrate gleich weit. Anlass: Peter hat nur
+  einen Laptop, und viele Systeme sperren das Touchpad beim Tippen; Gehen und
+  Umsehen ging nicht zugleich. Sie wirken auch bei freiem Zeiger, im Zeitraffer
+  und in der Pause, aber nicht ohne Fokus. Umschalt ändert nichts. Der Beobachter
+  hat sie auch; in der Folgekamera bleiben sie wie die rechte Maustaste ohne
+  Wirkung.
 - Türblätter sind **nur Bild**, ohne Kollision (Issue #123). Eine Tür öffnet, wenn
   der Spieler oder ein Bewohner 0,9 m vor ihr ist, schwingt in 0,25 s vom
   Gehenden weg und schließt 2 s nach dem Letzten (Echtzeit). Im Zeitraffer öffnet
@@ -141,8 +148,10 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
   Schiebetüren an den Läden, die Zarge und dass Türblätter den Hinweis
   sperren.
 
-**Vorläufig, bis Peter es begangen hat:** Treppenloch, Podestkante und oberer
-Treppenlauf haben kein Geländer. Der Spieler **fällt bis zu 3 m, ohne Schaden**.
+**Festgelegt (Peter, 2026-12-22):** An den Treppen stehen Wände (Notiz 0033):
+außen, hinten am Podest und zwischen den Läufen. Im Treppenhaus fällt der
+Spieler nirgends tiefer als eine Stufe. Vorher fiel er an Treppenloch, Podest
+und oberem Lauf bis zu 3 m, ohne Schaden.
 
 ## Alternativen
 
@@ -155,26 +164,32 @@ Treppenlauf haben kein Geländer. Der Spieler **fällt bis zu 3 m, ohne Schaden*
 - **Eine Pose je Frame** statt je Tick: Dann hinge das Protokoll an der
   Bildrate.
 - **Unsichtbare Sperre an der Treppenkante:** fühlt sich ohne sichtbares
-  Geländer wie ein Fehler an. **Sichtbare Geländer** wären ein eigener PR.
+  Geländer wie ein Fehler an.
+- **Geländer statt Wände:** Peter hat sich nach seinem Rundgang für Wände
+  entschieden; sie brauchen keine eigene Form und keine eigene Regel.
 
 ## Folgen
 
 - Gemessen im Mini-Viertel, ohne Fenster:
   - Auf allen 7 Treppen bleibt das Tempo auf den Läufen bei 1,50 und 3,00 m/s
     (± 5 mm/s), wenn man in der Mitte geht. Mit gehaltener Taste bis 60° neben
-    der Achse und bis 0,3 m neben der Mitte hängt auf 10 920 Wegen keiner.
-    Zwei Bremsen bleiben: im Keller die Deckenkante am Außenrand des Laufs
-    (etwa 0,6 s) und die Kante des oberen Laufs, wenn man genau senkrecht
-    dagegen drückt (gehend, rund 51° zur Innenseite, höchstens 2 s; 0,5°
-    daneben nicht mehr).
+    der Achse und bis 0,3 m neben der Mitte hängt auf 9 120 Wegen keiner, und
+    niemand kommt länger als 0,1 s nicht voran. Die zwei Bremsen aus der Zeit
+    ohne Treppenwände (Deckenkante im Keller, Kante des oberen Laufs) sind weg.
+    Neu sind die 0,1 m breiten Enden der mittleren Wand, am Podest und vorn an
+    der Treppe: Wer fast gerade darauf zugeht und die Richtung hält, bleibt
+    stehen. Das gilt bis 12° neben der Geraden zum abwärts führenden Lauf hin,
+    rennend bis 10°, je nach Zielpunkt einzeln bis 16°. Zur anderen Seite gleitet
+    er langsam vorbei. Läuft er schräg über das Podest darauf zu, hält es ihn in
+    einzelnen Fällen bis zu 4,4 s auf. Etwas Drehen löst den Halt.
+  - Aus rund 2 200 Plätzen in den sieben Treppenhäusern, 336 davon auf den
+    Läufen, gegen jede Kante und Wand gelaufen (35 456 Wege): kein Fall tiefer
+    als 25 mm, niemand sitzt fest.
   - Alle 60 Öffnungen sind in beide Richtungen frei, auch 30° schräg.
-  - Ein Rundgang durch alle 75 Orte (1 340 m) geht gehend und rennend ohne Halt.
-    Rennend läuft die Kapsel am Fuß mancher Treppe über die Seitenkante der
-    Rampe und ist dabei bis zu 4 Schritte in der Luft, höchstens 36 mm tief.
-  - Ein zufälliger Irrlauf über 26 Stunden Gehzeit (im Test sind es 2) läuft
-    sich nirgends fest und findet kein Loch im Boden. Am Rand eines Treppenlochs
-    kann die Kapsel auf der Kante aufliegen: Sie gleitet dann bis zu 2,5 s daran
-    entlang, bevor sie wieder steht.
+  - Ein Rundgang durch alle 75 Orte (1 340 m) geht gehend und rennend ohne Halt
+    und ohne einen Schritt in der Luft.
+  - Ein zufälliger Irrlauf über 2 Stunden Gehzeit (vor den Treppenwänden einmal
+    26 Stunden) läuft sich nirgends fest und findet kein Loch im Boden.
 - **Die Kamera schneidet ab 30 mm.** Das Auge kam unter der Treppe bis auf
   44 mm an eine sichtbare Stufe heran, denn die Stufen ragen unter die Rampe. Das
   reicht bei 16:9; in breiteren Fenstern können die Bildecken noch schneiden.

@@ -189,12 +189,12 @@ M5 beweglich, wandert die Pose in den Zustand und dann in den Hash.
 ganzen mm; `city_physics` baut daraus Avian-Kollider, `city_view` legt je
 (Gebäude, Stockwerk) einen statischen Körper mit Verbund-Kollider an.
 
-- Böden, Decken, Wände, Füller, Dächer und Podeste: je Box ein Quader.
-  Wände sind an den Öffnungen unterbrochen, **die Kollider bleiben an Türen
-  offen** (F8); Türblätter sind nur Bild (Notiz 0041).
-- **Rampen statt Stufen:** je Treppenlauf eine schräge Platte von 1,2 m
-  Breite und 0,2 m Dicke, deren Oberkante durch die Vorderkanten der Stufen
-  läuft (31,2°). Lauf 1 beginnt eine Auftrittstiefe vor der Treppe auf dem
+- Böden, Decken, Wände (auch die um Treppen, Notiz 0033), Füller, Dächer und
+  Podeste: je Box ein Quader. Wände sind an den Öffnungen unterbrochen, **die
+  Kollider bleiben an Türen offen** (F8); Türblätter sind nur Bild (Notiz 0041).
+- **Rampen statt Stufen:** je Treppenlauf eine schräge Platte von Wand zu Wand
+  (Lauf 1 1,2 m, im Keller 1,1 m, Lauf 2 1,0 m) und 0,2 m Dicke, deren
+  Oberkante durch die Vorderkanten der Stufen läuft (31,2°). Lauf 1 beginnt eine Auftrittstiefe vor der Treppe auf dem
   Boden und endet auf dem Podest, Lauf 2 beginnt auf dem Podest und endet
   bündig an der Lochkante. Ob der Controller (3.7) das hinaufkommt, ist
   offen; die Stufen-Boxen bleiben in der Beschreibung, eine Alternative mit
@@ -208,7 +208,7 @@ ganzen mm; `city_physics` baut daraus Avian-Kollider, `city_view` legt je
   Fadenkreuz nennt der Treffpunkt: `Furnishing::box_at` sucht den nächsten
   Quader, höchstens 5 mm entfernt (Issue #123). Eigene Kind-Kollider je Möbel
   braucht es dafür nicht.
-- `mini`: 612 Kollider (327 Gebäude, 85 Decken und Dächer, 14 Rampen,
+- `mini`: 646 Kollider (361 Gebäude, 85 Decken und Dächer, 14 Rampen,
   186 Möbel).
 
 ### Darstellung

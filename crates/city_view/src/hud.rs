@@ -40,11 +40,11 @@ pub const fn help_line(mode: ViewMode) -> &'static str {
     match mode {
         ViewMode::Observer => {
             "Tab First-Person · 1–5 Zeit · Leertaste Pause · L Namen · F1–F6 Kamera · \
-             Bild↑/↓ Stockwerk · C Decken · M/N/G Möbel/Slots/Kollider · rechte Maus + WASD/QE"
+             Bild↑/↓ Stockwerk · C Decken · M/N/G Möbel/Slots/Kollider · WASD, QE Höhe, Pfeile Blick"
         }
         ViewMode::FirstPerson => {
-            "Tab Beobachter · WASD gehen · Umschalt rennen · Maus umsehen · Esc Maus frei · \
-             Linksklick fangen · 1–5 Zeit · Leertaste Pause · L Namen · N/G Slots/Kollider"
+            "Tab Beobachter · WASD gehen · Umschalt rennen · Maus/Pfeile umsehen · Esc Maus frei · \
+             Klick fangen · 1–5 Zeit · Leertaste Pause · L Namen · N/G Slots/Kollider"
         }
     }
 }

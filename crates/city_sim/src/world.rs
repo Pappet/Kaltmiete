@@ -521,6 +521,14 @@ impl SimWorld {
         self.world.get::<Body>(entity)
     }
 
+    /// Körper, den der Agent `id` beim Aufstufen am Slot bekäme, solange er in
+    /// LOD 2 ruht: der laufenden Interaktion, am Warteplatz oder beim Warten auf
+    /// Mitakteure. Sonst `None`, auch wenn er schon einen Körper hat, ohne Slot
+    /// und ohne Navigation. Für die Darstellung.
+    pub fn resting_body(&self, id: AgentId) -> Option<Body> {
+        crate::nav::lod::resting_body(&self.world, id)
+    }
+
     /// Hebt den Agenten `id` in LOD 0: `LodLevel::Full` mit [`Body`] am Slot
     /// seiner laufenden Interaktion, sonst am Standpunkt. Die LOD-Zuweisung
     /// lässt ihn dort, auch ohne Fokus. Ein Körper, den er schon hat, bleibt
@@ -670,6 +678,24 @@ impl SimWorld {
         self.world.entity_mut(entity).insert(Location { place });
         crate::nav::hooks::park_body(&mut self.world, id, entity, place);
         crate::climate::refresh_agent(&mut self.world, entity);
+        crate::execution::schedule_wake(&mut self.world, id, entity, until);
+        settle_queues(&mut self.world);
+        true
+    }
+
+    /// Bricht den Task des Agenten `id` ab, wo er gerade ist, auch mitten auf der
+    /// Kante, und lässt ihn bis `until` untätig (Issue #121). Nur für Tests
+    /// (Feature `test-hooks`). `false`, wenn es den Agenten nicht gibt.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn strand_agent_for_test(&mut self, id: AgentId, until: SimTime) -> bool {
+        let Some(&entity) = self.world.resource::<AgentIndex>().0.get(&id) else {
+            return false;
+        };
+        crate::execution::abort_for_test(
+            &mut self.world,
+            entity,
+            crate::execution::AbortReason::Interrupted,
+        );
         crate::execution::schedule_wake(&mut self.world, id, entity, until);
         settle_queues(&mut self.world);
         true

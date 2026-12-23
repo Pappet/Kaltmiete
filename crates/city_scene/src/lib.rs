@@ -12,6 +12,11 @@
 //! - **Geometrie aus `city_nav::motion`.** Standpunkt je (Agent, Ort), nie
 //!   auf einer Treppe, und Kantenweg Standpunkt → Portalpunkt → Standpunkt;
 //!   dieselben Formeln nutzt ab 3.5 die Simulation beim Aufstufen.
+//! - **Am Slot.** Wer etwas tut oder ansteht, steht, sitzt oder liegt auch in
+//!   LOD 2 an seinem Slot, mit dessen Blick (`SimWorld::resting_body`). Am
+//!   Standpunkt sind nur Untätige, und alle, solange die Simulation keine
+//!   Navigation hat. Ein Weg beginnt und endet am Standpunkt; die Kapsel springt
+//!   deshalb bei Ankunft und Aufbruch. `city_view` glättet das.
 //! - **Unsichtbar** sind Agenten an abstrakten Orten (Außenwelt) und auf
 //!   Tram-Kanten; sie zählen in [`SceneCounters::outside`].
 //! - **In LOD 0** (Issue #119) kommen Lage, Blick, Haltung und Stockwerk aus
@@ -104,7 +109,7 @@ pub struct AgentVisual {
     /// Blickrichtung in Grad wie `Intent::PlayerPose`: 0° = Blick entlang
     /// −Z (Norden), positiv gegen den Uhrzeigersinn von oben; `[0°, 360°)`.
     pub yaw: f32,
-    /// Haltung; nur an einem Slot in LOD 0 anders als [`Posture::Standing`].
+    /// Haltung; nur an einem Slot anders als [`Posture::Standing`].
     pub posture: Posture,
     /// Stockwerk für den Stockwerk-Schnitt. Auf Treppen das Höhenband der
     /// Position, sonst das Stockwerk des Orts, auf dessen Stück die Kapsel
@@ -353,11 +358,17 @@ pub fn scene(
             None => at_rest(VisualState::Idle),
         };
         let mut posture = Posture::Standing;
-        if let Some(body) = body {
+        counters.full += usize::from(body.is_some());
+        // Wer in LOD 2 etwas tut oder ansteht, ist am selben Slot, an dem ihn
+        // LOD 0 zeigt.
+        let resting = match body {
+            Some(_) => None,
+            None => sim.resting_body(agent),
+        };
+        if let Some(body) = body.or(resting.as_ref()) {
             let pose = body::pose(body, layout, rest().1, t);
             (position, yaw, posture) = (pose.position, pose.yaw, pose.posture);
             (floor, building) = (here.floor, here.building.clone());
-            counters.full += 1;
         }
         if matches!(state, VisualState::Travelling { .. }) {
             counters.travelling += 1;

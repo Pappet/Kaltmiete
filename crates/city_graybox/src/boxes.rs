@@ -138,6 +138,8 @@ pub enum BoxKind {
     Stairs,
     /// Zwischenpodest einer Treppe.
     Landing,
+    /// Wand um eine Treppe, in ihrer Grundfläche.
+    StairWall,
     /// Geschlossener Block für eine Fläche ohne Raum in der Gebäudehülle.
     Filler,
     /// Flachdach über dem obersten Stockwerk.
@@ -153,6 +155,7 @@ impl BoxKind {
             BoxKind::Wall => "wall",
             BoxKind::Stairs => "stairs",
             BoxKind::Landing => "landing",
+            BoxKind::StairWall => "stair_wall",
             BoxKind::Filler => "filler",
             BoxKind::Roof => "roof",
         }
@@ -167,8 +170,8 @@ pub struct GrayBox {
     pub building: Option<String>,
     /// Stockwerk; bei Treppen das untere.
     pub floor: i8,
-    /// Ort, zu dem die Box gehört (Boden, Decke, Treppe); `None` für Wände,
-    /// Lückenfüller und Dächer.
+    /// Ort, zu dem die Box gehört (Boden, Decke, Treppe und ihre Wände);
+    /// `None` für Raumwände, Lückenfüller und Dächer.
     pub place: Option<PlaceId>,
     pub min_mm: [i32; 3],
     pub max_mm: [i32; 3],

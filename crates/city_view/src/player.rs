@@ -14,7 +14,7 @@
 //! | nach den festen Schritten | [`camera`] |
 //! | `Update` | der Takt liest die Pose, die Beobachter-Tasten ruhen |
 //!
-//! Der Blick folgt der Maus in jedem Frame, der Ort liegt zwischen den letzten
+//! Der Blick folgt Maus und Pfeiltasten in jedem Frame, der Ort liegt zwischen den letzten
 //! beiden Schritten. `just_pressed` lesen nur Systeme, die je Frame laufen: In
 //! `FixedUpdate` ginge ein Druck verloren oder zählte doppelt.
 //!
@@ -39,7 +39,7 @@ use city_physics::prelude::walk::{
 use city_physics::prelude::*;
 
 use crate::bridge::Clockwork;
-use crate::camera::{CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX};
+use crate::camera::{CamPoint, FlyCam, Follow, MOUSE_DEG_PER_PX, ViewWindow, arrow_turn};
 use crate::furniture::FurnitureView;
 use crate::graybox::ViewCut;
 use crate::intent_log::{OutgoingPose, ViewPose};
@@ -312,16 +312,23 @@ fn grab(
     }
 }
 
-/// Maus zu Blick, je Frame. Bei freiem Zeiger nur mit der rechten Taste.
+/// Maus und Pfeiltasten zu Blick, je Frame. Die Maus zählt bei freiem Zeiger nur
+/// mit der rechten Taste, die Pfeile immer.
 fn look(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
     motion: Res<AccumulatedMouseMotion>,
     buttons: Res<ButtonInput<MouseButton>>,
+    window: ViewWindow,
     mut player: ResMut<Player>,
 ) {
+    let mut turn = arrow_turn(&keys, &window, time.delta_secs());
     if player.captured || buttons.pressed(MouseButton::Right) {
-        player.yaw = fold(player.yaw - motion.delta.x * MOUSE_DEG_PER_PX);
-        let pitch = player.pitch - motion.delta.y * MOUSE_DEG_PER_PX;
-        player.pitch = pitch.clamp(-MAX_PITCH, MAX_PITCH);
+        turn -= motion.delta * MOUSE_DEG_PER_PX;
+    }
+    if turn != Vec2::ZERO {
+        player.yaw = fold(player.yaw + turn.x);
+        player.pitch = (player.pitch + turn.y).clamp(-MAX_PITCH, MAX_PITCH);
     }
 }
 
@@ -1280,5 +1287,58 @@ pub(crate) mod tests {
         for (deg, want) in [(0.0, 0.0), (180.0, -180.0), (270.0, -90.0), (-190.0, 170.0)] {
             assert_eq!(fold(deg), want);
         }
+    }
+
+    /// Mit den Pfeiltasten sieht man sich im Gehen um, auch bei freiem Zeiger. Bei
+    /// 30 und 144 Bildern je Sekunde dreht man gleich weit und kommt gleich weit.
+    #[test]
+    fn pfeile_drehen_im_gehen() {
+        let mut ends = Vec::new();
+        for hz in [30.0, 144.0] {
+            let mut app = view_app(hz, true);
+            on_street(&mut app);
+            tap(&mut app, KeyCode::Escape);
+            assert!(!player(&app).captured);
+            for code in [KeyCode::KeyW, KeyCode::ArrowLeft, KeyCode::ArrowUp] {
+                key(&mut app, code, true);
+            }
+            frames(&mut app, hz as u32);
+            let p = player(&app);
+            assert!((p.yaw - 0.0).abs() < 0.01, "{}", p.yaw);
+            assert!((p.pitch - 60.0).abs() < 0.01, "{}", p.pitch);
+            assert!(p.walk.velocity.length() > 1.4, "geht dabei weiter");
+            // Von Ost nach Nord: ein Viertelkreis.
+            let way = p.walk.foot - STREET;
+            assert!(way.x > 0.6 && way.z < -0.6, "{way}");
+            ends.push(p.walk.foot);
+        }
+        let off = ends[0].distance(ends[1]);
+        assert!(off < 0.05, "{off} m Unterschied");
+    }
+
+    /// Umsehen mit den Pfeilen beendet den Zeitraffer nicht, Pause und freier
+    /// Zeiger hindern es nicht. Ohne Fokus dreht sich nichts.
+    #[test]
+    fn pfeile_im_zeitraffer_und_ohne_fokus() {
+        let mut app = view_app(60.0, true);
+        let window = app.world_mut().spawn((Window::default(), PrimaryWindow));
+        let window = window.id();
+        on_street(&mut app);
+        tap(&mut app, KeyCode::Digit3);
+        let stand = player(&app).walk;
+        key(&mut app, KeyCode::ArrowRight, true);
+        frames(&mut app, 30);
+        assert_eq!(clock(&app).scale, TimeScale::X20);
+        assert_eq!(player(&app).walk, stand);
+        assert!((player(&app).yaw - -135.0).abs() < 0.01);
+        tap(&mut app, KeyCode::Space);
+        let yaw = player(&app).yaw;
+        frames(&mut app, 10);
+        assert!(clock(&app).paused && player(&app).yaw < yaw - 14.0);
+
+        let yaw = player(&app).yaw;
+        app.world_mut().get_mut::<Window>(window).unwrap().focused = false;
+        frames(&mut app, 30);
+        assert_eq!(player(&app).yaw, yaw);
     }
 }

@@ -19,8 +19,10 @@
 //!   unten). Die Stücke aus [`PlanRect::subtract`] sind disjunkt und werden
 //!   im Backend geschlossen gerastert.
 //! - Im unteren Ort einer Treppe: beide Rampen (dieselben wie
-//!   [`crate::colliders::stair_ramps`]) und die Oberseite des Podests. Die
-//!   untere Kachel ist so ein Höhenfeld mit einer Fläche je Zelle.
+//!   [`crate::colliders::stair_ramps`]) und die Oberseite des Podests, beide nur
+//!   bis an die Wände der Treppe ([`Stair::lanes`]): Dort bleibt das Netz leer,
+//!   und die Erosion hält die Wege von den Wänden fern. Die untere Kachel ist
+//!   so ein Höhenfeld mit einer Fläche je Zelle.
 //!
 //! **Übergang oben an der Treppe** (gestapelte Treppen haben keinen
 //! gemeinsamen begehbaren Punkt gleicher Höhe in beiden Kacheln): ein
@@ -140,23 +142,26 @@ fn push_quad(input: &mut NavBuildInput, r: &PlanRect, h: [i32; 4]) {
     input.triangles.push([base + 2, base + 1, base + 3]);
 }
 
-/// Rampe von `from` nach `to` (Oberkante, Mitte der Laufbreite, Welt-mm),
-/// eine Laufbreite quer zur Achse.
-fn push_ramp(input: &mut NavBuildInput, from: [i32; 3], to: [i32; 3], axis: WallAxis) {
-    let half = FLIGHT_WIDTH_MM / 2;
+/// Rampe von `from` nach `to` (Oberkante, Welt-mm), quer zur Achse über die
+/// lichte Breite `(v0, v1)` des Laufs.
+fn push_ramp(
+    input: &mut NavBuildInput,
+    from: [i32; 3],
+    to: [i32; 3],
+    axis: WallAxis,
+    (v0, v1): (i32, i32),
+) {
     match axis {
         WallAxis::AlongZ => {
-            let v = from[0];
             let (z0, z1) = (from[2].min(to[2]), from[2].max(to[2]));
             let h = |z: i32| if z == from[2] { from[1] } else { to[1] };
-            let r = PlanRect::new(v - half, z0, v + half, z1);
+            let r = PlanRect::new(v0, z0, v1, z1);
             push_quad(input, &r, [h(z0), h(z1), h(z0), h(z1)]);
         }
         WallAxis::AlongX => {
-            let v = from[2];
             let (x0, x1) = (from[0].min(to[0]), from[0].max(to[0]));
             let h = |x: i32| if x == from[0] { from[1] } else { to[1] };
-            let r = PlanRect::new(x0, v - half, x1, v + half);
+            let r = PlanRect::new(x0, v0, x1, v1);
             push_quad(input, &r, [h(x0), h(x0), h(x1), h(x1)]);
         }
     }
@@ -290,8 +295,8 @@ pub fn nav_input(
             }
         }
         for st in gb.stairs.iter().filter(|st| st.lower == s.place) {
-            for (from, to) in stair_ramps(st) {
-                push_ramp(&mut input, from, to, st.axis);
+            for ((from, to), lane) in stair_ramps(st).into_iter().zip(st.lanes()) {
+                push_ramp(&mut input, from, to, st.axis, lane);
             }
             for b in st.boxes().iter().filter(|b| b.kind == BoxKind::Landing) {
                 push_rect(&mut input, &b.plan(), b.max_mm[1]);
@@ -436,10 +441,11 @@ mod tests {
             v.sort_unstable();
             v
         };
-        for (from, to) in ramps {
+        assert_eq!(rot.lanes(), st.lanes());
+        for ((from, to), lane) in ramps.into_iter().zip(st.lanes()) {
             let (mut z, mut x) = (NavBuildInput::default(), NavBuildInput::default());
-            push_ramp(&mut z, from, to, WallAxis::AlongZ);
-            push_ramp(&mut x, tp(from), tp(to), WallAxis::AlongX);
+            push_ramp(&mut z, from, to, WallAxis::AlongZ, lane);
+            push_ramp(&mut x, tp(from), tp(to), WallAxis::AlongX, lane);
             assert_eq!(corners(&z, &|p| p), corners(&x, &tp));
             // Je Laufende zwei Ecken mit dessen Höhe.
             for end in [from, to] {
@@ -461,6 +467,18 @@ mod tests {
         let mirrored: Vec<_> = landing(st).into_iter().map(|(r, h)| (tr(r), h)).collect();
         assert_eq!(landing(&rot), mirrored);
         assert_eq!(mirrored.len(), 1);
+        let walls = |s: &Stair| -> Vec<_> {
+            let walls = s.walls().into_iter();
+            walls
+                .map(|b| (b.plan(), b.min_mm[1], b.max_mm[1]))
+                .collect()
+        };
+        let mirrored: Vec<_> = walls(st)
+            .into_iter()
+            .map(|(r, lo, hi)| (tr(r), lo, hi))
+            .collect();
+        assert_eq!(walls(&rot), mirrored);
+        assert!(mirrored.len() >= 3, "{mirrored:?}");
 
         // Raster: Treppenhaus ohne Fußabdruck, beide Rampen, Podest.
         let e = floor_elevation_mm(rot.floor);
@@ -468,8 +486,8 @@ mod tests {
         for piece in floor_pieces(&rot.stairwell, &[rot.footprint]) {
             push_rect(&mut input, &piece, e);
         }
-        for (from, to) in stair_ramps(&rot) {
-            push_ramp(&mut input, from, to, rot.axis);
+        for ((from, to), lane) in stair_ramps(&rot).into_iter().zip(rot.lanes()) {
+            push_ramp(&mut input, from, to, rot.axis, lane);
         }
         for (r, h) in landing(&rot) {
             push_rect(&mut input, &r, h);

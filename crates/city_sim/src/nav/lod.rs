@@ -258,14 +258,11 @@ pub(crate) fn promote(world: &mut World, id: AgentId, entity: Entity) -> Result<
         let [dx, dz] = [0, 2].map(|k| u64::from(pos[k].abs_diff(shown[k])));
         offset = Some((dx * dx + dz * dz).isqrt());
         Body::standing(pos, 0, Some(tile))
-    } else if let Some(index) = current_slot(world, id, entity, from) {
-        let slot = nav.slot(index);
-        Body {
-            at_slot: Some(index),
-            ..Body::standing(slot.point_mm, slot.yaw_cdeg, Some(at.here.tile))
-        }
     } else {
-        Body::standing(nav.standpoint(id, at.here), 0, Some(at.here.tile))
+        slot_body(world, nav, id, entity, at.here).unwrap_or_else(|| {
+            let point = nav.standpoint(id, at.here);
+            Body::standing(point, 0, Some(at.here.tile))
+        })
     };
     world.entity_mut(entity).insert(body);
     set_level(world, entity, LodLevel::Full);
@@ -296,10 +293,47 @@ fn set_level(world: &mut World, entity: Entity, level: LodLevel) {
     }
 }
 
+/// Körper am Slot, an dem der Agent in `here` gerade ist.
+fn slot_body(
+    world: &World,
+    nav: &Nav,
+    id: AgentId,
+    entity: Entity,
+    here: &NavPlace,
+) -> Option<Body> {
+    let index = current_slot(world, nav, id, entity, here.place)?;
+    let slot = nav.slot(index);
+    Some(Body {
+        at_slot: Some(index),
+        ..Body::standing(slot.point_mm, slot.yaw_cdeg, Some(here.tile))
+    })
+}
+
+/// Körper, den ein ruhender Agent in LOD 2 beim Aufstufen am Slot bekäme.
+/// `None`, wenn er schon einen Körper hat, unterwegs ist oder ohne Slot am
+/// Standpunkt steht, ebenso ohne Navigation und Kachel. Liest nur.
+pub(crate) fn resting_body(world: &World, id: AgentId) -> Option<Body> {
+    let nav = world.get_resource::<Nav>()?;
+    let &entity = world.resource::<AgentIndex>().0.get(&id)?;
+    if world.get::<Body>(entity).is_some() {
+        return None;
+    }
+    let at = whereabouts(world, nav, id, entity).ok()?;
+    match at.edge {
+        Some(_) => None,
+        None => slot_body(world, nav, id, entity, at.here),
+    }
+}
+
 /// Slot, an dem der Agent laut Simulation gerade ist: der laufenden
 /// Interaktion, der Warteplatz oder des Wartens auf Mitakteure.
-fn current_slot(world: &World, id: AgentId, entity: Entity, place: PlaceId) -> Option<u32> {
-    let nav = world.resource::<Nav>();
+fn current_slot(
+    world: &World,
+    nav: &Nav,
+    id: AgentId,
+    entity: Entity,
+    place: PlaceId,
+) -> Option<u32> {
     if let Some(active) = world.get::<ActiveInteraction>(entity) {
         return nav.slot_at(active.object_id, &active.slot, place);
     }

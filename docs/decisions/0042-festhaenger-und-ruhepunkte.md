@@ -22,7 +22,8 @@ Das Issue entstand, bevor feststand, dass der Körper der Simulation folgt (Noti
   ein, hinge der Tag der Bewohner davon ab, wohin der Spieler schaut.
 
 Offen waren aus 0037 außerdem zwei Reste: Untätige am selben Standpunkt stehen
-ineinander, und wen ein Abbruch auf der Kante stehen lässt, der bleibt dort.
+ineinander, und wen ein Abbruch auf der Kante stehen lässt, der bleibt dort. Den
+zweiten Rest hat ein eigener PR behoben; er ist hier mit beschrieben.
 
 ## Entscheidung
 
@@ -39,11 +40,10 @@ Ein Festhänger ist ein Körper, der sichtbar falsch ist. Es gibt genau drei Art
 
 `last_stuck` nennt Bewohner, Ort, Zeit und Art des letzten.
 
-**Nicht gezählt** wird, wer nach einem Abbruch auf der Kante steht („gestrandet“).
-Für einen Spieler kann das wie Festhängen aussehen. Es folgt aber aus der
-Festlegung in 0037, dass der Körper nach einem Abbruch stehen bleibt. Die Regel im
-Gate behauptet deshalb nur, dass kein Körper durch Wände geht, springt oder viel zu
-spät kommt.
+**Nicht als Festhänger gezählt** wird, wer nach einem Abbruch auf der Kante steht
+(„gestrandet“). Hat er nichts zu tun, geht er nach höchstens 2 s heim (unten), und
+das zählt als `sent_home`. Die Regel im Gate behauptet nur, dass kein Körper durch
+Wände geht, springt oder viel zu spät kommt.
 
 ### Unerreichbare Ziele versetzen
 
@@ -81,12 +81,37 @@ Regeln (`city_sim::nav`, nur LOD 0):
    Standpunkt, damit der Slot frei wird. Beides zählt als `crowded`.
 5. **Kein Pendeln:** Man geht nur an Punkte, die zu allen Abstand haben, und kehrt nie
    zurück, wenn der Standpunkt frei wird.
-6. **Gestrandete rühren sich nicht.** Ihnen weichen die anderen aus wie jemandem, der
-   etwas tut.
+6. **Gestrandete gehen heim** (nächster Abschnitt), und zwar bevor die übrigen
+   prüfen. So weicht ihnen keiner aus, der schon ruht.
 
 Als stehend zählt auch, wer am Slot oder in der Schlange steht, und ein Untätiger
 schon mit dem Ziel seines Wegs. Wer sonst unterwegs ist, zählt nicht. In LOD 2
 ändert sich nichts, dort stehen Untätige weiter ineinander.
+
+### Heimgehen nach einem Abbruch
+
+Bricht ein Task mitten auf der Kante ab, bleibt der Körper stehen, wo er ist. Laut
+Simulation ist der Bewohner noch am Ort, an dem die Kante beginnt. Bekommt er im
+nächsten Tick eine neue Aufgabe, geht er von dort aus los, wie bisher.
+
+Hat er nichts zu tun, geht er an der nächsten Prüfung heim, also **1 bis 48 Ticks**
+nach dem Abbruch (höchstens 2 s bei 1×). Genau 2 s für jeden bräuchten ein neues Feld
+im Zustand, denn der Körper merkt sich nicht, seit wann er steht.
+
+- **Gestrandet** ist, wer untätig und ohne Weg und Slot in einem anderen Ort steht als
+  sein Bewohner oder abseits seiner Ruhepunkte. Das folgt aus `Body` und `Location`.
+- **Ziel** ist der nächste freie Ruhepunkt in dem Ort, in dem der Bewohner laut
+  Simulation ist. Ist keiner frei, geht er zu seinem Standpunkt (`crowded`).
+- **Weg:** wie jeder Weg vom Körper aus durch Türen und über Treppen, auch durch
+  mehrere Orte, nie durch Wände. Von einem festen Stück, auf der Treppe oder vor
+  einem Slot, geht es erst gerade zurück aufs Netz. Das kann durch das Möbel führen,
+  etwa quer durchs Bett (Grenze in 0037, „Abbruch auf einem festen Stück“).
+- **Verschlossen:** Eine inzwischen gesperrte Tür hält den Körper nicht auf. Laut
+  Simulation ist er schon auf der anderen Seite.
+- **Neue Aufgabe unterwegs:** Der nächste Weg beginnt dort, wo der Körper gerade ist.
+- **Wer etwas tut oder wartet,** ist nicht untätig und geht nicht heim.
+- **Kein Pendeln:** Am Ziel ist niemand mehr gestrandet. Ist ein Standpunkt
+  unerreichbar, geht der Körper einmal so nah heran, wie es geht, und bleibt dort.
 
 ### Abweichungen vom Issue
 
@@ -114,8 +139,8 @@ Alle vier sind **vorläufig**, siehe Fragen.
   LOD 0 ist. Die Zahl ist die Hälfte des kleinsten Messwerts.
 - **Versetzte Ziele** machen das Szenario nicht rot. Das tut erst der Release-Test
   `lod0_3_tage`.
-- **Bericht:** je Tag `lod0_wege`, `lod0_festhaenger`, `lod0_versetzt` und
-  `lod0_ausgewichen`, im CSV nur an Tagen mit LOD 0.
+- **Bericht:** je Tag `lod0_wege`, `lod0_festhaenger`, `lod0_versetzt`,
+  `lod0_ausgewichen` und `lod0_heimgegangen`, im CSV nur an Tagen mit LOD 0.
 - **`city_monitor`** zeigt Festhänger und Wege, bei mehr als 0 rot mit Bewohner, Ort,
   Zeit und Grund. Ging noch kein Körper, steht dort `–`.
 
@@ -126,21 +151,22 @@ Alle vier sind **vorläufig**, siehe Fragen.
 - Ohne LOD 0 bleibt jeder Hash gleich (`bdefdfdb5bdf255d`, `bdbac63275599894`,
   `ead552cdc82e718e`), auch mit `--nav grid`. Der maskierte Hash mit LOD 0 bleibt
   der von LOD 2.
-- **Hashes mit LOD 0 ändern sich**, sobald jemand ausweicht. Aufnahmen einer Fahrt
-  von vorher passen nicht mehr.
+- **Hashes mit LOD 0 ändern sich**, sobald jemand ausweicht oder heimgeht. Aufnahmen
+  einer Fahrt von vorher passen nicht mehr.
 
 ### Vorläufig umgesetzt, Fragen an Peter
 
 1. **Soll ein Untätiger nach einem Abbruch auf der Kante heimgehen?** **Festgelegt
    (Peter, 2026-12-22):** Ja, wer nach dem Abbruch nichts zu tun hat, geht nach rund
    2 s zu seinem Platz. Das ändert die Festlegung aus 0037, dass er stehen bleibt.
-   Hier ist es noch nicht gebaut, es folgt als eigener PR. Ungestört steht er dort
-   genau 1 Tick, weil er sofort eine neue Aufgabe bekommt. Werden Läden im Lauf
-   gesperrt, waren es bis zu 12,7 Minuten bei 1× (Messwerte unten).
+   Umgesetzt wie oben: spätestens nach 2 s, rechnerisch im Mittel nach 1 s (gemessen
+   im Median 1,4 s, unten). Ungestört steht er dort genau 1 Tick, weil er sofort eine
+   neue Aufgabe bekommt.
 2. **Sollen Untätige einander ausweichen?** Vorläufig ja, mit 0,6 m und nur in LOD 0.
    Beim Abstufen springt die Figur dafür bis zu 1 m. Empfehlung: so lassen.
-3. **Entfallen Wächter und Abbruch aus LOD 0?** Vorläufig ja. Empfehlung: ja, und das
-   Issue anpassen.
+3. **Entfallen Wächter und Abbruch aus LOD 0?** **Festgelegt (Peter, 2026-12-23):**
+   Ja, der Wächter fällt weg. Sonst hinge der Tagesablauf davon ab, ob jemand hinschaut.
+   Gezählt und in der CI geprüft werden Festhänger weiterhin.
 4. **Bleiben die Zähler außerhalb des Hashs?** Vorläufig ja. Empfehlung: ja.
 5. **Gehört `NoStuckBodies` zum Gate?** Vorläufig ja. Empfehlung: ja.
 6. **Sollen Untätige schon beim Aufstufen auseinander stehen?** Vorläufig nein: Sie
@@ -150,6 +176,8 @@ Alle vier sind **vorläufig**, siehe Fragen.
    bis zu 1 m. Empfehlung: im Fenster ansehen, dann entscheiden.
 7. **Verweigerte Tür:** Der Körper geht hinein und kehrt um, weil die Simulation den
    Zutritt erst bei der Ankunft prüft. Das bleibt bis 3.8 so. Empfehlung: ja.
+8. **Soll auch heimgehen, wer nach dem Abbruch ohne Slot wartet?** Vorläufig nein, er
+   ist nicht untätig (siehe Grenzen). Empfehlung: so lassen.
 
 ## Messwerte
 
@@ -175,17 +203,34 @@ Ticks sind 1 s bei 1×. „Vorher“ ist der Stand vor diesem PR.
 
 Ein Untätiger stand höchstens 44 Ticks näher als 600 mm neben einem Stehenden.
 
-**Nach einem Abbruch auf der Kante stehen geblieben**, alle 30 dauerhaft in LOD 0:
+**Nach einem Abbruch auf der Kante stehen geblieben**, alle 30 dauerhaft in LOD 0,
+vor und nach dem Heimgehen:
 
-| Lauf | Fälle | davon länger als 1 Tick | Median davon | längster |
-| --- | --- | --- | --- | --- |
-| ungestört, 36 Läufe | 36 auf 23 Seeds | 0 | – | 1 Tick |
-| Läden gesperrt, 36 Läufe | 89 | 38 in 24 Läufen | 6 241 Ticks (4,3 min bei 1×) | 18 241 Ticks (12,7 min bei 1×, 2,5 Spielstunden) |
+| Lauf | Fälle | davon länger als 1 Tick | Median davon | längster | Heimwege |
+| --- | --- | --- | --- | --- | --- |
+| ungestört, 36 Läufe, vorher und nachher gleich | 36 auf 23 Seeds | 0 | – | 1 Tick | 0 |
+| Läden gesperrt, 36 Läufe, vorher | 82 | 34 in 22 Läufen | 6 361 Ticks (4,4 min bei 1×) | 18 241 Ticks (12,7 min bei 1×, 2,5 Spielstunden) | – |
+| Läden gesperrt, 36 Läufe, nachher | 82 | 34 in 22 Läufen | 33 Ticks (1,4 s) | 48 Ticks (2 s) | 34 |
 
 „Gesperrt“ heißt: Bäckerei, Backstube und Kiosk gehen alle 5 Spielminuten auf und zu,
 in drei Mustern auf den Seeds 1–12. Das ist künstlich hart und zeigt nur, wie lange so
 ein Fall dauern kann, nicht, wie oft er im Spiel vorkäme. Auch dort gab es 0
-Festhänger.
+Festhänger und 0 versetzte Ziele, und der maskierte Hash war in jeder Stunde der von
+LOD 2.
+
+Der Test `gestrandet_geht_heim` bricht dazu sechs Spielstunden lang immer wieder alle
+ab, die unterwegs sind: 191-mal blieb jemand stehen, davon 116-mal in einem anderen
+Ort und 28-mal auf einer Treppe. Keiner stand länger als 48 Ticks, keiner sprang.
+Heimwege waren es 198: Sieben Abbrüche trafen genau einen Prüftick, da ging der Körper
+sofort los. Das kann nur der Test-Haken, nach einem echten Abbruch entscheidet erst die
+Aktionswahl. In 24 weiteren Läufen über 8 Spielstunden mit zufälligen Abbrüchen und
+Sperren (Seeds 1–12 und 21–32) gab es ebenfalls keinen Befund; der maskierte Hash war
+alle 600 Ticks der von LOD 2.
+
+**Kosten:** Bei 1 bis 9 Heimwegen im selben Tick dauerte der Tick höchstens 1,5 ms
+(bester von 5 Läufen). Gehen alle 30 im selben Tick heim, über mehrere Orte hinweg,
+sind es einmalig 15 bis 52 ms auf einer belegten Maschine. Das liegt über dem Ziel von
+8 ms, ist aber künstlich.
 
 **Voller Ort**, alle 30 untätig im selben Raum, Zeit je Prüftick auf einer geteilten
 Maschine:
@@ -213,9 +258,13 @@ anderen Tests und Bauten; die anderen blieben unter 6,5 ms.
   Ruhepunkte, kostet aber je Punkt eine Frage an das Netz. Es gibt auch so überall
   mindestens zwei neben einem besetzten Standpunkt.
 - **Gestrandete als Festhänger zählen:** Das Gate wäre dann in jedem Lauf rot, denn 1
-  Tick kommt ungestört vor. Mit einer Schwelle müsste die Simulation in jedem Takt
-  für jeden Untätigen das Netz fragen, nur für eine Statistik. Das prüft jetzt der
-  Test `tempo_im_lauf`: ungestört niemand länger als 48 Ticks.
+  Tick kommt ungestört vor. Seit sie heimgehen, steht keiner länger als 48 Ticks; das
+  prüfen die Tests in `lod0.rs` in jedem Tick.
+- **Genau 2 s nach dem Abbruch heimgehen:** Dafür müsste der `Body` die Zeit des
+  Stopps tragen, also mehr Zustand in Hash und Spielstand für einen seltenen Fall. Den
+  Unterschied sieht man kaum.
+- **Sofort heimgehen:** Fast jeder bekommt im nächsten Tick eine neue Aufgabe. Er
+  kehrte dann erst um und gleich wieder zurück.
 
 ## Grenzen
 
@@ -225,13 +274,26 @@ anderen Tests und Bauten; die anderen blieben unter 6,5 ms.
   jemand am Slot, weicht der Untätige aus.
 - **Der Spieler ist kein Hindernis.** Untätige weichen ihm nicht aus, sonst hinge der
   Zustand an seiner Pose.
+- **Warten ohne Slot:** Wartet jemand nach einem Abbruch in einem neuen Task, der
+  keinen Slot hat (etwa auf den Handwerker), ist er nicht untätig. Sein Körper bleibt
+  dann auf der Kante stehen, bis der Task weitergeht. In den Messläufen kam das nicht
+  vor.
+- **Körper verschwindet statt heimzugehen:** Nach dem Abbruch zählt für die Stufe nur
+  noch der Ort des Bewohners (0040). Liegt er in einem Haus ohne Fokus, wird der
+  Bewohner im nächsten Tick abgestuft, auch wenn sein Körper vor dem Spieler auf der
+  Straße steht. Mit künstlichen Abbrüchen und festem Fokus an vier Orten traf das 32
+  von 755 Fällen, in 12 stand der Körper in einem anderen Ort als der Bewohner.
+- **Zufällig auf dem Raster:** Strandet jemand genau auf einem Rasterpunkt neben
+  seinem Standpunkt, aber hinter einem Möbel, gilt er als ruhend und bleibt dort. Die
+  genaue Prüfung fragte bei jedem Takt das Netz. Von 33 415 Stellen auf allen Kanten
+  traf es keine.
 - **Voller Ort:** Wer keinen Platz findet, bleibt nah bei den anderen und sucht alle 48
   Ticks neu. In `mini` kam das im normalen Lauf nie vor.
 
 ## Folgen
 
 - **Ergänzt 0037:** „geht zum Standpunkt“ heißt jetzt „geht zu einem freien
-  Ruhepunkt“.
+  Ruhepunkt“, und nach einem Abbruch bleibt nur stehen, wer gleich etwas Neues tut.
 - Bildserien in `city_view` schlagen bei jedem Festhänger fehl.
 - Aufnahmen für das M3-Gate erst mit diesem Stand machen, und die Serie
   `m3-lod0.txt` neu ansehen.

@@ -3,8 +3,8 @@
 //! `city_physics` macht daraus Avian-Kollider; diese Crate kennt Avian nicht
 //! (Abhängigkeitsregel). Quellen:
 //!
-//! - Böden, Wände, Lückenfüller und Podeste: je Box ein Quader
-//!   (`Structure`), Decken und Dächer ebenso, aber als eigene Art (`Cover`),
+//! - Böden, Wände (auch die um Treppen), Lückenfüller und Podeste: je Box ein
+//!   Quader (`Structure`), Decken und Dächer ebenso, aber als eigene Art (`Cover`),
 //!   damit die Ansicht ihre Drahtgitter mit den Decken ausblenden kann
 //!   (Issue #137). Böden sind über den Treppen schon ausgespart, Wände an
 //!   den Öffnungen unterbrochen; Türen bleiben offen (F8).
@@ -12,7 +12,8 @@
 //!   Oberkante durch die Vorderkanten der Stufen läuft (31,2°). Lauf 1
 //!   beginnt eine Auftrittstiefe vor der Treppe auf dem Boden und endet auf
 //!   dem Podest, Lauf 2 beginnt auf dem Podest und endet bündig an der
-//!   Lochkante des oberen Bodens.
+//!   Lochkante des oberen Bodens. Quer reicht sie wie die Stufen von Wand zu
+//!   Wand ([`Stair::lanes`]).
 //! - Möbel: je [`FurnitureBox`] ein Quader (`Furniture`) mit Objekt-Schlüssel.
 
 use crate::Graybox;
@@ -83,7 +84,9 @@ pub struct ColliderDesc {
 }
 
 /// Die beiden Rampen einer Treppe (Lauf 1 an der Wand, Lauf 2 innen) als
-/// `(von, nach)` der Oberkante in Weltkoordinaten (mm).
+/// `(von, nach)` der Oberkante in Weltkoordinaten (mm), entlang der Mittellinie
+/// des vollen Laufs. Auf ihr gehen die Bewohner; die lichte Breite steht in
+/// [`Stair::lanes`].
 pub fn stair_ramps(stair: &Stair) -> [([i32; 3], [i32; 3]); 2] {
     let f = stair.footprint;
     let (u_start, v_wall) = match stair.axis {
@@ -123,9 +126,11 @@ pub fn colliders(gb: &Graybox, furn: &Furnishing) -> Vec<ColliderDesc> {
             // Statt der Stufen gelten die Rampen weiter unten.
             BoxKind::Stairs => continue,
             BoxKind::Ceiling | BoxKind::Roof => ColliderKind::Cover,
-            BoxKind::Floor | BoxKind::Wall | BoxKind::Landing | BoxKind::Filler => {
-                ColliderKind::Structure
-            }
+            BoxKind::Floor
+            | BoxKind::Wall
+            | BoxKind::StairWall
+            | BoxKind::Landing
+            | BoxKind::Filler => ColliderKind::Structure,
         };
         out.push(ColliderDesc {
             kind,
@@ -139,13 +144,19 @@ pub fn colliders(gb: &Graybox, furn: &Furnishing) -> Vec<ColliderDesc> {
         });
     }
     for st in &gb.stairs {
-        for (from_mm, to_mm) in stair_ramps(st) {
+        let across = match st.axis {
+            WallAxis::AlongX => 2,
+            WallAxis::AlongZ => 0,
+        };
+        for ((mut from_mm, mut to_mm), (v0, v1)) in stair_ramps(st).into_iter().zip(st.lanes()) {
+            from_mm[across] = (v0 + v1) / 2;
+            to_mm[across] = (v0 + v1) / 2;
             out.push(ColliderDesc {
                 kind: ColliderKind::Stairs,
                 shape: ColliderShape::Ramp {
                     from_mm,
                     to_mm,
-                    width_mm: FLIGHT_WIDTH_MM,
+                    width_mm: v1 - v0,
                     thickness_mm: RAMP_THICKNESS_MM,
                 },
                 building: st.building.clone(),
@@ -178,7 +189,14 @@ fn furniture_collider(f: &FurnitureBox) -> ColliderDesc {
 mod tests {
     use super::*;
     use crate::boxes::PlanRect;
+    use crate::stairs::OpenSides;
     use city_core::PlaceId;
+
+    const OPEN: OpenSides = OpenSides {
+        first: false,
+        second: true,
+        landing: true,
+    };
 
     fn stair(axis: WallAxis, footprint: PlanRect) -> Stair {
         Stair {
@@ -194,6 +212,10 @@ mod tests {
             axis,
             passage_mm: 1_400,
             shift_mm: 0,
+            open_lower: OPEN,
+            open_upper: OPEN,
+            stair_below: false,
+            stair_above: false,
         }
     }
 
