@@ -95,7 +95,8 @@ fn closest(o: Vec3, dir: Vec3, range: f32, a: Vec3, b: Vec3) -> (f32, Vec3) {
 
 /// Bewohner, auf den der Strahl zeigt, höchstens `range` weit. Es zählen nur
 /// gezeigte, die keine Wand, Decke oder Tür verdeckt. Wer wirklich im Strahl
-/// steht, geht vor; daneben gilt [`TOLERANCE`]. Dann zählt der Abstand.
+/// steht, geht vor, der nächste zuerst. Daneben gilt [`TOLERANCE`], und es gewinnt,
+/// wer im Bild am nächsten am Strahl ist.
 pub fn pick(
     origin: Vec3,
     dir: Dir3,
@@ -104,7 +105,8 @@ pub fn pick(
     cut: &ViewCut,
     walls: &Occluders,
 ) -> Option<AgentId> {
-    let mut found: Vec<(bool, f32, AgentId, Vec3)> = Vec::new();
+    // Abstand vom Strahl im Bild (0 = Treffer), Weg, wer, Punkt.
+    let mut found: Vec<(f32, f32, AgentId, Vec3)> = Vec::new();
     for v in scene.agents.iter().filter(|v| capsule_shown(cut, v)) {
         let (a, b) = capsule_axis(v);
         let (way, near) = closest(origin, *dir, range, a, b);
@@ -113,11 +115,15 @@ pub fn pick(
         let missed = off > CAPSULE_RADIUS;
         if off <= CAPSULE_RADIUS.max(TOLERANCE * way) {
             // Sichtbar sein muss, worauf man zeigt.
-            found.push((missed, way, v.agent, if missed { near } else { on_ray }));
+            found.push(if missed {
+                (off / way, way, v.agent, near)
+            } else {
+                (0.0, way, v.agent, on_ray)
+            });
         }
     }
     found.sort_by(|a, b| {
-        (a.0.cmp(&b.0))
+        (a.0.total_cmp(&b.0))
             .then(a.1.total_cmp(&b.1))
             .then(a.2.cmp(&b.2))
     });
@@ -315,6 +321,7 @@ mod tests {
     use crate::agents::tests::visual;
     use crate::camera::CamPoint;
     use crate::doors::tests::drawn_app;
+    use crate::graybox::{GrayPart, Look};
     use crate::player::Player;
     use crate::player::tests::tap;
     use bevy::camera::RenderTargetInfo;
@@ -391,11 +398,40 @@ mod tests {
         assert_eq!(pick(&[&beside, &exact], CURSOR_RANGE), Some(2));
         assert_eq!(pick(&[&beside, &exact], 70.0), Some(1));
         assert_eq!(pick(&[&exact, &behind], 70.0), None);
+        // Zwei knapp daneben: der näher am Zeiger, nicht der näher an der Kamera.
+        let closer = at(6, [90.0, 0.0, 0.4]);
+        assert_eq!(pick(&[&beside, &closer], CURSOR_RANGE), Some(6));
+        assert_eq!(pick(&[&beside, &closer], 70.0), Some(1));
         // Zwei Treffer: der nähere. Gleich nah: die kleinere Nummer.
         let nearer = at(4, [90.0, 0.0, 0.0]);
         assert_eq!(pick(&[&exact, &nearer], CURSOR_RANGE), Some(4));
         let same = at(5, [90.0, 0.0, 0.0]);
         assert_eq!(pick(&[&same, &nearer], CURSOR_RANGE), Some(4));
+    }
+
+    /// Frei sein muss die Sicht auf den Punkt, auf den man zeigt; knapp daneben die
+    /// auf den Bewohner selbst.
+    #[test]
+    fn pick_looks_at_the_point_that_counts() {
+        let eye = Vec3::new(0.0, 1.0, 0.0);
+        for (z, wall) in [(0.2, 0.15..0.6), (0.5, -0.3..0.2)] {
+            let part = GrayPart {
+                building: None,
+                floor: 0,
+                look: Look::Wall,
+            };
+            let (min, max) = (
+                Vec3::new(58.0, 0.0, wall.start),
+                Vec3::new(59.0, 2.0, wall.end),
+            );
+            let walls = Occluders {
+                boxes: vec![(part, min, max)],
+                ..default()
+            };
+            let scene = scene(vec![at(1, [60.0, 0.0, z])]);
+            let found = pick(eye, Dir3::X, CURSOR_RANGE, &scene, &cut(None), &walls);
+            assert_eq!(found, Some(AgentId(1)), "{z}");
+        }
     }
 
     /// Im Wohnzimmer von Haus A: Von draußen verdeckt ihn die Wand, von oben ist

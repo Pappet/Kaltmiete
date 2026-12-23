@@ -153,10 +153,11 @@ nächster Ort Treppenhaus 1. OG · Ziel Backstube EG
 
 In Klammern steht die ID des Tasks. „höchstens bis“ heißt: So lange wartet er,
 dann gibt er auf. Es zählen nur Bewohner, die zu sehen sind; Wände, Decken und
-Türen verdecken, Möbel nicht. Aus der Ferne reicht knapp daneben. `L` schaltet
-Feld und Linie mit den Namen ab. In Aufnahmen fehlen beide, außer mit `--info`:
-Dann gelten sie dem Bewohner hinter `folge:` oder bei `fp:` dem in der
-Bildmitte. In der Messung zählt der Mauszeiger nicht, das Fadenkreuz schon.
+Türen verdecken, Möbel nicht. Aus der Ferne reicht knapp daneben; dann gilt, wer
+im Bild am nächsten am Zeiger ist. `L` schaltet Feld und Linie mit den Namen ab
+(vorläufig, Frage an Peter: oder nur die Namen?). In Aufnahmen fehlen beide, außer
+mit `--info`: Dann gelten sie dem Bewohner hinter `folge:` oder bei `fp:` dem in
+der Bildmitte. In der Messung zählt der Mauszeiger nicht, das Fadenkreuz schon.
 
 Dazu liegt sein Weg als Linie im Viertel, auch durch Wände und Böden zu sehen:
 kräftig bis zum Ende der laufenden Kante (in LOD 0 der echte Weg um die Möbel),
