@@ -212,6 +212,14 @@ fn candidate_table_explains_every_decision() {
         (row.sum_of_parts() - row.total).abs() < 1e-2,
         "MALUS: {row:?}"
     );
+
+    // Ebenso der Zuschlag der Status-Effekte (#57; im Lauf oben hat niemand
+    // einen).
+    priced.candidates[0].status_bonus = 40.0;
+    priced.candidates[0].total += 40.0;
+    let row = &candidate_rows(&priced, |o| object_name(&sim, o), |p| place_name(&sim, p))[0];
+    assert_eq!(row.status_bonus, 40.0);
+    assert!((row.sum_of_parts() - row.total).abs() < 1e-2, "{row:?}");
 }
 
 /// Die Historie ist vollständig, auch über den Ringpuffer der Simulation
