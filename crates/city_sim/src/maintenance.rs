@@ -245,7 +245,7 @@ pub struct UnitKey(pub String);
 /// Ort → Einheitennummer, beim Bevölkern aus dem Viertel abgeleitet
 /// (Einheiten in Reihenfolge der Viertel und `PlaceId`), nicht im Hash
 /// (Entwurf 1.4, Kritik 2 K6). Dazu die Einheiten mit möglichem Melder: die
-/// Wohnungen der NPC-Haushalte und die Einheiten, in denen jemand Personal
+/// Wohnungen der Haushalte (auch des Spielers) und die Einheiten, in denen jemand Personal
 /// ist. Nur deren Defekte kommen in [`Defects::unreported`].
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnitIndex {
@@ -287,7 +287,7 @@ impl UnitIndex {
 
 /// Einheiten mit möglichem Melder im Zustand der Welt (Entwurf 1.4, 4.1):
 /// Wohnungen von Haushalten mit Mitgliedern und jede Einheit, in der ein
-/// Agent mit Rolle Personal ist. Gerechnet beim Bevölkern und von
+/// Agent mit Rolle Personal ist. Gerechnet beim Bevölkern, mit dem Spieler und von
 /// `indexes_match_rebuild`.
 pub(crate) fn units_with_reporter(world: &mut World) -> BTreeSet<UnitNr> {
     let index = world.resource::<UnitIndex>();

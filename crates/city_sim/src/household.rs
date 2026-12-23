@@ -1140,8 +1140,13 @@ struct HouseholdView {
 }
 
 impl HouseholdView {
+    /// `None` auch für den Haushalt des Spielers: Er bekommt keine Aufgaben
+    /// (Projektplan, „Randfälle“ 2; Notiz 0050).
     fn of(world: &World, id: HouseholdId) -> Option<Self> {
         let hh = world.resource::<Households>().0.get(&id)?;
+        if crate::player::is_player_household(world, hh) {
+            return None;
+        }
         Some(Self {
             home: hh.home,
             members: hh.members.clone(),

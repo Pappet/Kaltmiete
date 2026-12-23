@@ -91,8 +91,9 @@ ohnehin besucht; einen eigenen Term in `next_event_tick` braucht es nicht.
   ab dem Ausfall (`Defects`, im Hash, mit Indizes nach Objekt und
   „ungemeldet“).
 - Gemeldet wird bei der Aktionswahl (`report_on_pick`) eines
-  Haushaltsmitglieds oder des Personals am Ort. Die Spielerwohnung hat keinen
-  Melder; die Spieler-Meldung kommt mit 5.5.
+  Haushaltsmitglieds oder des Personals am Ort. Die Spielerwohnung hat ohne
+  Spieler-Agenten keinen Melder; mit ihm zählt sie als Einheit mit Melder, er
+  selbst meldet aber noch nicht (Notiz 0050).
 
 **5. Eigentümer als Politik** (`OwnerPolicies`, `balance.ron`,
 Abschnitt `maintenance`).
