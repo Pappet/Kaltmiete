@@ -223,7 +223,7 @@ fn gezeichnet_ist_alles_was_frei_liegt() {
     assert!(open > 1_000 && covered > 1_000);
     // Der Mehraufwand der Teilung an den Räumen ist fast weg.
     let whole = 6 * boxes.len();
-    assert!(drawn - whole < (lit - whole) / 5, "{drawn}");
+    assert!(drawn < whole + (lit - whole) / 5, "{drawn}");
 }
 
 /// `mini` ab `at` mit allem, was `setup` und die Kapseln anlegen, ohne zu zeichnen.

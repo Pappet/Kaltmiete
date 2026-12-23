@@ -15,7 +15,7 @@
 //! - Außenzonen sind draußen.
 //!
 //! Auch Flächen, die in einer Nachbarbox stecken, kommen zurück. [`drawn_faces`]
-//! spart sie ein. Gedacht ist das für [`crate::windows::view_boxes`] und
+//! spart einen Teil davon ein. Gedacht ist das für [`crate::windows::view_boxes`] und
 //! [`crate::windows::panes`], einmal beim Aufbau der Ansicht.
 
 use crate::boxes::{BoxKind, GrayBox, PlanRect};
@@ -98,10 +98,9 @@ pub fn lit_faces(b: &GrayBox, spaces: &[Space]) -> Vec<LitFace> {
     out
 }
 
-/// Wie [`lit_faces`], aber sparsam: Was eine andere Box aus `boxes` verdeckt, kostet
-/// keine eigene Fläche. Steckt eine ganze Seite in Nachbarn, fehlt sie. Steckt nur ein
-/// Stück darin, etwa wo eine Wand anstößt, geht es im Nachbarstück auf. Was man sieht,
-/// bleibt gleich.
+/// Wie [`lit_faces`], aber sparsamer, wo andere Boxen aus `boxes` eine Seite verdecken.
+/// Ein verdecktes Stück, etwa wo eine Wand anstößt, geht im Nachbarstück auf. Steckt die
+/// ganze Seite in Nachbarn, bleibt höchstens eine Fläche. Was man sieht, bleibt gleich.
 ///
 /// Seiten, auf die die Sonne scheinen kann, bleiben auch verdeckt ganz geschlossen. Für
 /// die Schatten zählen nur sie, und wo zwei Boxen bündig aneinanderstoßen, bliebe sonst

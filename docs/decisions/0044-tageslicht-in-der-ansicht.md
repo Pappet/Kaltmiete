@@ -140,7 +140,8 @@ Zeit je Bild als Median aus Paaren abwechselnder Läufe, in Klammern sein
 
 - **Tageslicht gegen festes Licht** (10 Paare): Übersicht um 12:00 −5,0 % (−8,1 bis
   +1,6), Treppenhaus in First-Person um 08:00 +6,3 % (+2,2 bis +8,5).
-- **Festes Licht gegen den Stand vor dem Umbau** (20 Paare):
+- **Festes Licht gegen den Stand vor dem Umbau** (20 Paare, die Hälfte davon noch ohne
+  die Oberseiten der Zargenpfosten):
 
 | Szene | zuerst | mit `drawn_faces` |
 | --- | ---: | ---: |
@@ -165,7 +166,9 @@ Zeit je Bild als Median aus Paaren abwechselnder Läufe, in Klammern sein
 - **Abhilfe:** `drawn_faces` legt Teilstücke zusammen und lässt verdeckte Seiten nach
   unten und Norden weg. Es bleiben 5 719 Flächen und 5 bis 7 % mehr Ecken als vor dem
   Umbau. Gegen den ersten Stand spart das im Treppenhaus 6,4 % (5,3 bis 7,7); in
-  Übersicht und Bäckerei ist kein Gewinn gesichert.
+  Übersicht und Bäckerei ist kein Gewinn gesichert. Was dort übrig bleibt, sind
+  vermutlich vor allem die verdeckten Seiten zur Sonne: Mit ihnen dauert ein Bild der
+  Übersicht bei 320 × 180 um 3,4 % länger (−0,5 bis +5,0, 12 Paare).
 - **Alle verdeckten Flächen weglassen geht nicht.** Das wären 4 337, und die
   Mehrkosten waren damit nicht mehr messbar. Es fiel aber Sonne durch die Fugen
   zwischen den Boxen, als heller Fleck im Zimmer. Eigene, geschlossene Meshes nur für

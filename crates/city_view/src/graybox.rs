@@ -237,8 +237,8 @@ fn drawn_boxes(
     boxes.chain(panes(gb).into_iter().map(|b| (Look::Glass, b)))
 }
 
-/// Wie [`group`], nur als Flächen, an den Raumgrenzen geteilt und ohne die Stellen, an
-/// denen sich Boxen berühren.
+/// Wie [`group`], nur als Flächen, an den Raumgrenzen geteilt und sparsamer, wo sich
+/// Boxen berühren.
 fn group_faces(
     gb: &Graybox,
     zones: &BTreeMap<PlaceId, OutdoorZoneKind>,
