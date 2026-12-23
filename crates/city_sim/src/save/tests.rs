@@ -129,6 +129,32 @@ fn reload_changes_nothing() {
     }
 }
 
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig {
+        cases: 12,
+        ..Default::default()
+    })]
+
+    /// Beliebiger Seed und Tick: laden und einen Spieltag weiterrechnen ergibt
+    /// dasselbe wie der Lauf ohne Speichern.
+    #[test]
+    fn any_tick_round_trips(seed in 0..1_000_u64, tick in 0..2 * SimTime::TICKS_PER_DAY) {
+        let registry = Registry::load_dir(content_dir()).unwrap();
+        let mut sim = SimWorld::new(seed, &registry);
+        sim.populate_district(&registry, "mini").unwrap();
+        sim.fail_object_for_test(object_id("mini", "a_flat_1_faucet"));
+        sim.run_until(SimTime(tick), true);
+        let mut loaded = reload(&sim, &registry);
+        proptest::prop_assert_eq!(loaded.state_hash(), sim.state_hash());
+        same_indexes(&sim, &loaded);
+        for sim in [&mut sim, &mut loaded] {
+            sim.run_until(SimTime(tick) + SimTime::TICKS_PER_DAY, true);
+        }
+        proptest::prop_assert_eq!(loaded.state_hash(), sim.state_hash());
+        proptest::prop_assert!(bytes(&loaded) == bytes(&sim));
+    }
+}
+
 /// Zustand, den kein Szenario setzt: Pose, gesammelte Wahl des Spielers, Sperren,
 /// anstehende Intents und ihre Reihenfolge, Ortswissen, ausgesetzte Lieferungen.
 #[test]

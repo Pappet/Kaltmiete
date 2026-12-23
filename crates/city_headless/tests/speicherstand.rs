@@ -459,6 +459,61 @@ fn command_line_round_trip() {
     assert_eq!(from_auto[1], whole[1]);
 }
 
+/// Fünf Spieltage, fünf Autosaves: Drei bleiben, jeder lässt sich laden und
+/// führt zum selben Ende. Der Lauf mit Autosave gleicht dem ohne.
+#[test]
+fn five_days_of_autosaves() {
+    let dir = TempDir::new("auto");
+    let autosaves = dir.path("auto");
+    let plain = lines(&headless(&["--days", "5"]));
+    let saving = headless(&["--days", "5", "--autosave", &autosaves]);
+    assert_eq!(lines(&saving), plain);
+    assert_eq!(std::fs::read_dir(&autosaves).unwrap().count(), 3);
+    for (slot, day) in [(1, 4), (2, 3), (3, 2)] {
+        let path = format!("{autosaves}/autosave_{slot}.kalt");
+        let file = std::fs::File::open(&path).unwrap();
+        let header = city_save::read_header(file).unwrap();
+        assert_eq!(header.sim_time, SimTime::at(day, 4, 10), "Platz {slot}");
+        let rest = lines(&headless(&["--load", &path, "--days", "5"]));
+        assert_eq!(rest.len() as u64, 5 - day);
+        // Der angebrochene Tag zählt nur den Rest seiner Schedule-Läufe.
+        let hash = |line: &String| line.split('"').nth(5).unwrap().to_owned();
+        let hashes = |lines: &[String]| lines.iter().map(hash).collect::<Vec<_>>();
+        assert_eq!(hashes(&rest), hashes(&plain[day as usize..]));
+    }
+}
+
+/// Größe und Dauer für das Mini-Viertel und zehn Kopien (Notiz 0051):
+///   cargo test --release -p city_headless --test speicherstand messung -- --ignored --nocapture
+#[test]
+#[ignore = "Messung"]
+fn messung() {
+    for name in ["mini_7_tage.ron", "last_300.ron"] {
+        let case = Case::file(name);
+        let mut sim = case.start();
+        sim.run_until(SimTime::at(3, 10, 0), true);
+        let time = |what: &mut dyn FnMut()| {
+            let start = std::time::Instant::now();
+            for _ in 0..20 {
+                what();
+            }
+            start.elapsed().as_secs_f64() * 1_000.0 / 20.0
+        };
+        let bytes = case.save(&mut sim);
+        let write = time(&mut || drop(case.save(&mut sim)));
+        let mut registry = registry();
+        case.scenario.apply(&mut registry).unwrap();
+        let read = time(&mut || {
+            let (_, game) = SavedGame::read(bytes.as_slice()).unwrap();
+            drop(SimWorld::restore(game.state, &registry, None).unwrap());
+        });
+        println!(
+            "{name}: {} Byte, schreiben {write:.1} ms, laden {read:.1} ms",
+            bytes.len()
+        );
+    }
+}
+
 #[test]
 fn command_line_errors() {
     let dir = TempDir::new("errors");

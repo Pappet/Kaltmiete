@@ -223,19 +223,25 @@ mod tests {
         assert!(matches!(with(0), SaveError::UnknownVersion(0)));
     }
 
-    /// Jedes gekippte Byte und jede Kürzung fällt auf.
+    /// Kein gekipptes Bit und keine Kürzung führt unbemerkt zu anderem Inhalt.
+    /// Einzelne Bits haben in zstd keine Bedeutung; dann liest sich die Datei
+    /// unverändert.
     #[test]
-    fn damaged_files_are_errors() {
+    fn damage_never_goes_unnoticed() {
         let file = saved();
-        read_save::<Vec<u32>>(file.as_slice()).unwrap();
+        let intact = read_save::<Vec<u32>>(file.as_slice()).unwrap();
+        let mut errors = 0;
         for i in 0..file.len() {
-            let mut damaged = file.clone();
-            damaged[i] ^= 0x10;
-            assert!(
-                read_save::<Vec<u32>>(damaged.as_slice()).is_err(),
-                "Byte {i}"
-            );
+            for bit in 0..8 {
+                let mut damaged = file.clone();
+                damaged[i] ^= 1 << bit;
+                match read_save::<Vec<u32>>(damaged.as_slice()) {
+                    Ok(read) => assert_eq!(read, intact, "Byte {i}, Bit {bit}"),
+                    Err(_) => errors += 1,
+                }
+            }
             assert!(read_save::<Vec<u32>>(&file[..i]).is_err(), "Länge {i}");
         }
+        assert!(errors * 10 > file.len() * 8 * 9, "nur {errors} Fehler");
     }
 }

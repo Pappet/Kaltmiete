@@ -157,7 +157,8 @@ Jede Korrektur steht im Ladebericht. Ohne Änderung am Content gibt es keine.
 - **Abgeleitetes:** Nach dem Laden gleichen die Indizes denen der alten Welt.
 - **Geänderter Content:** Bett, Schlange, Theke und Auslage fehlen mitten in der
   Nutzung oder kommen mit anderem Typ zurück; danach läuft die Welt weiter.
-- **Datei:** jedes gekippte Byte und jede Kürzung ist ein Fehler; Rotation mit
+- **Datei:** kein gekipptes Bit und keine Kürzung führt unbemerkt zu anderem
+  Inhalt; Rotation mit
   Lücken; Rundreise über die Kommandozeile mit Kopien und Last-Agenten.
 - **Verschobene Orte:** Laden mit einem zusätzlichen Viertel vor dem ersten,
   weiterrechnen, zurückübersetzen, vergleichen.
