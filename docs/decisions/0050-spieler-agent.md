@@ -129,6 +129,11 @@ nutzen dieselbe Prüfung.
 (Kochen ohne Zutat) fällt weg, wie im Content vermerkt. Reparatur und Pendelschicht
 bleiben den Bewohnern vorbehalten, bis ihre Aufgaben kommen.
 
+**Theke:** Die Übergabe `counter.handover` ist nur für Bewohner. Sie teilt sich die
+Slots mit `checkout.pay`, aber die Schlangen bedienen nur das Bezahlen. Der Spieler
+käme sonst an der Schlange vorbei, und das gerufene Personal wartete allein, wenn er
+abbricht. Er wird über `checkout.pay` und die Schlange bedient.
+
 ### Einkaufen
 
 Der Spieler geht selbst vom Regal zur Kasse. Dazwischen trägt er unbezahlte Ware

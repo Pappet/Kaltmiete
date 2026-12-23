@@ -35,6 +35,10 @@ const THREE: &str = "test.three_actors";
 /// und drei Akteure an einem eigenen Objekttyp.
 fn test_registry() -> Registry {
     let mut reg = registry();
+    // Im Content bleibt die Übergabe den Bewohnern; hier prüft sie das Warten des
+    // Spielers ohne Schlange.
+    let handover = reg.interactions.get_mut(HANDOVER).unwrap();
+    handover.modes.push(city_content::ExecutionMode::PlayerAuto);
     let interaction = |id: &str, slots: &[&str], effects: Vec<Effect>| Interaction {
         id: id.into(),
         name: id.into(),
@@ -742,6 +746,19 @@ fn player_waits_for_partner() {
         .map(|e| e.kind)
         .collect();
     assert_eq!(kinds, [Kind::Finished]);
+
+    // Das Personal wartet schon: Die Wahl des Spielers beginnt sofort, ohne
+    // „wartet“ davor.
+    let staff = begin(&mut sim, BAKER, baker, COUNTER, HANDOVER, None);
+    assert!(matches!(staff, BeginOutcome::AwaitingPartners { .. }));
+    let kinds = send(&mut sim, &choose);
+    let [Kind::Started { ends_at }] = kinds[..] else {
+        panic!("genau eine Antwort: {kinds:?}");
+    };
+    for member in [entity, baker] {
+        let active = sim.world().get::<ActiveInteraction>(member).unwrap();
+        assert_eq!(active.ends_at, ends_at);
+    }
 }
 
 /// Bricht der Spieler eine laufende Übergabe ab, endet sie auch für das Personal.

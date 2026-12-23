@@ -514,6 +514,50 @@ fn leaves_queue_impatient_without_staff() {
     }
 }
 
+/// Der Spieler drängelt sich nicht vor: Steht jemand an, stellt er sich mit
+/// derselben Wahl hinten an, statt direkt an die Theke zu kommen.
+#[test]
+fn player_does_not_jump_the_queue() {
+    use crate::player::PlayerEventKind::Queued;
+    let mut reg = test_registry();
+    let handover = reg.interactions.get_mut(HANDOVER).unwrap();
+    handover.modes.push(city_content::ExecutionMode::PlayerAuto);
+    let (mut sim, _) = setup(&reg, 21);
+    let player = AgentId(9);
+    let entity = spawn_customer(&mut sim, player);
+    sim.world_mut()
+        .entity_mut(entity)
+        .insert(crate::components::PlayerControlled);
+    let answer = |sim: &mut SimWorld, intent: city_core::Intent| {
+        sim.push_intent(sim.now(), intent).unwrap();
+        sim.step();
+        let kinds = sim.drain_player_events().into_iter().map(|e| e.kind);
+        kinds.collect::<Vec<_>>()
+    };
+    let choose = city_core::Intent::ChooseInteraction {
+        object: COUNTER,
+        interaction: HANDOVER.into(),
+    };
+    // Ohne Schlange ist er der Erste.
+    assert_eq!(answer(&mut sim, choose.clone()), [Queued { ahead: 0 }]);
+    answer(&mut sim, city_core::Intent::AbortInteraction);
+
+    let waiting = AgentId(3);
+    let customer = spawn_customer(&mut sim, waiting);
+    let shop = Binding::Place(bakery(&sim));
+    begin_with(
+        &mut sim,
+        waiting,
+        customer,
+        "shop.queue_at_counter",
+        &[("shop", shop)],
+    );
+    assert_eq!(queues(&sim).queue_of(waiting), Some(QUEUE));
+    assert_eq!(answer(&mut sim, choose), [Queued { ahead: 1 }]);
+    assert_eq!(queues(&sim).queue_of(player), Some(QUEUE));
+    assert_eq!(queues(&sim).queue_of(waiting), Some(QUEUE));
+}
+
 /// Ergebnis eines Laufs von Abnahme 8: Bedien-Reihenfolge, Abbrüche und der
 /// Zustands-Hash am Ende.
 type ServeRun = (Vec<(SimTime, AgentId)>, Vec<(AgentId, AbortReason)>, u64);

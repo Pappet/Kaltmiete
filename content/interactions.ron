@@ -172,7 +172,9 @@ InteractionsFile(
             // `Interact(id: "counter.handover")` (Kundin) und den Ruf
             // „Kunde wartet“ (Personal). Der Tag `counter.serve` macht sie zur
             // Pflicht von Bäckern und Verkäufern; bei der Auflösung über einen
-            // Tag wird sie übersprungen.
+            // Tag wird sie übersprungen. Nicht für den Spieler: Die Schlangen
+            // bedienen `checkout.pay` an denselben Slots, er käme an ihnen vorbei
+            // (Notiz 0050).
             id: "counter.handover",
             name: "Übergabe an der Theke",
             tags: ["work", "counter.serve"],
@@ -183,7 +185,7 @@ InteractionsFile(
             ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(40), Seconds(90)),
-            modes: [Npc, PlayerActive, PlayerAuto],
+            modes: [Npc],
             interruptible: Priority(90),
             effects: [ ChangeNeed("social", 2) ],
             advertises: { "duty": 40 },
