@@ -22,7 +22,8 @@
 //! - **In LOD 0** (Issue #119) kommen Lage, Blick, Haltung und Stockwerk aus
 //!   dem [`Body`] des Agenten statt aus den Formeln von LOD 2; dafür braucht
 //!   das Layout die Nav-Geometrie der Simulation ([`SceneLayout::with_nav`]).
-//!   Wer an keinem Slot steht, blickt auch dort wie in LOD 2.
+//!   Wer an keinem Slot steht, blickt auch dort wie in LOD 2; wer vor einer
+//!   verschlossenen Tür steht (Issue #158), blickt auf sie.
 //!   Tätigkeit, Zähler und Unsichtbarkeit folgen weiter der Simulation.
 //!
 //! Ohne Bevy (Abhängigkeitsregel, `scripts/check-sim-deps.sh`).
@@ -381,6 +382,14 @@ pub fn scene(
             let pose = body::pose(body, layout, rest().1, t);
             (position, yaw, posture) = (pose.position, pose.yaw, pose.posture);
             (floor, building) = (here.floor, here.building.clone());
+            // Wer vor einer verschlossenen Tür steht, sieht sie an.
+            if let VisualState::Travelling { next, .. } = state
+                && body.leg.is_none()
+                && shown_in == place
+                && let Some(door) = layout.door(place, next)
+            {
+                yaw = yaw_of(sub(door, position)).unwrap_or(yaw);
+            }
         }
         if matches!(state, VisualState::Travelling { .. }) {
             counters.travelling += 1;
