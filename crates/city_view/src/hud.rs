@@ -6,8 +6,9 @@
 //!   rendert.
 //! - Oben links das Overlay: Wochentag und Uhrzeit, Zeitfaktor (mit `--x1`
 //!   bei 1× auch Verhältnis und Gehtempo), Schnitt,
-//!   Zähler, Tick, die Zahl der Bewohner in LOD 0 (wenn es welche gibt) und
-//!   (mit Fenster) FPS.
+//!   Zähler, Tick und die Zahl der Bewohner in LOD 0 (wenn es welche gibt).
+//!   Darunter, nur mit Fenster, die Bildrate ([`RecentFps`]). Den Wortlaut gibt
+//!   `city_scene::overlay_lines` vor.
 //! - Über jeder Kapsel „Vorname · Tätigkeit“, nur auf gezeigten Stockwerken
 //!   und bis [`LABEL_RANGE`] Abstand zur Kamera; Taste `L` schaltet sie aus
 //!   und ein. Nähere Beschriftungen liegen über ferneren. Dieselbe Taste
@@ -19,10 +20,12 @@
 use bevy::prelude::*;
 use city_core::{SimTime, TimeScale};
 use city_nav::WALK_TICKS_PER_METER;
+use city_scene::{OverlayData, overlay_lines};
 
 use crate::agents::{Capsules, capsule_shown, capsule_top};
 use crate::bridge::{Clockwork, CurrentScene, Sim, scale_text};
 use crate::camera::FlyCam;
+use crate::frames::FrameTimes;
 use crate::graybox::{Occluders, ViewCut};
 use crate::player::ViewMode;
 
@@ -91,15 +94,51 @@ struct HelpText;
 #[derive(Component)]
 struct HintText;
 
-/// Geglättete Bildrate für das Overlay.
-#[derive(Resource, Default)]
-struct Fps(f32);
+/// Über so viele Sekunden mittelt das Overlay die Bildrate.
+const FPS_WINDOW: f64 = 10.0;
+/// So oft rechnet es sie neu (Sekunden), sonst wäre sie nicht zu lesen.
+const FPS_EVERY: f32 = 0.5;
+
+/// Bildrate der letzten Sekunden für das Overlay.
+#[derive(Resource)]
+struct RecentFps {
+    times: FrameTimes,
+    /// Sekunden seit der letzten Rechnung.
+    age: f32,
+    /// Mittel und 1-%-Tief.
+    shown: Option<(f32, f32)>,
+}
+
+impl Default for RecentFps {
+    fn default() -> Self {
+        Self {
+            times: FrameTimes::recent(FPS_WINDOW),
+            age: 0.0,
+            shown: None,
+        }
+    }
+}
+
+impl RecentFps {
+    /// Zählt ein Bild, `seconds` nach dem davor.
+    fn frame(&mut self, seconds: f32) {
+        if seconds <= 0.0 {
+            return;
+        }
+        self.times.push(1_000.0 * seconds);
+        self.age += seconds;
+        if self.age >= FPS_EVERY {
+            self.age = 0.0;
+            self.shown = self.times.stats().map(|s| (s.mean_fps, s.low1_fps));
+        }
+    }
+}
 
 pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Fps>()
+        app.init_resource::<RecentFps>()
             .init_resource::<AgentLabelRects>()
             .add_systems(
                 Update,
@@ -413,63 +452,47 @@ pub fn x1_text(x1: u32) -> String {
     format!("1× = 1:{ratio}, {speed} m/s").replace('.', ",")
 }
 
-/// Tick mit Leerzeichen als Tausendertrenner („432 610“).
-pub fn group_thousands(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(' ');
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// Zeile des Overlays.
+/// Text des Overlays: eine Zeile, mit Bildrate zwei. In Aufnahmen steht nur die
+/// erste, denn die Bildrate hängt dort an Lavapipe.
 pub fn overlay_text(
     scene: &CurrentScene,
     clock: &Clockwork,
     cut: &ViewCut,
     tick: u64,
-    fps: Option<f32>,
+    fps: Option<(f32, f32)>,
 ) -> String {
     let scale = if clock.compare_x1 && clock.scale == TimeScale::X1 {
         x1_text(clock.x1)
     } else {
         scale_text(clock.scale).to_owned()
     };
-    let scale = if clock.held {
+    let speed = if clock.held {
         "Aufnahme".to_owned()
     } else if clock.paused {
         format!("Pause ({scale})")
     } else {
         scale
     };
-    let c = scene.0.counters;
     // In Aufnahmen mit Sekunden: Bilder derselben Minute unterscheiden sich.
     let time = if clock.held {
-        city_scene::clock_text_seconds(city_core::SimTime::from_ticks(tick))
+        city_scene::clock_text_seconds(SimTime::from_ticks(tick))
     } else {
         scene.0.clock.clone()
     };
-    let mut text = format!(
-        "{} · {} · {} · sichtbar {} · unterwegs {} · Außenwelt {} · Tick {}",
-        time,
-        scale,
-        cut.label(),
-        c.visible,
-        c.travelling,
-        c.outside,
-        group_thousands(tick)
-    );
-    if c.full > 0 {
-        text.push_str(&format!(" · LOD 0: {}", c.full));
+    let [first, second] = overlay_lines(&OverlayData {
+        clock: &time,
+        speed: &speed,
+        cut: &cut.label(),
+        counters: scene.0.counters,
+        tick,
+        fps: fps.filter(|_| !clock.held),
+        stuck: None,
+    });
+    if second.is_empty() {
+        first
+    } else {
+        format!("{first}\n{second}")
     }
-    if let Some(fps) = fps {
-        text.push_str(&format!(" · {fps:.0} FPS"));
-    }
-    text
 }
 
 fn update_overlay(
@@ -478,21 +501,11 @@ fn update_overlay(
     clock: Res<Clockwork>,
     cut: Res<ViewCut>,
     sim: Res<Sim>,
-    mut fps: ResMut<Fps>,
+    mut fps: ResMut<RecentFps>,
     mut overlay: Query<&mut Text, With<OverlayText>>,
 ) {
-    let dt = time.delta_secs();
-    if dt > 0.0 {
-        let now = 1.0 / dt;
-        fps.0 = if fps.0 == 0.0 {
-            now
-        } else {
-            fps.0 + (now - fps.0) * 0.05
-        };
-    }
-    // Ohne Fenster hängt die Bildrate an Lavapipe; im Bild steht sie nicht.
-    let shown_fps = (!clock.held).then_some(fps.0);
-    let text = overlay_text(&scene, &clock, &cut, sim.0.now().ticks(), shown_fps);
+    fps.frame(time.delta_secs());
+    let text = overlay_text(&scene, &clock, &cut, sim.0.now().ticks(), fps.shown);
     for mut t in &mut overlay {
         if t.0 != text {
             t.0.clone_from(&text);
@@ -529,79 +542,96 @@ mod tests {
         assert_eq!(walk_hint(ViewMode::FirstPerson, &clock), None);
     }
 
-    #[test]
-    fn thousands_are_grouped() {
-        assert_eq!(group_thousands(0), "0");
-        assert_eq!(group_thousands(999), "999");
-        assert_eq!(group_thousands(1_000), "1 000");
-        assert_eq!(group_thousands(432_610), "432 610");
-        assert_eq!(group_thousands(1_234_567), "1 234 567");
+    /// Platz einer Overlay-Zeile im Fenster von 1280 px, wie bei der Hilfe.
+    fn assert_fits(line: &str) {
+        let width = line.chars().count() as f32 * 0.602 * OVERLAY_SIZE + 8.0 + 2.0 * 8.0;
+        assert!(width <= 1280.0, "{line}: {width} px");
+    }
+
+    fn scene(counters: SceneCounters, clock: &str) -> CurrentScene {
+        CurrentScene(Scene {
+            agents: Vec::new(),
+            counters,
+            clock: clock.into(),
+        })
     }
 
     #[test]
     fn overlay_shows_clock_scale_and_counters() {
-        let mut scene = CurrentScene(Scene {
-            agents: Vec::new(),
-            counters: SceneCounters {
-                visible: 23,
-                travelling: 3,
-                outside: 7,
-                full: 0,
-            },
-            clock: "Di 04:52".into(),
-        });
+        let counters = SceneCounters {
+            visible: 23,
+            travelling: 3,
+            outside: 7,
+            full: 5,
+        };
+        let scene = scene(counters, "Di 04:52");
         let cut = ViewCut {
             floor: Some(2),
             covers: false,
             levels: vec![0, 1, 2],
         };
         let mut clock = Clockwork::new(TimeScale::X5);
+        let fps = Some((143.4, 96.7));
         assert_eq!(
-            overlay_text(&scene, &clock, &cut, 432_610, Some(58.4)),
+            overlay_text(&scene, &clock, &cut, 432_610, fps),
             "Di 04:52 · 5× · bis 2. OG · sichtbar 23 · unterwegs 3 · Außenwelt 7 · \
-             Tick 432 610 · 58 FPS"
-        );
-        scene.0.counters.full = 5;
-        let text = overlay_text(&scene, &clock, &cut, 432_610, Some(58.4));
-        assert!(
-            text.ends_with(" · Tick 432 610 · LOD 0: 5 · 58 FPS"),
-            "{text}"
+             Tick 432 610 · LOD 0: 5\nFPS 143, 1-%-Tief 97 (10 s)"
         );
         clock.paused = true;
-        assert!(overlay_text(&scene, &clock, &cut, 1, None).contains("Pause (5×)"));
+        let text = overlay_text(&scene, &clock, &cut, 1, None);
+        assert!(text.contains("Pause (5×)") && !text.contains('\n'));
+        // Aufnahmen haben eine Zeile, so breit und hoch wie immer.
         clock.held = true;
-        let tick = city_core::SimTime::at(1, 4, 47).ticks() + 11;
-        let text = overlay_text(&scene, &clock, &cut, tick, None);
-        assert!(text.starts_with("Di 04:47:05 · Aufnahme · "), "{text}");
+        let tick = SimTime::at(1, 4, 47).ticks() + 11;
+        assert_eq!(
+            overlay_text(&scene, &clock, &cut, tick, fps),
+            "Di 04:47:05 · Aufnahme · bis 2. OG · sichtbar 23 · unterwegs 3 · Außenwelt 7 · \
+             Tick 207 251 · LOD 0: 5"
+        );
+    }
+
+    /// Mittel und 1-%-Tief stehen für die letzten zehn Sekunden da und wechseln
+    /// nur zweimal je Sekunde.
+    #[test]
+    fn fps_change_twice_a_second() {
+        let mut fps = RecentFps::default();
+        fps.frame(0.0);
+        for i in 1..=600 {
+            fps.frame(0.01);
+            assert_eq!(fps.shown.is_some(), i > 50, "{i}");
+        }
+        let mut changes = 0;
+        for _ in 0..100 {
+            let before = fps.shown;
+            fps.frame(0.02);
+            changes += u32::from(fps.shown != before);
+        }
+        assert!((3..=4).contains(&changes), "{changes}");
+        let (mean, low) = fps.shown.unwrap();
+        assert!(mean > 80.0 && mean < 95.0 && (low - 50.0).abs() < 0.1);
     }
 
     /// Mit `--x1` steht die Stufe im Overlay, auch in der Pause, denn auch dort
-    /// wirkt die Taste `X`. Ohne `--x1` bleibt der Text, wie er war.
+    /// wirkt die Taste `X`. Ohne `--x1` bleibt der Text, wie er war. Beide Zeilen
+    /// passen auch mit den größten Zahlen von `mini` ins Fenster, nach Wochen in
+    /// der längsten Pause.
     #[test]
     fn x1_im_overlay() {
-        let scene = CurrentScene(Scene {
-            agents: Vec::new(),
-            counters: SceneCounters {
-                visible: 23,
-                travelling: 3,
-                outside: 7,
-                full: 15,
-            },
-            clock: "Di 07:34".into(),
-        });
+        let counters = SceneCounters {
+            visible: 20,
+            travelling: 20,
+            outside: 10,
+            full: 20,
+        };
+        let scene = scene(counters, "Di 07:34");
         let cut = ViewCut {
             floor: None,
             covers: true,
             levels: vec![0, 1, 2],
         };
         let start = |clock: &Clockwork| {
-            let text = overlay_text(&scene, clock, &cut, 263_280, Some(144.0));
-            // Bis zur vollen Zeile des Fensters von 1280 px, wie bei der Hilfe.
-            // Nur in der Pause ist der Text rechnerisch länger (höchstens zwei
-            // Zeilen); darunter liegt nichts.
-            let width = text.chars().count() as f32 * 0.602 * OVERLAY_SIZE + 8.0 + 2.0 * 8.0;
-            let lines = if clock.paused { 2.0 } else { 1.0 };
-            assert!(width <= lines * 1280.0, "{text}: {width} px");
+            let text = overlay_text(&scene, clock, &cut, 9_263_280, Some((1_440.0, 1_100.0)));
+            text.lines().for_each(assert_fits);
             text.split_once(" · alle").unwrap().0.to_owned()
         };
         let mut clock = Clockwork::new(TimeScale::X1);

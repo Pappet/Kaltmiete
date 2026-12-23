@@ -114,11 +114,16 @@ die kleinste `AgentId`, die Beschriftung zeigt dann „Peter S.“). Interaktiv 
 den Bild-Tasten; nur in der Aufnahmeserie folgt er mit `auto` dem Agenten.
 
 Das Overlay oben links zeigt Wochentag, Uhrzeit, Zeitfaktor, Schnitt,
-sichtbare Bewohner, unterwegs, in der Außenwelt, Tick und FPS, dazu „LOD 0: n“,
+sichtbare Bewohner, unterwegs, in der Außenwelt und Tick, dazu „LOD 0: n“,
 sobald Bewohner echte Wege gehen. Das tun sie bei 1× dort, wo der Beobachter
 hinsieht oder wen er verfolgt, und um den Spieler (Notiz 0040). Max rechnet
 je Frame höchstens 8 ms; nach einem Hänger werden mehr Ticks als 4 s
 Echtzeit beim gewählten Zeitfaktor je Frame verworfen.
+
+Die zweite Zeile nennt die Bildrate der letzten zehn Sekunden: „FPS 143,
+1-%-Tief 97 (10 s)“, also das Mittel und das Mittel der langsamsten 1 % aller
+Bilder, wie bei `--messen`. Sie wechselt zweimal je Sekunde. In Aufnahmen fehlt
+diese Zeile.
 
 **Aufnahmeserie** (Simulation steht zwischen den Bildern, jede Zeile setzt
 Zeit, Kamera und Schnitt):
