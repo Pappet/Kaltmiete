@@ -46,6 +46,9 @@ Bedürfnis unter `PRE_SHIFT_FLOOR` = 30 abhilft, solange es so etwas gibt.
 - „Abhelfen“ heißt: mindestens `PRE_SHIFT_MIN_GAIN` = 30 Punkte Gewinn. Dusche,
   jede Mahlzeit, Wasser und Toilette zählen, Händewaschen (+15) nicht. Ohne
   diese Bedingung wuschen sich Wartende ein Drittel öfter die Hände.
+- Fehlt etwas Dringendes, ist die Abhilfe aber belegt, beginnt niemand
+  Freizeit. Zum Wecker sind es genau 60 min bis zum Aufbruch, Fernsehen (bis
+  60 min) passte also noch und kostete die Dusche. Gefunden im 56-Tage-Lauf.
 - Rufe sind nicht betroffen, sie gibt es nur im harten Arbeitsblock.
 
 **2. Wiedervorlage vor dem Aufbruch (#134).** Wer in dieser Stunde untätig ist,
@@ -111,13 +114,18 @@ Ablauf. Der Kommentar im Szenario nennt jetzt 34 von 36 Seeds.
 | Mittlerer Hunger der Pendler zu Schichtbeginn | 86,3 | 90,0 |
 | Pendlerschichten ohne Dusche in den 5 h davor | 0,3 % | 0,1 % |
 | Minuten unter Hunger 10 je Lauf, alle Bewohner | 2,6 | 0,7 |
-| Minuten unter Hygiene 10 je Lauf, alle Bewohner | 11,4 | 7,5 |
+| Minuten unter Hygiene 10 je Lauf, alle Bewohner | 11,4 | 6,9 |
 | Schlaf je Bewohner und Tag | 14,711 h | 14,716 h |
 
 In `maengel_14_tage` (gleiche Seeds, nachher mit Herd) fallen die Schichten mit
 Hunger unter 20 von 49 auf 7, und der Verstoß bei Durst auf Seed 49 ist weg.
 Neu sind dort zwei Verkäufer, die sonntags früh 65 und 70 min unter Hygiene 10
 schlafen (Seeds 59 und 95), unter der Grenze von 120 min.
+
+**56 Tage** (`mini`, Seeds 1–72, nachgestellt zu #190): Vorher liegen Seed 55
+(Blase) und Seed 65 (Hygiene) länger als 120 min unter 10, nachher keiner.
+Pendlerschichten mit Hunger unter 20: 71 → 25 von 31 680. Offen für #190 bleibt,
+im Tick des Freiwerdens aufzuwachen, und das Warten von Bewohnern ohne Schicht.
 
 **Gates** (Release, Seeds 1–36, alle Szenarien; Minimum über Bewohner, Tage und
 Seeds, vorher → nachher):

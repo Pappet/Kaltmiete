@@ -2650,6 +2650,13 @@ fn relieves_before_shift(c: &CandidateScore) -> bool {
         })
 }
 
+/// Bringt der Kandidat einem der [`PRE_SHIFT_NEEDS`] überhaupt etwas?
+fn serves_pre_shift_need(c: &CandidateScore) -> bool {
+    c.need_terms
+        .iter()
+        .any(|t| PRE_SHIFT_NEEDS.contains(&t.need.as_str()) && t.score > 0.0)
+}
+
 /// Objekte nach Ort, je Ort aufsteigend nach `ObjectId` (gepflegter Index,
 /// siehe [`ObjectsByPlace`]).
 fn objects_by_place(world: &World) -> &BTreeMap<PlaceId, Vec<(ObjectId, Entity)>> {
@@ -2868,6 +2875,16 @@ fn evaluate(
         if eval.candidates.iter().any(relieves_before_shift) {
             // Rufe gibt es nur im harten Arbeitsblock, hier also keine.
             eval.candidates.retain(relieves_before_shift);
+        } else if PRE_SHIFT_NEEDS.iter().any(|&need| {
+            view.needs
+                .values
+                .get(need)
+                .is_some_and(|&v| v < PRE_SHIFT_FLOOR)
+        }) {
+            // Die Abhilfe ist gerade belegt: Freizeit begänne jetzt oft bis
+            // zum Aufbruch (Fernsehen bis 60 min) und nähme die Gelegenheit.
+            eval.candidates
+                .retain(|c| c.total <= 0.0 || serves_pre_shift_need(c));
         }
     }
     // Nach einer Unterbrechung: nur der Ereignis-Task und das Weitermachen

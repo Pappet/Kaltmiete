@@ -1147,8 +1147,12 @@ impl PreShift {
             .collect()
     }
 
-    /// Der Herd der Wohnung mit seinem Schlüssel aus dem Viertel.
     fn stove(&self) -> Entity {
+        self.object("stove")
+    }
+
+    /// Das erste Objekt dieses Typs in der Wohnung.
+    fn object(&self, type_id: &str) -> Entity {
         let world = self.sim.world();
         let here = world.get::<Location>(self.commuter).unwrap().place;
         let objects = objects_by_place(world);
@@ -1159,7 +1163,7 @@ impl PreShift {
             .filter_map(|p| objects.get(p))
             .flatten()
             .map(|&(_, e)| e)
-            .find(|&e| world.get::<SmartObject>(e).unwrap().type_id == "stove")
+            .find(|&e| world.get::<SmartObject>(e).unwrap().type_id == type_id)
             .unwrap()
     }
 }
@@ -1342,6 +1346,35 @@ fn hungry_commuter_rechecks_the_busy_stove() {
         "{:?}",
         m.sim.decision_log(m.commuter).unwrap().latest()
     );
+}
+
+/// Notiz 0053: Zum Wecker sind es genau 60 min bis zum Aufbruch, Fernsehen
+/// (bis 60 min) passt also gerade noch. Ist die Dusche belegt und die Hygiene
+/// niedrig, beginnt der Pendler es trotzdem nicht. Ohne dringendes Bedürfnis
+/// darf er.
+#[test]
+fn no_leisure_while_the_shower_is_busy() {
+    let mut m = pre_shift_morning();
+    let at = m.alarm;
+    let shower = m.object("shower");
+    let bath = m.sim.world().get::<SmartObject>(shower).unwrap().place;
+    m.sim.world_mut().resource_mut::<Clock>().now = at;
+    let flatmate = m.sim.spawn_agent(AgentId(1));
+    m.sim.place_agent(flatmate, bath, KnownPlaces::default());
+    crate::objects::start_interaction_in_world(
+        m.sim.world_mut(),
+        flatmate,
+        shower,
+        "shower.use",
+        crate::objects::InteractionContext::npc(true, false),
+        Some(10 * SimTime::TICKS_PER_MINUTE),
+    )
+    .unwrap();
+    let tv = "tv.watch";
+    let urgent = m.offered(at, &[("hygiene", 24.0), ("fun", 0.0)]);
+    assert!(!urgent.contains(tv), "{urgent:?}");
+    let calm = m.offered(at, &[("hygiene", 90.0), ("fun", 0.0)]);
+    assert!(calm.contains(tv), "{calm:?}");
 }
 
 /// Notiz 0053 (Issue #87): Wer kurz vor dem Wecker wach und untätig ist,
