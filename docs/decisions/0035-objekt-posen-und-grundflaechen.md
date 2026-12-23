@@ -190,7 +190,8 @@ ganzen mm; `city_physics` baut daraus Avian-Kollider, `city_view` legt je
 (Gebäude, Stockwerk) einen statischen Körper mit Verbund-Kollider an.
 
 - Böden, Decken, Wände, Füller, Dächer und Podeste: je Box ein Quader.
-  Wände sind an den Öffnungen unterbrochen, **Türen bleiben offen** (F8).
+  Wände sind an den Öffnungen unterbrochen, **die Kollider bleiben an Türen
+  offen** (F8); Türblätter sind nur Bild (Notiz 0041).
 - **Rampen statt Stufen:** je Treppenlauf eine schräge Platte von 1,2 m
   Breite und 0,2 m Dicke, deren Oberkante durch die Vorderkanten der Stufen
   läuft (31,2°). Lauf 1 beginnt eine Auftrittstiefe vor der Treppe auf dem

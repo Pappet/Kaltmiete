@@ -129,7 +129,8 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
 - Ohne Fokus ist der Zeiger frei und die Eingabe null.
 - Türblätter sind **nur Bild**, ohne Kollision (Issue #123). Eine Tür öffnet, wenn
   der Spieler oder ein Bewohner 0,9 m vor ihr ist, schwingt in 0,25 s vom
-  Gehenden weg und schließt 2 s nach dem Letzten (Echtzeit). Ladeneingänge haben
+  Gehenden weg und schließt 2 s nach dem Letzten (Echtzeit). Im Zeitraffer öffnet
+  sie um dessen Faktor schneller, das Schließen bleibt gleich. Ladeneingänge haben
   Schiebetüren. Schlösser fehlen noch. Bewohner haben keine Kollision, man läuft
   durch sie hindurch.
 - Das Fadenkreuz nennt das Möbel bis 2 m vor dem Auge und seine Interaktionen.

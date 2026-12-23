@@ -9,6 +9,8 @@
 //!   Spieler.
 //! - **Zu** geht sie [`CLOSE_AFTER`] Echtsekunden, nachdem das Feld frei ist, auch
 //!   in Pause und Zeitraffer.
+//! - Im Zeitraffer öffnet sie um den Faktor schneller, mit dem auch die Bewohner
+//!   gehen ([`haste`]). Sonst gingen sie durch ein fast geschlossenes Blatt.
 //! - Sie schwingt vom Gehenden **weg** ([`DoorState::step`]). Schwingt sie gerade,
 //!   weicht sie dem Spieler schon aus größerem Abstand aus ([`EARLY`]).
 //! - Zwischen zwei Frames zählt die Strecke, denn bei 120× geht ein Bewohner etwa
@@ -21,7 +23,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
 use city_content::{AccessRule, DistrictDef, DistrictLayout, PortalKind, UnitKind};
-use city_core::{AgentId, PlaceId};
+use city_core::{AgentId, PlaceId, TimeScale};
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
 use city_graybox::{Graybox, Opening, WallAxis};
 
@@ -31,7 +33,7 @@ use crate::player::{Player, ViewMode};
 
 /// So lange bleibt eine Tür offen, nachdem ihr Feld frei ist (Echtsekunden).
 pub const CLOSE_AFTER: f32 = 2.0;
-/// Von zu bis ganz offen (Echtsekunden).
+/// Von zu bis ganz offen (Echtsekunden), im Zeitraffer kürzer ([`haste`]).
 pub const SWING_TIME: f32 = 0.25;
 /// Ab diesem Anteil ist ein Blatt aus dem Weg: Bei 60° liegt es neben der Mitte
 /// der Öffnung.
@@ -40,8 +42,8 @@ const CLEAR: f32 = 2.0 / 3.0;
 /// (Meter bis zur Mitte der Öffnung).
 const EARLY: f32 = 1.6;
 /// Weiter kommt niemand gehend in einem Frame (Meter): Bei 120× und 30 Bildern/s
-/// sind es bis zu 7,7 m. Darüber war es ein Sprung
-/// (Tram, „Max“), und nur das Ziel zählt.
+/// sind es bis zu 7,7 m. Darüber war es ein Sprung (Tram, „Max“), und nur das
+/// Ziel zählt. Mit weniger Bildern/s bleibt bei 120× manche Tür zu.
 const MAX_STEP: f32 = 8.0;
 /// Weniger offen verdeckt eine Tür, was dahinter liegt.
 const HIDES_BELOW: f32 = 0.5;
@@ -148,14 +150,15 @@ impl DoorState {
         self.swing.abs()
     }
 
-    /// Ein Frame von `dt` Echtsekunden.
+    /// Ein Frame von `dt` Echtsekunden; aufgehend läuft das Blatt `haste`-mal so
+    /// schnell.
     ///
     /// Die Richtung wird gewählt, wenn eine geschlossene oder schließende Tür
     /// aufgeht: vom Gehenden weg. Steht das Blatt dabei auf seiner Seite noch weit
     /// offen ([`CLEAR`]), geht es dort wieder auf, denn es ist schon aus dem Weg.
     /// Sonst schwingt es durch die Öffnung auf die andere Seite. Danach bleibt die
     /// Richtung, bis die Tür wieder schließt.
-    pub fn step(&mut self, entry: Option<Entry>, dt: f32) {
+    pub fn step(&mut self, entry: Option<Entry>, dt: f32, haste: f32) {
         if let Some(entry) = entry {
             self.free_for = 0.0;
             if self.target == 0.0 || entry.leads {
@@ -171,7 +174,8 @@ impl DoorState {
                 self.target = 0.0;
             }
         }
-        let reach = dt / SWING_TIME;
+        let haste = if self.target == 0.0 { 1.0 } else { haste };
+        let reach = dt * haste / SWING_TIME;
         let left = self.target - self.swing;
         // Der Rest einer Rundung ist kein Weg.
         self.swing = if left.abs() <= reach + 1e-4 {
@@ -444,6 +448,14 @@ pub fn draw(
     }
 }
 
+/// Wie viel schneller als bei 1× die Bewohner gehen, bei „Max“ wie bei 120×. Die
+/// Vergleichsstufen von 1× (`--x1`) ändern daran nichts: Dort reicht der Schwung.
+fn haste(scale: TimeScale) -> f32 {
+    let ticks = |s: TimeScale| s.ticks_per_real_second();
+    let of = |s: TimeScale| ticks(s).or(ticks(TimeScale::X120)).unwrap_or(1) as f32;
+    of(scale) / of(TimeScale::X1)
+}
+
 /// Führt alle Türen nach.
 pub fn update(
     time: Res<Time<Real>>,
@@ -469,7 +481,7 @@ pub fn update(
         .collect();
     doors.agents = agents;
 
-    let dt = time.delta_secs();
+    let (dt, haste) = (time.delta_secs(), haste(clock.scale));
     let mut changed = false;
     for door in &mut doors.all {
         let o = &door.opening;
@@ -491,7 +503,7 @@ pub fn update(
         if clock.held {
             door.state.settle(entry);
         } else {
-            door.state.step(entry, dt);
+            door.state.step(entry, dt, haste);
         }
         let hides = door.state.open() < HIDES_BELOW;
         changed |= hides != door.hides;
@@ -521,7 +533,7 @@ mod tests {
     use crate::player::tests::{frames, tap, view_app_with};
     use crate::walk_tests::registry;
     use bevy::ecs::system::RunSystemOnce;
-    use city_core::{SimTime, TimeScale};
+    use city_core::SimTime;
     use city_physics::prelude::walk::WalkState;
     use city_sim::scheduler::AgentIndex;
     use city_sim::{Body, SimWorld};
@@ -553,7 +565,7 @@ mod tests {
     /// Lässt eine Tür `seconds` lang laufen.
     fn run(state: &mut DoorState, entry: Option<Entry>, seconds: f32) {
         for _ in 0..(seconds / FRAME).round() as u32 {
-            state.step(entry, FRAME);
+            state.step(entry, FRAME, 1.0);
         }
     }
 
@@ -585,7 +597,7 @@ mod tests {
         // Zwischendurch jemand: Die Zeit beginnt neu.
         run(&mut state, entry(DoorSide::A), 1.0);
         run(&mut state, None, 1.5);
-        state.step(entry(DoorSide::B), FRAME);
+        state.step(entry(DoorSide::B), FRAME, 1.0);
         run(&mut state, None, 1.9);
         assert_eq!(state.open(), 1.0);
     }
@@ -606,11 +618,11 @@ mod tests {
                 side: other,
                 leads: true,
             });
-            led.step(player, FRAME);
+            led.step(player, FRAME, 1.0);
             run(&mut led, entry(other), 1.0);
             assert_eq!(led.swing, away(other), "weicht dem Spieler");
             // Ganz offen ist das Blatt aus dem Weg und bleibt.
-            state.step(player, FRAME);
+            state.step(player, FRAME, 1.0);
             assert_eq!(state.swing, away(side));
         }
     }
@@ -628,7 +640,7 @@ mod tests {
             assert!(state.target == 0.0 && state.swing < 1.0);
             let mut last = state.swing;
             for _ in 0..40 {
-                state.step(entry(DoorSide::B), FRAME);
+                state.step(entry(DoorSide::B), FRAME, 1.0);
                 assert!((state.swing - last).abs() <= FRAME / SWING_TIME + 1e-5);
                 last = state.swing;
             }
@@ -757,8 +769,8 @@ mod tests {
     }
 
     /// Zeitraffer: Jede Tür, die aufgeht, geht ganz auf, bleibt es mindestens zwei
-    /// Echtsekunden und wechselt dabei nicht die Seite; kein Blatt springt. Niemand
-    /// geht durch eine geschlossene.
+    /// Echtsekunden und wechselt dabei nicht die Seite; zu geht sie so ruhig wie bei
+    /// 1×. Wer die Wandlinie quert, hat auch hier das Blatt schon hinter 60°.
     #[test]
     fn zeitraffer_ohne_flackern() {
         for (scale, hz) in [
@@ -777,7 +789,8 @@ mod tests {
                 for (i, d) in doors.all.iter().enumerate() {
                     let ((before, since), now) = (last[i], d.state);
                     let turned = (now.swing - before.swing).abs() * hz as f32;
-                    assert!(turned <= 1.02 / SWING_TIME, "Tür {i} springt");
+                    let calm = turned <= 1.02 / SWING_TIME;
+                    assert!(calm || now.target != 0.0, "Tür {i} springt zu");
                     if before.target == now.target {
                         last[i].0 = now;
                         continue;
@@ -791,18 +804,18 @@ mod tests {
                     last[i] = (now, frame);
                 }
             });
-            let shut = seen.iter().filter(|c| c.open == 0.0).count();
+            let least = seen.iter().map(|c| c.open).fold(1.0, f32::min);
             let used: std::collections::BTreeSet<_> = seen.iter().map(|c| c.door).collect();
             eprintln!(
-                "{scale:?} bei {hz} Bildern/s: {} Durchgänge an {} Türen, {shut} durch \
-                 geschlossene; {cycles} mal auf und zu, kürzestens {:.2} s offen",
+                "{scale:?} bei {hz} Bildern/s: {} Durchgänge an {} Türen, mindestens \
+                 {least:.2} offen; {cycles} mal auf und zu, kürzestens {:.2} s offen",
                 seen.len(),
                 used.len(),
                 f64::from(shortest) / hz
             );
             assert!(seen.len() > 5 && cycles > 3);
             assert!(f64::from(shortest) / hz >= f64::from(CLOSE_AFTER));
-            assert_eq!(shut, 0);
+            assert!(least >= CLEAR, "{scale:?} bei {hz} Bildern/s: {least}");
         }
     }
 
@@ -1031,7 +1044,7 @@ mod tests {
             // Bis er das Feld betritt, wartet die Tür in ihrer Lage.
             arrived |= entry.is_some();
             if arrived {
-                door.state.step(entry, 1.0 / hz);
+                door.state.step(entry, 1.0 / hz, 1.0);
             }
             // Durch ein Blatt, das schon still steht, geht man (ohne Kollision)
             // höchstens selbst.
