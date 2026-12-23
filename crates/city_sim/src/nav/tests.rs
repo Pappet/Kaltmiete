@@ -841,6 +841,35 @@ fn doch_noch_eingelassen() {
     }
 }
 
+/// Geht der Körper bei der Ankunft noch vor der offenen Tür, beginnt sein Weg
+/// nicht neu.
+#[test]
+fn verspaetet_vor_offener_tuer() {
+    let (mut sim, entity, p) = walker();
+    let arrival = approach_bakery(&mut sim, entity, &p);
+    let mut late = body(&sim);
+    late.leg.as_mut().unwrap().arrive = arrival + 1_000;
+    let (leg, edges) = (late.leg.clone(), sim.nav_stats().edges);
+    sim.world_mut().entity_mut(entity).insert(late);
+    while location(&sim, entity) != p.bakery {
+        sim.step();
+    }
+    assert_eq!(body(&sim).tile, Some(tile(p.street)));
+    assert_eq!((body(&sim).leg, sim.nav_stats().edges), (leg, edges));
+}
+
+/// Ein Durchgang ohne Türblatt hält genauso auf.
+#[test]
+fn abgewiesen_vor_dem_durchgang() {
+    let (mut sim, entity, p) = fixture(StraightBackend::default(), |geo, _| {
+        geo.portals[2].kind = EdgeKind::Passage;
+    });
+    sim.set_full_for_test(ID).unwrap();
+    approach_bakery(&mut sim, entity, &p);
+    sim.set_place_locked(p.bakery, true);
+    step_smoothly(&mut sim, |s| waits_at_shop_door(s, &p));
+}
+
 /// Es zählt die Uhrzeit der Ankunft, nicht die an der Tür: So entscheidet der
 /// Körper wie die Simulation, wenn der Laden (07:00 bis 18:00) dazwischen öffnet
 /// oder schließt.

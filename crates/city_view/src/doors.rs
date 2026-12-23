@@ -118,12 +118,14 @@ pub fn enters(o: &Opening, w: &Walker) -> Option<DoorSide> {
     segment_hits_box(w.from, w.to, min, max).then(|| side_of(o, w.from))
 }
 
-/// Portal, vor dem ein Bewohner abgewiesen wurde, bis er dessen Feld verlässt.
+/// Portal, vor dem ein Bewohner abgewiesen wurde, und der Ort davor. Gilt, bis er
+/// das Feld der Tür oder diesen Ort verlässt: Schließt erst im Tick der Ankunft
+/// jemand auf, ist er laut Simulation sofort drin, und das Blatt muss weg.
 ///
 /// Die Simulation vergisst die Abweisung mit dem Ende der Aufgabe. Dann steht er
 /// aber noch vor der Tür, und sie ginge auf, während er sich abwendet.
 #[derive(Clone, Debug, Default)]
-struct TurnedAway(BTreeMap<AgentId, usize>);
+struct TurnedAway(BTreeMap<AgentId, (usize, PlaceId)>);
 
 impl TurnedAway {
     /// Hält der Bewohner `v`, der als `w` geht, die Tür `o` offen? Dann die Seite,
@@ -136,7 +138,7 @@ impl TurnedAway {
         w: &Walker,
     ) -> Option<DoorSide> {
         let Some(side) = enters(o, w) else {
-            if self.0.get(&v.agent) == Some(&o.portal) {
+            if self.0.get(&v.agent).is_some_and(|&(at, _)| at == o.portal) {
                 self.0.remove(&v.agent);
             }
             return None;
@@ -145,12 +147,28 @@ impl TurnedAway {
             && [(o.a, o.b), (o.b, o.a)].contains(&(v.place, next))
         {
             if sim.refused_door(v.agent) == Some((v.place, next)) {
-                self.0.insert(v.agent, o.portal);
+                self.0.insert(v.agent, (o.portal, v.place));
             } else {
                 self.0.remove(&v.agent);
             }
         }
-        (self.0.get(&v.agent) != Some(&o.portal)).then_some(side)
+        (self.0.get(&v.agent) != Some(&(o.portal, v.place))).then_some(side)
+    }
+
+    /// Seite des ersten Bewohners, der die Tür `o` offen hält. Fragt trotzdem alle:
+    /// Jeder merkt sich seine Abweisung.
+    fn first(
+        &mut self,
+        sim: &SimWorld,
+        o: &Opening,
+        walkers: &[(&AgentVisual, Walker)],
+    ) -> Option<DoorSide> {
+        let mut first = None;
+        for (v, w) in walkers {
+            let side = self.enters(sim, o, v, w);
+            first = first.or(side);
+        }
+        first
     }
 }
 
@@ -655,12 +673,7 @@ pub fn update(
         let locked = locks
             .as_ref()
             .is_some_and(|l| l.blocks(door.opening.portal));
-        // Alle fragen, nicht nur bis zum ersten: Jeder merkt sich seine Abweisung.
-        let mut agent = None;
-        for (v, w) in &walkers {
-            let side = doors.turned_away.enters(&sim.0, &door.opening, v, w);
-            agent = agent.or(side);
-        }
+        let agent = doors.turned_away.first(&sim.0, &door.opening, &walkers);
         let entry = door.entry(player.as_ref(), agent, locked);
         let before = door.state.swing;
         if clock.held {
@@ -1039,6 +1052,24 @@ pub(crate) mod tests {
                 match (at_door, inside) {
                     (true, _) => {
                         before += 1;
+                        if refused && before == 60 {
+                            let sim = &app.world().resource::<Sim>().0;
+                            let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
+                            let w = Walker::since(None, foot);
+                            // Neben ihm hält ein anderer die Tür offen: Er merkt
+                            // sich seine Abweisung trotzdem.
+                            let mut other = v.clone();
+                            (other.agent, other.state) = (AgentId(0), VisualState::Idle);
+                            let mut away = TurnedAway::default();
+                            assert!(away.first(sim, &o, &[(&other, w), (&v, w)]).is_some());
+                            assert_eq!(away.first(sim, &o, &[(&v, w)]), None);
+                            let mut later = v.clone();
+                            later.state = VisualState::Idle;
+                            assert_eq!(away.first(sim, &o, &[(&later, w)]), None);
+                            // Laut Simulation im Tick der Ankunft doch hinein.
+                            later.place = bakehouse;
+                            assert!(away.first(sim, &o, &[(&later, w)]).is_some());
+                        }
                         if reopened && before == 60 {
                             assert_eq!(open, 0.0);
                             let sim = &mut app.world_mut().resource_mut::<Sim>().0;

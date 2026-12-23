@@ -119,7 +119,8 @@ pub const REST_CHECK_TICKS: u64 = 48;
 
 /// So nah kommt ein Abgewiesener der Mitte einer Tür: Radius der Kapsel (0,28 m),
 /// halbe Zarge (0,11 m) und etwas Luft. Er hält im ersten Tick darunter, also
-/// höchstens [`crate::body::MAX_MM_PER_TICK`] näher.
+/// höchstens [`crate::body::MAX_MM_PER_TICK`] näher. Geht die Tür erst zu, wenn er
+/// schon näher ist, hält er auf der Stelle.
 pub const DOOR_STOP_MM: i32 = 600;
 
 /// Zahl der Agenten in LOD 0 (mit [`Body`]). Solange sie nicht 0 ist, springt

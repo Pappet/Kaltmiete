@@ -297,3 +297,36 @@ fn abgewiesener_blickt_auf_die_tuer() {
     assert!((v.yaw - ahead).abs() < 0.1, "{} statt {ahead}", v.yaw);
     assert_eq!(v.posture, Posture::Standing);
 }
+
+/// Wer noch geht, blickt in seine Richtung, auch auf dem Weg zu einer Tür.
+#[test]
+fn gehende_blicken_in_ihre_richtung() {
+    let mut m = setup();
+    m.full.run_until(SimTime::at(1, 6, 50), true);
+    let mut checked = 0;
+    while m.full.now() < SimTime::at(1, 7, 10) {
+        let [now, later] = [0.5, 0.75].map(|frac| m.scenes(frac)[0].clone());
+        for (v, w) in now.agents.iter().zip(&later.agents) {
+            let VisualState::Travelling { next, .. } = v.state else {
+                continue;
+            };
+            let way = Vec3::new(
+                w.position.x - v.position.x,
+                0.0,
+                w.position.z - v.position.z,
+            );
+            let (Some(ahead), Some(_)) = (city_scene::yaw_of(way), m.layout.door(v.place, next))
+            else {
+                continue;
+            };
+            // An einer Ecke gilt die Richtung davor oder die danach.
+            if v.yaw == w.yaw && dist(v.position, w.position) > 0.01 {
+                let off = (v.yaw - ahead + 180.0).rem_euclid(360.0) - 180.0;
+                assert!(off.abs() < 1.0, "{}: {} statt {ahead}", v.label, v.yaw);
+                checked += 1;
+            }
+        }
+        m.full.step();
+    }
+    assert!(checked > 1_000, "{checked}");
+}
