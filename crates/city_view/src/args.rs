@@ -6,8 +6,8 @@
 //!           [--floor N|alle] [--decken] [--cam NAME|x,y,z,yaw,pitch]
 //!           [--headless] [--screenshot PFAD.png | --shots DATEI [--out DIR]]
 //!           [--size BxH] [--msaa 1|4] [--no-shadows] [--frames N]
-//!           [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI]
-//!           [--x1 20|24|30]
+//!           [--keine-moebel] [--slots] [--kollider] [--info] [--fp]
+//!           [--record DATEI] [--x1 20|24|30]
 //! city_view --messen [SEKUNDEN] [--size BxH] [--msaa 1|4] [--no-shadows]
 //! ```
 //!
@@ -71,6 +71,9 @@ pub struct Args {
     pub slots: bool,
     /// Kollider als Drahtgitter zeigen (`--kollider`; Taste `G`).
     pub colliders: bool,
+    /// Auch in Aufnahmen das Feld zum Verfolgten oder zum Bewohner in der
+    /// Bildmitte zeigen (`--info`).
+    pub info: bool,
     /// In First-Person beginnen, bei 1× (`--fp`; Taste `Tab`).
     pub first_person: bool,
     /// Fahrt für ein Replay in diese neue Datei schreiben (`--record`).
@@ -169,6 +172,7 @@ impl Default for Args {
             furniture: true,
             slots: false,
             colliders: false,
+            info: false,
             first_person: false,
             record: None,
             x1: None,
@@ -184,7 +188,8 @@ pub const USAGE: &str = "city_view [--content DIR] [--scenario DATEI.ron] [--day
 [--at HH:MM[:SS]] [--tick N] [--scale 1|5|20|120|max] [--floor N|alle] [--decken] \
 [--cam NAME|x,y,z,yaw,pitch|folge:VORNAME] [--headless] \
 [--screenshot PFAD.png | --shots DATEI [--out DIR]] [--size BxH] [--msaa 1|4] [--no-shadows] \
-[--frames N] [--keine-moebel] [--slots] [--kollider] [--fp] [--record DATEI] [--x1 20|24|30]\n\
+[--frames N] [--keine-moebel] [--slots] [--kollider] [--info] [--fp] [--record DATEI] \
+[--x1 20|24|30]\n\
 city_view --messen [SEKUNDEN] [--size BxH] [--msaa 1|4] [--no-shadows]";
 
 /// Liest die Parameter (ohne Programmnamen).
@@ -245,6 +250,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
             "--keine-moebel" => out.furniture = false,
             "--slots" => out.slots = true,
             "--kollider" => out.colliders = true,
+            "--info" => out.info = true,
             "--fp" => out.first_person = true,
             "--record" => out.record = Some(PathBuf::from(value("--record")?)),
             "--x1" => {
@@ -392,6 +398,9 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 .into(),
         );
     }
+    if out.info && !out.captures() {
+        return Err("--info gilt nur mit --screenshot oder --shots; im Fenster ist es an".into());
+    }
     if out.headless && !out.captures() {
         return Err("--headless braucht --screenshot oder --shots".into());
     }
@@ -452,6 +461,21 @@ mod tests {
         // Gelten auch mit einer Serie.
         let a = p(&["--headless", "--shots", "a.txt", "--slots"]).unwrap();
         assert!(a.slots);
+    }
+
+    /// `--info` ist ein Schalter der Aufnahmen; sonst hieße es, das Feld sei ohne
+    /// ihn aus.
+    #[test]
+    fn info_only_in_captures() {
+        assert!(p(&["--screenshot", "x.png", "--info"]).unwrap().info);
+        assert!(
+            p(&["--headless", "--shots", "a.txt", "--info"])
+                .unwrap()
+                .info
+        );
+        assert!(!p(&["--shots", "a.txt"]).unwrap().info);
+        assert!(p(&["--info"]).unwrap_err().contains("--screenshot"));
+        assert!(p(&["--messen", "--info"]).is_err());
     }
 
     #[test]

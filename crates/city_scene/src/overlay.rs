@@ -1,6 +1,10 @@
 //! Texte des Debug-Overlays als reine Funktionen (Issue #124).
 
-use crate::SceneCounters;
+use crate::{SceneCounters, SceneLayout, activity, clock_text_seconds};
+use city_content::Registry;
+use city_core::{AgentId, PlaceId, SimTime};
+use city_sim::scheduler::AgentIndex;
+use city_sim::{ActiveInteraction, CurrentTask, Identity, LodLevel, Role, SimWorld, TaskPhase};
 
 /// Was das Overlay zeigt. Uhr, Zeitfaktor und Schnitt sind Texte der Ansicht.
 #[derive(Clone, Copy, Debug)]
@@ -51,6 +55,97 @@ pub fn group_thousands(n: u64) -> String {
     out
 }
 
+/// Deutscher Name eines Stockwerks.
+pub fn floor_name(floor: i8) -> String {
+    match floor {
+        f if f < 0 => "Keller".into(),
+        0 => "EG".into(),
+        f => format!("{f}. OG"),
+    }
+}
+
+/// Name eines Orts, im Haus mit Stockwerk: „Treppenhaus 1. OG“, „Gehweg“.
+fn place_text(layout: &SceneLayout, id: PlaceId) -> String {
+    let Some(name) = layout.place_name(id) else {
+        return id.to_string();
+    };
+    let inside = layout.place(id).filter(|p| p.building.is_some());
+    match inside.map(|p| floor_name(p.floor)) {
+        // Der Keller heißt schon so.
+        Some(floor) if floor != name => format!("{name} {floor}"),
+        _ => name.to_owned(),
+    }
+}
+
+/// Uhrzeit mit Sekunden, an einem anderen Tag als `now` mit Wochentag.
+fn time_text(now: SimTime, time: SimTime) -> String {
+    let text = clock_text_seconds(time);
+    match text.split_once(' ') {
+        Some((_, clock)) if time.day() == now.day() => clock.to_owned(),
+        _ => text,
+    }
+}
+
+/// Feld zu einem Bewohner, auch zu einem in der Außenwelt: Name, Rolle und
+/// LOD-Stufe; Task mit ID und was er gerade tut, bis wann; unterwegs dazu der
+/// nächste Ort und das Ziel. `None`, wenn es ihn nicht gibt.
+pub fn agent_lines(
+    sim: &SimWorld,
+    registry: &Registry,
+    layout: &SceneLayout,
+    id: AgentId,
+) -> Option<Vec<String>> {
+    let world = sim.world();
+    let &entity = world.resource::<AgentIndex>().0.get(&id)?;
+    let name = (world.get::<Identity>(entity)).map_or_else(|| id.to_string(), Identity::full_name);
+    let role = world.get::<Role>(entity).map(|r| r.role_id.as_str());
+    let role = role.map_or("ohne Rolle", |id| {
+        registry.roles.get(id).map_or(id, |r| &r.name)
+    });
+    let lod = match sim.lod_level(id)? {
+        LodLevel::Full => 0,
+        LodLevel::Abstract => 2,
+    };
+    let mut lines = vec![format!("{name} · {role} · LOD {lod}")];
+
+    let task = world.get::<CurrentTask>(entity);
+    let doing = activity(
+        registry,
+        layout,
+        task,
+        world.get::<ActiveInteraction>(entity),
+    );
+    let Some(task) = task else {
+        lines.push(doing);
+        return Some(lines);
+    };
+    // Bei Ein-Schritt-Tasks ist die Task-ID die einer Interaktion.
+    let key = &task.task_id;
+    let title = (registry.tasks.get(key).map(|t| &t.name))
+        .or_else(|| registry.interactions.get(key).map(|i| &i.name))
+        .filter(|name| !name.is_empty())
+        .unwrap_or(key);
+    let end = time_text(sim.now(), task.expected_end);
+    let until = match &task.phase {
+        TaskPhase::Travelling { .. } => format!("unterwegs bis {end}"),
+        TaskPhase::Interacting { .. } if doing == *title => format!("bis {end}"),
+        TaskPhase::Interacting { .. } => format!("{doing} bis {end}"),
+        // Hier endet die Geduld, nicht das Warten.
+        TaskPhase::Waiting { .. }
+        | TaskPhase::AwaitingPartners { .. }
+        | TaskPhase::Queued { .. } => format!("{doing}, höchstens bis {end}"),
+    };
+    lines.push(format!("{title} ({key}) · {until}"));
+    if let TaskPhase::Travelling { next, .. } = &task.phase {
+        lines.push(format!(
+            "nächster Ort {} · Ziel {}",
+            place_text(layout, *next),
+            place_text(layout, task.place)
+        ));
+    }
+    Some(lines)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +157,14 @@ mod tests {
         assert_eq!(group_thousands(1_000), "1 000");
         assert_eq!(group_thousands(432_610), "432 610");
         assert_eq!(group_thousands(1_234_567), "1 234 567");
+    }
+
+    #[test]
+    fn floors_and_times_are_short() {
+        assert_eq!([-1, 0, 2].map(floor_name), ["Keller", "EG", "2. OG"]);
+        let (now, later) = (SimTime::at(1, 23, 0), SimTime::at(2, 0, 30));
+        assert_eq!(time_text(now, now), "23:00:00");
+        assert_eq!(time_text(now, later), "Mi 00:30:00");
     }
 
     #[test]

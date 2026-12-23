@@ -43,7 +43,7 @@ mod layout;
 mod overlay;
 
 pub use layout::{Posture, SceneEdge, SceneLayout, ScenePlace, ScenePortal, place_name};
-pub use overlay::{OverlayData, group_thousands, overlay_lines};
+pub use overlay::{OverlayData, agent_lines, floor_name, group_thousands, overlay_lines};
 
 use city_content::Registry;
 use city_core::{AgentId, PlaceId, SimTime, Vec3, Weekday};

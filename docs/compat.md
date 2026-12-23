@@ -66,8 +66,8 @@ Sekunden am anderen Ende des Viertels. Q und E bleiben beim Grundtempo.
 Optionen: `--cam NAME|x,y,z,yaw,pitch` (Meter, Grad; `yaw` 0° = Blick nach
 Norden), `--floor N|alle`, `--decken` (Decken und Dächer von Anfang an),
 `--size BxH`, `--msaa 1|4`, `--no-shadows`, `--frames N` (Mindestzahl Frames
-vor der Aufnahme, höchstens 10 000), `--keine-moebel`, `--slots`, `--kollider`
-(siehe unten).
+vor der Aufnahme, höchstens 10 000), `--keine-moebel`, `--slots`, `--kollider`,
+`--info` (siehe unten).
 
 **Aufnahme ohne Fenster** (Container, CI; Lavapipe aus `mesa-vulkan-drivers`):
 
@@ -124,6 +124,23 @@ Die zweite Zeile nennt die Bildrate der letzten zehn Sekunden: „FPS 143,
 1-%-Tief 97 (10 s)“, also das Mittel und das Mittel der langsamsten 1 % aller
 Bilder, wie bei `--messen`. Sie wechselt zweimal je Sekunde. In Aufnahmen fehlt
 diese Zeile.
+
+**Bewohner im Blick:** Wer unter dem Mauszeiger steht oder in First-Person im
+Fadenkreuz, den beschreibt ein Feld unten rechts; sonst gilt es dem Verfolgten.
+
+```text
+Peter Schwarz · Bäcker · LOD 0
+Backen (oven.bake) · unterwegs bis 04:57:14
+nächster Ort Treppenhaus 1. OG · Ziel Backstube EG
+```
+
+In Klammern steht die ID des Tasks. „höchstens bis“ heißt: So lange wartet er,
+dann gibt er auf. Es zählen nur Bewohner, die zu sehen sind; Wände, Decken und
+Türen verdecken, Möbel nicht. Aus der Ferne reicht knapp daneben. `L` schaltet
+das Feld mit den Namen ab. In Aufnahmen fehlt es, außer mit `--info`: Dann gilt
+es dem Bewohner hinter `folge:` oder bei `fp:` dem in der Bildmitte. In der
+Messung zählt der Mauszeiger nicht, das Fadenkreuz schon. Vorläufig, Frage an
+Peter: Platz und Wortlaut des Felds.
 
 **Aufnahmeserie** (Simulation steht zwischen den Bildern, jede Zeile setzt
 Zeit, Kamera und Schnitt):

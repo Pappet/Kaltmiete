@@ -11,7 +11,8 @@
 //!
 //! `Tab` oder `--fp` wechselt in First-Person ([`player`], Aufgabe 3.7).
 //! Dort nennt ein Fadenkreuz das Möbel im Blick ([`aim`]). Türen öffnen vor jedem,
-//! der kommt ([`doors`]).
+//! der kommt ([`doors`]). Wer unter der Maus oder im Fadenkreuz steht, den
+//! beschreibt ein Feld ([`inspect`]).
 //!
 //! `--record DATEI` schreibt die Fahrt auf, `city_headless --replay` spielt sie
 //! nach ([`recorder`]).
@@ -35,6 +36,7 @@ mod furniture;
 mod glide;
 mod graybox;
 mod hud;
+mod inspect;
 mod intent_log;
 mod keys;
 mod measure;
@@ -455,6 +457,10 @@ fn main() -> ExitCode {
             focus::FocusPlugin,
             aim::AimPlugin,
             doors::DoorsPlugin,
+            inspect::InspectPlugin(inspect::InspectRules {
+                captures: args.info,
+                cursor: args.measure.is_none(),
+            }),
             player::PlayerPlugin {
                 start: args.first_person,
             },
@@ -462,7 +468,14 @@ fn main() -> ExitCode {
         .insert_resource(Start { args, cam })
         .add_systems(
             Startup,
-            (setup, hud::spawn, furniture::spawn, aim::spawn).chain(),
+            (
+                setup,
+                hud::spawn,
+                furniture::spawn,
+                aim::spawn,
+                inspect::spawn,
+            )
+                .chain(),
         )
         .add_systems(
             Update,

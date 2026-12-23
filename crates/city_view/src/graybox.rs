@@ -21,6 +21,7 @@ use bevy::{
 use city_content::{DistrictDef, DistrictLayout, OutdoorZoneKind};
 use city_core::PlaceId;
 use city_graybox::{BoxKind, GrayBox, Graybox, PlanRect};
+use city_scene::floor_name;
 
 /// Darstellungsart: [`BoxKind`] plus die Art der Außenzone bei Böden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -132,15 +133,6 @@ impl ViewCut {
             None => "alle Stockwerke".into(),
             Some(n) => format!("bis {}", floor_name(n)),
         }
-    }
-}
-
-/// Deutscher Name eines Stockwerks.
-pub fn floor_name(floor: i8) -> String {
-    match floor {
-        f if f < 0 => "Keller".into(),
-        0 => "EG".into(),
-        f => format!("{f}. OG"),
     }
 }
 

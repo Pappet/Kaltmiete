@@ -35,7 +35,7 @@ use crate::player::ViewMode;
 pub const LABEL_RANGE: f32 = 40.0;
 
 /// Schriftgröße der Beschriftungen und des Overlays (logische Pixel).
-const LABEL_SIZE: f32 = 13.0;
+pub const LABEL_SIZE: f32 = 13.0;
 
 /// Hilfezeile am unteren Rand (nur im Fenster, nicht in Aufnahmen) je
 /// Ansicht. Sie muss in einer Zeile in das Standardfenster von 1280 px passen.
