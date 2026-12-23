@@ -1,0 +1,42 @@
+# Aufnahmeserie „Tageslicht“ (#126, Notiz 0044): ein Dienstag vom Morgen bis in
+# die Nacht.
+#
+# Mini-Viertel, Seed 1, Dienstag (Tag 2). Sonnenaufgang 07:43, Untergang 16:17;
+# dunkel ist es von 17:00 bis 07:00.
+#
+# Aufruf aus dem Workspace (Lavapipe, ohne Fenster):
+#   city_view --headless --shots crates/city_view/shots/licht.txt --out DIR
+# Mit `--licht fest` zeigt dieselbe Serie zum Vergleich das Arbeitslicht.
+#
+# Worauf zu achten ist:
+# - 12:00 haus_a: Sonnenflecken nur hinter Fenstern und Türen, obwohl Decke und
+#   Stockwerke darüber nicht zu sehen sind. Räume sind dunkler als der Gehweg.
+# - 17:30: Fenster mit Licht heben sich ab, der Weg ist noch zu sehen.
+# - 23:30: Licht brennt nur, wo jemand wach ist; wer aus Augenhöhe schaut, macht
+#   in seinem Raum selbst Licht.
+#
+# Spalten: Tag Uhrzeit Kamera Stockwerk Datei (wie shots/m3.txt).
+# Koordinaten: Haus A x 0–20, z −12–0, Haustür x 9,5; Gehweg davor bis z 3;
+# Kiosk x 15–22, z 13–19.
+
+licht tag
+
+2 07:30    fp:8.6,0,-10.5,-160,0    alle  licht_01_0730_fp_treppenhaus.png  # Lampe im Flur
+2 07:30    fp:5,0,1.5,-75,0         alle  licht_02_0730_fp_gehweg.png       # Dämmerung
+2 07:45    uebersicht               alle  licht_03_0745_uebersicht.png      # Sonne geht auf
+2 07:45    strasse                  alle  licht_04_0745_strasse.png
+2 12:00    uebersicht               alle  licht_05_1200_uebersicht.png      # Sonne im Süden
+2 12:00    haus_a                   1     licht_06_1200_haus_a.png          # Flecken hinter Fenstern
+2 12:00    fp:5,0,1.5,-75,0         alle  licht_07_1200_fp_gehweg.png
+2 12:00    fp:8.6,0,-10.5,-160,0    alle  licht_08_1200_fp_treppenhaus.png  # Raum ohne Fenster
+2 16:05    haus_a                   1     licht_09_1605_haus_a.png          # Sonne geht unter
+2 16:05    fp:5,0,1.5,-75,0         alle  licht_10_1605_fp_gehweg.png
+2 17:30    strasse                  alle  licht_11_1730_strasse.png         # Kiosk hat Licht
+2 17:30    uebersicht               alle  licht_12_1730_uebersicht.png
+2 17:30    fp:18.5,0,10.8,180,0     alle  licht_13_1730_fp_kiosk.png
+2 23:30    uebersicht               alle  licht_14_2330_uebersicht.png
+2 23:30    haus_a                   2     licht_15_2330_haus_a.png
+2 23:30    fp:8.6,0,-10.5,-160,0    alle  licht_16_2330_fp_treppenhaus.png  # Weg zur Haustür
+2 23:30    fp:9.5,0,-0.8,-170,0     alle  licht_17_2330_fp_haustuer.png     # Blick auf die Straße
+2 23:30    fp:5,0,1.5,-75,0         alle  licht_18_2330_fp_gehweg.png
+2 23:30    fp:11.3,0,-8.5,-90,0     alle  licht_19_2330_fp_dunkler_raum.png # Wohnung ohne Licht
