@@ -46,9 +46,7 @@ mod overlay;
 mod path;
 
 pub use layout::{Posture, SceneEdge, SceneLayout, ScenePlace, ScenePortal, place_name};
-pub use overlay::{
-    OverlayData, agent_lines, floor_name, group_thousands, overlay_lines, stuck_text,
-};
+pub use overlay::{ValueData, agent_lines, floor_name, group_thousands, stuck_text, value_lines};
 pub use path::{PathAhead, path_ahead};
 
 use city_content::Registry;
@@ -138,7 +136,7 @@ pub struct AgentVisual {
     pub asleep: bool,
 }
 
-/// Zähler für das Overlay.
+/// Zähler für das Wertefeld.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SceneCounters {
     /// Sichtbare Kapseln.

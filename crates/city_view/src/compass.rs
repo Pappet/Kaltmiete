@@ -1,4 +1,4 @@
-//! Kompass oben rechts: ein Streifen mit den acht Himmelsrichtungen, darunter die
+//! Kompass oben in der Mitte: ein Streifen mit den acht Himmelsrichtungen, darunter die
 //! Blickrichtung in Worten und Grad, in beiden Ansichten und in Aufnahmen.
 //!
 //! Norden ist −Z wie in `city_graybox::lit::Facing`; die Grad zählen im
@@ -8,11 +8,10 @@
 use bevy::prelude::*;
 
 use crate::camera::FlyCam;
-use crate::hud::{HudRoot, LABEL_SIZE, Labels, TEXT_BACKGROUND};
+use crate::hud::{HudRoot, LABEL_SIZE, Labels, MARGIN, TEXT_BACKGROUND};
 
-/// Breite des Streifens (logische Pixel). Im Standardfenster von 1280 px passt er
-/// neben das Overlay.
-const WIDTH: f32 = 240.0;
+/// Breite des Streifens (logische Pixel).
+pub const WIDTH: f32 = 240.0;
 const HEIGHT: f32 = 20.0;
 /// So viel vom Rundblick zeigt der Streifen (Grad).
 const SPAN: f32 = 180.0;
@@ -88,13 +87,23 @@ pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
             BackgroundColor(color),
         )
     };
+    // Über der ganzen Breite zentriert.
+    let row = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                top: px(MARGIN),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            ChildOf(root.0),
+        ))
+        .id();
     let frame = commands
         .spawn((
             Name::new("Kompass"),
             Node {
-                position_type: PositionType::Absolute,
-                right: px(8),
-                top: px(8),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 padding: UiRect::axes(px(0), px(4)),
@@ -102,7 +111,7 @@ pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
             },
             BackgroundColor(TEXT_BACKGROUND),
             GlobalZIndex(10),
-            ChildOf(root.0),
+            ChildOf(row),
         ))
         .id();
     let strip = commands

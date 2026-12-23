@@ -1,14 +1,16 @@
-//! Overlay und Beschriftungen als Bevy-UI (Aufgabe 3.3, Entwurf M3 §1.6,
+//! Felder und Beschriftungen als Bevy-UI (Aufgabe 3.3, Entwurf M3 §1.6,
 //! E8; kein egui im Spiel).
 //!
 //! - Die UI-Wurzel trägt `UiTargetCamera` der Beobachterkamera. So landet
 //!   sie auch im Aufnahme-Bild, das die Kamera ohne Fenster in ein `Image`
 //!   rendert.
-//! - Oben links das Overlay: Wochentag und Uhrzeit, Zeitfaktor (mit `--x1`
-//!   bei 1× auch Verhältnis und Gehtempo), Schnitt,
-//!   Zähler, Tick und die Zahl der Bewohner in LOD 0 (wenn es welche gibt).
-//!   Darunter, nur mit Fenster, die Bildrate ([`RecentFps`]) und die Festhänger.
-//!   Den Wortlaut gibt `city_scene::overlay_lines` vor.
+//! - Jede Ecke hat eine Aufgabe, damit nichts übereinanderliegt: oben links Uhr
+//!   und Tempo, oben in der Mitte der Kompass (`compass`), oben rechts die Werte für
+//!   die Fehlersuche (Taste `F7`), unten links die Tasten (`H`), unten rechts der
+//!   Bewohner im Blick (`inspect`).
+//! - Werte und Tastenliste sind anfangs zu. Aufnahmen zeigen die Werte ohne
+//!   Bildrate und Festhänger und keine Tasten. Den Wortlaut der Werte gibt
+//!   `city_scene::value_lines` vor.
 //! - Über jeder Kapsel „Vorname · Tätigkeit“, nur auf gezeigten Stockwerken
 //!   und bis [`LABEL_RANGE`] Abstand zur Kamera; Taste `L` schaltet sie aus
 //!   und ein. Nähere Beschriftungen liegen über ferneren. Dieselbe Taste
@@ -20,7 +22,7 @@
 use bevy::prelude::*;
 use city_core::{SimTime, TimeScale};
 use city_nav::WALK_TICKS_PER_METER;
-use city_scene::{OverlayData, overlay_lines, stuck_text};
+use city_scene::{ValueData, stuck_text, value_lines};
 
 use crate::agents::{Capsules, capsule_shown, capsule_top};
 use crate::bridge::{Clockwork, Content, CurrentScene, Sim, scale_text};
@@ -34,23 +36,57 @@ use crate::player::ViewMode;
 /// den Räumen.
 pub const LABEL_RANGE: f32 = 40.0;
 
-/// Schriftgröße der Beschriftungen und des Overlays (logische Pixel).
+/// Schriftgröße der Beschriftungen und der Felder (logische Pixel).
 pub const LABEL_SIZE: f32 = 13.0;
 
-/// Hilfezeile am unteren Rand (nur im Fenster, nicht in Aufnahmen) je
-/// Ansicht. Sie muss in einer Zeile in das Standardfenster von 1280 px passen;
-/// die Prüftasten `N` und `G` stehen deshalb nur in `docs/compat.md`.
-pub const fn help_line(mode: ViewMode) -> &'static str {
+/// Tasten je Ansicht mit ihrer Wirkung, für die Liste unten links. Die Prüftasten
+/// `N` und `G` und das `X` von `--x1` stehen nur in `docs/compat.md`.
+pub const fn key_list(mode: ViewMode) -> &'static [(&'static str, &'static str)] {
     match mode {
-        ViewMode::Observer => {
-            "Tab zu Fuß · 1–5 Zeit · Leertaste Pause · T Licht · L Namen · F folgen · F1–F6 Kamera · \
-             Bild↑/↓ Stock · C Decken · M Möbel · WASD/QE Flug, Pfeile Blick"
-        }
-        ViewMode::FirstPerson => {
-            "Tab Beobachter · WASD gehen · Umschalt rennen · Maus/Pfeile umsehen · Esc/Klick Maus · \
-             1–5 Zeit · Leertaste Pause · T Licht · L Namen · K Sperren"
-        }
+        ViewMode::Observer => &[
+            ("Tab", "zu Fuß gehen"),
+            ("WASD Q E", "fliegen, mit Umschalt schneller"),
+            ("Mausrad", "Flugtempo"),
+            ("Pfeile", "umsehen, auch rechte Maustaste"),
+            ("F1–F6", "feste Kamerapunkte"),
+            ("F", "Bewohner unter der Maus folgen"),
+            ("Bild↑ Bild↓", "Stockwerk, auch R und V"),
+            ("C", "Decken und Dächer"),
+            ("M", "Möbel"),
+            ("1–5", "Tempo 1×, 5×, 20×, 120×, Max"),
+            ("Leertaste", "Pause"),
+            ("T", "Tageslicht oder Arbeitslicht"),
+            ("L", "Namen"),
+            ("F7", "Werte"),
+        ],
+        ViewMode::FirstPerson => &[
+            ("Tab", "Beobachter"),
+            ("WASD", "gehen, mit Umschalt rennen"),
+            ("Maus", "umsehen, auch mit den Pfeilen"),
+            ("Klick", "Maus fangen, Esc gibt sie frei"),
+            ("1–5", "Tempo 1×, 5×, 20×, 120×, Max"),
+            ("Leertaste", "Pause"),
+            ("T", "Tageslicht oder Arbeitslicht"),
+            ("L", "Namen"),
+            ("K", "Zugangssperren an und aus"),
+            ("F7", "Werte"),
+        ],
     }
+}
+
+/// Text unten links: zu nur das Nötigste, offen die ganze Liste. Das Spiel beginnt
+/// im Dunkeln, darum steht das Arbeitslicht auch in der kurzen Zeile.
+pub fn help_text(mode: ViewMode, open: bool) -> String {
+    if !open {
+        return match mode {
+            ViewMode::Observer => "H Tasten · Tab zu Fuß · T Licht",
+            ViewMode::FirstPerson => "H Tasten · Tab Beobachter · T Licht",
+        }
+        .to_owned();
+    }
+    let rows = key_list(mode).iter().chain(&[("H", "Liste schließen")]);
+    let rows: Vec<_> = rows.map(|(key, what)| format!("{key:<13}{what}")).collect();
+    rows.join("\n")
 }
 
 /// Hinweis in First-Person, solange der Spieler nicht gehen kann.
@@ -65,7 +101,17 @@ pub fn walk_hint(mode: ViewMode, clock: &Clockwork) -> Option<&'static str> {
         None
     }
 }
-const OVERLAY_SIZE: f32 = 16.0;
+/// Schriftgröße der Uhr und des Hinweises (logische Pixel).
+const CLOCK_SIZE: f32 = 22.0;
+const HINT_SIZE: f32 = 16.0;
+/// Abstand des Hinweises vom unteren Rand.
+const HINT_BOTTOM: f32 = 230.0;
+/// Abstand der Felder vom Bildrand.
+pub const MARGIN: f32 = 8.0;
+/// Platz der offenen Tastenliste; rechts davon beginnt der des Bewohnerfelds.
+pub const HELP_WIDTH: f32 = 376.0;
+/// Höchste Breite des Wertefelds; längere Zeilen brechen um.
+const VALUES_WIDTH: f32 = 252.0;
 
 /// Hintergrund der Texte: dunkel und halbtransparent, denn Himmel und
 /// Wände sind hell.
@@ -87,20 +133,33 @@ pub struct Labels {
 pub struct AgentLabel;
 
 #[derive(Component)]
-struct OverlayText;
+struct ClockText;
+
+#[derive(Component)]
+struct StateText;
+
+#[derive(Component)]
+struct ValuesText;
 
 #[derive(Component)]
 struct HelpText;
 
+/// Welche Felder offen sind: Tastenliste (`H`) und Werte (`F7`).
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Panels {
+    help: bool,
+    values: bool,
+}
+
 #[derive(Component)]
 struct HintText;
 
-/// Über so viele Sekunden mittelt das Overlay die Bildrate.
+/// Über so viele Sekunden mittelt das Wertefeld die Bildrate.
 const FPS_WINDOW: f64 = 10.0;
 /// So oft rechnet es sie neu (Sekunden), sonst wäre sie nicht zu lesen.
 const FPS_EVERY: f32 = 0.5;
 
-/// Bildrate der letzten Sekunden für das Overlay.
+/// Bildrate der letzten Sekunden für das Wertefeld.
 #[derive(Resource)]
 struct RecentFps {
     times: FrameTimes,
@@ -141,13 +200,17 @@ impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RecentFps>()
             .init_resource::<AgentLabelRects>()
+            .init_resource::<Panels>()
             .add_systems(
                 Update,
                 (
+                    panel_keys,
                     label_keys,
-                    update_help.after(crate::bridge::BridgeSet::Tick),
+                    update_help
+                        .after(crate::bridge::BridgeSet::Tick)
+                        .after(panel_keys),
                     place_labels.after(crate::graybox::apply_cut),
-                    update_overlay
+                    (update_status, update_values.after(panel_keys))
                         .after(crate::bridge::BridgeSet::Scene)
                         .after(crate::graybox::apply_cut),
                 ),
@@ -155,13 +218,12 @@ impl Plugin for HudPlugin {
     }
 }
 
-/// Startup (nach dem Anlegen der Kamera): Schrift, UI-Wurzel, Overlay.
+/// Startup (nach dem Anlegen der Kamera): Schrift, UI-Wurzel und Felder.
 pub fn spawn(
     mut commands: Commands,
     mut fonts: ResMut<Assets<Font>>,
     cams: Query<Entity, With<FlyCam>>,
     clock: Res<Clockwork>,
-    mode: Res<ViewMode>,
 ) {
     let font = fonts.add(Font::from_bytes(
         epaint_default_fonts::HACK_REGULAR.to_vec(),
@@ -178,56 +240,71 @@ pub fn spawn(
             UiTargetCamera(cam),
         ))
         .id();
-    commands.spawn((
-        OverlayText,
-        Text::new(""),
-        TextFont {
-            font: font.clone().into(),
-            font_size: FontSize::Px(OVERLAY_SIZE),
-            ..default()
-        },
-        TextColor(Color::WHITE),
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(8),
-            top: px(8),
-            padding: UiRect::axes(px(8), px(4)),
-            ..default()
-        },
-        BackgroundColor(TEXT_BACKGROUND),
-        GlobalZIndex(10),
-        ChildOf(root),
-    ));
-    if !clock.held {
-        commands.spawn((
-            HelpText,
-            Text::new(help_line(*mode)),
+    let text = |size: f32, color: Color| {
+        (
+            Text::new(""),
             TextFont {
                 font: font.clone().into(),
-                font_size: FontSize::Px(LABEL_SIZE),
+                font_size: FontSize::Px(size),
                 ..default()
             },
-            TextColor(Color::srgb(0.9, 0.9, 0.9)),
+            TextColor(color),
+        )
+    };
+    let soft = Color::srgb(0.9, 0.9, 0.9);
+    let panel = |node: Node| {
+        (
             Node {
                 position_type: PositionType::Absolute,
-                left: px(8),
-                bottom: px(8),
-                padding: UiRect::axes(px(6), px(3)),
-                ..default()
+                padding: UiRect::axes(px(8), px(4)),
+                ..node
             },
             BackgroundColor(TEXT_BACKGROUND),
             GlobalZIndex(10),
             ChildOf(root),
+        )
+    };
+    commands
+        .spawn(panel(Node {
+            left: px(MARGIN),
+            top: px(MARGIN),
+            flex_direction: FlexDirection::Column,
+            ..default()
+        }))
+        .with_children(|status| {
+            status.spawn((ClockText, text(CLOCK_SIZE, Color::WHITE)));
+            status.spawn((StateText, text(LABEL_SIZE, soft)));
+        });
+    commands.spawn((
+        ValuesText,
+        text(LABEL_SIZE, soft),
+        panel(Node {
+            right: px(MARGIN),
+            top: px(MARGIN),
+            max_width: px(VALUES_WIDTH),
+            ..default()
+        }),
+        Visibility::Hidden,
+    ));
+    if !clock.held {
+        commands.spawn((
+            HelpText,
+            text(LABEL_SIZE, soft),
+            panel(Node {
+                left: px(MARGIN),
+                bottom: px(MARGIN),
+                ..default()
+            }),
         ));
     }
     if !clock.held {
-        // Mittig im unteren Drittel, über der ganzen Breite zentriert.
+        // Mittig, auch in niedrigen Fenstern über der offenen Tastenliste.
         commands
             .spawn((
                 Node {
                     position_type: PositionType::Absolute,
                     width: percent(100),
-                    bottom: percent(25),
+                    bottom: px(HINT_BOTTOM),
                     justify_content: JustifyContent::Center,
                     ..default()
                 },
@@ -238,7 +315,7 @@ pub fn spawn(
                 Text::new(""),
                 TextFont {
                     font: font.clone().into(),
-                    font_size: FontSize::Px(OVERLAY_SIZE),
+                    font_size: FontSize::Px(HINT_SIZE),
                     ..default()
                 },
                 TextColor(Color::WHITE),
@@ -254,16 +331,29 @@ pub fn spawn(
     commands.insert_resource(Labels { on: true, font });
 }
 
-/// Hilfezeile und Hinweis nach Ansicht und Takt.
+fn panel_keys(keys: Option<Res<ButtonInput<KeyCode>>>, mut panels: ResMut<Panels>) {
+    let Some(keys) = keys else {
+        return;
+    };
+    if keys.just_pressed(KeyCode::KeyH) {
+        panels.help = !panels.help;
+    }
+    if keys.just_pressed(KeyCode::F7) {
+        panels.values = !panels.values;
+    }
+}
+
+/// Tasten und Hinweis nach Ansicht und Takt.
 fn update_help(
     mode: Res<ViewMode>,
+    panels: Res<Panels>,
     clock: Res<Clockwork>,
     mut help: Query<&mut Text, (With<HelpText>, Without<HintText>)>,
     mut hint: Query<(&mut Text, &mut Visibility), With<HintText>>,
 ) {
-    if mode.is_changed() {
+    if mode.is_changed() || panels.is_changed() {
         for mut text in &mut help {
-            help_line(*mode).clone_into(&mut text.0);
+            text.0 = help_text(*mode, panels.help);
         }
     }
     let now = walk_hint(*mode, &clock);
@@ -453,68 +543,98 @@ pub fn x1_text(x1: u32) -> String {
     format!("1× = 1:{ratio}, {speed} m/s").replace('.', ",")
 }
 
-/// Text des Overlays: eine Zeile, mit Bildrate oder Festhängern zwei. In
-/// Aufnahmen steht nur die erste: Die Bildrate hängt dort an Lavapipe, und die
-/// Bilder einer Serie bleiben vergleichbar.
-pub fn overlay_text(
-    scene: &CurrentScene,
-    clock: &Clockwork,
-    cut: &ViewCut,
-    tick: u64,
-    fps: Option<(f32, f32)>,
-    stuck: Option<&str>,
-) -> String {
+/// Uhr oben links. In Aufnahmen mit Sekunden: Bilder derselben Minute
+/// unterscheiden sich.
+fn clock_line(scene: &CurrentScene, clock: &Clockwork, tick: u64) -> String {
+    if clock.held {
+        city_scene::clock_text_seconds(SimTime::from_ticks(tick))
+    } else {
+        scene.0.clock.clone()
+    }
+}
+
+/// Zeilen unter der Uhr: Tempo, im Beobachter der Schnitt und, sobald es welche
+/// gibt, die Zahl der Festhänger; Näheres steht bei den Werten.
+fn state_text(clock: &Clockwork, cut: Option<&ViewCut>, stuck: u64) -> String {
     let scale = if clock.compare_x1 && clock.scale == TimeScale::X1 {
         x1_text(clock.x1)
     } else {
         scale_text(clock.scale).to_owned()
     };
-    let speed = if clock.held {
+    let mut lines = vec![if clock.held {
         "Aufnahme".to_owned()
     } else if clock.paused {
         format!("Pause ({scale})")
     } else {
         scale
-    };
-    // In Aufnahmen mit Sekunden: Bilder derselben Minute unterscheiden sich.
-    let time = if clock.held {
-        city_scene::clock_text_seconds(SimTime::from_ticks(tick))
-    } else {
-        scene.0.clock.clone()
-    };
-    let [first, second] = overlay_lines(&OverlayData {
-        clock: &time,
-        speed: &speed,
-        cut: &cut.label(),
-        counters: scene.0.counters,
-        tick,
-        fps: fps.filter(|_| !clock.held),
-        stuck: stuck.filter(|_| !clock.held),
-    });
-    if second.is_empty() {
-        first
-    } else {
-        format!("{first}\n{second}")
+    }];
+    lines.extend(cut.map(ViewCut::label));
+    if stuck > 0 && !clock.held {
+        lines.push(format!("Festhänger {stuck} (F7)"));
+    }
+    lines.join("\n")
+}
+
+fn set_text(text: &mut Mut<Text>, now: String) {
+    if text.0 != now {
+        text.0 = now;
     }
 }
 
-fn update_overlay(
-    time: Res<Time<Real>>,
+fn update_status(
     scene: Res<CurrentScene>,
     clock: Res<Clockwork>,
-    cut: Res<ViewCut>,
+    (cut, mode): (Res<ViewCut>, Res<ViewMode>),
+    sim: Res<Sim>,
+    mut clocks: Query<&mut Text, (With<ClockText>, Without<StateText>)>,
+    mut states: Query<&mut Text, With<StateText>>,
+) {
+    let time = clock_line(&scene, &clock, sim.0.now().ticks());
+    let cut = (*mode == ViewMode::Observer).then_some(&*cut);
+    let state = state_text(&clock, cut, sim.0.nav_stats().stuck());
+    for mut t in &mut clocks {
+        set_text(&mut t, time.clone());
+    }
+    for mut t in &mut states {
+        set_text(&mut t, state.clone());
+    }
+}
+
+/// Text des Wertefelds, `None` heißt zu. In Aufnahmen ist es immer offen, aber ohne
+/// Bildrate und Festhänger: Die Bildrate hängt dort an Lavapipe, und die Bilder
+/// einer Serie bleiben vergleichbar.
+fn values_text(open: bool, held: bool, values: ValueData) -> Option<String> {
+    let shown = ValueData {
+        fps: values.fps.filter(|_| !held),
+        stuck: values.stuck.filter(|_| !held),
+        ..values
+    };
+    (open || held).then(|| value_lines(&shown).join("\n"))
+}
+
+fn update_values(
+    time: Res<Time<Real>>,
+    (scene, clock, panels): (Res<CurrentScene>, Res<Clockwork>, Res<Panels>),
     (sim, content): (Res<Sim>, Res<Content>),
     mut fps: ResMut<RecentFps>,
-    mut overlay: Query<&mut Text, With<OverlayText>>,
+    mut values: Query<(&mut Text, &mut Visibility), With<ValuesText>>,
 ) {
     fps.frame(time.delta_secs());
     let stuck = stuck_text(&sim.0.nav_stats(), &sim.0, &content.layout);
-    let tick = sim.0.now().ticks();
-    let text = overlay_text(&scene, &clock, &cut, tick, fps.shown, stuck.as_deref());
-    for mut t in &mut overlay {
-        if t.0 != text {
-            t.0.clone_from(&text);
-        }
+    let data = ValueData {
+        counters: scene.0.counters,
+        tick: sim.0.now().ticks(),
+        fps: fps.shown,
+        stuck: stuck.as_deref(),
+    };
+    let now = values_text(panels.values, clock.held, data);
+    for (mut text, mut vis) in &mut values {
+        let Some(now) = &now else {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        set_text(&mut text, now.clone());
+        vis.set_if_neq(Visibility::Inherited);
     }
 }
 
@@ -527,20 +647,44 @@ mod tests {
     use city_nav_grid::GridBackend;
     use city_scene::{Scene, SceneCounters};
 
-    /// Hack ist dicktengleich (Vorschub 0,602 em): Beide Hilfezeilen passen mit
-    /// Rand und Innenabstand in eine Zeile des 1280 px breiten Fensters.
+    /// Breite eines Textes in Hack (dicktengleich, Vorschub 0,602 em), ohne Rand.
+    fn text_width(text: &str, size: f32) -> f32 {
+        let chars = text.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+        chars as f32 * 0.602 * size
+    }
+
+    /// Schmalstes Fenster, in dem sich oben nichts überdeckt.
+    const NARROW: f32 = 800.0;
+
+    /// Tasten der Liste sind nicht doppelt vergeben, und die Liste passt in ihren
+    /// Platz, auch unter den Hinweis in der Bildmitte.
     #[test]
-    fn help_line_fits_the_default_window() {
+    fn key_list_fits() {
         for mode in [ViewMode::Observer, ViewMode::FirstPerson] {
-            let chars = help_line(mode).chars().count() as f32;
-            let width = chars * 0.602 * LABEL_SIZE + 8.0 + 2.0 * 8.0;
-            assert!(width <= 1280.0, "{mode:?}: {chars} Zeichen, {width} px");
+            let mut keys: Vec<_> = key_list(mode).iter().map(|(key, _)| *key).collect();
+            assert!(keys.iter().all(|k| k.chars().count() < 12), "{mode:?}");
+            for key in ["Tab", "T", "L", "F7", "Leertaste"] {
+                assert!(keys.contains(&key), "{mode:?}: {key}");
+            }
+            let n = keys.len();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), n, "{mode:?}");
+            let open = help_text(mode, true);
+            assert_eq!(open.lines().count(), n + 1);
+            let width = text_width(&open, LABEL_SIZE) + 16.0;
+            assert!(width <= HELP_WIDTH, "{mode:?}: {width} px");
+            if mode == ViewMode::FirstPerson {
+                // Bevys Zeilenhöhe ist das 1,2-Fache der Schriftgröße.
+                let height = (n + 1) as f32 * 1.2 * LABEL_SIZE + 8.0;
+                assert!(MARGIN + height <= HINT_BOTTOM, "{height} px");
+            }
             // Das Spiel beginnt im Dunkeln: Das Arbeitslicht muss dabeistehen.
-            assert!(help_line(mode).contains(" T Licht "), "{mode:?}");
+            assert!(help_text(mode, false).ends_with(" T Licht"), "{mode:?}");
         }
         // `F` folgt nur im Beobachter.
-        assert!(help_line(ViewMode::Observer).contains(" F folgen "));
-        assert!(!help_line(ViewMode::FirstPerson).contains("folgen"));
+        assert!(help_text(ViewMode::Observer, true).contains("folgen"));
+        assert!(!help_text(ViewMode::FirstPerson, true).contains("folgen"));
     }
 
     #[test]
@@ -556,52 +700,51 @@ mod tests {
         assert_eq!(walk_hint(ViewMode::FirstPerson, &clock), None);
     }
 
-    /// Platz einer Overlay-Zeile im Fenster von 1280 px, wie bei der Hilfe.
-    fn assert_fits(line: &str) {
-        let width = line.chars().count() as f32 * 0.602 * OVERLAY_SIZE + 8.0 + 2.0 * 8.0;
-        assert!(width <= 1280.0, "{line}: {width} px");
-    }
-
-    fn scene(counters: SceneCounters, clock: &str) -> CurrentScene {
-        CurrentScene(Scene {
-            agents: Vec::new(),
-            counters,
-            clock: clock.into(),
-        })
+    fn cut(floor: Option<i8>) -> ViewCut {
+        ViewCut {
+            floor,
+            covers: false,
+            levels: vec![0, 1, 2],
+        }
     }
 
     #[test]
-    fn overlay_shows_clock_scale_and_counters() {
-        let counters = SceneCounters {
-            visible: 23,
-            travelling: 3,
-            outside: 7,
-            full: 5,
-        };
-        let scene = scene(counters, "Di 04:52");
-        let cut = ViewCut {
-            floor: Some(2),
-            covers: false,
-            levels: vec![0, 1, 2],
-        };
+    fn status_shows_clock_speed_and_cut() {
+        let scene = CurrentScene(Scene {
+            agents: Vec::new(),
+            counters: SceneCounters::default(),
+            clock: "Di 04:52".into(),
+        });
+        let cut = cut(Some(2));
         let mut clock = Clockwork::new(TimeScale::X5);
-        let fps = Some((143.4, 96.7));
-        assert_eq!(
-            overlay_text(&scene, &clock, &cut, 432_610, fps, None),
-            "Di 04:52 · 5× · bis 2. OG · sichtbar 23 · unterwegs 3 · Außenwelt 7 · \
-             Tick 432 610 · LOD 0: 5\nFPS 143, 1-%-Tief 97 (10 s)"
-        );
+        assert_eq!(clock_line(&scene, &clock, 1), "Di 04:52");
+        assert_eq!(state_text(&clock, Some(&cut), 0), "5×\nbis 2. OG");
+        assert_eq!(state_text(&clock, None, 2), "5×\nFesthänger 2 (F7)");
         clock.paused = true;
-        let text = overlay_text(&scene, &clock, &cut, 1, None, None);
-        assert!(text.contains("Pause (5×)") && !text.contains('\n'));
-        // Aufnahmen haben eine Zeile, so breit und hoch wie immer.
+        assert_eq!(state_text(&clock, None, 0), "Pause (5×)");
+        // Aufnahmen zeigen Sekunden und keine Festhänger.
         clock.held = true;
         let tick = SimTime::at(1, 4, 47).ticks() + 11;
-        assert_eq!(
-            overlay_text(&scene, &clock, &cut, tick, fps, Some("Festhänger 2")),
-            "Di 04:47:05 · Aufnahme · bis 2. OG · sichtbar 23 · unterwegs 3 · Außenwelt 7 · \
-             Tick 207 251 · LOD 0: 5"
-        );
+        assert_eq!(clock_line(&scene, &clock, tick), "Di 04:47:05");
+        assert_eq!(state_text(&clock, Some(&cut), 2), "Aufnahme\nbis 2. OG");
+    }
+
+    /// Aufnahmen zeigen die Werte immer, aber nichts, was am Rechner hängt.
+    #[test]
+    fn values_in_captures_do_not_depend_on_the_machine() {
+        let data = ValueData {
+            counters: SceneCounters::default(),
+            tick: 1,
+            fps: Some((143.4, 96.7)),
+            stuck: Some("Festhänger 2"),
+        };
+        assert_eq!(values_text(false, false, data), None);
+        let window = values_text(true, false, data).unwrap();
+        assert!(window.contains("FPS 143") && window.contains("Festhänger 2"));
+        let held = "sichtbar 0 · unterwegs 0\nAußenwelt 0 · LOD 0: 0\nTick 1";
+        for open in [false, true] {
+            assert_eq!(values_text(open, true, data).as_deref(), Some(held));
+        }
     }
 
     /// Mittel und 1-%-Tief stehen für die letzten zehn Sekunden da und wechseln
@@ -667,23 +810,44 @@ mod tests {
         }
     }
 
-    /// Die Bilder der App und die Festhänger ihrer Simulation kommen im Overlay an.
+    /// Bilder der App und Festhänger ihrer Simulation kommen im Wertefeld an, sobald
+    /// `F7` es öffnet; `H` öffnet die Tastenliste.
     #[test]
-    fn overlay_gets_frames_and_stuck_walkers() {
+    fn panels_open_with_their_keys() {
+        use crate::player::tests::{frames, tap};
         let mut app = crate::doors::tests::drawn_app();
         app.init_resource::<RecentFps>()
-            .add_systems(Update, update_overlay);
+            .init_resource::<Panels>()
+            .add_systems(
+                Update,
+                (panel_keys, update_help, update_status, update_values).chain(),
+            );
         app.world_mut().resource_mut::<Clockwork>().paused = true;
-        let second = |app: &mut App| {
-            let mut texts = app.world_mut().query_filtered::<&Text, With<OverlayText>>();
-            let text = &texts.single(app.world()).unwrap().0;
-            text.lines().nth(1).map(str::to_owned)
+        let values = |app: &mut App| {
+            let mut found = app
+                .world_mut()
+                .query_filtered::<(&Text, &Visibility), With<ValuesText>>();
+            let (text, vis) = found.single(app.world()).unwrap();
+            (*vis != Visibility::Hidden).then(|| text.0.clone())
         };
-        app.update();
-        assert_eq!(second(&mut app), None);
-        crate::player::tests::frames(&mut app, 40);
-        let fps = "FPS 60, 1-%-Tief 60 (10 s)";
-        assert_eq!(second(&mut app).unwrap(), fps);
+        let help = |app: &mut App| {
+            let mut found = app.world_mut().query_filtered::<&Text, With<HelpText>>();
+            found.single(app.world()).unwrap().0.clone()
+        };
+        frames(&mut app, 40);
+        assert_eq!(values(&mut app), None);
+        assert_eq!(help(&mut app), help_text(ViewMode::Observer, false));
+        tap(&mut app, KeyCode::KeyH);
+        assert_eq!(help(&mut app), help_text(ViewMode::Observer, true));
+        tap(&mut app, KeyCode::Tab);
+        assert_eq!(help(&mut app), help_text(ViewMode::FirstPerson, true));
+        tap(&mut app, KeyCode::KeyH);
+        assert_eq!(help(&mut app), help_text(ViewMode::FirstPerson, false));
+        tap(&mut app, KeyCode::F7);
+        let fps = "FPS 60 · 1-%-Tief 60";
+        let open = values(&mut app).unwrap();
+        assert_eq!(open.lines().next(), Some(fps));
+        assert!(!open.contains("Festhänger"), "{open}");
 
         // Wer nahe am Fokus in LOD 0 geht, findet keinen Weg.
         app.world_mut()
@@ -700,59 +864,71 @@ mod tests {
                 }
             });
         app.update();
-        let line = second(&mut app).unwrap();
         let n = app.world().resource::<Sim>().0.nav_stats().stuck();
-        let start = format!("{fps} · Festhänger {n} · zuletzt ");
-        assert!(line.starts_with(&start), "{line}");
+        let open = values(&mut app).unwrap();
+        let start = format!("Festhänger {n} · zuletzt ");
+        assert!(open.lines().last().unwrap().starts_with(&start), "{open}");
+        let mut states = app.world_mut().query_filtered::<&Text, With<StateText>>();
+        let state = &states.single(app.world()).unwrap().0;
+        assert!(state.ends_with(&format!("Festhänger {n} (F7)")), "{state}");
+        tap(&mut app, KeyCode::F7);
+        assert_eq!(values(&mut app), None);
     }
 
-    /// Mit `--x1` steht die Stufe im Overlay, auch in der Pause, denn auch dort
-    /// wirkt die Taste `X`. Ohne `--x1` bleibt der Text, wie er war. Beide Zeilen
-    /// passen auch mit den größten Zahlen von `mini` ins Fenster, nach Wochen in
-    /// der längsten Pause.
+    /// Uhr links, Kompass in der Mitte und Werte rechts überdecken sich auch in
+    /// einem schmalen Fenster nicht, mit dem längsten Tempotext und den größten
+    /// Zahlen.
     #[test]
-    fn x1_im_overlay() {
-        let counters = SceneCounters {
-            visible: 20,
-            travelling: 20,
-            outside: 10,
-            full: 20,
-        };
-        let scene = scene(counters, "Di 07:34");
-        let cut = ViewCut {
-            floor: None,
-            covers: true,
-            levels: vec![0, 1, 2],
-        };
-        // Der längste mögliche Name am Ort mit dem längsten Namen.
-        let names = crate::walk_tests::registry().names.unwrap();
-        let longest = |names: &mut dyn Iterator<Item = String>| {
-            let name = names.max_by_key(|n| n.chars().count());
-            name.unwrap()
-        };
-        let stuck = format!(
-            "Festhänger 1 000 · zuletzt {} {} in Arbeitsplätze außerhalb, Mo 07:12",
-            longest(&mut names.female.iter().chain(&names.male).cloned()),
-            longest(&mut names.family.iter().cloned()),
-        );
-        let start = |clock: &Clockwork| {
-            let fps = Some((1_440.0, 1_100.0));
-            let text = overlay_text(&scene, clock, &cut, 9_263_280, fps, Some(&stuck));
-            text.lines().for_each(assert_fits);
-            text.split_once(" · alle").unwrap().0.to_owned()
-        };
+    fn top_panels_do_not_overlap() {
+        let gap = (NARROW - crate::compass::WIDTH) / 2.0 - MARGIN;
         let mut clock = Clockwork::new(TimeScale::X1);
-        assert_eq!(start(&clock), "Di 07:34 · 1×");
+        let mut widest = 0.0_f32;
+        for x1 in crate::args::X1_STEPS {
+            clock.compare(x1);
+            for paused in [false, true] {
+                clock.paused = paused;
+                let text = state_text(&clock, Some(&cut(None)), 1_000);
+                widest = widest.max(text_width(&text, LABEL_SIZE));
+            }
+        }
+        widest = widest.max(text_width("Mo 00:00", CLOCK_SIZE));
+        assert!(widest + 16.0 <= gap, "links {widest} px, Platz {gap} px");
+        const { assert!(VALUES_WIDTH <= (NARROW - crate::compass::WIDTH) / 2.0 - MARGIN) };
+        // Alles außer den Festhängern steht in einer Zeile.
+        let lines = value_lines(&ValueData {
+            counters: SceneCounters {
+                visible: 100,
+                travelling: 100,
+                outside: 100,
+                full: 100,
+            },
+            tick: 9_263_280,
+            fps: Some((1_440.0, 1_100.0)),
+            stuck: None,
+        });
+        for line in lines {
+            let width = text_width(&line, LABEL_SIZE) + 16.0;
+            assert!(width <= VALUES_WIDTH, "{line}: {width} px");
+        }
+    }
+
+    /// Mit `--x1` steht die Stufe unter der Uhr, auch in der Pause, denn auch dort
+    /// wirkt die Taste `X`. Ohne `--x1` steht da nur „1×“.
+    #[test]
+    fn x1_unter_der_uhr() {
+        let mut clock = Clockwork::new(TimeScale::X1);
+        assert_eq!(state_text(&clock, None, 0), "1×");
         clock.compare(20);
-        assert_eq!(start(&clock), "Di 07:34 · 1× = 1:10, 1,25 m/s");
+        assert_eq!(state_text(&clock, None, 0), "1× = 1:10, 1,25 m/s");
         clock.next_x1();
-        assert_eq!(start(&clock), "Di 07:34 · 1× = 1:12, 1,5 m/s");
+        assert_eq!(state_text(&clock, None, 0), "1× = 1:12, 1,5 m/s");
         clock.next_x1();
-        assert_eq!(start(&clock), "Di 07:34 · 1× = 1:15, 1,875 m/s");
+        assert_eq!(state_text(&clock, None, 0), "1× = 1:15, 1,875 m/s");
         clock.paused = true;
-        assert_eq!(start(&clock), "Di 07:34 · Pause (1× = 1:15, 1,875 m/s)");
+        let paused = "Pause (1× = 1:15, 1,875 m/s)";
+        assert_eq!(state_text(&clock, None, 0), paused);
         clock.paused = false;
         clock.scale = TimeScale::X5;
-        assert_eq!(start(&clock), "Di 07:34 · 5×");
+        assert_eq!(state_text(&clock, None, 0), "5×");
     }
 }
