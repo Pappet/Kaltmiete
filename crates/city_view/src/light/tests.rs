@@ -1054,3 +1054,77 @@ fn aendern_baut_kein_material_neu() {
         time("alle Materialien", &mut touch, count);
     }
 }
+
+/// Dicht vor einer Wand im Haus ändert die Sonne nichts. Die Kamera steht wie der
+/// Spieler, 0,3 m davor, wo kein Fenster und keine offene Tür im Bild ist: auf dem
+/// Podest von Haus A und im Hausflur an der Nordwand. Beginnt der Schatten erst vor
+/// dem Auge, liegt dort ein heller Keil.
+#[test]
+#[ignore = "zeichnet, braucht Grafikkarte oder Lavapipe"]
+fn wand_vor_dem_auge_bleibt_im_schatten() {
+    use crate::daylight::{self, Fill, Lighting, Sun};
+    /// Ab so vielen von 255 Stufen sieht man es. In Wandecken ist die Schattenkarte
+    /// um bis zu 5 Stufen unscharf.
+    const VISIBLE: u8 = 10;
+    let mut studio = Studio::new(true, true, DARK);
+    let world = studio.app.world_mut();
+    daylight::spawn(&mut world.commands(), true);
+    world.flush();
+    // Das Gegenlicht wirft keine Schatten und ist bei Tag aus.
+    let mut fill = world.query_filtered::<Entity, With<Fill>>();
+    let fill = fill.single(world).unwrap();
+    world.despawn(fill);
+    *world.get_mut::<Projection>(studio.camera).unwrap() = crate::player::projection();
+    studio.paint(|_, _| LinearRgba::gray(0.2));
+    let mut sunlit = |name: String, cam: CamPoint, at: SimTime| {
+        let light = Lighting::at(LightMode::Day, at);
+        studio.look(&View {
+            name: "",
+            cam,
+            floor: None,
+            covers: true,
+        });
+        let [without, with] = [0.0, light.sun_lux].map(|lux| {
+            let world = studio.app.world_mut();
+            let mut suns =
+                world.query_filtered::<(&mut DirectionalLight, &mut Transform), With<Sun>>();
+            let (mut sun, mut turn) = suns.single_mut(world).unwrap();
+            sun.illuminance = lux;
+            *turn = light.sun;
+            let kind = if lux > 0.0 { "sonne" } else { "ohne" };
+            studio.shoot(&format!("nah_{name}_{kind}"))
+        });
+        let differs = |(a, b): &(&[u8; 3], &[u8; 3])| (0..3).any(|k| a[k].abs_diff(b[k]) > VISIBLE);
+        without.iter().zip(&with).filter(differs).count()
+    };
+    let cam = |[x, y, z]: [f32; 3], yaw_deg, pitch_deg| CamPoint {
+        pos: Vec3::new(x, y, z),
+        yaw_deg,
+        pitch_deg,
+    };
+    // Auf dem Gehweg scheint sie.
+    let street = cam([5.0, 1.65, 1.5], -75.0, 0.0);
+    assert!(sunlit("strasse".into(), street, SimTime::at(1, 9, 58)) > 10_000);
+    let walls = [
+        ("west", [9.91, 3.15, -4.9], [60.0, 90.0, 120.0]),
+        ("ost", [11.59, 3.15, -4.9], [-60.0, -90.0, -120.0]),
+        ("nord", [8.6, 1.65, -11.59], [15.0, 30.0, 45.0]),
+    ];
+    let mut wrong = Vec::new();
+    for (name, at, yaws) in walls {
+        for (hour, minute) in [(9, 58), (14, 0)] {
+            for (yaw, pitch) in yaws.into_iter().zip([10.0, 0.0, -10.0]) {
+                let name = format!("{name}_{hour}_{yaw}");
+                let count = sunlit(
+                    name.clone(),
+                    cam(at, yaw, pitch),
+                    SimTime::at(1, hour, minute),
+                );
+                if count > 0 {
+                    wrong.push((name, count));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "besonnte Pixel: {wrong:?}");
+}
