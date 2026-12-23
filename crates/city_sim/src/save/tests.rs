@@ -107,6 +107,63 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
         flat.collect()
     };
     assert_eq!(by_place(a), by_place(b));
+    same_components(a, b);
+}
+
+/// Jede Komponente direkt verglichen, ohne den Weg über `snapshot`: Was dort
+/// verloren ginge, fehlte in den Bytes beider Welten.
+fn same_components(a: &World, b: &World) {
+    fn text<C: Component + std::fmt::Debug>(world: &World, entity: Entity, out: &mut String) {
+        let mut text = format!("{:?}", world.get::<C>(entity));
+        // `Entity` ist in jeder Welt eine andere.
+        while let Some((before, rest)) = text.split_once("object_entity: ") {
+            let after = rest.split_once(',').expect("es folgen Felder").1;
+            text = format!("{before}{after}");
+        }
+        out.push_str(&text);
+        out.push('\n');
+    }
+    macro_rules! all {
+        ($world:ident, $entity:ident: $($component:ty),* $(,)?) => {{
+            let mut out = String::new();
+            $(text::<$component>($world, $entity, &mut out);)*
+            out
+        }};
+    }
+    let agent = |world: &World, entity: Entity| {
+        let components = all!(world, entity:
+            Agent, Needs, SimLod, WakeStats, Personality, PlayerControlled, Role, DayPlans,
+            Location, KnownPlaces, Identity, HouseholdMember, CurrentTask, ActiveInteraction,
+            TaskPenalties, Inbox, Interrupted, NeedModifiers, ClimateExposure, Body,
+        );
+        let rng = &world.get::<AgentRng>(entity).unwrap().0;
+        (components, rng.clone())
+    };
+    let object = |world: &World, entity: Entity| {
+        let ObjectState {
+            values,
+            occupied_slots,
+            condition_milli,
+            wear_rng,
+        } = world.get::<ObjectState>(entity).unwrap().clone();
+        let smart = all!(world, entity: SmartObject);
+        (smart, values, occupied_slots, condition_milli, wear_rng)
+    };
+    let agents = |w: &World| -> Vec<_> {
+        let index = &w.resource::<AgentIndex>().0;
+        index.values().map(|&e| agent(w, e)).collect()
+    };
+    let objects = |w: &World| -> Vec<_> {
+        let index = &w.resource::<ObjectIndex>().0;
+        index.values().map(|&e| object(w, e)).collect()
+    };
+    for (a, b) in agents(a).iter().zip(&agents(b)) {
+        assert_eq!(a.0, b.0);
+        assert!(a.1 == b.1, "Zufall: {}", a.0);
+    }
+    for (a, b) in objects(a).iter().zip(&objects(b)) {
+        assert!(a == b, "{} / {}", a.0, b.0);
+    }
 }
 
 /// Nach dem Laden sind Hash, Bytes und alle Indizes gleich, zu jeder halben
@@ -702,14 +759,18 @@ fn changed_definitions_abort_their_users() {
     };
     assert!(sleepers.len() > 5);
     let mut registry = Registry::load_dir(content_dir()).unwrap();
-    registry.interactions.get_mut("bed.sleep").unwrap().name = "Schlummern".into();
+    let sleep = registry.interactions.get_mut("bed.sleep").unwrap();
+    sleep.tags.push("neu".into());
     let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
     assert_eq!(aborted(&report), sleepers);
     assert_eq!(report.corrections.len(), sleepers.len());
     runs_on(&loaded, &registry);
 
     let mut registry = Registry::load_dir(content_dir()).unwrap();
-    registry.interactions.get_mut("tv.watch").unwrap().name = "Glotzen".into();
+    let tv = registry.interactions.get_mut("tv.watch").unwrap();
+    tv.tags.push("neu".into());
+    // Ein anderer Anzeigename weckt niemanden.
+    registry.interactions.get_mut("bed.sleep").unwrap().name = "Schlummern".into();
     let (_, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
     assert_eq!(report, LoadReport::default());
 }
@@ -750,6 +811,34 @@ fn objects_follow_their_type() {
     runs_on(&loaded, &registry);
 }
 
+/// Ein Ruf auf eine geänderte Interaktion verfällt; wer noch ansteht, ruft neu.
+#[test]
+fn changed_interaction_drops_its_calls() {
+    let (_, mut sim) = mini();
+    let key = run_until_found(&mut sim, |world| {
+        let (key, _) = world.resource::<Calls>().iter().next()?;
+        Some(key.clone())
+    });
+    let name = format!("task:{}", key.interaction);
+    assert!(sim.snapshot().definitions.contains_key(&name));
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    let interaction = registry.interactions.get_mut(&key.interaction).unwrap();
+    interaction.tags.push("neu".into());
+    let (loaded, _) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
+    let recipient = |sim: &SimWorld| {
+        let calls = sim.world().resource::<Calls>();
+        calls.get(&key).and_then(|c| c.recipient)
+    };
+    assert!(recipient(&sim).is_some());
+    // Der Ruf von vorher ist weg oder durch einen neuen ersetzt.
+    let raised = |sim: &SimWorld| {
+        let calls = sim.world().resource::<Calls>();
+        calls.get(&key).map(|c| c.raised_at)
+    };
+    assert!(raised(&loaded).is_none_or(|at| at == loaded.now()));
+    runs_on(&loaded, &registry);
+}
+
 /// Eine geänderte Definition kostet weder den Handwerker einen Versuch noch
 /// jemanden eine Anfahrt.
 #[test]
@@ -763,7 +852,8 @@ fn changed_craft_job_is_free() {
             .then_some(())
     });
     let mut registry = Registry::load_dir(content_dir()).unwrap();
-    registry.tasks.get_mut("craft.job").unwrap().name = "Anders".into();
+    let craft = registry.tasks.get_mut("craft.job").unwrap();
+    craft.max_duration = city_content::GameDuration::Hours(9);
     let before = sim.craft_jobs().for_object(bed).unwrap().clone();
     let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
     assert_eq!(aborted(&report), [before.status.agent().unwrap()]);
@@ -809,6 +899,19 @@ fn other_changes_are_refused_by_name() {
         panic!("geladen");
     };
     assert_eq!(problems, ["Ort `mini/bakery_shop` fehlt"]);
+
+    // Eine umbenannte Wohnung mit denselben Räumen.
+    let renamed = edited("unit", |file, text| {
+        vec![(
+            file.to_owned(),
+            text.replace("\"a_flat_1\"", "\"a_flat_neu\""),
+        )]
+    });
+    let Err(RestoreError::Content(problems)) = SimWorld::restore(state.clone(), &renamed, None)
+    else {
+        panic!("geladen");
+    };
+    assert_eq!(problems, ["Einheit `mini/a_flat_1` fehlt"]);
 
     let mut unknown = state;
     unknown.districts = vec!["nirgends".into()];

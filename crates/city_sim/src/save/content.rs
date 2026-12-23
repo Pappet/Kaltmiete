@@ -22,19 +22,21 @@ use crate::execution::{AbortReason, CurrentTask, TaskPhase, abort_task};
 use crate::goods::{DepartReason, GoodsCatalog, ItemChange, ItemStatus, Items};
 use crate::intents::SimInputs;
 use crate::joint::{Joints, leave_joint};
-use crate::maintenance::{FailureOrigin, WearSlots, register_failure, wear_slot};
+use crate::maintenance::{
+    FailureOrigin, UnitIndex, UnitKey, WearSlots, register_failure, wear_slot,
+};
 use crate::objects::{
     ActiveInteraction, ObjectCatalog, ObjectIndex, ObjectStart, ObjectState, ObjectsByPlace,
     SmartObject, cancel_interaction,
 };
-use crate::population::{GENERATED_ID_BIT, object_id};
+use crate::population::{GENERATED_ID_BIT, Households, object_id};
 use crate::queues::{Queues, settle_queues};
 use crate::reservations::Reservations;
 use crate::scheduler::AgentIndex;
 use crate::tasks::{Binding, TaskCatalog};
 use crate::world::{Clock, Districts, SimWorld};
 use bevy_ecs::prelude::*;
-use city_content::{ObjectType, Registry};
+use city_content::{Interaction, ObjectType, Registry, TaskDef};
 use city_core::{AgentId, ItemId, ObjectId, PlaceId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -130,6 +132,9 @@ pub(super) struct Parts<'a> {
     pub items: &'a SavedItems,
     pub businesses: &'a Businesses,
     pub ledger: &'a Ledger,
+    pub households: &'a Households,
+    /// Einheiten mit möglichem Melder.
+    pub units: &'a BTreeSet<UnitKey>,
 }
 
 /// Lehnt ab, was [`correct`] nicht richten kann. `problems` sind schon bekannte
@@ -156,6 +161,15 @@ pub(super) fn check(
     let used_goods: BTreeSet<&String> = held.chain(ordered).collect();
     let lost = used_goods.into_iter().filter(|g| !goods.contains_key(*g));
     problems.extend(lost.map(|g| format!("Ware `{g}` fehlt")));
+
+    // Die Räume einer umbenannten Einheit gibt es noch, die Einheit nicht mehr:
+    // Ihre Bewohner könnten nichts mehr melden.
+    let homes = parts.households.0.values();
+    let homes = homes.map(|h| UnitKey(format!("{}/{}", h.district, h.unit)));
+    let used_units: BTreeSet<UnitKey> = homes.chain(parts.units.iter().cloned()).collect();
+    let units = &world.resource::<UnitIndex>().keys;
+    let lost = used_units.iter().filter(|u| !units.contains(u));
+    problems.extend(lost.map(|u| format!("Einheit `{}` fehlt", u.0)));
 
     let needs: BTreeSet<&String> = registry.needs.keys().collect();
     let saved: BTreeSet<&String> = parts
@@ -287,16 +301,31 @@ fn definition(world: &World, key: &str) -> Option<u64> {
     let id = key.strip_prefix("task:")?;
     let task = world.resource::<TaskCatalog>().tasks.get(id);
     let interaction = catalog.interactions.get(id);
+    // Der Anzeigename ändert keinen Ablauf.
+    let task = task.map(|spec| TaskDef {
+        name: String::new(),
+        ..spec.def.clone()
+    });
+    let interaction = interaction.map(|i| Interaction {
+        name: String::new(),
+        ..i.clone()
+    });
     (task.is_some() || interaction.is_some()).then(|| fingerprint(&(task, interaction)))
 }
 
-/// Prüfsummen aller Definitionen, die laufende Tasks nutzen.
+/// Prüfsummen aller Definitionen, auf die sich laufende Tasks, Rufe und Marken
+/// nach einer Unterbrechung stützen.
 pub(super) fn definitions_in_use(world: &World) -> BTreeMap<String, u64> {
-    let agents = &world.resource::<AgentIndex>().0;
-    let names: BTreeSet<String> = agents
-        .iter()
-        .flat_map(|(&id, &entity)| uses(world, id, entity).1)
-        .collect();
+    let mut names = BTreeSet::new();
+    for (&id, &entity) in &world.resource::<AgentIndex>().0 {
+        names.extend(uses(world, id, entity).1);
+        if let Some(marker) = world.get::<Interrupted>(entity) {
+            names.insert(task_key(&marker.event.interaction));
+            names.insert(task_key(&marker.resume_task));
+        }
+    }
+    let calls = world.resource::<Calls>().iter();
+    names.extend(calls.map(|(key, _)| task_key(&key.interaction)));
     names
         .into_iter()
         .filter_map(|key| {

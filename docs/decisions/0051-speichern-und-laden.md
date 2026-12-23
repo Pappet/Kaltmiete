@@ -58,7 +58,9 @@ Determinismus-Regeln schon heute zu.
   `derive(Component)` und `derive(Resource)` im Quelltext. Der zweite Vergleich
   findet auch Typen, die in keinem Testlauf vorkommen.
 - **Zur Laufzeit:** Der Kopf trägt den Zustands-Hash beim Speichern. Weicht er
-  nach dem Laden bei gleichem Content ab, steht das im Ladebericht.
+  nach dem Laden ohne Korrektur ab, bricht `city_headless` ab, statt einen Stand
+  mit Verlust weiterzuschreiben. Dasselbe geschieht, wenn ein neuerer Programmstand
+  mehr in den Hash nimmt; das ist bis 4.14 gewollt.
 
 ### Neuen Zustand anmelden
 
@@ -140,13 +142,13 @@ immer, was der Stand braucht:
   jeder Definition, die gerade läuft. Weicht sie ab, bricht der Task ab. Eine
   Schrittnummer in einer geänderten Folge hätte sonst eine andere Bedeutung. Ein
   laufender Auftrag kostet dabei weder Versuch noch Anfahrt. Die Prüfsumme entsteht
-  aus der Debug-Ausgabe: Auch ein neues **Feld** in `TaskDef` oder `Interaction`
+  aus der Debug-Ausgabe: Der Anzeigename zählt nicht, aber auch ein neues **Feld** in `TaskDef` oder `Interaction`
   bricht beim ersten Laden danach laufende Tasks ab. Von Objekttypen zählen nur
   Slots und Interaktionen.
 - **Objekttyp mit neuem Zustand oder geändertem Verschleiß:** Fehlende Zustände
   bekommen ihren Startwert, der eigene Zufall folgt derselben Regel wie beim
   Aufstellen.
-- **Alles andere** (Ort, Rolle, Ware, Bedürfnis, Betrieb oder Eigentümer fehlt oder
+- **Alles andere** (Ort, Einheit, Rolle, Ware, Bedürfnis, Betrieb oder Eigentümer fehlt oder
   ist neu): Laden scheitert mit einer Liste dessen, was nicht passt. Ein neuer Ort,
   den der Stand nicht nennt, stört nicht. Der
   Umsetzungsplan sieht für das MVP nur fehlende Objekte vor.
@@ -173,7 +175,9 @@ Jede Korrektur steht im Ladebericht. Ohne Änderung am Content gibt es keine.
   verlangt, dass jede Lage vorkam. Ladenschluss mit Kundschaft, abgelehnter Ruf und
   `Wait` kommen in den Szenarien nicht vor; ein eigener Test stellt sie nach.
 - **Läufe:** alle Szenarien im Ordner, mit und ohne Ereignissprung.
-- **Abgeleitetes:** Nach dem Laden gleichen die Indizes denen der alten Welt.
+- **Abgeleitetes:** Nach dem Laden gleichen die Indizes denen der alten Welt, ebenso
+  jede Komponente direkt: Was schon beim Schreiben fehlt, fehlt in den Bytes beider
+  Seiten.
 - **Geänderter Content:** Bett, Schlange, Theke und Auslage fehlen mitten in der
   Nutzung oder kommen mit anderem Typ zurück; danach läuft die Welt weiter.
 - **Datei:** kein gekipptes Bit und keine Kürzung führt unbemerkt zu anderem

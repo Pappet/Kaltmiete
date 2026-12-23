@@ -11,7 +11,7 @@ use city_save::game::{SavedGame, Setup};
 use city_save::{SaveError, SaveHeader};
 use city_sim::{LoadReport, SimWorld, autosave_tick};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Wohin ein Lauf seine Stände schreibt.
 #[derive(Clone, Debug, Default)]
@@ -31,6 +31,21 @@ pub fn setup(scenario: &ScenarioDef, nav: NavMode) -> Setup {
     Setup {
         scenario: serde_json::to_value(scenario).expect("ein Szenario ist serialisierbar"),
         nav: nav.name().to_owned(),
+    }
+}
+
+impl Targets {
+    /// Fehlt der Ordner, soll das vor dem Lauf auffallen und nicht danach.
+    fn check(&self) -> Result<(), String> {
+        let Some(path) = &self.save else {
+            return Ok(());
+        };
+        let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
+        if folder.is_none_or(Path::is_dir) && !path.is_dir() {
+            Ok(())
+        } else {
+            Err(format!("{}: kein beschreibbares Ziel", path.display()))
+        }
     }
 }
 
@@ -115,6 +130,7 @@ pub fn run_saving(
     if config.days == 0 {
         return Err("ohne Spieltag gibt es keinen Stand zu schreiben".into());
     }
+    targets.check()?;
     let end = SimTime::at(config.days, 0, 0);
     let mut saver = Saver::new(targets, setup, content_checksum, SimTime::ZERO, end);
     let report = run_with_hook(config, registry, |sim| saver.after_step(sim))?;
@@ -218,6 +234,7 @@ pub fn continue_run(
             sim.now()
         ));
     }
+    targets.check()?;
     let step = SAMPLE_MINUTES * SimTime::TICKS_PER_MINUTE;
     let mut saver = Saver::new(targets, setup, content_checksum, sim.now(), end);
     let mut finished = Vec::new();

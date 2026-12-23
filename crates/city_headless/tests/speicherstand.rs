@@ -391,6 +391,33 @@ fn without_nav_bodies_are_dropped() {
     assert_eq!(loaded.state_hash_masked(), sim.state_hash_masked());
 }
 
+/// Eine andere Geometrie zählt wie keine: Alte Kacheln und Slots bedeuteten dort
+/// etwas anderes. Die Zuweisung hebt danach neu.
+#[test]
+fn other_nav_drops_bodies() {
+    let case = Case::file("lod0_3_tage.ron");
+    let mut sim = case.start();
+    sim.run_until(SimTime::at(0, 6, 40), true);
+    let (_, game) = SavedGame::read(case.save(&mut sim).as_slice()).unwrap();
+    let mut registry = registry();
+    case.scenario.apply(&mut registry).unwrap();
+    let mut geometry = city_graybox::registry_nav_geometry(&registry, "mini").unwrap();
+    geometry.slots[0].yaw_cdeg += 100;
+    let nav: std::sync::Arc<dyn city_nav::NavBackend> =
+        std::sync::Arc::new(city_nav_grid::GridBackend);
+    let (mut loaded, report) =
+        SimWorld::restore(game.state, &registry, Some((nav, geometry))).unwrap();
+    assert!(matches!(
+        report.corrections.as_slice(),
+        [city_sim::Correction::BodiesDropped { count: 1.. }]
+    ));
+    for sim in [&mut sim, &mut loaded] {
+        sim.run_until(SimTime::at(0, 9, 0), true);
+    }
+    assert_eq!(loaded.state_hash_masked(), sim.state_hash_masked());
+    assert!(loaded.lod_stats().promotions > 0);
+}
+
 // ---------------------------------------------------------------------------
 // Kommandozeile
 // ---------------------------------------------------------------------------

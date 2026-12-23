@@ -563,6 +563,8 @@ fn fill(sim: &mut SimWorld, registry: &Registry, state: SimState) -> Result<usiz
             items: &items,
             businesses: &businesses,
             ledger: &ledger,
+            households: &households,
+            units: &defects.with_reporter,
         },
     )?;
 
