@@ -314,9 +314,13 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 
 - **Ziel:** 1-%-Tief mindestens 55 FPS in den vier Gate-Szenen. Das 1-%-Tief ist
   das Mittel der langsamsten 1 % aller Bilder.
-- **Bedingungen:** Release, Vollbild in nativer Auflösung, MSAA 4, Schatten, ohne
-  VSync, auch ohne Fokus ungedrosselt. Weicht etwas davon ab, steht „zählt nicht“
-  in der Tabelle.
+- **Bedingungen:** Release, mindestens 1920 × 1080, MSAA 4, Schatten, volle 60 s.
+  Weicht etwas davon ab, steht „zählt nicht“ in der Tabelle. Ohne `--size` läuft
+  die Messung im Vollbild in nativer Auflösung, auch ohne Fokus ungedrosselt.
+- **VSync** ist nur als „aus“ angefordert. Bevy sagt nicht, ob der Treiber das
+  kann. Kann er es nicht, werden die Zahlen schlechter, nie besser. Die Tabelle
+  vermerkt dann „am Bildtakt begrenzt“, wenn das Mittel an der Bildwiederholrate
+  liegt und diese bekannt ist.
 - `--size 1920x1080` misst in einem Fenster mit so vielen echten Pixeln, für
   den Fall, dass die native Auflösung zu viel ist.
 - `--messen 5` ist eine Probe mit 5 s je Szene. `--msaa 1` und `--no-shadows` gehen

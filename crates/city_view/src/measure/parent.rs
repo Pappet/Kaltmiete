@@ -41,11 +41,16 @@ pub fn run_all(args: &Args, measure: &Measure) -> ExitCode {
         eprintln!("Zwischenordner nicht anlegbar: {e}");
         return ExitCode::FAILURE;
     }
+    // Vor der Messung: Danach kann schon ein anderer Commit ausgecheckt sein.
+    let head = header(args, measure, &root());
     let rows = measure_all(|i, scene| {
         eprintln!("\nSzene {} von {}: {}", i + 1, SCENES.len(), scene.title);
         let out = scratch.join(format!("{}.json", scene.key));
         let row = measure_scene(args, measure, scene, &out);
         match &row {
+            Ok(SceneResult {
+                invalid: Some(why), ..
+            }) => eprintln!("Ungültig: {}.", why.text()),
             Ok(_) => eprintln!("Fertig."),
             Err(gap) => eprintln!("Nicht gemessen: {}.", gap.text()),
         }
@@ -57,10 +62,11 @@ pub fn run_all(args: &Args, measure: &Measure) -> ExitCode {
         eprintln!("\nKeine Szene gemessen, deshalb keine Tabelle.");
         return ExitCode::FAILURE;
     }
-    let head = header(args, measure);
     let text = table(&head, &rows);
-    println!("\n{text}");
-    match save(&reports_dir(), &head, &text) {
+    // Erst ablegen: Ist die Ausgabe schon zu, bliebe von der Messung sonst nichts.
+    let saved = save(&root().join("reports"), &head, &text);
+    let _ = writeln!(std::io::stdout(), "\n{text}");
+    match saved {
         Ok(name) => eprintln!("Die Tabelle liegt auch in reports/{name}."),
         Err(e) => eprintln!("Die Tabelle ließ sich nicht in reports/ ablegen: {e}"),
     }
@@ -177,17 +183,10 @@ fn root() -> PathBuf {
     if root.is_dir() { root } else { ".".into() }
 }
 
-fn reports_dir() -> PathBuf {
-    root().join("reports")
-}
-
-fn header(args: &Args, measure: &Measure) -> Header {
+/// Kopf der Tabelle; `repo` ist der Ordner, dessen Commit er nennt.
+fn header(args: &Args, measure: &Measure, repo: &Path) -> Header {
     let git = |args: &[&str]| {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(root())
-            .args(args)
-            .output();
+        let out = Command::new("git").arg("-C").arg(repo).args(args).output();
         let out = out.ok().filter(|out| out.status.success())?;
         Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     };
@@ -345,7 +344,7 @@ mod tests {
     #[test]
     fn table_names_no_person() {
         let args = args::parse(["--messen".to_owned()]).unwrap();
-        let head = header(&args, args.measure.as_ref().unwrap());
+        let head = header(&args, args.measure.as_ref().unwrap(), &root());
         let rows = measure_all(|i, _| match i {
             0 => Err(Gap::Failed(Some(101))),
             1 => Err(Gap::NoResult),

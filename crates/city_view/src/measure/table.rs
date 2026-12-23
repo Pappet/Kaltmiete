@@ -24,9 +24,16 @@ pub struct Header {
 }
 
 impl Header {
-    /// Warum die ganze Messung nicht für das Gate zählt.
+    /// Warum die ganze Messung nicht für das Gate zählt. Hochkant sind Breite und
+    /// Höhe vertauscht.
     fn void(&self, rows: &[Row]) -> Vec<&'static str> {
-        let small = |r: &SceneResult| r.width + ROUNDING < 1_920 || r.height + ROUNDING < 1_080;
+        let small = |(s, r): &Row| {
+            let r = r.as_ref().ok().filter(|_| s.gate);
+            r.is_some_and(|r| {
+                let (short, long) = (r.width.min(r.height), r.width.max(r.height));
+                long + ROUNDING < 1_920 || short + ROUNDING < 1_080
+            })
+        };
         let mut why = Vec::new();
         if self.seconds < FULL_SECONDS {
             why.push("Probe");
@@ -40,7 +47,7 @@ impl Header {
         if !self.shadows {
             why.push("ohne Schatten");
         }
-        if rows.iter().filter_map(|(_, r)| r.as_ref().ok()).any(small) {
+        if rows.iter().any(small) {
             why.push("kleiner als 1920×1080");
         }
         why
@@ -48,7 +55,7 @@ impl Header {
 }
 
 impl Invalid {
-    fn text(self) -> String {
+    pub fn text(self) -> String {
         match self {
             Self::FocusLost => "Fokus verloren".into(),
             Self::Covered => "Fenster verdeckt".into(),
@@ -191,7 +198,7 @@ pub fn table(head: &Header, rows: &[Row]) -> String {
          - Datum: {} (UTC), Commit {}{}, {}-Build\n\
          - Grafik: {}, {}, {}\n\
          - Auflösung: {} echte Pixel, Bildschirm {refresh}\n\
-         - MSAA {}, Schatten {}, ohne VSync, {} s je Szene, 1× mit {x1} Ticks je Sekunde\n\n",
+         - MSAA {}, Schatten {}, VSync aus (angefordert), {} s je Szene, 1× mit {x1} Ticks je Sekunde\n\n",
         summary(rows, &void),
         head.date,
         head.commit,
@@ -286,7 +293,7 @@ pub(super) mod tests {
         let text = table(&head(), &rows([60.0; 5]));
         assert!(text.contains("Gate-Szenen: erfüllt.**"), "{text}");
         assert!(text.contains("2880×1800 echte Pixel, Bildschirm 120,0 Hz"));
-        assert!(text.contains("MSAA 4, Schatten an, ohne VSync, 60 s je Szene"));
+        assert!(text.contains("MSAA 4, Schatten an, VSync aus (angefordert), 60 s je Szene"));
         assert_eq!(
             row(&text, 1),
             "| Bäckerei zur Öffnung | 1× | 100,0 | 60,0 | 80,0 | 21,0 ms | 0,4 / 3,0 ms | 6,5 | \
@@ -366,15 +373,19 @@ pub(super) mod tests {
         }
     }
 
-    /// Ein gerundetes Fenster in 1080p zählt.
+    /// 1080p zählt auch gerundet und hochkant. Die Szene zur Information darf
+    /// kleiner sein.
     #[test]
-    fn rounded_window_counts() {
-        let mut all = rows([90.0; 5]);
-        for (_, row) in &mut all {
-            let r = row.as_mut().unwrap();
-            (r.width, r.height) = (1_919, 1_079);
+    fn small_enough_counts() {
+        for size in [(1_919, 1_079), (1_080, 1_920)] {
+            let mut all = rows([90.0; 5]);
+            for (i, (_, row)) in all.iter_mut().enumerate() {
+                let r = row.as_mut().unwrap();
+                (r.width, r.height) = if i == 4 { (640, 360) } else { size };
+            }
+            let text = table(&head(), &all);
+            assert!(text.contains("Gate-Szenen: erfüllt.**"), "{text}");
         }
-        assert!(table(&head(), &all).contains("Gate-Szenen: erfüllt.**"));
     }
 
     #[test]
