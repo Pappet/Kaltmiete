@@ -2,7 +2,8 @@
 //!
 //! Je Frame geht ein Strahl von der Kamera nach vorn, höchstens [`REACH`] weit.
 //! Trifft er zuerst einen Möbel-Körper, nennt der Treffpunkt das Möbel
-//! (`Furnishing::box_at`, Notiz 0035). Wände, Böden und Decken halten ihn auf.
+//! (`Furnishing::box_at`, Notiz 0035). Wände, Böden, Decken und geschlossene
+//! Türen halten ihn auf.
 //!
 //! Unter dem Fadenkreuz stehen dann der Name und **alle** Interaktionen des
 //! Objekttyps, grau und mit „ab M4“: Ohne Spieler-Agenten lässt sich noch keine
@@ -20,6 +21,7 @@ use crate::bridge::{Clockwork, Content};
 use crate::camera::FlyCam;
 use crate::colliders::{ColliderLevel, Layer};
 use crate::furniture::Furniture;
+use crate::graybox::Occluders;
 use crate::hud::{HudRoot, Labels};
 use crate::keys::KeySet;
 use crate::player::ViewMode;
@@ -54,24 +56,33 @@ pub struct AimPlugin;
 impl Plugin for AimPlugin {
     fn build(&self, app: &mut App) {
         // Die Kamera des Spielers steht schon vor `Update`.
-        app.init_resource::<Aim>().add_systems(
-            Update,
-            (aim, (show_crosshair, show_hint)).chain().after(KeySet),
-        );
+        app.init_resource::<Aim>()
+            .init_resource::<Occluders>()
+            .add_systems(
+                Update,
+                (aim, (show_crosshair, show_hint))
+                    .chain()
+                    .after(KeySet)
+                    .after(crate::doors::update),
+            );
     }
 }
 
-/// Möbel, das ein Strahl zuerst trifft.
+/// Möbel, das ein Strahl zuerst trifft. Türblätter haben keinen Körper;
+/// geschlossene halten ihn trotzdem auf.
 fn target<'a>(
     query: &SpatialQuery,
     bodies: &Query<&ColliderLevel>,
+    occluders: &Occluders,
     furn: &'a Furnishing,
     eye: Vec3,
     dir: Dir3,
 ) -> Option<&'a FurnitureBox> {
     let hit = first_hit(query, eye, dir, REACH)?;
     // Sonst zählte die Wand dicht neben einem Schrank als Schrank.
-    if bodies.get(hit.body).ok()?.layer != Layer::Furniture {
+    if bodies.get(hit.body).ok()?.layer != Layer::Furniture
+        || occluders.door_between(eye, hit.point)
+    {
         return None;
     }
     furn.box_at((hit.point * 1000.0).round().as_ivec3().to_array())
@@ -81,6 +92,7 @@ fn aim(
     mode: Res<ViewMode>,
     query: SpatialQuery,
     bodies: Query<&ColliderLevel>,
+    occluders: Res<Occluders>,
     furniture: Res<Furniture>,
     cam: Single<&Transform, With<FlyCam>>,
     mut aim: ResMut<Aim>,
@@ -88,7 +100,7 @@ fn aim(
     let found = (*mode == ViewMode::FirstPerson)
         .then(|| {
             let (eye, dir) = (cam.translation, cam.forward());
-            target(&query, &bodies, &furniture.0, eye, dir)
+            target(&query, &bodies, &occluders, &furniture.0, eye, dir)
         })
         .flatten();
     aim.set_if_neq(match found {
@@ -235,12 +247,13 @@ fn show_hint(
 mod tests {
     use super::*;
     use crate::camera::CamPoint;
+    use crate::doors::{Doors, DoorsPlugin};
     use crate::graybox::segment_hits_box;
     use crate::player::Player;
     use crate::player::tests::{frames, tap, view_app_with};
     use crate::walk_tests::{physics_app, registry, spawn_mini};
     use bevy::ecs::system::RunSystemOnce;
-    use city_graybox::{BoxKind, Graybox, Side};
+    use city_graybox::{BoxKind, Graybox, Side, WallAxis};
     use city_physics::prelude::walk::WalkState;
 
     /// Das Viertel mit seinen Kollidern, ohne Fenster.
@@ -268,7 +281,7 @@ mod tests {
             let system = move |query: SpatialQuery, bodies: Query<&ColliderLevel>| {
                 rays.iter()
                     .map(|&(eye, dir)| {
-                        let found = target(&query, &bodies, &furn, eye, dir);
+                        let found = target(&query, &bodies, &Occluders::default(), &furn, eye, dir);
                         let hit = first_hit(&query, eye, dir, REACH);
                         (hit, found.map(|b| b.object.clone()))
                     })
@@ -490,5 +503,47 @@ mod tests {
             now.rotation.angle_between(eye.rotation) < 0.01 && now.translation == eye.translation
         );
         assert_eq!(aim(&app), Aim::Nothing, "zurück im Beobachter");
+    }
+
+    /// Eine geschlossene Tür hält den Blick auf, eine offene nicht: die Dusche im
+    /// Bad, von knapp außerhalb des Türfelds gesehen.
+    #[test]
+    fn nicht_durch_geschlossene_tueren() {
+        let reg = registry();
+        let (gb, furn) = city_graybox::furnish_registry(&reg, "mini").unwrap();
+        let o = gb.openings.iter().find(|o| {
+            [&o.a_key, &o.b_key].map(String::as_str) == ["a_flat_1_living", "a_flat_1_bath"]
+        });
+        let o = o.unwrap().clone();
+        let shower = furn.boxes.iter().find(|b| b.object == "a_flat_1_shower");
+        let (min, max) = (vec3(shower.unwrap().min()), vec3(shower.unwrap().max()));
+        let (def, layout) = (reg.district("mini"), reg.district_layout("mini"));
+        let doors = Doors::new(def.unwrap(), layout.unwrap(), &gb);
+        let mut app = view_app_with(60.0, true, true, |app| {
+            app.insert_resource(Furniture(furn))
+                .insert_resource(doors)
+                .add_plugins((AimPlugin, DoorsPlugin));
+        });
+        let c = vec3(o.center());
+        // Das Bad liegt südlich der Wand, die Dusche westlich der Tür: Er steht im
+        // Wohnraum am östlichen Pfosten und sieht schräg hinein.
+        assert!(o.edge.axis == WallAxis::AlongX && min.z > c.z && max.x < c.x);
+        let goal = Vec3::new(max.x - 0.1, 0.0, (min.z + max.z) / 2.0);
+        let mut look = |back: f32, n: usize| {
+            let foot = c + Vec3::new(0.35, 0.0, -back);
+            let to = goal - foot;
+            for _ in 0..n {
+                let mut p = app.world_mut().resource_mut::<Player>();
+                p.walk = WalkState::at(foot);
+                (p.prev, p.yaw, p.pitch) = (foot, (-to.x).atan2(-to.z).to_degrees(), 0.0);
+                app.update();
+            }
+            app.world().resource::<Aim>().clone()
+        };
+        let shower = Aim::Object("shower".into());
+        assert_eq!(look(0.95, 10), Aim::Nothing, "zu");
+        assert_eq!(look(0.8, 20), shower, "offen");
+        assert_eq!(look(0.95, 60), shower, "noch offen");
+        assert_eq!(look(0.95, 90), Aim::Nothing, "wieder zu");
     }
 }

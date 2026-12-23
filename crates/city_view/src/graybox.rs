@@ -37,6 +37,8 @@ pub enum Look {
     Courtyard,
     /// Gelände unter dem Viertel (kein Teil der Graubox).
     Ground,
+    /// Türblatt (`doors`, kein Teil der Graubox).
+    Door,
 }
 
 impl Look {
@@ -54,6 +56,7 @@ impl Look {
             Look::Sidewalk => Color::srgb(0.60, 0.60, 0.58),
             Look::Courtyard => Color::srgb(0.46, 0.58, 0.36),
             Look::Ground => Color::srgb(0.33, 0.38, 0.30),
+            Look::Door => Color::srgb(0.46, 0.31, 0.19),
         }
     }
 
@@ -290,14 +293,26 @@ pub(crate) fn ground_boxes(gb: &Graybox) -> Vec<Cuboid> {
 /// Beschriftung erscheint nur, wenn zwischen Kamera und Kopf keine gezeigte
 /// Box liegt.
 #[derive(Resource, Clone, Debug, Default)]
-pub struct Occluders(pub Vec<(GrayPart, Vec3, Vec3)>);
+pub struct Occluders {
+    pub boxes: Vec<(GrayPart, Vec3, Vec3)>,
+    /// Geschlossene Türen, geführt von `doors`.
+    pub doors: Vec<(GrayPart, Vec3, Vec3)>,
+}
 
 impl Occluders {
     /// Schneidet die Strecke `a → b` eine bei `cut` gezeigte Box?
     pub fn blocks(&self, cut: &ViewCut, a: Vec3, b: Vec3) -> bool {
-        self.0
+        self.boxes
             .iter()
+            .chain(&self.doors)
             .any(|(part, min, max)| cut.shows(part) && segment_hits_box(a, b, *min, *max))
+    }
+
+    /// Geht die Strecke `a → b` durch eine geschlossene Tür?
+    pub fn door_between(&self, a: Vec3, b: Vec3) -> bool {
+        self.doors
+            .iter()
+            .any(|(_, min, max)| segment_hits_box(a, b, *min, *max))
     }
 }
 
@@ -356,7 +371,7 @@ pub fn spawn(
                 floor,
                 look,
             };
-            occluders.0.extend(
+            occluders.boxes.extend(
                 boxes
                     .iter()
                     .map(|[lo, hi]| (part.clone(), Vec3::from(*lo), Vec3::from(*hi))),
