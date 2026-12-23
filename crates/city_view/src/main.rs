@@ -24,12 +24,16 @@ mod camera;
 mod capture;
 mod colliders;
 mod focus;
+#[allow(dead_code)]
+mod frames;
 mod furniture;
 mod glide;
 mod graybox;
 mod hud;
 mod intent_log;
 mod keys;
+#[allow(dead_code)]
+mod measure;
 mod player;
 mod recorder;
 mod shots;
