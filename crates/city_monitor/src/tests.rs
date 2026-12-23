@@ -1,3 +1,4 @@
+use crate::buildings::{chain_rows, defect_rows, outside_series, temperature_series, unit_rows};
 use crate::economy::{Scope, economy_view};
 use crate::history::{FlowKind, History, SAMPLE_MINUTES, TaskBar};
 use crate::setup::build_world;
@@ -5,12 +6,14 @@ use crate::views::*;
 use city_content::{Registry, ScenarioDef, ScenarioIntent};
 use city_core::{ObjectId, SimTime, TimeScale, Weekday};
 use city_sim::ai::LOG_CAPACITY;
+use city_sim::maintenance::MaintenanceEventKind;
 use city_sim::{
     ABORT_PENALTY, AbortReason, BlockHardness, BlockKind, DayPlan, LodLevel, NavStats, PlanBlock,
     SimWorld, Stuck, StuckKind,
 };
 use std::path::PathBuf;
 
+mod buildings;
 mod economy;
 
 fn registry() -> Registry {
@@ -261,12 +264,12 @@ fn history_is_complete_beyond_the_ring_buffer() {
 }
 
 /// Der Monitor beobachtet nur: gleicher Hash wie ein Lauf ohne Monitor, auch
-/// über einen Zahltag und mit allen Ansichten nach jedem Abschnitt.
+/// über einen Zahltag, mit Mängeln und mit allen Ansichten nach jedem
+/// Abschnitt.
 #[test]
 fn monitor_does_not_change_the_simulation() {
-    let registry = registry();
-    let mut watched = mini(&registry);
-    let mut plain = mini(&registry);
+    let (registry, mut watched) = buildings::broken_heating(1, None);
+    let (_, mut plain) = buildings::broken_heating(1, None);
     let mut history = History::start(&mut watched);
     for end in [
         SimTime::at(0, 7, 3),
@@ -279,12 +282,36 @@ fn monitor_does_not_change_the_simulation() {
         for scope in [Scope::Day(end.day()), Scope::Total] {
             economy_view(&watched, &registry, &history, scope);
         }
+        let units = unit_rows(&watched, &registry);
+        defect_rows(&watched, &registry);
+        chain_rows(&watched, &registry, &history, None, 0..end.day() + 1);
+        chain_rows(&watched, &registry, &history, Some(&units[0].key), 0..1);
+        temperature_series(&history, units[0].rooms[0].place, end.day());
+        outside_series(&history, end.day());
         plain.run_until(end, true);
         assert_eq!(watched.state_hash(), plain.state_hash(), "{end}");
+        // Ein zweiter Mangel mitten im Lauf, in beiden Welten.
+        if end == SimTime::at(0, 7, 3) {
+            let faucet = city_sim::object_id("mini", "a_flat_1_faucet");
+            assert!(watched.fail_object_for_test(faucet));
+            assert!(plain.fail_object_for_test(faucet));
+        }
     }
     // Der Zahltag lag im letzten Abschnitt.
     let payday = history.money[&7].flows.keys();
     assert!(payday.map(|k| &k.kind).any(|k| *k == FlowKind::Pension));
+    // Beide Mängel sind ausgefallen und behoben, jedes Ereignis kennt sein
+    // Objekt.
+    assert!(history.maintenance.iter().all(|e| e.object.is_some()));
+    let count = |wanted: fn(&MaintenanceEventKind) -> bool| {
+        history
+            .maintenance
+            .iter()
+            .filter(|e| wanted(&e.kind))
+            .count()
+    };
+    assert!(count(|k| matches!(k, MaintenanceEventKind::Failed { .. })) >= 2);
+    assert!(count(|k| matches!(k, MaintenanceEventKind::Repaired { .. })) >= 2);
 }
 
 /// Agentenliste: Filter nach Rolle, Gebäude, Text und kritischem Bedürfnis.
