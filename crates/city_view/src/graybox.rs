@@ -150,7 +150,7 @@ pub fn look_of(b: &GrayBox, zones: &BTreeMap<PlaceId, OutdoorZoneKind>) -> Look 
             None => Look::Floor,
         },
         BoxKind::Ceiling => Look::Ceiling,
-        BoxKind::Wall => Look::Wall,
+        BoxKind::Wall | BoxKind::StairWall => Look::Wall,
         BoxKind::Stairs | BoxKind::Landing => Look::Stairs,
         BoxKind::Filler => Look::Filler,
         BoxKind::Roof => Look::Roof,
@@ -499,6 +499,57 @@ mod tests {
         assert!(keller.shows(&part(None, 0, Look::Ground)));
         assert!(!keller.shows(&part(Some("house_a"), 0, Look::Floor)));
         assert!(keller.shows(&part(None, 0, Look::Sidewalk)));
+    }
+
+    /// Jede Wand um eine Treppe wird gezeichnet wie eine Raumwand: Im Schnitt
+    /// ihres Stockwerks steht sie auch ohne Decken und verdeckt Beschriftungen,
+    /// ein Stockwerk tiefer nicht mehr.
+    #[test]
+    fn stair_walls_follow_the_cut_and_hide_labels() {
+        let reg = crate::walk_tests::registry();
+        let (def, layout) = (
+            reg.district("mini").unwrap(),
+            reg.district_layout("mini").unwrap(),
+        );
+        let gb = city_graybox::build(def, layout);
+        let mut world = World::new();
+        let cut = spawn(
+            &mut world.commands(),
+            &mut Assets::default(),
+            &mut Assets::default(),
+            def,
+            layout,
+            &gb,
+            ViewCut {
+                floor: None,
+                covers: false,
+                levels: Vec::new(),
+            },
+        );
+        world.flush();
+        let occluders = world.resource::<Occluders>();
+        let walls = gb.boxes.iter().filter(|b| b.kind == BoxKind::StairWall);
+        let mut count = 0;
+        for w in walls {
+            count += 1;
+            // Eine Strecke ganz in der Wand, sie trifft keine andere Box.
+            let (min, max) = (w.min(), w.max());
+            let mid = Vec3::new(min.x + max.x, min.y + max.y, min.z + max.z) / 2.0;
+            let (a, b) = (mid - Vec3::Y * 0.1, mid + Vec3::Y * 0.1);
+            for (floor, stands) in [
+                (None, true),
+                (Some(w.floor), true),
+                (Some(w.floor - 1), false),
+            ] {
+                let cut = ViewCut {
+                    floor,
+                    ..cut.clone()
+                };
+                assert_eq!(occluders.blocks(&cut, a, b), stands, "{floor:?} {w:?}");
+            }
+            assert_eq!(look_of(w, &BTreeMap::new()), Look::Wall);
+        }
+        assert_eq!(count, 34);
     }
 
     #[test]

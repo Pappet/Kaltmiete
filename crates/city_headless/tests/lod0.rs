@@ -21,6 +21,7 @@
 use city_content::{AccessContext, Registry};
 use city_core::geom::{mm_to_world, world_to_mm};
 use city_core::{AgentId, Intent, ObjectId, PlaceId, SimTime};
+use city_graybox::BoxKind;
 use city_graybox::colliders::stair_ramps;
 use city_graybox::stairs::Stair;
 use city_nav::geometry::{NavGeometry, NavSlot, side_points, standpoint_mm};
@@ -2098,4 +2099,48 @@ fn lod0_perf() {
     }
     let edges = c.geo.pair_portal.len() as u32;
     println!("Wegbau je Kante im Mittel {:?}", start.elapsed() / edges);
+}
+
+/// Auf jeder Treppenkante hält der Körper in jedem Tick Abstand zu den Wänden um
+/// die Treppen und geht durch keine hindurch.
+#[test]
+fn treppe_abstand_zu_waenden() {
+    /// Etwas kleiner als der Radius im Netz (0,3 m), weil Wegpunkte irgendwo in
+    /// ihrer Zelle liegen (Notiz 0036).
+    const MIN_GAP_MM: f64 = 250.0;
+    let c = city();
+    let (gb, _) = city_graybox::furnish_registry(&c.registry, DISTRICT).unwrap();
+    let walls = gb.boxes.iter().filter(|b| b.kind == BoxKind::StairWall);
+    let walls: Vec<_> = walls.collect();
+    let mut sim = c.world_with_nav();
+    let id = resident(&sim, BAKER);
+    sim.set_full_for_test(id).unwrap();
+    let (mut edges, mut closest) = (0, f64::MAX);
+    for &((from, to), _) in &c.geo.pair_portal {
+        if c.geo.portal_between(from, to).unwrap().kind != EdgeKind::Stairs {
+            continue;
+        }
+        edges += 1;
+        let (leg, ..) = sim
+            .leg_path_for_test(id, from, to, LegEnd::Standpoint, 173)
+            .unwrap();
+        for t in leg.depart.ticks()..=leg.arrive.ticks() {
+            let p = leg.position(SimTime(t));
+            for w in &walls {
+                if w.max_mm[1] <= p[1] || w.min_mm[1] >= p[1] + 1_800 {
+                    continue;
+                }
+                let off = |k: usize| f64::from((w.min_mm[k] - p[k]).max(p[k] - w.max_mm[k]).max(0));
+                let gap = off(0).hypot(off(2));
+                let way = format!("{} → {}", c.key(from), c.key(to));
+                assert!(
+                    gap >= MIN_GAP_MM,
+                    "{way}: {p:?} nur {gap:.0} mm neben {w:?}"
+                );
+                closest = closest.min(gap);
+            }
+        }
+    }
+    assert_eq!(edges, 14, "sieben Treppen hin und zurück");
+    println!("kleinster Abstand zu einer Treppenwand {closest:.0} mm");
 }
