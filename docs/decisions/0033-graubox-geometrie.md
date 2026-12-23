@@ -66,7 +66,9 @@ Quelle für Meshes, Kollider und Nav-Eingabe. Geometrie-Befunde sammelt sie in
 | Aussparung | über jeder Treppe ihre Grundfläche in der Decke des unteren und im Boden des oberen Stockwerks |
 | Lücke | Fläche der Gebäudehülle ohne Raum, je Stockwerk ein geschlossener Block (`filler`) von −0,1 bis 2,9 m innerhalb der Wände (um 0,1 m eingerückt); ihre Kanten gehen wie Raumkanten in die Wände ein. Die Hülle ist das Hüllrechteck aller Raumrechtecke des Gebäudes über alle Stockwerke |
 | Dach | flache Platte über dem obersten Stockwerk je Gebäude, 0,2 m dick, Hüllrechteck plus 0,1 m (deckt die Außenwände) |
-| Bordstein, Fenster | keine (Straße und Gehwege liegen gleich hoch; Fenster frühestens mit 3.11) |
+| Fenster | nach fester Regel in den Außenwänden, etwa alle 3 m, keins zur Gasse und keins auf der Breite einer Treppe im selben Raum, auch nicht an der Wand gegenüber (Issue #126, `city_graybox/src/windows.rs`). Sie stehen in einer eigenen Liste: In den Boxen bleibt die Wand zu, also auch für Kollider, Navigation und Möbel. Löcher und Scheiben gibt es nur in der Ansicht |
+| Tageslichtanteil | je Raum 8 × Glasfläche / Bodenfläche zwischen den Wänden, höchstens 1000 ‰ (`room_daylight`). Abweichung vom Projektplan, der ihn in `RoomClimate` führt: Er liegt in `city_graybox`, weil die Simulation ihn nicht liest; so bleibt ihr Zustand gleich |
+| Bordstein | keiner (Straße und Gehwege liegen gleich hoch) |
 
 Abweichungen vom Entwurf: Wände reichen von der Unterkante der Bodenplatte
 bis zur Oberkante der Decke statt „bis zur Decke“. Ausgespart
@@ -86,7 +88,8 @@ Liste fest.
 
 ### Ansicht in `city_view`
 
-Je (Gebäude, Stockwerk, Darstellungsart) entsteht ein Mesh. Im
+Je (Gebäude, Stockwerk, Darstellungsart) entsteht ein Mesh, auch für die
+Fensterscheiben (`view_boxes` und `panes`, Issue #126). Im
 Beobachtermodus sind Decken und Dächer ausgeblendet; dazu kommt der
 Stockwerk-Schnitt (alle Stockwerke bis N). Der Aufnahme-Modus
 `--headless --screenshot` rendert ohne Fenster über Lavapipe, mit synchroner

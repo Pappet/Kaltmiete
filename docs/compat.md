@@ -107,6 +107,8 @@ cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
 | F | dem Bewohner unter dem Mauszeiger folgen; noch einmal oder neben allen: aufhören |
 | F1–F6, W A S D Q E | wie oben; beenden auch die Folgekamera |
 
+Beschriftungen sind auch durch Fenster zu lesen, durch Wände nicht (Issue #126).
+
 Weitere Optionen: `--content ORDNER`, `--scenario DATEI` (sonst Mini-Viertel
 mit Seed 1), `--day N` und `--at HH:MM[:SS]` oder `--tick N` (Startzeit),
 `--scale 1|5|20|120|max`, `--cam folge:NAME[@dx,dy,dz]` (NAME ist ein
@@ -245,10 +247,12 @@ in Serien die Kamera `fp:x,y,z,yaw,pitch` mit dem **Fußpunkt** des Spielers:
 ```
 
 **Fadenkreuz:** Der Punkt in der Bildmitte wird heller, wenn er ein Möbel oder eine
-gesperrte Tür trifft (bis 2 m). Durch Wände und Türblätter geht der Blick nicht.
-Am Möbel stehen darunter Name und Interaktionen, grau mit „ab M4“: Ausführen
-lassen sie sich noch nicht. An der Tür steht „Abgeschlossen“. In
-Pause und Zeitraffer geht das weiter, im Beobachter gibt es keinen Punkt.
+gesperrte Tür trifft (bis 2 m). Durch Wände und Türblätter geht der Blick nicht,
+auch nicht durch Fenster: Der Kollider ist dort eine volle Wand. Beschriftungen
+dahinter sind trotzdem zu lesen. Am Möbel stehen unter dem Punkt Name und
+Interaktionen, grau mit „ab M4“: Ausführen lassen sie sich noch nicht. An der Tür
+steht „Abgeschlossen“. In Pause und Zeitraffer geht das weiter, im Beobachter gibt
+es keinen Punkt.
 
 **Türen** gehen von selbst auf, 0,9 m vor der Tür, und zwei Sekunden nach dem
 Letzten zu, auch für Bewohner und in der Beobachteransicht. Beim Start mit `--fp`
@@ -430,7 +434,7 @@ beschriftet.
 | --- | --- | --- |
 | M | `--keine-moebel` | Möbel und ihre Beschriftungen aus- und einblenden (Standard: an) |
 | N | `--slots` | Slot-Marker: flache Platte mit Nase in Blickrichtung, grau = alle, blau = Personal, grün = Kundschaft; Slots auf einem Objekt (Bett, Sofa) sitzen auf seiner Oberkante (Standard: aus) |
-| G | `--kollider` | statische Kollider als Drahtgitter (Avian), nur für die Stockwerke, die der Schnitt zeigt; Treppen als Rampen (Standard: aus) |
+| G | `--kollider` | statische Kollider als Drahtgitter (Avian), nur für die Stockwerke, die der Schnitt zeigt; Treppen als Rampen, Fenster als volle Wand (Standard: aus) |
 
 Die Schalter gelten auch für Aufnahmen und Serien. Die Serie „Möbel“
 (`shots/moebel.txt`, 11 Bilder: Übersicht, Haus A bis EG, 1. und 2. OG,

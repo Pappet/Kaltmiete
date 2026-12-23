@@ -54,7 +54,9 @@ Festlegungen aus dem M2-Überblick (#61, Abschnitt 3, jeweils die Empfehlung):
   - `comfort`: unter 16 °C zusätzlich 6 Komfort pro Stunde, unter 18 °C 1,5.
 - Wärmeverlust je Gebäude oder Raum: optionales Feld `heat_loss_per_hour` an
   `BuildingDef` und `RoomDef` (Raum vor Gebäude vor Standardwert). Haus C
-  dämmt schlechter (0,08). Bauelemente wie Fenster gibt es im MVP nicht.
+  dämmt schlechter (0,08). Bauelemente wie Fenster gibt es im MVP nicht; die
+  Fenster aus Notiz 0033 sind reine Geometrie ohne Zustand und ohne Einfluss
+  auf die Temperatur.
 
 **Fortschreibung** (`city_sim::climate`, Ressource `RoomClimate`, im Hash)
 - Alle 5 Spielminuten an absoluten Ticks (`SimTime::NEEDS_PERIOD`), in
