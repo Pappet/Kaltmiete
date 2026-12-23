@@ -55,6 +55,8 @@ struct Frame {
     /// Neuer Zustand, wenn das Fenstersystem ihn in diesem Bild gemeldet hat.
     /// `Window::focused` taugt nicht: Es ist von Anfang an wahr.
     focused: Option<bool>,
+    /// In diesem Bild kam und ging der Fokus, gleich in welcher Reihenfolge.
+    focus_flicker: bool,
     covered: Option<bool>,
     /// Fenster und Bildschirm in echten Pixeln.
     size: (u32, u32),
@@ -133,9 +135,9 @@ impl Run {
     }
 
     fn frame(&mut self, f: &Frame) {
-        let lost = self.focused && f.focused == Some(false);
+        let lost = f.focus_flicker || self.focused && f.focused == Some(false);
         self.focused = f.focused.unwrap_or(self.focused);
-        self.had_focus |= self.focused;
+        self.had_focus |= self.focused || f.focus_flicker;
         self.covered = f.covered.unwrap_or(self.covered);
         match &mut self.phase {
             Phase::Waiting(waited) => {
@@ -422,9 +424,11 @@ fn drive(
     {
         window.resolution.set_physical_resolution(width, height);
     }
+    let focus: Vec<bool> = focus.read().map(|m| m.focused).collect();
     session.run.frame(&Frame {
         dt: time.delta(),
-        focused: focus.read().last().map(|m| m.focused),
+        focused: focus.last().copied(),
+        focus_flicker: focus.contains(&true) && focus.contains(&false),
         covered: cover.read().last().map(|m| m.occluded),
         size: (window.physical_width(), window.physical_height()),
         screen: monitor.map(|m| (m.physical_width, m.physical_height)),
@@ -604,6 +608,25 @@ mod tests {
             let r = run.result().unwrap();
             let why = (!back).then_some(Invalid::FocusLost);
             assert_eq!((r.unfocused, r.invalid), (false, why));
+        }
+    }
+
+    /// Kommt und geht der Fokus in einem Bild, zählt auch das: beim Start hatte das
+    /// Fenster ihn schon, im Messfenster war er weg.
+    #[test]
+    fn focus_flickers_within_a_frame() {
+        let flicker = |last| Frame {
+            focus_flicker: true,
+            ..with_focus(last)
+        };
+        for (start, later) in [(flicker(false), frame()), (with_focus(true), flicker(true))] {
+            let mut run = Run::new(1, None);
+            run.frame(&start);
+            frames_until(&mut run, measuring);
+            run.frame(&later);
+            frames_until(&mut run, |p| p == Phase::Done);
+            let r = run.result().unwrap();
+            assert_eq!((r.unfocused, r.invalid), (false, Some(Invalid::FocusLost)));
         }
     }
 
