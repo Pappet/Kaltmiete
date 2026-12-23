@@ -135,6 +135,9 @@ nachgespielt und nicht in die CI gelegt. Strg+C bleibt bei Exit-Code 1.
 - Das Fadenkreuz nennt das Möbel bis 2 m vor dem Auge und seine Interaktionen.
   Sie sind grau, weil es noch keinen Spieler-Agenten gibt. Wände und geschlossene
   Türen halten den Blick auf.
+- **Vorläufig, bis Peter es im Fenster gesehen hat:** Maße und Tempo der Türen,
+  Schiebetüren an den Läden, die Zarge und dass geschlossene Türen den Hinweis
+  sperren.
 
 **Vorläufig, bis Peter es begangen hat:** Treppenloch, Podestkante und oberer
 Treppenlauf haben kein Geländer. Der Spieler **fällt bis zu 3 m, ohne Schaden**.
