@@ -49,6 +49,7 @@ use city_content::{
 };
 use city_core::rules::Effect;
 use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -123,7 +124,7 @@ pub struct BusinessSchedule {
 // ---------------------------------------------------------------------------
 
 /// Zustand aller Betriebe, nach Konto. Geht in den Zustands-Hash.
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Businesses {
     pub by_account: BTreeMap<AccountId, BusinessState>,
     /// Offene Bestellungen beim Großhandel, nach (Fälligkeit, Betrieb, Ware).
@@ -136,7 +137,7 @@ pub struct Businesses {
 
 /// Eine offene Bestellung beim Großhandel (Entwurf 1.5). Bezahlt wird bei
 /// Lieferung im Tick `due`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PendingDelivery {
     pub due: SimTime,
     pub business: AccountId,
@@ -146,7 +147,7 @@ pub struct PendingDelivery {
 }
 
 /// Zustand eines Betriebs.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BusinessState {
     /// Öffnungsplan je Spieltag (höchstens heute und morgen).
     pub days: BTreeMap<u64, BusinessDay>,
@@ -158,7 +159,7 @@ pub struct BusinessState {
 
 /// Ein gehaltener Arbeitsblock (Entwurf 6.3): Spieltag und Ende vor dem
 /// ersten Halten, für die Freigabe.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hold {
     pub day: u64,
     /// Ende des harten Arbeitsblocks im lebenden Plan vor dem ersten Halten
@@ -167,7 +168,7 @@ pub struct Hold {
 }
 
 /// Öffnungsplan eines Betriebs für einen Spieltag.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BusinessDay {
     pub day: u64,
     /// Kundenfenster je Verkaufsraum mit Phase, nach Beginn sortiert.
@@ -184,7 +185,7 @@ pub struct BusinessDay {
 }
 
 /// Ein Kundenfenster mit seiner Phase.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowState {
     pub window: CustomerWindow,
     pub phase: WindowPhase,
@@ -192,7 +193,7 @@ pub struct WindowState {
 
 /// Phase eines Kundenfensters. Varianten nur anhängen; Hash über
 /// [`WindowPhase::hash_tag`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WindowPhase {
     /// Vor dem Ladenschluss.
     Open,
@@ -214,7 +215,7 @@ impl WindowPhase {
 }
 
 /// Kennzahlen eines Betriebs (Zustand, nur hochzählend).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BusinessCounters {
     /// Abgeschlossene Kundenfenster (Ladenschlüsse).
     pub closings: u64,
@@ -710,16 +711,19 @@ pub(crate) fn staff_changed(world: &mut World, agent: AgentId) {
     refresh_derived(world, now);
 }
 
-/// Nimmt die Betriebe des Viertels auf (nach den Konten in
-/// `populate_district`), baut heute, nach dem Bau-Tick auch morgen, und legt
-/// den Startbestand in die Auslagen (nach Konto und Ware in
-/// Sortiment-Reihenfolge).
-pub(crate) fn add_district(world: &mut World, registry: &Registry, district: &str) {
+/// Trägt die Betriebe des Viertels in den [`BusinessCatalog`] ein und liefert
+/// ihre Konten, sortiert. Allein aus dem Content; das Laden eines Speicherstands
+/// (Notiz 0051) braucht nur diesen Teil.
+pub(crate) fn add_catalog(
+    world: &mut World,
+    registry: &Registry,
+    district: &str,
+) -> Vec<AccountId> {
     let (Some(def), Some(layout)) = (
         registry.district(district),
         registry.district_layout(district),
     ) else {
-        return;
+        return Vec::new();
     };
     let mut added = Vec::new();
     for unit in def.buildings.iter().flat_map(|b| &b.units) {
@@ -765,10 +769,19 @@ pub(crate) fn add_district(world: &mut World, registry: &Registry, district: &st
         );
         added.push(account);
     }
+    added.sort();
+    added
+}
+
+/// Nimmt die Betriebe des Viertels auf (nach den Konten in
+/// `populate_district`), baut heute, nach dem Bau-Tick auch morgen, und legt
+/// den Startbestand in die Auslagen (nach Konto und Ware in
+/// Sortiment-Reihenfolge).
+pub(crate) fn add_district(world: &mut World, registry: &Registry, district: &str) {
+    let added = add_catalog(world, registry, district);
     if added.is_empty() {
         return;
     }
-    added.sort();
     let now = world.resource::<Clock>().now;
     for account in &added {
         world

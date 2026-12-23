@@ -7,6 +7,7 @@ use crate::determinism::StateHasher;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_core::{Intent, IntentValueError, ObjectId, SimTime, TimeScale, Vec3};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
@@ -19,7 +20,7 @@ pub enum IntentError {
 }
 
 /// Noch nicht verarbeitete Intents, sortiert nach (Tick, Eingangsnummer).
-#[derive(Resource, Debug, Default)]
+#[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct IntentQueue {
     pending: BTreeMap<(SimTime, u64), Intent>,
     next_seq: u64,
@@ -61,7 +62,7 @@ impl IntentQueue {
 }
 
 /// Pose des Spieler-Agenten, wie sie der First-Person-Controller meldet.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlayerPose {
     pub position: Vec3,
     pub yaw: f32,
@@ -70,7 +71,7 @@ pub struct PlayerPose {
 
 /// Zustand, der aus Intents entsteht. Gehört zum deterministischen Zustand
 /// (geht in den Hash), weil LOD-Zuweisung und Spieler-Aktionen davon abhängen.
-#[derive(Resource, Clone, Debug, Default, PartialEq)]
+#[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SimInputs {
     pub time_scale: TimeScale,
     pub player_pose: Option<PlayerPose>,

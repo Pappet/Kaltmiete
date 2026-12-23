@@ -1,0 +1,692 @@
+//! Rundreisen durch den Speicherstand in der Simulation. Ganze Szenarien prüft
+//! `city_headless/tests/speicherstand.rs`.
+
+use super::*;
+use crate::business::{BusinessCatalog, BusinessSchedule, CustomerHoursView, WindowPhase};
+use crate::craft::{JobOrigin, OrderRequest, place_order};
+use crate::economy::AccountId;
+use crate::execution::BeginOutcome;
+use crate::maintenance::WearSlots;
+use crate::objects::ObjectsByPlace;
+use crate::population::object_id;
+use crate::tasks::Binding;
+use city_core::{Intent, TimeScale, Vec3};
+use std::path::{Path, PathBuf};
+
+fn content_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")
+}
+
+pub(super) fn mini() -> (Registry, SimWorld) {
+    let registry = Registry::load_dir(content_dir()).unwrap();
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    (registry, sim)
+}
+
+/// Zwei Spieltage mit Ausfällen, dazu ein Agent als Spieler: Danach hat die Welt
+/// jede Komponente gesehen.
+pub(super) fn busy_days(sim: &mut SimWorld) {
+    let player = sim.spawn_agent(AgentId(1));
+    sim.world_mut().entity_mut(player).insert(PlayerControlled);
+    for key in ["a_flat_1_radiator", "a_flat_1_faucet", "b_flat_5_bed_1"] {
+        assert!(sim.fail_object_for_test(object_id("mini", key)));
+    }
+    sim.run_until(SimTime::at(2, 0, 0), true);
+    // Fragt auch nach Körpern, die ohne Navigation nie entstehen.
+    sim.state_hash();
+}
+
+fn bytes(sim: &SimWorld) -> Vec<u8> {
+    rmp_serde::to_vec_named(&sim.snapshot()).unwrap()
+}
+
+/// Schreibt und liest den Stand als Bytes.
+fn round_trip(sim: &SimWorld) -> SimState {
+    rmp_serde::from_slice(&bytes(sim)).unwrap()
+}
+
+fn reload(sim: &SimWorld, registry: &Registry) -> SimWorld {
+    let (loaded, report) = SimWorld::restore(round_trip(sim), registry, None).unwrap();
+    assert_eq!(report, LoadReport::default());
+    loaded
+}
+
+/// Alles Abgeleitete ist gleich, soweit es nicht an [`Entity`] hängt; dort
+/// zählen die stabilen IDs. Die Bytes sehen davon nichts.
+fn same_indexes(a: &SimWorld, b: &SimWorld) {
+    fn same<R: Resource + PartialEq + std::fmt::Debug>(a: &World, b: &World) {
+        assert_eq!(a.resource::<R>(), b.resource::<R>());
+    }
+    fn same_text<R: Resource + std::fmt::Debug>(a: &World, b: &World) {
+        let [a, b] = [a, b].map(|w| format!("{:?}", w.resource::<R>()));
+        assert_eq!(a, b);
+    }
+    let (a, b) = (a.world(), b.world());
+    same::<Reservations>(a, b);
+    same::<Queues>(a, b);
+    same::<Joints>(a, b);
+    same::<Calls>(a, b);
+    same::<Items>(a, b);
+    same::<Defects>(a, b);
+    same::<CraftJobs>(a, b);
+    same::<CraftCatalog>(a, b);
+    same::<UnitIndex>(a, b);
+    same::<OwnerPolicies>(a, b);
+    same::<WearSlots>(a, b);
+    same::<BusinessStaff>(a, b);
+    same::<BusinessSchedule>(a, b);
+    same::<Businesses>(a, b);
+    same::<IntentQueue>(a, b);
+    same_text::<Households>(a, b);
+    same_text::<BusinessCatalog>(a, b);
+    same_text::<CustomerHoursView>(a, b);
+    same_text::<OwnerDirectory>(a, b);
+    same_text::<AccountDirectory>(a, b);
+    same_text::<InteractionSchedule>(a, b);
+    same_text::<DayPlanTracker>(a, b);
+    same_text::<FullCount>(a, b);
+    let climate = |w: &World| {
+        let climate = w.resource::<RoomClimate>();
+        (climate.apartments().clone(), climate.heater_ids())
+    };
+    assert_eq!(climate(a), climate(b));
+    let by_place = |w: &World| -> Vec<(PlaceId, ObjectId)> {
+        let index = &w.resource::<ObjectsByPlace>().0;
+        let flat = index
+            .iter()
+            .flat_map(|(&p, os)| os.iter().map(move |o| (p, o.0)));
+        flat.collect()
+    };
+    assert_eq!(by_place(a), by_place(b));
+}
+
+/// Nach dem Laden sind Hash, Bytes und alle Indizes gleich, zu jeder halben
+/// Stunde eines Tages mit Ausfällen, und der Weiterlauf bleibt bitgleich.
+#[test]
+fn reload_changes_nothing() {
+    let (registry, mut sim) = mini();
+    let player = sim.spawn_agent(AgentId(1));
+    sim.world_mut().entity_mut(player).insert(PlayerControlled);
+    for key in ["a_flat_1_radiator", "a_flat_1_faucet", "b_flat_5_bed_1"] {
+        assert!(sim.fail_object_for_test(object_id("mini", key)));
+    }
+    let mut loaded = reload(&sim, &registry);
+    for step in 1..=48 {
+        // Krumme Ticks, nie auf einem periodischen Takt.
+        let t = SimTime(step * 3_607);
+        sim.run_until(t, true);
+        loaded.run_until(t, step % 4 == 0);
+        assert_eq!(loaded.state_hash(), sim.state_hash(), "{t}");
+        assert!(bytes(&loaded) == bytes(&sim), "Bytes bei {t}");
+        loaded = reload(&sim, &registry);
+        assert_eq!(loaded.state_hash(), sim.state_hash(), "{t}");
+        assert!(
+            bytes(&loaded) == bytes(&sim),
+            "Bytes nach dem Laden bei {t}"
+        );
+        same_indexes(&sim, &loaded);
+    }
+}
+
+/// Zustand, den kein Szenario setzt: Pose, gesammelte Wahl des Spielers, Sperren,
+/// anstehende Intents und ihre Reihenfolge, Ortswissen, ausgesetzte Lieferungen.
+#[test]
+fn rare_state_survives() {
+    let (registry, mut sim) = mini();
+    let pose = |yaw| Intent::PlayerPose {
+        position: Vec3::new(12.5, 1.65, -7.25),
+        yaw,
+        pitch: -12.5,
+    };
+    let choose = Intent::ChooseInteraction {
+        object: object_id("mini", "a_flat_1_tv"),
+        interaction: "tv.watch".into(),
+    };
+    sim.push_intent(SimTime(3), pose(90.0)).unwrap();
+    sim.push_intent(SimTime(3), choose).unwrap();
+    let hall = sim.world().resource::<PlaceIndex>().place_id("a_stairs_0");
+    sim.set_place_locked(hall.unwrap(), true);
+    let bakery = AccountId::business("mini", "bakery");
+    sim.world_mut()
+        .resource_mut::<Businesses>()
+        .suspend_deliveries_for_test(&bakery, "bread", true);
+    let order = crate::economy::StandingOrder {
+        from: bakery,
+        to: crate::economy::Party::OutsideWorld(city_core::FlowCategory::Utilities),
+        amount: city_core::Money(1_234),
+    };
+    sim.world_mut()
+        .resource_mut::<StandingOrders>()
+        .0
+        .insert("strom".into(), order);
+    sim.run_until(SimTime(10), true);
+    // Zwei Intents im selben Tick: Der spätere gilt.
+    let later = SimTime(5_000);
+    sim.push_intent(later, pose(10.0)).unwrap();
+
+    let mut loaded = reload(&sim, &registry);
+    assert_eq!(loaded.inputs(), sim.inputs());
+    assert_eq!(loaded.inputs().pending_choices.len(), 1);
+    for sim in [&mut sim, &mut loaded] {
+        sim.push_intent(later, pose(20.0)).unwrap();
+        sim.push_intent(later, Intent::SetTimeScale(TimeScale::X5))
+            .unwrap();
+        sim.run_until(SimTime::at(7, 9, 0), true);
+        assert_eq!(sim.inputs().player_pose.unwrap().yaw, 20.0);
+    }
+    same_indexes(&sim, &loaded);
+    assert_eq!(loaded.state_hash(), sim.state_hash());
+    assert!(bytes(&loaded) == bytes(&sim));
+}
+
+/// Lagen, die in den Szenarien nicht vorkommen: Kundschaft über den
+/// Ladenschluss hinaus, ein abgelehnter Ruf und ein `Wait`-Schritt.
+#[test]
+fn forced_situations() {
+    let (registry, mut sim) = mini();
+    let check = |sim: &SimWorld, name: &str, hours: u64| {
+        let mut straight = reload(sim, &registry);
+        same_indexes(sim, &straight);
+        assert!(bytes(&straight) == bytes(sim), "{name}");
+        let mut twice = reload(&straight, &registry);
+        straight.run_until(sim.now() + 40, false);
+        for step in 1..=hours * 4 {
+            let t = sim.now() + 40 + step * 1_799;
+            straight.run_until(t, true);
+            twice.run_until(t, step % 2 == 0);
+            assert!(bytes(&twice) == bytes(&straight), "{name}, {t}");
+            twice = reload(&twice, &registry);
+        }
+    };
+
+    // Ruf ablehnen, solange die Kundschaft wartet.
+    let (key, recipient) = run_until_found(&mut sim, |world| {
+        let mut calls = world.resource::<Calls>().iter();
+        calls.find_map(|(key, call)| Some((key.clone(), call.recipient?)))
+    });
+    let world = sim.world_mut();
+    let entity = world.resource::<AgentIndex>().0[&recipient];
+    crate::events::decline(world, recipient, entity, &key);
+    crate::queues::settle_queues(world);
+    let calls = sim.world().resource::<Calls>();
+    assert!(
+        calls
+            .get(&key)
+            .is_some_and(|c| c.declined.contains(&recipient))
+    );
+    check(&sim, "Ruf abgelehnt", 6);
+
+    // Das offene Fenster des Ladens endet mitten in einer Bedienung.
+    let counter = run_until_found(&mut sim, |world| {
+        let mut joints = world.resource::<Joints>().iter();
+        joints.find_map(|(key, joint)| joint.ends_at.map(|_| key.object))
+    });
+    let now = sim.now();
+    let world = sim.world_mut();
+    let entity = world.resource::<ObjectIndex>().0[&counter];
+    let place = world.get::<SmartObject>(entity).unwrap().place;
+    let mut businesses = world.resource_mut::<Businesses>();
+    let days = businesses
+        .by_account
+        .values_mut()
+        .flat_map(|b| b.days.values_mut());
+    let mut windows = days.filter_map(|d| d.windows.get_mut(&place)).flatten();
+    let window = windows
+        .find(|w| w.window.opens < now && now < w.window.last_entry)
+        .expect("der Laden ist offen");
+    window.window.last_entry = now;
+    window.window.closes = now + 1;
+    crate::business::refresh_derived(world, now);
+    sim.run_until(now + 2, false);
+    let closing = |sim: &SimWorld| {
+        let businesses = sim.world().resource::<Businesses>();
+        let days = businesses.by_account.values().flat_map(|b| b.days.values());
+        let mut windows = days.flat_map(|d| d.windows.values().flatten());
+        windows.any(|w| w.phase == WindowPhase::Closing)
+    };
+    assert!(closing(&sim));
+    check(&sim, "Ladenschluss", 30);
+
+    // Ein Bewohner lässt sein Bett reparieren und wartet darauf.
+    let bed = object_id("mini", "b_flat_5_bed_1");
+    let owner = {
+        let households = &sim.world().resource::<Households>().0;
+        let mut homes = households.values();
+        homes.find(|h| h.unit == "b_flat_5").unwrap().members[0]
+    };
+    assert!(sim.fail_object_for_test(bed));
+    let until = sim.now() + SimTime::TICKS_PER_DAY;
+    let entity = sim.world().resource::<AgentIndex>().0[&owner];
+    let home = {
+        let world = sim.world();
+        world.resource::<Households>().0[&world.get::<HouseholdMember>(entity).unwrap().0].home
+    };
+    assert!(sim.park_agent_for_test(owner, home, until));
+    let world = sim.world_mut();
+    let access = crate::ai::agent_access(world, entity);
+    let choice = crate::execution::TaskChoice {
+        task_id: "defect.order_repair".into(),
+        bindings: BTreeMap::from([("object".to_owned(), Binding::Object(bed))]),
+        first_target: None,
+    };
+    let BeginOutcome::Waiting { until } =
+        crate::execution::begin_task(world, owner, entity, choice, &access)
+    else {
+        panic!("wartet nicht");
+    };
+    let poll = SimTime(
+        sim.now()
+            .ticks()
+            .next_multiple_of(SimTime::TICKS_PER_MINUTE)
+            + 1,
+    );
+    crate::execution::schedule_wake(sim.world_mut(), owner, entity, poll.min(until));
+    assert!(sim.craft_jobs().for_object(bed).is_some());
+    check(&sim, "Warten", 40);
+}
+
+/// Ein Agent weniger, auch der einzige Handwerker: Personal und Melder folgen
+/// nicht mehr aus dem jetzigen Stand.
+#[test]
+fn moved_out_residents_stay_gone() {
+    let (registry, mut sim) = mini();
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    let role = |world: &World, name: &str| -> AgentId {
+        let index = &world.resource::<AgentIndex>().0;
+        let mut ids = index.iter();
+        *ids.find(|&(_, &e)| world.get::<Role>(e).is_some_and(|r| r.role_id == name))
+            .unwrap()
+            .0
+    };
+    let craft = sim.world().resource::<CraftCatalog>().role.clone();
+    for name in [craft.as_str(), "baker"] {
+        let id = role(sim.world(), name);
+        assert!(sim.despawn_agent(id));
+    }
+    let mut loaded = reload(&sim, &registry);
+    same_indexes(&sim, &loaded);
+    for sim in [&mut sim, &mut loaded] {
+        sim.run_until(SimTime::at(1, 12, 0), true);
+    }
+    same_indexes(&sim, &loaded);
+    assert!(bytes(&loaded) == bytes(&sim));
+}
+
+/// Der Stand nennt keine Orte über ihre Nummer: Mit einem Viertel davor
+/// verschieben sich alle, der Verlauf bleibt derselbe.
+#[test]
+fn shifted_places_are_translated() {
+    let (registry, mut sim) = mini();
+    let shifted = edited("shift", |file, text| {
+        if file != "districts/mini.ron" {
+            return vec![(file.to_owned(), text)];
+        }
+        // Dieselben Orte noch einmal unter einem Namen, der vorn einsortiert.
+        let other = text.replacen("id: \"mini\"", "id: \"aaa\"", 1);
+        vec![
+            (file.to_owned(), text),
+            ("districts/aaa.ron".to_owned(), other),
+        ]
+    });
+    let place = |registry: &Registry| {
+        let layout = registry.district_layout("mini").unwrap();
+        layout.place_id("bakery_shop").unwrap()
+    };
+    assert_ne!(place(&registry), place(&shifted));
+
+    // Mitten am Vormittag, damit Reisen, Fenster und Aufträge offen sind.
+    assert!(sim.fail_object_for_test(object_id("mini", "b_flat_5_bed_1")));
+    sim.set_place_locked(place(&registry), false);
+    let locked = registry
+        .district_layout("mini")
+        .unwrap()
+        .place_id("a_cellar");
+    sim.set_place_locked(locked.unwrap(), true);
+    for hour in [7, 10, 16] {
+        sim.run_until(SimTime::at(0, hour, 7) + 11, true);
+        let (mut moved, report) = SimWorld::restore(round_trip(&sim), &shifted, None).unwrap();
+        assert_eq!(report, LoadReport::default());
+        // Einen Tag in der verschobenen Welt, dann zurück.
+        let mut straight = reload(&sim, &registry);
+        let later = sim.now() + SimTime::TICKS_PER_DAY;
+        moved.run_until(later, true);
+        straight.run_until(later, true);
+        let (mut back, _) = SimWorld::restore(round_trip(&moved), &registry, None).unwrap();
+        assert_eq!(back.state_hash(), straight.state_hash(), "ab {hour} Uhr");
+        assert!(bytes(&back) == bytes(&straight), "ab {hour} Uhr");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Geänderter Content
+// ---------------------------------------------------------------------------
+
+/// Lädt den Content mit Änderungen: `edit` bekommt jede Datei (relativer Pfad,
+/// Text) und liefert, was stattdessen dort steht.
+fn edited(name: &str, edit: impl Fn(&str, String) -> Vec<(String, String)>) -> Registry {
+    let name = format!("kaltmiete-save-{}-{name}", std::process::id());
+    let dir = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("districts")).unwrap();
+    for sub in ["", "districts/"] {
+        for entry in std::fs::read_dir(content_dir().join(sub)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "ron") {
+                continue;
+            }
+            let file = format!("{sub}{}", path.file_name().unwrap().to_str().unwrap());
+            for (file, text) in edit(&file, std::fs::read_to_string(&path).unwrap()) {
+                std::fs::write(dir.join(file), text).unwrap();
+            }
+        }
+    }
+    let registry = Registry::load_dir(&dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    registry.unwrap()
+}
+
+/// Content mit einer Ersetzung in `file`.
+fn replaced(name: &str, file: &str, from: &str, to: &str) -> Registry {
+    edited(name, |f, text| {
+        let text = if f == file {
+            assert_eq!(text.matches(from).count(), 1, "`{from}` in {file}");
+            text.replace(from, to)
+        } else {
+            text
+        };
+        vec![(f.to_owned(), text)]
+    })
+}
+
+/// Zeile des platzierten Objekts `key` in `mini.ron`.
+fn placement(key: &str) -> String {
+    let text = std::fs::read_to_string(content_dir().join("districts/mini.ron")).unwrap();
+    let start = format!("PlacedObjectDef(id: \"{key}\",");
+    text.lines()
+        .find(|l| l.trim().starts_with(&start))
+        .unwrap_or_else(|| panic!("{key} steht in einer Zeile"))
+        .to_owned()
+}
+
+/// Content ohne das Objekt `key`, bzw. mit `instead` an seiner Stelle.
+fn without(name: &str, key: &str, instead: &str) -> Registry {
+    replaced(name, "districts/mini.ron", &placement(key), instead)
+}
+
+/// Kein Verweis auf `object` steht mehr im Stand, außer in Behobenem.
+fn assert_unreferenced(sim: &SimWorld, object: ObjectId) {
+    let mut state = sim.snapshot();
+    state.defects.closed.clear();
+    let text = format!("{state:?}");
+    let id = format!("ObjectId({})", object.raw());
+    let at = text.find(&id);
+    assert!(
+        at.is_none(),
+        "{}",
+        &text[at.unwrap().saturating_sub(300)..][..600]
+    );
+}
+
+/// Läuft nach einer Korrektur zwei Tage ohne verletzte Invariante (Debug-Build)
+/// und mit und ohne Ereignissprung gleich.
+fn runs_on(sim: &SimWorld, registry: &Registry) {
+    let [mut fast, mut full] = [reload(sim, registry), reload(sim, registry)];
+    same_indexes(sim, &fast);
+    let until = sim.now() + 3 * SimTime::TICKS_PER_HOUR;
+    fast.run_until(until, true);
+    full.run_until(until, false);
+    assert_eq!(fast.state_hash(), full.state_hash());
+    fast.run_until(until + 2 * SimTime::TICKS_PER_DAY, true);
+}
+
+fn removed(report: &LoadReport) -> Vec<ObjectId> {
+    let removed = report.corrections.iter().filter_map(|c| match c {
+        Correction::ObjectRemoved { object, .. } => Some(*object),
+        _ => None,
+    });
+    removed.collect()
+}
+
+fn aborted(report: &LoadReport) -> Vec<AgentId> {
+    let aborted = report.corrections.iter().filter_map(|c| match c {
+        Correction::TaskAborted { agent, .. } => Some(*agent),
+        _ => None,
+    });
+    aborted.collect()
+}
+
+/// Das Bett eines Schlafenden fehlt: Er bricht ab, ohne Malus; Defekt und
+/// Auftrag am Bett enden ohne Kosten.
+#[test]
+fn missing_bed_wakes_the_sleeper() {
+    let (_, mut sim) = mini();
+    sim.run_until(SimTime::at(1, 1, 0) + 5, true);
+    let (sleeper, bed) = {
+        let world = sim.world();
+        let agents = world.resource::<AgentIndex>().0.iter();
+        let mut sleeping = agents.filter_map(|(&id, &entity)| {
+            let active = world.get::<ActiveInteraction>(entity)?;
+            (active.interaction_id == "bed.sleep").then_some((id, active.object_id))
+        });
+        sleeping.next().expect("nachts schläft jemand")
+    };
+    let layout_key = {
+        let registry = Registry::load_dir(content_dir()).unwrap();
+        let layout = registry.district_layout("mini").unwrap();
+        let mut objects = layout.placed_objects().iter();
+        let found = objects.find(|o| object_id("mini", &o.key) == bed);
+        found.unwrap().key.clone()
+    };
+    // Defekt mit Auftrag, während er noch liegt.
+    assert!(sim.fail_object_for_test(bed));
+    let now = sim.now();
+    let payer = sim.defects().open_at(bed).unwrap().owner.clone().unwrap();
+    let request = OrderRequest {
+        object: bed,
+        payer: payer.clone(),
+        origin: JobOrigin::OwnerPolicy,
+        defect: sim.defects().open_at(bed).map(|d| d.id),
+    };
+    place_order(sim.world_mut(), request, now).unwrap();
+    let balance = sim.ledger().balance(&payer);
+
+    let registry = without("bed", &layout_key, "");
+    let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
+    assert_eq!(removed(&report), [bed]);
+    assert_eq!(aborted(&report), [sleeper]);
+    assert_unreferenced(&loaded, bed);
+    assert_eq!(loaded.ledger().balance(&payer), balance);
+    assert_eq!(loaded.craft_jobs().counters.stale_cancelled, 1);
+    let entity = loaded.world().resource::<AgentIndex>().0[&sleeper];
+    let penalties = loaded.world().get::<TaskPenalties>(entity);
+    assert!(penalties.is_none_or(|p| !p.active("bed.sleep", now)));
+    runs_on(&loaded, &registry);
+}
+
+/// Erster Tick ab Tag 0, an dem `found` etwas findet, im Schritt von 1 s.
+fn run_until_found<T>(sim: &mut SimWorld, found: impl Fn(&World) -> Option<T>) -> T {
+    let end = SimTime::at(2, 0, 0);
+    while sim.now() < end {
+        if let Some(value) = found(sim.world()) {
+            return value;
+        }
+        sim.run_until(sim.now() + 2, true);
+    }
+    panic!("in zwei Tagen nicht vorgekommen");
+}
+
+fn keys() -> BTreeMap<ObjectId, String> {
+    let registry = Registry::load_dir(content_dir()).unwrap();
+    let layout = registry.district_layout("mini").unwrap();
+    let objects = layout.placed_objects().iter();
+    objects
+        .map(|o| (object_id("mini", &o.key), o.key.clone()))
+        .collect()
+}
+
+/// Theke, Schlange oder Auslage fehlen, während jemand ansteht, bedient wird
+/// oder unbezahlte Ware trägt. Dieselbe ID kommt einmal mit anderem Typ zurück.
+#[test]
+fn missing_shop_furniture_with_customers() {
+    let (_, mut sim) = mini();
+    let keys = keys();
+    let mut cases = Vec::new();
+    // In der Schlange, mit laufender Bedienung.
+    let (queue, counter) = run_until_found(&mut sim, |world| {
+        let (queue, _) = world.resource::<Queues>().iter().next()?;
+        let (key, _) = world.resource::<Joints>().iter().next()?;
+        Some((queue, key.object))
+    });
+    cases.push(("queue", round_trip(&sim), queue));
+    cases.push(("counter", round_trip(&sim), counter));
+    // Ein offener Ruf an das Personal.
+    let called = run_until_found(&mut sim, |world| {
+        let (key, _) = world.resource::<Calls>().iter().next()?;
+        Some(key.object)
+    });
+    cases.push(("call", round_trip(&sim), called));
+    // Unbezahlte Ware auf dem Weg zur Kasse.
+    let display = run_until_found(&mut sim, |world| {
+        let mut items = world.resource::<Items>().iter();
+        items.find_map(|(_, item)| match item.status {
+            crate::goods::ItemStatus::Unpaid { display } => Some(display),
+            crate::goods::ItemStatus::Owned => None,
+        })
+    });
+    cases.push(("display", round_trip(&sim), display));
+
+    for (name, state, object) in cases {
+        let key = &keys[&object];
+        let bench = format!("PlacedObjectDef(id: \"{key}\", object_type: \"tv\"),");
+        for (kind, instead) in [("weg", ""), ("tv", bench.as_str())] {
+            let registry = without(&format!("{name}-{kind}"), key, instead);
+            let (loaded, report) = SimWorld::restore(state.clone(), &registry, None).unwrap();
+            assert_eq!(removed(&report), [object], "{name} {kind}");
+            assert!(
+                !aborted(&report).is_empty() || name == "call",
+                "{name} {kind}"
+            );
+            if kind == "weg" {
+                assert_unreferenced(&loaded, object);
+            } else {
+                let added = report.corrections.iter().any(
+                    |c| matches!(c, Correction::ObjectAdded { object: o, .. } if *o == object),
+                );
+                assert!(added, "{name}");
+            }
+            let held = loaded.world().resource::<Items>().in_object(object);
+            assert_eq!(held.count(), 0, "{name} {kind}");
+            for good in registry.goods.keys() {
+                let items = loaded.world().resource::<Items>();
+                assert_eq!(items.conservation_gap(good), 0, "{name} {kind}: {good}");
+            }
+            runs_on(&loaded, &registry);
+        }
+    }
+}
+
+/// Neue Möbel stehen nach dem Laden da; ein ab Start kaputtes hat seinen Defekt.
+#[test]
+fn new_furniture_appears() {
+    let (_, mut sim) = mini();
+    sim.run_until(SimTime::at(0, 12, 0), true);
+    let line = placement("a_flat_1_radiator");
+    let more = format!(
+        "{line}\nPlacedObjectDef(id: \"neu\", object_type: \"radiator\", broken: Some(true)),"
+    );
+    let registry = without("new", "a_flat_1_radiator", &more);
+    let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
+    let id = object_id("mini", "neu");
+    assert!(matches!(
+        report.corrections.as_slice(),
+        [Correction::ObjectAdded { object, .. }] if *object == id
+    ));
+    assert!(loaded.defects().open_at(id).is_some());
+    runs_on(&loaded, &registry);
+}
+
+/// Eine geänderte Interaktion bricht genau die ab, die sie gerade nutzen; eine
+/// Änderung an etwas Unbenutztem niemanden.
+#[test]
+fn changed_definitions_abort_their_users() {
+    let (_, mut sim) = mini();
+    sim.run_until(SimTime::at(1, 1, 0) + 5, true);
+    let sleepers: Vec<AgentId> = {
+        let world = sim.world();
+        let agents = world.resource::<AgentIndex>().0.iter();
+        let sleeping = agents.filter(|&(_, &e)| {
+            world
+                .get::<CurrentTask>(e)
+                .is_some_and(|t| t.task_id == "bed.sleep")
+        });
+        sleeping.map(|(&id, _)| id).collect()
+    };
+    assert!(sleepers.len() > 5);
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    registry.interactions.get_mut("bed.sleep").unwrap().name = "Schlummern".into();
+    let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
+    assert_eq!(aborted(&report), sleepers);
+    assert_eq!(report.corrections.len(), sleepers.len());
+    runs_on(&loaded, &registry);
+
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    registry.interactions.get_mut("tv.watch").unwrap().name = "Glotzen".into();
+    let (_, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
+    assert_eq!(report, LoadReport::default());
+}
+
+/// Was das Laden nicht richten kann, nennt der Fehler beim Namen.
+#[test]
+fn other_changes_are_refused_by_name() {
+    let (registry, sim) = mini();
+    let state = round_trip(&sim);
+    let fresh = || Registry::load_dir(content_dir()).unwrap();
+    let refusal = |edit: &dyn Fn(&mut Registry)| {
+        let mut registry = fresh();
+        edit(&mut registry);
+        match SimWorld::restore(state.clone(), &registry, None) {
+            Err(RestoreError::Content(problems)) => problems.join("\n"),
+            Err(other) => panic!("{other}"),
+            Ok(_) => panic!("geladen"),
+        }
+    };
+    let role = refusal(&|r| drop(r.roles.remove("baker")));
+    assert_eq!(role, "Rolle `baker` fehlt");
+    let good = refusal(&|r| drop(r.goods.remove("bread")));
+    assert_eq!(good, "Ware `bread` fehlt");
+    let need = refusal(&|r| drop(r.needs.remove("fun")));
+    assert_eq!(need, "Bedürfnis `fun` fehlt im Content");
+
+    // Ein umbenannter Ort, den Bewohner kennen.
+    let renamed = edited("rename", |file, text| {
+        vec![(
+            file.to_owned(),
+            text.replace("\"bakery_shop\"", "\"laden\""),
+        )]
+    });
+    let Err(RestoreError::Content(problems)) = SimWorld::restore(state.clone(), &renamed, None)
+    else {
+        panic!("geladen");
+    };
+    assert_eq!(problems, ["Ort `mini/bakery_shop` fehlt"]);
+
+    let mut unknown = state;
+    unknown.districts = vec!["nirgends".into()];
+    let error = SimWorld::restore(unknown, &registry, None).err().unwrap();
+    assert!(
+        error.to_string().contains("Viertel `nirgends` fehlt"),
+        "{error}"
+    );
+}
+
+/// Ein Stand, der sich selbst widerspricht, ist ein Fehler und kein Absturz.
+#[test]
+fn contradictions_are_errors() {
+    let (registry, mut sim) = mini();
+    sim.run_until(SimTime::at(1, 1, 0), true);
+    let mut state = round_trip(&sim);
+    state.objects.clear();
+    let error = SimWorld::restore(state, &registry, None).err().unwrap();
+    assert!(matches!(error, RestoreError::Corrupt(_)), "{error}");
+}

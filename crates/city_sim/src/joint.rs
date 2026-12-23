@@ -31,6 +31,7 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{ExecutionMode, QueueBalance, Registry};
 use city_core::{AgentId, ObjectId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Regeln für Warteschlangen und Mehrpersonen-Interaktionen aus
@@ -50,14 +51,14 @@ impl QueueRules {
 }
 
 /// Schlüssel eines Joints: Objekt und Interaktion.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct JointKey {
     pub object: ObjectId,
     pub interaction: String,
 }
 
 /// Ein Mitglied eines Joints.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JointMember {
     pub agent: AgentId,
     /// Ausführungsmodus je Akteur (M4: Der Spieler spielt nur seinen Anteil).
@@ -66,7 +67,7 @@ pub struct JointMember {
 }
 
 /// Offene oder laufende Mehrpersonen-Interaktion an einem Objekt.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Joint {
     /// Slot → Mitglied.
     pub members: BTreeMap<String, JointMember>,
@@ -95,6 +96,24 @@ pub struct Joints {
 }
 
 impl Joints {
+    /// Für den Speicherstand (Notiz 0051), ohne den Index.
+    pub(crate) fn saved(&self) -> BTreeMap<JointKey, Joint> {
+        let Self {
+            by_key,
+            by_agent: _,
+        } = self;
+        by_key.clone()
+    }
+
+    /// Umkehrung von [`Self::saved`].
+    pub(crate) fn restored(by_key: BTreeMap<JointKey, Joint>) -> Self {
+        let by_agent = by_key
+            .iter()
+            .flat_map(|(key, joint)| joint.members.values().map(|m| (m.agent, key.clone())))
+            .collect();
+        Self { by_key, by_agent }
+    }
+
     pub fn get(&self, key: &JointKey) -> Option<&Joint> {
         self.by_key.get(key)
     }

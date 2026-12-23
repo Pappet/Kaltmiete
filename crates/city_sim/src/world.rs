@@ -75,6 +75,12 @@ pub enum SimSet {
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct WorldSeed(pub u64);
 
+/// Bevölkerte Viertel in der Reihenfolge des Bevölkerns. Nur für den
+/// Speicherstand (Notiz 0051): Das Laden baut daraus, was vom Content abhängt.
+/// Nicht im Hash.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Districts(pub Vec<String>);
+
 /// Die Simulationswelt: ECS-Welt plus feste Systemreihenfolge.
 pub struct SimWorld {
     world: World,
@@ -90,6 +96,7 @@ impl SimWorld {
         let mut world = World::new();
         world.insert_resource(Clock::default());
         world.insert_resource(WorldSeed(seed));
+        world.insert_resource(Districts::default());
         world.insert_resource(IntentQueue::default());
         world.insert_resource(SimInputs::default());
         world.insert_resource(WakeQueue::default());
@@ -248,11 +255,15 @@ impl SimWorld {
         self.world.resource::<Clock>().now
     }
 
+    /// Welt-Seed.
+    pub fn seed(&self) -> u64 {
+        self.world.resource::<WorldSeed>().0
+    }
+
     pub fn world(&self) -> &World {
         &self.world
     }
 
-    #[cfg(test)]
     pub(crate) fn world_mut(&mut self) -> &mut World {
         &mut self.world
     }
@@ -840,23 +851,26 @@ impl SimWorld {
             .is_some();
         let rng = (can_fail && owned).then(|| object_rng(self.world.resource::<WorldSeed>().0, id));
         let state = ObjectState::new(&def, start, rng);
-        let heating = def.tags.iter().any(|t| t == city_content::HEATING_TAG);
+        let type_id = def.id;
+        Ok(self.insert_object(SmartObject { id, type_id, place }, state))
+    }
+
+    /// Stellt ein Objekt mit fertigem Zustand auf und trägt es in alle Indizes
+    /// ein (Spawn und Laden eines Speicherstands).
+    pub(crate) fn insert_object(&mut self, object: SmartObject, state: ObjectState) -> Entity {
+        let SmartObject { id, place, .. } = object;
+        let heating = self
+            .world
+            .resource::<ObjectCatalog>()
+            .objects
+            .get(&object.type_id)
+            .is_some_and(|def| def.tags.iter().any(|t| t == city_content::HEATING_TAG));
         let wears = self
             .world
             .resource::<crate::maintenance::WearCatalog>()
             .0
-            .contains_key(type_id);
-        let entity = self
-            .world
-            .spawn((
-                SmartObject {
-                    id,
-                    type_id: def.id,
-                    place,
-                },
-                state,
-            ))
-            .id();
+            .contains_key(&object.type_id);
+        let entity = self.world.spawn((object, state)).id();
         self.world
             .resource_mut::<ObjectIndex>()
             .0
@@ -874,7 +888,7 @@ impl SimWorld {
                 .resource_mut::<crate::maintenance::WearSlots>()
                 .insert(id);
         }
-        Ok(entity)
+        entity
     }
 
     /// Stellt die Möbel des Viertels `district` auf und erzeugt aus der
@@ -1067,6 +1081,10 @@ impl SimWorld {
                 crate::maintenance::FailureOrigin::Start,
             );
         }
+        self.world
+            .resource_mut::<Districts>()
+            .0
+            .push(district.to_owned());
         settle_queues(&mut self.world);
         Ok(summary)
     }

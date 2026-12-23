@@ -96,6 +96,8 @@ pub(crate) struct Nav {
     meshes: BTreeMap<TileId, NavMeshData>,
     place_by_tile: BTreeMap<TileId, PlaceId>,
     slot_by_object: BTreeMap<(ObjectId, String), u32>,
+    /// Prüfsumme der Geometrie, siehe [`Nav::fingerprint`].
+    fingerprint: u64,
 }
 
 /// Ab dieser Höhe über dem Antritt steht ein Körper auf der Treppe. Darunter
@@ -224,13 +226,21 @@ impl Nav {
                 ((object, s.slot.clone()), i)
             })
             .collect();
+        let fingerprint = crate::determinism::fingerprint(&geometry);
         Ok(Self {
             backend,
+            fingerprint,
             geometry,
             meshes,
             place_by_tile,
             slot_by_object,
         })
+    }
+
+    /// Prüfsumme der Geometrie. Körper nennen Kacheln und Slots mit Nummern, die
+    /// nur bei gleicher Prüfsumme dasselbe bedeuten (Speicherstand, Notiz 0051).
+    pub(crate) fn fingerprint(&self) -> u64 {
+        self.fingerprint
     }
 
     fn slot(&self, slot: u32) -> &NavSlot {
