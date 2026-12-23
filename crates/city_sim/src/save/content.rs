@@ -271,7 +271,7 @@ fn bound_objects<'a>(
 fn definition(world: &World, key: &str) -> Option<u64> {
     let catalog = world.resource::<ObjectCatalog>();
     if let Some(id) = key.strip_prefix("typ:") {
-        return catalog.objects.get(id).map(|def| fingerprint(def));
+        return catalog.objects.get(id).map(fingerprint);
     }
     let id = key.strip_prefix("task:")?;
     let task = world.resource::<TaskCatalog>().tasks.get(id);
