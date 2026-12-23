@@ -145,12 +145,11 @@ auch im Aufnahme-Bild erscheinen; kein egui im Spiel. Beschriftung
 „Vorname · Tätigkeit“ (bei doppeltem Vornamen „Peter S.“) bis 40 m Abstand
 (statt 30 m, damit die Übersicht über die Straße noch Namen zeigt), verdeckt durch die gezeigten Graubox-Teile
 (Strahl zum Kopf gegen die Boxen), sich überlappende Schilder stapeln nach
-oben. Das Overlay oben links zeigt Wochentag, Uhrzeit, Zeitfaktor, Schnitt,
-Zähler (sichtbar, unterwegs, Außenwelt) und Tick; „sichtbar“ zählt
-alle Kapseln im Viertel, auch die über dem Schnitt. Darunter steht die Bildrate
-der letzten zehn Sekunden (seit #124 in einer zweiten Zeile, siehe
-`docs/compat.md`). Im Aufnahme-Modus steht
-die Uhr mit Sekunden im Overlay, die zweite Zeile fehlt. Schrift ist Hack aus
+oben. Oben links stehen Wochentag, Uhrzeit, Zeitfaktor und Schnitt, oben rechts
+auf Tastendruck Bildrate, Zähler (sichtbar, unterwegs, Außenwelt) und Tick;
+„sichtbar“ zählt alle Kapseln im Viertel, auch die über dem Schnitt. Aufteilung
+und Tasten: `docs/compat.md`, „Anzeige“. Im Aufnahme-Modus zeigt die Uhr
+Sekunden, die Bildrate fehlt. Schrift ist Hack aus
 `epaint_default_fonts` (schon im Lockfile über egui), weil die eingebaute
 Schrift von Bevy nur ASCII kann.
 

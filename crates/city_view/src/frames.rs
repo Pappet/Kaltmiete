@@ -59,8 +59,8 @@ impl FrameTimes {
         if n == 0 {
             return None;
         }
-        // Nach vorn kommen die langsamsten 1 %, unsortiert; das Overlay rechnet
-        // das im laufenden Spiel.
+        // Nach vorn kommen die langsamsten 1 %, unsortiert; das Wertefeld
+        // rechnet das im laufenden Spiel.
         let slow = n / 100;
         slowest.select_nth_unstable_by(slow, |a, b| b.total_cmp(a));
         let worst_ms = slowest[..=slow].iter().copied().fold(0.0, f32::max);
