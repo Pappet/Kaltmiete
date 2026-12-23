@@ -415,7 +415,7 @@ Zu Notiz 0025 und #49-Final:
     zählt nicht in `extension_minutes`. Ob sie gekürzt wird, ist offen.
   - **Halten Spieler das Personal?** Ein Spieler in der Schlange oder an
     der Kasse hält heute das Personal, der Entwurf nahm Spieler aus.
-    Offen; gleicht man an, braucht `close_shop` dieselbe Ausnahme.
+    Entschieden in Notiz 0050: Es bleibt so, und wer ansteht, wird bedient.
   - **`ladenschluss_abbrueche`** zählt Gekehrte, auch Untätige. Der Name
     passt nicht ganz.
   - **`restkunden_max_min`** hat die Auflösung der Haltepunkte (meist
