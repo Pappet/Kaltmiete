@@ -9,8 +9,9 @@
 //! - je Raum und Blickrichtung ein Texel der Lichttextur ([`texel`]). Sie ersetzt das
 //!   Umgebungslicht; Lampen sind keine eigenen Lichtquellen.
 //!
-//! [`LightMode::Fixed`] ist das Arbeitslicht (Taste `T`, `--licht fest`): überall gleich hell, zu jeder Uhrzeit.
-//! Mit ihm sind Messungen und ältere Aufnahmen vergleichbar.
+//! [`LightMode::Fixed`] ist das Arbeitslicht (Taste `T`, `--licht fest`): überall
+//! gleich hell, zu jeder Uhrzeit. Mit ihm sind Messungen und ältere Aufnahmen
+//! vergleichbar. Bei „Max“ gilt es immer ([`ShownLight`]).
 //!
 //! Nur Ansicht: Die Simulation liest nichts davon. Alle Farben und Stärken sind
 //! vorläufig.
@@ -18,7 +19,7 @@
 use std::collections::BTreeMap;
 
 use bevy::{camera::visibility::RenderLayers, light::CascadeShadowConfigBuilder, prelude::*};
-use city_core::{PlaceId, SimTime};
+use city_core::{PlaceId, SimTime, TimeScale};
 use city_graybox::RoomDaylight;
 use city_graybox::coords::meters_to_mm;
 use city_graybox::lit::Facing;
@@ -26,11 +27,11 @@ use city_scene::light::{RoomLight, Sky, room_lights, sky};
 
 use crate::bridge::{BridgeSet, Clockwork, Content, CurrentScene, Sim};
 use crate::doors::Doors;
-use crate::graybox::SHADOW_LAYER;
+use crate::graybox::{self, SHADOW_LAYER};
 use crate::keys::KeySet;
 use crate::light::{AMBIENT_BRIGHTNESS, AMBIENT_COLOR, LightMap};
 
-/// Welches Licht gilt.
+/// Gewähltes Licht. Was das Bild zeigt, sagt [`ShownLight`].
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LightMode {
     /// Nach der Uhr.
@@ -64,14 +65,41 @@ impl LightMode {
     }
 }
 
+/// Licht, das dieses Bild zeigt: das gewählte, bei laufendem „Max“ das Arbeitslicht.
+///
+/// „Max“ rechnet rund einen Spieltag je Sekunde, auf schnellen Rechnern mehr. Mit
+/// Licht nach der Uhr blitzte dann das ganze Bild im Takt der Tage.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShownLight(pub LightMode);
+
+/// Läuft die Uhr mit „Max“? In der Pause und in Aufnahmen steht sie.
+fn races(clock: &Clockwork) -> bool {
+    clock.scale == TimeScale::Headless && !clock.paused && !clock.held
+}
+
+/// Bestimmt [`ShownLight`], nach dem Takt und vor allem, was es liest. Sonst stünde
+/// ein Bild lang die Sonne des Tages ohne die Schatten der verborgenen Dächer.
+fn show(mode: Res<LightMode>, clock: Res<Clockwork>, mut shown: ResMut<ShownLight>) {
+    let now = match races(&clock) {
+        true => LightMode::Fixed,
+        false => *mode,
+    };
+    shown.set_if_neq(ShownLight(now));
+}
+
 /// Taste `T`: Tageslicht oder Arbeitslicht, in beiden Ansichten.
-pub fn keys(keys: Res<ButtonInput<KeyCode>>, mut mode: ResMut<LightMode>) {
+pub fn keys(keys: Res<ButtonInput<KeyCode>>, clock: Res<Clockwork>, mut mode: ResMut<LightMode>) {
     if keys.just_pressed(KeyCode::KeyT) {
         *mode = match *mode {
             LightMode::Day => LightMode::Fixed,
             LightMode::Fixed => LightMode::Day,
         };
-        info!("Licht: {}", mode.label());
+        let note = if races(&clock) {
+            ", bei „Max“ immer Arbeitslicht"
+        } else {
+            ""
+        };
+        info!("Licht: {}{note}", mode.label());
     }
 }
 
@@ -253,8 +281,9 @@ pub fn spawn(commands: &mut Commands, shadows: bool) {
             shadow_maps_enabled: shadows,
             ..default()
         },
-        // Das ganze Viertel (etwa 66 × 46 m) liegt aus jedem Kamerapunkt
-        // innerhalb von 180 m; zwei Stufen reichen.
+        // Das ganze Viertel (etwa 66 × 46 m) liegt aus jedem benannten Kamerapunkt
+        // innerhalb von 180 m; zwei Stufen reichen. Wer weiter weg fliegt, sieht
+        // keine Schatten.
         CascadeShadowConfigBuilder {
             num_cascades: 2,
             minimum_distance: 0.5,
@@ -277,6 +306,7 @@ impl Plugin for DaylightPlugin {
     fn build(&self, app: &mut App) {
         let now = Lighting::at(LightMode::Fixed, SimTime::ZERO);
         app.init_resource::<LightMode>()
+            .init_resource::<ShownLight>()
             .insert_resource(ClearColor(now.sky))
             .insert_resource(GlobalAmbientLight {
                 color: AMBIENT_COLOR,
@@ -284,6 +314,13 @@ impl Plugin for DaylightPlugin {
                 ..default()
             })
             .add_systems(Update, keys.in_set(KeySet))
+            .add_systems(
+                Update,
+                show.after(BridgeSet::Tick)
+                    .after(KeySet)
+                    .before(graybox::apply_cut)
+                    .before(apply),
+            )
             .add_systems(
                 Update,
                 apply
@@ -299,7 +336,7 @@ impl Plugin for DaylightPlugin {
 /// Setzt alles Licht auf den Moment, den das Bild zeigt.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn apply(
-    mode: Res<LightMode>,
+    shown: Res<ShownLight>,
     (time, clock): (Res<Time<Real>>, Res<Clockwork>),
     mut lamps: Local<Lamps>,
     sim: Res<Sim>,
@@ -315,11 +352,12 @@ pub fn apply(
     mut fill: Single<(&mut DirectionalLight, &mut Visibility), (With<Fill>, Without<Sun>)>,
 ) {
     // Arbeitslicht hängt von nichts ab.
-    if *mode == LightMode::Fixed && !mode.is_changed() {
+    let mode = shown.0;
+    if mode == LightMode::Fixed && !shown.is_changed() {
         return;
     }
     let now = sim.0.now();
-    let light = Lighting::at(*mode, now);
+    let light = Lighting::at(mode, now);
     clear.0 = light.sky;
     ambient.brightness = light.ambient;
     // Ein Licht ohne Stärke ist aus: Es kostet dann keine Schatten.
@@ -335,7 +373,7 @@ pub fn apply(
     lamp.illuminance = light.fill_lux;
     visibility.set_if_neq(lit(light.fill_lux));
 
-    if *mode == LightMode::Fixed {
+    if mode == LightMode::Fixed {
         map.paint(&mut images, |_, _| LinearRgba::BLACK);
         return;
     }

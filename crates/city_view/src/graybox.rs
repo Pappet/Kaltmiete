@@ -29,7 +29,7 @@ use city_graybox::lit::{LitFace, lit_faces};
 use city_graybox::windows::{panes, view_boxes};
 use city_graybox::{BoxKind, GrayBox, Graybox, PlanRect, Space};
 
-use crate::daylight::LightMode;
+use crate::daylight::{LightMode, ShownLight};
 use crate::light::LightMap;
 
 /// Darstellungsart: [`BoxKind`] plus die Art der Außenzone bei Böden.
@@ -553,10 +553,10 @@ pub const SHADOW_LAYER: usize = 1;
 pub fn apply_cut(
     mut commands: Commands,
     cut: Res<ViewCut>,
-    mode: Res<LightMode>,
+    light: Res<ShownLight>,
     mut parts: Query<(Entity, &GrayPart, &mut Visibility, Option<&RenderLayers>)>,
 ) {
-    if !cut.is_changed() && !mode.is_changed() {
+    if !cut.is_changed() && !light.is_changed() {
         return;
     }
     if cut.is_changed() {
@@ -568,7 +568,7 @@ pub fn apply_cut(
     }
     for (entity, part, mut vis, layers) in &mut parts {
         let shown = cut.shows(part);
-        let shadow = !shown && *mode == LightMode::Day && part.look.keeps_shadow();
+        let shadow = !shown && light.0 == LightMode::Day && part.look.keeps_shadow();
         vis.set_if_neq(match shown || shadow {
             true => Visibility::Inherited,
             false => Visibility::Hidden,

@@ -2,7 +2,7 @@ use super::*;
 use city_core::TimeScale;
 
 use crate::graybox::{GrayPart, Look, ViewCut, apply_cut};
-use crate::light::tests::town;
+use crate::light::tests::{painted, town};
 use crate::player::ViewMode;
 use crate::player::tests::{key, tap};
 
@@ -298,4 +298,59 @@ fn licht_beim_start() {
         let mode = LightMode::at_start(option, series);
         assert_eq!(Some(mode), want, "{option:?} {series:?}");
     }
+}
+
+/// Bei „Max“ vergehen Tage in Sekunden. Dann steht das Arbeitslicht, sonst blitzte
+/// das Bild. In jedem Bild passen Himmel, Umgebungslicht, Textur und die Schatten des
+/// Verborgenen zusammen, auch beim Wechsel. In Pause und Aufnahmen gilt wieder das
+/// gewählte Licht.
+#[test]
+fn max_zeigt_das_arbeitslicht() {
+    let mut app = town_with_cut(SimTime::at(1, 9, 0));
+    app.world_mut().resource_mut::<Clockwork>().frame_budget = std::time::Duration::ZERO;
+    let check = |app: &mut App, want: LightMode| {
+        app.update();
+        let world = app.world_mut();
+        assert_eq!(world.resource::<ShownLight>().0, want);
+        let light = Lighting::at(want, world.resource::<Sim>().0.now());
+        assert_eq!(world.resource::<ClearColor>().0, light.sky);
+        let ambient = world.resource::<GlobalAmbientLight>().brightness;
+        assert_eq!(ambient, light.ambient);
+        let mut suns = world.query_filtered::<&DirectionalLight, With<Sun>>();
+        assert_eq!(suns.single(world).unwrap().illuminance, light.sun_lux);
+        let mut parts = world.query::<(&GrayPart, &Visibility)>();
+        let mut roofs = parts.iter(world).filter(|(p, _)| p.look == Look::Roof);
+        let casts = *roofs.next().unwrap().1 == Visibility::Inherited;
+        assert_eq!(casts, want == LightMode::Day);
+        let black = painted(app, None) == [0; 3];
+        assert_eq!(black, want == LightMode::Fixed);
+    };
+    let (day, fixed) = (LightMode::Day, LightMode::Fixed);
+    let press = |app: &mut App, code, want| {
+        key(app, code, true);
+        check(app, want);
+        key(app, code, false);
+        check(app, want);
+    };
+    check(&mut app, day);
+    press(&mut app, KeyCode::Digit5, fixed);
+    let start = app.world().resource::<Sim>().0.now();
+    for _ in 0..200 {
+        check(&mut app, fixed);
+    }
+    let hours = (app.world().resource::<Sim>().0.now() - start) / SimTime::TICKS_PER_HOUR;
+    assert!(hours >= 16, "nur {hours} Stunden");
+    press(&mut app, KeyCode::Space, day);
+    press(&mut app, KeyCode::Space, fixed);
+    app.world_mut().resource_mut::<Clockwork>().held = true;
+    check(&mut app, day);
+    app.world_mut().resource_mut::<Clockwork>().held = false;
+    check(&mut app, fixed);
+    // `T` ändert dabei nur die Wahl.
+    press(&mut app, KeyCode::KeyT, fixed);
+    assert_eq!(*app.world().resource::<LightMode>(), fixed);
+    press(&mut app, KeyCode::KeyT, fixed);
+    assert_eq!(*app.world().resource::<LightMode>(), day);
+    press(&mut app, KeyCode::Digit1, day);
+    press(&mut app, KeyCode::Digit4, day);
 }

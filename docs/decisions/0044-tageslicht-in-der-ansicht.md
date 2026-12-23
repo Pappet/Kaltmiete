@@ -67,6 +67,16 @@ vorher: gleich helles Umgebungslicht, feste Sonne, Gegenlicht, Textur schwarz. D
 Serien `m3`, `m3-lod0` und `moebel` haben die Zeile; ihre Bilder wichen beim Umbau
 nur in einzelnen Kantenpixeln ab (höchstens 92 von 921 600).
 
+### Bei „Max“ steht das Arbeitslicht
+
+„Max“ rechnet rund einen Spieltag je Echtsekunde, auf schnellen Rechnern mehr. Mit
+Licht nach der Uhr würde das ganze Bild im selben Takt hell und dunkel. Das ist
+unangenehm, und ab etwa drei Blitzen je Sekunde kann es Menschen mit
+Lichtempfindlichkeit schaden. Deshalb zeigt die Ansicht bei laufendem „Max“ das
+Arbeitslicht (`ShownLight`). In der Pause und bei jedem anderen Tempo gilt wieder
+das gewählte Licht. Bei 120× dauert ein Tag eine Minute, da blitzt nichts.
+Vorläufig, Frage 5.
+
 ### Werte
 
 Alle vorläufig, Frage 1.
@@ -88,6 +98,8 @@ Alle vorläufig, Frage 1.
   Materialien statt weniger Bildpunkte.
 - **Farbe an den Ecken der Meshes:** Bei jedem Lichtwechsel müssten die Meshes neu
   auf die Grafikkarte.
+- **Bei „Max“ Himmel und Sonne in Echtzeit nachführen:** Das Bild zeigte dann ein
+  Licht, das zu keiner Uhrzeit passt, und die Schatten kreisten weiter.
 - **Eigener Shader:** liefe auch, müsste aber jedes Bevy-Update mitmachen.
 - **Kapseln mit zwei Räumen überblenden:** an der Türlinie weicher, aber die Wände
   daneben haben dort dieselbe harte Kante.
@@ -135,7 +147,9 @@ Grafikkarten zählen nur die Verhältnisse, und auch die nur grob.
    die Fahrbahn ist fast schwarz. Vorläufig ja; heller würde alles.
 3. **Sollen Lampen überblenden?** Vorläufig ja, eine Viertelsekunde.
 4. **Soll `--no-shadows` bei Tag auch die Sonne abschalten?** Vorläufig nicht.
-5. Aus Notiz 0034 weiter offen: Datum und Breite der Sonnenbahn, Tafel und Maklerbüro
+5. **Passt das Arbeitslicht bei „Max“?** Vorläufig ja. Ohne Blitzen ginge auch ein
+   festes Mittagslicht; die Uhrzeit sähe man in beiden Fällen nur an der Uhr.
+6. Aus Notiz 0034 weiter offen: Datum und Breite der Sonnenbahn, Tafel und Maklerbüro
    als Läden, Licht auf Treppen. Aus Notiz 0033: Tageslichtanteil außerhalb der
    Simulation.
 

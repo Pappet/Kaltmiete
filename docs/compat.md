@@ -333,6 +333,8 @@ macht auch der Spieler Licht, im Beobachter nicht.
 - **`--licht fest`** oder Taste **`T`**: Arbeitslicht, zu jeder Uhrzeit gleich hell wie
   vor dem Tageslicht. `T` schaltet auch zurück. Standard ist `--licht tag`.
 - Das Spiel beginnt um 03:30, also im Dunkeln.
+- Bei laufendem „Max“ steht immer das Arbeitslicht, sonst blitzte das Bild im Takt der
+  Tage.
 - `--no-shadows` passt nur zu `--licht fest`: Bei Tag schiene die Sonne sonst durch
   die Wände.
 
