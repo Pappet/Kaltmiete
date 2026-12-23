@@ -51,6 +51,9 @@ const MAX_BACK_MM: f64 = 500.0;
 /// Dasselbe auf dem festen Stück der Treppe: Es ist 1,15 m lang, und zurück geht
 /// es bis zu seinem Anfang (auf `mini` gerechnet höchstens 1,02 m).
 const MAX_BACK_ON_STAIRS_MM: f64 = 1_050.0;
+/// Dasselbe auf dem geraden Endstück zu einem Slot (auf `mini` gerechnet höchstens
+/// 1,14 m, an der Haltestelle).
+const MAX_BACK_FROM_SLOT_MM: f64 = 1_150.0;
 /// Größter erlaubter Verzug eines Körpers hinter der Simulation (ohne Störung).
 const MAX_LAG_TICKS: u64 = 24;
 /// Dasselbe, wenn Körper mitten auf einer Kante entstehen: Dann reicht der Rest
@@ -86,6 +89,8 @@ struct City {
     views: BTreeMap<TileId, GridView>,
     /// Feste Stücke der Treppen, beide Richtungen.
     stair_pieces: BTreeSet<([i32; 3], [i32; 3])>,
+    /// Gerade Endstücke vom Zugangspunkt zum Slot.
+    slot_pieces: Vec<([i32; 3], [i32; 3])>,
 }
 
 fn city() -> &'static City {
@@ -119,6 +124,11 @@ fn city() -> &'static City {
             .flat_map(|p| [[1, 2], [2, 3], [2, 1], [3, 2]].map(|[i, k]| (p, i, k)))
             .map(|(p, i, k): (_, usize, usize)| (p.points[i].point_mm, p.points[k].point_mm))
             .collect();
+        let slot_pieces = geo
+            .slots
+            .iter()
+            .flat_map(|s| access_points(&geo, s).map(|a| (a, s.point_mm)))
+            .collect();
         City {
             scene: SceneLayout::from_registry(&registry, DISTRICT).unwrap(),
             registry,
@@ -127,8 +137,15 @@ fn city() -> &'static City {
             meshes,
             views,
             stair_pieces,
+            slot_pieces,
         }
     })
+}
+
+/// Zugangspunkte eines Slots auf Bodenhöhe.
+fn access_points(geo: &NavGeometry, slot: &NavSlot) -> impl Iterator<Item = [i32; 3]> {
+    let y = geo.place(slot.place).unwrap().floor_mm;
+    slot.access_mm.iter().map(move |&[x, z]| [x, y, z])
 }
 
 impl City {
@@ -151,11 +168,26 @@ impl City {
         format!("{}/{}", s.object_key, s.slot)
     }
 
-    /// Zugangspunkte eines Slots auf Bodenhöhe.
     fn access(&self, slot: u32) -> Vec<[i32; 3]> {
-        let slot = self.slot(slot);
-        let y = self.geo.place(slot.place).unwrap().floor_mm;
-        slot.access_mm.iter().map(|&[x, z]| [x, y, z]).collect()
+        access_points(&self.geo, self.slot(slot)).collect()
+    }
+
+    /// Darf ein Körper, den ein Abbruch an `a` stehen ließ, gerade nach `b`
+    /// zurück aufs Netz? Nur, wenn er neben dem Netz steht. Auf dem festen Stück
+    /// der Treppe zählt das nicht: Seine Enden liegen auf dem Netz des anderen
+    /// Stockwerks.
+    fn is_way_back(&self, a: [i32; 3], b: [i32; 3]) -> bool {
+        let on_net = |p| self.views.values().any(|v| v.is_walkable_point(p));
+        let on_piece = |&(p, q): &_| dist(p, a) + dist(a, q) - dist(p, q) < 4.0;
+        let on_stairs = self.stair_pieces.iter().any(on_piece);
+        let max = if on_stairs {
+            MAX_BACK_ON_STAIRS_MM
+        } else if self.slot_pieces.iter().any(on_piece) {
+            MAX_BACK_FROM_SLOT_MM
+        } else {
+            MAX_BACK_MM
+        };
+        (on_stairs || !on_net(a)) && on_net(b) && dist(a, b) <= max
     }
 
     /// Standpunkt eines Agenten auf dem Netz.
@@ -911,7 +943,14 @@ impl Walk {
                 }
                 _ => None,
             };
-            self.record_leg(id, t, leg, (slot, old.bound_for()), arriving, &new);
+            // Ein Abbruch auf der Kante löscht den Weg, auch den zu einem Slot.
+            // Ein Test kann ihn vor einem Tick auslösen, in dem der Körper schon
+            // heimgeht.
+            let halted = matches!(old.doing, Doing::Travel { .. })
+                && (new.doing == Doing::Idle && new.place == old.place)
+                && old.leg.as_ref().is_some_and(|l| t < l.arrive);
+            let bound = old.bound_for().filter(|_| !halted);
+            self.record_leg(id, t, leg, (slot, bound), arriving, &new);
         }
         // Wer nichts zu tun hat, macht seinen Slot frei.
         if new.doing == Doing::Idle && new.leg.is_none() && new.at_slot.is_some() {
@@ -977,19 +1016,11 @@ impl Walk {
             let to_slot = || {
                 (leg.end_slot).is_some_and(|s| b == c.slot(s).point_mm && c.access(s).contains(&a))
             };
-            let on_net = |p| c.views.values().any(|v| v.is_walkable_point(p));
-            let on_piece = |&(p, q): &_| dist(p, a) + dist(a, q) - dist(p, q) < 4.0;
-            let max_back = match c.stair_pieces.iter().any(on_piece) {
-                true => MAX_BACK_ON_STAIRS_MM,
-                false => MAX_BACK_MM,
-            };
-            let back_on_net =
-                || slot.is_none() && !on_net(a) && on_net(b) && dist(a, b) <= max_back;
             if c.stair_pieces.contains(&(a, b)) {
                 self.fixed[0] += 1;
             } else if i == last && to_slot() || i == 0 && from_slot() {
                 self.fixed[1] += 1;
-            } else if i == 0 && back_on_net() {
+            } else if i == 0 && slot.is_none() && c.is_way_back(a, b) {
                 self.fixed[2] += 1;
             } else {
                 self.fault(id, t, format!("unerlaubtes festes Stück {a:?} → {b:?}"));
