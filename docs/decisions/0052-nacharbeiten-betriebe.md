@@ -119,7 +119,8 @@ Ein `debug_assert` vergleicht beide.
   nicht vor.
 - **Offen: Pflicht nach Schichtende.** Wer kurz vor Feierabend zur Theke
   losgeht und danach ankommt, bedient ungeklemmt weiter (im verbliebenen Fall
-  26 min). Das gab es vorher auch und hängt nicht am Halten.
+  26 min). Das gab es vorher auch. Es kommt am normalen Schichtende vor und,
+  wenn die Freigabe jemanden unterwegs trifft.
 - **`Closing` über Mitternacht** ist mit dem heutigen Content nicht
   erreichbar: Arbeitsblöcke enden spätestens um 23:30, die Geduld reicht
   höchstens 20 Minuten. Der Test stellt den Fall her.

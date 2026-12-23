@@ -847,9 +847,9 @@ pub(crate) fn queue_ahead(
 ///    `QueueJoined` mit Platz und geschätzter Wartezeit.
 /// 3. Markierte Orte der Reihe nach (kleinste `PlaceId` zuerst) abarbeiten
 ///    ([`settle_place`]), bis keiner mehr markiert ist. Zustellungen können
-///    Orte neu markieren (frei gewordene Slots); jede Unterbrechung macht
-///    einen Agenten untätig, der danach nur noch eingereiht wird, also endet
-///    die Schleife.
+///    Orte neu markieren (frei gewordene Slots); jede Unterbrechung und jede
+///    Umkehr macht einen Agenten untätig, der danach nur noch eingereiht
+///    wird, also endet die Schleife.
 pub fn settle_queues(world: &mut World) {
     if world.resource::<Queues>().is_settled() {
         return;

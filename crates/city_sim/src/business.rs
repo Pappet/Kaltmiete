@@ -110,8 +110,9 @@ impl CustomerHoursView {
     }
 }
 
-/// Nächster Tick mit Betriebsereignis ab der letzten Änderung (früher
-/// Ausstieg von [`business_tick`], Entwurf 1.4). Abgeleitet: nach jeder
+/// Nächster Tick mit Betriebsereignis ab der letzten Änderung: früher
+/// Ausstieg von [`business_tick`] (Entwurf 1.4) und Sprungziel des
+/// Ereignissprungs (`SimWorld::next_due_tick`, Issue #100). Abgeleitet: nach jeder
 /// Änderung an [`Businesses`] neu berechnet.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BusinessSchedule {

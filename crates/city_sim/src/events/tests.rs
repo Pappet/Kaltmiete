@@ -1810,3 +1810,60 @@ fn customer_served_elsewhere_recalls_the_second_baker() {
     );
     assert_eq!((events, hash), go(true));
 }
+
+/// Die Umkehr gilt nur für den abgearbeiteten Ort (Review #185): Wird ein
+/// anderer Ort markiert, an dem niemand ansteht, geht der Gerufene weiter.
+#[test]
+fn settling_another_place_does_not_recall_the_baker() {
+    let (mut sim, second) = called_to_second_counter(false);
+    let other = place(&sim, "bakehouse");
+    sim.world_mut().resource_mut::<Queues>().mark(other);
+    settle_queues(sim.world_mut());
+    assert!(on_call(&sim, second));
+    assert!(aborts(&sim.drain_task_events(), BAKER_2).is_empty());
+}
+
+/// Ohne Schlange (Review #185): Eine Kundin wartet allein im Joint an der
+/// Theke. Der Bäcker wird vom Ofen gerufen, kehrt nicht um und bedient sie.
+#[test]
+fn baker_called_by_a_waiting_partner_is_not_recalled() {
+    let reg = test_registry();
+    let mut sim = setup(&reg, 3);
+    let baker = spawn_baker(&mut sim, BAKER, "bakehouse");
+    let customer = spawn_customer(&mut sim, CUSTOMER);
+    begin_implicit(&mut sim, BAKER, baker, OVEN, BAKE);
+    begin_implicit(&mut sim, CUSTOMER, customer, COUNTER, HANDOVER);
+    let until = sim.now() + 12 * MINUTE;
+    let events = run(&mut sim, until);
+    assert_eq!(interrupted_by(&events, BAKER).len(), 1, "{events:?}");
+    assert!(
+        !aborts(&events, BAKER)
+            .iter()
+            .any(|&(_, r)| r == AbortReason::CallWithdrawn),
+        "{events:?}"
+    );
+    assert!(
+        of(&events, CUSTOMER)
+            .iter()
+            .any(|(_, k)| *k == TaskEventKind::Finished),
+        "{events:?}"
+    );
+}
+
+/// Feierabend nach der Freigabe (#100, Review #185) kürzt keine laufende
+/// Übergabe: Sie endet für beide gemeinsam.
+#[test]
+fn end_of_duty_does_not_cut_a_running_handover() {
+    let (mut sim, _) = called_to_second_counter(false);
+    let baker = sim.world().resource::<AgentIndex>().0[&BAKER];
+    let end = |sim: &SimWorld| {
+        let active = sim.world().get::<ActiveInteraction>(baker).unwrap();
+        (active.interaction_id.clone(), active.ends_at)
+    };
+    let before = end(&sim);
+    assert_eq!(before.0, HANDOVER);
+    assert!(before.1 > sim.now() + 1);
+    let now = sim.now();
+    crate::objects::end_duty_at_block_end(sim.world_mut(), baker, now);
+    assert_eq!(end(&sim), before);
+}
