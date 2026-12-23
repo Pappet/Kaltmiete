@@ -280,15 +280,54 @@ impl TaskPenalties {
     }
 }
 
-/// Ziel eines `Interact`-Schritts.
+/// Ziel eines `Interact`-Schritts: ein Slot an einem Objekt oder ein
+/// Gegenstand (Issue #79).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StepTarget {
+    /// [`ObjectId::NONE`] bei einem losen oder getragenen Gegenstand; lesen
+    /// über [`Self::object`].
     pub object_id: ObjectId,
     pub object_entity: Entity,
     pub interaction_id: String,
     /// Slot des Agenten in der Interaktion ([`actor_slot`]; bei einem Akteur
-    /// dessen Slot); während der Reise reserviert.
+    /// dessen Slot); während der Reise reserviert. Leer bei einem Gegenstand.
     pub slot: String,
+    /// Gegenstand, auf den die Interaktion wirkt; im Behälter zusammen mit
+    /// dem Objekt.
+    pub item: Option<ItemId>,
+}
+
+impl StepTarget {
+    /// Ziel `item`: lose oder getragen ohne `container`, sonst im Behälter
+    /// `container` oder auf dem Weg dorthin.
+    pub fn item(
+        item: ItemId,
+        interaction_id: impl Into<String>,
+        container: Option<(ObjectId, Entity)>,
+    ) -> Self {
+        let (object_id, object_entity) = container.unwrap_or((ObjectId::NONE, Entity::PLACEHOLDER));
+        Self {
+            object_id,
+            object_entity,
+            interaction_id: interaction_id.into(),
+            slot: String::new(),
+            item: Some(item),
+        }
+    }
+
+    /// Objekt des Ziels; `None` bei einem losen oder getragenen Gegenstand.
+    pub fn object(&self) -> Option<ObjectId> {
+        (self.object_id != ObjectId::NONE).then_some(self.object_id)
+    }
+
+    /// Ort des Ziels: der des Objekts, sonst der des Gegenstands.
+    pub fn place(&self, world: &World) -> Option<PlaceId> {
+        let binding = match self.object() {
+            Some(object) => Binding::Object(object),
+            None => Binding::Item(self.item?),
+        };
+        binding_place(world, binding)
+    }
 }
 
 /// Welche Interaktion ein `Interact`-Schritt sucht.
@@ -398,6 +437,7 @@ pub(crate) fn target_at_object(
             object_entity: entity,
             interaction_id: interaction.id.clone(),
             slot,
+            item: None,
         },
         smart.place,
     ))
@@ -515,7 +555,7 @@ pub(crate) fn select_object(
                 )
                 .is_err()
                     || reservations
-                        .check(&SlotKey::new(object_id, slot.id.clone()), agent)
+                        .check(&SlotKey::new(object_id, slot.id.clone()).into(), agent)
                         .is_err()
                     || queue_ahead(world, place, interaction, slot.binding, false).is_some()
                 {
@@ -534,6 +574,7 @@ pub(crate) fn select_object(
                         object_entity: entity,
                         interaction_id: interaction.id.clone(),
                         slot: slot.id.clone(),
+                        item: None,
                     },
                     place,
                     route_ticks,
@@ -631,7 +672,7 @@ pub(crate) fn target_startable(
         && world
             .resource::<Reservations>()
             .check(
-                &SlotKey::new(target.object_id, target.slot.clone()),
+                &SlotKey::new(target.object_id, target.slot.clone()).into(),
                 actor.agent,
             )
             .is_ok()

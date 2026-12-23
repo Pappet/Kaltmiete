@@ -1,5 +1,5 @@
-//! Slot-Reservierungen (Umsetzungsplan M1, Aufgabe 1.9; Projektplan
-//! „Reservierung und Warteschlangen“).
+//! Reservierungen von Slots und Gegenständen (Umsetzungsplan M1, Aufgabe 1.9;
+//! Projektplan „Reservierung und Warteschlangen“; Gegenstände: Issue #79).
 //!
 //! Bevor ein Agent zu einem Slot losgeht, reserviert er ihn. Die Reservierung
 //! gilt bis zur Ankunft plus [`RESERVATION_TOLERANCE`] und verfällt danach
@@ -15,7 +15,7 @@
 use crate::determinism::StateHasher;
 use crate::objects::InteractionError;
 use bevy_ecs::prelude::*;
-use city_core::{AgentId, ObjectId, SimTime};
+use city_core::{AgentId, ItemId, ObjectId, SimTime};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Spielraum nach der geschätzten Ankunft, bevor eine Reservierung verfällt
@@ -38,11 +38,62 @@ impl SlotKey {
     }
 }
 
+/// Was reserviert ist: ein Slot oder ein einzelner Gegenstand (Issue #79).
+/// Varianten nur anhängen.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ReservationKey {
+    Slot(SlotKey),
+    Item(ItemId),
+}
+
+impl ReservationKey {
+    /// Objekt des Slots; `None` bei einem Gegenstand.
+    pub fn object(&self) -> Option<ObjectId> {
+        match self {
+            Self::Slot(slot) => Some(slot.object),
+            Self::Item(_) => None,
+        }
+    }
+
+    fn hash_into(&self, h: &mut StateHasher) {
+        match self {
+            Self::Slot(slot) => {
+                h.write_u64(u64::from(slot.object.raw()));
+                h.write_str(&slot.slot);
+            }
+            Self::Item(item) => hash_item_target(*item, h),
+        }
+    }
+}
+
+impl From<SlotKey> for ReservationKey {
+    fn from(key: SlotKey) -> Self {
+        Self::Slot(key)
+    }
+}
+
+impl From<ItemId> for ReservationKey {
+    fn from(item: ItemId) -> Self {
+        Self::Item(item)
+    }
+}
+
+/// Kennung im Hash, dass ein Gegenstand folgt. Liegt über jeder `u32`-ID, die
+/// sonst an dieser Stelle steht.
+const ITEM_TARGET_TAG: u64 = 1 << 40;
+
+/// Schreibt einen Gegenstand als Ziel oder Reservierung in den Hash. Ohne
+/// Gegenstand schreiben die Aufrufer nichts.
+pub(crate) fn hash_item_target(item: ItemId, h: &mut StateHasher) {
+    h.write_u64(ITEM_TARGET_TAG);
+    h.write_u64(u64::from(item.raw()));
+}
+
 /// Reservierung eines Agenten.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reservation {
-    pub key: SlotKey,
-    /// Geschätzte Ankunft am Slot.
+    pub key: ReservationKey,
+    /// Geschätzte Ankunft am Slot oder Gegenstand.
     pub eta: SimTime,
     /// Ab diesem Tick gilt die Reservierung nicht mehr.
     pub expires_at: SimTime,
@@ -53,16 +104,16 @@ pub struct Reservation {
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reservations {
     by_agent: BTreeMap<AgentId, Reservation>,
-    /// Abgeleitet aus `by_agent`: Inhaber je Slot.
-    by_slot: BTreeMap<SlotKey, AgentId>,
+    /// Abgeleitet aus `by_agent`: Inhaber je Slot oder Gegenstand.
+    by_key: BTreeMap<ReservationKey, AgentId>,
     /// Abgeleitet aus `by_agent`: Verfallszeitpunkte.
     expiry: BTreeSet<(SimTime, AgentId)>,
 }
 
 impl Reservations {
-    /// Inhaber der Reservierung eines Slots.
-    pub fn holder(&self, key: &SlotKey) -> Option<AgentId> {
-        self.by_slot.get(key).copied()
+    /// Inhaber der Reservierung eines Slots oder Gegenstands.
+    pub fn holder(&self, key: &ReservationKey) -> Option<AgentId> {
+        self.by_key.get(key).copied()
     }
 
     /// Reservierung eines Agenten.
@@ -84,20 +135,21 @@ impl Reservations {
     }
 
     /// Reserviert `key` für `agent` bis `eta + RESERVATION_TOLERANCE`. Eine
-    /// frühere Reservierung des Agenten wird ersetzt. Hält ein anderer Agent
-    /// den Slot, bleibt alles unverändert und dessen `AgentId` kommt zurück.
+    /// frühere Reservierung des Agenten wird ersetzt. Hält sie ein anderer
+    /// Agent, bleibt alles unverändert und dessen `AgentId` kommt zurück.
     pub(crate) fn reserve(
         &mut self,
         agent: AgentId,
-        key: SlotKey,
+        key: impl Into<ReservationKey>,
         eta: SimTime,
     ) -> Result<(), AgentId> {
+        let key = key.into();
         if let Some(holder) = self.holder(&key).filter(|&h| h != agent) {
             return Err(holder);
         }
         self.release(agent);
         let expires_at = eta + RESERVATION_TOLERANCE;
-        self.by_slot.insert(key.clone(), agent);
+        self.by_key.insert(key.clone(), agent);
         self.expiry.insert((expires_at, agent));
         self.by_agent.insert(
             agent,
@@ -125,7 +177,7 @@ impl Reservations {
     /// Gibt die Reservierung eines Agenten frei.
     pub(crate) fn release(&mut self, agent: AgentId) -> Option<Reservation> {
         let r = self.by_agent.remove(&agent)?;
-        self.by_slot.remove(&r.key);
+        self.by_key.remove(&r.key);
         self.expiry.remove(&(r.expires_at, agent));
         Some(r)
     }
@@ -147,13 +199,16 @@ impl Reservations {
         out
     }
 
-    /// Prüft, ob `agent` den Slot benutzen darf: frei oder von ihm selbst
-    /// reserviert.
-    pub fn check(&self, key: &SlotKey, agent: AgentId) -> Result<(), InteractionError> {
+    /// Prüft, ob `agent` den Slot oder Gegenstand benutzen darf: frei oder
+    /// von ihm selbst reserviert.
+    pub fn check(&self, key: &ReservationKey, agent: AgentId) -> Result<(), InteractionError> {
         match self.holder(key) {
-            Some(by) if by != agent => Err(InteractionError::SlotReserved {
-                slot: key.slot.clone(),
-                by,
+            Some(by) if by != agent => Err(match key {
+                ReservationKey::Slot(key) => InteractionError::SlotReserved {
+                    slot: key.slot.clone(),
+                    by,
+                },
+                ReservationKey::Item(item) => InteractionError::ItemReserved { item: *item, by },
             }),
             _ => Ok(()),
         }
@@ -173,8 +228,7 @@ impl Reservations {
         h.write_u64(self.by_agent.len() as u64);
         for (agent, r) in &self.by_agent {
             h.write_u64(u64::from(agent.raw()));
-            h.write_u64(u64::from(r.key.object.raw()));
-            h.write_str(&r.key.slot);
+            r.key.hash_into(h);
             h.write_u64(r.eta.ticks());
             h.write_u64(r.expires_at.ticks());
         }

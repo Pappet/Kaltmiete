@@ -386,12 +386,16 @@ pub struct NeedTerm {
 /// bei Ein-Schritt-Tasks ist das die Interaktion selbst (Notiz 0021).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CandidateScore {
+    /// [`ObjectId::NONE`] bei einem losen Gegenstand (Issue #79); lesen über
+    /// [`Self::object`].
     pub object_id: ObjectId,
     pub object_entity: Entity,
     pub interaction_id: String,
     /// Slot des Agenten in der Interaktion (`tasks::actor_slot`; bei einem
     /// Akteur dessen Slot); Schlüssel der Reservierung.
     pub slot: String,
+    /// Gegenstand als Ziel statt eines Slots.
+    pub item: Option<ItemId>,
     pub place: PlaceId,
     pub tier: CandidateTier,
     /// Summe der Wege über alle Schrittorte (`PlaceIndex::route`).
@@ -430,6 +434,13 @@ pub struct CandidateScore {
     /// Ruf, auf den dieser Kandidat antwortet (Ereignis-Kandidat, Issue
     /// #48); sonst `None`.
     pub event: Option<CallKey>,
+}
+
+impl CandidateScore {
+    /// Objekt des Ziels; `None` bei einem losen Gegenstand.
+    pub fn object(&self) -> Option<ObjectId> {
+        (self.object_id != ObjectId::NONE).then_some(self.object_id)
+    }
 }
 
 /// Ergebnis einer Entscheidung.
@@ -1694,7 +1705,7 @@ fn score_agent(
                 };
                 if (check.is_err() && occupied_until.is_none())
                     || reservations
-                        .check(&SlotKey::new(object_id, slot.id.clone()), view.id)
+                        .check(&SlotKey::new(object_id, slot.id.clone()).into(), view.id)
                         .is_err()
                 {
                     continue; // Vertrag nicht erfüllt oder von anderen reserviert
@@ -1712,6 +1723,7 @@ fn score_agent(
                         object_entity,
                         interaction_id: interaction.id.clone(),
                         slot: slot.id.clone(),
+                        item: None,
                         place,
                         tier,
                         route_ticks,
@@ -1828,6 +1840,7 @@ fn event_candidate(
             object_entity: target.object_entity,
             interaction_id: target.interaction_id.clone(),
             slot: target.slot.clone(),
+            item: target.item,
             place,
             tier,
             route_ticks: route,
@@ -2056,6 +2069,7 @@ fn score_defined_task(
             object_entity: target.object_entity,
             interaction_id: target.interaction_id,
             slot: target.slot,
+            item: target.item,
             place,
             tier: candidates
                 .iter()
@@ -3326,6 +3340,7 @@ fn task_choice(c: &CandidateScore) -> TaskChoice {
             object_entity: c.object_entity,
             interaction_id: c.interaction_id.clone(),
             slot: c.slot.clone(),
+            item: c.item,
         }),
     }
 }

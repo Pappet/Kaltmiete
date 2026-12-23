@@ -627,7 +627,7 @@ fn gate_1_abort_on_way_to_shop() {
         .of(CUSTOMER)
         .cloned()
         .expect("Regal-Slot reserviert");
-    assert_eq!(reservation.key.object, DISPLAY);
+    assert_eq!(reservation.key.object(), Some(DISPLAY));
     shop.step();
     assert!(shop.task().is_some_and(CurrentTask::is_travelling));
     shop.abort(AbortReason::Interrupted);

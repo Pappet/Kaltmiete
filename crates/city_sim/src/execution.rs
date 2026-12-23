@@ -155,7 +155,7 @@ impl CurrentTask {
     }
 
     pub fn object_id(&self) -> Option<ObjectId> {
-        self.target.as_ref().map(|t| t.object_id)
+        self.target.as_ref().and_then(StepTarget::object)
     }
 
     pub fn interaction_id(&self) -> Option<&str> {
@@ -177,6 +177,9 @@ impl CurrentTask {
                 h.write_u64(u64::from(t.object_id.raw()));
                 h.write_str(&t.interaction_id);
                 h.write_str(&t.slot);
+                if let Some(item) = t.item {
+                    crate::reservations::hash_item_target(item, h);
+                }
             }
             None => {
                 h.write_u64(u64::MAX);
@@ -1473,8 +1476,9 @@ pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
             emit(world, id, task, returned_event(r));
         }
     }
-    if let Some(r) = world.resource_mut::<Reservations>().release(id) {
-        touch_object(world, r.key.object);
+    let released = world.resource_mut::<Reservations>().release(id);
+    if let Some(object) = released.and_then(|r| r.key.object()) {
+        touch_object(world, object);
     }
     let left = world.resource_mut::<Queues>().leave(id);
     if let Some(left) = left {
@@ -1765,8 +1769,9 @@ fn expire_reservations(world: &mut World, now: SimTime) {
                 abort_task(world, id, entity, &task, AbortReason::ReservationExpired);
             }
             _ => {
-                if let Some(r) = world.resource_mut::<Reservations>().release(id) {
-                    touch_object(world, r.key.object);
+                let released = world.resource_mut::<Reservations>().release(id);
+                if let Some(object) = released.and_then(|r| r.key.object()) {
+                    touch_object(world, object);
                 }
             }
         }

@@ -398,7 +398,7 @@ fn three_step_task_runs_in_order_and_keeps_bound_targets() {
     let reservations = sim.world().resource::<Reservations>();
     assert_eq!(
         reservations.of(AGENT).map(|r| r.key.clone()),
-        Some(SlotKey::new(COUNTER, "customer"))
+        Some(SlotKey::new(COUNTER, "customer").into())
     );
     assert_eq!(reservations.iter().count(), 1);
 

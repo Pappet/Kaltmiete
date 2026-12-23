@@ -218,12 +218,24 @@ impl ObjectState {
 /// Laufende Ein-Schritt-Interaktion eines Agenten.
 #[derive(Component, Clone, Debug)]
 pub struct ActiveInteraction {
+    /// [`ObjectId::NONE`] bei einem losen oder getragenen Gegenstand (Issue
+    /// #79); lesen über [`Self::object`].
     pub object_id: ObjectId,
     pub object_entity: Entity,
     pub interaction_id: String,
     pub slot: String,
+    /// Gegenstand, auf den die Interaktion wirkt.
+    pub item: Option<ItemId>,
     pub started_at: SimTime,
     pub ends_at: SimTime,
+}
+
+impl ActiveInteraction {
+    /// Objekt der Interaktion; `None` bei einem losen oder getragenen
+    /// Gegenstand.
+    pub fn object(&self) -> Option<ObjectId> {
+        (self.object_id != ObjectId::NONE).then_some(self.object_id)
+    }
 }
 
 /// Kontext eines Akteurs für die Vertragsprüfung beim Start einer Interaktion.
@@ -256,6 +268,8 @@ impl InteractionContext {
 pub enum InteractionError {
     #[error("Objekt {0} existiert bereits")]
     DuplicateObjectId(ObjectId),
+    #[error("Objekt-ID {0} ist reserviert")]
+    ReservedObjectId(ObjectId),
     #[error("unbekannter Objekttyp `{0}`")]
     UnknownObjectType(String),
     #[error("unbekannte Interaktion `{0}`")]
@@ -280,6 +294,8 @@ pub enum InteractionError {
     SlotOccupied { slot: String, by: AgentId },
     #[error("Slot `{slot}` ist von {by} reserviert")]
     SlotReserved { slot: String, by: AgentId },
+    #[error("Gegenstand {item} ist von {by} reserviert")]
+    ItemReserved { item: ItemId, by: AgentId },
     #[error("Bedingung nicht erfüllt: {0:?}")]
     ConditionFailed(Condition),
     #[error("Agent {0} führt bereits eine Interaktion aus")]
@@ -1178,7 +1194,7 @@ fn prepare_start(
     // Reservierungen gelten für alle Akteure, auch für den Spieler.
     world
         .resource::<Reservations>()
-        .check(&SlotKey::new(object_id, slot_id.clone()), agent_id)?;
+        .check(&SlotKey::new(object_id, slot_id.clone()).into(), agent_id)?;
     // Vordrängeln (Issue #48): nur Kundenseite einer Mehrpersonen-Interaktion.
     if let Some(queue) =
         crate::queues::queue_ahead(world, place, interaction, slot_def.binding, ctx.from_queue)
@@ -1279,6 +1295,7 @@ fn activate(
         object_entity,
         interaction_id,
         slot,
+        item: None,
         started_at: now,
         ends_at,
     });

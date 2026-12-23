@@ -141,6 +141,7 @@ fn begin(
         object_entity,
         interaction_id: interaction.into(),
         slot: slot.into(),
+        item: None,
     });
     let choice = TaskChoice {
         task_id: interaction.into(),
@@ -574,7 +575,7 @@ fn travelling_customer_awaits_partners_on_arrival() {
         sim.world()
             .resource::<crate::reservations::Reservations>()
             .check(
-                &crate::reservations::SlotKey::new(COUNTER, "customer"),
+                &crate::reservations::SlotKey::new(COUNTER, "customer").into(),
                 BAKER
             )
             .is_err(),

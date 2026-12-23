@@ -427,10 +427,11 @@ fn same_slot_same_arrival_goes_to_the_smaller_id_at_decision_time() {
     sim.step();
     let task = sim.world().get::<CurrentTask>(first).unwrap().clone();
     assert!(task.is_travelling());
-    let key = crate::reservations::SlotKey::new(
+    let key: crate::reservations::ReservationKey = crate::reservations::SlotKey::new(
         task.object_id().unwrap(),
         task.slot().unwrap().to_owned(),
-    );
+    )
+    .into();
     let reservations = sim.world().resource::<crate::reservations::Reservations>();
     assert_eq!(reservations.holder(&key), Some(AgentId(1)));
     assert!(sim.world().get::<CurrentTask>(second).is_none());

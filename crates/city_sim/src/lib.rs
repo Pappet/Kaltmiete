@@ -96,7 +96,7 @@ pub use population::{
     PopulationSummary, household_id, object_id, resident_id,
 };
 pub use queues::{QueueMember, QueueState, Queues};
-pub use reservations::{RESERVATION_TOLERANCE, Reservation, Reservations, SlotKey};
+pub use reservations::{RESERVATION_TOLERANCE, Reservation, ReservationKey, Reservations, SlotKey};
 pub use scheduler::{LodLevel, SimLod};
 pub use tasks::{
     ABORT_PENALTY, ABORT_PENALTY_TICKS, Binding, CompensationKind, RegisteredCompensation,

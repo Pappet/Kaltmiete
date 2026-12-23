@@ -369,8 +369,9 @@ impl SimWorld {
         let Some(entity) = self.world.resource_mut::<AgentIndex>().0.remove(&id) else {
             return false;
         };
-        if let Some(r) = self.world.resource_mut::<Reservations>().release(id) {
-            crate::queues::touch_object(&mut self.world, r.key.object);
+        let released = self.world.resource_mut::<Reservations>().release(id);
+        if let Some(object) = released.and_then(|r| r.key.object()) {
+            crate::queues::touch_object(&mut self.world, object);
         }
         if let Some(active) = self.world.get::<ActiveInteraction>(entity).cloned() {
             if let Some(mut state) = self.world.get_mut::<ObjectState>(active.object_entity)
@@ -835,6 +836,9 @@ impl SimWorld {
         place: PlaceId,
         start: ObjectStart,
     ) -> Result<Entity, InteractionError> {
+        if id == ObjectId::NONE {
+            return Err(InteractionError::ReservedObjectId(id));
+        }
         if self.world.resource::<ObjectIndex>().0.contains_key(&id) {
             return Err(InteractionError::DuplicateObjectId(id));
         }
@@ -1395,6 +1399,9 @@ impl SimWorld {
                     h.write_u64(u64::from(act.object_id.raw()));
                     h.write_str(&act.interaction_id);
                     h.write_str(&act.slot);
+                    if let Some(item) = act.item {
+                        crate::reservations::hash_item_target(item, &mut h);
+                    }
                     h.write_u64(act.ends_at.ticks());
                 }
                 None => h.write_u64(0),
