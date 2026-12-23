@@ -2,8 +2,8 @@
 //! gebauten Grundrissen (Issue #126).
 //!
 //! Maße und Abstände stehen hier als Zahlen und nicht über die Konstanten aus
-//! `windows`: So hat Peter sie festgelegt, und wer dort einen Wert ändert, soll
-//! hier rot sehen.
+//! `windows`: Wer dort einen Wert ändert, soll hier rot sehen. Die Höhen, etwa
+//! ein Fenster je 3 m und keins zur Gasse hat Peter festgelegt.
 
 mod common;
 
