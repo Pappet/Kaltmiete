@@ -8,6 +8,9 @@
 //!   Möbel. Das gilt für jeden sichtbaren Bewohner und in First-Person für den
 //!   Spieler. Hält ihn eine Sperre auf (`locks`), öffnet er sie nicht, aber das
 //!   Blatt weicht ihm weiter aus ([`Door::entry`]).
+//! - **Abgewiesene** öffnen nicht (Issue #158): Wen die Simulation nicht hineinlässt,
+//!   dessen Körper bleibt vor der Tür stehen und kehrt um. Er zählt an ihr erst
+//!   wieder, wenn er ihr Feld verlassen hat ([`TurnedAway`]).
 //! - **Zu** geht sie [`CLOSE_AFTER`] Echtsekunden, nachdem das Feld frei ist, auch
 //!   in Pause und Zeitraffer.
 //! - Im Zeitraffer öffnet sie um den Faktor schneller, mit dem auch die Bewohner
@@ -28,8 +31,10 @@ use city_content::{AccessRule, DistrictDef, DistrictLayout, PortalKind, UnitKind
 use city_core::{AgentId, PlaceId, TimeScale};
 use city_graybox::coords::{floor_elevation_mm, mm_to_meters};
 use city_graybox::{Graybox, Opening, WallAxis};
+use city_scene::{AgentVisual, VisualState};
+use city_sim::SimWorld;
 
-use crate::bridge::{BridgeSet, Clockwork, CurrentScene};
+use crate::bridge::{BridgeSet, Clockwork, CurrentScene, Sim};
 use crate::graybox::{
     Cuboid, DoorPart, GrayPart, Look, Occluders, ViewCut, cuboids_mesh, segment_hits_box,
 };
@@ -111,6 +116,42 @@ fn side_of(o: &Opening, foot: Vec3) -> DoorSide {
 pub fn enters(o: &Opening, w: &Walker) -> Option<DoorSide> {
     let (min, max) = field(o);
     segment_hits_box(w.from, w.to, min, max).then(|| side_of(o, w.from))
+}
+
+/// Portal, vor dem ein Bewohner abgewiesen wurde, bis er dessen Feld verlässt.
+///
+/// Die Simulation vergisst die Abweisung mit dem Ende der Aufgabe. Dann steht er
+/// aber noch vor der Tür, und sie ginge auf, während er sich abwendet.
+#[derive(Clone, Debug, Default)]
+struct TurnedAway(BTreeMap<AgentId, usize>);
+
+impl TurnedAway {
+    /// Hält der Bewohner `v`, der als `w` geht, die Tür `o` offen? Dann die Seite,
+    /// von der er kommt.
+    fn enters(
+        &mut self,
+        sim: &SimWorld,
+        o: &Opening,
+        v: &AgentVisual,
+        w: &Walker,
+    ) -> Option<DoorSide> {
+        let Some(side) = enters(o, w) else {
+            if self.0.get(&v.agent) == Some(&o.portal) {
+                self.0.remove(&v.agent);
+            }
+            return None;
+        };
+        if let VisualState::Travelling { next, .. } = v.state
+            && [(o.a, o.b), (o.b, o.a)].contains(&(v.place, next))
+        {
+            if sim.refused_door(v.agent) == Some((v.place, next)) {
+                self.0.insert(v.agent, o.portal);
+            } else {
+                self.0.remove(&v.agent);
+            }
+        }
+        (self.0.get(&v.agent) != Some(&o.portal)).then_some(side)
+    }
 }
 
 /// Wer eine Tür in diesem Frame offen hält.
@@ -253,9 +294,14 @@ impl Door {
     ///
     /// Eine gesperrte Tür (`locked`) öffnet er nicht. Er zählt dort nur, damit ihn
     /// das Blatt nicht trifft: wenn sie gerade für einen Bewohner aufgeht und wenn
-    /// das Blatt schon auf seiner Seite steht und sich durch ihn schlösse.
-    fn entry(&self, player: Option<&Walker>, agents: &[Walker], locked: bool) -> Option<Entry> {
-        let agent = agents.iter().find_map(|w| enters(&self.opening, w));
+    /// das Blatt schon auf seiner Seite steht und sich durch ihn schlösse. `agent`
+    /// ist die Seite des ersten Bewohners, der sie offen hält.
+    fn entry(
+        &self,
+        player: Option<&Walker>,
+        agent: Option<DoorSide>,
+        locked: bool,
+    ) -> Option<Entry> {
         let entry = player
             .and_then(|w| self.for_player(w))
             .filter(|me| !locked || agent.is_some() || self.leans_to(me.side))
@@ -360,6 +406,7 @@ pub struct Doors {
     pub all: Vec<Door>,
     /// Fuß jedes sichtbaren Bewohners im letzten Frame.
     agents: BTreeMap<AgentId, Vec3>,
+    turned_away: TurnedAway,
     /// Fuß des Spielers im letzten Frame, nur in First-Person.
     player: Option<Vec3>,
     /// In Aufnahmen aus Augenhöhe (`fp:…`): Fuß dessen, der dort steht. Er öffnet
@@ -512,7 +559,7 @@ pub fn update(
     clock: Res<Clockwork>,
     mode: Res<ViewMode>,
     player: Res<Player>,
-    scene: Res<CurrentScene>,
+    (sim, scene): (Res<Sim>, Res<CurrentScene>),
     locks: Option<Res<Locks>>,
     mut doors: ResMut<Doors>,
     mut occluders: ResMut<Occluders>,
@@ -527,14 +574,17 @@ pub fn update(
     };
     let player = me.map(|foot| Walker::since(last(doors.player), foot));
     doors.player = me;
-    let feet = |v: &city_scene::AgentVisual| Vec3::new(v.position.x, v.position.y, v.position.z);
-    let agents: BTreeMap<AgentId, Vec3> =
-        scene.0.agents.iter().map(|v| (v.agent, feet(v))).collect();
-    let walkers: Vec<Walker> = agents
-        .iter()
-        .map(|(id, &foot)| Walker::since(last(doors.agents.get(id).copied()), foot))
+    let feet = |v: &AgentVisual| Vec3::new(v.position.x, v.position.y, v.position.z);
+    let walkers: Vec<(&AgentVisual, Walker)> = (scene.0.agents.iter())
+        .map(|v| {
+            let before = last(doors.agents.get(&v.agent).copied());
+            (v, Walker::since(before, feet(v)))
+        })
         .collect();
-    doors.agents = agents;
+    doors.agents = walkers.iter().map(|(v, w)| (v.agent, w.to)).collect();
+    // Wer aus dem Bild ist, steht vor keiner Tür mehr.
+    let shown = &doors.agents;
+    doors.turned_away.0.retain(|id, _| shown.contains_key(id));
 
     let (dt, haste) = (time.delta_secs(), haste(clock.scale));
     let mut changed = occluders.doors.is_empty();
@@ -542,7 +592,13 @@ pub fn update(
         let locked = locks
             .as_ref()
             .is_some_and(|l| l.blocks(door.opening.portal));
-        let entry = door.entry(player.as_ref(), &walkers, locked);
+        // Alle fragen, nicht nur bis zum ersten: Jeder merkt sich seine Abweisung.
+        let mut agent = None;
+        for (v, w) in &walkers {
+            let side = doors.turned_away.enters(&sim.0, &door.opening, v, w);
+            agent = agent.or(side);
+        }
+        let entry = door.entry(player.as_ref(), agent, locked);
         let before = door.state.swing;
         if clock.held {
             door.state.settle(entry);
@@ -654,19 +710,20 @@ pub(crate) mod tests {
                 to: near(o, to, 0.0),
             };
             let (me, other) = (walker(-1.0, -0.8), walker(1.0, 0.8));
-            let entry = door.entry(Some(&me), &[other], false).unwrap();
-            let alone = door.entry(None, &[other], false).unwrap();
+            let other_side = enters(o, &other);
+            let entry = door.entry(Some(&me), other_side, false).unwrap();
+            let alone = door.entry(None, other_side, false).unwrap();
             assert!(!alone.leads);
             // Gesperrt öffnet er sie nicht, das Blatt weicht ihm aber aus.
-            assert_eq!(door.entry(Some(&me), &[other], true), Some(entry));
-            assert_eq!(door.entry(Some(&me), &[], true), None);
+            assert_eq!(door.entry(Some(&me), other_side, true), Some(entry));
+            assert_eq!(door.entry(Some(&me), None, true), None);
             if door.sliding {
                 assert_eq!((entry, alone.side), (alone, DoorSide::A));
             } else {
                 assert!(entry.leads && entry.side == side_of(o, me.from));
                 assert_eq!(alone.side, side_of(o, other.from));
             }
-            assert_eq!(door.entry(None, &[], false), None);
+            assert_eq!(door.entry(None, None, false), None);
         }
     }
 
@@ -867,6 +924,84 @@ pub(crate) mod tests {
             }
         }
         assert!(count.iter().all(|&n| n >= 5), "LOD 2 und LOD 0: {count:?}");
+    }
+
+    /// Issue #158: Die Backstube ist zu, bevor der Bäcker ihre Tür erreicht. Sie
+    /// bleibt zu, solange er davor steht, und auch, während er sich abwendet und
+    /// geht. Unverschlossen geht sie für ihn auf, auch wenn erst jemand aufschließt,
+    /// während er davor wartet.
+    #[test]
+    fn abgewiesene_oeffnen_nicht() {
+        for (refused, reopened) in [(false, false), (true, false), (true, true)] {
+            let mut app = town(60.0, SimTime::at(1, 4, 50), TimeScale::X1, 24);
+            let layout = registry();
+            let layout = layout.district_layout("mini").unwrap();
+            let [street, bakehouse] =
+                ["sidewalk_d", "bakehouse"].map(|k| layout.place_id(k).unwrap());
+            let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+            let baker = crate::camera::find_agent(sim, "Peter_Schwarz").unwrap();
+            sim.set_full_for_test(baker).unwrap();
+            let i = (doors(&app).all.iter())
+                .position(|d| {
+                    let (a, b) = (d.opening.a, d.opening.b);
+                    [(a, b), (b, a)].contains(&(street, bakehouse))
+                })
+                .unwrap();
+            let o = doors(&app).all[i].opening.clone();
+            let look = |app: &App| {
+                let scene = &app.world().resource::<CurrentScene>().0;
+                let v = scene.agents.iter().find(|v| v.agent == baker).unwrap();
+                let foot = Vec3::new(v.position.x, v.position.y, v.position.z);
+                (enters(&o, &Walker::since(None, foot)).is_some(), v.clone())
+            };
+            // Bis er auf dem Gehweg zur Backstube aufbricht.
+            for frame in 0.. {
+                app.update();
+                let v = look(&app).1;
+                if v.place == street
+                    && matches!(v.state, VisualState::Travelling { next, .. } if next == bakehouse)
+                {
+                    break;
+                }
+                assert!(frame < 60 * 60 * 10, "kommt nicht an");
+            }
+            let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+            sim.set_place_locked(bakehouse, refused);
+            let (mut before, mut after, mut open) = (0, 0, 0.0_f32);
+            for _ in 0..60 * 60 {
+                app.update();
+                let (inside, v) = look(&app);
+                let at_door = inside
+                    && matches!(v.state, VisualState::Travelling { next, .. } if next == bakehouse);
+                match (at_door, inside) {
+                    (true, _) => {
+                        before += 1;
+                        if reopened && before == 60 {
+                            assert_eq!(open, 0.0);
+                            let sim = &mut app.world_mut().resource_mut::<Sim>().0;
+                            sim.set_place_locked(bakehouse, false);
+                        }
+                    }
+                    (_, true) => after += 1,
+                    _ if before > 0 => break,
+                    _ => continue,
+                }
+                open = open.max(doors(&app).all[i].state.open());
+            }
+            eprintln!(
+                "verschlossen {refused}: {before} Frames davor, {after} danach, {open} offen"
+            );
+            assert!(before > 30);
+            if !refused || reopened {
+                assert_eq!(open, 1.0);
+                continue;
+            }
+            assert!(after > 0, "die Abweisung endet vor der Tür");
+            assert_eq!(open, 0.0);
+            // Der Weg seit dem letzten Frame zählt noch zum Feld.
+            app.update();
+            assert!(doors(&app).turned_away.0.is_empty(), "er ist gegangen");
+        }
     }
 
     /// Zeitraffer: Jede Tür, die aufgeht, geht ganz auf, bleibt es mindestens zwei
@@ -1161,7 +1296,7 @@ pub(crate) mod tests {
                 from: last,
                 to: foot,
             };
-            let entry = door.entry(Some(&w), &[], locked);
+            let entry = door.entry(Some(&w), None, locked);
             last = foot;
             // Bis er das Feld betritt, wartet die Tür in ihrer Lage.
             arrived |= entry.is_some();
