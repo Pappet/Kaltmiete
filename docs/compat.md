@@ -103,7 +103,7 @@ cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
 | --- | --- |
 | 1 / 2 / 3 / 4 / 5 | Zeitfaktor 1× / 5× / 20× / 120× / Max (als `SetTimeScale`-Intent) |
 | Leertaste | Pause und weiter (kein Intent) |
-| L | Beschriftungen ein- und ausblenden (Bewohner und Möbel), auch Feld und Linie zum Bewohner im Blick |
+| L | Beschriftungen ein- und ausblenden (Bewohner und Möbel), auch Feld und Linie zum Bewohner im Blick (vorläufig, siehe unten) |
 | F | dem Bewohner unter dem Mauszeiger folgen; noch einmal oder neben allen: aufhören |
 | F1–F6, W A S D Q E | wie oben; beenden auch die Folgekamera |
 
