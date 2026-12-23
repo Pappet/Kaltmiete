@@ -10,7 +10,7 @@
 //!
 //! Beobachtermodus (F2, Empfehlung a): keine Decken und Dächer
 //! (Taste `C` oder `--decken` blendet sie ein), dazu der Stockwerk-Schnitt: gezeigt werden
-//! alle Stockwerke bis einschließlich N (`Bild↑`/`Bild↓` bzw. `R`/`F`,
+//! alle Stockwerke bis einschließlich N (`Bild↑`/`Bild↓` bzw. `R`/`V`,
 //! `--floor N`). Außenzonen bleiben immer sichtbar.
 
 use std::collections::BTreeMap;
@@ -26,6 +26,7 @@ use city_content::{DistrictDef, DistrictLayout, OutdoorZoneKind};
 use city_core::PlaceId;
 use city_graybox::windows::{panes, view_boxes};
 use city_graybox::{BoxKind, GrayBox, Graybox, PlanRect};
+use city_scene::floor_name;
 
 /// Darstellungsart: [`BoxKind`] plus die Art der Außenzone bei Böden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -140,15 +141,6 @@ impl ViewCut {
             None => "alle Stockwerke".into(),
             Some(n) => format!("bis {}", floor_name(n)),
         }
-    }
-}
-
-/// Deutscher Name eines Stockwerks.
-pub fn floor_name(floor: i8) -> String {
-    match floor {
-        f if f < 0 => "Keller".into(),
-        0 => "EG".into(),
-        f => format!("{f}. OG"),
     }
 }
 
@@ -474,9 +466,9 @@ pub fn spawn(
     cut
 }
 
-/// Tasten für den Schnitt: `Bild↓`/`F` tiefer, `Bild↑`/`R` höher, `C` Decken.
+/// Tasten für den Schnitt: `Bild↓`/`V` tiefer, `Bild↑`/`R` höher, `C` Decken.
 pub fn cut_keys(keys: Res<ButtonInput<KeyCode>>, mut cut: ResMut<ViewCut>) {
-    if keys.any_just_pressed([KeyCode::PageDown, KeyCode::KeyF]) {
+    if keys.any_just_pressed([KeyCode::PageDown, KeyCode::KeyV]) {
         cut.down();
     }
     if keys.any_just_pressed([KeyCode::PageUp, KeyCode::KeyR]) {

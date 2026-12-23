@@ -53,7 +53,7 @@ cargo run --release -p city_view -- --cam haus_a --floor 0
 | Q / E | ab / auf; nur diese Tasten ändern die Höhe |
 | Umschalt | 4× so schnell; Mausrad: Grundtempo |
 | F1–F6 | Kamerapunkte `uebersicht`, `haus_a`, `strasse`, `baeckerei`, `hof`, `treppenhaus` (senkrecht von oben); die Ziffern bleiben für den Zeitfaktor (3.3) frei |
-| Bild↓ / Bild↑ (oder F / R) | Stockwerk-Schnitt: alle → 3. OG → … → EG → Keller und zurück |
+| Bild↓ / Bild↑ (oder V / R) | Stockwerk-Schnitt: alle → 3. OG → … → EG → Keller und zurück |
 | C | Decken und Dächer ein- und ausblenden |
 | M | Möbel ein- und ausblenden (ab 3.1b) |
 | N | Slot-Marker ein- und ausblenden (ab 3.1b) |
@@ -66,8 +66,8 @@ Sekunden am anderen Ende des Viertels. Q und E bleiben beim Grundtempo.
 Optionen: `--cam NAME|x,y,z,yaw,pitch` (Meter, Grad; `yaw` 0° = Blick nach
 Norden), `--floor N|alle`, `--decken` (Decken und Dächer von Anfang an),
 `--size BxH`, `--msaa 1|4`, `--no-shadows`, `--frames N` (Mindestzahl Frames
-vor der Aufnahme, höchstens 10 000), `--keine-moebel`, `--slots`, `--kollider`
-(siehe unten).
+vor der Aufnahme, höchstens 10 000), `--keine-moebel`, `--slots`, `--kollider`,
+`--info` (siehe unten).
 
 **Aufnahme ohne Fenster** (Container, CI; Lavapipe aus `mesa-vulkan-drivers`):
 
@@ -103,7 +103,8 @@ cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
 | --- | --- |
 | 1 / 2 / 3 / 4 / 5 | Zeitfaktor 1× / 5× / 20× / 120× / Max (als `SetTimeScale`-Intent) |
 | Leertaste | Pause und weiter (kein Intent) |
-| L | Beschriftungen ein- und ausblenden (Bewohner und Möbel) |
+| L | Beschriftungen ein- und ausblenden (Bewohner und Möbel), auch Feld und Linie zum Bewohner im Blick (vorläufig, siehe unten) |
+| F | dem Bewohner unter dem Mauszeiger folgen; noch einmal oder neben allen: aufhören |
 | F1–F6, W A S D Q E | wie oben; beenden auch die Folgekamera |
 
 Beschriftungen sind auch durch Fenster zu lesen, durch Wände nicht (Issue #126).
@@ -112,15 +113,59 @@ Weitere Optionen: `--content ORDNER`, `--scenario DATEI` (sonst Mini-Viertel
 mit Seed 1), `--day N` und `--at HH:MM[:SS]` oder `--tick N` (Startzeit),
 `--scale 1|5|20|120|max`, `--cam folge:NAME[@dx,dy,dz]` (NAME ist ein
 Vorname, `Vorname_Nachname` oder eine `AgentId`; bei gleichen Vornamen gilt
-die kleinste `AgentId`, die Beschriftung zeigt dann „Peter S.“). Interaktiv bleibt der Schnitt bei `--floor` und
-den Bild-Tasten; nur in der Aufnahmeserie folgt er mit `auto` dem Agenten.
+die kleinste `AgentId`, die Beschriftung zeigt dann „Peter S.“). Damit bleibt der
+Schnitt bei `--floor` und den Bild-Tasten; in der Aufnahmeserie folgt er mit
+`auto` dem Agenten.
+
+**Folgen mit `F`:** Mauszeiger auf einen Bewohner, dann `F`. Die Kamera folgt ihm
+schräg von oben, und der Schnitt geht mit seinem Stockwerk; Bild↑/↓ wirken
+solange nicht. `F`, W A S D Q E und F1–F6 beenden es. Beim Folgen zählt der
+Mauszeiger nur bis 2 s nach seiner letzten Bewegung: Wer ihn auf einen anderen
+bewegt und gleich `F` drückt, folgt dem; danach gilt wieder der Verfolgte, und
+`F` beendet das Folgen, wer auch immer unter dem ruhenden Zeiger vorbeizieht.
+Fährt der Verfolgte mit der Tram oder arbeitet auswärts, bleibt die Kamera
+stehen, bis er zurück ist. Bei 1× geht er echte Wege (LOD 0), denn der Fokus
+liegt auf ihm; Zeigen allein ändert daran nichts. `F` senkte früher den Schnitt,
+das macht jetzt `V`. Vorläufig, Fragen an Peter: `V` als Ersatz, die 2 s und ob
+das Zeigen am Touchpad gut genug geht.
 
 Das Overlay oben links zeigt Wochentag, Uhrzeit, Zeitfaktor, Schnitt,
-sichtbare Bewohner, unterwegs, in der Außenwelt, Tick und FPS, dazu „LOD 0: n“,
+sichtbare Bewohner, unterwegs, in der Außenwelt und Tick, dazu „LOD 0: n“,
 sobald Bewohner echte Wege gehen. Das tun sie bei 1× dort, wo der Beobachter
 hinsieht oder wen er verfolgt, und um den Spieler (Notiz 0040). Max rechnet
 je Frame höchstens 8 ms; nach einem Hänger werden mehr Ticks als 4 s
 Echtzeit beim gewählten Zeitfaktor je Frame verworfen.
+
+Die zweite Zeile nennt die Bildrate der letzten zehn Sekunden: „FPS 143,
+1-%-Tief 97 (10 s)“, also das Mittel und das Mittel der langsamsten 1 % aller
+Bilder, wie bei `--messen`. Sie wechselt zweimal je Sekunde. Dahinter stehen
+Festhänger, sobald es welche gibt: „Festhänger 2 · zuletzt Mira Yılmaz in Bäckerei
+EG, Mo 07:12“. Das sind Bewohner in LOD 0, die durch eine Wand gingen, versetzt
+wurden oder viel zu spät ankamen (Notiz 0042), gezählt seit dem Programmstart. In
+Aufnahmen fehlt diese Zeile.
+
+**Bewohner im Blick:** Wer unter dem Mauszeiger steht oder in First-Person im
+Fadenkreuz, den beschreibt ein Feld unten rechts; sonst gilt es dem Verfolgten.
+
+```text
+Peter Schwarz · Bäcker · LOD 0
+Backen (oven.bake) · unterwegs bis 04:57:14
+nächster Ort Treppenhaus 1. OG · Ziel Backstube EG
+```
+
+In Klammern steht die ID des Tasks. „höchstens bis“ heißt: So lange wartet er,
+dann gibt er auf. Es zählen nur Bewohner, die zu sehen sind; Wände, Decken und
+Türen verdecken, Möbel nicht. Aus der Ferne reicht knapp daneben; dann gilt, wer
+im Bild am nächsten am Zeiger ist. `L` schaltet Feld und Linie mit den Namen ab
+(vorläufig, Frage an Peter: oder nur die Namen?). In Aufnahmen fehlen beide, außer
+mit `--info`: Dann gelten sie dem Bewohner hinter `folge:` oder bei `fp:` dem in
+der Bildmitte. In der Messung zählt der Mauszeiger nicht, das Fadenkreuz schon.
+
+Dazu liegt sein Weg als Linie im Viertel, auch durch Wände und Böden zu sehen:
+kräftig bis zum Ende der laufenden Kante (in LOD 0 der echte Weg um die Möbel),
+blass die Kanten danach. Der blasse Teil ist nur ungefähr, denn die Simulation
+plant erst, wenn eine Kante beginnt. Vor der Tram und der Außenwelt endet die
+Linie. Vorläufig, Frage an Peter: Platz und Wortlaut des Felds, Farbe der Linie.
 
 **Aufnahmeserie** (Simulation steht zwischen den Bildern, jede Zeile setzt
 Zeit, Kamera und Schnitt):
@@ -182,7 +227,7 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | 1–5, Leertaste, L, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
 | K | – | Zugangssperren an und aus |
-| Q E, Mausrad, F1–F6, Bild↑/↓ (F R), C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
+| Q E, Mausrad, F1–F6, Bild↑/↓ (V R), F, C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
 
 **Wechsel des Zeitfaktors:** Wer etwas tut, bleibt bei jedem Zeitfaktor an seinem
 Platz. Wer im Zeitraffer ankommt oder losgeht, gleitet kurz zwischen Platz und

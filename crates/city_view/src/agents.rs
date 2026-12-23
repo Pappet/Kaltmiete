@@ -80,6 +80,13 @@ pub fn capsule_transform(v: &AgentVisual) -> Transform {
     }
 }
 
+/// Achse der gezeichneten Kapsel, zwischen den Mitten ihrer Kappen.
+pub fn capsule_axis(v: &AgentVisual) -> (Vec3, Vec3) {
+    let tf = capsule_transform(v);
+    let half = tf.up() * (tf.scale.y * CAPSULE_HEIGHT / 2.0 - CAPSULE_RADIUS);
+    (tf.translation - half, tf.translation + half)
+}
+
 /// Oberkante der Kapsel über dem Fußpunkt (Meter); darüber sitzt die
 /// Beschriftung.
 pub fn capsule_top(v: &AgentVisual) -> f32 {
@@ -241,12 +248,12 @@ fn sync_capsules(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use city_core::{PlaceId, Vec3 as SimVec3};
     use city_scene::VisualState;
 
-    fn visual(building: Option<&str>, floor: i8, yaw: f32) -> AgentVisual {
+    pub(crate) fn visual(building: Option<&str>, floor: i8, yaw: f32) -> AgentVisual {
         AgentVisual {
             agent: AgentId(7),
             position: SimVec3::new(1.0, 3.0 * f32::from(floor), 2.0),
