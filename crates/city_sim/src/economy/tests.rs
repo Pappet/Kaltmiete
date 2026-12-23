@@ -257,8 +257,8 @@ fn money_cost_follows_price_balance_and_thrift() {
 // ---------------------------------------------------------------------------
 
 /// Haushalte, Betriebe (Ladeneinheiten) und Eigentümer bekommen Konten mit
-/// Startguthaben aus `balance.ron`; Gebäude der Stadt nicht. Kopien des
-/// Viertels haben eigene Konten.
+/// Startguthaben aus `balance.ron`, jeder Haushalt dazu ein Kautionskonto;
+/// Gebäude der Stadt nicht. Kopien des Viertels haben eigene Konten.
 #[test]
 fn populate_opens_accounts() {
     let mut reg = registry();
@@ -290,11 +290,15 @@ fn populate_opens_accounts() {
         assert_eq!((account.balance, account.overdraft), (start.owner, false));
     }
     assert!(ledger.get(&AccountId::owner("mini", "city")).is_none());
+    // Dazu ein Kautionskonto je Haushalt (Issue #55): 13 × 288 €.
     let n = households.0.len() as i64;
-    assert_eq!(ledger.accounts().count() as i64, n + 3 + 5);
+    assert_eq!(n, 13);
+    assert_eq!(ledger.accounts().count() as i64, n + 3 + 5 + n);
+    let deposits = Money::from_euros(3_744);
     assert_eq!(
         ledger.total_opening(),
         Money(start.household.cents() * n + start.business.cents() * 3 + start.owner.cents() * 5)
+            + deposits
     );
     // Alle Räume der Bäckerei gehören zum Betriebskonto.
     let directory = sim.world().resource::<AccountDirectory>();
@@ -317,7 +321,7 @@ fn populate_opens_accounts() {
             .balance(&AccountId::business("mini_2", "bakery")),
         Some(start.business)
     );
-    assert_eq!(sim.ledger().accounts().count() as i64, 2 * (n + 8));
+    assert_eq!(sim.ledger().accounts().count() as i64, 2 * (n + 8 + n));
 }
 
 /// Abnahme #50: Am Montag 08:00 bekommt jeder Haushalt die Summe der

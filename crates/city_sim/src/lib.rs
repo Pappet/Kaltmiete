@@ -44,6 +44,7 @@ pub mod needs;
 pub mod objects;
 pub mod population;
 pub mod queues;
+pub mod rent;
 pub mod reservations;
 pub mod scheduler;
 pub mod tasks;
@@ -92,9 +93,13 @@ pub use objects::{
 };
 pub use population::{
     GENERATED_ID_BIT, Household, HouseholdMember, Households, Identity, PopulationError,
-    PopulationSummary, household_id, object_id, resident_id,
+    PopulationSummary, contract_id, household_id, object_id, resident_id,
 };
 pub use queues::{QueueMember, QueueState, Queues};
+pub use rent::{
+    Charge, Contract, ContractStats, ContractStatus, Contracts, DunningStage, EndCause,
+    RentCounters, RentEvent, RentEventKind, RentEvents, RentRules,
+};
 pub use reservations::{RESERVATION_TOLERANCE, Reservation, Reservations, SlotKey};
 pub use scheduler::{LodLevel, SimLod};
 pub use tasks::{

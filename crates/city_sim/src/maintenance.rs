@@ -339,8 +339,9 @@ impl FailureOrigin {
 }
 
 /// Die Meldung eines Defekts (Issue: „eigenes Datenobjekt mit Objekt,
-/// Einheit, Melder und Meldezeitpunkt“). 2.9 hängt sie an den Mietvertrag,
-/// 2.10 rechnet ab `reported_at`.
+/// Einheit, Melder und Meldezeitpunkt“). Der Mietvertrag speichert sie nicht;
+/// er findet die Mängel seiner Wohnung über [`Defect::unit`]
+/// (`rent::open_defects_of`). 2.10 rechnet ab `reported_at`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DefectReport {
     pub reported_at: SimTime,
@@ -439,7 +440,7 @@ impl Defect {
     }
 }
 
-fn hash_time(h: &mut StateHasher, t: Option<SimTime>) {
+pub(crate) fn hash_time(h: &mut StateHasher, t: Option<SimTime>) {
     match t {
         Some(t) => {
             h.write_u64(1);

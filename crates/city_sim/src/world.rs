@@ -33,6 +33,10 @@ use crate::population::{
     HouseholdMember, Households, Identity, PopulationError, PopulationSummary, plan_population,
 };
 use crate::queues::{Queues, settle_queues};
+use crate::rent::{
+    ContractTerms, Contracts, RentEvents, RentRules, check_terms_free, contract_terms,
+    open_contract,
+};
 use crate::reservations::Reservations;
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, LodLevel, SimLod, WakeCounter, WakeQueue, WakeStats,
@@ -44,7 +48,7 @@ use city_content::Registry;
 use city_core::{AgentId, FlowCategory, HouseholdId, Intent, ObjectId, PlaceId, SimTime};
 use city_nav::NavBackend;
 use city_nav::geometry::NavGeometry;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Aktuelle Spielzeit. Nur `SimWorld` verändert sie.
@@ -163,6 +167,11 @@ impl SimWorld {
         // Preise abgeleitet.
         world.insert_resource(crate::craft::CraftJobs::default());
         world.insert_resource(crate::craft::CraftCatalog::from_registry(registry));
+        // Mietverträge (Issue #55): im Hash bis auf die Indizes; Regeln
+        // abgeleitet, die Zeitleiste nicht im Hash.
+        world.insert_resource(Contracts::default());
+        world.insert_resource(RentRules::from_registry(registry));
+        world.insert_resource(RentEvents::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -671,6 +680,11 @@ impl SimWorld {
         self.world.resource::<crate::craft::CraftJobs>()
     }
 
+    /// Laufende und beendete Mietverträge (Issue #55), nur lesend.
+    pub fn contracts(&self) -> &Contracts {
+        self.world.resource::<Contracts>()
+    }
+
     /// Nimmt die gesammelten Ereignisse der Instandhaltung (Issue #54).
     pub fn drain_maintenance_events(&mut self) -> Vec<crate::maintenance::MaintenanceEvent> {
         self.world
@@ -780,8 +794,9 @@ impl SimWorld {
     ///
     /// Bewohner starten im ersten Raum ihrer Wohnung, kennen Wohnung,
     /// Arbeitsort und die Läden der eigenen Straße. Wohnungen mit `Player`
-    /// oder `Vacant` bekommen Möbel, aber keine Bewohner. Bei einem Fehler
-    /// bleibt die Welt unverändert.
+    /// oder `Vacant` bekommen Möbel, aber keine Bewohner. Jeder Haushalt in
+    /// einem Gebäude mit Eigentümerkonto bekommt einen Mietvertrag (Issue
+    /// #55). Bei einem Fehler bleibt die Welt unverändert.
     pub fn populate_district(
         &mut self,
         registry: &Registry,
@@ -864,6 +879,25 @@ impl SimWorld {
                 key: taken.id.to_string(),
             });
         }
+        // Mietverträge ebenso: Haushalt, Wohnkostenanteil, Bedingungen.
+        let contracts: Vec<(HouseholdId, bool, ContractTerms)> = plan
+            .households
+            .iter()
+            .filter_map(|h| {
+                let terms = contract_terms(registry, district, &h.household.unit)?;
+                let housing_benefit = h.start.housing_benefit.unwrap_or(true);
+                Some((h.household.id, housing_benefit, terms))
+            })
+            .collect();
+        let mut contract_ids = BTreeSet::new();
+        if let Some((.., terms)) = contracts.iter().find(|(.., terms)| {
+            check_terms_free(&self.world, terms).is_err() || !contract_ids.insert(terms.id)
+        }) {
+            return Err(PopulationError::IdCollision {
+                kind: "Vertrag",
+                key: terms.unit.0.clone(),
+            });
+        }
 
         // Raumklima vor Möbeln und Bewohnern: Startwerte aus `balance.ron`.
         crate::climate::init_district(&mut self.world, registry, district);
@@ -936,6 +970,19 @@ impl SimWorld {
                 .resource_mut::<Ledger>()
                 .open_account(account.id, account.opening, account.overdraft)
                 .expect("Konten wurden vorab geprüft");
+        }
+        // Mietverträge samt Kautionskonten nach Haushalten, Konten und
+        // Eigentümern (Issue #55).
+        let now = self.now();
+        for (tenant, housing_benefit, terms) in contracts {
+            debug_assert_eq!(
+                self.world
+                    .resource::<crate::maintenance::OwnerDirectory>()
+                    .owner_of(self.world.resource::<Households>().0[&tenant].home),
+                Some(&terms.landlord)
+            );
+            open_contract(&mut self.world, terms, tenant, housing_benefit, now)
+                .expect("Verträge wurden vorab geprüft");
         }
         // Betriebe nach den Konten: Katalog, heute und ggf. morgen (Issue #51).
         crate::business::add_district(&mut self.world, registry, district);
@@ -1194,6 +1241,9 @@ impl SimWorld {
         self.world
             .resource::<crate::craft::CraftJobs>()
             .hash_into(&mut h);
+        // Mietverträge mit Zählern (Issue #55); Indizes, Regeln und die
+        // Zeitleiste nicht.
+        self.world.resource::<Contracts>().hash_into(&mut h);
 
         let mut query = self.world.query::<(
             &Agent,

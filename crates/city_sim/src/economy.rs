@@ -32,7 +32,7 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{HouseholdStartDef, IncomeKind, MoneyBalance, Registry, UnitKind};
 use city_core::rules::{Effect, MoneyParty};
-use city_core::{AgentId, FlowCategory, HouseholdId, Money, PlaceId, SimTime};
+use city_core::{AgentId, ContractId, FlowCategory, HouseholdId, Money, PlaceId, SimTime};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use thiserror::Error;
@@ -65,6 +65,9 @@ pub enum AccountId {
     /// Personenkonto. Angelegt wird es in M2 nicht (Geld liegt in der
     /// Haushaltskasse); der Spieler bekommt es in M4.
     Person(AgentId),
+    /// Kaution eines Mietvertrags (Issue #55), darf nicht ins Minus. Mit
+    /// Pfand hat das Konto nichts zu tun.
+    RentDeposit(ContractId),
 }
 
 impl AccountId {
@@ -97,6 +100,10 @@ impl AccountId {
                 h.write_u64(3);
                 h.write_u64(u64::from(id.raw()));
             }
+            AccountId::RentDeposit(id) => {
+                h.write_u64(4);
+                h.write_u64(u64::from(id.raw()));
+            }
         }
     }
 }
@@ -108,6 +115,7 @@ impl fmt::Display for AccountId {
             AccountId::Business(key) => write!(f, "Betrieb {key}"),
             AccountId::Owner(key) => write!(f, "Eigentümer {key}"),
             AccountId::Person(id) => write!(f, "Person {id}"),
+            AccountId::RentDeposit(id) => write!(f, "Kaution {id}"),
         }
     }
 }
@@ -532,6 +540,8 @@ pub struct BenefitStats {
     /// Zahltag (Spieltag, 0-basiert) → Haushalte mit Sozialleistung an diesem
     /// Zahltag.
     pub recipients: BTreeMap<u64, BTreeSet<HouseholdId>>,
+    /// Zahltag → Haushalte mit Wohnkostenanteil an diesem Zahltag (Issue #55).
+    pub housing: BTreeMap<u64, BTreeSet<HouseholdId>>,
 }
 
 impl BenefitStats {
@@ -545,14 +555,17 @@ impl BenefitStats {
         self.recipients.get(&day).map_or(0, BTreeSet::len)
     }
 
-    /// Länge, dann je Zahltag (aufsteigend) der Tag und die Haushalte.
+    /// Je Leistung: Länge, dann je Zahltag (aufsteigend) der Tag und die
+    /// Haushalte.
     pub fn hash_into(&self, h: &mut StateHasher) {
-        h.write_u64(self.recipients.len() as u64);
-        for (day, households) in &self.recipients {
-            h.write_u64(*day);
-            h.write_u64(households.len() as u64);
-            for hh in households {
-                h.write_u64(u64::from(hh.raw()));
+        for days in [&self.recipients, &self.housing] {
+            h.write_u64(days.len() as u64);
+            for (day, households) in days {
+                h.write_u64(*day);
+                h.write_u64(households.len() as u64);
+                for hh in households {
+                    h.write_u64(u64::from(hh.raw()));
+                }
             }
         }
     }
