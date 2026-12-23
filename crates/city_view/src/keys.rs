@@ -5,6 +5,7 @@
 use bevy::prelude::*;
 
 use crate::bridge::{self, BridgeSet};
+use crate::inspect::Inspected;
 use crate::player::observer;
 use crate::{camera, colliders, furniture, graybox};
 
@@ -18,7 +19,8 @@ pub struct KeysPlugin;
 
 impl Plugin for KeysPlugin {
     fn build(&self, app: &mut App) {
-        app.configure_sets(Update, KeySet.after(BridgeSet::Scene))
+        app.init_resource::<Inspected>()
+            .configure_sets(Update, KeySet.after(BridgeSet::Scene))
             .add_systems(
                 Update,
                 (
@@ -29,7 +31,9 @@ impl Plugin for KeysPlugin {
                             furniture::keys,
                             colliders::keys,
                         ),
-                        (camera::fly, camera::follow).chain().run_if(observer),
+                        (camera::fly, camera::follow_key, camera::follow)
+                            .chain()
+                            .run_if(observer),
                     )
                         .chain()
                         .in_set(KeySet),

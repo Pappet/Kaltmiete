@@ -42,8 +42,14 @@ pub mod light;
 
 mod body;
 mod layout;
+mod overlay;
+mod path;
 
 pub use layout::{Posture, SceneEdge, SceneLayout, ScenePlace, ScenePortal, place_name};
+pub use overlay::{
+    OverlayData, agent_lines, floor_name, group_thousands, overlay_lines, stuck_text,
+};
+pub use path::{PathAhead, path_ahead};
 
 use city_content::Registry;
 use city_core::{AgentId, PlaceId, SimTime, Vec3, Weekday};
