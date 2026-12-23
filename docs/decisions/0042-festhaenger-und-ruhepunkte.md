@@ -164,8 +164,9 @@ Alle vier sind **vorläufig**, siehe Fragen.
    neue Aufgabe bekommt.
 2. **Sollen Untätige einander ausweichen?** Vorläufig ja, mit 0,6 m und nur in LOD 0.
    Beim Abstufen springt die Figur dafür bis zu 1 m. Empfehlung: so lassen.
-3. **Entfallen Wächter und Abbruch aus LOD 0?** Vorläufig ja. Empfehlung: ja, und das
-   Issue anpassen.
+3. **Entfallen Wächter und Abbruch aus LOD 0?** **Festgelegt (Peter, 2026-12-23):**
+   Ja, der Wächter fällt weg. Sonst hinge der Tagesablauf davon ab, ob jemand hinschaut.
+   Gezählt und in der CI geprüft werden Festhänger weiterhin.
 4. **Bleiben die Zähler außerhalb des Hashs?** Vorläufig ja. Empfehlung: ja.
 5. **Gehört `NoStuckBodies` zum Gate?** Vorläufig ja. Empfehlung: ja.
 6. **Sollen Untätige schon beim Aufstufen auseinander stehen?** Vorläufig nein: Sie
