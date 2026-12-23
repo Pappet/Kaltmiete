@@ -1541,6 +1541,7 @@ fn tempo_im_lauf() {
     }
     walk.print_resting();
     let stats = walk.stats();
+    println!("Vor einer Tür abgewiesen: {}", stats.turned_away);
     // Ungestört hat jeder nach einem Abbruch gleich eine neue Aufgabe.
     assert_eq!(stats.sent_home, 0);
     assert!(!walk.idle.is_empty(), "kein Untätiger verlässt seinen Slot");
@@ -1758,6 +1759,116 @@ fn eintritt_verweigert() {
         t >= back.depart && t <= back.arrive && dist(p, door.points[0].point_mm) <= MAX_STEP_MM
     });
     assert!(at_door, "Rückweg nicht durch die Tür");
+}
+
+/// Issue #158, Abnahme [H]: Alle in LOD 0, und immer wieder ist der Ort zu, zu dem
+/// gerade jemand unterwegs ist. Wer abgewiesen wird, solange sein Körper noch vor
+/// der Tür ist, kommt nie über ihre Wandlinie: Er bleibt davor stehen und geht
+/// von dort weiter. Der Ablauf bleibt der von LOD 2.
+#[test]
+fn abgewiesen_bleibt_draussen() {
+    let c = city();
+    let start = SimTime::at(1, 5, 0);
+    let mut walk = Walk::new(c.world_with_nav());
+    walk.sim.run_until(start, true);
+    let mut twin = c.world();
+    twin.run_until(start, true);
+    walk.twin = Some(twin);
+    walk.max_lag = city_sim::LATE_TICKS;
+    let mut open = all_agents(&walk.sim);
+    let mut locked: BTreeSet<PlaceId> = BTreeSet::new();
+    // Wer wo abgewiesen wird und wie nah er der Tür danach kam.
+    let mut refused: BTreeMap<AgentId, (PlaceId, PlaceId, [f64; 2])> = BTreeMap::new();
+    // Kleinster Abstand, Abstand zu Beginn, Tür.
+    let mut gaps: Vec<(f64, f64, String)> = Vec::new();
+    let gap = |sim: &SimWorld, id: AgentId, from, next| {
+        let door = c.geo.portal_between(from, next).unwrap().points[0].point_mm;
+        dist(sim.body(id).unwrap().pos_mm, door)
+    };
+    // Wer im Tick der Sperre gerade über die Schwelle trat, und wie viele Ticks
+    // jemand vor einer Tür stand.
+    let (mut slipped, mut waits) = (0, BTreeMap::new());
+    while walk.sim.now() < SimTime::at(1, 14, 0) {
+        let t = walk.sim.now();
+        open.retain(|&id| walk.raise(id) == Err(LodError::Travelling));
+        // Teilerfremd zu 48. Jede zweite Runde ist alles offen.
+        if t.is_aligned(601) {
+            let next: BTreeSet<PlaceId> = match locked.is_empty() {
+                false => BTreeSet::new(),
+                true => all_agents(&walk.sim)
+                    .into_iter()
+                    .filter_map(|id| Some(edge_of(&walk.sim, id)?.0))
+                    .collect(),
+            };
+            for (places, on) in [(&locked, false), (&next, true)] {
+                for &place in places {
+                    for sim in [&mut walk.sim, walk.twin.as_mut().unwrap()] {
+                        sim.set_place_locked(place, on);
+                    }
+                }
+            }
+            locked = next;
+        }
+        let ids: Vec<AgentId> = walk.tracks.keys().copied().collect();
+        for &id in &ids {
+            if let Some((from, next)) = walk.sim.refused_door(id) {
+                let at = gap(&walk.sim, id, from, next);
+                refused.entry(id).or_insert((from, next, [at; 2]));
+                if walk.sim.body(id).unwrap().leg.is_none() {
+                    *waits.entry((id, edge_of(&walk.sim, id))).or_insert(0) += 1;
+                }
+            }
+        }
+        walk.step();
+        for &id in &ids {
+            let Some(case) = refused.get_mut(&id) else {
+                continue;
+            };
+            let (from, next, _) = *case;
+            let body = walk.sim.body(id).unwrap();
+            let at = gap(&walk.sim, id, from, next);
+            let inside = body.tile == c.geo.place(next).map(|p| p.tile);
+            if inside && t.is_aligned(601) && at <= MAX_STEP_MM {
+                slipped += 1;
+                refused.remove(&id);
+                continue;
+            }
+            case.2[0] = case.2[0].min(at);
+            let still = edge_of(&walk.sim, id).is_some_and(|(to, _)| to == next)
+                && place_of(&walk.sim, id) == from;
+            if still && walk.sim.refused_door(id).is_none() {
+                // Die Tür ging auf, bevor er ankam. Darin ist er noch nicht.
+                assert!(!inside);
+                refused.remove(&id);
+            } else if !still {
+                let (from, next, [least, first]) = refused.remove(&id).unwrap();
+                assert_eq!(body.tile, c.geo.place(from).map(|p| p.tile));
+                assert_eq!(place_of(&walk.sim, id), from);
+                gaps.push((least, first, format!("{} → {}", c.key(from), c.key(next))));
+            }
+        }
+    }
+    walk.assert_clean();
+    let lod2 = walk.twin.as_mut().unwrap().state_hash();
+    assert_eq!(walk.sim.state_hash_masked(), lod2);
+    let at_door = gaps.iter().filter(|g| g.0 < 600.0).count();
+    let doors: BTreeSet<&String> = gaps.iter().map(|g| &g.2).collect();
+    println!(
+        "{} abgewiesen an {} Türen, {at_door} standen davor, {slipped} gerade noch hinein",
+        gaps.len(),
+        doors.len()
+    );
+    let [min, median, max] = min_median_max(waits.values().map(|&n| f64::from(n) / 24.0));
+    println!("Sie warten {min:.1} / {median:.1} / {max:.1} s bei 1×");
+    assert_eq!(walk.stats().turned_away, waits.len() as u64);
+    assert!(at_door > 20 && doors.len() > 10, "{at_door}: {doors:?}");
+    // Wer noch weiter weg war, als die Tür zuging, hält so, dass die Kapsel (0,28 m)
+    // die Zarge (0,11 m) nicht berührt. Näher hält er auf der Stelle.
+    let early: Vec<f64> = (gaps.iter().filter(|g| g.1 >= 600.0))
+        .map(|g| g.0)
+        .collect();
+    let nearest = early.iter().copied().fold(f64::MAX, f64::min);
+    assert!(early.len() > 15 && nearest > 280.0 + 110.0, "{early:?}");
 }
 
 /// Alle paar Minuten bricht jeder ab, der unterwegs ist, und hat dann nichts zu

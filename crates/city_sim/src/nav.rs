@@ -16,6 +16,9 @@
 //! Übergabepunkte (Tram, Orte ohne Kachel) haben keinen Weg; der Körper wird
 //! bei der Ankunft umgesetzt (`arrive_without_path`).
 //!
+//! Wen die Simulation bei der Ankunft nicht hineinlässt, dessen Körper bleibt
+//! schon vor der Tür stehen (Issue #158, [`wait_at_door`]).
+//!
 //! Wer einen Körper hat, bestimmt [`lod`] (Issue #120).
 
 use crate::ai::{Location, PlaceIndex, Routes, agent_access};
@@ -25,10 +28,10 @@ use crate::execution::{CurrentTask, TaskPhase, current_step};
 use crate::objects::ActiveInteraction;
 use crate::population::object_id;
 use crate::queues::{Queues, capacity, select_queue, waiting_slot};
-use crate::scheduler::SimLod;
+use crate::scheduler::{AgentIndex, SimLod};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::StepDef;
+use city_content::{AccessContext, StepDef};
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
 use city_nav::geometry::{
     NavGeometry, NavPlace, NavPortal, NavSlot, SIDE_RADIUS_MM, side_points, standpoint_mm,
@@ -114,6 +117,12 @@ pub const REST_GAP_MM: i32 = 600;
 /// der Kante sie stehen ließ (2 s bei 1×).
 pub const REST_CHECK_TICKS: u64 = 48;
 
+/// So nah kommt ein Abgewiesener der Mitte einer Tür: Radius der Kapsel (0,28 m),
+/// halbe Zarge (0,11 m) und etwas Luft. Er hält im ersten Tick darunter, also
+/// höchstens [`crate::body::MAX_MM_PER_TICK`] näher. Geht die Tür erst zu, wenn er
+/// schon näher ist, hält er auf der Stelle.
+pub const DOOR_STOP_MM: i32 = 600;
+
 /// Zahl der Agenten in LOD 0 (mit [`Body`]). Solange sie nicht 0 ist, springt
 /// `run_until` nicht. Nicht im Hash.
 #[derive(Resource, Clone, Copy, Debug, Default)]
@@ -157,6 +166,8 @@ pub struct NavStats {
     pub crowded: u64,
     /// Wege Untätiger nach Hause, die ein Abbruch auf der Kante stehen ließ.
     pub sent_home: u64,
+    /// Wege einer Kante, die vor einer verschlossenen Tür endeten.
+    pub turned_away: u64,
 }
 
 impl NavStats {
@@ -955,6 +966,101 @@ fn walk_to_rest(
     }
 }
 
+/// Tür, durch die der Agent auf seiner Kante muss, solange sein Körper noch in
+/// dem Ort davor ist.
+struct DoorAhead {
+    from: PlaceId,
+    next: PlaceId,
+    /// Mitte der Tür auf der Wandlinie.
+    at_mm: [i32; 3],
+}
+
+fn door_ahead(world: &World, entity: Entity) -> Option<DoorAhead> {
+    let body = world.get::<Body>(entity)?;
+    let TaskPhase::Travelling { next, .. } = world.get::<CurrentTask>(entity)?.phase else {
+        return None;
+    };
+    let from = world.get::<Location>(entity)?.place;
+    let nav = world.resource::<Nav>();
+    let portal = nav.crossing(from, next)?;
+    let door = matches!(portal.kind, EdgeKind::Door | EdgeKind::Passage);
+    (door && body.tile == nav.geometry.place(from).map(|p| p.tile)).then(|| DoorAhead {
+        from,
+        next,
+        at_mm: portal.points[0].point_mm,
+    })
+}
+
+/// Weist die Simulation den Agenten bei der Ankunft am Ende seiner Kante ab?
+/// Dieselbe Prüfung wie dort (`execution::arrive_at`), mit der Uhrzeit der
+/// Ankunft: Der Körper ist früher an der Tür, und ein Laden kann dazwischen
+/// öffnen oder schließen.
+fn is_refused(world: &World, entity: Entity) -> bool {
+    let Some(task) = world.get::<CurrentTask>(entity) else {
+        return false;
+    };
+    let TaskPhase::Travelling {
+        next, leg_arrival, ..
+    } = task.phase
+    else {
+        return false;
+    };
+    let mut access = agent_access(world, entity);
+    access.locked_places.extend(task.avoided.iter().copied());
+    let on_arrival = AccessContext {
+        time: Some(leg_arrival),
+        ..access
+    };
+    !world.resource::<PlaceIndex>().can_enter(next, &on_arrival)
+}
+
+/// Kante `(von, nach)`, an deren Tür der Agent abgewiesen wird, solange sein
+/// Körper davor ist. Liest nur.
+pub(crate) fn refused_door(world: &World, id: AgentId) -> Option<(PlaceId, PlaceId)> {
+    let &entity = world.resource::<AgentIndex>().0.get(&id)?;
+    let door = door_ahead(world, entity)?;
+    is_refused(world, entity).then_some((door.from, door.next))
+}
+
+/// Wer abgewiesen wird, bleibt vor der Tür stehen, bis die Simulation die Kante
+/// abbricht oder umleitet; der nächste Weg beginnt dann dort. Darf er vorher doch
+/// hinein, geht er weiter. Wer die Wandlinie schon hinter sich hat, wenn die Tür
+/// zugeht, ist drin und kehrt dort um.
+fn wait_at_door(world: &mut World, id: AgentId, entity: Entity) {
+    let Some(door) = door_ahead(world, entity) else {
+        return;
+    };
+    let body = world.get::<Body>(entity).expect("Körper vorhanden");
+    let stop = u64::from(DOOR_STOP_MM.unsigned_abs());
+    // Eine Treppe im selben Ort kann über die Tür hinwegführen.
+    let near = plan_distance2(body.pos_mm, door.at_mm) < stop * stop
+        && body.pos_mm[1].abs_diff(door.at_mm[1]) <= ON_STAIRS_MM.unsigned_abs();
+    if !near {
+        return;
+    }
+    let walks = body.leg.is_some();
+    match (walks, is_refused(world, entity)) {
+        (true, true) => {
+            world.get_mut::<Body>(entity).expect("Körper vorhanden").leg = None;
+            world.resource_mut::<NavStats>().turned_away += 1;
+        }
+        (false, false) => start_edge(world, id, entity, door.from),
+        _ => (),
+    }
+}
+
+/// Der Agent darf bei der Ankunft hinein, sein Körper steht aber abgewiesen vor
+/// der Tür: Sie ging erst in diesem Tick auf. Er geht die Kante jetzt zu Ende.
+/// Vor dem Wechsel des Orts aufzurufen.
+pub(crate) fn enter_after_all(world: &mut World, id: AgentId, entity: Entity) {
+    let stands = world
+        .get::<Body>(entity)
+        .is_some_and(|body| body.leg.is_none());
+    if stands && let Some(door) = door_ahead(world, entity) {
+        start_edge(world, id, entity, door.from);
+    }
+}
+
 /// Dauer eines Innenwegs im Nenntempo.
 fn inner_ticks(total_mm: u64) -> u64 {
     (total_mm * WALK_TICKS_PER_METER as u64).div_ceil(1_000)
@@ -1030,6 +1136,9 @@ pub(crate) fn advance_bodies(world: &mut World) {
     agents.sort_unstable_by_key(|&(id, _)| id);
     for &(_, entity) in &agents {
         with_body(world, entity, |_, _, _, _| ());
+    }
+    for &(id, entity) in &agents {
+        wait_at_door(world, id, entity);
     }
     if world.resource::<Clock>().now.is_aligned(REST_CHECK_TICKS) {
         for &(id, entity) in agents.iter().rev() {
