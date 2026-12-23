@@ -996,6 +996,10 @@ struct AgentView<'a> {
     rates: Cow<'a, NeedRates>,
     /// Rechte am Objekt aus dem eigenen Auftrag (Issue #54).
     rights: ActorRights,
+    /// Laufende Status-Effekte (`HasStatus`, Issue #57). Die Schätzung
+    /// zusammengesetzter Tasks rechnet mit diesem Stand; ein `SetStatus` in
+    /// einem früheren Schritt sieht sie nicht voraus.
+    statuses: Vec<String>,
     /// Eigener Auftrag (Assigned oder Underway, Issue #54).
     job: Option<crate::craft::JobView>,
     /// Orte der Einheit des eigenen Auftrags (`craft::job_places`,
@@ -1019,6 +1023,7 @@ impl AgentView<'_> {
             members: self.members,
             pantry_need: self.pantry_need,
             rights: self.rights,
+            statuses: &self.statuses,
         }
     }
 
@@ -1926,6 +1931,7 @@ impl TaskEstimate {
             members: view.members,
             pantry_need: view.pantry_need,
             rights: view.rights,
+            statuses: &view.statuses,
         }
     }
 
@@ -2774,6 +2780,7 @@ fn evaluate(
         carried: held_in_world(world, id, &[]),
         rates,
         rights: ActorRights::of(world, id),
+        statuses: crate::status::active_ids(world, entity),
         job,
         job_places,
         access_without_job,

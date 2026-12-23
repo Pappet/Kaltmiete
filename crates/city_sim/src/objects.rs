@@ -417,10 +417,11 @@ pub(crate) fn check_contract(
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
             }
-            // Status-Effekte (Issue #57): Solange die Sicht des Akteurs sie
-            // nicht kennt, gilt die Bedingung nie.
-            Condition::HasStatus(_) => {
-                return Err(InteractionError::ConditionFailed(cond.clone()));
+            // Status-Effekte (Issue #57).
+            Condition::HasStatus(status) => {
+                if !actor.statuses.contains(status) {
+                    return Err(InteractionError::ConditionFailed(cond.clone()));
+                }
             }
             // Tafel (Issue #52, Entwurf 1.5): Kasse unter der Schwelle je
             // Mitglied mal Mitglieder; ohne Haushalt nie.
@@ -701,6 +702,11 @@ pub fn advance_interactions(world: &mut World) {
         // abrechnen (Variante b, O20), Defekt schließen.
         if repaired {
             crate::craft::on_repaired(world, Some(agent_id), active.object_id, now);
+        }
+        // Status-Effekte (`SetStatus`, Issue #57) vor dem nächsten Schritt und
+        // der nächsten Wahl, die sie schon sehen. Nur beim ersten Akteur.
+        if let Some(interaction) = interaction.as_ref().filter(|_| applies_once) {
+            crate::status::apply_set_status(world, agent_entity, active.object_id, interaction);
         }
         // Schritt beendet: nächster Schritt im selben Tick oder, nach dem
         // letzten, Neuwahl im Folgetick (Auslöser „Task beendet“). Genommene

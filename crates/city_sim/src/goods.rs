@@ -1027,6 +1027,8 @@ pub struct ActorGoods<'a> {
     pub pantry_need: u32,
     /// Rechte am Objekt (Issue #54).
     pub rights: ActorRights,
+    /// IDs der laufenden Status-Effekte (`HasStatus`, Issue #57).
+    pub statuses: &'a [String],
 }
 
 /// Rechte des Akteurs am Objekt (Issue #54, Entwurf 1.7).
@@ -1069,6 +1071,7 @@ impl ActorGoods<'_> {
             members: 0,
             pantry_need: 0,
             rights: ActorRights { commission: None },
+            statuses: &[],
         }
     }
 }
@@ -1764,6 +1767,8 @@ pub(crate) struct ActorInWorld {
     pub pantry_need: u32,
     /// Rechte am Objekt (Issue #54).
     pub rights: ActorRights,
+    /// Laufende Status-Effekte (Issue #57).
+    pub statuses: Vec<String>,
 }
 
 impl ActorInWorld {
@@ -1783,6 +1788,7 @@ impl ActorInWorld {
             members: crate::economy::household_members(world, entity),
             pantry_need: crate::household::pantry_need_of(world, entity),
             rights: ActorRights::of(world, agent),
+            statuses: crate::status::active_ids(world, entity),
         })
     }
 
@@ -1795,6 +1801,7 @@ impl ActorInWorld {
             members: self.members,
             pantry_need: self.pantry_need,
             rights: self.rights,
+            statuses: &self.statuses,
         }
     }
 }

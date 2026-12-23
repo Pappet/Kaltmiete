@@ -17,7 +17,7 @@ use crate::world::SimWorld;
 use city_content::{
     Actor, DurationSpec, GameDuration, Interaction, Interruptibility, ObjectType, Slot, SlotBinding,
 };
-use city_core::rules::Effect;
+use city_core::rules::{Condition, Effect};
 use rand_chacha::rand_core::Rng;
 
 const COUNTER: ObjectId = ObjectId(1);
@@ -742,4 +742,46 @@ fn common_end_is_the_earliest_clamp_of_any_member() {
             block_end
         );
     }
+}
+
+/// Issue #57: `HasStatus` und `SetStatus` gelten nur für den ersten Akteur.
+/// Der Partner braucht den Effekt nicht und bekommt ihn nicht.
+#[test]
+fn status_condition_and_effect_apply_to_the_first_actor_only() {
+    let mut reg = test_registry();
+    let interaction = reg.interactions.get_mut(OVER_TIME).unwrap();
+    interaction
+        .conditions
+        .push(Condition::HasStatus("exhaustion".into()));
+    interaction.effects.push(Effect::SetStatus {
+        status: "exhaustion".into(),
+        intensity: 0.9,
+    });
+    reg.validate().unwrap();
+    let intensity = |sim: &SimWorld, entity| {
+        sim.world()
+            .get::<crate::status::StatusEffects>(entity)
+            .and_then(|s| s.active.get("exhaustion"))
+            .map(|a| a.intensity)
+    };
+
+    // Nur der Bäcker hat den Effekt: Die Kundin kann nicht beginnen.
+    let (mut sim, customer, _) = setup(&reg, 7);
+    assert!(sim.set_status_for_test(BAKER, "exhaustion", 0.5));
+    begin(&mut sim, CUSTOMER, customer, COUNTER, OVER_TIME, None);
+    assert_eq!(occupant(&sim, COUNTER, "customer"), None);
+
+    // Nur die Kundin hat ihn: Beide beginnen, nur bei ihr wirkt `SetStatus`.
+    let (mut sim, customer, baker) = setup(&reg, 7);
+    assert!(sim.set_status_for_test(CUSTOMER, "exhaustion", 0.5));
+    begin(&mut sim, CUSTOMER, customer, COUNTER, OVER_TIME, None);
+    let BeginOutcome::Interacting { ends_at } =
+        begin(&mut sim, BAKER, baker, COUNTER, OVER_TIME, None)
+    else {
+        panic!("Übergabe muss starten");
+    };
+    assert_eq!(intensity(&sim, customer), Some(0.5));
+    sim.run_until(ends_at + 1, true);
+    assert_eq!(intensity(&sim, customer), Some(0.9));
+    assert_eq!(intensity(&sim, baker), None);
 }

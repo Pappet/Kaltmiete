@@ -15,7 +15,8 @@ use crate::determinism::StateHasher;
 use crate::scheduler::{AgentIndex, AgentRng};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{Registry, StatusEffectDef, StatusEnd};
+use city_content::{Interaction, Registry, StatusEffectDef, StatusEnd};
+use city_core::rules::Effect;
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use rand_chacha::rand_core::Rng;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -253,6 +254,30 @@ pub fn end_status(world: &mut World, entity: Entity, id: &str) -> bool {
         },
     );
     true
+}
+
+/// IDs der laufenden Effekte von `entity`, aufsteigend (`HasStatus`).
+pub(crate) fn active_ids(world: &World, entity: Entity) -> Vec<String> {
+    world
+        .get::<StatusEffects>(entity)
+        .map(|s| s.active.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// Wendet die `SetStatus`-Effekte einer regulär beendeten Interaktion an
+/// `object` auf den Akteur an.
+pub(crate) fn apply_set_status(
+    world: &mut World,
+    entity: Entity,
+    object: ObjectId,
+    interaction: &Interaction,
+) {
+    for effect in &interaction.effects {
+        if let Effect::SetStatus { status, intensity } = effect {
+            let source = StatusSource::Interaction(object);
+            set_status(world, entity, status, *intensity, source);
+        }
+    }
 }
 
 /// Schreibt Status-Effekte und Krankheitstage aller Agenten (nach `AgentId`)

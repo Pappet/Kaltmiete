@@ -1,8 +1,12 @@
 use super::*;
 use crate::objects::InteractionContext;
-use crate::test_support::registry;
+use crate::objects::InteractionError;
+use crate::test_support::{home_known, place, registry, set_needs};
 use crate::world::SimWorld;
-use city_content::{IntensityDef, StatusTrigger};
+use city_content::{
+    Actor, DurationSpec, ExecutionMode, GameDuration, IntensityDef, Interruptibility, StatusTrigger,
+};
+use city_core::rules::Condition;
 
 const HOUR: u64 = SimTime::TICKS_PER_HOUR;
 
@@ -348,4 +352,138 @@ fn event_buffer_is_capped() {
     }
     assert_eq!(events.0.len(), STATUS_EVENTS_CAP);
     assert_eq!(events.0.front().unwrap().at, SimTime(3));
+}
+
+// ---------------------------------------------------------------------------
+// Interaktionsvertrag: `HasStatus` und `SetStatus`
+// ---------------------------------------------------------------------------
+
+/// Test-Interaktion am Bett: nur mit Erschöpfung, danach Erkältung mit 0,6.
+const REMEDY: &str = "test.remedy";
+
+fn remedy_registry() -> Registry {
+    let mut reg = registry_with_cold();
+    reg.insert_interaction(Interaction {
+        id: REMEDY.into(),
+        name: "Hausmittel".into(),
+        tags: vec!["eat".into()],
+        actors: vec![Actor {
+            slot: "sleep".into(),
+            animation: "test".into(),
+        }],
+        conditions: vec![Condition::HasStatus("exhaustion".into())],
+        duration: DurationSpec::Fixed(GameDuration::Minutes(30)),
+        modes: vec![ExecutionMode::Npc],
+        interruptible: Interruptibility::Priority(40),
+        effects: vec![Effect::SetStatus {
+            status: "cold".into(),
+            intensity: 0.6,
+        }],
+        advertises: [("hunger".to_owned(), 80)].into(),
+        ends_before_work: false,
+        wake_below: BTreeMap::new(),
+    })
+    .unwrap();
+    let bed = reg.objects.get_mut("bed").unwrap();
+    bed.interactions.push(REMEDY.into());
+    reg.load_tasks_str(
+        r#"
+#![enable(implicit_some)]
+TasksFile(
+    tasks: [
+        Task(
+            id: "test.remedy_task",
+            name: "Hausmittel zu Hause",
+            bind_at_start: { "home": Home },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [ Interact(id: "test.remedy", at: "$home") ],
+            max_duration: Hours(1),
+        ),
+    ],
+)
+"#,
+    )
+    .unwrap();
+    reg.validate().unwrap();
+    reg
+}
+
+/// `HasStatus` sperrt den Start ohne den Effekt; `SetStatus` wirkt genau am
+/// Ende, mit dem Objekt als Quelle, im vollen Lauf wie im Ereignissprung.
+#[test]
+fn has_status_gates_the_start_and_set_status_applies_at_the_end() {
+    let reg = remedy_registry();
+    let run = |fast_path: bool| {
+        let mut sim = SimWorld::new(1, &reg);
+        let agent = sim.spawn_agent(AgentId(1));
+        let bed = sim.spawn_object(ObjectId(9), "bed", PlaceId(0)).unwrap();
+        let ctx = InteractionContext::npc(true, false);
+        assert!(sim.set_status_for_test(AgentId(1), "cold", 0.4));
+        assert_eq!(
+            sim.start_interaction(agent, bed, REMEDY, ctx),
+            Err(InteractionError::ConditionFailed(Condition::HasStatus(
+                "exhaustion".into()
+            ))),
+            "ein anderer Effekt genügt nicht"
+        );
+        assert!(end_status(sim.world_mut(), agent, "cold"));
+        assert!(sim.set_status_for_test(AgentId(1), "exhaustion", 1.0));
+        let ends_at = sim.start_interaction(agent, bed, REMEDY, ctx).unwrap();
+        sim.run_until(ends_at, fast_path);
+        assert_eq!(active(&sim, agent, "cold"), None, "nicht vor dem Ende");
+        sim.run_until(ends_at + 1, fast_path);
+        let cold = active(&sim, agent, "cold").unwrap();
+        assert_eq!(
+            (cold.intensity, cold.since, cold.source, cold.asleep),
+            (0.6, ends_at, StatusSource::Interaction(ObjectId(9)), false)
+        );
+        assert!((48 * HOUR..=96 * HOUR).contains(&cold.remaining));
+        assert!(active(&sim, agent, "exhaustion").is_some());
+        sim.state_hash()
+    };
+    assert_eq!(run(true), run(false));
+}
+
+/// Eine abgebrochene Interaktion setzt keinen Effekt.
+#[test]
+fn cancelled_interaction_sets_no_status() {
+    let mut sim = SimWorld::new(1, &remedy_registry());
+    let agent = sim.spawn_agent(AgentId(1));
+    let bed = sim.spawn_object(ObjectId(9), "bed", PlaceId(0)).unwrap();
+    assert!(sim.set_status_for_test(AgentId(1), "exhaustion", 1.0));
+    let ctx = InteractionContext::npc(true, false);
+    let ends_at = sim.start_interaction(agent, bed, REMEDY, ctx).unwrap();
+    sim.run_until(SimTime(ends_at.ticks() - 10), true);
+    crate::objects::cancel_interaction(sim.world_mut(), AgentId(1), agent);
+    crate::queues::settle_queues(sim.world_mut());
+    sim.run_until(ends_at + 10, true);
+    assert_eq!(active(&sim, agent, "cold"), None);
+}
+
+/// Die Aktionswahl sieht die Effekte des Agenten: Eine Interaktion mit
+/// `HasStatus` ist nur mit dem Effekt Kandidat, einzeln und als Schritt eines
+/// Tasks.
+#[test]
+fn has_status_filters_candidates() {
+    let mut sim = SimWorld::new(1, &remedy_registry());
+    let living = place(&sim, "apt_1_living");
+    sim.spawn_object(ObjectId(9), "bed", living).unwrap();
+    let agent = sim.spawn_agent(AgentId(1));
+    let known = home_known(&sim);
+    sim.place_agent(agent, living, known);
+    set_needs(&mut sim, agent, &[("hunger", 10.0)]);
+    let offered = |sim: &SimWorld| -> BTreeSet<String> {
+        crate::ai::candidates_for_test(sim.world(), AgentId(1))
+            .into_iter()
+            .map(|c| c.task_id)
+            .filter(|id| id.starts_with(REMEDY))
+            .collect()
+    };
+    assert_eq!(offered(&sim), BTreeSet::new());
+    assert!(sim.set_status_for_test(AgentId(1), "exhaustion", 1.0));
+    assert_eq!(
+        offered(&sim),
+        [REMEDY.to_owned(), "test.remedy_task".to_owned()].into()
+    );
 }
