@@ -87,17 +87,39 @@ fn helligkeit_je_raum() {
         assert!(light(1_000, Some(bright)) < 0.7 * day);
         // Ohne Fenster ist es am Tag so dunkel wie nachts.
         assert_eq!(light(1_000, Some(dark)), night);
-        assert!(light(0, Some(lamp)) > 3.5 * night, "{facing:?}");
+        // Eine Lampe ist heller als der volle Himmel und passt noch in die
+        // Textur: Abgeschnitten wäre sie weniger warm.
+        assert!(light(0, Some(lamp)) > day, "{facing:?}");
         // Nur das Licht der Lampe ist warm.
         let [cold, warm] = [dark, lamp].map(|r| texel(0, Some(r), facing));
-        assert!(cold.blue > cold.red && warm.red > warm.blue);
+        assert!(cold.blue > cold.red && warm.red > 1.4 * warm.blue);
+        assert!(warm.red < 1.0);
     }
     // Bevy teilt die Lux einer Sonne durch π, wenn sie auf eine matte Fläche fällt.
     let noon = Lighting::at(LightMode::Day, SimTime::at(1, 12, 0));
     let sun = noon.sun_lux * -noon.sun.forward().y / std::f32::consts::PI;
-    let up = |outside| texel(outside, None, Facing::Up).luminance() * AMBIENT_BRIGHTNESS;
+    let up = |outside| texel(outside, None, Facing::Up).luminance() * TEXEL_BRIGHTNESS;
     let share = up(0) / (up(1_000) + sun);
     assert!((0.11..0.14).contains(&share), "{share}");
+}
+
+/// Bei Sonnenaufgang ist der Boden schon deutlich heller als nachts, und das Licht
+/// kommt und geht ohne Sprung: je Minute um höchstens 2 % des vollen Himmels.
+#[test]
+fn morgens_wird_es_zuegig_hell() {
+    let ground = |at| texel(city_scene::light::sky(at).outside, None, Facing::Up).luminance();
+    let (night, noon) = (ground(SimTime::at(1, 0, 0)), ground(SimTime::at(1, 12, 0)));
+    let share = |at| (ground(at) - night) / (noon - night);
+    let sunrise = share(SimTime::at(1, 7, 45));
+    assert!((0.55..0.65).contains(&sunrise), "{sunrise}");
+    assert_eq!(share(SimTime::at(1, 6, 59)), 0.0);
+    assert_eq!(share(SimTime::at(1, 17, 1)), 0.0);
+    let mut last = share(SimTime::at(1, 0, 0));
+    for at in times() {
+        let now = share(at);
+        assert!((now - last).abs() < 0.02, "{at:?}: {last} {now}");
+        last = now;
+    }
 }
 
 /// Im Zeitraffer blinkt keine Lampe: Schaltet sie fünfmal je Sekunde, schwankt sie nur

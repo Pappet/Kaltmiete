@@ -29,7 +29,7 @@ use crate::bridge::{BridgeSet, Clockwork, Content, CurrentScene, Sim};
 use crate::doors::Doors;
 use crate::graybox::{self, SHADOW_LAYER};
 use crate::keys::KeySet;
-use crate::light::{AMBIENT_BRIGHTNESS, AMBIENT_COLOR, LightMap};
+use crate::light::{AMBIENT_BRIGHTNESS, AMBIENT_COLOR, LightMap, TEXEL_BRIGHTNESS};
 
 /// Gewähltes Licht. Was das Bild zeigt, sagt [`ShownLight`].
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -123,19 +123,23 @@ const SUN_LOW: Color = Color::srgb(1.0, 0.66, 0.40);
 const SUN_HIGH: Color = Color::srgb(1.0, 0.97, 0.92);
 const SUN_WHITE_FROM: f32 = 15.0;
 
-/// Farbe des Himmelslichts. Volle Stärke ist ein weißes Texel, so hell wie weißes
-/// Umgebungslicht der Stärke [`AMBIENT_BRIGHTNESS`].
+/// Farbe des Himmelslichts. Volle Stärke ist so hell wie Umgebungslicht der Stärke
+/// [`AMBIENT_BRIGHTNESS`]; in dieser Einheit stehen auch Restlicht und Lampe.
 const SKY_LIGHT: Color = Color::srgb(0.93, 0.96, 1.0);
-/// Restlicht überall und immer, als Teil eines weißen Texels. Damit ist ein Boden
+/// Restlicht überall und immer, als Teil des vollen Himmelslichts. Damit ist ein Boden
 /// draußen nachts im Bild rund ein Zehntel so hell wie mittags in der Sonne: So
 /// sieht man den Weg noch (Peter, 2026-12-22).
 const NIGHT_SHARE: f32 = 0.28;
 /// Anteil des Himmels am hellen Tag, mit dem Restlicht zusammen 1.
 const SKY_SHARE: f32 = 1.0 - NIGHT_SHARE;
+/// Je kleiner, desto schneller wird es nach dem ersten Licht hell ([`skylight`]).
+/// Um 07:45 ist der Himmel schon hell, der Boden soll dann nicht wie nachts
+/// aussehen (Peter, 2026-12-23).
+const DAWN_LAG: f32 = 0.25;
 /// So viel vom Himmel kommt in einem Raum mit vollem Tageslichtanteil an.
 const INDOOR_SHARE: f32 = 0.5;
-/// Lampen: warmes Licht, linear.
-const LAMP: LinearRgba = LinearRgba::rgb(0.92, 0.74, 0.50);
+/// Lampen: warmes Licht, linear und heller als der volle Himmel (Peter, 2026-12-23).
+const LAMP: LinearRgba = LinearRgba::rgb(1.56, 1.26, 0.85);
 
 /// Nach dieser Zeit (Echtsekunden) hat eine Lampe beim Ein- und Ausschalten zwei
 /// Drittel des Wegs hinter sich.
@@ -217,15 +221,25 @@ const fn shade(facing: Facing) -> f32 {
     }
 }
 
+/// Himmelslicht von 0 bis 1 zur Helligkeit draußen in ‰. Es steigt am Morgen erst
+/// steil und dann flach, am Abend umgekehrt, ohne Sprung.
+fn skylight(outside: u16) -> f32 {
+    let x = f32::from(outside) / 1_000.0;
+    x * (1.0 + DAWN_LAG) / (x + DAWN_LAG)
+}
+
 /// Licht einer Fläche: Restlicht, Himmel und Lampe. `room` ist der Tageslichtanteil
 /// in ‰ und die Stärke der Lampe von 0 bis 1, `None` für draußen.
 pub fn texel(outside: u16, room: Option<(u16, f32)>, facing: Facing) -> LinearRgba {
     let through = room.map_or(1.0, |(share, _)| INDOOR_SHARE * f32::from(share) / 1_000.0);
-    let day = SKY_SHARE * f32::from(outside) / 1_000.0 * through;
+    let day = SKY_SHARE * skylight(outside) * through;
     let lamp = LAMP * room.map_or(0.0, |(_, lamp)| lamp);
     let night = AMBIENT_COLOR.to_linear() * NIGHT_SHARE;
     let sum = night + SKY_LIGHT.to_linear() * day + lamp;
-    let [r, g, b] = [sum.red, sum.green, sum.blue].map(|c| (c * shade(facing)).min(1.0));
+    let [r, g, b] = [sum.red, sum.green, sum.blue].map(|c| {
+        let part = AMBIENT_BRIGHTNESS / TEXEL_BRIGHTNESS;
+        (c * part * shade(facing)).min(1.0)
+    });
     LinearRgba::rgb(r, g, b)
 }
 
