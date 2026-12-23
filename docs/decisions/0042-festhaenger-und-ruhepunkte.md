@@ -175,6 +175,8 @@ Alle vier sind **vorläufig**, siehe Fragen.
    bis zu 1 m. Empfehlung: im Fenster ansehen, dann entscheiden.
 7. **Verweigerte Tür:** Der Körper geht hinein und kehrt um, weil die Simulation den
    Zutritt erst bei der Ankunft prüft. Das bleibt bis 3.8 so. Empfehlung: ja.
+8. **Soll auch heimgehen, wer nach dem Abbruch ohne Slot wartet?** Vorläufig nein, er
+   ist nicht untätig (siehe Grenzen). Empfehlung: so lassen.
 
 ## Messwerte
 
@@ -219,7 +221,8 @@ Der Test `gestrandet_geht_heim` bricht dazu sechs Spielstunden lang immer wieder
 ab, die unterwegs sind: 191-mal blieb jemand stehen, davon 116-mal in einem anderen
 Ort und 28-mal auf einer Treppe. Keiner stand länger als 48 Ticks, keiner sprang.
 Heimwege waren es 198: Sieben Abbrüche trafen genau einen Prüftick, da ging der Körper
-sofort los. In 24 weiteren Läufen über 8 Spielstunden mit zufälligen Abbrüchen und
+sofort los. Das kann nur der Test-Haken, nach einem echten Abbruch entscheidet erst die
+Aktionswahl. In 24 weiteren Läufen über 8 Spielstunden mit zufälligen Abbrüchen und
 Sperren (Seeds 1–12 und 21–32) gab es ebenfalls keinen Befund; der maskierte Hash war
 alle 600 Ticks der von LOD 2.
 
