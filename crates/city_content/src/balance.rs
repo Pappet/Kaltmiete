@@ -22,8 +22,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 mod climate;
+mod player;
 pub(crate) use climate::check_heat_loss;
 pub use climate::{ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR};
+pub use player::{PlayerBalance, PlayerStartDef};
 
 /// Inhalt von `content/balance.ron`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -53,6 +55,9 @@ pub struct BalanceDef {
     /// (2.8, Issue #54, Notiz 0028).
     #[serde(default)]
     pub maintenance: MaintenanceBalance,
+    /// Spieler: Startausstattung (Notiz 0050).
+    #[serde(default)]
+    pub player: PlayerBalance,
 }
 
 /// Abschnitt „Instandhaltung“ (2.8, Issue #54, Notiz 0028). Zeiten in
@@ -530,6 +535,7 @@ impl BalanceDef {
             .into_iter()
             .chain(self.businesses.findings())
             .chain(self.household.findings())
+            .chain(self.player.findings())
             .next()
             .map_or(Ok(()), Err)
     }
