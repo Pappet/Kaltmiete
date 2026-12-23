@@ -502,8 +502,7 @@ fn update_overlay(
     scene: Res<CurrentScene>,
     clock: Res<Clockwork>,
     cut: Res<ViewCut>,
-    sim: Res<Sim>,
-    content: Res<Content>,
+    (sim, content): (Res<Sim>, Res<Content>),
     mut fps: ResMut<RecentFps>,
     mut overlay: Query<&mut Text, With<OverlayText>>,
 ) {
