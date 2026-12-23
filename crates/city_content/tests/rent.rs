@@ -37,19 +37,29 @@ fn unit<'a>(def: &'a mut DistrictDef, id: &str) -> &'a mut UnitDef {
         .unwrap()
 }
 
-/// Werte aus dem Entwurf (3.4, Entscheidungen O1, O3, O4, O16). Commit 3
-/// trägt sie in `balance.ron` ein; hier werden sie vorab gegen das
-/// ausgelieferte Viertel geprüft.
-fn planned(validator: &mut ContentValidator) {
-    let balance = &mut validator.registry_mut().balance;
-    balance.money.social_benefit.housing_cap_per_household = Money::from_euros(200);
-    balance.rent = RentBalance {
+/// Festgelegte Werte (Issue #55): 1,50 €/m² kalt, 0,25 €/m² Nebenkosten,
+/// Kaution zwei Kaltmieten, Rest 150 € je Mitglied, 5 % Gebühr, Fristen
+/// 1/7/14 Tage und 7 Tage bis zur Räumung, Wohnkostenanteil bis 200 €.
+fn planned_rent() -> RentBalance {
+    RentBalance {
         cold_cents_per_sqm: 150,
         utilities_cents_per_sqm: 25,
         deposit_weeks: 2,
         keep_per_member: Money::from_euros(150),
-        ..RentBalance::default()
-    };
+        late_fee_percent: 5,
+        reminder_after_days: 1,
+        second_reminder_after_days: 7,
+        termination_after_days: 14,
+        eviction_after_days: 7,
+    }
+}
+
+/// Nimmt dem Profil die Miete: Standardwerte (Beträge 0), kein
+/// Wohnkostenanteil.
+fn without_rent(validator: &mut ContentValidator) {
+    let balance = &mut validator.registry_mut().balance;
+    balance.money.social_benefit.housing_cap_per_household = Money::ZERO;
+    balance.rent = RentBalance::default();
 }
 
 fn warnings(validator: &ContentValidator) -> Vec<Finding> {
@@ -163,10 +173,18 @@ fn rent_section_defaults_and_partial() {
         Money::from_euros(200)
     );
     def.validate().unwrap();
+}
 
-    // Der ausgelieferte Content hat in diesem Schritt noch keine Miete.
+/// `balance.ron` enthält genau die festgelegten Werte.
+#[test]
+fn shipped_rent_values_match_plan() {
     let validator = ContentValidator::load_dir(content_dir());
-    assert_eq!(validator.registry().balance.rent, RentBalance::default());
+    let balance = &validator.registry().balance;
+    assert_eq!(balance.rent, planned_rent());
+    assert_eq!(
+        balance.money.social_benefit.housing_cap_per_household,
+        Money::from_euros(200)
+    );
 }
 
 /// Änderung am Balancing-Profil in [`rent_balance_deadlines_validated`].
@@ -286,19 +304,20 @@ fn rent_on_shop_rejected_when_loading_district() {
     assert!(found[0].contains("nur bei Wohnungen"), "{found:#?}");
 }
 
-/// Ausgelieferter Content (noch ohne Miete) und die geplanten Werte aus 3.4
-/// (Obergrenze 200 € ≥ Bruttomiete 168 €, Rest 150 € = Grundbedarf) lösen
-/// keine Warnung aus.
+/// Der ausgelieferte Content (Obergrenze 200 € ≥ Bruttomiete 168 €, Rest
+/// 150 € = Grundbedarf) und ein Profil ganz ohne Miete lösen keine Warnung
+/// aus.
 #[test]
-fn shipped_and_planned_rent_values_without_warnings() {
-    let validator = ContentValidator::load_dir(content_dir());
+fn shipped_rent_values_and_no_rent_without_warnings() {
+    let mut validator = ContentValidator::load_dir(content_dir());
+    without_rent(&mut validator);
+    assert!(errors(&validator).is_empty(), "{:#?}", errors(&validator));
     assert!(
         warnings(&validator).is_empty(),
         "{:#?}",
         warnings(&validator)
     );
     let mut validator = ContentValidator::load_dir(content_dir());
-    planned(&mut validator);
     assert!(errors(&validator).is_empty(), "{:#?}", errors(&validator));
     assert!(
         warnings(&validator).is_empty(),
@@ -324,7 +343,6 @@ fn shipped_and_planned_rent_values_without_warnings() {
 fn rent_warns_keep_above_basic_need_and_cap_below_rent() {
     // Ladeprüfung 7.
     let mut validator = ContentValidator::load_dir(content_dir());
-    planned(&mut validator);
     validator.registry_mut().balance.rent.keep_per_member = Money(15_001);
     let found = warnings(&validator);
     assert_eq!(found.len(), 1, "{found:#?}");
@@ -351,7 +369,6 @@ fn rent_warns_keep_above_basic_need_and_cap_below_rent() {
 
     // Ladeprüfung 8: Obergrenze 1 Cent unter der Bruttomiete aller 13 Wohnungen.
     let mut validator = ContentValidator::load_dir(content_dir());
-    planned(&mut validator);
     validator
         .registry_mut()
         .balance
@@ -375,7 +392,6 @@ fn rent_warns_keep_above_basic_need_and_cap_below_rent() {
 
     // Ladeprüfung 8 mit eigener Miete nur für diese Wohnung.
     let mut validator = ContentValidator::load_dir(content_dir());
-    planned(&mut validator);
     add_variant(&mut validator, |def| {
         unit(def, "c_flat_1").rent = Some(Money(17_601));
     });
@@ -391,7 +407,6 @@ fn rent_warns_keep_above_basic_need_and_cap_below_rent() {
 #[test]
 fn rent_warns_without_housing_cap() {
     let mut validator = ContentValidator::load_dir(content_dir());
-    planned(&mut validator);
     validator
         .registry_mut()
         .balance
@@ -409,6 +424,7 @@ fn rent_warns_without_housing_cap() {
 
     // Nur eine eigene Miete, Grundpreis 0: ebenfalls Ladeprüfung 6.
     let mut validator = ContentValidator::load_dir(content_dir());
+    without_rent(&mut validator);
     add_variant(&mut validator, |def| {
         unit(def, "b_flat_1").rent = Some(Money::from_euros(100));
     });
@@ -462,7 +478,6 @@ fn absurd_area_and_rent_do_not_overflow() {
         Money(i64::MAX).basis_points(2_500)
     );
     let mut validator = ContentValidator::load_dir(content_dir());
-    planned(&mut validator);
     add_variant(&mut validator, |def| {
         for room in &mut unit(def, "a_flat_1").rooms {
             room.rect.w = u32::MAX;
@@ -485,7 +500,6 @@ fn absurd_area_and_rent_do_not_overflow() {
 #[test]
 fn rent_warns_household_in_city_building() {
     let mut validator = ContentValidator::load_dir(content_dir());
-    planned(&mut validator);
     add_variant(&mut validator, |def| {
         let house = def
             .buildings

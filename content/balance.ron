@@ -26,6 +26,9 @@ Balance(
         social_benefit: (
             basic_need_per_member: 15_000,       // 150,00 € pro Woche
             income_threshold_per_member: 15_000, // 150,00 € pro Woche
+            // Wohnkostenanteil (2.9, Issue #55): Aufstockung bis Grundbedarf +
+            // Bruttomiete, höchstens so viel je Haushalt und Woche.
+            housing_cap_per_household: 20_000,   // 200,00 €
         ),
         // Lohntakt: Zahltag ist Montag 08:00. Woche 1 heißt erster Zahltag an
         // Tag 7; Tag 0 (auch ein Montag) deckt das Startguthaben.
@@ -204,5 +207,19 @@ Balance(
         retain_closed_days: 14,
         // Typen, deren Meldung als dringend gilt (Report, Monitor).
         urgent: ["radiator", "faucet"],
+    ),
+    // Abschnitt Miete (2.9, Issue #55): Beträge in Cent, Fristen in
+    // Spieltagen (Zeitpunkt immer 08:00). Eine Wohnung mit eigenem `rent` im
+    // Viertel nimmt diese Kaltmiete statt des Grundpreises.
+    rent: (
+        cold_cents_per_sqm: 150,       // je m² und Woche: 96 m² → 144,00 €
+        utilities_cents_per_sqm: 25,   // 96 m² → 24,00 €
+        deposit_weeks: 2,              // Kaltmieten: 288,00 €
+        keep_per_member: 15_000,       // bleibt bei der Abbuchung in der Kasse
+        late_fee_percent: 5,           // vom überfälligen Rückstand, einmal je Vorgang
+        reminder_after_days: 1,        // ab der Fälligkeit
+        second_reminder_after_days: 7,
+        termination_after_days: 14,
+        eviction_after_days: 7,        // ab der Kündigung
     ),
 )
