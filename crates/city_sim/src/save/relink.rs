@@ -8,7 +8,7 @@
 //! nie mit `..`. Ein neues Feld hält so den Compiler an: Trage es ein, dann
 //! entscheidet sein Typ, ob etwas umzuschreiben ist.
 
-use super::{SavedAgent, SavedCraft, SavedDefects, SavedItems};
+use super::{SavedAgent, SavedCraft, SavedDefects, SavedItems, SavedObject, SimState};
 use crate::ai::{KnownPlaces, Location, Personality};
 use crate::body::{Body, LegPath};
 use crate::business::{
@@ -19,7 +19,7 @@ use crate::climate::ClimateExposure;
 use crate::components::Needs;
 use crate::craft::{CraftCounters, Job, JobId, JobOrigin, JobPrice, JobStatus};
 use crate::day_plan::{BlockHardness, BlockKind, DayPlan, DayPlans, PlanBlock, Role};
-use crate::economy::{AccountId, BenefitStats, Party, StandingOrder, StandingOrders};
+use crate::economy::{AccountId, BenefitStats, Ledger, Party, StandingOrder, StandingOrders};
 use crate::events::{Call, CallKey, EventKind, Inbox, Interrupted, SimEvent};
 use crate::execution::{AbortReason, CurrentTask, PlaceLocks, TaskPhase};
 use crate::goods::{
@@ -30,7 +30,7 @@ use crate::household::{
     Chore, ChoreCounters, ChoreStatus, DayCover, ExpireReason, HouseholdChores, HouseholdDay,
     TaskOrigin,
 };
-use crate::intents::{PlayerCommand, PlayerPose, SimInputs};
+use crate::intents::{IntentQueue, PlayerCommand, PlayerPose, SimInputs};
 use crate::joint::{Joint, JointKey, JointMember};
 use crate::maintenance::{Defect, DefectCounters, DefectId, DefectReport, FailureOrigin, UnitKey};
 use crate::needs::{ModifierSource, NeedModifiers, RateModifier};
@@ -199,6 +199,8 @@ plain!(
     CompensationKind,
     WindowPhase,
 );
+// Private Felder; beide nennen nur Ticks, Intents, Konten und Beträge.
+plain!(IntentQueue, Ledger);
 // Kacheln und Slots gelten nur mit derselben Nav-Geometrie; `super::keep_bodies`
 // prüft sie.
 plain!(TileId);
@@ -238,7 +240,15 @@ relink_inner!(
 );
 
 relink! {
-    // Teile des Speicherstands
+    // Der ganze Speicherstand. `places`, `objects` und `temps` hat `super::fill`
+    // vorher herausgenommen.
+    SimState {
+        now, seed, districts, places, nav, definitions, intents, inputs, wakes, wake_counter,
+        place_locks, reservations, queues, joints, calls, households, chores, ledger,
+        standing_orders, benefits, items, businesses, defects, craft, outside_temp, temps, agents,
+        objects,
+    }
+    SavedObject { id, type_id, place, values, occupied_slots, condition_milli, wear_rng_pos }
     SavedAgent {
         id, needs, lod, rng_pos, wake_stats, personality, player, role, plans, location, known,
         identity, household, task, active, penalties, inbox, interrupted, modifiers, exposure,

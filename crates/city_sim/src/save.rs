@@ -462,83 +462,72 @@ fn derive_district(world: &mut World, registry: &Registry, district: &str) {
 
 /// Setzt den Zustand in die vorbereitete Welt und baut die Indizes. Liefert, wie
 /// viele Agenten ihren Körper verloren haben.
-fn fill(sim: &mut SimWorld, registry: &Registry, state: SimState) -> Result<usize, RestoreError> {
-    let SimState {
-        now,
-        seed,
-        districts,
-        places,
-        nav,
-        definitions: _,
-        intents,
-        mut inputs,
-        wakes,
-        wake_counter,
-        mut place_locks,
-        mut reservations,
-        mut queues,
-        mut joints,
-        mut calls,
-        mut households,
-        mut chores,
-        ledger,
-        mut standing_orders,
-        mut benefits,
-        mut items,
-        mut businesses,
-        mut defects,
-        mut craft,
-        outside_temp,
-        temps,
-        mut agents,
-        objects,
-    } = state;
+fn fill(
+    sim: &mut SimWorld,
+    registry: &Registry,
+    mut state: SimState,
+) -> Result<usize, RestoreError> {
+    // Drei Teile gehen eigene Wege: die Namenstabelle selbst, die Objekte (auf
+    // deren Entities laufende Aktionen zeigen) und die Temperaturen (Räume dürfen
+    // verschwinden). Alles andere schreibt `SimState::relink` um.
+    let places = std::mem::take(&mut state.places);
+    let objects = std::mem::take(&mut state.objects);
+    let temps = std::mem::take(&mut state.temps);
     let mut links = Links {
         places: place_links(sim.world().resource::<PlaceIndex>(), &places),
         ..Links::default()
     };
-
-    // Objekte zuerst: Laufende Aktionen verweisen auf ihre Entities.
-    for object in objects {
+    for mut object in objects {
+        object.relink(&mut links);
         let SavedObject {
             id,
             type_id,
-            mut place,
+            place,
             values,
             occupied_slots,
             condition_milli,
             wear_rng_pos,
         } = object;
-        place.relink(&mut links);
         let state = ObjectState {
             values,
             occupied_slots,
             condition_milli,
-            wear_rng: wear_rng_pos.map(|pos| rng_at(object_rng(seed, id), pos)),
+            wear_rng: wear_rng_pos.map(|pos| rng_at(object_rng(state.seed, id), pos)),
         };
         let entity = sim.insert_object(SmartObject { id, type_id, place }, state);
         links.objects.insert(id, entity);
     }
-
-    for value in [
-        &mut inputs as &mut dyn Relink,
-        &mut place_locks,
-        &mut reservations,
-        &mut queues,
-        &mut joints,
-        &mut calls,
-        &mut households,
-        &mut chores,
-        &mut standing_orders,
-        &mut benefits,
-        &mut items,
-        &mut businesses,
-        &mut defects,
-        &mut craft,
-        &mut agents,
-    ] {
-        value.relink(&mut links);
-    }
+    state.relink(&mut links);
+    let SimState {
+        now,
+        seed,
+        districts,
+        places: _,
+        nav,
+        definitions: _,
+        intents,
+        inputs,
+        wakes,
+        wake_counter,
+        place_locks,
+        reservations,
+        queues,
+        joints,
+        calls,
+        households,
+        chores,
+        ledger,
+        standing_orders,
+        benefits,
+        items,
+        businesses,
+        defects,
+        craft,
+        outside_temp,
+        temps: _,
+        agents,
+        objects: _,
+    } = state;
     // Temperaturen verschwundener Räume entfallen.
     let temps = temps
         .into_iter()

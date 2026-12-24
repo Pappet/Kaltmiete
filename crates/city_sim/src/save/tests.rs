@@ -59,54 +59,88 @@ pub(super) fn reload(sim: &SimWorld, registry: &Registry) -> SimWorld {
     loaded
 }
 
-/// Alles Abgeleitete ist gleich, soweit es nicht an [`Entity`] hängt; dort
-/// zählen die stabilen IDs. Die Bytes sehen davon nichts.
+/// Debug-Text ohne die Nummern der Entities: Die sind in jeder Welt andere.
+fn without_entities(mut text: String) -> String {
+    while let Some((before, rest)) = text.split_once("entity: ") {
+        let after = rest.split_once(',').expect("es folgen Felder").1;
+        text = format!("{before}{after}");
+    }
+    text
+}
+
+/// Jede gespeicherte und abgeleitete Ressource ist gleich, soweit sie nicht an
+/// [`Entity`] hängt; dort zählen die stabilen IDs. Die Bytes sehen von den Indizes
+/// nichts. Fehlt hier eine Ressource, sagt das der letzte Schritt.
 fn same_indexes(a: &SimWorld, b: &SimWorld) {
-    fn same<R: Resource + PartialEq + std::fmt::Debug>(a: &World, b: &World) {
-        assert_eq!(a.resource::<R>(), b.resource::<R>());
-    }
-    fn same_text<R: Resource + std::fmt::Debug>(a: &World, b: &World) {
-        let [a, b] = [a, b].map(|w| format!("{:?}", w.resource::<R>()));
-        assert_eq!(a, b);
-    }
     let (a, b) = (a.world(), b.world());
     super::classes::same_presence(a, b);
-    same::<Reservations>(a, b);
-    same::<Queues>(a, b);
-    same::<Joints>(a, b);
-    same::<Calls>(a, b);
-    same::<Items>(a, b);
-    same::<Defects>(a, b);
-    same::<CraftJobs>(a, b);
-    same::<CraftCatalog>(a, b);
-    same::<UnitIndex>(a, b);
-    same::<OwnerPolicies>(a, b);
-    same::<WearSlots>(a, b);
-    same::<BusinessStaff>(a, b);
-    same::<BusinessSchedule>(a, b);
-    same::<Businesses>(a, b);
-    same::<IntentQueue>(a, b);
-    same_text::<Households>(a, b);
-    same_text::<BusinessCatalog>(a, b);
-    same_text::<CustomerHoursView>(a, b);
-    same_text::<OwnerDirectory>(a, b);
-    same_text::<AccountDirectory>(a, b);
-    same_text::<InteractionSchedule>(a, b);
-    same_text::<DayPlanTracker>(a, b);
-    same_text::<FullCount>(a, b);
-    let climate = |w: &World| {
-        let climate = w.resource::<RoomClimate>();
-        (climate.apartments().clone(), climate.heater_ids())
-    };
-    assert_eq!(climate(a), climate(b));
-    let by_place = |w: &World| -> Vec<(PlaceId, ObjectId)> {
-        let index = &w.resource::<ObjectsByPlace>().0;
-        let flat = index
-            .iter()
-            .flat_map(|(&p, os)| os.iter().map(move |o| (p, o.0)));
-        flat.collect()
-    };
-    assert_eq!(by_place(a), by_place(b));
+    let mut compared = BTreeSet::new();
+    // Direkt oder über das, was ein Ausdruck aus der Ressource liest.
+    macro_rules! same {
+        ($($resource:ty),* $(,)?) => {$(same!($resource, |r| r);)*};
+        ($resource:ty, |$r:ident| $view:expr) => {{
+            let view = |world: &World| {
+                let $r = world.get_resource::<$resource>();
+                without_entities(format!("{:?}", $r.map(|$r| $view)))
+            };
+            assert_eq!(view(a), view(b));
+            compared.insert(std::any::TypeId::of::<$resource>());
+        }};
+    }
+    same!(
+        Clock,
+        WorldSeed,
+        Districts,
+        IntentQueue,
+        SimInputs,
+        WakeCounter
+    );
+    same!(PlaceLocks, Reservations, Queues, Joints, Calls);
+    same!(
+        Households,
+        HouseholdChores,
+        Ledger,
+        StandingOrders,
+        BenefitStats
+    );
+    same!(
+        Items,
+        Businesses,
+        Defects,
+        CraftJobs,
+        CraftCatalog,
+        UnitIndex
+    );
+    same!(
+        BusinessCatalog,
+        OwnerDirectory,
+        OwnerPolicies,
+        AccountDirectory
+    );
+    same!(
+        InteractionSchedule,
+        DayPlanTracker,
+        FullCount,
+        BusinessStaff,
+        WearSlots
+    );
+    same!(CustomerHoursView, BusinessSchedule, crate::player::Player);
+    same!(WakeQueue, |r| r.saved());
+    same!(Nav, |r| r.fingerprint());
+    same!(RoomClimate, |r| (
+        r.saved(),
+        r.apartments().clone(),
+        r.heater_ids()
+    ));
+    same!(AgentIndex, |r| r.0.keys().collect::<Vec<_>>());
+    same!(ObjectIndex, |r| r.0.keys().collect::<Vec<_>>());
+    same!(ObjectsByPlace, |r| {
+        let ids =
+            r.0.iter()
+                .map(|(p, os)| (p, os.iter().map(|o| o.0).collect()));
+        ids.collect::<Vec<(_, Vec<_>)>>()
+    });
+    super::classes::all_resources_compared(a, &compared);
     same_components(a, b);
 }
 
@@ -114,13 +148,7 @@ fn same_indexes(a: &SimWorld, b: &SimWorld) {
 /// verloren ginge, fehlte in den Bytes beider Welten.
 fn same_components(a: &World, b: &World) {
     fn text<C: Component + std::fmt::Debug>(world: &World, entity: Entity, out: &mut String) {
-        let mut text = format!("{:?}", world.get::<C>(entity));
-        // `Entity` ist in jeder Welt eine andere.
-        while let Some((before, rest)) = text.split_once("object_entity: ") {
-            let after = rest.split_once(',').expect("es folgen Felder").1;
-            text = format!("{before}{after}");
-        }
-        out.push_str(&text);
+        out.push_str(&without_entities(format!("{:?}", world.get::<C>(entity))));
         out.push('\n');
     }
     macro_rules! all {

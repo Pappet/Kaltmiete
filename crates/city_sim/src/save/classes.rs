@@ -6,6 +6,8 @@
 //!   anderem Zustand. Dann gehört er in `SimState` oder `SavedAgent`.
 //! - [`Class::Derived`]: folgt aus gespeichertem Zustand und Content. Dann baut
 //!   `SimWorld::restore` ihn neu, und `tests::same_indexes` vergleicht ihn.
+//! - [`Class::Content`]: steht schon nach `SimWorld::new` fertig aus der Registry
+//!   da. Das Laden hat nichts zu tun.
 //! - [`Class::Omitted`]: Debug-Daten, Statistik, Testhaken. Nichts entscheidet
 //!   danach.
 
@@ -19,6 +21,7 @@ use std::path::Path;
 enum Class {
     Saved,
     Derived,
+    Content,
     Omitted,
 }
 
@@ -66,28 +69,30 @@ fn table() -> Vec<Entry> {
             climate::RoomClimate, craft::CraftCatalog, maintenance::UnitIndex,
         }
         Derived {
-            // Aus dem Content
-            day_plan::RoleCatalog, objects::ObjectCatalog, tasks::TaskCatalog,
-            goods::GoodsCatalog, goods::GoodsRules, ai::NeedCurves, ai::PlaceIndex,
-            needs::NeedRates, joint::QueueRules, economy::MoneyRules, climate::ClimateRules,
-            household::EligibilityRules, household::ChoreRules, household::ShelterNeeds,
-            business::BusinessRules, business::BusinessCatalog,
-            maintenance::WearCatalog, maintenance::MaintenanceRules,
-            maintenance::OwnerDirectory, maintenance::OwnerPolicies,
-            economy::AccountDirectory, nav::Nav,
+            // Aus Vierteln und Navigation, beim Bevölkern oder Laden gebaut
+            business::BusinessCatalog, maintenance::OwnerDirectory,
+            maintenance::OwnerPolicies, economy::AccountDirectory, nav::Nav,
             // Aus dem Zustand
             scheduler::AgentIndex, objects::ObjectIndex, objects::ObjectsByPlace,
             objects::InteractionSchedule, day_plan::DayPlanTracker, nav::FullCount,
             goods::BusinessStaff, maintenance::WearSlots,
             business::CustomerHoursView, business::BusinessSchedule,
             player::Player,
-            // Nur innerhalb eines Ticks gefüllt
-            scheduler::DueAgents,
+        }
+        Content {
+            day_plan::RoleCatalog, objects::ObjectCatalog, tasks::TaskCatalog,
+            goods::GoodsCatalog, goods::GoodsRules, ai::NeedCurves, ai::PlaceIndex,
+            needs::NeedRates, joint::QueueRules, economy::MoneyRules, climate::ClimateRules,
+            household::EligibilityRules, household::ChoreRules, household::ShelterNeeds,
+            business::BusinessRules,
+            maintenance::WearCatalog, maintenance::MaintenanceRules,
         }
         Omitted {
             ai::DecisionLog, ai::DecisionLogging,
             execution::TaskEvents, economy::Bookings, maintenance::MaintenanceEvents,
             player::PlayerEvents, nav::NavStats, nav::lod::LodStats,
+            // Nur innerhalb eines Ticks gefüllt
+            scheduler::DueAgents,
             // Testhaken
             nav::hooks::LodPins, goods::CraftedGoodsForTest,
         }
@@ -156,7 +161,10 @@ pub(super) fn same_presence(before: &World, after: &World) {
         let entities: usize = holders.map(|a| a.len() as usize).sum();
         (entities, world.contains_resource_by_id(id))
     };
-    for entry in table().iter().filter(|e| e.class != Class::Omitted) {
+    for entry in table()
+        .iter()
+        .filter(|e| matches!(e.class, Class::Saved | Class::Derived))
+    {
         let [had, has] = [before, after].map(|w| count(w, entry.type_id));
         assert_eq!(
             has,
@@ -171,6 +179,26 @@ pub(super) fn same_presence(before: &World, after: &World) {
             }
         );
     }
+}
+
+/// Jede gespeicherte oder abgeleitete Ressource muss `tests::same_indexes`
+/// verglichen haben: Fast alle legt schon `SimWorld::new` an, dass es sie gibt,
+/// beweist also nichts.
+pub(super) fn all_resources_compared(world: &World, compared: &BTreeSet<TypeId>) {
+    let missing: Vec<&str> = table()
+        .iter()
+        .filter(|e| matches!(e.class, Class::Saved | Class::Derived))
+        .filter(|e| {
+            let id = world.components().get_id(e.type_id);
+            id.is_some_and(|id| world.contains_resource_by_id(id))
+        })
+        .filter(|e| !compared.contains(&e.type_id))
+        .map(|e| e.name)
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "in `tests::same_indexes` vergleichen: {missing:?}"
+    );
 }
 
 /// Gespeicherte Komponenten, die nur für Augenblicke oder nur mit Navigation
