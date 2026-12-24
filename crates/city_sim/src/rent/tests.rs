@@ -1580,3 +1580,107 @@ fn move_out_does_not_reassign_chores() {
     assert!(sim.park_agent_for_test(shopper, home, SimTime::at(0, 23, 0)));
     assert_eq!(moved(&sim), before + 1, "die Gegenprobe verteilt neu");
 }
+
+/// Testviertel mit einem Haushalt aus zwei Arbeitslosen und einer Miete von
+/// 366 € je Woche.
+fn expensive_registry() -> Registry {
+    let mut reg = test_support::household_registry(&["unemployed", "unemployed"], 30);
+    reg.balance.rent.cold_cents_per_sqm = 1_500;
+    reg
+}
+
+/// Welt dazu, ohne Wohnkostenanteil und mit leerer Kasse zu Beginn: Der
+/// Haushalt kann seine Miete nicht zahlen.
+fn unaffordable_flat(reg: &Registry) -> SimWorld {
+    let mut sim = test_support::household_world(reg, 11);
+    let (household, _) = household_members(&sim);
+    test_support::drain_household(&mut sim, &AccountId::Household(household));
+    let mut contracts = sim.world_mut().resource_mut::<Contracts>();
+    for contract in contracts.active.values_mut() {
+        contract.housing_benefit = false;
+    }
+    sim
+}
+
+/// Zustand zu den Zeiten `at`, dazu Verträge und Ereignisse am Ende.
+fn trace(
+    mut sim: SimWorld,
+    at: &[SimTime],
+    fast: bool,
+) -> (Vec<u64>, Contracts, Vec<(SimTime, RentEventKind)>) {
+    let mut hashes = Vec::new();
+    for &t in at {
+        sim.run_until(t, fast);
+        hashes.push(sim.state_hash());
+    }
+    let events = sim.drain_rent_events();
+    let events = events.into_iter().map(|e| (e.at, e.kind)).collect();
+    (hashes, sim.contracts().clone(), events)
+}
+
+/// Um Mitternacht, um 08:00 vor und nach dem Miettakt und um 10:00, für die
+/// Tage `0..days`.
+fn checkpoints(days: u64) -> Vec<SimTime> {
+    (0..days)
+        .flat_map(|d| {
+            let eight = SimTime::at(d, 8, 0);
+            [
+                SimTime::at(d, 0, 0),
+                eight,
+                eight + 1,
+                SimTime::at(d, 10, 0),
+            ]
+        })
+        .collect()
+}
+
+/// Der einzige Vertrag endete mit der Räumung um `at`; davor gab es jede
+/// Mahnstufe genau einmal.
+fn assert_evicted(contracts: &Contracts, events: &[(SimTime, RentEventKind)], at: SimTime) {
+    assert!(contracts.active.is_empty());
+    let ended: Vec<_> = contracts.ended.values().map(|c| c.ended).collect();
+    assert_eq!(ended, [Some((at, EndCause::Eviction))]);
+    let counters = contracts.counters;
+    assert_eq!((counters.reminders, counters.second_reminders), (1, 1));
+    assert_eq!((counters.terminations, counters.settled), (1, 0));
+    let (last, kind) = events.last().unwrap();
+    assert_eq!(*last, at);
+    assert!(
+        matches!(kind, RentEventKind::Ended { members, .. } if members.len() == 2),
+        "{kind:?}"
+    );
+}
+
+/// Voller Lauf und Lauf mit Ereignissprung sind über die ganze Kette bis nach
+/// der Räumung gleich, hier mit Fristen von 1, 2, 3 und 2 Tagen.
+#[test]
+fn rent_fast_path_matches_full_run() {
+    let mut reg = expensive_registry();
+    reg.balance.money.wages.first_payment_week = 0;
+    let rent = &mut reg.balance.rent;
+    rent.second_reminder_after_days = 2;
+    rent.termination_after_days = 3;
+    rent.eviction_after_days = 2;
+    let world = || unaffordable_flat(&reg);
+    let at = checkpoints(6);
+    let fast = trace(world(), &at, true);
+    assert_evicted(&fast.1, &fast.2, SimTime::at(5, 8, 0));
+    assert_eq!(fast, trace(world(), &at, false));
+}
+
+/// Wie `rent_fast_path_matches_full_run`, mit den Fristen des Plans über 29
+/// Tage: erster Zahltag Tag 7, Räumung Tag 28 um 08:00. Der volle Lauf rechnet
+/// rund 5 Mio. Ticks, deshalb nur im Release (CI-Schritt „Miete, Langlauf“).
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Profil")]
+fn rent_long_run_fast_path_matches_full_run() {
+    let reg = expensive_registry();
+    let world = || unaffordable_flat(&reg);
+    let at = checkpoints(29);
+    let fast = trace(world(), &at, true);
+    assert_evicted(&fast.1, &fast.2, SimTime::at(28, 8, 0));
+    let charged =
+        |(_, kind): &&(SimTime, RentEventKind)| matches!(kind, RentEventKind::Charged { .. });
+    assert_eq!(fast.2.iter().filter(charged).count(), 3);
+    assert_eq!(fast, trace(world(), &at, false));
+}
