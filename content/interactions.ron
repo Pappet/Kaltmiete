@@ -283,8 +283,9 @@ InteractionsFile(
             advertises: { "hunger": 45 },
         ),
         // Ware aus der Auslage nehmen (Issue #49): Sie liegt danach unbezahlt
-        // in der Tasche und gehört weiter dem Betrieb. Nur NPCs in Tasks:
-        // Ohne Task gäbe es kein `ReturnGoods` (Spieler-Pfad, 2.6). Kein Tag
+        // in der Tasche und gehört weiter dem Betrieb. Bewohner nehmen
+        // sie in Tasks mit `ReturnGoods`; beim Spieler achtet die Simulation
+        // selbst auf die Rückgabe (Notiz 0050). Kein Tag
         // `eat`, sonst zählte der Report eine Mahlzeit.
         Interaction(
             id: "goods.take_bread",
@@ -293,7 +294,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("bread") ],
             advertises: {},
@@ -305,7 +306,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("breakfast") ],
             advertises: {},
@@ -317,7 +318,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("snack") ],
             advertises: {},
@@ -332,7 +333,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("tools") ],
             advertises: {},
@@ -344,7 +345,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoods("spare_parts") ],
             advertises: {},
@@ -352,7 +353,7 @@ InteractionsFile(
         // Zutaten für den Haushalt aus dem Regal nehmen (Issue #52). Menge
         // aus dem Bedarf des Haushalts bis zum Ziel der Aufgabe, höchstens 12
         // je Mitglied, so viel der Posten hat und die Kasse bezahlen kann.
-        // Nur NPCs in Tasks (Notiz 0025: kein `ReturnGoods` ohne Task).
+        // Der Spieler nimmt ein Stück je Wahl (Notiz 0050).
         Interaction(
             id: "goods.take_groceries",
             name: "Lebensmittel aus dem Regal nehmen",
@@ -360,7 +361,7 @@ InteractionsFile(
             actors: [ Actor(slot: "customer", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(20), Seconds(40)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeGoodsForPantry(good: "groceries", max_per_member: 12) ],
             advertises: {},

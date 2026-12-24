@@ -13,25 +13,28 @@ use crate::components::PlayerControlled;
 use crate::determinism::StateHasher;
 use crate::economy::{AccountId, Ledger};
 use crate::household::stock_start_pantry;
-use crate::intents::SimInputs;
+use crate::intents::{PlayerPose, SimInputs};
 use crate::maintenance::{Defects, UnitIndex, units_with_reporter};
 use crate::population::{
     Household, HouseholdMember, Households, household_id, resident_id, street_of, street_shops,
 };
 use crate::scheduler::AgentIndex;
-use crate::world::SimWorld;
+use crate::world::{Clock, SimWorld};
 use crate::{Personality, access::player_home};
 use bevy_ecs::prelude::*;
 use city_content::{GRID_CELL_METERS, PlayerStartDef, Registry};
 use city_core::geom::world_to_mm;
-use city_core::{AgentId, HouseholdId, PlaceId};
+use city_core::{AgentId, HouseholdId, PlaceId, SimTime};
 use city_nav::FLOOR_HEIGHT_METERS;
 use city_nav::motion::{PlaceBox, place_at};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 mod interact;
+mod shop;
 pub use interact::{PlayerEvent, PlayerEventKind, PlayerEvents, PlayerOption};
-pub(crate) use interact::{act, auto_mode, note_task_event};
+pub(crate) use interact::{act, auto_mode, auto_mode_of, is_player, note_task_event};
+pub(crate) use shop::{is_shopping, may_carry};
 
 /// Warum kein Spieler entstand. Die Welt ist dann unverändert.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
@@ -57,6 +60,23 @@ pub(crate) struct Player {
     id: AgentId,
     entity: Entity,
     boxes: Vec<PlaceBox>,
+}
+
+/// Wann der Spieler zuletzt etwas getan hat: gewählt, abgebrochen oder sich
+/// bewegt oder umgesehen. Gehört zum Zustand.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerActivity {
+    pub last: SimTime,
+    /// Zuletzt gesehene Pose. Am Tickende gleich `SimInputs::player_pose`, daher
+    /// nicht im Hash.
+    pub(crate) pose: Option<PlayerPose>,
+}
+
+impl PlayerActivity {
+    pub(crate) fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.last.ticks());
+    }
 }
 
 impl SimWorld {
@@ -100,12 +120,15 @@ impl SimWorld {
             permanent: street_shops(def, layout, street_of(&building.address)),
         };
 
+        let now = self.now();
+        let pose = self.inputs().player_pose;
         let entity = self.spawn_agent(id);
         self.place_agent(entity, home, known);
         let boxes = place_boxes(self.world().resource::<PlaceIndex>(), district);
         let world = self.world_mut();
         world.entity_mut(entity).insert((
             PlayerControlled,
+            PlayerActivity { last: now, pose },
             HouseholdMember(household),
             // Neutral. Vorläufig, Frage an Peter (Notiz 0050).
             Personality::default(),
@@ -209,6 +232,16 @@ pub(crate) fn follow_pose(world: &mut World) {
         return;
     };
     let entity = player.entity;
+    let now = world.resource::<Clock>().now;
+    if let Some(mut activity) = world.get_mut::<PlayerActivity>(entity)
+        && activity.pose != Some(pose)
+    {
+        *activity = PlayerActivity {
+            last: now,
+            pose: Some(pose),
+        };
+    }
+    let player = world.resource::<Player>();
     let found = place_at(world_to_mm(pose.position), player.boxes.iter().copied());
     let (Some(place), Some(here)) = (found, place_of(world, entity)) else {
         return;

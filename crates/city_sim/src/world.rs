@@ -1196,10 +1196,14 @@ impl SimWorld {
     }
 
     /// Frühester Tick ab `now` (einschließlich), den der Ereignissprung rechnen
-    /// muss: immer `now`, solange es LOD 0 gibt oder geben kann.
+    /// muss: immer `now`, solange es LOD 0 gibt oder geben kann oder der Spieler
+    /// ansteht oder unbezahlte Ware trägt.
     pub(crate) fn next_event_tick(&self, now: SimTime) -> SimTime {
         crate::trace_span!("next_event_tick");
-        if self.world.resource::<FullCount>().0 > 0 || lod0_active(&self.world) {
+        if self.world.resource::<FullCount>().0 > 0
+            || lod0_active(&self.world)
+            || crate::player::is_shopping(&self.world)
+        {
             return now;
         }
         self.next_due_tick(now)
@@ -1365,6 +1369,7 @@ impl SimWorld {
                 Option<&Interrupted>,
                 Option<&Body>,
                 Has<PlayerControlled>,
+                Option<&crate::player::PlayerActivity>,
             ),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
@@ -1380,7 +1385,7 @@ impl SimWorld {
             active,
             ai,
             (identity, member, penalties),
-            (inbox, interrupted, body, is_player),
+            (inbox, interrupted, body, is_player, activity),
         ) in rows
         {
             h.write_u64(u64::from(agent.id.raw()));
@@ -1426,6 +1431,10 @@ impl SimWorld {
                     h.write_str(&act.interaction_id);
                     h.write_str(&act.slot);
                     h.write_u64(act.ends_at.ticks());
+                    // Nur bei aktiver Ausführung durch den Spieler.
+                    if let Some(quality) = act.quality {
+                        h.write_u64(u64::from(quality));
+                    }
                 }
                 None => h.write_u64(0),
             }
@@ -1472,6 +1481,9 @@ impl SimWorld {
             // Körper in LOD 0 (Issue #119): ohne ihn wird nichts geschrieben.
             hash_body(&mut h, body.filter(|_| !mask_lod0));
             crate::player::hash_marker(&mut h, is_player);
+            if let Some(activity) = activity {
+                activity.hash_into(&mut h);
+            }
         }
 
         let mut obj_query = self.world.query::<(&SmartObject, &ObjectState)>();

@@ -67,6 +67,10 @@ pub enum Intent {
     /// Der Spieler bricht ab, was er gerade tut oder worauf er wartet. Ohne
     /// laufende Interaktion ohne Wirkung.
     AbortInteraction,
+    /// Der Spieler ist mit einer aktiv ausgeführten Interaktion fertig.
+    /// `quality` liegt in 0 bis 1, `elapsed` sind die gebrauchten Ticks; die
+    /// Simulation hält beides in den Grenzen des Vertrags.
+    CompleteInteraction { quality: f32, elapsed: u64 },
 }
 
 /// Größte Neigung des Blicks in Hundertstelgrad, wie bei der Kamera.
@@ -110,8 +114,20 @@ impl Intent {
             Intent::ChooseInteraction { .. }
             | Intent::SetTimeScale(_)
             | Intent::AbortInteraction => self,
+            Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
+                quality: f32::from(quality_permille(quality)?) / 1000.0,
+                elapsed,
+            },
         })
     }
+}
+
+/// Qualität in ganzen Promille, auf 0 bis 1000 geklemmt.
+pub fn quality_permille(quality: f32) -> Result<u16, IntentValueError> {
+    if !quality.is_finite() {
+        return Err(IntentValueError::NotFinite);
+    }
+    Ok((quality.clamp(0.0, 1.0) * 1000.0).round() as u16)
 }
 
 fn quantized_position(p: Vec3) -> Result<Vec3, IntentValueError> {
@@ -274,6 +290,27 @@ mod tests {
             },
         ] {
             assert_eq!(intent.clone().quantized(), Ok(intent));
+        }
+    }
+
+    /// Qualität auf 0 bis 1 geklemmt und auf Promille gerundet, zweimal ändert
+    /// nichts.
+    #[test]
+    fn quality_is_clamped_and_rounded() {
+        for (raw, want) in [(-1.0, 0), (0.0, 0), (0.123_4, 123), (0.7, 700), (3.0, 1000)] {
+            let intent = Intent::CompleteInteraction {
+                quality: raw,
+                elapsed: 5,
+            };
+            let once = intent.quantized().unwrap();
+            let Intent::CompleteInteraction { quality, elapsed } = once else {
+                panic!("{once:?}");
+            };
+            assert_eq!((quality_permille(quality), elapsed), (Ok(want), 5));
+            assert_eq!(once.clone().quantized(), Ok(once));
+        }
+        for bad in [f32::NAN, f32::INFINITY] {
+            assert_eq!(quality_permille(bad), Err(IntentValueError::NotFinite));
         }
     }
 

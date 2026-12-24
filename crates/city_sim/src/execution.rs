@@ -303,6 +303,8 @@ pub enum AbortReason {
     CallWithdrawn,
     /// Der Spieler hat abgebrochen oder den Raum verlassen (Notiz 0050).
     PlayerAborted,
+    /// Der Spieler hat in der Schlange zu lange nichts getan (Notiz 0050).
+    PlayerIdle,
 }
 
 impl AbortReason {
@@ -323,6 +325,7 @@ impl AbortReason {
             AbortReason::OrderCancelled => 11,
             AbortReason::CallWithdrawn => 12,
             AbortReason::PlayerAborted => 13,
+            AbortReason::PlayerIdle => 14,
         }
     }
 
@@ -342,6 +345,7 @@ impl AbortReason {
             AbortReason::OrderCancelled => "Auftrag storniert",
             AbortReason::CallWithdrawn => "Ruf erledigt",
             AbortReason::PlayerAborted => "Vom Spieler abgebrochen",
+            AbortReason::PlayerIdle => "Zu lange untätig",
         }
     }
 
@@ -366,14 +370,15 @@ impl AbortReason {
     /// - `ShopClosing`: nein, der Grund liegt beim Laden (Issue #49, #51).
     /// - `CallWithdrawn`: nein, die Kundschaft braucht ihn nicht mehr (Issue
     ///   #99).
-    /// - `PlayerAborted`: nein, der Spieler wollte es so.
+    /// - `PlayerAborted`, `PlayerIdle`: nein, der Spieler wählt selbst.
     pub fn penalizes(self, phase: &TaskPhase) -> bool {
         match self {
             AbortReason::Interrupted
             | AbortReason::ShopClosing
             | AbortReason::OrderCancelled
             | AbortReason::CallWithdrawn
-            | AbortReason::PlayerAborted => false,
+            | AbortReason::PlayerAborted
+            | AbortReason::PlayerIdle => false,
             AbortReason::PartnerMissing => matches!(phase, TaskPhase::AwaitingPartners { .. }),
             AbortReason::Unreachable
             | AbortReason::SlotTaken
@@ -1484,9 +1489,13 @@ pub(crate) fn drop_task(world: &mut World, id: AgentId, entity: Entity) {
     // Handwerker-Task vor der Reparatur beendet: Auftrag zurück in die
     // Schlange (Issue #54, Entwurf 7.3).
     crate::craft::on_task_dropped(world, id, task.as_ref());
-    for r in crate::goods::return_all_unpaid(world, id, ReturnCause::TaskEnded) {
-        if let Some(task) = task.as_ref() {
-            emit(world, id, task, returned_event(r));
+    // Der Spieler behält seine Ware bis zur nächsten Wahl; wann sie zurückgeht,
+    // regelt `player::shop`.
+    if !crate::player::is_player(world, entity) {
+        for r in crate::goods::return_all_unpaid(world, id, ReturnCause::TaskEnded) {
+            if let Some(task) = task.as_ref() {
+                emit(world, id, task, returned_event(r));
+            }
         }
     }
     if let Some(r) = world.resource_mut::<Reservations>().release(id) {
@@ -1591,8 +1600,12 @@ fn enqueue(
     serves: &str,
 ) -> StepRun {
     let now = world.resource::<Clock>().now;
-    let patience = patience_in_world(world, entity, &task);
-    let until = capped(&task, now + patience);
+    // Der Spieler wird nicht ungeduldig, er geht selbst oder wird untätig
+    // (`player::act`). Für ihn gilt nur die Höchstdauer.
+    let until = match task.deadline {
+        Some(deadline) if crate::player::is_player(world, entity) => deadline,
+        _ => capped(&task, now + patience_in_world(world, entity, &task)),
+    };
     world.resource_mut::<Queues>().arrive(Arrival {
         at: now,
         agent: id,
@@ -1719,6 +1732,12 @@ pub(crate) fn abort_task(
             registered_at: c.step,
         };
         emit(world, id, task, kind);
+    }
+    // Der Spieler trägt Ware auch ohne `ReturnGoods` (Notiz 0050).
+    if crate::player::is_player(world, entity) {
+        for r in crate::goods::return_all_unpaid(world, id, ReturnCause::Aborted(reason)) {
+            emit(world, id, task, returned_event(r));
+        }
     }
     if reason.penalizes(&task.phase) {
         match world.get_mut::<TaskPenalties>(entity) {
