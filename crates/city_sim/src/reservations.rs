@@ -16,6 +16,7 @@ use crate::determinism::StateHasher;
 use crate::objects::InteractionError;
 use bevy_ecs::prelude::*;
 use city_core::{AgentId, ObjectId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Spielraum nach der geschätzten Ankunft, bevor eine Reservierung verfällt
@@ -23,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const RESERVATION_TOLERANCE: u64 = 5 * SimTime::TICKS_PER_MINUTE;
 
 /// Ein Slot an einem Smart Object.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct SlotKey {
     pub object: ObjectId,
     pub slot: String,
@@ -39,7 +40,7 @@ impl SlotKey {
 }
 
 /// Reservierung eines Agenten.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reservation {
     pub key: SlotKey,
     /// Geschätzte Ankunft am Slot.
@@ -60,6 +61,27 @@ pub struct Reservations {
 }
 
 impl Reservations {
+    /// Für den Speicherstand (Notiz 0051), ohne die Indizes.
+    pub(crate) fn saved(&self) -> BTreeMap<AgentId, Reservation> {
+        let Self {
+            by_agent,
+            by_slot: _,
+            expiry: _,
+        } = self;
+        by_agent.clone()
+    }
+
+    /// Umkehrung von [`Self::saved`].
+    pub(crate) fn restored(by_agent: BTreeMap<AgentId, Reservation>) -> Self {
+        let by_slot = by_agent.iter().map(|(&a, r)| (r.key.clone(), a)).collect();
+        let expiry = by_agent.iter().map(|(&a, r)| (r.expires_at, a)).collect();
+        Self {
+            by_agent,
+            by_slot,
+            expiry,
+        }
+    }
+
     /// Inhaber der Reservierung eines Slots.
     pub fn holder(&self, key: &SlotKey) -> Option<AgentId> {
         self.by_slot.get(key).copied()

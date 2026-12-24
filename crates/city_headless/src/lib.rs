@@ -48,6 +48,8 @@ use city_content::{
     Supply, resolve_intents,
 };
 use city_core::{AgentId, FlowCategory, HouseholdId, Money, ObjectId, PlaceId, SimTime, Weekday};
+use city_nav::NavBackend;
+use city_nav::geometry::NavGeometry;
 use city_nav_grid::GridBackend;
 use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses};
 use city_sim::climate::outside_temperature;
@@ -72,6 +74,7 @@ pub mod perf;
 #[cfg(feature = "profile")]
 pub mod profile;
 pub mod replay;
+pub mod save;
 
 /// Messraster für Bedürfnisse und steckende Agenten.
 pub const SAMPLE_MINUTES: u64 = 10;
@@ -944,7 +947,9 @@ pub fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld,
         sim.spawn_agent(AgentId(i));
     }
     if config.nav == NavMode::Grid {
-        set_grid_nav(&mut sim, registry, &config.districts)?;
+        let (backend, geometry) = grid_nav(registry, &config.districts)?;
+        sim.set_nav(backend, geometry)
+            .map_err(|e| format!("Raster-Navigation: {e}"))?;
     }
     if let Some(district) = config.districts.first() {
         let intents =
@@ -957,13 +962,12 @@ pub fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld,
     Ok((sim, residents))
 }
 
-/// Setzt die Raster-Navigation des einzigen Viertels. Eine Geometrie gilt für
-/// genau ein Viertel; Kopien lehnt sie ab.
-fn set_grid_nav(
-    sim: &mut SimWorld,
+/// Raster-Navigation des einzigen Viertels. Eine Geometrie gilt für genau ein
+/// Viertel; Kopien lehnt sie ab.
+fn grid_nav(
     registry: &Registry,
     districts: &[String],
-) -> Result<(), String> {
+) -> Result<(Arc<dyn NavBackend>, NavGeometry), String> {
     let [district] = districts else {
         return Err(format!(
             "Raster-Navigation: nur ein Viertel, nicht {}",
@@ -972,8 +976,7 @@ fn set_grid_nav(
     };
     let geometry = city_graybox::registry_nav_geometry(registry, district)
         .ok_or_else(|| format!("Raster-Navigation: Viertel `{district}` fehlt"))?;
-    sim.set_nav(Arc::new(GridBackend), geometry)
-        .map_err(|e| format!("Raster-Navigation: {e}"))
+    Ok((Arc::new(GridBackend), geometry))
 }
 
 /// Simuliert das Viertel und erstellt den Report. Ein Fehler betrifft nur den
