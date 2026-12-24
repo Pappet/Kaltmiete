@@ -72,6 +72,7 @@ use bevy_ecs::prelude::*;
 use city_content::{AccessContext, StepDef};
 use city_core::rules::Condition;
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Objekt-Flag „defekt“ (Abbruchgrund [`AbortReason::ObjectBroken`]).
@@ -81,7 +82,7 @@ const BROKEN_FLAG: &str = "broken";
 pub const TASK_EVENT_CAPACITY: usize = 4096;
 
 /// Phase des laufenden Schritts.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TaskPhase {
     /// Unterwegs: `next` wird bei `leg_arrival` erreicht, danach folgen die
     /// Orte in `remaining` bis zum Ziel.
@@ -107,7 +108,7 @@ pub enum TaskPhase {
 
 /// Gewählter Task eines Agenten. Gehört zum Zustand und geht vollständig in
 /// den Hash (Schritt, Rahmen mit Bindings, Kompensationen, Höchstdauer).
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CurrentTask {
     /// Task-ID; bei Ein-Schritt-Tasks die Interaktions-ID.
     pub task_id: String,
@@ -249,7 +250,7 @@ impl CurrentTask {
 /// Dynamisch gesperrte Orte (z. B. abgeschlossene Türen). Gehört zum Zustand.
 /// Einen Intent zum Auf- und Abschließen gibt es noch nicht; bis dahin setzen
 /// nur Tests Sperren.
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaceLocks(pub BTreeSet<PlaceId>);
 
 impl PlaceLocks {
@@ -265,7 +266,7 @@ impl PlaceLocks {
 /// Hash-Kennung ([`Self::hash_tag`]), weil der Grund im Warenzustand steht
 /// (Rückgaben je Grund, Issue #49). Die Sortierung folgt der Reihenfolge der
 /// Varianten.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AbortReason {
     /// Kein Weg mehr zum Ziel (z. B. Tür verschlossen, Laden geschlossen).
     Unreachable,

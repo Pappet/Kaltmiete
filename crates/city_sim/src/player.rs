@@ -51,9 +51,9 @@ pub enum PlayerError {
 }
 
 /// Der Spieler-Agent und die Grundrisse, in denen seine Pose einen Ort findet.
-/// Beides ist aus dem Content abgeleitet und steht nicht im Hash.
+/// Beides ist abgeleitet ([`relink_player`]) und steht nicht im Hash.
 #[derive(Resource, Clone, Debug)]
-struct Player {
+pub(crate) struct Player {
     id: AgentId,
     entity: Entity,
     boxes: Vec<PlaceBox>,
@@ -150,6 +150,24 @@ impl SimWorld {
         let entity = self.world().resource::<AgentIndex>().0.get(&id)?;
         self.world().get::<HouseholdMember>(*entity).map(|m| m.0)
     }
+}
+
+/// Baut [`Player`] nach dem Laden eines Speicherstands (Notiz 0051): der Agent mit
+/// dem Marker und die Grundrisse im Viertel seines Haushalts. Den Ort setzt der
+/// nächste Tick, wie ohne Laden.
+pub(crate) fn relink_player(world: &mut World) {
+    let agents = &world.resource::<AgentIndex>().0;
+    let found = agents.iter().find_map(|(&id, &entity)| {
+        world.get::<PlayerControlled>(entity)?;
+        let member = world.get::<HouseholdMember>(entity)?;
+        let household = world.resource::<Households>().0.get(&member.0)?;
+        Some((id, entity, household.district.clone()))
+    });
+    let Some((id, entity, district)) = found else {
+        return;
+    };
+    let boxes = place_boxes(world.resource::<PlaceIndex>(), &district);
+    world.insert_resource(Player { id, entity, boxes });
 }
 
 /// Grundrisse aller Orte des Viertels mit Rechteck. Sie kommen aus dem Viertel

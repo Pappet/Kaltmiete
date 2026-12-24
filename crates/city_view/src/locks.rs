@@ -199,7 +199,7 @@ pub(crate) mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use city_core::{SimTime, TimeScale};
     use city_graybox::WallAxis;
-    use city_physics::prelude::walk::WalkState;
+    use city_physics::prelude::walk::{WalkConfig, WalkState};
 
     const MM: f32 = 0.001;
     /// So nah kommt der Fuß an eine Fläche: halbe Kapsel mit Haut.
@@ -444,7 +444,10 @@ pub(crate) mod tests {
                             app.update();
                             // Bei 60 Hz höchstens zwei Schritte je Frame.
                             let way = foot(&app).distance(from);
-                            assert!(way <= 2.0 * 1.5 / 64.0 + MM, "{name}: {way} m");
+                            assert!(
+                                way <= 2.0 * WalkConfig::default().speed / 64.0 + MM,
+                                "{name}: {way} m"
+                            );
                         }
                         key(&mut app, KeyCode::KeyW, false);
                         frames(&mut app, 15);
@@ -527,7 +530,8 @@ pub(crate) mod tests {
         let dir = (beside(&o, shop, 1.0, 0.0) - near).normalize();
         place(&mut app, near);
         // Mit vollem Tempo, damit schon der erste Schritt zählt.
-        app.world_mut().resource_mut::<Player>().walk.velocity = dir * 3.0;
+        app.world_mut().resource_mut::<Player>().walk.velocity =
+            dir * WalkConfig::default().run_speed;
         key(&mut app, KeyCode::ShiftLeft, true);
         key(&mut app, KeyCode::KeyW, true);
         key(&mut app, KeyCode::Tab, true);
@@ -661,13 +665,15 @@ pub(crate) mod tests {
         let mut app = town(60.0, SimTime::at(1, 3, 30), true);
         let o = door(&app, "a_stairs_0", "a_flat_1_living");
         let (flat, hall) = (o.a, o.b);
-        for stop in [0.45, 0.6, 0.8] {
+        // Hier kommt er zum Stehen (Meter vor der Wandlinie); das Feld reicht bis 0,9 m.
+        for stop in [0.55, 0.7, 0.86] {
             let away = beside(&o, hall, 3.0, 0.0);
             put(&mut app, beside(&o, flat, 1.5, 0.0), away);
             frames(&mut app, 200);
-            // Die halbe Wand ist 0,1 m dick.
-            let past =
-                |app: &App| side(&o, foot(app)) == hall && distance(&o, foot(app)) > stop - 0.1;
+            // Losgelassen wird einen Bremsweg vorher. Die halbe Wand ist 0,1 m dick.
+            let cfg = WalkConfig::default();
+            let release = stop - 0.1 - cfg.speed * cfg.speed / (2.0 * cfg.accel);
+            let past = |app: &App| side(&o, foot(app)) == hall && distance(&o, foot(app)) > release;
             key(&mut app, KeyCode::KeyW, true);
             while !past(&app) {
                 app.update();

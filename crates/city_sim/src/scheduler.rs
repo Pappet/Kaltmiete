@@ -15,11 +15,14 @@ use bevy_ecs::prelude::*;
 use city_core::{AgentId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 
 /// Simulations-Detailstufe eines Agenten.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub enum LodLevel {
     /// Voll simuliert, jeder Tick (ab M3).
     Full,
@@ -29,7 +32,7 @@ pub enum LodLevel {
 }
 
 /// LOD-Stufe und nächster Weckzeitpunkt eines Agenten.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SimLod {
     pub level: LodLevel,
     pub next_wake: SimTime,
@@ -43,7 +46,7 @@ pub struct AgentRng(pub ChaCha8Rng);
 /// Wie oft der Agent bisher geweckt wurde und an welcher Stelle der globalen
 /// Weckreihenfolge zuletzt. Macht die Verarbeitungsreihenfolge im
 /// Zustands-Hash sichtbar.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WakeStats {
     pub wakes: u64,
     pub last_order: u64,
@@ -62,6 +65,15 @@ pub struct WakeQueue {
 impl WakeQueue {
     pub fn schedule(&mut self, id: AgentId, at: SimTime) {
         self.heap.push(Reverse((at, id)));
+    }
+
+    /// Für den Speicherstand (Notiz 0051): alle Einträge nach (Zeit, ID), auch
+    /// veraltete. Mit ihnen hält der Ereignissprung an denselben Ticks.
+    pub(crate) fn saved(&self) -> Vec<(SimTime, AgentId)> {
+        let Self { heap } = self;
+        let mut entries: Vec<_> = heap.iter().map(|&Reverse(entry)| entry).collect();
+        entries.sort_unstable();
+        entries
     }
 
     /// Frühester eingetragener Weckzeitpunkt (kann veraltet sein; dann wird

@@ -4107,6 +4107,70 @@ fn maengel_scenarios_load() {
     );
 }
 
+/// Issue #191: Der Handwerker fährt in der Schicht nicht zum Trinken oder zur
+/// Toilette nach Hause. `maengel_14_tage` mit mindestens zwei Aufträgen, auf dem
+/// einzigen der Seeds 1–72, auf dem er ohne Wasserhahn und Toilette in der
+/// Werkstatt fuhr (Tag 2, 14:17, Trinken). Ändert sich der Tagesablauf, ist der Seed
+/// neu zu suchen: Ohne die beiden Objekte muss der Test rot sein. Unabhängig vom
+/// Seed prüft `craftsman_on_duty_uses_the_workshop_faucet_and_toilet` (`city_sim`)
+/// beides einzeln.
+#[test]
+fn craftsman_does_not_go_home_to_drink_on_duty() {
+    for seed in [55] {
+        let (mut config, registry) = scenario("maengel_14_tage.ron");
+        config.seed = seed;
+        let (mut sim, _) = build_world(&config, &registry).unwrap();
+        let shop = registry
+            .district_layout("mini")
+            .unwrap()
+            .place_id("craft_shop")
+            .unwrap();
+        let (craftsman, entity) = {
+            let world = sim.world();
+            let mut agents = world.resource::<AgentIndex>().0.iter();
+            let is_craftsman = |e| {
+                world
+                    .get::<Role>(e)
+                    .is_some_and(|r| r.role_id == "craftsman")
+            };
+            let (&id, &e) = agents.find(|&(_, &e)| is_craftsman(e)).unwrap();
+            (id, e)
+        };
+        let mut elsewhere = Vec::new();
+        while sim.now() < SimTime::at(config.days, 0, 0) {
+            let next = sim.now() + 10 * SimTime::TICKS_PER_MINUTE;
+            sim.run_until(next, true);
+            for ev in sim.drain_task_events() {
+                let used = matches!(
+                    ev.interaction_id.as_deref(),
+                    Some("faucet.drink" | "toilet.use")
+                );
+                if ev.agent != craftsman
+                    || !used
+                    || !matches!(ev.kind, TaskEventKind::Arrived { .. })
+                {
+                    continue;
+                }
+                let plans = sim.world().get::<DayPlans>(entity).unwrap();
+                let on_duty = plans
+                    .block_at(ev.at)
+                    .is_some_and(|b| b.kind == BlockKind::Work);
+                let place = ev.object_id.and_then(|o| place_of_object(&sim, o));
+                if on_duty && place != Some(shop) {
+                    elsewhere.push((ev.at, ev.interaction_id));
+                }
+            }
+        }
+        let jobs = sim.craft_jobs().counters.done;
+        assert!(jobs >= 2, "Seed {seed}: {jobs} Aufträge");
+        assert_eq!(
+            elsewhere,
+            Vec::new(),
+            "Seed {seed}: Heimfahrt in der Schicht"
+        );
+    }
+}
+
 /// Issue #54 (Entwurf 9.2, Kritik 2 W8, O8): schlimmster Fall über das
 /// Wochenende bei „sparsam“ (Haus C, 24 h). Der Ausfall am Freitag liegt so,
 /// dass die Frist am Samstag nach der letzten möglichen Zuteilung der

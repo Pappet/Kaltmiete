@@ -78,8 +78,13 @@ bleiben warm, die Nacht bleibt so dunkel, wie sie ist.
 ### Lampen blenden über
 
 Eine Lampe braucht rund eine Viertelsekunde Echtzeit bis zwei Drittel. Bei 120×
-schaltete ein Treppenhaus sonst bis zu fünfmal je Sekunde an und aus. In Aufnahmen
+schaltete ein Treppenhaus sonst bis zu sechsmal je Sekunde an und aus. In Aufnahmen
 gilt der Zustand sofort.
+
+Gemessen über zwei Tage, Seed 1, 60 Bilder/s: Überblendet wird ein Treppenhaus höchstens
+dreimal je Sekunde um mehr als 20 % heller und wieder dunkler. Mit 2 880 Ticks je
+Sekunde (bis Notiz 0038) waren es viermal. Dreimal je Sekunde liegt an der Grenze, ab
+der Blitze schaden können (siehe „Max“), wenn auch nur in einem Teil des Bildes: Frage 3.
 
 ### Arbeitslicht
 
@@ -95,7 +100,8 @@ Licht nach der Uhr würde das ganze Bild im selben Takt hell und dunkel. Das ist
 unangenehm, und ab etwa drei Blitzen je Sekunde kann es Menschen mit
 Lichtempfindlichkeit schaden. Deshalb zeigt die Ansicht bei laufendem „Max“ das
 Arbeitslicht (`ShownLight`). In der Pause und bei jedem anderen Tempo gilt wieder
-das gewählte Licht. Bei 120× dauert ein Tag eine Minute, da blitzt nichts.
+das gewählte Licht. Bei 120× dauert ein Tag 48 s (Notiz 0038). Himmel und Sonne
+werden darin nur einmal hell und wieder dunkel, sie blitzen also nicht. Zu den Lampen im Treppenhaus siehe oben.
 Vorläufig, Frage 5.
 
 ### Werte
@@ -209,7 +215,9 @@ Zeit je Bild als Median aus Paaren abwechselnder Läufe, in Klammern sein
 2. **Reicht das Restlicht auf der Fahrbahn?** Die Nacht bleibt, wie sie ist (Peter,
    2026-12-23). Die Fahrbahn ist fast schwarz, weil ihr Asphalt so dunkel ist; wenn
    das stört, wird der Asphalt heller, nicht die Nacht.
-3. **Sollen Lampen überblenden?** Vorläufig ja, eine Viertelsekunde.
+3. **Sollen Lampen überblenden?** Vorläufig ja, eine Viertelsekunde. Bei 120× bleiben im
+   Treppenhaus bis zu drei deutliche Wechsel je Sekunde. Empfehlung: dort länger
+   überblenden.
 4. **Soll `--no-shadows` bei Tag auch die Sonne abschalten?** Vorläufig nicht.
 5. **Passt das Arbeitslicht bei „Max“?** Vorläufig ja. Ohne Blitzen ginge auch ein
    festes Mittagslicht; die Uhrzeit sähe man in beiden Fällen nur an der Uhr.

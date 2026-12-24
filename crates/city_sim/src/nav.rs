@@ -99,6 +99,8 @@ pub(crate) struct Nav {
     meshes: BTreeMap<TileId, NavMeshData>,
     place_by_tile: BTreeMap<TileId, PlaceId>,
     slot_by_object: BTreeMap<(ObjectId, String), u32>,
+    /// Prüfsumme der Geometrie, siehe [`Nav::fingerprint`].
+    fingerprint: u64,
 }
 
 /// Ab dieser Höhe über dem Antritt steht ein Körper auf der Treppe. Darunter
@@ -106,7 +108,7 @@ pub(crate) struct Nav {
 /// bis zu 80 mm neben der Bodenhöhe.
 const ON_STAIRS_MM: i32 = 100;
 
-/// Verzug in Ticks (15 s bei 1×), ab dem ein Körper als festhängend zählt.
+/// Verzug in Ticks (12 s bei 1×), ab dem ein Körper als festhängend zählt.
 pub const LATE_TICKS: u64 = 360;
 
 /// Abstand, den Untätige zu Stehenden halten: zwei Kapseln (Radius 0,28 m) und
@@ -114,7 +116,7 @@ pub const LATE_TICKS: u64 = 360;
 pub const REST_GAP_MM: i32 = 600;
 
 /// So oft prüfen Untätige, ob ihnen jemand zu nah steht oder ein Abbruch auf
-/// der Kante sie stehen ließ (2 s bei 1×).
+/// der Kante sie stehen ließ (1,6 s bei 1×).
 pub const REST_CHECK_TICKS: u64 = 48;
 
 /// So nah kommt ein Abgewiesener der Mitte einer Tür: Radius der Kapsel (0,28 m),
@@ -235,13 +237,21 @@ impl Nav {
                 ((object, s.slot.clone()), i)
             })
             .collect();
+        let fingerprint = crate::determinism::fingerprint(&geometry);
         Ok(Self {
             backend,
+            fingerprint,
             geometry,
             meshes,
             place_by_tile,
             slot_by_object,
         })
+    }
+
+    /// Prüfsumme der Geometrie. Körper nennen Kacheln und Slots mit Nummern, die
+    /// nur bei gleicher Prüfsumme dasselbe bedeuten (Speicherstand, Notiz 0051).
+    pub(crate) fn fingerprint(&self) -> u64 {
+        self.fingerprint
     }
 
     fn slot(&self, slot: u32) -> &NavSlot {

@@ -27,6 +27,7 @@ use crate::objects::{ActiveInteraction, ObjectCatalog, active_gains};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_core::SimTime;
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -36,7 +37,7 @@ pub struct NeedRates(pub BTreeMap<String, f32>);
 
 /// Herkunft eines Abbauraten-Modifikators. Varianten nur anhängen; die
 /// Reihenfolge bestimmt die Rechenreihenfolge (deterministisch).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ModifierSource {
     /// Temperatur des Raums, in dem der Agent ist (Raumklima 2.7).
     RoomClimate,
@@ -54,7 +55,7 @@ impl ModifierSource {
 /// `rate = grundrate · factor + extra_per_hour`. Komfort hat die Grundrate 0,
 /// braucht also den additiven Teil; Status-Effekte (2.11, z. B. Energie
 /// ×1,5) den Faktor.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RateModifier {
     pub factor: f32,
     pub extra_per_hour: f32,
@@ -72,7 +73,7 @@ impl RateModifier {
 
 /// Abbauraten-Modifikatoren eines Agenten je Quelle und Bedürfnis. Gehört
 /// zum Zustand und geht in den Hash. Ohne Komponente gelten die Grundraten.
-#[derive(Component, Clone, Debug, Default, PartialEq)]
+#[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct NeedModifiers(pub BTreeMap<ModifierSource, BTreeMap<String, RateModifier>>);
 
 impl NeedModifiers {

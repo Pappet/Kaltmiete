@@ -44,6 +44,7 @@ use crate::world::{Clock, despawn_agent_in};
 use bevy_ecs::prelude::*;
 use city_content::{Registry, RentBalance, UnitKind, cold_rent};
 use city_core::{AgentId, ContractId, FlowCategory, HouseholdId, Money, SimTime};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use thiserror::Error;
 
@@ -52,7 +53,7 @@ use thiserror::Error;
 // ---------------------------------------------------------------------------
 
 /// Stand eines Vertrags. Nur anhängen; feste Hash-Kennung.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ContractStatus {
     /// Ungekündigt (0).
     #[default]
@@ -83,7 +84,7 @@ impl ContractStatus {
 }
 
 /// Stufe des laufenden Mahnvorgangs. Nur anhängen; feste Hash-Kennung.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum DunningStage {
     /// Keine Mahnung (0).
     #[default]
@@ -109,7 +110,7 @@ impl DunningStage {
 }
 
 /// Warum ein Vertrag endete. Nur anhängen; feste Hash-Kennung.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EndCause {
     /// Räumung nach der Kündigung (0).
     Eviction,
@@ -127,7 +128,7 @@ impl EndCause {
 }
 
 /// Belastung einer Woche.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Charge {
     /// Fälligkeit (Montag 08:00).
     pub due: SimTime,
@@ -153,7 +154,7 @@ impl Charge {
 
 /// Summen eines Vertrags seit seinem Beginn. Grundlage des Reports; Einnahmen
 /// je Eigentümer sind die Summe über seine laufenden und beendeten Verträge.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContractStats {
     /// Belastete Wochen, davon voll und nicht voll bei Fälligkeit gezahlt.
     pub charges: u32,
@@ -186,7 +187,7 @@ impl ContractStats {
 }
 
 /// Mietvertrag eines Haushalts über eine Wohnung.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contract {
     pub id: ContractId,
     /// Wohnung `<viertel>/<wohnung>`, derselbe Schlüssel wie in `Defect::unit`.
@@ -263,7 +264,7 @@ fn hash_money(h: &mut StateHasher, amount: Money) {
 // ---------------------------------------------------------------------------
 
 /// Zähler des Mahnwesens über alle Verträge, im Hash.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RentCounters {
     /// Nebenkosten, die ein Eigentümer mangels Deckung nicht abführen konnte.
     pub utilities_unpaid: u64,

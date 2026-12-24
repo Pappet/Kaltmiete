@@ -78,6 +78,12 @@ pub enum SimSet {
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct WorldSeed(pub u64);
 
+/// Bevölkerte Viertel in der Reihenfolge des Bevölkerns. Nur für den
+/// Speicherstand (Notiz 0051): Das Laden baut daraus, was vom Content abhängt.
+/// Nicht im Hash.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Districts(pub Vec<String>);
+
 /// Die Simulationswelt: ECS-Welt plus feste Systemreihenfolge.
 pub struct SimWorld {
     world: World,
@@ -93,6 +99,7 @@ impl SimWorld {
         let mut world = World::new();
         world.insert_resource(Clock::default());
         world.insert_resource(WorldSeed(seed));
+        world.insert_resource(Districts::default());
         world.insert_resource(IntentQueue::default());
         world.insert_resource(SimInputs::default());
         world.insert_resource(WakeQueue::default());
@@ -262,6 +269,11 @@ impl SimWorld {
 
     pub fn now(&self) -> SimTime {
         self.world.resource::<Clock>().now
+    }
+
+    /// Welt-Seed.
+    pub fn seed(&self) -> u64 {
+        self.world.resource::<WorldSeed>().0
     }
 
     pub fn world(&self) -> &World {
@@ -776,36 +788,41 @@ impl SimWorld {
             .get(type_id)
             .cloned()
             .ok_or_else(|| InteractionError::UnknownObjectType(type_id.to_owned()))?;
-        let can_fail = self
-            .world
-            .resource::<crate::maintenance::WearCatalog>()
-            .0
-            .get(type_id)
-            .is_some_and(crate::maintenance::WearSpec::can_fail);
-        let owned = self
-            .world
-            .resource::<crate::maintenance::OwnerDirectory>()
-            .owner_of(place)
-            .is_some();
-        let rng = (can_fail && owned).then(|| object_rng(self.world.resource::<WorldSeed>().0, id));
+        let rng = self
+            .has_wear_rng(type_id, place)
+            .then(|| object_rng(self.seed(), id));
         let state = ObjectState::new(&def, start, rng);
-        let heating = def.tags.iter().any(|t| t == city_content::HEATING_TAG);
+        let type_id = def.id;
+        Ok(self.insert_object(SmartObject { id, type_id, place }, state))
+    }
+
+    /// Bekommt ein Objekt dieses Typs an diesem Ort einen eigenen Zufall
+    /// (`ObjectState::wear_rng`)? Nur, wenn der Typ ausfallen kann und der Ort ein
+    /// Eigentümerkonto hat.
+    pub(crate) fn has_wear_rng(&self, type_id: &str, place: PlaceId) -> bool {
+        let wear = &self.world.resource::<crate::maintenance::WearCatalog>().0;
+        let owners = self.world.resource::<crate::maintenance::OwnerDirectory>();
+        wear.get(type_id)
+            .is_some_and(crate::maintenance::WearSpec::can_fail)
+            && owners.owner_of(place).is_some()
+    }
+
+    /// Stellt ein Objekt mit fertigem Zustand auf und trägt es in alle Indizes
+    /// ein (Spawn und Laden eines Speicherstands).
+    pub(crate) fn insert_object(&mut self, object: SmartObject, state: ObjectState) -> Entity {
+        let SmartObject { id, place, .. } = object;
+        let heating = self
+            .world
+            .resource::<ObjectCatalog>()
+            .objects
+            .get(&object.type_id)
+            .is_some_and(|def| def.tags.iter().any(|t| t == city_content::HEATING_TAG));
         let wears = self
             .world
             .resource::<crate::maintenance::WearCatalog>()
             .0
-            .contains_key(type_id);
-        let entity = self
-            .world
-            .spawn((
-                SmartObject {
-                    id,
-                    type_id: def.id,
-                    place,
-                },
-                state,
-            ))
-            .id();
+            .contains_key(&object.type_id);
+        let entity = self.world.spawn((object, state)).id();
         self.world
             .resource_mut::<ObjectIndex>()
             .0
@@ -823,7 +840,7 @@ impl SimWorld {
                 .resource_mut::<crate::maintenance::WearSlots>()
                 .insert(id);
         }
-        Ok(entity)
+        entity
     }
 
     /// Stellt die Möbel des Viertels `district` auf und erzeugt aus der
@@ -1046,6 +1063,10 @@ impl SimWorld {
                 crate::maintenance::FailureOrigin::Start,
             );
         }
+        self.world
+            .resource_mut::<Districts>()
+            .0
+            .push(district.to_owned());
         settle_queues(&mut self.world);
         Ok(summary)
     }

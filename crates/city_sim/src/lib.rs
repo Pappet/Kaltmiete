@@ -47,6 +47,7 @@ pub mod population;
 pub mod queues;
 pub mod rent;
 pub mod reservations;
+pub mod save;
 pub mod scheduler;
 pub mod tasks;
 pub mod world;
@@ -102,6 +103,7 @@ pub use rent::{
     RentCounters, RentEvent, RentEventKind, RentEvents, RentRules,
 };
 pub use reservations::{RESERVATION_TOLERANCE, Reservation, Reservations, SlotKey};
+pub use save::{Correction, LoadReport, RestoreError, SimState, autosave_tick};
 pub use scheduler::{LodLevel, SimLod};
 pub use tasks::{
     ABORT_PENALTY, ABORT_PENALTY_TICKS, Binding, CompensationKind, RegisteredCompensation,

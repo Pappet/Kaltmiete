@@ -244,7 +244,7 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | Tab | zum Spieler (dort, wo er zuletzt stand; der Takt geht auf 1×) | zurück zur alten Kamera mit Schnitt, Decken, Möbeln und Folgeziel; der Takt bleibt |
 | Maus | mit rechter Taste umsehen | umsehen; nach `Esc` mit rechter Taste |
 | Pfeiltasten | umsehen | umsehen, auch im Gehen und bei freier Maus; der Zeitraffer läuft weiter |
-| W A S D | waagerecht über das Viertel | gehen (1,5 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
+| W A S D | waagerecht über das Viertel | gehen (1,875 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
 | 1–5, Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
@@ -316,7 +316,7 @@ cargo run --release -p city_headless -- --replay 'replays/gate.jsonl'
   `git rev-parse --short HEAD` mit notieren.
 - Fenster schließen oder Strg+C beenden die Aufnahme vollständig (Strg+C mit
   Exit-Code 1). Nach `kill` oder einem Absturz reicht die Datei bis zum letzten
-  regelmäßigen Hash, bei 1× fehlen höchstens 50 s (mit `--x1 20` 60 s).
+  regelmäßigen Hash, bei 1× fehlen höchstens 40 s (mit `--x1 20` 60 s).
 - Eine vorhandene Datei bleibt unberührt, der Start endet dann mit Exit-Code 2.
   Kommt das Fenster gar nicht erst auf, bleibt eine kurze Datei liegen: löschen
   oder einen anderen Namen nehmen.
@@ -326,7 +326,8 @@ cargo run --release -p city_headless -- --replay 'replays/gate.jsonl'
 
 ## `city_view`: Tempo vergleichen (`--x1`)
 
-Für die Entscheidung über den Zeitfaktor bei 1× (Notiz 0038). `--x1 20`, `24`
+Peter hat am 2026-12-23 vorerst 1:15 gewählt (Notiz 0038), das gilt auch ohne
+`--x1`. Der Vergleich bleibt, bis die Figuren Animationen haben. `--x1 20`, `24`
 oder `30` stellt 1:10, 1:12 oder 1:15 ein, die Taste `X` schaltet unterwegs zur
 nächsten Stufe. Bewohner und Spieler gehen dann 1,25, 1,5 oder 1,875 m/s. Unter
 der Uhr steht die Stufe: „1× = 1:10, 1,25 m/s“. Ohne `--x1` tut `X` nichts.
@@ -348,13 +349,13 @@ Haus A.
 | 07:40–07:40:50 | Monika bezahlt |
 | 07:41:40–07:49 | Anna kommt aus Haus A und geht auf dem Gehweg gegenüber nach links zur Haltestelle |
 
-**1. Dreimal dieselbe Szene,** bis Monika bezahlt hat (47, 39 und 31 s):
+**1. Dreimal dieselbe Szene,** bis Monika bezahlt hat (31, 39 und 47 s):
 
 ```bash
 cargo build --release -p city_view
-cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 24   # zuerst das Bekannte
+cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 30   # zuerst das Bekannte
+cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 24
 cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 20
-cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 30
 ```
 
 Weg: von der Wohnungstür wegdrehen, durch den Flur zur Haustür (die Treppe
@@ -378,7 +379,7 @@ Worauf achten:
 - **Drinnen:** Trifft man bei 1:15 Türen und Treppen noch, auch rennend? Rennend
   rutscht man dort weiter, bis man steht: rund 0,6 m statt 0,4 m bei 1:12. Das
   liegt am eigenen Tempo, nicht an der Uhr (Notiz 0038, Frage 1).
-- **Nur rechenbar:** Der Spieltag dauert 2,4, 2,0 oder 1,6 Stunden.
+- **Nur rechenbar:** Der Spieltag dauert bei 1:10, 1:12 und 1:15 2,4, 2,0 und 1,6 Stunden.
 
 Der Vergleich braucht eine flüssige Anzeige: Unter 4 Bildern je Sekunde bleibt
 der Spieler hinter der Uhr und den Bewohnern zurück.

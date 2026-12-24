@@ -101,6 +101,7 @@ use city_core::{AgentId, HouseholdId, ItemId, Money, ObjectId, PlaceId, SimTime}
 use city_nav::{CostSearch, Route};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -193,7 +194,7 @@ const PERSONALITY_STREAM: u64 = 0x7065_7273_6F6E_616C;
 
 /// Fünf Persönlichkeitsachsen von −1 bis +1 (Projektplan, „Identität und
 /// Persönlichkeit“). Gehört zum Zustand.
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Personality {
     /// Geselligkeit.
     pub sociability: f32,
@@ -264,14 +265,14 @@ impl Personality {
 
 /// Aktueller Ort eines Agenten. Ohne `Location` hat ein Agent keine
 /// Kandidaten (er wartet nur); Bewegung folgt mit #11.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Location {
     pub place: PlaceId,
 }
 
 /// Ortswissen: Wohnung und zuletzt besuchte Orte (der Arbeitsplatz steht in
 /// `Role`). Unbekannte Orte werden nicht gefunden.
-#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownPlaces {
     pub home: Option<PlaceId>,
     /// Zuletzt besuchte Orte, der neueste zuletzt.

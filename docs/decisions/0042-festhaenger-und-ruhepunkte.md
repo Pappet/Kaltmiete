@@ -36,12 +36,12 @@ Ein Festhänger ist ein Körper, der sichtbar falsch ist. Es gibt genau drei Art
 | --- | --- |
 | Ersatzstrecke | Kein Weg im Netz, der Körper geht gerade durch Wand oder Möbel. |
 | Abgleich | Kein Fußweg zum Ort, der Körper springt. |
-| Verspätung | Er kommt mehr als 360 Ticks (15 s bei 1×) nach der Simulation an. |
+| Verspätung | Er kommt mehr als 360 Ticks (12 s bei 1×) nach der Simulation an. |
 
 `last_stuck` nennt Bewohner, Ort, Zeit und Art des letzten.
 
 **Nicht als Festhänger gezählt** wird, wer nach einem Abbruch auf der Kante steht
-(„gestrandet“). Hat er nichts zu tun, geht er nach höchstens 2 s heim (unten), und
+(„gestrandet“). Hat er nichts zu tun, geht er nach höchstens 48 Ticks heim (unten), und
 das zählt als `sent_home`. Die Regel im Gate behauptet nur, dass kein Körper durch
 Wände geht, springt oder viel zu spät kommt.
 
@@ -73,7 +73,7 @@ Regeln (`city_sim::nav`, nur LOD 0):
 
 1. **Vom Slot weg** geht er sofort, und zwar gleich zu einem freien Ruhepunkt. Frei
    heißt: **600 mm** Abstand zu allen, die im selben Ort stehen.
-2. **Alle 48 Ticks** (2 s bei 1×) prüft, wer an einem Ruhepunkt steht, ob ihm
+2. **Alle 48 Ticks** (1,6 s bei 1×) prüft, wer an einem Ruhepunkt steht, ob ihm
    jemand näher als 600 mm steht. Dann geht er zum nächsten freien.
 3. **Reihenfolge:** Die größte `AgentId` entscheidet zuerst. Von zwei Untätigen weicht
    also der mit der größeren. Findet er keinen Platz, weicht der andere.
@@ -95,8 +95,9 @@ Simulation ist der Bewohner noch am Ort, an dem die Kante beginnt. Bekommt er im
 nächsten Tick eine neue Aufgabe, geht er von dort aus los, wie bisher.
 
 Hat er nichts zu tun, geht er an der nächsten Prüfung heim, also **1 bis 48 Ticks**
-nach dem Abbruch (höchstens 2 s bei 1×). Genau 2 s für jeden bräuchten ein neues Feld
-im Zustand, denn der Körper merkt sich nicht, seit wann er steht.
+nach dem Abbruch (höchstens 1,6 s bei 1×, bis Notiz 0038 2 s). Genau 2 s für jeden
+bräuchten ein neues Feld im Zustand, denn der Körper merkt sich nicht, seit wann er
+steht.
 
 - **Gestrandet** ist, wer untätig und ohne Weg und Slot in einem anderen Ort steht als
   sein Bewohner oder abseits seiner Ruhepunkte. Das folgt aus `Body` und `Location`.
@@ -159,9 +160,13 @@ Alle vier sind **vorläufig**, siehe Fragen.
 1. **Soll ein Untätiger nach einem Abbruch auf der Kante heimgehen?** **Festgelegt
    (Peter, 2026-12-22):** Ja, wer nach dem Abbruch nichts zu tun hat, geht nach rund
    2 s zu seinem Platz. Das ändert die Festlegung aus 0037, dass er stehen bleibt.
-   Umgesetzt wie oben: spätestens nach 2 s, rechnerisch im Mittel nach 1 s (gemessen
-   im Median 1,4 s, unten). Ungestört steht er dort genau 1 Tick, weil er sofort eine
-   neue Aufgabe bekommt.
+   Umgesetzt wie oben: spätestens nach 48 Ticks, rechnerisch im Mittel nach 24
+   (gemessen im Median 33, unten). Ungestört steht er dort genau 1 Tick, weil er
+   sofort eine neue Aufgabe bekommt.
+   **Abweichung seit 1:15 (Notiz 0038), vorläufig, Frage an Peter:** 48 Ticks waren
+   bei 1:12 die festgelegten 2 s, jetzt sind es höchstens 1,6 s, im Mittel 0,8 s.
+   Bleiben 48 Ticks, oder sollen es 60 sein, also wieder 2 s? Umgesetzt sind 48.
+   Empfehlung: so lassen; 60 änderten die Hashes mit LOD 0 und alte Aufnahmen.
 2. **Sollen Untätige einander ausweichen?** Vorläufig ja, mit 0,6 m und nur in LOD 0.
    Beim Abstufen springt die Figur dafür bis zu 1 m. Empfehlung: so lassen.
 3. **Entfallen Wächter und Abbruch aus LOD 0?** **Festgelegt (Peter, 2026-12-23):**
@@ -170,7 +175,7 @@ Alle vier sind **vorläufig**, siehe Fragen.
 4. **Bleiben die Zähler außerhalb des Hashs?** Vorläufig ja. Empfehlung: ja.
 5. **Gehört `NoStuckBodies` zum Gate?** Vorläufig ja. Empfehlung: ja.
 6. **Sollen Untätige schon beim Aufstufen auseinander stehen?** Vorläufig nein: Sie
-   erscheinen am Standpunkt wie in LOD 2, stehen bis zu 2 s ineinander, dann geht
+   erscheinen am Standpunkt wie in LOD 2, stehen bis zu 1,6 s ineinander, dann geht
    einer weg. In der Kamerafahrt entstehen so die meisten Ausweichwege. Setzte man
    sie gleich an einen freien Ruhepunkt, spränge die Figur dafür beim Aufstufen um
    bis zu 1 m. Empfehlung: im Fenster ansehen, dann entscheiden.
@@ -182,8 +187,9 @@ Alle vier sind **vorläufig**, siehe Fragen.
 
 ## Messwerte
 
-Viertel `mini`, 30 Bewohner, 3 Tage, Seeds 1–36, soweit nichts anderes dasteht. 24
-Ticks sind 1 s bei 1×. „Vorher“ ist der Stand vor diesem PR.
+Viertel `mini`, 30 Bewohner, 3 Tage, Seeds 1–36, soweit nichts anderes dasteht.
+Sekunden und Minuten sind bei 1:12 gerechnet, 24 Ticks je Echtsekunde; seit Notiz
+0038 sind es 30. „Vorher“ ist der Stand vor diesem PR.
 
 | Kamerafahrt `lod0_3_tage` | Ergebnis |
 | --- | --- |
@@ -210,7 +216,7 @@ vor und nach dem Heimgehen:
 | Lauf | Fälle | davon länger als 1 Tick | Median davon | längster | Heimwege |
 | --- | --- | --- | --- | --- | --- |
 | ungestört, 36 Läufe, vorher und nachher gleich | 36 auf 23 Seeds | 0 | – | 1 Tick | 0 |
-| Läden gesperrt, 36 Läufe, vorher | 82 | 34 in 22 Läufen | 6 361 Ticks (4,4 min bei 1×) | 18 241 Ticks (12,7 min bei 1×, 2,5 Spielstunden) | – |
+| Läden gesperrt, 36 Läufe, vorher | 82 | 34 in 22 Läufen | 6 361 Ticks (4,4 min bei 1:12) | 18 241 Ticks (12,7 min bei 1:12, 2,5 Spielstunden) | – |
 | Läden gesperrt, 36 Läufe, nachher | 82 | 34 in 22 Läufen | 33 Ticks (1,4 s) | 48 Ticks (2 s) | 34 |
 
 „Gesperrt“ heißt: Bäckerei, Backstube und Kiosk gehen alle 5 Spielminuten auf und zu,

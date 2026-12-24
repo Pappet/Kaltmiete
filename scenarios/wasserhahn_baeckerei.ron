@@ -1,0 +1,23 @@
+// Szenario „Wasserhahn Bäckerei“ (Issue #189): Der Hahn im Personalraum der
+// Bäckerei ist ab Start kaputt. Der Handwerker repariert ihn und muss danach
+// durch die Backstube hinaus; beide Räume sind nur für Personal. Saß er dort
+// fest, wurden seine Bedürfnisse kritisch, er verpasste seine Schichten und
+// zählte täglich als Kundschaft nach Ladenschluss.
+// Läuft in CI im Release-Test `maengel` auf den Seeds 1–12.
+//   cargo run --release -p city_headless -- --scenario scenarios/wasserhahn_baeckerei.ron --report csv
+Scenario(
+    name: "Wasserhahn Bäckerei",
+    district: "mini",
+    seed: 1,
+    days: 4,
+    objects: {
+        "bakery_staff_faucet": (broken: Some(true)),
+    },
+    expectations: [
+        // Werte wie in `maengel_7_tage`.
+        ShiftAttendance(min_share: 0.9),
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        ClosingTime(max_minutes_after_close: 15),
+        RepairTime(max_hours: 72),
+    ],
+)
