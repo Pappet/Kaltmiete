@@ -1546,7 +1546,7 @@ Termine sind bewusst nicht gesetzt; der Umfang jeder Phase ist relativ angegeben
 - [ ] 7 Spieltage im Mini-Viertel ohne Festhänger über Stufe 3 hinaus
 - [ ] Ein umgestelltes Möbel aktualisiert die Navmesh-Kachel deterministisch, NPCs laufen korrekt um
 - [ ] Ein geändertes Gebäude lässt sich ohne Nacharbeit neu importieren
-- [ ] 60 FPS mit allen NPCs des Mini-Viertels in LOD 0
+- [x] 60 FPS mit allen NPCs des Mini-Viertels in LOD 0 (2026-12-23 auf dem Notebook, `docs/perf/m3.md`; Messung am PC folgt bis zum MVP)
 
 ### Phase 3b – Figuren, Animation und Licht (Umfang: mittel)
 

@@ -32,6 +32,7 @@ use city_core::rules::Effect;
 use city_core::{AgentId, HouseholdId, ObjectId, PlaceId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Verschleißprofil in Tausendsteln Zustandspunkten (100 Punkte = 100 000),
@@ -239,13 +240,13 @@ pub type UnitNr = u32;
 
 /// Einheit eines Objekts: `<viertel>/<einheit>` (wie `RoomClimate`). Kopien
 /// des Viertels teilen Einheits-IDs, deshalb mit Viertel.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct UnitKey(pub String);
 
 /// Ort → Einheitennummer, beim Bevölkern aus dem Viertel abgeleitet
 /// (Einheiten in Reihenfolge der Viertel und `PlaceId`), nicht im Hash
 /// (Entwurf 1.4, Kritik 2 K6). Dazu die Einheiten mit möglichem Melder: die
-/// Wohnungen der NPC-Haushalte und die Einheiten, in denen jemand Personal
+/// Wohnungen der Haushalte (auch des Spielers) und die Einheiten, in denen jemand Personal
 /// ist. Nur deren Defekte kommen in [`Defects::unreported`].
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnitIndex {
@@ -287,7 +288,7 @@ impl UnitIndex {
 
 /// Einheiten mit möglichem Melder im Zustand der Welt (Entwurf 1.4, 4.1):
 /// Wohnungen von Haushalten mit Mitgliedern und jede Einheit, in der ein
-/// Agent mit Rolle Personal ist. Gerechnet beim Bevölkern und von
+/// Agent mit Rolle Personal ist. Gerechnet beim Bevölkern, mit dem Spieler und von
 /// `indexes_match_rebuild`.
 pub(crate) fn units_with_reporter(world: &mut World) -> BTreeSet<UnitNr> {
     let index = world.resource::<UnitIndex>();
@@ -311,11 +312,11 @@ pub(crate) fn units_with_reporter(world: &mut World) -> BTreeSet<UnitNr> {
     units
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct DefectId(pub u32);
 
 /// Wie ein Defekt entstand. Nur anhängen; feste Hash-Kennung.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FailureOrigin {
     /// Ab Start kaputt (Viertel oder Szenario) (0).
     Start,
@@ -341,7 +342,7 @@ impl FailureOrigin {
 /// Die Meldung eines Defekts (Issue: „eigenes Datenobjekt mit Objekt,
 /// Einheit, Melder und Meldezeitpunkt“). 2.9 hängt sie an den Mietvertrag,
 /// 2.10 rechnet ab `reported_at`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DefectReport {
     pub reported_at: SimTime,
     pub reporter: AgentId,
@@ -369,7 +370,7 @@ impl DefectReport {
 }
 
 /// Ein Ausfall (Entwurf 1.4). Ein Objekt hat höchstens einen offenen.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Defect {
     pub id: DefectId,
     pub object: ObjectId,
@@ -459,7 +460,7 @@ fn hash_counts(h: &mut StateHasher, map: &BTreeMap<String, u64>) {
 
 /// Zähler je Objekttyp (Entwurf 1.4, im Hash). Alle Felder entstehen schon
 /// hier, damit spätere Commits den Hash ohne Defekte nicht ändern.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DefectCounters {
     /// Je Objekttyp: Ausfälle, Meldungen, Behebungen (mit und ohne Meldung).
     pub failures: BTreeMap<String, u64>,

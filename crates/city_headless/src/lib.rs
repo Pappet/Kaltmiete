@@ -44,13 +44,16 @@
 //! Defekte und am Laufende die noch offenen (9.2).
 
 use city_content::{
-    AccessRule, Expectation, HouseholdKind, Registry, ScenarioDef, ScenarioIntent, Supply,
-    resolve_intents,
+    AccessRule, Expectation, HouseholdKind, PlayerStartDef, Registry, ScenarioDef, ScenarioIntent,
+    Supply, resolve_intents,
 };
 use city_core::{AgentId, FlowCategory, HouseholdId, Money, ObjectId, PlaceId, SimTime, Weekday};
+use city_nav::NavBackend;
+use city_nav::geometry::NavGeometry;
 use city_nav_grid::GridBackend;
 use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses};
 use city_sim::climate::outside_temperature;
+use city_sim::components::PlayerControlled;
 use city_sim::craft::{CRAFT_JOB_TASK, CraftJobs, JobStatus, STANDBY_TAG};
 use city_sim::day_plan::generate_day_plan;
 use city_sim::household::{ChoreCounters, HouseholdChores, pantry_stock};
@@ -71,6 +74,7 @@ pub mod perf;
 #[cfg(feature = "profile")]
 pub mod profile;
 pub mod replay;
+pub mod save;
 
 /// Messraster für Bedürfnisse und steckende Agenten.
 pub const SAMPLE_MINUTES: u64 = 10;
@@ -306,13 +310,16 @@ pub struct BusinessMetrics {
     pub closed_today: bool,
     /// Schichtverlängerung des gehaltenen Personals (`schichtverlaengerung_min`).
     pub extension_minutes: u64,
-    /// Kundschaft, die zum Ladenschluss „Laden schließt“ bekam
-    /// (`ladenschluss_abbrueche`).
+    /// Kundschaft, die zum Ladenschluss „Laden schließt“ bekam, auch
+    /// Untätige ohne Task (`ladenschluss_gekehrt`, bis Issue #100
+    /// `ladenschluss_abbrueche`). Echte Abbrüche stehen in `abbrueche` unter
+    /// „Laden schließt“.
     pub swept: u64,
     /// Größter Abstand von einem Ladenschluss des Tages bis zum ersten
     /// Haltepunkt ohne Kundschaft in der Einheit (`restkunden_max_min`).
-    /// Haltepunkte: der Tick nach dem Schluss, die Prüfticks der Erwartung
-    /// „Ladenschluss“ und das 10-Minuten-Raster.
+    /// Haltepunkte: der Tick nach dem Schluss und danach jede Minute, bis
+    /// die Einheit leer ist (Issue #100), dazu die Prüfticks der Erwartung
+    /// „Ladenschluss“.
     pub rest_max_minutes: u64,
 }
 
@@ -677,12 +684,7 @@ impl Report {
                     business,
                     b.extension_minutes.to_string(),
                 );
-                row(
-                    d.day,
-                    "ladenschluss_abbrueche",
-                    business,
-                    b.swept.to_string(),
-                );
+                row(d.day, "ladenschluss_gekehrt", business, b.swept.to_string());
                 row(
                     d.day,
                     "restkunden_max_min",
@@ -791,6 +793,8 @@ pub struct RunConfig {
     pub nav: NavMode,
     /// Eingaben zu festen Zeiten für das erste Viertel (Issue #120).
     pub intents: Vec<ScenarioIntent>,
+    /// Spieler im ersten Viertel (Notiz 0050).
+    pub player: Option<PlayerStartDef>,
 }
 
 /// Lokale Navigation eines Laufs. Ohne Agenten in LOD 0 ändert sie weder
@@ -831,6 +835,7 @@ impl RunConfig {
             expectations: scenario.expectations.clone(),
             nav: NavMode::Off,
             intents: scenario.intents.clone(),
+            player: scenario.player,
         }
     }
 }
@@ -872,7 +877,8 @@ struct Resident {
     workplace: BTreeSet<PlaceId>,
 }
 
-/// Bewohner mit Ort (ohne Last-Agenten ohne `Location`), je mit Rolle,
+/// Bewohner mit Ort (ohne Last-Agenten ohne `Location` und ohne Spieler, denn
+/// der entscheidet nicht selbst), je mit Rolle,
 /// Pflicht-Tags und den Orten der Einheit des Arbeitsorts.
 fn residents_of(sim: &SimWorld, registry: &Registry) -> BTreeMap<AgentId, Resident> {
     let world = sim.world();
@@ -883,6 +889,9 @@ fn residents_of(sim: &SimWorld, registry: &Registry) -> BTreeMap<AgentId, Reside
         .iter()
         .filter_map(|(&id, &e)| {
             world.get::<city_sim::Location>(e)?;
+            if world.get::<PlayerControlled>(e).is_some() {
+                return None;
+            }
             let role_component = world.get::<Role>(e);
             let role = role_component.map(|r| r.role_id.clone());
             let duty_tags = role
@@ -917,7 +926,7 @@ fn place_of_object(sim: &SimWorld, object: ObjectId) -> Option<PlaceId> {
         .map(|o| o.place)
 }
 
-/// Baut die Welt eines Laufs: Viertel in Reihenfolge, Last-Agenten,
+/// Baut die Welt eines Laufs: Viertel in Reihenfolge, Spieler, Last-Agenten,
 /// Navigation. Reiht die Intents ein, auch die nach dem Ende des Laufs; die
 /// bleiben ungenutzt. Liefert die Welt mit der Zahl der Bewohner.
 pub fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld, usize), String> {
@@ -929,12 +938,18 @@ pub fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld,
             .map_err(|e| format!("Viertel `{district}`: {e}"))?
             .residents;
     }
+    if let (Some(player), Some(district)) = (&config.player, config.districts.first()) {
+        sim.spawn_player(registry, district, player)
+            .map_err(|e| format!("Spieler: {e}"))?;
+    }
     // Anonyme Last-Agenten; kleine IDs kollidieren nie mit generierten.
     for i in 0..config.load_agents {
         sim.spawn_agent(AgentId(i));
     }
     if config.nav == NavMode::Grid {
-        set_grid_nav(&mut sim, registry, &config.districts)?;
+        let (backend, geometry) = grid_nav(registry, &config.districts)?;
+        sim.set_nav(backend, geometry)
+            .map_err(|e| format!("Raster-Navigation: {e}"))?;
     }
     if let Some(district) = config.districts.first() {
         let intents =
@@ -947,13 +962,12 @@ pub fn build_world(config: &RunConfig, registry: &Registry) -> Result<(SimWorld,
     Ok((sim, residents))
 }
 
-/// Setzt die Raster-Navigation des einzigen Viertels. Eine Geometrie gilt für
-/// genau ein Viertel; Kopien lehnt sie ab.
-fn set_grid_nav(
-    sim: &mut SimWorld,
+/// Raster-Navigation des einzigen Viertels. Eine Geometrie gilt für genau ein
+/// Viertel; Kopien lehnt sie ab.
+fn grid_nav(
     registry: &Registry,
     districts: &[String],
-) -> Result<(), String> {
+) -> Result<(Arc<dyn NavBackend>, NavGeometry), String> {
     let [district] = districts else {
         return Err(format!(
             "Raster-Navigation: nur ein Viertel, nicht {}",
@@ -962,8 +976,7 @@ fn set_grid_nav(
     };
     let geometry = city_graybox::registry_nav_geometry(registry, district)
         .ok_or_else(|| format!("Raster-Navigation: Viertel `{district}` fehlt"))?;
-    sim.set_nav(Arc::new(GridBackend), geometry)
-        .map_err(|e| format!("Raster-Navigation: {e}"))
+    Ok((Arc::new(GridBackend), geometry))
 }
 
 /// Simuliert das Viertel und erstellt den Report. Ein Fehler betrifft nur den
@@ -1210,6 +1223,7 @@ pub(crate) fn run_with_hook(
                 &money_before,
                 &ledger,
                 sim.world().resource::<Households>(),
+                sim.player_household(),
             ));
             money_before = ledger;
             let goods = goods_metrics(&goods_before, &sim);
@@ -1652,7 +1666,11 @@ fn household_metrics(
 ) -> HouseholdMetrics {
     let world = sim.world();
     let mut m = chore_metrics(before, &world.resource::<HouseholdChores>().counters, keys);
-    m.benefit_recipients = world.resource::<BenefitStats>().count_on(day) as u32;
+    let stats = world.resource::<BenefitStats>();
+    // Der Spieler ist kein Bewohner und zählt nicht als Bezieher (Notiz 0050).
+    let paid = |hh: &HouseholdId| stats.recipients.get(&day).is_some_and(|r| r.contains(hh));
+    let player = usize::from(sim.player_household().as_ref().is_some_and(paid));
+    m.benefit_recipients = (stats.count_on(day) - player) as u32;
     for (good, &n) in &goods.consumed {
         let tags = registry.goods.get(good).map_or(&[][..], |g| &g.tags[..]);
         let has = |tag: &str| tags.iter().any(|t| t == tag);
@@ -1910,7 +1928,12 @@ impl ClosingWatch {
         let mut stops: BTreeSet<SimTime> = self
             .rest_open
             .iter()
-            .map(|(_, closes)| *closes + 1)
+            .flat_map(|&(_, closes)| {
+                // Der Tick nach dem Schluss, dann jede Minute (Issue #100).
+                (closes.ticks() + 1..target.ticks())
+                    .step_by(SimTime::TICKS_PER_MINUTE as usize)
+                    .map(SimTime::from_ticks)
+            })
             .chain(self.due.iter().map(|(at, ..)| *at))
             .filter(|&t| t > now && t < target)
             .collect();
@@ -2086,8 +2109,14 @@ pub fn check_item_conservation(
 /// Geld-Kennzahlen am Ende eines Tages; Ströme als Differenz zum Vortag.
 /// Minimum und Median zählen nur Kassen bestehender Haushalte: Die Kasse
 /// eines weggezogenen Haushalts bleibt mit Stand null im Kontenbuch stehen
-/// (Entscheidungsnotiz 0019).
-fn money_metrics(before: &Ledger, after: &Ledger, current: &Households) -> MoneyMetrics {
+/// (Entscheidungsnotiz 0019). Der Haushalt `player` des Spielers zählt dabei nicht
+/// mit, in der Geldmenge schon (Notiz 0050).
+fn money_metrics(
+    before: &Ledger,
+    after: &Ledger,
+    current: &Households,
+    player: Option<HouseholdId>,
+) -> MoneyMetrics {
     let diff = |now: &BTreeMap<FlowCategory, Money>, then: &BTreeMap<FlowCategory, Money>| {
         now.iter()
             .map(|(cat, sum)| {
@@ -2102,7 +2131,7 @@ fn money_metrics(before: &Ledger, after: &Ledger, current: &Households) -> Money
     let mut owners = BTreeMap::new();
     for (id, account) in after.accounts() {
         match id {
-            AccountId::Household(hh) if current.0.contains_key(hh) => {
+            AccountId::Household(hh) if current.0.contains_key(hh) && Some(*hh) != player => {
                 households.push(account.balance);
             }
             AccountId::Business(key) => {

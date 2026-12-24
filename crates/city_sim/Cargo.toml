@@ -31,6 +31,10 @@ test-hooks = []
 criterion.workspace = true
 proptest.workspace = true
 insta.workspace = true
+# Speicherstand als Bytes vergleichen.
+rmp-serde.workspace = true
+# Namen aller registrierten Komponenten (`save::classes`).
+bevy_ecs = { workspace = true, features = ["debug"] }
 
 [[bench]]
 name = "tick"

@@ -39,6 +39,7 @@ fn config(days: u64, expectations: Vec<Expectation>) -> RunConfig {
         expectations,
         nav: NavMode::Off,
         intents: Vec::new(),
+        player: None,
     }
 }
 
@@ -1555,7 +1556,7 @@ fn money_metrics_skip_households_that_moved_away() {
     sim.populate_district(&registry, "mini").unwrap();
     let start = registry.balance.money.start_balance.household;
     let before = sim.ledger().clone();
-    let metrics = money_metrics(&before, &before, sim.world().resource::<Households>());
+    let metrics = money_metrics(&before, &before, sim.world().resource::<Households>(), None);
     assert_eq!(metrics.household_min, start);
 
     let (&gone, household) = sim
@@ -1574,7 +1575,7 @@ fn money_metrics_skip_households_that_moved_away() {
         Some(Money::ZERO)
     );
     assert!(!sim.world().resource::<Households>().0.contains_key(&gone));
-    let metrics = money_metrics(&before, &after, sim.world().resource::<Households>());
+    let metrics = money_metrics(&before, &after, sim.world().resource::<Households>(), None);
     assert_eq!(metrics.household_min, start);
     assert_eq!(metrics.household_median, start);
     // Das Restguthaben ging als Wegzug an die Außenwelt.
@@ -2376,6 +2377,50 @@ fn closing_breakpoints_do_not_change_the_simulation() {
         );
         assert_eq!(a.businesses, b.businesses, "Tag {}", a.day);
     }
+}
+
+/// Issue #100, Punkt 4: `restkunden_max_min` löst auf die Minute auf. Nach
+/// einem Ladenschluss wird jede Minute gehalten, bis die Einheit leer ist,
+/// auch ohne die Erwartung „Ladenschluss“; der gemessene Rest ist die Minute,
+/// in der sie leer war.
+#[test]
+fn rest_after_closing_is_measured_by_the_minute() {
+    let registry = registry();
+    let (mut sim, _) = build_world(&config(1, Vec::new()), &registry).unwrap();
+    sim.run_until(SimTime::at(0, 12, 0), true);
+    let (account, _, closes) = sim
+        .business_closings(0)
+        .into_iter()
+        .filter(|(_, _, closes)| *closes > sim.now())
+        .min_by_key(|(_, _, closes)| *closes)
+        .expect("ein Ladenschluss am Nachmittag");
+    let retiree = first_retiree(&registry);
+    let unit = {
+        let catalog = sim.world().resource::<BusinessCatalog>();
+        *catalog.0[&account].sales.keys().next().unwrap()
+    };
+    sim.run_until(SimTime::from_ticks(closes.ticks() - 1), true);
+    // Er steht bis gut vier Minuten nach dem Schluss im Laden.
+    let minute = SimTime::TICKS_PER_MINUTE;
+    let mut watch = ClosingWatch::new(&[]);
+    let target = closes + 10 * minute;
+    let stops = watch.plan(&sim, target);
+    let mut expected: Vec<SimTime> = (0..10).map(|m| closes + 1 + m * minute).collect();
+    expected.push(target);
+    assert_eq!(stops, expected);
+    let home = sim.world().resource::<AgentIndex>().0[&retiree];
+    let home = sim.world().get::<city_sim::Location>(home).unwrap().place;
+    for stop in stops {
+        sim.run_until(stop, true);
+        let place = if stop < closes + 4 * minute {
+            unit
+        } else {
+            home
+        };
+        assert!(sim.park_agent_for_test(retiree, place, target + minute));
+        watch.observe(&sim, &|id| id.to_string(), &mut Vec::new());
+    }
+    assert_eq!(watch.rest_max[&0][&account_key(&account)], 4);
 }
 
 /// Entwurf 9: Betriebs-Kennzahlen je Tag aus den Zählern und dem Bestand;
@@ -4039,9 +4084,9 @@ fn maengel_scenarios_load() {
     let (config, registry) = scenario("maengel_14_tage.ron");
     assert_eq!(config.days, 14);
     let worn = objects(&registry);
-    // Ohne abgenutzten Herd (Befund zu 8.3, Kommentar im Szenario).
-    assert_eq!(worn.len(), 3, "{worn:?}");
-    assert!(!worn.keys().any(|k| k.ends_with("_stove")), "{worn:?}");
+    // Mit abgenutztem Herd, seit es „Kalt essen“ gibt (Issue #111).
+    assert_eq!(worn.len(), 4, "{worn:?}");
+    assert!(worn.contains_key("c_flat_2_stove"), "{worn:?}");
     assert!(worn.values().all(|(c, b)| c.is_some() && b.is_none()));
     let (config, registry) = scenario("heizung_reparatur.ron");
     assert_eq!(
@@ -4054,22 +4099,84 @@ fn maengel_scenarios_load() {
     );
 }
 
+/// Issue #191: Der Handwerker fährt in der Schicht nicht zum Trinken oder zur
+/// Toilette nach Hause. `maengel_14_tage` mit mindestens zwei Aufträgen, auf dem
+/// einzigen der Seeds 1–72, auf dem er ohne Wasserhahn und Toilette in der
+/// Werkstatt fuhr (Tag 2, 14:17, Trinken). Ändert sich der Tagesablauf, ist der Seed
+/// neu zu suchen: Ohne die beiden Objekte muss der Test rot sein. Unabhängig vom
+/// Seed prüft `craftsman_on_duty_uses_the_workshop_faucet_and_toilet` (`city_sim`)
+/// beides einzeln.
+#[test]
+fn craftsman_does_not_go_home_to_drink_on_duty() {
+    for seed in [55] {
+        let (mut config, registry) = scenario("maengel_14_tage.ron");
+        config.seed = seed;
+        let (mut sim, _) = build_world(&config, &registry).unwrap();
+        let shop = registry
+            .district_layout("mini")
+            .unwrap()
+            .place_id("craft_shop")
+            .unwrap();
+        let (craftsman, entity) = {
+            let world = sim.world();
+            let mut agents = world.resource::<AgentIndex>().0.iter();
+            let is_craftsman = |e| {
+                world
+                    .get::<Role>(e)
+                    .is_some_and(|r| r.role_id == "craftsman")
+            };
+            let (&id, &e) = agents.find(|&(_, &e)| is_craftsman(e)).unwrap();
+            (id, e)
+        };
+        let mut elsewhere = Vec::new();
+        while sim.now() < SimTime::at(config.days, 0, 0) {
+            let next = sim.now() + 10 * SimTime::TICKS_PER_MINUTE;
+            sim.run_until(next, true);
+            for ev in sim.drain_task_events() {
+                let used = matches!(
+                    ev.interaction_id.as_deref(),
+                    Some("faucet.drink" | "toilet.use")
+                );
+                if ev.agent != craftsman
+                    || !used
+                    || !matches!(ev.kind, TaskEventKind::Arrived { .. })
+                {
+                    continue;
+                }
+                let plans = sim.world().get::<DayPlans>(entity).unwrap();
+                let on_duty = plans
+                    .block_at(ev.at)
+                    .is_some_and(|b| b.kind == BlockKind::Work);
+                let place = ev.object_id.and_then(|o| place_of_object(&sim, o));
+                if on_duty && place != Some(shop) {
+                    elsewhere.push((ev.at, ev.interaction_id));
+                }
+            }
+        }
+        let jobs = sim.craft_jobs().counters.done;
+        assert!(jobs >= 2, "Seed {seed}: {jobs} Aufträge");
+        assert_eq!(
+            elsewhere,
+            Vec::new(),
+            "Seed {seed}: Heimfahrt in der Schicht"
+        );
+    }
+}
+
 /// Issue #54 (Entwurf 9.2, Kritik 2 W8, O8): schlimmster Fall über das
 /// Wochenende bei „sparsam“ (Haus C, 24 h). Der Ausfall am Freitag liegt so,
 /// dass die Frist am Samstag nach der letzten möglichen Zuteilung der
 /// Halbschicht endet (Hahn: 30 min Arbeit plus 60 min Aufschlag, späteste
 /// Zuteilung 11:00; Herd: 60 + 60 min, 10:30). Der Auftrag wartet bis
 /// Montag 07:30. Gerechnet sind es etwa 70 h ab der Meldung; geprüft gegen
-/// „Reparaturzeit 72 h“. Gemessen (Seed 1): Herd gemeldet Fr 10:37, behoben
-/// Mo 09:30, 70,9 h; den Hahn meldet der Haushalt erst am Abend, 60,4 h.
+/// „Reparaturzeit 72 h“. Über die Seeds 1–36 sind es höchstens gut 71 h beim
+/// Herd und 70 h beim Hahn (Issue #132, Notiz 0053). Die Grenze trägt nur
+/// einen Auftrag: Ein zweiter am selben Montag kommt später.
 ///
-/// Nur die Reparaturzeit wird hier geprüft. Mit dem Herd kaputt von Freitag
-/// bis Montag fehlt `c_flat_2` am Sonntag jedes Essen (Läden zu, Vorrat nur
-/// Zutaten): `CriticalNeeds` wird rot (Seed 1: hunger bei beiden Bewohnern am
-/// Sonntag, energy der Rentnerin bis Montag 07:20). Das ist ein Befund zu
-/// Entwurf 8.3 (Rückfall ohne Herd) und keine Folge der Reparaturzeit.
-/// Derselbe Befund trat in `maengel_14_tage` mit abgenutztem Herd auf den
-/// Seeds 9 und 12 auf; das Szenario startet deshalb ohne abgenutzten Herd.
+/// Der Haushalt kommt über das Wochenende (Issue #111): `CriticalNeeds` bleibt
+/// auch beim Herd grün, obwohl die Läden sonntags zu sind. Er isst kalt; ohne
+/// `stove.eat_cold` lag hier bei beiden Bewohnern der Hunger am Sonntag unter
+/// 10, bei der Rentnerin auch die Energie.
 #[test]
 fn weekend_worst_case_sparsam_within_72_hours() {
     let (mut config, registry) = scenario_with("maengel_7_tage.ron", |s| s.objects.clear());
@@ -4112,11 +4219,7 @@ fn weekend_worst_case_sparsam_within_72_hours() {
         let h = (fixed - r.reported_at) as f64 / SimTime::TICKS_PER_HOUR as f64;
         println!("{key}: {h:.1} h ab Meldung");
         assert!(h <= 72.0, "{key}: {h:.1} h");
-        assert!(
-            report.violations.iter().all(|v| v.rule != "Reparaturzeit"),
-            "{:?}",
-            report.violations
-        );
+        assert!(report.violations.is_empty(), "{:?}", report.violations);
     }
 }
 

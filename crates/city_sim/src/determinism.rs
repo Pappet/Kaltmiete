@@ -60,6 +60,23 @@ impl StateHasher {
     }
 }
 
+/// Prüfsumme über alle Felder eines Werts, gebildet aus seiner Debug-Ausgabe.
+/// Gleich nur im selben Build; für den Vergleich von Definitionen und Geometrie
+/// im Speicherstand (Notiz 0051).
+pub(crate) fn fingerprint(value: &impl std::fmt::Debug) -> u64 {
+    struct Sink(StateHasher);
+    impl std::fmt::Write for Sink {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            self.0.write(s.as_bytes());
+            Ok(())
+        }
+    }
+    let mut sink = Sink(StateHasher::default());
+    std::fmt::Write::write_fmt(&mut sink, format_args!("{value:?}"))
+        .expect("Schreiben in den Hasher gelingt immer");
+    sink.0.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

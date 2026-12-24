@@ -25,6 +25,7 @@ use city_content::{
 use city_core::{AgentId, HouseholdId, ObjectId, PlaceId};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
@@ -38,7 +39,7 @@ const NAME_ATTEMPTS: usize = 8;
 
 /// Name, Geschlecht und Alter einer Person (Projektplan, „Identität und
 /// Persönlichkeit“). Gehört zum Zustand.
-#[derive(Component, Clone, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Identity {
     pub first_name: String,
     pub last_name: String,
@@ -64,11 +65,11 @@ impl Identity {
 }
 
 /// Zugehörigkeit eines Agenten zu einem Haushalt.
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HouseholdMember(pub HouseholdId);
 
 /// Ein Haushalt: Wohnung und Mitglieder.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Household {
     pub id: HouseholdId,
     pub district: String,
@@ -81,7 +82,7 @@ pub struct Household {
 }
 
 /// Alle Haushalte, nach ID sortiert. Gehört zum Zustand.
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Resource, Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Households(pub BTreeMap<HouseholdId, Household>);
 
 impl Households {
@@ -165,7 +166,7 @@ fn pick(rng: &mut ChaCha8Rng, n: usize) -> usize {
 
 /// Straße einer Adresse: alles vor der Hausnummer (`"Ackerstraße 3"` →
 /// `"Ackerstraße"`).
-fn street_of(address: &str) -> &str {
+pub(crate) fn street_of(address: &str) -> &str {
     match address.rsplit_once(' ') {
         Some((street, number)) if number.starts_with(|c: char| c.is_ascii_digit()) => street,
         _ => address,
@@ -407,7 +408,11 @@ fn workplace_of(layout: &DistrictLayout, kind: &str) -> Option<PlaceId> {
 /// Läden der Straße `street`: je Einheit, die ein Laden ist oder einen
 /// öffentlichen Raum mit Öffnungszeiten hat, deren erster öffentlicher Raum.
 /// Die Aktionswahl kennt über ihn die ganze Einheit.
-fn street_shops(def: &DistrictDef, layout: &DistrictLayout, street: &str) -> Vec<PlaceId> {
+pub(crate) fn street_shops(
+    def: &DistrictDef,
+    layout: &DistrictLayout,
+    street: &str,
+) -> Vec<PlaceId> {
     let mut out = BTreeSet::new();
     for building in def
         .buildings

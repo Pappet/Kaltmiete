@@ -64,6 +64,9 @@ pub enum Intent {
     },
     /// Wechsel der Zeitfaktor-Stufe.
     SetTimeScale(TimeScale),
+    /// Der Spieler bricht ab, was er gerade tut oder worauf er wartet. Ohne
+    /// laufende Interaktion ohne Wirkung.
+    AbortInteraction,
 }
 
 /// Größte Neigung des Blicks in Hundertstelgrad, wie bei der Kamera.
@@ -104,7 +107,9 @@ impl Intent {
             Intent::SetFocus { position } => Intent::SetFocus {
                 position: quantized_position(position)?,
             },
-            Intent::ChooseInteraction { .. } | Intent::SetTimeScale(_) => self,
+            Intent::ChooseInteraction { .. }
+            | Intent::SetTimeScale(_)
+            | Intent::AbortInteraction => self,
         })
     }
 }
@@ -262,6 +267,7 @@ mod tests {
     fn intents_without_coordinates_stay_unchanged() {
         for intent in [
             Intent::SetTimeScale(TimeScale::X20),
+            Intent::AbortInteraction,
             Intent::ChooseInteraction {
                 object: ObjectId(17),
                 interaction: "sit".into(),

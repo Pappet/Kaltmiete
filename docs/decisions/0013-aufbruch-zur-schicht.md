@@ -4,7 +4,7 @@
 - **Datum:** 2026-12-15
 - **Phase:** 1 (M1, Issue #32)
 - **Ergänzt durch:** 0015 (Puffer 65 min, mit dem Wecker beginnt die
-  Morgenroutine)
+  Morgenroutine), 0053 (Vorrang für Dringendes in der Stunde vor dem Aufbruch)
 
 ## Kontext
 

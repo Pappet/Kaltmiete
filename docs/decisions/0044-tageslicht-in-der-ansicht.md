@@ -152,7 +152,11 @@ Morgen, Nacht und Lampen sind festgelegt (siehe oben), der Rest ist vorläufig.
 
 ## Kosten
 
-Gemessen am 2026-12-23 im Container mit 4 geteilten Kernen und Lavapipe, ohne Fenster,
+**Auf einer echten Grafikkarte** (Radeon 890M, 2880 × 1800, 2026-12-23) kostet das
+Tageslicht gegenüber dem Arbeitslicht in der Übersicht 4 bis 5 % der mittleren Bildrate
+und nichts Sichtbares im 1-%-Tief; im Treppenhaus bremst es nicht (`docs/perf/m3.md`).
+
+Davor gemessen am 2026-12-23 im Container mit 4 geteilten Kernen und Lavapipe, ohne Fenster,
 1280 × 720, MSAA 4, Schatten, Debug-Build mit optimierten Abhängigkeiten. Für echte
 Grafikkarten zählen nur die Verhältnisse, und auch die nur grob. Angegeben ist die
 Zeit je Bild als Median aus Paaren abwechselnder Läufe, in Klammern sein

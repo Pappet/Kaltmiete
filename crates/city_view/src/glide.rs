@@ -356,21 +356,22 @@ mod tests {
         &app.world().resource::<CurrentScene>().0
     }
 
-    /// Der Bäcker kocht am Morgen am Herd. Beim Wechsel von 1× auf 5× und zurück
-    /// bleiben Lage, Blick und Haltung in jedem Frame gleich.
+    /// Jemand kocht am Morgen am Herd. Beim Wechsel von 1× auf 5× und zurück
+    /// bleiben Lage, Blick und Haltung in jedem Frame gleich. Am Dienstag um
+    /// 06:05 kocht genau einer.
     #[test]
-    fn baecker_bleibt_am_herd() {
-        let mut app = app(SimTime::at(1, 4, 9), Clockwork::new(TimeScale::X1));
-        let baker = |app: &App| {
+    fn koch_bleibt_am_herd() {
+        let mut app = app(SimTime::at(1, 6, 5), Clockwork::new(TimeScale::X1));
+        let cook = |app: &App| {
             let mut cooks = scene(app)
                 .agents
                 .iter()
                 .filter(|v| v.label.contains("Kochen"));
-            let v = cooks.next().expect("der Bäcker kocht").clone();
-            assert!(cooks.next().is_none() && v.label.starts_with("Peter S."));
+            let v = cooks.next().expect("jemand kocht").clone();
+            assert!(cooks.next().is_none(), "nur einer kocht");
             v
         };
-        let first = baker(&app);
+        let first = cook(&app);
         app.world_mut()
             .resource_scope(|world, mut clock: Mut<Clockwork>| {
                 clock.focus = FocusWish::at(at(&first), &world.resource::<Content>().layout);
@@ -384,7 +385,7 @@ mod tests {
             app.world_mut().resource_mut::<Clockwork>().request = Some(scale);
             for frame in 0..30 {
                 app.update();
-                let v = baker(&app);
+                let v = cook(&app);
                 assert_eq!(v, first, "{scale:?}, Frame {frame}");
                 let sim = &app.world().resource::<Sim>().0;
                 assert!(sim.body(v.agent).is_some() == full || frame < 3);

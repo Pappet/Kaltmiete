@@ -2,6 +2,7 @@
 
 use bevy_ecs::prelude::*;
 use city_core::{AgentId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Person mit stabiler ID.
@@ -13,7 +14,7 @@ pub struct Agent {
 /// Bedürfniswerte 0–100, nach Bedürfnis-ID sortiert, gültig zum Zeitpunkt
 /// `updated_at`. Spätere Werte liefert `needs::needs_at` (analytische
 /// Fortschreibung, siehe `needs`).
-#[derive(Component, Clone, Debug, Default, PartialEq)]
+#[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Needs {
     pub values: BTreeMap<String, f32>,
     pub updated_at: SimTime,

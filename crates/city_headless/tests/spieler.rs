@@ -1,0 +1,293 @@
+//! Der Spieler-Agent im Mini-Viertel (Notiz 0050): Szenario, Determinismus, Ort
+//! aus der Pose mit und ohne Navigation.
+
+use city_content::{PlayerStartDef, Registry, ScenarioDef};
+use city_core::geom::mm_to_world;
+use city_core::{Intent, Money, SimTime, Vec3};
+use city_headless::replay::replay;
+use city_headless::{NavMode, RunConfig, build_world, run};
+use city_nav::geometry::NavPlace;
+use city_nav::motion::place_at;
+use city_save::replay::{REPLAY_FORMAT, ReplayHeader, ReplayWriter};
+use city_sim::player::PlayerEventKind;
+use city_sim::scheduler::AgentIndex;
+use city_sim::{Households, Location, SimWorld};
+use std::path::{Path, PathBuf};
+
+const EYE_MM: i32 = 1_650;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn registry() -> Registry {
+    Registry::load_dir(root().join("content")).unwrap()
+}
+
+fn scenario() -> ScenarioDef {
+    ScenarioDef::load(root().join("scenarios/spieler_8_tage.ron")).unwrap()
+}
+
+/// Mini-Viertel mit Spieler ohne Erwartungen.
+fn world(registry: &Registry, nav: NavMode, player: bool) -> SimWorld {
+    let scenario = ScenarioDef {
+        player: player.then(PlayerStartDef::default),
+        ..ScenarioDef::ad_hoc("mini", 1, 1)
+    };
+    let config = RunConfig {
+        nav,
+        ..RunConfig::from_scenario(&scenario)
+    };
+    build_world(&config, registry).unwrap().0
+}
+
+fn pose(position: Vec3) -> Intent {
+    Intent::PlayerPose {
+        position,
+        yaw: 0.0,
+        pitch: 0.0,
+    }
+}
+
+fn nav_places(registry: &Registry) -> Vec<NavPlace> {
+    city_graybox::registry_nav_geometry(registry, "mini")
+        .unwrap()
+        .places
+}
+
+/// Augen in der Mitte eines Orts.
+fn eye_in(place: &NavPlace) -> Vec3 {
+    let [x0, z0, x1, z1] = place.rect_mm;
+    mm_to_world([(x0 + x1) / 2, place.floor_mm + EYE_MM, (z0 + z1) / 2])
+}
+
+/// Das Szenario erfüllt seine Erwartungen, und zwei Läufe sind gleich. Der Spieler
+/// zählt nicht als Bewohner: Mit seinen leeren Bedürfnissen wären die kritischen
+/// Bedürfnisse sonst verletzt.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn szenario_spieler() {
+    let mut registry = registry();
+    let scenario = scenario();
+    scenario.apply(&mut registry).unwrap();
+    let config = RunConfig::from_scenario(&scenario);
+    let report = run(&config, &registry).unwrap();
+    assert!(report.violations.is_empty(), "{:?}", report.violations);
+    assert_eq!(report, run(&config, &registry).unwrap());
+    let without = RunConfig {
+        player: None,
+        ..config
+    };
+    let other = run(&without, &registry).unwrap();
+    assert_ne!(report.days[0].hash, other.days[0].hash);
+    // Den Bewohnern ist er egal, und in ihren Kennzahlen kommt er nicht vor. In der
+    // Geldmenge schon: am Zahltag 250 € Startgeld und 150 € Sozialleistung.
+    for (with, without) in report.days.iter().zip(&other.days) {
+        assert_eq!(with.min_needs, without.min_needs);
+        assert_eq!(with.money.household_min, without.money.household_min);
+        assert_eq!(with.money.household_median, without.money.household_median);
+        assert_eq!(
+            with.household.benefit_recipients,
+            without.household.benefit_recipients
+        );
+    }
+    let more = |day: usize| report.days[day].money.total - other.days[day].money.total;
+    assert_eq!([more(6), more(7)], [250, 400].map(Money::from_euros));
+}
+
+/// Der Ort aus der Pose ist der, den die Navigation dem Fokus gäbe: an Mitte und
+/// Ecken jedes Raums, knapp innen und außen, und auf jedem Stockwerk.
+#[test]
+fn ort_wie_in_der_navigation() {
+    let registry = registry();
+    let mut sim = world(&registry, NavMode::Off, true);
+    let entity = sim.world().resource::<AgentIndex>().0[&sim.player().unwrap()];
+    let places = nav_places(&registry);
+    let mut last = sim.world().get::<Location>(entity).unwrap().place;
+    let mut missed = 0;
+    for p in &places {
+        let [x0, z0, x1, z1] = p.rect_mm;
+        for (x, z) in [
+            ((x0 + x1) / 2, (z0 + z1) / 2),
+            (x0, z0),
+            (x1 - 1, z1 - 1),
+            (x0 - 1, z0),
+            (x1, z1),
+        ] {
+            for y in [p.floor_mm - 100, p.floor_mm + EYE_MM, p.floor_mm + 2_900] {
+                let point = [x, y, z];
+                sim.push_intent(sim.now(), pose(mm_to_world(point)))
+                    .unwrap();
+                sim.step();
+                let want = place_at(point, places.iter().map(NavPlace::place_box));
+                missed += u32::from(want.is_none());
+                last = want.unwrap_or(last);
+                let got = sim.world().get::<Location>(entity).unwrap().place;
+                assert_eq!(got, last, "{point:?}");
+            }
+        }
+    }
+    assert!(missed > 0, "kein Punkt außerhalb aller Orte");
+}
+
+/// Ein Gang durch alle Orte ergibt mit und ohne Ereignissprung denselben Hash.
+/// Mit Navigation ist er bis auf die Körper der Bewohner gleich, und der Spieler
+/// selbst bekommt nie einen.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn gang_durch_alle_orte() {
+    let registry = registry();
+    let places = nav_places(&registry);
+    let start = SimTime::at(0, 5, 0);
+    let end = SimTime::at(0, 13, 0);
+    let mut worlds = [
+        (world(&registry, NavMode::Off, true), false),
+        (world(&registry, NavMode::Off, true), true),
+        (world(&registry, NavMode::Grid, true), true),
+    ];
+    for (sim, _) in &mut worlds {
+        for (i, place) in places.iter().cycle().take(150).enumerate() {
+            let at = start + i as u64 * 700;
+            sim.push_intent(at, pose(eye_in(place))).unwrap();
+        }
+    }
+    let mut bodies = 0;
+    for hour in 1..=end.ticks() / SimTime::TICKS_PER_HOUR {
+        let at = SimTime(hour * SimTime::TICKS_PER_HOUR);
+        for (sim, fast) in &mut worlds {
+            sim.run_until(at, *fast);
+        }
+        let [(full, _), (fast, _), (nav, _)] = &mut worlds;
+        assert_eq!(full.state_hash(), fast.state_hash(), "{at}");
+        assert_eq!(full.state_hash_masked(), nav.state_hash_masked(), "{at}");
+        assert!(nav.body(nav.player().unwrap()).is_none(), "{at}");
+        let agents = nav.world().resource::<AgentIndex>().0.keys();
+        bodies += agents.filter(|&&id| nav.body(id).is_some()).count();
+    }
+    assert!(bodies > 0, "niemand in LOD 0");
+}
+
+/// Mit Kopien des Viertels wohnt der Spieler im ersten Exemplar.
+#[test]
+fn spieler_im_ersten_exemplar() {
+    let mut registry = registry();
+    let scenario = ScenarioDef {
+        copies: 2,
+        ..scenario()
+    };
+    scenario.apply(&mut registry).unwrap();
+    let config = RunConfig::from_scenario(&scenario);
+    let (sim, residents) = build_world(&config, &registry).unwrap();
+    let household = sim.player_household().unwrap();
+    let households = &sim.world().resource::<Households>().0;
+    assert_eq!(households[&household].district, "mini");
+    assert_eq!(residents, 60, "der Spieler ist kein Bewohner");
+}
+
+/// Ohne Wohnung für den Spieler scheitert das Szenario schon beim Anwenden.
+#[test]
+fn szenario_braucht_eine_wohnung() {
+    let mut registry = registry();
+    let mut def = registry.district("mini").unwrap().clone();
+    for unit in def.buildings.iter_mut().flat_map(|b| &mut b.units) {
+        if unit.id == "a_flat_2" {
+            unit.occupancy = Some(city_content::Occupancy::Vacant);
+        }
+    }
+    def.id = "ohne_spielerwohnung".into();
+    let homeless = ScenarioDef {
+        district: def.id.clone(),
+        ..scenario()
+    };
+    registry.insert_district(def).unwrap();
+    let error = homeless.apply(&mut registry).unwrap_err().to_string();
+    assert!(error.contains("Spieler ohne Wohnung"), "{error}");
+
+    let negative = ScenarioDef {
+        player: Some(PlayerStartDef {
+            balance: Some(Money(-1)),
+            pantry: None,
+        }),
+        ..scenario()
+    };
+    let error = negative.apply(&mut self::registry()).unwrap_err();
+    assert!(error.to_string().contains("nicht negativ"), "{error}");
+}
+
+/// Ein Tag mit Eingaben: schlafen, abbrechen, kochen, dazwischen Wege.
+/// Ohne und mit Ereignissprung und mit Navigation gleich, und das Protokoll samt
+/// Abbruch lässt sich nachspielen.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
+fn tag_mit_eingaben() {
+    let registry = registry();
+    let places = nav_places(&registry);
+    let layout = registry.district_layout("mini").unwrap();
+    let stand = |key: &str| {
+        let id = layout.place_id(key).unwrap();
+        pose(eye_in(places.iter().find(|p| p.place == id).unwrap()))
+    };
+    let choose = |key: &str, interaction: &str| Intent::ChooseInteraction {
+        object: city_sim::population::object_id("mini", &format!("a_flat_2_{key}")),
+        interaction: interaction.into(),
+    };
+    let day = [
+        (SimTime::at(0, 0, 10), choose("bed", "bed.sleep")),
+        (SimTime::at(0, 6, 0), Intent::AbortInteraction),
+        (SimTime::at(0, 6, 5), choose("fridge", "pantry.take")),
+        (SimTime::at(0, 6, 10), choose("stove", "stove.cook")),
+        (SimTime::at(0, 7, 0), stand("a_flat_2_bath")),
+        (SimTime::at(0, 7, 30), choose("toilet", "toilet.use")),
+        (SimTime::at(0, 8, 0), stand("main_street")),
+        (SimTime::at(0, 9, 0), stand("a_flat_2_room")),
+        (SimTime::at(0, 9, 0), choose("faucet", "faucet.drink")),
+        (SimTime::at(0, 10, 0), choose("bed", "bed.sleep")),
+        // Er steht auf und geht: Das bricht ab.
+        (SimTime::at(0, 11, 0), stand("a_stairs_0")),
+    ];
+    let end = SimTime::at(0, 12, 0);
+    let run = |nav: NavMode, fast: bool| {
+        let mut sim = world(&registry, nav, true);
+        for (tick, intent) in &day {
+            sim.push_intent(*tick, intent.clone()).unwrap();
+        }
+        sim.run_until(end, fast);
+        sim
+    };
+    let mut full = run(NavMode::Off, false);
+    let mut fast = run(NavMode::Off, true);
+    let mut nav = run(NavMode::Grid, true);
+    assert_eq!(full.state_hash(), fast.state_hash());
+    assert_eq!(full.state_hash_masked(), nav.state_hash_masked());
+    let events = fast.drain_player_events();
+    let count =
+        |want: fn(&PlayerEventKind) -> bool| events.iter().filter(|e| want(&e.kind)).count();
+    assert_eq!(count(|k| matches!(k, PlayerEventKind::Started { .. })), 6);
+    assert_eq!(count(|k| matches!(k, PlayerEventKind::Finished)), 4);
+    assert_eq!(count(|k| matches!(k, PlayerEventKind::Aborted(_))), 2);
+    assert_eq!(events.len(), 12, "{events:?}");
+    assert_eq!(events, full.drain_player_events());
+    assert_eq!(events, nav.drain_player_events());
+
+    let scenario = ScenarioDef {
+        player: Some(PlayerStartDef::default()),
+        ..ScenarioDef::ad_hoc("mini", 1, 1)
+    };
+    let header = ReplayHeader {
+        format: REPLAY_FORMAT,
+        scenario: serde_json::to_value(scenario).unwrap(),
+        content_checksum: 7,
+        load_agents: 0,
+        nav: "off".into(),
+        start_tick: 0,
+    };
+    let mut writer = ReplayWriter::new(Vec::new(), &header).unwrap();
+    for (tick, intent) in &day {
+        writer.intent(*tick, intent).unwrap();
+    }
+    writer.hash(end, full.state_hash()).unwrap();
+    let file = writer.finish().unwrap();
+    let report = replay(file.as_slice(), self::registry(), 7).unwrap();
+    assert_eq!(report.divergence, None);
+    assert_eq!((report.intents, report.hashes), (11, 1));
+}

@@ -22,6 +22,8 @@ use std::path::Path;
 const COUNTER: ObjectId = ObjectId(1);
 const QUEUE: ObjectId = ObjectId(2);
 const OVEN: ObjectId = ObjectId(3);
+/// Zweite Theke ([`called_to_second_counter`]).
+const COUNTER_2: ObjectId = ObjectId(5);
 /// Brett im Backraum (`test.knead`, Personal-Slot).
 const BOARD: ObjectId = ObjectId(4);
 /// Ablage im Backraum (`test.touch` mit Kompensation).
@@ -1599,4 +1601,309 @@ TasksFile(tasks: [Task(
         start_bindings(sim.world(), &implicit),
         BTreeMap::from([(OBJECT_BINDING.to_owned(), counter)])
     );
+}
+
+// ---------------------------------------------------------------------------
+// Umkehr nach einem erledigten Ruf (Issue #99, Notiz 0052)
+// ---------------------------------------------------------------------------
+
+/// Zwei Theken, eine Schlange: `BAKER` bedient `CUSTOMER` an der ersten,
+/// `BAKER_2` backt. Dann stellt sich `CUSTOMER_2` an, `BAKER_2` wird an die
+/// zweite Theke gerufen und ist unterwegs. Mit `in_shop` steht er stattdessen
+/// untätig im Laden und wartet gleich am Slot.
+fn called_to_second_counter(in_shop: bool) -> (SimWorld, Entity) {
+    let reg = test_registry();
+    let mut sim = setup(&reg, 3);
+    let floor = place(&sim, "bakery_floor");
+    sim.spawn_object(COUNTER_2, "bakery_counter", floor)
+        .unwrap();
+    spawn_baker(&mut sim, BAKER, "bakery_floor");
+    let at = if in_shop { "bakery_floor" } else { "bakehouse" };
+    let second = spawn_baker(&mut sim, BAKER_2, at);
+    let customer = spawn_customer(&mut sim, CUSTOMER);
+    let customer_2 = spawn_customer(&mut sim, CUSTOMER_2);
+    if !in_shop {
+        begin_implicit(&mut sim, BAKER_2, second, OVEN, BAKE);
+    }
+    begin_queue(&mut sim, CUSTOMER, customer);
+    settle_queues(sim.world_mut());
+    let serving = |sim: &SimWorld, agent: AgentId, object: ObjectId| {
+        sim.world()
+            .resource::<Joints>()
+            .of_agent(agent)
+            .is_some_and(|(k, j)| k.object == object && j.ends_at.is_some())
+    };
+    while !serving(&sim, CUSTOMER, COUNTER) {
+        assert!(sim.now() < SimTime::at(0, 7, 40), "Übergabe bleibt aus");
+        sim.step();
+    }
+    assert!(serving(&sim, BAKER, COUNTER));
+    sim.drain_task_events();
+    begin_queue(&mut sim, CUSTOMER_2, customer_2);
+    settle_queues(sim.world_mut());
+    while !on_call(&sim, second) {
+        assert!(sim.now() < SimTime::at(0, 7, 45), "Ruf bleibt aus");
+        sim.step();
+    }
+    assert_eq!(chosen(&sim, second).unwrap().is_travelling(), !in_shop);
+    let events = sim.drain_task_events();
+    assert_eq!(
+        interrupted_by(&events, BAKER_2).len(),
+        usize::from(!in_shop),
+        "{events:?}"
+    );
+    (sim, second)
+}
+
+/// Unterwegs zur zweiten Theke oder allein dort.
+fn on_call(sim: &SimWorld, entity: Entity) -> bool {
+    chosen(sim, entity).is_some_and(|t| {
+        t.object_id() == Some(COUNTER_2)
+            && t.slot() == Some("staff")
+            && matches!(
+                t.phase,
+                TaskPhase::Travelling { .. } | TaskPhase::AwaitingPartners { .. }
+            )
+    })
+}
+
+/// Prüft die Umkehr von `BAKER_2` im Tick `at`: genau ein Abbruch „Ruf
+/// erledigt“, kein Malus, nichts bleibt belegt, reserviert oder gerufen.
+fn assert_recalled(sim: &SimWorld, second: Entity, events: &[TaskEvent], at: SimTime) {
+    assert_eq!(
+        aborts(events, BAKER_2),
+        vec![(at, AbortReason::CallWithdrawn)],
+        "{events:?}"
+    );
+    assert!(!penalized(sim, second, HANDOVER));
+    assert!(chosen(sim, second).is_none());
+    let world = sim.world();
+    assert!(!world.resource::<Joints>().contains(BAKER_2));
+    assert!(world.resource::<Reservations>().of(BAKER_2).is_none());
+    let counter = world.resource::<ObjectIndex>().0[&COUNTER_2];
+    let state = world.get::<ObjectState>(counter).unwrap();
+    assert!(state.occupied_slots.is_empty(), "{state:?}");
+    assert!(world.resource::<Calls>().is_empty());
+}
+
+/// Bricht der Spieler das Warten ab, während das gerufene Personal unterwegs ist,
+/// kehrt es im selben Tick und ohne Malus um (Notiz 0050).
+#[test]
+fn player_abort_recalls_staff_on_the_way() {
+    use city_core::Intent;
+    let mut reg = test_registry();
+    let handover = reg.interactions.get_mut(HANDOVER).unwrap();
+    handover.modes.push(city_content::ExecutionMode::PlayerAuto);
+    let mut sim = setup(&reg, 3);
+    let floor = place(&sim, "bakery_floor");
+    sim.spawn_object(COUNTER_2, "bakery_counter", floor)
+        .unwrap();
+    let baker = spawn_baker(&mut sim, BAKER_2, "bakehouse");
+    begin_implicit(&mut sim, BAKER_2, baker, OVEN, BAKE);
+    let player = spawn_customer(&mut sim, CUSTOMER);
+    sim.world_mut()
+        .entity_mut(player)
+        .insert(crate::components::PlayerControlled);
+    let choose = Intent::ChooseInteraction {
+        object: COUNTER_2,
+        interaction: HANDOVER.into(),
+    };
+    sim.push_intent(sim.now(), choose).unwrap();
+    while !on_call(&sim, baker) {
+        assert!(sim.now() < SimTime::at(0, 7, 45), "Ruf bleibt aus");
+        sim.step();
+    }
+    assert!(chosen(&sim, baker).unwrap().is_travelling());
+    sim.drain_task_events();
+    let at = sim.now();
+    sim.push_intent(at, Intent::AbortInteraction).unwrap();
+    sim.step();
+    let events = sim.drain_task_events();
+    assert_eq!(
+        aborts(&events, CUSTOMER),
+        vec![(at, AbortReason::PlayerAborted)]
+    );
+    assert_recalled(&sim, baker, &events, at);
+}
+
+/// Der Weg über die Schlange (#99): Die Wartende geht, während der Gerufene
+/// noch unterwegs ist. Er kehrt im selben Tick um.
+#[test]
+fn called_baker_turns_back_when_the_queue_empties_on_his_way() {
+    let (mut sim, second) = called_to_second_counter(false);
+    let at = sim.now();
+    let customer = sim.world().resource::<AgentIndex>().0[&CUSTOMER_2];
+    let task = chosen(&sim, customer).unwrap();
+    abort_task(
+        sim.world_mut(),
+        CUSTOMER_2,
+        customer,
+        &task,
+        AbortReason::Impatience,
+    );
+    settle_queues(sim.world_mut());
+    let events = sim.drain_task_events();
+    assert_recalled(&sim, second, &events, at);
+}
+
+/// Dasselbe am Slot: Der Gerufene steht schon allein an der Theke, als die
+/// letzte Wartende geht. Er wartet nicht bis `partner_wait`.
+#[test]
+fn called_baker_leaves_the_counter_when_the_queue_empties() {
+    let (mut sim, second) = called_to_second_counter(true);
+    assert!(matches!(
+        chosen(&sim, second).unwrap().phase,
+        TaskPhase::AwaitingPartners { .. }
+    ));
+    let at = sim.now();
+    let customer = sim.world().resource::<AgentIndex>().0[&CUSTOMER_2];
+    let task = chosen(&sim, customer).unwrap();
+    assert!(matches!(task.phase, TaskPhase::Queued { .. }));
+    abort_task(
+        sim.world_mut(),
+        CUSTOMER_2,
+        customer,
+        &task,
+        AbortReason::Impatience,
+    );
+    settle_queues(sim.world_mut());
+    let events = sim.drain_task_events();
+    assert_recalled(&sim, second, &events, at);
+}
+
+/// Gegenprobe: Steht noch jemand an, geht der Gerufene weiter. Bedient wird
+/// die Nächste an einer der beiden Theken; vergeblich wartet keiner.
+#[test]
+fn called_baker_goes_on_while_someone_still_queues() {
+    let (mut sim, second) = called_to_second_counter(false);
+    let third_id = AgentId(3);
+    let third = spawn_customer(&mut sim, third_id);
+    begin_queue(&mut sim, third_id, third);
+    settle_queues(sim.world_mut());
+    let customer = sim.world().resource::<AgentIndex>().0[&CUSTOMER_2];
+    let task = chosen(&sim, customer).unwrap();
+    abort_task(
+        sim.world_mut(),
+        CUSTOMER_2,
+        customer,
+        &task,
+        AbortReason::Impatience,
+    );
+    settle_queues(sim.world_mut());
+    assert!(on_call(&sim, second), "geht weiter");
+    let until = sim.now() + 10 * MINUTE;
+    let events = run(&mut sim, until);
+    assert!(served(&events, third_id), "{events:?}");
+    assert!(aborts(&events, third_id).is_empty(), "{events:?}");
+    assert!(
+        !aborts(&events, BAKER_2)
+            .iter()
+            .any(|&(_, r)| r == AbortReason::PartnerMissing),
+        "{events:?}"
+    );
+}
+
+/// Der Ablauf aus #99: Der Gerufene ist noch unterwegs (der Weg ist hier von
+/// Hand verlängert), als die Wartende an der ersten Theke drankommt. Der erste
+/// Bäcker nimmt sie dort, der zweite kehrt in dem Tick um, in dem sie die
+/// Schlange verlässt. „Mitakteur fehlt“ kommt nicht vor; mit und ohne
+/// Ereignissprung gleich.
+#[test]
+fn customer_served_elsewhere_recalls_the_second_baker() {
+    let go = |fast: bool| {
+        let (mut sim, second) = called_to_second_counter(false);
+        let detour = 5 * MINUTE;
+        let (leg, eta) = {
+            let mut task = sim.world_mut().get_mut::<CurrentTask>(second).unwrap();
+            let TaskPhase::Travelling { leg_arrival, .. } = &mut task.phase else {
+                panic!("unterwegs");
+            };
+            *leg_arrival = *leg_arrival + detour;
+            let leg = *leg_arrival;
+            task.expected_end = task.expected_end + detour;
+            (leg, task.expected_end)
+        };
+        sim.world_mut()
+            .resource_mut::<Reservations>()
+            .renew(BAKER_2, eta);
+        schedule_wake(sim.world_mut(), BAKER_2, second, leg);
+        sim.run_until(sim.now() + 20 * MINUTE, fast);
+        (sim.drain_task_events(), sim.state_hash())
+    };
+    let (events, hash) = go(false);
+    assert!(served(&events, CUSTOMER_2), "{events:?}");
+    let left = of(&events, CUSTOMER_2)
+        .iter()
+        .find(|(_, k)| matches!(k, TaskEventKind::QueueLeft { served: true, .. }))
+        .map(|&(t, _)| t)
+        .expect("aus der Schlange bedient");
+    assert_eq!(
+        aborts(&events, BAKER_2),
+        vec![(left, AbortReason::CallWithdrawn)],
+        "{events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|e| e.kind == TaskEventKind::Aborted(AbortReason::PartnerMissing)),
+        "{events:?}"
+    );
+    assert_eq!((events, hash), go(true));
+}
+
+/// Die Umkehr gilt nur für den abgearbeiteten Ort (Review #185): Wird ein
+/// anderer Ort markiert, an dem niemand ansteht, geht der Gerufene weiter.
+#[test]
+fn settling_another_place_does_not_recall_the_baker() {
+    let (mut sim, second) = called_to_second_counter(false);
+    let other = place(&sim, "bakehouse");
+    sim.world_mut().resource_mut::<Queues>().mark(other);
+    settle_queues(sim.world_mut());
+    assert!(on_call(&sim, second));
+    assert!(aborts(&sim.drain_task_events(), BAKER_2).is_empty());
+}
+
+/// Ohne Schlange (Review #185): Eine Kundin wartet allein im Joint an der
+/// Theke. Der Bäcker wird vom Ofen gerufen, kehrt nicht um und bedient sie.
+#[test]
+fn baker_called_by_a_waiting_partner_is_not_recalled() {
+    let reg = test_registry();
+    let mut sim = setup(&reg, 3);
+    let baker = spawn_baker(&mut sim, BAKER, "bakehouse");
+    let customer = spawn_customer(&mut sim, CUSTOMER);
+    begin_implicit(&mut sim, BAKER, baker, OVEN, BAKE);
+    begin_implicit(&mut sim, CUSTOMER, customer, COUNTER, HANDOVER);
+    let until = sim.now() + 12 * MINUTE;
+    let events = run(&mut sim, until);
+    assert_eq!(interrupted_by(&events, BAKER).len(), 1, "{events:?}");
+    assert!(
+        !aborts(&events, BAKER)
+            .iter()
+            .any(|&(_, r)| r == AbortReason::CallWithdrawn),
+        "{events:?}"
+    );
+    assert!(
+        of(&events, CUSTOMER)
+            .iter()
+            .any(|(_, k)| *k == TaskEventKind::Finished),
+        "{events:?}"
+    );
+}
+
+/// Feierabend nach der Freigabe (#100, Review #185) kürzt keine laufende
+/// Übergabe: Sie endet für beide gemeinsam.
+#[test]
+fn end_of_duty_does_not_cut_a_running_handover() {
+    let (mut sim, _) = called_to_second_counter(false);
+    let baker = sim.world().resource::<AgentIndex>().0[&BAKER];
+    let end = |sim: &SimWorld| {
+        let active = sim.world().get::<ActiveInteraction>(baker).unwrap();
+        (active.interaction_id.clone(), active.ends_at)
+    };
+    let before = end(&sim);
+    assert_eq!(before.0, HANDOVER);
+    assert!(before.1 > sim.now() + 1);
+    let now = sim.now();
+    crate::objects::end_duty_at_block_end(sim.world_mut(), baker, now);
+    assert_eq!(end(&sim), before);
 }

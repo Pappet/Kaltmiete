@@ -500,7 +500,7 @@ mod tests {
         assert_eq!(lines("bed"), "Bett / Schlafen / Bett reparieren / ab M4");
         assert_eq!(
             lines("stove"),
-            "Herd / Kochen und essen / Herd reparieren / ab M4"
+            "Herd / Kochen und essen / Kalt essen / Herd reparieren / ab M4"
         );
         assert_eq!(
             lines("bakery_counter"),

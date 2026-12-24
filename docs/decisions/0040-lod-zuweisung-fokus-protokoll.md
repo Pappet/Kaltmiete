@@ -162,8 +162,8 @@ Kellers. Ein Blick zählt bis 80 m, waagerecht gemessen.
   beide sich erst nach dem Takt bewegen.
 - **Nach `Tab` in den Beobachter** bleibt die letzte Pose Fokus. Dann gelten zwei
   Punkte: der Spieler und der Blick.
-- **Overlay:** „LOD 0: n“ zählt die sichtbaren Bewohner, die gerade echte Wege
-  gehen. Bei null fehlt die Angabe.
+- **Wertefeld (`F7`):** „LOD 0: n“ zählt die sichtbaren Bewohner, die gerade echte
+  Wege gehen.
 - **Grenze:** Es zählen nur Böden, keine Wände. Geht ein flacher Blick durch die
   Fassade und trifft im Haus keinen Boden, liegt der Fokus dahinter.
 - **Szenario-Intents** wendet `city_view` nicht an und meldet das beim Start.
