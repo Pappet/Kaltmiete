@@ -95,12 +95,16 @@ pub struct IntensityDef {
 pub enum StatusEnd {
     /// Beim Beginn gezogene Restdauer zwischen `min_hours` und `max_hours`. In
     /// Wärme läuft sie mit `warm_percent` Prozent ab, sonst (auch in der Kälte)
-    /// mit 100. Im Schlaf kommen `asleep_percent` Prozentpunkte dazu.
+    /// mit 100. Im Schlaf kommen `asleep_percent` Prozentpunkte dazu. Wer in der
+    /// eigenen Schicht am Arbeitsplatz ist, heilt stattdessen immer mit
+    /// `working_percent` (1–100); auch die Intensität sinkt dann nur mit diesem
+    /// Anteil von `fall_warm`.
     Duration {
         min_hours: f32,
         max_hours: f32,
         warm_percent: u32,
         asleep_percent: u32,
+        working_percent: u32,
     },
     /// Nach `hours` Spielstunden Schlaf, seit dem Beginn zusammengezählt.
     Sleep { hours: f32 },
@@ -198,6 +202,7 @@ impl StatusEffectDef {
                 min_hours,
                 max_hours,
                 warm_percent,
+                working_percent,
                 ..
             } => {
                 require(
@@ -210,6 +215,11 @@ impl StatusEffectDef {
                 require(
                     *warm_percent >= 100,
                     format!("`warm_percent` {warm_percent} liegt unter 100"),
+                );
+                // Mit 0 bliebe krank, wer am Arbeitsplatz wohnt.
+                require(
+                    (1..=100).contains(working_percent),
+                    format!("`working_percent` {working_percent} liegt nicht in 1–100"),
                 );
             }
             StatusEnd::Sleep { hours } => require(
@@ -378,7 +388,7 @@ mod tests {
                 name: "Erkältung",
                 trigger: ColdExposure(below_c: 16.0, hours: 8.0, warm_from_c: 18.0, recovery: 0.5),
                 intensity: (start: 0.4, rise_cold: 0.05, fall_warm: 0.01, fall_warm_asleep: 0.015, min: 0.1),
-                end: Duration(min_hours: 48.0, max_hours: 96.0, warm_percent: 125, asleep_percent: 25),
+                end: Duration(min_hours: 48.0, max_hours: 96.0, warm_percent: 125, asleep_percent: 25, working_percent: 50),
                 need_decay: { "energy": 1.5 },
                 work_quality: -0.3,
                 sick_leave_from: Some(0.7),
@@ -415,7 +425,8 @@ mod tests {
                 min_hours: 48.0,
                 max_hours: 96.0,
                 warm_percent: 125,
-                asleep_percent: 25
+                asleep_percent: 25,
+                working_percent: 50
             }
         );
         assert_eq!(
@@ -491,7 +502,17 @@ mod tests {
                 max_hours,
                 warm_percent,
                 asleep_percent: 25,
+                working_percent: 50,
             };
+        }
+        fn working(d: &mut StatusEffectDef, percent: u32) {
+            let StatusEnd::Duration {
+                working_percent, ..
+            } = &mut d.end
+            else {
+                unreachable!()
+            };
+            *working_percent = percent;
         }
         let cases: Vec<(&str, Break)> = vec![
             ("Effekt-ID", |d| d.id = " ".into()),
@@ -516,6 +537,8 @@ mod tests {
             ("ungültige Dauer", |d| duration(d, 0.01, 48.0, 125)),
             ("ungültige Dauer", |d| duration(d, 48.0, 1e30, 125)),
             ("warm_percent", |d| duration(d, 48.0, 96.0, 99)),
+            ("working_percent", |d| working(d, 0)),
+            ("working_percent", |d| working(d, 101)),
             ("Schlaf bis zum Ende", |d| {
                 d.end = StatusEnd::Sleep { hours: 0.0 }
             }),

@@ -6,6 +6,7 @@ use crate::test_support::{place, set_needs};
 use crate::world::SimWorld;
 use city_content::Registry;
 use city_core::{AgentId, ObjectId};
+use std::collections::BTreeSet;
 
 const HOUR: u64 = SimTime::TICKS_PER_HOUR;
 
@@ -231,7 +232,8 @@ fn energy_at_the_threshold_resets_exhaustion() {
 // ---------------------------------------------------------------------------
 
 /// Wirkung eines Abschnitts auf Restdauer und Intensität je Temperatur und
-/// Schlaf: 600, 750 oder 900 Ticks.
+/// Schlaf: 600, 750 oder 900 Ticks. Bei der Arbeit sind es überall 300, und die
+/// Intensität sinkt halb so schnell; in der Kälte steigt sie wie sonst.
 #[test]
 fn section_advances_a_cold_by_warmth_and_sleep() {
     let def = cold();
@@ -245,16 +247,25 @@ fn section_advances_a_cold_by_warmth_and_sleep() {
         sick_note: false,
         asleep,
     };
-    for (what, room, asleep, elapsed, per_hour) in [
-        ("kalt, wach", room(15.9), false, 600, 0.05),
-        ("kalt, schlafend", room(15.9), true, 750, 0.05),
-        ("16 °C, wach", room(16.0), false, 600, 0.0),
-        ("17 °C, schlafend", room(17.0), true, 750, 0.0),
-        ("18 °C, wach", room(18.0), false, 750, -0.01),
-        ("21 °C, schlafend", room(21.0), true, 900, -0.015),
-        ("draußen, wach", None, false, 600, 0.0),
+    for (what, room, asleep, working, elapsed, per_hour) in [
+        ("kalt, wach", room(15.9), false, false, 600, 0.05),
+        ("kalt, schlafend", room(15.9), true, false, 750, 0.05),
+        ("16 °C, wach", room(16.0), false, false, 600, 0.0),
+        ("17 °C, schlafend", room(17.0), true, false, 750, 0.0),
+        ("18 °C, wach", room(18.0), false, false, 750, -0.01),
+        ("21 °C, schlafend", room(21.0), true, false, 900, -0.015),
+        ("draußen, wach", None, false, false, 600, 0.0),
+        ("Arbeit, 21 °C", room(21.0), false, true, 300, -0.005),
+        ("Arbeit, 17 °C", room(17.0), false, true, 300, 0.0),
+        ("Arbeit, kalt", room(15.9), false, true, 300, 0.05),
+        ("Arbeit auswärts", None, false, true, 300, 0.0),
     ] {
-        let sample = Sample { now, room, asleep };
+        let sample = Sample {
+            now,
+            room,
+            asleep,
+            working,
+        };
         // Für die Restdauer zählt nur die Stichprobe am Ende des Abschnitts.
         for before in [false, true] {
             let mut a = running(before);
@@ -279,6 +290,7 @@ fn section_advances_a_cold_by_warmth_and_sleep() {
         now,
         room: room(17.0),
         asleep: false,
+        working: false,
     };
     for (remaining, ends) in [(599, true), (600, true), (601, false)] {
         let mut a = running(false);
@@ -389,6 +401,120 @@ fn status_sees_the_room_temperature_of_the_same_tick() {
     assert_eq!(progress(&sim, agent, "cold"), Some(first));
 }
 
+/// Registry mit einer Erkältung von genau 10 h.
+fn ten_hours() -> Registry {
+    let mut reg = registry_with_cold();
+    let cold = reg.status_effects.get_mut("cold").unwrap();
+    if let StatusEnd::Duration {
+        min_hours,
+        max_hours,
+        ..
+    } = &mut cold.end
+    {
+        (*min_hours, *max_hours) = (10.0, 10.0);
+    }
+    reg
+}
+
+/// Dieselbe Erkältung ab Mitternacht im selben warmen Raum: frei, krankgemeldet,
+/// in der Schicht zu Hause oder in der Schicht am Arbeitsplatz. Nur die letzte
+/// heilt langsamer, und erst ab Schichtbeginn. Der Bäcker im warmen Laden bekommt
+/// keinen Zuschlag für die Wärme.
+#[test]
+fn working_while_sick_slows_the_recovery() {
+    let reg = ten_hours();
+    // Ohne Objekte und bekannte Orte bleibt der Bewohner, wo er ist.
+    let run = |role: &str, at: &str, intensity: f32| {
+        let mut sim = SimWorld::new(1, &reg);
+        let shop = place(&sim, "bakery_floor");
+        let here = fixed_room(&mut sim, at, 21.0);
+        let id = AgentId(1);
+        let agent = sim.spawn_agent_with_role(id, role, Some(shop)).unwrap();
+        sim.place_agent(agent, here, crate::ai::KnownPlaces::default());
+        assert!(sim.set_status_for_test(id, "cold", intensity));
+        let plans = sim.world().get::<DayPlans>(agent).unwrap().clone();
+        run_through(&mut sim, SimTime::at(0, 23, 0));
+        let events = events_of(&mut sim, "cold");
+        assert_eq!(events.len(), 2, "{events:?}");
+        (events[1].at, plans.next_shift_start(SimTime::ZERO))
+    };
+    // 10 h mit 125 %.
+    let normal = SimTime::at(0, 8, 0);
+    assert_eq!(run("retiree", "bakery_floor", 0.4).0, normal);
+    assert_eq!(run("baker", "bakery_floor", 0.9).0, normal, "krankgemeldet");
+    assert_eq!(run("baker", "apt_1_living", 0.4).0, normal, "zu Hause");
+
+    let (end, shift) = run("baker", "bakery_floor", 0.4);
+    // Abschnitte vor der Schicht zu je 750, danach zu je 300 Ticks.
+    let before = shift.unwrap().ticks().div_ceil(PERIOD) - 1;
+    let after = (10 * HOUR - 750 * before).div_ceil(300);
+    assert_eq!(end, SimTime((before + after) * PERIOD));
+    assert!(end > normal + 4 * HOUR, "{end}");
+}
+
+/// Im Mini-Viertel arbeiten drei leicht Kranke wirklich: Bäcker im Laden, Pendler
+/// auswärts, Handwerker in der Werkstatt und beim Kunden. Jeder Abschnitt dort
+/// zählt halb, jeder andere mindestens voll, auch in der Schicht auf dem Weg.
+#[test]
+fn sick_workers_heal_at_half_speed_only_at_work() {
+    let reg = registry_with_cold();
+    let mut sim = SimWorld::new(1, &reg);
+    sim.populate_district(&reg, "mini").unwrap();
+    let radiator = crate::population::object_id("mini", "b_flat_1_radiator");
+    assert!(sim.fail_object_for_test(radiator));
+    let mut sick = BTreeMap::new();
+    for (&id, &entity) in &sim.world().resource::<AgentIndex>().0 {
+        if let Some(role) = sim.world().get::<crate::day_plan::Role>(entity) {
+            sick.entry(role.role_id.clone()).or_insert((id, entity));
+        }
+    }
+    sick.retain(|role, _| ["baker", "commuter", "craftsman"].contains(&role.as_str()));
+    assert_eq!(sick.len(), 3);
+    for &(id, _) in sick.values() {
+        assert!(sim.set_status_for_test(id, "cold", 0.4));
+    }
+    let key = |sim: &SimWorld, entity: Entity| {
+        let here = sim.world().get::<Location>(entity).unwrap().place;
+        let places = sim.world().resource::<crate::ai::PlaceIndex>();
+        places.meta(here).unwrap().key.clone()
+    };
+    let mut seen: BTreeMap<(String, bool, u64), BTreeSet<String>> = BTreeMap::new();
+    let mut tick = SimTime::ZERO;
+    let left = |sim: &SimWorld, entity| active(sim, entity, "cold").map(|a| a.remaining);
+    while tick < SimTime::at(1, 20, 0) {
+        run_through(&mut sim, tick);
+        let before: Vec<_> = sick.values().map(|&(_, e)| left(&sim, e)).collect();
+        tick = tick + PERIOD;
+        run_through(&mut sim, tick);
+        for ((role, &(_, entity)), before) in sick.iter().zip(before) {
+            let (Some(before), Some(after)) = (before, left(&sim, entity)) else {
+                continue;
+            };
+            let plans = sim.world().get::<DayPlans>(entity).unwrap();
+            let shift = working_at(plans, tick);
+            let entry = seen.entry((role.clone(), shift, before - after));
+            entry.or_default().insert(key(&sim, entity));
+        }
+    }
+    let at = |role: &str, shift: bool, ticks: u64| {
+        let places = seen.get(&(role.to_owned(), shift, ticks));
+        places.cloned().unwrap_or_default()
+    };
+    assert_eq!(seen.keys().filter(|k| !k.1 && k.2 < PERIOD).count(), 0);
+    let half: BTreeSet<_> = seen.keys().filter(|k| k.2 < PERIOD).map(|k| k.2).collect();
+    assert_eq!(half, [PERIOD / 2].into(), "{seen:#?}");
+    assert!(at("baker", true, 300).contains("bakery_shop"));
+    assert_eq!(at("commuter", true, 300).len(), 1, "{seen:#?}");
+    let craftsman = at("craftsman", true, 300);
+    assert!(
+        craftsman.iter().any(|p| p.starts_with("b_flat_1")),
+        "{craftsman:?}"
+    );
+    // Unterwegs in der Schicht heilt jeder normal.
+    let on_the_way = seen.iter().filter(|(k, _)| k.1 && k.2 >= PERIOD);
+    assert!(on_the_way.count() > 0, "{seen:#?}");
+}
+
 /// Nach der Genesung zählt ein kalter Raum wieder von vorn.
 #[test]
 fn counter_starts_over_after_recovery() {
@@ -398,6 +524,7 @@ fn counter_starts_over_after_recovery() {
         max_hours: 1.0,
         warm_percent: 125,
         asleep_percent: 25,
+        working_percent: 50,
     };
     let (mut sim, agent) = one_in(&reg, 17.0);
     assert!(sim.set_status_for_test(AgentId(1), "cold", 0.4));
@@ -466,6 +593,7 @@ fn fast_path_and_logging_do_not_change_the_course() {
         max_hours: 14.0,
         warm_percent: 125,
         asleep_percent: 25,
+        working_percent: 50,
     };
     let breakdown = SimTime::at(0, 20, 3) + 7;
     let repair = SimTime::at(1, 22, 1) + 3;

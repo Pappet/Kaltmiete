@@ -6,13 +6,17 @@
 //! zwischen zwei Takten zählt für einen Auslöser und als Schlaf gegen die
 //! Erschöpfung nur, wenn die Bedingung an **beiden** Enden gilt; sonst käme ein
 //! Effekt bis zu 5 Minuten zu früh. Restdauer und Intensität folgen der
-//! Stichprobe am Ende des Abschnitts. Alle Zähler sind ganze Ticks.
+//! Stichprobe am Ende des Abschnitts, auch ob der Agent gerade arbeitet
+//! ([`is_working`]). Alle Zähler sind ganze Ticks.
 
 use super::{ActiveStatus, StatusCatalog, StatusEffects, StatusSource, TriggerProgress};
 use super::{end_status, hours_to_ticks, set_status};
-use crate::ai::Location;
+use crate::ai::{Location, agent_is_staff_at};
+use crate::business::working_at;
 use crate::climate::{indoor_temperature, is_asleep};
-use crate::components::Needs;
+use crate::components::{Agent, Needs};
+use crate::craft::job_places;
+use crate::day_plan::DayPlans;
 use crate::needs::{agent_rates, need_value_at};
 use crate::objects::{ActiveInteraction, ObjectCatalog, active_gains};
 use crate::scheduler::AgentIndex;
@@ -53,6 +57,27 @@ struct Sample {
     /// Raum und Temperatur, nur in Innenräumen.
     room: Option<(PlaceId, f32)>,
     asleep: bool,
+    /// [`is_working`]; bestimmt nur, solange ein Effekt mit Restdauer läuft.
+    working: bool,
+}
+
+/// Arbeitet der Agent gerade: in der eigenen Schicht und am Arbeitsplatz? Dazu
+/// zählen alle Räume des Betriebs, beim Pendler die Außenwelt und beim Handwerker
+/// auch die Einheit seines Auftrags. Der Weg und die Pause zu Hause zählen nicht.
+/// Eine Krankmeldung nimmt den Arbeitsblock aus dem Plan. Abgeleitet aus Plan und
+/// Ort, kein eigener Zustand.
+fn is_working(world: &World, entity: Entity, now: SimTime) -> bool {
+    let in_shift = world
+        .get::<DayPlans>(entity)
+        .is_some_and(|plans| working_at(plans, now));
+    let Some(here) = world.get::<Location>(entity).map(|l| l.place) else {
+        return false;
+    };
+    in_shift
+        && (agent_is_staff_at(world, entity, here)
+            || world
+                .get::<Agent>(entity)
+                .is_some_and(|agent| job_places(world, agent.id).contains(&here)))
 }
 
 /// Wärme am Ort des Agenten nach den Schwellen eines Kälte-Auslösers.
@@ -90,15 +115,21 @@ fn tick_agent(
     catalog: &BTreeMap<String, StatusEffectDef>,
     now: SimTime,
 ) {
+    let before = world.get::<StatusEffects>(entity).cloned();
+    let healing = before.iter().flat_map(|s| s.active.keys()).any(|id| {
+        let end = catalog.get(id).map(|def| &def.end);
+        matches!(end, Some(StatusEnd::Duration { .. }))
+    });
+    let asleep = is_asleep(world, entity);
     let sample = Sample {
         now,
         room: world
             .get::<Location>(entity)
             .map(|l| l.place)
             .zip(indoor_temperature(world, entity)),
-        asleep: is_asleep(world, entity),
+        asleep,
+        working: healing && !asleep && is_working(world, entity, now),
     };
-    let before = world.get::<StatusEffects>(entity).cloned();
     let mut effects = before.clone().unwrap_or_default();
 
     let mut ended = Vec::new();
@@ -153,12 +184,19 @@ fn advance(def: &StatusEffectDef, active: &mut ActiveStatus, sample: &Sample) ->
         return false;
     }
     let warmth = sample.warmth(&def.trigger);
+    // Bei der Arbeit: fester Anteil statt der Zuschläge für Wärme und Schlaf.
+    let working = match &def.end {
+        StatusEnd::Duration {
+            working_percent, ..
+        } if sample.working => Some(*working_percent),
+        _ => None,
+    };
     let i = &def.intensity;
     let per_hour = match warmth {
         Warmth::Cold(_) => i.rise_cold,
         Warmth::Neutral => 0.0,
         Warmth::Warm if sample.asleep => -i.fall_warm_asleep,
-        Warmth::Warm => -i.fall_warm,
+        Warmth::Warm => -i.fall_warm * working.unwrap_or(100) as f32 / 100.0,
     };
     let share = PERIOD as f32 / SimTime::TICKS_PER_HOUR as f32;
     active.intensity = (active.intensity + per_hour * share).clamp(i.min, 1.0);
@@ -177,7 +215,8 @@ fn advance(def: &StatusEffectDef, active: &mut ActiveStatus, sample: &Sample) ->
                 100
             };
             let asleep = if sample.asleep { *asleep_percent } else { 0 };
-            PERIOD * (u64::from(base) + u64::from(asleep)) / 100
+            let percent = working.map_or(u64::from(base) + u64::from(asleep), u64::from);
+            PERIOD * percent / 100
         }
         StatusEnd::Sleep { .. } if slept => PERIOD,
         StatusEnd::Sleep { .. } => 0,

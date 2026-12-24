@@ -83,6 +83,25 @@ fn illness_survives() {
     });
     save(&sim, "Erkältung aus Kälte");
 
+    // Ein leicht Kranker geht arbeiten; dort heilt er langsamer.
+    let mut commuters = with_role(&sim, "commuter").into_iter();
+    let worker = commuters
+        .find(|&id| effects(&sim, id).active.is_empty())
+        .unwrap();
+    assert!(sim.set_status_for_test(worker, "cold", 0.4));
+    let left = |sim: &SimWorld| effects(sim, worker).active["cold"].remaining;
+    until(&mut sim, "krank bei der Arbeit", |sim| {
+        let entity = entity(sim, worker);
+        let workplace = sim.world().get::<Role>(entity).unwrap().workplace;
+        workplace == sim.world().get::<Location>(entity).map(|l| l.place)
+    });
+    // Der Abschnitt, in dem die Erkältung begann, zählt nicht.
+    sim.run_until(sim.now() + SimTime::NEEDS_PERIOD, true);
+    let arrived = left(&sim);
+    sim.run_until(sim.now() + SimTime::TICKS_PER_HOUR, true);
+    assert_eq!(arrived - left(&sim), SimTime::TICKS_PER_HOUR / 2);
+    save(&sim, "krank bei der Arbeit");
+
     // Dienstagabend: Pendler und alle Bäcker krank, der Spieler dazu.
     sim.run_until(SimTime::at(1, 21, 0) + 3, true);
     let healthy = |sim: &SimWorld, id: AgentId| effects(sim, id).active.is_empty();

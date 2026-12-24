@@ -32,6 +32,7 @@ pub(super) fn registry_with_cold() -> Registry {
                 max_hours: 200.0,
                 warm_percent: 100,
                 asleep_percent: 0,
+                working_percent: 100,
             },
             need_decay: BTreeMap::from([("energy".to_owned(), 1.5)]),
             utility_by_tag: BTreeMap::new(),

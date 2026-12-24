@@ -255,6 +255,7 @@ fn fast_path_matches_full_run_with_sick_staff() {
         max_hours: 44.0,
         warm_percent: 125,
         asleep_percent: 25,
+        working_percent: 50,
     };
     let bakery = AccountId::business("mini", "bakery");
     let run = |fast: bool| {

@@ -44,6 +44,7 @@ fn late_registry(start: u16) -> Registry {
             max_hours: 96.0,
             warm_percent: 100,
             asleep_percent: 0,
+            working_percent: 100,
         },
         need_decay: BTreeMap::new(),
         utility_by_tag: BTreeMap::new(),

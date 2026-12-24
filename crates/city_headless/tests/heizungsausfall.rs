@@ -35,7 +35,9 @@ const RADIATOR: &str = "c_flat_1_radiator";
 const COLD: f32 = 16.0;
 const WARM: f32 = 18.0;
 const ONSET: u64 = 8 * SimTime::TICKS_PER_HOUR;
-const LONGEST: u64 = 4 * SimTime::TICKS_PER_DAY;
+/// Längste Erkältung: 96 h gezogen. Bei der Arbeit läuft die Zeit halb so schnell;
+/// eine Schicht je Tag von höchstens 10 h streckt sie auf unter 5 Tage.
+const LONGEST: u64 = 5 * SimTime::TICKS_PER_DAY;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -513,8 +515,8 @@ fn sick_craftsman_recovers_in_the_cold_and_repairs_his_own_heating() {
 
 /// Fällt die Heizung am Dienstagmorgen aus und ist mittwochs repariert, bleibt die
 /// Erkältung der Pendler unter der Schwelle der Krankmeldung: Sie arbeiten weiter
-/// und verlieren keinen Lohn. Ihre Energie fällt dabei tief; das ist die offene Frage
-/// 1 in Notiz 0045 und wird hier nur ausgegeben.
+/// und verlieren keinen Lohn. Erschöpft wird dabei niemand (mit einem
+/// Energie-Abbau ×1,5 war es in fast jedem Lauf jemand).
 #[test]
 #[cfg_attr(
     debug_assertions,
@@ -541,5 +543,6 @@ fn mild_cold_on_a_weekday_does_not_stop_work() {
             assert!(i.notes.is_empty(), "Seed {seed}: {i:?}");
         }
         assert_eq!(run.lost_wages, 0, "Seed {seed}");
+        assert_eq!(exhausted, 0, "Seed {seed}");
     }
 }

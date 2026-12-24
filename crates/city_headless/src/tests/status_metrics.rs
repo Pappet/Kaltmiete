@@ -25,6 +25,7 @@ fn status_metrics_in_csv() {
         max_hours: 60.0,
         warm_percent: 100,
         asleep_percent: 0,
+        working_percent: 100,
     };
     let sick = [
         with_role(&registry, "commuter")[0],

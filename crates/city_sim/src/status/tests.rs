@@ -36,6 +36,7 @@ pub(super) fn cold() -> StatusEffectDef {
             max_hours: 96.0,
             warm_percent: 125,
             asleep_percent: 25,
+            working_percent: 50,
         },
         need_decay: [("energy".to_owned(), 1.5)].into(),
         utility_by_tag: BTreeMap::new(),

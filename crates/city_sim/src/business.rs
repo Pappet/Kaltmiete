@@ -1852,7 +1852,7 @@ pub(crate) fn staffed_now(world: &World, account: &AccountId, now: SimTime) -> b
 }
 
 /// Liegt `now` in einem harten Arbeitsblock des lebenden Plans?
-fn working_at(plans: &DayPlans, now: SimTime) -> bool {
+pub(crate) fn working_at(plans: &DayPlans, now: SimTime) -> bool {
     plans
         .block_at(now)
         .is_some_and(|b| b.kind == BlockKind::Work && b.hardness == BlockHardness::Hard)
