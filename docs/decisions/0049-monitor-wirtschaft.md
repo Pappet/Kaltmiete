@@ -34,6 +34,8 @@ wird in der Bibliothek, `src/draw/` formatiert und zeichnet.
   sie nicht summiert.
 - Die Ampel zeigt `Ledger::conservation_gap()` in Cent und kennt nur „ok“ und
   „verletzt“.
+- Je Betrieb steht, wie er heute öffnet: nach Plan, außerplanmäßig zu oder
+  Ruhetag. Ob er gerade offen ist, sagt die Spalte nicht.
 - Jedes Konto steht in genau einer Tabelle. Was weder Haushalt noch Betrieb
   noch Eigentümer ist, erscheint unter „übrige Konten“.
 
@@ -65,12 +67,15 @@ Tempo und Schrittweite im Fenster.
   gäbe es ohne `--scenario` keine Warnungen.
 - Die Tags eines zusammengesetzten Tasks kommen aus dem Task-Katalog, nicht aus
   seinem ersten Schritt. Sonst warnt jeder längere Handwerkerauftrag.
+- „Festhänger ab Stufe 2“ aus dem Projektplan fehlt bewusst: Issue #60 verlangt
+  die Warnung nicht, und die Bewohnerliste nennt Festhänger schon mit Ort.
 - Geprüft werden nur lebende Bewohner. Wer wegzieht, hinterlässt in der
   Aufzeichnung einen Task ohne Ende.
 
 **Neue Varianten gehen nicht verloren.** Jedes `match` über Buchungszwecke,
 Kontoarten und Ereignisarten hat einen Rückfall-Arm: Unbekanntes erscheint
-unter seinem englischen Namen und zählt in den Summen mit.
+unter seinem englischen Namen und zählt in den Summen mit. Unbekannte Ströme
+zur Außenwelt erscheinen unter dem Schlüssel des Reports, z. B. `versorger`.
 
 **Bewusst doppelte Logik.** Der Monitor bildet Teile von `city_headless` nach,
 statt sie zu teilen:
@@ -93,7 +98,11 @@ Stellen nachgezogen werden.
    meldet; die Meldung steht daneben. `RepairTime` und die Mietminderung zählen
    ab der Meldung. Nach einem Ausfall am Freitag kann die Warnung auch im
    Normalbetrieb kommen: In `maengel_14_tage` war ein Mangel über das
-   Wochenende 41 Stunden nach der Meldung noch offen.
+   Wochenende 41 Stunden nach der Meldung noch offen. In einer Einheit, in der
+   niemand wohnt oder arbeitet, meldet niemand: Dort endet die Warnung nie, und
+   der Zähler in der Kopfzeile bleibt an. In `mini` traf das in 6 von 8 Läufen
+   über 56 Tage den Heizkörper der leeren Wohnung `a_flat_2`, frühestens an
+   Tag 27. Der Warntext sagt dann „niemand kann melden“.
 2. **Welche Tasks dürfen länger als eine Stunde dauern?** *Vorläufig, Frage an
    Peter:* Schlaf und Arbeit; der Weg zählt nicht mit.
 3. **Ab wann ist ein Bedürfnis dauerhaft kritisch?** *Vorläufig, Frage an
@@ -114,9 +123,9 @@ Stellen nachgezogen werden.
   Logik“.
 - **Leere Spalten für Miete, Zufriedenheit und Status-Effekte:** verworfen. Sie
   kommen mit ihren Daten.
-- **Ansichten zwischenspeichern:** nicht nötig. Mit `last_300` nach acht Tagen
-  (Release) kostet der teuerste Reiter, GEBÄUDE, je Bild 4,3 ms im Median, der
-  größte Einzelwert einer Ansicht war 8,5 ms.
+- **Ansichten zwischenspeichern:** nicht nötig. Mit `last_300` (Release) kostet
+  der Reiter GEBÄUDE an Tag 8, 28 und 56 je Bild gut 4 ms im Median, WIRTSCHAFT
+  über den ganzen Lauf bis zu 2 ms.
 
 ## Folgen
 
