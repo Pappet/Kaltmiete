@@ -60,7 +60,7 @@ unsere Sache.
   steigt die Kapsel in beide Richtungen, 120 mm nicht. Am Rand des Geländes
   steht keine Wand, wer darüber geht, fällt und kommt zurück.
 
-### Drei Regeln gegen Hängenbleiben
+### Regeln an Wänden und Kanten
 
 - **Fugenregel:** An der Fuge zweier bündiger Wandteile meldet Avian die Kante
   des Nachbarteils als schräge Fläche, mit der Wand zusammen ein V. Flächen, die
@@ -72,6 +72,21 @@ unsere Sache.
 - **Klemmenregel:** Wer in der Luft zwischen Kante und Wand aufliegt, behält
   sein waagerechtes Tempo und kommt heraus, aber **nur unterhalb des letzten
   sicheren Punkts**. Ohne diese Grenze liefe er steile Flächen hinauf.
+- **Anliegende Wände** (#195): Avian sucht je Schritt nur um die Haut weiter, als der
+  Weg lang ist, hält aber `Haut / sin(Winkel)` Abstand entlang des Wegs. Wer schon an
+  einer schräg getroffenen Wand anlag, wurde deshalb erst ab einem gewissen Tempo
+  gebremst (Ecke von 40°: 1,2 m/s). Bis dahin wuchs das Tempo in die Wand, und das
+  Auflösen des Eindringens schob den Fuß jedes Mal zurück. Jetzt nimmt `walk_step`
+  vor dem Gleiten heraus, was in Wände geht, die höchstens 1 mm über die Haut hinaus
+  entfernt sind; nur die Lücke selbst darf noch zugehen. Beschleunigt wird am Boden
+  auf der Fläche statt im Grundriss.
+- **Haften ohne Einsinken** (#195): Die Suche nach unten trifft gedrehte Flächen nur
+  auf 1 bis 2 mm genau. Sinkt der Fuß dabei in die Haut, hebt ihn `walk_step` um das
+  gemessene Stück senkrecht an, sonst rutschte er im nächsten Schritt hangabwärts.
+- **Im Körper steckend** (#195): Überlappungen ab 0,5 m löst Avian nicht auf und
+  meldet in jedem Durchlauf einen Treffer ohne Weg. Ist dabei noch Tempo übrig, macht
+  `walk_step` den Schritt selbst. Beim Gehen kommt das nicht vor, nur wenn jemand in
+  einen Körper hineingesetzt wird.
 - **`collision_distance` nicht verwenden:** Das Feld von `MoveHitData` enthält in
   Avian 0.8.0 die Suchlänge statt des Abstands. Es zählt nur `distance`.
 
@@ -196,8 +211,9 @@ und oberem Lauf bis zu 3 m, ohne Schaden.
   44 mm an eine sichtbare Stufe heran, denn die Stufen ragen unter die Rampe. Das
   reicht bei 16:9; in breiteren Fenstern können die Bildecken noch schneiden.
 - **Auf einer Rampe schräg gegen die Wand gedrückt** läuft man schneller, als
-  der Anteil des Wunsches entlang der Wand ergäbe: bei 85° zur Wand hin bis zu
-  82 % mehr. Das volle Tempo überschreitet man nie. Das nehmen wir hin.
+  der Anteil des Wunsches entlang der Wand ergäbe: bei 85° zur Wand hin 15 bis
+  17 % mehr (vor #195 bis zu 84 %). Das volle Tempo überschreitet man nie. Das
+  nehmen wir hin.
 - Die Möbel sind Vollblöcke. Auch das **Haltestellendach** ist einer, obwohl
   Bewohner darin stehen (Notiz 0037); der Spieler kommt erst hinein, wenn der
   Kollider zerlegt wird.
