@@ -58,7 +58,11 @@ fn late_registry(start: u16) -> Registry {
 /// `start` zu Hause; er wählt nicht selbst. Ein Fenster je Schicht oder ein
 /// gemeinsames bis 18:00.
 fn late_world(start: u16) -> SimWorld {
-    let mut sim = closing_world(&late_registry(start), 11, SimTime::at(0, 7, 30));
+    late_world_in(&late_registry(start))
+}
+
+fn late_world_in(reg: &Registry) -> SimWorld {
+    let mut sim = closing_world(reg, 11, SimTime::at(0, 7, 30));
     let floor = place(&sim, "bakery_floor");
     let living = place(&sim, "apt_1_living");
     spawn_role_agent(&mut sim, LATE.raw(), "late_baker", Some(floor), living);
@@ -211,6 +215,27 @@ fn note_during_closing_keeps_queue_and_held_staff() {
         windows(sim)[0].phase == WindowPhase::Done
     });
     assert!(state(&sim).held.is_empty());
+}
+
+/// Fällt die Meldung auf eine Kante des Fahrplans (hier den Schichtbeginn des
+/// ersten Bäckers am nächsten Morgen), zeigt der neue Fahrplan trotzdem hinter
+/// diesen Tick.
+#[test]
+fn note_on_a_schedule_edge_plans_from_the_next_tick() {
+    let mut reg = late_registry(0);
+    let early = &mut reg.roles.get_mut("baker").unwrap().shifts[0];
+    early.jitter_minutes = 0;
+    let start = early.start_minute;
+    reg.roles.get_mut("late_baker").unwrap().shifts[0].start_minute = start + 180;
+    let mut sim = late_world_in(&reg);
+    let note = SimTime::at(1, 0, 0) + u64::from(start) * SimTime::TICKS_PER_MINUTE;
+    assert!(sim.set_status_for_test(LATE, "cold", 0.9));
+    sim.run_until(note, true);
+    assert_eq!(state(&sim).days[&1].duty[&BAKER][0].0, note);
+    sim.run_until(note + 1, true);
+    assert_eq!(noted(&mut sim), [(note, LATE)]);
+    let next = sim.world().resource::<BusinessSchedule>().next.unwrap();
+    assert!(next > note, "{next:?}");
 }
 
 /// Fällt die einzige Besetzung eines laufenden Fensters weg (kommt mit der

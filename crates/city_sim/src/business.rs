@@ -725,7 +725,8 @@ fn businesses_of(world: &World, agent: AgentId) -> Vec<AccountId> {
 /// Bau des Tages hat ihn noch als offen gezählt.
 ///
 /// Läuft im Takt nach [`business_tick`]: Der Tick ist für den Fahrplan
-/// abgearbeitet, und die Schlangen werden hier wieder abgeschlossen.
+/// abgearbeitet. `settle_queues` am Ende ist Vorsorge wie nach jedem Eingriff
+/// außerhalb von `SimSet::Execute`; heute markiert der Neubau keinen Ort.
 ///
 /// [`on_sick_leave`]: crate::status::on_sick_leave
 pub(crate) fn staff_called_in_sick(world: &mut World, absent: &[(AgentId, u64)]) {

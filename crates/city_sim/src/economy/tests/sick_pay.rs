@@ -20,8 +20,8 @@ fn set_sick_days(sim: &mut SimWorld, id: AgentId, days: impl IntoIterator<Item =
         .insert(SickLeave { days });
 }
 
-/// Zahltag Tag 7 mit den krankgemeldeten Tagen `days`: gebuchte Löhne von `id`
-/// (höchstens einer) und die Ereignisse. Prüft die Geld-Erhaltung.
+/// Rechnet den Zahltag an Tag 7: alle Buchungen und Status-Ereignisse. Prüft die
+/// Geld-Erhaltung.
 fn payday(sim: &mut SimWorld) -> (Vec<Booking>, Vec<StatusEvent>) {
     let _ = sim.drain_bookings();
     let _ = sim.drain_status_events();

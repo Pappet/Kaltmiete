@@ -168,9 +168,10 @@ fn note_starts_at_the_threshold_and_lasts_until_recovery() {
     assert!(!on_sick_leave(sim.world(), agent, 0));
     assert_eq!(shift_block(&sim, agent, 0).kind, BlockKind::Work);
 
-    // Tag 1: über der Schwelle, krankgemeldet.
+    // Tag 1: genau an der Schwelle, krankgemeldet.
     let day_1 = decision(start_of(&sim, agent, 1));
-    set_intensity(&mut sim, agent, 0.9);
+    sim.run_until(day_1, true);
+    set_intensity(&mut sim, agent, 0.7);
     sim.run_until(day_1 + 1, true);
     assert!(on_sick_leave(sim.world(), agent, 1));
 

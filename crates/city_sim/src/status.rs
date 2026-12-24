@@ -1,5 +1,5 @@
-//! Status-Effekte der Bewohner (Umsetzungsplan 2.11, Issue #57; Projektplan
-//! „Status-Effekte“): Zustand, Beginn, Ende und Wirkung.
+//! Status-Effekte der Bewohner (Issue #57; Projektplan „Status-Effekte“):
+//! Zustand, Beginn, Ende und Wirkung.
 //!
 //! - **Zustand** je Agent: laufende Effekte und Auslösezähler
 //!   ([`StatusEffects`]), krankgemeldete Spieltage ([`SickLeave`]). Beide
@@ -13,7 +13,7 @@
 //! - Ab der Intensität `sick_leave_from` meldet sich ein Bewohner vor der
 //!   Schicht krank (Modul `sick`): Die Schicht fällt aus, sein Betrieb rechnet ohne
 //!   ihn, und je nach Rolle fehlt der Lohn dafür.
-//! - [`StatusEvents`] ist die Zeitleiste für Tests, Monitor und Report und
+//! - [`StatusEvents`] ist die Zeitleiste für Tests und Report und
 //!   geht nicht in den Hash.
 
 use crate::components::Agent;

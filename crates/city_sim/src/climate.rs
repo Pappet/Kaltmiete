@@ -20,7 +20,7 @@
 //!   ([`crate::needs::NeedModifiers`]). Er wird beim Betreten eines Orts und
 //!   nach jeder Fortschreibung neu bestimmt. Dazu zählt
 //!   [`ClimateExposure`] die Zeit unter 16 °C und die Wachzeit unter 18 °C
-//!   (für Erkältung 2.11 und Zufriedenheit 2.10).
+//!   (für die Zufriedenheit; die Erkältung zählt selbst, [`crate::status`]).
 
 use crate::ai::{Location, PlaceIndex};
 use crate::determinism::StateHasher;
@@ -126,7 +126,8 @@ impl RoomClimate {
 
 /// Kälte-Exposition eines Agenten in Ticks, gezählt in Innenräumen je
 /// 5-Minuten-Takt am Ort zum Taktzeitpunkt (Stichprobe, Notiz 0023). Gehört
-/// zum Zustand; Grundlage für Erkältung (2.11) und Zufriedenheit (2.10).
+/// zum Zustand; Grundlage für die Zufriedenheit. Die Erkältung nutzt sie nicht:
+/// Ihr Zähler sinkt in Wärme und steht in [`crate::status::StatusEffects`].
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ClimateExposure {
     /// Zeit in Räumen unter `cold_below` (16 °C).
