@@ -666,7 +666,7 @@ pub(crate) mod tests {
         let o = door(&app, "a_stairs_0", "a_flat_1_living");
         let (flat, hall) = (o.a, o.b);
         // Hier kommt er zum Stehen (Meter vor der Wandlinie); das Feld reicht bis 0,9 m.
-        for stop in [0.45, 0.6, 0.85] {
+        for stop in [0.55, 0.7, 0.86] {
             let away = beside(&o, hall, 3.0, 0.0);
             put(&mut app, beside(&o, flat, 1.5, 0.0), away);
             frames(&mut app, 200);
