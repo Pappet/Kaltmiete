@@ -58,8 +58,8 @@ Festgelegt in #61:
   an beiden Enden gilt. So kommt keine Erkältung vor vollen 8 Stunden.
 - Der Kältezähler sinkt ab 18 °C halb so schnell, wie er steigt. Zwischen 16 und
   18 °C, draußen und in der Außenwelt bleibt er stehen.
-- Die Restdauer steht unter 16 °C still, auch im Schlaf. Ab 18 °C läuft sie mit
-  125 %, schlafend mit 25 Punkten mehr.
+- Die Restdauer läuft überall ab, auch unter 16 °C. Ab 18 °C sind es 125 %, schlafend
+  25 Punkte mehr. Wer in der Kälte gesund wird, kann nach 8 Stunden wieder krank werden.
 - `set_status` und `end_status` sind die einzigen Wege in einen Effekt und hinaus.
   Beide passen die Abbaurate sofort an (`ModifierSource::StatusEffects`), damit bleibt
   `needs_at` exakt. Der Effekt weckt niemanden und bricht nichts ab.
@@ -114,21 +114,28 @@ Festgelegt in #61:
 Alle neun Punkte sind so gebaut, wie es hier steht.
 
 1. **Vorläufig, Frage an Peter: Passen die Zahlen der Erkältung?** Der Zähler sinkt halb so
-   schnell, wie er steigt. Nach dem Ausbruch dauert es 6 weitere Stunden Kälte bis zur
-   Schwelle der Krankmeldung (0,7).
+   schnell, wie er steigt. Nach dem Ausbruch dauert es gut 6 weitere Stunden Kälte bis
+   zur Schwelle der Krankmeldung (0,7). Offen ist vor allem der Energie-Abbau ×1,5 aus
+   dem Projektplan: Fällt die Heizung unter der Woche aus, bleibt die Erkältung oft unter
+   0,7. Der Kranke arbeitet weiter und seine Energie fällt unter 10 (Zahlen unter
+   „Folgen“). Gebaut ist ×1,5; empfohlen wird ×1,25.
 2. **Vorläufig, Frage an Peter: Gilt die Krankmeldung bis zur Genesung?** Ja. Im
    Prototyp gingen Kranke unter 0,7 wieder arbeiten und fielen auf Energie 0 bis 10.
    Der Preis: Auch bei schwacher Resterkältung fällt die Schicht aus, selbst wenn die
    Person kurz nach der Meldezeit gesund wird.
-3. **Vorläufig, Frage an Peter: Heilt eine Erkältung in der Kälte?** Nein, die Restdauer steht
-   unter 16 °C.
+3. **Vorläufig, Frage an Peter: Heilt eine Erkältung in der Kälte?** Ja, mit normaler
+   Geschwindigkeit. Zuerst stand die Restdauer unter 16 °C still. Dann blieb der einzige
+   Handwerker krank, wenn am Wochenende seine eigene Heizung ausfiel, und niemand
+   reparierte mehr etwas. Jetzt dauert es noch 3 bis 10 Tage. Eine Fremdfirma, die
+   einspringt, wäre eine neue Regel und ist nicht gebaut.
 4. **Vorläufig, Frage an Peter: Bekommt der Handwerker Lohn bei Krankheit?** Ja, er ist
    angestellt. #61 nennt nur Bäcker und Verkäufer.
 5. **Vorläufig, Frage an Peter: Wann meldet man sich krank?** 3 Stunden vor der Schicht.
    Eine laufende Schicht wird zu Ende gearbeitet.
 6. **Vorläufig, Frage an Peter: Gilt der Schlafzuschlag auch in der Schicht?** Ja. Ein
-   Erschöpfter kann also von der Arbeit nach Hause gehen. In den Szenarien kam das
-   nicht vor, weil dort niemand erschöpft war.
+   Erschöpfter kann also von der Arbeit nach Hause gehen. In den Szenarien ist niemand
+   erschöpft. Bei Ausfällen unter der Woche kommt es vor: Die „Schichtzeit“ fiel dann in
+   einzelnen Läufen auf 79 bis 89 % (verlangt sind 90 %).
 7. **Vorläufig, Frage an Peter: Gleicht die Sozialleistung den Lohnausfall aus?** Ja, der gekürzte
    Lohn zählt als Einkommen. Fällt der Haushalt unter die Schwelle, wird aufgestockt.
 8. **Vorläufig, Frage an Peter: Wie stark verkürzen Wärme und Schlaf?** Wärme um 25 %,
@@ -149,6 +156,10 @@ Alle neun Punkte sind so gebaut, wie es hier steht.
   Erkältung hat einen eigenen Zähler, der auch sinkt.
 - **Effekte als Rust-Enum statt Content-ID:** Jeder weitere Effekt bräuchte dann Code,
   auch mit bekannten Auslösern.
+- **Restdauer in der Kälte anhalten oder halbieren:** Gemessen mit Ausfall beim
+  Handwerker am Samstag und am Sonntag, je 8 Seeds über 28 Tage. Angehalten wird in 0 von
+  16 Läufen repariert, halb so schnell in 14 von 16, mit normaler Geschwindigkeit in
+  allen 16.
 - **Weckreiz in beide Richtungen rechnen:** bräuchte ein weiteres Feld im Zustand und hätte
   heute keinen Nutzer. Stattdessen gibt es die Ladeprüfung.
 
@@ -157,15 +168,22 @@ Alle neun Punkte sind so gebaut, wie es hier steht.
 **Gemessen** auf dem Stand vor dem Einmischen von main (Basis b691a85). Die Aktionswahl
 hat sich auf main seitdem geändert; die Zahlen sind dort neu zu prüfen.
 
-- **Standard-Viertel:** In `mini_7_tage` und `maengel_14_tage` (Seeds 1–3) wird
-  niemand krank oder erschöpft. Tagesabläufe und Snapshots bleiben gleich, im Report ändern
+- **Standard-Viertel:** In `mini_7_tage` und `maengel_14_tage` wird auf den Seeds 1–3
+  niemand krank oder erschöpft. Auf anderen Seeds kann in `maengel_14_tage` eine Heizung
+  ausfallen: In Seed 7 erkranken an Tag 12 zwei Bewohner, in Seed 4 an Tag 21 (Lauf über
+  28 Tage), beides ohne Verstoß. Tagesabläufe und Snapshots bleiben gleich, im Report ändern
   sich nur Hashes, und die Kennzahlen kommen dazu.
 - **Heizungsausfall:** In `heizungsausfall` und `maengel_7_tage` (je 36 Seeds) erkranken
-  genau die drei Bewohner der kalten Wohnung. Die Erkältungen dauern 47 bis 88 Stunden,
-  im Mittel 67. Die beiden Pendler fehlen zusammen 4 bis 6 Tage. Keine Erwartung ist
+  genau die drei Bewohner der kalten Wohnung. Die Erkältungen dauern 36 bis 70 Stunden,
+  im Mittel 54. Die beiden Pendler fehlen zusammen 4 bis 6 Tage. Keine Erwartung ist
   verletzt, niemand ist erschöpft.
 - **Gate:** Der Release-Test `heizungsausfall` prüft die Kette auf den Seeds 1–3 mit
-  Zeitstempeln und gegen einen Lauf ohne Ausfall.
+  Zeitstempeln und gegen einen Lauf ohne Ausfall, dazu je einen Ausfall am Samstag beim
+  Handwerker und am Dienstag bei zwei Pendlern.
+- **Ausfall unter der Woche:** Fällt die Heizung in `b_flat_3` dienstags um 06:00 aus, ist
+  in 8 von 8 Seeds die Erwartung „kritische Bedürfnisse“ verletzt und jemand erschöpft,
+  ohne Erkältung in keinem. Mit ×1,25 oder ×1,1 statt ×1,5 sind es ebenfalls 0 von 8.
+  Kein Szenario in der CI zeigt das heute; für #58 muss es entschieden sein.
 - **Knapper Abstand:** In `heizung_reparatur` erreicht der Zähler bis zu 6,7 von
   8 Stunden. Eine etwas spätere Reparatur brächte dort Erkältungen (wichtig für #58).
 - **Laufzeit:** `last_300` braucht rund 6 % länger als vorher, die Hälfte davon
@@ -182,11 +200,11 @@ hat sich auf main seitdem geändert; die Zahlen sind dort neu zu prüfen.
 - **Ladenausfall nach 04:00.** Der Kiosk öffnet um 08:00, sein Personal meldet
   sich also gegen 05:00 krank. Schon verteilte Einkäufe werden nicht neu geplant; sie laufen wie
   bei weggezogenem Personal.
-- **Dauerhaft kalte Wohnung.** Repariert der Eigentümer nie, wird ein Kranker, der zu
-  Hause friert, nicht gesund. Als Pendler verdient er dann nichts. Das ist gewollt, zählt
-  aber für Zufriedenheit und Balancing (#56, #58). Im Standard-Viertel hat kein
-  Eigentümer die Politik „nie“.
+- **Lange kalte Wohnung.** Solange niemand repariert, erkranken die Bewohner immer wieder,
+  und Pendler verlieren Lohn. Das zählt für Zufriedenheit und Balancing (#56, #58).
+- **Heizungsausfall beim Handwerker.** Im Viertel gibt es nur einen. Ist er krank, bleiben
+  alle Aufträge liegen, und die „Reparaturzeit“ von 72 Stunden ist verletzt.
 - **Arbeiten mit leichter Erkältung.** Wer nie 0,7 erreicht, arbeitet mit schnellerem
-  Energieverlust und kann unter die kritische Grenze fallen. Vorgekommen ist das nicht.
+  Energieverlust und fällt dabei oft unter die kritische Grenze (Frage 1).
 - **Testviertel ohne Heizung.** In `test_support::DISTRICT` gibt es keinen Heizkörper;
   Tests über mehrere Tage nehmen die Erkältung mit `without_cold` heraus.

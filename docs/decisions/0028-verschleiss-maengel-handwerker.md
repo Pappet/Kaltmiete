@@ -5,6 +5,7 @@
 - **Phase:** 2 (M2, Aufgabe 2.8, Issue #54)
 - **Ergänzt:** 0022 (Nachtrag Notdusche), 0027 (Wasser in der Notunterkunft,
   Nachtrag zum Szenario „Ohne Geld“)
+- **Ergänzt durch:** 0045 (Erkältung und Krankmeldung, auch des Handwerkers)
 
 ## Kontext
 

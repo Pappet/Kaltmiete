@@ -3,6 +3,7 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-16
 - **Phase:** 2 (M2, Aufgabe 2.5, Issue #51)
+- **Ergänzt durch:** 0045 (Betrieb plant ohne krankgemeldetes Personal)
 
 ## Kontext
 
@@ -93,6 +94,8 @@ Ergänzt Notiz 0008, „Zugang beim Betreten“.
 - Nur, wenn kein Dienst im Plan steht oder das Personal wegzieht.
 - Die 30-Minuten-Regel „Personal nicht erschienen“ des Projektplans kommt
   mit Aushilfe und Krankmeldung (4.8, 2.11) als Merker beim Betreten.
+  *Nachtrag:* Krankmeldungen brauchen sie nicht (Notiz 0045, #57). Sie kommen
+  3 Stunden vor der Schicht, und der Betrieb plant neu.
 - `StaffOnDuty` bleibt unverändert. Es deckt „jemand anderes als die
   Käuferin“ ab; die Öffnung nach Personal trägt jetzt das Kundenfenster.
 
