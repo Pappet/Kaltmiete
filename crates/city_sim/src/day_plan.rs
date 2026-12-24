@@ -37,6 +37,14 @@ pub const SLEEP_TAG: &str = "sleep";
 /// Hauptaufgabe (Notiz 0022).
 pub const MORNING_TAG: &str = "morning";
 
+/// Erlaubte Tags eines Krank-Blocks: schlafen, ausruhen, fernsehen, kochen und
+/// Mitgebrachtes essen. Ohne `shop` gibt es in dieser Zeit keine
+/// Haushaltsaufgabe; ohne `eat`, `drink` und `social` kosten Kiosk, Bäckerei
+/// und Treffen die weiche Planabweichung. Ein Anreiz, kein Verbot.
+pub const SICK_TAGS: [&str; 9] = [
+    SLEEP_TAG, "rest", "bladder", "hygiene", "thirst", "cook", "leisure", "fun", "food.eat",
+];
+
 /// Maximale zufällige Abweichung der Weckzeit an freien Tagen (±Minuten).
 pub const OFF_DAY_WAKE_JITTER_MINUTES: u16 = 15;
 /// Maximale zufällige Abweichung des Abendessens (±Minuten).
@@ -88,6 +96,8 @@ pub enum BlockKind {
     Leisure,
     Dinner,
     Night,
+    /// Ausgefallene Schicht: Der Bewohner ist krankgemeldet ([`crate::status`]).
+    Sick,
 }
 
 impl BlockKind {
@@ -99,6 +109,7 @@ impl BlockKind {
             BlockKind::Leisure => "Freizeit",
             BlockKind::Dinner => "Abendessen",
             BlockKind::Night => "Nacht",
+            BlockKind::Sick => "Krank",
         }
     }
 
@@ -115,6 +126,7 @@ impl BlockKind {
             BlockKind::Leisure => 3,
             BlockKind::Dinner => 4,
             BlockKind::Night => 5,
+            BlockKind::Sick => 6,
         }
     }
 }
@@ -217,6 +229,19 @@ impl DayPlan {
             b.start_minute = end;
         }
         Some(old)
+    }
+
+    /// Krankmeldung für diesen Tag: Jeder harte Arbeitsblock wird zu einem
+    /// weichen Krank-Block mit [`SICK_TAGS`]. Die Zeiten bleiben, damit auch die
+    /// Blockgrenzen, nach denen Weckzeiten geplant sind.
+    pub fn call_in_sick(&mut self) {
+        for block in &mut self.blocks {
+            if block.kind == BlockKind::Work && block.hardness == BlockHardness::Hard {
+                block.kind = BlockKind::Sick;
+                block.hardness = BlockHardness::Soft;
+                block.allowed_tags = vec_strings(&SICK_TAGS);
+            }
+        }
     }
 
     /// Ersetzt die Blöcke ab der Blockgrenze `from_minute` durch die von

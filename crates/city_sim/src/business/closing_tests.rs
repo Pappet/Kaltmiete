@@ -15,6 +15,8 @@ use crate::world::SimWorld;
 use city_core::{HouseholdId, ObjectId};
 use std::path::Path;
 
+mod sick;
+
 const BAKER: AgentId = AgentId(1);
 const SHOPKEEPER: AgentId = AgentId(4);
 const CUSTOMER: AgentId = AgentId(7);

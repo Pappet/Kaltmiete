@@ -1,5 +1,6 @@
 //! Verlauf der Status-Effekte im 5-Minuten-Takt (Issue #57): laufende Effekte
-//! fortschreiben und beenden, Auslöser zählen.
+//! fortschreiben und beenden, Auslöser zählen, danach über Krankmeldungen
+//! entscheiden.
 //!
 //! Je Agent und Takt gibt es eine Stichprobe ([`Sample`]). Ein Abschnitt
 //! zwischen zwei Takten zählt für einen Auslöser und als Schlaf gegen die
@@ -35,8 +36,13 @@ pub(crate) fn status_tick(world: &mut World) {
     crate::trace_span!("status");
     let catalog = world.resource::<StatusCatalog>().0.clone();
     let agents: Vec<Entity> = world.resource::<AgentIndex>().0.values().copied().collect();
+    let mut absent = Vec::new();
     for entity in agents {
         tick_agent(world, entity, &catalog, now);
+        absent.extend(super::sick::report_sick(world, entity, &catalog, now));
+    }
+    if !absent.is_empty() {
+        crate::business::staff_called_in_sick(world, &absent);
     }
 }
 

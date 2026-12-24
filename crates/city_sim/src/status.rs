@@ -10,6 +10,9 @@
 //!   ([`refresh_modifiers`]), auch außerhalb des 5-Minuten-Takts.
 //! - Der Takt [`status_tick`] zählt Auslöser und schreibt laufende Effekte
 //!   fort.
+//! - Ab der Intensität `sick_leave_from` meldet sich ein Bewohner vor der
+//!   Schicht krank (Modul `sick`): Die Schicht fällt aus, und sein Betrieb rechnet
+//!   ohne ihn.
 //! - [`StatusEvents`] ist die Zeitleiste für Tests, Monitor und Report und
 //!   geht nicht in den Hash.
 
@@ -25,8 +28,10 @@ use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use rand_chacha::rand_core::Rng;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+mod sick;
 mod tick;
 
+pub(crate) use sick::on_sick_leave;
 pub(crate) use tick::status_tick;
 
 /// Definitionen der Status-Effekte nach ID, abgeleitet aus der `Registry`.
@@ -103,7 +108,8 @@ pub struct TriggerProgress {
 }
 
 /// Spieltage, an denen der Agent seine Schicht wegen Krankmeldung auslässt.
-/// Gehört zum Zustand; die Komponente gibt es nur, solange etwas darin steht.
+/// Gehört zum Zustand; die Komponente entsteht mit der ersten Krankmeldung und
+/// behält die letzten 14 Tage; der Wochenlohn blickt sieben zurück.
 #[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
 pub struct SickLeave {
     pub days: BTreeSet<u64>,
