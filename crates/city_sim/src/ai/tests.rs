@@ -1,5 +1,6 @@
 use super::*;
 use crate::execution::TaskPhase;
+use crate::objects::ObjectIndex;
 use crate::scheduler::{SimLod, WakeQueue};
 use crate::test_support::*;
 use crate::world::SimWorld;
@@ -1089,6 +1090,321 @@ fn commuter_leaves_in_time_for_the_shift() {
     );
 }
 
+/// Der erste Bewohner mit der Rolle `role`.
+fn agent_with_role(sim: &SimWorld, role: &str) -> (AgentId, Entity) {
+    let has = |e| sim.world().get::<crate::day_plan::Role>(e).unwrap().role_id == role;
+    let agents = &sim.world().resource::<AgentIndex>().0;
+    let found = agents.iter().find(|&(_, &e)| has(e));
+    found.map(|(&id, &e)| (id, e)).unwrap()
+}
+
+/// Ein Pendler zu Hause am ersten Arbeitsmorgen im Mini-Viertel (Notiz 0053).
+struct PreShift {
+    sim: SimWorld,
+    id: AgentId,
+    commuter: Entity,
+    /// Weckzeit: Beginn der Stunde vor dem Aufbruch.
+    alarm: SimTime,
+    departure: SimTime,
+}
+
+fn pre_shift_morning() -> PreShift {
+    use crate::day_plan::{DayPlans, Role};
+    let reg = registry();
+    let mut sim = SimWorld::new(1, &reg);
+    sim.set_decision_logging(true);
+    sim.populate_district(&reg, "mini").unwrap();
+    let (id, commuter) = agent_with_role(&sim, "commuter");
+    let world = sim.world();
+    let shift = world
+        .get::<DayPlans>(commuter)
+        .unwrap()
+        .next_shift_start(sim.now())
+        .unwrap();
+    let here = world.get::<Location>(commuter).unwrap().place;
+    let work = world.get::<Role>(commuter).unwrap().workplace.unwrap();
+    let route = world
+        .resource::<PlaceIndex>()
+        .route_ticks(here, work, &agent_access(world, commuter))
+        .unwrap();
+    PreShift {
+        sim,
+        id,
+        commuter,
+        alarm: SimTime(shift.ticks() - route - WAKE_BUFFER_TICKS),
+        departure: SimTime(shift.ticks() - route - DUTY_LEAD_TICKS),
+    }
+}
+
+impl PreShift {
+    /// Kandidaten um `at` mit den Bedürfnissen `needs` (übrige bei 90).
+    fn offered(&mut self, at: SimTime, needs: &[(&str, f32)]) -> BTreeSet<String> {
+        self.sim.world_mut().resource_mut::<Clock>().now = at;
+        set_needs(&mut self.sim, self.commuter, needs);
+        candidates_for_test(self.sim.world(), self.id)
+            .into_iter()
+            .filter(|c| c.total > 0.0)
+            .map(|c| c.task_id)
+            .collect()
+    }
+
+    fn stove(&self) -> Entity {
+        self.object("stove")
+    }
+
+    /// Das erste Objekt dieses Typs in der Wohnung.
+    fn object(&self, type_id: &str) -> Entity {
+        let world = self.sim.world();
+        let here = world.get::<Location>(self.commuter).unwrap().place;
+        let objects = objects_by_place(world);
+        world
+            .resource::<PlaceIndex>()
+            .places_in_unit(here)
+            .iter()
+            .filter_map(|p| objects.get(p))
+            .flatten()
+            .map(|&(_, e)| e)
+            .find(|&e| world.get::<SmartObject>(e).unwrap().type_id == type_id)
+            .unwrap()
+    }
+}
+
+/// Notiz 0053 (Issue #134): In der Stunde vor dem Aufbruch verdrängen
+/// Bedürfnisse unter `PRE_SHIFT_FLOOR` alles andere aus der Wahl, auch das
+/// Händewaschen, das kaum hilft. Über der Schwelle und außerhalb dieser
+/// Stunde bleibt die Auswahl offen.
+#[test]
+fn urgent_needs_come_first_before_the_shift() {
+    let set = |ids: &[&str]| ids.iter().map(|s| (*s).to_owned()).collect::<BTreeSet<_>>();
+    let mut m = pre_shift_morning();
+    let soon = m.alarm + 5 * SimTime::TICKS_PER_MINUTE;
+    let low = PRE_SHIFT_FLOOR - 1.0;
+    // Dusche und Kochen fehlen beide: Durst und Blase warten.
+    let needs = [
+        ("hunger", low),
+        ("hygiene", low),
+        ("thirst", 35.0),
+        ("bladder", 40.0),
+    ];
+    assert_eq!(m.offered(soon, &needs), set(&["food.cook", "shower.use"]));
+    // Nur ein Bedürfnis liegt darunter: Es gewinnt sicher.
+    let thirsty = [("thirst", low), ("hunger", 40.0), ("hygiene", 40.0)];
+    assert_eq!(m.offered(soon, &thirsty), set(&["faucet.drink"]));
+    let bladder = [("bladder", 25.0), ("thirst", 35.0), ("hunger", 40.0)];
+    assert_eq!(m.offered(soon, &bladder), set(&["toilet.use"]));
+    let hungry = [("hunger", 25.0), ("thirst", 35.0), ("bladder", 40.0)];
+    assert_eq!(m.offered(soon, &hungry), set(&["food.cook"]));
+    // Knapp über der Schwelle gilt die gewöhnliche Auswahl.
+    let above = [
+        ("hunger", PRE_SHIFT_FLOOR),
+        ("hygiene", PRE_SHIFT_FLOOR),
+        ("thirst", 35.0),
+        ("bladder", 40.0),
+    ];
+    let ids = m.offered(soon, &above);
+    for id in ["food.cook", "shower.use", "faucet.drink", "toilet.use"] {
+        assert!(ids.contains(id), "{id}: {ids:?}");
+    }
+    // Vor dem Wecker (Schlafblock) und nach dem Aufbruch greift nichts.
+    for at in [
+        SimTime(m.alarm.ticks() - SimTime::TICKS_PER_MINUTE),
+        m.departure,
+    ] {
+        let ids = m.offered(at, &needs);
+        assert!(ids.len() > 2 || at == m.departure, "um {at}: {ids:?}");
+        assert!(
+            at != m.departure || ids.contains("work.commuter_shift"),
+            "um {at}: {ids:?}"
+        );
+    }
+}
+
+/// Notiz 0053 (Issues #111, #134): Auch die kleineren Mahlzeiten haben
+/// Vorrang, gerade bei großem Hunger: kalt essen am kaputten Herd und das
+/// Personalessen des Bäckers, der vor der Schicht schon im Laden ist.
+#[test]
+fn small_meals_come_first_before_the_shift_too() {
+    let mut m = pre_shift_morning();
+    let soon = m.alarm + 5 * SimTime::TICKS_PER_MINUTE;
+    let stove = m.stove();
+    let world = m.sim.world_mut();
+    let mut state = world.get_mut::<ObjectState>(stove).unwrap();
+    state.set_flag("broken", true);
+    for hunger in [20.0, 2.0] {
+        let needs = [("hunger", hunger), ("thirst", 35.0), ("bladder", 40.0)];
+        let ids = m.offered(soon, &needs);
+        assert_eq!(
+            ids,
+            BTreeSet::from(["food.eat_cold".to_owned()]),
+            "Hunger {hunger}"
+        );
+    }
+
+    let mut sim = SimWorld::new(1, &registry());
+    sim.populate_district(&registry(), "mini").unwrap();
+    let (id, baker) = agent_with_role(&sim, "baker");
+    let shop = place(&sim, "bakery_shop");
+    sim.place_agent(baker, shop, KnownPlaces::default());
+    let shift = sim
+        .world()
+        .get::<crate::day_plan::DayPlans>(baker)
+        .unwrap()
+        .next_shift_start(sim.now())
+        .unwrap();
+    let now = SimTime(shift.ticks() - 40 * SimTime::TICKS_PER_MINUTE);
+    sim.world_mut().resource_mut::<Clock>().now = now;
+    for hunger in [20.0, 2.0] {
+        let needs = [("hunger", hunger), ("thirst", 35.0), ("bladder", 40.0)];
+        set_needs(&mut sim, baker, &needs);
+        let ids: Vec<String> = candidates_for_test(sim.world(), id)
+            .into_iter()
+            .map(|c| c.task_id)
+            .collect();
+        assert_eq!(
+            ids.iter().collect::<BTreeSet<_>>(),
+            BTreeSet::from([&"staff.meal".to_owned()]),
+            "Hunger {hunger}"
+        );
+    }
+}
+
+/// Notiz 0053: Am freien Sonntagmorgen gilt der Vorrang nicht, obwohl die
+/// Schicht am Montag schon im Plan steht.
+#[test]
+fn no_priority_on_a_free_morning() {
+    use crate::day_plan::{DayPlans, generate_day_plan};
+    let mut m = pre_shift_morning();
+    let role = registry().roles["commuter"].clone();
+    let [sunday, monday] = [6, 7].map(|day| generate_day_plan(1, m.id, day, &role));
+    let morning = sunday
+        .blocks
+        .iter()
+        .find(|b| b.kind == BlockKind::MorningRoutine)
+        .unwrap()
+        .start_minute;
+    let mut plans = m.sim.world_mut().get_mut::<DayPlans>(m.commuter).unwrap();
+    (plans.current, plans.next) = (sunday, monday);
+    let now = SimTime::at(6, 0, 0) + (u64::from(morning) + 5) * SimTime::TICKS_PER_MINUTE;
+    let needs = [("hunger", 20.0), ("thirst", 35.0), ("bladder", 40.0)];
+    let ids = m.offered(now, &needs);
+    for id in ["food.cook", "faucet.drink", "toilet.use"] {
+        assert!(ids.contains(id), "{id}: {ids:?}");
+    }
+}
+
+/// Notiz 0053 (Issue #134): Der Herd ist belegt, Kochen also kein Kandidat.
+/// Der hungrige Pendler sieht alle fünf Minuten wieder nach, statt bis zum
+/// Aufbruch untätig zu bleiben, und kocht, sobald der Herd frei ist.
+#[test]
+fn hungry_commuter_rechecks_the_busy_stove() {
+    let mut m = pre_shift_morning();
+    let minute = SimTime::TICKS_PER_MINUTE;
+    let stove = m.stove();
+    let place = m.sim.world().get::<SmartObject>(stove).unwrap().place;
+    m.sim.world_mut().resource_mut::<Clock>().now = m.alarm + 5 * minute;
+    let guest = m.sim.spawn_agent(AgentId(1));
+    m.sim.place_agent(guest, place, KnownPlaces::default());
+    let household = HouseholdId(1);
+    m.sim
+        .world_mut()
+        .entity_mut(guest)
+        .insert(HouseholdMember(household));
+    m.sim
+        .world_mut()
+        .resource_mut::<Items>()
+        .apply(&[ItemChange::Create {
+            good: "groceries".into(),
+            qty: 1,
+            owner: Some(AccountId::Household(household)),
+            status: ItemStatus::Owned,
+            at: ItemLocation::Carried {
+                agent: AgentId(1),
+                slot: CarrySlot::Bag,
+            },
+            reason: CreateReason::Initial,
+        }])
+        .unwrap();
+    let busy_until = crate::objects::start_interaction_in_world(
+        m.sim.world_mut(),
+        guest,
+        stove,
+        "stove.cook",
+        crate::objects::InteractionContext::npc(true, false),
+        Some(12 * minute),
+    )
+    .unwrap();
+    set_needs(&mut m.sim, m.commuter, &[("hunger", 20.0)]);
+    decide_now(&mut m.sim, m.commuter);
+    let first = m.sim.decision_log(m.commuter).unwrap().latest().unwrap();
+    assert_eq!(first.outcome, DecisionOutcome::Idle, "{first:?}");
+    assert_eq!(first.next_wake, first.at + PRE_SHIFT_RECHECK_TICKS);
+
+    m.sim
+        .run_until(busy_until + PRE_SHIFT_RECHECK_TICKS + minute, true);
+    assert_eq!(
+        chosen(&m.sim, m.commuter).map(|t| t.task_id),
+        Some("food.cook".to_owned()),
+        "{:?}",
+        m.sim.decision_log(m.commuter).unwrap().latest()
+    );
+}
+
+/// Notiz 0053: Zum Wecker sind es genau 60 min bis zum Aufbruch, Fernsehen
+/// (bis 60 min) passt also gerade noch. Ist die Dusche belegt und die Hygiene
+/// niedrig, beginnt der Pendler es trotzdem nicht. Ohne dringendes Bedürfnis
+/// darf er.
+#[test]
+fn no_leisure_while_the_shower_is_busy() {
+    let mut m = pre_shift_morning();
+    let at = m.alarm;
+    let shower = m.object("shower");
+    let bath = m.sim.world().get::<SmartObject>(shower).unwrap().place;
+    m.sim.world_mut().resource_mut::<Clock>().now = at;
+    let flatmate = m.sim.spawn_agent(AgentId(1));
+    m.sim.place_agent(flatmate, bath, KnownPlaces::default());
+    crate::objects::start_interaction_in_world(
+        m.sim.world_mut(),
+        flatmate,
+        shower,
+        "shower.use",
+        crate::objects::InteractionContext::npc(true, false),
+        Some(10 * SimTime::TICKS_PER_MINUTE),
+    )
+    .unwrap();
+    let tv = "tv.watch";
+    let urgent = m.offered(at, &[("hygiene", 24.0), ("fun", 0.0)]);
+    assert!(!urgent.contains(tv), "{urgent:?}");
+    let calm = m.offered(at, &[("hygiene", 90.0), ("fun", 0.0)]);
+    assert!(calm.contains(tv), "{calm:?}");
+}
+
+/// Notiz 0053 (Issue #87): Wer kurz vor dem Wecker wach und untätig ist,
+/// wacht zum Wecker auf und bekommt die ganze Morgenroutine, statt bis zu
+/// einer Stunde weiter zu warten.
+#[test]
+fn idle_commuter_wakes_with_the_alarm() {
+    let mut m = pre_shift_morning();
+    let now = SimTime(m.alarm.ticks() - 5 * SimTime::TICKS_PER_MINUTE);
+    m.sim.world_mut().resource_mut::<Clock>().now = now;
+    set_needs(&mut m.sim, m.commuter, &[("hygiene", 25.0)]);
+    decide_now(&mut m.sim, m.commuter);
+    let log = m.sim.decision_log(m.commuter).unwrap();
+    let decision = log.latest().unwrap();
+    assert_eq!(decision.outcome, DecisionOutcome::Idle, "{decision:?}");
+    assert_eq!(decision.next_wake, m.alarm);
+
+    m.sim.run_until(m.alarm + 1, true);
+    let log = m.sim.decision_log(m.commuter).unwrap();
+    let decision = log.latest().unwrap();
+    assert_eq!(decision.at, m.alarm);
+    assert_eq!(decision.trigger, DecisionTrigger::PlanBlockChanged);
+    assert_eq!(
+        decision.chosen_candidate().map(|c| c.task_id.as_str()),
+        Some("shower.use"),
+        "{decision:?}"
+    );
+}
+
 /// Endet eine Interaktion, die eine Minute vor `departure` beginnt, rechtzeitig?
 fn before_end(departure: SimTime, minute: u64, route: u64, max: u64) -> bool {
     departure.ticks() - minute + route + max <= departure.ticks()
@@ -1532,6 +1848,26 @@ fn cook_task_consumes_one_portion() {
     assert!(hunger > 70.0, "Hunger {hunger}");
 }
 
+/// Issue #94: Isst jemand am Kühlschrank (Slot `use` belegt), ist Kochen
+/// weiter Kandidat, und die Zutat kommt neben ihm heraus.
+#[test]
+fn cook_takes_ingredient_while_someone_eats_at_the_fridge() {
+    let (mut sim, id, _) = cook_world(2);
+    let fridge = sim.world().resource::<ObjectIndex>().0[&HH_FRIDGE];
+    sim.world_mut()
+        .get_mut::<ObjectState>(fridge)
+        .unwrap()
+        .occupied_slots
+        .insert("use".into(), AgentId(9_999));
+    assert!(candidate_ids(&sim, id).iter().any(|t| t == "food.cook"));
+    begin_candidate_for_test(sim.world_mut(), id, "food.cook").unwrap();
+    let mut events = Vec::new();
+    run_until_event(&mut sim, &mut events, |e| {
+        e.agent == id && e.task_id == "food.cook" && matches!(e.kind, TaskEventKind::Finished)
+    });
+    assert_eq!(fridge_qty(&sim), 1);
+}
+
 /// Ohne Vorrat ist Kochen kein Kandidat, weder als Task noch am Herd
 /// (Entwurf 3.1, 5.12).
 #[test]
@@ -1542,6 +1878,44 @@ fn no_cook_candidate_without_pantry() {
         !ids.iter().any(|t| t == "food.cook" || t == "stove.cook"),
         "{ids:?}"
     );
+}
+
+/// Issue #111 (Notiz 0053): Ist der Herd kaputt, isst der Bewohner eine
+/// Zutat kalt und wird davon halb satt. Bei heilem Herd ist das nie Kandidat,
+/// mit einer Zutat in der Tasche auch nicht am Herd selbst; ohne Vorrat gibt
+/// es auch am kaputten Herd nichts.
+#[test]
+fn cold_meal_only_with_a_broken_stove() {
+    let cold = |ids: &[String]| {
+        ids.iter()
+            .any(|t| t == "food.eat_cold" || t == "stove.eat_cold")
+    };
+    let break_stove = |sim: &mut SimWorld| {
+        let stove = sim.world().resource::<crate::objects::ObjectIndex>().0[&COOK_STOVE];
+        sim.world_mut()
+            .get_mut::<ObjectState>(stove)
+            .unwrap()
+            .set_flag("broken", true);
+    };
+    let (mut sim, id, entity) = cook_world(2);
+    assert!(!cold(&candidate_ids(&sim, id)), "Herd heil");
+    break_stove(&mut sim);
+    let ids = candidate_ids(&sim, id);
+    assert!(ids.iter().any(|t| t == "food.eat_cold"), "{ids:?}");
+    assert!(!ids.iter().any(|t| t == "food.cook"), "{ids:?}");
+    begin_candidate_for_test(sim.world_mut(), id, "food.eat_cold").unwrap();
+    let mut events = Vec::new();
+    run_until_event(&mut sim, &mut events, |e| {
+        e.agent == id && e.task_id == "food.eat_cold" && matches!(e.kind, TaskEventKind::Finished)
+    });
+    assert_eq!(fridge_qty(&sim), 1);
+    assert_eq!(consumed_groceries(&sim), 1);
+    let hunger = sim.world().get::<Needs>(entity).unwrap().values["hunger"];
+    assert!((40.0..=50.0).contains(&hunger), "Hunger {hunger}");
+
+    let (mut empty, id, _) = cook_world(0);
+    break_stove(&mut empty);
+    assert!(!cold(&candidate_ids(&empty, id)), "ohne Vorrat");
 }
 
 /// Der Herd verbraucht die in `pantry.take` gebundene Zutat aus der Tasche,
@@ -1623,10 +1997,10 @@ fn bread_is_not_counted_as_pantry() {
     );
 }
 
-/// Der Spieler kocht ohne Zutat über `stove.cook_player`; `stove.cook` ist
-/// nur für NPCs (Entwurf 3.4).
+/// Der Spieler kocht wie ein Bewohner mit einer Zutat: ohne geht es nicht, mit
+/// ihr wird genau eine verbraucht (vorher Entwurf 3.4, `stove.cook_player`).
 #[test]
-fn player_cooks_without_ingredient() {
+fn player_cooks_with_ingredient() {
     use crate::components::PlayerControlled;
     use crate::objects::{InteractionContext, InteractionError};
     let reg = registry();
@@ -1637,6 +2011,10 @@ fn player_cooks_without_ingredient() {
     sim.world_mut().entity_mut(player).insert(PlayerControlled);
     let known = home_known(&sim);
     sim.place_agent(player, living, known);
+    let household = HouseholdId(1);
+    sim.world_mut()
+        .entity_mut(player)
+        .insert(HouseholdMember(household));
     set_needs(&mut sim, player, &[("hunger", 15.0)]);
     let ctx = InteractionContext {
         mode: ExecutionMode::PlayerActive,
@@ -1644,27 +2022,41 @@ fn player_cooks_without_ingredient() {
         is_staff: false,
         from_queue: false,
     };
-    assert_eq!(
+    assert!(matches!(
         sim.start_interaction(player, stove, "stove.cook", ctx),
-        Err(InteractionError::ModeNotAllowed {
-            interaction: "stove.cook".into(),
-            mode: ExecutionMode::PlayerActive,
-        })
-    );
-    sim.start_interaction(player, stove, "stove.cook_player", ctx)
+        Err(InteractionError::Goods(_))
+    ));
+    let groceries = ItemChange::Create {
+        good: "groceries".into(),
+        qty: 2,
+        owner: Some(AccountId::Household(household)),
+        status: ItemStatus::Owned,
+        at: ItemLocation::Carried {
+            agent: AgentId(1),
+            slot: CarrySlot::Bag,
+        },
+        reason: CreateReason::Initial,
+    };
+    let mut items = sim.world_mut().resource_mut::<Items>();
+    items.apply(&[groceries]).unwrap();
+    sim.start_interaction(player, stove, "stove.cook", ctx)
         .unwrap();
     sim.run_until(sim.now() + SimTime::TICKS_PER_HOUR, true);
     let hunger = sim.world().get::<Needs>(player).unwrap().values["hunger"];
     assert!(hunger > 70.0, "Hunger {hunger}");
+    let items = sim.world().resource::<Items>();
     assert_eq!(
-        sim.world().resource::<Items>().counters().consumed.len(),
-        0,
-        "ohne Ware gekocht"
+        items
+            .carried_by(AgentId(1))
+            .map(|(_, i)| i.qty)
+            .sum::<u32>(),
+        1,
+        "genau eine Portion verbraucht"
     );
 }
 
-/// Der Kühlschrank bietet `pantry.take` an (B2), der Herd beide
-/// Kochvarianten.
+/// Der Kühlschrank bietet `pantry.take` an (B2), der Herd
+/// das Kochen mit Zutat.
 #[test]
 fn fridge_offers_pantry_take() {
     let reg = registry();
@@ -1676,7 +2068,7 @@ fn fridge_offers_pantry_take() {
     );
     let stove = &reg.objects["stove"].interactions;
     assert!(stove.iter().any(|i| i == "stove.cook"));
-    assert!(stove.iter().any(|i| i == "stove.cook_player"));
+    assert!(!stove.iter().any(|i| i == "stove.cook_player"));
 }
 
 /// Issue #88: Die vorberechneten Tabellen des `PlaceIndex` liefern dasselbe

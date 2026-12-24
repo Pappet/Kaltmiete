@@ -15,6 +15,9 @@
 #   Kamera: Name, x,y,z,yaw,pitch oder folge:NAME (Vorname_Nachname)
 #   Stockwerk: alle, Zahl oder auto (Stockwerk des verfolgten Bewohners)
 
+# Immer gleich hell: Die Serie prüft Lage und Form, nicht das Tageslicht.
+licht fest
+
 2 02:00    uebersicht            alle  m3_01_nacht.png            # alle im Bett
 2 03:45    folge:Peter_Schwarz   auto  m3_02_schlafzimmer.png     # schläft noch
 2 03:52    folge:Peter_Schwarz   auto  m3_03_bad.png              # duscht

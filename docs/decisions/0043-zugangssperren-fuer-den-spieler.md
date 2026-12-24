@@ -36,6 +36,8 @@ standardmäßig offen. Sperren gibt es nur mit `--locks` oder Taste `K`, fest an
   Uhrzeit betreten dürfte, kommt durch jede Tür hinaus. Ohne sie säße der Spieler im Personalraum der
   Bäckerei fest: Der Weg hinaus führt durch die Backstube, und auch die ist nur
   für Personal. Hinein kommt er mit `K`.
+  Nachtrag #189: Aus Personalräumen lässt inzwischen die Regel selbst hinaus, für
+  alle (Notiz 0028, Punkt 11). An der Tabelle ändert das nichts.
 - In `mini` sperren so höchstens **22 von 60 Türen, alle nur hinein**. Die Tabelle
   aller Türen zu sechs Zeiten ist ein Snapshot des Tests `zugang_spieler`
   (`crates/city_sim/tests/snapshots/`).
@@ -81,7 +83,7 @@ Flächen (`offene_sperren_bitgleich`).
 ### Bild und Bedienung
 
 - Das **Blatt** einer gesperrten Tür öffnet nicht für den Spieler, für Bewohner
-  schon. Die Fläche bleibt dabei stehen.
+  schon, außer für Abgewiesene in LOD 0 (#158, Notiz 0037). Die Fläche bleibt dabei stehen.
 - **Nichts schwingt durch ihn hindurch (vorläufig, Frage 1):** Öffnet ein Bewohner,
   schwingt das Blatt vom Spieler davor weg. Steht es schon auf seiner Seite, etwa
   weil er gerade herausgekommen ist, wartet es, bis er weggeht.

@@ -105,6 +105,8 @@ cargo run --release -p city_view -- --scenario scenarios/mini_7_tage.ron
 | Leertaste | Pause und weiter (kein Intent) |
 | L | Beschriftungen ein- und ausblenden (Bewohner und Möbel), auch Feld und Linie zum Bewohner im Blick (vorläufig, siehe unten) |
 | F | dem Bewohner unter dem Mauszeiger folgen; noch einmal oder neben allen: aufhören |
+| T | Tageslicht oder Arbeitslicht, in beiden Ansichten (siehe „Tageslicht“) |
+| H / F7 | Liste der Tasten / Werte für die Fehlersuche ein- und ausblenden |
 | F1–F6, W A S D Q E | wie oben; beenden auch die Folgekamera |
 
 Beschriftungen sind auch durch Fenster zu lesen, durch Wände nicht (Issue #126).
@@ -129,20 +131,37 @@ liegt auf ihm; Zeigen allein ändert daran nichts. `F` senkte früher den Schnit
 das macht jetzt `V`. Vorläufig, Fragen an Peter: `V` als Ersatz, die 2 s und ob
 das Zeigen am Touchpad gut genug geht.
 
-Das Overlay oben links zeigt Wochentag, Uhrzeit, Zeitfaktor, Schnitt,
-sichtbare Bewohner, unterwegs, in der Außenwelt und Tick, dazu „LOD 0: n“,
-sobald Bewohner echte Wege gehen. Das tun sie bei 1× dort, wo der Beobachter
-hinsieht oder wen er verfolgt, und um den Spieler (Notiz 0040). Max rechnet
-je Frame höchstens 8 ms; nach einem Hänger werden mehr Ticks als 4 s
-Echtzeit beim gewählten Zeitfaktor je Frame verworfen.
+**Anzeige:** Jede Ecke hat ihre Aufgabe, damit nichts übereinanderliegt.
 
-Die zweite Zeile nennt die Bildrate der letzten zehn Sekunden: „FPS 143,
-1-%-Tief 97 (10 s)“, also das Mittel und das Mittel der langsamsten 1 % aller
-Bilder, wie bei `--messen`. Sie wechselt zweimal je Sekunde. Dahinter stehen
-Festhänger, sobald es welche gibt: „Festhänger 2 · zuletzt Mira Yılmaz in Bäckerei
-EG, Mo 07:12“. Das sind Bewohner in LOD 0, die durch eine Wand gingen, versetzt
-wurden oder viel zu spät ankamen (Notiz 0042), gezählt seit dem Programmstart. In
-Aufnahmen fehlt diese Zeile.
+| Platz | Inhalt |
+| --- | --- |
+| oben links | Wochentag und Uhrzeit, darunter der Zeitfaktor, im Beobachter der Schnitt |
+| oben Mitte | Kompass |
+| oben rechts | Werte für die Fehlersuche, mit `F7` auf und zu, anfangs zu |
+| unten links | drei Tasten; `H` öffnet und schließt die Liste (ohne die Prüftasten `N`, `G` und `X`) |
+| unten rechts | Bewohner im Blick (siehe unten) |
+
+**Werte (`F7`):** Bildrate der letzten zehn Sekunden als Mittel und 1-%-Tief (Mittel
+der langsamsten 1 % aller Bilder, wie bei `--messen`), zweimal je Sekunde neu;
+sichtbare Bewohner, unterwegs, in der Außenwelt; „LOD 0: n“ für Bewohner auf echten
+Wegen; Tick. Echte Wege gehen sie bei 1× dort, wo der Beobachter hinsieht oder wen er
+verfolgt, und um den Spieler (Notiz 0040). Max rechnet je Frame höchstens 8 ms; nach
+einem Hänger werden mehr Ticks als 4 s Echtzeit beim gewählten Zeitfaktor je Frame
+verworfen.
+
+**Festhänger** sind Bewohner in LOD 0, die durch eine Wand gingen, versetzt wurden
+oder viel zu spät ankamen (Notiz 0042), gezählt seit dem Programmstart. Sobald es
+welche gibt, steht ihre Zahl auch bei geschlossenem Feld unter der Uhr:
+„Festhänger 2 (F7)“. Das Feld nennt dazu den letzten: „zuletzt Mira Yılmaz in Bäckerei
+EG, Mo 07:12“.
+
+Aufnahmen zeigen das Wertefeld immer, aber ohne Bildrate und Festhänger, und keine
+Tasten.
+
+**Kompass:** Er zeigt in beiden Ansichten und in Aufnahmen, wohin die Kamera blickt,
+als Streifen mit den acht Himmelsrichtungen und darunter in Worten, etwa „NO 43°“.
+Norden ist −Z: Von der Hauptstraße aus liegen die Häuser A bis C im Norden,
+Bäckerei und Kiosk im Süden.
 
 **Bewohner im Blick:** Wer unter dem Mauszeiger steht oder in First-Person im
 Fadenkreuz, den beschreibt ein Feld unten rechts; sonst gilt es dem Verfolgten.
@@ -184,7 +203,7 @@ unter Lavapipe etwa 22 s. Exit-Code 3, wenn ein Bild fehlt oder fast nur
 Himmel zeigt oder der Bewohner hinter `folge:` zur Aufnahme unsichtbar ist
 (Außenwelt, Tram), Exit-Code 2 bei Fehlern in der Datei. Die Uhr steht
 während der Aufnahme: Vor jedem Bild rechnet die Simulation bis zur Zeit
-der Zeile, die Wanduhr spielt keine Rolle. Das Overlay zeigt dann die Zeit
+der Zeile, die Wanduhr spielt keine Rolle. Die Uhr zeigt dann die Zeit
 mit Sekunden. `--day`, `--at`, `--tick` und `--scale` gelten mit `--shots`
 nicht und werden abgelehnt.
 
@@ -193,6 +212,10 @@ Die Zeile `lod0 NAME` hebt einen Bewohner für die ganze Serie in LOD 0
 braucht das Feature `lod0-hook`, sonst endet die Serie mit Exit-Code 2. Ging
 ein Körper eine Ersatzstrecke oder wurde er umgesetzt, endet sie mit
 Exit-Code 3.
+
+Die Zeile `licht fest` zeigt die ganze Serie im Arbeitslicht, `licht tag` oder keine
+Zeile im Licht der Uhr. Die Option `--licht` geht vor.
+
 „Bäcker-Morgen“ in LOD 0 (`shots/m3-lod0.txt`, 20 Bilder):
 
 ```bash
@@ -221,10 +244,10 @@ cargo run --release -p city_view -- --fp --day 2 --at 07:00      # Bäckerei hat
 | Tab | zum Spieler (dort, wo er zuletzt stand; der Takt geht auf 1×) | zurück zur alten Kamera mit Schnitt, Decken, Möbeln und Folgeziel; der Takt bleibt |
 | Maus | mit rechter Taste umsehen | umsehen; nach `Esc` mit rechter Taste |
 | Pfeiltasten | umsehen | umsehen, auch im Gehen und bei freier Maus; der Zeitraffer läuft weiter |
-| W A S D | waagerecht über das Viertel | gehen (1,5 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
+| W A S D | waagerecht über das Viertel | gehen (1,875 m/s, mit `--x1` nach Stufe); schneller als 1× geht ein neuer Druck auf 1× zurück |
 | Umschalt | schneller fliegen | rennen (doppelt so schnell) |
 | Esc / Linksklick | – | Maus freigeben / wieder fangen; ohne Fokus ist sie immer frei |
-| 1–5, Leertaste, L, N, G | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
+| 1–5, Leertaste, L, T, N, G, H, F7 | wie oben | wie im Beobachter; bei Zeitraffer und Pause steht der Spieler, umsehen geht |
 | X (nur mit `--x1`) | nächste Stufe für 1× | wie im Beobachter |
 | K | – | Zugangssperren an und aus |
 | Q E, Mausrad, F1–F6, Bild↑/↓ (V R), F, C, M | wie oben | ohne Wirkung: Stockwerke, Decken und Möbel sind immer da, wie ihre Kollider |
@@ -293,7 +316,7 @@ cargo run --release -p city_headless -- --replay 'replays/gate.jsonl'
   `git rev-parse --short HEAD` mit notieren.
 - Fenster schließen oder Strg+C beenden die Aufnahme vollständig (Strg+C mit
   Exit-Code 1). Nach `kill` oder einem Absturz reicht die Datei bis zum letzten
-  regelmäßigen Hash, bei 1× fehlen höchstens 50 s (mit `--x1 20` 60 s).
+  regelmäßigen Hash, bei 1× fehlen höchstens 40 s (mit `--x1 20` 60 s).
 - Eine vorhandene Datei bleibt unberührt, der Start endet dann mit Exit-Code 2.
   Kommt das Fenster gar nicht erst auf, bleibt eine kurze Datei liegen: löschen
   oder einen anderen Namen nehmen.
@@ -303,12 +326,13 @@ cargo run --release -p city_headless -- --replay 'replays/gate.jsonl'
 
 ## `city_view`: Tempo vergleichen (`--x1`)
 
-Für die Entscheidung über den Zeitfaktor bei 1× (Notiz 0038). `--x1 20`, `24`
+Peter hat am 2026-12-23 vorerst 1:15 gewählt (Notiz 0038), das gilt auch ohne
+`--x1`. Der Vergleich bleibt, bis die Figuren Animationen haben. `--x1 20`, `24`
 oder `30` stellt 1:10, 1:12 oder 1:15 ein, die Taste `X` schaltet unterwegs zur
-nächsten Stufe. Bewohner und Spieler gehen dann 1,25, 1,5 oder 1,875 m/s. Das
-Overlay nennt die Stufe: „1× = 1:10, 1,25 m/s“. Ohne `--x1` tut `X` nichts.
+nächsten Stufe. Bewohner und Spieler gehen dann 1,25, 1,5 oder 1,875 m/s. Unter
+der Uhr steht die Stufe: „1× = 1:10, 1,25 m/s“. Ohne `--x1` tut `X` nichts.
 In der Pause und bei 5× bis Max wirkt `X` auch, aber erst, wenn 1× wieder läuft.
-Bei 5× bis Max nennt nur das Log die neue Stufe, das Overlay nicht.
+Bei 5× bis Max nennt nur das Log die neue Stufe, die Anzeige nicht.
 `--x1` gilt nicht mit `--headless`, `--screenshot` und `--shots`, wohl aber mit
 `--record`.
 
@@ -325,13 +349,13 @@ Haus A.
 | 07:40–07:40:50 | Monika bezahlt |
 | 07:41:40–07:49 | Anna kommt aus Haus A und geht auf dem Gehweg gegenüber nach links zur Haltestelle |
 
-**1. Dreimal dieselbe Szene,** bis Monika bezahlt hat (47, 39 und 31 s):
+**1. Dreimal dieselbe Szene,** bis Monika bezahlt hat (31, 39 und 47 s):
 
 ```bash
 cargo build --release -p city_view
-cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 24   # zuerst das Bekannte
+cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 30   # zuerst das Bekannte
+cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 24
 cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 20
-cargo run --release -p city_view -- --fp --day 2 --at 07:33 --x1 30
 ```
 
 Weg: von der Wohnungstür wegdrehen, durch den Flur zur Haustür (die Treppe
@@ -355,13 +379,35 @@ Worauf achten:
 - **Drinnen:** Trifft man bei 1:15 Türen und Treppen noch, auch rennend? Rennend
   rutscht man dort weiter, bis man steht: rund 0,6 m statt 0,4 m bei 1:12. Das
   liegt am eigenen Tempo, nicht an der Uhr (Notiz 0038, Frage 1).
-- **Nur rechenbar:** Der Spieltag dauert 2,4, 2,0 oder 1,6 Stunden.
+- **Nur rechenbar:** Der Spieltag dauert bei 1:10, 1:12 und 1:15 2,4, 2,0 und 1,6 Stunden.
 
 Der Vergleich braucht eine flüssige Anzeige: Unter 4 Bildern je Sekunde bleibt
 der Spieler hinter der Uhr und den Bewohnern zurück.
 
 Beim Betreten der Bäckerei können Untätige bis zu 1 m zur Seite rücken. Das
 liegt an ihrem Abstand in LOD 0 (Notiz 0042), nicht an der Stufe.
+
+## `city_view`: Tageslicht (ab 3.11)
+
+Sonne, Himmel und Raumlicht folgen der Uhr (Notiz 0044): Aufgang 07:43, Untergang
+16:17, dunkel von 17:00 bis 07:00. In Räumen brennt Licht, wenn jemand wach darin ist
+und zu wenig Tageslicht hereinkommt, in Läden zu den Öffnungszeiten. In First-Person
+macht auch der Spieler Licht, im Beobachter nicht.
+
+- **`--licht fest`** oder Taste **`T`**: Arbeitslicht, zu jeder Uhrzeit gleich hell wie
+  vor dem Tageslicht. `T` schaltet auch zurück. Standard ist `--licht tag`.
+- Das Spiel beginnt um 03:30, also im Dunkeln.
+- Bei laufendem „Max“ steht immer das Arbeitslicht, sonst blitzte das Bild im Takt der
+  Tage.
+- `--no-shadows` passt nur zu `--licht fest`: Bei Tag schiene die Sonne sonst durch
+  die Wände.
+
+Die Serie „Tageslicht“ (`shots/licht.txt`, 19 Bilder von 07:30 bis 23:30):
+
+```bash
+VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  cargo run -p city_view -- --headless --shots crates/city_view/shots/licht.txt --out bilder/
+```
 
 ## `city_view`: Bildrate messen (`--messen`)
 
@@ -387,6 +433,11 @@ gesperrte Szene wäre ungültig. Dann starten und nichts mehr anfassen.
 | Übersicht | 07:00 | Max | ja |
 | Übersicht, alle Bewohner in LOD 0 | 07:00 | 1× | nein, zur Information |
 
+- **Licht:** Alle fünf Szenen laufen mit festem Licht, damit Messungen vergleichbar
+  bleiben. `--messen licht` (oder `--messen 60 licht`) misst danach sechs weitere:
+  Übersicht 12:00, Übersicht 08:00 und Treppenhaus 08:00 in First-Person, je mit
+  Tageslicht und mit festem Licht, zusammen etwa zwölf Minuten. Sie zählen nicht fürs
+  Gate. Der Kopf der Tabelle nennt das Licht.
 - **Ziel:** 1-%-Tief mindestens 55 FPS in den vier Gate-Szenen. Das 1-%-Tief ist
   das Mittel der langsamsten 1 % aller Bilder.
 - **Bedingungen:** Release, mindestens 1920 × 1080, MSAA 4, Schatten, volle 60 s.

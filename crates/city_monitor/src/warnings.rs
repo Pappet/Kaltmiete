@@ -278,7 +278,12 @@ pub fn conditions(sim: &SimWorld, history: &History) -> BTreeMap<WarningKey, Con
     };
     // Nur lebende Bewohner: Wer wegzieht, hinterlässt in der Aufzeichnung
     // einen Task ohne Ende.
+    let player = sim.player();
     for &id in sim.world().resource::<AgentIndex>().0.keys() {
+        // Der Spieler zählt nicht als Bewohner; um ihn kümmert sich niemand.
+        if player == Some(id) {
+            continue;
+        }
         let Some(agent) = history.agents.get(&id) else {
             continue;
         };

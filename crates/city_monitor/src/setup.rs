@@ -72,7 +72,7 @@ pub fn start_tab(tab: Option<Tab>, unit: Option<&UnitRef>) -> Tab {
 /// Intents bleibt alles in LOD 2.
 ///
 /// # Errors
-/// Unbekanntes Viertel, oder Intents zusammen mit Kopien des Viertels: Die
+/// Unbekanntes Viertel, ein Spieler ohne Wohnung, oder Intents zusammen mit Kopien des Viertels: Die
 /// Navigation gilt für genau eines.
 pub fn build_world(registry: &Registry, scenario: &ScenarioDef) -> Result<SimWorld, String> {
     let mut sim = SimWorld::new(scenario.seed, registry);
@@ -80,6 +80,10 @@ pub fn build_world(registry: &Registry, scenario: &ScenarioDef) -> Result<SimWor
     for district in &districts {
         sim.populate_district(registry, district)
             .map_err(|e| format!("Viertel `{district}`: {e}"))?;
+    }
+    if let Some(player) = &scenario.player {
+        sim.spawn_player(registry, &scenario.district, player)
+            .map_err(|e| format!("Spieler: {e}"))?;
     }
     if scenario.intents.is_empty() {
         return Ok(sim);

@@ -13,6 +13,9 @@
 # Bäckerei x 0–8, z 13–20; Kiosk x 15–22, z 13–19; Haltestelle x 44–66,
 # z 10–13 (Kante zur Straße im Norden).
 
+# Immer gleich hell: Die Serie prüft Lage und Form, nicht das Tageslicht.
+licht fest
+
 2 03:30    uebersicht               alle  moebel_01_uebersicht.png    # ganzes Viertel
 2 03:30    haus_a                   0     moebel_02_haus_a_eg.png     # Haus A bis EG
 2 03:30    haus_a                   1     moebel_03_haus_a_1og.png    # bis 1. OG

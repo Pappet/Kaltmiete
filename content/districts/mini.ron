@@ -1197,6 +1197,10 @@ DistrictDef(
             kind: "craft_shop",
             objects: [
                 PlacedObjectDef(id: "craft_bench_1", object_type: "craft_bench"),
+                // Wie im Kiosk (Notiz 0039): Ohne sie fährt er in der Schicht
+                // zum Trinken und zur Toilette nach Hause (Issue #191).
+                PlacedObjectDef(id: "craft_faucet", object_type: "faucet"),
+                PlacedObjectDef(id: "craft_toilet", object_type: "toilet"),
             ],
         ),
     ],

@@ -36,7 +36,8 @@ fn meters(mm: i32) -> String {
 }
 
 /// Jedes Objekt an einem Ort mit Rechteck hat genau eine Pose; die Objekte
-/// der Außenwelt (12 Arbeitsplätze, 1 Werkbank) haben keine.
+/// der Außenwelt (12 Arbeitsplätze; Werkbank, Hahn und Toilette der Werkstatt)
+/// haben keine.
 #[test]
 fn every_object_with_rect_has_one_pose() {
     let reg = registry();
@@ -51,9 +52,9 @@ fn every_object_with_rect_has_one_pose() {
         .filter(|o| !keys.contains(o.key.as_str()))
         .map(|o| o.key.as_str())
         .collect();
-    assert_eq!(total, 201);
+    assert_eq!(total, 203);
     assert_eq!(furn.placements.len(), 188);
-    assert_eq!(abstract_places.len(), 13, "{abstract_places:?}");
+    assert_eq!(abstract_places.len(), 15, "{abstract_places:?}");
     for key in abstract_places {
         let obj = layout
             .placed_objects()

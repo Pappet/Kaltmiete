@@ -30,6 +30,8 @@ mod bridge;
 mod camera;
 mod capture;
 mod colliders;
+mod compass;
+mod daylight;
 mod doors;
 mod focus;
 mod frames;
@@ -40,6 +42,7 @@ mod hud;
 mod inspect;
 mod intent_log;
 mod keys;
+mod light;
 mod locks;
 mod measure;
 mod player;
@@ -58,7 +61,7 @@ use std::{
 use bevy::{
     app::ScheduleRunnerPlugin,
     camera::RenderTarget,
-    light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap},
+    light::DirectionalLightShadowMap,
     prelude::*,
     render::{RenderPlugin, render_resource::TextureFormat},
     time::TimeUpdateStrategy,
@@ -78,9 +81,6 @@ use camera::{CamPoint, CamSpec, Follow};
 use capture::{CapturePlugin, CaptureRequest, OffscreenTarget, Shot, ShotCam};
 use measure::run::MeasurePlugin;
 use recorder::{Recorder, RecorderPlugin};
-
-/// Himmel: hell, damit Kanten der Häuser vor ihm gut zu sehen sind.
-const SKY: Color = Color::srgb(0.70, 0.80, 0.90);
 
 /// Startparameter für `setup`.
 #[derive(Resource)]
@@ -108,7 +108,7 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld, ScenarioDef),
     let dir = content_dir(args);
     let mut registry = Registry::load_dir(&dir)
         .map_err(|e| format!("Content-Fehler in {}: {e}", dir.display()))?;
-    let scenario = match &args.scenario {
+    let mut scenario = match &args.scenario {
         Some(path) => ScenarioDef::load(path)
             .map_err(|e| format!("Szenario-Fehler in {}: {e}", path.display()))?,
         None => ScenarioDef::ad_hoc("mini", 1, 1),
@@ -116,6 +116,11 @@ fn load(args: &Args, start: SimTime) -> Result<(Content, SimWorld, ScenarioDef),
     scenario
         .apply(&mut registry)
         .map_err(|e| format!("Szenario-Fehler: {e}"))?;
+    // Die Ansicht kennt den Spieler-Agenten noch nicht (Notiz 0050). Er darf
+    // dann auch nicht im Kopf einer Aufnahme stehen.
+    if scenario.player.take().is_some() {
+        eprintln!("Den Spieler des Szenarios wendet die Ansicht nicht an");
+    }
     let district = scenario.district.clone();
     let missing = || format!("Viertel `{district}` fehlt im Content");
     let layout = SceneLayout::from_registry(&registry, &district).ok_or_else(missing)?;
@@ -424,7 +429,6 @@ fn main() -> ExitCode {
             min_frames: args.frames,
             started: std::time::Instant::now(),
             covers: args.covers,
-            sky: SKY,
         }));
     }
     if let Some(recorder) = recorder {
@@ -433,21 +437,17 @@ fn main() -> ExitCode {
     if let Some(plugin) = measuring {
         app.add_plugins(plugin);
     }
-    app.insert_resource(ColliderGizmos { on: args.colliders })
+    let light = series.as_ref().and_then(|s| s.light);
+    app.insert_resource(daylight::LightMode::at_start(args.light, light))
+        .insert_resource(ColliderGizmos { on: args.colliders })
         .insert_resource(furniture::FurnitureView {
             furniture: args.furniture,
             slots: args.slots,
         })
         .add_plugins((CityPhysicsPlugin, CityPhysicsDebugPlugin))
-        .insert_resource(ClearColor(SKY))
         // 2048 statt 4096, mit Blick auf 60 FPS auf der integrierten
         // Radeon 890M; für die Graubox reicht die Auflösung.
         .insert_resource(DirectionalLightShadowMap { size: 2048 })
-        .insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.85, 0.90, 1.0),
-            brightness: 500.0,
-            ..default()
-        })
         .insert_resource(Sim(sim))
         .insert_resource(locks::Locks::new(args.locks, &content))
         .insert_resource(content)
@@ -457,8 +457,10 @@ fn main() -> ExitCode {
         .add_plugins((BridgePlugin, agents::AgentsPlugin, hud::HudPlugin))
         .add_plugins((
             keys::KeysPlugin,
+            compass::CompassPlugin,
             focus::FocusPlugin,
             aim::AimPlugin,
+            daylight::DaylightPlugin,
             doors::DoorsPlugin,
             inspect::InspectPlugin(inspect::InspectRules {
                 captures: args.info,
@@ -476,6 +478,7 @@ fn main() -> ExitCode {
             (
                 setup,
                 hud::spawn,
+                compass::spawn,
                 furniture::spawn,
                 aim::spawn,
                 inspect::spawn,
@@ -544,6 +547,9 @@ fn setup(
     };
     colliders::spawn_all(&mut commands, &gb, &furnishing);
     commands.insert_resource(furniture::Furniture(furnishing));
+    let (spaces, _) = city_graybox::spaces(def, layout);
+    let rooms = city_graybox::room_daylight(&spaces, &gb.windows);
+    let light = light::LightMap::new(&mut images, rooms.iter().map(|r| r.place));
     let cut = graybox::spawn(
         &mut commands,
         &mut meshes,
@@ -556,41 +562,22 @@ fn setup(
             covers: start.args.covers,
             levels: Vec::new(),
         },
+        Some(&light),
     );
     let doors = doors::Doors::new(def, layout, &gb);
-    doors::spawn(&mut commands, &mut meshes, &mut materials, doors, &cut);
+    doors::spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        doors,
+        &cut,
+        &light,
+    );
     commands.insert_resource(cut);
+    commands.insert_resource(light);
+    commands.insert_resource(daylight::Rooms(rooms));
 
-    // Sonne steil aus Westsüdwest, nicht achsparallel, damit Wände beider
-    // Richtungen verschieden hell sind und Schatten in die Räume fallen.
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 4_000.0,
-            shadow_maps_enabled: start.args.shadows,
-            ..default()
-        },
-        Transform::from_xyz(-28.0, 80.0, 18.0).looking_at(Vec3::new(0.0, 0.0, 0.0), Vec3::Y),
-        // Das ganze Viertel (etwa 66 × 46 m) liegt aus jedem Kamerapunkt
-        // innerhalb von 180 m; zwei Stufen reichen.
-        CascadeShadowConfigBuilder {
-            num_cascades: 2,
-            minimum_distance: 0.5,
-            first_cascade_far_bound: 60.0,
-            maximum_distance: 180.0,
-            ..default()
-        }
-        .build(),
-    ));
-    // Schwaches Gegenlicht aus Nordost ohne Schatten, damit Nordwände
-    // (Hofseite, Südseite der Straße) nicht nur vom Umgebungslicht leben.
-    commands.spawn((
-        DirectionalLight {
-            illuminance: 1_200.0,
-            shadow_maps_enabled: false,
-            ..default()
-        },
-        Transform::from_xyz(20.0, 30.0, -40.0).looking_at(Vec3::ZERO, Vec3::Y),
-    ));
+    daylight::spawn(&mut commands, start.args.shadows);
 
     let msaa = match start.args.msaa {
         1 => Msaa::Off,

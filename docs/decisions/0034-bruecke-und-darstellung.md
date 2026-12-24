@@ -35,24 +35,24 @@ und `--tick` setzen eine andere Startzeit.
 2. Ganzzahliger Akku in Nanosekunden mal Ticks je Sekunde (u128):
    `acc += dt_ns × ticks_per_real_second`, `n = acc / 10⁹`, Rest bleibt
    stehen. So ist die Tickzahl exakt nachrechenbar (600 Frames à
-   16 666 667 ns ergeben genau 240 Ticks bei 1×); ein f64-Akku könnte über
+   16 666 667 ns ergeben genau 300 Ticks bei 1×); ein f64-Akku könnte über
    lange Läufe durch Rundung driften.
 3. `run_until(now + n, true)`; der Rest `acc / 10⁹` ist der Anteil für die
    Darstellung (`scene_time = now − 1 + Anteil`).
 4. „Max“ (`TimeScale::Headless`) rechnet in Stücken von 600 Ticks
    (5 Spielminuten), bis 8 ms Wanduhr je Frame verbraucht sind.
 5. Höchstens `4 × ticks_per_real_second` Ticks je Frame (4 s Echtzeit,
-   bei 1× also 96 Ticks); der Überschuss nach einem Hänger wird verworfen
+   bei 1× also 120 Ticks); der Überschuss nach einem Hänger wird verworfen
    und gezählt.
 
 **Abweichung vom Projektplan:** Der Takt läuft in `Update`, nicht im
 `FixedUpdate`. Die Tickzahl folgt aus Wanduhr und Zeitfaktor;
-`FixedUpdate` bräuchte je Stufe einen eigenen Takt (24 Hz bei 1×, 2880 Hz
+`FixedUpdate` bräuchte je Stufe einen eigenen Takt (30 Hz bei 1×, 3600 Hz
 bei 120×). Für das Ergebnis sollte das gleich sein, weil der Zustand nur von
 Ticks und Intents abhängt. Geprüft ist die Brücke selbst, nicht der
 Vergleich mit `FixedUpdate`: `bridge_ticks_match_headless` fährt sie mit
-fester Schrittweite durch Max, 1×, 5×, 20× und Pause, erwartet genau 48,
-240 und 960 Ticks je 120 Frames und bei Max Vielfache von 600 Ticks je
+fester Schrittweite durch Max, 1×, 5×, 20× und Pause, erwartet genau 60,
+300 und 1200 Ticks je 120 Frames und bei Max Vielfache von 600 Ticks je
 Frame, merkt sich vor jedem Wechsel selbst den Tick und spielt diese Liste
 in einer zweiten `SimWorld` mit einem `run_until` nach; beide Hashes sind
 gleich. Damit ändert die Stückelung der Ticks auf Frames nichts, und jeder
@@ -145,12 +145,11 @@ auch im Aufnahme-Bild erscheinen; kein egui im Spiel. Beschriftung
 „Vorname · Tätigkeit“ (bei doppeltem Vornamen „Peter S.“) bis 40 m Abstand
 (statt 30 m, damit die Übersicht über die Straße noch Namen zeigt), verdeckt durch die gezeigten Graubox-Teile
 (Strahl zum Kopf gegen die Boxen), sich überlappende Schilder stapeln nach
-oben. Das Overlay oben links zeigt Wochentag, Uhrzeit, Zeitfaktor, Schnitt,
-Zähler (sichtbar, unterwegs, Außenwelt) und Tick; „sichtbar“ zählt
-alle Kapseln im Viertel, auch die über dem Schnitt. Darunter steht die Bildrate
-der letzten zehn Sekunden (seit #124 in einer zweiten Zeile, siehe
-`docs/compat.md`). Im Aufnahme-Modus steht
-die Uhr mit Sekunden im Overlay, die zweite Zeile fehlt. Schrift ist Hack aus
+oben. Oben links stehen Wochentag, Uhrzeit, Zeitfaktor und Schnitt, oben rechts
+auf Tastendruck Bildrate, Zähler (sichtbar, unterwegs, Außenwelt) und Tick;
+„sichtbar“ zählt alle Kapseln im Viertel, auch die über dem Schnitt. Aufteilung
+und Tasten: `docs/compat.md`, „Anzeige“. Im Aufnahme-Modus zeigt die Uhr
+Sekunden, die Bildrate fehlt. Schrift ist Hack aus
 `epaint_default_fonts` (schon im Lockfile über egui), weil die eingebaute
 Schrift von Bevy nur ASCII kann.
 
@@ -168,8 +167,8 @@ Aufnahme unsichtbar ist (Außenwelt, Tram; die Kamera bliebe stehen).
 endet mit einer Flug- oder Kamerapunkt-Taste.
 
 **Sonnenbahn und Raumlicht** (Nachtrag 2026-12-23, Issue #126,
-`city_scene::light`): Regeln in ganzen Zahlen, noch ohne Wirkung im Bild. Die
-Simulation liest sie nicht.
+`city_scene::light`): Regeln in ganzen Zahlen; wie sie ins Bild kommen,
+steht in Notiz 0044. Die Simulation liest sie nicht.
 
 - `sky` gibt zu jeder Uhrzeit Helligkeit draußen, Höhe und Richtung der Sonne
   aus einer festen Tabelle, jeden Tag gleich: Mitte November auf 52,5° Nord,

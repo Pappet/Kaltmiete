@@ -8,7 +8,7 @@ use crate::history::{
 use crate::setup::build_world;
 use crate::views::agent_name;
 use crate::warnings::*;
-use city_content::{ObjectOverride, Registry, ScenarioDef};
+use city_content::{ObjectOverride, PlayerStartDef, Registry, ScenarioDef};
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use city_sim::craft::CRAFT_JOB_TASK;
 use city_sim::maintenance::{Defect, DefectId, DefectReport, FailureOrigin, UnitKey};
@@ -614,6 +614,26 @@ fn removed_agent_does_not_warn() {
         warnings.iter().all(|r| r.subject != subject),
         "{warnings:#?}"
     );
+}
+
+/// Der Spieler zählt nicht als Bewohner: Tut er nichts, sind seine Bedürfnisse
+/// lange kritisch, und niemand wird gewarnt. Der Lauf bleibt unverändert.
+#[test]
+fn player_does_not_warn() {
+    let mut registry = registry();
+    let mut scenario = ScenarioDef::ad_hoc("mini", 1, 2);
+    scenario.player = Some(PlayerStartDef::default());
+    scenario.apply(&mut registry).unwrap();
+    let mut sim = build_world(&registry, &scenario).unwrap();
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, at(1, 6, 0));
+    let player = sim.player().unwrap();
+    let needs = &history.agents[&player].needs;
+    assert!(critical_since(needs, "thirst").is_some());
+    assert_eq!(rows(&sim, &registry, &history), []);
+    let mut plain = build_world(&registry, &scenario).unwrap();
+    plain.run_until(at(1, 6, 0), true);
+    assert_eq!(sim.state_hash(), plain.state_hash());
 }
 
 /// Im normalen Viertel ist acht Tage lang nichts zu warnen, auch nicht am

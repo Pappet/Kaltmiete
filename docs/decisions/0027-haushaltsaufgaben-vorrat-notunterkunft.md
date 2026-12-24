@@ -481,7 +481,7 @@ Release-Test braucht 17 s für die Seeds 1–3, weil jeder Seed zweimal läuft.
   erlaubt zu trennen.
 - **#54** setzt nur das Flag `broken`. `water` in `shelter_bath.stay` und
   `shelter_dorm.pass` ist eine Content-Änderung in `mini.ron`.
-- **`stove.cook_player`** fällt mit 4.1 weg.
+- **`stove.cook_player`** fällt mit 4.1 weg. Erledigt mit Notiz 0050.
 - **2.9** muss die Tafel-Schwelle gegen die Miete prüfen.
 - **Monitor:** Vorrat je Haushalt, Status der Haushaltsaufgabe, Bezieher,
   Tafel-Ausgaben und `home_lacking` werden noch nicht angezeigt.

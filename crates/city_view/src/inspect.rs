@@ -20,7 +20,7 @@ use crate::bridge::{Clockwork, Content, CurrentScene, Sim};
 use crate::camera::{FlyCam, Follow, ViewWindow};
 use crate::doors::Doors;
 use crate::graybox::{Occluders, ViewCut};
-use crate::hud::{HudRoot, LABEL_SIZE, Labels, TEXT_BACKGROUND};
+use crate::hud::{HELP_WIDTH, HudRoot, LABEL_SIZE, Labels, MARGIN, TEXT_BACKGROUND};
 use crate::keys::KeySet;
 use crate::player::ViewMode;
 
@@ -35,7 +35,7 @@ const TOLERANCE: f32 = 0.01;
 /// (Sekunden Echtzeit): Zeit genug für `F`, aber kein vergessener Zeiger.
 const CURSOR_COUNTS: f32 = 2.0;
 
-/// Wen das Overlay beschreibt.
+/// Wen das Feld unten rechts beschreibt.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Inspected {
     pub agent: Option<AgentId>,
@@ -193,9 +193,18 @@ fn select(
     });
 }
 
-/// Startup (nach `hud::spawn`): das leere Feld, über der Hilfezeile.
+/// Startup (nach `hud::spawn`): das leere Feld unten rechts.
 pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
-    commands.spawn((
+    // Rechts neben der offenen Tastenliste; in schmalen Fenstern bricht der Text um.
+    let row = Node {
+        position_type: PositionType::Absolute,
+        left: px(2.0 * MARGIN + HELP_WIDTH),
+        right: px(MARGIN),
+        bottom: px(MARGIN),
+        justify_content: JustifyContent::FlexEnd,
+        ..default()
+    };
+    commands.spawn((row, ChildOf(root.0))).with_child((
         AgentField,
         Text::new(""),
         TextFont {
@@ -205,16 +214,12 @@ pub fn spawn(mut commands: Commands, root: Res<HudRoot>, labels: Res<Labels>) {
         },
         TextColor(Color::WHITE),
         Node {
-            position_type: PositionType::Absolute,
-            right: px(8),
-            bottom: px(40),
             padding: UiRect::axes(px(8), px(4)),
             ..default()
         },
         BackgroundColor(TEXT_BACKGROUND),
         GlobalZIndex(10),
         Visibility::Hidden,
-        ChildOf(root.0),
     ));
 }
 
@@ -254,8 +259,8 @@ const LINE_WIDTH: f32 = 3.0;
 const LINE_HEIGHT: f32 = 0.1;
 /// So viele Frames lang wird am Anfang eine unsichtbare Linie gezeichnet. Damit
 /// entsteht die Pipeline beim Start und nicht, wenn der erste Weg erscheint, in
-/// einer Messung also vor dem Messfenster.
-const WARM_UP_FRAMES: u32 = 60;
+/// einer Messung also vor dem Messfenster. So hält es auch die Sonne mit ihren Schatten.
+pub const WARM_UP_FRAMES: u32 = 60;
 
 /// Zeichnet den Weg. Eigenes Plugin, denn es braucht Bevys Gizmos.
 pub struct PathPlugin;

@@ -797,6 +797,7 @@ mod tests {
                 covers: true,
                 levels: Vec::new(),
             },
+            None,
         );
         world.flush();
         (world.remove_resource().unwrap(), cut)
@@ -852,6 +853,7 @@ mod tests {
         let with = |size| {
             let measure = Measure {
                 seconds: 60,
+                daylight: false,
                 size,
                 scene: None,
             };
@@ -876,6 +878,7 @@ mod tests {
         use city_sim::scheduler::AgentIndex;
         let measure = Measure {
             seconds: 1,
+            daylight: false,
             size: None,
             scene: Some((&SCENES[4], PathBuf::new())),
         };
@@ -915,6 +918,7 @@ mod tests {
             .add_plugins(MeasurePlugin {
                 measure: Measure {
                     seconds: 1,
+                    daylight: false,
                     size: Some(SIZE),
                     scene: Some((&SCENES[0], out.clone())),
                 },

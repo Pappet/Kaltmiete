@@ -102,7 +102,8 @@ Stellen nachgezogen werden.
    niemand wohnt oder arbeitet, meldet niemand: Dort endet die Warnung nie, und
    der Zähler in der Kopfzeile bleibt an. In `mini` traf das in 6 von 8 Läufen
    über 56 Tage den Heizkörper der leeren Wohnung `a_flat_2`, frühestens an
-   Tag 27. Der Warntext sagt dann „niemand kann melden“.
+   Tag 27. Der Warntext sagt dann „niemand kann melden“. Wohnt dort der
+   Spieler, steht „nicht gemeldet“: Er meldet erst mit dem Overlay (4.3).
 2. **Welche Tasks dürfen länger als eine Stunde dauern?** *Vorläufig, Frage an
    Peter:* Schlaf und Arbeit; der Weg zählt nicht mit.
 3. **Ab wann ist ein Bedürfnis dauerhaft kritisch?** *Vorläufig, Frage an
@@ -141,6 +142,7 @@ Stellen nachgezogen werden.
   - #56: Zufriedenheit am Kopf der Einheit;
   - #57: Filter der Bewohnerliste, Verlauf neben den Bedürfnissen, Erkältung in
     der Kette.
-- Der Spieler zählt nicht als Bewohner. Sobald er im Monitor vorkommt, muss
-  `conditions` ihn auslassen, sonst warnen seine Bedürfnisse.
+- Der Spieler zählt nicht als Bewohner: `conditions` lässt ihn aus, sonst
+  warnten seine Bedürfnisse, sobald er nichts tut. Sein Konto steht bei den
+  Haushaltskassen.
 - Das Fenster selbst prüft kein Test; das bleibt die Abnahme von Hand.

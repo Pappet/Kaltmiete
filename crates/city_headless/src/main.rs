@@ -37,6 +37,19 @@
 //! Abweichung, 2 bei falschem Aufruf, unlesbarem Protokoll, anderem Content
 //! oder einem Protokoll ohne Hash.
 //!
+//! `--save <datei>` schreibt am Laufende einen Spielstand, `--autosave <ordner>`
+//! einen je Spieltag, die letzten drei bleiben (Notiz 0051). `--load <datei>` setzt
+//! einen fort und gibt die Tageszeilen aus. Szenario, Seed und Navigation stehen im
+//! Stand; `--days` nennt den letzten Spieltag, gezählt ab dem ersten des Spiels
+//! (Standard: der des Szenarios). Report und Erwartungen gibt es dabei nicht.
+//! Korrekturen am Stand nach geändertem Content stehen auf stderr. Exit-Code 1,
+//! wenn der Zustands-Hash bei gleichem Content nicht der gespeicherte ist.
+//!
+//! ```text
+//! cargo run --release -p city_headless -- --days 2 --save stand.kalt
+//! cargo run --release -p city_headless -- --load stand.kalt --days 5
+//! ```
+//!
 //! `--validate` prüft den Content (`--content`, Standard `content`) mit dem
 //! Gebäude- und Content-Validator (Issue #59, Notiz 0020) und der Geometrie
 //! der Graubox (Möbel, Türen, Treppen; Issue #116) und simuliert nicht. Alle
@@ -56,7 +69,9 @@ use city_content::{Registry, ScenarioDef, ScenarioIntent, content_checksum, reso
 use city_core::SimTime;
 use city_headless::perf::{TickMode, measure};
 use city_headless::replay::{Divergence, replay};
+use city_headless::save::{Targets, continue_run, load, run_saving, setup};
 use city_headless::{NavMode, Report, RunConfig, run};
+use city_save::game::SavedGame;
 use serde::Serialize;
 use std::process::ExitCode;
 
@@ -81,6 +96,8 @@ struct Args {
     validate: bool,
     nav: NavMode,
     replay: Option<String>,
+    targets: Targets,
+    load: Option<String>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -99,6 +116,8 @@ fn parse_args() -> Result<Args, String> {
         validate: false,
         nav: NavMode::Off,
         replay: None,
+        targets: Targets::default(),
+        load: None,
     };
     // Optionen, die neben `--replay` nichts zu suchen haben.
     let mut others = Vec::new();
@@ -163,6 +182,9 @@ fn parse_args() -> Result<Args, String> {
                     .ok_or_else(|| format!("--nav: unbekannte Navigation `{name}`"))?;
             }
             "--replay" => args.replay = Some(value("--replay")?),
+            "--save" => args.targets.save = Some(value("--save")?.into()),
+            "--autosave" => args.targets.autosave = Some(value("--autosave")?.into()),
+            "--load" => args.load = Some(value("--load")?),
             "--check-determinism" => args.check_determinism = true,
             "--validate" => args.validate = true,
             "-h" | "--help" => {
@@ -170,6 +192,8 @@ fn parse_args() -> Result<Args, String> {
                     "city_headless [--scenario DATEI] [--report json|csv] [--days N] [--district ID] \
                      [--copies N] [--agents N] [--seed N] [--content DIR] [--check-determinism] \
                      [--perf days|ticks] [--tick-budget-ms MS] [--nav off|grid] [--validate]\n\
+                     city_headless … --save DATEI --autosave ORDNER\n\
+                     city_headless --load DATEI [--days N] [--save DATEI] [--autosave ORDNER] [--content DIR]\n\
                      city_headless --replay DATEI [--content DIR]"
                 );
                 std::process::exit(0);
@@ -182,6 +206,22 @@ fn parse_args() -> Result<Args, String> {
             "--replay verträgt sich nicht mit {}: Das Protokoll legt den Lauf fest",
             others.join(", ")
         ));
+    }
+    let saving = ["--save", "--autosave"];
+    if args.load.is_some() {
+        let allowed = ["--load", "--days", saving[0], saving[1]];
+        others.retain(|o| !allowed.contains(&o.as_str()));
+        if !others.is_empty() {
+            return Err(format!(
+                "--load verträgt sich nicht mit {}: Der Spielstand legt den Lauf fest",
+                others.join(", ")
+            ));
+        }
+    } else if others.iter().any(|o| saving.contains(&o.as_str())) {
+        others.retain(|o| ["--perf", "--check-determinism", "--validate"].contains(&o.as_str()));
+        if let Some(other) = others.first() {
+            return Err(format!("{other} schreibt keine Spielstände"));
+        }
     }
     Ok(args)
 }
@@ -235,6 +275,70 @@ fn run_replay(path: &str, content: &str) -> ExitCode {
         report.hashes, report.intents
     );
     ExitCode::SUCCESS
+}
+
+/// Setzt einen Spielstand fort (Notiz 0051).
+fn run_load(path: &str, args: &Args) -> ExitCode {
+    let content = args.content.as_str();
+    let result = (|| {
+        let checksum = content_checksum(content).map_err(|e| format!("{content}: {e}"))?;
+        let mut registry = Registry::load_dir(content).map_err(|e| format!("Content: {e}"))?;
+        let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+        let in_file = |e: String| format!("{path}: {e}");
+        let (header, game) =
+            SavedGame::read(std::io::BufReader::new(file)).map_err(|e| in_file(e.to_string()))?;
+        let loaded = load(header, game, &mut registry, checksum).map_err(in_file)?;
+        eprintln!(
+            "Spielstand „{}“ von {}, Seed {}",
+            loaded.scenario.name, loaded.header.sim_time, loaded.header.seed
+        );
+        if !loaded.same_content {
+            eprintln!(
+                "Hinweis: Der Content hat sich seit dem Speichern geändert, der Hash darf abweichen"
+            );
+        }
+        for correction in &loaded.report.corrections {
+            eprintln!("Ladebericht: {correction}");
+        }
+        if loaded.is_broken() {
+            // Nicht weiterrechnen: Sonst überschriebe ein Stand mit Verlust gute.
+            return Ok(None);
+        }
+        let days = args.days.unwrap_or(loaded.scenario.days);
+        let (days, unsaved) = continue_run(loaded, days, checksum, args.targets.clone())?;
+        Ok::<_, String>(Some((days, unsaved)))
+    })();
+    match result {
+        Ok(None) => {
+            eprintln!("Fehler: Der Zustands-Hash ist nach dem Laden ein anderer als gespeichert");
+            ExitCode::FAILURE
+        }
+        Ok(Some((days, unsaved))) => {
+            for d in &days {
+                print_day(d.day, &d.hash, d.schedule_runs);
+            }
+            report_unsaved(unsaved).unwrap_or(ExitCode::SUCCESS)
+        }
+        Err(e) => {
+            eprintln!("Fehler: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Fehler beim Schreiben am Laufende, nach der Ausgabe gemeldet.
+fn report_unsaved(error: Option<String>) -> Option<ExitCode> {
+    eprintln!("Fehler: {}", error?);
+    Some(ExitCode::from(2))
+}
+
+fn print_day(day: u64, hash: &str, schedule_runs: u64) {
+    let line = DayLine {
+        day,
+        hash,
+        schedule_runs,
+    };
+    println!("{}", serde_json::to_string(&line).expect("serialisierbar"));
 }
 
 /// Hinweise zu Intents, die in diesem Lauf nichts oder weniger bewirken.
@@ -307,6 +411,9 @@ fn run_main() -> ExitCode {
     if let Some(path) = &args.replay {
         return run_replay(path, &args.content);
     }
+    if let Some(path) = &args.load {
+        return run_load(path, &args);
+    }
     let mut registry = match Registry::load_dir(&args.content) {
         Ok(r) => r,
         Err(e) => {
@@ -342,8 +449,31 @@ fn run_main() -> ExitCode {
         return run_perf(&config, &registry, mode, args.tick_budget_ms);
     }
 
-    let run_checked = || {
-        let report = run(&config, &registry).map_err(|e| {
+    let saves = args.targets.save.is_some() || args.targets.autosave.is_some();
+    let checksum = match saves.then(|| content_checksum(&args.content)).transpose() {
+        Ok(checksum) => checksum,
+        Err(e) => {
+            eprintln!("Fehler: {}: {e}", args.content);
+            return ExitCode::from(2);
+        }
+    };
+    let mut unsaved = None;
+    let mut run_checked = || {
+        let report = match checksum {
+            Some(checksum) => run_saving(
+                &config,
+                &registry,
+                setup(&scenario, args.nav),
+                checksum,
+                args.targets.clone(),
+            )
+            .map(|(report, error)| {
+                unsaved = error;
+                report
+            }),
+            None => run(&config, &registry),
+        };
+        let report = report.map_err(|e| {
             eprintln!("Fehler: {e}");
             ExitCode::from(2)
         })?;
@@ -381,14 +511,12 @@ fn run_main() -> ExitCode {
         Some(ReportFormat::Csv) => print!("{}", first.to_csv()),
         None => {
             for d in &first.days {
-                let line = DayLine {
-                    day: d.day,
-                    hash: &d.hash,
-                    schedule_runs: d.schedule_runs,
-                };
-                println!("{}", serde_json::to_string(&line).expect("serialisierbar"));
+                print_day(d.day, &d.hash, d.schedule_runs);
             }
         }
+    }
+    if let Some(code) = report_unsaved(unsaved) {
+        return code;
     }
     if let Some(v) = first.violations.first() {
         eprintln!(
