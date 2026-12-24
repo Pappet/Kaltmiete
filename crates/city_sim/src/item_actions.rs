@@ -187,11 +187,13 @@ pub fn plan_item(
         if matches!(item.status, ItemStatus::Unpaid { .. }) {
             return Err(GoodsError::Locked { good: good() });
         }
-        let allowed = match item.ownership(actor.household) {
-            ItemOwnership::OwnHousehold => true,
-            ItemOwnership::Ownerless => *effect == Effect::PickUpItem,
-            ItemOwnership::Foreign => false,
-        };
+        // Ablegen ändert am Eigentum nichts und geht deshalb auch mit Fremdem.
+        let allowed = *effect == Effect::PutDownItem { give_up: false }
+            || match item.ownership(actor.household) {
+                ItemOwnership::OwnHousehold => true,
+                ItemOwnership::Ownerless => *effect == Effect::PickUpItem,
+                ItemOwnership::Foreign => false,
+            };
         if !allowed {
             return Err(GoodsError::NotOwned { good: good() });
         }

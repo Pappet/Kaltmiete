@@ -430,6 +430,29 @@ fn discard_gives_up_put_down_keeps() {
     town.assert_sound();
 }
 
+/// Fremdes in der Hand lässt sich ablegen (das Eigentum bleibt), aber nicht
+/// wegwerfen, einlegen oder verzehren.
+#[test]
+fn foreign_item_in_hand_can_only_be_put_down() {
+    let mut town = Town::new();
+    let business = AccountId::business("ai_test", "shop_bakery");
+    let item = town.create("can", 1, Some(business.clone()), held(1, RightHand));
+    let before = town.items().clone();
+    for action in [DISCARD, PUT_INTO, CONSUME] {
+        assert!(is_condition(&town.act(1, action, item, Some(BIN)), true));
+        let err = bare(&town, 1, action, item);
+        assert_eq!(err, Err(GoodsError::NotOwned { good: "can".into() }));
+    }
+    assert_eq!(*town.items(), before);
+    assert_eq!(town.act(1, PUT_DOWN, item, None), Ok(Some(item)));
+    assert_eq!(town.item(item).owner, Some(business));
+    assert!(matches!(
+        town.item(item).location,
+        ItemLocation::Loose { .. }
+    ));
+    town.assert_sound();
+}
+
 // ---------------------------------------------------------------------------
 // Unbezahlte Ware
 // ---------------------------------------------------------------------------
