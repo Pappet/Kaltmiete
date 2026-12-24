@@ -7,8 +7,9 @@
   Projektplan, „Gegenstände, Tragen und Pfand“
 - **Stand:** Teil A (Gegenstände in der Welt, Tragen, Räumen) ist umgesetzt.
   Teil B (Pfand) ist in Arbeit: Pfandwert, Kasse, Lieferung, Pfanddeckung,
-  Pfandautomat und Mülleimer stehen, dazu die Bausteine für das Trinken am
-  Kiosk. Noch verkauft kein Laden Getränke. Teil C (Flaschensammler) folgt.
+  Pfandautomat, Mülleimer, Laufkundschaft mit Getränken und Report stehen, dazu
+  die Bausteine für das Trinken am Kiosk. Noch kauft kein Bewohner ein Getränk.
+  Teil C (Flaschensammler) folgt.
 
 ## Kontext
 
@@ -208,6 +209,43 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
 - `CollectScope` kennt bisher nur `Container`. Das Sammeln an einem Ort hängt
   Teil C dort an und nutzt denselben Anspruch.
 
+**Getränke am Kiosk und Laufkundschaft (Teil B).**
+
+- Der Kiosk führt Wasser, Limonade, Bier und leere Kästen. Sie liegen im
+  Getränkekühlschrank (`drink_cooler`), in `mini` mit fester Pose an der
+  Nordwand. `goods.take_water`, `_lemonade`, `_beer` und `_beer_crate` gelten
+  nur für Bewohner (Frage 18).
+- **Verkauf:** Zu jeder vollen Stunde mit offenem Kundenfenster kauft
+  Laufkundschaft eine feste Stückzahl je Ware, höchstens den Bestand
+  (`walk_in_drinks` in `balance.ron`). Preise (`WalkInDrinks`) und Pfand
+  (`WalkInDeposit`) sind zwei Buchungen aus der Außenwelt. Der pauschale Abgang
+  um 23:00 bleibt daneben unverändert.
+- **Verbleib je Stück:** Ein Teil verlässt das Viertel. Der Rest wird draußen
+  getrunken und hinterlässt herrenloses Leergut, lose an einer zufälligen Stelle.
+  Ist die Grenze des Raums oder die weltweite erreicht, geht es in den Mülleimer
+  dort; fasst der es nicht, verlässt auch dieses Stück das Viertel.
+- **Orte** haben ein Gewicht nach ihrer Art, nicht nach ihrer ID: Haltestelle
+  (jeder Außenort mit `tram.board`), Gehweg, Hof, Fahrbahn. So gilt der Abschnitt
+  für jedes Viertel.
+- **Leerer Kasten:** höchstens einer am Tag. Ob und zu welcher Stunde, folgt aus
+  Seed, Betrieb, Tag und den festen Öffnungszeiten. Die Fenster des Tages taugen
+  dafür nicht: Sie werden bei Personalwechsel neu gebaut, und ein Tag könnte zwei
+  Kästen bekommen. Ist dann zu oder keiner da, entfällt er.
+- **Zufall:** `business_rng`, zustandslos aus Seed, Strom, Tick und Konto, neben
+  `agent_rng` und `object_rng`. Je Stück fallen immer dieselben Würfe in fester
+  Reihenfolge (Verbleib, Ort, Lage), auch wenn eine Grenze sie nicht braucht. Der
+  Kasten hat einen eigenen Strom. Kein `AgentRng` rückt vor.
+- **Report** (`deposit_report.rs`): `getraenke_bewohner`,
+  `getraenke_laufkundschaft` (je Ware), `leergut_neu` (je Außenzone, sonst
+  `innen`), `leergut_verbleib` (`zurueckgegeben`, `muelleimer`, `daneben`,
+  `liegen_gelassen`, `behalten`, `geraeumt`), `pfand_ausgezahlt_cent` (je
+  Haushalt), `pfand_erstattet_cent`, `pfand_saldo_cent` und `automat_voll_min`
+  (je Betrieb mit Pfandware). Entstehung, Verbleib und Auszahlung meldet die
+  Simulation in `EmptiesEvents`, einem Ringpuffer außerhalb von Hash und Stand.
+- **Erwartung „Neues Leergut“** (`NewEmpties`): je Öffnungstag eine Spanne neuer
+  Stücke, über den Lauf eine Mindestzahl von Außenzonen und von Käufen an der
+  Kasse. In `mini_7_tage` 40 bis 70 Stück und vier Zonen.
+
 **Bausteine für `tasks.ron` (Teil B).**
 
 - `FrontOf(Raumtyp)`: die Außenzone vor dem Laden, den `BestPlaceOfType` fände;
@@ -289,6 +327,24 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
     Straßen-Papierkorb `street_trash_can` passte besser an Gehweg und
     Haltestelle; ändern müssten sich Modell, Grundfläche und Behältervolumen.
 
+18. **Darf der Spieler Getränke kaufen, obwohl er noch nicht trinken kann?**
+    Vorläufig nein: Er würde die volle Flasche nie wieder los, sie belegte Tasche
+    oder Hand für immer. Mit dem Trinken kommt der Kauf dazu; dafür reicht der
+    Modus `PlayerAuto` an den drei Interaktionen.
+19. **Wie viel kauft die Laufkundschaft?** Vorläufig je Stunde 3 Bier, 2 Limonaden
+    und 2 Wasser, am Tag also 70 Flaschen. Drei Viertel davon werden im Viertel
+    getrunken. An drei von zehn Tagen bleibt ein leerer Kasten stehen.
+20. **Leere Flaschen auf der Fahrbahn?** Vorläufig nein, nur an Haltestelle,
+    Gehwegen und in Höfen.
+21. **Ist die Menge neuen Leerguts eine Regel im Szenario?** Vorläufig ja, 40 bis
+    70 Stück je Öffnungstag und mindestens vier Außenzonen in `mini_7_tage`.
+    Der Rand ist knapp: Laufkundschaft allein streut um 52 mit rund 4. In 192
+    gemessenen Öffnungstagen lag einer mit 39 darunter (Seed 4, Tag 8), nicht im
+    Szenario selbst. Mit den Käufen der Bewohner rückt die Menge nach oben.
+22. **Gilt die Obergrenze von 400 losen Gegenständen für alle Viertel zusammen?**
+    Vorläufig ja. Betroffen ist nur der Lasttest mit Kopien: Dort geht das übrige
+    Leergut in die Mülleimer oder verlässt das Viertel.
+
 ## Alternativen
 
 - **Inventar als Komponente je Raum.** Verworfen wie in 0025: Der Ort steht am
@@ -308,10 +364,12 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
 
 ## Folgen
 
-- **Verhalten in `mini`:** Im Standardviertel entsteht noch kein loser
-  Gegenstand. Tagesabläufe und Kennzahlen sind gegenüber dem Stand davor
-  gleich, der Report hat nur neue Zeilen mit 0. Die Zustands-Hashes haben sich
-  einmal geändert, weil der Werkzeugkasten jetzt in der Hand steht.
+- **Verhalten in `mini`:** Schlaf, Mahlzeiten, Arbeitszeit und Abbrüche der
+  Bewohner sind mit der Laufkundschaft an jedem Tag gleich wie ohne (acht Seeds
+  zu 28 Tagen, dazu zwei Läufe zu 14). Neu sind Geld und Bestand des Kiosks und
+  das Leergut: im Mittel gut 52 Stück je Öffnungstag in acht Außenzonen, am
+  Tagesende höchstens 224 lose. Die Grenze von 40 je Raum wird erreicht, dann
+  nehmen die Mülleimer den Rest.
 - **Im Speicherstand (Notiz 0051):** keine neue Komponente oder Ressource, aber
   in vorhandenen der Ort `Loose` mit dem Typ `LoosePose`, die Handplätze, der
   Schlüssel `ReservationKey` (Slot oder Gegenstand) und das Feld `item` an Ziel
