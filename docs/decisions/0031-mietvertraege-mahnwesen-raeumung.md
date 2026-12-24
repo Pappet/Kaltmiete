@@ -134,11 +134,12 @@ Kündigung 21, Räumung 28. Alle anderen Mieten kommen voll und pünktlich.
   `eviction_settles_deposit_arrears_and_rest` in `city_sim`.
 - **Er hungert nicht.** Nach dem ersten Zahltag hat er um Mitternacht nie weniger als
   89,90 €. Die Tafel nutzt er nur in der ersten Woche.
-- **Pendler mit voller Blase:** In einer Probe mit vereinfachter Miete vor dem Bau verletzte auf Seed 2 ein
-  unbeteiligter Pendler `CriticalNeeds` (Tag 22). Mit dem fertigen Code trat das auf den
-  Seeds 1–12 nicht auf. Die Ursache ist nicht untersucht.
+- **Seeds 13–36** erfüllen ebenfalls alle Erwartungen, mit derselben Kette.
+- **Pendler mit voller Blase:** In einer Probe vor dem Bau, mit vereinfachter Miete, verletzte
+  auf Seed 2 ein unbeteiligter Pendler `CriticalNeeds` (Tag 22, 1 von 36 Läufen). Mit dem
+  fertigen Code trat das auf den Seeds 1–36 nicht auf, die Ursache ist nicht untersucht.
 
-**`mini_14_tage`, Seeds 1–12:** alle Erwartungen erfüllt, je Seed 26 von 26 Mieten voll und
+**`mini_14_tage`, Seeds 1–36:** alle Erwartungen erfüllt, je Seed 26 von 26 Mieten voll und
 pünktlich. Den Wohnkostenanteil beziehen `a_flat_4` (168 €) und `c_flat_2` (148 €).
 
 **Bestehende Läufe**
