@@ -521,7 +521,7 @@ Die Komponente `StatusEffects` hält eine nach Effektart sortierte Liste aktiver
 
 | Effekt | Auslöser | Modifikatoren | Ende |
 | --- | --- | --- | --- |
-| Erkältung | Raumtemperatur unter 16 °C über 8 Spielstunden, oder Aufenthalt draußen unter 0 °C ohne Winterkleidung länger als 1 Spielstunde | Energie-Abbau ×1,5, Arbeitsqualität −30 %; ab Intensität 0,7 Krankmeldung | 2 bis 4 Spieltage; Ruhe, Wärme und Tee verkürzen |
+| Erkältung | Raumtemperatur unter 16 °C über 8 Spielstunden, oder Aufenthalt draußen unter 0 °C ohne Winterkleidung länger als 1 Spielstunde | Energie-Abbau ×1,25, Arbeitsqualität −30 %; ab Intensität 0,7 Krankmeldung | 2 bis 4 Spieltage; Ruhe, Wärme und Tee verkürzen. Wer krank arbeitet, wird langsamer gesund |
 | Unterkühlung | Akut sehr kalte Umgebung | Komfort stark negativ, Bewegung 20 % langsamer, Utility für Wärmequellen ×3 | Nach 1 Spielstunde Wärme |
 | Kater | Alkoholkonsum über Schwelle am Vorabend | Energie- und Spaß-Abbau ×1,3, Arbeitsqualität −20 % | Bis 14:00 des Folgetags |
 | Erschöpfung | Energie unter 15 über 4 Spielstunden | Utility für Schlaf ×2, Arbeitsqualität −40 %, Bewegung 10 % langsamer | Nach mindestens 6 Spielstunden Schlaf |

@@ -3,6 +3,7 @@ use crate::ai::KnownPlaces;
 use crate::economy::{BenefitStats, Booking, BookingPurpose, Party};
 use crate::maintenance::UnitIndex;
 use crate::population::{Household, HouseholdMember, PopulationError, household_id, object_id};
+use crate::status::SickLeave;
 use crate::test_support::{self, assert_moved_out, household_members, pay_at, place, rent_at};
 use crate::world::SimWorld;
 use city_content::Occupancy;
@@ -1011,6 +1012,53 @@ fn every_member_keeps_the_basic_need() {
     assert_eq!(cash(&sim, "c_flat_2"), euros(300));
     let c = contract_mut(&mut sim, "c_flat_2");
     assert_eq!((c.stats.paid, c.arrears), (euros(100), euros(68)));
+}
+
+/// Kette Krankmeldung → Lohnausfall → Miete am selben Zahltag: Fehlt zwei
+/// Pendlern ohne Rücklage der ganze Wochenlohn, deckt der Wohnkostenanteil die
+/// Miete. Ohne ihn bleibt nur der Grundbedarf, und die Miete wird Rückstand. Ein
+/// Lohn genügt für beide.
+#[test]
+fn wages_lost_to_sickness_reach_the_rent() {
+    let euros = Money::from_euros;
+    // Kranke, Wohnkostenanteil erlaubt → Lohn, Grundbedarf, Anteil, Rückstand.
+    for (sick, housing, [wages, basic, share, arrears]) in [
+        (0, false, [1280, 0, 0, 0]),
+        (1, false, [640, 0, 0, 0]),
+        (2, true, [0, 300, 168, 0]),
+        (2, false, [0, 300, 0, 168]),
+    ] {
+        let mut sim = mini_with_override(
+            "b_flat_3",
+            city_content::HouseholdOverride {
+                balance: Some(Money::ZERO),
+                housing_benefit: Some(housing),
+                ..Default::default()
+            },
+        );
+        let household = household_id("mini", "b_flat_3");
+        for agent in members_of(&sim, household).into_iter().take(sick) {
+            let entity = sim.world().resource::<AgentIndex>().0[&agent];
+            let days = (0..5).collect();
+            let world = sim.world_mut();
+            world.entity_mut(entity).insert(SickLeave { days });
+        }
+        rent_at(&mut sim, SimTime::at(7, 8, 0));
+        let ctx = format!("{sick} krank, Anteil {housing}");
+        let mut own = sim.drain_bookings();
+        own.retain(|b| b.to == Party::Account(AccountId::Household(household)));
+        let paid = |pick: fn(&BookingPurpose) -> bool| booked(&own, pick).1;
+        let got = [
+            paid(|p| matches!(p, BookingPurpose::Wage(_))),
+            paid(|p| matches!(p, BookingPurpose::SocialBenefit)),
+            paid(|p| matches!(p, BookingPurpose::HousingBenefit { .. })),
+        ];
+        assert_eq!(got, [wages, basic, share].map(euros), "{ctx}");
+        let c = &sim.contracts().active[&contract_id("mini", "b_flat_3")];
+        assert_eq!(c.arrears, euros(arrears), "{ctx}");
+        assert_eq!(c.stats.on_time, u32::from(arrears == 0), "{ctx}");
+        assert_eq!(sim.ledger().conservation_gap(), Money::ZERO, "{ctx}");
+    }
 }
 
 /// Auch ganz ohne Rücklage reicht in `mini` jedem Haushalt das Einkommen einer

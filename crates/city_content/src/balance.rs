@@ -22,10 +22,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 mod climate;
+mod items;
 mod player;
 mod satisfaction;
 pub(crate) use climate::check_heat_loss;
 pub use climate::{ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR};
+pub use items::ItemsBalance;
 pub use player::{PlayerBalance, PlayerStartDef};
 pub use satisfaction::{RentReductionBalance, SatisfactionBalance};
 
@@ -57,6 +59,9 @@ pub struct BalanceDef {
     /// (2.8, Issue #54, Notiz 0028).
     #[serde(default)]
     pub maintenance: MaintenanceBalance,
+    /// Gegenstände in der Welt: Taschen, Räumfrist, Obergrenzen (Issue #79).
+    #[serde(default)]
+    pub items: ItemsBalance,
     /// Miete: Grundpreise je m², Kaution, Grundbedarf-Rest, Mahnwesen (2.9,
     /// Issue #55, Notiz 0031). Ohne Abschnitt gibt es keine Miete.
     #[serde(default)]
@@ -547,7 +552,7 @@ impl BusinessBalance {
 
 /// Abschnitt „Waren“ (2.3, Issue #49). Seit Issue #51 leer: Bestand kommt
 /// aus Startbestand, Lieferung und Backen, eine leere Auslage ist
-/// ausverkauft. 2.15 füllt ihn (Tragkapazität).
+/// ausverkauft. Die Tragkapazität steht im Abschnitt `items`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GoodsBalance {}
@@ -690,6 +695,7 @@ impl BalanceDef {
             .into_iter()
             .chain(self.businesses.findings())
             .chain(self.household.findings())
+            .chain(self.items.findings())
             .chain(self.rent.findings())
             .chain(self.rent_reduction.findings())
             .chain(self.satisfaction.findings())

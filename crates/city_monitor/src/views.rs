@@ -277,7 +277,7 @@ fn is_leave_task(task: &TaskBar) -> bool {
 /// Entscheidung bis einschließlich `task.start` zurück.
 pub fn decision_for_task(decisions: &[Decision], task: &TaskBar) -> Option<usize> {
     let matches_target = |d: &Decision| match d.chosen_candidate() {
-        Some(c) => c.interaction_id == task.interaction && Some(c.object_id) == task.object,
+        Some(c) => c.interaction_id == task.interaction && c.object() == task.object,
         None => is_forced_leave(d) && is_leave_task(task),
     };
     let is_started = |d: &Decision| begins_task(&d.outcome);
@@ -307,7 +307,7 @@ pub fn task_for_decision(tasks: &[TaskBar], decision: &Decision) -> Option<usize
     tasks.iter().rposition(|t| {
         t.start == decision.at
             && t.interaction == chosen.interaction_id
-            && t.object == Some(chosen.object_id)
+            && t.object == chosen.object()
     })
 }
 
@@ -442,7 +442,8 @@ pub struct CandidateRow {
     pub rank: usize,
     pub interaction: String,
     pub object: String,
-    pub object_id: ObjectId,
+    /// `None` bei einem losen Gegenstand.
+    pub object_id: Option<ObjectId>,
     pub place: String,
     pub tier: &'static str,
     /// Teilscore je Bedürfnis: `Gewicht · Dringlichkeit · Gewinn`.
@@ -462,6 +463,9 @@ pub struct CandidateRow {
     /// Bonus eines Ereignis-Kandidaten (Ruf „Kunde wartet“, Issue #48); wird
     /// addiert.
     pub event_bonus: f32,
+    /// Zuschlag der Status-Effekte auf den Bedürfnisanteil (Issue #57); wird
+    /// addiert.
+    pub status_bonus: f32,
     pub total: f32,
     /// Anteil an der gewichteten Auswahl (0 außerhalb des Pools).
     pub share: f64,
@@ -494,6 +498,7 @@ impl CandidateRow {
             - self.money_cost
             - self.abort_penalty
             + self.event_bonus
+            + self.status_bonus
     }
 
     /// Liegt der Kandidat im Auswahlpool der gewichteten Zufallswahl?
@@ -541,8 +546,8 @@ pub fn candidate_rows(
             CandidateRow {
                 rank: i + 1,
                 interaction: c.interaction_id.clone(),
-                object: object_name(c.object_id),
-                object_id: c.object_id,
+                object: c.object().map_or_else(|| "–".to_owned(), &object_name),
+                object_id: c.object(),
                 place: place_name(c.place),
                 tier: tier_name(c.tier),
                 needs: c
@@ -566,6 +571,7 @@ pub fn candidate_rows(
                 money_cost: c.money_cost,
                 abort_penalty: c.abort_penalty,
                 event_bonus: c.event_bonus,
+                status_bonus: c.status_bonus,
                 total: c.total,
                 share,
                 share_start,
@@ -624,7 +630,14 @@ pub fn outcome_text(decision: &Decision) -> String {
         }
         DecisionOutcome::Unreachable => format!("{chosen}: kein Weg"),
         DecisionOutcome::SlotTaken => format!("{chosen}: Slot vergeben"),
-        DecisionOutcome::Idle => "nichts zu tun".into(),
+        DecisionOutcome::Idle => match decision.awaited_candidate() {
+            Some(c) => format!(
+                "{}: belegt, wartet bis {}",
+                c.interaction_id,
+                clock(decision.next_wake)
+            ),
+            None => "nichts zu tun".into(),
+        },
         DecisionOutcome::Waiting { until } => format!("{chosen}: wartet bis {}", clock(until)),
         DecisionOutcome::Completed => format!("{chosen}: sofort erledigt"),
         DecisionOutcome::Aborted(reason) => format!("{chosen}: {}", reason.as_str()),
@@ -1432,6 +1445,9 @@ fn item_row(
                 .map_or_else(|| agent.to_string(), Identity::full_name);
             let slot_name = match slot {
                 CarrySlot::Bag => "Tasche",
+                CarrySlot::LeftHand => "linke Hand",
+                CarrySlot::RightHand => "rechte Hand",
+                CarrySlot::BothHands => "beide Hände",
             };
             format!("{name} ({slot_name})")
         }
@@ -1442,6 +1458,7 @@ fn item_row(
                 None => label,
             }
         }
+        ItemLocation::Loose { room, .. } => format!("{} (lose)", place_name(sim, room)),
     };
     ItemRow {
         id,
@@ -1510,6 +1527,8 @@ pub struct GoodsCounterSummary {
     pub total_departed: u64,
     /// Waren-Erhaltung: Warentypen mit Lücke ≠ 0.
     pub conservation_gaps: Vec<(String, i64)>,
+    /// Herrenlos, wo es nicht hingehört (weder lose noch im öffentlichen
+    /// Behälter).
     pub ownerless: usize,
 }
 
@@ -1614,7 +1633,7 @@ pub fn goods_counters_diff(
             out.conservation_gaps.push((good, gap));
         }
     }
-    out.ownerless = items.ownerless_count();
+    out.ownerless = city_sim::goods::loose::ownerless_misplaced(sim.world());
     out
 }
 

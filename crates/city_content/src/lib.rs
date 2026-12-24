@@ -9,21 +9,23 @@ mod checksum;
 mod defs;
 mod district;
 mod goods;
+mod items;
 mod maintenance;
 mod names;
 mod objects;
 mod registry;
 mod roles;
 mod scenario;
+mod status;
 mod tasks;
 mod validator;
 
 pub use balance::{
     BalanceDef, BusinessBalance, ClimateBalance, ComfortClimateDef, CraftBalance, GoodsBalance,
-    HOURS_PER_DAY, HouseholdBalance, MAX_CLIMATE_RATE_PER_HOUR, MAX_DEPOSIT_WEEKS, MAX_WEEKLY_RENT,
-    MaintenanceBalance, MoneyBalance, PlayerBalance, PlayerStartDef, PolicyDef, QueueBalance,
-    RentBalance, RentReductionBalance, RepairDef, SatisfactionBalance, SocialBenefitDef,
-    StartBalances, WagesDef, WalkInDef, cold_rent,
+    HOURS_PER_DAY, HouseholdBalance, ItemsBalance, MAX_CLIMATE_RATE_PER_HOUR, MAX_DEPOSIT_WEEKS,
+    MAX_WEEKLY_RENT, MaintenanceBalance, MoneyBalance, PlayerBalance, PlayerStartDef, PolicyDef,
+    QueueBalance, RentBalance, RentReductionBalance, RepairDef, SatisfactionBalance,
+    SocialBenefitDef, StartBalances, WagesDef, WalkInDef, cold_rent,
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, SHOP_LEAVE_TASK, Supply};
 pub use checksum::content_checksum;
@@ -39,6 +41,7 @@ pub use district::{
 pub use goods::{
     GoodsDef, GoodsFile, PAID_GOODS_TAG, RESERVED_GOODS_TAGS, UNPAID_GOODS_TAG, taken_good,
 };
+pub use items::{ContainerDef, ItemSize, is_item_interaction, item_effect};
 pub use maintenance::{REPAIR_TAG, TOOLBOX_TAG};
 pub use names::{Gender, NameLists};
 pub use objects::{
@@ -54,10 +57,12 @@ pub use registry::{ContentError, FOOD_STORE_TAG, HEATING_TAG, Registry};
 pub use roles::{
     IncomeKind, MAX_AGE, MAX_EFFECTIVE_SHIFT_END_MINUTE, MAX_SHIFT_JITTER_MINUTES, MIN_AGE,
     MIN_EFFECTIVE_SHIFT_START_MINUTE, MIN_SHIFT_DURATION_MINUTES, RoleDef, RolesFile, ShiftDef,
+    SickPay,
 };
 pub use scenario::{
     Expectation, HouseholdOverride, ObjectOverride, ScenarioDef, ScenarioIntent, resolve_intents,
 };
+pub use status::{IntensityDef, StatusEffectDef, StatusEffectsFile, StatusEnd, StatusTrigger};
 pub use tasks::{
     BINDING_PREFIX, BindingSource, CompensationDef, HouseholdKind, StepDef, TaskCondition, TaskDef,
     TasksFile, WaitCondition, binding_name,

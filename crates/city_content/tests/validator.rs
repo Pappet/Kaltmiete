@@ -4,8 +4,9 @@
 
 use city_content::{
     ContentValidator, DistrictDef, Finding, PlacedObjectDef, PortalDef, PortalKind, Rule, Severity,
-    SlotBinding, ValidationReport, validate_dir,
+    SlotBinding, StatusTrigger, ValidationReport, validate_dir,
 };
+use city_core::rules::{Condition, Effect};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -523,6 +524,46 @@ fn rule_7_unknown_references() {
     );
     let text = report.to_string();
     for needle in ["astronaut", "appetite", "glamour", "juggle", "fx_moon"] {
+        assert!(text.contains(needle), "`{needle}` fehlt:\n{text}");
+    }
+}
+
+/// Regel 7 für Status-Effekte (Issue #57): unbekannte Bedürfnisse und Tags im
+/// Effekt, unbekannte Effekte in Bedingung und Effekt einer Interaktion.
+#[test]
+fn rule_7_unknown_status_references() {
+    let mut v = validator();
+    let reg = v.registry_mut();
+    let mut effect = reg.status_effects["exhaustion"].clone();
+    effect.id = "test.effect".into();
+    effect.trigger = StatusTrigger::LowNeed {
+        need: "glamour".into(),
+        below: 15.0,
+        hours: 4.0,
+    };
+    effect.need_decay.insert("appetite".into(), 1.5);
+    effect.utility_by_tag.insert("juggle".into(), 2.0);
+    reg.insert_status_effect(effect).unwrap();
+    let sleep = reg.interactions.get_mut("bed.sleep").unwrap();
+    // Bekannte Effekte sind kein Befund.
+    for status in ["exhaustion", "hangover"] {
+        sleep.conditions.push(Condition::HasStatus(status.into()));
+        sleep.effects.push(Effect::SetStatus {
+            status: status.into(),
+            intensity: 0.5,
+        });
+    }
+    let report = v.report();
+    assert_only(&report, Rule::References, &["bed.sleep", "test.effect"]);
+    assert_eq!(report.findings.len(), 5, "{report}");
+    let text = report.to_string();
+    for needle in [
+        "`glamour` im Auslöser",
+        "`appetite` in `need_decay`",
+        "`juggle` in `utility_by_tag`",
+        "`hangover` in HasStatus",
+        "`hangover` in SetStatus",
+    ] {
         assert!(text.contains(needle), "`{needle}` fehlt:\n{text}");
     }
 }

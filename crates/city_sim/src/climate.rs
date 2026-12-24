@@ -20,7 +20,7 @@
 //!   ([`crate::needs::NeedModifiers`]). Er wird beim Betreten eines Orts und
 //!   nach jeder Fortschreibung neu bestimmt. Dazu zählt
 //!   [`ClimateExposure`] die Zeit unter 16 °C und die Wachzeit unter 18 °C
-//!   (für Erkältung 2.11 und Zufriedenheit 2.10).
+//!   (für die Zufriedenheit; die Erkältung zählt selbst, [`crate::status`]).
 
 use crate::ai::{Location, PlaceIndex};
 use crate::determinism::StateHasher;
@@ -166,7 +166,8 @@ impl RoomClimate {
 
 /// Kälte-Exposition eines Agenten in Ticks, gezählt in Innenräumen je
 /// 5-Minuten-Takt am Ort zum Taktzeitpunkt (Stichprobe, Notiz 0023). Gehört
-/// zum Zustand; Grundlage für Erkältung (2.11) und Zufriedenheit (2.10).
+/// zum Zustand; Grundlage für die Zufriedenheit. Die Erkältung nutzt sie nicht:
+/// Ihr Zähler sinkt in Wärme und steht in [`crate::status::StatusEffects`].
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClimateExposure {
     /// Zeit in Räumen unter `cold_below` (16 °C).
@@ -331,13 +332,26 @@ pub fn update_climate(world: &mut World) {
 }
 
 /// Temperatur am Ort des Agenten, wenn er in einem Innenraum ist.
-fn indoor_temperature(world: &World, entity: Entity) -> Option<f32> {
+pub(crate) fn indoor_temperature(world: &World, entity: Entity) -> Option<f32> {
     let place = world.get::<Location>(entity)?.place;
     world
         .resource::<RoomClimate>()
         .place(place)
         .filter(|c| c.indoor)
         .map(|c| c.temp)
+}
+
+/// Läuft gerade eine Interaktion mit dem Tag [`SLEEP_TAG`]?
+pub(crate) fn is_asleep(world: &World, entity: Entity) -> bool {
+    world
+        .get::<ActiveInteraction>(entity)
+        .and_then(|a| {
+            world
+                .resource::<ObjectCatalog>()
+                .interactions
+                .get(&a.interaction_id)
+        })
+        .is_some_and(|i| i.tags.iter().any(|t| t == SLEEP_TAG))
 }
 
 /// Zählt einen 5-Minuten-Takt Kälte-Exposition.
@@ -350,15 +364,7 @@ fn count_exposure(world: &mut World, entity: Entity, rules: &ClimateBalance) {
     if !cool {
         return;
     }
-    let asleep = world
-        .get::<ActiveInteraction>(entity)
-        .and_then(|a| {
-            world
-                .resource::<ObjectCatalog>()
-                .interactions
-                .get(&a.interaction_id)
-        })
-        .is_some_and(|i| i.tags.iter().any(|t| t == SLEEP_TAG));
+    let asleep = is_asleep(world, entity);
     let mut exposure = world
         .get::<ClimateExposure>(entity)
         .copied()

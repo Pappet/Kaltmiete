@@ -1,0 +1,4 @@
+/target
+/Cargo.lock
+# Von build.sh aus den Quaternius-ZIPs erzeugt
+/out/

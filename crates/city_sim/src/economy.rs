@@ -31,6 +31,7 @@ use crate::goods::GoodsPlan;
 use crate::objects::SmartObject;
 use crate::population::{HouseholdMember, Households};
 use crate::scheduler::AgentIndex;
+use crate::status::{StatusEventKind, StatusEvents, wage_after_sick_leave};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{HouseholdStartDef, IncomeKind, MoneyBalance, Registry, UnitKind};
@@ -859,9 +860,11 @@ pub(crate) fn purchase_abort_reason(err: &BookingError) -> AbortReason {
 ///
 /// 1. Für jeden Haushalt nach `HouseholdId`, darin je Mitglied nach
 ///    `AgentId`: Lohn vom Betrieb des Arbeitsorts oder aus der Außenwelt
-///    (Pendler), Rente aus der Außenwelt. Danach die Sozialleistung des
-///    Haushalts, falls sein Einkommen unter der Schwelle liegt, und der
-///    Wohnkostenanteil zu seinem Mietvertrag (`rent::housing_benefit`).
+///    (Pendler), Rente aus der Außenwelt. Der Lohn ist um krankgemeldete
+///    Schichten gekürzt, wenn die Rolle keine Lohnfortzahlung hat. Danach die
+///    Sozialleistung des Haushalts, falls sein Einkommen unter der Schwelle
+///    liegt, und der Wohnkostenanteil zu seinem Mietvertrag
+///    (`rent::housing_benefit`).
 /// 2. Alle Daueraufträge nach ID.
 ///
 /// Abgelehnte Buchungen (z. B. Dauerauftrag ohne Deckung) ändern nichts und
@@ -882,6 +885,8 @@ pub fn weekly_payments(world: &mut World) {
         return;
     }
     let mut inflows: Vec<(Party, Party, Money, BookingPurpose)> = Vec::new();
+    // Lohnausfall durch Krankmeldung (Issue #57), geschrieben nach der Leihe.
+    let mut wages_lost: Vec<(AgentId, StatusEventKind)> = Vec::new();
     {
         let households = world.resource::<Households>();
         let index = world.resource::<AgentIndex>();
@@ -900,6 +905,11 @@ pub fn weekly_payments(world: &mut World) {
                     continue;
                 };
                 let amount = def.weekly_income();
+                if !amount.is_positive() {
+                    continue;
+                }
+                let (amount, lost) = wage_after_sick_leave(world, index.0[member], def, week);
+                wages_lost.extend(lost.map(|lost| (*member, lost)));
                 if !amount.is_positive() {
                     continue;
                 }
@@ -946,6 +956,9 @@ pub fn weekly_payments(world: &mut World) {
                 ));
             }
         }
+    }
+    for (agent, lost) in wages_lost {
+        world.resource_mut::<StatusEvents>().push(now, agent, lost);
     }
     let debits: Vec<(Party, Party, Money, BookingPurpose)> = world
         .resource::<StandingOrders>()

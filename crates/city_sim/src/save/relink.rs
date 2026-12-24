@@ -26,7 +26,7 @@ use crate::events::{Call, CallKey, EventKind, Inbox, Interrupted, SimEvent};
 use crate::execution::{AbortReason, CurrentTask, PlaceLocks, TaskPhase};
 use crate::goods::{
     CarrySlot, CreateReason, DepartReason, GoodsCounters, Item, ItemLocation, ItemStatus,
-    ReturnCause,
+    LoosePose, ReturnCause,
 };
 use crate::household::{
     Chore, ChoreCounters, ChoreStatus, DayCover, ExpireReason, HouseholdChores, HouseholdDay,
@@ -43,9 +43,10 @@ use crate::queues::{QueueMember, QueueState};
 use crate::rent::{
     Charge, Contract, ContractStats, ContractStatus, DunningStage, EndCause, RentCounters,
 };
-use crate::reservations::{Reservation, SlotKey};
+use crate::reservations::{Reservation, ReservationKey, SlotKey};
 use crate::satisfaction::{Satisfaction, TenantSatisfaction};
 use crate::scheduler::{LodLevel, SimLod, WakeStats};
+use crate::status::{ActiveStatus, SickLeave, StatusEffects, StatusSource, TriggerProgress};
 use crate::tasks::{
     Binding, CompensationKind, RegisteredCompensation, StepTarget, TaskFrame, TaskPenalties,
 };
@@ -71,7 +72,12 @@ pub(super) struct Links {
 }
 
 impl Links {
-    fn entity(&mut self, object: ObjectId) -> Entity {
+    /// `ObjectId::NONE` hat keine und gilt nur mit einem Gegenstand (lose oder
+    /// getragen) als Ziel.
+    fn entity(&mut self, object: ObjectId, item: Option<ItemId>) -> Entity {
+        if object == ObjectId::NONE && item.is_some() {
+            return Entity::PLACEHOLDER;
+        }
         match self.objects.get(&object) {
             Some(&entity) => entity,
             None => {
@@ -198,6 +204,7 @@ plain!(
     EventKind,
     AbortReason,
     CarrySlot,
+    LoosePose,
     CreateReason,
     DepartReason,
     TaskOrigin,
@@ -263,7 +270,7 @@ relink! {
     SavedAgent {
         id, needs, lod, rng_pos, wake_stats, personality, player, activity, role, plans, location,
         known, identity, household, task, active, penalties, inbox, interrupted, modifiers, exposure,
-        body,
+        status, sick_leave, body,
     }
     SavedItems { posts, last_id, counters }
     SavedDefects { open, closed, next_id, counters, with_reporter, unreported }
@@ -282,6 +289,10 @@ relink! {
     Identity { first_name, last_name, gender, age }
     ClimateExposure { cold_ticks, cool_awake_ticks }
     RateModifier { factor, extra_per_hour }
+    StatusEffects { active, progress }
+    ActiveStatus { intensity, remaining, since, source, sick_note, asleep }
+    TriggerProgress { ticks, sampled }
+    SickLeave { days }
     Body { pos_mm, yaw_cdeg, tile, at_slot, leg }
     LegPath { depart, arrive, points_mm, cum_len_mm, tiles, end_tile, end_slot }
     // Laufender Task
@@ -388,8 +399,9 @@ impl Relink for StepTarget {
             object_entity,
             interaction_id: _,
             slot: _,
+            item,
         } = self;
-        *object_entity = links.entity(*object_id);
+        *object_entity = links.entity(*object_id, *item);
     }
 }
 
@@ -400,11 +412,12 @@ impl Relink for ActiveInteraction {
             object_entity,
             interaction_id: _,
             slot: _,
+            item,
             started_at: _,
             ends_at: _,
             quality: _,
         } = self;
-        *object_entity = links.entity(*object_id);
+        *object_entity = links.entity(*object_id, *item);
     }
 }
 
@@ -488,9 +501,23 @@ impl Relink for Party {
     }
 }
 
-impl Relink for ItemLocation {
-    fn relink(&mut self, _: &mut Links) {
+impl Relink for ReservationKey {
+    fn relink(&mut self, links: &mut Links) {
         match self {
+            Self::Slot(slot) => slot.relink(links),
+            Self::Item(ItemId(_)) => {}
+        }
+    }
+}
+
+impl Relink for ItemLocation {
+    fn relink(&mut self, links: &mut Links) {
+        match self {
+            Self::Loose {
+                room,
+                pose: _,
+                since: _,
+            } => room.relink(links),
             Self::Carried { agent: _, slot: _ } | Self::InObject { object: _ } => {}
         }
     }
@@ -524,6 +551,15 @@ impl Relink for ChoreStatus {
             | Self::InProgress { agent: _, since: _ }
             | Self::Done { agent: _, at: _ }
             | Self::Expired { at: _, reason: _ } => {}
+        }
+    }
+}
+
+impl Relink for StatusSource {
+    fn relink(&mut self, links: &mut Links) {
+        match self {
+            Self::Cold(place) => place.relink(links),
+            Self::LowNeed | Self::Interaction(ObjectId(_)) | Self::Test => {}
         }
     }
 }

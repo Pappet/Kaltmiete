@@ -76,16 +76,19 @@ Tag 2 (Tuesday)
   09:50–09:52  checkout.pay           bakery_shop
   09:52–10:07  counter.serve          bakery_shop
   10:07–10:35  counter.serve          bakery_shop
-  10:35–11:04  oven.bake              bakehouse
-  11:04–11:32  counter.serve          bakery_shop
-  11:32–12:01  counter.serve          bakery_shop
-  12:01–12:07  toilet.use             bakery_staff_room  Weg 1 min
-  12:07–12:37  counter.serve          bakery_shop  Weg 1 min
-  12:37–12:55  counter.serve          bakery_shop
+  10:35–10:43  counter.serve          bakery_shop  ABBR. Unterbrochen
+  10:43–10:44  checkout.pay           bakery_shop
+  10:44–11:13  oven.bake              bakehouse
+  11:13–11:31  counter.serve          bakery_shop
+  11:31–11:58  counter.serve          bakery_shop
+  11:58–12:03  toilet.use             bakery_staff_room  Weg 1 min
+  12:03–12:28  counter.serve          bakery_shop  Weg 1 min
+  12:28–12:48  counter.serve          bakery_shop
+  12:48–12:55  counter.serve          bakery_shop
   12:55–13:00  counter.serve          bakery_shop
-  13:00–13:38  food.cook              b_flat_4_living  Weg 10 min
-  13:38–14:32  tv.watch               b_flat_4_living
-  14:32–14:33  faucet.drink           b_flat_4_living
-  14:33–21:59  bed.sleep              b_flat_4_bedroom
-  21:59–22:09  shower.use             b_flat_4_bath  Weg 1 min
-  22:09–läuft  bed.sleep              b_flat_4_bedroom  Weg 1 min
+  13:00–13:57  tv.watch               b_flat_4_living  Weg 10 min
+  13:57–14:25  food.cook              b_flat_4_living
+  14:25–22:19  bed.sleep              b_flat_4_bedroom
+  22:19–22:30  shower.use             b_flat_4_bath  Weg 1 min
+  22:30–22:32  faucet.drink           b_flat_4_living
+  22:32–läuft  bed.sleep              b_flat_4_bedroom

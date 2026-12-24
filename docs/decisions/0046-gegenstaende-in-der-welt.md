@@ -1,0 +1,227 @@
+# 0046 – Gegenstände in der Welt und Pfand
+
+- **Status:** vorgeschlagen
+- **Datum:** 2026-12-24
+- **Phase:** 2 (M2, Aufgabe 2.15, Issue #79)
+- **Bezug:** ergänzt 0009 (Reservierungen) und 0025 (Ort-Modell, Waren);
+  Projektplan, „Gegenstände, Tragen und Pfand“
+- **Stand:** Teil A (Gegenstände in der Welt, Tragen, Räumen) ist umgesetzt.
+  Teil B (Pfand) und Teil C (Flaschensammler) ergänzen diese Notiz.
+
+## Kontext
+
+Bisher lag Ware nur in einem Objekt oder in einer unbegrenzten Tasche (Notiz
+0025). Für Pfandflaschen auf der Straße, Flaschensammler und später den Spieler
+müssen einzelne Gegenstände lose im Raum liegen, aufgehoben, getragen und
+abgelegt werden. Gebraucht werden:
+
+- genau ein Ort je Gegenstand, auch lose mit Lage und Zeitpunkt;
+- feste Tragregeln für alle, mit Händen und begrenzter Tasche;
+- ein Vertrag, der für NPCs und später für den Spieler gilt;
+- eine Regel, wer von zweien denselben Gegenstand bekommt;
+- eine Räumung, damit liegen Gelassenes nicht endlos anwächst.
+
+Es gelten die Regeln der Notiz 0025: kein Zufall außerhalb der eigenen Ströme,
+aller Zustand im Hash, der Ereignissprung liefert dasselbe wie der Lauf Tick
+für Tick, Enum-Varianten werden nur angehängt.
+
+## Entscheidung
+
+**Lose Gegenstände (`city_sim::goods::loose`).**
+
+- `ItemLocation::Loose { room, pose, since }`. Die Lage ist auf 1 cm und 1°
+  eingerastet und ganzzahlig, `since` ist der Tick des Ablegens. Die Höhe folgt
+  aus dem Stockwerk; auf Möbeln liegt nichts.
+- Lose Gegenstände sind passiv: keine Weckzeit, keine Bewegung. Ein loser
+  Posten und ein Posten in der Hand ist immer ein einzelnes Stück.
+- Loses und Herrenloses wird nie zusammengefasst, auch nicht in einem
+  Behälter. So trifft eine ID immer genau ein Stück.
+- Der Index Raum → Gegenstände ist abgeleitet und steht nicht im Hash.
+- Öffentlich ist ein Raum mit Grundriss und Zugang `Public`: Außenzonen,
+  Treppenhäuser, Verkaufsräume, auch nach Ladenschluss. Orte ohne Grundriss
+  (Außenwelt) nehmen nichts an.
+
+**Tragen (`goods::carry`), gleich für alle.**
+
+| Größe | Tasche (Volumen) | Hand | Behälter (Volumen) |
+| --- | --- | --- | --- |
+| `Small` | 1 | eine | 1 |
+| `Medium` | 2 | eine | 2 |
+| `Large` | nein | eine | 4 |
+| `Bulky` | nein | beide, sonst nichts in den Händen | 6 |
+| ohne Größe | ja, zählt nicht | nein | nein |
+
+- Die Tasche fasst 6, mit Rollen-Ausrüstung (`gear_bag`) 20. Gewicht gibt es
+  nicht. Die Tragkapazität folgt aus Rolle und Content und steht nicht im Hash.
+- NPCs wählen den Platz an einer einzigen Stelle (`choose_slot`): Tasche, wenn
+  es passt, sonst eine freie Hand, die rechte zuerst. Das gilt auch für alle
+  Warenwege aus 0025 bis 0028. Bezahlen ändert den Platz nicht.
+- Ware mit `remains` hinterlässt beim Verzehr einen Rest am selben Platz mit
+  demselben Eigentümer. Die Ladeprüfung lehnt Kreise ab und Reste, die dort
+  nicht hinpassen: größer als das Original, oder kleiner als `Bulky` nach
+  `Bulky` (beide Hände tragen nur `Bulky`).
+
+**Vertrag.** Sechs Interaktionen, die auf einen Gegenstand statt auf einen Slot
+wirken, jede auf ein Stück:
+
+| Interaktion | verlangt | bewirkt |
+| --- | --- | --- |
+| `item.pick_up` | lose oder im öffentlichen Behälter; herrenlos oder eigen; Platz | getragen, Eigentum des Haushalts |
+| `item.put_down` | getragen, nicht unbezahlt; Platz im Raum | lose, Eigentum bleibt |
+| `item.discard` | getragen, eigen; Platz im Raum | lose, herrenlos |
+| `item.put_into` | getragen, eigen; Behälter nimmt es und ist nicht voll | im Behälter, im öffentlichen herrenlos |
+| `item.stow` | getragen; Zielplatz frei | Hand ↔ Tasche |
+| `item.consume` | getragen, eigen, verzehrbar | Bedürfnisgewinn, Rest |
+
+- Ein reiner Plan (`item_actions::plan_item`) dient Vertrag, Schätzung und
+  Abschluss, wie `plan_effects` bei Waren.
+- Unbezahlte Ware ist für alles außer dem Umlagern gesperrt. Zurück geht sie
+  weiter genau einmal über `ReturnGoods`, aus jedem Platz.
+- Fremdes ist nicht nehmbar und erzeugt keinen Kandidaten. Wer keinen Haushalt
+  hat, hebt nichts auf.
+- Beim Ablegen kommt die Lage aus einem eigenen Strom je Seed, Tick und Agent,
+  gleichverteilt im Grundriss mit 20 cm Rand. Der Zufall des Agenten rückt
+  dabei nicht vor. Möbel und Türen prüft erst 3.12.
+- Ein Abbruch lässt nichts fallen.
+
+**Reservierung (ergänzt 0009).** Der Schlüssel ist ein Slot **oder** ein
+Gegenstand, je Agent bleibt es bei höchstens einer Reservierung.
+
+- Nur `item.pick_up` reserviert, vor dem Losgehen. Die Auflösung ist die der
+  Slots: früheste geschätzte Ankunft, dann kleinste `AgentId`.
+- Ein Gegenstand kennt keine Belegung. Die Reservierung bleibt deshalb bis zum
+  Ende des Aufhebens, mit Verfall 5 Minuten danach.
+- Ist der Gegenstand weg oder vergeben, endet der Task mit „Gegenstand nicht
+  mehr da“ (`AbortReason::ItemGone`), ohne Malus.
+- Ob ein Gegenstand gesperrt ist, sagt überall `item_actions::locked_by`. Das
+  Beanspruchen ganzer Mengen in Teil B kommt dort dazu.
+
+**Aktionswahl.** Bewohner holen von sich aus nur eigene Gegenstände heim, die
+außerhalb ihrer Wohnung an einem ihnen bekannten Ort liegen. Alles andere geht
+nur als Schritt einer Aufgabe.
+
+**Liegenlassen und Räumen.**
+
+- An der Obergrenze legt niemand mehr etwas ab: 40 je öffentlichem Raum, 100
+  je privatem, 400 in allen öffentlichen zusammen.
+- Die **Stadtreinigung** (`city_sim::cleaning`) ist ein System ohne Agenten
+  und ohne Geldfluss. Sie läuft täglich um 04:00, auf einem Takt, an dem der
+  Ereignissprung ohnehin hält, und zwar in dieser Reihenfolge:
+  1. Herrenloses in Außenzonen, das mindestens 3 Spieltage liegt, wird
+     geräumt.
+  2. Ist ein öffentlicher Raum oder das ganze Viertel über der Grenze, geht
+     das älteste Herrenlose zuerst, bei Gleichstand die kleinere ID.
+  3. Eigenes, das mindestens 3 Spieltage in einem öffentlichen Raum liegt,
+     wird herrenlos.
+- Eigenes liegt so nach der Frist noch einen Tag herrenlos, bevor es geräumt
+  wird: Wer an Tag 0 vor 04:00 etwas verliert, verliert an Tag 3 das Eigentum
+  und an Tag 4 den Gegenstand.
+- Was gerade jemand holt, bleibt liegen und kommt am nächsten Tag dran.
+- Geräumtes ist ein Abgang „Entsorgung“ in den Warenzählern.
+- Zieht ein Haushalt weg, werden seine losen Gegenstände herrenlos; Getragenes
+  und Eingelagertes geht als Abgang „Wegzug“ mit. Einstieg ist
+  `goods::depart_with`, das dafür `goods::loose::release_household` ruft.
+
+**Report und Prüfung.** Je Tag `lose_gegenstaende`, `lose_max_je_raum`
+(öffentliche Räume) und `lose_herrenlos` am Tagesende, dazu `entsorgt_stueck`
+je Ware, wenn etwas geräumt wurde. `ware_ohne_eigentuemer` und
+`ItemConservation` nehmen Loses und den Inhalt öffentlicher Behälter aus;
+herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
+
+### Vorläufig umgesetzt, Fragen an Peter
+
+1. **Zählt der Wocheneinkauf in der Tasche?** Vorläufig nein: Lebensmittel und
+   Tafelkiste haben keine Größe und belegen kein Volumen. Sonst passte der
+   Einkauf aus Notiz 0032 nicht mehr in einen Gang.
+2. **Heben Bewohner von sich aus Herrenloses auf?** Vorläufig nein, nur
+   Eigenes, das sie draußen vergessen haben. Möglich wäre ein kleiner Anreiz
+   für Gewissenhafte („Müll aufheben“).
+3. **Wird Eigenes nach der Räumfrist sofort geräumt?** Vorläufig nein: an Tag 3
+   herrenlos, am nächsten Morgen geräumt. Einen Tag lang darf es jeder nehmen.
+4. **Was passiert mit Herrenlosem in Treppenhäusern, Läden und leeren
+   Wohnungen?** Vorläufig bleibt es liegen; in öffentlichen Räumen räumt nur
+   die Obergrenze. Möglich wären eine Reinigung auch drinnen und das Räumen der
+   Wohnung beim Auszug.
+5. **Trägt der Handwerker den Werkzeugkasten immer in der Hand?** Vorläufig ja,
+   nach der Größentabelle im Projektplan (`Large`). Mit `Medium` läge er in der
+   Tasche. Später lässt sich die Größe nicht folgenlos ändern: Mit `Bulky` oder
+   ohne Größe lädt kein Stand mehr, in dem ein Handwerker sein Werkzeug trägt.
+6. **Wohin legt ein Bewohner etwas ab, wenn man zusieht (LOD 0)?** Vorläufig
+   überall derselbe zufällige Punkt im Raum. „Vor die Füße“ aus dem Projektplan
+   kommt mit den Möbelprüfungen in 3.12.
+
+Beim Bau dazugekommen, ebenfalls vorläufig:
+
+7. **Reicht Vorbeigehen, um einen Ort zu kennen?** Vorläufig nein: Eine Straße
+   ist erst bekannt, wenn der Bewohner dort etwas begonnen hat. Eigenes, das er
+   dort verliert, holt er deshalb meist nicht heim.
+8. **Was passiert, wenn der Behälter beim Einlegen inzwischen voll ist?**
+   Vorläufig bricht der Task mit „Bedingung nicht erfüllt“ und Malus ab, und
+   der Gegenstand bleibt beim Träger.
+9. **Zählt es als Abbruch, wenn der Gegenstand schon beim ersten Schritt
+   vergeben ist?** Vorläufig nein: Der Task gilt wie beim Slot als nicht
+   begonnen, ohne Ereignis und ohne Malus.
+10. **Worauf zeigt eine Aufgabe, wenn sie einen Stapel teilt?** Vorläufig auf
+    den Rest, nicht auf das abgelegte Stück.
+11. **Räumen Bewohner Heimgeholtes zu Hause ein?** Vorläufig nein, es bleibt in
+    der Tasche.
+12. **Was wird beim Laden aus Gegenständen in einem Raum, den es nicht mehr
+    gibt?** Vorläufig scheitert das Laden und nennt den Ort, wie bei jedem
+    anderen fehlenden Ort (Notiz 0051). Möglich wäre, sie als Abgang zu
+    streichen und das im Ladebericht zu nennen.
+
+## Alternativen
+
+- **Inventar als Komponente je Raum.** Verworfen wie in 0025: Der Ort steht am
+  Gegenstand, sonst könnten zwei Listen auseinanderlaufen.
+- **Eigene Komponente für Interaktionen mit Gegenständen.** Verworfen: Ob
+  jemand beschäftigt ist, lesen viele Stellen an `ActiveInteraction`. Eine
+  vergessene zweite wäre ein stiller Determinismusfehler.
+- **Gegenstand als Objekt mit einem Slot.** Verworfen: Hunderte Entities mit
+  Slots, Verschleiß und Belegung für etwas, das nur einen Ort hat.
+- **Räumen und Eigentumsverlust in derselben Nacht.** Dann käme Vergessenes nie
+  als Fundsache in Umlauf (Frage 3).
+- **Frist je Gegenstand als Ereignis.** Verworfen: Sie bräuchte Weckzeiten für
+  Gegenstände; der tägliche Takt reicht.
+- **Eigenes über der Obergrenze sofort räumen.** Verworfen: Das nähme jemandem
+  Eigentum vor der Frist. Eigenes zählt aber bei der Grenze mit und verdrängt
+  Herrenloses.
+
+## Folgen
+
+- **Verhalten in `mini`:** Im Standardviertel entsteht noch kein loser
+  Gegenstand. Tagesabläufe und Kennzahlen sind gegenüber dem Stand davor
+  gleich, der Report hat nur neue Zeilen mit 0. Die Zustands-Hashes haben sich
+  einmal geändert, weil der Werkzeugkasten jetzt in der Hand steht.
+- **Im Speicherstand (Notiz 0051):** keine neue Komponente oder Ressource, aber
+  in vorhandenen der Ort `Loose` mit dem Typ `LoosePose`, die Handplätze, der
+  Schlüssel `ReservationKey` (Slot oder Gegenstand) und das Feld `item` an Ziel
+  und laufender Interaktion; ihr Objekt ist bei losen und getragenen
+  Gegenständen `ObjectId::NONE`. Raumindex und `CarryCapacity` entstehen beim
+  Laden neu, `ItemRules` ist Content. Die Stadtreinigung hat keinen eigenen
+  Zustand.
+- **Geänderte Größen beim Laden:** Passt etwas nach einer Änderung am Content
+  nicht mehr (Größe einer Ware, Volumen von Tasche oder Behälter, Grundriss),
+  scheitert das Laden mit einer Liste. Der Stand gilt dabei nicht als
+  beschädigt. Ebenso, wenn Herrenloses in einem Objekt steckt, das kein
+  öffentlicher Behälter dafür mehr ist. Wer gerade zu einem geänderten Behälter
+  unterwegs ist, bricht ohne Malus ab.
+- **Spieler:** Seine Auswahl (Notiz 0050) nennt immer ein Objekt, und kein
+  Objekt bietet die sechs Interaktionen an. Er bekommt darauf eine Absage, und
+  nichts ändert sich. Der Ablauf selbst kennt seinen Modus schon; es fehlen
+  nur eine Auswahl für Gegenstände und das Zielen darauf.
+- **Nie Geräumtes:** Herrenloses drinnen bleibt bis zur Obergrenze liegen, in
+  privaten Räumen für immer (Frage 4).
+- **Ablegen als Schritt einer Aufgabe:** Heute legt keine Aufgabe etwas ab.
+  Legt später eine draußen etwas mit `item.put_down` ab, ist es sofort wieder
+  ein Kandidat zum Heimholen. Sie braucht dann `item.discard` oder eine
+  Sperrzeit ab `since`. Weil Heimgeholtes in der Tasche bleibt (Frage 11),
+  füllt sie sich, sobald viel verloren geht; ein Schritt „zu Hause ablegen“
+  gehört deshalb zum Pfand.
+- **Körper beim Zusehen:** Beim Aufheben steht der Körper in LOD 0 am
+  Standpunkt im Raum, nicht am Gegenstand, und manchmal noch kurz an einem
+  Slot, den er nicht mehr belegt. Beides gehört zum Weg zur Pose in 3.12.
+- **Teil B** nutzt `remains`, Behälter mit `public`, die Abgänge „Entsorgung“
+  und „Großhandel“, `drop_pose` mit einem Strom des Kiosks und hängt das Leeren
+  der Mülleimer an die Stadtreinigung.
+- **Teil C** nutzt `gear_bag` und das Beanspruchen aus B.

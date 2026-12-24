@@ -17,10 +17,12 @@
 //!    Öffnungszeiten **bei Ankunft**, Anlass (ein Hauptbedürfnis der
 //!    Interaktion muss spürbar sein, Notiz 0017).
 //! 3. **Bewerten**: `Σ w_b · s_b · u_b(Wert_b) · Δ_b − Wegkosten − Planabweichung
-//!    + Vorlieben`. `w` kommt aus der Persönlichkeit, `s` (Status-Effekte) ist in
-//!    M1 immer 1, `u` ist die Dringlichkeitskurve, `Δ` der beworbene Gewinn
-//!    (gedeckelt auf das, was bis 100 fehlt). Pflichtaufgaben der eigenen Rolle
-//!    am eigenen Arbeitsplatz bewerten den Pflichtdruck (`needs::duty_urgency`).
+//!    + Vorlieben`. `w` kommt aus der Persönlichkeit, `s` aus den Status-Effekten
+//!    (Faktor je Tag des Kandidaten, sonst 1; als eigener Teilscore
+//!    [`CandidateScore::status_bonus`]), `u` ist die Dringlichkeitskurve, `Δ` der
+//!    beworbene Gewinn (gedeckelt auf das, was bis 100 fehlt). Pflichtaufgaben
+//!    der eigenen Rolle am eigenen Arbeitsplatz bewerten den Pflichtdruck
+//!    (`needs::duty_urgency`).
 //! 4. **Auswählen**: je Task nur die beste Instanz (gleicher Task an mehreren
 //!    Objekten oder Orten zählt einmal, bei gleichem Score die kleinste
 //!    `ObjectId`; Notiz 0030, Issue #65), dann gewichtete Zufallswahl unter
@@ -64,7 +66,9 @@ use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
     interaction_wake, schedule_wake,
 };
-use crate::goods::{self, ActorGoods, ActorRights, HeldGoods, ObjectInWorld, held_in_world};
+use crate::goods::{
+    self, ActorGoods, ActorRights, CarryCapacity, HeldGoods, ObjectInWorld, held_in_world,
+};
 use crate::household::{
     self as household, ChoreRules, HouseholdChores, INGREDIENT_TAG, PANTRY_TAG, pantry_need,
     pantry_stock,
@@ -74,22 +78,22 @@ use crate::needs::{
     DUTY_PRESSURE, HOUSEHOLD_PRESSURE, NeedGains, NeedRates, agent_rates, duty_urgency, needs_at,
 };
 use crate::objects::{
-    ActiveInteraction, InteractionContext, InteractionError, ObjectCatalog, ObjectState,
-    ObjectsByPlace, SmartObject, WAKE_BUFFER_TICKS, check_interaction_conditions, need_wake_time,
-    pays_once,
+    ActiveInteraction, InteractionContext, ObjectCatalog, ObjectState, ObjectsByPlace, SmartObject,
+    WAKE_BUFFER_TICKS, check_contract, need_wake_time, pays_once,
 };
 use crate::population::HouseholdMember;
 use crate::queues::{
     admissible_targets, expected_wait_ticks, is_full, patience_ticks, select_queue,
 };
-use crate::reservations::{Reservations, SlotKey};
+use crate::reservations::{ReservationKey, SlotKey};
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, IDLE_MINUTES, SimLod, WakeCounter, WakeStats, random_minutes,
 };
 use crate::tasks::{
     ABORT_PENALTY, ActorSide, Binding, InteractionMatch, OBJECT_BINDING, StepTarget, TaskCatalog,
     TaskPenalties, TaskSpec, actor_slot, binding_place, expected_ticks, goods_rules, select_object,
-    target_admissible, target_at_object, target_startable, task_spec, wait_condition_holds,
+    slot_free_for, target_admissible, target_at_object, target_startable, task_spec,
+    wait_condition_holds,
 };
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
@@ -136,7 +140,8 @@ pub const MIN_ALARM_WINDOW_TICKS: u64 = 60 * SimTime::TICKS_PER_MINUTE;
 /// Vorlauf vor dem Schichtbeginn zusätzlich zur Wegzeit: So früh bricht ein
 /// Beschäftigter zur Pflicht auf (Notiz 0013).
 pub const DUTY_LEAD_TICKS: u64 = 5 * SimTime::TICKS_PER_MINUTE;
-/// Bedürfnisse, die vor der Schicht Vorrang haben können (Notiz 0053).
+/// Bedürfnisse, die vor der Schicht Vorrang haben können (Notiz 0053) und für
+/// die sich das Warten auf ein belegtes Objekt lohnt (Notiz 0022).
 /// Energie fehlt: Vor dem Aufbruch hilft gegen Müdigkeit nichts mehr.
 const PRE_SHIFT_NEEDS: [&str; 4] = ["hunger", "thirst", "bladder", "hygiene"];
 /// In der Stunde vor dem Aufbruch hat ein Bedürfnis unter diesem Wert Vorrang
@@ -403,12 +408,16 @@ pub struct NeedTerm {
 /// bei Ein-Schritt-Tasks ist das die Interaktion selbst (Notiz 0021).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CandidateScore {
+    /// [`ObjectId::NONE`] bei einem losen Gegenstand (Issue #79); lesen über
+    /// [`Self::object`].
     pub object_id: ObjectId,
     pub object_entity: Entity,
     pub interaction_id: String,
     /// Slot des Agenten in der Interaktion (`tasks::actor_slot`; bei einem
     /// Akteur dessen Slot); Schlüssel der Reservierung.
     pub slot: String,
+    /// Gegenstand als Ziel statt eines Slots.
+    pub item: Option<ItemId>,
     pub place: PlaceId,
     pub tier: CandidateTier,
     /// Summe der Wege über alle Schrittorte (`PlaceIndex::route`).
@@ -447,6 +456,21 @@ pub struct CandidateScore {
     /// Ruf, auf den dieser Kandidat antwortet (Ereignis-Kandidat, Issue
     /// #48); sonst `None`.
     pub event: Option<CallKey>,
+    /// Einfluss der Status-Effekte (Issue #57): Zuschlag auf die Summe der
+    /// `need_terms`, `(Faktor − 1) · Summe`. Ohne passenden Effekt 0.
+    pub status_bonus: f32,
+    /// Nur der Slot fehlt noch; ab dann lohnt ein neuer Blick
+    /// (`tasks::slot_free_for`): Ist er belegt, ist er dann frei; ist er
+    /// reserviert, steht dann fest, wann er es wird. Fällt die Wahl darauf,
+    /// wartet der Agent bis dahin (`await_busy`).
+    pub free_at: Option<SimTime>,
+}
+
+impl CandidateScore {
+    /// Objekt des Ziels; `None` bei einem losen Gegenstand.
+    pub fn object(&self) -> Option<ObjectId> {
+        (self.object_id != ObjectId::NONE).then_some(self.object_id)
+    }
 }
 
 /// Ergebnis einer Entscheidung.
@@ -461,7 +485,8 @@ pub enum DecisionOutcome {
     /// Slot ging im selben Tick an einen anderen Agenten (frühere Ankunft oder
     /// bei Gleichstand kleinere `AgentId`), oder der Start scheiterte.
     SlotTaken,
-    /// Kein Kandidat mit positivem Score.
+    /// Kein Kandidat mit positivem Score, oder die Wahl fiel auf ein noch
+    /// belegtes Objekt ([`CandidateScore::free_at`]).
     Idle,
     /// Ein `Wait`-Schritt wartet höchstens bis `until`.
     Waiting { until: SimTime },
@@ -503,6 +528,17 @@ pub struct Decision {
 impl Decision {
     pub fn chosen_candidate(&self) -> Option<&CandidateScore> {
         self.chosen.and_then(|i| self.candidates.get(i))
+    }
+
+    /// Kandidat, auf den der Wurf fiel, dessen Slot aber noch nicht frei ist
+    /// ([`CandidateScore::free_at`]): Der Agent wartet untätig darauf.
+    pub fn awaited_candidate(&self) -> Option<&CandidateScore> {
+        // Der Auswahlpool steht vollständig im Protokoll.
+        const { assert!(TOP_CANDIDATES <= LOG_TOP) };
+        let roll = self.roll.filter(|_| self.chosen.is_none())?;
+        let pool = selection_pool(&self.candidates);
+        let picked = (!pool.is_empty()).then(|| weighted_pick(&self.candidates, &pool, roll))?;
+        Some(&self.candidates[picked]).filter(|c| c.free_at.is_some())
     }
 
     /// Anteil jedes protokollierten Kandidaten an der gewichteten Auswahl
@@ -960,7 +996,8 @@ struct Evaluation {
     /// Zugestellte Ereignisse, deren Kandidat ungültig ist: `apply_pick`
     /// lehnt sie ab (Issue #48).
     declines: Vec<CallKey>,
-    /// Eine belegte Körperpflege der Morgenroutine wird frei (Notiz 0022).
+    /// In der Morgenroutine: Das früheste belegte Objekt, auf das zu warten
+    /// sich lohnt, wird frei ([`await_busy`]).
     slot_free_at: Option<SimTime>,
     /// Vor der Schicht ist noch ein Bedürfnis spürbar (Notiz 0053): Untätige
     /// sehen nach [`PRE_SHIFT_RECHECK_TICKS`] wieder nach.
@@ -1012,10 +1049,19 @@ struct AgentView<'a> {
     /// (Issue #49). Start der virtuellen Tasche der Schätzung
     /// ([`TaskEstimate::held`], Entwurf 6.1).
     carried: Vec<HeldGoods>,
+    /// Tragkapazität (Issue #79).
+    capacity: CarryCapacity,
     /// Abbauraten des Agenten mit seinen Modifikatoren (Raumklima, Notiz 0023).
     rates: Cow<'a, NeedRates>,
     /// Rechte am Objekt aus dem eigenen Auftrag (Issue #54).
     rights: ActorRights,
+    /// Laufende Status-Effekte (`HasStatus`, Issue #57). Die Schätzung
+    /// zusammengesetzter Tasks rechnet mit diesem Stand; ein `SetStatus` in
+    /// einem früheren Schritt sieht sie nicht voraus.
+    statuses: Vec<String>,
+    /// Faktoren auf den Bedürfnisanteil je Tag aus den laufenden
+    /// Status-Effekten (`status::utility_factors`), leer ohne Effekt.
+    status_factors: BTreeMap<String, f32>,
     /// Eigener Auftrag (Assigned oder Underway, Issue #54).
     job: Option<crate::craft::JobView>,
     /// Orte der Einheit des eigenen Auftrags (`craft::job_places`,
@@ -1036,9 +1082,11 @@ impl AgentView<'_> {
             household: self.household.as_ref(),
             balance,
             held: &self.carried,
+            capacity: self.capacity,
             members: self.members,
             pantry_need: self.pantry_need,
             rights: self.rights,
+            statuses: &self.statuses,
         }
     }
 
@@ -1063,6 +1111,11 @@ impl AgentView<'_> {
         self.departure
             .or(self.next_shift)
             .is_some_and(|leave| end > leave)
+    }
+
+    fn in_morning_routine(&self) -> bool {
+        self.block
+            .is_some_and(|(block, _)| block.kind == BlockKind::MorningRoutine)
     }
 
     fn is_staff(&self, places: &PlaceIndex, place: PlaceId) -> bool {
@@ -1541,8 +1594,8 @@ fn candidate_places_from(
 }
 
 /// Bewertet alle Kandidaten eines Agenten. Rein lesend und unabhängig von
-/// anderen Agenten. Liefert dazu, wann die früheste belegte Körperpflege der
-/// Morgenroutine frei wird, die sonst Kandidat wäre (Notiz 0022).
+/// anderen Agenten. Liefert dazu, wann in der Morgenroutine das früheste
+/// belegte Objekt frei wird ([`await_busy`]).
 fn score_agent(
     view: &AgentView,
     places: &PlaceIndex,
@@ -1551,12 +1604,10 @@ fn score_agent(
 ) -> (Vec<CandidateScore>, Option<SimTime>) {
     let catalog = world.resource::<ObjectCatalog>();
     let curves = world.resource::<NeedCurves>();
-    let reservations = world.resource::<Reservations>();
     let rates = &*view.rates;
     let mut out = Vec::new();
-    let mut slot_free_at: Option<SimTime> = None;
     let Some(here) = view.location else {
-        return (out, slot_free_at);
+        return (out, None);
     };
     // Einmal je Bewertung; die zusammengesetzten Tasks lesen dieselbe Liste.
     let candidates = candidate_places(places, view);
@@ -1568,22 +1619,7 @@ fn score_agent(
             continue; // unerreichbar
         };
         let arrival = view.now + route_ticks;
-        // Neues beginnen (Issue #51): von außen bis zum letzten Einlass,
-        // drin bis Ladenschluss. An Orten des eigenen Auftrags ohne dessen
-        // Freigabe (Issue #54, Entwurf 1.9): Sie gilt für Weg und Auftrag,
-        // nicht für Aktivitäten (Sofa, TV, Bett der Nachbarn).
-        let activity_access = match &view.access_without_job {
-            Some(without) if view.job_places.binary_search(&place).is_ok() => without,
-            _ => &view.access,
-        };
-        let room_accessible = places.can_enter(
-            place,
-            &AccessContext {
-                time: Some(arrival),
-                purpose: AccessPurpose::Activity,
-                ..activity_access.clone()
-            },
-        );
+        let room_accessible = admits_activity(view, places, place, arrival);
         if !room_accessible {
             continue; // z. B. bei Ankunft geschlossen
         }
@@ -1667,7 +1703,14 @@ fn score_agent(
                     continue;
                 };
                 let actor = view.goods(view.money);
-                let check = check_interaction_conditions(
+                // Fehlt nur der freie Slot, lohnt vielleicht das Warten
+                // (`await_busy`).
+                let free_at = match slot_free_for(world, view.id, object_id, state, &slot.id) {
+                    Ok(()) => None,
+                    Err(Some(free_at)) => Some(free_at),
+                    Err(None) => continue,
+                };
+                if check_contract(
                     interaction,
                     state,
                     &slot.id,
@@ -1676,49 +1719,24 @@ fn score_agent(
                     &actor,
                     &goods_view.view(),
                     goods_rules(world),
-                );
+                    false,
+                )
+                .is_err()
+                {
+                    continue; // Vertrag nicht erfüllt
+                }
                 // Verzehr (`ConsumeTag`) wirbt mit dem Gewinn der Ware, die er
                 // äße (Entwurf 3.4); Bewertung und Anlass lesen dieselbe
                 // Werbung. Ohne passende Ware scheitert schon der Vertrag.
-                let advertises = match check {
-                    Ok(()) if goods::has_goods_effects(interaction) => {
-                        let (catalog, ..) = goods_rules(world);
-                        match goods::plan_effects(interaction, &actor, &goods_view.view(), catalog)
-                        {
-                            Ok(plan) => goods::advertised_with(interaction, &plan),
-                            Err(_) => continue,
-                        }
+                let advertises = if goods::has_goods_effects(interaction) {
+                    let (catalog, ..) = goods_rules(world);
+                    match goods::plan_effects(interaction, &actor, &goods_view.view(), catalog) {
+                        Ok(plan) => goods::advertised_with(interaction, &plan),
+                        Err(_) => continue,
                     }
-                    _ => Cow::Borrowed(&interaction.advertises),
+                } else {
+                    Cow::Borrowed(&interaction.advertises)
                 };
-                // Belegt: Ende der laufenden Interaktion des anderen Agenten.
-                // Nur für Körperpflege in der Morgenroutine gebraucht (Notiz
-                // 0022); alles andere fällt wie bisher gleich heraus. Gewartet
-                // wird nur auf Ein-Schritt-Tasks: Zusammengesetzte Tasks mit
-                // belegtem Ziel schätzt `estimate_step` nicht (sie fallen
-                // heraus); Warten innerhalb eines Tasks ist Sache von `Queue`
-                // (2.2).
-                let awaitable = view
-                    .block
-                    .is_some_and(|(block, _)| block.kind == BlockKind::MorningRoutine)
-                    && interaction.tags.iter().any(|t| t == MORNING_TAG);
-                let occupied_until = match &check {
-                    Err(InteractionError::SlotOccupied { by, .. }) if awaitable => world
-                        .resource::<AgentIndex>()
-                        .0
-                        .get(by)
-                        .and_then(|&e| world.get::<ActiveInteraction>(e))
-                        .map(|a| a.ends_at + 1)
-                        .filter(|&free| free > view.now),
-                    _ => None,
-                };
-                if (check.is_err() && occupied_until.is_none())
-                    || reservations
-                        .check(&SlotKey::new(object_id, slot.id.clone()), view.id)
-                        .is_err()
-                {
-                    continue; // Vertrag nicht erfüllt oder von anderen reserviert
-                }
                 let scored = score_task(
                     view,
                     curves,
@@ -1732,6 +1750,7 @@ fn score_agent(
                         object_entity,
                         interaction_id: interaction.id.clone(),
                         slot: slot.id.clone(),
+                        item: None,
                         place,
                         tier,
                         route_ticks,
@@ -1759,16 +1778,10 @@ fn score_agent(
                         abort_penalty: view.abort_penalty(&interaction.id),
                         event_bonus: 0.0,
                         event: None,
+                        free_at,
+                        status_bonus: 0.0,
                     },
                 );
-                if let Some(free) = occupied_until {
-                    // Morgenroutine (Notiz 0022): Ist die Dusche gerade belegt,
-                    // wartet der Agent höchstens, bis sie frei wird.
-                    if scored.plan_bonus > 0.0 && scored.total > 0.0 {
-                        slot_free_at = Some(slot_free_at.map_or(free, |f| f.min(free)));
-                    }
-                    continue;
-                }
                 // Nicht endliche Scores würden `total_cmp` nach vorn sortieren.
                 if scored.total.is_finite() && has_occasion(&scored, &advertises) {
                     out.push(scored);
@@ -1776,9 +1789,70 @@ fn score_agent(
             }
         }
     }
+    items::score_loose_items(view, places, world, curves, &candidates, &mut out);
     score_defined_tasks(view, places, world, curves, &candidates, &mut out);
+    let slot_free_at = await_busy(view, &mut out);
     sort_candidates(&mut out);
     (out, slot_free_at)
+}
+
+/// Darf der Agent an `place` bei Ankunft `arrival` Neues beginnen (Issue #51)?
+/// Von außen bis zum letzten Einlass, drin bis Ladenschluss. An Orten des
+/// eigenen Auftrags ohne dessen Freigabe (Issue #54, Entwurf 1.9): Sie gilt
+/// für Weg und Auftrag, nicht für Aktivitäten (Sofa, TV, Bett der Nachbarn).
+fn admits_activity(
+    view: &AgentView,
+    places: &PlaceIndex,
+    place: PlaceId,
+    arrival: SimTime,
+) -> bool {
+    let access = match &view.access_without_job {
+        Some(without) if view.job_places.binary_search(&place).is_ok() => without,
+        _ => &view.access,
+    };
+    places.can_enter(
+        place,
+        &AccessContext {
+            time: Some(arrival),
+            purpose: AccessPurpose::Activity,
+            ..access.clone()
+        },
+    )
+}
+
+/// Nimmt die belegten Kandidaten ([`CandidateScore::free_at`]) aus der Wahl,
+/// mit zwei Ausnahmen für die Bedürfnisse aus [`PRE_SHIFT_NEEDS`] (nicht für
+/// Bett, Sofa oder Pflichten):
+///
+/// - Der Agent könnte zum selben Zweck woandershin gehen, wäre aber nicht
+///   später am Ziel, wenn er erst hier wartet, bis der Slot frei ist: Dann
+///   ersetzt der belegte Kandidat die entfernten (Issue #190, Notiz 0028).
+///   Bei einer Reservierung zählt dafür die Ankunft des anderen; danach sieht
+///   der Agent neu nach und vergleicht mit dem dann bekannten Ende.
+///   Niemand fährt 27 Minuten zur Toilette der Werkstatt, weil die eigene noch
+///   zwei Minuten belegt ist.
+/// - In der Morgenroutine weckt das früheste solche Objekt im selben Haus
+///   Untätige (Notiz 0022). Diese Zeit kommt zurück.
+fn await_busy(view: &AgentView, out: &mut Vec<CandidateScore>) -> Option<SimTime> {
+    let (mut busy, free): (Vec<_>, Vec<_>) = out.drain(..).partition(|c| c.free_at.is_some());
+    *out = free;
+    busy.retain(|b| b.total > 0.0 && serves_pre_shift_need(b));
+    let slot_free_at = busy
+        .iter()
+        .filter(|b| view.in_morning_routine() && b.tier != CandidateTier::KnownPlace)
+        .filter_map(|b| b.free_at)
+        .min();
+    busy.retain(|b| {
+        out.iter()
+            .filter(|c| c.task_id == b.task_id && c.total > 0.0)
+            .map(|c| c.last_arrival)
+            .min()
+            .zip(b.free_at)
+            .is_some_and(|(there, free)| free + b.route_ticks <= there)
+    });
+    out.retain(|c| !busy.iter().any(|b| b.task_id == c.task_id));
+    out.append(&mut busy);
+    slot_free_at
 }
 
 /// Absteigend nach Score; Gleichstand nach stabiler ID (stabil sortiert).
@@ -1788,6 +1862,7 @@ fn sort_candidates(out: &mut [CandidateScore]) {
             .total_cmp(&a.total)
             .then(a.object_id.cmp(&b.object_id))
             .then_with(|| a.interaction_id.cmp(&b.interaction_id))
+            .then(a.item.cmp(&b.item))
             .then_with(|| a.task_id.cmp(&b.task_id))
     });
 }
@@ -1848,6 +1923,7 @@ fn event_candidate(
             object_entity: target.object_entity,
             interaction_id: target.interaction_id.clone(),
             slot: target.slot.clone(),
+            item: target.item,
             place,
             tier,
             route_ticks: route,
@@ -1871,6 +1947,8 @@ fn event_candidate(
             abort_penalty: 0.0,
             event_bonus: EVENT_POINTS_PER_PRIORITY * f32::from(event.priority),
             event: Some(key),
+            free_at: None,
+            status_bonus: 0.0,
         },
     );
     scored.total.is_finite().then_some(scored)
@@ -1932,6 +2010,9 @@ struct TaskEstimate {
     /// `ObjectFlag(obj, "broken", false)` endet dann dort statt nach dem
     /// vollen Zeitlimit.
     order_ready: Option<(ObjectId, SimTime)>,
+    /// Einem Schritt fehlt nur der freie Slot; der späteste neue Blick aller
+    /// Schritte ([`CandidateScore::free_at`]).
+    free_at: Option<SimTime>,
 }
 
 impl TaskEstimate {
@@ -1943,9 +2024,11 @@ impl TaskEstimate {
             household: view.household.as_ref(),
             balance: view.money.map(|m| m - self.price),
             held: &self.held,
+            capacity: view.capacity,
             members: view.members,
             pantry_need: view.pantry_need,
             rights: view.rights,
+            statuses: &view.statuses,
         }
     }
 
@@ -1985,7 +2068,8 @@ fn score_defined_tasks(
 /// Schätzt und bewertet einen zusammengesetzten Task. Kandidat nur, wenn alle
 /// Ziele erreichbar und bei der geschätzten Ankunft zugänglich sind, die
 /// Interaktionsverträge gelten und der Task nicht über den Aufbruch zur
-/// Schicht hinaus laufen könnte (außer Pflichten).
+/// Schicht hinaus laufen könnte (außer Pflichten). Fehlt dazu nur ein freier
+/// Slot, trägt er [`CandidateScore::free_at`].
 fn score_defined_task(
     view: &AgentView,
     places: &PlaceIndex,
@@ -2039,6 +2123,7 @@ fn score_defined_task(
         held: view.carried.clone(),
         visits: BTreeMap::new(),
         order_ready: None,
+        free_at: None,
     };
     estimate_steps(
         view,
@@ -2076,6 +2161,7 @@ fn score_defined_task(
             object_entity: target.object_entity,
             interaction_id: target.interaction_id,
             slot: target.slot,
+            item: target.item,
             place,
             tier: candidates
                 .iter()
@@ -2103,6 +2189,8 @@ fn score_defined_task(
             abort_penalty: view.abort_penalty(&def.id),
             event_bonus: 0.0,
             event: None,
+            free_at: est.free_at,
+            status_bonus: 0.0,
         },
     );
     (scored.total.is_finite() && has_occasion(&scored, &def.advertises)).then_some(scored)
@@ -2190,13 +2278,40 @@ fn estimate_step(
     };
     match step {
         StepDef::Interact {
-            id, tag, at, bind, ..
+            id,
+            tag,
+            at,
+            item,
+            bind,
+            ..
         } => {
             let matcher = InteractionMatch::of(id, tag)?;
+            // An einem Gegenstand (Issue #79), aufgelöst wie in der
+            // Ausführung (`execution::resolve_target`).
+            let bound = lookup(bindings, at)?;
+            let at_item = match item {
+                Some(item) => match lookup(bindings, item)? {
+                    Binding::Item(item) => Some((item, Some(bound))),
+                    Binding::Object(_) | Binding::Place(_) => return None,
+                },
+                None => match bound {
+                    Binding::Item(item) => Some((item, None)),
+                    Binding::Object(_) | Binding::Place(_) => None,
+                },
+            };
+            if let Some((item, into)) = at_item {
+                let left = items::estimate_item_step(
+                    view, places, world, matcher, item, into, est, claimable,
+                )?;
+                if let (Some(name), Some(left)) = (bind, left) {
+                    bindings.insert(name.clone(), Binding::Item(left));
+                }
+                return Some(());
+            }
             // Erwarteter Kassenstand und erwartete Tasche beim Start dieses
             // Schritts: Preise und Ware früherer Schritte bucht deren
             // Abschluss (Notiz 0019, Entwurf 6.1).
-            let (target, place, route) = match lookup(bindings, at)? {
+            let (target, place, route) = match bound {
                 Binding::Object(object) => {
                     let staff =
                         view.is_staff(places, binding_place(world, Binding::Object(object))?);
@@ -2225,7 +2340,6 @@ fn estimate_step(
                     }
                     (target, place, route)
                 }
-                // Eine Ware ist kein Ort und kein Objekt (in #49, Validator).
                 Binding::Item(_) => return None,
                 Binding::Place(at) => {
                     let staff = |p: PlaceId| view.is_staff(places, p);
@@ -2240,6 +2354,7 @@ fn estimate_step(
                         &staff,
                         &est.actor(view),
                     )?;
+                    est.free_at = est.free_at.max(selected.free_at);
                     (selected.target, selected.place, selected.route_ticks)
                 }
             };
@@ -2263,29 +2378,7 @@ fn estimate_step(
             } else {
                 None
             };
-            let arrival = est.clock + route;
-            // Wecker und Weckreiz wie bei Ein-Schritt-Tasks: Ankunft nach der
-            // Weckzeit ergäbe nur einen Tick.
-            let need_wake = need_wake_time(interaction, &view.needs, &view.rates, view.now);
-            let alarm = interaction
-                .ends_before_work
-                .then(|| alarm_at(view, places, place))
-                .flatten()
-                .into_iter()
-                .chain(need_wake)
-                .min();
-            if alarm.is_some_and(|alarm| arrival >= alarm) {
-                return None;
-            }
-            if !est.leaf_seen && claimable {
-                est.claim_route_ticks = Some(route);
-            }
-            est.leaf_seen = true;
-            est.route_ticks += route;
-            est.last_arrival = arrival;
-            est.clock = arrival + expected_ticks(interaction);
-            est.worst = est.worst + route + interaction.duration.max_ticks();
-            est.visit(place, arrival, est.clock);
+            advance_estimate(view, places, est, interaction, place, route, claimable)?;
             if pays {
                 est.price += interaction_price(&interaction.effects);
             }
@@ -2299,7 +2392,6 @@ fn estimate_step(
                 }
                 est.held = plan.held_after;
             }
-            est.pos = place;
             if let Some(name) = bind {
                 bindings.insert(name.clone(), bound);
             }
@@ -2353,7 +2445,11 @@ fn estimate_step(
             for alt in alternatives {
                 let mut b = bindings.clone();
                 let mut e = est.clone();
-                if estimate_step(view, places, world, alt, &mut b, &mut e, false, depth).is_some() {
+                // Auf eine belegte Alternative wird nicht gewartet; wird ein
+                // früherer Schritt erst später frei, stört sie nicht.
+                if estimate_step(view, places, world, alt, &mut b, &mut e, false, depth).is_some()
+                    && e.free_at == est.free_at
+                {
                     *bindings = b;
                     *est = e;
                     return Some(());
@@ -2464,6 +2560,45 @@ fn estimate_step(
     Some(())
 }
 
+/// Rückt die Schätzung um den Weg `route` nach `place` und die Dauer von
+/// `interaction` vor. `None`, ohne etwas zu ändern, wenn der Agent dort erst
+/// nach seiner Weckzeit ankäme.
+fn advance_estimate(
+    view: &AgentView,
+    places: &PlaceIndex,
+    est: &mut TaskEstimate,
+    interaction: &city_content::Interaction,
+    place: PlaceId,
+    route: u64,
+    claimable: bool,
+) -> Option<()> {
+    let arrival = est.clock + route;
+    // Wecker und Weckreiz wie bei Ein-Schritt-Tasks: Ankunft nach der
+    // Weckzeit ergäbe nur einen Tick.
+    let need_wake = need_wake_time(interaction, &view.needs, &view.rates, view.now);
+    let alarm = interaction
+        .ends_before_work
+        .then(|| alarm_at(view, places, place))
+        .flatten()
+        .into_iter()
+        .chain(need_wake)
+        .min();
+    if alarm.is_some_and(|alarm| arrival >= alarm) {
+        return None;
+    }
+    if !est.leaf_seen && claimable {
+        est.claim_route_ticks = Some(route);
+    }
+    est.leaf_seen = true;
+    est.route_ticks += route;
+    est.last_arrival = arrival;
+    est.clock = arrival + expected_ticks(interaction);
+    est.worst = est.worst + route + interaction.duration.max_ticks();
+    est.visit(place, arrival, est.clock);
+    est.pos = place;
+    Some(())
+}
+
 /// Score-Formel aus dem Projektplan für einen Task (Werbung und Tags der
 /// Interaktion bzw. des Tasks). Den Geldkosten-Term setzt der Aufrufer in `c`
 /// (Preis der Interaktion bzw. Summe der `Interact`-Schritte, Notiz 0019).
@@ -2526,7 +2661,6 @@ fn score_task(
         let urgency = curve.urgency_at(value);
         let weight = view.personality.need_weight(need);
         let gain = (advertised as f32).min(100.0 - value).max(0.0);
-        // Status-Multiplikator s_b ist in M1 immer 1.
         c.need_terms.push(NeedTerm {
             need: need.clone(),
             value,
@@ -2536,6 +2670,14 @@ fn score_task(
             score: weight * urgency * gain,
         });
     }
+    let need_score = c.need_terms.iter().map(|t| t.score).sum::<f32>();
+    // Status-Effekte (Issue #57): der größte Faktor unter den Tags des
+    // Kandidaten auf den Bedürfnisanteil; Weg, Plan und Pflicht bleiben.
+    c.status_bonus = tags
+        .iter()
+        .filter_map(|t| view.status_factors.get(t).copied())
+        .reduce(f32::max)
+        .map_or(0.0, |factor| (factor - 1.0) * need_score);
     c.route_cost =
         ROUTE_COST_PER_MINUTE * (c.route_ticks as f32 / SimTime::TICKS_PER_MINUTE as f32);
     c.plan_penalty = match view.block {
@@ -2598,13 +2740,11 @@ fn score_task(
         _ => 0.0,
     };
     c.preference = view.personality.preference(tags);
-    c.total =
-        c.need_terms.iter().map(|t| t.score).sum::<f32>() + c.duty - c.route_cost - c.plan_penalty
-            + c.plan_bonus
-            + c.preference
-            - c.money_cost
-            - c.abort_penalty
-            + c.event_bonus;
+    c.total = need_score + c.duty - c.route_cost - c.plan_penalty + c.plan_bonus + c.preference
+        - c.money_cost
+        - c.abort_penalty
+        + c.event_bonus
+        + c.status_bonus;
     c
 }
 
@@ -2821,8 +2961,11 @@ fn evaluate(
             _ => 0,
         },
         carried: held_in_world(world, id, &[]),
+        capacity: CarryCapacity::of(world, entity),
         rates,
         rights: ActorRights::of(world, id),
+        statuses: crate::status::active_ids(world, entity),
+        status_factors: crate::status::utility_factors(world, entity),
         job,
         job_places,
         access_without_job,
@@ -3145,6 +3288,11 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         let roll = unit_f64(&mut rng.0);
         (Some(weighted_pick(&candidates, &pool, roll)), Some(roll))
     };
+    // Das gewählte Objekt ist noch belegt: untätig, bis es frei wird oder in
+    // der Morgenroutine ein anderes früher. Dann fällt ein neuer Wurf.
+    let awaited = chosen.and_then(|i| candidates[i].free_at);
+    let chosen = chosen.filter(|_| awaited.is_none());
+    let slot_free_at = awaited.into_iter().chain(slot_free_at).min();
     let chore = chosen.and_then(|i| chore_claim(world, entity, now, &candidates[i]));
     Some(Pick {
         id,
@@ -3183,13 +3331,13 @@ fn chore_claim(
     })
 }
 
-/// Je Slot gewinnt die früheste geschätzte Ankunft, bei Gleichstand die
-/// kleinere `AgentId` (Projektplan „Reservierung und Warteschlangen“).
+/// Je Slot oder Gegenstand gewinnt die früheste geschätzte Ankunft, bei
+/// Gleichstand die kleinere `AgentId` (Projektplan „Reservierung und Warteschlangen“).
 fn resolve_claims<'a>(
     now: SimTime,
     picks: impl IntoIterator<Item = &'a Pick>,
 ) -> BTreeSet<AgentId> {
-    let mut best: BTreeMap<SlotKey, (SimTime, AgentId)> = BTreeMap::new();
+    let mut best: BTreeMap<ReservationKey, (SimTime, AgentId)> = BTreeMap::new();
     for pick in picks {
         let Some((c, route)) = pick
             .claim()
@@ -3198,7 +3346,11 @@ fn resolve_claims<'a>(
             continue;
         };
         let bid = (now + route, pick.id);
-        best.entry(SlotKey::new(c.object_id, c.slot.clone()))
+        let key = match c.item {
+            Some(item) => item.into(),
+            None => SlotKey::new(c.object_id, c.slot.clone()).into(),
+        };
+        best.entry(key)
             .and_modify(|b| *b = (*b).min(bid))
             .or_insert(bid);
     }
@@ -3308,8 +3460,8 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
             } else {
                 wait
             };
-            // Wird die belegte Dusche der Morgenroutine früher frei, wacht der
-            // Agent dann auf (Notiz 0022).
+            // Wird das Objekt, auf das er wartet, früher frei, wacht der Agent
+            // dann auf (Notiz 0022).
             let next = until_block_end(slot_free_at.map_or(now + wait, |f| f.min(now + wait)));
             (
                 DecisionOutcome::Idle,
@@ -3415,6 +3567,7 @@ fn task_choice(c: &CandidateScore) -> TaskChoice {
             object_entity: c.object_entity,
             interaction_id: c.interaction_id.clone(),
             slot: c.slot.clone(),
+            item: c.item,
         }),
     }
 }
@@ -3521,5 +3674,6 @@ pub(crate) fn candidates_for_test(world: &World, id: AgentId) -> Vec<CandidateSc
     evaluate(world, id, entity, objects_by_place(world)).candidates
 }
 
+mod items;
 #[cfg(test)]
 mod tests;

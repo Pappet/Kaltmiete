@@ -10,10 +10,12 @@ use crate::execution::{
 use crate::goods::ItemStatus;
 use crate::population::{Household, HouseholdMember, Households};
 use crate::tasks::Binding;
-use crate::test_support::{DISTRICT, place, set_needs, spawn_role_agent};
+use crate::test_support::{DISTRICT, place, set_needs, spawn_role_agent, without_cold};
 use crate::world::SimWorld;
 use city_core::{HouseholdId, ObjectId};
 use std::path::Path;
+
+mod sick;
 
 const BAKER: AgentId = AgentId(1);
 const SHOPKEEPER: AgentId = AgentId(4);
@@ -65,6 +67,7 @@ fn registry_with(district: &str) -> Registry {
     let mut reg =
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
     reg.load_district_str(district).unwrap();
+    without_cold(&mut reg);
     reg.load_tasks_str(TEST_TASKS).unwrap();
     reg
 }

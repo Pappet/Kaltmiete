@@ -1,0 +1,36 @@
+# Stehender Mehlsack (props/shop/flour_sack.glb)
+# Kaltmiete Basic Asset – Prall gefüllter Mehlsack (0,45×0,30×0,60 m), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF). Keine lesbaren Schriftzüge oder Marken.
+
+# Weich bauchige Sackform über Loft (flacher Stand bei z = 0, nach oben gefaltet)
+_sack_body = loft([
+    (0.000, [(-0.180, -0.112), (0.180, -0.112), (0.180, 0.112), (-0.180, 0.112)]),
+    (0.140, [(-0.220, -0.145), (0.220, -0.145), (0.220, 0.145), (-0.220, 0.145)]),
+    (0.320, [(-0.215, -0.142), (0.215, -0.142), (0.215, 0.142), (-0.215, 0.142)]),
+    (0.490, [(-0.195, -0.105), (0.195, -0.105), (0.195, 0.105), (-0.195, 0.105)]),
+    (0.575, [(-0.205, -0.042), (0.205, -0.042), (0.205, 0.042), (-0.205, 0.042)]),
+], segs=2)
+  | bevel(vertical, 0.028, segs=3)
+  | align_z0(0)
+
+# Gefaltete obere Verschlussnaht (gesamte Höhe ~0,60 m)
+_top_fold = box(0.415, 0.056, 0.036, z0=0.562)
+  | bevel(vertical, 0.018, segs=2)
+  | bevel(top_rim, 0.008, segs=1)
+
+sack = union([_sack_body, _top_fold])
+  | smooth(40)
+  | mat("sack_paper", color=(0.82, 0.74, 0.60), roughness=0.92)
+
+# Schlichtes dekoratives Farbband ohne Schrift (umläuft die Sackmitte)
+_band = loft([
+    (0.240, [(-0.220, -0.146), (0.220, -0.146), (0.220, 0.146), (-0.220, 0.146)]),
+    (0.325, [(-0.217, -0.144), (0.217, -0.144), (0.217, 0.144), (-0.217, 0.144)]),
+], segs=1) | bevel(vertical, 0.028, segs=3)
+
+# Abstraktes geometrisches Emblem auf der Vorderseite (kein Text/Marke)
+_emblem = cyl(0.052, 0.010, segs=16, axis=y, at=(0, -0.144, 0.282))
+
+band = union([_band, _emblem])
+  | smooth(35)
+  | mat("sack_band", color=(0.64, 0.31, 0.22), roughness=0.88)

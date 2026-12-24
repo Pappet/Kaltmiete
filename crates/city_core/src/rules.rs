@@ -38,6 +38,31 @@ pub enum Condition {
     /// food_bank_threshold_per_member`) mal der Zahl der Mitglieder. Ohne
     /// Haushalt nie (Issue #52). Gilt bei mehreren Akteuren nur für den ersten.
     FoodBankEligible,
+    /// Der Akteur kann etwas zusätzlich tragen (Issue #79). `volume` 0: den
+    /// Gegenstand, auf den die Interaktion wirkt; sonst muss dieses Volumen
+    /// in der Tasche oder eine Hand frei sein.
+    CarryFree {
+        #[serde(default)]
+        volume: u32,
+    },
+    /// Wem der Gegenstand gehört, auf den die Interaktion wirkt: Einer der
+    /// Fälle muss gelten (Issue #79).
+    ItemOwner(Vec<ItemOwnership>),
+    /// Der Akteur hat diesen Status-Effekt aus `status_effects.ron` (z. B.
+    /// `"exhaustion"`, Issue #57). Gilt bei mehreren Akteuren nur für den
+    /// ersten.
+    HasStatus(String),
+}
+
+/// Eigentum an einem Gegenstand aus der Sicht des Akteurs (Issue #79).
+/// Varianten nur anhängen, nie umbenennen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ItemOwnership {
+    Ownerless,
+    /// Gehört dem Haushalt des Akteurs.
+    OwnHousehold,
+    /// Gehört einem anderen Haushalt oder einem Betrieb.
+    Foreign,
 }
 
 /// Wirkung einer abgeschlossenen (oder anteilig abgebrochenen) Interaktion.
@@ -91,6 +116,26 @@ pub enum Effect {
     /// des Haushalts bis zum Ziel der Aufgabe, höchstens `per_member` je
     /// Mitglied (Issue #52).
     ReceiveGoods { good: String, per_member: u32 },
+    // Gegenstands-Interaktionen (Issue #79): Ziel ist ein Gegenstand statt
+    // eines Slots; jeder Effekt wirkt auf ein Stück.
+    /// Hebt den losen Gegenstand (oder aus einem öffentlichen Behälter) auf.
+    /// Er gehört danach dem Haushalt des Akteurs.
+    PickUpItem,
+    /// Legt den getragenen Gegenstand lose im Raum ab; mit `give_up` wird er
+    /// herrenlos (Wegwerfen).
+    PutDownItem { give_up: bool },
+    /// Lagert den getragenen Gegenstand zwischen Hand und Tasche um.
+    StowItem,
+    /// Legt den getragenen Gegenstand in einen Behälter; in einem
+    /// öffentlichen wird er herrenlos.
+    PutItemInto,
+    /// Verbraucht den getragenen Gegenstand. Gewinne und Rest (`remains`)
+    /// kommen aus dem Warentyp; der Rest bleibt am selben Platz.
+    ConsumeItem,
+    /// Setzt beim Akteur den Status-Effekt `status` mit `intensity` (0–1,
+    /// Issue #57). Läuft er schon, gilt die höhere Intensität. Gilt bei
+    /// mehreren Akteuren nur für den ersten.
+    SetStatus { status: String, intensity: f32 },
 }
 
 /// Partei eines Geldtransfers im Interaktionsvertrag, relativ zu Akteur und

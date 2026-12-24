@@ -53,9 +53,16 @@ pub struct RoleDef {
     /// Woher das Wocheneinkommen kommt (Entscheidungsnotiz 0019).
     #[serde(default)]
     pub income: IncomeKind,
+    /// Lohn an Tagen mit Krankmeldung (Issue #57, #61 Q20).
+    #[serde(default)]
+    pub sick_pay: SickPay,
     /// Altersspanne in Jahren `(min, max)` für die Bewohner-Generierung.
     #[serde(default = "default_age_range")]
     pub age_range: (u8, u8),
+    /// Trägt zur Arbeit eine große Tasche (`balance.ron`,
+    /// `items.bag_volume_gear`; Issue #79).
+    #[serde(default)]
+    pub gear_bag: bool,
 }
 
 /// Art des wöchentlichen Einkommens einer Rolle.
@@ -67,6 +74,17 @@ pub enum IncomeKind {
     Wage,
     /// Rente aus der Außenwelt.
     Pension,
+}
+
+/// Was der Arbeitgeber für krankgemeldete Schichten zahlt. Varianten nur
+/// anhängen, nie umbenennen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SickPay {
+    /// Lohnfortzahlung: Die Krankmeldung kürzt den Wochenlohn nicht.
+    #[default]
+    Continued,
+    /// Kein Lohn für ausgefallene Schichten, anteilig am Wochenlohn.
+    Unpaid,
 }
 
 fn default_age_range() -> (u8, u8) {

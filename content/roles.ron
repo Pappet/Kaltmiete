@@ -61,6 +61,9 @@ RolesFile(
             duty_tags: ["tram", "commute.work"],
             staff_access: [],
             weekly_wage: 640,
+            // Kein Lohn für Schichten mit Krankmeldung (#61 Q20); alle anderen
+            // Rollen haben Lohnfortzahlung (Standard).
+            sick_pay: Unpaid,
             age_range: (21, 64),
         ),
         RoleDef(

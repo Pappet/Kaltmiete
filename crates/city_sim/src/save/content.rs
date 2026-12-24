@@ -5,8 +5,9 @@
 //! - **Geänderte Definitionen** (Task, Interaktion, Objekttyp) brechen die
 //!   Tasks ab, die sie gerade nutzen: Eine Schrittnummer bedeutete sonst etwas
 //!   anderes.
+//! - **Geänderte Werte eines Status-Effekts** gelten ab dem Laden, wie Preise.
 //! - **Vorläufig (Frage an Peter):** Alles andere (Ort, Rolle, Ware, Bedürfnis,
-//!   Betrieb, Eigentümer, Vermieter) lehnt das Laden ab, mit einer Liste.
+//!   Status-Effekt, Betrieb, Eigentümer, Vermieter) lehnt das Laden ab, mit einer Liste.
 //!
 //! Ohne Änderung am Content findet nichts davon etwas zu tun.
 
@@ -34,6 +35,7 @@ use crate::queues::{Queues, settle_queues};
 use crate::rent::{Contract, contract_terms};
 use crate::reservations::Reservations;
 use crate::scheduler::AgentIndex;
+use crate::status::{StatusCatalog, StatusEffects, refresh_modifiers};
 use crate::tasks::{Binding, TaskCatalog};
 use crate::world::{Clock, Districts, SimWorld};
 use bevy_ecs::prelude::*;
@@ -165,6 +167,14 @@ pub(super) fn check(
     let lost = used_goods.into_iter().filter(|g| !goods.contains_key(*g));
     problems.extend(lost.map(|g| format!("Ware `{g}` fehlt")));
 
+    let statuses = &world.resource::<StatusCatalog>().0;
+    let used = parts.agents.iter().filter_map(|a| a.status.as_ref());
+    let used: BTreeSet<&String> = used
+        .flat_map(|s| s.active.keys().chain(s.progress.keys()))
+        .collect();
+    let lost = used.into_iter().filter(|s| !statuses.contains_key(*s));
+    problems.extend(lost.map(|s| format!("Status-Effekt `{s}` fehlt")));
+
     // Die Räume einer umbenannten Einheit gibt es noch, die Einheit nicht mehr:
     // Ihre Bewohner könnten nichts mehr melden.
     let homes = parts.households.0.values();
@@ -263,7 +273,7 @@ fn uses(world: &World, id: AgentId, entity: Entity) -> (BTreeSet<ObjectId>, BTre
         }
         objects.extend(bound_objects(task.compensations.iter().map(|c| &c.target)));
         if let Some(target) = &task.target {
-            objects.insert(target.object_id);
+            objects.extend(target.object());
             names.insert(task_key(&target.interaction_id));
         }
         if let TaskPhase::Queued { queue, .. } = task.phase {
@@ -271,7 +281,7 @@ fn uses(world: &World, id: AgentId, entity: Entity) -> (BTreeSet<ObjectId>, BTre
         }
     }
     if let Some(active) = world.get::<ActiveInteraction>(entity) {
-        objects.insert(active.object_id);
+        objects.extend(active.object());
         names.insert(task_key(&active.interaction_id));
     }
     if let Some((key, _)) = world.resource::<Joints>().of_agent(id) {
@@ -279,7 +289,7 @@ fn uses(world: &World, id: AgentId, entity: Entity) -> (BTreeSet<ObjectId>, BTre
         names.insert(task_key(&key.interaction));
     }
     if let Some(reservation) = world.resource::<Reservations>().of(id) {
-        objects.insert(reservation.key.object);
+        objects.extend(reservation.key.object());
     }
     // Unbezahlte Ware geht bei einem Abbruch in ihre Auslage zurück.
     for (_, item) in world.resource::<Items>().carried_by(id) {
@@ -312,7 +322,7 @@ fn definition(world: &World, key: &str) -> Option<u64> {
         // dürfen sich ändern, ohne jemanden zu wecken.
         return catalog.objects.get(id).map(|def| {
             let slots: Vec<_> = def.slots.iter().map(|s| (&s.id, s.binding)).collect();
-            fingerprint(&(slots, &def.interactions))
+            fingerprint(&(slots, &def.interactions, &def.container))
         });
     }
     let id = key.strip_prefix("task:")?;
@@ -392,6 +402,7 @@ pub(super) fn correct(
     definitions: &BTreeMap<String, u64>,
     report: &mut LoadReport,
 ) {
+    refresh_status(sim.world_mut());
     let world = sim.world();
     let placed = placed_objects(registry, &world.resource::<Districts>().0);
     // Von Hand aufgestellte Objekte (Tests) kennt das Viertel nicht; für sie
@@ -501,6 +512,17 @@ pub(super) fn correct(
         });
     }
     settle_queues(sim.world_mut());
+}
+
+/// Die Abbauraten laufender Status-Effekte stehen mit ihren Faktoren im Stand
+/// ([`crate::needs::NeedModifiers`]); neu bestimmt werden sie sonst erst beim Ende.
+fn refresh_status(world: &mut World) {
+    let agents: Vec<Entity> = world.resource::<AgentIndex>().0.values().copied().collect();
+    for entity in agents {
+        if world.get::<StatusEffects>(entity).is_some() {
+            refresh_modifiers(world, entity);
+        }
+    }
 }
 
 /// Typ und Zustandsteil eines Objekts, dazu ob es einen eigenen Zufall braucht.

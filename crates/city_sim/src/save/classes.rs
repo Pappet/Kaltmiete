@@ -55,6 +55,7 @@ fn table() -> Vec<Entry> {
             execution::CurrentTask, objects::ActiveInteraction, tasks::TaskPenalties,
             events::Inbox, events::Interrupted,
             needs::NeedModifiers, climate::ClimateExposure, body::Body,
+            status::StatusEffects, status::SickLeave,
             objects::SmartObject, objects::ObjectState,
             // Welt
             world::Clock, world::WorldSeed, world::Districts,
@@ -77,23 +78,24 @@ fn table() -> Vec<Entry> {
             // Aus dem Zustand
             scheduler::AgentIndex, objects::ObjectIndex, objects::ObjectsByPlace,
             objects::InteractionSchedule, day_plan::DayPlanTracker, nav::FullCount,
-            goods::BusinessStaff, maintenance::WearSlots,
+            goods::BusinessStaff, goods::CarryCapacity, maintenance::WearSlots,
             business::CustomerHoursView, business::BusinessSchedule,
             player::Player,
         }
         Content {
             day_plan::RoleCatalog, objects::ObjectCatalog, tasks::TaskCatalog,
-            goods::GoodsCatalog, goods::GoodsRules, ai::NeedCurves, ai::PlaceIndex,
+            goods::GoodsCatalog, goods::GoodsRules, goods::ItemRules, ai::NeedCurves, ai::PlaceIndex,
             needs::NeedRates, joint::QueueRules, economy::MoneyRules, climate::ClimateRules,
             household::EligibilityRules, household::ChoreRules, household::ShelterNeeds,
             business::BusinessRules,
             maintenance::WearCatalog, maintenance::MaintenanceRules, rent::RentRules,
             satisfaction::RequiredObjects, satisfaction::SatisfactionRules,
+            status::StatusCatalog,
         }
         Omitted {
             ai::DecisionLog, ai::DecisionLogging,
             execution::TaskEvents, economy::Bookings, maintenance::MaintenanceEvents,
-            rent::RentEvents, satisfaction::SatisfactionDetails,
+            rent::RentEvents, satisfaction::SatisfactionDetails, status::StatusEvents,
             player::PlayerEvents, nav::NavStats, nav::lod::LodStats,
             // Nur innerhalb eines Ticks gefüllt
             scheduler::DueAgents,

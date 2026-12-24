@@ -10,7 +10,7 @@
 //!   cargo test --release -p city_headless --test speicherstand
 
 use city_content::{Registry, ScenarioDef, content_checksum};
-use city_core::{AgentId, SimTime};
+use city_core::{AgentId, ItemId, SimTime};
 use city_headless::save::{Loaded, load, setup};
 use city_headless::{NavMode, RunConfig, build_world};
 use city_save::game::SavedGame;
@@ -19,7 +19,8 @@ use city_sim::craft::JobStatus;
 use city_sim::events::{Calls, Inbox, Interrupted};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    Body, CurrentTask, ItemStatus, Items, Joints, LoadReport, SimWorld, TaskPenalties, TaskPhase,
+    AccountId, Body, CurrentTask, Households, ItemLocation, ItemStatus, Items, Joints, LoadReport,
+    PlaceIndex, SickLeave, SimWorld, StatusEffects, TaskPenalties, TaskPhase,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -140,6 +141,16 @@ fn check_scenario(name: &str, minutes: u64, through: bool) {
     let mut straight = case.start();
     let saves = case.record(&mut straight, &points, true);
     case.check_chain(&points, &saves, true);
+    // Status-Effekte (Issue #57), für die das Szenario in dieser Kette steht.
+    let expected: &[&str] = match name {
+        "heizungsausfall.ron" => &["Kältezähler", "Erkältung", "Krankmeldung"],
+        "spieler_8_tage.ron" => &["Erschöpfung"],
+        _ => &[],
+    };
+    for lage in expected {
+        let there = |save: &Vec<u8>| situations(&case.load(save), &[]).contains(lage);
+        assert!(saves.iter().any(there), "{name}: nie `{lage}`");
+    }
     if !through {
         return;
     }
@@ -186,6 +197,7 @@ scenarios! {
     baeckerei_ohne_personal: "baeckerei_ohne_personal.ron", 47, true;
     behobener_mangel: "behobener_mangel.ron", 97, true;
     heizung_reparatur: "heizung_reparatur.ron", 47, true;
+    heizungsausfall: "heizungsausfall.ron", 47, true;
     last_300: "last_300.ron", 1_111, false;
     lod0_3_tage: "lod0_3_tage.ron", 47, true;
     maengel_14_tage: "maengel_14_tage.ron", 97, true;
@@ -199,8 +211,8 @@ scenarios! {
     zahlungsunfaehiger_mieter: "zahlungsunfaehiger_mieter.ron", 97, true;
 }
 
-/// Lagen, in denen ein Stand etwas Besonderes trägt.
-fn situations(sim: &SimWorld) -> BTreeSet<&'static str> {
+/// Lagen, in denen ein Stand etwas Besonderes trägt. `litter` lag zu Beginn lose.
+fn situations(sim: &SimWorld, litter: &[ItemId]) -> BTreeSet<&'static str> {
     let world = sim.world();
     let mut seen = BTreeSet::new();
     let mut note = |name, there: bool| {
@@ -254,10 +266,31 @@ fn situations(sim: &SimWorld) -> BTreeSet<&'static str> {
         "Ware unbezahlt",
         items.iter().any(|(_, i)| unpaid(&i.status)),
     );
+    note(
+        "Gegenstand lose",
+        items
+            .iter()
+            .any(|(_, i)| matches!(i.location, ItemLocation::Loose { .. })),
+    );
+    // Nicht die Ausrüstung des Handwerkers.
+    note(
+        "Aufgehobenes in der Hand",
+        litter.iter().any(|&id| {
+            let location = items.get(id).map(|i| i.location);
+            matches!(location, Some(ItemLocation::Carried { slot, .. }) if slot.is_hand())
+        }),
+    );
     for &entity in world.resource::<AgentIndex>().0.values() {
         note("Ereignis eingereiht", world.get::<Inbox>(entity).is_some());
         note("Unterbrochen", world.get::<Interrupted>(entity).is_some());
         note("Malus", world.get::<TaskPenalties>(entity).is_some());
+        if let Some(status) = world.get::<StatusEffects>(entity) {
+            note("Kältezähler", status.progress.contains_key("cold"));
+            note("Erkältung", status.active.contains_key("cold"));
+            note("Erschöpfung", status.active.contains_key("exhaustion"));
+        }
+        let leave = world.get::<SickLeave>(entity);
+        note("Krankmeldung", leave.is_some_and(|l| !l.days.is_empty()));
         if let Some(body) = world.get::<Body>(entity) {
             note("Körper steht", body.leg.is_none());
             note("Körper geht", body.leg.is_some());
@@ -266,6 +299,11 @@ fn situations(sim: &SimWorld) -> BTreeSet<&'static str> {
         let Some(task) = world.get::<CurrentTask>(entity) else {
             continue;
         };
+        if task.target.as_ref().is_some_and(|t| t.item.is_some()) {
+            note("Unterwegs zum Gegenstand", task.is_travelling());
+            let handles = matches!(task.phase, TaskPhase::Interacting { .. });
+            note("Gegenstand aufheben", handles);
+        }
         note("Untertask", task.frames.len() > 1);
         note(
             "Kompensation",
@@ -285,6 +323,19 @@ fn situations(sim: &SimWorld) -> BTreeSet<&'static str> {
     seen
 }
 
+/// Vergessenes Werkzeug je Haushalt im Kiosk: Es passt nur in die Hand. In den
+/// Szenarien liegt noch nichts lose.
+fn litter(sim: &mut SimWorld) -> Vec<ItemId> {
+    let world = sim.world();
+    let kiosk = world.resource::<PlaceIndex>().place_id("kiosk_shop");
+    let homes: Vec<_> = world.resource::<Households>().0.keys().copied().collect();
+    let drop = |id| {
+        let owner = Some(AccountId::Household(id));
+        sim.place_loose_for_test("tools", owner, kiosk.unwrap(), SimTime(0))
+    };
+    homes.into_iter().map(drop).collect()
+}
+
 /// Jede Lage eines Tages, Tick für Tick gesucht: An den ersten Ticks, an denen
 /// eine auftritt, wird gespeichert, geladen und weitergerechnet, mit und ohne
 /// Ereignissprung. Fokus und Zeitfaktor wechseln dabei LOD 0.
@@ -295,8 +346,9 @@ fn every_situation() {
     const EACH: usize = 3;
     /// Diese kommen vor; fehlt eine, prüft der Test sie nicht mehr. Ladenschluss
     /// mit Kundschaft, abgelehnter Ruf und `Wait` kommen in den Szenarien nicht
-    /// vor; sie stellt `city_sim::save::tests::forced_situations` nach.
-    const EXPECTED: [&str; 23] = [
+    /// vor; sie stellt `city_sim::save::tests::forced_situations` nach. Erschöpft
+    /// ist hier niemand, das prüft `spieler_8_tage`.
+    const EXPECTED: [&str; 30] = [
         "Joint läuft",
         "Joint wartet",
         "Ruf",
@@ -311,6 +363,9 @@ fn every_situation() {
         "Ereignis eingereiht",
         "Unterbrochen",
         "Malus",
+        "Kältezähler",
+        "Erkältung",
+        "Krankmeldung",
         "Körper steht",
         "Körper geht",
         "Körper am Slot",
@@ -320,6 +375,10 @@ fn every_situation() {
         "Wartet auf Mitakteure",
         "Schlange",
         "Untertask",
+        "Gegenstand lose",
+        "Unterwegs zum Gegenstand",
+        "Gegenstand aufheben",
+        "Aufgehobenes in der Hand",
     ];
     let mut scenario = ScenarioDef::load(root().join("scenarios/maengel_7_tage.ron")).unwrap();
     let focus = ScenarioDef::load(root().join("scenarios/lod0_3_tage.ron")).unwrap();
@@ -328,13 +387,14 @@ fn every_situation() {
     let end = SimTime::at(2, 0, 0);
 
     let mut straight = case.start();
+    let litter = litter(&mut straight);
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut before = BTreeSet::new();
     let mut points = Vec::new();
     let mut saves = Vec::new();
     while straight.now() < end {
         straight.run_until(straight.now() + 1, false);
-        let seen = situations(&straight);
+        let seen = situations(&straight, &litter);
         let mut wanted = false;
         for &name in seen.difference(&before) {
             let count = counts.entry(name).or_default();

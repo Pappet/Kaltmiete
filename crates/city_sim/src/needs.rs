@@ -16,8 +16,8 @@
 //!
 //! **Abbauraten-Modifikatoren je Agent** ([`NeedModifiers`], Raumklima 2.7,
 //! Notiz 0023): Die Abbaurate eines Agenten ist die Grundrate aus
-//! `needs.ron`, verändert durch Modifikatoren je Quelle (heute die
-//! Raumtemperatur, ab 2.11 Status-Effekte). Jede Änderung läuft über
+//! `needs.ron`, verändert durch Modifikatoren je Quelle (Raumtemperatur,
+//! Status-Effekte). Jede Änderung läuft über
 //! [`set_rate_modifier`]: erst bis jetzt mit den alten Raten fortschreiben,
 //! dann die neuen setzen. So bleibt die analytische Fortschreibung exakt.
 
@@ -41,20 +41,24 @@ pub struct NeedRates(pub BTreeMap<String, f32>);
 pub enum ModifierSource {
     /// Temperatur des Raums, in dem der Agent ist (Raumklima 2.7).
     RoomClimate,
+    /// Laufende Status-Effekte (`status::refresh_modifiers`). Ihr
+    /// Faktor gilt auch für den Zuschlag aus dem Raumklima.
+    StatusEffects,
 }
 
 impl ModifierSource {
     const fn hash_tag(self) -> u64 {
         match self {
             ModifierSource::RoomClimate => 1,
+            ModifierSource::StatusEffects => 2,
         }
     }
 }
 
 /// Veränderung der Abbaurate eines Bedürfnisses:
 /// `rate = grundrate · factor + extra_per_hour`. Komfort hat die Grundrate 0,
-/// braucht also den additiven Teil; Status-Effekte (2.11, z. B. Energie
-/// ×1,5) den Faktor.
+/// braucht also den additiven Teil; Status-Effekte (z. B. Energie ×1,5)
+/// nutzen den Faktor.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RateModifier {
     pub factor: f32,
@@ -67,6 +71,14 @@ impl RateModifier {
         Self {
             factor: 1.0,
             extra_per_hour: per_hour,
+        }
+    }
+
+    /// Nur ein Faktor auf den Abbau.
+    pub const fn factor(factor: f32) -> Self {
+        Self {
+            factor,
+            extra_per_hour: 0.0,
         }
     }
 }
@@ -184,12 +196,34 @@ pub fn advance_needs(needs: &mut Needs, to: SimTime, rates: &NeedRates, gains: &
         needs.values.entry(id.clone()).or_insert(0.0);
     }
     for (id, value) in needs.values.iter_mut() {
-        let decay = rates.0.get(id).copied().unwrap_or(0.0);
-        let gain = gains.get(id).copied().unwrap_or(0.0);
-        let net = f64::from(gain) - f64::from(decay);
-        *value = (f64::from(*value) + net * hours).clamp(0.0, 100.0) as f32;
+        *value = advanced(id, *value, hours, rates, gains);
     }
     needs.updated_at = to;
+}
+
+/// Wert `value` des Bedürfnisses `id` nach `hours` Spielstunden.
+fn advanced(id: &str, value: f32, hours: f64, rates: &NeedRates, gains: &NeedGains) -> f32 {
+    let decay = rates.0.get(id).copied().unwrap_or(0.0);
+    let gain = gains.get(id).copied().unwrap_or(0.0);
+    let net = f64::from(gain) - f64::from(decay);
+    (f64::from(value) + net * hours).clamp(0.0, 100.0) as f32
+}
+
+/// Wert eines einzelnen Bedürfnisses zum Zeitpunkt `at`, wie [`needs_at`], aber
+/// ohne die übrigen zu kopieren. `None`, wenn der Agent es nicht hat.
+pub fn need_value_at(
+    needs: &Needs,
+    id: &str,
+    at: SimTime,
+    rates: &NeedRates,
+    gains: &NeedGains,
+) -> Option<f32> {
+    let value = *needs.values.get(id)?;
+    if at <= needs.updated_at {
+        return Some(value);
+    }
+    let hours = (at - needs.updated_at) as f64 / SimTime::TICKS_PER_HOUR as f64;
+    Some(advanced(id, value, hours, rates, gains))
 }
 
 /// Wert der Bedürfnisse zum Zeitpunkt `at`, ohne den gespeicherten Zustand zu ändern.
@@ -285,6 +319,22 @@ mod tests {
         advance_needs(&mut n, SimTime::at(0, 4, 0), &r, &NeedGains::new());
         assert_eq!(n.values, before.values);
         assert_eq!(n.updated_at, before.updated_at);
+    }
+
+    /// Der Einzelwert ist bitgleich mit der Fortschreibung aller Bedürfnisse.
+    #[test]
+    fn single_value_matches_the_full_projection() {
+        let r = rates(&[("energy", 4.0), ("thirst", 10.0)]);
+        let g: NeedGains = [("energy".to_owned(), 12.0)].into();
+        let mut n = needs(&[("energy", 20.3), ("thirst", 85.7)]);
+        n.updated_at = SimTime(1234);
+        for at in [0, 1234, 1235, 9_999, 700_000].map(SimTime) {
+            let all = needs_at(&n, at, &r, &g);
+            for (id, value) in &all.values {
+                assert_eq!(need_value_at(&n, id, at, &r, &g), Some(*value), "{id}");
+            }
+            assert_eq!(need_value_at(&n, "hunger", at, &r, &g), None);
+        }
     }
 
     #[test]

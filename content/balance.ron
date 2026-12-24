@@ -60,6 +60,8 @@ Balance(
         // 14 °C“): 21 °C um 22:00 sind um 07:00 knapp 14 °C.
         heat_loss_per_hour: 0.055,
         // Komfort-Abbau in Innenräumen: unter 16 °C stark, unter 18 °C leicht.
+        // Die Erkältung hat eigene Schwellen (`status_effects.ron`), heute mit
+        // denselben Zahlen.
         comfort: (
             cold_below: 16.0,
             cold_decay_per_hour: 6.0,
@@ -208,6 +210,21 @@ Balance(
         retain_closed_days: 14,
         // Typen, deren Meldung als dringend gilt (Report, Monitor).
         urgent: ["radiator", "faucet"],
+    ),
+    // Abschnitt Gegenstände in der Welt (Issue #79).
+    items: (
+        // Volumen der Tasche; mit Rollen-Ausrüstung (`gear_bag`) größer.
+        bag_volume: 6,
+        bag_volume_gear: 20,
+        // Räumfrist loser Gegenstände in Spieltagen.
+        clear_after_days: 3,
+        // Obergrenzen loser Gegenstände: je öffentlichem Raum, je privatem
+        // Raum, in allen öffentlichen Räumen zusammen.
+        max_loose_public_room: 40,
+        max_loose_private_room: 100,
+        max_loose_public_total: 400,
+        // Abstand abgelegter Gegenstände zur Raumkante in cm.
+        drop_margin_cm: 20,
     ),
     // Abschnitt Miete (2.9, Issue #55): Beträge in Cent, Fristen in
     // Spieltagen (Zeitpunkt immer 08:00). Eine Wohnung mit eigenem `rent` im
