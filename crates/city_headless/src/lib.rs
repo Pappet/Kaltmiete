@@ -1201,6 +1201,7 @@ pub(crate) fn run_with_hook(
     let lettable = lettable_units(registry, &config.districts);
     let mut rent_days: Vec<RentMetrics> = Vec::new();
     let mut rent_before = sim.contracts().clone();
+    let rent_on_time = config.expectations.contains(&Expectation::RentOnTime);
     let mut lod_days: Vec<LodMetrics> = Vec::new();
     let mut lod_before = (sim.lod_stats(), sim.nav_stats());
 
@@ -1372,6 +1373,9 @@ pub(crate) fn run_with_hook(
             repair_checked = now;
             maintenance_days.push(maintenance);
             rent_days.push(rent_metrics(&rent_before, &sim, &lettable, day - 1));
+            if rent_on_time {
+                violations.extend(check_rent_on_time(&rent_before, sim.contracts(), now));
+            }
             rent_before = sim.contracts().clone();
             let lod_now = (sim.lod_stats(), sim.nav_stats());
             lod_days.push(LodMetrics::since(&lod_before, &lod_now));
@@ -1571,7 +1575,8 @@ pub(crate) fn run_with_hook(
             | Expectation::ClosingTime { .. }
             | Expectation::RepairTime { .. }
             | Expectation::NoUnreachable
-            | Expectation::NoStuckBodies { .. } => {}
+            | Expectation::NoStuckBodies { .. }
+            | Expectation::RentOnTime => {}
             Expectation::OpeningTime { max_delay_minutes } => {
                 check_opening(
                     config,
@@ -1831,6 +1836,31 @@ fn rent_metrics(before: &Contracts, sim: &SimWorld, lettable: &[UnitKey], day: u
         }
     }
     m
+}
+
+/// Erwartung „Miete pünktlich“ für den Spieltag, der um `end` endet: ein
+/// Verstoß je Vertrag, der an diesem Tag nicht voll zahlte oder noch einen
+/// Rückstand hat. Endete er am selben Tag, zählt der Rückstand vor der
+/// Verrechnung mit der Kaution.
+fn check_rent_on_time(before: &Contracts, now: &Contracts, end: SimTime) -> Vec<Violation> {
+    let late = contracts_since(before, now)
+        .filter(|(c, then)| c.stats.late > then.late || c.arrears.is_positive());
+    late.map(|(c, _)| {
+        let owed = c.arrears + c.stats.from_deposit + c.stats.written_off;
+        let since = c.overdue_since.map_or_else(String::new, clock);
+        Violation {
+            day: end.day(),
+            at: end,
+            agent: None,
+            rule: Expectation::RentOnTime.rule().into(),
+            message: format!(
+                "`{}` hat {owed} Rückstand seit {since}, Mahnstufe {}",
+                c.unit.0,
+                c.dunning.level()
+            ),
+        }
+    })
+    .collect()
 }
 
 /// Schlüssel einer Haushaltsaufgabe in Report und CSV.

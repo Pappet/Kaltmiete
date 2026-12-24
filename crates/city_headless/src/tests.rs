@@ -4327,7 +4327,7 @@ fn registry_with_early_rent() -> Registry {
 #[test]
 fn rent_metrics_in_csv() {
     let registry = registry_with_early_rent();
-    let report = run(&config(1, Vec::new()), &registry).unwrap();
+    let report = run(&config(1, vec![Expectation::RentOnTime]), &registry).unwrap();
     assert_eq!(report.violations, Vec::new());
     let r = &report.days[0].rent;
     assert_eq!((r.charges, r.on_time, r.late), (13, 13, 0));
@@ -4509,5 +4509,52 @@ fn departed_resident_skips_attendance() {
         let label = Some(baker.to_string());
         let missing = missing.iter().filter(|v| v.agent == label);
         assert_eq!(missing.map(|v| v.day).collect::<Vec<_>>(), [1, 2]);
+    }
+}
+
+/// Issue #55: „Miete pünktlich“ nennt Wohnung, Betrag, Fälligkeit und Mahnstufe,
+/// einmal je Tag mit Rückstand. Eine zu teure Wohnung (2.000 € kalt) reicht dafür.
+/// Löst sich der Haushalt am Zahltag auf, zählt der Rückstand davor.
+#[test]
+fn rent_on_time_reports_contract_and_amount() {
+    let mut registry = registry_with_early_rent();
+    let mut def = registry.district("mini").unwrap().clone();
+    def.id = "mini_x".into();
+    let units = def.buildings.iter_mut().flat_map(|b| &mut b.units);
+    let flat = units.into_iter().find(|u| u.id == "b_flat_1").unwrap();
+    flat.rent = Some(Money::from_euros(2_000));
+    registry.insert_district(def).unwrap();
+    let contract = city_sim::contract_id("mini_x", "b_flat_1");
+    for dissolves in [false, true] {
+        let mut config = config(2, vec![Expectation::RentOnTime]);
+        config.districts = vec!["mini_x".into()];
+        let mut arrears = BTreeMap::new();
+        let report = run_with_hook(&config, &registry, |sim| {
+            let Some(c) = sim.contracts().active.get(&contract) else {
+                return;
+            };
+            arrears.insert(sim.now(), c.arrears);
+            if dissolves && sim.now() == SimTime::at(0, 12, 0) {
+                let members = sim.world().resource::<Households>().0[&c.tenant]
+                    .members
+                    .clone();
+                assert!(members.into_iter().all(|id| sim.despawn_agent(id)));
+            }
+        })
+        .unwrap();
+        let message = |day: u64, stage: u32| {
+            let owed = arrears[&SimTime::at(day - 1, 12, 0)];
+            assert!(owed.is_positive());
+            format!(
+                "Tag {day}, Regel „Miete pünktlich“: `mini_x/b_flat_1` hat {owed} Rückstand \
+                 seit Tag 1 08:00, Mahnstufe {stage}"
+            )
+        };
+        let mut expected = vec![message(1, 0)];
+        if !dissolves {
+            expected.push(message(2, 1));
+        }
+        let found: Vec<String> = report.violations.iter().map(ToString::to_string).collect();
+        assert_eq!(found, expected);
     }
 }

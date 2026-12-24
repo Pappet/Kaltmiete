@@ -230,6 +230,11 @@ pub enum Expectation {
     /// Geprüft an jedem Tagesende. Wer nach einem Abbruch auf der Kante stehen
     /// bleibt, zählt nicht (Notiz 0042).
     NoStuckBodies { min_walks_per_day: u32 },
+    /// Jede Wochenmiete wird bei Fälligkeit voll gezahlt, und kein laufender
+    /// Mietvertrag hat am Tagesende einen Rückstand (Issue #55). Geprüft an jedem
+    /// Tagesende, ein Verstoß je Vertrag und Tag. Vor dem ersten Zahltag (Tag 8)
+    /// ist nichts fällig.
+    RentOnTime,
 }
 
 impl Expectation {
@@ -246,6 +251,7 @@ impl Expectation {
             Expectation::RepairTime { .. } => "Reparaturzeit",
             Expectation::NoUnreachable => "Erreichbarkeit",
             Expectation::NoStuckBodies { .. } => "Festhänger",
+            Expectation::RentOnTime => "Miete pünktlich",
         }
     }
 }
@@ -825,6 +831,14 @@ mod tests {
         let e: Expectation = ron::from_str("RepairTime(max_hours: 72)").unwrap();
         assert_eq!(e, Expectation::RepairTime { max_hours: 72 });
         assert_eq!(e.rule(), "Reparaturzeit");
+    }
+
+    /// „Miete pünktlich“ liest sich aus RON (Issue #55).
+    #[test]
+    fn rent_on_time_parses_from_ron() {
+        let e: Expectation = ron::from_str("RentOnTime").unwrap();
+        assert_eq!(e, Expectation::RentOnTime);
+        assert_eq!(e.rule(), "Miete pünktlich");
     }
 
     /// Die Erwartungen an LOD 0 lesen sich aus RON wie in `lod0_3_tage`
