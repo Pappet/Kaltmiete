@@ -470,6 +470,10 @@ impl Relink for ContractStatus {
             | Self::Terminated {
                 at: _,
                 eviction_at: _,
+            }
+            | Self::NoticeByTenant {
+                at: _,
+                moves_out_at: _,
             } => {}
         }
     }

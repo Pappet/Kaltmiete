@@ -1864,6 +1864,8 @@ fn rent_metrics(before: &Contracts, sim: &SimWorld, lettable: &[UnitKey], day: u
             Some((at, cause)) if at.day() == day => match cause {
                 EndCause::Eviction => m.evictions += 1,
                 EndCause::Dissolved => m.dissolutions += 1,
+                // Steht in `SatisfactionMetrics`.
+                EndCause::TenantNotice => {}
             },
             Some(_) => {}
             None => {

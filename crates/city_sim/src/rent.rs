@@ -64,6 +64,8 @@ pub enum ContractStatus {
     Active,
     /// Vom Vermieter wegen Rückstands gekündigt, Räumung um `eviction_at` (1).
     Terminated { at: SimTime, eviction_at: SimTime },
+    /// Vom Mieter wegen Unzufriedenheit gekündigt, Auszug um `moves_out_at` (2).
+    NoticeByTenant { at: SimTime, moves_out_at: SimTime },
 }
 
 impl ContractStatus {
@@ -72,6 +74,7 @@ impl ContractStatus {
         match self {
             ContractStatus::Active => None,
             ContractStatus::Terminated { eviction_at, .. } => Some(*eviction_at),
+            ContractStatus::NoticeByTenant { moves_out_at, .. } => Some(*moves_out_at),
         }
     }
 
@@ -82,6 +85,11 @@ impl ContractStatus {
                 h.write_u64(1);
                 h.write_u64(at.ticks());
                 h.write_u64(eviction_at.ticks());
+            }
+            ContractStatus::NoticeByTenant { at, moves_out_at } => {
+                h.write_u64(2);
+                h.write_u64(at.ticks());
+                h.write_u64(moves_out_at.ticks());
             }
         }
     }
@@ -120,6 +128,8 @@ pub enum EndCause {
     Eviction,
     /// Das letzte Mitglied wurde ohne geordneten Auszug entfernt (1).
     Dissolved,
+    /// Auszug nach der Kündigung durch den Mieter (2).
+    TenantNotice,
 }
 
 impl EndCause {
@@ -127,6 +137,7 @@ impl EndCause {
         match self {
             EndCause::Eviction => 0,
             EndCause::Dissolved => 1,
+            EndCause::TenantNotice => 2,
         }
     }
 }
@@ -546,6 +557,7 @@ fn move_out_due(world: &mut World, now: SimTime) {
     let cause = |contract: &Contract| match contract.status {
         ContractStatus::Active => None,
         ContractStatus::Terminated { .. } => Some(EndCause::Eviction),
+        ContractStatus::NoticeByTenant { .. } => Some(EndCause::TenantNotice),
     };
     let due: Vec<(HouseholdId, EndCause)> = world
         .resource::<Contracts>()

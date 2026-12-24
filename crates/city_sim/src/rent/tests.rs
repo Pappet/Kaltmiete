@@ -453,7 +453,7 @@ fn hash_with(change: impl FnOnce(&mut Contracts)) -> u64 {
 #[test]
 fn hash_changes_with_every_contract_field() {
     type Change = fn(&mut Contract);
-    let changes: [(&str, Change); 27] = [
+    let changes: [(&str, Change); 30] = [
         ("unverändert", |_| {}),
         ("unit", |c| c.unit.0.push('x')),
         ("tenant", |c| c.tenant = HouseholdId(1)),
@@ -473,6 +473,25 @@ fn hash_changes_with_every_contract_field() {
             c.status = ContractStatus::Terminated {
                 at: SimTime::at(21, 8, 0),
                 eviction_at: SimTime::at(29, 8, 0),
+            }
+        }),
+        // Dieselben Zeiten wie bei `status`: Nur die Kennung ist anders.
+        ("NoticeByTenant", |c| {
+            c.status = ContractStatus::NoticeByTenant {
+                at: SimTime::at(21, 8, 0),
+                moves_out_at: SimTime::at(28, 8, 0),
+            }
+        }),
+        ("NoticeByTenant.at", |c| {
+            c.status = ContractStatus::NoticeByTenant {
+                at: SimTime::at(21, 4, 0),
+                moves_out_at: SimTime::at(28, 8, 0),
+            }
+        }),
+        ("NoticeByTenant.moves_out_at", |c| {
+            c.status = ContractStatus::NoticeByTenant {
+                at: SimTime::at(21, 8, 0),
+                moves_out_at: SimTime::at(29, 8, 0),
             }
         }),
         ("arrears", |c| c.arrears = Money(1)),
@@ -524,6 +543,7 @@ fn hash_changes_with_every_contract_field() {
     };
     end("ended Eviction", EndCause::Eviction);
     end("ended Dissolved", EndCause::Dissolved);
+    end("ended TenantNotice", EndCause::TenantNotice);
 }
 
 /// Die Zähler gehen in den Hash; Indizes, Regeln und Ereignisse nicht.
@@ -576,7 +596,7 @@ fn housing_recipients_are_hashed() {
     assert_ne!(housing, social);
 }
 
-/// `moves_out_at` nennt bei einer Kündigung den Tag der Räumung; die
+/// `moves_out_at` nennt bei einer Kündigung den Tag des Auszugs; die
 /// Belastung rechnet die Minderung nur gegen die Kaltmiete.
 #[test]
 fn status_and_charge_helpers() {
@@ -587,6 +607,11 @@ fn status_and_charge_helpers() {
         eviction_at: SimTime::at(28, 8, 0),
     };
     assert_eq!(c.status.moves_out_at(), Some(SimTime::at(28, 8, 0)));
+    let notice = ContractStatus::NoticeByTenant {
+        at: SimTime::at(11, 4, 0),
+        moves_out_at: SimTime::at(18, 8, 0),
+    };
+    assert_eq!(notice.moves_out_at(), Some(SimTime::at(18, 8, 0)));
     let charge = Charge {
         due: SimTime::at(7, 8, 0),
         cold: Money(14_400),
