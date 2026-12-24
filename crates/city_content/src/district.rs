@@ -551,7 +551,7 @@ pub struct AccessContext {
 
 /// Kundenfenster eines Verkaufsraums (Issue #51): die Zeit, in der Kundschaft
 /// eingelassen wird und Neues beginnen darf.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomerWindow {
     pub opens: SimTime,
     /// Letzter Einlass von außen: `closes − last_entry_minutes`, nie vor `opens`.

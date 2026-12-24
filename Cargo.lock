@@ -2726,6 +2726,7 @@ version = "0.0.1"
 dependencies = [
  "city_content",
  "city_core",
+ "city_sim",
  "rmp-serde",
  "serde",
  "serde_json",
@@ -2757,6 +2758,7 @@ dependencies = [
  "insta",
  "proptest",
  "rand_chacha",
+ "rmp-serde",
  "serde",
  "thiserror 2.0.21",
  "tracing",

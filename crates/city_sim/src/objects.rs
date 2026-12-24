@@ -20,6 +20,7 @@ use city_core::rules::{Condition, Effect};
 use city_core::{AgentId, ItemId, ObjectId, PlaceId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
@@ -216,9 +217,11 @@ impl ObjectState {
 }
 
 /// Laufende Ein-Schritt-Interaktion eines Agenten.
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, Serialize, Deserialize)]
 pub struct ActiveInteraction {
     pub object_id: ObjectId,
+    /// Nicht im Speicherstand: Das Laden bestimmt sie aus `object_id`.
+    #[serde(skip, default = "crate::save::unlinked")]
     pub object_entity: Entity,
     pub interaction_id: String,
     pub slot: String,
