@@ -153,7 +153,7 @@ Gerechnet, soweit nicht anders gesagt:
   nacheinander. Der Controller ist unverändert.
   - **Spitze Ecke** (`ecke_v`): Wer in eine Ecke drückt und umkehrt, verliert bei 90°
     höchstens 0,5, bei 60° 2,5 und bei 40° 5,5 Schritte (0,09 s), bei jedem Tempo gleich
-    viel. Erlaubt sind 1, 3 und 6. Umgerechnet erlaubte der alte Test 4,5 Schritte
+    viel. Erlaubt sind 1, 2,7 und 6. Umgerechnet erlaubte der alte Test 4,5 Schritte
     gehend und 2,7 rennend. Für 40° ist die neue Grenze also lockerer. Die alte riss
     dort auch bei 1,5 und 3,0 m/s, in 23 und 73 von je 160 Versuchen.
   - **Rampe unter einer Decke** (`rampe_unter_decke`): Wer dagegen drückt, dessen Fuß

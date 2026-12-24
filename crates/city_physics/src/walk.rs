@@ -1082,7 +1082,7 @@ mod tests {
     /// nacheinander um, und erlaubt ist eine Zahl verlorener Schritte.
     #[test]
     fn ecke_v() {
-        for (opening, may_lose) in [(120.0_f32, 1.0), (90.0, 1.0), (60.0, 3.0), (40.0, 6.0)] {
+        for (opening, may_lose) in [(120.0_f32, 1.0), (90.0, 1.0), (60.0, 2.7), (40.0, 6.0)] {
             // Zwei Wände, deren Innenseiten sich im Ursprung treffen; die
             // Ecke öffnet sich nach +Z.
             let half = (opening / 2.0).to_radians();
