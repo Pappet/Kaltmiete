@@ -29,8 +29,9 @@ pub const MAGIC: [u8; 4] = *b"KALT";
 pub const SAVE_VERSION: u32 = 1;
 
 /// So groß darf ein Stand entpackt sein. Zehn Kopien des Mini-Viertels brauchen
-/// wenige MiB; eine kaputte oder fremde Datei soll nicht den Speicher füllen.
-pub const MAX_BYTES: u64 = 256 * 1024 * 1024;
+/// unter 2 MiB. Dekodiert belegt er ein Vielfaches davon; eine kaputte oder fremde
+/// Datei soll nicht den Speicher füllen.
+pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SaveHeader {

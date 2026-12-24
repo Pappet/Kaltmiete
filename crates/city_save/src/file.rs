@@ -16,7 +16,7 @@ pub fn write_atomic<E: From<io::Error>>(
     write: impl FnOnce(&mut dyn Write) -> Result<(), E>,
 ) -> Result<(), E> {
     let temporary = write_temporary(path, write)?;
-    fs::rename(&temporary, path)?;
+    fs::rename(&temporary, path).inspect_err(|_| discard(&temporary))?;
     sync_parent(path)?;
     Ok(())
 }
@@ -29,11 +29,24 @@ fn write_temporary<E: From<io::Error>>(
     let mut name = path.file_name().map_or_else(OsString::new, OsString::from);
     name.push(".tmp");
     let temporary = path.with_file_name(name);
-    let mut out = BufWriter::new(File::create(&temporary)?);
-    write(&mut out)?;
-    let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
-    file.sync_all()?;
-    Ok(temporary)
+    let fill = || {
+        let mut out = BufWriter::new(File::create(&temporary)?);
+        write(&mut out)?;
+        let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
+        Ok(file.sync_all()?)
+    };
+    match fill() {
+        Ok(()) => Ok(temporary),
+        Err(e) => {
+            discard(&temporary);
+            Err(e)
+        }
+    }
+}
+
+/// Räumt eine halbe Datei weg. Gelingt das nicht, zählt der Fehler davor.
+fn discard(temporary: &Path) {
+    let _ = fs::remove_file(temporary);
 }
 
 /// Sichert die Umbenennung selbst. Unter Windows lässt sich ein Ordner so nicht
@@ -133,6 +146,7 @@ mod tests {
         });
         assert!(error.is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "alt");
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1, "kein Rest");
         write_atomic(&path, text("neu")).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "neu");
         assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1, "kein Rest");
