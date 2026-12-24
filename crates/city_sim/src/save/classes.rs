@@ -87,7 +87,7 @@ fn table() -> Vec<Entry> {
         Omitted {
             ai::DecisionLog, ai::DecisionLogging,
             execution::TaskEvents, economy::Bookings, maintenance::MaintenanceEvents,
-            nav::NavStats, nav::lod::LodStats,
+            player::PlayerEvents, nav::NavStats, nav::lod::LodStats,
             // Testhaken
             nav::hooks::LodPins, goods::CraftedGoodsForTest,
         }

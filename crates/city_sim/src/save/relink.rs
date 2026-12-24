@@ -30,7 +30,7 @@ use crate::household::{
     Chore, ChoreCounters, ChoreStatus, DayCover, ExpireReason, HouseholdChores, HouseholdDay,
     TaskOrigin,
 };
-use crate::intents::{PlayerPose, SimInputs};
+use crate::intents::{PlayerCommand, PlayerPose, SimInputs};
 use crate::joint::{Joint, JointKey, JointMember};
 use crate::maintenance::{Defect, DefectCounters, DefectId, DefectReport, FailureOrigin, UnitKey};
 use crate::needs::{ModifierSource, NeedModifiers, RateModifier};
@@ -399,6 +399,18 @@ impl Relink for Binding {
         match self {
             Self::Place(place) => place.relink(links),
             Self::Object(ObjectId(_)) | Self::Item(ItemId(_)) => {}
+        }
+    }
+}
+
+impl Relink for PlayerCommand {
+    fn relink(&mut self, _: &mut Links) {
+        match self {
+            Self::Choose {
+                object: _,
+                interaction: _,
+            }
+            | Self::Abort => {}
         }
     }
 }

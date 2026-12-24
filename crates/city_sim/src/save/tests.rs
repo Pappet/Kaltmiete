@@ -5,7 +5,7 @@ use super::*;
 use crate::business::{BusinessCatalog, BusinessSchedule, CustomerHoursView, WindowPhase};
 use crate::craft::{JobOrigin, OrderRequest, place_order};
 use crate::economy::AccountId;
-use crate::execution::BeginOutcome;
+use crate::execution::{BeginOutcome, TaskPhase};
 use crate::maintenance::WearSlots;
 use crate::objects::ObjectsByPlace;
 use crate::population::object_id;
@@ -235,6 +235,8 @@ fn rare_state_survives() {
     };
     sim.push_intent(SimTime(3), pose(90.0)).unwrap();
     sim.push_intent(SimTime(3), choose).unwrap();
+    sim.push_intent(SimTime(3), Intent::AbortInteraction)
+        .unwrap();
     let hall = sim.world().resource::<PlaceIndex>().place_id("a_stairs_0");
     sim.set_place_locked(hall.unwrap(), true);
     let bakery = AccountId::business("mini", "bakery");
@@ -257,7 +259,7 @@ fn rare_state_survives() {
 
     let mut loaded = reload(&sim, &registry);
     assert_eq!(loaded.inputs(), sim.inputs());
-    assert_eq!(loaded.inputs().pending_choices.len(), 1);
+    assert_eq!(loaded.inputs().pending_choices.len(), 2);
     for sim in [&mut sim, &mut loaded] {
         sim.push_intent(later, pose(20.0)).unwrap();
         sim.push_intent(later, Intent::SetTimeScale(TimeScale::X5))
@@ -381,49 +383,127 @@ fn forced_situations() {
     check(&sim, "Warten", 40);
 }
 
-/// Der Spieler mitten in einer Interaktion: Marker, Interaktion und Haushalt kommen
-/// zurück, und die nächste Pose bewegt ihn wie ohne Laden.
-#[test]
-fn player_survives() {
-    let (registry, mut sim) = mini();
-    let id = spawn_player(&registry, &mut sim);
-    let toilet = keys()
-        .into_iter()
-        .find(|(_, key)| key.starts_with("a_flat_2_toilet"))
-        .unwrap()
-        .0;
-    let use_toilet = Intent::ChooseInteraction {
-        object: toilet,
-        interaction: "toilet.use".into(),
-    };
-    sim.push_intent(SimTime(5), use_toilet).unwrap();
-    sim.run_until(SimTime(20), true);
-    let entity_of = |sim: &SimWorld| sim.world().resource::<AgentIndex>().0[&id];
-    let world = sim.world();
-    assert!(world.get::<ActiveInteraction>(entity_of(&sim)).is_some());
-
-    let mut loaded = reload(&sim, &registry);
-    same_indexes(&sim, &loaded);
-    assert_eq!(loaded.player(), Some(id));
-    assert_eq!(loaded.player_household(), sim.player_household());
-    assert_eq!(loaded.state_hash(), sim.state_hash());
-
+/// Pose in Augenhöhe in der Mitte des Orts `key`.
+fn stand_in(sim: &SimWorld, key: &str) -> Intent {
     let index = sim.world().resource::<PlaceIndex>();
-    let street = index.place_id("main_street").unwrap();
-    let (x, z) = index.meta(street).unwrap().rect.unwrap().center_meters();
-    let pose = Intent::PlayerPose {
-        position: Vec3::new(x as f32, 1.65, z as f32),
+    let meta = index.meta(index.place_id(key).unwrap()).unwrap();
+    let (x, z) = meta.rect.unwrap().center_meters();
+    let y = f32::from(meta.floor) * city_nav::FLOOR_HEIGHT_METERS as f32 + 1.65;
+    Intent::PlayerPose {
+        position: Vec3::new(x as f32, y, z as f32),
         yaw: 0.0,
         pitch: 0.0,
-    };
-    for sim in [&mut sim, &mut loaded] {
-        sim.push_intent(SimTime(9_001), pose.clone()).unwrap();
-        sim.run_until(SimTime::at(1, 12, 0), true);
-        let location = sim.world().get::<Location>(entity_of(sim)).unwrap();
-        assert_eq!(location.place, street);
     }
-    assert!(bytes(&loaded) == bytes(&sim));
-    assert_eq!(reload(&loaded, &registry).state_hash(), sim.state_hash());
+}
+
+/// Der Spieler schläft und wartet später an der Theke auf Bedienung. Mitten darin
+/// gespeichert, geht beides weiter wie ohne Laden, auch sein Abbruch und sein Weg
+/// hinaus.
+#[test]
+fn player_survives() {
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    // Im Content bleibt die Übergabe den Bewohnern.
+    let handover = registry.interactions.get_mut("counter.handover").unwrap();
+    handover.modes.push(city_content::ExecutionMode::PlayerAuto);
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let id = spawn_player(&registry, &mut sim);
+    let choose = |key: &str, interaction: &str| Intent::ChooseInteraction {
+        object: object_id("mini", key),
+        interaction: interaction.into(),
+    };
+    let phase = |sim: &SimWorld| {
+        let entity = sim.world().resource::<AgentIndex>().0[&id];
+        let task = sim.world().get::<CurrentTask>(entity);
+        task.map(|t| t.phase.clone())
+    };
+    // Lädt, rechnet beide Welten mit denselben Eingaben weiter und vergleicht.
+    let check = |sim: &SimWorld, name: &str, inputs: &[(u64, Intent)]| {
+        let [mut straight, mut loaded] = [reload(sim, &registry), reload(sim, &registry)];
+        same_indexes(sim, &loaded);
+        assert_eq!(loaded.player(), Some(id));
+        assert_eq!(loaded.player_household(), sim.player_household());
+        assert_eq!(loaded.state_hash(), straight.state_hash());
+        for (after, intent) in inputs {
+            for sim in [&mut straight, &mut loaded] {
+                sim.push_intent(sim.now() + *after, intent.clone()).unwrap();
+            }
+        }
+        for step in 1..=24 {
+            let t = sim.now() + step * 1_201;
+            straight.run_until(t, false);
+            loaded.run_until(t, true);
+            assert!(bytes(&loaded) == bytes(&straight), "{name}, {t}");
+            let answers = straight.drain_player_events();
+            assert_eq!(loaded.drain_player_events(), answers, "{name}, {t}");
+            loaded = reload(&loaded, &registry);
+        }
+    };
+
+    sim.push_intent(SimTime(5), choose("a_flat_2_bed", "bed.sleep"))
+        .unwrap();
+    sim.run_until(SimTime(20), true);
+    assert!(matches!(phase(&sim), Some(TaskPhase::Interacting { .. })));
+    check(&sim, "schläft", &[]);
+    check(&sim, "bricht ab", &[(700, Intent::AbortInteraction)]);
+    let street = stand_in(&sim, "main_street");
+    check(&sim, "geht weg", &[(900, street.clone())]);
+    // Und die Welt ohne jedes Laden.
+    let mut loaded = reload(&sim, &registry);
+    for sim in [&mut sim, &mut loaded] {
+        sim.push_intent(SimTime(9_001), street.clone()).unwrap();
+        sim.run_until(SimTime::at(1, 11, 0), true);
+    }
+    assert_eq!(loaded.state_hash(), sim.state_hash());
+
+    // Gerade darf niemand anstehen, sonst wäre er ein Vordrängler.
+    let shop = stand_in(&sim, "kiosk_shop");
+    sim.push_intent(sim.now(), shop).unwrap();
+    let end = sim.now() + 6 * SimTime::TICKS_PER_HOUR;
+    while !matches!(phase(&sim), Some(TaskPhase::AwaitingPartners { .. })) {
+        assert!(sim.now() < end, "der Spieler wartet nie");
+        if phase(&sim).is_some() {
+            sim.push_intent(sim.now(), Intent::AbortInteraction)
+                .unwrap();
+        }
+        sim.run_until(sim.now() + 601, true);
+        sim.push_intent(sim.now(), choose("kiosk_counter_1", "counter.handover"))
+            .unwrap();
+        sim.run_until(sim.now() + 1, false);
+    }
+    check(&sim, "wartet", &[]);
+    check(&sim, "wartet nicht mehr", &[(1, Intent::AbortInteraction)]);
+    check(&sim, "geht aus dem Laden", &[(1, street)]);
+}
+
+/// Die Marke nach einer Unterbrechung verfällt, wenn sich der unterbrochene Task
+/// geändert hat.
+#[test]
+fn changed_task_is_not_resumed() {
+    let (_, mut sim) = mini();
+    let (id, resume) = run_until_found(&mut sim, |world| {
+        let mut agents = world.resource::<AgentIndex>().0.iter();
+        agents.find_map(|(&id, &entity)| {
+            let marker = world.get::<Interrupted>(entity)?;
+            Some((id, marker.resume_task.clone()))
+        })
+    });
+    let marked = |sim: &SimWorld| {
+        let entity = sim.world().resource::<AgentIndex>().0[&id];
+        sim.world().get::<Interrupted>(entity).is_some()
+    };
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    assert!(marked(&reload(&sim, &registry)));
+    match registry.tasks.get_mut(&resume) {
+        Some(task) => task.max_duration = city_content::GameDuration::Hours(95),
+        None => {
+            let interaction = registry.interactions.get_mut(&resume).unwrap();
+            interaction.tags.push("neu".into());
+        }
+    }
+    let (loaded, _) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
+    assert!(!marked(&loaded));
+    runs_on(&loaded, &registry);
 }
 
 /// Ein Agent weniger, auch der einzige Handwerker: Personal und Melder folgen

@@ -20,7 +20,7 @@ use crate::economy::{AccountId, Ledger, plan_accounts};
 use crate::events::{CallKey, Calls, Inbox, Interrupted, withdraw};
 use crate::execution::{AbortReason, CurrentTask, TaskPhase, abort_task};
 use crate::goods::{DepartReason, GoodsCatalog, ItemChange, ItemStatus, Items};
-use crate::intents::SimInputs;
+use crate::intents::{PlayerCommand, SimInputs};
 use crate::joint::{Joints, leave_joint};
 use crate::maintenance::{
     FailureOrigin, UnitIndex, UnitKey, WearSlots, register_failure, wear_slot,
@@ -564,7 +564,10 @@ fn forget_events(world: &mut World, lost: &BTreeSet<ObjectId>, changed: &BTreeSe
     world
         .resource_mut::<SimInputs>()
         .pending_choices
-        .retain(|(object, _)| !lost.contains(object));
+        .retain(|command| match command {
+            PlayerCommand::Choose { object, .. } => !lost.contains(object),
+            PlayerCommand::Abort => true,
+        });
 }
 
 /// Entfernt ein Objekt, das niemand mehr nutzt, aus der Welt und allen Indizes.

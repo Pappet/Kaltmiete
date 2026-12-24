@@ -70,7 +70,7 @@ pub struct PlayerPose {
 }
 
 /// Eine Eingabe des Spielers an seinen Agenten.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlayerCommand {
     /// Interaktion an einem Objekt beginnen.
     Choose {
