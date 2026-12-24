@@ -25,7 +25,7 @@
 //! geht immer.
 //!
 //! **Tempo:** je Tick so weit wie die Bewohner ([`walk_config`]), auch wenn
-//! `--x1` andere Ticks je Echtsekunde wählt (Notiz 0038, vorläufig).
+//! `--x1` andere Ticks je Echtsekunde wählt (Notiz 0038).
 
 use bevy::app::RunFixedMainLoop;
 use bevy::input::mouse::AccumulatedMouseMotion;
@@ -976,6 +976,11 @@ pub(crate) mod tests {
             focus.map(|p| Vec3::new(p.x, p.y, p.z))
         };
         let eye = START_FOOT + Vec3::Y * EYE_HEIGHT;
+        // Gleich nach einem Tick; der nächste Frame rechnet dann keinen.
+        let ticks = now(&app);
+        while now(&app) == ticks {
+            app.update();
+        }
         let (sent, ticks) = (focuses(&app).len(), now(&app));
         key(&mut app, KeyCode::Tab, true);
         app.update();
@@ -1055,14 +1060,15 @@ pub(crate) mod tests {
         let mut app = view_app(60.0, false);
         app.insert_resource(Follow::default());
         app.update();
-        let people: Vec<(AgentId, i8, Vec3)> = {
+        let people = |app: &App| -> Vec<(AgentId, i8, Vec3)> {
             let scene = &app.world().resource::<CurrentScene>().0.agents;
             let foot =
                 |v: &city_scene::AgentVisual| Vec3::new(v.position.x, v.position.y, v.position.z);
             scene.iter().map(|v| (v.agent, v.floor, foot(v))).collect()
         };
-        let (first, floor, foot) = people[0];
-        let &(second, other_floor, _) = people.iter().find(|p| p.1 != floor).unwrap();
+        let all = people(&app);
+        let (first, floor, _) = all[0];
+        let &(second, other_floor, _) = all.iter().find(|p| p.1 != floor).unwrap();
         let point = |app: &mut App, agent, hit| {
             app.insert_resource(Inspected { agent, hit });
         };
@@ -1081,6 +1087,8 @@ pub(crate) mod tests {
 
         tap(&mut app, KeyCode::KeyF);
         assert_eq!((followed(&app), cut(&app)), (Some(first), Some(floor)));
+        // Er kann inzwischen losgegangen sein.
+        let foot = people(&app)[0].2;
         let mut cams = app.world_mut().query_filtered::<&Transform, With<FlyCam>>();
         let cam = cams.single(app.world()).unwrap().translation;
         assert!(

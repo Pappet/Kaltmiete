@@ -29,8 +29,8 @@ const MAX_GLIDE: f32 = 6.75;
 const REACH_PER_TICK: f32 = 0.125;
 /// Sprünge darunter sieht man nicht (Meter).
 const REACH_MIN: f32 = 0.02;
-/// Laufen mehr Ticks je Echtsekunde, gleitet niemand: Bei 120× (2880) dauern
-/// Wege kaum länger als der Übergang. Bei 20× sind es 480.
+/// Laufen mehr Ticks je Echtsekunde, gleitet niemand: Bei 120× (3600) dauern
+/// Wege kaum länger als der Übergang. Bei 20× sind es 600.
 const MAX_TICKS_PER_S: f64 = 1_000.0;
 /// So lange bleibt stehen, wer zwischen zwei Aufgaben keinen Task hat. Die
 /// nächste kommt meist einen Tick später.

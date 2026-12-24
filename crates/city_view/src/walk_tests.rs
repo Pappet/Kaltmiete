@@ -574,6 +574,9 @@ fn round_trip(mut mini: Mini) -> Vec<String> {
     let start = vec3(middles[&first]);
     let mut problems = Vec::new();
     for run in [false, true] {
+        // Rennend bei 1:15 (3,75 m/s) kreist die Steuerung des Tests sonst um die
+        // Punkte: Der Wendekreis wächst mit dem Quadrat des Tempos (Notiz 0038).
+        mini.reached = if mini.speed(run) > 3.5 { 0.2 } else { REACHED };
         let mut state = mini.stand(start).unwrap();
         let (mut steps, mut airborne, mut meters, mut drop) = (0, 0, 0.0, 0.0_f32);
         let mut worst = Trace::default();
@@ -629,10 +632,7 @@ fn round_trip(mut mini: Mini) -> Vec<String> {
 }
 
 /// Treppen, Türen und Rundgang im Tempo der beiden anderen Vergleichsstufen von
-/// `--x1`, mit denselben Grenzen. Nur bei 1:15 zählen Wegpunkte schon ab 0,2 m:
-/// Mit 3,75 m/s meldet der Rundgang bei 0,1 m 60 Hänger in freiem Raum, weil die
-/// Steuerung des Tests um die Punkte kreist: Der Wendekreis wächst mit dem Quadrat
-/// des Tempos. Mit 18,75 statt 12 m/s² bleibt keiner (Notiz 0038).
+/// `--x1`, mit denselben Grenzen.
 ///
 /// Nur für den Vergleich (Notiz 0038), nicht in der CI:
 /// `cargo test --release -p city_view mini_stufen_x1 -- --ignored --nocapture`.
@@ -648,11 +648,7 @@ fn mini_stufen_x1() {
             ("Türen", doors),
             ("Rundgang", round_trip),
         ] {
-            let mut mini = Mini::with(player::walk_config(x1));
-            if x1 == 30 {
-                mini.reached = 0.2;
-            }
-            let found = walk(mini);
+            let found = walk(Mini::with(player::walk_config(x1)));
             eprintln!("--x1 {x1}, {what}: {} Verstöße", found.len());
             let found = found.iter().map(|p| format!("--x1 {x1}, {what}: {p}"));
             problems.extend(found);

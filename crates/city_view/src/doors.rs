@@ -15,7 +15,7 @@
 //! - Sie schwingt vom Gehenden **weg** ([`DoorState::step`]). Schwingt sie gerade,
 //!   weicht sie dem Spieler schon aus größerem Abstand aus ([`EARLY`]).
 //! - Zwischen zwei Frames zählt die Strecke, denn bei 120× geht ein Bewohner etwa
-//!   3 m je Frame ([`Walker`]).
+//!   4 m je Frame ([`Walker`]).
 //! - Blatt und Zarge verdecken Namensschilder und den Strahl des Fadenkreuzes dort,
 //!   wo sie gerade stehen, offen wie geschlossen (`Occluders::doors`).
 
@@ -47,9 +47,9 @@ const CLEAR: f32 = 2.0 / 3.0;
 /// (Meter bis zur Mitte der Öffnung).
 const EARLY: f32 = 1.6;
 /// Weiter kommt niemand gehend in einem Frame (Meter): Bei 120× und 30 Bildern/s
-/// sind es bis zu 7,7 m. Darüber war es ein Sprung (Tram, „Max“), und nur das
+/// sind es bis zu 9,6 m. Darüber war es ein Sprung (Tram, „Max“), und nur das
 /// Ziel zählt. Mit weniger Bildern/s bleibt bei 120× manche Tür zu.
-const MAX_STEP: f32 = 8.0;
+const MAX_STEP: f32 = 10.0;
 
 /// Türblatt: Breite, Höhe und Dicke (Meter). Auch ganz offen bleibt es im
 /// möbelfreien Feld von 0,9 m.

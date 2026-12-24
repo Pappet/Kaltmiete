@@ -18,10 +18,10 @@ use city_core::SimTime;
 pub use city_core::geom::{MAX_COORD_MM, mm_to_world, world_to_mm};
 use city_nav::TileId;
 
-/// Höchsttempo eines Wegs in mm je Tick (2,88 m/s in der Ansicht bei 1×).
+/// Höchsttempo eines Wegs in mm je Tick (3,6 m/s in der Ansicht bei 1×).
 pub const MAX_MM_PER_TICK: u64 = 120;
 
-/// Mindesttempo eines Wegs in mm je Tick (0,768 m/s in der Ansicht bei 1×).
+/// Mindesttempo eines Wegs in mm je Tick (0,96 m/s in der Ansicht bei 1×).
 pub const MIN_MM_PER_TICK: u64 = 32;
 
 /// Lage und Bewegung eines Agenten mit `LodLevel::Full`. Andere Agenten haben

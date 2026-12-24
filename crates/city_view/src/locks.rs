@@ -665,13 +665,15 @@ pub(crate) mod tests {
         let mut app = town(60.0, SimTime::at(1, 3, 30), true);
         let o = door(&app, "a_stairs_0", "a_flat_1_living");
         let (flat, hall) = (o.a, o.b);
-        for stop in [0.45, 0.6, 0.8] {
+        // Hier kommt er zum Stehen (Meter vor der Wandlinie); das Feld reicht bis 0,9 m.
+        for stop in [0.45, 0.6, 0.85] {
             let away = beside(&o, hall, 3.0, 0.0);
             put(&mut app, beside(&o, flat, 1.5, 0.0), away);
             frames(&mut app, 200);
-            // Die halbe Wand ist 0,1 m dick.
-            let past =
-                |app: &App| side(&o, foot(app)) == hall && distance(&o, foot(app)) > stop - 0.1;
+            // Losgelassen wird einen Bremsweg vorher. Die halbe Wand ist 0,1 m dick.
+            let cfg = WalkConfig::default();
+            let release = stop - 0.1 - cfg.speed * cfg.speed / (2.0 * cfg.accel);
+            let past = |app: &App| side(&o, foot(app)) == hall && distance(&o, foot(app)) > release;
             key(&mut app, KeyCode::KeyW, true);
             while !past(&app) {
                 app.update();

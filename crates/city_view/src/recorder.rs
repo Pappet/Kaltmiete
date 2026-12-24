@@ -5,7 +5,7 @@
 //! Die Aufnahme liest nur das volle Protokoll des Takts ([`Clockwork::log`]) und
 //! gibt es in jedem Frame weiter, in derselben Reihenfolge. In die Datei kommt
 //! es in Abschnitten, die mit einem Hash enden ([`Sections`]): Stürzt das Programm
-//! ab oder ist der Datenträger voll, fehlen höchstens 10 Spielminuten (50 s bei
+//! ab oder ist der Datenträger voll, fehlen höchstens 10 Spielminuten (40 s bei
 //! 1×, mit `--x1 20` 60 s), und der Rest lässt sich nachspielen.
 //!
 //! Am Ende steht immer ein Hash, sonst prüfte das Replay die letzten Ticks

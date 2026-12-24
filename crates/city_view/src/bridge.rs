@@ -786,7 +786,8 @@ mod tests {
         for i in 0..200 {
             clock.frame(&mut sim, Duration::from_nanos(FRAME_NS), Some(&pose(i)));
         }
-        assert_eq!(poses(&clock), 80);
+        // Eine je Tick: 200 Frames zu 1/60 s.
+        assert_eq!(poses(&clock) as u64, 200 * tps(TimeScale::X1) / 60);
         for entry in &clock.log.entries {
             if let LogEntry::Intent(_, intent) = entry {
                 assert_eq!(intent.clone().quantized().as_ref(), Ok(intent));
