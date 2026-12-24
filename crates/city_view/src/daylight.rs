@@ -251,7 +251,7 @@ pub fn texel(outside: u16, room: Option<(u16, f32)>, facing: Facing) -> LinearRg
 /// Stärke der Lampen im Bild, von 0 bis 1.
 ///
 /// Im Zeitraffer laufen Bewohner in Sekundenbruchteilen durch ein Treppenhaus: Bei
-/// 120× ginge das Licht dort bis zu fünfmal je Sekunde an und aus. Deshalb folgt die
+/// 120× ginge das Licht dort bis zu sechsmal je Sekunde an und aus. Deshalb folgt die
 /// Lampe weich.
 #[derive(Default, Debug)]
 pub struct Lamps(BTreeMap<PlaceId, f32>);

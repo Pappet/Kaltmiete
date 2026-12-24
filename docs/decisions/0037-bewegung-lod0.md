@@ -82,7 +82,7 @@ gleich.
 - **Kein Weg im Netz:** gerade Ersatzstrecke, gezählt. **Seit Notiz 0042**
   versucht der Körper vorher einen Punkt höchstens 1 m neben dem Ziel.
 - **Innenweg:** Wechselt ein Agent den Slot im selben Raum, geht der Körper
-  mit Nenntempo (16 Ticks je Meter = 1,5 m/s) hinüber, auch wenn er dort erst
+  mit Nenntempo (16 Ticks je Meter, bei 1× 1,875 m/s) hinüber, auch wenn er dort erst
   auf einen Mitakteur wartet. Die Interaktion läuft in der Simulation ab
   sofort.
 - **Schlange:** Die letzte Kante endet am nächsten freien Warteplatz `w1`–`w6`.
@@ -103,8 +103,8 @@ gleich.
 ### Tempo-Klemme
 
 Wegkosten kennen weder Möbel noch die Lage der Slots. Für jede Kante gilt
-deshalb höchstens 120 mm je Tick (2,88 m/s bei 1×) und mindestens 32 mm je Tick
-(0,77 m/s). Ist der Weg zu lang, kommt der Körper nach `leg_arrival` an; ist er
+deshalb höchstens 120 mm je Tick (3,6 m/s bei 1×) und mindestens 32 mm je Tick
+(0,96 m/s). Ist der Weg zu lang, kommt der Körper nach `leg_arrival` an; ist er
 zu kurz, kommt er früher an und wartet. Die Simulation merkt davon nichts.
 **Abweichung von #119** (dort `arrive = leg_arrival`). Innenwege haben keine
 Klemme.
@@ -116,6 +116,8 @@ Klemme.
 - **Q1:** P1 bis P3 aus Notiz 0036 sind bestätigt.
 - **Q2 Tempo:** Die Schwellen 0,75–3,0 m/s prüft der Test ungeklemmt an allen
   Kanten von Standpunkt zu Standpunkt. Im Lauf gilt zusätzlich die Klemme.
+  **Seit Notiz 0038** gilt 1:15 statt 1:12. Der Test prüft dieselben Wege je Tick
+  (31,25 bis 125 mm), im Spiel sind das jetzt 0,94 bis 3,75 m/s.
 - **Q3 Slot-Wechsel im Raum:** Innenweg mit Nenntempo. Ist die Interaktion
   vorher zu Ende, beginnt der nächste Weg unterwegs.
 - **Q4 Restabstand:** Die Kapsel (0,28 m) darf Wände und Möbel berühren.
@@ -127,7 +129,7 @@ Klemme.
 - **Q7 Abbruch:** Der Körper bleibt stehen, der nächste Weg beginnt dort. So
   gilt es mitten auf der Kante; im Raum weicht die vorläufige Regel für
   Untätige davon ab (nächster Abschnitt). **Geändert (Peter, 2026-12-22):** Wer
-  danach nichts zu tun hat, geht nach höchstens 2 s zu seinem Platz (Notiz 0042).
+  danach nichts zu tun hat, geht nach höchstens 48 Ticks zu seinem Platz (Notiz 0042).
 - **Q8 Gate:** Serie „Bäcker-Morgen“ in LOD 0 und Tempo-Tabelle; keine Sprünge,
   keine Kapsel tief in Wand oder Möbel.
 - **Q9 Schlange:** Wartende stehen an ihrem Warteplatz, nicht am Standpunkt.
@@ -221,7 +223,9 @@ Tage mit allen Bewohnern laufen nur im Release, mit eigenem CI-Schritt.
 
 ### Messwerte
 
-`mini`, Seed 1, nach #140 und #141, m/s bei 1×, ohne Klemme. Neu erzeugen:
+`mini`, Seed 1, nach #140 und #141, ohne Klemme. Alle m/s hier und in den Folgen sind
+bei 1:12 gemessen (24 Ticks je Echtsekunde); seit Notiz 0038 gilt 1:15, also das
+1,25-Fache. Neu erzeugen:
 `cargo test --release -p city_headless --test lod0 -- --include-ignored --nocapture --test-threads 1`;
 die Tabelle aller Kanten schreibt der Test nach
 `CARGO_TARGET_TMPDIR/lod0_tempo.csv`. `LOD0_SEED=42` stellt die Läufe über drei
@@ -374,7 +378,7 @@ schließt.
   Simulation die Kante abbricht oder umleitet, und geht dann von dort los.
 - **Doch noch offen:** Er geht weiter, auch wenn die Tür erst im Tick der Ankunft
   aufgeht (`enter_after_all`). Dafür gilt die Tempo-Klemme, er kommt also später an:
-  höchstens 233 Ticks (rund 10 s bei 1×) nach der Simulation, gemessen in 74 Fällen.
+  höchstens 233 Ticks (knapp 8 s bei 1×) nach der Simulation, gemessen in 74 Fällen.
 - **Tür geht hinter ihm zu:** Er ist schon drin und kehrt wie bisher dort um
   (`eintritt_verweigert`). Das lässt sich ohne Vorwissen nicht vermeiden.
 - **Gilt für Türen und Durchgänge.** Auf Treppen, Gehwegen und in LOD 2 bleibt es,
@@ -390,9 +394,10 @@ davor wartet, blickt auf die Tür.
 
 - **Abstand:** Er hält 0,48 bis 0,6 m vor der Mitte der Tür. Empfehlung: so lassen.
 - **Wartezeit:** Er steht so lange davor, wie der Weg von der Tür zum Ziel gedauert
-  hätte: gemessen 1,0 / 1,7 / 6,1 s bei 1× (min / Median / max, Test
-  `abgewiesen_bleibt_draussen`). Kürzer ginge nur, wenn die Simulation früher
-  abbräche; dann änderten sich alle Hashes. Empfehlung: so lassen.
+  hätte: gemessen 1,0 / 1,7 / 6,1 s bei 1:12 (min / Median / max, Test
+  `abgewiesen_bleibt_draussen`), bei 1:15 ein Fünftel weniger. Kürzer ginge nur,
+  wenn die Simulation früher abbräche; dann änderten sich alle Hashes. Empfehlung:
+  so lassen.
 
 **Verworfen:** den Zutritt in der Simulation an der Tür prüfen (ändert Ankünfte und
 Haupt-Hashes); beim Aufbruch entscheiden (die Sperre kommt meist erst unterwegs).

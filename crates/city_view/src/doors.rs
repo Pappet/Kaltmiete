@@ -18,7 +18,7 @@
 //! - Sie schwingt vom Gehenden **weg** ([`DoorState::step`]). Schwingt sie gerade,
 //!   weicht sie dem Spieler schon aus größerem Abstand aus ([`EARLY`]).
 //! - Zwischen zwei Frames zählt die Strecke, denn bei 120× geht ein Bewohner etwa
-//!   3 m je Frame ([`Walker`]).
+//!   4 m je Frame ([`Walker`]).
 //! - Blatt und Zarge verdecken Namensschilder und den Strahl des Fadenkreuzes dort,
 //!   wo sie gerade stehen, offen wie geschlossen (`Occluders::doors`).
 
@@ -52,11 +52,11 @@ const CLEAR: f32 = 2.0 / 3.0;
 /// (Meter bis zur Mitte der Öffnung).
 const EARLY: f32 = 1.6;
 /// Weiter kommt niemand gehend in einem Frame (Meter): Bei 120× und 30 Bildern/s
-/// sind es bis zu 7,7 m. Dazu kommt in LOD 2 der Schritt vom Möbel zum
-/// Standpunkt, wenn er in denselben Frame fällt, in Wohnungen knapp 5 m
-/// (zusammen gemessen: 9,1 m). Darüber war es ein Sprung (Tram, „Max“), und nur
-/// das Ziel zählt. Mit weniger Bildern/s bleibt bei 120× manche Tür zu.
-const MAX_STEP: f32 = 12.5;
+/// sind es bis zu 9,6 m. Dazu kommt in LOD 2 der Schritt vom Möbel zum Standpunkt,
+/// wenn er in denselben Frame fällt, bis knapp 5 m (zusammen gemessen: 12,3 m).
+/// Darüber war es ein Sprung (Tram, „Max“), und nur das Ziel zählt. Mit weniger
+/// Bildern/s bleibt bei 120× manche Tür zu.
+const MAX_STEP: f32 = 15.0;
 
 /// Türblatt: Breite, Höhe und Dicke (Meter). Auch ganz offen bleibt es im
 /// möbelfreien Feld von 0,9 m.
@@ -893,6 +893,7 @@ pub(crate) mod tests {
             let o = &d.opening;
             let way = |from: Vec3, to: Vec3| enters(o, &Walker::since(Some(from), to));
             assert!(way(near(o, -1.5, 0.0), near(o, 1.5, 0.0)).is_some());
+            assert!(way(near(o, -7.3, 0.0), near(o, 7.3, 0.0)).is_some());
             assert_eq!(way(near(o, -15.0, 0.0), near(o, 15.0, 0.0)), None);
             let up = Vec3::Y * 3.0;
             assert_eq!(way(near(o, -1.5, 0.0) + up, near(o, 1.5, 0.0) + up), None);
@@ -900,6 +901,11 @@ pub(crate) mod tests {
             assert!(enters(o, &Walker::since(None, near(o, 0.85, 0.4))).is_some());
             assert_eq!(enters(o, &Walker::since(None, near(o, 0.95, 0.0))), None);
         }
+    }
+
+    /// Ticks je Echtsekunde bei 1× im Spiel.
+    fn game_x1() -> u32 {
+        TimeScale::X1.ticks_per_real_second().unwrap()
     }
 
     /// Das Viertel wie im Spiel ab `at`, mit Türen, ohne Fenster.
@@ -923,11 +929,14 @@ pub(crate) mod tests {
         app.world().resource()
     }
 
-    /// Eine Durchquerung: Tür, Bewohner mit Körper, Anteil offen.
+    /// Eine Durchquerung: Tür, Bewohner mit Körper, Anteil offen, Weg in diesem
+    /// Frame (Meter).
+    #[derive(Debug)]
     struct Crossing {
         door: usize,
         full: bool,
         open: f32,
+        way: f32,
     }
 
     /// Lässt die App `n` Frames laufen und meldet, wie weit jede Tür offen war,
@@ -966,6 +975,7 @@ pub(crate) mod tests {
                             door: i,
                             full: sim.world().get::<Body>(entity).is_some(),
                             open: d.state.open(),
+                            way: from.distance(to),
                         });
                     }
                 }
@@ -1112,7 +1122,7 @@ pub(crate) mod tests {
             (TimeScale::X120, 60.0),
             (TimeScale::X120, 30.0),
         ] {
-            let mut app = town(hz, SimTime::at(1, 6, 55), scale, 24);
+            let mut app = town(hz, SimTime::at(1, 6, 55), scale, game_x1());
             app.world_mut().resource_mut::<Follow>().agent = None;
             let mut last: Vec<_> = mini().all.iter().map(|d| (d.state, 0)).collect();
             let (mut cycles, mut shortest, mut frame) = (0, u32::MAX, 0);
@@ -1149,6 +1159,24 @@ pub(crate) mod tests {
             assert!(f64::from(shortest) / hz >= f64::from(CLOSE_AFTER));
             assert!(least >= CLEAR, "{scale:?} bei {hz} Bildern/s: {least}");
         }
+    }
+
+    /// Ein ganzer Tag bei 120× und 30 Bildern/s: Auch wer in einem Frame vom Möbel
+    /// aufsteht und weit geht, kommt durch eine offene Tür. In 20 Sekunden ab
+    /// 06:55 kommt so ein Weg nicht vor.
+    #[test]
+    fn zeitraffer_einen_tag() {
+        let mut app = town(30.0, SimTime::at(4, 0, 40), TimeScale::X120, game_x1());
+        app.world_mut().resource_mut::<Follow>().agent = None;
+        let seen = crossings(&mut app, 24 * 60, |_| {});
+        let farthest = seen.iter().map(|c| c.way).fold(0.0, f32::max);
+        let shut: Vec<_> = seen.iter().filter(|c| c.open < CLEAR).collect();
+        eprintln!(
+            "{} Durchgänge, weitester {farthest:.2} m in einem Frame",
+            seen.len()
+        );
+        assert!(seen.len() > 50);
+        assert!(shut.is_empty(), "{shut:?}");
     }
 
     /// Der Spieler öffnet nur in First-Person. Die Tür bleibt bei Pause offen,
@@ -1199,7 +1227,7 @@ pub(crate) mod tests {
     /// Feld steht, sonst zu. Der Weg seit dem vorigen Bild zählt nicht.
     #[test]
     fn aufnahmen_ohne_bewegung() {
-        let mut app = town(60.0, SimTime::at(1, 7, 0), TimeScale::X1, 24);
+        let mut app = town(60.0, SimTime::at(1, 7, 0), TimeScale::X1, game_x1());
         app.world_mut().resource_mut::<Clockwork>().held = true;
         let mut opened = 0;
         for step in 1..=80_u64 {
@@ -1225,7 +1253,7 @@ pub(crate) mod tests {
     /// Blatt steht. Über dem Schnitt verdeckt keine.
     #[test]
     fn blatt_verdeckt_wo_es_steht() {
-        let mut app = town(60.0, SimTime::at(1, 3, 30), TimeScale::X1, 24);
+        let mut app = town(60.0, SimTime::at(1, 3, 30), TimeScale::X1, game_x1());
         app.world_mut().resource_mut::<Clockwork>().paused = true;
         frames(&mut app, 200);
         let blocks = |app: &App, floor: Option<i8>, a: Vec3, b: Vec3| {

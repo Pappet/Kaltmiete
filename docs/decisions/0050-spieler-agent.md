@@ -147,7 +147,7 @@ liegen bliebe. Vorgesehen:
   zurücklegt oder der Betrieb schließt. Diebstahl gibt es im MVP nicht.
 - Er stellt sich mit einer eigenen Wahl an der Schlange an und bezahlt über
   `checkout.pay`. Sein Platz verfällt nach 30 Echtsekunden Inaktivität
-  (720 Ticks bei 1×). Bei 1× kommt jeden Tick eine Pose; Inaktivität heißt deshalb
+  (900 Ticks bei 1×). Bei 1× kommt jeden Tick eine Pose; Inaktivität heißt deshalb
   „keine Bewegung und keine Wahl“.
 
 Zu lösen bleibt dort:
@@ -222,7 +222,7 @@ Zu lösen bleibt dort:
 7. **Ersetzt eine neue Wahl die laufende Interaktion?** Vorläufig nein, sie wird
    abgelehnt. Empfehlung: so lassen, sonst kostet ein Fehlklick den Schlaf.
 8. **Wie lange wartet er am Tresen auf Personal?** Vorläufig so lange wie ein
-   Bewohner, 10 Spielminuten (50 s bei 1×). Die 30 Sekunden aus dem Umsetzungsplan
+   Bewohner, 10 Spielminuten (40 s bei 1×). Die 30 Sekunden aus dem Umsetzungsplan
    gelten für Untätige. Empfehlung: so lassen, abbrechen kann er jederzeit.
 9. **Muss der Spieler nach Ladenschluss hinaus?** Vorläufig nein. Empfehlung: mit
    dem Einkauf entscheiden, zusammen mit dem Personal, das auf ihn wartet.

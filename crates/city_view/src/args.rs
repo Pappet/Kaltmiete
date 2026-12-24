@@ -27,8 +27,9 @@ pub const START_DAY: u64 = 2;
 /// Standard-Startzeit (Stunde, Minute, Sekunde).
 pub const START_AT: (u64, u64, u64) = (3, 30, 0);
 
-/// Vergleichsstufen für `--x1` in Ticks je Echtsekunde: 1:10, 1:12 und 1:15
-/// (Notiz 0038).
+/// Vergleichsstufen für `--x1` in Ticks je Echtsekunde: 1:10, 1:12 und 1:15.
+/// Peter hat vorerst 1:15 gewählt; die anderen bleiben für den Vergleich mit
+/// Animationen (Notiz 0038).
 pub const X1_STEPS: [u32; 3] = [20, 24, 30];
 
 /// Aufrufparameter.
