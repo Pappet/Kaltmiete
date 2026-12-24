@@ -56,6 +56,8 @@ Balance(
         // 14 °C“): 21 °C um 22:00 sind um 07:00 knapp 14 °C.
         heat_loss_per_hour: 0.055,
         // Komfort-Abbau in Innenräumen: unter 16 °C stark, unter 18 °C leicht.
+        // Die Erkältung hat eigene Schwellen (`status_effects.ron`), heute mit
+        // denselben Zahlen.
         comfort: (
             cold_below: 16.0,
             cold_decay_per_hour: 6.0,

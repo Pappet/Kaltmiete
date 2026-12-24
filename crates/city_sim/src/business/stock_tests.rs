@@ -5,7 +5,7 @@ use super::*;
 use crate::economy::BookingPurpose;
 use crate::goods::{CarrySlot, GoodsError, ObjectInWorld};
 use crate::objects::{InteractionContext, InteractionError};
-use crate::test_support::{DISTRICT, KIOSK_UNIT, place, spawn_role_agent};
+use crate::test_support::{DISTRICT, KIOSK_UNIT, place, spawn_role_agent, without_cold};
 use crate::world::SimWorld;
 use city_core::ObjectId;
 use std::path::Path;
@@ -38,6 +38,7 @@ fn shop_registry(snack_lead: u16) -> Registry {
         );
     assert!(district.contains("shop_kiosk") && district.contains("a: \"kiosk_floor\""));
     reg.load_district_str(&district).unwrap();
+    without_cold(&mut reg);
     // Backen und Laufkundschaft schalten die Tests einzeln zu
     // ([`with_baking`], [`with_walk_in`]); der Content hat beides seit 8a.
     reg.balance.businesses.walk_in.clear();

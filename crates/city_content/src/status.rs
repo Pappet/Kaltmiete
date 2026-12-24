@@ -379,10 +379,32 @@ mod tests {
     }
 
     #[test]
-    fn shipped_content_has_only_exhaustion() {
+    fn shipped_content_has_cold_and_exhaustion() {
         let reg = fixture();
         let ids: Vec<&str> = reg.status_effects.keys().map(String::as_str).collect();
-        assert_eq!(ids, ["exhaustion"]);
+        assert_eq!(ids, ["cold", "exhaustion"]);
+        let def = &reg.status_effects["cold"];
+        assert_eq!(
+            def.trigger,
+            StatusTrigger::ColdExposure {
+                below_c: 16.0,
+                hours: 8.0,
+                warm_from_c: 18.0,
+                recovery: 0.5
+            }
+        );
+        assert_eq!(
+            def.end,
+            StatusEnd::Duration {
+                min_hours: 48.0,
+                max_hours: 96.0,
+                warm_percent: 125,
+                asleep_percent: 25
+            }
+        );
+        assert_eq!(def.need_decay, BTreeMap::from([("energy".into(), 1.5)]));
+        assert_eq!((def.intensity.start, def.work_quality), (0.4, -0.3));
+        assert_eq!(def.sick_leave_from, Some(0.7));
         let def = &reg.status_effects["exhaustion"];
         assert_eq!(
             def.trigger,

@@ -3,6 +3,26 @@
 // Werte hier. Dauern in Spielstunden, Intensität 0–1.
 StatusEffectsFile(
     effects: [
+        // Erkältung: 8 h in Innenräumen unter 16 °C. Der Zähler sinkt ab 18 °C halb
+        // so schnell, wie er steigt; dazwischen und draußen steht er. `below_c` und
+        // `warm_from_c` gleichen heute den Komfortschwellen `cold_below` und
+        // `cool_below` in `balance.ron`, sind aber eigene Werte.
+        StatusEffectDef(
+            id: "cold",
+            name: "Erkältung",
+            trigger: ColdExposure(below_c: 16.0, hours: 8.0, warm_from_c: 18.0, recovery: 0.5),
+            // Je Stunde: steigt in der Kälte weiter, sinkt in der Wärme.
+            intensity: (start: 0.4, rise_cold: 0.05, fall_warm: 0.01, fall_warm_asleep: 0.015, min: 0.1),
+            // Gezogene Restdauer. Sie steht unter 16 °C und läuft ab 18 °C mit 125 %,
+            // im Schlaf mit weiteren 25 Punkten.
+            end: Duration(min_hours: 48.0, max_hours: 96.0, warm_percent: 125, asleep_percent: 25),
+            // Ein Bedürfnis mit Weckschwelle (`wake_below`) darf hier nicht stehen.
+            need_decay: { "energy": 1.5 },
+            // Ohne Wirkung, bis NPCs mit Qualität arbeiten (M4).
+            work_quality: -0.3,
+            // Gilt ab dieser Intensität bis zur Genesung.
+            sick_leave_from: Some(0.7),
+        ),
         // Erschöpfung: Energie 4 h am Stück unter 15. Endet nach 6 h Schlaf, seit
         // dem Beginn zusammengezählt.
         StatusEffectDef(

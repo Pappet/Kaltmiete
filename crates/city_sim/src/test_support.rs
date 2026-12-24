@@ -204,6 +204,16 @@ pub(crate) fn add_counter_meals(reg: &mut Registry) {
     }
 }
 
+/// Nimmt die Erkältung aus `reg` (Issue #57). Das kleine Testviertel hat keine
+/// Heizung: Seine Räume liegen schon am ersten Tag unter 16 °C, und alle würden
+/// krank. Für Tests zu Betrieben und Haushalten, die mehrere Tage mit gesunden
+/// Bewohnern brauchen.
+pub(crate) fn without_cold(reg: &mut Registry) {
+    reg.status_effects
+        .remove("cold")
+        .expect("Status-Effekt `cold`");
+}
+
 /// Kochen ohne Zutat (Issue #52, Entwurf 3.5): Setzt `stove.cook` in `reg`
 /// auf die Fassung vor #52, auch für NPCs. Für Tests, die Kochen als freie
 /// Mahlzeit brauchen; sie rufen die Fixture ausdrücklich, damit sichtbar
@@ -496,6 +506,7 @@ fn household_registry_in(roles: &[&str], stock: u32, food_bank: bool) -> Registr
     use city_content::Supply;
     let mut reg =
         Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap();
+    without_cold(&mut reg);
     let members = roles
         .iter()
         .map(|r| format!("\"{r}\""))
