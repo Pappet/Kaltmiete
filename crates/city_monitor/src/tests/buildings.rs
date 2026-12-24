@@ -15,8 +15,8 @@ fn unit(key: &str) -> UnitRef {
     UnitRef::Unit(UnitKey(key.into()))
 }
 
-/// `mini` mit kaputter Heizung (Zustand 30) in `c_flat_1` ab Start, Seed 1. Ohne `policy`
-/// gilt die Politik aus dem Content: `landlord_c` ist „sparsam“.
+/// `mini` mit kaputter Heizung (Zustand 30) in `c_flat_1` ab Start, Seed 1.
+/// Ohne `policy` gilt die Politik aus dem Content: `landlord_c` ist „sparsam“.
 pub(super) fn broken_heating(copies: u32, policy: Option<&str>) -> (Registry, SimWorld) {
     let mut registry = registry();
     let mut scenario = ScenarioDef::ad_hoc("mini", 1, 3);
@@ -57,6 +57,9 @@ fn every_object_is_listed_once() {
     let index = &sim.world().resource::<ObjectIndex>().0;
     assert_eq!(listed.len(), index.len());
     assert_eq!(unique, index.keys().copied().collect());
+    for unit in &rows {
+        assert!(unit.objects.is_sorted_by_key(|o| &o.key), "{:?}", unit.key);
+    }
 
     let keys: BTreeSet<&UnitRef> = rows.iter().map(|r| &r.key).collect();
     assert_eq!(keys.len(), rows.len(), "Einheit doppelt");
@@ -93,6 +96,10 @@ fn unit_rows_show_temperature_condition_and_defects() {
     // Ein gesetztes Flag ohne Ausfall: kaputt, aber kein Mangel.
     let stove = object_id("mini", "c_flat_1_stove");
     assert!(sim.set_object_flag(stove, "broken", true));
+    // Stark abgenutzt, aber ohne Eigentümerkonto: Der Hahn der Stadt fällt
+    // nie aus.
+    let city_faucet = object_id("mini", "shelter_faucet");
+    assert!(sim.set_object_condition_for_test(city_faucet, 10_000));
 
     let rows = unit_rows(&sim, &registry);
     let flat = row(&rows, "mini/c_flat_1");
@@ -122,13 +129,12 @@ fn unit_rows_show_temperature_condition_and_defects() {
     assert!(stove.broken && stove.defect.is_none());
     assert_eq!(flat.open_defects, 1);
     // Zustand mit dem Verschleiß eines Tages. Der Heizkörper liegt unter
-    // seiner Ausfallschwelle (40), das alte Bett noch über seiner (25), und
-    // der Kühlschrank kann nicht ausfallen.
+    // seiner Ausfallschwelle (40), das alte Bett noch über seiner (25).
     assert!((29..=30).contains(&radiator.condition) && radiator.at_risk);
     let old_bed = object("a_flat_2_bed");
     assert!((34..=35).contains(&old_bed.condition) && !old_bed.at_risk);
-    let fridge = object("a_flat_1_fridge");
-    assert!(fridge.condition == 100 && !fridge.at_risk);
+    let faucet = object("shelter_faucet");
+    assert!(faucet.condition == 10 && !faucet.at_risk);
 
     let defects = defect_rows(&sim, &registry);
     let [row] = defects.as_slice() else {
@@ -237,11 +243,82 @@ fn defect_status_follows_the_job() {
         &defect,
         Some(&job),
         JobState::Underway,
-        "Agent 9 arbeitet daran seit Tag 3 08:05",
+        "Agent 9 seit Tag 3 08:05 unterwegs oder bei der Arbeit",
     );
     // Der Verweis auf den beendeten Auftrag bleibt am behobenen Mangel.
     defect.fixed_at = Some(SimTime::at(2, 9, 0));
     check(&defect, None, JobState::Fixed, "behoben Tag 3 09:00");
+}
+
+/// Offene Mängel stehen vor den behobenen: der älteste offene und der zuletzt
+/// behobene zuerst. Dringend sind nur Heizung und Wasser.
+#[test]
+fn defects_sort_by_age_then_by_repair() {
+    let registry = registry();
+    let mut sim = super::mini(&registry);
+    let keys = [
+        "a_flat_1_stove",
+        "a_flat_3_faucet",
+        "b_flat_1_radiator",
+        "b_flat_2_stove",
+    ];
+    let mut minute = 0;
+    let mut step = |sim: &mut SimWorld| {
+        minute += 5;
+        sim.run_until(SimTime::at(0, 0, minute), true);
+    };
+    for key in keys {
+        assert!(sim.fail_object_for_test(object_id("mini", key)), "{key}");
+        step(&mut sim);
+    }
+    // Der spätere Ausfall wird zuerst behoben.
+    for key in [keys[3], keys[1]] {
+        assert!(sim.set_object_flag(object_id("mini", key), "broken", false));
+        step(&mut sim);
+    }
+    let rows = defect_rows(&sim, &registry);
+    let short: Vec<_> = rows
+        .iter()
+        .map(|r| (r.object, r.fixed_at.is_some(), r.urgent))
+        .collect();
+    let [stove, faucet, radiator, other_stove] = keys.map(|key| object_id("mini", key));
+    assert_eq!(
+        short,
+        [
+            (stove, false, false),
+            (radiator, false, true),
+            (faucet, true, true),
+            (other_stove, true, false),
+        ]
+    );
+}
+
+/// Der kälteste Raum entscheidet, in der Einheit und in der Kette. In `mini`
+/// sind die Räume einer Wohnung fast gleich warm, deshalb stehen die Werte von
+/// Hand da.
+#[test]
+fn coldest_room_decides() {
+    let (registry, mut sim) = broken_heating(1, None);
+    let mut history = History::start(&mut sim);
+    let rows = unit_rows(&sim, &registry);
+    let mut flat = row(&rows, "mini/a_flat_1").clone();
+    let rooms = flat.rooms.len();
+    assert!(rooms >= 2);
+    for (i, room) in flat.rooms.iter_mut().enumerate() {
+        room.temp = if i == 1 { 15.0 } else { 20.0 };
+    }
+    assert_eq!(coldest_room(&flat), Some(&flat.rooms[1]));
+
+    history.climate.times.push(SimTime::at(0, 0, 10));
+    for temps in history.climate.rooms.values_mut() {
+        temps.push(20.0);
+    }
+    let cold = history.climate.rooms.get_mut(&flat.rooms[1].place).unwrap();
+    *cold.last_mut().unwrap() = 15.0;
+    let chain = chain_rows(&sim, &registry, &history, Some(&flat.key), 0..1);
+    let texts: Vec<_> = chain.iter().map(|r| (r.at, r.text.as_str())).collect();
+    let at = SimTime::at(0, 0, 10);
+    assert_eq!(texts, [(at, "unter 18 °C"), (at, "unter 16 °C")]);
 }
 
 /// Einheiten ohne Heizquelle folgen der Außentemperatur und werden nicht

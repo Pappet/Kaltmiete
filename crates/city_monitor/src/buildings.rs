@@ -183,10 +183,11 @@ pub fn job_cell(
     if let Some(job) = job {
         let nr = job.id.0;
         return match job.status {
+            // Beginnt mit dem Task, also schon vor Vorbereitung und Weg.
             JobStatus::Underway { agent, since } => cell(
                 JobState::Underway,
                 format!(
-                    "{} arbeitet daran seit {}",
+                    "{} seit {} unterwegs oder bei der Arbeit",
                     agent_name(agent),
                     day_clock(since)
                 ),
@@ -359,7 +360,7 @@ pub fn unit_rows(sim: &SimWorld, registry: &Registry) -> Vec<UnitRow> {
                     building: building.name.clone(),
                     owner: owner_name(owner, &key),
                     residents: residents(sim, district, &unit.id),
-                    coldest: rooms.iter().map(|r| r.temp).reduce(f32::min),
+                    coldest: coldest(&rooms).map(|room| room.temp),
                     rooms,
                     objects: objects.remove(&key).unwrap_or_default(),
                     open_defects: 0,
@@ -612,7 +613,11 @@ pub fn temp_chart(
 
 /// Der kälteste Raum einer Einheit; bei Gleichstand der erste.
 pub fn coldest_room(unit: &UnitRow) -> Option<&RoomRow> {
-    let rooms = unit.rooms.iter();
+    coldest(&unit.rooms)
+}
+
+fn coldest(rooms: &[RoomRow]) -> Option<&RoomRow> {
+    let rooms = rooms.iter();
     rooms.min_by(|a, b| a.temp.total_cmp(&b.temp))
 }
 
