@@ -609,7 +609,8 @@ fn pay_at(sim: &mut SimWorld, at: SimTime) {
     crate::economy::weekly_payments(sim.world_mut());
 }
 
-/// Wohnkostenanteil je Haushalt am ersten Zahltag nach der Änderung `change`.
+/// Wohnkostenanteil je Haushalt am ersten Zahltag. Prüft nebenbei Quelle, Vertrag
+/// und `BenefitStats`.
 fn housing_paid(sim: &mut SimWorld) -> BTreeMap<HouseholdId, Money> {
     sim.drain_bookings();
     pay_at(sim, SimTime::at(7, 8, 0));

@@ -16,10 +16,11 @@
 //!
 //! **Wochentakt** Montag 08:00 ([`weekly_payments`]): erst alle Zuflüsse
 //! (Löhne, Renten, Sozialleistung mit Wohnkostenanteil) nach Haushalt und
-//! Mitglied sortiert, dann alle Abbuchungen ([`StandingOrders`]) nach ID. Der erste Zahltag ist
-//! `balance.ron` → `money.wages.first_payment_week` (Standard: Tag 7). Die Miete
-//! ist kein Dauerauftrag: Sie folgt im selben Takt danach (`rent::rent_tick`),
-//! weil der Mieter nur zahlt, was ihm über den Grundbedarf hinaus bleibt.
+//! Mitglied sortiert, dann alle Abbuchungen ([`StandingOrders`]) nach ID. Der
+//! erste Zahltag ist `balance.ron` → `money.wages.first_payment_week`
+//! (Standard: Tag 7). Die Miete ist kein Dauerauftrag: Sie folgt im selben Takt
+//! danach (`rent::rent_tick`), weil der Mieter nur zahlt, was ihm über den
+//! Grundbedarf-Rest hinaus bleibt.
 //!
 //! Kein Teil dieses Moduls zieht Zufall.
 
