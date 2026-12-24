@@ -419,6 +419,56 @@ impl RentEvents {
 }
 
 // ---------------------------------------------------------------------------
+// Wochenmiete und Wohnkostenanteil
+// ---------------------------------------------------------------------------
+
+/// Minderung der Kaltmiete zur Fälligkeit `now`. Liest nur; die einzige Stelle,
+/// an der eine Minderung entsteht. Bis Issue #56 immer 0.
+pub fn reduction_for(_world: &World, _contract: &Contract, _now: SimTime) -> Money {
+    Money::ZERO
+}
+
+/// Belastung des Vertrags zur Fälligkeit `now`. Liest nur. Wohnkostenanteil und
+/// Miete rechnen beide damit, eine Minderung trifft also beide.
+pub fn weekly_charge(world: &World, contract: &Contract, now: SimTime) -> Charge {
+    Charge {
+        due: now,
+        cold: contract.cold_rent,
+        reduction: reduction_for(world, contract, now),
+        utilities: contract.utilities,
+    }
+}
+
+/// Wohnkostenanteil zu einer Bruttomiete `rent`: stockt das Einkommen bis
+/// Grundbedarf + Miete auf, höchstens um `cap`. Was der Haushalt über den
+/// Grundbedarf hinaus verdient, mindert den Anteil stufenlos.
+pub(crate) fn housing_share(rent: Money, income: Money, basic_need: Money, cap: Money) -> Money {
+    let own = (income - basic_need).max(Money::ZERO);
+    (rent.min(cap) - own).max(Money::ZERO)
+}
+
+/// Wohnkostenanteil des Haushalts am Zahltag `now` mit seinem Vertrag, `None`
+/// ohne Anspruch: kein Vertrag, Schalter `housing_benefit` aus, Auszug fällig
+/// oder das Einkommen reicht.
+pub(crate) fn housing_benefit(
+    world: &World,
+    household: HouseholdId,
+    income: Money,
+    basic_need: Money,
+    now: SimTime,
+) -> Option<(ContractId, Money)> {
+    let contract = world.resource::<Contracts>().of_tenant(household)?;
+    let leaving = contract.status.moves_out_at().is_some_and(|at| at <= now);
+    if !contract.housing_benefit || leaving {
+        return None;
+    }
+    let rent = weekly_charge(world, contract, now).total();
+    let cap = world.resource::<RentRules>().housing_cap;
+    let share = housing_share(rent, income, basic_need, cap);
+    share.is_positive().then_some((contract.id, share))
+}
+
+// ---------------------------------------------------------------------------
 // Vertrag anlegen
 // ---------------------------------------------------------------------------
 

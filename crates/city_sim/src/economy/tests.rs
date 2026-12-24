@@ -384,9 +384,20 @@ fn weekly_wages_reach_every_household() {
             Money::ZERO
         };
         assert_eq!(social, expected_social, "{account}");
+        // Wohnkostenanteil (Issue #55): bis Grundbedarf + 168 € Miete; ganz für
+        // den Arbeitslosen, 148 € für zwei Personen mit 320 € Rente.
+        let housing = received(&bookings, &account, |p| {
+            matches!(p, BookingPurpose::HousingBenefit { .. })
+        });
+        let own = (income - Money(benefit.basic_need_per_member.cents() * n)).max(Money::ZERO);
+        assert_eq!(
+            housing,
+            (Money::from_euros(168) - own).max(Money::ZERO),
+            "{account}"
+        );
         assert_eq!(
             after.balance(&account).unwrap() - before.balance(&account).unwrap(),
-            income + social,
+            income + social + housing,
             "{account}"
         );
     }
@@ -433,6 +444,10 @@ fn weekly_wages_reach_every_household() {
         Money(wage("retiree").cents() * count("retiree"))
     );
     assert!(after.inflow(FlowCategory::SocialBenefit).is_positive());
+    assert_eq!(
+        after.inflow(FlowCategory::HousingBenefit),
+        Money::from_euros(168 + 148)
+    );
     assert_eq!(after.conservation_gap(), Money::ZERO);
 
     // Bis zum nächsten Zahltag kommen nur Ströme der Betriebe dazu.
@@ -989,7 +1004,7 @@ fn plan_accounts_uses_household_start() {
 
 /// Entwurf 8.2: `members` ersetzt die Rollen einer Wohnung (hier Rentnerin →
 /// arbeitslos). Am Zahltag gibt es dort weder Lohn noch Rente, nur die
-/// Sozialleistung für zwei, und der Haushalt zählt als Bezieher.
+/// Sozialleistung für zwei und den Wohnkostenanteil, und der Haushalt zählt als Bezieher.
 #[test]
 fn members_override_removes_income() {
     let (reg, mut sim) = mini_with_override(city_content::HouseholdOverride {
@@ -1014,6 +1029,16 @@ fn members_override_removes_income() {
     let benefit = &reg.balance.money.social_benefit;
     let social = received(&bookings, &account, |p| *p == BookingPurpose::SocialBenefit);
     assert_eq!(social, Money(benefit.basic_need_per_member.cents() * 2));
-    assert_eq!(sim.ledger().balance(&account).unwrap() - before, social);
-    assert!(sim.world().resource::<BenefitStats>().recipients[&7].contains(&target));
+    // Ohne Einkommen trägt der Wohnkostenanteil die ganze Miete.
+    let housing = received(&bookings, &account, |p| {
+        matches!(p, BookingPurpose::HousingBenefit { .. })
+    });
+    assert_eq!(housing, Money::from_euros(168));
+    assert_eq!(
+        sim.ledger().balance(&account).unwrap() - before,
+        social + housing
+    );
+    let stats = sim.world().resource::<BenefitStats>();
+    assert!(stats.recipients[&7].contains(&target));
+    assert!(stats.housing[&7].contains(&target));
 }

@@ -1,9 +1,12 @@
 use super::*;
 use crate::ai::KnownPlaces;
+use crate::economy::{BenefitStats, BookingPurpose, Party};
 use crate::maintenance::UnitIndex;
 use crate::population::{Household, HouseholdMember, PopulationError, household_id, object_id};
-use crate::world::SimWorld;
+use crate::world::{Clock, SimWorld};
 use city_content::Occupancy;
+use city_core::FlowCategory;
+use proptest::prelude::*;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -552,7 +555,6 @@ fn rent_events_are_not_hashed() {
 /// Sozialleistung.
 #[test]
 fn housing_recipients_are_hashed() {
-    use crate::economy::BenefitStats;
     let hash = |change: fn(&mut BenefitStats)| {
         let mut sim = mini(&registry());
         change(&mut sim.world_mut().resource_mut::<BenefitStats>());
@@ -586,4 +588,133 @@ fn status_and_charge_helpers() {
     };
     assert_eq!(charge.total(), Money(13_920));
     assert!(DunningStage::Reminder < DunningStage::Terminated);
+}
+
+// ---------------------------------------------------------------------------
+// Wohnkostenanteil
+// ---------------------------------------------------------------------------
+
+/// `mini` mit der Überschreibung `change` für eine Wohnung (Szenario).
+fn mini_with_override(unit: &str, change: city_content::HouseholdOverride) -> SimWorld {
+    let mut reg = registry();
+    let mut scenario = city_content::ScenarioDef::ad_hoc("mini", 1, 1);
+    scenario.households.insert(unit.into(), change);
+    scenario.apply(&mut reg).unwrap();
+    mini(&reg)
+}
+
+/// Stellt die Uhr auf `at` und ruft nur den Wochentakt.
+fn pay_at(sim: &mut SimWorld, at: SimTime) {
+    sim.world_mut().resource_mut::<Clock>().now = at;
+    crate::economy::weekly_payments(sim.world_mut());
+}
+
+/// Wohnkostenanteil je Haushalt am ersten Zahltag nach der Änderung `change`.
+fn housing_paid(sim: &mut SimWorld) -> BTreeMap<HouseholdId, Money> {
+    sim.drain_bookings();
+    pay_at(sim, SimTime::at(7, 8, 0));
+    let bookings = sim.drain_bookings();
+    let paid: BTreeMap<HouseholdId, Money> = bookings
+        .iter()
+        .filter_map(|b| {
+            let BookingPurpose::HousingBenefit { contract } = b.purpose else {
+                return None;
+            };
+            assert_eq!(b.from, Party::OutsideWorld(FlowCategory::HousingBenefit));
+            assert!(b.result.is_ok());
+            let Party::Account(AccountId::Household(hh)) = b.to else {
+                panic!("{b:?}");
+            };
+            assert_eq!(sim.contracts().by_tenant[&hh], contract);
+            Some((hh, b.amount))
+        })
+        .collect();
+    let stats = sim.world().resource::<BenefitStats>();
+    let counted = stats.housing.get(&7).cloned().unwrap_or_default();
+    assert_eq!(counted, paid.keys().copied().collect());
+    paid
+}
+
+proptest! {
+    /// Mehr Einkommen heißt nie weniger Geld: Einkommen + Grundbedarf-Aufstockung
+    /// + Wohnkostenanteil steigt monoton, und nach einer gedeckten Miete bleibt
+    /// der Grundbedarf.
+    #[test]
+    fn housing_benefit_tops_up_without_cliff(
+        income in 0i64..120_000,
+        raise in 0i64..5_000,
+        members in 1i64..5,
+        rent in 0i64..40_000,
+        cap in 0i64..40_000,
+    ) {
+        let need = Money(15_000 * members);
+        let total = |income: Money| {
+            let top_up = (need - income).max(Money::ZERO);
+            let share = housing_share(Money(rent), income, need, Money(cap));
+            prop_assert!(!share.is_negative() && share <= Money(rent.min(cap)));
+            Ok(income + top_up + share)
+        };
+        let (low, high) = (total(Money(income))?, total(Money(income + raise))?);
+        prop_assert!(low <= high, "{low} > {high}");
+        if rent <= cap {
+            prop_assert!(low >= need + Money(rent));
+        }
+    }
+}
+
+/// In `mini` brauchen genau zwei Haushalte den Anteil. Die Obergrenze kappt ihn,
+/// und der Schalter `housing_benefit: false` nimmt ihn, aber nicht den
+/// Grundbedarf.
+#[test]
+fn housing_benefit_respects_cap_and_flag() {
+    let (jobless, pensioners) = (
+        household_id("mini", "a_flat_4"),
+        household_id("mini", "c_flat_2"),
+    );
+    let mut sim = mini(&registry());
+    let euros = Money::from_euros;
+    assert_eq!(
+        housing_paid(&mut sim),
+        BTreeMap::from([(jobless, euros(168)), (pensioners, euros(148))])
+    );
+
+    let mut sim = mini(&registry());
+    sim.world_mut().resource_mut::<RentRules>().housing_cap = euros(100);
+    assert_eq!(
+        housing_paid(&mut sim),
+        BTreeMap::from([(jobless, euros(100)), (pensioners, euros(80))])
+    );
+
+    let mut sim = mini_with_override(
+        "a_flat_4",
+        city_content::HouseholdOverride {
+            housing_benefit: Some(false),
+            ..Default::default()
+        },
+    );
+    let account = AccountId::Household(jobless);
+    let before = sim.ledger().balance(&account).unwrap();
+    assert_eq!(
+        housing_paid(&mut sim),
+        BTreeMap::from([(pensioners, euros(148))])
+    );
+    assert_eq!(
+        sim.ledger().balance(&account),
+        Some(before + euros(150)),
+        "Grundbedarf bleibt"
+    );
+}
+
+/// Eine Kündigung ändert am Anteil nichts, erst am Tag des Auszugs entfällt er.
+#[test]
+fn no_housing_benefit_on_the_day_of_moving_out() {
+    let jobless = household_id("mini", "a_flat_4");
+    for (eviction_day, paid) in [(14, true), (7, false)] {
+        let mut sim = mini(&registry());
+        contract_mut(&mut sim, "a_flat_4").status = ContractStatus::Terminated {
+            at: SimTime::at(0, 8, 0),
+            eviction_at: SimTime::at(eviction_day, 8, 0),
+        };
+        assert_eq!(housing_paid(&mut sim).contains_key(&jobless), paid);
+    }
 }

@@ -15,8 +15,8 @@
 //! Report und geht weder in den Hash noch in den Speicherstand.
 //!
 //! **Wochentakt** Montag 08:00 ([`weekly_payments`]): erst alle Zuflüsse
-//! (Löhne, Renten, Sozialleistung) nach Haushalt und Mitglied sortiert, dann
-//! alle Abbuchungen ([`StandingOrders`]) nach ID. Der erste Zahltag ist
+//! (Löhne, Renten, Sozialleistung mit Wohnkostenanteil) nach Haushalt und
+//! Mitglied sortiert, dann alle Abbuchungen ([`StandingOrders`]) nach ID. Der erste Zahltag ist
 //! `balance.ron` → `money.wages.first_payment_week` (Standard: Tag 7).
 //!
 //! Kein Teil dieses Moduls zieht Zufall.
@@ -414,6 +414,8 @@ pub enum BookingPurpose {
     },
     /// Anfahrt eines nach der Abfahrt stornierten Auftrags (Issue #54).
     CallOut { job: crate::craft::JobId },
+    /// Wohnkostenanteil der Stadt für den Mieter des Vertrags (Issue #55).
+    HousingBenefit { contract: ContractId },
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.
@@ -531,10 +533,12 @@ impl StandingOrders {
     }
 }
 
-/// Bezieher der Sozialleistung (Issue #52, Entwurf 8.1), im Hash. Das
+/// Bezieher der Sozialleistung (Issue #52, Entwurf 8.1) und des
+/// Wohnkostenanteils (Issue #55), im Hash. Das
 /// Buchungsprotokoll [`Bookings`] verdrängt alte Einträge und liegt außerhalb
 /// des Hashes, taugt also nicht. Gezählt wird nur eine angenommene Buchung;
-/// die Summe steht im [`Ledger`] (`inflow(SocialBenefit)`).
+/// die Summen stehen im [`Ledger`] (`inflow(SocialBenefit)`,
+/// `inflow(HousingBenefit)`).
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct BenefitStats {
     /// Zahltag (Spieltag, 0-basiert) → Haushalte mit Sozialleistung an diesem
@@ -548,6 +552,11 @@ impl BenefitStats {
     /// Trägt `household` als Bezieher am Tag `day` ein.
     pub fn record(&mut self, household: HouseholdId, day: u64) {
         self.recipients.entry(day).or_default().insert(household);
+    }
+
+    /// Trägt `household` als Bezieher des Wohnkostenanteils am Tag `day` ein.
+    pub fn record_housing(&mut self, household: HouseholdId, day: u64) {
+        self.housing.entry(day).or_default().insert(household);
     }
 
     /// Bezieher am Tag `day` (0 ohne Zahltag).
@@ -837,7 +846,8 @@ pub(crate) fn purchase_abort_reason(err: &BookingError) -> AbortReason {
 /// 1. Für jeden Haushalt nach `HouseholdId`, darin je Mitglied nach
 ///    `AgentId`: Lohn vom Betrieb des Arbeitsorts oder aus der Außenwelt
 ///    (Pendler), Rente aus der Außenwelt. Danach die Sozialleistung des
-///    Haushalts, falls sein Einkommen unter der Schwelle liegt.
+///    Haushalts, falls sein Einkommen unter der Schwelle liegt, und der
+///    Wohnkostenanteil zu seinem Mietvertrag (`rent::housing_benefit`).
 /// 2. Alle Daueraufträge nach ID.
 ///
 /// Abgelehnte Buchungen (z. B. Dauerauftrag ohne Deckung) ändern nichts und
@@ -899,16 +909,27 @@ pub fn weekly_payments(world: &mut World) {
             }
             let n = members.len() as i64;
             let benefit = &rules.social_benefit;
+            let basic_need = Money(benefit.basic_need_per_member.cents() * n);
             if income < Money(benefit.income_threshold_per_member.cents() * n) {
-                let top_up = Money(benefit.basic_need_per_member.cents() * n) - income;
+                let top_up = basic_need - income;
                 if top_up.is_positive() {
                     inflows.push((
                         Party::OutsideWorld(FlowCategory::SocialBenefit),
-                        account,
+                        account.clone(),
                         top_up,
                         BookingPurpose::SocialBenefit,
                     ));
                 }
+            }
+            if let Some((contract, share)) =
+                crate::rent::housing_benefit(world, hh_id, income, basic_need, now)
+            {
+                inflows.push((
+                    Party::OutsideWorld(FlowCategory::HousingBenefit),
+                    account,
+                    share,
+                    BookingPurpose::HousingBenefit { contract },
+                ));
             }
         }
     }
@@ -925,20 +946,25 @@ pub fn weekly_payments(world: &mut World) {
             )
         })
         .collect();
-    let (debited, recipients) = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+    let (debited, recipients, housed) = world.resource_scope(|world, mut ledger: Mut<Ledger>| {
         let mut log = world.resource_mut::<Bookings>();
         let mut debited = Vec::new();
         let mut recipients = Vec::new();
+        let mut housed = Vec::new();
         for (from, to, amount, purpose) in inflows.into_iter().chain(debits) {
             let account = match &from {
                 Party::Account(account) => Some(account.clone()),
                 Party::OutsideWorld(_) => None,
             };
-            // Bezieher der Sozialleistung (Issue #52): nur angenommene Buchungen.
+            // Bezieher der Leistungen (Issue #52, #55): nur angenommene Buchungen.
             let recipient = match (&purpose, &to) {
                 (BookingPurpose::SocialBenefit, Party::Account(AccountId::Household(hh))) => {
-                    Some(*hh)
+                    Some((&mut recipients, *hh))
                 }
+                (
+                    BookingPurpose::HousingBenefit { .. },
+                    Party::Account(AccountId::Household(hh)),
+                ) => Some((&mut housed, *hh)),
                 _ => None,
             };
             if post(&mut ledger, &mut log, now, from, to, amount, purpose).is_err() {
@@ -947,16 +973,19 @@ pub fn weekly_payments(world: &mut World) {
             if let Some(account) = account {
                 debited.push(account);
             }
-            if let Some(hh) = recipient {
-                recipients.push(hh);
+            if let Some((list, hh)) = recipient {
+                list.push(hh);
             }
         }
-        (debited, recipients)
+        (debited, recipients, housed)
     });
     {
         let mut stats = world.resource_mut::<BenefitStats>();
         for hh in recipients {
             stats.record(hh, now.day());
+        }
+        for hh in housed {
+            stats.record_housing(hh, now.day());
         }
     }
     for account in &debited {

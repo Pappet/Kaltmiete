@@ -559,13 +559,18 @@ pub struct StartBalances {
     pub owner: Money,
 }
 
-/// Sozialleistung, Teil Grundbedarf (2.4). Der Wohnkostenanteil folgt mit
-/// den Mieten (2.9).
+/// Sozialleistung: Grundbedarf (2.4) und Wohnkostenanteil (2.9, Issue #55).
 ///
-/// Regel: Ein Haushalt, dessen Wocheneinkommen (Löhne und Renten aller
+/// Grundbedarf: Ein Haushalt, dessen Wocheneinkommen (Löhne und Renten aller
 /// Mitglieder) unter `income_threshold_per_member` mal Mitgliederzahl liegt,
 /// bekommt die Differenz zum Grundbedarf (`basic_need_per_member` mal
 /// Mitgliederzahl) – eine Aufstockung, keine Pauschale.
+///
+/// Wohnkostenanteil: Reicht das Einkommen eines Haushalts mit Mietvertrag nicht
+/// für Grundbedarf plus Bruttomiete, zahlt die Stadt den fehlenden Teil der
+/// Miete, höchstens `housing_cap_per_household`. Einkommen über dem
+/// Grundbedarf mindert den Anteil Cent für Cent, es gibt also keine Schwelle,
+/// an der mehr Lohn weniger Geld bedeutet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SocialBenefitDef {

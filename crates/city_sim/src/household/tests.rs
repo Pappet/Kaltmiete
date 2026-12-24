@@ -1439,9 +1439,10 @@ fn spontaneous_chore_after_payday() {
     assert_eq!(sim.ledger().balance(&account), Some(Money::ZERO));
     sim.run_until(payday + 1, true);
     let benefit = &reg.balance.money.social_benefit;
+    // Dazu der Wohnkostenanteil für die Miete der Testwohnung (24 m²).
     assert_eq!(
         sim.ledger().balance(&account),
-        Some(Money(benefit.basic_need_per_member.cents() * 2))
+        Some(Money(benefit.basic_need_per_member.cents() * 2) + Money::from_euros(42))
     );
     let stats = sim.world().resource::<crate::economy::BenefitStats>();
     assert!(stats.recipients[&7].contains(&hh), "{stats:?}");
