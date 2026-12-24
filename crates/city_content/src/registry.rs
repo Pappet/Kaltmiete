@@ -544,6 +544,14 @@ impl Registry {
         for error in self.balance.rent.findings() {
             issues.push(Rule::Schema, "balance.ron", error);
         }
+        for error in self.balance.rent_reduction.findings() {
+            issues.push(Rule::Schema, "balance.ron", error);
+        }
+        for error in self.balance.satisfaction.findings() {
+            issues.push(Rule::Schema, "balance.ron", error);
+        }
+        let retention = self.balance.check_defect_retention();
+        issues.check(Rule::Schema, "balance.ron", retention);
         for error in self.balance.player.findings() {
             issues.push(Rule::Schema, "balance.ron", error);
         }

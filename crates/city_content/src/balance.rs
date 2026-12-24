@@ -23,9 +23,11 @@ use std::collections::BTreeMap;
 
 mod climate;
 mod player;
+mod satisfaction;
 pub(crate) use climate::check_heat_loss;
 pub use climate::{ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR};
 pub use player::{PlayerBalance, PlayerStartDef};
+pub use satisfaction::{RentReductionBalance, SatisfactionBalance};
 
 /// Inhalt von `content/balance.ron`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -59,6 +61,14 @@ pub struct BalanceDef {
     /// Issue #55, Notiz 0031). Ohne Abschnitt gibt es keine Miete.
     #[serde(default)]
     pub rent: RentBalance,
+    /// Mietminderung: Pflichtobjekte und ihre Sätze (2.10, Issue #56, Notiz
+    /// 0047).
+    #[serde(default)]
+    pub rent_reduction: RentReductionBalance,
+    /// Zufriedenheit der Mieter: Gewichte, Tagesschritte, Kündigung (2.10,
+    /// Issue #56, Notiz 0047).
+    #[serde(default)]
+    pub satisfaction: SatisfactionBalance,
     /// Spieler: Startausstattung (Notiz 0050).
     #[serde(default)]
     pub player: PlayerBalance,
@@ -212,7 +222,8 @@ pub struct MaintenanceBalance {
     pub craft: CraftBalance,
     /// Je Objekttyp: Arbeitszeit und Ersatzteil.
     pub repairs: BTreeMap<String, RepairDef>,
-    /// Behobene Defekte so viele Tage behalten (für #56).
+    /// Behobene Defekte so viele Tage behalten. Mindestens 8 und mehr als
+    /// `satisfaction.reaction_memory_days`.
     pub retain_closed_days: u32,
     /// Objekttypen, deren Meldung als dringend gilt (Report, Monitor).
     pub urgent: Vec<String>,
@@ -673,12 +684,15 @@ impl BalanceDef {
     pub fn validate(&self) -> Result<(), ContentError> {
         self.money.validate()?;
         self.queues.validate()?;
+        self.check_defect_retention()?;
         self.climate
             .findings()
             .into_iter()
             .chain(self.businesses.findings())
             .chain(self.household.findings())
             .chain(self.rent.findings())
+            .chain(self.rent_reduction.findings())
+            .chain(self.satisfaction.findings())
             .chain(self.player.findings())
             .next()
             .map_or(Ok(()), Err)

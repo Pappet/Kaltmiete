@@ -22,7 +22,8 @@ pub use balance::{
     BalanceDef, BusinessBalance, ClimateBalance, ComfortClimateDef, CraftBalance, GoodsBalance,
     HOURS_PER_DAY, HouseholdBalance, MAX_CLIMATE_RATE_PER_HOUR, MAX_DEPOSIT_WEEKS, MAX_WEEKLY_RENT,
     MaintenanceBalance, MoneyBalance, PlayerBalance, PlayerStartDef, PolicyDef, QueueBalance,
-    RentBalance, RepairDef, SocialBenefitDef, StartBalances, WagesDef, WalkInDef, cold_rent,
+    RentBalance, RentReductionBalance, RepairDef, SatisfactionBalance, SocialBenefitDef,
+    StartBalances, WagesDef, WalkInDef, cold_rent,
 };
 pub use business::{BusinessDef, BusinessesFile, OfferDef, SHOP_LEAVE_TASK, Supply};
 pub use checksum::content_checksum;
