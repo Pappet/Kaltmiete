@@ -155,7 +155,11 @@ Gerechnet, soweit nicht anders gesagt:
     0,5, bei 60° 2,5 und bei 40° 5,5 Schritte. Jetzt sind es 0,0, erlaubt ist 1.
   - **Rampe unter einer Decke** (`rampe_unter_decke`): Der Fuß sprang in einzelnen
     Schritten um bis zu 8,5 mm, und rennend bei 60° fehlten quer 28 mm in 0,5 s. Jetzt
-    sind es höchstens 0,02 mm und quer 0,2 mm, erlaubt sind 0,2 mm und 0,02 m.
+    sind es höchstens 0,02 mm und quer 0,2 mm, erlaubt sind 0,2 mm und 0,02 m. Das gilt
+    für die geprüfte Lage: eine Rampe von 31,2° unter einer waagerechten Decke. Unter
+    schrägen Decken bleiben Sprünge über 1 mm, wenn sie im Grundriss 20 bis 60° gedreht
+    stehen: in 142 von 1 689 Lagen (vorher 1 258 von 1 758), bis 7 mm und einmal
+    106 mm. Ohne Drehung sind es keine (vorher 529).
 - **Rechenzeit:** Jede Stufe rechnet je Echtsekunde 25 % mehr Ticks. Die Bildrate ist
   noch mit 24 Ticks gemessen, eine neue Messung steht aus.
 - **Spielzeit:** Eine Woche dauert 11,2 Echtstunden, das erste Haus 45 bis 67.

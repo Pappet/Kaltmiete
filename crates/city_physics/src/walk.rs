@@ -404,6 +404,7 @@ pub fn walk_step(
     // Steckt er tief in einem Körper, meldet Avian in jedem Durchlauf einen Treffer
     // ohne Weg und bleibt stehen, auch wenn noch Tempo übrig ist. Das geht dann in
     // keine berührte Fläche: Schritt machen und auflösen, was sich auflösen lässt.
+    // Beim Gehen passiert das in Ecken unter `GAP_DEGREES`.
     let way = pv * secs;
     if before.is_some() && way.length() > STUCK_WAY && center.distance(start) < 0.1 * way.length() {
         center += way;

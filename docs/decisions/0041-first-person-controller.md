@@ -53,8 +53,10 @@ unsere Sache.
 - In der Luft 9,81 m/s², höchstens 20 m/s. Unter −8 m geht es zurück auf den
   letzten Punkt mit Boden, mit einer Warnung im Log. Die Kamera springt dabei
   und fährt nicht durch das Viertel.
-- **Kanten:** keine eigene Stufenlogik. Die Halbkugel rollt über Kanten bis
-  knapp 100 mm, schräg angelaufen bis 115 mm. Höheres ist eine Wand.
+- **Kanten:** keine eigene Stufenlogik. Die Halbkugel rollt immer über Kanten bis
+  85 mm, gerade und schräg, gehend und rennend. Bis 100 mm hängt es davon ab, wie
+  die Schritte zur Kante liegen; Höheres ist eine Wand. Vor #195 ging es gerade
+  meist bis 95 mm, schräg bis 110 mm.
 - **Gelände:** Der Boden um die Häuser hat jetzt einen Kollider. Mesh und
   Kollider liegen auf **−50 mm** (vorher nur ein Mesh auf −120 mm). 50 mm
   steigt die Kapsel in beide Richtungen, 120 mm nicht. Am Rand des Geländes
@@ -80,13 +82,18 @@ unsere Sache.
   vor dem Gleiten heraus, was in Wände geht, die höchstens 1 mm über die Haut hinaus
   entfernt sind; nur die Lücke selbst darf noch zugehen. Beschleunigt wird am Boden
   auf der Fläche statt im Grundriss.
+- **Gang statt Ecke** (#195): Stehen sich zwei anliegende Wände bis auf 10° gegenüber,
+  zählen sie als genau gegenüber. Am Eingang eines Gangs, der so breit ist wie der
+  Spieler (0,6 m, das Mindestmaß `SLOT_CLEARANCE_MM`), drücken beide Kanten bis zu 4,7°
+  zurück und hielten ihn sonst wie eine Ecke fest. Der Preis: In Ecken unter 10°
+  zittert der Fuß weiter wie vor #195, rennend bis zu 33 mm (vorher bis 30 mm).
 - **Haften ohne Einsinken** (#195): Die Suche nach unten trifft gedrehte Flächen nur
   auf 1 bis 2 mm genau. Sinkt der Fuß dabei in die Haut, hebt ihn `walk_step` um das
   gemessene Stück senkrecht an, sonst rutschte er im nächsten Schritt hangabwärts.
 - **Im Körper steckend** (#195): Überlappungen ab 0,5 m löst Avian nicht auf und
   meldet in jedem Durchlauf einen Treffer ohne Weg. Ist dabei noch Tempo übrig, macht
-  `walk_step` den Schritt selbst. Beim Gehen kommt das nicht vor, nur wenn jemand in
-  einen Körper hineingesetzt wird.
+  `walk_step` den Schritt selbst. Im Viertel kommt das beim Gehen nicht vor, nur in
+  Ecken unter 10° und wenn jemand in einen Körper hineingesetzt wird.
 - **`collision_distance` nicht verwenden:** Das Feld von `MoveHitData` enthält in
   Avian 0.8.0 die Suchlänge statt des Abstands. Es zählt nur `distance`.
 
