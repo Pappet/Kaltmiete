@@ -1612,6 +1612,25 @@ pub(crate) fn run_with_hook(
                     &mut violations,
                 );
             }
+            Expectation::NewEmpties {
+                min_per_open_day,
+                max_per_open_day,
+                min_zones,
+                min_resident_drinks,
+            } => {
+                let deposit: Vec<&DepositMetrics> = days.iter().map(|d| &d.deposit).collect();
+                let per_day = u64::from(*min_per_open_day)..=u64::from(*max_per_open_day);
+                let least = [*min_zones, *min_resident_drinks].map(u64::from);
+                for (day, message) in deposit_report::check_new_empties(&deposit, &per_day, least) {
+                    violations.push(Violation {
+                        day,
+                        at: SimTime::at(day, 0, 0),
+                        agent: None,
+                        rule: expectation.rule().into(),
+                        message,
+                    });
+                }
+            }
             // während des Laufs geprüft
             Expectation::CriticalNeeds { .. }
             | Expectation::MoneyConservation

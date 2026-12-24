@@ -52,11 +52,17 @@ fn rules(report: &Report) -> BTreeSet<&str> {
 #[test]
 fn mini_district_meets_all_expectations() {
     let (config, registry) = scenario("mini_7_tage.ron");
-    assert_eq!(config.expectations.len(), 8);
+    assert_eq!(config.expectations.len(), 9);
     for e in [
         Expectation::MoneyConservation,
         Expectation::ItemConservation,
         Expectation::DepositBacked,
+        Expectation::NewEmpties {
+            min_per_open_day: 40,
+            max_per_open_day: 70,
+            min_zones: 4,
+            min_resident_drinks: 0,
+        },
         Expectation::ClosingTime {
             max_minutes_after_close: 15,
         },
@@ -123,6 +129,10 @@ fn mini_district_meets_all_expectations() {
         "Umsatz der Bäckerei"
     );
     assert!(csv.contains(",umsatz_cent,mini/bakery,"));
+    // Leergut der Laufkundschaft (Issue #79), sonntags keins.
+    assert!(csv.contains("\n1,getraenke_laufkundschaft,beer,30\n"));
+    assert!(csv.contains("\n1,leergut_neu,tram_stop,"));
+    assert_eq!(report.days[6].deposit.new_total(), 0);
     // Einkäufe, Rückgaben und Verzehr (Issue #49): Über die Kasse kaufen die
     // Bewohner Frühstück beim Bäcker und Imbiss am Kiosk; zurückgegeben wird
     // nur nach einem Abbruch, mit dessen Grund. Jeder Wert steht im CSV.
@@ -368,6 +378,24 @@ fn deposit_backing_is_checked_every_day() {
     assert_eq!(rules(&report), BTreeSet::from(["Pfanddeckung"]));
     let days: Vec<_> = report.violations.iter().map(|v| v.day).collect();
     assert_eq!(days, [2]);
+}
+
+/// „Neues Leergut“ im Lauf: Ohne Laufkundschaft fehlt an jedem Öffnungstag
+/// alles, am Laufende auch die Zonen und die Käufe an der Kasse.
+#[test]
+fn missing_empties_break_the_expectation() {
+    let mut registry = registry();
+    registry.balance.businesses.walk_in_drinks.clear();
+    let expectation = Expectation::NewEmpties {
+        min_per_open_day: 1,
+        max_per_open_day: 70,
+        min_zones: 1,
+        min_resident_drinks: 1,
+    };
+    let report = run(&config(2, vec![expectation]), &registry).unwrap();
+    assert_eq!(rules(&report), BTreeSet::from(["Neues Leergut"]));
+    let days: Vec<_> = report.violations.iter().map(|v| v.day).collect();
+    assert_eq!(days, [1, 2, 2, 2]);
 }
 
 /// Issue #49, Entwurf 8.3: Eine Rückgabe steht mit dem Grund ihres Abbruchs

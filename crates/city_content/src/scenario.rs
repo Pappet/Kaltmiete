@@ -241,6 +241,18 @@ pub enum Expectation {
     /// höchstens, was mit Lieferungen und Startbestand hereinkam; eine Flasche
     /// darf an einem anderen Kiosk zurückgehen.
     DepositBacked,
+    /// Neues Leergut mit Pfand (Issue #79): An jedem Öffnungstag entstehen
+    /// `min_per_open_day` bis `max_per_open_day` Stück, Kästen eingeschlossen.
+    /// Über den ganzen Lauf sind es mindestens `min_zones` Außenzonen, und an
+    /// der Kasse gehen mindestens `min_resident_drinks` Getränke mit Pfand weg.
+    /// Ein Öffnungstag hat ein offenes Kundenfenster bei einem Betrieb, der
+    /// Ware mit Pfand führt.
+    NewEmpties {
+        min_per_open_day: u32,
+        max_per_open_day: u32,
+        min_zones: u32,
+        min_resident_drinks: u32,
+    },
 }
 
 impl Expectation {
@@ -259,6 +271,7 @@ impl Expectation {
             Expectation::NoStuckBodies { .. } => "Festhänger",
             Expectation::RentOnTime => "Miete pünktlich",
             Expectation::DepositBacked => "Pfanddeckung",
+            Expectation::NewEmpties { .. } => "Neues Leergut",
         }
     }
 }
@@ -843,6 +856,10 @@ mod tests {
     /// „Miete pünktlich“ liest sich aus RON (Issue #55).
     #[test]
     fn rent_on_time_parses_from_ron() {
+        let text = "NewEmpties(min_per_open_day: 40, max_per_open_day: 70, min_zones: 4, \
+                    min_resident_drinks: 0)";
+        let e: Expectation = ron::from_str(text).unwrap();
+        assert_eq!(e.rule(), "Neues Leergut");
         let e: Expectation = ron::from_str("RentOnTime").unwrap();
         assert_eq!(e, Expectation::RentOnTime);
         assert_eq!(e.rule(), "Miete pünktlich");

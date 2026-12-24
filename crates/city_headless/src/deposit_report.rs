@@ -11,7 +11,8 @@ use city_sim::{
     AccountId, DepartReason, GoodsCatalog, GoodsCounters, Households, Items, PlaceIndex, SimWorld,
 };
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 
 /// Schlüssel von `leergut_neu` für alles, was nicht draußen entsteht.
 pub const INDOORS: &str = "innen";
@@ -226,6 +227,44 @@ impl DepositMetrics {
     }
 }
 
+/// Erwartung „Neues Leergut“ über alle Tage eines Laufs: an jedem Öffnungstag
+/// `per_day` Stück, im ganzen Lauf mindestens `least` Außenzonen und Getränke an
+/// der Kasse. Liefert Tag (1-basiert) und Meldung.
+pub fn check_new_empties(
+    days: &[&DepositMetrics],
+    per_day: &RangeInclusive<u64>,
+    least: [u64; 2],
+) -> Vec<(u64, String)> {
+    let mut out = Vec::new();
+    for (day, m) in (1..).zip(days) {
+        let n = m.new_total();
+        if m.is_open_day() && !per_day.contains(&n) {
+            let (min, max) = (per_day.start(), per_day.end());
+            out.push((
+                day,
+                format!("{n} Stück am Öffnungstag, erwartet {min} bis {max}"),
+            ));
+        }
+    }
+    let zones: BTreeSet<&str> = days
+        .iter()
+        .flat_map(|m| m.new_empties.keys())
+        .map(String::as_str)
+        .filter(|&zone| zone != INDOORS)
+        .collect();
+    let drinks: u64 = days.iter().flat_map(|m| m.resident_drinks.values()).sum();
+    let last = days.len() as u64;
+    for (n, min, what) in [
+        (zones.len() as u64, least[0], "Außenzonen mit neuem Leergut"),
+        (drinks, least[1], "Getränke mit Pfand an der Kasse"),
+    ] {
+        if n < min {
+            out.push((last, format!("{n} {what}, erwartet mindestens {min}")));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,5 +350,54 @@ mod tests {
         let amount = Money(25);
         m.count(&sim, EmptiesEventKind::PaidOut { household, amount });
         assert_eq!(m.paid_out, BTreeMap::from([(gone.to_string(), amount)]));
+    }
+
+    /// Zu wenig, zu viel, zu wenige Zonen, kein Verkauf an der Kasse; ein Tag
+    /// ohne offenen Kiosk zählt nicht.
+    #[test]
+    fn new_empties_are_checked() {
+        let day = |open: u64, zones: &[(&str, u64)], drinks: u64| DepositMetrics {
+            new_empties: zones.iter().map(|&(z, n)| (z.to_owned(), n)).collect(),
+            resident_drinks: BTreeMap::from([("beer".to_owned(), drinks)]),
+            businesses: BTreeMap::from([(
+                "mini/kiosk".to_owned(),
+                BusinessDeposit {
+                    open_minutes: open,
+                    ..BusinessDeposit::default()
+                },
+            )]),
+            ..DepositMetrics::default()
+        };
+        let fair = [
+            day(600, &[("a", 30), ("b", 10)], 0),
+            day(0, &[], 0),
+            day(600, &[("c", 60), (INDOORS, 10)], 1),
+        ];
+        let check = |days: &[DepositMetrics], zones, drinks| {
+            let days: Vec<&DepositMetrics> = days.iter().collect();
+            check_new_empties(&days, &(40..=70), [zones, drinks])
+        };
+        assert_eq!(check(&fair, 3, 1), []);
+        assert_eq!(
+            check(&fair, 4, 2),
+            [
+                (
+                    3,
+                    "3 Außenzonen mit neuem Leergut, erwartet mindestens 4".into()
+                ),
+                (
+                    3,
+                    "1 Getränke mit Pfand an der Kasse, erwartet mindestens 2".into()
+                ),
+            ]
+        );
+        let wrong = [day(600, &[("a", 39)], 0), day(600, &[("a", 71)], 0)];
+        assert_eq!(
+            check(&wrong, 0, 0),
+            [
+                (1, "39 Stück am Öffnungstag, erwartet 40 bis 70".into()),
+                (2, "71 Stück am Öffnungstag, erwartet 40 bis 70".into()),
+            ]
+        );
     }
 }
