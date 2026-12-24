@@ -16,6 +16,11 @@
 //! Rückstand, den er täglich um 08:00 nachzahlt. Die Nebenkosten führt der
 //! Eigentümer am Zahltag voll an den Versorger ab.
 //!
+//! Ein Rückstand durchläuft die Mahnstufen ([`DunningStage`]) nach Tagen seit
+//! der ersten offenen Fälligkeit: Mahnung, zweite Mahnung mit Säumnisgebühr,
+//! Kündigung. Der Vorgang endet nur, wenn der Rückstand vor der Kündigung ganz
+//! beglichen ist.
+//!
 //! [`Contracts`] steht bis auf die beiden Indizes im Hash; Regeln
 //! ([`RentRules`]) und Zeitleiste ([`RentEvents`]) nicht. Mängel stehen nicht
 //! im Vertrag, sondern ergeben sich aus der Wohnung ([`open_defects_of`]).
@@ -486,9 +491,13 @@ pub(crate) fn housing_benefit(
 /// Schritt in der Reihenfolge der Vertrags-IDs:
 ///
 /// 1. Nachzahlung auf bestehenden Rückstand.
-/// 2. Montags die Wochenmiete, ab demselben Zahltag wie die Löhne.
+/// 2. Mahnstufen. Wer an einem Fristtag alles nachzahlt, entgeht der Stufe.
+/// 3. Montags die Wochenmiete, ab demselben Zahltag wie die Löhne. Die
+///    Säumnisgebühr trifft so nur Überfälliges.
 ///
-/// Altes wird vor Neuem getilgt, deshalb genügt je Vertrag eine Summe.
+/// Altes wird vor Neuem getilgt, deshalb genügt je Vertrag eine Summe. Wer
+/// jede Woche genau eine Woche zu spät zahlt, bekommt deshalb jede Woche eine
+/// Mahnung, aber nie eine Kündigung.
 ///
 /// 08:00 liegt auf dem 5-Minuten-Raster der periodischen Systeme; der
 /// Ereignissprung hält dort ohnehin an.
@@ -503,6 +512,7 @@ pub fn rent_tick(world: &mut World) {
     crate::trace_span!("rent_tick");
     let mut debited = BTreeSet::new();
     collect_arrears(world, now, &mut debited);
+    advance_dunning(world, now);
     let first_week = world.resource::<MoneyRules>().0.wages.first_payment_week;
     if payday_week(now).is_some_and(|week| week >= first_week) {
         charge_week(world, now, &mut debited);
@@ -517,7 +527,9 @@ pub fn rent_tick(world: &mut World) {
     }
 }
 
-/// Zahlt je Vertrag mit Rückstand nach, was die Kasse hergibt.
+/// Zahlt je Vertrag mit Rückstand nach, was die Kasse hergibt. Ein vor der
+/// Kündigung ganz beglichener Rückstand beendet den Mahnvorgang; danach hält
+/// eine Zahlung die Räumung nicht mehr auf.
 fn collect_arrears(world: &mut World, now: SimTime, debited: &mut BTreeSet<HouseholdId>) {
     for id in contract_ids(world, |c| c.arrears.is_positive()) {
         let contract = &world.resource::<Contracts>().active[&id];
@@ -531,8 +543,11 @@ fn collect_arrears(world: &mut World, now: SimTime, debited: &mut BTreeSet<House
         contract.stats.paid += paid;
         let arrears = contract.arrears;
         debited.insert(contract.tenant);
-        if arrears == Money::ZERO {
+        let settled =
+            arrears == Money::ZERO && !matches!(contract.status, ContractStatus::Terminated { .. });
+        if settled {
             contract.overdue_since = None;
+            contract.dunning = DunningStage::None;
         }
         push_event(
             world,
@@ -543,7 +558,75 @@ fn collect_arrears(world: &mut World, now: SimTime, debited: &mut BTreeSet<House
                 arrears,
             },
         );
+        if settled {
+            world.resource_mut::<Contracts>().counters.settled += 1;
+            push_event(world, now, id, RentEventKind::Settled);
+        }
     }
+}
+
+/// Rückt jeden offenen Mahnvorgang um höchstens eine Stufe vor, nach ganzen
+/// Tagen seit der ersten offenen Fälligkeit.
+fn advance_dunning(world: &mut World, now: SimTime) {
+    let rules = world.resource::<RentRules>().rent;
+    for id in contract_ids(world, |c| c.overdue_since.is_some()) {
+        let contract = &world.resource::<Contracts>().active[&id];
+        let stage = contract.dunning;
+        let since = contract.overdue_since.expect("eben ausgewählt");
+        let days = (now.ticks() - since.ticks()) / SimTime::TICKS_PER_DAY;
+        let reached = |after: u32| days >= u64::from(after);
+        match stage {
+            DunningStage::None if reached(rules.reminder_after_days) => {
+                let contract = contract_mut(world, id);
+                contract.dunning = DunningStage::Reminder;
+                let arrears = contract.arrears;
+                world.resource_mut::<Contracts>().counters.reminders += 1;
+                push_event(world, now, id, RentEventKind::Reminder { arrears });
+            }
+            DunningStage::Reminder if reached(rules.second_reminder_after_days) => {
+                let contract = contract_mut(world, id);
+                let fee = contract.arrears.percent(i64::from(rules.late_fee_percent));
+                contract.dunning = DunningStage::SecondReminder;
+                contract.arrears += fee;
+                contract.stats.fees += fee;
+                let arrears = contract.arrears;
+                world.resource_mut::<Contracts>().counters.second_reminders += 1;
+                push_event(
+                    world,
+                    now,
+                    id,
+                    RentEventKind::SecondReminder { arrears, fee },
+                );
+            }
+            DunningStage::SecondReminder if reached(rules.termination_after_days) => {
+                terminate(world, id, rules.eviction_after_days, now);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Kündigung durch den Vermieter, die einzige Stelle, die `Terminated` setzt.
+fn terminate(world: &mut World, id: ContractId, eviction_after_days: u32, now: SimTime) {
+    let eviction_at = now + u64::from(eviction_after_days) * SimTime::TICKS_PER_DAY;
+    debug_assert_eq!(eviction_at.tick_of_day(), PAYDAY_OFFSET_TICKS);
+    let contract = contract_mut(world, id);
+    contract.dunning = DunningStage::Terminated;
+    contract.status = ContractStatus::Terminated {
+        at: now,
+        eviction_at,
+    };
+    let arrears = contract.arrears;
+    world.resource_mut::<Contracts>().counters.terminations += 1;
+    push_event(
+        world,
+        now,
+        id,
+        RentEventKind::Terminated {
+            arrears,
+            eviction_at,
+        },
+    );
 }
 
 /// Belastet jeden laufenden Vertrag, auch einen gekündigten, mit der

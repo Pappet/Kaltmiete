@@ -1026,3 +1026,229 @@ fn event_jump_equals_full_run_with_arrears() {
     assert_eq!(full.2.active.values().filter(|c| arrears(c)).count(), 1);
     assert!(full.1.len() >= 13, "{:?}", full.1);
 }
+
+// ---------------------------------------------------------------------------
+// Mahnwesen
+// ---------------------------------------------------------------------------
+
+/// Kette eines Mieters, der von 150 € Grundbedarf lebt und nichts ausgibt,
+/// Tag für Tag: Mahnung +1, zweite Mahnung +7 mit einmalig 5 % auf den
+/// überfälligen Rest, Kündigung +14. An jedem Zahltag tilgt er erst Altes.
+#[test]
+fn dunning_runs_from_reminder_to_termination() {
+    let mut sim = mini_with_broke_tenant();
+    for day in 7..=27 {
+        rent_at(&mut sim, SimTime::at(day, 8, 0));
+    }
+    let charge = |day| Charge {
+        due: SimTime::at(day, 8, 0),
+        cold: Money(14_400),
+        reduction: Money::ZERO,
+        utilities: Money(2_400),
+    };
+    let charged = |day, arrears| RentEventKind::Charged {
+        charge: charge(day),
+        paid: Money::ZERO,
+        arrears: Money(arrears),
+    };
+    let paid_late = |arrears| RentEventKind::PaidLate {
+        amount: Money(15_000),
+        arrears: Money(arrears),
+    };
+    let eviction_at = SimTime::at(28, 8, 0);
+    assert_eq!(
+        events_of(&mut sim, "a_flat_4"),
+        [
+            (7, charged(7, 16_800)),
+            (
+                8,
+                RentEventKind::Reminder {
+                    arrears: Money(16_800)
+                }
+            ),
+            (14, paid_late(1_800)),
+            (
+                14,
+                RentEventKind::SecondReminder {
+                    arrears: Money(1_890),
+                    fee: Money(90)
+                }
+            ),
+            (14, charged(14, 18_690)),
+            (21, paid_late(3_690)),
+            (
+                21,
+                RentEventKind::Terminated {
+                    arrears: Money(3_690),
+                    eviction_at
+                }
+            ),
+            (21, charged(21, 20_490)),
+        ]
+    );
+    let contracts = sim.contracts();
+    let c = &contracts.active[&contract_id("mini", "a_flat_4")];
+    assert_eq!(
+        c.status,
+        ContractStatus::Terminated {
+            at: SimTime::at(21, 8, 0),
+            eviction_at
+        }
+    );
+    assert_eq!(c.dunning, DunningStage::Terminated);
+    assert_eq!(c.overdue_since, Some(SimTime::at(7, 8, 0)));
+    assert_eq!((c.stats.fees, c.stats.late), (Money(90), 3));
+    assert_eq!(c.arrears, c.stats.charged + c.stats.fees - c.stats.paid);
+    assert_eq!(
+        contracts.counters,
+        RentCounters {
+            reminders: 1,
+            second_reminders: 1,
+            terminations: 1,
+            ..RentCounters::default()
+        }
+    );
+    // Niemand sonst ist im Verzug.
+    let mut others = contracts.active.values().filter(|o| o.id != c.id);
+    assert!(others.all(|o| o.overdue_since.is_none() && o.dunning == DunningStage::None));
+}
+
+/// Die Gebühr fällt je Vorgang einmal an, auch wenn der Rückstand danach noch
+/// Tage offen bleibt; ein neuer Vorgang kostet wieder.
+#[test]
+fn second_reminder_fee_once_per_case() {
+    let mut sim = mini_with_broke_tenant();
+    let id = contract_id("mini", "a_flat_4");
+    for day in 7..=20 {
+        rent_at(&mut sim, SimTime::at(day, 8, 0));
+        let fees = sim.contracts().active[&id].stats.fees;
+        assert_eq!(fees, Money(if day < 14 { 0 } else { 90 }), "Tag {day}");
+    }
+    // Alles beglichen, bevor die Kündigung kommt.
+    credit(&mut sim, "a_flat_4", Money(18_690));
+    rent_at(&mut sim, SimTime::at(20, 8, 0));
+    let c = &sim.contracts().active[&id];
+    assert_eq!((c.arrears, c.overdue_since), (Money::ZERO, None));
+    assert_eq!(c.dunning, DunningStage::None);
+    assert_eq!(sim.contracts().counters.settled, 1);
+    assert_eq!(
+        events_of(&mut sim, "a_flat_4").last(),
+        Some(&(20, RentEventKind::Settled))
+    );
+    // Tag 21: 150 € in der Kasse, 150 € Grundbedarf, also 18 € Rest. Am
+    // Tag 28 ist der getilgt, bevor eine zweite Mahnung kommt.
+    for day in 21..=28 {
+        rent_at(&mut sim, SimTime::at(day, 8, 0));
+    }
+    let c = &sim.contracts().active[&id];
+    assert_eq!(c.overdue_since, Some(SimTime::at(28, 8, 0)));
+    assert_eq!(c.stats.fees, Money(90));
+    assert_eq!(sim.contracts().counters.settled, 2);
+    // Der dritte Vorgang erreicht die zweite Mahnung wieder.
+    contract_mut(&mut sim, "a_flat_4").arrears = Money(100_000);
+    for day in 29..=35 {
+        rent_at(&mut sim, SimTime::at(day, 8, 0));
+    }
+    assert_eq!(sim.contracts().counters.second_reminders, 2);
+    assert!(sim.contracts().active[&id].stats.fees > Money(90));
+}
+
+/// Die Säumnisgebühr rundet kaufmännisch auf den Cent, eine Gebühr von 0
+/// ändert den Rückstand nicht.
+#[test]
+fn fee_rounds_commercially() {
+    for (arrears, fee) in [(9, 0), (10, 1), (29, 1), (30, 2), (16_810, 841)] {
+        let mut sim = mini_with_broke_tenant();
+        let c = contract_mut(&mut sim, "a_flat_4");
+        c.arrears = Money(arrears);
+        c.overdue_since = Some(SimTime::at(7, 8, 0));
+        c.dunning = DunningStage::Reminder;
+        rent_at(&mut sim, SimTime::at(15, 8, 0));
+        let c = contract_mut(&mut sim, "a_flat_4");
+        assert_eq!(c.dunning, DunningStage::SecondReminder);
+        assert_eq!(c.stats.fees, Money(fee), "{arrears}");
+        assert_eq!(c.arrears, Money(arrears + fee));
+    }
+}
+
+/// Höchstens eine Stufe je Takt, auch wenn alle Fristen vorbei sind.
+#[test]
+fn dunning_advances_one_stage_per_tick() {
+    let mut sim = mini_with_broke_tenant();
+    let c = contract_mut(&mut sim, "a_flat_4");
+    c.arrears = Money(100);
+    c.overdue_since = Some(SimTime::at(7, 8, 0));
+    for (day, stage) in [
+        (29, DunningStage::Reminder),
+        (30, DunningStage::SecondReminder),
+        (31, DunningStage::Terminated),
+    ] {
+        rent_at(&mut sim, SimTime::at(day, 8, 0));
+        assert_eq!(contract_mut(&mut sim, "a_flat_4").dunning, stage);
+    }
+}
+
+/// Wer jede Woche genau eine Woche zu spät zahlt, bekommt jeden Dienstag eine
+/// Mahnung, aber keine zweite und keine Kündigung.
+#[test]
+fn a_week_late_every_week_is_never_terminated() {
+    let mut sim = mini_with_broke_tenant();
+    for day in 7..=42 {
+        if day % 7 == 0 && day > 7 {
+            credit(&mut sim, "a_flat_4", Money::from_euros(18));
+        }
+        rent_at(&mut sim, SimTime::at(day, 8, 0));
+    }
+    assert_eq!(
+        sim.contracts().counters,
+        RentCounters {
+            reminders: 5,
+            settled: 5,
+            ..RentCounters::default()
+        }
+    );
+    let c = &sim.contracts().active[&contract_id("mini", "a_flat_4")];
+    assert_eq!((c.status, c.stats.late), (ContractStatus::Active, 6));
+}
+
+/// Zahlung am Kündigungstag wendet die Kündigung ab. Danach nicht mehr: Der
+/// Rückstand sinkt auf 0, die Kündigung und ihr Datum bleiben, und die Miete
+/// läuft weiter.
+#[test]
+fn rent_continues_after_termination() {
+    let id = contract_id("mini", "a_flat_4");
+    let until_day_20 = || {
+        let mut sim = mini_with_broke_tenant();
+        for day in 7..=20 {
+            rent_at(&mut sim, SimTime::at(day, 8, 0));
+        }
+        sim
+    };
+    let mut saved = until_day_20();
+    credit(&mut saved, "a_flat_4", Money::from_euros(500));
+    rent_at(&mut saved, SimTime::at(21, 8, 0));
+    let contracts = saved.contracts();
+    assert_eq!(contracts.active[&id].status, ContractStatus::Active);
+    let counters = contracts.counters;
+    assert_eq!((counters.settled, counters.terminations), (1, 0));
+
+    let mut sim = until_day_20();
+    rent_at(&mut sim, SimTime::at(21, 8, 0));
+    let status = sim.contracts().active[&id].status;
+    assert_eq!(status.moves_out_at(), Some(SimTime::at(28, 8, 0)));
+    credit(&mut sim, "a_flat_4", Money::from_euros(1_000));
+    sim.drain_rent_events();
+    // Beim zweiten Mal ist der Auszug fällig, geräumt wird hier noch nicht.
+    rent_at(&mut sim, SimTime::at(22, 8, 0));
+    rent_at(&mut sim, SimTime::at(28, 8, 0));
+    let c = &sim.contracts().active[&id];
+    assert_eq!((c.arrears, c.status), (Money::ZERO, status));
+    assert_eq!(c.dunning, DunningStage::Terminated);
+    assert_eq!((c.stats.charges, c.stats.on_time), (4, 1));
+    assert_eq!(sim.contracts().counters.settled, 0);
+    assert!(
+        !events_of(&mut sim, "a_flat_4")
+            .iter()
+            .any(|(_, kind)| *kind == RentEventKind::Settled)
+    );
+}
