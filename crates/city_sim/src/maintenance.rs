@@ -532,6 +532,15 @@ impl Defects {
         self.open.get(self.by_object.get(&object)?)
     }
 
+    /// Alle Defekte der Einheit `unit`: erst offene, dann behobene (soweit
+    /// noch aufbewahrt), je nach ID.
+    pub fn of_unit<'a>(&'a self, unit: &'a UnitKey) -> impl Iterator<Item = &'a Defect> {
+        self.open
+            .values()
+            .chain(self.closed.values())
+            .filter(move |d| d.unit.as_ref() == Some(unit))
+    }
+
     /// Die abgeleiteten Indizes aus dem gehashten Zustand neu gebaut
     /// (Prüfung `indexes_match_rebuild`).
     pub fn rebuilt_indexes(
