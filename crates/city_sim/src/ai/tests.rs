@@ -1664,6 +1664,32 @@ fn busy_sofa_does_not_replace_a_free_one_elsewhere() {
     assert_eq!(offered("toilet.use"), [(place(&sim, "apt_1_bath"), true)]);
 }
 
+/// Issue #190: Sind zwei Objekte belegt, weckt das früher freie, auch wenn der
+/// Wurf auf das andere fiel (die Toilette tritt an die Stelle der entfernten).
+#[test]
+fn earliest_busy_slot_wakes_even_if_the_other_was_picked() {
+    let (mut sim, retiree, flatmate, toilet) = retiree_with_toilet("apt_1_bath");
+    let bakery = knows(&mut sim, retiree, "bakery_floor");
+    sim.spawn_object(ObjectId(5), "toilet", bakery).unwrap();
+    set_needs(&mut sim, retiree, &[("bladder", 14.0), ("hygiene", 20.0)]);
+    let toilet_until = occupy(&mut sim, flatmate, toilet, "toilet.use", 100);
+    let guest = sim.spawn_agent(AgentId(3));
+    let bath = place(&sim, "apt_1_bath");
+    sim.place_agent(guest, bath, KnownPlaces::default());
+    let shower = sim.world().resource::<ObjectIndex>().0[&ObjectId(1)];
+    let shower_until = occupy(&mut sim, guest, shower, "shower.use", 50);
+    // Händewaschen fiele sonst neben der Toilette in den Wurf.
+    let faucet = sim.world().resource::<ObjectIndex>().0[&ObjectId(2)];
+    let mut state = sim.world_mut().get_mut::<ObjectState>(faucet).unwrap();
+    state.set_flag("broken", true);
+    decide_now(&mut sim, retiree);
+    let first = sim.decision_log(retiree).unwrap().latest().unwrap();
+    let awaited = first.awaited_candidate().expect("wartet");
+    assert_eq!(awaited.task_id, "toilet.use");
+    assert_eq!(awaited.free_at, Some(toilet_until + 1));
+    assert_eq!(first.next_wake, shower_until + 1);
+}
+
 /// Issue #190: Warten zwei auf dieselbe Toilette, bekommt sie einer nach dem
 /// anderen; der Ereignissprung ändert daran nichts.
 #[test]

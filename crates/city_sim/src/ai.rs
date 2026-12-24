@@ -3190,10 +3190,11 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         let roll = unit_f64(&mut rng.0);
         (Some(weighted_pick(&candidates, &pool, roll)), Some(roll))
     };
-    // Das gewählte Objekt ist noch belegt: untätig, bis es frei wird.
+    // Das gewählte Objekt ist noch belegt: untätig, bis es frei wird oder in
+    // der Morgenroutine ein anderes früher. Dann fällt ein neuer Wurf.
     let awaited = chosen.and_then(|i| candidates[i].free_at);
     let chosen = chosen.filter(|_| awaited.is_none());
-    let slot_free_at = awaited.or(slot_free_at);
+    let slot_free_at = awaited.into_iter().chain(slot_free_at).min();
     let chore = chosen.and_then(|i| chore_claim(world, entity, now, &candidates[i]));
     Some(Pick {
         id,
