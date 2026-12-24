@@ -161,6 +161,13 @@ Task `defect.order_repair` wählt in `mini` noch niemand aktiv.
   abgeschlossene Tür, nicht aber für implizite Aktivitäten.
 - `HouseholdOnly` erlaubt `Move` von innen innerhalb der Einheit und hinaus;
   niemand sitzt nach Ende oder Storno fest.
+- `StaffOnly` erlaubt dasselbe, aber nur, wer schon in einem Personalraum
+  derselben Einheit steht (#189). Der Pausenraum der Bäckerei liegt hinter der
+  Backstube: Ohne die Ausnahme blieb der Handwerker nach der Reparatur des
+  Hahns dort sitzen, bis er zufällig wieder einen Auftrag im Laden bekam.
+  Kundschaft kommt aus dem Laden weiter nicht in die Backstube, und Neues
+  beginnen (`Activity`) darf dort nur Personal. Eine Sperre (`PlaceLocks`) geht
+  vor.
 - Im Laden gilt der Handwerker mit Auftrag nicht als Kundschaft (#51).
 
 **12. Rückfall bis zur Reparatur** über `home_lacking` (Notiz 0027).
@@ -205,11 +212,14 @@ Schlafblock (`NIGHT_HYGIENE_FLOOR`). Einzelheiten im Nachtrag zu Notiz 0022.
 - `maengel_14_tage`: Ausfälle aus echten Würfen; Hahn in Haus C bei 34,
   Heizung in Haus C bei 39, Hahn in Haus B bei 20, `RepairTime(72)`;
 - `heizung_reparatur`: Heizung ab Start kaputt, Haus C „gewissenhaft“,
-  `RepairTime(24)`.
+  `RepairTime(24)`;
+- `wasserhahn_baeckerei` (#189): Hahn im Personalraum ab Start kaputt, vier
+  Tage; prüft, dass der Handwerker nach der Reparatur hinauskommt
+  (`ShiftAttendance`, `CriticalNeeds`, `ClosingTime`, `RepairTime(72)`).
 
-Alle drei laufen in CI im Job „Simulation“, die beiden Mängel-Szenarien mit
+Die ersten drei laufen in CI im Job „Simulation“, die beiden Mängel-Szenarien mit
 `--check-determinism`; dazu der Release-Test `tests/maengel.rs`
-(Seeds 1–3).
+(Seeds 1–3, `wasserhahn_baeckerei` Seeds 1–12).
 
 ### Abweichungen vom Entwurf
 

@@ -70,6 +70,8 @@ jobs:
         run: cargo run --release -p city_headless -- --scenario scenarios/lod0_3_tage.ron --nav grid --check-determinism --report csv
       - name: Festhänger-Gate (Issue #121, Seeds 1–3)
         run: cargo test --release -p city_headless --test lod0_3_tage
+      - name: Speichern und Laden (Notiz 0051, alle Szenarien, bitgleicher Weiterlauf)
+        run: cargo test --release -p city_headless --test speicherstand
       - name: Szenario „Mini-Viertel, 7 Tage“
         run: cargo run --release -p city_headless -- --scenario scenarios/mini_7_tage.ron --report csv
       - name: Szenario „Ohne Geld, 14 Tage“ (Issue #52, Seeds 1–3)
@@ -80,7 +82,7 @@ jobs:
         run: cargo run --release -p city_headless -- --scenario scenarios/maengel_14_tage.ron --check-determinism --report csv
       - name: Szenario „Heizung Reparatur“ (Issue #54)
         run: cargo run --release -p city_headless -- --scenario scenarios/heizung_reparatur.ron --report csv
-      - name: Mängel-Szenarien (Issue #54, Seeds 1–3)
+      - name: Mängel-Szenarien (Issue #54, Seeds 1–3; Issue #189, Handwerker in der Bäckerei, Seeds 1–12)
         run: cargo test --release -p city_headless --test maengel
       - name: Spieler-Agent (Issue #163, Szenario über 8 Tage, Gang durch alle Orte)
         run: cargo test --release -p city_headless --test spieler

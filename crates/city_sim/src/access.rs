@@ -44,8 +44,8 @@ pub fn household_access(world: &World, home: PlaceId) -> AccessContext {
 ///
 /// Nur, wenn er `to` nicht betreten darf **und** in `from` sein darf. Wer an einem
 /// Ort steht, den er zu keiner Uhrzeit betreten dürfte, kommt durch jede Tür
-/// hinaus. Sonst säße er im Personalraum hinter der Backstube fest: Beide sind nur
-/// für Personal.
+/// hinaus. Aus Wohnungen und Personalräumen lässt ihn schon die Regel selbst
+/// hinaus (Issue #189).
 pub fn door_blocked(
     layout: &DistrictLayout,
     from: PlaceId,

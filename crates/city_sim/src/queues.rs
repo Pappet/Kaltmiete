@@ -47,13 +47,14 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, AccessPurpose, Interaction, SlotBinding};
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Tag eines Objekttyps, der als Warteschlange dient.
 pub const QUEUE_TAG: &str = "queue";
 
 /// Ein Mitglied einer Warteschlange.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueMember {
     pub agent: AgentId,
     /// Tick der Ankunft an der Schlange.
@@ -63,7 +64,7 @@ pub struct QueueMember {
 }
 
 /// Zustand einer nicht leeren Warteschlange.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueueState {
     /// Ort (Raum) der Schlange und der bedienten Objekte.
     pub place: PlaceId,
@@ -191,6 +192,36 @@ impl Queues {
                 self.by_place.remove(&place);
             }
         }
+    }
+
+    /// Für den Speicherstand (Notiz 0051): die Mitglieder; der Rest ist
+    /// abgeleitet oder zwischen zwei Ticks leer.
+    pub(crate) fn saved(&self) -> BTreeMap<ObjectId, QueueState> {
+        let Self {
+            by_queue,
+            by_agent: _,
+            by_place: _,
+            arrivals,
+            dirty,
+        } = self;
+        debug_assert!(arrivals.is_empty() && dirty.is_empty(), "mitten im Tick");
+        by_queue.clone()
+    }
+
+    /// Umkehrung von [`Self::saved`]: baut die Indizes neu.
+    pub(crate) fn restored(by_queue: BTreeMap<ObjectId, QueueState>) -> Self {
+        let mut queues = Self::default();
+        for (&queue, state) in &by_queue {
+            queues
+                .by_place
+                .entry(state.place)
+                .or_default()
+                .insert(queue);
+            let agents = state.members.iter().map(|m| (m.agent, queue));
+            queues.by_agent.extend(agents);
+        }
+        queues.by_queue = by_queue;
+        queues
     }
 
     /// Vorderstes festgeschriebenes Mitglied.

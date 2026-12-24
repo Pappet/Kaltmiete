@@ -31,6 +31,7 @@ use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{ClimateBalance, Registry, StateValue, UnitKind};
 use city_core::{ObjectId, PlaceId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Stabile ID des Bedürfnisses, auf das die Raumtemperatur wirkt.
@@ -103,8 +104,47 @@ impl RoomClimate {
         (!temps.is_empty()).then(|| temps.iter().sum::<f32>() / temps.len() as f32)
     }
 
+    /// Für den Speicherstand (Notiz 0051): Außentemperatur und Temperatur je
+    /// Ort. Der Wärmeverlust kommt aus dem Content.
+    pub(crate) fn saved(&self) -> (f32, BTreeMap<PlaceId, f32>) {
+        let Self {
+            places,
+            outside,
+            heaters: _,
+            apartments: _,
+        } = self;
+        let temps = places.iter().map(|(&place, climate)| {
+            let PlaceClimate {
+                indoor: _,
+                heat_loss_per_hour: _,
+                temp,
+            } = *climate;
+            (place, temp)
+        });
+        (*outside, temps.collect())
+    }
+
+    /// Umkehrung von [`Self::saved`], nach [`init_district`].
+    pub(crate) fn restore(&mut self, outside: f32, temps: &BTreeMap<PlaceId, f32>) {
+        self.outside = outside;
+        for (place, climate) in &mut self.places {
+            if let Some(&temp) = temps.get(place) {
+                climate.temp = temp;
+            }
+        }
+    }
+
     pub(crate) fn register_heater(&mut self, id: ObjectId, entity: Entity) {
         self.heaters.insert(id, entity);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn heater_ids(&self) -> Vec<ObjectId> {
+        self.heaters.keys().copied().collect()
+    }
+
+    pub(crate) fn remove_heater(&mut self, id: ObjectId) {
+        self.heaters.remove(&id);
     }
 
     #[cfg(test)]
@@ -127,7 +167,7 @@ impl RoomClimate {
 /// Kälte-Exposition eines Agenten in Ticks, gezählt in Innenräumen je
 /// 5-Minuten-Takt am Ort zum Taktzeitpunkt (Stichprobe, Notiz 0023). Gehört
 /// zum Zustand; Grundlage für Erkältung (2.11) und Zufriedenheit (2.10).
-#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClimateExposure {
     /// Zeit in Räumen unter `cold_below` (16 °C).
     pub cold_ticks: u64,

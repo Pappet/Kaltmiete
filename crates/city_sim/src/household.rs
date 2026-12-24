@@ -35,6 +35,7 @@ use city_content::{
     TaskDef, taken_good,
 };
 use city_core::{AgentId, HouseholdId, Money, PlaceId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -185,7 +186,7 @@ impl ChoreRules {
 // ---------------------------------------------------------------------------
 
 /// Herkunft einer Aufgabe. Nur anhängen; Hash-Tag fest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum TaskOrigin {
     /// Verteilung um 04:00.
     Planned,
@@ -206,7 +207,7 @@ impl TaskOrigin {
 }
 
 /// Grund des Verfalls. Nur anhängen; Hash-Tag fest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum ExpireReason {
     /// Niemand konnte die Aufgabe bis zur letzten Startzeit beginnen.
     NoOneAvailable,
@@ -231,7 +232,7 @@ impl ExpireReason {
 
 /// Stand einer Aufgabe. Alle Zeiten liegen auf dem 5-Minuten-Raster, außer
 /// `InProgress::since` und `Done::at` (Zeitpunkte von Beginn und Buchung).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChoreStatus {
     /// Offen: jedes Mitglied darf, auch ein ausgeschlossenes (#105, E10);
     /// wer zuerst kommt.
@@ -302,7 +303,7 @@ impl ChoreStatus {
 }
 
 /// Eine Haushaltsaufgabe.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chore {
     pub kind: HouseholdKind,
     pub origin: TaskOrigin,
@@ -327,7 +328,7 @@ impl Chore {
 }
 
 /// Haushaltsaufgaben eines Haushalts an einem Tag.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HouseholdDay {
     pub day: u64,
     /// Aktive oder zuletzt beendete Aufgabe des Tages.
@@ -354,7 +355,7 @@ pub struct HouseholdDay {
 /// 5-Minuten-Takt neu zu rechnen; für eine andere Art (Rückfall Tafel →
 /// Kiosk) rechnet er die Menge wie bisher und prüft die Sperre 1A selbst
 /// ([`waits_for_window_day`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DayCover {
     /// Art, für die die Deckung gilt (gewählte Art, sonst der Kiosk).
     pub kind: HouseholdKind,
@@ -422,7 +423,7 @@ impl HouseholdDay {
 }
 
 /// Zähler für den Report, im Hash.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChoreCounters {
     pub assigned: BTreeMap<HouseholdKind, u64>,
     pub opened: BTreeMap<HouseholdKind, u64>,
@@ -469,7 +470,7 @@ impl ChoreCounters {
 /// Alle Haushaltsaufgaben. Je Haushalt höchstens ein Tagesdatensatz, und
 /// zwar der des laufenden Tages (bis zur Verteilung um 04:00 der des
 /// Vortags). Zustand, geht in den Hash.
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HouseholdChores {
     pub days: BTreeMap<HouseholdId, HouseholdDay>,
     pub counters: ChoreCounters,
