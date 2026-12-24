@@ -528,6 +528,28 @@ fn hash_changes_with_every_satisfaction_field() {
     }
 }
 
+/// Der Zeitraum einer Mietminderung folgt aus Meldung und Behebung des Defekts.
+/// Beide gehen in den Hash, ein eigenes Feld gibt es nicht.
+#[test]
+fn hash_changes_with_report_and_repair_time() {
+    let day = |d| SimTime::at(d, 9, 0);
+    let mut seen = BTreeMap::new();
+    for (reported, fixed) in [
+        (None, Some(5)),
+        (Some(1), Some(5)),
+        (Some(2), Some(5)),
+        (Some(1), Some(6)),
+        (Some(1), None),
+        (Some(2), None),
+    ] {
+        let mut sim = mini();
+        let (reported_at, fixed_at) = (reported.map(day), fixed.map(day));
+        defect(&mut sim, "c_flat_1_radiator", day(0), reported_at, fixed_at);
+        let case = (reported, fixed);
+        assert_eq!(seen.insert(sim.state_hash(), case), None, "{case:?}");
+    }
+}
+
 /// Teilfaktoren, Regeln und Pflichtobjekte sind kein Zustand.
 #[test]
 fn details_are_not_hashed() {
