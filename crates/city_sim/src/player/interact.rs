@@ -212,6 +212,7 @@ fn check(
         object_entity,
         interaction_id: interaction.to_owned(),
         slot: started?,
+        item: None,
     };
     Ok(TaskChoice {
         task_id: interaction.to_owned(),

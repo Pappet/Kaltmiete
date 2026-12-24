@@ -94,6 +94,76 @@ fn kochen_mit_zutat() {
     assert_eq!(slots_used(&sim, stove), 0);
 }
 
+/// Gegenstands-Interaktionen bietet kein Objekt an, und die Wahl nennt immer ein
+/// Objekt: Der Spieler bekommt auf jede genau eine Absage, und nichts ändert sich.
+#[test]
+fn gegenstaende_werden_abgelehnt() {
+    const ITEM: [&str; 6] = [
+        "item.pick_up",
+        "item.put_down",
+        "item.discard",
+        "item.put_into",
+        "item.stow",
+        "item.consume",
+    ];
+    let [(mut sim, player), (mut untouched, _)] = [at_noon(), at_noon()];
+    let home = place_of_player(&sim);
+    for sim in [&mut sim, &mut untouched] {
+        sim.place_loose_for_test("snack", None, home, SimTime(0));
+    }
+    let fridge = obj("a_flat_2_fridge");
+    let offered = sim.player_options(fridge);
+    assert!(offered.iter().all(|o| !o.interaction.starts_with("item.")));
+    for interaction in ITEM {
+        let known = &sim.world().resource::<ObjectCatalog>().interactions;
+        assert!(known.contains_key(interaction));
+        let refused = PlayerEventKind::Rejected(InteractionError::InteractionNotOffered {
+            object_type: "fridge".into(),
+            interaction: interaction.into(),
+        });
+        assert_eq!(answer(&mut sim, fridge, interaction), refused);
+        let nothing = PlayerEventKind::Rejected(InteractionError::ObjectNotFound);
+        assert_eq!(answer(&mut sim, ObjectId::NONE, interaction), nothing);
+    }
+    assert!(sim.world().get::<CurrentTask>(player).is_none());
+    // Wann zuletzt eine Eingabe kam, steht im Hash: hier ein Abbruch ohne Wirkung.
+    let last = SimTime(sim.now().ticks() - 1);
+    abort_at(&mut untouched, last);
+    untouched.run_until(sim.now(), false);
+    assert_eq!(sim.state_hash(), untouched.state_hash());
+}
+
+/// Der Ablauf selbst kennt den Modus des Spielers: Ein Task am Gegenstand läuft
+/// und schließt ab wie bei Bewohnern, er lässt sich nur noch nicht wählen.
+#[test]
+fn task_am_gegenstand_laeuft() {
+    let (mut sim, player) = at_noon();
+    let id = sim.player().unwrap();
+    let home = place_of_player(&sim);
+    let item = sim.place_loose_for_test("snack", None, home, SimTime(0));
+    let world = sim.world_mut();
+    let access = agent_access(world, player);
+    let choice = TaskChoice {
+        task_id: "item.pick_up".into(),
+        bindings: BTreeMap::from([(OBJECT_BINDING.to_owned(), Binding::Item(item))]),
+        first_target: None,
+    };
+    let BeginOutcome::Interacting { ends_at } = begin_task(world, id, player, choice, &access)
+    else {
+        panic!("beginnt nicht");
+    };
+    sim.run_until(ends_at + 1, true);
+    assert_eq!(
+        kinds(&mut sim),
+        [
+            PlayerEventKind::Started { ends_at },
+            PlayerEventKind::Finished
+        ]
+    );
+    let held = sim.world().resource::<Items>().carried_by(id);
+    assert_eq!(held.map(|(i, _)| i).collect::<Vec<_>>(), [item]);
+}
+
 /// Abbruch im Schlaf: Erholung anteilig, kein Abschluss, Bett frei, kein Malus.
 #[test]
 fn abbruch_wirkt_anteilig() {

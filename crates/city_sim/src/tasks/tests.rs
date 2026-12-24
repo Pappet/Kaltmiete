@@ -13,7 +13,7 @@ use crate::execution::{
     abort_task, begin_task,
 };
 use crate::needs::{ModifierSource, NeedModifiers, NeedRates};
-use crate::objects::ActiveInteraction;
+use crate::objects::{ActiveInteraction, InteractionContext, ObjectIndex};
 use crate::population::HouseholdMember;
 use crate::test_support::*;
 use crate::world::SimWorld;
@@ -170,6 +170,18 @@ TasksFile(
             steps: [
                 Interact(id: "faucet.drink", at: "$home"),
                 GoTo("$shop"),
+            ],
+            max_duration: Hours(2),
+        ),
+        Task(
+            id: "test.drink_then_breakfast",
+            name: "Trinken, dann Frühstück",
+            bind_at_start: { "home": Home, "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "faucet.drink", at: "$home"),
+                Interact(id: "test.breakfast", at: "$shop"),
             ],
             max_duration: Hours(2),
         ),
@@ -398,7 +410,7 @@ fn three_step_task_runs_in_order_and_keeps_bound_targets() {
     let reservations = sim.world().resource::<Reservations>();
     assert_eq!(
         reservations.of(AGENT).map(|r| r.key.clone()),
-        Some(SlotKey::new(COUNTER, "customer"))
+        Some(SlotKey::new(COUNTER, "customer").into())
     );
     assert_eq!(reservations.iter().count(), 1);
 
@@ -874,6 +886,44 @@ fn first_of_checks_access_at_arrival_like_the_estimate() {
     assert_eq!(finished.kind, TaskEventKind::Finished);
     assert_eq!(finished.at, start + candidate.duration_ticks);
     assert_eq!(sim.world().get::<Location>(agent).unwrap().place, living);
+}
+
+/// Issue #190: Die Ausführung geht nicht zu einem Objekt los, das nur bald frei
+/// wird: Ist die Theke beim Beginn des zweiten Schritts belegt, bricht der Task
+/// ab, statt den Weg umsonst zu machen.
+#[test]
+fn step_does_not_begin_at_an_object_that_is_only_free_later() {
+    let reg = task_registry_with(true, &[TASKS_CLOSING]);
+    for busy in [false, true] {
+        let (mut sim, agent) = world(&reg, 19);
+        begin_candidate_for_test(sim.world_mut(), AGENT, "test.drink_then_breakfast")
+            .expect("Task ist Kandidat");
+        if busy {
+            let counter = sim.world().resource::<ObjectIndex>().0[&COUNTER];
+            let bakery = place(&sim, "bakery_floor");
+            let guest = sim.spawn_agent(AgentId(2));
+            sim.place_agent(guest, bakery, crate::KnownPlaces::default());
+            crate::objects::start_interaction_in_world(
+                sim.world_mut(),
+                guest,
+                counter,
+                "test.breakfast",
+                InteractionContext::npc(true, false),
+                Some(SimTime::TICKS_PER_HOUR),
+            )
+            .unwrap();
+        }
+        let events = run_task(&mut sim, agent, 2);
+        let steps = started_steps(&events);
+        if busy {
+            let (_, reason) = aborted(&events).expect("Abbruch");
+            assert_eq!(reason, AbortReason::ContractFailed);
+            assert_eq!(steps.len(), 1, "{steps:?}");
+        } else {
+            assert_eq!(aborted(&events), None, "{events:?}");
+            assert_eq!(steps[1].2, Some(COUNTER));
+        }
+    }
 }
 
 /// F26 (#61): Bricht die Höchstdauer eine laufende Interaktion ab, gelten
@@ -1747,6 +1797,9 @@ fn goods_registry_priced(price: Money) -> Registry {
             price,
             purchase_price: Money::from_cents(120),
             gains: BTreeMap::from([("hunger".to_owned(), 35)]),
+            size: None,
+            remains: None,
+            model: None,
         },
     );
     let base = Interaction {
@@ -2488,6 +2541,10 @@ fn goods_abort_reasons() {
     assert!(!AbortReason::PlayerIdle.penalizes(&phase));
     assert_eq!(AbortReason::MovedOut.hash_tag(), 15);
     assert!(!AbortReason::MovedOut.penalizes(&phase));
+    // Issue #79
+    assert_eq!(AbortReason::ItemGone.hash_tag(), 16);
+    assert_eq!(AbortReason::ItemGone.as_str(), "Gegenstand nicht mehr da");
+    assert!(!AbortReason::ItemGone.penalizes(&phase));
 }
 
 /// `Binding::Item` (Issue #49, Entwurf 4.1, 7): Hash-Kennung 2 mit der

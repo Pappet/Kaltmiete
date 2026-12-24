@@ -16,12 +16,13 @@ use crate::goods::{ActorGoods, GoodsCatalog, GoodsRules, ItemLocation, Items, Ob
 use crate::household::EligibilityRules;
 use crate::objects::ContractRules;
 use crate::objects::{
-    InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace, SmartObject,
-    check_contract, check_interaction_conditions,
+    ActiveInteraction, InteractionContext, ObjectCatalog, ObjectIndex, ObjectState, ObjectsByPlace,
+    SmartObject, check_contract, check_interaction_conditions,
 };
 use crate::queues::queue_ahead;
 use crate::reservations::{Reservations, SlotKey};
 use crate::scheduler::AgentIndex;
+use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
     Actor, CompensationDef, Interaction, ObjectType, Registry, Slot, SlotBinding, StepDef, TaskDef,
@@ -103,6 +104,7 @@ impl TaskSpec {
                     id: Some(interaction.id.clone()),
                     tag: None,
                     at: format!("${OBJECT_BINDING}"),
+                    item: None,
                     bind: None,
                     compensate: None,
                     discharges: Vec::new(),
@@ -281,17 +283,56 @@ impl TaskPenalties {
     }
 }
 
-/// Ziel eines `Interact`-Schritts.
+/// Ziel eines `Interact`-Schritts: ein Slot an einem Objekt oder ein
+/// Gegenstand (Issue #79).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepTarget {
+    /// [`ObjectId::NONE`] bei einem losen oder getragenen Gegenstand; lesen
+    /// über [`Self::object`].
     pub object_id: ObjectId,
     /// Nicht im Speicherstand: Das Laden bestimmt sie aus `object_id`.
     #[serde(skip, default = "crate::save::unlinked")]
     pub object_entity: Entity,
     pub interaction_id: String,
     /// Slot des Agenten in der Interaktion ([`actor_slot`]; bei einem Akteur
-    /// dessen Slot); während der Reise reserviert.
+    /// dessen Slot); während der Reise reserviert. Leer bei einem Gegenstand.
     pub slot: String,
+    /// Gegenstand, auf den die Interaktion wirkt; im Behälter zusammen mit
+    /// dem Objekt.
+    pub item: Option<ItemId>,
+}
+
+impl StepTarget {
+    /// Ziel `item`: lose oder getragen ohne `container`, sonst im Behälter
+    /// `container` oder auf dem Weg dorthin.
+    pub fn item(
+        item: ItemId,
+        interaction_id: impl Into<String>,
+        container: Option<(ObjectId, Entity)>,
+    ) -> Self {
+        let (object_id, object_entity) = container.unwrap_or((ObjectId::NONE, Entity::PLACEHOLDER));
+        Self {
+            object_id,
+            object_entity,
+            interaction_id: interaction_id.into(),
+            slot: String::new(),
+            item: Some(item),
+        }
+    }
+
+    /// Objekt des Ziels; `None` bei einem losen oder getragenen Gegenstand.
+    pub fn object(&self) -> Option<ObjectId> {
+        (self.object_id != ObjectId::NONE).then_some(self.object_id)
+    }
+
+    /// Ort des Ziels: der des Objekts, sonst der des Gegenstands.
+    pub fn place(&self, world: &World) -> Option<PlaceId> {
+        let binding = match self.object() {
+            Some(object) => Binding::Object(object),
+            None => Binding::Item(self.item?),
+        };
+        binding_place(world, binding)
+    }
 }
 
 /// Welche Interaktion ein `Interact`-Schritt sucht.
@@ -401,9 +442,43 @@ pub(crate) fn target_at_object(
             object_entity: entity,
             interaction_id: interaction.id.clone(),
             slot,
+            item: None,
         },
         smart.place,
     ))
+}
+
+/// Ist `slot` von `object` für `agent` frei (weder belegt noch von einem
+/// anderen reserviert)? `Err(Some(t))`: nein, aber ab `t` lohnt ein neuer Blick
+/// (Notiz 0022), immer nach `now`:
+///
+/// - belegt: der Tick nach dem Ende der laufenden Interaktion;
+/// - reserviert: der Tick nach der geschätzten Ankunft. Dann läuft die
+///   Interaktion, und ihr Ende steht fest; vorher ist ihre Dauer nicht gezogen.
+///   Ist die Ankunft überfällig, der Tick nach dem Verfall.
+///
+/// `Err(None)`: Ende unbekannt (z. B. wartet dort jemand auf einen Partner).
+pub(crate) fn slot_free_for(
+    world: &World,
+    agent: AgentId,
+    object: ObjectId,
+    state: &ObjectState,
+    slot: &str,
+) -> Result<(), Option<SimTime>> {
+    let now = world.resource::<Clock>().now;
+    let next_look = |times: &[SimTime]| times.iter().map(|&t| t + 1).find(|&t| t > now);
+    if let Some(by) = state.occupied_slots.get(slot) {
+        let occupant = world.resource::<AgentIndex>().0.get(by);
+        let active = occupant.and_then(|&e| world.get::<ActiveInteraction>(e));
+        return Err(active.and_then(|a| next_look(&[a.ends_at])));
+    }
+    let reservations = world.resource::<Reservations>();
+    match reservations.holder(&SlotKey::new(object, slot).into()) {
+        Some(by) if by != agent => Err(reservations
+            .of(by)
+            .and_then(|r| next_look(&[r.eta, r.expires_at]))),
+        _ => Ok(()),
+    }
 }
 
 /// Ergebnis der Objektwahl eines `Interact`-Schritts an einem Ort.
@@ -412,6 +487,9 @@ pub(crate) struct SelectedObject {
     pub target: StepTarget,
     pub place: PlaceId,
     pub route_ticks: u64,
+    /// Kein passendes Objekt ist frei; bei diesem lohnt der neue Blick als
+    /// erstes ([`slot_free_for`]). Nur zum Warten, nicht zum Beginnen.
+    pub free_at: Option<SimTime>,
 }
 
 /// Objektwahl eines `Interact`-Schritts an einem gebundenen Ort: unter den
@@ -423,6 +501,9 @@ pub(crate) struct SelectedObject {
 /// zulässt (Issue #65). Gleichstand nach `ObjectId`, dann Interaktions-ID. Bewertung und
 /// Ausführung nutzen dieselbe Funktion, damit die geschätzte Wahl der echten
 /// entspricht.
+///
+/// Fehlt allen nur der freie Slot, kommt das am frühesten freie, mit
+/// [`SelectedObject::free_at`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn select_object(
     world: &World,
@@ -438,9 +519,8 @@ pub(crate) fn select_object(
     let places = world.resource::<crate::ai::PlaceIndex>();
     let catalog = world.resource::<ObjectCatalog>();
     let goods = goods_rules(world);
-    let reservations = world.resource::<Reservations>();
     let by_place = &world.resource::<ObjectsByPlace>().0;
-    let mut best: Option<(u64, ObjectId, String, SelectedObject)> = None;
+    let mut best: Option<(Option<SimTime>, u64, ObjectId, String, SelectedObject)> = None;
     for place in places.places_in_unit(at) {
         let Some(objects) = by_place.get(&place) else {
             continue;
@@ -506,7 +586,12 @@ pub(crate) fn select_object(
                 let Some(object) = ObjectInWorld::of(world, entity, interaction) else {
                     continue;
                 };
-                if check_interaction_conditions(
+                let free_at = match slot_free_for(world, agent, object_id, state, &slot.id) {
+                    Ok(()) => None,
+                    Err(Some(free_at)) => Some(free_at),
+                    Err(None) => continue,
+                };
+                if check_contract(
                     interaction,
                     state,
                     &slot.id,
@@ -515,19 +600,18 @@ pub(crate) fn select_object(
                     actor,
                     &object.view(),
                     goods,
+                    false,
                 )
                 .is_err()
-                    || reservations
-                        .check(&SlotKey::new(object_id, slot.id.clone()), agent)
-                        .is_err()
                     || queue_ahead(world, place, interaction, slot.binding, false).is_some()
                 {
                     continue;
                 }
-                let key = (route_ticks, object_id, interaction.id.clone());
+                // Freie zuerst (`None` ist kleiner als jede Zeit).
+                let key = (free_at, route_ticks, object_id, &interaction.id);
                 if best
                     .as_ref()
-                    .is_some_and(|(r, o, i, _)| (*r, *o, i) <= (key.0, key.1, &key.2))
+                    .is_some_and(|(f, r, o, i, _)| (*f, *r, *o, i) <= key)
                 {
                     continue;
                 }
@@ -537,11 +621,19 @@ pub(crate) fn select_object(
                         object_entity: entity,
                         interaction_id: interaction.id.clone(),
                         slot: slot.id.clone(),
+                        item: None,
                     },
                     place,
                     route_ticks,
+                    free_at,
                 };
-                best = Some((key.0, key.1, key.2, selected));
+                best = Some((
+                    free_at,
+                    route_ticks,
+                    object_id,
+                    interaction.id.clone(),
+                    selected,
+                ));
             }
         }
     }
@@ -549,9 +641,8 @@ pub(crate) fn select_object(
 }
 
 /// Ort eines Bindings (bei einem Objekt dessen Ort; bei einem Warenposten
-/// der Ort, an dem er liegt: Objekt oder Träger). Der erwartete Posten der
-/// Schätzung ([`ItemId::ESTIMATED`]) hat keinen Ort. In #49 liest kein
-/// Schritt ein Waren-Binding als Ort (Validator); 2.15 braucht es so.
+/// der Ort, an dem er liegt: Objekt, Träger oder Raum). Der erwartete Posten
+/// der Schätzung ([`ItemId::ESTIMATED`]) hat keinen Ort.
 pub(crate) fn binding_place(world: &World, binding: Binding) -> Option<PlaceId> {
     match binding {
         Binding::Place(p) => Some(p),
@@ -565,6 +656,7 @@ pub(crate) fn binding_place(world: &World, binding: Binding) -> Option<PlaceId> 
                 let &e = world.resource::<AgentIndex>().0.get(&agent)?;
                 world.get::<crate::ai::Location>(e).map(|l| l.place)
             }
+            ItemLocation::Loose { room, .. } => Some(room),
         },
     }
 }
@@ -634,7 +726,7 @@ pub(crate) fn target_startable(
         && world
             .resource::<Reservations>()
             .check(
-                &SlotKey::new(target.object_id, target.slot.clone()),
+                &SlotKey::new(target.object_id, target.slot.clone()).into(),
                 actor.agent,
             )
             .is_ok()

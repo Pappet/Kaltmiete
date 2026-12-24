@@ -166,7 +166,13 @@ fn mini_district_meets_all_expectations() {
         );
         assert!(csv.contains(&format!("\n{},ware_ohne_eigentuemer,,0\n", d.day)));
         assert!(csv.contains(&format!("\n{},unbezahlt_ohne_task,,0\n", d.day)));
+        // Lose Gegenstände (Issue #79) gibt es im Standardviertel noch nicht.
+        assert_eq!(d.goods.loose, LooseMetrics::default(), "Tag {}", d.day);
+        for metric in ["lose_gegenstaende", "lose_max_je_raum", "lose_herrenlos"] {
+            assert!(csv.contains(&format!("\n{},{metric},,0\n", d.day)));
+        }
     }
+    assert!(!csv.contains(",entsorgt_stueck,"));
     // Seit 2.3 (#49) laufen Frühstück und Imbiss über die Kasse: Es wird
     // angestanden, und „Kunde wartet“ ruft das Personal (Zahlen in Notiz
     // 0025).
@@ -174,6 +180,103 @@ fn mini_district_meets_all_expectations() {
     for metric in ["warten_mittel_min", "warten_max_min"] {
         assert!(csv.contains(&format!(",{metric},")), "{metric}");
     }
+}
+
+/// Issue #79: Lose Gegenstände und Geräumtes stehen im Report, und die
+/// Waren-Erhaltung hält mit ihnen. Eigentümer ist ein Betrieb, damit niemand
+/// etwas heimholt.
+#[test]
+fn loose_items_in_report() {
+    let registry = registry();
+    let config = config(5, vec![Expectation::ItemConservation]);
+    let mut placed = false;
+    let report = run_with_hook(&config, &registry, |sim| {
+        if std::mem::replace(&mut placed, true) {
+            return;
+        }
+        let bakery = AccountId::business("mini", "bakery");
+        for (key, owner, good, n) in [
+            ("tram_stop", None, "snack", 3),
+            ("tram_stop", Some(&bakery), "bread", 2),
+            ("kiosk_shop", None, "bread", 4),
+            // Privat: zählt nicht für `lose_max_je_raum`.
+            ("a_flat_1_living", Some(&bakery), "snack", 6),
+        ] {
+            let at = sim.world().resource::<PlaceIndex>().place_id(key).unwrap();
+            for _ in 0..n {
+                sim.place_loose_for_test(good, owner.cloned(), at, SimTime(0));
+            }
+        }
+    })
+    .unwrap();
+    assert_eq!(report.violations, Vec::new());
+    let loose = |items, max_per_public_room, ownerless, disposed: &[(&str, u64)]| LooseMetrics {
+        items,
+        max_per_public_room,
+        ownerless,
+        disposed: disposed.iter().map(|&(g, n)| (g.into(), n)).collect(),
+    };
+    // Report-Tag 4 enthält die Reinigung um 04:00 nach drei vollen Tagen.
+    let expected = [
+        loose(15, 5, 7, &[]),
+        loose(15, 5, 7, &[]),
+        loose(15, 5, 7, &[]),
+        loose(12, 4, 6, &[("snack", 3)]),
+        loose(10, 4, 4, &[("bread", 2)]),
+    ];
+    let csv = report.to_csv();
+    for (d, expected) in report.days.iter().zip(&expected) {
+        assert_eq!(d.goods.loose, *expected, "Tag {}", d.day);
+        assert_eq!(d.goods.ownerless, 0);
+        for (metric, n) in [
+            ("lose_gegenstaende", expected.items),
+            ("lose_max_je_raum", expected.max_per_public_room),
+            ("lose_herrenlos", expected.ownerless),
+        ] {
+            assert!(csv.contains(&format!("\n{},{metric},,{n}\n", d.day)));
+        }
+        for (good, n) in &expected.disposed {
+            assert!(csv.contains(&format!("\n{},entsorgt_stueck,{good},{n}\n", d.day)));
+        }
+    }
+    assert_eq!(csv.matches(",entsorgt_stueck,").count(), 2);
+}
+
+/// Herrenlos in einem privaten Objekt ist ein Verstoß gegen die
+/// Waren-Erhaltung, lose nicht. Gemessen in der Welt, wie im Report.
+#[test]
+fn misplaced_ownerless_goods_violate_item_conservation() {
+    let registry = registry();
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let mut gaps = BTreeMap::new();
+    let mut found = |sim: &SimWorld| -> (u64, Vec<String>) {
+        let before = GoodsCounters::default();
+        let metrics = goods_metrics(&before, sim);
+        let all = check_item_conservation(&registry, sim, &before, &metrics, &mut gaps, 1);
+        let messages = all.into_iter().map(|v| v.message).collect();
+        (metrics.ownerless, messages)
+    };
+    let street = sim.world().resource::<PlaceIndex>();
+    let street = street.place_id("main_street").unwrap();
+    sim.place_loose_for_test("snack", None, street, SimTime(0));
+    assert_eq!(found(&sim), (0, Vec::new()));
+
+    let world = sim.world();
+    let objects = &world.resource::<ObjectIndex>().0;
+    let (&fridge, _) = objects
+        .iter()
+        .find(|(_, e)| world.get::<SmartObject>(**e).unwrap().type_id == "fridge")
+        .unwrap();
+    for _ in 0..2 {
+        // Ohne Buchung, deshalb kommt die Lücke dazu.
+        sim.inject_unbalanced_item("snack", 1, None, fridge);
+    }
+    let expected = [
+        "Ware `snack`: Lücke 2 (Tag 1)",
+        "2 Posten ohne Eigentümer, weder lose noch im öffentlichen Behälter",
+    ];
+    assert_eq!(found(&sim), (2, expected.map(String::from).to_vec()));
 }
 
 /// Issue #49, Entwurf 8.3: Eine Rückgabe steht mit dem Grund ihres Abbruchs

@@ -29,7 +29,7 @@ use crate::determinism::{agent_rng, object_rng};
 use crate::economy::{AccountDirectory, BenefitStats, Ledger, StandingOrders, plan_accounts};
 use crate::events::{Call, CallKey, Calls, Inbox, Interrupted};
 use crate::execution::{CurrentTask, PlaceLocks};
-use crate::goods::{BusinessStaff, GoodsCounters, Item, Items};
+use crate::goods::{BusinessStaff, CarryCapacity, GoodsCounters, Item, ItemRules, Items};
 use crate::household::HouseholdChores;
 use crate::intents::{IntentQueue, SimInputs};
 use crate::joint::{Joint, JointKey, Joints};
@@ -468,6 +468,13 @@ impl SimWorld {
             report.corrections.push(Correction::BodiesDropped { count });
         }
         content::correct(&mut sim, registry, &definitions, &mut report);
+        // Erst jetzt: Ware in verschwundenen Objekten ist abgegangen, und die
+        // Tasche hängt an der Rolle des Agenten.
+        let mut misfits = crate::goods::misfitting_items(sim.world());
+        misfits.extend(crate::goods::loose::stranded_items(sim.world()));
+        if !misfits.is_empty() {
+            return Err(RestoreError::Content(misfits));
+        }
         Ok((sim, report))
     }
 }
@@ -636,7 +643,7 @@ fn fill(
     if !world.resource::<Businesses>().by_account.is_empty() {
         crate::business::refresh_derived(world, now);
     }
-    let violations = crate::goods::world_invariant_violations(world);
+    let violations = crate::goods::dangling_items(world);
     if !violations.is_empty() {
         return Err(RestoreError::Corrupt(violations.join("; ")));
     }
@@ -746,6 +753,10 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
             .record(id, active.ends_at);
     }
     world.resource_mut::<FullCount>().0 += u32::from(body.is_some());
+    let role_def = role
+        .as_ref()
+        .and_then(|r| world.resource::<RoleCatalog>().roles.get(&r.role_id));
+    let capacity = CarryCapacity::for_role(&world.resource::<ItemRules>().0, role_def);
     if let Some(role) = &role {
         world.resource_mut::<DayPlanTracker>().role_agents += 1;
         world.resource_scope(|world, mut staff: Mut<BusinessStaff>| {
@@ -768,6 +779,7 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
         wake_stats,
         personality,
         DecisionLog::default(),
+        capacity,
     ));
     put(&mut entity, player.then_some(PlayerControlled));
     put(&mut entity, activity);

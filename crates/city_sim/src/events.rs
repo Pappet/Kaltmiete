@@ -534,7 +534,7 @@ impl<'a> CallSite<'a> {
         if world
             .resource::<Reservations>()
             .check(
-                &SlotKey::new(self.key.object, self.call.slot.clone()),
+                &SlotKey::new(self.key.object, self.call.slot.clone()).into(),
                 agent,
             )
             .is_err()

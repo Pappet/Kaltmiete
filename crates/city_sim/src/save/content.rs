@@ -273,7 +273,7 @@ fn uses(world: &World, id: AgentId, entity: Entity) -> (BTreeSet<ObjectId>, BTre
         }
         objects.extend(bound_objects(task.compensations.iter().map(|c| &c.target)));
         if let Some(target) = &task.target {
-            objects.insert(target.object_id);
+            objects.extend(target.object());
             names.insert(task_key(&target.interaction_id));
         }
         if let TaskPhase::Queued { queue, .. } = task.phase {
@@ -281,7 +281,7 @@ fn uses(world: &World, id: AgentId, entity: Entity) -> (BTreeSet<ObjectId>, BTre
         }
     }
     if let Some(active) = world.get::<ActiveInteraction>(entity) {
-        objects.insert(active.object_id);
+        objects.extend(active.object());
         names.insert(task_key(&active.interaction_id));
     }
     if let Some((key, _)) = world.resource::<Joints>().of_agent(id) {
@@ -289,7 +289,7 @@ fn uses(world: &World, id: AgentId, entity: Entity) -> (BTreeSet<ObjectId>, BTre
         names.insert(task_key(&key.interaction));
     }
     if let Some(reservation) = world.resource::<Reservations>().of(id) {
-        objects.insert(reservation.key.object);
+        objects.extend(reservation.key.object());
     }
     // Unbezahlte Ware geht bei einem Abbruch in ihre Auslage zurück.
     for (_, item) in world.resource::<Items>().carried_by(id) {
@@ -322,7 +322,7 @@ fn definition(world: &World, key: &str) -> Option<u64> {
         // dürfen sich ändern, ohne jemanden zu wecken.
         return catalog.objects.get(id).map(|def| {
             let slots: Vec<_> = def.slots.iter().map(|s| (&s.id, s.binding)).collect();
-            fingerprint(&(slots, &def.interactions))
+            fingerprint(&(slots, &def.interactions, &def.container))
         });
     }
     let id = key.strip_prefix("task:")?;

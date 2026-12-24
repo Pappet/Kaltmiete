@@ -5,6 +5,7 @@
 //! gegessen wird. Wo ein Posten liegt, wem er gehört und ob er bezahlt ist,
 //! ist Zustand der Simulation (`city_sim::goods`), nicht Content.
 
+use crate::items::{ItemSize, is_item_interaction};
 use crate::objects::{ExecutionMode, Interaction, SlotBinding};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
@@ -22,8 +23,8 @@ pub const PAID_GOODS_TAG: &str = "paid_goods";
 /// Die vom Status abgeleiteten Tags.
 pub const RESERVED_GOODS_TAGS: [&str; 2] = [UNPAID_GOODS_TAG, PAID_GOODS_TAG];
 
-/// Warentyp aus `content/goods.ron` (in RON `Good(...)`). Felder für 2.15
-/// (Größe, Pfand, Reste, Modell) kommen dort mit `#[serde(default)]` dazu.
+/// Warentyp aus `content/goods.ron` (in RON `Good(...)`). Das Pfand
+/// (Issue #79) kommt mit `#[serde(default)]` dazu.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename = "Good")]
 pub struct GoodsDef {
@@ -41,6 +42,17 @@ pub struct GoodsDef {
     /// Bedürfnisgewinn beim Verzehr eines Stücks (`ConsumeTag`).
     #[serde(default)]
     pub gains: BTreeMap<String, i32>,
+    /// Größe als einzelner Gegenstand (Issue #79). Ohne sie ist die Ware
+    /// Portionsware: nur in Tasche oder Objekt, ohne Volumen, nicht einzeln
+    /// ablegbar.
+    #[serde(default)]
+    pub size: Option<ItemSize>,
+    /// Warentyp, der nach dem Verbrauch eines Stücks übrig bleibt.
+    #[serde(default)]
+    pub remains: Option<String>,
+    /// Modell für die Darstellung; ohne Wirkung in der Simulation.
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// Inhalt von `content/goods.ron`.
@@ -50,7 +62,7 @@ pub struct GoodsFile {
 }
 
 /// Bereich der Befunde zu Warentypen.
-const GOODS: &str = "goods.ron";
+pub(crate) const GOODS: &str = "goods.ron";
 /// Bereich der Befunde zu Interaktionen.
 const INTERACTIONS: &str = "interactions.ron";
 
@@ -73,9 +85,11 @@ pub(crate) fn takes_unpaid_goods(interaction: &Interaction) -> bool {
 
 /// Bindet `bind` an dieser Interaktion einen Warenposten statt eines Objekts?
 /// Unbezahlte Ware aus der Auslage, eigene Ware aus einem Objekt
-/// (`TakeOwnGoods`) und erhaltene Ware (`ReceiveGoods`, Issue #52).
+/// (`TakeOwnGoods`), erhaltene Ware (`ReceiveGoods`, Issue #52) und der
+/// Gegenstand nach einer Gegenstands-Interaktion (Issue #79).
 pub(crate) fn binds_item(interaction: &Interaction) -> bool {
     takes_unpaid_goods(interaction)
+        || is_item_interaction(interaction)
         || interaction
             .effects
             .iter()
@@ -92,11 +106,15 @@ pub(crate) fn pays_for_goods(interaction: &Interaction) -> bool {
 
 /// Ist `tag` ein Tag eines Warentyps oder ein vom Status abgeleiteter Tag?
 fn known_goods_tag(registry: &Registry, tag: &str) -> bool {
-    RESERVED_GOODS_TAGS.contains(&tag)
-        || registry
-            .goods
-            .values()
-            .any(|g| g.tags.iter().any(|t| t == tag))
+    RESERVED_GOODS_TAGS.contains(&tag) || content_goods_tag(registry, tag)
+}
+
+/// Führt ein Warentyp den Tag `tag`?
+pub(crate) fn content_goods_tag(registry: &Registry, tag: &str) -> bool {
+    registry
+        .goods
+        .values()
+        .any(|g| g.tags.iter().any(|t| t == tag))
 }
 
 /// Ladeprüfungen der Warentypen und der Waren-Regeln in Interaktionen
@@ -314,7 +332,13 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
                     );
                 }
             }
-            Effect::SetFlag(..)
+            // Gegenstände (Issue #79) prüft `items::check_items`.
+            Effect::PickUpItem
+            | Effect::PutDownItem { .. }
+            | Effect::StowItem
+            | Effect::PutItemInto => goods_moves = true,
+            Effect::ConsumeItem
+            | Effect::SetFlag(..)
             | Effect::SetCondition { .. }
             | Effect::ChangeNeed(..)
             | Effect::ChangeNeedOverTime(..)
@@ -710,6 +734,26 @@ mod tests {
         }
     }
 
+    /// Notiz 0050: Was der Spieler aus der Auslage nehmen kann, muss er auch
+    /// wieder loswerden, sonst sind Hände und Tasche dauerhaft belegt. Essbares
+    /// verzehrt er, Ware ohne Größe belegt keinen Platz.
+    #[test]
+    fn player_can_get_rid_of_what_they_take() {
+        let reg = fixture();
+        let taken: Vec<&str> = reg
+            .interactions
+            .values()
+            .filter(|i| i.modes.contains(&ExecutionMode::PlayerAuto))
+            .flat_map(|i| i.effects.iter().filter_map(taken_good))
+            .collect();
+        assert!(taken.contains(&"bread") && taken.contains(&"groceries"));
+        for good in taken {
+            let def = &reg.goods[good];
+            let edible = def.tags.iter().any(|t| t == "food");
+            assert!(edible || def.size.is_none(), "{good}");
+        }
+    }
+
     /// Issue #52 (Entwurf 1.3): `taken_good` erkennt beide Arten, Ware aus
     /// der Auslage zu nehmen, und sonst nichts.
     #[test]
@@ -795,8 +839,8 @@ mod tests {
             "ReceiveGoods: per_member für `test_parcel` muss mindestens 1 sein",
         );
         only(
-            &with("pantry.store", receive("snack", 3)),
-            "ReceiveGoods: `snack` steht im Sortiment von `kiosk`",
+            &with("pantry.store", receive("groceries", 3)),
+            "ReceiveGoods: `groceries` steht im Sortiment von `kiosk`",
         );
         // Waren-Effekte werben keine Bedürfnisse.
         let mut reg = with("pantry.store", receive("test_parcel", 12));

@@ -3,6 +3,8 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-14
 - **Phase:** 1 (M1, Aufgabe 1.9, Issue #12)
+- **Ergänzt durch:** 0046 (Schlüssel ist ein Slot oder ein Gegenstand; beim
+  Aufheben gilt die Reservierung bis zum Ende der Interaktion)
 
 ## Kontext
 

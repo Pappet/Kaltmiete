@@ -16,7 +16,7 @@ use crate::economy::{
 };
 use crate::events::{Calls, Inbox, Interrupted};
 use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_tasks};
-use crate::goods::{GoodsCatalog, GoodsRules, Items};
+use crate::goods::{CarryCapacity, GoodsCatalog, GoodsRules, ItemRules, Items};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::joint::{Joints, QueueRules};
 use crate::nav::lod::{LodStats, assign_lod, lod0_active};
@@ -147,6 +147,7 @@ impl SimWorld {
         world.insert_resource(crate::goods::BusinessStaff::default());
         world.insert_resource(GoodsCatalog::from_registry(registry));
         world.insert_resource(GoodsRules::from_registry(registry));
+        world.insert_resource(ItemRules::from_registry(registry));
         // Tafel-Schwelle (Issue #52).
         world.insert_resource(crate::household::EligibilityRules::from_registry(registry));
         // Haushaltsaufgaben (Issue #52): Zustand und Regeln.
@@ -236,8 +237,9 @@ impl SimWorld {
         // sehen die frischen Tagespläne und die Wochenzahlungen, die
         // Haushaltsaufgaben (Issue #52) dazu die Kundenfenster von heute.
         // Die Instandhaltung (Issue #54) läuft davor, damit das Klima eine
-        // ausgefallene Heizung im selben Takt sieht. Die Status-Effekte (Issue
-        // #57) zuletzt: Sie sehen die Temperatur desselben Takts.
+        // ausgefallene Heizung im selben Takt sieht; nach dem Klima die Status-
+        // Effekte (Issue #57) mit der Temperatur desselben Takts. Die
+        // Stadtreinigung (Issue #79, 04:00) kommt zuletzt.
         schedule.add_systems(
             (
                 generate_day_plans_system,
@@ -248,6 +250,7 @@ impl SimWorld {
                 crate::maintenance::maintenance_tick,
                 update_climate,
                 crate::status::status_tick,
+                crate::cleaning::city_cleaning,
             )
                 .chain()
                 .in_set(SimSet::Periodic),
@@ -340,6 +343,7 @@ impl SimWorld {
                 WakeStats::default(),
                 Personality::generate(seed, id),
                 DecisionLog::default(),
+                CarryCapacity::for_role(&self.world.resource::<ItemRules>().0, None),
             ))
             .id();
         self.world.resource_mut::<AgentIndex>().0.insert(id, entity);
@@ -388,7 +392,11 @@ impl SimWorld {
             .resource_scope(|world, mut staff: Mut<crate::goods::BusinessStaff>| {
                 staff.insert(world.resource::<PlaceIndex>(), id, (&role, &role_def));
             });
-        self.world.entity_mut(entity).insert((role, plans));
+        let capacity =
+            CarryCapacity::for_role(&self.world.resource::<ItemRules>().0, Some(&role_def));
+        self.world
+            .entity_mut(entity)
+            .insert((role, plans, capacity));
         self.world.resource_mut::<DayPlanTracker>().role_agents += 1;
         // Kundenfenster der Betriebe, zu deren Personal er gehört (Issue #51).
         crate::business::staff_changed(&mut self.world, id);
@@ -576,15 +584,15 @@ impl SimWorld {
     }
 
     /// Legt `qty` Stück `good` des Eigentümers `owner` in das Objekt
-    /// `object`, ohne sie als erzeugt zu zählen, und verletzt so absichtlich
-    /// die Waren-Erhaltung. Nur für Tests der Erhaltungsprüfung (Feature
+    /// `object` (`None`: herrenlos), ohne sie als erzeugt zu zählen, und
+    /// verletzt so absichtlich die Waren-Erhaltung. Nur für Tests der Erhaltungsprüfung (Feature
     /// `test-hooks`); das Spiel kennt diesen Weg nicht.
     #[cfg(feature = "test-hooks")]
     pub fn inject_unbalanced_item(
         &mut self,
         good: &str,
         qty: u32,
-        owner: AccountId,
+        owner: impl Into<Option<AccountId>>,
         object: ObjectId,
     ) -> city_core::ItemId {
         self.world
@@ -592,10 +600,28 @@ impl SimWorld {
             .insert_unbalanced(crate::goods::Item {
                 good: good.to_owned(),
                 qty,
-                owner: Some(owner),
+                owner: owner.into(),
                 status: crate::goods::ItemStatus::Owned,
                 location: crate::goods::ItemLocation::InObject { object },
             })
+    }
+
+    /// Legt ein Stück `good` des Eigentümers `owner` (`None`: herrenlos) lose
+    /// in die Mitte des Raums `place`, abgelegt im Tick `since`. Es zählt als
+    /// Startbestand, die Erhaltung stimmt also. Nur für Tests (Feature
+    /// `test-hooks`).
+    ///
+    /// # Panics
+    /// Wenn `place` keinen Grundriss hat.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn place_loose_for_test(
+        &mut self,
+        good: &str,
+        owner: Option<AccountId>,
+        place: PlaceId,
+        since: SimTime,
+    ) -> city_core::ItemId {
+        crate::goods::loose::place_for_test(&mut self.world, good, owner, place, since)
     }
 
     /// Parkt den Agenten `id` untätig am Ort `place` bis `until` (Issue #51,
@@ -811,6 +837,9 @@ impl SimWorld {
         place: PlaceId,
         start: ObjectStart,
     ) -> Result<Entity, InteractionError> {
+        if id == ObjectId::NONE {
+            return Err(InteractionError::ReservedObjectId(id));
+        }
         if self.world.resource::<ObjectIndex>().0.contains_key(&id) {
             return Err(InteractionError::DuplicateObjectId(id));
         }
@@ -1432,6 +1461,9 @@ impl SimWorld {
                     h.write_u64(u64::from(act.object_id.raw()));
                     h.write_str(&act.interaction_id);
                     h.write_str(&act.slot);
+                    if let Some(item) = act.item {
+                        crate::reservations::hash_item_target(item, &mut h);
+                    }
                     h.write_u64(act.ends_at.ticks());
                     // Nur bei aktiver Ausführung durch den Spieler.
                     if let Some(quality) = act.quality {
@@ -1515,8 +1547,9 @@ pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
     let Some(entity) = world.resource_mut::<AgentIndex>().0.remove(&id) else {
         return false;
     };
-    if let Some(r) = world.resource_mut::<Reservations>().release(id) {
-        crate::queues::touch_object(world, r.key.object);
+    let released = world.resource_mut::<Reservations>().release(id);
+    if let Some(object) = released.and_then(|r| r.key.object()) {
+        crate::queues::touch_object(world, object);
     }
     if let Some(active) = world.get::<ActiveInteraction>(entity).cloned() {
         if let Some(mut state) = world.get_mut::<ObjectState>(active.object_entity)
@@ -2009,7 +2042,7 @@ mod tests {
         use crate::execution::AbortReason;
         use crate::goods::{
             CarrySlot, CreateReason, DepartReason, ItemChange, ItemLocation, ItemStatus, Items,
-            ReturnCause,
+            LoosePose, ReturnCause,
         };
         use city_core::{HouseholdId, ItemId, Money};
 
@@ -2018,6 +2051,20 @@ mod tests {
         let bag = |agent| ItemLocation::Carried {
             agent: AgentId(agent),
             slot: CarrySlot::Bag,
+        };
+        let hand = |slot| ItemLocation::Carried {
+            agent: AgentId(1),
+            slot,
+        };
+        // Lose; jede Abweichung ist genau ein Feld.
+        let loose = |room, x_cm, y_cm, yaw_deg, since| ItemLocation::Loose {
+            room: PlaceId(room),
+            pose: LoosePose {
+                x_cm,
+                y_cm,
+                yaw_deg,
+            },
+            since: SimTime(since),
         };
         /// Ein Posten mit allen Feldern; `base()` ist der Bezugsposten.
         struct Post {
@@ -2113,6 +2160,104 @@ mod tests {
                     ..base()
                 }),
             ),
+            (
+                "linke Hand",
+                applied(Post {
+                    at: hand(CarrySlot::LeftHand),
+                    ..base()
+                }),
+            ),
+            (
+                "rechte Hand",
+                applied(Post {
+                    at: hand(CarrySlot::RightHand),
+                    ..base()
+                }),
+            ),
+            (
+                "beide Hände",
+                applied(Post {
+                    at: hand(CarrySlot::BothHands),
+                    ..base()
+                }),
+            ),
+            (
+                "lose",
+                applied(Post {
+                    at: loose(1, 10, 20, 30, 40),
+                    ..base()
+                }),
+            ),
+            (
+                "lose: Raum",
+                applied(Post {
+                    at: loose(2, 10, 20, 30, 40),
+                    ..base()
+                }),
+            ),
+            (
+                "lose: x",
+                applied(Post {
+                    at: loose(1, -10, 20, 30, 40),
+                    ..base()
+                }),
+            ),
+            (
+                "lose: y",
+                applied(Post {
+                    at: loose(1, 10, 21, 30, 40),
+                    ..base()
+                }),
+            ),
+            (
+                "lose: Drehung",
+                applied(Post {
+                    at: loose(1, 10, 20, 31, 40),
+                    ..base()
+                }),
+            ),
+            (
+                "lose: seit",
+                applied(Post {
+                    at: loose(1, 10, 20, 30, 41),
+                    ..base()
+                }),
+            ),
+            (
+                "lose, herrenlos",
+                applied(Post {
+                    owner: None,
+                    at: loose(1, 10, 20, 30, 40),
+                    ..base()
+                }),
+            ),
+            ("erzeugt als Rest", {
+                let mut items = applied(base());
+                items
+                    .raw_mut()
+                    .1
+                    .created
+                    .insert(("bread".into(), CreateReason::Remains), 1);
+                items
+            }),
+            ("Abgang Entsorgung", {
+                let mut items = applied(base());
+                items
+                    .raw_mut()
+                    .1
+                    .departed
+                    .insert(("bread".into(), DepartReason::Disposal), 1);
+                items
+            }),
+            ("Abgang Großhandel", {
+                let mut items = applied(base());
+                items
+                    .raw_mut()
+                    .1
+                    .departed
+                    .insert(("bread".into(), DepartReason::Wholesale), 1);
+                items
+            }),
             ("ID-Zähler", {
                 let mut items = applied(base());
                 *items.raw_mut().0 += 1;

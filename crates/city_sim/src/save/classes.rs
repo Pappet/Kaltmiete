@@ -77,13 +77,13 @@ fn table() -> Vec<Entry> {
             // Aus dem Zustand
             scheduler::AgentIndex, objects::ObjectIndex, objects::ObjectsByPlace,
             objects::InteractionSchedule, day_plan::DayPlanTracker, nav::FullCount,
-            goods::BusinessStaff, maintenance::WearSlots,
+            goods::BusinessStaff, goods::CarryCapacity, maintenance::WearSlots,
             business::CustomerHoursView, business::BusinessSchedule,
             player::Player,
         }
         Content {
             day_plan::RoleCatalog, objects::ObjectCatalog, tasks::TaskCatalog,
-            goods::GoodsCatalog, goods::GoodsRules, ai::NeedCurves, ai::PlaceIndex,
+            goods::GoodsCatalog, goods::GoodsRules, goods::ItemRules, ai::NeedCurves, ai::PlaceIndex,
             needs::NeedRates, joint::QueueRules, economy::MoneyRules, climate::ClimateRules,
             household::EligibilityRules, household::ChoreRules, household::ShelterNeeds,
             business::BusinessRules,
