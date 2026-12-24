@@ -3,7 +3,8 @@
 //! gegen einen Kontrolllauf ohne Ausfall. Geprüft werden Paare aus Ursache und
 //! Wirkung mit Zeitstempel, keine Gesamtreihenfolge: Die Meldung kann vor oder nach
 //! der Auskühlung liegen. Wie viele Tage jemand fehlt und wie viel Geld am Ende
-//! da ist, hängt am Seed und wird nur ausgegeben.
+//! da ist, hängt am Seed und wird nur ausgegeben. Die Kennzahlen des Reports müssen
+//! zu den beobachteten Fällen passen.
 //!
 //! `SimWorld::run_until` rechnet bis vor sein Ziel. Der Test hält deshalb einen
 //! Tick nach jedem 5-Minuten-Takt und notiert den Takt; auf dem Takt selbst sähe er
@@ -396,5 +397,25 @@ fn heating_failure_leads_to_colds_sick_notes_and_lost_wages() {
             report.violations[0]
         );
         assert_eq!(report.days.last().unwrap().hash, broken.hash, "{ctx}");
+
+        // Die Kennzahlen des Reports zählen dieselben Fälle.
+        let days = || report.days.iter().map(|d| &d.status);
+        let started: u32 = days().flat_map(|m| m.started.values()).sum();
+        assert_eq!(started as usize, colds.len(), "{ctx}");
+        let shifts: u32 = days().flat_map(|m| m.sick_shifts.values()).sum();
+        let notes: usize = colds.iter().map(|i| i.notes.len()).sum();
+        assert_eq!(shifts as usize, notes, "{ctx}");
+        let wages = |t: &Timeline| t.wages.values().sum::<Money>();
+        let lost: Money = days().map(|m| m.lost_wages).sum();
+        assert_eq!(lost, wages(&control) - wages(&broken), "{ctx}");
+        assert_eq!(lost, report.days[payday().day() as usize].status.lost_wages);
+        let longest = colds.iter().map(|i| i.to.unwrap() - i.from).max().unwrap();
+        let end = &report.days.last().unwrap().status;
+        assert!(end.active.is_empty(), "{ctx}: {end:?}");
+        assert_eq!(
+            end.max_hours["cold"],
+            longest as f64 / SimTime::TICKS_PER_HOUR as f64,
+            "{ctx}"
+        );
     }
 }

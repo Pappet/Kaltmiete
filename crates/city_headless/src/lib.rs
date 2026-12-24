@@ -44,7 +44,9 @@
 //! Defekte und am Laufende die noch offenen (9.2).
 //!
 //! Krankmeldungen (Issue #57) kommen aus den Ereignissen der Status-Effekte und
-//! nehmen Tage aus „Schichtzeit“ und „Öffnungszeit“ aus (Modul `status`).
+//! nehmen Tage aus „Schichtzeit“ und „Öffnungszeit“ aus. Aus denselben Ereignissen
+//! und den laufenden Effekten am Tagesende entstehen die Kennzahlen zu Fällen,
+//! Dauer, Krankmeldungen und Lohnausfall (Modul `status`).
 
 use city_content::{
     AccessRule, Expectation, HouseholdKind, Registry, ScenarioDef, ScenarioIntent, Supply,
@@ -68,6 +70,7 @@ use city_sim::{
 };
 use serde::Serialize;
 use status::SickDays;
+pub use status::StatusMetrics;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -130,6 +133,8 @@ pub struct DayMetrics {
     pub maintenance: MaintenanceMetrics,
     /// Agenten in LOD 0 (Issue #120); ohne Fokus alles 0.
     pub lod: LodMetrics,
+    /// Status-Effekte, Krankmeldungen und Lohnausfall (Issue #57).
+    pub status: StatusMetrics,
 }
 
 /// LOD-Zuweisung eines Spieltags (Issue #120).
@@ -771,6 +776,9 @@ impl Report {
                     row(d.day, metric, "", value.to_string());
                 }
             }
+            for (metric, key, value) in d.status.csv_rows() {
+                row(d.day, metric, key, value);
+            }
         }
         for v in &self.violations {
             let key = v.agent.clone().unwrap_or_default().replace(',', ";");
@@ -1092,6 +1100,7 @@ pub(crate) fn run_with_hook(
     let mut repair_checked = sim.now();
     // Status-Effekte (Issue #57): alle Ereignisse des Laufs.
     let mut status_events: Vec<StatusEvent> = Vec::new();
+    let mut status_days: Vec<StatusMetrics> = Vec::new();
     let mut lod_days: Vec<LodMetrics> = Vec::new();
     let mut lod_before = (sim.lod_stats(), sim.nav_stats());
 
@@ -1262,6 +1271,8 @@ pub(crate) fn run_with_hook(
             }
             repair_checked = now;
             maintenance_days.push(maintenance);
+            let active = status::active_cases(&sim, &residents);
+            status_days.push(status::metrics(&status_events, active, &residents, day - 1));
             let lod_now = (sim.lod_stats(), sim.nav_stats());
             lod_days.push(LodMetrics::since(&lod_before, &lod_now));
             for &min in &min_walks {
@@ -1405,6 +1416,7 @@ pub(crate) fn run_with_hook(
                     .collect(),
             },
             lod: lod_days.get(day as usize).copied().unwrap_or_default(),
+            status: status_days.get(day as usize).cloned().unwrap_or_default(),
         });
     }
 

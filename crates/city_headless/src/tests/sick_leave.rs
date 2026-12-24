@@ -7,7 +7,7 @@ use city_content::{IntensityDef, StatusEffectDef, StatusEnd, StatusTrigger};
 use city_sim::day_plan::BlockKind;
 
 /// Erkältung, die im Lauf weder schwankt noch endet und nur durch Tests beginnt.
-fn registry_with_cold() -> Registry {
+pub(super) fn registry_with_cold() -> Registry {
     let mut registry = registry();
     registry.status_effects.insert(
         "cold".into(),
@@ -43,7 +43,7 @@ fn registry_with_cold() -> Registry {
 }
 
 /// Bewohner von `mini` mit der Rolle `role`, nach `AgentId`.
-fn with_role(registry: &Registry, role: &str) -> Vec<AgentId> {
+pub(super) fn with_role(registry: &Registry, role: &str) -> Vec<AgentId> {
     let (sim, _) = build_world(&config(1, Vec::new()), registry).unwrap();
     residents_of(&sim, registry)
         .into_iter()
@@ -55,7 +55,7 @@ fn with_role(registry: &Registry, role: &str) -> Vec<AgentId> {
 /// Lauf über `days` Tage mit „Schichtzeit“ und „Öffnungszeit“ wie in
 /// `mini_7_tage`: `sick` sind ab dem ersten Halt krank, `parked` sitzen
 /// ohne Meldung den ganzen Lauf zu Hause.
-fn run_with(
+pub(super) fn run_with(
     registry: &Registry,
     days: u64,
     sick: &[AgentId],
