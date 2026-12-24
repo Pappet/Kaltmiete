@@ -746,3 +746,51 @@ fn contention_with_fast_path_matches_full_run() {
     assert_eq!(full.state_hash(), fast.state_hash());
     assert!(fast.schedule_runs() * 10 < full.schedule_runs());
 }
+
+/// Issue #190: `slot_free_for` nennt den nächsten lohnenden Blick, immer nach
+/// `now`: nach der Nutzung, nach der Ankunft des anderen oder, wenn die
+/// überfällig ist, nach dem Verfall.
+#[test]
+fn busy_slot_names_the_next_look() {
+    let mut sim = bathroom(1);
+    sim.run_until(SimTime::at(0, 8, 0), true);
+    let guest = needy(&mut sim, 1, "apt_1_bath", 50.0);
+    needy(&mut sim, 2, "apt_1_living", 50.0);
+    let key = toilet_key();
+    let ReservationKey::Slot(slot) = key.clone() else {
+        panic!("kein Slot");
+    };
+    let look = |sim: &SimWorld, agent: u32| {
+        let world = sim.world();
+        let state = world.get::<ObjectState>(toilet_entity(sim)).unwrap();
+        crate::tasks::slot_free_for(world, AgentId(agent), slot.object, state, &slot.slot)
+    };
+    assert_eq!(look(&sim, 2), Ok(()));
+    let now = sim.now();
+    let overdue = SimTime::from_ticks(now.ticks() - 1);
+    for (eta, next) in [
+        (now + 100, Some(now + 101)),
+        (now, Some(now + 1)),
+        (overdue, Some(overdue + RESERVATION_TOLERANCE + 1)),
+        (SimTime::at(0, 7, 0), None),
+    ] {
+        let mut reservations = sim.world_mut().resource_mut::<Reservations>();
+        reservations.reserve(AgentId(1), key.clone(), eta).unwrap();
+        assert_eq!(look(&sim, 2), Err(next), "Ankunft {eta}");
+        assert_eq!(look(&sim, 1), Ok(()), "eigene Reservierung");
+    }
+    let mut reservations = sim.world_mut().resource_mut::<Reservations>();
+    reservations.release(AgentId(1));
+    let toilet = toilet_entity(&sim);
+    let ctx = InteractionContext::npc(true, false);
+    let world = sim.world_mut();
+    let until = crate::objects::start_interaction_in_world(
+        world,
+        guest,
+        toilet,
+        "toilet.use",
+        ctx,
+        Some(500),
+    );
+    assert_eq!(look(&sim, 2), Err(Some(until.unwrap() + 1)));
+}

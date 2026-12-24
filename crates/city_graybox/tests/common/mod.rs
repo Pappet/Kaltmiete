@@ -53,6 +53,7 @@ pub fn unit(id: &str, rooms: Vec<RoomDef>) -> UnitDef {
         occupancy: None,
         business: None,
         start: Default::default(),
+        rent: None,
     }
 }
 

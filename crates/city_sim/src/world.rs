@@ -32,6 +32,10 @@ use crate::population::{
     HouseholdMember, Households, Identity, PopulationError, PopulationSummary, plan_population,
 };
 use crate::queues::{Queues, settle_queues};
+use crate::rent::{
+    ContractTerms, Contracts, RentEvents, RentRules, check_terms_free, contract_terms,
+    open_contract,
+};
 use crate::reservations::Reservations;
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, LodLevel, SimLod, WakeCounter, WakeQueue, WakeStats,
@@ -43,7 +47,7 @@ use city_content::Registry;
 use city_core::{AgentId, FlowCategory, HouseholdId, Intent, ObjectId, PlaceId, SimTime};
 use city_nav::NavBackend;
 use city_nav::geometry::NavGeometry;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 /// Aktuelle Spielzeit. Nur `SimWorld` verändert sie.
@@ -171,6 +175,11 @@ impl SimWorld {
         // Preise abgeleitet.
         world.insert_resource(crate::craft::CraftJobs::default());
         world.insert_resource(crate::craft::CraftCatalog::from_registry(registry));
+        // Mietverträge (Issue #55): im Hash bis auf die Indizes; Regeln
+        // abgeleitet, die Zeitleiste nicht im Hash.
+        world.insert_resource(Contracts::default());
+        world.insert_resource(RentRules::from_registry(registry));
+        world.insert_resource(RentEvents::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -230,6 +239,7 @@ impl SimWorld {
             (
                 generate_day_plans_system,
                 weekly_payments,
+                crate::rent::rent_tick,
                 crate::business::business_tick,
                 crate::household::household_tick,
                 crate::maintenance::maintenance_tick,
@@ -389,112 +399,9 @@ impl SimWorld {
 
     /// Entfernt einen Agenten: gibt Reservierung und belegten Slot frei und
     /// trägt ihn aus allen Indizes und seinem Haushalt aus. `false`, wenn es
-    /// ihn nicht gibt.
+    /// ihn nicht gibt. Die Arbeit macht [`despawn_agent_in`].
     pub fn despawn_agent(&mut self, id: AgentId) -> bool {
-        let Some(entity) = self.world.resource_mut::<AgentIndex>().0.remove(&id) else {
-            return false;
-        };
-        let released = self.world.resource_mut::<Reservations>().release(id);
-        if let Some(object) = released.and_then(|r| r.key.object()) {
-            crate::queues::touch_object(&mut self.world, object);
-        }
-        if let Some(active) = self.world.get::<ActiveInteraction>(entity).cloned() {
-            if let Some(mut state) = self.world.get_mut::<ObjectState>(active.object_entity)
-                && state.occupied_slots.get(&active.slot) == Some(&id)
-            {
-                state.occupied_slots.remove(&active.slot);
-            }
-            crate::queues::touch_object(&mut self.world, active.object_id);
-        }
-        self.world.resource_mut::<InteractionSchedule>().remove(id);
-        // Platz in einer Warteschlange räumen (Issue #48).
-        if let Some(left) = self.world.resource_mut::<Queues>().leave(id) {
-            crate::events::sources_changed(&mut self.world, Some(left.queue), None);
-        }
-        // Rufe an ihn ruhen, auch eingereihte; er fällt aus allen `declined`.
-        crate::events::forget_agent(&mut self.world, id);
-        // Joint verlassen: Partner einer laufenden Mehrpersonen-Interaktion
-        // brechen mit „Mitakteur fehlt“ ab, ein wartender Slot wird frei.
-        crate::joint::leave_joint(&mut self.world, id);
-        // Unbezahlte Ware zurück in die Auslage (Issue #49, Entwurf 4.5);
-        // der Task verschwindet mit dem Agenten, also ohne Task-Ereignis.
-        crate::goods::return_all_unpaid(
-            &mut self.world,
-            id,
-            crate::goods::ReturnCause::AgentRemoved,
-        );
-        // Handwerker verlässt den Betrieb, sein Auftrag geht zurück in die
-        // Schlange (Issue #54, Entwurf 7.3); vor dem Austragen aus dem
-        // Haushalt.
-        let now = self.now();
-        crate::craft::on_agent_removed(&mut self.world, id, now);
-        let mut household_left = None;
-        if let Some(&HouseholdMember(hh)) = self.world.get::<HouseholdMember>(entity) {
-            let mut households = self.world.resource_mut::<Households>();
-            let mut moved_away = false;
-            if let Some(household) = households.0.get_mut(&hh) {
-                household.members.retain(|&m| m != id);
-                // Ein Haushalt besteht, solange er Mitglieder hat.
-                if household.members.is_empty() {
-                    households.0.remove(&hh);
-                    moved_away = true;
-                }
-            }
-            if moved_away {
-                self.close_household_account(hh);
-                household_left = Some(AccountId::Household(hh));
-            }
-            // Aufgabe der Weggezogenen neu verteilen bzw. Datensatz des
-            // aufgelösten Haushalts entfernen (Issue #52).
-            crate::household::on_agent_removed(&mut self.world, id, hh, moved_away, now);
-        }
-        // Was er trägt, geht mit; zieht der Haushalt weg, auch dessen Ware in
-        // Objekten (Issue #49). Vor `despawn`, damit kein Posten bei einem
-        // Agenten liegt, den es nicht mehr gibt.
-        crate::goods::depart_with(&mut self.world, id, household_left.as_ref());
-        if self.world.get::<Role>(entity).is_some() {
-            self.world.resource_mut::<DayPlanTracker>().role_agents -= 1;
-            self.world
-                .resource_mut::<crate::goods::BusinessStaff>()
-                .remove(id);
-        }
-        if self.world.get::<Body>(entity).is_some() {
-            self.world.resource_mut::<FullCount>().0 -= 1;
-        }
-        // Verwaiste Einträge der Weckwarteschlange überspringt `wake_agents`.
-        self.world.despawn(entity);
-        // Kundenfenster der Betriebe, in deren Dienstplan er stand, und
-        // gehaltenes Personal (Issue #51).
-        crate::business::forget_held(&mut self.world, id);
-        crate::business::staff_changed(&mut self.world, id);
-        // Außerhalb des Zeitplans: Was sich an Schlangen geändert hat, gleich
-        // abschließen, sonst liefen voller Lauf und Ereignissprung
-        // auseinander (Entwurf #48, Abschnitt 2.4).
-        settle_queues(&mut self.world);
-        true
-    }
-
-    /// Der letzte Bewohner ist fort: Das Restguthaben der Haushaltskasse geht
-    /// als protokollierter Abfluss „Wegzug“ in die Außenwelt. Das Konto
-    /// bleibt mit Stand null stehen (Erhaltung, Entscheidungsnotiz 0019).
-    fn close_household_account(&mut self, hh: HouseholdId) {
-        let now = self.now();
-        let account = AccountId::Household(hh);
-        self.world.resource_scope(|world, mut ledger: Mut<Ledger>| {
-            let Some(rest) = ledger.balance(&account).filter(|b| b.is_positive()) else {
-                return;
-            };
-            let mut log = world.resource_mut::<Bookings>();
-            let _ = post(
-                &mut ledger,
-                &mut log,
-                now,
-                Party::Account(account.clone()),
-                Party::OutsideWorld(FlowCategory::MovingAway),
-                rest,
-                BookingPurpose::MovingAway,
-            );
-        });
+        despawn_agent_in(&mut self.world, id)
     }
 
     /// Setzt Aufenthaltsort und Ortswissen eines Agenten. Ohne Ort findet die
@@ -795,6 +702,23 @@ impl SimWorld {
         id.is_some()
     }
 
+    /// Kündigt den laufenden Mietvertrag `contract` und legt die Räumung auf
+    /// `at`. Sie kommt mit dem Miettakt, `at` muss also ein 08:00 sein. `false`,
+    /// wenn es den Vertrag nicht gibt. Nur für Tests (Feature `test-hooks`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn force_eviction_for_test(
+        &mut self,
+        contract: city_core::ContractId,
+        at: SimTime,
+    ) -> bool {
+        let exists = self.contracts().active.contains_key(&contract);
+        if exists {
+            let now = self.now();
+            crate::rent::terminate(&mut self.world, contract, at, now);
+        }
+        exists
+    }
+
     /// Setzt den Zustand eines Objekts in Tausendsteln (Issue #54, Tests der
     /// Ausfallrate). `false`, wenn es das Objekt nicht gibt.
     #[cfg(any(test, feature = "test-hooks"))]
@@ -823,6 +747,17 @@ impl SimWorld {
     /// Aufträge an den Handwerksbetrieb (Issue #54), nur lesend.
     pub fn craft_jobs(&self) -> &crate::craft::CraftJobs {
         self.world.resource::<crate::craft::CraftJobs>()
+    }
+
+    /// Laufende und beendete Mietverträge (Issue #55), nur lesend.
+    pub fn contracts(&self) -> &Contracts {
+        self.world.resource::<Contracts>()
+    }
+
+    /// Nimmt die gesammelten Ereignisse der Mietverträge (Issue #55). Ändert den
+    /// Zustands-Hash nicht.
+    pub fn drain_rent_events(&mut self) -> Vec<crate::rent::RentEvent> {
+        self.world.resource_mut::<RentEvents>().drain()
     }
 
     /// Nimmt die gesammelten Ereignisse der Instandhaltung (Issue #54).
@@ -942,8 +877,9 @@ impl SimWorld {
     ///
     /// Bewohner starten im ersten Raum ihrer Wohnung, kennen Wohnung,
     /// Arbeitsort und die Läden der eigenen Straße. Wohnungen mit `Player`
-    /// oder `Vacant` bekommen Möbel, aber keine Bewohner. Bei einem Fehler
-    /// bleibt die Welt unverändert.
+    /// oder `Vacant` bekommen Möbel, aber keine Bewohner. Jeder Haushalt in
+    /// einem Gebäude mit Eigentümerkonto bekommt einen Mietvertrag (Issue
+    /// #55). Bei einem Fehler bleibt die Welt unverändert.
     pub fn populate_district(
         &mut self,
         registry: &Registry,
@@ -1026,6 +962,25 @@ impl SimWorld {
                 key: taken.id.to_string(),
             });
         }
+        // Mietverträge ebenso: Haushalt, Wohnkostenanteil, Bedingungen.
+        let contracts: Vec<(HouseholdId, bool, ContractTerms)> = plan
+            .households
+            .iter()
+            .filter_map(|h| {
+                let terms = contract_terms(registry, district, &h.household.unit)?;
+                let housing_benefit = h.start.housing_benefit.unwrap_or(true);
+                Some((h.household.id, housing_benefit, terms))
+            })
+            .collect();
+        let mut contract_ids = BTreeSet::new();
+        if let Some((.., terms)) = contracts.iter().find(|(.., terms)| {
+            check_terms_free(&self.world, terms).is_err() || !contract_ids.insert(terms.id)
+        }) {
+            return Err(PopulationError::IdCollision {
+                kind: "Vertrag",
+                key: terms.unit.0.clone(),
+            });
+        }
 
         // Raumklima vor Möbeln und Bewohnern: Startwerte aus `balance.ron`.
         crate::climate::init_district(&mut self.world, registry, district);
@@ -1099,6 +1054,19 @@ impl SimWorld {
                 .open_account(account.id, account.opening, account.overdraft)
                 .expect("Konten wurden vorab geprüft");
         }
+        // Mietverträge samt Kautionskonten nach Haushalten, Konten und
+        // Eigentümern (Issue #55).
+        let now = self.now();
+        for (tenant, housing_benefit, terms) in contracts {
+            debug_assert_eq!(
+                self.world
+                    .resource::<crate::maintenance::OwnerDirectory>()
+                    .owner_of(self.world.resource::<Households>().0[&tenant].home),
+                Some(&terms.landlord)
+            );
+            open_contract(&mut self.world, terms, tenant, housing_benefit, now)
+                .expect("Verträge wurden vorab geprüft");
+        }
         // Betriebe nach den Konten: Katalog, heute und ggf. morgen (Issue #51).
         crate::business::add_district(&mut self.world, registry, district);
         // Startvorrat der Haushalte nach dem Startbestand der Betriebe
@@ -1116,10 +1084,7 @@ impl SimWorld {
         }
         // Einheiten mit möglichem Melder erst jetzt, mit Haushalten und
         // Personal; dann die Startausfälle (Issue #54).
-        let with_reporter = crate::maintenance::units_with_reporter(&mut self.world);
-        self.world
-            .resource_mut::<crate::maintenance::UnitIndex>()
-            .with_reporter = with_reporter;
+        crate::maintenance::reporters_changed(&mut self.world);
         for object in start_failures {
             crate::maintenance::register_failure(
                 &mut self.world,
@@ -1226,10 +1191,14 @@ impl SimWorld {
     }
 
     /// Frühester Tick ab `now` (einschließlich), den der Ereignissprung rechnen
-    /// muss: immer `now`, solange es LOD 0 gibt oder geben kann.
+    /// muss: immer `now`, solange es LOD 0 gibt oder geben kann oder der Spieler
+    /// ansteht oder unbezahlte Ware trägt.
     pub(crate) fn next_event_tick(&self, now: SimTime) -> SimTime {
         crate::trace_span!("next_event_tick");
-        if self.world.resource::<FullCount>().0 > 0 || lod0_active(&self.world) {
+        if self.world.resource::<FullCount>().0 > 0
+            || lod0_active(&self.world)
+            || crate::player::is_shopping(&self.world)
+        {
             return now;
         }
         self.next_due_tick(now)
@@ -1369,6 +1338,9 @@ impl SimWorld {
         self.world
             .resource::<crate::craft::CraftJobs>()
             .hash_into(&mut h);
+        // Mietverträge mit Zählern (Issue #55); Indizes, Regeln und die
+        // Zeitleiste nicht.
+        self.world.resource::<Contracts>().hash_into(&mut h);
 
         let mut query = self.world.query::<(
             &Agent,
@@ -1395,6 +1367,7 @@ impl SimWorld {
                 Option<&Interrupted>,
                 Option<&Body>,
                 Has<PlayerControlled>,
+                Option<&crate::player::PlayerActivity>,
             ),
         )>();
         let mut rows: Vec<_> = query.iter(&self.world).collect();
@@ -1410,7 +1383,7 @@ impl SimWorld {
             active,
             ai,
             (identity, member, penalties),
-            (inbox, interrupted, body, is_player),
+            (inbox, interrupted, body, is_player, activity),
         ) in rows
         {
             h.write_u64(u64::from(agent.id.raw()));
@@ -1459,6 +1432,10 @@ impl SimWorld {
                         crate::reservations::hash_item_target(item, &mut h);
                     }
                     h.write_u64(act.ends_at.ticks());
+                    // Nur bei aktiver Ausführung durch den Spieler.
+                    if let Some(quality) = act.quality {
+                        h.write_u64(u64::from(quality));
+                    }
                 }
                 None => h.write_u64(0),
             }
@@ -1505,6 +1482,9 @@ impl SimWorld {
             // Körper in LOD 0 (Issue #119): ohne ihn wird nichts geschrieben.
             hash_body(&mut h, body.filter(|_| !mask_lod0));
             crate::player::hash_marker(&mut h, is_player);
+            if let Some(activity) = activity {
+                activity.hash_into(&mut h);
+            }
         }
 
         let mut obj_query = self.world.query::<(&SmartObject, &ObjectState)>();
@@ -1522,6 +1502,125 @@ impl SimWorld {
 
         h.finish()
     }
+}
+
+/// Entfernt einen Agenten (Kern von [`SimWorld::despawn_agent`], Issue #55):
+/// gibt Reservierung und belegten Slot frei und trägt ihn aus allen Indizes
+/// und seinem Haushalt aus. Als freie Funktion, damit auch ein System mit
+/// `&mut World` einen Agenten entfernen kann. `false`, wenn es ihn nicht gibt.
+pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
+    let Some(entity) = world.resource_mut::<AgentIndex>().0.remove(&id) else {
+        return false;
+    };
+    let released = world.resource_mut::<Reservations>().release(id);
+    if let Some(object) = released.and_then(|r| r.key.object()) {
+        crate::queues::touch_object(world, object);
+    }
+    if let Some(active) = world.get::<ActiveInteraction>(entity).cloned() {
+        if let Some(mut state) = world.get_mut::<ObjectState>(active.object_entity)
+            && state.occupied_slots.get(&active.slot) == Some(&id)
+        {
+            state.occupied_slots.remove(&active.slot);
+        }
+        crate::queues::touch_object(world, active.object_id);
+    }
+    world.resource_mut::<InteractionSchedule>().remove(id);
+    // Platz in einer Warteschlange räumen (Issue #48).
+    if let Some(left) = world.resource_mut::<Queues>().leave(id) {
+        crate::events::sources_changed(world, Some(left.queue), None);
+    }
+    // Rufe an ihn ruhen, auch eingereihte; er fällt aus allen `declined`.
+    crate::events::forget_agent(world, id);
+    // Joint verlassen: Partner einer laufenden Mehrpersonen-Interaktion
+    // brechen mit „Mitakteur fehlt“ ab, ein wartender Slot wird frei.
+    crate::joint::leave_joint(world, id);
+    // Unbezahlte Ware zurück in die Auslage (Issue #49, Entwurf 4.5);
+    // der Task verschwindet mit dem Agenten, also ohne Task-Ereignis.
+    crate::goods::return_all_unpaid(world, id, crate::goods::ReturnCause::AgentRemoved);
+    // Handwerker verlässt den Betrieb, sein Auftrag geht zurück in die
+    // Schlange (Issue #54, Entwurf 7.3); vor dem Austragen aus dem
+    // Haushalt.
+    let now = world.resource::<Clock>().now;
+    crate::craft::on_agent_removed(world, id, now);
+    let mut household_left = None;
+    if let Some(&HouseholdMember(hh)) = world.get::<HouseholdMember>(entity) {
+        let mut households = world.resource_mut::<Households>();
+        let mut moved_away = false;
+        if let Some(household) = households.0.get_mut(&hh) {
+            household.members.retain(|&m| m != id);
+            // Ein Haushalt besteht, solange er Mitglieder hat.
+            if household.members.is_empty() {
+                households.0.remove(&hh);
+                moved_away = true;
+            }
+        }
+        if moved_away {
+            // Vor dem Schließen der Kasse: Der Rest der Kaution geht mit
+            // (Issue #55).
+            crate::rent::on_household_dissolved(world, hh, now);
+            close_household_account_in(world, hh, now);
+            household_left = Some(AccountId::Household(hh));
+        }
+        // Aufgabe der Weggezogenen neu verteilen bzw. Datensatz des
+        // aufgelösten Haushalts entfernen (Issue #52).
+        crate::household::on_agent_removed(world, id, hh, moved_away, now);
+    }
+    // Was er trägt, geht mit; zieht der Haushalt weg, auch dessen Ware in
+    // Objekten (Issue #49). Vor `despawn`, damit kein Posten bei einem
+    // Agenten liegt, den es nicht mehr gibt.
+    crate::goods::depart_with(world, id, household_left.as_ref());
+    if world.get::<Role>(entity).is_some() {
+        world.resource_mut::<DayPlanTracker>().role_agents -= 1;
+        world
+            .resource_mut::<crate::goods::BusinessStaff>()
+            .remove(id);
+    }
+    if world.get::<Body>(entity).is_some() {
+        world.resource_mut::<FullCount>().0 -= 1;
+    }
+    // Verwaiste Einträge der Weckwarteschlange überspringt `wake_agents`.
+    world.despawn(entity);
+    // Kundenfenster der Betriebe, in deren Dienstplan er stand, und
+    // gehaltenes Personal (Issue #51).
+    crate::business::forget_held(world, id);
+    crate::business::staff_changed(world, id);
+    // Seine Wohnung oder sein Laden hat vielleicht keinen Melder mehr (Issue #55).
+    crate::maintenance::reporters_changed(world);
+    // Außerhalb des Zeitplans: Was sich an Schlangen geändert hat, gleich
+    // abschließen, sonst liefen voller Lauf und Ereignissprung
+    // auseinander (Entwurf #48, Abschnitt 2.4).
+    settle_queues(world);
+    debug_assert!(
+        {
+            let households = &world.resource::<Households>().0;
+            let mut contracts = world.resource::<Contracts>().active.values();
+            contracts.all(|c| households.contains_key(&c.tenant))
+        },
+        "laufender Mietvertrag ohne Mieter"
+    );
+    true
+}
+
+/// Der letzte Bewohner ist fort: Das Restguthaben der Haushaltskasse geht
+/// als protokollierter Abfluss „Wegzug“ in die Außenwelt. Das Konto
+/// bleibt mit Stand null stehen (Erhaltung, Entscheidungsnotiz 0019).
+pub(crate) fn close_household_account_in(world: &mut World, hh: HouseholdId, now: SimTime) {
+    let account = AccountId::Household(hh);
+    world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+        let Some(rest) = ledger.balance(&account).filter(|b| b.is_positive()) else {
+            return;
+        };
+        let mut log = world.resource_mut::<Bookings>();
+        let _ = post(
+            &mut ledger,
+            &mut log,
+            now,
+            Party::Account(account.clone()),
+            Party::OutsideWorld(FlowCategory::MovingAway),
+            rest,
+            BookingPurpose::MovingAway,
+        );
+    });
 }
 
 #[cfg(test)]

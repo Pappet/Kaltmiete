@@ -1493,7 +1493,7 @@ pub(crate) fn advertised_with<'a>(
 }
 
 /// Preis je Stück aus dem Katalog.
-fn unit_price(catalog: &GoodsCatalog, good: &str) -> Result<Money, GoodsError> {
+pub(crate) fn unit_price(catalog: &GoodsCatalog, good: &str) -> Result<Money, GoodsError> {
     catalog
         .goods
         .get(good)
@@ -2140,7 +2140,8 @@ impl<'w> ObjectInWorld<'w> {
 // ---------------------------------------------------------------------------
 
 /// Unbezahlte Posten bei Agenten ohne laufenden Task (Abnahme: immer 0).
-/// Ohne Task gäbe es kein `ReturnGoods`, die Ware bliebe liegen.
+/// Ohne Task gäbe es kein `ReturnGoods`, die Ware bliebe liegen. Der Spieler darf
+/// sie tragen, solange er in der Einheit des Betriebs ist (Notiz 0050).
 pub fn unpaid_without_task(world: &World) -> usize {
     let agents = world.resource::<crate::scheduler::AgentIndex>();
     world
@@ -2148,10 +2149,12 @@ pub fn unpaid_without_task(world: &World) -> usize {
         .iter()
         .filter(|(_, item)| matches!(item.status, ItemStatus::Unpaid { .. }))
         .filter(|(_, item)| match item.location {
-            ItemLocation::Carried { agent, .. } => agents
-                .0
-                .get(&agent)
-                .is_none_or(|&entity| world.get::<crate::execution::CurrentTask>(entity).is_none()),
+            ItemLocation::Carried { agent, .. } => agents.0.get(&agent).is_none_or(|&entity| {
+                if crate::player::is_player(world, entity) {
+                    return !crate::player::may_carry(world, entity, item);
+                }
+                world.get::<crate::execution::CurrentTask>(entity).is_none()
+            }),
             ItemLocation::InObject { .. } | ItemLocation::Loose { .. } => false,
         })
         .count()

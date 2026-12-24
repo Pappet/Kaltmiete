@@ -1047,8 +1047,12 @@ pub fn pantry_need(world: &World, household: HouseholdId) -> u32 {
     chore.target.saturating_sub(pantry_stock(world, household))
 }
 
-/// [`pantry_need`] des Haushalts eines Agenten; 0 ohne Haushalt.
+/// [`pantry_need`] des Haushalts eines Agenten; 0 ohne Haushalt. Der Spieler hat
+/// keine Haushaltsaufgabe und nimmt ein Stück je Wahl (vorläufig, Notiz 0050).
 pub(crate) fn pantry_need_of(world: &World, entity: Entity) -> u32 {
+    if crate::player::is_player(world, entity) {
+        return 1;
+    }
     world
         .get::<crate::population::HouseholdMember>(entity)
         .map_or(0, |m| pantry_need(world, m.0))
@@ -1883,6 +1887,16 @@ pub(crate) fn on_agent_removed(
     if affected {
         exclude_and_reassign(world, household, agent, now);
     }
+}
+
+/// Der ganze Haushalt zieht aus (`rent::move_out`): Datensatz weg, die Zähler
+/// bleiben. Muss vor dem ersten Abbruch laufen, sonst verteilte jeder Abbruch
+/// die Aufgabe an ein Mitglied, das gleich ebenfalls geht.
+pub(crate) fn on_household_leaving(world: &mut World, household: HouseholdId) {
+    world
+        .resource_mut::<HouseholdChores>()
+        .days
+        .remove(&household);
 }
 
 /// Invariante (Entwurf 5.7): In Arbeit heißt, der Agent hat einen Task,

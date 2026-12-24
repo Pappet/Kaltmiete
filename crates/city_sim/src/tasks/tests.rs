@@ -13,7 +13,7 @@ use crate::execution::{
     abort_task, begin_task,
 };
 use crate::needs::{ModifierSource, NeedModifiers, NeedRates};
-use crate::objects::ActiveInteraction;
+use crate::objects::{ActiveInteraction, InteractionContext, ObjectIndex};
 use crate::population::HouseholdMember;
 use crate::test_support::*;
 use crate::world::SimWorld;
@@ -170,6 +170,18 @@ TasksFile(
             steps: [
                 Interact(id: "faucet.drink", at: "$home"),
                 GoTo("$shop"),
+            ],
+            max_duration: Hours(2),
+        ),
+        Task(
+            id: "test.drink_then_breakfast",
+            name: "Trinken, dann Frühstück",
+            bind_at_start: { "home": Home, "shop": BestPlaceOfType("bakery") },
+            advertises: { "hunger": 80 },
+            allowed_in: ["eat"],
+            steps: [
+                Interact(id: "faucet.drink", at: "$home"),
+                Interact(id: "test.breakfast", at: "$shop"),
             ],
             max_duration: Hours(2),
         ),
@@ -874,6 +886,44 @@ fn first_of_checks_access_at_arrival_like_the_estimate() {
     assert_eq!(finished.kind, TaskEventKind::Finished);
     assert_eq!(finished.at, start + candidate.duration_ticks);
     assert_eq!(sim.world().get::<Location>(agent).unwrap().place, living);
+}
+
+/// Issue #190: Die Ausführung geht nicht zu einem Objekt los, das nur bald frei
+/// wird: Ist die Theke beim Beginn des zweiten Schritts belegt, bricht der Task
+/// ab, statt den Weg umsonst zu machen.
+#[test]
+fn step_does_not_begin_at_an_object_that_is_only_free_later() {
+    let reg = task_registry_with(true, &[TASKS_CLOSING]);
+    for busy in [false, true] {
+        let (mut sim, agent) = world(&reg, 19);
+        begin_candidate_for_test(sim.world_mut(), AGENT, "test.drink_then_breakfast")
+            .expect("Task ist Kandidat");
+        if busy {
+            let counter = sim.world().resource::<ObjectIndex>().0[&COUNTER];
+            let bakery = place(&sim, "bakery_floor");
+            let guest = sim.spawn_agent(AgentId(2));
+            sim.place_agent(guest, bakery, crate::KnownPlaces::default());
+            crate::objects::start_interaction_in_world(
+                sim.world_mut(),
+                guest,
+                counter,
+                "test.breakfast",
+                InteractionContext::npc(true, false),
+                Some(SimTime::TICKS_PER_HOUR),
+            )
+            .unwrap();
+        }
+        let events = run_task(&mut sim, agent, 2);
+        let steps = started_steps(&events);
+        if busy {
+            let (_, reason) = aborted(&events).expect("Abbruch");
+            assert_eq!(reason, AbortReason::ContractFailed);
+            assert_eq!(steps.len(), 1, "{steps:?}");
+        } else {
+            assert_eq!(aborted(&events), None, "{events:?}");
+            assert_eq!(steps[1].2, Some(COUNTER));
+        }
+    }
 }
 
 /// F26 (#61): Bricht die Höchstdauer eine laufende Interaktion ab, gelten
@@ -2486,8 +2536,13 @@ fn goods_abort_reasons() {
     assert!(!AbortReason::OrderCancelled.penalizes(&phase));
     assert_eq!(AbortReason::PlayerAborted.hash_tag(), 13);
     assert!(!AbortReason::PlayerAborted.penalizes(&phase));
+    assert_eq!(AbortReason::PlayerIdle.hash_tag(), 14);
+    assert_eq!(AbortReason::PlayerIdle.as_str(), "Zu lange untätig");
+    assert!(!AbortReason::PlayerIdle.penalizes(&phase));
+    assert_eq!(AbortReason::MovedOut.hash_tag(), 15);
+    assert!(!AbortReason::MovedOut.penalizes(&phase));
     // Issue #79
-    assert_eq!(AbortReason::ItemGone.hash_tag(), 14);
+    assert_eq!(AbortReason::ItemGone.hash_tag(), 16);
     assert_eq!(AbortReason::ItemGone.as_str(), "Gegenstand nicht mehr da");
     assert!(!AbortReason::ItemGone.penalizes(&phase));
 }
@@ -2607,7 +2662,54 @@ fn implicit_goods_candidates() {
 /// nichts markiert, und im Folgetick bricht sie mit „Geld reicht nicht“ ab.
 #[test]
 fn weekly_debit_reaches_the_queue() {
-    use crate::economy::{MoneyRules, Party, StandingOrder, StandingOrders};
+    use crate::economy::{Party, StandingOrder, StandingOrders};
+    debit_on_payday_reaches_the_queue(|sim, household, amount| {
+        sim.world_mut().resource_mut::<StandingOrders>().0.insert(
+            "test.rent".into(),
+            StandingOrder {
+                from: household.clone(),
+                to: Party::OutsideWorld(city_core::FlowCategory::Utilities),
+                amount,
+            },
+        );
+    });
+}
+
+/// Dasselbe für die Miete (Issue #55): `rent_tick` läuft nach dem Wochentakt
+/// und schließt die Schlangen der belasteten Kassen selbst ab.
+#[test]
+fn rent_debit_reaches_the_queue() {
+    use crate::rent::{ContractTerms, RentRules, open_contract};
+    debit_on_payday_reaches_the_queue(|sim, household, amount| {
+        sim.world_mut()
+            .resource_mut::<RentRules>()
+            .rent
+            .keep_per_member = Money::ZERO;
+        let AccountId::Household(tenant) = household else {
+            unreachable!()
+        };
+        let landlord = AccountId::owner("ai_test", "landlord");
+        sim.world_mut()
+            .resource_mut::<Ledger>()
+            .open_account(landlord.clone(), Money::ZERO, false)
+            .unwrap();
+        let terms = ContractTerms {
+            id: city_core::ContractId(1),
+            unit: crate::maintenance::UnitKey("test/home".into()),
+            landlord,
+            cold_rent: amount,
+            utilities: Money::ZERO,
+            deposit: Money::ZERO,
+        };
+        let now = sim.now();
+        open_contract(sim.world_mut(), terms, *tenant, false, now).unwrap();
+    });
+}
+
+/// Ablauf der beiden Tests darüber. `book` richtet die Belastung am Zahltag
+/// ein: Haushaltskasse und ganzer Kassenstand nach den Zuflüssen.
+fn debit_on_payday_reaches_the_queue(book: impl FnOnce(&mut SimWorld, &AccountId, Money)) {
+    use crate::economy::MoneyRules;
     use crate::goods::ReturnCause;
     use crate::queues::Queues;
     const QUEUE: ObjectId = ObjectId(3);
@@ -2619,21 +2721,14 @@ fn weekly_debit_reaches_the_queue() {
     let bakery = place(&sim, "bakery_floor");
     sim.spawn_object(QUEUE, "queue", bakery).unwrap();
     // Der Wochentakt zahlt dem Haushalt ohne Einkommen zuerst die
-    // Sozialleistung; der Dauerauftrag nimmt danach alles.
+    // Sozialleistung; die Belastung nimmt danach alles.
     let top_up = sim
         .world()
         .resource::<MoneyRules>()
         .0
         .social_benefit
         .basic_need_per_member;
-    sim.world_mut().resource_mut::<StandingOrders>().0.insert(
-        "test.rent".into(),
-        StandingOrder {
-            from: household.clone(),
-            to: Party::OutsideWorld(city_core::FlowCategory::Utilities),
-            amount: balance + top_up,
-        },
-    );
+    book(&mut sim, &household, balance + top_up);
     begin_purchase(&mut sim, agent, "test.buy_queued");
     let mut events = sim.drain_task_events();
     run_until_event(&mut sim, &mut events, |e| {

@@ -288,8 +288,7 @@ impl UnitIndex {
 
 /// Einheiten mit möglichem Melder im Zustand der Welt (Entwurf 1.4, 4.1):
 /// Wohnungen von Haushalten mit Mitgliedern und jede Einheit, in der ein
-/// Agent mit Rolle Personal ist. Gerechnet beim Bevölkern, mit dem Spieler und von
-/// `indexes_match_rebuild`.
+/// Agent mit Rolle Personal ist.
 pub(crate) fn units_with_reporter(world: &mut World) -> BTreeSet<UnitNr> {
     let index = world.resource::<UnitIndex>();
     let mut units: BTreeSet<UnitNr> = world
@@ -310,6 +309,17 @@ pub(crate) fn units_with_reporter(world: &mut World) -> BTreeSet<UnitNr> {
         }
     }
     units
+}
+
+/// Baut [`UnitIndex::with_reporter`] und [`Defects::unreported`] neu, wenn sich
+/// die möglichen Melder geändert haben: ein Haushalt oder Personal kam oder
+/// ging. So gleichen beide immer dem Neubau aus dem Zustand.
+pub(crate) fn reporters_changed(world: &mut World) {
+    let with_reporter = units_with_reporter(world);
+    world.resource_mut::<UnitIndex>().with_reporter = with_reporter;
+    let units = world.resource::<UnitIndex>();
+    let (_, unreported) = world.resource::<Defects>().rebuilt_indexes(units);
+    world.resource_mut::<Defects>().unreported = unreported;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -340,8 +350,9 @@ impl FailureOrigin {
 }
 
 /// Die Meldung eines Defekts (Issue: „eigenes Datenobjekt mit Objekt,
-/// Einheit, Melder und Meldezeitpunkt“). 2.9 hängt sie an den Mietvertrag,
-/// 2.10 rechnet ab `reported_at`.
+/// Einheit, Melder und Meldezeitpunkt“). Der Mietvertrag speichert sie nicht;
+/// er findet die Mängel seiner Wohnung über [`Defect::unit`]
+/// (`rent::open_defects_of`). 2.10 rechnet ab `reported_at`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DefectReport {
     pub reported_at: SimTime,
@@ -440,7 +451,7 @@ impl Defect {
     }
 }
 
-fn hash_time(h: &mut StateHasher, t: Option<SimTime>) {
+pub(crate) fn hash_time(h: &mut StateHasher, t: Option<SimTime>) {
     match t {
         Some(t) => {
             h.write_u64(1);

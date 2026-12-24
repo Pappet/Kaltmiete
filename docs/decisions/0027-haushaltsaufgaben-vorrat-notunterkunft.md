@@ -482,6 +482,10 @@ Release-Test braucht 17 s für die Seeds 1–3, weil jeder Seed zweimal läuft.
 - **#54** setzt nur das Flag `broken`. `water` in `shelter_bath.stay` und
   `shelter_dorm.pass` ist eine Content-Änderung in `mini.ron`.
 - **`stove.cook_player`** fällt mit 4.1 weg. Erledigt mit Notiz 0050.
-- **2.9** muss die Tafel-Schwelle gegen die Miete prüfen.
+- **2.9** muss die Tafel-Schwelle gegen die Miete prüfen. *Nachtrag (Notiz 0031):*
+  geprüft, die Schwelle bleibt. Die Miete lässt 150 € je Mitglied in der Kasse, die
+  Schwelle liegt bei 50 €. Auch der zahlungsunfähige Mieter hatte nach dem
+  ersten Zahltag auf den Seeds 1–12 um Mitternacht mindestens 89,90 € und
+  holte danach nichts mehr bei der Tafel.
 - **Monitor:** Vorrat je Haushalt, Status der Haushaltsaufgabe, Bezieher,
   Tafel-Ausgaben und `home_lacking` werden noch nicht angezeigt.

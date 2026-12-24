@@ -231,6 +231,9 @@ pub struct ActiveInteraction {
     pub item: Option<ItemId>,
     pub started_at: SimTime,
     pub ends_at: SimTime,
+    /// Qualität einer aktiven Ausführung in Promille (`CompleteInteraction`);
+    /// ohne sie wird bei Bedarf gezogen.
+    pub quality: Option<u16>,
 }
 
 impl ActiveInteraction {
@@ -677,8 +680,12 @@ pub fn advance_interactions(world: &mut World) {
         let quality = interaction
             .as_ref()
             .filter(|i| applies_once && crate::craft::quality_drawn(i))
-            .and_then(|_| world.get_mut::<AgentRng>(agent_entity))
-            .map(|mut rng| (rng.0.next_u64() % 1001) as u16);
+            .and_then(|_| {
+                active.quality.or_else(|| {
+                    let mut rng = world.get_mut::<AgentRng>(agent_entity)?;
+                    Some((rng.0.next_u64() % 1001) as u16)
+                })
+            });
         let mut obj_state = world.get_mut::<ObjectState>(active.object_entity);
         if let (Some(interaction), Some(needs)) = (interaction.as_ref(), needs.as_mut()) {
             let state = obj_state.as_deref_mut().filter(|_| applies_once);
@@ -1421,6 +1428,7 @@ pub(crate) fn activate(
         item,
         started_at: now,
         ends_at,
+        quality: None,
     });
     world
         .resource_mut::<InteractionSchedule>()

@@ -217,13 +217,14 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
                         invalid(format!("unbekannter Warentyp `{good}`")),
                     );
                 }
-                // Der Spieler-Pfad startet Interaktionen ohne Task, also ohne
-                // `ReturnGoods`: Unbezahlte Ware bliebe beim Abbruch liegen.
-                if interaction.modes.iter().any(|m| *m != ExecutionMode::Npc) {
+                // Nehmen läuft automatisch; eine Spielform dafür gibt es nicht.
+                // Auf die Rückgabe achtet beim Spieler die Simulation (Notiz
+                // 0050), bei Bewohnern `ReturnGoods`.
+                if interaction.modes.contains(&ExecutionMode::PlayerActive) {
                     issues.push(
                         Rule::References,
                         INTERACTIONS,
-                        invalid("TakeGoods erlaubt keinen Spieler-Modus (nur `Npc`)".into()),
+                        invalid("TakeGoods erlaubt keinen Spieler-Modus `PlayerActive`".into()),
                     );
                 }
             }
@@ -275,14 +276,13 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
                         invalid(format!("TakeGoodsForPantry: unbekannter Warentyp `{good}`")),
                     );
                 }
-                // Wie `TakeGoods`: unbezahlte Ware nur in Tasks mit
-                // `ReturnGoods`, also ohne Spieler-Pfad (Notiz 0025).
-                if interaction.modes.iter().any(|m| *m != ExecutionMode::Npc) {
+                // Wie `TakeGoods`.
+                if interaction.modes.contains(&ExecutionMode::PlayerActive) {
                     issues.push(
                         Rule::References,
                         INTERACTIONS,
                         invalid(
-                            "TakeGoodsForPantry erlaubt keinen Spieler-Modus (nur `Npc`)".into(),
+                            "TakeGoodsForPantry erlaubt keinen Spieler-Modus `PlayerActive`".into(),
                         ),
                     );
                 }
@@ -586,17 +586,18 @@ mod tests {
         ));
     }
 
-    /// `TakeGoods`: bekannter Warentyp, nur `Npc`, keine Bedürfnis-Werbung.
+    /// `TakeGoods`: bekannter Warentyp, kein `PlayerActive`, keine Bedürfnis-Werbung.
     #[test]
-    fn take_goods_needs_known_good_npc_mode_and_no_need_advert() {
+    fn take_goods_needs_known_good_no_active_mode_and_no_need_advert() {
         let mut reg = fixture();
         interaction(&mut reg, "goods.take_bread").effects = vec![Effect::TakeGoods("brot".into())];
         only(&reg, "`goods.take_bread`: unbekannter Warentyp `brot`");
 
+        // Der Spieler nimmt Ware automatisch, aber nie als Spielform.
         let mut reg = fixture();
-        interaction(&mut reg, "goods.take_bread")
-            .modes
-            .push(ExecutionMode::PlayerAuto);
+        let take = interaction(&mut reg, "goods.take_bread");
+        assert!(take.modes.contains(&ExecutionMode::PlayerAuto));
+        take.modes.push(ExecutionMode::PlayerActive);
         only(&reg, "TakeGoods erlaubt keinen Spieler-Modus");
 
         let mut reg = fixture();

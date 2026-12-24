@@ -1206,15 +1206,16 @@ fn money_conservation_reports_day_and_amount() {
         )
     );
 
-    // Tag 8 ist der erste Zahltag: Löhne, Renten, Sozialleistung fließen;
-    // dazu wie an jedem Öffnungstag Laufkundschaft herein und Wareneinkauf
-    // an den Großhandel hinaus (#51).
+    // Tag 8 ist der erste Zahltag: Löhne, Renten, Sozialleistung und
+    // Wohnkostenanteil fließen; dazu wie an jedem Öffnungstag Laufkundschaft
+    // herein und Wareneinkauf an den Großhandel hinaus (#51).
     let day = &report.days[7];
     let payday = &day.money;
     for cat in [
         "lohn_pendeljob",
         "rente",
         "sozialleistung",
+        "wohnkostenanteil",
         "laufkundschaft",
     ] {
         assert!(payday.inflows[cat].is_positive(), "{cat}: {payday:?}");
@@ -1223,13 +1224,18 @@ fn money_conservation_reports_day_and_amount() {
     let walk_in = business("mini/bakery").walk_in_revenue + business("mini/kiosk").walk_in_revenue;
     let purchases = business("mini/bakery").purchase_cost + business("mini/kiosk").purchase_cost;
     assert_eq!(payday.inflows["laufkundschaft"], walk_in);
+    // Die Eigentümer führen 24 € Nebenkosten je Vertrag ab (#55).
+    let utilities = Money::from_euros(13 * 24);
     assert_eq!(
         payday.outflows,
-        BTreeMap::from([("grosshandel".to_owned(), purchases)])
+        BTreeMap::from([
+            ("grosshandel".to_owned(), purchases),
+            ("versorger".to_owned(), utilities),
+        ])
     );
     let before = &report.days[6].money;
     let net_in: Money = payday.inflows.values().sum();
-    assert_eq!(payday.total - before.total, net_in - purchases);
+    assert_eq!(payday.total - before.total, net_in - purchases - utilities);
     // Die Bäckerei zahlt zwei Bäckerlöhne und nimmt am selben Tag an der
     // Kasse (#49) und von der Laufkundschaft ein; sie kauft Zutaten (#51).
     let baker_wage = registry.roles["baker"].weekly_income();
@@ -1578,6 +1584,7 @@ fn staff_meal_at_own_workplace_counts_as_attendance() {
             &config(day + 1, Vec::new()),
             &registry,
             &residents,
+            &BTreeMap::new(),
             &tasks,
             0.9,
             &|id: AgentId| id.to_string(),
@@ -1681,8 +1688,10 @@ fn money_metrics_skip_households_that_moved_away() {
     let metrics = money_metrics(&before, &after, sim.world().resource::<Households>(), None);
     assert_eq!(metrics.household_min, start);
     assert_eq!(metrics.household_median, start);
-    // Das Restguthaben ging als Wegzug an die Außenwelt.
-    assert_eq!(metrics.outflows["wegzug"], start);
+    // Das Restguthaben ging mit der erstatteten Kaution (Issue #55) als Wegzug
+    // an die Außenwelt.
+    let deposit = Money::from_euros(288);
+    assert_eq!(metrics.outflows["wegzug"], start + deposit);
 }
 
 #[test]
@@ -2153,6 +2162,7 @@ fn composite_task_rows_follow_the_task() {
     let resident = Resident {
         role: None,
         duty_tags: vec!["hygiene".into()],
+        household: None,
         workplace: BTreeSet::new(),
     };
     let ev = |at: SimTime, task: &str, interaction: Option<&str>, kind: TaskEventKind| TaskEvent {
@@ -2254,6 +2264,7 @@ fn cooking_counts_one_meal() {
     let resident = Resident {
         role: None,
         duty_tags: Vec::new(),
+        household: None,
         workplace: BTreeSet::new(),
     };
     let ev = |at: SimTime, step: u16, interaction: Option<&str>, kind: TaskEventKind| TaskEvent {
@@ -4398,4 +4409,255 @@ fn validation_report_sorts_content_and_geometry_findings() {
     let raw_keys: Vec<_> = raw.iter().map(key).collect();
     assert_ne!(raw_keys, keys, "ohne Sortierung stünden die Befunde anders");
     assert_eq!(raw_keys.len(), keys.len());
+}
+
+/// Content, in dem schon an Tag 1 Miete fällig ist und die Mahnfristen je einen
+/// Tag kurz sind: Mahnung Tag 2, zweite Mahnung 3, Kündigung 4, Räumung 5.
+fn registry_with_early_rent() -> Registry {
+    let mut registry = registry();
+    registry.balance.money.wages.first_payment_week = 0;
+    let rent = &mut registry.balance.rent;
+    rent.reminder_after_days = 1;
+    rent.second_reminder_after_days = 2;
+    rent.termination_after_days = 3;
+    rent.eviction_after_days = 1;
+    registry
+}
+
+/// Issue #55: Zahlen alle, stehen am Zahltag 13 volle Mieten zu 168 € im Report,
+/// je Eigentümer mit Nebenkosten, dazu Leerstand, Kautionen und die zwei
+/// Haushalte mit Wohnkostenanteil.
+#[test]
+fn rent_metrics_in_csv() {
+    let registry = registry_with_early_rent();
+    let report = run(&config(1, vec![Expectation::RentOnTime]), &registry).unwrap();
+    assert_eq!(report.violations, Vec::new());
+    let r = &report.days[0].rent;
+    assert_eq!((r.charges, r.on_time, r.late), (13, 13, 0));
+    assert_eq!(r.arrears.len(), 13);
+    assert!(!r.arrears.contains_key("mini/a_flat_2"), "Spielerwohnung");
+    let csv = report.to_csv();
+    let rows: Vec<&str> = csv
+        .lines()
+        .skip_while(|l| !l.starts_with("1,miete_faellig"))
+        .filter(|l| !l.starts_with("1,rueckstand,") && !l.starts_with("1,mahnstufe,"))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "1,miete_faellig,,13",
+            "1,miete_puenktlich,,13",
+            "1,miete_verspaetet,,0",
+            "1,miete_gezahlt,,218400",
+            "1,mahnungen,,0",
+            "1,zweite_mahnungen,,0",
+            "1,kuendigungen,,0",
+            "1,raeumungen,,0",
+            "1,aufloesungen,,0",
+            "1,saeumnisgebuehren,,0",
+            "1,forderungsausfall,,0",
+            "1,miete_brutto,mini/landlord_a,84000",
+            "1,miete_brutto,mini/landlord_b,100800",
+            "1,miete_brutto,mini/landlord_c,33600",
+            "1,nebenkosten,mini/landlord_a,12000",
+            "1,nebenkosten,mini/landlord_b,14400",
+            "1,nebenkosten,mini/landlord_c,4800",
+            "1,leerstand,,1",
+            "1,kaution,,374400",
+            "1,wohnkostenanteil_bezieher,,2",
+        ]
+    );
+    for metric in ["rueckstand", "mahnstufe"] {
+        assert!(csv.contains(&format!("\n1,{metric},mini/a_flat_1,0\n")));
+    }
+}
+
+/// Issue #55: Über Rückstand, alle Mahnstufen, Räumungen und eine Auflösung
+/// ergeben die Tageswerte zusammen genau die Summen und Zähler der Verträge. Der
+/// Ereignispuffer ist dabei an jedem Messpunkt leer, die Kennzahlen lesen ihn
+/// also nicht.
+#[test]
+fn rent_metrics_match_counters() {
+    let mut registry = registry_with_early_rent();
+    // Ohne Guthaben und Wohnkostenanteil bleiben einige die Miete schuldig.
+    // Eine Kaution von einer Kaltmiete (144 €) deckt ihren Rückstand nicht.
+    registry.balance.rent.deposit_weeks = 1;
+    let money = &mut registry.balance.money;
+    money.start_balance.household = Money::ZERO;
+    money.social_benefit.housing_cap_per_household = Money::ZERO;
+    let days = 9;
+    let contracts_total = 13;
+    let dissolved = SimTime::at(1, 12, 0);
+    let mut end = None;
+    let report = run_with_hook(&config(days, Vec::new()), &registry, |sim| {
+        sim.drain_rent_events();
+        if sim.now() == dissolved {
+            let households = &sim.world().resource::<Households>().0;
+            let gone = households.values().find(|h| h.unit == "b_flat_1").unwrap();
+            for id in gone.members.clone() {
+                assert!(sim.despawn_agent(id));
+            }
+        }
+        if sim.now() == SimTime::at(days, 0, 0) {
+            end = Some((sim.contracts().clone(), sim.ledger().clone()));
+        }
+    })
+    .unwrap();
+    let (contracts, ledger) = end.unwrap();
+    let all = || contracts.active.values().chain(contracts.ended.values());
+    let days = || report.days.iter().map(|d| &d.rent);
+    let sum = |of: fn(&RentMetrics) -> u64| days().map(of).sum::<u64>();
+    let cents = |of: fn(&RentMetrics) -> Money| days().map(of).sum::<Money>();
+    let stats = |of: fn(&ContractStats) -> u32| all().map(|c| u64::from(of(&c.stats))).sum::<u64>();
+    let stat_cents = |of: fn(&ContractStats) -> Money| all().map(|c| of(&c.stats)).sum::<Money>();
+
+    let counters = &contracts.counters;
+    assert_eq!(sum(|r| r.charges), stats(|s| s.charges));
+    assert_eq!(sum(|r| r.on_time), stats(|s| s.on_time));
+    assert_eq!(sum(|r| r.late), stats(|s| s.late));
+    assert_eq!(sum(|r| r.reminders), counters.reminders);
+    assert_eq!(sum(|r| r.second_reminders), counters.second_reminders);
+    assert_eq!(sum(|r| r.terminations), counters.terminations);
+    assert_eq!(cents(|r| r.paid), stat_cents(|s| s.paid));
+    assert_eq!(cents(|r| r.fees), stat_cents(|s| s.fees));
+    assert_eq!(cents(|r| r.written_off), stat_cents(|s| s.written_off));
+    assert_eq!(
+        cents(|r| r.gross_by_owner.values().sum()),
+        cents(|r| r.paid)
+    );
+    let utilities = cents(|r| r.utilities_by_owner.values().sum());
+    assert_eq!(utilities, stat_cents(|s| s.utilities_paid));
+    assert_eq!(utilities, ledger.outflow(FlowCategory::Utilities));
+
+    // Jede Art von Ende und jede Stufe kam vor, am richtigen Tag.
+    let on = |of: fn(&RentMetrics) -> u64| -> Vec<u64> {
+        let hit = report.days.iter().filter(|d| of(&d.rent) > 0);
+        hit.map(|d| d.day).collect()
+    };
+    assert_eq!(on(|r| r.charges), [1, 8]);
+    assert_eq!(on(|r| r.reminders)[0], 2);
+    assert_eq!(on(|r| r.second_reminders)[0], 3);
+    assert_eq!(on(|r| r.terminations)[0], 4);
+    assert_eq!(on(|r| r.evictions)[0], 5);
+    assert_eq!(on(|r| r.dissolutions), [2]);
+    assert_eq!(sum(|r| r.dissolutions), 1);
+    let ended = contracts.ended.len() as u64;
+    assert_eq!(sum(|r| r.evictions) + 1, ended);
+    assert!(cents(|r| r.fees).is_positive());
+    assert!(cents(|r| r.written_off).is_positive());
+
+    // Bestände am letzten Tag: `c_flat_3` stand schon vorher leer.
+    let last = &report.days.last().unwrap().rent;
+    assert_eq!(last.vacant, 1 + ended);
+    let deposit = Money::from_euros(144);
+    assert_eq!(last.deposits, deposit.times(contracts_total - ended as u32));
+    assert_eq!(last.arrears.len(), contracts.active.len());
+    for c in contracts.active.values() {
+        assert_eq!(last.arrears[&c.unit.0], c.arrears);
+        assert_eq!(last.dunning[&c.unit.0], c.dunning.level());
+    }
+}
+
+/// Issue #55: Wer mitten im Lauf auszieht, fehlt danach nicht in der Schicht.
+/// Die Schichten davor zählen, die laufende bis zum Auszug. Das gilt für die
+/// Räumung wie für die Auflösung des Haushalts, auch ohne Mietereignisse.
+#[test]
+fn departed_resident_skips_attendance() {
+    let registry = registry();
+    let contract = city_sim::contract_id("mini", "a_flat_5");
+    let config = config(3, vec![Expectation::ShiftAttendance { min_share: 0.9 }]);
+    let (sim, _) = build_world(&config, &registry).unwrap();
+    let residents = residents_of(&sim, &registry);
+    let home = sim.contracts().active[&contract].tenant;
+    let baker = |r: &Resident| r.household == Some(home) && r.role.as_deref() == Some("baker");
+    let (&baker, _) = residents.iter().find(|(_, r)| baker(r)).unwrap();
+    // Die Schicht am Dienstag läuft von 05:00 bis 13:00.
+    for (cause, leaves) in [
+        (EndCause::Eviction, SimTime::at(1, 8, 0)),
+        (EndCause::Dissolved, SimTime::at(1, 10, 0)),
+    ] {
+        let mut contracts = Contracts::default();
+        let report = run_with_hook(&config, &registry, |sim| {
+            sim.drain_rent_events();
+            let first = sim.now() == SimTime::at(0, 0, SAMPLE_MINUTES);
+            if first && cause == EndCause::Eviction {
+                assert!(sim.force_eviction_for_test(contract, leaves));
+            }
+            if sim.now() == leaves && cause == EndCause::Dissolved {
+                let members = sim.world().resource::<Households>().0[&home]
+                    .members
+                    .clone();
+                assert!(members.into_iter().all(|id| sim.despawn_agent(id)));
+            }
+            contracts = sim.contracts().clone();
+        })
+        .unwrap();
+        assert_eq!(contracts.ended[&contract].ended, Some((leaves, cause)));
+        assert_eq!(report.violations, Vec::new(), "{cause:?}");
+
+        // Ohne einen einzigen Task fehlt der Bäcker nur an den Tagen, an denen er
+        // noch da war.
+        let mut missing = Vec::new();
+        check_attendance(
+            &config,
+            &registry,
+            &residents,
+            &departures(&contracts),
+            &[],
+            0.9,
+            &|id: AgentId| id.to_string(),
+            &|_| None,
+            &mut missing,
+        );
+        let label = Some(baker.to_string());
+        let missing = missing.iter().filter(|v| v.agent == label);
+        assert_eq!(missing.map(|v| v.day).collect::<Vec<_>>(), [1, 2]);
+    }
+}
+
+/// Issue #55: „Miete pünktlich“ nennt Wohnung, Betrag, Fälligkeit und Mahnstufe,
+/// einmal je Tag mit Rückstand. Eine zu teure Wohnung (2.000 € kalt) reicht dafür.
+/// Löst sich der Haushalt am Zahltag auf, zählt der Rückstand davor.
+#[test]
+fn rent_on_time_reports_contract_and_amount() {
+    let mut registry = registry_with_early_rent();
+    let mut def = registry.district("mini").unwrap().clone();
+    def.id = "mini_x".into();
+    let units = def.buildings.iter_mut().flat_map(|b| &mut b.units);
+    let flat = units.into_iter().find(|u| u.id == "b_flat_1").unwrap();
+    flat.rent = Some(Money::from_euros(2_000));
+    registry.insert_district(def).unwrap();
+    let contract = city_sim::contract_id("mini_x", "b_flat_1");
+    for dissolves in [false, true] {
+        let mut config = config(2, vec![Expectation::RentOnTime]);
+        config.districts = vec!["mini_x".into()];
+        let mut arrears = BTreeMap::new();
+        let report = run_with_hook(&config, &registry, |sim| {
+            let Some(c) = sim.contracts().active.get(&contract) else {
+                return;
+            };
+            arrears.insert(sim.now(), c.arrears);
+            if dissolves && sim.now() == SimTime::at(0, 12, 0) {
+                let members = sim.world().resource::<Households>().0[&c.tenant]
+                    .members
+                    .clone();
+                assert!(members.into_iter().all(|id| sim.despawn_agent(id)));
+            }
+        })
+        .unwrap();
+        let message = |day: u64, stage: u32| {
+            let owed = arrears[&SimTime::at(day - 1, 12, 0)];
+            assert!(owed.is_positive());
+            format!(
+                "Tag {day}, Regel „Miete pünktlich“: `mini_x/b_flat_1` hat {owed} Rückstand \
+                 seit Tag 1 08:00, Mahnstufe {stage}"
+            )
+        };
+        let mut expected = vec![message(1, 0)];
+        if !dissolves {
+            expected.push(message(2, 1));
+        }
+        let found: Vec<String> = report.violations.iter().map(ToString::to_string).collect();
+        assert_eq!(found, expected);
+    }
 }

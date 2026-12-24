@@ -42,15 +42,17 @@ use crate::needs::NeedModifiers;
 use crate::objects::{
     ActiveInteraction, InteractionSchedule, ObjectIndex, ObjectState, SmartObject,
 };
+use crate::player::PlayerActivity;
 use crate::population::{HouseholdMember, Households, Identity};
 use crate::queues::{QueueState, Queues};
+use crate::rent::{Contract, Contracts, RentCounters};
 use crate::reservations::{Reservation, Reservations};
 use crate::scheduler::{AgentIndex, AgentRng, LodLevel, SimLod, WakeCounter, WakeQueue, WakeStats};
 use crate::tasks::TaskPenalties;
 use crate::world::{Clock, Districts, SimWorld, WorldSeed};
 use bevy_ecs::prelude::*;
 use city_content::{Registry, StateValue};
-use city_core::{AgentId, ItemId, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, ContractId, ItemId, ObjectId, PlaceId, SimTime};
 use city_nav::NavBackend;
 use city_nav::geometry::NavGeometry;
 use rand_chacha::ChaCha8Rng;
@@ -90,6 +92,7 @@ pub struct SimState {
     ledger: Ledger,
     standing_orders: StandingOrders,
     benefits: BenefitStats,
+    contracts: SavedContracts,
     items: SavedItems,
     businesses: Businesses,
     defects: SavedDefects,
@@ -112,8 +115,8 @@ pub(crate) struct SavedItems {
 }
 
 /// [`Defects`] ohne den Index nach Objekt, dazu die Einheiten mit möglichem
-/// Melder. Sie und `unreported` folgen aus dem Stand beim Bevölkern bzw. beim
-/// Ausfall, nicht aus dem jetzigen.
+/// Melder. Sie und `unreported` stehen im Stand, obwohl beide dem Neubau aus dem
+/// Zustand gleichen (`maintenance::reporters_changed`).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedDefects {
@@ -124,6 +127,15 @@ struct SavedDefects {
     with_reporter: BTreeSet<UnitKey>,
     /// Defekte, die auf einen Melder warten.
     unreported: BTreeSet<DefectId>,
+}
+
+/// [`Contracts`] ohne Indizes.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedContracts {
+    active: BTreeMap<ContractId, Contract>,
+    ended: BTreeMap<ContractId, Contract>,
+    counters: RentCounters,
 }
 
 /// [`CraftJobs`] ohne Indizes, dazu Personal und Werkstatt aus dem
@@ -150,6 +162,7 @@ struct SavedAgent {
     wake_stats: WakeStats,
     personality: Personality,
     player: bool,
+    activity: Option<PlayerActivity>,
     role: Option<Role>,
     plans: Option<DayPlans>,
     location: Option<Location>,
@@ -226,6 +239,7 @@ fn saved_agent(world: &World, id: AgentId, entity: Entity) -> SavedAgent {
         wake_stats: copy(world, entity).expect(always),
         personality: copy(world, entity).expect(always),
         player: world.get::<PlayerControlled>(entity).is_some(),
+        activity: copy(world, entity),
         role: copy(world, entity),
         plans: copy(world, entity),
         location: copy(world, entity),
@@ -292,6 +306,21 @@ fn saved_defects(world: &World) -> SavedDefects {
             .map(|&nr| keys[nr as usize].clone())
             .collect(),
         unreported: unreported.into_values().flatten().collect(),
+    }
+}
+
+fn saved_contracts(world: &World) -> SavedContracts {
+    let Contracts {
+        active,
+        ended,
+        counters,
+        by_tenant: _,
+        by_unit: _,
+    } = world.resource::<Contracts>().clone();
+    SavedContracts {
+        active,
+        ended,
+        counters,
     }
 }
 
@@ -382,6 +411,7 @@ impl SimWorld {
             ledger: world.resource::<Ledger>().clone(),
             standing_orders: world.resource::<StandingOrders>().clone(),
             benefits: world.resource::<BenefitStats>().clone(),
+            contracts: saved_contracts(world),
             items: world.resource::<Items>().saved(),
             businesses: world.resource::<Businesses>().clone(),
             defects: saved_defects(world),
@@ -526,6 +556,7 @@ fn fill(
         ledger,
         standing_orders,
         benefits,
+        contracts,
         items,
         businesses,
         defects,
@@ -561,6 +592,7 @@ fn fill(
             ledger: &ledger,
             households: &households,
             units: &defects.with_reporter,
+            contracts: &contracts.active,
         },
     )?;
 
@@ -583,6 +615,7 @@ fn fill(
     world.insert_resource(ledger);
     world.insert_resource(standing_orders);
     world.insert_resource(benefits);
+    restore_contracts(world, contracts);
     world.insert_resource(Items::restored(items));
     world.insert_resource(businesses);
     world
@@ -610,6 +643,23 @@ fn fill(
         return Err(RestoreError::Corrupt(violations.join("; ")));
     }
     Ok(dropped)
+}
+
+fn restore_contracts(world: &mut World, saved: SavedContracts) {
+    let SavedContracts {
+        active,
+        ended,
+        counters,
+    } = saved;
+    let mut contracts = Contracts {
+        active,
+        ended,
+        counters,
+        by_tenant: BTreeMap::new(),
+        by_unit: BTreeMap::new(),
+    };
+    (contracts.by_tenant, contracts.by_unit) = contracts.rebuilt_indexes();
+    world.insert_resource(contracts);
 }
 
 fn restore_craft(world: &mut World, saved: SavedCraft) {
@@ -674,6 +724,7 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
         wake_stats,
         personality,
         player,
+        activity,
         role,
         plans,
         location,
@@ -724,6 +775,7 @@ fn restore_agent(world: &mut World, seed: u64, saved: SavedAgent) {
         capacity,
     ));
     put(&mut entity, player.then_some(PlayerControlled));
+    put(&mut entity, activity);
     put(&mut entity, role);
     put(&mut entity, plans);
     put(&mut entity, location);

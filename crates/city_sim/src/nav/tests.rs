@@ -2435,3 +2435,138 @@ fn zufaellige_stoerungen() {
 
 /// Zuweisung der Stufen aus Fokus und Zeitfaktor (Issue #120).
 mod lod;
+
+/// Räumung um 08:00 mit Körpern in LOD 0 (Issue #55): Ein Mitglied ist daheim,
+/// eines mitten auf der Kante zur Bäckerei, eines dort im Joint mit dem Bäcker.
+/// `FullCount` sinkt genau um die Entfernten, der Bäcker behält Körper und
+/// Stufe, und die Simulation gleicht der ohne Körper.
+#[test]
+fn move_out_with_bodies() {
+    use crate::population::{Household, HouseholdMember, Households, contract_id};
+    let household = city_core::HouseholdId(1);
+    let (home, walker, buyer) = (ID, AgentId(2), AgentId(3));
+    let members = [home, walker, buyer];
+    let eight = SimTime::at(0, 8, 0);
+    let count = |sim: &SimWorld| sim.world().resource::<FullCount>().0 as usize;
+
+    // Wer von Anfang an einen Körper hat; Hashes ohne LOD 0 je Minute.
+    let run = |full: &[AgentId]| {
+        let (mut sim, entity, p) = fixture(StraightBackend::default(), |_, _| ());
+        let baker = spawn_baker(&mut sim, p.bakery);
+        let mut entities = vec![entity];
+        for (id, at) in [(walker, p.living), (buyer, p.bakery)] {
+            let other = sim.spawn_agent(id);
+            let known = home_known(&sim);
+            sim.place_agent(other, at, known);
+            set_needs(&mut sim, other, &[]);
+            quiet(&mut sim, id, other);
+            entities.push(other);
+        }
+        let mut reg = registry();
+        reg.load_tasks_str(TASKS).unwrap();
+        let terms = crate::rent::contract_terms(&reg, "ai_test", "apt_1").unwrap();
+        let world = sim.world_mut();
+        for &member in &entities {
+            world.entity_mut(member).insert(HouseholdMember(household));
+        }
+        let flat = Household {
+            id: household,
+            district: "ai_test".into(),
+            unit: "apt_1".into(),
+            home: p.living,
+            members: members.to_vec(),
+        };
+        world.resource_mut::<Households>().0.insert(household, flat);
+        let mut ledger = world.resource_mut::<crate::economy::Ledger>();
+        for account in [
+            crate::economy::AccountId::Household(household),
+            terms.landlord.clone(),
+        ] {
+            ledger
+                .open_account(account, city_core::Money::from_euros(50), false)
+                .unwrap();
+        }
+        let now = sim.now();
+        crate::rent::open_contract(sim.world_mut(), terms, household, false, now).unwrap();
+        let contract = contract_id("ai_test", "apt_1");
+        assert!(sim.force_eviction_for_test(contract, eight));
+        for &id in full {
+            sim.set_full_for_test(id).unwrap();
+        }
+
+        sim.run_until(SimTime(eight.ticks() - 20), true);
+        let counter = Binding::Object(object_id("ai_test", "counter"));
+        // Der Weg führt an die Warteschlange, die Theke gehört den beiden anderen.
+        let shop = Binding::Place(p.bakery);
+        let agent = (walker, entities[1]);
+        let outcome = begin_task_as(&mut sim, agent, STAND_IN_LINE, "shop", shop);
+        assert!(matches!(outcome, BeginOutcome::Travelling { .. }));
+        for agent in [(buyer, entities[2]), (BAKER, baker)] {
+            let _ = begin_task_as(&mut sim, agent, HANDOVER, OBJECT_BINDING, counter);
+        }
+        sim.run_until(eight, true);
+
+        // Unmittelbar vor dem Takt.
+        let joints = sim.world().resource::<crate::joint::Joints>();
+        let (_, joint) = joints.of_agent(BAKER).expect("an der Theke");
+        assert!(joint.ends_at.is_some() && joint.agents().contains(&buyer));
+        let on_edge = sim
+            .world()
+            .get::<CurrentTask>(entities[1])
+            .is_some_and(CurrentTask::is_travelling);
+        assert!(on_edge);
+        assert_eq!(count(&sim), full.len());
+        if full.contains(&walker) {
+            let body = sim.body(walker).unwrap();
+            let leg = body.leg.as_ref().expect("unterwegs");
+            assert!(leg.depart < eight && eight < leg.arrive);
+            assert!(leg.points_mm.iter().all(|&point| point != body.pos_mm));
+        }
+
+        let mut hashes = Vec::new();
+        for at in [
+            eight + 1,
+            eight + 2,
+            SimTime::at(0, 8, 1),
+            SimTime::at(0, 9, 0),
+        ] {
+            sim.run_until(at, true);
+            hashes.push(sim.state_hash_masked());
+            assert_moved_out(&mut sim, household, &members);
+            let left = full.iter().filter(|id| !members.contains(id)).count();
+            assert_eq!(count(&sim), left);
+            let full_baker = full.contains(&BAKER);
+            assert_eq!(sim.body(BAKER).is_some(), full_baker);
+            let level = sim.lod_level(BAKER).unwrap();
+            assert_eq!(level == LodLevel::Full, full_baker);
+        }
+        let aborts: Vec<_> = sim
+            .drain_task_events()
+            .into_iter()
+            .filter_map(|e| match e.kind {
+                TaskEventKind::Aborted(reason) => Some((e.agent, reason)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            aborts,
+            [
+                (walker, AbortReason::MovedOut),
+                (buyer, AbortReason::MovedOut),
+                (BAKER, AbortReason::PartnerMissing)
+            ]
+        );
+        (sim, hashes)
+    };
+
+    let (_, plain) = run(&[]);
+    let (_, all) = run(&[home, walker, buyer, BAKER]);
+    assert_eq!(all, plain);
+    // Ohne den Bäcker bleibt kein Körper übrig: Der Lauf springt wieder.
+    let (mut sim, gone) = run(&members);
+    assert_eq!(gone, plain);
+    let (from, runs) = (sim.now(), sim.schedule_runs());
+    sim.run_until(from + SimTime::TICKS_PER_HOUR, true);
+    let runs = sim.schedule_runs() - runs;
+    assert!(runs < 200, "{runs} Takte in einer Stunde");
+}

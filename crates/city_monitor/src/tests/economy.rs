@@ -507,6 +507,9 @@ fn every_account_is_listed_once() {
     let before = row(&sim, &history);
     assert_eq!((&before.home, before.members), (&home, members));
     assert!(before.balance.is_positive());
+    // Ohne Rückstand kommt die Kaution zurück und zieht mit weg.
+    let deposit = sim.contracts().of_tenant(household.id).unwrap().deposit;
+    assert!(deposit.is_positive());
 
     for id in &household.members {
         assert!(sim.despawn_agent(*id));
@@ -519,7 +522,7 @@ fn every_account_is_listed_once() {
     assert_eq!(after.change, before.change - before.balance);
     let view = economy_view(&sim, &registry, &history, Scope::Day(0));
     let moved = by_category(&view.flows)[&(Direction::Outflow, "Wegzug".into())];
-    assert_eq!((moved.amount, moved.count), (before.balance, 1));
+    assert_eq!((moved.amount, moved.count), (before.balance + deposit, 1));
 }
 
 fn assert_complete(view: &EconomyView, ledger: &Ledger) {
@@ -579,7 +582,15 @@ fn groups_and_shares_match_the_tables() {
         let mut view = economy_view(&sim, &registry, &history, scope);
         let groups = view.groups();
         let names: Vec<_> = groups.iter().map(|g| g.name).collect();
-        assert_eq!(names, ["Haushalte", "Betriebe", "Eigentümer"]);
+        assert_eq!(
+            names,
+            ["Haushalte", "Betriebe", "Eigentümer", "übrige Konten"]
+        );
+        // Ohne eigene Tabelle sind bisher die Kautionskonten.
+        let deposits: Money = sim.contracts().active.values().map(|c| c.deposit).sum();
+        let other = &groups[3];
+        assert_eq!(other.accounts, sim.contracts().active.len());
+        assert_eq!((other.balance, other.change), (deposits, Money::ZERO));
         assert_eq!(groups[0].accounts, view.households.len());
         let sum = |read: fn(&GroupRow) -> Money| groups.iter().map(read).sum::<Money>();
         assert_eq!(sum(|g| g.balance), view.total);
@@ -597,9 +608,12 @@ fn groups_and_shares_match_the_tables() {
             balance: cents(7),
             change: cents(-3),
         });
-        let other = view.groups().pop().unwrap();
-        assert_eq!((other.name, other.accounts), ("übrige Konten", 1));
-        assert_eq!((other.balance, other.change), (cents(7), cents(-3)));
+        let more = view.groups().pop().unwrap();
+        assert_eq!((more.name, more.accounts), (other.name, other.accounts + 1));
+        assert_eq!(
+            (more.balance, more.change),
+            (deposits + cents(7), cents(-3))
+        );
     }
     assert_eq!(signed(cents(1_250)), "+12,50 €");
     assert_eq!(signed(cents(-1_250)), "-12,50 €");

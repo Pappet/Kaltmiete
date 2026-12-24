@@ -102,6 +102,7 @@ pub(super) fn score_loose_items(
                     abort_penalty: view.abort_penalty(&interaction.id),
                     event_bonus: 0.0,
                     event: None,
+                    free_at: None,
                 },
             );
             if scored.total.is_finite() && has_occasion(&scored, &interaction.advertises) {

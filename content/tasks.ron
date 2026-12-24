@@ -254,6 +254,20 @@ TasksFile(
             ],
             max_duration: Minutes(45),
         ),
+        // An der Kasse anstehen und bezahlen (Notiz 0050): So bezahlt der Spieler,
+        // wenn er `checkout.pay` wählt. Bewohner haben die Schritte in ihren
+        // Einkaufs-Tasks.
+        Task(
+            id: "shop.checkout",
+            name: "Anstehen und bezahlen (Baustein)",
+            inputs: ["shop"],
+            allowed_in: ["shop"],
+            steps: [
+                Queue(at: "$shop", serves: "checkout.pay", bind: "counter"),
+                Interact(id: "checkout.pay", at: "$counter"),
+            ],
+            max_duration: Minutes(45),
+        ),
         // Laden verlassen (Issue #51, Randfall-Regel 1): Die Simulation
         // startet den Task beim Namen, wenn ein Laden für Anwesende
         // geschlossen hat (Kundschaft ohne Schlange und ohne Kasse); `exit`

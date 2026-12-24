@@ -6,22 +6,27 @@
 //! Hier steht nur, was der Spieler zusätzlich braucht: Er muss im Raum des Objekts
 //! stehen, und er bekommt auf jede Wahl eine Antwort.
 
-use super::place_of;
+use super::{PlayerActivity, place_of, shop};
 use crate::ai::{PlaceIndex, agent_access, agent_is_staff_at};
 use crate::components::{Agent, PlayerControlled};
 use crate::execution::{
-    AbortReason, BeginOutcome, CurrentTask, TaskChoice, TaskEventKind, abort_task, begin_task,
+    AbortReason, BeginOutcome, CurrentTask, TaskChoice, TaskEventKind, TaskPhase, abort_task,
+    begin_task, reschedule_interaction_end,
 };
+use crate::goods::ReturnCause;
 use crate::intents::{PlayerCommand, SimInputs};
+use crate::joint::Joints;
 use crate::objects::{
-    InteractionContext, InteractionError, ObjectCatalog, ObjectIndex, SmartObject, check_start,
+    ActiveInteraction, InteractionContext, InteractionError, InteractionSchedule, ObjectCatalog,
+    ObjectIndex, SmartObject, check_start,
 };
+use crate::queues::Queues;
 use crate::scheduler::AgentIndex;
 use crate::tasks::{Binding, OBJECT_BINDING, StepTarget};
 use crate::world::{Clock, SimWorld};
 use bevy_ecs::prelude::*;
 use city_content::{AccessContext, AccessPurpose, ExecutionMode};
-use city_core::{AgentId, ObjectId, SimTime};
+use city_core::{AgentId, Money, ObjectId, SimTime};
 use std::collections::{BTreeMap, VecDeque};
 
 /// Höchstzahl gepufferter [`PlayerEvent`]s; ältere fallen heraus.
@@ -45,6 +50,19 @@ pub enum PlayerEventKind {
     Rejected(InteractionError),
     Finished,
     Aborted(AbortReason),
+    /// In der Schlange, vor ihm stehen `ahead`. Danach folgt `Started` oder
+    /// `Aborted`.
+    Queued {
+        ahead: u16,
+    },
+    /// Unbezahlte Ware ging zurück in ihre Auslage. Bei einem Abbruch nennt
+    /// `PlayerEvent::object`, was abbrach (auch die Schlange). Kommt sie für sich,
+    /// nennt es die Auslage, und `PlayerEvent::interaction` ist leer.
+    GoodsReturned {
+        good: String,
+        qty: u32,
+        reason: AbortReason,
+    },
 }
 
 /// Antwort an den Spieler (Anzeige, Protokoll).
@@ -62,7 +80,7 @@ pub struct PlayerEvent {
 pub struct PlayerEvents(VecDeque<PlayerEvent>);
 
 impl PlayerEvents {
-    fn push(&mut self, event: PlayerEvent) {
+    pub(super) fn push(&mut self, event: PlayerEvent) {
         if self.0.len() == EVENT_CAPACITY {
             self.0.pop_front();
         }
@@ -74,6 +92,11 @@ impl PlayerEvents {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerOption {
     pub interaction: String,
+    /// Was sie kostet: beim Nehmen der Preis des Stücks, an der Kasse der aller
+    /// getragenen Ware des Betriebs.
+    pub price: Money,
+    /// Kürzeste und längste Dauer in Ticks, ohne Warten.
+    pub ticks: (u64, u64),
     /// Warum sie gerade nicht geht; `None`, wenn sie geht.
     pub blocked: Option<InteractionError>,
 }
@@ -109,15 +132,13 @@ impl SimWorld {
         object_type
             .interactions
             .iter()
-            .filter(|id| {
-                catalog
-                    .interactions
-                    .get(*id)
-                    .is_some_and(|i| i.modes.contains(&ExecutionMode::PlayerAuto))
-            })
-            .map(|id| PlayerOption {
-                interaction: id.clone(),
-                blocked: check(world, player, object, id).err(),
+            .filter_map(|id| catalog.interactions.get(id))
+            .filter(|i| i.modes.contains(&ExecutionMode::PlayerAuto))
+            .map(|i| PlayerOption {
+                interaction: i.id.clone(),
+                price: shop::price(world, player, object, i),
+                ticks: (i.duration.min_ticks(), i.duration.max_ticks()),
+                blocked: check(world, player, object, &i.id).err(),
             })
             .collect()
     }
@@ -132,13 +153,27 @@ pub(crate) fn auto_mode(world: &World, entity: Entity) -> ExecutionMode {
     }
 }
 
-/// Darf der Spieler `interaction` an `object` jetzt beginnen? Liefert das Ziel.
+/// [`auto_mode`] nach ID.
+pub(crate) fn auto_mode_of(world: &World, agent: AgentId) -> ExecutionMode {
+    let index = &world.resource::<AgentIndex>().0;
+    index
+        .get(&agent)
+        .map_or(ExecutionMode::Npc, |&e| auto_mode(world, e))
+}
+
+/// Ist das der Spieler-Agent?
+pub(crate) fn is_player(world: &World, entity: Entity) -> bool {
+    world.get::<PlayerControlled>(entity).is_some()
+}
+
+/// Darf der Spieler `interaction` an `object` jetzt beginnen? Liefert den Task.
+/// Wo eine Schlange davor steht, ist das der Task mit dem Anstehen.
 fn check(
     world: &World,
     player: Entity,
     object: ObjectId,
     interaction: &str,
-) -> Result<StepTarget, InteractionError> {
+) -> Result<TaskChoice, InteractionError> {
     let index = &world.resource::<ObjectIndex>().0;
     let &object_entity = index.get(&object).ok_or(InteractionError::ObjectNotFound)?;
     let place = world
@@ -148,6 +183,11 @@ fn check(
     // Die Simulation schickt den Spieler nirgends hin.
     if place_of(world, player) != Some(place) {
         return Err(InteractionError::OutOfReach);
+    }
+    // Auch in der Schlange ist er beschäftigt.
+    if world.get::<CurrentTask>(player).is_some() {
+        let id = world.get::<Agent>(player).map(|a| a.id);
+        return Err(id.map_or(InteractionError::AgentNotFound, InteractionError::AgentBusy));
     }
     // Neues beginnen, wie in der Aktionswahl der Bewohner (`ai::score_agent`).
     let access = AccessContext {
@@ -162,13 +202,22 @@ fn check(
             agent_is_staff_at(world, player, place),
         )
     };
-    let slot = check_start(world, player, object_entity, interaction, ctx)?;
-    Ok(StepTarget {
+    let started = check_start(world, player, object_entity, interaction, ctx);
+    if let Some(queued) = shop::queued_task(world, player, (object, place), interaction, &started)?
+    {
+        return Ok(queued);
+    }
+    let target = StepTarget {
         object_id: object,
         object_entity,
         interaction_id: interaction.to_owned(),
-        slot,
+        slot: started?,
         item: None,
+    };
+    Ok(TaskChoice {
+        task_id: interaction.to_owned(),
+        bindings: BTreeMap::from([(OBJECT_BINDING.to_owned(), Binding::Object(object))]),
+        first_target: Some(target),
     })
 }
 
@@ -186,42 +235,98 @@ pub(crate) fn act(world: &mut World) {
         .get::<CurrentTask>(player)
         .is_some_and(|task| place_of(world, player) != Some(task.place));
     if left {
-        abort(world, id, player);
-    }
-    if world.resource::<SimInputs>().pending_choices.is_empty() {
-        return;
+        abort(world, id, player, AbortReason::PlayerAborted);
     }
     let commands = std::mem::take(&mut world.resource_mut::<SimInputs>().pending_choices);
+    let now = world.resource::<Clock>().now;
+    if !commands.is_empty()
+        && let Some(mut activity) = world.get_mut::<PlayerActivity>(player)
+    {
+        activity.last = now;
+    }
     for command in commands {
         match command {
-            PlayerCommand::Abort => abort(world, id, player),
+            PlayerCommand::Abort => {
+                abort(world, id, player, AbortReason::PlayerAborted);
+                // Auch ohne laufenden Task: Was er trägt, geht zurück.
+                shop::return_goods(world, id, AbortReason::PlayerAborted);
+            }
+            PlayerCommand::Complete { quality, elapsed } => {
+                complete(world, id, player, quality, elapsed);
+            }
             PlayerCommand::Choose {
                 object,
                 interaction,
             } => choose(world, id, player, object, interaction),
         }
     }
+    shop::enforce(world, id, player);
 }
 
-fn abort(world: &mut World, id: AgentId, player: Entity) {
+pub(super) fn abort(world: &mut World, id: AgentId, player: Entity, reason: AbortReason) {
     if let Some(task) = world.get::<CurrentTask>(player).cloned() {
-        abort_task(world, id, player, &task, AbortReason::PlayerAborted);
+        abort_task(world, id, player, &task, reason);
+    }
+}
+
+/// Der Spieler ist mit einer aktiv ausgeführten Interaktion fertig: Sie endet nach
+/// `elapsed` Ticks in den Dauergrenzen des Vertrags, frühestens im nächsten Tick,
+/// mit Qualität `quality` in Promille. Mit Mitakteuren endet sie höchstens früher
+/// als vorgesehen, denn deren Grenzen (Feierabend) gelten weiter. Ohne laufende
+/// Interaktion, die `PlayerActive` erlaubt, passiert nichts.
+fn complete(world: &mut World, id: AgentId, player: Entity, quality: u16, elapsed: u64) {
+    let now = world.resource::<Clock>().now;
+    let Some(active) = world.get::<ActiveInteraction>(player).cloned() else {
+        return;
+    };
+    let interactions = &world.resource::<ObjectCatalog>().interactions;
+    let Some(range) = interactions
+        .get(&active.interaction_id)
+        .filter(|i| i.modes.contains(&ExecutionMode::PlayerActive))
+        .map(|i| (i.duration.min_ticks(), i.duration.max_ticks()))
+    else {
+        return;
+    };
+    let mut ends_at = (active.started_at + elapsed.clamp(range.0, range.1)).max(now + 1);
+    let joint = world
+        .resource::<Joints>()
+        .of_agent(id)
+        .map(|(key, joint)| (key.clone(), joint.agents()));
+    let members = match joint {
+        Some((key, members)) => {
+            ends_at = ends_at.min(active.ends_at);
+            world.resource_mut::<Joints>().set_ends_at(&key, ends_at);
+            members
+        }
+        None => vec![id],
+    };
+    for member in members {
+        let Some(&entity) = world.resource::<AgentIndex>().0.get(&member) else {
+            continue;
+        };
+        if let Some(mut active) = world.get_mut::<ActiveInteraction>(entity) {
+            active.ends_at = ends_at;
+            if member == id {
+                active.quality = Some(quality);
+            }
+        }
+        world
+            .resource_mut::<InteractionSchedule>()
+            .record(member, ends_at);
+        reschedule_interaction_end(world, member, entity, ends_at);
     }
 }
 
 fn choose(world: &mut World, id: AgentId, player: Entity, object: ObjectId, interaction: String) {
     let rejected = match check(world, player, object, &interaction) {
         Err(error) => error,
-        Ok(target) => {
-            let choice = TaskChoice {
-                task_id: interaction.clone(),
-                bindings: BTreeMap::from([(OBJECT_BINDING.to_owned(), Binding::Object(object))]),
-                first_target: Some(target),
-            };
+        Ok(choice) => {
             let access = agent_access(world, player);
             match begin_task(world, id, player, choice, &access) {
                 // Die Antwort kam mit dem Task-Ereignis (`note_task_event`).
-                BeginOutcome::Interacting { .. } | BeginOutcome::AwaitingPartners { .. } => return,
+                BeginOutcome::Interacting { .. }
+                | BeginOutcome::AwaitingPartners { .. }
+                | BeginOutcome::Queued { .. } => return,
                 _ => {
                     debug_assert!(false, "`{interaction}` nach bestandener Prüfung abgelehnt");
                     InteractionError::ObjectNotFound
@@ -253,6 +358,17 @@ pub(crate) fn note_task_event(
         }
         TaskEventKind::Finished => PlayerEventKind::Finished,
         TaskEventKind::Aborted(reason) => PlayerEventKind::Aborted(*reason),
+        TaskEventKind::QueueJoined { position, .. } => PlayerEventKind::Queued { ahead: *position },
+        TaskEventKind::GoodsReturned {
+            good,
+            qty,
+            cause: ReturnCause::Aborted(reason),
+            ..
+        } => PlayerEventKind::GoodsReturned {
+            good: good.clone(),
+            qty: *qty,
+            reason: *reason,
+        },
         _ => return,
     };
     let is_player = world
@@ -260,13 +376,22 @@ pub(crate) fn note_task_event(
         .0
         .get(&agent)
         .is_some_and(|&e| world.get::<PlayerControlled>(e).is_some());
-    let Some(target) = task.target.as_ref().filter(|_| is_player) else {
+    if !is_player {
         return;
+    }
+    let (object, interaction) = match (&task.target, &task.phase) {
+        (Some(target), _) => (target.object_id, target.interaction_id.clone()),
+        // In der Schlange: sie selbst und was sie bedient.
+        (None, TaskPhase::Queued { queue, .. }) => {
+            let serves = world.resource::<Queues>().serves(*queue);
+            (*queue, serves.unwrap_or(&task.task_id).to_owned())
+        }
+        (None, _) => return,
     };
     let event = PlayerEvent {
         at: world.resource::<Clock>().now,
-        object: target.object_id,
-        interaction: target.interaction_id.clone(),
+        object,
+        interaction,
         kind,
     };
     world.resource_mut::<PlayerEvents>().push(event);

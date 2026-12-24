@@ -397,7 +397,8 @@ schneller. #58 misst das nach und entscheidet über gestreute Startwerte
   `craft.job` keinen solchen Task.
 - `UnitIndex.with_reporter` ist ein Schnappschuss vom Start und bleibt nach
   einem Auszug stehen. Das kostet nur einen Prüfschritt; `report_on_pick`
-  prüft live.
+  prüft live. *Nachtrag:* erledigt mit #55 (Notiz 0031). Jeder entfernte Agent
+  baut den Index neu (`maintenance::reporters_changed`).
 - Die Wache in `apply_pick` (Haken nur bei laufendem Start) und die Prüfung
   `underway` in `requeue_aborted` hat kein Test rot bekommen.
 - Der Release-Pfad der Invariante
@@ -466,9 +467,8 @@ danach nicht wiederholt.
   auch nachts oder sonntags: 24-mal in den 36 Läufen von `maengel_14_tage`,
   172-mal in den 72 gebrauchten (im Mittel alle 23 Tage). Vorher kam das nicht
   vor. Der Arbeitsplatz ist auch in der Freizeit Kandidatenort (`ai.rs`), und
-  belegte Objekte zu Hause fallen heraus, statt dass er kurz wartet. Das
-  braucht eine Änderung der Aktionswahl und bleibt hier offen; verwandt ist
-  #190.
+  belegte Objekte zu Hause fallen heraus, statt dass er kurz wartet. Behoben
+  mit #190, siehe Nachtrag unten.
 - `maengel_7_tage`, `maengel_14_tage`, `heizung_reparatur` und `mini_7_tage`
   erfüllen auf den Seeds 1–36 alle Erwartungen, vorher und nachher.
 - In den gebrauchten Läufen bleiben andere Verstöße, vor allem Hunger. Beim
@@ -478,3 +478,30 @@ danach nicht wiederholt.
 
 Tests: `craftsman_does_not_go_home_to_drink_on_duty` (`city_headless`) und
 `craftsman_on_duty_uses_the_workshop_faucet_and_toilet` (`city_sim`).
+
+## Nachtrag: Keine Freizeitfahrten zur Werkstatt mehr (Issue #190, 2026-12-24)
+
+**Vorläufig, Frage an Peter.** Ist zu Hause Hahn oder Toilette belegt, wartet der
+Handwerker, wenn er in der Werkstatt nicht früher am Ziel wäre. Die Regel gilt
+für alle Bewohner und steht in Notiz 0022 (Nachtrag zu #190). Bei einem kaputten
+oder länger belegten Hahn bleibt die Werkstatt eine Möglichkeit.
+
+Gemessen gegen main 269799c:
+
+| Freizeitfahrten | vorher | nachher |
+| --- | ---: | ---: |
+| „Gebraucht 1–4“, 72 Läufe über 56 Tage | 165 | 0 |
+| `mini`, 56 Tage, Seeds 1–216 | 583 | 0 |
+| `maengel_7_tage` und `maengel_14_tage`, Seeds 1–36 | 30 | 0 |
+
+Heimfahrten in der Schicht bleiben bei 0. Empfehlung: Regel behalten.
+
+Test: `craftsman_waits_at_home_instead_of_driving_to_the_workshop`.
+
+## Nachtrag: Miete (Issue #55, 2026-12-24)
+
+- Die Eigentümer nehmen seit Notiz 0031 Miete ein und führen Nebenkosten ab. In `mini`
+  bleiben ihnen zusammen 1872 € je Woche; Reparaturen zahlen sie nicht mehr nur aus
+  dem Startguthaben.
+- Ein Auszug storniert Aufträge, die der Haushalt selbst erteilt hat. Ein Mangel in der
+  leeren Wohnung bleibt offen; war er noch nicht gemeldet, meldet ihn niemand mehr.

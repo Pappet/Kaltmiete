@@ -1572,6 +1572,48 @@ fn orderer_moves_away_cancels_job() {
     }
 }
 
+/// Zieht der Haushalt der Auftraggeberin aus (Issue #55), storniert der Abbruch
+/// ihres Tasks den Auftrag: Die Anfahrt zahlt noch die Kasse, der Handwerker
+/// kehrt um, und der Defekt bleibt offen.
+#[test]
+fn move_out_cancels_own_repair_order() {
+    let mut sim = foreign_flat_world(1);
+    sim.run_until(SimTime::at(0, 8, 0), true);
+    let (agent, id) = ordered_by_retiree(&mut sim, "test.order_faucet");
+    let crafts = craftsman(&sim);
+    run_checked(&mut sim, SimTime::at(0, 12, 0), |s| {
+        matches!(status(s, id), Some(JobStatus::Underway { .. }))
+    });
+    sim.drain_task_events();
+    let AccountId::Household(household) = household_of(&sim, agent) else {
+        panic!("Haushaltskasse erwartet");
+    };
+    let members = sim.world().resource::<crate::population::Households>().0[&household]
+        .members
+        .clone();
+    let now = sim.now();
+    let cause = crate::rent::EndCause::Eviction;
+    crate::rent::move_out(sim.world_mut(), household, cause, now);
+    let kinds: Vec<_> = sim.drain_task_events();
+    let aborted = |id, reason| {
+        kinds
+            .iter()
+            .any(|e| e.agent == id && e.kind == crate::execution::TaskEventKind::Aborted(reason))
+    };
+    assert!(aborted(agent, AbortReason::MovedOut));
+    assert!(aborted(crafts, AbortReason::OrderCancelled), "{kinds:?}");
+    crate::test_support::assert_moved_out(&mut sim, household, &members);
+    let jobs = sim.craft_jobs();
+    assert!(jobs.active.is_empty(), "{jobs:?}");
+    assert_eq!((jobs.counters.cancelled, jobs.counters.call_outs), (1, 1));
+    assert_eq!(
+        job_bookings(&sim, id),
+        [(BookingPurpose::CallOut { job: id }, Money::from_euros(35))]
+    );
+    let defect = sim.defects().open_at(FAUCET).expect("Defekt bleibt");
+    assert_eq!(defect.job, None);
+}
+
 /// 13.2 `order_estimate_uses_quote_not_timeout` (7.1): Die Schätzung des
 /// Tasks mit `Order` wartet bis zur gemeldeten Fertigstellung, nicht das
 /// Zeitlimit von 72 h; ohne `Order` (Gegenprobe) läuft das volle Limit. Der

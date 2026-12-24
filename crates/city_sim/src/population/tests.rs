@@ -1192,10 +1192,12 @@ fn housed_residents_never_use_the_shelter() {
                     continue;
                 }
                 starts += 1;
-                // Ohne Objekt (`shop.leave`, Issue #51: nur ein Weg zum
-                // Ausgang des Ladens) nutzt niemand die Notunterkunft.
+                // Ohne Objekt nutzt niemand die Notunterkunft: `shop.leave`
+                // (Issue #51) ist nur ein Weg zum Ausgang des Ladens,
+                // `pantry.put_away` beginnt mit dem Weg nach Hause.
                 let Some(object) = ev.object_id else {
-                    assert_eq!(ev.task_id, city_content::SHOP_LEAVE_TASK, "{ev:?}");
+                    let walks = [city_content::SHOP_LEAVE_TASK, "pantry.put_away"];
+                    assert!(walks.contains(&ev.task_id.as_str()), "{ev:?}");
                     continue;
                 };
                 let world = sim.world();

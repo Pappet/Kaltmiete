@@ -1,0 +1,1087 @@
+//! Mietverträge (Umsetzungsplan 2.9, Issue #55; Projektplan „Mietverträge“
+//! und „Mahnwesen und Zahlungsunfähigkeit von Mietern“).
+//!
+//! Jeder NPC-Haushalt in einem Gebäude mit Eigentümerkonto hat einen Vertrag
+//! ([`Contract`]) mit eigenem Kautionskonto ([`AccountId::RentDeposit`]).
+//! Keinen Vertrag haben die Spielerwohnung, leere Wohnungen, Läden und
+//! Gebäude der Stadt. Ein Haushalt ohne Vertrag zahlt keine Miete.
+//!
+//! Angelegt wird ein Vertrag in zwei Schritten: [`contract_terms`] rechnet die
+//! Bedingungen aus dem Content, [`open_contract`] prüft und legt an. Beim
+//! Bevölkern ruft `SimWorld::populate_district` beide auf.
+//!
+//! Gezahlt wird in [`rent_tick`], montags 08:00 nach den Löhnen: der Mieter
+//! zahlt die Bruttomiete an den Eigentümer, aber nur, was ihm über den
+//! Grundbedarf-Rest (`rent.keep_per_member`) hinaus bleibt. Der Rest wird
+//! Rückstand, den er täglich um 08:00 nachzahlt. Die Nebenkosten führt der
+//! Eigentümer am Zahltag voll an den Versorger ab.
+//!
+//! Ein Rückstand durchläuft die Mahnstufen ([`DunningStage`]) nach Tagen seit
+//! der ersten offenen Fälligkeit: Mahnung, zweite Mahnung mit Säumnisgebühr,
+//! Kündigung. Der Vorgang endet nur, wenn der Rückstand vor der Kündigung ganz
+//! beglichen ist. Sonst folgt die Räumung: Der Haushalt zieht in die Außenwelt
+//! ([`move_out`]), und die Wohnung steht leer.
+//!
+//! Jeder Vertrag endet in [`end_contract`]: Die Kaution deckt den Rückstand,
+//! was fehlt, schreibt der Eigentümer ab, was übrig ist, geht an den Mieter.
+//!
+//! [`Contracts`] steht bis auf die beiden Indizes im Hash; Regeln
+//! ([`RentRules`]) und Zeitleiste ([`RentEvents`]) nicht. Mängel stehen nicht
+//! im Vertrag, sondern ergeben sich aus der Wohnung ([`open_defects_of`]).
+//!
+//! Kein Teil dieses Moduls zieht Zufall.
+
+use crate::determinism::StateHasher;
+use crate::economy::{
+    AccountId, BookingPurpose, Bookings, CITY_OWNER, Ledger, MoneyRules, PAYDAY_OFFSET_TICKS,
+    Party, payday_week, post,
+};
+use crate::execution::{AbortReason, CurrentTask, abort_task};
+use crate::maintenance::{DefectId, Defects, UnitKey, hash_time};
+use crate::population::{Households, contract_id};
+use crate::scheduler::AgentIndex;
+use crate::world::{Clock, despawn_agent_in};
+use bevy_ecs::prelude::*;
+use city_content::{Registry, RentBalance, UnitKind, cold_rent};
+use city_core::{AgentId, ContractId, FlowCategory, HouseholdId, Money, SimTime};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use thiserror::Error;
+
+// ---------------------------------------------------------------------------
+// Vertrag
+// ---------------------------------------------------------------------------
+
+/// Stand eines Vertrags. Nur anhängen; feste Hash-Kennung.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ContractStatus {
+    /// Ungekündigt (0).
+    #[default]
+    Active,
+    /// Vom Vermieter wegen Rückstands gekündigt, Räumung um `eviction_at` (1).
+    Terminated { at: SimTime, eviction_at: SimTime },
+}
+
+impl ContractStatus {
+    /// Zeitpunkt des Auszugs, falls einer feststeht.
+    pub const fn moves_out_at(&self) -> Option<SimTime> {
+        match self {
+            ContractStatus::Active => None,
+            ContractStatus::Terminated { eviction_at, .. } => Some(*eviction_at),
+        }
+    }
+
+    fn hash_into(&self, h: &mut StateHasher) {
+        match self {
+            ContractStatus::Active => h.write_u64(0),
+            ContractStatus::Terminated { at, eviction_at } => {
+                h.write_u64(1);
+                h.write_u64(at.ticks());
+                h.write_u64(eviction_at.ticks());
+            }
+        }
+    }
+}
+
+/// Stufe des laufenden Mahnvorgangs. Nur anhängen; feste Hash-Kennung.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DunningStage {
+    /// Keine Mahnung (0).
+    #[default]
+    None,
+    /// Erste Mahnung (1).
+    Reminder,
+    /// Zweite Mahnung, die Säumnisgebühr ist erhoben (2).
+    SecondReminder,
+    /// Gekündigt (3).
+    Terminated,
+}
+
+impl DunningStage {
+    /// Stufe als Zahl 0–3 (Hash und Report).
+    pub const fn level(self) -> u64 {
+        match self {
+            DunningStage::None => 0,
+            DunningStage::Reminder => 1,
+            DunningStage::SecondReminder => 2,
+            DunningStage::Terminated => 3,
+        }
+    }
+}
+
+/// Warum ein Vertrag endete. Nur anhängen; feste Hash-Kennung.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EndCause {
+    /// Räumung nach der Kündigung (0).
+    Eviction,
+    /// Das letzte Mitglied wurde ohne geordneten Auszug entfernt (1).
+    Dissolved,
+}
+
+impl EndCause {
+    const fn hash_tag(self) -> u64 {
+        match self {
+            EndCause::Eviction => 0,
+            EndCause::Dissolved => 1,
+        }
+    }
+}
+
+/// Belastung einer Woche.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Charge {
+    /// Fälligkeit (Montag 08:00).
+    pub due: SimTime,
+    pub cold: Money,
+    /// Minderung der Kaltmiete (Issue #56).
+    pub reduction: Money,
+    pub utilities: Money,
+}
+
+impl Charge {
+    /// Bruttomiete der Woche nach Minderung.
+    pub fn total(&self) -> Money {
+        self.cold - self.reduction + self.utilities
+    }
+
+    fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.due.ticks());
+        hash_money(h, self.cold);
+        hash_money(h, self.reduction);
+        hash_money(h, self.utilities);
+    }
+}
+
+/// Summen eines Vertrags seit seinem Beginn. Grundlage des Reports; Einnahmen
+/// je Eigentümer sind die Summe über seine laufenden und beendeten Verträge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractStats {
+    /// Belastete Wochen, davon voll und nicht voll bei Fälligkeit gezahlt.
+    pub charges: u32,
+    pub on_time: u32,
+    pub late: u32,
+    pub charged: Money,
+    /// Aus der Haushaltskasse gezahlt, ohne verrechnete Kaution.
+    pub paid: Money,
+    /// Säumnisgebühren.
+    pub fees: Money,
+    /// Nebenkosten vom Eigentümer an den Versorger.
+    pub utilities_paid: Money,
+    /// Am Vertragsende aus der Kaution gedeckter und abgeschriebener Rückstand.
+    pub from_deposit: Money,
+    pub written_off: Money,
+}
+
+impl ContractStats {
+    fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(u64::from(self.charges));
+        h.write_u64(u64::from(self.on_time));
+        h.write_u64(u64::from(self.late));
+        hash_money(h, self.charged);
+        hash_money(h, self.paid);
+        hash_money(h, self.fees);
+        hash_money(h, self.utilities_paid);
+        hash_money(h, self.from_deposit);
+        hash_money(h, self.written_off);
+    }
+}
+
+/// Mietvertrag eines Haushalts über eine Wohnung.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contract {
+    pub id: ContractId,
+    /// Wohnung `<viertel>/<wohnung>`, derselbe Schlüssel wie in `Defect::unit`.
+    pub unit: UnitKey,
+    pub tenant: HouseholdId,
+    /// Eigentümerkonto des Gebäudes.
+    pub landlord: AccountId,
+    /// Kaltmiete und Nebenkostenpauschale je Woche.
+    pub cold_rent: Money,
+    pub utilities: Money,
+    /// Vereinbarte Kaution; das Geld liegt auf [`Contract::deposit_account`].
+    pub deposit: Money,
+    pub start: SimTime,
+    /// Bekommt der Haushalt bei Bedarf den Wohnkostenanteil?
+    pub housing_benefit: bool,
+    pub status: ContractStatus,
+    /// Offener Betrag aus Belastungen und Gebühren.
+    pub arrears: Money,
+    /// Fälligkeit, seit der ein Rückstand besteht. Mahnfristen zählen ab hier.
+    pub overdue_since: Option<SimTime>,
+    pub dunning: DunningStage,
+    pub last_charge: Option<Charge>,
+    pub stats: ContractStats,
+    /// Zeitpunkt und Grund des Vertragsendes.
+    pub ended: Option<(SimTime, EndCause)>,
+}
+
+impl Contract {
+    /// Kautionskonto des Vertrags.
+    pub const fn deposit_account(&self) -> AccountId {
+        AccountId::RentDeposit(self.id)
+    }
+
+    /// Alle Felder in Deklarationsreihenfolge.
+    fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(u64::from(self.id.raw()));
+        h.write_str(&self.unit.0);
+        h.write_u64(u64::from(self.tenant.raw()));
+        self.landlord.hash_into(h);
+        hash_money(h, self.cold_rent);
+        hash_money(h, self.utilities);
+        hash_money(h, self.deposit);
+        h.write_u64(self.start.ticks());
+        h.write_u64(u64::from(self.housing_benefit));
+        self.status.hash_into(h);
+        hash_money(h, self.arrears);
+        hash_time(h, self.overdue_since);
+        h.write_u64(self.dunning.level());
+        match &self.last_charge {
+            Some(charge) => {
+                h.write_u64(1);
+                charge.hash_into(h);
+            }
+            None => h.write_u64(0),
+        }
+        self.stats.hash_into(h);
+        match self.ended {
+            Some((at, cause)) => {
+                h.write_u64(1);
+                h.write_u64(at.ticks());
+                h.write_u64(cause.hash_tag());
+            }
+            None => h.write_u64(0),
+        }
+    }
+}
+
+fn hash_money(h: &mut StateHasher, amount: Money) {
+    h.write_u64(amount.cents() as u64);
+}
+
+// ---------------------------------------------------------------------------
+// Ressourcen
+// ---------------------------------------------------------------------------
+
+/// Zähler des Mahnwesens über alle Verträge, im Hash.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RentCounters {
+    /// Nebenkosten, die ein Eigentümer mangels Deckung nicht abführen konnte.
+    pub utilities_unpaid: u64,
+    pub reminders: u64,
+    pub second_reminders: u64,
+    pub terminations: u64,
+    /// Vor der Kündigung vollständig beglichene Mahnvorgänge.
+    pub settled: u64,
+}
+
+impl RentCounters {
+    fn hash_into(&self, h: &mut StateHasher) {
+        h.write_u64(self.utilities_unpaid);
+        h.write_u64(self.reminders);
+        h.write_u64(self.second_reminders);
+        h.write_u64(self.terminations);
+        h.write_u64(self.settled);
+    }
+}
+
+/// Alle Mietverträge, nach ID sortiert. Gehört bis auf die Indizes zum
+/// Zustand.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contracts {
+    /// Laufende Verträge, auch gekündigte bis zum Auszug.
+    pub active: BTreeMap<ContractId, Contract>,
+    /// Beendete Verträge, dauerhaft.
+    pub ended: BTreeMap<ContractId, Contract>,
+    pub counters: RentCounters,
+    /// Abgeleitet, nicht im Hash: laufender Vertrag je Haushalt.
+    pub by_tenant: BTreeMap<HouseholdId, ContractId>,
+    /// Abgeleitet, nicht im Hash: laufender Vertrag je Wohnung.
+    pub by_unit: BTreeMap<UnitKey, ContractId>,
+}
+
+impl Contracts {
+    /// Laufender Vertrag des Haushalts.
+    pub fn of_tenant(&self, household: HouseholdId) -> Option<&Contract> {
+        self.active.get(self.by_tenant.get(&household)?)
+    }
+
+    /// Die abgeleiteten Indizes, aus `active` neu gebaut.
+    pub fn rebuilt_indexes(
+        &self,
+    ) -> (
+        BTreeMap<HouseholdId, ContractId>,
+        BTreeMap<UnitKey, ContractId>,
+    ) {
+        (
+            self.active.values().map(|c| (c.tenant, c.id)).collect(),
+            self.active
+                .values()
+                .map(|c| (c.unit.clone(), c.id))
+                .collect(),
+        )
+    }
+
+    pub fn hash_into(&self, h: &mut StateHasher) {
+        for map in [&self.active, &self.ended] {
+            h.write_u64(map.len() as u64);
+            for contract in map.values() {
+                contract.hash_into(h);
+            }
+        }
+        self.counters.hash_into(h);
+    }
+}
+
+/// Mietregeln aus `balance.ron`, abgeleitet, nicht im Hash.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RentRules {
+    pub rent: RentBalance,
+    /// Obergrenze des Wohnkostenanteils je Haushalt und Woche.
+    pub housing_cap: Money,
+}
+
+impl RentRules {
+    pub fn from_registry(registry: &Registry) -> Self {
+        let balance = &registry.balance;
+        Self {
+            rent: balance.rent,
+            housing_cap: balance.money.social_benefit.housing_cap_per_household,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Zeitleiste (Debug-Daten, nicht im Hash)
+// ---------------------------------------------------------------------------
+
+/// Höchstens so viele Ereignisse im Puffer; ältere fallen heraus.
+pub const RENT_EVENTS_CAP: usize = 4096;
+
+/// Ereignis eines Mietvertrags.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RentEvent {
+    pub at: SimTime,
+    pub contract: ContractId,
+    pub kind: RentEventKind,
+}
+
+/// `arrears` ist jeweils der Rückstand nach dem Ereignis, außer bei
+/// [`RentEventKind::Ended`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RentEventKind {
+    /// Wochenmiete belastet, davon `paid` sofort gezahlt.
+    Charged {
+        charge: Charge,
+        paid: Money,
+        arrears: Money,
+    },
+    /// Nachzahlung auf den Rückstand.
+    PaidLate {
+        amount: Money,
+        arrears: Money,
+    },
+    Reminder {
+        arrears: Money,
+    },
+    SecondReminder {
+        arrears: Money,
+        fee: Money,
+    },
+    Terminated {
+        arrears: Money,
+        eviction_at: SimTime,
+    },
+    /// Rückstand vor der Kündigung beglichen, der Mahnvorgang ist beendet.
+    Settled,
+    /// Der Eigentümer konnte die Nebenkosten nicht abführen.
+    UtilitiesUnpaid {
+        amount: Money,
+    },
+    /// Vertragsende, gleich aus welchem Grund. `members` ist leer bei
+    /// [`EndCause::Dissolved`]; `arrears` ist der Rückstand vor der
+    /// Verrechnung mit der Kaution.
+    Ended {
+        cause: EndCause,
+        household: HouseholdId,
+        members: Vec<AgentId>,
+        arrears: Money,
+        from_deposit: Money,
+        refund: Money,
+        written_off: Money,
+    },
+}
+
+/// Zeitleiste der Mietverträge für Tests, Monitor und Report. Kennzahlen lesen
+/// den gehashten Zustand ([`Contracts`]), nie diesen Puffer.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct RentEvents {
+    events: VecDeque<RentEvent>,
+    /// Verdrängte Einträge seit dem Start (Statistik).
+    pub dropped: u64,
+}
+
+impl RentEvents {
+    pub fn push(&mut self, event: RentEvent) {
+        if self.events.len() >= RENT_EVENTS_CAP {
+            self.events.pop_front();
+            self.dropped += 1;
+        }
+        self.events.push_back(event);
+    }
+
+    /// Gepufferte Ereignisse, älteste zuerst.
+    pub fn iter(&self) -> impl Iterator<Item = &RentEvent> {
+        self.events.iter()
+    }
+
+    pub fn drain(&mut self) -> Vec<RentEvent> {
+        self.events.drain(..).collect()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Wochenmiete und Wohnkostenanteil
+// ---------------------------------------------------------------------------
+
+/// Minderung der Kaltmiete zur Fälligkeit `now`. Liest nur; die einzige Stelle,
+/// an der eine Minderung entsteht. Bis Issue #56 immer 0.
+pub fn reduction_for(_world: &World, _contract: &Contract, _now: SimTime) -> Money {
+    Money::ZERO
+}
+
+/// Belastung des Vertrags zur Fälligkeit `now`. Liest nur. Wohnkostenanteil und
+/// Miete rechnen beide damit, eine Minderung trifft also beide.
+pub fn weekly_charge(world: &World, contract: &Contract, now: SimTime) -> Charge {
+    Charge {
+        due: now,
+        cold: contract.cold_rent,
+        reduction: reduction_for(world, contract, now),
+        utilities: contract.utilities,
+    }
+}
+
+/// Wohnkostenanteil zu einer Bruttomiete `rent`: übernimmt die Miete, soweit
+/// `cap` sie anerkennt, abzüglich dessen, was der Haushalt über den Grundbedarf
+/// hinaus verdient. Bis zu einer Miete von `cap` bleiben ihm so immer
+/// Grundbedarf und Miete.
+pub(crate) fn housing_share(rent: Money, income: Money, basic_need: Money, cap: Money) -> Money {
+    let own = (income - basic_need).max(Money::ZERO);
+    (rent.min(cap) - own).max(Money::ZERO)
+}
+
+/// Wohnkostenanteil des Haushalts am Zahltag `now` mit seinem Vertrag, `None`
+/// ohne Anspruch: kein Vertrag, Schalter `housing_benefit` aus, Auszug fällig
+/// oder das Einkommen reicht.
+pub(crate) fn housing_benefit(
+    world: &World,
+    household: HouseholdId,
+    income: Money,
+    basic_need: Money,
+    now: SimTime,
+) -> Option<(ContractId, Money)> {
+    let contract = world.resource::<Contracts>().of_tenant(household)?;
+    let leaving = contract.status.moves_out_at().is_some_and(|at| at <= now);
+    if !contract.housing_benefit || leaving {
+        return None;
+    }
+    let rent = weekly_charge(world, contract, now).total();
+    let cap = world.resource::<RentRules>().housing_cap;
+    let share = housing_share(rent, income, basic_need, cap);
+    share.is_positive().then_some((contract.id, share))
+}
+
+// ---------------------------------------------------------------------------
+// Miettakt
+// ---------------------------------------------------------------------------
+
+/// Miettakt, täglich 08:00 (`SimSet::Periodic`, nach `weekly_payments`), je
+/// Schritt in der Reihenfolge der Vertrags-IDs:
+///
+/// 1. Fällige Auszüge. Wer geht, zahlt nichts mehr und bekommt keine neue Miete.
+/// 2. Nachzahlung auf bestehenden Rückstand.
+/// 3. Mahnstufen. Wer an einem Fristtag alles nachzahlt, entgeht der Stufe.
+/// 4. Montags die Wochenmiete, ab demselben Zahltag wie die Löhne. Die
+///    Säumnisgebühr trifft so nur Überfälliges.
+///
+/// Altes wird vor Neuem getilgt, deshalb genügt je Vertrag eine Summe. Wer
+/// jede Woche genau eine Woche zu spät zahlt, bekommt deshalb jede Woche eine
+/// Mahnung, aber nie eine Kündigung.
+///
+/// 08:00 liegt auf dem 5-Minuten-Raster der periodischen Systeme; der
+/// Ereignissprung hält dort ohnehin an.
+pub fn rent_tick(world: &mut World) {
+    let now = world.resource::<Clock>().now;
+    if now.tick_of_day() != PAYDAY_OFFSET_TICKS {
+        return;
+    }
+    if world.resource::<Contracts>().active.is_empty() {
+        return;
+    }
+    crate::trace_span!("rent_tick");
+    move_out_due(world, now);
+    let mut debited = BTreeSet::new();
+    collect_arrears(world, now, &mut debited);
+    advance_dunning(world, now);
+    let first_week = world.resource::<MoneyRules>().0.wages.first_payment_week;
+    if payday_week(now).is_some_and(|week| week >= first_week) {
+        charge_week(world, now, &mut debited);
+    }
+    // Wie im Wochentakt: Belastete Kassen markieren die Schlangen ihrer
+    // wartenden Mitglieder, und `settle_queues` lief in diesem Tick schon.
+    if !debited.is_empty() {
+        for household in debited {
+            crate::goods::funds_changed(world, &AccountId::Household(household));
+        }
+        crate::queues::settle_queues(world);
+    }
+}
+
+/// Vollzieht jeden Auszug, dessen Zeitpunkt erreicht ist.
+fn move_out_due(world: &mut World, now: SimTime) {
+    let cause = |contract: &Contract| match contract.status {
+        ContractStatus::Active => None,
+        ContractStatus::Terminated { .. } => Some(EndCause::Eviction),
+    };
+    let due: Vec<(HouseholdId, EndCause)> = world
+        .resource::<Contracts>()
+        .active
+        .values()
+        .filter(|c| c.status.moves_out_at().is_some_and(|at| at <= now))
+        .filter_map(|c| Some((c.tenant, cause(c)?)))
+        .collect();
+    for (tenant, cause) in due {
+        move_out(world, tenant, cause, now);
+    }
+}
+
+/// Zahlt je Vertrag mit Rückstand nach, was die Kasse hergibt. Ein vor der
+/// Kündigung ganz beglichener Rückstand beendet den Mahnvorgang; danach hält
+/// eine Zahlung die Räumung nicht mehr auf.
+fn collect_arrears(world: &mut World, now: SimTime, debited: &mut BTreeSet<HouseholdId>) {
+    for id in contract_ids(world, |c| c.arrears.is_positive()) {
+        let contract = &world.resource::<Contracts>().active[&id];
+        let due = contract.arrears;
+        let paid = pay_rent(world, id, due, true, now);
+        if !paid.is_positive() {
+            continue;
+        }
+        let contract = contract_mut(world, id);
+        contract.arrears -= paid;
+        contract.stats.paid += paid;
+        let arrears = contract.arrears;
+        debited.insert(contract.tenant);
+        let settled =
+            arrears == Money::ZERO && !matches!(contract.status, ContractStatus::Terminated { .. });
+        if settled {
+            contract.overdue_since = None;
+            contract.dunning = DunningStage::None;
+        }
+        push_event(
+            world,
+            now,
+            id,
+            RentEventKind::PaidLate {
+                amount: paid,
+                arrears,
+            },
+        );
+        if settled {
+            world.resource_mut::<Contracts>().counters.settled += 1;
+            push_event(world, now, id, RentEventKind::Settled);
+        }
+    }
+}
+
+/// Rückt jeden offenen Mahnvorgang um höchstens eine Stufe vor, nach ganzen
+/// Tagen seit der ersten offenen Fälligkeit.
+fn advance_dunning(world: &mut World, now: SimTime) {
+    let rules = world.resource::<RentRules>().rent;
+    for id in contract_ids(world, |c| c.overdue_since.is_some()) {
+        let contract = &world.resource::<Contracts>().active[&id];
+        let stage = contract.dunning;
+        let since = contract.overdue_since.expect("eben ausgewählt");
+        let days = (now.ticks() - since.ticks()) / SimTime::TICKS_PER_DAY;
+        let reached = |after: u32| days >= u64::from(after);
+        match stage {
+            DunningStage::None if reached(rules.reminder_after_days) => {
+                let contract = contract_mut(world, id);
+                contract.dunning = DunningStage::Reminder;
+                let arrears = contract.arrears;
+                world.resource_mut::<Contracts>().counters.reminders += 1;
+                push_event(world, now, id, RentEventKind::Reminder { arrears });
+            }
+            DunningStage::Reminder if reached(rules.second_reminder_after_days) => {
+                let contract = contract_mut(world, id);
+                let fee = contract.arrears.percent(i64::from(rules.late_fee_percent));
+                contract.dunning = DunningStage::SecondReminder;
+                contract.arrears += fee;
+                contract.stats.fees += fee;
+                let arrears = contract.arrears;
+                world.resource_mut::<Contracts>().counters.second_reminders += 1;
+                push_event(
+                    world,
+                    now,
+                    id,
+                    RentEventKind::SecondReminder { arrears, fee },
+                );
+            }
+            DunningStage::SecondReminder if reached(rules.termination_after_days) => {
+                let notice = u64::from(rules.eviction_after_days) * SimTime::TICKS_PER_DAY;
+                terminate(world, id, now + notice, now);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Kündigung durch den Vermieter, die einzige Stelle, die `Terminated` setzt.
+pub(crate) fn terminate(world: &mut World, id: ContractId, eviction_at: SimTime, now: SimTime) {
+    debug_assert_eq!(eviction_at.tick_of_day(), PAYDAY_OFFSET_TICKS);
+    let contract = contract_mut(world, id);
+    contract.dunning = DunningStage::Terminated;
+    contract.status = ContractStatus::Terminated {
+        at: now,
+        eviction_at,
+    };
+    let arrears = contract.arrears;
+    world.resource_mut::<Contracts>().counters.terminations += 1;
+    push_event(
+        world,
+        now,
+        id,
+        RentEventKind::Terminated {
+            arrears,
+            eviction_at,
+        },
+    );
+}
+
+/// Belastet jeden laufenden Vertrag, auch einen gekündigten, mit der
+/// Wochenmiete und lässt den Eigentümer die Nebenkosten abführen.
+fn charge_week(world: &mut World, now: SimTime, debited: &mut BTreeSet<HouseholdId>) {
+    for id in contract_ids(world, |_| true) {
+        let charge = weekly_charge(world, &world.resource::<Contracts>().active[&id], now);
+        let total = charge.total();
+        let paid = pay_rent(world, id, total, false, now);
+        let contract = contract_mut(world, id);
+        contract.last_charge = Some(charge);
+        contract.stats.charges += 1;
+        contract.stats.charged += total;
+        contract.stats.paid += paid;
+        contract.arrears += total - paid;
+        if paid.is_positive() {
+            debited.insert(contract.tenant);
+        }
+        if paid == total {
+            contract.stats.on_time += 1;
+        } else {
+            contract.stats.late += 1;
+            if contract.overdue_since.is_none() {
+                debug_assert_eq!(now.tick_of_day(), PAYDAY_OFFSET_TICKS);
+                contract.overdue_since = Some(now);
+            }
+        }
+        let arrears = contract.arrears;
+        push_event(
+            world,
+            now,
+            id,
+            RentEventKind::Charged {
+                charge,
+                paid,
+                arrears,
+            },
+        );
+        pay_utilities(world, id, charge.utilities, now);
+    }
+}
+
+/// Bucht vom Mieter an den Eigentümer bis zu `amount`, höchstens aber, was über
+/// dem Grundbedarf-Rest seiner Mitglieder in der Kasse liegt. Gibt den
+/// gezahlten Betrag zurück.
+fn pay_rent(world: &mut World, id: ContractId, amount: Money, late: bool, now: SimTime) -> Money {
+    let contract = &world.resource::<Contracts>().active[&id];
+    let (tenant, landlord) = (contract.tenant, contract.landlord.clone());
+    let payment = amount.min(payable(world, tenant));
+    let booked = book(
+        world,
+        now,
+        AccountId::Household(tenant),
+        Party::Account(landlord),
+        payment,
+        BookingPurpose::Rent { contract: id, late },
+    );
+    if booked { payment } else { Money::ZERO }
+}
+
+/// Nebenkosten vom Eigentümer an den Versorger, unabhängig davon, ob der Mieter
+/// gezahlt hat. Fehlt dem Eigentümer die Deckung, zählt das nur.
+fn pay_utilities(world: &mut World, id: ContractId, amount: Money, now: SimTime) {
+    if !amount.is_positive() {
+        return;
+    }
+    let landlord = world.resource::<Contracts>().active[&id].landlord.clone();
+    let booked = book(
+        world,
+        now,
+        landlord,
+        Party::OutsideWorld(FlowCategory::Utilities),
+        amount,
+        BookingPurpose::Utilities { contract: id },
+    );
+    if booked {
+        contract_mut(world, id).stats.utilities_paid += amount;
+    } else {
+        world.resource_mut::<Contracts>().counters.utilities_unpaid += 1;
+        push_event(world, now, id, RentEventKind::UtilitiesUnpaid { amount });
+    }
+}
+
+/// Was der Haushalt für die Miete aufbringen kann: die Kasse ohne den
+/// Grundbedarf-Rest je Mitglied.
+fn payable(world: &World, household: HouseholdId) -> Money {
+    let members = world
+        .resource::<Households>()
+        .0
+        .get(&household)
+        .map_or(0, |h| u32::try_from(h.members.len()).unwrap_or(u32::MAX));
+    let keep = world.resource::<RentRules>().rent.keep_per_member;
+    let balance = world
+        .resource::<Ledger>()
+        .balance(&AccountId::Household(household))
+        .unwrap_or_default();
+    (balance - keep.times(members)).max(Money::ZERO)
+}
+
+/// Bucht einen positiven Betrag und meldet, ob das gelang; 0 bucht nichts.
+fn book(
+    world: &mut World,
+    now: SimTime,
+    from: AccountId,
+    to: Party,
+    amount: Money,
+    purpose: BookingPurpose,
+) -> bool {
+    if !amount.is_positive() {
+        return false;
+    }
+    world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+        let mut log = world.resource_mut::<Bookings>();
+        post(
+            &mut ledger,
+            &mut log,
+            now,
+            Party::Account(from),
+            to,
+            amount,
+            purpose,
+        )
+        .is_ok()
+    })
+}
+
+/// IDs der laufenden Verträge mit `pick`, aufsteigend.
+fn contract_ids(world: &World, pick: impl Fn(&Contract) -> bool) -> Vec<ContractId> {
+    let active = &world.resource::<Contracts>().active;
+    active.values().filter(|c| pick(c)).map(|c| c.id).collect()
+}
+
+/// Laufender Vertrag `id`; er muss bestehen.
+fn contract_mut(world: &mut World, id: ContractId) -> &mut Contract {
+    let contracts = world.resource_mut::<Contracts>().into_inner();
+    contracts.active.get_mut(&id).expect("laufender Vertrag")
+}
+
+fn push_event(world: &mut World, at: SimTime, contract: ContractId, kind: RentEventKind) {
+    world
+        .resource_mut::<RentEvents>()
+        .push(RentEvent { at, contract, kind });
+}
+
+// ---------------------------------------------------------------------------
+// Auszug und Vertragsende
+// ---------------------------------------------------------------------------
+
+/// Auszug eines ganzen Haushalts in die Außenwelt, sofort und wo immer seine
+/// Mitglieder gerade sind:
+///
+/// 1. Alle laufenden Tasks brechen ab ([`AbortReason::MovedOut`]) und räumen
+///    dabei auf: unbezahlte Ware zurück, eigene Aufträge storniert, Mitakteure
+///    frei.
+/// 2. Der Mietvertrag endet mit `cause` ([`end_contract`]). Ohne Vertrag
+///    entfällt das.
+/// 3. Die Mitglieder verschwinden ([`despawn_agent_in`]). Mit dem letzten gehen
+///    die Kasse samt erstatteter Kaution („Wegzug“) und alle Waren.
+///
+/// Außerhalb von `SimSet::Execute` erlaubt; die Schlangen sind danach
+/// abgeschlossen.
+pub(crate) fn move_out(world: &mut World, household: HouseholdId, cause: EndCause, now: SimTime) {
+    let mut members = match world.resource::<Households>().0.get(&household) {
+        Some(household) => household.members.clone(),
+        None => return,
+    };
+    members.sort_unstable();
+    crate::household::on_household_leaving(world, household);
+    for &member in &members {
+        let Some(&entity) = world.resource::<AgentIndex>().0.get(&member) else {
+            continue;
+        };
+        // Frisch gelesen: Der Abbruch eines anderen Mitglieds kann seinen Task
+        // schon beendet haben („Mitakteur fehlt“).
+        if let Some(task) = world.get::<CurrentTask>(entity).cloned() {
+            abort_task(world, member, entity, &task, AbortReason::MovedOut);
+        }
+    }
+    let contract = world.resource::<Contracts>().by_tenant.get(&household);
+    if let Some(&contract) = contract {
+        end_contract(world, contract, cause, members.clone(), now);
+    }
+    for member in members {
+        despawn_agent_in(world, member);
+    }
+}
+
+/// Das letzte Mitglied von `household` wurde einzeln entfernt
+/// ([`despawn_agent_in`]). Hat der Haushalt noch einen Vertrag, endet der hier;
+/// nach [`move_out`] gibt es keinen mehr. Vor dem Schließen der Kasse zu rufen.
+pub(crate) fn on_household_dissolved(world: &mut World, household: HouseholdId, now: SimTime) {
+    let contract = world.resource::<Contracts>().by_tenant.get(&household);
+    if let Some(&contract) = contract {
+        end_contract(world, contract, EndCause::Dissolved, Vec::new(), now);
+    }
+}
+
+/// Beendet einen laufenden Vertrag, die einzige Stelle dafür. Die Kaution geht
+/// bis zur Höhe des Rückstands an den Eigentümer, der Rest in die Kasse des
+/// Mieters. Was die Kaution nicht deckt, wird abgeschrieben; die Kasse wird
+/// dafür nicht belastet.
+///
+/// Status, Mahnstufe und `overdue_since` behält der beendete Vertrag. `members`
+/// steht nur im Ereignis.
+pub(crate) fn end_contract(
+    world: &mut World,
+    id: ContractId,
+    cause: EndCause,
+    members: Vec<AgentId>,
+    now: SimTime,
+) {
+    let contract = &world.resource::<Contracts>().active[&id];
+    let (tenant, landlord) = (contract.tenant, contract.landlord.clone());
+    let (deposit, arrears) = (contract.deposit_account(), contract.arrears);
+    let held = world
+        .resource::<Ledger>()
+        .balance(&deposit)
+        .unwrap_or_default();
+    let from_deposit = arrears.min(held);
+    let refund = held - from_deposit;
+    let written_off = arrears - from_deposit;
+    for (to, amount, purpose) in [
+        (
+            landlord,
+            from_deposit,
+            BookingPurpose::RentDepositSettlement { contract: id },
+        ),
+        (
+            AccountId::Household(tenant),
+            refund,
+            BookingPurpose::RentDepositRefund { contract: id },
+        ),
+    ] {
+        let booked = book(
+            world,
+            now,
+            deposit.clone(),
+            Party::Account(to),
+            amount,
+            purpose,
+        );
+        debug_assert_eq!(booked, amount.is_positive(), "Kaution {id}");
+    }
+    let contracts = world.resource_mut::<Contracts>().into_inner();
+    let mut contract = contracts.active.remove(&id).expect("laufender Vertrag");
+    contracts.by_tenant.remove(&tenant);
+    contracts.by_unit.remove(&contract.unit);
+    contract.arrears = Money::ZERO;
+    contract.stats.from_deposit = from_deposit;
+    contract.stats.written_off = written_off;
+    contract.ended = Some((now, cause));
+    contracts.ended.insert(id, contract);
+    push_event(
+        world,
+        now,
+        id,
+        RentEventKind::Ended {
+            cause,
+            household: tenant,
+            members,
+            arrears,
+            from_deposit,
+            refund,
+            written_off,
+        },
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Vertrag anlegen
+// ---------------------------------------------------------------------------
+
+/// Bedingungen eines Vertrags, rein aus dem Content ([`contract_terms`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ContractTerms {
+    pub id: ContractId,
+    pub unit: UnitKey,
+    pub landlord: AccountId,
+    pub cold_rent: Money,
+    pub utilities: Money,
+    pub deposit: Money,
+}
+
+/// Warum [`open_contract`] ablehnt. Die Welt bleibt dann unverändert.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub(crate) enum ContractError {
+    #[error("Vertrag {0} gibt es schon")]
+    DuplicateContract(ContractId),
+    #[error("Konto {0} existiert bereits")]
+    AccountExists(AccountId),
+    #[error("Wohnung `{}` ist schon vermietet ({contract})", .unit.0)]
+    UnitLet { unit: UnitKey, contract: ContractId },
+    #[error("unbekannter Haushalt {0}")]
+    UnknownHousehold(HouseholdId),
+    #[error("Haushalt {tenant} hat schon den Vertrag {contract}")]
+    TenantHasContract {
+        tenant: HouseholdId,
+        contract: ContractId,
+    },
+    #[error("Vermieterkonto {0} fehlt")]
+    UnknownLandlord(AccountId),
+}
+
+/// Bedingungen für die Wohnung `unit` im Viertel `district`: Kaltmiete aus
+/// `UnitDef::rent` oder der Fläche, Nebenkosten immer aus der Fläche. `None`,
+/// wenn es keine Wohnung ist oder das Gebäude der Stadt gehört. Die Belegung
+/// zählt nicht, die Funktion gilt also auch für die Spielerwohnung.
+pub(crate) fn contract_terms(
+    registry: &Registry,
+    district: &str,
+    unit: &str,
+) -> Option<ContractTerms> {
+    let (building, def) = registry
+        .district(district)?
+        .buildings
+        .iter()
+        .flat_map(|b| b.units.iter().map(move |u| (b, u)))
+        .find(|(_, u)| u.id == unit)?;
+    if def.kind != UnitKind::Apartment || building.owner == CITY_OWNER {
+        return None;
+    }
+    let rules = &registry.balance.rent;
+    let cells = def.floor_cells();
+    let cold = def
+        .rent
+        .unwrap_or_else(|| cold_rent(cells, rules.cold_cents_per_sqm));
+    Some(ContractTerms {
+        id: contract_id(district, unit),
+        unit: UnitKey(format!("{district}/{unit}")),
+        landlord: AccountId::owner(district, &building.owner),
+        cold_rent: cold,
+        utilities: cold_rent(cells, rules.utilities_cents_per_sqm),
+        deposit: cold.times(rules.deposit_weeks),
+    })
+}
+
+/// Der Teil der Prüfung aus [`open_contract`], der weder Mieter noch
+/// Vermieterkonto braucht: ID, Kautionskonto und Wohnung sind frei.
+/// `populate_district` prüft damit vor dem ersten Spawn.
+pub(crate) fn check_terms_free(world: &World, terms: &ContractTerms) -> Result<(), ContractError> {
+    let contracts = world.resource::<Contracts>();
+    if contracts.active.contains_key(&terms.id) || contracts.ended.contains_key(&terms.id) {
+        return Err(ContractError::DuplicateContract(terms.id));
+    }
+    let account = AccountId::RentDeposit(terms.id);
+    if world.resource::<Ledger>().get(&account).is_some() {
+        return Err(ContractError::AccountExists(account));
+    }
+    if let Some(&contract) = contracts.by_unit.get(&terms.unit) {
+        return Err(ContractError::UnitLet {
+            unit: terms.unit.clone(),
+            contract,
+        });
+    }
+    Ok(())
+}
+
+/// Vertrag für einen Haushalt anlegen: Kautionskonto mit der Kaution als
+/// Startguthaben, Vertrag, Indizes. Prüft zuerst alles; bei einem Fehler bleibt
+/// die Welt unverändert. Der Haushalt und das Vermieterkonto müssen schon
+/// bestehen.
+///
+/// Auch mitten im Lauf erlaubt: Die Geld-Erhaltung rechnet neue Startguthaben
+/// heraus.
+pub(crate) fn open_contract(
+    world: &mut World,
+    terms: ContractTerms,
+    tenant: HouseholdId,
+    housing_benefit: bool,
+    start: SimTime,
+) -> Result<ContractId, ContractError> {
+    check_terms_free(world, &terms)?;
+    if !world.resource::<Households>().0.contains_key(&tenant) {
+        return Err(ContractError::UnknownHousehold(tenant));
+    }
+    if let Some(&contract) = world.resource::<Contracts>().by_tenant.get(&tenant) {
+        return Err(ContractError::TenantHasContract { tenant, contract });
+    }
+    if world.resource::<Ledger>().get(&terms.landlord).is_none() {
+        return Err(ContractError::UnknownLandlord(terms.landlord));
+    }
+    let id = terms.id;
+    world
+        .resource_mut::<Ledger>()
+        .open_account(AccountId::RentDeposit(id), terms.deposit, false)
+        .expect("Kautionskonto wurde vorab geprüft");
+    let mut contracts = world.resource_mut::<Contracts>();
+    contracts.by_tenant.insert(tenant, id);
+    contracts.by_unit.insert(terms.unit.clone(), id);
+    contracts.active.insert(
+        id,
+        Contract {
+            id,
+            unit: terms.unit,
+            tenant,
+            landlord: terms.landlord,
+            cold_rent: terms.cold_rent,
+            utilities: terms.utilities,
+            deposit: terms.deposit,
+            start,
+            housing_benefit,
+            status: ContractStatus::Active,
+            arrears: Money::ZERO,
+            overdue_since: None,
+            dunning: DunningStage::None,
+            last_charge: None,
+            stats: ContractStats::default(),
+            ended: None,
+        },
+    );
+    Ok(id)
+}
+
+/// Offene Defekte in der Wohnung eines laufenden Vertrags, nach ID. Leer bei
+/// einem beendeten oder unbekannten Vertrag.
+pub fn open_defects_of(world: &World, contract: ContractId) -> Vec<DefectId> {
+    let Some(contract) = world.resource::<Contracts>().active.get(&contract) else {
+        return Vec::new();
+    };
+    world
+        .resource::<Defects>()
+        .open
+        .values()
+        .filter(|d| d.unit.as_ref() == Some(&contract.unit))
+        .map(|d| d.id)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;
