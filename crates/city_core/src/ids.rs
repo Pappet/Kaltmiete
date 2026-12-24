@@ -63,6 +63,12 @@ stable_id!(
     "item"
 );
 
+impl ObjectId {
+    /// Kein Objekt: Ziel ist ein loser oder getragener Gegenstand (Issue
+    /// #79). Wird nie als echte ID vergeben.
+    pub const NONE: ObjectId = ObjectId(u32::MAX);
+}
+
 impl ItemId {
     /// Platzhalter für einen erst erwarteten Posten in der Schätzung (noch
     /// nicht genommen). Wird nie als echte ID vergeben.
@@ -91,5 +97,6 @@ mod tests {
         assert_eq!(ItemId(3).to_string(), "item#3");
         assert_eq!(ItemId::ESTIMATED.raw(), u32::MAX);
         assert!(ItemId(u32::MAX - 1) < ItemId::ESTIMATED);
+        assert_eq!(ObjectId::NONE.raw(), u32::MAX);
     }
 }

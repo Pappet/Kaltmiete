@@ -717,7 +717,7 @@ fn gate_1_abort_on_way_to_shop() {
         .of(CUSTOMER)
         .cloned()
         .expect("Regal-Slot reserviert");
-    assert_eq!(reservation.key.object, DISPLAY);
+    assert_eq!(reservation.key.object(), Some(DISPLAY));
     shop.step();
     assert!(shop.task().is_some_and(CurrentTask::is_travelling));
     shop.abort(AbortReason::Interrupted);
@@ -1050,6 +1050,102 @@ fn abort_then_despawn_returns_once() {
     assert_eq!(counters.returned.values().sum::<u64>(), 1);
     assert_back_on_display(&shop);
     assert_clean(&shop);
+}
+
+/// Laden wie [`buy_bread_world`], die Tasche der Kundin mit eigenen
+/// Ersatzteilen gefüllt (Volumen 6): Das Brot muss in die Hand (Issue #79).
+fn full_bag_world() -> Shop {
+    let mut reg = registry();
+    for good in ["bread", "spare_parts"] {
+        reg.goods.get_mut(good).unwrap().size = Some(ItemSize::Medium);
+    }
+    let mut shop = buy_bread_world_with(&reg, 1, START_BALANCE);
+    let owner = Some(shop.household.clone());
+    let mut items = shop.sim.world_mut().resource_mut::<Items>();
+    items
+        .apply(&[ItemChange::Create {
+            good: "spare_parts".into(),
+            qty: 3,
+            owner,
+            status: ItemStatus::Owned,
+            at: ItemLocation::Carried {
+                agent: CUSTOMER,
+                slot: CarrySlot::Bag,
+            },
+            reason: CreateReason::Initial,
+        }])
+        .unwrap();
+    shop
+}
+
+/// Das Brot der Kundin: Posten, Status und Platz.
+fn carried_bread(shop: &Shop) -> Option<(ItemId, ItemStatus, CarrySlot)> {
+    shop.items().carried_by(CUSTOMER).find_map(|(id, i)| {
+        let ItemLocation::Carried { slot, .. } = i.location else {
+            unreachable!()
+        };
+        (i.good == "bread").then_some((id, i.status, slot))
+    })
+}
+
+/// Abnahme #79: Unbezahlte Ware geht auch aus der Hand genau einmal zurück,
+/// ob der Einkauf abbricht oder die Kundin wegzieht; die Tasche bleibt.
+#[test]
+fn unpaid_goods_return_from_hand_once() {
+    for removed in [false, true] {
+        let mut shop = full_bag_world();
+        begin_buy(&mut shop);
+        shop.run_until("Einreihen", Shop::queued);
+        let (bread, status, slot) = carried_bread(&shop).unwrap();
+        assert_eq!(status, ItemStatus::Unpaid { display: DISPLAY });
+        assert_eq!(slot, CarrySlot::RightHand);
+        let cause = if removed {
+            assert!(shop.sim.despawn_agent(CUSTOMER));
+            shop.events.extend(shop.sim.drain_task_events());
+            ReturnCause::AgentRemoved
+        } else {
+            shop.abort(AbortReason::Interrupted);
+            assert_eq!(shop.items().carried_by(CUSTOMER).count(), 1);
+            // Der Wegzug danach gibt nichts ein zweites Mal zurück.
+            assert!(shop.sim.despawn_agent(CUSTOMER));
+            ReturnCause::Aborted(AbortReason::Interrupted)
+        };
+        let counters = shop.items().counters();
+        assert_eq!(
+            counters.returned,
+            BTreeMap::from([(("bread".to_owned(), cause), 1)])
+        );
+        assert_ne!(bread, STOCK_ITEM);
+        assert_back_on_display(&shop);
+        assert_clean(&shop);
+    }
+}
+
+/// Bezahlen lässt das Brot in der Hand; von dort wird es zu Hause gegessen
+/// oder eingelagert.
+#[test]
+fn paid_goods_stay_in_hand_until_used() {
+    for (hunger, eaten) in [(30.0, 1), (70.0, 0)] {
+        let mut shop = full_bag_world();
+        let customer = shop.customer;
+        set_needs(&mut shop.sim, customer, &[("hunger", hunger)]);
+        begin_buy(&mut shop);
+        shop.run_until("Einreihen", Shop::queued);
+        let (bread, ..) = carried_bread(&shop).unwrap();
+        shop.run_until("Bezahlung", Shop::paid);
+        assert_eq!(
+            carried_bread(&shop),
+            Some((bread, ItemStatus::Owned, CarrySlot::RightHand))
+        );
+        shop.run_until_done();
+        assert!(shop.aborts(CUSTOMER).is_empty());
+        assert_eq!(carried_bread(&shop), None);
+        let consumed = shop.items().counters().consumed.get("bread");
+        assert_eq!(consumed.copied().unwrap_or(0), eaten);
+        let stored = shop.items().in_object(FRIDGE).count() as u64;
+        assert_eq!(stored, 1 - eaten);
+        assert_clean(&shop);
+    }
 }
 
 /// Geld sinkt, während die Kundin vorn steht und das Personal fehlt

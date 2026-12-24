@@ -219,17 +219,29 @@ impl ObjectState {
 /// Laufende Ein-Schritt-Interaktion eines Agenten.
 #[derive(Component, Clone, Debug, Serialize, Deserialize)]
 pub struct ActiveInteraction {
+    /// [`ObjectId::NONE`] bei einem losen oder getragenen Gegenstand (Issue
+    /// #79); lesen über [`Self::object`].
     pub object_id: ObjectId,
     /// Nicht im Speicherstand: Das Laden bestimmt sie aus `object_id`.
     #[serde(skip, default = "crate::save::unlinked")]
     pub object_entity: Entity,
     pub interaction_id: String,
     pub slot: String,
+    /// Gegenstand, auf den die Interaktion wirkt.
+    pub item: Option<ItemId>,
     pub started_at: SimTime,
     pub ends_at: SimTime,
     /// Qualität einer aktiven Ausführung in Promille (`CompleteInteraction`);
     /// ohne sie wird bei Bedarf gezogen.
     pub quality: Option<u16>,
+}
+
+impl ActiveInteraction {
+    /// Objekt der Interaktion; `None` bei einem losen oder getragenen
+    /// Gegenstand.
+    pub fn object(&self) -> Option<ObjectId> {
+        (self.object_id != ObjectId::NONE).then_some(self.object_id)
+    }
 }
 
 /// Kontext eines Akteurs für die Vertragsprüfung beim Start einer Interaktion.
@@ -262,6 +274,8 @@ impl InteractionContext {
 pub enum InteractionError {
     #[error("Objekt {0} existiert bereits")]
     DuplicateObjectId(ObjectId),
+    #[error("Objekt-ID {0} ist reserviert")]
+    ReservedObjectId(ObjectId),
     #[error("unbekannter Objekttyp `{0}`")]
     UnknownObjectType(String),
     #[error("unbekannte Interaktion `{0}`")]
@@ -286,6 +300,8 @@ pub enum InteractionError {
     SlotOccupied { slot: String, by: AgentId },
     #[error("Slot `{slot}` ist von {by} reserviert")]
     SlotReserved { slot: String, by: AgentId },
+    #[error("Gegenstand {item} ist von {by} reserviert")]
+    ItemReserved { item: ItemId, by: AgentId },
     #[error("Bedingung nicht erfüllt: {0:?}")]
     ConditionFailed(Condition),
     #[error("Agent {0} führt bereits eine Interaktion aus")]
@@ -408,6 +424,7 @@ pub(crate) fn check_contract(
             | Condition::InventoryHasTag(_)
             | Condition::MoneyCoversGoods
             | Condition::FoodBankEligible
+            | Condition::CarryFree { .. }
                 if !pay => {}
             Condition::MoneyAtLeast(min) => {
                 if !crate::economy::money_condition_met(*min, actor.balance) {
@@ -433,6 +450,19 @@ pub(crate) fn check_contract(
                 {
                     return Err(InteractionError::ConditionFailed(cond.clone()));
                 }
+            }
+            // Platz für `volume` (Issue #79). Den Zielgegenstand (`volume` 0,
+            // `ItemOwner`) kennt nur `item_actions`; die Ladeprüfung lässt
+            // beides an Objekten nicht zu.
+            Condition::CarryFree { volume } => {
+                if *volume == 0
+                    || !goods::carry::volume_free(actor.held, *volume, actor.capacity, catalog)
+                {
+                    return Err(InteractionError::ConditionFailed(cond.clone()));
+                }
+            }
+            Condition::ItemOwner(_) => {
+                return Err(InteractionError::ConditionFailed(cond.clone()));
             }
         }
     }
@@ -546,7 +576,12 @@ pub fn apply_completion_effects(
             | Effect::StoreGoods(_)
             | Effect::TakeOwnGoods(_)
             | Effect::TakeGoodsForPantry { .. }
-            | Effect::ReceiveGoods { .. } => {}
+            | Effect::ReceiveGoods { .. }
+            | Effect::PickUpItem
+            | Effect::PutDownItem { .. }
+            | Effect::StowItem
+            | Effect::PutItemInto
+            | Effect::ConsumeItem => {}
             // Herstellung (Issue #51): wirkt im Abschluss über den
             // Waren-Plan (`settle_goods_and_money`), nicht hier.
             Effect::ProduceGoods { .. } => {}
@@ -586,6 +621,7 @@ pub fn advance_interactions(world: &mut World) {
         let current = world.get::<ActiveInteraction>(agent_entity);
         if !current.is_some_and(|c| {
             c.object_id == active.object_id
+                && c.item == active.item
                 && c.interaction_id == active.interaction_id
                 && c.started_at == active.started_at
                 && c.ends_at == active.ends_at
@@ -663,11 +699,12 @@ pub fn advance_interactions(world: &mut World) {
         // Issue #54 (Entwurf 3.1): Verschleiß je Nutzung, dann Ausfallwurf
         // (nur aktive Objekte; passive würfeln im Tagestakt, 3.3). Nur beim
         // zahlenden/ersten Mitglied, nicht bei Reparaturen
-        // (`SetCondition`). Das Flag steht sofort, im selben
+        // (`SetCondition`) und nicht am Behälter eines Gegenstands
+        // (Issue #79). Das Flag steht sofort, im selben
         // Zugriff: `finish_interaction` kann im selben Tick den nächsten
         // Schritt am selben Objekt starten und muss es schon kaputt sehen.
         if let (Some(spec), Some(interaction), Some(state)) = (
-            wear.filter(|_| applies_once),
+            wear.filter(|_| applies_once && active.item.is_none()),
             interaction.as_ref(),
             obj_state.as_deref_mut(),
         ) && !crate::maintenance::sets_condition(interaction)
@@ -698,10 +735,11 @@ pub fn advance_interactions(world: &mut World) {
         }
         world.entity_mut(agent_entity).remove::<ActiveInteraction>();
         world.resource_mut::<InteractionSchedule>().remove(agent_id);
+        release_item(world, agent_id, &active);
         // Regulär beendet: Das Mitglied verlässt seinen Joint, auch wenn der
         // Task mit dem nächsten Schritt weiterläuft.
         crate::joint::leave_joint(world, agent_id);
-        let outcome = record_goods(world, agent_id, agent_entity, settled);
+        let outcome = record_goods(world, agent_id, agent_entity, active.item, settled);
         // Reparaturweg nach den Effekten und vor dem nächsten Schritt: Auftrag
         // abrechnen (Variante b, O20), Defekt schließen.
         if repaired {
@@ -732,7 +770,8 @@ struct Settled {
 ///
 /// 1. Waren-Plan aus der Welt und Trockenprüfung (`Items::check`). Scheitert
 ///    eins, hat sich seit dem Start etwas geändert: `ContractFailed`, vor
-///    jeder Buchung.
+///    jeder Buchung. An einem Gegenstand (Issue #79) kommt der Plan aus
+///    `item_actions::settle`; ist er weg, heißt der Grund `ItemGone`.
 /// 2. Geld: Warenpreis als eine Buchung, dann `TransferMoney`. Ein
 ///    Fehlbetrag heißt `InsufficientFunds`; jeder andere abgelehnte Grund
 ///    hätte der Vertrag verhindert (`ContractFailed`, `debug_assert`).
@@ -747,17 +786,20 @@ fn settle_goods_and_money(
     interaction: &Interaction,
 ) -> Result<Settled, crate::execution::AbortReason> {
     use crate::execution::AbortReason;
-    let plan = if goods::has_goods_effects(interaction) {
-        let plan = goods::plan_in_world(world, agent_entity, active.object_entity, interaction)
-            .map_err(|_| AbortReason::ContractFailed)?;
+    let plan = if let Some(item) = active.item {
+        crate::item_actions::settle(world, agent_entity, active, interaction, item)?
+    } else if goods::has_goods_effects(interaction) {
+        goods::plan_in_world(world, agent_entity, active.object_entity, interaction)
+            .map_err(|_| AbortReason::ContractFailed)?
+    } else {
+        goods::GoodsPlan::default()
+    };
+    if !plan.changes.is_empty() {
         world
             .resource::<goods::Items>()
             .check(&plan.changes)
             .map_err(|_| AbortReason::ContractFailed)?;
-        plan
-    } else {
-        goods::GoodsPlan::default()
-    };
+    }
     if let Err(err) = crate::economy::apply_money_effects(
         world,
         agent_entity,
@@ -789,22 +831,29 @@ fn settle_goods_and_money(
 /// Schritt 6 aus Entwurf #49, 3.3: Verkaufszähler (Zustand) und, wenn der
 /// Agent einen Task hat, die Ereignisse `GoodsTaken` und `GoodsPaid` (nur
 /// für Monitor und Tagesablauf). Liefert, was der Schritt davon braucht
-/// (Schritt 7: genommener und bezahlte Posten).
+/// (Schritt 7: genommener und bezahlte Posten). `item`: der Gegenstand der
+/// Interaktion (Issue #79); ihn aufzuheben oder umzulagern ist kein
+/// `GoodsTaken`.
 fn record_goods(
     world: &mut World,
     agent_id: AgentId,
     agent_entity: Entity,
+    item: Option<ItemId>,
     settled: Settled,
 ) -> crate::execution::StepOutcome {
     use crate::execution::TaskEventKind;
     let Settled { plan, ids } = settled;
     let taken = plan.bind_change.and_then(|i| ids.get(i).copied());
+    let is_move = plan
+        .bind_change
+        .is_some_and(|i| matches!(plan.changes[i], goods::ItemChange::Move { .. }));
     let outcome = crate::execution::StepOutcome {
         taken,
+        moved: item.zip(taken).filter(|(from, to)| is_move && from != to),
         paid: plan.paid.iter().filter_map(|h| h.item).collect(),
     };
     let mut events = Vec::new();
-    if let Some(item) = taken {
+    if let Some(item) = taken.filter(|_| item.is_none()) {
         let good = world
             .resource::<goods::Items>()
             .get(item)
@@ -842,9 +891,10 @@ fn record_goods(
 /// Beendet eine laufende Interaktion vorzeitig (Abbruch des Tasks, z. B.
 /// Höchstdauer erreicht): Effekte über die Zeit gelten anteilig bis jetzt,
 /// mit den Abbauraten des Agenten wie beim Abschluss, Abschlusseffekte
-/// nicht; der Slot wird frei. Ohne laufende Interaktion
-/// passiert nichts. Den Joint einer Mehrpersonen-Interaktion verlässt der
-/// Agent erst in `execution::drop_task`.
+/// nicht; der Slot wird frei, ebenso ein Gegenstand, den er gerade aufhob.
+/// Was er trägt, behält er. Ohne laufende Interaktion passiert nichts. Den
+/// Joint einer Mehrpersonen-Interaktion verlässt der Agent erst in
+/// `execution::drop_task`.
 pub(crate) fn cancel_interaction(world: &mut World, agent_id: AgentId, agent_entity: Entity) {
     let Some(active) = world.get::<ActiveInteraction>(agent_entity).cloned() else {
         return;
@@ -867,7 +917,16 @@ pub(crate) fn cancel_interaction(world: &mut World, agent_id: AgentId, agent_ent
     }
     world.entity_mut(agent_entity).remove::<ActiveInteraction>();
     world.resource_mut::<InteractionSchedule>().remove(agent_id);
+    release_item(world, agent_id, &active);
     crate::queues::touch_object(world, active.object_id);
+}
+
+/// Gibt den Gegenstand frei, den `agent_id` in der beendeten Interaktion
+/// `active` aufhob (Issue #79). Eine andere Reservierung hält er dabei nicht.
+fn release_item(world: &mut World, agent_id: AgentId, active: &ActiveInteraction) {
+    if active.item.is_some() {
+        world.resource_mut::<Reservations>().release(agent_id);
+    }
 }
 
 /// Weckzeit vor Schichtbeginn zusätzlich zur Wegzeit (Notizen 0012, 0013,
@@ -954,9 +1013,18 @@ fn shorten_interaction(world: &mut World, agent_entity: Entity, ends_at: SimTime
     let Some(agent_id) = world.get::<Agent>(agent_entity).map(|a| a.id) else {
         return;
     };
-    match world.get_mut::<ActiveInteraction>(agent_entity) {
-        Some(mut act) if ends_at < act.ends_at => act.ends_at = ends_at,
+    let at_item = match world.get_mut::<ActiveInteraction>(agent_entity) {
+        Some(mut act) if ends_at < act.ends_at => {
+            act.ends_at = ends_at;
+            act.item.is_some()
+        }
         _ => return,
+    };
+    // Die Reservierung des Gegenstands folgt dem Ende (`reservations`).
+    if at_item {
+        world
+            .resource_mut::<Reservations>()
+            .renew(agent_id, ends_at);
     }
     world
         .resource_mut::<InteractionSchedule>()
@@ -1094,6 +1162,7 @@ pub(crate) fn start_interaction_in_world(
         object_entity,
         prep.interaction.id,
         prep.slot_id,
+        None,
         ends_at,
     );
     Ok(ends_at)
@@ -1106,6 +1175,34 @@ struct PreparedStart {
     place: PlaceId,
     interaction: Interaction,
     slot_id: String,
+}
+
+/// Darf der Agent in diesem Modus jetzt etwas beginnen? Liefert seine ID.
+pub(crate) fn check_agent_free(
+    world: &World,
+    agent_entity: Entity,
+    interaction_id: &str,
+    mode: ExecutionMode,
+) -> Result<AgentId, InteractionError> {
+    let agent_id = world
+        .get::<Agent>(agent_entity)
+        .ok_or(InteractionError::AgentNotFound)?
+        .id;
+    let is_player = world.get::<PlayerControlled>(agent_entity).is_some();
+    if is_player == (mode == ExecutionMode::Npc) {
+        return Err(InteractionError::ModeNotAllowed {
+            interaction: interaction_id.to_owned(),
+            mode,
+        });
+    }
+    // Wer am Slot einer Mehrpersonen-Interaktion wartet, ist ebenfalls
+    // beschäftigt.
+    if world.get::<ActiveInteraction>(agent_entity).is_some()
+        || world.resource::<Joints>().contains(agent_id)
+    {
+        return Err(InteractionError::AgentBusy(agent_id));
+    }
+    Ok(agent_id)
 }
 
 /// Vertragsprüfung vor dem Start: Modus, freier Agent, angebotene
@@ -1121,30 +1218,7 @@ fn prepare_start(
     slot: Option<&str>,
     ctx: InteractionContext,
 ) -> Result<PreparedStart, InteractionError> {
-    let agent_id = world
-        .get::<Agent>(agent_entity)
-        .ok_or(InteractionError::AgentNotFound)?
-        .id;
-    let is_player = world.get::<PlayerControlled>(agent_entity).is_some();
-    if is_player && ctx.mode == ExecutionMode::Npc {
-        return Err(InteractionError::ModeNotAllowed {
-            interaction: interaction_id.to_owned(),
-            mode: ctx.mode,
-        });
-    }
-    if !is_player && ctx.mode != ExecutionMode::Npc {
-        return Err(InteractionError::ModeNotAllowed {
-            interaction: interaction_id.to_owned(),
-            mode: ctx.mode,
-        });
-    }
-    // Wer am Slot einer Mehrpersonen-Interaktion wartet, ist ebenfalls
-    // beschäftigt.
-    if world.get::<ActiveInteraction>(agent_entity).is_some()
-        || world.resource::<Joints>().contains(agent_id)
-    {
-        return Err(InteractionError::AgentBusy(agent_id));
-    }
+    let agent_id = check_agent_free(world, agent_entity, interaction_id, ctx.mode)?;
 
     let (object_id, object_type_id, place) = {
         let obj = world
@@ -1229,7 +1303,7 @@ fn prepare_start(
     // Reservierungen gelten für alle Akteure, auch für den Spieler.
     world
         .resource::<Reservations>()
-        .check(&SlotKey::new(object_id, slot_id.clone()), agent_id)?;
+        .check(&SlotKey::new(object_id, slot_id.clone()).into(), agent_id)?;
     // Vordrängeln (Issue #48): nur Kundenseite einer Mehrpersonen-Interaktion.
     if let Some(queue) =
         crate::queues::queue_ahead(world, place, interaction, slot_def.binding, ctx.from_queue)
@@ -1268,8 +1342,8 @@ pub(crate) fn check_start(
 
 /// Ende einer Interaktion eines Agenten: das gezogene Ende `ends_at`,
 /// gekürzt durch Wecker vor der Schicht, planmäßige Weckzeit, Weckreiz und
-/// Feierabend (nur NPCs). `place` ist der Ort des Objekts.
-fn clamp_end(
+/// Feierabend (nur NPCs). `place` ist der Ort des Ziels.
+pub(crate) fn clamp_end(
     world: &World,
     agent_entity: Entity,
     interaction: &Interaction,
@@ -1330,7 +1404,7 @@ fn occupy_slot(world: &mut World, agent_id: AgentId, object_entity: Entity, slot
 /// bis jetzt fortschreiben (ab jetzt gelten andere Raten), dann
 /// `ActiveInteraction` und Eintrag im [`InteractionSchedule`].
 #[allow(clippy::too_many_arguments)]
-fn activate(
+pub(crate) fn activate(
     world: &mut World,
     agent_entity: Entity,
     agent_id: AgentId,
@@ -1338,6 +1412,7 @@ fn activate(
     object_entity: Entity,
     interaction_id: String,
     slot: String,
+    item: Option<ItemId>,
     ends_at: SimTime,
 ) {
     let now = world.resource::<Clock>().now;
@@ -1350,6 +1425,7 @@ fn activate(
         object_entity,
         interaction_id,
         slot,
+        item,
         started_at: now,
         ends_at,
         quality: None,
@@ -1487,6 +1563,7 @@ pub(crate) fn start_or_join(
             object_entity,
             prep.interaction.id.clone(),
             slot.clone(),
+            None,
             ends_at,
         );
     }

@@ -7,12 +7,16 @@ use crate::business::{BusinessCatalog, BusinessSchedule, CustomerHoursView, Wind
 use crate::craft::{JobOrigin, OrderRequest, place_order};
 use crate::economy::AccountId;
 use crate::execution::{BeginOutcome, TaskPhase};
+use crate::goods::{CarrySlot, CreateReason, ItemChange, ItemLocation, ItemStatus, LoosePose};
 use crate::maintenance::WearSlots;
 use crate::objects::ObjectsByPlace;
 use crate::player::PlayerEventKind;
 use crate::population::object_id;
+use crate::reservations::ReservationKey;
 use crate::tasks::Binding;
-use city_core::{Intent, TimeScale, Vec3};
+use crate::test_support::place;
+use city_content::ContainerDef;
+use city_core::{HouseholdId, Intent, TimeScale, Vec3};
 use std::path::{Path, PathBuf};
 
 fn content_dir() -> PathBuf {
@@ -34,10 +38,55 @@ fn spawn_player(registry: &Registry, sim: &mut SimWorld) -> AgentId {
     sim.spawn_player(registry, "mini", &start).unwrap()
 }
 
-/// Zwei Spieltage mit Ausfällen, dazu der Spieler: Danach hat die Welt
-/// jede Komponente gesehen.
+/// Lose Gegenstände, wo Bewohner vorbeikommen, je Haushalt: Werkzeug, das nur in
+/// die Hand passt, im Kiosk; Brot in der Bäckerei; Herrenloses an der Haltestelle.
+/// Liefert das Werkzeug.
+fn litter(sim: &mut SimWorld) -> Vec<ItemId> {
+    let mut tools = Vec::new();
+    let homes = &sim.world().resource::<Households>().0;
+    let homes: Vec<HouseholdId> = homes.keys().copied().collect();
+    for (good, key, owned) in [
+        ("tools", "kiosk_shop", true),
+        ("bread", "bakery_shop", true),
+        ("snack", "tram_stop", false),
+    ] {
+        let at = place(sim, key);
+        for &id in &homes {
+            let owner = owned.then_some(AccountId::Household(id));
+            let item = sim.place_loose_for_test(good, owner, at, sim.now());
+            if good == "tools" {
+                tools.push(item);
+            }
+        }
+    }
+    // Eines gedreht, wie nach echtem Ablegen.
+    let street = place(sim, "main_street");
+    let straight = sim.place_loose_for_test("snack", None, street, sim.now());
+    let mut items = sim.world_mut().resource_mut::<Items>();
+    let ItemLocation::Loose { room, pose, since } = items.get(straight).unwrap().location else {
+        panic!("liegt nicht lose");
+    };
+    let pose = LoosePose {
+        yaw_deg: 90,
+        ..pose
+    };
+    let turned = ItemChange::Create {
+        good: "snack".into(),
+        qty: 1,
+        owner: None,
+        status: ItemStatus::Owned,
+        at: ItemLocation::Loose { room, pose, since },
+        reason: CreateReason::Initial,
+    };
+    items.apply(&[turned]).unwrap();
+    tools
+}
+
+/// Zwei Spieltage mit Ausfällen und losen Gegenständen, dazu der Spieler: Danach
+/// hat die Welt jede Komponente gesehen.
 pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     spawn_player(registry, sim);
+    litter(sim);
     for key in ["a_flat_1_radiator", "a_flat_1_faucet", "b_flat_5_bed_1"] {
         assert!(sim.fail_object_for_test(object_id("mini", key)));
     }
@@ -167,6 +216,7 @@ fn same_components(a: &World, b: &World) {
             crate::player::PlayerActivity, Role, DayPlans,
             Location, KnownPlaces, Identity, HouseholdMember, CurrentTask, ActiveInteraction,
             TaskPenalties, Inbox, Interrupted, NeedModifiers, ClimateExposure, Body,
+            CarryCapacity,
         );
         let rng = &world.get::<AgentRng>(entity).unwrap().0;
         (components, rng.clone())
@@ -204,6 +254,7 @@ fn same_components(a: &World, b: &World) {
 fn reload_changes_nothing() {
     let (registry, mut sim) = mini();
     spawn_player(&registry, &mut sim);
+    litter(&mut sim);
     for key in ["a_flat_1_radiator", "a_flat_1_faucet", "b_flat_5_bed_1"] {
         assert!(sim.fail_object_for_test(object_id("mini", key)));
     }
@@ -239,6 +290,7 @@ proptest::proptest! {
         let mut sim = SimWorld::new(seed, &registry);
         sim.populate_district(&registry, "mini").unwrap();
         sim.fail_object_for_test(object_id("mini", "a_flat_1_faucet"));
+        litter(&mut sim);
         sim.run_until(SimTime(tick), true);
         let mut loaded = reload(&sim, &registry);
         proptest::prop_assert_eq!(loaded.state_hash(), sim.state_hash());
@@ -398,25 +450,29 @@ fn order_repair(sim: &mut SimWorld) -> (AgentId, ObjectId) {
     (owner, bed)
 }
 
+/// Lädt `sim` und rechnet `hours` Stunden weiter, einmal am Stück und einmal mit
+/// Speichern und Laden alle Viertelstunde.
+fn check_reloads(sim: &SimWorld, registry: &Registry, name: &str, hours: u64) {
+    let mut straight = reload(sim, registry);
+    same_indexes(sim, &straight);
+    assert!(bytes(&straight) == bytes(sim), "{name}");
+    let mut twice = reload(&straight, registry);
+    straight.run_until(sim.now() + 40, false);
+    for step in 1..=hours * 4 {
+        let t = sim.now() + 40 + step * 1_799;
+        straight.run_until(t, true);
+        twice.run_until(t, step % 2 == 0);
+        assert!(bytes(&twice) == bytes(&straight), "{name}, {t}");
+        twice = reload(&twice, registry);
+    }
+}
+
 /// Lagen, die in den Szenarien nicht vorkommen: Kundschaft über den
 /// Ladenschluss hinaus, ein abgelehnter Ruf und ein `Wait`-Schritt.
 #[test]
 fn forced_situations() {
     let (registry, mut sim) = mini();
-    let check = |sim: &SimWorld, name: &str, hours: u64| {
-        let mut straight = reload(sim, &registry);
-        same_indexes(sim, &straight);
-        assert!(bytes(&straight) == bytes(sim), "{name}");
-        let mut twice = reload(&straight, &registry);
-        straight.run_until(sim.now() + 40, false);
-        for step in 1..=hours * 4 {
-            let t = sim.now() + 40 + step * 1_799;
-            straight.run_until(t, true);
-            twice.run_until(t, step % 2 == 0);
-            assert!(bytes(&twice) == bytes(&straight), "{name}, {t}");
-            twice = reload(&twice, &registry);
-        }
-    };
+    let check = |sim: &SimWorld, name: &str, hours| check_reloads(sim, &registry, name, hours);
 
     // Ruf ablehnen, solange die Kundschaft wartet.
     let (key, recipient) = run_until_found(&mut sim, |world| {
@@ -468,6 +524,134 @@ fn forced_situations() {
 
     order_repair(&mut sim);
     check(&sim, "Warten", 40);
+}
+
+/// Der Gegenstand, auf den die laufende Interaktion von `entity` wirkt.
+fn handled(world: &World, entity: Entity) -> Option<ItemId> {
+    world.get::<ActiveInteraction>(entity)?.item
+}
+
+/// Wer gerade ohne Objekt zu einem reservierten Gegenstand unterwegs ist.
+fn on_the_way(world: &World) -> Option<(AgentId, ItemId)> {
+    let mut agents = world.resource::<AgentIndex>().0.iter();
+    agents.find_map(|(&id, &entity)| {
+        let task = world.get::<CurrentTask>(entity)?;
+        let target = task.target.as_ref().filter(|t| t.object().is_none())?;
+        let reserved = world.resource::<Reservations>().of(id)?;
+        let same = reserved.key == ReservationKey::Item(target.item?);
+        (task.is_travelling() && same).then_some((id, target.item?))
+    })
+}
+
+fn picking_up(world: &World) -> Option<(AgentId, ItemId)> {
+    let mut agents = world.resource::<AgentIndex>().0.iter();
+    agents.find_map(|(&id, &entity)| Some((id, handled(world, entity)?)))
+}
+
+/// Gegenstände in der Welt (Issue #79): auf dem Weg zu einem gespeichert, beim
+/// Aufheben, mit Ware in der Hand und über die Räumung um 04:00 hinweg.
+#[test]
+fn items_in_the_world_survive() {
+    let (registry, mut sim) = mini();
+    // Nicht seit Tick 0: Ein verlorenes `since` fiele sonst nicht auf.
+    sim.run_until(SimTime::at(0, 1, 0), true);
+    let tools = litter(&mut sim);
+    let is_loose = |world: &World, item| {
+        let item = world.resource::<Items>().get(item).unwrap();
+        matches!(item.location, ItemLocation::Loose { .. })
+    };
+
+    let (_, item) = run_until_found(&mut sim, on_the_way);
+    assert!(is_loose(sim.world(), item));
+    check_reloads(&sim, &registry, "unterwegs", 4);
+
+    // Beim Aufheben bleibt er reserviert und liegt noch da.
+    let (id, item) = run_until_found(&mut sim, picking_up);
+    assert!(is_loose(sim.world(), item));
+    let reserved = sim.world().resource::<Reservations>().of(id).unwrap();
+    assert_eq!(reserved.key, ReservationKey::Item(item));
+    check_reloads(&sim, &registry, "hebt auf", 4);
+
+    // Eines von der Straße, nicht die Ausrüstung des Handwerkers.
+    run_until_found(&mut sim, |world| {
+        let items = world.resource::<Items>();
+        tools.iter().find(|&&id| {
+            let location = items.get(id).map(|i| i.location);
+            matches!(location, Some(ItemLocation::Carried { slot, .. }) if slot.is_hand())
+        })
+    });
+    check_reloads(&sim, &registry, "in der Hand", 12);
+
+    // An Tag 3 räumt die Stadt Herrenloses, Eigenes wird herrenlos: beides
+    // hängt am gespeicherten `since`.
+    sim.run_until(SimTime::at(2, 23, 1), true);
+    let ownerless = |sim: &SimWorld| {
+        let items = sim.world().resource::<Items>();
+        let loose = |key| items.loose_in(place(sim, key));
+        let shop = loose("kiosk_shop").filter(|(_, i)| i.owner.is_none());
+        (loose("tram_stop").count(), shop.count())
+    };
+    let households = sim.world().resource::<Households>().0.len();
+    assert_eq!(ownerless(&sim), (households, 0));
+    let mut loaded = reload(&sim, &registry);
+    check_reloads(&sim, &registry, "Räumung", 8);
+    loaded.run_until(SimTime::at(3, 4, 1), true);
+    let (outside, inside) = ownerless(&loaded);
+    assert_eq!(outside, 0);
+    assert!(inside > 0, "im Kiosk liegt nichts mehr");
+}
+
+/// Die Tragkapazität steht nicht im Stand und folgt der Rolle: Eine Tasche über
+/// dem Volumen der anderen ist nach dem Laden noch gültig.
+#[test]
+fn carry_capacity_follows_the_role() {
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    registry.roles.get_mut("baker").unwrap().gear_bag = true;
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let (id, entity) = {
+        let world = sim.world();
+        let mut agents = world.resource::<AgentIndex>().0.iter();
+        let baker = agents.find(|&(_, &e)| {
+            let role = world.get::<Role>(e);
+            role.is_some_and(|r| r.role_id == "baker")
+        });
+        baker.map(|(&id, &entity)| (id, entity)).unwrap()
+    };
+    let bags = |sim: &SimWorld| -> Vec<u32> {
+        let agents = sim.world().resource::<AgentIndex>().0.values();
+        let capacities = agents.map(|&e| sim.world().get::<CarryCapacity>(e).unwrap());
+        capacities.map(|c| c.bag_volume).collect()
+    };
+    assert_eq!(BTreeSet::from_iter(bags(&sim)), BTreeSet::from([6, 20]));
+    // Auch mit leerer Tasche, wenn beim Laden keine Prüfung anschlägt.
+    assert_eq!(bags(&reload(&sim, &registry)), bags(&sim));
+
+    let owner = crate::economy::household_account(sim.world(), entity);
+    let bread = ItemChange::Create {
+        good: "bread".into(),
+        qty: 10,
+        owner,
+        status: ItemStatus::Owned,
+        at: ItemLocation::Carried {
+            agent: id,
+            slot: CarrySlot::Bag,
+        },
+        reason: CreateReason::Initial,
+    };
+    let mut items = sim.world_mut().resource_mut::<Items>();
+    items.apply(&[bread]).unwrap();
+    check_reloads(&sim, &registry, "volle Tasche", 6);
+
+    // Ohne die Ausrüstung passt der Inhalt nicht mehr: Der Content hat sich
+    // geändert, der Stand widerspricht sich nicht.
+    registry.roles.get_mut("baker").unwrap().gear_bag = false;
+    let error = SimWorld::restore(round_trip(&sim), &registry, None);
+    let Err(RestoreError::Content(problems)) = error else {
+        panic!("geladen");
+    };
+    let expected = format!("Tasche von {id} überfüllt: Volumen 20 von 6");
+    assert_eq!(problems, [expected]);
 }
 
 /// Pose in Augenhöhe in der Mitte des Orts `key`.
@@ -759,6 +943,7 @@ fn shifted_places_are_translated() {
         assert_eq!(named(&moved), named(sim), "{}", sim.now());
     };
     let (_, mut early) = mini();
+    litter(&mut early);
     assert!(early.fail_object_for_test(object_id("mini", "b_flat_5_bed_1")));
     same_names(&early);
     run_until_found(&mut early, |world| {
@@ -781,6 +966,7 @@ fn shifted_places_are_translated() {
     same_names(&early);
 
     // Mitten am Vormittag, damit Reisen, Fenster und Aufträge offen sind.
+    litter(&mut sim);
     assert!(sim.fail_object_for_test(object_id("mini", "b_flat_5_bed_1")));
     sim.set_place_locked(place(&registry), false);
     let locked = registry
@@ -1031,6 +1217,249 @@ fn missing_shop_furniture_with_customers() {
     }
 }
 
+/// Wer zu einem Gegenstand unterwegs ist oder ihn aufhebt, bricht ab, wenn sich die
+/// Interaktion geändert hat oder der Behälter fehlt. Danach ist er wieder frei; was
+/// im Behälter lag, geht mit ihm ab.
+#[test]
+fn item_users_are_released() {
+    let (_, mut sim) = mini();
+    litter(&mut sim);
+    let mut changed = Registry::load_dir(content_dir()).unwrap();
+    let pick_up = changed.interactions.get_mut("item.pick_up").unwrap();
+    pick_up.tags.push("neu".into());
+    let mut cases = Vec::new();
+    let (id, item) = run_until_found(&mut sim, on_the_way);
+    cases.push((round_trip(&sim), id, item));
+    let (id, item) = run_until_found(&mut sim, picking_up);
+    cases.push((round_trip(&sim), id, item));
+    for (state, id, item) in cases {
+        let (loaded, report) = SimWorld::restore(state, &changed, None).unwrap();
+        assert!(aborted(&report).contains(&id));
+        let world = loaded.world();
+        assert_eq!(crate::item_actions::locked_by(world, item), None);
+        let post = world.resource::<Items>().get(item).unwrap();
+        assert!(matches!(post.location, ItemLocation::Loose { .. }));
+        runs_on(&loaded, &changed);
+    }
+
+    // Im Content gibt es noch keinen Behälter: Der Stehtisch wird einer.
+    let binned = |mut registry: Registry| {
+        let table = registry.objects.get_mut("standing_table").unwrap();
+        table.container = Some(ContainerDef {
+            volume: 4,
+            accepts: Vec::new(),
+            public: true,
+        });
+        registry
+    };
+    let registry = binned(Registry::load_dir(content_dir()).unwrap());
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    sim.run_until(SimTime::at(0, 12, 0), true);
+    let key = "kiosk_table_1";
+    let bin = object_id("mini", key);
+    let create = ItemChange::Create {
+        good: "snack".into(),
+        qty: 1,
+        owner: None,
+        status: ItemStatus::Owned,
+        at: ItemLocation::InObject { object: bin },
+        reason: CreateReason::Initial,
+    };
+    let mut items = sim.world_mut().resource_mut::<Items>();
+    let item = items.apply(&[create]).unwrap().ids[0];
+    let now = sim.now();
+    let (id, home) = {
+        let homes = &sim.world().resource::<Households>().0;
+        let household = homes.values().find(|h| h.unit == "b_flat_5").unwrap();
+        (household.members[0], household.home)
+    };
+    assert!(sim.park_agent_for_test(id, home, now + SimTime::TICKS_PER_HOUR));
+    let world = sim.world_mut();
+    let entity = world.resource::<AgentIndex>().0[&id];
+    let access = crate::ai::agent_access(world, entity);
+    let choice = crate::execution::TaskChoice {
+        task_id: "item.pick_up".into(),
+        bindings: BTreeMap::from([("object".to_owned(), Binding::Item(item))]),
+        first_target: None,
+    };
+    let outcome = crate::execution::begin_task(world, id, entity, choice, &access);
+    assert!(matches!(outcome, BeginOutcome::Travelling { .. }));
+    let task = world.get::<CurrentTask>(entity).unwrap();
+    assert_eq!(task.object_id(), Some(bin));
+    check_reloads(&sim, &registry, "unterwegs zum Behälter", 1);
+
+    let gone = binned(without("bin", key, ""));
+    let (loaded, report) = SimWorld::restore(round_trip(&sim), &gone, None).unwrap();
+    assert_eq!(removed(&report), [bin]);
+    assert!(aborted(&report).contains(&id));
+    assert_unreferenced(&loaded, bin);
+    let items = loaded.world().resource::<Items>();
+    assert!(items.get(item).is_none());
+    assert_eq!(items.conservation_gap("snack"), 0);
+    assert!(loaded.world().resource::<Reservations>().of(id).is_none());
+    runs_on(&loaded, &gone);
+}
+
+/// Content, in dem der Stehtisch der Behälter `container` ist, mit einem Task,
+/// der etwas hineinlegt.
+fn with_bin(container: Option<ContainerDef>) -> Registry {
+    let mut registry = Registry::load_dir(content_dir()).unwrap();
+    let task = r#"#![enable(implicit_some)]
+        TasksFile(tasks: [Task(
+            id: "test.put_into",
+            inputs: ["item", "bin"],
+            steps: [Interact(id: "item.put_into", at: "$bin", item: "$item")],
+            max_duration: Hours(1),
+        )])"#;
+    registry.load_tasks_str(task).unwrap();
+    registry
+        .objects
+        .get_mut("standing_table")
+        .unwrap()
+        .container = container;
+    registry
+}
+
+fn public_bin() -> ContainerDef {
+    ContainerDef {
+        volume: 4,
+        accepts: Vec::new(),
+        public: true,
+    }
+}
+
+fn refusals(state: SimState, registry: &Registry) -> Vec<String> {
+    match SimWorld::restore(state, registry, None) {
+        Err(RestoreError::Content(problems)) => problems,
+        Err(other) => panic!("{other}"),
+        Ok(_) => panic!("geladen"),
+    }
+}
+
+/// Herrenloses, das nach einer Änderung am Content niemand mehr nehmen könnte,
+/// lehnt das Laden mit Namen ab; mit dem Objekt darf es verschwinden.
+#[test]
+fn stranded_items_are_refused_by_name() {
+    let registry = with_bin(Some(public_bin()));
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let key = "kiosk_table_1";
+    let bin = object_id("mini", key);
+    let create = ItemChange::Create {
+        good: "snack".into(),
+        qty: 1,
+        owner: None,
+        status: ItemStatus::Owned,
+        at: ItemLocation::InObject { object: bin },
+        reason: CreateReason::Initial,
+    };
+    let mut items = sim.world_mut().resource_mut::<Items>();
+    let item = items.apply(&[create]).unwrap().ids[0];
+    let state = round_trip(&sim);
+    let edited = |edit: &dyn Fn(&mut ContainerDef)| {
+        let mut container = public_bin();
+        edit(&mut container);
+        with_bin(Some(container))
+    };
+    let mut sizeless = with_bin(Some(public_bin()));
+    sizeless.goods.get_mut("snack").unwrap().size = None;
+    for (name, changed) in [
+        ("kein Behälter", with_bin(None)),
+        ("privat", edited(&|c| c.public = false)),
+        ("andere Ware", edited(&|c| c.accepts = vec!["tool".into()])),
+        ("ohne Größe", sizeless),
+    ] {
+        let problems = refusals(state.clone(), &changed);
+        let start = format!("{item} (snack, ");
+        let is_named = |p: &String| p.starts_with(&start) && p.contains(&format!("in {bin}"));
+        assert!(
+            problems.len() == 1 && is_named(&problems[0]),
+            "{name}: {problems:?}"
+        );
+    }
+    let snack = edited(&|c| c.accepts = registry.goods["snack"].tags.clone());
+    for unchanged in [&snack, &edited(&|c| c.volume = 9)] {
+        let (_, report) = SimWorld::restore(state.clone(), unchanged, None).unwrap();
+        assert_eq!(report, LoadReport::default());
+    }
+
+    // Tisch fort und sein Typ kein Behälter mehr: Der Inhalt geht mit ihm ab.
+    let gone = without("bin_gone", key, "");
+    let (loaded, report) = SimWorld::restore(state, &gone, None).unwrap();
+    assert_eq!(removed(&report), [bin]);
+    assert!(loaded.world().resource::<Items>().get(item).is_none());
+    runs_on(&loaded, &gone);
+
+    // Lose liegt nur, was eine Größe hat.
+    let (mut registry, mut sim) = mini();
+    let stop = place(&sim, "tram_stop");
+    let item = sim.place_loose_for_test("snack", None, stop, SimTime(0));
+    registry.goods.get_mut("snack").unwrap().size = None;
+    let problems = refusals(round_trip(&sim), &registry);
+    assert_eq!(
+        problems,
+        [format!("{item} (snack) lose in {stop}, ohne Größe")]
+    );
+}
+
+/// Wer etwas in einen Behälter legen will, den es so nicht mehr gibt, bricht beim
+/// Laden ohne Malus ab und behält es.
+#[test]
+fn changed_container_releases_who_is_on_the_way() {
+    let registry = with_bin(Some(public_bin()));
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    sim.run_until(SimTime::at(0, 12, 0), true);
+    let (id, home) = {
+        let homes = &sim.world().resource::<Households>().0;
+        let household = homes.values().find(|h| h.unit == "b_flat_5").unwrap();
+        (household.members[0], household.home)
+    };
+    let now = sim.now();
+    assert!(sim.park_agent_for_test(id, home, now + SimTime::TICKS_PER_HOUR));
+    let world = sim.world_mut();
+    let entity = world.resource::<AgentIndex>().0[&id];
+    let create = ItemChange::Create {
+        good: "snack".into(),
+        qty: 1,
+        owner: crate::economy::household_account(world, entity),
+        status: ItemStatus::Owned,
+        at: ItemLocation::Carried {
+            agent: id,
+            slot: CarrySlot::RightHand,
+        },
+        reason: CreateReason::Initial,
+    };
+    let mut items = world.resource_mut::<Items>();
+    let item = items.apply(&[create]).unwrap().ids[0];
+    let bin = object_id("mini", "kiosk_table_1");
+    let choice = crate::execution::TaskChoice {
+        task_id: "test.put_into".into(),
+        bindings: BTreeMap::from([
+            ("item".to_owned(), Binding::Item(item)),
+            ("bin".to_owned(), Binding::Object(bin)),
+        ]),
+        first_target: None,
+    };
+    let access = crate::ai::agent_access(world, entity);
+    let outcome = crate::execution::begin_task(world, id, entity, choice, &access);
+    assert!(matches!(outcome, BeginOutcome::Travelling { .. }));
+    check_reloads(&sim, &registry, "unterwegs zum Einlegen", 1);
+
+    let changed = with_bin(None);
+    let (loaded, report) = SimWorld::restore(round_trip(&sim), &changed, None).unwrap();
+    assert!(aborted(&report).contains(&id), "{report:?}");
+    let world = loaded.world();
+    let entity = world.resource::<AgentIndex>().0[&id];
+    assert!(world.get::<CurrentTask>(entity).is_none());
+    let penalties = world.get::<TaskPenalties>(entity);
+    assert!(penalties.is_none_or(|p| !p.active("test.put_into", now)));
+    let post = world.resource::<Items>().get(item).unwrap();
+    assert!(matches!(post.location, ItemLocation::Carried { agent, .. } if agent == id));
+    runs_on(&loaded, &changed);
+}
+
 /// Neue Möbel stehen nach dem Laden da; ein ab Start kaputtes hat seinen Defekt.
 #[test]
 fn new_furniture_appears() {
@@ -1244,6 +1673,21 @@ fn other_changes_are_refused_by_name() {
     };
     assert_eq!(problems, ["Ort `mini/bakery_shop` fehlt"]);
 
+    // Ein Ort, den nur ein loser Gegenstand nennt. Vorläufig, Frage an Peter
+    // (Notiz 0046).
+    let renamed = edited("loose", |file, text| {
+        vec![(file.to_owned(), text.replace("\"a_cellar\"", "\"gewölbe\""))]
+    });
+    assert!(SimWorld::restore(state.clone(), &renamed, None).is_ok());
+    let (_, mut lost) = mini();
+    let cellar = place(&lost, "a_cellar");
+    lost.place_loose_for_test("snack", None, cellar, SimTime(0));
+    let Err(RestoreError::Content(problems)) = SimWorld::restore(round_trip(&lost), &renamed, None)
+    else {
+        panic!("geladen");
+    };
+    assert_eq!(problems, ["Ort `mini/a_cellar` fehlt"]);
+
     // Eine umbenannte Wohnung mit denselben Räumen.
     let renamed = edited("unit", |file, text| {
         vec![(
@@ -1305,6 +1749,14 @@ fn contradictions_are_errors() {
     sim.run_until(SimTime::at(1, 1, 0), true);
     let mut state = round_trip(&sim);
     state.objects.clear();
+    let error = SimWorld::restore(state, &registry, None).err().unwrap();
+    assert!(matches!(error, RestoreError::Corrupt(_)), "{error}");
+
+    // Ein Ziel ohne Objekt und ohne Gegenstand gibt es nicht.
+    let mut state = round_trip(&sim);
+    let mut targets = state.agents.iter_mut().filter_map(|a| a.task.as_mut());
+    let target = targets.find_map(|t| t.target.as_mut()).unwrap();
+    target.object_id = ObjectId::NONE;
     let error = SimWorld::restore(state, &registry, None).err().unwrap();
     assert!(matches!(error, RestoreError::Corrupt(_)), "{error}");
 }

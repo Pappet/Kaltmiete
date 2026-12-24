@@ -26,6 +26,21 @@ fn shelf(object: ObjectId) -> ItemLocation {
     ItemLocation::InObject { object }
 }
 
+fn hand(agent: u32, slot: CarrySlot) -> ItemLocation {
+    ItemLocation::Carried {
+        agent: AgentId(agent),
+        slot,
+    }
+}
+
+fn loose(room: u32, since: u64) -> ItemLocation {
+    ItemLocation::Loose {
+        room: PlaceId(room),
+        pose: LoosePose::snapped(1.0, 2.0, 90.0),
+        since: SimTime(since),
+    }
+}
+
 fn hash(items: &Items) -> u64 {
     let mut h = StateHasher::default();
     items.hash_into(&mut h);
@@ -350,6 +365,230 @@ fn partial_move_into_own_object_changes_nothing() {
     assert!(items.check_invariants());
 }
 
+/// Ganzer Posten nach `to`, bezahlt, Eigentümer `owner`.
+fn carry(item: ItemId, to: ItemLocation, owner: Option<AccountId>) -> ItemChange {
+    ItemChange::Move {
+        item,
+        qty: 1,
+        to,
+        owner,
+        status: ItemStatus::Owned,
+    }
+}
+
+/// Issue #79: Lose Gegenstände liegen im Index ihres Raums, bleiben auch bei
+/// gleichem Typ und Eigentümer getrennt und behalten beim Ablegen und
+/// Aufheben ganzer Posten ihre ID.
+#[test]
+fn loose_items_are_indexed_by_room_and_never_merged() {
+    let mut items = Items::default();
+    let home = household(1);
+    items
+        .apply(&[
+            create("bread", 1, home.clone(), loose(5, 10)),
+            create("bread", 1, home.clone(), loose(5, 10)),
+            create("bread", 3, home.clone(), bag(1)),
+        ])
+        .unwrap();
+    let in_room = |items: &Items, room| -> Vec<ItemId> {
+        items.loose_in(PlaceId(room)).map(|(id, _)| id).collect()
+    };
+    assert_eq!(in_room(&items, 5), vec![ItemId(1), ItemId(2)]);
+    // Ein Stück aus der Tasche ablegen teilt ab.
+    let dropped = items
+        .apply(&[carry(ItemId(3), loose(4, 20), Some(home.clone()))])
+        .unwrap()
+        .ids[0];
+    assert_eq!(dropped, ItemId(4));
+    assert_eq!(items.get(ItemId(3)).unwrap().qty, 2);
+    let rooms: Vec<_> = items.loose_rooms().collect();
+    assert_eq!(rooms, vec![(PlaceId(4), 1), (PlaceId(5), 2)]);
+    // Aufheben behält die ID; der leere Raum verschwindet aus dem Index.
+    let to = hand(2, CarrySlot::RightHand);
+    let taken = items.apply(&[carry(dropped, to, Some(home))]).unwrap().ids[0];
+    assert_eq!(taken, dropped);
+    assert!(in_room(&items, 4).is_empty());
+    assert_eq!(items.loose_rooms().count(), 1);
+    assert_eq!(items.conservation_gap("bread"), 0);
+    assert!(items.check_invariants());
+}
+
+/// Eigentum aufgeben ändert nur den Eigentümer. Lose zählt der Posten nicht
+/// als herrenlose Ware, in einem Objekt schon.
+#[test]
+fn disown_keeps_id_place_and_since() {
+    let mut items = Items::default();
+    items
+        .apply(&[
+            create("bread", 1, household(1), loose(5, 10)),
+            create("bread", 2, household(1), shelf(FRIDGE)),
+        ])
+        .unwrap();
+    for id in [ItemId(1), ItemId(2)] {
+        let before = items.get(id).unwrap().clone();
+        let ids = items.apply(&[loose::disown(id, &before)]).unwrap().ids;
+        assert_eq!(ids, vec![id]);
+        let after = items.get(id).unwrap().clone();
+        assert_eq!(
+            after,
+            Item {
+                owner: None,
+                ..before
+            }
+        );
+    }
+    assert_eq!(items.ownerless_count(), 1);
+    assert_eq!(items.last_id(), 2);
+}
+
+/// Herrenlose Posten in einem Objekt bleiben getrennt, eigene gleicher Art
+/// werden zusammengefasst.
+#[test]
+fn ownerless_items_in_objects_are_never_merged() {
+    let mut items = Items::default();
+    let ownerless = |at| ItemChange::Create {
+        good: "bread".into(),
+        qty: 1,
+        owner: None,
+        status: ItemStatus::Owned,
+        at,
+        reason: CreateReason::Initial,
+    };
+    items
+        .apply(&[
+            ownerless(shelf(DISPLAY)),
+            ownerless(shelf(DISPLAY)),
+            create("bread", 1, household(1), bag(1)),
+        ])
+        .unwrap();
+    let ids = items
+        .apply(&[carry(ItemId(3), shelf(DISPLAY), None)])
+        .unwrap()
+        .ids;
+    assert_eq!(ids, vec![ItemId(3)]);
+    assert_eq!(items.in_object(DISPLAY).count(), 3);
+    assert_eq!(items.ownerless_count(), 3);
+    assert!(items.check_invariants());
+}
+
+/// Lose und in der Hand liegt nur ein einzelnes Stück; unbezahlte Ware nie
+/// lose. Ein Handplatz trägt einen Posten, beide Hände schließen die
+/// einzelnen aus. Abgelehnt ändert nichts.
+#[test]
+fn hands_and_loose_places_take_single_items() {
+    use CarrySlot::{BothHands, LeftHand, RightHand};
+    let home = household(1);
+    let put = |qty, at| create("bread", qty, home.clone(), at);
+    let mut items = Items::default();
+    items
+        .apply(&[put(1, hand(1, RightHand)), put(3, bag(1))])
+        .unwrap();
+    let before = items.clone();
+    let occupied = |slot| ItemError::HandOccupied {
+        agent: AgentId(1),
+        slot,
+    };
+    let cases = [
+        (vec![put(2, loose(5, 0))], ItemError::NotSingle),
+        (vec![put(2, hand(2, LeftHand))], ItemError::NotSingle),
+        (
+            vec![ItemChange::Move {
+                item: ItemId(2),
+                qty: 2,
+                to: hand(1, LeftHand),
+                owner: Some(home.clone()),
+                status: ItemStatus::Owned,
+            }],
+            ItemError::NotSingle,
+        ),
+        (vec![put(1, hand(1, RightHand))], occupied(RightHand)),
+        (vec![put(1, hand(1, BothHands))], occupied(BothHands)),
+        (
+            vec![put(1, hand(1, LeftHand)), put(1, hand(1, LeftHand))],
+            occupied(LeftHand),
+        ),
+        (
+            vec![ItemChange::Create {
+                good: "bread".into(),
+                qty: 1,
+                owner: Some(business()),
+                status: ItemStatus::Unpaid { display: DISPLAY },
+                at: loose(5, 0),
+                reason: CreateReason::Initial,
+            }],
+            ItemError::UnpaidNotCarried,
+        ),
+    ];
+    for (changes, expected) in cases {
+        assert_eq!(items.check(&changes), Err(expected.clone()));
+        assert_eq!(items.apply(&changes), Err(expected));
+        assert_eq!(items, before);
+    }
+    // Die andere Hand und fremde Hände sind frei.
+    items
+        .apply(&[put(1, hand(1, LeftHand)), put(1, hand(2, BothHands))])
+        .unwrap();
+}
+
+/// Es zählt der Endzustand des Batches: Ein Stück geht, ein anderes kommt an
+/// denselben Handplatz, egal in welcher Reihenfolge.
+#[test]
+fn hand_rule_looks_at_the_end_of_the_batch() {
+    let home = household(1);
+    let right = hand(1, CarrySlot::RightHand);
+    let mut items = Items::default();
+    items
+        .apply(&[create("bread", 1, home.clone(), right)])
+        .unwrap();
+    let rest = |good: &str| ItemChange::Create {
+        good: good.into(),
+        qty: 1,
+        owner: Some(home.clone()),
+        status: ItemStatus::Owned,
+        at: right,
+        reason: CreateReason::Remains,
+    };
+    let eat = |id| ItemChange::Consume {
+        item: ItemId(id),
+        qty: 1,
+    };
+    items.apply(&[eat(1), rest("snack")]).unwrap();
+    assert_eq!(items.last_id(), 2);
+    items.apply(&[rest("bread"), eat(2)]).unwrap();
+    let held: Vec<_> = items.carried_by(AgentId(1)).map(|(id, _)| id).collect();
+    assert_eq!(held, vec![ItemId(3)]);
+    let created = &items.counters().created;
+    assert_eq!(created[&("snack".to_owned(), CreateReason::Remains)], 1);
+    assert_eq!(items.conservation_gap("bread"), 0);
+    assert_eq!(items.conservation_gap("snack"), 0);
+}
+
+#[test]
+fn loose_pose_snaps_to_centimetres_and_degrees() {
+    let pose = LoosePose::snapped(1.234, -0.006, 359.6);
+    assert_eq!((pose.x_cm, pose.y_cm, pose.yaw_deg), (123, -1, 0));
+    let pose = LoosePose::snapped(0.0, 0.0, -90.4);
+    assert_eq!(pose.yaw_deg, 270);
+}
+
+/// Kennungen und Texte der Gründe und Plätze aus #79.
+#[test]
+fn item_enum_tags_are_stable() {
+    assert_eq!(CreateReason::Remains.hash_tag(), 6);
+    assert_eq!(DepartReason::Disposal.hash_tag(), 3);
+    assert_eq!(DepartReason::Wholesale.hash_tag(), 4);
+    assert_eq!(DepartReason::Disposal.as_str(), "Entsorgung");
+    assert_eq!(DepartReason::Wholesale.as_str(), "Großhandel");
+    assert_eq!(loose(1, 0).hash_tag(), 2);
+    let slots = [
+        CarrySlot::Bag,
+        CarrySlot::LeftHand,
+        CarrySlot::RightHand,
+        CarrySlot::BothHands,
+    ];
+    assert_eq!(slots.map(CarrySlot::hash_tag), [0, 1, 2, 3]);
+}
+
 /// Der ID-Zähler endet vor dem für die Schätzung reservierten Wert.
 #[test]
 #[should_panic(expected = "ItemId-Zähler erschöpft")]
@@ -392,16 +631,26 @@ fn arb_change() -> impl Strategy<Value = ItemChange> {
         1 => Just(ItemStatus::Unpaid { display: DISPLAY }),
     ];
     let location = prop_oneof![
-        (1u32..3).prop_map(bag),
-        prop_oneof![Just(DISPLAY), Just(FRIDGE)].prop_map(shelf),
+        2 => (1u32..3).prop_map(bag),
+        2 => prop_oneof![Just(DISPLAY), Just(FRIDGE)].prop_map(shelf),
+        1 => (
+            1u32..3,
+            prop_oneof![
+                Just(CarrySlot::LeftHand),
+                Just(CarrySlot::RightHand),
+                Just(CarrySlot::BothHands),
+            ],
+        )
+            .prop_map(|(agent, slot)| hand(agent, slot)),
+        1 => (1u32..3, 0u64..2).prop_map(|(room, since)| loose(room, since)),
     ];
     // Meist vorhandene IDs, selten unbekannte (0 und größer als `last_id`).
     let item = prop_oneof![
         6 => (1u32..7).prop_map(ItemId),
         1 => (0u32..12).prop_map(ItemId),
     ];
-    // Meist gültige Mengen, selten 0.
-    let qty = prop_oneof![1 => Just(0u32), 6 => 1u32..4];
+    // Meist gültige Mengen, selten 0; oft 1 für lose und Hand.
+    let qty = prop_oneof![1 => Just(0u32), 4 => Just(1u32), 4 => 1u32..4];
     prop_oneof![
         3 => (
             0usize..2,
@@ -446,7 +695,8 @@ proptest! {
     /// Abnahme #49 (Entwurf 10.1, `prop_items_apply`): `apply` ist alles
     /// oder nichts (bei `Err` Zustand und Hash gleich), `check` sagt dasselbe
     /// voraus, die Indizes gleichen dem Neuaufbau, die Erhaltung hält je
-    /// Warentyp, und eine ID wird nie wiederverwendet.
+    /// Warentyp, und eine ID wird nie wiederverwendet. Lose, getragene und
+    /// herrenlose Posten werden nie zusammengefasst (Issue #79).
     #[test]
     fn prop_items_apply(
         batches in proptest::collection::vec(
@@ -470,6 +720,13 @@ proptest! {
                 Ok(applied) => {
                     prop_assert_eq!(applied.ids.len(), batch.len());
                     prop_assert!(items.last_id() >= before.last_id());
+                    for (change, id) in batch.iter().zip(&applied.ids) {
+                        if let ItemChange::Create { owner, at, .. } = change
+                            && (owner.is_none() || !matches!(at, ItemLocation::InObject { .. }))
+                        {
+                            prop_assert!(id.raw() > before.last_id(), "zusammengefasst");
+                        }
+                    }
                     for (id, _) in items.iter() {
                         if before.get(id).is_none() {
                             prop_assert!(!ever.contains(&id), "{id} wiederverwendet");
@@ -529,4 +786,24 @@ proptest! {
         prop_assert_eq!(Some(shelf_posts[0].0), smallest);
         prop_assert_eq!(shelf_posts[0].1.qty, stock + carriers.len() as u32);
     }
+}
+
+/// Ein loser Gegenstand steht im Zustands-Hash, liegt mit gültiger Pose im
+/// Raum, und ein Binding auf ihn hat dessen Ort.
+#[test]
+fn loose_item_in_the_world_has_a_place() {
+    use crate::tasks::{Binding, binding_place};
+    use crate::test_support::{place, registry};
+    let mut sim = crate::SimWorld::new(3, &registry());
+    let bath = place(&sim, "apt_1_bath");
+    let before = sim.state_hash();
+    let id = sim.place_loose_for_test("bread", None, bath, SimTime(0));
+    assert_ne!(sim.state_hash(), before);
+    let world = sim.world();
+    assert_eq!(binding_place(world, Binding::Item(id)), Some(bath));
+    let items = world.resource::<Items>();
+    assert_eq!(items.loose_in(bath).count(), 1);
+    assert_eq!(items.ownerless_count(), 0);
+    assert_eq!(items.conservation_gap("bread"), 0);
+    assert_eq!(world_invariant_violations(world), Vec::<String>::new());
 }

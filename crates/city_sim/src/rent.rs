@@ -812,7 +812,8 @@ fn push_event(world: &mut World, at: SimTime, contract: ContractId, kind: RentEv
 /// 2. Der Mietvertrag endet mit `cause` ([`end_contract`]). Ohne Vertrag
 ///    entfällt das.
 /// 3. Die Mitglieder verschwinden ([`despawn_agent_in`]). Mit dem letzten gehen
-///    die Kasse samt erstatteter Kaution („Wegzug“) und alle Waren.
+///    die Kasse samt erstatteter Kaution („Wegzug“) und alle Waren;
+///    nur lose liegende bleiben herrenlos zurück (Notiz 0046).
 ///
 /// Außerhalb von `SimSet::Execute` erlaubt; die Schlangen sind danach
 /// abgeschlossen.

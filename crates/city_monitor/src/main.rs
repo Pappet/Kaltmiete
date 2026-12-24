@@ -1314,7 +1314,7 @@ fn draw_goods_counters(ui: &mut egui::Ui, summary: &GoodsCounterSummary, past_da
                         }
                         if summary.total_departed > 0 {
                             ui.label(
-                                RichText::new(format!("Wegzug: {} Stk.", summary.total_departed))
+                                RichText::new(format!("Abgänge: {} Stk.", summary.total_departed))
                                     .monospace()
                                     .size(11.0)
                                     .color(tokens::ON_SURFACE_VARIANT),
@@ -2099,8 +2099,10 @@ fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow], roll: Option<f64>) 
                             .color(color),
                     );
                     ui.label(RichText::new(&row.interaction).color(color));
-                    ui.label(RichText::new(&row.object).monospace())
-                        .on_hover_text(format!("{} · {}", row.object, row.object_id));
+                    let label = ui.label(RichText::new(&row.object).monospace());
+                    if let Some(id) = row.object_id {
+                        label.on_hover_text(format!("{} · {id}", row.object));
+                    }
                     ui.label(format!("{} ({})", row.place, row.tier));
                     for need in &need_ids {
                         match row.needs.iter().find(|n| &n.need == need) {

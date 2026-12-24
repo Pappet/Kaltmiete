@@ -1179,6 +1179,7 @@ Tag 7 (Sunday): 00:00-07:16 Schlaf(hart) | 07:16-08:16 Morgen(weich) | 08:16-18:
                 weekly_wage: 0,
                 income: Default::default(),
                 age_range: (18, 64),
+                gear_bag: false,
             };
             prop_assume!(role.validate().is_ok());
 

@@ -1,5 +1,5 @@
-//! Slot-Reservierungen (Umsetzungsplan M1, Aufgabe 1.9; Projektplan
-//! „Reservierung und Warteschlangen“).
+//! Reservierungen von Slots und Gegenständen (Umsetzungsplan M1, Aufgabe 1.9;
+//! Projektplan „Reservierung und Warteschlangen“; Gegenstände: Issue #79).
 //!
 //! Bevor ein Agent zu einem Slot losgeht, reserviert er ihn. Die Reservierung
 //! gilt bis zur Ankunft plus [`RESERVATION_TOLERANCE`] und verfällt danach
@@ -7,15 +7,26 @@
 //! (`ai::decide_actions`): früheste geschätzte Ankunft gewinnt, bei Gleichstand
 //! die kleinere `AgentId`.
 //!
-//! Invariante: Eine Reservierung besteht genau so lange, wie ihr Inhaber einen
-//! reisenden [`CurrentTask`](crate::execution::CurrentTask) zu diesem Slot hat.
-//! Beim Start der Interaktion geht sie in die Belegung
+//! Invariante für Slots: Eine Reservierung besteht genau so lange, wie ihr
+//! Inhaber einen reisenden [`CurrentTask`](crate::execution::CurrentTask) zu
+//! diesem Slot hat. Beim Start der Interaktion geht sie in die Belegung
 //! (`ObjectState::occupied_slots`) über.
+//!
+//! Invariante für Gegenstände: Nur `item.pick_up` reserviert. Der Inhaber
+//! reist zu genau diesem Gegenstand oder hebt ihn gerade auf
+//! (`ActiveInteraction::item`). Ein Gegenstand kennt keine Belegung, deshalb
+//! bleibt die Reservierung beim Aufheben bestehen, mit
+//! `expires_at == ends_at + RESERVATION_TOLERANCE`; Abschluss, Abbruch und
+//! Entfernen geben sie frei. Andere Interaktionen mit einem Gegenstand reisen
+//! ohne Reservierung.
 
 use crate::determinism::StateHasher;
-use crate::objects::InteractionError;
+use crate::objects::{InteractionError, ObjectCatalog};
+use crate::tasks::StepTarget;
 use bevy_ecs::prelude::*;
-use city_core::{AgentId, ObjectId, SimTime};
+use city_content::item_effect;
+use city_core::rules::Effect;
+use city_core::{AgentId, ItemId, ObjectId, SimTime};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,11 +50,76 @@ impl SlotKey {
     }
 }
 
+/// Was reserviert ist: ein Slot oder ein einzelner Gegenstand (Issue #79).
+/// Varianten nur anhängen.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum ReservationKey {
+    Slot(SlotKey),
+    Item(ItemId),
+}
+
+impl ReservationKey {
+    /// Was ein Agent vor dem Weg zu `target` reserviert: den Slot, beim
+    /// Aufheben den Gegenstand. `None` bei jeder anderen Interaktion mit
+    /// einem Gegenstand.
+    pub(crate) fn of(world: &World, target: &StepTarget) -> Option<Self> {
+        let Some(item) = target.item else {
+            return Some(SlotKey::new(target.object_id, target.slot.clone()).into());
+        };
+        let interactions = &world.resource::<ObjectCatalog>().interactions;
+        interactions
+            .get(&target.interaction_id)
+            .is_some_and(|i| item_effect(i) == Some(&Effect::PickUpItem))
+            .then_some(Self::Item(item))
+    }
+
+    /// Objekt des Slots; `None` bei einem Gegenstand.
+    pub fn object(&self) -> Option<ObjectId> {
+        match self {
+            Self::Slot(slot) => Some(slot.object),
+            Self::Item(_) => None,
+        }
+    }
+
+    fn hash_into(&self, h: &mut StateHasher) {
+        match self {
+            Self::Slot(slot) => {
+                h.write_u64(u64::from(slot.object.raw()));
+                h.write_str(&slot.slot);
+            }
+            Self::Item(item) => hash_item_target(*item, h),
+        }
+    }
+}
+
+impl From<SlotKey> for ReservationKey {
+    fn from(key: SlotKey) -> Self {
+        Self::Slot(key)
+    }
+}
+
+impl From<ItemId> for ReservationKey {
+    fn from(item: ItemId) -> Self {
+        Self::Item(item)
+    }
+}
+
+/// Kennung im Hash, dass ein Gegenstand folgt. Liegt über jeder `u32`-ID, die
+/// sonst an dieser Stelle steht.
+const ITEM_TARGET_TAG: u64 = 1 << 40;
+
+/// Schreibt einen Gegenstand als Ziel oder Reservierung in den Hash. Ohne
+/// Gegenstand schreiben die Aufrufer nichts.
+pub(crate) fn hash_item_target(item: ItemId, h: &mut StateHasher) {
+    h.write_u64(ITEM_TARGET_TAG);
+    h.write_u64(u64::from(item.raw()));
+}
+
 /// Reservierung eines Agenten.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reservation {
-    pub key: SlotKey,
-    /// Geschätzte Ankunft am Slot.
+    pub key: ReservationKey,
+    /// Geschätzte Ankunft am Slot oder Gegenstand.
     pub eta: SimTime,
     /// Ab diesem Tick gilt die Reservierung nicht mehr.
     pub expires_at: SimTime,
@@ -54,8 +130,8 @@ pub struct Reservation {
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reservations {
     by_agent: BTreeMap<AgentId, Reservation>,
-    /// Abgeleitet aus `by_agent`: Inhaber je Slot.
-    by_slot: BTreeMap<SlotKey, AgentId>,
+    /// Abgeleitet aus `by_agent`: Inhaber je Slot oder Gegenstand.
+    by_key: BTreeMap<ReservationKey, AgentId>,
     /// Abgeleitet aus `by_agent`: Verfallszeitpunkte.
     expiry: BTreeSet<(SimTime, AgentId)>,
 }
@@ -65,7 +141,7 @@ impl Reservations {
     pub(crate) fn saved(&self) -> BTreeMap<AgentId, Reservation> {
         let Self {
             by_agent,
-            by_slot: _,
+            by_key: _,
             expiry: _,
         } = self;
         by_agent.clone()
@@ -73,18 +149,18 @@ impl Reservations {
 
     /// Umkehrung von [`Self::saved`].
     pub(crate) fn restored(by_agent: BTreeMap<AgentId, Reservation>) -> Self {
-        let by_slot = by_agent.iter().map(|(&a, r)| (r.key.clone(), a)).collect();
+        let by_key = by_agent.iter().map(|(&a, r)| (r.key.clone(), a)).collect();
         let expiry = by_agent.iter().map(|(&a, r)| (r.expires_at, a)).collect();
         Self {
             by_agent,
-            by_slot,
+            by_key,
             expiry,
         }
     }
 
-    /// Inhaber der Reservierung eines Slots.
-    pub fn holder(&self, key: &SlotKey) -> Option<AgentId> {
-        self.by_slot.get(key).copied()
+    /// Inhaber der Reservierung eines Slots oder Gegenstands.
+    pub fn holder(&self, key: &ReservationKey) -> Option<AgentId> {
+        self.by_key.get(key).copied()
     }
 
     /// Reservierung eines Agenten.
@@ -106,20 +182,21 @@ impl Reservations {
     }
 
     /// Reserviert `key` für `agent` bis `eta + RESERVATION_TOLERANCE`. Eine
-    /// frühere Reservierung des Agenten wird ersetzt. Hält ein anderer Agent
-    /// den Slot, bleibt alles unverändert und dessen `AgentId` kommt zurück.
+    /// frühere Reservierung des Agenten wird ersetzt. Hält sie ein anderer
+    /// Agent, bleibt alles unverändert und dessen `AgentId` kommt zurück.
     pub(crate) fn reserve(
         &mut self,
         agent: AgentId,
-        key: SlotKey,
+        key: impl Into<ReservationKey>,
         eta: SimTime,
     ) -> Result<(), AgentId> {
+        let key = key.into();
         if let Some(holder) = self.holder(&key).filter(|&h| h != agent) {
             return Err(holder);
         }
         self.release(agent);
         let expires_at = eta + RESERVATION_TOLERANCE;
-        self.by_slot.insert(key.clone(), agent);
+        self.by_key.insert(key.clone(), agent);
         self.expiry.insert((expires_at, agent));
         self.by_agent.insert(
             agent,
@@ -147,7 +224,7 @@ impl Reservations {
     /// Gibt die Reservierung eines Agenten frei.
     pub(crate) fn release(&mut self, agent: AgentId) -> Option<Reservation> {
         let r = self.by_agent.remove(&agent)?;
-        self.by_slot.remove(&r.key);
+        self.by_key.remove(&r.key);
         self.expiry.remove(&(r.expires_at, agent));
         Some(r)
     }
@@ -169,13 +246,16 @@ impl Reservations {
         out
     }
 
-    /// Prüft, ob `agent` den Slot benutzen darf: frei oder von ihm selbst
-    /// reserviert.
-    pub fn check(&self, key: &SlotKey, agent: AgentId) -> Result<(), InteractionError> {
+    /// Prüft, ob `agent` den Slot oder Gegenstand benutzen darf: frei oder
+    /// von ihm selbst reserviert.
+    pub fn check(&self, key: &ReservationKey, agent: AgentId) -> Result<(), InteractionError> {
         match self.holder(key) {
-            Some(by) if by != agent => Err(InteractionError::SlotReserved {
-                slot: key.slot.clone(),
-                by,
+            Some(by) if by != agent => Err(match key {
+                ReservationKey::Slot(key) => InteractionError::SlotReserved {
+                    slot: key.slot.clone(),
+                    by,
+                },
+                ReservationKey::Item(item) => InteractionError::ItemReserved { item: *item, by },
             }),
             _ => Ok(()),
         }
@@ -195,8 +275,7 @@ impl Reservations {
         h.write_u64(self.by_agent.len() as u64);
         for (agent, r) in &self.by_agent {
             h.write_u64(u64::from(agent.raw()));
-            h.write_u64(u64::from(r.key.object.raw()));
-            h.write_str(&r.key.slot);
+            r.key.hash_into(h);
             h.write_u64(r.eta.ticks());
             h.write_u64(r.expires_at.ticks());
         }
@@ -204,4 +283,4 @@ impl Reservations {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

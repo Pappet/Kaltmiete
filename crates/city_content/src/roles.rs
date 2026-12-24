@@ -56,6 +56,10 @@ pub struct RoleDef {
     /// Altersspanne in Jahren `(min, max)` für die Bewohner-Generierung.
     #[serde(default = "default_age_range")]
     pub age_range: (u8, u8),
+    /// Trägt zur Arbeit eine große Tasche (`balance.ron`,
+    /// `items.bag_volume_gear`; Issue #79).
+    #[serde(default)]
+    pub gear_bag: bool,
 }
 
 /// Art des wöchentlichen Einkommens einer Rolle.

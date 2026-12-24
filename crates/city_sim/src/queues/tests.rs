@@ -105,6 +105,7 @@ fn test_registry() -> Registry {
         interactions: vec![TOUCH.into()],
         price: 0,
         footprint: None,
+        container: None,
     })
     .unwrap();
     reg.load_tasks_str(TASKS).unwrap();

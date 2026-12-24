@@ -1,6 +1,7 @@
 //! Schemas für Smart Objects, Slots und Ein-Schritt-Interaktionen
 //! (Projektplan, Kapitel „Smart Objects und Interaktionsvertrag“).
 
+use crate::items::ContainerDef;
 use city_core::SimTime;
 use city_core::rules::{Condition, Effect};
 use serde::{Deserialize, Serialize};
@@ -168,6 +169,10 @@ pub struct ObjectType {
     /// ohne Quader (Außenwelt, Warteschlange).
     #[serde(default)]
     pub footprint: Option<Footprint>,
+    /// Behälter für einzelne Gegenstände (Issue #79), z. B. ein Mülleimer.
+    /// Auslagen und Kühlschrank sind keine.
+    #[serde(default)]
+    pub container: Option<ContainerDef>,
 }
 
 impl ObjectType {

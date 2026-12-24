@@ -76,11 +76,14 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+mod items_report;
 pub mod perf;
 #[cfg(feature = "profile")]
 pub mod profile;
 pub mod replay;
 pub mod save;
+
+pub use items_report::LooseMetrics;
 
 /// Messraster für Bedürfnisse und steckende Agenten.
 pub const SAMPLE_MINUTES: u64 = 10;
@@ -389,10 +392,13 @@ pub struct GoodsMetrics {
     /// Eigene Ware der Haushalte in Objekten (Kühlschrank) je Warentyp am
     /// Tagesende (Stück).
     pub stock_households: BTreeMap<String, u64>,
-    /// Posten ohne Eigentümer am Tagesende (immer 0).
+    /// Posten ohne Eigentümer am Tagesende, die weder lose liegen noch in
+    /// einem öffentlichen Behälter stecken (immer 0).
     pub ownerless: u64,
     /// Unbezahlte Posten bei Agenten ohne Task am Tagesende (immer 0).
     pub unpaid_without_task: u64,
+    /// Lose Gegenstände (Issue #79).
+    pub loose: LooseMetrics,
 }
 
 /// Wartezeiten an einer Warteschlange über einen Spieltag (Issue #48),
@@ -697,6 +703,9 @@ impl Report {
                 "",
                 g.unpaid_without_task.to_string(),
             );
+            for (metric, key, n) in g.loose.csv_rows() {
+                row(d.day, metric, key, n.to_string());
+            }
             // Betriebe (Issue #51): nur Konten mit Betriebsdefinition.
             for (business, b) in &d.businesses {
                 row(
@@ -1753,8 +1762,9 @@ fn goods_metrics(before: &GoodsCounters, sim: &SimWorld) -> GoodsMetrics {
             *m.stock_households.entry(item.good.clone()).or_default() += u64::from(item.qty);
         }
     }
-    m.ownerless = items.ownerless_count() as u64;
+    m.ownerless = city_sim::goods::loose::ownerless_misplaced(world) as u64;
     m.unpaid_without_task = city_sim::goods::unpaid_without_task(world) as u64;
+    m.loose = LooseMetrics::measure(before, sim);
     m
 }
 
@@ -2303,7 +2313,7 @@ pub fn check_item_conservation(
     }
     if metrics.ownerless > 0 {
         out.push(violation(format!(
-            "{} Posten ohne Eigentümer",
+            "{} Posten ohne Eigentümer, weder lose noch im öffentlichen Behälter",
             metrics.ownerless
         )));
     }

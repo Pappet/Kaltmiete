@@ -64,7 +64,9 @@ use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, PlaceLocks, TaskChoice, begin_task, drop_task,
     interaction_wake, schedule_wake,
 };
-use crate::goods::{self, ActorGoods, ActorRights, HeldGoods, ObjectInWorld, held_in_world};
+use crate::goods::{
+    self, ActorGoods, ActorRights, CarryCapacity, HeldGoods, ObjectInWorld, held_in_world,
+};
 use crate::household::{
     self as household, ChoreRules, HouseholdChores, INGREDIENT_TAG, PANTRY_TAG, pantry_need,
     pantry_stock,
@@ -81,7 +83,7 @@ use crate::population::HouseholdMember;
 use crate::queues::{
     admissible_targets, expected_wait_ticks, is_full, patience_ticks, select_queue,
 };
-use crate::reservations::SlotKey;
+use crate::reservations::{ReservationKey, SlotKey};
 use crate::scheduler::{
     AgentIndex, AgentRng, DueAgents, IDLE_MINUTES, SimLod, WakeCounter, WakeStats, random_minutes,
 };
@@ -404,12 +406,16 @@ pub struct NeedTerm {
 /// bei Ein-Schritt-Tasks ist das die Interaktion selbst (Notiz 0021).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CandidateScore {
+    /// [`ObjectId::NONE`] bei einem losen Gegenstand (Issue #79); lesen über
+    /// [`Self::object`].
     pub object_id: ObjectId,
     pub object_entity: Entity,
     pub interaction_id: String,
     /// Slot des Agenten in der Interaktion (`tasks::actor_slot`; bei einem
     /// Akteur dessen Slot); Schlüssel der Reservierung.
     pub slot: String,
+    /// Gegenstand als Ziel statt eines Slots.
+    pub item: Option<ItemId>,
     pub place: PlaceId,
     pub tier: CandidateTier,
     /// Summe der Wege über alle Schrittorte (`PlaceIndex::route`).
@@ -453,6 +459,13 @@ pub struct CandidateScore {
     /// reserviert, steht dann fest, wann er es wird. Fällt die Wahl darauf,
     /// wartet der Agent bis dahin (`await_busy`).
     pub free_at: Option<SimTime>,
+}
+
+impl CandidateScore {
+    /// Objekt des Ziels; `None` bei einem losen Gegenstand.
+    pub fn object(&self) -> Option<ObjectId> {
+        (self.object_id != ObjectId::NONE).then_some(self.object_id)
+    }
 }
 
 /// Ergebnis einer Entscheidung.
@@ -1031,6 +1044,8 @@ struct AgentView<'a> {
     /// (Issue #49). Start der virtuellen Tasche der Schätzung
     /// ([`TaskEstimate::held`], Entwurf 6.1).
     carried: Vec<HeldGoods>,
+    /// Tragkapazität (Issue #79).
+    capacity: CarryCapacity,
     /// Abbauraten des Agenten mit seinen Modifikatoren (Raumklima, Notiz 0023).
     rates: Cow<'a, NeedRates>,
     /// Rechte am Objekt aus dem eigenen Auftrag (Issue #54).
@@ -1055,6 +1070,7 @@ impl AgentView<'_> {
             household: self.household.as_ref(),
             balance,
             held: &self.carried,
+            capacity: self.capacity,
             members: self.members,
             pantry_need: self.pantry_need,
             rights: self.rights,
@@ -1590,22 +1606,7 @@ fn score_agent(
             continue; // unerreichbar
         };
         let arrival = view.now + route_ticks;
-        // Neues beginnen (Issue #51): von außen bis zum letzten Einlass,
-        // drin bis Ladenschluss. An Orten des eigenen Auftrags ohne dessen
-        // Freigabe (Issue #54, Entwurf 1.9): Sie gilt für Weg und Auftrag,
-        // nicht für Aktivitäten (Sofa, TV, Bett der Nachbarn).
-        let activity_access = match &view.access_without_job {
-            Some(without) if view.job_places.binary_search(&place).is_ok() => without,
-            _ => &view.access,
-        };
-        let room_accessible = places.can_enter(
-            place,
-            &AccessContext {
-                time: Some(arrival),
-                purpose: AccessPurpose::Activity,
-                ..activity_access.clone()
-            },
-        );
+        let room_accessible = admits_activity(view, places, place, arrival);
         if !room_accessible {
             continue; // z. B. bei Ankunft geschlossen
         }
@@ -1736,6 +1737,7 @@ fn score_agent(
                         object_entity,
                         interaction_id: interaction.id.clone(),
                         slot: slot.id.clone(),
+                        item: None,
                         place,
                         tier,
                         route_ticks,
@@ -1773,10 +1775,35 @@ fn score_agent(
             }
         }
     }
+    items::score_loose_items(view, places, world, curves, &candidates, &mut out);
     score_defined_tasks(view, places, world, curves, &candidates, &mut out);
     let slot_free_at = await_busy(view, &mut out);
     sort_candidates(&mut out);
     (out, slot_free_at)
+}
+
+/// Darf der Agent an `place` bei Ankunft `arrival` Neues beginnen (Issue #51)?
+/// Von außen bis zum letzten Einlass, drin bis Ladenschluss. An Orten des
+/// eigenen Auftrags ohne dessen Freigabe (Issue #54, Entwurf 1.9): Sie gilt
+/// für Weg und Auftrag, nicht für Aktivitäten (Sofa, TV, Bett der Nachbarn).
+fn admits_activity(
+    view: &AgentView,
+    places: &PlaceIndex,
+    place: PlaceId,
+    arrival: SimTime,
+) -> bool {
+    let access = match &view.access_without_job {
+        Some(without) if view.job_places.binary_search(&place).is_ok() => without,
+        _ => &view.access,
+    };
+    places.can_enter(
+        place,
+        &AccessContext {
+            time: Some(arrival),
+            purpose: AccessPurpose::Activity,
+            ..access.clone()
+        },
+    )
 }
 
 /// Nimmt die belegten Kandidaten ([`CandidateScore::free_at`]) aus der Wahl,
@@ -1821,6 +1848,7 @@ fn sort_candidates(out: &mut [CandidateScore]) {
             .total_cmp(&a.total)
             .then(a.object_id.cmp(&b.object_id))
             .then_with(|| a.interaction_id.cmp(&b.interaction_id))
+            .then(a.item.cmp(&b.item))
             .then_with(|| a.task_id.cmp(&b.task_id))
     });
 }
@@ -1881,6 +1909,7 @@ fn event_candidate(
             object_entity: target.object_entity,
             interaction_id: target.interaction_id.clone(),
             slot: target.slot.clone(),
+            item: target.item,
             place,
             tier,
             route_ticks: route,
@@ -1980,6 +2009,7 @@ impl TaskEstimate {
             household: view.household.as_ref(),
             balance: view.money.map(|m| m - self.price),
             held: &self.held,
+            capacity: view.capacity,
             members: view.members,
             pantry_need: view.pantry_need,
             rights: view.rights,
@@ -2115,6 +2145,7 @@ fn score_defined_task(
             object_entity: target.object_entity,
             interaction_id: target.interaction_id,
             slot: target.slot,
+            item: target.item,
             place,
             tier: candidates
                 .iter()
@@ -2230,13 +2261,40 @@ fn estimate_step(
     };
     match step {
         StepDef::Interact {
-            id, tag, at, bind, ..
+            id,
+            tag,
+            at,
+            item,
+            bind,
+            ..
         } => {
             let matcher = InteractionMatch::of(id, tag)?;
+            // An einem Gegenstand (Issue #79), aufgelöst wie in der
+            // Ausführung (`execution::resolve_target`).
+            let bound = lookup(bindings, at)?;
+            let at_item = match item {
+                Some(item) => match lookup(bindings, item)? {
+                    Binding::Item(item) => Some((item, Some(bound))),
+                    Binding::Object(_) | Binding::Place(_) => return None,
+                },
+                None => match bound {
+                    Binding::Item(item) => Some((item, None)),
+                    Binding::Object(_) | Binding::Place(_) => None,
+                },
+            };
+            if let Some((item, into)) = at_item {
+                let left = items::estimate_item_step(
+                    view, places, world, matcher, item, into, est, claimable,
+                )?;
+                if let (Some(name), Some(left)) = (bind, left) {
+                    bindings.insert(name.clone(), Binding::Item(left));
+                }
+                return Some(());
+            }
             // Erwarteter Kassenstand und erwartete Tasche beim Start dieses
             // Schritts: Preise und Ware früherer Schritte bucht deren
             // Abschluss (Notiz 0019, Entwurf 6.1).
-            let (target, place, route) = match lookup(bindings, at)? {
+            let (target, place, route) = match bound {
                 Binding::Object(object) => {
                     let staff =
                         view.is_staff(places, binding_place(world, Binding::Object(object))?);
@@ -2265,7 +2323,6 @@ fn estimate_step(
                     }
                     (target, place, route)
                 }
-                // Eine Ware ist kein Ort und kein Objekt (in #49, Validator).
                 Binding::Item(_) => return None,
                 Binding::Place(at) => {
                     let staff = |p: PlaceId| view.is_staff(places, p);
@@ -2304,29 +2361,7 @@ fn estimate_step(
             } else {
                 None
             };
-            let arrival = est.clock + route;
-            // Wecker und Weckreiz wie bei Ein-Schritt-Tasks: Ankunft nach der
-            // Weckzeit ergäbe nur einen Tick.
-            let need_wake = need_wake_time(interaction, &view.needs, &view.rates, view.now);
-            let alarm = interaction
-                .ends_before_work
-                .then(|| alarm_at(view, places, place))
-                .flatten()
-                .into_iter()
-                .chain(need_wake)
-                .min();
-            if alarm.is_some_and(|alarm| arrival >= alarm) {
-                return None;
-            }
-            if !est.leaf_seen && claimable {
-                est.claim_route_ticks = Some(route);
-            }
-            est.leaf_seen = true;
-            est.route_ticks += route;
-            est.last_arrival = arrival;
-            est.clock = arrival + expected_ticks(interaction);
-            est.worst = est.worst + route + interaction.duration.max_ticks();
-            est.visit(place, arrival, est.clock);
+            advance_estimate(view, places, est, interaction, place, route, claimable)?;
             if pays {
                 est.price += interaction_price(&interaction.effects);
             }
@@ -2340,7 +2375,6 @@ fn estimate_step(
                 }
                 est.held = plan.held_after;
             }
-            est.pos = place;
             if let Some(name) = bind {
                 bindings.insert(name.clone(), bound);
             }
@@ -2506,6 +2540,45 @@ fn estimate_step(
             est.order_ready = Some((object, ready));
         }
     }
+    Some(())
+}
+
+/// Rückt die Schätzung um den Weg `route` nach `place` und die Dauer von
+/// `interaction` vor. `None`, ohne etwas zu ändern, wenn der Agent dort erst
+/// nach seiner Weckzeit ankäme.
+fn advance_estimate(
+    view: &AgentView,
+    places: &PlaceIndex,
+    est: &mut TaskEstimate,
+    interaction: &city_content::Interaction,
+    place: PlaceId,
+    route: u64,
+    claimable: bool,
+) -> Option<()> {
+    let arrival = est.clock + route;
+    // Wecker und Weckreiz wie bei Ein-Schritt-Tasks: Ankunft nach der
+    // Weckzeit ergäbe nur einen Tick.
+    let need_wake = need_wake_time(interaction, &view.needs, &view.rates, view.now);
+    let alarm = interaction
+        .ends_before_work
+        .then(|| alarm_at(view, places, place))
+        .flatten()
+        .into_iter()
+        .chain(need_wake)
+        .min();
+    if alarm.is_some_and(|alarm| arrival >= alarm) {
+        return None;
+    }
+    if !est.leaf_seen && claimable {
+        est.claim_route_ticks = Some(route);
+    }
+    est.leaf_seen = true;
+    est.route_ticks += route;
+    est.last_arrival = arrival;
+    est.clock = arrival + expected_ticks(interaction);
+    est.worst = est.worst + route + interaction.duration.max_ticks();
+    est.visit(place, arrival, est.clock);
+    est.pos = place;
     Some(())
 }
 
@@ -2866,6 +2939,7 @@ fn evaluate(
             _ => 0,
         },
         carried: held_in_world(world, id, &[]),
+        capacity: CarryCapacity::of(world, entity),
         rates,
         rights: ActorRights::of(world, id),
         job,
@@ -3233,13 +3307,13 @@ fn chore_claim(
     })
 }
 
-/// Je Slot gewinnt die früheste geschätzte Ankunft, bei Gleichstand die
-/// kleinere `AgentId` (Projektplan „Reservierung und Warteschlangen“).
+/// Je Slot oder Gegenstand gewinnt die früheste geschätzte Ankunft, bei
+/// Gleichstand die kleinere `AgentId` (Projektplan „Reservierung und Warteschlangen“).
 fn resolve_claims<'a>(
     now: SimTime,
     picks: impl IntoIterator<Item = &'a Pick>,
 ) -> BTreeSet<AgentId> {
-    let mut best: BTreeMap<SlotKey, (SimTime, AgentId)> = BTreeMap::new();
+    let mut best: BTreeMap<ReservationKey, (SimTime, AgentId)> = BTreeMap::new();
     for pick in picks {
         let Some((c, route)) = pick
             .claim()
@@ -3248,7 +3322,11 @@ fn resolve_claims<'a>(
             continue;
         };
         let bid = (now + route, pick.id);
-        best.entry(SlotKey::new(c.object_id, c.slot.clone()))
+        let key = match c.item {
+            Some(item) => item.into(),
+            None => SlotKey::new(c.object_id, c.slot.clone()).into(),
+        };
+        best.entry(key)
             .and_modify(|b| *b = (*b).min(bid))
             .or_insert(bid);
     }
@@ -3465,6 +3543,7 @@ fn task_choice(c: &CandidateScore) -> TaskChoice {
             object_entity: c.object_entity,
             interaction_id: c.interaction_id.clone(),
             slot: c.slot.clone(),
+            item: c.item,
         }),
     }
 }
@@ -3571,5 +3650,6 @@ pub(crate) fn candidates_for_test(world: &World, id: AgentId) -> Vec<CandidateSc
     evaluate(world, id, entity, objects_by_place(world)).candidates
 }
 
+mod items;
 #[cfg(test)]
 mod tests;

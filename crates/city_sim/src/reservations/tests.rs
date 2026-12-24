@@ -1,7 +1,10 @@
 use super::*;
 
-fn key(o: u32) -> SlotKey {
-    SlotKey::new(ObjectId(o), "use")
+/// Die einzige Interaktion, die einen Gegenstand reserviert.
+const PICK_UP: &str = "item.pick_up";
+
+fn key(o: u32) -> ReservationKey {
+    SlotKey::new(ObjectId(o), "use").into()
 }
 
 #[test]
@@ -40,6 +43,64 @@ fn reserve_renew_release_keep_indices_in_sync() {
     assert!(r.is_empty() && r.next_expiry().is_none() && r.holder(&key(2)).is_none());
 }
 
+/// Issue #79: Ein Gegenstand lässt sich wie ein Slot reservieren; je Agent
+/// bleibt es bei einer Reservierung.
+#[test]
+fn items_are_reserved_like_slots() {
+    let mut r = Reservations::default();
+    let bottle = ReservationKey::from(ItemId(7));
+    r.reserve(AgentId(1), ItemId(7), SimTime(100)).unwrap();
+    assert_eq!(r.holder(&bottle), Some(AgentId(1)));
+    assert_eq!(bottle.object(), None);
+    assert_eq!(
+        r.reserve(AgentId(2), ItemId(7), SimTime(50)),
+        Err(AgentId(1))
+    );
+    assert_eq!(
+        r.check(&bottle, AgentId(2)),
+        Err(InteractionError::ItemReserved {
+            item: ItemId(7),
+            by: AgentId(1)
+        })
+    );
+    assert!(r.check(&bottle, AgentId(1)).is_ok());
+    // Gegenstand und Objekt mit derselben Nummer sind verschiedene Schlüssel.
+    r.reserve(AgentId(2), key(7), SimTime(50)).unwrap();
+    assert_eq!(key(7).object(), Some(ObjectId(7)));
+    assert_eq!(r.len(), 2);
+    // Ein Slot ersetzt den Gegenstand desselben Agenten.
+    r.reserve(AgentId(1), key(1), SimTime(100)).unwrap();
+    assert_eq!(r.holder(&bottle), None);
+    assert_eq!(r.len(), 2);
+}
+
+/// Ein Slot schreibt dieselben Bytes in den Hash wie vor den Gegenständen;
+/// ein Gegenstand ist von jedem Slot unterscheidbar.
+#[test]
+fn reservation_hash_keeps_slot_bytes_and_marks_items() {
+    let hash = |key: ReservationKey| {
+        let mut r = Reservations::default();
+        r.reserve(AgentId(3), key, SimTime(100)).unwrap();
+        let mut h = StateHasher::default();
+        r.hash_into(&mut h);
+        h.finish()
+    };
+    let mut slot = StateHasher::default();
+    for v in [1, 3, 9] {
+        slot.write_u64(v);
+    }
+    slot.write_str("use");
+    slot.write_u64(100);
+    slot.write_u64(100 + RESERVATION_TOLERANCE);
+    assert_eq!(hash(key(9)), slot.finish());
+    let mut item = StateHasher::default();
+    for v in [1, 3, 1 << 40, 9, 100, 100 + RESERVATION_TOLERANCE] {
+        item.write_u64(v);
+    }
+    assert_eq!(hash(ItemId(9).into()), item.finish());
+    assert_ne!(hash(ItemId(9).into()), hash(ItemId(10).into()));
+}
+
 // ---------------------------------------------------------------------------
 // Reservierungen in der Simulation
 // ---------------------------------------------------------------------------
@@ -58,8 +119,8 @@ use std::collections::BTreeMap;
 
 const TOILET: ObjectId = ObjectId(1);
 
-fn toilet_key() -> SlotKey {
-    SlotKey::new(TOILET, "use")
+fn toilet_key() -> ReservationKey {
+    SlotKey::new(TOILET, "use").into()
 }
 
 /// Wohnung mit einer Toilette im Bad, Montag 07:30.
@@ -234,6 +295,71 @@ fn reservations_are_part_of_the_state_hash() {
     assert_ne!(run(0), run(1));
 }
 
+/// Issue #79: Der Gegenstand einer laufenden Interaktion und eines
+/// Schrittziels gehört zum Zustand.
+#[test]
+fn target_item_is_part_of_the_state_hash() {
+    let active = |item: Option<ItemId>| {
+        let mut sim = toilet_race([(1, "apt_1_living"), (2, "apt_1_bath")]);
+        let e = entity(&sim, 2);
+        let mut act = sim.world_mut().get_mut::<ActiveInteraction>(e).unwrap();
+        act.item = item;
+        sim.state_hash()
+    };
+    assert_ne!(active(None), active(Some(ItemId(1))));
+    assert_ne!(active(Some(ItemId(1))), active(Some(ItemId(2))));
+
+    let target = |item: Option<ItemId>| {
+        let mut sim = bathroom(13);
+        needy(&mut sim, 1, "apt_1_living", 10.0);
+        wake_now(&mut sim, &[1]);
+        sim.step();
+        let e = entity(&sim, 1);
+        let mut task = sim.world_mut().get_mut::<CurrentTask>(e).unwrap();
+        task.target.as_mut().unwrap().item = item;
+        sim.state_hash()
+    };
+    assert_ne!(target(None), target(Some(ItemId(1))));
+    assert_ne!(target(Some(ItemId(1))), target(Some(ItemId(2))));
+}
+
+/// Ein Ziel ohne Objekt nennt keins und liegt am Ort des Gegenstands; im
+/// Behälter gilt dessen Objekt. `ObjectId::NONE` wird nie vergeben.
+#[test]
+fn item_target_without_object() {
+    use crate::tasks::StepTarget;
+    let mut sim = bathroom(13);
+    let living = place(&sim, "apt_1_living");
+    let bath = place(&sim, "apt_1_bath");
+    let item = sim.place_loose_for_test("bread", None, living, SimTime(0));
+    let loose = StepTarget::item(item, "item.pick_up", None);
+    assert_eq!((loose.object_id, loose.object()), (ObjectId::NONE, None));
+    assert_eq!(loose.place(sim.world()), Some(living));
+    let container = (TOILET, toilet_entity(&sim));
+    let inside = StepTarget::item(item, "item.pick_up", Some(container));
+    assert_eq!(inside.object(), Some(TOILET));
+    assert_eq!(inside.place(sim.world()), Some(bath));
+
+    needy(&mut sim, 1, "apt_1_living", 10.0);
+    wake_now(&mut sim, &[1]);
+    sim.step();
+    let mut task = sim
+        .world()
+        .get::<CurrentTask>(entity(&sim, 1))
+        .unwrap()
+        .clone();
+    assert_eq!(task.object_id(), Some(TOILET));
+    task.target = Some(loose);
+    assert_eq!(task.object_id(), None);
+    assert_eq!(task.interaction_id(), Some("item.pick_up"));
+
+    assert_eq!(
+        sim.spawn_object(ObjectId::NONE, "toilet", bath)
+            .unwrap_err(),
+        InteractionError::ReservedObjectId(ObjectId::NONE)
+    );
+}
+
 /// Abbruch unterwegs gibt die Reservierung frei.
 #[test]
 fn abort_releases_the_reservation() {
@@ -372,27 +498,66 @@ fn removed_object_aborts_on_arrival_and_frees_the_reservation() {
 
 /// Prüft die Invarianten nach einem Schedule-Lauf:
 /// - kein Slot ist doppelt belegt, jede Belegung gehört zu einer laufenden
-///   Interaktion an genau diesem Slot;
+///   Interaktion an genau diesem Slot; kein Gegenstand steckt in zwei
+///   laufenden Interaktionen;
 /// - eine Reservierung besteht genau dann, wenn ihr Inhaber zu diesem Slot
-///   reist; ein reservierter Slot ist nicht belegt; nichts ist verfallen.
-fn check_invariants(sim: &mut SimWorld) -> Result<(), String> {
-    let now = sim.now();
+///   reist; ein reservierter Slot ist nicht belegt; nichts ist verfallen;
+/// - ein Gegenstand ist genau dann reserviert, wenn der Inhaber mit
+///   `item.pick_up` zu ihm reist oder ihn gerade aufhebt; beim Aufheben
+///   verfällt die Reservierung [`RESERVATION_TOLERANCE`] nach dem Ende.
+pub(crate) fn check_invariants(sim: &mut SimWorld) -> Result<(), String> {
+    check_occupancy(sim)?;
+    check_reservations(sim)
+}
+
+/// Der Teil zu den Belegungen. Er setzt voraus, dass niemand am Slot auf
+/// Mitakteure wartet (belegt ohne Interaktion).
+fn check_occupancy(sim: &mut SimWorld) -> Result<(), String> {
     let world = sim.world_mut();
     let mut using: BTreeMap<(Entity, String), AgentId> = BTreeMap::new();
     let mut q = world.query::<(&crate::components::Agent, &ActiveInteraction)>();
     for (agent, act) in q.iter(world) {
+        if act.item.is_some() {
+            continue;
+        }
         if let Some(other) = using.insert((act.object_entity, act.slot.clone()), agent.id) {
             return Err(format!("{:?} doppelt: {other:?} und {:?}", act, agent.id));
         }
     }
     let mut objects = world.query::<(Entity, &SmartObject, &ObjectState)>();
-    let mut occupied: BTreeMap<SlotKey, AgentId> = BTreeMap::new();
     for (e, obj, state) in objects.iter(world) {
         for (slot, &agent) in &state.occupied_slots {
             if using.get(&(e, slot.clone())) != Some(&agent) {
                 return Err(format!("Belegung {slot} an {:?} ohne Interaktion", obj.id));
             }
-            occupied.insert(SlotKey::new(obj.id, slot.clone()), agent);
+        }
+    }
+    Ok(())
+}
+
+/// Der Teil zu Reservierungen und Gegenständen.
+pub(crate) fn check_reservations(sim: &mut SimWorld) -> Result<(), String> {
+    let now = sim.now();
+    let world = sim.world_mut();
+    let mut in_use: BTreeMap<ItemId, AgentId> = BTreeMap::new();
+    // Wer gerade welchen Gegenstand bis wann aufhebt.
+    let mut picking: BTreeMap<AgentId, (ItemId, SimTime)> = BTreeMap::new();
+    let mut q = world.query::<(&crate::components::Agent, &ActiveInteraction)>();
+    for (agent, act) in q.iter(world) {
+        if let Some(item) = act.item {
+            if let Some(other) = in_use.insert(item, agent.id) {
+                return Err(format!("{item:?} doppelt: {other:?} und {:?}", agent.id));
+            }
+            if act.interaction_id == PICK_UP {
+                picking.insert(agent.id, (item, act.ends_at));
+            }
+        }
+    }
+    let mut objects = world.query::<(&SmartObject, &ObjectState)>();
+    let mut occupied: BTreeMap<ReservationKey, AgentId> = BTreeMap::new();
+    for (obj, state) in objects.iter(world) {
+        for (slot, &agent) in &state.occupied_slots {
+            occupied.insert(SlotKey::new(obj.id, slot.clone()).into(), agent);
         }
     }
     let reservations = world.resource::<Reservations>().clone();
@@ -402,9 +567,23 @@ fn check_invariants(sim: &mut SimWorld) -> Result<(), String> {
             .get(&agent)
             .and_then(|&e| world.get::<CurrentTask>(e))
             .ok_or_else(|| format!("Reservierung ohne Task: {agent:?} {r:?}"))?;
-        if !task.is_travelling()
-            || task.object_id() != Some(r.key.object)
-            || task.slot() != Some(r.key.slot.as_str())
+        if let ReservationKey::Item(item) = r.key {
+            let travelling = task.is_travelling()
+                && task.interaction_id() == Some(PICK_UP)
+                && task.target.as_ref().and_then(|t| t.item) == Some(item);
+            let expires = |end| end + RESERVATION_TOLERANCE;
+            let picks_up = picking
+                .get(&agent)
+                .is_some_and(|&(i, end)| i == item && r.expires_at == expires(end));
+            if !travelling && !picks_up {
+                return Err(format!("Reservierung passt nicht zum Task: {r:?} {task:?}"));
+            }
+        } else if !task.is_travelling()
+            || task
+                .object_id()
+                .zip(task.slot())
+                .map(|(object, slot)| SlotKey::new(object, slot).into())
+                != Some(r.key.clone())
         {
             return Err(format!("Reservierung passt nicht zum Task: {r:?} {task:?}"));
         }
@@ -419,12 +598,22 @@ fn check_invariants(sim: &mut SimWorld) -> Result<(), String> {
     }
     let mut tasks = world.query::<(&crate::components::Agent, &CurrentTask)>();
     for (agent, task) in tasks.iter(world) {
-        // Reisen zu `Interact`-Zielen reservieren, `GoTo` nicht (Notiz 0021).
-        if let Some(target) = task.target.as_ref().filter(|_| task.is_travelling())
-            && reservations.of(agent.id).map(|r| &r.key)
-                != Some(&SlotKey::new(target.object_id, target.slot.clone()))
-        {
+        // Reisen zu `Interact`-Zielen reservieren, `GoTo` nicht (Notiz 0021),
+        // mit einem Gegenstand nur das Aufheben.
+        let Some(target) = task.target.as_ref().filter(|_| task.is_travelling()) else {
+            continue;
+        };
+        let expected: Option<ReservationKey> = match target.item {
+            Some(item) => (target.interaction_id == PICK_UP).then(|| item.into()),
+            None => Some(SlotKey::new(target.object_id, target.slot.clone()).into()),
+        };
+        if reservations.of(agent.id).map(|r| &r.key) != expected.as_ref() {
             return Err(format!("Reise ohne Reservierung: {:?} {task:?}", agent.id));
+        }
+    }
+    for (agent, (item, _)) in &picking {
+        if reservations.holder(&(*item).into()) != Some(*agent) {
+            return Err(format!("{agent:?} hebt {item:?} ohne Reservierung auf"));
         }
     }
     Ok(())
@@ -433,15 +622,24 @@ fn check_invariants(sim: &mut SimWorld) -> Result<(), String> {
 /// Läuft Ereignis für Ereignis bis `target` und prüft nach jedem
 /// Schedule-Lauf die Invarianten.
 fn run_checked(sim: &mut SimWorld, target: SimTime) -> Result<(), String> {
+    run_checked_by(sim, target, check_invariants)
+}
+
+/// Wie [`run_checked`] mit der Prüfung `check`.
+pub(crate) fn run_checked_by(
+    sim: &mut SimWorld,
+    target: SimTime,
+    check: fn(&mut SimWorld) -> Result<(), String>,
+) -> Result<(), String> {
     loop {
         let now = sim.now();
         let next = sim.next_event_tick(now);
         if next >= target {
             sim.run_until(target, true);
-            return check_invariants(sim);
+            return check(sim);
         }
         sim.run_until(next + 1, true);
-        check_invariants(sim)?;
+        check(sim)?;
     }
 }
 
@@ -559,10 +757,13 @@ fn busy_slot_names_the_next_look() {
     let guest = needy(&mut sim, 1, "apt_1_bath", 50.0);
     needy(&mut sim, 2, "apt_1_living", 50.0);
     let key = toilet_key();
+    let ReservationKey::Slot(slot) = key.clone() else {
+        panic!("kein Slot");
+    };
     let look = |sim: &SimWorld, agent: u32| {
         let world = sim.world();
         let state = world.get::<ObjectState>(toilet_entity(sim)).unwrap();
-        crate::tasks::slot_free_for(world, AgentId(agent), key.object, state, &key.slot)
+        crate::tasks::slot_free_for(world, AgentId(agent), slot.object, state, &slot.slot)
     };
     assert_eq!(look(&sim, 2), Ok(()));
     let now = sim.now();

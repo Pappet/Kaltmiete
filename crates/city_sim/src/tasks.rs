@@ -104,6 +104,7 @@ impl TaskSpec {
                     id: Some(interaction.id.clone()),
                     tag: None,
                     at: format!("${OBJECT_BINDING}"),
+                    item: None,
                     bind: None,
                     compensate: None,
                     discharges: Vec::new(),
@@ -282,17 +283,56 @@ impl TaskPenalties {
     }
 }
 
-/// Ziel eines `Interact`-Schritts.
+/// Ziel eines `Interact`-Schritts: ein Slot an einem Objekt oder ein
+/// Gegenstand (Issue #79).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepTarget {
+    /// [`ObjectId::NONE`] bei einem losen oder getragenen Gegenstand; lesen
+    /// über [`Self::object`].
     pub object_id: ObjectId,
     /// Nicht im Speicherstand: Das Laden bestimmt sie aus `object_id`.
     #[serde(skip, default = "crate::save::unlinked")]
     pub object_entity: Entity,
     pub interaction_id: String,
     /// Slot des Agenten in der Interaktion ([`actor_slot`]; bei einem Akteur
-    /// dessen Slot); während der Reise reserviert.
+    /// dessen Slot); während der Reise reserviert. Leer bei einem Gegenstand.
     pub slot: String,
+    /// Gegenstand, auf den die Interaktion wirkt; im Behälter zusammen mit
+    /// dem Objekt.
+    pub item: Option<ItemId>,
+}
+
+impl StepTarget {
+    /// Ziel `item`: lose oder getragen ohne `container`, sonst im Behälter
+    /// `container` oder auf dem Weg dorthin.
+    pub fn item(
+        item: ItemId,
+        interaction_id: impl Into<String>,
+        container: Option<(ObjectId, Entity)>,
+    ) -> Self {
+        let (object_id, object_entity) = container.unwrap_or((ObjectId::NONE, Entity::PLACEHOLDER));
+        Self {
+            object_id,
+            object_entity,
+            interaction_id: interaction_id.into(),
+            slot: String::new(),
+            item: Some(item),
+        }
+    }
+
+    /// Objekt des Ziels; `None` bei einem losen oder getragenen Gegenstand.
+    pub fn object(&self) -> Option<ObjectId> {
+        (self.object_id != ObjectId::NONE).then_some(self.object_id)
+    }
+
+    /// Ort des Ziels: der des Objekts, sonst der des Gegenstands.
+    pub fn place(&self, world: &World) -> Option<PlaceId> {
+        let binding = match self.object() {
+            Some(object) => Binding::Object(object),
+            None => Binding::Item(self.item?),
+        };
+        binding_place(world, binding)
+    }
 }
 
 /// Welche Interaktion ein `Interact`-Schritt sucht.
@@ -402,6 +442,7 @@ pub(crate) fn target_at_object(
             object_entity: entity,
             interaction_id: interaction.id.clone(),
             slot,
+            item: None,
         },
         smart.place,
     ))
@@ -432,7 +473,7 @@ pub(crate) fn slot_free_for(
         return Err(active.and_then(|a| next_look(&[a.ends_at])));
     }
     let reservations = world.resource::<Reservations>();
-    match reservations.holder(&SlotKey::new(object, slot)) {
+    match reservations.holder(&SlotKey::new(object, slot).into()) {
         Some(by) if by != agent => Err(reservations
             .of(by)
             .and_then(|r| next_look(&[r.eta, r.expires_at]))),
@@ -580,6 +621,7 @@ pub(crate) fn select_object(
                         object_entity: entity,
                         interaction_id: interaction.id.clone(),
                         slot: slot.id.clone(),
+                        item: None,
                     },
                     place,
                     route_ticks,
@@ -599,9 +641,8 @@ pub(crate) fn select_object(
 }
 
 /// Ort eines Bindings (bei einem Objekt dessen Ort; bei einem Warenposten
-/// der Ort, an dem er liegt: Objekt oder Träger). Der erwartete Posten der
-/// Schätzung ([`ItemId::ESTIMATED`]) hat keinen Ort. In #49 liest kein
-/// Schritt ein Waren-Binding als Ort (Validator); 2.15 braucht es so.
+/// der Ort, an dem er liegt: Objekt, Träger oder Raum). Der erwartete Posten
+/// der Schätzung ([`ItemId::ESTIMATED`]) hat keinen Ort.
 pub(crate) fn binding_place(world: &World, binding: Binding) -> Option<PlaceId> {
     match binding {
         Binding::Place(p) => Some(p),
@@ -615,6 +656,7 @@ pub(crate) fn binding_place(world: &World, binding: Binding) -> Option<PlaceId> 
                 let &e = world.resource::<AgentIndex>().0.get(&agent)?;
                 world.get::<crate::ai::Location>(e).map(|l| l.place)
             }
+            ItemLocation::Loose { room, .. } => Some(room),
         },
     }
 }
@@ -684,7 +726,7 @@ pub(crate) fn target_startable(
         && world
             .resource::<Reservations>()
             .check(
-                &SlotKey::new(target.object_id, target.slot.clone()),
+                &SlotKey::new(target.object_id, target.slot.clone()).into(),
                 actor.agent,
             )
             .is_ok()

@@ -26,7 +26,7 @@ use crate::events::{Call, CallKey, EventKind, Inbox, Interrupted, SimEvent};
 use crate::execution::{AbortReason, CurrentTask, PlaceLocks, TaskPhase};
 use crate::goods::{
     CarrySlot, CreateReason, DepartReason, GoodsCounters, Item, ItemLocation, ItemStatus,
-    ReturnCause,
+    LoosePose, ReturnCause,
 };
 use crate::household::{
     Chore, ChoreCounters, ChoreStatus, DayCover, ExpireReason, HouseholdChores, HouseholdDay,
@@ -43,7 +43,7 @@ use crate::queues::{QueueMember, QueueState};
 use crate::rent::{
     Charge, Contract, ContractStats, ContractStatus, DunningStage, EndCause, RentCounters,
 };
-use crate::reservations::{Reservation, SlotKey};
+use crate::reservations::{Reservation, ReservationKey, SlotKey};
 use crate::scheduler::{LodLevel, SimLod, WakeStats};
 use crate::tasks::{
     Binding, CompensationKind, RegisteredCompensation, StepTarget, TaskFrame, TaskPenalties,
@@ -70,7 +70,12 @@ pub(super) struct Links {
 }
 
 impl Links {
-    fn entity(&mut self, object: ObjectId) -> Entity {
+    /// `ObjectId::NONE` hat keine und gilt nur mit einem Gegenstand (lose oder
+    /// getragen) als Ziel.
+    fn entity(&mut self, object: ObjectId, item: Option<ItemId>) -> Entity {
+        if object == ObjectId::NONE && item.is_some() {
+            return Entity::PLACEHOLDER;
+        }
         match self.objects.get(&object) {
             Some(&entity) => entity,
             None => {
@@ -197,6 +202,7 @@ plain!(
     EventKind,
     AbortReason,
     CarrySlot,
+    LoosePose,
     CreateReason,
     DepartReason,
     TaskOrigin,
@@ -385,8 +391,9 @@ impl Relink for StepTarget {
             object_entity,
             interaction_id: _,
             slot: _,
+            item,
         } = self;
-        *object_entity = links.entity(*object_id);
+        *object_entity = links.entity(*object_id, *item);
     }
 }
 
@@ -397,11 +404,12 @@ impl Relink for ActiveInteraction {
             object_entity,
             interaction_id: _,
             slot: _,
+            item,
             started_at: _,
             ends_at: _,
             quality: _,
         } = self;
-        *object_entity = links.entity(*object_id);
+        *object_entity = links.entity(*object_id, *item);
     }
 }
 
@@ -481,9 +489,23 @@ impl Relink for Party {
     }
 }
 
-impl Relink for ItemLocation {
-    fn relink(&mut self, _: &mut Links) {
+impl Relink for ReservationKey {
+    fn relink(&mut self, links: &mut Links) {
         match self {
+            Self::Slot(slot) => slot.relink(links),
+            Self::Item(ItemId(_)) => {}
+        }
+    }
+}
+
+impl Relink for ItemLocation {
+    fn relink(&mut self, links: &mut Links) {
+        match self {
+            Self::Loose {
+                room,
+                pose: _,
+                since: _,
+            } => room.relink(links),
             Self::Carried { agent: _, slot: _ } | Self::InObject { object: _ } => {}
         }
     }

@@ -1,0 +1,134 @@
+//! Abschnitt „Gegenstände“ von `balance.ron` (Issue #79): Taschen,
+//! Räumfrist und Obergrenzen loser Gegenstände.
+
+use crate::registry::ContentError;
+use serde::{Deserialize, Serialize};
+
+/// Der Standard im Code ist der ausgelieferte Wert.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ItemsBalance {
+    /// Volumen der Tasche.
+    pub bag_volume: u32,
+    /// Volumen der Tasche mit Rollen-Ausrüstung (`RoleDef::gear_bag`).
+    pub bag_volume_gear: u32,
+    /// Räumfrist loser Gegenstände in Spieltagen.
+    pub clear_after_days: u32,
+    /// Höchstens so viele lose Gegenstände je öffentlichem Raum …
+    pub max_loose_public_room: u32,
+    /// … je privatem Raum …
+    pub max_loose_private_room: u32,
+    /// … und in allen öffentlichen Räumen zusammen.
+    pub max_loose_public_total: u32,
+    /// Abstand abgelegter Gegenstände zur Raumkante in cm.
+    pub drop_margin_cm: u32,
+}
+
+impl Default for ItemsBalance {
+    fn default() -> Self {
+        Self {
+            bag_volume: 6,
+            bag_volume_gear: 20,
+            clear_after_days: 3,
+            max_loose_public_room: 40,
+            max_loose_private_room: 100,
+            max_loose_public_total: 400,
+            drop_margin_cm: 20,
+        }
+    }
+}
+
+impl ItemsBalance {
+    /// Alle Befunde der Wertebereiche.
+    pub fn findings(&self) -> Vec<ContentError> {
+        let invalid = |field: &str, reason: String| ContentError::Invalid {
+            id: format!("balance.items.{field}"),
+            reason,
+        };
+        let mut out = Vec::new();
+        for (field, value) in [
+            ("bag_volume", self.bag_volume),
+            ("bag_volume_gear", self.bag_volume_gear),
+            ("clear_after_days", self.clear_after_days),
+            ("max_loose_public_room", self.max_loose_public_room),
+            ("max_loose_private_room", self.max_loose_private_room),
+            ("max_loose_public_total", self.max_loose_public_total),
+            ("drop_margin_cm", self.drop_margin_cm),
+        ] {
+            if value == 0 {
+                out.push(invalid(field, "muss größer als 0 sein".into()));
+            }
+        }
+        for (field, value, floor_field, floor) in [
+            (
+                "bag_volume_gear",
+                self.bag_volume_gear,
+                "bag_volume",
+                self.bag_volume,
+            ),
+            (
+                "max_loose_public_total",
+                self.max_loose_public_total,
+                "max_loose_public_room",
+                self.max_loose_public_room,
+            ),
+        ] {
+            // Eine 0 meldet schon die Schleife oben.
+            if value > 0 && value < floor {
+                out.push(invalid(
+                    field,
+                    format!("{value} liegt unter {floor_field} ({floor})"),
+                ));
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::BalanceDef;
+
+    /// Der Standard im Code ist der ausgelieferte Abschnitt; ein Teilabschnitt
+    /// nimmt für den Rest die Standards.
+    #[test]
+    fn balance_items_defaults_match_shipped() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let path = path.join("balance.ron");
+        let shipped: BalanceDef = crate::registry::read_ron(&path).unwrap();
+        assert_eq!(shipped.items, ItemsBalance::default());
+        // Der Abschnitt steht wirklich in der Datei, nicht nur der Standard.
+        assert!(std::fs::read_to_string(&path).unwrap().contains("items: ("));
+        let def: BalanceDef = ron::from_str("Balance(items: (bag_volume: 8))").unwrap();
+        assert_eq!(def.items.bag_volume, 8);
+        assert_eq!(def.items.bag_volume_gear, 20);
+        def.validate().unwrap();
+    }
+
+    #[test]
+    fn items_balance_findings() {
+        let found = |def: ItemsBalance| -> Vec<String> {
+            def.findings().iter().map(ToString::to_string).collect()
+        };
+        let all_zero = ItemsBalance {
+            bag_volume: 0,
+            bag_volume_gear: 0,
+            clear_after_days: 0,
+            max_loose_public_room: 0,
+            max_loose_private_room: 0,
+            max_loose_public_total: 0,
+            drop_margin_cm: 0,
+        };
+        assert_eq!(found(all_zero).len(), 7);
+        let texts = found(ItemsBalance {
+            bag_volume: 21,
+            max_loose_public_total: 39,
+            ..ItemsBalance::default()
+        });
+        assert_eq!(texts.len(), 2, "{texts:#?}");
+        assert!(texts[0].contains("balance.items.bag_volume_gear"));
+        assert!(texts[0].contains("20 liegt unter bag_volume (21)"));
+        assert!(texts[1].contains("39 liegt unter max_loose_public_room (40)"));
+    }
+}

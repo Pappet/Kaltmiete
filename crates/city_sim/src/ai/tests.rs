@@ -434,6 +434,7 @@ fn candidate(total: f32) -> CandidateScore {
         object_entity: Entity::PLACEHOLDER,
         interaction_id: String::new(),
         slot: String::new(),
+        item: None,
         place: PlaceId(0),
         tier: CandidateTier::CurrentRoom,
         route_ticks: 0,

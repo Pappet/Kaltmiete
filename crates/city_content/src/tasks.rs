@@ -17,6 +17,7 @@
 //! Speicherstände referenzieren sie über ihren Namen.
 
 use crate::goods::{binds_item, pays_for_goods, takes_unpaid_goods};
+use crate::items::{is_item_interaction, puts_into_container};
 use crate::objects::{GameDuration, Interaction, StateValue};
 use crate::registry::{ContentError, Registry};
 use crate::validator::{Issues, Rule};
@@ -97,13 +98,18 @@ impl CompensationDef {
 pub enum StepDef {
     /// Interaktion per ID oder Tag (genau eines von beiden) am gebundenen
     /// Objekt oder an einem passenden Objekt in der Einheit des gebundenen
-    /// Orts (`at`).
+    /// Orts (`at`). Bei einer Gegenstands-Interaktion (`item.*`, Issue #79)
+    /// nennt `at` den Gegenstand; nur beim Einlegen in einen Behälter
+    /// (`PutItemInto`) nennt `at` den Behälter oder dessen Ort und `item`
+    /// den Gegenstand.
     Interact {
         #[serde(default)]
         id: Option<String>,
         #[serde(default)]
         tag: Option<String>,
         at: String,
+        #[serde(default)]
+        item: Option<String>,
         /// Bindet das benutzte Objekt nach Abschluss unter diesem Namen.
         #[serde(default)]
         bind: Option<String>,
@@ -437,9 +443,9 @@ impl StepChecker<'_> {
     }
 
     /// Wie [`Self::read`] für Verweise, die einen Ort oder ein Objekt
-    /// brauchen (`Interact.at`, `GoTo`, `Wait`, `Queue.at`, `SubTask.pass`):
-    /// In #49 ist ein Waren-Binding dort nie zulässig (2.15 hebt das für das
-    /// Aufheben loser Gegenstände auf).
+    /// brauchen (`Interact.at`, `GoTo`, `Wait`, `Queue.at`, `SubTask.pass`).
+    /// Einen Gegenstand liest nur `Interact` mit einer
+    /// Gegenstands-Interaktion ([`Self::read_item`]).
     fn read_target(
         &self,
         reference: &str,
@@ -460,6 +466,46 @@ impl StepChecker<'_> {
         Ok(kind)
     }
 
+    /// Wie [`Self::read`] für einen Verweis `field` auf einen Gegenstand.
+    fn read_item(
+        &self,
+        reference: &str,
+        field: &str,
+        place: &str,
+        step: &StepDef,
+        bound: &BTreeMap<String, BindingKind>,
+    ) -> Result<(), ContentError> {
+        if self.read(reference, place, step, bound)? == BindingKind::Item {
+            return Ok(());
+        }
+        Err(invalid(
+            self.task,
+            format!(
+                "{place} ({}): `{field}` braucht einen Gegenstand, `{reference}` ist keiner",
+                step.kind_name()
+            ),
+        ))
+    }
+
+    /// Interaktionen mit `tag`, die ein Schritt meint: am Gegenstand die
+    /// Gegenstands-Interaktionen, mit `item` das Einlegen in einen Behälter,
+    /// sonst nur die übrigen. Ein Tag wie `leisure` an `item.pick_up` ändert
+    /// so keinen Schritt an einem Objekt.
+    fn with_tag(&self, tag: &str, at_item: bool, has_item: bool) -> Vec<&Interaction> {
+        self.registry
+            .interactions
+            .values()
+            .filter(|i| i.tags.iter().any(|t| t == tag))
+            .filter(|i| {
+                if has_item {
+                    puts_into_container(i)
+                } else {
+                    !puts_into_container(i) && is_item_interaction(i) == at_item
+                }
+            })
+            .collect()
+    }
+
     fn step(
         &mut self,
         step: &StepDef,
@@ -471,6 +517,7 @@ impl StepChecker<'_> {
                 id,
                 tag,
                 at,
+                item,
                 bind,
                 compensate,
                 discharges,
@@ -486,16 +533,20 @@ impl StepChecker<'_> {
                         vec![interaction]
                     }
                     (None, Some(tag)) => {
-                        let matching: Vec<&Interaction> = self
-                            .registry
-                            .interactions
-                            .values()
-                            .filter(|i| i.tags.contains(tag))
-                            .collect();
+                        // Ein ungesetztes `at` meldet erst die Prüfung unten.
+                        let at_item = self
+                            .read(at, place, step, bound)
+                            .is_ok_and(|kind| kind == BindingKind::Item);
+                        let matching = self.with_tag(tag, at_item, item.is_some());
                         if matching.is_empty() {
+                            let kind = if at_item || item.is_some() {
+                                "Gegenstands-Interaktion"
+                            } else {
+                                "Interaktion"
+                            };
                             return Err(invalid(
                                 self.task,
-                                format!("{place} (Interact): keine Interaktion mit Tag `{tag}`"),
+                                format!("{place} (Interact): keine {kind} mit Tag `{tag}`"),
                             ));
                         }
                         // Sonst wäre die Art von `bind` (Ware oder Objekt)
@@ -523,9 +574,34 @@ impl StepChecker<'_> {
                 // Die Art von `bind` (Ware oder Objekt) folgt aus
                 // `binds_item`; die `ReturnGoods`-Pflicht nur aus unbezahlter
                 // Ware (Issue #52, Entwurf 2.8).
-                let item = matching.iter().any(|i| binds_item(i));
+                let binds = matching.iter().any(|i| binds_item(i));
                 let takes = matching.iter().any(|i| takes_unpaid_goods(i));
-                let at_kind = self.read_target(at, place, step, bound)?;
+                let puts = matching.iter().any(|i| puts_into_container(i));
+                let at_kind = if !puts && matching.iter().any(|i| is_item_interaction(i)) {
+                    self.read_item(at, "at", place, step, bound)?;
+                    BindingKind::Item
+                } else {
+                    self.read_target(at, place, step, bound)?
+                };
+                match item {
+                    Some(item) if puts => self.read_item(item, "item", place, step, bound)?,
+                    Some(_) => {
+                        return Err(invalid(
+                            self.task,
+                            format!("{place} (Interact): `item` gibt es nur mit PutItemInto"),
+                        ));
+                    }
+                    None if puts => {
+                        return Err(invalid(
+                            self.task,
+                            format!(
+                                "{place} (Interact): PutItemInto braucht den Gegenstand in `item` \
+                                 und den Behälter in `at`"
+                            ),
+                        ));
+                    }
+                    None => {}
+                }
                 // „Geld reicht nicht“ an Schlange und Start gibt es nur mit
                 // einem Objekt aus `Queue(bind)` (Entwurf #49, 4.3).
                 if matching.iter().any(|i| pays_for_goods(i)) && at_kind != BindingKind::QueueObject
@@ -552,7 +628,7 @@ impl StepChecker<'_> {
                             format!("{place} (Interact): ungültiger Binding-Name `{name}`"),
                         ));
                     }
-                    let kind = if item {
+                    let kind = if binds {
                         BindingKind::Item
                     } else {
                         BindingKind::Object
@@ -859,6 +935,7 @@ mod tests {
                 id: Some("faucet.wash_hands".into()),
                 tag: None,
                 at: "$place".into(),
+                item: None,
                 bind: None,
                 compensate: None,
                 discharges: Vec::new(),
@@ -1607,6 +1684,111 @@ mod tests {
         );
         assert_eq!(HouseholdKind::Groceries.hash_tag(), 0);
         assert_eq!(HouseholdKind::FoodBank.hash_tag(), 1);
+    }
+
+    /// Prüft `steps` nach `Interact(id: "goods.take_bread", …, bind: "goods")`
+    /// im Content mit den Interaktionen `extra` (Kopien von `item.*` und
+    /// anderen mit eigenem Tag).
+    fn item_reason(steps: &str) -> Option<String> {
+        let mut reg = crate::goods::fixture();
+        for (from, id) in [
+            ("item.put_down", "test.put_down"),
+            ("item.put_into", "test.put_into"),
+            ("faucet.drink", "test.drink"),
+        ] {
+            let mut copy = reg.interactions[from].clone();
+            copy.id = id.into();
+            copy.tags = vec!["test".into()];
+            reg.insert_interaction(copy).unwrap();
+        }
+        reg.load_tasks_str(&format!(
+            r#"#![enable(implicit_some)]
+            TasksFile(tasks: [Task(id: "test.gegenstand",
+                bind_at_start: {{ "shop": BestPlaceOfType("bakery"), "home": Home }},
+                steps: [ {TAKE}, {steps} ],
+                max_duration: Minutes(30))])"#
+        ))
+        .unwrap();
+        reg.validate().err().map(|err| invalid_parts(err).1)
+    }
+
+    /// Abnahme #79: Gegenstands-Interaktionen lesen den Gegenstand in `at`,
+    /// das Einlegen den Behälter in `at` und den Gegenstand in `item`; `bind`
+    /// bindet wieder den Gegenstand.
+    #[test]
+    fn item_steps_read_the_item() {
+        for steps in [
+            r#"Interact(id: "item.stow", at: "$goods")"#,
+            r#"Interact(id: "item.consume", at: "$goods", bind: "rest"),
+               Interact(id: "item.discard", at: "$rest")"#,
+            r#"Interact(id: "item.put_into", at: "$home", item: "$goods", bind: "x"),
+               Interact(id: "item.pick_up", at: "$x")"#,
+            r#"Interact(id: "faucet.drink", at: "$home", bind: "tap"),
+               Interact(id: "item.put_into", at: "$tap", item: "$goods")"#,
+        ] {
+            assert_eq!(item_reason(steps), None, "{steps}");
+        }
+        for (step, expected) in [
+            (
+                r#"Interact(id: "item.stow", at: "$home")"#,
+                "`at` braucht einen Gegenstand, `$home` ist keiner",
+            ),
+            (
+                r#"Interact(id: "item.put_into", at: "$home")"#,
+                "PutItemInto braucht den Gegenstand in `item` und den Behälter in `at`",
+            ),
+            (
+                r#"Interact(id: "item.put_into", at: "$goods", item: "$goods")"#,
+                "`$goods` ist eine Ware, kein Ort und kein Objekt",
+            ),
+            (
+                r#"Interact(id: "item.put_into", at: "$home", item: "$shop")"#,
+                "`item` braucht einen Gegenstand, `$shop` ist keiner",
+            ),
+            (
+                r#"Interact(id: "item.stow", at: "$goods", item: "$goods")"#,
+                "`item` gibt es nur mit PutItemInto",
+            ),
+            (
+                r#"Interact(id: "faucet.drink", at: "$home", item: "$goods")"#,
+                "`item` gibt es nur mit PutItemInto",
+            ),
+        ] {
+            let reason = item_reason(step).expect(step);
+            assert_eq!(
+                reason,
+                format!("Schritt 2 (Interact): {expected}"),
+                "{step}"
+            );
+        }
+        assert_eq!(
+            item_reason(r#"Interact(id: "item.stow", at: "$nichts")"#).unwrap(),
+            "Schritt 2 (Interact) liest `$nichts`, bevor es gesetzt ist"
+        );
+    }
+
+    /// Ein Tag an Gegenstands- und anderen Interaktionen meint am Gegenstand
+    /// nur jene, am Ort und am Objekt nur diese. Sonst änderte `leisure` an
+    /// `item.pick_up` jeden Schritt `Interact(tag: "leisure", …)`.
+    #[test]
+    fn tag_separates_items_from_objects() {
+        for step in [
+            // Ohne die Trennung wäre der Tag mit und ohne Waren-Bindung
+            // gemischt.
+            r#"Interact(tag: "test", at: "$home", bind: "tap"),
+               Interact(id: "faucet.drink", at: "$tap")"#,
+            r#"Interact(tag: "test", at: "$goods", bind: "x"),
+               Interact(id: "item.pick_up", at: "$x")"#,
+            r#"Interact(tag: "test", at: "$home", item: "$goods", bind: "x"),
+               Interact(id: "item.pick_up", at: "$x")"#,
+            r#"Interact(tag: "leisure", at: "$home")"#,
+        ] {
+            assert_eq!(item_reason(step), None, "{step}");
+        }
+        assert_eq!(
+            item_reason(r#"Interact(tag: "eat", at: "$goods")"#).unwrap(),
+            "Schritt 2 (Interact): keine Gegenstands-Interaktion mit Tag `eat`"
+        );
     }
 
     /// Per Tag: Alle Interaktionen nehmen Ware oder keine.

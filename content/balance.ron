@@ -209,6 +209,21 @@ Balance(
         // Typen, deren Meldung als dringend gilt (Report, Monitor).
         urgent: ["radiator", "faucet"],
     ),
+    // Abschnitt Gegenstände in der Welt (Issue #79).
+    items: (
+        // Volumen der Tasche; mit Rollen-Ausrüstung (`gear_bag`) größer.
+        bag_volume: 6,
+        bag_volume_gear: 20,
+        // Räumfrist loser Gegenstände in Spieltagen.
+        clear_after_days: 3,
+        // Obergrenzen loser Gegenstände: je öffentlichem Raum, je privatem
+        // Raum, in allen öffentlichen Räumen zusammen.
+        max_loose_public_room: 40,
+        max_loose_private_room: 100,
+        max_loose_public_total: 400,
+        // Abstand abgelegter Gegenstände zur Raumkante in cm.
+        drop_margin_cm: 20,
+    ),
     // Abschnitt Miete (2.9, Issue #55): Beträge in Cent, Fristen in
     // Spieltagen (Zeitpunkt immer 08:00). Eine Wohnung mit eigenem `rent` im
     // Viertel nimmt diese Kaltmiete statt des Grundpreises.

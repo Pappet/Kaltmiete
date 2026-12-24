@@ -410,7 +410,7 @@ fn three_step_task_runs_in_order_and_keeps_bound_targets() {
     let reservations = sim.world().resource::<Reservations>();
     assert_eq!(
         reservations.of(AGENT).map(|r| r.key.clone()),
-        Some(SlotKey::new(COUNTER, "customer"))
+        Some(SlotKey::new(COUNTER, "customer").into())
     );
     assert_eq!(reservations.iter().count(), 1);
 
@@ -1797,6 +1797,9 @@ fn goods_registry_priced(price: Money) -> Registry {
             price,
             purchase_price: Money::from_cents(120),
             gains: BTreeMap::from([("hunger".to_owned(), 35)]),
+            size: None,
+            remains: None,
+            model: None,
         },
     );
     let base = Interaction {
@@ -2538,6 +2541,10 @@ fn goods_abort_reasons() {
     assert!(!AbortReason::PlayerIdle.penalizes(&phase));
     assert_eq!(AbortReason::MovedOut.hash_tag(), 15);
     assert!(!AbortReason::MovedOut.penalizes(&phase));
+    // Issue #79
+    assert_eq!(AbortReason::ItemGone.hash_tag(), 16);
+    assert_eq!(AbortReason::ItemGone.as_str(), "Gegenstand nicht mehr da");
+    assert!(!AbortReason::ItemGone.penalizes(&phase));
 }
 
 /// `Binding::Item` (Issue #49, Entwurf 4.1, 7): Hash-Kennung 2 mit der

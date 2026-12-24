@@ -26,6 +26,7 @@ pub mod access;
 pub mod ai;
 pub mod body;
 pub mod business;
+pub mod cleaning;
 pub mod climate;
 pub mod components;
 pub mod craft;
@@ -37,6 +38,7 @@ pub mod execution;
 pub mod goods;
 pub mod household;
 pub mod intents;
+pub mod item_actions;
 pub mod joint;
 pub mod maintenance;
 pub mod nav;
@@ -75,8 +77,9 @@ pub use execution::{
     AbortReason, CurrentTask, PlaceLocks, TaskEvent, TaskEventKind, TaskEvents, TaskPhase,
 };
 pub use goods::{
-    Applied, BusinessStaff, CarrySlot, CreateReason, DepartReason, GoodsCatalog, GoodsCounters,
-    GoodsRules, Item, ItemChange, ItemError, ItemLocation, ItemStatus, Items, ReturnCause,
+    Applied, BusinessStaff, CarryCapacity, CarrySlot, CreateReason, DepartReason, GoodsCatalog,
+    GoodsCounters, GoodsRules, Item, ItemChange, ItemError, ItemLocation, ItemStatus, Items,
+    LoosePose, ReturnCause,
 };
 pub use household::{
     Chore, ChoreCounters, ChoreRules, ChoreStatus, EligibilityRules, ExpireReason, HouseholdChores,
@@ -102,7 +105,7 @@ pub use rent::{
     Charge, Contract, ContractStats, ContractStatus, Contracts, DunningStage, EndCause,
     RentCounters, RentEvent, RentEventKind, RentEvents, RentRules,
 };
-pub use reservations::{RESERVATION_TOLERANCE, Reservation, Reservations, SlotKey};
+pub use reservations::{RESERVATION_TOLERANCE, Reservation, ReservationKey, Reservations, SlotKey};
 pub use save::{Correction, LoadReport, RestoreError, SimState, autosave_tick};
 pub use scheduler::{LodLevel, SimLod};
 pub use tasks::{

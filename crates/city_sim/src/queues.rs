@@ -670,6 +670,7 @@ pub(crate) fn admissible_targets(
                 object_entity: entity,
                 interaction_id: interaction.id.clone(),
                 slot: slot.id.clone(),
+                item: None,
             })
         })
         .collect()
@@ -817,7 +818,10 @@ fn customer_slot_free(world: &World, target: &StepTarget, agent: AgentId) -> boo
         .is_some_and(|s| s.is_slot_free(&target.slot))
         && world
             .resource::<Reservations>()
-            .check(&SlotKey::new(target.object_id, target.slot.clone()), agent)
+            .check(
+                &SlotKey::new(target.object_id, target.slot.clone()).into(),
+                agent,
+            )
             .is_ok()
 }
 
