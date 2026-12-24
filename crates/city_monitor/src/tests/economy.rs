@@ -1,13 +1,18 @@
+use super::buildings::broken_heating;
 use super::{mini, registry};
 use crate::economy::*;
 use crate::history::{FlowKind, FlowSum, History, MoneyDay};
+use crate::setup::build_world;
+use city_content::ScenarioDef;
 use city_core::{AgentId, FlowCategory, HouseholdId, Money, SimTime};
+use city_sim::business::Businesses;
 use city_sim::economy::post;
 use city_sim::{
     AccountId, BookingPurpose, Bookings, Households, ItemLocation, ItemStatus, Items, Ledger,
     Party, SimWorld,
 };
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 fn cents(cents: i64) -> Money {
     Money::from_cents(cents)
@@ -310,6 +315,24 @@ fn business_rows_add_up() {
                 Scope::Total => revenue(8),
             };
             assert_eq!(row.sales, sold, "{scope:?} {}", row.key);
+            // `other` ist der Rest und fängt jeden Fehler auf. Deshalb stehen
+            // auch Einkauf und Laufkundschaft gegen die Zähler.
+            let counted = |day: u64| {
+                let live = &sim.world().resource::<Businesses>().by_account;
+                let counters = match history.business_at_day_start.get(&day) {
+                    Some(counters) => counters.get(&id),
+                    None => live.get(&id).map(|state| &state.counters),
+                };
+                counters.map_or((Money::ZERO, Money::ZERO), |c| {
+                    (c.purchase_cost, c.walk_in_revenue)
+                })
+            };
+            let (from, to) = match scope {
+                Scope::Day(day) => (counted(day), counted(day + 1)),
+                Scope::Total => ((Money::ZERO, Money::ZERO), counted(8)),
+            };
+            assert_eq!(row.purchases, to.0 - from.0, "{scope:?} {}", row.key);
+            assert_eq!(row.walk_in, to.1 - from.1, "{scope:?} {}", row.key);
 
             for cell in &row.stock {
                 let qty: u64 = live
@@ -333,13 +356,113 @@ fn business_rows_add_up() {
     assert!(bakery.sales.is_positive() && bakery.walk_in.is_positive());
     assert!(bakery.purchases.is_positive() && bakery.wages.is_positive());
     assert!(!bakery.stock.is_empty() && bakery.open_minutes > 0);
-    assert!(bakery.closed_today.is_some());
+    assert_eq!(bakery.today, Some(ShopDay::OnPlan));
     // Ein Laden ohne Betriebstyp hat ein Konto, aber weder Sortiment noch
     // Öffnungsplan.
     let agency = row("mini/estate_agency");
     assert_eq!(agency.name, "Maklerbüro");
     assert!(agency.stock.is_empty());
-    assert_eq!((agency.open_minutes, agency.closed_today), (0, None));
+    assert_eq!((agency.open_minutes, agency.today), (0, None));
+}
+
+/// Minuten offen und ausverkauft zählen im Zeitraum, nicht seit dem Start. In
+/// `mini` ist selten etwas ausverkauft, deshalb stehen die Zähler von Hand da.
+#[test]
+fn sold_out_minutes_count_within_the_scope() {
+    let registry = registry();
+    let mut sim = mini(&registry);
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, SimTime::at(2, 0, 0));
+    let bakery = AccountId::Business("mini/bakery".into());
+    for (day, open, sold_out) in [(1, 300, 40), (2, 720, 100)] {
+        let counters = history.business_at_day_start.get_mut(&day).unwrap();
+        let counters = counters.get_mut(&bakery).unwrap();
+        counters.open_minutes = open;
+        counters.sold_out_minutes = BTreeMap::from([("bread".into(), sold_out)]);
+    }
+    let minutes = |day: u64| {
+        let view = economy_view(&sim, &registry, &history, Scope::Day(day));
+        let row = view.businesses.iter().find(|b| b.key == "mini/bakery");
+        let row = row.unwrap();
+        let sold_out = row
+            .stock
+            .iter()
+            .map(|c| (c.good.clone(), c.sold_out_minutes));
+        let sold_out: Vec<_> = sold_out.filter(|(_, minutes)| *minutes > 0).collect();
+        (row.open_minutes, sold_out)
+    };
+    assert_eq!(minutes(0), (300, vec![("bread".into(), 40)]));
+    assert_eq!(minutes(1), (420, vec![("bread".into(), 60)]));
+}
+
+/// Ohne Personal bleibt die Bäckerei außerplanmäßig zu, sonntags haben die
+/// Läden Ruhetag. Beides ist nicht „nach Plan“.
+#[test]
+fn shops_tell_rest_days_from_closures() {
+    let days = |sim: &SimWorld, registry: &city_content::Registry| {
+        let history = History::default();
+        let view = economy_view(sim, registry, &history, Scope::Total);
+        ["mini/bakery", "mini/kiosk", "mini/estate_agency"]
+            .map(|key| view.businesses.iter().find(|b| b.key == key).unwrap().today)
+    };
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let file = root.join("scenarios/baeckerei_ohne_personal.ron");
+    let scenario = ScenarioDef::load(file).unwrap();
+    let mut unstaffed = registry();
+    scenario.apply(&mut unstaffed).unwrap();
+    let mut sim = build_world(&unstaffed, &scenario).unwrap();
+    sim.run_until(SimTime::at(0, 12, 0), true);
+    let (plan, unplanned) = (Some(ShopDay::OnPlan), Some(ShopDay::Unplanned));
+    assert_eq!(days(&sim, &unstaffed), [unplanned, plan, None]);
+
+    let registry = registry();
+    let mut sim = mini(&registry);
+    sim.run_until(SimTime::at(6, 12, 0), true);
+    let rest = Some(ShopDay::RestDay);
+    assert_eq!(days(&sim, &registry), [rest, rest, None]);
+}
+
+/// Die Zeile eines Eigentümers: seine Gebäude, das für den Auftrag
+/// reservierte Geld, der offene Mangel und danach die bezahlte Reparatur.
+#[test]
+fn owner_row_follows_a_repair() {
+    let (registry, mut sim) = broken_heating(1, None);
+    let mut history = History::start(&mut sim);
+    let owner = |sim: &SimWorld, history: &History, scope| {
+        let view = economy_view(sim, &registry, history, scope);
+        let mut rows = view.owners.into_iter();
+        rows.find(|o| o.key == "mini/landlord_c").unwrap()
+    };
+    // Vergeben, aber noch nicht begonnen.
+    history.advance(&mut sim, SimTime::at(1, 7, 0));
+    let waiting = owner(&sim, &history, Scope::Day(1));
+    let price = sim
+        .craft_jobs()
+        .active
+        .values()
+        .next()
+        .unwrap()
+        .price
+        .total();
+    assert!(price.is_positive());
+    assert_eq!(waiting.buildings, ["Haus C"]);
+    assert_eq!((waiting.committed, waiting.open_defects), (price, 1));
+    assert_eq!(
+        (waiting.repairs, waiting.change),
+        (Money::ZERO, Money::ZERO)
+    );
+
+    history.advance(&mut sim, SimTime::at(3, 0, 0));
+    let repaired = owner(&sim, &history, Scope::Day(1));
+    assert_eq!(
+        (repaired.committed, repaired.open_defects),
+        (Money::ZERO, 0)
+    );
+    assert_eq!(repaired.repairs, price);
+    assert_eq!(repaired.change, Money::ZERO - price);
+    assert_eq!(repaired.balance, waiting.balance - price);
+    assert_eq!(owner(&sim, &history, Scope::Day(2)).repairs, Money::ZERO);
+    assert_eq!(owner(&sim, &history, Scope::Total).repairs, price);
 }
 
 /// Jedes Konto steht in genau einer Tabelle, auch eines ohne eigene Tabelle

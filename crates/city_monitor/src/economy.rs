@@ -6,7 +6,7 @@
 //! Kontenbuch sie nicht summiert. Der Kern rechnet auf [`Ledger`] und
 //! [`MoneyDay`] und ist ohne Welt testbar.
 
-use crate::history::{FlowKind, FlowSum, History, MoneyDay};
+use crate::history::{FlowKey, FlowKind, FlowSum, History, MoneyDay};
 use city_content::Registry;
 use city_core::{FlowCategory, HouseholdId, Money, SimTime};
 use city_sim::business::{BusinessCatalog, BusinessCounters, Businesses};
@@ -194,9 +194,30 @@ pub struct BusinessRow {
     pub stock: Vec<StockCell>,
     /// Minuten mit offenem Kundenfenster im Zeitraum.
     pub open_minutes: u64,
-    /// „Heute geschlossen“, unabhängig vom Zeitraum; `None` ohne
-    /// Öffnungsplan.
-    pub closed_today: Option<bool>,
+    /// Heute, unabhängig vom Zeitraum; `None` ohne Öffnungsplan.
+    pub today: Option<ShopDay>,
+}
+
+/// Wie ein Betrieb heute öffnet. Ob er in diesem Moment offen ist, sagt das
+/// nicht.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShopDay {
+    OnPlan,
+    /// Ein Verkaufsraum müsste öffnen, hat aber kein Kundenfenster („heute
+    /// geschlossen“).
+    Unplanned,
+    /// Nach den Öffnungszeiten zu, z. B. sonntags.
+    RestDay,
+}
+
+impl ShopDay {
+    pub const fn label(self) -> &'static str {
+        match self {
+            ShopDay::OnPlan => "nach Plan",
+            ShopDay::Unplanned => "außerplanmäßig zu",
+            ShopDay::RestDay => "Ruhetag",
+        }
+    }
 }
 
 /// Bestand einer Ware in den Auslagen eines Betriebs.
@@ -385,17 +406,39 @@ pub fn flow_rows(before: Option<&Ledger>, after: &Ledger, days: &[&MoneyDay]) ->
     rows
 }
 
-/// Geld der Arten `kinds`, das `account` im Zeitraum bekommen bzw. gezahlt
-/// hat.
-fn booked(days: &[&MoneyDay], account: &Party, received: bool, kinds: &[FlowKind]) -> Money {
-    days.iter()
-        .flat_map(|day| &day.flows)
-        .filter(|(key, _)| {
-            let side = if received { &key.to } else { &key.from };
-            side == account && kinds.contains(&key.kind)
-        })
-        .map(|(_, sum)| sum.amount)
-        .sum()
+/// Buchungen der Betriebe und Eigentümer im Zeitraum, je Konto und Art. In
+/// einem Durchgang summiert: Ein langer Lauf hat zu viele, um sie für jede
+/// Zeile neu zu durchsuchen.
+#[derive(Default)]
+struct Booked<'a> {
+    received: BTreeMap<(&'a AccountId, &'a FlowKind), Money>,
+    paid: BTreeMap<(&'a AccountId, &'a FlowKind), Money>,
+}
+
+impl<'a> Booked<'a> {
+    fn new(days: &[&'a MoneyDay]) -> Self {
+        let mut booked = Self::default();
+        for (FlowKey { kind, from, to }, sum) in days.iter().flat_map(|day| &day.flows) {
+            for (party, sums) in [(to, &mut booked.received), (from, &mut booked.paid)] {
+                if let Party::Account(id @ (AccountId::Business(_) | AccountId::Owner(_))) = party {
+                    *sums.entry((id, kind)).or_default() += sum.amount;
+                }
+            }
+        }
+        booked
+    }
+
+    fn received(&self, id: &AccountId, kinds: &[FlowKind]) -> Money {
+        let sums = kinds
+            .iter()
+            .filter_map(|kind| self.received.get(&(id, kind)));
+        sums.sum()
+    }
+
+    fn paid(&self, id: &AccountId, kinds: &[FlowKind]) -> Money {
+        let sums = kinds.iter().filter_map(|kind| self.paid.get(&(id, kind)));
+        sums.sum()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -472,6 +515,7 @@ pub fn economy_view(
     scope: Scope,
 ) -> EconomyView {
     let period = Period::new(sim, history, scope);
+    let booked = Booked::new(&period.days);
     let homes = household_homes(registry);
     let households = &sim.world().resource::<Households>().0;
     let mut household_rows = Vec::new();
@@ -495,8 +539,8 @@ pub fn economy_view(
         total: period.after.total_balance(),
         total_change,
         flows: flow_rows(period.before, period.after, &period.days),
-        businesses: business_rows(sim, registry, &period),
-        owners: owner_rows(sim, registry, &period),
+        businesses: business_rows(sim, registry, &period, &booked),
+        owners: owner_rows(sim, registry, &period, &booked),
         households: household_rows,
         other_accounts: other_account_rows(period.before, period.after),
         rejected: rejected_rows(&period.days, &homes),
@@ -525,7 +569,12 @@ fn home_name(homes: &BTreeMap<HouseholdId, String>, id: HouseholdId) -> String {
 
 /// Geht von den Konten aus: Ein Laden ohne Betrieb (Maklerbüro) hat ein
 /// Konto, steht aber nicht im Betriebskatalog.
-fn business_rows(sim: &SimWorld, registry: &Registry, period: &Period) -> Vec<BusinessRow> {
+fn business_rows(
+    sim: &SimWorld,
+    registry: &Registry,
+    period: &Period,
+    booked: &Booked,
+) -> Vec<BusinessRow> {
     let world = sim.world();
     let catalog = &world.resource::<BusinessCatalog>().0;
     let mut stock: BTreeMap<(&AccountId, &str), u64> = BTreeMap::new();
@@ -542,13 +591,11 @@ fn business_rows(sim: &SimWorld, registry: &Registry, period: &Period) -> Vec<Bu
         let AccountId::Business(key) = id else {
             continue;
         };
-        let party = Party::Account(id.clone());
-        let sum = |received, kinds: &[FlowKind]| booked(&period.days, &party, received, kinds);
         let change = period.change(id);
-        let sales = sum(true, &[FlowKind::Purchase]);
-        let walk_in = sum(true, &[FlowKind::WalkIn]);
-        let purchases = sum(false, &[FlowKind::Wholesale, FlowKind::Ingredients]);
-        let wages = sum(false, &[FlowKind::Wage]);
+        let sales = booked.received(id, &[FlowKind::Purchase]);
+        let walk_in = booked.received(id, &[FlowKind::WalkIn]);
+        let purchases = booked.paid(id, &[FlowKind::Wholesale, FlowKind::Ingredients]);
+        let wages = booked.paid(id, &[FlowKind::Wage]);
         let spec = catalog.get(id);
         let assortment = spec.map_or(&[][..], |s| &s.def.assortment);
         rows.push(BusinessRow {
@@ -582,10 +629,25 @@ fn business_rows(sim: &SimWorld, registry: &Registry, period: &Period) -> Vec<Bu
                 })
                 .collect(),
             open_minutes: period.counted(id, |c| c.open_minutes),
-            closed_today: sim.business_closed_on(id, sim.now().day()),
+            today: shop_day(sim, id),
         });
     }
     rows
+}
+
+fn shop_day(sim: &SimWorld, id: &AccountId) -> Option<ShopDay> {
+    let day = sim.now().day();
+    if sim.business_closed_on(id, day)? {
+        return Some(ShopDay::Unplanned);
+    }
+    let businesses = &sim.world().resource::<Businesses>().by_account;
+    let plan = businesses.get(id)?.days.get(&day)?;
+    let opens = plan.windows.values().any(|windows| !windows.is_empty());
+    Some(if opens {
+        ShopDay::OnPlan
+    } else {
+        ShopDay::RestDay
+    })
 }
 
 /// Name eines Betriebs, sonst der seiner Einheit oder der Schlüssel.
@@ -614,7 +676,12 @@ fn unit_name(registry: &Registry, key: &str) -> Option<String> {
         .filter(|name| !name.is_empty())
 }
 
-fn owner_rows(sim: &SimWorld, registry: &Registry, period: &Period) -> Vec<OwnerRow> {
+fn owner_rows(
+    sim: &SimWorld,
+    registry: &Registry,
+    period: &Period,
+    booked: &Booked,
+) -> Vec<OwnerRow> {
     let mut buildings: BTreeMap<AccountId, Vec<String>> = BTreeMap::new();
     for (district, def) in registry.districts() {
         for building in def.buildings.iter().filter(|b| b.owner != CITY_OWNER) {
@@ -640,12 +707,7 @@ fn owner_rows(sim: &SimWorld, registry: &Registry, period: &Period) -> Vec<Owner
             buildings: buildings.remove(id).unwrap_or_default(),
             balance: account.balance,
             change: period.change(id),
-            repairs: booked(
-                &period.days,
-                &Party::Account(id.clone()),
-                false,
-                &[FlowKind::Repair, FlowKind::CallOut],
-            ),
+            repairs: booked.paid(id, &[FlowKind::Repair, FlowKind::CallOut]),
             committed: sim.craft_jobs().committed(id),
             open_defects: open_defects.get(id).copied().unwrap_or(0),
         });

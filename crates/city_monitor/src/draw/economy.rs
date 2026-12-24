@@ -3,7 +3,8 @@
 use super::{empty, heading, stat, toggle_right};
 use city_core::Money;
 use city_monitor::economy::{
-    AccountRow, BusinessRow, Direction, EconomyView, HouseholdRow, OwnerRow, RejectedRow, signed,
+    AccountRow, BusinessRow, Direction, EconomyView, HouseholdRow, OwnerRow, RejectedRow, ShopDay,
+    signed,
 };
 use city_monitor::views::day_clock;
 use city_tools_common::{Column, Table, TableRow, card, status_pill, tokens};
@@ -178,14 +179,14 @@ fn businesses(ui: &mut egui::Ui, rows: &[BusinessRow]) {
                 amount_or_dash(row, amount, format!("-{amount}"));
             }
             change(row, business.other);
-            if business.closed_today.is_some() {
+            if business.today.is_some() {
                 row.mono(format!("{} min", business.open_minutes), tokens::ON_SURFACE);
             } else {
                 row.mono("–", tokens::ON_SURFACE_VARIANT);
             }
-            match business.closed_today {
-                Some(true) => row.muted("geschlossen"),
-                Some(false) => row.text("geöffnet"),
+            match business.today {
+                Some(ShopDay::RestDay) => row.muted(ShopDay::RestDay.label()),
+                Some(day) => row.text(day.label()),
                 None => row.muted("–"),
             }
         });
