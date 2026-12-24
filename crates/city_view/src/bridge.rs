@@ -458,19 +458,24 @@ mod tests {
     /// 1/60 s, gerundet wie ein 60-Hz-Bildschirm.
     const FRAME_NS: u64 = 16_666_667;
 
+    /// Ticks je Echtsekunde im Spiel.
+    fn tps(scale: TimeScale) -> u64 {
+        scale.ticks_per_real_second().unwrap().into()
+    }
+
     #[test]
     fn clockwork_counts_ticks() {
-        // Entwurf §2.4 Nr. 10: 600 Frames à 16 666 667 ns ergeben genau
-        // 240 Ticks bei 1×; ebenso 20 und 30 Ticks je Echtsekunde (3.10) und
-        // die übrigen Stufen bis 120× (2 880 Ticks je Echtsekunde).
-        for (tps, want) in [
-            (24, 240),
-            (20, 200),
-            (30, 300),
-            (120, 1_200),
-            (480, 4_800),
-            (2_880, 28_800),
-        ] {
+        // 600 Frames à 16 666 667 ns ergeben genau zehn Sekunden an Ticks, in
+        // den Stufen des Spiels und in denen von `--x1`.
+        let game = [
+            TimeScale::X1,
+            TimeScale::X5,
+            TimeScale::X20,
+            TimeScale::X120,
+        ];
+        let game = game.map(|scale| tps(scale) as u32);
+        for tps in game.into_iter().chain(X1_STEPS) {
+            let want = 10 * u64::from(tps);
             let mut clock = Clockwork::new(TimeScale::X1);
             let total: u64 = (0..600).map(|_| clock.accumulate(FRAME_NS, tps)).sum();
             assert_eq!(total, want, "{tps} Ticks/s");
@@ -482,9 +487,10 @@ mod tests {
     #[test]
     fn clockwork_drops_ticks_after_a_hang() {
         let mut clock = Clockwork::new(TimeScale::X1);
-        // 10 s Hänger bei 24 Ticks/s: höchstens 4 s werden nachgeholt.
-        assert_eq!(clock.accumulate(10 * 1_000_000_000, 24), 96);
-        assert_eq!(clock.dropped, 240 - 96);
+        // 10 s Hänger bei 1×: höchstens 4 s werden nachgeholt.
+        let tps = tps(TimeScale::X1);
+        assert_eq!(clock.accumulate(10 * 1_000_000_000, tps as u32), 4 * tps);
+        assert_eq!(clock.dropped, 6 * tps);
     }
 
     fn registry() -> Registry {
@@ -538,7 +544,8 @@ mod tests {
     }
 
     /// `--x1` ändert nur die Stufe 1×: 600 Frames ergeben genau 200, 240 und 300
-    /// Ticks, bei 5× immer 1 200. Ein Wechsel unterwegs behält den Tick-Anteil.
+    /// Ticks, bei 5× immer gleich viele. Ein Wechsel unterwegs behält den
+    /// Tick-Anteil.
     #[test]
     fn x1_stellt_nur_die_stufe_1() {
         let registry = registry();
@@ -553,7 +560,8 @@ mod tests {
             assert_eq!(run(&mut clock, 600), want, "{x1} Ticks/s");
             clock = Clockwork::new(TimeScale::X5);
             clock.compare(x1);
-            assert_eq!(run(&mut clock, 600), 1_200, "5× mit {x1} Ticks/s");
+            let want = 10 * tps(TimeScale::X5);
+            assert_eq!(run(&mut clock, 600), want, "5× mit {x1} Ticks/s");
         }
         // Je Stufe 50 Frames, vier volle Runden: Aus den Anteilen aller Stufen
         // werden zusammen ganze Ticks.
@@ -627,7 +635,7 @@ mod tests {
         for (x1, switch) in [(20, false), (24, false), (30, false), (20, true)] {
             let (n, h, l) = run(Some(x1), switch);
             assert_eq!((h, &l), (hash, &log), "{x1} Ticks/s, Wechsel: {switch}");
-            assert_eq!(n == frames, x1 == 24, "{n} statt {frames} Frames");
+            assert_eq!(n == frames, x1 == X1_TICKS, "{n} statt {frames} Frames");
         }
     }
 
@@ -640,13 +648,13 @@ mod tests {
         let registry = registry();
         let mut sim = new_sim(&registry);
         let mut clock = Clockwork::new(TimeScale::X20);
-        let tps = u128::from(TimeScale::X20.ticks_per_real_second().unwrap());
+        let tps = tps(TimeScale::X20);
         // Anlaufen mit Rest im Akku.
         let mut ticks = 0;
         for _ in 0..7 {
             ticks += clock.frame(&mut sim, Duration::from_nanos(FRAME_NS), None);
         }
-        assert_eq!(ticks, 7 * FRAME_NS * 480 / 1_000_000_000);
+        assert_eq!(ticks, 7 * FRAME_NS * tps / 1_000_000_000);
         let acc = clock.acc;
         assert!(acc > 0, "Rest im Akku");
         clock.paused = true;
@@ -657,7 +665,7 @@ mod tests {
         assert_eq!((sim.now(), clock.acc), (at, acc), "Pause zählt kein dt");
         clock.paused = false;
         let n = clock.frame(&mut sim, Duration::from_nanos(FRAME_NS), None);
-        let want = (acc + u128::from(FRAME_NS) * tps) / NS_PER_SECOND;
+        let want = (acc + u128::from(FRAME_NS * tps)) / NS_PER_SECOND;
         assert_eq!(u128::from(n), want);
         assert_eq!(sim.now().ticks() - at.ticks(), n);
         assert_eq!(clock.dropped, 0);
@@ -672,7 +680,7 @@ mod tests {
     /// selbst vor jedem Wechsel den Tick (`now`), vergleicht das Protokoll damit und
     /// spielt seine eigene Liste nach. Die Tickzahlen je Stufe sind exakt:
     /// Bei fester Schrittweite und durchgereichtem Akku ergeben 120 Frames
-    /// 48, 240 und 960 Ticks; ein Zusatz-Tick beim Wechsel fiele auf.
+    /// die Ticks von zwei Sekunden; ein Zusatz-Tick beim Wechsel fiele auf.
     #[test]
     fn bridge_ticks_match_headless() {
         let registry = registry();
@@ -696,11 +704,7 @@ mod tests {
         assert_eq!(app.world().resource::<Clockwork>().acc, 0, "Max nullt");
 
         // Je 120 Frames (2 s) bei 1×, 5× und 20×: genau 2 s × Ticks/s.
-        for (scale, want) in [
-            (TimeScale::X1, 48),
-            (TimeScale::X5, 240),
-            (TimeScale::X20, 960),
-        ] {
+        for scale in [TimeScale::X1, TimeScale::X5, TimeScale::X20] {
             let before = now(&app);
             expected_sent.push((before, scale));
             request(&mut app, scale);
@@ -708,8 +712,7 @@ mod tests {
                 app.update();
             }
             let ticks = now(&app).ticks() - before.ticks();
-            assert_eq!(ticks, want, "{scale:?}");
-            assert_eq!(want, 2 * u64::from(scale.ticks_per_real_second().unwrap()));
+            assert_eq!(ticks, 2 * tps(scale), "{scale:?}");
         }
 
         // Pause: 30 Frames ohne Tick; der erste Frame danach rechnet nur
@@ -724,7 +727,7 @@ mod tests {
         assert_eq!(app.world().resource::<Clockwork>().acc, acc);
         app.world_mut().resource_mut::<Clockwork>().paused = false;
         app.update();
-        let want = (acc + u128::from(FRAME_NS) * 480) / NS_PER_SECOND;
+        let want = (acc + u128::from(FRAME_NS * tps(TimeScale::X20))) / NS_PER_SECOND;
         assert_eq!(u128::from(now(&app).ticks() - paused_at.ticks()), want);
 
         let clock = app.world().resource::<Clockwork>().clone();
@@ -783,7 +786,8 @@ mod tests {
         for i in 0..200 {
             clock.frame(&mut sim, Duration::from_nanos(FRAME_NS), Some(&pose(i)));
         }
-        assert_eq!(poses(&clock), 80);
+        // Eine je Tick: 200 Frames zu 1/60 s.
+        assert_eq!(poses(&clock) as u64, 200 * tps(TimeScale::X1) / 60);
         for entry in &clock.log.entries {
             if let LogEntry::Intent(_, intent) = entry {
                 assert_eq!(intent.clone().quantized().as_ref(), Ok(intent));
@@ -816,8 +820,8 @@ mod tests {
         };
         for bad in [nan, far] {
             let dt = Duration::from_secs(1);
-            assert_eq!(plain.frame(&mut a, dt, None), 24);
-            assert_eq!(broken.frame(&mut b, dt, Some(&bad)), 24);
+            assert_eq!(plain.frame(&mut a, dt, None), tps(TimeScale::X1));
+            assert_eq!(broken.frame(&mut b, dt, Some(&bad)), tps(TimeScale::X1));
         }
         assert!(broken.log.entries.is_empty() && broken.pose_refused);
         assert_eq!(b.inputs().player_pose, None);
@@ -845,19 +849,21 @@ mod tests {
         };
         // Der erste Frame hat noch keine Dauer.
         app.update();
-        assert_eq!(run(&mut app, 100, Some(pose(3))), (40, 40), "1×");
-        assert_eq!(run(&mut app, 100, None), (40, 0), "ohne Spieler");
+        let n = 100 * FRAME_NS * tps(TimeScale::X1) / 1_000_000_000;
+        assert_eq!(run(&mut app, 100, Some(pose(3))), (n, n), "1×");
+        assert_eq!(run(&mut app, 100, None), (n, 0), "ohne Spieler");
         app.world_mut().resource_mut::<Clockwork>().paused = true;
         assert_eq!(run(&mut app, 50, Some(pose(3))), (0, 0), "Pause");
         app.world_mut().resource_mut::<Clockwork>().paused = false;
         request(&mut app, TimeScale::X5);
-        assert_eq!(run(&mut app, 100, Some(pose(3))), (200, 0), "5×");
+        let fast = 100 * FRAME_NS * tps(TimeScale::X5) / 1_000_000_000;
+        assert_eq!(run(&mut app, 100, Some(pose(3))), (fast, 0), "5×");
         app.world_mut().resource_mut::<Clockwork>().held = true;
         assert_eq!(run(&mut app, 50, Some(pose(3))), (0, 0), "gehalten");
         app.world_mut().resource_mut::<Clockwork>().held = false;
         request(&mut app, TimeScale::X1);
         app.world_mut().resource_mut::<Clockwork>().log.full = false;
-        assert_eq!(run(&mut app, 100, Some(pose(3))), (40, 0), "nicht voll");
+        assert_eq!(run(&mut app, 100, Some(pose(3))), (n, 0), "nicht voll");
         let sim = &app.world().resource::<Sim>().0;
         assert_eq!(
             sim.inputs().last_intent_tick,
@@ -996,8 +1002,10 @@ mod tests {
         sim.run_until(SimTime::from_ticks(2 * HASH_EVERY - 3), true);
         let start = sim.now();
         let mut clock = recording(TimeScale::X1);
+        // Etwas mehr als `n` Ticks bei 1×.
+        let lasting = |n: u64| Duration::from_nanos(n * 1_000_000_000 / tps(TimeScale::X1) + 1);
         // 5 Ticks in einem Frame, über das Vielfache hinweg.
-        let n = clock.frame(&mut sim, Duration::from_millis(210), Some(&pose(0)));
+        let n = clock.frame(&mut sim, lasting(5), Some(&pose(0)));
         assert_eq!(n, 5);
         assert_eq!(poses(&clock), 5);
         assert_eq!(clock.log.entries.len(), 6);
@@ -1005,15 +1013,14 @@ mod tests {
         clock.acc = 0;
         let left = 3 * HASH_EVERY - sim.now().ticks();
         for _ in 0..left {
-            let dt = Duration::from_nanos(1_000_000_000 / 24 + 1);
             clock.acc = 0;
-            assert_eq!(clock.frame(&mut sim, dt, Some(&pose(1))), 1);
+            assert_eq!(clock.frame(&mut sim, lasting(1), Some(&pose(1))), 1);
         }
         assert_eq!(sim.now().ticks(), 3 * HASH_EVERY);
         assert!(matches!(clock.log.entries.last(), Some(LogEntry::Hash(..))));
         // „Max“ mit Stücken neben dem Raster, danach wieder 1×.
         clock.acc = 0;
-        clock.frame(&mut sim, Duration::from_millis(300), Some(&pose(2)));
+        clock.frame(&mut sim, lasting(7), Some(&pose(2)));
         assert_eq!(sim.now().ticks() % MAX_CHUNK_TICKS, 7);
         clock.frame_budget = Duration::ZERO;
         clock.request = Some(TimeScale::Headless);
@@ -1081,11 +1088,16 @@ mod tests {
         }
         clock.log_hash(&mut sim);
         let ticks = sim.now().ticks() - start.ticks();
-        assert!((4_310..=4_330).contains(&ticks), "{ticks}");
+        let want = 105 * tps(TimeScale::X1) + 15 * tps(TimeScale::X5);
+        assert!(ticks.abs_diff(want) <= 10, "{ticks}");
         let hashes = clock.log.entries.iter();
         let hashes = hashes.filter(|e| matches!(e, LogEntry::Hash(..))).count();
-        assert_eq!(hashes, 1 + 3 + 1);
-        assert!(poses(&clock) > 2_400, "{}", poses(&clock));
+        assert_eq!(hashes as u64, 1 + want / HASH_EVERY + 1);
+        assert!(
+            poses(&clock) as u64 > 100 * tps(TimeScale::X1),
+            "{}",
+            poses(&clock)
+        );
         assert!(replay(&registry, start, &clock.log).is_empty());
 
         // Gegenprobe: 1 mm in der letzten Pose fällt am Ende auf.

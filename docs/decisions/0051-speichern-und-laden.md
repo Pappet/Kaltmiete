@@ -33,8 +33,8 @@ Drei Dinge machen das schwierig:
 
 | Klasse | Was |
 | --- | --- |
-| gespeichert | alle Felder, von denen der Verlauf abhängt: Uhr, Seed, Eingaben und anstehende Intents, je Agent und Objekt seine Komponenten, Reservierungen, Schlangen, Joints, Rufe, Haushalte, Konten, Daueraufträge, Waren, Betriebe, Haushaltsaufgaben, Sozialleistung, Defekte, Aufträge, Temperaturen, Ortssperren, Weckwarteschlange, Weckzähler |
-| gespeichert, obwohl nicht im Hash | Personal und Ort des Handwerksbetriebs die Einheiten mit möglichem Melder (über ihren Namen) und die Defekte, die auf einen warten: Sie hängen davon ab, wann jemand ein- oder auszog, und lassen sich aus dem jetzigen Stand nicht sicher neu bauen. Dazu die Reihenfolge der bevölkerten Viertel (neue Ressource `Districts`) |
+| gespeichert | alle Felder, von denen der Verlauf abhängt: Uhr, Seed, Eingaben und anstehende Intents, je Agent und Objekt seine Komponenten, Reservierungen, Schlangen, Joints, Rufe, Haushalte, Konten, Daueraufträge, Waren, Betriebe, Haushaltsaufgaben, Sozialleistung, Defekte, Aufträge, Mietverträge (Notiz 0031), Temperaturen, Ortssperren, Weckwarteschlange, Weckzähler |
+| gespeichert, obwohl nicht im Hash | Personal und Ort des Handwerksbetriebs, die Einheiten mit möglichem Melder (über ihren Namen) und die Defekte, die auf einen warten (seit Notiz 0031 gleichen beide dem Neubau, sie stehen trotzdem weiter im Stand). Dazu die Reihenfolge der bevölkerten Viertel (neue Ressource `Districts`) |
 | neu abgeleitet | Kataloge und Regeln aus dem Content; Indizes (nach Ort, Agent, Objekt, Slot, Verfall); Kundenfenster-Sicht und Fahrplan der Betriebe; Personal je Laden; Zähler der Agenten mit Rolle und in LOD 0; Wärmeverlust der Räume; Navigation |
 | ausgelassen | Debug-Daten und Statistik: `DecisionLog`, Task-, Buchungs- und Instandhaltungsereignisse, Zähler von LOD, Navigation und Schedule-Läufen; Testhaken |
 
@@ -153,8 +153,8 @@ immer, was der Stand braucht:
   bekommen ihren Startwert, der eigene Zufall folgt derselben Regel wie beim
   Aufstellen.
 - **Alles andere** (Ort, Einheit, Rolle, Ware, Bedürfnis, Betrieb oder Eigentümer fehlt oder
-  ist neu): Laden scheitert mit einer Liste dessen, was nicht passt. Ein neuer Ort,
-  den der Stand nicht nennt, stört nicht. Der
+  ist neu, eine vermietete Wohnung gehört jemand anderem): Laden scheitert mit einer Liste
+  dessen, was nicht passt. Ein neuer Ort, den der Stand nicht nennt, stört nicht. Der
   Umsetzungsplan sieht für das MVP nur fehlende Objekte vor.
 
 Jede Korrektur steht im Ladebericht. Ohne Änderung am Content gibt es keine.

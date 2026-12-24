@@ -2533,6 +2533,11 @@ fn goods_abort_reasons() {
     assert!(!AbortReason::OrderCancelled.penalizes(&phase));
     assert_eq!(AbortReason::PlayerAborted.hash_tag(), 13);
     assert!(!AbortReason::PlayerAborted.penalizes(&phase));
+    assert_eq!(AbortReason::PlayerIdle.hash_tag(), 14);
+    assert_eq!(AbortReason::PlayerIdle.as_str(), "Zu lange untätig");
+    assert!(!AbortReason::PlayerIdle.penalizes(&phase));
+    assert_eq!(AbortReason::MovedOut.hash_tag(), 15);
+    assert!(!AbortReason::MovedOut.penalizes(&phase));
 }
 
 /// `Binding::Item` (Issue #49, Entwurf 4.1, 7): Hash-Kennung 2 mit der
@@ -2650,7 +2655,54 @@ fn implicit_goods_candidates() {
 /// nichts markiert, und im Folgetick bricht sie mit „Geld reicht nicht“ ab.
 #[test]
 fn weekly_debit_reaches_the_queue() {
-    use crate::economy::{MoneyRules, Party, StandingOrder, StandingOrders};
+    use crate::economy::{Party, StandingOrder, StandingOrders};
+    debit_on_payday_reaches_the_queue(|sim, household, amount| {
+        sim.world_mut().resource_mut::<StandingOrders>().0.insert(
+            "test.rent".into(),
+            StandingOrder {
+                from: household.clone(),
+                to: Party::OutsideWorld(city_core::FlowCategory::Utilities),
+                amount,
+            },
+        );
+    });
+}
+
+/// Dasselbe für die Miete (Issue #55): `rent_tick` läuft nach dem Wochentakt
+/// und schließt die Schlangen der belasteten Kassen selbst ab.
+#[test]
+fn rent_debit_reaches_the_queue() {
+    use crate::rent::{ContractTerms, RentRules, open_contract};
+    debit_on_payday_reaches_the_queue(|sim, household, amount| {
+        sim.world_mut()
+            .resource_mut::<RentRules>()
+            .rent
+            .keep_per_member = Money::ZERO;
+        let AccountId::Household(tenant) = household else {
+            unreachable!()
+        };
+        let landlord = AccountId::owner("ai_test", "landlord");
+        sim.world_mut()
+            .resource_mut::<Ledger>()
+            .open_account(landlord.clone(), Money::ZERO, false)
+            .unwrap();
+        let terms = ContractTerms {
+            id: city_core::ContractId(1),
+            unit: crate::maintenance::UnitKey("test/home".into()),
+            landlord,
+            cold_rent: amount,
+            utilities: Money::ZERO,
+            deposit: Money::ZERO,
+        };
+        let now = sim.now();
+        open_contract(sim.world_mut(), terms, *tenant, false, now).unwrap();
+    });
+}
+
+/// Ablauf der beiden Tests darüber. `book` richtet die Belastung am Zahltag
+/// ein: Haushaltskasse und ganzer Kassenstand nach den Zuflüssen.
+fn debit_on_payday_reaches_the_queue(book: impl FnOnce(&mut SimWorld, &AccountId, Money)) {
+    use crate::economy::MoneyRules;
     use crate::goods::ReturnCause;
     use crate::queues::Queues;
     const QUEUE: ObjectId = ObjectId(3);
@@ -2662,21 +2714,14 @@ fn weekly_debit_reaches_the_queue() {
     let bakery = place(&sim, "bakery_floor");
     sim.spawn_object(QUEUE, "queue", bakery).unwrap();
     // Der Wochentakt zahlt dem Haushalt ohne Einkommen zuerst die
-    // Sozialleistung; der Dauerauftrag nimmt danach alles.
+    // Sozialleistung; die Belastung nimmt danach alles.
     let top_up = sim
         .world()
         .resource::<MoneyRules>()
         .0
         .social_benefit
         .basic_need_per_member;
-    sim.world_mut().resource_mut::<StandingOrders>().0.insert(
-        "test.rent".into(),
-        StandingOrder {
-            from: household.clone(),
-            to: Party::OutsideWorld(city_core::FlowCategory::Utilities),
-            amount: balance + top_up,
-        },
-    );
+    book(&mut sim, &household, balance + top_up);
     begin_purchase(&mut sim, agent, "test.buy_queued");
     let mut events = sim.drain_task_events();
     run_until_event(&mut sim, &mut events, |e| {

@@ -108,7 +108,7 @@ pub(crate) struct Nav {
 /// bis zu 80 mm neben der Bodenhöhe.
 const ON_STAIRS_MM: i32 = 100;
 
-/// Verzug in Ticks (15 s bei 1×), ab dem ein Körper als festhängend zählt.
+/// Verzug in Ticks (12 s bei 1×), ab dem ein Körper als festhängend zählt.
 pub const LATE_TICKS: u64 = 360;
 
 /// Abstand, den Untätige zu Stehenden halten: zwei Kapseln (Radius 0,28 m) und
@@ -116,7 +116,7 @@ pub const LATE_TICKS: u64 = 360;
 pub const REST_GAP_MM: i32 = 600;
 
 /// So oft prüfen Untätige, ob ihnen jemand zu nah steht oder ein Abbruch auf
-/// der Kante sie stehen ließ (2 s bei 1×).
+/// der Kante sie stehen ließ (1,6 s bei 1×).
 pub const REST_CHECK_TICKS: u64 = 48;
 
 /// So nah kommt ein Abgewiesener der Mitte einer Tür: Radius der Kapsel (0,28 m),

@@ -47,6 +47,7 @@ fn table() -> Vec<Entry> {
         Saved {
             // Agenten und Objekte
             components::Agent, components::Needs, components::PlayerControlled,
+            player::PlayerActivity,
             scheduler::SimLod, scheduler::AgentRng, scheduler::WakeStats,
             ai::Personality, ai::Location, ai::KnownPlaces,
             day_plan::Role, day_plan::DayPlans,
@@ -64,7 +65,7 @@ fn table() -> Vec<Entry> {
             population::Households, household::HouseholdChores,
             economy::Ledger, economy::StandingOrders, economy::BenefitStats,
             goods::Items, business::Businesses,
-            maintenance::Defects, craft::CraftJobs,
+            maintenance::Defects, craft::CraftJobs, rent::Contracts,
             // Mit abgeleiteten Teilen: Temperaturen, Personal, Melder
             climate::RoomClimate, craft::CraftCatalog, maintenance::UnitIndex,
         }
@@ -85,11 +86,12 @@ fn table() -> Vec<Entry> {
             needs::NeedRates, joint::QueueRules, economy::MoneyRules, climate::ClimateRules,
             household::EligibilityRules, household::ChoreRules, household::ShelterNeeds,
             business::BusinessRules,
-            maintenance::WearCatalog, maintenance::MaintenanceRules,
+            maintenance::WearCatalog, maintenance::MaintenanceRules, rent::RentRules,
         }
         Omitted {
             ai::DecisionLog, ai::DecisionLogging,
             execution::TaskEvents, economy::Bookings, maintenance::MaintenanceEvents,
+            rent::RentEvents,
             player::PlayerEvents, nav::NavStats, nav::lod::LodStats,
             // Nur innerhalb eines Ticks gefüllt
             scheduler::DueAgents,

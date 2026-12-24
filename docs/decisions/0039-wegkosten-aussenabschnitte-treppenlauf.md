@@ -93,7 +93,8 @@ von etwa 12 auf etwa 13 Minuten.
 - **Restabweichung auf der Treppe:** Der Weg vom Standpunkt im Treppenhaus zum
   Antritt und vom Austritt zum Standpunkt bleibt unbezahlt (`horiz` = 0, grob 2
   bis 3 m je Seite). In LOD 0 ergibt das auf einer Treppenkante etwa 1,6 m/s
-  bei 1×. Eine Regel dafür gehört zur Tempo-Tabelle aller Kanten in 3.4.
+  (bei 1:12 gerechnet, seit Notiz 0038 das 1,25-Fache). Eine Regel dafür gehört
+  zur Tempo-Tabelle aller Kanten in 3.4.
 - **Wirkung auf die kalibrierten Szenarien (gemessen, Release, Seeds 1–36,
   `mini_7_tage`, `maengel_7_tage`, `maengel_14_tage`, `ohne_geld_14_tage`):**
   vor #115 0 von 144 Läufen rot, nur mit der Treppe (Binary und Content von

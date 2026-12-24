@@ -3,6 +3,7 @@
 - **Status:** vorgeschlagen
 - **Datum:** 2026-12-15
 - **Phase:** 2a (M2, Aufgabe 2.4, Issue #50)
+- **Ergänzt durch:** 0031 (#55: Miete, Wohnkostenanteil)
 
 ## Kontext
 
@@ -134,3 +135,14 @@ Issue sind das die Fragen 2 (Haushalt oder Person), 3 (Geldtyp und Rundung),
 - Testhilfe: Das Feature `test-hooks` von `city_sim` bietet eine absichtlich
   unausgeglichene Buchung für die Erhaltungsprüfung; normale Builds kennen sie
   nicht.
+
+## Nachtrag: Miete und Wohnkostenanteil (Issue #55, 2026-12-24)
+
+- **Miete ist kein Dauerauftrag.** Anders als oben unter „Wochentakt“ angekündigt, bucht
+  sie ein eigener Schritt direkt nach dem Wochentakt (`rent_tick`). Ein Dauerauftrag
+  zahlt alles oder nichts; die Miete lässt einen Rest in der Kasse, zahlt in
+  Teilen und führt einen Rückstand (Notiz 0031).
+- **Der Wohnkostenanteil** ist umgesetzt: eigene Buchung und eigener Strom
+  „wohnkostenanteil“ nach dem Grundbedarf, `sozialleistung` bleibt der Grundbedarf.
+- **Neue Kontoart** `RentDeposit`, ein Kautionskonto je Mietvertrag. Die Kaution ist
+  Startguthaben, auch bei einem Vertrag, der erst im Lauf entsteht.

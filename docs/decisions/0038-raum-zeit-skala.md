@@ -1,6 +1,6 @@
 # 0038 – Raum-Zeit-Skala
 
-- **Status:** vorgeschlagen, **Ergebnis offen**
+- **Status:** angenommen, vorerst; mit Animationen noch einmal ansehen
 - **Datum:** 2026-12-22
 - **Phase:** 3 (M3, Aufgabe 3.10, Issue #125)
 - **Bezug:** 0034 (Brücke und Zeitfaktor), 0037 (Bewegung in LOD 0), 0039
@@ -9,66 +9,78 @@
 
 ## Kontext
 
-Der Projektplan setzt 1× vorläufig auf 1:12, also 24 Ticks je Echtsekunde.
-Endgültig wird der Wert erst nach einem Vergleich mit 1:10 und 1:15. Uhr und
-Gehtempo hängen dabei aneinander: Ein Meter kostet 16 Ticks, in allen
-LOD-Stufen. Laufen mehr Ticks je Echtsekunde, vergeht der Tag schneller, und alle
-gehen sichtbar schneller.
+Der Projektplan setzte 1× zuerst auf 1:12, also 24 Ticks je Echtsekunde, und
+verlangte einen Vergleich mit 1:10 und 1:15. Uhr und Gehtempo hängen dabei
+aneinander: Ein Meter kostet 16 Ticks, in allen LOD-Stufen. Laufen mehr Ticks je
+Echtsekunde, vergeht der Tag schneller, und alle gehen sichtbar schneller.
 
 Seit 0040 und 0041 kann man den Vergleich im Spiel machen: zu Fuß auf dem
 Gehweg, neben Bewohnern in LOD 0, bis an die Theke der Bäckerei.
 
 ## Entscheidung
 
-1. **Vorläufig, siehe Frage 1: Fest ist das Tempo in Spielzeit,** 0,125 m je
-   Spielsekunde, also 62,5 mm je Tick. So rechnet die Simulation heute, und so
-   verlangt es Issue #125.
+**Festgelegt (Peter, 2026-12-23):** „1.875 würd ich erstmal nehmen.“ Bei 1× gilt
+damit **1:15**: 30 Ticks je Echtsekunde, Gehen 1,875 m/s, Rennen 3,75 m/s. Ein
+Spieltag dauert 1,6 Stunden. „Erstmal“ heißt: Sobald die Figuren Animationen haben,
+noch einmal vergleichen.
+
+1. **Fest ist das Tempo in Spielzeit,** 0,125 m je Spielsekunde, also 62,5 mm je
+   Tick. So rechnet die Simulation, und so verlangt es Issue #125. Das sichtbare
+   Tempo folgt dem Zeitfaktor.
 2. **Der Zeitfaktor bei 1× bestimmt nur, wie viele Ticks auf eine Echtsekunde
    kommen.** Er ist kein Intent und steht nicht im Protokoll. Abläufe, Hashes und
    Aufnahmen hängen nicht an ihm.
-3. **Der Wert bei 1× ist offen,** bis Peter verglichen hat. Bis dahin gilt 24
-   (1:12) weiter.
+3. **Vorläufig, siehe Frage 3: 5×, 20× und 120× sind Vielfache von 1×.**
+
+| Stufe | Ticks je Echtsekunde | Verhältnis | ein Spieltag |
+| --- | ---: | --- | --- |
+| 1× | 30 | 1:15 | 96 min |
+| 5× | 150 | 1:75 | 19 min |
+| 20× | 600 | 1:300 | 4,8 min |
+| 120× | 3 600 | 1:1800 | 48 s |
 
 ### Vergleich im Spiel
 
 `city_view --x1 20|24|30` stellt 1:10, 1:12 oder 1:15 ein. Die Taste `X` schaltet
 unterwegs zur nächsten Stufe, das Overlay nennt Verhältnis und Gehtempo. Beides
-ist nur für den Vergleich da. Ohne `--x1` ist alles wie bisher.
+ist nur für den Vergleich da. Ohne `--x1` gilt 1:15.
 
-5×, 20× und 120× bleiben dabei bei 120, 480 und 2 880 Ticks je Echtsekunde. „5×“
-ist dann bei 1:10 das 6-Fache von 1×, bei 1:15 das 4-Fache.
+5×, 20× und 120× ändern sich dabei nicht. „5×“ ist also mit `--x1 20` das
+7,5-Fache von 1× und mit `--x1 24` das 6,25-Fache.
 
 Szene, Weg und Befehle stehen in `docs/compat.md`, „Tempo vergleichen“.
 
 ### Vorläufig umgesetzt, Fragen an Peter
 
 1. **Folgt das sichtbare Tempo der Stufe, beim Spieler und bei den Bewohnern?**
-   Vorläufig ja: Bewohner gehen im Nenntempo 62,5 mm je Tick, der Spieler auch,
-   und er rennt doppelt so schnell.
-   - **Widerspruch in den Quellen:** Issue #125 hält das Tempo in Spielzeit fest,
-     dann ändert sich das sichtbare. Der Projektplan will die drei Stufen im Spike
-     bei 1,5 m je Echtsekunde vergleichen. In seiner Tabelle zur Raum-Zeit-Skala
-     nennt er beides, 1,5 m je Echtsekunde und 0,125 m je Spielsekunde. Zusammen
-     geht das nur bei 1:12.
+   Beantwortet: ja. Peter hat das Tempo so verglichen und gewählt. Bewohner gehen im
+   Nenntempo 62,5 mm je Tick, der Spieler auch, und er rennt doppelt so schnell.
+   - **Widerspruch in den Quellen, erledigt:** Issue #125 hielt das Tempo in Spielzeit
+     fest, der Projektplan wollte alle drei Stufen bei 1,5 m je Echtsekunde
+     vergleichen. Beides zusammen ging nur bei 1:12. Der Plan ist angepasst.
    - **Bliebe nur der Spieler bei 1,5 m/s,** überholte er die Bewohner bei 1:10 und
      fiele bei 1:15 zurück.
    - **Blieben alle bei 1,5 m/s,** bräuchte jede Stufe eigene Wegkosten (13,3 oder
      20 Ticks je Meter), mit neuen Tagesabläufen, Snapshots und Hashes.
-   - **Anlaufen, Bremsen und Fallen** des Spielers bleiben vorläufig in Echtzeit
-     (12 m/s²). Sein Bremsweg wächst deshalb mit dem Quadrat des Tempos, siehe
-     Vergleich. Bei 1:15 könnte man ihn mit kräftigerem Bremsen ausgleichen
-     (18,75 m/s²).
-
-   Empfehlung: so lassen und erst vergleichen.
-2. **Welcher Wert gilt bei 1×?** Erst nach dem Vergleich. Empfehlung vorab: 24
-   behalten, außer eine andere Stufe ist beim eigenen Tempo **und** beim Tempo
-   der anderen klar besser. Ein zu langer oder zu kurzer Tag allein reicht nicht,
-   dafür gibt es 5× bis 120×.
-3. **Nur falls nicht 24: Bleiben 5×, 20× und 120× bei 1:60, 1:240 und 1:1440,**
-   oder werden sie echte Vielfache des neuen 1×? Empfehlung: Vielfache, sonst
-   stimmt „5×“ nicht mehr.
-4. **Bleiben `--x1` und `X` nach der Entscheidung?** Empfehlung: entfernen, sonst
-   müsste jede spätere Abnahme drei Tempi abdecken.
+   - **Anlaufen, Bremsen und Fallen** des Spielers bleiben in Echtzeit (12 m/s²).
+     So hat Peter verglichen. Der Bremsweg wächst deshalb mit dem Quadrat des
+     Tempos, siehe Vergleich. Stört das Rutschen beim Rennen, gleicht kräftigeres
+     Bremsen es aus (18,75 m/s²).
+2. **Welcher Wert gilt bei 1×?** Beantwortet: vorerst 1:15, siehe oben.
+3. **Vorläufig, Frage an Peter: Werden 5×, 20× und 120× echte Vielfache des neuen
+   1×,** oder bleiben sie bei 1:60, 1:240 und 1:1440? Umgesetzt sind Vielfache, sonst
+   stimmte „5×“ nicht mehr. Der Zeitraffer läuft damit ein Viertel schneller als
+   bisher. Empfehlung: so lassen.
+4. **Vorläufig, Frage an Peter: Bleiben `--x1` und `X`?** Vorerst ja, weil die Wahl
+   vorläufig ist. Empfehlung: nach dem Blick mit Animationen entfernen, sonst müsste
+   jede spätere Abnahme drei Tempi abdecken.
+5. **Vorläufig, Frage an Peter: Reichen neue Grenzen in zwei Lauf-Tests,** oder soll
+   vorher der Controller besser werden? Umgesetzt sind die Grenzen, siehe Folgen
+   („Spitze Ecke“ und „Rampe unter einer Decke“). Beides war bei 1,5 und 3,0 m/s schon
+   so. Empfehlung: Grenzen annehmen, den Controller in einem eigenen Issue verbessern.
+6. **Vorläufig, Frage an Peter:** Untätige gehen nach einem Abbruch spätestens nach
+   48 Ticks heim. Das waren die festgelegten 2 s, jetzt sind es 1,6 s (Notiz 0042,
+   Frage 1).
 
 ## Vergleich
 
@@ -90,10 +102,11 @@ Gerechnet, soweit nicht anders gesagt:
 - **Bewohner gehen nicht genau im Nenntempo.** Die Dauer einer Kante steht fest,
   der Weg darauf nicht. Gemessen bei 24 (Notiz 0037, Median): Gehweg 1,55 m/s,
   Tür 1,75 m/s, Treppe 2,04 m/s. Bei 1:10 gilt das 0,83-Fache, bei 1:15 das
-  1,25-Fache.
-- **Begehbarkeit im anderen Tempo** (`mini_stufen_x1`, gleiche Grenzen wie die
-  Lauf-Tests aus 0041: 7 Treppen, 60 Öffnungen gerade und 30° schräg, Rundgang
-  durch alle 75 Orte):
+  1,25-Fache, gerechnet also 1,94, 2,19 und 2,55 m/s.
+- **Begehbarkeit im anderen Tempo** (gemessen vor der Entscheidung mit
+  `mini_stufen_x1`; gleiche Grenzen wie die Lauf-Tests aus 0041: 7 Treppen, 60
+  Öffnungen gerade und 30° schräg, Rundgang durch alle 75 Orte). Seit 1:15 gilt,
+  prüft die CI dieses Tempo und `mini_stufen_x1` 1:10 und 1:12, ohne Verstoß:
   - **Treppen und Öffnungen:** kein Verstoß bei 1:10 und 1:15, gehend und rennend.
     Auf den Läufen bleibt das Tempo auf ± 6 mm/s genau.
   - **Rundgang bei 1:10 und gehend bei 1:15:** kein Verstoß.
@@ -107,16 +120,16 @@ Gerechnet, soweit nicht anders gesagt:
       genauso mit (18,75 statt 12 m/s²), bleibt kein Verstoß. Bremst die
       Steuerung stattdessen vor jedem Punkt, hängt auch niemand mehr; der Test
       meldet dann nur das Bremsen selbst als zu langsam.
-    - **Schwelle im Test:** Für 1:15 gilt seitdem 0,2 m, damit bleibt kein
-      Verstoß. Das Ergebnis hängt an dieser Wahl: 0,15 m ergibt 21 Verstöße,
+    - **Schwelle im Test:** Rennend gilt bei 1:15 im Rundgang seitdem 0,2 m, damit
+      bleibt kein Verstoß. Das Ergebnis hängt an dieser Wahl: 0,15 m ergibt 21 Verstöße,
       0,25 m keinen, 0,3 m 6 (beim Gehen kurz ohne Boden, höchstens 18 mm tief).
     - **Kosten von 1:15:** Auch der Spieler lenkt und bremst rennend träger als bei
-      1:12. Das kommt vom Tempo, nicht von der schnelleren Uhr. **Ob man so noch
-      gut durch Türen und über Treppen kommt, zeigt erst Peters Vergleich.**
+      1:12. Das kommt vom Tempo, nicht von der schnelleren Uhr. Peter hat mit
+      diesem Bremsen verglichen.
 - **Aufnahmen** mit `--x1 20` und `30` und Wechseln per `X` unterwegs ergeben beim
   Nachspielen dieselben Hashes (Test `aufnahme_mit_x1_replay`).
 
-**Urteil von Peter:** _noch offen_
+**Urteil von Peter (2026-12-23):** „1.875 würd ich erstmal nehmen.“
 
 ## Alternativen
 
@@ -129,11 +142,30 @@ Gerechnet, soweit nicht anders gesagt:
 
 ## Folgen
 
-- **Bleibt es bei 24,** ändert sich im Code keine Zahl.
-- **Bei 20 oder 30** ändern sich `TimeScale::X1` in `city_core::intent` und die
-  Tests mit festen Tickzahlen. Dazu kommen alle Texte, die „24 Ticks“, „1,5 m/s“
-  oder Echtzeiten bei 1× nennen, im Projektplan und in den Notizen 0034 bis 0041.
-  Deren Messwerte gelten für 24. Bei 30 kostet LOD 0 je Echtsekunde 25 % mehr
-  Ticks.
+- `TimeScale` in `city_core::intent`, das Tempo in `WalkConfig` und die Texte mit
+  Echtzeiten gelten jetzt für 1:15. Schwellen in Ticks und die Simulation bleiben,
+  wie sie sind.
+- **Alte Messwerte** in den Notizen 0037 bis 0042 sind bei 1:12 gemessen und dort so
+  gekennzeichnet. Sie sind nicht umgerechnet.
+- **Lauf-Tests in der leeren Testwelt:** Zwei alte Tests sahen nur einen günstigen
+  Schritt an. Beim neuen Tempo fielen sie durch; mit dem alten Tempo fallen sie auch
+  durch, sobald man andere Schritte prüft. Sie prüfen jetzt viele Schritte
+  nacheinander. Der Controller ist unverändert.
+  - **Spitze Ecke** (`ecke_v`): Wer in eine Ecke drückt und umkehrt, verliert bei 90°
+    höchstens 0,5, bei 60° 2,5 und bei 40° 5,5 Schritte (0,09 s), bei jedem Tempo gleich
+    viel. Erlaubt sind 1, 2,7 und 6. Umgerechnet erlaubte der alte Test 4,5 Schritte
+    gehend und 2,7 rennend. Für 40° ist die neue Grenze also lockerer. Die alte riss
+    dort auch bei 1,5 und 3,0 m/s, in 23 und 73 von je 160 Versuchen.
+  - **Rampe unter einer Decke** (`rampe_unter_decke`): Wer dagegen drückt, dessen Fuß
+    springt in einzelnen Schritten und gleich zurück, gemessen bis zu 8,5 mm, bei 1,5
+    und 3,0 m/s bis zu 11,2 mm. Gerade gegen die Decke kommt das gehend mit 1,875 m/s
+    öfter vor als mit 1,5 (534 statt 8 von 20 480 Schritten), bei 3,0 m/s waren es 229.
+    Erlaubt sind 10 mm in höchstens jedem zwanzigsten Schritt; die Ruhelage dazwischen
+    darf in 6 s nur 0,1 mm wandern. Der alte Test verlangte 1 mm, aber nur in einem
+    einzigen Schritt. Rennend bei 60° fehlen quer 1,8 % des Wegs (bei 3,0 m/s 1,4 %),
+    erlaubt sind dort 2 % statt 0,02 m.
+- **Rechenzeit:** Jede Stufe rechnet je Echtsekunde 25 % mehr Ticks. Die Bildrate ist
+  noch mit 24 Ticks gemessen, eine neue Messung steht aus.
+- **Spielzeit:** Eine Woche dauert 11,2 Echtstunden, das erste Haus 45 bis 67.
 - **Grenze des Vergleichs:** Man sieht Kapseln ohne Schritte. Mit Animationen (M4)
-  kann dasselbe Tempo anders wirken.
+  kann dasselbe Tempo anders wirken. Darum bleibt die Wahl vorläufig.

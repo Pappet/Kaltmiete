@@ -7,7 +7,8 @@ use crate::execution::{CurrentTask, TaskEventKind};
 use crate::goods::ItemLocation;
 use crate::scheduler::{AgentIndex, SimLod, WakeQueue};
 use crate::test_support::{
-    GROCERIES_TASK, HH_DISPLAY_1, HH_DISPLAY_2, HH_FRIDGE, drain_household, place, set_needs,
+    GROCERIES_TASK, HH_DISPLAY_1, HH_DISPLAY_2, HH_FRIDGE, credit, drain_household, place,
+    set_needs,
 };
 use crate::test_support::{
     household_members, household_registry, household_registry_with_food_bank, household_world,
@@ -1356,27 +1357,6 @@ fn event_jump_equals_full_run_over_deadline_and_payday() {
     let (_, last, _) = fast.last().unwrap();
     assert_eq!(last.counters.reassigned[&HouseholdKind::Groceries], 1);
     assert!(last.counters.done[&HouseholdKind::Groceries] >= 1);
-}
-
-/// Bucht `amount` aus der Außenwelt auf die Haushaltskasse.
-fn credit(sim: &mut SimWorld, household: &AccountId, amount: Money) {
-    use crate::economy::{BookingPurpose, Bookings, Ledger, Party, post};
-    let now = sim.now();
-    sim.world_mut()
-        .resource_scope(|world, mut ledger: Mut<Ledger>| {
-            let mut log = world.resource_mut::<Bookings>();
-            post(
-                &mut ledger,
-                &mut log,
-                now,
-                Party::OutsideWorld(city_core::FlowCategory::SocialBenefit),
-                Party::Account(household.clone()),
-                amount,
-                BookingPurpose::SocialBenefit,
-            )
-        })
-        .unwrap();
-    crate::goods::funds_changed(sim.world_mut(), household);
 }
 
 /// Spontaner Bedarf (Entwurf 5.10): Um 04:00 fehlt das Geld, also keine

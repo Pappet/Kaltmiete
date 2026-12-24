@@ -438,6 +438,96 @@ pub(crate) fn debit(sim: &mut SimWorld, household: &AccountId, amount: Money) {
         .unwrap();
 }
 
+/// Bucht `amount` aus der Außenwelt auf die Haushaltskasse, wie der Wochentakt.
+pub(crate) fn credit(sim: &mut SimWorld, household: &AccountId, amount: Money) {
+    use crate::economy::{BookingPurpose, Bookings, Party, post};
+    let now = sim.now();
+    sim.world_mut()
+        .resource_scope(|world, mut ledger: Mut<Ledger>| {
+            let mut log = world.resource_mut::<Bookings>();
+            post(
+                &mut ledger,
+                &mut log,
+                now,
+                Party::OutsideWorld(city_core::FlowCategory::SocialBenefit),
+                Party::Account(household.clone()),
+                amount,
+                BookingPurpose::SocialBenefit,
+            )
+        })
+        .unwrap();
+    crate::goods::funds_changed(sim.world_mut(), household);
+}
+
+/// Von einem ausgezogenen Haushalt ist nichts übrig (Issue #55): kein Mitglied
+/// in den Indizes, in Schlangen, Joints oder Rufen, keine Ware, kein laufender
+/// Vertrag, leere Konten, abgeleitete Indizes wie neu gebaut. Geld und Waren
+/// bleiben erhalten.
+pub(crate) fn assert_moved_out(
+    sim: &mut SimWorld,
+    household: city_core::HouseholdId,
+    members: &[AgentId],
+) {
+    use crate::maintenance::{Defects, UnitIndex, units_with_reporter};
+    use crate::population::{HouseholdMember, Households};
+    assert!(!members.is_empty());
+    let account = AccountId::Household(household);
+    let reporters = units_with_reporter(sim.world_mut());
+    let mut query = sim.world_mut().query::<&HouseholdMember>();
+    assert!(query.iter(sim.world()).all(|m| m.0 != household));
+
+    let world = sim.world();
+    let items = world.resource::<crate::goods::Items>();
+    let queues = world.resource::<crate::queues::Queues>();
+    for id in members {
+        let index = &world.resource::<crate::scheduler::AgentIndex>().0;
+        assert!(!index.contains_key(id), "{id}");
+        let reservations = world.resource::<crate::reservations::Reservations>();
+        assert!(reservations.of(*id).is_none(), "{id}");
+        assert!(queues.queue_of(*id).is_none(), "{id}");
+        assert!(!world.resource::<crate::joint::Joints>().contains(*id));
+        for (key, call) in world.resource::<crate::events::Calls>().iter() {
+            assert_ne!(call.recipient, Some(*id), "{key:?}");
+            assert!(!call.declined.contains(id), "{key:?}");
+        }
+        assert_eq!(items.carried_by(*id).count(), 0, "{id}");
+    }
+    assert!(queues.is_settled());
+    let owned = |item: &crate::goods::Item| item.owner.as_ref() == Some(&account);
+    assert!(!items.iter().any(|(_, item)| owned(item)));
+    assert_eq!(
+        crate::goods::world_invariant_violations(world),
+        Vec::<String>::new()
+    );
+    assert!(!world.resource::<Households>().0.contains_key(&household));
+    let chores = world.resource::<crate::household::HouseholdChores>();
+    assert!(!chores.days.contains_key(&household));
+
+    let ledger = sim.ledger();
+    assert_eq!(ledger.balance(&account), Some(Money::ZERO));
+    let contracts = sim.contracts();
+    assert!(contracts.of_tenant(household).is_none());
+    for c in contracts.ended.values().filter(|c| c.tenant == household) {
+        assert!(!contracts.by_unit.contains_key(&c.unit));
+        assert_eq!(ledger.balance(&c.deposit_account()), Some(Money::ZERO));
+        assert_eq!(c.arrears, Money::ZERO);
+        let (stats, ended) = (c.stats, c.ended.expect("beendet").0);
+        let open = stats.charged + stats.fees - stats.paid;
+        assert!(ended <= sim.now());
+        assert_eq!(open - stats.from_deposit - stats.written_off, Money::ZERO);
+    }
+    let indexes = (contracts.by_tenant.clone(), contracts.by_unit.clone());
+    assert_eq!(indexes, contracts.rebuilt_indexes());
+    assert_eq!(ledger.conservation_gap(), Money::ZERO);
+    for good in items.counters().created.keys().map(|(good, _)| good) {
+        assert_eq!(items.conservation_gap(good), 0, "{good}");
+    }
+    let units = world.resource::<UnitIndex>();
+    assert_eq!(units.with_reporter, reporters);
+    let defects = world.resource::<Defects>();
+    assert_eq!(defects.unreported, defects.rebuilt_indexes(units).1);
+}
+
 /// Testhilfe `drain_household` (Entwurf 10.3): bucht den ganzen Kassenstand
 /// ab, dann `funds_changed` und `settle_queues` wie eine echte Belastung.
 pub(crate) fn drain_household(sim: &mut SimWorld, household: &AccountId) {

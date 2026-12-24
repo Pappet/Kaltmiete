@@ -1107,8 +1107,8 @@ fn passive_object_does_not_roll_on_use() {
 /// Schlüssel `<viertel>/<einheit>` im Index, sonst keiner; die Schlüssel sind
 /// eindeutig; ein Neubau in derselben Reihenfolge ergibt denselben Index; die
 /// Melder-Einheiten gleichen dem Neubau aus dem Zustand nach dem Bevölkern
-/// und nach einem Tag. Ohne Wegzug: Nach einem Auszug bleibt die Einheit in
-/// `with_reporter` (bekannte Lücke aus 2.8a).
+/// und nach einem Tag. Nach einem Wegzug prüft das
+/// `rent::tests::vacated_unit_leaves_reporter_index`.
 #[test]
 fn unit_index_matches_rebuild() {
     let mut reg = registry();

@@ -16,27 +16,28 @@ use thiserror::Error;
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 pub enum TimeScale {
-    /// 1:12 – normales Spielen, einzige Stufe mit manueller Steuerung.
+    /// 1:15 – normales Spielen, einzige Stufe mit manueller Steuerung.
     #[default]
     X1,
-    /// 1:60 – Beobachtermodus, Warten.
+    /// 1:75 – Beobachtermodus, Warten.
     X5,
-    /// 1:240 – Warten, Autopilot, automatische Interaktionen.
+    /// 1:300 – Warten, Autopilot, automatische Interaktionen.
     X20,
-    /// 1:1440 – Schlafen, Pendelschicht.
+    /// 1:1800 – Schlafen, Pendelschicht.
     X120,
     /// Unbegrenzt – Szenario-Runner, Einschwingen.
     Headless,
 }
 
 impl TimeScale {
-    /// Ticks pro Echtsekunde; `None` für headless (so viele wie möglich).
+    /// Ticks pro Echtsekunde; `None` für headless (so viele wie möglich). 1× hat
+    /// Peter vorerst gewählt, die übrigen Stufen sind Vielfache davon (Notiz 0038).
     pub const fn ticks_per_real_second(self) -> Option<u32> {
         match self {
-            TimeScale::X1 => Some(24),
-            TimeScale::X5 => Some(120),
-            TimeScale::X20 => Some(480),
-            TimeScale::X120 => Some(2_880),
+            TimeScale::X1 => Some(30),
+            TimeScale::X5 => Some(150),
+            TimeScale::X20 => Some(600),
+            TimeScale::X120 => Some(3_600),
             TimeScale::Headless => None,
         }
     }
@@ -66,6 +67,10 @@ pub enum Intent {
     /// Der Spieler bricht ab, was er gerade tut oder worauf er wartet. Ohne
     /// laufende Interaktion ohne Wirkung.
     AbortInteraction,
+    /// Der Spieler ist mit einer aktiv ausgeführten Interaktion fertig.
+    /// `quality` liegt in 0 bis 1, `elapsed` sind die gebrauchten Ticks; die
+    /// Simulation hält beides in den Grenzen des Vertrags.
+    CompleteInteraction { quality: f32, elapsed: u64 },
 }
 
 /// Größte Neigung des Blicks in Hundertstelgrad, wie bei der Kamera.
@@ -109,8 +114,20 @@ impl Intent {
             Intent::ChooseInteraction { .. }
             | Intent::SetTimeScale(_)
             | Intent::AbortInteraction => self,
+            Intent::CompleteInteraction { quality, elapsed } => Intent::CompleteInteraction {
+                quality: f32::from(quality_permille(quality)?) / 1000.0,
+                elapsed,
+            },
         })
     }
+}
+
+/// Qualität in ganzen Promille, auf 0 bis 1000 geklemmt.
+pub fn quality_permille(quality: f32) -> Result<u16, IntentValueError> {
+    if !quality.is_finite() {
+        return Err(IntentValueError::NotFinite);
+    }
+    Ok((quality.clamp(0.0, 1.0) * 1000.0).round() as u16)
 }
 
 fn quantized_position(p: Vec3) -> Result<Vec3, IntentValueError> {
@@ -276,10 +293,39 @@ mod tests {
         }
     }
 
+    /// Qualität auf 0 bis 1 geklemmt und auf Promille gerundet, zweimal ändert
+    /// nichts.
     #[test]
-    fn x1_runs_24_ticks_per_second() {
-        // 1:12 bei 0,5 Spielsekunden pro Tick: 12 / 0,5 = 24.
-        assert_eq!(TimeScale::X1.ticks_per_real_second(), Some(24));
+    fn quality_is_clamped_and_rounded() {
+        for (raw, want) in [(-1.0, 0), (0.0, 0), (0.123_4, 123), (0.7, 700), (3.0, 1000)] {
+            let intent = Intent::CompleteInteraction {
+                quality: raw,
+                elapsed: 5,
+            };
+            let once = intent.quantized().unwrap();
+            let Intent::CompleteInteraction { quality, elapsed } = once else {
+                panic!("{once:?}");
+            };
+            assert_eq!((quality_permille(quality), elapsed), (Ok(want), 5));
+            assert_eq!(once.clone().quantized(), Ok(once));
+        }
+        for bad in [f32::NAN, f32::INFINITY] {
+            assert_eq!(quality_permille(bad), Err(IntentValueError::NotFinite));
+        }
+    }
+
+    #[test]
+    fn x1_runs_30_ticks_per_second() {
+        // 1:15 bei 0,5 Spielsekunden pro Tick: 15 / 0,5 = 30. Der Name jeder
+        // anderen Stufe nennt ihr Vielfaches.
+        assert_eq!(TimeScale::X1.ticks_per_real_second(), Some(30));
+        for (scale, times) in [
+            (TimeScale::X5, 5),
+            (TimeScale::X20, 20),
+            (TimeScale::X120, 120),
+        ] {
+            assert_eq!(scale.ticks_per_real_second(), Some(30 * times), "{scale:?}");
+        }
         assert_eq!(TimeScale::Headless.ticks_per_real_second(), None);
     }
 }

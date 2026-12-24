@@ -20,7 +20,7 @@
 
 use city_content::{AccessContext, Registry};
 use city_core::geom::{mm_to_world, world_to_mm};
-use city_core::{AgentId, Intent, ObjectId, PlaceId, SimTime};
+use city_core::{AgentId, Intent, ObjectId, PlaceId, SimTime, TimeScale};
 use city_graybox::BoxKind;
 use city_graybox::colliders::stair_ramps;
 use city_graybox::stairs::Stair;
@@ -45,7 +45,7 @@ const DISTRICT: &str = "mini";
 const SEED: u64 = 1;
 /// Peter Schwarz, der Bäcker aus `a_flat_5`.
 const BAKER: &str = "Peter Schwarz";
-/// Größter Schritt je Tick (3,0 m/s bei 1×).
+/// Größter Schritt je Tick (3,75 m/s bei 1×).
 const MAX_STEP_MM: f64 = 125.0;
 /// Längste Gerade zurück aufs Netz nach einem Abbruch neben dem Netz.
 const MAX_BACK_MM: f64 = 500.0;
@@ -74,7 +74,7 @@ const REST_RADIUS_MM: f64 = 1_000.0;
 /// So lange dürfen zwei näher beieinander stehen: bis zur nächsten Prüfung.
 const MAX_CLOSE_TICKS: u64 = 48;
 /// So lange darf jemand nach einem Abbruch auf der Kante untätig dort stehen: bis
-/// zur nächsten Prüfung (2 s bei 1×; ungestört gemessen 1 Tick).
+/// zur nächsten Prüfung (1,6 s bei 1×; ungestört gemessen 1 Tick).
 const MAX_STRANDED_TICKS: u64 = 48;
 /// Größte Höhenabweichung eines Körpers vom Boden bzw. von der Rampe (0036).
 const MAX_HEIGHT_MM: i32 = 80;
@@ -268,9 +268,10 @@ fn dist(a: [i32; 3], b: [i32; 3]) -> f64 {
         .sqrt()
 }
 
-/// Tempo in m/s bei 1× (24 Ticks je Sekunde).
+/// Tempo in m/s bei 1×.
 fn speed(len_mm: u64, ticks: u64) -> f64 {
-    len_mm as f64 / ticks as f64 * 24.0 / 1000.0
+    let per_second = TimeScale::X1.ticks_per_real_second().unwrap();
+    len_mm as f64 / ticks as f64 * f64::from(per_second) / 1000.0
 }
 
 fn clock(t: SimTime) -> String {
@@ -1258,8 +1259,8 @@ const KINDS: [(EdgeKind, &str); 4] = [
 ];
 
 /// Abnahme 2 und 4: jede Kante mit jedem Bewohner von Standpunkt zu
-/// Standpunkt, ohne Klemme: echter Weg durch die Dauer der Simulation, 0,75
-/// bis 3,0 m/s bei 1×. Alle Wege liegen auf dem Netz.
+/// Standpunkt, ohne Klemme: echter Weg durch die Dauer der Simulation, 31,25
+/// bis 125 mm je Tick (0,94 bis 3,75 m/s bei 1×). Alle Wege liegen auf dem Netz.
 ///
 /// Der Weg hängt nur über die `AgentId` (Standpunkt) am Bewohner, und die
 /// hängt nicht am Startwert der Welt: Ein Startwert deckt alle Bewohner ab.
@@ -1326,12 +1327,15 @@ fn tempo_je_kante() {
         );
     }
     assert_eq!(rows.len(), c.geo.pair_portal.len() * agents.len());
-    // 0,75 m/s = 31,25 mm je Tick, 3,0 m/s = 125 mm je Tick.
+    // Untergrenze 31,25 mm je Tick, Obergrenze 125 mm.
     let wrong: Vec<_> = rows
         .iter()
         .filter(|(_, _, ticks, _, len)| 4 * len <= 125 * ticks || *len >= 125 * ticks)
         .collect();
-    assert!(wrong.is_empty(), "außerhalb 0,75–3,0 m/s: {wrong:?}");
+    assert!(
+        wrong.is_empty(),
+        "außerhalb 31,25–125 mm je Tick: {wrong:?}"
+    );
 }
 
 /// Alle Bewohner drei Tage in LOD 0, dazu derselbe Lauf in LOD 2. Einmal
@@ -1462,7 +1466,7 @@ fn baecker_dienstag() {
 }
 
 /// Abnahme 2: das Tempo der wirklich gegangenen Kanten, mit Slots an
-/// den Enden. Schneller als 2,88 m/s wird geklemmt, der Verzug bleibt klein.
+/// den Enden. Schneller als 3,6 m/s wird geklemmt, der Verzug bleibt klein.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "nur im Release-Build (Laufzeit)")]
 fn tempo_im_lauf() {
@@ -1883,7 +1887,8 @@ fn abgewiesen_bleibt_draussen() {
         gaps.len(),
         doors.len()
     );
-    let [min, median, max] = min_median_max(waits.values().map(|&n| f64::from(n) / 24.0));
+    let per_second = f64::from(TimeScale::X1.ticks_per_real_second().unwrap());
+    let [min, median, max] = min_median_max(waits.values().map(|&n| f64::from(n) / per_second));
     println!("Sie warten {min:.1} / {median:.1} / {max:.1} s bei 1×");
     assert_eq!(walk.stats().turned_away, waits.len() as u64);
     assert!(at_door > 20 && doors.len() > 10, "{at_door}: {doors:?}");

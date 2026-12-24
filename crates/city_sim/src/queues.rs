@@ -638,7 +638,10 @@ pub(crate) fn admissible_targets(
     let Some(objects) = world.resource::<ObjectsByPlace>().0.get(&place) else {
         return Vec::new();
     };
-    let ctx = InteractionContext::npc(true, is_staff);
+    let ctx = InteractionContext {
+        mode: crate::player::auto_mode_of(world, actor.agent),
+        ..InteractionContext::npc(true, is_staff)
+    };
     objects
         .iter()
         .filter_map(|&(object_id, entity)| {
@@ -741,22 +744,42 @@ pub(crate) fn admission_failure(
     queue: ObjectId,
     agent: AgentId,
 ) -> Option<InteractionError> {
-    let (place, serves, entity) = queue_context(world, queue, agent)?;
+    let (place, serves, _) = queue_context(world, queue, agent)?;
+    customer_failure(world, place, &serves, agent, None)
+}
+
+/// Wie [`admission_failure`], ohne dass jemand ansteht: der Vertragsfehler von
+/// `serves` auf der Kundenseite an `only` oder am ersten Objekt des Orts. Belegte
+/// Slots und fehlende Mitakteure zählen nicht.
+pub(crate) fn customer_failure(
+    world: &World,
+    place: PlaceId,
+    serves: &str,
+    agent: AgentId,
+    only: Option<ObjectId>,
+) -> Option<InteractionError> {
+    let &entity = world.resource::<AgentIndex>().0.get(&agent)?;
     let access = queue_access(world, entity, place);
     if !world.resource::<PlaceIndex>().can_enter(place, &access) {
         return None;
     }
     let actor = ActorInWorld::of(world, entity, &[])?;
     let catalog = world.resource::<ObjectCatalog>();
-    let interaction = catalog.interactions.get(&serves)?;
+    let interaction = catalog.interactions.get(serves)?;
     let is_staff = agent_is_staff_at(world, entity, place);
-    let ctx = InteractionContext::npc(true, is_staff);
+    let ctx = InteractionContext {
+        mode: crate::player::auto_mode_of(world, agent),
+        ..InteractionContext::npc(true, is_staff)
+    };
     let objects = world.resource::<ObjectsByPlace>().0.get(&place)?;
-    objects.iter().find_map(|&(_, object_entity)| {
+    objects.iter().find_map(|&(object_id, object_entity)| {
+        if only.is_some_and(|o| o != object_id) {
+            return None;
+        }
         let smart = world.get::<SmartObject>(object_entity)?;
         let state = world.get::<ObjectState>(object_entity)?;
         let def = catalog.objects.get(&smart.type_id)?;
-        if !def.interactions.contains(&serves) {
+        if !def.interactions.iter().any(|i| i == serves) {
             return None;
         }
         let slot = actor_slot(def, interaction, ActorSide::Customer)?;
