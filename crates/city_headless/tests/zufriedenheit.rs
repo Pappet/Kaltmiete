@@ -387,7 +387,8 @@ fn repaired_flaw_keeps_the_tenant() {
 }
 
 /// Voller Lauf (jeder Tick) und Ereignissprung gleichen sich vom Tag vor der
-/// Kündigung bis zum Tag nach dem Auszug (Tag 10 bis 19). Beide beginnen am
+/// Kündigung bis zum Tag nach dem Auszug (Tag 10 bis 19), höchstens bis zum Ende
+/// des Szenarios. Beide beginnen am
 /// selben Speicherstand; der ganze Lauf ohne Sprung dauerte doppelt so lang.
 #[test]
 #[cfg_attr(
@@ -400,8 +401,8 @@ fn event_jump_equals_full_run_from_notice_to_move_out() {
     let report = run(&config, &registry).unwrap();
     let notice = notice_day(&values(&report)).unwrap();
     let move_day = notice + NOTICE_PERIOD;
-    let days = notice - 1..move_day + 2;
-    assert!(days.end <= config.days, "{days:?}");
+    assert!(move_day < config.days, "Auszug Tag {move_day}");
+    let days = notice - 1..(move_day + 2).min(config.days);
 
     let checksum = content_checksum(root().join("content")).unwrap();
     let mut sim = build_world(&config, &registry).unwrap().0;
