@@ -58,8 +58,8 @@ Determinismus-Regeln schon heute zu.
   `derive(Component)` und `derive(Resource)` im Quelltext. Der zweite Vergleich
   findet auch Typen, die in keinem Testlauf vorkommen.
 - **Zur Laufzeit:** Der Kopf trägt den Zustands-Hash beim Speichern. Weicht er
-  nach dem Laden ohne Korrektur ab, bricht `city_headless` ab, statt einen Stand
-  mit Verlust weiterzuschreiben. Dasselbe geschieht, wenn ein neuerer Programmstand
+  nach dem Laden bei gleichem Content und ohne Korrektur ab, bricht `city_headless` ab,
+  statt einen Stand mit Verlust weiterzuschreiben. Dasselbe geschieht, wenn ein neuerer Programmstand
   mehr in den Hash nimmt; das ist bis 4.14 gewollt.
 
 ### Neuen Zustand anmelden
@@ -69,10 +69,14 @@ Determinismus-Regeln schon heute zu.
    Ressource als Feld in `SimState`; in `snapshot` schreiben, in `fill` bzw.
    `restore_agent` setzen. Abgeleitet: in `restore` neu bauen. Indizes in einer
    gespeicherten Ressource bekommen ein Paar `saved()`/`restored()`.
-3. Neue Typen und Felder in `save/relink.rs` aufzählen; ohne das übersetzt es
-   nicht.
+3. Neue Typen und Felder in `save/relink.rs` aufzählen, auch neue Felder von
+   `SimState`; ohne das übersetzt es nicht.
 4. In `save::tests::busy_days` so anlegen, dass der Zustand vorkommt. Der Test
-   zählt danach je Typ die Entities vor und nach dem Laden.
+   zählt danach je Typ die Entities vor und nach dem Laden. Eine Ressource kommt
+   in `same_indexes` dazu; fehlt sie dort, nennt der Test sie.
+5. Nennt der Zustand Content über seine ID (Warentyp, Status-Effekt, Rolle), in
+   `save/content.rs` prüfen: ablehnen (`check`) oder richten (`uses`,
+   `forget_events`). Den Fall in `other_changes_are_refused_by_name` ergänzen.
 
 ### Verweise
 
@@ -221,9 +225,11 @@ Zustands-Hash), 2,0 ms zum Laden. Zehn Kopien 101 KB, 7,6 ms und 14,3 ms.
 
 - Wer eine Komponente, eine Ressource oder ein Feld ergänzt, muss sich
   entscheiden: Compiler oder Test halten an, bis der Eintrag steht.
-- Varianten von Zustands-Enums sind jetzt Teil des Formats: nur anhängen, nie
-  umbenennen. Eine eingecheckte Referenzdatei, die das prüft, lohnt sich erst mit
-  festem Format (ab 4.14).
+- Varianten von Zustands-Enums und Feldnamen gespeicherter Typen sind jetzt Teil des
+  Formats: Varianten nur anhängen, beides nie umbenennen. Eine eingecheckte
+  Referenzdatei, die das prüft, lohnt sich erst mit festem Format (ab 4.14).
+- Offen: Verliert ein Objekttyp im Content seine Reparierbarkeit, bleibt ein gerade
+  kaputtes Objekt nach dem Laden kaputt.
 - `city_view` lädt und speichert noch nicht; Menü, Taste und der Neuaufbau der
   Darstellung sind eine eigene Aufgabe. Ebenso die Anzeige des Ladeberichts im
   Viertel-Monitor, der RON-Export zum Vergleichen und

@@ -43,7 +43,8 @@ Leitfaden für Claude Code in diesem Repository. Der vollständige Plan steht in
 - Enum-Varianten in `city_core::rules` und `city_core::intent` nur anhängen, nie umbenennen.
 - Eingaben an die Simulation nur als `Intent` mit Tick-Stempel (`SimWorld::push_intent`).
 - Neue Komponenten und Ressourcen in `crates/city_sim/src/save/classes.rs` einordnen, neuen
-  Zustand in `save.rs` speichern (Notiz 0051). Varianten von Zustands-Enums nur anhängen.
+  Zustand in `save.rs` speichern (Notiz 0051). Varianten von Zustands-Enums nur anhängen, nie
+  umbenennen; auch Feldnamen gespeicherter Typen sind Format.
 - Neue Architekturentscheidungen als Notiz in `docs/decisions/` (Vorlage `0000-vorlage.md`).
 - Neue prozedurale 3D-Props nach dem Leitfaden in `docs/sculta-assets.md` erstellen.
 - Tools im SPECTRUM-Look über `city_tools_common`.
