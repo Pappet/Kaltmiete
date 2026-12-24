@@ -243,7 +243,7 @@ fn defect_status_follows_the_job() {
         &defect,
         Some(&job),
         JobState::Underway,
-        "Agent 9 seit Tag 3 08:05 unterwegs oder bei der Arbeit",
+        "Agent 9 ist dran seit Tag 3 08:05",
     );
     // Der Verweis auf den beendeten Auftrag bleibt am behobenen Mangel.
     defect.fixed_at = Some(SimTime::at(2, 9, 0));

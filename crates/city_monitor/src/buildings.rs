@@ -186,11 +186,7 @@ pub fn job_cell(
             // Beginnt mit dem Task, also schon vor Vorbereitung und Weg.
             JobStatus::Underway { agent, since } => cell(
                 JobState::Underway,
-                format!(
-                    "{} seit {} unterwegs oder bei der Arbeit",
-                    agent_name(agent),
-                    day_clock(since)
-                ),
+                format!("{} ist dran seit {}", agent_name(agent), day_clock(since)),
             ),
             JobStatus::Queued => cell(
                 JobState::Queued,
