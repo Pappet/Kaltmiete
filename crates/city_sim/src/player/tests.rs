@@ -13,12 +13,12 @@ use crate::scheduler::WakeStats;
 use city_content::ObjectOverride;
 use city_core::{Intent, Money, SimTime, Vec3};
 
-const START: PlayerStartDef = PlayerStartDef {
+pub(super) const START: PlayerStartDef = PlayerStartDef {
     balance: None,
     pantry: None,
 };
 
-fn registry() -> Registry {
+pub(super) fn registry() -> Registry {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
     Registry::load_dir(dir).unwrap()
 }
@@ -29,7 +29,7 @@ fn mini(registry: &Registry) -> SimWorld {
     sim
 }
 
-fn with_player(registry: &Registry, start: &PlayerStartDef) -> (SimWorld, Entity) {
+pub(super) fn with_player(registry: &Registry, start: &PlayerStartDef) -> (SimWorld, Entity) {
     let mut sim = mini(registry);
     let id = sim.spawn_player(registry, "mini", start).unwrap();
     let entity = sim.world().resource::<AgentIndex>().0[&id];
@@ -41,7 +41,7 @@ fn place(sim: &SimWorld, key: &str) -> PlaceId {
 }
 
 /// Pose in Augenhöhe in der Mitte des Orts `key`, jetzt.
-fn stand_in(sim: &mut SimWorld, key: &str) {
+pub(super) fn stand_in(sim: &mut SimWorld, key: &str) {
     let at = place(sim, key);
     let meta = sim.world().resource::<PlaceIndex>().meta(at).unwrap();
     let (x, z) = meta.rect.unwrap().center_meters();
@@ -49,7 +49,7 @@ fn stand_in(sim: &mut SimWorld, key: &str) {
     pose(sim, Vec3::new(x as f32, y, z as f32));
 }
 
-fn pose(sim: &mut SimWorld, position: Vec3) {
+pub(super) fn pose(sim: &mut SimWorld, position: Vec3) {
     let intent = Intent::PlayerPose {
         position,
         yaw: 0.0,

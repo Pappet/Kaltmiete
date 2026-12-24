@@ -67,8 +67,8 @@ InteractionsFile(
         ),
         // Kochen verbraucht eine Zutat (Issue #52, #61 Q6): eine Portion je
         // Person (O15), zuerst die Zutat des laufenden Tasks, dann andere
-        // getragene. Nur NPCs: `food.cook` (`tasks.ron`) holt die Zutat aus
-        // dem Kühlschrank. Den Spieler bedient `stove.cook_player`.
+        // getragene. Bewohner holen sie mit `food.cook` (`tasks.ron`) aus dem
+        // Kühlschrank, der Spieler wählt vorher selbst `pantry.take`.
         Interaction(
             id: "stove.cook",
             name: "Kochen und essen",
@@ -76,7 +76,7 @@ InteractionsFile(
             actors: [ Actor(slot: "cook", animation: "cook_stand") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Minutes(15), Minutes(30)),
-            modes: [Npc],
+            modes: [Npc, PlayerActive, PlayerAuto],
             interruptible: Priority(40),
             effects: [
                 ConsumeTag("ingredient"),
@@ -85,23 +85,26 @@ InteractionsFile(
             ],
             advertises: { "hunger": 65 },
         ),
-        // Kochen für den Spieler ohne Zutat (Issue #52, O5): Der Spieler hat
-        // bis 4.1 keinen Haushalt, keine Kasse und keinen Vorrat. Fällt mit
-        // 4.1 weg.
+        // Kalt essen (Issue #111, Notiz 0053): nur am kaputten Herd, damit ein
+        // Haushalt bis zur Reparatur nicht hungert (sonntags sind die Läden zu,
+        // der Vorrat besteht nur aus Zutaten). Dieselbe Zutat wie beim Kochen
+        // macht nur gut halb so satt, und es schmeckt nicht (`comfort`).
+        // Vorläufig, Frage an Peter: Sättigung 35 statt 65, Komfort −5.
         Interaction(
-            id: "stove.cook_player",
-            name: "Kochen und essen",
-            tags: ["eat", "cook", "dinner"],
-            actors: [ Actor(slot: "cook", animation: "cook_stand") ],
-            conditions: [ NotObjectFlag("broken") ],
-            duration: Range(Minutes(15), Minutes(30)),
-            modes: [PlayerActive, PlayerAuto],
+            id: "stove.eat_cold",
+            name: "Kalt essen",
+            tags: ["eat", "dinner"],
+            actors: [ Actor(slot: "cook", animation: "eat_stand") ],
+            conditions: [ ObjectFlag("broken") ],
+            duration: Range(Minutes(5), Minutes(12)),
+            modes: [Npc],
             interruptible: Priority(40),
             effects: [
-                ChangeNeed("hunger", 65),
-                ChangeNeed("energy", -3),
+                ConsumeTag("ingredient"),
+                ChangeNeed("hunger", 35),
+                ChangeNeed("comfort", -5),
             ],
-            advertises: { "hunger": 65 },
+            advertises: { "hunger": 35 },
         ),
         Interaction(
             id: "faucet.drink",
@@ -190,7 +193,9 @@ InteractionsFile(
             // `Interact(id: "counter.handover")` (Kundin) und den Ruf
             // „Kunde wartet“ (Personal). Der Tag `counter.serve` macht sie zur
             // Pflicht von Bäckern und Verkäufern; bei der Auflösung über einen
-            // Tag wird sie übersprungen.
+            // Tag wird sie übersprungen. Nicht für den Spieler: Die Schlangen
+            // bedienen `checkout.pay` an denselben Slots, er käme an ihnen vorbei
+            // (Notiz 0050).
             id: "counter.handover",
             name: "Übergabe an der Theke",
             tags: ["work", "counter.serve"],
@@ -201,7 +206,7 @@ InteractionsFile(
             ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(40), Seconds(90)),
-            modes: [Npc, PlayerActive, PlayerAuto],
+            modes: [Npc],
             interruptible: Priority(90),
             effects: [ ChangeNeed("social", 2) ],
             advertises: { "duty": 40 },
@@ -421,7 +426,7 @@ InteractionsFile(
             actors: [ Actor(slot: "shelf", animation: "pick_up") ],
             conditions: [ NotObjectFlag("broken") ],
             duration: Range(Seconds(10), Seconds(20)),
-            modes: [Npc],
+            modes: [Npc, PlayerAuto],
             interruptible: Always,
             effects: [ TakeOwnGoods("ingredient") ],
             advertises: {},
