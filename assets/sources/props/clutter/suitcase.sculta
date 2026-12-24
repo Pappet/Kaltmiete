@@ -1,0 +1,61 @@
+# Alter Koffer (props/clutter/suitcase.glb)
+# Kaltmiete Basic Asset – Stehender alter Reisekoffer mit Griff (0,45×0,25×0,65 m), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite mit Schnallen (+Z in glTF), +Y ist Rückseite (-Z in glTF).
+
+w = 0.44
+d = 0.23
+body_z0 = 0.024
+body_h = 0.546
+
+# Vier kleine Standfüße unten (Boden bei z = 0)
+_foot = box(0.036, 0.036, 0.026, z0=0) | bevel(vertical, 0.006, segs=1)
+_feet = [
+    _foot | move(-0.16, -0.075, 0),
+    _foot | move( 0.16, -0.075, 0),
+    _foot | move(-0.16,  0.075, 0),
+    _foot | move( 0.16,  0.075, 0),
+]
+
+# Koffer-Korpus mit abgerundeten Kanten
+case_body = box(w, d, body_h, z0=body_z0)
+  | bevel(vertical, 0.026, segs=2)
+  | bevel(top_rim, 0.016, segs=2)
+  | bevel(bottom_rim, 0.012, segs=2)
+  | smooth(35)
+  | mat("leather_brown", color=(0.44, 0.27, 0.16), roughness=0.64)
+
+# Umlaufende Lederriemen, Eckkappen und Griff oben
+_strap_l = box(0.028, d + 0.012, body_h + 0.008, z0=body_z0 - 0.004) | move(-0.13, 0, 0) | bevel(all, 0.003, segs=1)
+_strap_r = box(0.028, d + 0.012, body_h + 0.008, z0=body_z0 - 0.004) | move( 0.13, 0, 0) | bevel(all, 0.003, segs=1)
+
+# Tragegriff oben (Gesamthöhe exakt ~0,65 m)
+_handle_arc = arc_tube(center=(0, 0, 0), rx=0.072, rz=0.062, start=0, end=180, r=0.014)
+  | move(0, 0, body_z0 + body_h - 0.002)
+
+# Kleine Eckverstärkungen oben und unten
+def corner(x, y, z) = box(0.056, 0.056, 0.056, at=(x, y, z)) | bevel(all, 0.008, segs=1)
+_corners = [
+    corner(-0.195, -0.090, body_z0 + 0.024),
+    corner( 0.195, -0.090, body_z0 + 0.024),
+    corner(-0.195,  0.090, body_z0 + 0.024),
+    corner( 0.195,  0.090, body_z0 + 0.024),
+    corner(-0.195, -0.090, body_z0 + body_h - 0.024),
+    corner( 0.195, -0.090, body_z0 + body_h - 0.024),
+    corner(-0.195,  0.090, body_z0 + body_h - 0.024),
+    corner( 0.195,  0.090, body_z0 + body_h - 0.024),
+]
+
+leather_trim = union([_strap_l, _strap_r, _handle_arc] + _feet + _corners)
+  | smooth(35)
+  | mat("leather_dark", color=(0.24, 0.14, 0.09), roughness=0.58)
+
+# Messing-Schnallen vorn (-Y), Mittelnaht und Griffhalterungen oben
+_seam = box(w + 0.004, 0.008, body_h - 0.04, z0=body_z0 + 0.02)
+_buckle_l = box(0.036, 0.014, 0.044, at=(-0.13, -d/2 - 0.009, 0.36)) | bevel(all, 0.002, segs=1)
+_buckle_r = box(0.036, 0.014, 0.044, at=( 0.13, -d/2 - 0.009, 0.36)) | bevel(all, 0.002, segs=1)
+_mount_l = box(0.026, 0.034, 0.022, at=(-0.072, 0, body_z0 + body_h + 0.004)) | bevel(all, 0.003, segs=1)
+_mount_r = box(0.026, 0.034, 0.022, at=( 0.072, 0, body_z0 + body_h + 0.004)) | bevel(all, 0.003, segs=1)
+
+hardware = union([_seam, _buckle_l, _buckle_r, _mount_l, _mount_r])
+  | smooth(35)
+  | mat("brass_aged", color=(0.74, 0.59, 0.28), metallic=0.84, roughness=0.30)

@@ -1,0 +1,30 @@
+# Kleiner Münzhaufen (props/clutter/coin_pile.glb)
+# Kaltmiete Basic Asset – Kleiner Haufen Münzen (0,08×0,08×0,02 m), Boden bei z = 0.
+# Keine lesbaren Prägungen oder echte Währungssymbole.
+
+def coin(r, h, x, y, z) = cyl(r, h, segs=14, z0=z) | move(x, y, 0)
+
+# Messing-/goldfarbene Münzen (ein höherer Stapel links + verstreute Münzen bis ~0,08 m Durchmesser)
+gold_coins = union([
+    coin(0.012, 0.0026, -0.016, -0.008, 0.0000),
+    coin(0.012, 0.0026, -0.015, -0.009, 0.0026),
+    coin(0.012, 0.0026, -0.017, -0.007, 0.0052),
+    coin(0.011, 0.0025, -0.015, -0.008, 0.0078),
+    coin(0.011, 0.0025, -0.014, -0.006, 0.0103),
+    coin(0.011, 0.0024, -0.016, -0.007, 0.0128),
+    coin(0.011, 0.0024, -0.015, -0.008, 0.0152),
+    coin(0.010, 0.0024, -0.014, -0.007, 0.0176),
+    coin(0.012, 0.0026,  0.008, -0.028, 0.0000),
+    coin(0.012, 0.0026,  0.026,  0.004, 0.0000),
+    coin(0.011, 0.0024,  0.024,  0.005, 0.0026),
+]) | smooth(30) | mat("coin_brass", color=(0.82, 0.66, 0.28), metallic=0.88, roughness=0.26)
+
+# Kupferfarbene Münzen (ein kleiner Stapel rechts hinten + verstreute Münzen)
+copper_coins = union([
+    coin(0.011, 0.0024,  0.008,  0.029, 0.0000),
+    coin(0.011, 0.0024,  0.009,  0.028, 0.0024),
+    coin(0.010, 0.0022,  0.007,  0.030, 0.0048),
+    coin(0.010, 0.0022, -0.029,  0.022, 0.0000),
+    coin(0.010, 0.0022, -0.002, -0.004, 0.0000),
+    coin(0.010, 0.0022,  0.030, -0.018, 0.0000),
+]) | smooth(30) | mat("coin_copper", color=(0.76, 0.46, 0.30), metallic=0.86, roughness=0.28)

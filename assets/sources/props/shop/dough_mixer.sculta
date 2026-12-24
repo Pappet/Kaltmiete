@@ -1,0 +1,76 @@
+# Teigknetmaschine mit Kessel (props/shop/dough_mixer.glb)
+# Kaltmiete Basic Asset – Gewerbliche Spiralknetmaschine (0,60×0,90×1,20 m), Boden bei z = 0.
+# Ausrichtung: -Y ist Bedienseite mit Kessel (+Z in glTF), +Y ist Motorgehäuse (-Z in glTF).
+
+# Sockelplatte (trägt hinten die Säule und vorn den drehbaren Kessel)
+_base = box(0.58, 0.86, 0.18, z0=0.040)
+  | move(0, 0.010, 0)
+  | bevel(vertical, 0.036, segs=2)
+  | bevel(top_rim, 0.012, segs=1)
+
+# Hintere Maschinensäule (+Y)
+_column = box(0.46, 0.34, 0.86, z0=0.20)
+  | move(0, 0.25, 0)
+  | bevel(vertical, 0.028, segs=2)
+  | bevel(top_rim, 0.014, segs=1)
+
+# Überhängender Getriebekopf über dem Kessel (Oberkante bei z = 1,20 m)
+_head = box(0.46, 0.72, 0.24, z0=0.96)
+  | move(0, 0.06, 0)
+  | bevel(vertical, 0.030, segs=2)
+  | bevel(top_rim, 0.016, segs=1)
+  | bevel(bottom_rim, 0.010, segs=1)
+
+# Vordere schräge Bedienblende am Kopf
+_panel = box(0.32, 0.04, 0.12, at=(0, -0.305, 1.08))
+  | bevel(all, 0.006, segs=1)
+
+mixer_body = union([_base, _column, _head, _panel])
+  | smooth(35)
+  | mat("mixer_enamel", color=(0.88, 0.87, 0.84), roughness=0.36)
+
+# Gummifüße (Boden bei z = 0), Drehteller-Dichtung und schwarze Drehknöpfe
+def foot(x, y) = cyl(0.032, 0.044, segs=12, z0=0, at=(x, y, 0))
+_feet = [
+    foot(-0.22, -0.32),
+    foot( 0.22, -0.32),
+    foot(-0.22,  0.34),
+    foot( 0.22,  0.34),
+]
+
+bowl_y = -0.17
+_pedestal = cyl(0.20, 0.13, segs=20, z0=0.20, at=(0, bowl_y, 0))
+_knob_1 = cyl(0.018, 0.024, segs=12, axis=y, at=(-0.09, -0.33, 1.08))
+_knob_2 = cyl(0.018, 0.024, segs=12, axis=y, at=(-0.02, -0.33, 1.08))
+
+dark_parts = union(_feet + [_pedestal, _knob_1, _knob_2])
+  | smooth(35)
+  | mat("rubber_dark", color=(0.16, 0.17, 0.19), roughness=0.72)
+
+# Großer Edelstahl-Kessel vorn (-Y), innen hohl
+_bowl_outer = cyl(0.275, 0.42, segs=24, z0=0.32, at=(0, bowl_y, 0))
+  | bevel(bottom_rim, 0.024, segs=2)
+_bowl_inner = cyl(0.258, 0.40, segs=24, z0=0.355, at=(0, bowl_y, 0))
+_bowl = _bowl_outer | cut(_bowl_inner)
+
+# Wulstrand oben am Kessel
+_bowl_rim = torus(0.268, 0.012, segs=24, rings=8) | move(0, bowl_y, 0.74)
+
+# Knethaken und Teigbrecher im Kessel
+_shaft = cyl(0.020, 0.30, segs=12, z0=0.68, at=(0, bowl_y, 0))
+_breaker = box(0.016, 0.032, 0.34, z0=0.40) | move(0.0, bowl_y + 0.16, 0)
+_spiral = arc_tube(center=(0, 0, 0), rx=0.075, rz=0.12, start=-120, end=90, r=0.014)
+  | rot(0, 0, 30)
+  | move(0, bowl_y - 0.03, 0.56)
+
+# Einfacher Schutzgitter-Bügel über dem vorderen Kesselrand
+_guard_arc = arc_tube(center=(0, 0, 0), rx=0.282, rz=0.095, start=0, end=180, r=0.008)
+  | move(0, bowl_y, 0.75)
+
+steel_parts = union([_bowl, _bowl_rim, _shaft, _breaker, _spiral, _guard_arc])
+  | smooth(35)
+  | mat("steel_brushed", color=(0.74, 0.76, 0.78), metallic=0.88, roughness=0.26)
+
+# Roter Not-Aus-Taster an der Bedienblende (ohne Text)
+stop_btn = cyl(0.020, 0.026, segs=14, axis=y, at=(0.09, -0.33, 1.08))
+  | mat("accent_red", color=(0.74, 0.16, 0.15), roughness=0.38)
