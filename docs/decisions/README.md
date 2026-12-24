@@ -47,3 +47,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0042 | Festhänger und Ruhepunkte | vorgeschlagen |
 | 0043 | Zugangssperren für den Spieler | vorgeschlagen |
 | 0044 | Tageslicht in der Ansicht | vorgeschlagen |
+| 0045 | Status-Effekte: Erkältung und Erschöpfung | vorgeschlagen |
