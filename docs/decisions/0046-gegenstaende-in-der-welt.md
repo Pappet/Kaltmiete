@@ -6,9 +6,9 @@
 - **Bezug:** ergänzt 0009 (Reservierungen) und 0025 (Ort-Modell, Waren);
   Projektplan, „Gegenstände, Tragen und Pfand“
 - **Stand:** Teil A (Gegenstände in der Welt, Tragen, Räumen) ist umgesetzt.
-  Teil B (Pfand) ist in Arbeit: Pfandwert, Kasse, Lieferung, Pfanddeckung
-  und Pfandautomat stehen, dazu die Bausteine für das Trinken am Kiosk. Noch
-  verkauft kein Laden Getränke. Teil C (Flaschensammler) folgt.
+  Teil B (Pfand) ist in Arbeit: Pfandwert, Kasse, Lieferung, Pfanddeckung,
+  Pfandautomat und Mülleimer stehen, dazu die Bausteine für das Trinken am
+  Kiosk. Noch verkauft kein Laden Getränke. Teil C (Flaschensammler) folgt.
 
 ## Kontext
 
@@ -115,10 +115,13 @@ nur als Schritt einer Aufgabe.
      das älteste Herrenlose zuerst, bei Gleichstand die kleinere ID.
   3. Eigenes, das mindestens 3 Spieltage in einem öffentlichen Raum liegt,
      wird herrenlos.
+  4. An den Tagen `bin_days` (Montag, Mittwoch, Freitag) geht der herrenlose
+     Inhalt aller öffentlichen Behälter ab.
 - Eigenes liegt so nach der Frist noch einen Tag herrenlos, bevor es geräumt
   wird: Wer an Tag 0 vor 04:00 etwas verliert, verliert an Tag 3 das Eigentum
   und an Tag 4 den Gegenstand.
-- Was gerade jemand holt, bleibt liegen und kommt am nächsten Tag dran.
+- Was gerade jemand holt oder beansprucht, bleibt liegen und kommt beim nächsten
+  Mal dran.
 - Geräumtes ist ein Abgang „Entsorgung“ in den Warenzählern.
 - Zieht ein Haushalt weg, werden seine losen Gegenstände herrenlos; Getragenes
   und Eingelagertes geht als Abgang „Wegzug“ mit. Einstieg ist
@@ -179,6 +182,31 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
   Report noch im Monitor als Bestand des Betriebs. Automat ist jeder Objekttyp,
   der `ReturnDeposit` anbietet (`business::is_deposit_machine`).
 - `full_minutes` zählt die Öffnungsminuten mit vollem Automaten.
+
+**Mülleimer und Beanspruchen (Teil B).**
+
+- Objekttyp `trash_bin` mit öffentlichem Behälter (Volumen 40, nur Tag
+  `deposit`) und einem Slot. In `mini` steht je einer an den fünf Gehwegen und
+  an der Haltestelle. Der Inhalt ist herrenlos.
+- `trash_bin.search` (`Effect::CollectDeposit`), für Bewohner und Spieler: Das
+  herrenlose Leergut kommt nach `ItemId`, Stück für Stück, soweit Platz ist, in
+  Tasche und Hände und gehört dann dem Haushalt. Was nicht passt, bleibt drin,
+  Kleineres dahinter geht noch. Ist nichts drin, lehnt der Vertrag ab („kein
+  Pfand darin“). Weitere Waren- oder Geldeffekte daneben lässt die Ladeprüfung
+  nicht zu.
+- Ein **Anspruch** (`city_sim::goods::ItemClaims`) hält je Agent die Posten fest,
+  die sein Plan beim Beginn nennt, bis zum Ende der Interaktion. Eine
+  Reservierung reicht dafür nicht: Davon gibt es je Agent nur eine, für ein Ziel.
+  `item_actions::locked_by` kennt beides. Wer etwas Beanspruchtes aufheben will,
+  bricht nicht dorthin auf („Gegenstand nicht mehr da“) oder bekommt beim Beginn
+  eine Absage; ein zweiter Suchender sieht nur den Rest.
+- **Abbruch:** Der Agent behält den Anteil der verstrichenen Zeit, abgerundet und
+  gezählt in Posten. Das Ende steht nur in der laufenden Interaktion, damit eine
+  verkürzte Suche richtig rechnet.
+- **Nichts** bringt eine Suche, deren Abschluss scheitert, deren Agent aus der
+  Welt verschwindet oder deren Mülleimer beim Laden im Content fehlt.
+- `CollectScope` kennt bisher nur `Container`. Das Sammeln an einem Ort hängt
+  Teil C dort an und nutzt denselben Anspruch.
 
 **Bausteine für `tasks.ron` (Teil B).**
 
@@ -250,6 +278,16 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
 13. **Wann wird der Pfandautomat geleert?** Vorläufig mit jeder Lieferung an den
     Laden. Lieferungen kommen fast stündlich, voll ist er also selten lange.
     Möglich wären feste Abholtage oder das Leeren durch das Personal.
+14. **Durchsuchen Bewohner Mülleimer?** Vorläufig nein, erst der
+    Flaschensammler.
+15. **Wann werden Mülleimer geleert?** Vorläufig Montag, Mittwoch und Freitag um
+    04:00.
+16. **Nehmen Mülleimer nur Pfandflaschen an?** Vorläufig ja, anderen Abfall gibt
+    es noch nicht.
+17. **Welches Modell bekommt der öffentliche Mülleimer?** Vorläufig `trash_bin`,
+    wie im Issue. Es zeigt aber eine graue Hausmülltonne (240 l). Der orange
+    Straßen-Papierkorb `street_trash_can` passte besser an Gehweg und
+    Haltestelle; ändern müssten sich Modell, Grundfläche und Behältervolumen.
 
 ## Alternativen
 
@@ -283,6 +321,11 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
   Zustand.
 - **Pfand im Speicherstand:** `DepositCounters` ist ein Feld von
   `BusinessCounters` und steht im Hash. Ältere Stände laden es leer.
+- **Ansprüche im Speicherstand:** `ItemClaims` ist eine neue Ressource, im Hash
+  und im Stand; ältere Stände laden sie leer. Ein Anspruch besteht genau
+  dann, wenn der Agent gerade Leergut sammelt. Tut er das beim Laden nicht, gilt
+  der Stand als beschädigt. Mülleimer, die ein älterer Stand nicht kennt, stellt
+  das Laden leer auf.
 - **Geänderte Größen beim Laden:** Passt etwas nach einer Änderung am Content
   nicht mehr (Größe einer Ware, Volumen von Tasche oder Behälter, Grundriss),
   scheitert das Laden mit einer Liste. Der Stand gilt dabei nicht als
@@ -307,4 +350,5 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
 - **Teil B** nutzt `remains`, Behälter mit `public`, die Abgänge „Entsorgung“
   und „Großhandel“, `drop_pose` mit einem Strom des Kiosks und hängt das Leeren
   der Mülleimer an die Stadtreinigung.
-- **Teil C** nutzt `gear_bag` und das Beanspruchen aus B.
+- **Teil C** nutzt `gear_bag` und das Beanspruchen aus B. Bis dahin durchsucht nur
+  der Spieler Mülleimer.
