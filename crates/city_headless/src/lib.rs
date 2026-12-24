@@ -42,6 +42,9 @@
 //! Handwerkers kommt aus den Task-Ereignissen. Die Erwartung
 //! „Reparaturzeit“ prüft je Tag die an diesem Tag behobenen gemeldeten
 //! Defekte und am Laufende die noch offenen (9.2).
+//!
+//! Krankmeldungen (Issue #57) kommen aus den Ereignissen der Status-Effekte und
+//! nehmen Tage aus „Schichtzeit“ und „Öffnungszeit“ aus (Modul `status`).
 
 use city_content::{
     AccessRule, Expectation, HouseholdKind, Registry, ScenarioDef, ScenarioIntent, Supply,
@@ -60,10 +63,11 @@ use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AbortReason, AccountId, BenefitStats, BlockHardness, BlockKind, CurrentTask, DayPlans,
     GoodsCounters, Households, ItemLocation, ItemStatus, Items, KnownPlaces, Ledger, LodStats,
-    NavStats, ObjectIndex, PlaceIndex, ReturnCause, Role, SimWorld, SmartObject, StuckKind,
-    TaskEvent, TaskEventKind,
+    NavStats, ObjectIndex, PlaceIndex, ReturnCause, Role, SimWorld, SmartObject, StatusEvent,
+    StuckKind, TaskEvent, TaskEventKind,
 };
 use serde::Serialize;
+use status::SickDays;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -71,6 +75,7 @@ pub mod perf;
 #[cfg(feature = "profile")]
 pub mod profile;
 pub mod replay;
+mod status;
 
 /// Messraster für Bedürfnisse und steckende Agenten.
 pub const SAMPLE_MINUTES: u64 = 10;
@@ -1085,6 +1090,8 @@ pub(crate) fn run_with_hook(
         })
         .collect();
     let mut repair_checked = sim.now();
+    // Status-Effekte (Issue #57): alle Ereignisse des Laufs.
+    let mut status_events: Vec<StatusEvent> = Vec::new();
     let mut lod_days: Vec<LodMetrics> = Vec::new();
     let mut lod_before = (sim.lod_stats(), sim.nav_stats());
 
@@ -1123,6 +1130,7 @@ pub(crate) fn run_with_hook(
                 *shelter_with_home.entry(ev.at.day()).or_default() += 1;
             }
         }
+        status_events.extend(sim.drain_status_events());
         // Messung zum Ende des Abschnitts; sie zählt zum Tag davor.
         let day = SimTime::from_ticks(now.ticks() - 1).day();
         let climate = sim.room_climate();
@@ -1400,6 +1408,7 @@ pub(crate) fn run_with_hook(
         });
     }
 
+    let sick = status::sick_days(&status_events);
     for expectation in &config.expectations {
         match expectation {
             Expectation::TaskDuration {
@@ -1434,6 +1443,7 @@ pub(crate) fn run_with_hook(
                     config,
                     registry,
                     &residents,
+                    &sick,
                     &tasks,
                     *min_share,
                     &label,
@@ -1454,6 +1464,8 @@ pub(crate) fn run_with_hook(
                     config,
                     registry,
                     &sim,
+                    &residents,
+                    &sick,
                     &tasks,
                     u64::from(*max_delay_minutes),
                     &mut violations,
@@ -2460,12 +2472,14 @@ const fn weekday_name(day: Weekday) -> &'static str {
 /// Pflicht-Task hatte (Weg dorthin eingeschlossen) oder am eigenen
 /// Arbeitsort Personalessen hatte (Notiz 0025, E2: Pause im Laden). Das
 /// Personalessen zählt ab der Ankunft am Tisch und nur, wenn der Tisch in
-/// der Einheit des Arbeitsorts steht; Essen anderswo zählt nicht.
+/// der Einheit des Arbeitsorts steht; Essen anderswo zählt nicht. Tage mit
+/// Krankmeldung (`sick`) zählen nicht mit.
 #[allow(clippy::too_many_arguments)]
 fn check_attendance(
     config: &RunConfig,
     registry: &Registry,
     residents: &BTreeMap<AgentId, Resident>,
+    sick: &SickDays,
     tasks: &[Task],
     min_share: f32,
     label: &dyn Fn(AgentId) -> String,
@@ -2476,7 +2490,7 @@ fn check_attendance(
         let Some(def) = resident.role.as_ref().and_then(|r| registry.roles.get(r)) else {
             continue;
         };
-        for day in 0..config.days {
+        for day in (0..config.days).filter(|&day| !sick.contains(&(id, day))) {
             let plan = generate_day_plan(config.seed, id, day, def);
             let minute = SimTime::TICKS_PER_MINUTE;
             let base = SimTime::at(day, 0, 0).ticks();
@@ -2536,11 +2550,15 @@ fn check_attendance(
 /// Öffnungszeit: Jeder Raum mit Öffnungszeiten, dessen Art Arbeitsplatz einer
 /// Rolle ist, hat an jedem Öffnungstag spätestens `max_delay` Minuten nach
 /// Öffnung Personal im Dienst (erste Ankunft an einer Pflicht in derselben
-/// Einheit).
+/// Einheit). Ein Tag entfällt nur, wenn alle krankgemeldet sind, die dort
+/// Schicht hätten ([`status::all_staff_sick`]).
+#[allow(clippy::too_many_arguments)]
 fn check_opening(
     config: &RunConfig,
     registry: &Registry,
     sim: &SimWorld,
+    residents: &BTreeMap<AgentId, Resident>,
+    sick: &SickDays,
     tasks: &[Task],
     max_delay: u64,
     violations: &mut Vec<Violation>,
@@ -2577,12 +2595,17 @@ fn check_opening(
                 if !workplace_kinds.contains(room.kind.as_str()) {
                     continue; // Betrieb ohne Personal-Rolle (z. B. Tafel)
                 }
-                let Some(unit_id) = layout.place_id(&room.id).and_then(unit_of) else {
+                let Some((place, unit_id)) = layout
+                    .place_id(&room.id)
+                    .and_then(|place| Some((place, unit_of(place)?)))
+                else {
                     continue;
                 };
                 for day in 0..config.days {
                     let weekday = Weekday::from_day_index(day);
-                    if !hours.days.contains(&weekday) {
+                    if !hours.days.contains(&weekday)
+                        || status::all_staff_sick(registry, residents, sick, place, day)
+                    {
                         continue;
                     }
                     let open_at = SimTime::at(day, 0, 0)

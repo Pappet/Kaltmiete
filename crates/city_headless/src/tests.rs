@@ -1,6 +1,8 @@
 use super::*;
 use std::path::PathBuf;
 
+mod krankmeldung;
+
 fn repo(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -1474,6 +1476,7 @@ fn staff_meal_at_own_workplace_counts_as_attendance() {
             &config(day + 1, Vec::new()),
             &registry,
             &residents,
+            &SickDays::new(),
             &tasks,
             0.9,
             &|id: AgentId| id.to_string(),
