@@ -248,7 +248,7 @@ Phase 2a und 2b.
 | 2.11 | Status-Effekte Erkältung (aus Kälte) und Erschöpfung; Wirkung auf Abbauraten und Arbeitsfähigkeit | [H] |
 | 2.12 | Balancing-Profil `content/balance.ron`; Wirtschafts-Jahreslauf (56 Tage) in CI | [H] |
 | 2.13 | ~~Validator für RON-Grundrisse und Content (Erreichbarkeit, Slots, Referenzen) in CI~~ – erledigt (#59, Notiz 0020) | [H] |
-| 2.14 | Monitor: Wirtschaft, Gebäude mit Zuständen und Defekten, Mietverträge, Warnungen | [H] / [P] |
+| 2.14 | Monitor: Wirtschaft, Gebäude mit Zuständen und Defekten, Mietverträge, Warnungen – erster Teil umgesetzt (#60, Notiz 0049): Ansichten WIRTSCHAFT (Konten, Flüsse, Betriebe, Erhaltungs-Ampel), GEBÄUDE (Temperaturen, Objektzustand, Mängel und Aufträge, Ereigniskette) und WARNUNGEN (sieben Arten mit Beginn und Ende), Start mit `--tab` und `--unit`. Offen für den zweiten Teil: Mietverträge mit Mahnstufe und Mieteinnahmen je Eigentümer (#55), Zufriedenheit (#56), Status-Effekte (#57), das Szenario „Vernachlässigter Mangel“ (#56; bis dahin baut der Test die Lage selbst) und die lokale Abnahme | [H] / [P] |
 | 2.15 | Gegenstände in der Welt und Pfand, in drei Teilen: (A) lose Gegenstände, Tragkapazität, Aufheben und Ablegen, Räumen durch die Stadtreinigung; (B) Getränke mit Pfand, Pfandautomat im Kiosk, öffentliche Mülleimer; (C) Flaschensammler, Szenario `pfand_7_tage` | [H] |
 
 **Gate:** „Einkaufen mit Kasse“ mit Abbruch in jedem Schritt · Heizungsausfall
