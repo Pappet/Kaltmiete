@@ -184,6 +184,7 @@ macro_rules! scenarios {
 
 scenarios! {
     baeckerei_ohne_personal: "baeckerei_ohne_personal.ron", 47, true;
+    behobener_mangel: "behobener_mangel.ron", 97, true;
     heizung_reparatur: "heizung_reparatur.ron", 47, true;
     last_300: "last_300.ron", 1_111, false;
     lod0_3_tage: "lod0_3_tage.ron", 47, true;
@@ -193,6 +194,7 @@ scenarios! {
     mini_7_tage: "mini_7_tage.ron", 47, true;
     spieler_8_tage: "spieler_8_tage.ron", 97, true;
     ohne_geld_14_tage: "ohne_geld_14_tage.ron", 97, true;
+    vernachlaessigter_mangel: "vernachlaessigter_mangel.ron", 97, true;
     wasserhahn_baeckerei: "wasserhahn_baeckerei.ron", 47, true;
     zahlungsunfaehiger_mieter: "zahlungsunfaehiger_mieter.ron", 97, true;
 }
