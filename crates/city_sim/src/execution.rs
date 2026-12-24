@@ -850,8 +850,8 @@ fn applicable(
 /// Ziel eines `Interact`-Schritts: am gebundenen Objekt oder Gegenstand (nie
 /// neu gesucht) oder per Objektwahl in der Einheit des gebundenen Orts. Mit
 /// `item` der Behälter `at` für diesen Gegenstand oder der nächste passende in
-/// der Einheit von `at` (Issue #79). Ist ein
-/// Gegenstand weg, heißt der Grund `ItemGone`, sonst `ContractFailed`.
+/// der Einheit von `at` (Issue #79). Ist ein Gegenstand weg, heißt der Grund
+/// `ItemGone`, sonst `ContractFailed`.
 #[allow(clippy::too_many_arguments)]
 fn resolve_target(
     world: &World,
@@ -1297,8 +1297,9 @@ fn run_steps(
 
 /// Ort, zu dem ein Schritt führt, ohne Objektwahl (für den Vorabbruch nach
 /// der Uhr, Issue #51): `Interact` und `Queue` am gebundenen Ort oder
-/// Objekt oder beim gebundenen Gegenstand, `GoTo` am Ziel. `None` für `Wait` und für
-/// den `Interact`-Schritt, der das Durchgangsrecht aus der Schlange nutzt.
+/// Objekt oder beim gebundenen Gegenstand, `GoTo` am Ziel. `None` für `Wait`
+/// und für den `Interact`-Schritt, der das Durchgangsrecht aus der Schlange
+/// nutzt.
 fn step_place(
     world: &World,
     frame: &TaskFrame,

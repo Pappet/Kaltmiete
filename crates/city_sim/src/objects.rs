@@ -879,8 +879,9 @@ fn record_goods(
 /// Höchstdauer erreicht): Effekte über die Zeit gelten anteilig bis jetzt,
 /// mit den Abbauraten des Agenten wie beim Abschluss, Abschlusseffekte
 /// nicht; der Slot wird frei, ebenso ein Gegenstand, den er gerade aufhob.
-/// Was er trägt, behält er. Ohne laufende Interaktion passiert nichts. Den Joint einer Mehrpersonen-Interaktion verlässt der
-/// Agent erst in `execution::drop_task`.
+/// Was er trägt, behält er. Ohne laufende Interaktion passiert nichts. Den
+/// Joint einer Mehrpersonen-Interaktion verlässt der Agent erst in
+/// `execution::drop_task`.
 pub(crate) fn cancel_interaction(world: &mut World, agent_id: AgentId, agent_entity: Entity) {
     let Some(active) = world.get::<ActiveInteraction>(agent_entity).cloned() else {
         return;
