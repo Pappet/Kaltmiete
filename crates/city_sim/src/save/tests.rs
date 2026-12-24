@@ -6,7 +6,7 @@ use crate::business::{BusinessCatalog, BusinessSchedule, CustomerHoursView, Wind
 use crate::craft::{JobOrigin, OrderRequest, place_order};
 use crate::economy::AccountId;
 use crate::execution::{BeginOutcome, TaskPhase};
-use crate::goods::{CarrySlot, CreateReason, ItemChange, ItemLocation, ItemStatus};
+use crate::goods::{CarrySlot, CreateReason, ItemChange, ItemLocation, ItemStatus, LoosePose};
 use crate::maintenance::WearSlots;
 use crate::objects::ObjectsByPlace;
 use crate::population::object_id;
@@ -51,6 +51,26 @@ fn litter(sim: &mut SimWorld) {
             sim.place_loose_for_test(good, owner, at, sim.now());
         }
     }
+    // Eines gedreht, wie nach echtem Ablegen.
+    let street = place(sim, "main_street");
+    let straight = sim.place_loose_for_test("snack", None, street, sim.now());
+    let mut items = sim.world_mut().resource_mut::<Items>();
+    let ItemLocation::Loose { room, pose, since } = items.get(straight).unwrap().location else {
+        panic!("liegt nicht lose");
+    };
+    let pose = LoosePose {
+        yaw_deg: 90,
+        ..pose
+    };
+    let turned = ItemChange::Create {
+        good: "snack".into(),
+        qty: 1,
+        owner: None,
+        status: ItemStatus::Owned,
+        at: ItemLocation::Loose { room, pose, since },
+        reason: CreateReason::Initial,
+    };
+    items.apply(&[turned]).unwrap();
 }
 
 /// Zwei Spieltage mit Ausfällen und losen Gegenständen, dazu der Spieler: Danach
@@ -467,6 +487,8 @@ fn picking_up(world: &World) -> Option<(AgentId, ItemId)> {
 #[test]
 fn items_in_the_world_survive() {
     let (registry, mut sim) = mini();
+    // Nicht seit Tick 0: Ein verlorenes `since` fiele sonst nicht auf.
+    sim.run_until(SimTime::at(0, 1, 0), true);
     litter(&mut sim);
     let is_loose = |world: &World, item| {
         let item = world.resource::<Items>().get(item).unwrap();
@@ -534,6 +556,15 @@ fn carry_capacity_follows_the_role() {
         });
         baker.map(|(&id, &entity)| (id, entity)).unwrap()
     };
+    let bags = |sim: &SimWorld| -> Vec<u32> {
+        let agents = sim.world().resource::<AgentIndex>().0.values();
+        let capacities = agents.map(|&e| sim.world().get::<CarryCapacity>(e).unwrap());
+        capacities.map(|c| c.bag_volume).collect()
+    };
+    assert_eq!(BTreeSet::from_iter(bags(&sim)), BTreeSet::from([6, 20]));
+    // Auch mit leerer Tasche, wenn beim Laden keine Prüfung anschlägt.
+    assert_eq!(bags(&reload(&sim, &registry)), bags(&sim));
+
     let owner = crate::economy::household_account(sim.world(), entity);
     let bread = ItemChange::Create {
         good: "bread".into(),
@@ -548,15 +579,6 @@ fn carry_capacity_follows_the_role() {
     };
     let mut items = sim.world_mut().resource_mut::<Items>();
     items.apply(&[bread]).unwrap();
-    let bags = |sim: &SimWorld| -> Vec<u32> {
-        let agents = sim.world().resource::<AgentIndex>().0.values();
-        let capacities = agents.map(|&e| sim.world().get::<CarryCapacity>(e).unwrap());
-        capacities.map(|c| c.bag_volume).collect()
-    };
-    let loaded = reload(&sim, &registry);
-    assert_eq!(bags(&loaded), bags(&sim));
-    assert_eq!(BTreeSet::from_iter(bags(&loaded)), BTreeSet::from([6, 20]));
-    same_indexes(&sim, &loaded);
     check_reloads(&sim, &registry, "volle Tasche", 6);
 
     // Ohne die Ausrüstung passt der Inhalt nicht mehr: Der Content hat sich
