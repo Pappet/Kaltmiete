@@ -4,7 +4,7 @@
 //! Ein loser Gegenstand ist passiv: keine Weckzeit, keine Bewegung. Er ist
 //! immer ein einzelnes Stück und wird nie zusammengefasst.
 
-use super::{DepartReason, Item, ItemChange, ItemLocation, ItemStatus, Items};
+use super::{DepartReason, GoodsCatalog, Item, ItemChange, ItemLocation, ItemStatus, Items};
 use crate::ai::PlaceIndex;
 use crate::economy::AccountId;
 use crate::objects::{ObjectCatalog, ObjectIndex, SmartObject};
@@ -111,6 +111,13 @@ pub fn container_of(world: &World, object: ObjectId) -> Option<(PlaceId, &Contai
     let types = &world.resource::<ObjectCatalog>().objects;
     let def = types.get(&smart.type_id)?.container.as_ref()?;
     Some((smart.place, def))
+}
+
+/// Nimmt der Behälter `def` die Ware `good` an? Größe und Platz zählen hier
+/// nicht.
+pub(crate) fn accepts(def: &ContainerDef, good: &str, catalog: &GoodsCatalog) -> bool {
+    let tags = catalog.goods.get(good).map(|g| &g.tags);
+    def.accepts.is_empty() || tags.is_some_and(|tags| def.accepts.iter().any(|a| tags.contains(a)))
 }
 
 /// Herrenlose Posten, wo sie nicht hingehören: getragen oder in einem Objekt,

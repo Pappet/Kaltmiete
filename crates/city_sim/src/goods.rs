@@ -587,9 +587,11 @@ impl Items {
         id
     }
 
-    /// Posten ohne Eigentümer, die nicht lose liegen (herrenlos ist sonst nur
-    /// der Inhalt öffentlicher Behälter).
-    pub fn ownerless_count(&self) -> usize {
+    /// Posten ohne Eigentümer, die nicht lose liegen. Zählt auch den Inhalt
+    /// öffentlicher Behälter; Fehlplatziertes nennt
+    /// [`loose::ownerless_misplaced`].
+    #[cfg(test)]
+    pub(crate) fn ownerless_count(&self) -> usize {
         self.posts
             .values()
             .filter(|i| i.owner.is_none() && !matches!(i.location, ItemLocation::Loose { .. }))
@@ -2206,8 +2208,10 @@ pub(crate) fn dangling_items(world: &World) -> Vec<String> {
 
 /// Verstöße gegen Größen und Lagen aus dem Content (Issue #79): Jedes Stück
 /// passt auf seinen Tragplatz, Taschen und Behälter sind nicht überfüllt, lose
-/// Gegenstände liegen in einem Raum mit Grundriss und innerhalb davon. Beim
-/// Laden eines Speicherstands heißt das: Der Content hat sich geändert.
+/// Gegenstände haben eine Größe und liegen in einem Raum mit Grundriss und
+/// innerhalb davon, Herrenloses in einem Objekt steckt in einem öffentlichen
+/// Behälter, der es annimmt. Beim Laden eines Speicherstands heißt das: Der
+/// Content hat sich geändert.
 pub(crate) fn misfitting_items(world: &World) -> Vec<String> {
     let agents = &world.resource::<crate::scheduler::AgentIndex>().0;
     let places = world.resource::<crate::ai::PlaceIndex>();
@@ -2232,8 +2236,25 @@ pub(crate) fn misfitting_items(world: &World) -> Vec<String> {
             ItemLocation::InObject { object } => {
                 let volume = size.map_or(0, carry::container_volume);
                 *contents.entry(object).or_default() += volume.saturating_mul(item.qty);
+                // Eigenes darf überall lagern (Kühlschrank); Herrenloses nähme
+                // aus einem anderen Objekt niemand mehr heraus.
+                let fits = || {
+                    loose::container_of(world, object).is_some_and(|(_, def)| {
+                        def.public && size.is_some() && loose::accepts(def, &item.good, catalog)
+                    })
+                };
+                if item.owner.is_none() && !fits() {
+                    found.push(format!(
+                        "{id} ({}, Größe {size:?}) herrenlos in {object}, das kein \
+                         öffentlicher Behälter dafür ist",
+                        item.good
+                    ));
+                }
             }
             ItemLocation::Loose { room, pose, .. } => {
+                if size.is_none() {
+                    found.push(format!("{id} ({}) lose in {room}, ohne Größe", item.good));
+                }
                 match places.meta(room).and_then(|m| m.rect) {
                     None => found.push(format!(
                         "{id} ({}) lose in {room}, einem Ort ohne Grundriss",

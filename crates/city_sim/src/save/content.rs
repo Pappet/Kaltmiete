@@ -295,7 +295,7 @@ fn definition(world: &World, key: &str) -> Option<u64> {
         // dürfen sich ändern, ohne jemanden zu wecken.
         return catalog.objects.get(id).map(|def| {
             let slots: Vec<_> = def.slots.iter().map(|s| (&s.id, s.binding)).collect();
-            fingerprint(&(slots, &def.interactions))
+            fingerprint(&(slots, &def.interactions, &def.container))
         });
     }
     let id = key.strip_prefix("task:")?;

@@ -277,13 +277,9 @@ pub fn plan_item(
         Effect::PutItemInto => {
             held_slot?;
             let size = single()?;
-            let tags = catalog.goods.get(&item.good).map(|g| &g.tags);
             let container = spot
                 .container
-                .filter(|c| {
-                    c.def.accepts.is_empty()
-                        || tags.is_some_and(|t| c.def.accepts.iter().any(|a| t.contains(a)))
-                })
+                .filter(|c| loose::accepts(c.def, &item.good, catalog))
                 .ok_or_else(|| GoodsError::ContainerRejects { good: good() })?;
             let volume = carry::container_volume(size);
             if container.used.saturating_add(volume) > container.def.volume {

@@ -144,7 +144,8 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
    Wohnung beim Auszug.
 5. **Trägt der Handwerker den Werkzeugkasten immer in der Hand?** Vorläufig ja,
    nach der Größentabelle im Projektplan (`Large`). Mit `Medium` läge er in der
-   Tasche.
+   Tasche. Später lässt sich die Größe nicht folgenlos ändern: Mit `Bulky` oder
+   ohne Größe lädt kein Stand mehr, in dem ein Handwerker sein Werkzeug trägt.
 6. **Wohin legt ein Bewohner etwas ab, wenn man zusieht (LOD 0)?** Vorläufig
    überall derselbe zufällige Punkt im Raum. „Vor die Füße“ aus dem Projektplan
    kommt mit den Möbelprüfungen in 3.12.
@@ -202,7 +203,9 @@ Beim Bau dazugekommen, ebenfalls vorläufig:
 - **Geänderte Größen beim Laden:** Passt etwas nach einer Änderung am Content
   nicht mehr (Größe einer Ware, Volumen von Tasche oder Behälter, Grundriss),
   scheitert das Laden mit einer Liste. Der Stand gilt dabei nicht als
-  beschädigt.
+  beschädigt. Ebenso, wenn Herrenloses in einem Objekt steckt, das kein
+  öffentlicher Behälter dafür mehr ist. Wer gerade zu einem geänderten Behälter
+  unterwegs ist, bricht ohne Malus ab.
 - **Spieler:** Seine Auswahl (Notiz 0050) nennt immer ein Objekt, und kein
   Objekt bietet die sechs Interaktionen an. Er bekommt darauf eine Absage, und
   nichts ändert sich. Der Ablauf selbst kennt seinen Modus schon; es fehlen

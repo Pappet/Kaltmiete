@@ -64,9 +64,10 @@ pub(super) struct Links {
 }
 
 impl Links {
-    /// `ObjectId::NONE` (Ziel ist ein loser oder getragener Gegenstand) hat keine.
-    fn entity(&mut self, object: ObjectId) -> Entity {
-        if object == ObjectId::NONE {
+    /// `ObjectId::NONE` hat keine und gilt nur mit einem Gegenstand (lose oder
+    /// getragen) als Ziel.
+    fn entity(&mut self, object: ObjectId, item: Option<ItemId>) -> Entity {
+        if object == ObjectId::NONE && item.is_some() {
             return Entity::PLACEHOLDER;
         }
         match self.objects.get(&object) {
@@ -369,9 +370,9 @@ impl Relink for StepTarget {
             object_entity,
             interaction_id: _,
             slot: _,
-            item: _,
+            item,
         } = self;
-        *object_entity = links.entity(*object_id);
+        *object_entity = links.entity(*object_id, *item);
     }
 }
 
@@ -382,11 +383,11 @@ impl Relink for ActiveInteraction {
             object_entity,
             interaction_id: _,
             slot: _,
-            item: _,
+            item,
             started_at: _,
             ends_at: _,
         } = self;
-        *object_entity = links.entity(*object_id);
+        *object_entity = links.entity(*object_id, *item);
     }
 }
 

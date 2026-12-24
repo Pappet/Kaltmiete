@@ -433,6 +433,12 @@ impl SimWorld {
             report.corrections.push(Correction::BodiesDropped { count });
         }
         content::correct(&mut sim, registry, &definitions, &mut report);
+        // Erst jetzt: Ware in verschwundenen Objekten ist abgegangen, und die
+        // Tasche hängt an der Rolle des Agenten.
+        let misfits = crate::goods::misfitting_items(sim.world());
+        if !misfits.is_empty() {
+            return Err(RestoreError::Content(misfits));
+        }
         Ok((sim, report))
     }
 }
@@ -601,11 +607,6 @@ fn fill(
     let violations = crate::goods::dangling_items(world);
     if !violations.is_empty() {
         return Err(RestoreError::Corrupt(violations.join("; ")));
-    }
-    // Erst jetzt prüfbar: Die Tasche hängt an der Rolle des Agenten.
-    let misfits = crate::goods::misfitting_items(world);
-    if !misfits.is_empty() {
-        return Err(RestoreError::Content(misfits));
     }
     Ok(dropped)
 }

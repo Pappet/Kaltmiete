@@ -148,12 +148,15 @@ immer, was der Stand braucht:
   laufender Auftrag kostet dabei weder Versuch noch Anfahrt. Die Prüfsumme entsteht
   aus der Debug-Ausgabe: Der Anzeigename zählt nicht, aber auch ein neues **Feld** in `TaskDef` oder `Interaction`
   bricht beim ersten Laden danach laufende Tasks ab. Von Objekttypen zählen nur
-  Slots und Interaktionen.
+  Slots, Interaktionen und der Behälter.
 - **Objekttyp mit neuem Zustand oder geändertem Verschleiß:** Fehlende Zustände
   bekommen ihren Startwert, der eigene Zufall folgt derselben Regel wie beim
   Aufstellen.
 - **Größe, Tasche, Behälter oder Grundriss** (Notiz 0046) lassen einen Gegenstand
-  nicht mehr zu: Laden scheitert mit einer Liste, wie bei allem anderen.
+  nicht mehr zu: Laden scheitert mit einer Liste, wie bei allem anderen. Das gilt
+  auch für Herrenloses in einem Objekt, das kein öffentlicher Behälter dafür mehr
+  ist, und für Loses ohne Größe: Beides nähme niemand mehr. Geprüft wird nach den
+  Korrekturen; was mit seinem Objekt verschwindet, zählt nicht.
 - **Alles andere** (Ort, Einheit, Rolle, Ware, Bedürfnis, Betrieb oder Eigentümer fehlt oder
   ist neu): Laden scheitert mit einer Liste dessen, was nicht passt. Ein neuer Ort,
   den der Stand nicht nennt, stört nicht. Der
