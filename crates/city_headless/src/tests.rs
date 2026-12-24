@@ -4105,8 +4105,8 @@ fn maengel_scenarios_load() {
 /// Halbschicht endet (Hahn: 30 min Arbeit plus 60 min Aufschlag, späteste
 /// Zuteilung 11:00; Herd: 60 + 60 min, 10:30). Der Auftrag wartet bis
 /// Montag 07:30. Gerechnet sind es etwa 70 h ab der Meldung; geprüft gegen
-/// „Reparaturzeit 72 h“. Über die Seeds 1–36 sind es höchstens 71,4 h beim
-/// Herd und 70,0 h beim Hahn (Issue #132, Notiz 0053). Die Grenze trägt nur
+/// „Reparaturzeit 72 h“. Über die Seeds 1–36 sind es höchstens gut 71 h beim
+/// Herd und 70 h beim Hahn (Issue #132, Notiz 0053). Die Grenze trägt nur
 /// einen Auftrag: Ein zweiter am selben Montag kommt später.
 ///
 /// Der Haushalt kommt über das Wochenende (Issue #111): `CriticalNeeds` bleibt

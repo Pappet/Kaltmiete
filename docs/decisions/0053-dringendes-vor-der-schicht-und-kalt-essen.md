@@ -94,7 +94,7 @@ Ablauf. Der Kommentar im Szenario nennt jetzt 34 von 36 Seeds.
   gerade unter Hunger 10. Das Review hat es gefunden.
 - **Kürzerer Leerlauf für alle am Morgen** hat Notiz 0022 verworfen, weil er
   jeden Untätigen öfter weckt. Hier trifft er nur, wer in der Stunde vor dem
-  Aufbruch noch etwas braucht; gemessen sind es 0,3 % mehr Schritte.
+  Aufbruch noch etwas braucht; gemessen sind es 0,4 % mehr Schritte.
 - **Genau warten, bis der Herd frei ist** (wie bei der Dusche): Die Schätzung
   zusammengesetzter Tasks kennt den Belegten nicht (Notiz 0022). Der Umbau wäre
   größer und deckte Reservierungen und Läden vor der Öffnung nicht ab.
@@ -106,50 +106,49 @@ Ablauf. Der Kommentar im Szenario nennt jetzt 34 von 36 Seeds.
 
 ## Folgen
 
-**Schichtbeginn** (`mini_7_tage`, 14 Tage, Seeds 1–100):
+Alle Werte vergleichen `main` 23a9691 (nach #185) mit diesem Stand.
+
+**Schichtbeginn** (`mini`, 14 Tage, Seeds 1–100):
 
 | Größe | vorher | nachher |
 | --- | ---: | ---: |
-| Pendlerschichten mit Hunger unter 20 (von 11 000) | 44 | 8 |
+| Pendlerschichten mit Hunger unter 20 (von 11 000) | 51 | 8 |
 | Mittlerer Hunger der Pendler zu Schichtbeginn | 86,3 | 90,0 |
 | Pendlerschichten ohne Dusche in den 5 h davor | 0,3 % | 0,1 % |
-| Minuten unter Hunger 10 je Lauf, alle Bewohner | 2,6 | 0,7 |
-| Minuten unter Hygiene 10 je Lauf, alle Bewohner | 11,4 | 6,9 |
-| Schlaf je Bewohner und Tag | 14,711 h | 14,716 h |
+| Schlaf je Bewohner und Tag | 14,709 h | 14,716 h |
 
 In `maengel_14_tage` (gleiche Seeds, nachher mit Herd) fallen die Schichten mit
-Hunger unter 20 von 49 auf 7, und der Verstoß bei Durst auf Seed 49 ist weg.
-Neu sind dort zwei Verkäufer, die sonntags früh 65 und 70 min unter Hygiene 10
-schlafen (Seeds 59 und 95), unter der Grenze von 120 min.
+Hunger unter 20 von 41 auf 11.
 
-**56 Tage** (`mini`, Seeds 1–72, nachgestellt zu #190): Vorher liegen Seed 55
-(Blase) und Seed 65 (Hygiene) länger als 120 min unter 10, nachher keiner.
-Pendlerschichten mit Hunger unter 20: 71 → 25 von 31 680. Offen für #190 bleibt,
-im Tick des Freiwerdens aufzuwachen, und das Warten von Bewohnern ohne Schicht.
+**56 Tage** (`mini`, Seeds 1–72): Vorher liegen zwei Pendler länger als 120 min
+unter 10, auf Seed 24 bei Hygiene (470 min) und auf Seed 62 bei Durst (540 min).
+Nachher keiner. Schichten mit Hunger unter 20: 102 → 27 von 31 680. Auf dem
+Stand von #190 (4d7780c) waren es die Seeds 55 und 65 aus dem Issue, nachher
+ebenfalls keiner. Offen für #190 bleibt, im Tick des Freiwerdens aufzuwachen, und
+das Warten von Bewohnern ohne Schicht.
 
 **Gates** (Release, Seeds 1–36, alle Szenarien; Minimum über Bewohner, Tage und
 Seeds, vorher → nachher):
 
 | Szenario | rote Läufe | Hunger | Durst | Hygiene | Energie |
 | --- | --- | --- | --- | --- | --- |
-| `mini_7_tage` | 0 → 0 | 10,0 → 11,0 | 9,3 → 9,3 | 8,8 → 8,5 | 18,0 → 16,7 |
-| `maengel_7_tage` | 0 → 0 | 11,8 → 11,8 | 7,5 → 0,0 | 8,6 → 8,1 | 19,1 → 19,0 |
-| `maengel_14_tage` (nachher mit Herd) | 0 → 0 | 8,8 → 12,0 | 7,8 → 6,5 | 4,5 → 5,9 | 18,0 → 16,7 |
-| `ohne_geld_14_tage` | 0 → 0 | 8,8 → 7,7 | 8,1 → 2,6 | 4,2 → 7,0 | 17,8 → 17,6 |
-| `heizung_reparatur` | 0 → 0 | 10,0 → 15,1 | 9,5 → 9,5 | 10,9 → 11,7 | 23,2 → 20,1 |
-| `last_300` | 0 → 0 | 3,3 → 5,1 | 0,0 → 2,5 | 0,0 → 4,3 | 15,8 → 15,5 |
-| `lod0_3_tage` | 0 → 0 | 10,0 → 12,3 | 9,5 → 9,5 | 10,5 → 10,5 | 18,0 → 16,7 |
+| `mini_7_tage` | 0 → 0 | 10,0 → 12,3 | 9,8 → 11,9 | 6,8 → 7,8 | 19,5 → 19,3 |
+| `maengel_7_tage` | 0 → 0 | 9,3 → 12,7 | 10,7 → 6,0 | 8,2 → 7,6 | 19,3 → 19,2 |
+| `maengel_14_tage` (nachher mit Herd) | 0 → 0 | 8,8 → 7,2 | 1,9 → 7,8 | 5,2 → 8,3 | 18,7 → 16,5 |
+| `ohne_geld_14_tage` | 1 → 0 | 4,3 → 7,4 | 6,9 → 5,9 | 4,4 → 7,5 | 17,8 → 17,8 |
+| `heizung_reparatur` | 0 → 0 | 10,0 → 15,1 | 13,5 → 12,7 | 11,5 → 10,9 | 16,4 → 16,4 |
+| `last_300` | 0 → 0 | 4,0 → 3,9 | 0,0 → 0,0 | 4,1 → 6,8 | 11,8 → 15,2 |
+| `lod0_3_tage` | 0 → 0 | 10,0 → 12,3 | 9,8 → 12,7 | 10,5 → 10,5 | 20,3 → 20,1 |
 | `baeckerei_ohne_personal` | 36 → 36, gewollt | 10,0 → 6,0 | 12,9 → 12,9 | 10,7 → 11,1 | 21,5 → 20,9 |
 
+- Vorher rot ist `ohne_geld_14_tage` Seed 19: Der Handwerker kommt in der
+  Samstags-Halbschicht nur auf 90 % Schichtzeit.
 - Ein Minimum ist der tiefste Punkt eines einzelnen Bewohners und schwankt mit
-  den Würfen. Durst 0,0 in `maengel_7_tage` ist ein Bäcker am Nachmittag nach
-  der Schicht (siehe Grenzen).
-- In `mini_7_tage` bleiben Schlaf (14,69 h), Wege (40,6 min) und Arbeitsstunden
-  je Rolle gleich; die Simulation macht 0,3 % mehr Schritte.
-
+  den Würfen.
+- Die Simulation macht in `mini_7_tage` 0,4 % mehr Schritte.
 
 **Kalt essen.** `maengel_14_tage` mit abgenutztem Herd, Seeds 1–36: 12
-Herdausfälle. Ohne die neue Regel sind Seed 1 und Seed 15 rot (Hunger), mit ihr
+Herdausfälle. Ohne die neue Regel sind Seed 4 und Seed 15 rot (Hunger), mit ihr
 keiner. Dazu 108 erzwungene Ausfälle am Freitag (Seeds 1–36, Herd in `c_flat_1`
 und `c_flat_2` um 10:30, Hahn in `c_flat_2` um 11:00): keine Erwartung verletzt.
 
@@ -163,10 +162,13 @@ und `c_flat_2` um 10:30, Hahn in `c_flat_2` um 11:00): keine Erwartung verletzt.
 | Aufbruch bis repariert (Weg und Arbeit) | 72 min | 85 min | 100 min |
 | **Summe** | | **70,5 h** | **71,4 h** |
 
+Gemessen vor #185. Danach sind es höchstens 71,1 h.
+
 - 68 der 71 Stunden sind Warten. Weg und Reihenfolge ändern daran fast nichts.
-- Mit dem Herd in `c_flat_1` sind es höchstens 71,0 h, mit dem Hahn 70,0 h.
+- Mit dem Herd in `c_flat_1` sind es höchstens 71,2 h, mit dem Hahn
+  70,1 h (nach #185).
 - **Zwei Herde am selben Freitag** reißen die Grenze: Auf 10 von 12 Seeds kommt
-  der zweite Auftrag erst nach 72,3–72,9 h. In `maengel_14_tage` trat das auf
+  der zweite Auftrag zu spät, höchstens nach 73,4 h. In `maengel_14_tage` trat das auf
   den Seeds 1–36 nicht auf.
 - Mit 20 h statt 24 h Reaktion käme ein Mangel von Freitag 10:30 noch am Samstag
   dran. Der schlimmste gemessene Fall läge dann bei 66,9 h, auch mit zwei Herden.
@@ -178,7 +180,8 @@ hingen, sind angepasst.
 **Grenzen:**
 
 - Der Vorrang gilt nur in der Stunde vor dem Aufbruch. Am Nachmittag kann
-  Fernsehen weiter gegen Durst 9 gewinnen (`maengel_7_tage` Seed 10, Tag 4).
+  Fernsehen weiter gegen Durst 9 gewinnen (gesehen vor #185 in
+  `maengel_7_tage` Seed 10, Tag 4).
 - Wird der Herd erst 25 min vor dem Aufbruch frei, passt Kochen (bis 30 min)
   nicht mehr.
 - Kalt gegessen wird am Slot, an dem auch repariert wird. Isst gerade jemand,
