@@ -111,8 +111,9 @@ impl CustomerHoursView {
     }
 }
 
-/// Nächster Tick mit Betriebsereignis ab der letzten Änderung (früher
-/// Ausstieg von [`business_tick`], Entwurf 1.4). Abgeleitet: nach jeder
+/// Nächster Tick mit Betriebsereignis ab der letzten Änderung: früher
+/// Ausstieg von [`business_tick`] (Entwurf 1.4) und Sprungziel des
+/// Ereignissprungs (`SimWorld::next_due_tick`, Issue #100). Abgeleitet: nach jeder
 /// Änderung an [`Businesses`] neu berechnet.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BusinessSchedule {
@@ -1574,9 +1575,10 @@ fn hold_staff(world: &mut World, now: SimTime, five_minutes: bool) -> bool {
 /// Freigabe des gehaltenen Personals eines Betriebs (Entwurf 6.3): Ende auf
 /// `max(altes Ende, minute_ceil(now))`, Folgeblöcke aus dem erzeugten Plan
 /// zurück, `extension_minutes` am tatsächlichen Ende gemessen, Eintrag
-/// entfernt. Ein Weckruf im Folgetick (K4) setzt Untätige und Wartende neu
-/// an; wer gerade in einer Interaktion steht (Kasse), wird nicht geweckt,
-/// ihr Ende weckt ohnehin.
+/// entfernt. Eine laufende Pflicht endet mit dem neuen Blockende (Issue
+/// #100, [`crate::objects::end_duty_at_block_end`]). Ein Weckruf im
+/// Folgetick (K4) setzt Untätige und Wartende neu an; wer gerade in einer
+/// Interaktion steht, wird nicht geweckt, ihr Ende weckt ohnehin.
 fn release_holds(world: &mut World, account: &AccountId, now: SimTime) {
     let held = match world
         .resource_mut::<Businesses>()
@@ -1620,6 +1622,7 @@ fn release_holds(world: &mut World, account: &AccountId, now: SimTime) {
             continue;
         };
         extension += u64::from(end.saturating_sub(hold.original_end_minute));
+        crate::objects::end_duty_at_block_end(world, entity, at_minute(hold.day, end));
         let interacting = world
             .get::<CurrentTask>(entity)
             .is_some_and(|t| matches!(t.phase, TaskPhase::Interacting { .. }));

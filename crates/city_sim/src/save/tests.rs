@@ -453,6 +453,24 @@ fn moved_out_residents_stay_gone() {
     assert!(bytes(&loaded) == bytes(&sim));
 }
 
+/// Der ganze Stand als Text, mit Namen statt Nummern für jeden Ort.
+fn named(sim: &SimWorld) -> String {
+    // Gelesen statt frisch: Darin steht keine `Entity`.
+    let mut state = round_trip(sim);
+    let places = std::mem::take(&mut state.places);
+    let text = format!("{state:?}");
+    let mut parts = text.split("PlaceId(");
+    let mut out = parts.next().unwrap().to_owned();
+    for part in parts {
+        let (raw, rest) = part.split_once(')').unwrap();
+        let place = PlaceId(raw.parse().unwrap());
+        out.push_str(places.get(&place).map_or("?", String::as_str));
+        out.push_str(rest);
+    }
+    assert!(!out.contains('?'), "Nummer ohne Namen");
+    out
+}
+
 /// Der Stand nennt keine Orte über ihre Nummer: Mit einem Viertel davor
 /// verschieben sich alle, der Verlauf bleibt derselbe.
 #[test]
@@ -474,6 +492,26 @@ fn shifted_places_are_translated() {
         layout.place_id("bakery_shop").unwrap()
     };
     assert_ne!(place(&registry), place(&shifted));
+
+    // Jeder Ort im ganzen Zustand heißt nach dem Laden noch gleich, zu Zeiten mit
+    // Schlange und Ruf, mit laufendem Auftrag und gehaltenem Personal.
+    let same_names = |sim: &SimWorld| {
+        let (moved, _) = SimWorld::restore(round_trip(sim), &shifted, None).unwrap();
+        assert_eq!(named(&moved), named(sim), "{}", sim.now());
+    };
+    let (_, mut early) = mini();
+    assert!(early.fail_object_for_test(object_id("mini", "b_flat_5_bed_1")));
+    same_names(&early);
+    run_until_found(&mut early, |world| {
+        let queued = world.resource::<Queues>().iter().next().is_some();
+        (queued && !world.resource::<Calls>().is_empty()).then_some(())
+    });
+    same_names(&early);
+    run_until_found(&mut early, |world| {
+        let mut jobs = world.resource::<CraftJobs>().active.values();
+        jobs.next().map(|_| ())
+    });
+    same_names(&early);
 
     // Mitten am Vormittag, damit Reisen, Fenster und Aufträge offen sind.
     assert!(sim.fail_object_for_test(object_id("mini", "b_flat_5_bed_1")));

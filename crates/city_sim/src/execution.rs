@@ -298,6 +298,9 @@ pub enum AbortReason {
     ShopClosing,
     /// Der Auftrag dieses Handwerker-Tasks wurde storniert (Issue #54).
     OrderCancelled,
+    /// Der angenommene Ruf „Kunde wartet“ hat sich erledigt, bevor er bedient
+    /// wurde: Die Schlange ist leer (Issue #99, Notiz 0052).
+    CallWithdrawn,
 }
 
 impl AbortReason {
@@ -316,6 +319,7 @@ impl AbortReason {
             AbortReason::InsufficientFunds => 9,
             AbortReason::ShopClosing => 10,
             AbortReason::OrderCancelled => 11,
+            AbortReason::CallWithdrawn => 12,
         }
     }
 
@@ -333,6 +337,7 @@ impl AbortReason {
             AbortReason::InsufficientFunds => "Geld reicht nicht",
             AbortReason::ShopClosing => "Laden schließt",
             AbortReason::OrderCancelled => "Auftrag storniert",
+            AbortReason::CallWithdrawn => "Ruf erledigt",
         }
     }
 
@@ -355,11 +360,14 @@ impl AbortReason {
     /// - `InsufficientFunds`: ja; sonst stünde der Agent sofort wieder an
     ///   (Issue #49).
     /// - `ShopClosing`: nein, der Grund liegt beim Laden (Issue #49, #51).
+    /// - `CallWithdrawn`: nein, die Kundschaft braucht ihn nicht mehr (Issue
+    ///   #99).
     pub fn penalizes(self, phase: &TaskPhase) -> bool {
         match self {
-            AbortReason::Interrupted | AbortReason::ShopClosing | AbortReason::OrderCancelled => {
-                false
-            }
+            AbortReason::Interrupted
+            | AbortReason::ShopClosing
+            | AbortReason::OrderCancelled
+            | AbortReason::CallWithdrawn => false,
             AbortReason::PartnerMissing => matches!(phase, TaskPhase::AwaitingPartners { .. }),
             AbortReason::Unreachable
             | AbortReason::SlotTaken

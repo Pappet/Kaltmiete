@@ -767,8 +767,9 @@ pub(crate) fn ensure_call(
 
 /// Zieht den Ruf `key` zurück (Quelle weg oder Dienst bereit): Eintrag
 /// entfernen, Ereignis aus der `Inbox` des Empfängers. Wer ihn schon
-/// angenommen hat, geht trotzdem zum Slot (Entwurf #48, verworfene
-/// Alternative 1).
+/// angenommen hat, geht weiter zum Slot, solange dort jemand ansteht; ist die
+/// Schlange leer, kehrt er um (`queues::recall_unneeded_staff`, Issue #99,
+/// Notiz 0052).
 pub(crate) fn withdraw(world: &mut World, key: &CallKey) {
     let Some(call) = world.resource_mut::<Calls>().remove(key) else {
         return;

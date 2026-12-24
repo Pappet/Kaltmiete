@@ -310,13 +310,16 @@ pub struct BusinessMetrics {
     pub closed_today: bool,
     /// Schichtverlängerung des gehaltenen Personals (`schichtverlaengerung_min`).
     pub extension_minutes: u64,
-    /// Kundschaft, die zum Ladenschluss „Laden schließt“ bekam
-    /// (`ladenschluss_abbrueche`).
+    /// Kundschaft, die zum Ladenschluss „Laden schließt“ bekam, auch
+    /// Untätige ohne Task (`ladenschluss_gekehrt`, bis Issue #100
+    /// `ladenschluss_abbrueche`). Echte Abbrüche stehen in `abbrueche` unter
+    /// „Laden schließt“.
     pub swept: u64,
     /// Größter Abstand von einem Ladenschluss des Tages bis zum ersten
     /// Haltepunkt ohne Kundschaft in der Einheit (`restkunden_max_min`).
-    /// Haltepunkte: der Tick nach dem Schluss, die Prüfticks der Erwartung
-    /// „Ladenschluss“ und das 10-Minuten-Raster.
+    /// Haltepunkte: der Tick nach dem Schluss und danach jede Minute, bis
+    /// die Einheit leer ist (Issue #100), dazu die Prüfticks der Erwartung
+    /// „Ladenschluss“.
     pub rest_max_minutes: u64,
 }
 
@@ -681,12 +684,7 @@ impl Report {
                     business,
                     b.extension_minutes.to_string(),
                 );
-                row(
-                    d.day,
-                    "ladenschluss_abbrueche",
-                    business,
-                    b.swept.to_string(),
-                );
+                row(d.day, "ladenschluss_gekehrt", business, b.swept.to_string());
                 row(
                     d.day,
                     "restkunden_max_min",
@@ -1930,7 +1928,12 @@ impl ClosingWatch {
         let mut stops: BTreeSet<SimTime> = self
             .rest_open
             .iter()
-            .map(|(_, closes)| *closes + 1)
+            .flat_map(|&(_, closes)| {
+                // Der Tick nach dem Schluss, dann jede Minute (Issue #100).
+                (closes.ticks() + 1..target.ticks())
+                    .step_by(SimTime::TICKS_PER_MINUTE as usize)
+                    .map(SimTime::from_ticks)
+            })
             .chain(self.due.iter().map(|(at, ..)| *at))
             .filter(|&t| t > now && t < target)
             .collect();

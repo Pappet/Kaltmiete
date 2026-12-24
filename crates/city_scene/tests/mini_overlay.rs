@@ -115,10 +115,10 @@ fn agent_lines_follow_the_phase() {
     let who = "Peter Schwarz · Bäcker · LOD 2";
     let baker = m.baker;
     // Ein-Schritt-Tasks tragen die ID ihrer Interaktion.
-    assert_eq!(m.lines(baker), [who, "Duschen (shower.use) · bis 04:05:53"]);
+    assert_eq!(m.lines(baker), [who, "Duschen (shower.use) · bis 04:01:15"]);
     // Ein Task mit mehreren Schritten nennt auch den laufenden.
     m.sim.run_until(SimTime::at(1, 4, 10), true);
-    let cooking = "Kochen (food.cook) · Kochen und essen bis 04:24:25";
+    let cooking = "Kochen (food.cook) · Kochen und essen bis 04:31:10";
     assert_eq!(m.lines(baker), [who, cooking]);
 
     m.sim.run_until(SimTime::at(1, 4, 40), true);

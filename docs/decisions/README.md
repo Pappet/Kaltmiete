@@ -49,3 +49,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0044 | Tageslicht in der Ansicht | vorgeschlagen |
 | 0050 | Der Spieler als Agent | vorgeschlagen |
 | 0051 | Speichern und Laden | vorgeschlagen |
+| 0052 | Nacharbeiten zu Kühlschrank, Ruf und Freigabe | vorgeschlagen |

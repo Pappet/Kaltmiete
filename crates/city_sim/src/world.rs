@@ -1211,11 +1211,20 @@ impl SimWorld {
         let interaction_end = self.world.resource::<InteractionSchedule>().next_end();
         let plan_window = (self.world.resource::<DayPlanTracker>().role_agents > 0)
             .then(|| next_day_plan_window_tick(now));
-        // Ladenschluss und Bau von morgen (Issue #51).
+        // Ladenschluss und Bau von morgen (Issue #51), aus dem gepflegten
+        // Fahrplan statt über alle Betriebe (Issue #100). Steht ein Fenster
+        // in `Closing`, liegt der Eintrag nicht nach `now`: Dann gilt `now`.
         let business = self
             .world
-            .resource::<crate::business::Businesses>()
-            .next_event_tick(now);
+            .resource::<crate::business::BusinessSchedule>()
+            .next;
+        debug_assert_eq!(
+            business.map(|t| t.max(now)),
+            self.world
+                .resource::<crate::business::Businesses>()
+                .next_event_tick(now),
+            "Fahrplan der Betriebe veraltet"
+        );
         [wake, intent, interaction_end, expiry, plan_window, business]
             .into_iter()
             .flatten()
