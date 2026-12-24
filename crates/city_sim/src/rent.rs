@@ -26,6 +26,11 @@
 //! beglichen ist. Sonst folgt die Räumung: Der Haushalt zieht in die Außenwelt
 //! ([`move_out`]), und die Wohnung steht leer.
 //!
+//! Kündigen kann auch der Mieter ([`give_notice`], Issue #56), wenn er lange
+//! genug unzufrieden ist (`crate::satisfaction`). Gekündigt wird nur einmal: Wer
+//! zuerst kündigt, gilt. Bis zum Auszug laufen Miete, Mahnungen und Nachzahlung
+//! weiter.
+//!
 //! Jeder Vertrag endet in [`end_contract`]: Die Kaution deckt den Rückstand,
 //! was fehlt, schreibt der Eigentümer ab, was übrig ist, geht an den Mieter.
 //!
@@ -407,6 +412,12 @@ pub enum RentEventKind {
         arrears: Money,
         eviction_at: SimTime,
     },
+    /// Kündigung durch den Mieter bei `satisfaction_milli` Tausendstelpunkten.
+    /// Kommt anders als die übrigen Ereignisse zwischen 04:00 und 05:15.
+    NoticeByTenant {
+        satisfaction_milli: u32,
+        moves_out_at: SimTime,
+    },
     /// Rückstand vor der Kündigung beglichen, der Mahnvorgang ist beendet.
     Settled,
     /// Der Eigentümer konnte die Nebenkosten nicht abführen.
@@ -610,7 +621,8 @@ fn collect_arrears(world: &mut World, now: SimTime, debited: &mut BTreeSet<House
 }
 
 /// Rückt jeden offenen Mahnvorgang um höchstens eine Stufe vor, nach ganzen
-/// Tagen seit der ersten offenen Fälligkeit.
+/// Tagen seit der ersten offenen Fälligkeit. Hat der Mieter schon gekündigt,
+/// bleibt es bei der zweiten Mahnung.
 fn advance_dunning(world: &mut World, now: SimTime) {
     let rules = world.resource::<RentRules>().rent;
     for id in contract_ids(world, |c| c.overdue_since.is_some()) {
@@ -642,7 +654,10 @@ fn advance_dunning(world: &mut World, now: SimTime) {
                     RentEventKind::SecondReminder { arrears, fee },
                 );
             }
-            DunningStage::SecondReminder if reached(rules.termination_after_days) => {
+            DunningStage::SecondReminder
+                if reached(rules.termination_after_days)
+                    && contract.status.moves_out_at().is_none() =>
+            {
                 let notice = u64::from(rules.eviction_after_days) * SimTime::TICKS_PER_DAY;
                 terminate(world, id, now + notice, now);
             }
@@ -669,6 +684,34 @@ pub(crate) fn terminate(world: &mut World, id: ContractId, eviction_at: SimTime,
         RentEventKind::Terminated {
             arrears,
             eviction_at,
+        },
+    );
+}
+
+/// Kündigung durch den Mieter mit der Zufriedenheit `satisfaction_milli`, die
+/// einzige Stelle, die `NoticeByTenant` setzt. Nur für einen ungekündigten
+/// Vertrag.
+pub(crate) fn give_notice(
+    world: &mut World,
+    id: ContractId,
+    moves_out_at: SimTime,
+    satisfaction_milli: u32,
+    now: SimTime,
+) {
+    debug_assert_eq!(moves_out_at.tick_of_day(), PAYDAY_OFFSET_TICKS);
+    let contract = contract_mut(world, id);
+    debug_assert_eq!(contract.status, ContractStatus::Active);
+    contract.status = ContractStatus::NoticeByTenant {
+        at: now,
+        moves_out_at,
+    };
+    push_event(
+        world,
+        now,
+        id,
+        RentEventKind::NoticeByTenant {
+            satisfaction_milli,
+            moves_out_at,
         },
     );
 }

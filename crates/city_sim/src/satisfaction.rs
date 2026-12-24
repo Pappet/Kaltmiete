@@ -13,7 +13,9 @@
 //! - **Reaktionszeit:** ältester gemeldeter Mangel, auch an Objekten, die keine
 //!   Pflichtobjekte sind; behobene zählen einige Tage nach.
 //!
-//! `low_days` zählt die Bewertungen in Folge unter der Schwelle.
+//! `low_days` zählt die Bewertungen in Folge unter der Schwelle. Sind es genug,
+//! kündigt der Mieter ([`rent::give_notice`]) und zieht nach der Frist um 08:00
+//! über den Miettakt aus. Eine Reparatur nach der Kündigung ändert daran nichts.
 //!
 //! Die Mietminderung rechnet [`reduction`] bei der Fälligkeit aus den Defekten;
 //! gespeichert wird sie nur mit der Belastung (`rent::Charge`).
@@ -26,7 +28,7 @@ use crate::climate::ClimateExposure;
 use crate::determinism::StateHasher;
 use crate::maintenance::{Defect, Defects, UnitKey, WEAR_SLOTS, daily_wear_slot};
 use crate::population::Households;
-use crate::rent::Contracts;
+use crate::rent::{self, Contracts};
 use crate::scheduler::AgentIndex;
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
@@ -155,7 +157,9 @@ fn slot_of(id: ContractId) -> usize {
 
 /// Bewertet die Verträge der Staffel von `now`, nach `ContractId`. Ein Vertrag
 /// ohne Eintrag bekommt den Startwert und wird erst am nächsten Tag bewertet,
-/// damit jede Bewertung 24 Stunden abdeckt.
+/// damit jede Bewertung 24 Stunden abdeckt. Wer zum `notice_after_days`-ten Mal
+/// in Folge unter der Schwelle liegt, kündigt, sofern nicht schon ein Auszug
+/// feststeht.
 pub fn satisfaction_tick(world: &mut World) {
     let now = world.resource::<Clock>().now;
     let Some(slot) = daily_wear_slot(now) else {
@@ -180,7 +184,7 @@ pub fn satisfaction_tick(world: &mut World) {
     }
 }
 
-/// Bewertet einen Vertrag oder legt seinen Eintrag an.
+/// Bewertet einen Vertrag oder legt seinen Eintrag an; kündigt gegebenenfalls.
 fn assess(world: &mut World, id: ContractId, tenant: HouseholdId, unit: &UnitKey, now: SimTime) {
     let rules = world.resource::<SatisfactionRules>().balance;
     let (cool_seen, heads) = cool_awake(world, tenant);
@@ -212,13 +216,14 @@ fn assess(world: &mut World, id: ContractId, tenant: HouseholdId, unit: &UnitKey
         reaction_ticks(defects.of_unit(unit), &rules, now),
     );
     let value_milli = approach(&rules, last.value_milli, parts.target);
+    let low_days = if value_milli < rules.notice_below * POINT {
+        last.low_days.saturating_add(1)
+    } else {
+        0
+    };
     let entry = TenantSatisfaction {
         value_milli,
-        low_days: if value_milli < rules.notice_below * POINT {
-            last.low_days.saturating_add(1)
-        } else {
-            0
-        },
+        low_days,
         cool_seen,
     };
     world.resource_mut::<Satisfaction>().0.insert(id, entry);
@@ -226,6 +231,12 @@ fn assess(world: &mut World, id: ContractId, tenant: HouseholdId, unit: &UnitKey
         .resource_mut::<SatisfactionDetails>()
         .0
         .insert(id, parts);
+    let status = world.resource::<Contracts>().active[&id].status;
+    if low_days >= rules.notice_after_days && status.moves_out_at().is_none() {
+        // Auszüge vollzieht der Miettakt, deshalb 08:00.
+        let day = now.day() + u64::from(rules.notice_period_days);
+        rent::give_notice(world, id, SimTime::at(day, 8, 0), value_milli, now);
+    }
 }
 
 /// Bisherige wache Zeit unter der Komfortgrenze, über alle Mitglieder summiert,

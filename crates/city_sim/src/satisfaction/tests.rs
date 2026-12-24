@@ -817,3 +817,5 @@ fn reduction_window_starts_with_the_contract() {
     let found = reduction_at(&mut sim, &radiator, payday(14));
     assert_eq!(found, Money(3_291));
 }
+
+mod notice;
