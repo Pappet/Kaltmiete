@@ -6,6 +6,8 @@
 //! cargo run -p city_monitor -- --scenario scenarios/mini_7_tage.ron
 //! cargo run -p city_monitor -- --at 07:30 --search bäcker     # vorspulen, Bewohner wählen
 //! cargo run -p city_monitor -- --day 2 --at 09:30 --search rentner
+//! cargo run -p city_monitor -- --day 8 --at 12:00 --tab wirtschaft
+//! cargo run -p city_monitor -- --scenario scenarios/heizung_reparatur.ron --day 2 --at 12:00 --unit mini/c_flat_1
 //! ```
 //!
 //! Intents im Szenario (Fokus, Zeitfaktor) wendet der Monitor an; die
@@ -17,38 +19,42 @@
 //! das Zeichnen.
 
 use city_content::{Registry, ScenarioDef};
-use city_core::{AgentId, SimTime};
+use city_core::{AgentId, PlaceId, SimTime};
+use city_monitor::buildings::{self, UnitRef, UnitRow};
+use city_monitor::economy::{Scope, economy_view};
 use city_monitor::history::{AgentHistory, History};
-use city_monitor::setup::build_world;
+use city_monitor::setup::{Tab, build_world, parse_tab, parse_unit, start_tab};
 use city_monitor::views::{
     self, AgentDetail, AgentFilter, AgentRow, BarKind, CRITICAL_NEED, CandidateRow, DaySummary,
     GanttBar, GoodsCounterSummary, InventoryOverview, ItemRow, clock, lod_label, lod_summary,
     stuck_summary,
 };
+use city_monitor::warnings::{Jump, WarningKind, jump_target, warning_rows};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{BlockHardness, ItemStatus, Items, LodLevel, SimWorld};
-use city_tools_common::{apply_spectrum, section_label, status_pill, studio_header, tokens};
+use city_tools_common::{
+    apply_spectrum, pill_button, section_label, status_pill, studio_header, tokens,
+};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Vec2,
     pos2, vec2,
 };
 
+mod draw;
+
 const TITLE: &str = "Viertel-Monitor";
 
-/// Hauptansicht im mittleren Bereich.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum MainTab {
-    Agent,
-    Inventory,
-}
-
-/// Startzustand von der Kommandozeile: vorspulen und Bewohner wählen.
+/// Startzustand von der Kommandozeile: vorspulen, Bewohner, Ansicht und
+/// Einheit wählen.
 #[derive(Default)]
 struct Start {
     /// Optionaler 1-basierter Zieltag (`--day`).
     day: Option<u64>,
     at: Option<(u64, u64)>,
     search: Option<String>,
+    tab: Option<Tab>,
+    /// Ungeprüft, die Einheiten kennt erst die Welt.
+    unit: Option<String>,
 }
 
 struct App {
@@ -68,10 +74,21 @@ struct App {
     day: Option<u64>,
     /// Ausgewählte Entscheidung (Index in der Historie des Agenten).
     decision: Option<usize>,
-    tab: MainTab,
+    tab: Tab,
     show_goods_panel: bool,
     goods_total: bool,
     inv_unpaid_only: bool,
+    economy_total: bool,
+    /// Gewählte Einheit; `None`, bis die Gebäude einmal offen waren.
+    unit: Option<UnitRef>,
+    /// Die Liste soll einmal zur gewählten Einheit rollen.
+    reveal_unit: bool,
+    units_with_defects_only: bool,
+    /// Raum der Temperaturkurve; `None` folgt dem kältesten.
+    room: Option<PlaceId>,
+    /// Ereigniskette nur für den gewählten Tag statt für den ganzen Lauf.
+    chain_day: bool,
+    warning_kind: Option<WarningKind>,
 }
 
 impl App {
@@ -79,6 +96,12 @@ impl App {
         let mut sim = build_world(&registry, scenario).unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(2);
+        });
+        let unit = start.unit.map(|text| {
+            parse_unit(&sim, &text).unwrap_or_else(|e| {
+                eprintln!("{e}");
+                std::process::exit(2);
+            })
         });
         let history = History::start(&mut sim);
         let rows = views::agent_rows(&sim, &registry);
@@ -97,10 +120,17 @@ impl App {
             selected,
             day: None,
             decision: None,
-            tab: MainTab::Agent,
+            tab: start_tab(start.tab, unit.as_ref()),
             show_goods_panel: true,
             goods_total: false,
             inv_unpaid_only: false,
+            economy_total: false,
+            reveal_unit: unit.is_some(),
+            unit,
+            units_with_defects_only: false,
+            room: None,
+            chain_day: false,
+            warning_kind: None,
         };
         let target = match (start.day, start.at) {
             (Some(day), Some((h, m))) => Some(SimTime::at(day.saturating_sub(1), h, m)),
@@ -170,19 +200,29 @@ impl eframe::App for App {
         }
 
         egui::Panel::top("header").show(ui, |ui| self.header(ui));
-        egui::Panel::left("agents")
-            .default_size(320.0)
-            .resizable(true)
-            .show(ui, |ui| self.agent_list(ui));
-        egui::Panel::bottom("goods_counters").show(ui, |ui| self.goods_counters_panel(ui));
+        if self.tab == Tab::Buildings {
+            self.buildings_view(ui);
+            return;
+        }
+        if matches!(self.tab, Tab::Agent | Tab::Inventory) {
+            egui::Panel::left("agents")
+                .default_size(320.0)
+                .resizable(true)
+                .show(ui, |ui| self.agent_list(ui));
+            egui::Panel::bottom("goods_counters").show(ui, |ui| self.goods_counters_panel(ui));
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             self.central_tabs(ui);
             ui.add_space(4.0);
             egui::ScrollArea::vertical()
-                .id_salt("detail")
+                .id_salt(("detail", self.tab as u8))
                 .show(ui, |ui| match self.tab {
-                    MainTab::Agent => self.detail(ui),
-                    MainTab::Inventory => self.inventory_view(ui),
+                    Tab::Agent => self.detail(ui),
+                    Tab::Inventory => self.inventory_view(ui),
+                    Tab::Economy => self.economy_view(ui),
+                    Tab::Warnings => self.warnings_view(ui),
+                    // Hat eine eigene Seitenleiste, siehe oben.
+                    Tab::Buildings => {}
                 });
         });
     }
@@ -210,6 +250,26 @@ impl App {
                     .monospace()
                     .size(15.0),
             );
+            let warnings = self.history.warnings.counts();
+            if warnings.active > 0 {
+                let word = if warnings.active == 1 {
+                    "Warnung"
+                } else {
+                    "Warnungen"
+                };
+                let color = if warnings.money_broken {
+                    tokens::ERROR
+                } else {
+                    tokens::TERTIARY
+                };
+                ui.add_space(8.0);
+                if pill_button(ui, &format!("{} {word}", warnings.active), color)
+                    .on_hover_text("Warnungen zeigen")
+                    .clicked()
+                {
+                    self.tab = Tab::Warnings;
+                }
+            }
             // Aktionen: Tempo und Sprung links, Einzelschritte und Start/Pause rechts.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let label = if self.running { "PAUSE" } else { "START" };
@@ -248,7 +308,7 @@ impl App {
                     self.trigger_jump();
                 }
                 let edit = egui::TextEdit::singleline(&mut self.jump_text)
-                    .desired_width(84.0)
+                    .desired_width(60.0)
                     .hint_text("HH:MM")
                     .font(egui::TextStyle::Monospace);
                 let resp = ui.add(edit).on_hover_text(
@@ -264,6 +324,8 @@ impl App {
                             .size(11.0),
                     );
                 }
+                // Der Regler gibt nach, damit die Warnungspille links Platz hat.
+                ui.spacing_mut().slider_width = (ui.available_width() - 150.0).clamp(24.0, 100.0);
                 ui.add(egui::Slider::new(&mut self.minutes_per_frame, 1..=120).text("MIN/FRAME"));
             });
         });
@@ -448,9 +510,7 @@ impl App {
                 }
             });
         if let Some(id) = clicked {
-            self.selected = Some(id);
-            self.decision = None;
-            self.tab = MainTab::Agent;
+            self.jump_to_agent(id);
         }
     }
 
@@ -474,33 +534,38 @@ impl App {
         };
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let agent_btn = egui::Button::new(RichText::new("BEWOHNER").strong()).fill(
-                if self.tab == MainTab::Agent {
+            let warnings = self.history.warnings.counts();
+            for (tab, _) in Tab::ALL {
+                let label = match tab {
+                    Tab::Agent => "BEWOHNER".into(),
+                    Tab::Inventory if total_qty > 0 => format!("INVENTAR ({total_qty})"),
+                    Tab::Inventory => "INVENTAR".into(),
+                    Tab::Economy => "WIRTSCHAFT".into(),
+                    Tab::Buildings => "GEBÄUDE".into(),
+                    Tab::Warnings => {
+                        format!("WARNUNGEN ({} / {})", warnings.active, warnings.total)
+                    }
+                };
+                let fill = if self.tab == tab {
                     tokens::SURFACE_HIGHEST
                 } else {
                     tokens::SURFACE_LOW
-                },
-            );
-            if ui.add(agent_btn).clicked() {
-                self.tab = MainTab::Agent;
-            }
-            let inv_label = if total_qty > 0 {
-                format!("INVENTAR ({total_qty})")
-            } else {
-                "INVENTAR".into()
-            };
-            let inv_btn = egui::Button::new(RichText::new(inv_label).strong()).fill(
-                if self.tab == MainTab::Inventory {
-                    tokens::SURFACE_HIGHEST
-                } else {
-                    tokens::SURFACE_LOW
-                },
-            );
-            if ui.add(inv_btn).clicked() {
-                self.tab = MainTab::Inventory;
+                };
+                let button = ui.add(egui::Button::new(RichText::new(label).strong()).fill(fill));
+                let button = match tab {
+                    Tab::Warnings => button.on_hover_text("aktiv / gesamt im Lauf"),
+                    _ => button,
+                };
+                if button.clicked() {
+                    self.tab = tab;
+                }
             }
             if unpaid_qty > 0 {
                 status_pill(ui, &format!("{unpaid_qty} unbezahlt"), tokens::TERTIARY);
+            }
+            // Die Warnungen gelten für den ganzen Lauf.
+            if self.tab == Tab::Warnings {
+                return;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let following = self.day.is_none();
@@ -606,10 +671,122 @@ impl App {
         ui.add_space(4.0);
         let jump_to = draw_inventory_view(ui, &overview, &mut self.inv_unpaid_only);
         if let Some(agent_id) = jump_to {
-            self.selected = Some(agent_id);
-            self.decision = None;
-            self.tab = MainTab::Agent;
+            self.jump_to_agent(agent_id);
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Wirtschaft, Gebäude, Warnungen
+    // -----------------------------------------------------------------------
+
+    fn economy_view(&mut self, ui: &mut egui::Ui) {
+        let day = self.shown_day();
+        let scope = if self.economy_total {
+            Scope::Total
+        } else {
+            Scope::Day(day)
+        };
+        let view = economy_view(&self.sim, &self.registry, &self.history, scope);
+        draw::economy::show(ui, &view, day, &mut self.economy_total);
+    }
+
+    /// Links die Einheiten, rechts die gewählte.
+    fn buildings_view(&mut self, ui: &mut egui::Ui) {
+        let units = buildings::unit_rows(&self.sim, &self.registry);
+        if self.unit.is_none() {
+            // Beim ersten Öffnen dorthin, wo etwas kaputt ist.
+            let broken = units.iter().find(|u| u.open_defects > 0);
+            self.unit = broken.or(units.first()).map(|u| u.key.clone());
+        }
+        egui::Panel::left("units")
+            .default_size(272.0)
+            .resizable(true)
+            .show(ui, |ui| {
+                let clicked = draw::buildings::unit_list(
+                    ui,
+                    &units,
+                    self.unit.as_ref(),
+                    std::mem::take(&mut self.reveal_unit),
+                    &mut self.units_with_defects_only,
+                );
+                if let Some(unit) = clicked {
+                    self.show_unit(unit);
+                }
+            });
+        egui::CentralPanel::default().show(ui, |ui| {
+            self.central_tabs(ui);
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .id_salt("unit_detail")
+                .show(ui, |ui| {
+                    let selected = units.iter().find(|u| Some(&u.key) == self.unit.as_ref());
+                    match selected {
+                        Some(unit) => self.unit_detail(ui, unit),
+                        None => {
+                            ui.label("Keine Einheit ausgewählt.");
+                        }
+                    }
+                });
+        });
+    }
+
+    fn unit_detail(&mut self, ui: &mut egui::Ui, unit: &UnitRow) {
+        let day = self.shown_day();
+        let days = if self.chain_day {
+            day..day + 1
+        } else {
+            0..self.sim.now().day() + 1
+        };
+        let coldest = buildings::coldest_room(unit).map(|room| room.place);
+        let room = self.room.or(coldest);
+        let (sim, registry, history) = (&self.sim, &self.registry, &self.history);
+        let mut defects = buildings::defect_rows(sim, registry);
+        defects.retain(|defect| defect.unit == unit.key);
+        let selected = draw::buildings::Selected {
+            unit,
+            room,
+            chart: room.map(|room| buildings::temp_chart(sim, history, room, unit.heated, day)),
+            defects,
+            chain: buildings::chain_rows(sim, registry, history, Some(&unit.key), days),
+            day,
+        };
+        match draw::buildings::unit(ui, &selected, &mut self.chain_day) {
+            Some(draw::buildings::Click::Agent(agent)) => self.jump_to_agent(agent),
+            Some(draw::buildings::Click::Room(room)) => self.room = Some(room),
+            None => {}
+        }
+    }
+
+    fn warnings_view(&mut self, ui: &mut egui::Ui) {
+        let log = &self.history.warnings;
+        let rows: Vec<_> = warning_rows(&self.sim, &self.registry, log, self.warning_kind)
+            .into_iter()
+            .map(|row| {
+                let target = jump_target(&self.sim, &row);
+                (row, target)
+            })
+            .collect();
+        match draw::warnings::show(ui, &rows, log.counts(), &mut self.warning_kind) {
+            Some(Jump::Agent(agent)) => self.jump_to_agent(agent),
+            Some(Jump::Unit(unit)) => {
+                self.show_unit(unit);
+                self.reveal_unit = true;
+                self.tab = Tab::Buildings;
+            }
+            Some(Jump::Economy) => self.tab = Tab::Economy,
+            None => {}
+        }
+    }
+
+    fn jump_to_agent(&mut self, agent: AgentId) {
+        self.selected = Some(agent);
+        self.decision = None;
+        self.tab = Tab::Agent;
+    }
+
+    fn show_unit(&mut self, unit: UnitRef) {
+        self.unit = Some(unit);
+        self.room = None;
     }
 
     // -----------------------------------------------------------------------
@@ -2029,9 +2206,20 @@ fn main() -> eframe::Result {
                 }));
             }
             "--search" => start.search = Some(next_arg(&mut args, "--search")),
+            "--tab" => {
+                let text = next_arg(&mut args, "--tab");
+                start.tab = Some(parse_tab(&text).unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    std::process::exit(2);
+                }));
+            }
+            "--unit" => start.unit = Some(next_arg(&mut args, "--unit")),
             "-h" | "--help" => {
+                let tabs = Tab::ALL.map(|(_, name)| name).join("|");
                 println!(
-                    "city_monitor [--scenario DATEI] [--day TAG] [--at HH:MM] [--search NAME]"
+                    "city_monitor [--scenario DATEI] [--day TAG] [--at HH:MM] [--search NAME]\n\
+                     \x20            [--tab {tabs}]\n\
+                     \x20            [--unit SCHLÜSSEL]   (z. B. mini/c_flat_1, öffnet die Gebäude)"
                 );
                 return Ok(());
             }
