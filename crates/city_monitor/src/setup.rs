@@ -1,9 +1,68 @@
-//! Welt des Monitors aus einem Szenario.
+//! Startzustand des Monitors: die Welt aus einem Szenario, Ansicht und Einheit
+//! von der Kommandozeile.
 
+use crate::buildings::UnitRef;
 use city_content::{Registry, ScenarioDef, resolve_intents};
 use city_nav_grid::GridBackend;
 use city_sim::SimWorld;
+use city_sim::maintenance::UnitIndex;
 use std::sync::Arc;
+
+/// Ansicht im mittleren Bereich.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Agent,
+    Inventory,
+    Economy,
+    Buildings,
+    Warnings,
+}
+
+impl Tab {
+    /// Alle Ansichten in der Reihenfolge der Reiter, mit ihrem Namen für
+    /// `--tab`.
+    pub const ALL: [(Tab, &'static str); 5] = [
+        (Tab::Agent, "bewohner"),
+        (Tab::Inventory, "inventar"),
+        (Tab::Economy, "wirtschaft"),
+        (Tab::Buildings, "gebaeude"),
+        (Tab::Warnings, "warnungen"),
+    ];
+}
+
+/// Liest den Wert von `--tab`.
+///
+/// # Errors
+/// Unbekannter Name; die Meldung nennt alle.
+pub fn parse_tab(text: &str) -> Result<Tab, String> {
+    let found = Tab::ALL.iter().find(|(_, name)| *name == text);
+    found.map(|&(tab, _)| tab).ok_or_else(|| {
+        let names = Tab::ALL.map(|(_, name)| name).join(", ");
+        format!("--tab erwartet eines von {names}, nicht `{text}`")
+    })
+}
+
+/// Liest den Wert von `--unit`: `<viertel>/<einheit>`, z. B. `mini/c_flat_1`.
+///
+/// # Errors
+/// Keine Einheit der bevölkerten Viertel.
+pub fn parse_unit(sim: &SimWorld, text: &str) -> Result<UnitRef, String> {
+    let keys = &sim.world().resource::<UnitIndex>().keys;
+    let found = keys.iter().find(|key| key.0 == text);
+    found.cloned().map(UnitRef::Unit).ok_or_else(|| {
+        let example = keys.first().map_or("mini/a_flat_1", |key| key.0.as_str());
+        format!("--unit: Einheit `{text}` gibt es nicht (erwartet z. B. `{example}`)")
+    })
+}
+
+/// Ansicht beim Start: `--tab`, sonst mit `--unit` die Gebäude.
+pub fn start_tab(tab: Option<Tab>, unit: Option<&UnitRef>) -> Tab {
+    tab.unwrap_or(match unit {
+        Some(_) => Tab::Buildings,
+        None => Tab::default(),
+    })
+}
 
 /// Baut die Welt zu `scenario`, das auf `registry` schon angewendet ist.
 ///

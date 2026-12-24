@@ -6,7 +6,7 @@
 //! Aufzeichnung ([`History`]). Auftragsstatus ([`job_cell`]) und
 //! Temperatur-Übergänge ([`temperature_crossings`]) rechnen ohne Welt.
 
-use crate::history::{History, variant_name};
+use crate::history::{History, SAMPLE_MINUTES, variant_name};
 use crate::views::{agent_name, day_clock, object_label, place_name, placed_object_keys};
 use city_content::{HEATING_TAG, Registry, UnitDef};
 use city_core::{AgentId, ObjectId, PlaceId, SimTime};
@@ -157,8 +157,10 @@ pub enum ChainKind {
     /// Alles um den Auftrag, von der Vergabe bis zum Storno.
     Order,
     Repair,
-    Cooling,
-    Warming,
+    /// Abkühlung auf die genannte Stufe.
+    Cooling(TempLevel),
+    /// Erwärmung auf die genannte Stufe.
+    Warming(TempLevel),
     /// Ereignis ohne eigene Art, unter seinem Namen.
     Other,
 }
@@ -531,6 +533,100 @@ pub fn temperature_series(history: &History, place: PlaceId, day: u64) -> Vec<(f
     )
 }
 
+/// Temperaturverlauf eines Raums an einem Spieltag mit allem, was die Kurve
+/// zum Zeichnen braucht.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TempChart {
+    pub points: Vec<TempPoint>,
+    /// Schwellen der Stufen „kalt“ und „kühl“, °C.
+    pub cold: f32,
+    pub cool: f32,
+    /// Senkrechte Achse, °C: 0 bis 25, in Fünferschritten erweitert, wenn ein
+    /// Wert nicht passt. So bleiben Tage und Räume vergleichbar.
+    pub range: (f32, f32),
+}
+
+/// Ein Messpunkt des Raums und die Außentemperatur dazu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TempPoint {
+    /// Seit Mitternacht.
+    pub minute: f32,
+    pub temp: f32,
+    pub level: TempLevel,
+    pub outside: f32,
+}
+
+impl TempChart {
+    /// Der Messpunkt, der `minute` am nächsten liegt; `None`, wenn dort nichts
+    /// aufgezeichnet ist.
+    pub fn nearest(&self, minute: f32) -> Option<&TempPoint> {
+        let distance = |p: &TempPoint| (p.minute - minute).abs();
+        let nearest = self
+            .points
+            .iter()
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+        (distance(nearest) <= SAMPLE_MINUTES as f32).then_some(nearest)
+    }
+}
+
+/// Verlauf von `room` am Spieltag `day`. Ohne Heizquelle in der Einheit
+/// (`heated`) hat kein Punkt eine Wertung.
+pub fn temp_chart(
+    sim: &SimWorld,
+    history: &History,
+    room: PlaceId,
+    heated: bool,
+    day: u64,
+) -> TempChart {
+    let comfort = &sim.world().resource::<ClimateRules>().0.comfort;
+    let (cold, cool) = (comfort.cold_below, comfort.cool_below);
+    // Beide Reihen liegen auf denselben Messzeiten.
+    let points: Vec<TempPoint> = temperature_series(history, room, day)
+        .into_iter()
+        .zip(outside_series(history, day))
+        .map(|((minute, temp), (_, outside))| TempPoint {
+            minute,
+            temp,
+            level: if heated {
+                temp_level(temp, cold, cool)
+            } else {
+                TempLevel::Unheated
+            },
+            outside,
+        })
+        .collect();
+    let values = points.iter().flat_map(|p| [p.temp, p.outside]);
+    let range = values.fold((0.0_f32, 25.0_f32), |(low, high), v| {
+        (
+            low.min((v / 5.0).floor() * 5.0),
+            high.max((v / 5.0).ceil() * 5.0),
+        )
+    });
+    TempChart {
+        points,
+        cold,
+        cool,
+        range,
+    }
+}
+
+/// Der kälteste Raum einer Einheit; bei Gleichstand der erste.
+pub fn coldest_room(unit: &UnitRow) -> Option<&RoomRow> {
+    let rooms = unit.rooms.iter();
+    rooms.min_by(|a, b| a.temp.total_cmp(&b.temp))
+}
+
+/// Dauer in den zwei größten Einheiten, z. B. „3 T 12 h“ oder „1 h 05 min“.
+pub fn age_text(ticks: u64) -> String {
+    let minutes = ticks / SimTime::TICKS_PER_MINUTE;
+    let (days, hours) = (minutes / 1440, minutes / 60 % 24);
+    match (days, hours) {
+        (0, 0) => format!("{minutes} min"),
+        (0, _) => format!("{hours} h {:02} min", minutes % 60),
+        _ => format!("{days} T {hours:02} h"),
+    }
+}
+
 /// Verlauf der Außentemperatur, wie [`temperature_series`].
 pub fn outside_series(history: &History, day: u64) -> Vec<(f32, f32)> {
     day_points(&history.climate.times, &history.climate.outside, day)
@@ -618,11 +714,13 @@ pub fn chain_rows(
 }
 
 fn crossing_text(crossing: Crossing, cold: f32, cool: f32) -> (ChainKind, String) {
+    use ChainKind::{Cooling, Warming};
+    use TempLevel::{Cold, Cool, Warm};
     match crossing {
-        Crossing::BelowCool => (ChainKind::Cooling, format!("unter {cool} °C")),
-        Crossing::BelowCold => (ChainKind::Cooling, format!("unter {cold} °C")),
-        Crossing::AboveCold => (ChainKind::Warming, format!("wieder über {cold} °C")),
-        Crossing::AboveCool => (ChainKind::Warming, format!("wieder über {cool} °C")),
+        Crossing::BelowCool => (Cooling(Cool), format!("unter {cool} °C")),
+        Crossing::BelowCold => (Cooling(Cold), format!("unter {cold} °C")),
+        Crossing::AboveCold => (Warming(Cool), format!("wieder über {cold} °C")),
+        Crossing::AboveCool => (Warming(Warm), format!("wieder über {cool} °C")),
     }
 }
 

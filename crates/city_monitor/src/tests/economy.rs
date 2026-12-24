@@ -445,3 +445,40 @@ fn rejected_bookings_are_listed_but_not_counted() {
     );
     assert_eq!((view.total, view.flows), (quiet.total, quiet.flows));
 }
+
+/// Was das Fenster über den Tabellen zeigt: Die Gruppen ergeben zusammen die
+/// Geldmenge, der größte Fluss füllt seinen Balken.
+#[test]
+fn groups_and_shares_match_the_tables() {
+    let registry = registry();
+    let (sim, history) = week(&registry);
+    for scope in [Scope::Day(7), Scope::Total] {
+        let mut view = economy_view(&sim, &registry, &history, scope);
+        let groups = view.groups();
+        let names: Vec<_> = groups.iter().map(|g| g.name).collect();
+        assert_eq!(names, ["Haushalte", "Betriebe", "Eigentümer"]);
+        assert_eq!(groups[0].accounts, view.households.len());
+        let sum = |read: fn(&GroupRow) -> Money| groups.iter().map(read).sum::<Money>();
+        assert_eq!(sum(|g| g.balance), view.total);
+        assert_eq!(sum(|g| g.change), view.total_change);
+        // Die Geldmenge ändert sich nur über die Grenze zur Außenwelt.
+        let [inflow, outflow] = [Direction::Inflow, Direction::Outflow].map(|d| view.flow_total(d));
+        assert_eq!(inflow - outflow, view.total_change);
+
+        let shares: Vec<f32> = view.flows.iter().map(|r| view.flow_share(r)).collect();
+        assert_eq!(shares.iter().copied().reduce(f32::max), Some(1.0));
+        assert!(shares.iter().all(|s| (0.0..=1.0).contains(s)), "{shares:?}");
+
+        view.other_accounts.push(AccountRow {
+            name: "person".into(),
+            balance: cents(7),
+            change: cents(-3),
+        });
+        let other = view.groups().pop().unwrap();
+        assert_eq!((other.name, other.accounts), ("übrige Konten", 1));
+        assert_eq!((other.balance, other.change), (cents(7), cents(-3)));
+    }
+    assert_eq!(signed(cents(1_250)), "+12,50 €");
+    assert_eq!(signed(cents(-1_250)), "-12,50 €");
+    assert_eq!(signed(Money::ZERO), "0,00 €");
+}

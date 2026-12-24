@@ -53,6 +53,83 @@ pub struct Conservation {
     pub gap: Money,
 }
 
+impl EconomyView {
+    /// Summe einer Richtung.
+    pub fn flow_total(&self, direction: Direction) -> Money {
+        let rows = self.flows.iter().filter(|r| r.direction == direction);
+        rows.map(|r| r.amount).sum()
+    }
+
+    /// Anteil am größten Fluss aller Richtungen, 0 bis 1, für die Balken.
+    pub fn flow_share(&self, row: &FlowRow) -> f32 {
+        let largest = self.flows.iter().map(|r| r.amount.cents()).max();
+        match largest {
+            Some(largest) if largest > 0 => {
+                (row.amount.cents().max(0) as f64 / largest as f64) as f32
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// Summen der Kontentabellen; zusammen die Geldmenge. Ohne „übrige
+    /// Konten“, solange es keine gibt.
+    pub fn groups(&self) -> Vec<GroupRow> {
+        fn group(
+            name: &'static str,
+            rows: impl ExactSizeIterator<Item = (Money, Money)>,
+        ) -> GroupRow {
+            let accounts = rows.len();
+            let (mut balance, mut change) = (Money::ZERO, Money::ZERO);
+            for (row_balance, row_change) in rows {
+                balance += row_balance;
+                change += row_change;
+            }
+            GroupRow {
+                name,
+                accounts,
+                balance,
+                change,
+            }
+        }
+        let mut groups = vec![
+            group(
+                "Haushalte",
+                self.households.iter().map(|r| (r.balance, r.change)),
+            ),
+            group(
+                "Betriebe",
+                self.businesses.iter().map(|r| (r.balance, r.change)),
+            ),
+            group(
+                "Eigentümer",
+                self.owners.iter().map(|r| (r.balance, r.change)),
+            ),
+        ];
+        if !self.other_accounts.is_empty() {
+            groups.push(group(
+                "übrige Konten",
+                self.other_accounts.iter().map(|r| (r.balance, r.change)),
+            ));
+        }
+        groups
+    }
+}
+
+/// Summe einer Kontentabelle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupRow {
+    pub name: &'static str,
+    pub accounts: usize,
+    pub balance: Money,
+    pub change: Money,
+}
+
+/// Betrag mit Vorzeichen, für Änderungen.
+pub fn signed(amount: Money) -> String {
+    let sign = if amount > Money::ZERO { "+" } else { "" };
+    format!("{sign}{amount}")
+}
+
 impl Conservation {
     pub fn ok(self) -> bool {
         self.gap == Money::ZERO
@@ -74,6 +151,15 @@ pub enum Direction {
     Inflow,
     Outflow,
     Internal,
+}
+
+impl Direction {
+    /// Spalten der Ansicht mit ihrer Überschrift.
+    pub const ALL: [(Direction, &'static str); 3] = [
+        (Direction::Inflow, "Zufluss von außen"),
+        (Direction::Outflow, "Abfluss nach außen"),
+        (Direction::Internal, "Intern"),
+    ];
 }
 
 /// Geldfluss einer Kategorie im Zeitraum.

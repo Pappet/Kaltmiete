@@ -346,6 +346,19 @@ fn warning_rows_sort_filter_and_count() {
     let flat = UnitRef::Unit(UnitKey("mini/c_flat_1".into()));
     assert_eq!(rows[0].unit, Some(flat));
     assert!(rows[1..].iter().all(|r| r.unit.is_none()));
+    // Ein Klick führt zum Objekt, zum lebenden Bewohner oder zum Geld.
+    let targets: Vec<_> = rows.iter().map(|r| jump_target(&sim, r)).collect();
+    assert_eq!(
+        targets,
+        [
+            Some(Jump::Unit(UnitRef::Unit(UnitKey("mini/c_flat_1".into())))),
+            Some(Jump::Agent(resident)),
+            Some(Jump::Economy),
+            Some(Jump::Economy),
+            None,
+            Some(Jump::Agent(resident)),
+        ]
+    );
     let counts = log.counts();
     assert_eq!((counts.active, counts.total), (3, 6));
     assert!(counts.money_broken);

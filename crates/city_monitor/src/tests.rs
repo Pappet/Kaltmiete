@@ -1,4 +1,6 @@
-use crate::buildings::{chain_rows, defect_rows, outside_series, temperature_series, unit_rows};
+use crate::buildings::{
+    chain_rows, defect_rows, outside_series, temp_chart, temperature_series, unit_rows,
+};
 use crate::economy::{Scope, economy_view};
 use crate::history::{FlowKind, History, SAMPLE_MINUTES, TaskBar};
 use crate::setup::build_world;
@@ -16,6 +18,7 @@ use std::path::PathBuf;
 
 mod buildings;
 mod economy;
+mod setup;
 mod warnings;
 
 fn registry() -> Registry {
@@ -291,6 +294,13 @@ fn monitor_does_not_change_the_simulation() {
         chain_rows(&watched, &registry, &history, Some(&units[0].key), 0..1);
         temperature_series(&history, units[0].rooms[0].place, end.day());
         outside_series(&history, end.day());
+        temp_chart(
+            &watched,
+            &history,
+            units[0].rooms[0].place,
+            units[0].heated,
+            end.day(),
+        );
         conditions(&watched, &history);
         warning_rows(&watched, &registry, &history.warnings, None);
         plain.run_until(end, true);

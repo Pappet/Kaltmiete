@@ -267,7 +267,7 @@ fn unheated_units_have_no_temperature_level() {
     assert!(
         chain(&flat.key)
             .iter()
-            .any(|r| r.kind == ChainKind::Cooling)
+            .any(|r| r.kind == ChainKind::Cooling(TempLevel::Cold))
     );
 }
 
@@ -323,9 +323,9 @@ fn chain_from_failure_to_warm_again() {
     let order = find(ChainKind::Order, "vergeben");
     let assigned = find(ChainKind::Order, "zugeteilt an");
     let underway = find(ChainKind::Order, "beginnt Auftrag");
-    let cold = find(ChainKind::Cooling, "unter 16 °C");
+    let cold = find(ChainKind::Cooling(TempLevel::Cold), "unter 16 °C");
     let repair = find(ChainKind::Repair, "repariert von");
-    let warm = find(ChainKind::Warming, "wieder über 18 °C");
+    let warm = find(ChainKind::Warming(TempLevel::Warm), "wieder über 18 °C");
     // Meldung und Auskühlung haben keine feste Reihenfolge zueinander.
     let work = [failure, report, order, assigned, underway, repair, warm];
     assert!(work.is_sorted_by(|a, b| a < b), "{work:?} {chain:#?}");
@@ -406,4 +406,57 @@ fn events_without_object_stay_in_the_full_chain() {
     let chain = |unit| chain_rows(&sim, &registry, &history, unit, 0..1);
     assert_eq!(chain(None), [unknown, known.clone()]);
     assert_eq!(chain(Some(&flat)), [known]);
+}
+
+/// Kurve eines Tages: Werte der Aufzeichnung mit ihrer Stufe, feste Achse, und
+/// der nächste Messpunkt zum Ablesen.
+#[test]
+fn temp_chart_follows_the_record() {
+    let (registry, mut sim) = broken_heating(1, None);
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, SimTime::at(1, 6, 0));
+    let rows = unit_rows(&sim, &registry);
+    let flat = row(&rows, "mini/c_flat_1");
+    let coldest = coldest_room(flat).unwrap();
+    assert_eq!(Some(coldest.temp), flat.coldest);
+    let room = coldest.place;
+
+    let first = temp_chart(&sim, &history, room, true, 0);
+    assert_eq!(first.points.len(), 24 * 60 / SAMPLE_MINUTES as usize + 1);
+    assert_eq!((first.cold, first.cool), (16.0, 18.0));
+    assert_eq!(first.range, (0.0, 25.0));
+    let series: Vec<(f32, f32)> = first.points.iter().map(|p| (p.minute, p.temp)).collect();
+    assert_eq!(series, temperature_series(&history, room, 0));
+    let outside: Vec<(f32, f32)> = first.points.iter().map(|p| (p.minute, p.outside)).collect();
+    assert_eq!(outside, outside_series(&history, 0));
+    assert_eq!(first.points[0].level, TempLevel::Warm);
+    assert_eq!(first.points.last().unwrap().level, TempLevel::Cold);
+
+    // Der laufende Tag endet jetzt; daneben ist nichts abzulesen.
+    let second = temp_chart(&sim, &history, room, true, 1);
+    assert_eq!(second.nearest(123.0).unwrap().minute, 120.0);
+    assert_eq!(second.nearest(369.0).unwrap().minute, 360.0);
+    assert_eq!(second.nearest(371.0), None);
+    let empty = temp_chart(&sim, &history, room, true, 5);
+    assert!(empty.points.is_empty() && empty.nearest(0.0).is_none());
+
+    let unheated = temp_chart(&sim, &history, room, false, 0);
+    let mut levels = unheated.points.iter().map(|p| p.level);
+    assert!(levels.all(|l| l == TempLevel::Unheated));
+
+    // Frost und Hitze erweitern die Achse.
+    history.climate.outside[3] = -7.5;
+    history.climate.outside[4] = 31.0;
+    let wide = temp_chart(&sim, &history, room, true, 0);
+    assert_eq!(wide.range, (-10.0, 35.0));
+}
+
+#[test]
+fn age_as_text() {
+    let minutes = |m: u64| age_text(m * SimTime::TICKS_PER_MINUTE);
+    assert_eq!(minutes(0), "0 min");
+    assert_eq!(minutes(59), "59 min");
+    assert_eq!(minutes(65), "1 h 05 min");
+    assert_eq!(minutes(24 * 60), "1 T 00 h");
+    assert_eq!(minutes(4 * 24 * 60 + 12 * 60 + 59), "4 T 12 h");
 }

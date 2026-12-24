@@ -350,6 +350,27 @@ pub struct WarningRow {
     pub unit: Option<UnitRef>,
 }
 
+/// Wohin ein Klick auf eine Warnung führt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Jump {
+    Agent(AgentId),
+    Unit(UnitRef),
+    Economy,
+}
+
+/// Sprungziel einer Warnung; `None` für einen weggezogenen Bewohner und ein
+/// Objekt ohne Einheit.
+pub fn jump_target(sim: &SimWorld, row: &WarningRow) -> Option<Jump> {
+    match &row.subject {
+        Subject::Agent(id) => {
+            let agents = &sim.world().resource::<AgentIndex>().0;
+            agents.contains_key(id).then_some(Jump::Agent(*id))
+        }
+        Subject::Object(_) => row.unit.clone().map(Jump::Unit),
+        Subject::Account(_) | Subject::District => Some(Jump::Economy),
+    }
+}
+
 /// Warnungen einer Art oder alle: aktive zuerst (älteste oben), dann
 /// vergangene (zuletzt beendete oben).
 pub fn warning_rows(
