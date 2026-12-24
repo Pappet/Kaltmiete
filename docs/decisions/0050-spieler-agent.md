@@ -150,7 +150,7 @@ ohne laufenden Task (`city_sim::player::shop`).
   die Höchstdauer des Tasks (45 Minuten) endet.
 - **Untätig:** Wer in der Schlange 30 Echtsekunden bei 1× nichts wählt, sich nicht
   bewegt und sich nicht umsieht, verliert den Platz. Gerechnet wird in Ticks, der
-  Wert folgt `TimeScale::X1`. Das Warten auf Mitakteure endet wie bisher mit
+  Wert folgt `TimeScale::X1` (900 Ticks). Das Warten auf Mitakteure endet wie bisher mit
   dessen Frist.
 
 Unbezahlte Ware geht **genau einmal** zurück, sobald eines davon eintritt:

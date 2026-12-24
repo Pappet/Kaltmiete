@@ -192,6 +192,7 @@ scenarios! {
     mini_7_tage: "mini_7_tage.ron", 47, true;
     spieler_8_tage: "spieler_8_tage.ron", 97, true;
     ohne_geld_14_tage: "ohne_geld_14_tage.ron", 97, true;
+    wasserhahn_baeckerei: "wasserhahn_baeckerei.ron", 47, true;
 }
 
 /// Lagen, in denen ein Stand etwas Besonderes trägt.

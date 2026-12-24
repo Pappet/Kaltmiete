@@ -1,7 +1,7 @@
 //! Pose einer Kapsel aus einem [`Body`]: dem eines Agenten in LOD 0 (Issue #119)
 //! oder dem am Slot, den ein Ruhender in LOD 2 bekäme.
 //!
-//! Die Simulation kennt die Lage nur zu ganzen Ticks (24 je Echtsekunde bei
+//! Die Simulation kennt die Lage nur zu ganzen Ticks (30 je Echtsekunde bei
 //! 1×); hier wird der Weg zur gebrochenen Zeit des Frames ausgewertet. Nur
 //! Ansicht, deshalb mit Gleitkomma und Winkeln.
 

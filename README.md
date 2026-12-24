@@ -119,11 +119,12 @@ Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
 | `maengel_7_tage` | 7 | Drei Ausfälle ab Start (Hahn, Bett, Heizung), Meldung, Auftrag, Reparatur, `RepairTime(72)` (#54, Notiz 0028) | ja, mit Determinismus-Prüfung |
 | `maengel_14_tage` | 14 | Ausfälle aus Verschleiß und Würfen bei abgenutzten Startwerten, mindestens ein Auftrag je Seed (#54) | ja, mit Determinismus-Prüfung |
 | `heizung_reparatur` | 2 | Heizung ab Start kaputt, Eigentümer „gewissenhaft“, `RepairTime(24)` (#54) | ja |
+| `wasserhahn_baeckerei` | 4 | Hahn im Personalraum der Bäckerei ab Start kaputt: Der Handwerker kommt nach der Reparatur wieder hinaus (#189) | Release-Test `maengel`, Seeds 1–12 |
 | `lod0_3_tage` | 3 | Der Fokus zieht jede halbe Stunde weiter, durch alle Häuser und Außenorte: Kein Körper geht durch Wände, springt oder kommt viel zu spät, und an jedem Tag gehen genug (`NoStuckBodies`); kein Ziel ist unerreichbar (`NoUnreachable`). Nur mit `--nav grid`. Versetzte Ziele (`lod0_versetzt`) nennt der Report nur, rot macht sie der Release-Test (#121, Notiz 0042) | ja, mit Determinismus-Prüfung; Release-Test `lod0_3_tage`, Seeds 1–3 |
 | `baeckerei_ohne_personal` | 2 | Absichtlich kaputt: Die Bäckerei öffnet nicht, der Runner meldet den Verstoß lesbar und endet mit Exit-Code 1 (#14) | Unit-Test |
 
-Die drei Mängel-Szenarien prüft zusätzlich der Release-Test `maengel` auf den
-Seeds 1–3 (`cargo test --release -p city_headless --test maengel`).
+Die drei Mängel-Szenarien aus #54 prüft zusätzlich der Release-Test `maengel` auf
+den Seeds 1–3 (`cargo test --release -p city_headless --test maengel`).
 Abgenutzte Startwerte stehen nur in `maengel_14_tage`; `mini_7_tage` bleibt
 die Grundlinie für Messungen über die Seeds 1–36.
 
