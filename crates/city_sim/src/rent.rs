@@ -412,12 +412,6 @@ pub enum RentEventKind {
         arrears: Money,
         eviction_at: SimTime,
     },
-    /// Kündigung durch den Mieter bei `satisfaction_milli` Tausendstelpunkten.
-    /// Kommt anders als die übrigen Ereignisse zwischen 04:00 und 05:15.
-    NoticeByTenant {
-        satisfaction_milli: u32,
-        moves_out_at: SimTime,
-    },
     /// Rückstand vor der Kündigung beglichen, der Mahnvorgang ist beendet.
     Settled,
     /// Der Eigentümer konnte die Nebenkosten nicht abführen.
@@ -435,6 +429,12 @@ pub enum RentEventKind {
         from_deposit: Money,
         refund: Money,
         written_off: Money,
+    },
+    /// Kündigung durch den Mieter bei `satisfaction_milli` Tausendstelpunkten.
+    /// Kommt anders als die übrigen Ereignisse zwischen 04:00 und 05:15.
+    NoticeByTenant {
+        satisfaction_milli: u32,
+        moves_out_at: SimTime,
     },
 }
 
