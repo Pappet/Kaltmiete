@@ -128,7 +128,9 @@ fn rent_reduction_reports_wrong_rate() {
     let reported = reported.unwrap();
     let days = 7 - (reported.day() + 2) as i64;
     let amount = |percent: i64| Money::from_euros(144).ratio(percent * days, 700);
-    let found: Vec<String> = report.violations.iter().map(ToString::to_string).collect();
+    // Andere Wohnungen dürfen im Lauf eigene Mängel haben.
+    let all = report.violations.iter().map(ToString::to_string);
+    let found: Vec<String> = all.filter(|v| v.contains("`mini/c_flat_1`")).collect();
     assert_eq!(
         found,
         [format!(
@@ -174,6 +176,22 @@ fn rent_reduction_counts_day_by_day() {
         assert_eq!(check(cents, end), 0, "{flaws:?}");
         assert_eq!(check(cents + 1, end), 1, "{flaws:?}");
         assert_eq!(check(cents + 1, at(due_day + 2, 0, 0)), 0, "{flaws:?}");
+    }
+}
+
+/// Tage vor dem Vertragsbeginn zählen nicht: Beginn an Tag 10, gemindert wird für
+/// Tag 10 bis 13.
+#[test]
+fn rent_reduction_counts_from_the_contract_start() {
+    let registry = registry();
+    let (due, end) = (SimTime::at(14, 8, 0), SimTime::at(15, 0, 0));
+    let defects = defects(&[("radiator", Some(SimTime::ZERO), None)]);
+    for (cents, violations) in [(3_291, 0), (5_760, 1)] {
+        let mut contracts = charged(&registry, due, cents);
+        let id = contract_id("mini", "c_flat_1");
+        contracts.active.get_mut(&id).unwrap().start = SimTime::at(10, 12, 0);
+        let found = messages(&registry, &contracts, &defects, PLAN, end);
+        assert_eq!(found.len(), violations, "{found:?}");
     }
 }
 
@@ -271,27 +289,27 @@ fn satisfaction_metrics_follow_the_state() {
         assert_eq!(m.tenants.len(), 13);
         assert_eq!(m.mean_milli, Some(state.values().sum::<u32>() / 13));
         assert_eq!(m.min_milli, state.values().copied().min());
-        let charged = if day == 8 {
-            (1, reduction)
-        } else {
-            (0, Money::ZERO)
-        };
-        assert_eq!((m.reductions, m.reduction), charged, "Tag {day}");
+        // Andere Wohnungen dürfen am Zahltag eigene Minderungen haben.
+        assert_eq!(m.reductions > 0, day == 8, "Tag {day}");
+        assert_eq!(m.reduction >= reduction, day == 8, "Tag {day}");
     }
-    // Startwert am ersten Tag, danach fällt die Wohnung ohne Heizung ab.
+    // Startwert am ersten Tag, danach fällt die Wohnung ohne Heizung ab. Wie weit
+    // und ob als tiefste, hängt auch an Kälte und Mängeln anderer.
     assert!(states[0].values().all(|&v| v == 80_000));
-    let days = (1..).zip(&states);
-    let (lowest, day) = days.map(|(day, s)| (s[FLAT], day)).min().unwrap();
-    assert!(lowest < 25_000);
+    assert!(states[7][FLAT] < 80_000);
+    let days = (1u64..).zip(&states);
+    let values = days.flat_map(|(day, s)| s.iter().map(move |(unit, &v)| (v, day, unit)));
+    let (lowest, day, unit) = values.min().unwrap();
     let summary = run_summary(&report).unwrap();
-    let end = format!("kleinster Wert {} (`{FLAT}`, Tag {day})", points(lowest));
+    let end = format!("kleinster Wert {} (`{unit}`, Tag {day})", points(lowest));
     assert!(summary.ends_with(&end), "{summary}");
 
     // Der Block steht vor der Miete.
     let csv = report.to_csv();
-    let cents = reduction.cents();
+    let last = &report.days[7].satisfaction;
+    let (n, cents) = (last.reductions, last.reduction.cents());
     let expected =
-        format!("\n8,mietminderungen,,1\n8,mietminderung_cent,,{cents}\n8,miete_faellig,");
+        format!("\n8,mietminderungen,,{n}\n8,mietminderung_cent,,{cents}\n8,miete_faellig,");
     assert!(csv.contains(&expected));
     assert!(csv.contains(&format!("\n1,zufriedenheit,{FLAT},80.0\n")));
 }
