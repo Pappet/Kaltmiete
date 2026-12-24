@@ -87,6 +87,7 @@ fn table() -> Vec<Entry> {
             household::EligibilityRules, household::ChoreRules, household::ShelterNeeds,
             business::BusinessRules,
             maintenance::WearCatalog, maintenance::MaintenanceRules, rent::RentRules,
+            satisfaction::RequiredObjects,
         }
         Omitted {
             ai::DecisionLog, ai::DecisionLogging,

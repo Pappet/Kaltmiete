@@ -179,6 +179,10 @@ impl SimWorld {
         world.insert_resource(Contracts::default());
         world.insert_resource(RentRules::from_registry(registry));
         world.insert_resource(RentEvents::default());
+        // Pflichtobjekte der Mietminderung (Issue #56), abgeleitet.
+        world.insert_resource(crate::satisfaction::RequiredObjects::from_registry(
+            registry,
+        ));
         world.insert_resource(NeedRates(
             registry
                 .needs

@@ -47,6 +47,7 @@ pub mod population;
 pub mod queues;
 pub mod rent;
 pub mod reservations;
+pub mod satisfaction;
 pub mod save;
 pub mod scheduler;
 pub mod tasks;
