@@ -124,6 +124,10 @@ Kündigung. Repariert wird 32,2 bis 33,1 Stunden nach der Meldung.
 Auf Seed 8 war es am zweiten Tag länger kühl (121 Minuten je Kopf), deshalb fällt der Wert
 noch einmal.
 
+Das ist kein Einzelfall: Von den Seeds 13–24 fallen auch 13 (65,3) und 16 (65,5) erst an Tag 2 auf ihr
+Minimum, die übrigen zehn an Tag 1 auf 68,0. Auch dort sind alle Erwartungen erfüllt, ohne Minderung
+und ohne Auszug.
+
 **Andere Mängel in `c_flat_1`, nie repariert**, 28 Tage, Seeds 1–3, je Mangel überall gleich:
 
 | Mangel | Wert | Folge |
@@ -215,10 +219,22 @@ Messaufruf oben:
 2. Verstöße gegen `CriticalNeeds` (Energie, Hunger) und `ShiftAttendance`;
 3. Rückstand und Mahnstufe in `c_flat_1` beim Auszug;
 4. Reparaturdauer in `behobener_mangel`, wenn der Handwerker krank wird: `RepairTime(72)`, Minimum
-   (heute 68,0, auf Seed 8 64,7), Minderung (heute 0);
+   (heute je nach Seed 64,7 bis 68,0), Minderung (heute 0);
 5. die Läufe ohne Minderung aus der Tabelle oben, dazu `heizungsausfall`: Ein kranker Handwerker
    kann eine Reparatur über zwei Kalendertage schieben;
-6. die festen Beträge in `zahlungsunfaehig.rs`, falls `a_flat_4` einen zählenden Mangel bekommt.
+6. die festen Beträge in `zahlungsunfaehig.rs`, falls `a_flat_4` einen zählenden Mangel bekommt;
+7. `standard_quarter_stays_at_or_above_the_start` (Release-Test `zufriedenheit`): verlangt für alle
+   13 Wohnungen über 28 Tage mindestens 80. Ein einziger Mangel, der wegen eines kranken
+   Handwerkers liegen bleibt, genügt für Rot, ohne dass eine Regel verletzt ist;
+8. Läufe mit verkürzten Fristen: `notice_fast_path_matches_full_run`, `tenant_notice_survives` und
+   `notices_and_move_outs_are_counted_on_their_day`. Neuer Zustand je Bewohner muss beim
+   Auszug mit verschwinden;
+9. `satisfaction_fast_path_matches_full_run` verlangt echte Kälte (`cool_seen > 0`), `rent_long_run`
+   genau eine Kündigung, nämlich die des Vermieters.
+
+`repaired_flaw_keeps_the_tenant` verlangt nur für die Heizung aus dem Szenario, dass sie am Ende heil
+ist. Spätere Verschleißmängel der Wohnung dürfen am Laufende offen sein, höchstens 72 Stunden:
+Das prüft `RepairTime`.
 
 Wird etwas rot: erst die Ursache klären, keine Grenze lockern.
 
@@ -229,7 +245,8 @@ Wird etwas rot: erst die Ursache klären, keine Grenze lockern.
   an der Formel ist dafür nichts zu ändern.
 - **Hahn und Herd landen nur 2,8 Punkte unter der Schwelle.** Jeder neue Teilfaktor (Sauberkeit, Miete,
   Lärm in M5) hebt das Ziel an, dann ist neu zu kalibrieren. Der Validator warnt, wenn ein
-  einzelner Mangel nicht mehr genügt.
+  einzelner Mangel nicht mehr genügt, zählt aber nur die Temperatur als Rest. Ein neuer
+  Faktor muss dort mit in die Rechnung, sonst schweigt die Warnung gerade dann.
 - **Vertrag des Spielers (4.x):** Bekommt er einen über `open_contract`, würde er bewertet, und nach
   sieben Tagen unter 25 würde für ihn gekündigt; `move_out` entfernte ihn wie jeden. Empfehlung:
   bewerten und mindern ja, selbsttätig kündigen nein.
