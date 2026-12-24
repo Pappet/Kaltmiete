@@ -161,8 +161,12 @@ Alle vier sind **vorläufig**, siehe Fragen.
    (Peter, 2026-12-22):** Ja, wer nach dem Abbruch nichts zu tun hat, geht nach rund
    2 s zu seinem Platz. Das ändert die Festlegung aus 0037, dass er stehen bleibt.
    Umgesetzt wie oben: spätestens nach 48 Ticks, rechnerisch im Mittel nach 24
-   (gemessen im Median 1,4 s bei 1:12, unten). Ungestört steht er dort genau 1 Tick, weil er sofort eine
-   neue Aufgabe bekommt.
+   (gemessen im Median 33, unten). Ungestört steht er dort genau 1 Tick, weil er
+   sofort eine neue Aufgabe bekommt.
+   **Abweichung seit 1:15 (Notiz 0038), vorläufig, Frage an Peter:** 48 Ticks waren
+   bei 1:12 die festgelegten 2 s, jetzt sind es höchstens 1,6 s, im Mittel 0,8 s.
+   Bleiben 48 Ticks, oder sollen es 60 sein, also wieder 2 s? Umgesetzt sind 48.
+   Empfehlung: so lassen; 60 änderten die Hashes mit LOD 0 und alte Aufnahmen.
 2. **Sollen Untätige einander ausweichen?** Vorläufig ja, mit 0,6 m und nur in LOD 0.
    Beim Abstufen springt die Figur dafür bis zu 1 m. Empfehlung: so lassen.
 3. **Entfallen Wächter und Abbruch aus LOD 0?** **Festgelegt (Peter, 2026-12-23):**
@@ -211,7 +215,7 @@ vor und nach dem Heimgehen:
 | Lauf | Fälle | davon länger als 1 Tick | Median davon | längster | Heimwege |
 | --- | --- | --- | --- | --- | --- |
 | ungestört, 36 Läufe, vorher und nachher gleich | 36 auf 23 Seeds | 0 | – | 1 Tick | 0 |
-| Läden gesperrt, 36 Läufe, vorher | 82 | 34 in 22 Läufen | 6 361 Ticks (4,4 min bei 1×) | 18 241 Ticks (12,7 min bei 1×, 2,5 Spielstunden) | – |
+| Läden gesperrt, 36 Läufe, vorher | 82 | 34 in 22 Läufen | 6 361 Ticks (4,4 min bei 1:12) | 18 241 Ticks (12,7 min bei 1:12, 2,5 Spielstunden) | – |
 | Läden gesperrt, 36 Läufe, nachher | 82 | 34 in 22 Läufen | 33 Ticks (1,4 s) | 48 Ticks (2 s) | 34 |
 
 „Gesperrt“ heißt: Bäckerei, Backstube und Kiosk gehen alle 5 Spielminuten auf und zu,
