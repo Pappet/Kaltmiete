@@ -2481,7 +2481,7 @@ fn goods_abort_reasons() {
     assert_eq!(AbortReason::OrderCancelled.hash_tag(), 11);
     assert_eq!(AbortReason::OrderCancelled.as_str(), "Auftrag storniert");
     assert!(!AbortReason::OrderCancelled.penalizes(&phase));
-    assert_eq!(AbortReason::PlayerAborted.hash_tag(), 12);
+    assert_eq!(AbortReason::PlayerAborted.hash_tag(), 13);
     assert!(!AbortReason::PlayerAborted.penalizes(&phase));
 }
 

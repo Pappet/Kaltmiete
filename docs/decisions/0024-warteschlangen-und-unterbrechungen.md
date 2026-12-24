@@ -281,6 +281,8 @@ Die CSV-Zeilen `warten_mittel_min`, `warten_max_min`, `ungeduld` und
 - **Rufende Arbeit abbrechen, wenn sich die Schlange leert**, während das
   Personal unterwegs ist. Verworfen: Das wäre ein weiterer Abbruchpfad auf
   fremde Initiative. Das Warten am Slot begrenzt `partner_wait`.
+  *Nachtrag:* neu bewertet und umgesetzt in Notiz 0052 (#99); mit zwei
+  Theken kam der Fall in 28 von 36 Läufen vor.
 - **Ruf bei Schichtbeginn ohne Ortswechsel.** Verschoben auf 2.5: Das braucht
   ein zeitgesteuertes Ereignis.
   *Nachtrag:* umgesetzt in Notiz 0026 (#51) als Fahrplan-Term je
@@ -335,6 +337,7 @@ Die CSV-Zeilen `warten_mittel_min`, `warten_max_min`, `ungeduld` und
   der Ruf angenommen wurde, wartet das Personal bis zu `partner_wait` am
   Staff-Slot und bricht dann mit „Mitakteur fehlt“ ab. Der Malus wirkt nicht
   auf Rufe, weil der Ereignis-Kandidat ihn nicht trägt.
+  *Nachtrag:* Seit Notiz 0052 (#99) kehrt es sofort um.
 - **Neue Wege, die Objekt-Flags ändern,** brauchen `touch_object`. Heute
   ändern Flags nur Abschlusseffekte (mit Freigabe und `touch`) und der
   Testhaken. Eine künftige Abnutzung, die Objekte kaputt macht, muss den Haken
