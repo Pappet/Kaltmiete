@@ -1,0 +1,31 @@
+# Zimmertür (props/building/door_interior.glb)
+# Kaltmiete Basic Asset – Schlichtes, glattes Türblatt (0,90×0,04×2,05 m exakt), Boden bei z = 0.
+# Nur Türblatt ohne Rahmen, mittig um x = 0. Klinken ragen beidseitig über die Tiefe hinaus.
+# Ausrichtung: -Y ist Vorderseite (+Z in glTF); bei Blick von vorn sitzt die Klinke rechts (+X).
+
+w = 0.90
+d = 0.04
+h = 2.05
+
+# Schlichtes glattes Türblatt mit minimaler Kantenfase
+door_leaf = box(w, d, h, z0=0)
+  | mat("door_white", color=(0.88, 0.87, 0.84), roughness=0.50)
+
+# Moderne Rosetten-Garnitur in Chrom rechts (+X)
+hx = 0.375
+hz = 1.03
+
+def handle_side(sign) = union([
+    # Drückerrosette
+    cyl(0.026, 0.008, segs=16, axis=y, at=(hx, sign * (d/2 + 0.003), hz)),
+    # Schlüsselrosette
+    cyl(0.024, 0.008, segs=16, axis=y, at=(hx, sign * (d/2 + 0.003), hz - 0.072)),
+    # Hals
+    cyl(0.010, 0.044, segs=12, axis=y, at=(hx, sign * (d/2 + 0.024), hz)),
+    # Drücker zeigt nach innen (-X)
+    box(0.118, 0.018, 0.016, at=(hx - 0.052, sign * (d/2 + 0.048), hz)) | bevel(all, 0.005, segs=1),
+])
+
+hardware = union([handle_side(-1), handle_side(1)])
+  | smooth(35)
+  | mat("chrome", color=(0.82, 0.84, 0.86), metallic=0.92, roughness=0.18)

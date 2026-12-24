@@ -1,0 +1,40 @@
+# Schlüsselbund, liegend (props/clutter/key_ring.glb)
+# Kaltmiete Basic Asset – Liegender Schlüsselbund (0,06×0,10×0,01 m), Boden bei z = 0.
+# Ausrichtung: -Y ist Vorderseite (Schlüsselbärte zeigen nach vorn).
+
+# Metallring hinten (+Y), flach liegend
+_ring = torus(0.015, 0.0026, segs=16, rings=8) | move(0, 0.032, 0.0026)
+
+# Hilfsfunktion für einen einfachen Schlüssel in der XY-Ebene (Griff bei y=0, Bart Richtung -Y)
+def flat_key(len, blade_w, head_r) = union([
+    # Schlüsselkopf (flacher Ring)
+    cyl(head_r, 0.0026, segs=12, z0=0)
+      | cut(cyl(0.0032, 0.006, segs=8, z0=-0.002, at=(0, head_r * 0.32, 0))),
+    # Schaft
+    box(blade_w, len, 0.0024, z0=0) | move(0, -head_r - len/2 + 0.004, 0),
+    # Zwei einfache Bartzacken
+    box(blade_w * 1.1, 0.007, 0.0024, z0=0) | move(blade_w * 0.9, -head_r - len + 0.014, 0),
+    box(blade_w * 0.9, 0.005, 0.0024, z0=0) | move(blade_w * 0.8, -head_r - len + 0.006, 0),
+])
+
+# Silberner Schlüssel links-vorn + Metallring
+_key_silver = flat_key(0.050, 0.007, 0.011)
+  | rot(0, 0, -14)
+  | move(-0.007, 0.018, 0.0005)
+
+steel_parts = union([_ring, _key_silver])
+  | smooth(30)
+  | mat("steel_key", color=(0.76, 0.78, 0.80), metallic=0.90, roughness=0.24)
+
+# Zwei Messingschlüssel schmal aufgefächert daneben (Gesamtbreite ~0,06 m, Länge ~0,10 m)
+_key_brass_1 = flat_key(0.056, 0.008, 0.012)
+  | rot(0, 0, 2)
+  | move(0.000, 0.016, 0.0028)
+
+_key_brass_2 = flat_key(0.044, 0.007, 0.010)
+  | rot(0, 0, 18)
+  | move(0.008, 0.019, 0.0048)
+
+brass_parts = union([_key_brass_1, _key_brass_2])
+  | smooth(30)
+  | mat("brass_key", color=(0.78, 0.62, 0.30), metallic=0.86, roughness=0.28)
