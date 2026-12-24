@@ -24,8 +24,9 @@
 //! Kanten, solange die Normale dort innerhalb des Hanglimits liegt; rechnerisch
 //! sind das 88 mm. Drückt man dagegen, hebt das Auflösen des Eindringens die
 //! Kapsel um einige Millimeter, und die Suche nach unten trifft die Kante statt
-//! den Boden: Der Spieler gilt dann kurz als „in der Luft“ und kommt gerade bis
-//! knapp 100 mm, schräg bis 115 mm hinauf.
+//! den Boden: Der Spieler gilt dann kurz als „in der Luft“. Bis 85 mm kommt er
+//! immer hinauf, darüber hängt es davon ab, wie seine Schritte zur Kante liegen,
+//! und über 100 mm nie.
 //!
 //! **Fugen:** An der Fuge zweier bündiger Wandteile meldet Avian die Kante des
 //! Nachbarteils als eigene, schräge Fläche. Zusammen mit der Wand ergäbe das ein
@@ -39,6 +40,14 @@
 //! auf dem *Boden*, nicht senkrecht in der Welt. Unter der Treppe streift der
 //! Kopf die Unterkante des Laufs darüber. Stünde die Wand dort lotrecht, führte
 //! der Weg auf der Rampe weiter in die Kante hinein, und man säße fest.
+//!
+//! **Anliegende Wände:** Avian sucht je Schritt nur um die Haut weiter, als der Weg
+//! lang ist. Trifft der Weg eine Wand schräg, reicht das nicht: Wer schon anliegt,
+//! wird erst ab einem gewissen Tempo gebremst, in einer Ecke von 40° ab 1,2 m/s.
+//! [`walk_step`] nimmt deshalb vor dem Gleiten heraus, was in anliegende Wände geht.
+//! Zwei Wände, die sich fast gegenüberstehen, sind dabei ein Gang und keine Ecke
+//! (`GAP_DEGREES`), sonst hielte der Eingang eines Gangs, der genau so breit ist
+//! wie der Spieler.
 //!
 //! Von [`MoveHitData`](avian3d::prelude::MoveHitData) zählt nur `distance`:
 //! `collision_distance` enthält in Avian 0.8.0 die Suchlänge statt des Abstands.
@@ -62,6 +71,14 @@ const LANDING_REACH: f32 = 0.02;
 /// zählen nicht. Avian sucht Kontakte bis zur doppelten Haut; an einer Fuge
 /// steht die Normale dann höchstens acos(0,30 / 0,31) = 14,6° schief.
 const SEAM_DEGREES: f32 = 15.5;
+/// So weit über die Haut hinaus gilt eine Wand als anliegend (Meter).
+const TOUCH: f32 = 0.001;
+/// Stehen sich zwei anliegende Wände bis auf diesen Winkel gegenüber, sind sie ein
+/// Gang und keine Ecke. Am Eingang eines Gangs, der genau so breit ist wie der
+/// Spieler, stehen die Kanten höchstens 2 · acos(0,3 / 0,301) = 9,4° schief.
+const GAP_DEGREES: f32 = 10.0;
+/// Kürzere Wege als dieser zählen nicht als Steckenbleiben (Meter).
+const STUCK_WAY: f32 = 0.001;
 
 /// Kennwerte des Gehens. `Default` sind die Werte des Spiels.
 #[derive(Clone, Debug, PartialEq)]
@@ -147,7 +164,8 @@ pub struct WalkInput {
 pub struct WalkReport {
     /// Steht am Ende des Schritts auf begehbarem Boden.
     pub grounded: bool,
-    /// Zahl der Flächen, die das Gleiten gelenkt haben.
+    /// Zahl der Treffer, die den Weg gelenkt haben. Dieselbe Fläche kann mehrfach
+    /// zählen: als anliegende Wand und in jedem Durchlauf des Gleitens.
     pub hits: u32,
     /// Aus der Welt gefallen und auf [`WalkState::last_safe`] zurückgesetzt.
     pub reset: bool,
@@ -185,6 +203,110 @@ fn surface_speed(slid: Vec3) -> Vec3 {
     flat.normalize() * slid.length()
 }
 
+/// Wie eine zu steile Fläche am Boden wirkt: als Wand senkrecht auf dem Boden.
+/// Eine schräge Unterseite drückt so nicht hinein, eine Kante hebt nicht an. Quer
+/// zur Bodennormalen, nicht quer zu Y: Auf einer Rampe steigt der Weg, und eine
+/// nur senkrechte Wand ließe ihn weiter in eine schräge Kante laufen. Flächen
+/// fast parallel zum Boden bleiben, wie sie sind.
+fn as_wall(normal: Dir3, ground: Dir3) -> Dir3 {
+    let wall = normal.reject_from_normalized(*ground);
+    if wall.length() > WALL_MIN_FLAT {
+        Dir3::new(wall).unwrap_or(normal)
+    } else {
+        normal
+    }
+}
+
+/// Weichen zwei Normalen so wenig ab, dass sie an einer Fuge dieselbe Fläche sind?
+fn same_face(a: Dir3, b: Dir3) -> bool {
+    a.dot(*b) >= SEAM_DEGREES.to_radians().cos()
+}
+
+/// Nimmt aus dem Tempo `wanted` heraus, was in Wände geht, an denen ein Stehender
+/// schon anliegt, und zählt sie.
+///
+/// Avian sucht nur um die Haut weiter, als der Weg lang ist. Eine Wand, an der
+/// man schräg anliegt, sieht es deshalb erst ab einem gewissen Tempo; bis dahin
+/// wüchse das Tempo in die Wand hinein.
+fn slide_along_touching(
+    mas: &MoveAndSlide,
+    shape: &Collider,
+    center: Vec3,
+    wanted: Vec3,
+    ground: Dir3,
+    secs: f32,
+    cfg: &WalkConfig,
+) -> (Vec3, u32) {
+    // Lücke bis zur Haut und Normale.
+    let mut touched: Vec<(f32, Dir3)> = Vec::new();
+    mas.intersections(
+        shape,
+        center,
+        Quat::IDENTITY,
+        cfg.skin + TOUCH,
+        &SpatialQueryFilter::default(),
+        |_, contact, normal| {
+            if normal.y < cfg.max_slope_cos && !same_face(normal, ground) {
+                touched.push(((-contact.penetration - cfg.skin).max(0.0), normal));
+            }
+            true
+        },
+    );
+    // Fugen: Neben der nächsten Wand zählen Flächen nicht, die fast so stehen.
+    let Some(&nearest) = touched.iter().min_by(|a, b| a.0.total_cmp(&b.0)) else {
+        return (wanted, 0);
+    };
+    touched.retain(|wall| *wall == nearest || !same_face(wall.1, nearest.1));
+
+    let walls: Vec<Dir3> = touched.iter().map(|w| as_wall(w.1, ground)).collect();
+    // Gang: Die Kanten am Eingang drücken beide etwas zurück und hielten wie ein V.
+    // Genau gegenüber gestellt, lassen sie den Weg hinein frei.
+    let straight = |wall: Dir3| {
+        let facing = |other: &&Dir3| wall.dot(***other) <= -GAP_DEGREES.to_radians().cos();
+        let other = walls.iter().find(facing);
+        other.map_or(wall, |o| Dir3::new(*wall - **o).unwrap_or(wall))
+    };
+    let mut planes = vec![ground];
+    planes.extend(walls.iter().map(|wall| straight(*wall)));
+    let hits = planes[1..].iter().filter(|p| p.dot(wanted) < 0.0).count();
+    if hits == 0 {
+        return (wanted, 0);
+    }
+    let along = MoveAndSlide::project_velocity(wanted, &planes);
+    // Vom Rest so viel, wie die Lücken noch lassen: Ohne ihn bliebe eine Lücke
+    // offen, in der der Fuß langsam wandert.
+    let rest = wanted - along;
+    let share = touched
+        .iter()
+        .map(|(gap, normal)| (*gap, -normal.dot(rest) * secs))
+        .filter(|(_, closing)| *closing > 0.0)
+        .map(|(gap, closing)| gap / closing)
+        .fold(1.0, f32::min);
+    (along + rest * share, hits as u32)
+}
+
+/// So viel zu tief steht die Kapsel im begehbaren Boden, senkrecht gemessen. Die
+/// Suche nach unten trifft gedrehte Flächen nur auf 1 bis 2 mm genau. Bliebe der
+/// Fuß in der Haut, schöbe ihn der nächste Schritt quer zur Schräge heraus, also
+/// hangabwärts.
+fn sunk_into_floor(mas: &MoveAndSlide, shape: &Collider, center: Vec3, cfg: &WalkConfig) -> f32 {
+    let mut sunk = 0.0_f32;
+    mas.intersections(
+        shape,
+        center,
+        Quat::IDENTITY,
+        cfg.skin,
+        &SpatialQueryFilter::default(),
+        |_, contact, normal| {
+            if normal.y >= cfg.max_slope_cos {
+                sunk = sunk.max((contact.penetration + cfg.skin) / normal.y);
+            }
+            true
+        },
+    );
+    sunk
+}
+
 /// Ein Schritt von `dt`. `shape` ist [`player_shape`].
 ///
 /// Ohne Eingabe und Tempo bleibt ein Stehender ohne Abfrage genau, wo er ist –
@@ -211,13 +333,14 @@ pub fn walk_step(
         Vec3::ZERO
     };
     let target = wish * speed;
-    let flat = state
-        .velocity
-        .with_y(0.0)
-        .move_towards(target, cfg.accel * secs);
+    let flat = state.velocity.with_y(0.0);
     let before = state.ground;
+    // Am Boden auf der Fläche: Im Grundriss bekäme, wer unter einer Schräge oder
+    // an einer Wand drückt, zu viel Tempo quer dazu.
+    let on_floor = |v: Vec3| before.map_or(v, |normal| along_surface(v, normal));
+    let wanted = on_floor(flat).move_towards(on_floor(target), cfg.accel * secs);
     let start_y = state.foot.y;
-    if before.is_some() && target == Vec3::ZERO && flat == Vec3::ZERO {
+    if before.is_some() && target == Vec3::ZERO && wanted == Vec3::ZERO {
         state.velocity = Vec3::ZERO;
         return WalkReport {
             grounded: true,
@@ -226,9 +349,16 @@ pub fn walk_step(
     }
 
     // Gleiten.
+    let to_center = Vec3::Y * (LENGTH / 2.0 + RADIUS + cfg.skin);
+    let mut hits = 0;
     let v_in = match before {
-        Some(normal) => along_surface(flat, normal),
-        None => flat.with_y((state.velocity.y - cfg.gravity * secs).max(-cfg.max_fall)),
+        Some(normal) => {
+            let center = state.foot + to_center;
+            let (v, walls) = slide_along_touching(mas, shape, center, wanted, normal, secs, cfg);
+            hits = walls;
+            v
+        }
+        None => wanted.with_y((state.velocity.y - cfg.gravity * secs).max(-cfg.max_fall)),
     };
     let config = MoveAndSlideConfig {
         skin_width: cfg.skin,
@@ -239,49 +369,47 @@ pub fn walk_step(
         plane_similarity_dot_threshold: 1.0,
         ..default()
     };
-    let to_center = Vec3::Y * (LENGTH / 2.0 + RADIUS + cfg.skin);
-    let seam_cos = SEAM_DEGREES.to_radians().cos();
     let mut first: Option<Dir3> = None;
-    let mut hits = 0;
+    let start = state.foot + to_center;
     let slid = mas.move_and_slide(
         shape,
-        state.foot + to_center,
+        start,
         Quat::IDENTITY,
         v_in,
         dt,
         &config,
         &filter,
         |hit| {
-            let touched = *first.get_or_insert(*hit.normal);
             let steep = hit.normal.y < cfg.max_slope_cos;
-            let seam = |n: Dir3| n.dot(**hit.normal) >= seam_cos;
             // Fast wie der Boden und doch zu steil: die Kante am Kopf einer
             // Rampe, über die der Boden gleich hinwegführt.
-            if hits > 0 && (seam(touched) || steep && before.is_some_and(seam)) {
+            if let Some(first) = first
+                && (same_face(first, *hit.normal)
+                    || steep && before.is_some_and(|ground| same_face(ground, *hit.normal)))
+            {
                 return MoveAndSlideHitResponse::Ignore;
             }
+            first.get_or_insert(*hit.normal);
             hits += 1;
-            // Am Boden wirkt eine zu steile Fläche wie eine Wand senkrecht auf
-            // dem Boden: Eine schräge Unterseite drückt nicht hinein, eine
-            // Kante hebt nicht an. Quer zur Bodennormalen, nicht quer zu Y: Auf
-            // einer Rampe steigt der Weg, und eine nur senkrechte Wand ließe ihn
-            // weiter in eine schräge Kante laufen. Flächen fast parallel zum
-            // Boden bleiben, wie sie sind.
             if let Some(ground) = before
                 && steep
             {
-                let wall = hit.normal.reject_from_normalized(*ground);
-                if wall.length() > WALL_MIN_FLAT
-                    && let Ok(wall) = Dir3::new(wall)
-                {
-                    *hit.normal = wall;
-                }
+                *hit.normal = as_wall(*hit.normal, ground);
             }
             MoveAndSlideHitResponse::Accept
         },
     );
     let pv = slid.projected_velocity;
     let mut center = slid.position;
+    // Steckt er tief in einem Körper, meldet Avian in jedem Durchlauf einen Treffer
+    // ohne Weg und bleibt stehen, auch wenn noch Tempo übrig ist. Das geht dann in
+    // keine berührte Fläche: Schritt machen und auflösen, was sich auflösen lässt.
+    // Beim Gehen passiert das in Ecken unter `GAP_DEGREES`.
+    let way = pv * secs;
+    if before.is_some() && way.length() > STUCK_WAY && center.distance(start) < 0.1 * way.length() {
+        center += way;
+        center += mas.depenetrate(shape, center, Quat::IDENTITY, &(&config).into(), &filter);
+    }
 
     // Boden suchen. Gehende haften, Fallende landen erst, wenn sie aufliegen.
     // Die Richtung von `pv` zählt nicht: Wer im Fallen gegen eine Schräge
@@ -303,7 +431,10 @@ pub fn walk_step(
         .filter(|hit| hit.normal1.y >= cfg.max_slope_cos)
         .and_then(|hit| {
             let normal = Dir3::new(hit.normal1).ok()?;
-            center.y -= hit.distance;
+            let down = center - Vec3::Y * hit.distance;
+            let sunk = sunk_into_floor(mas, shape, down, cfg);
+            // Nie höher als vorher, dort war Platz.
+            center.y = (down.y + sunk).min(center.y);
             Some(normal)
         });
     state.foot = center - to_center;
@@ -324,7 +455,7 @@ pub fn walk_step(
         (None, None)
             if state.foot.y - start_y > 0.5 * v_in.y * secs && state.foot.y < state.last_safe.y =>
         {
-            flat
+            wanted
         }
         // Wer zwischen Kante und Wand aufliegt, sammelt so keine
         // Fallgeschwindigkeit an. Aufwärts geht es nie: Springen gibt es nicht.
@@ -666,9 +797,7 @@ mod tests {
     /// Die Rampe hinauf bis unter eine flache Decke: Dort ist Schluss, mit Boden
     /// unter dem Fuß. Schräg geht es quer weiter, und zurück geht es sofort.
     ///
-    /// Ganz ruhig ist es dort nicht: In einzelnen Schritten springt der Fuß um einige
-    /// Millimeter und gleich zurück, bei 1,5 und 3,0 m/s bis zu 11 mm (Notiz 0038).
-    /// Begrenzt sind deshalb Höhe und Zahl der Sprünge, und dazwischen steht er fest.
+    /// Der Fuß steht dabei still (Notiz 0038).
     #[test]
     fn rampe_unter_decke() {
         let parts = vec![
@@ -702,15 +831,11 @@ mod tests {
                     feet.push(state.foot);
                 }
                 // Vom Wunsch auf der Rampe bleibt der Anteil quer zum Hang, in 0,5 s
-                // auf 0,02 m genau. Rennend bei 60° fehlen bis zu 1,8 % (bei 3,0 m/s
-                // 1,4 %), dort gelten 2 %.
+                // auf 0,02 m genau.
                 let want = along_surface(wish * speed, state.ground.unwrap()).x * 0.5;
                 let across =
                     (feet.windows(33).map(|w| (w[32].x - w[0].x - want).abs())).fold(0.0, f32::max);
-                assert!(
-                    across <= 0.02_f32.max(0.02 * want),
-                    "{degrees}°: {across} von {want}"
-                );
+                assert!(across <= 0.02, "{degrees}°: {across} von {want}");
                 // Ruhelage: Median der ersten und der letzten halben Sekunde.
                 let rest = |feet: &[Vec3]| {
                     let median = |mut v: Vec<f32>| {
@@ -735,8 +860,8 @@ mod tests {
                     drift / MM
                 );
                 assert!(drift <= 0.1 * MM, "{degrees}°: {drift}");
-                assert!(highest <= 10.0 * MM, "{degrees}°: {highest}");
-                assert!(jumps * 20 <= feet.len(), "{degrees}°: {jumps}");
+                // 1 mm wäre erlaubt. Ohne das Anheben nach dem Haften sind es 0,75 mm.
+                assert!(highest <= 0.2 * MM, "{degrees}°: {highest}");
                 let back = walk(&mut state, Vec3::Z, 64);
                 assert!(back.z >= speed * 0.6, "{degrees}°: {back}");
             }
@@ -1033,6 +1158,73 @@ mod tests {
         }
     }
 
+    /// Wer tief in einem Körper steckt (im Spiel nur, wenn einer in ihn
+    /// hineingesetzt wird), kommt aus jeder Lage wieder weg: in einer von acht
+    /// Richtungen binnen einer Sekunde 0,2 m weit.
+    #[test]
+    fn heraus_aus_der_rampe() {
+        let mut world = stairwell();
+        let mut stuck = Vec::new();
+        let mut starts = 0;
+        for x in [32.8, 33.0, 33.3, 33.6] {
+            for z in (0..=130).map(|i| -7.0 + i as f32 * 0.01) {
+                let start = Vec3::new(x, 0.0, z);
+                starts += 1;
+                let free = (0..8).any(|i| {
+                    let mut state = WalkState::at(start);
+                    state.ground = Some(Dir3::Y);
+                    let wish = Quat::from_rotation_y((i as f32 * 45.0).to_radians()) * Vec3::Z;
+                    (0..64).any(|_| {
+                        world.step(&mut state, wish, false);
+                        state.foot.distance(start) > 0.2
+                    })
+                });
+                if !free {
+                    stuck.push(start);
+                }
+            }
+        }
+        eprintln!("In der Rampe: {} von {starts} sitzen fest", stuck.len());
+        assert!(stuck.is_empty(), "{stuck:?}");
+    }
+
+    /// In einen Gang, der genau so breit ist wie der Spieler: Beide Eingangskanten
+    /// liegen dort zugleich an und dürfen nicht wie eine spitze Ecke halten.
+    #[test]
+    fn gang_genau_breit() {
+        let mut stuck = Vec::new();
+        for width in [0.6_f32, 0.6002, 0.6005, 0.6008, 0.601, 0.61] {
+            let half = width / 2.0;
+            let parts = vec![
+                cube([-9.0, -0.1, -9.0], [9.0, 0.0, 9.0]),
+                cube([half, -0.1, -1.5], [5.0, 0.9, 1.5]),
+                cube([-5.0, -0.1, -1.5], [-half, 0.9, 1.5]),
+            ];
+            let mut world = World::new(vec![parts], Vec3::new(0.0, 0.0, 3.0));
+            for degrees in [0.0_f32, 2.0, 5.0, 10.0, 20.0, 30.0] {
+                let wish = wish_from_yaw(degrees, 1.0, 0.0);
+                for i in 0..18 {
+                    let run = i % 2 == 1;
+                    let x = (i / 2 - 4) as f32 * 0.01;
+                    // Gezielt wird auf den Eingang, höchstens 4 cm daneben.
+                    let aside = 0.9 * degrees.to_radians().tan();
+                    let mut state = world.stand(Vec3::new(x + aside, 0.0, 2.4));
+                    // Doppelt so lange, wie der Weg bei vollem Tempo dauert.
+                    let steps = steps_for(2.0 * 4.3 / degrees.to_radians().cos(), run);
+                    let through = (0..steps).any(|_| {
+                        world.step(&mut state, wish, run);
+                        state.foot.z < -1.9
+                    });
+                    if !through {
+                        stuck.push(format!("{width} m, {degrees}°, x {x}, {run}: {state:?}"));
+                    }
+                }
+            }
+        }
+        eprintln!("Gang: {} von 648 Wegen hängen", stuck.len());
+        assert!(stuck.is_empty(), "{stuck:#?}");
+    }
+
     /// Türöffnung 1,0 × 2,1 m in einer Wand mit Sturz. Die Bahn schneidet die
     /// Wandmitte bis 0,15 m neben der Türmitte und bis 45° schräg.
     #[test]
@@ -1076,13 +1268,12 @@ mod tests {
     /// In eine Ecke drücken, stumpf, rechtwinklig und spitz: kein Zittern, und
     /// rückwärts geht es gleich wieder heraus.
     ///
-    /// Je spitzer die Ecke, desto mehr Tempo nach innen bleibt vom Drücken, und das
-    /// muss er erst abbremsen. Wie viel, hängt vom Schritt ab, in dem er umkehrt,
-    /// nicht vom Tempo (Notiz 0038). Deshalb kehrt er hier in 32 Schritten
-    /// nacheinander um, und erlaubt ist eine Zahl verlorener Schritte.
+    /// Bliebe vom Drücken Tempo nach innen, müsste er es erst abbremsen, je spitzer
+    /// die Ecke, desto länger (Notiz 0038). Wie lange, hinge vom Schritt ab, in dem er
+    /// umkehrt; deshalb kehrt er in 32 Schritten nacheinander um.
     #[test]
     fn ecke_v() {
-        for (opening, may_lose) in [(120.0_f32, 1.0), (90.0, 1.0), (60.0, 2.7), (40.0, 6.0)] {
+        for opening in [120.0_f32, 90.0, 60.0, 40.0] {
             // Zwei Wände, deren Innenseiten sich im Ursprung treffen; die
             // Ecke öffnet sich nach +Z.
             let half = (opening / 2.0).to_radians();
@@ -1130,7 +1321,7 @@ mod tests {
                         jitter / MM
                     );
                     assert!(jitter <= MM, "{opening}°: {jitter}");
-                    assert!(lost <= may_lose, "{opening}°: {lost} Schritte");
+                    assert!(lost <= 1.0, "{opening}°: {lost} Schritte");
                 }
             }
         }
@@ -1179,11 +1370,13 @@ mod tests {
         }
     }
 
-    /// Kante von 50 mm hinauf und hinunter, gerade und schräg. Dazu die höchste
-    /// Kante, die vom Boden aus noch geht; je nach Winkel und Startphase sind das
-    /// bis 115 mm (siehe Modulkommentar).
+    /// Kante von 50 mm hinauf und hinunter, gerade und schräg, bei jeder Lage der
+    /// Schritte zur Kante. Dazu die Höhen, die vom Boden aus noch gehen (siehe
+    /// Modulkommentar).
     #[test]
     fn kante_50mm() {
+        /// So viele Startpunkte, verteilt über den Weg eines Schritts.
+        const PHASES: usize = 8;
         // Je Höhe ein Streifen von 4 m Breite; unten liegt x < 0.
         let heights: Vec<i32> = (20..=160).step_by(5).collect();
         let mut parts = Vec::new();
@@ -1196,43 +1389,53 @@ mod tests {
         for run in [false, true] {
             for degrees in [0.0_f32, 45.0, 60.0] {
                 let (sin, cos) = degrees.to_radians().sin_cos();
-                let (mut highest_up, mut highest_down) = (0, 0);
+                let wish = Vec3::new(cos, 0.0, sin);
+                // Je Höhe, wie viele Startpunkte hinauf und ohne Luft hinunter kommen.
+                let (mut ups, mut downs) = (Vec::new(), Vec::new());
                 for (i, &h) in heights.iter().enumerate() {
                     let top = h as f32 * MM;
                     let z = i as f32 * 4.0;
                     let mut cross = |from: Vec3, wish: Vec3| {
                         let mut state = world.stand(from);
                         let mut grounded = true;
-                        for _ in 0..steps_for(if run { 3.0 } else { 2.625 }, run) {
+                        for _ in 0..steps_for(if run { 3.3 } else { 2.925 }, run) {
                             grounded &= world.step(&mut state, wish, run).grounded;
                         }
                         (state, grounded)
                     };
-                    let (up, on) = cross(Vec3::new(-0.8, 0.0, z + 1.0), Vec3::new(cos, 0.0, sin));
-                    let climbed = up.foot.x > 0.4 && (up.foot.y - top).abs() <= 15.0 * MM;
-                    if climbed && on {
-                        highest_up = h;
+                    let (mut up_count, mut down_count) = (0, 0);
+                    for phase in 0..PHASES {
+                        let back = wish * (phase as f32 / PHASES as f32 * tempo(run) / HZ);
+                        let (up, on) = cross(Vec3::new(-0.8, 0.0, z + 0.7) - back, wish);
+                        let climbed = up.foot.x > 0.4 && (up.foot.y - top).abs() <= 15.0 * MM;
+                        up_count += usize::from(climbed);
+                        let (down, stays) = cross(Vec3::new(0.8, top, z + 3.3) + back, -wish);
+                        assert!(
+                            down.ground.is_some() && down.foot.y.abs() <= 15.0 * MM,
+                            "{down:?}"
+                        );
+                        down_count += usize::from(stays);
+                        if h <= 50 {
+                            assert!(climbed && on, "{h} mm hinauf: {up:?}");
+                            assert!(stays, "{h} mm hinunter: {down:?}");
+                        }
                     }
-                    let (down, stays) =
-                        cross(Vec3::new(0.8, top, z + 3.0), Vec3::new(-cos, 0.0, -sin));
-                    assert!(
-                        down.ground.is_some() && down.foot.y.abs() <= 15.0 * MM,
-                        "{down:?}"
-                    );
-                    if stays {
-                        highest_down = h;
-                    }
-                    if h <= 50 {
-                        assert!(climbed && on, "{h} mm hinauf: {up:?}");
-                        assert!(stays, "{h} mm hinunter: {down:?}");
-                    }
+                    ups.push((h, up_count));
+                    downs.push((h, down_count));
                 }
+                let always =
+                    |c: &[(i32, usize)]| c.iter().take_while(|c| c.1 == PHASES).last().unwrap().0;
+                let ever = |c: &[(i32, usize)]| c.iter().rfind(|c| c.1 > 0).unwrap().0;
                 eprintln!(
-                    "Kanten {degrees}°, rennen {run}: hinauf bis {highest_up} mm, \
-                     ohne Luft hinunter bis {highest_down} mm"
+                    "Kanten {degrees}°, rennen {run}: hinauf immer bis {} mm, höchstens \
+                     {} mm, ohne Luft hinunter immer bis {} mm, höchstens {} mm",
+                    always(&ups),
+                    ever(&ups),
+                    always(&downs),
+                    ever(&downs)
                 );
                 // Darüber ist die Kante vom Boden aus eine Wand.
-                assert!(highest_up <= 120, "{highest_up}");
+                assert!(ever(&ups) <= 100, "{ups:?}");
             }
         }
     }
