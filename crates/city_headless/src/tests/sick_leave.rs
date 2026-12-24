@@ -95,7 +95,7 @@ fn has_agent(v: &Violation, id: AgentId) -> bool {
 /// Abnahme: Ein krankgemeldeter Pendler verletzt „Schichtzeit“ nicht. Bleibt er
 /// ohne Meldung zu Hause, wird er an jedem Tag gemeldet.
 #[test]
-fn krankgemeldeter_verletzt_schichtzeit_nicht() {
+fn sick_note_excuses_from_attendance() {
     let registry = registry_with_cold();
     let commuter = with_role(&registry, "commuter")[0];
     let mut sick_blocks = 0;
@@ -118,7 +118,7 @@ fn krankgemeldeter_verletzt_schichtzeit_nicht() {
 /// Abnahme: Sind beide Bäcker krankgemeldet, bleibt die Bäckerei ohne Verstoß
 /// zu. Kein Kundenfenster, und jeder Tag zählt einmal als geschlossen.
 #[test]
-fn baeckerei_mit_krankem_personal_darf_zubleiben() {
+fn bakery_with_all_staff_sick_may_stay_closed() {
     let registry = registry_with_cold();
     let bakers = with_role(&registry, "baker");
     assert_eq!(bakers.len(), 2);
@@ -146,7 +146,7 @@ fn baeckerei_mit_krankem_personal_darf_zubleiben() {
 /// krankgemeldet, bleibt auch „Öffnungszeit“ rot: Es gab verfügbares Personal.
 /// Mit einem Kranken und einem Gesunden öffnet die Bäckerei pünktlich.
 #[test]
-fn fehlender_baecker_ohne_meldung_wird_gemeldet() {
+fn missing_baker_without_note_is_reported() {
     let registry = registry_with_cold();
     let [first, second] = with_role(&registry, "baker")[..] else {
         panic!("zwei Bäcker erwartet");
@@ -173,7 +173,7 @@ fn fehlender_baecker_ohne_meldung_wird_gemeldet() {
 /// Ein Laden ohne jedes Personal ist nicht entschuldigt, auch nicht durch
 /// Kranke, die woanders arbeiten oder an dem Tag frei haben.
 #[test]
-fn nur_eigenes_personal_mit_schicht_entschuldigt() {
+fn only_own_staff_with_a_shift_excuses_the_shop() {
     let registry = registry();
     let (sim, _) = build_world(&config(1, Vec::new()), &registry).unwrap();
     let residents = residents_of(&sim, &registry);

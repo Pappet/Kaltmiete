@@ -1,7 +1,7 @@
 use super::*;
 use std::path::PathBuf;
 
-mod krankmeldung;
+mod sick_leave;
 
 fn repo(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
