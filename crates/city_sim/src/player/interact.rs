@@ -55,8 +55,9 @@ pub enum PlayerEventKind {
     Queued {
         ahead: u16,
     },
-    /// Unbezahlte Ware ging zurück in die Auslage `PlayerEvent::object`. Folgt auf
-    /// einen Abbruch oder kommt für sich, dann ist `PlayerEvent::interaction` leer.
+    /// Unbezahlte Ware ging zurück in ihre Auslage. Bei einem Abbruch nennt
+    /// `PlayerEvent::object`, was abbrach (auch die Schlange). Kommt sie für sich,
+    /// nennt es die Auslage, und `PlayerEvent::interaction` ist leer.
     GoodsReturned {
         good: String,
         qty: u32,
@@ -202,7 +203,8 @@ fn check(
         )
     };
     let started = check_start(world, player, object_entity, interaction, ctx);
-    if let Some(queued) = shop::queued_task(world, player, place, interaction, &started)? {
+    if let Some(queued) = shop::queued_task(world, player, (object, place), interaction, &started)?
+    {
         return Ok(queued);
     }
     let target = StepTarget {

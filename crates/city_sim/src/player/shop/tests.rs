@@ -5,14 +5,14 @@ use super::super::tests::{START, pose, registry, stand_in, with_player};
 use super::*;
 use crate::ai::agent_is_staff_at;
 use crate::economy::Ledger;
-use crate::objects::{ActiveInteraction, SmartObject};
+use crate::objects::{ActiveInteraction, ObjectState, SmartObject};
 use crate::population::object_id;
 use crate::queues::Queues;
 use crate::scheduler::AgentIndex;
 use crate::world::SimWorld;
 use city_content::PlayerStartDef;
-use city_core::rules::Condition;
-use city_core::{Intent, SimTime, Vec3};
+use city_core::rules::{Condition, Effect};
+use city_core::{Intent, SimTime, TimeScale, Vec3};
 use proptest::prelude::*;
 
 use PlayerEventKind::{Aborted, Finished, GoodsReturned, Queued, Rejected, Started};
@@ -285,6 +285,188 @@ fn bezahlen_braucht_ware_und_geld() {
     );
 }
 
+/// Ist die Theke gerade belegt und wartet niemand, zählen Ware und Geld trotzdem:
+/// Sonst stellte er sich an und verlöre die Ware.
+#[test]
+fn belegte_theke_verdeckt_den_grund_nicht() {
+    let occupy = |s: &mut Shop| {
+        let entity = s.sim.world().resource::<ObjectIndex>().0[&s.counter];
+        let mut state = s.sim.world_mut().get_mut::<ObjectState>(entity).unwrap();
+        state.occupied_slots.insert("customer".into(), AgentId(7));
+    };
+    let mut s = kiosk();
+    occupy(&mut s);
+    assert!(matches!(
+        s.answer(s.counter, PAY),
+        Rejected(InteractionError::ConditionFailed(
+            Condition::InventoryHasTag(_)
+        ))
+    ));
+
+    let mut s = kiosk_with(&PlayerStartDef {
+        balance: Some(Money(299)),
+        pantry: None,
+    });
+    s.take("snack");
+    occupy(&mut s);
+    let refused = InteractionError::ConditionFailed(Condition::MoneyCoversGoods);
+    assert_eq!(s.options(s.counter, PAY).blocked, Some(refused.clone()));
+    assert_eq!(s.answer(s.counter, PAY), Rejected(refused));
+    assert_eq!(s.carried(), [1, 0]);
+
+    // Mit Geld stellt er sich an.
+    let mut s = kiosk();
+    s.take("snack");
+    occupy(&mut s);
+    assert_eq!(s.options(s.counter, PAY).blocked, None);
+    assert!(matches!(s.answer(s.counter, PAY), Queued { ahead: 0 }));
+}
+
+/// Volle Schlange: Auswahl und Antwort nennen sie, die Ware bleibt.
+#[test]
+fn volle_schlange() {
+    let mut s = kiosk();
+    s.take("snack");
+    s.send_staff_away();
+    let queue = object_in(&s.sim, "kiosk_shop", "queue");
+    let at = s.sim.now();
+    let shop = place(&s.sim, "kiosk_shop");
+    for i in 0..6 {
+        let arrival = crate::queues::Arrival {
+            at,
+            agent: AgentId(9_000 + i),
+            queue,
+            place: shop,
+            serves: PAY.into(),
+            patience_until: at + 10_000,
+        };
+        s.sim.world_mut().resource_mut::<Queues>().arrive(arrival);
+    }
+    crate::queues::settle_queues(s.sim.world_mut());
+    assert_eq!(s.sim.world().resource::<Queues>().len(queue), 6);
+    let full = InteractionError::QueueAhead { queue };
+    assert_eq!(s.options(s.counter, PAY).blocked, Some(full.clone()));
+    assert_eq!(s.answer(s.counter, PAY), Rejected(full));
+    assert_eq!(s.carried(), [1, 0]);
+}
+
+/// Im Lager bleibt die Ware bei ihm: gleiche Einheit, und der Laden ist offen.
+/// Direkt in einen anderen Betrieb geht sie zurück.
+#[test]
+fn ware_nur_in_der_einheit() {
+    let mut s = kiosk();
+    let before = s.balance();
+    s.take("snack");
+    stand_in(&mut s.sim, "kiosk_storage");
+    s.sim.run_until(s.sim.now() + 50, true);
+    assert_eq!(s.kinds(), []);
+    assert_eq!(s.carried(), [1, 0]);
+    // Auch dort endet es mit dem Ladenschluss.
+    let close = closing(&s);
+    s.sim.run_until(close + 5, true);
+    s.assert_undone(before, 1, AbortReason::ShopClosing);
+
+    let mut s = kiosk();
+    let before = s.balance();
+    s.take("snack");
+    stand_in(&mut s.sim, "bakery_shop");
+    s.sim.step();
+    s.assert_undone(before, 1, AbortReason::PlayerAborted);
+}
+
+/// Lange nichts tun, in einem Stück: Der Ereignissprung verpasst die Frist nicht.
+#[test]
+fn untaetig_mit_ereignissprung() {
+    let runs = [false, true].map(|fast| {
+        let mut s = kiosk();
+        s.take("snack");
+        s.send_staff_away();
+        assert!(matches!(s.answer(s.counter, PAY), Queued { .. }));
+        s.sim.run_until(s.sim.now() + 5_000, fast);
+        let events = s.sim.drain_player_events();
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == Aborted(AbortReason::PlayerIdle))
+        );
+        (events, s.sim.state_hash())
+    });
+    assert_eq!(runs[0], runs[1]);
+}
+
+/// Letzte Handlung, Qualität und wartende Eingaben stehen im Hash.
+#[test]
+fn neuer_zustand_im_hash() {
+    let idle_since = |first: u64| {
+        let (mut sim, _) = with_player(&registry(), &START);
+        let start = sim.now();
+        sim.push_intent(start + first, Intent::AbortInteraction)
+            .unwrap();
+        sim.push_intent(start + 2, Intent::SetTimeScale(TimeScale::X1))
+            .unwrap();
+        sim.run_until(start + 3, false);
+        sim.state_hash()
+    };
+    assert_ne!(idle_since(0), idle_since(1));
+
+    let quality = |quality: f32| {
+        let mut s = kiosk();
+        s.take("snack");
+        s.choose(s.counter, PAY);
+        s.wait_for(|k| matches!(k, Started { .. }));
+        s.send(Intent::CompleteInteraction {
+            quality,
+            elapsed: 100,
+        });
+        s.sim.step();
+        s.sim.state_hash()
+    };
+    assert_ne!(quality(0.2), quality(0.9));
+
+    // Ohne Spieler bleibt die Eingabe liegen.
+    let pending = |quality: f32, elapsed: u64| {
+        let mut sim = SimWorld::new(1, &registry());
+        let done = Intent::CompleteInteraction { quality, elapsed };
+        sim.push_intent(sim.now(), done).unwrap();
+        sim.step();
+        sim.state_hash()
+    };
+    assert_ne!(pending(0.2, 5), pending(0.9, 5));
+    assert_ne!(pending(0.2, 5), pending(0.2, 6));
+}
+
+/// Die gemeldete Qualität bestimmt die Wirkung, nicht der Zufall.
+#[test]
+fn qualitaet_wirkt() {
+    let mut reg = registry();
+    let cook = reg.interactions.get_mut("stove.cook").unwrap();
+    cook.effects = vec![Effect::SetCondition {
+        min: 20,
+        max: 80,
+        by_quality: true,
+    }];
+    let stove = object_id("mini", "a_flat_2_stove");
+    for (quality, want) in [(0.0, 20_000), (0.5, 50_000), (1.0, 80_000)] {
+        let (mut sim, _) = with_player(&reg, &START);
+        sim.run_until(NOON, true);
+        let choose = Intent::ChooseInteraction {
+            object: stove,
+            interaction: "stove.cook".into(),
+        };
+        sim.push_intent(sim.now(), choose).unwrap();
+        sim.step();
+        let done = Intent::CompleteInteraction {
+            quality,
+            elapsed: 1,
+        };
+        sim.push_intent(sim.now(), done).unwrap();
+        sim.run_until(sim.now() + 15 * SimTime::TICKS_PER_MINUTE + 2, true);
+        let entity = sim.world().resource::<ObjectIndex>().0[&stove];
+        let state = sim.world().get::<ObjectState>(entity).unwrap();
+        assert_eq!(state.condition_milli, want, "{quality}");
+    }
+}
+
 /// Untätig in der Schlange: genau nach der Frist ist der Platz weg. Umsehen zählt
 /// als Tun.
 #[test]
@@ -377,6 +559,36 @@ fn ladenschluss_in_der_schlange() {
     assert_eq!(s.carried(), [0, 1]);
 }
 
+/// Steht er nach dem Schluss an und niemand ist mehr im Dienst, geht die Ware
+/// sofort zurück und nicht erst mit der Höchstdauer.
+#[test]
+fn ladenschluss_ohne_personal() {
+    let mut s = kiosk();
+    let close = closing(&s);
+    s.sim.run_until(SimTime(close.ticks() - 60), true);
+    let before = s.balance();
+    s.take("snack");
+    s.send_staff_away();
+    s.sim.run_until(SimTime(close.ticks() - 2), true);
+    assert!(matches!(s.answer(s.counter, PAY), Queued { .. }));
+    let agents: Vec<_> = {
+        let index = &s.sim.world().resource::<AgentIndex>().0;
+        index.values().copied().filter(|&e| e != s.player).collect()
+    };
+    for entity in agents {
+        if s.sim
+            .world()
+            .get::<crate::day_plan::DayPlans>(entity)
+            .is_some()
+        {
+            crate::test_support::off_duty(&mut s.sim, entity);
+        }
+    }
+    s.sim.run_until(close + 2, true);
+    assert!(s.kinds().contains(&Aborted(AbortReason::ShopClosing)));
+    s.assert_undone(before, 1, AbortReason::ShopClosing);
+}
+
 /// Aktive Ausführung: Dauer in den Grenzen des Vertrags, Qualität gemerkt; ohne
 /// `PlayerActive` und ohne laufende Interaktion ohne Wirkung.
 #[test]
@@ -424,10 +636,11 @@ fn aktiv_abschliessen() {
     send(&mut sim, choose(stove, "stove.cook"));
     let started = active(&sim).unwrap().started_at;
     sim.run_until(started + min + 1, true);
-    if active(&sim).is_some() {
-        send(&mut sim, done(0.5, 1));
-        sim.run_until(sim.now() + 2, true);
-    }
+    assert!(active(&sim).is_some());
+    let now = sim.now();
+    send(&mut sim, done(0.5, 1));
+    assert_eq!(active(&sim).unwrap().ends_at, now + 1);
+    sim.run_until(now + 2, true);
     assert!(active(&sim).is_none());
     let events = sim.drain_player_events();
     assert_eq!(events.last().unwrap().kind, Finished);

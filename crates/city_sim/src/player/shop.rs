@@ -22,7 +22,7 @@ use crate::goods::{
     return_all_unpaid, unit_price, unpaid_price,
 };
 use crate::objects::{InteractionError, ObjectIndex};
-use crate::queues::{admission_failure, is_full, select_queue};
+use crate::queues::{customer_failure, is_full, select_queue};
 use crate::tasks::{Binding, TaskCatalog};
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
@@ -95,7 +95,7 @@ pub(super) fn enforce(world: &mut World, id: AgentId, player: Entity) {
         return_goods(world, id, AbortReason::PlayerAborted);
         return;
     }
-    if open_here(world, player) {
+    if shop_open(world, player) {
         return;
     }
     // Geschlossen. Mit laufendem Task steht er an, wird bedient oder nimmt gerade
@@ -109,8 +109,9 @@ pub(super) fn enforce(world: &mut World, id: AgentId, player: Entity) {
     }
 }
 
-/// Darf am Ort des Spielers jetzt etwas Neues beginnen?
-fn open_here(world: &World, player: Entity) -> bool {
+/// Darf in der Einheit am Ort des Spielers jetzt noch Kundschaft etwas beginnen?
+/// Gefragt sind alle Räume: Steht er im Lager, ist der Laden deshalb nicht zu.
+fn shop_open(world: &World, player: Entity) -> bool {
     let Some(place) = place_of(world, player) else {
         return false;
     };
@@ -119,7 +120,9 @@ fn open_here(world: &World, player: Entity) -> bool {
         purpose: AccessPurpose::Activity,
         ..agent_access(world, player)
     };
-    world.resource::<PlaceIndex>().can_enter(place, &access)
+    let places = world.resource::<PlaceIndex>();
+    let rooms = places.places_in_unit(place);
+    rooms.into_iter().any(|p| places.can_enter(p, &access))
 }
 
 /// Gibt alle unbezahlte Ware zurück und meldet es. Ohne Ware passiert nichts.
@@ -145,7 +148,7 @@ pub(super) fn return_goods(world: &mut World, id: AgentId, reason: AbortReason) 
 pub(super) fn queued_task(
     world: &World,
     player: Entity,
-    place: PlaceId,
+    (object, place): (ObjectId, PlaceId),
     interaction: &str,
     started: &Result<String, InteractionError>,
 ) -> Result<Option<TaskChoice>, InteractionError> {
@@ -155,7 +158,7 @@ pub(super) fn queued_task(
     let access = agent_access(world, player);
     let routes = Routes::direct(world.resource::<PlaceIndex>(), &access);
     let now = world.resource::<Clock>().now;
-    let Some((queue, ..)) = select_queue(
+    let Some((queue, queue_place, _)) = select_queue(
         world,
         place,
         now,
@@ -165,6 +168,10 @@ pub(super) fn queued_task(
     ) else {
         return Ok(None);
     };
+    // Die Suche geht durch die ganze Einheit; losschicken darf ihn niemand.
+    if queue_place != place {
+        return Ok(None);
+    }
     match started {
         Ok(_) => {}
         Err(
@@ -174,7 +181,8 @@ pub(super) fn queued_task(
         ) => {
             // Die Belegung verdeckt, ob er überhaupt bezahlen kann.
             let id = world.get::<crate::components::Agent>(player).map(|a| a.id);
-            if let Some(error) = id.and_then(|id| admission_failure(world, queue, id)) {
+            let failure = |id| customer_failure(world, place, interaction, id, Some(object));
+            if let Some(error) = id.and_then(failure) {
                 return Err(error);
             }
         }

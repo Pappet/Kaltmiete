@@ -117,7 +117,8 @@ Abschlusswirkung, Slot frei, Kompensationen genau einmal. Neu ist der Grund
 - **Pose und Wahl im selben Tick:** Es zählt die letzte Pose.
 
 **Ergebnis:** Jede Wahl bekommt genau eine Antwort (`PlayerEvent`): begonnen,
-wartet auf Mitakteure oder abgelehnt mit Grund. Nach dem Warten folgt „begonnen“,
+wartet auf Mitakteure, steht an oder abgelehnt mit Grund. Wer im selben Tick
+ansteht und abbricht, bekommt nur „abgebrochen“. Nach dem Warten folgt „begonnen“,
 am Ende „fertig“ oder „abgebrochen“ mit Grund. Nur wer mitten in einer
 Interaktion aus dem Viertel entfernt wird, bekommt keine Schlussantwort. Die Liste ist wie `TaskEvents` ein Ringpuffer außerhalb
 des Hashes. `SimWorld::player_options(object)` nennt dem Fadenkreuz alle
@@ -159,7 +160,7 @@ Unbezahlte Ware geht **genau einmal** zurück, sobald eines davon eintritt:
 | Abbruch, mit oder ohne laufende Interaktion | `PlayerAborted` |
 | er verlässt die Einheit des Betriebs | `PlayerAborted` |
 | ein laufender Task bricht aus anderem Grund ab | dessen Grund |
-| der Laden schließt, und er steht nicht an | `ShopClosing` |
+| der Laden schließt, und er steht nicht an (auch im Lager) | `ShopClosing` |
 | er steht nach Ladenschluss an, aber niemand ist im Dienst | `ShopClosing` |
 | er steht untätig an | `PlayerIdle` |
 
