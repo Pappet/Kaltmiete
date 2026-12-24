@@ -3,14 +3,14 @@
 
 use super::*;
 use crate::economy::AccountId;
-use crate::goods::Item;
 use crate::goods::loose::public_count;
+use crate::goods::{CreateReason, Item, ItemClaims, ItemStatus};
 use crate::reservations::Reservations;
 use crate::scheduler::PERIODIC_TICKS;
 use crate::test_support::{DISTRICT, place, registry};
 use crate::world::SimWorld;
 use city_content::Registry;
-use city_core::{AgentId, HouseholdId, PlaceId};
+use city_core::{AgentId, HouseholdId, ObjectId, PlaceId, Weekday};
 use std::path::Path;
 
 const DAY: u64 = SimTime::TICKS_PER_DAY;
@@ -320,4 +320,102 @@ fn cleaning_only_at_four() {
         city_cleaning(world);
         assert_eq!(*site.items(), items, "{at}");
     }
+}
+
+/// Mülleimer auf der Straße und Pfandautomat im Kiosk.
+const BIN: ObjectId = ObjectId(1);
+const MACHINE: ObjectId = ObjectId(2);
+
+impl Site {
+    fn with_bin() -> Self {
+        let mut site = Self::new();
+        for (id, ty, key) in [
+            (BIN, "trash_bin", "main_street"),
+            (MACHINE, "deposit_machine", "kiosk_shop"),
+        ] {
+            let at = site.place(key);
+            site.0.spawn_object(id, ty, at).unwrap();
+        }
+        site
+    }
+
+    fn put(&mut self, owner: Option<AccountId>, object: ObjectId) -> ItemId {
+        let create = ItemChange::Create {
+            good: "beer_empty".into(),
+            qty: 1,
+            owner,
+            status: ItemStatus::Owned,
+            at: ItemLocation::InObject { object },
+            reason: CreateReason::Remains,
+        };
+        let mut items = self.0.world_mut().resource_mut::<Items>();
+        items.apply(&[create]).unwrap().ids[0]
+    }
+
+    fn thrown_away(&self) -> u64 {
+        let key = ("beer_empty".to_owned(), DepartReason::Disposal);
+        let departed = &self.items().counters().departed;
+        departed.get(&key).copied().unwrap_or(0)
+    }
+}
+
+/// Montag, Mittwoch und Freitag um 04:00 sind die Mülleimer leer, an den
+/// übrigen Tagen bleibt alles. Der Automat des Kiosks ist kein Mülleimer.
+#[test]
+fn bins_are_emptied_on_their_days() {
+    let mut site = Site::with_bin();
+    let kiosk = AccountId::business("mini", "kiosk");
+    let inside = site.put(Some(kiosk), MACHINE);
+    let mut emptied = 0;
+    for day in 0..14 {
+        let bottles = [(); 2].map(|()| site.put(None, BIN));
+        site.clean(day);
+        let left = site.items().in_object(BIN).count();
+        if [0, 2, 4].contains(&(day % 7)) {
+            assert_eq!(left, 0, "Tag {day}");
+            assert_eq!(site.owned(bottles[0]), None);
+        } else {
+            assert!(left >= 2, "Tag {day}");
+        }
+        emptied += u64::from(left == 0);
+        assert_eq!(site.owned(inside), Some(true));
+    }
+    assert_eq!(emptied, 6);
+    // Samstag und Sonntag der zweiten Woche liegen noch da.
+    assert_eq!(site.thrown_away(), 2 * 14 - 4);
+
+    let mut rules = site.0.world_mut().resource_mut::<ItemRules>();
+    rules.0.bin_days = vec![Weekday::Sunday];
+    site.clean(14);
+    assert_eq!(site.thrown_away(), 2 * 14 - 4);
+    site.clean(20);
+    assert_eq!(site.items().in_object(BIN).count(), 0);
+    site.put(None, BIN);
+    let mut rules = site.0.world_mut().resource_mut::<ItemRules>();
+    rules.0.bin_days.clear();
+    for day in 21..28 {
+        site.clean(day);
+    }
+    assert_eq!(site.items().in_object(BIN).count(), 1);
+}
+
+/// Was jemand gerade herausholt oder beansprucht, bleibt bis zum nächsten
+/// Leerungstag.
+#[test]
+fn locked_bin_contents_are_skipped() {
+    let mut site = Site::with_bin();
+    let [free, reserved, claimed] = [(); 3].map(|()| site.put(None, BIN));
+    site.reserve(1, reserved);
+    let mut claims = site.0.world_mut().resource_mut::<ItemClaims>();
+    claims.claim(AgentId(2), vec![claimed], SimTime(0));
+    site.clean(0);
+    let owned = |site: &Site| [free, reserved, claimed].map(|id| site.owned(id));
+    assert_eq!(owned(&site), [None, Some(false), Some(false)]);
+    site.release(1);
+    let mut claims = site.0.world_mut().resource_mut::<ItemClaims>();
+    claims.release(AgentId(2)).unwrap();
+    site.clean(1);
+    assert_eq!(owned(&site), [None, Some(false), Some(false)]);
+    site.clean(2);
+    assert_eq!(owned(&site), [None; 3]);
 }

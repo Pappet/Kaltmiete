@@ -223,6 +223,8 @@ Balance(
         max_loose_public_total: 400,
         // Abstand abgelegter Gegenstände zur Raumkante in cm.
         drop_margin_cm: 20,
+        // An diesen Tagen leert die Stadtreinigung um 04:00 die Mülleimer.
+        bin_days: [Monday, Wednesday, Friday],
     ),
     // Abschnitt Miete (2.9, Issue #55): Beträge in Cent, Fristen in
     // Spieltagen (Zeitpunkt immer 08:00). Eine Wohnung mit eigenem `rent` im

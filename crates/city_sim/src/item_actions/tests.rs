@@ -1070,7 +1070,8 @@ fn stocked_town() -> Town {
 /// als die Räumfrist erlaubt, und Privates ist unberührt.
 fn clean(town: &mut Town, seen: &mut BTreeMap<String, u32>) {
     let now = town.sim.now();
-    let limits = town.sim.world().resource::<ItemRules>().0;
+    let limits = town.sim.world().resource::<ItemRules>().0.clone();
+    let empties_bins = limits.bin_days.contains(&now.weekday());
     let deadline = u64::from(limits.clear_after_days) * SimTime::TICKS_PER_DAY;
     let before = town.items().clone();
     city_cleaning(town.sim.world_mut());
@@ -1088,7 +1089,9 @@ fn clean(town: &mut Town, seen: &mut BTreeMap<String, u32>) {
         };
         let in_street = matches!(old.location,
             ItemLocation::Loose { room, .. } if room == town.places[STREET]);
+        let emptied = empties_bins && old.location == in_object(BIN);
         let (expected, case) = match (expired, old.owner.is_some()) {
+            (false, false) if emptied => (None, Some("Geleert")),
             (true, true) => (Some(&disowned), Some("Aufgegeben")),
             (true, false) if in_street => (None, Some("Entsorgt")),
             _ => (Some(old), None),
@@ -1219,6 +1222,7 @@ fn sequences_reach_every_case() {
         "Wegzug",
         "Aufgegeben",
         "Entsorgt",
+        "Geleert",
     ];
     let goods = [
         "NotLoose",

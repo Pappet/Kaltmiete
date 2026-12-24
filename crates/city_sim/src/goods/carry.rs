@@ -15,12 +15,12 @@ use city_content::{ItemSize, ItemsBalance, Registry, RoleDef};
 
 /// Abschnitt `items` aus `balance.ron` (wie `GoodsRules`); aus dem Content
 /// abgeleitet, nicht im Hash.
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Resource, Clone, Debug)]
 pub struct ItemRules(pub ItemsBalance);
 
 impl ItemRules {
     pub fn from_registry(registry: &Registry) -> Self {
-        Self(registry.balance.items)
+        Self(registry.balance.items.clone())
     }
 }
 
