@@ -50,8 +50,9 @@ fn sonne_nie_von_unten() {
 }
 
 /// Auch im Zeitraffer läuft das Licht glatt: Zwischen zwei Minuten der Spielzeit
-/// ändern sich Richtung, Stärke, Farbe und Himmel nur wenig. Bei 120× ist das eine
-/// Drittelsekunde.
+/// ändern sich Richtung, Stärke, Farbe und Himmel nur wenig. Bei 120× ist das 1/30 s,
+/// ein Bild bei 30 Bildern/s. Je Sekunde ändert sich also viel; dass nichts blitzt,
+/// liegt am Verlauf: Bis zum Mittag wird es nur heller, danach nur dunkler.
 #[test]
 fn sonne_und_himmel_laufen_glatt() {
     let day = |at| Lighting::at(LightMode::Day, at);
@@ -59,6 +60,7 @@ fn sonne_und_himmel_laufen_glatt() {
         let (a, b) = (a.to_srgba().to_vec3(), b.to_srgba().to_vec3());
         (a - b).abs().max_element()
     };
+    let noon = SimTime::at(1, 12, 0);
     let mut last = day(SimTime::at(1, 0, 0));
     for at in times() {
         let l = day(at);
@@ -68,6 +70,15 @@ fn sonne_und_himmel_laufen_glatt() {
         assert!(turn.to_degrees() < 0.3, "{at:?}: {turn}");
         assert!(far(l.sky, last.sky) < 0.03, "{at:?}: {:?}", l.sky);
         assert!(far(l.sun_color, last.sun_color) < 0.02, "{at:?}");
+        let brighter = [
+            l.sun_lux - last.sun_lux,
+            l.sky.luminance() - last.sky.luminance(),
+        ];
+        let sign = if at <= noon { 1.0 } else { -1.0 };
+        assert!(
+            brighter.iter().all(|d| d * sign >= 0.0),
+            "{at:?}: {brighter:?}"
+        );
         last = l;
     }
     // Innerhalb der Minute auch: je Tick höchstens 0,02°.

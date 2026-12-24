@@ -100,8 +100,8 @@ Licht nach der Uhr würde das ganze Bild im selben Takt hell und dunkel. Das ist
 unangenehm, und ab etwa drei Blitzen je Sekunde kann es Menschen mit
 Lichtempfindlichkeit schaden. Deshalb zeigt die Ansicht bei laufendem „Max“ das
 Arbeitslicht (`ShownLight`). In der Pause und bei jedem anderen Tempo gilt wieder
-das gewählte Licht. Bei 120× dauert ein Tag 48 s (Notiz 0038), da blitzen Himmel und
-Sonne nicht. Zu den Lampen im Treppenhaus siehe oben.
+das gewählte Licht. Bei 120× dauert ein Tag 48 s (Notiz 0038). Himmel und Sonne
+werden darin nur einmal hell und wieder dunkel, sie blitzen also nicht. Zu den Lampen im Treppenhaus siehe oben.
 Vorläufig, Frage 5.
 
 ### Werte
