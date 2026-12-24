@@ -17,7 +17,7 @@ StatusEffectsFile(
             // Schlaf mit weiteren 25 Punkten.
             end: Duration(min_hours: 48.0, max_hours: 96.0, warm_percent: 125, asleep_percent: 25),
             // Ein Bedürfnis mit Weckschwelle (`wake_below`) darf hier nicht stehen.
-            need_decay: { "energy": 1.5 },
+            need_decay: { "energy": 1.25 },
             // Ohne Wirkung, bis NPCs mit Qualität arbeiten (M4).
             work_quality: -0.3,
             // Gilt ab dieser Intensität bis zur Genesung.

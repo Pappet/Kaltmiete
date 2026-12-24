@@ -428,7 +428,7 @@ mod tests {
                 min: 0.1
             }
         );
-        assert_eq!(def.need_decay, BTreeMap::from([("energy".into(), 1.5)]));
+        assert_eq!(def.need_decay, BTreeMap::from([("energy".into(), 1.25)]));
         assert_eq!(def.work_quality, -0.3);
         assert_eq!(def.sick_leave_from, Some(0.7));
         let def = &reg.status_effects["exhaustion"];

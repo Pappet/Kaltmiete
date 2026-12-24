@@ -191,7 +191,9 @@ fn sick_player_has_no_shift_to_miss() {
     let before = energy(&sim);
     sim.run_until(SimTime::at(0, 4, 0), true);
     let decay = registry.needs["energy"].decay_per_hour;
-    assert!((before - energy(&sim) - 4.0 * 1.5 * decay).abs() < 0.01);
+    let factor = registry.status_effects["cold"].need_decay["energy"];
+    assert!(factor > 1.0);
+    assert!((before - energy(&sim) - 4.0 * factor * decay).abs() < 0.01);
     assert!(sim.world().get::<NeedModifiers>(player_entity).is_some());
 
     let mut loaded = reload(&sim, &registry);
@@ -227,13 +229,14 @@ fn changed_factor_applies_to_running_effects() {
         let modifiers = sim.world().get::<NeedModifiers>(entity(sim, sick)).unwrap();
         modifiers.0[&ModifierSource::StatusEffects]["energy"].factor
     };
-    assert_eq!(factor(&sim), 1.5);
     let mut registry = Registry::load_dir(content_dir()).unwrap();
     let cold = registry.status_effects.get_mut("cold").unwrap();
-    cold.need_decay.insert("energy".into(), 1.25);
+    let old = cold.need_decay.insert("energy".into(), 1.75).unwrap();
+    assert_eq!(factor(&sim), old);
+    assert_ne!(old, 1.75);
     let (loaded, report) = SimWorld::restore(round_trip(&sim), &registry, None).unwrap();
     assert_eq!(report, LoadReport::default());
-    assert_eq!(factor(&loaded), 1.25);
+    assert_eq!(factor(&loaded), 1.75);
     runs_on(&loaded, &registry);
 }
 
