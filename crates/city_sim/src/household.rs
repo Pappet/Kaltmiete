@@ -1884,6 +1884,16 @@ pub(crate) fn on_agent_removed(
     }
 }
 
+/// Der ganze Haushalt zieht aus (`rent::move_out`): Datensatz weg, die Zähler
+/// bleiben. Muss vor dem ersten Abbruch laufen, sonst verteilte jeder Abbruch
+/// die Aufgabe an ein Mitglied, das gleich ebenfalls geht.
+pub(crate) fn on_household_leaving(world: &mut World, household: HouseholdId) {
+    world
+        .resource_mut::<HouseholdChores>()
+        .days
+        .remove(&household);
+}
+
 /// Invariante (Entwurf 5.7): In Arbeit heißt, der Agent hat einen Task,
 /// dessen Wurzel-Task die Art hat. Verstöße gibt es nicht (`debug_assert!`);
 /// im Release werden sie wie ein Abbruch freigegeben.

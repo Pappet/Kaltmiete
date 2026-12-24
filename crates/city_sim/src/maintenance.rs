@@ -287,8 +287,7 @@ impl UnitIndex {
 
 /// Einheiten mit möglichem Melder im Zustand der Welt (Entwurf 1.4, 4.1):
 /// Wohnungen von Haushalten mit Mitgliedern und jede Einheit, in der ein
-/// Agent mit Rolle Personal ist. Gerechnet beim Bevölkern, mit dem Spieler und von
-/// `indexes_match_rebuild`.
+/// Agent mit Rolle Personal ist.
 pub(crate) fn units_with_reporter(world: &mut World) -> BTreeSet<UnitNr> {
     let index = world.resource::<UnitIndex>();
     let mut units: BTreeSet<UnitNr> = world
@@ -309,6 +308,17 @@ pub(crate) fn units_with_reporter(world: &mut World) -> BTreeSet<UnitNr> {
         }
     }
     units
+}
+
+/// Baut [`UnitIndex::with_reporter`] und [`Defects::unreported`] neu, wenn sich
+/// die möglichen Melder geändert haben: ein Haushalt oder Personal kam oder
+/// ging. So gleichen beide immer dem Neubau aus dem Zustand.
+pub(crate) fn reporters_changed(world: &mut World) {
+    let with_reporter = units_with_reporter(world);
+    world.resource_mut::<UnitIndex>().with_reporter = with_reporter;
+    let units = world.resource::<UnitIndex>();
+    let (_, unreported) = world.resource::<Defects>().rebuilt_indexes(units);
+    world.resource_mut::<Defects>().unreported = unreported;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

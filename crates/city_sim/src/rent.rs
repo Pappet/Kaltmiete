@@ -19,7 +19,11 @@
 //! Ein Rückstand durchläuft die Mahnstufen ([`DunningStage`]) nach Tagen seit
 //! der ersten offenen Fälligkeit: Mahnung, zweite Mahnung mit Säumnisgebühr,
 //! Kündigung. Der Vorgang endet nur, wenn der Rückstand vor der Kündigung ganz
-//! beglichen ist.
+//! beglichen ist. Sonst folgt die Räumung: Der Haushalt zieht in die Außenwelt
+//! ([`move_out`]), und die Wohnung steht leer.
+//!
+//! Jeder Vertrag endet in [`end_contract`]: Die Kaution deckt den Rückstand,
+//! was fehlt, schreibt der Eigentümer ab, was übrig ist, geht an den Mieter.
 //!
 //! [`Contracts`] steht bis auf die beiden Indizes im Hash; Regeln
 //! ([`RentRules`]) und Zeitleiste ([`RentEvents`]) nicht. Mängel stehen nicht
@@ -32,9 +36,11 @@ use crate::economy::{
     AccountId, BookingPurpose, Bookings, CITY_OWNER, Ledger, MoneyRules, PAYDAY_OFFSET_TICKS,
     Party, payday_week, post,
 };
+use crate::execution::{AbortReason, CurrentTask, abort_task};
 use crate::maintenance::{DefectId, Defects, UnitKey, hash_time};
 use crate::population::{Households, contract_id};
-use crate::world::Clock;
+use crate::scheduler::AgentIndex;
+use crate::world::{Clock, despawn_agent_in};
 use bevy_ecs::prelude::*;
 use city_content::{Registry, RentBalance, UnitKind, cold_rent};
 use city_core::{AgentId, ContractId, FlowCategory, HouseholdId, Money, SimTime};
@@ -490,9 +496,10 @@ pub(crate) fn housing_benefit(
 /// Miettakt, täglich 08:00 (`SimSet::Periodic`, nach `weekly_payments`), je
 /// Schritt in der Reihenfolge der Vertrags-IDs:
 ///
-/// 1. Nachzahlung auf bestehenden Rückstand.
-/// 2. Mahnstufen. Wer an einem Fristtag alles nachzahlt, entgeht der Stufe.
-/// 3. Montags die Wochenmiete, ab demselben Zahltag wie die Löhne. Die
+/// 1. Fällige Auszüge. Wer geht, zahlt nichts mehr und bekommt keine neue Miete.
+/// 2. Nachzahlung auf bestehenden Rückstand.
+/// 3. Mahnstufen. Wer an einem Fristtag alles nachzahlt, entgeht der Stufe.
+/// 4. Montags die Wochenmiete, ab demselben Zahltag wie die Löhne. Die
 ///    Säumnisgebühr trifft so nur Überfälliges.
 ///
 /// Altes wird vor Neuem getilgt, deshalb genügt je Vertrag eine Summe. Wer
@@ -510,6 +517,7 @@ pub fn rent_tick(world: &mut World) {
         return;
     }
     crate::trace_span!("rent_tick");
+    move_out_due(world, now);
     let mut debited = BTreeSet::new();
     collect_arrears(world, now, &mut debited);
     advance_dunning(world, now);
@@ -524,6 +532,24 @@ pub fn rent_tick(world: &mut World) {
             crate::goods::funds_changed(world, &AccountId::Household(household));
         }
         crate::queues::settle_queues(world);
+    }
+}
+
+/// Vollzieht jeden Auszug, dessen Zeitpunkt erreicht ist.
+fn move_out_due(world: &mut World, now: SimTime) {
+    let cause = |contract: &Contract| match contract.status {
+        ContractStatus::Active => None,
+        ContractStatus::Terminated { .. } => Some(EndCause::Eviction),
+    };
+    let due: Vec<(HouseholdId, EndCause)> = world
+        .resource::<Contracts>()
+        .active
+        .values()
+        .filter(|c| c.status.moves_out_at().is_some_and(|at| at <= now))
+        .filter_map(|c| Some((c.tenant, cause(c)?)))
+        .collect();
+    for (tenant, cause) in due {
+        move_out(world, tenant, cause, now);
     }
 }
 
@@ -599,7 +625,8 @@ fn advance_dunning(world: &mut World, now: SimTime) {
                 );
             }
             DunningStage::SecondReminder if reached(rules.termination_after_days) => {
-                terminate(world, id, rules.eviction_after_days, now);
+                let notice = u64::from(rules.eviction_after_days) * SimTime::TICKS_PER_DAY;
+                terminate(world, id, now + notice, now);
             }
             _ => {}
         }
@@ -607,8 +634,7 @@ fn advance_dunning(world: &mut World, now: SimTime) {
 }
 
 /// Kündigung durch den Vermieter, die einzige Stelle, die `Terminated` setzt.
-fn terminate(world: &mut World, id: ContractId, eviction_after_days: u32, now: SimTime) {
-    let eviction_at = now + u64::from(eviction_after_days) * SimTime::TICKS_PER_DAY;
+pub(crate) fn terminate(world: &mut World, id: ContractId, eviction_at: SimTime, now: SimTime) {
     debug_assert_eq!(eviction_at.tick_of_day(), PAYDAY_OFFSET_TICKS);
     let contract = contract_mut(world, id);
     contract.dunning = DunningStage::Terminated;
@@ -711,8 +737,7 @@ fn pay_utilities(world: &mut World, id: ContractId, amount: Money, now: SimTime)
 }
 
 /// Was der Haushalt für die Miete aufbringen kann: die Kasse ohne den
-/// Grundbedarf-Rest je Mitglied. 0 für einen aufgelösten Haushalt, seine Kasse
-/// ist leer.
+/// Grundbedarf-Rest je Mitglied.
 fn payable(world: &World, household: HouseholdId) -> Money {
     let members = world
         .resource::<Households>()
@@ -770,6 +795,130 @@ fn push_event(world: &mut World, at: SimTime, contract: ContractId, kind: RentEv
     world
         .resource_mut::<RentEvents>()
         .push(RentEvent { at, contract, kind });
+}
+
+// ---------------------------------------------------------------------------
+// Auszug und Vertragsende
+// ---------------------------------------------------------------------------
+
+/// Auszug eines ganzen Haushalts in die Außenwelt, sofort und wo immer seine
+/// Mitglieder gerade sind:
+///
+/// 1. Alle laufenden Tasks brechen ab ([`AbortReason::MovedOut`]) und räumen
+///    dabei auf: unbezahlte Ware zurück, eigene Aufträge storniert, Mitakteure
+///    frei.
+/// 2. Der Mietvertrag endet mit `cause` ([`end_contract`]). Ohne Vertrag
+///    entfällt das.
+/// 3. Die Mitglieder verschwinden ([`despawn_agent_in`]). Mit dem letzten gehen
+///    die Kasse samt erstatteter Kaution („Wegzug“) und alle Waren.
+///
+/// Außerhalb von `SimSet::Execute` erlaubt; die Schlangen sind danach
+/// abgeschlossen.
+pub(crate) fn move_out(world: &mut World, household: HouseholdId, cause: EndCause, now: SimTime) {
+    let mut members = match world.resource::<Households>().0.get(&household) {
+        Some(household) => household.members.clone(),
+        None => return,
+    };
+    members.sort_unstable();
+    crate::household::on_household_leaving(world, household);
+    for &member in &members {
+        let Some(&entity) = world.resource::<AgentIndex>().0.get(&member) else {
+            continue;
+        };
+        // Frisch gelesen: Der Abbruch eines anderen Mitglieds kann seinen Task
+        // schon beendet haben („Mitakteur fehlt“).
+        if let Some(task) = world.get::<CurrentTask>(entity).cloned() {
+            abort_task(world, member, entity, &task, AbortReason::MovedOut);
+        }
+    }
+    let contract = world.resource::<Contracts>().by_tenant.get(&household);
+    if let Some(&contract) = contract {
+        end_contract(world, contract, cause, members.clone(), now);
+    }
+    for member in members {
+        despawn_agent_in(world, member);
+    }
+}
+
+/// Das letzte Mitglied von `household` wurde einzeln entfernt
+/// ([`despawn_agent_in`]). Hat der Haushalt noch einen Vertrag, endet der hier;
+/// nach [`move_out`] gibt es keinen mehr. Vor dem Schließen der Kasse zu rufen.
+pub(crate) fn on_household_dissolved(world: &mut World, household: HouseholdId, now: SimTime) {
+    let contract = world.resource::<Contracts>().by_tenant.get(&household);
+    if let Some(&contract) = contract {
+        end_contract(world, contract, EndCause::Dissolved, Vec::new(), now);
+    }
+}
+
+/// Beendet einen laufenden Vertrag, die einzige Stelle dafür. Die Kaution geht
+/// bis zur Höhe des Rückstands an den Eigentümer, der Rest in die Kasse des
+/// Mieters. Was die Kaution nicht deckt, wird abgeschrieben; die Kasse wird
+/// dafür nicht belastet.
+///
+/// Status, Mahnstufe und `overdue_since` behält der beendete Vertrag. `members`
+/// steht nur im Ereignis.
+pub(crate) fn end_contract(
+    world: &mut World,
+    id: ContractId,
+    cause: EndCause,
+    members: Vec<AgentId>,
+    now: SimTime,
+) {
+    let contract = &world.resource::<Contracts>().active[&id];
+    let (tenant, landlord) = (contract.tenant, contract.landlord.clone());
+    let (deposit, arrears) = (contract.deposit_account(), contract.arrears);
+    let held = world
+        .resource::<Ledger>()
+        .balance(&deposit)
+        .unwrap_or_default();
+    let from_deposit = arrears.min(held);
+    let refund = held - from_deposit;
+    let written_off = arrears - from_deposit;
+    for (to, amount, purpose) in [
+        (
+            landlord,
+            from_deposit,
+            BookingPurpose::RentDepositSettlement { contract: id },
+        ),
+        (
+            AccountId::Household(tenant),
+            refund,
+            BookingPurpose::RentDepositRefund { contract: id },
+        ),
+    ] {
+        let booked = book(
+            world,
+            now,
+            deposit.clone(),
+            Party::Account(to),
+            amount,
+            purpose,
+        );
+        debug_assert_eq!(booked, amount.is_positive(), "Kaution {id}");
+    }
+    let contracts = world.resource_mut::<Contracts>().into_inner();
+    let mut contract = contracts.active.remove(&id).expect("laufender Vertrag");
+    contracts.by_tenant.remove(&tenant);
+    contracts.by_unit.remove(&contract.unit);
+    contract.arrears = Money::ZERO;
+    contract.stats.from_deposit = from_deposit;
+    contract.stats.written_off = written_off;
+    contract.ended = Some((now, cause));
+    contracts.ended.insert(id, contract);
+    push_event(
+        world,
+        now,
+        id,
+        RentEventKind::Ended {
+            cause,
+            household: tenant,
+            members,
+            arrears,
+            from_deposit,
+            refund,
+            written_off,
+        },
+    );
 }
 
 // ---------------------------------------------------------------------------

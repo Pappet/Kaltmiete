@@ -424,6 +424,10 @@ pub enum BookingPurpose {
     Rent { contract: ContractId, late: bool },
     /// Nebenkosten vom Eigentümer an den Versorger.
     Utilities { contract: ContractId },
+    /// Kaution an den Eigentümer, bis zur Höhe des Rückstands bei Vertragsende.
+    RentDepositSettlement { contract: ContractId },
+    /// Rest der Kaution zurück an den Mieter.
+    RentDepositRefund { contract: ContractId },
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.

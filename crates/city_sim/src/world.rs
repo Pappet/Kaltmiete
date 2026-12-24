@@ -664,6 +664,23 @@ impl SimWorld {
         id.is_some()
     }
 
+    /// Kündigt den laufenden Mietvertrag `contract` und legt die Räumung auf
+    /// `at`. Sie kommt mit dem Miettakt, `at` muss also ein 08:00 sein. `false`,
+    /// wenn es den Vertrag nicht gibt. Nur für Tests (Feature `test-hooks`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn force_eviction_for_test(
+        &mut self,
+        contract: city_core::ContractId,
+        at: SimTime,
+    ) -> bool {
+        let exists = self.contracts().active.contains_key(&contract);
+        if exists {
+            let now = self.now();
+            crate::rent::terminate(&mut self.world, contract, at, now);
+        }
+        exists
+    }
+
     /// Setzt den Zustand eines Objekts in Tausendsteln (Issue #54, Tests der
     /// Ausfallrate). `false`, wenn es das Objekt nicht gibt.
     #[cfg(any(test, feature = "test-hooks"))]
@@ -1021,10 +1038,7 @@ impl SimWorld {
         }
         // Einheiten mit möglichem Melder erst jetzt, mit Haushalten und
         // Personal; dann die Startausfälle (Issue #54).
-        let with_reporter = crate::maintenance::units_with_reporter(&mut self.world);
-        self.world
-            .resource_mut::<crate::maintenance::UnitIndex>()
-            .with_reporter = with_reporter;
+        crate::maintenance::reporters_changed(&mut self.world);
         for object in start_failures {
             crate::maintenance::register_failure(
                 &mut self.world,
@@ -1475,6 +1489,9 @@ pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
             }
         }
         if moved_away {
+            // Vor dem Schließen der Kasse: Der Rest der Kaution geht mit
+            // (Issue #55).
+            crate::rent::on_household_dissolved(world, hh, now);
             close_household_account_in(world, hh, now);
             household_left = Some(AccountId::Household(hh));
         }
@@ -1501,10 +1518,20 @@ pub(crate) fn despawn_agent_in(world: &mut World, id: AgentId) -> bool {
     // gehaltenes Personal (Issue #51).
     crate::business::forget_held(world, id);
     crate::business::staff_changed(world, id);
+    // Seine Wohnung oder sein Laden hat vielleicht keinen Melder mehr (Issue #55).
+    crate::maintenance::reporters_changed(world);
     // Außerhalb des Zeitplans: Was sich an Schlangen geändert hat, gleich
     // abschließen, sonst liefen voller Lauf und Ereignissprung
     // auseinander (Entwurf #48, Abschnitt 2.4).
     settle_queues(world);
+    debug_assert!(
+        {
+            let households = &world.resource::<Households>().0;
+            let mut contracts = world.resource::<Contracts>().active.values();
+            contracts.all(|c| households.contains_key(&c.tenant))
+        },
+        "laufender Mietvertrag ohne Mieter"
+    );
     true
 }
 

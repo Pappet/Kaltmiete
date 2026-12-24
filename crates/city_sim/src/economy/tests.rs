@@ -844,8 +844,9 @@ fn interaction_pays_the_business_of_its_object() {
     assert_eq!(paid[0].at, SimTime(10));
 }
 
-/// Verlässt das letzte Mitglied den Haushalt, geht das Restguthaben als
-/// protokollierter Abfluss „Wegzug“ hinaus; die Erhaltung bleibt.
+/// Verlässt das letzte Mitglied den Haushalt, geht das Restguthaben samt
+/// erstatteter Kaution (288 €) als protokollierter Abfluss „Wegzug“ hinaus; die
+/// Erhaltung bleibt.
 #[test]
 fn leaving_household_books_moving_away() {
     let reg = registry();
@@ -865,7 +866,10 @@ fn leaving_household_books_moving_away() {
         assert!(sim.despawn_agent(*member));
     }
     assert_eq!(sim.ledger().balance(&account), Some(Money::ZERO));
-    assert_eq!(sim.ledger().outflow(FlowCategory::MovingAway), rest);
+    assert_eq!(
+        sim.ledger().outflow(FlowCategory::MovingAway),
+        rest + Money::from_euros(288)
+    );
     assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
 }
 

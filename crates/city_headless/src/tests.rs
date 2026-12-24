@@ -1584,8 +1584,10 @@ fn money_metrics_skip_households_that_moved_away() {
     let metrics = money_metrics(&before, &after, sim.world().resource::<Households>(), None);
     assert_eq!(metrics.household_min, start);
     assert_eq!(metrics.household_median, start);
-    // Das Restguthaben ging als Wegzug an die Außenwelt.
-    assert_eq!(metrics.outflows["wegzug"], start);
+    // Das Restguthaben ging mit der erstatteten Kaution (Issue #55) als Wegzug
+    // an die Außenwelt.
+    let deposit = Money::from_euros(288);
+    assert_eq!(metrics.outflows["wegzug"], start + deposit);
 }
 
 #[test]

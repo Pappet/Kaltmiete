@@ -14,7 +14,7 @@ use crate::determinism::StateHasher;
 use crate::economy::{AccountId, Ledger};
 use crate::household::stock_start_pantry;
 use crate::intents::SimInputs;
-use crate::maintenance::{Defects, UnitIndex, units_with_reporter};
+use crate::maintenance::reporters_changed;
 use crate::population::{
     Household, HouseholdMember, Households, household_id, resident_id, street_of, street_shops,
 };
@@ -129,11 +129,7 @@ impl SimWorld {
         stock_start_pantry(world, &[(household, Some(start.pantry))]);
         // Seine Wohnung hat jetzt jemanden, der Defekte melden kann; auch die,
         // die schon ab Start kaputt sind.
-        let with_reporter = units_with_reporter(world);
-        world.resource_mut::<UnitIndex>().with_reporter = with_reporter;
-        let units = world.resource::<UnitIndex>();
-        let (_, unreported) = world.resource::<Defects>().rebuilt_indexes(units);
-        world.resource_mut::<Defects>().unreported = unreported;
+        reporters_changed(world);
         world.insert_resource(Player { id, entity, boxes });
         // Gibt es schon eine Pose, gilt sie ab jetzt und nicht erst im nächsten
         // gerechneten Tick: Den dürfte der Ereignissprung verschieben.

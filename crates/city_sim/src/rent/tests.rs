@@ -3,6 +3,7 @@ use crate::ai::KnownPlaces;
 use crate::economy::{BenefitStats, Booking, BookingPurpose, Party};
 use crate::maintenance::UnitIndex;
 use crate::population::{Household, HouseholdMember, PopulationError, household_id, object_id};
+use crate::test_support::{self, assert_moved_out, household_members, place};
 use crate::world::{Clock, SimWorld};
 use city_content::Occupancy;
 use city_core::FlowCategory;
@@ -253,7 +254,8 @@ fn deposit_accounts_hold_deposit_from_start() {
 }
 
 /// Die abgeleiteten Indizes gleichen dem Neubau aus dem gehashten Zustand,
-/// nach dem Bevölkern zweier Viertel und nach einem Vertrag mitten im Lauf.
+/// nach dem Bevölkern zweier Viertel, nach einem Vertrag mitten im Lauf und nach
+/// einem Auszug.
 #[test]
 fn rent_indexes_match_rebuild() {
     let mut reg = registry();
@@ -273,6 +275,11 @@ fn rent_indexes_match_rebuild() {
     let now = sim.now();
     open_contract(sim.world_mut(), terms, tenant, false, now).unwrap();
     check(&sim, 27);
+    let leaving = household_id("mini_2", "b_flat_5");
+    move_out(sim.world_mut(), leaving, EndCause::Eviction, now);
+    check(&sim, 26);
+    assert!(sim.despawn_agent(AgentId(1)));
+    check(&sim, 25);
 }
 
 /// Ein Haushalt ohne Vertrag bekommt mitten im Lauf einen: Konto, Vertrag und
@@ -742,14 +749,8 @@ fn booked(bookings: &[Booking], pick: impl Fn(&BookingPurpose) -> bool) -> (usiz
 
 /// Bucht `amount` aus der Außenwelt auf die Kasse von `unit`.
 fn credit(sim: &mut SimWorld, unit: &str, amount: Money) {
-    sim.world_mut()
-        .resource_mut::<Ledger>()
-        .transfer(
-            &Party::OutsideWorld(FlowCategory::Pension),
-            &Party::Account(AccountId::Household(household_id("mini", unit))),
-            amount,
-        )
-        .unwrap();
+    let account = AccountId::Household(household_id("mini", unit));
+    test_support::credit(sim, &account, amount);
 }
 
 fn cash(sim: &SimWorld, unit: &str) -> Money {
@@ -980,27 +981,6 @@ fn payment_keeps_the_basic_need_and_arrears_follow_daily() {
     assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
 }
 
-/// Ein aufgelöster Haushalt zahlt nichts mehr, und der Takt kommt mit seinem
-/// Vertrag zurecht.
-#[test]
-fn dissolved_household_pays_nothing() {
-    let mut sim = mini(&registry());
-    let household = household_id("mini", "a_flat_4");
-    let members = sim.world().resource::<Households>().0[&household]
-        .members
-        .clone();
-    for member in members {
-        assert!(sim.despawn_agent(member));
-    }
-    for day in [7, 8, 14] {
-        rent_at(&mut sim, SimTime::at(day, 8, 0));
-    }
-    assert_eq!(contract_mut(&mut sim, "a_flat_4").stats.paid, Money::ZERO);
-    assert_eq!(cash(&sim, "a_flat_4"), Money::ZERO);
-    assert_eq!(contract_mut(&mut sim, "a_flat_1").stats.on_time, 2);
-    assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
-}
-
 /// Voller Lauf und Lauf mit Ereignissprung gleichen sich rund um den Zahltag
 /// und den Tag danach, mit einem Mieter im Rückstand.
 #[test]
@@ -1214,7 +1194,7 @@ fn a_week_late_every_week_is_never_terminated() {
 
 /// Zahlung am Kündigungstag wendet die Kündigung ab. Danach nicht mehr: Der
 /// Rückstand sinkt auf 0, die Kündigung und ihr Datum bleiben, und die Miete
-/// läuft weiter.
+/// läuft bis zum Auszug weiter (hier mit zwei Wochen Frist).
 #[test]
 fn rent_continues_after_termination() {
     let id = contract_id("mini", "a_flat_4");
@@ -1234,12 +1214,13 @@ fn rent_continues_after_termination() {
     assert_eq!((counters.settled, counters.terminations), (1, 0));
 
     let mut sim = until_day_20();
+    let mut rules = sim.world_mut().resource_mut::<RentRules>();
+    rules.rent.eviction_after_days = 14;
     rent_at(&mut sim, SimTime::at(21, 8, 0));
     let status = sim.contracts().active[&id].status;
-    assert_eq!(status.moves_out_at(), Some(SimTime::at(28, 8, 0)));
+    assert_eq!(status.moves_out_at(), Some(SimTime::at(35, 8, 0)));
     credit(&mut sim, "a_flat_4", Money::from_euros(1_000));
     sim.drain_rent_events();
-    // Beim zweiten Mal ist der Auszug fällig, geräumt wird hier noch nicht.
     rent_at(&mut sim, SimTime::at(22, 8, 0));
     rent_at(&mut sim, SimTime::at(28, 8, 0));
     let c = &sim.contracts().active[&id];
@@ -1252,4 +1233,350 @@ fn rent_continues_after_termination() {
             .iter()
             .any(|(_, kind)| *kind == RentEventKind::Settled)
     );
+}
+
+// ---------------------------------------------------------------------------
+// Auszug und Vertragsende
+// ---------------------------------------------------------------------------
+
+/// Ereignis `Ended` des Vertrags von `unit`.
+fn ended_event(sim: &mut SimWorld, unit: &str) -> RentEventKind {
+    let id = contract_id("mini", unit);
+    let mut events = sim.drain_rent_events();
+    events.retain(|e| e.contract == id && matches!(e.kind, RentEventKind::Ended { .. }));
+    assert_eq!(events.len(), 1, "{events:?}");
+    events.remove(0).kind
+}
+
+fn members_of(sim: &SimWorld, household: HouseholdId) -> Vec<AgentId> {
+    let mut members = sim.world().resource::<Households>().0[&household]
+        .members
+        .clone();
+    members.sort_unstable();
+    members
+}
+
+/// Räumung an einem Zahltag bei 100 €, 288 € und 400 € Rückstand und ohne: Die
+/// Kaution deckt den Rückstand, der Rest geht in die Kasse und mit ihr als
+/// „Wegzug“ hinaus, der Fehlbetrag wird abgeschrieben. Keine neue Miete, keine
+/// Nullbuchung, und die Kasse zahlt nicht für den Rückstand.
+#[test]
+fn eviction_settles_deposit_arrears_and_rest() {
+    let euros = Money::from_euros;
+    let id = contract_id("mini", "a_flat_4");
+    let household = household_id("mini", "a_flat_4");
+    let monday = SimTime::at(7, 8, 0);
+    for (arrears, from_deposit, refund, written_off) in [
+        (0, 0, 288, 0),
+        (100, 100, 188, 0),
+        (288, 288, 0, 0),
+        (400, 288, 0, 112),
+    ] {
+        let mut sim = mini_with_broke_tenant();
+        let members = members_of(&sim, household);
+        credit(&mut sim, "a_flat_4", euros(500));
+        let contract = contract_mut(&mut sim, "a_flat_4");
+        // Belastet und offen, damit die Summen des Vertrags aufgehen.
+        contract.arrears = euros(arrears);
+        contract.stats.charged = euros(arrears);
+        let landlord = Party::Account(contract.landlord.clone());
+        assert!(sim.force_eviction_for_test(id, monday));
+        sim.drain_bookings();
+        rent_at(&mut sim, monday);
+
+        assert_moved_out(&mut sim, household, &members);
+        let contract = &sim.contracts().ended[&id];
+        assert_eq!(contract.ended, Some((monday, EndCause::Eviction)));
+        assert_eq!(contract.stats.from_deposit, euros(from_deposit));
+        assert_eq!(contract.stats.written_off, euros(written_off));
+        assert_eq!(contract.stats.charges, 0);
+        // Grundbedarf aus demselben Takt, dann Verrechnung vor Erstattung vor
+        // Wegzug.
+        let tenant = AccountId::Household(household);
+        let own: Vec<_> = sim
+            .drain_bookings()
+            .into_iter()
+            .filter(|b| {
+                let party = Party::Account(tenant.clone());
+                let deposit = Party::Account(AccountId::RentDeposit(id));
+                b.from == party || b.to == party || b.from == deposit
+            })
+            .map(|b| {
+                assert_eq!(b.result, Ok(()));
+                (b.purpose, b.to, b.amount)
+            })
+            .collect();
+        let mut expected = vec![(
+            BookingPurpose::SocialBenefit,
+            Party::Account(tenant.clone()),
+            euros(150),
+        )];
+        if from_deposit > 0 {
+            expected.push((
+                BookingPurpose::RentDepositSettlement { contract: id },
+                landlord,
+                euros(from_deposit),
+            ));
+        }
+        if refund > 0 {
+            expected.push((
+                BookingPurpose::RentDepositRefund { contract: id },
+                Party::Account(tenant),
+                euros(refund),
+            ));
+        }
+        expected.push((
+            BookingPurpose::MovingAway,
+            Party::OutsideWorld(FlowCategory::MovingAway),
+            euros(500 + 150 + refund),
+        ));
+        assert_eq!(own, expected, "Rückstand {arrears} €");
+        assert_eq!(
+            ended_event(&mut sim, "a_flat_4"),
+            RentEventKind::Ended {
+                cause: EndCause::Eviction,
+                household,
+                members,
+                arrears: euros(arrears),
+                from_deposit: euros(from_deposit),
+                refund: euros(refund),
+                written_off: euros(written_off),
+            }
+        );
+    }
+}
+
+/// Die ganze Kette mit den Fristen des Plans, gezählt ab der ersten Fälligkeit:
+/// Belastung Tag 0, Mahnung 1, zweite Mahnung 7, Kündigung 14, Räumung 21.
+/// Danach ist die Wohnung ohne Vertrag, und die übrigen zahlen weiter.
+#[test]
+fn dunning_chain_follows_plan_deadlines() {
+    let mut sim = mini_with_broke_tenant();
+    let mut rules = sim.world_mut().resource_mut::<MoneyRules>();
+    rules.0.wages.first_payment_week = 0;
+    let household = household_id("mini", "a_flat_4");
+    let members = members_of(&sim, household);
+    // 150 € Grundbedarf sind der Rest, der stehen bleibt: Sonst tilgte er.
+    let mut stages = Vec::new();
+    for day in 0..=28 {
+        rent_at(&mut sim, SimTime::at(day, 8, 0));
+        if day % 7 == 0 && day < 21 {
+            let account = AccountId::Household(household);
+            test_support::drain_household(&mut sim, &account);
+        }
+    }
+    for (day, kind) in events_of(&mut sim, "a_flat_4") {
+        stages.push(match kind {
+            RentEventKind::Charged { .. } => (day, "Belastung"),
+            RentEventKind::Reminder { .. } => (day, "Mahnung"),
+            RentEventKind::SecondReminder { .. } => (day, "zweite Mahnung"),
+            RentEventKind::Terminated { .. } => (day, "Kündigung"),
+            RentEventKind::Ended { .. } => (day, "Räumung"),
+            other => panic!("Tag {day}: {other:?}"),
+        });
+    }
+    assert_eq!(
+        stages,
+        [
+            (0, "Belastung"),
+            (1, "Mahnung"),
+            (7, "zweite Mahnung"),
+            (7, "Belastung"),
+            (14, "Kündigung"),
+            (14, "Belastung"),
+            (21, "Räumung"),
+        ]
+    );
+    assert_moved_out(&mut sim, household, &members);
+    let contracts = sim.contracts();
+    assert_eq!((contracts.active.len(), contracts.ended.len()), (12, 1));
+    assert!(contracts.active.values().all(|c| c.stats.on_time == 5));
+    // 3 × 168 € und 5 % von 168 €, davon 288 € aus der Kaution.
+    let stats = contracts.ended[&contract_id("mini", "a_flat_4")].stats;
+    assert_eq!(stats.written_off, Money(50_400 + 840 - 28_800));
+}
+
+/// Nach der Kündigung hilft keine Zahlung mehr: Der Rückstand ist weg, geräumt
+/// wird trotzdem, und die Kaution kommt ganz zurück.
+#[test]
+fn payment_after_termination_does_not_stop_eviction() {
+    let mut sim = mini_with_broke_tenant();
+    let household = household_id("mini", "a_flat_4");
+    let members = members_of(&sim, household);
+    for day in 7..=28 {
+        if day == 22 {
+            credit(&mut sim, "a_flat_4", Money::from_euros(1_000));
+        }
+        rent_at(&mut sim, SimTime::at(day, 8, 0));
+    }
+    assert_moved_out(&mut sim, household, &members);
+    let contract = &sim.contracts().ended[&contract_id("mini", "a_flat_4")];
+    assert_eq!(
+        contract.ended,
+        Some((SimTime::at(28, 8, 0), EndCause::Eviction))
+    );
+    assert_eq!(contract.stats.charges, 3);
+    assert_eq!(contract.stats.from_deposit, Money::ZERO);
+    let RentEventKind::Ended { refund, .. } = ended_event(&mut sim, "a_flat_4") else {
+        unreachable!()
+    };
+    assert_eq!(refund, Money::from_euros(288));
+}
+
+/// Wird das letzte Mitglied einzeln entfernt, endet der Vertrag mit, vorher
+/// nicht. Danach zahlt und schuldet der Haushalt nichts.
+#[test]
+fn dissolving_household_ends_contract() {
+    let mut sim = mini(&registry());
+    let id = contract_id("mini", "b_flat_5");
+    let household = household_id("mini", "b_flat_5");
+    let members = members_of(&sim, household);
+    let rest = cash(&sim, "b_flat_5");
+    assert!(sim.despawn_agent(members[1]));
+    assert!(sim.contracts().active.contains_key(&id));
+    assert!(sim.contracts().ended.is_empty());
+
+    contract_mut(&mut sim, "b_flat_5").arrears = Money::from_euros(20);
+    contract_mut(&mut sim, "b_flat_5").stats.charged = Money::from_euros(20);
+    assert!(sim.despawn_agent(members[0]));
+    assert_moved_out(&mut sim, household, &members);
+    let contract = &sim.contracts().ended[&id];
+    assert_eq!(contract.ended, Some((sim.now(), EndCause::Dissolved)));
+    assert_eq!(
+        sim.ledger().outflow(FlowCategory::MovingAway),
+        rest + Money::from_euros(268)
+    );
+    assert_eq!(
+        ended_event(&mut sim, "b_flat_5"),
+        RentEventKind::Ended {
+            cause: EndCause::Dissolved,
+            household,
+            members: Vec::new(),
+            arrears: Money::from_euros(20),
+            from_deposit: Money::from_euros(20),
+            refund: Money::from_euros(268),
+            written_off: Money::ZERO,
+        }
+    );
+
+    for day in [7, 8, 14] {
+        rent_at(&mut sim, SimTime::at(day, 8, 0));
+    }
+    assert_eq!(sim.contracts().ended[&id].stats.charges, 0);
+    assert_eq!(contract_mut(&mut sim, "a_flat_1").stats.on_time, 2);
+    assert_moved_out(&mut sim, household, &members);
+}
+
+/// Auch ein Haushalt ohne Vertrag kann ausziehen; ein unbekannter tut nichts.
+#[test]
+fn move_out_without_contract() {
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let tenant = move_into_player_flat(&mut sim, &reg, 1);
+    sim.run_until(SimTime::at(0, 9, 0), true);
+    let before = sim.contracts().clone();
+    let now = sim.now();
+    let rest = sim.ledger().balance(&AccountId::Household(tenant)).unwrap();
+    move_out(sim.world_mut(), tenant, EndCause::Eviction, now);
+    assert_moved_out(&mut sim, tenant, &[AgentId(1)]);
+    assert_eq!(*sim.contracts(), before);
+    assert!(sim.drain_rent_events().is_empty());
+    assert_eq!(sim.ledger().outflow(FlowCategory::MovingAway), rest);
+
+    let hash = sim.state_hash();
+    move_out(sim.world_mut(), tenant, EndCause::Eviction, now);
+    assert_eq!(sim.state_hash(), hash);
+}
+
+/// Eine Wohnung oder ein Laden ohne Leute hat keinen Melder mehr: Der offene
+/// Defekt bleibt, steht aber nicht mehr zum Melden an. Bei Räumung, Auflösung
+/// und wenn das letzte Personal eines Ladens geht.
+#[test]
+fn vacated_unit_leaves_reporter_index() {
+    let reg = registry();
+    let mut sim = mini(&reg);
+    let unit_nr = |sim: &SimWorld, unit: &str| {
+        let units = sim.world().resource::<UnitIndex>();
+        let key = format!("mini/{unit}");
+        units.keys.iter().position(|k| k.0 == key).unwrap() as u32
+    };
+    let check = |sim: &mut SimWorld, unit: &str, object: &str, leave: &dyn Fn(&mut SimWorld)| {
+        let nr = unit_nr(sim, unit);
+        let object = object_id("mini", object);
+        assert!(sim.fail_object_for_test(object));
+        let defect = sim.defects().open_at(object).unwrap().id;
+        assert!(sim.defects().unreported[&nr].contains(&defect), "{unit}");
+        leave(sim);
+        let units = sim.world().resource::<UnitIndex>().clone();
+        assert!(!units.with_reporter.contains(&nr), "{unit}");
+        assert!(!sim.defects().unreported.contains_key(&nr), "{unit}");
+        assert_eq!(sim.defects().open_at(object).unwrap().id, defect);
+        let rebuilt = crate::maintenance::units_with_reporter(sim.world_mut());
+        assert_eq!(units.with_reporter, rebuilt);
+    };
+    check(&mut sim, "b_flat_5", "b_flat_5_radiator", &|sim| {
+        let now = sim.now();
+        let household = household_id("mini", "b_flat_5");
+        move_out(sim.world_mut(), household, EndCause::Eviction, now);
+    });
+    check(&mut sim, "b_flat_1", "b_flat_1_radiator", &|sim| {
+        for member in members_of(sim, household_id("mini", "b_flat_1")) {
+            assert!(sim.despawn_agent(member));
+        }
+    });
+    let floor = reg.place_id("mini", "bakery_shop").unwrap();
+    let staff = |sim: &SimWorld| -> Vec<AgentId> {
+        let staff = sim.world().resource::<crate::goods::BusinessStaff>();
+        staff.at(floor).collect()
+    };
+    let (last, others) = staff(&sim)
+        .split_first()
+        .map(|(a, b)| (*a, b.to_vec()))
+        .unwrap();
+    for other in others {
+        assert!(sim.despawn_agent(other));
+    }
+    check(&mut sim, "bakery", "bakery_oven_1", &|sim| {
+        assert!(sim.despawn_agent(last));
+    });
+}
+
+/// Zieht ein Haushalt mitten in der Haushaltsaufgabe aus, wird sie nicht noch
+/// an das andere Mitglied verteilt. Die Gegenprobe bricht denselben Einkauf
+/// ohne Auszug ab: Dann geschieht genau das.
+#[test]
+fn move_out_does_not_reassign_chores() {
+    use crate::household::{ChoreStatus, HouseholdChores};
+    let reg = test_support::household_registry(&["unemployed", "unemployed"], 30);
+    let shopping = || {
+        let mut sim = test_support::household_world(&reg, 11);
+        let (household, members) = household_members(&sim);
+        loop {
+            assert!(sim.now() < SimTime::at(0, 17, 0), "niemand kauft ein");
+            let next = sim.now() + 1;
+            sim.run_until(next, true);
+            let chores = sim.world().resource::<HouseholdChores>();
+            if let Some(ChoreStatus::InProgress { agent, .. }) =
+                chores.active(household).map(|c| c.status)
+            {
+                return (sim, household, members, agent);
+            }
+        }
+    };
+    let moved = |sim: &SimWorld| {
+        let counters = &sim.world().resource::<HouseholdChores>().counters;
+        let sum = |map: &BTreeMap<_, u64>| map.values().sum::<u64>();
+        sum(&counters.reassigned) + sum(&counters.opened)
+    };
+
+    let (mut sim, household, members, _) = shopping();
+    let (before, now) = (moved(&sim), sim.now());
+    move_out(sim.world_mut(), household, EndCause::Eviction, now);
+    assert_eq!(moved(&sim), before);
+    assert_moved_out(&mut sim, household, &members);
+
+    let (mut sim, _, _, shopper) = shopping();
+    let home = place(&sim, "apt_1_living");
+    assert!(sim.park_agent_for_test(shopper, home, SimTime::at(0, 23, 0)));
+    assert_eq!(moved(&sim), before + 1, "die Gegenprobe verteilt neu");
 }

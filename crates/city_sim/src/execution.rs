@@ -302,6 +302,8 @@ pub enum AbortReason {
     CallWithdrawn,
     /// Der Spieler hat abgebrochen oder den Raum verlassen (Notiz 0050).
     PlayerAborted,
+    /// Der Haushalt verlässt das Viertel (Issue #55, `rent::move_out`).
+    MovedOut,
 }
 
 impl AbortReason {
@@ -322,6 +324,7 @@ impl AbortReason {
             AbortReason::OrderCancelled => 11,
             AbortReason::CallWithdrawn => 12,
             AbortReason::PlayerAborted => 13,
+            AbortReason::MovedOut => 14,
         }
     }
 
@@ -341,6 +344,7 @@ impl AbortReason {
             AbortReason::OrderCancelled => "Auftrag storniert",
             AbortReason::CallWithdrawn => "Ruf erledigt",
             AbortReason::PlayerAborted => "Vom Spieler abgebrochen",
+            AbortReason::MovedOut => "Auszug",
         }
     }
 
@@ -366,13 +370,15 @@ impl AbortReason {
     /// - `CallWithdrawn`: nein, die Kundschaft braucht ihn nicht mehr (Issue
     ///   #99).
     /// - `PlayerAborted`: nein, der Spieler wollte es so.
+    /// - `MovedOut`: nein, den Agenten gibt es gleich nicht mehr.
     pub fn penalizes(self, phase: &TaskPhase) -> bool {
         match self {
             AbortReason::Interrupted
             | AbortReason::ShopClosing
             | AbortReason::OrderCancelled
             | AbortReason::CallWithdrawn
-            | AbortReason::PlayerAborted => false,
+            | AbortReason::PlayerAborted
+            | AbortReason::MovedOut => false,
             AbortReason::PartnerMissing => matches!(phase, TaskPhase::AwaitingPartners { .. }),
             AbortReason::Unreachable
             | AbortReason::SlotTaken
