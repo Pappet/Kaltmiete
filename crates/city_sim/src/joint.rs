@@ -268,7 +268,7 @@ pub(crate) fn leave_joint(world: &mut World, id: AgentId) {
                 Some(task) => {
                     abort_task(world, partner, entity, &task, AbortReason::PartnerMissing)
                 }
-                // Ohne Task (Spieler): nur die Interaktion beenden.
+                // Ohne Task (nur in Tests): nur die Interaktion beenden.
                 None => cancel_interaction(world, partner, entity),
             }
         }
