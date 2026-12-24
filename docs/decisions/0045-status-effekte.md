@@ -22,6 +22,9 @@ Festgelegt in #61:
 - **28:** Erschöpfte bewegen sich in M2 nicht langsamer.
 - **29:** Die Arbeitsqualität wird nur gespeichert.
 
+**Festgelegt (Peter, 2026-12-24):** Der Energieverbrauch bei Erkältung ist niedriger als
+im Projektplan (×1,25 statt ×1,5), und wer krank arbeitet, wird langsamer gesund.
+
 ## Entscheidung
 
 ### Content
@@ -33,8 +36,8 @@ Festgelegt in #61:
 | --- | --- | --- |
 | Auslöser | 8 h in Innenräumen unter 16 °C | Energie 4 h am Stück unter 15 |
 | Intensität | Start 0,4; je Stunde Kälte +0,05, Wärme −0,01, schlafend −0,015; mindestens 0,1 | immer 1 |
-| Ende | nach 48–96 h, gezogen beim Ausbruch | nach 6 h Schlaf, zusammengezählt |
-| Wirkung | Energie sinkt 1,5-mal so schnell | Bedürfnisanteil von Schlaf zählt doppelt |
+| Ende | nach 48–96 h, gezogen beim Ausbruch; bei der Arbeit läuft die Zeit halb so schnell | nach 6 h Schlaf, zusammengezählt |
+| Wirkung | Energie sinkt 1,25-mal so schnell | Bedürfnisanteil von Schlaf zählt doppelt |
 | Krankmeldung | ab 0,7 | – |
 | Arbeitsqualität | −30 %, ohne Wirkung | −40 %, ohne Wirkung |
 
@@ -52,14 +55,20 @@ Festgelegt in #61:
 
 ### Verlauf
 
-- `status_tick` läuft alle 5 Spielminuten als letztes System in `SimSet::Periodic`,
-  nach dem Raumklima. Der Ereignissprung braucht deshalb keinen neuen Termin.
+- `status_tick` läuft alle 5 Spielminuten in `SimSet::Periodic`, direkt nach dem
+  Raumklima. Der Ereignissprung braucht deshalb keinen neuen Termin.
 - Auslöser und Erholungsschlaf zählen einen 5-Minuten-Abschnitt nur, wenn die Bedingung
   an beiden Enden gilt. So kommt keine Erkältung vor vollen 8 Stunden.
 - Der Kältezähler sinkt ab 18 °C halb so schnell, wie er steigt. Zwischen 16 und
   18 °C, draußen und in der Außenwelt bleibt er stehen.
 - Die Restdauer läuft überall ab, auch unter 16 °C. Ab 18 °C sind es 125 %, schlafend
   25 Punkte mehr. Wer in der Kälte gesund wird, kann nach 8 Stunden wieder krank werden.
+- **Krank arbeiten:** Wer in der eigenen Schicht am Arbeitsplatz ist, heilt mit
+  `working_percent` (50 %), auch im Warmen, und die Intensität sinkt halb so schnell. Am
+  Arbeitsplatz heißt: in einem Raum des Betriebs, als Pendler auswärts, als Handwerker
+  auch beim Kunden. Der Weg, die Pause zu Hause und Tage mit Krankmeldung heilen
+  normal. Das folgt aus Tagesplan und Ort und braucht keinen neuen Zustand. Für die
+  Erschöpfung gilt es nicht. Erlaubt sind 1–100 %; mit 0 würde nie gesund, wer immer arbeitet.
 - `set_status` und `end_status` sind die einzigen Wege in einen Effekt und hinaus.
   Beide passen die Abbaurate sofort an (`ModifierSource::StatusEffects`), damit bleibt
   `needs_at` exakt. Der Effekt weckt niemanden und bricht nichts ab.
@@ -126,14 +135,12 @@ Kennzahlen des Reports zählt er nicht mit. Eine Anzeige dafür hat die Ansicht 
 
 ## Vorläufig, Frage an Peter
 
-Alle neun Punkte sind so gebaut, wie es hier steht.
+Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist teilweise entschieden.
 
-1. **Vorläufig, Frage an Peter: Passen die Zahlen der Erkältung?** Der Zähler sinkt halb so
-   schnell, wie er steigt. Nach dem Ausbruch dauert es gut 6 weitere Stunden Kälte bis
-   zur Schwelle der Krankmeldung (0,7). Offen ist vor allem der Energie-Abbau ×1,5 aus
-   dem Projektplan: Fällt die Heizung unter der Woche aus, bleibt die Erkältung oft unter
-   0,7. Der Kranke arbeitet weiter und seine Energie fällt unter 10 (Zahlen unter
-   „Folgen“). Gebaut ist ×1,5; empfohlen wird ×1,25.
+1. **Festgelegt (Peter, 2026-12-24):** Energie-Abbau ×1,25 statt ×1,5, dazu heilt langsamer,
+   wer krank arbeitet. **Vorläufig, Frage an Peter: Passen die übrigen Zahlen der
+   Erkältung?** Der Zähler sinkt halb so schnell, wie er steigt. Nach dem Ausbruch dauert es
+   gut 6 weitere Stunden Kälte bis zur Schwelle der Krankmeldung (0,7).
 2. **Vorläufig, Frage an Peter: Gilt die Krankmeldung bis zur Genesung?** Ja. Im
    Prototyp gingen Kranke unter 0,7 wieder arbeiten und fielen auf Energie 0 bis 10.
    Der Preis: Auch bei schwacher Resterkältung fällt die Schicht aus, selbst wenn die
@@ -141,20 +148,21 @@ Alle neun Punkte sind so gebaut, wie es hier steht.
 3. **Vorläufig, Frage an Peter: Heilt eine Erkältung in der Kälte?** Ja, mit normaler
    Geschwindigkeit. Zuerst stand die Restdauer unter 16 °C still. Dann blieb der einzige
    Handwerker krank, wenn am Wochenende seine eigene Heizung ausfiel, und niemand
-   reparierte mehr etwas. Jetzt dauerte es noch 3 bis 10 Tage (gemessen vor dem
-   Einmischen von main). Mit main sind es im Release-Test auf den Seeds 1–3 5, 18 und
-   6 Tage, auf Seed 2 mit insgesamt 25 Erkältungen. Eine Fremdfirma, die einspringt,
-   wäre eine neue Regel und ist nicht gebaut.
+   reparierte mehr etwas. Jetzt wird er gesund, kann in der Kälte aber mehrmals neu
+   erkranken. So lange bleiben **alle** Aufträge im Viertel liegen (Zahlen unter
+   „Folgen“). Eine Fremdfirma, die einspringt, wäre eine neue Regel und ist nicht gebaut.
 4. **Vorläufig, Frage an Peter: Bekommt der Handwerker Lohn bei Krankheit?** Ja, er ist
    angestellt. #61 nennt nur Bäcker und Verkäufer.
 5. **Vorläufig, Frage an Peter: Wann meldet man sich krank?** 3 Stunden vor der Schicht.
    Eine laufende Schicht wird zu Ende gearbeitet.
 6. **Vorläufig, Frage an Peter: Gilt der Schlafzuschlag auch in der Schicht?** Ja. Ein
-   Erschöpfter kann also von der Arbeit nach Hause gehen. In den Szenarien ist niemand
-   erschöpft. Bei Ausfällen unter der Woche kommt es vor: Die „Schichtzeit“ fiel dann in
-   einzelnen Läufen auf 79 bis 89 % (verlangt sind 90 %).
+   Erschöpfter kann also von der Arbeit nach Hause gehen. Seit dem
+   Energie-Abbau ×1,25 war in keinem gemessenen Lauf mehr jemand erschöpft; mit ×1,5 fiel
+   die „Schichtzeit“ in einzelnen Läufen unter die verlangten 90 %.
 7. **Vorläufig, Frage an Peter: Gleicht die Sozialleistung den Lohnausfall aus?** Ja, der gekürzte
-   Lohn zählt als Einkommen. Fällt der Haushalt unter die Schwelle, wird aufgestockt.
+   Lohn zählt als Einkommen. Fällt der Haushalt unter die Schwelle, wird aufgestockt. Beim
+   Wohnkostenanteil (Notiz 0031) ist es ebenso: Er deckt die Miete, wenn zwei Pendler eine
+   ganze Woche fehlen. Ohne ihn bliebe sie als Rückstand stehen.
 8. **Vorläufig, Frage an Peter: Wie stark verkürzen Wärme und Schlaf?** Wärme um 25 %,
    Schlaf um weitere 25 Punkte. Eine Erkältung kann damit kürzer als 2 Tage sein;
    48–96 h ist die gezogene Dauer.
@@ -162,6 +170,10 @@ Alle neun Punkte sind so gebaut, wie es hier steht.
    ausruhen, fernsehen, kochen und zu Hause essen. Kiosk und Bäckerei kosten einen
    Abzug, eine Haushaltsaufgabe bekommt er für diese Zeit nicht. Gemessen ist er dann
    zu 96 % zu Hause.
+10. **Vorläufig, Frage an Peter: Wie viel langsamer heilt, wer krank arbeitet?** Halb so
+    schnell wie in Ruhe (50 %). Dass es langsamer geht, ist festgelegt.
+11. **Vorläufig, Frage an Peter: Zählt beim Handwerker der Einsatz beim Kunden als
+    Arbeitsplatz?** Ja, wie die Werkstatt. Der Weg dorthin zählt nicht.
 
 ## Alternativen
 
@@ -183,27 +195,45 @@ Alle neun Punkte sind so gebaut, wie es hier steht.
 
 ## Folgen
 
-**Gemessen** mit eingemischtem main (413a01f), wo nichts anderes dabeisteht.
+**Gemessen** mit eingemischtem main (95e3f9c), wo nichts anderes dabeisteht.
 
 - **Standard-Viertel:** In `mini_7_tage` wird auf den Seeds 1–36 niemand krank oder
   erschöpft. In `maengel_14_tage` kann eine Heizung ausfallen: Auf 8 von 36 Seeds
-  erkranken dann zwei Bewohner, ohne Verstoß. Auf Seed 1 bleibt in beiden Szenarien alles wie
-  auf main, bis auf die Hashes und die neuen Kennzahlen; Tagesabläufe und Snapshots auch.
+  erkranken dann zwei Bewohner, ohne Verstoß.
+  Auf Seed 1 gleicht der Report dort, in `mini_14_tage`, `heizung_reparatur`, `lod0_3_tage`
+  und `zahlungsunfaehiger_mieter` dem von main, bis auf die Hashes und die neuen
+  Kennzahlen.
 - **Heizungsausfall:** In `heizungsausfall` und `maengel_7_tage` (je 36 Seeds) erkranken
   genau die drei Bewohner der kalten Wohnung. Die Erkältungen dauern im Mittel
-  53 Stunden, höchstens 70. Die beiden Pendler fehlen zusammen 4 bis 6 Tage. Keine Erwartung ist
+  54 Stunden, höchstens 70. Die beiden Pendler fehlen zusammen 4 bis 6 Tage. Keine Erwartung ist
   verletzt, niemand ist erschöpft.
 - **Gate:** Der Release-Test `heizungsausfall` prüft die Kette auf den Seeds 1–3 mit
   Zeitstempeln und gegen einen Lauf ohne Ausfall, dazu je einen Ausfall am Samstag beim
   Handwerker und am Dienstag bei zwei Pendlern.
-- **Ausfall unter der Woche** (vor dem Einmischen gemessen, Basis b691a85): Fällt die
-  Heizung in `b_flat_3` dienstags um 06:00 aus, ist in 8 von 8 Seeds die Erwartung „kritische Bedürfnisse“ verletzt und jemand erschöpft,
-  ohne Erkältung in keinem. Mit ×1,25 oder ×1,1 statt ×1,5 sind es ebenfalls 0 von 8.
-  Kein Szenario in der CI zeigt das heute; für #58 muss es entschieden sein.
-- **Knapper Abstand** (ebenfalls vorher gemessen): In `heizung_reparatur` erreicht der Zähler bis zu 6,7 von
+- **Ausfall unter der Woche:** Die Kranken bleiben meist unter 0,7 und arbeiten weiter.
+  Je 40 Seeds über 14 Tage (Handwerker 32 Tage). „Vorher“ ist der Stand 57f378b mit main
+  3fe0f66, ×1,5 und ohne die Regel zum Arbeiten:
+
+  | Ausfall | „kritische Bedürfnisse“ verletzt, vorher → jetzt | Dauer Mittel/höchstens, vorher → jetzt |
+  | --- | --- | --- |
+  | Dienstag 06:00, `b_flat_3` | 37 → 0 | 57/75 h → 65/84 h |
+  | Dienstag 14:00, `b_flat_6` | 40 → 0 | 55/75 h → 68/91 h |
+  | Sonntag 13:00, `a_flat_5` (Handwerker) | 40 → 0 | 55/74 h → 63/88 h |
+  | Samstag 13:00, `a_flat_5` (Handwerker) | 22 → 0 | 58/83 h → 61/87 h |
+
+  Mit main 3fe0f66 und beiden neuen Regeln war es 1 von 160 Läufen. Erschöpft war mit den
+  neuen Regeln niemand.
+
+- **Handwerker am Samstag:** Fällt die Heizung samstags um 13:00 bei ihm selbst aus,
+  verging auf 120 Seeds (je 60 Tage) bis zur Reparatur im Mittel fast eine Woche: Median
+  Tag 12, Mittel Tag 12,6, spätestens Tag 34 (gesund käme er am Montag, Tag 8). Repariert
+  wurde in allen 120 Läufen. Bis dahin liegen alle Aufträge im Viertel, und die Wohnung
+  hat im Mittel zusammen 10 Erkältungen. Die Regel zum Arbeiten ändert daran nichts
+  (mit 100 statt 50 %: Median 12, Mittel 12,7, spätestens Tag 31).
+- **Knapper Abstand** (mit main b691a85 gemessen): In `heizung_reparatur` erreicht der Zähler bis zu 6,7 von
   8 Stunden. Eine etwas spätere Reparatur brächte dort Erkältungen (wichtig für #58).
-- **Laufzeit:** `last_300` braucht rund 7 % länger als main, knapp die Hälfte davon
-  entfällt auf `status_tick`.
+- **Laufzeit** (mit main 413a01f gemessen, vor der Regel zum Arbeiten): `last_300` braucht rund 7 % länger als
+  main, knapp die Hälfte davon entfällt auf `status_tick`.
 
 **Grenzen:**
 
@@ -220,7 +250,8 @@ Alle neun Punkte sind so gebaut, wie es hier steht.
   und Pendler verlieren Lohn. Das zählt für Zufriedenheit und Balancing (#56, #58).
 - **Heizungsausfall beim Handwerker.** Im Viertel gibt es nur einen. Ist er krank, bleiben
   alle Aufträge liegen, und die „Reparaturzeit“ von 72 Stunden ist verletzt.
-- **Arbeiten mit leichter Erkältung.** Wer nie 0,7 erreicht, arbeitet mit schnellerem
-  Energieverlust und fällt dabei oft unter die kritische Grenze (Frage 1).
+- **Arbeiten mit leichter Erkältung.** Wer nie 0,7 erreicht, arbeitet weiter und ist länger
+  krank. Dauerhaft krank bleibt dadurch niemand: Auch mit 96 gezogenen Stunden, täglich
+  10 Stunden Schicht und ohne Wärme wären es gut 5 Tage. Gemessen sind höchstens 91 Stunden.
 - **Testviertel ohne Heizung.** In `test_support::DISTRICT` gibt es keinen Heizkörper;
   Tests über mehrere Tage nehmen die Erkältung mit `without_cold` heraus.

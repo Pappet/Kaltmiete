@@ -36,7 +36,7 @@ const COLD: f32 = 16.0;
 const WARM: f32 = 18.0;
 const ONSET: u64 = 8 * SimTime::TICKS_PER_HOUR;
 /// Längste Erkältung: 96 h gezogen. Bei der Arbeit läuft die Zeit halb so schnell;
-/// eine Schicht je Tag von höchstens 10 h streckt sie auf unter 5 Tage.
+/// mit höchstens 8,5 h Schicht am Tag (Pendler, Handwerker) sind es unter 5 Tage.
 const LONGEST: u64 = 5 * SimTime::TICKS_PER_DAY;
 
 fn root() -> PathBuf {
@@ -485,7 +485,7 @@ fn role_of(sim: &SimWorld, agent: AgentId) -> Option<String> {
 /// später; danach ist die ganze Wohnung gesund. Wann, ist Glückssache: Er kann in
 /// der Kälte mehrmals neu erkranken, und repariert wird erst, wenn eine Genesung
 /// günstig vor einer Schicht liegt. 60 Tage lassen dafür Luft (in 120 Läufen
-/// spätestens Tag 24); ein Dauerzustand fiele auch so auf.
+/// spätestens Tag 34); ein Dauerzustand fiele auch so auf.
 #[test]
 #[cfg_attr(
     debug_assertions,
