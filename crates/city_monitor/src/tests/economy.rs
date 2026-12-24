@@ -365,6 +365,25 @@ fn business_rows_add_up() {
     assert_eq!((agency.open_minutes, agency.today), (0, None));
 }
 
+/// Was im Pfandautomaten liegt, ist kein Bestand (Issue #79).
+#[test]
+fn stock_leaves_out_the_deposit_machine() {
+    let registry = registry();
+    let (mut sim, history) = week(&registry);
+    let stock = |sim: &SimWorld| {
+        let view = economy_view(sim, &registry, &history, Scope::Total);
+        let rows = view.businesses;
+        let row = rows.into_iter().find(|b| b.key == "mini/kiosk").unwrap();
+        let cells = row.stock.into_iter();
+        cells.map(|c| (c.good, c.qty)).collect::<Vec<_>>()
+    };
+    let before = stock(&sim);
+    let kiosk = AccountId::business("mini", "kiosk");
+    let machine = city_sim::object_id("mini", "kiosk_deposit_machine");
+    sim.inject_unbalanced_item("snack", 7, kiosk, machine);
+    assert_eq!(stock(&sim), before);
+}
+
 /// Minuten offen und ausverkauft zählen im Zeitraum, nicht seit dem Start. In
 /// `mini` ist selten etwas ausverkauft, deshalb stehen die Zähler von Hand da.
 #[test]

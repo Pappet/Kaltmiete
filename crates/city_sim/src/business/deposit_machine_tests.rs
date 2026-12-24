@@ -345,7 +345,7 @@ fn piece_that_does_not_fit_is_refused_as_full() {
     assert!(yard.flag(KIOSK_MACHINE, FULL_FLAG));
 }
 
-/// Fremdes Leergut und Leergut ohne Haushalt bringt nichts.
+/// Fremdes Leergut bringt nichts, auch nicht neben eigenem.
 #[test]
 fn only_own_empties_count() {
     let mut yard = Yard::new(5);
@@ -358,8 +358,14 @@ fn only_own_empties_count() {
         slot: Bag,
     };
     let other = AccountId::Household(HouseholdId(2));
-    yard.create("beer_empty", 1, other, bag);
+    let foreign = yard.create("beer_empty", 1, other.clone(), bag);
     assert_eq!(yard.begin(KIOSK_MACHINE), nothing);
+    // Neben eigenem bleibt fremdes liegen, wo es ist.
+    yard.hold("beer_empty", 1, LeftHand);
+    assert_eq!(yard.give_back(KIOSK_MACHINE), Ok(Money(8)));
+    assert_eq!(yard.held(), [row("beer_empty", 1)]);
+    let items = yard.sim.world().resource::<Items>();
+    assert_eq!(items.get(foreign).unwrap().owner, Some(other));
 }
 
 /// Dauer: `per_item` je angenommenes Stück, im Start wie in der Schätzung.
@@ -402,12 +408,14 @@ fn candidate_only_while_the_machine_takes_something() {
     let items = yard.sim.world().resource::<Items>();
     assert!(items.get(load).is_some() && items.get(extra).is_some());
 
-    // Nach Ladenschluss gibt es den Kandidaten nicht.
+    // Mit derselben Stelle und demselben Weg: offen ja, nach Ladenschluss nein.
     let mut yard = Yard::new(6);
-    yard.sim.run_until(SimTime::at(0, 19, 0), true);
-    yard.stand("street_main");
     yard.hold("beer_empty", 1, Bag);
-    assert!(!yard.is_candidate(), "geschlossen");
+    for (hour, open) in [(10, true), (19, false)] {
+        yard.sim.run_until(SimTime::at(0, hour, 0), true);
+        yard.stand("kiosk_floor");
+        assert_eq!(yard.is_candidate(), open, "{hour} Uhr");
+    }
 }
 
 /// `full_minutes` zählt die Öffnungszeit, in der der Automat voll ist.

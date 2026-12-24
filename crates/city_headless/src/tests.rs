@@ -2614,6 +2614,31 @@ fn rest_after_closing_is_measured_by_the_minute() {
     assert_eq!(watch.rest_max[&0][&account_key(&account)], 4);
 }
 
+/// Was im Pfandautomaten liegt, ist im Report kein Bestand (Issue #79).
+#[test]
+fn stock_leaves_out_the_deposit_machine() {
+    let registry = registry();
+    let config = config(1, Vec::new());
+    let plain = run(&config, &registry).unwrap();
+    let kiosk = AccountId::business("mini", "kiosk");
+    let machine = city_sim::object_id("mini", "kiosk_deposit_machine");
+    let mut item = None;
+    let filled = run_with_hook(&config, &registry, |sim| {
+        // Nach Ladenschluss leert keine Lieferung mehr.
+        if item.is_none() && sim.now() >= SimTime::at(0, 23, 30) {
+            item = Some(sim.inject_unbalanced_item("snack", 7, kiosk.clone(), machine));
+        }
+        if let Some(item) = item {
+            let items = sim.world().resource::<Items>();
+            assert_eq!(items.get(item).unwrap().qty, 7);
+        }
+    })
+    .unwrap();
+    assert!(item.is_some());
+    let stock = |report: &Report| report.days[0].businesses["mini/kiosk"].stock.clone();
+    assert_eq!(stock(&filled), stock(&plain));
+}
+
 /// Entwurf 9: Betriebs-Kennzahlen je Tag aus den Zählern und dem Bestand;
 /// in der CSV nur für Betriebe (ohne Betriebstypen gibt es keine).
 #[test]
