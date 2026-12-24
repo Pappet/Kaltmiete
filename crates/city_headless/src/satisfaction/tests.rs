@@ -1,0 +1,204 @@
+use super::*;
+use crate::{RunConfig, build_world, run_with_hook};
+use city_content::ScenarioDef;
+use city_core::{AgentId, Money, PlaceId};
+use city_sim::maintenance::{DefectId, DefectReport, FailureOrigin, UnitKey};
+use city_sim::{AccountId, Charge, EndCause, contract_id, object_id};
+use std::path::PathBuf;
+
+const PLAN: ReductionRates = ReductionRates {
+    heating: 40,
+    other: 20,
+};
+
+fn repo(path: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path)
+}
+
+fn registry() -> Registry {
+    Registry::load_dir(repo("content")).unwrap()
+}
+
+/// `heizung_reparatur` (Heizung in `c_flat_1` ab Start kaputt) mit einem
+/// Eigentümer, der nie repariert.
+fn neglected_radiator(days: u64, expectations: Vec<Expectation>) -> (RunConfig, Registry) {
+    let mut registry = registry();
+    let mut scenario = ScenarioDef::load(repo("scenarios/heizung_reparatur.ron")).unwrap();
+    scenario.owners.insert("landlord_c".into(), "nie".into());
+    scenario.days = days;
+    scenario.expectations = expectations;
+    scenario.apply(&mut registry).unwrap();
+    (RunConfig::from_scenario(&scenario), registry)
+}
+
+/// Verträge von `mini` ohne Lauf; nur `c_flat_1` ist belastet, fällig um `due`
+/// mit der Minderung `reduction`.
+fn charged(registry: &Registry, due: SimTime, reduction: i64) -> Contracts {
+    let config = RunConfig {
+        expectations: Vec::new(),
+        ..RunConfig::from_scenario(&ScenarioDef::ad_hoc("mini", 1, 1))
+    };
+    let (sim, _) = build_world(&config, registry).unwrap();
+    let mut contracts = sim.contracts().clone();
+    let flat = contracts
+        .active
+        .get_mut(&contract_id("mini", "c_flat_1"))
+        .unwrap();
+    flat.last_charge = Some(Charge {
+        due,
+        cold: Money::from_euros(144),
+        reduction: Money(reduction),
+        utilities: Money::from_euros(24),
+    });
+    contracts
+}
+
+/// Mängel in `c_flat_1`: Objekttyp, Meldung, Behebung.
+fn defects(flaws: &[(&str, Option<SimTime>, Option<SimTime>)]) -> Defects {
+    let mut defects = Defects::default();
+    for (id, &(type_id, reported, fixed_at)) in (0..).zip(flaws) {
+        let defect = Defect {
+            id: DefectId(id),
+            object: object_id("mini", &format!("c_flat_1_{type_id}")),
+            type_id: type_id.into(),
+            place: PlaceId::new(1),
+            unit: Some(UnitKey("mini/c_flat_1".into())),
+            owner: Some(AccountId::owner("mini", "landlord_c")),
+            origin: FailureOrigin::Test,
+            failed_at: SimTime::ZERO,
+            report: reported.map(|reported_at| DefectReport {
+                reported_at,
+                reporter: AgentId(7),
+                household: None,
+                deadline: None,
+            }),
+            fixed_at,
+            job: None,
+            retry_at: None,
+        };
+        let map = match fixed_at {
+            Some(_) => &mut defects.closed,
+            None => &mut defects.open,
+        };
+        map.insert(DefectId(id), defect);
+    }
+    defects
+}
+
+fn messages(
+    registry: &Registry,
+    contracts: &Contracts,
+    defects: &Defects,
+    rates: ReductionRates,
+    end: SimTime,
+) -> Vec<String> {
+    let keys = ["radiator", "faucet"].map(|ty| {
+        let key = format!("c_flat_1_{ty}");
+        (object_id("mini", &key), format!("mini/{key}"))
+    });
+    check_rent_reduction(contracts, defects, registry, &keys.into(), rates, end)
+        .iter()
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// Im echten Lauf ist die Erwartung mit den Sätzen des Plans grün. Mit einem
+/// falschen Heizungssatz gibt es genau einen Verstoß zur Fälligkeit; die Meldung
+/// nennt Wohnung, beide Beträge und das Objekt.
+#[test]
+fn rent_reduction_reports_wrong_rate() {
+    let expect = |heating_percent| Expectation::RentReduction {
+        heating_percent,
+        other_percent: 20,
+    };
+    let (config, registry) = neglected_radiator(8, vec![expect(40), expect(30)]);
+    let contract = contract_id("mini", "c_flat_1");
+    let mut reported = None;
+    let report = run_with_hook(&config, &registry, |sim| {
+        let unit = &sim.contracts().active[&contract].unit;
+        let radiator = sim
+            .defects()
+            .of_unit(unit)
+            .find(|d| d.type_id == "radiator");
+        reported = radiator.and_then(|d| Some(d.report.as_ref()?.reported_at));
+    })
+    .unwrap();
+    let reported = reported.unwrap();
+    let days = 7 - (reported.day() + 2) as i64;
+    let amount = |percent: i64| Money::from_euros(144).ratio(percent * days, 700);
+    let found: Vec<String> = report.violations.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        found,
+        [format!(
+            "Tag 8, Regel „Mietminderung“: `mini/c_flat_1`: Fälligkeit Tag 8 08:00, Minderung {}, \
+             erwartet {} ({days} Tage; `mini/c_flat_1_radiator` gemeldet {}, 30 % ab Tag {})",
+            amount(40),
+            amount(30),
+            clock(reported),
+            reported.day() + 3,
+        )]
+    );
+}
+
+/// Beträge der Tagesbeispiele aus Notiz 0047, hier noch einmal von Hand: Die
+/// Prüfung rechnet unabhängig von der Simulation. Auch Fälligkeiten vor Tag 7,
+/// jede nur an ihrem Tag.
+#[test]
+fn rent_reduction_counts_day_by_day() {
+    let registry = registry();
+    let at = SimTime::at;
+    let faucet = ("faucet", Some(at(7, 9, 0)), None);
+    let radiator = |reported, fixed| ("radiator", Some(reported), fixed);
+    for (flaws, due_day, cents) in [
+        (vec![radiator(at(0, 9, 0), None)], 0, 0),
+        (vec![radiator(at(0, 9, 0), None)], 3, 823),
+        (vec![radiator(at(0, 9, 0), None)], 7, 4_114),
+        (vec![radiator(at(0, 9, 0), None)], 14, 5_760),
+        (vec![radiator(at(8, 9, 0), Some(at(10, 15, 0)))], 14, 0),
+        (vec![radiator(at(8, 9, 0), Some(at(11, 7, 0)))], 14, 823),
+        (vec![radiator(at(4, 18, 0), Some(at(7, 10, 0)))], 7, 823),
+        (vec![radiator(at(4, 18, 0), Some(at(7, 10, 0)))], 14, 0),
+        (vec![faucet], 14, 2_057),
+        (vec![faucet, radiator(at(9, 9, 0), None)], 14, 3_291),
+        (vec![("radiator", None, None)], 14, 0),
+        (vec![("bed", Some(at(0, 9, 0)), None)], 14, 0),
+    ] {
+        let (due, end) = (at(due_day, 8, 0), at(due_day + 1, 0, 0));
+        let defects = defects(&flaws);
+        let check = |cents, end| {
+            let contracts = charged(&registry, due, cents);
+            messages(&registry, &contracts, &defects, PLAN, end).len()
+        };
+        assert_eq!(check(cents, end), 0, "{flaws:?}");
+        assert_eq!(check(cents + 1, end), 1, "{flaws:?}");
+        assert_eq!(check(cents + 1, at(due_day + 2, 0, 0)), 0, "{flaws:?}");
+    }
+}
+
+/// Wer mindert, ohne dass ein Mangel zählt, verstößt ebenso, auch wenn der
+/// Vertrag am selben Tag noch endete.
+#[test]
+fn rent_reduction_flags_unfounded_reduction() {
+    let registry = registry();
+    let (due, end) = (SimTime::at(14, 8, 0), SimTime::at(15, 0, 0));
+    let mut contracts = charged(&registry, due, 823);
+    let fixed_early = (
+        "radiator",
+        Some(SimTime::at(8, 9, 0)),
+        Some(SimTime::at(10, 7, 0)),
+    );
+    let expected = "Tag 15, Regel „Mietminderung“: `mini/c_flat_1`: Fälligkeit Tag 15 08:00, \
+                    Minderung 8,23 €, erwartet 0,00 € (0 Tage)";
+    for flaws in [vec![], vec![fixed_early]] {
+        let found = messages(&registry, &contracts, &defects(&flaws), PLAN, end);
+        assert_eq!(found, [expected]);
+    }
+    let id = contract_id("mini", "c_flat_1");
+    let mut contract = contracts.active.remove(&id).unwrap();
+    contract.ended = Some((SimTime::at(14, 12, 0), EndCause::Dissolved));
+    contracts.ended.insert(id, contract);
+    let found = messages(&registry, &contracts, &defects(&[]), PLAN, end);
+    assert_eq!(found, [expected]);
+}

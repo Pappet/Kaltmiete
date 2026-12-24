@@ -235,6 +235,18 @@ pub enum Expectation {
     /// Tagesende, ein Verstoß je Vertrag und Tag. Vor dem ersten Zahltag (Tag 8)
     /// ist nichts fällig.
     RentOnTime,
+    /// Jede Wochenmiete ist genau um das gemindert, was gemeldete, nicht behobene
+    /// Mängel an Pflichtobjekten der Wohnung ergeben (Issue #56): je Kalendertag
+    /// ab dem dritten (Meldetag = Tag 1) `heating_percent` der Kaltmiete für die
+    /// Heizung, `other_percent` für Wasserhahn und Herd, bei mehreren der höchste
+    /// Satz. Die Sätze stehen hier und nicht aus `balance.ron`, damit eine
+    /// Änderung dort auffällt. Verletzt ist sie auch, wenn grundlos gemindert
+    /// wurde. Geprüft am Ende jedes Zahltags; ohne Zahltag im Lauf prüft sie
+    /// nichts.
+    RentReduction {
+        heating_percent: u32,
+        other_percent: u32,
+    },
 }
 
 impl Expectation {
@@ -252,6 +264,7 @@ impl Expectation {
             Expectation::NoUnreachable => "Erreichbarkeit",
             Expectation::NoStuckBodies { .. } => "Festhänger",
             Expectation::RentOnTime => "Miete pünktlich",
+            Expectation::RentReduction { .. } => "Mietminderung",
         }
     }
 }
@@ -839,6 +852,19 @@ mod tests {
         let e: Expectation = ron::from_str("RentOnTime").unwrap();
         assert_eq!(e, Expectation::RentOnTime);
         assert_eq!(e.rule(), "Miete pünktlich");
+    }
+
+    /// „Mietminderung“ liest sich mit beiden Sätzen aus RON (Issue #56).
+    #[test]
+    fn rent_reduction_parses_from_ron() {
+        let text = "RentReduction(heating_percent: 40, other_percent: 20)";
+        let e: Expectation = ron::from_str(text).unwrap();
+        let expected = Expectation::RentReduction {
+            heating_percent: 40,
+            other_percent: 20,
+        };
+        assert_eq!(e, expected);
+        assert_eq!(e.rule(), "Mietminderung");
     }
 
     /// Die Erwartungen an LOD 0 lesen sich aus RON wie in `lod0_3_tage`

@@ -80,6 +80,7 @@ pub mod perf;
 #[cfg(feature = "profile")]
 pub mod profile;
 pub mod replay;
+pub mod satisfaction;
 pub mod save;
 
 /// Messraster für Bedürfnisse und steckende Agenten.
@@ -1202,6 +1203,17 @@ pub(crate) fn run_with_hook(
     let mut rent_days: Vec<RentMetrics> = Vec::new();
     let mut rent_before = sim.contracts().clone();
     let rent_on_time = config.expectations.contains(&Expectation::RentOnTime);
+    let reduction_rates: Vec<satisfaction::ReductionRates> = config
+        .expectations
+        .iter()
+        .filter_map(|e| match *e {
+            Expectation::RentReduction {
+                heating_percent: heating,
+                other_percent: other,
+            } => Some(satisfaction::ReductionRates { heating, other }),
+            _ => None,
+        })
+        .collect();
     let mut lod_days: Vec<LodMetrics> = Vec::new();
     let mut lod_before = (sim.lod_stats(), sim.nav_stats());
 
@@ -1375,6 +1387,16 @@ pub(crate) fn run_with_hook(
             rent_days.push(rent_metrics(&rent_before, &sim, &lettable, day - 1));
             if rent_on_time {
                 violations.extend(check_rent_on_time(&rent_before, sim.contracts(), now));
+            }
+            for &rates in &reduction_rates {
+                violations.extend(satisfaction::check_rent_reduction(
+                    sim.contracts(),
+                    sim.defects(),
+                    registry,
+                    &object_keys,
+                    rates,
+                    now,
+                ));
             }
             rent_before = sim.contracts().clone();
             let lod_now = (sim.lod_stats(), sim.nav_stats());
@@ -1576,7 +1598,8 @@ pub(crate) fn run_with_hook(
             | Expectation::RepairTime { .. }
             | Expectation::NoUnreachable
             | Expectation::NoStuckBodies { .. }
-            | Expectation::RentOnTime => {}
+            | Expectation::RentOnTime
+            | Expectation::RentReduction { .. } => {}
             Expectation::OpeningTime { max_delay_minutes } => {
                 check_opening(
                     config,
