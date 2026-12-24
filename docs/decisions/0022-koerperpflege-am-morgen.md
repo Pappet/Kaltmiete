@@ -392,17 +392,25 @@ Seeds 1–216 und sechs Szenarien mit gebrauchten Objekten (144 Läufe: „gebra
     Um 06:57 geht er in der Bäckerei frühstücken und kommt zu spät zurück.
 
   In den ersten beiden geht dem Verstoß weiter ein belegter Herd mit Leerlauf
-  voraus. Genaueres Aufwachen hilft dort nicht, nur ein Vorrang oder eine
-  andere Mahlzeit.
+  voraus; die Abnahme aus dem Issue („kein solcher Verstoß mehr“) ist also
+  nicht ganz erfüllt. Genaueres Aufwachen hilft dort nicht: Kochen zählt vor dem
+  Aufbruch mit seiner längsten Dauer (gut 30 min), frei waren 24 und 27 min.
+  Es bräuchte einen Vorrang oder eine andere Mahlzeit. Vorher traf dasselbe
+  Muster `mini` Seed 141.
+- Rote Läufe je Menge: `mini` Seeds 1–72 0 → 1, Seeds 73–216 2 → 1, „gebraucht
+  1–4“ 1 → 0, die beiden Szenarien aus dem Issue 0 → 1.
 - **Durst unter 10 kommt öfter vor**, in 135 statt 106 Läufen, meist beim Bäcker.
   Kein Lauf ist deshalb rot. In 72 Läufen mit Protokoll hatte keiner der
   Betroffenen in den drei Stunden davor auf den Hahn gewartet; in den
   durchgesehenen Fällen war er frei, und der Wurf fiel auf die Arbeit. Früher
   gingen Bäcker und Verkäufer in diesen Läufen 229-mal in der Schicht zu einem
-  entfernten Hahn, jetzt nie. Ob das die Ursache ist, ist nicht geklärt.
+  entfernten Hahn, jetzt nie. Der Anstieg zeigt sich in allen vier Mengen und
+  ist deshalb wohl eine Folge der Regel; der Weg dorthin ist nicht geklärt.
 - `mini_7_tage`, `maengel_7_tage`, `maengel_14_tage`, `ohne_geld_14_tage` und
-  `heizung_reparatur`, Seeds 1–36: vorher und nachher alle grün. `last_300`,
-  Seeds 1–3: 20,7 s → 21,1 s, 0,2 % weniger Schritte.
+  `heizung_reparatur`, Seeds 1–36: vorher und nachher alle grün. Schichten mit
+  Hunger unter 20 beim Beginn: 4 → 10 von 19 944, Minuten unter Hunger 10:
+  60 → 240. Tiefster Durst in `mini_7_tage`: 11,9 → 0,0 (Seed 4, Bäcker, Hahn frei).
+- Laufzeit `last_300`, Seeds 1–3: 20,7 s → 21,1 s bei 0,2 % weniger Schritten.
 - Snapshot des Bäckers: gleich bis Tag 2, 10:35. Um 06:51 wartet ein Pendler auf
   den Herd und kocht um 06:55 statt 06:56; danach fallen die Würfe anders.
 
