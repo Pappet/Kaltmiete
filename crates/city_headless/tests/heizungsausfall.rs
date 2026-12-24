@@ -1,0 +1,400 @@
+//! Gate von M2 (Issue #57): „Heizungsausfall bis zur Reparatur kausal korrekt,
+//! inklusive Erkältung“. Das Szenario `heizungsausfall.ron` auf den Seeds 1–3,
+//! gegen einen Kontrolllauf ohne Ausfall. Geprüft werden Paare aus Ursache und
+//! Wirkung mit Zeitstempel, keine Gesamtreihenfolge: Die Meldung kann vor oder nach
+//! der Auskühlung liegen. Wie viele Tage jemand fehlt und wie viel Geld am Ende
+//! da ist, hängt am Seed und wird nur ausgegeben.
+//!
+//! `SimWorld::run_until` rechnet bis vor sein Ziel. Der Test hält deshalb einen
+//! Tick nach jedem 5-Minuten-Takt und notiert den Takt; auf dem Takt selbst sähe er
+//! jeden Klimaschritt 5 Minuten zu spät.
+//!
+//! Mit `debug_assertions` ist der Test ignoriert (wie `maengel`). CI führt ihn im
+//! Job „Simulation“ als eigenen Release-Schritt aus:
+//!   cargo test --release -p city_headless --test heizungsausfall -- --nocapture
+
+use city_content::{Registry, ScenarioDef};
+use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
+use city_headless::{RunConfig, build_world, run};
+use city_sim::maintenance::{FailureOrigin, MaintenanceEvent, MaintenanceEventKind as Repair};
+use city_sim::scheduler::AgentIndex;
+use city_sim::{
+    BlockKind, BookingPurpose, DayPlans, Households, Location, Role, SimWorld, StatusEvent,
+    StatusEventKind as Status,
+};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+const FLAT: &str = "c_flat_1";
+const RADIATOR: &str = "c_flat_1_radiator";
+/// Auskühlung und Wärme wie in der Abnahme des Issues, nicht aus dem Content.
+const COLD: f32 = 16.0;
+const WARM: f32 = 18.0;
+const ONSET: u64 = 8 * SimTime::TICKS_PER_HOUR;
+const LONGEST: u64 = 4 * SimTime::TICKS_PER_DAY;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Zahltag der ersten Woche.
+fn payday() -> SimTime {
+    SimTime::at(7, 8, 0)
+}
+
+/// Das Szenario auf `seed`, für den Kontrolllauf ohne den Ausfall.
+fn scenario(seed: u64, failure: bool) -> (RunConfig, Registry) {
+    let mut registry = Registry::load_dir(root().join("content")).unwrap();
+    let mut scenario = ScenarioDef::load(root().join("scenarios/heizungsausfall.ron")).unwrap();
+    scenario.seed = seed;
+    if !failure {
+        scenario.objects.clear();
+    }
+    scenario.apply(&mut registry).unwrap();
+    (RunConfig::from_scenario(&scenario), registry)
+}
+
+/// Bewohner von [`FLAT`].
+struct Resident {
+    role: Option<String>,
+    /// 5-Minuten-Stichproben im Krank-Block: in der eigenen Wohnung, gesamt.
+    sick_block: (u32, u32),
+    min_energy: f32,
+}
+
+/// Was der Test in einem Lauf beobachtet.
+struct Timeline {
+    residents: BTreeMap<AgentId, Resident>,
+    repairs: Vec<MaintenanceEvent>,
+    status: Vec<StatusEvent>,
+    /// Löhne am Zahltag.
+    wages: BTreeMap<AgentId, Money>,
+    /// Temperatur des kältesten Raums der Wohnung je Takt.
+    coldest: Vec<(SimTime, f32)>,
+    hash: String,
+}
+
+fn observe(config: &RunConfig, registry: &Registry) -> Timeline {
+    let (mut sim, _) = build_world(config, registry).unwrap();
+    let rooms = sim.room_climate().apartments()[&format!("mini/{FLAT}")].clone();
+    let mut t = Timeline {
+        residents: residents(&sim),
+        repairs: Vec::new(),
+        status: Vec::new(),
+        wages: BTreeMap::new(),
+        coldest: Vec::new(),
+        hash: String::new(),
+    };
+    let end = SimTime::at(config.days, 0, 0);
+    let mut tick = SimTime::ZERO;
+    while tick < end {
+        sim.run_until(tick + 1, true);
+        t.repairs.extend(sim.drain_maintenance_events());
+        t.status.extend(sim.drain_status_events());
+        for booking in sim.drain_bookings() {
+            if let BookingPurpose::Wage(agent) = booking.purpose
+                && booking.at == payday()
+                && booking.result.is_ok()
+            {
+                t.wages.insert(agent, booking.amount);
+            }
+        }
+        let climate = sim.room_climate();
+        let temps = rooms.iter().map(|&r| climate.temperature(r).unwrap());
+        t.coldest
+            .push((tick, temps.reduce(f32::min).expect("Wohnung mit Räumen")));
+        for (&agent, resident) in &mut t.residents {
+            sample(&sim, agent, resident, &rooms, tick);
+        }
+        tick = tick + SimTime::NEEDS_PERIOD;
+    }
+    sim.run_until(end, true);
+    t.hash = format!("{:016x}", sim.state_hash());
+    t
+}
+
+fn residents(sim: &SimWorld) -> BTreeMap<AgentId, Resident> {
+    let world = sim.world();
+    let households = &world.resource::<Households>().0;
+    let household = households.values().find(|h| h.unit == FLAT).unwrap();
+    let index = &world.resource::<AgentIndex>().0;
+    let resident = |id: &AgentId| {
+        let resident = Resident {
+            role: world.get::<Role>(index[id]).map(|r| r.role_id.clone()),
+            sick_block: (0, 0),
+            min_energy: f32::INFINITY,
+        };
+        (*id, resident)
+    };
+    household.members.iter().map(resident).collect()
+}
+
+fn sample(
+    sim: &SimWorld,
+    agent: AgentId,
+    resident: &mut Resident,
+    rooms: &[PlaceId],
+    tick: SimTime,
+) {
+    let world = sim.world();
+    let entity = world.resource::<AgentIndex>().0[&agent];
+    let energy = sim.needs_now(entity).unwrap().values["energy"];
+    resident.min_energy = resident.min_energy.min(energy);
+    let block = world
+        .get::<DayPlans>(entity)
+        .and_then(|plans| plans.block_at(tick));
+    if block.is_some_and(|b| b.kind == BlockKind::Sick) {
+        let place = world.get::<Location>(entity).unwrap().place;
+        resident.sick_block.0 += u32::from(rooms.contains(&place));
+        resident.sick_block.1 += 1;
+    }
+}
+
+/// Eine Erkältung mit den Krankmeldungen, die in sie fallen.
+#[derive(Debug)]
+struct Illness {
+    agent: AgentId,
+    from: SimTime,
+    to: Option<SimTime>,
+    /// Zeitpunkt, Spieltag und Intensität.
+    notes: Vec<(SimTime, u64, f32)>,
+}
+
+/// Erkältungen aller Bewohner des Viertels, nach Beginn.
+fn illnesses(events: &[StatusEvent]) -> Vec<Illness> {
+    let mut out: Vec<Illness> = Vec::new();
+    for e in events {
+        let open = out
+            .iter()
+            .position(|i| i.agent == e.agent && i.to.is_none());
+        match &e.kind {
+            Status::Started { status, .. } if status == "cold" => {
+                assert_eq!(open, None, "{e:?}: läuft schon");
+                out.push(Illness {
+                    agent: e.agent,
+                    from: e.at,
+                    to: None,
+                    notes: Vec::new(),
+                });
+            }
+            Status::Ended { status, since } if status == "cold" => {
+                let illness = &mut out[open.expect("Ende ohne Beginn")];
+                assert_eq!(*since, illness.from, "{e:?}");
+                illness.to = Some(e.at);
+            }
+            Status::SickNote { day, intensity } => {
+                let illness = &mut out[open.expect("Krankmeldung ohne Erkältung")];
+                illness.notes.push((e.at, *day, *intensity));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Zeitpunkte der Reparaturkette am Heizkörper, verknüpft über Defekt und Auftrag.
+#[derive(Debug)]
+struct RepairChain {
+    failed: SimTime,
+    reported: SimTime,
+    ordered: SimTime,
+    repaired: SimTime,
+}
+
+fn repair_chain(events: &[MaintenanceEvent], radiator: ObjectId) -> RepairChain {
+    let (failed, defect) = events
+        .iter()
+        .find_map(|e| match e.kind {
+            Repair::Failed {
+                object,
+                defect,
+                origin: FailureOrigin::Start,
+            } if object == radiator => Some((e.at, defect)),
+            _ => None,
+        })
+        .expect("Ausfall ab Start");
+    let reported = events
+        .iter()
+        .find(|e| matches!(e.kind, Repair::Reported { defect: d, .. } if d == defect))
+        .expect("Meldung")
+        .at;
+    let (ordered, job) = events
+        .iter()
+        .find_map(|e| match e.kind {
+            Repair::Ordered {
+                job,
+                defect: Some(d),
+                ..
+            } if d == defect => Some((e.at, job)),
+            _ => None,
+        })
+        .expect("Auftrag");
+    let repaired = events
+        .iter()
+        .find(|e| {
+            matches!(e.kind, Repair::Repaired { job: Some(j), object, .. }
+                if j == job && object == radiator)
+        })
+        .expect("Reparatur")
+        .at;
+    RepairChain {
+        failed,
+        reported,
+        ordered,
+        repaired,
+    }
+}
+
+/// Kurzform einer Zeit für die Ausgabe, Tage wie im Report ab 1.
+fn at(t: SimTime) -> String {
+    format!("T{} {:02}:{:02}", t.day() + 1, t.hour(), t.minute())
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "nur im Release-Build (CI-Schritt im Job Simulation)"
+)]
+fn heating_failure_leads_to_colds_sick_notes_and_lost_wages() {
+    let radiator = city_sim::object_id("mini", RADIATOR);
+    for seed in 1..=3 {
+        let (config, registry) = scenario(seed, true);
+        let broken = observe(&config, &registry);
+        let ctx = format!("Seed {seed}");
+
+        // Ausfall → Meldung → Auftrag → Reparatur → wieder warm.
+        let chain = repair_chain(&broken.repairs, radiator);
+        let warm = broken
+            .coldest
+            .iter()
+            .find(|&&(t, temp)| t > chain.repaired && temp >= WARM)
+            .expect("wieder warm")
+            .0;
+        println!(
+            "{ctx}: Ausfall {}, Meldung {}, Auftrag {}, Reparatur {}, warm {}",
+            at(chain.failed),
+            at(chain.reported),
+            at(chain.ordered),
+            at(chain.repaired),
+            at(warm)
+        );
+        assert!(chain.failed < chain.reported, "{ctx}: {chain:?}");
+        assert!(chain.reported < chain.ordered, "{ctx}: {chain:?}");
+        assert!(chain.ordered < chain.repaired, "{ctx}: {chain:?}");
+
+        // Ausfall → Auskühlung: der erste Raum der Wohnung unter 16 °C.
+        let cold = broken
+            .coldest
+            .iter()
+            .find(|c| c.1 < COLD)
+            .expect("Raum unter 16 °C")
+            .0;
+        println!("{ctx}: kalt {}", at(cold));
+        assert!(chain.failed < cold && cold < chain.repaired, "{ctx}");
+
+        // Auskühlung → Erkältung, frühestens nach 8 h und nur in dieser Wohnung.
+        let colds = illnesses(&broken.status);
+        for i in &colds {
+            println!(
+                "{ctx}: {} ({}) krank {} bis {}, Krankmeldungen {:?}",
+                i.agent,
+                broken
+                    .residents
+                    .get(&i.agent)
+                    .and_then(|r| r.role.as_deref())
+                    .unwrap_or("ohne Rolle"),
+                at(i.from),
+                i.to.map_or_else(|| "?".into(), at),
+                i.notes
+                    .iter()
+                    .map(|n| format!("{} für T{} mit {:.2}", at(n.0), n.1 + 1, n.2))
+                    .collect::<Vec<_>>()
+            );
+            assert!(broken.residents.contains_key(&i.agent), "{ctx}: {i:?}");
+            assert!(i.from >= cold + ONSET, "{ctx}: {i:?}, kalt ab {cold:?}");
+            // Wiederaufheizen → Ende spätestens nach der Höchstdauer.
+            let to = i.to.expect("Erkältung endet im Lauf");
+            assert!(i.from < to && to <= warm + LONGEST, "{ctx}: {i:?}");
+        }
+
+        // Erkältung ab 0,7 → Krankmeldung → weniger Lohn als ohne Ausfall.
+        let (control_config, control_registry) = scenario(seed, false);
+        let control = observe(&control_config, &control_registry);
+        let mut absent = 0;
+        for (&agent, resident) in &broken.residents {
+            let notes: Vec<_> = colds
+                .iter()
+                .filter(|i| i.agent == agent)
+                .inspect(|i| {
+                    // Nur die erste Meldung braucht die Schwelle, sie gilt bis zur
+                    // Genesung.
+                    if let Some(&(first, _, intensity)) = i.notes.first() {
+                        assert!(i.from < first && intensity >= 0.7, "{ctx}: {i:?}");
+                    }
+                })
+                .flat_map(|i| &i.notes)
+                .filter(|&&(_, day, _)| day < payday().day())
+                .collect();
+            println!(
+                "{ctx}: {agent}: Krank-Block zu Hause {}/{}, niedrigste Energie {:.1} \
+                 (ohne Ausfall {:.1})",
+                resident.sick_block.0,
+                resident.sick_block.1,
+                resident.min_energy,
+                control.residents[&agent].min_energy
+            );
+            if notes.is_empty() {
+                continue;
+            }
+            assert_eq!(resident.role.as_deref(), Some("commuter"), "{ctx}");
+            assert!(notes.iter().all(|n| n.0 < payday()), "{ctx}: {notes:?}");
+            let lost: Vec<_> = broken
+                .status
+                .iter()
+                .filter(|e| e.agent == agent)
+                .filter_map(|e| match e.kind {
+                    Status::WageLost { days, amount, .. } => Some((e.at, days as usize, amount)),
+                    _ => None,
+                })
+                .collect();
+            let [(paid_at, days, amount)] = lost[..] else {
+                panic!("{ctx}: {agent}: genau ein Lohnausfall erwartet, {lost:?}");
+            };
+            assert_eq!((paid_at, days), (payday(), notes.len()), "{ctx}");
+            // Ohne eine einzige Schicht gibt es keine Buchung.
+            let paid = broken.wages.get(&agent).copied().unwrap_or(Money::ZERO);
+            let full = control.wages[&agent];
+            println!("{ctx}: {agent}: Lohn {paid} statt {full}, {days} Fehltage");
+            assert!(paid < full, "{ctx}: {agent}");
+            assert_eq!(paid + amount, full, "{ctx}: {agent}");
+            absent += 1;
+        }
+        assert!(absent >= 1, "{ctx}: kein Pendler krankgemeldet");
+        // Kein anderer verliert Lohn.
+        let lost = |t: &Timeline| {
+            t.status
+                .iter()
+                .filter(|e| matches!(e.kind, Status::WageLost { .. }))
+                .count()
+        };
+        assert_eq!(lost(&broken), absent, "{ctx}");
+
+        // Ohne Ausfall wird im ganzen Viertel niemand krank.
+        assert!(
+            !control.coldest.iter().any(|c| c.1 < COLD),
+            "{ctx}: Wohnung kalt ohne Ausfall"
+        );
+        let colds = illnesses(&control.status);
+        assert!(colds.is_empty(), "{ctx}: Kontrolllauf: {colds:?}");
+
+        // Alle Erwartungen halten, die Geld-Erhaltung eingeschlossen. Gleicher Hash
+        // heißt: Der Report misst denselben Lauf.
+        let report = run(&config, &registry).unwrap();
+        assert!(
+            report.violations.is_empty(),
+            "{ctx}: {}",
+            report.violations[0]
+        );
+        assert_eq!(report.days.last().unwrap().hash, broken.hash, "{ctx}");
+    }
+}

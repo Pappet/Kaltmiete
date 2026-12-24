@@ -1,0 +1,33 @@
+// Szenario „Heizungsausfall, 9 Tage“ (Issue #57): Gate von M2 „Heizungsausfall
+// bis zur Reparatur kausal korrekt, inklusive Erkältung“. Die Heizung in
+// `c_flat_1` (zwei Pendler, eine Arbeitslose) ist ab Start kaputt. Der Eigentümer
+// `landlord_c` ist „sparsam“ (24 h) und reagiert damit langsam genug: Am ersten
+// Abend bricht die Erkältung aus, repariert wird am Dienstagvormittag. Die Pendler
+// melden sich krank, und am Zahltag (Tag 8, 08:00) fehlt der Lohn dafür.
+// Die Kette mit Zeitmarken und den Vergleich mit einem Lauf ohne Ausfall prüft
+// `crates/city_headless/tests/heizungsausfall.rs`.
+// Läuft in CI im Job „Simulation“, mit Determinismus-Prüfung:
+//   cargo run --release -p city_headless -- --scenario scenarios/heizungsausfall.ron --check-determinism --report csv
+Scenario(
+    name: "Heizungsausfall, 9 Tage",
+    district: "mini",
+    seed: 1,
+    days: 9,
+    objects: {
+        "c_flat_1_radiator": (broken: Some(true)),
+    },
+    expectations: [
+        // Wie `mini_7_tage` (dort mit Begründungen).
+        TaskDuration(max_minutes: 60, allowed_tags: ["sleep", "work"]),
+        // Krankgemeldete Schichten zählen nicht mit.
+        ShiftAttendance(min_share: 0.9),
+        // Gilt auch für Kranke, deren Energie schneller sinkt.
+        CriticalNeeds(needs: ["hunger", "thirst", "energy", "bladder", "hygiene"], below: 10.0, max_minutes: 120),
+        OpeningTime(max_delay_minutes: 5),
+        MoneyConservation,
+        ItemConservation,
+        ClosingTime(max_minutes_after_close: 15),
+        // Wie `maengel_7_tage`.
+        RepairTime(max_hours: 72),
+    ],
+)
