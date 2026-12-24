@@ -19,7 +19,8 @@ use city_sim::craft::JobStatus;
 use city_sim::events::{Calls, Inbox, Interrupted};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    Body, CurrentTask, ItemStatus, Items, Joints, LoadReport, SimWorld, TaskPenalties, TaskPhase,
+    Body, CurrentTask, ItemStatus, Items, Joints, LoadReport, SickLeave, SimWorld, StatusEffects,
+    TaskPenalties, TaskPhase,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -140,6 +141,16 @@ fn check_scenario(name: &str, minutes: u64, through: bool) {
     let mut straight = case.start();
     let saves = case.record(&mut straight, &points, true);
     case.check_chain(&points, &saves, true);
+    // Status-Effekte (Issue #57), für die das Szenario in dieser Kette steht.
+    let expected: &[&str] = match name {
+        "heizungsausfall.ron" => &["Kältezähler", "Erkältung", "Krankmeldung"],
+        "spieler_8_tage.ron" => &["Erschöpfung"],
+        _ => &[],
+    };
+    for lage in expected {
+        let there = |save: &Vec<u8>| situations(&case.load(save)).contains(lage);
+        assert!(saves.iter().any(there), "{name}: nie `{lage}`");
+    }
     if !through {
         return;
     }
@@ -255,6 +266,13 @@ fn situations(sim: &SimWorld) -> BTreeSet<&'static str> {
         note("Ereignis eingereiht", world.get::<Inbox>(entity).is_some());
         note("Unterbrochen", world.get::<Interrupted>(entity).is_some());
         note("Malus", world.get::<TaskPenalties>(entity).is_some());
+        if let Some(status) = world.get::<StatusEffects>(entity) {
+            note("Kältezähler", status.progress.contains_key("cold"));
+            note("Erkältung", status.active.contains_key("cold"));
+            note("Erschöpfung", status.active.contains_key("exhaustion"));
+        }
+        let leave = world.get::<SickLeave>(entity);
+        note("Krankmeldung", leave.is_some_and(|l| !l.days.is_empty()));
         if let Some(body) = world.get::<Body>(entity) {
             note("Körper steht", body.leg.is_none());
             note("Körper geht", body.leg.is_some());
@@ -292,8 +310,9 @@ fn every_situation() {
     const EACH: usize = 3;
     /// Diese kommen vor; fehlt eine, prüft der Test sie nicht mehr. Ladenschluss
     /// mit Kundschaft, abgelehnter Ruf und `Wait` kommen in den Szenarien nicht
-    /// vor; sie stellt `city_sim::save::tests::forced_situations` nach.
-    const EXPECTED: [&str; 23] = [
+    /// vor; sie stellt `city_sim::save::tests::forced_situations` nach. Erschöpft
+    /// ist hier niemand, das prüft `spieler_8_tage`.
+    const EXPECTED: [&str; 26] = [
         "Joint läuft",
         "Joint wartet",
         "Ruf",
@@ -308,6 +327,9 @@ fn every_situation() {
         "Ereignis eingereiht",
         "Unterbrochen",
         "Malus",
+        "Kältezähler",
+        "Erkältung",
+        "Krankmeldung",
         "Körper steht",
         "Körper geht",
         "Körper am Slot",

@@ -141,8 +141,10 @@ Alle neun Punkte sind so gebaut, wie es hier steht.
 3. **Vorläufig, Frage an Peter: Heilt eine Erkältung in der Kälte?** Ja, mit normaler
    Geschwindigkeit. Zuerst stand die Restdauer unter 16 °C still. Dann blieb der einzige
    Handwerker krank, wenn am Wochenende seine eigene Heizung ausfiel, und niemand
-   reparierte mehr etwas. Jetzt dauert es noch 3 bis 10 Tage. Eine Fremdfirma, die
-   einspringt, wäre eine neue Regel und ist nicht gebaut.
+   reparierte mehr etwas. Jetzt dauerte es noch 3 bis 10 Tage (gemessen vor dem
+   Einmischen von main). Mit main sind es im Release-Test auf den Seeds 1–3 5, 18 und
+   6 Tage, auf Seed 2 mit 25 Erkältungen in der Wohnung. Eine Fremdfirma, die einspringt,
+   wäre eine neue Regel und ist nicht gebaut.
 4. **Vorläufig, Frage an Peter: Bekommt der Handwerker Lohn bei Krankheit?** Ja, er ist
    angestellt. #61 nennt nur Bäcker und Verkäufer.
 5. **Vorläufig, Frage an Peter: Wann meldet man sich krank?** 3 Stunden vor der Schicht.
@@ -172,7 +174,8 @@ Alle neun Punkte sind so gebaut, wie es hier steht.
 - **Effekte als Rust-Enum statt Content-ID:** Jeder weitere Effekt bräuchte dann Code,
   auch mit bekannten Auslösern.
 - **Restdauer in der Kälte anhalten oder halbieren:** Gemessen mit Ausfall beim
-  Handwerker am Samstag und am Sonntag, je 8 Seeds über 28 Tage. Angehalten wird in 0 von
+  Handwerker am Samstag und am Sonntag, je 8 Seeds über 28 Tage, vor dem Einmischen von
+  main. Angehalten wird in 0 von
   16 Läufen repariert, halb so schnell in 14 von 16, mit normaler Geschwindigkeit in
   allen 16.
 - **Weckreiz in beide Richtungen rechnen:** bräuchte ein weiteres Feld im Zustand und hätte
@@ -193,8 +196,8 @@ Alle neun Punkte sind so gebaut, wie es hier steht.
 - **Gate:** Der Release-Test `heizungsausfall` prüft die Kette auf den Seeds 1–3 mit
   Zeitstempeln und gegen einen Lauf ohne Ausfall, dazu je einen Ausfall am Samstag beim
   Handwerker und am Dienstag bei zwei Pendlern.
-- **Ausfall unter der Woche** (vor dem Einmischen gemessen, Basis b691a85): Fällt die Heizung in `b_flat_3` dienstags um 06:00 aus, ist
-  in 8 von 8 Seeds die Erwartung „kritische Bedürfnisse“ verletzt und jemand erschöpft,
+- **Ausfall unter der Woche** (vor dem Einmischen gemessen, Basis b691a85): Fällt die
+  Heizung in `b_flat_3` dienstags um 06:00 aus, ist in 8 von 8 Seeds die Erwartung „kritische Bedürfnisse“ verletzt und jemand erschöpft,
   ohne Erkältung in keinem. Mit ×1,25 oder ×1,1 statt ×1,5 sind es ebenfalls 0 von 8.
   Kein Szenario in der CI zeigt das heute; für #58 muss es entschieden sein.
 - **Knapper Abstand** (ebenfalls vorher gemessen): In `heizung_reparatur` erreicht der Zähler bis zu 6,7 von
