@@ -1028,7 +1028,8 @@ fn plan_accounts_uses_household_start() {
 
 /// Entwurf 8.2: `members` ersetzt die Rollen einer Wohnung (hier Rentnerin →
 /// arbeitslos). Am Zahltag gibt es dort weder Lohn noch Rente, nur die
-/// Sozialleistung für zwei und den Wohnkostenanteil, und der Haushalt zählt als Bezieher.
+/// Sozialleistung für zwei und den Wohnkostenanteil, und der Haushalt zählt als
+/// Bezieher.
 #[test]
 fn members_override_removes_income() {
     let (reg, mut sim) = mini_with_override(city_content::HouseholdOverride {

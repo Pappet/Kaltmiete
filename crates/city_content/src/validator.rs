@@ -6,8 +6,7 @@
 //! nutzt dieselben Prüfungen wie [`Registry::load_dir`] und
 //! [`DistrictLayout::compile`] (dort führt der erste Befund zum Fehler) und
 //! ergänzt die Regeln, die nur der Validator prüft (3, 4, 5, 7, 8, 9, 12).
-//! Dazu kommen die Warnungen zur Miete (Issue #55, Ladeprüfung 5–8 aus dem
-//! Entwurf, unter [`Rule::Schema`]).
+//! Dazu kommen die Warnungen zur Miete (Issue #55, unter [`Rule::Schema`]).
 //!
 //! Die Regeln 3, 4, 8, 9 und 12 gelten bewusst nicht beim Laden: Test-Fixtures
 //! der Simulation dürfen unvollständige Wohnungen haben.
@@ -385,17 +384,16 @@ fn warning(rule: Rule, scope: &str, id: &str, message: String) -> Finding {
     }
 }
 
-/// Miete (Issue #55, Entwurf 3.3, Ladeprüfung 5–8): Hinweise auf Werte, die
-/// gültig sind, aber Haushalte dauerhaft in den Rückstand treiben. Nur
-/// Warnungen, weil Szenarien das gezielt so wollen können. Die Nummern sind
-/// die der Ladeprüfung im Entwurf, nicht die Projektplan-Regeln aus [`Rule`];
-/// gemeldet wird unter [`Rule::Schema`].
+/// Miete (Issue #55): Hinweise auf Werte, die gültig sind, aber Haushalte
+/// dauerhaft in den Rückstand treiben oder ohne Vertrag lassen. Nur Warnungen,
+/// weil Szenarien das gezielt so wollen können. Gemeldet wird unter
+/// [`Rule::Schema`].
 fn check_rent(registry: &Registry, out: &mut Vec<Finding>) {
     const BALANCE: &str = "balance.ron";
     let rent = &registry.balance.rent;
     let social = &registry.balance.money.social_benefit;
     let cap = social.housing_cap_per_household;
-    // Ladeprüfung 7: Wer vom Grundbedarf lebt, kann den Rest nie überschreiten.
+    // Wer vom Grundbedarf lebt, kann den Rest nie überschreiten.
     if rent.keep_per_member > social.basic_need_per_member {
         out.push(warning(
             Rule::Schema,
@@ -417,7 +415,7 @@ fn check_rent(registry: &Registry, out: &mut Vec<Finding>) {
                 if !matches!(unit.occupancy, Some(Occupancy::Household { .. })) {
                     continue;
                 }
-                // Ladeprüfung 5: Gebäude der Stadt haben keinen Vermieter.
+                // Gebäude der Stadt haben keinen Vermieter.
                 if building.owner == CITY_OWNER {
                     out.push(warning(
                         Rule::Schema,
@@ -439,7 +437,7 @@ fn check_rent(registry: &Registry, out: &mut Vec<Finding>) {
                 let gross = cold
                     .checked_add(cold_rent(cells, rent.utilities_cents_per_sqm))
                     .unwrap_or(Money(i64::MAX));
-                // Ladeprüfung 8: Der Anteil deckt die Bruttomiete nicht.
+                // Der Anteil deckt die Bruttomiete nicht.
                 if cap < gross {
                     out.push(warning(
                         Rule::Schema,
@@ -455,7 +453,7 @@ fn check_rent(registry: &Registry, out: &mut Vec<Finding>) {
             }
         }
     }
-    // Ladeprüfung 6: Miete ohne Wohnkostenanteil (#61 Q1).
+    // Miete ohne Wohnkostenanteil.
     if any_cold_rent && !cap.is_positive() {
         out.push(warning(
             Rule::Schema,

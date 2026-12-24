@@ -461,9 +461,10 @@ pub fn weekly_charge(world: &World, contract: &Contract, now: SimTime) -> Charge
     }
 }
 
-/// Wohnkostenanteil zu einer Bruttomiete `rent`: stockt das Einkommen bis
-/// Grundbedarf + Miete auf, höchstens um `cap`. Was der Haushalt über den
-/// Grundbedarf hinaus verdient, mindert den Anteil stufenlos.
+/// Wohnkostenanteil zu einer Bruttomiete `rent`: übernimmt die Miete, soweit
+/// `cap` sie anerkennt, abzüglich dessen, was der Haushalt über den Grundbedarf
+/// hinaus verdient. Bis zu einer Miete von `cap` bleiben ihm so immer
+/// Grundbedarf und Miete.
 pub(crate) fn housing_share(rent: Money, income: Money, basic_need: Money, cap: Money) -> Money {
     let own = (income - basic_need).max(Money::ZERO);
     (rent.min(cap) - own).max(Money::ZERO)

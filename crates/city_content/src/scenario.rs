@@ -169,7 +169,7 @@ pub struct HouseholdOverride {
     #[serde(default)]
     pub pantry_per_member: Option<u32>,
     /// Wohnkostenanteil der Sozialleistung (wie
-    /// [`crate::HouseholdStartDef::housing_benefit`], Issue #55, O11).
+    /// [`crate::HouseholdStartDef::housing_benefit`], Issue #55).
     #[serde(default)]
     pub housing_benefit: Option<bool>,
 }
@@ -574,7 +574,7 @@ mod tests {
         assert_eq!(unit.start.balance, Some(Money::ZERO));
     }
 
-    /// Issue #55 (O11): Der Schalter `housing_benefit` landet in den
+    /// Issue #55: Der Schalter `housing_benefit` landet in den
     /// Startwerten der Wohnung, auch in jeder Kopie; ohne Angabe bleibt er
     /// beim Viertel.
     #[test]

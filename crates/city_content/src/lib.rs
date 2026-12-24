@@ -20,7 +20,7 @@ mod validator;
 
 pub use balance::{
     BalanceDef, BusinessBalance, ClimateBalance, ComfortClimateDef, CraftBalance, GoodsBalance,
-    HOURS_PER_DAY, HouseholdBalance, MAX_CLIMATE_RATE_PER_HOUR, MAX_DEPOSIT_WEEKS,
+    HOURS_PER_DAY, HouseholdBalance, MAX_CLIMATE_RATE_PER_HOUR, MAX_DEPOSIT_WEEKS, MAX_WEEKLY_RENT,
     MaintenanceBalance, MoneyBalance, PlayerBalance, PlayerStartDef, PolicyDef, QueueBalance,
     RentBalance, RepairDef, SocialBenefitDef, StartBalances, WagesDef, WalkInDef, cold_rent,
 };

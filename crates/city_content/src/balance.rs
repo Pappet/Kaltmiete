@@ -82,12 +82,12 @@ pub struct RentBalance {
     /// Kaution in Wochen-Kaltmieten.
     pub deposit_weeks: u32,
     /// Grundbedarf-Rest je Mitglied: So viel bleibt bei der Abbuchung in der
-    /// Kasse (O4).
+    /// Kasse.
     pub keep_per_member: Money,
     /// Säumnisgebühr bei der zweiten Mahnung, Prozent des überfälligen
-    /// Rückstands (O7).
+    /// Rückstands.
     pub late_fee_percent: u32,
-    /// Mahnung so viele Tage nach der Fälligkeit (O5).
+    /// Mahnung so viele Tage nach der Fälligkeit.
     pub reminder_after_days: u32,
     /// Zweite Mahnung so viele Tage nach der Fälligkeit.
     pub second_reminder_after_days: u32,
@@ -118,8 +118,13 @@ impl Default for RentBalance {
 /// Höchste Kaution in Wochen-Kaltmieten (Ladeprüfung).
 pub const MAX_DEPOSIT_WEEKS: u32 = 52;
 
+/// Höchste Kaltmiete und höchste Nebenkosten einer Wohnung je Woche
+/// (Ladeprüfung). Die Simulation addiert Beträge ungesättigt und liefe bei
+/// unsinnig hohen Mieten über.
+pub const MAX_WEEKLY_RENT: Money = Money::from_euros(1_000_000);
+
 impl RentBalance {
-    /// Alle Befunde der Wertebereiche (Issue #55, Ladeprüfung 2).
+    /// Alle Befunde der Wertebereiche.
     pub fn findings(&self) -> Vec<ContentError> {
         let invalid = |field: &str, reason: String| ContentError::Invalid {
             id: format!("balance.rent.{field}"),
@@ -567,9 +572,9 @@ pub struct StartBalances {
 /// Mitgliederzahl) – eine Aufstockung, keine Pauschale.
 ///
 /// Wohnkostenanteil: Reicht das Einkommen eines Haushalts mit Mietvertrag nicht
-/// für Grundbedarf plus Bruttomiete, zahlt die Stadt den fehlenden Teil der
-/// Miete, höchstens `housing_cap_per_household`. Einkommen über dem
-/// Grundbedarf mindert den Anteil Cent für Cent, es gibt also keine Schwelle,
+/// für Grundbedarf plus Bruttomiete, übernimmt die Stadt die Bruttomiete bis
+/// `housing_cap_per_household`, gemindert um das Einkommen über dem
+/// Grundbedarf. Die Minderung wirkt Cent für Cent, es gibt also keine Schwelle,
 /// an der mehr Lohn weniger Geld bedeutet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -578,8 +583,8 @@ pub struct SocialBenefitDef {
     pub basic_need_per_member: Money,
     /// Einkommensschwelle je Haushaltsmitglied in Cent pro Woche.
     pub income_threshold_per_member: Money,
-    /// Obergrenze des Wohnkostenanteils je Haushalt und Woche in Cent (Issue
-    /// #55); 0 = kein Wohnkostenanteil.
+    /// Höchste Bruttomiete je Haushalt und Woche in Cent, die der
+    /// Wohnkostenanteil anerkennt (Issue #55); 0 = kein Wohnkostenanteil.
     pub housing_cap_per_household: Money,
 }
 

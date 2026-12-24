@@ -27,8 +27,8 @@ Balance(
             basic_need_per_member: 15_000,       // 150,00 € pro Woche
             income_threshold_per_member: 15_000, // 150,00 € pro Woche
             // Wohnkostenanteil (2.9, Issue #55), nur mit Mietvertrag:
-            // Aufstockung bis Grundbedarf + Bruttomiete, höchstens so viel je
-            // Haushalt und Woche.
+            // Die Stadt übernimmt die Bruttomiete bis zu diesem Betrag je
+            // Woche, gemindert um das Einkommen über dem Grundbedarf.
             housing_cap_per_household: 20_000,   // 200,00 €
         ),
         // Lohntakt: Zahltag ist Montag 08:00. Woche 1 heißt erster Zahltag an

@@ -4,7 +4,7 @@
 //! Die Raum-Rechtecke im Rastermaß 0,5 m dienen gleichzeitig als Geometriequelle
 //! für den Graubox-Generator in M3 (Entscheidung 0005).
 
-use crate::balance::check_heat_loss;
+use crate::balance::{MAX_WEEKLY_RENT, check_heat_loss};
 use crate::registry::ContentError;
 use crate::validator::{Issues, Rule, district_scope};
 use city_core::{Money, PlaceId, SimTime, Weekday};
@@ -293,7 +293,7 @@ pub struct UnitDef {
     pub start: HouseholdStartDef,
     /// Kaltmiete je Woche in Cent (Issue #55). `None`: Fläche mal Grundpreis
     /// aus `balance.rent` ([`crate::cold_rent`]). Nur bei
-    /// [`UnitKind::Apartment`] erlaubt, nicht negativ.
+    /// [`UnitKind::Apartment`] erlaubt, von 0 bis [`MAX_WEEKLY_RENT`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rent: Option<Money>,
 }
@@ -325,7 +325,7 @@ pub struct HouseholdStartDef {
     /// `household.start_pantry_per_member`.
     #[serde(default)]
     pub pantry_per_member: Option<u32>,
-    /// Wohnkostenanteil der Sozialleistung (Issue #55, O11); `None` = ja.
+    /// Wohnkostenanteil der Sozialleistung (Issue #55); `None` = ja.
     /// `Some(false)` macht einen Haushalt ohne Einkommen zahlungsunfähig.
     #[serde(default)]
     pub housing_benefit: Option<bool>,
@@ -1373,8 +1373,8 @@ fn validate_occupancy(unit: &UnitDef) -> Result<(), ContentError> {
     Ok(())
 }
 
-/// Miete je Wohnung (Issue #55, Ladeprüfung 1): nur bei Wohnungen, nicht
-/// negativ.
+/// Kaltmiete je Wohnung (Issue #55): nur bei Wohnungen, nicht negativ,
+/// höchstens [`MAX_WEEKLY_RENT`]. Die Miete aus der Fläche prüft die Registry.
 fn validate_unit_rent(unit: &UnitDef) -> Result<(), ContentError> {
     let Some(rent) = unit.rent else {
         return Ok(());
@@ -1392,6 +1392,12 @@ fn validate_unit_rent(unit: &UnitDef) -> Result<(), ContentError> {
         return Err(ContentError::Invalid {
             id: unit.id.clone(),
             reason: format!("Miete {rent} darf nicht negativ sein"),
+        });
+    }
+    if rent > MAX_WEEKLY_RENT {
+        return Err(ContentError::Invalid {
+            id: unit.id.clone(),
+            reason: format!("Miete {rent} liegt über {MAX_WEEKLY_RENT}"),
         });
     }
     Ok(())
@@ -2584,7 +2590,7 @@ DistrictDef(
         }
     }
 
-    /// Issue #55, Ladeprüfung 1: Miete nur bei Wohnungen, nicht negativ.
+    /// Issue #55: Miete nur bei Wohnungen, nicht negativ.
     #[test]
     fn rent_rejected_on_non_apartment() {
         let mut def = base_district();

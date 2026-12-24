@@ -1,12 +1,10 @@
-//! Miete im Content (Issue #55, Entwurf 1.5 und 3.3): Abschnitt `rent`,
-//! Kaltmiete aus der Fläche, Ladeprüfung (1–4 als Fehler) und die Warnungen
-//! des Validators (Ladeprüfung 5–8) am ausgelieferten Viertel `mini`. Die
-//! Nummern sind die der Ladeprüfung im Entwurf 3.3, nicht die Projektplan-
-//! Regeln des Validators.
+//! Miete im Content (Issue #55, Notiz 0031): Abschnitt `rent`, Kaltmiete aus
+//! der Fläche, Ladefehler und die Warnungen des Validators am ausgelieferten
+//! Viertel `mini`.
 
 use city_content::{
-    BalanceDef, ContentValidator, DistrictDef, Finding, Occupancy, RentBalance, Rule, Severity,
-    UnitDef, cold_rent,
+    BalanceDef, ContentValidator, DistrictDef, Finding, MAX_WEEKLY_RENT, Occupancy, RentBalance,
+    Rule, Severity, UnitDef, cold_rent,
 };
 use city_core::Money;
 use std::path::{Path, PathBuf};
@@ -90,7 +88,7 @@ fn npc_units(validator: &ContentValidator) -> Vec<(String, u64)> {
     units
 }
 
-/// Entwurf 1.5: 384 Zellen (96 m²) zu 1,50 €/m² sind 144,00 €, 284 Zellen
+/// 384 Zellen (96 m²) zu 1,50 €/m² sind 144,00 €, 284 Zellen
 /// (71 m²) 106,50 €; Nebenkosten 0,25 €/m². Halbe Cent runden kaufmännisch
 /// über `Money::basis_points`.
 #[test]
@@ -112,7 +110,7 @@ fn cold_rent_from_floor_area() {
     assert_eq!(cold_rent(283, 150), Money(10_613));
 }
 
-/// Entwurf, Vorbemerkungen: Alle 13 NPC-Wohnungen in `mini` haben 96 m²
+/// Alle 13 NPC-Wohnungen in `mini` haben 96 m²
 /// (384 Zellen), die Spielerwohnung `a_flat_2` 71 m² (284 Zellen).
 #[test]
 fn mini_floor_areas_match_plan() {
@@ -190,7 +188,7 @@ fn shipped_rent_values_match_plan() {
 /// Änderung am Balancing-Profil in [`rent_balance_deadlines_validated`].
 type Change = fn(&mut BalanceDef);
 
-/// Ladeprüfung 2 und 3: Fristen aufsteigend ab 1, Gebühr höchstens 100 %,
+/// Fristen aufsteigend ab 1, Gebühr höchstens 100 %,
 /// Kaution höchstens 52 Wochen, Rest und Obergrenze nicht negativ. Alle
 /// Befunde zugleich, als Fehler unter `balance.ron`.
 #[test]
@@ -265,7 +263,7 @@ fn rent_balance_deadlines_validated() {
     assert_eq!(errors(&validator).len(), 3, "{:#?}", errors(&validator));
 }
 
-/// Ladeprüfung 4: Der Schalter `housing_benefit` gehört zu den Startwerten
+/// Der Schalter `housing_benefit` gehört zu den Startwerten
 /// und ist nur bei einem NPC-Haushalt erlaubt (Spielerwohnung, Leerstand).
 #[test]
 fn housing_benefit_only_for_npc_households() {
@@ -290,7 +288,7 @@ fn housing_benefit_only_for_npc_households() {
     assert!(errors(&validator).is_empty(), "{:#?}", errors(&validator));
 }
 
-/// Ladeprüfung 1 beim Laden eines Viertels: Miete nur bei Wohnungen.
+/// Miete nur bei Wohnungen, auch beim Laden eines ganzen Viertels.
 #[test]
 fn rent_on_shop_rejected_when_loading_district() {
     let mut validator = ContentValidator::load_dir(content_dir());
@@ -336,12 +334,12 @@ fn shipped_rent_values_and_no_rent_without_warnings() {
     );
 }
 
-/// Warnungen 7 und 8 (Entwurf 3.3, [F2]): Rest über dem Grundbedarf;
+/// Zwei Warnungen: Rest über dem Grundbedarf;
 /// Obergrenze unter der Bruttomiete einer NPC-Wohnung, mit Wohnung,
 /// Bruttomiete und Obergrenze in der Meldung.
 #[test]
 fn rent_warns_keep_above_basic_need_and_cap_below_rent() {
-    // Ladeprüfung 7.
+    // Rest einen Cent über dem Grundbedarf.
     let mut validator = ContentValidator::load_dir(content_dir());
     validator.registry_mut().balance.rent.keep_per_member = Money(15_001);
     let found = warnings(&validator);
@@ -367,7 +365,7 @@ fn rent_warns_keep_above_basic_need_and_cap_below_rent() {
         warnings(&validator)
     );
 
-    // Ladeprüfung 8: Obergrenze 1 Cent unter der Bruttomiete aller 13 Wohnungen.
+    // Obergrenze 1 Cent unter der Bruttomiete aller 13 Wohnungen.
     let mut validator = ContentValidator::load_dir(content_dir());
     validator
         .registry_mut()
@@ -390,7 +388,7 @@ fn rent_warns_keep_above_basic_need_and_cap_below_rent() {
         assert!(finding.message.contains("167,99 €"), "{finding}");
     }
 
-    // Ladeprüfung 8 mit eigener Miete nur für diese Wohnung.
+    // Eigene Miete über der Obergrenze: nur diese Wohnung.
     let mut validator = ContentValidator::load_dir(content_dir());
     add_variant(&mut validator, |def| {
         unit(def, "c_flat_1").rent = Some(Money(17_601));
@@ -402,8 +400,9 @@ fn rent_warns_keep_above_basic_need_and_cap_below_rent() {
     assert!(found[0].message.contains("200,01 €"), "{found:#?}");
 }
 
-/// Warnung 6: Kaltmiete über 0 ohne Wohnkostenanteil, einmal für das
-/// Profil; dazu Ladeprüfung 8 je NPC-Wohnung (Obergrenze 0 < Bruttomiete).
+/// Kaltmiete über 0 ohne Wohnkostenanteil, einmal für das
+/// Profil; dazu je NPC-Wohnung, weil die Obergrenze 0 unter der
+/// Bruttomiete liegt.
 #[test]
 fn rent_warns_without_housing_cap() {
     let mut validator = ContentValidator::load_dir(content_dir());
@@ -422,7 +421,7 @@ fn rent_warns_without_housing_cap() {
     );
     assert_eq!(found.len(), 1 + 13, "{found:#?}");
 
-    // Nur eine eigene Miete, Grundpreis 0: ebenfalls Ladeprüfung 6.
+    // Nur eine eigene Miete, Grundpreis 0: dieselbe Warnung für das Profil.
     let mut validator = ContentValidator::load_dir(content_dir());
     without_rent(&mut validator);
     add_variant(&mut validator, |def| {
@@ -439,7 +438,7 @@ fn rent_warns_without_housing_cap() {
     );
 }
 
-/// Warnung 6 gilt für das Profil, auch ohne Viertel mit Vertragswohnung:
+/// Die Warnung gilt für das Profil, auch ohne Viertel mit Vertragswohnung:
 /// Grundpreis über 0 bei Obergrenze 0 warnt; nur Nebenkosten warnen nicht.
 #[test]
 fn rent_warns_without_housing_cap_per_profile() {
@@ -495,8 +494,53 @@ fn absurd_area_and_rent_do_not_overflow() {
     assert!(!errors(&validator).is_empty());
 }
 
-/// Warnung 5: Ein NPC-Haushalt in einem Gebäude der Stadt bekommt keinen
-/// Vertrag; Ladeprüfung 8 gilt dort nicht.
+/// Über 1 Mio. € je Woche ist ein Ladefehler, ob die Miete am Vertrag steht oder
+/// aus der Fläche folgt: Die Simulation addiert ungesättigt.
+#[test]
+fn weekly_rent_has_an_upper_bound() {
+    let own_rent = |rent: Money| {
+        let mut validator = ContentValidator::load_dir(content_dir());
+        add_variant(&mut validator, |def| {
+            unit(def, "a_flat_1").rent = Some(rent)
+        });
+        errors(&validator)
+    };
+    assert_eq!(own_rent(MAX_WEEKLY_RENT), [""; 0]);
+    let found = own_rent(MAX_WEEKLY_RENT + Money(1));
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(found[0].contains(VARIANT), "{found:#?}");
+    assert!(found[0].contains("a_flat_1"), "{found:#?}");
+    assert!(found[0].contains("liegt über"), "{found:#?}");
+
+    // 96 m² zu 10.416,66 € sind 999.999,36 €, ein Cent je m² mehr liegt darüber.
+    // Die Spielerwohnung (71 m²) bleibt darunter, eine eigene Miete ersetzt nur
+    // die Kaltmiete.
+    type Price = fn(&mut RentBalance) -> &mut u32;
+    let prices: [(Price, &str, bool); 2] = [
+        (|r| &mut r.cold_cents_per_sqm, "Kaltmiete", false),
+        (|r| &mut r.utilities_cents_per_sqm, "Nebenkosten", true),
+    ];
+    for (price, what, own_rent_counts) in prices {
+        let mut validator = ContentValidator::load_dir(content_dir());
+        add_variant(&mut validator, |def| {
+            unit(def, "a_flat_1").rent = Some(Money::from_euros(100));
+        });
+        *price(&mut validator.registry_mut().balance.rent) = 1_041_666;
+        assert_eq!(errors(&validator), [""; 0], "{what}");
+        validator.registry().validate().unwrap();
+        *price(&mut validator.registry_mut().balance.rent) = 1_041_667;
+        let found = errors(&validator);
+        // Beide Viertel: 13 vermietete Wohnungen und die leere `c_flat_3`.
+        let expected = 2 * 14 - usize::from(!own_rent_counts);
+        assert_eq!(found.len(), expected, "{what}: {found:#?}");
+        assert!(found.iter().all(|f| f.contains(what)), "{found:#?}");
+        let error = validator.registry().validate().unwrap_err().to_string();
+        assert!(error.contains(what), "{error}");
+    }
+}
+
+/// Ein NPC-Haushalt in einem Gebäude der Stadt bekommt keinen
+/// Vertrag; die Obergrenze zählt dort nicht.
 #[test]
 fn rent_warns_household_in_city_building() {
     let mut validator = ContentValidator::load_dir(content_dir());
@@ -523,7 +567,7 @@ fn rent_warns_household_in_city_building() {
         "{found:#?}"
     );
     assert!(found[0].message.contains("kein Mietvertrag"), "{found:#?}");
-    // Auch ohne Obergrenze keine Ladeprüfung 8 für diese Wohnungen.
+    // Auch ohne Obergrenze keine zweite Warnung für diese Wohnungen.
     validator
         .registry_mut()
         .balance
@@ -542,7 +586,7 @@ fn rent_warns_household_in_city_building() {
             .all(|f| f.message.contains("kein Mietvertrag")),
         "{found:#?}"
     );
-    // Die übrigen elf Wohnungen der Variante bekommen Ladeprüfung 8.
+    // Die übrigen elf Wohnungen der Variante liegen über der Obergrenze.
     let variant = found.iter().filter(|f| f.scope == VARIANT).count();
     assert_eq!(variant, 2 + 11, "{found:#?}");
 }
