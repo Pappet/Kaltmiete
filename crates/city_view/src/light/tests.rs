@@ -951,6 +951,26 @@ fn ein_texel_aendert_genau_einen_raum() {
     }
 }
 
+/// Werte von Hand nach Bevys Formel (`pbr_ambient.wesl`): Ohne Metall bleibt es beim
+/// matten Anteil, Metall spiegelt in seiner Farbe.
+#[test]
+fn umgebungslicht_auf_metall() {
+    for (color, metallic, roughness, want) in [
+        ([0.5, 0.25, 0.125], 0.0, 0.75, [0.24981, 0.13671, 0.08016]),
+        ([0.5, 0.25, 0.125], 1.0, 0.25, [0.4332, 0.21853, 0.11119]),
+        ([0.8, 0.8, 0.8], 0.5, 0.5, [0.48652, 0.48652, 0.48652]),
+    ] {
+        let got = ambient_reflection(&StandardMaterial {
+            base_color: LinearRgba::from_f32_array_no_alpha(color).into(),
+            metallic,
+            perceptual_roughness: roughness,
+            ..default()
+        });
+        let off = (got.to_vec3() - Vec3::from_array(want)).abs().max_element();
+        assert!(off < 1e-4, "{metallic}: {got:?}");
+    }
+}
+
 /// Weiße Texel sind so hell wie weißes Umgebungslicht der Stärke
 /// [`TEXEL_BRIGHTNESS`], Texel in der Farbe des Spiels wie solches in dieser Farbe.
 /// Auch Scheiben.
