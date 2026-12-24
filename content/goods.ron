@@ -86,7 +86,7 @@ GoodsFile(
         ),
         // Getränke (Issue #79). Preise ohne Pfand; das steht am leeren Typ und
         // kommt an der Kasse dazu. Nie `food` oder `pantry`: Sonst nähmen
-        // Stehtisch und Kühlschrank die Flaschen mit. Noch in keinem Sortiment.
+        // Stehtisch und Kühlschrank die Flaschen mit.
         Good(
             id: "water",
             name: "Wasser",

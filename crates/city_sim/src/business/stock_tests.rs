@@ -46,7 +46,13 @@ pub(super) fn shop_registry(snack_lead: u16) -> Registry {
         .unwrap()
         .effects
         .retain(|e| !matches!(e, Effect::ProduceGoods { .. }));
+    // Der Kiosk des Testviertels hat keinen Kühlschrank; Ware mit Pfand legen
+    // die Tests selbst an (`deposit_tests::drinks_registry`).
+    let goods = &reg.goods;
     let kiosk = reg.businesses.get_mut("kiosk").unwrap();
+    kiosk
+        .assortment
+        .retain(|o| city_content::unit_deposit(goods, &o.good) == Money::ZERO);
     for offer in &mut kiosk.assortment {
         if offer.good == "snack" {
             offer.supply = Supply::Delivery {

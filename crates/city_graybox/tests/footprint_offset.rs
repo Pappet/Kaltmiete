@@ -274,7 +274,7 @@ fn mini_equals_its_centered_twin() {
             s.offset.2 -= oz;
         }
     }
-    assert_eq!(shifted, 12, "Typen mit Versatz");
+    assert_eq!(shifted, 13, "Typen mit Versatz");
     let moved = |ty: &str, p: PoseDef| {
         let (ox, oz) = offset(ty);
         let (dx, dy) = rotate(ox, oz, p.rot);

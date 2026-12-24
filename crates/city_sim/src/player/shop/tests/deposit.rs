@@ -5,7 +5,7 @@ use crate::business::{Businesses, DepositCounters};
 use crate::economy::{Booking, BookingPurpose, Party};
 use crate::goods::{CarrySlot, CreateReason, DepartReason, GoodsError, ItemChange, ItemLocation};
 use crate::objects::ObjectCatalog;
-use city_content::{ExecutionMode, OfferDef, Supply};
+use city_content::ExecutionMode;
 use city_core::{FlowCategory, ItemId};
 
 const RETURN: &str = "deposit.return";
@@ -26,24 +26,17 @@ fn kiosk_account() -> AccountId {
     AccountId::business("mini", "kiosk")
 }
 
-/// Der Kiosk von `mini` führt Wasser; nur der Spieler nimmt es.
+/// Der Spieler darf das Wasser im Kiosk von `mini` nehmen, anders als im Content.
 fn with_water() -> Registry {
     let mut reg = registry();
-    let mut take = reg.interactions["goods.take_snack"].clone();
-    take.id = "goods.take_water".into();
-    take.effects = vec![Effect::TakeGoods("water".into())];
-    let display = reg.objects.get_mut("kiosk_display").unwrap();
-    display.interactions.push(take.id.clone());
-    reg.insert_interaction(take).unwrap();
+    let take = reg.interactions.get_mut("goods.take_water").unwrap();
+    take.modes.push(ExecutionMode::PlayerAuto);
+    // Andere Ware mit Pfand bliebe nur in den Zählern hängen.
+    let other = ["beer", "lemonade", "beer_crate_empty"];
     let kiosk = reg.businesses.get_mut("kiosk").unwrap();
-    kiosk.assortment.push(OfferDef {
-        good: "water".into(),
-        target: TARGET,
-        supply: Supply::Delivery {
-            every_hours: 1,
-            lead_minutes: 60,
-        },
-    });
+    kiosk
+        .assortment
+        .retain(|o| !other.contains(&o.good.as_str()));
     reg
 }
 
@@ -114,6 +107,15 @@ impl Shop {
     }
 }
 
+/// Der Spieler kann noch nichts trinken: Der Kühlschrank bietet ihm nichts an.
+#[test]
+fn cooler_offers_nothing_to_the_player() {
+    let s = kiosk();
+    let cooler = object_id("mini", "kiosk_cooler");
+    assert_eq!(s.sim.player_options(cooler), []);
+    assert_ne!(s.sim.player_options(s.display), []);
+}
+
 /// Der ganze Kreislauf einer Flasche: Anfangsbestand, Kauf, Trinken, Rückgabe,
 /// Lieferung mit Abholung. Je Schritt stimmen Parteien, Beträge und Zähler, und
 /// am Ende bleibt niemandem Pfand.
@@ -124,6 +126,7 @@ fn deposit_cycle_books_every_leg() {
         pantry: None,
     };
     let mut s = kiosk_from(&with_water(), &start);
+    s.display = object_id("mini", "kiosk_cooler");
     let mut want = DepositCounters {
         initial: DEPOSIT.times(TARGET),
         ..DepositCounters::default()

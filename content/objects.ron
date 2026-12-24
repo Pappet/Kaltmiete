@@ -1,7 +1,8 @@
 // Objekttypen für das MVP (Umsetzungsplan M1, Aufgabe 1.3).
 // Alle 12 Kernobjekte mit Slots, Ausgangszustand und Interaktions-Verweisen,
 // dazu der Heizkörper (2.7), die Warteschlange (2.2) sowie Auslagen,
-// Stehtisch und Kühlschrank (2.3, Waren und Kasse), Pfandautomat und Mülleimer (#79).
+// Stehtisch und Kühlschrank (2.3, Waren und Kasse), Getränkekühlschrank,
+// Pfandautomat und Mülleimer (#79).
 // `wear` ist das Verschleißprofil (ausgewertet ab 2.8, Issue #54), `price` folgt später.
 // `tags` beschreiben Eigenschaften der Objekte; der Validator prüft damit die
 // Pflichtobjekte jeder Wohnung (Regel 4, Liste in `validation.ron`).
@@ -304,6 +305,23 @@ ObjectsFile(
             price: 300,
             // shop_shelf.sculta: 1,24 × 0,439 × 1,56.
             footprint: Some(Footprint(width: 1.24, depth: 0.44, height: 1.56)),
+        ),
+        // Kühlschrank für Getränke mit Pfand (Issue #79, Notiz 0046), neben den
+        // Regalen, damit Imbiss und Einkauf dort nicht warten. Auch der Bestand an
+        // leeren Kästen liegt hier; zu sehen ist er nicht.
+        ObjectType(
+            id: "drink_cooler",
+            name: "Getränkekühlschrank",
+            model: "props/shop/drink_cooler.glb",
+            tags: ["goods_display"],
+            state: { "broken": Bool(false) },
+            slots: [
+                Slot(id: "customer", offset: (0.0, 0.0, 0.85), facing: 180.0, pose: Stand, binding: Customer),
+            ],
+            interactions: ["goods.take_beer", "goods.take_lemonade", "goods.take_water", "goods.take_beer_crate"],
+            price: 700,
+            // drink_cooler.sculta: 0,68 breit, Türgriff vorn bis +0,386.
+            footprint: Some(Footprint(width: 0.68, depth: 0.71, height: 1.94, offset: (0.0, 0.033))),
         ),
         // Stehtisch (Issue #49, F7 aus Notiz 0024): Essen vor Ort, nicht am
         // Kunden-Slot der Theke. Ein Platz je Objekt; mehrere Gäste bekommen

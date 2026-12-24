@@ -41,6 +41,13 @@ BusinessesFile(
                 // Einkaufskosten des Kiosks stiegen über alle Tage um 0,5 %
                 // (Review 2 zum Entwurf #105, 45 Läufe à 14 Tage).
                 Offer(good: "groceries", target: 160, supply: Delivery(every_hours: 1, lead_minutes: 60)),
+                // Getränke mit Pfand (Issue #79, Notiz 0046): reicht für zwei
+                // Stunden Laufkundschaft (`walk_in_drinks`) und Bewohner. Vom
+                // leeren Kasten bleibt höchstens einer am Tag zurück.
+                Offer(good: "beer", target: 18, supply: Delivery(every_hours: 1, lead_minutes: 60)),
+                Offer(good: "lemonade", target: 12, supply: Delivery(every_hours: 1, lead_minutes: 60)),
+                Offer(good: "water", target: 12, supply: Delivery(every_hours: 1, lead_minutes: 60)),
+                Offer(good: "beer_crate_empty", target: 2, supply: Delivery(every_hours: 24, lead_minutes: 120)),
             ],
         ),
     ],

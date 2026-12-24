@@ -1592,6 +1592,13 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // Ware im Kiosk; ein Task nimmt sie erst mit der Selbstreparatur
             // (5.3).
             .filter(|id| !["goods.take_tools", "goods.take_spare_parts"].contains(&id.as_str()))
+            // Den leeren Kasten (Issue #79) nimmt nur die Laufkundschaft.
+            .filter(|id| id.as_str() != "goods.take_beer_crate")
+            // Getränke mit Pfand (Issue #79): Noch kauft sie kein Bewohner.
+            .filter(|id| {
+                let drinks = ["goods.take_beer", "goods.take_lemonade", "goods.take_water"];
+                !drinks.contains(&id.as_str())
+            })
             // Tafel (Issue #52, Entwurf 6.3, B3): In `mini` ist kein
             // Haushalt tafelberechtigt (Kasse überall weit über 50 € je
             // Mitglied), also startet `foodbank.take` nie. Den Weg prüfen

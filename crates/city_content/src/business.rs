@@ -521,6 +521,7 @@ DistrictDef(
                             capacity: 6,
                             objects: [
                                 PlacedObjectDef(id: "corner_display", object_type: "kiosk_display"),
+                                PlacedObjectDef(id: "corner_cooler", object_type: "drink_cooler"),
                             ],
                         ),
                         RoomDef(
@@ -591,7 +592,7 @@ DistrictDef(
             reg.businesses.keys().collect::<Vec<_>>(),
             ["bakery", "kiosk"]
         );
-        assert_eq!(reg.businesses["kiosk"].assortment.len(), 4);
+        assert_eq!(reg.businesses["kiosk"].assortment.len(), 8);
         let reg = with_shop(|_| {});
         assert_eq!(findings(&reg), Vec::<String>::new());
     }

@@ -351,6 +351,59 @@ InteractionsFile(
             effects: [ TakeGoods("spare_parts") ],
             advertises: {},
         ),
+        // Getränke mit Pfand (Issue #79, Notiz 0046). Nur Bewohner: Der Spieler
+        // kann noch nichts trinken oder ablegen, eine volle Flasche belegte seine
+        // Tasche für immer.
+        Interaction(
+            id: "goods.take_beer",
+            name: "Bier aus dem Kühlschrank nehmen",
+            tags: ["goods.take_beer"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("beer") ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "goods.take_lemonade",
+            name: "Limonade aus dem Kühlschrank nehmen",
+            tags: ["goods.take_lemonade"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("lemonade") ],
+            advertises: {},
+        ),
+        Interaction(
+            id: "goods.take_water",
+            name: "Wasser aus dem Kühlschrank nehmen",
+            tags: ["goods.take_water"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("water") ],
+            advertises: {},
+        ),
+        // Der leere Kasten ist nur Ware für die Laufkundschaft; kein Task nimmt
+        // ihn. Die Interaktion weist die Auslage nach, wie bei Werkzeug.
+        Interaction(
+            id: "goods.take_beer_crate",
+            name: "Leeren Kasten nehmen",
+            tags: ["goods.take_beer_crate"],
+            actors: [ Actor(slot: "customer", animation: "pick_up") ],
+            conditions: [ NotObjectFlag("broken") ],
+            duration: Range(Seconds(10), Seconds(20)),
+            modes: [Npc],
+            interruptible: Always,
+            effects: [ TakeGoods("beer_crate_empty") ],
+            advertises: {},
+        ),
         // Zutaten für den Haushalt aus dem Regal nehmen (Issue #52). Menge
         // aus dem Bedarf des Haushalts bis zum Ziel der Aufgabe, höchstens 12
         // je Mitglied, so viel der Posten hat und die Kasse bezahlen kann.
