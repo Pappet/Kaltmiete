@@ -1,6 +1,9 @@
 use super::*;
 use std::path::PathBuf;
 
+mod sick_leave;
+mod status_metrics;
+
 fn repo(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -1584,6 +1587,7 @@ fn staff_meal_at_own_workplace_counts_as_attendance() {
             &config(day + 1, Vec::new()),
             &registry,
             &residents,
+            &SickDays::new(),
             &BTreeMap::new(),
             &tasks,
             0.9,
@@ -4465,6 +4469,8 @@ fn rent_metrics_in_csv() {
             "1,leerstand,,1",
             "1,kaution,,374400",
             "1,wohnkostenanteil_bezieher,,2",
+            // Danach nur noch die Status-Kennzahlen.
+            "1,lohnausfall_cent,,0",
         ]
     );
     for metric in ["rueckstand", "mahnstufe"] {
@@ -4602,6 +4608,7 @@ fn departed_resident_skips_attendance() {
             &config,
             &registry,
             &residents,
+            &SickDays::new(),
             &departures(&contracts),
             &[],
             0.9,

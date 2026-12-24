@@ -180,6 +180,10 @@ impl SimWorld {
         world.insert_resource(Contracts::default());
         world.insert_resource(RentRules::from_registry(registry));
         world.insert_resource(RentEvents::default());
+        // Status-Effekte (Issue #57): Katalog abgeleitet, Zeitleiste nicht im
+        // Hash; der Zustand liegt an den Agenten.
+        world.insert_resource(crate::status::StatusCatalog::from_registry(registry));
+        world.insert_resource(crate::status::StatusEvents::default());
         world.insert_resource(NeedRates(
             registry
                 .needs
@@ -233,8 +237,9 @@ impl SimWorld {
         // sehen die frischen Tagespläne und die Wochenzahlungen, die
         // Haushaltsaufgaben (Issue #52) dazu die Kundenfenster von heute.
         // Die Instandhaltung (Issue #54) läuft davor, damit das Klima eine
-        // ausgefallene Heizung im selben Takt sieht. Die Stadtreinigung
-        // (Issue #79, 04:00) kommt zuletzt.
+        // ausgefallene Heizung im selben Takt sieht; nach dem Klima die Status-
+        // Effekte (Issue #57) mit der Temperatur desselben Takts. Die
+        // Stadtreinigung (Issue #79, 04:00) kommt zuletzt.
         schedule.add_systems(
             (
                 generate_day_plans_system,
@@ -244,6 +249,7 @@ impl SimWorld {
                 crate::household::household_tick,
                 crate::maintenance::maintenance_tick,
                 update_climate,
+                crate::status::status_tick,
                 crate::cleaning::city_cleaning,
             )
                 .chain()
@@ -767,6 +773,33 @@ impl SimWorld {
             .0
             .drain(..)
             .collect()
+    }
+
+    /// Nimmt die gesammelten Ereignisse der Status-Effekte (Issue #57). Ändert
+    /// den Zustands-Hash nicht.
+    pub fn drain_status_events(&mut self) -> Vec<crate::status::StatusEvent> {
+        self.world
+            .resource_mut::<crate::status::StatusEvents>()
+            .0
+            .drain(..)
+            .collect()
+    }
+
+    /// Setzt beim Agenten `id` den Status-Effekt `status` (Issue #57). `false`,
+    /// wenn es den Agenten oder den Effekt nicht gibt. Nur für Tests (Feature
+    /// `test-hooks`).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn set_status_for_test(&mut self, id: AgentId, status: &str, intensity: f32) -> bool {
+        let Some(&entity) = self.world.resource::<AgentIndex>().0.get(&id) else {
+            return false;
+        };
+        crate::status::set_status(
+            &mut self.world,
+            entity,
+            status,
+            intensity,
+            crate::status::StatusSource::Test,
+        )
     }
 
     /// Sperrt einen Ort oder hebt die Sperre auf. Nur für Tests (Feature
@@ -1499,6 +1532,8 @@ impl SimWorld {
         }
         // Raumtemperaturen, Abbauraten-Modifikatoren und Kälte-Exposition.
         hash_climate(&self.world, &mut h);
+        // Status-Effekte, Auslösezähler und Krankheitstage (Issue #57).
+        crate::status::hash_status(&self.world, &mut h);
 
         h.finish()
     }

@@ -157,9 +157,12 @@ immer, was der Stand braucht:
   auch für Herrenloses in einem Objekt, das kein öffentlicher Behälter dafür mehr
   ist, und für Loses ohne Größe: Beides nähme niemand mehr. Geprüft wird nach den
   Korrekturen; was mit seinem Objekt verschwindet, zählt nicht.
+- **Geänderte Werte eines Status-Effekts** gelten ab dem Laden, ohne Eintrag im
+  Ladebericht (Notiz 0045).
 - **Alles andere** (Ort, Einheit, Rolle, Ware, Bedürfnis, Betrieb oder Eigentümer fehlt oder
-  ist neu, eine vermietete Wohnung gehört jemand anderem): Laden scheitert mit einer Liste
-  dessen, was nicht passt. Ein neuer Ort, den der Stand nicht nennt, stört nicht. Der
+  ist neu, ein genannter Status-Effekt fehlt, eine vermietete Wohnung gehört jemand
+  anderem): Laden scheitert mit einer Liste dessen, was nicht passt. Ein neuer Ort, den
+  der Stand nicht nennt, stört nicht. Der
   Umsetzungsplan sieht für das MVP nur fehlende Objekte vor.
 
 Jede Korrektur steht im Ladebericht. Ohne Änderung am Content gibt es keine.

@@ -19,6 +19,8 @@ use city_content::ContainerDef;
 use city_core::{HouseholdId, Intent, TimeScale, Vec3};
 use std::path::{Path, PathBuf};
 
+mod status;
+
 fn content_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")
 }
@@ -82,14 +84,16 @@ fn litter(sim: &mut SimWorld) -> Vec<ItemId> {
     tools
 }
 
-/// Zwei Spieltage mit Ausfällen und losen Gegenständen, dazu der Spieler: Danach
-/// hat die Welt jede Komponente gesehen.
+/// Zwei Spieltage mit Ausfällen, kranken Bäckern und losen Gegenständen, dazu der
+/// Spieler: Danach hat die Welt jede Komponente gesehen.
 pub(super) fn busy_days(registry: &Registry, sim: &mut SimWorld) {
     spawn_player(registry, sim);
     litter(sim);
     for key in ["a_flat_1_radiator", "a_flat_1_faucet", "b_flat_5_bed_1"] {
         assert!(sim.fail_object_for_test(object_id("mini", key)));
     }
+    sim.run_until(SimTime::at(1, 0, 0), true);
+    status::catch_cold(sim, "baker", 0.9);
     sim.run_until(SimTime::at(2, 0, 0), true);
     // Fragt auch nach Körpern, die ohne Navigation nie entstehen.
     sim.state_hash();
@@ -217,6 +221,7 @@ fn same_components(a: &World, b: &World) {
             Location, KnownPlaces, Identity, HouseholdMember, CurrentTask, ActiveInteraction,
             TaskPenalties, Inbox, Interrupted, NeedModifiers, ClimateExposure, Body,
             CarryCapacity,
+            StatusEffects, SickLeave,
         );
         let rng = &world.get::<AgentRng>(entity).unwrap().0;
         (components, rng.clone())
@@ -963,6 +968,7 @@ fn shifted_places_are_translated() {
     for mut task in tasks.iter_mut(world) {
         task.avoided.insert(avoided);
     }
+    status::cold_from(&mut early, avoided);
     same_names(&early);
 
     // Mitten am Vormittag, damit Reisen, Fenster und Aufträge offen sind.

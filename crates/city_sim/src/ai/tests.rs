@@ -456,6 +456,7 @@ fn candidate(total: f32) -> CandidateScore {
         event_bonus: 0.0,
         event: None,
         free_at: None,
+        status_bonus: 0.0,
     }
 }
 

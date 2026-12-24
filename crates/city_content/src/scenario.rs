@@ -186,6 +186,7 @@ pub enum Expectation {
     },
     /// Jeder Erwerbstätige ist an Arbeitstagen mindestens `min_share` seiner
     /// Schichtzeit mit Pflichtaufgaben beschäftigt (Weg dorthin eingeschlossen).
+    /// Krankgemeldete Schichten zählen nicht.
     ShiftAttendance { min_share: f32 },
     /// Kein Bedürfnis aus `needs` liegt länger als `max_minutes` am Stück
     /// unter `below`.
@@ -196,7 +197,7 @@ pub enum Expectation {
     },
     /// Jeder Betrieb, für den eine Rolle Personal stellt, hat an jedem
     /// Öffnungstag spätestens `max_delay_minutes` nach Öffnung Personal im
-    /// Dienst.
+    /// Dienst. Entfällt an Tagen, an denen das ganze Personal krankgemeldet ist.
     OpeningTime { max_delay_minutes: u32 },
     /// Die Summe aller Konten im Viertel ändert sich an jedem Spieltag nur um
     /// die protokollierten Ströme zur und von der Außenwelt (geprüft am Ende

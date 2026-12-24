@@ -21,7 +21,8 @@
 //! Fenster entstehen aus den **unverlängerten** Plänen
 //! ([`generate_day_plan`]), nicht aus den lebenden `DayPlans`: Ein späteres
 //! Halten des Personals verlängert lebende Pläne, und das Fenster soll nicht
-//! mitwachsen (Entwurf 1.3).
+//! mitwachsen (Entwurf 1.3). Krankgemeldete zählen am Krankheitstag nicht
+//! (Issue #57).
 
 use crate::ai::{Location, PlaceIndex, agent_access, agent_is_staff_at};
 use crate::components::PlayerControlled;
@@ -507,8 +508,8 @@ fn business_staff(world: &World, spec: &BusinessSpec) -> Vec<(AgentId, Entity)> 
 }
 
 /// Rein bis auf das Lesen der Welt: Dienstzeiten und Kundenfenster des
-/// Betriebs `account` an `day` aus den **unverlängerten** Plänen. Alle
-/// Fenster in Phase `Open`.
+/// Betriebs `account` an `day` aus den **unverlängerten** Plänen, ohne
+/// Krankgemeldete. Alle Fenster in Phase `Open`.
 pub(crate) fn plan_business_day(world: &World, account: &AccountId, day: u64) -> BusinessDay {
     let Some(spec) = world.resource::<BusinessCatalog>().0.get(account) else {
         return BusinessDay {
@@ -521,6 +522,9 @@ pub(crate) fn plan_business_day(world: &World, account: &AccountId, day: u64) ->
     let rules = *world.resource::<BusinessRules>();
     let mut duty = BTreeMap::new();
     for (agent, entity) in business_staff(world, spec) {
+        if crate::status::on_sick_leave(world, entity, day) {
+            continue;
+        }
         let Some(def) = world
             .get::<Role>(entity)
             .and_then(|r| roles.get(&r.role_id))
@@ -646,8 +650,8 @@ fn merge_rebuild(
     out
 }
 
-/// Baut alle bekannten Tage des Betriebs `account` neu (Personal kam oder
-/// ging). Dienstzeiten gelten neu, Fenster nach [`merge_rebuild`].
+/// Baut alle bekannten Tage des Betriebs `account` neu (Personal kam, ging
+/// oder meldete sich krank). Dienstzeiten gelten neu, Fenster nach [`merge_rebuild`].
 fn rebuild_business(world: &mut World, account: &AccountId) {
     let now = world.resource::<Clock>().now;
     let days: Vec<u64> = world
@@ -687,21 +691,7 @@ pub(crate) fn staff_changed(world: &mut World, agent: AgentId) {
     if world.resource::<BusinessCatalog>().0.is_empty() {
         return;
     }
-    let affected: Vec<AccountId> = {
-        let catalog = &world.resource::<BusinessCatalog>().0;
-        let businesses = world.resource::<Businesses>();
-        catalog
-            .iter()
-            .filter(|(account, spec)| {
-                let listed = businesses
-                    .by_account
-                    .get(*account)
-                    .is_some_and(|s| s.days.values().any(|d| d.duty.contains_key(&agent)));
-                listed || business_staff(world, spec).iter().any(|&(a, _)| a == agent)
-            })
-            .map(|(account, _)| account.clone())
-            .collect()
-    };
+    let affected = businesses_of(world, agent);
     if affected.is_empty() {
         return;
     }
@@ -710,6 +700,71 @@ pub(crate) fn staff_changed(world: &mut World, agent: AgentId) {
     }
     let now = world.resource::<Clock>().now;
     refresh_derived(world, now);
+}
+
+/// Betriebe, zu deren Personal `agent` gehört oder in deren Dienstplänen er
+/// steht, nach Konto.
+fn businesses_of(world: &World, agent: AgentId) -> Vec<AccountId> {
+    let businesses = world.resource::<Businesses>();
+    world
+        .resource::<BusinessCatalog>()
+        .0
+        .iter()
+        .filter(|(account, spec)| {
+            let listed = businesses
+                .by_account
+                .get(*account)
+                .is_some_and(|s| s.days.values().any(|d| d.duty.contains_key(&agent)));
+            listed || business_staff(world, spec).iter().any(|&(a, _)| a == agent)
+        })
+        .map(|(account, _)| account.clone())
+        .collect()
+}
+
+/// Personal hat sich krankgemeldet (Issue #57; [`on_sick_leave`] gilt schon):
+/// Baut die Betriebe der Kranken `absent` (Agent, Spieltag) neu und zählt „heute
+/// geschlossen“ für jeden Krankheitstag, an dem der Laden dadurch zubleibt; der
+/// Bau des Tages hat ihn noch als offen gezählt.
+///
+/// Läuft im Takt nach [`business_tick`]: Der Tick ist für den Fahrplan
+/// abgearbeitet. `settle_queues` am Ende ist Vorsorge wie nach jedem Eingriff
+/// außerhalb von `SimSet::Execute`; heute markiert der Neubau keinen Ort.
+///
+/// [`on_sick_leave`]: crate::status::on_sick_leave
+pub(crate) fn staff_called_in_sick(world: &mut World, absent: &[(AgentId, u64)]) {
+    if world.resource::<BusinessCatalog>().0.is_empty() {
+        return;
+    }
+    let mut affected: BTreeMap<AccountId, BTreeSet<u64>> = BTreeMap::new();
+    for &(agent, day) in absent {
+        for account in businesses_of(world, agent) {
+            affected.entry(account).or_default().insert(day);
+        }
+    }
+    if affected.is_empty() {
+        return;
+    }
+    for (account, days) in &affected {
+        let open_days = |world: &World| -> BTreeSet<u64> {
+            days.iter()
+                .copied()
+                .filter(|&day| closed_on(world, account, day) == Some(false))
+                .collect()
+        };
+        let before = open_days(world);
+        rebuild_business(world, account);
+        let closed = before.difference(&open_days(world)).count();
+        if let Some(state) = world
+            .resource_mut::<Businesses>()
+            .by_account
+            .get_mut(account)
+        {
+            state.counters.closed_days += closed as u64;
+        }
+    }
+    let now = world.resource::<Clock>().now;
+    refresh_derived(world, now + 1);
+    crate::queues::settle_queues(world);
 }
 
 /// Trägt die Betriebe des Viertels in den [`BusinessCatalog`] ein und liefert
@@ -1797,7 +1852,7 @@ pub(crate) fn staffed_now(world: &World, account: &AccountId, now: SimTime) -> b
 }
 
 /// Liegt `now` in einem harten Arbeitsblock des lebenden Plans?
-fn working_at(plans: &DayPlans, now: SimTime) -> bool {
+pub(crate) fn working_at(plans: &DayPlans, now: SimTime) -> bool {
     plans
         .block_at(now)
         .is_some_and(|b| b.kind == BlockKind::Work && b.hardness == BlockHardness::Hard)

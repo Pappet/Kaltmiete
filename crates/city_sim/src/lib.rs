@@ -51,6 +51,7 @@ pub mod rent;
 pub mod reservations;
 pub mod save;
 pub mod scheduler;
+pub mod status;
 pub mod tasks;
 pub mod world;
 
@@ -108,6 +109,10 @@ pub use rent::{
 pub use reservations::{RESERVATION_TOLERANCE, Reservation, ReservationKey, Reservations, SlotKey};
 pub use save::{Correction, LoadReport, RestoreError, SimState, autosave_tick};
 pub use scheduler::{LodLevel, SimLod};
+pub use status::{
+    ActiveStatus, SickLeave, StatusCatalog, StatusEffects, StatusEvent, StatusEventKind,
+    StatusEvents, StatusSource, TriggerProgress,
+};
 pub use tasks::{
     ABORT_PENALTY, ABORT_PENALTY_TICKS, Binding, CompensationKind, RegisteredCompensation,
     StepTarget, TaskCatalog, TaskFrame, TaskPenalties, TaskSpec,

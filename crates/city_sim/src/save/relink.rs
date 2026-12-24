@@ -45,6 +45,7 @@ use crate::rent::{
 };
 use crate::reservations::{Reservation, ReservationKey, SlotKey};
 use crate::scheduler::{LodLevel, SimLod, WakeStats};
+use crate::status::{ActiveStatus, SickLeave, StatusEffects, StatusSource, TriggerProgress};
 use crate::tasks::{
     Binding, CompensationKind, RegisteredCompensation, StepTarget, TaskFrame, TaskPenalties,
 };
@@ -267,7 +268,7 @@ relink! {
     SavedAgent {
         id, needs, lod, rng_pos, wake_stats, personality, player, activity, role, plans, location,
         known, identity, household, task, active, penalties, inbox, interrupted, modifiers, exposure,
-        body,
+        status, sick_leave, body,
     }
     SavedItems { posts, last_id, counters }
     SavedDefects { open, closed, next_id, counters, with_reporter, unreported }
@@ -286,6 +287,10 @@ relink! {
     Identity { first_name, last_name, gender, age }
     ClimateExposure { cold_ticks, cool_awake_ticks }
     RateModifier { factor, extra_per_hour }
+    StatusEffects { active, progress }
+    ActiveStatus { intensity, remaining, since, source, sick_note, asleep }
+    TriggerProgress { ticks, sampled }
+    SickLeave { days }
     Body { pos_mm, yaw_cdeg, tile, at_slot, leg }
     LegPath { depart, arrive, points_mm, cum_len_mm, tiles, end_tile, end_slot }
     // Laufender Task
@@ -539,6 +544,15 @@ impl Relink for ChoreStatus {
             | Self::InProgress { agent: _, since: _ }
             | Self::Done { agent: _, at: _ }
             | Self::Expired { at: _, reason: _ } => {}
+        }
+    }
+}
+
+impl Relink for StatusSource {
+    fn relink(&mut self, links: &mut Links) {
+        match self {
+            Self::Cold(place) => place.relink(links),
+            Self::LowNeed | Self::Interaction(ObjectId(_)) | Self::Test => {}
         }
     }
 }
