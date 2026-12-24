@@ -280,13 +280,15 @@ fn mini_equals_its_centered_twin() {
         let (dx, dy) = rotate(ox, oz, p.rot);
         PoseDef::new(p.x_mm + dx, p.y_mm + dy, p.rot)
     };
-    for obj in twin_def
+    let indoor = twin_def
         .buildings
         .iter_mut()
         .flat_map(|b| b.units.iter_mut())
         .flat_map(|u| u.rooms.iter_mut())
-        .flat_map(|r| r.objects.iter_mut())
-    {
+        .flat_map(|r| r.objects.iter_mut());
+    // Auch draußen stehen Objekte mit Versatz (Mülleimer).
+    let outdoor = twin_def.outdoor.iter_mut();
+    for obj in indoor.chain(outdoor.flat_map(|z| z.objects.iter_mut())) {
         obj.pose = obj.pose.map(|p| moved(&obj.object_type, p));
     }
     let (gb, furn, nav) = furnish(&reg, &def);
