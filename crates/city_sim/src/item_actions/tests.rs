@@ -1246,4 +1246,5 @@ fn sequences_reach_every_case() {
 }
 
 mod flow;
+mod search;
 mod weighted;

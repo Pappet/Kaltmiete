@@ -594,7 +594,8 @@ pub fn apply_completion_effects(
             | Effect::StowItem
             | Effect::PutItemInto
             | Effect::ConsumeItem
-            | Effect::ReturnDeposit => {}
+            | Effect::ReturnDeposit
+            | Effect::CollectDeposit { .. } => {}
             // Herstellung (Issue #51): wirkt im Abschluss über den
             // Waren-Plan (`settle_goods_and_money`), nicht hier.
             Effect::ProduceGoods { .. } => {}

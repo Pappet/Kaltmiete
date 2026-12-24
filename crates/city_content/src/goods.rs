@@ -141,6 +141,15 @@ pub fn returns_deposit(interaction: &Interaction) -> bool {
     interaction.effects.contains(&Effect::ReturnDeposit)
 }
 
+/// Nimmt die Interaktion herrenloses Leergut (`CollectDeposit`)? Solange sie
+/// läuft, hält der Akteur einen Anspruch darauf.
+pub fn collects_deposit(interaction: &Interaction) -> bool {
+    interaction
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::CollectDeposit { .. }))
+}
+
 /// Ist `tag` ein Tag eines Warentyps oder ein vom Status abgeleiteter Tag?
 fn known_goods_tag(registry: &Registry, tag: &str) -> bool {
     RESERVED_GOODS_TAGS.contains(&tag) || content_goods_tag(registry, tag)
@@ -437,7 +446,8 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
             Effect::PickUpItem
             | Effect::PutDownItem { .. }
             | Effect::StowItem
-            | Effect::PutItemInto => goods_moves = true,
+            | Effect::PutItemInto
+            | Effect::CollectDeposit { .. } => goods_moves = true,
             Effect::ReturnDeposit => {
                 goods_moves = true;
                 money_effects += 1;
@@ -454,7 +464,18 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
             check_goods_tag(registry, interaction, "InventoryHasTag", tag, issues);
         }
     }
+    if interaction.per_item.is_some()
+        && !returns_deposit(interaction)
+        && !collects_deposit(interaction)
+    {
+        issues.push(
+            Rule::Schema,
+            INTERACTIONS,
+            invalid("`per_item` nur mit `ReturnDeposit` oder `CollectDeposit`".into()),
+        );
+    }
     check_deposit_return(registry, interaction, issues);
+    check_deposit_collection(registry, interaction, issues);
     // Eine Buchung je Interaktion: sonst wäre die Zahlung nicht atomar.
     if money_effects > 1 {
         issues.push(
@@ -504,16 +525,13 @@ fn check_interaction(registry: &Registry, interaction: &Interaction, issues: &mu
     }
 }
 
-/// Leergutrückgabe (Issue #79) und die Dauer je Gegenstand.
+/// Leergutrückgabe (Issue #79).
 fn check_deposit_return(registry: &Registry, interaction: &Interaction, issues: &mut Issues) {
     let mut push = |rule: Rule, reason: String| {
         let id = interaction.id.clone();
         issues.push(rule, INTERACTIONS, ContentError::Invalid { id, reason });
     };
     if !returns_deposit(interaction) {
-        if interaction.per_item.is_some() {
-            push(Rule::Schema, "`per_item` nur mit `ReturnDeposit`".into());
-        }
         return;
     }
     let holds = Condition::InventoryHasTag(DEPOSIT_TAG.into());
@@ -546,6 +564,69 @@ fn check_deposit_return(registry: &Registry, interaction: &Interaction, issues: 
                 format!(
                     "ReturnDeposit an `{}` braucht dort \
                      `container: (accepts: [\"{DEPOSIT_TAG}\"], public: false)`",
+                    object.id
+                ),
+            );
+        }
+    }
+}
+
+/// Sammeln von Leergut aus einem Behälter (Issue #79).
+fn check_deposit_collection(registry: &Registry, interaction: &Interaction, issues: &mut Issues) {
+    if !collects_deposit(interaction) {
+        return;
+    }
+    let mut push = |rule: Rule, reason: String| {
+        let id = interaction.id.clone();
+        issues.push(rule, INTERACTIONS, ContentError::Invalid { id, reason });
+    };
+    // Ein Abbruch übernimmt den Plan anteilig; das geht nur, wenn er aus
+    // nichts anderem besteht.
+    let others = interaction.effects.iter().filter(|e| {
+        !matches!(
+            e,
+            Effect::ChangeNeed(..)
+                | Effect::ChangeNeedOverTime(..)
+                | Effect::SetFlag(..)
+                | Effect::SetCondition { .. }
+        )
+    });
+    if others.count() != 1 {
+        push(
+            Rule::Schema,
+            "CollectDeposit verträgt keinen weiteren Waren- oder Geldeffekt".into(),
+        );
+    }
+    // Der Anspruch gilt je Agent und Interaktion, und ein aktiver Abschluss
+    // klemmt auf `duration`.
+    if interaction.actors.len() != 1 || interaction.modes.contains(&ExecutionMode::PlayerActive) {
+        push(
+            Rule::Schema,
+            "CollectDeposit braucht genau einen Akteur und kennt keinen Modus `PlayerActive`"
+                .into(),
+        );
+    }
+    let carries = |c: &Condition| matches!(c, Condition::CarryFree { .. });
+    if !interaction.conditions.iter().any(carries) {
+        push(
+            Rule::References,
+            "CollectDeposit ohne Bedingung CarryFree(volume: 1)".into(),
+        );
+    }
+    for object in registry.objects.values() {
+        if !object.interactions.contains(&interaction.id) {
+            continue;
+        }
+        // Herrenloses liegt nur in öffentlichen Behältern.
+        let fits = object.container.as_ref().is_some_and(|c| {
+            c.public && (c.accepts.is_empty() || c.accepts.iter().any(|t| t == DEPOSIT_TAG))
+        });
+        if !fits {
+            push(
+                Rule::References,
+                format!(
+                    "CollectDeposit an `{}` braucht dort einen öffentlichen Behälter, der \
+                     `{DEPOSIT_TAG}` annimmt",
                     object.id
                 ),
             );
@@ -949,6 +1030,94 @@ mod tests {
         assert_eq!(found, expected);
     }
 
+    /// Mülleimer durchsuchen (Issue #79): was die Interaktion und ihr Behälter
+    /// brauchen; `per_item` darf sie haben.
+    #[test]
+    fn deposit_collection_rules() {
+        const SEARCH: &str = "trash_bin.search";
+        type Break = fn(&mut Registry);
+        fn bin(reg: &mut Registry) -> &mut crate::ObjectType {
+            reg.objects.get_mut("trash_bin").unwrap()
+        }
+        let cases: [(Break, &str); 8] = [
+            (
+                |r| interaction(r, SEARCH).conditions.clear(),
+                "CollectDeposit ohne Bedingung CarryFree(volume: 1)",
+            ),
+            (
+                |r| {
+                    interaction(r, SEARCH)
+                        .modes
+                        .push(ExecutionMode::PlayerActive)
+                },
+                "kennt keinen Modus `PlayerActive`",
+            ),
+            (
+                |r| {
+                    interaction(r, SEARCH)
+                        .effects
+                        .push(Effect::TakeOwnGoods("food".into()));
+                },
+                "keinen weiteren Waren- oder Geldeffekt",
+            ),
+            (
+                |r| {
+                    let advertises = &mut interaction(r, SEARCH).advertises;
+                    advertises.insert("fun".into(), 1);
+                },
+                "Waren-Interaktion wirbt das Bedürfnis `fun`",
+            ),
+            (|r| bin(r).container = None, "an `trash_bin`"),
+            (
+                |r| bin(r).container.as_mut().unwrap().public = false,
+                "an `trash_bin`",
+            ),
+            (
+                |r| bin(r).container.as_mut().unwrap().accepts = vec!["food".into()],
+                "an `trash_bin`",
+            ),
+            (
+                |r| {
+                    let search = interaction(r, SEARCH);
+                    let mut second = search.actors[0].clone();
+                    second.slot = "second".into();
+                    search.actors.push(second);
+                    let mut slot = bin(r).slots[0].clone();
+                    slot.id = "second".into();
+                    bin(r).slots.push(slot);
+                },
+                "braucht genau einen Akteur",
+            ),
+        ];
+        for (break_it, text) in cases {
+            let mut reg = fixture();
+            break_it(&mut reg);
+            only(&reg, text);
+        }
+        let mut reg = fixture();
+        let search = interaction(&mut reg, SEARCH);
+        search.per_item = Some(crate::objects::GameDuration::Seconds(4));
+        search.effects.push(Effect::ChangeNeed("fun".into(), -1));
+        assert_eq!(findings(&reg), Vec::<String>::new());
+    }
+
+    /// Notiz 0050: Was der Spieler aus dem Mülleimer nimmt, wird er am
+    /// Automaten wieder los, sonst wären Hände und Tasche dauerhaft belegt.
+    #[test]
+    fn player_can_get_rid_of_collected_empties() {
+        let reg = fixture();
+        let by_player = |check: fn(&Interaction) -> bool| {
+            let mut all = reg.interactions.values();
+            all.any(|i| i.modes.contains(&ExecutionMode::PlayerAuto) && check(i))
+        };
+        assert!(by_player(collects_deposit));
+        assert!(by_player(returns_deposit));
+        // Der leere Automat fasst jedes Stück, auch den Kasten.
+        assert!(reg.goods.values().any(|g| g.size == Some(ItemSize::Bulky)));
+        let machine = reg.objects["deposit_machine"].container.as_ref().unwrap();
+        assert!(machine.volume >= 6);
+    }
+
     /// Leergutrückgabe (Issue #79): was die Interaktion und ihr Automat brauchen,
     /// und `per_item` nur mit ihr.
     #[test]
@@ -990,7 +1159,7 @@ mod tests {
                     let each = Some(crate::objects::GameDuration::Seconds(4));
                     interaction(r, "food.eat").per_item = each;
                 },
-                "`per_item` nur mit `ReturnDeposit`",
+                "`per_item` nur mit `ReturnDeposit` oder `CollectDeposit`",
             ),
             (|r| machine(r).container = None, "an `deposit_machine`"),
             (

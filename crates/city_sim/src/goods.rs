@@ -25,7 +25,7 @@ use city_content::{
     ContainerDef, DEPOSIT_TAG, GoodsBalance, GoodsDef, Interaction, ItemSize, PAID_GOODS_TAG,
     Registry, UNPAID_GOODS_TAG, taken_good,
 };
-use city_core::rules::{Condition, Effect};
+use city_core::rules::{CollectScope, Condition, Effect};
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -1357,6 +1357,9 @@ pub struct GoodsPlan {
     pub returned: Vec<HeldGoods>,
     /// `ReturnDeposit`: zahlender Betrieb, Haushaltskasse und Pfand.
     pub payout: Option<(AccountId, AccountId, Money)>,
+    /// Genommenes Leergut (`CollectDeposit`, Issue #79), so wie es vorher lag;
+    /// `qty` ist die genommene Menge.
+    pub collected: Vec<HeldGoods>,
 }
 
 /// Warum der Waren-Plan einer Interaktion nicht aufgeht.
@@ -1423,12 +1426,15 @@ pub enum GoodsError {
     NotConsumable { good: String },
     #[error("der Gegenstand ist nicht mehr da")]
     ItemGone,
+    /// Nichts Herrenloses mit Pfand da, das nicht schon jemand nimmt.
+    #[error("kein Pfand darin")]
+    NothingToCollect,
 }
 
 /// Hat die Interaktion Waren-Effekte (`TakeGoods`, `PayForGoods`,
 /// `StoreGoods`, `ConsumeTag`, `ProduceGoods`, `TakeOwnGoods`,
-/// `TakeGoodsForPantry`, `ReceiveGoods`, `ReturnDeposit`)? `ProduceGoods` steht hier,
-/// aber nicht in [`moves_goods`]: Backen bleibt impliziter Kandidat
+/// `TakeGoodsForPantry`, `ReceiveGoods`, `ReturnDeposit`, `CollectDeposit`)?
+/// `ProduceGoods` steht hier, aber nicht in [`moves_goods`]: Backen bleibt impliziter Kandidat
 /// (Entwurf #51, 3.1, B1).
 pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
     interaction.effects.iter().any(|e| {
@@ -1443,6 +1449,7 @@ pub(crate) fn has_goods_effects(interaction: &Interaction) -> bool {
                 | Effect::TakeGoodsForPantry { .. }
                 | Effect::ReceiveGoods { .. }
                 | Effect::ReturnDeposit
+                | Effect::CollectDeposit { .. }
         )
     })
 }
@@ -1483,8 +1490,8 @@ pub(crate) fn needs_goods_view(interaction: &Interaction) -> bool {
 
 /// Wechselt die Interaktion Ware zwischen Betrieb, Person und Objekt
 /// (`TakeGoods`, `PayForGoods`, `StoreGoods`, `TakeOwnGoods`,
-/// `TakeGoodsForPantry`, `ReceiveGoods`, `ReturnDeposit`; ohne den Verzehr)? Solche
-/// Interaktionen sind keine impliziten Kandidaten (Entwurf 3.4): Unbezahlte
+/// `TakeGoodsForPantry`, `ReceiveGoods`, `ReturnDeposit`, `CollectDeposit`; ohne
+/// den Verzehr)? Solche Interaktionen sind keine impliziten Kandidaten (Entwurf 3.4): Unbezahlte
 /// Ware entsteht nur in Tasks, die sie mit `ReturnGoods` absichern.
 pub(crate) fn moves_goods(interaction: &Interaction) -> bool {
     interaction.effects.iter().any(|e| {
@@ -1497,14 +1504,16 @@ pub(crate) fn moves_goods(interaction: &Interaction) -> bool {
                 | Effect::TakeGoodsForPantry { .. }
                 | Effect::ReceiveGoods { .. }
                 | Effect::ReturnDeposit
+                | Effect::CollectDeposit { .. }
         )
     })
 }
 
-/// Zusätzliche Dauer für die Gegenstände, die der Plan zurückgibt
+/// Zusätzliche Dauer für das Leergut, das der Plan zurückgibt oder nimmt
 /// (`Interaction::per_item`). Start, Schätzung und Anzeige rechnen damit.
 pub(crate) fn extra_ticks(interaction: &Interaction, plan: &GoodsPlan) -> u64 {
-    let pieces: u64 = plan.returned.iter().map(|h| u64::from(h.qty)).sum();
+    let moved = plan.returned.iter().chain(&plan.collected);
+    let pieces: u64 = moved.map(|h| u64::from(h.qty)).sum();
     interaction
         .per_item
         .map_or(0, |each| each.to_ticks().saturating_mul(pieces))
@@ -1988,6 +1997,70 @@ pub(crate) fn plan_effects(
                 }
                 plan.held_after.retain(|h| h.qty > 0);
                 plan.payout = Some((business.clone(), household.clone(), payout));
+            }
+            // Herrenloses Leergut (Issue #79), nach `ItemId` und Stück für
+            // Stück, solange es sich tragen lässt. Was keinen Platz findet
+            // (Kasten bei belegter Hand), bleibt liegen; Kleineres dahinter
+            // geht noch.
+            Effect::CollectDeposit {
+                from: CollectScope::Container,
+            } => {
+                let household = actor.household.ok_or(GoodsError::NoHousehold)?;
+                let mut no_space = None;
+                for s in &mut stock {
+                    let free = s.owner.is_none()
+                        && s.status == ItemStatus::Owned
+                        && catalog.has_tag(&s.good, DEPOSIT_TAG);
+                    if !free {
+                        continue;
+                    }
+                    let mut slots: Vec<(CarrySlot, u32)> = Vec::new();
+                    for _ in 0..s.qty {
+                        let Ok(slot) = slot_for(&plan.held_after, &s.good) else {
+                            no_space.get_or_insert_with(|| s.good.clone());
+                            break;
+                        };
+                        plan.held_after.push(HeldGoods {
+                            item: None,
+                            good: s.good.clone(),
+                            qty: 1,
+                            owner: Some(household.clone()),
+                            status: ItemStatus::Owned,
+                            slot: Some(slot),
+                            from_task: false,
+                        });
+                        match slots.last_mut() {
+                            Some((last, n)) if *last == slot => *n += 1,
+                            _ => slots.push((slot, 1)),
+                        }
+                    }
+                    let taken: u32 = slots.iter().map(|(_, n)| n).sum();
+                    if taken == 0 {
+                        continue;
+                    }
+                    plan.collected.push(HeldGoods {
+                        qty: taken,
+                        ..s.clone()
+                    });
+                    if let Some(item) = s.item {
+                        plan.changes.extend(slots.into_iter().map(|(slot, qty)| {
+                            ItemChange::Move {
+                                item,
+                                qty,
+                                to: carried(slot),
+                                owner: Some(household.clone()),
+                                status: ItemStatus::Owned,
+                            }
+                        }));
+                    }
+                    s.qty -= taken;
+                }
+                if plan.collected.is_empty() {
+                    return Err(no_space.map_or(GoodsError::NothingToCollect, |good| {
+                        GoodsError::NoCarrySpace { good }
+                    }));
+                }
+                stock.retain(|s| s.qty > 0);
             }
             // Herstellung (Issue #51, Entwurf 3.1): höchstens bis zum
             // Fehlbestand (nach früheren Effekten derselben Interaktion),

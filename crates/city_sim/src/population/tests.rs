@@ -1615,6 +1615,10 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // hat in `mini` niemand Leergut. Den Weg prüfen
             // `business::deposit_machine_tests` und `player::shop`.
             .filter(|id| id.as_str() != "deposit.return")
+            // Mülleimer durchsuchen (Issue #79): Kein Bewohner tut es, bis es
+            // einen Task dafür gibt. Den Weg prüfen
+            // `item_actions::tests::search` und `player::shop`.
+            .filter(|id| id.as_str() != "trash_bin.search")
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft

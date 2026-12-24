@@ -420,6 +420,21 @@ InteractionsFile(
             effects: [ ReturnDeposit ],
             advertises: {},
         ),
+        // Herrenloses Leergut aus dem Mülleimer (Issue #79, Notiz 0046), so viel
+        // der Akteur tragen kann; ein Abbruch bringt den Anteil bis dahin.
+        // Kein Bewohner durchsucht Mülleimer: Dafür fehlt noch der Task.
+        Interaction(
+            id: "trash_bin.search",
+            name: "Mülleimer durchsuchen",
+            tags: ["trash_bin.search"],
+            actors: [ Actor(slot: "use", animation: "search_bin") ],
+            conditions: [ CarryFree(volume: 1) ],
+            duration: Range(Seconds(20), Seconds(40)),
+            modes: [Npc, PlayerAuto],
+            interruptible: Always,
+            effects: [ CollectDeposit(from: Container) ],
+            advertises: {},
+        ),
         // Eigene Ware mit Tag `pantry` (Brot, Zutaten; Issue #52) aus der
         // Tasche in den Kühlschrank.
         Interaction(
