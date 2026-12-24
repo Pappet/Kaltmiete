@@ -2312,36 +2312,24 @@ pub(crate) fn return_all_unpaid(
 
 /// Wegzug (Entwurf 4.5): Alles, was `agent` noch trägt, verlässt das
 /// Viertel (`Depart(MovingAway)`); hat sein Haushalt das Viertel verlassen
-/// (`household_left`), auch dessen Ware in Objekten (Kühlschrank). Ein
+/// (`household_left`), auch dessen Ware in Objekten, und seine losen
+/// Gegenstände werden herrenlos ([`loose::release_household`]). Ein
 /// Nachmieter erbt nichts. Unbezahlte Ware ist vorher zurückgegeben
 /// ([`return_all_unpaid`]). Die Erhaltung bleibt exakt.
 pub(crate) fn depart_with(world: &mut World, agent: AgentId, household_left: Option<&AccountId>) {
-    let changes: Vec<ItemChange> = {
-        let items = world.resource::<Items>();
-        let mut ids: BTreeSet<ItemId> = items.carried_by(agent).map(|(id, _)| id).collect();
-        if let Some(household) = household_left {
-            ids.extend(
-                items
-                    .iter()
-                    .filter(|(_, item)| {
-                        item.owner.as_ref() == Some(household)
-                            && matches!(item.location, ItemLocation::InObject { .. })
-                    })
-                    .map(|(id, _)| id),
-            );
-        }
-        ids.into_iter()
-            .map(|item| ItemChange::Depart {
-                item,
-                reason: DepartReason::MovingAway,
-            })
-            .collect()
-    };
-    if changes.is_empty() {
-        return;
-    }
-    let applied = world.resource_mut::<Items>().apply(&changes);
+    let carried: Vec<ItemChange> = world
+        .resource::<Items>()
+        .carried_by(agent)
+        .map(|(item, _)| ItemChange::Depart {
+            item,
+            reason: DepartReason::MovingAway,
+        })
+        .collect();
+    let applied = world.resource_mut::<Items>().apply(&carried);
     debug_assert!(applied.is_ok(), "Abgang beim Wegzug abgelehnt: {applied:?}");
+    if let Some(household) = household_left {
+        loose::release_household(world, household);
+    }
 }
 
 /// Nach einer erfolgreichen Belastung der Haushaltskasse `household`

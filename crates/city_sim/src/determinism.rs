@@ -1,7 +1,7 @@
 //! Hilfen für deterministische Simulation (Projektplan, „Regeln für Determinismus“).
 
 pub use city_core::hash::splitmix64;
-use city_core::{AgentId, ObjectId};
+use city_core::{AgentId, ObjectId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
 
@@ -22,6 +22,17 @@ pub fn object_rng(world_seed: u64, id: ObjectId) -> ChaCha8Rng {
     ChaCha8Rng::seed_from_u64(splitmix64(
         world_seed ^ WEAR_STREAM ^ (u64::from(id.raw()) << 1),
     ))
+}
+
+/// Strom der Ablagepose (Issue #79).
+pub const DROP_STREAM: u64 = 0x4954_454D_5F44_524F; // "ITEM_DRO"
+
+/// Zufall für die Pose, an der `id` im Tick `tick` etwas ablegt (Issue #79).
+/// Zustandslos: Der `AgentRng` des Agenten rückt nicht vor, und die Regel ist
+/// in jeder LOD-Stufe dieselbe. Tick und Agent genügen, denn niemand legt
+/// zwei Dinge im selben Tick ab.
+pub fn drop_rng(world_seed: u64, tick: SimTime, id: AgentId) -> ChaCha8Rng {
+    agent_rng(world_seed ^ DROP_STREAM ^ splitmix64(tick.ticks()), id)
 }
 
 /// FNV-1a (64 Bit). Stabil über Rust-Versionen hinweg, anders als `DefaultHasher`.
@@ -91,6 +102,19 @@ mod tests {
                 "ID {raw}"
             );
         }
+    }
+
+    /// Issue #79: Der Ablage-RNG hängt an Seed, Tick und Agent und ist nie die
+    /// Folge des Agenten selbst.
+    #[test]
+    fn drop_rng_depends_on_seed_tick_and_agent() {
+        let draw = |seed, tick, id| drop_rng(seed, SimTime(tick), AgentId(id)).next_u64();
+        let base = draw(42, 100, 1);
+        assert_eq!(base, draw(42, 100, 1));
+        for other in [draw(43, 100, 1), draw(42, 101, 1), draw(42, 100, 2)] {
+            assert_ne!(base, other);
+        }
+        assert_ne!(draw(42, 0, 1), agent_rng(42, AgentId(1)).next_u64());
     }
 
     #[derive(Component)]

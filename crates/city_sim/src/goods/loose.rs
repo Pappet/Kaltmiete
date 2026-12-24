@@ -1,18 +1,25 @@
-//! Lose Gegenstände in Räumen (Issue #79): Pose und Aufgeben des Eigentums.
+//! Lose Gegenstände in Räumen (Issue #79): Pose, öffentliche Räume und
+//! Grenzen, Aufgeben des Eigentums und der Wegzug eines Haushalts.
 //!
 //! Ein loser Gegenstand ist passiv: keine Weckzeit, keine Bewegung. Er ist
 //! immer ein einzelnes Stück und wird nie zusammengefasst.
 
-use super::{Item, ItemChange, ItemStatus};
-use city_content::{GRID_CELL_METERS, GridRect};
+use super::{DepartReason, Item, ItemChange, ItemLocation, ItemStatus, Items};
+use crate::ai::PlaceIndex;
+use crate::economy::AccountId;
+use bevy_ecs::prelude::World;
+use city_content::{AccessRule, GRID_CELL_METERS, GridRect, ItemsBalance, PlaceMeta};
 use city_core::ItemId;
+use rand_chacha::ChaCha8Rng;
+use rand_chacha::rand_core::Rng;
 #[cfg(any(test, feature = "test-hooks"))]
 use {
-    super::{CreateReason, ItemLocation, Items},
-    crate::economy::AccountId,
-    bevy_ecs::prelude::World,
+    super::CreateReason,
     city_core::{PlaceId, SimTime},
 };
+
+/// Kantenlänge einer Rasterzelle in cm.
+const CELL_CM: i64 = (GRID_CELL_METERS * 100.0) as i64;
 
 /// Lage eines losen Gegenstands in Viertel-Koordinaten (wie
 /// `PlaceMeta::rect`), eingerastet auf 1 cm und 1°. Die Höhe folgt aus dem
@@ -39,7 +46,6 @@ impl LoosePose {
 
     /// Liegt die Pose im Grundriss `rect` (Kanten gehören dazu)?
     pub fn is_inside(&self, rect: &GridRect) -> bool {
-        const CELL_CM: i64 = (GRID_CELL_METERS * 100.0) as i64;
         let within = |cm: i32, from: i32, cells: u32| {
             let from = i64::from(from);
             let range = from * CELL_CM..=(from + i64::from(cells)) * CELL_CM;
@@ -47,6 +53,81 @@ impl LoosePose {
         };
         within(self.x_cm, rect.x, rect.w) && within(self.y_cm, rect.y, rect.h)
     }
+}
+
+/// Zufällige Ablagepose im Grundriss `rect`, mindestens `margin_cm` von der
+/// Kante; ist der Raum dafür zu schmal, auf der Mittellinie. Den Strom gibt
+/// der Aufrufer (`determinism::drop_rng` für einen Agenten). Immer drei
+/// Züge. Möbel und Türöffnungen zählen noch nicht.
+pub fn drop_pose(rng: &mut ChaCha8Rng, rect: &GridRect, margin_cm: u32) -> LoosePose {
+    let mut below = |n: u64| (rng.next_u64() % n) as i64;
+    let mut axis = |from: i32, cells: u32| {
+        let from = i64::from(from) * CELL_CM;
+        let length = i64::from(cells) * CELL_CM;
+        let free = (length - 2 * i64::from(margin_cm)).max(0);
+        // Gezogen wird auch ohne Spielraum, damit die Folge gleich bleibt.
+        let offset = below(free as u64 + 1);
+        (from + (length - free) / 2 + offset) as i32
+    };
+    let x_cm = axis(rect.x, rect.w);
+    let y_cm = axis(rect.y, rect.h);
+    LoosePose {
+        x_cm,
+        y_cm,
+        yaw_deg: below(360) as u16,
+    }
+}
+
+/// Öffentlicher Raum im Sinne der losen Gegenstände: mit Grundriss und frei
+/// zugänglich, also Außenzonen, Treppenhäuser und Verkaufsräume, auch
+/// außerhalb der Öffnungszeiten. Alles andere ist privat.
+pub fn is_public(place: &PlaceMeta) -> bool {
+    place.rect.is_some() && place.access == AccessRule::Public
+}
+
+/// Höchstzahl loser Gegenstände in einem Raum.
+pub const fn room_limit(limits: &ItemsBalance, public: bool) -> u32 {
+    if public {
+        limits.max_loose_public_room
+    } else {
+        limits.max_loose_private_room
+    }
+}
+
+/// Lose Gegenstände in allen öffentlichen Räumen zusammen.
+pub fn public_count(world: &World) -> u32 {
+    let places = world.resource::<PlaceIndex>();
+    world
+        .resource::<Items>()
+        .loose_rooms()
+        .filter(|(room, _)| places.meta(*room).is_some_and(is_public))
+        .map(|(_, count)| count as u32)
+        .sum()
+}
+
+/// Ein Haushalt verlässt das Viertel: Was ihm lose gehört, wird überall
+/// herrenlos und bleibt liegen; was jemand für ihn trägt oder in Objekten
+/// liegt (Kühlschrank), geht als Abgang „Wegzug“ mit. Danach gehört dem
+/// Haushalt nichts mehr.
+///
+/// `goods::depart_with` ruft sie, wenn mit dem letzten Mitglied der Haushalt
+/// geht; wer Bewohner über `SimWorld::despawn_agent` entfernt, muss nichts
+/// aufrufen. Unbezahlte Ware gehört dem Betrieb und ist nicht betroffen.
+pub fn release_household(world: &mut World, household: &AccountId) {
+    let changes: Vec<ItemChange> = world
+        .resource::<Items>()
+        .iter()
+        .filter(|(_, item)| item.owner.as_ref() == Some(household))
+        .map(|(id, item)| match item.location {
+            ItemLocation::Loose { .. } => disown(id, item),
+            ItemLocation::Carried { .. } | ItemLocation::InObject { .. } => ItemChange::Depart {
+                item: id,
+                reason: DepartReason::MovingAway,
+            },
+        })
+        .collect();
+    let applied = world.resource_mut::<Items>().apply(&changes);
+    debug_assert!(applied.is_ok(), "Wegzug abgelehnt: {applied:?}");
 }
 
 /// Änderung, mit der der Eigentümer den Posten aufgibt: Ort, Menge und ID
@@ -73,7 +154,7 @@ pub(crate) fn place_for_test(
     since: SimTime,
 ) -> ItemId {
     let (x_m, y_m) = world
-        .resource::<crate::ai::PlaceIndex>()
+        .resource::<PlaceIndex>()
         .meta(room)
         .and_then(|m| m.rect)
         .expect("Raum mit Grundriss")
