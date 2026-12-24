@@ -1,5 +1,5 @@
-//! Krankmeldung (Issue #57): Entscheidung vor der Schicht und ausgefallene
-//! Schicht im Tagesplan.
+//! Krankmeldung (Issue #57): Entscheidung vor der Schicht, ausgefallene
+//! Schicht im Tagesplan und Lohnausfall.
 //!
 //! Über jede Schicht wird genau einmal entschieden, [`SICK_NOTE_LEAD_TICKS`] vor
 //! ihrem Beginn. Erreicht ein laufender Effekt dann `sick_leave_from`, meldet
@@ -10,8 +10,9 @@ use super::{SickLeave, StatusEffects, StatusEventKind, StatusEvents};
 use crate::components::Agent;
 use crate::day_plan::DayPlans;
 use bevy_ecs::prelude::*;
-use city_content::StatusEffectDef;
-use city_core::{AgentId, SimTime};
+use city_content::{IncomeKind, RoleDef, SickPay, StatusEffectDef};
+use city_core::calendar::DAYS_PER_WEEK;
+use city_core::{AgentId, Money, SimTime, Weekday};
 use std::collections::BTreeMap;
 
 /// So lange vor Schichtbeginn fällt die Entscheidung. Das liegt vor dem Wecker
@@ -80,6 +81,43 @@ pub(crate) fn on_sick_leave(world: &World, entity: Entity, day: u64) -> bool {
     world
         .get::<SickLeave>(entity)
         .is_some_and(|leave| leave.days.contains(&day))
+}
+
+/// Wochenlohn von `entity` am Zahltag der Spielwoche `week` nach Abzug der
+/// krankgemeldeten Schichten der Vorwoche, dazu der Ausfall als Ereignis. Ohne
+/// Lohnfortzahlung fehlt je Schicht der gleiche Anteil am Wochenlohn. Rente und
+/// Rollen mit Fortzahlung bekommen den vollen Betrag.
+pub(crate) fn wage_after_sick_leave(
+    world: &World,
+    entity: Entity,
+    def: &RoleDef,
+    week: u64,
+) -> (Money, Option<StatusEventKind>) {
+    let wage = def.weekly_income();
+    // Der Zahltag in Woche 0 hat keine Vorwoche.
+    let Some(first) = week.checked_sub(1).map(|w| w * DAYS_PER_WEEK) else {
+        return (wage, None);
+    };
+    if def.income != IncomeKind::Wage || def.sick_pay != SickPay::Unpaid {
+        return (wage, None);
+    }
+    let shifts: Vec<u64> = (first..first + DAYS_PER_WEEK)
+        .filter(|&day| def.shift_for(Weekday::from_day_index(day)).is_some())
+        .collect();
+    let missed = shifts
+        .iter()
+        .filter(|&&day| on_sick_leave(world, entity, day))
+        .count();
+    if missed == 0 {
+        return (wage, None);
+    }
+    let amount = wage.fraction(missed as i64, shifts.len() as i64);
+    let lost = StatusEventKind::WageLost {
+        week,
+        days: missed as u32,
+        amount,
+    };
+    (wage - amount, Some(lost))
 }
 
 #[cfg(test)]

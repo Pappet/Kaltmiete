@@ -11,8 +11,8 @@
 //! - Der Takt [`status_tick`] zählt Auslöser und schreibt laufende Effekte
 //!   fort.
 //! - Ab der Intensität `sick_leave_from` meldet sich ein Bewohner vor der
-//!   Schicht krank (Modul `sick`): Die Schicht fällt aus, und sein Betrieb rechnet
-//!   ohne ihn.
+//!   Schicht krank (Modul `sick`): Die Schicht fällt aus, sein Betrieb rechnet ohne
+//!   ihn, und je nach Rolle fehlt der Lohn dafür.
 //! - [`StatusEvents`] ist die Zeitleiste für Tests, Monitor und Report und
 //!   geht nicht in den Hash.
 
@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 mod sick;
 mod tick;
 
-pub(crate) use sick::on_sick_leave;
+pub(crate) use sick::{on_sick_leave, wage_after_sick_leave};
 pub(crate) use tick::status_tick;
 
 /// Definitionen der Status-Effekte nach ID, abgeleitet aus der `Registry`.

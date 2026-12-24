@@ -9,6 +9,8 @@ use city_core::rules::{Condition, Effect, MoneyParty};
 use proptest::prelude::*;
 use std::path::Path;
 
+mod sick_pay;
+
 fn registry() -> Registry {
     Registry::load_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content")).unwrap()
 }
