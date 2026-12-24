@@ -2099,8 +2099,10 @@ fn draw_candidates(ui: &mut egui::Ui, rows: &[CandidateRow], roll: Option<f64>) 
                             .color(color),
                     );
                     ui.label(RichText::new(&row.interaction).color(color));
-                    ui.label(RichText::new(&row.object).monospace())
-                        .on_hover_text(format!("{} · {}", row.object, row.object_id));
+                    let label = ui.label(RichText::new(&row.object).monospace());
+                    if let Some(id) = row.object_id {
+                        label.on_hover_text(format!("{} · {id}", row.object));
+                    }
                     ui.label(format!("{} ({})", row.place, row.tier));
                     for need in &need_ids {
                         match row.needs.iter().find(|n| &n.need == need) {

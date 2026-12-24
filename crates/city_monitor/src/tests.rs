@@ -6,7 +6,7 @@ use crate::history::{FlowKind, History, SAMPLE_MINUTES, TaskBar};
 use crate::setup::build_world;
 use crate::views::*;
 use crate::warnings::{WarningKind, conditions, warning_rows};
-use city_content::{Registry, ScenarioDef, ScenarioIntent};
+use city_content::{ContainerDef, Registry, ScenarioDef, ScenarioIntent};
 use city_core::{Money, ObjectId, SimTime, TimeScale, Weekday};
 use city_sim::ai::LOG_CAPACITY;
 use city_sim::maintenance::MaintenanceEventKind;
@@ -223,6 +223,31 @@ fn candidate_table_explains_every_decision() {
         (row.sum_of_parts() - row.total).abs() < 1e-2,
         "MALUS: {row:?}"
     );
+
+    // Ein loser Gegenstand hat kein Objekt, auch nicht die Nummer von `NONE`.
+    assert_eq!(row.object_id, priced.candidates[0].object());
+    priced.candidates[0].object_id = ObjectId::NONE;
+    let row = &candidate_rows(&priced, |o| object_name(&sim, o), |p| place_name(&sim, p))[0];
+    assert_eq!((row.object.as_str(), row.object_id), ("–", None));
+}
+
+/// Herrenlos in einem öffentlichen Behälter ist in Ordnung, in einem anderen
+/// Objekt nicht.
+#[test]
+fn ownerless_goods_in_public_containers_are_fine() {
+    let mut reg = registry();
+    reg.objects.get_mut("standing_table").unwrap().container = Some(ContainerDef {
+        volume: 4,
+        accepts: Vec::new(),
+        public: true,
+    });
+    let mut sim = mini(&reg);
+    let bin = city_sim::object_id("mini", "kiosk_table_1");
+    sim.inject_unbalanced_item("snack", 1, None, bin);
+    assert_eq!(goods_counters_total(&sim, &reg).ownerless, 0);
+    let fridge = city_sim::object_id("mini", "a_flat_1_fridge");
+    sim.inject_unbalanced_item("snack", 1, None, fridge);
+    assert_eq!(goods_counters_total(&sim, &reg).ownerless, 1);
 }
 
 /// Die Historie ist vollständig, auch über den Ringpuffer der Simulation

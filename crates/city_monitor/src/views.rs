@@ -442,7 +442,8 @@ pub struct CandidateRow {
     pub rank: usize,
     pub interaction: String,
     pub object: String,
-    pub object_id: ObjectId,
+    /// `None` bei einem losen Gegenstand.
+    pub object_id: Option<ObjectId>,
     pub place: String,
     pub tier: &'static str,
     /// Teilscore je Bedürfnis: `Gewicht · Dringlichkeit · Gewinn`.
@@ -542,7 +543,7 @@ pub fn candidate_rows(
                 rank: i + 1,
                 interaction: c.interaction_id.clone(),
                 object: c.object().map_or_else(|| "–".to_owned(), &object_name),
-                object_id: c.object_id,
+                object_id: c.object(),
                 place: place_name(c.place),
                 tier: tier_name(c.tier),
                 needs: c
@@ -1514,6 +1515,8 @@ pub struct GoodsCounterSummary {
     pub total_departed: u64,
     /// Waren-Erhaltung: Warentypen mit Lücke ≠ 0.
     pub conservation_gaps: Vec<(String, i64)>,
+    /// Herrenlos, wo es nicht hingehört (weder lose noch im öffentlichen
+    /// Behälter).
     pub ownerless: usize,
 }
 
@@ -1618,7 +1621,7 @@ pub fn goods_counters_diff(
             out.conservation_gaps.push((good, gap));
         }
     }
-    out.ownerless = items.ownerless_count();
+    out.ownerless = city_sim::goods::loose::ownerless_misplaced(sim.world());
     out
 }
 
