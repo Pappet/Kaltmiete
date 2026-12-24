@@ -1,5 +1,5 @@
-//! Zufriedenheit der Mieter und Mietminderung im Report, dazu die Erwartung
-//! „Mietminderung“ (Issue #56, Notiz 0047).
+//! Zufriedenheit der Mieter, Mietminderung und Auszüge aus Unzufriedenheit im
+//! Report, dazu die Erwartung „Mietminderung“ (Issue #56, Notiz 0047).
 //!
 //! Alles liest am Tagesende den gehashten Zustand (`Satisfaction`, `Contracts`,
 //! `Defects`), nie die Teilfaktoren oder die Mietereignisse.
@@ -8,7 +8,7 @@ use crate::{Report, Violation, clock};
 use city_content::{Expectation, Registry};
 use city_core::{Money, ObjectId, SimTime};
 use city_sim::maintenance::{Defect, Defects};
-use city_sim::{Contract, Contracts, SimWorld};
+use city_sim::{Contract, ContractStatus, Contracts, EndCause, SimWorld};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -18,7 +18,7 @@ const CHARGED_DAYS: u64 = 7;
 /// ab Tag 3.
 const FREE_DAYS_AFTER_REPORT: u64 = 2;
 
-/// Zufriedenheit und Mietminderung eines Spieltags. Werte in Tausendsteln eines
+/// Zufriedenheit und ihre Folgen an einem Spieltag. Werte in Tausendsteln eines
 /// Punkts (0–100), Stand am Tagesende; sie ändern sich nur einmal am Tag. Der
 /// Schlüssel ist `<viertel>/<wohnung>`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -34,6 +34,11 @@ pub struct SatisfactionMetrics {
     /// (`mietminderung_cent`).
     pub reductions: u64,
     pub reduction: Money,
+    /// Kündigungen durch Mieter an diesem Tag (`kuendigungen_mieter`). Die des
+    /// Vermieters zählt `RentMetrics::terminations`.
+    pub notices: u64,
+    /// Auszüge nach einer solchen Kündigung (`auszuege_mieter`).
+    pub move_outs: u64,
 }
 
 impl SatisfactionMetrics {
@@ -50,12 +55,16 @@ impl SatisfactionMetrics {
             .filter_map(|c| Some(c.last_charge?.reduction))
             .filter(|reduction| reduction.is_positive())
             .collect();
+        let gave_notice = |c: &&Contract| matches!(c.status, ContractStatus::NoticeByTenant { at, .. } if at.day() == day);
+        let moved_out = |c: &&Contract| matches!(c.ended, Some((at, EndCause::TenantNotice)) if at.day() == day);
         Self {
             mean_milli: mean(tenants.values().copied()),
             min_milli: tenants.values().copied().min(),
             tenants,
             reductions: reductions.len() as u64,
             reduction: reductions.iter().sum(),
+            notices: all(contracts).filter(gave_notice).count() as u64,
+            move_outs: all(contracts).filter(moved_out).count() as u64,
         }
     }
 
@@ -70,6 +79,8 @@ impl SatisfactionMetrics {
             .chain([
                 ("mietminderungen", "", self.reductions.to_string()),
                 ("mietminderung_cent", "", self.reduction.cents().to_string()),
+                ("kuendigungen_mieter", "", self.notices.to_string()),
+                ("auszuege_mieter", "", self.move_outs.to_string()),
             ])
     }
 }
@@ -108,11 +119,15 @@ pub fn run_summary(report: &Report) -> Option<String> {
     ))
 }
 
+/// Alle Verträge, erst laufende, dann beendete.
+fn all(contracts: &Contracts) -> impl Iterator<Item = &Contract> {
+    contracts.active.values().chain(contracts.ended.values())
+}
+
 /// Verträge, deren letzte Belastung am Tag `day` (0-basiert) lag, auch wenn sie
 /// seitdem endeten.
 fn charged_on(contracts: &Contracts, day: u64) -> impl Iterator<Item = &Contract> {
-    let all = contracts.active.values().chain(contracts.ended.values());
-    all.filter(move |c| c.last_charge.is_some_and(|charge| charge.due.day() == day))
+    all(contracts).filter(move |c| c.last_charge.is_some_and(|charge| charge.due.day() == day))
 }
 
 /// Sätze der Erwartung „Mietminderung“ in Prozent der Kaltmiete.

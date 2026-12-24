@@ -48,7 +48,8 @@
 //! Tagesdifferenzen der Summen je Vertrag und der Zähler, Räumungen und
 //! Auflösungen zählen aus den beendeten Verträgen.
 //!
-//! Zufriedenheit und Mietminderung (Issue #56) stehen in [`satisfaction`].
+//! Zufriedenheit, Mietminderung und Auszüge aus Unzufriedenheit (Issue #56)
+//! stehen in [`satisfaction`].
 
 use city_content::{
     AccessRule, Expectation, HouseholdKind, Occupancy, PlayerStartDef, Registry, ScenarioDef,
@@ -825,7 +826,7 @@ impl Report {
                     row(d.day, metric, "", value.to_string());
                 }
             }
-            // Zufriedenheit und Mietminderung (Issue #56).
+            // Zufriedenheit, Mietminderung, Auszüge daraus (Issue #56).
             for (metric, key, value) in d.satisfaction.csv_rows() {
                 row(d.day, metric, key, value);
             }

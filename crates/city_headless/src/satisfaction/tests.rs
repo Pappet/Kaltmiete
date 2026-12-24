@@ -3,7 +3,7 @@ use crate::{RunConfig, build_world, run_with_hook};
 use city_content::ScenarioDef;
 use city_core::{AgentId, PlaceId};
 use city_sim::maintenance::{DefectId, DefectReport, FailureOrigin, UnitKey};
-use city_sim::{AccountId, Charge, EndCause, contract_id, object_id};
+use city_sim::{AccountId, Charge, EndCause, RentEventKind, contract_id, object_id};
 use std::path::PathBuf;
 
 const PLAN: ReductionRates = ReductionRates {
@@ -236,7 +236,7 @@ fn metrics(tenants: &[(&str, u32)]) -> SatisfactionMetrics {
 }
 
 /// Die CSV schneidet nach einer Stelle ab: 24,96 bleibt unter 25. Ohne Verträge
-/// gibt es nur die beiden Zeilen zur Minderung.
+/// gibt es nur die Zeilen zu Minderung, Kündigung und Auszug.
 #[test]
 fn csv_values_are_cut_not_rounded() {
     let rows = |m: &SatisfactionMetrics| -> Vec<String> {
@@ -245,7 +245,12 @@ fn csv_values_are_cut_not_rounded() {
             .collect()
     };
     let day = metrics(&[("mini/a_flat_1", 24_960), ("mini/a_flat_4", 100_000)]);
-    let none = ["mietminderungen,,0", "mietminderung_cent,,0"];
+    let none = [
+        "mietminderungen,,0",
+        "mietminderung_cent,,0",
+        "kuendigungen_mieter,,0",
+        "auszuege_mieter,,0",
+    ];
     let mut expected = vec![
         "zufriedenheit,mini/a_flat_1,24.9",
         "zufriedenheit,mini/a_flat_4,100.0",
@@ -308,8 +313,67 @@ fn satisfaction_metrics_follow_the_state() {
     let csv = report.to_csv();
     let last = &report.days[7].satisfaction;
     let (n, cents) = (last.reductions, last.reduction.cents());
-    let expected =
-        format!("\n8,mietminderungen,,{n}\n8,mietminderung_cent,,{cents}\n8,miete_faellig,");
+    let expected = format!(
+        "\n8,mietminderungen,,{n}\n8,mietminderung_cent,,{cents}\n8,kuendigungen_mieter,,{}\n\
+         8,auszuege_mieter,,{}\n8,miete_faellig,",
+        last.notices, last.move_outs
+    );
     assert!(csv.contains(&expected));
     assert!(csv.contains(&format!("\n1,zufriedenheit,{FLAT},80.0\n")));
+}
+
+/// Kündigung und Auszug stehen an ihrem Tag im Report, so oft wie in den
+/// Mietereignissen, und zählen nicht als Räumung. Kurze Fristen: zwei Tage unter
+/// 75, ein Tag bis zum Auszug.
+#[test]
+fn notices_and_move_outs_are_counted_on_their_day() {
+    let (mut config, mut registry) = neglected_radiator(5, Vec::new());
+    config.expectations = vec![Expectation::MoneyConservation];
+    let rules = &mut registry.balance.satisfaction;
+    rules.notice_below = 75;
+    rules.notice_after_days = 2;
+    rules.notice_period_days = 1;
+    let flat = contract_id("mini", "c_flat_1");
+    let (mut notices, mut move_outs) = (vec![0; 6], vec![0; 6]);
+    let mut own = Vec::new();
+    let report = run_with_hook(&config, &registry, |sim| {
+        for event in sim.drain_rent_events() {
+            let day = event.at.day() as usize + 1;
+            match event.kind {
+                RentEventKind::NoticeByTenant { .. } => notices[day] += 1,
+                RentEventKind::Ended {
+                    cause: EndCause::TenantNotice,
+                    ..
+                } => move_outs[day] += 1,
+                _ => continue,
+            }
+            if event.contract == flat {
+                own.push(day);
+            }
+        }
+    })
+    .unwrap();
+    assert_eq!(report.violations, Vec::new());
+    assert_eq!(own, [3, 4]);
+    let vacant_before = report.days[0].rent.vacant;
+    let mut gone = 0;
+    for metrics in &report.days {
+        let (day, m) = (metrics.day as usize, &metrics.satisfaction);
+        assert_eq!(
+            (m.notices, m.move_outs),
+            (notices[day], move_outs[day]),
+            "Tag {day}"
+        );
+        gone += m.move_outs;
+        assert_eq!(m.tenants.contains_key("mini/c_flat_1"), day < 4);
+        let rent = &metrics.rent;
+        assert_eq!(
+            (rent.terminations, rent.evictions, rent.dissolutions),
+            (0, 0, 0)
+        );
+        assert_eq!(rent.vacant, vacant_before + gone);
+    }
+    let csv = report.to_csv();
+    assert!(csv.contains(&format!("\n3,kuendigungen_mieter,,{}\n", notices[3])));
+    assert!(csv.contains(&format!("\n4,auszuege_mieter,,{}\n", move_outs[4])));
 }
