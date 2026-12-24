@@ -15,8 +15,8 @@ Der vollständige Plan liegt in [`docs/projektplan.md`](docs/projektplan.md).
 **M2 – Wirtschaft und Verfall** in Arbeit. M0 ist abgeschlossen, das
 Headless-Viertel (M1) läuft mit 30 Bewohnern; offen sind dort die
 Monitor-Abnahme (#16) und das Tracy-Profiling (#42). In M2 sind Einkauf,
-Betriebe, Haushalt/Tafel und Mängel umgesetzt; Mietverträge, Zufriedenheit und
-Status-Effekte folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
+Betriebe, Haushalt/Tafel, Mängel, Mietverträge und die Zufriedenheit der Mieter
+umgesetzt; Status-Effekte folgen. Das begehbare 3D-Viertel ist M3; `city_view` zeigt das
 Mini-Viertel als Graubox mit Möbeln, in der die Bewohner als beschriftete Kapseln ihren
 Tag leben, mit Zeitfaktor, Beobachter- und Folgekamera und Aufnahmeserie
 „Bäcker-Morgen“ (3.3; Start und Tasten in [`docs/compat.md`](docs/compat.md)). Meilensteine und Fortschritt:
@@ -122,6 +122,8 @@ Scenario(name: "Fokus", district: "mini", seed: 1, days: 2, intents: [
 | `maengel_7_tage` | 7 | Drei Ausfälle ab Start (Hahn, Bett, Heizung), Meldung, Auftrag, Reparatur, `RepairTime(72)` (#54, Notiz 0028) | ja, mit Determinismus-Prüfung |
 | `maengel_14_tage` | 14 | Ausfälle aus Verschleiß und Würfen bei abgenutzten Startwerten, mindestens ein Auftrag je Seed (#54) | ja, mit Determinismus-Prüfung |
 | `heizung_reparatur` | 2 | Heizung ab Start kaputt, Eigentümer „gewissenhaft“, `RepairTime(24)` (#54) | ja |
+| `vernachlaessigter_mangel` | 21 | Heizung einer Wohnung ab Start kaputt, der Eigentümer repariert nie: Mietminderung (`RentReduction`), Zufriedenheit unter 25, Kündigung durch den Mieter, Auszug (#56, Notiz 0047) | ja, mit Determinismus-Prüfung; Release-Test `zufriedenheit`, Seeds 1–3 |
+| `behobener_mangel` | 21 | Dieselbe Ausgangslage mit normaler Politik: Reparatur am nächsten Tag, niemand zieht aus (#56) | ja, mit Determinismus-Prüfung; Release-Test `zufriedenheit`, Seeds 1–3 |
 | `wasserhahn_baeckerei` | 4 | Hahn im Personalraum der Bäckerei ab Start kaputt: Der Handwerker kommt nach der Reparatur wieder hinaus (#189) | Release-Test `maengel`, Seeds 1–12 |
 | `lod0_3_tage` | 3 | Der Fokus zieht jede halbe Stunde weiter, durch alle Häuser und Außenorte: Kein Körper geht durch Wände, springt oder kommt viel zu spät, und an jedem Tag gehen genug (`NoStuckBodies`); kein Ziel ist unerreichbar (`NoUnreachable`). Nur mit `--nav grid`. Versetzte Ziele (`lod0_versetzt`) nennt der Report nur, rot macht sie der Release-Test (#121, Notiz 0042) | ja, mit Determinismus-Prüfung; Release-Test `lod0_3_tage`, Seeds 1–3 |
 | `baeckerei_ohne_personal` | 2 | Absichtlich kaputt: Die Bäckerei öffnet nicht, der Runner meldet den Verstoß lesbar und endet mit Exit-Code 1 (#14) | Unit-Test |
