@@ -648,6 +648,11 @@ pub fn clock(t: SimTime) -> String {
     format!("{:02}:{:02}", t.hour(), t.minute())
 }
 
+/// Spieltag ab 1 und Uhrzeit, z. B. „Tag 2 07:30“.
+pub fn day_clock(t: SimTime) -> String {
+    format!("Tag {} {}", t.day() + 1, clock(t))
+}
+
 // ---------------------------------------------------------------------------
 // Agentenliste und Bewohner-Steckbrief
 // ---------------------------------------------------------------------------
@@ -1316,7 +1321,11 @@ pub fn inventory_overview(sim: &SimWorld, registry: &Registry) -> InventoryOverv
     }
 }
 
-fn placed_object_keys(sim: &SimWorld, registry: &Registry) -> BTreeMap<ObjectId, String> {
+/// Schlüssel aller platzierten Objekte; bei mehreren Vierteln mit Viertel.
+pub(crate) fn placed_object_keys(
+    sim: &SimWorld,
+    registry: &Registry,
+) -> BTreeMap<ObjectId, String> {
     let index = &sim.world().resource::<ObjectIndex>().0;
     let mut matched_districts = Vec::new();
     for district in registry.districts().keys() {
@@ -1349,7 +1358,8 @@ fn placed_object_keys(sim: &SimWorld, registry: &Registry) -> BTreeMap<ObjectId,
     out
 }
 
-fn object_label(
+/// Typname und Schlüssel eines Objekts, z. B. „Heizkörper (c_flat_1_radiator)“.
+pub(crate) fn object_label(
     sim: &SimWorld,
     registry: &Registry,
     keys: &BTreeMap<ObjectId, String>,
@@ -1765,6 +1775,17 @@ pub fn object_name(sim: &SimWorld, object: ObjectId) -> String {
         .get(&object)
         .and_then(|&e| world.get::<SmartObject>(e))
         .map_or_else(|| object.to_string(), |o| o.type_id.clone())
+}
+
+/// Voller Name eines Bewohners; nach einem Wegzug seine ID.
+pub fn agent_name(sim: &SimWorld, agent: AgentId) -> String {
+    let world = sim.world();
+    world
+        .resource::<AgentIndex>()
+        .0
+        .get(&agent)
+        .and_then(|&e| world.get::<Identity>(e))
+        .map_or_else(|| agent.to_string(), Identity::full_name)
 }
 
 /// Lesbarer Ortsname eines Objekts, falls das Objekt existiert.

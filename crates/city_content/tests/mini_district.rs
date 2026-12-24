@@ -323,6 +323,57 @@ fn flats_are_furnished_for_their_households() {
     assert!(workplaces >= commuters, "{workplaces} < {commuters}");
 }
 
+/// Issue #189: Wer ohne Rolle schon in einem Personalraum steht (Handwerker
+/// nach dem Auftrag), kommt durch die anderen Personalräume der Einheit hinaus.
+/// Aus dem Laden und von draußen kommt er nicht hinein, und Neues beginnen darf
+/// er dort nicht.
+#[test]
+fn staff_only_allows_move_out_from_inside() {
+    let reg = registry();
+    let (_, layout) = mini(&reg);
+    let [staff_room, bakehouse, shop, storage, street] = [
+        "bakery_staff_room",
+        "bakehouse",
+        "bakery_shop",
+        "kiosk_storage",
+        "main_street",
+    ]
+    .map(|key| id(layout, key));
+    let stranger = |inside: PlaceId, purpose: AccessPurpose| AccessContext {
+        inside: Some(inside),
+        purpose,
+        ..AccessContext::default()
+    };
+    let moving = |inside| stranger(inside, AccessPurpose::Move);
+
+    // Hinaus, und in der Einheit in beide Richtungen.
+    for from in [staff_room, bakehouse] {
+        let out = layout.find_route(from, street, &moving(from));
+        assert!(out.is_some(), "Weg hinaus");
+    }
+    assert!(layout.can_enter(bakehouse, &moving(staff_room)));
+    assert!(layout.can_enter(staff_room, &moving(bakehouse)));
+    // Hinein: aus keinem Nachbarort außerhalb der Personalräume und aus keinem
+    // Personalraum eines anderen Betriebs.
+    for edge in layout.graph().neighbors(bakehouse) {
+        let allowed = edge.to == staff_room;
+        assert_eq!(layout.can_enter(bakehouse, &moving(edge.to)), allowed);
+    }
+    for from in [shop, street, storage] {
+        assert!(!layout.can_enter(staff_room, &moving(from)));
+        assert!(layout.find_route(from, staff_room, &moving(from)).is_none());
+    }
+    assert!(!layout.can_enter(bakehouse, &AccessContext::default()));
+    // Neues beginnen: verboten, auch im eigenen Raum.
+    for (from, to) in [(staff_room, staff_room), (staff_room, bakehouse)] {
+        assert!(!layout.can_enter(to, &stranger(from, AccessPurpose::Activity)));
+    }
+    // Eine Sperre geht vor.
+    let mut locked = moving(staff_room);
+    locked.locked_places.insert(bakehouse);
+    assert!(!layout.can_enter(bakehouse, &locked));
+}
+
 /// Personal der Bäckerei und des Kiosks kommt in die Personalräume, andere
 /// nicht. Arbeitsorte sind über den Raumtyp eindeutig auffindbar.
 #[test]

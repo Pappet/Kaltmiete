@@ -22,6 +22,7 @@ use bevy_ecs::prelude::*;
 use city_content::{Interaction, Registry, RoleDef};
 use city_core::rules::Effect;
 use city_core::{AgentId, FlowCategory, Money, ObjectId, PlaceId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Task des Handwerkers für einen Auftrag (`content/tasks.ron`).
@@ -31,11 +32,11 @@ pub const CRAFT_JOB_TASK: &str = "craft.job";
 /// Auftrag fällt sie aus der Wahl (6.3).
 pub const STANDBY_TAG: &str = "craft.standby";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct JobId(pub u32);
 
 /// Wer den Auftrag vergeben hat. Nur anhängen; Hash-Kennung 0/1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JobOrigin {
     /// Eigentümer-Regel (5.2).
     OwnerPolicy,
@@ -46,7 +47,7 @@ pub enum JobOrigin {
 
 /// Zustand eines Auftrags. Nur anhängen; Hash-Kennung 0–2. Erledigte und
 /// stornierte Aufträge verlassen [`CraftJobs::active`] (Zähler, Defekt).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JobStatus {
     /// In der Schlange, niemandem zugeteilt (0).
     Queued,
@@ -87,7 +88,7 @@ impl JobStatus {
 }
 
 /// Festpreis, bei der Vergabe aus `balance.ron` berechnet (6.2, O4).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobPrice {
     pub call_out: Money,
     pub labor: Money,
@@ -101,7 +102,7 @@ impl JobPrice {
 }
 
 /// Ein Auftrag an den Handwerksbetrieb (Entwurf 1.5).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Job {
     pub id: JobId,
     /// Viertel des Objekts; der Betrieb arbeitet nur in seinem Viertel.
@@ -165,7 +166,7 @@ impl Job {
 
 /// Zähler des Betriebs (im Hash). Alle Felder entstehen schon hier, damit
 /// spätere Commits den Hash ohne Aufträge nicht ändern.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CraftCounters {
     pub ordered: u64,
     pub done: u64,
@@ -1337,6 +1338,31 @@ pub(crate) fn note_abort(
     reason: AbortReason,
 ) {
     requeue_aborted(world, agent, task, Some(reason));
+}
+
+/// Der Task von `agent` bricht gleich ab, weil sich beim Laden eines
+/// Speicherstands (Notiz 0051) seine Definition geändert hat. Daran ist niemand
+/// schuld: Sein Auftrag als Handwerker geht ohne Fehlversuch zurück in die
+/// Schlange, seine Aufträge als Auftraggeber enden ohne Anfahrt.
+pub(crate) fn release_before_abort(world: &mut World, agent: AgentId, now: SimTime) {
+    let jobs = world.resource::<CraftJobs>();
+    let own = jobs.by_agent.get(&agent).copied().filter(|id| {
+        let job = jobs.active.get(id);
+        job.is_some_and(|j| matches!(j.status, JobStatus::Underway { .. }))
+    });
+    let ordered: Vec<JobId> = jobs
+        .active
+        .values()
+        .filter(|j| j.origin == JobOrigin::Task(agent))
+        .map(|j| j.id)
+        .collect();
+    if let Some(id) = own {
+        world.resource_mut::<CraftJobs>().counters.requeued += 1;
+        requeue(world, id, RequeueCause::TaskAborted, false, now);
+    }
+    for id in ordered {
+        cancel_stale(world, id, now);
+    }
 }
 
 /// Aus `drop_task`, dem gemeinsamen Ausgang (7.3): Endet `craft.job`, während

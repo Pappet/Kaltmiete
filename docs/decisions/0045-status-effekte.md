@@ -106,8 +106,23 @@ Festgelegt in #61:
 | --- | --- |
 | `StatusEffects` (Komponente: laufende Effekte, Zähler) | gespeichert, im Hash |
 | `SickLeave` (Komponente: krankgemeldete Tage) | gespeichert, im Hash |
-| `StatusCatalog` (Ressource) | abgeleitet aus der `Registry` |
-| `StatusEvents` (Ressource) | flüchtig, nicht im Hash |
+| `StatusCatalog` (Ressource) | aus dem Content, nicht gespeichert |
+| `StatusEvents` (Ressource) | flüchtig, nicht im Hash und nicht gespeichert |
+
+Beim Laden (Notiz 0051):
+
+- `StatusEvents` schreibt die Simulation nur; Lohnausfall und Dienstplan lesen
+  `SickLeave`. Nach dem Laden beginnt die Zeitleiste leer.
+- Nennt der Stand einen Effekt, den der Content nicht mehr kennt, scheitert das Laden
+  mit seinem Namen, auch wenn erst der Auslöser zählt.
+- Geänderte Faktoren in `need_decay` gelten ab dem Laden auch für laufende Effekte. Eine
+  schon gezogene Restdauer bleibt.
+
+### Spieler
+
+Der Spieler (Notiz 0050) erkältet sich und erschöpft wie alle, seine Energie sinkt dann
+schneller. Ohne Stelle gibt es weder Krankmeldung noch Lohnausfall, und in den
+Kennzahlen des Reports zählt er nicht mit. Eine Anzeige dafür hat die Ansicht noch nicht.
 
 ## Vorläufig, Frage an Peter
 

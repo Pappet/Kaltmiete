@@ -26,6 +26,7 @@ use city_content::{Interaction, Registry, StatusEffectDef, StatusEnd};
 use city_core::rules::Effect;
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use rand_chacha::rand_core::Rng;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod sick;
@@ -34,7 +35,8 @@ mod tick;
 pub(crate) use sick::{on_sick_leave, wage_after_sick_leave};
 pub(crate) use tick::status_tick;
 
-/// Definitionen der Status-Effekte nach ID, abgeleitet aus der `Registry`.
+/// Definitionen der Status-Effekte nach ID, aus der `Registry`. Nicht im
+/// Speicherstand.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct StatusCatalog(pub BTreeMap<String, StatusEffectDef>);
 
@@ -46,7 +48,7 @@ impl StatusCatalog {
 
 /// Status-Effekte eines Agenten, nach Effekt-ID sortiert. Gehört zum Zustand;
 /// die Komponente gibt es nur, solange etwas darin steht.
-#[derive(Component, Clone, Debug, Default, PartialEq)]
+#[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct StatusEffects {
     /// Laufende Effekte.
     pub active: BTreeMap<String, ActiveStatus>,
@@ -56,7 +58,7 @@ pub struct StatusEffects {
 }
 
 /// Laufender Status-Effekt.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ActiveStatus {
     /// Intensität, 0–1.
     pub intensity: f32,
@@ -73,7 +75,7 @@ pub struct ActiveStatus {
 }
 
 /// Woher ein Status-Effekt kommt. Varianten nur anhängen, nie umbenennen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StatusSource {
     /// Kälte in diesem Raum.
     Cold(PlaceId),
@@ -99,7 +101,7 @@ impl StatusSource {
 }
 
 /// Stand eines Auslösezählers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TriggerProgress {
     pub ticks: u64,
     /// Galt die Bedingung bei der letzten Stichprobe? Ein Abschnitt zählt nur,
@@ -110,7 +112,7 @@ pub struct TriggerProgress {
 /// Spieltage, an denen der Agent seine Schicht wegen Krankmeldung auslässt.
 /// Gehört zum Zustand; die Komponente entsteht mit der ersten Krankmeldung und
 /// behält die letzten 14 Tage; der Wochenlohn blickt sieben zurück.
-#[derive(Component, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Component, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SickLeave {
     pub days: BTreeSet<u64>,
 }
@@ -152,7 +154,8 @@ pub enum StatusEventKind {
 pub const STATUS_EVENTS_CAP: usize = 4096;
 
 /// Zeitleiste der Status-Effekte nach dem Muster von `MaintenanceEvents`.
-/// Nicht im Hash.
+/// Nicht im Hash und nicht im Speicherstand: Die Simulation schreibt nur hinein.
+/// Wovon der Verlauf abhängt, steht in [`StatusEffects`] und [`SickLeave`].
 #[derive(Resource, Clone, Debug, Default)]
 pub struct StatusEvents(pub VecDeque<StatusEvent>);
 
@@ -275,9 +278,10 @@ pub fn end_status(world: &mut World, entity: Entity, id: &str) -> bool {
 
 /// Setzt die Abbauraten-Modifikatoren aus den laufenden Effekten von `entity`:
 /// je Bedürfnis das Produkt der Faktoren (`need_decay`). Aufgerufen bei jedem
-/// Beginn und Ende. [`set_rate_modifier`] schreibt die Bedürfnisse vorher mit
+/// Beginn und Ende, dazu nach dem Laden eines Speicherstands, falls der Content
+/// inzwischen andere Faktoren nennt. [`set_rate_modifier`] schreibt die Bedürfnisse vorher mit
 /// den alten Raten bis zum Wechseltick fort.
-fn refresh_modifiers(world: &mut World, entity: Entity) {
+pub(crate) fn refresh_modifiers(world: &mut World, entity: Entity) {
     let factors = factors(world, entity, |def| &def.need_decay);
     let modifier = factors
         .into_iter()

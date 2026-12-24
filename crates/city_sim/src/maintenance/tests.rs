@@ -891,6 +891,23 @@ fn report_by_staff_at_workplace() {
         "repariert"
     );
     assert!(sim.defects().open_at(faucet).is_none());
+    // Issue #189: Die Freigabe endet mit dem Auftrag, und der Personalraum
+    // liegt hinter der Backstube (beide `StaffOnly`). Er kommt trotzdem hinaus.
+    sim.run_until(SimTime::at(1, 4, 0), true);
+    let staff_room = reg.place_id("mini", "bakery_staff_room").unwrap();
+    let bakery = sim
+        .world()
+        .resource::<crate::ai::PlaceIndex>()
+        .places_in_unit(staff_room);
+    let here = sim
+        .world()
+        .get::<crate::ai::Location>(entity_of(&sim, craftsman))
+        .unwrap()
+        .place;
+    assert!(
+        bakery.contains(&staff_room) && !bakery.contains(&here),
+        "Handwerker sitzt in der Bäckerei fest"
+    );
 }
 
 /// 13.2 `player_flat_stays_unreported`: In der Spielerwohnung meldet

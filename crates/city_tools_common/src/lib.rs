@@ -1,11 +1,12 @@
-//! SPECTRUM-Look für die eframe/egui-Tools: Farbtokens, Theme und Studio-Header.
+//! SPECTRUM-Look für die eframe/egui-Tools: Farbtokens, Theme, Studio-Header,
+//! Karten und Tabellen.
 //!
 //! Regeln (Auszug): Tiefe über Flächentöne statt Linien, Akzentfarben nur mit
 //! Bedeutung, scharfe Ecken für Struktur, Pillen für Zustand, kein Kursiv.
 //! Space Grotesk und Manrope werden eingebunden, sobald die Schriftdateien im
 //! Repository liegen; bis dahin nutzt egui seine Standardschriften.
 
-use egui::{Color32, CornerRadius, RichText, Stroke};
+use egui::{Color32, CornerRadius, CursorIcon, Rect, Response, RichText, Sense, Stroke};
 
 /// Farbtokens aus SPECTRUM.
 pub mod tokens {
@@ -86,15 +87,192 @@ pub fn section_label(ui: &mut egui::Ui, text: &str) {
 
 /// Zustandsfarbe mit Textlabel (Farbe nie ohne zweites Signal).
 pub fn status_pill(ui: &mut egui::Ui, label: &str, color: Color32) {
+    pill(ui, label, color);
+}
+
+/// Wie [`status_pill`], aber anklickbar.
+pub fn pill_button(ui: &mut egui::Ui, label: &str, color: Color32) -> Response {
+    pill(ui, label, color)
+        .interact(Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn pill(ui: &mut egui::Ui, label: &str, color: Color32) -> Response {
     egui::Frame::new()
         .fill(tokens::SURFACE_HIGH)
         .corner_radius(CornerRadius::same(255))
         .inner_margin(egui::Margin::symmetric(10, 2))
         .show(ui, |ui| {
-            ui.label(
-                RichText::new(format!("● {}", label.to_uppercase()))
-                    .color(color)
-                    .size(11.0),
-            );
+            let text = RichText::new(format!("● {}", label.to_uppercase()))
+                .color(color)
+                .size(11.0);
+            ui.add(egui::Label::new(text).selectable(false));
+        })
+        .response
+}
+
+/// Karte über die ganze Breite: Tiefe über den Flächenton, ohne Rand.
+pub fn card<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(tokens::SURFACE_LOW)
+        .inner_margin(egui::Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add_contents(ui)
+        })
+        .inner
+}
+
+/// Spalte einer [`Table`].
+#[derive(Clone, Copy, Debug)]
+pub struct Column {
+    title: &'static str,
+    /// Breite in Punkten; 0 teilt sich den Rest mit den anderen Nullen.
+    width: f32,
+    right: bool,
+}
+
+impl Column {
+    /// Linksbündige Spalte für Text.
+    pub const fn text(title: &'static str, width: f32) -> Self {
+        Self {
+            title,
+            width,
+            right: false,
+        }
+    }
+
+    /// Rechtsbündige Spalte für Zahlen.
+    pub const fn number(title: &'static str, width: f32) -> Self {
+        Self {
+            title,
+            width,
+            right: true,
+        }
+    }
+}
+
+/// Dichte Tabelle mit festen Spalten: Zeilen wechseln den Flächenton statt
+/// Trennlinien, zu langer Text wird gekürzt und steht ganz im Tooltip.
+pub struct Table<'a> {
+    columns: &'a [Column],
+    rows: usize,
+}
+
+/// Zeilenhöhe einer [`Table`].
+const TABLE_ROW: f32 = 20.0;
+const TABLE_GAP: f32 = 12.0;
+const TABLE_MARGIN: f32 = 4.0;
+
+impl<'a> Table<'a> {
+    /// Beginnt die Tabelle mit ihrer Kopfzeile.
+    pub fn new(ui: &mut egui::Ui, columns: &'a [Column]) -> Self {
+        let mut table = Self { columns, rows: 0 };
+        table.line(ui, Color32::TRANSPARENT, |row| {
+            for column in columns {
+                row.colored(
+                    RichText::new(column.title.to_uppercase()).size(10.0),
+                    tokens::ON_SURFACE_VARIANT,
+                );
+            }
         });
+        table
+    }
+
+    /// Eine Zeile; `cells` füllt die Spalten von links nach rechts.
+    pub fn row(&mut self, ui: &mut egui::Ui, cells: impl FnOnce(&mut TableRow)) {
+        let fill = if self.rows.is_multiple_of(2) {
+            tokens::SURFACE_CONTAINER
+        } else {
+            Color32::TRANSPARENT
+        };
+        self.rows += 1;
+        self.line(ui, fill, cells);
+    }
+
+    fn line(&mut self, ui: &mut egui::Ui, fill: Color32, cells: impl FnOnce(&mut TableRow)) {
+        let size = egui::vec2(ui.available_width(), TABLE_ROW);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        ui.painter().rect_filled(rect, CornerRadius::ZERO, fill);
+        let fixed: f32 = self.columns.iter().map(|c| c.width).sum();
+        let flexible = self.columns.iter().filter(|c| c.width == 0.0).count();
+        let gaps = TABLE_GAP * self.columns.len().saturating_sub(1) as f32;
+        let rest = rect.width() - 2.0 * TABLE_MARGIN - fixed - gaps;
+        cells(&mut TableRow {
+            left: rect.left() + TABLE_MARGIN,
+            rect,
+            columns: self.columns.iter(),
+            flexible: (rest / flexible.max(1) as f32).max(60.0),
+            ui,
+        });
+    }
+}
+
+/// Zellen einer Zeile, von links nach rechts gefüllt.
+pub struct TableRow<'a> {
+    ui: &'a mut egui::Ui,
+    rect: Rect,
+    left: f32,
+    columns: std::slice::Iter<'a, Column>,
+    flexible: f32,
+}
+
+impl TableRow<'_> {
+    /// Fließtext in Textfarbe.
+    pub fn text(&mut self, text: impl Into<String>) {
+        self.colored(RichText::new(text).size(12.0), tokens::ON_SURFACE);
+    }
+
+    /// Nebensache in gedämpfter Schrift.
+    pub fn muted(&mut self, text: impl Into<String>) {
+        self.colored(RichText::new(text).size(11.0), tokens::ON_SURFACE_VARIANT);
+    }
+
+    /// Zahlen, Zeiten und Schlüssel in fester Breite.
+    pub fn mono(&mut self, text: impl Into<String>, color: Color32) {
+        self.colored(RichText::new(text).monospace().size(11.0), color);
+    }
+
+    /// Formatierter Text in `color`.
+    pub fn colored(&mut self, text: RichText, color: Color32) {
+        self.cell(|ui| ui.add(egui::Label::new(text.color(color)).truncate()));
+    }
+
+    /// Text als Knopf, der auf Klick irgendwohin führt.
+    pub fn link(&mut self, text: impl Into<String>) -> Option<Response> {
+        let text = RichText::new(text).size(12.0).color(tokens::SECONDARY);
+        self.cell(|ui| {
+            ui.add(
+                egui::Label::new(text)
+                    .truncate()
+                    .selectable(false)
+                    .sense(Sense::click()),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand)
+        })
+    }
+
+    /// Beliebiger Inhalt; `None`, wenn die Zeile schon voll ist.
+    pub fn cell<R>(&mut self, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+        let column = self.columns.next()?;
+        let width = if column.width == 0.0 {
+            self.flexible
+        } else {
+            column.width
+        };
+        let rect = Rect::from_min_size(
+            egui::pos2(self.left, self.rect.top()),
+            egui::vec2(width, self.rect.height()),
+        );
+        self.left += width + TABLE_GAP;
+        let layout = if column.right {
+            egui::Layout::right_to_left(egui::Align::Center)
+        } else {
+            egui::Layout::left_to_right(egui::Align::Center)
+        };
+        let mut ui = self
+            .ui
+            .new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));
+        Some(add_contents(&mut ui))
+    }
 }

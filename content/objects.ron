@@ -83,7 +83,7 @@ ObjectsFile(
             slots: [
                 Slot(id: "cook", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
             ],
-            interactions: ["stove.cook", "stove.cook_player", "repair.stove"],
+            interactions: ["stove.cook", "stove.eat_cold", "repair.stove"],
             price: 340,
             // stove.sculta: Korpus 0,60 × 0,60, Griffstange vorn bis +0,356
             // (Mitte +0,028), Spritzschutz bis 0,9095.
@@ -369,6 +369,10 @@ ObjectsFile(
             state: { "broken": Bool(false) },
             slots: [
                 Slot(id: "use", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
+                // Einräumen und Entnehmen (Issue #94, Notiz 0052): kurzer Griff
+                // neben jemandem, der hier isst. Vorläufig an derselben Stelle
+                // wie `use`; seitlich versetzt rückt die Möblierung die Herde.
+                Slot(id: "shelf", offset: (0.0, 0.0, 0.7), facing: 180.0, pose: Stand, binding: Any),
             ],
             interactions: ["pantry.store", "pantry.take", "food.eat"],
             price: 400,

@@ -2,10 +2,12 @@
 //! Ausfälle ab Start), „Mängel, 14 Tage“ (Ausfälle aus Würfen) und „Heizung
 //! Reparatur“ erfüllen auf den Seeds 1–3 alle Erwartungen, „Reparaturzeit“
 //! eingeschlossen. In „Mängel, 14 Tage“ führt der Zerfall im Lauf auf jedem
-//! dieser Seeds zu mindestens einem Auftrag.
+//! dieser Seeds zu mindestens einem Auftrag. „Wasserhahn Bäckerei“ (Issue
+//! #189) läuft auf den Seeds 1–12: Nach der Reparatur im Personalraum kommt
+//! der Handwerker wieder hinaus.
 //!
-//! Mit `debug_assertions` ist der Test ignoriert (wie `ohne_geld`, O14). CI
-//! führt ihn im Job „Simulation“ als eigenen Release-Schritt aus:
+//! Mit `debug_assertions` sind die Tests ignoriert (wie `ohne_geld`, O14). CI
+//! führt sie im Job „Simulation“ als eigenen Release-Schritt aus:
 //!   cargo test --release -p city_headless --test maengel
 //! Die Seeds 1–36 sind eine Messung (PR), kein Test.
 
@@ -60,4 +62,31 @@ fn maengel_scenarios_meet_expectations() {
             }
         }
     }
+}
+
+/// Meldet alle Seeds mit Verstößen auf einmal, nicht nur den ersten.
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "nur im Release-Build (CI-Schritt im Job Simulation)"
+)]
+fn craftsman_leaves_bakery_staff_room_after_repair() {
+    let mut failed = Vec::new();
+    for seed in 1..=12 {
+        let report = report("wasserhahn_baeckerei.ron", seed);
+        let last = &report.days.last().unwrap().maintenance;
+        // Ohne Reparatur sagte der Lauf nichts aus.
+        assert_eq!(
+            (last.jobs_done, last.open_defects),
+            (1, 0),
+            "Seed {seed}: Hahn nicht repariert"
+        );
+        if let Some(first) = report.violations.first() {
+            failed.push(format!(
+                "Seed {seed}: {} Verstöße, zuerst: {first}",
+                report.violations.len()
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

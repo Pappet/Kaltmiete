@@ -20,6 +20,7 @@ use city_core::rules::{Condition, Effect};
 use city_core::{AgentId, ItemId, ObjectId, PlaceId, SimTime};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
@@ -216,9 +217,11 @@ impl ObjectState {
 }
 
 /// Laufende Ein-Schritt-Interaktion eines Agenten.
-#[derive(Component, Clone, Debug)]
+#[derive(Component, Clone, Debug, Serialize, Deserialize)]
 pub struct ActiveInteraction {
     pub object_id: ObjectId,
+    /// Nicht im Speicherstand: Das Laden bestimmt sie aus `object_id`.
+    #[serde(skip, default = "crate::save::unlinked")]
     pub object_entity: Entity,
     pub interaction_id: String,
     pub slot: String,
@@ -252,7 +255,7 @@ impl InteractionContext {
 }
 
 /// Grund, warum eine Interaktion nicht gestartet werden darf.
-#[derive(Debug, Error, PartialEq)]
+#[derive(Clone, Debug, Error, PartialEq)]
 pub enum InteractionError {
     #[error("Objekt {0} existiert bereits")]
     DuplicateObjectId(ObjectId),
@@ -296,6 +299,9 @@ pub enum InteractionError {
     /// bezahlen, keine eigene Ware, kein Betrieb.
     #[error("Ware: {0}")]
     Goods(GoodsError),
+    /// Das Objekt steht nicht im Raum des Spielers (Notiz 0050).
+    #[error("Das Objekt ist nicht in diesem Raum")]
+    OutOfReach,
 }
 
 /// Prüft die Vertragsbedingungen einer Interaktion: Ausführungsmodus,
@@ -946,20 +952,60 @@ pub(crate) fn rewake_after_rate_change(world: &mut World, agent_entity: Entity) 
     let Some(wake) = need_wake_time(&interaction, &needs, &rates, now) else {
         return;
     };
-    let ends_at = wake.max(now + 1);
-    if ends_at >= active.ends_at {
-        return;
-    }
+    shorten_interaction(world, agent_entity, wake.max(now + 1));
+}
+
+/// Lässt die laufende Interaktion schon bei `ends_at` enden (regulär, mit
+/// Abschlusseffekten). Verlängert nie.
+fn shorten_interaction(world: &mut World, agent_entity: Entity, ends_at: SimTime) {
     let Some(agent_id) = world.get::<Agent>(agent_entity).map(|a| a.id) else {
         return;
     };
-    if let Some(mut act) = world.get_mut::<ActiveInteraction>(agent_entity) {
-        act.ends_at = ends_at;
+    match world.get_mut::<ActiveInteraction>(agent_entity) {
+        Some(mut act) if ends_at < act.ends_at => act.ends_at = ends_at,
+        _ => return,
     }
     world
         .resource_mut::<InteractionSchedule>()
         .record(agent_id, ends_at);
     crate::execution::reschedule_interaction_end(world, agent_id, agent_entity, ends_at);
+}
+
+/// Feierabend nach der Freigabe gehaltenen Personals (Issue #100, Notiz
+/// 0052): Eine laufende Pflicht wurde beim Start auf das gehaltene Blockende
+/// geklemmt ([`clamp_end`]) und endet jetzt mit dem neuen Planende
+/// `block_end`, frühestens im nächsten Tick. Unberührt bleiben andere
+/// Interaktionen (Essen, Toilette), Spieler und Mehrpersonen-Interaktionen:
+/// Die Kasse endet für alle gemeinsam.
+pub(crate) fn end_duty_at_block_end(world: &mut World, agent_entity: Entity, block_end: SimTime) {
+    let now = world.resource::<Clock>().now;
+    if world.get::<PlayerControlled>(agent_entity).is_some()
+        || world
+            .get::<Agent>(agent_entity)
+            .is_some_and(|a| world.resource::<Joints>().contains(a.id))
+    {
+        return;
+    }
+    let on_duty = world
+        .get::<ActiveInteraction>(agent_entity)
+        .and_then(|active| {
+            world
+                .resource::<ObjectCatalog>()
+                .interactions
+                .get(&active.interaction_id)
+        })
+        .is_some_and(|interaction| is_duty(world, agent_entity, interaction));
+    if on_duty {
+        shorten_interaction(world, agent_entity, block_end.max(now + 1));
+    }
+}
+
+/// Ist `interaction` eine Pflicht der Rolle des Agenten?
+fn is_duty(world: &World, agent_entity: Entity, interaction: &Interaction) -> bool {
+    world
+        .get::<Role>(agent_entity)
+        .and_then(|role| world.resource::<RoleCatalog>().roles.get(&role.role_id))
+        .is_some_and(|def| interaction.tags.iter().any(|t| def.duty_tags.contains(t)))
 }
 
 /// Ende des harten Arbeitsblocks, in dem `now` liegt, wenn `interaction` eine
@@ -970,9 +1016,7 @@ fn duty_block_end(
     interaction: &Interaction,
     now: SimTime,
 ) -> Option<SimTime> {
-    let role = world.get::<Role>(agent_entity)?;
-    let def = world.resource::<RoleCatalog>().roles.get(&role.role_id)?;
-    if !interaction.tags.iter().any(|t| def.duty_tags.contains(t)) {
+    if !is_duty(world, agent_entity, interaction) {
         return None;
     }
     let block = world.get::<DayPlans>(agent_entity)?.block_at(now)?;
@@ -1209,6 +1253,26 @@ fn prepare_start(
     })
 }
 
+/// Dürfte `agent_entity` die Interaktion jetzt beginnen? Der Slot, den er bekäme,
+/// oder der Grund dagegen. Ohne Seiteneffekte, dieselbe Prüfung wie beim Start.
+pub(crate) fn check_start(
+    world: &World,
+    agent_entity: Entity,
+    object_entity: Entity,
+    interaction_id: &str,
+    ctx: InteractionContext,
+) -> Result<String, InteractionError> {
+    prepare_start(
+        world,
+        agent_entity,
+        object_entity,
+        interaction_id,
+        None,
+        ctx,
+    )
+    .map(|p| p.slot_id)
+}
+
 /// Ende einer Interaktion eines Agenten: das gezogene Ende `ends_at`,
 /// gekürzt durch Wecker vor der Schicht, planmäßige Weckzeit, Weckreiz und
 /// Feierabend (nur NPCs). `place` ist der Ort des Objekts.
@@ -1439,55 +1503,6 @@ pub(crate) fn start_or_join(
         .collect();
     crate::execution::joint_started(world, &partners, ends_at);
     Ok(JoinOutcome::Started(ends_at))
-}
-
-/// Verarbeitet eingegangene `Intent::ChooseInteraction`-Einträge für einen
-/// `PlayerControlled`-Agenten über den regulären Interaktionsvertrag.
-///
-/// Existiert noch kein `PlayerControlled`-Agent (z. B. in reinen NPC-Läufen
-/// oder Intent-Puffer-Tests), bleiben `pending_choices` unverändert erhalten.
-pub fn dispatch_player_interaction_intents(world: &mut World) {
-    let player_entity = {
-        let mut q = world.query_filtered::<Entity, (With<Agent>, With<PlayerControlled>)>();
-        q.iter(world).next()
-    };
-    let Some(player_entity) = player_entity else {
-        return;
-    };
-
-    let choices = std::mem::take(
-        &mut world
-            .resource_mut::<crate::intents::SimInputs>()
-            .pending_choices,
-    );
-    for (object_id, interaction_id) in choices {
-        let Some(&object_entity) = world.resource::<ObjectIndex>().0.get(&object_id) else {
-            continue;
-        };
-        let ctx = InteractionContext {
-            mode: ExecutionMode::PlayerAuto,
-            room_accessible: true,
-            is_staff: false,
-            from_queue: false,
-        };
-        // Mehrpersonen-Interaktionen über denselben Weg wie für NPCs (Issue
-        // #48). Warten kann der Spieler noch nicht (ohne Task gäbe es keine
-        // Frist, sein Slot bliebe belegt): Fehlen Mitakteure, gilt der Start
-        // als gescheitert (Warten am Slot folgt mit M4).
-        let outcome = start_or_join(
-            world,
-            player_entity,
-            object_entity,
-            &interaction_id,
-            None,
-            ctx,
-        );
-        if outcome == Ok(JoinOutcome::Waiting)
-            && let Some(player) = world.get::<Agent>(player_entity).map(|a| a.id)
-        {
-            crate::joint::leave_joint(world, player);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1907,7 +1922,14 @@ mod tests {
         let mut sim = SimWorld::new(13, &reg);
         let player = sim.spawn_agent(AgentId(1));
         sim.world_mut().entity_mut(player).insert(PlayerControlled);
-        let bed = sim.spawn_object(ObjectId(7), "bed", PlaceId(0)).unwrap();
+        // Der Spieler muss beim Bett stehen und dort wohnen.
+        let home = PlaceId(0);
+        let known = crate::ai::KnownPlaces {
+            home: Some(home),
+            ..Default::default()
+        };
+        sim.place_agent(player, home, known);
+        let bed = sim.spawn_object(ObjectId(7), "bed", home).unwrap();
 
         sim.push_intent(
             SimTime(10),

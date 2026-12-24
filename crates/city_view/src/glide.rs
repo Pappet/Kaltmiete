@@ -29,8 +29,8 @@ const MAX_GLIDE: f32 = 6.75;
 const REACH_PER_TICK: f32 = 0.125;
 /// Sprünge darunter sieht man nicht (Meter).
 const REACH_MIN: f32 = 0.02;
-/// Laufen mehr Ticks je Echtsekunde, gleitet niemand: Bei 120× (2880) dauern
-/// Wege kaum länger als der Übergang. Bei 20× sind es 480.
+/// Laufen mehr Ticks je Echtsekunde, gleitet niemand: Bei 120× (3600) dauern
+/// Wege kaum länger als der Übergang. Bei 20× sind es 600.
 const MAX_TICKS_PER_S: f64 = 1_000.0;
 /// So lange bleibt stehen, wer zwischen zwei Aufgaben keinen Task hat. Die
 /// nächste kommt meist einen Tick später.
@@ -227,7 +227,8 @@ mod tests {
     fn gleitet_und_endet_auf_der_szene() {
         for hz in [30.0_f32, 60.0, 144.0] {
             let seconds = 1.0 / hz;
-            let ticks = f64::from(120.0 / hz);
+            let tps = TimeScale::X5.ticks_per_real_second().unwrap();
+            let ticks = f64::from(tps as f32 / hz);
             let mut glide = Glide::default();
             show(&mut glide, visual(START, 350.0), 100.0, seconds);
             let mut bed = visual(START + Vec3::new(3.0, 0.0, 0.0), 20.0);
@@ -286,7 +287,12 @@ mod tests {
         let mut up = near.clone();
         up.floor = 2;
         let far = visual(START + Vec3::X * 7.0, 0.0);
-        for (next, ticks, seconds) in [(&up, 2.0, 0.02), (&far, 2.0, 0.02), (&near, 14.4, 0.005)] {
+        let fast = f64::from(TimeScale::X120.ticks_per_real_second().unwrap());
+        for (next, ticks, seconds) in [
+            (&up, 2.0, 0.02),
+            (&far, 2.0, 0.02),
+            (&near, fast * 0.005, 0.005),
+        ] {
             let mut glide = Glide::default();
             let first = visual(START, 0.0);
             assert_eq!(show(&mut glide, first.clone(), 5.0, 0.02), first);
@@ -350,21 +356,22 @@ mod tests {
         &app.world().resource::<CurrentScene>().0
     }
 
-    /// Der Bäcker kocht am Morgen am Herd. Beim Wechsel von 1× auf 5× und zurück
-    /// bleiben Lage, Blick und Haltung in jedem Frame gleich.
+    /// Jemand kocht am Morgen am Herd. Beim Wechsel von 1× auf 5× und zurück
+    /// bleiben Lage, Blick und Haltung in jedem Frame gleich. Am Dienstag um
+    /// 06:05 kocht genau einer.
     #[test]
-    fn baecker_bleibt_am_herd() {
-        let mut app = app(SimTime::at(1, 4, 9), Clockwork::new(TimeScale::X1));
-        let baker = |app: &App| {
+    fn koch_bleibt_am_herd() {
+        let mut app = app(SimTime::at(1, 6, 5), Clockwork::new(TimeScale::X1));
+        let cook = |app: &App| {
             let mut cooks = scene(app)
                 .agents
                 .iter()
                 .filter(|v| v.label.contains("Kochen"));
-            let v = cooks.next().expect("der Bäcker kocht").clone();
-            assert!(cooks.next().is_none() && v.label.starts_with("Peter S."));
+            let v = cooks.next().expect("jemand kocht").clone();
+            assert!(cooks.next().is_none(), "nur einer kocht");
             v
         };
-        let first = baker(&app);
+        let first = cook(&app);
         app.world_mut()
             .resource_scope(|world, mut clock: Mut<Clockwork>| {
                 clock.focus = FocusWish::at(at(&first), &world.resource::<Content>().layout);
@@ -378,7 +385,7 @@ mod tests {
             app.world_mut().resource_mut::<Clockwork>().request = Some(scale);
             for frame in 0..30 {
                 app.update();
-                let v = baker(&app);
+                let v = cook(&app);
                 assert_eq!(v, first, "{scale:?}, Frame {frame}");
                 let sim = &app.world().resource::<Sim>().0;
                 assert!(sim.body(v.agent).is_some() == full || frame < 3);

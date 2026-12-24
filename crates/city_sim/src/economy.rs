@@ -34,6 +34,7 @@ use bevy_ecs::prelude::*;
 use city_content::{HouseholdStartDef, IncomeKind, MoneyBalance, Registry, UnitKind};
 use city_core::rules::{Effect, MoneyParty};
 use city_core::{AgentId, FlowCategory, HouseholdId, Money, PlaceId, SimTime};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use thiserror::Error;
@@ -55,7 +56,7 @@ pub const PAYDAY_OFFSET_TICKS: u64 = 8 * SimTime::TICKS_PER_HOUR;
 
 /// Stabiler Schlüssel eines Kontos im Viertel. Die Reihenfolge der Varianten
 /// bestimmt die Sortierung im Kontenbuch; nur anhängen.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AccountId {
     /// Haushaltskasse. Löhne, Renten und Sozialleistung gehen hierher.
     Household(HouseholdId),
@@ -114,7 +115,7 @@ impl fmt::Display for AccountId {
 }
 
 /// Ein Konto: Stand, Startguthaben und ob es ins Minus darf.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
     pub balance: Money,
     /// Startguthaben beim Anlegen; Basis der Erhaltungsprüfung.
@@ -126,7 +127,7 @@ pub struct Account {
 
 /// Seite einer Buchung: ein Konto im Viertel oder die Außenwelt mit
 /// Kategorie des Stroms.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Party {
     Account(AccountId),
     OutsideWorld(FlowCategory),
@@ -166,7 +167,7 @@ pub enum BookingError {
 
 /// Das Kontenbuch: alle Konten nach stabiler ID sortiert plus die
 /// Außenwelt-Summen. Gehört zum Zustand.
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ledger {
     accounts: BTreeMap<AccountId, Account>,
     /// Zuflüsse aus der Außenwelt ins Viertel, je Kategorie.
@@ -492,7 +493,7 @@ pub struct AccountDirectory {
 
 /// Wöchentliche Abbuchung (Dauerauftrag), gebucht im Wochentakt nach allen
 /// Zuflüssen. Miete (2.9) und Nebenkosten bauen darauf auf.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StandingOrder {
     pub from: AccountId,
     pub to: Party,
@@ -500,7 +501,7 @@ pub struct StandingOrder {
 }
 
 /// Alle Daueraufträge nach stabiler String-ID. Gehört zum Zustand.
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StandingOrders(pub BTreeMap<String, StandingOrder>);
 
 impl StandingOrders {
@@ -528,7 +529,7 @@ impl StandingOrders {
 /// Buchungsprotokoll [`Bookings`] verdrängt alte Einträge und liegt außerhalb
 /// des Hashes, taugt also nicht. Gezählt wird nur eine angenommene Buchung;
 /// die Summe steht im [`Ledger`] (`inflow(SocialBenefit)`).
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BenefitStats {
     /// Zahltag (Spieltag, 0-basiert) → Haushalte mit Sozialleistung an diesem
     /// Zahltag.

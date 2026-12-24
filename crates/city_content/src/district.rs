@@ -234,6 +234,16 @@ pub struct DistrictDef {
     pub portals: Vec<PortalDef>,
 }
 
+impl DistrictDef {
+    /// Erste Wohnung des Spielers (`occupancy: Player`) mit ihrem Gebäude.
+    pub fn player_unit(&self) -> Option<(&BuildingDef, &UnitDef)> {
+        self.buildings
+            .iter()
+            .flat_map(|b| b.units.iter().map(move |u| (b, u)))
+            .find(|(_, u)| u.occupancy == Some(Occupancy::Player))
+    }
+}
+
 /// Definition eines Gebäudes innerhalb eines Viertels.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BuildingDef {
@@ -541,7 +551,7 @@ pub struct AccessContext {
 
 /// Kundenfenster eines Verkaufsraums (Issue #51): die Zeit, in der Kundschaft
 /// eingelassen wird und Neues beginnen darf.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CustomerWindow {
     pub opens: SimTime,
     /// Letzter Einlass von außen: `closes − last_entry_minutes`, nie vor `opens`.
@@ -1210,6 +1220,18 @@ impl DistrictLayout {
                 .as_ref()
                 .is_none_or(|hours| hours.is_open(time))
         };
+        // Wer schon in der Einheit steht, darf sich in ihr bewegen und sie
+        // verlassen (Issue #54, Entwurf 1.9; wie W7 in #51 und Fall 2 in #52):
+        // etwa der Handwerker nach Ende oder Storno seines Auftrags. Neues
+        // beginnen (`Activity`) bleibt verboten. Liefert den Ort, an dem er steht.
+        let from_same_unit = || {
+            let from = self.places.get(&inside?)?;
+            (ctx.purpose == AccessPurpose::Move
+                && from.unit_id.is_some()
+                && from.unit_id == meta.unit_id
+                && from.building_id == meta.building_id)
+                .then_some(from)
+        };
         match meta.access {
             AccessRule::Public => open(),
             AccessRule::HomelessOnly => (is_staff || ctx.is_homeless()) && open(),
@@ -1232,24 +1254,18 @@ impl DistrictLayout {
                     };
                 admitted && open()
             }
-            AccessRule::StaffOnly => is_staff,
+            // Nur von einem Personalraum aus: Kundschaft kommt aus dem Laden
+            // nicht in die Backstube (Issue #189).
+            AccessRule::StaffOnly => {
+                is_staff || from_same_unit().is_some_and(|m| m.access == AccessRule::StaffOnly)
+            }
             AccessRule::HouseholdOnly => {
                 ctx.household_units.contains(&meta.key)
                     || meta
                         .unit_id
                         .as_ref()
                         .is_some_and(|u| ctx.household_units.contains(u))
-                    // Wer schon in der Einheit steht, darf sich in ihr
-                    // bewegen und sie verlassen (Issue #54, Entwurf 1.9; wie
-                    // W7 in #51 und Fall 2 in #52): etwa der Handwerker nach
-                    // Ende oder Storno seines Auftrags. Neues beginnen
-                    // (`Activity`) bleibt verboten.
-                    || (ctx.purpose == AccessPurpose::Move
-                        && inside.and_then(|i| self.places.get(&i)).is_some_and(|m| {
-                            m.unit_id.is_some()
-                                && m.unit_id == meta.unit_id
-                                && m.building_id == meta.building_id
-                        }))
+                    || from_same_unit().is_some()
             }
             AccessRule::Locked => false,
         }
