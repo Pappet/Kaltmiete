@@ -277,7 +277,7 @@ fn is_leave_task(task: &TaskBar) -> bool {
 /// Entscheidung bis einschließlich `task.start` zurück.
 pub fn decision_for_task(decisions: &[Decision], task: &TaskBar) -> Option<usize> {
     let matches_target = |d: &Decision| match d.chosen_candidate() {
-        Some(c) => c.interaction_id == task.interaction && Some(c.object_id) == task.object,
+        Some(c) => c.interaction_id == task.interaction && c.object() == task.object,
         None => is_forced_leave(d) && is_leave_task(task),
     };
     let is_started = |d: &Decision| begins_task(&d.outcome);
@@ -307,7 +307,7 @@ pub fn task_for_decision(tasks: &[TaskBar], decision: &Decision) -> Option<usize
     tasks.iter().rposition(|t| {
         t.start == decision.at
             && t.interaction == chosen.interaction_id
-            && t.object == Some(chosen.object_id)
+            && t.object == chosen.object()
     })
 }
 
@@ -541,7 +541,7 @@ pub fn candidate_rows(
             CandidateRow {
                 rank: i + 1,
                 interaction: c.interaction_id.clone(),
-                object: object_name(c.object_id),
+                object: c.object().map_or_else(|| "–".to_owned(), &object_name),
                 object_id: c.object_id,
                 place: place_name(c.place),
                 tier: tier_name(c.tier),
