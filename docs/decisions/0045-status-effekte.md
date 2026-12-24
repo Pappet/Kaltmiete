@@ -135,12 +135,10 @@ Kennzahlen des Reports zählt er nicht mit. Eine Anzeige dafür hat die Ansicht 
 
 ## Vorläufig, Frage an Peter
 
-Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist teilweise entschieden.
+Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist entschieden.
 
 1. **Festgelegt (Peter, 2026-12-24):** Energie-Abbau ×1,25 statt ×1,5, dazu heilt langsamer,
-   wer krank arbeitet. **Vorläufig, Frage an Peter: Passen die übrigen Zahlen der
-   Erkältung?** Der Zähler sinkt halb so schnell, wie er steigt. Nach dem Ausbruch dauert es
-   gut 6 weitere Stunden Kälte bis zur Schwelle der Krankmeldung (0,7).
+   wer krank arbeitet. Wie viel langsamer, ist Frage 10.
 2. **Vorläufig, Frage an Peter: Gilt die Krankmeldung bis zur Genesung?** Ja. Im
    Prototyp gingen Kranke unter 0,7 wieder arbeiten und fielen auf Energie 0 bis 10.
    Der Preis: Auch bei schwacher Resterkältung fällt die Schicht aus, selbst wenn die
@@ -174,6 +172,9 @@ Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist teilweise entschiede
     schnell wie in Ruhe (50 %). Dass es langsamer geht, ist festgelegt.
 11. **Vorläufig, Frage an Peter: Zählt beim Handwerker der Einsatz beim Kunden als
     Arbeitsplatz?** Ja, wie die Werkstatt. Der Weg dorthin zählt nicht.
+12. **Vorläufig, Frage an Peter: Passen die übrigen Zahlen der Erkältung?** Der Zähler
+    sinkt halb so schnell, wie er steigt. Nach dem Ausbruch dauert es gut 6 weitere Stunden
+    Kälte bis zur Schwelle der Krankmeldung (0,7).
 
 ## Alternativen
 
@@ -229,7 +230,8 @@ Alle Punkte sind so gebaut, wie es hier steht. Nummer 1 ist teilweise entschiede
   Tag 12, Mittel Tag 12,6, spätestens Tag 34 (gesund käme er am Montag, Tag 8). Repariert
   wurde in allen 120 Läufen. Bis dahin liegen alle Aufträge im Viertel, und die Wohnung
   hat im Mittel zusammen 10 Erkältungen. Die Regel zum Arbeiten ändert daran nichts
-  (mit 100 statt 50 %: Median 12, Mittel 12,7, spätestens Tag 31).
+  (mit 100 statt 50 %: Median 12, Mittel 12,7, spätestens Tag 31). Mit main 3fe0f66 ging es
+  etwas schneller (Median 10, Mittel 11,7, spätestens Tag 31); warum, ist nicht untersucht.
 - **Knapper Abstand** (mit main b691a85 gemessen): In `heizung_reparatur` erreicht der Zähler bis zu 6,7 von
   8 Stunden. Eine etwas spätere Reparatur brächte dort Erkältungen (wichtig für #58).
 - **Laufzeit** (mit main 413a01f gemessen, vor der Regel zum Arbeiten): `last_300` braucht rund 7 % länger als
