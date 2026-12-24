@@ -19,10 +19,11 @@ use crate::execution::{
     abort_for_test, begin_task, schedule_wake,
 };
 use crate::joint::Joints;
-use crate::objects::ActiveInteraction;
+use crate::objects::{ActiveInteraction, InteractionContext, ObjectIndex};
 use crate::population::{Household, HouseholdMember, Households};
 use crate::queues::{Queues, settle_queues};
 use crate::reservations::Reservations;
+use crate::scheduler::AgentIndex;
 use crate::tasks::{Binding, TaskPenalties};
 use crate::test_support::*;
 use crate::world::SimWorld;
@@ -33,6 +34,8 @@ use std::sync::OnceLock;
 const BUY: &str = "shop.buy_bread";
 const CUSTOMER: AgentId = AgentId(1);
 const BAKER: AgentId = AgentId(2);
+/// Mitbewohner der Kundin ([`add_eater_at_fridge`]).
+const MATE: AgentId = AgentId(3);
 const DISPLAY: ObjectId = ObjectId(1);
 const COUNTER: ObjectId = ObjectId(2);
 const QUEUE: ObjectId = ObjectId(3);
@@ -589,6 +592,93 @@ fn satiated_buyer_stores_bread_hungry_buyer_eats() {
             assert_eq!(consumed, Some(1));
         }
         assert_eq!(items.conservation_gap("bread"), 0);
+        assert_clean(&shop);
+    }
+}
+
+/// Mitglied `MATE` im Haushalt der Kundin, das zu Hause am Kühlschrank Brot
+/// isst, länger als jeder Einkauf dauert.
+fn add_eater_at_fridge(shop: &mut Shop) {
+    let living = place(&shop.sim, "apt_1_living");
+    let mate = shop.sim.spawn_agent(MATE);
+    let known = home_known(&shop.sim);
+    shop.sim.place_agent(mate, living, known);
+    set_needs(&mut shop.sim, mate, &[("hunger", 30.0)]);
+    quiet(&mut shop.sim, MATE, mate);
+    let household = HouseholdId(1);
+    let world = shop.sim.world_mut();
+    world.entity_mut(mate).insert(HouseholdMember(household));
+    world
+        .resource_mut::<Households>()
+        .0
+        .get_mut(&household)
+        .unwrap()
+        .members
+        .push(MATE);
+    world
+        .resource_mut::<Items>()
+        .apply(&[ItemChange::Create {
+            good: "bread".into(),
+            qty: 1,
+            owner: Some(AccountId::Household(household)),
+            status: ItemStatus::Owned,
+            at: ItemLocation::Carried {
+                agent: MATE,
+                slot: CarrySlot::Bag,
+            },
+            reason: CreateReason::Initial,
+        }])
+        .unwrap();
+    let fridge = world.resource::<ObjectIndex>().0[&FRIDGE];
+    shop.sim
+        .start_interaction_with_duration(
+            mate,
+            fridge,
+            "food.eat",
+            InteractionContext::npc(true, false),
+            Some(6 * SimTime::TICKS_PER_HOUR),
+        )
+        .unwrap();
+}
+
+/// Abnahme #94: Isst ein Mitglied am Kühlschrank, endet der Brotkauf eines
+/// anderen trotzdem ohne Abbruch. Satt räumt die Kundin das Brot ein; hungrig
+/// auch, weil der Essplatz belegt ist (der zweite Zweig im `FirstOf`). Das
+/// Brot liegt danach im Kühlschrank, das Mitglied isst weiter.
+#[test]
+fn buyer_stores_bread_while_a_member_eats_at_the_fridge() {
+    for hunger in [30.0, 70.0] {
+        let mut shop = buy_bread_world(1);
+        let customer = shop.customer;
+        set_needs(&mut shop.sim, customer, &[("hunger", hunger)]);
+        add_eater_at_fridge(&mut shop);
+        begin_buy(&mut shop);
+        shop.run_until_done();
+        assert_eq!(shop.aborts(CUSTOMER), vec![], "Hunger {hunger}");
+        assert_eq!(
+            shop.of(CUSTOMER).last().map(|e| e.kind.clone()),
+            Some(TaskEventKind::Finished),
+            "Hunger {hunger}"
+        );
+        assert!(!shop.penalized(customer, BUY));
+        let in_fridge: Vec<_> = shop
+            .items()
+            .in_object(FRIDGE)
+            .map(|(_, i)| (i.good.as_str(), i.qty, i.owner.clone()))
+            .collect();
+        assert_eq!(
+            in_fridge,
+            vec![("bread", 1, Some(shop.household.clone()))],
+            "Hunger {hunger}"
+        );
+        let mate = shop.sim.world().resource::<AgentIndex>().0[&MATE];
+        assert!(
+            shop.sim
+                .world()
+                .get::<ActiveInteraction>(mate)
+                .is_some_and(|a| a.interaction_id == "food.eat"),
+            "das Mitglied isst noch"
+        );
         assert_clean(&shop);
     }
 }

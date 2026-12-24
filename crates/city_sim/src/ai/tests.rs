@@ -1,5 +1,6 @@
 use super::*;
 use crate::execution::TaskPhase;
+use crate::objects::ObjectIndex;
 use crate::scheduler::{SimLod, WakeQueue};
 use crate::test_support::*;
 use crate::world::SimWorld;
@@ -1845,6 +1846,26 @@ fn cook_task_consumes_one_portion() {
     assert_eq!(consumed_groceries(&sim), 1);
     let hunger = sim.world().get::<Needs>(entity).unwrap().values["hunger"];
     assert!(hunger > 70.0, "Hunger {hunger}");
+}
+
+/// Issue #94: Isst jemand am Kühlschrank (Slot `use` belegt), ist Kochen
+/// weiter Kandidat, und die Zutat kommt neben ihm heraus.
+#[test]
+fn cook_takes_ingredient_while_someone_eats_at_the_fridge() {
+    let (mut sim, id, _) = cook_world(2);
+    let fridge = sim.world().resource::<ObjectIndex>().0[&HH_FRIDGE];
+    sim.world_mut()
+        .get_mut::<ObjectState>(fridge)
+        .unwrap()
+        .occupied_slots
+        .insert("use".into(), AgentId(9_999));
+    assert!(candidate_ids(&sim, id).iter().any(|t| t == "food.cook"));
+    begin_candidate_for_test(sim.world_mut(), id, "food.cook").unwrap();
+    let mut events = Vec::new();
+    run_until_event(&mut sim, &mut events, |e| {
+        e.agent == id && e.task_id == "food.cook" && matches!(e.kind, TaskEventKind::Finished)
+    });
+    assert_eq!(fridge_qty(&sim), 1);
 }
 
 /// Ohne Vorrat ist Kochen kein Kandidat, weder als Task noch am Herd

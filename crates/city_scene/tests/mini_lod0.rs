@@ -275,3 +275,72 @@ fn posture_follows_the_slot() {
     assert_eq!(posture(NavSlotPose::Sit), Posture::Sitting);
     assert!(matches!(posture(NavSlotPose::Lie), Posture::Lying { surface } if surface > 0.0));
 }
+
+/// Issue #158: Wer vor einer verschlossenen Tür steht, sieht sie an, statt wie ein
+/// Untätiger zur Mitte des Orts zu blicken.
+#[test]
+fn abgewiesener_blickt_auf_die_tuer() {
+    let mut m = setup();
+    let layout = m.registry.district_layout(DISTRICT).unwrap();
+    let [street, bakehouse] = ["sidewalk_d", "bakehouse"].map(|k| layout.place_id(k).unwrap());
+    let sim = &mut m.full;
+    sim.run_until(SimTime::at(1, 4, 0), true);
+    let refused = |sim: &SimWorld| {
+        let index = &sim.world().resource::<AgentIndex>().0;
+        let mut ids = index.keys().copied();
+        ids.find(|&id| sim.refused_door(id) == Some((street, bakehouse)))
+    };
+    sim.set_place_locked(bakehouse, true);
+    let stands = |sim: &SimWorld| refused(sim).filter(|&id| sim.body(id).unwrap().leg.is_none());
+    while stands(sim).is_none() {
+        assert!(sim.now() < SimTime::at(1, 6, 0), "niemand kommt");
+        // Verschlossen ginge er gar nicht erst los.
+        sim.set_place_locked(bakehouse, refused(sim).is_some());
+        sim.step();
+        sim.set_place_locked(bakehouse, true);
+    }
+    let id = stands(sim).unwrap();
+    let scene = &m.scenes(0.5)[0];
+    let v = scene.agents.iter().find(|v| v.agent == id).unwrap();
+    assert!(matches!(v.state, VisualState::Travelling { next, .. } if next == bakehouse));
+    let door = m.layout.door(street, bakehouse).unwrap();
+    assert_eq!(m.layout.door(bakehouse, street), Some(door));
+    let way = Vec3::new(door.x - v.position.x, 0.0, door.z - v.position.z);
+    assert!(dist(way, Vec3::new(0.0, 0.0, 0.0)) < 0.6);
+    let ahead = city_scene::yaw_of(way).unwrap();
+    assert!((v.yaw - ahead).abs() < 0.1, "{} statt {ahead}", v.yaw);
+    assert_eq!(v.posture, Posture::Standing);
+}
+
+/// Wer noch geht, blickt in seine Richtung, auch auf dem Weg zu einer Tür.
+#[test]
+fn gehende_blicken_in_ihre_richtung() {
+    let mut m = setup();
+    m.full.run_until(SimTime::at(1, 6, 50), true);
+    let mut checked = 0;
+    while m.full.now() < SimTime::at(1, 7, 10) {
+        let [now, later] = [0.5, 0.75].map(|frac| m.scenes(frac)[0].clone());
+        for (v, w) in now.agents.iter().zip(&later.agents) {
+            let VisualState::Travelling { next, .. } = v.state else {
+                continue;
+            };
+            let way = Vec3::new(
+                w.position.x - v.position.x,
+                0.0,
+                w.position.z - v.position.z,
+            );
+            let (Some(ahead), Some(_)) = (city_scene::yaw_of(way), m.layout.door(v.place, next))
+            else {
+                continue;
+            };
+            // An einer Ecke gilt die Richtung davor oder die danach.
+            if v.yaw == w.yaw && dist(v.position, w.position) > 0.01 {
+                let off = (v.yaw - ahead + 180.0).rem_euclid(360.0) - 180.0;
+                assert!(off.abs() < 1.0, "{}: {} statt {ahead}", v.label, v.yaw);
+                checked += 1;
+            }
+        }
+        m.full.step();
+    }
+    assert!(checked > 1_000, "{checked}");
+}

@@ -267,10 +267,12 @@ impl Jumps {
     fn print(&mut self, what: &str) {
         self.ways.sort_by(f32::total_cmp);
         let n = self.ways.len();
+        // Ohne Slots gibt es an manchem Tag gar keinen Sprung.
+        let way = |i: usize| self.ways.get(i).copied().unwrap_or(0.0);
         println!(
             "{what}: {n} Sprünge, Median {:.2} m, größter {:.2} m, {:?}; Schritt {:.3} m",
-            self.ways[n / 2],
-            self.ways[n - 1],
+            way(n / 2),
+            way(n.saturating_sub(1)),
             self.count,
             self.stride
         );
