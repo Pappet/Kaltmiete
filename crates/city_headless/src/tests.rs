@@ -84,7 +84,7 @@ fn mini_district_meets_all_expectations() {
     // über die Kasse (#49) und, seit #51, über Laufkundschaft und
     // Wareneinkauf: Haushalte zahlen, die Betriebe nehmen ein und kaufen ein.
     // Am Tagesende gilt je Betrieb: Kontostand = Vortag + Umsatz +
-    // Laufkundschaft − Wareneinkauf (Löhne erst am Zahltag).
+    // Laufkundschaft − Wareneinkauf + Pfand (Löhne erst am Zahltag).
     let start = &registry.balance.money.start_balance;
     let mut before: BTreeMap<&str, Money> = BTreeMap::new();
     for d in &report.days {
@@ -96,9 +96,14 @@ fn mini_district_meets_all_expectations() {
             let b = &d.businesses[key];
             let revenue = d.goods.revenue.get(key).copied().unwrap_or(Money::ZERO);
             let previous = before.insert(key, balance).unwrap_or(start.business);
+            let deposit = d
+                .deposit
+                .businesses
+                .get(key)
+                .map_or(Money::ZERO, |b| b.balance);
             assert_eq!(
                 balance,
-                previous + revenue + b.walk_in_revenue - b.purchase_cost,
+                previous + revenue + b.walk_in_revenue - b.purchase_cost + deposit,
                 "Tag {}: {key}",
                 d.day
             );
@@ -164,13 +169,23 @@ fn mini_district_meets_all_expectations() {
         );
         assert!(csv.contains(&format!("\n{},ware_ohne_eigentuemer,,0\n", d.day)));
         assert!(csv.contains(&format!("\n{},unbezahlt_ohne_task,,0\n", d.day)));
-        // Lose Gegenstände (Issue #79) gibt es im Standardviertel noch nicht.
-        assert_eq!(d.goods.loose, LooseMetrics::default(), "Tag {}", d.day);
-        for metric in ["lose_gegenstaende", "lose_max_je_raum", "lose_herrenlos"] {
-            assert!(csv.contains(&format!("\n{},{metric},,0\n", d.day)));
+        // Lose liegt nur das Leergut der Laufkundschaft (Issue #79): herrenlos,
+        // unter der Grenze je Raum und nach drei vollen Tagen geräumt.
+        let loose = &d.goods.loose;
+        assert!(loose.items > 0 && loose.items == loose.ownerless, "{d:?}");
+        assert!(loose.max_per_public_room <= 40, "{d:?}");
+        for (metric, n) in [
+            ("lose_gegenstaende", loose.items),
+            ("lose_max_je_raum", loose.max_per_public_room),
+            ("lose_herrenlos", loose.ownerless),
+        ] {
+            assert!(csv.contains(&format!("\n{},{metric},,{n}\n", d.day)));
         }
+        assert!(loose.disposed.keys().all(|good| good.ends_with("_empty")));
+        let cleared: u64 = loose.disposed.values().sum();
+        assert_eq!(d.deposit.fates.cleared, cleared);
     }
-    assert!(!csv.contains(",entsorgt_stueck,"));
+    assert!(csv.contains("\n5,entsorgt_stueck,beer_empty,"));
     // Seit 2.3 (#49) laufen Frühstück und Imbiss über die Kasse: Es wird
     // angestanden, und „Kunde wartet“ ruft das Personal (Zahlen in Notiz
     // 0025).
@@ -185,7 +200,9 @@ fn mini_district_meets_all_expectations() {
 /// etwas heimholt.
 #[test]
 fn loose_items_in_report() {
-    let registry = registry();
+    let mut registry = registry();
+    // Nur, was der Test hinlegt.
+    registry.balance.businesses.walk_in_drinks.clear();
     let config = config(5, vec![Expectation::ItemConservation]);
     let mut placed = false;
     let report = run_with_hook(&config, &registry, |sim| {
@@ -1301,18 +1318,27 @@ fn money_conservation_reports_day_and_amount() {
     let walk_in = business("mini/bakery").walk_in_revenue + business("mini/kiosk").walk_in_revenue;
     let purchases = business("mini/bakery").purchase_cost + business("mini/kiosk").purchase_cost;
     assert_eq!(payday.inflows["laufkundschaft"], walk_in);
+    // Pfand geht an den Großhandel und kommt von der Laufkundschaft (#79).
+    let kiosk = &day.deposit.businesses["mini/kiosk"];
+    let (paid, taken) = (payday.outflows["pfand"], payday.inflows["pfand"]);
+    assert!(paid.is_positive() && taken.is_positive());
+    assert_eq!(kiosk.balance, taken - paid);
     // Die Eigentümer führen 24 € Nebenkosten je Vertrag ab (#55).
     let utilities = Money::from_euros(13 * 24);
     assert_eq!(
         payday.outflows,
         BTreeMap::from([
             ("grosshandel".to_owned(), purchases),
+            ("pfand".to_owned(), paid),
             ("versorger".to_owned(), utilities),
         ])
     );
     let before = &report.days[6].money;
     let net_in: Money = payday.inflows.values().sum();
-    assert_eq!(payday.total - before.total, net_in - purchases - utilities);
+    assert_eq!(
+        payday.total - before.total,
+        net_in - purchases - utilities - paid
+    );
     // Die Bäckerei zahlt zwei Bäckerlöhne und nimmt am selben Tag an der
     // Kasse (#49) und von der Laufkundschaft ein; sie kauft Zutaten (#51).
     let baker_wage = registry.roles["baker"].weekly_income();
@@ -2650,14 +2676,32 @@ fn business_metrics_per_day() {
     let bakery = &day.businesses["mini/bakery"];
     // Jede Ware des Sortiments hat einen Bestand; geliefert nur, was
     // geliefert wird, gebacken nur, was gebacken wird.
-    // `groceries` seit Issue #52 im Kiosk-Sortiment.
+    // `groceries` seit Issue #52, Ware mit Pfand seit #79 im Kiosk-Sortiment.
     assert_eq!(
         kiosk.stock.keys().collect::<Vec<_>>(),
-        vec!["groceries", "snack", "spare_parts", "tools"]
+        vec![
+            "beer",
+            "beer_crate_empty",
+            "groceries",
+            "lemonade",
+            "snack",
+            "spare_parts",
+            "tools",
+            "water"
+        ]
     );
     assert_eq!(
         kiosk.delivered.keys().collect::<Vec<_>>(),
-        vec!["groceries", "snack", "spare_parts", "tools"]
+        vec![
+            "beer",
+            "beer_crate_empty",
+            "groceries",
+            "lemonade",
+            "snack",
+            "spare_parts",
+            "tools",
+            "water"
+        ]
     );
     assert!(kiosk.produced.is_empty());
     assert_eq!(

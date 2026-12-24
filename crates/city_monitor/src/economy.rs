@@ -595,7 +595,7 @@ fn business_rows(
         };
         let change = period.change(id);
         let sales = booked.received(id, &[FlowKind::Purchase]);
-        let walk_in = booked.received(id, &[FlowKind::WalkIn]);
+        let walk_in = booked.received(id, &[FlowKind::WalkIn, FlowKind::WalkInDrinks]);
         let purchases = booked.paid(id, &[FlowKind::Wholesale, FlowKind::Ingredients]);
         let wages = booked.paid(id, &[FlowKind::Wage]);
         let spec = catalog.get(id);

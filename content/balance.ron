@@ -101,6 +101,20 @@ Balance(
             "bakery": (daily_cents: 26_000, units: { "bread": 30, "breakfast": 15 }),
             "kiosk": (daily_cents: 22_000, units: { "snack": 15, "tools": 1, "spare_parts": 1 }),
         },
+        // Getränke der Laufkundschaft (Issue #79, Notiz 0046), Stück zu jeder
+        // vollen Stunde mit offenem Kundenfenster. Bei zehn Stunden 70 am Tag,
+        // davon rund 53 im Viertel getrunken; dort bleibt das Leergut. Dazu an
+        // drei von zehn Tagen ein leerer Kasten. Gewichte je Außenort nach
+        // seiner Art, die Haltestelle vor allen anderen.
+        // Vorläufig, Frage an Peter.
+        walk_in_drinks: {
+            "kiosk": (
+                per_hour: { "beer": 3, "lemonade": 2, "water": 2 },
+                drunk_here_permille: 750,
+                crate: Some((good: "beer_crate_empty", day_permille: 300)),
+                place_weights: (tram_stop: 3, sidewalk: 2, courtyard: 1, street: 0),
+            ),
+        },
     ),
     // Abschnitt Haushalt (2.6, Issue #52): Vorrat, Haushaltsaufgaben, Tafel.
     // Portionen sind Stück der Zutat; Zeiten in Spielminuten.
