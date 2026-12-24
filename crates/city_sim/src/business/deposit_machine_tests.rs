@@ -8,6 +8,7 @@ use super::stock_tests::{
 use super::*;
 use crate::economy::Booking;
 use crate::goods::CarrySlot::{Bag, BothHands, LeftHand, RightHand};
+use crate::goods::empties::EmptiesEventKind;
 use crate::goods::{CarrySlot, GoodsError, HeldGoods};
 use crate::item_actions;
 use crate::objects::{InteractionContext, InteractionError};
@@ -239,6 +240,12 @@ fn return_moves_the_empties_and_pays_once() {
         Party::Account(AccountId::Household(HouseholdId(1))),
     );
     assert_eq!((parties, booked[0].amount), (want, paid));
+    let told = yard.sim.drain_empties_events();
+    let want = EmptiesEventKind::PaidOut {
+        household: household(),
+        amount: paid,
+    };
+    assert_eq!(told.into_iter().map(|e| e.kind).collect::<Vec<_>>(), [want]);
     assert_eq!(yard.sim.ledger().balance(&k), Some(shop - paid));
     let d = yard.deposit(&k);
     assert_eq!((d.accepted, d.paid_out), (paid, paid));

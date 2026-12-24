@@ -9,6 +9,7 @@ use crate::events::{CallKey, Interrupted, start_bindings};
 use crate::execution::{
     AbortReason, BeginOutcome, CurrentTask, TaskChoice, TaskEvent, abort_for_test, begin_task,
 };
+use crate::goods::empties::{Buyer, EmptiesEventKind, EmptiesFate};
 use crate::tasks::Binding;
 use crate::test_support::{aborted, debit, set_needs};
 use city_content::{ChoiceWeight, DEPOSIT_TAG};
@@ -86,6 +87,7 @@ fn weighted_registry(rows: Option<[ChoiceWeight; 4]>) -> Registry {
     let mut reg = build_registry();
     let empty = reg.goods.get_mut("empty").unwrap();
     empty.tags.push(DEPOSIT_TAG.into());
+    empty.deposit = Money::from_cents(25);
     let pair = vec![ChoiceWeight::default(); 2];
     reg.balance.choices.insert("test.pair".into(), pair);
     if let Some(rows) = rows {
@@ -143,20 +145,37 @@ impl Town {
         self.sim.drain_task_events()
     }
 
-    /// Trinkt eine Dose und liefert, wo das neue Leergut ist.
+    /// Trinkt eine Dose und liefert, wo das neue Leergut ist. Die Ereignisse für
+    /// den Report nennen dasselbe.
     fn drink(&mut self) -> Left {
+        self.sim.drain_empties_events();
         self.begin_best("test.drink");
         let events = self.until_done();
         assert_eq!(aborted(&events), None, "{events:?}");
         let empties = self.items().iter().filter(|(_, i)| i.good == "empty");
         let (_, rest) = empties.max_by_key(|(id, _)| *id).unwrap();
-        match (rest.location, &rest.owner) {
+        let left = match (rest.location, &rest.owner) {
             (ItemLocation::InObject { object }, _) if object == BIN => Left::Bin,
             (ItemLocation::Loose { .. }, Some(_)) => Left::Beside,
             (ItemLocation::Loose { .. }, None) => Left::Lying,
             (ItemLocation::Carried { .. }, _) => Left::Kept,
             other => panic!("{other:?}"),
-        }
+        };
+        let new = EmptiesEventKind::New {
+            good: "empty".into(),
+            place: self.places[STREET],
+            buyer: Buyer::Resident,
+        };
+        let fate = match left {
+            Left::Bin => EmptiesFate::Bin,
+            Left::Beside => EmptiesFate::Beside,
+            Left::Lying => EmptiesFate::Left,
+            Left::Kept => EmptiesFate::Kept,
+        };
+        let events = self.sim.drain_empties_events();
+        let kinds: Vec<_> = events.into_iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, [new, EmptiesEventKind::Fate(fate)]);
+        left
     }
 }
 

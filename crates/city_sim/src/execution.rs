@@ -53,6 +53,7 @@ use crate::day_plan::Role;
 use crate::determinism::StateHasher;
 use crate::economy::AccountId;
 use crate::events::{self, EventKind};
+use crate::goods::empties::{EmptiesEventKind, EmptiesEvents, EmptiesFate};
 use crate::goods::{ActorInWorld, GoodsError, Items, ReturnCause};
 use crate::item_actions::{self, ItemTarget};
 use crate::joint::{QueueRules, leave_joint};
@@ -72,7 +73,7 @@ use crate::tasks::{
 };
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
-use city_content::{AccessContext, StepDef};
+use city_content::{AccessContext, EMPTIES_CHOICE, StepDef};
 use city_core::rules::Condition;
 use city_core::{AgentId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
@@ -1528,6 +1529,7 @@ fn complete_step(
     outcome: StepOutcome,
 ) {
     emit(world, id, task, TaskEventKind::StepFinished);
+    note_empties_fate(world, task);
     // `Queue` bindet das bediente Objekt (Ziel beim Verlassen der Schlange).
     if let StepDef::Queue {
         bind: Some(name), ..
@@ -1581,6 +1583,27 @@ fn complete_step(
     let frame = task.frames.last_mut().expect("Rahmen vorhanden");
     frame.index += 1;
     frame.alternatives.clear();
+}
+
+/// Meldet dem Report, wo neues Leergut blieb, wenn der Schritt eine Alternative
+/// der Regel [`EMPTIES_CHOICE`] war.
+fn note_empties_fate(world: &mut World, task: &CurrentTask) {
+    let Some(frame) = task.frames.last() else {
+        return;
+    };
+    // Die Regel steht nur direkt im Task, ihre Wahl also an erster Stelle.
+    let Some(&index) = frame.alternatives.first() else {
+        return;
+    };
+    let chose = task_spec(world, &frame.task_id).is_some_and(|spec| {
+        let step = spec.def.steps.get(usize::from(frame.index));
+        matches!(step, Some(StepDef::WeightedOf { rule, .. }) if rule == EMPTIES_CHOICE)
+    });
+    if let Some(fate) = EmptiesFate::of_choice(index).filter(|_| chose) {
+        let now = world.resource::<Clock>().now;
+        let mut events = world.resource_mut::<EmptiesEvents>();
+        events.push(now, EmptiesEventKind::Fate(fate));
+    }
 }
 
 /// Ein Stück von `from` liegt jetzt bei `to`. Gibt es `from` nicht mehr,

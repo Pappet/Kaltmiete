@@ -33,6 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod carry;
 pub mod claims;
+pub mod empties;
 pub mod loose;
 pub use carry::{CarryCapacity, ItemRules};
 pub use claims::{Claim, ItemClaims, Locks};

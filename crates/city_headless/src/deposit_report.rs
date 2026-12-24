@@ -1,0 +1,315 @@
+//! Kennzahlen zu Pfand und Leergut (Issue #79, Notiz 0046). Verkauf, Geld und
+//! Rückgabe sind Tagesdifferenzen der Zähler; wo Leergut entsteht und was die
+//! Leute damit tun, melden die Ereignisse der Simulation.
+
+use crate::account_key;
+use city_content::{PlaceCategory, unit_deposit};
+use city_core::Money;
+use city_sim::business::{BusinessCatalog, BusinessCounters, BusinessSpec, Businesses};
+use city_sim::goods::empties::{EmptiesEvent, EmptiesEventKind, EmptiesFate};
+use city_sim::{
+    AccountId, DepartReason, GoodsCatalog, GoodsCounters, Households, Items, PlaceIndex, SimWorld,
+};
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+/// Schlüssel von `leergut_neu` für alles, was nicht draußen entsteht.
+pub const INDOORS: &str = "innen";
+
+/// Was mit Leergut geschah (`leergut_verbleib`, Stück).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct EmptiesFates {
+    /// In einen Automaten zurückgegeben.
+    pub returned: u64,
+    /// Neu entstanden und dann im Mülleimer, daneben, liegen gelassen oder
+    /// behalten.
+    pub binned: u64,
+    pub beside: u64,
+    pub left: u64,
+    pub kept: u64,
+    /// Von der Stadtreinigung mitgenommen, lose oder aus dem Mülleimer.
+    pub cleared: u64,
+}
+
+/// Pfand und Leergut eines Spieltags.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct DepositMetrics {
+    /// Verkaufte Getränke mit Pfand je Ware, an der Kasse
+    /// (`getraenke_bewohner`) und an Laufkundschaft
+    /// (`getraenke_laufkundschaft`).
+    pub resident_drinks: BTreeMap<String, u64>,
+    pub walk_in_drinks: BTreeMap<String, u64>,
+    /// Neues Leergut mit Pfand je Außenzone, sonst [`INDOORS`]
+    /// (`leergut_neu`).
+    pub new_empties: BTreeMap<String, u64>,
+    pub fates: EmptiesFates,
+    /// Ausgezahltes Pfand je Haushalt (`pfand_ausgezahlt_cent`).
+    pub paid_out: BTreeMap<String, Money>,
+    /// Je Betrieb mit Pfandware im Sortiment.
+    pub businesses: BTreeMap<String, BusinessDeposit>,
+}
+
+/// Pfand eines Betriebs an einem Spieltag.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct BusinessDeposit {
+    /// Vom Großhandel erstattet (`pfand_erstattet_cent`).
+    pub refunded: Money,
+    /// Alle Pfandflüsse des Betriebs: eingenommen und erstattet minus an den
+    /// Großhandel und an Haushalte gezahlt (`pfand_saldo_cent`).
+    pub balance: Money,
+    /// Minuten mit vollem Automaten bei offenem Laden (`automat_voll_min`).
+    pub machine_full_minutes: u64,
+    /// Minuten mit offenem Kundenfenster (für „Neues Leergut“; im CSV steht
+    /// `geoeffnet_min`).
+    pub open_minutes: u64,
+}
+
+/// Leergut-Ereignisse je Spieltag.
+#[derive(Default)]
+pub(crate) struct EmptiesLog(BTreeMap<u64, Vec<EmptiesEvent>>);
+
+impl EmptiesLog {
+    pub(crate) fn extend(&mut self, events: Vec<EmptiesEvent>) {
+        for event in events {
+            self.0.entry(event.at.day()).or_default().push(event);
+        }
+    }
+}
+
+fn sells_deposit_goods(spec: &BusinessSpec, catalog: &GoodsCatalog) -> bool {
+    let mut offers = spec.def.assortment.iter();
+    offers.any(|o| unit_deposit(&catalog.goods, &o.good).is_positive())
+}
+
+impl DepositMetrics {
+    /// Misst am Ende des Spieltags `day` (0-basiert); `goods` und `businesses`
+    /// sind die Zähler des Vortags.
+    pub(crate) fn measure(
+        goods: &GoodsCounters,
+        businesses: &BTreeMap<AccountId, BusinessCounters>,
+        log: &mut EmptiesLog,
+        sim: &SimWorld,
+        day: u64,
+    ) -> Self {
+        let world = sim.world();
+        let catalog = world.resource::<GoodsCatalog>();
+        let deposit = |good: &str| unit_deposit(&catalog.goods, good).is_positive();
+        // Ein Getränk hinterlässt Leergut; ein leerer Kasten ist keins.
+        let drink = |good: &str| {
+            deposit(good) && catalog.goods.get(good).is_some_and(|g| g.remains.is_some())
+        };
+        let mut m = Self::default();
+        let now = world.resource::<Items>().counters();
+        for (key, n) in &now.sold {
+            let sold = n - goods.sold.get(key).copied().unwrap_or(0);
+            if sold > 0 && drink(&key.1) {
+                *m.resident_drinks.entry(key.1.clone()).or_default() += sold;
+            }
+        }
+        for (key, n) in &now.departed {
+            let (good, reason) = key;
+            if *reason == DepartReason::Disposal && deposit(good) && !drink(good) {
+                m.fates.cleared += n - goods.departed.get(key).copied().unwrap_or(0);
+            }
+        }
+        let states = &world.resource::<Businesses>().by_account;
+        let none = BusinessCounters::default();
+        for (account, spec) in &world.resource::<BusinessCatalog>().0 {
+            let now = states.get(account).map_or(&none, |s| &s.counters);
+            let then = businesses.get(account).unwrap_or(&none);
+            for (good, n) in &now.walk_in_units {
+                let sold = n - then.walk_in_units.get(good).copied().unwrap_or(0);
+                if sold > 0 && drink(good) {
+                    *m.walk_in_drinks.entry(good.clone()).or_default() += sold;
+                }
+            }
+            let (d, before) = (&now.deposit, &then.deposit);
+            let units = |c: &BusinessCounters| c.deposit.returned_units.values().sum::<u64>();
+            m.fates.returned += units(now) - units(then);
+            if !sells_deposit_goods(spec, catalog) {
+                continue;
+            }
+            let balance = |c: &BusinessCounters| {
+                let d = &c.deposit;
+                d.collected + d.refunded - d.paid - d.paid_out
+            };
+            let row = BusinessDeposit {
+                refunded: d.refunded - before.refunded,
+                balance: balance(now) - balance(then),
+                machine_full_minutes: d.full_minutes - before.full_minutes,
+                open_minutes: now.open_minutes - then.open_minutes,
+            };
+            m.businesses.insert(account_key(account), row);
+        }
+        for event in log.0.remove(&day).unwrap_or_default() {
+            m.count(sim, event.kind);
+        }
+        m
+    }
+
+    fn count(&mut self, sim: &SimWorld, event: EmptiesEventKind) {
+        let world = sim.world();
+        match event {
+            EmptiesEventKind::New { place, .. } => {
+                let meta = world.resource::<PlaceIndex>().meta(place);
+                let outdoor = meta.filter(|m| matches!(m.category, PlaceCategory::Outdoor(_)));
+                let zone = outdoor.map_or(INDOORS, |m| &m.key);
+                *self.new_empties.entry(zone.to_owned()).or_default() += 1;
+            }
+            EmptiesEventKind::Fate(fate) => {
+                let f = &mut self.fates;
+                *match fate {
+                    EmptiesFate::Bin => &mut f.binned,
+                    EmptiesFate::Beside => &mut f.beside,
+                    EmptiesFate::Left => &mut f.left,
+                    EmptiesFate::Kept => &mut f.kept,
+                } += 1;
+            }
+            EmptiesEventKind::PaidOut { household, amount } => {
+                let AccountId::Household(id) = household else {
+                    return;
+                };
+                let home = world.resource::<Households>().0.get(&id);
+                let key =
+                    home.map_or_else(|| id.to_string(), |h| format!("{}/{}", h.district, h.unit));
+                *self.paid_out.entry(key).or_default() += amount;
+            }
+        }
+    }
+
+    /// Neues Leergut des Tages, Kästen eingeschlossen.
+    pub fn new_total(&self) -> u64 {
+        self.new_empties.values().sum()
+    }
+
+    /// Hatte heute ein Betrieb mit Pfandware offen?
+    pub fn is_open_day(&self) -> bool {
+        self.businesses.values().any(|b| b.open_minutes > 0)
+    }
+
+    /// CSV-Zeilen als (Kennzahl, Schlüssel, Wert). Der Verbleib steht an jedem
+    /// Tag, die übrigen Ströme nur mit Werten, je Betrieb alles.
+    pub(crate) fn csv_rows(&self) -> Vec<(&'static str, &str, String)> {
+        let mut rows: Vec<(&'static str, &str, String)> = Vec::new();
+        for (metric, per_key) in [
+            ("getraenke_bewohner", &self.resident_drinks),
+            ("getraenke_laufkundschaft", &self.walk_in_drinks),
+            ("leergut_neu", &self.new_empties),
+        ] {
+            rows.extend(per_key.iter().map(|(k, n)| (metric, &**k, n.to_string())));
+        }
+        let f = &self.fates;
+        for (key, n) in [
+            ("zurueckgegeben", f.returned),
+            ("muelleimer", f.binned),
+            ("daneben", f.beside),
+            ("liegen_gelassen", f.left),
+            ("behalten", f.kept),
+            ("geraeumt", f.cleared),
+        ] {
+            rows.push(("leergut_verbleib", key, n.to_string()));
+        }
+        for (household, sum) in &self.paid_out {
+            rows.push(("pfand_ausgezahlt_cent", household, sum.cents().to_string()));
+        }
+        for (business, b) in &self.businesses {
+            for (metric, n) in [
+                ("pfand_erstattet_cent", b.refunded.cents()),
+                ("pfand_saldo_cent", b.balance.cents()),
+            ] {
+                rows.push((metric, business, n.to_string()));
+            }
+            let full = b.machine_full_minutes.to_string();
+            rows.push(("automat_voll_min", business, full));
+        }
+        rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use city_core::{HouseholdId, PlaceId, SimTime};
+    use city_sim::goods::empties::Buyer;
+    use std::path::Path;
+
+    fn mini() -> SimWorld {
+        let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let registry = city_content::Registry::load_dir(content).unwrap();
+        let mut sim = SimWorld::new(1, &registry);
+        sim.populate_district(&registry, "mini").unwrap();
+        sim
+    }
+
+    /// Ereignisse zählen zu ihrem Tag, mit Zone, Verbleib und Haushalt; die
+    /// Zeilen im CSV nennen dasselbe.
+    #[test]
+    fn events_become_rows() {
+        let sim = mini();
+        let place = |key: &str| -> PlaceId {
+            let places = sim.world().resource::<PlaceIndex>();
+            places.place_id(key).unwrap()
+        };
+        let new = |key: &str, buyer| EmptiesEventKind::New {
+            good: "beer_empty".into(),
+            place: place(key),
+            buyer,
+        };
+        let households = &sim.world().resource::<Households>().0;
+        let (&id, home) = households.iter().next().unwrap();
+        let kinds = [
+            new("sidewalk_a", Buyer::WalkIn),
+            EmptiesEventKind::Fate(EmptiesFate::Left),
+            new("sidewalk_a", Buyer::Resident),
+            EmptiesEventKind::Fate(EmptiesFate::Kept),
+            new("kiosk_shop", Buyer::Resident),
+            EmptiesEventKind::Fate(EmptiesFate::Bin),
+            EmptiesEventKind::PaidOut {
+                household: AccountId::Household(id),
+                amount: Money(8),
+            },
+        ];
+        let mut log = EmptiesLog::default();
+        let at = SimTime::at(0, 12, 0);
+        log.extend(kinds.map(|kind| EmptiesEvent { at, kind }).into());
+        // Der nächste Tag zählt für sich.
+        let kind = EmptiesEventKind::Fate(EmptiesFate::Beside);
+        let at = SimTime::at(1, 0, 0);
+        log.extend(vec![EmptiesEvent { at, kind }]);
+        let goods = sim.world().resource::<Items>().counters().clone();
+        let mut measure =
+            |day| DepositMetrics::measure(&goods, &BTreeMap::new(), &mut log, &sim, day);
+
+        let first = measure(0);
+        assert_eq!(first.new_total(), 3);
+        assert!(!first.is_open_day());
+        let home = format!("{}/{}", home.district, home.unit);
+        let rows = first.csv_rows();
+        for row in [
+            ("leergut_neu", "sidewalk_a", "2"),
+            ("leergut_neu", INDOORS, "1"),
+            ("leergut_verbleib", "liegen_gelassen", "1"),
+            ("leergut_verbleib", "behalten", "1"),
+            ("leergut_verbleib", "muelleimer", "1"),
+            ("leergut_verbleib", "daneben", "0"),
+            ("pfand_ausgezahlt_cent", &home, "8"),
+            ("pfand_saldo_cent", "mini/kiosk", "0"),
+            ("automat_voll_min", "mini/kiosk", "0"),
+        ] {
+            let (metric, key, value) = row;
+            let hit = |r: &&(&str, &str, String)| (r.0, r.1, &*r.2) == (metric, key, value);
+            assert!(rows.iter().any(|r| hit(&r)), "{row:?}: {rows:?}");
+        }
+        assert!(rows.iter().all(|r| r.1 != "mini/bakery"));
+
+        let second = measure(1);
+        assert_eq!((second.new_total(), second.fates.beside), (0, 1));
+        // Ein Haushalt, den es nicht mehr gibt, steht mit seiner ID da.
+        let gone = HouseholdId(999);
+        let mut m = DepositMetrics::default();
+        let household = AccountId::Household(gone);
+        let amount = Money(25);
+        m.count(&sim, EmptiesEventKind::PaidOut { household, amount });
+        assert_eq!(m.paid_out, BTreeMap::from([(gone.to_string(), amount)]));
+    }
+}

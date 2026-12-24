@@ -63,8 +63,8 @@ pub use scenario::{
     Expectation, HouseholdOverride, ObjectOverride, ScenarioDef, ScenarioIntent, resolve_intents,
 };
 pub use tasks::{
-    BINDING_PREFIX, BindingSource, CompensationDef, HouseholdKind, StepDef, TaskCondition, TaskDef,
-    TasksFile, WaitCondition, binding_name,
+    BINDING_PREFIX, BindingSource, CompensationDef, EMPTIES_CHOICE, HouseholdKind, StepDef,
+    TaskCondition, TaskDef, TasksFile, WaitCondition, binding_name,
 };
 pub use validator::district_scope;
 pub use validator::{

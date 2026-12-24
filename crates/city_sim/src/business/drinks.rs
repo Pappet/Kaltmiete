@@ -11,6 +11,7 @@ use crate::ai::PlaceIndex;
 use crate::determinism::{CRATE_STREAM, DRINKS_STREAM, business_rng};
 use crate::economy::{AccountId, BookingPurpose, Bookings, Ledger, Party};
 use crate::goods::carry::{container_load, container_volume, remains_change};
+use crate::goods::empties::{Buyer, EmptiesEventKind, EmptiesEvents, EmptiesFate};
 use crate::goods::{
     DepartReason, GoodsCatalog, ItemChange, ItemLocation, ItemRules, ItemStatus, Items, loose,
 };
@@ -199,6 +200,8 @@ struct Sale {
     price: Money,
     deposit: Money,
     displays: BTreeSet<ObjectId>,
+    /// Neues Leergut: Ware, Raum und Verbleib.
+    empties: Vec<(String, PlaceId, EmptiesFate)>,
 }
 
 impl Sale {
@@ -208,6 +211,15 @@ impl Sale {
         self.price += catalog.goods[good].price;
         self.deposit += catalog.unit_deposit(good);
         self.displays.insert(display);
+    }
+
+    /// Merkt neues Leergut `good` in `room` an `at` für den Report.
+    fn leave(&mut self, good: &str, room: PlaceId, at: &ItemLocation) {
+        let fate = match at {
+            ItemLocation::InObject { .. } => EmptiesFate::Bin,
+            _ => EmptiesFate::Left,
+        };
+        self.empties.push((good.to_owned(), room, fate));
     }
 
     fn depart(&mut self, item: ItemId) {
@@ -250,14 +262,18 @@ fn plan(
             let left = spot
                 .filter(|_| here)
                 .zip(rest)
-                .and_then(|((room, pose), rest)| litter.place(world, room, rest, pose, now))
-                .and_then(|at| remains_change(good, None, at, catalog));
-            match left {
-                Some(rest) => {
-                    sale.changes.push(ItemChange::Consume { item, qty: 1 });
-                    sale.changes.push(rest);
-                }
-                None => sale.depart(item),
+                .and_then(|((room, pose), rest)| {
+                    let at = litter.place(world, room, rest, pose, now)?;
+                    Some((room, rest, at))
+                });
+            if let Some((room, rest, at)) = left
+                && let Some(create) = remains_change(good, None, at, catalog)
+            {
+                sale.changes.push(ItemChange::Consume { item, qty: 1 });
+                sale.changes.push(create);
+                sale.leave(rest, room, &at);
+            } else {
+                sale.depart(item);
             }
         }
     }
@@ -271,16 +287,18 @@ fn plan(
         {
             sale.sell(catalog, good, display);
             let at = draw_spot(&mut rng, &spots, margin)
-                .and_then(|(room, pose)| litter.place(world, room, good, pose, now));
-            match at {
-                Some(to) => sale.changes.push(ItemChange::Move {
+                .and_then(|(room, pose)| Some((room, litter.place(world, room, good, pose, now)?)));
+            if let Some((room, to)) = at {
+                sale.leave(good, room, &to);
+                sale.changes.push(ItemChange::Move {
                     item,
                     qty: 1,
                     to,
                     owner: None,
                     status: ItemStatus::Owned,
-                }),
-                None => sale.depart(item),
+                });
+            } else {
+                sale.depart(item);
             }
         }
     }
@@ -372,6 +390,12 @@ fn apply(world: &mut World, account: &AccountId, sale: Sale, now: SimTime) {
         }
         c.walk_in_revenue += paid[0];
         c.deposit.collected += paid[1];
+    }
+    let mut events = world.resource_mut::<EmptiesEvents>();
+    for (good, place, fate) in sale.empties {
+        let buyer = Buyer::WalkIn;
+        events.push(now, EmptiesEventKind::New { good, place, buyer });
+        events.push(now, EmptiesEventKind::Fate(fate));
     }
     for object in sale.displays {
         crate::queues::touch_object(world, object);

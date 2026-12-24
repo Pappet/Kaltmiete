@@ -91,7 +91,7 @@ fn table() -> Vec<Entry> {
         Omitted {
             ai::DecisionLog, ai::DecisionLogging,
             execution::TaskEvents, economy::Bookings, maintenance::MaintenanceEvents,
-            rent::RentEvents,
+            rent::RentEvents, goods::empties::EmptiesEvents,
             player::PlayerEvents, nav::NavStats, nav::lod::LodStats,
             // Nur innerhalb eines Ticks gefüllt
             scheduler::DueAgents,

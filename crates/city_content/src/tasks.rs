@@ -180,7 +180,8 @@ pub enum StepDef {
 
 /// Regel für das Leergut nach dem Trinken. Ihre letzte Alternative ist ein
 /// `GoTo`: Die Flasche ist da schon bezahlt, eine Wahl muss immer gelingen.
-const EMPTIES_CHOICE: &str = "empties";
+/// Reihenfolge der Alternativen: Mülleimer, daneben, liegen lassen, behalten.
+pub const EMPTIES_CHOICE: &str = "empties";
 
 impl StepDef {
     /// Kurzname der Schrittart (für Meldungen und Ereignisse).

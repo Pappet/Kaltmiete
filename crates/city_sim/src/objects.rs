@@ -897,6 +897,7 @@ fn record_goods(
             amount: plan.price,
         });
     }
+    note_empties(world, agent_entity, &plan);
     // Haushaltsaufgabe erledigt, wenn gebucht wurde (Issue #52).
     crate::household::on_settled(world, agent_id, agent_entity, &plan);
     if events.is_empty() {
@@ -911,6 +912,36 @@ fn record_goods(
         }
     }
     outcome
+}
+
+/// Meldet dem Report neues Leergut mit Pfand und ausgezahltes Pfand (Issue #79).
+fn note_empties(world: &mut World, agent_entity: Entity, plan: &goods::GoodsPlan) {
+    use goods::empties::{Buyer, EmptiesEventKind, EmptiesEvents};
+    let catalog = world.resource::<goods::GoodsCatalog>();
+    let here = world.get::<crate::ai::Location>(agent_entity);
+    let rests = plan.changes.iter().filter_map(|change| match change {
+        goods::ItemChange::Create {
+            good,
+            reason: goods::CreateReason::Remains,
+            ..
+        } if catalog.unit_deposit(good).is_positive() => Some(EmptiesEventKind::New {
+            good: good.clone(),
+            place: here?.place,
+            buyer: Buyer::Resident,
+        }),
+        _ => None,
+    });
+    let payout = plan.payout.as_ref().filter(|p| p.2.is_positive());
+    let paid = payout.map(|(_, household, amount)| EmptiesEventKind::PaidOut {
+        household: household.clone(),
+        amount: *amount,
+    });
+    let kinds: Vec<EmptiesEventKind> = rests.chain(paid).collect();
+    let now = world.resource::<Clock>().now;
+    let mut events = world.resource_mut::<EmptiesEvents>();
+    for kind in kinds {
+        events.push(now, kind);
+    }
 }
 
 /// Beendet eine laufende Interaktion vorzeitig (Abbruch des Tasks, z. B.

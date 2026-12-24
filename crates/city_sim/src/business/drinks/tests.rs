@@ -114,6 +114,7 @@ fn an_hour_sells_a_fixed_count() {
     sim.run_until(nine, true);
     let (units, sold) = (counters(&sim).walk_in_units.clone(), booked(&sim).len());
     let before = (counters(&sim).clone(), loose(&sim).len());
+    sim.drain_empties_events();
     sim.step();
     let c = counters(&sim);
     let hour = [("beer", 3), ("lemonade", 2), ("water", 2)];
@@ -143,6 +144,16 @@ fn an_hour_sells_a_fixed_count() {
     let all: u64 = hour.iter().map(|(good, _)| c.walk_in_units[*good]).sum();
     assert_eq!(left.len() as u64 + gone, all);
     assert!(left.len() > before.1 && gone > 0);
+    // Je neuer Flasche zwei Ereignisse für den Report.
+    let events = sim.drain_empties_events();
+    let news = events.iter().filter(|e| {
+        assert_eq!(e.at, nine);
+        matches!(&e.kind, EmptiesEventKind::New { buyer, .. } if *buyer == Buyer::WalkIn)
+    });
+    let lying = EmptiesEventKind::Fate(EmptiesFate::Left);
+    let fates = events.iter().filter(|e| e.kind == lying);
+    let new = left.len() - before.1;
+    assert_eq!((news.count(), fates.count()), (new, new));
     for (_, item) in &left {
         assert_eq!((item.owner.as_ref(), item.qty), (None, 1));
         assert!(item.good.ends_with("_empty"), "{}", item.good);

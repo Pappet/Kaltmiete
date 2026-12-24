@@ -16,6 +16,7 @@ use crate::economy::{
 };
 use crate::events::{Calls, Inbox, Interrupted};
 use crate::execution::{CurrentTask, PlaceLocks, TaskEvent, TaskEvents, advance_tasks};
+use crate::goods::empties::{EmptiesEvent, EmptiesEvents};
 use crate::goods::{CarryCapacity, GoodsCatalog, GoodsRules, ItemRules, Items};
 use crate::intents::{IntentError, IntentQueue, SimInputs, apply_intents};
 use crate::joint::{Joints, QueueRules};
@@ -129,6 +130,7 @@ impl SimWorld {
         world.insert_resource(crate::business::Businesses::default());
         world.insert_resource(crate::business::BusinessSchedule::default());
         world.insert_resource(TaskEvents::default());
+        world.insert_resource(EmptiesEvents::default());
         world.insert_resource(crate::player::PlayerEvents::default());
         world.insert_resource(Reservations::default());
         world.insert_resource(crate::goods::ItemClaims::default());
@@ -521,6 +523,12 @@ impl SimWorld {
     /// (Monitor, Report). Ändert den Zustands-Hash nicht.
     pub fn drain_task_events(&mut self) -> Vec<TaskEvent> {
         self.world.resource_mut::<TaskEvents>().drain()
+    }
+
+    /// Entnimmt alle gepufferten Leergut-Ereignisse (Report). Ändert den
+    /// Zustands-Hash nicht.
+    pub fn drain_empties_events(&mut self) -> Vec<EmptiesEvent> {
+        self.world.resource_mut::<EmptiesEvents>().drain()
     }
 
     /// Kontenbuch mit Kontoständen und Außenwelt-Summen (Zustand).

@@ -43,6 +43,8 @@
 //! „Reparaturzeit“ prüft je Tag die an diesem Tag behobenen gemeldeten
 //! Defekte und am Laufende die noch offenen (9.2).
 //!
+//! Kennzahlen zu Pfand und Leergut (Issue #79) stehen in [`deposit_report`].
+//!
 //! Miet-Kennzahlen (Issue #55) lesen am Ende jedes Tages die gehashten
 //! Verträge (`Contracts`), nie die Mietereignisse: Ströme sind
 //! Tagesdifferenzen der Summen je Vertrag und der Zähler, Räumungen und
@@ -78,6 +80,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+pub mod deposit_report;
 mod items_report;
 pub mod perf;
 #[cfg(feature = "profile")]
@@ -85,6 +88,7 @@ pub mod profile;
 pub mod replay;
 pub mod save;
 
+pub use deposit_report::DepositMetrics;
 pub use items_report::LooseMetrics;
 
 /// Messraster für Bedürfnisse und steckende Agenten.
@@ -142,6 +146,8 @@ pub struct DayMetrics {
     pub lod: LodMetrics,
     /// Mietverträge (Issue #55).
     pub rent: RentMetrics,
+    /// Pfand und Leergut (Issue #79).
+    pub deposit: DepositMetrics,
 }
 
 /// Miete eines Spieltags (Issue #55). Ströme sind Tagesdifferenzen, Bestände
@@ -708,6 +714,9 @@ impl Report {
             for (metric, key, n) in g.loose.csv_rows() {
                 row(d.day, metric, key, n.to_string());
             }
+            for (metric, key, value) in d.deposit.csv_rows() {
+                row(d.day, metric, key, value);
+            }
             // Betriebe (Issue #51): nur Konten mit Betriebsdefinition.
             for (business, b) in &d.businesses {
                 row(
@@ -1214,6 +1223,8 @@ pub(crate) fn run_with_hook(
     let mut rent_days: Vec<RentMetrics> = Vec::new();
     let mut rent_before = sim.contracts().clone();
     let rent_on_time = config.expectations.contains(&Expectation::RentOnTime);
+    let mut deposit_days: Vec<DepositMetrics> = Vec::new();
+    let mut empties = deposit_report::EmptiesLog::default();
     let mut lod_days: Vec<LodMetrics> = Vec::new();
     let mut lod_before = (sim.lod_stats(), sim.nav_stats());
 
@@ -1252,6 +1263,7 @@ pub(crate) fn run_with_hook(
                 *shelter_with_home.entry(ev.at.day()).or_default() += 1;
             }
         }
+        empties.extend(sim.drain_empties_events());
         // Messung zum Ende des Abschnitts; sie zählt zum Tag davor.
         let day = SimTime::from_ticks(now.ticks() - 1).day();
         let climate = sim.room_climate();
@@ -1367,6 +1379,13 @@ pub(crate) fn run_with_hook(
                     violations.push(Violation { at: now, ..v });
                 }
             }
+            deposit_days.push(DepositMetrics::measure(
+                &goods_before,
+                &business_before,
+                &mut empties,
+                &sim,
+                day - 1,
+            ));
             goods_before = sim.world().resource::<Items>().counters().clone();
             household_days.push(household_metrics(
                 registry,
@@ -1501,6 +1520,7 @@ pub(crate) fn run_with_hook(
             impatience: wait_stats.impatience.get(&day).copied().unwrap_or(0),
             interruptions: wait_stats.interruptions.remove(&day).unwrap_or_default(),
             money: money_days.get(day as usize).cloned().unwrap_or_default(),
+            deposit: deposit_days.get(day as usize).cloned().unwrap_or_default(),
             goods: goods_days.get(day as usize).cloned().unwrap_or_default(),
             household: HouseholdMetrics {
                 shelter_with_home: shelter_with_home.get(&day).copied().unwrap_or(0),
