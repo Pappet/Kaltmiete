@@ -112,7 +112,8 @@ pub(super) fn score_loose_items(
 }
 
 /// Schätzt einen Schritt am Gegenstand `item`, beim Einlegen in den Behälter
-/// `into` oder einen passenden in dessen Einheit, mit demselben Plan wie Start und Abschluss gegen die erwartete Tasche.
+/// `into` oder einen passenden in dessen Einheit, mit demselben Plan wie Start
+/// und Abschluss gegen die erwartete Tasche.
 /// Liefert, was danach vom Gegenstand da ist (Ziel von `bind`): seine ID oder
 /// [`ItemId::ESTIMATED`], wenn erst der Abschluss sie vergibt.
 #[allow(clippy::too_many_arguments)]
