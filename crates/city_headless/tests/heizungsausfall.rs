@@ -385,8 +385,8 @@ fn heating_failure_leads_to_colds_sick_notes_and_lost_wages() {
             !control.coldest.iter().any(|c| c.1 < COLD),
             "{ctx}: Wohnung kalt ohne Ausfall"
         );
-        let colds = illnesses(&control.status);
-        assert!(colds.is_empty(), "{ctx}: Kontrolllauf: {colds:?}");
+        let unexpected = illnesses(&control.status);
+        assert!(unexpected.is_empty(), "{ctx}: Kontrolllauf: {unexpected:?}");
 
         // Alle Erwartungen halten, die Geld-Erhaltung eingeschlossen. Gleicher Hash
         // heißt: Der Report misst denselben Lauf.
