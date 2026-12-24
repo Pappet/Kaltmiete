@@ -42,10 +42,15 @@
 //! Handwerkers kommt aus den Task-Ereignissen. Die Erwartung
 //! „Reparaturzeit“ prüft je Tag die an diesem Tag behobenen gemeldeten
 //! Defekte und am Laufende die noch offenen (9.2).
+//!
+//! Miet-Kennzahlen (Issue #55) lesen am Ende jedes Tages die gehashten
+//! Verträge (`Contracts`), nie die Mietereignisse: Ströme sind
+//! Tagesdifferenzen der Summen je Vertrag und der Zähler, Räumungen und
+//! Auflösungen zählen aus den beendeten Verträgen.
 
 use city_content::{
-    AccessRule, Expectation, HouseholdKind, PlayerStartDef, Registry, ScenarioDef, ScenarioIntent,
-    Supply, resolve_intents,
+    AccessRule, Expectation, HouseholdKind, Occupancy, PlayerStartDef, Registry, ScenarioDef,
+    ScenarioIntent, Supply, UnitKind, resolve_intents,
 };
 use city_core::{AgentId, FlowCategory, HouseholdId, Money, ObjectId, PlaceId, SimTime, Weekday};
 use city_nav::NavBackend;
@@ -56,15 +61,16 @@ use city_sim::climate::outside_temperature;
 use city_sim::components::PlayerControlled;
 use city_sim::craft::{CRAFT_JOB_TASK, CraftJobs, JobStatus, STANDBY_TAG};
 use city_sim::day_plan::generate_day_plan;
+use city_sim::economy::CITY_OWNER;
 use city_sim::household::{ChoreCounters, HouseholdChores, pantry_stock};
-use city_sim::maintenance::{Defect, DefectCounters, Defects, WearCatalog};
+use city_sim::maintenance::{Defect, DefectCounters, Defects, UnitKey, WearCatalog};
 use city_sim::objects::ObjectState;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
-    AbortReason, AccountId, BenefitStats, BlockHardness, BlockKind, CurrentTask, DayPlans,
-    GoodsCounters, Households, ItemLocation, ItemStatus, Items, KnownPlaces, Ledger, LodStats,
-    NavStats, ObjectIndex, PlaceIndex, ReturnCause, Role, SimWorld, SmartObject, StuckKind,
-    TaskEvent, TaskEventKind,
+    AbortReason, AccountId, BenefitStats, BlockHardness, BlockKind, Contract, ContractStats,
+    Contracts, CurrentTask, DayPlans, EndCause, GoodsCounters, Households, ItemLocation,
+    ItemStatus, Items, KnownPlaces, Ledger, LodStats, NavStats, ObjectIndex, PlaceIndex,
+    ReturnCause, Role, SimWorld, SmartObject, StuckKind, TaskEvent, TaskEventKind,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -129,6 +135,51 @@ pub struct DayMetrics {
     pub maintenance: MaintenanceMetrics,
     /// Agenten in LOD 0 (Issue #120); ohne Fokus alles 0.
     pub lod: LodMetrics,
+    /// Mietverträge (Issue #55).
+    pub rent: RentMetrics,
+}
+
+/// Miete eines Spieltags (Issue #55). Ströme sind Tagesdifferenzen, Bestände
+/// gelten am Tagesende. Schlüssel der Wohnungen ist `<viertel>/<wohnung>`, der
+/// Eigentümer `<viertel>/<eigentümer>`. Der Spieler hat keinen Mietvertrag und
+/// kommt nicht vor.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct RentMetrics {
+    /// Belastungen des Tages (`miete_faellig`), davon voll (`miete_puenktlich`)
+    /// und nicht voll gezahlt (`miete_verspaetet`).
+    pub charges: u64,
+    pub on_time: u64,
+    pub late: u64,
+    /// Aus Haushaltskassen gezahlt, pünktlich und nachgezahlt
+    /// (`miete_gezahlt`).
+    pub paid: Money,
+    /// Rückstand (`rueckstand`) und Mahnstufe 0–3 (`mahnstufe`) jedes laufenden
+    /// Vertrags.
+    pub arrears: BTreeMap<String, Money>,
+    pub dunning: BTreeMap<String, u64>,
+    /// `mahnungen`, `zweite_mahnungen`, `kuendigungen` (des Vermieters).
+    pub reminders: u64,
+    pub second_reminders: u64,
+    pub terminations: u64,
+    /// Vertragsenden des Tages nach Grund (`raeumungen`, `aufloesungen`).
+    pub evictions: u64,
+    pub dissolutions: u64,
+    /// `saeumnisgebuehren` und `forderungsausfall` (abgeschriebener Rückstand).
+    pub fees: Money,
+    pub written_off: Money,
+    /// Je Eigentümer: gezahlte Bruttomiete ohne verrechnete Kaution
+    /// (`miete_brutto`) und an den Versorger abgeführte Nebenkosten
+    /// (`nebenkosten`), nur mit Werten.
+    pub gross_by_owner: BTreeMap<String, Money>,
+    pub utilities_by_owner: BTreeMap<String, Money>,
+    /// Vermietbare Wohnungen ohne laufenden Vertrag (`leerstand`), siehe
+    /// [`lettable_units`].
+    pub vacant: u64,
+    /// Summe der Kautionskonten (`kaution`).
+    pub deposits: Money,
+    /// Haushalte mit Wohnkostenanteil am Zahltag dieses Tages
+    /// (`wohnkostenanteil_bezieher`).
+    pub housing_recipients: u64,
 }
 
 /// LOD-Zuweisung eines Spieltags (Issue #120).
@@ -768,6 +819,52 @@ impl Report {
                     row(d.day, metric, "", value.to_string());
                 }
             }
+            // Miete (Issue #55): angehängt; je Eigentümer nur mit Werten.
+            let r = &d.rent;
+            let cents = |amount: Money| amount.cents().to_string();
+            for (metric, value) in [
+                ("miete_faellig", r.charges.to_string()),
+                ("miete_puenktlich", r.on_time.to_string()),
+                ("miete_verspaetet", r.late.to_string()),
+                ("miete_gezahlt", cents(r.paid)),
+            ] {
+                row(d.day, metric, "", value);
+            }
+            for (unit, &arrears) in &r.arrears {
+                row(d.day, "rueckstand", unit, cents(arrears));
+            }
+            for (unit, stage) in &r.dunning {
+                row(d.day, "mahnstufe", unit, stage.to_string());
+            }
+            for (metric, value) in [
+                ("mahnungen", r.reminders.to_string()),
+                ("zweite_mahnungen", r.second_reminders.to_string()),
+                ("kuendigungen", r.terminations.to_string()),
+                ("raeumungen", r.evictions.to_string()),
+                ("aufloesungen", r.dissolutions.to_string()),
+                ("saeumnisgebuehren", cents(r.fees)),
+                ("forderungsausfall", cents(r.written_off)),
+            ] {
+                row(d.day, metric, "", value);
+            }
+            for (metric, by_owner) in [
+                ("miete_brutto", &r.gross_by_owner),
+                ("nebenkosten", &r.utilities_by_owner),
+            ] {
+                for (owner, &amount) in by_owner {
+                    row(d.day, metric, owner, cents(amount));
+                }
+            }
+            for (metric, value) in [
+                ("leerstand", r.vacant.to_string()),
+                ("kaution", cents(r.deposits)),
+                (
+                    "wohnkostenanteil_bezieher",
+                    r.housing_recipients.to_string(),
+                ),
+            ] {
+                row(d.day, metric, "", value);
+            }
         }
         for v in &self.violations {
             let key = v.agent.clone().unwrap_or_default().replace(',', ";");
@@ -1098,6 +1195,9 @@ pub(crate) fn run_with_hook(
         })
         .collect();
     let mut repair_checked = sim.now();
+    let lettable = lettable_units(registry, &config.districts);
+    let mut rent_days: Vec<RentMetrics> = Vec::new();
+    let mut rent_before = sim.contracts().clone();
     let mut lod_days: Vec<LodMetrics> = Vec::new();
     let mut lod_before = (sim.lod_stats(), sim.nav_stats());
 
@@ -1268,6 +1368,8 @@ pub(crate) fn run_with_hook(
             }
             repair_checked = now;
             maintenance_days.push(maintenance);
+            rent_days.push(rent_metrics(&rent_before, &sim, &lettable, day - 1));
+            rent_before = sim.contracts().clone();
             let lod_now = (sim.lod_stats(), sim.nav_stats());
             lod_days.push(LodMetrics::since(&lod_before, &lod_now));
             for &min in &min_walks {
@@ -1302,6 +1404,8 @@ pub(crate) fn run_with_hook(
     }
 
     let mut days = Vec::new();
+    // Kennzahlen je Kopf und je Rolle teilen durch den Stand vom Start, auch
+    // nach einem Auszug.
     let residents_n = residents.len().max(1) as f64;
     let mut role_counts: BTreeMap<String, usize> = BTreeMap::new();
     for r in residents.values() {
@@ -1411,6 +1515,7 @@ pub(crate) fn run_with_hook(
                     .collect(),
             },
             lod: lod_days.get(day as usize).copied().unwrap_or_default(),
+            rent: rent_days.get(day as usize).cloned().unwrap_or_default(),
         });
     }
 
@@ -1641,6 +1746,86 @@ fn goods_metrics(before: &GoodsCounters, sim: &SimWorld) -> GoodsMetrics {
     }
     m.ownerless = items.ownerless_count() as u64;
     m.unpaid_without_task = city_sim::goods::unpaid_without_task(world) as u64;
+    m
+}
+
+/// Wohnungen, die ein privater Eigentümer vermietet: ohne die Spielerwohnung und
+/// ohne Gebäude der Stadt.
+fn lettable_units(registry: &Registry, districts: &[String]) -> Vec<UnitKey> {
+    let mut units = Vec::new();
+    for def in districts.iter().filter_map(|d| registry.district(d)) {
+        let private = def.buildings.iter().filter(|b| b.owner != CITY_OWNER);
+        let flats = private.flat_map(|b| &b.units).filter(|u| {
+            u.kind == UnitKind::Apartment && !matches!(u.occupancy, Some(Occupancy::Player))
+        });
+        units.extend(flats.map(|u| UnitKey(format!("{}/{}", def.id, u.id))));
+    }
+    units
+}
+
+/// Alle Verträge, laufende und beendete, je mit den Summen, die sie in `before`
+/// hatten.
+fn contracts_since<'a>(
+    before: &'a Contracts,
+    now: &'a Contracts,
+) -> impl Iterator<Item = (&'a Contract, ContractStats)> {
+    now.active.values().chain(now.ended.values()).map(|c| {
+        let then = before.active.get(&c.id).or(before.ended.get(&c.id));
+        (c, then.map(|c| c.stats).unwrap_or_default())
+    })
+}
+
+/// Miet-Kennzahlen des Tages `day` (0-basiert) am Tagesende; `before` sind die
+/// Verträge am Ende des Vortags.
+fn rent_metrics(before: &Contracts, sim: &SimWorld, lettable: &[UnitKey], day: u64) -> RentMetrics {
+    let now = sim.contracts();
+    let (counters, then) = (&now.counters, &before.counters);
+    let vacant = lettable.iter().filter(|u| !now.by_unit.contains_key(u));
+    let deposits = sim.ledger().accounts();
+    let deposits = deposits.filter(|(id, _)| matches!(id, AccountId::RentDeposit(_)));
+    let recipients = &sim.world().resource::<BenefitStats>().housing;
+    let mut m = RentMetrics {
+        reminders: counters.reminders - then.reminders,
+        second_reminders: counters.second_reminders - then.second_reminders,
+        terminations: counters.terminations - then.terminations,
+        vacant: vacant.count() as u64,
+        deposits: deposits.map(|(_, account)| account.balance).sum(),
+        housing_recipients: recipients.get(&day).map_or(0, |r| r.len() as u64),
+        ..Default::default()
+    };
+    for (contract, then) in contracts_since(before, now) {
+        let stats = &contract.stats;
+        m.charges += u64::from(stats.charges - then.charges);
+        m.on_time += u64::from(stats.on_time - then.on_time);
+        m.late += u64::from(stats.late - then.late);
+        m.fees += stats.fees - then.fees;
+        m.written_off += stats.written_off - then.written_off;
+        let paid = stats.paid - then.paid;
+        m.paid += paid;
+        for (by_owner, amount) in [
+            (&mut m.gross_by_owner, paid),
+            (
+                &mut m.utilities_by_owner,
+                stats.utilities_paid - then.utilities_paid,
+            ),
+        ] {
+            if amount != Money::ZERO {
+                *by_owner.entry(payer_key(&contract.landlord)).or_default() += amount;
+            }
+        }
+        match contract.ended {
+            Some((at, cause)) if at.day() == day => match cause {
+                EndCause::Eviction => m.evictions += 1,
+                EndCause::Dissolved => m.dissolutions += 1,
+            },
+            Some(_) => {}
+            None => {
+                let unit = &contract.unit.0;
+                m.arrears.insert(unit.clone(), contract.arrears);
+                m.dunning.insert(unit.clone(), contract.dunning.level());
+            }
+        }
+    }
     m
 }
 
