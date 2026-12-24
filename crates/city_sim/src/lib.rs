@@ -26,6 +26,7 @@ pub mod access;
 pub mod ai;
 pub mod body;
 pub mod business;
+pub mod cleaning;
 pub mod climate;
 pub mod components;
 pub mod craft;

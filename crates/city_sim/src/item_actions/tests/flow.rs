@@ -662,8 +662,8 @@ fn item_reservation_in_hash() {
 }
 
 /// Das ausgelieferte Viertel mit je einem eigenen Gegenstand jedes Haushalts
-/// an drei Orten, an denen Bewohner vorbeikommen, und ebenso vielen
-/// herrenlosen.
+/// und ebenso vielen herrenlosen an drei Orten, an denen Bewohner
+/// vorbeikommen, und an der Haltestelle. Liefert die Zahl der Haushalte.
 fn littered_mini() -> (SimWorld, usize) {
     let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
     let reg = Registry::load_dir(content).unwrap();
@@ -671,7 +671,7 @@ fn littered_mini() -> (SimWorld, usize) {
     sim.populate_district(&reg, "mini").unwrap();
     let homes = &sim.world().resource::<Households>().0;
     let homes: Vec<HouseholdId> = homes.keys().copied().collect();
-    for key in ["kiosk_shop", "bakery_shop", "b_stairs_0"] {
+    for key in INDOORS.into_iter().chain([TRAM]) {
         let at = place(&sim, key);
         for id in &homes {
             let own = Some(AccountId::Household(*id));
@@ -679,17 +679,36 @@ fn littered_mini() -> (SimWorld, usize) {
             sim.place_loose_for_test("snack", None, at, SimTime(0));
         }
     }
-    (sim, 3 * homes.len())
+    (sim, homes.len())
 }
 
+const INDOORS: [&str; 3] = ["kiosk_shop", "bakery_shop", "b_stairs_0"];
+const TRAM: &str = "tram_stop";
+
 /// Sechs Tage `mini` mit losen Gegenständen: derselbe Zustand und dieselben
-/// Ereignisse mit und ohne Ereignissprung. Eigenes wird heimgeholt,
-/// Herrenloses bleibt liegen.
+/// Ereignisse mit und ohne Ereignissprung. Eigenes wird heimgeholt, bis die
+/// Räumfrist es an Tag 3 herrenlos macht. Die Stadtreinigung räumt nur
+/// draußen: an Tag 3 das Herrenlose, an Tag 4 den Rest.
 #[test]
 fn loose_items_fast_path_matches_full_run() {
-    let (mut fast, each) = littered_mini();
+    let (mut fast, homes) = littered_mini();
     let (mut full, _) = littered_mini();
+    let loose = |sim: &SimWorld, owned: bool, outdoors: bool| {
+        let items = sim.world().resource::<Items>();
+        let places = if outdoors { &[TRAM][..] } else { &INDOORS };
+        let loose = places
+            .iter()
+            .flat_map(|key| items.loose_in(place(sim, key)));
+        loose.filter(|(_, i)| i.owner.is_some() == owned).count()
+    };
+    let disposed = |sim: &SimWorld, good: &str| {
+        let key = (good.to_owned(), DepartReason::Disposal);
+        let departed = &sim.world().resource::<Items>().counters().departed;
+        departed.get(&key).copied().unwrap_or(0) as usize
+    };
     let mut picked_up = 0;
+    // Eigenes, das an Tag 3 herrenlos wurde, draußen.
+    let mut given_up_outdoors = 0;
     for day in 1..=6 {
         let target = SimTime::at(day, 0, 0);
         run_checked_by(&mut fast, target, check_reservations).unwrap();
@@ -701,16 +720,31 @@ fn loose_items_fast_path_matches_full_run() {
             .iter()
             .filter(|e| e.task_id == PICK_UP && e.kind == TaskEventKind::Finished)
             .count();
+        let count = |owned| [false, true].map(|outdoors| loose(&fast, owned, outdoors));
+        let (own, ownerless) = (count(true), count(false));
+        // `day` ist Mitternacht vor der Reinigung dieses Tages.
+        match day {
+            1..=3 => {
+                assert_eq!(own[0] + own[1], 4 * homes - picked_up, "bis {target}");
+                assert_eq!(ownerless, [3 * homes, homes], "bis {target}");
+            }
+            4 => {
+                given_up_outdoors = ownerless[1];
+                assert_eq!(own, [0, 0]);
+                assert_eq!(ownerless[0] + ownerless[1], 7 * homes - picked_up);
+                assert_eq!(disposed(&fast, "snack"), homes);
+                assert_eq!(disposed(&fast, "bread"), 0);
+            }
+            _ => {
+                assert_eq!((own, ownerless[1]), ([0, 0], 0));
+                assert_eq!(ownerless[0], 7 * homes - picked_up - given_up_outdoors);
+                assert_eq!(disposed(&fast, "snack"), homes);
+                assert_eq!(disposed(&fast, "bread"), given_up_outdoors);
+            }
+        }
     }
     assert!(picked_up > 0);
-    let items = fast.world().resource::<Items>();
-    let loose = |owned: bool| {
-        let is_loose = |i: &Item| matches!(i.location, ItemLocation::Loose { .. });
-        let all = items.iter().filter(|(_, i)| is_loose(i));
-        all.filter(|(_, i)| i.owner.is_some() == owned).count()
-    };
-    assert_eq!(loose(true), each - picked_up);
-    assert_eq!(loose(false), each);
+    assert!(given_up_outdoors > 0);
     assert_eq!(
         world_invariant_violations(fast.world()),
         Vec::<String>::new()

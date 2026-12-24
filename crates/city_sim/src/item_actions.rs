@@ -24,8 +24,8 @@ use crate::goods::{
     ItemChange, ItemLocation, ItemStatus, Items, task_items_in_world,
 };
 use crate::objects::{
-    ActiveInteraction, InteractionError, ObjectCatalog, ObjectIndex, ObjectsByPlace, SmartObject,
-    activate, check_agent_free, clamp_end, draw_duration_ticks,
+    ActiveInteraction, InteractionError, ObjectCatalog, ObjectIndex, ObjectsByPlace, activate,
+    check_agent_free, clamp_end, draw_duration_ticks,
 };
 use crate::reservations::{ReservationKey, Reservations};
 use crate::scheduler::AgentRng;
@@ -163,12 +163,7 @@ impl<'a> ItemSpot<'a> {
 
 /// Der Behälter `object`, wenn er an `place` steht und einer ist.
 fn container_at(world: &World, object: ObjectId, place: PlaceId) -> Option<ContainerView<'_>> {
-    let entity = *world.resource::<ObjectIndex>().0.get(&object)?;
-    let smart = world
-        .get::<SmartObject>(entity)
-        .filter(|o| o.place == place)?;
-    let types = &world.resource::<ObjectCatalog>().objects;
-    let def = types.get(&smart.type_id)?.container.as_ref()?;
+    let (_, def) = loose::container_of(world, object).filter(|(at, _)| *at == place)?;
     let catalog = world.resource::<GoodsCatalog>();
     let used = world
         .resource::<Items>()

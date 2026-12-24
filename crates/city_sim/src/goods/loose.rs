@@ -7,16 +7,14 @@
 use super::{DepartReason, Item, ItemChange, ItemLocation, ItemStatus, Items};
 use crate::ai::PlaceIndex;
 use crate::economy::AccountId;
+use crate::objects::{ObjectCatalog, ObjectIndex, SmartObject};
 use bevy_ecs::prelude::World;
-use city_content::{AccessRule, GRID_CELL_METERS, GridRect, ItemsBalance, PlaceMeta};
-use city_core::ItemId;
+use city_content::{AccessRule, ContainerDef, GRID_CELL_METERS, GridRect, ItemsBalance, PlaceMeta};
+use city_core::{ItemId, ObjectId, PlaceId};
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::Rng;
 #[cfg(any(test, feature = "test-hooks"))]
-use {
-    super::CreateReason,
-    city_core::{PlaceId, SimTime},
-};
+use {super::CreateReason, city_core::SimTime};
 
 /// Kantenlänge einer Rasterzelle in cm.
 const CELL_CM: i64 = (GRID_CELL_METERS * 100.0) as i64;
@@ -103,6 +101,33 @@ pub fn public_count(world: &World) -> u32 {
         .filter(|(room, _)| places.meta(*room).is_some_and(is_public))
         .map(|(_, count)| count as u32)
         .sum()
+}
+
+/// Ort und Beschreibung des Behälters `object`, wenn das Objekt einer ist.
+pub fn container_of(world: &World, object: ObjectId) -> Option<(PlaceId, &ContainerDef)> {
+    let entity = *world.resource::<ObjectIndex>().0.get(&object)?;
+    let smart = world.get::<SmartObject>(entity)?;
+    let types = &world.resource::<ObjectCatalog>().objects;
+    let def = types.get(&smart.type_id)?.container.as_ref()?;
+    Some((smart.place, def))
+}
+
+/// Herrenlose Posten, wo sie nicht hingehören: getragen oder in einem Objekt,
+/// das kein öffentlicher Behälter ist. Immer 0, solange Ware nur über die
+/// Interaktionen und die Räumung den Eigentümer verliert.
+pub fn ownerless_misplaced(world: &World) -> usize {
+    let misplaced = |location: &ItemLocation| match location {
+        ItemLocation::Loose { .. } => false,
+        ItemLocation::Carried { .. } => true,
+        ItemLocation::InObject { object } => {
+            container_of(world, *object).is_none_or(|(_, def)| !def.public)
+        }
+    };
+    world
+        .resource::<Items>()
+        .iter()
+        .filter(|(_, item)| item.owner.is_none() && misplaced(&item.location))
+        .count()
 }
 
 /// Ein Haushalt verlässt das Viertel: Was ihm lose gehört, wird überall

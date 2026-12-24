@@ -3,6 +3,7 @@
 //! Content.
 
 use super::*;
+use crate::cleaning::{CLEANING_TICK_OF_DAY, city_cleaning};
 use crate::economy::Ledger;
 use crate::goods::{CreateReason, DepartReason, world_invariant_violations};
 use crate::population::{Household, HouseholdMember, Households};
@@ -921,6 +922,24 @@ fn moving_out_disowns_loose_items() {
     town.assert_sound();
 }
 
+/// Herrenlos darf nur sein, was lose liegt oder in einem öffentlichen
+/// Behälter steckt.
+#[test]
+fn ownerless_belongs_on_the_floor_or_in_public_containers() {
+    let mut town = Town::new();
+    town.drop("can", None, STREET);
+    town.drop("can", None, LIVING);
+    town.create("empty", 1, None, in_object(BIN));
+    town.create("empty", 1, Some(household(1)), in_object(BOX));
+    town.give(1, "apple", 1, Bag);
+    assert_eq!(loose::ownerless_misplaced(town.sim.world()), 0);
+    town.create("empty", 1, None, in_object(BOX));
+    assert_eq!(loose::ownerless_misplaced(town.sim.world()), 1);
+    town.create("empty", 1, None, in_object(FRIDGE));
+    town.create("empty", 1, None, held(1, LeftHand));
+    assert_eq!(loose::ownerless_misplaced(town.sim.world()), 3);
+}
+
 // ---------------------------------------------------------------------------
 // Folgen
 // ---------------------------------------------------------------------------
@@ -932,6 +951,8 @@ enum Op {
     /// ganzen Viertel, Behälter.
     Act(usize, usize, usize, bool, usize),
     Leave(usize),
+    /// Zeit bis zum nächsten 04:00, dann die Stadtreinigung.
+    Clean,
 }
 
 fn arb_ops() -> impl Strategy<Value = Vec<Op>> {
@@ -947,6 +968,7 @@ fn arb_ops() -> impl Strategy<Value = Vec<Op>> {
         4 => (agent.clone(), 0usize..4).prop_map(|(a, p)| Op::Go(a, p)),
         24 => act.prop_map(|(a, i, n, far, c)| Op::Act(a, i, n, far, c)),
         1 => agent.prop_map(Op::Leave),
+        3 => Just(Op::Clean),
     ];
     prop::collection::vec(op, 20..80)
 }
@@ -968,6 +990,42 @@ fn stocked_town() -> Town {
     town
 }
 
+/// Reinigt und zählt Geräumtes und Aufgegebenes. Danach liegt nichts länger,
+/// als die Räumfrist erlaubt, und Privates ist unberührt.
+fn clean(town: &mut Town, seen: &mut BTreeMap<String, u32>) {
+    let now = town.sim.now();
+    let limits = town.sim.world().resource::<ItemRules>().0;
+    let deadline = u64::from(limits.clear_after_days) * SimTime::TICKS_PER_DAY;
+    let before = town.items().clone();
+    city_cleaning(town.sim.world_mut());
+    for (id, old) in before.iter() {
+        let new = town.items().get(id);
+        let expired = match old.location {
+            ItemLocation::Loose { room, since, .. } if room != town.places[LIVING] => {
+                since + deadline <= now
+            }
+            _ => false,
+        };
+        let disowned = Item {
+            owner: None,
+            ..old.clone()
+        };
+        let in_street = matches!(old.location,
+            ItemLocation::Loose { room, .. } if room == town.places[STREET]);
+        let (expected, case) = match (expired, old.owner.is_some()) {
+            (true, true) => (Some(&disowned), Some("Aufgegeben")),
+            (true, false) if in_street => (None, Some("Entsorgt")),
+            _ => (Some(old), None),
+        };
+        assert_eq!(new, expected, "{id}");
+        if let Some(case) = case {
+            *seen.entry(case.into()).or_default() += 1;
+        }
+    }
+    // Nichts Neues; über die Grenzen kommen diese Folgen nicht.
+    assert_eq!(town.items().last_id(), before.last_id());
+}
+
 /// Spielt die Folge und zählt, was vorkam. Nach jedem Schritt gilt: Jeder
 /// Gegenstand hat genau einen Ort, nichts geht verloren, und Abgelehntes
 /// ändert weder die Waren noch den Zustands-Hash.
@@ -975,9 +1033,16 @@ fn play(ops: &[Op], seen: &mut BTreeMap<String, u32>) {
     let mut town = stocked_town();
     town.assert_sound();
     let mut living = AGENTS.map(|a| a.0).to_vec();
-    for (tick, op) in ops.iter().enumerate() {
-        town.sim.world_mut().resource_mut::<Clock>().now = SimTime(tick as u64);
+    let mut now = SimTime(0);
+    for op in ops {
+        now = now + 1;
+        if matches!(op, Op::Clean) {
+            let day = now.day() + u64::from(now.tick_of_day() > CLEANING_TICK_OF_DAY);
+            now = SimTime::at(day, 4, 0);
+        }
+        town.sim.world_mut().resource_mut::<Clock>().now = now;
         match *op {
+            Op::Clean => clean(&mut town, seen),
             Op::Go(a, to) => {
                 if living.contains(&AGENTS[a].0) {
                     town.go(AGENTS[a].0, to);
@@ -1050,8 +1115,8 @@ fn play(ops: &[Op], seen: &mut BTreeMap<String, u32>) {
 proptest! {
     #![proptest_config(Config::with_cases(48))]
 
-    /// Abnahme #79: Jeder Gegenstand hat nach jeder Folge der sechs
-    /// Interaktionen und Wegzüge genau einen Ort, und keine Ware geht
+    /// Abnahme #79: Jeder Gegenstand hat nach jeder Folge aus den sechs
+    /// Interaktionen, Wegzug und Räumung genau einen Ort, und keine Ware geht
     /// verloren.
     #[test]
     fn every_item_has_one_place(ops in arb_ops()) {
@@ -1059,7 +1124,7 @@ proptest! {
     }
 }
 
-/// Die Folgen oben erreichen jede Interaktion, den Wegzug und die Grenzen;
+/// Die Folgen oben erreichen jede Interaktion, Wegzug, Räumung und Grenzen;
 /// sonst prüfte der Test wenig. Fester Zufall, damit das Ergebnis steht.
 #[test]
 fn sequences_reach_every_case() {
@@ -1076,6 +1141,8 @@ fn sequences_reach_every_case() {
         "ConditionFailed(ItemOwner",
         "ConditionFailed(CarryFree",
         "Wegzug",
+        "Aufgegeben",
+        "Entsorgt",
     ];
     let goods = [
         "NotLoose",
