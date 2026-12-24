@@ -1,5 +1,5 @@
-//! Viertel-Monitor – Simulation beobachten, verstehen, debuggen (Phase 1,
-//! Issue #16; Spezifikation als Kommentar im Issue).
+//! Viertel-Monitor – Simulation beobachten, verstehen, debuggen: Bewohner,
+//! Inventar, Wirtschaft, Gebäude und Warnungen.
 //!
 //! ```text
 //! cargo run -p city_monitor                                   # Mini-Viertel, Seed 1
@@ -10,13 +10,17 @@
 //! cargo run -p city_monitor -- --scenario scenarios/heizung_reparatur.ron --day 2 --at 12:00 --unit mini/c_flat_1
 //! ```
 //!
+//! `--tab` nimmt `bewohner`, `inventar`, `wirtschaft`, `gebaeude` oder
+//! `warnungen`. `--unit` öffnet die Gebäude; steht `--tab` daneben, ist die
+//! Einheit dort nur vorgewählt.
+//!
 //! Intents im Szenario (Fokus, Zeitfaktor) wendet der Monitor an; die
 //! Detailstufe jedes Bewohners steht in der Liste und im Steckbrief.
 //!
 //! Die Simulation läuft eingebettet; die Live-Kopplung an das Spiel folgt ab
 //! Phase 4. Aufzeichnung und Datenaufbereitung liegen testbar in der
-//! Bibliothek (`city_monitor::history`, `city_monitor::views`), hier steht nur
-//! das Zeichnen.
+//! Bibliothek `city_monitor`. Hier stehen Bedienung, Bewohner und Inventar,
+//! das Zeichnen der übrigen Ansichten in `draw/`.
 
 use city_content::{Registry, ScenarioDef};
 use city_core::{AgentId, PlaceId, SimTime};
