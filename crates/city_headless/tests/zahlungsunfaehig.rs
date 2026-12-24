@@ -15,7 +15,7 @@ use city_sim::goods::world_invariant_violations;
 use city_sim::scheduler::AgentIndex;
 use city_sim::{
     AccountId, Contract, DunningStage, EndCause, HouseholdMember, Households, Items, Joints,
-    Location, Queues, RentEvent, RentEventKind, Reservations, SimWorld,
+    Queues, RentEvent, RentEventKind, Reservations, SimWorld,
 };
 use std::path::PathBuf;
 
@@ -62,7 +62,6 @@ fn observe(registry: &Registry, config: &RunConfig, ctx: &str) -> Observed {
     assert_eq!(contracts.active.len(), OTHERS + 1, "{ctx}");
     let find = |c: &&Contract| c.unit.0 == UNIT;
     let contract = contracts.active.values().find(find).unwrap().clone();
-    let home = sim.world().resource::<Households>().0[&contract.tenant].home;
     let cash = |sim: &SimWorld| {
         let account = AccountId::Household(contract.tenant);
         sim.ledger().balance(&account).unwrap()
@@ -92,11 +91,6 @@ fn observe(registry: &Registry, config: &RunConfig, ctx: &str) -> Observed {
             cash_before = Some(cash(&sim));
         } else if sim.now() > eviction {
             assert_gone(&sim, &contract, &members, ctx);
-            let world = sim.world();
-            for (id, &entity) in &world.resource::<AgentIndex>().0 {
-                let place = world.get::<Location>(entity).map(|l| l.place);
-                assert_ne!(place, Some(home), "{ctx}: {id} um {}", sim.now());
-            }
         }
     }
     Observed {

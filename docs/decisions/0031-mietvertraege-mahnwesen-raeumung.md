@@ -191,4 +191,4 @@ nachher 18,3 / 18,5 / 18,5 s (CPU-Zeit). Die Miete kostet nichts Messbares.
 - **Laden mit geändertem Content:** Ob die Wohnung eines beendeten Vertrags noch existiert oder ein
   Gebäude den Eigentümer gewechselt hat, prüft niemand.
 - **Monitor:** Miete, Nebenkosten und Wohnkostenanteil erscheinen unter ihrem Schlüssel, Kautionskonten
-  unter „Other“. Eigene Ansicht im zweiten Teil von #60.
+  unter „übrige Konten“. Eigene Ansicht im zweiten Teil von #60.
