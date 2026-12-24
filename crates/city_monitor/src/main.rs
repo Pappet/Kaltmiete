@@ -770,15 +770,19 @@ impl App {
                 (row, target)
             })
             .collect();
-        match draw::warnings::show(ui, &rows, log.counts(), &mut self.warning_kind) {
-            Some(Jump::Agent(agent)) => self.jump_to_agent(agent),
-            Some(Jump::Unit(unit)) => {
+        let jump = draw::warnings::show(ui, &rows, log.counts(), &mut self.warning_kind);
+        let Some(jump) = jump else {
+            return;
+        };
+        self.day = jump.day_after(self.day);
+        match jump {
+            Jump::Agent(agent) => self.jump_to_agent(agent),
+            Jump::Unit(unit) => {
                 self.show_unit(unit);
                 self.reveal_unit = true;
                 self.tab = Tab::Buildings;
             }
-            Some(Jump::Economy) => self.tab = Tab::Economy,
-            None => {}
+            Jump::Economy => self.tab = Tab::Economy,
         }
     }
 

@@ -15,7 +15,7 @@ use crate::history::{History, NeedSample, TaskBar, TaskPhaseKind};
 use crate::views::{agent_name, day_clock, object_label, placed_object_keys};
 use city_content::Registry;
 use city_core::{AgentId, Money, ObjectId, SimTime};
-use city_sim::maintenance::Defect;
+use city_sim::maintenance::{Defect, UnitIndex};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{AbortReason, AccountId, Ledger, ObjectCatalog, SimWorld, TaskCatalog};
 use std::cmp::Reverse;
@@ -225,6 +225,16 @@ pub fn defect_too_old(defect: &Defect, now: SimTime) -> bool {
     defect.fixed_at.is_none() && now - defect.failed_at > DEFECT_DAYS * SimTime::TICKS_PER_DAY
 }
 
+/// Zusatz zum Text eines alten Mangels, den niemand gemeldet hat. `reporter`:
+/// In der Einheit wohnt oder arbeitet jemand.
+pub fn report_note(defect: &Defect, reporter: bool) -> &'static str {
+    match (&defect.report, reporter) {
+        (Some(_), _) => "",
+        (None, true) => ", nicht gemeldet",
+        (None, false) => ", niemand kann melden",
+    }
+}
+
 /// Betriebskonten unter 0.
 pub fn negative_businesses(ledger: &Ledger) -> Vec<(AccountId, Money)> {
     ledger
@@ -300,15 +310,19 @@ pub fn conditions(sim: &SimWorld, history: &History) -> BTreeMap<WarningKey, Con
             }
         }
     }
+    let units = sim.world().resource::<UnitIndex>();
     for defect in sim.defects().open.values() {
         if defect_too_old(defect, now) {
+            let reporter = units.unit_of(defect.place);
+            let reporter = reporter.is_some_and(|nr| units.with_reporter.contains(&nr));
+            let report = report_note(defect, reporter);
             add(
                 WarningKind::OldDefect,
                 Subject::Object(defect.object),
                 defect.id.0.to_string(),
                 defect.failed_at,
                 format!(
-                    "kaputt seit {}, länger als {DEFECT_DAYS} Tage",
+                    "kaputt seit {}, länger als {DEFECT_DAYS} Tage{report}",
                     day_clock(defect.failed_at)
                 ),
             );
@@ -356,6 +370,18 @@ pub enum Jump {
     Agent(AgentId),
     Unit(UnitRef),
     Economy,
+}
+
+impl Jump {
+    /// Welchen Tag das Fenster nach dem Sprung zeigt, wenn vorher `shown`
+    /// gewählt war (`None`: der laufende). Eine Geld-Warnung gilt jetzt; der
+    /// Stand eines früheren Tages kann noch in Ordnung sein.
+    pub fn day_after(&self, shown: Option<u64>) -> Option<u64> {
+        match self {
+            Jump::Economy => None,
+            Jump::Agent(_) | Jump::Unit(_) => shown,
+        }
+    }
 }
 
 /// Sprungziel einer Warnung; `None` für einen weggezogenen Bewohner und ein

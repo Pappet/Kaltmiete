@@ -3,7 +3,7 @@ use super::{mini, registry, task};
 use crate::buildings::UnitRef;
 use crate::economy::{Scope, economy_view};
 use crate::history::{
-    AgentHistory, History, NeedSample, SAMPLE_MINUTES, TaskBar, TaskPhaseKind, TaskPhaseSpan,
+    AgentHistory, History, NeedSample, SAMPLE_MINUTES, TaskPhaseKind, TaskPhaseSpan,
 };
 use crate::setup::build_world;
 use crate::views::agent_name;
@@ -11,10 +11,10 @@ use crate::warnings::*;
 use city_content::{ObjectOverride, Registry, ScenarioDef};
 use city_core::{AgentId, Money, ObjectId, PlaceId, SimTime};
 use city_sim::craft::CRAFT_JOB_TASK;
-use city_sim::maintenance::{Defect, DefectId, FailureOrigin, UnitKey};
+use city_sim::maintenance::{Defect, DefectId, DefectReport, FailureOrigin, UnitKey};
 use city_sim::scheduler::AgentIndex;
 use city_sim::{AbortReason, AccountId, Ledger, SimWorld, TaskEvent, TaskEventKind, object_id};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 const MINUTE: u64 = SimTime::TICKS_PER_MINUTE;
@@ -138,6 +138,16 @@ fn old_defect_boundary() {
     assert!(defect_too_old(&defect, at(5, 5, 40)));
     defect.fixed_at = Some(at(5, 5, 35));
     assert!(!defect_too_old(&defect, at(5, 5, 40)));
+
+    assert_eq!(report_note(&defect, true), ", nicht gemeldet");
+    assert_eq!(report_note(&defect, false), ", niemand kann melden");
+    defect.report = Some(DefectReport {
+        reported_at: at(2, 6, 0),
+        reporter: AgentId(1),
+        household: None,
+        deadline: None,
+    });
+    assert_eq!(report_note(&defect, false), "");
 }
 
 /// Null ist noch kein Minus, und andere Konten warnen nicht. In der Welt
@@ -359,6 +369,11 @@ fn warning_rows_sort_filter_and_count() {
             Some(Jump::Agent(resident)),
         ]
     );
+    // Eine Geld-Warnung zeigt den laufenden Tag, auch wenn ein früherer
+    // gewählt war.
+    let days = targets.iter().flatten().map(|jump| jump.day_after(Some(1)));
+    let days: Vec<_> = days.collect();
+    assert_eq!(days, [Some(1), Some(1), None, None, Some(1)]);
     let counts = log.counts();
     assert_eq!((counts.active, counts.total), (3, 6));
     assert!(counts.money_broken);
@@ -414,6 +429,21 @@ fn conditions_only_for_living_residents() {
             ),
         ]
     );
+    // Alle fünf überwachten Bedürfnisse warnen, die anderen nicht.
+    let agent = history.agents.get_mut(&id).unwrap();
+    agent.tasks.clear();
+    let watched = ["hunger", "thirst", "energy", "bladder", "hygiene"];
+    for sample in &mut agent.needs {
+        for need in watched.iter().chain(&["comfort", "social", "fun"]) {
+            sample.values.insert((*need).into(), 0.0);
+        }
+    }
+    let topics: BTreeSet<String> = conditions(&sim, &history)
+        .into_keys()
+        .map(|key| key.topic)
+        .collect();
+    assert_eq!(topics, watched.map(String::from).into());
+
     assert!(sim.despawn_agent(id));
     assert_eq!(conditions(&sim, &history), BTreeMap::new());
 }
@@ -458,6 +488,25 @@ fn neglected_defect_warns_from_day_four() {
     history.advance(&mut sim, at(4, 0, 0));
     assert_eq!(rows(&sim, &registry, &history), []);
     assert!(sim.defects().closed.values().any(|d| d.object == radiator));
+}
+
+/// In einer Einheit ohne Bewohner und Personal meldet niemand den Mangel. Die
+/// Warnung sagt es dazu, denn von selbst endet sie nicht.
+#[test]
+fn old_defect_nobody_can_report() {
+    let registry = registry();
+    let mut sim = mini(&registry);
+    let radiator = object_id("mini", "community_radiator");
+    assert!(sim.fail_object_for_test(radiator));
+    let mut history = History::start(&mut sim);
+    history.advance(&mut sim, at(3, 0, 10));
+    let warnings = rows(&sim, &registry, &history);
+    let [row] = warnings.as_slice() else {
+        panic!("{warnings:#?}");
+    };
+    assert_eq!(row.subject, Subject::Object(radiator));
+    let text = "kaputt seit Tag 1 00:00, länger als 3 Tage, niemand kann melden";
+    assert_eq!(row.text, text);
 }
 
 /// Abnahme #60: Geld ohne Gegenbuchung warnt mit dem Betrag in Cent, bis es
@@ -549,17 +598,16 @@ fn removed_agent_does_not_warn() {
     let mut sim = mini(&registry);
     let mut history = History::start(&mut sim);
     history.advance(&mut sim, at(0, 18, 0));
-    // Lief der Task weiter, würde er warnen.
-    let open =
-        |sim: &SimWorld, bar: &TaskBar| task_too_long(bar, task_tags(sim, bar), at(0, 20, 0));
-    let mut agents = history.agents.iter();
-    let (&id, _) = agents
-        .find(|(_, agent)| agent.tasks.last().is_some_and(|bar| open(&sim, bar)))
-        .unwrap();
+    // Der Task steht von Hand da: Wer um diese Zeit gerade etwas tut, hängt
+    // vom Tagesablauf ab.
+    let [id] = residents(&sim);
+    let running = task(at(0, 17, 50), Some(at(0, 17, 50)), None);
+    history.agents.get_mut(&id).unwrap().tasks.push(running);
     assert!(sim.despawn_agent(id));
     history.advance(&mut sim, at(0, 20, 0));
+    // Er ist noch offen und würde bei einem Lebenden warnen.
     let stale = history.agents[&id].tasks.last().unwrap();
-    assert!(open(&sim, stale), "{stale:?}");
+    assert!(task_too_long(stale, task_tags(&sim, stale), sim.now()));
     let warnings = rows(&sim, &registry, &history);
     let subject = Subject::Agent(id);
     assert!(
