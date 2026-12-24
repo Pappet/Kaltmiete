@@ -1311,19 +1311,96 @@ fn nobody_repeats_a_meal_while_fed() {
     }
 }
 
+/// Issue #133 (Sperre aus Notiz 0030): Personal mit eigener Ware steht hungrig
+/// im eigenen Laden. Außerhalb der Kundenzeit ist kein Kunden-Slot Kandidat
+/// und keiner wird gewählt, zur Kundenzeit steht `food.eat_out` am Stehtisch
+/// zur Wahl. Ausgelieferter Content, fester Aufbau, keine Seed-Suche. Ohne die
+/// Sperre in `score_agent` ist der Test rot.
+#[test]
+fn staff_with_own_goods_gets_no_customer_slot_in_closed_shop() {
+    use crate::ai::candidates_for_test;
+    use crate::economy::AccountId;
+    use crate::goods::{CarrySlot, CreateReason, ItemChange, ItemLocation, ItemStatus, Items};
+    use crate::test_support::{decide_now, set_needs};
+    use city_content::SlotBinding;
+    use city_core::HouseholdId;
+    // Dienstag; Kiosk 08:00–18:00, Bäckerei 07:00–13:00.
+    for (role, shop, hour, minute, open) in [
+        ("shopkeeper", "kiosk_shop", 7, 14, false),
+        ("shopkeeper", "kiosk_shop", 9, 0, true),
+        ("shopkeeper", "kiosk_shop", 18, 5, false),
+        ("baker", "bakery_shop", 6, 30, false),
+        ("baker", "bakery_shop", 9, 0, true),
+        ("baker", "bakery_shop", 13, 5, false),
+    ] {
+        let label = format!("{role} {hour:02}:{minute:02}");
+        let (_, mut sim) = populated(1);
+        sim.run_until(SimTime::at(1, hour, minute), true);
+        let shop = crate::test_support::place(&sim, shop);
+        let id = AgentId(1);
+        let agent = sim.spawn_agent_with_role(id, role, Some(shop)).unwrap();
+        sim.place_agent(agent, shop, KnownPlaces::default());
+        set_needs(&mut sim, agent, &[("hunger", 30.0)]);
+        // Eigener Haushalt, den es im Viertel nicht gibt, mit bezahlter Ware
+        // in der Tasche (wie nach einem Abbruch nach dem Bezahlen).
+        let household = HouseholdId(1);
+        sim.world_mut()
+            .entity_mut(agent)
+            .insert(HouseholdMember(household));
+        sim.world_mut()
+            .resource_mut::<Items>()
+            .apply(&[ItemChange::Create {
+                good: "breakfast".into(),
+                qty: 1,
+                owner: Some(AccountId::Household(household)),
+                status: ItemStatus::Owned,
+                at: ItemLocation::Carried {
+                    agent: id,
+                    slot: CarrySlot::Bag,
+                },
+                reason: CreateReason::Initial,
+            }])
+            .unwrap();
+        let world = sim.world();
+        assert!(crate::ai::agent_is_staff_at(world, agent, shop), "{label}");
+        let customer_slots: Vec<String> = candidates_for_test(world, id)
+            .into_iter()
+            .filter(|c| c.is_staff && c.place == shop)
+            .filter(|c| {
+                let object = world.get::<SmartObject>(c.object_entity).unwrap();
+                let def =
+                    &world.resource::<crate::objects::ObjectCatalog>().objects[&object.type_id];
+                def.slots
+                    .iter()
+                    .any(|s| s.id == c.slot && s.binding == SlotBinding::Customer)
+            })
+            .map(|c| c.task_id)
+            .collect();
+        if open {
+            assert!(
+                customer_slots.iter().any(|t| t == "food.eat_out"),
+                "{label}: {customer_slots:?}"
+            );
+            continue;
+        }
+        assert!(customer_slots.is_empty(), "{label}: {customer_slots:?}");
+        decide_now(&mut sim, agent);
+        assert_ne!(
+            crate::test_support::chosen(&sim, agent).map(|t| t.task_id),
+            Some("food.eat_out".to_owned()),
+            "{label}"
+        );
+    }
+}
+
 /// Issue #65 (Notiz 0030), Wächter im Viertel: Personal beginnt eine
 /// Ein-Akteur-Interaktion an einem Kunden-Slot nur zur Kundenzeit (Kundensicht
 /// von drinnen, also bis Ladenschluss, `CustomerHoursView::admits`). Sieben
-/// Tage, alle 5 Minuten. Seeds 4, 7 und 13: Ohne die Sperre in `score_agent`
-/// isst dort Personal mit eigener Ware am Stehtisch des eigenen, geschlossenen
-/// Ladens (`food.eat_out`), und der Test ist rot. Gefunden wurde das auf den
-/// Seeds 4 (Tag 2 07:38), 7 (Tag 6 18:53) und 13 (Tag 6 07:18, gezählt ab
-/// Tag 1). Rot-Probe zu #115 (Seeds 1–36): Auf dem Stand davor wurde kein
-/// Seed mehr rot, seit #115 (Wegkosten, Wasser und Toilette im Kiosk-Lager)
-/// nur Seed 7 (Tag 2 07:14, ein Verkäufer). Die Seeds hängen am Ablauf: Nach
-/// einer Änderung an der Aktionswahl ist die Rot-Probe zu wiederholen (vor
-/// E1 B waren es die Seeds 16, 26, 28 und 31). Die Abnahme tragen die
-/// Einheitstests in `ai`, `tasks` und `business`.
+/// Tage, alle 5 Minuten, Seeds 4, 7 und 13. Der Lauf sieht auch Wege, an die
+/// kein Einheitstest denkt; ob er ohne die Sperre rot wird, hängt aber am
+/// Ablauf (vor #115 auf keinem Seed, danach nur auf Seed 7). Den Schutz selbst
+/// trägt deshalb `staff_with_own_goods_gets_no_customer_slot_in_closed_shop`
+/// (Issue #133), dazu die Einheitstests in `ai`, `tasks` und `business`.
 #[test]
 fn staff_uses_no_customer_slot_outside_customer_hours() {
     use crate::business::CustomerHoursView;
@@ -1526,6 +1603,10 @@ fn every_placed_npc_interaction_starts_within_a_week() {
             // keinen Auftrag; die Werkbank trägt dort nur die Bereitschaft.
             // Den Ausschluss prüft `craft::tests::prepare_and_report_are_never_chosen_alone`.
             .filter(|id| !["craft.prepare", "craft.report"].contains(&id.as_str()))
+            // Kalt essen (Issue #111) gibt es nur am kaputten Herd; in
+            // `mini_7_tage` fällt keiner aus. Den Weg prüft
+            // `ai::tests::cold_meal_only_with_a_broken_stove`.
+            .filter(|id| id.as_str() != "stove.eat_cold")
             .cloned()
             .collect();
         // Gestartet: als eigener Task oder als Schritt eines Tasks (Ankunft

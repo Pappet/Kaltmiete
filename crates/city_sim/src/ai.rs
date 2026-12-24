@@ -135,6 +135,22 @@ pub const MIN_ALARM_WINDOW_TICKS: u64 = 60 * SimTime::TICKS_PER_MINUTE;
 /// Vorlauf vor dem Schichtbeginn zusätzlich zur Wegzeit: So früh bricht ein
 /// Beschäftigter zur Pflicht auf (Notiz 0013).
 pub const DUTY_LEAD_TICKS: u64 = 5 * SimTime::TICKS_PER_MINUTE;
+/// Bedürfnisse, die vor der Schicht Vorrang haben können (Notiz 0053).
+/// Energie fehlt: Vor dem Aufbruch hilft gegen Müdigkeit nichts mehr.
+const PRE_SHIFT_NEEDS: [&str; 4] = ["hunger", "thirst", "bladder", "hygiene"];
+/// In der Stunde vor dem Aufbruch hat ein Bedürfnis unter diesem Wert Vorrang
+/// (Notiz 0053): In der Schicht gibt es dafür oft keine Gelegenheit mehr.
+/// Vorläufig, Frage an Peter.
+pub const PRE_SHIFT_FLOOR: f32 = 30.0;
+/// So viel muss ein Kandidat dem Bedürfnis bringen, damit er vor der Schicht
+/// Vorrang bekommt (Notiz 0053): Dusche, Mahlzeit (auch kalt oder im
+/// Personalraum), Wasser und Toilette, nicht aber Händewaschen (+15).
+pub const PRE_SHIFT_MIN_GAIN: f32 = 30.0;
+/// Wiedervorlage vor der Schicht (Notiz 0053): Wer in der Stunde vor dem
+/// Aufbruch untätig ist, obwohl ein Bedürfnis spürbar ist
+/// ([`MIN_OCCASION_URGENCY`]), sieht spätestens nach dieser Zeit wieder nach
+/// (Herd, Dusche oder Toilette eben noch belegt).
+pub const PRE_SHIFT_RECHECK_TICKS: u64 = 5 * SimTime::TICKS_PER_MINUTE;
 /// Größe der Auswahl für die gewichtete Zufallswahl.
 pub const TOP_CANDIDATES: usize = 3;
 /// Kandidaten unter diesem Anteil des besten Scores fallen aus der Auswahl,
@@ -945,6 +961,9 @@ struct Evaluation {
     declines: Vec<CallKey>,
     /// Eine belegte Körperpflege der Morgenroutine wird frei (Notiz 0022).
     slot_free_at: Option<SimTime>,
+    /// Vor der Schicht ist noch ein Bedürfnis spürbar (Notiz 0053): Untätige
+    /// sehen nach [`PRE_SHIFT_RECHECK_TICKS`] wieder nach.
+    pre_shift_recheck: bool,
     /// Task, den die Simulation ohne Bewertung startet: `shop.leave`, wenn
     /// der Laden für Anwesende geschlossen hat (Issue #51, Entwurf 7.3).
     forced: Option<TaskChoice>,
@@ -2620,6 +2639,24 @@ fn primary_terms<'a>(
         .filter(move |&(_, a)| largest > 0 && a as f32 >= PRIMARY_NEED_SHARE * largest as f32)
 }
 
+/// Hilft der Kandidat einem Bedürfnis unter [`PRE_SHIFT_FLOOR`] wirklich ab,
+/// also um mindestens [`PRE_SHIFT_MIN_GAIN`] (Notiz 0053)?
+fn relieves_before_shift(c: &CandidateScore) -> bool {
+    c.total > 0.0
+        && c.need_terms.iter().any(|t| {
+            PRE_SHIFT_NEEDS.contains(&t.need.as_str())
+                && t.value < PRE_SHIFT_FLOOR
+                && t.gain >= PRE_SHIFT_MIN_GAIN
+        })
+}
+
+/// Bringt der Kandidat einem der [`PRE_SHIFT_NEEDS`] überhaupt etwas?
+fn serves_pre_shift_need(c: &CandidateScore) -> bool {
+    c.need_terms
+        .iter()
+        .any(|t| PRE_SHIFT_NEEDS.contains(&t.need.as_str()) && t.score > 0.0)
+}
+
 /// Objekte nach Ort, je Ort aufsteigend nach `ObjectId` (gepflegter Index,
 /// siehe [`ObjectsByPlace`]).
 fn objects_by_place(world: &World) -> &BTreeMap<PlaceId, Vec<(ObjectId, Entity)>> {
@@ -2660,6 +2697,7 @@ fn evaluate(
         departure: None,
         declines: Vec::new(),
         slot_free_at: None,
+        pre_shift_recheck: false,
         forced: None,
     };
     if eval.busy_until.is_some() || eval.is_player || eval.executing {
@@ -2741,6 +2779,16 @@ fn evaluate(
         block = Some((morning, start, end));
         eval.block = Some((morning.kind, morning.hardness));
         eval.block_end = Some(end);
+    } else if let Some((b, _, end)) = block
+        && b.kind == BlockKind::Sleep
+        && let Some(alarm) = alarm.filter(|&alarm| alarm < end)
+        && plans
+            .and_then(|p| p.block_at(end))
+            .is_some_and(|m| m.kind == BlockKind::MorningRoutine)
+    {
+        // Wer vor dem Wecker schon wach und untätig ist, wacht mit ihm auf,
+        // sonst verstriche ein Teil der Morgenroutine ungenutzt (Notiz 0053).
+        eval.block_end = Some(alarm);
     }
     let rates = agent_rates(world, entity);
     let household_id = world.get::<HouseholdMember>(entity).map(|m| m.0);
@@ -2809,6 +2857,35 @@ fn evaluate(
                 .get(&c.interaction_id)
                 .is_some_and(|i| i.tags.iter().any(|t| t == crate::craft::STANDBY_TAG))
         });
+    }
+    // Vorrang vor der Schicht (Notiz 0053): In der Stunde vor dem Aufbruch
+    // zählt nur, was einem Bedürfnis unter der Schwelle wirklich abhilft,
+    // solange es so etwas gibt.
+    if block.is_some_and(|(b, ..)| b.kind == BlockKind::MorningRoutine)
+        && alarm.is_some_and(|alarm| now >= alarm)
+        && departure.is_some_and(|departure| now < departure)
+    {
+        let curves = &world.resource::<NeedCurves>().0;
+        eval.pre_shift_recheck = PRE_SHIFT_NEEDS.iter().any(|&need| {
+            curves
+                .get(need)
+                .zip(view.needs.values.get(need))
+                .is_some_and(|(curve, &v)| curve.urgency_at(v) >= MIN_OCCASION_URGENCY)
+        });
+        if eval.candidates.iter().any(relieves_before_shift) {
+            // Rufe gibt es nur im harten Arbeitsblock, hier also keine.
+            eval.candidates.retain(relieves_before_shift);
+        } else if PRE_SHIFT_NEEDS.iter().any(|&need| {
+            view.needs
+                .values
+                .get(need)
+                .is_some_and(|&v| v < PRE_SHIFT_FLOOR)
+        }) {
+            // Die Abhilfe ist gerade belegt: Freizeit begänne jetzt oft bis
+            // zum Aufbruch (Fernsehen bis 60 min) und nähme die Gelegenheit.
+            eval.candidates
+                .retain(|c| c.total <= 0.0 || serves_pre_shift_need(c));
+        }
     }
     // Nach einer Unterbrechung: nur der Ereignis-Task und das Weitermachen
     // (neu beginnen mit den Bindings des Starts); ohne beide alles.
@@ -2987,6 +3064,7 @@ struct Pick {
     block_end: Option<SimTime>,
     departure: Option<SimTime>,
     slot_free_at: Option<SimTime>,
+    pre_shift_recheck: bool,
     chosen: Option<usize>,
     roll: Option<f64>,
     /// Ereignisse mit ungültigem Kandidaten (abzulehnen).
@@ -3020,6 +3098,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         departure,
         declines,
         slot_free_at,
+        pre_shift_recheck,
         forced,
     } = eval;
 
@@ -3076,6 +3155,7 @@ fn pick_one(world: &mut World, now: SimTime, eval: Evaluation) -> Option<Pick> {
         block_end,
         departure,
         slot_free_at,
+        pre_shift_recheck,
         chosen,
         roll,
         declines,
@@ -3135,6 +3215,7 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
         block_end,
         departure,
         slot_free_at,
+        pre_shift_recheck,
         chosen,
         roll,
         declines,
@@ -3219,6 +3300,13 @@ fn apply_pick(world: &mut World, now: SimTime, pick: Pick, claim: Claim, logging
             // Zufallszustand bleibt gleich, nur der Zeitpunkt ändert sich.
             let wait = household::assigned_idle_recheck_ticks(world, id, entity, now)
                 .map_or(drawn, |cap| drawn.min(cap));
+            // Ebenso vor der Schicht, solange etwas spürbar fehlt (Notiz
+            // 0053): Herd, Dusche oder Toilette werden gleich wieder frei.
+            let wait = if pre_shift_recheck {
+                wait.min(PRE_SHIFT_RECHECK_TICKS)
+            } else {
+                wait
+            };
             // Wird die belegte Dusche der Morgenroutine früher frei, wacht der
             // Agent dann auf (Notiz 0022).
             let next = until_block_end(slot_free_at.map_or(now + wait, |f| f.min(now + wait)));
