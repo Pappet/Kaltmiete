@@ -55,3 +55,4 @@ Entscheidung, Alternativen, Folgen. Nummern fortlaufend, nie wiederverwenden.
 | 0051 | Speichern und Laden | vorgeschlagen |
 | 0052 | Nacharbeiten zu Kühlschrank, Ruf und Freigabe | vorgeschlagen |
 | 0053 | Dringendes vor der Schicht, kalt essen bei kaputtem Herd | vorgeschlagen, Werte vorläufig |
+| 0054 | Figuren und Animationen von Quaternius | vorgeschlagen |

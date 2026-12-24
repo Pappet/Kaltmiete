@@ -10,6 +10,6 @@ in die passende Crate.
 | Navigation | Welches Backend erfüllt deterministischen Kachel-Neuaufbau? | offen |
 | Blender-Import | Kommen alle Custom Properties über glTF `extras` an? | offen |
 | First-Person | Kinematischer Controller mit Avian 3D, Treppen, Türen, Raycast | offen |
-| NPC-Animation | Humanoid-Rig läuft zum Stuhl-Slot und setzt sich | offen |
+| NPC-Animation | Humanoid-Rig läuft zum Stuhl-Slot und setzt sich | ja, mit Figuren und Clips von Quaternius (Notiz 0054, `npc_animation/`) |
 | Query-Determinismus | Sortierung nach stabiler ID über Archetyp-Wechsel | erster Test in `city_sim::determinism` |
 | Schedule-Overhead | Kosten pro Tick, Wirkung des Ereignissprungs | Benchmark `cargo bench -p city_sim` |
