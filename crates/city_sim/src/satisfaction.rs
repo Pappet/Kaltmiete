@@ -165,6 +165,7 @@ pub fn satisfaction_tick(world: &mut World) {
     let Some(slot) = daily_wear_slot(now) else {
         return;
     };
+    crate::trace_span!("satisfaction_tick");
     let contracts = &world.resource::<Contracts>().active;
     debug_assert!(
         world
