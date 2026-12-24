@@ -1631,32 +1631,44 @@ fn sprung_gleich_einzelschritt() {
 }
 
 /// Wechselt der Bäcker den Ofen, geht sein Körper im Nenntempo hinüber,
-/// während die Interaktion schon läuft. Auf Seed 2: Auf Seed 1 wechselt seit
-/// Issue #99 kein Bäcker mehr den Ofen.
+/// während die Interaktion schon läuft. Von selbst wechselt er selten; hier
+/// fällt immer der Ofen aus, an dem er gerade backt, und vor der Öffnung sind
+/// die Theken gesperrt. Der zweite Bäcker fehlt, damit der andere Ofen frei
+/// ist. Er backt also mehrmals, jedes Mal am anderen Ofen.
 #[test]
 fn innenweg_backstube() {
     let c = city();
-    let mut sim = c.with_nav(c.world_of(2));
-    sim.run_until(SimTime::at(1, 3, 30), true);
-    let is_baker = |&id: &AgentId| {
-        let world = sim.world();
-        let entity = world.resource::<AgentIndex>().0[&id];
-        world
-            .get::<Role>(entity)
-            .is_some_and(|r| r.role_id == "baker")
-    };
-    let id = all_agents(&sim).into_iter().find(is_baker).unwrap();
-    let mut walk = Walk::new(sim);
-    walk.raise(id).unwrap();
-    walk.run_to(SimTime::at(1, 6, 0));
+    let ovens = ["bakery_oven_1", "bakery_oven_2"];
+    let (mut walk, id) = Walk::single(BAKER, SimTime::at(1, 3, 30));
+    let baker = |&a: &AgentId| component!(walk.sim, a, Role).is_some_and(|r| r.role_id == "baker");
+    let bakers: Vec<AgentId> = all_agents(&walk.sim).into_iter().filter(baker).collect();
+    for other in bakers.into_iter().filter(|&b| b != id) {
+        assert!(walk.sim.despawn_agent(other));
+    }
+    for counter in ["bakery_counter_1", "bakery_counter_2"] {
+        let counter = object_id("mini", counter);
+        assert!(walk.sim.set_object_flag(counter, "broken", true));
+    }
+    while walk.sim.now() < SimTime::at(1, 6, 45) {
+        walk.step();
+        let slot = walk.sim.body(id).unwrap().at_slot;
+        let at = slot.map_or("", |s| c.slot(s).object_key.as_str());
+        if ovens.contains(&at) {
+            for oven in ovens {
+                let oven_id = object_id("mini", oven);
+                walk.sim.set_object_flag(oven_id, "broken", oven == at);
+            }
+        }
+    }
     walk.assert_clean();
-    let ovens: Vec<&InnerWalk> = walk
+    let changes: Vec<&InnerWalk> = walk
         .inner
         .iter()
         .filter(|i| c.key(i.place) == "bakehouse" && c.slot_name(i.end_slot).contains("oven"))
         .collect();
-    assert!(!ovens.is_empty(), "kein Weg von Ofen zu Ofen");
-    for i in ovens {
+    println!("{} Wege von Ofen zu Ofen", changes.len());
+    assert!(!changes.is_empty(), "kein Weg von Ofen zu Ofen");
+    for i in changes {
         assert_eq!(i.arrive - i.depart, (i.len_mm * 16).div_ceil(1000).max(1));
         // Beginn der Interaktion und Aufbruch fallen zusammen.
         let begun = walk.events_of(id).find(|e| e.at == i.depart).unwrap();

@@ -85,6 +85,27 @@ InteractionsFile(
             ],
             advertises: { "hunger": 65 },
         ),
+        // Kalt essen (Issue #111, Notiz 0053): nur am kaputten Herd, damit ein
+        // Haushalt bis zur Reparatur nicht hungert (sonntags sind die Läden zu,
+        // der Vorrat besteht nur aus Zutaten). Dieselbe Zutat wie beim Kochen
+        // macht nur gut halb so satt, und es schmeckt nicht (`comfort`).
+        // Vorläufig, Frage an Peter: Sättigung 35 statt 65, Komfort −5.
+        Interaction(
+            id: "stove.eat_cold",
+            name: "Kalt essen",
+            tags: ["eat", "dinner"],
+            actors: [ Actor(slot: "cook", animation: "eat_stand") ],
+            conditions: [ ObjectFlag("broken") ],
+            duration: Range(Minutes(5), Minutes(12)),
+            modes: [Npc],
+            interruptible: Priority(40),
+            effects: [
+                ConsumeTag("ingredient"),
+                ChangeNeed("hunger", 35),
+                ChangeNeed("comfort", -5),
+            ],
+            advertises: { "hunger": 35 },
+        ),
         Interaction(
             id: "faucet.drink",
             name: "Wasser trinken",

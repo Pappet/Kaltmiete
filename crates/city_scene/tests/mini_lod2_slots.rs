@@ -168,26 +168,38 @@ fn kind(v: &AgentVisual) -> &'static str {
     }
 }
 
-/// Wechsel von 5× auf 1× und zurück am Herd: Lage, Blick und Haltung des Bäckers
-/// bleiben gleich, in LOD 2 vor dem Wechsel, in LOD 0 und wieder in LOD 2.
+/// Wechsel von 5× auf 1× und zurück am Herd: Lage, Blick und Haltung bleiben
+/// gleich, in LOD 2 vor dem Wechsel, in LOD 0 und wieder in LOD 2. Am Herd
+/// steht, wer am Dienstag ab 04:00 als Erster allein kocht; wer das ist,
+/// entscheidet die Aktionswahl.
 #[test]
-fn baecker_am_herd_beim_wechsel() {
+fn am_herd_beim_wechsel() {
     let mini = Mini::load();
     let mut sim = mini.sim(true);
-    sim.run_until(SimTime::at(1, 4, 10), true);
+    let cooks = |scene: &Scene| -> Vec<AgentVisual> {
+        let cooks = |v: &&AgentVisual| v.label.contains("Kochen");
+        scene.agents.iter().filter(cooks).cloned().collect()
+    };
+    let at_stove = |scene: &Scene| {
+        let found = cooks(scene);
+        found.len() == 1 && found[0].state == VisualState::Interacting
+    };
+    sim.run_until(SimTime::at(1, 4, 0), true);
+    while !at_stove(&mini.scene(&sim, 0.5)) {
+        assert!(sim.now() < SimTime::at(1, 12, 0), "niemand kocht allein");
+        sim.run_until(sim.now() + SimTime::TICKS_PER_MINUTE, true);
+    }
     let speed = |sim: &mut SimWorld, scale| {
         sim.push_intent(sim.now(), Intent::SetTimeScale(scale))
             .unwrap();
     };
     speed(&mut sim, TimeScale::X5);
-    let baker = |scene: &Scene| {
-        let mut found = scene.agents.iter().filter(|v| v.label.contains("Kochen"));
-        let v = found.next().expect("der Bäcker kocht").clone();
-        assert!(v.label.starts_with("Peter S."), "{}", v.label);
-        assert_eq!(found.count(), 0);
-        v
+    let cook = |scene: &Scene| {
+        let found = cooks(scene);
+        assert_eq!(found.len(), 1);
+        found[0].clone()
     };
-    let first = baker(&mini.scene(&sim, 0.5));
+    let first = cook(&mini.scene(&sim, 0.5));
     let place = mini.layout.standpoint(first.agent, first.place).unwrap();
     let away = dist(first.position, place);
     println!("Herd {away} m vom Standpunkt, Blick {}°", first.yaw);
@@ -201,7 +213,7 @@ fn baecker_am_herd_beim_wechsel() {
             sim.step();
             assert_eq!(sim.body(first.agent).is_some(), scale == TimeScale::X1);
             for frac in [0.0, 0.5] {
-                assert_eq!(baker(&mini.scene(&sim, frac)), first);
+                assert_eq!(cook(&mini.scene(&sim, frac)), first);
             }
         }
     }
