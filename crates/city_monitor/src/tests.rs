@@ -5,8 +5,8 @@ use city_content::{Registry, ScenarioDef, ScenarioIntent};
 use city_core::{ObjectId, SimTime, TimeScale, Weekday};
 use city_sim::ai::LOG_CAPACITY;
 use city_sim::{
-    ABORT_PENALTY, AbortReason, BlockHardness, BlockKind, DayPlan, Decision, DecisionOutcome,
-    LodLevel, NavStats, PlanBlock, SimWorld, Stuck, StuckKind,
+    ABORT_PENALTY, AbortReason, BlockHardness, BlockKind, DayPlan, LodLevel, NavStats, PlanBlock,
+    SimWorld, Stuck, StuckKind,
 };
 use std::path::PathBuf;
 
@@ -140,10 +140,10 @@ fn waiting_for_a_busy_object_is_named() {
     let mut history = History::start(&mut sim);
     history.advance(&mut sim, SimTime::at(0, 12, 0));
     let mut decisions = history.agents.values().flat_map(|a| &a.decisions);
-    let picked = |d: &&Decision| d.chosen.is_some() && d.roll.is_some();
+    let picked = |d: &&city_sim::Decision| d.chosen.is_some() && d.roll.is_some();
     let mut d = decisions.find(picked).expect("Wahl mit Wurf").clone();
     let chosen = d.chosen.take().unwrap();
-    d.outcome = DecisionOutcome::Idle;
+    d.outcome = city_sim::DecisionOutcome::Idle;
     d.next_wake = SimTime::at(0, 9, 17);
     assert_eq!(outcome_text(&d), "nichts zu tun");
     d.candidates[chosen].free_at = Some(d.next_wake);
