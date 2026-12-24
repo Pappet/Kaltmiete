@@ -49,13 +49,15 @@ use bevy_ecs::prelude::*;
 use city_content::{
     AccessPurpose, AccessRule, BusinessDef, CustomerHours, CustomerWindow, Interaction,
     OpeningHours, Registry, SHOP_LEAVE_TASK, Supply, TaskCondition, UnitKind, WalkInDef,
-    returns_deposit, taken_good,
+    WalkInDrinksDef, returns_deposit, taken_good,
 };
 use city_core::rules::Effect;
 use city_core::{AgentId, FlowCategory, ItemId, Money, ObjectId, PlaceId, SimTime};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+mod drinks;
 
 // ---------------------------------------------------------------------------
 // Abgeleitet aus dem Content (nicht im Hash)
@@ -77,6 +79,8 @@ pub struct BusinessSpec {
     pub sales: BTreeMap<PlaceId, OpeningHours>,
     /// Laufkundschaft des Betriebstyps (`balance.ron`, leer ohne Eintrag).
     pub walk_in: WalkInDef,
+    /// Getränke der Laufkundschaft (`balance.ron`, leer ohne Eintrag).
+    pub walk_in_drinks: WalkInDrinksDef,
 }
 
 /// Balance-Werte der Betriebe in Ticks (`balance.ron`, Abschnitt `businesses`).
@@ -187,6 +191,16 @@ pub struct BusinessDay {
     /// Laufkundschaft dieses Tages gebucht (Entwurf 4, W4). Ein Neubau
     /// mitten im Tag behält den Wert.
     pub walk_in_done: bool,
+}
+
+impl BusinessDay {
+    /// Hat jetzt ein Verkaufsraum ein Kundenfenster in Phase `Open`?
+    fn is_open(&self, now: SimTime) -> bool {
+        self.windows
+            .values()
+            .flatten()
+            .any(|w| w.phase == WindowPhase::Open && w.window.opens <= now && now < w.window.closes)
+    }
 }
 
 /// Ein Kundenfenster mit seiner Phase.
@@ -802,13 +816,9 @@ pub(crate) fn add_catalog(
             .filter_map(|r| Some((layout.place_id(&r.id)?, r.opening_hours.clone()?)))
             .collect();
         let account = AccountId::business(district, &unit.id);
-        let walk_in = registry
-            .balance
-            .businesses
-            .walk_in
-            .get(&business.id)
-            .cloned()
-            .unwrap_or_default();
+        let balance = &registry.balance.businesses;
+        let walk_in = balance.walk_in.get(&business.id);
+        let walk_in_drinks = balance.walk_in_drinks.get(&business.id);
         world.resource_mut::<BusinessCatalog>().0.insert(
             account.clone(),
             BusinessSpec {
@@ -816,7 +826,8 @@ pub(crate) fn add_catalog(
                 unit: unit.id.clone(),
                 places,
                 sales,
-                walk_in,
+                walk_in: walk_in.cloned().unwrap_or_default(),
+                walk_in_drinks: walk_in_drinks.cloned().unwrap_or_default(),
             },
         );
         added.push(account);
@@ -1489,10 +1500,7 @@ fn measure(world: &mut World, now: SimTime) {
             else {
                 continue;
             };
-            let open = plan.windows.values().flatten().any(|w| {
-                w.phase == WindowPhase::Open && w.window.opens <= now && now < w.window.closes
-            });
-            if !open {
+            if !plan.is_open(now) {
                 continue;
             }
             let sold_out = spec
@@ -1541,61 +1549,73 @@ fn measure(world: &mut World, now: SimTime) {
 const WALK_IN_TICK_OF_DAY: u64 = 23 * SimTime::TICKS_PER_HOUR;
 
 /// Ein Posten in einer Auslage beim Abgang: ID, Menge, davon genommen.
-type Shelved = (city_core::ItemId, u32, u32);
+type Shelved = (ItemId, u32, u32);
+
+/// Bestand einer Ware in den Auslagen eines Betriebs, aus dem Laufkundschaft
+/// Stück für Stück nimmt: je Auslage (nach `ObjectId`) die Posten nach `ItemId`.
+struct Shelves(Vec<(ObjectId, Vec<Shelved>)>);
+
+impl Shelves {
+    fn new(world: &World, spec: &BusinessSpec, business: &AccountId, good: &str) -> Self {
+        let items = world.resource::<Items>();
+        let posts = |object| {
+            items
+                .in_object(object)
+                .filter(|(_, i)| {
+                    i.good == good
+                        && i.owner.as_ref() == Some(business)
+                        && i.status == ItemStatus::Owned
+                })
+                .map(|(id, i)| (id, i.qty, 0))
+                .collect()
+        };
+        let objects = displays(world, spec, good).into_iter();
+        Self(objects.map(|o| (o, posts(o))).collect())
+    }
+
+    /// Nimmt ein Stück aus der Auslage mit dem größten Bestand (Gleichstand:
+    /// kleinste `ObjectId`), darin aus dem Posten mit der kleinsten `ItemId`.
+    /// `None`: ausverkauft.
+    fn take(&mut self) -> Option<(ObjectId, ItemId)> {
+        let left =
+            |posts: &[Shelved]| -> u32 { posts.iter().map(|&(_, qty, taken)| qty - taken).sum() };
+        let (object, posts) = self
+            .0
+            .iter_mut()
+            .filter(|(_, posts)| left(posts) > 0)
+            .max_by_key(|(object, posts)| (left(posts), std::cmp::Reverse(*object)))?;
+        let post = posts
+            .iter_mut()
+            .find(|(_, qty, taken)| taken < qty)
+            .expect("Auslage hat Bestand");
+        post.2 += 1;
+        Some((*object, post.0))
+    }
+}
 
 /// Rein bis auf das Lesen der Welt: pauschaler Abgang je Ware aus
-/// `units` (höchstens der Bestand). Stück für Stück aus der Auslage mit dem
-/// größten Bestand (Gleichstand: kleinste `ObjectId`), darin aus dem Posten
-/// mit der kleinsten `ItemId`. Ganze Posten gehen als `Depart`, Teile als
-/// `DepartPart`, beide mit `DepartReason::WalkIn`. Liefert die Änderungen,
-/// die Stück je Ware und die berührten Auslagen.
+/// `units` (höchstens der Bestand), gewählt von [`Shelves::take`]. Ganze Posten
+/// gehen als `Depart`, Teile als `DepartPart`, beide mit
+/// `DepartReason::WalkIn`. Liefert die Änderungen, die Stück je Ware und die
+/// berührten Auslagen.
 fn walk_in_changes(
     world: &World,
     spec: &BusinessSpec,
     business: &AccountId,
 ) -> (Vec<ItemChange>, BTreeMap<String, u32>, BTreeSet<ObjectId>) {
-    use crate::goods::DepartReason;
-    let items = world.resource::<Items>();
     let mut changes = Vec::new();
     let mut units = BTreeMap::new();
     let mut touched = BTreeSet::new();
     for (good, &want) in &spec.walk_in.units {
-        // Je Auslage die Posten (nach `ItemId`) mit verbleibender Menge.
-        let mut shelves: Vec<(ObjectId, Vec<Shelved>)> = displays(world, spec, good)
-            .into_iter()
-            .map(|object| {
-                let posts = items
-                    .in_object(object)
-                    .filter(|(_, i)| {
-                        &i.good == good
-                            && i.owner.as_ref() == Some(business)
-                            && i.status == ItemStatus::Owned
-                    })
-                    .map(|(id, i)| (id, i.qty, 0))
-                    .collect();
-                (object, posts)
-            })
-            .collect();
-        let left =
-            |posts: &[Shelved]| -> u32 { posts.iter().map(|&(_, qty, taken)| qty - taken).sum() };
+        let mut shelves = Shelves::new(world, spec, business, good);
         let mut taken_total = 0;
-        while taken_total < want {
-            let Some((object, posts)) = shelves
-                .iter_mut()
-                .filter(|(_, posts)| left(posts) > 0)
-                .max_by_key(|(object, posts)| (left(posts), std::cmp::Reverse(*object)))
-            else {
-                break;
-            };
-            let post = posts
-                .iter_mut()
-                .find(|(_, qty, taken)| taken < qty)
-                .expect("Auslage hat Bestand");
-            post.2 += 1;
-            touched.insert(*object);
+        while taken_total < want
+            && let Some((object, _)) = shelves.take()
+        {
+            touched.insert(object);
             taken_total += 1;
         }
-        for (_, posts) in &shelves {
+        for (_, posts) in &shelves.0 {
             for &(item, qty, taken) in posts.iter().filter(|p| p.2 > 0) {
                 changes.push(if taken == qty {
                     ItemChange::Depart {
@@ -2345,7 +2365,7 @@ fn release_closing_windows(world: &mut World, now: SimTime) -> bool {
 /// In dieser Reihenfolge: fällige Lieferungen (nach Fälligkeit, Betrieb,
 /// Ware) samt Abholung des Leerguts, der Ruf bei Schichtbeginn, das Halten des Personals ab dem letzten
 /// Einlass, der Ladenschluss (Fenster `Open` → `Closing` bei `closes`), zur
-/// vollen Stunde die Bestellungen, an jedem 5-Minuten-Takt die Öffnungs- und
+/// vollen Stunde die Getränke der Laufkundschaft und die Bestellungen, an jedem 5-Minuten-Takt die Öffnungs- und
 /// Ausverkauft-Minuten, die Freigabe (`Closing` → `Done`), um 23:00 die
 /// Laufkundschaft und am letzten Tick des Planfensters der Bau von morgen.
 /// Jeder Schritt läuft über alle Betriebe nach Konto. Am Ende schließt es die Schlangen selbst ab
@@ -2404,8 +2424,10 @@ pub fn business_tick(world: &mut World) {
     changed |= hold_staff(world, now, five_minutes);
     // Ladenschluss je Fenster (Schritt 4).
     changed |= close_due_windows(world, now);
-    // Bestellungen zur vollen Stunde (Schritt 5).
+    // Zur vollen Stunde die Getränke der Laufkundschaft und danach die
+    // Bestellungen (Schritt 5).
     if now.is_aligned(SimTime::TICKS_PER_HOUR) {
+        drinks::walk_in_drinks(world, now);
         changed |= place_orders(world, now);
     }
     // Öffnungs- und Ausverkauft-Minuten (Schritt 6).

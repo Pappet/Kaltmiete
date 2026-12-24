@@ -711,6 +711,15 @@ impl PlaceIndex {
     }
 
     /// Zugang nach den Regeln des Viertels; Orte ohne Viertel sind frei.
+    /// Alle Orte des Viertels von `place` (mit ihm selbst), nach `PlaceId`.
+    pub(crate) fn district_places(&self, place: PlaceId) -> impl Iterator<Item = &PlaceMeta> {
+        let district = self.district_index(place);
+        let entries = self.district_of.iter().flatten();
+        entries
+            .filter(move |(d, _)| Some(*d) == district)
+            .filter_map(|(_, meta)| meta.as_ref())
+    }
+
     pub fn can_enter(&self, place: PlaceId, ctx: &AccessContext) -> bool {
         match self.layout_of(place) {
             Some(layout) => layout.can_enter(place, ctx),

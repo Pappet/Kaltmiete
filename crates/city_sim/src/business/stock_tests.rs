@@ -41,6 +41,7 @@ pub(super) fn shop_registry(snack_lead: u16) -> Registry {
     // Backen und Laufkundschaft schalten die Tests einzeln zu
     // ([`with_baking`], [`with_walk_in`]); der Content hat beides seit 8a.
     reg.balance.businesses.walk_in.clear();
+    reg.balance.businesses.walk_in_drinks.clear();
     reg.interactions
         .get_mut(BAKE)
         .unwrap()

@@ -491,6 +491,8 @@ pub struct BusinessBalance {
     pub hold_minutes: u16,
     /// Laufkundschaft je Betriebstyp (Schlüssel aus `businesses.ron`).
     pub walk_in: BTreeMap<String, WalkInDef>,
+    /// Getränke der Laufkundschaft je Betriebstyp (Issue #79).
+    pub walk_in_drinks: BTreeMap<String, WalkInDrinksDef>,
 }
 
 impl Default for BusinessBalance {
@@ -501,6 +503,7 @@ impl Default for BusinessBalance {
             open_tolerance_minutes: 15,
             hold_minutes: 10,
             walk_in: BTreeMap::new(),
+            walk_in_drinks: BTreeMap::new(),
         }
     }
 }
@@ -513,6 +516,51 @@ pub struct WalkInDef {
     pub daily_cents: u32,
     /// Pauschaler Abgang je Öffnungstag (Stück je Ware, höchstens der Bestand).
     pub units: BTreeMap<String, u32>,
+}
+
+/// Getränke mit Pfand, die Laufkundschaft zu jeder vollen Stunde mit offenem
+/// Kundenfenster kauft (Issue #79). Bezahlt werden Preis und Pfand.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WalkInDrinksDef {
+    /// Stück je Stunde und Ware, höchstens der Bestand.
+    pub per_hour: BTreeMap<String, u32>,
+    /// Anteil, der im Viertel getrunken wird und dort Leergut hinterlässt; der
+    /// Rest verlässt das Viertel.
+    pub drunk_here_permille: u32,
+    /// Leerer Kasten, den höchstens einmal am Tag jemand kauft und stehen lässt.
+    #[serde(rename = "crate")]
+    pub crate_offer: Option<CrateDef>,
+    pub place_weights: PlaceWeights,
+}
+
+/// Der stehen gelassene Kasten aus [`WalkInDrinksDef`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrateDef {
+    pub good: String,
+    /// Wahrscheinlichkeit je Öffnungstag.
+    pub day_permille: u32,
+}
+
+/// Wo getrunken wird: Gewicht je Außenort nach seiner Art. So gilt der Abschnitt
+/// für jedes Viertel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlaceWeights {
+    /// Außenort mit einer Haltestelle, gleich welcher Art.
+    pub tram_stop: u32,
+    pub sidewalk: u32,
+    pub courtyard: u32,
+    pub street: u32,
+}
+
+impl PlaceWeights {
+    /// Höchstes Gewicht je Ort.
+    pub const MAX: u32 = 1_000;
+
+    pub const fn all(&self) -> [u32; 4] {
+        [self.tram_stop, self.sidewalk, self.courtyard, self.street]
+    }
 }
 
 impl BusinessBalance {
@@ -539,6 +587,28 @@ impl BusinessBalance {
         ] {
             if value >= 60 {
                 out.push(invalid(field, format!("{value} muss unter 60 liegen")));
+            }
+        }
+        for (business, def) in &self.walk_in_drinks {
+            let field = |name: &str| format!("walk_in_drinks.{business}.{name}");
+            let day = def.crate_offer.as_ref().map_or(0, |c| c.day_permille);
+            for (name, value) in [
+                ("drunk_here_permille", def.drunk_here_permille),
+                ("crate.day_permille", day),
+            ] {
+                if value > 1_000 {
+                    out.push(invalid(&field(name), format!("{value} liegt über 1000")));
+                }
+            }
+            let weights = def.place_weights.all();
+            if let Some(w) = weights.iter().find(|w| **w > PlaceWeights::MAX) {
+                let reason = format!("{w} liegt über {}", PlaceWeights::MAX);
+                out.push(invalid(&field("place_weights"), reason));
+            }
+            let litters = def.drunk_here_permille > 0 || day > 0;
+            if litters && weights == [0; 4] {
+                let reason = "alle 0, das Leergut hat keinen Ort".to_owned();
+                out.push(invalid(&field("place_weights"), reason));
             }
         }
         out

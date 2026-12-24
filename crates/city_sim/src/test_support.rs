@@ -625,6 +625,7 @@ fn household_registry_in(roles: &[&str], stock: u32, food_bank: bool) -> Registr
     reg.roles.insert(weekday.id.clone(), weekday);
     reg.load_district_str(&district).unwrap();
     reg.balance.businesses.walk_in.clear();
+    reg.balance.businesses.walk_in_drinks.clear();
     reg.balance.household.start_pantry_per_member = 0;
     let offer = reg
         .businesses
