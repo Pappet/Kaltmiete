@@ -1,6 +1,6 @@
 # 0054 – Figuren und Animationen von Quaternius
 
-- **Status:** vorgeschlagen
+- **Status:** angenommen
 - **Datum:** 2026-12-24
 - **Phase:** 0 (Spike NPC-Animation), Umsetzung in 3b
 
