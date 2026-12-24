@@ -390,6 +390,19 @@ fn weekly_wages_reach_every_household() {
             matches!(p, BookingPurpose::HousingBenefit { .. })
         });
         let own = (income - Money(benefit.basic_need_per_member.cents() * n)).max(Money::ZERO);
+        // Danach zahlt jeder Haushalt die volle Bruttomiete (Issue #55).
+        let rent: Money = bookings
+            .iter()
+            .filter(|b| b.from == Party::Account(account.clone()))
+            .map(|b| {
+                assert!(matches!(
+                    b.purpose,
+                    BookingPurpose::Rent { late: false, .. }
+                ));
+                b.amount
+            })
+            .sum();
+        assert_eq!(rent, Money::from_euros(168), "{account}");
         assert_eq!(
             housing,
             (Money::from_euros(168) - own).max(Money::ZERO),
@@ -397,7 +410,7 @@ fn weekly_wages_reach_every_household() {
         );
         assert_eq!(
             after.balance(&account).unwrap() - before.balance(&account).unwrap(),
-            income + social + housing,
+            income + social + housing - rent,
             "{account}"
         );
     }
@@ -448,9 +461,14 @@ fn weekly_wages_reach_every_household() {
         after.inflow(FlowCategory::HousingBenefit),
         Money::from_euros(168 + 148)
     );
+    assert_eq!(
+        after.outflow(FlowCategory::Utilities),
+        Money::from_euros(13 * 24)
+    );
     assert_eq!(after.conservation_gap(), Money::ZERO);
 
-    // Bis zum nächsten Zahltag kommen nur Ströme der Betriebe dazu.
+    // Bis zum nächsten Zahltag kommen nur Ströme der Betriebe dazu, also auch
+    // keine Nachzahlung auf eine Miete.
     sim.run_until(SimTime::at(14, 8, 0), true);
     assert!(
         sim.drain_bookings()
@@ -505,10 +523,12 @@ fn craftsman_wage_is_600_euros() {
 /// gebucht. Die Haushalte starten ohne Guthaben; eine Test-Abbuchung in Höhe
 /// des Wocheneinkommens gelingt nur, wenn das Einkommen im selben Tick schon
 /// gebucht ist. Eine Abbuchung über das Guthaben hinaus wird abgelehnt und
-/// ändert nichts.
+/// ändert nichts. Ohne Miete: Sie läuft nicht über Daueraufträge und folgt erst
+/// danach (`rent::rent_tick`).
 #[test]
 fn inflows_are_booked_before_debits() {
     let mut reg = registry();
+    reg.balance.rent = city_content::RentBalance::default();
     reg.balance.money.start_balance.household = Money::ZERO;
     let mut sim = mini(&reg);
     let incomes = household_incomes(&sim, &reg);

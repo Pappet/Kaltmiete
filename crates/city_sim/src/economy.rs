@@ -17,7 +17,9 @@
 //! **Wochentakt** Montag 08:00 ([`weekly_payments`]): erst alle Zuflüsse
 //! (Löhne, Renten, Sozialleistung mit Wohnkostenanteil) nach Haushalt und
 //! Mitglied sortiert, dann alle Abbuchungen ([`StandingOrders`]) nach ID. Der erste Zahltag ist
-//! `balance.ron` → `money.wages.first_payment_week` (Standard: Tag 7).
+//! `balance.ron` → `money.wages.first_payment_week` (Standard: Tag 7). Die Miete
+//! ist kein Dauerauftrag: Sie folgt im selben Takt danach (`rent::rent_tick`),
+//! weil der Mieter nur zahlt, was ihm über den Grundbedarf hinaus bleibt.
 //!
 //! Kein Teil dieses Moduls zieht Zufall.
 
@@ -416,6 +418,11 @@ pub enum BookingPurpose {
     CallOut { job: crate::craft::JobId },
     /// Wohnkostenanteil der Stadt für den Mieter des Vertrags (Issue #55).
     HousingBenefit { contract: ContractId },
+    /// Miete vom Mieter an den Eigentümer (Issue #55); `late`: Nachzahlung auf
+    /// den Rückstand.
+    Rent { contract: ContractId, late: bool },
+    /// Nebenkosten vom Eigentümer an den Versorger.
+    Utilities { contract: ContractId },
 }
 
 /// Eine Buchung im Protokoll, auch abgelehnte.
@@ -500,7 +507,8 @@ pub struct AccountDirectory {
 }
 
 /// Wöchentliche Abbuchung (Dauerauftrag), gebucht im Wochentakt nach allen
-/// Zuflüssen. Miete (2.9) und Nebenkosten bauen darauf auf.
+/// Zuflüssen, ganz oder gar nicht. Miete und Nebenkosten laufen nicht darüber,
+/// sondern über `rent::rent_tick` (Issue #55).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StandingOrder {
     pub from: AccountId,

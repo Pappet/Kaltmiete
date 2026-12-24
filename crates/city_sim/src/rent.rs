@@ -10,6 +10,12 @@
 //! Bedingungen aus dem Content, [`open_contract`] prüft und legt an. Beim
 //! Bevölkern ruft `SimWorld::populate_district` beide auf.
 //!
+//! Gezahlt wird in [`rent_tick`], montags 08:00 nach den Löhnen: der Mieter
+//! zahlt die Bruttomiete an den Eigentümer, aber nur, was ihm über den
+//! Grundbedarf-Rest (`rent.keep_per_member`) hinaus bleibt. Der Rest wird
+//! Rückstand, den er täglich um 08:00 nachzahlt. Die Nebenkosten führt der
+//! Eigentümer am Zahltag voll an den Versorger ab.
+//!
 //! [`Contracts`] steht bis auf die beiden Indizes im Hash; Regeln
 //! ([`RentRules`]) und Zeitleiste ([`RentEvents`]) nicht. Mängel stehen nicht
 //! im Vertrag, sondern ergeben sich aus der Wohnung ([`open_defects_of`]).
@@ -17,13 +23,17 @@
 //! Kein Teil dieses Moduls zieht Zufall.
 
 use crate::determinism::StateHasher;
-use crate::economy::{AccountId, CITY_OWNER, Ledger};
+use crate::economy::{
+    AccountId, BookingPurpose, Bookings, CITY_OWNER, Ledger, MoneyRules, PAYDAY_OFFSET_TICKS,
+    Party, payday_week, post,
+};
 use crate::maintenance::{DefectId, Defects, UnitKey, hash_time};
 use crate::population::{Households, contract_id};
+use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{Registry, RentBalance, UnitKind, cold_rent};
-use city_core::{AgentId, ContractId, HouseholdId, Money, SimTime};
-use std::collections::{BTreeMap, VecDeque};
+use city_core::{AgentId, ContractId, FlowCategory, HouseholdId, Money, SimTime};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use thiserror::Error;
 
 // ---------------------------------------------------------------------------
@@ -466,6 +476,217 @@ pub(crate) fn housing_benefit(
     let cap = world.resource::<RentRules>().housing_cap;
     let share = housing_share(rent, income, basic_need, cap);
     share.is_positive().then_some((contract.id, share))
+}
+
+// ---------------------------------------------------------------------------
+// Miettakt
+// ---------------------------------------------------------------------------
+
+/// Miettakt, täglich 08:00 (`SimSet::Periodic`, nach `weekly_payments`), je
+/// Schritt in der Reihenfolge der Vertrags-IDs:
+///
+/// 1. Nachzahlung auf bestehenden Rückstand.
+/// 2. Montags die Wochenmiete, ab demselben Zahltag wie die Löhne.
+///
+/// Altes wird vor Neuem getilgt, deshalb genügt je Vertrag eine Summe.
+///
+/// 08:00 liegt auf dem 5-Minuten-Raster der periodischen Systeme; der
+/// Ereignissprung hält dort ohnehin an.
+pub fn rent_tick(world: &mut World) {
+    let now = world.resource::<Clock>().now;
+    if now.tick_of_day() != PAYDAY_OFFSET_TICKS {
+        return;
+    }
+    if world.resource::<Contracts>().active.is_empty() {
+        return;
+    }
+    crate::trace_span!("rent_tick");
+    let mut debited = BTreeSet::new();
+    collect_arrears(world, now, &mut debited);
+    let first_week = world.resource::<MoneyRules>().0.wages.first_payment_week;
+    if payday_week(now).is_some_and(|week| week >= first_week) {
+        charge_week(world, now, &mut debited);
+    }
+    // Wie im Wochentakt: Belastete Kassen markieren die Schlangen ihrer
+    // wartenden Mitglieder, und `settle_queues` lief in diesem Tick schon.
+    if !debited.is_empty() {
+        for household in debited {
+            crate::goods::funds_changed(world, &AccountId::Household(household));
+        }
+        crate::queues::settle_queues(world);
+    }
+}
+
+/// Zahlt je Vertrag mit Rückstand nach, was die Kasse hergibt.
+fn collect_arrears(world: &mut World, now: SimTime, debited: &mut BTreeSet<HouseholdId>) {
+    for id in contract_ids(world, |c| c.arrears.is_positive()) {
+        let contract = &world.resource::<Contracts>().active[&id];
+        let due = contract.arrears;
+        let paid = pay_rent(world, id, due, true, now);
+        if !paid.is_positive() {
+            continue;
+        }
+        let contract = contract_mut(world, id);
+        contract.arrears -= paid;
+        contract.stats.paid += paid;
+        let arrears = contract.arrears;
+        debited.insert(contract.tenant);
+        if arrears == Money::ZERO {
+            contract.overdue_since = None;
+        }
+        push_event(
+            world,
+            now,
+            id,
+            RentEventKind::PaidLate {
+                amount: paid,
+                arrears,
+            },
+        );
+    }
+}
+
+/// Belastet jeden laufenden Vertrag, auch einen gekündigten, mit der
+/// Wochenmiete und lässt den Eigentümer die Nebenkosten abführen.
+fn charge_week(world: &mut World, now: SimTime, debited: &mut BTreeSet<HouseholdId>) {
+    for id in contract_ids(world, |_| true) {
+        let charge = weekly_charge(world, &world.resource::<Contracts>().active[&id], now);
+        let total = charge.total();
+        let paid = pay_rent(world, id, total, false, now);
+        let contract = contract_mut(world, id);
+        contract.last_charge = Some(charge);
+        contract.stats.charges += 1;
+        contract.stats.charged += total;
+        contract.stats.paid += paid;
+        contract.arrears += total - paid;
+        if paid.is_positive() {
+            debited.insert(contract.tenant);
+        }
+        if paid == total {
+            contract.stats.on_time += 1;
+        } else {
+            contract.stats.late += 1;
+            if contract.overdue_since.is_none() {
+                debug_assert_eq!(now.tick_of_day(), PAYDAY_OFFSET_TICKS);
+                contract.overdue_since = Some(now);
+            }
+        }
+        let arrears = contract.arrears;
+        push_event(
+            world,
+            now,
+            id,
+            RentEventKind::Charged {
+                charge,
+                paid,
+                arrears,
+            },
+        );
+        pay_utilities(world, id, charge.utilities, now);
+    }
+}
+
+/// Bucht vom Mieter an den Eigentümer bis zu `amount`, höchstens aber, was über
+/// dem Grundbedarf-Rest seiner Mitglieder in der Kasse liegt. Gibt den
+/// gezahlten Betrag zurück.
+fn pay_rent(world: &mut World, id: ContractId, amount: Money, late: bool, now: SimTime) -> Money {
+    let contract = &world.resource::<Contracts>().active[&id];
+    let (tenant, landlord) = (contract.tenant, contract.landlord.clone());
+    let payment = amount.min(payable(world, tenant));
+    let booked = book(
+        world,
+        now,
+        AccountId::Household(tenant),
+        Party::Account(landlord),
+        payment,
+        BookingPurpose::Rent { contract: id, late },
+    );
+    if booked { payment } else { Money::ZERO }
+}
+
+/// Nebenkosten vom Eigentümer an den Versorger, unabhängig davon, ob der Mieter
+/// gezahlt hat. Fehlt dem Eigentümer die Deckung, zählt das nur.
+fn pay_utilities(world: &mut World, id: ContractId, amount: Money, now: SimTime) {
+    if !amount.is_positive() {
+        return;
+    }
+    let landlord = world.resource::<Contracts>().active[&id].landlord.clone();
+    let booked = book(
+        world,
+        now,
+        landlord,
+        Party::OutsideWorld(FlowCategory::Utilities),
+        amount,
+        BookingPurpose::Utilities { contract: id },
+    );
+    if booked {
+        contract_mut(world, id).stats.utilities_paid += amount;
+    } else {
+        world.resource_mut::<Contracts>().counters.utilities_unpaid += 1;
+        push_event(world, now, id, RentEventKind::UtilitiesUnpaid { amount });
+    }
+}
+
+/// Was der Haushalt für die Miete aufbringen kann: die Kasse ohne den
+/// Grundbedarf-Rest je Mitglied. 0 für einen aufgelösten Haushalt, seine Kasse
+/// ist leer.
+fn payable(world: &World, household: HouseholdId) -> Money {
+    let members = world
+        .resource::<Households>()
+        .0
+        .get(&household)
+        .map_or(0, |h| u32::try_from(h.members.len()).unwrap_or(u32::MAX));
+    let keep = world.resource::<RentRules>().rent.keep_per_member;
+    let balance = world
+        .resource::<Ledger>()
+        .balance(&AccountId::Household(household))
+        .unwrap_or_default();
+    (balance - keep.times(members)).max(Money::ZERO)
+}
+
+/// Bucht einen positiven Betrag und meldet, ob das gelang; 0 bucht nichts.
+fn book(
+    world: &mut World,
+    now: SimTime,
+    from: AccountId,
+    to: Party,
+    amount: Money,
+    purpose: BookingPurpose,
+) -> bool {
+    if !amount.is_positive() {
+        return false;
+    }
+    world.resource_scope(|world, mut ledger: Mut<Ledger>| {
+        let mut log = world.resource_mut::<Bookings>();
+        post(
+            &mut ledger,
+            &mut log,
+            now,
+            Party::Account(from),
+            to,
+            amount,
+            purpose,
+        )
+        .is_ok()
+    })
+}
+
+/// IDs der laufenden Verträge mit `pick`, aufsteigend.
+fn contract_ids(world: &World, pick: impl Fn(&Contract) -> bool) -> Vec<ContractId> {
+    let active = &world.resource::<Contracts>().active;
+    active.values().filter(|c| pick(c)).map(|c| c.id).collect()
+}
+
+/// Laufender Vertrag `id`; er muss bestehen.
+fn contract_mut(world: &mut World, id: ContractId) -> &mut Contract {
+    let contracts = world.resource_mut::<Contracts>().into_inner();
+    contracts.active.get_mut(&id).expect("laufender Vertrag")
+}
+
+fn push_event(world: &mut World, at: SimTime, contract: ContractId, kind: RentEventKind) {
+    world
+        .resource_mut::<RentEvents>()
+        .push(RentEvent { at, contract, kind });
 }
 
 // ---------------------------------------------------------------------------

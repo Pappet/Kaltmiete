@@ -1,6 +1,6 @@
 use super::*;
 use crate::ai::KnownPlaces;
-use crate::economy::{BenefitStats, BookingPurpose, Party};
+use crate::economy::{BenefitStats, Booking, BookingPurpose, Party};
 use crate::maintenance::UnitIndex;
 use crate::population::{Household, HouseholdMember, PopulationError, household_id, object_id};
 use crate::world::{Clock, SimWorld};
@@ -717,4 +717,312 @@ fn no_housing_benefit_on_the_day_of_moving_out() {
         };
         assert_eq!(housing_paid(&mut sim).contains_key(&jobless), paid);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Miettakt
+// ---------------------------------------------------------------------------
+
+/// Stellt die Uhr auf `at` und ruft Wochentakt und Miettakt.
+fn rent_at(sim: &mut SimWorld, at: SimTime) {
+    pay_at(sim, at);
+    rent_tick(sim.world_mut());
+}
+
+/// Angenommene Buchungen mit dem Zweck `pick`, zusammengezählt.
+fn booked(bookings: &[Booking], pick: impl Fn(&BookingPurpose) -> bool) -> (usize, Money) {
+    let amounts: Vec<Money> = bookings
+        .iter()
+        .filter(|b| b.result.is_ok() && pick(&b.purpose))
+        .map(|b| b.amount)
+        .collect();
+    (amounts.len(), amounts.iter().sum())
+}
+
+/// Bucht `amount` aus der Außenwelt auf die Kasse von `unit`.
+fn credit(sim: &mut SimWorld, unit: &str, amount: Money) {
+    sim.world_mut()
+        .resource_mut::<Ledger>()
+        .transfer(
+            &Party::OutsideWorld(FlowCategory::Pension),
+            &Party::Account(AccountId::Household(household_id("mini", unit))),
+            amount,
+        )
+        .unwrap();
+}
+
+fn cash(sim: &SimWorld, unit: &str) -> Money {
+    let account = AccountId::Household(household_id("mini", unit));
+    sim.ledger().balance(&account).unwrap()
+}
+
+/// `mini`, in dem `a_flat_4` ohne Guthaben und ohne Wohnkostenanteil startet:
+/// Je Zahltag kommen 150 € Grundbedarf, und 150 € bleiben immer in der Kasse.
+fn mini_with_broke_tenant() -> SimWorld {
+    mini_with_override(
+        "a_flat_4",
+        city_content::HouseholdOverride {
+            balance: Some(Money::ZERO),
+            housing_benefit: Some(false),
+            ..Default::default()
+        },
+    )
+}
+
+/// Zeitleiste des Vertrags von `unit`.
+fn events_of(sim: &mut SimWorld, unit: &str) -> Vec<(u64, RentEventKind)> {
+    let id = contract_id("mini", unit);
+    sim.drain_rent_events()
+        .into_iter()
+        .filter(|e| e.contract == id)
+        .map(|e| {
+            assert_eq!(e.at.tick_of_day(), PAYDAY_OFFSET_TICKS);
+            (e.at.day(), e.kind)
+        })
+        .collect()
+}
+
+/// Erster Zahltag in `mini`: 13 × 168 € von den Mietern an die drei
+/// Eigentümer, 13 × 24 € von dort an den Versorger, alle pünktlich.
+#[test]
+fn first_payday_moves_rent_and_utilities() {
+    let euros = Money::from_euros;
+    let mut sim = mini(&registry());
+    let owners = |sim: &SimWorld| -> Money {
+        let accounts = sim.ledger().accounts();
+        accounts
+            .filter(|(id, _)| matches!(id, AccountId::Owner(_)))
+            .map(|(_, a)| a.balance)
+            .sum()
+    };
+    let before = owners(&sim);
+    rent_at(&mut sim, SimTime::at(7, 8, 0));
+    let bookings = sim.drain_bookings();
+    assert_eq!(
+        booked(&bookings, |p| matches!(
+            p,
+            BookingPurpose::Rent { late: false, .. }
+        )),
+        (13, euros(2_184))
+    );
+    assert_eq!(
+        booked(&bookings, |p| matches!(p, BookingPurpose::Utilities { .. })),
+        (13, euros(312))
+    );
+    assert_eq!(owners(&sim) - before, euros(2_184 - 312));
+    let expected = Charge {
+        due: SimTime::at(7, 8, 0),
+        cold: euros(144),
+        reduction: Money::ZERO,
+        utilities: euros(24),
+    };
+    for c in sim.contracts().active.values() {
+        assert_eq!(c.last_charge, Some(expected));
+        assert_eq!((c.arrears, c.overdue_since), (Money::ZERO, None));
+        assert_eq!(
+            c.stats,
+            ContractStats {
+                charges: 1,
+                on_time: 1,
+                charged: euros(168),
+                paid: euros(168),
+                utilities_paid: euros(24),
+                ..ContractStats::default()
+            }
+        );
+    }
+    assert_eq!(sim.contracts().counters, RentCounters::default());
+    assert_eq!(
+        events_of(&mut sim, "a_flat_1"),
+        [(
+            7,
+            RentEventKind::Charged {
+                charge: expected,
+                paid: euros(168),
+                arrears: Money::ZERO
+            }
+        )]
+    );
+    assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+}
+
+/// Mieten von 0 buchen nichts, auch keine abgelehnte Nullbuchung; die Woche
+/// zählt trotzdem als pünktlich.
+#[test]
+fn zero_rent_books_nothing() {
+    let mut reg = registry();
+    reg.balance.rent = RentBalance::default();
+    let mut sim = mini(&reg);
+    rent_at(&mut sim, SimTime::at(7, 8, 0));
+    assert!(!sim.drain_bookings().iter().any(|b| matches!(
+        b.purpose,
+        BookingPurpose::Rent { .. }
+            | BookingPurpose::Utilities { .. }
+            | BookingPurpose::HousingBenefit { .. }
+    )));
+    for c in sim.contracts().active.values() {
+        assert_eq!((c.stats.charges, c.stats.on_time), (1, 1));
+        assert_eq!((c.arrears, c.overdue_since), (Money::ZERO, None));
+        assert_eq!(c.last_charge.unwrap().total(), Money::ZERO);
+    }
+}
+
+/// Der Eigentümer führt die Nebenkosten auch ab, wenn der Mieter nichts zahlt.
+/// Kann er nicht, zählt das nur: kein Minus, kein zweiter Versuch.
+#[test]
+fn utilities_go_to_supplier_even_without_rent() {
+    let mut sim = mini_with_broke_tenant();
+    let landlord = Party::Account(AccountId::owner("mini", "landlord_a"));
+    rent_at(&mut sim, SimTime::at(7, 8, 0));
+    let contract = contract_id("mini", "a_flat_4");
+    let bookings = sim.drain_bookings();
+    let of_contract = |b: &&Booking| {
+        matches!(b.purpose, BookingPurpose::Rent { contract: c, .. }
+            | BookingPurpose::Utilities { contract: c } if c == contract)
+    };
+    let own: Vec<&Booking> = bookings.iter().filter(of_contract).collect();
+    assert_eq!(own.len(), 1, "keine Mietbuchung über 0 €: {own:?}");
+    assert_eq!(own[0].from, landlord);
+    assert_eq!(own[0].to, Party::OutsideWorld(FlowCategory::Utilities));
+    assert_eq!(own[0].amount, Money::from_euros(24));
+    let c = &sim.contracts().active[&contract];
+    assert_eq!(c.arrears, Money::from_euros(168));
+    assert_eq!(c.stats.utilities_paid, Money::from_euros(24));
+
+    // Niemand zahlt, und die Eigentümer haben nichts.
+    let mut reg = registry();
+    reg.balance.money.start_balance.owner = Money::ZERO;
+    reg.balance.rent.keep_per_member = Money::from_euros(1_000_000);
+    let mut sim = mini(&reg);
+    rent_at(&mut sim, SimTime::at(7, 8, 0));
+    assert_eq!(sim.contracts().counters.utilities_unpaid, 13);
+    assert_eq!(sim.ledger().outflow(FlowCategory::Utilities), Money::ZERO);
+    let events = events_of(&mut sim, "b_flat_1");
+    let amount = Money::from_euros(24);
+    assert_eq!(events[1], (7, RentEventKind::UtilitiesUnpaid { amount }));
+    rent_at(&mut sim, SimTime::at(8, 8, 0));
+    assert_eq!(sim.contracts().counters.utilities_unpaid, 13);
+    assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+}
+
+/// Der Takt arbeitet nur um 08:00: nicht einen Tick daneben, nicht auf dem
+/// übrigen 5-Minuten-Raster, und die Wochenmiete kommt nicht vor dem ersten
+/// Zahltag der Löhne.
+#[test]
+fn rent_tick_only_on_grid_at_eight() {
+    let mut sim = mini_with_broke_tenant();
+    let untouched = sim.contracts().clone();
+    rent_at(&mut sim, SimTime::at(0, 8, 0));
+    assert_eq!(*sim.contracts(), untouched, "Tag 0 ist kein Zahltag");
+    rent_at(&mut sim, SimTime::at(7, 8, 0));
+    credit(&mut sim, "a_flat_4", Money::from_euros(50));
+
+    let state = |sim: &SimWorld| (sim.contracts().clone(), sim.ledger().clone());
+    let before = state(&sim);
+    for at in [
+        SimTime::at(7, 8, 0) + 1,
+        SimTime::at(7, 8, 5),
+        SimTime::at(8, 7, 55),
+        SimTime::at(8, 8, 0) + 1,
+        SimTime::at(14, 9, 0),
+    ] {
+        rent_at(&mut sim, at);
+        assert_eq!(state(&sim), before, "{at}");
+    }
+    // Dienstag 08:00: Nachzahlung, aber keine neue Miete.
+    rent_at(&mut sim, SimTime::at(8, 8, 0));
+    let c = &sim.contracts().active[&contract_id("mini", "a_flat_4")];
+    assert_eq!(c.stats.charges, 1);
+    assert_eq!(c.arrears, Money::from_euros(118));
+}
+
+/// Gezahlt wird nur, was über 150 € je Mitglied liegt. Der Rest wird Rückstand
+/// und täglich nachgezahlt, bis er weg ist; in der Kasse bleibt der Rest stehen.
+#[test]
+fn payment_keeps_the_basic_need_and_arrears_follow_daily() {
+    let euros = Money::from_euros;
+    let mut sim = mini_with_broke_tenant();
+    credit(&mut sim, "a_flat_4", euros(100));
+    rent_at(&mut sim, SimTime::at(7, 8, 0));
+    assert_eq!(cash(&sim, "a_flat_4"), euros(150));
+    let c = contract_mut(&mut sim, "a_flat_4");
+    assert_eq!(c.arrears, euros(68));
+    assert_eq!(c.overdue_since, Some(SimTime::at(7, 8, 0)));
+    assert_eq!((c.stats.on_time, c.stats.late), (0, 1));
+
+    // Ohne neues Geld bucht der nächste Tag nichts.
+    sim.drain_bookings();
+    rent_at(&mut sim, SimTime::at(8, 8, 0));
+    assert!(sim.drain_bookings().is_empty());
+
+    for (day, income, left) in [(9, 30, 38), (10, 100, 0)] {
+        credit(&mut sim, "a_flat_4", euros(income));
+        rent_at(&mut sim, SimTime::at(day, 8, 0));
+        assert_eq!(contract_mut(&mut sim, "a_flat_4").arrears, euros(left));
+    }
+    assert_eq!(cash(&sim, "a_flat_4"), euros(150 + 62));
+    let bookings = sim.drain_bookings();
+    let late = |p: &BookingPurpose| matches!(p, BookingPurpose::Rent { late: true, .. });
+    assert_eq!(booked(&bookings, late), (2, euros(68)));
+    let c = contract_mut(&mut sim, "a_flat_4");
+    assert_eq!(c.overdue_since, None);
+    assert_eq!(c.stats.paid, euros(168));
+    let paid_late: Vec<_> = events_of(&mut sim, "a_flat_4")
+        .into_iter()
+        .filter(|(_, kind)| matches!(kind, RentEventKind::PaidLate { .. }))
+        .collect();
+    let kind = |amount, arrears| RentEventKind::PaidLate {
+        amount: euros(amount),
+        arrears: euros(arrears),
+    };
+    assert_eq!(paid_late, [(9, kind(30, 38)), (10, kind(38, 0))]);
+    assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+}
+
+/// Ein aufgelöster Haushalt zahlt nichts mehr, und der Takt kommt mit seinem
+/// Vertrag zurecht.
+#[test]
+fn dissolved_household_pays_nothing() {
+    let mut sim = mini(&registry());
+    let household = household_id("mini", "a_flat_4");
+    let members = sim.world().resource::<Households>().0[&household]
+        .members
+        .clone();
+    for member in members {
+        assert!(sim.despawn_agent(member));
+    }
+    for day in [7, 8, 14] {
+        rent_at(&mut sim, SimTime::at(day, 8, 0));
+    }
+    assert_eq!(contract_mut(&mut sim, "a_flat_4").stats.paid, Money::ZERO);
+    assert_eq!(cash(&sim, "a_flat_4"), Money::ZERO);
+    assert_eq!(contract_mut(&mut sim, "a_flat_1").stats.on_time, 2);
+    assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+}
+
+/// Voller Lauf und Lauf mit Ereignissprung gleichen sich rund um den Zahltag
+/// und den Tag danach, mit einem Mieter im Rückstand.
+#[test]
+fn event_jump_equals_full_run_with_arrears() {
+    let run = |fast: bool| {
+        let mut sim = mini_with_broke_tenant();
+        let mut hashes = Vec::new();
+        for day in [7, 8] {
+            sim.run_until(SimTime::at(day, 7, 50), true);
+            for at in [
+                SimTime::at(day, 8, 0),
+                SimTime::at(day, 8, 0) + 1,
+                SimTime::at(day, 8, 10),
+            ] {
+                sim.run_until(at, fast);
+                hashes.push(sim.state_hash());
+            }
+        }
+        (hashes, sim.drain_rent_events(), sim.contracts().clone())
+    };
+    let (full, jump) = (run(false), run(true));
+    assert_eq!(full, jump);
+    let arrears = |c: &Contract| c.arrears.is_positive();
+    assert_eq!(full.2.active.values().filter(|c| arrears(c)).count(), 1);
+    assert!(full.1.len() >= 13, "{:?}", full.1);
 }

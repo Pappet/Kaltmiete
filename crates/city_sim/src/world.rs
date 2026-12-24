@@ -228,6 +228,7 @@ impl SimWorld {
             (
                 generate_day_plans_system,
                 weekly_payments,
+                crate::rent::rent_tick,
                 crate::business::business_tick,
                 crate::household::household_tick,
                 crate::maintenance::maintenance_tick,
@@ -686,6 +687,12 @@ impl SimWorld {
     /// Laufende und beendete Mietverträge (Issue #55), nur lesend.
     pub fn contracts(&self) -> &Contracts {
         self.world.resource::<Contracts>()
+    }
+
+    /// Nimmt die gesammelten Ereignisse der Mietverträge (Issue #55). Ändert den
+    /// Zustands-Hash nicht.
+    pub fn drain_rent_events(&mut self) -> Vec<crate::rent::RentEvent> {
+        self.world.resource_mut::<RentEvents>().drain()
     }
 
     /// Nimmt die gesammelten Ereignisse der Instandhaltung (Issue #54).

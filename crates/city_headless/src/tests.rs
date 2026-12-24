@@ -1121,13 +1121,18 @@ fn money_conservation_reports_day_and_amount() {
     let walk_in = business("mini/bakery").walk_in_revenue + business("mini/kiosk").walk_in_revenue;
     let purchases = business("mini/bakery").purchase_cost + business("mini/kiosk").purchase_cost;
     assert_eq!(payday.inflows["laufkundschaft"], walk_in);
+    // Die Eigentümer führen 24 € Nebenkosten je Vertrag ab (#55).
+    let utilities = Money::from_euros(13 * 24);
     assert_eq!(
         payday.outflows,
-        BTreeMap::from([("grosshandel".to_owned(), purchases)])
+        BTreeMap::from([
+            ("grosshandel".to_owned(), purchases),
+            ("versorger".to_owned(), utilities),
+        ])
     );
     let before = &report.days[6].money;
     let net_in: Money = payday.inflows.values().sum();
-    assert_eq!(payday.total - before.total, net_in - purchases);
+    assert_eq!(payday.total - before.total, net_in - purchases - utilities);
     // Die Bäckerei zahlt zwei Bäckerlöhne und nimmt am selben Tag an der
     // Kasse (#49) und von der Laufkundschaft ein; sie kauft Zutaten (#51).
     let baker_wage = registry.roles["baker"].weekly_income();
