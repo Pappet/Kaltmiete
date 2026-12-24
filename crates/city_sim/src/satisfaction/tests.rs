@@ -1,9 +1,11 @@
 use super::*;
+use crate::economy::BookingPurpose;
 use crate::maintenance::{DAILY_WEAR_START, DefectId, DefectReport, FailureOrigin};
 use crate::objects::{ObjectIndex, SmartObject};
 use crate::population::{contract_id, household_id, object_id};
+use crate::test_support::rent_at;
 use crate::world::SimWorld;
-use city_core::AgentId;
+use city_core::{AgentId, Money};
 use std::path::Path;
 
 fn registry() -> Registry {
@@ -594,4 +596,224 @@ fn satisfaction_fast_path_matches_full_run() {
     let last = &fast.0.last().unwrap().1.0[&flat()];
     assert!(last.low_days == 2 && last.cool_seen > 0, "{last:?}");
     assert_eq!(fast, run(false));
+}
+
+// ---------------------------------------------------------------------------
+// Mietminderung
+// ---------------------------------------------------------------------------
+
+/// Mangel an `object` der Wohnung [`FLAT`], gemeldet und behoben zu festen
+/// Zeiten.
+type Flaw = (&'static str, SimTime, Option<SimTime>);
+
+/// Setzt statt aller bisherigen Defekte die Mängel `flaws`, wie sie zum
+/// Zeitpunkt `now` in der Welt stehen: Spätere Meldungen und Behebungen fehlen.
+fn set_flaws(sim: &mut SimWorld, flat: &str, flaws: &[Flaw], now: SimTime) {
+    *sim.world_mut().resource_mut::<Defects>() = Defects::default();
+    for &(object, reported, fixed) in flaws {
+        let key = format!("{flat}_{object}");
+        let reported_by_now = (reported <= now).then_some(reported);
+        let fixed_by_now = fixed.filter(|&at| at <= now);
+        defect(sim, &key, reported, reported_by_now, fixed_by_now);
+    }
+}
+
+/// Minderung für [`FLAT`] zur Zeit `now`.
+fn reduction_at(sim: &mut SimWorld, flaws: &[Flaw], now: SimTime) -> Money {
+    set_flaws(sim, FLAT, flaws, now);
+    let contract = &sim.contracts().active[&flat()];
+    assert_eq!(contract.cold_rent, Money::from_euros(144));
+    crate::rent::reduction_for(sim.world(), contract, now)
+}
+
+const fn payday(day: u64) -> SimTime {
+    SimTime::at(day, 8, 0)
+}
+
+/// Fälligkeitstag und erwartete Minderung in Cent.
+type Due = (u64, i64);
+
+/// Die Tagesbeispiele aus Notiz 0047 bei 144 € Kaltmiete, dazu Fälligkeiten vor
+/// Tag 7: Dort beginnt das Fenster mit dem Spiel.
+#[test]
+fn reduction_day_examples() {
+    let at = SimTime::at;
+    let examples: [(&str, &[Flaw], &[Due]); 8] = [
+        (
+            "Heizung ab Montag, nie behoben",
+            &[("radiator", at(0, 9, 0), None)],
+            &[(7, 4_114), (14, 5_760), (21, 5_760)],
+        ),
+        (
+            "am dritten Tag behoben",
+            &[("radiator", at(8, 9, 0), Some(at(10, 15, 0)))],
+            &[(14, 0)],
+        ),
+        (
+            "am vierten Tag behoben",
+            &[("radiator", at(8, 9, 0), Some(at(11, 7, 0)))],
+            &[(14, 823)],
+        ),
+        (
+            "über das Wochenende, am Zahltag behoben",
+            &[("radiator", at(4, 18, 0), Some(at(7, 10, 0)))],
+            &[(7, 823), (14, 0)],
+        ),
+        (
+            "Hahn ab Samstag, nie behoben",
+            &[("faucet", at(5, 12, 0), None)],
+            &[(7, 0), (14, 2_880)],
+        ),
+        (
+            "Hahn und später Heizung, höchster Satz",
+            &[
+                ("faucet", at(7, 12, 0), None),
+                ("radiator", at(9, 12, 0), None),
+            ],
+            &[(14, 3_291)],
+        ),
+        (
+            "Fälligkeit vor Tag 7",
+            &[("radiator", at(0, 0, 30), None)],
+            &[(0, 0), (2, 0), (3, 823), (6, 3_291)],
+        ),
+        (
+            "Bett ist kein Pflichtobjekt",
+            &[("bed_1", at(0, 9, 0), None)],
+            &[(7, 0), (14, 0)],
+        ),
+    ];
+    let mut sim = mini();
+    for (name, flaws, dues) in examples {
+        for &(day, cents) in dues {
+            let found = reduction_at(&mut sim, flaws, payday(day));
+            assert_eq!(found, Money(cents), "{name}, Tag {day}");
+        }
+    }
+}
+
+/// Meldung an Tag n: nichts für n und n+1, ab n+2 ein Tagessatz, gleich ob kurz
+/// nach oder kurz vor Mitternacht gemeldet. Ein Tag zählt erst, wenn er vorbei
+/// ist. Ohne Meldung nie.
+#[test]
+fn reduction_starts_two_days_after_report() {
+    let mut sim = mini();
+    for reported in [SimTime::at(3, 0, 5), SimTime::at(3, 23, 55)] {
+        let flaw = [("radiator", reported, None)];
+        for (now, cents) in [(4, 0), (5, 0), (6, 823), (7, 1_646)] {
+            assert_eq!(reduction_at(&mut sim, &flaw, payday(now)), Money(cents));
+        }
+    }
+    set_flaws(&mut sim, FLAT, &[], payday(14));
+    defect(&mut sim, "c_flat_1_radiator", SimTime::ZERO, None, None);
+    let contract = &sim.contracts().active[&flat()];
+    let found = crate::rent::reduction_for(sim.world(), contract, payday(14));
+    assert_eq!(found, Money::ZERO, "ungemeldet");
+}
+
+/// Heizung mindert doppelt so stark wie Hahn und Herd; 1 bis 7 volle Tage.
+#[test]
+fn heating_rate_is_higher() {
+    let mut sim = mini();
+    let heating = [823, 1_646, 2_469, 3_291, 4_114, 4_937, 5_760];
+    let other = [411, 823, 1_234, 1_646, 2_057, 2_469, 2_880];
+    for (object, amounts) in [("radiator", heating), ("faucet", other), ("stove", other)] {
+        for (full_days, cents) in (1..).zip(amounts) {
+            // Der letzte zählende Tag ist Tag 13.
+            let reported = SimTime::at(12 - full_days, 12, 0);
+            let found = reduction_at(&mut sim, &[(object, reported, None)], payday(14));
+            assert_eq!(found, Money(cents), "{object}, {full_days} Tage");
+        }
+    }
+}
+
+/// Nach der Behebung endet die Minderung; ein neuer Mangel am selben Objekt
+/// beginnt wieder bei Tag 1.
+#[test]
+fn reduction_ends_with_repair() {
+    let mut sim = mini();
+    let first = ("radiator", SimTime::at(5, 9, 0), Some(SimTime::at(9, 9, 0)));
+    let again = ("radiator", SimTime::at(11, 9, 0), None);
+    // Tag 7 und 8, danach ist die Heizung heil.
+    assert_eq!(reduction_at(&mut sim, &[first], payday(14)), Money(1_646));
+    assert_eq!(reduction_at(&mut sim, &[first], payday(21)), Money::ZERO);
+    // Dazu Tag 13; 11 und 12 sind die ersten beiden Tage des neuen Mangels.
+    assert_eq!(
+        reduction_at(&mut sim, &[first, again], payday(14)),
+        Money(2_469)
+    );
+}
+
+/// Eine volle Woche zu 40 % sind genau 57,60 €, nicht siebenmal gerundete
+/// 8,23 € (57,61 €). Beide Fälligkeiten in Folge belasten 110,40 €.
+#[test]
+fn full_week_rounds_once() {
+    let mut sim = mini();
+    let radiator = [("radiator", SimTime::at(0, 9, 0), None)];
+    for (day, reduction) in [(7, 4_114), (14, 5_760)] {
+        set_flaws(&mut sim, FLAT, &radiator, payday(day));
+        rent_at(&mut sim, payday(day));
+        let contract = &sim.contracts().active[&flat()];
+        let charge = contract.last_charge.unwrap();
+        assert_eq!(
+            (charge.due, charge.reduction),
+            (payday(day), Money(reduction))
+        );
+        assert_eq!(charge.total(), Money(16_800 - reduction));
+        // Wer den geminderten Betrag zahlt, ist pünktlich.
+        assert_eq!((contract.stats.late, contract.arrears), (0, Money::ZERO));
+    }
+    let contract = &sim.contracts().active[&flat()];
+    assert_eq!(contract.stats.paid, Money(12_686 + 11_040));
+    // Die Nebenkosten führt der Eigentümer voll ab, und den Nachbarn trifft nichts.
+    assert_eq!(contract.stats.utilities_paid, Money::from_euros(48));
+    let neighbour = &sim.contracts().active[&contract_id("mini", "c_flat_2")];
+    assert_eq!(neighbour.last_charge.unwrap().reduction, Money::ZERO);
+    assert_eq!(sim.ledger().conservation_gap(), Money::ZERO);
+}
+
+/// Der Wohnkostenanteil rechnet mit derselben Minderung wie die Belastung im
+/// selben Takt: Die Stadt zahlt weniger, der Mieter hat nichts übrig.
+#[test]
+fn reduction_same_in_benefit_and_charge() {
+    const JOBLESS: &str = "a_flat_4";
+    let id = contract_id("mini", JOBLESS);
+    let mut sim = mini();
+    let radiator = [("radiator", SimTime::at(0, 9, 0), None)];
+    for (day, reduction) in [(7, 4_114), (14, 5_760)] {
+        set_flaws(&mut sim, JOBLESS, &radiator, payday(day));
+        sim.drain_bookings();
+        rent_at(&mut sim, payday(day));
+        let benefit: Vec<Money> = sim
+            .drain_bookings()
+            .iter()
+            .filter(|b| b.purpose == BookingPurpose::HousingBenefit { contract: id })
+            .map(|b| b.amount)
+            .collect();
+        let charge = sim.contracts().active[&id].last_charge.unwrap();
+        assert_eq!(charge.reduction, Money(reduction));
+        assert_eq!(benefit, [charge.total()], "Tag {day}");
+        assert_eq!(charge.total(), Money(16_800 - reduction));
+    }
+}
+
+/// Vor Vertragsbeginn zählt kein Tag, und eine Belastung an Tag 0 rechnet mit
+/// einem leeren Fenster.
+#[test]
+fn reduction_window_starts_with_the_contract() {
+    let mut registry = registry();
+    registry.balance.money.wages.first_payment_week = 0;
+    let mut sim = SimWorld::new(1, &registry);
+    sim.populate_district(&registry, "mini").unwrap();
+    let radiator = [("radiator", SimTime::ZERO, None)];
+    set_flaws(&mut sim, FLAT, &radiator, payday(0));
+    rent_at(&mut sim, payday(0));
+    let charge = sim.contracts().active[&flat()].last_charge.unwrap();
+    assert_eq!((charge.due, charge.reduction), (payday(0), Money::ZERO));
+
+    let contracts = sim.world_mut().resource_mut::<Contracts>().into_inner();
+    contracts.active.get_mut(&flat()).unwrap().start = SimTime::at(10, 12, 0);
+    // Tag 10 bis 13.
+    let found = reduction_at(&mut sim, &radiator, payday(14));
+    assert_eq!(found, Money(3_291));
 }

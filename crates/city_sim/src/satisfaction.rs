@@ -15,6 +15,9 @@
 //!
 //! `low_days` zählt die Bewertungen in Folge unter der Schwelle.
 //!
+//! Die Mietminderung rechnet [`reduction`] bei der Fälligkeit aus den Defekten;
+//! gespeichert wird sie nur mit der Belastung (`rent::Charge`).
+//!
 //! Im Hash steht nur [`Satisfaction`]. Regeln und Pflichtobjekte
 //! ([`SatisfactionRules`], [`RequiredObjects`]) kommen aus dem Content, die
 //! Teilfaktoren ([`SatisfactionDetails`]) sind Debug-Daten.
@@ -32,6 +35,8 @@ use city_core::{ContractId, HouseholdId, SimTime};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ops::Range;
+
+pub(crate) mod reduction;
 
 /// Ein Punkt in Tausendsteln.
 const POINT: u32 = 1_000;
@@ -88,16 +93,20 @@ pub struct SatisfactionParts {
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct SatisfactionDetails(pub BTreeMap<ContractId, SatisfactionParts>);
 
-/// Regeln aus `balance.satisfaction`, nicht im Hash.
+/// Regeln aus `balance.satisfaction` und `balance.rent_reduction`, nicht im
+/// Hash. Die Sätze der Minderung stehen in [`RequiredObjects`].
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SatisfactionRules {
     pub balance: SatisfactionBalance,
+    /// Ab diesem Tag mindert ein Mangel die Miete, der Meldetag ist Tag 1.
+    pub reduction_from_day: u32,
 }
 
 impl SatisfactionRules {
     pub fn from_registry(registry: &Registry) -> Self {
         Self {
             balance: registry.balance.satisfaction,
+            reduction_from_day: registry.balance.rent_reduction.from_day,
         }
     }
 }

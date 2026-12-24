@@ -16,6 +16,10 @@
 //! Rückstand, den er täglich um 08:00 nachzahlt. Die Nebenkosten führt der
 //! Eigentümer am Zahltag voll an den Versorger ab.
 //!
+//! Gemeldete Mängel an Pflichtobjekten mindern die Kaltmiete der nächsten
+//! Fälligkeit ([`reduction_for`], Issue #56). Fällig wird nur der geminderte
+//! Betrag; alte Rückstände bleiben, wie sie sind.
+//!
 //! Ein Rückstand durchläuft die Mahnstufen ([`DunningStage`]) nach Tagen seit
 //! der ersten offenen Fälligkeit: Mahnung, zweite Mahnung mit Säumnisgebühr,
 //! Kündigung. Der Vorgang endet nur, wenn der Rückstand vor der Kündigung ganz
@@ -444,10 +448,10 @@ impl RentEvents {
 // Wochenmiete und Wohnkostenanteil
 // ---------------------------------------------------------------------------
 
-/// Minderung der Kaltmiete zur Fälligkeit `now`. Liest nur; die einzige Stelle,
-/// an der eine Minderung entsteht. Bis Issue #56 immer 0.
-pub fn reduction_for(_world: &World, _contract: &Contract, _now: SimTime) -> Money {
-    Money::ZERO
+/// Minderung der Kaltmiete zur Fälligkeit `now` für die sieben Kalendertage
+/// davor. Liest nur; die einzige Stelle, an der eine Minderung entsteht.
+pub fn reduction_for(world: &World, contract: &Contract, now: SimTime) -> Money {
+    crate::satisfaction::reduction::reduction(world, contract, now)
 }
 
 /// Belastung des Vertrags zur Fälligkeit `now`. Liest nur. Wohnkostenanteil und

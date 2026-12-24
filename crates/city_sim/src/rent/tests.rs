@@ -3,8 +3,8 @@ use crate::ai::KnownPlaces;
 use crate::economy::{BenefitStats, Booking, BookingPurpose, Party};
 use crate::maintenance::UnitIndex;
 use crate::population::{Household, HouseholdMember, PopulationError, household_id, object_id};
-use crate::test_support::{self, assert_moved_out, household_members, place};
-use crate::world::{Clock, SimWorld};
+use crate::test_support::{self, assert_moved_out, household_members, pay_at, place, rent_at};
+use crate::world::SimWorld;
 use city_content::Occupancy;
 use city_core::FlowCategory;
 use proptest::prelude::*;
@@ -610,12 +610,6 @@ fn mini_with_override(unit: &str, change: city_content::HouseholdOverride) -> Si
     mini(&reg)
 }
 
-/// Stellt die Uhr auf `at` und ruft nur den Wochentakt.
-fn pay_at(sim: &mut SimWorld, at: SimTime) {
-    sim.world_mut().resource_mut::<Clock>().now = at;
-    crate::economy::weekly_payments(sim.world_mut());
-}
-
 /// Wohnkostenanteil je Haushalt am ersten Zahltag. Prüft nebenbei Quelle, Vertrag
 /// und `BenefitStats`.
 fn housing_paid(sim: &mut SimWorld) -> BTreeMap<HouseholdId, Money> {
@@ -730,12 +724,6 @@ fn no_housing_benefit_on_the_day_of_moving_out() {
 // ---------------------------------------------------------------------------
 // Miettakt
 // ---------------------------------------------------------------------------
-
-/// Stellt die Uhr auf `at` und ruft Wochentakt und Miettakt.
-fn rent_at(sim: &mut SimWorld, at: SimTime) {
-    pay_at(sim, at);
-    rent_tick(sim.world_mut());
-}
 
 /// Angenommene Buchungen mit dem Zweck `pick`, zusammengezählt.
 fn booked(bookings: &[Booking], pick: impl Fn(&BookingPurpose) -> bool) -> (usize, Money) {
