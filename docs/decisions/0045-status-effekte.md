@@ -115,7 +115,7 @@ Alle neun Punkte sind so gebaut, wie es hier steht.
 
 1. **Vorläufig, Frage an Peter: Passen die Zahlen der Erkältung?** Der Zähler sinkt halb so
    schnell, wie er steigt. Nach dem Ausbruch dauert es 6 weitere Stunden Kälte bis zur
-   Krankmeldung.
+   Schwelle der Krankmeldung (0,7).
 2. **Vorläufig, Frage an Peter: Gilt die Krankmeldung bis zur Genesung?** Ja. Im
    Prototyp gingen Kranke unter 0,7 wieder arbeiten und fielen auf Energie 0 bis 10.
    Der Preis: Auch bei schwacher Resterkältung fällt die Schicht aus, selbst wenn die
