@@ -23,11 +23,10 @@ stand = union([_base, _arm, _cradle])
   | smooth(35)
   | mat("stand_grey", color=(0.28, 0.30, 0.33), roughness=0.52)
 
-# Handscanner-Körper: ergonomischer Griff + nach vorn (-Y) gerichteter Scankopf
-_grip = cyl(0.015, 0.105, segs=14, at=(0, 0, 0))
-  | move(0, 0, -0.052)
-  | rot(-24, 0, 0)
-  | move(0, 0.012, 0.112)
+# Handscanner-Körper: Griff, oben nach vorn (-Y) geneigt bis in den Scankopf
+_grip = cyl(0.015, 0.130, segs=14, at=(0, 0, 0))
+  | rot(20, 0, 0)
+  | move(0, -0.002, 0.082)
 
 _head = box(0.054, 0.095, 0.048, at=(0, 0, 0))
   | bevel(vertical, 0.014, segs=2)
@@ -38,8 +37,8 @@ _head = box(0.054, 0.095, 0.048, at=(0, 0, 0))
 
 # Trigger-Taste unter dem Kopf (in derselben Scanner-Farbe)
 _trigger = box(0.014, 0.020, 0.022, at=(0, 0, 0))
-  | rot(-24, 0, 0)
-  | move(0, -0.008, 0.128)
+  | rot(20, 0, 0)
+  | move(0, -0.034, 0.126)
 
 scanner_body = union([_grip, _head, _trigger])
   | smooth(35)
