@@ -74,6 +74,13 @@ Szene, Weg und Befehle stehen in `docs/compat.md`, „Tempo vergleichen“.
 4. **Vorläufig, Frage an Peter: Bleiben `--x1` und `X`?** Vorerst ja, weil die Wahl
    vorläufig ist. Empfehlung: nach dem Blick mit Animationen entfernen, sonst müsste
    jede spätere Abnahme drei Tempi abdecken.
+5. **Vorläufig, Frage an Peter: Reichen neue Grenzen in zwei Lauf-Tests,** oder soll
+   vorher der Controller besser werden? Umgesetzt sind die Grenzen, siehe Folgen
+   („Spitze Ecke“ und „Rampe unter einer Decke“). Beides war bei 1,5 und 3,0 m/s schon
+   so. Empfehlung: Grenzen annehmen, den Controller in einem eigenen Issue verbessern.
+6. **Vorläufig, Frage an Peter:** Untätige gehen nach einem Abbruch spätestens nach
+   48 Ticks heim. Das waren die festgelegten 2 s, jetzt sind es 1,6 s (Notiz 0042,
+   Frage 1).
 
 ## Vergleich
 
@@ -140,10 +147,23 @@ Gerechnet, soweit nicht anders gesagt:
   wie sie sind.
 - **Alte Messwerte** in den Notizen 0037 bis 0042 sind bei 1:12 gemessen und dort so
   gekennzeichnet. Sie sind nicht umgerechnet.
-- **Lauf-Tests in der leeren Testwelt:** Wer eine Rampe hinauf gerade gegen eine Decke
-  drückt, dessen Fuß springt in einzelnen Schritten bis zu 7,5 mm. Gehend kommt das mit
-  1,875 m/s öfter vor als mit 1,5 (534 statt 8 von 20 480 Schritten), bei 3,0 m/s gab es
-  das schon (229). Das übrige Verhalten ist gleich.
+- **Lauf-Tests in der leeren Testwelt:** Zwei alte Tests sahen nur einen günstigen
+  Schritt an. Beim neuen Tempo fielen sie durch; mit dem alten Tempo fallen sie auch
+  durch, sobald man andere Schritte prüft. Sie prüfen jetzt viele Schritte
+  nacheinander. Der Controller ist unverändert.
+  - **Spitze Ecke** (`ecke_v`): Wer in eine Ecke drückt und umkehrt, verliert bei 90°
+    höchstens 0,5, bei 60° 2,5 und bei 40° 5,5 Schritte (0,09 s), bei jedem Tempo gleich
+    viel. Erlaubt sind 1, 3 und 6. Umgerechnet erlaubte der alte Test 4,5 Schritte
+    gehend und 2,7 rennend. Für 40° ist die neue Grenze also lockerer. Die alte riss
+    dort auch bei 1,5 und 3,0 m/s, in 23 und 73 von je 160 Versuchen.
+  - **Rampe unter einer Decke** (`rampe_unter_decke`): Wer dagegen drückt, dessen Fuß
+    springt in einzelnen Schritten und gleich zurück, gemessen bis zu 8,5 mm, bei 1,5
+    und 3,0 m/s bis zu 11,2 mm. Gerade gegen die Decke kommt das gehend mit 1,875 m/s
+    öfter vor als mit 1,5 (534 statt 8 von 20 480 Schritten), bei 3,0 m/s waren es 229.
+    Erlaubt sind 10 mm in höchstens jedem zwanzigsten Schritt; die Ruhelage dazwischen
+    darf in 6 s nur 0,1 mm wandern. Der alte Test verlangte 1 mm, aber nur in einem
+    einzigen Schritt. Rennend bei 60° fehlen quer 1,8 % des Wegs (bei 3,0 m/s 1,4 %),
+    erlaubt sind dort 2 % statt 0,02 m.
 - **Rechenzeit:** Jede Stufe rechnet je Echtsekunde 25 % mehr Ticks. Die Bildrate ist
   noch mit 24 Ticks gemessen, eine neue Messung steht aus.
 - **Spielzeit:** Eine Woche dauert 11,2 Echtstunden, das erste Haus 45 bis 67.

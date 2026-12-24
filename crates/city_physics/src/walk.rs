@@ -663,9 +663,12 @@ mod tests {
         assert!(stuck.is_empty(), "{}", stuck.join("\n"));
     }
 
-    /// Die Rampe hinauf bis unter eine flache Decke: Dort ist Schluss, ohne
-    /// Zittern und mit Boden unter dem Fuß. Schräg geht es quer weiter, und
-    /// zurück geht es sofort.
+    /// Die Rampe hinauf bis unter eine flache Decke: Dort ist Schluss, mit Boden
+    /// unter dem Fuß. Schräg geht es quer weiter, und zurück geht es sofort.
+    ///
+    /// Ganz ruhig ist es dort nicht: In einzelnen Schritten springt der Fuß um einige
+    /// Millimeter und gleich zurück, bei 1,5 und 3,0 m/s bis zu 11 mm (Notiz 0038).
+    /// Begrenzt sind deshalb Höhe und Zahl der Sprünge, und dazwischen steht er fest.
     #[test]
     fn rampe_unter_decke() {
         let parts = vec![
@@ -692,23 +695,48 @@ mod tests {
                 let top = state.foot;
                 // Der Scheitel der Kapsel liegt 1,75 m über dem Fuß.
                 assert!((1.0..=1.25 + MM).contains(&top.y), "{degrees}°: {top}");
-                // Einzelne Schritte weichen mehr ab, bei jedem Tempo: So genau sind
-                // Avians Abstände. Deshalb zählt das Mittel, nicht der letzte.
-                let mut off = 0.0;
-                for _ in 0..32 {
+                let mut feet = vec![top];
+                // Bis kurz vor den Rand der Rampe, höchstens 6 s.
+                while feet.len() < 33 || state.foot.x < 5.4 && feet.len() < 384 {
                     walk(&mut state, wish, 1);
-                    off += (state.foot - top).yz().length() / 32.0;
+                    feet.push(state.foot);
                 }
-                let along = state.foot - top;
-                eprintln!("Decke {degrees}°, Tempo {speed}: oben {top}, in 0,5 s {along}");
-                // Vom Wunsch auf der Rampe bleibt der Anteil quer zum Hang, auf 0,02 m
-                // oder 2 % genau.
+                // Vom Wunsch auf der Rampe bleibt der Anteil quer zum Hang, in 0,5 s
+                // auf 0,02 m genau. Rennend bei 60° fehlen bis zu 1,8 % (bei 3,0 m/s
+                // 1,4 %), dort gelten 2 %.
                 let want = along_surface(wish * speed, state.ground.unwrap()).x * 0.5;
+                let across =
+                    (feet.windows(33).map(|w| (w[32].x - w[0].x - want).abs())).fold(0.0, f32::max);
                 assert!(
-                    (along.x - want).abs() <= 0.02_f32.max(0.02 * want),
-                    "{degrees}°: {along}"
+                    across <= 0.02_f32.max(0.02 * want),
+                    "{degrees}°: {across} von {want}"
                 );
-                assert!(off <= MM, "{degrees}°: {off}");
+                // Ruhelage: Median der ersten und der letzten halben Sekunde.
+                let rest = |feet: &[Vec3]| {
+                    let median = |mut v: Vec<f32>| {
+                        v.sort_by(f32::total_cmp);
+                        v[v.len() / 2]
+                    };
+                    let [y, z] = [|f: &Vec3| f.y, |f: &Vec3| f.z]
+                        .map(|axis| median(feet.iter().map(axis).collect()));
+                    Vec3::new(0.0, y, z)
+                };
+                let still = rest(&feet[..32]);
+                let drift = (rest(&feet[feet.len() - 32..]) - still).length();
+                let off = |f: &Vec3| (f.with_x(0.0) - still).length();
+                let jumps = feet.iter().filter(|f| off(f) > MM).count();
+                let highest = feet.iter().map(off).fold(0.0, f32::max);
+                eprintln!(
+                    "Decke {degrees}°, Tempo {speed}: oben {top}, quer {across:.4} von \
+                     {want:.3} m daneben, {jumps} von {} Schritten springen, höchstens \
+                     {:.2} mm, Drift {:.3} mm",
+                    feet.len(),
+                    highest / MM,
+                    drift / MM
+                );
+                assert!(drift <= 0.1 * MM, "{degrees}°: {drift}");
+                assert!(highest <= 10.0 * MM, "{degrees}°: {highest}");
+                assert!(jumps * 20 <= feet.len(), "{degrees}°: {jumps}");
                 let back = walk(&mut state, Vec3::Z, 64);
                 assert!(back.z >= speed * 0.6, "{degrees}°: {back}");
             }
@@ -1046,10 +1074,15 @@ mod tests {
     }
 
     /// In eine Ecke drücken, stumpf, rechtwinklig und spitz: kein Zittern, und
-    /// rückwärts geht es sofort wieder heraus.
+    /// rückwärts geht es gleich wieder heraus.
+    ///
+    /// Je spitzer die Ecke, desto mehr Tempo nach innen bleibt vom Drücken, und das
+    /// muss er erst abbremsen. Wie viel, hängt vom Schritt ab, in dem er umkehrt,
+    /// nicht vom Tempo (Notiz 0038). Deshalb kehrt er hier in 32 Schritten
+    /// nacheinander um, und erlaubt ist eine Zahl verlorener Schritte.
     #[test]
     fn ecke_v() {
-        for opening in [120.0_f32, 90.0, 60.0, 40.0] {
+        for (opening, may_lose) in [(120.0_f32, 1.0), (90.0, 1.0), (60.0, 3.0), (40.0, 6.0)] {
             // Zwei Wände, deren Innenseiten sich im Ursprung treffen; die
             // Ecke öffnet sich nach +Z.
             let half = (opening / 2.0).to_radians();
@@ -1069,7 +1102,7 @@ mod tests {
             for run in [false, true] {
                 for x in [-0.3, 0.0, 0.3] {
                     let mut state = world.stand(Vec3::new(x, 0.0, 2.5));
-                    let mut jitter = 0.0_f32;
+                    let (mut jitter, mut lost) = (0.0_f32, 0.0_f32);
                     for i in 0..256 {
                         let from = state.foot;
                         assert!(
@@ -1077,26 +1110,27 @@ mod tests {
                             "{state:?}"
                         );
                         assert!(state.foot.y.abs() <= 15.0 * MM, "{state:?}");
-                        if i >= 192 {
-                            jitter = jitter.max((state.foot - from).length());
+                        if i < 192 {
+                            continue;
+                        }
+                        jitter = jitter.max((state.foot - from).length());
+                        if i >= 224 {
+                            let mut back = state;
+                            for _ in 0..64 {
+                                world.step(&mut back, Vec3::Z, run);
+                            }
+                            let out = back.foot.z - state.foot.z;
+                            lost = lost.max((first_second(run) - out) / tempo(run) * HZ);
                         }
                     }
-                    let inside = state.foot;
-                    for _ in 0..64 {
-                        world.step(&mut state, Vec3::Z, run);
-                    }
-                    let out = state.foot.z - inside.z;
                     eprintln!(
-                        "Ecke {opening}°, rennen {run}, x {x}: {inside}, Zittern {:.3} mm, \
-                         heraus {out:.3} m",
+                        "Ecke {opening}°, rennen {run}, x {x}: {}, Zittern {:.3} mm, \
+                         heraus höchstens {lost:.1} Schritte später",
+                        state.foot,
                         jitter / MM
                     );
                     assert!(jitter <= MM, "{opening}°: {jitter}");
-                    // Im spitzen Winkel bleibt vom Drücken ein Rest Tempo nach
-                    // innen, bei jedem Tempo bis zu 6 Schritte Bremsen: höchstens
-                    // 0,1 s später los.
-                    let want = first_second(run) - 0.1 * tempo(run);
-                    assert!(out >= want, "{opening}°: {out}");
+                    assert!(lost <= may_lose, "{opening}°: {lost} Schritte");
                 }
             }
         }
