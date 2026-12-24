@@ -148,6 +148,7 @@ impl SimWorld {
         world.insert_resource(GoodsCatalog::from_registry(registry));
         world.insert_resource(GoodsRules::from_registry(registry));
         world.insert_resource(ItemRules::from_registry(registry));
+        world.insert_resource(crate::choice::ChoiceRules::from_registry(registry));
         // Tafel-Schwelle (Issue #52).
         world.insert_resource(crate::household::EligibilityRules::from_registry(registry));
         // Haushaltsaufgaben (Issue #52): Zustand und Regeln.

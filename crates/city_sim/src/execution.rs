@@ -16,7 +16,8 @@
 //! - **`GoTo`:** zum gebundenen Ort reisen, ohne Reservierung.
 //! - **`Wait`:** die Bedingung an ausgerichteten Ticks prüfen
 //!   ([`WAIT_POLL_TICKS`]); nach dem Zeitlimit Abbruch.
-//! - **`FirstOf`** und **`SubTask`** werden beim Erreichen aufgelöst und sind
+//! - **`FirstOf`**, **`WeightedOf`** und **`SubTask`** werden beim Erreichen
+//!   aufgelöst und sind
 //!   keine eigenen Schritte im Zähler `CurrentTask::step`.
 //!
 //! **Reisen** laufen Kante für Kante über den Ortsgraph. Jede Ankunft ist ein
@@ -47,6 +48,7 @@ use crate::ai::{
     agent_is_staff_at, resolve_binding_source_in_world, shop_conditions_hold_in_world,
     task_conditions_hold_in_world,
 };
+use crate::choice;
 use crate::day_plan::Role;
 use crate::determinism::StateHasher;
 use crate::economy::AccountId;
@@ -705,8 +707,8 @@ enum StepRun {
     NotBegun(AbortReason),
 }
 
-/// Geht durch `FirstOf` und `SubTask` bis zum nächsten ausführbaren Schritt
-/// (`Interact`, `GoTo`, `Wait`, `Queue`). Beendete Rahmen werden entfernt; `Ok(None)`,
+/// Geht durch `FirstOf`, `WeightedOf` und `SubTask` bis zum nächsten
+/// ausführbaren Schritt (`Interact`, `GoTo`, `Wait`, `Queue`). Beendete Rahmen werden entfernt; `Ok(None)`,
 /// wenn der Task fertig ist.
 fn descend(
     world: &World,
@@ -728,20 +730,29 @@ fn descend(
             continue;
         };
         for &alt in &frame.alternatives {
-            step = match step {
-                StepDef::FirstOf(alternatives) => alternatives
-                    .get(usize::from(alt))
-                    .ok_or(AbortReason::ContractFailed)?,
-                _ => return Err(AbortReason::ContractFailed),
-            };
+            step = step
+                .alternatives()
+                .and_then(|alternatives| alternatives.get(usize::from(alt)))
+                .ok_or(AbortReason::ContractFailed)?;
         }
         match step {
-            StepDef::FirstOf(alternatives) => {
+            StepDef::FirstOf(alternatives)
+            | StepDef::WeightedOf {
+                steps: alternatives,
+                ..
+            } => {
                 let frame = task.frames.last().expect("Rahmen vorhanden");
-                let chosen = alternatives
+                let mut startable = alternatives
                     .iter()
-                    .position(|alt| applicable(world, entity, frame, alt, access))
-                    .ok_or(AbortReason::ContractFailed)?;
+                    .enumerate()
+                    .filter(|(_, alt)| applicable(world, entity, frame, alt, access))
+                    .map(|(i, _)| i);
+                let chosen = if let StepDef::WeightedOf { rule, .. } = step {
+                    choice::choose(world, entity, task, rule, &startable.collect::<Vec<_>>())
+                } else {
+                    startable.next()
+                }
+                .ok_or(AbortReason::ContractFailed)?;
                 task.frames
                     .last_mut()
                     .expect("Rahmen vorhanden")
@@ -847,7 +858,12 @@ fn applicable(
                     .is_some_and(|first| applicable(world, entity, &sub, &first, access))
             })
         }
-        StepDef::FirstOf(alternatives) => alternatives
+        // Auch `WeightedOf` würfelt hier nicht.
+        StepDef::FirstOf(alternatives)
+        | StepDef::WeightedOf {
+            steps: alternatives,
+            ..
+        } => alternatives
             .iter()
             .any(|alt| applicable(world, entity, frame, alt, access)),
         // Schlange erreichbar, bei Ankunft zugänglich und nicht voll.
@@ -1315,7 +1331,7 @@ fn run_steps(
                 complete_step(world, id, &mut task, &step, StepOutcome::default());
                 continue;
             }
-            StepDef::FirstOf(_) | StepDef::SubTask { .. } => {
+            StepDef::FirstOf(_) | StepDef::WeightedOf { .. } | StepDef::SubTask { .. } => {
                 unreachable!("`descend` liefert nur ausführbare Schritte")
             }
         }
@@ -1346,6 +1362,7 @@ fn step_place(
         StepDef::Queue { at, .. } => at,
         StepDef::Wait { .. }
         | StepDef::FirstOf(_)
+        | StepDef::WeightedOf { .. }
         | StepDef::SubTask { .. }
         | StepDef::Order { .. } => return None,
     };
@@ -1467,10 +1484,7 @@ pub(crate) fn current_step(world: &World, task: &CurrentTask) -> Option<StepDef>
     let spec = task_spec(world, &frame.task_id)?;
     let mut step = spec.def.steps.get(usize::from(frame.index))?;
     for &alt in &frame.alternatives {
-        let StepDef::FirstOf(alternatives) = step else {
-            return None;
-        };
-        step = alternatives.get(usize::from(alt))?;
+        step = step.alternatives()?.get(usize::from(alt))?;
     }
     Some(step.clone())
 }

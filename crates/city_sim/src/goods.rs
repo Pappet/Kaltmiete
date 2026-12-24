@@ -1118,6 +1118,13 @@ impl GoodsCatalog {
         self.goods.get(good)?.size
     }
 
+    /// Hat der Warentyp den Tag `tag`?
+    pub(crate) fn has_tag(&self, good: &str, tag: &str) -> bool {
+        self.goods
+            .get(good)
+            .is_some_and(|g| g.tags.iter().any(|t| t == tag))
+    }
+
     /// Pfand je Stück (Issue #79): das eigene, sonst das des Rests, sonst null.
     pub fn unit_deposit(&self, good: &str) -> Money {
         city_content::unit_deposit(&self.goods, good)
@@ -1175,7 +1182,7 @@ impl HeldGoods {
 
     /// Eigene Ware: Eigentümer ist die Haushaltskasse des Akteurs. Ohne
     /// Haushalt ist keine Ware eigen, auch keine herrenlose.
-    fn is_own(&self, household: Option<&AccountId>) -> bool {
+    pub(crate) fn is_own(&self, household: Option<&AccountId>) -> bool {
         matches!((self.owner.as_ref(), household), (Some(o), Some(h)) if o == h)
     }
 

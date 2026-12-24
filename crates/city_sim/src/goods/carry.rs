@@ -54,7 +54,7 @@ impl CarryCapacity {
 }
 
 /// Volumen eines Stücks in der Tasche; `None`: passt nicht hinein.
-const fn bag_volume(size: ItemSize) -> Option<u32> {
+pub(crate) const fn bag_volume(size: ItemSize) -> Option<u32> {
     match size {
         ItemSize::Small => Some(1),
         ItemSize::Medium => Some(2),

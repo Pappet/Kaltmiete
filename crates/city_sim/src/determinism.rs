@@ -35,6 +35,18 @@ pub fn drop_rng(world_seed: u64, tick: SimTime, id: AgentId) -> ChaCha8Rng {
     agent_rng(world_seed ^ DROP_STREAM ^ splitmix64(tick.ticks()), id)
 }
 
+/// Strom der gewichteten Wahl (Issue #79).
+pub const CHOICE_STREAM: u64 = 0x5745_4947_4854_4544; // "WEIGHTED"
+
+/// Zufall für die Wahl eines `WeightedOf`-Schritts von `id` (Issue #79).
+/// `started_at` ist der Beginn des Tasks und `step` benennt den Schritt darin:
+/// Ein wiederholter Abstieg zieht so dasselbe, und der `AgentRng` rückt nicht
+/// vor.
+pub fn choice_rng(world_seed: u64, started_at: SimTime, step: u64, id: AgentId) -> ChaCha8Rng {
+    let key = splitmix64(splitmix64(started_at.ticks()) ^ step);
+    agent_rng(world_seed ^ CHOICE_STREAM ^ key, id)
+}
+
 /// FNV-1a (64 Bit). Stabil über Rust-Versionen hinweg, anders als `DefaultHasher`.
 #[derive(Clone, Copy, Debug)]
 pub struct StateHasher(u64);
@@ -132,6 +144,24 @@ mod tests {
             assert_ne!(base, other);
         }
         assert_ne!(draw(42, 0, 1), agent_rng(42, AgentId(1)).next_u64());
+    }
+
+    /// Issue #79: Die Wahl hängt an Seed, Beginn, Schritt und Agent.
+    #[test]
+    fn choice_rng_depends_on_seed_start_step_and_agent() {
+        let draw =
+            |seed, tick, step, id| choice_rng(seed, SimTime(tick), step, AgentId(id)).next_u64();
+        let base = draw(42, 100, 7, 1);
+        assert_eq!(base, draw(42, 100, 7, 1));
+        for other in [
+            draw(43, 100, 7, 1),
+            draw(42, 101, 7, 1),
+            draw(42, 100, 8, 1),
+            draw(42, 100, 7, 2),
+            drop_rng(42, SimTime(100), AgentId(1)).next_u64(),
+        ] {
+            assert_ne!(base, other);
+        }
     }
 
     #[derive(Component)]

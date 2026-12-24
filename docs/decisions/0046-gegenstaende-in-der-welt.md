@@ -7,7 +7,8 @@
   Projektplan, „Gegenstände, Tragen und Pfand“
 - **Stand:** Teil A (Gegenstände in der Welt, Tragen, Räumen) ist umgesetzt.
   Teil B (Pfand) ist in Arbeit: Pfandwert, Kasse, Lieferung und Pfanddeckung
-  stehen, noch verkauft kein Laden Getränke. Teil C (Flaschensammler) folgt.
+  stehen, dazu die Bausteine für das Trinken am Kiosk. Noch verkauft kein Laden
+  Getränke. Teil C (Flaschensammler) folgt.
 
 ## Kontext
 
@@ -151,6 +152,31 @@ herrenlos getragen oder in einem anderen Objekt bleibt ein Verstoß.
   stimmen Pfandwert und Buchung überein. Über alle Betriebe zusammen erstattet
   der Großhandel höchstens das Pfand, das mit der Ware kam. Je Betrieb wäre das
   falsch, weil eine Flasche an einem anderen Kiosk zurückgehen darf.
+
+**Bausteine für `tasks.ron` (Teil B).**
+
+- `FrontOf(Raumtyp)`: die Außenzone vor dem Laden, den `BestPlaceOfType` fände;
+  bei mehreren die mit der kleinsten `PlaceId`.
+- `CarriedGoods(Tag)`: der eigene, getragene Posten mit diesem Warentag und der
+  kleinsten ID. In einem Untertask zählt auch Ware, die ein früherer Schritt
+  nimmt. Nach einer Unterbrechung gilt der Task auch mit einem anderen Posten
+  als derselbe.
+- `MoneyAtLeast(Betrag)`: Stand der Haushaltskasse. Die Bewertung zieht die
+  Preise früherer Schritte ab.
+- `WeightedOf(rule, steps)`: zieht unter den ausführbaren Alternativen nach
+  Gewichten aus `balance.ron` (`choices`), die von Sparsamkeit und
+  Gewissenhaftigkeit abhängen. Sind alle Gewichte 0, gilt die letzte
+  ausführbare Alternative; ist keine ausführbar, ist der Vertrag nicht erfüllt.
+  - Gezogen wird einmal, beim Erreichen des Schritts. Der Zufall hängt an Seed,
+    Beginn des Tasks, Schritt und Agent (`choice_rng`); der `AgentRng` rückt
+    nicht vor. Die Wahl steht wie bei `FirstOf` im Rahmen des Tasks, also im
+    Hash und im Speicherstand.
+  - Die Bewertung zieht nicht. Sie schätzt die erste ausführbare Alternative,
+    deshalb steht die teuerste vorn.
+  - Nur als direkter Schritt eines Tasks. Die Regel `empties` endet mit `GoTo`,
+    damit das Leergut nach dem Trinken immer einen Verbleib hat.
+  - `max_empties_volume` setzt das Gewicht auf 0, wenn die Person mit dem neuen
+    Stück mehr eigenes Leergut trüge.
 
 ### Vorläufig umgesetzt, Fragen an Peter
 

@@ -55,7 +55,7 @@ use crate::day_plan::{
 use crate::determinism::{StateHasher, agent_rng};
 use crate::economy::{
     AccountId, household_account, household_balance, household_members, interaction_price,
-    money_cost,
+    money_condition_met, money_cost,
 };
 use crate::events::{
     self, CallKey, Calls, EVENT_POINTS_PER_PRIORITY, Inbox, Interrupted, SimEvent, can_take_call,
@@ -96,8 +96,9 @@ use crate::tasks::{
 use crate::world::Clock;
 use bevy_ecs::prelude::*;
 use city_content::{
-    AccessContext, AccessPurpose, BindingSource, DistrictLayout, NeedDef, PlaceMeta, Registry,
-    RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef, TaskCondition, WaitCondition, binding_name,
+    AccessContext, AccessPurpose, BindingSource, DistrictLayout, NeedDef, PlaceCategory, PlaceMeta,
+    Registry, RoleDef, SHOP_LEAVE_TASK, SlotBinding, StepDef, TaskCondition, WaitCondition,
+    binding_name,
 };
 use city_core::{AgentId, HouseholdId, ItemId, Money, ObjectId, PlaceId, SimTime};
 use city_nav::{CostSearch, Route};
@@ -1210,7 +1211,9 @@ pub(crate) fn agent_is_staff_at(world: &World, entity: Entity, place: PlaceId) -
 /// der Agent kennt (dieselben Stufen wie die Kandidatensuche), der mit dem
 /// kürzesten Weg, der den Raumtyp hat und bei Ankunft zugänglich ist;
 /// Gleichstand nach `PlaceId`. `AssignedJob`: das Objekt des eigenen
-/// Auftrags `job` (Issue #54), ohne Auftrag nicht auflösbar.
+/// Auftrags `job` (Issue #54), ohne Auftrag nicht auflösbar. `FrontOf`: siehe
+/// [`front_of`]. `CarriedGoods`: `carried` zum Warentag ([`carried_goods`]).
+#[allow(clippy::too_many_arguments)]
 fn resolve_binding_source(
     routes: &Routes,
     source: &BindingSource,
@@ -1219,18 +1222,63 @@ fn resolve_binding_source(
     known: Option<&KnownPlaces>,
     role: Option<(&Role, &RoleDef)>,
     job: Option<ObjectId>,
+    carried: &dyn Fn(&str) -> Option<Binding>,
 ) -> Option<Binding> {
-    match source {
-        BindingSource::Home => known.and_then(|k| k.home).map(Binding::Place),
-        BindingSource::BestPlaceOfType(kind) => best_place_of_type(
+    let nearest = |kind: &str| {
+        best_place_of_type(
             routes,
             &candidate_places_from(routes.places, here, known, role),
             kind,
             here,
             depart,
-        ),
+        )
+    };
+    match source {
+        BindingSource::Home => known.and_then(|k| k.home).map(Binding::Place),
+        BindingSource::BestPlaceOfType(kind) => nearest(kind),
         BindingSource::AssignedJob => job.map(Binding::Object),
+        BindingSource::FrontOf(kind) => front_of(routes.places, nearest(kind)?),
+        BindingSource::CarriedGoods(tag) => carried(tag),
     }
+}
+
+/// `FrontOf` (Issue #79): die Außenzone hinter einem Ausgang der Einheit des
+/// Ladens `shop`, bei mehreren die mit der kleinsten `PlaceId`.
+fn front_of(places: &PlaceIndex, shop: Binding) -> Option<Binding> {
+    let Binding::Place(shop) = shop else {
+        return None;
+    };
+    let outdoor = |p: &PlaceId| {
+        places
+            .meta(*p)
+            .is_some_and(|m| matches!(m.category, PlaceCategory::Outdoor(_)))
+    };
+    places
+        .unit_exits(shop)
+        .into_iter()
+        .find(outdoor)
+        .map(Binding::Place)
+}
+
+/// `CarriedGoods` (Issue #79): unter den Waren `held` ein eigener, bezahlter
+/// Posten mit dem Warentag `tag`, der mit der kleinsten ID. Erwartete Ware
+/// ohne ID kommt zuletzt und nur, wenn die Schätzung sie wiederfindet
+/// ([`ItemTarget::estimated`]).
+fn carried_goods(
+    world: &World,
+    held: &[HeldGoods],
+    household: Option<&AccountId>,
+    tag: &str,
+) -> Option<Binding> {
+    let catalog = world.resource::<goods::GoodsCatalog>();
+    let estimated = held.iter().rposition(|h| h.item.is_none() && h.from_task);
+    held.iter()
+        .enumerate()
+        .filter(|(i, h)| h.item.is_some() || Some(*i) == estimated)
+        .filter(|(_, h)| h.is_own(household) && catalog.has_tag(&h.good, tag))
+        .map(|(_, h)| h.item.unwrap_or(ItemId::ESTIMATED))
+        .min()
+        .map(Binding::Item)
 }
 
 /// `BestPlaceOfType` über die schon bestimmten Kandidatenorte `candidates`
@@ -1273,14 +1321,20 @@ pub(crate) fn resolve_binding_source_in_world(
         world
             .get::<crate::components::Agent>(entity)
             .and_then(|a| crate::craft::commission_of(world, a.id)),
+        &|tag| {
+            let actor = goods::ActorInWorld::of(world, entity, &[])?;
+            let actor = actor.view();
+            carried_goods(world, actor.held, actor.household, tag)
+        },
     )
 }
 
-/// Bedingungen eines Tasks (`conditions`).
+/// Bedingungen eines Tasks (`conditions`) beim Kassenstand `money`.
 fn task_conditions_hold(
     conditions: &[TaskCondition],
     needs: &Needs,
     role: Option<(&Role, &RoleDef)>,
+    money: Option<Money>,
 ) -> bool {
     conditions.iter().all(|c| match c {
         TaskCondition::NeedBelow(need, limit) => needs.values.get(need).is_some_and(|v| v < limit),
@@ -1288,6 +1342,7 @@ fn task_conditions_hold(
         // Öffnung und Personal bei Ankunft brauchen Bindings und die Uhr der
         // Schätzung; ausgewertet werden sie dort (Issue #49).
         TaskCondition::AdmissionOpenOnArrival(_) | TaskCondition::StaffOnDuty(_) => true,
+        TaskCondition::MoneyAtLeast(min) => money_condition_met(*min, money),
     })
 }
 
@@ -1306,7 +1361,12 @@ pub(crate) fn task_conditions_hold_in_world(
     };
     let now = world.resource::<Clock>().now;
     let needs = needs_at(needs, now, &agent_rates(world, entity), &NeedGains::new());
-    task_conditions_hold(conditions, &needs, agent_role(world, entity))
+    task_conditions_hold(
+        conditions,
+        &needs,
+        agent_role(world, entity),
+        household_balance(world, entity),
+    )
 }
 
 /// Öffnung und Personal des Ladens (`AdmissionOpenOnArrival`,
@@ -1382,7 +1442,9 @@ fn shop_conditions_with(
         let (shop, staff) = match condition {
             TaskCondition::AdmissionOpenOnArrival(shop) => (shop, false),
             TaskCondition::StaffOnDuty(shop) => (shop, true),
-            TaskCondition::NeedBelow(..) | TaskCondition::HasRole(_) => return true,
+            TaskCondition::NeedBelow(..)
+            | TaskCondition::HasRole(_)
+            | TaskCondition::MoneyAtLeast(_) => return true,
         };
         let Some(shop) = binding_name(shop)
             .and_then(|name| bindings.get(name))
@@ -2069,19 +2131,23 @@ fn score_defined_task(
     }
     // Billige Vorprüfungen vor der Schätzung (Issue #52, Entwurf 5.12).
     let household_urgency = household_precheck(view, world, def)?;
-    if !task_conditions_hold(&def.conditions, &view.needs, view.role) {
+    if !task_conditions_hold(&def.conditions, &view.needs, view.role, view.money) {
         return None;
     }
     let mut bindings = BTreeMap::new();
     for (name, source) in &def.bind_at_start {
         // Wie `resolve_binding_source`, aber mit den Kandidatenorten der
         // Bewertung (`here` ist der Standort der Sicht).
+        let nearest =
+            |kind: &str| best_place_of_type(&view.routes(places), candidates, kind, here, view.now);
         let value = match source {
             BindingSource::Home => view.known.and_then(|k| k.home).map(Binding::Place),
-            BindingSource::BestPlaceOfType(kind) => {
-                best_place_of_type(&view.routes(places), candidates, kind, here, view.now)
-            }
+            BindingSource::BestPlaceOfType(kind) => nearest(kind),
             BindingSource::AssignedJob => view.job.map(|j| Binding::Object(j.object)),
+            BindingSource::FrontOf(kind) => front_of(places, nearest(kind)?),
+            BindingSource::CarriedGoods(tag) => {
+                carried_goods(world, &view.carried, view.household.as_ref(), tag)
+            }
         }?;
         bindings.insert(name.clone(), value);
     }
@@ -2195,16 +2261,9 @@ fn household_precheck(view: &AgentView, world: &World, def: &city_content::TaskD
     }
     let carries = |tag: &str, own: bool| {
         let catalog = world.resource::<goods::GoodsCatalog>();
-        view.carried.iter().any(|h| {
-            (!own
-                || (h.owner.is_some()
-                    && h.owner == view.household
-                    && h.status == goods::ItemStatus::Owned))
-                && catalog
-                    .goods
-                    .get(&h.good)
-                    .is_some_and(|g| g.tags.iter().any(|t| t == tag))
-        })
+        view.carried
+            .iter()
+            .any(|h| (!own || h.is_own(view.household.as_ref())) && catalog.has_tag(&h.good, tag))
     };
     match def.id.as_str() {
         household::FOOD_COOK_TASK if view.pantry_stock == 0 && !carries(INGREDIENT_TAG, false) => {
@@ -2418,13 +2477,18 @@ fn estimate_step(
             }
             est.worst = est.worst + limit;
         }
-        StepDef::FirstOf(alternatives) => {
+        StepDef::FirstOf(alternatives)
+        | StepDef::WeightedOf {
+            steps: alternatives,
+            ..
+        } => {
             // Wie die Ausführung (`execution::applicable`): die erste
             // Alternative, die geht, mit Zugang bei Ankunft über
-            // `route_ticks_on_arrival`. Strenger als dort sind nur Wecker,
-            // Weckreiz, die späteren Schritte eines Untertasks (Notiz 0021)
-            // und bei `Queue` die Geduld (Wartezeit über der Geduld: kein
-            // Kandidat; die Ausführung reiht sich trotzdem ein).
+            // `route_ticks_on_arrival`. `WeightedOf` zieht erst dort. Strenger
+            // als dort sind nur Wecker, Weckreiz, die späteren Schritte eines
+            // Untertasks (Notiz 0021) und bei `Queue` die Geduld (Wartezeit
+            // über der Geduld: kein Kandidat; die Ausführung reiht sich
+            // trotzdem ein).
             for alt in alternatives {
                 let mut b = bindings.clone();
                 let mut e = est.clone();
@@ -2445,7 +2509,8 @@ fn estimate_step(
                 return None;
             }
             let spec = task_spec(world, task)?;
-            if !task_conditions_hold(&spec.def.conditions, &view.needs, view.role) {
+            let money = view.money.map(|m| m - est.price);
+            if !task_conditions_hold(&spec.def.conditions, &view.needs, view.role, money) {
                 return None;
             }
             let mut sub = BTreeMap::new();
@@ -2461,6 +2526,7 @@ fn estimate_step(
                     view.known,
                     view.role,
                     view.job.map(|j| j.object),
+                    &|tag| carried_goods(world, &est.held, view.household.as_ref(), tag),
                 )?;
                 sub.insert(name.clone(), value);
             }
@@ -3015,7 +3081,11 @@ fn evaluate(
             .iter()
             .filter(|c| {
                 c.event.as_ref() == Some(&marker.event)
-                    || (c.task_id == marker.resume_task && c.bindings == marker.resume_bindings)
+                    || (c.task_id == marker.resume_task
+                        && c.bindings
+                            .iter()
+                            .filter(|(_, b)| !matches!(b, Binding::Item(_)))
+                            .eq(&marker.resume_bindings))
             })
             .cloned()
             .collect();

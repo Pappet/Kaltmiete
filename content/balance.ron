@@ -247,4 +247,20 @@ Balance(
         // Portionen im Kühlschrank der Bruchbude, knapp drei Tage.
         pantry: 6,
     ),
+    // Abschnitt Wahl (Issue #79): Gewichte der Alternativen eines
+    // `WeightedOf`-Schritts, je Regel eine Zeile je Alternative in derselben
+    // Reihenfolge. Gewicht = max(0, base + thrift * Sparsamkeit
+    // + conscientiousness * Gewissenhaftigkeit).
+    choices: {
+        // Getränk am Kiosk: Bier, Limonade, Wasser.
+        "drink": [(base: 30), (base: 40), (base: 30)],
+        // Leergut nach dem Trinken. Vorläufig, Frage an Peter.
+        "empties": [
+            (base: 30, conscientiousness: 30),   // in den Mülleimer
+            (base: 10),                          // neben den Mülleimer
+            (base: 20, conscientiousness: -20),  // liegen lassen
+            // behalten, solange das Leergut höchstens so viel Volumen hat
+            (base: 40, thrift: 40, max_empties_volume: Some(4)),
+        ],
+    },
 )

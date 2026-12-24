@@ -56,6 +56,15 @@
 // Besuchs, aus Sicht der Kundschaft) und `StaffOnDuty("$shop")` (jemand
 // anderes ist dann im Dienst an diesem Laden).
 //
+// Trinken unterwegs (Issue #79, Notiz 0046): `FrontOf("kiosk")` bindet die
+// Außenzone vor dem Laden, `CarriedGoods("…")` einen eigenen, getragenen Posten
+// mit diesem Warentag, `MoneyAtLeast(5000)` verlangt so viele Cent in der
+// Haushaltskasse.
+//   WeightedOf(rule: "drink", steps: [ …, …, … ])
+// zieht eine ausführbare Alternative nach der Regel in `balance.ron` (Abschnitt
+// `choices`, je Alternative eine Zeile). Nur als direkter Schritt eines Tasks;
+// die teuerste Alternative steht vorn, denn sie schätzt die Bewertung.
+//
 // Bausteine mit Eingaben sind nur als Untertasks nutzbar; Tasks ohne
 // Eingaben (`shop.buy_bread`, `bakery.breakfast`, `kiosk.snack`) wählen
 // Bewohner selbst.

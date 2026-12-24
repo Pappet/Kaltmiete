@@ -1499,6 +1499,8 @@ fn fallback_only_interactions(reg: &Registry) -> BTreeSet<String> {
                         );
                     }
                 }
+                // Jede Alternative kann als erste drankommen.
+                StepDef::WeightedOf { steps, .. } => walk(reg, steps, fallback, seen, found),
                 StepDef::SubTask { task, .. } => {
                     if let Some(def) = reg.tasks.get(task)
                         && seen.insert((def.id.as_str(), fallback))

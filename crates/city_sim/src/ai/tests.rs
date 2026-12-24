@@ -716,6 +716,38 @@ fn staff_access_does_not_match_room_kind() {
     );
 }
 
+/// Issue #79: Vor dem Kiosk des Viertels liegt der Gehweg D, nicht der Weg zum
+/// Lager.
+#[test]
+fn front_of_the_kiosk_is_its_sidewalk() {
+    let reg = registry();
+    let mut sim = SimWorld::new(1, &reg);
+    sim.populate_district(&reg, "mini").unwrap();
+    // Vom anderen Ende des Viertels, der Kiosk hat offen.
+    let here = place(&sim, "main_street_west");
+    let agents: Vec<Entity> = sim
+        .world()
+        .resource::<AgentIndex>()
+        .0
+        .values()
+        .copied()
+        .collect();
+    sim.world_mut().resource_mut::<Clock>().now = SimTime::at(0, 10, 0);
+    let world = sim.world();
+    let front = Binding::Place(place(&sim, "sidewalk_d"));
+    let source = BindingSource::FrontOf("kiosk".into());
+    let bound: Vec<Binding> = agents
+        .iter()
+        .filter_map(|&agent| {
+            let access = agent_access(world, agent);
+            resolve_binding_source_in_world(world, agent, &source, here, &access)
+        })
+        .collect();
+    // Nur wer den Kiosk kennt, findet hin.
+    assert!(!bound.is_empty());
+    assert!(bound.iter().all(|b| *b == front), "{bound:?}");
+}
+
 /// Notiz 0012: Nach der Weckzeit bietet die Bewertung keinen Schlaf mehr an,
 /// sonst schliefe ein erschöpfter NPC bis Schichtbeginn immer wieder einen
 /// Tick lang. Vorher ist Schlaf im Angebot.

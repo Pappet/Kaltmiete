@@ -21,9 +21,11 @@ use city_core::Money;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub(crate) mod choices;
 mod climate;
 mod items;
 mod player;
+pub use choices::ChoiceWeight;
 pub(crate) use climate::check_heat_loss;
 pub use climate::{ClimateBalance, ComfortClimateDef, HOURS_PER_DAY, MAX_CLIMATE_RATE_PER_HOUR};
 pub use items::ItemsBalance;
@@ -67,6 +69,10 @@ pub struct BalanceDef {
     /// Spieler: Startausstattung (Notiz 0050).
     #[serde(default)]
     pub player: PlayerBalance,
+    /// Gewichte für `WeightedOf`: je Regel eine Zeile je Alternative, in
+    /// derselben Reihenfolge (Issue #79).
+    #[serde(default)]
+    pub choices: BTreeMap<String, Vec<ChoiceWeight>>,
 }
 
 /// Abschnitt „Miete“ (2.9, Issue #55, Notiz 0031). Beträge in Cent, Fristen
@@ -686,6 +692,7 @@ impl BalanceDef {
             .chain(self.items.findings())
             .chain(self.rent.findings())
             .chain(self.player.findings())
+            .chain(choices::findings(&self.choices))
             .next()
             .map_or(Ok(()), Err)
     }

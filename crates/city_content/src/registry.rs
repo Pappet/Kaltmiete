@@ -550,6 +550,9 @@ impl Registry {
         for error in self.balance.player.findings() {
             issues.push(Rule::Schema, "balance.ron", error);
         }
+        for error in crate::balance::choices::findings(&self.balance.choices) {
+            issues.push(Rule::Schema, "balance.ron", error);
+        }
 
         const INTERACTIONS: &str = "interactions.ron";
         for interaction in self.interactions.values() {
