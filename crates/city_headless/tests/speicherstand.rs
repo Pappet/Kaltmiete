@@ -579,6 +579,57 @@ fn scenario_objects_may_be_gone() {
     assert!(!loaded.is_broken());
 }
 
+/// Der Typ lässt den Startwert des Szenarios nicht mehr zu: Der Wert steckt schon
+/// im Zustand, das Laden scheitert nicht daran.
+#[test]
+fn scenario_start_values_may_be_invalid() {
+    let case = Case::file("maengel_7_tage.ron");
+    let mut sim = case.start();
+    let bytes = case.save(&mut sim);
+    let (header, mut game) = SavedGame::read(bytes.as_slice()).unwrap();
+    // Irgendein Objekt, das nicht kaputtgehen kann.
+    let registry = registry();
+    let layout = registry.district_layout("mini").unwrap();
+    let object = layout
+        .placed_objects()
+        .iter()
+        .map(|o| o.key.to_string())
+        .find(|key| {
+            let mut scenario = case.scenario.clone();
+            let broken = *scenario.objects.values().next().unwrap();
+            scenario.objects = [(key.clone(), broken)].into();
+            scenario.apply(&mut self::registry()).is_err()
+        })
+        .expect("ein Objekt ohne Mangel");
+    let objects = game.setup.scenario["objects"].as_object_mut().unwrap();
+    let broken = objects.values().next().unwrap().clone();
+    objects.insert(object, broken);
+    let loaded = load(header, game, &mut self::registry(), case.checksum).unwrap();
+    assert!(loaded.same_hash);
+}
+
+/// Scheitert erst das Schreiben am Laufende, ist die Ausgabe trotzdem da.
+#[test]
+fn failed_save_keeps_the_output() {
+    let dir = TempDir::new("spaet");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let save = dir.path("stand.kalt");
+    // Am Platz der Zwischendatei liegt ein Ordner.
+    let blocked = dir.path("laufend.kalt");
+    std::fs::create_dir_all(dir.path("laufend.kalt.tmp")).unwrap();
+    lines(&headless(&["--days", "1", "--save", &save]));
+    for args in [
+        vec!["--days", "1", "--save", &blocked],
+        vec!["--load", &save, "--days", "2", "--save", &blocked],
+    ] {
+        let out = headless(&args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains("laufend.kalt"), "{args:?}: {stderr}");
+        assert!(!out.stdout.is_empty(), "{args:?}: Ausgabe fehlt");
+    }
+}
+
 #[test]
 fn command_line_errors() {
     let dir = TempDir::new("errors");

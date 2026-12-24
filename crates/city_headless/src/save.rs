@@ -10,7 +10,7 @@ use city_save::file::{Autosaves, write_atomic};
 use city_save::game::{SavedGame, Setup};
 use city_save::{SaveError, SaveHeader};
 use city_sim::{LoadReport, SimWorld, autosave_tick};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Wohin ein Lauf seine Stände schreibt.
@@ -103,10 +103,6 @@ impl Saver {
     fn capture(&self, sim: &mut SimWorld) -> (SaveHeader, SavedGame) {
         SavedGame::capture(sim, self.setup.clone(), self.content_checksum)
     }
-
-    fn finish(self) -> Result<(), String> {
-        self.failed.map_or(Ok(()), Err)
-    }
 }
 
 /// Erster Autosave nach `now`.
@@ -119,14 +115,16 @@ fn next_autosave(now: SimTime) -> SimTime {
     }
 }
 
-/// Wie [`crate::run`], schreibt aber Stände. Am Ergebnis ändert das nichts.
+/// Wie [`crate::run`], schreibt aber Stände. Am Ergebnis ändert das nichts. Der
+/// zweite Wert ist der Fehler beim Schreiben am Laufende: Der fertige Report soll
+/// daran nicht verloren gehen.
 pub fn run_saving(
     config: &RunConfig,
     registry: &Registry,
     setup: Setup,
     content_checksum: u64,
     targets: Targets,
-) -> Result<Report, String> {
+) -> Result<(Report, Option<String>), String> {
     if config.days == 0 {
         return Err("ohne Spieltag gibt es keinen Stand zu schreiben".into());
     }
@@ -134,8 +132,7 @@ pub fn run_saving(
     let end = SimTime::at(config.days, 0, 0);
     let mut saver = Saver::new(targets, setup, content_checksum, SimTime::ZERO, end);
     let report = run_with_hook(config, registry, |sim| saver.after_step(sim))?;
-    saver.finish()?;
-    Ok(report)
+    Ok((report, saver.failed))
 }
 
 /// Ein geladener Spielstand.
@@ -173,9 +170,13 @@ pub fn load(
         .ok_or_else(|| format!("unbekannte Navigation `{}`", setup.nav))?;
     let scenario: ScenarioDef = serde_json::from_value(setup.scenario.clone())
         .map_err(|e| format!("Szenario unlesbar: {e}"))?;
-    without_missing_objects(&scenario, registry)
-        .apply(registry)
-        .map_err(|e| e.to_string())?;
+    // Startwerte einzelner Objekte stecken längst im Zustand. `apply` lehnte sie ab,
+    // wenn der Content das Objekt oder den Wert nicht mehr kennt.
+    let applied = ScenarioDef {
+        objects: BTreeMap::new(),
+        ..scenario.clone()
+    };
+    applied.apply(registry).map_err(|e| e.to_string())?;
     let nav = match nav {
         NavMode::Off => None,
         NavMode::Grid => Some(grid_nav(registry, &scenario.districts())?),
@@ -192,19 +193,6 @@ pub fn load(
     })
 }
 
-/// Das Szenario ohne Startwerte für Objekte, die es nicht mehr gibt.
-/// [`ScenarioDef::apply`] lehnte sie ab, bevor das Laden sie berichtigen kann.
-fn without_missing_objects(scenario: &ScenarioDef, registry: &Registry) -> ScenarioDef {
-    let mut scenario = scenario.clone();
-    if let Some(layout) = registry.district_layout(&scenario.district) {
-        let present: BTreeSet<&str> = layout.placed_objects().iter().map(|o| &*o.key).collect();
-        scenario
-            .objects
-            .retain(|object, _| present.contains(object.as_str()));
-    }
-    scenario
-}
-
 /// Ende eines Spieltags in einem geladenen Lauf.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Day {
@@ -218,14 +206,14 @@ pub struct Day {
 /// Setzt einen geladenen Lauf bis zum Ende des Spieltags `days` fort.
 ///
 /// # Errors
-/// Der Stand liegt nicht vor diesem Ende, oder `targets.save` lässt sich nicht
-/// schreiben.
+/// Der Stand liegt nicht vor diesem Ende, oder das Ziel fehlt. Ein Fehler beim
+/// Schreiben am Laufende steht wie in [`run_saving`] neben dem Ergebnis.
 pub fn continue_run(
     loaded: Loaded,
     days: u64,
     content_checksum: u64,
     targets: Targets,
-) -> Result<Vec<Day>, String> {
+) -> Result<(Vec<Day>, Option<String>), String> {
     let Loaded { mut sim, setup, .. } = loaded;
     let end = SimTime::at(days, 0, 0);
     if sim.now() >= end {
@@ -253,6 +241,5 @@ pub fn continue_run(
             runs_before = runs;
         }
     }
-    saver.finish()?;
-    Ok(finished)
+    Ok((finished, saver.failed))
 }

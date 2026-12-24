@@ -293,7 +293,9 @@ fn run_load(path: &str, args: &Args) -> ExitCode {
             loaded.scenario.name, loaded.header.sim_time, loaded.header.seed
         );
         if !loaded.same_content {
-            eprintln!("Hinweis: Der Content hat sich seit dem Speichern geändert");
+            eprintln!(
+                "Hinweis: Der Content hat sich seit dem Speichern geändert, der Hash darf abweichen"
+            );
         }
         for correction in &loaded.report.corrections {
             eprintln!("Ladebericht: {correction}");
@@ -303,25 +305,31 @@ fn run_load(path: &str, args: &Args) -> ExitCode {
             return Ok(None);
         }
         let days = args.days.unwrap_or(loaded.scenario.days);
-        let days = continue_run(loaded, days, checksum, args.targets.clone())?;
-        Ok::<_, String>(Some(days))
+        let (days, unsaved) = continue_run(loaded, days, checksum, args.targets.clone())?;
+        Ok::<_, String>(Some((days, unsaved)))
     })();
     match result {
         Ok(None) => {
             eprintln!("Fehler: Der Zustands-Hash ist nach dem Laden ein anderer als gespeichert");
             ExitCode::FAILURE
         }
-        Ok(Some(days)) => {
+        Ok(Some((days, unsaved))) => {
             for d in &days {
                 print_day(d.day, &d.hash, d.schedule_runs);
             }
-            ExitCode::SUCCESS
+            report_unsaved(unsaved).unwrap_or(ExitCode::SUCCESS)
         }
         Err(e) => {
             eprintln!("Fehler: {e}");
             ExitCode::from(2)
         }
     }
+}
+
+/// Fehler beim Schreiben am Laufende, nach der Ausgabe gemeldet.
+fn report_unsaved(error: Option<String>) -> Option<ExitCode> {
+    eprintln!("Fehler: {}", error?);
+    Some(ExitCode::from(2))
 }
 
 fn print_day(day: u64, hash: &str, schedule_runs: u64) {
@@ -449,7 +457,8 @@ fn run_main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let run_checked = || {
+    let mut unsaved = None;
+    let mut run_checked = || {
         let report = match checksum {
             Some(checksum) => run_saving(
                 &config,
@@ -457,7 +466,11 @@ fn run_main() -> ExitCode {
                 setup(&scenario, args.nav),
                 checksum,
                 args.targets.clone(),
-            ),
+            )
+            .map(|(report, error)| {
+                unsaved = error;
+                report
+            }),
             None => run(&config, &registry),
         };
         let report = report.map_err(|e| {
@@ -501,6 +514,9 @@ fn run_main() -> ExitCode {
                 print_day(d.day, &d.hash, d.schedule_runs);
             }
         }
+    }
+    if let Some(code) = report_unsaved(unsaved) {
+        return code;
     }
     if let Some(v) = first.violations.first() {
         eprintln!(
